@@ -347,6 +347,7 @@ func openAIProbeReply(body []byte) (ProbeOutcome, error) {
 			Message struct {
 				Content          *string `json:"content"`
 				ReasoningContent *string `json:"reasoning_content"`
+				Reasoning        *string `json:"reasoning"`
 			} `json:"message"`
 		} `json:"choices"`
 	}
@@ -362,8 +363,12 @@ func openAIProbeReply(body []byte) (ProbeOutcome, error) {
 		reply = strings.TrimSpace(*msg.Content)
 	}
 	// 推理模型可能把 8 个 token 全花在 reasoning 上、content 为空：仍说明模型真的跑了。
+	// 推理文本字段名各上游不统一：常见 reasoning_content，OpenRouter 等用 reasoning。
 	if reply == "" && msg.ReasoningContent != nil {
 		reply = strings.TrimSpace(*msg.ReasoningContent)
+	}
+	if reply == "" && msg.Reasoning != nil {
+		reply = strings.TrimSpace(*msg.Reasoning)
 	}
 	if reply == "" {
 		return ProbeOutcome{}, errors.New("response has empty assistant message")

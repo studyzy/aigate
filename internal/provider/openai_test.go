@@ -324,6 +324,31 @@ func TestOpenAICheckConnectivityWithChat_Success(t *testing.T) {
 	}
 }
 
+// TestOpenAICheckConnectivityWithChat_ReasoningField 验证 OpenAI 兼容上游把模型输出
+// 放在 message.reasoning（而非 content/reasoning_content）时仍算探测成功：
+// 推理模型常把探测的 8 个 token 全部花在推理上，返回 content:null、finish_reason:length。
+func TestOpenAICheckConnectivityWithChat_ReasoningField(t *testing.T) {
+	allowPrivateForTest(t)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"gen-1","model":"openrouter/free","choices":[{"index":0,"finish_reason":"length","message":{"role":"assistant","content":null,"reasoning":"The user asks: \"Reply with the"}}]}`))
+	}))
+	defer srv.Close()
+
+	p := &provider.OpenAIProvider{}
+	_, out, err := p.CheckConnectivityWithChat(context.Background(), "sk-or", srv.URL, "openrouter/free")
+	if err != nil {
+		t.Fatalf("reasoning-only response should be a successful probe, got %v", err)
+	}
+	if out.Reply != `The user asks: "Reply with the` {
+		t.Fatalf("reply = %q, want reasoning text", out.Reply)
+	}
+	if out.UpstreamID != "gen-1" || out.UpstreamModel != "openrouter/free" {
+		t.Fatalf("outcome = %+v, want upstream id and model", out)
+	}
+}
+
 // TestOpenAICheckConnectivityWithChat_NewModelMaxCompletionTokens 验证 GPT-5+ / o-series
 // 在探测请求里把 max_tokens 归一化为 max_completion_tokens。
 func TestOpenAICheckConnectivityWithChat_NewModelMaxCompletionTokens(t *testing.T) {

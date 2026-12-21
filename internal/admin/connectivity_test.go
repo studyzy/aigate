@@ -84,6 +84,35 @@ func probeModel(t *testing.T, srv *httptest.Server, adminToken string, modelID u
 // 用例
 // ---------------------------------------------------------------------------
 
+// TestModelConnectivity_ReasoningOnlyUpstream 验证上游把输出放在 message.reasoning
+// （content 为 null）时，连通性端点仍返回 ok:true，而不是误报 upstream_client。
+func TestModelConnectivity_ReasoningOnlyUpstream(t *testing.T) {
+	allowPrivateUpstreamsForTest(t)
+	srv, _, adminToken := newAdminServer(t)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"gen-1","model":"openrouter/free","choices":[{"index":0,"finish_reason":"length","message":{"role":"assistant","content":null,"reasoning":"The user asks: \"Reply with the"}}]}`))
+	}))
+	defer upstream.Close()
+
+	id := createProbeModel(t, srv, adminToken, "m-reasoning", "openai-completions", upstream.URL+"/v1")
+	status, resp := probeModel(t, srv, adminToken, id)
+
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !resp.OK {
+		t.Fatalf("ok = false, error_kind = %q, message = %q", resp.ErrorKind, resp.Message)
+	}
+	if resp.Reply != `The user asks: "Reply with the` {
+		t.Fatalf("reply = %q, want reasoning text", resp.Reply)
+	}
+	if resp.UpstreamID != "gen-1" || resp.UpstreamModel != "openrouter/free" {
+		t.Fatalf("upstream id/model = %q/%q", resp.UpstreamID, resp.UpstreamModel)
+	}
+}
+
 // TestModelConnectivity_ReachableUpstream 验证 mock 上游可达时返回 ok + 正 latency。
 func TestModelConnectivity_ReachableUpstream(t *testing.T) {
 	allowPrivateUpstreamsForTest(t)
