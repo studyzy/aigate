@@ -41,6 +41,10 @@ type RequestShape struct {
 	// Story：对话文本（系统提示 + 最近对话），已按入口形态抽取。
 	SystemPrompt string
 	LastUser     string
+	// LatestAsk 是最新人类输入文本（chat / Anthropic 转 OpenAI 后取 messages 中最新非空
+	// user 文本，Responses 原生取 input 中最新非空 user 项），用于 keyword / llm 策略与
+	// Responses 决策；嵌入/生图/重排入口为空。
+	LatestAsk string
 	// TotalChars 是全部对话文本的字符数。
 	TotalChars int
 	// MessageCount 是 messages 数组长度（非 chat 入口可能是 0）。

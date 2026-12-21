@@ -736,7 +736,7 @@ func (h *Handler) resolveRouter(
 			"error", err, "service_model_id", router.ID, "strategy", router.RoutingStrategy)
 		return nil, "", errRoutingConfig
 	}
-	shape := requestShape(reqBody)
+	shape := requestShapeForKind(reqBody, kind)
 	// 运行态策略的 TPM 预过滤必须与准入/强制使用同一预留量：这里用实际的密钥、密钥模型
 	// 限流与全部候选 TPM 上限计算（只有 RuntimeAware 策略会读取 Request.TPMReserveTokens）。
 	if strategyUsesRuntime(strategy) {

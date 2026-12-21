@@ -95,7 +95,7 @@ func (h *Handler) Preview(
 		return dto.RouterPreviewResult{}, errors.New("this service model has no routable candidates")
 	}
 
-	shape := requestShape(reqBody)
+	shape := requestShapeForKind(reqBody, kind)
 	// 预览没有准入/限流上下文：只计入候选上游的 TPM 上限（密钥与密钥模型上限按 0 处理），
 	// 与线上候选过滤同一预留公式。
 	shape.TPMReserveTokens = int(reserveTokensFor(kind, reqBody, reserveTokenLimits(0, 0, nil, candidates)...))

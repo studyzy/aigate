@@ -230,12 +230,21 @@ func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in Rout
 
 	// 非 chat 请求（嵌入等没有 messages 的入口）没有可供决策模型判断的对话文本：
 	// 不调用决策模型，直接按候选顺序返回首个候选，避免白调一次决策模型。
-	if in.Request.LastUser == "" && in.Request.MessageCount == 0 {
+	//
+	// 例外（窄路径）：Responses 原生请求没有 messages，但 LatestAsk 非空时按 chat 处理，
+	// 用 LatestAsk 作题面里的用户文本；chat / Anthropic 入口已有 messages，走原逻辑不变。
+	nonChat := in.Request.LastUser == "" && in.Request.MessageCount == 0
+	userText := in.Request.LastUser
+	if nonChat && in.Request.LatestAsk != "" {
+		nonChat = false
+		userText = in.Request.LatestAsk
+	}
+	if nonChat {
 		chosen := priced[0]
 		return RouteResult{ProviderModelID: chosen.candidate.ProviderModelID, Cause: "non-chat request"}, nil
 	}
 
-	choice, err := askDecisionModel(ctx, c, in, priced, deps)
+	choice, err := askDecisionModel(ctx, c, in, priced, deps, userText)
 	if err != nil {
 		return RouteResult{}, err
 	}
@@ -257,6 +266,7 @@ func askDecisionModel(
 	in RouteInput,
 	priced []pricedCandidate,
 	deps StrategyDeps,
+	userText string,
 ) (string, error) {
 	serviceModelID := uint(0)
 	if in.ServiceModel != nil {
@@ -276,11 +286,11 @@ func askDecisionModel(
 	}
 
 	state := in.Request.SystemPrompt
-	if in.Request.LastUser != "" {
+	if userText != "" {
 		if state != "" {
 			state += "\n\n"
 		}
-		state += in.Request.LastUser
+		state += userText
 	}
 	if maxChars := cfg.MaxChars; maxChars > 0 && len([]rune(state)) > maxChars {
 		state = string([]rune(state)[:maxChars])
