@@ -2,6 +2,16 @@ import { expect, test } from "@playwright/test";
 
 import { login } from "./helpers";
 
+test("serves a brand favicon for the browser tab", async ({ page, request }) => {
+  await page.goto("/ui/");
+  const icon = page.locator('link[rel="icon"]');
+  await expect(icon).toHaveAttribute("href", "/ui/favicon.svg");
+
+  const res = await request.get("/ui/favicon.svg");
+  expect(res.ok()).toBeTruthy();
+  expect(res.headers()["content-type"]).toContain("image/svg+xml");
+});
+
 test("collapses the sidebar and remembers it", async ({ page }) => {
   await login(page);
   await expect(page.locator("aside")).toBeVisible();

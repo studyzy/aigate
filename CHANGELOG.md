@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **WebUI favicon.** The management console now declares the AIGate brand mark as its
+  favicon, so the browser tab shows an icon instead of the default globe.
+
 - **Soft delete for config entities.** Deleting a user, group, credential, key, model, target
   edge, guardrail, MCP server, webhook, or any of their bindings is now a logical delete:
   the row is kept with `deleted_at` set, hidden from lists/lookups and excluded from

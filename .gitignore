@@ -26,6 +26,7 @@ coverage.out
 /docs/plans/
 /.codebuddy/
 /graphify-out/
+AGENTS.local.md
 
 # WebUI：前端产物由 vite 构建进 embed 目录，仅保留 .gitkeep 让 go:embed 可用
 /internal/webui/dist/*
