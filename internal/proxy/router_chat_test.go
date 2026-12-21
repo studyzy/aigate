@@ -19,16 +19,22 @@ package proxy_test
 // 超时经 context.WithTimeout 真实生效。
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"aigate/internal/model"
+	"aigate/internal/provider"
+	"aigate/internal/routemetrics"
 )
 
 // wantRouteChatProtocolMsg 是 RouteChat 对非 chat 协议模型的固定错误文案。
 const wantRouteChatProtocolMsg = "routing model is not a chat-protocol model"
+
+// wantRouteChatFailedMsg 是 RouteChat 在无可用回复内容（无 choices / 空 content）时的哨兵文案。
+const wantRouteChatFailedMsg = "routing chat model gave no usable content"
 
 // routeChatJudgeBody 是 RouteChat 用例的 mock 上游响应：assistant 回复是一段 JSON 字符串，usage 11/2/13。
 const routeChatJudgeBody = `{"id":"chatcmpl","object":"chat.completion","model":"judge",` +
@@ -141,20 +147,28 @@ func TestRouteChatCallsChatUpstream(t *testing.T) {
 }
 
 // TestRouteChatUpstreamErrors：非 200、200 但无 choices、200 但 content 为空串，三者都返回 error。
+// 非 200 的错误必须是仓库既有的 *provider.UpstreamStatusError（带状态码与截断后的响应体片段）；
+// 无 choices / 空 content 的错误文案须含哨兵文案（哨兵为包内私有，测试在 proxy_test 包）。
 func TestRouteChatUpstreamErrors(t *testing.T) {
 	cases := []struct {
-		name   string
-		status int
-		body   string
+		name       string
+		status     int
+		body       string
+		wantStatus int
+		wantBody   string
+		wantFailed bool
 	}{
-		{name: "non_200", status: http.StatusInternalServerError, body: `{"error":{"message":"boom"}}`},
+		{name: "non_200", status: http.StatusInternalServerError, body: `{"error":{"message":"boom"}}`,
+			wantStatus: http.StatusInternalServerError, wantBody: "boom"},
 		{name: "no_choices", status: http.StatusOK,
 			body: `{"id":"chatcmpl","object":"chat.completion","model":"judge","choices":[],` +
-				`"usage":{"prompt_tokens":3,"completion_tokens":0,"total_tokens":3}}`},
+				`"usage":{"prompt_tokens":3,"completion_tokens":0,"total_tokens":3}}`,
+			wantFailed: true},
 		{name: "empty_content", status: http.StatusOK,
 			body: `{"id":"chatcmpl","object":"chat.completion","model":"judge",` +
 				`"choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}],` +
-				`"usage":{"prompt_tokens":3,"completion_tokens":0,"total_tokens":3}}`},
+				`"usage":{"prompt_tokens":3,"completion_tokens":0,"total_tokens":3}}`,
+			wantFailed: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -165,7 +179,67 @@ func TestRouteChatUpstreamErrors(t *testing.T) {
 			if err == nil {
 				t.Fatalf("RouteChat error = nil (content=%q), want an error", content)
 			}
+			if tc.wantStatus != 0 {
+				var statusErr *provider.UpstreamStatusError
+				if !errors.As(err, &statusErr) {
+					t.Fatalf("RouteChat error = %v (%T), want *provider.UpstreamStatusError", err, err)
+				}
+				if statusErr.StatusCode != tc.wantStatus {
+					t.Fatalf("StatusCode = %d, want %d", statusErr.StatusCode, tc.wantStatus)
+				}
+				if !strings.Contains(string(statusErr.Body), tc.wantBody) {
+					t.Fatalf("Body = %q, want it to contain %q", statusErr.Body, tc.wantBody)
+				}
+				if !strings.Contains(err.Error(), "500") {
+					t.Fatalf("error string = %q, want the status code", err.Error())
+				}
+			}
+			if tc.wantFailed && !strings.Contains(err.Error(), wantRouteChatFailedMsg) {
+				t.Fatalf("RouteChat error = %q, want it to wrap %q", err, wantRouteChatFailedMsg)
+			}
 		})
+	}
+}
+
+// TestRouteChatBills200WithoutUsableChoiceFailedOutcome：200 但无 choices 时按 usage 记账（先记账再解析），
+// 且该次尝试的 outcome 不得计为成功（无可用内容视为失败）。
+func TestRouteChatBills200WithoutUsableChoiceFailedOutcome(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK,
+		`{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":0,"total_tokens":5}}`))
+	rm := &httpAttemptMetrics{}
+	e.handler.SetRouterMetrics(rm)
+	pm := mustCreateProviderModel(t, e.store, newProviderModel("judge", e.upstream.URL+"/v1"))
+
+	if _, err := e.handler.RouteChat(t.Context(), 0, pm.ID, "sys", "user", time.Second); err == nil {
+		t.Fatal("RouteChat(200 without choices) error = nil, want an error")
+	}
+
+	begins, finishes, _ := rm.recorded()
+	if len(begins) != 1 || begins[0] != pm.ID {
+		t.Fatalf("begins = %v, want [%d]", begins, pm.ID)
+	}
+	if len(finishes) != 1 {
+		t.Fatalf("finishes = %+v, want exactly one", finishes)
+	}
+	if finishes[0].outcome == routemetrics.OutcomeSuccess {
+		t.Fatalf("outcome = %v, want a non-success outcome for 200 without usable choice", finishes[0].outcome)
+	}
+	if finishes[0].outcome != routemetrics.OutcomeFailure {
+		t.Fatalf("outcome = %v, want %v", finishes[0].outcome, routemetrics.OutcomeFailure)
+	}
+
+	e.stopUsage()
+	db := openReadDB(t, e.dsn)
+	var rows []model.LLMUsageLog
+	if err := db.Order("id ASC").Find(&rows).Error; err != nil {
+		t.Fatalf("list usage logs: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("usage rows = %d, want 1 (billed once)", len(rows))
+	}
+	if rows[0].PromptTokens != 5 || rows[0].TotalTokens != 5 {
+		t.Fatalf("usage tokens = %d/%d/%d, want 5/0/5",
+			rows[0].PromptTokens, rows[0].CompletionTokens, rows[0].TotalTokens)
 	}
 }
 

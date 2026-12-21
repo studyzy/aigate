@@ -174,6 +174,19 @@ var errRoutingChatProtocol = errors.New("routing model is not a chat-protocol mo
 // errRoutingChatFailed 表示路由 chat 调用未返回可用的回复内容（无 choices / 空内容）。
 var errRoutingChatFailed = errors.New("routing chat model gave no usable content")
 
+// routeChatErrorBodyLimit 是路由 chat 错误上下文里保留的上游响应体上限（字节）。
+// 仅取前缀片段用于排障，避免把上游大响应体原样带进错误文案。
+const routeChatErrorBodyLimit = 512
+
+// newRouteChatStatusError 把非 200 响应包成仓库既有的 *provider.UpstreamStatusError：
+// 带状态码与截断后的上游响应体片段（errors.As 可识别，attemptHealthOutcome 同样识别该类型）。
+func newRouteChatStatusError(status int, body []byte) error {
+	if len(body) > routeChatErrorBodyLimit {
+		body = body[:routeChatErrorBodyLimit]
+	}
+	return &provider.UpstreamStatusError{StatusCode: status, Body: append([]byte(nil), body...)}
+}
+
 // routeChatRequest 是路由内部 chat 调用的固定请求体：system + user 两条消息、JSON 对象输出、
 // temperature=0。不写 model（由 provider 层注入）。
 type routeChatRequest struct {
@@ -228,18 +241,30 @@ func (h *Handler) RouteChat(
 	outcome := routemetrics.OutcomeFailure
 	defer func() { am.finish(outcome) }()
 	result, status, cerr := providerImpl.ChatCompletion(cctx, res.APIKey, res.URL, res.ModelID, reqBody, nil)
-	outcome = attemptHealthOutcome(status, cerr, cerr == nil, cctx)
 	if cerr != nil || result == nil || status != 200 {
+		// 非 200 / 传输错误 / 无结果：记 usage=nil 的一行，再按健康口径归类结果。
+		outcome = attemptHealthOutcome(status, cerr, cerr == nil, cctx)
 		h.logRoutingCall(res, nil, status, start, serviceModelID)
 		if cerr != nil {
 			return "", cerr
 		}
-		return "", fmt.Errorf("routing chat model returned status %d", status)
+		body := []byte(nil)
+		if result != nil {
+			body = result.Body
+		}
+		return "", newRouteChatStatusError(status, body)
 	}
 
 	// 先记账再解析：200 且带 usage 的响应即使没有可用 choices 也要计费。
 	h.logRoutingCall(res, result.Usage, status, start, serviceModelID)
-	return routeChatContent(result.Body)
+	content, contentErr := routeChatContent(result.Body)
+	// 200 但无可用内容（无 choices / 空 content / 非 JSON）不算一次健康成功：
+	// 以 contentErr == nil 作为「响应完整且可用」的完成判据，避免把坏响应记成 Success。
+	outcome = attemptHealthOutcome(status, contentErr, contentErr == nil, cctx)
+	if contentErr != nil {
+		return "", contentErr
+	}
+	return content, nil
 }
 
 // buildRouteChatRequest 组装路由 chat 调用的固定请求体。
