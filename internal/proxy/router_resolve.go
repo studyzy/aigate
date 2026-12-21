@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -184,6 +185,9 @@ func newRouteChatStatusError(status int, body []byte) error {
 	if len(body) > routeChatErrorBodyLimit {
 		body = body[:routeChatErrorBodyLimit]
 	}
+	// 唯一消费者 selectCandidate 只记 err.Error()（不含 Body），这里补一条结构化告警带出截断片段，
+	// 让运维能定位判定模型的上游故障原因；错误类型与文案保持原样。
+	slog.Warn("routing chat model returned an error response", "status", status, "upstream_body", string(body))
 	return &provider.UpstreamStatusError{StatusCode: status, Body: append([]byte(nil), body...)}
 }
 

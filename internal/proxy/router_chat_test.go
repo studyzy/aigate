@@ -19,7 +19,9 @@ package proxy_test
 // 超时经 context.WithTimeout 真实生效。
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -172,6 +174,11 @@ func TestRouteChatUpstreamErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
 			e := newEnv(t, respondConstantJSON(tc.status, tc.body))
 			pm := mustCreateProviderModel(t, e.store, newProviderModel("judge", e.upstream.URL+"/v1"))
 
@@ -192,6 +199,10 @@ func TestRouteChatUpstreamErrors(t *testing.T) {
 				}
 				if !strings.Contains(err.Error(), "500") {
 					t.Fatalf("error string = %q, want the status code", err.Error())
+				}
+				// 上游响应体片段须出现在结构化告警里：selectCandidate 只记 err.Error()，看不到 Body。
+				if !strings.Contains(logs.String(), tc.wantBody) || !strings.Contains(logs.String(), "upstream_body") {
+					t.Fatalf("logs = %q, want a WARN with upstream_body containing %q", logs.String(), tc.wantBody)
 				}
 			}
 			if tc.wantFailed && !strings.Contains(err.Error(), wantRouteChatFailedMsg) {

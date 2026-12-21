@@ -112,7 +112,7 @@ type StrategyConfigField struct {
 	// Required 表示该字段必须显式给出。
 	Required bool `json:"required,omitempty"`
 	// ModelMode 仅对 type=model 的字段有意义：限定可选上游模型的 mode（chat / decisions），
-	// 前端据此过滤上游模型目录。未设置表示不限定。
+	// 前端据此过滤上游模型目录。未设置时前端按 decisions 过滤（不列出全部上游）。
 	ModelMode string `json:"model_mode,omitempty"`
 }
 
@@ -177,7 +177,7 @@ type PriceSource interface {
 
 // StrategyDeps 是策略可用的外部能力，由 Handler 注入。
 //
-// 只放策略确实需要的副作用（调用决策模型、记账），其余一律走 RouteInput 的数据。
+// 只放策略确实需要的副作用（调用决策模型 / 路由 chat 模型、记账），其余一律走 RouteInput 的数据。
 type StrategyDeps struct {
 	// Prices 是只读价目来源；未装配时策略只能按绑定顺序选，无法比价。
 	Prices PriceSource
@@ -185,7 +185,7 @@ type StrategyDeps struct {
 	Decide DecisionCaller
 	// Chat 调用路由判定用的 chat 模型（由 llm 策略使用）；未装配时为 nil。
 	Chat ChatCaller
-	// Breaker 返回按 service model 隔离的熔断器（由 decision 策略使用）。
+	// Breaker 返回按 service model 隔离的熔断器（decision 与 llm 策略共用）。
 	Breaker BreakerSource
 	// LogUsage 记录一次内部调用（如决策调用）；未装配时为 no-op。
 	LogUsage func(entry UsageEntry)

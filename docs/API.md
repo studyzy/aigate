@@ -2753,6 +2753,7 @@ lives in-process and, with `-redis-url`, in the shared Redis with a one-hour idl
 writes are fail-open. Only the data plane reads the cache: a replay is logged with
 `cause = cache_replay`. The preview endpoint (`POST /admin/service-models/{id}/preview`) always
 runs the strategy and ignores the cache.
+
 Known limitation: for `per_message` without `X-Conversation-Request-ID`, turn detection only
 understands the `messages` shape (whether the newest non-system message is a new human user
 message); a native Responses request (`instructions` + `input`, no `messages`) should carry that

@@ -2603,6 +2603,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 决策缓存是进程内的；配置 `-redis-url` 时使用共享 Redis，空闲 TTL 一小时；读写一律 fail-open。
 只有数据面读取缓存：命中时日志记 `cause = cache_replay`。预览接口
 （`POST /admin/service-models/{id}/preview`）总是跑策略、不读缓存。
+
 已知限制：`per_message` 在无 `X-Conversation-Request-ID` 时，轮次判定只识别 `messages` 形状
 （最新一条非 system 消息是否新的真人提问）；Responses 原生请求（`instructions` + `input`，无
 `messages`）请携带该请求头，否则轮次判定不生效。
