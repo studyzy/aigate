@@ -1,0 +1,195 @@
+//
+//
+// Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
+//
+// Copyright (C) 2026 Tencent.
+// All rights reserved.
+//
+// If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
+// please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
+// A copy of the Apache 2.0 License is included in this file.
+//
+//
+
+package proxy
+
+// 本文件实现重排入口 POST /v1/rerank：鉴权 → 读取并解析请求体 → 模型解析 + 配额 →
+// 协议守卫（只接受 cohere-rerank）→ 限流准入 → 上游转发（限流桶 + 熔断 + fallback）→ 记账。
+// 精简管线：不做 chat 专属的 max_tokens 强制与护栏 pre/post；非流式；
+// 原始请求字节直传，由 Provider 按目标模型替换顶层 model。
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"aigate/internal/callback"
+	"aigate/internal/httpx"
+	"aigate/internal/model"
+	"aigate/internal/provider"
+	"aigate/internal/routemetrics"
+)
+
+// handleRerank 处理 POST /v1/rerank。
+func (h *Handler) handleRerank(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+
+	// 1. 密钥鉴权。
+	key := h.authKey(w, r)
+	if key == nil {
+		return
+	}
+
+	// 2. 读取并解析请求体。
+	body, err := h.readRequestBody(r)
+	if err != nil {
+		if errors.Is(err, httpx.ErrBodyTooLarge) {
+			httpx.WriteError(w, http.StatusRequestEntityTooLarge, msgBodyTooLarge)
+			return
+		}
+		httpx.WriteError(w, http.StatusBadRequest, msgReadRequestBody)
+		return
+	}
+	var reqBody map[string]any
+	if err := json.Unmarshal(body, &reqBody); err != nil || reqBody == nil {
+		httpx.WriteError(w, http.StatusBadRequest, msgInvalidJSON)
+		return
+	}
+
+	// 3. 模型解析 + 配额。
+	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindRerank)
+	if !ok {
+		return
+	}
+
+	// 4. 协议守卫：重排入口只接受重排协议的上游模型。
+	if !provider.IsRerankModelType(resolved.ModelType) {
+		httpx.WriteError(w, http.StatusBadRequest, fmt.Sprintf(msgNotRerankModel, resolved.ModelType))
+		return
+	}
+
+	// 5. 限流准入。
+	st, ok := h.admitKeyRateLimit(w, r, key, resolved, reqBody, KindRerank)
+	if !ok {
+		return
+	}
+	r = r.WithContext(withRateLimitState(r.Context(), st))
+	defer st.refundUnsettled()
+
+	// 6. 上游转发：保留原始请求字节，由每次尝试的 Provider 按目标 model 做区间替换。
+	h.forwardRerank(w, r, key, resolved, body, reqBody, start)
+}
+
+// forwardRerank 在重排入口按 L1 重试 → L3 fallback 的顺序尝试候选（非流式、无护栏）。
+func (h *Handler) forwardRerank(
+	w http.ResponseWriter,
+	r *http.Request,
+	key *model.APIKey,
+	primary *model.Resolved,
+	originalBody []byte,
+	reqBody map[string]any,
+	start time.Time,
+) {
+	ctx := r.Context()
+	chain := h.fallbackChainFor(ctx, key, primary, reqBody, KindRerank)
+	tried := map[uint]bool{}
+	sel := &fallbackSelection{}
+	st := rateLimitStateFromContext(ctx)
+	reserved := int64(0)
+	if st != nil {
+		reserved = st.reserve()
+	}
+
+	for attempt := 0; ; attempt++ {
+		target := h.nextAttemptTarget(ctx, chain, tried, sel, reserved)
+		if target == nil {
+			if !sel.attempted && sel.rateLimited {
+				h.writeRateLimitExceeded(w, r, msgUpstreamRateLimit, sel.effectiveRetryAfter())
+				return
+			}
+			httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+			return
+		}
+		sel.attempted = true
+		callback.ObserveAttempt(ctx)
+		setFallbackHeader(w, primary, target)
+
+		p := provider.GetProvider(target.ModelType)
+		customHeaders := upstreamHeaders(r, target)
+		attemptCtx := provider.WithRetryBudget(ctx, target.Compat.MaxRetries)
+		if fallbackEnabled(target) || breakerEnabled(target) {
+			attemptCtx = provider.WithDeferredUpstreamError(attemptCtx)
+		}
+
+		outcome, result, statusCode := h.rerankAttempt(attemptCtx, target, p, originalBody, customHeaders)
+		if outcome.shouldFallback() && h.nextFallbackTarget(chain, tried) != nil {
+			h.observeAttempt(target, outcome)
+			slog.Warn("rerank upstream unavailable, falling back",
+				"model", target.ModelID, "status", outcome.failure.status,
+				"error", outcome.failure.err, "attempt", attempt)
+			if st != nil {
+				st.refundUpstream()
+			}
+			continue
+		}
+		h.observeAttempt(target, outcome)
+		if outcome.err != nil {
+			if errors.Is(outcome.err, provider.ErrInvalidRerankBody) {
+				httpx.WriteError(w, http.StatusBadRequest, msgInvalidJSON)
+				return
+			}
+			slog.Error("upstream request error", "error", outcome.err, "model", target.ModelID)
+			if isUpstreamBodyReadError(outcome.err) {
+				h.logUsage(ctx, key, target, nil, http.StatusInternalServerError, start)
+			}
+			httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+			return
+		}
+		out := result.Body
+		if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices && primary.ServiceModelName != "" {
+			out = rewriteJSONModelField(result.Body, primary.ServiceModelName)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(statusCode)
+		_, _ = w.Write(out)
+		usage := result.Usage
+		if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices && usage != nil {
+			// 重排没有输出 token：completion 恒 0、total 等于 prompt（UpsertDailyUsage 要求 total>0）。
+			usage.CompletionTokens = 0
+			usage.TotalTokens = usage.PromptTokens
+		}
+		h.logUsage(ctx, key, target, usage, statusCode, start)
+		return
+	}
+}
+
+// rerankAttempt 发起一次重排上游尝试。
+func (h *Handler) rerankAttempt(
+	ctx context.Context,
+	target *model.Resolved,
+	p provider.Provider,
+	body []byte,
+	customHeaders map[string]string,
+) (attemptOutcome, *provider.CompletionResult, int) {
+	am := h.beginAttemptMetrics(ctx, target, false)
+	outcome := routemetrics.OutcomeFailure
+	defer func() { am.finish(outcome) }()
+
+	result, statusCode, err := p.Rerank(
+		ctx, target.APIKey, target.URL, target.ModelID, body, customHeaders,
+	)
+	outcome = attemptHealthOutcome(statusCode, err, err == nil, ctx)
+	if err != nil {
+		failure := classifyUpstreamError(ctx, statusCode, err)
+		return attemptOutcome{failure: &failure, err: err}, nil, statusCode
+	}
+	if provider.IsRetryableStatus(statusCode) {
+		failure := upstreamFailure{retryable: true, status: statusCode}
+		return attemptOutcome{failure: &failure}, result, statusCode
+	}
+	return attemptOutcome{}, result, statusCode
+}

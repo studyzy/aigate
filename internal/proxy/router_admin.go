@@ -88,7 +88,8 @@ func (h *Handler) Preview(
 		return dto.RouterPreviewResult{}, fmt.Errorf("match targets: %w", err)
 	}
 	// 预览契约没有入口 kind：从候选集推断，避免决策型下游名被误判成配置错误。
-	candidates := candidatesForKind(pool, candidatesKind(pool))
+	kind := candidatesKind(pool)
+	candidates := candidatesForKind(pool, kind)
 	if len(candidates) == 0 {
 		return dto.RouterPreviewResult{}, errors.New("this service model has no routable candidates")
 	}
@@ -96,7 +97,7 @@ func (h *Handler) Preview(
 	shape := requestShape(reqBody)
 	// 预览没有准入/限流上下文：只计入候选上游的 TPM 上限（密钥与密钥模型上限按 0 处理），
 	// 与线上候选过滤同一预留公式。
-	shape.TPMReserveTokens = int(reserveTokens(reqBody, reserveTokenLimits(0, 0, nil, candidates)...))
+	shape.TPMReserveTokens = int(reserveTokensFor(kind, reqBody, reserveTokenLimits(0, 0, nil, candidates)...))
 	chosen, result := selectCandidate(ctx, strategy, jsonRaw(svc.RoutingStrategyArgs), RouteInput{
 		ServiceModel: svc,
 		Candidates:   candidates,
@@ -109,7 +110,7 @@ func (h *Handler) Preview(
 	// 目标装配与数据面共用同一条顺延链：down 候选递归解析到最终 up 行，
 	// 循环/深度守卫与凭据顺延口径完全一致。
 	path := map[uint]bool{svc.ID: true}
-	res, innerCause, rerr := h.resolveCandidateOrder(ctx, nil, key, reqBody, candidatesKind(pool),
+	res, innerCause, rerr := h.resolveCandidateOrder(ctx, nil, key, reqBody, kind,
 		svc, 0, path, candidateOrder(candidates, chosen))
 	if rerr != nil {
 		return dto.RouterPreviewResult{}, rerr

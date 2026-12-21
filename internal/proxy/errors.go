@@ -41,6 +41,7 @@ const (
 	msgDecisionOnChatRoute   = "model type %s does not support chat completions"
 	msgNotEmbeddingModel     = "model type %s does not support embeddings"
 	msgNotImageModel         = "model type %s does not support image generations"
+	msgNotRerankModel        = "model type %s does not support rerank"
 	msgInvalidDecisionInput  = "invalid decisions request: %s"
 	msgInvalidSystemOneInput = "invalid system one request: %s"
 )

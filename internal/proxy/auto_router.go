@@ -32,11 +32,11 @@ import (
 	"aigate/internal/provider"
 )
 
-// candidatesForKind 按入口 kind 过滤候选：四种入口族互斥（chat / decision / embedding / image）。
-// chat/Responses 排除决策、嵌入与生图协议模型；决策/嵌入/生图入口只保留各自协议族模型。
+// candidatesForKind 按入口 kind 过滤候选：五种入口族互斥（chat / decision / embedding / image / rerank）。
+// chat/Responses 排除决策、嵌入、生图与重排协议模型；决策/嵌入/生图/重排入口只保留各自协议族模型。
 //
 // down 候选（IsDownstream=true、ModelType 为空串）不承载协议族：按 chat 候选保留，
-// 在决策/嵌入/生图入口被丢弃——递归解析后它自己的候选集再按 kind 过滤，入口协议口径一致。
+// 在决策/嵌入/生图/重排入口被丢弃——递归解析后它自己的候选集再按 kind 过滤，入口协议口径一致。
 func candidatesForKind(pool []model.Candidate, kind IngressKind) []model.Candidate {
 	out := make([]model.Candidate, 0, len(pool))
 	for _, c := range pool {
@@ -62,13 +62,15 @@ func protocolMatchesKind(family string, kind IngressKind) bool {
 		return family == provider.FamilyEmbedding
 	case KindImage:
 		return family == provider.FamilyImage
+	case KindRerank:
+		return family == provider.FamilyRerank
 	default:
 		return family == provider.FamilyChat
 	}
 }
 
 // candidatesKind 从候选集推断入口种类（预览契约里没有 kind 参数）：
-// 全为决策 / 嵌入 / 生图协议时按各自入口预览（混入其它族或 down 行时按 chat 入口），
+// 全为决策 / 嵌入 / 生图 / 重排协议时按各自入口预览（混入其它族或 down 行时按 chat 入口），
 // 与线上链的互斥过滤口径一致。
 func candidatesKind(pool []model.Candidate) IngressKind {
 	if len(pool) == 0 {
@@ -89,6 +91,8 @@ func candidatesKind(pool []model.Candidate) IngressKind {
 		return KindEmbedding
 	case all(provider.FamilyImage):
 		return KindImage
+	case all(provider.FamilyRerank):
+		return KindRerank
 	default:
 		return KindChat
 	}

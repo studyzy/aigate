@@ -52,6 +52,8 @@ const (
 	KindEmbedding
 	// KindImage 覆盖 /v1/images/generations：只保留生图协议模型。
 	KindImage
+	// KindRerank 覆盖 /v1/rerank：只保留重排协议模型。
+	KindRerank
 )
 
 // maxRoutingDepth 是 down 候选递归解析的深度上限：超过它返回 ErrRoutingDepth（400）。
@@ -257,6 +259,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/embeddings", h.handleEmbeddings)
 	// 生图入口：只接受 openai-images 协议模型。
 	mux.HandleFunc("POST /v1/images/generations", h.handleImages)
+	// 重排入口：只接受 cohere-rerank 协议模型。
+	mux.HandleFunc("POST /v1/rerank", h.handleRerank)
 }
 
 func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) {

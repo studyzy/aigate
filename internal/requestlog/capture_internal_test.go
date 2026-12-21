@@ -56,6 +56,12 @@ func newCaptureRequest(path string, body []byte) *http.Request {
 	return httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 }
 
+func TestRerankPathNotCaptured(t *testing.T) {
+	if shouldCapture(newCaptureRequest("/v1/rerank", []byte(`{}`))) {
+		t.Fatal("/v1/rerank must not be captured by request logs")
+	}
+}
+
 func isHex32(s string) bool {
 	if len(s) != 32 {
 		return false

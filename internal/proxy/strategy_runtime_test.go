@@ -496,6 +496,13 @@ func TestRequestShapeStreaming(t *testing.T) {
 // newPreviewFixture 建一个最小可预览的下游名：一个上游模型、一条 global 边与一个密钥绑定。
 func newPreviewFixture(t *testing.T, strategyName string) (*model.Store, uint, uint, uint) {
 	t.Helper()
+	return newPreviewFixtureWithProtocol(t, strategyName, model.ModelTypeOpenAI)
+}
+
+func newPreviewFixtureWithProtocol(
+	t *testing.T, strategyName, protocolType string,
+) (*model.Store, uint, uint, uint) {
+	t.Helper()
 	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "proxy-runtime-preview.db"))
 	if err != nil {
 		t.Fatalf("open preview store: %v", err)
@@ -512,7 +519,7 @@ func newPreviewFixture(t *testing.T, strategyName string) (*model.Store, uint, u
 		ModelName:    "name-up-a",
 		URL:          "http://127.0.0.1:1",
 		ModelType:    model.AIModelKindUp,
-		ProtocolType: model.ModelTypeOpenAI,
+		ProtocolType: protocolType,
 		QuotaDay:     -1,
 		Enabled:      true,
 	}
@@ -634,5 +641,61 @@ func TestPreviewRuntime(t *testing.T) {
 	if metrics.callCount() != 1 || usage.callCount() != 1 {
 		t.Fatalf("preview snapshots = metrics %d usage %d, want 1 each",
 			metrics.callCount(), usage.callCount())
+	}
+}
+
+// Preview 的 TPM 预留必须按推断出的 rerank kind 计算，而不是复用 chat 的输入 + 输出预留。
+func TestPreviewRerankTPMReserve(t *testing.T) {
+	registerStrategy(previewTestStrategy)
+	t.Cleanup(func() {
+		strategiesMu.Lock()
+		delete(strategies, previewTestStrategy.Name())
+		strategiesMu.Unlock()
+	})
+	store, svcID, keyID, pmID := newPreviewFixtureWithProtocol(
+		t, previewTestStrategy.Name(), model.ModelTypeRerank)
+	if _, err := store.UpdateProviderModel(context.Background(), pmID, map[string]any{"tpm_limit": 500}); err != nil {
+		t.Fatalf("set candidate tpm limit: %v", err)
+	}
+	h := NewHandler(store, nil, 429)
+	previewBody := map[string]any{
+		"query": "hello world",
+		"documents": []any{
+			"abc",
+			map[string]any{"text": "defg", "image": "ignored"},
+		},
+	}
+
+	previewTestStrategy.reset()
+	out, err := h.Preview(context.Background(), svcID, keyID, previewBody)
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	if out.ProviderModelID != pmID {
+		t.Fatalf("Preview provider_model_id = %d, want %d", out.ProviderModelID, pmID)
+	}
+	in := previewTestStrategy.lastInput(t)
+	want := int(reserveTokensFor(KindRerank, previewBody, 500))
+	if want != 5 {
+		t.Fatalf("fixture reserve = %d, want 5", want)
+	}
+	if in.Request.TPMReserveTokens != want {
+		t.Fatalf("rerank preview TPMReserveTokens = %d, want %d", in.Request.TPMReserveTokens, want)
+	}
+	if chat := int(reserveTokensFor(KindChat, previewBody, 500)); in.Request.TPMReserveTokens == chat {
+		t.Fatalf("rerank preview reserve %d must not equal chat reserve %d", in.Request.TPMReserveTokens, chat)
+	}
+
+	// 候选 TPM 上限低于估算值时按 cap 封顶。
+	if _, err := store.UpdateProviderModel(context.Background(), pmID, map[string]any{"tpm_limit": 3}); err != nil {
+		t.Fatalf("lower candidate tpm limit: %v", err)
+	}
+	previewTestStrategy.reset()
+	if _, err := h.Preview(context.Background(), svcID, keyID, previewBody); err != nil {
+		t.Fatalf("Preview with cap: %v", err)
+	}
+	in = previewTestStrategy.lastInput(t)
+	if in.Request.TPMReserveTokens != 3 {
+		t.Fatalf("capped rerank preview TPMReserveTokens = %d, want 3", in.Request.TPMReserveTokens)
 	}
 }

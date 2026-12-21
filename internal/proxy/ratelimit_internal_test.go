@@ -460,3 +460,23 @@ func TestReserveTokensFor_Embedding(t *testing.T) {
 		t.Fatalf("reserveTokensFor(KindEmbedding, unknown input) = %d, want 1", got)
 	}
 }
+
+func TestReserveTokensFor_Rerank(t *testing.T) {
+	body := map[string]any{
+		"query": "hello world",
+		"documents": []any{
+			"abc",
+			map[string]any{"text": "defg", "image": "ignored"},
+		},
+	}
+	// query 11 + "abc" 3 + text "defg" 4 = 18 字符，(18+3)/4 = 5；image 等非文本不计。
+	if got := reserveTokensFor(KindRerank, body); got != 5 {
+		t.Fatalf("reserveTokensFor(KindRerank) = %d, want 5 (no output reserve)", got)
+	}
+	if got := reserveTokensFor(KindRerank, map[string]any{}); got != 1 {
+		t.Fatalf("reserveTokensFor(KindRerank, missing text) = %d, want 1", got)
+	}
+	if got := reserveTokensFor(KindRerank, body, 3); got != 3 {
+		t.Fatalf("reserveTokensFor(KindRerank, cap 3) = %d, want 3", got)
+	}
+}

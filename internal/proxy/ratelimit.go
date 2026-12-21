@@ -310,13 +310,40 @@ func estimateImageInputTokens(reqBody map[string]any) int {
 	return n
 }
 
+// estimateRerankInputTokens 估算重排请求的输入 token：query 与 documents 中文本的
+// UTF-8 字符数 / 4 向上取整，至少 1；字符串文档取自身，对象文档只取 text 字段，
+// 忽略 image 等非文本内容。与 provider 侧 estimateRerankPromptTokens 同口径。
+func estimateRerankInputTokens(reqBody map[string]any) int {
+	chars := 0
+	if s, ok := reqBody["query"].(string); ok {
+		chars += len([]rune(s))
+	}
+	if docs, ok := reqBody["documents"].([]any); ok {
+		for _, raw := range docs {
+			switch doc := raw.(type) {
+			case string:
+				chars += len([]rune(doc))
+			case map[string]any:
+				if s, ok := doc["text"].(string); ok {
+					chars += len([]rune(s))
+				}
+			}
+		}
+	}
+	n := (chars + 3) / 4
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
 // reserveTokens 计算本次请求的 TPM 预留：输入估算 + 输出预留，
 // 以 tpmLimits 中最小正值封顶（避免单请求预留超过整个窗口），至少 1。
 func reserveTokens(reqBody map[string]any, tpmLimits ...int) int64 {
 	return reserveTokensFor(KindChat, reqBody, tpmLimits...)
 }
 
-// reserveTokensFor 按入口 kind 计算 TPM 预留：嵌入与生图请求没有输出 token，预留只含输入估算
+// reserveTokensFor 按入口 kind 计算 TPM 预留：嵌入、生图与重排请求没有输出 token，预留只含输入估算
 // （不含默认输出预留）；其余入口沿用「输入估算 + 输出预留」。
 func reserveTokensFor(kind IngressKind, reqBody map[string]any, tpmLimits ...int) int64 {
 	var reserved int64
@@ -325,6 +352,8 @@ func reserveTokensFor(kind IngressKind, reqBody map[string]any, tpmLimits ...int
 		reserved = int64(estimateEmbeddingInputTokens(reqBody))
 	case KindImage:
 		reserved = int64(estimateImageInputTokens(reqBody))
+	case KindRerank:
+		reserved = int64(estimateRerankInputTokens(reqBody))
 	default:
 		reserved = int64(estimateInputTokens(reqBody) + outputReserve(reqBody))
 	}
