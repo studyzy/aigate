@@ -63,7 +63,7 @@ func (h *Handler) ValidateConfig(ctx context.Context, strategy, raw string) (jso
 
 // Preview 实现 admin.RouterPreviewer：对指定下游模型跑一次策略判断，不发出转发请求。
 //
-// 决策策略在预览时会真实调用一次决策模型（否则预览结果与线上不一致）；
+// decision / llm 策略预览时会真实调用对应的判定模型（否则预览结果与线上不一致）；
 // 调用成本照常记账，与线上路径同口径。策略报错时按线上同样的不变量兜底到首个候选。
 //
 // 选中的是 down 候选时与数据面同样递归解析到最终 up 行（同一切换顺序、循环与深度上限），

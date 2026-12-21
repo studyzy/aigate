@@ -183,6 +183,8 @@ type StrategyDeps struct {
 	Prices PriceSource
 	// Decide 调用决策模型（由 decision 策略使用）；未装配时为 nil。
 	Decide DecisionCaller
+	// Chat 调用路由判定用的 chat 模型（由 llm 策略使用）；未装配时为 nil。
+	Chat ChatCaller
 	// Breaker 返回按 service model 隔离的熔断器（由 decision 策略使用）。
 	Breaker BreakerSource
 	// LogUsage 记录一次内部调用（如决策调用）；未装配时为 no-op。
@@ -192,6 +194,11 @@ type StrategyDeps struct {
 // DecisionCaller 是决策模型调用能力的最小接口，由 Handler 实现。
 type DecisionCaller interface {
 	Decide(ctx context.Context, serviceModelID, decisionModelID uint, state string, options []DecisionOption, timeout time.Duration) (choice string, err error)
+}
+
+// ChatCaller 是路由内部 chat 调用能力的最小接口，由 Handler 实现。
+type ChatCaller interface {
+	RouteChat(ctx context.Context, serviceModelID, modelID uint, systemPrompt, userPrompt string, timeout time.Duration) (string, error)
 }
 
 // DecisionOption 是决策题的一个选项。
