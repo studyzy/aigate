@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import type {
@@ -17,6 +17,7 @@ import { api } from "@/lib/api";
 import { formatDateTime, formatLatency, formatNumber, toLocalInput } from "@/lib/format";
 
 const PAGE_SIZE = 20;
+const POLL_INTERVAL_MS = 5000;
 
 type FilterKey = keyof RequestLogFilter;
 type UrlFilterKey = Exclude<FilterKey, "page" | "page_size">;
@@ -61,17 +62,48 @@ function pretty(text: string): string {
   }
 }
 
+// copyText 优先走 Clipboard API；纯 HTTP 部署下 navigator.clipboard 不存在（非安全上下文），
+// 或权限被拒时退回隐藏 textarea + execCommand("copy")，并以 execCommand 的返回值作为成功判定。
+async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // 落到下面的兼容路径。
+    }
+  }
+  const el = document.createElement("textarea");
+  el.value = text;
+  el.setAttribute("readonly", "");
+  el.style.position = "fixed";
+  el.style.opacity = "0";
+  document.body.appendChild(el);
+  el.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(el);
+  return ok;
+}
+
 function CopyButton({ text }: { text: string }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
     <Button
       variant="secondary"
       onClick={() => {
-        if (!navigator.clipboard) return;
-        void navigator.clipboard.writeText(text).then(() => {
+        void copyText(text).then((ok) => {
+          if (!ok) return;
           setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
+          window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => setCopied(false), 1500);
         });
       }}
     >
@@ -138,10 +170,11 @@ export function RequestLogsPage() {
   search.set("page_size", String(PAGE_SIZE));
   const queryString = search.toString();
 
-  // queryKey 带整个 filter，任一筛选值变化都会重新取数。
+  // queryKey 带整个 filter，任一筛选值变化都会重新取数；列表与当前详情每 5 秒自动刷新。
   const logs = useQuery({
     queryKey: ["request-logs", filter],
     queryFn: () => api<RequestLogsResponse>("/admin/request-logs?" + queryString),
+    refetchInterval: POLL_INTERVAL_MS,
   });
   const keys = useQuery({
     queryKey: ["keys"],
@@ -151,6 +184,7 @@ export function RequestLogsPage() {
     queryKey: ["request-log-detail", expanded],
     queryFn: () => api<RequestLogDetail>("/admin/request-logs/" + encodeURIComponent(expanded ?? "")),
     enabled: expanded !== null,
+    refetchInterval: expanded === null ? false : POLL_INTERVAL_MS,
   });
 
   function patch(next: Record<string, string>) {
