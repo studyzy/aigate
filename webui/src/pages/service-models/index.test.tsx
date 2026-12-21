@@ -30,7 +30,7 @@ const SERVICE_MODEL: ServiceModel = {
   display_name: "GPT-4o",
   description: "",
   enabled: true,
-  routing_strategy: "decision",
+  routing_strategy: "simple-shuffle",
   routing_strategy_args: "{}",
   context_window: 0,
   max_output_tokens: 0,
@@ -73,12 +73,14 @@ const UPSTREAM: ProviderModel = {
 const STRATEGIES: RouterStrategy[] = [
   {
     name: "cost-based",
+    category: "simple",
     title: "Cost-based routing",
     description: "",
     fields: [],
   },
   {
     name: "decision",
+    category: "auto",
     title: "Decision model routing",
     description: "",
     fields: [
@@ -89,6 +91,7 @@ const STRATEGIES: RouterStrategy[] = [
   },
   {
     name: "simple-shuffle",
+    category: "simple",
     title: "Weighted shuffle",
     description: "",
     fields: [
@@ -167,9 +170,11 @@ function putCalls(targetID: number): Record<string, unknown>[] {
  * openNewDrawer 等策略目录就绪后再点新建。
  * 「New model service」在 strategies 加载完成前是禁用的（没有策略就配不出表单），
  * 直接 click 会在禁用态空点一下。
+ * 自动 Tab 为空时页头按钮与空态入口按钮同名，按 testid 只取页头按钮。
  */
-async function openNewDrawer() {
-  const button = await screen.findByRole("button", { name: "New model service" });
+async function openNewDrawer(category: "simple" | "auto" = "simple") {
+  fireEvent.click(await screen.findByTestId("service-model-tab-" + category));
+  const button = await screen.findByTestId("service-model-new");
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(button);
   return screen.findByRole("dialog", { name: "New model service" });
@@ -258,8 +263,8 @@ describe("service model page", () => {
 
   it("blocks saving until every required strategy field is filled", async () => {
     renderPage();
-    const dialog = await openNewDrawer();
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
+    // 简单 Tab 的下拉选不到 decision：自动 Tab 新建默认就是 decision。
+    const dialog = await openNewDrawer("auto");
 
     const name = within(dialog).getByTestId("service-model-name");
     fireEvent.change(name, { target: { value: "gpt-4o-mini" } });
@@ -276,8 +281,7 @@ describe("service model page", () => {
 
   it("accepts 128K shorthand for the declared capability limits", async () => {
     renderPage();
-    const dialog = await openNewDrawer();
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
+    const dialog = await openNewDrawer("auto");
 
     const context = within(dialog).getByTestId("service-model-context-window") as HTMLInputElement;
     // 受控输入保留用户键入的原文，简写才有机会敲完。
@@ -300,8 +304,7 @@ describe("service model page", () => {
 
   it("rejects an invalid token value and keeps Save disabled", async () => {
     renderPage();
-    const dialog = await openNewDrawer();
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
+    const dialog = await openNewDrawer("auto");
 
     fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc" } });
     await pickDecisionModel(within(dialog), String(DECISION_UPSTREAM.id));
@@ -320,6 +323,11 @@ describe("service model page", () => {
     // 策略数组按名字排序，cost-based 在首位；默认必须仍是 simple-shuffle。
     const strategy = within(dialog).getByTestId("service-model-strategy") as HTMLSelectElement;
     expect(strategy.value).toBe("simple-shuffle");
+    // 新建下拉只列当前 Tab 的策略类（按 category 断言，不写死名单）。
+    const simpleNames = STRATEGIES.filter((s) => s.category === "simple").map((s) => s.name);
+    const optionNames = Array.from(strategy.options).map((o) => o.value);
+    expect(optionNames.length).toBeGreaterThan(0);
+    expect(optionNames.every((name) => simpleNames.includes(name))).toBe(true);
 
     // 未知 json key 回落到文本域：没有行编辑器的复合配置仍可手写 JSON。
     const preferences = within(dialog).getByTestId("strategy-field-preferences") as HTMLTextAreaElement;
@@ -542,8 +550,7 @@ describe("service model page", () => {
       { ...UPSTREAM, id: 23, model_id: "resp", model_name: "Responses", credential_id: 1, protocol_type: "openai-responses" },
     ];
     renderPage();
-    const dialog = await openNewDrawer();
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
+    const dialog = await openNewDrawer("auto");
     fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-decision" } });
 
     const select = (await within(dialog).findByTestId("strategy-field-decision_model_id")) as HTMLSelectElement;
@@ -575,8 +582,7 @@ describe("service model page", () => {
   it("explains an empty decision model list and keeps Save blocked", async () => {
     UPSTREAMS = [UPSTREAM];
     renderPage();
-    const dialog = await openNewDrawer();
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
+    const dialog = await openNewDrawer("auto");
     fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-no-decision" } });
 
     expect(await within(dialog).findByTestId("decision-model-empty")).toBeTruthy();
@@ -931,7 +937,10 @@ describe("service model page", () => {
   });
 
   it("renders non-shuffle strategies with their localized title and params", async () => {
+    // 决策模型服务归自动 Tab，先切过去再预览。
+    SERVICE_MODELS = [{ ...SERVICE_MODEL, routing_strategy: "decision" }];
     renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
     fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
     const dialog = await screen.findByRole("dialog", { name: "Preview routing" });
     const strategy = await within(dialog).findByTestId("preview-strategy");
@@ -991,9 +1000,13 @@ describe("service model page", () => {
     renderPage();
 
     // 列表中的策略标签也走 i18n，而不是直接显示路由策略名。
-    expect(await screen.findByText("决策模型路由")).toBeTruthy();
+    expect(await screen.findByText("加权随机")).toBeTruthy();
 
-    const button = await screen.findByRole("button", { name: "新建模型服务" });
+    expect(await screen.findByRole("tab", { name: /简单路由/ })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /自动路由/ })).toBeTruthy();
+
+    // 简单 Tab 新建默认加权随机并显示权重文案。
+    const button = await screen.findByTestId("service-model-new");
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(button);
     const dialog = await screen.findByRole("dialog", { name: "新建模型服务" });
@@ -1006,7 +1019,22 @@ describe("service model page", () => {
     expect(within(dialog).getByText("权重")).toBeTruthy();
     expect(within(dialog).getByText("默认权重")).toBeTruthy();
 
-    fireEvent.change(select, { target: { value: "decision" } });
+    // 简单 Tab 只含本类策略，选不到自动类的 decision。
+    expect(Array.from(select.options).map((o) => o.value)).not.toContain("decision");
+  });
+
+  it("localizes the auto tab new model service drawer in Chinese", async () => {
+    setLang("zh-CN");
+    renderPage();
+    // 等策略目录就绪：tab 文案含数量，加载中不渲染。
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const button = await screen.findByTestId("service-model-new");
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "新建模型服务" });
+
+    const select = within(dialog).getByTestId("service-model-strategy") as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.textContent).toBe("决策模型路由");
     expect(within(dialog).getByText("决策模型")).toBeTruthy();
     expect(
       within(dialog).getByText("由决策模型判断哪个候选最便宜且仍能处理该请求。"),
@@ -1020,6 +1048,118 @@ describe("service model page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "路由设置" }));
     const dialog = await screen.findByRole("dialog", { name: /路由设置 · gpt-4o/ });
     expect(within(dialog).getByTestId("service-model-strategy")).toBeTruthy();
+  });
+
+  it("shows only simple-routing models on the simple tab and auto-routing models on the auto tab", async () => {
+    SERVICE_MODELS = [
+      SERVICE_MODEL,
+      {
+        ...SERVICE_MODEL,
+        id: 6,
+        name: "auto-svc",
+        name_key: "auto-svc",
+        display_name: "Auto Service",
+        routing_strategy: "decision",
+        routing_strategy_args: '{"decision_model_id":21}',
+      },
+    ];
+    renderPage();
+
+    const simpleTab = await screen.findByTestId("service-model-tab-simple");
+    const autoTab = await screen.findByTestId("service-model-tab-auto");
+    expect(simpleTab.getAttribute("aria-selected")).toBe("true");
+    expect(autoTab.getAttribute("aria-selected")).toBe("false");
+    expect(await screen.findByText("GPT-4o")).toBeTruthy();
+    expect(screen.queryByText("Auto Service")).toBeNull();
+    expect(simpleTab.textContent).toContain("1");
+    expect(autoTab.textContent).toContain("1");
+
+    fireEvent.click(autoTab);
+    expect(await screen.findByText("Auto Service")).toBeTruthy();
+    expect(screen.queryByText("GPT-4o")).toBeNull();
+    expect(screen.getByTestId("service-model-tab-auto").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("shows the tab-specific empty state and opens a drawer scoped to that tab", async () => {
+    renderPage();
+    await screen.findByTestId("service-model-tab-simple");
+    fireEvent.click(screen.getByTestId("service-model-tab-auto"));
+
+    expect(await screen.findByText("No auto-routing model services yet")).toBeTruthy();
+    // 空态入口与页头按钮同名：按 testid 区分，空态入口可以直接点开抽屉。
+    fireEvent.click(screen.getByTestId("service-model-empty-new"));
+    await screen.findByRole("dialog", { name: "New model service" });
+
+    const strategy = screen.getByTestId("service-model-strategy") as HTMLSelectElement;
+    expect(strategy.value).toBe("decision");
+    const autoNames = STRATEGIES.filter((s) => s.category === "auto").map((s) => s.name);
+    const optionNames = Array.from(strategy.options).map((o) => o.value);
+    expect(optionNames.length).toBeGreaterThan(0);
+    expect(optionNames.every((name) => autoNames.includes(name))).toBe(true);
+  });
+
+  it("limits new model service strategies to the active tab", async () => {
+    renderPage();
+    const dialog = await openNewDrawer("simple");
+    const simple = dialog.querySelector('[data-testid="service-model-strategy"]') as HTMLSelectElement;
+    const simpleNames = STRATEGIES.filter((s) => s.category === "simple").map((s) => s.name);
+    const simpleOptions = Array.from(simple.options).map((o) => o.value);
+    expect(simple.value).toBe("simple-shuffle");
+    expect(simpleOptions.length).toBeGreaterThan(0);
+    expect(simpleOptions.every((name) => simpleNames.includes(name))).toBe(true);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New model service" })).toBeNull());
+
+    const autoDialog = await openNewDrawer("auto");
+    const auto = autoDialog.querySelector('[data-testid="service-model-strategy"]') as HTMLSelectElement;
+    const autoNames = STRATEGIES.filter((s) => s.category === "auto").map((s) => s.name);
+    const autoOptions = Array.from(auto.options).map((o) => o.value);
+    expect(auto.value).toBe("decision");
+    expect(autoOptions.length).toBeGreaterThan(0);
+    expect(autoOptions.every((name) => autoNames.includes(name))).toBe(true);
+  });
+
+  it("groups all strategies by category in the routing drawer", async () => {
+    renderPage();
+    const dialog = await openRouting();
+    const select = (await within(dialog).findByTestId("service-model-strategy")) as HTMLSelectElement;
+
+    const groups = Array.from(select.querySelectorAll("optgroup")).map((g) => g.getAttribute("label"));
+    expect(groups).toEqual(["Simple routing", "Auto routing"]);
+    expect(select.querySelector('option[value="simple-shuffle"]')).toBeTruthy();
+    expect(select.querySelector('option[value="decision"]')).toBeTruthy();
+  });
+
+  it("moves a model to the auto tab after switching strategy in the routing drawer", async () => {
+    renderPage();
+    const dialog = await openRouting();
+    // 路由设置抽屉允许跨类切换：从简单模型的 simple-shuffle 切到自动类的 decision。
+    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
+    await pickDecisionModel(within(dialog), String(DECISION_UPSTREAM.id));
+    const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+
+    // 保存前先模拟服务端已改成决策策略：PUT 返回后列表刷新即按新策略归类。
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "decision",
+        routing_strategy_args: '{"decision_model_id":21}',
+      },
+    ];
+    fireEvent.click(save);
+    await waitFor(() => expect(callBodies("/admin/service-models/5", "PUT")).toHaveLength(1));
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Routing settings/ })).toBeNull());
+
+    // 抽屉关闭后仍停在简单 Tab：改归自动类的行不在简单 Tab 里。
+    expect(screen.getByTestId("service-model-tab-simple").getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(screen.queryByText("GPT-4o")).toBeNull());
+    expect(screen.getByText("No simple-routing model services yet")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("service-model-tab-auto"));
+    expect(await screen.findByText("GPT-4o")).toBeTruthy();
   });
 
   it("shows the model type column immediately after the name column", async () => {

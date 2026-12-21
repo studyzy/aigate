@@ -499,8 +499,12 @@ export interface RouterStrategyField {
   required?: boolean;
 }
 
+/** 策略分类：simple 不分析请求内容、本地选择候选；auto 按请求内容自动选择候选。 */
+export type StrategyCategory = "simple" | "auto";
+
 export interface RouterStrategy {
   name: string;
+  category: StrategyCategory;
   title: string;
   description?: string;
   fields: RouterStrategyField[];

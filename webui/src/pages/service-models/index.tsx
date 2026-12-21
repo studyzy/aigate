@@ -11,6 +11,7 @@ import type {
   ServiceModelInput,
   ServiceModelTarget,
   ServiceModelTargetInput,
+  StrategyCategory,
 } from "@/api/types";
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
 import { QueryError } from "@/components/ui/QueryError";
@@ -18,6 +19,7 @@ import { Table, type Column } from "@/components/ui/Table";
 import { useToast } from "@/components/ui/Toast";
 import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
+import type { MessageKey } from "@/i18n/en";
 import { api } from "@/lib/api";
 import { modeLabelKey } from "@/lib/modelMode";
 import { parseTokenCount } from "@/lib/tokens";
@@ -54,12 +56,47 @@ const CLASSIFICATION_FREQUENCY_LABEL = {
   per_session: "serviceModels.classificationFrequency.per_session",
 } as const;
 
-// DEFAULT_STRATEGY 是新建下游名时的首选策略。策略目录按名字排序下发，
-// 不能无脑取数组第一项，否则新增策略名排在 simple-shuffle 之前就会悄悄改掉默认值。
-const DEFAULT_STRATEGY = "simple-shuffle";
+// TAB_ORDER 是模型服务页 Tab 的固定顺序与取值（默认简单路由）。
+const TAB_ORDER: StrategyCategory[] = ["simple", "auto"];
 
-function defaultStrategy(strategies: RouterStrategy[]): RouterStrategy | undefined {
-  return strategies.find((s) => s.name === DEFAULT_STRATEGY) ?? strategies[0];
+// TAB_LABEL 是 Tab 的显式文案 key 映射：t() 只接受字面量 key，漏译在编译期发现。
+const TAB_LABEL = {
+  simple: "serviceModels.tab.simple",
+  auto: "serviceModels.tab.auto",
+} as const;
+
+// TAB_HINT_LABEL 与 TAB_EMPTY_LABEL 分别是 Tab 说明与空态（标题 + 描述）的文案 key。
+const TAB_HINT_LABEL = {
+  simple: "serviceModels.tabHint.simple",
+  auto: "serviceModels.tabHint.auto",
+} as const;
+
+const TAB_EMPTY_LABEL: Record<StrategyCategory, { title: MessageKey; description: MessageKey }> = {
+  simple: { title: "serviceModels.emptySimple", description: "serviceModels.emptySimpleHint" },
+  auto: { title: "serviceModels.emptyAuto", description: "serviceModels.emptyAutoHint" },
+};
+
+// DEFAULT_STRATEGY 是新建时各分类的首选策略名。策略目录按名字排序下发，
+// 不能无脑取数组第一项，否则新增策略名排在前面就会悄悄改掉默认值。
+const DEFAULT_STRATEGY: Record<StrategyCategory, string> = {
+  simple: "simple-shuffle",
+  auto: "decision",
+};
+
+// STRATEGY_GROUPS 是策略下拉的分组顺序与组名文案 key（路由设置抽屉按类分组展示）。
+const STRATEGY_GROUPS: { category: StrategyCategory; label: MessageKey }[] = [
+  { category: "simple", label: "serviceModels.tab.simple" },
+  { category: "auto", label: "serviceModels.tab.auto" },
+];
+
+/** defaultStrategy 在给定策略里按分类挑默认策略：优先该类的首选策略名，找不到时取该列表首个。 */
+function defaultStrategy(strategies: RouterStrategy[], category: StrategyCategory): RouterStrategy | undefined {
+  return strategies.find((s) => s.name === DEFAULT_STRATEGY[category]) ?? strategies[0];
+}
+
+/** categoryOf 按策略目录归类模型服务；策略不在目录里时归简单路由，保证模型不消失。 */
+function categoryOf(model: ServiceModel, strategies: RouterStrategy[]): StrategyCategory {
+  return strategies.find((s) => s.name === model.routing_strategy)?.category ?? "simple";
 }
 
 /**
@@ -177,8 +214,8 @@ function parsePriority(raw: string): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
-function emptyForm(strategies: RouterStrategy[]): ServiceModelInput {
-  const strategy = defaultStrategy(strategies);
+function emptyForm(strategies: RouterStrategy[], category: StrategyCategory): ServiceModelInput {
+  const strategy = defaultStrategy(strategies, category);
   return {
     name: "",
     display_name: "",
@@ -227,6 +264,8 @@ export function ServiceModelPage() {
   const [routing, setRouting] = useState<ServiceModel | null>(null);
   const [previewing, setPreviewing] = useState<ServiceModel | null>(null);
   const [busy, setBusy] = useState(false);
+  // tab 是当前分类 Tab（默认简单路由）；模型按策略 category 归类，策略切换即换 Tab。
+  const [tab, setTab] = useState<StrategyCategory>("simple");
 
   const listQuery = useQuery({
     queryKey: ["service-models"],
@@ -239,6 +278,15 @@ export function ServiceModelPage() {
 
   const serviceModels = listQuery.data?.service_models ?? [];
   const strategies = strategiesQuery.data?.strategies ?? [];
+  const tabModels = serviceModels.filter((m) => categoryOf(m, strategies) === tab);
+  // 新建抽屉的策略下拉只列当前 Tab 的策略类。
+  const tabStrategies = strategies.filter((s) => s.category === tab);
+  // 策略目录未到前不能归类（否则自动策略模型会先落到简单 Tab 造成闪烁），与列表加载同口径显示 Spinner。
+  const loading = listQuery.isLoading || strategiesQuery.isLoading;
+
+  function tabCount(category: StrategyCategory): number {
+    return serviceModels.filter((m) => categoryOf(m, strategies) === category).length;
+  }
 
   async function remove(model: ServiceModel) {
     setBusy(true);
@@ -367,7 +415,11 @@ export function ServiceModelPage() {
       <PageHeader
         title={t("serviceModels.title")}
         actions={
-          <Button onClick={() => setCreating(true)} disabled={strategies.length === 0}>
+          <Button
+            onClick={() => setCreating(true)}
+            disabled={tabStrategies.length === 0}
+            data-testid="service-model-new"
+          >
             {t("serviceModels.new")}
           </Button>
         }
@@ -375,26 +427,62 @@ export function ServiceModelPage() {
 
       <p className="mb-3 text-xs text-slate-500">{t("serviceModels.hint")}</p>
 
-      {listQuery.isLoading ? (
+      {loading ? (
         <Spinner label={t("common.loading")} />
       ) : (
-        <Table
-          columns={columns}
-          rows={serviceModels}
-          rowKey={(m) => m.id}
-          empty={
-            <EmptyState
-              title={t("serviceModels.empty")}
-              description={t("serviceModels.emptyHint")}
-              action={<Button onClick={() => setCreating(true)}>{t("serviceModels.new")}</Button>}
-            />
-          }
-        />
+        <>
+          <div role="tablist" aria-label={t("serviceModels.title")} className="mb-1 flex gap-1 border-b border-line">
+            {TAB_ORDER.map((category) => (
+              <button
+                key={category}
+                type="button"
+                role="tab"
+                aria-selected={tab === category}
+                onClick={() => setTab(category)}
+                data-testid={"service-model-tab-" + category}
+                className={
+                  "border-b-2 px-3 py-2 text-sm font-medium " +
+                  (tab === category
+                    ? "border-blue-600 text-blue-700"
+                    : "border-transparent text-slate-500 hover:text-slate-700")
+                }
+              >
+                {t(TAB_LABEL[category])}
+                <span className="ml-1 text-xs text-slate-500">({tabCount(category)})</span>
+              </button>
+            ))}
+          </div>
+          <p className="mb-3 text-xs text-slate-500" data-testid="service-model-tab-hint">
+            {t(TAB_HINT_LABEL[tab])}
+          </p>
+
+          <Table
+            columns={columns}
+            rows={tabModels}
+            rowKey={(m) => m.id}
+            empty={
+              <EmptyState
+                title={t(TAB_EMPTY_LABEL[tab].title)}
+                description={t(TAB_EMPTY_LABEL[tab].description)}
+                action={
+                  <Button
+                    onClick={() => setCreating(true)}
+                    disabled={tabStrategies.length === 0}
+                    data-testid="service-model-empty-new"
+                  >
+                    {t("serviceModels.new")}
+                  </Button>
+                }
+              />
+            }
+          />
+        </>
       )}
 
       {creating ? (
         <NewServiceDrawer
-          strategies={strategies}
+          strategies={tabStrategies}
+          category={tab}
           onClose={() => setCreating(false)}
           onSaved={async () => {
             await client.invalidateQueries({ queryKey: ["service-models"] });
@@ -492,6 +580,14 @@ function StrategyEditor({
 }) {
   const { t } = useI18n();
   const activeStrategy = strategies.find((s) => s.name === strategyName);
+  // 策略下拉按 category 分组（新建抽屉只有单一分类，只会渲染一个 optgroup）。
+  const groups = STRATEGY_GROUPS.map((group) => ({
+    category: group.category,
+    label: t(group.label),
+    items: strategies.filter((s) => s.category === group.category),
+  })).filter((group) => group.items.length > 0);
+  // 策略分组之外（理论不会发生）的策略仍作为普通 option 列出，不丢选择。
+  const ungrouped = strategies.filter((s) => s.category !== "simple" && s.category !== "auto");
 
   return (
     <>
@@ -508,7 +604,16 @@ function StrategyEditor({
           data-testid="service-model-strategy"
           onChange={(e) => onStrategyChange(e.target.value)}
         >
-          {strategies.map((s) => (
+          {groups.map((group) => (
+            <optgroup key={group.category} label={group.label}>
+              {group.items.map((s) => (
+                <option key={s.name} value={s.name}>
+                  {strategyTitle(t, s.name, s.title || s.name)}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+          {ungrouped.map((s) => (
             <option key={s.name} value={s.name}>
               {strategyTitle(t, s.name, s.title || s.name)}
             </option>
@@ -908,10 +1013,13 @@ function TargetDraftEditor({
  */
 function NewServiceDrawer({
   strategies,
+  category,
   onClose,
   onSaved,
 }: {
   strategies: RouterStrategy[];
+  /** category 是当前 Tab 的分类：默认策略按类决定（简单 → simple-shuffle，自动 → decision）。 */
+  category: StrategyCategory;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
@@ -919,8 +1027,10 @@ function NewServiceDrawer({
   const toast = useToast();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState<ServiceModelInput>(() => emptyForm(strategies));
-  const [config, setConfig] = useState<Record<string, unknown>>(() => defaultConfig(defaultStrategy(strategies)));
+  const [form, setForm] = useState<ServiceModelInput>(() => emptyForm(strategies, category));
+  const [config, setConfig] = useState<Record<string, unknown>>(() =>
+    defaultConfig(defaultStrategy(strategies, category)),
+  );
   const [drafts, setDrafts] = useState<TargetDraft[]>([]);
   const { tokenDraft, tokenError, setTokens } = useCapabilityInputs(null);
   // 建服务成功后记下 id：候选边重试时不再重复 POST 服务本身。
