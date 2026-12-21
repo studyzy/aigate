@@ -938,7 +938,9 @@ describe("service model page", () => {
 
   it("renders non-shuffle strategies with their localized title and params", async () => {
     // 决策模型服务归自动 Tab，先切过去再预览。
-    SERVICE_MODELS = [{ ...SERVICE_MODEL, routing_strategy: "decision" }];
+    SERVICE_MODELS = [
+      { ...SERVICE_MODEL, routing_strategy: "decision", routing_strategy_args: '{"decision_model_id":21}' },
+    ];
     renderPage();
     fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
     fireEvent.click(await screen.findByRole("button", { name: "Preview" }));

@@ -448,6 +448,7 @@ export function ServiceModelPage() {
                 }
               >
                 {t(TAB_LABEL[category])}
+                {" "}
                 <span className="ml-1 text-xs text-slate-500">({tabCount(category)})</span>
               </button>
             ))}
