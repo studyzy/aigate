@@ -184,8 +184,8 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 
 索引字段（`cls.go` 的 `clsIndexFields` 是单一事实源）：`id` / `method` / `path` / `model` /
 `api_key_hash` / `error` / `stream` / `truncated` 为 `text`（`stream` / `truncated` 的值为
-`"true"` / `"false"`，CLS 无布尔索引），`status_code` / `latency_ms` 为 `long`。四个正文/头
-字段**不建索引**。`created_at` **也不建索引**：时间范围由 `SearchLog` 的 `From` / `To` 参数
+`"true"` / `"false"`，CLS 无布尔索引），`status_code` / `latency_ms` / `ttft_ms` 为 `long`。
+四个正文/头字段**不建索引**。`created_at` **也不建索引**：时间范围由 `SearchLog` 的 `From` / `To` 参数
 过滤日志时间戳，不走 CQL；它只作为字段写入，供详情接口还原时间。
 
 **检索**：`SearchLog` 显式使用 CQL（`QuerySyntax=1`）。13 个筛选参数转成 CQL：字符串用

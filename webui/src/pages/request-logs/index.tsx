@@ -14,7 +14,7 @@ import type { Column } from "@/components/ui/Table";
 import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
-import { formatDateTime, formatLatency, formatNumber, toLocalInput } from "@/lib/format";
+import { formatDateTime, formatLatency, formatNanos, formatNumber, toLocalInput } from "@/lib/format";
 
 const PAGE_SIZE = 20;
 const POLL_INTERVAL_MS = 5000;
@@ -36,13 +36,6 @@ const FILTER_KEYS: UrlFilterKey[] = [
   "max_latency_ms",
   "q",
 ];
-
-function statusTone(code: number): "green" | "amber" | "red" | "slate" {
-  if (code >= 200 && code < 300) return "green";
-  if (code >= 400 && code < 500) return "amber";
-  if (code >= 500) return "red";
-  return "slate";
-}
 
 // 列表接口的时间边界只认 YYYY-MM-DD 或 RFC3339；datetime-local 的值是本地墙上时间，
 // 按现有页面约定（见 billing/rates.tsx）转成 UTC ISO 字符串，纯日期原样透传。
@@ -183,6 +176,11 @@ export function RequestLogsPage() {
     queryKey: ["keys"],
     queryFn: () => api<{ keys: ApiKey[] }>("/admin/keys"),
   });
+  const settings = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api<{ platform_currency: string }>("/admin/settings"),
+  });
+  const platformCurrency = settings.data?.platform_currency || "CNY";
   const detail = useQuery({
     queryKey: ["request-log-detail", expanded],
     queryFn: () => api<RequestLogDetail>("/admin/request-logs/" + encodeURIComponent(expanded ?? "")),
@@ -206,26 +204,27 @@ export function RequestLogsPage() {
 
   const columns: Column<RequestLogRow>[] = [
     { key: "time", header: t("requestLogs.time"), render: (r) => formatDateTime(r.created_at) },
-    { key: "method", header: t("requestLogs.method"), render: (r) => r.method || "—" },
-    { key: "path", header: t("requestLogs.path"), render: (r) => r.path || "—" },
     { key: "model", header: t("requestLogs.model"), render: (r) => r.model || "—" },
-    {
-      key: "key",
-      header: t("requestLogs.keyHash"),
-      render: (r) => <span className="font-mono text-xs">{r.api_key_hash || "—"}</span>,
-    },
+    // provider 非空表示这一行成功关联到用量日志；缺失时各用量派生列统一显示 —。
+    { key: "promptTokens", header: t("requestLogs.promptTokens"), render: (r) => (r.provider ? formatNumber(r.prompt_tokens) : "—"), className: "tabular-nums" },
+    { key: "completionTokens", header: t("requestLogs.completionTokens"), render: (r) => (r.provider ? formatNumber(r.completion_tokens) : "—"), className: "tabular-nums" },
+    { key: "cacheReadTokens", header: t("requestLogs.cacheReadTokens"), render: (r) => (r.provider ? formatNumber(r.prompt_cache_read_tokens) : "—"), className: "tabular-nums" },
+    { key: "cost", header: t("requestLogs.cost"), render: (r) => (r.provider ? formatNanos(r.cost_platform_nanos, platformCurrency) : "—"), className: "tabular-nums" },
+    { key: "latency", header: t("requestLogs.totalLatency"), render: (r) => formatLatency(r.latency_ms), className: "tabular-nums" },
+    { key: "provider", header: t("requestLogs.provider"), render: (r) => r.provider || "—" },
+    { key: "ttft", header: t("requestLogs.ttft"), render: (r) => (r.stream && r.ttft_ms > 0 ? formatLatency(r.ttft_ms) : "—"), className: "tabular-nums" },
+    { key: "username", header: t("requestLogs.username"), render: (r) => r.username || "—" },
+    { key: "keyName", header: t("requestLogs.keyName"), render: (r) => r.key_name || "—" },
     {
       key: "status",
-      header: t("requestLogs.statusCode"),
-      render: (r) => <Badge tone={statusTone(r.status_code)}>{r.status_code}</Badge>,
+      header: t("requestLogs.status"),
+      render: (r) =>
+        r.status_code >= 200 && r.status_code < 300 ? (
+          <Badge tone="green">{t("requestLogs.success")}</Badge>
+        ) : (
+          <Badge tone={r.status_code >= 500 ? "red" : "amber"}>{r.error || String(r.status_code)}</Badge>
+        ),
     },
-    { key: "latency", header: t("requestLogs.latency"), render: (r) => formatLatency(r.latency_ms), className: "tabular-nums" },
-    {
-      key: "stream",
-      header: t("requestLogs.stream"),
-      render: (r) => (r.stream ? <Badge tone="amber">stream</Badge> : null),
-    },
-    { key: "error", header: t("requestLogs.error"), render: (r) => r.error || "—" },
   ];
 
   return (
@@ -289,7 +288,7 @@ export function RequestLogsPage() {
               <thead className="bg-surface-muted text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                 <tr>
                   {columns.map((c) => (
-                    <th key={c.key} className={"px-4 py-2 " + (c.className ?? "")}>
+                    <th key={c.key} className={"whitespace-nowrap px-4 py-2 " + (c.className ?? "")}>
                       {c.header}
                     </th>
                   ))}
@@ -303,7 +302,7 @@ export function RequestLogsPage() {
                     className={"cursor-pointer " + (expanded === row.id ? "bg-blue-50" : "hover:bg-surface-raised")}
                   >
                     {columns.map((c) => (
-                      <td key={c.key} className={"px-4 py-2 align-middle " + (c.className ?? "")}>
+                      <td key={c.key} className={"whitespace-nowrap px-4 py-2 align-middle " + (c.className ?? "")}>
                         {c.render(row)}
                       </td>
                     ))}

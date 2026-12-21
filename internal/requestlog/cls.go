@@ -95,6 +95,7 @@ var clsIndexFields = []clsIndexField{
 	{Key: "error", Type: "text"},
 	{Key: "status_code", Type: "long"},
 	{Key: "latency_ms", Type: "long"},
+	{Key: "ttft_ms", Type: "long"},
 	{Key: "stream", Type: "text"},
 	{Key: "truncated", Type: "text"},
 }
@@ -112,6 +113,7 @@ const (
 	clsFieldAPIKeyHash      = "api_key_hash"
 	clsFieldStatusCode      = "status_code"
 	clsFieldLatencyMS       = "latency_ms"
+	clsFieldTTFTMS          = "ttft_ms"
 	clsFieldStream          = "stream"
 	clsFieldRequestBody     = "request_body"
 	clsFieldResponseBody    = "response_body"
@@ -364,6 +366,7 @@ func clsEntryFields(e Entry) []pbEntry {
 		{clsFieldAPIKeyHash, e.APIKeyHash},
 		{clsFieldStatusCode, strconv.Itoa(e.StatusCode)},
 		{clsFieldLatencyMS, strconv.Itoa(e.LatencyMS)},
+		{clsFieldTTFTMS, strconv.Itoa(e.TTFTMS)},
 		{clsFieldStream, strconv.FormatBool(e.Stream)},
 		{clsFieldRequestBody, e.RequestBody},
 		{clsFieldResponseBody, e.ResponseBody},

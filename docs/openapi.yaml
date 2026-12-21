@@ -6935,6 +6935,33 @@ components:
         api_key_hash:
           type: string
           description: 凭据 token 的 sha256 hex；绝不存明文
+        username:
+          type: string
+          description: 密钥所属用户名；由管理面按 api_key_hash 关联当前密钥补齐，无法匹配时为空串
+        key_name:
+          type: string
+          description: 密钥名称；由管理面按 api_key_hash 关联当前密钥补齐，无法匹配时为空串
+        prompt_tokens:
+          type: integer
+          format: int64
+          description: 输入 token 数；由对应用量日志补齐，无法匹配时为 0
+        completion_tokens:
+          type: integer
+          format: int64
+          description: 输出 token 数；由对应用量日志补齐，无法匹配时为 0
+        prompt_cache_read_tokens:
+          type: integer
+          format: int64
+          description: 缓存命中 token 数；由对应用量日志补齐，无法匹配时为 0
+        cost_platform_nanos:
+          type: string
+          description: 平台结算币种金额（纳元十进制字符串）；由对应用量日志补齐，无法匹配时为空串
+        provider:
+          type: string
+          description: 服务商；由对应用量日志补齐，无法匹配时为空串
+        ttft_ms:
+          type: integer
+          description: 流式请求首字耗时（毫秒）；非流式或历史行为 0
         status_code:
           type: integer
         latency_ms:
@@ -6948,7 +6975,7 @@ components:
         truncated:
           type: boolean
           description: 任一侧正文超过 1 MiB 采集上限被截断
-      required: [id, created_at, method, path, model, api_key_hash, status_code, latency_ms, stream, error, truncated]
+      required: [id, created_at, method, path, model, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated]
 
     RequestLogDetail:
       type: object
@@ -6967,6 +6994,25 @@ components:
           type: string
         api_key_hash:
           type: string
+        username:
+          type: string
+        key_name:
+          type: string
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        prompt_cache_read_tokens:
+          type: integer
+          format: int64
+        cost_platform_nanos:
+          type: string
+        provider:
+          type: string
+        ttft_ms:
+          type: integer
         status_code:
           type: integer
         latency_ms:
@@ -6989,7 +7035,7 @@ components:
         response_headers:
           type: string
           description: 白名单响应头的 JSON 对象字符串
-      required: [id, created_at, method, path, model, api_key_hash, status_code, latency_ms, stream, error, truncated, request_body, response_body, request_headers, response_headers]
+      required: [id, created_at, method, path, model, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated, request_body, response_body, request_headers, response_headers]
 
     RequestLogs:
       type: object

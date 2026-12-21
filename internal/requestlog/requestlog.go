@@ -38,6 +38,7 @@ type Entry struct {
 	CreatedAt                              time.Time
 	Method, Path, Model, APIKeyHash        string
 	StatusCode, LatencyMS                  int
+	TTFTMS                                 int
 	Stream                                 bool
 	RequestBody, ResponseBody              string
 	RequestHeaders, ResponseHeaders, Error string
@@ -51,6 +52,7 @@ type Row struct {
 	CreatedAt                       time.Time
 	Method, Path, Model, APIKeyHash string
 	StatusCode, LatencyMS           int
+	TTFTMS                          int
 	Stream                          bool
 	Error                           string
 	Truncated                       bool

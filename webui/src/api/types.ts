@@ -601,6 +601,14 @@ export interface RequestLogRow {
   path: string;
   model: string;
   api_key_hash: string;
+  username: string;
+  key_name: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  prompt_cache_read_tokens: number;
+  cost_platform_nanos: string;
+  provider: string;
+  ttft_ms: number;
   status_code: number;
   latency_ms: number;
   stream: boolean;

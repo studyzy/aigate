@@ -2739,6 +2739,14 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
       "path": "/v1/chat/completions",
       "model": "glm-5.1",
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "username": "alice",
+      "key_name": "prod-key",
+      "prompt_tokens": 128,
+      "completion_tokens": 64,
+      "prompt_cache_read_tokens": 0,
+      "cost_platform_nanos": "123000000",
+      "provider": "hai",
+      "ttft_ms": 180,
       "status_code": 200,
       "latency_ms": 512,
       "stream": false,
@@ -2754,7 +2762,11 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 
 无匹配时 `logs` 为 `[]`（不会是 `null`）。两种实现返回同一套字段、同一套筛选与分页
 语义。`created_at` 为 UTC；`error` 仅在 `status_code >= 400` 时填状态归类；
-`truncated` 表示正文在 1 MiB 采集上限处被截断。
+`truncated` 表示正文在 1 MiB 采集上限处被截断。`username` / `key_name` 由管理面按
+`api_key_hash` 关联当前密钥与用户补齐；`prompt_tokens` / `completion_tokens` /
+`prompt_cache_read_tokens` / `cost_platform_nanos` / `provider` 由管理面按完成时间与耗时
+关联对应的用量日志补齐，无法匹配时为空串或 0；`ttft_ms` 是流式请求的首字耗时（毫秒），
+非流式或历史行为 0。
 
 错误码：`400`（参数非法、时间/延迟区间非法或页码超出结果窗口）、`401`（凭据缺失或无效）、
 `403`（非管理员）、`404`（`api_key_id` 指向的密钥不存在时返回 `api key not found`）、
@@ -2775,14 +2787,22 @@ JSON 对象。凭据类头一律不入库。
   "created_at": "2026-11-25T08:12:34.512Z",
   "method": "POST",
   "path": "/v1/chat/completions",
-  "model": "glm-5.1",
-  "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-  "status_code": 200,
-  "latency_ms": 512,
-  "stream": false,
-  "error": "",
-  "truncated": false,
-  "request_body": "{\"model\":\"glm-5.1\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+      "model": "glm-5.1",
+      "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "username": "",
+      "key_name": "",
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "prompt_cache_read_tokens": 0,
+      "cost_platform_nanos": "",
+      "provider": "",
+      "ttft_ms": 0,
+      "status_code": 200,
+      "latency_ms": 512,
+      "stream": false,
+      "error": "",
+      "truncated": false,
+      "request_body": "{\"model\":\"glm-5.1\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
   "response_body": "{\"id\":\"chatcmpl-1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"hello\"}}]}",
   "request_headers": "{\"Content-Type\":[\"application/json\"],\"User-Agent\":[\"openai-python/1.0\"]}",
   "response_headers": "{\"Content-Type\":[\"application/json\"],\"X-AIGate-Request-Id\":[\"0123456789abcdef0123456789abcdef\"]}"

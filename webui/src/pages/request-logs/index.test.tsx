@@ -21,6 +21,8 @@ vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string) =>
     path.startsWith("/admin/keys")
       ? Promise.resolve({ keys: [] })
+      : path === "/admin/settings"
+        ? Promise.resolve({ platform_currency: "CNY" })
       : Promise.resolve({ logs: [], total: 0, page: 1, page_size: 20 }),
   ),
 }));

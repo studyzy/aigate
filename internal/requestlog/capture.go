@@ -93,6 +93,7 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 
 		cw := &captureWriter{w: w, statusCode: http.StatusOK}
 		start := time.Now()
+		cw.start = start
 		next.ServeHTTP(cw, r)
 		latencyMS := int(time.Since(start).Milliseconds())
 
@@ -121,6 +122,7 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 			APIKeyHash:      apiKeyHash,
 			StatusCode:      cw.statusCode,
 			LatencyMS:       latencyMS,
+			TTFTMS:          cw.ttftMS,
 			Stream:          stream,
 			RequestBody:     string(requestBody),
 			ResponseBody:    responseBody,
@@ -233,6 +235,8 @@ type captureWriter struct {
 	w           http.ResponseWriter
 	statusCode  int
 	wroteHeader bool
+	start       time.Time
+	ttftMS      int
 	buf         bytes.Buffer
 	truncated   bool
 }
@@ -249,6 +253,12 @@ func (cw *captureWriter) WriteHeader(code int) {
 }
 
 func (cw *captureWriter) Write(p []byte) (int, error) {
+	if cw.ttftMS == 0 && len(p) > 0 && !cw.start.IsZero() {
+		cw.ttftMS = int(time.Since(cw.start).Milliseconds())
+		if cw.ttftMS == 0 {
+			cw.ttftMS = 1
+		}
+	}
 	if !cw.wroteHeader {
 		cw.WriteHeader(http.StatusOK)
 	}

@@ -446,6 +446,18 @@ func (s *Store) ListUsageLogs(ctx context.Context, f UsageFilter, page, pageSize
 	return logs, total, nil
 }
 
+// ListUsageLogsInWindow 查询时间窗口内的用量明细，供请求日志列表按时间补齐 token、费用与服务商。
+func (s *Store) ListUsageLogsInWindow(ctx context.Context, from, to time.Time) ([]LLMUsageLog, error) {
+	var logs []LLMUsageLog
+	err := s.db.WithContext(ctx).Model(&LLMUsageLog{}).
+		Where("created_at >= ? AND created_at <= ?", from, to).
+		Order("created_at ASC").Find(&logs).Error
+	if err != nil {
+		return nil, fmt.Errorf("list usage logs in window: %w", err)
+	}
+	return logs, nil
+}
+
 // ExportUsageLogs 以 id 游标分批（正序）遍历符合条件的用量明细，每批回调一次；
 // 用于导出流式写出，避免整表载入内存。batch <= 0 时使用默认批大小。
 func (s *Store) ExportUsageLogs(ctx context.Context, f UsageFilter, batch int, fn func([]LLMUsageLog) error) error {

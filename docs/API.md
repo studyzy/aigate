@@ -2925,6 +2925,14 @@ All 13 filter parameters are optional and may be combined; `0` / empty means "no
       "path": "/v1/chat/completions",
       "model": "glm-5.1",
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "username": "alice",
+      "key_name": "prod-key",
+      "prompt_tokens": 128,
+      "completion_tokens": 64,
+      "prompt_cache_read_tokens": 0,
+      "cost_platform_nanos": "123000000",
+      "provider": "hai",
+      "ttft_ms": 180,
       "status_code": 200,
       "latency_ms": 512,
       "stream": false,
@@ -2941,7 +2949,12 @@ All 13 filter parameters are optional and may be combined; `0` / empty means "no
 `logs` is `[]` (never `null`) when nothing matches. Both implementations return the same
 field set and the same filter/pagination semantics. `created_at` is UTC; `error` is a
 status classification only when `status_code >= 400`; `truncated` marks a body cut at the
-1 MiB capture limit.
+1 MiB capture limit. `username` / `key_name` are resolved by the admin plane from
+`api_key_hash` against the current key and user; `prompt_tokens` / `completion_tokens` /
+`prompt_cache_read_tokens` / `cost_platform_nanos` / `provider` are enriched from the
+matching usage log by completion time and latency (empty or `0` when unmatched);
+`ttft_ms` is the streaming first-byte latency in milliseconds and is `0` for
+non-streaming or historical rows.
 
 Errors: `400` (invalid parameter, time/latency range, or page outside the result
 window), `401` (missing/invalid token), `403` (not an admin), `404` (`api key not found`
@@ -2963,14 +2976,22 @@ Path parameter `id` — the 32-character hex request ID from `X-AIGate-Request-I
   "created_at": "2026-11-25T08:12:34.512Z",
   "method": "POST",
   "path": "/v1/chat/completions",
-  "model": "glm-5.1",
-  "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-  "status_code": 200,
-  "latency_ms": 512,
-  "stream": false,
-  "error": "",
-  "truncated": false,
-  "request_body": "{\"model\":\"glm-5.1\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+      "model": "glm-5.1",
+      "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "username": "",
+      "key_name": "",
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "prompt_cache_read_tokens": 0,
+      "cost_platform_nanos": "",
+      "provider": "",
+      "ttft_ms": 0,
+      "status_code": 200,
+      "latency_ms": 512,
+      "stream": false,
+      "error": "",
+      "truncated": false,
+      "request_body": "{\"model\":\"glm-5.1\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
   "response_body": "{\"id\":\"chatcmpl-1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"hello\"}}]}",
   "request_headers": "{\"Content-Type\":[\"application/json\"],\"User-Agent\":[\"openai-python/1.0\"]}",
   "response_headers": "{\"Content-Type\":[\"application/json\"],\"X-AIGate-Request-Id\":[\"0123456789abcdef0123456789abcdef\"]}"

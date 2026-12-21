@@ -207,7 +207,7 @@ which is harder to diagnose than a startup failure.
 Indexed fields (`clsIndexFields` in `cls.go` is the single source of truth): `id` / `method`
 / `path` / `model` / `api_key_hash` / `error` / `stream` / `truncated` are `text` (`stream` /
 `truncated` hold `"true"` / `"false"`; CLS has no boolean index), `status_code` /
-`latency_ms` are `long`. The four body/header fields are **not indexed**. `created_at` is
+`latency_ms` / `ttft_ms` are `long`. The four body/header fields are **not indexed**. `created_at` is
 **also not indexed**: the time range is filtered by `SearchLog`'s `From` / `To` parameters
 (log timestamps), not CQL; it is written only as a field to restore the time for detail.
 

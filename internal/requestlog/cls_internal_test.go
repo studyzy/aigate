@@ -113,6 +113,7 @@ func TestCLSEntryFields(t *testing.T) {
 		APIKeyHash: "h",
 		StatusCode: 200,
 		LatencyMS:  42,
+		TTFTMS:     7,
 		Stream:     true,
 		Truncated:  false,
 	}
@@ -129,6 +130,7 @@ func TestCLSEntryFields(t *testing.T) {
 		clsFieldAPIKeyHash: "h",
 		clsFieldStatusCode: "200",
 		clsFieldLatencyMS:  "42",
+		clsFieldTTFTMS:     "7",
 		clsFieldStream:     "true",
 		clsFieldTruncated:  "false",
 	}

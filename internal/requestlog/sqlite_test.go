@@ -282,7 +282,7 @@ func TestSQLite_InitCreatesOwnTable(t *testing.T) {
 	cols := tableColumns(t, db, "request_logs")
 	for _, want := range []string{
 		"id", "created_at", "method", "path", "model", "api_key_hash",
-		"status_code", "latency_ms", "stream",
+		"status_code", "latency_ms", "ttft_ms", "stream",
 		"request_body", "response_body", "request_headers", "response_headers",
 		"error", "truncated",
 	} {

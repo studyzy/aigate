@@ -49,7 +49,7 @@ const (
 // esRowColumns 是 _search 的 _source 显式列清单：只取 Row 的列，排除四个正文/头列（R8/R15）。
 var esRowColumns = []string{
 	"id", "created_at", "method", "path", "model", "api_key_hash",
-	"status_code", "latency_ms", "stream", "error", "truncated",
+	"status_code", "latency_ms", "ttft_ms", "stream", "error", "truncated",
 }
 
 var (
@@ -79,6 +79,7 @@ type esDoc struct {
 	APIKeyHash      string    `json:"api_key_hash"`
 	StatusCode      int       `json:"status_code"`
 	LatencyMS       int       `json:"latency_ms"`
+	TTFTMS          int       `json:"ttft_ms"`
 	Stream          bool      `json:"stream"`
 	RequestBody     string    `json:"request_body"`
 	ResponseBody    string    `json:"response_body"`
@@ -102,6 +103,7 @@ func esDocFromEntry(e Entry) esDoc {
 		APIKeyHash:      e.APIKeyHash,
 		StatusCode:      e.StatusCode,
 		LatencyMS:       e.LatencyMS,
+		TTFTMS:          e.TTFTMS,
 		Stream:          e.Stream,
 		RequestBody:     e.RequestBody,
 		ResponseBody:    e.ResponseBody,
@@ -122,6 +124,7 @@ func (d esDoc) toRow() Row {
 		APIKeyHash: d.APIKeyHash,
 		StatusCode: d.StatusCode,
 		LatencyMS:  d.LatencyMS,
+		TTFTMS:     d.TTFTMS,
 		Stream:     d.Stream,
 		Error:      d.Error,
 		Truncated:  d.Truncated,
@@ -138,6 +141,7 @@ func (d esDoc) toEntry() Entry {
 		APIKeyHash:      d.APIKeyHash,
 		StatusCode:      d.StatusCode,
 		LatencyMS:       d.LatencyMS,
+		TTFTMS:          d.TTFTMS,
 		Stream:          d.Stream,
 		RequestBody:     d.RequestBody,
 		ResponseBody:    d.ResponseBody,
@@ -275,6 +279,7 @@ func esIndexMapping() ([]byte, error) {
 		"api_key_hash":     {Type: "keyword"},
 		"status_code":      {Type: "integer"},
 		"latency_ms":       {Type: "integer"},
+		"ttft_ms":          {Type: "integer"},
 		"stream":           {Type: "boolean"},
 		"truncated":        {Type: "boolean"},
 		"request_body":     {Type: "text"},

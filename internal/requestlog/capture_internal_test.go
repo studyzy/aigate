@@ -517,6 +517,25 @@ func TestCapture_ModelAndStream(t *testing.T) {
 	}
 }
 
+// TestCapture_TTFT：流式请求首次写出数据时记录首字耗时。
+func TestCapture_TTFT(t *testing.T) {
+	var sink recordingSink
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: first\n\n"))
+	})
+	req := newCaptureRequest("/v1/chat/completions", []byte(`{"model":"gpt-4o","stream":true}`))
+	Middleware(next, &sink).ServeHTTP(httptest.NewRecorder(), req)
+
+	e := singleEntry(t, &sink)
+	if !e.Stream {
+		t.Fatal("Stream = false, want true")
+	}
+	if e.TTFTMS <= 0 {
+		t.Fatalf("TTFTMS = %d, want positive", e.TTFTMS)
+	}
+}
+
 // TestCapture_ReusesPresetRequestID：外层中间件（如日志回调）已设置请求 ID 时复用同一 ID，
 // 未预设或预设空串时自行生成 32 位 hex；响应头以实际写出时的快照为准。
 func TestCapture_ReusesPresetRequestID(t *testing.T) {

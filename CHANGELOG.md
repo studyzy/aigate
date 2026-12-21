@@ -61,6 +61,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GET /v1/models.mode`. The provider drawer's protocol selector is relabelled
   "Protocol type" so "Model type" now unambiguously means the derived `mode` column.
 
+- **Request-log list columns.** The request-logs console table is reorganised into
+  12 columns (time, model, input/output/cache-hit tokens, cost, total latency, provider,
+  TTF, username, key name, status); method, path, key hash, stream and error columns are
+  dropped from the table, and status shows success or the error classification. Rows gain
+  `username` / `key_name` (resolved from `api_key_hash`), `prompt_tokens` /
+  `completion_tokens` / `prompt_cache_read_tokens` / `cost_platform_nanos` / `provider`
+  (enriched from the matching usage log by completion time and latency), and `ttft_ms`.
+  `ttft_ms` is a new `requestlog.Entry` / `Row` field captured as the streaming
+  first-byte latency and persisted by the sqlite, ES and CLS plugins.
+
 ### ⚠️ Breaking
 
 **The model tables are merged back into a single `ai_model` table, and downstream candidates

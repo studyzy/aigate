@@ -574,7 +574,7 @@ func TestES_InitCreatesMapping(t *testing.T) {
 		"id": "keyword", "created_at": "date_nanos",
 		"method": "keyword", "path": "keyword", "model": "keyword",
 		"api_key_hash": "keyword", "status_code": "integer",
-		"latency_ms": "integer", "stream": "boolean", "truncated": "boolean",
+		"latency_ms": "integer", "ttft_ms": "integer", "stream": "boolean", "truncated": "boolean",
 		"request_body": "text", "response_body": "text",
 		"request_headers": "text", "response_headers": "text", "error": "text",
 	}
@@ -674,7 +674,7 @@ func TestES_SearchFilters(t *testing.T) {
 	base := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	e1 := makeEntry("s1", base.Add(time.Hour))
 	e2 := makeEntry("s2", base.Add(2*time.Hour))
-	e2.Model, e2.StatusCode, e2.LatencyMS, e2.Stream = "m-special", 429, 250, true
+	e2.Model, e2.StatusCode, e2.LatencyMS, e2.TTFTMS, e2.Stream = "m-special", 429, 250, 17, true
 	e3 := makeEntry("s3", base.Add(3*time.Hour))
 	if err := p.Write(ctx, []requestlog.Entry{e1, e2, e3}); err != nil {
 		t.Fatalf("Write 失败：%v", err)
@@ -696,7 +696,7 @@ func TestES_SearchFilters(t *testing.T) {
 		t.Errorf("默认排序 IDs = %v，期望 [s3 s2 s1]", gotIDs)
 	}
 	row := all.Rows[1] // s2
-	if row.Model != "m-special" || row.StatusCode != 429 || row.LatencyMS != 250 || !row.Stream ||
+	if row.Model != "m-special" || row.StatusCode != 429 || row.LatencyMS != 250 || row.TTFTMS != 17 || !row.Stream ||
 		!row.CreatedAt.Equal(e2.CreatedAt) || row.APIKeyHash != e2.APIKeyHash {
 		t.Errorf("_source → Row 字段映射不一致：%+v", row)
 	}
@@ -862,7 +862,7 @@ func TestES_SearchFilters(t *testing.T) {
 		t.Error("track_total_hits 应为 true")
 	}
 	wantCols := []string{"id", "created_at", "method", "path", "model", "api_key_hash",
-		"status_code", "latency_ms", "stream", "error", "truncated"}
+		"status_code", "latency_ms", "ttft_ms", "stream", "error", "truncated"}
 	for _, col := range wantCols {
 		if !slices.Contains(body.Source, col) {
 			t.Errorf("_source 缺少列 %s：%v", col, body.Source)
