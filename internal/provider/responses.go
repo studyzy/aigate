@@ -203,7 +203,9 @@ func responsesProbeReply(body []byte) (ProbeOutcome, error) {
 //
 // 映射：messages → input（system/developer 提升为 instructions，其余转 item）、
 // max_tokens/max_completion_tokens → max_output_tokens、response_format → text.format、
-// 嵌套 tool → 扁平 tool。Responses 不需要 stream_options；store 恒为 false。
+// reasoning_effort → reasoning.effort、嵌套 tool → 扁平 tool。
+// Responses 不需要 stream_options 与 thinking（后者是 Anthropic 参数）；
+// store 恒为 false。
 func buildResponsesRequest(model string, reqBody []byte, stream bool) ([]byte, error) {
 	var chat map[string]interface{}
 	if err := json.Unmarshal(reqBody, &chat); err != nil {
@@ -251,6 +253,17 @@ func buildResponsesRequest(model string, reqBody []byte, stream bool) ([]byte, e
 	if v, ok := chat["tools"]; ok {
 		req["tools"] = flattenResponsesTools(v)
 	}
+
+	// reasoning_effort → reasoning.effort：Responses 顶层没有 reasoning_effort，
+	// 原样透传会被上游以 unknown field 拒绝。已显式给出 reasoning 时以 reasoning 为准，
+	// 只丢弃 reasoning_effort；thinking 是 Anthropic 参数，chat→Responses 不翻译。
+	if v, ok := chat["reasoning_effort"]; ok {
+		if _, hasReasoning := req["reasoning"]; !hasReasoning {
+			req["reasoning"] = map[string]interface{}{"effort": v}
+		}
+		delete(req, "reasoning_effort")
+	}
+	delete(req, "thinking")
 
 	// Responses 不需要 stream_options；流式只下发 stream。
 	delete(req, "stream_options")
