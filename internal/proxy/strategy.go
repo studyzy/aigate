@@ -98,7 +98,7 @@ type RouteResult struct {
 // 加策略时前端无需改动，只要字段类型是已支持的几种之一。
 type StrategyConfigField struct {
 	Key         string   `json:"key"`
-	Type        string   `json:"type"` // string | int | bool | enum | model | json
+	Type        string   `json:"type"` // string | int | bool | enum | model | json | keyword_rules
 	Title       string   `json:"title"`
 	Description string   `json:"description,omitempty"`
 	Default     any      `json:"default,omitempty"`
@@ -107,11 +107,23 @@ type StrategyConfigField struct {
 	Max         *int     `json:"max,omitempty"`
 	// Required 表示该字段必须显式给出。
 	Required bool `json:"required,omitempty"`
+	// ModelMode 仅对 type=model 的字段有意义：限定可选上游模型的 mode（chat / decisions），
+	// 前端据此过滤上游模型目录。未设置表示不限定。
+	ModelMode string `json:"model_mode,omitempty"`
 }
+
+// 策略分类（StrategyDescriptor.Category）：前端按分类把策略归到「简单路由」或「自动路由」页签。
+const (
+	// StrategyCategorySimple 表示不依赖请求内容、只按候选/权重的简单路由。
+	StrategyCategorySimple = "simple"
+	// StrategyCategoryAuto 表示按请求内容（决策模型 / 大模型 / 关键字）选择候选的自动路由。
+	StrategyCategoryAuto = "auto"
+)
 
 // StrategyDescriptor 是对外描述一种策略（管理面 GET /admin/service-models/strategies）。
 type StrategyDescriptor struct {
 	Name        string                `json:"name"`
+	Category    string                `json:"category"` // simple | auto
 	Title       string                `json:"title"`
 	Description string                `json:"description,omitempty"`
 	Fields      []StrategyConfigField `json:"fields"`

@@ -99,11 +99,13 @@ func (decisionStrategy) Describe() StrategyDescriptor {
 	min1 := 1
 	return StrategyDescriptor{
 		Name:        strategyDecision,
+		Category:    StrategyCategoryAuto,
 		Title:       "Decision model routing",
 		Description: "Asks a decision model which candidate is the cheapest that can still handle the request.",
 		Fields: []StrategyConfigField{
 			{Key: "decision_model_id", Type: "model", Title: "Decision model",
-				Description: "An ai_model row whose protocol_type is a decision protocol.", Required: true},
+				Description: "An ai_model row whose protocol_type is a decision protocol.", Required: true,
+				ModelMode: "decisions"},
 			{Key: "max_candidates", Type: "int", Title: "Max candidates",
 				Description: "Candidates beyond this are truncated by ascending price.", Default: decisionDefaults.MaxCandidates, Min: &min1},
 			{Key: "short_circuit_enabled", Type: "bool", Title: "Short-circuit simple requests",

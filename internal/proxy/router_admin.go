@@ -42,6 +42,7 @@ func (h *Handler) List() []dto.RouterStrategy {
 		}
 		out = append(out, dto.RouterStrategy{
 			Name:        d.Name,
+			Category:    d.Category,
 			Title:       d.Title,
 			Description: d.Description,
 			Fields:      fields,
