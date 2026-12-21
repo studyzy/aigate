@@ -36,6 +36,7 @@ const (
 	ModelTypeGemini     = protocol.TypeGeminiGenerateContent // Google Gemini（URL 含 /v1beta，转发时拼 /models/{model}:generateContent）
 	ModelTypeEmbeddings = protocol.TypeOpenAIEmbeddings      // OpenAI 兼容嵌入（URL 含 /v1，转发时拼 /embeddings）
 	ModelTypeImages     = protocol.TypeOpenAIImages          // OpenAI 兼容生图（URL 含 /v1，转发时拼 /images/generations）
+	ModelTypeRerank     = protocol.TypeCohereRerank          // Cohere/OpenRouter 风格重排（URL 含 /v1，转发时拼 /rerank）
 )
 
 // 计费口径（ai_model.billing_mode，仅 up 行使用）。

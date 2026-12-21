@@ -35,6 +35,8 @@ const (
 	TypeOpenAIEmbeddings = "openai-embeddings"
 	// TypeOpenAIImages 是 OpenAI 兼容生图协议（URL 含 /v1，转发时拼 /images/generations）。
 	TypeOpenAIImages = "openai-images"
+	// TypeCohereRerank 是 Cohere/OpenRouter 风格的重排兼容协议（URL 含 /v1，转发时拼 /rerank）。
+	TypeCohereRerank = "cohere-rerank"
 )
 
 // DecisionFormat 标识上游决策协议说哪种线上格式。

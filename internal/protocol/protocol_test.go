@@ -50,3 +50,14 @@ func TestOpenAIImagesTypeConstant(t *testing.T) {
 		t.Fatalf("model_type 超出 ai_model.protocol_type 的 VARCHAR(32): %d", len(protocol.TypeOpenAIImages))
 	}
 }
+
+// TestCohereRerankTypeConstant 钉死 cohere-rerank 的字面量与 VARCHAR(32) 上限：
+// 它同时出现在 ai_model.protocol_type 落库值、管理面白名单与文档三处。
+func TestCohereRerankTypeConstant(t *testing.T) {
+	if protocol.TypeCohereRerank != "cohere-rerank" {
+		t.Fatalf("TypeCohereRerank = %q", protocol.TypeCohereRerank)
+	}
+	if len(protocol.TypeCohereRerank) > 32 {
+		t.Fatalf("model_type 超出 ai_model.protocol_type 的 VARCHAR(32): %d", len(protocol.TypeCohereRerank))
+	}
+}
