@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-import { createCredential, createCredentialInDialog, createDecisionModel, login, providerModelID } from "./helpers";
+import {
+  createCredential,
+  createCredentialInDialog,
+  createDecisionModel,
+  login,
+  openAutoNewService,
+  openModelServices,
+  providerModelID,
+} from "./helpers";
 
 test("guides an empty install to a working key", async ({ page, request }) => {
   await login(page);
@@ -39,14 +47,12 @@ test("guides an empty install to a working key", async ({ page, request }) => {
     credentialID: await createCredential(request, "e2e-decision-cred"),
   });
 
-  await page.getByRole("link", { name: "Model services" }).click();
-  await expect(page.getByRole("heading", { name: "Model services" })).toBeVisible();
-  await page.getByRole("button", { name: "New model service" }).click();
-  const serviceDialog = page.getByRole("dialog", { name: "New model service" });
+  // 新建默认策略按 Tab 分类决定：这个用例要走 decision（自动路由），先切到自动 Tab。
+  await openModelServices(page);
+  const serviceDialog = await openAutoNewService(page);
   await serviceDialog.getByTestId("service-model-name").fill("e2e-chat");
   await serviceDialog.getByTestId("service-model-display-name").fill("E2E chat");
-  // 新建默认策略是 simple-shuffle；这个用例要走 decision 的决策模型字段。
-  await serviceDialog.getByTestId("service-model-strategy").selectOption("decision");
+  await expect(serviceDialog.getByTestId("service-model-strategy")).toHaveValue("decision");
   await serviceDialog.getByTestId("strategy-field-decision_model_id").selectOption(String(decisionModelID));
   await serviceDialog.getByRole("button", { name: "Save" }).click();
   await expect(serviceDialog).toHaveCount(0);

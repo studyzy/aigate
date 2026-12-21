@@ -9,6 +9,32 @@ export async function login(page: Page) {
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
 }
 
+/**
+ * openModelServices 进入模型服务页并切到自动路由 Tab。
+ *
+ * 页面默认停在简单路由 Tab，而 e2e 夹具（seed / createServiceModel）建的都是
+ * decision 策略服务，归自动路由；不切 Tab 既看不到这些行，也点不到自动类策略的新建表单。
+ */
+export async function openModelServices(page: Page) {
+  await page.getByRole("link", { name: "Model services" }).click();
+  await expect(page.getByRole("heading", { name: "Model services" })).toBeVisible();
+  await page.getByRole("tab", { name: /^Auto routing/ }).click();
+  await expect(page.getByRole("tab", { name: /^Auto routing/ })).toHaveAttribute("aria-selected", "true");
+}
+
+/**
+ * openAutoNewService 在自动路由 Tab 打开新建抽屉。
+ *
+ * 自动 Tab 为空时页头按钮与空态入口按钮同名（New model service），按 testid 只取页头按钮。
+ * 新建按钮在策略目录加载完前是禁用的（没有策略就配不出表单），等按钮可用再点。
+ */
+export async function openAutoNewService(page: Page) {
+  const button = page.getByTestId("service-model-new");
+  await expect(button).toBeEnabled();
+  await button.click();
+  return page.getByRole("dialog", { name: "New model service" });
+}
+
 /** createCredentialInDialog 在供应商抽屉里新建凭据并等待其自动勾选。 */
 export async function createCredentialInDialog(page: Page, name: string) {
   await page.getByRole("button", { name: "New credential" }).click();
