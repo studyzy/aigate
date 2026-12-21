@@ -486,10 +486,12 @@ export interface BuildInfo {
 /** 关联边作用域：越具体越优先（key > user > group > global）。 */
 export type RouterScope = "global" | "group" | "user" | "key";
 
-/** 策略配置字段；type 决定控件类型（string/int/bool/enum/model/json）。 */
+/** 策略配置字段；type 决定控件类型（string/int/bool/enum/model/json/keyword_rules）。 */
 export interface RouterStrategyField {
   key: string;
-  type: "string" | "int" | "bool" | "enum" | "model" | "json";
+  type: "string" | "int" | "bool" | "enum" | "model" | "json" | "keyword_rules";
+  /** 仅 type=model 有意义：上游目录按该 mode 过滤（chat / decisions）。 */
+  model_mode?: "chat" | "decisions";
   title: string;
   description?: string;
   default?: unknown;

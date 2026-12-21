@@ -69,6 +69,42 @@ const STRATEGY_MESSAGES: Record<string, StrategyMessages> = {
       },
     },
   },
+  llm: {
+    title: "strategy.llm.title",
+    description: "strategy.llm.description",
+    fields: {
+      llm_model_id: {
+        title: "strategy.llm.field.llm_model_id.title",
+        description: "strategy.llm.field.llm_model_id.description",
+      },
+      max_candidates: {
+        title: "strategy.llm.field.max_candidates.title",
+        description: "strategy.llm.field.max_candidates.description",
+      },
+      max_chars: {
+        title: "strategy.llm.field.max_chars.title",
+        description: "strategy.llm.field.max_chars.description",
+      },
+      timeout_ms: {
+        title: "strategy.llm.field.timeout_ms.title",
+        description: "strategy.llm.field.timeout_ms.description",
+      },
+      cooldown_seconds: {
+        title: "strategy.llm.field.cooldown_seconds.title",
+        description: "strategy.llm.field.cooldown_seconds.description",
+      },
+    },
+  },
+  keyword: {
+    title: "strategy.keyword.title",
+    description: "strategy.keyword.description",
+    fields: {
+      rules: {
+        title: "strategy.keyword.field.rules.title",
+        description: "strategy.keyword.field.rules.description",
+      },
+    },
+  },
   "least-busy": {
     title: "strategy.least-busy.title",
     description: "strategy.least-busy.description",

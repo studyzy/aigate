@@ -1263,9 +1263,6 @@ function CapabilityFields({
   );
 }
 
-/** 决策协议白名单：与后端 provider.IsDecisionModelType 对齐（openai-decisions / systemone）。 */
-const DECISION_PROTOCOLS = ["openai-decisions", "systemone"];
-
 /** upstreamLabel 是上游模型下拉与卡片共用的展示名：模型名 · 凭据 · (#id)。 */
 function upstreamLabel(model: ProviderModel, credential: string): string {
   return (model.model_name || model.model_id) + (credential ? " · " + credential : "") + " (#" + model.id + ")";
@@ -1441,26 +1438,27 @@ function WeightsEditor({
 }
 
 /**
- * DecisionModelSelect 是 model 类型字段的下拉：只列决策协议的上游行。
+ * ModelSelect 是 model 类型字段的下拉：按字段声明的 model_mode 过滤上游目录（缺省 decisions）。
  *
  * 选项值仍是 provider_model_id 的字符串（与其它字段的表单态一致：空串表示未选，
- * 必填判空与提交时 Number() 归一的既有口径都由上层处理）。
- * 没有决策协议的上游时给出空态提示，而不是让用户面对一个永远选不出来的必填项。
+ * 必填判空与提交时 Number() 归一的既有口径都由上层处理）。目录外的已保存值不额外渲染
+ * option，值仍留在表单态。没有符合要求的上游时给出空态提示，而不是让用户面对一个
+ * 永远选不出来的必填项。
  */
-function DecisionModelSelect({
+function ModelSelect({
   fieldKey,
+  modelMode,
   value,
   onChange,
 }: {
   fieldKey: string;
+  modelMode?: "chat" | "decisions";
   value: unknown;
   onChange: (v: unknown) => void;
 }) {
   const { t } = useI18n();
   const catalog = useUpstreamCatalog();
-  const decisionModels = catalog.models.filter(
-    (m) => m.kind !== "down" && DECISION_PROTOCOLS.includes(m.protocol_type),
-  );
+  const models = catalog.models.filter((m) => m.kind !== "down" && m.mode === (modelMode ?? "decisions"));
   const current = String(value ?? "");
   const hasCurrent = current !== "" && Number(current) > 0;
 
@@ -1471,17 +1469,17 @@ function DecisionModelSelect({
         onChange={(e) => onChange(e.target.value)}
         data-testid={"strategy-field-" + fieldKey}
       >
-        <option value="">{t("serviceModels.decisionModel.placeholder")}</option>
-        {decisionModels.map((m) => (
+        <option value="">{t("serviceModels.modelSelect.placeholder")}</option>
+        {models.map((m) => (
           <option key={m.id} value={String(m.id)}>
             #{m.id} · {m.model_name || m.model_id}
             {catalog.credentialLabel.get(m.id) ? " · " + catalog.credentialLabel.get(m.id) : ""}
           </option>
         ))}
       </Select>
-      {!catalog.isLoading && decisionModels.length === 0 ? (
-        <p className="mt-1 text-xs text-amber-600" data-testid="decision-model-empty">
-          {t("serviceModels.decisionModel.empty")}
+      {!catalog.isLoading && models.length === 0 ? (
+        <p className="mt-1 text-xs text-amber-600" data-testid="model-select-empty">
+          {t("serviceModels.modelSelect.empty")}
         </p>
       ) : null}
     </>
@@ -1568,11 +1566,16 @@ function StrategyFieldInput({
   }
 
   if (field.type === "model") {
-    // model 类型指上游 provider model ID（决策模型是站点级直连，不经下游名），
-    // 下拉里只列决策协议的 ai_model 行，避免手抄 ID 选错协议。
+    // model 类型指上游 provider model ID（判定模型是站点级直连，不经下游名），
+    // 下拉按字段声明的 model_mode 过滤 ai_model 行，避免手抄 ID 选错协议族。
     return (
       <Field label={title} hint={description}>
-        <DecisionModelSelect fieldKey={field.key} value={value} onChange={onChange} />
+        <ModelSelect
+          fieldKey={field.key}
+          modelMode={field.model_mode}
+          value={value}
+          onChange={onChange}
+        />
       </Field>
     );
   }

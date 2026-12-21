@@ -50,6 +50,7 @@ const UPSTREAM: ProviderModel = {
   url: "https://api.openai.com/v1",
   credential_id: 1,
   protocol_type: "openai-completions",
+  mode: "chat",
   billing_mode: "per_token",
   custom_http_headers: null,
   quota_day: 0,
@@ -84,9 +85,35 @@ const STRATEGIES: RouterStrategy[] = [
     title: "Decision model routing",
     description: "",
     fields: [
-      { key: "decision_model_id", type: "model", title: "Decision model", required: true },
+      {
+        key: "decision_model_id",
+        type: "model",
+        model_mode: "decisions",
+        title: "Decision model",
+        required: true,
+      },
       { key: "max_candidates", type: "int", title: "Max candidates", default: 8 },
       { key: "short_circuit_enabled", type: "bool", title: "Short circuit", default: true },
+    ],
+  },
+  {
+    name: "keyword",
+    category: "auto",
+    title: "Keyword routing",
+    description: "",
+    fields: [{ key: "rules", type: "keyword_rules", title: "Keyword rules", required: true }],
+  },
+  {
+    name: "llm",
+    category: "auto",
+    title: "LLM routing",
+    description: "",
+    fields: [
+      { key: "llm_model_id", type: "model", model_mode: "chat", title: "LLM model", required: true },
+      { key: "max_candidates", type: "int", title: "Max candidates", default: 8 },
+      { key: "max_chars", type: "int", title: "Prompt budget (chars)", default: 8000 },
+      { key: "timeout_ms", type: "int", title: "Routing timeout (ms)", default: 3000 },
+      { key: "cooldown_seconds", type: "int", title: "Circuit cooldown (s)", default: 30 },
     ],
   },
   {
@@ -109,7 +136,7 @@ let UPSTREAMS: ProviderModel[] = [];
 let TARGETS_PENDING = false;
 let TARGETS_ERROR = false;
 
-// DECISION_UPSTREAM 是决策协议的上游行：决策模型下拉只列决策协议，普通 #9 选不到。
+// DECISION_UPSTREAM 是决策协议的上游行：决策模型下拉只列 decisions 模式的行，普通 #9 选不到。
 const DECISION_UPSTREAM: ProviderModel = {
   ...UPSTREAM,
   id: 21,
@@ -117,6 +144,7 @@ const DECISION_UPSTREAM: ProviderModel = {
   model_name: "Decision Judge",
   credential_id: 0,
   protocol_type: "openai-decisions",
+  mode: "decisions",
 };
 
 vi.mock("@/lib/api", () => ({
@@ -545,8 +573,24 @@ describe("service model page", () => {
   it("lists only decision-protocol rows in the decision model picker", async () => {
     UPSTREAMS = [
       UPSTREAM,
-      { ...UPSTREAM, id: 21, model_id: "decider", model_name: "Decision Judge", credential_id: 0, protocol_type: "openai-decisions" },
-      { ...UPSTREAM, id: 22, model_id: "sysone", model_name: "System One", credential_id: 1, protocol_type: "systemone" },
+      {
+        ...UPSTREAM,
+        id: 21,
+        model_id: "decider",
+        model_name: "Decision Judge",
+        credential_id: 0,
+        protocol_type: "openai-decisions",
+        mode: "decisions",
+      },
+      {
+        ...UPSTREAM,
+        id: 22,
+        model_id: "sysone",
+        model_name: "System One",
+        credential_id: 1,
+        protocol_type: "systemone",
+        mode: "decisions",
+      },
       { ...UPSTREAM, id: 23, model_id: "resp", model_name: "Responses", credential_id: 1, protocol_type: "openai-responses" },
     ];
     renderPage();
@@ -555,7 +599,7 @@ describe("service model page", () => {
 
     const select = (await within(dialog).findByTestId("strategy-field-decision_model_id")) as HTMLSelectElement;
     expect(select.tagName).toBe("SELECT");
-    // 只有两种决策协议（openai-decisions / systemone）的行入选；普通 chat 与 responses 不出现。
+    // 只列 decisions 模式的行；普通 chat 与 responses 不出现。
     await waitFor(() => {
       const values = Array.from(select.options)
         .map((o) => o.value)
@@ -579,13 +623,52 @@ describe("service model page", () => {
     });
   });
 
+  it("lists only chat rows for the llm model picker", async () => {
+    UPSTREAMS = [
+      UPSTREAM,
+      {
+        ...UPSTREAM,
+        id: 21,
+        model_id: "decider",
+        model_name: "Decision Judge",
+        credential_id: 0,
+        protocol_type: "openai-decisions",
+        mode: "decisions",
+      },
+      {
+        ...UPSTREAM,
+        id: 22,
+        model_id: "sysone",
+        model_name: "System One",
+        credential_id: 1,
+        protocol_type: "systemone",
+        mode: "decisions",
+      },
+    ];
+    renderPage();
+    const dialog = await openNewDrawer("auto");
+    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "llm" } });
+
+    const select = (await within(dialog).findByTestId("strategy-field-llm_model_id")) as HTMLSelectElement;
+    expect(select.tagName).toBe("SELECT");
+    // llm_model_id 的 model_mode 是 chat：只列 chat 模式的行，决策行不出现。
+    await waitFor(() => {
+      const values = Array.from(select.options)
+        .map((o) => o.value)
+        .filter((v) => v !== "");
+      expect(values).toEqual(["9"]);
+    });
+    expect(select.querySelector('option[value="21"]')).toBeNull();
+    expect(select.querySelector('option[value="22"]')).toBeNull();
+  });
+
   it("explains an empty decision model list and keeps Save blocked", async () => {
     UPSTREAMS = [UPSTREAM];
     renderPage();
     const dialog = await openNewDrawer("auto");
     fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-no-decision" } });
 
-    expect(await within(dialog).findByTestId("decision-model-empty")).toBeTruthy();
+    expect(await within(dialog).findByTestId("model-select-empty")).toBeTruthy();
     const select = within(dialog).getByTestId("strategy-field-decision_model_id") as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.value)).toEqual([""]);
     expect((within(dialog).getByTestId("service-model-save") as HTMLButtonElement).disabled).toBe(true);
@@ -951,6 +1034,40 @@ describe("service model page", () => {
     expect(strategy.textContent).not.toContain("Routing Weights");
   });
 
+  it("shows llm and keyword strategy titles and params in the preview diagram", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "llm",
+        routing_strategy_args: '{"llm_model_id":9,"max_candidates":4}',
+      },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    const dialog = await screen.findByRole("dialog", { name: "Preview routing" });
+    const strategy = await within(dialog).findByTestId("preview-strategy");
+    expect(strategy.textContent).toContain("LLM routing");
+    expect(strategy.textContent).toContain("LLM model");
+  });
+
+  it("shows keyword strategy title and params in the preview diagram", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "keyword",
+        routing_strategy_args: '{"rules":[{"keywords":["python","代码"],"provider_model_id":9}]}',
+      },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    const dialog = await screen.findByRole("dialog", { name: "Preview routing" });
+    const strategy = await within(dialog).findByTestId("preview-strategy");
+    expect(strategy.textContent).toContain("Keyword routing");
+    expect(strategy.textContent).toContain("Keyword rules");
+  });
+
   it("localizes the diagram labels in Chinese", async () => {
     setLang("zh-CN");
     renderPage();
@@ -1042,6 +1159,30 @@ describe("service model page", () => {
       within(dialog).getByText("由决策模型判断哪个候选最便宜且仍能处理该请求。"),
     ).toBeTruthy();
     expect(within(dialog).getByTestId("service-model-required-hint").textContent).toContain("决策模型");
+  });
+
+  it("localizes llm and keyword strategies in the auto routing tab", async () => {
+    setLang("zh-CN");
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const button = await screen.findByTestId("service-model-new");
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "新建模型服务" });
+
+    const select = within(dialog).getByTestId("service-model-strategy") as HTMLSelectElement;
+    const optionTexts = Array.from(select.options).map((o) => o.textContent);
+    expect(optionTexts).toEqual(expect.arrayContaining(["大模型路由", "关键字路由"]));
+
+    // llm：字段标题与说明走显式映射。
+    fireEvent.change(select, { target: { value: "llm" } });
+    expect(within(dialog).getByText("大模型")).toBeTruthy();
+    expect(within(dialog).getByText("最大候选数")).toBeTruthy();
+    expect(within(dialog).getByTestId("service-model-required-hint").textContent).toContain("大模型");
+
+    // keyword：Task 8 前 rules 落入默认文本输入，但标题必须已是本地化文案。
+    fireEvent.change(select, { target: { value: "keyword" } });
+    expect(within(dialog).getByText("关键字规则")).toBeTruthy();
   });
 
   it("uses the routing settings title in Chinese", async () => {
