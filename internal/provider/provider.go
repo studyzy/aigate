@@ -190,6 +190,17 @@ type Provider interface {
 		reqBody []byte,
 		customHeaders map[string]string,
 	) (result *CompletionResult, statusCode int, err error)
+
+	// Rerank sends a non-streaming Cohere-compatible rerank request and returns
+	// the raw JSON response body plus parsed usage. Only the OpenAI-compatible
+	// implementation backing cohere-rerank supports it; the others return
+	// ErrRerankNotSupported.
+	Rerank(
+		ctx context.Context,
+		apiKey, apiBase, model string,
+		reqBody []byte,
+		customHeaders map[string]string,
+	) (result *CompletionResult, statusCode int, err error)
 }
 
 // richErrorf 用英文文案替换上游实现里的 i18n 文案，并通过 %w 把 base 保留在
@@ -228,6 +239,10 @@ func GetProvider(modelType string) Provider {
 	case protocol.TypeOpenAIImages:
 		// 生图协议只有 OpenAI 兼容实现（转发时拼 /images/generations，供 ImageGenerations 用）；
 		// chat 入口已在协议守卫拒绝它，显式登记以免依赖 default 兜底。
+		return &OpenAIProvider{}
+	case protocol.TypeCohereRerank:
+		// 重排协议只有 OpenAI 兼容实现（转发时拼 /rerank，供 Rerank 用）；
+		// rerank 入口守卫保证只有该协议会走到这里。
 		return &OpenAIProvider{}
 	default:
 		return &OpenAIProvider{}

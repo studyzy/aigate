@@ -308,3 +308,13 @@ func (p *GeminiProvider) ImageGenerations(
 ) (*CompletionResult, int, error) {
 	return nil, 0, ErrImageGenerationNotSupported
 }
+
+// Rerank 不支持该协议的重排请求（/v1/rerank 只接受 cohere-rerank 模型）。
+func (p *GeminiProvider) Rerank(
+	ctx context.Context,
+	apiKey, apiBase, model string,
+	reqBody []byte,
+	customHeaders map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrRerankNotSupported
+}
