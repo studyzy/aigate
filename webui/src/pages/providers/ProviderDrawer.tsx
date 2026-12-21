@@ -412,6 +412,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
               {modelType === "systemone" ? <option value="systemone">systemone</option> : null}
               <option value="openai-embeddings">openai-embeddings</option>
               <option value="openai-images">openai-images</option>
+              <option value="cohere-rerank">cohere-rerank</option>
             </Select>
           </Field>
 

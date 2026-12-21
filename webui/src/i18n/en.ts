@@ -27,6 +27,7 @@ export const en = {
   "provider.mode.decisions": "Decisions",
   "provider.mode.embedding": "Embedding",
   "provider.mode.chat": "Chat",
+  "provider.mode.rerank": "Rerank",
   "provider.existingModels": "Existing models ({count})",
   "provider.existing": "already added",
   "provider.credentialList": "Credentials",

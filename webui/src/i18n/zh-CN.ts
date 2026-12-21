@@ -28,6 +28,7 @@ export const zhCN: Record<MessageKey, string> = {
   "provider.mode.decisions": "决策",
   "provider.mode.embedding": "嵌入",
   "provider.mode.chat": "对话",
+  "provider.mode.rerank": "重排",
   "provider.existingModels": "现有模型（{count}）",
   "provider.existing": "已添加",
   "provider.credentialList": "凭据",
