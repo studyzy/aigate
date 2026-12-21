@@ -29,6 +29,7 @@ import (
 
 	"aigate/internal/callback"
 	"aigate/internal/httpx"
+	"aigate/internal/jsonx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
 	"aigate/internal/routemetrics"
@@ -151,7 +152,11 @@ func (h *Handler) forwardRerank(
 		}
 		out := result.Body
 		if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices && primary.ServiceModelName != "" {
-			out = rewriteJSONModelField(result.Body, primary.ServiceModelName)
+			// 只回显顶层 model；不要复用 chat 的 rewriteJSONModelField，它会回落改写
+			// 嵌套 message.model（Anthropic SSE 兼容行为），而重排响应其余字节必须原样透传。
+			if rewritten, ok := jsonx.ReplaceTopLevelModel(result.Body, primary.ServiceModelName); ok {
+				out = rewritten
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)

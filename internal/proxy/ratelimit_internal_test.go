@@ -479,4 +479,15 @@ func TestReserveTokensFor_Rerank(t *testing.T) {
 	if got := reserveTokensFor(KindRerank, body, 3); got != 3 {
 		t.Fatalf("reserveTokensFor(KindRerank, cap 3) = %d, want 3", got)
 	}
+	// 与 provider 的兜底估算同口径：逐字段容错，一个字段类型异常不丢弃另一个字段的文本。
+	longDoc := strings.Repeat("a", 400)
+	malformed := map[string]any{"query": []any{"q"}, "documents": []any{longDoc}}
+	if got := reserveTokensFor(KindRerank, malformed); got != 100 {
+		t.Fatalf("reserveTokensFor(KindRerank, malformed query) = %d, want 100", got)
+	}
+	if got := reserveTokensFor(KindRerank, map[string]any{
+		"query": "hello world", "documents": "not-an-array",
+	}); got != 3 {
+		t.Fatalf("reserveTokensFor(KindRerank, malformed documents) = %d, want 3", got)
+	}
 }

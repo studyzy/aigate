@@ -103,6 +103,55 @@ func TestRerankIngressResponseWithoutModelIsByteExact(t *testing.T) {
 	}
 }
 
+func TestRerankIngressOnlyRewritesTopLevelModel(t *testing.T) {
+	const reply = `{"results":[],"message":{"model":"upstream-nested"}}`
+	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, reply))
+
+	resp := postRerank(t, e, token, `{"model":"down-rerank","query":"q","documents":["d"]}`)
+	assertStatus(t, resp, http.StatusOK)
+	if out := readBody(t, resp); out != reply {
+		t.Fatalf("only the top-level model may be rewritten:\n got %s\nwant %s", out, reply)
+	}
+}
+
+func TestRerankIngressRejectsDuplicateModel(t *testing.T) {
+	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, rerankUpstreamReply))
+
+	resp := postRerank(t, e, token,
+		`{"model":"other","model":"down-rerank","query":"q","documents":["d"]}`)
+	assertStatus(t, resp, http.StatusBadRequest)
+	out := readBody(t, resp)
+	if !strings.Contains(out, "invalid json body") {
+		t.Fatalf("body = %s, want invalid json body message", out)
+	}
+	if e.rec.Calls() != 0 {
+		t.Fatalf("upstream calls = %d, want 0", e.rec.Calls())
+	}
+}
+
+func TestRerankIngressDoesNotExposeAliases(t *testing.T) {
+	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, rerankUpstreamReply))
+
+	for _, path := range []string{"/v2/rerank", "/rerank"} {
+		req, err := http.NewRequest(http.MethodPost, e.server.URL+path,
+			strings.NewReader(`{"model":"down-rerank","query":"q","documents":["d"]}`))
+		if err != nil {
+			t.Fatalf("build %s request: %v", path, err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := e.client.Do(req)
+		if err != nil {
+			t.Fatalf("do %s request: %v", path, err)
+		}
+		assertStatus(t, resp, http.StatusNotFound)
+		_ = resp.Body.Close()
+	}
+	if e.rec.Calls() != 0 {
+		t.Fatalf("upstream calls = %d, want 0", e.rec.Calls())
+	}
+}
+
 func TestRerankIngressPassesThrough2xxWithoutValidResults(t *testing.T) {
 	const reply = `{"results":[]}`
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, reply))

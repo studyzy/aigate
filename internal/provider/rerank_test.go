@@ -158,6 +158,11 @@ func TestOpenAIProviderRerankUsageMapping(t *testing.T) {
 			resp: `{"results":[],"usage":{"input_tokens":0,"total_tokens":9}}`,
 			want: 9,
 		},
+		{
+			name: "invalid field type does not discard valid total",
+			resp: `{"results":[],"usage":{"input_tokens":"bad","total_tokens":18,"cost":"0.25"}}`,
+			want: 18,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,11 +224,51 @@ func TestOpenAIProviderRerankUsageFallback(t *testing.T) {
 
 func ptrFloat(v float64) *float64 { return &v }
 
+// 上游未回 token 时的估算必须与 proxy 限流预留同一口径：字段类型异常时仍逐字段容错，
+// 不能因为一个字段类型不合法就丢掉另一个字段的文本。
+func TestOpenAIProviderRerankFallbackEstimateToleratesNonStandardShapes(t *testing.T) {
+	allowPrivateForTest(t)
+
+	longDoc := strings.Repeat("a", 400)
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{
+			name: "non-string query still counts documents",
+			body: `{"query":["q"],"documents":["` + longDoc + `"]}`,
+			want: 100,
+		},
+		{
+			name: "non-array documents still counts query",
+			body: `{"query":"hello world","documents":"not-an-array"}`,
+			want: 3,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, got := startRerankServer(t, http.StatusOK, `{"results":[]}`)
+			res, _, err := provider.GetProvider("cohere-rerank").Rerank(
+				context.Background(), "", srv.URL+"/v1", "m", []byte(tc.body), nil,
+			)
+			if err != nil {
+				t.Fatalf("Rerank err = %v", err)
+			}
+			<-got
+			if res.Usage == nil || res.Usage.PromptTokens != tc.want || res.Usage.TotalTokens != tc.want {
+				t.Fatalf("usage = %+v, want prompt=total=%d", res.Usage, tc.want)
+			}
+		})
+	}
+}
+
 func TestOpenAIProviderRerankRejectsInvalidBody(t *testing.T) {
 	cases := []string{
 		`[1,2,3]`,
 		`{"model":123}`,
 		`{"query":`,
+		`{"model":"a","model":"b","query":"q","documents":["d"]}`,
 	}
 	for _, body := range cases {
 		_, _, err := provider.GetProvider("cohere-rerank").Rerank(

@@ -86,6 +86,11 @@ func buildRerankRequest(model string, reqBody []byte) ([]byte, error) {
 			return nil, richErrorf(ErrInvalidRerankBody, "rerank request body model must be a string")
 		}
 	}
+	// 重排链路只做区间替换；若顶层出现重复 model，map 解析取最后一个而区间替换只改第一个，
+	// 上游可能执行与路由/记账不一致的模型。拒绝歧义 JSON，避免绕过模型绑定。
+	if hasDuplicateTopLevelModel(reqBody) {
+		return nil, richErrorf(ErrInvalidRerankBody, "rerank request body model must not be duplicated")
+	}
 	out, ok := jsonx.ReplaceTopLevelModel(reqBody, model)
 	if ok {
 		return out, nil
@@ -105,6 +110,38 @@ func buildRerankRequest(model string, reqBody []byte) ([]byte, error) {
 	return body, nil
 }
 
+// hasDuplicateTopLevelModel 报告 JSON 对象顶层是否出现多个 model 键。
+func hasDuplicateTopLevelModel(body []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return false
+	}
+	seen := false
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return false
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return false
+		}
+		if key != "model" {
+			continue
+		}
+		if seen {
+			return true
+		}
+		seen = true
+	}
+	return false
+}
+
 // parseRerankUsage 解析重排响应的 usage：按 input_tokens → prompt_tokens → total_tokens
 // 取第一个正数作为输入 token（重排没有输出 token），completion 恒为 0、total 等于输入；
 // cost > 0 保留为 ReportedCost。没有可解析 token 字段时沿用调用方给出的估算兜底。
@@ -113,33 +150,42 @@ func parseRerankUsage(body []byte, fallbackTokens int) *Usage {
 		fallbackTokens = 1
 	}
 	usage := &Usage{PromptTokens: fallbackTokens, TotalTokens: fallbackTokens}
-	var resp struct {
-		Usage *struct {
-			InputTokens  *int     `json:"input_tokens"`
-			PromptTokens *int     `json:"prompt_tokens"`
-			TotalTokens  *int     `json:"total_tokens"`
-			Cost         *float64 `json:"cost"`
-		} `json:"usage"`
-	}
-	if json.Unmarshal(body, &resp) != nil || resp.Usage == nil {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil {
 		return usage
 	}
-	value := func(v *int) int {
-		if v == nil {
+	rawUsage, ok := top["usage"]
+	if !ok {
+		return usage
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(rawUsage, &fields) != nil || fields == nil {
+		return usage
+	}
+	intField := func(key string) int {
+		raw, ok := fields[key]
+		if !ok {
 			return 0
 		}
-		return *v
+		var n int
+		if json.Unmarshal(raw, &n) != nil {
+			return 0
+		}
+		return n
 	}
 	if n := firstPositiveInt(
-		value(resp.Usage.InputTokens),
-		value(resp.Usage.PromptTokens),
-		value(resp.Usage.TotalTokens),
+		intField("input_tokens"),
+		intField("prompt_tokens"),
+		intField("total_tokens"),
 	); n > 0 {
 		usage.PromptTokens = n
 		usage.TotalTokens = n
 	}
-	if resp.Usage.Cost != nil && *resp.Usage.Cost > 0 {
-		usage.ReportedCost = resp.Usage.Cost
+	if rawCost, ok := fields["cost"]; ok {
+		var cost float64
+		if json.Unmarshal(rawCost, &cost) == nil && cost > 0 {
+			usage.ReportedCost = &cost
+		}
 	}
 	return usage
 }
@@ -148,24 +194,31 @@ func parseRerankUsage(body []byte, fallbackTokens int) *Usage {
 // 字符串文档取自身，对象文档只取 text 字段（忽略 image 等非文本）；UTF-8 字符数 / 4
 // 向上取整，至少 1。与 proxy 侧限流预留同口径；解析失败返回 1。
 func estimateRerankPromptTokens(body []byte) int {
-	var req struct {
-		Query     string            `json:"query"`
-		Documents []json.RawMessage `json:"documents"`
-	}
 	chars := 0
-	if json.Unmarshal(body, &req) == nil {
-		chars += len([]rune(req.Query))
-		for _, raw := range req.Documents {
-			var text string
-			if json.Unmarshal(raw, &text) == nil {
-				chars += len([]rune(text))
-				continue
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) == nil {
+		if raw, ok := top["query"]; ok {
+			var query string
+			if json.Unmarshal(raw, &query) == nil {
+				chars += len([]rune(query))
 			}
-			var obj struct {
-				Text string `json:"text"`
-			}
-			if json.Unmarshal(raw, &obj) == nil {
-				chars += len([]rune(obj.Text))
+		}
+		if raw, ok := top["documents"]; ok {
+			var docs []json.RawMessage
+			if json.Unmarshal(raw, &docs) == nil {
+				for _, raw := range docs {
+					var text string
+					if json.Unmarshal(raw, &text) == nil {
+						chars += len([]rune(text))
+						continue
+					}
+					var obj struct {
+						Text string `json:"text"`
+					}
+					if json.Unmarshal(raw, &obj) == nil {
+						chars += len([]rune(obj.Text))
+					}
+				}
 			}
 		}
 	}
