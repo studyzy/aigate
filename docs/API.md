@@ -117,7 +117,7 @@ and there is **no** `provider/model_id` prefix disambiguation.
 A service model resolves its **candidates** from `ai_model_targets` edges in the most
 specific matching scope tier, `key` > `user` > `group` > `global`; the selected candidate is
 chosen by the service model's `routing_strategy` / `routing_strategy_args` (built-ins:
-`decision`, `simple-shuffle`, `least-busy`, `latency-based`, `usage-based` and `cost-based`;
+`decision`, `llm`, `keyword`, `simple-shuffle`, `least-busy`, `latency-based`, `usage-based` and `cost-based`;
 see §3.11). Ties and any strategy error fall back to the first candidate ordered by
 `(priority, upstream_id)`. Within one scope tier, priority is only an ordering hint,
 not a hard tier or a uniqueness constraint, so several upstreams may share a priority. The
@@ -2676,7 +2676,7 @@ existing decision / embedding mixed pools).
 | `name_key` | string | Read-only normalised match key (`name` lower-cased, trimmed, `/` and `:` → `-`), globally unique. The data plane matches only on it. |
 | `display_name` / `description` | string | Optional. |
 | `enabled` | bool | Disabled service models resolve to `unknown model`. |
-| `routing_strategy` | string | Registered strategy name: `decision`, `simple-shuffle`, `least-busy`, `latency-based`, `usage-based` or `cost-based`. |
+| `routing_strategy` | string | Registered strategy name: `decision`, `llm`, `keyword`, `simple-shuffle`, `least-busy`, `latency-based`, `usage-based` or `cost-based`. |
 | `routing_strategy_args` | string | Strategy-private config JSON string. Parsed, validated and normalised by the strategy on write; unknown fields are rejected. Accepted fields per strategy are listed under "Strategies" below. |
 | `classification_frequency` | string | How often the strategy runs for one session: `every_request` (default), `per_message` or `per_session`. See "Routing decision frequency" below. Empty / unknown → `every_request`. |
 | `context_window` / `max_output_tokens` / `supports_image` / `effort_levels` | int / int / bool / string[] | Capability declarations, shown by `/v1/models` only, never enforced. |
@@ -2714,7 +2714,7 @@ auto-created instances look like ordinary service models in the response.
 | `PUT /admin/service-models/{id}` | Partial update; absent fields unchanged. Strategy config is re-validated; normalised config is written back. |
 | `DELETE /admin/service-models/{id}` | Delete: `204`. In the same transaction clears its target edges, key bindings and `guardrail_bindings.scope=model` bindings. |
 | `GET /admin/service-models/strategies` | Available strategies and their config fields: `{"strategies": [...]}`. `503` when the data plane is not wired. |
-| `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `non-chat request`: the request carries no chat messages (e.g. an embedding or image request), so `decision` skips the decision model and returns the first priced candidate). For the `decision` strategy this really calls the decision model. |
+| `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
 | `GET /admin/service-models/{id}/targets` | List edges: `{"targets": [...]}`. |
 | `POST /admin/service-models/{id}/targets` | Create an edge: `{"provider_model_id", "scope", "scope_id", "priority", "enabled"}` → `201`. `provider_model_id` may reference an `up` row or another `down` row (`ai_model.id`). Duplicate four-tuple → `409 this upstream model is already a target in the same scope`; unknown `provider_model_id` → `400 upstream model N not found`. |
 | `PUT /admin/service-models/{id}/targets/{target_id}` | Partial update of an edge owned by service model `{id}`; a target belonging to another service model yields `404 target not found`. |
@@ -2722,8 +2722,11 @@ auto-created instances look like ordinary service models in the response.
 
 **Strategies are pluggable.** `GET /admin/service-models/strategies` publishes each strategy's
 config field list so a client can render a form without hardcoding any strategy. Fields carry
-`key`, `type` (`string` | `int` | `bool` | `enum` | `model` | `json`), `title`, `description`,
-`default`, `enum`, `min`, `max` and `required`.
+`key`, `type` (`string` | `int` | `bool` | `enum` | `model` | `json` | `keyword_rules`), `title`,
+`description`, `default`, `enum`, `min`, `max`, `required` and `model_mode` (meaningful only for
+`type=model` fields; `chat` or `decisions`). A strategy carries `name`, `category` (`simple` or
+`auto`), `title`, `description` and `fields`; `keyword_rules` is the "keyword → candidate" rule
+array field (see `keyword` below).
 
 **Validation.** Structural checks in the admin plane — name required, strategy required and
 registered (`400 unknown routing strategy: <name>`), `classification_frequency` one of
@@ -2750,8 +2753,15 @@ lives in-process and, with `-redis-url`, in the shared Redis with a one-hour idl
 writes are fail-open. Only the data plane reads the cache: a replay is logged with
 `cause = cache_replay`. The preview endpoint (`POST /admin/service-models/{id}/preview`) always
 runs the strategy and ignores the cache.
+Known limitation: for `per_message` without `X-Conversation-Request-ID`, turn detection only
+understands the `messages` shape (whether the newest non-system message is a new human user
+message); a native Responses request (`instructions` + `input`, no `messages`) should carry that
+header, otherwise turn detection does not apply.
 
-**Strategies.** Six strategies are built in. Strategy names and `routing_strategy_args` field
+**Strategies.** Eight strategies are built in (each carries a `category`, published as-is by
+`GET /admin/service-models/strategies`: `simple` / `auto`). Simple strategies:
+`simple-shuffle`, `least-busy`, `latency-based`, `usage-based`, `cost-based`. Auto strategies:
+`decision`, `llm`, `keyword`. Strategy names and `routing_strategy_args` field
 names are AIGate's own; the selection semantics follow common routing practice, and the
 configuration is self-contained: there is no `ttl` or `ttft_percentile` parameter,
 `priority` is not a hard tier, and weights are not set on target edges — they live in the
@@ -2766,6 +2776,42 @@ and have their config normalised on write.
   a candidate), `max_candidates`, `max_short_tokens`, `max_context_tokens`, `max_chars`,
   `timeout_ms`, `cooldown_seconds`, `short_circuit_enabled`. Causes: `single_candidate`,
   `short_circuit`, `llm_classifier`, `non-chat request` (embedding, image or other non-chat request skips the decision model).
+  The Responses ingress (native `instructions` + `input`, no `messages` but a non-empty
+  `LatestAsk`) is no longer skipped as non-chat: it is treated as chat and calls the decision
+  model, with `SystemPrompt + "\n\n" + LatestAsk` as the state; the embedding / image / rerank
+  ingresses still take the `non-chat request` path.
+- `llm` — uses one configured upstream chat model to pick a target candidate directly among the
+  current candidates; the prompt is sent as chat messages and asks for JSON
+  `{"choice":"<candidate key>"}`; the routing call is billed but does not count toward user
+  quota. Config: `llm_model_id` (required, an `ai_model.id` that must be an `up` row whose
+  `protocol_type` belongs to the chat protocol family; pointing at any other row fails the
+  routing call with `routing model is not a chat-protocol model`), `max_candidates` (candidates
+  beyond this are truncated by ascending price, default `8`), `max_chars` (longest request text
+  sent to the routing model, truncated by rune, default `8000`), `timeout_ms` (hard deadline for
+  one routing call, default `3000`), `cooldown_seconds` (circuit cooldown after a failed call,
+  default `30`). Behaviour: a single candidate returns `single_candidate`; no classifiable text
+  (`LatestAsk` empty, i.e. embedding / image / rerank ingresses) returns the first priced
+  candidate with `cause = non-chat request`; a successful call returns `llm_route`; a failed or
+  timed-out call or an invalid answer falls back to the first candidate by
+  `(priority, upstream_id)` with `cause = first_candidate`. Previewing `llm` really calls the
+  configured chat model; the Responses ingress is supported (routed by the latest human input).
+- `keyword` — matches the latest human input (`LatestAsk`) against "keyword → candidate" rules;
+  purely local, no model call. Config: `rules` (required, at least one rule), each shaped like
+  `{"keywords":["python","代码"],"provider_model_id":12}`, where `keywords` has at least one
+  non-empty string and `provider_model_id` is the target candidate `ai_model.id` (an `up` or
+  `down` row); keywords are trimmed, empty strings dropped and deduplicated case-insensitively
+  (first-seen case kept). Matching is case-insensitive: a keyword containing whitespace or any
+  non-ASCII character matches as a substring (covering Chinese, Japanese, Korean, Russian, etc.),
+  otherwise (pure ASCII, no whitespace) it matches on Unicode word boundaries (so `api` does not
+  match `capital` and `error` does not match `terrorism`; word characters are Unicode letters,
+  digits or `_`, and only a word-character start/end requires a boundary, so punctuation-edged
+  keywords such as `c++` and `.net` match too). When several rules hit different candidates, the
+  lowest candidate order `(priority, provider_model_id)` wins (rule order is not part of the
+  semantics); a rule whose candidate is not in the current candidate set is ignored. A single
+  candidate returns `single_candidate`; a match returns `keyword_match` with
+  `Detail = {"keyword": <the keyword as configured, original case>}`; no match (or an empty
+  `LatestAsk`) returns the first candidate in candidate order with `cause = keyword_no_match`
+  (a normal result: no error, no warning).
 - `simple-shuffle` — weighted random among the candidates. Config: `weights` (JSON object
   mapping the canonical positive base-10 `provider_model_id` string — e.g. `"12"`, not `"0"`,
   `"+1"`, `"01"` or whitespace-padded — to an integer 1..10000) and `default_weight` (integer
@@ -2788,14 +2834,14 @@ and have their config normalised on write.
   without a comparable price sort after priced ones, and ties keep candidate order. Config:
   `{}` only. Cause: `cost_based`.
 
-Except for `decision`, the strategies filter out candidates that have already reached their
+Except for `decision`, `llm` and `keyword`, the strategies filter out candidates that have already reached their
 upstream `rpm_limit` / `tpm_limit` (the same 1-minute counters that produce `429`); `cost-based`
 only does so when it has more than one candidate. The TPM check uses the same reservation amount
 as enforcement:
 estimated input tokens plus output reserve (the first positive `max_tokens` /
 `max_completion_tokens` / `max_output_tokens` in the request, otherwise 1024), capped by the
 smallest positive TPM limit among the key, the key × model limit row and all candidates, and at
-least 1. `decision` and `cost-based` short-circuit to `single_candidate` when the candidate set
+least 1. `decision`, `llm`, `keyword` and `cost-based` short-circuit to `single_candidate` when the candidate set
 has exactly one candidate before any upstream-limit filtering (so a sole candidate is returned
 even if it is over its limit; `cost-based` with more than one initial candidate still returns
 `cost_based` even if filtering leaves one eligible candidate). The four filtering strategies
@@ -2878,8 +2924,9 @@ created service models have no `auto_key` and are never claimed by this flow.
   skipping name conflicts with a warning, then sets the marker to true. A failure only logs a
   warning and leaves the marker false so the next start retries.
 
-**Billing and observability.** The decision call is recorded in usage detail with
-`count_toward_quota = 0`: its cost is visible but it does not consume the user's quota. Usage
+**Billing and observability.** The routing model calls (`decision` and `llm`) are recorded in
+usage detail with `count_toward_quota = 0`: their cost is visible but does not consume the
+user's quota. Usage
 rows record both `provider_model_id` (the upstream that served the request) and
 `service_model_id` (the downstream name). The served upstream `model_id` is reported in the
 `X-AIGate-Routed-Model` response header (and `X-AIGate-Fallback-Model` when a fallback applied);

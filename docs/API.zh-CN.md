@@ -117,8 +117,8 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 
 下游服务模型从 `ai_model_targets` 关联边取**候选集**：按最具体匹配作用域档
 `key` > `user` > `group` > `global` 取该档全部边；由下游名的 `routing_strategy` /
-`routing_strategy_args` 选出候选（内置策略：`decision`、`simple-shuffle`、`least-busy`、
-`latency-based`、`usage-based`、`cost-based`，见 §3.11）。并列与策略出错时按
+`routing_strategy_args` 选出候选（内置策略：`decision`、`llm`、`keyword`、`simple-shuffle`、
+`least-busy`、`latency-based`、`usage-based`、`cost-based`，见 §3.11）。并列与策略出错时按
 `(priority, upstream_id)` 排序取首个候选。同一作用域档内优先级只是排序提示，
 不是硬分档或唯一约束，多个上游可以同优先级。候选集同时就是 fallback 链：上游重试用尽失败且选中上游的
 `compat_options.fallback` 为 `on` 时，按 `(priority, upstream_id)` 尝试下一个候选。
@@ -2536,7 +2536,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 | `name_key` | string | 只读归一化匹配键（`name` 小写、去空白、`/` `:` → `-`），全局唯一。数据面只按它匹配。 |
 | `display_name` / `description` | string | 可选。 |
 | `enabled` | bool | 停用的服务模型解析为 `unknown model`。 |
-| `routing_strategy` | string | 已注册策略名：`decision`、`simple-shuffle`、`least-busy`、`latency-based`、`usage-based` 或 `cost-based`。 |
+| `routing_strategy` | string | 已注册策略名：`decision`、`llm`、`keyword`、`simple-shuffle`、`least-busy`、`latency-based`、`usage-based` 或 `cost-based`。 |
 | `routing_strategy_args` | string | 策略私有配置 JSON 字符串。写入时由策略解析、校验并规范化；未知字段会被拒绝。各策略接受的字段见下文「策略」。 |
 | `classification_frequency` | string | 同一会话内策略的判定频率：`every_request`（默认）、`per_message` 或 `per_session`，见下文「路由决策频率」。空值/未知值按 `every_request`。 |
 | `context_window` / `max_output_tokens` / `supports_image` / `effort_levels` | int / int / bool / string[] | 能力声明，仅由 `/v1/models` 展示，不参与强制。 |
@@ -2573,7 +2573,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 | `PUT /admin/service-models/{id}` | 局部更新；未出现字段不变。策略配置重新校验，规范化结果写回。 |
 | `DELETE /admin/service-models/{id}` | 删除：`204`。同一事务内清掉它的关联边、密钥绑定与 `guardrail_bindings.scope=model` 绑定。 |
 | `GET /admin/service-models/strategies` | 可用策略及其配置字段：`{"strategies": [...]}`。数据面未装配时返回 `503`。 |
-| `POST /admin/service-models/{id}/preview` | 用一个真实密钥跑一次该服务模型的策略判断，不发出转发请求：`{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`。`cause` 为 `single_candidate` / `short_circuit` / `llm_classifier` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` 之一（`first_candidate`：策略未给出可用结论时按 `(priority, upstream_id)` 取首个候选；`non-chat request`：请求没有 chat messages（如嵌入/生图请求），`decision` 策略跳过决策模型、直接返回首个已定价候选）。`decision` 策略会真实调用决策模型。 |
+| `POST /admin/service-models/{id}/preview` | 用一个真实密钥跑一次该服务模型的策略判断，不发出转发请求：`{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`。`cause` 为 `single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` 之一（`first_candidate`：策略未给出可用结论时按 `(priority, upstream_id)` 取首个候选；`llm_route`：`llm` 策略的 chat 模型选出了候选；`keyword_match`：`keyword` 策略命中规则，`detail.keyword` 为命中的规则原始大小写关键字；`keyword_no_match`：`keyword` 策略无命中，回退候选序首个；`non-chat request`：非 chat 且无 `LatestAsk` 的请求（如嵌入/生图/重排），`decision` / `llm` 策略跳过判定模型、直接返回首个已定价候选，`keyword` 走无命中路径）。`decision` / `llm` 策略会真实调用对应判定模型（`decision` 调决策模型，`llm` 调配置的 chat 模型）。注意：Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再因无 messages 被跳过，`decision` / `llm` / `keyword` 都按最新人类输入正常判定。 |
 | `GET /admin/service-models/{id}/targets` | 列出关联边：`{"targets": [...]}`。 |
 | `POST /admin/service-models/{id}/targets` | 新建关联边：`{"provider_model_id", "scope", "scope_id", "priority", "enabled"}` → `201`。`provider_model_id` 可以是 `up` 行或另一条 `down` 行（`ai_model.id`）。四元组重复 → `409 this upstream model is already a target in the same scope`；`provider_model_id` 不存在 → `400 upstream model N not found`。 |
 | `PUT /admin/service-models/{id}/targets/{target_id}` | 局部更新属于服务模型 `{id}` 的边；属于别的服务模型的边返回 `404 target not found`。 |
@@ -2581,8 +2581,10 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 
 **策略是可插拔的。** `GET /admin/service-models/strategies` 下发每种策略的配置字段，
 客户端据此渲染表单，不需要硬编码任何策略。字段含 `key`、`type`
-（`string` | `int` | `bool` | `enum` | `model` | `json`）、`title`、`description`、`default`、
-`enum`、`min`、`max`、`required`。
+（`string` | `int` | `bool` | `enum` | `model` | `json` | `keyword_rules`）、`title`、`description`、
+`default`、`enum`、`min`、`max`、`required` 与 `model_mode`（仅 `type=model` 的字段有意义，取值
+`chat` / `decisions`）。策略级含 `name`、`category`（`simple` 简单路由 / `auto` 自动路由）、`title`、
+`description` 与 `fields`；`keyword_rules` 是「关键字 → 候选」规则数组字段（见下文 `keyword`）。
 
 **校验。** 管理面做结构性校验——名称必填、策略必填且已注册（`400 unknown routing strategy: <名>`）、
 `classification_frequency` 为 `every_request` / `per_message` / `per_session` 之一
@@ -2601,8 +2603,14 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 决策缓存是进程内的；配置 `-redis-url` 时使用共享 Redis，空闲 TTL 一小时；读写一律 fail-open。
 只有数据面读取缓存：命中时日志记 `cause = cache_replay`。预览接口
 （`POST /admin/service-models/{id}/preview`）总是跑策略、不读缓存。
+已知限制：`per_message` 在无 `X-Conversation-Request-ID` 时，轮次判定只识别 `messages` 形状
+（最新一条非 system 消息是否新的真人提问）；Responses 原生请求（`instructions` + `input`，无
+`messages`）请携带该请求头，否则轮次判定不生效。
 
-**策略。** 内置六种策略。策略名与 `routing_strategy_args` 字段名是 AIGate 自己的命名；
+**策略。** 内置八种策略（按 `category` 分为简单路由 `simple` 与自动路由 `auto`；策略目录
+`GET /admin/service-models/strategies` 原样下发 `category`）。简单路由：
+`simple-shuffle`、`least-busy`、`latency-based`、`usage-based`、`cost-based`；自动路由：
+`decision`、`llm`、`keyword`。策略名与 `routing_strategy_args` 字段名是 AIGate 自己的命名；
 选择语义沿用常见路由策略，配置自成体系：没有 `ttl` / `ttft_percentile` 参数，
 `priority` 不是硬分档，权重也不设置在关联边上——权重只存在于路由实例的
 `routing_strategy_args`。所有策略都会拒绝未知字段（`400`），并在写入时规范化配置。
@@ -2614,6 +2622,32 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
   `max_candidates`、`max_short_tokens`、`max_context_tokens`、
   `max_chars`、`timeout_ms`、`cooldown_seconds`、`short_circuit_enabled`。`cause`：
   `single_candidate`、`short_circuit`、`llm_classifier`、`non-chat request`（嵌入、生图等非 chat 请求跳过决策模型）。
+  Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再按非
+  chat 跳过：按 chat 处理、调用决策模型，题面用 `SystemPrompt + "\n\n" + LatestAsk`；嵌入/生图/
+  重排入口仍为 `non-chat request`。
+- `llm`：用一个配置的上游 chat 模型，在当前候选里直接选一个目标候选；题面以 chat 消息发送、
+  要求返回 JSON `{"choice":"<候选键>"}`，判定调用真实记账但不占用户配额。配置项：
+  `llm_model_id`（必填，`ai_model.id`，必须是 `protocol_type` 属 chat 协议的 `up` 行；指向其它行时
+  判定调用报 `routing model is not a chat-protocol model`）、`max_candidates`（候选超过此数按价格升序
+  截断，默认 8）、`max_chars`（发给判定模型的对话文本上限，按 rune 截断，默认 8000）、`timeout_ms`
+  （单次判定调用硬超时，默认 3000）、`cooldown_seconds`（判定失败后的熔断冷却时长，默认 30）。
+  行为：候选仅一个返回 `single_candidate`；无可判定文本（`LatestAsk` 为空，即嵌入/生图/重排入口）
+  返回首个已定价候选、`cause = non-chat request`；判定成功返回 `llm_route`；判定失败、超时或
+  非法回答时回退按 `(priority, upstream_id)` 的首个候选、`cause = first_candidate`。`llm` 预览会
+  真实调用配置的 chat 模型；Responses 入口可用（按最新人类输入判定）。
+- `keyword`：按「关键字 → 候选」规则匹配最新人类输入（`LatestAsk`），纯本地计算、不调用模型。
+  配置项：`rules` 必填、至少一条规则；每条形如
+  `{"keywords":["python","代码"],"provider_model_id":12}`，`keywords` 至少一个非空字符串，
+  `provider_model_id` 为候选目标 `ai_model.id`（可指 `up` 或 `down` 行）；关键字去首尾空白、
+  丢弃空串、大小写不敏感去重（保留首见大小写）。匹配大小写不敏感：关键字含空白或含任何
+  非 ASCII 字符时按子串匹配（覆盖中文、日文、韩文、俄文等），否则（纯 ASCII 且无空白）按
+  Unicode 词边界匹配（避免 `api` 命中 `capital`、`error` 命中 `terrorism`；词字符按 Unicode
+  字母/数字/下划线判定；首/尾为词字符的一侧才要求边界，`c++`、`.net` 等标点起止关键字也能
+  匹配）。多条规则命中不同候选时按候选顺序 `(priority, provider_model_id)` 最小者胜（规则数组
+  顺序不参与判定）；命中的候选不在当前候选集时忽略该规则。候选仅一个返回 `single_candidate`；
+  命中返回 `keyword_match`，`Detail = {"keyword": <规则里配置的原始大小写关键字>}`；无命中
+  （或 `LatestAsk` 为空）返回候选序首个、`cause = keyword_no_match`（正常结果，不报错、不打
+  warning）。
 - `simple-shuffle`：按配置在本路由实例上的权重对候选加权随机。配置项：`weights`（JSON 对象，
   键为规范的十进制正整数 `provider_model_id` 字符串——如 `"12"`，不接受 `"0"`、`"+1"`、
   `"01"` 或带空白——值为 1..10000 的整数）与 `default_weight`（1..10000 的整数，默认 `1`，
@@ -2630,12 +2664,12 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 - `cost-based`：取当前生效价目最低的候选；无价目的候选排在有价目候选之后，同价保持候选顺序。
   配置只能是 `{}`。`cause`：`cost_based`。
 
-除 `decision` 外，这些策略会先过滤掉已达到上游 `rpm_limit` / `tpm_limit` 的候选（与产生
+除 `decision`、`llm`、`keyword` 外，这些策略会先过滤掉已达到上游 `rpm_limit` / `tpm_limit` 的候选（与产生
 `429` 的是同一份 1 分钟计数器）；`cost-based` 仅在候选多于一个时做此过滤。TPM 判定与强制使用
 同一预留量：输入估算 + 输出预留（取请求中
 首个为正的 `max_tokens` / `max_completion_tokens` / `max_output_tokens`，否则 1024），并以密钥
-整体、密钥 × 下游模型限流行与全部候选上游的最小正 TPM 上限封顶（至少 1）。`decision` 与
-`cost-based` 在候选集恰好只有一个候选时、在任何上游限额过滤之前直接短路为 `single_candidate`
+整体、密钥 × 下游模型限流行与全部候选上游的最小正 TPM 上限封顶（至少 1）。`decision`、`llm`、
+`keyword` 与 `cost-based` 在候选集恰好只有一个候选时、在任何上游限额过滤之前直接短路为 `single_candidate`
 （因此唯一的候选即使已超限也会被返回；`cost-based` 在初始候选多于一个时，即使过滤后只剩一个
 有效候选也仍返回 `cost_based`）。`simple-shuffle`、`least-busy`、`latency-based`、`usage-based`
 这四个过滤策略先做上游限额过滤，仅在过滤后恰好只剩一个有效候选时返回 `single_candidate`；
@@ -2696,8 +2730,8 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
   ensure，名称冲突跳过并记录 warning，然后置为 true。失败只记录 warning 并保持 false，
   下次启动重试。
 
-**计费与可观测性。** 决策调用以 `count_toward_quota = 0` 记入用量明细：成本可见，
-但不消耗用户配额。用量行同时记录 `provider_model_id`（实际服务的上游）与 `service_model_id`
+**计费与可观测性。** 路由判定模型调用（`decision` 与 `llm`）以 `count_toward_quota = 0`
+记入用量明细：成本可见，但不消耗用户配额。用量行同时记录 `provider_model_id`（实际服务的上游）与 `service_model_id`
 （请求命中的下游名）。实际选中的上游 `model_id` 经 `X-AIGate-Routed-Model` 响应头告知
 （fallback 生效时 `X-AIGate-Fallback-Model` 给出最终目标，`X-AIGate-Routed-Model` 更新为它）；
 响应体回显客户端所问的下游 `name`。没有路由标识响应头，也没有 `router_id` 用量列。

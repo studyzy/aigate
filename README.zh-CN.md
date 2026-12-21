@@ -160,7 +160,7 @@ AIGate 由 [ClawPro](https://cloud.tencent.com/document/product/213/129156)
   与对话共享密钥绑定、配额、路由、限流与降级。
 - **限流** —— 按密钥与按上游模型的固定窗口限流，支持进程内或共享 Redis
   （`-redis-url`）状态。
-- **路由策略** —— `decision`、`simple-shuffle`（加权）、least-busy、
+- **路由策略** —— `decision`、`llm`、`keyword`、`simple-shuffle`（加权）、least-busy、
   latency-based、usage-based、cost-based，配合运行态指标（inflight、延迟、TTFT、
   健康度）与 Redis 共享状态。
 - **加固的出站链路** —— 所有上游请求（以及每次 webhook 投递）都经过 SSRF 防护：

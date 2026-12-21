@@ -1711,8 +1711,9 @@ paths:
       summary: 创建下游服务模型
       description: |
         `name` 归一化为 `name_key` 后全局唯一；重复返回 409 `a service model with the same name already exists`。
-        `routing_strategy` 必填且须为已注册策略（`decision` / `simple-shuffle` / `least-busy` /
-        `latency-based` / `usage-based` / `cost-based`），`routing_strategy_args` 由策略校验并规范化。
+        `routing_strategy` 必填且须为已注册策略（`decision` / `llm` / `keyword` / `simple-shuffle` /
+        `least-busy` / `latency-based` / `usage-based` / `cost-based`），`routing_strategy_args`
+        由策略校验并规范化。
       security:
         - bearerAuth: []
       requestBody:
@@ -1836,8 +1837,9 @@ paths:
       tags: [admin]
       summary: 预览下游服务模型的路由结果
       description: |
-        用一个真实密钥跑一次该下游名的策略判断，不向上游发送转发请求（`decision` 策略会真实调用
-        决策模型）。`api_key_id` 必填；`request` 是一段请求体（通常含 messages），用于判断请求形态。
+        用一个真实密钥跑一次该下游名的策略判断，不向上游发送转发请求（`decision` / `llm` 策略会
+        真实调用对应的判定模型：`decision` 调决策模型，`llm` 调配置的 chat 模型）。`api_key_id`
+        必填；`request` 是一段请求体（通常含 messages 或 Responses 的 `input`），用于判断请求形态。
       security:
         - bearerAuth: []
       requestBody:
@@ -7407,9 +7409,9 @@ components:
         routing_strategy:
           type: string
           description: |
-            已注册策略名：`decision`、`simple-shuffle`、`least-busy`、`latency-based`、`usage-based`
-            或 `cost-based`。策略名与参数名是 AIGate 自己的命名，语义沿用常见路由策略，配置自成体系
-            （没有 `ttl`/`ttft_percentile`；`priority` 不是硬分档）。
+            已注册策略名：`decision`、`llm`、`keyword`、`simple-shuffle`、`least-busy`、
+            `latency-based`、`usage-based` 或 `cost-based`。策略名与参数名是 AIGate 自己的命名，
+            语义沿用常见路由策略，配置自成体系（没有 `ttl`/`ttft_percentile`；`priority` 不是硬分档）。
         routing_strategy_args:
           type: string
           description: |
@@ -7420,6 +7422,10 @@ components:
             `latency-based` 接受 `max_samples`（1..50，默认 10）与 `buffer_percent`（0..100，默认 0）。
             `least-busy` / `usage-based` / `cost-based` 只接受 `{}`。
             `decision` 的字段见 API 文档 §3.11。
+            `llm` 接受 `llm_model_id`（必填，chat 协议 `up` 行的 `ai_model.id`）、`max_candidates`
+            （默认 8）、`max_chars`（默认 8000）、`timeout_ms`（默认 3000）、`cooldown_seconds`（默认 30）。
+            `keyword` 接受 `rules`：`[{"keywords":["python","代码"],"provider_model_id":12}]`（至少一条规则，
+            每条规则 `keywords` 至少一个非空关键字、`provider_model_id` 为候选目标 `ai_model.id`）。
         classification_frequency:
           type: string
           enum: [every_request, per_message, per_session]
@@ -7429,6 +7435,9 @@ components:
             同一轮次内复用缓存（`X-Conversation-Request-ID`，或最新活动消息为新的真人提问时的
             新轮次）；`per_session` 每个会话只判定一次。空值/未知值按 `every_request`。
             会话由 `X-Conversation-ID`（其次 `x-deepseek-harness-session-id`）识别。
+            已知限制：`per_message` 在无 `X-Conversation-Request-ID` 时，轮次判定只识别 `messages`
+             形状（最新一条非 system 消息是否新的真人提问）；Responses 原生请求（`instructions` +
+             `input`，无 `messages`）请携带该请求头，否则轮次判定不生效。
         context_window:
           type: integer
         max_output_tokens:
@@ -7613,6 +7622,10 @@ components:
       type: object
       properties:
         name: { type: string }
+        category:
+          type: string
+          enum: [simple, auto]
+          description: 策略分类；`simple` 为简单路由（不分析请求内容），`auto` 为自动路由（按请求内容选择候选）。
         title: { type: string }
         description: { type: string }
         fields:
@@ -7623,7 +7636,7 @@ components:
               key: { type: string }
               type:
                 type: string
-                enum: [string, int, bool, enum, model, json]
+                enum: [string, int, bool, enum, model, json, keyword_rules]
               title: { type: string }
               description: { type: string }
               default: {}
@@ -7633,6 +7646,10 @@ components:
               min: { type: integer }
               max: { type: integer }
               required: { type: boolean }
+              model_mode:
+                type: string
+                enum: [chat, decisions]
+                description: 仅 `type=model` 的字段有意义，限定可选上游模型的 mode。
     RouterPreview:
       type: object
       description: 路由预览结果：没有 fallback 字段（primary 兜底语义已删除）。
@@ -7645,13 +7662,22 @@ components:
         cause:
           type: string
           description: |
-            判定原因：`single_candidate` / `short_circuit` / `llm_classifier` / `simple_shuffle` /
+            判定原因：`single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` /
+            `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` /
             `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate`
             （策略无法给出可用结论时按 `(priority, provider_model_id)` 回退到首个候选）。
-            `decision` 与 `cost-based` 在候选集仅一个候选时直接返回 `single_candidate`（不做超限过滤）；
-            `cost-based` 在初始候选多于一个时即使超限过滤后只剩一个仍返回 `cost_based`；
-            `simple-shuffle` / `least-busy` / `latency-based` / `usage-based` 仅在超限过滤后恰好剩一个
-            有效候选时返回 `single_candidate`，唯一候选若超限则回退 `first_candidate`。
+            `decision` / `llm` / `keyword` 与 `cost-based` 在候选集仅一个候选时直接返回
+            `single_candidate`（不做超限过滤）；`cost-based` 在初始候选多于一个时即使超限过滤后
+            只剩一个仍返回 `cost_based`；`simple-shuffle` / `least-busy` / `latency-based` /
+            `usage-based` 仅在超限过滤后恰好剩一个有效候选时返回 `single_candidate`，唯一候选若
+            超限则回退 `first_candidate`。
+            `llm` 成功判定返回 `llm_route`（判定失败/超时/非法回答回退 `first_candidate`）；
+            `keyword` 命中某候选返回 `keyword_match`（`detail.keyword` 为命中的规则原始大小写关键字），
+            无命中返回 `keyword_no_match` 并回退候选序首个。
+            `non-chat request`：非 chat 且无 `LatestAsk` 的请求（嵌入/生图/重排入口）——`llm` 不调
+            chat 模型、`decision` 不调决策模型、`keyword` 走无命中路径（`keyword_no_match`）；
+            Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再
+            因无 messages 跳过判定，`decision` / `llm` / `keyword` 都按最新人类输入正常判定。
         detail:
           type: object
           additionalProperties: true

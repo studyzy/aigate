@@ -184,9 +184,9 @@ access are defaults, not add-ons. The full story is in
   protocol, sharing key binding, quota, routing, rate limiting and fallback with chat.
 - **Rate limiting** — per-key and per-provider-model fixed-window limits with
   in-process or shared Redis (`-redis-url`) state.
-- **Routing strategies** — `decision`, `simple-shuffle` (weighted), least-busy,
-  latency-based, usage-based and cost-based strategies with runtime metrics
-  (inflight, latency, TTFT, health) and Redis-backed shared state.
+- **Routing strategies** — `decision`, `llm`, `keyword`, `simple-shuffle` (weighted),
+  least-busy, latency-based, usage-based and cost-based strategies with runtime
+  metrics (inflight, latency, TTFT, health) and Redis-backed shared state.
 - **Hardened outbound path** — every upstream request (and every webhook
   delivery) passes through SSRF protection: URL validation, dial-time
   re-resolution, and redirect checks.

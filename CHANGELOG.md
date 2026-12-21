@@ -9,6 +9,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **LLM and keyword routing strategies.** Two new auto-routing strategies
+  (`category: auto`) join `decision`: `llm` asks a configured upstream chat model
+  (`llm_model_id`, an `up` row in the chat protocol family) to pick a candidate and
+  returns JSON `{"choice": "<candidate key>"}` (config: `llm_model_id`,
+  `max_candidates` default 8, `max_chars` default 8000, `timeout_ms` default 3000,
+  `cooldown_seconds` default 30; causes `llm_route`, failure/timeout/unknown choice
+  falls back to the first candidate with `first_candidate`; the routing call is
+  metered but does not count toward user quota; preview really calls the chat model),
+  and `keyword` matches the latest human input against `rules`
+  (`[{"keywords": [...], "provider_model_id": N}]`, at least one rule) without
+  calling any model: matching is case-insensitive — substring for keywords with
+  whitespace or non-ASCII characters, Unicode word boundaries for pure-ASCII
+  keywords otherwise — several matches resolve by candidate order
+  `(priority, provider_model_id)`, a match returns `keyword_match` with
+  `detail.keyword` (the keyword's configured original case), no match returns the
+  first candidate with `keyword_no_match`. Both strategies accept the `/v1/responses`
+  ingress (routed by the latest human input) and are available in
+  `GET /admin/service-models/strategies` with `category`, field `model_mode` and the
+  new `keyword_rules` field type.
+
+- **Simple / auto routing tabs on the model-services page.** The model-services page
+  splits into a Simple routing tab (`category: simple`: `simple-shuffle`, `least-busy`,
+  `latency-based`, `usage-based`, `cost-based`) and an Auto routing tab
+  (`category: auto`: `decision`, `llm`, `keyword`); creating a service model only
+  offers the current tab's strategies (defaults: `simple-shuffle` / `decision`), while
+  the routing-settings drawer can switch a model across categories. `model` fields
+  are filtered by their declared `model_mode` (`decisions` vs `chat`), and `keyword`
+  rules get a row editor (comma-separated keywords + target upstream select).
+
+- **Responses ingress for the auto-routing strategies.** `decision`, `llm` and
+  `keyword` now evaluate `/v1/responses` requests by the latest human input
+  (`instructions` + `input`) instead of skipping them as non-chat; embedding, image
+  and rerank ingresses still short-circuit (`non-chat request`) and `keyword` takes
+  its `keyword_no_match` path. Known limitation: `per_message` turn detection without
+  `X-Conversation-Request-ID` only recognises the `messages` shape, so native
+  Responses requests should carry that header.
+
+- **Strategy descriptors gain `category`, `model_mode` and `keyword_rules`.**
+  `GET /admin/service-models/strategies` now publishes each strategy's `category`
+  (`simple` / `auto`), `model_mode` on `model` fields (`chat` / `decisions`), and the
+  new `keyword_rules` field type; `RouterPreview.cause` adds `llm_route`,
+  `keyword_match` and `keyword_no_match`.
+
 - **Rerank support.** New `POST /v1/rerank` data-plane ingress for Cohere-compatible
   rerank requests, backed by the new `cohere-rerank` upstream protocol (registered with a
   `url` including `/v1` and called at `<url>/rerank`). Rerank models are accepted by the
@@ -297,7 +340,7 @@ affected tables) and SQLite picks the schema up through AutoMigrate.
   explicit `service_models` / `targets` win over auto-created entries. Target edges imported by
   any path carry no weight; weights are only in `routing_strategy_args`.
 - **Service model strategy contract.** `docs/API.md`, `docs/API.zh-CN.md` and
-  `docs/openapi.yaml` now document the six strategies, the per-strategy
+  `docs/openapi.yaml` now document the eight strategies, the per-strategy
   `routing_strategy_args` schemas, the reservation-based upstream limit filter, the
   cooldown/inflight context, the new preview causes and the read-only `auto_created` target
   field.
