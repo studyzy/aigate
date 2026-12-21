@@ -180,6 +180,8 @@ access are defaults, not add-ons. The full story is in
   panel and run history.
 - **Embeddings ingress** — `POST /v1/embeddings` with its own `openai-embeddings`
   upstream protocol, sharing key binding, quota and routing with chat.
+- **Rerank ingress** — `POST /v1/rerank` with its own `cohere-rerank` upstream
+  protocol, sharing key binding, quota, routing, rate limiting and fallback with chat.
 - **Rate limiting** — per-key and per-provider-model fixed-window limits with
   in-process or shared Redis (`-redis-url`) state.
 - **Routing strategies** — `decision`, `simple-shuffle` (weighted), least-busy,

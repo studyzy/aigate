@@ -270,6 +270,75 @@ func TestOpenAPIImageContract(t *testing.T) {
 	}
 }
 
+// TestOpenAPIRerankContract 钉住重排契约：/v1/rerank 数据面 path 存在、
+// 所有协议枚举含 cohere-rerank、所有内部模型 mode 枚举含 rerank，而
+// /admin/provider-models/discover 的“上游声明 mode”枚举保持不变。
+func TestOpenAPIRerankContract(t *testing.T) {
+	data, err := os.ReadFile("../../docs/openapi.yaml")
+	if err != nil {
+		t.Fatalf("读 docs/openapi.yaml 失败: %v", err)
+	}
+	content := string(data)
+
+	if !strings.Contains(content, "\n  /v1/rerank:\n") {
+		t.Error("docs/openapi.yaml 缺少数据面 path 块 /v1/rerank")
+	}
+
+	lines := strings.Split(content, "\n")
+	modelTypeEnums := 0
+	protocolTypeEnums := 0
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "model_type:" && trimmed != "protocol_type:" {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		enum := nextEnumLine(lines, i, indent)
+		if enum == "" {
+			if trimmed == "protocol_type:" {
+				continue
+			}
+			t.Errorf("第 %d 行 %s 之后未找到 enum 行", i+1, strings.TrimSpace(line))
+			continue
+		}
+		if trimmed == "model_type:" {
+			modelTypeEnums++
+		} else {
+			protocolTypeEnums++
+		}
+		if !yamlEnumContains(enum, "cohere-rerank") {
+			t.Errorf("第 %d 行 %s 枚举缺少 cohere-rerank: %q", i+1, trimmed, enum)
+		}
+	}
+	if modelTypeEnums != 6 || protocolTypeEnums != 1 {
+		t.Fatalf("docs/openapi.yaml 解析出 %d 处 model_type 枚举 + %d 处 protocol_type 枚举, 期望 6 + 1",
+			modelTypeEnums, protocolTypeEnums)
+	}
+
+	// 四处 mode 枚举：/v1/models、上游模型响应、服务模型响应必须含 rerank；
+	// 发现接口的“上游声明 mode”必须仍只有 chat/embedding/decisions。
+	withRerank := 0
+	withoutRerank := 0
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "enum: [chat, embedding, decisions") {
+			continue
+		}
+		if yamlEnumContains(trimmed, "rerank") {
+			withRerank++
+		} else {
+			withoutRerank++
+		}
+	}
+	if withRerank != 3 || withoutRerank != 1 {
+		t.Fatalf("mode 枚举 rerank 统计 = 含 %d / 不含 %d, 期望 含 3 / 不含 1（发现接口保持原枚举）", withRerank, withoutRerank)
+	}
+
+	if !strings.Contains(content, "\n  version: "+version.Version+"\n") {
+		t.Errorf("docs/openapi.yaml 的 info.version 未与 version.Version=%q 同步", version.Version)
+	}
+}
+
 // nextEnumLine 从 lines[i+1] 起找到该属性块（缩进大于 indent）内的 enum 行，返回其取值部分；
 // 遇到同级或更浅的行说明该属性块已结束。
 func nextEnumLine(lines []string, i, indent int) string {

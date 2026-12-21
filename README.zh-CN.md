@@ -156,6 +156,8 @@ AIGate 由 [ClawPro](https://cloud.tencent.com/document/product/213/129156)
   与 WebUI 配置，支持模板实例化、测试面板与运行历史。
 - **Embeddings 入口** —— `POST /v1/embeddings` 与 `openai-embeddings` 上游协议，
   与对话共享密钥绑定、配额与路由。
+- **Rerank 入口** —— `POST /v1/rerank` 与 `cohere-rerank` 上游协议，
+  与对话共享密钥绑定、配额、路由、限流与降级。
 - **限流** —— 按密钥与按上游模型的固定窗口限流，支持进程内或共享 Redis
   （`-redis-url`）状态。
 - **路由策略** —— `decision`、`simple-shuffle`（加权）、least-busy、

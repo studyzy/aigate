@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Rerank support.** New `POST /v1/rerank` data-plane ingress for Cohere-compatible
+  rerank requests, backed by the new `cohere-rerank` upstream protocol (registered with a
+  `url` including `/v1` and called at `<url>/rerank`). Rerank models are accepted by the
+  admin API, default to `input_only` billing, surface as `mode: rerank` on service models
+  and `/v1/models`, and get a minimal real `/rerank` connectivity probe (valid JSON with
+  non-empty `results`; it may incur upstream charges). Requests preserve the raw body
+  except the top-level `model`, 2xx responses only echo the downstream `model` name,
+  non-2xx errors pass through, fallback stays within rerank candidates, and TPM
+  reservation estimates query/document text only. Billing maps
+  `usage.input_tokens`/`prompt_tokens`/`total_tokens` and `usage.cost` while ignoring
+  `search_units`; rerank is not captured by request logs or callbacks and has no
+  streaming or guardrails. The console exposes `cohere-rerank` in the protocol select
+  and a Rerank mode label.
+
 - **WebUI favicon.** The management console now declares the AIGate brand mark as its
   favicon, so the browser tab shows an icon instead of the default globe.
 
