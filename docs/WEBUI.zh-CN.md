@@ -62,6 +62,8 @@ GBP、JPY、SGD、AUD、CAD、KRW），也可手输任意 ISO 4217 三位代码�
   过滤 `/admin/provider-models` 中的 `kind !== "down"` 行：`model_mode=decisions` 只列决策协议行
   （`openai-decisions`/`systemone`），`model_mode=chat` 只列 chat 协议行（`openai-completions`/
   `anthropic-messages`/`openai-responses`/`gemini-generate-content`），没有可选模型时显示空态提示；
+  该过滤对所有 `type=model` 字段无条件生效：字段未声明 `model_mode` 时按 `decisions` 过滤（不列出
+  全部上游）；
   `keyword` 的 `rules`（`keyword_rules` 类型）是规则行编辑器：每行一个关键字输入（逗号分隔）+
   目标上游下拉（选项取 `/admin/provider-models` 的全部上游行，已保存但目录里没有的 ID 保留为
   选项）+ 删除按钮，可「新增规则」，规则数组以配置数组承接、不转成 JSON 文本。
