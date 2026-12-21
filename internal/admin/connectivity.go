@@ -36,7 +36,7 @@ const (
 
 // connectivityOK 是探测成功的结果：latency_ms 为一次探测请求的往返毫秒数
 // （按协议族分派探测：chat 族为最小对话请求，decision 族为二元问句，embedding 族为
-// 最小 /embeddings 请求，生图族为 /v1/models 可达性检查）。
+// 最小 /embeddings 请求，rerank 族为最小 /rerank 请求，生图族为 /v1/models 可达性检查）。
 type connectivityOK struct {
 	OK            bool   `json:"ok"`
 	LatencyMS     int64  `json:"latency_ms"`
@@ -56,6 +56,7 @@ type connectivityFailure struct {
 // 按协议族分派探测，判断模型配置是否可用：
 //   - decision 族：发一道二元问句，以「是」的概率作为回执；
 //   - embedding 族：发最小 /embeddings 请求；
+//   - rerank 族：发最小 /rerank 请求（results 非空才算成功）；
 //   - 生图族：做一次 /v1/models 可达性检查（不发真实生图请求，结果不代表可成功出图）；
 //   - chat 族：发最小对话请求（要求模型只回一个 hello，max_tokens=8）。
 //
@@ -100,6 +101,22 @@ func handleModelConnectivity(store *model.Store) http.HandlerFunc {
 		// 嵌入模型发最小 /embeddings 请求（chat 探测对嵌入模型必然失败）。
 		if provider.ProtocolFamily(m.ProtocolType) == provider.FamilyEmbedding {
 			latency, outcome, err := provider.CheckConnectivityWithEmbedding(
+				r.Context(), apiKey, m.URL, m.ModelID)
+			if err != nil {
+				writeConnectivityFailure(w, err, apiKey)
+				return
+			}
+			httpx.WriteJSON(w, http.StatusOK, connectivityOK{
+				OK:            true,
+				LatencyMS:     latencyMillis(latency),
+				Reply:         outcome.Reply,
+				UpstreamModel: outcome.UpstreamModel,
+			})
+			return
+		}
+		// 重排模型发最小 /rerank 请求，要求返回可解析且非空 results，才算模型真正可用。
+		if provider.ProtocolFamily(m.ProtocolType) == provider.FamilyRerank {
+			latency, outcome, err := provider.CheckConnectivityWithRerank(
 				r.Context(), apiKey, m.URL, m.ModelID)
 			if err != nil {
 				writeConnectivityFailure(w, err, apiKey)

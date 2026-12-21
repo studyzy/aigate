@@ -47,6 +47,27 @@ func createGroupReqForModel(modelID string, credIDs []uint) map[string]any {
 	}
 }
 
+func TestCreateProviderModelGroup_CohereRerank(t *testing.T) {
+	srv, _, adminToken := newAdminServer(t)
+	cred := createCredential(t, srv, adminToken, "rerank-group-cred", []map[string]any{
+		headerSecret("api_key", "sk-1"),
+	}, nil)
+	req := createGroupReqForModel("rerank-group", []uint{cred.ID})
+	req["model_type"] = "cohere-rerank"
+
+	status, raw := doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups", adminToken, req)
+	assertStatus(t, status, http.StatusCreated, raw)
+	created := mustDecode[modelGroupResp](t, raw)
+	if len(created.Models) != 1 {
+		t.Fatalf("created models = %+v", created.Models)
+	}
+	m := created.Models[0]
+	if m.ModelType != "cohere-rerank" || m.Mode != "rerank" || m.BillingMode != model.BillingModeInputOnly {
+		t.Fatalf("created = (model_type=%q mode=%q billing_mode=%q), want (cohere-rerank rerank input_only)",
+			m.ModelType, m.Mode, m.BillingMode)
+	}
+}
+
 type modelGroupLimitResp struct {
 	Models []struct {
 		RPMLimit int `json:"rpm_limit"`
