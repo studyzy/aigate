@@ -88,7 +88,7 @@ func TestStrategyInvariantFallsBackToFirstCandidate(t *testing.T) {
 	}
 }
 
-// 四种入口的候选集按协议族互补：决策 / 嵌入 / 生图协议模型只在各自入口出现，
+// 五种入口的候选集按协议族互补：决策 / 嵌入 / 生图 / 重排协议模型只在各自入口出现，
 // down 候选只在 chat 入口保留。
 func TestCandidatesForKindComplement(t *testing.T) {
 	pool := []model.Candidate{

@@ -18,7 +18,7 @@ export interface ProviderModel {
   credential_id: ID;
   /** 协议值（openai-completions / anthropic-messages 等）；响应字段名 protocol_type。 */
   protocol_type: string;
-  /** 只读模型类型（chat / embedding / decisions），由 protocol_type 派生。 */
+  /** 只读模型类型（chat / embedding / decisions / rerank），由 protocol_type 派生。 */
   mode?: "chat" | "embedding" | "decisions" | "rerank";
   billing_mode: string;
   custom_http_headers: Record<string, string> | null;

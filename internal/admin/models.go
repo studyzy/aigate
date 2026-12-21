@@ -39,7 +39,7 @@ type modelResponse struct {
 	URL          string `json:"url"`
 	CredentialID uint   `json:"credential_id"`
 	ProtocolType string `json:"protocol_type"`
-	// Mode 是只读模型类型（chat / embedding / decisions），由 ProtocolType 派生；
+	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image），由 ProtocolType 派生；
 	// 与 GET /v1/models 的 mode 同源同值。
 	Mode              string            `json:"mode"`
 	BillingMode       string            `json:"billing_mode"`

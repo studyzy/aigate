@@ -14,8 +14,9 @@
 package proxy_test
 
 // 本文件钉住 GET /v1/models 的 data[].mode：由下游服务模型候选上游的协议族推导，
-// 生图族 → "image"、嵌入族 → "embedding"、决策族（openai-decisions / systemone）→ "decisions"，
-// 其余（含没有候选边）→ "chat"；混合池按写死优先级 image > embedding > decisions > chat。
+// 生图族 → "image"、嵌入族 → "embedding"、重排族 → "rerank"、
+// 决策族（openai-decisions / systemone）→ "decisions"，其余（含没有候选边）→ "chat"；
+// 混合池按写死优先级 image > embedding > rerank > decisions > chat。
 
 import (
 	"net/http"
@@ -111,7 +112,7 @@ func TestModeForProtocols_Image(t *testing.T) {
 	t.Fatalf("entry svc-image not found in %+v", entries)
 }
 
-// TestModeForProtocols_PriorityStable 覆盖混合池的族优先级 image > embedding > decisions > chat：
+// TestModeForProtocols_PriorityStable 覆盖混合池的族优先级 image > embedding > rerank > decisions > chat：
 // ServiceModelProtocols 的 Distinct 没有 ORDER BY，协议返回顺序不确定，所以两种排列都必须同值。
 func TestModeForProtocols_PriorityStable(t *testing.T) {
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))

@@ -2942,7 +2942,7 @@ MySQL 表（`guardrails`、`guardrail_bindings`、`guardrail_runs`）；部署�
 | `failure_mode` | string | 否 | 按类型默认值 | `keyword` 只接受 `fail_closed`；`decision_model` / `http` 接受 `fail_open` / `fail_closed`；`llm_judge` **写了即拒绝**（恒 fail-open）。 |
 | `stream_mode` | string | 否 | `observe` | `off` / `observe` / `buffer`。 |
 | `timeout_ms` | integer | 否 | `5000` | 100–60000；类型自带的 `config.timeout` 优先。 |
-| `config` | object | **是** | — | 由对应 Kind 校验，未知键被拒。`http` 额外拒绝指向 `/v1/*` 的 `url` 与不存在的 `credential_id`。`llm_judge` / `decision_model` 的 `config.model_id` 必须是 `up` 行且协议族匹配：`llm_judge` 必须是 chat 族模型（image / embedding / 决策模型作为 chat 模型一律被拒），`decision_model` 必须是决策协议模型。 |
+| `config` | object | **是** | — | 由对应 Kind 校验，未知键被拒。`http` 额外拒绝指向 `/v1/*` 的 `url` 与不存在的 `credential_id`。`llm_judge` / `decision_model` 的 `config.model_id` 必须是 `up` 行且协议族匹配：`llm_judge` 必须是 chat 族模型（image / embedding / 重排 / 决策模型作为 chat 模型一律被拒），`decision_model` 必须是决策协议模型。 |
 | `bindings` | array | 否 | — | 整体替换绑定；每项 `{scope, target_id, enabled}`。 |
 
 ```bash
@@ -3016,7 +3016,7 @@ curl -X POST http://127.0.0.1:8080/admin/guardrails \
 #### POST /admin/guardrails/templates/{id}/instantiate
 
 单事务实例化一个模板。请求体字段均可省略：`parameters`（字符串 map）、`model_id`
-（`llm_enrichment` 使用的 chat 模型，必须是 chat 族模型——image / embedding / 决策模型一律被拒）、`name_prefix`。
+（`llm_enrichment` 使用的 chat 模型，必须是 chat 族模型——image / embedding / 重排 / 决策模型一律被拒）、`name_prefix`。
 
 ```json
 {"created": [ /* 新建护栏的名字列表 */ ],

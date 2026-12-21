@@ -3144,7 +3144,7 @@ deployment a downgrade seen here is not a cluster-wide fact.
 | `failure_mode` | string | no | kind default | `keyword` only `fail_closed`; `decision_model` / `http` accept `fail_open` / `fail_closed`; `llm_judge` **rejects the field when present** (always fail-open). |
 | `stream_mode` | string | no | `observe` | `off` / `observe` / `buffer`. |
 | `timeout_ms` | integer | no | `5000` | 100–60000; a kind-specific `config.timeout` takes precedence. |
-| `config` | object | **yes** | — | Validated by the kind; unknown keys are rejected. `http` also rejects a `url` pointing at `/v1/*` and an unknown `credential_id`. `llm_judge` / `decision_model` configs require `model_id` to be an `up` row of the matching protocol family: `llm_judge` must be a chat-family model (image / embedding / decision models are rejected as chat models), `decision_model` must be a decision-protocol model. |
+| `config` | object | **yes** | — | Validated by the kind; unknown keys are rejected. `http` also rejects a `url` pointing at `/v1/*` and an unknown `credential_id`. `llm_judge` / `decision_model` configs require `model_id` to be an `up` row of the matching protocol family: `llm_judge` must be a chat-family model (image / embedding / rerank / decision models are rejected as chat models), `decision_model` must be a decision-protocol model. |
 | `bindings` | array | no | — | Whole-set binding replacement; each item is `{scope, target_id, enabled}`. |
 
 ```bash
@@ -3227,7 +3227,7 @@ Statuses: `401`, `403`, `503` (embedded template data could not be loaded).
 
 Instantiates one template in a single transaction. Body (all fields optional):
 `parameters` (string map), `model_id` (chat model used by `llm_enrichment`; must be a chat-family
-model — image / embedding / decision models are rejected), `name_prefix`.
+model — image / embedding / rerank / decision models are rejected), `name_prefix`.
 
 ```json
 {"created": [ /* names of the created guardrails */ ],

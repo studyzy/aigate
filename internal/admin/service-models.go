@@ -81,7 +81,7 @@ type serviceModelResponse struct {
 	ID           uint   `json:"id"`
 	Kind         string `json:"kind"`
 	ProtocolType string `json:"protocol_type"`
-	// Mode 是只读模型类型（chat / embedding / decisions），由直接 up 候选的上游协议族派生；
+	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image），由直接 up 候选的上游协议族派生；
 	// 只在列表响应返回，单资源响应无消费方、不额外查询。
 	Mode                    string   `json:"mode,omitempty"`
 	Name                    string   `json:"name"`

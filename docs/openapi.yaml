@@ -991,7 +991,7 @@ paths:
         修改 `provider` / `model_id` 按自动归属规则处理：旧身份仍有其他行时旧组保留自动实例、
         只把该行改挂目的地实例；最后一行且新 key 空闲时迁移 `auto_key`（保留实例名与已有边）并
         给既有目的地行补挂自动边；新 key 冲突时由目的地实例接管该行、旧实例保留并告警。
-        跨协议族（chat / embedding / decisions / image）修改 `model_type` 时，若该模型仍被下游服务模型的手工关联边
+        跨协议族（chat / embedding / rerank / decisions / image）修改 `model_type` 时，若该模型仍被下游服务模型的手工关联边
         （`auto_created=false`）引用，
         返回 400 `upstream model is a target of N service model(s); detach it before changing model_type family`。
       security:
@@ -5093,9 +5093,11 @@ components:
               relevance_score:
                 type: number
               document:
-                type: object
-                additionalProperties: true
-                description: 上游返回的文档对象。
+                description: 上游返回的文档；字符串或对象，响应原样透传。
+                anyOf:
+                  - type: string
+                  - type: object
+                    additionalProperties: true
             additionalProperties: true
         usage:
           type: object
@@ -5616,7 +5618,7 @@ components:
         billing_mode:
           type: string
           enum: [per_token, input_only]
-          description: 计费口径：per_token（默认，如实记账）或 input_only（completion 记 0）；决策类 protocol_type、openai-embeddings 与 cohere-rerank 创建时缺省为 input_only。
+          description: 计费口径：per_token（默认，如实记账）或 input_only（completion 记 0）；决策类 protocol_type、openai-embeddings、openai-images 与 cohere-rerank 创建时缺省为 input_only。
         custom_http_headers:
           type: object
           nullable: true
@@ -8416,7 +8418,7 @@ components:
           maximum: 60000
         config:
           type: object
-          description: 类型专属配置；`http` 的 url 不得指向 `/v1/*`；`llm_judge` / `decision_model` 的 `model_id` 必须是协议族匹配的 `up` 行（`llm_judge` 必须是 chat 族，image / embedding / 决策模型被拒）
+          description: 类型专属配置；`http` 的 url 不得指向 `/v1/*`；`llm_judge` / `decision_model` 的 `model_id` 必须是协议族匹配的 `up` 行（`llm_judge` 必须是 chat 族，image / embedding / rerank / 决策模型被拒）
         bindings:
           type: array
           description: 出现时整体替换绑定
@@ -8461,7 +8463,7 @@ components:
           default: 5000
         config:
           type: object
-          description: 类型专属配置；`http` 的 url 不得指向 `/v1/*`；`llm_judge` / `decision_model` 的 `model_id` 必须是协议族匹配的 `up` 行（`llm_judge` 必须是 chat 族，image / embedding / 决策模型被拒）
+          description: 类型专属配置；`http` 的 url 不得指向 `/v1/*`；`llm_judge` / `decision_model` 的 `model_id` 必须是协议族匹配的 `up` 行（`llm_judge` 必须是 chat 族，image / embedding / rerank / 决策模型被拒）
         bindings:
           type: array
           description: 出现时整体替换绑定
