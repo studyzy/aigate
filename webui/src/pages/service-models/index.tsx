@@ -110,6 +110,14 @@ function isWeightsField(field: RouterStrategyField): boolean {
   return field.type === "json" && field.key === WEIGHTS_FIELD;
 }
 
+/**
+ * keyword_rules 字段是配置数组（规则列表），不转 JSON 文本。
+ * 行草稿由 KeywordRulesEditor 维护，配置数组只在提交/校验时使用。
+ */
+function isKeywordRulesField(field: RouterStrategyField): boolean {
+  return field.type === "keyword_rules";
+}
+
 /** weightObject 把任意 JSON 值收敛成 weights 对象：只保留正整数的条目。 */
 function weightObject(raw: unknown): Record<string, number> {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
@@ -124,12 +132,14 @@ function weightObject(raw: unknown): Record<string, number> {
 
 /**
  * defaultConfig 用策略下发的字段默认值拼出一个初始配置。
- * json 字段默认为 JSON 文本（文本域是受控输入）；weights 用对象承接行编辑器。
+ * json 字段默认为 JSON 文本（文本域是受控输入）；weights 用对象承接行编辑器；
+ * keyword_rules 用配置数组承接行编辑器（不转 JSON 文本）。
  */
 function defaultConfig(strategy?: RouterStrategy): Record<string, unknown> {
   const cfg: Record<string, unknown> = {};
   for (const f of strategy?.fields ?? []) {
     if (isWeightsField(f)) cfg[f.key] = weightObject(f.default);
+    else if (isKeywordRulesField(f)) cfg[f.key] = [];
     else if (f.type === "json") cfg[f.key] = JSON.stringify(f.default ?? {});
     else if (f.default !== undefined) cfg[f.key] = f.default;
     else if (f.type === "bool") cfg[f.key] = false;
@@ -149,11 +159,18 @@ function parseConfig(raw: string): Record<string, unknown> {
   }
 }
 
-/** formConfig 把库里的策略参数整理成表单态：weights 转对象，其余 json 字段转成 JSON 文本。 */
+/**
+ * formConfig 把库里的策略参数整理成表单态：weights 转对象，keyword_rules 保持数组，
+ * 其余 json 字段转成 JSON 文本。
+ */
 function formConfig(raw: string, strategy?: RouterStrategy): Record<string, unknown> {
   const cfg = parseConfig(raw);
   for (const f of strategy?.fields ?? []) {
     if (isWeightsField(f)) cfg[f.key] = weightObject(cfg[f.key] ?? f.default);
+    else if (isKeywordRulesField(f)) {
+      // 规则列表保持数组（不 stringify）：行编辑器按数组解析；坏数据回落到字段默认值或空数组。
+      cfg[f.key] = Array.isArray(cfg[f.key]) ? cfg[f.key] : Array.isArray(f.default) ? f.default : [];
+    }
     else if (f.type === "json") cfg[f.key] = JSON.stringify(cfg[f.key] ?? f.default ?? {});
   }
   return cfg;
@@ -169,6 +186,11 @@ function strategyArgs(strategy: RouterStrategy | undefined, config: Record<strin
     if (f.type === "model") {
       // model 类型是上游 provider model ID：下拉给的是字符串，请求体必须是数字。
       out[f.key] = Number(config[f.key] ?? 0) || 0;
+      continue;
+    }
+    if (isKeywordRulesField(f)) {
+      // 行编辑器提交的已是配置数组：原样透传，不做 JSON.parse。
+      out[f.key] = Array.isArray(config[f.key]) ? config[f.key] : [];
       continue;
     }
     if (f.type !== "json") continue;
@@ -658,11 +680,20 @@ function StrategyEditor({
 }
 
 /**
+ * hasValidKeywordRule 判断配置数组里是否至少有一条有效规则（关键字非空、目标上游为正整数）。
+ * 供 missingStrategyFields 判空：入参是配置数组，不是行草稿。
+ */
+function hasValidKeywordRule(value: unknown): boolean {
+  return keywordRuleObject(value).length > 0;
+}
+
+/**
  * missingStrategyFields 收集策略描述表里标了 required 但仍是空值的字段。
  *
  * 不能只按「名字非空」放行：decision 策略的 decision_model_id 是必填且默认 0，
  * 让用户能点 Save 只会换来一次必然的 400。判空口径与 StrategyFieldInput 的控件一致：
- * bool 恒有值，int/model 按 0 视为未填，string/enum 按空串视为未填。
+ * bool 恒有值，int/model 按 0 视为未填，string/enum 按空串视为未填；
+ * keyword_rules 按 hasValidKeywordRule 判断（配置数组里至少一条有效规则）。
  */
 function missingStrategyFields(
   strategy: RouterStrategy | undefined,
@@ -672,6 +703,7 @@ function missingStrategyFields(
     if (!field.required) return false;
     const raw = config[field.key];
     if (field.type === "bool") return false;
+    if (isKeywordRulesField(field)) return !hasValidKeywordRule(raw);
     if (field.type === "int" || field.type === "model") {
       return !Number.isSafeInteger(Number(raw)) || Number(raw) <= 0;
     }
@@ -1437,6 +1469,167 @@ function WeightsEditor({
   );
 }
 
+/** KeywordRuleRow 是关键字规则行草稿：keywords 用逗号分隔的原文承接，清空输入框不会立刻塌成空数组。 */
+type KeywordRuleRow = { id: number; keywords: string; providerID: string };
+
+/** KeywordRuleConfig 是 keyword_rules 字段的配置数组元素（与后端规则结构同形）。 */
+type KeywordRuleConfig = { keywords: string[]; provider_model_id: number };
+
+let keywordRuleSeq = 0;
+
+/** splitKeywords 把逗号分隔的关键字原文拆成词：中英文逗号都认，trim 后丢空串。 */
+function splitKeywords(raw: string): string[] {
+  return raw
+    .split(/[,，]/)
+    .map((word) => word.trim())
+    .filter((word) => word !== "");
+}
+
+/** keywordRuleObject 把任意值收敛成规则配置数组：只保留结构完整、关键字非空且目标上游为正整数的规则。 */
+function keywordRuleObject(raw: unknown): KeywordRuleConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const out: KeywordRuleConfig[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue;
+    const entry = item as Record<string, unknown>;
+    const keywords = Array.isArray(entry.keywords)
+      ? entry.keywords.filter((word): word is string => typeof word === "string" && word.trim() !== "")
+      : [];
+    const providerID = Number(entry.provider_model_id);
+    if (keywords.length === 0 || !Number.isInteger(providerID) || providerID <= 0) continue;
+    out.push({ keywords, provider_model_id: providerID });
+  }
+  return out;
+}
+
+/** keywordRulesToRows 把配置数组转成行草稿：keywords 用 ", " 拼接，回显顺序保持配置顺序。 */
+function keywordRulesToRows(value: unknown): KeywordRuleRow[] {
+  return keywordRuleObject(value).map((rule) => ({
+    id: ++keywordRuleSeq,
+    keywords: rule.keywords.join(", "),
+    providerID: String(rule.provider_model_id),
+  }));
+}
+
+/**
+ * rowsToKeywordRules 把行草稿收敛成配置数组：关键字按中英文逗号拆分、trim、丢空串；
+ * 关键字为空或目标上游不是正整数的行一律忽略（既不报错，也不产出脏规则）。
+ */
+function rowsToKeywordRules(rows: KeywordRuleRow[]): KeywordRuleConfig[] {
+  const out: KeywordRuleConfig[] = [];
+  for (const row of rows) {
+    const keywords = splitKeywords(row.keywords);
+    const providerID = Number(row.providerID);
+    if (keywords.length === 0) continue;
+    if (!Number.isInteger(providerID) || providerID <= 0) continue;
+    out.push({ keywords, provider_model_id: providerID });
+  }
+  return out;
+}
+
+/**
+ * KeywordRulesEditor 是 keyword_rules 字段的行编辑器：逐行填关键字（逗号分隔）+ 选目标上游，增删行。
+ *
+ * 行草稿在组件内维护（value 是配置数组），四种变更（关键字、上游、新增、删除）都把
+ * rowsToKeywordRules 的结果回写表单：空行与非法目标上游不写入配置数组，因此清空输入不会
+ * 把规则塌成空数组，也不会留下缺目标上游的脏规则。
+ */
+function KeywordRulesEditor({
+  value,
+  onChange,
+}: {
+  value: unknown;
+  onChange: (next: unknown) => void;
+}) {
+  const { t } = useI18n();
+  const catalog = useUpstreamCatalog();
+  // 行草稿自身便是受控状态；只有 value 不是本组件最近一次提交的那份时（例如切换策略
+  // 重置配置、抽屉重新打开）才按外部值重建行。不能按回显重建：输入 "refund, 退款" 时
+  // 每敲一个字父组件都会回显，重写文本会吞掉逗号与空格。
+  const [rows, setRows] = useState<KeywordRuleRow[]>(() => keywordRulesToRows(value));
+  // emittedRef 记最近一次提交给表单的配置数组：父组件回显它时不重建行，也不重跑下方 effect
+  // （行增删会改动 rows，若用 state 做依赖会造成父子互相触发）。
+  const emittedRef = useRef("");
+  const externalKey = JSON.stringify(keywordRuleObject(value));
+  useEffect(() => {
+    if (externalKey === emittedRef.current) return;
+    emittedRef.current = externalKey;
+    setRows(keywordRulesToRows(value));
+  }, [externalKey]);
+
+  function update(next: KeywordRuleRow[]) {
+    setRows(next);
+    const emitted = rowsToKeywordRules(next);
+    emittedRef.current = JSON.stringify(emitted);
+    onChange(emitted);
+  }
+
+  function setRow(id: number, patch: Partial<KeywordRuleRow>) {
+    update(rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  }
+
+  return (
+    <div className="space-y-2">
+      {rows.length === 0 ? (
+        <p className="text-xs text-slate-500">{t("serviceModels.keywordRules.empty")}</p>
+      ) : (
+        <div className="space-y-1">
+          {rows.map((row, index) => {
+            const known = catalog.models.some((m) => String(m.id) === row.providerID);
+            return (
+              <div
+                key={row.id}
+                className="flex items-center gap-2 rounded border border-line px-2 py-1"
+                data-testid={"keyword-rule-row-" + index}
+              >
+                <Input
+                  className="min-w-0 flex-1"
+                  value={row.keywords}
+                  aria-label={t("serviceModels.keywordRules.keywords")}
+                  data-testid={"keyword-rule-keywords-" + index}
+                  onChange={(e) => setRow(row.id, { keywords: e.target.value })}
+                />
+                <Select
+                  className="min-w-0 flex-1"
+                  value={row.providerID}
+                  aria-label={t("serviceModels.keywordRules.target")}
+                  data-testid={"keyword-rule-provider-" + index}
+                  onChange={(e) => setRow(row.id, { providerID: e.target.value })}
+                >
+                  <option value="">{t("serviceModels.keywordRules.target")}</option>
+                  {/* 已保存但上游清单里没有的 ID（已删/未加载）保留为选项，否则回显会悄悄丢规则。 */}
+                  {known || row.providerID === "" ? null : (
+                    <option value={row.providerID}>#{row.providerID}</option>
+                  )}
+                  {catalog.models.map((m) => (
+                    <option key={m.id} value={String(m.id)}>
+                      {upstreamLabel(m, catalog.credentialLabel.get(m.id) ?? "")}
+                    </option>
+                  ))}
+                </Select>
+                <Button
+                  variant="ghost"
+                  className="text-red-600"
+                  onClick={() => update(rows.filter((item) => item.id !== row.id))}
+                  data-testid={"keyword-rule-remove-" + index}
+                >
+                  {t("serviceModels.keywordRules.remove")}
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <Button
+        onClick={() => update([...rows, { id: ++keywordRuleSeq, keywords: "", providerID: "" }])}
+        data-testid="keyword-rule-add"
+      >
+        {t("serviceModels.keywordRules.add")}
+      </Button>
+    </div>
+  );
+}
+
 /**
  * ModelSelect 是 model 类型字段的下拉：按字段声明的 model_mode 过滤上游目录（缺省 decisions）。
  *
@@ -1486,7 +1679,7 @@ function ModelSelect({
   );
 }
 
-/** StrategyFieldInput 按字段类型渲染控件（当前支持 string/int/bool/enum/model/json）。 */
+/** StrategyFieldInput 按字段类型渲染控件（当前支持 string/int/bool/enum/model/json/keyword_rules）。 */
 function StrategyFieldInput({
   strategyName,
   field,
@@ -1536,6 +1729,15 @@ function StrategyFieldInput({
           onChange={(e) => onChange(Number(e.target.value))}
           data-testid={"strategy-field-" + field.key}
         />
+      </Field>
+    );
+  }
+
+  if (field.type === "keyword_rules") {
+    // keyword_rules 是规则数组：逐行填关键字 + 选目标上游，提交仍是配置数组。
+    return (
+      <Field label={title} hint={description}>
+        <KeywordRulesEditor value={value} onChange={onChange} />
       </Field>
     );
   }

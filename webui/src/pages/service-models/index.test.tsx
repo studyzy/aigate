@@ -570,6 +570,159 @@ describe("service model page", () => {
     });
   });
 
+  it("creates a keyword-routed model service from the auto tab", async () => {
+    // 本用例需要两个候选上游：在用例内补 #12 的 chat 行，不影响其它断言。
+    UPSTREAMS = [
+      UPSTREAM,
+      { ...UPSTREAM, id: 12, model_id: "gpt-4o-mini", model_name: "GPT-4o mini" },
+    ];
+    renderPage();
+    const dialog = await openNewDrawer("auto");
+    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "keyword" } });
+    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-keyword" } });
+
+    // 第一行：英文逗号 + 中文逗号混合的关键字，两边都拆开。
+    fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
+    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-0"), {
+      target: { value: "refund，退款" },
+    });
+    const provider0 = (await within(dialog).findByTestId("keyword-rule-provider-0")) as HTMLSelectElement;
+    await waitFor(() => expect(provider0.querySelector('option[value="9"]')).toBeTruthy());
+    fireEvent.change(provider0, { target: { value: "9" } });
+
+    // 第二行：关键字清单是异步查询，等选项出现再选 #12。
+    fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
+    const provider1 = (await within(dialog).findByTestId("keyword-rule-provider-1")) as HTMLSelectElement;
+    await waitFor(() => expect(provider1.querySelector('option[value="12"]')).toBeTruthy());
+    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-1"), { target: { value: "code" } });
+    fireEvent.change(provider1, { target: { value: "12" } });
+
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+
+    await waitFor(() => {
+      const body = callBodies("/admin/service-models", "POST")[0] as
+        | { routing_strategy: string; routing_strategy_args: string }
+        | undefined;
+      expect(body).toBeTruthy();
+      expect(body?.routing_strategy).toBe("keyword");
+      const args = JSON.parse(body?.routing_strategy_args ?? "{}") as { rules: unknown };
+      expect(args.rules).toEqual([
+        { keywords: ["refund", "退款"], provider_model_id: 9 },
+        { keywords: ["code"], provider_model_id: 12 },
+      ]);
+    });
+  });
+
+  it("blocks saving keyword routing until a valid rule exists", async () => {
+    renderPage();
+    const dialog = await openNewDrawer("auto");
+    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "keyword" } });
+    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-keyword" } });
+
+    const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(within(dialog).getByTestId("service-model-required-hint").textContent).toContain("Keyword rules");
+
+    // 只有关键字、没选上游：仍不能保存（后端一定会拒绝缺目标上游的规则）。
+    fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
+    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-0"), { target: { value: "refund" } });
+    expect(save.disabled).toBe(true);
+
+    const provider = (await within(dialog).findByTestId("keyword-rule-provider-0")) as HTMLSelectElement;
+    await waitFor(() => expect(provider.querySelector('option[value="9"]')).toBeTruthy());
+    fireEvent.change(provider, { target: { value: "9" } });
+    await waitFor(() => expect(save.disabled).toBe(false));
+  });
+
+  it("parses saved keyword rules into rows and round-trips them", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "keyword",
+        routing_strategy_args:
+          '{"rules":[{"keywords":["refund","退款"],"provider_model_id":12},{"keywords":["code"],"provider_model_id":99}]}',
+      },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const dialog = await openRouting();
+
+    // 已保存的两条规则回填成两行：第一行关键字拼接、上游 #12（上游清单里没有也要能显示值）。
+    const keywords0 = (await within(dialog).findByTestId("keyword-rule-keywords-0")) as HTMLInputElement;
+    expect(keywords0.value).toContain("refund");
+    expect(keywords0.value).toContain("退款");
+    expect((within(dialog).getByTestId("keyword-rule-provider-0") as HTMLSelectElement).value).toBe("12");
+    // 未知 ID #99 仍作为选项保留，否则回显会悄悄丢规则。
+    const provider1 = (await within(dialog).findByTestId("keyword-rule-provider-1")) as HTMLSelectElement;
+    expect(provider1.querySelector('option[value="99"]')).toBeTruthy();
+    // 合法规则不能被判缺失，路由设置里不该出现必填提示。
+    expect(within(dialog).queryByTestId("service-model-required-hint")).toBeNull();
+
+    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-1"), {
+      target: { value: "code, billing" },
+    });
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+
+    await waitFor(() => {
+      const puts = callBodies("/admin/service-models/5", "PUT");
+      expect(puts).toHaveLength(1);
+      const body = puts[0] as { routing_strategy: string; routing_strategy_args: string };
+      expect(body.routing_strategy).toBe("keyword");
+      expect(JSON.parse(body.routing_strategy_args)).toEqual({
+        rules: [
+          { keywords: ["refund", "退款"], provider_model_id: 12 },
+          { keywords: ["code", "billing"], provider_model_id: 99 },
+        ],
+      });
+    });
+  });
+
+  it("drops a keyword rule row without a target upstream", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "keyword",
+        routing_strategy_args:
+          '{"rules":[{"keywords":["refund"],"provider_model_id":12},{"keywords":["code"],"provider_model_id":9}]}',
+      },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const dialog = await openRouting();
+    await within(dialog).findByTestId("keyword-rule-keywords-0");
+
+    // 删除第一行后只剩 #9 那条；没有目标上游的行不产出规则。
+    fireEvent.click(within(dialog).getByTestId("keyword-rule-remove-0"));
+    fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
+    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-1"), { target: { value: "orphan" } });
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+
+    await waitFor(() => {
+      const puts = callBodies("/admin/service-models/5", "PUT");
+      expect(puts).toHaveLength(1);
+      const body = puts[0] as { routing_strategy_args: string };
+      expect(JSON.parse(body.routing_strategy_args)).toEqual({
+        rules: [{ keywords: ["code"], provider_model_id: 9 }],
+      });
+    });
+  });
+
+  it("localizes the keyword rules editor in Chinese", async () => {
+    setLang("zh-CN");
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const button = await screen.findByTestId("service-model-new");
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "新建模型服务" });
+    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "keyword" } });
+
+    expect(within(dialog).getByText("还没有关键字规则")).toBeTruthy();
+    fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
+    expect(within(dialog).getByLabelText("关键字（逗号分隔）")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "新增规则" })).toBeTruthy();
+  });
+
   it("lists only decision-protocol rows in the decision model picker", async () => {
     UPSTREAMS = [
       UPSTREAM,
@@ -1180,7 +1333,7 @@ describe("service model page", () => {
     expect(within(dialog).getByText("最大候选数")).toBeTruthy();
     expect(within(dialog).getByTestId("service-model-required-hint").textContent).toContain("大模型");
 
-    // keyword：Task 8 前 rules 落入默认文本输入，但标题必须已是本地化文案。
+    // keyword：rules 走关键字规则编辑器，字段标题必须是本地化文案。
     fireEvent.change(select, { target: { value: "keyword" } });
     expect(within(dialog).getByText("关键字规则")).toBeTruthy();
   });
