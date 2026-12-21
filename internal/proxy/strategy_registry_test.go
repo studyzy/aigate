@@ -13,8 +13,8 @@
 
 package proxy
 
-// 本文件用同包白盒测试钉住内置策略目录：注册表恰好是 7 个内置策略，
-// 5 个运行态策略声明 RuntimeAware、decision 与 llm 不声明，
+// 本文件用同包白盒测试钉住内置策略目录：注册表恰好是 8 个内置策略，
+// 5 个运行态策略声明 RuntimeAware、decision / llm / keyword 不声明，
 // 各策略的分类（simple / auto）、decision 决策模型字段与 llm 模型字段的 model_mode，
 // 以及 simple-shuffle 权重字段的对外类型契约（weights=json、default_weight=int）。
 
@@ -26,7 +26,7 @@ import (
 
 func TestAllBuiltInStrategiesRegistered(t *testing.T) {
 	want := map[string]string{
-		"decision": StrategyCategoryAuto, "llm": StrategyCategoryAuto,
+		"decision": StrategyCategoryAuto, "llm": StrategyCategoryAuto, "keyword": StrategyCategoryAuto,
 		"simple-shuffle": StrategyCategorySimple,
 		"least-busy":     StrategyCategorySimple, "latency-based": StrategyCategorySimple,
 		"usage-based": StrategyCategorySimple, "cost-based": StrategyCategorySimple,
@@ -91,6 +91,7 @@ func TestBuiltInStrategyRuntimeAwareness(t *testing.T) {
 	}{
 		{"decision", false},
 		{"llm", false},
+		{"keyword", false},
 		{"simple-shuffle", true},
 		{"least-busy", true},
 		{"latency-based", true},
