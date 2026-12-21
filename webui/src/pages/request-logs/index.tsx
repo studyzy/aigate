@@ -133,15 +133,16 @@ export function RequestLogsPage() {
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  // 规格 §7.8：URL 未带时间边界时默认「最近 7 天」。固定在一次挂载内，避免每次渲染
-  // 重新取 now 导致 queryKey 漂移反复重查；值与 datetime-local 控件同格式，提交时经 timeBound 转换。
-  const [defaultRange] = useState(() => {
-    const end = new Date();
-    return {
-      start: toLocalInput(new Date(end.getTime() - 7 * 86400000)),
-      end: toLocalInput(end),
-    };
-  });
+  // 规格 §7.8：URL 未带时间边界时默认「最近 7 天」。起点随挂载固定；终点取当前时间，
+  // 并在每次轮询时刷新，保证新日志落在窗口内，且不改变 queryKey（避免额外重查）。
+  // 值与 datetime-local 控件同格式，提交时经 timeBound 转换。
+  const [defaultStart] = useState(() => toLocalInput(new Date(Date.now() - 7 * 86400000)));
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  const defaultRange = { start: defaultStart, end: toLocalInput(now) };
 
   // 筛选值与页码都以 URL search params 为唯一来源；URL 未给 start/end 时回退到默认区间。
   const filter: RequestLogFilter = {
@@ -170,9 +171,11 @@ export function RequestLogsPage() {
   search.set("page_size", String(PAGE_SIZE));
   const queryString = search.toString();
 
-  // queryKey 带整个 filter，任一筛选值变化都会重新取数；列表与当前详情每 5 秒自动刷新。
+  // queryKey 只带稳定筛选值：默认终点随 now 滚动，但不能让 queryKey 变化丢切主动刷新。
+  const queryKeyFilter = { ...filter, start: params.get("start") ?? "", end: params.get("end") ?? "" };
+  // 列表与当前详情每 5 秒自动刷新。
   const logs = useQuery({
-    queryKey: ["request-logs", filter],
+    queryKey: ["request-logs", queryKeyFilter],
     queryFn: () => api<RequestLogsResponse>("/admin/request-logs?" + queryString),
     refetchInterval: POLL_INTERVAL_MS,
   });
