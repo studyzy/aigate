@@ -317,10 +317,10 @@ func TestQueryUsageDashboardStatusCode(t *testing.T) {
 		status   int
 		count    int64
 	}{
+		{"2026-09-02", "/v1/responses", 400, 3},
+		{"2026-09-02", "", 401, 1},
 		{"2026-09-01", "/v1/chat/completions", 429, 2},
 		{"2026-09-01", "/v1/chat/completions", 500, 1},
-		{"2026-09-02", "", 401, 1},
-		{"2026-09-02", "/v1/responses", 400, 3},
 	}
 	for i, w := range want {
 		row := res.StatusCodeRows[i]
@@ -472,5 +472,266 @@ func TestQueryUsageDashboardDateFilterUsesInclusiveEnd(t *testing.T) {
 	}
 	if res.RowCount != 1 || len(res.Rows) != 1 || *res.Rows[0].Date != "2026-09-01" {
 		t.Fatalf("inclusive end filter = %+v", res.Rows)
+	}
+}
+
+func TestQueryUsageDashboardDateEntityTableSelection(t *testing.T) {
+	store := seedDashboard(t)
+
+	t.Run("model filter", func(t *testing.T) {
+		providerID := uint(11)
+		res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+			GroupBy: "date", ProviderModelID: &providerID,
+		})
+		if err != nil {
+			t.Fatalf("QueryUsageDashboard: %v", err)
+		}
+		if res.RowCount != 2 || len(res.Rows) != 2 {
+			t.Fatalf("row_count/len = %d/%d, want 2/2", res.RowCount, len(res.Rows))
+		}
+		if *res.Rows[0].Date != "2026-09-01" || res.Rows[0].RequestCount != 2 || res.Rows[0].CostPlatformNanos != 300 ||
+			*res.Rows[1].Date != "2026-09-02" || res.Rows[1].RequestCount != 3 || res.Rows[1].CostPlatformNanos != 400 {
+			t.Fatalf("model filter rows = %+v", res.Rows)
+		}
+		if res.Totals.RequestCount != 5 || res.Totals.CostPlatformNanos != 700 {
+			t.Fatalf("model filter totals = %+v", res.Totals)
+		}
+		if res.CoverageStart == nil || *res.CoverageStart != "2026-09-01" {
+			t.Fatalf("model filter coverage = %v", res.CoverageStart)
+		}
+	})
+
+	t.Run("provider and service id filter", func(t *testing.T) {
+		providerID, serviceID := uint(12), uint(0)
+		res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+			GroupBy: "date", ProviderModelID: &providerID, ServiceModelID: &serviceID,
+		})
+		if err != nil {
+			t.Fatalf("QueryUsageDashboard: %v", err)
+		}
+		if res.RowCount != 1 || len(res.Rows) != 1 {
+			t.Fatalf("row_count/len = %d/%d, want 1/1", res.RowCount, len(res.Rows))
+		}
+		row := res.Rows[0]
+		if *row.Date != "2026-09-01" || row.ProviderModelID != nil || row.ServiceModelID != nil {
+			t.Fatalf("model ids must not leak into date rows: %+v", row)
+		}
+		if row.RequestCount != 1 || row.FailureCount != 1 || row.CostPlatformNanos != 100 {
+			t.Fatalf("model filter row = %+v", row)
+		}
+	})
+
+	t.Run("user filter", func(t *testing.T) {
+		userID := uint(7)
+		res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+			GroupBy: "date", UserID: &userID,
+		})
+		if err != nil {
+			t.Fatalf("QueryUsageDashboard: %v", err)
+		}
+		if res.RowCount != 2 || len(res.Rows) != 2 {
+			t.Fatalf("row_count/len = %d/%d, want 2/2", res.RowCount, len(res.Rows))
+		}
+		if *res.Rows[0].Date != "2026-09-01" || res.Rows[0].RequestCount != 2 || res.Rows[0].CostPlatformNanos != 60 ||
+			*res.Rows[1].Date != "2026-09-02" || res.Rows[1].RequestCount != 1 || res.Rows[1].CostPlatformNanos != 40 {
+			t.Fatalf("user filter rows = %+v", res.Rows)
+		}
+		if res.Totals.RequestCount != 3 || res.Totals.CostPlatformNanos != 100 {
+			t.Fatalf("user filter totals = %+v", res.Totals)
+		}
+		if res.Rows[0].UserID != nil {
+			t.Fatalf("user id must not leak into date rows: %+v", res.Rows[0])
+		}
+	})
+
+	t.Run("group filter", func(t *testing.T) {
+		groupID := uint(3)
+		res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+			GroupBy: "date", GroupID: &groupID,
+		})
+		if err != nil {
+			t.Fatalf("QueryUsageDashboard: %v", err)
+		}
+		if res.RowCount != 2 || len(res.Rows) != 2 {
+			t.Fatalf("row_count/len = %d/%d, want 2/2", res.RowCount, len(res.Rows))
+		}
+		if *res.Rows[0].Date != "2026-09-01" || res.Rows[0].RequestCount != 1 || res.Rows[0].CostPlatformNanos != 20 ||
+			*res.Rows[1].Date != "2026-09-02" || res.Rows[1].RequestCount != 1 || res.Rows[1].CostPlatformNanos != 10 {
+			t.Fatalf("group filter rows = %+v", res.Rows)
+		}
+		if res.Totals.RequestCount != 2 || res.Totals.CostPlatformNanos != 30 {
+			t.Fatalf("group filter totals = %+v", res.Totals)
+		}
+		if res.Rows[0].GroupID != nil {
+			t.Fatalf("group id must not leak into date rows: %+v", res.Rows[0])
+		}
+
+		ungrouped := uint(0)
+		zeroRes, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+			GroupBy: "date", GroupID: &ungrouped,
+		})
+		if err != nil {
+			t.Fatalf("QueryUsageDashboard group=0: %v", err)
+		}
+		if zeroRes.RowCount != 1 || len(zeroRes.Rows) != 1 ||
+			zeroRes.Rows[0].RequestCount != 2 || zeroRes.Rows[0].CostPlatformNanos != 70 {
+			t.Fatalf("group=0 rows = %+v", zeroRes.Rows)
+		}
+	})
+
+	t.Run("key filter", func(t *testing.T) {
+		keyID := uint(2)
+		res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+			GroupBy: "date", APIKeyID: &keyID,
+		})
+		if err != nil {
+			t.Fatalf("QueryUsageDashboard: %v", err)
+		}
+		if res.RowCount != 2 || len(res.Rows) != 2 ||
+			res.Rows[0].RequestCount != 2 || res.Rows[1].RequestCount != 1 ||
+			res.Totals.CostPlatformNanos != 250 {
+			t.Fatalf("key filter rows=%+v totals=%+v", res.Rows, res.Totals)
+		}
+	})
+}
+
+func TestQueryUsageDashboardGroupGrouping(t *testing.T) {
+	store := seedDashboard(t)
+	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{GroupBy: "group"})
+	if err != nil {
+		t.Fatalf("QueryUsageDashboard: %v", err)
+	}
+	if res.RowCount != 2 || len(res.Rows) != 2 {
+		t.Fatalf("row_count/len = %d/%d, want 2/2", res.RowCount, len(res.Rows))
+	}
+	// 默认 cost 降序：group 0 (70) 在 group 3 (30) 之前。
+	want := []struct {
+		id    uint
+		count int64
+		cost  int64
+	}{
+		{0, 2, 70},
+		{3, 2, 30},
+	}
+	for i, w := range want {
+		row := res.Rows[i]
+		if row.GroupID == nil || *row.GroupID != w.id || row.RequestCount != w.count || row.CostPlatformNanos != w.cost {
+			t.Fatalf("group row[%d] = %+v, want %+v", i, row, w)
+		}
+		if row.Date != nil || row.UserID != nil || row.APIKeyID != nil || row.ProviderModelID != nil ||
+			row.ServiceModelID != nil || row.Endpoint != nil {
+			t.Fatalf("group row[%d] should only carry group dimension: %+v", i, row)
+		}
+	}
+	if res.Totals.RequestCount != 4 || res.Totals.CostPlatformNanos != 100 {
+		t.Fatalf("group totals = %+v", res.Totals)
+	}
+	if res.CoverageStart == nil || *res.CoverageStart != "2026-09-01" {
+		t.Fatalf("group coverage = %v", res.CoverageStart)
+	}
+
+	group3 := uint(3)
+	filtered, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{GroupBy: "group", GroupID: &group3})
+	if err != nil {
+		t.Fatalf("QueryUsageDashboard group=3: %v", err)
+	}
+	if filtered.RowCount != 1 || len(filtered.Rows) != 1 ||
+		filtered.Rows[0].RequestCount != 2 || filtered.Rows[0].CostPlatformNanos != 30 {
+		t.Fatalf("group=3 rows = %+v", filtered.Rows)
+	}
+}
+
+func TestQueryUsageDashboardStatusCodeOrdering(t *testing.T) {
+	store, dsn := newTestStoreAt(t)
+	db := openReadDB(t, dsn)
+	d1 := mustDate(t, "2026-09-01")
+	d2 := mustDate(t, "2026-09-02")
+	rows := []model.DailyUsageError{
+		{Date: d1, Endpoint: "/v1/chat/completions", StatusCode: 500, RequestCount: 1},
+		{Date: d2, Endpoint: "/v1/chat/completions", StatusCode: 500, RequestCount: 2},
+		{Date: d1, Endpoint: "/v1/responses", StatusCode: 500, RequestCount: 4},
+		{Date: d2, Endpoint: "", StatusCode: 500, RequestCount: 8},
+		{Date: d1, Endpoint: "/v1/chat/completions", StatusCode: 400, RequestCount: 16},
+		{Date: d1, Endpoint: "/v1/chat/completions", StatusCode: 502, RequestCount: 32},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatalf("seed daily_usage_errors: %v", err)
+	}
+	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+		GroupBy: "status_code", Sort: "cost", Order: "desc",
+	})
+	if err != nil {
+		t.Fatalf("QueryUsageDashboard: %v", err)
+	}
+	want := []struct {
+		date     string
+		endpoint string
+		status   int
+		count    int64
+	}{
+		{"2026-09-01", "/v1/chat/completions", 400, 16},
+		{"2026-09-01", "/v1/chat/completions", 500, 1},
+		{"2026-09-01", "/v1/responses", 500, 4},
+		{"2026-09-02", "", 500, 8},
+		{"2026-09-02", "/v1/chat/completions", 500, 2},
+		{"2026-09-01", "/v1/chat/completions", 502, 32},
+	}
+	if res.RowCount != len(want) || len(res.StatusCodeRows) != len(want) {
+		t.Fatalf("row_count/len = %d/%d, want %d", res.RowCount, len(res.StatusCodeRows), len(want))
+	}
+	for i, w := range want {
+		row := res.StatusCodeRows[i]
+		if row.Date == nil || *row.Date != w.date || row.Endpoint == nil || *row.Endpoint != w.endpoint ||
+			row.StatusCode != w.status || row.RequestCount != w.count {
+			t.Fatalf("status row[%d] = %+v, want %+v", i, row, w)
+		}
+	}
+}
+
+func TestQueryUsageDashboardSuccessRateUsesAggregates(t *testing.T) {
+	store, dsn := newTestStoreAt(t)
+	db := openReadDB(t, dsn)
+	d1 := mustDate(t, "2026-09-01")
+	d2 := mustDate(t, "2026-09-02")
+	rows := []model.DailyUsageKey{
+		// key 1: 10/10 与 0/1 → 聚合成功率 10/11≈0.909
+		{Date: d1, APIKeyID: 1, Endpoint: "", RequestCount: 10, SuccessCount: 10},
+		{Date: d2, APIKeyID: 1, Endpoint: "", RequestCount: 1, SuccessCount: 0},
+		// key 2: 0/1 与 2/2 → 聚合成功率 2/3≈0.667
+		{Date: d1, APIKeyID: 2, Endpoint: "", RequestCount: 1, SuccessCount: 0},
+		{Date: d2, APIKeyID: 2, Endpoint: "", RequestCount: 2, SuccessCount: 2},
+		// key 3: 1/4 与 1/1 → 聚合成功率 2/5=0.4
+		{Date: d1, APIKeyID: 3, Endpoint: "", RequestCount: 4, SuccessCount: 1},
+		{Date: d2, APIKeyID: 3, Endpoint: "", RequestCount: 1, SuccessCount: 1},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatalf("seed daily_usage_keys: %v", err)
+	}
+	asc, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+		GroupBy: "key", Sort: "success_rate", Order: "asc",
+	})
+	if err != nil {
+		t.Fatalf("QueryUsageDashboard asc: %v", err)
+	}
+	wantAsc := []uint{3, 2, 1}
+	if len(asc.Rows) != len(wantAsc) {
+		t.Fatalf("asc rows = %d, want %d", len(asc.Rows), len(wantAsc))
+	}
+	for i, want := range wantAsc {
+		if asc.Rows[i].APIKeyID == nil || *asc.Rows[i].APIKeyID != want {
+			t.Fatalf("asc row[%d] = %+v, want key %d", i, asc.Rows[i], want)
+		}
+	}
+	desc, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+		GroupBy: "key", Sort: "success_rate", Order: "desc",
+	})
+	if err != nil {
+		t.Fatalf("QueryUsageDashboard desc: %v", err)
+	}
+	wantDesc := []uint{1, 2, 3}
+	for i, want := range wantDesc {
+		if desc.Rows[i].APIKeyID == nil || *desc.Rows[i].APIKeyID != want {
+			t.Fatalf("desc row[%d] = %+v, want key %d", i, desc.Rows[i], want)
+		}
 	}
 }

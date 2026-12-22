@@ -159,23 +159,21 @@ func dashboardSortClause(spec dashboardQuerySpec, groupBy, sortField, order stri
 		return "", invalidInput("invalid order %q", order)
 	}
 	switch groupBy {
-	case "", "date", "status_code":
-		cols := make([]string, len(spec.dims))
-		for i, d := range spec.dims {
-			cols[i] = d + " ASC"
-		}
-		return " ORDER BY " + strings.Join(cols, ", "), nil
+	case "", "date":
+		return " ORDER BY date ASC", nil
+	case "status_code":
+		return " ORDER BY status_code ASC, date ASC, endpoint ASC", nil
 	}
 	dimsAsc := strings.Join(spec.dims, " ASC, ") + " ASC"
 	switch sortField {
 	case "", "cost":
-		return " ORDER BY cost_platform_nanos " + dir + ", " + dimsAsc, nil
+		return " ORDER BY SUM(cost_platform_nanos) " + dir + ", " + dimsAsc, nil
 	case "requests":
-		return " ORDER BY request_count " + dir + ", " + dimsAsc, nil
+		return " ORDER BY SUM(request_count) " + dir + ", " + dimsAsc, nil
 	case "tokens":
-		return " ORDER BY total_tokens " + dir + ", " + dimsAsc, nil
+		return " ORDER BY SUM(total_tokens) " + dir + ", " + dimsAsc, nil
 	case "success_rate":
-		expr := "CASE WHEN request_count > 0 THEN success_count * 1.0 / request_count ELSE 0 END"
+		expr := "CASE WHEN SUM(request_count) > 0 THEN SUM(success_count) * 1.0 / SUM(request_count) ELSE 0 END"
 		return " ORDER BY " + expr + " " + dir + ", " + dimsAsc, nil
 	case "dimension":
 		cols := make([]string, len(spec.dims))
