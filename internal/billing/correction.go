@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -74,6 +75,33 @@ type dailyDeltaKey struct {
 	APIKeyID        uint
 	ProviderModelID uint
 	ServiceModelID  uint
+}
+
+// usageDailyCostDeltaKey 是四张实体用量表成本增量的聚合键：每张表按各自唯一键聚合，
+// 包含 endpoint 与 group_id，避免旧日聚合坐标无法表达二者差异。
+type usageDailyCostDeltaKey struct {
+	Table           string
+	Date            time.Time
+	ProviderModelID uint
+	ServiceModelID  uint
+	APIKeyID        uint
+	UserID          uint
+	GroupID         uint
+	Endpoint        string
+}
+
+func addUsageDailyCostDelta(deltas map[usageDailyCostDeltaKey]model.UsageDailyCostDelta, key usageDailyCostDeltaKey, delta int64) {
+	d := deltas[key]
+	d.Table = key.Table
+	d.Date = key.Date
+	d.ProviderModelID = key.ProviderModelID
+	d.ServiceModelID = key.ServiceModelID
+	d.APIKeyID = key.APIKeyID
+	d.UserID = key.UserID
+	d.GroupID = key.GroupID
+	d.Endpoint = key.Endpoint
+	d.PlatformNanos += delta
+	deltas[key] = d
 }
 
 // buildPriceCorrectionSnapshot 把价目头与基础价/费率序列化为规范化快照 JSON。
@@ -334,6 +362,7 @@ func loadCorrectionCalendar(ctx context.Context, tx *model.Store, priceID uint) 
 // 实际发生变化的行并只计数这些行（提交后补扫语义）。
 func recomputeComputedUsage(ctx context.Context, tx *model.Store, priceID uint, cfg usageRecalcConfig) (int64, error) {
 	deltas := make(map[dailyDeltaKey]model.DailyUsageCostDelta)
+	derivedDeltas := make(map[usageDailyCostDeltaKey]model.UsageDailyCostDelta)
 	var affected int64
 	afterID := uint(0)
 	for {
@@ -366,8 +395,9 @@ func recomputeComputedUsage(ctx context.Context, tx *model.Store, priceID uint, 
 					return 0, err
 				}
 				if row.CountsTowardQuota() && row.TotalTokens > 0 {
+					date := model.LocalDate(row.CreatedAt)
 					key := dailyDeltaKey{
-						Date:            model.LocalDate(row.CreatedAt),
+						Date:            date,
 						UserID:          row.UserID,
 						APIKeyID:        row.APIKeyID,
 						ProviderModelID: row.ProviderModelID,
@@ -382,6 +412,25 @@ func recomputeComputedUsage(ctx context.Context, tx *model.Store, priceID uint, 
 					d.VendorNanos += vendor - row.CostVendorNanos
 					d.PlatformNanos += platform - row.CostPlatformNanos
 					deltas[key] = d
+					if platformDelta := platform - row.CostPlatformNanos; platformDelta != 0 {
+						addUsageDailyCostDelta(derivedDeltas, usageDailyCostDeltaKey{
+							Table: "models", Date: date,
+							ProviderModelID: row.ProviderModelID, ServiceModelID: row.ServiceModelID,
+							Endpoint: row.Endpoint,
+						}, platformDelta)
+						addUsageDailyCostDelta(derivedDeltas, usageDailyCostDeltaKey{
+							Table: "keys", Date: date,
+							APIKeyID: row.APIKeyID, Endpoint: row.Endpoint,
+						}, platformDelta)
+						addUsageDailyCostDelta(derivedDeltas, usageDailyCostDeltaKey{
+							Table: "users", Date: date,
+							UserID: row.UserID, Endpoint: row.Endpoint,
+						}, platformDelta)
+						addUsageDailyCostDelta(derivedDeltas, usageDailyCostDeltaKey{
+							Table: "groups", Date: date,
+							GroupID: row.GroupID, Endpoint: row.Endpoint,
+						}, platformDelta)
+					}
 				}
 				affected++
 			}
@@ -395,6 +444,19 @@ func recomputeComputedUsage(ctx context.Context, tx *model.Store, priceID uint, 
 	// 排序统一由 ApplyDailyUsageCostDeltas 按聚合键完成。
 	if err := tx.ApplyDailyUsageCostDeltas(ctx, orderedDeltas); err != nil {
 		return 0, err
+	}
+	derivedOrdered := make([]model.UsageDailyCostDelta, 0, len(derivedDeltas))
+	for _, d := range derivedDeltas {
+		derivedOrdered = append(derivedOrdered, d)
+	}
+	// 排序统一由 ApplyUsageDailyCostDeltas 完成；缺行跳过不失败（派生表上线前的历史明细没有对应行）。
+	skipped, err := tx.ApplyUsageDailyCostDeltas(ctx, derivedOrdered)
+	if err != nil {
+		return 0, err
+	}
+	if skipped > 0 {
+		slog.Warn("usage daily derived cost deltas skipped missing rows",
+			"price_id", priceID, "skipped", skipped)
 	}
 	return affected, nil
 }

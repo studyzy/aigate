@@ -16,6 +16,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"gorm.io/gorm"
@@ -265,4 +266,93 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 		}
 		return nil
 	})
+}
+
+// UsageDailyCostDelta 是价格纠错对四张实体用量表的一笔平台结算币成本增量。
+// Table 取 "models" / "keys" / "users" / "groups"，各自按该表唯一键定位已存在的日聚合行；
+// 只累加 cost_platform_nanos，不插入新行（上线前历史明细没有派生行）。
+type UsageDailyCostDelta struct {
+	Table           string
+	Date            time.Time
+	ProviderModelID uint
+	ServiceModelID  uint
+	APIKeyID        uint
+	UserID          uint
+	GroupID         uint
+	Endpoint        string
+	PlatformNanos   int64
+}
+
+// ApplyUsageDailyCostDeltas 按表名、日期、各维度 ID 与端点稳定排序后，逐条增量更新
+// 四张实体用量表的 cost_platform_nanos。PlatformNanos 为 0 的项跳过；未命中行计入 skipped
+// 并继续（不失败、不插入）；未知表名或 SQL 错误返回 error。
+func (s *Store) ApplyUsageDailyCostDeltas(ctx context.Context, deltas []UsageDailyCostDelta) (int, error) {
+	skipped := 0
+	if len(deltas) == 0 {
+		return skipped, nil
+	}
+	sorted := make([]UsageDailyCostDelta, len(deltas))
+	copy(sorted, deltas)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		a, b := &sorted[i], &sorted[j]
+		if a.Table != b.Table {
+			return a.Table < b.Table
+		}
+		if !a.Date.Equal(b.Date) {
+			return a.Date.Before(b.Date)
+		}
+		if a.ProviderModelID != b.ProviderModelID {
+			return a.ProviderModelID < b.ProviderModelID
+		}
+		if a.ServiceModelID != b.ServiceModelID {
+			return a.ServiceModelID < b.ServiceModelID
+		}
+		if a.APIKeyID != b.APIKeyID {
+			return a.APIKeyID < b.APIKeyID
+		}
+		if a.UserID != b.UserID {
+			return a.UserID < b.UserID
+		}
+		if a.GroupID != b.GroupID {
+			return a.GroupID < b.GroupID
+		}
+		return a.Endpoint < b.Endpoint
+	})
+	for _, d := range sorted {
+		if d.PlatformNanos == 0 {
+			continue
+		}
+		var rowModel any
+		var where string
+		var args []any
+		switch d.Table {
+		case "models":
+			rowModel = &DailyUsageModel{}
+			where = "date = ? AND provider_model_id = ? AND service_model_id = ? AND endpoint = ?"
+			args = []any{d.Date, d.ProviderModelID, d.ServiceModelID, d.Endpoint}
+		case "keys":
+			rowModel = &DailyUsageKey{}
+			where = "date = ? AND api_key_id = ? AND endpoint = ?"
+			args = []any{d.Date, d.APIKeyID, d.Endpoint}
+		case "users":
+			rowModel = &DailyUsageUser{}
+			where = "date = ? AND user_id = ? AND endpoint = ?"
+			args = []any{d.Date, d.UserID, d.Endpoint}
+		case "groups":
+			rowModel = &DailyUsageGroup{}
+			where = "date = ? AND group_id = ? AND endpoint = ?"
+			args = []any{d.Date, d.GroupID, d.Endpoint}
+		default:
+			return skipped, fmt.Errorf("apply usage daily cost delta: unknown table %q", d.Table)
+		}
+		res := s.db.WithContext(ctx).Model(rowModel).Where(where, args...).
+			Update("cost_platform_nanos", gorm.Expr("cost_platform_nanos + ?", d.PlatformNanos))
+		if res.Error != nil {
+			return skipped, fmt.Errorf("apply usage daily cost delta (%s): %w", d.Table, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			skipped++
+		}
+	}
+	return skipped, nil
 }
