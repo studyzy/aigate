@@ -86,6 +86,8 @@ type responsesBackgroundRequest struct {
 	customHeaders map[string]string
 	// rateLimit 是准入阶段挂到请求 ctx 上的租约状态；后台任务结束后由它结算密钥与上游占用。
 	rateLimit *rateLimitState
+	// endpoint 是请求命中的数据面端点；后台 ctx 与原请求脱离后仍需携带它记账。
+	endpoint string
 }
 
 // SetResponseBackgroundTimeout 配置 background:true 的后台执行超时（-response-background-timeout）。
@@ -209,6 +211,9 @@ func (h *Handler) runResponseBackground(bg *responsesBackgroundRequest) {
 	// 注意：ctx 脱离请求链，callback 收集器不可达，background 请求按设计不产生 trace。
 	ctx, cancel := context.WithTimeout(context.Background(), h.ResponseBackgroundTimeout())
 	defer cancel()
+	if bg.endpoint != "" {
+		ctx = withEndpoint(ctx, bg.endpoint)
+	}
 	// 结算点靠 ctx 找到租约状态（logUsage 有约 30 处调用点，不改签名）；
 	// 中途提前返回（行没了 / 已取消 / 读行失败）时由兜底全额退回未结算租约。
 	if bg.rateLimit != nil {

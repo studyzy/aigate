@@ -411,3 +411,323 @@ func TestUsageLog_TransportFieldsNotPersisted(t *testing.T) {
 		t.Fatalf("transport fields must not be columns of llm_usage_logs")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// 派生日表写入：成功/失败/不计配额/明细写入失败
+// ---------------------------------------------------------------------------
+
+// TestUsageWriter_WritesDailyStats 覆盖 UsageWriter 消费明细后的派生表写入：
+// 成功请求四表各一行；失败且 usage=nil 请求四表计 failure 且 errors 有行；
+// 不计配额条目（SetCountTowardQuota(false)）不写任何新表；明细插入失败时不写新表。
+func TestUsageWriter_WritesDailyStats(t *testing.T) {
+	at := time.Date(2026, 3, 15, 8, 30, 0, 0, time.UTC)
+	wantDate := model.LocalDate(at)
+
+	t.Run("success writes four tables", func(t *testing.T) {
+		store, dsn := newTestStore(t)
+		read := openReadDB(t, dsn)
+
+		w := proxy.NewUsageWriter(store, 8, nil)
+		w.Start()
+		w.Submit(model.LLMUsageLog{
+			APIKeyID: 7, UserID: 11, GroupID: 3,
+			ProviderModelID: 42, ServiceModelID: 43,
+			Model: "mock-a", Provider: "mock-provider",
+			Endpoint:               "/v1/chat/completions",
+			PromptTokens:           10,
+			CompletionTokens:       5,
+			TotalTokens:            15,
+			PromptCacheReadTokens:  2,
+			PromptCacheWriteTokens: 3,
+			Latency:                120,
+			StatusCode:             http.StatusOK,
+			CreatedAt:              at,
+		})
+		w.Stop(context.Background())
+
+		for name, dest := range map[string]any{
+			"daily_usage_models": &model.DailyUsageModel{},
+			"daily_usage_keys":   &model.DailyUsageKey{},
+			"daily_usage_users":  &model.DailyUsageUser{},
+			"daily_usage_groups": &model.DailyUsageGroup{},
+		} {
+			if n := countRows(t, read, dest); n != 1 {
+				t.Fatalf("%s rows = %d, want 1", name, n)
+			}
+		}
+		if n := countRows(t, read, &model.DailyUsageError{}); n != 0 {
+			t.Fatalf("daily_usage_errors rows = %d, want 0", n)
+		}
+		if n := countRows(t, read, &model.DailyUsageSummary{}); n != 1 {
+			t.Fatalf("daily_usage_summaries rows = %d, want 1 (legacy behavior preserved)", n)
+		}
+
+		var m model.DailyUsageModel
+		if err := read.First(&m).Error; err != nil {
+			t.Fatalf("load model row: %v", err)
+		}
+		if !m.Date.Equal(wantDate) || m.ProviderModelID != 42 || m.ServiceModelID != 43 ||
+			m.Endpoint != "/v1/chat/completions" {
+			t.Fatalf("model identity = %+v", m)
+		}
+		if m.RequestCount != 1 || m.SuccessCount != 1 || m.FailureCount != 0 ||
+			m.PromptTokens != 10 || m.CompletionTokens != 5 || m.TotalTokens != 15 ||
+			m.PromptCacheReadTokens != 2 || m.PromptCacheWriteTokens != 3 ||
+			m.LatencySumMS != 120 || m.TimedRequests != 1 {
+			t.Fatalf("model metrics = %+v", m)
+		}
+
+		var k model.DailyUsageKey
+		if err := read.First(&k).Error; err != nil {
+			t.Fatalf("load key row: %v", err)
+		}
+		if k.APIKeyID != 7 || k.Endpoint != "/v1/chat/completions" || k.RequestCount != 1 ||
+			k.SuccessCount != 1 || k.TotalTokens != 15 || k.LatencySumMS != 120 || k.TimedRequests != 1 {
+			t.Fatalf("key row = %+v", k)
+		}
+
+		var u model.DailyUsageUser
+		if err := read.First(&u).Error; err != nil {
+			t.Fatalf("load user row: %v", err)
+		}
+		if u.UserID != 11 || u.Endpoint != "/v1/chat/completions" || u.RequestCount != 1 ||
+			u.SuccessCount != 1 || u.TotalTokens != 15 {
+			t.Fatalf("user row = %+v", u)
+		}
+
+		var g model.DailyUsageGroup
+		if err := read.First(&g).Error; err != nil {
+			t.Fatalf("load group row: %v", err)
+		}
+		if g.GroupID != 3 || g.Endpoint != "/v1/chat/completions" || g.RequestCount != 1 ||
+			g.SuccessCount != 1 || g.TotalTokens != 15 {
+			t.Fatalf("group row = %+v", g)
+		}
+	})
+
+	t.Run("failure with nil usage counts failure and records error", func(t *testing.T) {
+		store, dsn := newTestStore(t)
+		read := openReadDB(t, dsn)
+
+		w := proxy.NewUsageWriter(store, 8, nil)
+		w.Start()
+		w.Submit(model.LLMUsageLog{
+			APIKeyID: 7, UserID: 11, GroupID: 3,
+			ProviderModelID: 42, ServiceModelID: 43,
+			Endpoint:   "/v1/rerank",
+			StatusCode: http.StatusBadGateway,
+			CreatedAt:  at,
+		})
+		w.Stop(context.Background())
+
+		for name, dest := range map[string]any{
+			"daily_usage_models": &model.DailyUsageModel{},
+			"daily_usage_keys":   &model.DailyUsageKey{},
+			"daily_usage_users":  &model.DailyUsageUser{},
+			"daily_usage_groups": &model.DailyUsageGroup{},
+		} {
+			if n := countRows(t, read, dest); n != 1 {
+				t.Fatalf("%s rows = %d, want 1", name, n)
+			}
+		}
+		var m model.DailyUsageModel
+		if err := read.First(&m).Error; err != nil {
+			t.Fatalf("load model row: %v", err)
+		}
+		if m.RequestCount != 1 || m.SuccessCount != 0 || m.FailureCount != 1 ||
+			m.TotalTokens != 0 || m.Endpoint != "/v1/rerank" {
+			t.Fatalf("failure model row = %+v", m)
+		}
+
+		var e model.DailyUsageError
+		if err := read.First(&e).Error; err != nil {
+			t.Fatalf("load error row: %v", err)
+		}
+		if !e.Date.Equal(wantDate) || e.Endpoint != "/v1/rerank" ||
+			e.StatusCode != http.StatusBadGateway || e.RequestCount != 1 {
+			t.Fatalf("error row = %+v", e)
+		}
+		// 0 token 请求不写旧日汇总表，但已写入派生表。
+		if n := countRows(t, read, &model.DailyUsageSummary{}); n != 0 {
+			t.Fatalf("daily_usage_summaries rows = %d, want 0 for zero-token failure", n)
+		}
+	})
+
+	t.Run("non-quota entry writes no derived tables", func(t *testing.T) {
+		store, dsn := newTestStore(t)
+		read := openReadDB(t, dsn)
+
+		entry := model.LLMUsageLog{
+			APIKeyID: 7, UserID: 11, GroupID: 3,
+			ProviderModelID: 42, ServiceModelID: 43,
+			Endpoint:    "/v1/chat/completions",
+			TotalTokens: 10,
+			StatusCode:  http.StatusOK,
+			CreatedAt:   at,
+		}
+		entry.SetCountTowardQuota(false)
+
+		w := proxy.NewUsageWriter(store, 8, nil)
+		w.Start()
+		w.Submit(entry)
+		w.Stop(context.Background())
+
+		if n := countRows(t, read, &model.LLMUsageLog{}); n != 1 {
+			t.Fatalf("llm_usage_logs rows = %d, want 1 (detail always inserted)", n)
+		}
+		for name, dest := range map[string]any{
+			"daily_usage_models":    &model.DailyUsageModel{},
+			"daily_usage_keys":      &model.DailyUsageKey{},
+			"daily_usage_users":     &model.DailyUsageUser{},
+			"daily_usage_groups":    &model.DailyUsageGroup{},
+			"daily_usage_errors":    &model.DailyUsageError{},
+			"daily_usage_summaries": &model.DailyUsageSummary{},
+		} {
+			if n := countRows(t, read, dest); n != 0 {
+				t.Fatalf("%s rows = %d, want 0 for non-quota entry", name, n)
+			}
+		}
+	})
+
+	t.Run("detail insert failure skips daily stats", func(t *testing.T) {
+		store, dsn := newTestStore(t)
+		read := openReadDB(t, dsn)
+		if err := read.Migrator().DropTable(&model.LLMUsageLog{}); err != nil {
+			t.Fatalf("drop llm_usage_logs: %v", err)
+		}
+
+		w := proxy.NewUsageWriter(store, 8, nil)
+		w.Start()
+		w.Submit(model.LLMUsageLog{
+			APIKeyID: 7, UserID: 11, GroupID: 3,
+			ProviderModelID: 42, ServiceModelID: 43,
+			Endpoint:    "/v1/chat/completions",
+			TotalTokens: 15,
+			StatusCode:  http.StatusOK,
+			CreatedAt:   at,
+		})
+		w.Stop(context.Background())
+
+		for name, dest := range map[string]any{
+			"daily_usage_models":    &model.DailyUsageModel{},
+			"daily_usage_keys":      &model.DailyUsageKey{},
+			"daily_usage_users":     &model.DailyUsageUser{},
+			"daily_usage_groups":    &model.DailyUsageGroup{},
+			"daily_usage_errors":    &model.DailyUsageError{},
+			"daily_usage_summaries": &model.DailyUsageSummary{},
+		} {
+			if n := countRows(t, read, dest); n != 0 {
+				t.Fatalf("%s rows = %d, want 0 when detail insert fails", name, n)
+			}
+		}
+	})
+}
+
+// assertLatestUsageEndpoint 排空用量队列后断言最新一条用量明细的 endpoint。
+func assertLatestUsageEndpoint(t *testing.T, e *env, want string) {
+	t.Helper()
+	e.stopUsage()
+	row := latestUsageLog(t, openReadDB(t, e.dsn))
+	if row.Endpoint != want {
+		t.Fatalf("usage log endpoint = %q, want %q", row.Endpoint, want)
+	}
+}
+
+// TestEndpointIngressRecordsEndpoint 覆盖所有数据面入口把端点写入明细行，含别名归一与 responses 后台路径。
+func TestEndpointIngressRecordsEndpoint(t *testing.T) {
+	t.Run("/v1/chat/completions", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
+		m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+		resp := e.postChat(t, token, reqWithModel("mock-a"), nil)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		assertLatestUsageEndpoint(t, e, "/v1/chat/completions")
+	})
+
+	t.Run("/v1/messages", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
+		m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+		resp := e.postMessagesAPIKey(t, token, anthropicReq("mock-claude", 64))
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		assertLatestUsageEndpoint(t, e, "/v1/messages")
+	})
+
+	t.Run("/v1/responses", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
+		m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+		resp := e.postResponses(t, token, `{"model":"mock-responses","input":"hi","store":true}`)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		assertLatestUsageEndpoint(t, e, "/v1/responses")
+	})
+
+	t.Run("/v1/responses background", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
+		token, _ := setupBackground(t, e)
+		id, _ := postBackground(t, e, token, "hello background")
+		waitResponseStatus(t, e, token, id, model.ResponseStateStatusCompleted)
+		assertLatestUsageEndpoint(t, e, "/v1/responses")
+	})
+
+	t.Run("/v1/decisions", func(t *testing.T) {
+		e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
+		resp := e.postDecision(t, "/v1/decisions", token,
+			`{"model":"up-decision","input":"hello","questions":[{"type":"predicate","name":"reachable","instructions":"Is it reachable?"}]}`)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		assertLatestUsageEndpoint(t, e, "/v1/decisions")
+	})
+
+	t.Run("/decisions alias normalized", func(t *testing.T) {
+		e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
+		resp := e.postDecision(t, "/decisions", token,
+			`{"model":"up-decision","input":"hello","questions":[{"type":"predicate","name":"reachable","instructions":"Is it reachable?"}]}`)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		assertLatestUsageEndpoint(t, e, "/v1/decisions")
+	})
+
+	t.Run("/v1/systemone", func(t *testing.T) {
+		e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
+		resp := e.postDecision(t, "/v1/systemone", token, decisionSystemOneRequestBody)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		assertLatestUsageEndpoint(t, e, "/v1/systemone")
+	})
+
+	t.Run("/systemone alias normalized", func(t *testing.T) {
+		e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
+		resp := e.postDecision(t, "/systemone", token, decisionSystemOneRequestBody)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		assertLatestUsageEndpoint(t, e, "/v1/systemone")
+	})
+
+	t.Run("/v1/embeddings", func(t *testing.T) {
+		e, token := newEmbeddingIngressEnv(t, respondConstantJSON(http.StatusOK, embeddingUpstreamReply))
+		resp := postEmbeddings(t, e, token, `{"model":"up-embed","input":"hello"}`)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		assertLatestUsageEndpoint(t, e, "/v1/embeddings")
+	})
+
+	t.Run("/v1/images/generations", func(t *testing.T) {
+		e, token := newImageIngressEnv(t, respondConstantJSON(http.StatusOK, imageUpstreamReply))
+		resp := e.postImages(t, token, `{"model":"up-image","prompt":"a cat"}`)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		assertLatestUsageEndpoint(t, e, "/v1/images/generations")
+	})
+
+	t.Run("/v1/rerank", func(t *testing.T) {
+		e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, rerankUpstreamReply))
+		resp := postRerank(t, e, token, `{"model":"down-rerank","query":"q","documents":["a"],"top_n":1}`)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		assertLatestUsageEndpoint(t, e, "/v1/rerank")
+	})
+}

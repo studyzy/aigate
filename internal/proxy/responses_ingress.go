@@ -99,6 +99,7 @@ const (
 
 // handleResponses 处理 POST /v1/responses。
 func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/responses"))
 	start := time.Now()
 
 	// 1. 密钥鉴权（Bearer）。
@@ -487,6 +488,7 @@ func (h *Handler) startResponsesBackground(
 		passthrough:    resolved.ModelType == model.ModelTypeResponses,
 		customHeaders:  upstreamHeaders(r, resolved),
 		rateLimit:      rateLimitStateFromContext(r.Context()),
+		endpoint:       endpointFromContext(r.Context()),
 	}
 	if err := h.startResponseBackground(bg); err != nil {
 		slog.Error("create background response state failed", "error", err, "model", resolved.ModelID)

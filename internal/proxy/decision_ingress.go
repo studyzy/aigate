@@ -44,11 +44,13 @@ import (
 
 // handleDecisions 处理 OpenAI Decisions 入口。
 func (h *Handler) handleDecisions(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/decisions"))
 	h.handleDecision(w, r, ingressDecisions)
 }
 
 // handleSystemOne 处理 TypeSafe System One 入口。
 func (h *Handler) handleSystemOne(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/systemone"))
 	h.handleDecision(w, r, ingressSystemOne)
 }
 

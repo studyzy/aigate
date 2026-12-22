@@ -264,6 +264,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 }
 
 func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/chat/completions"))
 	start := time.Now()
 
 	// 1. 密钥鉴权（哈希查询）。
@@ -1155,6 +1156,7 @@ func (h *Handler) logUsage(
 		ServiceModelID:  resolved.ServiceModelID,
 		Model:           resolved.ModelID,
 		Provider:        resolved.Provider,
+		Endpoint:        endpointFromContext(ctx),
 		StatusCode:      statusCode,
 		Latency:         int(time.Since(start).Milliseconds()),
 		CreatedAt:       time.Now().UTC(),

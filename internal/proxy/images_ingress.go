@@ -37,6 +37,7 @@ import (
 
 // handleImages 处理 POST /v1/images/generations。
 func (h *Handler) handleImages(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/images/generations"))
 	start := time.Now()
 
 	// 1. 密钥鉴权。

@@ -215,6 +215,7 @@ func (h *Handler) writeIngressQuotaExceeded(
 // --- 主处理 ---
 
 func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/messages"))
 	start := time.Now()
 
 	// 1. 密钥鉴权（x-api-key 优先，其次 Bearer）。

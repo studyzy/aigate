@@ -37,6 +37,7 @@ import (
 
 // handleRerank 处理 POST /v1/rerank。
 func (h *Handler) handleRerank(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/rerank"))
 	start := time.Now()
 
 	// 1. 密钥鉴权。
