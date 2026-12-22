@@ -491,3 +491,15 @@ mysql -u... -p dbname < sql/20261222-usage-agent.sql # agent 列 + daily_usage_a
 `Duplicate column name` 报错，这是刻意的）；`CREATE TABLE IF NOT EXISTS` 部分可安全
 重复执行。SQLite 由 AutoMigrate 在启动时补齐新列与新表。旧二进制兼容新增列（带默认值）。
 历史用量不会回填到新表；跨升级日期的查询用 `coverage_start` 提示部分覆盖。
+
+### 管理操作审计日志 schema 升级（仅 MySQL）
+
+管理操作审计日志能力新增 `admin_audit_logs` 表（记录 `/admin/*` 写请求的仅追加审计行）。
+**MySQL 升级前请先执行 `sql/20261222-admin-audit-log.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261222-admin-audit-log.sql # admin_audit_logs 表
+```
+
+该脚本仅包含 `CREATE TABLE IF NOT EXISTS`，可安全重复执行，不改写任何存量行。SQLite 由
+AutoMigrate 在启动时自动建表。

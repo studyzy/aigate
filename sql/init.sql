@@ -666,3 +666,26 @@ CREATE TABLE IF NOT EXISTS `api_key_model_rate_limits` (
     UNIQUE KEY `uk_api_key_model_rate_limits` (`api_key_id`, `model_id`, `deleted_at`),
     KEY `idx_api_key_model_rate_limits_model_id` (`model_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Admin operation audit log: append-only rows for /admin/* write requests.
+-- `actor_username` and `resource_name` are snapshots taken when the action happened.
+-- Model: internal/model/admin_audit_log.go.
+CREATE TABLE IF NOT EXISTS `admin_audit_logs` (
+    `id`              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `created_at`      DATETIME(3)     NOT NULL,
+    `actor_id`        BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `actor_username`  VARCHAR(191)    NOT NULL DEFAULT '',
+    `action`          VARCHAR(32)     NOT NULL DEFAULT '',
+    `resource_type`   VARCHAR(64)     NOT NULL DEFAULT '',
+    `resource_id`     BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `resource_name`   VARCHAR(255)    NOT NULL DEFAULT '',
+    `changes_json`    TEXT            NOT NULL,
+    `method`          VARCHAR(16)     NOT NULL DEFAULT '',
+    `path`            VARCHAR(255)    NOT NULL DEFAULT '',
+    `status_code`     INT             NOT NULL DEFAULT 0,
+    `client_ip`       VARCHAR(64)     NOT NULL DEFAULT '',
+    PRIMARY KEY (`id`),
+    KEY `idx_admin_audit_logs_created_at` (`created_at`),
+    KEY `idx_admin_audit_logs_actor_id` (`actor_id`),
+    KEY `idx_admin_audit_logs_resource` (`resource_type`, `resource_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
