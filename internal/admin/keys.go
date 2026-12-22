@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -155,6 +157,18 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 			writeMutationError(w, err)
 			return
 		}
+		setAudit(r, auditActionCreate, auditResourceAPIKey, key.ID, key.Name,
+			auditChange{Field: "name", Before: nil, After: key.Name},
+			auditChange{Field: "user_id", Before: nil, After: key.UserID},
+			auditChange{Field: "group_id", Before: nil, After: key.GroupID},
+			auditChange{Field: "max_tokens", Before: nil, After: key.MaxTokens},
+			auditChange{Field: "rpm_limit", Before: nil, After: key.RPMLimit},
+			auditChange{Field: "tpm_limit", Before: nil, After: key.TPMLimit},
+			auditChange{Field: "token_quota_rules", Before: nil, After: key.TokenQuotaRules},
+			auditChange{Field: "enabled", Before: nil, After: key.Enabled},
+			auditChange{Field: "expires_at", Before: nil, After: key.ExpiresAt},
+			auditChange{Field: "bindings", Before: nil, After: dto.ToServiceModelIDs(req.Bindings)},
+		)
 		resp, err := dto.BuildKeyResponse(r.Context(), store, key)
 		if err != nil {
 			writeInternalError(w, err)
@@ -286,6 +300,7 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 		}
 		// 按模型限流：按指标整体替换，先在内存算出最终行集（校验失败不发生任何写）。
 		var rateLimitRows []model.APIKeyModelRateLimit
+		var beforeRateLimits []model.APIKeyModelRateLimit
 		rateLimitsProvided := req.ModelRPMLimit != nil || req.ModelTPMLimit != nil
 		if rateLimitsProvided {
 			existing, err := store.ListAPIKeyModelRateLimits(r.Context(), id)
@@ -293,6 +308,7 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 				writeInternalError(w, err)
 				return
 			}
+			beforeRateLimits = existing
 			var rpm, tpm map[uint]int
 			if req.ModelRPMLimit != nil {
 				resolved, msg, err := resolveModelRateLimitMaps(
@@ -327,6 +343,27 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 			)
 		}
 		// 绑定、MCP 授权与限流行各自单事务，最后更新标量字段。
+		// 每次写入成功后立即落一次审计（后一次覆盖前一次），中途失败时此前已生效的写入仍有记录。
+		changes := make([]auditChange, 0, 4)
+		var beforeBindings []uint
+		if req.Bindings != nil {
+			rows, err := store.ListKeyServiceModels(r.Context(), id, false)
+			if err == nil {
+				beforeBindings = make([]uint, 0, len(rows))
+				for i := range rows {
+					beforeBindings = append(beforeBindings, rows[i].ID)
+				}
+			}
+			if beforeBindings == nil {
+				beforeBindings = []uint{}
+			}
+		}
+		var beforeGrants []model.APIKeyMCPServer
+		if req.MCPServers != nil {
+			if rows, err := store.ListKeyMCPServers(r.Context(), id); err == nil {
+				beforeGrants = rows
+			}
+		}
 		if req.Bindings != nil {
 			if err := store.ReplaceKeyServiceModels(
 				r.Context(), id, dto.ToServiceModelIDs(*req.Bindings),
@@ -334,24 +371,49 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 				writeMutationError(w, err)
 				return
 			}
+			afterBindings := dto.ToServiceModelIDs(*req.Bindings)
+			if !reflect.DeepEqual(beforeBindings, afterBindings) {
+				changes = append(changes, auditChange{
+					Field: "bindings", Before: beforeBindings, After: afterBindings,
+				})
+			}
+			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
 		}
 		if req.MCPServers != nil {
 			if err := store.ReplaceKeyMCPServers(r.Context(), id, grants); err != nil {
 				writeMutationError(w, err)
 				return
 			}
+			beforeGrantsAudit := keyMCPGrantAuditRows(beforeGrants)
+			afterGrantsAudit := keyMCPGrantAuditRows(grants)
+			if !reflect.DeepEqual(beforeGrantsAudit, afterGrantsAudit) {
+				changes = append(changes, auditChange{
+					Field: "mcp_servers", Before: beforeGrantsAudit, After: afterGrantsAudit,
+				})
+			}
+			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
 		}
 		if rateLimitsProvided {
 			if err := store.ReplaceAPIKeyModelRateLimits(r.Context(), id, rateLimitRows); err != nil {
 				writeMutationError(w, err)
 				return
 			}
+			beforeAudit := modelRateLimitAuditRows(beforeRateLimits)
+			afterAudit := modelRateLimitAuditRows(rateLimitRows)
+			if !reflect.DeepEqual(beforeAudit, afterAudit) {
+				changes = append(changes, auditChange{
+					Field: "model_rate_limits", Before: beforeAudit, After: afterAudit,
+				})
+			}
+			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
 		}
 		key, err := store.UpdateAPIKey(r.Context(), id, fields)
 		if err != nil {
 			writeLookupError(w, err, "key")
 			return
 		}
+		changes = append(changes, keyScalarAuditChanges(before, fields)...)
+		setAudit(r, auditActionUpdate, auditResourceAPIKey, key.ID, key.Name, changes...)
 		resp, err := dto.BuildKeyResponse(r.Context(), store, key)
 		if err != nil {
 			writeInternalError(w, err)
@@ -381,6 +443,7 @@ func handleDeleteKey(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
+		setAudit(r, auditActionDelete, auditResourceAPIKey, key.ID, key.Name)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 		emitKeyDisabled(key, keyDisabledReasonDeleted)
 	}
@@ -403,6 +466,8 @@ func handleRotateKey(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
+		// 轮换只记录动作，绝不写入新旧明文 token。
+		setAudit(r, auditActionRotate, auditResourceAPIKey, key.ID, key.Name)
 		key.ProxyTokenPrefix = displayPrefix
 		resp, err := dto.BuildKeyResponse(r.Context(), store, key)
 		if err != nil {
@@ -549,6 +614,90 @@ func mergeModelRateLimitRows(
 			continue
 		}
 		out = append(out, row)
+	}
+	return out
+}
+
+// keyScalarAuditChanges 比较密钥标量字段的更新前后值，只记录实际变化项。
+func keyScalarAuditChanges(before *model.APIKey, fields map[string]any) []auditChange {
+	changes := make([]auditChange, 0, len(fields))
+	if v, ok := fields["name"].(string); ok && v != before.Name {
+		changes = append(changes, auditChange{Field: "name", Before: before.Name, After: v})
+	}
+	if v, ok := fields["max_tokens"].(int); ok && v != before.MaxTokens {
+		changes = append(changes, auditChange{Field: "max_tokens", Before: before.MaxTokens, After: v})
+	}
+	if v, ok := fields["rpm_limit"].(int); ok && v != before.RPMLimit {
+		changes = append(changes, auditChange{Field: "rpm_limit", Before: before.RPMLimit, After: v})
+	}
+	if v, ok := fields["tpm_limit"].(int); ok && v != before.TPMLimit {
+		changes = append(changes, auditChange{Field: "tpm_limit", Before: before.TPMLimit, After: v})
+	}
+	if v, ok := fields["token_quota_rules"].(string); ok && v != before.TokenQuotaRules {
+		changes = append(changes, auditChange{
+			Field: "token_quota_rules", Before: before.TokenQuotaRules, After: v,
+		})
+	}
+	if v, ok := fields["enabled"].(bool); ok && v != before.Enabled {
+		changes = append(changes, auditChange{Field: "enabled", Before: before.Enabled, After: v})
+	}
+	if _, ok := fields["expires_at"]; ok {
+		changed := false
+		switch v := fields["expires_at"].(type) {
+		case *time.Time:
+			changed = before.ExpiresAt == nil || !before.ExpiresAt.Equal(*v)
+		case nil:
+			changed = before.ExpiresAt != nil
+		}
+		if changed {
+			changes = append(changes, auditChange{
+				Field: "expires_at", Before: before.ExpiresAt, After: fields["expires_at"],
+			})
+		}
+	}
+	return changes
+}
+
+// keyMCPGrantAuditRows 把密钥级 MCP 授权整理成稳定排序的审计摘要。
+func keyMCPGrantAuditRows(rows []model.APIKeyMCPServer) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for i := range rows {
+		out = append(out, map[string]any{
+			"server_id":     rows[i].MCPServerID,
+			"allowed_tools": jsonListAuditValue(rows[i].AllowedTools),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i]["server_id"].(uint) < out[j]["server_id"].(uint)
+	})
+	return out
+}
+
+// jsonListAuditValue 将落库的 JSON 数组文本转回数组；空串或非法文本统一呈现为空数组。
+func jsonListAuditValue(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return []string{}
+	}
+	return out
+}
+
+// modelRateLimitAuditRows 把按模型限流行整理成稳定排序的审计摘要。
+func modelRateLimitAuditRows(rows []model.APIKeyModelRateLimit) []map[string]any {
+	sorted := append([]model.APIKeyModelRateLimit(nil), rows...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].ServiceModelID < sorted[j].ServiceModelID
+	})
+	out := make([]map[string]any, 0, len(sorted))
+	for _, row := range sorted {
+		out = append(out, map[string]any{
+			"service_model_id": row.ServiceModelID,
+			"rpm_limit":        row.RPMLimit,
+			"tpm_limit":        row.TPMLimit,
+		})
 	}
 	return out
 }

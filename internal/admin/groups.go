@@ -78,6 +78,11 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
+		setAudit(r, auditActionCreate, auditResourceUserGroup, g.ID, g.Name,
+			auditChange{Field: "name", Before: nil, After: g.Name},
+			auditChange{Field: "token_quota_rules", Before: nil, After: g.TokenQuotaRules},
+			auditChange{Field: "global_token_quota_rules", Before: nil, After: g.GlobalTokenQuotaRules},
+		)
 		httpx.WriteJSON(w, http.StatusCreated, toGroupResponse(g))
 	}
 }
@@ -120,7 +125,8 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid group id")
 			return
 		}
-		if _, err := store.GetGroup(r.Context(), id); err != nil {
+		before, err := store.GetGroup(r.Context(), id)
+		if err != nil {
 			writeLookupError(w, err, "group")
 			return
 		}
@@ -154,6 +160,8 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 			writeLookupError(w, err, "group")
 			return
 		}
+		setAudit(r, auditActionUpdate, auditResourceUserGroup, g.ID, g.Name,
+			groupAuditChanges(before, g, fields)...)
 		httpx.WriteJSON(w, http.StatusOK, toGroupResponse(g))
 	}
 }
@@ -167,7 +175,8 @@ func handleDeleteGroup(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid group id")
 			return
 		}
-		if _, err := store.GetGroup(r.Context(), id); err != nil {
+		target, err := store.GetGroup(r.Context(), id)
+		if err != nil {
 			writeLookupError(w, err, "group")
 			return
 		}
@@ -175,6 +184,7 @@ func handleDeleteGroup(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
+		setAudit(r, auditActionDelete, auditResourceUserGroup, target.ID, target.Name)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
 }
@@ -199,4 +209,26 @@ func normalizeGroupRules(raw string) (string, error) {
 		return "", nil
 	}
 	return normalizeRulesJSON("token_quota_rules", raw)
+}
+
+// groupAuditChanges 只记录本次请求实际传入（且规范化后）的字段；未传入的字段不在此处比较。
+func groupAuditChanges(before, after *model.Group, fields map[string]any) []auditChange {
+	changes := make([]auditChange, 0, len(fields))
+	if _, ok := fields["name"]; ok && before.Name != after.Name {
+		changes = append(changes, auditChange{Field: "name", Before: before.Name, After: after.Name})
+	}
+	if _, ok := fields["token_quota_rules"]; ok && before.TokenQuotaRules != after.TokenQuotaRules {
+		changes = append(changes, auditChange{
+			Field: "token_quota_rules", Before: before.TokenQuotaRules, After: after.TokenQuotaRules,
+		})
+	}
+	if _, ok := fields["global_token_quota_rules"]; ok &&
+		before.GlobalTokenQuotaRules != after.GlobalTokenQuotaRules {
+		changes = append(changes, auditChange{
+			Field:  "global_token_quota_rules",
+			Before: before.GlobalTokenQuotaRules,
+			After:  after.GlobalTokenQuotaRules,
+		})
+	}
+	return changes
 }

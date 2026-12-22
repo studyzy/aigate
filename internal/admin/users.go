@@ -86,6 +86,7 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
+		setAudit(r, auditActionCreate, auditResourceUser, u.ID, u.Username, userCreateAuditChanges(u)...)
 		// enabled 带 default 标签，零值在 INSERT 时会被 GORM 跳过，显式 false 需补一次更新。
 		if req.Enabled != nil && !*req.Enabled {
 			updated, err := store.UpdateUser(r.Context(), u.ID, map[string]any{"enabled": false})
@@ -94,6 +95,7 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 				return
 			}
 			u = updated
+			setAudit(r, auditActionCreate, auditResourceUser, u.ID, u.Username, userCreateAuditChanges(u)...)
 		}
 		resp := toUserResponse(u)
 		resp.Token = plain
@@ -162,6 +164,7 @@ func handleUpdateUser(store *model.Store) http.HandlerFunc {
 			writeLookupError(w, err, "user")
 			return
 		}
+		setAudit(r, auditActionUpdate, auditResourceUser, u.ID, u.Username, userUpdateAuditChanges(before, u)...)
 		httpx.WriteJSON(w, http.StatusOK, toUserResponse(u))
 	}
 }
@@ -186,6 +189,7 @@ func handleDeleteUser(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
+		setAudit(r, auditActionDelete, auditResourceUser, target.ID, target.Username)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
 }
@@ -232,6 +236,7 @@ func handleRotateUser(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
+		setAudit(r, auditActionRotate, auditResourceUser, u.ID, u.Username)
 		u.APITokenPrefix = displayPrefix
 		resp := toUserResponse(u)
 		resp.Token = plain
@@ -256,4 +261,32 @@ func toUserResponse(u *model.User) userResponse {
 // validRole 校验用户角色取值。
 func validRole(role string) bool {
 	return role == model.RoleAdmin || role == model.RoleUser
+}
+
+// userCreateAuditChanges 描述新建用户的初始可配置字段（Before 恒为 nil）。
+func userCreateAuditChanges(u *model.User) []auditChange {
+	return []auditChange{
+		{Field: "username", Before: nil, After: u.Username},
+		{Field: "role", Before: nil, After: u.Role},
+		{Field: "group_id", Before: nil, After: u.GroupID},
+		{Field: "enabled", Before: nil, After: u.Enabled},
+	}
+}
+
+// userUpdateAuditChanges 只记录更新前后实际发生变化的字段。
+func userUpdateAuditChanges(before, after *model.User) []auditChange {
+	changes := make([]auditChange, 0, 4)
+	if before.Username != after.Username {
+		changes = append(changes, auditChange{Field: "username", Before: before.Username, After: after.Username})
+	}
+	if before.Role != after.Role {
+		changes = append(changes, auditChange{Field: "role", Before: before.Role, After: after.Role})
+	}
+	if before.GroupID != after.GroupID {
+		changes = append(changes, auditChange{Field: "group_id", Before: before.GroupID, After: after.GroupID})
+	}
+	if before.Enabled != after.Enabled {
+		changes = append(changes, auditChange{Field: "enabled", Before: before.Enabled, After: after.Enabled})
+	}
+	return changes
 }

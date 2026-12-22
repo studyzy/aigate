@@ -111,7 +111,8 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 		}
 
 		// 先确保单例设置行存在（model 层的更新不做 upsert，否则首次 PUT 会静默丢弃）。
-		if _, err := store.GetSettings(r.Context()); err != nil {
+		before, err := store.GetSettings(r.Context())
+		if err != nil {
 			writeInternalError(w, err)
 			return
 		}
@@ -120,6 +121,8 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			writeInternalError(w, err)
 			return
 		}
+		setAudit(r, auditActionUpdate, auditResourceSettings, 0, "settings",
+			settingsAuditChanges(before, st)...)
 		// 结算币种是独立缓存的；其余字段变更时该失效是无害的幂等操作。
 		if req.PlatformCurrency != nil {
 			invalidatePlatformCurrency(src)
@@ -156,4 +159,45 @@ func normalizeRulesJSON(name, raw string) (string, error) {
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	return normalized, nil
+}
+
+// settingsAuditChanges 逐字段比较更新前后的全局设置，只记录实际变化项。
+func settingsAuditChanges(before, after *model.Setting) []auditChange {
+	changes := make([]auditChange, 0, 5)
+	if before.DefaultTokenQuotaRules != after.DefaultTokenQuotaRules {
+		changes = append(changes, auditChange{
+			Field:  "default_token_quota_rules",
+			Before: before.DefaultTokenQuotaRules,
+			After:  after.DefaultTokenQuotaRules,
+		})
+	}
+	if before.GlobalTokenQuotaRules != after.GlobalTokenQuotaRules {
+		changes = append(changes, auditChange{
+			Field:  "global_token_quota_rules",
+			Before: before.GlobalTokenQuotaRules,
+			After:  after.GlobalTokenQuotaRules,
+		})
+	}
+	if before.GlobalQuotaScope != after.GlobalQuotaScope {
+		changes = append(changes, auditChange{
+			Field:  "global_quota_scope",
+			Before: before.GlobalQuotaScope,
+			After:  after.GlobalQuotaScope,
+		})
+	}
+	if before.UserKeyLimit != after.UserKeyLimit {
+		changes = append(changes, auditChange{
+			Field:  "user_key_limit",
+			Before: before.UserKeyLimit,
+			After:  after.UserKeyLimit,
+		})
+	}
+	if before.PlatformCurrency != after.PlatformCurrency {
+		changes = append(changes, auditChange{
+			Field:  "platform_currency",
+			Before: before.PlatformCurrency,
+			After:  after.PlatformCurrency,
+		})
+	}
+	return changes
 }
