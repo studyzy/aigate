@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { DashboardGroupBy, UsageDashboardResponse } from "@/api/types";
+import type { DashboardGroupBy, UsageDashboardResponse, UsageDashboardRow, UsageDashboardTotals } from "@/api/types";
 import { averageLatency, cacheReadRatio, compareNanos, sharePercent, successRate } from "./aggregation";
 
 describe("usage aggregation calculations", () => {
@@ -61,5 +61,19 @@ describe("usage aggregation calculations", () => {
       },
     };
     expect(response.totals.request_count).toBe(2);
+
+    // status_code 维度行与仅含 request_count 的 totals。
+    const statusRows: UsageDashboardRow[] = [{ status_code: 500, request_count: 3 }];
+    const partialTotals: UsageDashboardTotals = { request_count: 3 };
+    const statusResponse: UsageDashboardResponse = {
+      group_by: "status_code",
+      platform_currency: "CNY",
+      row_count: statusRows.length,
+      coverage_start: null,
+      rows: statusRows,
+      totals: partialTotals,
+    };
+    expect(statusResponse.rows[0].status_code).toBe(500);
+    expect(statusResponse.totals.success_count).toBeUndefined();
   });
 });

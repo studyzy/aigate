@@ -441,6 +441,7 @@ export interface UsageDashboardRow {
   user_id?: ID;
   group_id?: ID;
   endpoint?: string;
+  status_code?: number;
   request_count: number;
   success_count?: number;
   failure_count?: number;
@@ -455,19 +456,19 @@ export interface UsageDashboardRow {
   cost_platform_nanos?: string;
 }
 
-/** UsageDashboardTotals 是完整过滤集合的合计；金额为十进制字符串。 */
+/** UsageDashboardTotals 是完整过滤集合的合计；金额为十进制字符串，status_code 维度仅含 request_count。 */
 export interface UsageDashboardTotals {
   request_count: number;
-  success_count: number;
-  failure_count: number;
-  prompt_tokens: number;
-  prompt_cache_read_tokens: number;
-  prompt_cache_write_tokens: number;
-  total_tokens: number;
-  completion_tokens: number;
-  latency_sum_ms: number;
-  timed_requests: number;
-  cost_platform_nanos: string;
+  success_count?: number;
+  failure_count?: number;
+  prompt_tokens?: number;
+  prompt_cache_read_tokens?: number;
+  prompt_cache_write_tokens?: number;
+  total_tokens?: number;
+  completion_tokens?: number;
+  latency_sum_ms?: number;
+  timed_requests?: number;
+  cost_platform_nanos?: string;
 }
 
 export interface UsageDashboardResponse {
