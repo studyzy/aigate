@@ -205,6 +205,8 @@ func (h *Handler) writeIngressQuotaExceeded(
 	switch st.Kind {
 	case "global":
 		msg = msgGlobalQuotaExceeded
+	case "group":
+		msg = msgGroupQuotaExceeded
 	case "model":
 		msg = msgModelQuotaExceeded
 	}

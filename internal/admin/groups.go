@@ -29,9 +29,13 @@ type groupResponse struct {
 	Name            string `json:"name"`
 	TokenQuotaRules string `json:"token_quota_rules"`
 	// GlobalTokenQuotaRules 组级全局配额规则：空串 = 未配置（回退站点规则）；"[]" = 显式不限。
-	GlobalTokenQuotaRules string    `json:"global_token_quota_rules"`
-	CreatedAt             time.Time `json:"created_at"`
-	UpdatedAt             time.Time `json:"updated_at"`
+	GlobalTokenQuotaRules string `json:"global_token_quota_rules"`
+	// RPMLimit / TPMLimit / MaxParallelRequests 组整体限流与并发上限，0 = 不限。
+	RPMLimit            int       `json:"rpm_limit"`
+	TPMLimit            int       `json:"tpm_limit"`
+	MaxParallelRequests int       `json:"max_parallel_requests"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 // groupCreateRequest 是创建请求；token_quota_rules 省略或空串表示未配置。
@@ -39,6 +43,9 @@ type groupCreateRequest struct {
 	Name                  string  `json:"name"`
 	TokenQuotaRules       *string `json:"token_quota_rules"`
 	GlobalTokenQuotaRules *string `json:"global_token_quota_rules"`
+	RPMLimit              int     `json:"rpm_limit"`
+	TPMLimit              int     `json:"tpm_limit"`
+	MaxParallelRequests   int     `json:"max_parallel_requests"`
 }
 
 // groupUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
@@ -46,6 +53,9 @@ type groupUpdateRequest struct {
 	Name                  *string `json:"name"`
 	TokenQuotaRules       *string `json:"token_quota_rules"`
 	GlobalTokenQuotaRules *string `json:"global_token_quota_rules"`
+	RPMLimit              *int    `json:"rpm_limit"`
+	TPMLimit              *int    `json:"tpm_limit"`
+	MaxParallelRequests   *int    `json:"max_parallel_requests"`
 }
 
 func handleCreateGroup(store *model.Store) http.HandlerFunc {
@@ -73,7 +83,26 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 			}
 			globalRules = normalized
 		}
-		g := &model.Group{Name: req.Name, TokenQuotaRules: rules, GlobalTokenQuotaRules: globalRules}
+		if req.RPMLimit < 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "rpm_limit must not be negative")
+			return
+		}
+		if req.TPMLimit < 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "tpm_limit must not be negative")
+			return
+		}
+		if req.MaxParallelRequests < 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "max_parallel_requests must not be negative")
+			return
+		}
+		g := &model.Group{
+			Name:                  req.Name,
+			TokenQuotaRules:       rules,
+			GlobalTokenQuotaRules: globalRules,
+			RPMLimit:              req.RPMLimit,
+			TPMLimit:              req.TPMLimit,
+			MaxParallelRequests:   req.MaxParallelRequests,
+		}
 		if err := store.CreateGroup(r.Context(), g); err != nil {
 			writeInternalError(w, err)
 			return
@@ -82,6 +111,9 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 			auditChange{Field: "name", Before: nil, After: g.Name},
 			auditChange{Field: "token_quota_rules", Before: nil, After: g.TokenQuotaRules},
 			auditChange{Field: "global_token_quota_rules", Before: nil, After: g.GlobalTokenQuotaRules},
+			auditChange{Field: "rpm_limit", Before: nil, After: g.RPMLimit},
+			auditChange{Field: "tpm_limit", Before: nil, After: g.TPMLimit},
+			auditChange{Field: "max_parallel_requests", Before: nil, After: g.MaxParallelRequests},
 		)
 		httpx.WriteJSON(w, http.StatusCreated, toGroupResponse(g))
 	}
@@ -155,6 +187,27 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 			}
 			fields["global_token_quota_rules"] = normalized
 		}
+		if req.RPMLimit != nil {
+			if *req.RPMLimit < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "rpm_limit must not be negative")
+				return
+			}
+			fields["rpm_limit"] = *req.RPMLimit
+		}
+		if req.TPMLimit != nil {
+			if *req.TPMLimit < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "tpm_limit must not be negative")
+				return
+			}
+			fields["tpm_limit"] = *req.TPMLimit
+		}
+		if req.MaxParallelRequests != nil {
+			if *req.MaxParallelRequests < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "max_parallel_requests must not be negative")
+				return
+			}
+			fields["max_parallel_requests"] = *req.MaxParallelRequests
+		}
 		g, err := store.UpdateGroup(r.Context(), id, fields)
 		if err != nil {
 			writeLookupError(w, err, "group")
@@ -196,6 +249,9 @@ func toGroupResponse(g *model.Group) groupResponse {
 		Name:                  g.Name,
 		TokenQuotaRules:       g.TokenQuotaRules,
 		GlobalTokenQuotaRules: g.GlobalTokenQuotaRules,
+		RPMLimit:              g.RPMLimit,
+		TPMLimit:              g.TPMLimit,
+		MaxParallelRequests:   g.MaxParallelRequests,
 		CreatedAt:             g.CreatedAt,
 		UpdatedAt:             g.UpdatedAt,
 	}
@@ -229,6 +285,15 @@ func groupAuditChanges(before, after *model.Group, fields map[string]any) []audi
 			Before: before.GlobalTokenQuotaRules,
 			After:  after.GlobalTokenQuotaRules,
 		})
+	}
+	if _, ok := fields["rpm_limit"]; ok && before.RPMLimit != after.RPMLimit {
+		changes = append(changes, auditChange{Field: "rpm_limit", Before: before.RPMLimit, After: after.RPMLimit})
+	}
+	if _, ok := fields["tpm_limit"]; ok && before.TPMLimit != after.TPMLimit {
+		changes = append(changes, auditChange{Field: "tpm_limit", Before: before.TPMLimit, After: after.TPMLimit})
+	}
+	if _, ok := fields["max_parallel_requests"]; ok && before.MaxParallelRequests != after.MaxParallelRequests {
+		changes = append(changes, auditChange{Field: "max_parallel_requests", Before: before.MaxParallelRequests, After: after.MaxParallelRequests})
 	}
 	return changes
 }

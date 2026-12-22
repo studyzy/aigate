@@ -15,7 +15,6 @@ package quota
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -28,6 +27,7 @@ import (
 // 超限维度。
 const (
 	kindGlobal = "global"
+	kindGroup  = "group"
 	kindModel  = "model"
 	kindUser   = "user"
 	kindKey    = "key"
@@ -83,15 +83,7 @@ func checkRules(
 			// fail-closed：窗口不生效即拒绝，只带计量单位与限额，不编造用量。
 			return Status{Exceeded: true, Kind: kind, Limit: rule.Limit, Unit: unitStatus(unit)}
 		}
-		read := sum
-		if unit == UnitCost {
-			read = sumCost
-		}
-		if read == nil {
-			warnUsageReadFailed(errors.New("cost usage reader not available"))
-			return allowed()
-		}
-		used, err := read(ctx, from, to)
+		used, err := ruleUsage(ctx, rule, from, to, sum, sumCost)
 		if err != nil {
 			warnUsageReadFailed(err)
 			return allowed()
@@ -149,6 +141,21 @@ func CheckGlobal(
 	rules []Rule,
 	now time.Time,
 ) Status {
+	return checkGlobal(ctx, store, scope, groupID, rules, now, kindGlobal)
+}
+
+// checkGlobal 是带超限维度 kind 的全局/分组共享预算检查实现：
+// scope=group 时按 groupID 的分组口径统计（groupID=0 即未分组桶，仍与其它组隔离），
+// 其它取值按全站口径统计。rules 为空表示不限制。
+func checkGlobal(
+	ctx context.Context,
+	store *model.Store,
+	scope string,
+	groupID uint,
+	rules []Rule,
+	now time.Time,
+	kind string,
+) Status {
 	if len(rules) == 0 {
 		return allowed()
 	}
@@ -177,7 +184,7 @@ func CheckGlobal(
 			groupID,
 		)
 	}
-	return checkRules(ctx, rules, now, kindGlobal, sum, sumCost, warn)
+	return checkRules(ctx, rules, now, kind, sum, sumCost, warn)
 }
 
 // CheckModelDaily 检查模型在业务时区「今天」的用量是否超出 quotaDay（<0 表示不限制）。
@@ -253,50 +260,60 @@ func CheckKey(ctx context.Context, store *model.Store, apiKeyID uint, rules []Ru
 	return checkRules(ctx, rules, now, kindKey, sum, sumCost, warn)
 }
 
-// CheckRequest 按「全局 → 模型日配额 → 用户 → 密钥」顺序检查一次请求，返回首个超限项；
-// 全部通过返回 Status{Exceeded:false}。
+// CheckRequest 按「Org → 模型日配额 → Group → 用户/项目 → Key」顺序检查一次请求，
+// 返回首个超限项；全部硬检查通过后返回各层级的软预算告警（可能为空）。
 //
 // 模型日配额按本次实际路由到的上游模型计量（resolved.ProviderModelID / resolved.QuotaDay）；
 // resolved 为 nil 或 quotaDay<0 时跳过；配置读取失败按 fail-open 放行（记警告）。
 //
-// 分组口径：组规则解析与按组统计均使用「密钥的分组快照」（key.GroupID，建密钥时写入）——
-// 用户换组后存量密钥仍按原组规则执行，重签/新建密钥后收敛到新组。
+// Org 规则来自 settings.global_token_quota_rules（全站口径）；Group 共享预算来自
+// user_groups.global_token_quota_rules，与 Org 规则叠加生效（不再覆盖站点规则）；
+// 用户规则按个人 → 组默认策略 → 站点默认规则 fallback，用量按用户全部 Key 汇总。
+// 分组归属使用密钥的分组快照 key.GroupID；settings.global_quota_scope 已弃用。
 //
 // cost 规则的结算币种在出现超限结果时才解析（fillCurrency），一次请求至多读一次设置；
-// 未超限的请求完全不读设置，也不改变既有判定路径。
+// 软预算告警仅在全部硬检查通过后计算，不改变既有判定路径。
 func CheckRequest(
 	ctx context.Context,
 	store *model.Store,
 	key *model.APIKey,
 	resolved *model.Resolved,
 	now time.Time,
-) Status {
-	globalRules, scope, err := ResolveGlobalScope(ctx, store, key.GroupID)
+) (Status, []SoftAlert) {
+	orgRules, err := ResolveOrgRules(ctx, store)
 	if err != nil {
-		slog.Warn("resolve global quota rules failed, allowing request", "error", err)
-	} else if st := CheckGlobal(ctx, store, scope, key.GroupID, globalRules, now); st.Exceeded {
-		return fillCurrency(ctx, store, st)
+		slog.Warn("resolve org quota rules failed, allowing request", "error", err)
+	} else if st := checkGlobal(ctx, store, scopeSite, 0, orgRules, now, kindGlobal); st.Exceeded {
+		return fillCurrency(ctx, store, st), nil
 	}
 
 	if resolved != nil && resolved.QuotaDay >= 0 {
 		if st := CheckModelDaily(ctx, store, resolved.ProviderModelID, resolved.QuotaDay, now); st.Exceeded {
-			return st
+			return st, nil
 		}
 	}
 
-	userRules, err := ResolveUserRules(ctx, store, key.GroupID)
+	groupRules, err := ResolveGroupRules(ctx, store, key.GroupID)
+	if err != nil {
+		slog.Warn("resolve group quota rules failed, allowing request", "error", err, "group_id", key.GroupID)
+	} else if st := checkGlobal(ctx, store, scopeGroup, key.GroupID, groupRules, now, kindGroup); st.Exceeded {
+		return fillCurrency(ctx, store, st), nil
+	}
+
+	userRules, err := ResolveUserRules(ctx, store, key.UserID, key.GroupID)
 	if err != nil {
 		slog.Warn("resolve user quota rules failed, allowing request", "error", err, "group_id", key.GroupID)
-	} else if st := CheckUser(ctx, store, key.UserID, key.GroupID, userRules, now); st.Exceeded {
-		return fillCurrency(ctx, store, st)
+	} else if st := CheckUser(ctx, store, key.UserID, 0, userRules, now); st.Exceeded {
+		return fillCurrency(ctx, store, st), nil
 	}
 
 	// 密钥级周期配额（对齐上游平台 单 Agent 配额语义）：空串/非法 JSON/[] 一律视为不限制。
 	keyRules, _ := ParseRules(key.TokenQuotaRules)
 	if st := CheckKey(ctx, store, key.ID, keyRules, now); st.Exceeded {
-		return fillCurrency(ctx, store, st)
+		return fillCurrency(ctx, store, st), nil
 	}
-	return allowed()
+	alerts := collectRequestSoftAlerts(ctx, store, key, orgRules, groupRules, userRules, keyRules, now)
+	return allowed(), alerts
 }
 
 // fillCurrency 为 cost 规则的超限结果补上结算币种（Status.Currency）。
@@ -326,74 +343,6 @@ func settlementCurrency(ctx context.Context, store *model.Store) (string, error)
 		return model.DefaultPlatformCurrency, nil
 	}
 	return st.PlatformCurrency, nil
-}
-
-// ResolveUserRules 解析用户的生效规则：所属分组的策略优先，未配置时回退全局默认规则。
-//
-//   - 组不存在（或未指定分组，groupID=0）→ 回退全局默认规则；
-//   - 组策略为空串（未配置）或非法 JSON → 回退全局默认规则；
-//   - 组策略为 "[]" → 显式不限，返回空切片（不回退）；
-//   - 其余 → 返回组策略规则。
-//
-// 读取故障返回 error，由调用方按 fail-open 处理。
-func ResolveUserRules(ctx context.Context, store *model.Store, groupID uint) ([]Rule, error) {
-	if groupID > 0 {
-		g, err := store.GetGroup(ctx, groupID)
-		switch {
-		case err == nil:
-			if rules, ok := ParseRules(g.TokenQuotaRules); ok {
-				return rules, nil
-			}
-			// TokenQuotaRules 为空串或非法 JSON → 回退全局默认规则。
-		case !model.IsNotFound(err):
-			return nil, fmt.Errorf("get group %d: %w", groupID, err)
-		}
-	}
-	return defaultUserRules(ctx, store)
-}
-
-// ResolveGlobalScope 解析全局配额规则与作用域（对齐上游平台
-// resolveEffectiveGlobalTokenQuotaScope 的「组策略优先 → 站点默认」链）：
-//
-//   - groupID>0 且该组配置了显式全局规则（含 "[]" 显式不限）→ 用组规则，
-//     且作用域固定为按组计量（组用量 vs 组规则，独立池）；
-//   - 组未配置（空串/组不存在/非法 JSON）→ 回退站点规则，作用域按
-//     settings.global_quota_scope（非法值归一为 site）。
-//
-// 读取故障返回 error（调用方按 fail-open 放行）。
-func ResolveGlobalScope(ctx context.Context, store *model.Store, groupID uint) ([]Rule, string, error) {
-	if groupID > 0 {
-		g, err := store.GetGroup(ctx, groupID)
-		switch {
-		case err == nil:
-			if rules, ok := ParseRules(g.GlobalTokenQuotaRules); ok {
-				return rules, scopeGroup, nil
-			}
-			// 空串或非法 JSON → 未配置，回退站点规则。
-		case !model.IsNotFound(err):
-			return nil, "", fmt.Errorf("get group %d: %w", groupID, err)
-		}
-	}
-	st, err := store.GetSettings(ctx)
-	if err != nil {
-		return nil, "", fmt.Errorf("get settings: %w", err)
-	}
-	rules, _ := ParseRules(st.GlobalTokenQuotaRules)
-	scope := st.GlobalQuotaScope
-	if scope != scopeSite && scope != scopeGroup {
-		scope = scopeSite
-	}
-	return rules, scope, nil
-}
-
-// defaultUserRules 返回全局默认用户规则（空串/非法 JSON → 空规则，即不限制）。
-func defaultUserRules(ctx context.Context, store *model.Store) ([]Rule, error) {
-	st, err := store.GetSettings(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("get settings: %w", err)
-	}
-	rules, _ := ParseRules(st.DefaultTokenQuotaRules)
-	return rules, nil
 }
 
 // retryAfter 由窗口结束时间推算重试间隔；无窗口结束时间返回 0，下限 1s。
@@ -450,6 +399,12 @@ func UserRuleUsages(
 	now time.Time,
 ) ([]RuleUsage, error) {
 	out := make([]RuleUsage, 0, len(rules))
+	tokens := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+		return store.SumUserTokensInWindow(ctx, userID, groupID, from, to)
+	}
+	cost := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+		return store.SumUsageCostNanosInWindow(ctx, model.UsageFilter{UserID: userID, GroupID: groupID}, from, to)
+	}
 	for i, rule := range rules {
 		unit := rule.EffectiveUnit()
 		u := RuleUsage{Index: i, Mode: rule.Mode, Limit: rule.Limit, Unit: unit}
@@ -469,22 +424,9 @@ func UserRuleUsages(
 			end := to.Unix()
 			u.PeriodEnd = &end
 		}
-		var (
-			used int64
-			err  error
-		)
-		if unit == UnitCost {
-			used, err = store.SumUsageCostNanosInWindow(
-				ctx, model.UsageFilter{UserID: userID, GroupID: groupID}, from, to,
-			)
-			if err != nil {
-				return nil, fmt.Errorf("sum user cost for rule %d: %w", i, err)
-			}
-		} else {
-			used, err = store.SumUserTokensInWindow(ctx, userID, groupID, from, to)
-			if err != nil {
-				return nil, fmt.Errorf("sum user tokens for rule %d: %w", i, err)
-			}
+		used, err := ruleUsage(ctx, rule, from, to, tokens, cost)
+		if err != nil {
+			return nil, fmt.Errorf("sum user usage for rule %d: %w", i, err)
 		}
 		u.Used = used
 		out = append(out, u)

@@ -253,6 +253,9 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"api_key_model_rate_limits": {
 		"uk_api_key_model_rate_limits": {"api_key_id": true, "model_id": true, "deleted_at": true},
 	},
+	"quota_soft_alerts": {
+		"uk_quota_soft_alerts": {"scope": true, "scope_id": true, "rule_index": true, "window_start": true},
+	},
 	"daily_usage_models": {
 		"uk_daily_usage_models": {"date": true, "provider_model_id": true, "service_model_id": true, "endpoint": true},
 	},

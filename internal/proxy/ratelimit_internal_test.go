@@ -237,6 +237,56 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 	if d := reserveForTest(t, lim3, keyScope4, 100); !d.Allowed {
 		t.Errorf("refundUnsettled did not fully refund key: %+v", d)
 	}
+
+	// 并发租约：settle 释放；重复释放无副作用。
+	lim5 := ratelimit.NewMemory()
+	pScope := ratelimit.ParallelScope{Key: "test:key:parallel", Limit: 1, Class: rateLimitClassKey}
+	st5 := &rateLimitState{limiter: lim5}
+	if d, err := lim5.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "lease-settle", time.Now()); err != nil || !d.Allowed {
+		t.Fatalf("seed parallel lease = (%+v, %v)", d, err)
+	}
+	st5.setParallel(newParallelLease([]ratelimit.ParallelScope{pScope}, "lease-settle"))
+	if d, err := lim5.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe", time.Now()); err != nil || d.Allowed {
+		t.Fatalf("parallel lease should be held before settle: (%+v, %v)", d, err)
+	}
+	st5.settle(0, 0)
+	if d, err := lim5.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-after-settle", time.Now()); err != nil || !d.Allowed {
+		t.Fatalf("settle did not release parallel lease: (%+v, %v)", d, err)
+	}
+	_ = lim5.ReleaseParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-after-settle")
+	st5.settle(0, 0)
+	st5.refundUnsettled()
+
+	// 并发租约：refundUnsettled 释放；重复释放无副作用。
+	lim6 := ratelimit.NewMemory()
+	st6 := &rateLimitState{limiter: lim6}
+	if d, err := lim6.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "lease-refund", time.Now()); err != nil || !d.Allowed {
+		t.Fatalf("seed parallel lease = (%+v, %v)", d, err)
+	}
+	st6.setParallel(newParallelLease([]ratelimit.ParallelScope{pScope}, "lease-refund"))
+	st6.refundUnsettled()
+	st6.refundUnsettled()
+	if d, err := lim6.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-refund", time.Now()); err != nil || !d.Allowed {
+		t.Fatalf("refundUnsettled did not release parallel lease: (%+v, %v)", d, err)
+	}
+	_ = lim6.ReleaseParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-refund")
+
+	// 并发租约：transfer 后普通兜底不释放，force 才释放。
+	lim7 := ratelimit.NewMemory()
+	st7 := &rateLimitState{limiter: lim7}
+	if d, err := lim7.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "lease-transfer", time.Now()); err != nil || !d.Allowed {
+		t.Fatalf("seed parallel lease = (%+v, %v)", d, err)
+	}
+	st7.setParallel(newParallelLease([]ratelimit.ParallelScope{pScope}, "lease-transfer"))
+	st7.transfer()
+	st7.refundUnsettled()
+	if d, err := lim7.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-transfer", time.Now()); err != nil || d.Allowed {
+		t.Fatalf("transferred refundUnsettled must not release parallel lease: (%+v, %v)", d, err)
+	}
+	st7.refundUnsettledForce()
+	if d, err := lim7.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-force", time.Now()); err != nil || !d.Allowed {
+		t.Fatalf("refundUnsettledForce did not release parallel lease: (%+v, %v)", d, err)
+	}
 }
 
 func TestRateLimitState_ContextHelpers(t *testing.T) {

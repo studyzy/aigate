@@ -12,8 +12,8 @@
 //
 
 // Package quota 实现网关的多窗口配额引擎：规则解析/校验/规范化、窗口计算、
-// 四级检查（全局 → 模型日配额 → 用户 → 密钥）与生效规则解析链
-// （用户规则：组策略 → 全局默认；全局规则：组级显式规则 → 站点规则）。
+// 逐级检查（Org → 模型日配额 → Group → 用户/项目 → Key）与生效规则解析链
+// （用户规则：个人规则 → 组策略 → 站点默认；Org 规则恒定生效，Group 共享预算叠加）。
 //
 // 核心语义：
 //   - 窗口按业务时区（model.BusinessLocation）计算自然日/月/年；custom 按锚点滚动；
@@ -60,12 +60,13 @@ const MaxCostLimit = int(math.MaxInt64 / billing.NanosPerUnit)
 // Rule 单条配额规则。
 // Limit < 0（即 -1）表示该规则参与窗口计算但不限制用量。
 type Rule struct {
-	Mode    string `json:"mode"`
-	Limit   int    `json:"limit"`
-	Unit    string `json:"unit,omitempty"`    // token（缺省）| cost
-	Start   *int64 `json:"start,omitempty"`   // Unix 秒，custom 锚点
-	End     *int64 `json:"end,omitempty"`     // Unix 秒，custom 硬截止（nil 或 <=0 视为未配置）
-	Refresh string `json:"refresh,omitempty"` // daily / monthly / yearly / none，仅 custom 有效
+	Mode      string `json:"mode"`
+	Limit     int    `json:"limit"`
+	SoftLimit int    `json:"soft_limit,omitempty"` // 软预算阈值（> 0），0 表示不告警
+	Unit      string `json:"unit,omitempty"`       // token（缺省）| cost
+	Start     *int64 `json:"start,omitempty"`      // Unix 秒，custom 锚点
+	End       *int64 `json:"end,omitempty"`        // Unix 秒，custom 硬截止（nil 或 <=0 视为未配置）
+	Refresh   string `json:"refresh,omitempty"`    // daily / monthly / yearly / none，仅 custom 有效
 }
 
 // EffectiveUnit 返回规则实际生效的计量单位：未配置（空串）按 token 处理，
@@ -109,6 +110,9 @@ func MarshalRules(rules []Rule) string {
 	out := make([]Rule, len(rules))
 	copy(out, rules)
 	for i := range out {
+		if out[i].SoftLimit <= 0 {
+			out[i].SoftLimit = 0
+		}
 		if out[i].EffectiveUnit() == UnitToken {
 			out[i].Unit = ""
 		}
@@ -155,6 +159,16 @@ func ValidateRules(rules []Rule) error {
 			}
 		default:
 			return fmt.Errorf("invalid quota unit %q", r.Unit)
+		}
+
+		if r.SoftLimit < 0 {
+			return errors.New("soft_limit must not be negative")
+		}
+		if r.SoftLimit > 0 && r.Unit == UnitCost && r.SoftLimit > MaxCostLimit {
+			return fmt.Errorf("soft_limit must be <= %d", MaxCostLimit)
+		}
+		if r.SoftLimit > 0 && r.Limit >= 0 && r.SoftLimit >= r.Limit {
+			return errors.New("soft_limit must be less than limit")
 		}
 
 		switch r.Mode {
