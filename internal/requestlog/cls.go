@@ -91,6 +91,7 @@ var clsIndexFields = []clsIndexField{
 	{Key: "method", Type: "text"},
 	{Key: "path", Type: "text"},
 	{Key: "model", Type: "text"},
+	{Key: clsFieldProviderModelID, Type: "long"},
 	{Key: "api_key_hash", Type: "text"},
 	{Key: "error", Type: "text"},
 	{Key: "status_code", Type: "long"},
@@ -110,6 +111,7 @@ const (
 	clsFieldMethod          = "method"
 	clsFieldPath            = "path"
 	clsFieldModel           = "model"
+	clsFieldProviderModelID = "provider_model_id"
 	clsFieldAPIKeyHash      = "api_key_hash"
 	clsFieldStatusCode      = "status_code"
 	clsFieldLatencyMS       = "latency_ms"
@@ -363,6 +365,7 @@ func clsEntryFields(e Entry) []pbEntry {
 		{clsFieldMethod, e.Method},
 		{clsFieldPath, e.Path},
 		{clsFieldModel, e.Model},
+		{clsFieldProviderModelID, strconv.FormatUint(uint64(e.ProviderModelID), 10)},
 		{clsFieldAPIKeyHash, e.APIKeyHash},
 		{clsFieldStatusCode, strconv.Itoa(e.StatusCode)},
 		{clsFieldLatencyMS, strconv.Itoa(e.LatencyMS)},
@@ -489,6 +492,9 @@ func buildCLSQuery(q Query) string {
 	}
 	if q.Model != "" {
 		parts = append(parts, clsFieldModel+":"+clsQuote(q.Model))
+	}
+	if q.ProviderModelID > 0 {
+		parts = append(parts, clsFieldProviderModelID+":"+strconv.FormatUint(uint64(q.ProviderModelID), 10))
 	}
 	if q.Path != "" {
 		parts = append(parts, clsFieldPath+":"+clsQuote(q.Path))
