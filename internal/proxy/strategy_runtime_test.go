@@ -94,6 +94,18 @@ func (s *stubUsage) Reserve(context.Context, []ratelimit.Scope, int, time.Time) 
 
 func (s *stubUsage) Settle(context.Context, []ratelimit.Scope, int64) error { return nil }
 
+func (s *stubUsage) AcquireParallel(context.Context, []ratelimit.ParallelScope, string, time.Time) (ratelimit.ParallelDecision, error) {
+	return ratelimit.ParallelDecision{Allowed: true}, nil
+}
+
+func (s *stubUsage) RefreshParallel(context.Context, []ratelimit.ParallelScope, string, time.Time) error {
+	return nil
+}
+
+func (s *stubUsage) ReleaseParallel(context.Context, []ratelimit.ParallelScope, string) error {
+	return nil
+}
+
 func (s *stubUsage) Snapshot(ctx context.Context, scopes []ratelimit.Scope, _ time.Time) (map[string]int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

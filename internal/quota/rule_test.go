@@ -183,6 +183,39 @@ func TestValidateRules(t *testing.T) {
 	}
 }
 
+// ValidateRules：软阈值校验（> 0、limit >= 0 时必须小于 limit、cost 上界）。
+func TestValidateRules_SoftLimit(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		wantErr string
+	}{
+		{"soft limit below limit valid", `[{"mode":"day","limit":100,"soft_limit":80}]`, ""},
+		{"unlimited rule with soft limit valid", `[{"mode":"day","limit":-1,"soft_limit":10}]`, ""},
+		{"cost soft limit at bound valid", `[{"mode":"day","limit":-1,"unit":"cost","soft_limit":9223372036}]`, ""},
+		{"negative soft limit rejected", `[{"mode":"day","limit":100,"soft_limit":-1}]`, "soft_limit must not be negative"},
+		{"soft limit equal to limit rejected", `[{"mode":"day","limit":100,"soft_limit":100}]`, "soft_limit must be less than limit"},
+		{"soft limit above limit rejected", `[{"mode":"day","limit":100,"soft_limit":120}]`, "soft_limit must be less than limit"},
+		{"zero limit with soft limit rejected", `[{"mode":"day","limit":0,"soft_limit":10}]`, "soft_limit must be less than limit"},
+		{"cost soft limit above bound rejected", `[{"mode":"day","limit":-1,"unit":"cost","soft_limit":9223372037}]`, "soft_limit must be <= 9223372036"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rules, _ := quota.ParseRules(tc.raw)
+			err := quota.ValidateRules(rules)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ValidateRules(%s) = %v, want nil", tc.raw, err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantErr {
+				t.Fatalf("ValidateRules(%s) = %v, want %q", tc.raw, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 // NormalizeRules：解析 → 校验 → custom 补齐锚点 → 规范化输出。
 func TestNormalizeRules(t *testing.T) {
 	t.Run("empty string rejected", func(t *testing.T) {
@@ -284,6 +317,20 @@ func TestNormalizeRules(t *testing.T) {
 			t.Fatalf("normalized = %q, want start filled before end", out)
 		}
 	})
+}
+
+// NormalizeRules：未配置 soft_limit 的规则输出中不出现该字段。
+func TestNormalizeRules_OmitsAbsentSoftLimit(t *testing.T) {
+	got, err := quota.NormalizeRules(`[{"mode":"day","limit":100}]`)
+	if err != nil {
+		t.Fatalf("NormalizeRules: %v", err)
+	}
+	if strings.Contains(got, "soft_limit") {
+		t.Fatalf("normalized rules must omit absent soft_limit: %s", got)
+	}
+	if got != `[{"mode":"day","limit":100}]` {
+		t.Fatalf("NormalizeRules = %q, want unchanged JSON", got)
+	}
 }
 
 // EffectiveUnit：未配置 unit（含空串）按 token 处理，旧规则行为不变。

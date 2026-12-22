@@ -228,20 +228,27 @@ The response uses `Content-Type: text/event-stream` with `Cache-Control: no-cach
 | 400 | `routing strategy is not available` | The service model's `routing_strategy` names no registered strategy (configuration error). |
 | 400 | `routing loop detected` | A `down` candidate re-enters a router already on the current resolution path. |
 | 400 | `routing depth limit exceeded` | Recursive resolution exceeds 4 nested levels under the requested router. |
-| 429 / 403 | `Global token quota exceeded` / `Model daily token quota exceeded` / `User token quota exceeded` / `Key token quota exceeded` | A quota check rejected the request. The status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body also names the measurement: `unit` (`token` or `cost`) and, for cost rules, `currency` — see §3.10. |
-| 429 | `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` | A rate limit bucket is full. Always `429` with `Retry-After` (seconds, ≥ 1), unrelated to `-quota-exceeded-status`; see "429 rate limiting" below. |
+| 429 / 403 | `Global token quota exceeded` / `Group token quota exceeded` / `Model daily token quota exceeded` / `User token quota exceeded` / `Key token quota exceeded` | A quota check rejected the request. The status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body also names the measurement: `unit` (`token` or `cost`) and, for cost rules, `currency` — see §3.10. |
+| 429 | `Org rate limit exceeded (rpm\|tpm)` / `Group rate limit exceeded (rpm\|tpm)` / `User rate limit exceeded (rpm\|tpm)` / `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` / `Max parallel requests exceeded` | A rate or concurrency bucket is full. Always `429` with `Retry-After` (seconds, ≥ 1; `1` for concurrency rejections), unrelated to `-quota-exceeded-status`; see "429 rate limiting" below. |
 | 500 | `internal server error` | Failed to resolve the model (database error), or every candidate's credential is missing/disabled/undecryptable. |
 | 500 | `streaming not supported by server` | `stream: true` but the server cannot flush the response. |
 | 502 | `failed to connect to LLM backend` | Non-streaming: DNS/connect/TLS/timeout failure reaching the upstream. Details (including upstream addresses) are logged server-side only. |
 
 #### 429 rate limiting
 
-This ingress (like `/v1/messages` and `/v1/responses`) is rate limited by three independent
-bucket groups: the key overall (`api_keys.rpm_limit` / `tpm_limit`), the key × downstream
-service model (`model_rpm_limit` / `model_tpm_limit` on the key), and the selected upstream
-provider model (`ai_model.rpm_limit` / `tpm_limit` on the selected `up` row). `0` = unlimited. Buckets use a fixed
-**60 s** window (TTL-driven; Redis keys are prefixed `aigate:rl:`), so a burst at a window
-boundary is possible. RPM is counted once per request and never refunded; TPM reserves the input
+This ingress (like `/v1/messages` and `/v1/responses`) is rate limited by independent fixed
+**60 s** RPM/TPM buckets (TTL-driven; Redis keys are prefixed `aigate:rl:`), so a burst at a
+window boundary is possible. The buckets cover the Org tier (`settings.global_rpm_limit` /
+`global_tpm_limit`), groups (`user_groups.rpm_limit` / `tpm_limit`), users/projects
+(`users.rpm_limit` / `tpm_limit`), keys (`api_keys.rpm_limit` / `tpm_limit`), the key ×
+downstream service model (`model_rpm_limit` / `model_tpm_limit` on the key), and the selected
+upstream provider model (`ai_model.rpm_limit` / `tpm_limit` on the selected `up` row).
+`0` = unlimited. Concurrency is capped separately by `max_parallel_requests` at the Org
+(`settings.global_max_parallel_requests`), group, user/project, and key levels: a slot is
+acquired at admission and held until the request finishes (including the end of a stream; a
+`/v1/responses` request with `background: true` holds its slot until the background job finishes
+and settles). Parallel leases have a 60 s TTL refreshed while the request is in flight.
+RPM is counted once per request and never refunded; TPM reserves the input
 estimate plus an output reserve (default 1024) and is settled against real usage when the request
 ends (multi-return / less-make-up). Config changes take effect immediately. Redis command errors
 fail open with a `slog.Warn` (no failover to in-process counting); see "Rate limiting" in
@@ -251,9 +258,14 @@ A rate-limited request **always** returns `429` with `Retry-After` in seconds (�
 of `-quota-exceeded-status` (that flag only governs usage-quota rejections). Here and on
 `/v1/responses` the body is the OpenAI-style error envelope; `/v1/messages` uses the Anthropic
 `rate_limit_error` envelope, also with `Retry-After`. Messages are
-`Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)` and
-`Upstream model rate limit exceeded`. No `X-RateLimit-*` headers are returned and no new webhook
+`Org rate limit exceeded (rpm|tpm)`, `Group rate limit exceeded (rpm|tpm)`,
+`User rate limit exceeded (rpm|tpm)`, `Key rate limit exceeded (rpm|tpm)`,
+`Key model rate limit exceeded (rpm|tpm)`, `Upstream model rate limit exceeded` and
+`Max parallel requests exceeded`. No `X-RateLimit-*` headers are returned and no new webhook
 event types are emitted.
+
+Concurrency rejections (`Max parallel requests exceeded`) also return `429` with
+`Retry-After: 1`.
 
 An upstream whose bucket is full is skipped for the next candidate in the chain; when all are
 full and no attempt was made the response is `429` (breaker-only skips keep `502`; once an attempt
@@ -261,6 +273,35 @@ occurred the existing failure semantics remain). For `background: true` Response
 upstream is reserved before the queued row is created (full → `429`, no row). `/v1/decisions`,
 `/v1/systemone`, internal routing calls made by the `decision` and `llm` strategies, the MCP
 plane and `GET /v1/models` are **not** rate limited.
+
+#### Hierarchy budgets and rate limits
+
+Usage quotas are enforced as a four-level AND chain; the first exceeded level rejects the
+request (status from `-quota-exceeded-status`, default `429`, with `Retry-After`):
+
+1. **Org** — `settings.global_token_quota_rules` against site-wide usage.
+2. **Model daily** — `ai_model.quota_day` for the routed upstream model.
+3. **Group** — `user_groups.global_token_quota_rules` against that group's usage. The group is
+   the key's group snapshot (`api_keys.group_id`), so existing keys keep their group rules when
+   a user is moved. Group rules are **added on top of** Org rules rather than replacing them;
+   `"[]"` means explicitly unlimited, and empty or invalid rule JSON means no group rule.
+4. **User / Project** — `users.token_quota_rules` against usage summed over all keys owned by
+   the user. Resolution falls back from personal rules to the group's member default rules
+   (`user_groups.token_quota_rules`) and then to `settings.default_token_quota_rules`; `"[]"`
+   stops the fallback with no limit.
+5. **Key** — `api_keys.token_quota_rules`.
+
+Every rule supports an optional integer `soft_limit` (`>= 0`; when `limit >= 0` it must be
+strictly below `limit`; for `unit=cost` it is also capped at `9,223,372,036`). When an active
+rule's window usage reaches `soft_limit` and the request otherwise passes every hard quota
+check, the gateway emits a `quota.soft_exceeded` webhook event (deduplicated per `scope` +
+`scope_id` + `rule_index` + `window_start`) and still forwards the request. The event carries
+`scope` (`global` for Org, `group`, `user`, or `key`), `scope_id`, `rule_index`, `mode`, `unit`,
+`used`, `soft_limit`, `limit`, `window_start`, optional `window_end`, and `api_key_id`.
+`used` is a token count for token rules and platform-settlement nanos for cost rules. If any
+hard quota rejects the request, `quota.exceeded` is emitted and no soft alerts are sent.
+`settings.global_quota_scope` is retained for compatibility and no longer affects quota
+enforcement.
 
 ### POST /v1/messages
 
@@ -327,24 +368,28 @@ All errors use the Anthropic envelope:
 | 400 | `invalid_request_error` | Unreadable body, invalid JSON, missing `model`, or missing/zero `max_tokens`; `unknown model` / `model not allowed for this key` / `no available upstream model for this model` from model resolution; also a translation failure. |
 | 413 | `invalid_request_error` | The request body exceeds the data-plane limit (default 200 MiB, `-max-request-body-mb`); rejected outright, never truncated. |
 | 429 / 403 | `rate_limit_error` | Quota exceeded (same status as configured by `-quota-exceeded-status`); a `Retry-After` header is set. |
-| 429 | `rate_limit_error` | Rate limit exceeded; **always** `429` (unrelated to `-quota-exceeded-status`) with `Retry-After` (seconds, ≥ 1). See "429 rate limiting" below. |
+| 429 | `rate_limit_error` | Rate or concurrency limit exceeded; **always** `429` (unrelated to `-quota-exceeded-status`) with `Retry-After` (seconds, ≥ 1). See "429 rate limiting" below. |
 | 500 | `api_error` | Internal error, or streaming not supported by the server. |
 | 502 | `api_error` | Could not connect to the upstream, or the upstream response could not be translated. |
 
 #### 429 rate limiting
 
 The same 60 s fixed-window limiter as `/v1/chat/completions` applies (see its "429 rate limiting"
-note): three independent bucket groups — key overall, key × downstream service model, and the
-selected upstream provider model — with `0` = unlimited. Rate limiting is **always** `429` with
-`Retry-After` (seconds, ≥ 1), unrelated to `-quota-exceeded-status`; on this ingress the body is
-the Anthropic `{"type": "error", "error": {"type": "rate_limit_error", "message": "…"}}`
-envelope, while chat/responses use the OpenAI-style error body. The messages are
-`Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)` and
-`Upstream model rate limit exceeded`. No `X-RateLimit-*` headers, no new webhook events.
+note): independent Org → Group → User/Project → Key RPM/TPM buckets, key × downstream service
+model, and the selected upstream provider model — with `0` = unlimited — plus
+`max_parallel_requests` concurrency caps at the Org, group, user/project, and key levels.
+Rate and concurrency limiting is **always** `429` with `Retry-After` (seconds, ≥ 1; `1` for
+concurrency rejections), unrelated to `-quota-exceeded-status`; on this ingress the body is the
+Anthropic `{"type": "error", "error": {"type": "rate_limit_error", "message": "…"}}` envelope,
+while chat/responses use the OpenAI-style error body. The messages include `Org rate limit
+exceeded (rpm|tpm)`, `Group rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`,
+`Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)`,
+`Upstream model rate limit exceeded` and `Max parallel requests exceeded`. No `X-RateLimit-*`
+headers, no new webhook events.
 
 An upstream whose bucket is full is skipped for the next candidate; all full with no attempt →
-`429` (breaker-only skips keep `502`). `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same buckets (key overall, key ×
-service model, upstream model). `/v1/decisions`, `/v1/systemone`, internal routing calls made by
+`429` (breaker-only skips keep `502`). `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same buckets (the Org → Group → User/Project → Key hierarchy, key ×
+service model, upstream model, and the concurrency caps). `/v1/decisions`, `/v1/systemone`, internal routing calls made by
 the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not** rate limited.
 
 **Known limitations**
@@ -672,25 +717,31 @@ database, so polling another instance still observes the correct status.
 | 400 | `response storage is disabled on this gateway, background is unavailable` | Storage disabled site-wide but `background:true` was requested. |
 | 400 | `model is required` / `unknown model` / `model not allowed for this key` / `no available upstream model for this model` | Model resolution failed (same rules as `/v1/chat/completions`). |
 | 429 / 403 | The same quota messages as `/v1/chat/completions` | Quota check rejected the request; the status comes from `-quota-exceeded-status`, with `Retry-After`. |
-| 429 | `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` | Rate limit exceeded; **always** `429` (unrelated to `-quota-exceeded-status`) with `Retry-After` (seconds, ≥ 1). See "429 rate limiting" below. |
+| 429 | `Org rate limit exceeded (rpm\|tpm)` / `Group rate limit exceeded (rpm\|tpm)` / `User rate limit exceeded (rpm\|tpm)` / `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` / `Max parallel requests exceeded` | Rate or concurrency limit exceeded; **always** `429` (unrelated to `-quota-exceeded-status`) with `Retry-After` (seconds, ≥ 1). See "429 rate limiting" below. |
 | 500 | `internal server error` | Internal error (including entropy failure while generating a `resp_` ID). |
 | 502 | `failed to connect to LLM backend` / `invalid upstream response` | Cannot reach the upstream / the upstream response cannot be parsed. |
 
 #### 429 rate limiting
 
 The same 60 s fixed-window limiter as `/v1/chat/completions` applies (see its "429 rate limiting"
-note): three independent bucket groups — key overall, key × downstream service model, and the
-selected upstream provider model — with `0` = unlimited. Rate limiting is **always** `429` with
-`Retry-After` (seconds, ≥ 1), unrelated to `-quota-exceeded-status`; here and on chat the body is
+note): independent Org → Group → User/Project → Key RPM/TPM buckets, key × downstream service
+model, and the selected upstream provider model — with `0` = unlimited — plus
+`max_parallel_requests` concurrency caps at the Org, group, user/project, and key levels.
+Rate and concurrency limiting is **always** `429` with `Retry-After` (seconds, ≥ 1; `1` for
+concurrency rejections), unrelated to `-quota-exceeded-status`; here and on chat the body is
 the OpenAI-style error envelope, while `/v1/messages` uses the Anthropic `rate_limit_error`
-envelope. The messages are `Key rate limit exceeded (rpm|tpm)`,
-`Key model rate limit exceeded (rpm|tpm)` and `Upstream model rate limit exceeded`. No
-`X-RateLimit-*` headers, no new webhook events.
+envelope. The messages include `Org rate limit exceeded (rpm|tpm)`,
+`Group rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`,
+`Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)`,
+`Upstream model rate limit exceeded` and `Max parallel requests exceeded`. No `X-RateLimit-*`
+headers, no new webhook events.
 
 An upstream whose bucket is full is skipped for the next candidate; all full with no attempt →
 `429` (breaker-only skips keep `502`). `background: true` reserves the primary upstream before
-creating the queued row (full → `429`, no row). `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same buckets (key
-overall, key × service model, upstream model). `/v1/decisions`, `/v1/systemone`, internal routing
+creating the queued row (full → `429`, no row), and its concurrency slot is released when the
+background job settles. `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same
+buckets (the Org → Group → User/Project → Key hierarchy, key × service model, upstream model,
+and the concurrency caps). `/v1/decisions`, `/v1/systemone`, internal routing
 calls made by the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not**
 rate limited.
 
@@ -842,7 +893,7 @@ Forward an OpenAI-compatible embeddings request (`input` string or array, option
 
 - **Protocol guard**: only `openai-embeddings` models are accepted; a chat or decision model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the embedding ingress's candidates) and never reaches an upstream.
 - **Response**: `Content-Type: application/json`, upstream status code relayed. Only 2xx bodies have the top-level `model` field rewritten to the downstream service model name; non-2xx upstream error bodies are passed through byte-for-byte. Streaming is not supported.
-- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (key overall, key × service model, upstream model) apply; an embedding request has no output tokens, so the TPM reservation is the estimated input size only (no default output reserve). Fallback candidates are limited to the embedding protocol family.
+- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (the Org → Group → User/Project → Key hierarchy, key × service model, upstream model, and the concurrency caps) apply; an embedding request has no output tokens, so the TPM reservation is the estimated input size only (no default output reserve). Fallback candidates are limited to the embedding protocol family.
 - **Billing**: embedding models default to `billing_mode: input_only`; for a 200 response usage rows record `completion_tokens = 0` and `total_tokens = prompt_tokens`, while the response body keeps the upstream `usage` verbatim. If the upstream omits `usage`, the provider estimates it from the input text.
 
 ```bash
@@ -859,7 +910,7 @@ Forward an OpenAI-compatible images request (`prompt` required; `size`, `quality
 - **Acceptance baseline**: this protocol only guarantees the `POST {base}/images/generations` path, the auth/custom headers and byte-for-byte response pass-through — it does not commit to any particular upstream shape (gpt-image family vs dall-e-2/3). There is no shape normalisation: `size` / `quality` / `output_format` / `response_format` are not validated and no `url` ↔ `b64_json` conversion is done; fill parameters according to the upstream's native semantics. The upstream `url` is registered **with `/v1`** (same convention as `openai-embeddings`, see §8 "Upstream URL joining").
 - **Protocol guard**: only `openai-images` models are accepted; a chat, decision or embedding model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the image ingress's candidates) and never reaches an upstream. The existing non-chat short-circuit in `strategy_decision.go` (a request with no messages) also applies to image requests, so no decision call is made.
 - **Response**: `Content-Type: application/json`, upstream status code relayed, **response body written back byte-for-byte** (no `model` echo, no `data[].b64_json` re-encoding, no `sanitizeUsage`); non-2xx upstream error bodies pass through as-is. Streaming is not supported; `/v1/images/edits` and `/v1/images/variations` are not exposed, and there is no unversioned alias.
-- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (key overall, key × service model, upstream model) apply; an image request has no output tokens, so the TPM reservation is the estimated input size only (UTF-8 chars of `prompt` / 4, rounded up, at least 1; no default output reserve). Fallback candidates are limited to the `openai-images` protocol family.
+- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (the Org → Group → User/Project → Key hierarchy, key × service model, upstream model, and the concurrency caps) apply; an image request has no output tokens, so the TPM reservation is the estimated input size only (UTF-8 chars of `prompt` / 4, rounded up, at least 1; no default output reserve). Fallback candidates are limited to the `openai-images` protocol family.
 - **Billing**: image models default to `billing_mode: input_only`; for a 200 response usage rows record `completion_tokens = 0` and `total_tokens = prompt_tokens`. Upstream `usage.input_tokens` maps to `prompt_tokens`; `output_tokens` / `total_tokens` are dropped; `usage.cost` keeps priority when present (upstream-reported cost). If the upstream omits `usage` (or returns only non-token fields), the provider estimates it from `prompt`.
 - **Large responses**: the upstream response goes through `ReadUpstreamBody` with a **64 MiB** cap; over the cap returns an explicit error rather than silent truncation (multi-image base64 can reach it). The `url` or `b64_json` carrier is decided by the upstream: the gateway performs no URL proxying, no persistence, no URL renewal and no format conversion. Signed URLs expire on the upstream's schedule, and a returned URL should be treated as a secret.
 - **Request body**: 200 MiB default (`-max-request-body-mb`); a larger body is rejected with `413 request body too large` (never truncated).
@@ -878,7 +929,7 @@ Forward a Cohere-compatible rerank request (`query` and `documents`, optional `t
 
 - **Protocol guard**: only `cohere-rerank` models are accepted; a chat, decision, embedding or image model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the rerank ingress's candidates) and never reaches an upstream. The existing non-chat short-circuit in `strategy_decision.go` (a request with no messages) also applies, so no decision call is made.
 - **Request and response**: the original request bytes are forwarded; only the top-level `model` string is replaced (range replacement), so query/documents/top_n and unknown fields — including large integers — stay intact. On 2xx the top-level `model` is echoed as the downstream service name while `results`, `usage`, `provider` and all other bytes pass through unchanged. A 2xx response with empty or missing `results` is still passed through (that check belongs only to connectivity probes). Non-2xx upstream error bodies pass through byte-for-byte. Streaming is not supported; `/v2/rerank` and unversioned aliases are not exposed; guardrails do not apply.
-- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (key overall, key × service model, upstream model) apply; a rerank request has no output tokens, so the TPM reservation is the estimated input size only (`query` plus document texts: string documents as-is, object documents only their `text` field, `image` ignored; UTF-8 chars / 4, rounded up, at least 1; no default output reserve). Fallback candidates are limited to the `cohere-rerank` protocol family.
+- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (the Org → Group → User/Project → Key hierarchy, key × service model, upstream model, and the concurrency caps) apply; a rerank request has no output tokens, so the TPM reservation is the estimated input size only (`query` plus document texts: string documents as-is, object documents only their `text` field, `image` ignored; UTF-8 chars / 4, rounded up, at least 1; no default output reserve). Fallback candidates are limited to the `cohere-rerank` protocol family.
 - **Billing**: rerank models default to `billing_mode: input_only`; for a 2xx response usage rows record `completion_tokens = 0` and `total_tokens = prompt_tokens`. Input tokens map from `usage.input_tokens` → `usage.prompt_tokens` → `usage.total_tokens` (first positive value); a positive `usage.cost` is used as upstream-reported cost; `search_units` is neither stored nor priced. If the upstream omits token fields, the provider estimates them from `query` and document texts. The response `usage` stays the upstream original.
 - **Large request / response**: request bodies default to 200 MiB (`-max-request-body-mb`) and larger ones return `413 request body too large` (never truncated); upstream responses go through `ReadUpstreamBody` with a **64 MiB** cap and an explicit error over it.
 - **Not captured**: request log and callback capture do not include `/v1/rerank` (same policy as `/v1/embeddings`).
@@ -1620,9 +1671,10 @@ Key objects returned by the API:
 | `max_tokens` | integer | Request-side cap; `<= 0` means unlimited. |
 | `rpm_limit` | integer | Key-wide requests per minute; `0` = unlimited. |
 | `tpm_limit` | integer | Key-wide tokens per minute; `0` = unlimited. |
+| `max_parallel_requests` | integer | Key-wide maximum concurrent in-flight requests; `0` = unlimited. |
 | `model_rpm_limit` | object | Per-downstream-model requests per minute, keyed by downstream `ai_model.name` (`model_type='down'`); only non-zero entries, `{}` when unconfigured. |
 | `model_tpm_limit` | object | Per-downstream-model tokens per minute, keyed by downstream `ai_model.name` (`model_type='down'`); only non-zero entries, `{}` when unconfigured. |
-| `token_quota_rules` | string | Per-key period quota as normalised rule JSON; `""` = no key-level limit. Read-only on the user plane. |
+| `token_quota_rules` | string | Per-key period quota as normalised rule JSON; `""` = no key-level limit. Read-only on the user plane. Rules may include the optional `soft_limit` (see "Hierarchy budgets and rate limits" in §2). |
 | `enabled` | bool | Disabled keys fail data-plane authentication with `401`. |
 | `expires_at` | string / null | Optional expiry (RFC 3339, UTC); `null` = never expires. |
 | `expired_at` | string / null | First observed rejection after expiry; `null` = not recorded. |
@@ -1670,6 +1722,7 @@ MCP grant view objects (`mcp_servers[]`):
 | `max_tokens` | integer | no | `0` | `<= 0` means no cap. |
 | `rpm_limit` | integer | no | `0` | Key-wide requests per minute; `0` = unlimited. Negative → `400 rpm_limit must not be negative`. |
 | `tpm_limit` | integer | no | `0` | Key-wide tokens per minute; `0` = unlimited. Negative → `400 tpm_limit must not be negative`. |
+| `max_parallel_requests` | integer | no | `0` | Key-wide maximum concurrent in-flight requests; `0` = unlimited. Negative → `400 max_parallel_requests must not be negative`. |
 | `model_rpm_limit` | object | no | `{}` | Map of downstream model name (`ai_model.name` of a `down` row) → requests per minute; `0` = unlimited for that model. Negative values, empty keys and unknown downstream names yield `400`. |
 | `model_tpm_limit` | object | no | `{}` | Map of downstream model name (`ai_model.name` of a `down` row) → tokens per minute; `0` = unlimited for that model. Negative values, empty keys and unknown downstream names yield `400`. |
 | `token_quota_rules` | string | no | `""` | Per-key period quota (rule array JSON, validated and normalised). `""` = no key-level limit; `"[]"` = explicitly unlimited. |
@@ -1712,7 +1765,7 @@ Response `201 Created` — a key object whose `token` field holds the one-time p
 | Status | Condition |
 |--------|-----------|
 | 201 | Created. |
-| 400 | Invalid JSON; unknown `user_id`; unknown `service_model_id`; duplicate binding (`duplicate service model binding: service_model_id N`); `0` mixed with positive IDs (`service_model_id 0 must be exclusive`); negative rate limits (`rpm_limit must not be negative` / `tpm_limit must not be negative` / `model_rpm_limit must not be negative` / `model_tpm_limit must not be negative`); empty map keys (`model_rpm_limit key must not be empty`); unknown downstream name (`unknown service model "…"`). |
+| 400 | Invalid JSON; unknown `user_id`; unknown `service_model_id`; duplicate binding (`duplicate service model binding: service_model_id N`); `0` mixed with positive IDs (`service_model_id 0 must be exclusive`); negative rate limits (`rpm_limit must not be negative` / `tpm_limit must not be negative` / `max_parallel_requests must not be negative` / `model_rpm_limit must not be negative` / `model_tpm_limit must not be negative`); empty map keys (`model_rpm_limit key must not be empty`); unknown downstream name (`unknown service model "…"`). |
 | 401 / 403 | Authentication / authorisation failure. |
 | 500 | Database error. |
 
@@ -1738,6 +1791,7 @@ Partial update.
 | `max_tokens` | integer | |
 | `rpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 rpm_limit must not be negative`. |
 | `tpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 tpm_limit must not be negative`. |
+| `max_parallel_requests` | integer | `>= 0`; `0` = unlimited. Negative → `400 max_parallel_requests must not be negative`. |
 | `model_rpm_limit` | object | When present, **replaces the whole RPM metric** for all downstream models (per-metric whole replacement); `{}` clears it. Map keys are downstream model names (`ai_model.name` of a `down` row), values `>= 0` (`0` = unlimited). Omit to leave it untouched. |
 | `model_tpm_limit` | object | When present, **replaces the whole TPM metric** for all downstream models (per-metric whole replacement); `{}` clears it. Map keys are downstream model names (`ai_model.name` of a `down` row), values `>= 0` (`0` = unlimited). Omit to leave it untouched. |
 | `token_quota_rules` | string | `""` clears the key-level quota; otherwise a valid rule array (validated and normalised). |
@@ -1760,7 +1814,7 @@ Response `200 OK` — the updated key object (no `token`).
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; invalid binding set; invalid MCP grant set or unknown server; negative rate limits, empty map keys or unknown downstream names in `model_rpm_limit` / `model_tpm_limit` (`... must not be negative`, `model_..._limit key must not be empty`, `unknown service model "…"`); invalid id. |
+| 400 | Invalid JSON; invalid binding set; invalid MCP grant set or unknown server; negative rate/concurrency limits (`rpm_limit must not be negative` / `tpm_limit must not be negative` / `max_parallel_requests must not be negative`), empty map keys or unknown downstream names in `model_rpm_limit` / `model_tpm_limit` (`... must not be negative`, `model_..._limit key must not be empty`, `unknown service model "…"`); invalid id. |
 | 404 | Key not found. |
 
 #### DELETE /admin/keys/{id}
@@ -1787,29 +1841,39 @@ Response `200 OK` — the key object with a fresh one-time `token`.
 
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
 
-Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`) and the user plane.
+Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`) and the user plane. A user with `type=project` is a project identity used only for quota, rate and concurrency attribution: it is created without a usable access token (no `token` field, `api_token_prefix` stays empty) and cannot be rotated.
 
 User objects returned by the API:
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | integer | Server-assigned. |
-| `name` | string | |
+| `username` | string | |
+| `type` | string | `user` (default) or `project`. A `project` user cannot have the `admin` role. |
 | `role` | string | `admin` or `user`. |
 | `group_id` | integer | `0` when unset. |
 | `api_token_prefix` | string | Display prefix. |
 | `enabled` | bool | Disabled users fail authentication with `401`. |
+| `token_quota_rules` | string | Per-user personal budget rule JSON; `""` means unconfigured (fall back to group member default rules, then `settings.default_token_quota_rules`). |
+| `rpm_limit` | integer | User-wide requests per minute (`0` = unlimited). |
+| `tpm_limit` | integer | User-wide tokens per minute (`0` = unlimited). |
+| `max_parallel_requests` | integer | User-wide maximum concurrent in-flight requests (`0` = unlimited). |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
-| `token` | string | **Only** present in the create and rotate responses. |
+| `token` | string | **Only** present in the create and rotate responses. Omitted for `project` users. |
 
 #### POST /admin/users
 
 | Field | Type | Required | Default | Notes |
 |-------|------|----------|---------|-------|
-| `name` | string | no | `""` | |
+| `username` | string | no | `""` | |
+| `type` | string | no | `user` | `user` or `project`. `project` with `role=admin` returns `400 project user cannot have admin role`. |
 | `role` | string | no | `user` | Must be `admin` or `user`. |
 | `group_id` | integer | no | `0` | |
 | `enabled` | bool | no | `true` | |
+| `token_quota_rules` | string | no | `""` | Omitted/empty = unconfigured. Otherwise a valid rule JSON array (validated and normalised). |
+| `rpm_limit` | integer | no | `0` | User-wide requests per minute. Negative → `400 rpm_limit must not be negative`. |
+| `tpm_limit` | integer | no | `0` | User-wide tokens per minute. Negative → `400 tpm_limit must not be negative`. |
+| `max_parallel_requests` | integer | no | `0` | User-wide maximum concurrent requests. Negative → `400 max_parallel_requests must not be negative`. |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/users \
@@ -1818,12 +1882,12 @@ curl -X POST http://127.0.0.1:8080/admin/users \
   -d '{"username": "alice", "role": "user", "group_id": 0}'
 ```
 
-Response `201 Created` — a user object whose `token` holds the one-time plaintext (`gk-…`).
+Response `201 Created` — a user object whose `token` holds the one-time plaintext (`gk-…`); without `token` (and with an empty `api_token_prefix`) when `type=project`.
 
 | Status | Condition |
 |--------|-----------|
 | 201 | Created. |
-| 400 | Invalid JSON; invalid `role`. |
+| 400 | Invalid JSON; invalid `role`; invalid `type` (`type must be user or project`); `project` with `role=admin`; invalid `token_quota_rules`; negative limits. |
 | 500 | Database error. |
 
 #### GET /admin/users
@@ -1842,10 +1906,17 @@ Partial update.
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `name` | string | |
+| `username` | string | |
 | `role` | string | Must be `admin` or `user`. |
 | `group_id` | integer | |
 | `enabled` | bool | |
+| `token_quota_rules` | string | `""` clears the personal rules (fall back to group default rules → site default). |
+| `rpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 rpm_limit must not be negative`. |
+| `tpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 tpm_limit must not be negative`. |
+| `max_parallel_requests` | integer | `>= 0`; `0` = unlimited. Negative → `400 max_parallel_requests must not be negative`. |
+
+`type` is immutable on update: it cannot be changed, and a `project` user cannot be promoted to
+`admin` (`400 project user cannot have admin role`).
 
 Response `200 OK` — the updated user object (no `token`). `404 user not found` when absent.
 
@@ -1861,7 +1932,8 @@ Response `200 OK`:
 
 #### POST /admin/users/{id}/rotate
 
-Issues a new access token and invalidates the old one immediately.
+Issues a new access token and invalidates the old one immediately. A `project` user cannot rotate
+tokens (`400 project does not support token rotation`).
 
 Response `200 OK` — the user object with a fresh one-time `token`.
 
@@ -1869,7 +1941,12 @@ Response `200 OK` — the user object with a fresh one-time `token`.
 
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
 
-Groups carry a token-quota policy that users can be assigned to (`user.group_id`). During a data-plane quota check, a user's group policy is the first tier of the resolution chain (group policy → global default).
+Groups carry an optional shared budget (`global_token_quota_rules`) and member default budget rules
+(`token_quota_rules`). A user is assigned to a group through `user.group_id`. During a data-plane
+quota check the group budget is evaluated on top of the Org budget (it no longer overrides the Org
+rules), while a user's own rules fall back personal → group member default → global default
+(see "Hierarchy budgets and rate limits" in §2). Groups can also set `rpm_limit` / `tpm_limit` /
+`max_parallel_requests`, which cap all keys that were created with this group id.
 
 Group objects returned by the API:
 
@@ -1877,8 +1954,11 @@ Group objects returned by the API:
 |-------|------|-------|
 | `id` | integer | Server-assigned. |
 | `name` | string | |
-| `token_quota_rules` | string | JSON **text** containing a rule array. `""` means **unconfigured** (fall back to the global default); `"[]"` means explicitly unlimited; otherwise the normalised rule JSON. |
-| `global_token_quota_rules` | string | Group-level global-quota override. `""` = unconfigured (fall back to the site rules and `global_quota_scope`); `"[]"` = explicitly unlimited; otherwise the group's own rules, counted **per group**. |
+| `token_quota_rules` | string | JSON **text** containing member default budget rules. `""` or invalid JSON means **unconfigured** (fall back to the global default); `"[]"` means explicitly unlimited and stops the fallback; otherwise the normalised rule JSON. |
+| `global_token_quota_rules` | string | Group shared budget rules: `""` or invalid JSON = unconfigured; `"[]"` = explicitly unlimited; otherwise the group's own rules, counted **per group** (using each key's group snapshot). Applies together with the Org rules. |
+| `rpm_limit` | integer | Group-wide requests per minute for keys with this group id; `0` = unlimited. |
+| `tpm_limit` | integer | Group-wide tokens per minute for keys with this group id; `0` = unlimited. |
+| `max_parallel_requests` | integer | Group-wide maximum concurrent in-flight requests for keys with this group id; `0` = unlimited. |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 
 #### POST /admin/user-groups
@@ -1887,7 +1967,10 @@ Group objects returned by the API:
 |-------|------|----------|---------|-------|
 | `name` | string | no | `""` | |
 | `token_quota_rules` | string | no | `""` | Omitted/empty = unconfigured. Otherwise must be a valid JSON array (rules are validated and normalised). |
-| `global_token_quota_rules` | string | no | `""` | Optional group-level override of the global quota; same validation. When set (including `"[]"`), the group is checked against its own rules with per-group usage. |
+| `global_token_quota_rules` | string | no | `""` | Optional group shared budget; same validation. When set (including `"[]"`), the group is checked against its own rules with per-group usage. |
+| `rpm_limit` | integer | no | `0` | Group-wide requests per minute; negative → `400 rpm_limit must not be negative`. |
+| `tpm_limit` | integer | no | `0` | Group-wide tokens per minute; negative → `400 tpm_limit must not be negative`. |
+| `max_parallel_requests` | integer | no | `0` | Group-wide maximum concurrent requests; negative → `400 max_parallel_requests must not be negative`. |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/user-groups \
@@ -1901,7 +1984,7 @@ Response `201 Created` — a group object.
 | Status | Condition |
 |--------|-----------|
 | 201 | Created. |
-| 400 | Invalid JSON; `token_quota_rules` not a JSON array or failing rule validation. |
+| 400 | Invalid JSON; `token_quota_rules` / `global_token_quota_rules` not a JSON array or failing rule validation; negative limits. |
 | 500 | Database error. |
 
 #### GET /admin/user-groups
@@ -1922,7 +2005,10 @@ Partial update.
 |-------|------|-------|
 | `name` | string | |
 | `token_quota_rules` | string | Same validation as create. |
-| `global_token_quota_rules` | string | Same validation as create; `""` clears the override. |
+| `global_token_quota_rules` | string | Same validation as create; `""` clears the shared budget. |
+| `rpm_limit` | integer | `>= 0`; `0` = unlimited; negative → `400 rpm_limit must not be negative`. |
+| `tpm_limit` | integer | `>= 0`; `0` = unlimited; negative → `400 tpm_limit must not be negative`. |
+| `max_parallel_requests` | integer | `>= 0`; `0` = unlimited; negative → `400 max_parallel_requests must not be negative`. |
 
 Response `200 OK` — the updated group object.
 
@@ -2112,21 +2198,27 @@ Global settings, stored as a single row.
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `default_token_quota_rules` | string | JSON text containing a rule array. Applied to a user with no group policy. |
-| `global_token_quota_rules` | string | JSON text containing a rule array. The global tier. |
-| `global_quota_scope` | string | `site` or `group`. How global usage is counted. |
+| `default_token_quota_rules` | string | JSON text containing a rule array. Applied to a user with no personal rules and no group member default rules. |
+| `global_token_quota_rules` | string | JSON text containing a rule array. The Org tier; always checked, no longer overridden by group rules. |
+| `global_quota_scope` | string | Compatibility field (`site` or `group`). Stored and validated, but no longer affects quota checks. |
+| `global_rpm_limit` | integer | Org-wide requests per minute across all requests; default `0` = unlimited. |
+| `global_tpm_limit` | integer | Org-wide tokens per minute across all requests; default `0` = unlimited. |
+| `global_max_parallel_requests` | integer | Org-wide maximum concurrent in-flight requests; default `0` = unlimited. |
 | `user_key_limit` | integer | Maximum self-service keys per user; default `5`; `0` = unlimited (see §4.4). |
 | `platform_currency` | string | Platform settlement currency (ISO 4217, upper case); default `CNY`. Every request's `cost_platform_nanos` is converted to this currency at accounting time and frozen there. |
 
 #### GET /admin/settings
 
-Returns the current settings, creating the default row on first access. Defaults are `"[]"`, `"[]"`, `site`, `5`, `CNY`.
+Returns the current settings, creating the default row on first access. Defaults are `"[]"`, `"[]"`, `site`, `0`, `0`, `0`, `5`, `CNY`.
 
 ```json
 {
   "default_token_quota_rules": "[]",
   "global_token_quota_rules": "[]",
   "global_quota_scope": "site",
+  "global_rpm_limit": 0,
+  "global_tpm_limit": 0,
+  "global_max_parallel_requests": 0,
   "user_key_limit": 5,
   "platform_currency": "CNY"
 }
@@ -2140,7 +2232,10 @@ Partial update.
 |-------|------|-------|
 | `default_token_quota_rules` | string | Must be a valid JSON **array** (an empty string or `null` is rejected). |
 | `global_token_quota_rules` | string | Must be a valid JSON array. |
-| `global_quota_scope` | string | Must be `site` or `group`. |
+| `global_quota_scope` | string | Must be `site` or `group`; accepted for compatibility but no longer affects quota checks. |
+| `global_rpm_limit` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_rpm_limit must be >= 0`. |
+| `global_tpm_limit` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_tpm_limit must be >= 0`. |
+| `global_max_parallel_requests` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_max_parallel_requests must be >= 0`. |
 | `user_key_limit` | integer | Must be `>= 0`; `0` means unlimited. |
 | `platform_currency` | string | Must be a 3-letter ISO 4217 code; an empty string is rejected (there is no "unset" settlement currency). Case-insensitive, stored upper case. Changing it only affects requests accounted afterwards. |
 
@@ -2148,7 +2243,7 @@ Partial update.
 curl -X PUT http://127.0.0.1:8080/admin/settings \
   -H "Authorization: Bearer <ADMIN_TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"global_quota_scope": "group", "user_key_limit": 10}'
+  -d '{"global_rpm_limit": 600, "user_key_limit": 10}'
 ```
 
 Response `200 OK` — the full settings object.
@@ -2156,7 +2251,7 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; rules not a JSON array; invalid scope; `user_key_limit < 0`; invalid `platform_currency`. |
+| 400 | Invalid JSON; rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`. |
 | 500 | Database error. |
 
 ### 3.8 Webhooks
@@ -3530,7 +3625,9 @@ Returns the caller's identity, including the group name (empty when ungrouped or
 
 ### 4.2 GET /api/user/quota
 
-Per-rule view of the target user's effective quota rules (resolved through the group policy → global default chain).
+Per-rule view of the target user's effective quota rules (resolved through the personal →
+group member default → global default chain). The Org tier and shared group budgets are not
+included in this view.
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -3785,7 +3882,7 @@ Response `200 OK`:
 | 404 | admin / user planes | Target resource does not exist (or is not owned). |
 | 409 | admin plane | Credential is still referenced by a model or MCP server and cannot be deleted; duplicate MCP server name/prefix; a price or currency rate already exists at that `effective_at`. |
 | 429 / 403 | data plane | Quota exceeded; the exact status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body carries `unit` (`token` / `cost`) and, for cost rules, `currency` (§3.10). |
-| 429 | data plane | Rate limit exceeded (the six ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1). OpenAI-style body on chat/responses, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
+| 429 | data plane | Rate or concurrency limit exceeded (the six ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). OpenAI-style body on chat/responses, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
 | 500 | all planes | Internal error. |
 | 503 | data plane / guardrail admin test | A `fail_closed` guardrail failed (`guardrail_unavailable`), or the guardrail engine is unavailable. |
 | 502 | data plane | Upstream connection failure or an untranslatable upstream response. |
@@ -3846,7 +3943,8 @@ Verify the signature by computing HMAC-SHA256 over the **raw request body** with
 | `type` | Emitted when | `data` fields |
 |--------|--------------|---------------|
 | `request.completed` | A data-plane forward (including streaming) finishes. | `api_key_id`, `user_id`, `group_id`, `model`, `provider`, `status_code`, `latency_ms`, `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`, `prompt_cache_read_tokens`, `prompt_cache_write_tokens`) |
-| `quota.exceeded` | A request is rejected by a quota check. | `api_key_id`, `user_id`, `group_id`, `model`, `kind` (`global` / `model` / `user` / `key`), `limit`, `used` (for `unit=cost` rules this is the platform-settlement-currency amount in **nanos**; for token rules it is the token count; `limit` is the configured rule value) |
+| `quota.exceeded` | A request is rejected by a quota check. | `api_key_id`, `user_id`, `group_id`, `model`, `kind` (`global` / `group` / `model` / `user` / `key`), `limit`, `used` (for `unit=cost` rules this is the platform-settlement-currency amount in **nanos**; for token rules it is the token count; `limit` is the configured rule value) |
+| `quota.soft_exceeded` | A request passes every hard quota check but an active rule's usage reaches its `soft_limit`; sent at most once per rule and window. | `api_key_id`, `scope` (`global` / `group` / `user` / `key`), `scope_id`, `rule_index`, `mode`, `unit`, `used`, `soft_limit`, `limit`, `window_start`, `window_end` (omitted when open-ended) |
 | `key.disabled` | An admin disables or deletes a key. | `key_id`, `name`, `user_id`, `reason` (`disabled` / `deleted`) |
 | `key.expired` | A key is used after its `expires_at` (emitted once per validity window, on the first rejection). | `key_id`, `name`, `user_id` |
 | `guardrail.blocked` | A `pre_call` or `post_call` guardrail rejects content. | `request_id`, `guardrail`, `kind`, `stage`, `model`, `categories` |

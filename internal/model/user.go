@@ -27,19 +27,30 @@ const (
 	RoleUser  = "user"
 )
 
+// 用户类型：普通用户与项目。
+const (
+	UserTypeUser    = "user"
+	UserTypeProject = "project"
+)
+
 // User 网关用户：管理员（role=admin）与普通用户（role=user）。
 // 认证长期为 Bearer token（纯 API 服务，无登录页）：token 只存哈希。
 type User struct {
-	ID             uint           `gorm:"primaryKey"`
-	Username       string         `gorm:"size:128;not null;default:''"`
-	Role           string         `gorm:"size:16;not null;default:'user'"`
-	GroupID        uint           `gorm:"not null;default:0;index"`
-	APITokenHash   string         `gorm:"column:api_token_hash;size:64;not null;default:'';uniqueIndex:uk_users_api_token_hash,priority:1"`
-	APITokenPrefix string         `gorm:"column:api_token_prefix;size:32;not null;default:''"`
-	Enabled        bool           `gorm:"not null;default:true"`
-	DeletedAt      gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_users_api_token_hash,priority:2"`
-	CreatedAt      time.Time      `gorm:"not null"`
-	UpdatedAt      time.Time      `gorm:"not null"`
+	ID                  uint           `gorm:"primaryKey"`
+	Username            string         `gorm:"size:128;not null;default:''"`
+	Type                string         `gorm:"size:16;not null;default:'user'"` // user | project
+	Role                string         `gorm:"size:16;not null;default:'user'"`
+	GroupID             uint           `gorm:"not null;default:0;index"`
+	TokenQuotaRules     string         `gorm:"type:text;not null"` // 用户级周期配额 JSON（空串 = 未配置）
+	RPMLimit            int            `gorm:"not null;default:0"` // 用户整体每分钟请求数上限；0 = 不限
+	TPMLimit            int            `gorm:"not null;default:0"` // 用户整体每分钟 token 上限；0 = 不限
+	MaxParallelRequests int            `gorm:"not null;default:0"` // 用户最大并发请求数；0 = 不限
+	APITokenHash        string         `gorm:"column:api_token_hash;size:64;not null;default:'';uniqueIndex:uk_users_api_token_hash,priority:1"`
+	APITokenPrefix      string         `gorm:"column:api_token_prefix;size:32;not null;default:''"`
+	Enabled             bool           `gorm:"not null;default:true"`
+	DeletedAt           gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_users_api_token_hash,priority:2"`
+	CreatedAt           time.Time      `gorm:"not null"`
+	UpdatedAt           time.Time      `gorm:"not null"`
 }
 
 // CreateUser 创建用户（调用方负责生成 token 哈希与前缀）。

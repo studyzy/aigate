@@ -37,6 +37,8 @@ type KeyResponse struct {
 	// RPMLimit / TPMLimit 密钥整体每分钟请求数 / token 上限（0 = 不限）。
 	RPMLimit int `json:"rpm_limit"`
 	TPMLimit int `json:"tpm_limit"`
+	// MaxParallelRequests 密钥最大并发请求数（0 = 不限）。
+	MaxParallelRequests int `json:"max_parallel_requests"`
 	// ModelRPMLimit / ModelTPMLimit 按下游名给出上限：只含非零项，未配置为 {}。
 	ModelRPMLimit map[string]int `json:"model_rpm_limit"`
 	ModelTPMLimit map[string]int `json:"model_tpm_limit"`
@@ -91,24 +93,25 @@ func NewKeyResponse(
 		modelTPM = map[string]int{}
 	}
 	return KeyResponse{
-		ID:               k.ID,
-		Name:             k.Name,
-		UserID:           k.UserID,
-		GroupID:          k.GroupID,
-		ProxyTokenPrefix: k.ProxyTokenPrefix,
-		MaxTokens:        k.MaxTokens,
-		RPMLimit:         k.RPMLimit,
-		TPMLimit:         k.TPMLimit,
-		ModelRPMLimit:    modelRPM,
-		ModelTPMLimit:    modelTPM,
-		TokenQuotaRules:  k.TokenQuotaRules,
-		Enabled:          k.Enabled,
-		ExpiresAt:        k.ExpiresAt,
-		ExpiredAt:        k.ExpiredAt,
-		CreatedAt:        k.CreatedAt,
-		UpdatedAt:        k.UpdatedAt,
-		Bindings:         bindings,
-		MCPServers:       grants,
+		ID:                  k.ID,
+		Name:                k.Name,
+		UserID:              k.UserID,
+		GroupID:             k.GroupID,
+		ProxyTokenPrefix:    k.ProxyTokenPrefix,
+		MaxTokens:           k.MaxTokens,
+		RPMLimit:            k.RPMLimit,
+		TPMLimit:            k.TPMLimit,
+		MaxParallelRequests: k.MaxParallelRequests,
+		ModelRPMLimit:       modelRPM,
+		ModelTPMLimit:       modelTPM,
+		TokenQuotaRules:     k.TokenQuotaRules,
+		Enabled:             k.Enabled,
+		ExpiresAt:           k.ExpiresAt,
+		ExpiredAt:           k.ExpiredAt,
+		CreatedAt:           k.CreatedAt,
+		UpdatedAt:           k.UpdatedAt,
+		Bindings:            bindings,
+		MCPServers:          grants,
 	}
 }
 

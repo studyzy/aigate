@@ -238,24 +238,25 @@ type bindingResp struct {
 }
 
 type keyResp struct {
-	ID               uint           `json:"id"`
-	Name             string         `json:"name"`
-	UserID           uint           `json:"user_id"`
-	GroupID          uint           `json:"group_id"`
-	ProxyTokenPrefix string         `json:"proxy_token_prefix"`
-	MaxTokens        int            `json:"max_tokens"`
-	RPMLimit         int            `json:"rpm_limit"`
-	TPMLimit         int            `json:"tpm_limit"`
-	ModelRPMLimit    map[string]int `json:"model_rpm_limit"`
-	ModelTPMLimit    map[string]int `json:"model_tpm_limit"`
-	TokenQuotaRules  string         `json:"token_quota_rules"`
-	Enabled          bool           `json:"enabled"`
-	ExpiresAt        *string        `json:"expires_at"`
-	ExpiredAt        *string        `json:"expired_at"`
-	CreatedAt        string         `json:"created_at"`
-	UpdatedAt        string         `json:"updated_at"`
-	Bindings         []bindingResp  `json:"bindings"`
-	Token            string         `json:"token"`
+	ID                  uint           `json:"id"`
+	Name                string         `json:"name"`
+	UserID              uint           `json:"user_id"`
+	GroupID             uint           `json:"group_id"`
+	ProxyTokenPrefix    string         `json:"proxy_token_prefix"`
+	MaxTokens           int            `json:"max_tokens"`
+	RPMLimit            int            `json:"rpm_limit"`
+	TPMLimit            int            `json:"tpm_limit"`
+	MaxParallelRequests int            `json:"max_parallel_requests"`
+	ModelRPMLimit       map[string]int `json:"model_rpm_limit"`
+	ModelTPMLimit       map[string]int `json:"model_tpm_limit"`
+	TokenQuotaRules     string         `json:"token_quota_rules"`
+	Enabled             bool           `json:"enabled"`
+	ExpiresAt           *string        `json:"expires_at"`
+	ExpiredAt           *string        `json:"expired_at"`
+	CreatedAt           string         `json:"created_at"`
+	UpdatedAt           string         `json:"updated_at"`
+	Bindings            []bindingResp  `json:"bindings"`
+	Token               string         `json:"token"`
 }
 
 type keyListResp struct {
@@ -263,15 +264,20 @@ type keyListResp struct {
 }
 
 type userResp struct {
-	ID             uint   `json:"id"`
-	Username       string `json:"username"`
-	Role           string `json:"role"`
-	GroupID        uint   `json:"group_id"`
-	APITokenPrefix string `json:"api_token_prefix"`
-	Enabled        bool   `json:"enabled"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
-	Token          string `json:"token"`
+	ID                  uint   `json:"id"`
+	Username            string `json:"username"`
+	Type                string `json:"type"`
+	Role                string `json:"role"`
+	GroupID             uint   `json:"group_id"`
+	APITokenPrefix      string `json:"api_token_prefix"`
+	Enabled             bool   `json:"enabled"`
+	TokenQuotaRules     string `json:"token_quota_rules"`
+	RPMLimit            int    `json:"rpm_limit"`
+	TPMLimit            int    `json:"tpm_limit"`
+	MaxParallelRequests int    `json:"max_parallel_requests"`
+	CreatedAt           string `json:"created_at"`
+	UpdatedAt           string `json:"updated_at"`
+	Token               string `json:"token"`
 }
 
 type userListResp struct {
@@ -279,9 +285,12 @@ type userListResp struct {
 }
 
 type settingsResp struct {
-	DefaultTokenQuotaRules string `json:"default_token_quota_rules"`
-	GlobalTokenQuotaRules  string `json:"global_token_quota_rules"`
-	GlobalQuotaScope       string `json:"global_quota_scope"`
+	DefaultTokenQuotaRules    string `json:"default_token_quota_rules"`
+	GlobalTokenQuotaRules     string `json:"global_token_quota_rules"`
+	GlobalQuotaScope          string `json:"global_quota_scope"`
+	GlobalRPMLimit            int    `json:"global_rpm_limit"`
+	GlobalTPMLimit            int    `json:"global_tpm_limit"`
+	GlobalMaxParallelRequests int    `json:"global_max_parallel_requests"`
 }
 
 type groupResp struct {
@@ -289,6 +298,9 @@ type groupResp struct {
 	Name                  string `json:"name"`
 	TokenQuotaRules       string `json:"token_quota_rules"`
 	GlobalTokenQuotaRules string `json:"global_token_quota_rules"`
+	RPMLimit              int    `json:"rpm_limit"`
+	TPMLimit              int    `json:"tpm_limit"`
+	MaxParallelRequests   int    `json:"max_parallel_requests"`
 	CreatedAt             string `json:"created_at"`
 	UpdatedAt             string `json:"updated_at"`
 }

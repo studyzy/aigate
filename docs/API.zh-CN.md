@@ -222,32 +222,65 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 | 400 | `routing strategy is not available` | 下游名的 `routing_strategy` 未注册（配置错误）。 |
 | 400 | `routing loop detected` | `down` 候选重新进入当前解析路径上的 router。 |
 | 400 | `routing depth limit exceeded` | 相对请求的下游名递归嵌套超过 4 层。 |
-| 429 / 403 | `Global token quota exceeded` / `Model daily token quota exceeded` / `User token quota exceeded` / `Key token quota exceeded` | 配额校验拒绝请求。状态码取 `-quota-exceeded-status`（默认 `429`），并带 `Retry-After` 头。响应体还标出计量口径：`unit`（`token` / `cost`），金额规则另带 `currency` —— 见 §3.10。 |
-| 429 | `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` | 限流桶已满。恒为 `429` 并带 `Retry-After`（秒，≥ 1），与 `-quota-exceeded-status` 无关；见下文「429 限流」。 |
+| 429 / 403 | `Global token quota exceeded` / `Group token quota exceeded` / `Model daily token quota exceeded` / `User token quota exceeded` / `Key token quota exceeded` | 配额校验拒绝请求。状态码取 `-quota-exceeded-status`（默认 `429`），并带 `Retry-After` 头。响应体还标出计量口径：`unit`（`token` / `cost`），金额规则另带 `currency` —— 见 §3.10。 |
+| 429 | `Org rate limit exceeded (rpm\|tpm)` / `Group rate limit exceeded (rpm\|tpm)` / `User rate limit exceeded (rpm\|tpm)` / `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` / `Max parallel requests exceeded` | 限流或并发限制已满。恒为 `429` 并带 `Retry-After`（秒，≥ 1；并发拒绝为 `1`），与 `-quota-exceeded-status` 无关；见下文「429 限流」。 |
 | 500 | `internal server error` | 模型解析失败（数据库错误），或所有候选的凭据都缺失/禁用/解密失败。 |
 | 500 | `streaming not supported by server` | `stream: true` 但服务端无法 flush 响应。 |
 | 502 | `failed to connect to LLM backend` | 非流式：到上游的 DNS/连接/TLS/超时失败。细节（含上游地址）只记服务端日志，不回显给调用方。 |
 
 #### 429 限流（Rate Limiting）
 
-本入口（与 `/v1/messages`、`/v1/responses` 一样）由三组互不混用的桶限流：密钥整体
-（`api_keys.rpm_limit` / `tpm_limit`）、密钥 × 下游服务模型（密钥上的 `model_rpm_limit` /
-`model_tpm_limit`）、选中的上游供应商模型（选中的 `up` 行的 `ai_model.rpm_limit` / `tpm_limit`）。
-`0` = 不限。桶采用固定 **60 秒**窗口（由 TTL 驱动，Redis key 前缀 `aigate:rl:`），因此窗口边界
-可能出现瞬时突发。RPM 每请求只记一次、不退桶；TPM 在准入时预留「输入估算 + 输出预留」
+本入口（与 `/v1/messages`、`/v1/responses` 一样）由多组互不混用的固定 **60 秒**窗口
+RPM/TPM 桶限流（由 TTL 驱动，Redis key 前缀 `aigate:rl:`，窗口边界可能出现瞬时突发）：
+Org 档（`settings.global_rpm_limit` / `global_tpm_limit`）、分组
+（`user_groups.rpm_limit` / `tpm_limit`）、用户/项目（`users.rpm_limit` / `tpm_limit`）、
+密钥（`api_keys.rpm_limit` / `tpm_limit`），以及密钥 × 下游服务模型
+（`model_rpm_limit` / `model_tpm_limit`）与选中的上游供应商模型
+（选中的 `up` 行的 `ai_model.rpm_limit` / `tpm_limit`）。`0` = 不限。并发在 Org
+（`settings.global_max_parallel_requests`）、分组、用户/项目和密钥四层分别由
+`max_parallel_requests` 控制：槽位在准入时占用，请求结束（含流结束；`/v1/responses` 的
+`background: true` 请求由后台任务结束结算时释放）才释放，租约 60 秒 TTL 并随请求存活续期。
+RPM 每请求只记一次、不退桶；TPM 在准入时预留「输入估算 + 输出预留」
 （缺省 1024），请求结束时按真实用量结算（多退少补）。改上限即时生效；Redis 命令出错按
 fail-open 处理并记 `slog.Warn`（**不**回退到进程内计数），见 `docs/deploy.zh-CN.md` 的「限流」。
 
 被限流的请求**恒返回** `429` 并带 `Retry-After`（秒，≥ 1），与 `-quota-exceeded-status` 无关
 （该 flag 只作用于用量配额拒绝）。本入口与 `/v1/responses` 使用 OpenAI 风格错误体；
 `/v1/messages` 使用 Anthropic `rate_limit_error` 信封，同样带 `Retry-After`。文案为
-`Key rate limit exceeded (rpm|tpm)`、`Key model rate limit exceeded (rpm|tpm)` 与
-`Upstream model rate limit exceeded`。不回 `X-RateLimit-*` 响应头，也不新增 webhook 事件。
+`Org rate limit exceeded (rpm|tpm)`、`Group rate limit exceeded (rpm|tpm)`、
+`User rate limit exceeded (rpm|tpm)`、`Key rate limit exceeded (rpm|tpm)`、
+`Key model rate limit exceeded (rpm|tpm)`、`Upstream model rate limit exceeded` 与
+`Max parallel requests exceeded`。不回 `X-RateLimit-*` 响应头，也不新增 webhook 事件。
+并发拒绝（`Max parallel requests exceeded`）同样恒为 `429` 并带 `Retry-After: 1`。
 
 上游桶满时跳到候选链的下一个候选；全部已满且未发起任何尝试时返回 `429`（仅熔断跳过仍为
 `502`；一旦发起过尝试，既有失败语义不变）。`background: true` 的 Responses 在创建 queued 行
 之前先预留主上游（满 → `429`，不建行）。`/v1/decisions`、`/v1/systemone`、`decision` / `llm`
 策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶。
+
+#### 层级预算与限流
+
+用量配额按四级 AND 链依次检查，首个超限层级拒绝请求（状态码取
+`-quota-exceeded-status`，默认 `429`，并带 `Retry-After`）：
+
+1. **Org** — `settings.global_token_quota_rules`，按全站用量统计。
+2. **模型日配额** — 本次路由到的上游模型 `ai_model.quota_day`。
+3. **分组** — `user_groups.global_token_quota_rules`，按该分组用量统计。分组取密钥的
+   `api_keys.group_id` 快照，用户换组后存量密钥仍沿用原分组规则。分组规则与 Org 规则
+   **叠加生效**，不再覆盖 Org 规则；`"[]"` 表示显式不限，空串或非法 JSON 视为未配置。
+4. **用户/项目** — `users.token_quota_rules`，按该用户名下全部密钥汇总的用量统计。规则
+   解析按个人规则 → 分组默认成员规则（`user_groups.token_quota_rules`）→
+   `settings.default_token_quota_rules` 依次回退；`"[]"` 表示显式不限并终止回退。
+5. **密钥** — `api_keys.token_quota_rules`。
+
+每条规则支持可选整数 `soft_limit`（`>= 0`；`limit >= 0` 时须严格小于 `limit`；`unit=cost`
+时同样上限为 `9,223,372,036`）。当生效规则的窗口用量达到 `soft_limit` 且请求通过所有硬配额
+检查时，网关发送 `quota.soft_exceeded` webhook 事件（按 `scope` + `scope_id` + `rule_index` +
+`window_start` 去重），请求仍继续转发。事件包含 `scope`（Org 为 `global`，或 `group`、
+`user`、`key`）、`scope_id`、`rule_index`、`mode`、`unit`、`used`、`soft_limit`、`limit`、
+`window_start`、可选 `window_end` 与 `api_key_id`；token 规则的 `used` 为 token 数，cost
+规则为平台结算币种纳元。被任一硬配额拒绝的请求只发送 `quota.exceeded`，不发送软告警。
+`settings.global_quota_scope` 仅为兼容保留，不再影响配额检查。
 
 ### POST /v1/messages
 
@@ -321,23 +354,25 @@ message_start → content_block_start → content_block_delta* → content_block
 | 400 | `invalid_request_error` | 请求体不可读、JSON 非法、`model` 缺失，或 `max_tokens` 缺失/为 0；解析失败的 `unknown model` / `model not allowed for this key` / `no available upstream model for this model`；也包括转换失败。 |
 | 413 | `invalid_request_error` | 请求体超过数据面上限（默认 200 MiB，`-max-request-body-mb`）；直接拒绝，不截断。 |
 | 429 / 403 | `rate_limit_error` | 配额超限（状态码同 `-quota-exceeded-status` 配置）；带 `Retry-After` 头。 |
-| 429 | `rate_limit_error` | 限流超限；**恒为** `429`（与 `-quota-exceeded-status` 无关），带 `Retry-After`（秒，≥ 1）。见下文「429 限流」。 |
+| 429 | `rate_limit_error` | 限流或并发超限；**恒为** `429`（与 `-quota-exceeded-status` 无关），带 `Retry-After`（秒，≥ 1）。见下文「429 限流」。 |
 | 500 | `api_error` | 内部错误，或服务端不支持流式。 |
 | 502 | `api_error` | 无法连接上游，或上游响应无法转换。 |
 
 #### 429 限流（Rate Limiting）
 
-与 `/v1/chat/completions` 使用同一套 60 秒固定窗口限流（见其「429 限流」）：三组互不混用的桶
-——密钥整体、密钥 × 下游服务模型、选中的上游供应商模型——`0` = 不限。限流**恒为** `429` 并带
-`Retry-After`（秒，≥ 1），与 `-quota-exceeded-status` 无关；本入口错误体是 Anthropic
+与 `/v1/chat/completions` 使用同一套 60 秒固定窗口限流（见其「429 限流」）：多组互不混用的桶——
+Org → 分组 → 用户/项目 → 密钥四层层级桶，密钥 × 下游服务模型、选中的上游供应商模型——`0` = 不限，以及四层 `max_parallel_requests` 并发上限。限流与并发超限**恒为** `429` 并带
+`Retry-After`（秒，≥ 1；并发拒绝为 `1`），与 `-quota-exceeded-status` 无关；本入口错误体是 Anthropic
 `{"type": "error", "error": {"type": "rate_limit_error", "message": "…"}}` 信封，chat/responses
-则用 OpenAI 风格错误体。文案为 `Key rate limit exceeded (rpm|tpm)`、
-`Key model rate limit exceeded (rpm|tpm)` 与 `Upstream model rate limit exceeded`。不回
+则用 OpenAI 风格错误体。文案包含 `Org rate limit exceeded (rpm|tpm)`、
+`Group rate limit exceeded (rpm|tpm)`、`User rate limit exceeded (rpm|tpm)`、
+`Key rate limit exceeded (rpm|tpm)`、`Key model rate limit exceeded (rpm|tpm)`、
+`Upstream model rate limit exceeded` 与 `Max parallel requests exceeded`。不回
 `X-RateLimit-*` 响应头，也不新增 webhook 事件。
 
 上游桶满时跳到下一个候选；全部已满且未发起任何尝试 → `429`（仅熔断跳过仍为 `502`）。
 `/v1/decisions`、`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models`
-**不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶。
+**不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
 
 **已知限制**
 
@@ -631,22 +666,24 @@ response.created → response.in_progress
 | 400 | `response storage is disabled on this gateway, background is unavailable` | 站点关闭存储，但请求 `background:true`。 |
 | 400 | `model is required` / `unknown model` / `model not allowed for this key` / `no available upstream model for this model` | 模型解析失败（规则同 `/v1/chat/completions`）。 |
 | 429 / 403 | 同 `/v1/chat/completions` 的配额文案 | 配额校验拒绝；状态码取 `-quota-exceeded-status`，带 `Retry-After`。 |
-| 429 | `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` | 限流超限；**恒为** `429`（与 `-quota-exceeded-status` 无关），带 `Retry-After`（秒，≥ 1）。见下文「429 限流」。 |
+| 429 | `Org rate limit exceeded (rpm\|tpm)` / `Group rate limit exceeded (rpm\|tpm)` / `User rate limit exceeded (rpm\|tpm)` / `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` / `Max parallel requests exceeded` | 限流或并发超限；**恒为** `429`（与 `-quota-exceeded-status` 无关），带 `Retry-After`（秒，≥ 1）。见下文「429 限流」。 |
 | 500 | `internal server error` | 内部错误（含无法生成 `resp_` ID 的熵源故障）。 |
 | 502 | `failed to connect to LLM backend` / `invalid upstream response` | 无法连接上游 / 上游响应无法解析。 |
 
 #### 429 限流（Rate Limiting）
 
-与 `/v1/chat/completions` 使用同一套 60 秒固定窗口限流（见其「429 限流」）：三组互不混用的桶
-——密钥整体、密钥 × 下游服务模型、选中的上游供应商模型——`0` = 不限。限流**恒为** `429` 并带
-`Retry-After`（秒，≥ 1），与 `-quota-exceeded-status` 无关；本入口与 chat 使用 OpenAI 风格错误体，
-`/v1/messages` 则用 Anthropic `rate_limit_error` 信封。文案为
-`Key rate limit exceeded (rpm|tpm)`、`Key model rate limit exceeded (rpm|tpm)` 与
-`Upstream model rate limit exceeded`。不回 `X-RateLimit-*` 响应头，也不新增 webhook 事件。
+与 `/v1/chat/completions` 使用同一套 60 秒固定窗口限流（见其「429 限流」）：多组互不混用的桶——
+Org → 分组 → 用户/项目 → 密钥四层层级桶，密钥 × 下游服务模型、选中的上游供应商模型——`0` = 不限，以及四层 `max_parallel_requests` 并发上限。限流与并发超限**恒为** `429` 并带
+`Retry-After`（秒，≥ 1；并发拒绝为 `1`），与 `-quota-exceeded-status` 无关；本入口与 chat 使用 OpenAI 风格错误体，
+`/v1/messages` 则用 Anthropic `rate_limit_error` 信封。文案包含
+`Org rate limit exceeded (rpm|tpm)`、`Group rate limit exceeded (rpm|tpm)`、
+`User rate limit exceeded (rpm|tpm)`、`Key rate limit exceeded (rpm|tpm)`、
+`Key model rate limit exceeded (rpm|tpm)`、`Upstream model rate limit exceeded` 与
+`Max parallel requests exceeded`。不回 `X-RateLimit-*` 响应头，也不新增 webhook 事件。
 
 上游桶满时跳到下一个候选；全部已满且未发起任何尝试 → `429`（仅熔断跳过仍为 `502`）。
-`background: true` 在创建 queued 行之前先预留主上游（满 → `429`，不建行）。`/v1/decisions`、
-`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶。
+`background: true` 在创建 queued 行之前先预留主上游（满 → `429`，不建行），其并发槽位在后台任务结束时释放。`/v1/decisions`、
+`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
 
 **不支持的能力**
 
@@ -785,7 +822,7 @@ GET 就能拿到结果或失败原因：
 
 - **协议守卫**：只接受 `openai-embeddings` 模型；chat 或决策模型在该入口的候选集里被协议族过滤，返回 `400 no available upstream model for this model`，不会到达上游。
 - **响应**：`Content-Type: application/json`，状态码透传；只有 2xx 响应体的顶层 `model` 会回显为下游服务模型名，非 2xx 的上游错误体逐字原样透传。不支持流式。
-- **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（密钥整体、密钥 × 下游服务模型、选中的上游模型）。嵌入请求没有输出 token，TPM 预留只按估算输入（不叠加默认输出预留）；fallback 候选只保留同一协议族（嵌入）。
+- **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（Org → 分组 → 用户/项目 → 密钥层级桶、密钥 × 下游服务模型、选中的上游模型与并发上限）。嵌入请求没有输出 token，TPM 预留只按估算输入（不叠加默认输出预留）；fallback 候选只保留同一协议族（嵌入）。
 - **计费**：嵌入模型默认 `billing_mode: input_only`；200 响应的用量行记 `completion_tokens = 0`、`total_tokens = prompt_tokens`，响应体里的 `usage` 仍保持上游原值。上游未返回 `usage` 时，provider 按输入文本估算兜底。
 
 ```bash
@@ -802,7 +839,7 @@ curl http://127.0.0.1:8080/v1/embeddings \
 - **验收基线**：只保证 `POST {base}/images/generations` 路径、鉴权头/自定义头与响应字节透传，不承诺上游属于 gpt-image 系还是 dall-e-2/3 系。不做形态归一：`size` / `quality` / `output_format` / `response_format` 不做枚举校验，不做 `url` ↔ `b64_json` 转换，参数按上游原生语义填写。上游 `url` 按**含 `/v1`** 登记（与 `openai-embeddings` 同口径，见 §8「上游 URL 拼接规则」）。
 - **协议守卫**：只接受 `openai-images` 模型；chat / 决策 / 嵌入模型在该入口的候选集里被协议族过滤，返回 `400 no available upstream model for this model`，不会到达上游。`strategy_decision.go` 既有的 non-chat 短路（请求没有 `messages`）同样对生图请求生效，不会发起决策调用。
 - **响应**：`Content-Type: application/json`，状态码透传，**响应体逐字节原样写回**（不回显 `model`、不重编码 `data[].b64_json`、不 `sanitizeUsage`）；非 2xx 的上游错误体原样透传。不支持流式；不暴露 `/v1/images/edits` 与 `/v1/images/variations`；不加无版本别名。
-- **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（密钥整体、密钥 × 下游模型、选中的上游模型）；生图请求没有输出 token，TPM 预留只按 `prompt` 估算输入（UTF-8 字符数 / 4，向上取整，至少 1；不叠加默认输出预留）。fallback 候选只保留 `openai-images` 协议族。
+- **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（Org → 分组 → 用户/项目 → 密钥层级桶、密钥 × 下游模型、选中的上游模型与并发上限）；生图请求没有输出 token，TPM 预留只按 `prompt` 估算输入（UTF-8 字符数 / 4，向上取整，至少 1；不叠加默认输出预留）。fallback 候选只保留 `openai-images` 协议族。
 - **计费**：生图模型默认 `billing_mode: input_only`；仅 2xx 时用量行记 `completion_tokens = 0`、`total_tokens = prompt_tokens`。上游 `usage.input_tokens` 映射 `prompt_tokens`，`output_tokens` / `total_tokens` 丢弃，`usage.cost` 存在时仍优先（上游自报成本）；上游未回 `usage`（含只回非 token 字段）时按 `prompt` 估算兜底。
 - **大响应**：上游响应经 `ReadUpstreamBody`，**64 MiB** 上限；超限返回明确错误而非静默截断（多图 base64 可能触达）。`url` 与 `b64_json` 由上游决定：网关不做 URL 代理、不落盘、不续期、不做格式转换；上游返回签名 URL 时有效期由上游决定，并把 URL 当作秘密对待。
 - **请求体**：默认 200 MiB（`-max-request-body-mb`）；超限返回 `413 request body too large`（不截断）。
@@ -821,7 +858,7 @@ curl http://127.0.0.1:8080/v1/images/generations \
 
 - **协议守卫**：只接受 `cohere-rerank` 模型；chat / 决策 / 嵌入 / 生图模型在该入口的候选集里被协议族过滤，返回 `400 no available upstream model for this model`，不会到达上游。`strategy_decision.go` 既有的 non-chat 短路（请求没有 `messages`）同样生效，不会发起决策调用。
 - **请求与响应**：原始请求字节直传，只替换顶层 `model` 字符串区间，`query` / `documents` / `top_n` 与未知字段（含大整数）保持原样。2xx 响应只把顶层 `model` 回显为下游服务模型名，`results`、`usage`、`provider` 等其余字节原样透传；2xx 但 `results` 为空或缺失也照常透传（该判定只属于连通性探测）；非 2xx 的上游错误体逐字透传。不支持流式；不提供 `/v2/rerank`、无版本别名；不接护栏。
-- **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（密钥整体、密钥 × 下游模型、选中的上游模型）；重排请求没有输出 token，TPM 预留只按 `query` + `documents` 文本估算（字符串文档取自身、对象文档只取 `text`，忽略 `image`；UTF-8 字符数 / 4，向上取整，至少 1；不叠加默认输出预留）。fallback 候选只保留 `cohere-rerank` 协议族。
+- **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（Org → 分组 → 用户/项目 → 密钥层级桶、密钥 × 下游模型、选中的上游模型与并发上限）；重排请求没有输出 token，TPM 预留只按 `query` + `documents` 文本估算（字符串文档取自身、对象文档只取 `text`，忽略 `image`；UTF-8 字符数 / 4，向上取整，至少 1；不叠加默认输出预留）。fallback 候选只保留 `cohere-rerank` 协议族。
 - **计费**：重排模型默认 `billing_mode: input_only`；仅 2xx 时用量行记 `completion_tokens = 0`、`total_tokens = prompt_tokens`。上游 `usage.input_tokens`（优先）/ `prompt_tokens` / `total_tokens` 映射输入 token；`usage.cost > 0` 作为上游自报成本；`search_units` 不落库、不参与计价；上游未回 token 字段时按 `query` 与文档文本估算兜底。响应体 `usage` 保持上游原值。
 - **大请求/大响应**：请求体默认 200 MiB（`-max-request-body-mb`），超限返回 `413 request body too large`（不截断）；上游响应经 `ReadUpstreamBody`，上限 64 MiB，超限返回明确错误。
 - **不采集**：请求日志与 callback 不采集 `/v1/rerank`（与 `/v1/embeddings` 同口径）。
@@ -1534,9 +1571,10 @@ curl -X POST http://127.0.0.1:8080/admin/credentials \
 | `max_tokens` | integer | 请求侧上限；`<= 0` 表示不限。 |
 | `rpm_limit` | integer | 密钥整体的每分钟请求数；`0` = 不限。 |
 | `tpm_limit` | integer | 密钥整体的每分钟 token 数；`0` = 不限。 |
+| `max_parallel_requests` | integer | 密钥最大并发请求数；`0` = 不限。 |
 | `model_rpm_limit` | object | 按下游模型的每分钟请求数，键为下游 `down` 行的 `ai_model.name`；只含非零项，未配置时为 `{}`。 |
 | `model_tpm_limit` | object | 按下游模型的每分钟 token 数，键为下游 `down` 行的 `ai_model.name`；只含非零项，未配置时为 `{}`。 |
-| `token_quota_rules` | string | 密钥级周期配额（规范化后的规则 JSON）；`""` = 无密钥级限制。用户面只读。 |
+| `token_quota_rules` | string | 密钥级周期配额（规范化后的规则 JSON）；`""` = 无密钥级限制。用户面只读。规则可包含可选 `soft_limit`（见 §2「层级预算与限流」）。 |
 | `enabled` | bool | 禁用后数据面鉴权返回 `401`。 |
 | `expires_at` | string / null | 可选有效期（RFC 3339，UTC）；`null` = 永不过期。 |
 | `expired_at` | string / null | 首次因过期被拒绝的观测时间；`null` = 未发生。 |
@@ -1583,6 +1621,7 @@ MCP 授权视图对象（`mcp_servers[]`）：
 | `max_tokens` | integer | 否 | `0` | `<= 0` 表示不封顶。 |
 | `rpm_limit` | integer | 否 | `0` | 密钥整体的每分钟请求数；`0` = 不限。负值 → `400 rpm_limit must not be negative`。 |
 | `tpm_limit` | integer | 否 | `0` | 密钥整体的每分钟 token 数；`0` = 不限。负值 → `400 tpm_limit must not be negative`。 |
+| `max_parallel_requests` | integer | 否 | `0` | 密钥最大并发请求数；`0` = 不限。负值 → `400 max_parallel_requests must not be negative`。 |
 | `model_rpm_limit` | object | 否 | `{}` | 下游模型名（`down` 行的 `ai_model.name`）→ 每分钟请求数的映射；该模型的 `0` = 不限。负值、空键、未知下游名均返回 `400`。 |
 | `model_tpm_limit` | object | 否 | `{}` | 下游模型名（`down` 行的 `ai_model.name`）→ 每分钟 token 数的映射；该模型的 `0` = 不限。负值、空键、未知下游名均返回 `400`。 |
 | `token_quota_rules` | string | 否 | `""` | 密钥级周期配额（规则数组 JSON，会做校验与规范化）。`""` = 无密钥级限制；`"[]"` = 显式不限。 |
@@ -1624,7 +1663,7 @@ curl -X POST http://127.0.0.1:8080/admin/keys \
 | 状态码 | 条件 |
 |--------|------|
 | 201 | 已创建。 |
-| 400 | JSON 非法；`user_id` 不存在；`service_model_id` 不存在；绑定重复（`duplicate service model binding: service_model_id N`）；`0` 与正 ID 混用（`service_model_id 0 must be exclusive`）；限流值为负（`rpm_limit must not be negative` / `tpm_limit must not be negative` / `model_rpm_limit must not be negative` / `model_tpm_limit must not be negative`）；映射键为空（`model_rpm_limit key must not be empty`）；未知下游名（`unknown service model "…"`）。 |
+| 400 | JSON 非法；`user_id` 不存在；`service_model_id` 不存在；绑定重复（`duplicate service model binding: service_model_id N`）；`0` 与正 ID 混用（`service_model_id 0 must be exclusive`）；限流/并发值为负（`rpm_limit must not be negative` / `tpm_limit must not be negative` / `max_parallel_requests must not be negative` / `model_rpm_limit must not be negative` / `model_tpm_limit must not be negative`）；映射键为空（`model_rpm_limit key must not be empty`）；未知下游名（`unknown service model "…"`）。 |
 | 401 / 403 | 鉴权 / 授权失败。 |
 | 500 | 数据库错误。 |
 
@@ -1650,6 +1689,7 @@ curl -X POST http://127.0.0.1:8080/admin/keys \
 | `max_tokens` | integer | |
 | `rpm_limit` | integer | `>= 0`；`0` = 不限。负值 → `400 rpm_limit must not be negative`。 |
 | `tpm_limit` | integer | `>= 0`；`0` = 不限。负值 → `400 tpm_limit must not be negative`。 |
+| `max_parallel_requests` | integer | `>= 0`；`0` = 不限。负值 → `400 max_parallel_requests must not be negative`。 |
 | `model_rpm_limit` | object | 出现时**按指标整体替换**所有下游模型的 RPM 上限；`{}` 清空。映射键为下游模型名（`down` 行的 `ai_model.name`），值 `>= 0`（`0` = 不限）；不传则不变。 |
 | `model_tpm_limit` | object | 出现时**按指标整体替换**所有下游模型的 TPM 上限；`{}` 清空。映射键为下游模型名（`down` 行的 `ai_model.name`），值 `>= 0`（`0` = 不限）；不传则不变。 |
 | `token_quota_rules` | string | `""` 清除密钥级配额；否则必须是合法规则数组（会做校验与规范化）。 |
@@ -1672,7 +1712,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；绑定集合非法；MCP 授权集合非法或引用不存在的服务器；`model_rpm_limit` / `model_tpm_limit` 含负值、空键或未知下游名（`... must not be negative`、`model_..._limit key must not be empty`、`unknown service model "…"`）；id 非法。 |
+| 400 | JSON 非法；绑定集合非法；MCP 授权集合非法或引用不存在的服务器；限流/并发值为负（`rpm_limit must not be negative` / `tpm_limit must not be negative` / `max_parallel_requests must not be negative`）；`model_rpm_limit` / `model_tpm_limit` 含负值、空键或未知下游名（`... must not be negative`、`model_..._limit key must not be empty`、`unknown service model "…"`）；id 非法。 |
 | 404 | 密钥不存在。 |
 
 #### DELETE /admin/keys/{id}
@@ -1699,29 +1739,39 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 
 > **软删除**：本节资源的删除接口均为逻辑删除——行保留在库中（`deleted_at` 记删除时间），不是物理删除，可由运维恢复。
 
-用户持有访问 token（`gk-…`），用于管理面（`role=admin` 时）与用户面鉴权。
+用户持有访问 token（`gk-…`），用于管理面（`role=admin` 时）与用户面鉴权。`type=project` 的用户是项目主体，仅用于配额、限流与并发归属：创建时不签发可用访问 token（响应不含明文 `token`，`api_token_prefix` 为空），且不可 rotate。
 
 用户对象的字段：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `id` | integer | 服务端分配。 |
-| `name` | string | |
+| `username` | string | |
+| `type` | string | `user`（默认）或 `project`。`project` 用户不能拥有 `admin` 角色。 |
 | `role` | string | `admin` 或 `user`。 |
 | `group_id` | integer | 未设置时为 `0`。 |
 | `api_token_prefix` | string | 展示前缀。 |
 | `enabled` | bool | 禁用后鉴权返回 `401`。 |
+| `token_quota_rules` | string | 个人预算规则 JSON；`""` 表示未配置（回退组默认成员策略 → `settings.default_token_quota_rules`）。 |
+| `rpm_limit` | integer | 用户整体每分钟请求数上限（`0` = 不限）。 |
+| `tpm_limit` | integer | 用户整体每分钟 token 上限（`0` = 不限）。 |
+| `max_parallel_requests` | integer | 用户最大并发请求数（`0` = 不限）。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
-| `token` | string | **仅**在创建与 rotate 响应中出现。 |
+| `token` | string | **仅**在创建与 rotate 响应中出现；`project` 用户不返回。 |
 
 #### POST /admin/users
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
-| `name` | string | 否 | `""` | |
+| `username` | string | 否 | `""` | |
+| `type` | string | 否 | `user` | 必须为 `user` 或 `project`。`project` 不能设置 `role=admin`（`400 project user cannot have admin role`）。 |
 | `role` | string | 否 | `user` | 必须为 `admin` 或 `user`。 |
 | `group_id` | integer | 否 | `0` | |
 | `enabled` | bool | 否 | `true` | |
+| `token_quota_rules` | string | 否 | `""` | 省略/空串 = 未配置；否则必须是合法规则 JSON 数组（会做校验与规范化）。 |
+| `rpm_limit` | integer | 否 | `0` | 用户整体每分钟请求数；负值 → `400 rpm_limit must not be negative`。 |
+| `tpm_limit` | integer | 否 | `0` | 用户整体每分钟 token 数；负值 → `400 tpm_limit must not be negative`。 |
+| `max_parallel_requests` | integer | 否 | `0` | 用户最大并发请求数；负值 → `400 max_parallel_requests must not be negative`。 |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/users \
@@ -1730,12 +1780,12 @@ curl -X POST http://127.0.0.1:8080/admin/users \
   -d '{"username": "alice", "role": "user", "group_id": 0}'
 ```
 
-响应 `201 Created` —— 用户对象，其 `token` 为一次性明文（`gk-…`）。
+响应 `201 Created` —— 用户对象，其 `token` 为一次性明文（`gk-…`）；`type=project` 时不含 `token` 且 `api_token_prefix` 为空。
 
 | 状态码 | 条件 |
 |--------|------|
 | 201 | 已创建。 |
-| 400 | JSON 非法；`role` 非法。 |
+| 400 | JSON 非法；`role` 非法；`type` 非法（`type must be user or project`）；`project` 配 `admin` 角色；`token_quota_rules` 非法；负值限额。 |
 | 500 | 数据库错误。 |
 
 #### GET /admin/users
@@ -1754,10 +1804,17 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `name` | string | |
+| `username` | string | |
 | `role` | string | 必须为 `admin` 或 `user`。 |
 | `group_id` | integer | |
 | `enabled` | bool | |
+| `token_quota_rules` | string | `""` 清除个人规则（回退组默认成员策略 → 站点默认规则）。 |
+| `rpm_limit` | integer | `>= 0`；`0` = 不限。负值 → `400 rpm_limit must not be negative`。 |
+| `tpm_limit` | integer | `>= 0`；`0` = 不限。负值 → `400 tpm_limit must not be negative`。 |
+| `max_parallel_requests` | integer | `>= 0`；`0` = 不限。负值 → `400 max_parallel_requests must not be negative`。 |
+
+`type` 在更新时不可修改（请求中的 `type` 被忽略），且 `project` 用户不能提升为 `admin`
+（`400 project user cannot have admin role`）。
 
 响应 `200 OK` —— 更新后的用户对象（无 `token`）；不存在时 `404 user not found`。
 
@@ -1773,7 +1830,7 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 
 #### POST /admin/users/{id}/rotate
 
-换发新的访问 token，旧 token 立即失效。
+换发新的访问 token，旧 token 立即失效。`project` 用户不支持 rotate（`400 project does not support token rotation`）。
 
 响应 `200 OK` —— 带一次性 `token` 的用户对象。
 
@@ -1781,8 +1838,11 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 
 > **软删除**：本节资源的删除接口均为逻辑删除——行保留在库中（`deleted_at` 记删除时间），不是物理删除，可由运维恢复。
 
-分组承载 token 配额策略，用户通过 `user.group_id` 归属。数据面配额判定时，用户所属组的
-策略是解析链的第一档（组策略 → 全局默认）。
+分组承载可选的组共享预算（`global_token_quota_rules`）与组内成员默认预算规则
+（`token_quota_rules`），用户通过 `user.group_id` 归属。数据面配额判定时，组共享预算在 Org
+预算之后叠加生效（不再覆盖站点规则），用户个人规则的解析链为个人 → 组默认成员策略 → 站点默认
+（见 §2「层级预算与限流」）。分组还可配置 `rpm_limit` / `tpm_limit` / `max_parallel_requests`，
+约束所有以该分组 ID 创建的密钥。
 
 分组对象的字段：
 
@@ -1790,8 +1850,11 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 |------|------|------|
 | `id` | integer | 服务端分配。 |
 | `name` | string | |
-| `token_quota_rules` | string | 规则数组的 JSON **文本**。`""` 表示**未配置**（回退全局默认）；`"[]"` 表示显式不限；其余为规范化后的规则 JSON。 |
-| `global_token_quota_rules` | string | 组级全局配额覆盖。`""` = 未配置（回退站点规则与 `global_quota_scope`）；`"[]"` = 显式不限；否则为组自身规则，且**固定按组计量**。 |
+| `token_quota_rules` | string | 组内成员默认预算规则 JSON **文本**。`""` 或非法 JSON 表示**未配置**（回退站点默认规则）；`"[]"` 表示显式不限并终止回退；其余为规范化后的规则 JSON。 |
+| `global_token_quota_rules` | string | 组共享预算规则 JSON 文本：`""` 或非法 JSON = 未配置；`"[]"` = 显式不限；否则按组用量（密钥的分组快照）计量。与 Org 规则叠加生效，不再覆盖站点规则。 |
+| `rpm_limit` | integer | 组整体每分钟请求数上限；`0` = 不限。 |
+| `tpm_limit` | integer | 组整体每分钟 token 上限；`0` = 不限。 |
+| `max_parallel_requests` | integer | 组最大并发请求数；`0` = 不限。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
 
 #### POST /admin/user-groups
@@ -1800,7 +1863,10 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 |------|------|------|--------|------|
 | `name` | string | 否 | `""` | |
 | `token_quota_rules` | string | 否 | `""` | 省略/空串 = 未配置；否则必须是合法 JSON 数组（会做规则校验与规范化）。 |
-| `global_token_quota_rules` | string | 否 | `""` | 可选的组级全局配额覆盖；校验同上。配置后（含 `"[]"`）该组按自身规则、以组用量判定。 |
+| `global_token_quota_rules` | string | 否 | `""` | 可选的组共享预算；校验同上。配置后（含 `"[]"`）该组按自身规则、以组用量判定。 |
+| `rpm_limit` | integer | 否 | `0` | 组整体每分钟请求数上限；`0` = 不限。负值 → `400 rpm_limit must not be negative`。 |
+| `tpm_limit` | integer | 否 | `0` | 组整体每分钟 token 上限；`0` = 不限。负值 → `400 tpm_limit must not be negative`。 |
+| `max_parallel_requests` | integer | 否 | `0` | 组最大并发请求数；`0` = 不限。负值 → `400 max_parallel_requests must not be negative`。 |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/user-groups \
@@ -1814,7 +1880,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 | 状态码 | 条件 |
 |--------|------|
 | 201 | 已创建。 |
-| 400 | JSON 非法；`token_quota_rules` 不是 JSON 数组或规则校验失败。 |
+| 400 | JSON 非法；`token_quota_rules` / `global_token_quota_rules` 不是 JSON 数组或规则校验失败；负值限流/并发上限。 |
 | 500 | 数据库错误。 |
 
 #### GET /admin/user-groups
@@ -1835,7 +1901,10 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 |------|------|------|
 | `name` | string | |
 | `token_quota_rules` | string | 校验同创建。 |
-| `global_token_quota_rules` | string | 校验同创建；`""` 清除组级覆盖。 |
+| `global_token_quota_rules` | string | 校验同创建；`""` 清除组共享预算。 |
+| `rpm_limit` | integer | `>= 0`；`0` = 不限；负值 → `400 rpm_limit must not be negative`。 |
+| `tpm_limit` | integer | `>= 0`；`0` = 不限；负值 → `400 tpm_limit must not be negative`。 |
+| `max_parallel_requests` | integer | `>= 0`；`0` = 不限；负值 → `400 max_parallel_requests must not be negative`。 |
 
 响应 `200 OK` —— 更新后的分组对象。
 
@@ -2021,21 +2090,27 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `default_token_quota_rules` | string | 规则数组的 JSON 文本，作用于无组策略的用户。 |
-| `global_token_quota_rules` | string | 规则数组的 JSON 文本，即全局档。 |
-| `global_quota_scope` | string | `site` 或 `group`，决定全局用量的统计口径。 |
+| `default_token_quota_rules` | string | 规则数组的 JSON 文本，作用于既无个人规则也无组默认成员规则的用户。 |
+| `global_token_quota_rules` | string | Org 档规则数组的 JSON 文本；始终生效，不再被组规则覆盖。 |
+| `global_quota_scope` | string | 兼容字段（`site` 或 `group`）：仍校验与存储，但不再影响配额判定。 |
+| `global_rpm_limit` | integer | 全站（Org）整体每分钟请求数上限；默认 `0` = 不限。 |
+| `global_tpm_limit` | integer | 全站（Org）整体每分钟 token 数上限；默认 `0` = 不限。 |
+| `global_max_parallel_requests` | integer | 全站（Org）最大并发请求数；默认 `0` = 不限。 |
 | `user_key_limit` | integer | 每用户自助密钥数量上限，默认 `5`；`0` = 不限（见 §4.4）。 |
 | `platform_currency` | string | 平台结算币种（ISO 4217 大写），默认 `CNY`。每笔请求的 `cost_platform_nanos` 按记账时刻汇率折算到该币种并定死。 |
 
 #### GET /admin/settings
 
-返回当前设置，首次访问时创建默认行。默认为 `"[]"`、`"[]"`、`site`、`5`、`CNY`。
+返回当前设置，首次访问时创建默认行。默认为 `"[]"`、`"[]"`、`site`、`0`、`0`、`0`、`5`、`CNY`。
 
 ```json
 {
   "default_token_quota_rules": "[]",
   "global_token_quota_rules": "[]",
   "global_quota_scope": "site",
+  "global_rpm_limit": 0,
+  "global_tpm_limit": 0,
+  "global_max_parallel_requests": 0,
   "user_key_limit": 5,
   "platform_currency": "CNY"
 }
@@ -2049,7 +2124,10 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 |------|------|------|
 | `default_token_quota_rules` | string | 必须是合法 JSON **数组**（空串或 `null` 被拒绝）。 |
 | `global_token_quota_rules` | string | 必须是合法 JSON 数组。 |
-| `global_quota_scope` | string | 必须为 `site` 或 `group`。 |
+| `global_quota_scope` | string | 必须为 `site` 或 `group`；仅为兼容接受，不再影响配额判定。 |
+| `global_rpm_limit` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_rpm_limit must be >= 0`。 |
+| `global_tpm_limit` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_tpm_limit must be >= 0`。 |
+| `global_max_parallel_requests` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_max_parallel_requests must be >= 0`。 |
 | `user_key_limit` | integer | 必须 `>= 0`；`0` 表示不限。 |
 | `platform_currency` | string | 必须是 ISO 4217 三位字母；空串被拒绝（结算币种没有「未配置」态）。大小写不敏感，落库为大写。改动只影响此后记账的请求。 |
 
@@ -2057,7 +2135,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 curl -X PUT http://127.0.0.1:8080/admin/settings \
   -H "Authorization: Bearer <ADMIN_TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"global_quota_scope": "group", "user_key_limit": 10}'
+  -d '{"global_rpm_limit": 600, "user_key_limit": 10}'
 ```
 
 响应 `200 OK` —— 完整的设置对象。
@@ -2065,7 +2143,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；`platform_currency` 非法。 |
+| 400 | JSON 非法；规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法。 |
 | 500 | 数据库错误。 |
 
 ### 3.8 webhook
@@ -3294,7 +3372,8 @@ curl -X POST http://127.0.0.1:8080/admin/guardrails \
 
 ### 4.2 GET /api/user/quota
 
-目标用户生效规则的逐条视图（经由组策略 → 全局默认链解析）。
+目标用户生效规则的逐条视图（经由个人规则 → 组默认成员规则 → 全局默认规则链解析）。
+Org 档与组共享预算不在此视图内。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -3549,7 +3628,7 @@ MCP 请求；保留期由 `-mcp-call-retention-days`（默认 30，`0` = 永久�
 | 404 | 管理面 / 用户面 | 目标资源不存在（或不属于本人）。 |
 | 409 | 管理面 | 凭据仍被模型或 MCP 服务器引用，无法删除；MCP 服务器名称/前缀重复；同一 `effective_at` 的价目或汇率已存在。 |
 | 429 / 403 | 数据面 | 配额超限；确切状态码由 `-quota-exceeded-status` 决定（默认 `429`），并带 `Retry-After` 头。响应体带 `unit`（`token` / `cost`），金额规则另带 `currency`（§3.10）。 |
-| 429 | 数据面 | 限流超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 六个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1）。chat/responses 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
+| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 六个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。chat/responses 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
 | 500 | 全部层面 | 内部错误。 |
 | 503 | 数据面 / 护栏测试接口 | `fail_closed` 护栏失败（`guardrail_unavailable`），或护栏引擎不可用。 |
 | 502 | 数据面 | 上游连接失败，或上游响应无法转换。 |
@@ -3616,7 +3695,8 @@ MCP 面沿用 `401 missing API key` / `401 invalid API key`，并增加
 | `type` | 触发时机 | `data` 字段 |
 |--------|----------|-------------|
 | `request.completed` | 一次数据面转发（含流式）完成。 | `api_key_id`、`user_id`、`group_id`、`model`、`provider`、`status_code`、`latency_ms`、`usage`（`prompt_tokens`、`completion_tokens`、`total_tokens`、`prompt_cache_read_tokens`、`prompt_cache_write_tokens`） |
-| `quota.exceeded` | 请求因配额校验被拒绝。 | `api_key_id`、`user_id`、`group_id`、`model`、`kind`（`global` / `model` / `user` / `key`）、`limit`、`used`（`unit=cost` 的规则为平台结算币种纳元，token 规则为 token 数；`limit` 为规则配置值） |
+| `quota.exceeded` | 请求因配额校验被拒绝。 | `api_key_id`、`user_id`、`group_id`、`model`、`kind`（`global` / `group` / `model` / `user` / `key`）、`limit`、`used`（`unit=cost` 的规则为平台结算币种纳元，token 规则为 token 数；`limit` 为规则配置值） |
+| `quota.soft_exceeded` | 请求通过所有硬配额校验，但某条生效规则的窗口用量达到其 `soft_limit`；同一规则同一窗口至多发送一次。 | `api_key_id`、`scope`（`global` / `group` / `user` / `key`）、`scope_id`、`rule_index`、`mode`、`unit`、`used`、`soft_limit`、`limit`、`window_start`、`window_end`（开放窗口时省略） |
 | `key.disabled` | 管理员禁用或删除密钥。 | `key_id`、`name`、`user_id`、`reason`（`disabled` / `deleted`） |
 | `key.expired` | 密钥在 `expires_at` 之后被使用（首次拒绝时发出，同一有效期内只发一次）。 | `key_id`、`name`、`user_id` |
 | `guardrail.blocked` | `pre_call` 或 `post_call` 护栏拒绝内容。 | `request_id`、`guardrail`、`kind`、`stage`、`model`、`categories` |

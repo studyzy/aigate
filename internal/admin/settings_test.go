@@ -16,6 +16,7 @@ package admin_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -34,6 +35,68 @@ func TestGetSettings_Defaults(t *testing.T) {
 	}
 	if got.GlobalQuotaScope != "site" {
 		t.Errorf("global_quota_scope default want site, got %q", got.GlobalQuotaScope)
+	}
+	if got.GlobalRPMLimit != 0 || got.GlobalTPMLimit != 0 || got.GlobalMaxParallelRequests != 0 {
+		t.Errorf("global limits default want 0/0/0, got %d/%d/%d",
+			got.GlobalRPMLimit, got.GlobalTPMLimit, got.GlobalMaxParallelRequests)
+	}
+}
+
+// TestUpdateSettings_HierarchyLimits 覆盖全站 RPM/TPM/并发上限的更新回显、回读、清零与负值拒绝。
+func TestUpdateSettings_HierarchyLimits(t *testing.T) {
+	srv, _, adminToken := newAdminServer(t)
+
+	status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", adminToken, map[string]any{
+		"global_rpm_limit":             60,
+		"global_tpm_limit":             60000,
+		"global_max_parallel_requests": 8,
+	})
+	assertStatus(t, status, http.StatusOK, body)
+	got := mustDecode[settingsResp](t, body)
+	if got.GlobalRPMLimit != 60 || got.GlobalTPMLimit != 60000 || got.GlobalMaxParallelRequests != 8 {
+		t.Fatalf("update response want (60, 60000, 8), got (%d, %d, %d)",
+			got.GlobalRPMLimit, got.GlobalTPMLimit, got.GlobalMaxParallelRequests)
+	}
+
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/settings", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	got = mustDecode[settingsResp](t, body)
+	if got.GlobalRPMLimit != 60 || got.GlobalTPMLimit != 60000 || got.GlobalMaxParallelRequests != 8 {
+		t.Fatalf("read-back want (60, 60000, 8), got (%d, %d, %d)",
+			got.GlobalRPMLimit, got.GlobalTPMLimit, got.GlobalMaxParallelRequests)
+	}
+	if got.GlobalQuotaScope != "site" {
+		t.Errorf("read-back global_quota_scope want site, got %q", got.GlobalQuotaScope)
+	}
+
+	t.Run("zero means unlimited", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", adminToken, map[string]any{
+			"global_rpm_limit":             0,
+			"global_tpm_limit":             0,
+			"global_max_parallel_requests": 0,
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[settingsResp](t, body)
+		if got.GlobalRPMLimit != 0 || got.GlobalTPMLimit != 0 || got.GlobalMaxParallelRequests != 0 {
+			t.Fatalf("zero update want 0/0/0, got %d/%d/%d",
+				got.GlobalRPMLimit, got.GlobalTPMLimit, got.GlobalMaxParallelRequests)
+		}
+	})
+
+	for _, field := range []string{
+		"global_rpm_limit",
+		"global_tpm_limit",
+		"global_max_parallel_requests",
+	} {
+		t.Run("negative "+field, func(t *testing.T) {
+			status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", adminToken, map[string]any{
+				field: -1,
+			})
+			assertStatus(t, status, http.StatusBadRequest, body)
+			if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, field) {
+				t.Errorf("error = %q, want containing %q", msg, field)
+			}
+		})
 	}
 }
 
