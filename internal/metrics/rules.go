@@ -32,8 +32,9 @@ const (
 )
 
 // Rule 是单条阈值规则：Threshold 对 latency / slow_request 是秒，
-// 对 error_rate / upstream_failure_rate 是比例；Window 是窗口跨度，
-// MinSamples 是触发所需的最小样本数，Cooldown 是冷却时长。
+// 对 error_rate / upstream_failure_rate 是比例；Window 是窗口跨度（评估器只提供
+// 固定 5m 快照，故配置必须为 5m），MinSamples 是触发所需的最小样本数，
+// Cooldown 是冷却时长。
 // Model / ProviderModel 为空表示不过滤，用于按模型限定规则。
 type Rule struct {
 	Name          string
@@ -49,14 +50,14 @@ type Rule struct {
 // ruleSpec 是规则的 JSON 线格式：duration 用字符串（如 5m / 30s），
 // 指针字段用于区分「未配置」与「零值」，从而拒绝无效字段而不静默归一。
 type ruleSpec struct {
-	Name          string  `json:"name"`
-	Kind          string  `json:"kind"`
-	Threshold     float64 `json:"threshold"`
-	Window        *string `json:"window"`
-	MinSamples    *int64  `json:"min_samples"`
-	Cooldown      *string `json:"cooldown"`
-	Model         string  `json:"model"`
-	ProviderModel string  `json:"provider_model"`
+	Name          string   `json:"name"`
+	Kind          string   `json:"kind"`
+	Threshold     *float64 `json:"threshold"`
+	Window        *string  `json:"window"`
+	MinSamples    *int64   `json:"min_samples"`
+	Cooldown      *string  `json:"cooldown"`
+	Model         string   `json:"model"`
+	ProviderModel string   `json:"provider_model"`
 }
 
 type rulesConfig struct {
@@ -133,8 +134,11 @@ func parseRule(spec ruleSpec) (Rule, error) {
 	default:
 		return Rule{}, fmt.Errorf("unknown kind %q", spec.Kind)
 	}
-	if spec.Threshold < 0 {
-		return Rule{}, errors.New("threshold must be >= 0")
+	if spec.Threshold == nil {
+		return Rule{}, errors.New("threshold is required")
+	}
+	if *spec.Threshold <= 0 {
+		return Rule{}, errors.New("threshold must be positive")
 	}
 	if spec.MinSamples != nil && *spec.MinSamples < 0 {
 		return Rule{}, errors.New("min_samples must be >= 0")
@@ -144,7 +148,7 @@ func parseRule(spec ruleSpec) (Rule, error) {
 		return Rule{}, err
 	}
 	r := Rule{
-		Name: spec.Name, Kind: spec.Kind, Threshold: spec.Threshold,
+		Name: spec.Name, Kind: spec.Kind, Threshold: *spec.Threshold,
 		Cooldown: cooldown, Model: spec.Model, ProviderModel: spec.ProviderModel,
 	}
 	if spec.Kind == KindSlowRequest {
@@ -163,8 +167,10 @@ func parseRule(spec ruleSpec) (Rule, error) {
 	if err != nil {
 		return Rule{}, err
 	}
-	if window > windowSpan {
-		return Rule{}, fmt.Errorf("window must not exceed %s", windowSpan)
+	// 窗口快照固定为 5m；短窗口会被 5m 数据稀释，长窗口则无数据可用，
+	// 一律在配置加载期拒绝，避免评估器拿到与规则声明不符的样本。
+	if window != windowSpan {
+		return Rule{}, fmt.Errorf("window must be 5m, got %s", window)
 	}
 	r.Window = window
 	return r, nil

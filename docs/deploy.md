@@ -295,10 +295,14 @@ URL as rate limiting and routing runtime state.
 
 **Rules and events.** `-alert-config` takes an inline JSON object, `-alert-config-file` a
 file path (the file wins, matching request-log config precedence); both empty means the
-default rule set. Negative thresholds, zero windows, unknown `kind`, duplicate names and
-invalid durations reject startup. A trigger or recovery emits `alert.triggered` /
-`alert.resolved` through the existing signed webhook channel, with only structured
-`rule`, `kind`, `value`, `threshold`, `window`, `model`, `instance`, `triggered_at` fields —
+default rule set. Window rules are evaluated against the fixed 5m sliding window, so
+`window` must be exactly `5m` (a shorter or longer window is rejected rather than
+silently evaluated on 5m data); `cooldown` is required and positive, and `threshold`
+is required and positive. Negative or zero thresholds, short/long or zero windows,
+unknown `kind`, duplicate names and invalid durations reject startup. A trigger or
+recovery emits `alert.triggered` / `alert.resolved` through the existing signed
+webhook channel, with only structured `rule`, `kind`, `value`, `threshold`, `window`,
+`model`, `instance`, `triggered_at` fields —
 no credentials, request bodies or user identifiers. Subscribe with `/admin/webhooks`
 `event_types` and inspect `/admin/webhooks/{id}/deliveries`.
 

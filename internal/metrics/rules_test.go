@@ -49,7 +49,7 @@ func TestDefaultRules(t *testing.T) {
 
 func TestLoadRulesPrecedence(t *testing.T) {
 	inline := rulesJSON(`{"name":"inline","kind":"error_rate","threshold":0.2,"window":"5m","cooldown":"1m"}`)
-	fileBody := rulesJSON(`{"name":"file","kind":"latency","threshold":7,"window":"30s","cooldown":"2m"}`)
+	fileBody := rulesJSON(`{"name":"file","kind":"latency","threshold":7,"window":"5m","cooldown":"2m"}`)
 	path := filepath.Join(t.TempDir(), "rules.json")
 	if err := os.WriteFile(path, []byte(fileBody), 0o600); err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestLoadRulesPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadRules(inline, file) 失败：%v", err)
 	}
-	if len(got) != 1 || got[0].Name != "file" || got[0].Kind != metrics.KindLatency || got[0].Window != 30*time.Second {
+	if len(got) != 1 || got[0].Name != "file" || got[0].Kind != metrics.KindLatency || got[0].Window != 5*time.Minute {
 		t.Fatalf("文件未优先于内联配置：%+v", got)
 	}
 
@@ -94,8 +94,24 @@ func TestLoadRulesPrecedence(t *testing.T) {
 		t.Fatal("ParseRules 非 JSON 对象时应返回 error")
 	}
 	got, err = metrics.ParseRules(rulesJSON(validRule))
-	if err != nil || len(got) != 1 || got[0].Threshold != 0.2 || got[0].MinSamples != 3 {
+	if err != nil || len(got) != 1 || got[0].Threshold != 0.2 || got[0].MinSamples != 3 || got[0].Window != 5*time.Minute {
 		t.Fatalf("ParseRules = (%+v, %v)", got, err)
+	}
+}
+
+// TestLoadRulesRequiresFixedWindow 钉死「窗口只能是 5m」：固定快照无法按规则窗口切片，
+// 短窗口被 5m 数据稀释、长窗口无数据可用，都必须在加载期明确拒绝。
+func TestLoadRulesRequiresFixedWindow(t *testing.T) {
+	got, err := metrics.ParseRules(rulesJSON(`{"name":"ok","kind":"error_rate","threshold":0.1,"window":"5m","cooldown":"1m"}`))
+	if err != nil || len(got) != 1 || got[0].Window != 5*time.Minute {
+		t.Fatalf("5m 窗口应被接受：(%+v, %v)", got, err)
+	}
+	for _, short := range []string{"30s", "1m", "299s", "301s", "6m"} {
+		inline := rulesJSON(`{"name":"a","kind":"error_rate","threshold":0.1,"window":"` + short + `","cooldown":"1m"}`)
+		_, err := metrics.LoadRules(inline, "")
+		if err == nil || !strings.Contains(err.Error(), "window must be 5m") {
+			t.Errorf("窗口 %s 应拒绝且文案含 \"window must be 5m\"，得到 %v", short, err)
+		}
 	}
 }
 
@@ -104,9 +120,12 @@ func TestLoadRulesRejectsInvalid(t *testing.T) {
 		name, inline, keyword string
 	}{
 		{"负阈值", rulesJSON(`{"name":"a","kind":"error_rate","threshold":-0.1,"window":"5m","cooldown":"1m"}`), "threshold"},
+		{"零阈值", rulesJSON(`{"name":"a","kind":"error_rate","threshold":0,"window":"5m","cooldown":"1m"}`), "threshold"},
+		{"缺阈值", rulesJSON(`{"name":"a","kind":"error_rate","window":"5m","cooldown":"1m"}`), "threshold"},
 		{"零窗口", rulesJSON(`{"name":"a","kind":"error_rate","threshold":0.1,"window":"0s","cooldown":"1m"}`), "window"},
 		{"缺窗口", rulesJSON(`{"name":"a","kind":"error_rate","threshold":0.1,"cooldown":"1m"}`), "window"},
-		{"超长窗口", rulesJSON(`{"name":"a","kind":"error_rate","threshold":0.1,"window":"6m","cooldown":"1m"}`), "window"},
+		{"短窗口", rulesJSON(`{"name":"a","kind":"error_rate","threshold":0.1,"window":"30s","cooldown":"1m"}`), "window must be 5m"},
+		{"超长窗口", rulesJSON(`{"name":"a","kind":"error_rate","threshold":0.1,"window":"6m","cooldown":"1m"}`), "window must be 5m"},
 		{"未知 kind", rulesJSON(`{"name":"a","kind":"cpu","threshold":0.1,"window":"5m","cooldown":"1m"}`), "kind"},
 		{"重复 name", `{"rules":[` + validRule + `,` + validRule + `]}`, "duplicate"},
 		{"空 name", rulesJSON(`{"name":"","kind":"error_rate","threshold":0.1,"window":"5m","cooldown":"1m"}`), "name"},
