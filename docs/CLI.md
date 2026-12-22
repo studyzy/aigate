@@ -236,7 +236,7 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `self keys delete` | `DELETE /api/user/keys/{id}` | `--user-id` |
 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` | `--user-id` |
 | `self keys usage` | `GET /api/user/keys/{id}/usage` | `--start`, `--end`, `--user-id` |
-| `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
+| `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--provider-model-id`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
 | `mcp list` | `GET /admin/mcp/servers` | `--enabled`, `--keyword` |
 | `guardrail-runs list` | `GET /admin/guardrail-runs` | `--request-id`, `--guardrail-id`, `--action`, `--start`, `--end`, `--page`, `--page-size` |
 | `guardrails templates` | `GET /admin/guardrails/templates` | `--lang` |
@@ -250,7 +250,7 @@ Key points:
 - `--provider-model-id` and `--service-model-id` are the two model dimensions that replaced
   the retired `--ai-model-id` filter: the former selects by the upstream deployment
   (`ai_model` row with `model_type='up'`), the latter by the downstream name a caller requested
-  (`ai_model` row with `model_type='down'`). They can be combined, and both are offered on every usage command.
+  (`ai_model` row with `model_type='down'`). They can be combined, and both are offered on every usage command; `--provider-model-id` is also offered on `request-logs list`.
 - `--year` (a 4-digit year; omitted means the current business year) appears only on
   `calendar list`; `--from` / `--to` (ISO 4217 codes) appear only on `rates list` and are
   required by the server — omitting one is reported by the gateway as a 400.

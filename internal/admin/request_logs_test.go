@@ -92,6 +92,7 @@ type requestLogRowResp struct {
 	Method                string `json:"method"`
 	Path                  string `json:"path"`
 	Model                 string `json:"model"`
+	ProviderModelID       uint   `json:"provider_model_id"`
 	APIKeyHash            string `json:"api_key_hash"`
 	Username              string `json:"username"`
 	KeyName               string `json:"key_name"`
@@ -188,7 +189,7 @@ func TestRequestLogs_Pagination(t *testing.T) {
 	}
 }
 
-// TestRequestLogs_FilterMapping 验证 13 个筛选参数全部映射到 requestlog.Query（R25）。
+// TestRequestLogs_FilterMapping 验证 14 个筛选参数全部映射到 requestlog.Query（R25）。
 // api_key_id 指向一个真实密钥，其 hash 与 api_key_hash 参数取同一值，使两者效果在 Query 中同时可见。
 func TestRequestLogs_FilterMapping(t *testing.T) {
 	srv, store, token, fake := newRequestLogServer(t)
@@ -201,6 +202,7 @@ func TestRequestLogs_FilterMapping(t *testing.T) {
 	path := "/admin/request-logs?start=2026-11-25T10:00:00Z&end=2026-11-25T11:00:00Z" +
 		"&api_key_id=" + itoa(key.ID) +
 		"&api_key_hash=" + keyHash +
+		"&provider_model_id=42" +
 		"&model=gpt-4o&path=/v1/chat/completions&status_code=429&stream=true" +
 		"&min_latency_ms=100&max_latency_ms=500&q=timeout&page=3&page_size=20"
 	status, body := doRequest(t, srv, http.MethodGet, path, token, nil)
@@ -220,6 +222,9 @@ func TestRequestLogs_FilterMapping(t *testing.T) {
 	}
 	if q.Model != "gpt-4o" {
 		t.Errorf("model = %q, want gpt-4o", q.Model)
+	}
+	if q.ProviderModelID != 42 {
+		t.Errorf("provider_model_id = %d, want 42", q.ProviderModelID)
 	}
 	if q.Path != "/v1/chat/completions" {
 		t.Errorf("path = %q, want /v1/chat/completions", q.Path)
@@ -295,6 +300,7 @@ func TestRequestLogs_Detail(t *testing.T) {
 		Method:          "POST",
 		Path:            "/v1/chat/completions",
 		Model:           "gpt-4o",
+		ProviderModelID: 42,
 		APIKeyHash:      "deadbeef",
 		StatusCode:      200,
 		LatencyMS:       42,
@@ -313,6 +319,9 @@ func TestRequestLogs_Detail(t *testing.T) {
 	if detail.ID != "abc123" || detail.Method != "POST" || detail.StatusCode != 200 || !detail.Stream || !detail.Truncated {
 		t.Fatalf("detail metadata = %+v", detail.requestLogRowResp)
 	}
+	if detail.ProviderModelID != 42 {
+		t.Fatalf("detail.ProviderModelID = %d, want 42", detail.ProviderModelID)
+	}
 	if detail.RequestBody != `{"prompt":"hi"}` || detail.ResponseBody != `{"answer":"yo"}` {
 		t.Fatalf("bodies = %q / %q", detail.RequestBody, detail.ResponseBody)
 	}
@@ -325,7 +334,7 @@ func TestRequestLogs_Detail(t *testing.T) {
 		t.Fatalf("decode detail keys: %v", err)
 	}
 	for _, k := range []string{
-		"id", "created_at", "method", "path", "model", "api_key_hash", "username", "key_name", "status_code",
+		"id", "created_at", "method", "path", "model", "provider_model_id", "api_key_hash", "username", "key_name", "status_code",
 		"latency_ms", "ttft_ms", "prompt_tokens", "completion_tokens", "prompt_cache_read_tokens",
 		"cost_platform_nanos", "provider", "stream", "error", "truncated",
 		"request_body", "response_body", "request_headers", "response_headers",
@@ -412,7 +421,7 @@ func TestRequestLogs_ListEnrichesKeyAndUser(t *testing.T) {
 		t.Fatalf("create api key: %v", err)
 	}
 	fake.page.Rows = []requestlog.Row{
-		{ID: "one", APIKeyHash: "hash-a", StatusCode: 200},
+		{ID: "one", APIKeyHash: "hash-a", ProviderModelID: 7, StatusCode: 200},
 		{ID: "two", APIKeyHash: "missing-hash", StatusCode: 500},
 	}
 
@@ -424,6 +433,9 @@ func TestRequestLogs_ListEnrichesKeyAndUser(t *testing.T) {
 	}
 	if resp.Logs[0].KeyName != "prod-key" || resp.Logs[0].Username != "alice" {
 		t.Fatalf("first row = %+v, want key name prod-key and username alice", resp.Logs[0])
+	}
+	if resp.Logs[0].ProviderModelID != 7 {
+		t.Fatalf("first row provider_model_id = %d, want 7", resp.Logs[0].ProviderModelID)
 	}
 	if resp.Logs[1].KeyName != "" || resp.Logs[1].Username != "" {
 		t.Fatalf("unmatched row should have empty names: %+v", resp.Logs[1])

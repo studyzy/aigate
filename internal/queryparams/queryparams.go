@@ -48,6 +48,7 @@ const MaxResultWindow = 10000
 type RequestLogFilter struct {
 	Start, End                 *time.Time
 	APIKeyID                   uint
+	ProviderModelID            uint
 	APIKeyHash, Model, Path    string
 	StatusCode                 int
 	Stream                     *bool
@@ -248,6 +249,9 @@ func ParseRequestLogFilter(r *http.Request) (RequestLogFilter, error) {
 		return f, err
 	}
 	if f.APIKeyID, err = parseUintQuery(q.Get("api_key_id"), "api_key_id"); err != nil {
+		return f, err
+	}
+	if f.ProviderModelID, err = parseUintQuery(q.Get("provider_model_id"), "provider_model_id"); err != nil {
 		return f, err
 	}
 	f.APIKeyHash = strings.TrimSpace(q.Get("api_key_hash"))

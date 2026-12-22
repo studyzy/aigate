@@ -227,7 +227,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 | `self keys delete` | `DELETE /api/user/keys/{id}` | `--user-id` |
 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` | `--user-id` |
 | `self keys usage` | `GET /api/user/keys/{id}/usage` | `--start`, `--end`, `--user-id` |
-| `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
+| `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--provider-model-id`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
 | `mcp list` | `GET /admin/mcp/servers` | `--enabled`, `--keyword` |
 | `guardrail-runs list` | `GET /admin/guardrail-runs` | `--request-id`, `--guardrail-id`, `--action`, `--start`, `--end`, `--page`, `--page-size` |
 | `guardrails templates` | `GET /admin/guardrails/templates` | `--lang` |
@@ -240,7 +240,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 - `--format` 只出现在 `usage export` 上。
 - `--provider-model-id` 与 `--service-model-id` 是取代已退役 `--ai-model-id` 的两个模型维度：
   前者按上游部署（`model_type='up'` 的 `ai_model` 行）过滤，后者按调用方请求的下游名（`model_type='down'` 的 `ai_model` 行）过滤；
-  二者可同时给出，所有用量命令都暴露它们。
+  二者可同时给出，所有用量命令都暴露它们；`request-logs list` 也提供 `--provider-model-id`。
 - `--year`（4 位年份，缺省按当前业务年度）只出现在 `calendar list` 上；
   `--from` / `--to`（ISO 4217 币种）只出现在 `rates list` 上，二者服务端均为必填，
   缺一个由网关返回 400。
