@@ -324,6 +324,7 @@ type usageLogResp struct {
 	ServiceModelID         uint   `json:"service_model_id"`
 	Model                  string `json:"model"`
 	Provider               string `json:"provider"`
+	Agent                  string `json:"agent"`
 	PromptTokens           int    `json:"prompt_tokens"`
 	CompletionTokens       int    `json:"completion_tokens"`
 	TotalTokens            int    `json:"total_tokens"`

@@ -68,6 +68,7 @@ type UsageLogRow struct {
 	ServiceModelID         uint   `json:"service_model_id"`
 	Model                  string `json:"model"`
 	Provider               string `json:"provider"`
+	Agent                  string `json:"agent"`
 	PromptTokens           int    `json:"prompt_tokens"`
 	CompletionTokens       int    `json:"completion_tokens"`
 	TotalTokens            int    `json:"total_tokens"`
@@ -304,6 +305,7 @@ func ToUsageLogRow(l *model.LLMUsageLog, platformCurrency string) UsageLogRow {
 		ServiceModelID:         l.ServiceModelID,
 		Model:                  l.Model,
 		Provider:               l.Provider,
+		Agent:                  l.Agent,
 		PromptTokens:           l.PromptTokens,
 		CompletionTokens:       l.CompletionTokens,
 		TotalTokens:            l.TotalTokens,

@@ -149,7 +149,7 @@ func handleUsageExport(store *model.Store) http.HandlerFunc {
 
 // usageExportCSVColumns 与明细接口（UsageLogRow）字段一一对应。
 var usageExportCSVColumns = []string{
-	"id", "api_key_id", "user_id", "group_id", "provider_model_id", "service_model_id", "model", "provider",
+	"id", "api_key_id", "user_id", "group_id", "provider_model_id", "service_model_id", "model", "provider", "agent",
 	"prompt_tokens", "completion_tokens", "total_tokens",
 	"prompt_cache_read_tokens", "prompt_cache_write_tokens",
 	"status_code", "latency", "cost_vendor_nanos", "cost_platform_nanos", "created_at",
@@ -173,7 +173,7 @@ func exportUsageCSV(w http.ResponseWriter, r *http.Request, store *model.Store, 
 				strconv.FormatUint(uint64(row.GroupID), 10),
 				strconv.FormatUint(uint64(row.ProviderModelID), 10),
 				strconv.FormatUint(uint64(row.ServiceModelID), 10),
-				row.Model, row.Provider,
+				row.Model, row.Provider, row.Agent,
 				strconv.Itoa(row.PromptTokens), strconv.Itoa(row.CompletionTokens), strconv.Itoa(row.TotalTokens),
 				strconv.Itoa(row.PromptCacheReadTokens), strconv.Itoa(row.PromptCacheWriteTokens),
 				strconv.Itoa(row.StatusCode), strconv.Itoa(row.Latency),

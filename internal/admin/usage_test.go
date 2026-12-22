@@ -448,3 +448,66 @@ func TestUsageExportColumns(t *testing.T) {
 		}
 	})
 }
+
+// TestUsageLogsAndExportIncludeAgent 钉住用量明细与导出都透出 Agent 维度：
+// 明细列表取到 agent，CSV 的 agent 列紧跟 provider，JSON 导出一致。
+func TestUsageLogsAndExportIncludeAgent(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	entry := &model.LLMUsageLog{
+		UserID: 1, APIKeyID: 2, GroupID: 3,
+		ProviderModelID: 41, ServiceModelID: 42,
+		Model: "upstream-a", Provider: "mock", Agent: "dsh", TotalTokens: 10,
+		StatusCode: http.StatusOK, CreatedAt: time.Now().UTC(),
+	}
+	if err := store.InsertUsageLog(context.Background(), entry); err != nil {
+		t.Fatalf("insert usage log: %v", err)
+	}
+
+	status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/logs", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	logs := mustDecode[usageLogsResp](t, body).Logs
+	if len(logs) != 1 {
+		t.Fatalf("logs = %d, want 1", len(logs))
+	}
+	if logs[0].Agent != "dsh" {
+		t.Fatalf("log agent = %q, want dsh", logs[0].Agent)
+	}
+
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/usage/export?format=csv", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	rows, err := csv.NewReader(strings.NewReader(string(body))).ReadAll()
+	if err != nil {
+		t.Fatalf("parse csv: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("csv rows = %d, want header + 1 record", len(rows))
+	}
+	header := rows[0]
+	agentCol := -1
+	for i, name := range header {
+		if name == "agent" {
+			if i != len(header)-1 && header[i-1] != "provider" {
+				t.Fatalf("agent column at %d is not right after provider: %v", i, header)
+			}
+			agentCol = i
+		}
+	}
+	if agentCol < 0 {
+		t.Fatalf("csv header lacks agent column: %v", header)
+	}
+	if got := rows[1][agentCol]; got != "dsh" {
+		t.Fatalf("csv agent column = %q, want dsh", got)
+	}
+
+	t.Run("json export carries agent", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/export?format=json", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[usageLogsResp](t, body)
+		if len(got.Logs) != 1 {
+			t.Fatalf("json export logs = %d, want 1", len(got.Logs))
+		}
+		if got.Logs[0].Agent != "dsh" {
+			t.Fatalf("json export agent = %q, want dsh", got.Logs[0].Agent)
+		}
+	})
+}
