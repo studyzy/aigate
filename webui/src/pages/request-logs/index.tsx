@@ -220,7 +220,7 @@ export function RequestLogsPage() {
       key: "upstreamModel",
       header: t("requestLogs.upstreamModel"),
       render: (r) => {
-        if (r.provider_model_id <= 0) return "—";
+        if (!r.provider_model_id || r.provider_model_id <= 0) return "—";
         const name = providerModelNames.get(r.provider_model_id);
         return name ? `${name} (#${r.provider_model_id})` : `#${r.provider_model_id}`;
       },

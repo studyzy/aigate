@@ -170,4 +170,14 @@ describe("RequestLogsPage", () => {
     expect(await screen.findByText("GPT-4 (#42)")).toBeTruthy();
     expect(screen.getByText("—")).toBeTruthy();
   });
+
+  it("renders a dash when the upstream model id field is absent", async () => {
+    const row = logRow({ id: "row-missing" });
+    delete (row as Partial<RequestLogRow>).provider_model_id;
+    apiState.logs = [row];
+    renderPage();
+
+    expect(await screen.findByText("—")).toBeTruthy();
+    expect(screen.queryByText(/#undefined/)).toBeNull();
+  });
 });
