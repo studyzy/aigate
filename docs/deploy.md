@@ -45,7 +45,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` creates every table (25 tables: `users`, `ai_model`,
+`sql/init.sql` creates every table (30 tables: `users`, `ai_model`,
 `api_keys`, `llm_usage_logs`, `daily_usage_summaries`, `user_groups`,
 `settings`, `credentials`, `webhooks`, `webhook_deliveries`, `response_states`,
 `ai_model_prices`, `ai_model_price_rates`, `ai_model_price_corrections`,
@@ -567,3 +567,21 @@ routing behaviour is unchanged until the new binary backfills: on first start, t
 one-time backfill (`settings.auto_service_model_backfill_v1`) creates one service model per
 existing `(provider, model_id)` group, attaches `auto_created=true` edges, skips name clashes
 with a warning, and marks the backfill done.
+
+### Usage dashboard schema upgrade (MySQL only)
+
+The usage dashboard feature adds `llm_usage_logs.endpoint` and five daily aggregate tables
+(`daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
+`daily_usage_errors`) with their indexes. **On MySQL, run `sql/20261222-usage-dashboard.sql`
+before upgrading the binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261222-usage-dashboard.sql # endpoint column + five daily aggregate tables
+```
+
+The `ALTER TABLE` part is upgrade-only and non-idempotent (a second run fails with
+`Duplicate column name`, deliberately); the `CREATE TABLE IF NOT EXISTS` part is safe to
+re-run. SQLite picks up the new column and tables from AutoMigrate at startup. The old
+binary tolerates the added column (it has a default). Existing historical usage is not
+backfilled into the new tables; queries spanning the upgrade date use `coverage_start` to
+indicate partial coverage.

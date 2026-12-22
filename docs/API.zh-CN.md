@@ -1899,6 +1899,63 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
   -H "Authorization: Bearer <ADMIN_TOKEN>"
 ```
 
+#### GET /admin/usage/dashboard
+
+按维度查询用量 Dashboard。仅统计已记账且计入配额的请求（含失败）；旧 `summary`/`logs`/`export` 的字段与语义保持不变。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `group_by` | string | `date`（默认）、`model`、`key`、`user`、`group`、`endpoint` 或 `status_code`。 |
+| `start` / `end` | string | `YYYY-MM-DD`，按业务时区解释；`end` 含当日整天；都不传则不限日期；非法日期或 `start > end` 返回 `400`。 |
+| `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | 可选精确过滤；参数出现即过滤，所以显式 `0` 也生效（`group_id=0` 表示未分组，`service_model_id=0` 表示未解析下游模型的流量）；出现但非合法非负整数返回 `400`。 |
+| `endpoint` | string | 可选精确过滤；参数出现即过滤，`endpoint=` 匹配空串（无法归类的流量）。 |
+| `sort` | string | `cost`（默认）、`requests`、`token`、`success_rate` 或 `dimension`；`date` 与 `status_code` 固定升序。 |
+| `order` | string | `asc` 或 `desc`（默认）。 |
+| `limit` / `offset` | integer | `limit` 默认 50（上限 500），`offset` 默认 0；两者只影响 `rows`。 |
+
+表选择（单表回答，不支持跨类过滤；如 `group_by=key` 同时带 `group_id` 等组合返回 `400`）：`date` 单独或仅带 `endpoint` 读 `daily_usage_keys`；`date` 带一类实体过滤读该实体日表；`model`/`key`/`user`/`group` 各读其日表；`endpoint` 聚合 `daily_usage_keys`；`status_code` 读 `daily_usage_errors`（仅失败请求）。`totals` 与 `row_count` 始终覆盖完整过滤集合。按 `success_rate` 排序时无请求的行按 `0` 计。
+
+```json
+{
+  "group_by": "model",
+  "platform_currency": "CNY",
+  "row_count": 123,
+  "coverage_start": "2026-09-01",
+  "rows": [
+    {
+      "provider_model_id": 1,
+      "service_model_id": 2,
+      "request_count": 3,
+      "success_count": 2,
+      "failure_count": 1,
+      "prompt_tokens": 120,
+      "completion_tokens": 40,
+      "total_tokens": 160,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "latency_sum_ms": 900,
+      "timed_requests": 3,
+      "cost_platform_nanos": "500000000"
+    }
+  ],
+  "totals": {
+    "request_count": 3,
+    "success_count": 2,
+    "failure_count": 1,
+    "prompt_tokens": 120,
+    "completion_tokens": 40,
+    "total_tokens": 160,
+    "prompt_cache_read_tokens": 0,
+    "prompt_cache_write_tokens": 0,
+    "latency_sum_ms": 900,
+    "timed_requests": 3,
+    "cost_platform_nanos": "500000000"
+  }
+}
+```
+
+维度字段（`date`、`provider_model_id`、`service_model_id`、`api_key_id`、`user_id`、`group_id`、`endpoint`、`status_code`）始终显式序列化（输出 `0` 或 `""`，不省略）。`status_code` 的行与 `totals` 只有 `request_count`。`coverage_start` 是所查数据表的最早日期，无数据时为 `null`。`cost_platform_nanos` 是结算币种纳元的十进制字符串；本接口不返回模型币种。
+
 ### 3.7 全局设置
 
 全局设置以单行存储。

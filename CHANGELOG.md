@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Usage dashboard API and CLI.** New `GET /admin/usage/dashboard` endpoint queries
+  per-dimension daily aggregates (`date`, `model`, `key`, `user`, `group`, `endpoint`,
+  `status_code`) with `start`/`end`, id filters, `endpoint`, `sort`/`order`,
+  `limit`/`offset`, returning rows, totals and `coverage_start`. Five new tables
+  (`daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
+  `daily_usage_errors`) are maintained on the accounting path, and `llm_usage_logs` gains
+  an `endpoint` column. `aigatectl usage dashboard` wraps the endpoint, and MySQL upgrades
+  must run `sql/20261222-usage-dashboard.sql` before upgrading the binary.
+
 - **LLM and keyword routing strategies.** Two new auto-routing strategies
   (`category: auto`) join `decision`: `llm` asks a configured upstream chat model
   (`llm_model_id`, an `up` row in the chat protocol family) to pick a candidate and

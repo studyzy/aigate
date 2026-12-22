@@ -1988,6 +1988,63 @@ Money amounts are **integer nanos** encoded as decimal digit strings in both for
 curl -OJ http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01   -H "Authorization: Bearer <ADMIN_TOKEN>"
 ```
 
+#### GET /admin/usage/dashboard
+
+Per-dimension usage dashboard query. Only counted, quota-eligible requests (including failures) are included; the legacy `summary`/`logs`/`export` endpoints keep their fields and semantics.
+
+| Parameter | Type | Notes |
+|-----------|------|-------|
+| `group_by` | string | `date` (default), `model`, `key`, `user`, `group`, `endpoint`, or `status_code`. |
+| `start` / `end` | string | `YYYY-MM-DD`, interpreted in the business timezone; `end` includes the whole day; omitting both means no date bound; an invalid date or `start > end` returns `400`. |
+| `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | Optional exact filters; presence matters, so explicit `0` is a filter too (`group_id=0` = ungrouped, `service_model_id=0` = traffic without a resolved downstream model). A non-negative-integer value is required (`400` otherwise). |
+| `endpoint` | string | Optional exact filter; presence matters, so `endpoint=` matches the empty endpoint (unclassified traffic). |
+| `sort` | string | `cost` (default), `requests`, `tokens`, `success_rate`, or `dimension`. `date` and `status_code` are always ascending. |
+| `order` | string | `asc` or `desc` (default). |
+| `limit` / `offset` | integer | `limit` defaults to 50 (max 500), `offset` defaults to 0; both affect `rows` only. |
+
+Table selection (one table answers each query; cross-class filters such as `group_by=key` with `group_id` return `400`): `date` alone or with `endpoint` reads `daily_usage_keys`; `date` with one entity filter reads that entity's daily table; `model`/`key`/`user`/`group` read their own table; `endpoint` aggregates `daily_usage_keys`; `status_code` reads `daily_usage_errors` (failed requests only). `totals` and `row_count` always cover the full filtered set. When sorting by `success_rate`, rows without requests count as `0`.
+
+```json
+{
+  "group_by": "model",
+  "platform_currency": "CNY",
+  "row_count": 123,
+  "coverage_start": "2026-09-01",
+  "rows": [
+    {
+      "provider_model_id": 1,
+      "service_model_id": 2,
+      "request_count": 3,
+      "success_count": 2,
+      "failure_count": 1,
+      "prompt_tokens": 120,
+      "completion_tokens": 40,
+      "total_tokens": 160,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "latency_sum_ms": 900,
+      "timed_requests": 3,
+      "cost_platform_nanos": "500000000"
+    }
+  ],
+  "totals": {
+    "request_count": 3,
+    "success_count": 2,
+    "failure_count": 1,
+    "prompt_tokens": 120,
+    "completion_tokens": 40,
+    "total_tokens": 160,
+    "prompt_cache_read_tokens": 0,
+    "prompt_cache_write_tokens": 0,
+    "latency_sum_ms": 900,
+    "timed_requests": 3,
+    "cost_platform_nanos": "500000000"
+  }
+}
+```
+
+Dimension fields (`date`, `provider_model_id`, `service_model_id`, `api_key_id`, `user_id`, `group_id`, `endpoint`, `status_code`) are always serialized explicitly (0 or `""` rather than omitted). `status_code` rows and totals carry only `request_count`. `coverage_start` is the earliest date in the queried table, `null` when there is no data. `cost_platform_nanos` is a decimal string in settlement-currency nanos; the model currency is not returned here.
+
 ### 3.7 Settings
 
 Global settings, stored as a single row.

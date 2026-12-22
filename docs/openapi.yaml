@@ -3043,6 +3043,89 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/usage/dashboard:
+    get:
+      tags: [admin]
+      summary: 用量 Dashboard 聚合查询
+      description: |
+        按维度返回区间聚合行、分页/排序结果、总计与覆盖起点。仅统计已记账且计入配额的
+        请求（含失败）；旧 `/admin/usage/summary` 的字段与语义保持不变。
+        `sort`/`order` 对 `date`（固定升序）与 `status_code`（固定升序）例外按固定方向。
+        `limit`/`offset` 只影响 `rows`；`totals` 与 `row_count` 始终针对完整过滤集合计算。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Authorization
+          in: header
+          required: true
+          description: '管理面访问 token，格式 `Bearer <token>`（与全局 `bearerAuth` 等价）。'
+          schema:
+            type: string
+        - $ref: '#/components/parameters/DashboardGroupBy'
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/FilterProviderModelID'
+        - $ref: '#/components/parameters/FilterServiceModelID'
+        - $ref: '#/components/parameters/FilterAPIKeyID'
+        - $ref: '#/components/parameters/FilterUserID'
+        - $ref: '#/components/parameters/FilterGroupID'
+        - name: endpoint
+          in: query
+          required: false
+          description: |
+            端点过滤，参数出现即精确匹配（取值如 `/v1/chat/completions`、`/v1/responses`）。
+            允许空串：`endpoint=` 表示匹配空串（无法归类的流量）。不设 minimum。
+          schema:
+            type: string
+        - name: sort
+          in: query
+          required: false
+          description: 排序字段，缺省 `cost`；`date` 与 `status_code` 固定升序
+          schema:
+            type: string
+            enum: [cost, requests, tokens, success_rate, dimension]
+            default: cost
+        - name: order
+          in: query
+          required: false
+          description: 排序方向，缺省 `desc`
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - name: limit
+          in: query
+          required: false
+          description: 返回 `rows` 的最大条数，缺省 50、上限 500；不影响 `totals` 与 `row_count`
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          description: 返回 `rows` 的偏移，缺省 0
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Dashboard 聚合结果（无数据时 `rows` 为空数组、`coverage_start` 为 `null`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageDashboardResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/request-logs:
     get:
       tags: [admin]
@@ -4189,6 +4272,17 @@ components:
       schema:
         type: string
         enum: [date, model, key, user, group]
+        default: date
+    DashboardGroupBy:
+      name: group_by
+      in: query
+      required: false
+      description: |
+        聚合维度，缺省 `date`。与 `usage/summary` 的 `GroupBy` 独立，额外支持
+        `endpoint` 与 `status_code`。
+      schema:
+        type: string
+        enum: [date, model, key, user, group, endpoint, status_code]
         default: date
     StartDate:
       name: start
@@ -6909,6 +7003,136 @@ components:
         page_size:
           type: integer
       required: [logs, total, page, page_size]
+
+    UsageDashboardRow:
+      type: object
+      description: |
+        Dashboard 聚合行。维度字段按 `group_by` 只出现对应字段，但始终显式序列化
+        （0 或空串不省略）。`status_code` 行只有 `request_count`。
+      properties:
+        date:
+          type: string
+          description: 仅 `group_by=date` 时出现，固定 `YYYY-MM-DD` 字符串
+        provider_model_id:
+          type: integer
+          format: uint
+        service_model_id:
+          type: integer
+          format: uint
+        api_key_id:
+          type: integer
+          format: uint
+        user_id:
+          type: integer
+          format: uint
+        group_id:
+          type: integer
+          format: uint
+          description: 0 表示未分组
+        endpoint:
+          type: string
+          description: 端点路径；空串表示无法归类的流量
+        status_code:
+          type: integer
+        request_count:
+          type: integer
+          format: int64
+        success_count:
+          type: integer
+          format: int64
+        failure_count:
+          type: integer
+          format: int64
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        prompt_cache_read_tokens:
+          type: integer
+          format: int64
+        prompt_cache_write_tokens:
+          type: integer
+          format: int64
+        latency_sum_ms:
+          type: integer
+          format: int64
+        timed_requests:
+          type: integer
+          format: int64
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 平台结算币种金额（纳元，十进制字符串）
+
+    UsageDashboardTotals:
+      type: object
+      description: |
+        完整过滤集合的指标求和（不受 `limit`/`offset` 影响）；金额为十进制字符串。
+        `status_code` 分组下按 `daily_usage_errors` 实际存在的字段汇总。
+      properties:
+        request_count:
+          type: integer
+          format: int64
+        success_count:
+          type: integer
+          format: int64
+        failure_count:
+          type: integer
+          format: int64
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        prompt_cache_read_tokens:
+          type: integer
+          format: int64
+        prompt_cache_write_tokens:
+          type: integer
+          format: int64
+        latency_sum_ms:
+          type: integer
+          format: int64
+        timed_requests:
+          type: integer
+          format: int64
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+
+    UsageDashboardResponse:
+      type: object
+      properties:
+        group_by:
+          type: string
+          enum: [date, model, key, user, group, endpoint, status_code]
+        platform_currency:
+          type: string
+          description: 结算币种（取自 `settings.platform_currency`）
+        row_count:
+          type: integer
+          format: int64
+          description: 完整过滤集合的行数（不受 `limit`/`offset` 影响）
+        coverage_start:
+          type: string
+          nullable: true
+          description: 该查询数据表的最早日期（`YYYY-MM-DD`），无数据为 `null`
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageDashboardRow'
+        totals:
+          $ref: '#/components/schemas/UsageDashboardTotals'
+      required: [group_by, platform_currency, row_count, coverage_start, rows, totals]
 
     # ------------------------------------------------------------------
     # 管理面：请求日志
