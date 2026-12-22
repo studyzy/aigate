@@ -1,0 +1,670 @@
+//
+//
+// Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
+//
+// Copyright (C) 2026 Tencent.
+// All rights reserved.
+//
+// If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
+// please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
+// A copy of the Apache 2.0 License is included in this file.
+//
+//
+
+package metrics
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"aigate/internal/event"
+)
+
+// testClock 是可推进的假时钟；评估器与窗口共用同一时钟，保证快照与冷却一致。
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newTestClock() *testClock { return &testClock{t: time.Unix(1_700_000_000, 0)} }
+
+func (c *testClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *testClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+type alertEvent struct {
+	typ  string
+	data map[string]any
+}
+
+// recordingEmitter 记录事件并给出异步唤醒信号，供 Start 的 ticker 用例等待。
+type recordingEmitter struct {
+	mu     sync.Mutex
+	signal chan struct{}
+	events []alertEvent
+}
+
+func newRecordingEmitter() *recordingEmitter {
+	return &recordingEmitter{signal: make(chan struct{}, 1)}
+}
+
+func (r *recordingEmitter) emit(typ string, data map[string]any) {
+	copied := make(map[string]any, len(data))
+	for k, v := range data {
+		copied[k] = v
+	}
+	r.mu.Lock()
+	r.events = append(r.events, alertEvent{typ: typ, data: copied})
+	r.mu.Unlock()
+	select {
+	case r.signal <- struct{}{}:
+	default:
+	}
+}
+
+func (r *recordingEmitter) of(typ string) []map[string]any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var got []map[string]any
+	for _, ev := range r.events {
+		if ev.typ == typ {
+			got = append(got, ev.data)
+		}
+	}
+	return got
+}
+
+func (r *recordingEmitter) all() []alertEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]alertEvent(nil), r.events...)
+}
+
+func (r *recordingEmitter) await(t *testing.T, typ string, n int) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		if len(r.of(typ)) >= n {
+			return
+		}
+		select {
+		case <-r.signal:
+		case <-deadline:
+			t.Fatalf("等待 %s 事件超时：已有 %d 条，期望至少 %d 条", typ, len(r.of(typ)), n)
+		}
+	}
+}
+
+type evaluatorFixture struct {
+	c       *Collector
+	e       *Evaluator
+	clock   *testClock
+	emitter *recordingEmitter
+}
+
+func newEvaluatorFixture(t *testing.T, rules []Rule, agg AlertAggregator) *evaluatorFixture {
+	t.Helper()
+	c := NewCollector()
+	clk := newTestClock()
+	c.window.now = clk.now
+	e := NewEvaluator(c, rules, agg, "test-instance")
+	e.now = clk.now
+	em := newRecordingEmitter()
+	e.emit = em.emit
+	t.Cleanup(func() { e.Stop(context.Background()) })
+	return &evaluatorFixture{c: c, e: e, clock: clk, emitter: em}
+}
+
+// seedRequests 通过真实 ObserveRequest 埋点写入 20 个客户端请求，其中 2 个非 2xx。
+func (fx *evaluatorFixture) seedRequests(errors int) {
+	for i := range 20 {
+		status := http.StatusOK
+		if i < errors {
+			status = http.StatusBadGateway
+		}
+		fx.c.ObserveRequest("/v1/chat/completions", status, 10*time.Millisecond)
+	}
+}
+
+// metricValue 从 /metrics 文本中读取指定标签序列的数值。
+func metricValue(t *testing.T, c *Collector, name, rule string) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	c.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	prefix := fmt.Sprintf(`%s{rule="%s"} `, name, rule)
+	for _, line := range strings.Split(rec.Body.String(), "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimPrefix(line, prefix)
+		}
+	}
+	return ""
+}
+
+// assertMetricZero 允许零值序列或「尚未创建该标签序列」两种零语义。
+func assertMetricZero(t *testing.T, c *Collector, name, rule string) {
+	t.Helper()
+	if got := metricValue(t, c, name, rule); got != "" && got != "0" {
+		t.Errorf("%s{rule=%q} = %q, want 0（或序列不存在）", name, rule, got)
+	}
+}
+
+// captureWarnings 把测试期间的 slog 输出收进缓冲区，供失败回落路径断言。
+func captureWarnings(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	buf := &bytes.Buffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return buf
+}
+
+// fakeAggregator 是 AlertAggregator 的白盒替身：记录调用顺序、可控 fleet 与选主结果。
+type fakeAggregator struct {
+	mu sync.Mutex
+
+	publishErr error
+	fleetErr   error
+	acquireErr error
+	fleet      WindowSnapshot
+	winner     bool
+	forbidIO   atomic.Bool
+
+	calls []string
+	rules []string
+	ttls  []time.Duration
+}
+
+func (f *fakeAggregator) record(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+}
+
+func (f *fakeAggregator) failOnIO() {
+	if f.forbidIO.Load() {
+		panic("即时慢请求路径不得访问聚合器")
+	}
+}
+
+func (f *fakeAggregator) Publish(ctx context.Context, s WindowSnapshot) error {
+	f.failOnIO()
+	f.record("publish")
+	return f.publishErr
+}
+
+func (f *fakeAggregator) Fleet(ctx context.Context) (WindowSnapshot, error) {
+	f.failOnIO()
+	f.record("fleet")
+	return f.fleet, f.fleetErr
+}
+
+func (f *fakeAggregator) Acquire(ctx context.Context, rule string, ttl time.Duration) (bool, error) {
+	f.failOnIO()
+	f.record("acquire")
+	f.mu.Lock()
+	f.rules = append(f.rules, rule)
+	f.ttls = append(f.ttls, ttl)
+	f.mu.Unlock()
+	if f.acquireErr != nil {
+		return false, f.acquireErr
+	}
+	return f.winner, nil
+}
+
+func (f *fakeAggregator) snapshotOfCalls() ([]string, []string, []time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...), append([]string(nil), f.rules...), append([]time.Duration(nil), f.ttls...)
+}
+
+// TestEvaluatorErrorRateTriggersOnce 用假 ticker 推进一个评估周期，断言恰好一条触发事件及载荷字段。
+func TestEvaluatorErrorRateTriggersOnce(t *testing.T) {
+	fx := newEvaluatorFixture(t, DefaultRules(), nil)
+	fx.seedRequests(2)
+
+	ticks := make(chan time.Time)
+	var stopped atomic.Bool
+	fx.e.newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+		if d != evalInterval {
+			t.Errorf("ticker 周期 = %v, want %v", d, evalInterval)
+		}
+		return ticks, func() { stopped.Store(true) }
+	}
+	fx.e.Start()
+	fx.e.Start() // Start 幂等
+	ticks <- fx.clock.now()
+	fx.emitter.await(t, event.TypeAlertTriggered, 1)
+
+	got := fx.emitter.of(event.TypeAlertTriggered)
+	if len(got) != 1 {
+		t.Fatalf("alert.triggered 条数 = %d, want 1", len(got))
+	}
+	d := got[0]
+	for _, key := range []string{"rule", "kind", "value", "threshold", "window", "model", "instance", "triggered_at"} {
+		if _, ok := d[key]; !ok {
+			t.Errorf("载荷缺字段 %q", key)
+		}
+	}
+	if d["rule"] != KindErrorRate || d["kind"] != KindErrorRate {
+		t.Errorf("rule/kind = %v/%v, want error_rate", d["rule"], d["kind"])
+	}
+	if v, ok := d["value"].(float64); !ok || v < 0.099 || v > 0.101 {
+		t.Errorf("value = %v, want ~0.1", d["value"])
+	}
+	if v, ok := d["threshold"].(float64); !ok || v != 0.05 {
+		t.Errorf("threshold = %v, want 0.05", d["threshold"])
+	}
+	if d["window"] != windowSpan.String() {
+		t.Errorf("window = %v, want %s", d["window"], windowSpan.String())
+	}
+	if d["instance"] != "test-instance" {
+		t.Errorf("instance = %v, want test-instance", d["instance"])
+	}
+	if s, ok := d["triggered_at"].(string); !ok {
+		t.Errorf("triggered_at 非字符串: %v", d["triggered_at"])
+	} else if _, err := time.Parse(time.RFC3339, s); err != nil {
+		t.Errorf("triggered_at 非 RFC3339: %q", s)
+	}
+	if got := metricValue(t, fx.c, metricAlertState, KindErrorRate); got != "1" {
+		t.Errorf("aigate_alert_state = %q, want 1", got)
+	}
+	if got := metricValue(t, fx.c, metricAlertsTriggeredTotal, KindErrorRate); got != "1" {
+		t.Errorf("aigate_alerts_triggered_total = %q, want 1", got)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	fx.e.Stop(ctx)
+	fx.e.Stop(ctx) // Stop 幂等
+	if !stopped.Load() {
+		t.Error("Stop 未停止 ticker")
+	}
+}
+
+// TestEvaluatorCooldownSuppresses 冷却期内重复评估不重复触发、不提前恢复。
+func TestEvaluatorCooldownSuppresses(t *testing.T) {
+	fx := newEvaluatorFixture(t, DefaultRules(), nil)
+	fx.seedRequests(2)
+	fx.e.evaluate()
+	for range 9 {
+		fx.clock.advance(time.Minute)
+		// 保持窗口内条件仍满足，隔离「重复触发」与「条件恢复」两种行为。
+		fx.seedRequests(2)
+		fx.e.evaluate()
+	}
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 1 {
+		t.Errorf("冷却期内触发 %d 次, want 1", n)
+	}
+	if n := len(fx.emitter.of(event.TypeAlertResolved)); n != 0 {
+		t.Errorf("冷却期内恢复 %d 次, want 0", n)
+	}
+	if got := metricValue(t, fx.c, metricAlertsTriggeredTotal, KindErrorRate); got != "1" {
+		t.Errorf("aigate_alerts_triggered_total = %q, want 1", got)
+	}
+}
+
+// TestEvaluatorRetriggerAfterCooldown 冷却结束条件仍满足时再触发并刷新冷却。
+func TestEvaluatorRetriggerAfterCooldown(t *testing.T) {
+	fx := newEvaluatorFixture(t, DefaultRules(), nil)
+	fx.seedRequests(2)
+	fx.e.evaluate()
+
+	fx.clock.advance(10 * time.Minute)
+	fx.seedRequests(2)
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 2 {
+		t.Fatalf("冷却结束后触发 %d 次, want 2", n)
+	}
+	if st := fx.e.state(KindErrorRate); st.cooldownUntil != fx.clock.now().Add(10*time.Minute) {
+		t.Errorf("重新触发未刷新冷却: %v", st.cooldownUntil)
+	}
+
+	// 新冷却期内条件仍满足，不应第三次触发。
+	fx.clock.advance(time.Minute)
+	fx.seedRequests(2)
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 2 {
+		t.Errorf("刷新后的冷却期内触发 %d 次, want 2", n)
+	}
+
+	fx.clock.advance(9*time.Minute + time.Second)
+	fx.seedRequests(2)
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 3 {
+		t.Errorf("第二次冷却结束后触发 %d 次, want 3", n)
+	}
+	if got := metricValue(t, fx.c, metricAlertsTriggeredTotal, KindErrorRate); got != "3" {
+		t.Errorf("aigate_alerts_triggered_total = %q, want 3", got)
+	}
+}
+
+// TestEvaluatorResolved 条件恢复后只发一次恢复事件，gauge 归零且触发计数单调。
+func TestEvaluatorResolved(t *testing.T) {
+	fx := newEvaluatorFixture(t, DefaultRules(), nil)
+	fx.seedRequests(2)
+	fx.e.evaluate()
+
+	// 5m 窗口数据过期：错误率不再命中，冷却尚未结束也应恢复。
+	fx.clock.advance(windowSpan + time.Second)
+	fx.e.evaluate()
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertResolved)); n != 1 {
+		t.Fatalf("alert.resolved 条数 = %d, want 1", n)
+	}
+	if d := fx.emitter.of(event.TypeAlertResolved)[0]; d["rule"] != KindErrorRate {
+		t.Errorf("resolved 载荷 rule = %v, want error_rate", d["rule"])
+	}
+	if got := metricValue(t, fx.c, metricAlertState, KindErrorRate); got != "0" {
+		t.Errorf("aigate_alert_state = %q, want 0", got)
+	}
+	if got := metricValue(t, fx.c, metricAlertsTriggeredTotal, KindErrorRate); got != "1" {
+		t.Errorf("aigate_alerts_triggered_total = %q, want 1（单调）", got)
+	}
+
+	// 恢复后条件再次命中，可以重新触发。
+	fx.seedRequests(2)
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 2 {
+		t.Errorf("恢复后重新触发 %d 次, want 2", n)
+	}
+	if got := metricValue(t, fx.c, metricAlertsTriggeredTotal, KindErrorRate); got != "2" {
+		t.Errorf("aigate_alerts_triggered_total = %q, want 2", got)
+	}
+}
+
+// TestEvaluatorMinSamples 样本数低于 min_samples 时不触发。
+func TestEvaluatorMinSamples(t *testing.T) {
+	fx := newEvaluatorFixture(t, DefaultRules(), nil)
+	for i := range 19 {
+		status := http.StatusOK
+		if i < 2 {
+			status = http.StatusBadGateway
+		}
+		fx.c.ObserveRequest("/v1/chat/completions", status, 10*time.Millisecond)
+	}
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 0 {
+		t.Fatalf("样本 19 时触发 %d 次, want 0", n)
+	}
+	fx.c.ObserveRequest("/v1/chat/completions", http.StatusOK, 10*time.Millisecond)
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 1 {
+		t.Errorf("样本 20 时触发 %d 次, want 1", n)
+	}
+}
+
+// TestSlowRequestImmediate 即时路径不做 I/O：31s 触发，冷却期内静默刷新，冷却后由 ticker 恢复。
+func TestSlowRequestImmediate(t *testing.T) {
+	agg := &fakeAggregator{}
+	agg.forbidIO.Store(true)
+	fx := newEvaluatorFixture(t, DefaultRules(), agg)
+
+	fx.e.OnRequest("/v1/chat/completions", http.StatusOK, 31*time.Second)
+	got := fx.emitter.of(event.TypeAlertTriggered)
+	if len(got) != 1 {
+		t.Fatalf("即时慢请求触发 %d 次, want 1", len(got))
+	}
+	if got[0]["rule"] != KindSlowRequest || got[0]["kind"] != KindSlowRequest {
+		t.Errorf("rule/kind = %v/%v, want slow_request", got[0]["rule"], got[0]["kind"])
+	}
+	if v, ok := got[0]["value"].(float64); !ok || v != 31 {
+		t.Errorf("value = %v, want 31", got[0]["value"])
+	}
+	if got[0]["window"] != "0s" {
+		t.Errorf("window = %v, want 0s", got[0]["window"])
+	}
+	if got := metricValue(t, fx.c, metricAlertState, KindSlowRequest); got != "1" {
+		t.Errorf("aigate_alert_state = %q, want 1", got)
+	}
+
+	// 冷却期内的新慢请求不重复触发，但刷新冷却窗口。
+	fx.clock.advance(time.Minute)
+	fx.e.OnRequest("/v1/chat/completions", http.StatusOK, 31*time.Second)
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 1 {
+		t.Errorf("冷却期内触发 %d 次, want 1", n)
+	}
+	if st := fx.e.state(KindSlowRequest); st.cooldownUntil != fx.clock.now().Add(5*time.Minute) {
+		t.Errorf("冷却期内慢请求未刷新冷却: %v", st.cooldownUntil)
+	}
+
+	agg.forbidIO.Store(false)
+	agg.winner = true
+	fx.clock.advance(5*time.Minute + time.Second)
+	fx.e.evaluate()
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertResolved)); n != 1 {
+		t.Errorf("冷却结束后恢复 %d 次, want 1", n)
+	}
+	if got := metricValue(t, fx.c, metricAlertState, KindSlowRequest); got != "0" {
+		t.Errorf("aigate_alert_state = %q, want 0", got)
+	}
+}
+
+// TestEvaluatorModelFilter 带模型过滤的规则不被其它模型的流量触发。
+func TestEvaluatorModelFilter(t *testing.T) {
+	base := Rule{Kind: KindErrorRate, Threshold: 0.05, Window: windowSpan, MinSamples: 20, Cooldown: 10 * time.Minute}
+	modelRule := base
+	modelRule.Name = "model-error-rate"
+	modelRule.Model = "target-model"
+	providerRule := base
+	providerRule.Name = "provider-error-rate"
+	providerRule.ProviderModel = "target-provider"
+	globalRule := base
+	globalRule.Name = "global-error-rate"
+	fx := newEvaluatorFixture(t, []Rule{modelRule, providerRule, globalRule}, nil)
+
+	fx.seedRequests(2)
+	for range 20 {
+		fx.c.ObserveTokens("/v1/chat/completions", "other-model", 1, 1)
+		fx.c.ObserveUpstream("other-provider", "success", LatencyTotal, 10*time.Millisecond)
+	}
+	fx.e.evaluate()
+
+	got := fx.emitter.of(event.TypeAlertTriggered)
+	if len(got) != 1 {
+		t.Fatalf("触发事件 %d 条, want 1: %+v", len(got), fx.emitter.all())
+	}
+	if got[0]["rule"] != "global-error-rate" {
+		t.Errorf("被模型过滤规则误触发: %v", got[0]["rule"])
+	}
+	assertMetricZero(t, fx.c, metricAlertsTriggeredTotal, "model-error-rate")
+	assertMetricZero(t, fx.c, metricAlertsTriggeredTotal, "provider-error-rate")
+}
+
+// TestEvaluatorIgnoresMidStreamUpstreamFailureInErrorRate 流式中途上游失败只进上游失败率。
+func TestEvaluatorIgnoresMidStreamUpstreamFailureInErrorRate(t *testing.T) {
+	fx := newEvaluatorFixture(t, DefaultRules(), nil)
+	for range 20 {
+		fx.c.ObserveRequest("/v1/chat/completions", http.StatusOK, 10*time.Millisecond)
+	}
+	for i := range 20 {
+		outcome := "success"
+		if i < 2 {
+			outcome = outcomeFailure
+		}
+		fx.c.ObserveUpstream("upstream-a", outcome, LatencyTotal, 10*time.Millisecond)
+	}
+	fx.e.evaluate()
+
+	for _, d := range fx.emitter.of(event.TypeAlertTriggered) {
+		if d["rule"] == KindErrorRate || d["kind"] == KindErrorRate {
+			t.Fatalf("上游失败误计入 error_rate: %+v", d)
+		}
+	}
+	got := fx.emitter.of(event.TypeAlertTriggered)
+	if len(got) != 1 || got[0]["rule"] != KindUpstreamFailureRate {
+		t.Fatalf("upstream_failure_rate 触发事件 = %+v, want 1 条", fx.emitter.all())
+	}
+	if v, ok := got[0]["value"].(float64); !ok || v < 0.099 || v > 0.101 {
+		t.Errorf("value = %v, want ~0.1", got[0]["value"])
+	}
+	if got[0]["kind"] != KindUpstreamFailureRate {
+		t.Errorf("kind = %v, want upstream_failure_rate", got[0]["kind"])
+	}
+}
+
+// TestEvaluatorLatencyRuleUsesP99 延迟规则用 P99 分位与阈值秒数比较，并受 min_samples 约束。
+func TestEvaluatorLatencyRuleUsesP99(t *testing.T) {
+	rules := []Rule{{Name: KindLatency, Kind: KindLatency, Threshold: 5, Window: windowSpan, MinSamples: 20, Cooldown: 10 * time.Minute}}
+	fx := newEvaluatorFixture(t, rules, nil)
+	for range 19 {
+		fx.c.ObserveRequest("/v1/chat/completions", http.StatusOK, 15*time.Second)
+	}
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 0 {
+		t.Fatalf("延迟样本 19 时触发 %d 次, want 0", n)
+	}
+	fx.c.ObserveRequest("/v1/chat/completions", http.StatusOK, 15*time.Second)
+	fx.e.evaluate()
+	got := fx.emitter.of(event.TypeAlertTriggered)
+	if len(got) != 1 {
+		t.Fatalf("延迟样本 20 时触发 %d 次, want 1", len(got))
+	}
+	if v, ok := got[0]["value"].(float64); !ok || v < 29 || v > 30 {
+		t.Errorf("P99 value = %v, want ~29.8s", got[0]["value"])
+	}
+}
+
+// TestEvaluatorFleetLeaderElection 有聚合器时按 Publish→Fleet→Acquire 顺序选主，只有持锁者跑状态机。
+func TestEvaluatorFleetLeaderElection(t *testing.T) {
+	agg := &fakeAggregator{
+		winner: true,
+		fleet:  WindowSnapshot{Requests: 20, Errors: 2, LatencyBuckets: make([]uint64, len(latencyBucketBounds)+1)},
+	}
+	fx := newEvaluatorFixture(t, DefaultRules(), agg)
+	fx.e.evaluate()
+
+	calls, rules, ttls := agg.snapshotOfCalls()
+	if len(calls) != 3 || calls[0] != "publish" || calls[1] != "fleet" || calls[2] != "acquire" {
+		t.Fatalf("聚合器调用顺序 = %v, want [publish fleet acquire]", calls)
+	}
+	if len(rules) != 1 || rules[0] != KindErrorRate {
+		t.Errorf("Acquire 规则 = %v, want [error_rate]", rules)
+	}
+	if len(ttls) != 1 || ttls[0] != 10*time.Minute {
+		t.Errorf("Acquire TTL = %v, want 10m", ttls)
+	}
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 1 {
+		t.Errorf("集群级窗口触发 %d 次, want 1", n)
+	}
+	if got := metricValue(t, fx.c, metricAlertsTriggeredTotal, KindErrorRate); got != "1" {
+		t.Errorf("aigate_alerts_triggered_total = %q, want 1", got)
+	}
+
+	// 未持锁实例不翻转 gauge、不递增计数、不发事件。
+	agg.winner = false
+	loser := newEvaluatorFixture(t, DefaultRules(), agg)
+	loser.e.evaluate()
+	if n := len(loser.emitter.of(event.TypeAlertTriggered)); n != 0 {
+		t.Errorf("未持锁实例发了 %d 条触发事件", n)
+	}
+	assertMetricZero(t, loser.c, metricAlertState, KindErrorRate)
+	assertMetricZero(t, loser.c, metricAlertsTriggeredTotal, KindErrorRate)
+}
+
+// TestEvaluatorFleetFailureFallsBackToLocal Fleet 失败时回落到本地窗口并仍可选主。
+func TestEvaluatorFleetFailureFallsBackToLocal(t *testing.T) {
+	agg := &fakeAggregator{winner: true, fleetErr: errors.New("redis unavailable")}
+	fx := newEvaluatorFixture(t, DefaultRules(), agg)
+	fx.seedRequests(2)
+	warn := captureWarnings(t)
+	fx.e.evaluate()
+
+	calls, _, _ := agg.snapshotOfCalls()
+	if len(calls) < 2 || calls[0] != "publish" || calls[1] != "fleet" {
+		t.Fatalf("聚合器调用顺序 = %v, want publish 先于 fleet", calls)
+	}
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 1 {
+		t.Errorf("回落本地窗口后触发 %d 次, want 1", n)
+	}
+	if got := metricValue(t, fx.c, metricAlertState, KindErrorRate); got != "1" {
+		t.Errorf("aigate_alert_state = %q, want 1", got)
+	}
+	if !strings.Contains(warn.String(), "falling back to local window") || !strings.Contains(warn.String(), "redis unavailable") {
+		t.Errorf("Fleet 失败未按要求 slog.Warn: %s", warn.String())
+	}
+}
+
+// TestEvaluatorAcquireErrorIsLocalOwner 选主失败 fail-open，视为本地持锁。
+func TestEvaluatorAcquireErrorIsLocalOwner(t *testing.T) {
+	agg := &fakeAggregator{
+		acquireErr: errors.New("lock unavailable"),
+		fleet:      WindowSnapshot{Requests: 20, Errors: 2, LatencyBuckets: make([]uint64, len(latencyBucketBounds)+1)},
+	}
+	fx := newEvaluatorFixture(t, DefaultRules(), agg)
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 1 {
+		t.Fatalf("选主失败后触发 %d 次, want 1", n)
+	}
+	if got := metricValue(t, fx.c, metricAlertsTriggeredTotal, KindErrorRate); got != "1" {
+		t.Errorf("aigate_alerts_triggered_total = %q, want 1", got)
+	}
+}
+
+// TestEvaluatorPublishErrorStillFleets Publish 失败只告警，不阻断评估循环。
+func TestEvaluatorPublishErrorStillFleets(t *testing.T) {
+	agg := &fakeAggregator{
+		publishErr: errors.New("publish failed"),
+		winner:     true,
+		fleet:      WindowSnapshot{Requests: 20, Errors: 2, LatencyBuckets: make([]uint64, len(latencyBucketBounds)+1)},
+	}
+	fx := newEvaluatorFixture(t, DefaultRules(), agg)
+	fx.e.evaluate()
+	calls, _, _ := agg.snapshotOfCalls()
+	if len(calls) != 3 || calls[1] != "fleet" || calls[2] != "acquire" {
+		t.Errorf("Publish 失败后调用顺序 = %v, want [publish fleet acquire]", calls)
+	}
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 1 {
+		t.Errorf("Publish 失败后触发 %d 次, want 1", n)
+	}
+}
+
+// TestEvaluatorStopBeforeStartIsBounded 未 Start 时 Stop 也应在 ctx 范围内立即返回。
+func TestEvaluatorStopBeforeStartIsBounded(t *testing.T) {
+	fx := newEvaluatorFixture(t, DefaultRules(), nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	fx.e.Stop(ctx)
+	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+		t.Errorf("Stop 耗时 %v, 期望有界等待", elapsed)
+	}
+}
+
+// TestEvaluatorRulesWithNoHitsIssueNoEvents 空闲窗口下不发事件也不访问选主。
+func TestEvaluatorRulesWithNoHitsIssueNoEvents(t *testing.T) {
+	agg := &fakeAggregator{winner: true}
+	fx := newEvaluatorFixture(t, DefaultRules(), agg)
+	fx.e.evaluate()
+	calls, rules, _ := agg.snapshotOfCalls()
+	if len(calls) != 2 || calls[0] != "publish" || calls[1] != "fleet" {
+		t.Errorf("空闲周期调用 = %v, want [publish fleet]", calls)
+	}
+	if len(rules) != 0 {
+		t.Errorf("空闲周期不应选主: %v", rules)
+	}
+	if n := len(fx.emitter.all()); n != 0 {
+		t.Errorf("空闲周期产生 %d 条事件", n)
+	}
+}
+
+// 编译期确认白盒替身满足接口。
+var _ AlertAggregator = (*fakeAggregator)(nil)

@@ -1,0 +1,357 @@
+//
+//
+// Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
+//
+// Copyright (C) 2026 Tencent.
+// All rights reserved.
+//
+// If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
+// please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
+// A copy of the Apache 2.0 License is included in this file.
+//
+//
+
+package metrics
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"aigate/internal/event"
+)
+
+// 评估循环周期与延迟规则使用的分位。
+const (
+	evalInterval    = 10 * time.Second
+	latencyQuantile = 0.99
+)
+
+// AlertAggregator 是集群级窗口聚合与规则级选主的契约。命令只在评估循环里发生，
+// 请求即时路径不得访问它；nil 表示单机形态，直接使用本实例的窗口快照。
+type AlertAggregator interface {
+	Publish(ctx context.Context, s WindowSnapshot) error
+	Fleet(ctx context.Context) (WindowSnapshot, error)
+	Acquire(ctx context.Context, rule string, ttl time.Duration) (bool, error)
+}
+
+// ruleState 是单条规则的状态机：active 表示已触发，cooldownUntil 之后才允许
+// 重复触发或由 ticker 判定恢复，triggeredAt 用于恢复事件的 triggered_at 字段。
+type ruleState struct {
+	active        bool
+	cooldownUntil time.Time
+	triggeredAt   time.Time
+}
+
+// Evaluator 按固定周期评估阈值规则，驱动冷却状态机并投递告警事件。
+type Evaluator struct {
+	collector *Collector
+	rules     []Rule
+	agg       AlertAggregator
+	instance  string
+
+	// now / emit / newTicker 可被同包白盒测试替换；emit 默认走 event.Emit。
+	now       func() time.Time
+	emit      func(string, map[string]any)
+	newTicker func(time.Duration) (<-chan time.Time, func())
+
+	mu     sync.Mutex
+	states map[string]*ruleState
+
+	ctx       context.Context
+	cancel    context.CancelFunc
+	done      chan struct{}
+	started   atomic.Bool
+	startOnce sync.Once
+	stopOnce  sync.Once
+}
+
+// NewEvaluator 创建评估器；agg 为 nil 时走本地窗口，instance 为进程稳定标识。
+// 请求钩子由装配层显式调用 Collector.SetRequestHook(e.OnRequest)。
+func NewEvaluator(c *Collector, rules []Rule, agg AlertAggregator, instance string) *Evaluator {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Evaluator{
+		collector: c,
+		rules:     rules,
+		agg:       agg,
+		instance:  instance,
+		now:       time.Now,
+		emit:      event.Emit,
+		newTicker: func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(d)
+			return t.C, t.Stop
+		},
+		states: make(map[string]*ruleState, len(rules)),
+		ctx:    ctx,
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+}
+
+// Start 启动 10s 评估循环；重复调用无效果。
+func (e *Evaluator) Start() {
+	e.startOnce.Do(func() {
+		ticks, stop := e.newTicker(evalInterval)
+		e.started.Store(true)
+		go func() {
+			defer close(e.done)
+			defer stop()
+			for {
+				select {
+				case <-e.ctx.Done():
+					return
+				case <-ticks:
+					e.evaluate()
+				}
+			}
+		}()
+	})
+}
+
+// Stop 取消评估循环并在 ctx 范围内有界等待 goroutine 退出；重复调用无效果。
+func (e *Evaluator) Stop(ctx context.Context) {
+	e.stopOnce.Do(func() {
+		e.cancel()
+		if !e.started.Load() {
+			return
+		}
+		select {
+		case <-e.done:
+		case <-ctx.Done():
+			slog.Warn("alert evaluator stop timed out", "error", ctx.Err())
+		}
+	})
+}
+
+func (e *Evaluator) clock() time.Time {
+	if e.now != nil {
+		return e.now()
+	}
+	return time.Now()
+}
+
+// state 返回规则状态（必要时创建）；只供白盒断言与不并发的调用点使用。
+func (e *Evaluator) state(name string) *ruleState {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.lockedState(name)
+}
+
+// lockedState 要求调用方已持有 e.mu。
+func (e *Evaluator) lockedState(name string) *ruleState {
+	st, ok := e.states[name]
+	if !ok {
+		st = &ruleState{}
+		e.states[name] = st
+	}
+	return st
+}
+
+// evaluate 执行一次评估周期：取窗口快照，逐规则推进状态机。
+func (e *Evaluator) evaluate() {
+	now := e.clock()
+	snap := e.snapshot()
+	for _, r := range e.rules {
+		// 窗口快照与即时钩子都不带模型归属，带模型过滤的规则不参与评估，
+		// 避免把其它模型的流量误算到该规则上。
+		if r.Model != "" || r.ProviderModel != "" {
+			continue
+		}
+		switch r.Kind {
+		case KindSlowRequest:
+			e.evaluateSlow(r, now)
+		default:
+			value, samples := ruleValue(r, snap)
+			e.advance(r, samples >= r.MinSamples && value >= r.Threshold, value, now)
+		}
+	}
+}
+
+// snapshot 先上报本地窗口再读集群级窗口；失败时 slog.Warn 并回落到本地快照。
+func (e *Evaluator) snapshot() WindowSnapshot {
+	if e.agg == nil {
+		return e.collector.Window()
+	}
+	if err := e.agg.Publish(e.ctx, e.collector.Window()); err != nil {
+		slog.Warn("publish alert window failed; evaluating local data", "error", err)
+	}
+	fleet, err := e.agg.Fleet(e.ctx)
+	if err != nil {
+		slog.Warn("read fleet alert window failed; falling back to local window", "error", err)
+		return e.collector.Window()
+	}
+	return fleet
+}
+
+// owns 用规则级选主保证只有持锁实例执行状态机；选主失败 fail-open 视为本地持锁。
+func (e *Evaluator) owns(r Rule) bool {
+	if e.agg == nil {
+		return true
+	}
+	ok, err := e.agg.Acquire(e.ctx, r.Name, r.Cooldown)
+	if err != nil {
+		slog.Warn("alert leader election failed; falling back to local state machine", "rule", r.Name, "error", err)
+		return true
+	}
+	return ok
+}
+
+// ruleValue 按 kind 计算与 Threshold 比较的实测值和样本数：rate 类为比例，
+// latency 为 P99 秒数；error_rate 只数客户端可见的非 2xx，与上游失败严格分开。
+func ruleValue(r Rule, s WindowSnapshot) (float64, int64) {
+	switch r.Kind {
+	case KindErrorRate:
+		if s.Requests == 0 {
+			return 0, 0
+		}
+		return float64(s.Errors) / float64(s.Requests), s.Requests
+	case KindUpstreamFailureRate:
+		if s.UpstreamAttempts == 0 {
+			return 0, 0
+		}
+		return float64(s.UpstreamFailures) / float64(s.UpstreamAttempts), s.UpstreamAttempts
+	case KindLatency:
+		if n := len(s.LatencyBuckets); n > 0 {
+			return s.Quantile(latencyQuantile).Seconds(), int64(s.LatencyBuckets[n-1])
+		}
+	}
+	return 0, 0
+}
+
+// advance 在需要状态迁移时先选主，再由持锁者执行状态机与事件投递。
+func (e *Evaluator) advance(r Rule, hit bool, value float64, now time.Time) {
+	if !e.needsStateMachine(r.Name, hit) {
+		return
+	}
+	if !e.owns(r) {
+		slog.Debug("alert state machine skipped: another instance holds the leader lock", "rule", r.Name)
+		return
+	}
+	if typ := e.transition(r, hit, now); typ != "" {
+		e.fire(r, typ, value, now)
+	}
+}
+
+func (e *Evaluator) needsStateMachine(name string, hit bool) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return hit || e.lockedState(name).active
+}
+
+// transition 在锁内判定并推进状态机，返回需要投递的事件类型（空串表示无需动作）。
+func (e *Evaluator) transition(r Rule, hit bool, now time.Time) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st := e.lockedState(r.Name)
+	switch {
+	case st.active && !hit:
+		st.active = false
+		st.cooldownUntil = time.Time{}
+		return event.TypeAlertResolved
+	case hit && (!st.active || !now.Before(st.cooldownUntil)):
+		// 未触发或冷却结束仍命中：触发并刷新冷却。
+		st.active = true
+		st.cooldownUntil = now.Add(r.Cooldown)
+		st.triggeredAt = now
+		return event.TypeAlertTriggered
+	default:
+		return ""
+	}
+}
+
+// evaluateSlow 在冷却结束且期间无新的慢请求后，由 ticker 发一次恢复事件。
+func (e *Evaluator) evaluateSlow(r Rule, now time.Time) {
+	e.mu.Lock()
+	st := e.lockedState(r.Name)
+	ready := st.active && !now.Before(st.cooldownUntil)
+	e.mu.Unlock()
+	if !ready {
+		return
+	}
+	if !e.owns(r) {
+		slog.Debug("alert state machine skipped: another instance holds the leader lock", "rule", r.Name)
+		return
+	}
+	e.mu.Lock()
+	st = e.lockedState(r.Name)
+	if !st.active || now.Before(st.cooldownUntil) {
+		e.mu.Unlock()
+		return
+	}
+	st.active = false
+	st.cooldownUntil = time.Time{}
+	e.mu.Unlock()
+	e.fire(r, event.TypeAlertResolved, 0, now)
+}
+
+// OnRequest 是请求观测钩子：只做原子状态检查与非阻塞事件投递，不做任何 I/O。
+// 它只处理 slow_request；窗口规则与恢复判定由 ticker 负责。
+func (e *Evaluator) OnRequest(endpoint string, status int, d time.Duration) {
+	now := e.clock()
+	value := d.Seconds()
+	type pending struct {
+		rule  Rule
+		value float64
+	}
+	var fires []pending
+	e.mu.Lock()
+	for _, r := range e.rules {
+		if r.Kind != KindSlowRequest || r.Model != "" || r.ProviderModel != "" {
+			continue
+		}
+		if value < r.Threshold {
+			continue
+		}
+		st := e.lockedState(r.Name)
+		if st.active && now.Before(st.cooldownUntil) {
+			// 冷却期内的新慢请求：静默刷新冷却，不重复触发。
+			st.cooldownUntil = now.Add(r.Cooldown)
+			continue
+		}
+		st.active = true
+		st.cooldownUntil = now.Add(r.Cooldown)
+		st.triggeredAt = now
+		fires = append(fires, pending{rule: r, value: value})
+	}
+	e.mu.Unlock()
+	for _, f := range fires {
+		e.fire(f.rule, event.TypeAlertTriggered, f.value, now)
+	}
+}
+
+// fire 只由持锁者（或单机/即时路径）调用：翻转 gauge、递增计数并投递事件。
+func (e *Evaluator) fire(r Rule, typ string, value float64, now time.Time) {
+	switch typ {
+	case event.TypeAlertTriggered:
+		e.collector.alertState.WithLabelValues(r.Name).Set(1)
+		e.collector.alertsTriggered.WithLabelValues(r.Name).Inc()
+	case event.TypeAlertResolved:
+		e.collector.alertState.WithLabelValues(r.Name).Set(0)
+	}
+	at := now
+	if typ == event.TypeAlertResolved {
+		e.mu.Lock()
+		last := e.lockedState(r.Name).triggeredAt
+		e.mu.Unlock()
+		if !last.IsZero() {
+			at = last
+		}
+	}
+	e.emit(typ, e.payload(r, value, at))
+}
+
+// payload 只含结构化字段，不含请求内容、密钥与用户标识。
+func (e *Evaluator) payload(r Rule, value float64, at time.Time) map[string]any {
+	return map[string]any{
+		"rule":         r.Name,
+		"kind":         r.Kind,
+		"value":        value,
+		"threshold":    r.Threshold,
+		"window":       r.Window.String(),
+		"model":        r.Model,
+		"instance":     e.instance,
+		"triggered_at": at.UTC().Format(time.RFC3339),
+	}
+}
