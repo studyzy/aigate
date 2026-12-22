@@ -54,9 +54,9 @@ func Register(
 	m.HandleFunc("GET /admin/provider-models/{id}", handleGetModel(store))
 	m.HandleFunc("PUT /admin/provider-models/{id}", handleUpdateModel(store, src))
 	m.HandleFunc("DELETE /admin/provider-models/{id}", handleDeleteModel(store, src, guardrails))
-	m.HandleFunc("POST /admin/provider-models/{id}/connectivity", handleModelConnectivity(store))
-	m.HandleFunc("POST /admin/provider-models/discover", handleDiscoverModels(store))
-	m.HandleFunc("POST /admin/provider-models/probe-protocols", handleProbeProtocols(store))
+	m.HandleFunc("POST /admin/provider-models/{id}/connectivity", withoutAudit(handleModelConnectivity(store)))
+	m.HandleFunc("POST /admin/provider-models/discover", withoutAudit(handleDiscoverModels(store)))
+	m.HandleFunc("POST /admin/provider-models/probe-protocols", withoutAudit(handleProbeProtocols(store)))
 
 	m.HandleFunc("GET /admin/provider-models/{id}/prices", handleListModelPrices(store))
 	m.HandleFunc("POST /admin/provider-models/{id}/prices", handleCreateModelPrice(store, src))
@@ -79,7 +79,7 @@ func Register(
 	m.HandleFunc("GET /admin/service-models/{id}", handleGetServiceModel(store))
 	m.HandleFunc("PUT /admin/service-models/{id}", handleUpdateServiceModel(store))
 	m.HandleFunc("DELETE /admin/service-models/{id}", handleDeleteServiceModel(store, guardrails))
-	m.HandleFunc("POST /admin/service-models/{id}/preview", handlePreviewServiceModel(store))
+	m.HandleFunc("POST /admin/service-models/{id}/preview", withoutAudit(handlePreviewServiceModel(store)))
 	m.HandleFunc("GET /admin/service-models/{id}/targets", handleListServiceModelTargets(store))
 	m.HandleFunc("POST /admin/service-models/{id}/targets", handleCreateServiceModelTarget(store))
 	m.HandleFunc("PUT /admin/service-models/{id}/targets/{target_id}", handleUpdateServiceModelTarget(store))
@@ -132,6 +132,8 @@ func Register(
 		m.HandleFunc("GET /admin/request-logs/{$}", handleRequestLogDetail(logs))
 	}
 
+	m.HandleFunc("GET /admin/audit-logs", handleListAuditLogs(store))
+
 	m.HandleFunc("GET /admin/settings", handleGetSettings(store))
 	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src))
 
@@ -148,11 +150,11 @@ func Register(
 	if gw != nil {
 		m.HandleFunc("GET /admin/mcp/servers", handleListMCPServers(store))
 		m.HandleFunc("POST /admin/mcp/servers", handleCreateMCPServer(store, gw))
-		m.HandleFunc("POST /admin/mcp/servers/test", handleTestMCPServerForm(gw))
+		m.HandleFunc("POST /admin/mcp/servers/test", withoutAudit(handleTestMCPServerForm(gw)))
 		m.HandleFunc("GET /admin/mcp/servers/{id}", handleGetMCPServer(store))
 		m.HandleFunc("PUT /admin/mcp/servers/{id}", handleUpdateMCPServer(store, gw))
 		m.HandleFunc("DELETE /admin/mcp/servers/{id}", handleDeleteMCPServer(store, gw))
-		m.HandleFunc("POST /admin/mcp/servers/{id}/test", handleTestMCPServer(store, gw))
+		m.HandleFunc("POST /admin/mcp/servers/{id}/test", withoutAudit(handleTestMCPServer(store, gw)))
 		m.HandleFunc("GET /admin/mcp/servers/{id}/tools", handleMCPServerTools(store, gw))
 	}
 
@@ -168,9 +170,9 @@ func Register(
 	m.HandleFunc("DELETE /admin/guardrails/{id}", handleDeleteGuardrail(store, guardrails))
 	m.HandleFunc("GET /admin/guardrails/{id}/bindings", handleGetGuardrailBindings(store))
 	m.HandleFunc("PUT /admin/guardrails/{id}/bindings", handlePutGuardrailBindings(store, guardrails))
-	m.HandleFunc("POST /admin/guardrails/{id}/test", handleGuardrailTest(guardrails))
+	m.HandleFunc("POST /admin/guardrails/{id}/test", withoutAudit(handleGuardrailTest(guardrails)))
 	m.HandleFunc("GET /admin/guardrail-runs", handleGuardrailRuns(store))
 	m.HandleFunc("GET /admin/guardrail-runs/{id}", handleGuardrailRunDetail(store))
 
-	mux.Handle("/admin/", auth.RequireAdmin(store, m))
+	mux.Handle("/admin/", auth.RequireAdmin(store, withAudit(store, m)))
 }

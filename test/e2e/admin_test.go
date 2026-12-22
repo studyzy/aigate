@@ -474,8 +474,8 @@ func TestE2E_Admin_GroupQuotaOverride(t *testing.T) {
 	_, serviceModelID, downstreamName := newDownstream(t, gw.baseURL, openAIModelID, mock.URL()+"/v1",
 		"openai-completions", nil)
 
-	t.Run("7. group-level global quota override: the group's own rules apply and count per group", func(t *testing.T) {
-		// 组 G 显式全局规则（day=5）；站点保持默认不限 → 只有组规则生效。
+	t.Run("7. group shared quota: the group's own rules apply and count per group", func(t *testing.T) {
+		// 组 G 显式组预算（day=5）；站点保持默认不限 → 只有组预算生效。
 		g := struct{ ID int64 }{ID: createGroupWith(t, gw.baseURL, "m2-goverride", map[string]any{
 			"global_token_quota_rules": `[{"mode":"day","limit":5}]`,
 		})}
@@ -523,8 +523,8 @@ func TestE2E_Admin_GroupQuotaOverride(t *testing.T) {
 		if st != http.StatusTooManyRequests {
 			t.Fatalf("the group-override exceeding request expected 429, got %d, response: %s", st, b)
 		}
-		if !bytes.Contains(b, []byte("Global token quota exceeded")) {
-			t.Errorf("the 429 response should contain %q, response: %s", "Global token quota exceeded", b)
+		if !bytes.Contains(b, []byte("Group token quota exceeded")) {
+			t.Errorf("the 429 response should contain %q, response: %s", "Group token quota exceeded", b)
 		}
 	})
 }

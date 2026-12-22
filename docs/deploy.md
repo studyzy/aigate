@@ -694,3 +694,16 @@ are safe to re-run. SQLite picks up the new columns and tables from AutoMigrate 
 startup. The old binary tolerates the added columns (they have defaults). Existing
 historical usage is not backfilled into the new tables; queries spanning the upgrade date
 use `coverage_start` to indicate partial coverage.
+
+### Admin audit log schema upgrade (MySQL only)
+
+The admin operation audit log feature adds the `admin_audit_logs` table (append-only rows
+for `/admin/*` write requests). **On MySQL, run `sql/20261222-admin-audit-log.sql` before
+upgrading the binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261222-admin-audit-log.sql # admin_audit_logs table
+```
+
+The script contains only `CREATE TABLE IF NOT EXISTS` and is safe to re-run; no existing
+rows are rewritten. SQLite picks the table up from AutoMigrate at startup.

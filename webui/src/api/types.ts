@@ -107,10 +107,16 @@ export interface ProbeProtocolsResult {
   results: ProtocolProbe[];
 }
 
-/** PeakWindow 是一个高峰时段窗口；days 用 Go time.Weekday 编号（0=周日 … 6=周六）。 */
+/**
+ * PeakWindow 是一个高峰时段窗口。
+ * 普通窗口用 days 指定星期（Go time.Weekday 编号，0=周日 … 6=周六）；
+ * 工作日窗口用 workdays=true 表示周一至周五，不写 days。
+ */
 export interface PeakWindow {
-  /** 指窗口开始的那一天。 */
-  days: number[];
+  /** 指窗口开始的那一天；工作日窗口不写该字段。 */
+  days?: number[];
+  /** true 表示周一至周五，与 days 互斥。 */
+  workdays?: boolean;
   /** "HH:MM"；end <= start 表示跨午夜，"24:00" 合法。 */
   start: string;
   end: string;

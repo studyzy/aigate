@@ -35,18 +35,25 @@ type settingsResponse struct {
 	DefaultTokenQuotaRules string `json:"default_token_quota_rules"`
 	GlobalTokenQuotaRules  string `json:"global_token_quota_rules"`
 	GlobalQuotaScope       string `json:"global_quota_scope"`
-	UserKeyLimit           int    `json:"user_key_limit"`
+	// GlobalRPMLimit / GlobalTPMLimit / GlobalMaxParallelRequests 全站限流与并发上限（0 = 不限）。
+	GlobalRPMLimit            int `json:"global_rpm_limit"`
+	GlobalTPMLimit            int `json:"global_tpm_limit"`
+	GlobalMaxParallelRequests int `json:"global_max_parallel_requests"`
+	UserKeyLimit              int `json:"user_key_limit"`
 	// PlatformCurrency 平台结算币种（ISO 4217 三位大写，全局唯一）。
 	PlatformCurrency string `json:"platform_currency"`
 }
 
 // settingsUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
 type settingsUpdateRequest struct {
-	DefaultTokenQuotaRules *string `json:"default_token_quota_rules"`
-	GlobalTokenQuotaRules  *string `json:"global_token_quota_rules"`
-	GlobalQuotaScope       *string `json:"global_quota_scope"`
-	UserKeyLimit           *int    `json:"user_key_limit"`
-	PlatformCurrency       *string `json:"platform_currency"`
+	DefaultTokenQuotaRules    *string `json:"default_token_quota_rules"`
+	GlobalTokenQuotaRules     *string `json:"global_token_quota_rules"`
+	GlobalQuotaScope          *string `json:"global_quota_scope"`
+	GlobalRPMLimit            *int    `json:"global_rpm_limit"`
+	GlobalTPMLimit            *int    `json:"global_tpm_limit"`
+	GlobalMaxParallelRequests *int    `json:"global_max_parallel_requests"`
+	UserKeyLimit              *int    `json:"user_key_limit"`
+	PlatformCurrency          *string `json:"platform_currency"`
 }
 
 func handleGetSettings(store *model.Store) http.HandlerFunc {
@@ -100,6 +107,27 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			}
 			fields["user_key_limit"] = *req.UserKeyLimit
 		}
+		if req.GlobalRPMLimit != nil {
+			if *req.GlobalRPMLimit < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "global_rpm_limit must be >= 0")
+				return
+			}
+			fields["global_rpm_limit"] = *req.GlobalRPMLimit
+		}
+		if req.GlobalTPMLimit != nil {
+			if *req.GlobalTPMLimit < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "global_tpm_limit must be >= 0")
+				return
+			}
+			fields["global_tpm_limit"] = *req.GlobalTPMLimit
+		}
+		if req.GlobalMaxParallelRequests != nil {
+			if *req.GlobalMaxParallelRequests < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "global_max_parallel_requests must be >= 0")
+				return
+			}
+			fields["global_max_parallel_requests"] = *req.GlobalMaxParallelRequests
+		}
 		// 结算币种必须显式给出（空串不是「未配置」，而是非法值）。
 		if req.PlatformCurrency != nil {
 			currency, ok := normalizeCurrency(*req.PlatformCurrency)
@@ -111,7 +139,8 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 		}
 
 		// 先确保单例设置行存在（model 层的更新不做 upsert，否则首次 PUT 会静默丢弃）。
-		if _, err := store.GetSettings(r.Context()); err != nil {
+		before, err := store.GetSettings(r.Context())
+		if err != nil {
 			writeInternalError(w, err)
 			return
 		}
@@ -120,6 +149,8 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			writeInternalError(w, err)
 			return
 		}
+		setAudit(r, auditActionUpdate, auditResourceSettings, 0, "settings",
+			settingsAuditChanges(before, st)...)
 		// 结算币种是独立缓存的；其余字段变更时该失效是无害的幂等操作。
 		if req.PlatformCurrency != nil {
 			invalidatePlatformCurrency(src)
@@ -130,11 +161,14 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 
 func toSettingsResponse(st *model.Setting) settingsResponse {
 	return settingsResponse{
-		DefaultTokenQuotaRules: st.DefaultTokenQuotaRules,
-		GlobalTokenQuotaRules:  st.GlobalTokenQuotaRules,
-		GlobalQuotaScope:       st.GlobalQuotaScope,
-		UserKeyLimit:           st.UserKeyLimit,
-		PlatformCurrency:       st.PlatformCurrency,
+		DefaultTokenQuotaRules:    st.DefaultTokenQuotaRules,
+		GlobalTokenQuotaRules:     st.GlobalTokenQuotaRules,
+		GlobalQuotaScope:          st.GlobalQuotaScope,
+		GlobalRPMLimit:            st.GlobalRPMLimit,
+		GlobalTPMLimit:            st.GlobalTPMLimit,
+		GlobalMaxParallelRequests: st.GlobalMaxParallelRequests,
+		UserKeyLimit:              st.UserKeyLimit,
+		PlatformCurrency:          st.PlatformCurrency,
 	}
 }
 
@@ -156,4 +190,66 @@ func normalizeRulesJSON(name, raw string) (string, error) {
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	return normalized, nil
+}
+
+// settingsAuditChanges 逐字段比较更新前后的全局设置，只记录实际变化项。
+func settingsAuditChanges(before, after *model.Setting) []auditChange {
+	changes := make([]auditChange, 0, 8)
+	if before.DefaultTokenQuotaRules != after.DefaultTokenQuotaRules {
+		changes = append(changes, auditChange{
+			Field:  "default_token_quota_rules",
+			Before: before.DefaultTokenQuotaRules,
+			After:  after.DefaultTokenQuotaRules,
+		})
+	}
+	if before.GlobalTokenQuotaRules != after.GlobalTokenQuotaRules {
+		changes = append(changes, auditChange{
+			Field:  "global_token_quota_rules",
+			Before: before.GlobalTokenQuotaRules,
+			After:  after.GlobalTokenQuotaRules,
+		})
+	}
+	if before.GlobalQuotaScope != after.GlobalQuotaScope {
+		changes = append(changes, auditChange{
+			Field:  "global_quota_scope",
+			Before: before.GlobalQuotaScope,
+			After:  after.GlobalQuotaScope,
+		})
+	}
+	if before.GlobalRPMLimit != after.GlobalRPMLimit {
+		changes = append(changes, auditChange{
+			Field:  "global_rpm_limit",
+			Before: before.GlobalRPMLimit,
+			After:  after.GlobalRPMLimit,
+		})
+	}
+	if before.GlobalTPMLimit != after.GlobalTPMLimit {
+		changes = append(changes, auditChange{
+			Field:  "global_tpm_limit",
+			Before: before.GlobalTPMLimit,
+			After:  after.GlobalTPMLimit,
+		})
+	}
+	if before.GlobalMaxParallelRequests != after.GlobalMaxParallelRequests {
+		changes = append(changes, auditChange{
+			Field:  "global_max_parallel_requests",
+			Before: before.GlobalMaxParallelRequests,
+			After:  after.GlobalMaxParallelRequests,
+		})
+	}
+	if before.UserKeyLimit != after.UserKeyLimit {
+		changes = append(changes, auditChange{
+			Field:  "user_key_limit",
+			Before: before.UserKeyLimit,
+			After:  after.UserKeyLimit,
+		})
+	}
+	if before.PlatformCurrency != after.PlatformCurrency {
+		changes = append(changes, auditChange{
+			Field:  "platform_currency",
+			Before: before.PlatformCurrency,
+			After:  after.PlatformCurrency,
+		})
+	}
+	return changes
 }

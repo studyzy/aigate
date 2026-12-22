@@ -398,6 +398,15 @@ func (s *Store) ListCurrencyRates(ctx context.Context, from, to string) ([]Curre
 	return rates, nil
 }
 
+// GetCurrencyRate 按 ID 读取一条汇率快照。
+func (s *Store) GetCurrencyRate(ctx context.Context, id uint) (*CurrencyRate, error) {
+	var rate CurrencyRate
+	if err := s.db.WithContext(ctx).First(&rate, id).Error; err != nil {
+		return nil, fmt.Errorf("get currency rate: %w", err)
+	}
+	return &rate, nil
+}
+
 // DeleteCurrencyRate 按 ID 删除一条汇率快照（删除不存在的行不算错误）。
 func (s *Store) DeleteCurrencyRate(ctx context.Context, id uint) error {
 	if err := s.db.WithContext(ctx).Delete(&CurrencyRate{}, id).Error; err != nil {

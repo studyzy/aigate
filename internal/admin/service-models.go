@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -305,6 +306,8 @@ func handleCreateServiceModel(store *model.Store) http.HandlerFunc {
 			writeServiceModelError(w, err)
 			return
 		}
+		setAudit(r, auditActionCreate, auditResourceServiceModel, m.ID, serviceModelAuditName(m),
+			serviceModelCreateAuditChanges(m)...)
 		httpx.WriteJSON(w, http.StatusCreated, toServiceModelResponse(m))
 	}
 }
@@ -389,6 +392,8 @@ func handleUpdateServiceModel(store *model.Store) http.HandlerFunc {
 			writeServiceModelError(w, err)
 			return
 		}
+		setAudit(r, auditActionUpdate, auditResourceServiceModel, updated.ID, serviceModelAuditName(updated),
+			serviceModelUpdateAuditChanges(current, updated)...)
 		httpx.WriteJSON(w, http.StatusOK, toServiceModelResponse(updated))
 	}
 }
@@ -404,10 +409,16 @@ func handleDeleteServiceModel(store *model.Store, eng *guardrail.Engine) http.Ha
 		if !ok {
 			return
 		}
+		target, err := store.GetServiceModel(r.Context(), id)
+		if err != nil {
+			writeServiceModelError(w, err)
+			return
+		}
 		if err := store.DeleteServiceModel(r.Context(), id); err != nil {
 			writeServiceModelError(w, err)
 			return
 		}
+		setAudit(r, auditActionDelete, auditResourceServiceModel, target.ID, serviceModelAuditName(target))
 		if !reloadGuardrails(w, r, eng) {
 			return
 		}
@@ -541,6 +552,8 @@ func handleCreateServiceModelTarget(store *model.Store) http.HandlerFunc {
 			writeServiceModelTargetError(w, err)
 			return
 		}
+		setAudit(r, auditActionCreate, auditResourceServiceModelTarget, target.ID,
+			serviceModelTargetAuditName(serviceModelID, target.ID), serviceModelTargetCreateAuditChanges(target)...)
 		httpx.WriteJSON(w, http.StatusCreated, toServiceModelTargetResponse(target))
 	}
 }
@@ -618,6 +631,9 @@ func handleUpdateServiceModelTarget(store *model.Store) http.HandlerFunc {
 			writeServiceModelTargetError(w, err)
 			return
 		}
+		setAudit(r, auditActionUpdate, auditResourceServiceModelTarget, updated.ID,
+			serviceModelTargetAuditName(serviceModelID, updated.ID),
+			serviceModelTargetUpdateAuditChanges(current, updated)...)
 		httpx.WriteJSON(w, http.StatusOK, toServiceModelTargetResponse(updated))
 	}
 }
@@ -650,11 +666,109 @@ func handleDeleteServiceModelTarget(store *model.Store, eng *guardrail.Engine) h
 			writeServiceModelTargetError(w, err)
 			return
 		}
+		setAudit(r, auditActionDelete, auditResourceServiceModelTarget, current.ID,
+			serviceModelTargetAuditName(serviceModelID, current.ID))
 		if !reloadGuardrails(w, r, eng) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// serviceModelAuditName 返回下游模型的审计标识（展示名优先）。
+func serviceModelAuditName(m *model.AIModel) string {
+	if m == nil {
+		return ""
+	}
+	if m.Name != "" {
+		return m.Name
+	}
+	return m.DisplayName
+}
+
+// serviceModelCreateAuditChanges 描述新建下游模型的初始可配置字段（Before 恒为 nil）。
+func serviceModelCreateAuditChanges(m *model.AIModel) []auditChange {
+	return []auditChange{
+		{Field: "name", Before: nil, After: m.Name},
+		{Field: "display_name", Before: nil, After: m.DisplayName},
+		{Field: "description", Before: nil, After: m.Description},
+		{Field: "enabled", Before: nil, After: m.Enabled},
+		{Field: "routing_strategy", Before: nil, After: m.RoutingStrategy},
+		{Field: "routing_strategy_args", Before: nil, After: m.RoutingStrategyArgs},
+		{Field: "classification_frequency", Before: nil, After: m.ClassificationFrequency},
+		{Field: "context_window", Before: nil, After: m.ContextWindow},
+		{Field: "max_output_tokens", Before: nil, After: m.MaxOutputTokens},
+		{Field: "supports_image", Before: nil, After: m.SupportsImage},
+		{Field: "effort_levels", Before: nil, After: model.SplitEffortLevels(m.EffortLevels)},
+	}
+}
+
+// serviceModelUpdateAuditChanges 只记录更新前后实际发生变化的字段。
+func serviceModelUpdateAuditChanges(before, after *model.AIModel) []auditChange {
+	if before == nil || after == nil {
+		return nil
+	}
+	changes := make([]auditChange, 0, 11)
+	add := func(field string, b, a any, changed bool) {
+		if changed {
+			changes = append(changes, auditChange{Field: field, Before: b, After: a})
+		}
+	}
+	add("name", before.Name, after.Name, before.Name != after.Name)
+	add("display_name", before.DisplayName, after.DisplayName, before.DisplayName != after.DisplayName)
+	add("description", before.Description, after.Description, before.Description != after.Description)
+	add("enabled", before.Enabled, after.Enabled, before.Enabled != after.Enabled)
+	add("routing_strategy", before.RoutingStrategy, after.RoutingStrategy,
+		before.RoutingStrategy != after.RoutingStrategy)
+	add("routing_strategy_args", before.RoutingStrategyArgs, after.RoutingStrategyArgs,
+		before.RoutingStrategyArgs != after.RoutingStrategyArgs)
+	add("classification_frequency", before.ClassificationFrequency, after.ClassificationFrequency,
+		before.ClassificationFrequency != after.ClassificationFrequency)
+	add("context_window", before.ContextWindow, after.ContextWindow,
+		before.ContextWindow != after.ContextWindow)
+	add("max_output_tokens", before.MaxOutputTokens, after.MaxOutputTokens,
+		before.MaxOutputTokens != after.MaxOutputTokens)
+	add("supports_image", before.SupportsImage, after.SupportsImage,
+		before.SupportsImage != after.SupportsImage)
+	beforeEffort := model.SplitEffortLevels(before.EffortLevels)
+	afterEffort := model.SplitEffortLevels(after.EffortLevels)
+	add("effort_levels", beforeEffort, afterEffort, !slices.Equal(beforeEffort, afterEffort))
+	return changes
+}
+
+// serviceModelTargetAuditName 返回关联边的审计标识。
+func serviceModelTargetAuditName(serviceModelID, targetID uint) string {
+	return fmt.Sprintf("service_model:%d/target:%d", serviceModelID, targetID)
+}
+
+// serviceModelTargetCreateAuditChanges 描述新建关联边的初始字段（Before 恒为 nil）。
+func serviceModelTargetCreateAuditChanges(t *model.AIModelTarget) []auditChange {
+	return []auditChange{
+		{Field: "provider_model_id", Before: nil, After: t.UpstreamID},
+		{Field: "scope", Before: nil, After: t.Scope},
+		{Field: "scope_id", Before: nil, After: t.ScopeID},
+		{Field: "priority", Before: nil, After: t.Priority},
+		{Field: "enabled", Before: nil, After: t.Enabled},
+	}
+}
+
+// serviceModelTargetUpdateAuditChanges 只记录关联边实际发生变化的字段。
+func serviceModelTargetUpdateAuditChanges(before, after *model.AIModelTarget) []auditChange {
+	if before == nil || after == nil {
+		return nil
+	}
+	changes := make([]auditChange, 0, 5)
+	add := func(field string, b, a any, changed bool) {
+		if changed {
+			changes = append(changes, auditChange{Field: field, Before: b, After: a})
+		}
+	}
+	add("provider_model_id", before.UpstreamID, after.UpstreamID, before.UpstreamID != after.UpstreamID)
+	add("scope", before.Scope, after.Scope, before.Scope != after.Scope)
+	add("scope_id", before.ScopeID, after.ScopeID, before.ScopeID != after.ScopeID)
+	add("priority", before.Priority, after.Priority, before.Priority != after.Priority)
+	add("enabled", before.Enabled, after.Enabled, before.Enabled != after.Enabled)
+	return changes
 }
 
 // validateServiceModelFields 做结构性校验并调用策略的语义校验；失败时已写出 400。

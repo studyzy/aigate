@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **109 个端点** 变成 **109 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **110 个端点** 变成 **110 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -79,7 +79,7 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 `--help` 可写为 `-h`。`self` 的两个子组 `usage`、`keys` 需要再取一级动作，因此命令名是
 三个 token（如 `self usage summary`、`self keys list`）。
 
-## 3. 命令总表（109 条）
+## 3. 命令总表（110 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -196,11 +196,12 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 | 107 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
 | 108 | `usage dashboard` | `GET /admin/usage/dashboard` → GET `/admin/usage/dashboard` | `aigatectl usage dashboard --group-by model` |
 | 109 | `metrics` | `GET /metrics` → GET `/metrics` | `aigatectl metrics` |
+| 110 | `audit-logs list` | `GET /admin/audit-logs` → GET `/admin/audit-logs` | `aigatectl audit-logs list` |
 
 `health` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl metrics`）：
 `health` 不需要任何凭据，`metrics` 使用 admin token；其余命令为
 `<resource> <command>` 两级（`self` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 109 条 HTTP 命令。
+不计入这 110 条 HTTP 命令。
 
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>` 与 `request-logs get --id <id>` 是字符串路径段，`calendar
@@ -210,7 +211,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 
 ## 4. 查询参数（query flag）
 
-只有下列 22 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
+只有下列 23 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
 发送时转换为下划线形式（如 `--group-by` → `group_by`）；值不做业务校验，交给服务端。
 
 | CLI 命令 | 方法 · 路径 | 允许的 query flag |
@@ -234,6 +235,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` | `--user-id` |
 | `self keys usage` | `GET /api/user/keys/{id}/usage` | `--start`, `--end`, `--user-id` |
 | `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--provider-model-id`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
+| `audit-logs list` | `GET /admin/audit-logs` | `--actor-id`, `--action`, `--resource-type`, `--resource-id`, `--start`, `--end`, `--page`, `--page-size` |
 | `mcp list` | `GET /admin/mcp/servers` | `--enabled`, `--keyword` |
 | `guardrail-runs list` | `GET /admin/guardrail-runs` | `--request-id`, `--guardrail-id`, `--action`, `--start`, `--end`, `--page`, `--page-size` |
 | `guardrails templates` | `GET /admin/guardrails/templates` | `--lang` |
@@ -242,7 +244,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 
 - `--group-by` 出现在 `usage summary`、`usage dashboard` 与 `self usage summary` 三条命令上。
 - `--page` / `--page-size` 出现在 `usage logs`、`self usage logs`、`webhooks deliveries`、
-  `request-logs list` 与 `guardrail-runs list` 上。
+  `request-logs list`、`audit-logs list` 与 `guardrail-runs list` 上。
 - `--format` 只出现在 `usage export` 上。
 - `--endpoint` / `--sort` / `--order` / `--limit` / `--offset` 只出现在 `usage dashboard` 上；`--limit` 缺省 50（上限 500），`--offset` 缺省 0。
 - `--agent` 只出现在 `usage dashboard` 上；按请求 `User-Agent` 归一化出的智能体（如 `codex`、`dsh`）过滤，仅与 `--group-by agent` 或 `--group-by date` 组合时有效（两者均可再带 `--endpoint`），其他组合返回 400。`--agent ""` 匹配未知智能体。

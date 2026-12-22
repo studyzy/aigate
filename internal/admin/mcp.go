@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -103,6 +104,8 @@ func handleCreateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			writeMCPMutationError(w, err)
 			return
 		}
+		setAudit(r, auditActionCreate, auditResourceMCPServer, srv.ID, srv.Name,
+			mcpServerCreateAuditChanges(srv)...)
 		// enabled 带 default 标签，显式 false 在 INSERT 时会被 GORM 跳过，创建后补一次定向更新。
 		if req.Enabled != nil && !*req.Enabled {
 			updated, err := store.UpdateMCPServer(r.Context(), srv.ID, map[string]any{"enabled": false})
@@ -111,6 +114,8 @@ func handleCreateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 				return
 			}
 			srv = updated
+			setAudit(r, auditActionCreate, auditResourceMCPServer, srv.ID, srv.Name,
+				mcpServerCreateAuditChanges(srv)...)
 		}
 		if err := reloadMCPRegistry(r.Context(), gw); err != nil {
 			writeInternalError(w, err)
@@ -150,7 +155,8 @@ func handleUpdateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if _, err := store.GetMCPServer(r.Context(), id); err != nil {
+		before, err := store.GetMCPServer(r.Context(), id)
+		if err != nil {
 			writeLookupError(w, err, "mcp server")
 			return
 		}
@@ -164,6 +170,8 @@ func handleUpdateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			writeMCPMutationError(w, err)
 			return
 		}
+		setAudit(r, auditActionUpdate, auditResourceMCPServer, srv.ID, srv.Name,
+			mcpServerUpdateAuditChanges(before, srv, fields)...)
 		if err := reloadMCPRegistry(r.Context(), gw); err != nil {
 			writeInternalError(w, err)
 			return
@@ -180,7 +188,8 @@ func handleDeleteMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			httpx.WriteError(w, http.StatusBadRequest, "invalid mcp server id")
 			return
 		}
-		if _, err := store.GetMCPServer(r.Context(), id); err != nil {
+		target, err := store.GetMCPServer(r.Context(), id)
+		if err != nil {
 			writeLookupError(w, err, "mcp server")
 			return
 		}
@@ -188,6 +197,7 @@ func handleDeleteMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			writeInternalError(w, err)
 			return
 		}
+		setAudit(r, auditActionDelete, auditResourceMCPServer, target.ID, target.Name)
 		if err := reloadMCPRegistry(r.Context(), gw); err != nil {
 			writeInternalError(w, err)
 			return
@@ -466,4 +476,51 @@ func reloadMCPRegistry(ctx context.Context, gw *mcp.Gateway) error {
 	}
 	gw.InvalidateCatalog()
 	return nil
+}
+
+// mcpServerCreateAuditChanges 描述新建 MCP 服务器的可配置字段；custom_headers 只记掩码，url 交给脱敏器。
+func mcpServerCreateAuditChanges(srv *model.MCPServer) []auditChange {
+	return []auditChange{
+		{Field: "name", Before: nil, After: srv.Name},
+		{Field: "alias", Before: nil, After: srv.Alias},
+		{Field: "description", Before: nil, After: srv.Description},
+		{Field: "transport", Before: nil, After: srv.Transport},
+		{Field: "url", Before: nil, After: srv.URL},
+		{Field: "auth_mode", Before: nil, After: srv.AuthMode},
+		{Field: "credential_id", Before: nil, After: srv.CredentialID},
+		{Field: "custom_headers", Before: nil, After: "***"},
+		{Field: "tool_allowlist", Before: nil, After: jsonListAuditValue(srv.ToolAllowlist)},
+		{Field: "tool_denylist", Before: nil, After: jsonListAuditValue(srv.ToolDenylist)},
+		{Field: "timeout_seconds", Before: nil, After: srv.TimeoutSeconds},
+		{Field: "enabled", Before: nil, After: srv.Enabled},
+	}
+}
+
+// mcpServerUpdateAuditChanges 只记录本次请求实际变更的字段；custom_headers 只记掩码。
+func mcpServerUpdateAuditChanges(before, after *model.MCPServer, fields map[string]any) []auditChange {
+	changes := make([]auditChange, 0, len(fields))
+	add := func(column string, beforeValue, afterValue any) {
+		if _, ok := fields[column]; !ok {
+			return
+		}
+		if reflect.DeepEqual(beforeValue, afterValue) {
+			return
+		}
+		changes = append(changes, auditChange{Field: column, Before: beforeValue, After: afterValue})
+	}
+	add("name", before.Name, after.Name)
+	add("alias", before.Alias, after.Alias)
+	add("description", before.Description, after.Description)
+	add("transport", before.Transport, after.Transport)
+	add("url", before.URL, after.URL)
+	add("auth_mode", before.AuthMode, after.AuthMode)
+	add("credential_id", before.CredentialID, after.CredentialID)
+	if _, ok := fields["custom_headers"]; ok && before.CustomHeaders != after.CustomHeaders {
+		changes = append(changes, auditChange{Field: "custom_headers", Before: "***", After: "***"})
+	}
+	add("tool_allowlist", jsonListAuditValue(before.ToolAllowlist), jsonListAuditValue(after.ToolAllowlist))
+	add("tool_denylist", jsonListAuditValue(before.ToolDenylist), jsonListAuditValue(after.ToolDenylist))
+	add("timeout_seconds", before.TimeoutSeconds, after.TimeoutSeconds)
+	add("enabled", before.Enabled, after.Enabled)
+	return changes
 }

@@ -27,13 +27,17 @@ type memBucket struct {
 
 // memoryLimiter 是进程内实现；仅在单实例有效。
 type memoryLimiter struct {
-	mu      sync.Mutex
-	buckets map[string]*memBucket
+	mu       sync.Mutex
+	buckets  map[string]*memBucket
+	parallel map[string]map[string]time.Time // scope key → leaseID → 过期时间
 }
 
 // NewMemory 创建进程内固定窗口限流器。
 func NewMemory() Limiter {
-	return &memoryLimiter{buckets: make(map[string]*memBucket)}
+	return &memoryLimiter{
+		buckets:  make(map[string]*memBucket),
+		parallel: make(map[string]map[string]time.Time),
+	}
 }
 
 // Reserve 先对局部快照检查全部 scope，通过后才写入真实桶。
@@ -121,5 +125,93 @@ func (m *memoryLimiter) Snapshot(ctx context.Context, scopes []Scope, now time.T
 
 // Close 无资源需要释放。
 func (m *memoryLimiter) Close() error {
+	return nil
+}
+
+// pruneParallelLocked 清除 scope 下已过期的租约并返回存活租约；调用方须持有 m.mu。
+func (m *memoryLimiter) pruneParallelLocked(key string, now time.Time) map[string]time.Time {
+	leases := m.parallel[key]
+	for id, expiresAt := range leases {
+		if !now.Before(expiresAt) {
+			delete(leases, id)
+		}
+	}
+	if len(leases) == 0 {
+		delete(m.parallel, key)
+		return nil
+	}
+	return leases
+}
+
+// AcquireParallel 先清理过期租约并检查全部 scope，通过后才在所有 scope 上占用。
+func (m *memoryLimiter) AcquireParallel(ctx context.Context, scopes []ParallelScope, leaseID string, now time.Time) (ParallelDecision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	expiresAt := now.Add(ParallelLeaseTTL)
+	// 阶段一：只检查，不写任何租约。
+	for _, s := range scopes {
+		if s.Limit <= 0 {
+			continue
+		}
+		leases := m.pruneParallelLocked(s.Key, now)
+		if len(leases) >= s.Limit {
+			return ParallelDecision{
+				Scope: s.Key,
+				Class: s.Class,
+				Limit: s.Limit,
+				Used:  len(leases),
+			}, nil
+		}
+	}
+
+	// 阶段二：全部通过后才应用新租约。
+	for _, s := range scopes {
+		if s.Limit <= 0 {
+			continue
+		}
+		leases := m.parallel[s.Key]
+		if leases == nil {
+			leases = make(map[string]time.Time)
+			m.parallel[s.Key] = leases
+		}
+		leases[leaseID] = expiresAt
+	}
+	return ParallelDecision{Allowed: true}, nil
+}
+
+// RefreshParallel 只续期仍存活的租约；已过期或从未占用的租约不会新建。
+func (m *memoryLimiter) RefreshParallel(ctx context.Context, scopes []ParallelScope, leaseID string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	expiresAt := now.Add(ParallelLeaseTTL)
+	for _, s := range scopes {
+		leases := m.pruneParallelLocked(s.Key, now)
+		if leases == nil {
+			continue
+		}
+		if _, ok := leases[leaseID]; ok {
+			leases[leaseID] = expiresAt
+		}
+	}
+	return nil
+}
+
+// ReleaseParallel 移除租约；缺失的 scope 或租约视为成功。
+func (m *memoryLimiter) ReleaseParallel(ctx context.Context, scopes []ParallelScope, leaseID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, s := range scopes {
+		leases, ok := m.parallel[s.Key]
+		if !ok {
+			continue
+		}
+		delete(leases, leaseID)
+		if len(leases) == 0 {
+			delete(m.parallel, s.Key)
+		}
+	}
 	return nil
 }

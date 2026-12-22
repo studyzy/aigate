@@ -90,6 +90,8 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"guardrails": true, "guardrail_bindings": true, "guardrail_runs": true,
 			"ai_model_targets": true, "api_key_service_models": true,
 			"api_key_model_rate_limits": true,
+			"admin_audit_logs":          true,
+			"quota_soft_alerts":         true,
 		}
 		rows, err := freshDBHandle.Query("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
 		if err != nil {
@@ -183,6 +185,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"guardrails", "guardrail_bindings", "guardrail_runs",
 			"ai_model_targets", "api_key_service_models",
 			"api_key_model_rate_limits",
+			"admin_audit_logs",
 		} {
 			rows, err := freshDBHandle.Query("SELECT * FROM `" + table + "` LIMIT 0")
 			if err != nil {

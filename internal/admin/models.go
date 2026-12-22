@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -221,6 +222,9 @@ func handleCreateModel(store *model.Store, src *billing.StoreSource) http.Handle
 		}
 		// 新模型的计价配置即刻对数据面生效（没有自动失效钩子）。
 		invalidateModel(src, m.ID)
+		// 审计：记录新建模型的关键可配置字段。
+		setAudit(r, auditActionCreate, auditResourceProviderModel, m.ID, providerModelAuditName(m),
+			providerModelCreateAuditChanges(m)...)
 		httpx.WriteJSON(w, http.StatusCreated, toModelResponse(m))
 	}
 }
@@ -349,6 +353,9 @@ func handleUpdateModel(store *model.Store, src *billing.StoreSource) http.Handle
 		}
 		// 任何字段变更都失效该模型的计价缓存（幂等：未改计价字段时只是多读一次库）。
 		invalidateModel(src, id)
+		// 审计：只记录更新前后实际发生变化的字段。
+		setAudit(r, auditActionUpdate, auditResourceProviderModel, m.ID, providerModelAuditName(m),
+			providerModelUpdateAuditChanges(before, m)...)
 		resp, err := toModelResponseWithPrice(r, store, m)
 		if err != nil {
 			writeInternalError(w, err)
@@ -369,7 +376,8 @@ func handleDeleteModel(store *model.Store, src *billing.StoreSource, eng *guardr
 			httpx.WriteError(w, http.StatusBadRequest, "invalid model id")
 			return
 		}
-		if _, err := store.GetProviderModel(r.Context(), id); err != nil {
+		target, err := store.GetProviderModel(r.Context(), id)
+		if err != nil {
 			writeLookupError(w, err, "model")
 			return
 		}
@@ -386,6 +394,8 @@ func handleDeleteModel(store *model.Store, src *billing.StoreSource, eng *guardr
 		}
 		// 价目快照随模型同事务删除，计价缓存没有自动失效钩子。
 		invalidateModel(src, id)
+		// 审计：使用删除前读取到的实体标识；删除类 changes 为空数组。
+		setAudit(r, auditActionDelete, auditResourceProviderModel, target.ID, providerModelAuditName(target))
 		if !reloadGuardrails(w, r, eng) {
 			return
 		}
@@ -733,4 +743,113 @@ func writeLookupError(w http.ResponseWriter, err error, name string) {
 		return
 	}
 	writeInternalError(w, err)
+}
+
+// providerModelAuditName 返回上游模型的审计标识：优先展示名，其次 provider/model_id。
+func providerModelAuditName(m *model.AIModel) string {
+	if m == nil {
+		return ""
+	}
+	if m.ModelName != "" {
+		return m.ModelName
+	}
+	return m.Provider + "/" + m.ModelID
+}
+
+// providerModelGroupAuditName 返回模型组的审计标识：provider/model_id。
+func providerModelGroupAuditName(m *model.AIModel) string {
+	if m == nil {
+		return ""
+	}
+	return m.Provider + "/" + m.ModelID
+}
+
+// providerModelCreateAuditChanges 描述新建上游模型的初始可配置字段（Before 恒为 nil）。
+func providerModelCreateAuditChanges(m *model.AIModel) []auditChange {
+	changes := []auditChange{
+		{Field: "provider", Before: nil, After: m.Provider},
+		{Field: "model_id", Before: nil, After: m.ModelID},
+		{Field: "model_name", Before: nil, After: m.ModelName},
+		{Field: "url", Before: nil, After: m.URL},
+		{Field: "credential_id", Before: nil, After: m.CredentialID},
+		{Field: "protocol_types", Before: nil, After: []string(m.Protocols)},
+		{Field: "billing_mode", Before: nil, After: m.BillingMode},
+		{Field: "quota_day", Before: nil, After: m.QuotaDay},
+		{Field: "rpm_limit", Before: nil, After: m.RPMLimit},
+		{Field: "tpm_limit", Before: nil, After: m.TPMLimit},
+		{Field: "enabled", Before: nil, After: m.Enabled},
+		{Field: "currency", Before: nil, After: m.Currency},
+		{Field: "enable_peak_pricing", Before: nil, After: m.EnablePeakPricing},
+		{Field: "use_upstream_cost", Before: nil, After: m.UseUpstreamCost},
+		{Field: "context_window", Before: nil, After: m.ContextWindow},
+		{Field: "max_output_tokens", Before: nil, After: m.MaxOutputTokens},
+		{Field: "supports_image", Before: nil, After: m.SupportsImage},
+		{Field: "effort_levels", Before: nil, After: model.SplitEffortLevels(m.EffortLevels)},
+	}
+	if m.CompatOptions != "" && m.CompatOptions != "{}" {
+		changes = append(changes, auditChange{Field: "compat_options", Before: nil, After: m.CompatOptions})
+	}
+	if m.CustomHTTPHeaders != "" && m.CustomHTTPHeaders != "{}" {
+		changes = append(changes, auditChange{Field: "custom_http_headers", Before: nil, After: m.CustomHTTPHeaders})
+	}
+	return changes
+}
+
+// providerModelUpdateAuditChanges 只记录更新前后实际发生变化的模型字段。
+func providerModelUpdateAuditChanges(before, after *model.AIModel) []auditChange {
+	if before == nil || after == nil {
+		return nil
+	}
+	changes := make([]auditChange, 0, 8)
+	add := func(field string, b, a any, changed bool) {
+		if changed {
+			changes = append(changes, auditChange{Field: field, Before: b, After: a})
+		}
+	}
+	add("provider", before.Provider, after.Provider, before.Provider != after.Provider)
+	add("model_id", before.ModelID, after.ModelID, before.ModelID != after.ModelID)
+	add("model_name", before.ModelName, after.ModelName, before.ModelName != after.ModelName)
+	add("url", before.URL, after.URL, before.URL != after.URL)
+	add("credential_id", before.CredentialID, after.CredentialID, before.CredentialID != after.CredentialID)
+	add("protocol_types", []string(before.Protocols), []string(after.Protocols),
+		!slices.Equal(before.Protocols, after.Protocols))
+	add("billing_mode", before.BillingMode, after.BillingMode, before.BillingMode != after.BillingMode)
+	add("quota_day", before.QuotaDay, after.QuotaDay, before.QuotaDay != after.QuotaDay)
+	add("rpm_limit", before.RPMLimit, after.RPMLimit, before.RPMLimit != after.RPMLimit)
+	add("tpm_limit", before.TPMLimit, after.TPMLimit, before.TPMLimit != after.TPMLimit)
+	add("enabled", before.Enabled, after.Enabled, before.Enabled != after.Enabled)
+	add("currency", before.Currency, after.Currency, before.Currency != after.Currency)
+	add("enable_peak_pricing", before.EnablePeakPricing, after.EnablePeakPricing,
+		before.EnablePeakPricing != after.EnablePeakPricing)
+	add("use_upstream_cost", before.UseUpstreamCost, after.UseUpstreamCost,
+		before.UseUpstreamCost != after.UseUpstreamCost)
+	add("context_window", before.ContextWindow, after.ContextWindow, before.ContextWindow != after.ContextWindow)
+	add("max_output_tokens", before.MaxOutputTokens, after.MaxOutputTokens,
+		before.MaxOutputTokens != after.MaxOutputTokens)
+	add("supports_image", before.SupportsImage, after.SupportsImage, before.SupportsImage != after.SupportsImage)
+	effortBefore := model.SplitEffortLevels(before.EffortLevels)
+	effortAfter := model.SplitEffortLevels(after.EffortLevels)
+	add("effort_levels", effortBefore, effortAfter, !slices.Equal(effortBefore, effortAfter))
+	add("compat_options", before.CompatOptions, after.CompatOptions,
+		before.CompatOptions != after.CompatOptions)
+	add("custom_http_headers", before.CustomHTTPHeaders, after.CustomHTTPHeaders,
+		before.CustomHTTPHeaders != after.CustomHTTPHeaders)
+	return changes
+}
+
+// providerModelGroupUpdateAuditChanges 只比较组级字段：PUT /admin/provider-model-groups/{id}
+// 允许路径使用组内任意变体行，而变体行的 url/credential_id/enabled 与代表行天然不同，
+// 若按整行对比，仅改 model_name 的请求也会记录虚假的变体字段差异。
+func providerModelGroupUpdateAuditChanges(before, after *model.AIModel) []auditChange {
+	changes := providerModelUpdateAuditChanges(before, after)
+	out := make([]auditChange, 0, len(changes))
+	for _, change := range changes {
+		switch change.Field {
+		case "url", "credential_id", "enabled":
+			continue
+		default:
+			out = append(out, change)
+		}
+	}
+	return out
 }

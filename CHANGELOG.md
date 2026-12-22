@@ -37,6 +37,18 @@ any candidate set; rebuild the database from the updated `sql/init.sql` when upg
   `alert.triggered` / `alert.resolved` through the existing signed webhook channel.
   `aigatectl metrics` wraps the endpoint with the admin token; `docs/prometheus-alert-rules.yaml`
   provides cluster-level error-rate and P99-latency rule examples.
+- **Admin audit log API and CLI.** New `GET /admin/audit-logs` returns the append-only audit log
+  (`admin_audit_logs`) of admin-plane write operations: actor, action, resource, method/path,
+  status code, client IP and field-level before/after changes with secrets, tokens, header maps
+  and credential-bearing URLs redacted. Query filters cover `actor_id`, `action`,
+  `resource_type`, `resource_id`, `start`/`end` and pagination; `aigatectl audit-logs list`
+  wraps the endpoint. MySQL upgrades must run `sql/20261222-admin-audit-log.sql` before
+  upgrading the binary.
+- **Peak hours `workdays` windows.** `peak_hours` windows may now set `workdays: true`
+  instead of an explicit `days` list; the window then matches whichever days the billing
+  calendar treats as working days (registered holidays do not count, registered make-up
+  working days do, unregistered days fall back to Monday–Friday). `workdays: true` with a
+  non-empty `days` list is rejected on write.
 - **Provider protocol endpoint probing.** New `POST /admin/provider-models/probe-protocols`
   sends `POST {}` once to the Responses, Messages and Chat endpoints and returns per-endpoint
   `supported` / `status` / `error` with the confirmed protocols in priority order. A new CLI
@@ -59,6 +71,27 @@ any candidate set; rebuild the database from the updated `sql/init.sql` when upg
   dashboard` gains `--agent`, and the WebUI usage page adds an Agents tab (no "view logs"
   drill-down) and an Agent column in request logs. MySQL upgrades must run
   `sql/20261222-usage-agent.sql` before upgrading the binary.
+- **Tenant hierarchy budgets, rate limits and concurrency caps.** Admin API now exposes
+  Org-level `settings.global_token_quota_rules` / `global_rpm_limit` / `global_tpm_limit` /
+  `global_max_parallel_requests`, per-group `global_token_quota_rules` / `rpm_limit` /
+  `tpm_limit` / `max_parallel_requests`, per-user (or project) `token_quota_rules` /
+  `rpm_limit` / `tpm_limit` / `max_parallel_requests`, and per-key `max_parallel_requests`.
+  Usage quotas are enforced in Org → model daily → Group → User/Project → Key order, and
+  RPM/TPM/concurrency caps at each tier are independent scopes that all apply. Quota rules
+  accept an optional `soft_limit` that emits a `quota.soft_exceeded` webhook event (deduplicated
+  per rule + window) without rejecting the request. `User.type` (`user` / `project`) adds
+  project principals that cannot hold `admin` role or rotate tokens. MySQL upgrades must run
+  `sql/20261222-tenant-hierarchy-quota.sql` before upgrading the binary.
+
+### Changed
+
+- **Group budget no longer overrides the site budget.** `settings.global_token_quota_rules`
+  is always enforced as the Org tier and `user_groups.global_token_quota_rules` applies as an
+  additional per-group (key group snapshot) budget; `settings.global_quota_scope` is kept for
+  API compatibility but ignored. User quota resolution now checks personal rules
+  (`users.token_quota_rules`) before group member defaults and the site default. Rate-limit
+  rejections name the limiting tier (`Org` / `Group` / `User` / `Key`), and concurrency
+  rejections return `Max parallel requests exceeded`.
 
 
 ## [0.3.0] - 2026-12-21

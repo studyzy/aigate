@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -41,17 +43,18 @@ type keyResponse = dto.KeyResponse
 type bindingRequest = dto.BindingRequest
 
 type keyCreateRequest struct {
-	Name            string           `json:"name"`
-	UserID          uint             `json:"user_id"`
-	GroupID         uint             `json:"group_id"`
-	MaxTokens       int              `json:"max_tokens"`
-	RPMLimit        int              `json:"rpm_limit"`         // 0 = 不限
-	TPMLimit        int              `json:"tpm_limit"`         // 0 = 不限
-	ModelRPMLimit   map[string]int   `json:"model_rpm_limit"`   // 下游名 → 上限；可空/缺省
-	ModelTPMLimit   map[string]int   `json:"model_tpm_limit"`   // 下游名 → 上限；可空/缺省
-	TokenQuotaRules *string          `json:"token_quota_rules"` // 可选：密钥级周期配额（空串 = 不限制）
-	ExpiresAt       *string          `json:"expires_at"`        // 可选，RFC3339；缺省/null = 永不过期
-	Bindings        []bindingRequest `json:"bindings"`
+	Name                string           `json:"name"`
+	UserID              uint             `json:"user_id"`
+	GroupID             uint             `json:"group_id"`
+	MaxTokens           int              `json:"max_tokens"`
+	RPMLimit            int              `json:"rpm_limit"`             // 0 = 不限
+	TPMLimit            int              `json:"tpm_limit"`             // 0 = 不限
+	MaxParallelRequests int              `json:"max_parallel_requests"` // 0 = 不限
+	ModelRPMLimit       map[string]int   `json:"model_rpm_limit"`       // 下游名 → 上限；可空/缺省
+	ModelTPMLimit       map[string]int   `json:"model_tpm_limit"`       // 下游名 → 上限；可空/缺省
+	TokenQuotaRules     *string          `json:"token_quota_rules"`     // 可选：密钥级周期配额（空串 = 不限制）
+	ExpiresAt           *string          `json:"expires_at"`            // 可选，RFC3339；缺省/null = 永不过期
+	Bindings            []bindingRequest `json:"bindings"`
 }
 
 // keyUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」；
@@ -59,17 +62,18 @@ type keyCreateRequest struct {
 // model_rpm_limit / model_tpm_limit 非 nil 时按指标整体替换；
 // expires_at 为 RawMessage：缺省 = 不变，显式 null = 清除。
 type keyUpdateRequest struct {
-	Name            *string                  `json:"name"`
-	MaxTokens       *int                     `json:"max_tokens"`
-	RPMLimit        *int                     `json:"rpm_limit"`
-	TPMLimit        *int                     `json:"tpm_limit"`
-	ModelRPMLimit   *map[string]int          `json:"model_rpm_limit"`
-	ModelTPMLimit   *map[string]int          `json:"model_tpm_limit"`
-	TokenQuotaRules *string                  `json:"token_quota_rules"`
-	Enabled         *bool                    `json:"enabled"`
-	ExpiresAt       json.RawMessage          `json:"expires_at"`
-	Bindings        *[]bindingRequest        `json:"bindings"`
-	MCPServers      *[]dto.KeyMCPServerGrant `json:"mcp_servers"`
+	Name                *string                  `json:"name"`
+	MaxTokens           *int                     `json:"max_tokens"`
+	RPMLimit            *int                     `json:"rpm_limit"`
+	TPMLimit            *int                     `json:"tpm_limit"`
+	MaxParallelRequests *int                     `json:"max_parallel_requests"`
+	ModelRPMLimit       *map[string]int          `json:"model_rpm_limit"`
+	ModelTPMLimit       *map[string]int          `json:"model_tpm_limit"`
+	TokenQuotaRules     *string                  `json:"token_quota_rules"`
+	Enabled             *bool                    `json:"enabled"`
+	ExpiresAt           json.RawMessage          `json:"expires_at"`
+	Bindings            *[]bindingRequest        `json:"bindings"`
+	MCPServers          *[]dto.KeyMCPServerGrant `json:"mcp_servers"`
 }
 
 func handleCreateKey(store *model.Store) http.HandlerFunc {
@@ -86,6 +90,10 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 		}
 		if req.TPMLimit < 0 {
 			httpx.WriteError(w, http.StatusBadRequest, "tpm_limit must not be negative")
+			return
+		}
+		if req.MaxParallelRequests < 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "max_parallel_requests must not be negative")
 			return
 		}
 		rpm, msg, err := resolveModelRateLimitMaps(r.Context(), store, req.ModelRPMLimit, "model_rpm_limit")
@@ -114,7 +122,7 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 		}
 		rules := ""
 		if req.TokenQuotaRules != nil {
-			normalized, err := normalizeKeyRules(*req.TokenQuotaRules)
+			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -136,17 +144,18 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 			return
 		}
 		key := &model.APIKey{
-			Name:             req.Name,
-			UserID:           req.UserID,
-			GroupID:          req.GroupID,
-			ProxyTokenHash:   hash,
-			ProxyTokenPrefix: prefix,
-			MaxTokens:        req.MaxTokens,
-			RPMLimit:         req.RPMLimit,
-			TPMLimit:         req.TPMLimit,
-			TokenQuotaRules:  rules,
-			Enabled:          true,
-			ExpiresAt:        expiresAt,
+			Name:                req.Name,
+			UserID:              req.UserID,
+			GroupID:             req.GroupID,
+			ProxyTokenHash:      hash,
+			ProxyTokenPrefix:    prefix,
+			MaxTokens:           req.MaxTokens,
+			RPMLimit:            req.RPMLimit,
+			TPMLimit:            req.TPMLimit,
+			MaxParallelRequests: req.MaxParallelRequests,
+			TokenQuotaRules:     rules,
+			Enabled:             true,
+			ExpiresAt:           expiresAt,
 		}
 		// 绑定、限流行与密钥行在同一事务：绑定非法（未知/重复/0 与正 ID 混用）不得留下孤儿密钥。
 		if err := store.CreateAPIKeyWithServiceModelsAndRateLimits(
@@ -155,6 +164,20 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 			writeMutationError(w, err)
 			return
 		}
+		setAudit(r, auditActionCreate, auditResourceAPIKey, key.ID, key.Name,
+			auditChange{Field: "name", Before: nil, After: key.Name},
+			auditChange{Field: "user_id", Before: nil, After: key.UserID},
+			auditChange{Field: "group_id", Before: nil, After: key.GroupID},
+			auditChange{Field: "max_tokens", Before: nil, After: key.MaxTokens},
+			auditChange{Field: "rpm_limit", Before: nil, After: key.RPMLimit},
+			auditChange{Field: "tpm_limit", Before: nil, After: key.TPMLimit},
+			auditChange{Field: "max_parallel_requests", Before: nil, After: key.MaxParallelRequests},
+			auditChange{Field: "token_quota_rules", Before: nil, After: key.TokenQuotaRules},
+			auditChange{Field: "enabled", Before: nil, After: key.Enabled},
+			auditChange{Field: "expires_at", Before: nil, After: key.ExpiresAt},
+			auditChange{Field: "bindings", Before: nil, After: dto.ToServiceModelIDs(req.Bindings)},
+			auditChange{Field: "model_rate_limits", Before: nil, After: modelRateLimitAuditRows(rateLimitRows)},
+		)
 		resp, err := dto.BuildKeyResponse(r.Context(), store, key)
 		if err != nil {
 			writeInternalError(w, err)
@@ -241,8 +264,15 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 			}
 			fields["tpm_limit"] = *req.TPMLimit
 		}
+		if req.MaxParallelRequests != nil {
+			if *req.MaxParallelRequests < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "max_parallel_requests must not be negative")
+				return
+			}
+			fields["max_parallel_requests"] = *req.MaxParallelRequests
+		}
 		if req.TokenQuotaRules != nil {
-			normalized, err := normalizeKeyRules(*req.TokenQuotaRules)
+			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -286,6 +316,7 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 		}
 		// 按模型限流：按指标整体替换，先在内存算出最终行集（校验失败不发生任何写）。
 		var rateLimitRows []model.APIKeyModelRateLimit
+		var beforeRateLimits []model.APIKeyModelRateLimit
 		rateLimitsProvided := req.ModelRPMLimit != nil || req.ModelTPMLimit != nil
 		if rateLimitsProvided {
 			existing, err := store.ListAPIKeyModelRateLimits(r.Context(), id)
@@ -293,6 +324,7 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 				writeInternalError(w, err)
 				return
 			}
+			beforeRateLimits = existing
 			var rpm, tpm map[uint]int
 			if req.ModelRPMLimit != nil {
 				resolved, msg, err := resolveModelRateLimitMaps(
@@ -327,6 +359,27 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 			)
 		}
 		// 绑定、MCP 授权与限流行各自单事务，最后更新标量字段。
+		// 每次写入成功后立即落一次审计（后一次覆盖前一次），中途失败时此前已生效的写入仍有记录。
+		changes := make([]auditChange, 0, 4)
+		var beforeBindings []uint
+		if req.Bindings != nil {
+			rows, err := store.ListKeyServiceModels(r.Context(), id, false)
+			if err == nil {
+				beforeBindings = make([]uint, 0, len(rows))
+				for i := range rows {
+					beforeBindings = append(beforeBindings, rows[i].ID)
+				}
+			}
+			if beforeBindings == nil {
+				beforeBindings = []uint{}
+			}
+		}
+		var beforeGrants []model.APIKeyMCPServer
+		if req.MCPServers != nil {
+			if rows, err := store.ListKeyMCPServers(r.Context(), id); err == nil {
+				beforeGrants = rows
+			}
+		}
 		if req.Bindings != nil {
 			if err := store.ReplaceKeyServiceModels(
 				r.Context(), id, dto.ToServiceModelIDs(*req.Bindings),
@@ -334,24 +387,49 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 				writeMutationError(w, err)
 				return
 			}
+			afterBindings := dto.ToServiceModelIDs(*req.Bindings)
+			if !reflect.DeepEqual(beforeBindings, afterBindings) {
+				changes = append(changes, auditChange{
+					Field: "bindings", Before: beforeBindings, After: afterBindings,
+				})
+			}
+			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
 		}
 		if req.MCPServers != nil {
 			if err := store.ReplaceKeyMCPServers(r.Context(), id, grants); err != nil {
 				writeMutationError(w, err)
 				return
 			}
+			beforeGrantsAudit := keyMCPGrantAuditRows(beforeGrants)
+			afterGrantsAudit := keyMCPGrantAuditRows(grants)
+			if !reflect.DeepEqual(beforeGrantsAudit, afterGrantsAudit) {
+				changes = append(changes, auditChange{
+					Field: "mcp_servers", Before: beforeGrantsAudit, After: afterGrantsAudit,
+				})
+			}
+			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
 		}
 		if rateLimitsProvided {
 			if err := store.ReplaceAPIKeyModelRateLimits(r.Context(), id, rateLimitRows); err != nil {
 				writeMutationError(w, err)
 				return
 			}
+			beforeAudit := modelRateLimitAuditRows(beforeRateLimits)
+			afterAudit := modelRateLimitAuditRows(rateLimitRows)
+			if !reflect.DeepEqual(beforeAudit, afterAudit) {
+				changes = append(changes, auditChange{
+					Field: "model_rate_limits", Before: beforeAudit, After: afterAudit,
+				})
+			}
+			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
 		}
 		key, err := store.UpdateAPIKey(r.Context(), id, fields)
 		if err != nil {
 			writeLookupError(w, err, "key")
 			return
 		}
+		changes = append(changes, keyScalarAuditChanges(before, fields)...)
+		setAudit(r, auditActionUpdate, auditResourceAPIKey, key.ID, key.Name, changes...)
 		resp, err := dto.BuildKeyResponse(r.Context(), store, key)
 		if err != nil {
 			writeInternalError(w, err)
@@ -381,6 +459,7 @@ func handleDeleteKey(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
+		setAudit(r, auditActionDelete, auditResourceAPIKey, key.ID, key.Name)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 		emitKeyDisabled(key, keyDisabledReasonDeleted)
 	}
@@ -403,6 +482,8 @@ func handleRotateKey(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
+		// 轮换只记录动作，绝不写入新旧明文 token。
+		setAudit(r, auditActionRotate, auditResourceAPIKey, key.ID, key.Name)
 		key.ProxyTokenPrefix = displayPrefix
 		resp, err := dto.BuildKeyResponse(r.Context(), store, key)
 		if err != nil {
@@ -476,10 +557,10 @@ func keyMCPServersExist(ctx context.Context, store *model.Store, grants []model.
 	return true, nil
 }
 
-// normalizeKeyRules 规范化密钥级配额文本：
+// normalizeOptionalRules 规范化可选的周期配额文本（密钥级 / 用户级）：
 //   - 空串（或仅空白）= 清除/未配置，原样返回空串（检查时不限制）；
 //   - 其余非空值必须是合法 JSON 数组，并经配额规则校验与规范化后返回。
-func normalizeKeyRules(raw string) (string, error) {
+func normalizeOptionalRules(raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", nil
 	}
@@ -549,6 +630,93 @@ func mergeModelRateLimitRows(
 			continue
 		}
 		out = append(out, row)
+	}
+	return out
+}
+
+// keyScalarAuditChanges 比较密钥标量字段的更新前后值，只记录实际变化项。
+func keyScalarAuditChanges(before *model.APIKey, fields map[string]any) []auditChange {
+	changes := make([]auditChange, 0, len(fields))
+	if v, ok := fields["name"].(string); ok && v != before.Name {
+		changes = append(changes, auditChange{Field: "name", Before: before.Name, After: v})
+	}
+	if v, ok := fields["max_tokens"].(int); ok && v != before.MaxTokens {
+		changes = append(changes, auditChange{Field: "max_tokens", Before: before.MaxTokens, After: v})
+	}
+	if v, ok := fields["rpm_limit"].(int); ok && v != before.RPMLimit {
+		changes = append(changes, auditChange{Field: "rpm_limit", Before: before.RPMLimit, After: v})
+	}
+	if v, ok := fields["tpm_limit"].(int); ok && v != before.TPMLimit {
+		changes = append(changes, auditChange{Field: "tpm_limit", Before: before.TPMLimit, After: v})
+	}
+	if v, ok := fields["max_parallel_requests"].(int); ok && v != before.MaxParallelRequests {
+		changes = append(changes, auditChange{Field: "max_parallel_requests", Before: before.MaxParallelRequests, After: v})
+	}
+	if v, ok := fields["token_quota_rules"].(string); ok && v != before.TokenQuotaRules {
+		changes = append(changes, auditChange{
+			Field: "token_quota_rules", Before: before.TokenQuotaRules, After: v,
+		})
+	}
+	if v, ok := fields["enabled"].(bool); ok && v != before.Enabled {
+		changes = append(changes, auditChange{Field: "enabled", Before: before.Enabled, After: v})
+	}
+	if _, ok := fields["expires_at"]; ok {
+		changed := false
+		switch v := fields["expires_at"].(type) {
+		case *time.Time:
+			changed = before.ExpiresAt == nil || !before.ExpiresAt.Equal(*v)
+		case nil:
+			changed = before.ExpiresAt != nil
+		}
+		if changed {
+			changes = append(changes, auditChange{
+				Field: "expires_at", Before: before.ExpiresAt, After: fields["expires_at"],
+			})
+		}
+	}
+	return changes
+}
+
+// keyMCPGrantAuditRows 把密钥级 MCP 授权整理成稳定排序的审计摘要。
+func keyMCPGrantAuditRows(rows []model.APIKeyMCPServer) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for i := range rows {
+		out = append(out, map[string]any{
+			"server_id":     rows[i].MCPServerID,
+			"allowed_tools": jsonListAuditValue(rows[i].AllowedTools),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i]["server_id"].(uint) < out[j]["server_id"].(uint)
+	})
+	return out
+}
+
+// jsonListAuditValue 将落库的 JSON 数组文本转回数组；空串或非法文本统一呈现为空数组。
+func jsonListAuditValue(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return []string{}
+	}
+	return out
+}
+
+// modelRateLimitAuditRows 把按模型限流行整理成稳定排序的审计摘要。
+func modelRateLimitAuditRows(rows []model.APIKeyModelRateLimit) []map[string]any {
+	sorted := append([]model.APIKeyModelRateLimit(nil), rows...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].ServiceModelID < sorted[j].ServiceModelID
+	})
+	out := make([]map[string]any, 0, len(sorted))
+	for _, row := range sorted {
+		out = append(out, map[string]any{
+			"service_model_id": row.ServiceModelID,
+			"rpm_limit":        row.RPMLimit,
+			"tpm_limit":        row.TPMLimit,
+		})
 	}
 	return out
 }

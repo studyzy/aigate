@@ -876,12 +876,44 @@ func (h *Handler) checkQuota(
 	key *model.APIKey,
 	res *model.Resolved,
 ) bool {
-	// 配额检查（全局 → 模型日配额 → 用户 → 密钥；首个超限即拒绝，带 Retry-After）。
-	if st := quota.CheckRequest(r.Context(), h.store, key, res, time.Now()); st.Exceeded {
+	// 配额检查（Org → 模型日配额 → Group → 用户/项目 → 密钥；首个超限即拒绝，带 Retry-After）。
+	st, alerts := quota.CheckRequest(r.Context(), h.store, key, res, time.Now())
+	if st.Exceeded {
 		h.writeIngressQuotaExceeded(w, r, key, res, st)
 		return false
 	}
+	emitQuotaSoftAlerts(alerts, key)
 	return true
+}
+
+// softAlertEventData 组装软预算告警事件的数据载荷；window_end 仅在窗口存在时携带。
+func softAlertEventData(a quota.SoftAlert) map[string]any {
+	data := map[string]any{
+		"scope":        a.Scope,
+		"scope_id":     a.ScopeID,
+		"rule_index":   a.RuleIndex,
+		"mode":         a.Mode,
+		"unit":         a.Unit,
+		"used":         a.Used,
+		"soft_limit":   a.SoftLimit,
+		"limit":        a.Limit,
+		"window_start": a.WindowStart,
+	}
+	if a.WindowEnd != nil {
+		data["window_end"] = *a.WindowEnd
+	}
+	return data
+}
+
+// emitQuotaSoftAlerts 逐条发出 quota.soft_exceeded 事件；无告警时不产生事件。
+func emitQuotaSoftAlerts(alerts []quota.SoftAlert, key *model.APIKey) {
+	for _, a := range alerts {
+		data := softAlertEventData(a)
+		if key != nil {
+			data["api_key_id"] = key.ID
+		}
+		event.Emit(event.TypeQuotaSoftExceeded, data)
+	}
 }
 
 // modelEntry 组装 /v1/models 里的一个模型项。
@@ -1062,6 +1094,8 @@ func (h *Handler) writeQuotaExceeded(
 	switch st.Kind {
 	case "global":
 		msg = msgGlobalQuotaExceeded
+	case "group":
+		msg = msgGroupQuotaExceeded
 	case "model":
 		msg = msgModelQuotaExceeded
 	case "key":

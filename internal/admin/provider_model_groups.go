@@ -168,6 +168,12 @@ func handleCreateModelGroup(store *model.Store, src *billing.StoreSource) http.H
 		for i := range rows {
 			invalidateModel(src, rows[i].ID)
 		}
+		if len(rows) > 0 {
+			changes := providerModelCreateAuditChanges(&rows[0])
+			changes = append(changes, auditChange{Field: "credential_ids", Before: nil, After: credIDs})
+			setAudit(r, auditActionCreate, auditResourceProviderModelGroup, rows[0].ID,
+				providerModelGroupAuditName(&rows[0]), changes...)
+		}
 		out := make([]modelResponse, 0, len(rows))
 		for i := range rows {
 			out = append(out, toModelResponse(&rows[i]))
@@ -189,7 +195,8 @@ func handleUpdateModelGroup(store *model.Store, src *billing.StoreSource) http.H
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if _, err := store.GetProviderModel(r.Context(), id); err != nil {
+		before, err := store.GetProviderModel(r.Context(), id)
+		if err != nil {
 			writeLookupError(w, err, "model")
 			return
 		}
@@ -262,6 +269,10 @@ func handleUpdateModelGroup(store *model.Store, src *billing.StoreSource) http.H
 		for _, row := range rows {
 			invalidateModel(src, row.ID)
 		}
+		if len(rows) > 0 {
+			setAudit(r, auditActionUpdate, auditResourceProviderModelGroup, id,
+				providerModelGroupAuditName(&rows[0]), providerModelGroupUpdateAuditChanges(before, &rows[0])...)
+		}
 		out, err := toModelResponsesWithPrice(r, store, rows)
 		if err != nil {
 			writeInternalError(w, err)
@@ -281,7 +292,8 @@ func handleDeleteModelGroup(store *model.Store, src *billing.StoreSource, eng *g
 			httpx.WriteError(w, http.StatusBadRequest, "invalid model id")
 			return
 		}
-		if _, err := store.GetProviderModel(r.Context(), id); err != nil {
+		target, err := store.GetProviderModel(r.Context(), id)
+		if err != nil {
 			writeLookupError(w, err, "model")
 			return
 		}
@@ -302,6 +314,8 @@ func handleDeleteModelGroup(store *model.Store, src *billing.StoreSource, eng *g
 		for _, svcID := range deleted.ServiceModelIDs {
 			invalidateModel(src, svcID)
 		}
+		setAudit(r, auditActionDelete, auditResourceProviderModelGroup, target.ID,
+			providerModelGroupAuditName(target))
 		if !reloadGuardrails(w, r, eng) {
 			return
 		}
@@ -349,6 +363,19 @@ func handleCreateModelGroupPrice(store *model.Store, src *billing.StoreSource) h
 		for _, row := range rows {
 			invalidateModel(src, row.ID)
 		}
+		changes := priceCreateAuditChanges(price, rates)
+		if len(rows) > 0 {
+			if snaps, err := store.ListProviderModelPriceSnapshots(r.Context(), rows[0].ID); err == nil {
+				for _, snap := range snaps {
+					if snap.Price.EffectiveAt.Equal(price.EffectiveAt) {
+						changes = append(changes, auditChange{Field: "price_id", Before: nil, After: snap.Price.ID})
+						break
+					}
+				}
+			}
+		}
+		setAudit(r, auditActionCreate, auditResourceProviderModelGroupPrice, id,
+			providerModelGroupAuditName(rep), changes...)
 		out, err := toModelResponsesWithPrice(r, store, rows)
 		if err != nil {
 			writeInternalError(w, err)
@@ -371,7 +398,8 @@ func handleDeleteModelGroupPrice(store *model.Store, src *billing.StoreSource) h
 			httpx.WriteError(w, http.StatusBadRequest, "invalid price id")
 			return
 		}
-		if _, err := store.GetProviderModel(r.Context(), id); err != nil {
+		rep, err := store.GetProviderModel(r.Context(), id)
+		if err != nil {
 			writeLookupError(w, err, "model")
 			return
 		}
@@ -392,6 +420,8 @@ func handleDeleteModelGroupPrice(store *model.Store, src *billing.StoreSource) h
 		for _, rowID := range ids {
 			invalidateModel(src, rowID)
 		}
+		setAudit(r, auditActionDelete, auditResourceProviderModelGroupPrice, id,
+			providerModelGroupAuditName(rep), auditChange{Field: "price_id", Before: priceID})
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
 }
@@ -459,6 +489,11 @@ func handleCorrectModelGroupPrice(store *model.Store, src *billing.StoreSource) 
 			writeLookupError(w, err, "model")
 			return
 		}
+		var beforeSnap model.PriceSnapshot
+		snapLoaded := false
+		if snap, err := store.GetProviderModelPriceSnapshot(r.Context(), priceID); err == nil {
+			beforeSnap, snapLoaded = snap, true
+		}
 		res, err := billing.CorrectPriceGroup(r.Context(), store, id, priceID, billing.PriceCorrection{
 			PeakHours: peakHours,
 			Base: billing.BasePrice{
@@ -491,6 +526,14 @@ func handleCorrectModelGroupPrice(store *model.Store, src *billing.StoreSource) 
 		}
 		for _, row := range groupRows {
 			invalidateModel(src, row.ID)
+		}
+		changes := []auditChange{{Field: "price_id", Before: nil, After: priceID}}
+		if snapLoaded {
+			changes = append(changes, priceCorrectionAuditChanges(beforeSnap, peakHours, base, rates)...)
+		}
+		if len(groupRows) > 0 {
+			setAudit(r, auditActionCorrect, auditResourceProviderModelGroupPrice, id,
+				providerModelGroupAuditName(&groupRows[0]), changes...)
 		}
 		var resynced int64
 		for _, pid := range res.PriceIDs {
@@ -568,6 +611,8 @@ func handleCreateModelGroupVariant(store *model.Store, src *billing.StoreSource)
 			return
 		}
 		invalidateModel(src, created.ID)
+		setAudit(r, auditActionCreate, auditResourceProviderModel, created.ID,
+			providerModelAuditName(created), providerModelCreateAuditChanges(created)...)
 		out, err := toModelResponsesWithPrice(r, store, []model.AIModel{*created})
 		if err != nil {
 			writeInternalError(w, err)
