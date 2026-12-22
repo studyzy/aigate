@@ -694,7 +694,12 @@ func (h *Handler) anthropicPassthroughAttempt(
 		writeAnthropicError(w, http.StatusInternalServerError, kindAPIError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
-	url := strings.TrimRight(target.URL, "/") + anthropicMessagesPath
+	url := provider.ChatEndpoint(target.URL, target.ModelType)
+	if url == "" {
+		slog.Error("anthropic passthrough endpoint unresolved", "protocol", target.ModelType, "model", target.ModelID)
+		writeAnthropicError(w, http.StatusBadGateway, kindAPIError, msgUpstreamConnect)
+		return attemptOutcome{committed: true}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(outBody))
 	if err != nil {
 		slog.Error("build anthropic passthrough request failed", "error", err, "model", target.ModelID)
@@ -932,7 +937,12 @@ func (h *Handler) forwardAnthropicPassthrough(
 		return
 	}
 
-	url := strings.TrimRight(resolved.URL, "/") + anthropicMessagesPath
+	url := provider.ChatEndpoint(resolved.URL, resolved.ModelType)
+	if url == "" {
+		slog.Error("anthropic passthrough endpoint unresolved", "protocol", resolved.ModelType, "model", resolved.ModelID)
+		writeAnthropicError(w, http.StatusBadGateway, kindAPIError, msgUpstreamConnect)
+		return
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(outBody))
 	if err != nil {
 		slog.Error("build anthropic passthrough request failed", "error", err, "model", resolved.ModelID)

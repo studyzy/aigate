@@ -966,7 +966,10 @@ func (h *Handler) openResponsesPassthrough(
 	headers map[string]string,
 	timeout time.Duration,
 ) (*http.Response, error) {
-	url := strings.TrimRight(resolved.URL, "/") + "/responses"
+	url := provider.ChatEndpoint(resolved.URL, resolved.ModelType)
+	if url == "" {
+		return nil, fmt.Errorf("responses upstream endpoint unresolved for protocol %q", resolved.ModelType)
+	}
 	// 指标口径：本循环的 L1 重试与 provider 内部重试一致，合并计入调用方的一次 ingress 层
 	// 尝试（Begin/Finish 包在 forwardResponsesPassthrough）；provider 层不新增逐次重试埋点。
 	for attempt := 0; ; attempt++ {

@@ -85,6 +85,11 @@ func ListModels(ctx context.Context, modelType, apiKey, apiBase string) ([]Disco
 	}
 	base := strings.TrimRight(apiBase, "/")
 	target := base + "/models"
+	switch modelType {
+	case protocol.TypeOpenAICompletions, protocol.TypeOpenAIResponses, protocol.TypeAnthropicMessages:
+		// 三种对话协议的模型列表都挂在归一后 base 的 /v1/models 下。
+		target = NormalizeChatBaseURL(base) + "/v1/models"
+	}
 	auth := func(h http.Header) {
 		if apiKey != "" {
 			h.Set("Authorization", "Bearer "+apiKey)

@@ -40,7 +40,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"aigate/internal/model"
@@ -448,8 +447,13 @@ func (h *Handler) runResponseBackgroundPassthrough(
 			nil, failedResponseBody(bg.respID, msgInternalError))
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		strings.TrimRight(bg.resolved.URL, "/")+"/responses", bytes.NewReader(outBody))
+	url := provider.ChatEndpoint(bg.resolved.URL, bg.resolved.ModelType)
+	if url == "" {
+		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgInternalError,
+			nil, failedResponseBody(bg.respID, msgInternalError))
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(outBody))
 	if err != nil {
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgInternalError,
 			nil, failedResponseBody(bg.respID, msgInternalError))

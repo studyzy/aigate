@@ -98,12 +98,11 @@ type matrixUpstream struct {
 	paths []string
 	// apiModel 把 mock 地址换算成该协议在 ai_model.url 里应填的值。
 	//
-	// 关键约定：Provider 一律在「配置的 URL」后**直接拼接**自己的路径
-	// （provider 各 baseURL 的 TrimRight(apiBase, "/") + 路径），URL 不会被补 /v1；
-	// 而 ai_model.model_type 的常量注释约定「OpenAI 兼容端点 URL 含 /v1」，
-	// 即配置值本来就带 /v1。故这里从 mock 地址剥掉「/v1 + 协议路径」得到配置值，
-	// 拼回去正好命中 mock。写错约定（例如多塞一个 /v1）会让请求落到 /v1/v1/...，
-	// mock 回 404，该格立刻变红——这正是本用例要暴露的路径错位。
+	// 关键约定：三种对话协议的配置 URL 可以带也可以不带 /v1，provider 统一归一
+	// （去掉尾 / 与末尾 /v1 段后补齐协议路径 /v1/<path>）。ai_model.url 按各自约定填写：
+	// openai-completions / openai-responses 带 /v1，anthropic-messages 填 host。
+	// mock 的路径就是归一后的最终路径；归一写错（例如多塞一个 /v1）会让请求落到
+	// /v1/v1/...，mock 回 404，该格立刻变红——这正是本用例要暴露的路径错位。
 	apiModel func(mockURL string) string
 	// assertRequestBody 断言上游收到的是本协议自己的请求体形状。
 	assertRequestBody func(t *testing.T, cell string, body map[string]any)
@@ -173,8 +172,8 @@ var matrixIngresses = []matrixIngress{
 var matrixUpstreams = []matrixUpstream{
 	{
 		name:     matrixUpstreamChat,
-		paths:    []string{"/chat/completions"},
-		apiModel: func(mockURL string) string { return strings.TrimSuffix(mockURL, "/v1/chat/completions") },
+		paths:    []string{"/v1/chat/completions"},
+		apiModel: func(mockURL string) string { return mockURL + "/v1" },
 		reply:    matrixChatReply,
 		assertRequestBody: func(t *testing.T, cell string, body map[string]any) {
 			t.Helper()
@@ -206,8 +205,8 @@ var matrixUpstreams = []matrixUpstream{
 	},
 	{
 		name:     matrixUpstreamResponses,
-		paths:    []string{"/responses"},
-		apiModel: func(mockURL string) string { return strings.TrimSuffix(mockURL, "/v1/responses") },
+		paths:    []string{"/v1/responses"},
+		apiModel: func(mockURL string) string { return mockURL + "/v1" },
 		reply:    matrixResponsesReply,
 		// responses 入口 × responses 上游（格 7）的响应形状**没有**路径判别力：
 		// 该上游的回复本身就是 Responses 形状，直通与「转 chat 再转回 Responses」
@@ -264,9 +263,9 @@ func startMatrixUpstream(t *testing.T) *matrixUpstreamServer {
 		t.Fatalf("listen matrix upstream: %v", err)
 	}
 	replies := map[string]string{
-		"/chat/completions": matrixChatReply,
-		"/v1/messages":      matrixAnthropicReply,
-		"/responses":        matrixResponsesReply,
+		"/v1/chat/completions": matrixChatReply,
+		"/v1/messages":         matrixAnthropicReply,
+		"/v1/responses":        matrixResponsesReply,
 	}
 	up := &matrixUpstreamServer{
 		url:    "http://" + ln.Addr().String(),

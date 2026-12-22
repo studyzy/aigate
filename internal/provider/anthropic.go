@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"aigate/internal/imagex"
+	"aigate/internal/protocol"
 )
 
 const (
@@ -753,7 +754,7 @@ func (p *AnthropicProvider) postAnthropicMessages(
 	body []byte,
 	customHeaders map[string]string,
 ) (*http.Response, error) {
-	httpReq, err := newUpstreamRequest(ctx, p.baseURL(apiBase)+"/v1/messages", body, anthropicAuthHeaders(apiKey), customHeaders)
+	httpReq, err := newUpstreamRequest(ctx, ChatEndpoint(p.baseURL(apiBase), protocol.TypeAnthropicMessages), body, anthropicAuthHeaders(apiKey), customHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -774,7 +775,7 @@ func OpenAnthropicMessagesStream(
 	customHeaders map[string]string,
 ) (*http.Response, error) {
 	p := &AnthropicProvider{}
-	httpReq, err := newUpstreamRequest(ctx, p.baseURL(apiBase)+"/v1/messages", body, anthropicAuthHeaders(apiKey), customHeaders)
+	httpReq, err := newUpstreamRequest(ctx, ChatEndpoint(p.baseURL(apiBase), protocol.TypeAnthropicMessages), body, anthropicAuthHeaders(apiKey), customHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -1130,7 +1131,7 @@ func (p *AnthropicProvider) CheckConnectivityWithChat(
 		return 0, ProbeOutcome{}, &ConnectivityError{Kind: ErrNetworkUnreachable, Cause: err}
 	}
 
-	httpReq, err := newProbeRequest(ctx, p.baseURL(apiBase)+"/v1/messages", body, func(h http.Header) {
+	httpReq, err := newProbeRequest(ctx, ChatEndpoint(p.baseURL(apiBase), protocol.TypeAnthropicMessages), body, func(h http.Header) {
 		if apiKey != "" {
 			h.Set("x-api-key", apiKey)
 		}
