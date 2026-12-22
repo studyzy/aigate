@@ -74,8 +74,10 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 
 ### POST /v1/chat/completions
 
-把 OpenAI 风格的对话补全请求转发给密钥绑定命中的上游模型。流式与非流式均支持；对
-`anthropic-messages` 模型，请求与响应会与 Anthropic Messages API 互相转换。
+把 OpenAI 风格的对话补全请求转发给密钥绑定命中的上游模型。流式与非流式均支持。转发协议
+按入口从上游模型的 `protocol_types` 中选择：包含 `openai-completions` 时直接透传，否则按
+`openai-responses` > `anthropic-messages` > `openai-completions` 选择一个目标协议并转换
+（例如 `anthropic-messages` 上游会与 Anthropic Messages API 互相转换）。
 
 **认证：** `Authorization: Bearer sk-…`
 
@@ -272,7 +274,9 @@ Anthropic 错误信封。
 
 **上游路径**
 
-命中上游模型的 `protocol_type` 决定走哪条路径：
+网关从命中上游模型的 `protocol_types` 中选择转发协议：包含 `anthropic-messages` 时直通，
+否则按 `openai-responses` > `anthropic-messages` > `openai-completions` 选择并转换。下表按
+选中的协议描述行为：
 
 | 上游 | 行为 |
 |------|------|
@@ -509,7 +513,9 @@ completions 转换。支持流式与非流式、文本、图片与函数工具�
 
 **上游路径**
 
-命中上游模型的 `protocol_type` 决定走哪条路径：
+网关从命中上游模型的 `protocol_types` 中选择转发协议：包含 `openai-responses` 时直通，
+否则按 `openai-responses` > `anthropic-messages` > `openai-completions` 选择并转换。下表按
+选中的协议描述行为：
 
 | 上游 | 行为 |
 |------|------|
@@ -775,7 +781,7 @@ GET 就能拿到结果或失败原因：
 
 ### POST /v1/embeddings（嵌入模型）
 
-把 OpenAI 兼容的嵌入请求（`input` 字符串或数组，可选 `dimensions` / `encoding_format`）转发到 `protocol_type` 为 `openai-embeddings` 的上游。入口与 `/v1/chat/completions` 使用同一条模型解析链（密钥绑定、配额、路由策略、候选集），再转发到 `<url>/embeddings`，请求体只把 `model` 替换为解析出的上游 `model_id`。
+把 OpenAI 兼容的嵌入请求（`input` 字符串或数组，可选 `dimensions` / `encoding_format`）转发到 `protocol_types` 包含 `openai-embeddings` 的上游。入口与 `/v1/chat/completions` 使用同一条模型解析链（密钥绑定、配额、路由策略、候选集），再转发到 `<url>/embeddings`，请求体只把 `model` 替换为解析出的上游 `model_id`。
 
 - **协议守卫**：只接受 `openai-embeddings` 模型；chat 或决策模型在该入口的候选集里被协议族过滤，返回 `400 no available upstream model for this model`，不会到达上游。
 - **响应**：`Content-Type: application/json`，状态码透传；只有 2xx 响应体的顶层 `model` 会回显为下游服务模型名，非 2xx 的上游错误体逐字原样透传。不支持流式。
@@ -791,7 +797,7 @@ curl http://127.0.0.1:8080/v1/embeddings \
 
 ### POST /v1/images/generations（生图模型）
 
-把 OpenAI 兼容的文生图请求（`prompt` 必填；`size` / `quality` / `n` / `response_format` 等按上游原生语义填写）转发到 `protocol_type` 为 `openai-images` 的上游。入口与 `/v1/chat/completions` 使用同一条模型解析链（密钥绑定、配额、路由策略、候选集），再请求 `<url>/images/generations`，请求体只把顶层 `model` 替换为解析出的上游 `model_id`。
+把 OpenAI 兼容的文生图请求（`prompt` 必填；`size` / `quality` / `n` / `response_format` 等按上游原生语义填写）转发到 `protocol_types` 包含 `openai-images` 的上游。入口与 `/v1/chat/completions` 使用同一条模型解析链（密钥绑定、配额、路由策略、候选集），再请求 `<url>/images/generations`，请求体只把顶层 `model` 替换为解析出的上游 `model_id`。
 
 - **验收基线**：只保证 `POST {base}/images/generations` 路径、鉴权头/自定义头与响应字节透传，不承诺上游属于 gpt-image 系还是 dall-e-2/3 系。不做形态归一：`size` / `quality` / `output_format` / `response_format` 不做枚举校验，不做 `url` ↔ `b64_json` 转换，参数按上游原生语义填写。上游 `url` 按**含 `/v1`** 登记（与 `openai-embeddings` 同口径，见 §8「上游 URL 拼接规则」）。
 - **协议守卫**：只接受 `openai-images` 模型；chat / 决策 / 嵌入模型在该入口的候选集里被协议族过滤，返回 `400 no available upstream model for this model`，不会到达上游。`strategy_decision.go` 既有的 non-chat 短路（请求没有 `messages`）同样对生图请求生效，不会发起决策调用。
@@ -811,7 +817,7 @@ curl http://127.0.0.1:8080/v1/images/generations \
 
 ### POST /v1/rerank（重排模型）
 
-把 Cohere 兼容的重排请求（`query` + `documents`，可选 `top_n` / `return_documents` / `rank_fields` 等）转发到 `protocol_type` 为 `cohere-rerank` 的上游。入口与 `/v1/chat/completions` 使用同一条模型解析链（密钥绑定、配额、路由策略、候选集），再请求 `<url>/rerank`，请求体只把顶层 `model` 替换为解析出的上游 `model_id`。
+把 Cohere 兼容的重排请求（`query` + `documents`，可选 `top_n` / `return_documents` / `rank_fields` 等）转发到 `protocol_types` 包含 `cohere-rerank` 的上游。入口与 `/v1/chat/completions` 使用同一条模型解析链（密钥绑定、配额、路由策略、候选集），再请求 `<url>/rerank`，请求体只把顶层 `model` 替换为解析出的上游 `model_id`。
 
 - **协议守卫**：只接受 `cohere-rerank` 模型；chat / 决策 / 嵌入 / 生图模型在该入口的候选集里被协议族过滤，返回 `400 no available upstream model for this model`，不会到达上游。`strategy_decision.go` 既有的 non-chat 短路（请求没有 `messages`）同样生效，不会发起决策调用。
 - **请求与响应**：原始请求字节直传，只替换顶层 `model` 字符串区间，`query` / `documents` / `top_n` 与未知字段（含大整数）保持原样。2xx 响应只把顶层 `model` 回显为下游服务模型名，`results`、`usage`、`provider` 等其余字节原样透传；2xx 但 `results` 为空或缺失也照常透传（该判定只属于连通性探测）；非 2xx 的上游错误体逐字透传。不支持流式；不提供 `/v2/rerank`、无版本别名；不接护栏。
@@ -819,7 +825,7 @@ curl http://127.0.0.1:8080/v1/images/generations \
 - **计费**：重排模型默认 `billing_mode: input_only`；仅 2xx 时用量行记 `completion_tokens = 0`、`total_tokens = prompt_tokens`。上游 `usage.input_tokens`（优先）/ `prompt_tokens` / `total_tokens` 映射输入 token；`usage.cost > 0` 作为上游自报成本；`search_units` 不落库、不参与计价；上游未回 token 字段时按 `query` 与文档文本估算兜底。响应体 `usage` 保持上游原值。
 - **大请求/大响应**：请求体默认 200 MiB（`-max-request-body-mb`），超限返回 `413 request body too large`（不截断）；上游响应经 `ReadUpstreamBody`，上限 64 MiB，超限返回明确错误。
 - **不采集**：请求日志与 callback 不采集 `/v1/rerank`（与 `/v1/embeddings` 同口径）。
-- **手动添加模型**：上游登记 `protocol_type: cohere-rerank`、`url` 含 `/v1`，再挂到服务模型；控制台中需手动选择 `cohere-rerank`，因为上游发现的 `mode` 不含 `rerank`。
+- **手动添加模型**：上游登记 `protocol_types: ["cohere-rerank"]`、`url` 含 `/v1`，再挂到服务模型；控制台中需手动选择 `cohere-rerank`，因为上游发现的 `mode` 不含 `rerank`。
 
 ```bash
 curl http://127.0.0.1:8080/v1/rerank \
@@ -833,7 +839,7 @@ curl http://127.0.0.1:8080/v1/rerank \
 决策模型不生成文本，只回答「有类型的问题」并返回概率。网关同时开放两种协议入口，
 任一入口都能落到任一上游格式（跨协议由网关翻译）：
 
-| 入口 | 协议 | 上游 `protocol_type` | 说明 |
+| 入口 | 协议 | 上游 `protocol_types` 取值 | 说明 |
 |------|------|-------------------|------|
 | `POST /v1/decisions`（别名 `POST /decisions`） | OpenAI Decisions | `openai-decisions` 或 `systemone` | `input` + `questions` 数组 |
 | `POST /v1/systemone`（别名 `POST /systemone`） | TypeSafe System One | `systemone` 或 `openai-decisions` | `state` + `questions` 对象 |
@@ -926,8 +932,9 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 `401` 与 `403` 的语义见附录「鉴权失败语义」。
 
 上游模型（§3.1）与下游服务模型（§3.11）是同一张 `ai_model` 表的两类行，由 `model_type`
-（`up` | `down`）区分，并经由两条按它过滤的资源路径提供。`ai_model.protocol_type` 保存上游
-协议值（原字段名 `model_type`）；管理面模型响应把它输出为 `protocol_type`，并带只读的 `kind`。
+（`up` | `down`）区分，并经由两条按它过滤的资源路径提供。上游行的 `ai_model.protocol_type`
+列保存协议集合（JSON 字符串数组；`down` 行为空串），管理面模型响应把它输出为数组字段
+`protocol_types`，并带只读的 `kind`。
 同时还会返回由协议族派生的只读 `mode`：上游模型响应与服务模型列表返回它，单资源服务模型响应省略。
 
 ### 3.1 上游模型
@@ -948,9 +955,9 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 | `model_name` | string | 展示名。 |
 | `url` | string | 上游基础地址。 |
 | `credential_id` | integer | 引用的凭据 ID；`0` 表示未引用。 |
-| `protocol_type` | string | 上游协议（`ai_model.protocol_type`，原 `model_type`）：`openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images` 或 `cohere-rerank`。同时决定 `url` 的拼接方式（见 §8「运行须知」）。 |
-| `mode` | string | 只读模型类型，由 `protocol_type` 的协议族派生：`chat`、`embedding`、`decisions`、`image` 或 `rerank`（`openai-decisions` / `systemone` → `decisions`；`openai-images` → `image`；`cohere-rerank` → `rerank`）。与 `GET /v1/models` 的 `mode` 同源同值。 |
-| `billing_mode` | string | 计费口径：`per_token`（默认，如实记账）或 `input_only`（completion 记 0）。决策类 `protocol_type`、`openai-embeddings`、`openai-images` 与 `cohere-rerank` 创建时缺省为 `input_only`。 |
+| `protocol_types` | string[] | 上游协议集合（落库为 `ai_model.protocol_type` 的 JSON 字符串数组）：取值 `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`cohere-rerank`。仅三种对话协议（`openai-responses`、`anthropic-messages`、`openai-completions`）允许多值，服务端去重并按该优先级排序；其它协议为单元素集合。转发时按下游入口协议从集合中选择：命中入口协议则直通，否则按同一优先级选一个转换目标。同时决定 `url` 的拼接方式（见 §8「运行须知」）。 |
+| `mode` | string | 只读模型类型，由 `protocol_types` 的协议族派生：`chat`、`embedding`、`decisions`、`image` 或 `rerank`（`openai-decisions` / `systemone` → `decisions`；`openai-images` → `image`；`cohere-rerank` → `rerank`）。与 `GET /v1/models` 的 `mode` 同源同值。 |
+| `billing_mode` | string | 计费口径：`per_token`（默认，如实记账）或 `input_only`（completion 记 0）。决策类协议（`openai-decisions` / `systemone`）、`openai-embeddings`、`openai-images` 与 `cohere-rerank` 创建时缺省为 `input_only`。 |
 | `custom_http_headers` | object \| null | 允许透传的头（字符串值）。 |
 | `compat_options` | object | `/v1/responses` 的模型兼容选项（见 §2 `POST /v1/responses`「模型兼容选项」）；未配置时为 `{}`。 |
 | `quota_day` | integer | 模型级日 token 配额；`-1` 表示不限。 |
@@ -990,8 +997,8 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 | `model_name` | string | 否 | `""` | |
 | `url` | string | **是** | — | 去空白后必须非空。 |
 | `credential_id` | integer | 否 | `0` | 必须引用存在的凭据，否则 `400 credential <id> not found`。 |
-| `model_type` | string | **是** | — | 新上游行的协议值（写入 `ai_model.protocol_type`；**响应**字段为 `protocol_type`）。必须为 `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images` 或 `cohere-rerank`。 |
-| `billing_mode` | string | 否 | 按 `protocol_type` 推 | `per_token` 或 `input_only`；决策、嵌入、生图与重排模型缺省为 `input_only`。 |
+| `protocol_types` | string[] | **是** | — | 新上游行的协议集合（写入 `ai_model.protocol_type` 列；**响应**字段同名 `protocol_types`）。单协议传单元素数组；仅 `openai-responses`、`anthropic-messages`、`openai-completions` 三种对话协议允许多元素，混合协议族或未知取值返回 `400`。服务端去重并按 Responses > Messages > Completions 排序。合法取值：`openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`cohere-rerank`。 |
+| `billing_mode` | string | 否 | 按 `protocol_types` 推 | `per_token` 或 `input_only`；决策、嵌入、生图与重排模型缺省为 `input_only`。 |
 | `custom_http_headers` | object | 否 | 无 | 字符串值的 JSON 对象；`null` 存为空值。 |
 | `compat_options` | object | 否 | `{}` | 严格校验：未知字段或越界取值返回 `400`，文案指明字段（如 `compat_options.responses_route must be one of: chat, messages`）。 |
 | `quota_day` | integer | 否 | `-1` | |
@@ -1016,7 +1023,7 @@ curl -X POST http://127.0.0.1:8080/admin/provider-models \
     "model_name": "GLM-5.1",
     "url": "https://open.bigmodel.cn/api/paas/v4",
     "credential_id": 1,
-    "model_type": "openai-completions",
+    "protocol_types": ["openai-completions"],
     "quota_day": -1,
     "enabled": true
   }'
@@ -1028,7 +1035,7 @@ curl -X POST http://127.0.0.1:8080/admin/provider-models \
 | 状态码 | 条件 |
 |--------|------|
 | 201 | 已创建。 |
-| 400 | JSON 非法；`model_id` 为空；`url` 为空；`model_type` 非法；`custom_http_headers` 格式错误；`credential_id` 不存在；`rpm_limit` / `tpm_limit` 为负（`... must not be negative`）。 |
+| 400 | JSON 非法；`model_id` 为空；`url` 为空；`protocol_types` 非法（空、未知或混合协议族）；`custom_http_headers` 格式错误；`credential_id` 不存在；`rpm_limit` / `tpm_limit` 为负（`... must not be negative`）。 |
 | 401 / 403 | 鉴权 / 授权失败。 |
 | 500 | 数据库错误。 |
 
@@ -1060,7 +1067,7 @@ key 已被占用时由既有目的地实例接管该行并保留旧实例、记�
 | `model_name` | string | |
 | `url` | string | 为空返回 `400`。 |
 | `credential_id` | integer | `> 0` 必须引用存在的凭据；`0` 解除引用。 |
-| `model_type` | string | 协议值（请求字段名；落库到 `ai_model.protocol_type`）。必须是合法枚举。 |
+| `protocol_types` | string[] | 协议集合（落库到 `ai_model.protocol_type`）。必须是合法枚举；单元素可为任意协议，多元素仅限三种对话协议；服务端去重并按 Responses > Messages > Completions 排序。 |
 | `custom_http_headers` | object \| null | 对象则替换；`null` 清空。 |
 | `compat_options` | object \| null | 对象则整体替换；`null` 或 `{}` 清空；校验同创建。 |
 | `quota_day` | integer | |
@@ -1087,7 +1094,7 @@ curl -X PUT http://127.0.0.1:8080/admin/provider-models/1 \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；`model_id`/`url` 为空；`model_type` 非法；`custom_http_headers` 格式错误；`credential_id` 不存在；`rpm_limit` / `tpm_limit` 为负（`... must not be negative`）；id 非法；跨协议族（chat / embedding / rerank / decisions / image）改 `model_type`（协议）而该模型仍被下游服务模型的**手工**关联边（`auto_created=false`）引用（`upstream model is a target of N service model(s); detach it before changing model_type family`）。自动创建边不阻塞。 |
+| 400 | JSON 非法；`model_id`/`url` 为空；`protocol_types` 非法（空、未知或混合协议族）；`custom_http_headers` 格式错误；`credential_id` 不存在；`rpm_limit` / `tpm_limit` 为负（`... must not be negative`）；id 非法；跨协议族（chat / embedding / rerank / decisions / image）改 `protocol_types`（协议）而该模型仍被下游服务模型的**手工**关联边（`auto_created=false`）引用（`upstream model is a target of N service model(s); detach it before changing protocol_types family`）。自动创建边不阻塞。 |
 | 404 | 模型不存在。 |
 
 #### DELETE /admin/provider-models/{id}
@@ -1170,8 +1177,8 @@ curl -X PUT http://127.0.0.1:8080/admin/provider-models/1 \
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `model_type` | string，必填 | `openai-completions`、`anthropic-messages`、`gemini-generate-content`、`openai-embeddings`、`openai-images` 或 `cohere-rerank`。 |
-| `url` | string，必填 | 与 `model.url` 语义一致：`openai-completions` 是带 `/v1` 的 base，`anthropic-messages` 是 host。 |
+| `model_type` | string，必填 | `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images` 或 `cohere-rerank`。 |
+| `url` | string，必填 | 与 `model.url` 语义一致；三种对话协议共用 BaseUrl（自动去掉末尾 `/` 与 `/v1` 段），`gemini-generate-content` 是带 `/v1beta` 的 base。 |
 | `api_key` | string，可选 | 直接使用（适用于尚未落库的新密钥）；保留兼容。 |
 | `credential_id` | number，可选 | 改用已保存凭据的第一个 header 密钥；`0` 表示不使用凭据。 |
 
@@ -1206,13 +1213,59 @@ OpenAI / Anthropic / Gemini 的老形状，把各路别名归一到这一套字�
 | 400 | `model_type`/`url` 非法，或正数 `credential_id` 对应的凭据没有 header 密钥。 |
 | 404 | 正数 `credential_id` 不存在。 |
 
+#### POST /admin/provider-models/probe-protocols
+
+用 BaseUrl 与凭据探测供应商实际支持哪些对话协议端点，供控制台在添加或编辑供应商时预选协议。
+只对 `openai-completions`、`anthropic-messages`、`openai-responses` 三个对话协议端点各发一次
+空对象 `POST {}`，不消耗推理 token。探测结果仅作预填建议，用户可手动调整后再保存。
+
+请求体：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `url` | string，必填 | 上游 BaseUrl。三种对话协议共用同一 BaseUrl；探测前会去掉末尾 `/` 与末尾 `/v1` 段。 |
+| `api_key` | string，可选 | 尚未落库的临时明文密钥；与 `credential_id` 同时给出时以它为准。 |
+| `credential_id` | number，可选 | 改用已保存凭据的第一个 header 密钥；`0` 表示不使用凭据。 |
+
+端点判定口径：
+
+| 上游响应 | `supported` | `error` | 说明 |
+|----------|-------------|---------|------|
+| `404` / `405` / `501` | `false` | 空 | 端点不存在，不算探测错误 |
+| `5xx`、网络错误、超时或 SSRF 拦截 | `false` | 非空英文原因 | 该端点探测失败 |
+| 其它状态码（如 `400`、`401`、`429`） | `true` | 空 | 端点存在；鉴权或参数不影响支持判定 |
+
+返回一律 HTTP `200`，body：
+
+```json
+{
+  "protocols": ["openai-responses", "anthropic-messages", "openai-completions"],
+  "results": [
+    {"protocol": "openai-responses", "supported": true, "status": 401},
+    {"protocol": "anthropic-messages", "supported": false, "error": "upstream returned status 500"},
+    {"protocol": "openai-completions", "supported": false}
+  ]
+}
+```
+
+`protocols` 只含确认支持的协议，按 Responses > Messages > Completions 排序，全部不支持时为空数组 `[]`；
+`results` 固定包含三个端点且顺序相同。部分端点失败不影响其余端点结果。
+
+出站请求复用数据面 SSRF 防护：私网/回环上游默认放行，启动加 `-allow-private-upstreams=false` 收紧后才会被拦截。
+
+| 状态码 | 条件 |
+|--------|------|
+| 200 | 探测完成（无论是否支持、是否有个别端点失败）。 |
+| 400 | JSON 非法、缺少 `url`，或正数 `credential_id` 对应的凭据没有 header 密钥。 |
+| 404 | 正数 `credential_id` 不存在。 |
+
 #### 模型组
 
 **模型组**是共享 `(provider, model_id)` 的一组上游 `ai_model` 行（`model_type='up'`）：一个逻辑上游模型可带一个或多个凭据/URL 变体。每个变体仍是一行普通的上游模型；下文 `{id}` 可以是组内任意一行的 ID，服务端按该行的 `(provider, model_id)` 解析整组。
 
 **字段归属：**
 
-- **模型级（组共享）字段** —— `model_name`、`model_type`、`billing_mode`、`custom_http_headers`、`compat_options`、`quota_day`、`rpm_limit`、`tpm_limit`、`currency`、`enable_peak_pricing`、`use_upstream_cost`、`context_window`、`max_output_tokens`、`supports_image`、`effort_levels` —— 每组只配置一次，并在同一事务内写入全部变体行。
+- **模型级（组共享）字段** —— `model_name`、`protocol_types`、`billing_mode`、`custom_http_headers`、`compat_options`、`quota_day`、`rpm_limit`、`tpm_limit`、`currency`、`enable_peak_pricing`、`use_upstream_cost`、`context_window`、`max_output_tokens`、`supports_image`、`effort_levels` —— 每组只配置一次，并在同一事务内写入全部变体行。
 - **变体级字段** —— `credential_id`、`url`、`enabled` —— 属于各自行；通过新增变体或 `PUT /admin/provider-models/{id}` 维护，组更新接口不会修改它们；`enabled` 也可在创建模型组时设置（作用于全部新建变体）。
 - `provider` 与 `model_id` 是组身份，组更新接口不接收也不修改它们。
 
@@ -1220,7 +1273,7 @@ OpenAI / Anthropic / Gemini 的老形状，把各路别名归一到这一套字�
 
 ##### POST /admin/provider-model-groups
 
-按去重后的 `credential_ids` 每条创建一个变体。请求体字段与 `POST /admin/provider-models` 相同，只是用 `credential_ids` 取代 `credential_id`，其余字段应用到每个创建行。`model_id`、`url`、`model_type` 与 `credential_ids` 必填；`provider` 可选，缺省为空串 `""`。
+按去重后的 `credential_ids` 每条创建一个变体。请求体字段与 `POST /admin/provider-models` 相同，只是用 `credential_ids` 取代 `credential_id`，其余字段应用到每个创建行。`model_id`、`url`、`protocol_types` 与 `credential_ids` 必填；`provider` 可选，缺省为空串 `""`。
 
 `credential_ids` 必须是非空数组；重复 ID 去重并保留首次出现顺序；`0`（无凭据）不能与正数 ID 混用；每个正数 ID 必须引用存在的凭据（否则 `400 credential <id> not found`）。
 
@@ -1243,7 +1296,7 @@ ensure；名称冲突只跳过并告警（见 §3.11）。
 
 ##### PUT /admin/provider-model-groups/{id}
 
-在一个事务内把请求体里的模型级字段应用到组内全部变体，并返回更新后的整组。请求体接受与 `PUT /admin/provider-models/{id}` 相同的字段，但去掉 `provider`、`model_id`、`url`、`credential_id` 与 `enabled`（身份字段和变体级字段不在请求体中，也不会被修改）。当任一变体仍被下游服务模型的**手工**关联边（`auto_created=false`）引用时，跨协议族修改 `model_type` 返回 `400`；自动创建边不阻塞。
+在一个事务内把请求体里的模型级字段应用到组内全部变体，并返回更新后的整组。请求体接受与 `PUT /admin/provider-models/{id}` 相同的字段，但去掉 `provider`、`model_id`、`url`、`credential_id` 与 `enabled`（身份字段和变体级字段不在请求体中，也不会被修改）。当任一变体仍被下游服务模型的**手工**关联边（`auto_created=false`）引用时，跨协议族修改 `protocol_types` 返回 `400`；自动创建边不阻塞。
 
 响应 `200 OK`：
 
@@ -1254,7 +1307,7 @@ ensure；名称冲突只跳过并告警（见 §3.11）。
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；id 非法；字段取值非法；`custom_http_headers`/`compat_options` 格式错误；某变体仍被手工关联边引用时跨族改 `model_type`。 |
+| 400 | JSON 非法；id 非法；字段取值非法；`custom_http_headers`/`compat_options` 格式错误；某变体仍被手工关联边引用时跨族改 `protocol_types`。 |
 | 401 / 403 | 鉴权 / 授权失败。 |
 | 404 | 模型/模型组不存在。 |
 | 500 | 数据库错误。 |
@@ -2110,7 +2163,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 | `provider_models[].provider` / `model_id` | string | `model_id` 必填；`(provider, model_id)` 为幂等键。 |
 | `provider_models[].url` | string | 必填。 |
 | `provider_models[].credential` | string | 凭据**名**；空 = 不引用凭据。必须能解析到库中/本次计划的凭据。 |
-| `provider_models[].model_type` | string | 协议值（写入 `ai_model.protocol_type`）：`openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images` 或 `cohere-rerank`。 |
+| `provider_models[].protocol_types` | string[] | 协议集合（写入 `ai_model.protocol_type` 列）：`openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images` 或 `cohere-rerank`。 |
 | `provider_models[].model_name` | string | 可选展示名。 |
 | `provider_models[].quota_day` / `enabled` | integer / bool | 可选；默认 `-1` / `true`。 |
 | `provider_models[].context_window` | integer | 可选能力声明；须 `>= 0`（校验同 `POST /admin/provider-models`），并复制到自动创建的服务模型。 |
@@ -2179,7 +2232,7 @@ curl -X POST http://127.0.0.1:8080/admin/import \
     "users": [{"username": "bob", "role": "user", "group": "team-a"}],
     "credentials": [{"name": "zhipu", "secrets": [{"key": "Authorization", "value": "Bearer <上游密钥>"}]}],
     "provider_models": [{"provider": "zhipu", "model_id": "glm-5.1", "url": "https://open.bigmodel.cn/api/paas/v4",
-                         "credential": "zhipu", "model_type": "openai-completions"}],
+                         "credential": "zhipu", "protocol_types": ["openai-completions"]}],
     "service_models": [{"name": "glm-5.1", "routing_strategy": "decision",
                         "routing_strategy_args": "{\"decision_model_id\": 1}"}],
     "targets": [{"service_model": "glm-5.1", "provider": "zhipu", "model_id": "glm-5.1"}],
@@ -2617,7 +2670,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 `routing_strategy_args`。所有策略都会拒绝未知字段（`400`），并在写入时规范化配置。
 
 - `decision`：用一个决策协议模型判断候选里哪个最便宜且仍能胜任。配置项：
-  `decision_model_id`（必填，`ai_model.id`，必须是启用的、`protocol_type` 为决策协议
+  `decision_model_id`（必填，`ai_model.id`，必须是启用的、`protocol_types` 含决策协议
   ——`openai-decisions` 或 `systemone`——的 `up` 行；指向其它行时决策调用报
   `decision model is not a decision-protocol model`，停用行报 `decision model is disabled`。
   它是一个站点级 ID，本身不进候选集）、
@@ -2629,7 +2682,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
   重排入口仍为 `non-chat request`。
 - `llm`：用一个配置的上游 chat 模型，在当前候选里直接选一个目标候选；题面以 chat 消息发送、
   要求返回 JSON `{"choice":"<候选键>"}`，判定调用真实记账但不占用户配额。配置项：
-  `llm_model_id`（必填，`ai_model.id`，必须是启用的、`protocol_type` 属 chat 协议的 `up` 行；
+  `llm_model_id`（必填，`ai_model.id`，必须是启用的、`protocol_types` 含 chat 协议（`openai-completions` / `anthropic-messages` / `openai-responses`）的 `up` 行；
   指向其它行时判定调用报 `routing model is not a chat-protocol model`，停用行报
   `routing chat model is disabled`）、`max_candidates`（候选超过此数按价格升序
   截断，默认 8）、`max_chars`（发给判定模型的对话文本上限，按 rune 截断，默认 8000）、`timeout_ms`
@@ -3526,13 +3579,16 @@ MCP 面沿用 `401 missing API key` / `401 invalid API key`，并增加
 
 #### 上游 URL 拼接规则
 
-`ai_model.protocol_type`（`up` 行的协议值，请求字段仍为 `model_type`）的取值 `url` 语义**不一致**——配置模型时务必逐条对照：
+`ai_model.protocol_type`（`up` 行的协议集合，管理 API 字段为 `protocol_types`）里的值决定 `url` 如何拼接。
+三种对话协议（`openai-completions`、`openai-responses`、`anthropic-messages`）共用同一个 BaseUrl：
+拼接前先去掉 `url` 末尾的 `/` 以及末尾的 `/v1` 段，再追加固定路径，因此带不带 `/v1` 的写法等价。
+其它协议族的拼接方式保持不变：
 
-| `protocol_type` | `url` 应写成 | 网关实际请求的地址 |
+| `protocol_types` 中的值 | `url` 应写成 | 网关实际请求的地址 |
 |--------------|--------------|--------------------|
-| `openai-completions` | `<host>/v1` | `<url>/chat/completions` |
-| `openai-responses` | `<host>/v1` | `<url>/responses` |
-| `anthropic-messages` | `<host>`（**不含** `/v1`） | `<url>/v1/messages` |
+| `openai-completions` | `<host>` 或 `<host>/v1` | `<base>/v1/chat/completions` |
+| `openai-responses` | `<host>` 或 `<host>/v1` | `<base>/v1/responses` |
+| `anthropic-messages` | `<host>` 或 `<host>/v1` | `<base>/v1/messages` |
 | `openai-decisions` | `<host>/v1` | `<url>/decisions` |
 | `systemone` | `<host>/v1` | `<url>/systemone` |
 | `gemini-generate-content` | `https://generativelanguage.googleapis.com/v1beta` | `<url>/models/{model}:generateContent`（流式 `<url>/models/{model}:streamGenerateContent?alt=sse`） |
@@ -3540,11 +3596,10 @@ MCP 面沿用 `401 missing API key` / `401 invalid API key`，并增加
 | `openai-images` | `<host>/v1` | `<url>/images/generations` |
 | `cohere-rerank` | `<host>/v1` | `<url>/rerank` |
 
-`url` 末尾的斜杠会被去除。因此：
-`https://api.openai.com/v1` 配 `openai-responses` → `https://api.openai.com/v1/responses`；
-同一条 `url` 配 `anthropic-messages` → 变成 `https://api.openai.com/v1/v1/messages`（错误）。
-
-`protocol_type` 为空或未知取值时按 `openai-completions` 处理（兼容历史数据）；新建模型建议显式填写。
+三种对话协议的 `url` 末尾斜杠与末尾 `/v1` 会被去掉后再拼接。因此
+`https://api.openai.com/v1` 与 `https://api.openai.com` 配 `openai-responses` 都请求
+`https://api.openai.com/v1/responses`。`protocol_types` 为空或未知取值时按 `openai-completions` 处理
+（兼容历史数据）；新建模型建议显式填写。
 
 #### Gemini 上游（`gemini-generate-content`）的限制
 

@@ -199,7 +199,7 @@ func TestOpenAPICoverage(t *testing.T) {
 }
 
 // TestOpenAPIImageContract 是生图契约的轻量断言：`/v1/images/generations` 的
-// 数据面 path 块存在、`model_type` 的每一处枚举都含 `openai-images`、
+// 数据面 path 块存在、每一处协议枚举都含全部 9 种协议（含 `openai-images`）、
 // `/v1/models` 的 `mode` 枚举含 `image`，且 `info.version` 与网关版本号一致。
 // 只按缩进解析 YAML 片段（不引入解析依赖），断言的是枚举集合本身而不是某一行号。
 func TestOpenAPIImageContract(t *testing.T) {
@@ -214,39 +214,10 @@ func TestOpenAPIImageContract(t *testing.T) {
 		t.Error("docs/openapi.yaml 缺少数据面 path 块 /v1/images/generations")
 	}
 
-	// ② 每一处协议枚举（`model_type:` 属性，以及响应字段 `protocol_type:`）的 enum 都含
-	// openai-images。现有 6 处 model_type + 1 处 protocol_type，共 7 处。
+	// ② 协议枚举（`protocol_types:` 的 items enum、discover 的单值 `model_type:`）
+	// 都含全部 9 种协议。现有 6 处 protocol_types + 1 处 model_type。
 	lines := strings.Split(content, "\n")
-	modelTypeEnums := 0
-	protocolTypeEnums := 0
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "model_type:" && trimmed != "protocol_type:" {
-			continue
-		}
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		enum := nextEnumLine(lines, i, indent)
-		if enum == "" {
-			// down 行的 protocol_type 恒为空串、没有 enum；只对带枚举的协议字段断言。
-			if trimmed == "protocol_type:" {
-				continue
-			}
-			t.Errorf("第 %d 行 %s 之后未找到 enum 行", i+1, strings.TrimSpace(line))
-			continue
-		}
-		if trimmed == "model_type:" {
-			modelTypeEnums++
-		} else {
-			protocolTypeEnums++
-		}
-		if !yamlEnumContains(enum, "openai-images") {
-			t.Errorf("第 %d 行 %s 枚举缺少 openai-images: %q", i+1, trimmed, enum)
-		}
-	}
-	if modelTypeEnums != 6 || protocolTypeEnums != 1 {
-		t.Fatalf("docs/openapi.yaml 解析出 %d 处 model_type 枚举 + %d 处 protocol_type 枚举, 期望 6 + 1",
-			modelTypeEnums, protocolTypeEnums)
-	}
+	checkProtocolEnums(t, lines, protocolEnumCount{protocolTypes: 6, modelTypes: 1})
 
 	// ③ /v1/models 的 mode 枚举必须含 image。
 	modeEnum := ""
@@ -285,35 +256,7 @@ func TestOpenAPIRerankContract(t *testing.T) {
 	}
 
 	lines := strings.Split(content, "\n")
-	modelTypeEnums := 0
-	protocolTypeEnums := 0
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "model_type:" && trimmed != "protocol_type:" {
-			continue
-		}
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		enum := nextEnumLine(lines, i, indent)
-		if enum == "" {
-			if trimmed == "protocol_type:" {
-				continue
-			}
-			t.Errorf("第 %d 行 %s 之后未找到 enum 行", i+1, strings.TrimSpace(line))
-			continue
-		}
-		if trimmed == "model_type:" {
-			modelTypeEnums++
-		} else {
-			protocolTypeEnums++
-		}
-		if !yamlEnumContains(enum, "cohere-rerank") {
-			t.Errorf("第 %d 行 %s 枚举缺少 cohere-rerank: %q", i+1, trimmed, enum)
-		}
-	}
-	if modelTypeEnums != 6 || protocolTypeEnums != 1 {
-		t.Fatalf("docs/openapi.yaml 解析出 %d 处 model_type 枚举 + %d 处 protocol_type 枚举, 期望 6 + 1",
-			modelTypeEnums, protocolTypeEnums)
-	}
+	checkProtocolEnums(t, lines, protocolEnumCount{protocolTypes: 6, modelTypes: 1})
 
 	// 四处 mode 枚举：/v1/models、上游模型响应、服务模型响应必须含 rerank；
 	// 发现接口的“上游声明 mode”必须仍只有 chat/embedding/decisions。
@@ -336,6 +279,62 @@ func TestOpenAPIRerankContract(t *testing.T) {
 
 	if !strings.Contains(content, "\n  version: "+version.Version+"\n") {
 		t.Errorf("docs/openapi.yaml 的 info.version 未与 version.Version=%q 同步", version.Version)
+	}
+}
+
+// allProtocolValues 是 openapi 协议枚举必须包含的全部 9 种取值。
+var allProtocolValues = []string{
+	"openai-completions", "anthropic-messages", "openai-responses",
+	"openai-decisions", "systemone", "gemini-generate-content",
+	"openai-embeddings", "openai-images", "cohere-rerank",
+}
+
+// protocolEnumCount 统计 openapi 中各类协议字段枚举的数量。
+type protocolEnumCount struct {
+	protocolTypes int // protocol_types: 列表字段的 items enum
+	modelTypes    int // discover 请求的单值 model_type: enum
+	scalarTypes   int // 仍带 enum 的单值 protocol_type:（down 行无枚举，不计）
+}
+
+// checkProtocolEnums 按缩进解析每处协议枚举，并断言其包含全部 9 种协议取值。
+func checkProtocolEnums(t *testing.T, lines []string, want protocolEnumCount) {
+	t.Helper()
+	var got protocolEnumCount
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch trimmed {
+		case "protocol_types:", "model_type:", "protocol_type:":
+		default:
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		enum := nextEnumLine(lines, i, indent)
+		if enum == "" {
+			// down 行的 protocol_type 恒为空串、没有 enum；只对带枚举的协议字段断言。
+			if trimmed == "protocol_type:" {
+				continue
+			}
+			t.Errorf("第 %d 行 %s 之后未找到 enum 行", i+1, trimmed)
+			continue
+		}
+		switch trimmed {
+		case "protocol_types:":
+			got.protocolTypes++
+		case "model_type:":
+			got.modelTypes++
+		default:
+			got.scalarTypes++
+		}
+		for _, v := range allProtocolValues {
+			if !yamlEnumContains(enum, v) {
+				t.Errorf("第 %d 行 %s 枚举缺少 %s: %q", i+1, trimmed, v, enum)
+			}
+		}
+	}
+	if got != want {
+		t.Fatalf("docs/openapi.yaml 解析出 protocol_types=%d、model_type=%d、protocol_type=%d 处协议枚举, 期望 %d、%d、%d",
+			got.protocolTypes, got.modelTypes, got.scalarTypes,
+			want.protocolTypes, want.modelTypes, want.scalarTypes)
 	}
 }
 

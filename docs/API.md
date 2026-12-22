@@ -73,7 +73,7 @@ On startup the gateway ensures that at least one `role=admin` user exists:
 
 ### POST /v1/chat/completions
 
-Forward an OpenAI-style chat completion request to the upstream model bound to the presented key. Streaming and non-streaming are both supported; for `anthropic-messages` models the request/response are translated to and from the Anthropic Messages API.
+Forward an OpenAI-style chat completion request to the upstream model bound to the presented key. Streaming and non-streaming are both supported. The forwarding protocol is selected from the upstream model's `protocol_types`: when the set contains `openai-completions` the request passes through directly, otherwise one protocol is selected in `openai-responses` > `anthropic-messages` > `openai-completions` order and the request/response are translated (for example, an `anthropic-messages` upstream is translated to and from the Anthropic Messages API).
 
 **Authentication:** `Authorization: Bearer sk-…`
 
@@ -284,7 +284,7 @@ Validation order: `model` missing → `400 model is required`; `max_tokens` miss
 
 **Upstream paths**
 
-The resolved upstream model's `protocol_type` selects one of two paths:
+The gateway selects a forwarding protocol from the resolved upstream model's `protocol_types`: it prefers `anthropic-messages` for this ingress, otherwise it picks one in `openai-responses` > `anthropic-messages` > `openai-completions` order and translates. The table describes the behaviour of the selected protocol:
 
 | Upstream | Behaviour |
 |----------|-----------|
@@ -535,7 +535,7 @@ user, not per key).
 
 **Upstream paths**
 
-The resolved upstream model's `protocol_type` selects the path:
+The gateway selects a forwarding protocol from the resolved upstream model's `protocol_types`: it prefers `openai-responses` for this ingress, otherwise it picks one in `openai-responses` > `anthropic-messages` > `openai-completions` order and translates. The table describes the behaviour of the selected protocol:
 
 | Upstream | Behaviour |
 |----------|-----------|
@@ -838,7 +838,7 @@ already written, the cancel simply returns that terminal status.
 
 ### POST /v1/embeddings (embedding models)
 
-Forward an OpenAI-compatible embeddings request (`input` string or array, optional `dimensions` / `encoding_format`) to an upstream whose `protocol_type` is `openai-embeddings`. The endpoint resolves the downstream service model exactly like `/v1/chat/completions` (model binding, quota, routing strategy, candidates), then forwards to `<url>/embeddings` with only the body's `model` replaced by the resolved upstream `model_id`.
+Forward an OpenAI-compatible embeddings request (`input` string or array, optional `dimensions` / `encoding_format`) to an upstream whose `protocol_types` contains `openai-embeddings`. The endpoint resolves the downstream service model exactly like `/v1/chat/completions` (model binding, quota, routing strategy, candidates), then forwards to `<url>/embeddings` with only the body's `model` replaced by the resolved upstream `model_id`.
 
 - **Protocol guard**: only `openai-embeddings` models are accepted; a chat or decision model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the embedding ingress's candidates) and never reaches an upstream.
 - **Response**: `Content-Type: application/json`, upstream status code relayed. Only 2xx bodies have the top-level `model` field rewritten to the downstream service model name; non-2xx upstream error bodies are passed through byte-for-byte. Streaming is not supported.
@@ -854,7 +854,7 @@ curl http://127.0.0.1:8080/v1/embeddings \
 
 ### POST /v1/images/generations (image models)
 
-Forward an OpenAI-compatible images request (`prompt` required; `size`, `quality`, `n`, `response_format`, etc. are forwarded as the upstream expects) to an upstream whose `protocol_type` is `openai-images`. The endpoint resolves the downstream service model exactly like `/v1/chat/completions` (model binding, quota, routing strategy, candidates), then posts to `<url>/images/generations` with only the top-level `model` replaced by the resolved upstream `model_id`.
+Forward an OpenAI-compatible images request (`prompt` required; `size`, `quality`, `n`, `response_format`, etc. are forwarded as the upstream expects) to an upstream whose `protocol_types` contains `openai-images`. The endpoint resolves the downstream service model exactly like `/v1/chat/completions` (model binding, quota, routing strategy, candidates), then posts to `<url>/images/generations` with only the top-level `model` replaced by the resolved upstream `model_id`.
 
 - **Acceptance baseline**: this protocol only guarantees the `POST {base}/images/generations` path, the auth/custom headers and byte-for-byte response pass-through — it does not commit to any particular upstream shape (gpt-image family vs dall-e-2/3). There is no shape normalisation: `size` / `quality` / `output_format` / `response_format` are not validated and no `url` ↔ `b64_json` conversion is done; fill parameters according to the upstream's native semantics. The upstream `url` is registered **with `/v1`** (same convention as `openai-embeddings`, see §8 "Upstream URL joining").
 - **Protocol guard**: only `openai-images` models are accepted; a chat, decision or embedding model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the image ingress's candidates) and never reaches an upstream. The existing non-chat short-circuit in `strategy_decision.go` (a request with no messages) also applies to image requests, so no decision call is made.
@@ -874,7 +874,7 @@ curl http://127.0.0.1:8080/v1/images/generations \
 
 ### POST /v1/rerank (rerank models)
 
-Forward a Cohere-compatible rerank request (`query` and `documents`, optional `top_n` / `return_documents` / `rank_fields`, etc.) to an upstream whose `protocol_type` is `cohere-rerank`. The endpoint resolves the downstream service model exactly like `/v1/chat/completions` (model binding, quota, routing strategy, candidates), then posts to `<url>/rerank` with only the top-level `model` replaced by the resolved upstream `model_id`.
+Forward a Cohere-compatible rerank request (`query` and `documents`, optional `top_n` / `return_documents` / `rank_fields`, etc.) to an upstream whose `protocol_types` contains `cohere-rerank`. The endpoint resolves the downstream service model exactly like `/v1/chat/completions` (model binding, quota, routing strategy, candidates), then posts to `<url>/rerank` with only the top-level `model` replaced by the resolved upstream `model_id`.
 
 - **Protocol guard**: only `cohere-rerank` models are accepted; a chat, decision, embedding or image model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the rerank ingress's candidates) and never reaches an upstream. The existing non-chat short-circuit in `strategy_decision.go` (a request with no messages) also applies, so no decision call is made.
 - **Request and response**: the original request bytes are forwarded; only the top-level `model` string is replaced (range replacement), so query/documents/top_n and unknown fields — including large integers — stay intact. On 2xx the top-level `model` is echoed as the downstream service name while `results`, `usage`, `provider` and all other bytes pass through unchanged. A 2xx response with empty or missing `results` is still passed through (that check belongs only to connectivity probes). Non-2xx upstream error bodies pass through byte-for-byte. Streaming is not supported; `/v2/rerank` and unversioned aliases are not exposed; guardrails do not apply.
@@ -882,7 +882,7 @@ Forward a Cohere-compatible rerank request (`query` and `documents`, optional `t
 - **Billing**: rerank models default to `billing_mode: input_only`; for a 2xx response usage rows record `completion_tokens = 0` and `total_tokens = prompt_tokens`. Input tokens map from `usage.input_tokens` → `usage.prompt_tokens` → `usage.total_tokens` (first positive value); a positive `usage.cost` is used as upstream-reported cost; `search_units` is neither stored nor priced. If the upstream omits token fields, the provider estimates them from `query` and document texts. The response `usage` stays the upstream original.
 - **Large request / response**: request bodies default to 200 MiB (`-max-request-body-mb`) and larger ones return `413 request body too large` (never truncated); upstream responses go through `ReadUpstreamBody` with a **64 MiB** cap and an explicit error over it.
 - **Not captured**: request log and callback capture do not include `/v1/rerank` (same policy as `/v1/embeddings`).
-- **Manual model setup**: register the upstream with `protocol_type: cohere-rerank` and a `url` including `/v1`, then attach it to a service model. Registering `cohere-rerank` manually is required in the console because upstream discovery's declared `mode` does not include `rerank`.
+- **Manual model setup**: register the upstream with `protocol_types: ["cohere-rerank"]` and a `url` including `/v1`, then attach it to a service model. Registering `cohere-rerank` manually is required in the console because upstream discovery's declared `mode` does not include `rerank`.
 
 ```bash
 curl http://127.0.0.1:8080/v1/rerank \
@@ -897,7 +897,7 @@ Decision models do not generate text. They answer typed questions and return
 probabilities. The gateway exposes both protocols and lets either ingress reach
 either upstream format (cross-protocol calls are translated by the gateway).
 
-| Ingress | Protocol | Upstream `protocol_type` |
+| Ingress | Protocol | Upstream `protocol_types` value |
 |---------|----------|-----------------------|
 | `POST /v1/decisions` (alias `POST /decisions`) | OpenAI Decisions | `openai-decisions` or `systemone` |
 | `POST /v1/systemone` (alias `POST /systemone`) | TypeSafe System One | `systemone` or `openai-decisions` |
@@ -950,8 +950,8 @@ See "Authentication failures" in the appendix for `401` vs `403` semantics.
 Upstream models (§3.1) and downstream service models (§3.11) are two kinds of row in the
 single `ai_model` table, distinguished by `model_type` (`up` | `down`) and served through two
 separate resource paths that filter on it. `ai_model.protocol_type` holds the upstream
-protocol value (the field that was previously called `model_type`); admin model responses
-return it as `protocol_type` alongside a read-only `kind`. They also include the derived
+protocol list (a JSON array of strings; empty for `down` rows); admin model responses
+return it as `protocol_types` alongside a read-only `kind`. They also include the derived
 read-only `mode`: upstream model responses and the service-model list return it, while
 single service-model responses omit it.
 
@@ -976,9 +976,9 @@ paths (`/admin/provider-models` and `/admin/service-models`); each filters the s
 | `model_name` | string | Display name. |
 | `url` | string | Upstream base URL. |
 | `credential_id` | integer | Credential referenced for the upstream key; `0` means none. |
-| `protocol_type` | string | Upstream protocol (`ai_model.protocol_type`, formerly `model_type`): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images` or `cohere-rerank`. It also determines how `url` is joined (see "Upstream URL joining" in §8). |
-| `mode` | string | Read-only model type derived from `protocol_type`: `chat`, `embedding`, `decisions`, `image` or `rerank` (`openai-decisions` / `systemone` → `decisions`; `openai-images` → `image`; `cohere-rerank` → `rerank`). Same value domain as `GET /v1/models.mode`. |
-| `billing_mode` | string | Billing basis: `per_token` (default, recorded as reported) or `input_only` (completion recorded as 0). Decision protocol types, `openai-embeddings`, `openai-images` and `cohere-rerank` default to `input_only` on creation. |
+| `protocol_types` | array of string | Upstream protocol set (stored as `ai_model.protocol_type`, a JSON string array): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `cohere-rerank`. Only the three chat protocols (`openai-responses`, `anthropic-messages`, `openai-completions`) allow multiple values; the server deduplicates and sorts them in that priority order. Other protocols are single-element sets. Forwarding picks a protocol from the set: the ingress protocol passes through when present, otherwise one is selected in the same priority order and translated. The set also determines how `url` is joined (see "Upstream URL joining" in §8). |
+| `mode` | string | Read-only model type derived from `protocol_types`: `chat`, `embedding`, `decisions`, `image` or `rerank` (`openai-decisions` / `systemone` → `decisions`; `openai-images` → `image`; `cohere-rerank` → `rerank`). Same value domain as `GET /v1/models.mode`. |
+| `billing_mode` | string | Billing basis: `per_token` (default, recorded as reported) or `input_only` (completion recorded as 0). Decision protocols (`openai-decisions` / `systemone`), `openai-embeddings`, `openai-images` and `cohere-rerank` default to `input_only` on creation. |
 | `custom_http_headers` | object \| null | Allowed headers for passthrough (string values). |
 | `compat_options` | object | Model compatibility options for `/v1/responses` (see "Model compatibility options" in §2 `POST /v1/responses`); `{}` when unset. |
 | `quota_day` | integer | Model-level daily token quota; `-1` means unlimited. |
@@ -1023,7 +1023,7 @@ cascade-deleted together with its dependent rows (key bindings, key-level rate l
 | `model_name` | string | no | `""` | |
 | `url` | string | **yes** | — | Must be non-empty after trimming. |
 | `credential_id` | integer | no | `0` | Must reference an existing credential, else `400 credential <id> not found`. |
-| `model_type` | string | **yes** | — | Protocol value of the new upstream row (stored in `ai_model.protocol_type`; the **response** field is `protocol_type`). Must be `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images` or `cohere-rerank`. |
+| `protocol_types` | array of string | **yes** | — | Protocol set of the new upstream row (stored in `ai_model.protocol_type`; the **response** field is also `protocol_types`). Single-protocol rows pass a one-element array; only the three chat protocols `openai-responses`, `anthropic-messages` and `openai-completions` may appear together. Unknown values or a mixed protocol family return `400`. The server deduplicates and sorts them as Responses > Messages > Completions. Valid values: `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `cohere-rerank`. |
 | `billing_mode` | string | no | derived | `per_token` or `input_only`; decision, embedding, image and rerank models default to `input_only`. |
 | `custom_http_headers` | object | no | none | JSON object of string values; `null` stores an empty value. |
 | `compat_options` | object | no | `{}` | Strictly validated: unknown fields or out-of-range values yield `400` with a message naming the field (e.g. `compat_options.responses_route must be one of: chat, messages`). |
@@ -1049,7 +1049,7 @@ curl -X POST http://127.0.0.1:8080/admin/provider-models \
     "model_name": "GLM-5.1",
     "url": "https://open.bigmodel.cn/api/paas/v4",
     "credential_id": 1,
-    "model_type": "openai-completions",
+    "protocol_types": ["openai-completions"],
     "quota_day": -1,
     "enabled": true
   }'
@@ -1063,7 +1063,7 @@ a warning is logged (see §3.11).
 | Status | Condition |
 |--------|-----------|
 | 201 | Created. |
-| 400 | Invalid JSON; empty `model_id`; empty `url`; invalid `model_type` (protocol value); malformed `custom_http_headers`; unknown `credential_id`; negative `rpm_limit` / `tpm_limit` (`... must not be negative`). |
+| 400 | Invalid JSON; empty `model_id`; empty `url`; invalid `protocol_types` (empty, unknown or mixed family); malformed `custom_http_headers`; unknown `credential_id`; negative `rpm_limit` / `tpm_limit` (`... must not be negative`). |
 | 401 / 403 | Authentication / authorisation failure. |
 | 500 | Database error. |
 
@@ -1097,7 +1097,7 @@ the row to the existing destination instance and retains the old instance with a
 | `model_name` | string | |
 | `url` | string | Rejected with `400` if empty. |
 | `credential_id` | integer | `> 0` must reference an existing credential; `0` detaches the reference. |
-| `model_type` | string | Protocol value (request field name; stored in `ai_model.protocol_type`). Must be a valid enum. |
+| `protocol_types` | array of string | Protocol set (stored in `ai_model.protocol_type`). Must be valid enum values; a one-element array may use any protocol, while a multi-element array may only contain the three chat protocols. Deduplicated and sorted as Responses > Messages > Completions. |
 | `custom_http_headers` | object \| null | An object replaces the value; `null` clears it. |
 | `compat_options` | object \| null | An object replaces the whole value; `null` or `{}` clears it. Same validation as on create. |
 | `quota_day` | integer | |
@@ -1124,7 +1124,7 @@ Response `200 OK` — the updated model object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; empty `model_id`/`url`; invalid `model_type` (protocol value); malformed `custom_http_headers`; unknown `credential_id`; negative `rpm_limit` / `tpm_limit` (`... must not be negative`); invalid id; changing the protocol (`model_type` request field) across protocol families (chat / embedding / rerank / decisions / image) while the model still has a manual target edge (`upstream model is a target of N service model(s); detach it before changing model_type family`). Auto-created edges do not block the change. |
+| 400 | Invalid JSON; empty `model_id`/`url`; invalid `protocol_types` (empty, unknown or mixed family); malformed `custom_http_headers`; unknown `credential_id`; negative `rpm_limit` / `tpm_limit` (`... must not be negative`); invalid id; changing `protocol_types` across protocol families (chat / embedding / rerank / decisions / image) while the model still has a manual target edge (`upstream model is a target of N service model(s); detach it before changing protocol_types family`). Auto-created edges do not block the change. |
 | 404 | Model not found. |
 
 #### DELETE /admin/provider-models/{id}
@@ -1206,8 +1206,8 @@ Request body:
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `model_type` | string, required | `openai-completions`, `anthropic-messages`, `gemini-generate-content`, `openai-embeddings`, `openai-images` or `cohere-rerank`. |
-| `url` | string, required | Same semantics as an upstream `ai_model` row's `url`: `openai-completions` is a base ending in `/v1`, `anthropic-messages` is the host. |
+| `model_type` | string, required | `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images` or `cohere-rerank`. |
+| `url` | string, required | Same semantics as an upstream `ai_model` row's `url`; the three chat protocols share one BaseUrl (a trailing `/` or `/v1` segment is trimmed automatically), `gemini-generate-content` is the `/v1beta` base. |
 | `api_key` | string, optional | Used directly — for a key that has not been stored yet. Retained for compatibility. |
 | `credential_id` | number, optional | Resolve the credential's first header secret instead of passing a key. `0` means no credential. |
 
@@ -1245,6 +1245,55 @@ Outbound requests use the data-plane SSRF protection: private/loopback targets a
 | 400 | Invalid `model_type`/`url`, or a positive `credential_id` whose credential has no header secret. |
 | 404 | Positive `credential_id` not found. |
 
+#### POST /admin/provider-models/probe-protocols
+
+Probes which chat protocol endpoints an upstream actually exposes, so the console can pre-select protocols
+when adding or editing a provider. It sends one empty-object `POST {}` to each of the
+`openai-completions`, `anthropic-messages` and `openai-responses` endpoints, consuming no inference tokens.
+The result is only a pre-selection hint; operators may adjust it before saving.
+
+Request body:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `url` | string, required | Upstream BaseUrl. The three chat protocols share one BaseUrl; a trailing `/` and a trailing `/v1` segment are trimmed before probing. |
+| `api_key` | string, optional | A transient plaintext key that has not been stored yet; wins when both key sources are present. |
+| `credential_id` | number, optional | Resolve the credential's first header secret instead. `0` means no credential. |
+
+Endpoint verdicts:
+
+| Upstream response | `supported` | `error` | Notes |
+|--------------------|-------------|---------|-------|
+| `404` / `405` / `501` | `false` | empty | Endpoint absent; not a probe failure |
+| `5xx`, network error, timeout or SSRF rejection | `false` | non-empty English reason | This endpoint failed to probe |
+| Any other status (e.g. `400`, `401`, `429`) | `true` | empty | Endpoint exists; auth or parameters do not affect support |
+
+The response is always HTTP `200` with a body such as:
+
+```json
+{
+  "protocols": ["openai-responses", "anthropic-messages", "openai-completions"],
+  "results": [
+    {"protocol": "openai-responses", "supported": true, "status": 401},
+    {"protocol": "anthropic-messages", "supported": false, "error": "upstream returned status 500"},
+    {"protocol": "openai-completions", "supported": false}
+  ]
+}
+```
+
+`protocols` contains only confirmed protocols, ordered Responses > Messages > Completions, and is `[]` when none
+is supported. `results` always contains the three endpoints in the same order; one endpoint failing does not
+affect the others.
+
+Outbound requests use the data-plane SSRF protection: private/loopback targets are allowed by default; with
+`-allow-private-upstreams=false` they are rejected.
+
+| Status | Condition |
+|--------|-----------|
+| 200 | Probe completed (whether or not anything is supported, and regardless of individual endpoint failures). |
+| 400 | Invalid JSON, missing `url`, or a positive `credential_id` whose credential has no header secret. |
+| 404 | Positive `credential_id` not found. |
+
 #### Model groups
 
 A **model group** is the set of upstream `ai_model` rows (`model_type='up'`) sharing `(provider, model_id)`: one
@@ -1254,7 +1303,7 @@ resolves the whole group through that row's `(provider, model_id)`.
 
 **Field ownership:**
 
-- **Model-level (group-shared) fields** — `model_name`, `model_type`, `billing_mode`,
+- **Model-level (group-shared) fields** — `model_name`, `protocol_types`, `billing_mode`,
   `custom_http_headers`, `compat_options`, `quota_day`, `rpm_limit`, `tpm_limit`, `currency`,
   `enable_peak_pricing`, `use_upstream_cost`, `context_window`,
   `max_output_tokens`, `supports_image`, `effort_levels` — are configured once for
@@ -1276,7 +1325,7 @@ duplicate-credential check cannot be bypassed.
 
 Creates one variant per deduplicated entry in `credential_ids`. The request body uses the same
 fields as `POST /admin/provider-models`, except `credential_ids` replaces `credential_id`; all
-other fields apply to every created row. `model_id`, `url`, `model_type` and `credential_ids`
+other fields apply to every created row. `model_id`, `url`, `protocol_types` and `credential_ids`
 are required; `provider` is optional and defaults to `""`.
 
 `credential_ids` must be a non-empty array. Duplicate IDs are removed keeping first-seen order;
@@ -1305,7 +1354,7 @@ ensured in the same transaction; a name clash is skip-and-warn only (see §3.11)
 Applies model-level fields from the request body to every variant in the group in one
 transaction and returns the updated group. The request body accepts the same fields as `PUT /admin/provider-models/{id}` minus `provider`, `model_id`, `url`, `credential_id` and
 `enabled` (the identity fields and variant-level fields are omitted and not modified).
-Changing `model_type` across protocol families (chat / embedding / rerank / decisions / image) is rejected with `400` while any variant is a
+Changing `protocol_types` across protocol families (chat / embedding / rerank / decisions / image) is rejected with `400` while any variant is a
 target of a manual service-model edge (`auto_created=false`); auto-created edges do not block it.
 
 Response `200 OK`:
@@ -1317,7 +1366,7 @@ Response `200 OK`:
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; invalid id; invalid field values; malformed `custom_http_headers`/`compat_options`; cross-family `model_type` change while a variant has a manual target edge. |
+| 400 | Invalid JSON; invalid id; invalid field values; malformed `custom_http_headers`/`compat_options`; cross-family `protocol_types` change while a variant has a manual target edge. |
 | 401 / 403 | Authentication / authorisation failure. |
 | 404 | Model/group not found. |
 | 500 | Database error. |
@@ -2205,7 +2254,7 @@ name-key clash records a `service_model` `skipped` warning with message
 | `provider_models[].provider` / `model_id` | string | `model_id` required; `(provider, model_id)` is the key. |
 | `provider_models[].url` | string | Required. |
 | `provider_models[].credential` | string | Credential **name**; empty = no credential. Must resolve to an existing/planned credential. |
-| `provider_models[].model_type` | string | Protocol value (stored in `ai_model.protocol_type`): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images` or `cohere-rerank`. |
+| `provider_models[].protocol_types` | array of string | Protocol set (stored in `ai_model.protocol_type`): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images` or `cohere-rerank`. |
 | `provider_models[].model_name` | string | Optional display name. |
 | `provider_models[].quota_day` / `enabled` | integer / bool | Optional; defaults `-1` / `true`. |
 | `provider_models[].context_window` | integer | Optional capability declaration; must be `>= 0` (validated like `POST /admin/provider-models`) and is copied to the auto-created service model. |
@@ -2276,7 +2325,7 @@ curl -X POST http://127.0.0.1:8080/admin/import \
     "users": [{"username": "bob", "role": "user", "group": "team-a"}],
     "credentials": [{"name": "zhipu", "secrets": [{"key": "Authorization", "value": "Bearer <UPSTREAM_KEY>"}]}],
     "provider_models": [{"provider": "zhipu", "model_id": "glm-5.1", "url": "https://open.bigmodel.cn/api/paas/v4",
-                         "credential": "zhipu", "model_type": "openai-completions"}],
+                         "credential": "zhipu", "protocol_types": ["openai-completions"]}],
     "service_models": [{"name": "glm-5.1", "routing_strategy": "decision",
                         "routing_strategy_args": "{\"decision_model_id\": 1}"}],
     "targets": [{"service_model": "glm-5.1", "provider": "zhipu", "model_id": "glm-5.1"}],
@@ -2772,7 +2821,7 @@ and have their config normalised on write.
 
 - `decision` — asks a decision-protocol model which candidate is the cheapest that can still
   handle the request. Config: `decision_model_id` (required, an `ai_model.id` that must be an
-  enabled `up` row whose `protocol_type` is a decision protocol — `openai-decisions` or `systemone`;
+  enabled `up` row whose `protocol_types` contains a decision protocol — `openai-decisions` or `systemone`;
   pointing at any other row fails the decision call with
   `decision model is not a decision-protocol model`; a disabled row fails with
   `decision model is disabled`. It is a site-level ID that is not itself a candidate),
@@ -2787,7 +2836,7 @@ and have their config normalised on write.
   current candidates; the prompt is sent as chat messages and asks for JSON
   `{"choice":"<candidate key>"}`; the routing call is billed but does not count toward user
   quota. Config: `llm_model_id` (required, an `ai_model.id` that must be an enabled `up` row whose
-  `protocol_type` belongs to the chat protocol family; pointing at any other row fails the
+  `protocol_types` contains a chat protocol (`openai-completions`, `anthropic-messages` or `openai-responses`); pointing at any other row fails the
   routing call with `routing model is not a chat-protocol model`, and a disabled row fails with
   `routing chat model is disabled`), `max_candidates` (candidates
   beyond this are truncated by ascending price, default `8`), `max_chars` (longest request text
@@ -3748,15 +3797,17 @@ See [docs/deploy.md](deploy.md) for the full runbook, including the warning to b
 
 #### Upstream URL joining
 
-`ai_model.protocol_type` (the protocol value of an `up` row; the request field behind it is
-`model_type`) has several values, and their `url` semantics **differ from each
-other** — check them one by one when configuring a model:
+The values in `ai_model.protocol_type` (exposed as the `protocol_types` array in the management API)
+determine how `url` is joined. The three chat protocols (`openai-completions`, `openai-responses`,
+`anthropic-messages`) share one BaseUrl: a trailing `/` and a trailing `/v1` segment are trimmed
+before the fixed path is appended, so both forms with and without `/v1` are equivalent. Other
+protocol families keep their existing joining rules:
 
-| `protocol_type` | `url` should be | The gateway actually requests |
+| Value in `protocol_types` | `url` should be | The gateway actually requests |
 |--------------|-----------------|-------------------------------|
-| `openai-completions` | `<host>/v1` | `<url>/chat/completions` |
-| `openai-responses` | `<host>/v1` | `<url>/responses` |
-| `anthropic-messages` | `<host>` (**without** `/v1`) | `<url>/v1/messages` |
+| `openai-completions` | `<host>` or `<host>/v1` | `<base>/v1/chat/completions` |
+| `openai-responses` | `<host>` or `<host>/v1` | `<base>/v1/responses` |
+| `anthropic-messages` | `<host>` or `<host>/v1` | `<base>/v1/messages` |
 | `openai-decisions` | `<host>/v1` | `<url>/decisions` |
 | `systemone` | `<host>/v1` | `<url>/systemone` |
 | `gemini-generate-content` | `https://generativelanguage.googleapis.com/v1beta` | `<url>/models/{model}:generateContent` (streaming: `<url>/models/{model}:streamGenerateContent?alt=sse`) |
@@ -3764,12 +3815,12 @@ other** — check them one by one when configuring a model:
 | `openai-images` | `<host>/v1` | `<url>/images/generations` |
 | `cohere-rerank` | `<host>/v1` | `<url>/rerank` |
 
-Trailing slashes on `url` are trimmed. Hence `https://api.openai.com/v1` with `openai-responses`
-becomes `https://api.openai.com/v1/responses`, while the same `url` with `anthropic-messages`
-becomes `https://api.openai.com/v1/v1/messages` (wrong).
+For the three chat protocols, a trailing slash and a trailing `/v1` segment are trimmed before the
+fixed path is appended. Hence both `https://api.openai.com/v1` and `https://api.openai.com` with
+`openai-responses` request `https://api.openai.com/v1/responses`.
 
-An empty or unknown `protocol_type` is treated as `openai-completions` (for compatibility with
-historical data); set it explicitly when creating a model.
+An empty or unknown `protocol_types` value is treated as `openai-completions` (for compatibility
+with historical data); set it explicitly when creating a model.
 
 #### Gemini upstream (`gemini-generate-content`) limits
 
