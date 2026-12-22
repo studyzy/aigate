@@ -7085,7 +7085,9 @@ components:
           type: string
           description: |
             从请求 User-Agent 首个产品 token 归一化出的客户端智能体标识（转小写、最多 64 字节）：
-            `codex*` 与 `deepseek-harness`/`dsh` 家族分别归一为 `codex` 与 `dsh`，其余标识原样保留；
+            `codex*` 归一为 `codex`，`deepseek-harness`/`dsh` 归一为 `dsh`，
+            `CLI/… CodeBuddy/…`（顺序不限）归一为 `codebuddy-code`，`CodeBuddy`/`CodeBuddyIDE` 归一为 `codebuddy-ide`，
+            `WorkBuddy`/`CLI/… WorkBuddy/…` 归一为 `workbuddy`，其余标识原样保留；
             User-Agent 缺失或无法解析时以及该字段出现前的历史行为空串。
         prompt_tokens:
           type: integer

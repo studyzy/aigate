@@ -16,6 +16,7 @@
 package agentua
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -23,11 +24,29 @@ import (
 // maxAgentLen 是归一化后 Agent 标识的最大字节数。
 const maxAgentLen = 64
 
+var (
+	codebuddyCodeRe = regexp.MustCompile(`(?i)^(?:cli\b.*codebuddy(?:[/_\s-]|$)|codebuddy(?:[/_\s-]|$).*\bcli\b)`)
+	codebuddyIDERe  = regexp.MustCompile(`(?i)^(?:codebuddy[-_ ]?ide\b|codebuddy(?:[/_\s-]|$))`)
+	workbuddyRe     = regexp.MustCompile(`(?i)^workbuddy\b|^cli\b.*workbuddy(?:[/_\s-]|$)`)
+)
+
 // Parse 从 User-Agent 解析小写归一化的 Agent 标识。
-// 取首个 '/'、'('、';' 或空白之前的子串，只保留 RFC 9110 产品 token 字符；
-// 空串或无法解析时返回 ""，结果超过 64 字节时截断。
+// 先按完整 UA 识别 CodeBuddy CLI/IDE 与 WorkBuddy 家族；其余取首个 '/'、'('、';'
+// 或空白之前的子串，只保留 RFC 9110 产品 token 字符，空串或无法解析时返回 ""，
+// 结果超过 64 字节时截断。
 func Parse(userAgent string) string {
 	s := strings.TrimSpace(userAgent)
+	if s == "" {
+		return ""
+	}
+	switch {
+	case codebuddyCodeRe.MatchString(s):
+		return "codebuddy-code"
+	case codebuddyIDERe.MatchString(s):
+		return "codebuddy-ide"
+	case workbuddyRe.MatchString(s):
+		return "workbuddy"
+	}
 	end := len(s)
 	for i, r := range s {
 		if r == '/' || r == '(' || r == ';' || unicode.IsSpace(r) {

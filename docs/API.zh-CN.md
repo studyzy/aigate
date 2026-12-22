@@ -1932,7 +1932,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 }
 ```
 
-`agent` 是从请求 `User-Agent` 归一化出的智能体标识（例如 `codex`、`dsh`，或 `curl` 这类产品 token）：取 User-Agent 首个产品 token，转小写并截断到 64 字节，已知家族（`codex*` 变体与 `deepseek-harness`/`dsh`）分别归一为 `codex` 与 `dsh`，其余标识原样保留。该字段出现前的历史行，以及 `User-Agent` 缺失或没有可解析产品 token 的请求，取值为空串 `""`。
+`agent` 是从请求 `User-Agent` 归一化出的智能体标识（例如 `codex`、`dsh`，或 `curl` 这类产品 token）：取 User-Agent 首个产品 token，转小写并截断到 64 字节；已知家族会折叠归一：`codex*` 变体归一为 `codex`，`deepseek-harness`/`dsh` 归一为 `dsh`，`CLI/… CodeBuddy/…`（两个 token 顺序不限）归一为 `codebuddy-code`，`CodeBuddy`/`CodeBuddyIDE` 归一为 `codebuddy-ide`，`WorkBuddy`/`CLI/… WorkBuddy/…` 归一为 `workbuddy`，其余标识原样保留。该字段出现前的历史行，以及 `User-Agent` 缺失或没有可解析产品 token 的请求，取值为空串 `""`。
 
 两者的错误：日期 / `group_by` / id 过滤非法返回 `400`；数据库错误返回 `500`。
 

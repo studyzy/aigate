@@ -2020,10 +2020,11 @@ Per-request usage details, newest first. Accepts the same time-range and id filt
 
 `agent` is the client agent normalized from the request `User-Agent` (for example
 `codex`, `dsh`, or a plain product token such as `curl`): the leading product token,
-lowercased and truncated to 64 bytes, with known families (`codex*` variants and
-`deepseek-harness`/`dsh`) collapsed to `codex` and `dsh`. Rows written before this
-field existed, and requests whose `User-Agent` is missing or has no parseable product
-token, carry `""`.
+lowercased and truncated to 64 bytes, with known families collapsed: `codex*` variants
+to `codex`, `deepseek-harness`/`dsh` to `dsh`, `CLI/… CodeBuddy/…` (either token order)
+to `codebuddy-code`, `CodeBuddy`/`CodeBuddyIDE` to `codebuddy-ide`, and
+`WorkBuddy`/`CLI/… WorkBuddy/…` to `workbuddy`. Rows written before this field existed,
+and requests whose `User-Agent` is missing or has no parseable product token, carry `""`.
 
 Errors on both: `400` for an invalid date, `group_by`, or id filter; `500` on a database error.
 
