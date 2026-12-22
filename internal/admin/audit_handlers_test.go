@@ -482,3 +482,167 @@ func TestAuditServiceTargetUpdate(t *testing.T) {
 		t.Errorf("enabled change = %+v, want true -> false", enabled)
 	}
 }
+
+// TestAuditImportDryRunAndReal 断言 dry_run 导入不落审计行，真实导入落一条 import 审计行。
+func TestAuditImportDryRunAndReal(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	body := map[string]any{
+		"dry_run":     true,
+		"user_groups": []map[string]any{{"name": "g1"}},
+	}
+
+	status, raw := doRequest(t, srv, http.MethodPost, "/admin/import", adminToken, body)
+	assertStatus(t, status, http.StatusOK, raw)
+	if rows := loadAuditRows(t, store, model.AdminAuditLogFilter{}); len(rows) != 0 {
+		t.Fatalf("dry-run import wrote %d audit rows, want 0", len(rows))
+	}
+
+	body["dry_run"] = false
+	status, raw = doRequest(t, srv, http.MethodPost, "/admin/import", adminToken, body)
+	assertStatus(t, status, http.StatusOK, raw)
+
+	rows := loadAuditRows(t, store, model.AdminAuditLogFilter{Action: "import", ResourceType: "import"})
+	if len(rows) != 1 {
+		t.Fatalf("import audit rows = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.Method != http.MethodPost || row.Path != "/admin/import" || row.StatusCode != http.StatusOK {
+		t.Errorf("import row request meta = %s %s %d", row.Method, row.Path, row.StatusCode)
+	}
+	if row.ResourceID != 0 || row.ResourceName != "import" {
+		t.Errorf("import resource = %d/%q, want 0/import", row.ResourceID, row.ResourceName)
+	}
+	changes := decodeAuditChanges(t, row)
+	for field, want := range map[string]float64{"created": 1, "skipped": 0, "errors": 0} {
+		change := auditChangeByField(t, changes, field)
+		if change["after"] != want {
+			t.Errorf("%s after = %#v, want %v", field, change["after"], want)
+		}
+	}
+	refs, ok := auditChangeByField(t, changes, "created_refs")["after"].([]any)
+	if !ok || len(refs) != 1 || refs[0] != "group:g1" {
+		t.Errorf("created_refs = %#v, want [group:g1]", refs)
+	}
+}
+
+// TestAuditGuardrailBindingUpdate 断言护栏创建与绑定替换的审计资源身份及变更摘要。
+func TestAuditGuardrailBindingUpdate(t *testing.T) {
+	srv, store, token, _ := newGuardrailServer(t)
+	created := createGuardrail(t, srv, token, keywordBody("audit-bind"))
+
+	createRows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "create", ResourceType: "guardrail", ResourceID: created.ID,
+	})
+	if len(createRows) != 1 {
+		t.Fatalf("guardrail create audit rows = %d, want 1", len(createRows))
+	}
+	if createRows[0].ResourceName != "audit-bind" {
+		t.Errorf("create resource_name = %q, want audit-bind", createRows[0].ResourceName)
+	}
+	if change := auditChangeByField(t, decodeAuditChanges(t, createRows[0]), "name"); change["before"] != nil || change["after"] != "audit-bind" {
+		t.Errorf("create name change = %+v, want nil -> audit-bind", change)
+	}
+
+	bindPath := "/admin/guardrails/" + itoa(created.ID) + "/bindings"
+	status, raw := doRequest(t, srv, http.MethodPut, bindPath, token, map[string]any{
+		"bindings": []map[string]any{{"scope": "site"}},
+	})
+	assertStatus(t, status, http.StatusOK, raw)
+
+	rows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "update", ResourceType: "guardrail_binding", ResourceID: created.ID,
+	})
+	if len(rows) != 1 {
+		t.Fatalf("guardrail binding audit rows = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.Method != http.MethodPut || row.Path != bindPath || row.StatusCode != http.StatusOK {
+		t.Errorf("binding request meta = %s %s %d", row.Method, row.Path, row.StatusCode)
+	}
+	if row.ResourceName != "audit-bind" {
+		t.Errorf("binding resource_name = %q, want audit-bind", row.ResourceName)
+	}
+	if change := auditChangeByField(t, decodeAuditChanges(t, row), "bindings"); change["after"] != float64(1) {
+		t.Errorf("bindings change = %+v, want after 1", change)
+	}
+
+	delPath := "/admin/guardrails/" + itoa(created.ID)
+	status, raw = doRequest(t, srv, http.MethodDelete, delPath, token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	deleteRows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "delete", ResourceType: "guardrail", ResourceID: created.ID,
+	})
+	if len(deleteRows) != 1 {
+		t.Fatalf("guardrail delete audit rows = %d, want 1", len(deleteRows))
+	}
+	if deleteRows[0].ResourceName != "audit-bind" {
+		t.Errorf("delete resource_name = %q, want audit-bind", deleteRows[0].ResourceName)
+	}
+}
+
+// TestAuditGuardrailTemplateInstantiate 断言模板实例化的审计动作、模板 id 与数量摘要。
+func TestAuditGuardrailTemplateInstantiate(t *testing.T) {
+	srv, store, token, _ := newGuardrailServer(t)
+	path := "/admin/guardrails/templates/baseline-pii-protection/instantiate"
+	status, raw := doRequest(t, srv, http.MethodPost, path, token,
+		map[string]any{"name_prefix": "audit-tpl-"})
+	assertStatus(t, status, http.StatusOK, raw)
+
+	rows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "instantiate", ResourceType: "guardrail_template",
+	})
+	if len(rows) != 1 {
+		t.Fatalf("template instantiate audit rows = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.ResourceName != "baseline-pii-protection" {
+		t.Errorf("template resource_name = %q, want baseline-pii-protection", row.ResourceName)
+	}
+	changes := decodeAuditChanges(t, row)
+	if change := auditChangeByField(t, changes, "created"); change["after"] != float64(3) {
+		t.Errorf("created = %+v, want 3", change)
+	}
+	if change := auditChangeByField(t, changes, "skipped"); change["after"] != float64(0) {
+		t.Errorf("skipped = %+v, want 0", change)
+	}
+	names, ok := auditChangeByField(t, changes, "created_names")["after"].([]any)
+	if !ok || len(names) != 3 {
+		t.Errorf("created_names = %#v, want 3 names", names)
+	}
+}
+
+// TestAuditPartialFailureRecorded 断言护栏更新已落库但绑定替换失败（非 2xx）时仍保留审计记录。
+//
+// 引擎 Reload 失败同样只能由存储不可用触发，且 setAudit 位于 UpdateGuardrail 之后、
+// Reload 与绑定替换之前；这里用夹具可稳定构造的绑定替换失败路径覆盖该“部分成功仍记账”语义。
+func TestAuditPartialFailureRecorded(t *testing.T) {
+	srv, store, token, _ := newGuardrailServer(t)
+	created := createGuardrail(t, srv, token, keywordBody("audit-partial"))
+
+	status, raw := doRequest(t, srv, http.MethodPut, "/admin/guardrails/"+itoa(created.ID), token,
+		map[string]any{
+			"config": map[string]any{
+				"words": []map[string]any{{"action": "block", "value": "fresh"}},
+			},
+			"bindings": []map[string]any{{"scope": "bogus"}},
+		})
+	assertStatus(t, status, http.StatusBadRequest, raw)
+
+	rows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "update", ResourceType: "guardrail", ResourceID: created.ID,
+	})
+	if len(rows) != 1 {
+		t.Fatalf("partial-success audit rows = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.StatusCode != http.StatusBadRequest {
+		t.Errorf("status_code = %d, want 400", row.StatusCode)
+	}
+	if row.ResourceName != "audit-partial" {
+		t.Errorf("resource_name = %q, want audit-partial", row.ResourceName)
+	}
+	changes := decodeAuditChanges(t, row)
+	if change := auditChangeByField(t, changes, "config"); change["before"] == change["after"] {
+		t.Errorf("config change = %+v, want distinct before/after", change)
+	}
+}

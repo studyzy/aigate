@@ -25,6 +25,13 @@ any candidate set; rebuild the database from the updated `sql/init.sql` when upg
 
 ### Added
 
+- **Admin audit log API and CLI.** New `GET /admin/audit-logs` returns the append-only audit log
+  (`admin_audit_logs`) of admin-plane write operations: actor, action, resource, method/path,
+  status code, client IP and field-level before/after changes with secrets, tokens, header maps
+  and credential-bearing URLs redacted. Query filters cover `actor_id`, `action`,
+  `resource_type`, `resource_id`, `start`/`end` and pagination; `aigatectl audit-logs list`
+  wraps the endpoint. MySQL upgrades must run `sql/20261222-admin-audit-log.sql` before
+  upgrading the binary.
 - **Provider protocol endpoint probing.** New `POST /admin/provider-models/probe-protocols`
   sends `POST {}` once to the Responses, Messages and Chat endpoints and returns per-endpoint
   `supported` / `status` / `error` with the confirmed protocols in priority order. A new CLI

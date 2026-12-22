@@ -226,12 +226,52 @@ func handleImport(store *model.Store) http.HandlerFunc {
 		if details == nil {
 			details = []importDetail{}
 		}
+		if req.DryRun {
+			// 预演只返回计划，不写库，也不落审计行。
+			skipAudit(r)
+		} else {
+			refs, truncated := importAuditCreatedRefs(run.details)
+			changes := []auditChange{
+				{Field: "created", Before: nil, After: run.summary.Created},
+				{Field: "skipped", Before: nil, After: run.summary.Skipped},
+				{Field: "errors", Before: nil, After: run.summary.Errors},
+				{Field: "created_refs", Before: nil, After: refs},
+			}
+			if truncated {
+				changes = append(changes, auditChange{Field: "created_refs_truncated", Before: nil, After: true})
+			}
+			setAudit(r, auditActionImport, auditResourceImport, 0, "import", changes...)
+		}
 		httpx.WriteJSON(w, http.StatusOK, importResponse{
 			DryRun:  req.DryRun,
 			Summary: run.summary,
 			Details: details,
 		})
 	}
+}
+
+// maxImportAuditRefs 是审计 changes 中新建实体标识列表的长度上限。
+const maxImportAuditRefs = 50
+
+// importAuditCreatedRefs 提取本次真实新建的实体标识（kind:ref），超限截断并由调用方标注。
+func importAuditCreatedRefs(details []importDetail) ([]string, bool) {
+	refs := make([]string, 0, len(details))
+	truncated := false
+	for _, detail := range details {
+		if detail.Action != importActionCreated {
+			continue
+		}
+		if len(refs) >= maxImportAuditRefs {
+			truncated = true
+			break
+		}
+		ref := detail.Ref
+		if detail.Kind != "" {
+			ref = detail.Kind + ":" + ref
+		}
+		refs = append(refs, truncateAuditField(ref))
+	}
+	return refs, truncated
 }
 
 // newImportRun 预载既有实体的幂等键（分组名 / 用户名 / 凭据名 / provider+model_id /
