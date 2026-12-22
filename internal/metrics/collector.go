@@ -39,6 +39,9 @@ const (
 	tokenKindOutput = "output"
 )
 
+// 上游失败结果的 outcome 标签值（与 internal/proxy 的三分类口径一致）。
+const outcomeFailure = "failure"
+
 type requestHook func(endpoint string, status int, d time.Duration)
 
 // Collector 持有独立 Registry 与全部指标向量，实现 Observer。
@@ -58,6 +61,7 @@ type Collector struct {
 
 	series seriesLimiter
 	hook   atomic.Pointer[requestHook]
+	window *Window
 }
 
 var _ Observer = (*Collector)(nil)
@@ -113,6 +117,7 @@ func NewCollector() *Collector {
 		c.upstreamRequests, c.upstreamDuration, c.alertState, c.alertsTriggered,
 	)
 	c.seedZeroSeries()
+	c.window = NewWindow()
 	c.handler = promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
 	return c
 }
@@ -144,17 +149,31 @@ func (c *Collector) SetRequestHook(fn func(endpoint string, status int, d time.D
 	c.hook.Store(&h)
 }
 
-// Window 返回窗口快照；真实滑动窗口在后续阶段接入。
-func (c *Collector) Window() WindowSnapshot { return WindowSnapshot{} }
+// Window 返回当前 5m 滑动窗口的快照；只读内存互斥累加的数据，不做任何 I/O。
+func (c *Collector) Window() WindowSnapshot { return c.window.Snapshot() }
 
-// ObserveRequest 记录一次客户端可见的请求结果，并在末尾调用请求钩子。
+// ObserveRequest 记录一次客户端可见的请求结果，同步写窗口并在末尾调用请求钩子。
 func (c *Collector) ObserveRequest(endpoint string, status int, d time.Duration) {
 	label := c.series.clamp(dimensionEndpoint, endpoint)
 	c.requests.WithLabelValues(label, strconv.Itoa(status)).Inc()
 	c.requestDuration.WithLabelValues(label).Observe(d.Seconds())
+	c.window.Observe(WindowSnapshot{
+		Requests: 1,
+		Errors:   errorCount(status),
+		// 窗口延迟只取中间件墙钟耗时；上游 TTFT / total 直方图不混入请求延迟。
+		LatencyBuckets: latencyDelta(d.Seconds()),
+	})
 	if h := c.hook.Load(); h != nil {
 		(*h)(endpoint, status, d)
 	}
+}
+
+// errorCount 把客户端可见的非 2xx 计为一次失败。
+func errorCount(status int) int64 {
+	if status < 200 || status >= 300 {
+		return 1
+	}
+	return 0
 }
 
 // ObserveTokens 记录一次用量记账的输入/输出 token 数。
@@ -172,11 +191,16 @@ func (c *Collector) ObserveCost(endpoint, model string, nanos int64) {
 	c.cost.WithLabelValues(ep, m).Add(float64(nanos))
 }
 
-// ObserveUpstream 记录一次上游尝试的结果与延迟。
+// ObserveUpstream 记录一次上游尝试的结果与延迟，同步写窗口。
 func (c *Collector) ObserveUpstream(providerModel, outcome, latencyKind string, d time.Duration) {
 	pm := c.series.clamp(dimensionProviderModel, providerModel)
 	c.upstreamRequests.WithLabelValues(pm, outcome).Inc()
 	c.upstreamDuration.WithLabelValues(pm, latencyKind).Observe(d.Seconds())
+	delta := WindowSnapshot{UpstreamAttempts: 1}
+	if outcome == outcomeFailure {
+		delta.UpstreamFailures = 1
+	}
+	c.window.Observe(delta)
 }
 
 // dimensionLimiter 为单类标签维护已接受的取值集合，超限时收敛到 overflow。

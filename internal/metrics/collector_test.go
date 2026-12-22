@@ -175,3 +175,34 @@ func TestWindowReturnsZeroSnapshot(t *testing.T) {
 		t.Fatalf("零值快照被填充: %+v", snap)
 	}
 }
+
+// TestCollectorWindowTracksObservations 断言四个 Observe* 在指标之外同步写窗口。
+func TestCollectorWindowTracksObservations(t *testing.T) {
+	c := metrics.NewCollector()
+	c.ObserveRequest("/v1/chat/completions", 200, 120*time.Millisecond)
+	c.ObserveRequest("/v1/chat/completions", 503, 3*time.Second)
+	c.ObserveTokens("/v1/chat/completions", "model-a", 3, 4)
+	c.ObserveCost("/v1/chat/completions", "model-a", 5)
+	c.ObserveUpstream("provider-a", "success", metrics.LatencyTotal, 100*time.Millisecond)
+	c.ObserveUpstream("provider-a", "failure", metrics.LatencyTotal, 200*time.Millisecond)
+	c.ObserveUpstream("provider-a", "neutral", metrics.LatencyTTFT, 50*time.Millisecond)
+
+	snap := c.Window()
+	if snap.Requests != 2 || snap.Errors != 1 {
+		t.Fatalf("窗口请求/错误计数 = (%d, %d), want (2, 1)", snap.Requests, snap.Errors)
+	}
+	if snap.UpstreamAttempts != 3 || snap.UpstreamFailures != 1 {
+		t.Fatalf("窗口上游计数 = (%d, %d), want (3, 1)", snap.UpstreamAttempts, snap.UpstreamFailures)
+	}
+	// 10 个边界 + 1 个溢出桶；120ms 落在 250ms 桶，3s 落在 5s 桶。
+	if len(snap.LatencyBuckets) != 11 {
+		t.Fatalf("延迟桶数 = %d, want 11", len(snap.LatencyBuckets))
+	}
+	b := snap.LatencyBuckets
+	if b[0] != 0 || b[1] != 0 || b[2] != 1 || b[5] != 1 || b[6] != 2 || b[len(b)-1] != 2 {
+		t.Fatalf("请求延迟累积桶 = %v", b)
+	}
+	if q := snap.Quantile(0.99); q <= 0 || q > 5*time.Second {
+		t.Fatalf("Quantile(0.99) = %v, 期望不超过 5s", q)
+	}
+}
