@@ -306,6 +306,12 @@ webhook channel, with only structured `rule`, `kind`, `value`, `threshold`, `win
 no credentials, request bodies or user identifiers. Subscribe with `/admin/webhooks`
 `event_types` and inspect `/admin/webhooks/{id}/deliveries`.
 
+Alerts are evaluated against the site-wide 5m window only; per-model rule filters
+(`model` / `provider_model`) are not supported and such a config is rejected at
+startup with `model filter is not supported`. `slow_request` is detected on the
+request path with an atomic flag, but its event is emitted by the 10s evaluation
+tick (after the same leader election), so delivery lags by at most one tick.
+
 ## Secret encryption
 
 Two columns hold secrets: `credentials.secrets_json` (the upstream credentials; every

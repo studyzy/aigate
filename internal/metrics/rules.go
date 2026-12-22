@@ -143,6 +143,11 @@ func parseRule(spec ruleSpec) (Rule, error) {
 	if spec.MinSamples != nil && *spec.MinSamples < 0 {
 		return Rule{}, errors.New("min_samples must be >= 0")
 	}
+	// 本期只提供全站 5m 窗口快照，没有模型归属维度；按模型过滤的规则
+	// 无法正确评估，因此在配置加载期就明确拒绝而非静默跳过。
+	if spec.Model != "" || spec.ProviderModel != "" {
+		return Rule{}, errors.New("model filter is not supported")
+	}
 	cooldown, err := parseRuleDuration("cooldown", spec.Cooldown)
 	if err != nil {
 		return Rule{}, err

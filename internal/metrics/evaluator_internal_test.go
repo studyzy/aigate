@@ -21,6 +21,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -185,6 +187,8 @@ type fakeAggregator struct {
 	acquireErr error
 	fleet      WindowSnapshot
 	winner     bool
+	winnerOnce bool
+	claimed    atomic.Bool
 	forbidIO   atomic.Bool
 
 	calls []string
@@ -225,6 +229,9 @@ func (f *fakeAggregator) Acquire(ctx context.Context, rule string, ttl time.Dura
 	f.mu.Unlock()
 	if f.acquireErr != nil {
 		return false, f.acquireErr
+	}
+	if f.winnerOnce {
+		return f.claimed.CompareAndSwap(false, true), nil
 	}
 	return f.winner, nil
 }
@@ -411,16 +418,30 @@ func TestEvaluatorMinSamples(t *testing.T) {
 	}
 }
 
-// TestSlowRequestImmediate 即时路径不做 I/O：31s 触发，冷却期内静默刷新，冷却后由 ticker 恢复。
+// TestSlowRequestImmediate 即时路径只写原子命中标志、不做 I/O 也不 emit；
+// 推进 ticker 后由持锁者触发，冷却期内不重复，冷却结束后恢复。
 func TestSlowRequestImmediate(t *testing.T) {
 	agg := &fakeAggregator{}
 	agg.forbidIO.Store(true)
 	fx := newEvaluatorFixture(t, DefaultRules(), agg)
 
 	fx.e.OnRequest("/v1/chat/completions", http.StatusOK, 31*time.Second)
+	if n := len(fx.emitter.all()); n != 0 {
+		t.Fatalf("OnRequest 直接投递了 %d 条事件, want 0", n)
+	}
+	assertMetricZero(t, fx.c, metricAlertState, KindSlowRequest)
+	assertMetricZero(t, fx.c, metricAlertsTriggeredTotal, KindSlowRequest)
+	if fx.e.slowHits[KindSlowRequest].Load() == nil {
+		t.Fatal("OnRequest 未写入原子命中标志")
+	}
+
+	// 推进 ticker：命中标志被消费，经选主后由持锁者发一条触发事件。
+	agg.forbidIO.Store(false)
+	agg.winner = true
+	fx.e.evaluate()
 	got := fx.emitter.of(event.TypeAlertTriggered)
 	if len(got) != 1 {
-		t.Fatalf("即时慢请求触发 %d 次, want 1", len(got))
+		t.Fatalf("推进 ticker 后触发 %d 次, want 1", len(got))
 	}
 	if got[0]["rule"] != KindSlowRequest || got[0]["kind"] != KindSlowRequest {
 		t.Errorf("rule/kind = %v/%v, want slow_request", got[0]["rule"], got[0]["kind"])
@@ -434,10 +455,14 @@ func TestSlowRequestImmediate(t *testing.T) {
 	if got := metricValue(t, fx.c, metricAlertState, KindSlowRequest); got != "1" {
 		t.Errorf("aigate_alert_state = %q, want 1", got)
 	}
+	if fx.e.slowHits[KindSlowRequest].Load() != nil {
+		t.Error("命中标志未被 ticker 消费")
+	}
 
 	// 冷却期内的新慢请求不重复触发，但刷新冷却窗口。
 	fx.clock.advance(time.Minute)
 	fx.e.OnRequest("/v1/chat/completions", http.StatusOK, 31*time.Second)
+	fx.e.evaluate()
 	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 1 {
 		t.Errorf("冷却期内触发 %d 次, want 1", n)
 	}
@@ -445,8 +470,6 @@ func TestSlowRequestImmediate(t *testing.T) {
 		t.Errorf("冷却期内慢请求未刷新冷却: %v", st.cooldownUntil)
 	}
 
-	agg.forbidIO.Store(false)
-	agg.winner = true
 	fx.clock.advance(5*time.Minute + time.Second)
 	fx.e.evaluate()
 	fx.e.evaluate()
@@ -458,7 +481,7 @@ func TestSlowRequestImmediate(t *testing.T) {
 	}
 }
 
-// TestEvaluatorModelFilter 带模型过滤的规则不被其它模型的流量触发。
+// TestEvaluatorModelFilter 带模型过滤的规则被明确拒绝、不进入评估。
 func TestEvaluatorModelFilter(t *testing.T) {
 	base := Rule{Kind: KindErrorRate, Threshold: 0.05, Window: windowSpan, MinSamples: 20, Cooldown: 10 * time.Minute}
 	modelRule := base
@@ -469,13 +492,25 @@ func TestEvaluatorModelFilter(t *testing.T) {
 	providerRule.ProviderModel = "target-provider"
 	globalRule := base
 	globalRule.Name = "global-error-rate"
-	fx := newEvaluatorFixture(t, []Rule{modelRule, providerRule, globalRule}, nil)
+	modelSlow := Rule{Name: "model-slow", Kind: KindSlowRequest, Threshold: 30, Cooldown: 5 * time.Minute, Model: "target-model"}
+	warn := captureWarnings(t)
+	fx := newEvaluatorFixture(t, []Rule{modelRule, providerRule, globalRule, modelSlow}, nil)
+	if !strings.Contains(warn.String(), "model filter is not supported") {
+		t.Errorf("模型过滤规则未被明确拒绝: %s", warn.String())
+	}
+	if len(fx.e.rules) != 1 || fx.e.rules[0].Name != "global-error-rate" {
+		t.Fatalf("评估器规则表 = %+v, want 仅 global-error-rate", fx.e.rules)
+	}
+	if _, ok := fx.e.slowHits["model-slow"]; ok {
+		t.Error("带模型过滤的慢请求规则仍进入状态机")
+	}
 
 	fx.seedRequests(2)
 	for range 20 {
 		fx.c.ObserveTokens("/v1/chat/completions", "other-model", 1, 1)
 		fx.c.ObserveUpstream("other-provider", "success", LatencyTotal, 10*time.Millisecond)
 	}
+	fx.e.OnRequest("/v1/chat/completions", http.StatusOK, 31*time.Second)
 	fx.e.evaluate()
 
 	got := fx.emitter.of(event.TypeAlertTriggered)
@@ -487,6 +522,63 @@ func TestEvaluatorModelFilter(t *testing.T) {
 	}
 	assertMetricZero(t, fx.c, metricAlertsTriggeredTotal, "model-error-rate")
 	assertMetricZero(t, fx.c, metricAlertsTriggeredTotal, "provider-error-rate")
+}
+
+// TestEvaluatorModelFilterRejectsConfig 配置加载期即拒绝按模型过滤的规则，不静默归一。
+func TestEvaluatorModelFilterRejectsConfig(t *testing.T) {
+	for _, field := range []string{"model", "provider_model"} {
+		raw := fmt.Sprintf(`{"rules":[{"name":"r","kind":"error_rate","threshold":0.05,"window":"5m","cooldown":"10m","%s":"target"}]}`, field)
+		if _, err := ParseRules(raw); err == nil || !strings.Contains(err.Error(), "model filter is not supported") {
+			t.Errorf("ParseRules(%s) error = %v, want model filter is not supported", field, err)
+		}
+		if _, err := LoadRules(raw, ""); err == nil || !strings.Contains(err.Error(), "model filter is not supported") {
+			t.Errorf("LoadRules(%s) error = %v, want model filter is not supported", field, err)
+		}
+		file := filepath.Join(t.TempDir(), "rules.json")
+		if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadRules("", file); err == nil || !strings.Contains(err.Error(), "model filter is not supported") {
+			t.Errorf("LoadRules(file) error = %v, want model filter is not supported", err)
+		}
+	}
+	if rules, err := ParseRules(`{"rules":[{"name":"r","kind":"error_rate","threshold":0.05,"window":"5m","cooldown":"10m"}]}`); err != nil || len(rules) != 1 {
+		t.Errorf("无模型过滤的合法规则被拒绝: rules=%+v err=%v", rules, err)
+	}
+	if got := len(newEvaluatorFixture(t, DefaultRules(), nil).e.rules); got != 4 {
+		t.Errorf("默认规则数 = %d, want 4", got)
+	}
+}
+
+// TestEvaluatorSlowRequestUsesLeaderElection 两个实例各观测到慢请求时只产生一条触发事件。
+func TestEvaluatorSlowRequestUsesLeaderElection(t *testing.T) {
+	agg := &fakeAggregator{winnerOnce: true}
+	a := newEvaluatorFixture(t, DefaultRules(), agg)
+	b := newEvaluatorFixture(t, DefaultRules(), agg)
+	a.e.OnRequest("/v1/chat/completions", http.StatusOK, 31*time.Second)
+	b.e.OnRequest("/v1/chat/completions", http.StatusOK, 31*time.Second)
+	if n := len(a.emitter.all()) + len(b.emitter.all()); n != 0 {
+		t.Fatalf("OnRequest 直接投递了 %d 条事件, want 0", n)
+	}
+
+	a.e.evaluate() // 第一个实例的 ticker 持锁
+	b.e.evaluate() // 第二个实例的 ticker 未持锁
+	total := len(a.emitter.of(event.TypeAlertTriggered)) + len(b.emitter.of(event.TypeAlertTriggered))
+	if total != 1 {
+		t.Fatalf("两个实例共触发 %d 次, want 1", total)
+	}
+	_, rules, _ := agg.snapshotOfCalls()
+	if len(rules) != 2 {
+		t.Errorf("Acquire 调用 = %v, want 两个实例各一次", rules)
+	}
+	if got := metricValue(t, a.c, metricAlertState, KindSlowRequest); got != "1" {
+		t.Errorf("持锁实例 aigate_alert_state = %q, want 1", got)
+	}
+	if got := metricValue(t, a.c, metricAlertsTriggeredTotal, KindSlowRequest); got != "1" {
+		t.Errorf("持锁实例触发计数 = %q, want 1", got)
+	}
+	assertMetricZero(t, b.c, metricAlertState, KindSlowRequest)
+	assertMetricZero(t, b.c, metricAlertsTriggeredTotal, KindSlowRequest)
 }
 
 // TestEvaluatorIgnoresMidStreamUpstreamFailureInErrorRate 流式中途上游失败只进上游失败率。

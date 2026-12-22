@@ -45,12 +45,19 @@ type ruleState struct {
 	triggeredAt   time.Time
 }
 
+// slowHit 是一次慢请求命中：OnRequest 只写原子指针，由 ticker 消费。
+type slowHit struct {
+	at    time.Time
+	value float64
+}
+
 // Evaluator 按固定周期评估阈值规则，驱动冷却状态机并投递告警事件。
 type Evaluator struct {
 	collector *Collector
 	rules     []Rule
 	agg       AlertAggregator
 	instance  string
+	slowHits  map[string]*atomic.Pointer[slowHit]
 
 	// now / emit / newTicker 可被同包白盒测试替换；emit 默认走 event.Emit。
 	now       func() time.Time
@@ -72,11 +79,25 @@ type Evaluator struct {
 // 请求钩子由装配层显式调用 Collector.SetRequestHook(e.OnRequest)。
 func NewEvaluator(c *Collector, rules []Rule, agg AlertAggregator, instance string) *Evaluator {
 	ctx, cancel := context.WithCancel(context.Background())
+	accepted := make([]Rule, 0, len(rules))
+	slowHits := make(map[string]*atomic.Pointer[slowHit], len(rules))
+	for _, r := range rules {
+		// 本期窗口没有模型归属维度；带模型过滤的规则不允许静默进入评估。
+		if r.Model != "" || r.ProviderModel != "" {
+			slog.Warn("alert rule rejected: model filter is not supported", "rule", r.Name)
+			continue
+		}
+		accepted = append(accepted, r)
+		if r.Kind == KindSlowRequest {
+			slowHits[r.Name] = &atomic.Pointer[slowHit]{}
+		}
+	}
 	return &Evaluator{
 		collector: c,
-		rules:     rules,
+		rules:     accepted,
 		agg:       agg,
 		instance:  instance,
+		slowHits:  slowHits,
 		now:       time.Now,
 		emit:      event.Emit,
 		newTicker: func(d time.Duration) (<-chan time.Time, func()) {
@@ -154,11 +175,6 @@ func (e *Evaluator) evaluate() {
 	now := e.clock()
 	snap := e.snapshot()
 	for _, r := range e.rules {
-		// 窗口快照与即时钩子都不带模型归属，带模型过滤的规则不参与评估，
-		// 避免把其它模型的流量误算到该规则上。
-		if r.Model != "" || r.ProviderModel != "" {
-			continue
-		}
 		switch r.Kind {
 		case KindSlowRequest:
 			e.evaluateSlow(r, now)
@@ -261,68 +277,75 @@ func (e *Evaluator) transition(r Rule, hit bool, now time.Time) string {
 	}
 }
 
-// evaluateSlow 在冷却结束且期间无新的慢请求后，由 ticker 发一次恢复事件。
+// evaluateSlow 消费 OnRequest 写入的原子命中标志，经同一选主后由持锁者
+// 发触发事件；冷却结束且期间无新命中时由持锁者发一次恢复事件。
 func (e *Evaluator) evaluateSlow(r Rule, now time.Time) {
+	hits := e.slowHits[r.Name]
+	if hits == nil {
+		return
+	}
+	hit := hits.Swap(nil)
 	e.mu.Lock()
 	st := e.lockedState(r.Name)
-	ready := st.active && !now.Before(st.cooldownUntil)
+	needed := hit != nil || st.active
 	e.mu.Unlock()
-	if !ready {
+	if !needed {
 		return
 	}
 	if !e.owns(r) {
 		slog.Debug("alert state machine skipped: another instance holds the leader lock", "rule", r.Name)
 		return
 	}
-	e.mu.Lock()
-	st = e.lockedState(r.Name)
-	if !st.active || now.Before(st.cooldownUntil) {
-		e.mu.Unlock()
+	typ, value := e.slowTransition(r, hit, now)
+	if typ == "" {
 		return
 	}
-	st.active = false
-	st.cooldownUntil = time.Time{}
-	e.mu.Unlock()
-	e.fire(r, event.TypeAlertResolved, 0, now)
+	at := now
+	if hit != nil {
+		at = hit.at
+	}
+	e.fire(r, typ, value, at)
 }
 
-// OnRequest 是请求观测钩子：只做原子状态检查与非阻塞事件投递，不做任何 I/O。
-// 它只处理 slow_request；窗口规则与恢复判定由 ticker 负责。
-func (e *Evaluator) OnRequest(endpoint string, status int, d time.Duration) {
-	now := e.clock()
-	value := d.Seconds()
-	type pending struct {
-		rule  Rule
-		value float64
-	}
-	var fires []pending
+// slowTransition 在锁内推进慢请求状态机，返回事件类型与实测耗时（秒）。
+func (e *Evaluator) slowTransition(r Rule, hit *slowHit, now time.Time) (string, float64) {
 	e.mu.Lock()
-	for _, r := range e.rules {
-		if r.Kind != KindSlowRequest || r.Model != "" || r.ProviderModel != "" {
-			continue
-		}
-		if value < r.Threshold {
-			continue
-		}
-		st := e.lockedState(r.Name)
+	defer e.mu.Unlock()
+	st := e.lockedState(r.Name)
+	if hit != nil {
 		if st.active && now.Before(st.cooldownUntil) {
-			// 冷却期内的新慢请求：静默刷新冷却，不重复触发。
+			// 冷却期内的新命中：静默刷新冷却，不重复触发。
 			st.cooldownUntil = now.Add(r.Cooldown)
-			continue
+			return "", 0
 		}
 		st.active = true
 		st.cooldownUntil = now.Add(r.Cooldown)
 		st.triggeredAt = now
-		fires = append(fires, pending{rule: r, value: value})
+		return event.TypeAlertTriggered, hit.value
 	}
-	e.mu.Unlock()
-	for _, f := range fires {
-		e.fire(f.rule, event.TypeAlertTriggered, f.value, now)
+	if st.active && !now.Before(st.cooldownUntil) {
+		st.active = false
+		st.cooldownUntil = time.Time{}
+		return event.TypeAlertResolved, 0
+	}
+	return "", 0
+}
+
+// OnRequest 是请求观测钩子：只做原子阈值判断并写入命中标志/时间戳，
+// 不做 I/O、不发事件；事件由 ticker 经选主后投递，延迟不超过一个评估周期。
+func (e *Evaluator) OnRequest(endpoint string, status int, d time.Duration) {
+	value := d.Seconds()
+	now := e.clock()
+	for _, r := range e.rules {
+		if r.Kind != KindSlowRequest || value < r.Threshold {
+			continue
+		}
+		e.slowHits[r.Name].Store(&slowHit{at: now, value: value})
 	}
 }
 
-// fire 只由持锁者（或单机/即时路径）调用：翻转 gauge、递增计数并投递事件。
-func (e *Evaluator) fire(r Rule, typ string, value float64, now time.Time) {
+// fire 只由持锁者调用：翻转 gauge、递增计数并投递事件；at 为触发时刻。
+func (e *Evaluator) fire(r Rule, typ string, value float64, at time.Time) {
 	switch typ {
 	case event.TypeAlertTriggered:
 		e.collector.alertState.WithLabelValues(r.Name).Set(1)
@@ -330,7 +353,6 @@ func (e *Evaluator) fire(r Rule, typ string, value float64, now time.Time) {
 	case event.TypeAlertResolved:
 		e.collector.alertState.WithLabelValues(r.Name).Set(0)
 	}
-	at := now
 	if typ == event.TypeAlertResolved {
 		e.mu.Lock()
 		last := e.lockedState(r.Name).triggeredAt
