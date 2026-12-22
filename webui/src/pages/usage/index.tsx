@@ -1,30 +1,102 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import type {
   ApiKey,
-  GroupBy,
+  DashboardGroupBy,
   ProviderModel,
   ServiceModel,
-  UsageLogRow,
-  UsageSummary,
-  UsageSummaryRow,
+  UsageDashboardResponse,
+  UsageDashboardRow,
   User,
   UserGroup,
 } from "@/api/types";
-import { Table, type Column } from "@/components/ui/Table";
 import { QueryError } from "@/components/ui/QueryError";
-import { Badge, Button, EmptyState, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { Button, Card, EmptyState, Input, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
-import { formatDateTime, formatLatency, formatNanos, formatNumber, todayISO } from "@/lib/format";
+import { formatNanos, formatNumber, todayISO } from "@/lib/format";
 
-const PAGE_SIZE = 20;
+import { cacheReadRatio, compareNanos, sharePercent, successRate } from "./aggregation";
+import { LogsTab } from "./LogsTab";
+import { RankingTable, dashboardPath, type RankingOrder, type RankingSort } from "./RankingTable";
 
-// GROUP_BY 是列表接口接受的统计维度；URL 里出现别的值一律回退日期。
-const GROUP_BY: GroupBy[] = ["date", "model", "key", "user", "group"];
+const RANKING_PAGE_SIZE = 50;
+
+type Tab = "overview" | "models" | "keys" | "users" | "groups" | "endpoints" | "logs";
+type EntityFilter = "provider_model_id" | "service_model_id" | "api_key_id" | "user_id" | "group_id" | "endpoint";
+
+const TABS: readonly Tab[] = ["overview", "models", "keys", "users", "groups", "endpoints", "logs"];
+const ENTITY_FILTERS: readonly EntityFilter[] = [
+  "provider_model_id",
+  "service_model_id",
+  "api_key_id",
+  "user_id",
+  "group_id",
+  "endpoint",
+];
+const LEGACY_GROUP_TABS: Record<string, Tab> = {
+  date: "overview",
+  model: "models",
+  key: "keys",
+  user: "users",
+  group: "groups",
+};
+const RANKING_GROUP_BY: Partial<Record<Tab, DashboardGroupBy>> = {
+  models: "model",
+  keys: "key",
+  users: "user",
+  groups: "group",
+  endpoints: "endpoint",
+};
+const APPLICABLE_FILTERS: Record<Tab, readonly EntityFilter[]> = {
+  overview: [],
+  models: ["provider_model_id", "service_model_id"],
+  keys: ["api_key_id"],
+  users: ["user_id"],
+  groups: ["group_id"],
+  endpoints: ["endpoint"],
+  logs: ["provider_model_id", "service_model_id", "api_key_id", "user_id", "group_id"],
+};
+const SORTS: readonly RankingSort[] = ["cost", "requests", "tokens", "success_rate", "dimension"];
+
+function isValidDateLabel(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function resolveTab(params: URLSearchParams): { tab: Tab; normalize: boolean } {
+  const rawTab = params.get("tab");
+  const rawGroup = params.get("group_by");
+  let tab: Tab = "overview";
+  if (rawTab && (TABS as readonly string[]).includes(rawTab)) {
+    tab = rawTab as Tab;
+  } else if (rawGroup && LEGACY_GROUP_TABS[rawGroup]) {
+    tab = LEGACY_GROUP_TABS[rawGroup];
+  }
+  const normalize = rawGroup !== null || (rawTab !== null && rawTab !== tab);
+  return { tab, normalize };
+}
+
+function readFilters(params: URLSearchParams, keys: readonly EntityFilter[]): Record<string, string> {
+  const filters: Record<string, string> = {};
+  keys.forEach((key) => {
+    if (!params.has(key)) return;
+    const value = params.get(key) ?? "";
+    if (value === "" && key !== "endpoint") return;
+    filters[key] = value;
+  });
+  return filters;
+}
+
+function formatRate(value: number | null): string {
+  if (value === null) return "—";
+  return Number.isInteger(value) ? value.toFixed(0) + "%" : value.toFixed(1) + "%";
+}
 
 // 名称映射命中时显示名称，未命中回退 "#id"。
 function nameOrId(names: Map<number, string>, id?: number | null): string {
@@ -32,27 +104,75 @@ function nameOrId(names: Map<number, string>, id?: number | null): string {
   return names.get(key) || "#" + key;
 }
 
-function idText(id: number, name: string | undefined): string {
-  return name ? name + " (#" + id + ")" : "#" + id;
-}
+type TrendMetric = "cost" | "requests" | "success_rate" | "cache_read_ratio";
+
+const TREND_OPTIONS: readonly { key: TrendMetric; label: "usage.costSettlement" | "usage.requests" | "usage.metric.successRate" | "usage.metric.cacheReadRatio" }[] = [
+  { key: "cost", label: "usage.costSettlement" },
+  { key: "requests", label: "usage.requests" },
+  { key: "success_rate", label: "usage.metric.successRate" },
+  { key: "cache_read_ratio", label: "usage.metric.cacheReadRatio" },
+];
 
 export function UsagePage() {
   const { t } = useI18n();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "logs" ? "logs" : "summary";
-  const rawGroup = params.get("group_by");
-  const groupBy: GroupBy = GROUP_BY.includes(rawGroup as GroupBy) ? (rawGroup as GroupBy) : "date";
-  const start = params.get("start") ?? todayISO(-6);
-  const end = params.get("end") ?? todayISO();
+  const { tab, normalize } = resolveTab(params);
+
+  useEffect(() => {
+    if (!normalize) return;
+    const next = new URLSearchParams(params);
+    next.delete("group_by");
+    if (next.get("tab") !== tab) next.set("tab", tab);
+    setParams(next, { replace: true });
+  }, [normalize, params, setParams, tab]);
+
+  const rawStart = params.get("start") ?? "";
+  const rawEnd = params.get("end") ?? "";
+  let start = isValidDateLabel(rawStart) ? rawStart : todayISO(-6);
+  let end = isValidDateLabel(rawEnd) ? rawEnd : todayISO();
+  if (start > end) {
+    start = todayISO(-6);
+    end = todayISO();
+  }
+
+  const rawSort = params.get("sort") ?? "";
+  const sort: RankingSort = (SORTS as readonly string[]).includes(rawSort) ? (rawSort as RankingSort) : "cost";
+  const order: RankingOrder = params.get("order") === "asc" ? "asc" : "desc";
   const rawPage = Number(params.get("page") ?? "1");
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
-  const [expanded, setExpanded] = useState<number | null>(null);
 
   function patch(next: Record<string, string>) {
     const merged = new URLSearchParams(params);
-    Object.entries(next).forEach(([k, v]) => (v === "" ? merged.delete(k) : merged.set(k, v)));
+    Object.entries(next).forEach(([key, value]) => {
+      if (value === "") merged.delete(key);
+      else merged.set(key, value);
+    });
     setParams(merged, { replace: true });
+  }
+
+  function selectTab(next: Tab) {
+    const changes: Record<string, string> = { tab: next, page: "" };
+    ENTITY_FILTERS.forEach((filter) => {
+      if (!APPLICABLE_FILTERS[next].includes(filter)) changes[filter] = "";
+    });
+    patch(changes);
+  }
+
+  function changeDate(key: "start" | "end", value: string) {
+    const changes: Record<string, string> = { [key]: value, page: "" };
+    ENTITY_FILTERS.forEach((filter) => {
+      if (!APPLICABLE_FILTERS[tab].includes(filter)) changes[filter] = "";
+    });
+    patch(changes);
+  }
+
+  function changeSort(field: RankingSort) {
+    if (field === sort) {
+      patch({ sort: field, order: order === "asc" ? "desc" : "asc", page: "" });
+    } else {
+      patch({ sort: field, order: field === "dimension" ? "asc" : "desc", page: "" });
+    }
   }
 
   // 用量同时记上下游两个维度：上游 ID 决定计价币种，下游 ID 是请求命中的对外名。
@@ -64,28 +184,22 @@ export function UsagePage() {
     queryKey: ["service-models"],
     queryFn: () => api<{ service_models: ServiceModel[] }>("/admin/service-models"),
   });
+  const keys = useQuery({ queryKey: ["keys"], queryFn: () => api<{ keys: ApiKey[] }>("/admin/keys") });
+  const users = useQuery({ queryKey: ["users"], queryFn: () => api<{ users: User[] }>("/admin/users") });
+  const groups = useQuery({
+    queryKey: ["groups"],
+    queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups"),
+  });
+
   // 明细行的模型币种金额按上游模型各自币种展示；行内的 currency 只是结算币种。
   const modelCurrencies = new Map<number, string>();
-  (models.data?.models ?? []).forEach((m) => {
-    modelCurrencies.set(m.id, m.currency);
-  });
-  // 聚合行优先显示下游对外名（用户视角）；没有下游维度时回退上游展示名。
+  (models.data?.models ?? []).forEach((m) => modelCurrencies.set(m.id, m.currency));
   const modelNames = new Map<number, string>();
   (models.data?.models ?? []).forEach((m) => modelNames.set(m.id, m.model_name || m.model_id));
   const serviceModelNames = new Map<number, string>();
-  (serviceModels.data?.service_models ?? []).forEach((m) =>
-    serviceModelNames.set(m.id, m.display_name || m.name),
+  (serviceModels.data?.service_models ?? []).forEach((s) =>
+    serviceModelNames.set(s.id, s.display_name || s.name),
   );
-  const modelLabel = (serviceModelID?: number, providerModelID?: number): string => {
-    const service = serviceModelNames.get(serviceModelID ?? 0);
-    if (service) return service;
-    return nameOrId(modelNames, providerModelID);
-  };
-
-  const keys = useQuery({ queryKey: ["keys"], queryFn: () => api<{ keys: ApiKey[] }>("/admin/keys") });
-  const users = useQuery({ queryKey: ["users"], queryFn: () => api<{ users: User[] }>("/admin/users") });
-  const groups = useQuery({ queryKey: ["groups"], queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups") });
-
   const keyNames = new Map<number, string>();
   (keys.data?.keys ?? []).forEach((k) => keyNames.set(k.id, k.name));
   const userNames = new Map<number, string>();
@@ -93,7 +207,145 @@ export function UsagePage() {
   const groupNames = new Map<number, string>();
   (groups.data?.user_groups ?? []).forEach((g) => groupNames.set(g.id, g.name));
 
-  const filter = "start=" + start + "&end=" + end;
+  const modelLabel = (row: UsageDashboardRow): string => {
+    const service = serviceModelNames.get(row.service_model_id ?? 0);
+    if (service) return service;
+    return nameOrId(modelNames, row.provider_model_id);
+  };
+
+  const overview = tab === "overview";
+  const dateQuery = useQuery({
+    queryKey: ["usage-dashboard", "overview", "date", start, end],
+    queryFn: () => api<UsageDashboardResponse>(dashboardPath({ groupBy: "date", start, end, limit: 500 })),
+    enabled: overview,
+  });
+  const modelTopQuery = useQuery({
+    queryKey: ["usage-dashboard", "overview", "model-top", start, end],
+    queryFn: () =>
+      api<UsageDashboardResponse>(
+        dashboardPath({ groupBy: "model", start, end, sort: "cost", order: "desc", limit: 5 }),
+      ),
+    enabled: overview,
+  });
+  const keyTopQuery = useQuery({
+    queryKey: ["usage-dashboard", "overview", "key-top", start, end],
+    queryFn: () =>
+      api<UsageDashboardResponse>(
+        dashboardPath({ groupBy: "key", start, end, sort: "cost", order: "desc", limit: 5 }),
+      ),
+    enabled: overview,
+  });
+
+  const rankingGroupBy = RANKING_GROUP_BY[tab] ?? null;
+  const rankingFilters = readFilters(params, APPLICABLE_FILTERS[tab]);
+  const rankingQuery = useQuery({
+    queryKey: [
+      "usage-dashboard",
+      "ranking",
+      rankingGroupBy,
+      start,
+      end,
+      sort,
+      order,
+      page,
+      JSON.stringify(rankingFilters),
+    ],
+    queryFn: () =>
+      api<UsageDashboardResponse>(
+        dashboardPath({
+          groupBy: rankingGroupBy as DashboardGroupBy,
+          start,
+          end,
+          sort,
+          order,
+          limit: 50,
+          offset: (page - 1) * RANKING_PAGE_SIZE,
+          filters: rankingFilters,
+        }),
+      ),
+    enabled: rankingGroupBy !== null,
+  });
+
+  const logsFilters: Record<string, string> = {};
+  APPLICABLE_FILTERS.logs.forEach((filter) => {
+    const value = params.get(filter);
+    if (value !== null && value !== "") logsFilters[filter] = value;
+  });
+  if (logsFilters.group_id === "0") delete logsFilters.group_id;
+
+  const currency =
+    dateQuery.data?.platform_currency ??
+    modelTopQuery.data?.platform_currency ??
+    keyTopQuery.data?.platform_currency ??
+    "";
+  const totals = dateQuery.data?.totals;
+  const totalCost = totals?.cost_platform_nanos ?? "0";
+  const totalRequests = totals?.request_count ?? 0;
+  const successTotal = (totals?.success_count ?? 0) + (totals?.failure_count ?? 0);
+  const successRateText = formatRate(successRate(totals?.success_count ?? 0, successTotal));
+  const cacheRatioText = formatRate(
+    cacheReadRatio(totals?.prompt_cache_read_tokens ?? 0, totals?.prompt_tokens ?? 0),
+  );
+  const coverageStart = dateQuery.data?.coverage_start ?? null;
+
+  const rankingRowLabel = (row: UsageDashboardRow): string => {
+    switch (rankingGroupBy) {
+      case "model":
+        return modelLabel(row);
+      case "key":
+        return nameOrId(keyNames, row.api_key_id);
+      case "user":
+        return nameOrId(userNames, row.user_id);
+      case "group":
+        return nameOrId(groupNames, row.group_id);
+      case "endpoint":
+        return row.endpoint || "—";
+      default:
+        return "—";
+    }
+  };
+
+  function viewLogsForRow(row: UsageDashboardRow) {
+    const changes: Record<string, string> = {
+      tab: "logs",
+      page: "",
+      provider_model_id: "",
+      service_model_id: "",
+      api_key_id: "",
+      user_id: "",
+      group_id: "",
+    };
+    if (rankingGroupBy === "key") changes.api_key_id = String(row.api_key_id ?? 0);
+    if (rankingGroupBy === "user") changes.user_id = String(row.user_id ?? 0);
+    if (rankingGroupBy === "group") changes.group_id = String(row.group_id ?? 0);
+    patch(changes);
+  }
+
+  function selectModel(row: UsageDashboardRow) {
+    patch({
+      tab: "models",
+      page: "",
+      api_key_id: "",
+      user_id: "",
+      group_id: "",
+      endpoint: "",
+      provider_model_id: String(row.provider_model_id ?? 0),
+      service_model_id: String(row.service_model_id ?? 0),
+    });
+  }
+
+  function selectKey(row: UsageDashboardRow) {
+    patch({
+      tab: "keys",
+      page: "",
+      provider_model_id: "",
+      service_model_id: "",
+      user_id: "",
+      group_id: "",
+      endpoint: "",
+      api_key_id: String(row.api_key_id ?? 0),
+    });
+  }
 
   return (
     <section>
@@ -102,17 +354,29 @@ export function UsagePage() {
         actions={
           <>
             <span className="w-36">
-              <Input type="date" value={start} onChange={(e) => patch({ start: e.target.value, page: "1" })} />
+              <Input
+                type="date"
+                aria-label={t("usage.start")}
+                value={start}
+                onChange={(e) => changeDate("start", e.target.value)}
+              />
             </span>
             <span className="w-36">
-              <Input type="date" value={end} onChange={(e) => patch({ end: e.target.value, page: "1" })} />
+              <Input
+                type="date"
+                aria-label={t("usage.end")}
+                value={end}
+                onChange={(e) => changeDate("end", e.target.value)}
+              />
             </span>
             <Button
+              type="button"
               variant="secondary"
               onClick={() =>
-                void downloadFile("/admin/usage/export?format=csv&" + filter, "usage-" + start + "_" + end + ".csv").catch(
-                  (err) => toast(err instanceof Error ? err.message : String(err)),
-                )
+                void downloadFile(
+                  "/admin/usage/export?format=csv&start=" + start + "&end=" + end,
+                  "usage-" + start + "-" + end + ".csv",
+                ).catch((err) => toast(err instanceof Error ? err.message : String(err)))
               }
             >
               {t("usage.export")}
@@ -120,342 +384,307 @@ export function UsagePage() {
           </>
         }
       />
+      <p className="mb-3 text-xs text-slate-500">{t("usage.readOnlyRange")}</p>
 
-      <div className="mb-3 flex gap-2 border-b border-line">
-        {(
-          [
-            ["summary", t("usage.summary")],
-            ["logs", t("usage.logs")],
-          ] as const
-        ).map(([key, label]) => (
+      <div role="tablist" aria-label={t("nav.usage")} className="mb-3 flex gap-2 overflow-x-auto border-b border-line">
+        {TABS.map((key) => (
           <button
             key={key}
             type="button"
+            role="tab"
+            id={"usage-tab-" + key}
+            aria-selected={tab === key}
+            aria-controls={"usage-panel-" + key}
             className={
-              "-mb-px border-b-2 px-3 py-2 text-sm " +
-              (tab === key ? "border-blue-600 font-medium text-blue-700" : "border-transparent text-slate-500")
+              "whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium " +
+              (tab === key
+                ? "border-blue-600 text-blue-700"
+                : "border-transparent text-slate-500 hover:text-slate-700")
             }
-            onClick={() => patch({ tab: key })}
+            onClick={() => selectTab(key)}
           >
-            {label}
+            {t(("usage.tab." + key) as "usage.tab.overview")}
           </button>
         ))}
       </div>
 
-      {tab === "summary" ? (
-        <SummaryTab
-          groupBy={groupBy}
-          filter={filter}
-          modelLabel={modelLabel}
-          keyNames={keyNames}
-          userNames={userNames}
-          groupNames={groupNames}
-          onChange={(next) => patch({ group_by: next, page: "1" })}
-        />
-      ) : (
-        <LogsTab
-          filter={filter}
-          page={page}
-          onPage={(next) => patch({ page: String(next) })}
-          expanded={expanded}
-          onExpand={setExpanded}
-          keyNames={keyNames}
-          userNames={userNames}
-          groupNames={groupNames}
-          modelCurrencies={modelCurrencies}
-        />
-      )}
+      <div role="tabpanel" id={"usage-panel-" + tab} aria-labelledby={"usage-tab-" + tab}>
+        {tab === "overview" ? (
+          <div className="space-y-4">
+            {dateQuery.isError ? (
+              <QueryError error={dateQuery.error} onRetry={() => void dateQuery.refetch()} />
+            ) : dateQuery.isLoading ? (
+              <Spinner label={t("common.loading")} />
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+                  <Card title={t("usage.costTotal")} value={formatNanos(totalCost, currency)} valueTestId="usage-total-cost" />
+                  <Card title={t("usage.requests")} value={formatNumber(totalRequests)} />
+                  <Card title={t("usage.metric.successRate")} value={successRateText} />
+                  <Card title={t("usage.metric.totalTokens")} value={formatNumber(totals?.total_tokens ?? 0)} />
+                  <Card title={t("usage.metric.cacheReadRatio")} value={cacheRatioText} />
+                  <Card title={t("usage.activeModels")} value={formatNumber(modelTopQuery.data?.row_count ?? 0)} />
+                  <Card title={t("usage.activeKeys")} value={formatNumber(keyTopQuery.data?.row_count ?? 0)} />
+                </div>
+                {coverageStart !== null && coverageStart > start ? (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                    {t("usage.coverage", { date: coverageStart })}
+                  </p>
+                ) : null}
+                <TrendPanel rows={dateQuery.data?.rows ?? []} currency={currency} />
+              </>
+            )}
+            <div className="grid gap-4 lg:grid-cols-2">
+              <TopPanel
+                title={t("usage.topModels")}
+                rows={modelTopQuery.data?.rows ?? []}
+                totalCost={modelTopQuery.data?.totals.cost_platform_nanos ?? totalCost}
+                currency={currency}
+                labelFor={modelLabel}
+                loading={modelTopQuery.isLoading}
+                error={modelTopQuery.isError ? modelTopQuery.error : null}
+                onRetry={() => void modelTopQuery.refetch()}
+                onSelect={selectModel}
+              />
+              <TopPanel
+                title={t("usage.topKeys")}
+                rows={keyTopQuery.data?.rows ?? []}
+                totalCost={keyTopQuery.data?.totals.cost_platform_nanos ?? totalCost}
+                currency={currency}
+                labelFor={(row) => nameOrId(keyNames, row.api_key_id)}
+                loading={keyTopQuery.isLoading}
+                error={keyTopQuery.isError ? keyTopQuery.error : null}
+                onRetry={() => void keyTopQuery.refetch()}
+                onSelect={selectKey}
+              />
+            </div>
+          </div>
+        ) : tab === "logs" ? (
+          <LogsTab
+            start={start}
+            end={end}
+            page={page}
+            onPage={(next) => patch({ page: String(next) })}
+            filters={logsFilters}
+            onClearFilters={() =>
+              patch({
+                provider_model_id: "",
+                service_model_id: "",
+                api_key_id: "",
+                user_id: "",
+                group_id: "",
+              })
+            }
+            keyNames={keyNames}
+            userNames={userNames}
+            groupNames={groupNames}
+            modelCurrencies={modelCurrencies}
+          />
+        ) : (
+          <>
+            {rankingQuery.isError ? (
+              <QueryError error={rankingQuery.error} onRetry={() => void rankingQuery.refetch()} />
+            ) : rankingQuery.isLoading ? (
+              <Spinner label={t("common.loading")} />
+            ) : (
+              (rankingQuery.data?.rows.length ?? 0) === 0 ? (
+                <EmptyState title={t("usage.emptyTitle")} />
+              ) : (
+                <RankingTable
+                  dimension={rankingGroupBy as "model" | "key" | "user" | "group" | "endpoint"}
+                  rows={rankingQuery.data?.rows ?? []}
+                  rowCount={rankingQuery.data?.row_count ?? 0}
+                  currency={rankingQuery.data?.platform_currency ?? currency}
+                  start={start}
+                  end={end}
+                  sort={sort}
+                  order={order}
+                  page={page}
+                  pageSize={RANKING_PAGE_SIZE}
+                  onSort={changeSort}
+                  onPage={(next) => patch({ page: String(next) })}
+                  rowLabel={rankingRowLabel}
+                  onViewLogs={rankingGroupBy === "key" || rankingGroupBy === "user" || rankingGroupBy === "group" ? viewLogsForRow : undefined}
+                />
+              )
+            )}
+          </>
+        )}
+      </div>
     </section>
   );
 }
 
-function SummaryTab({
-  groupBy,
-  filter,
-  modelLabel,
-  keyNames,
-  userNames,
-  groupNames,
-  onChange,
-}: {
-  groupBy: GroupBy;
-  filter: string;
-  modelLabel: (serviceModelID?: number, providerModelID?: number) => string;
-  keyNames: Map<number, string>;
-  userNames: Map<number, string>;
-  groupNames: Map<number, string>;
-  onChange: (next: string) => void;
-}) {
+function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: string }) {
   const { t } = useI18n();
-  const query = useQuery({
-    queryKey: ["usage-summary", groupBy, filter],
-    queryFn: () => api<UsageSummary>("/admin/usage/summary?group_by=" + groupBy + "&" + filter),
+  const [metric, setMetric] = useState<TrendMetric>("cost");
+  const sorted = rows.slice().sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
+  const values = sorted.map((row) => {
+    const success = row.success_count ?? 0;
+    const failure = row.failure_count ?? 0;
+    return {
+      date: row.date ?? "—",
+      costNanos: row.cost_platform_nanos ?? "0",
+      requests: row.request_count,
+      successRate: successRate(success, success + failure),
+      cacheRatio: cacheReadRatio(row.prompt_cache_read_tokens ?? 0, row.prompt_tokens ?? 0),
+    };
   });
-  const platformCurrency = query.data?.platform_currency ?? "";
-
-  const label = (row: UsageSummaryRow): string => {
-    switch (groupBy) {
-      case "date":
-        return row.date ? new Date(row.date).toLocaleDateString(undefined, { dateStyle: "medium" }) : "—";
-      case "model":
-        return modelLabel(row.service_model_id, row.provider_model_id);
-      case "key":
-        return nameOrId(keyNames, row.api_key_id);
-      case "user":
-        return nameOrId(userNames, row.user_id);
+  const activeOption = TREND_OPTIONS.find((option) => option.key === metric) ?? TREND_OPTIONS[0];
+  const numericValue = (value: (typeof values)[number]): number | null => {
+    switch (metric) {
+      case "requests":
+        return value.requests;
+      case "success_rate":
+        return value.successRate;
+      case "cache_read_ratio":
+        return value.cacheRatio;
       default:
-        return nameOrId(groupNames, row.group_id);
+        return null;
+    }
+  };
+  const maxNumeric = values.reduce((max, value) => {
+    const numeric = numericValue(value);
+    return numeric !== null && numeric > max ? numeric : max;
+  }, 0);
+  const maxCost = values.reduce(
+    (max, value) => (compareNanos(value.costNanos, max) > 0 ? value.costNanos : max),
+    "0",
+  );
+  const widthFor = (value: (typeof values)[number]): number => {
+    if (metric === "cost") {
+      return sharePercent(value.costNanos, maxCost);
+    }
+    const numeric = numericValue(value) ?? 0;
+    return maxNumeric > 0 ? Math.floor((numeric / maxNumeric) * 100) : 0;
+  };
+  const labelFor = (value: (typeof values)[number]): string => {
+    switch (metric) {
+      case "requests":
+        return formatNumber(value.requests);
+      case "success_rate":
+        return formatRate(value.successRate);
+      case "cache_read_ratio":
+        return formatRate(value.cacheRatio);
+      default:
+        return formatNanos(value.costNanos, currency);
     }
   };
 
-  const columns: Column<UsageSummaryRow>[] = [
-    { key: "label", header: t(("usage.group." + groupBy) as "usage.group.date"), render: label },
-    { key: "requests", header: t("usage.requests"), render: (r) => formatNumber(r.request_count), className: "tabular-nums" },
-    { key: "prompt", header: t("usage.prompt"), render: (r) => formatNumber(r.prompt_tokens), className: "tabular-nums" },
-    { key: "completion", header: t("usage.completion"), render: (r) => formatNumber(r.completion_tokens), className: "tabular-nums" },
-    { key: "total", header: t("usage.total"), render: (r) => formatNumber(r.total_tokens), className: "tabular-nums" },
-    { key: "read", header: t("usage.cacheRead"), render: (r) => formatNumber(r.prompt_cache_read_tokens), className: "tabular-nums" },
-    {
-      key: "cost_platform",
-      header: t("usage.costSettlement"),
-      render: (r) => formatNanos(r.cost_platform_nanos, platformCurrency),
-      className: "tabular-nums",
-    },
-  ];
-
-  const rows = query.data?.rows ?? [];
-  const mixedCurrency = rows.some((r) => r.mixed_currency);
-
   return (
-    <div>
-      <label className="mb-3 flex items-center gap-2 text-sm text-slate-500">
-        {t("usage.groupBy")}
-        <span className="w-36">
-        <Select value={groupBy} onChange={(e) => onChange(e.target.value)}>
-          {(["date", "model", "key", "user", "group"] as const).map((g) => (
-            <option key={g} value={g}>
-              {t(("usage.group." + g) as "usage.group.date")}
-            </option>
+    <div className="rounded-xl border border-line bg-surface p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-medium text-slate-700">{t("usage.trend")}</h2>
+        <div className="flex gap-1" role="group" aria-label={t("usage.trend")}>
+          {TREND_OPTIONS.map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              aria-pressed={metric === option.key}
+              className={
+                "rounded-md px-2 py-1 text-xs font-medium " +
+                (metric === option.key ? "bg-blue-600 text-white" : "bg-surface-raised text-slate-600 hover:text-slate-800")
+              }
+              onClick={() => setMetric(option.key)}
+            >
+              {t(option.label)}
+            </button>
           ))}
-        </Select>
-        </span>
-      </label>
-      {query.isError ? (
-        <QueryError error={query.error} onRetry={() => void query.refetch()} />
-      ) : query.isLoading ? (
-        <Spinner label={t("common.loading")} />
-      ) : (
-        rows.length === 0 ? (
-          <EmptyState title={t("usage.emptyTitle")} />
-        ) : (
-          <Table
-            columns={columns}
-            rows={rows}
-            rowKey={(r) => label(r)}
-            footer={
-              <tr className="border-t border-line bg-surface-muted font-medium text-slate-800">
-                <td className="px-4 py-2">{t("usage.costTotal")}</td>
-                <td className="px-4 py-2" colSpan={columns.length - 2}>
-                  {mixedCurrency ? <span className="text-xs font-normal text-amber-700">{t("usage.mixedCurrencyNote")}</span> : null}
-                </td>
-                <td className="px-4 py-2 tabular-nums" data-testid="usage-total-cost">
-                  {formatNanos(query.data?.total_cost_platform_nanos ?? "0", platformCurrency)}
-                </td>
-              </tr>
-            }
-          />
-        )
-      )}
-    </div>
-  );
-}
-
-function LogsTab({
-  filter,
-  page,
-  onPage,
-  expanded,
-  onExpand,
-  keyNames,
-  userNames,
-  groupNames,
-  modelCurrencies,
-}: {
-  filter: string;
-  page: number;
-  onPage: (next: number) => void;
-  expanded: number | null;
-  onExpand: (id: number | null) => void;
-  keyNames: Map<number, string>;
-  userNames: Map<number, string>;
-  groupNames: Map<number, string>;
-  modelCurrencies: Map<number, string>;
-}) {
-  const { t } = useI18n();
-  const query = useQuery({
-    queryKey: ["usage-logs", filter, page],
-    queryFn: () =>
-      api<{ logs: UsageLogRow[]; total: number; page: number; page_size: number }>(
-        "/admin/usage/logs?" + filter + "&page=" + page + "&page_size=" + PAGE_SIZE,
-      ),
-  });
-
-  const columns: Column<UsageLogRow>[] = [
-    { key: "time", header: t("usage.time"), render: (r) => formatDateTime(r.created_at) },
-    { key: "model", header: t("usage.model"), render: (r) => r.model || "—" },
-    { key: "provider", header: t("usage.provider"), render: (r) => r.provider || "—" },
-    {
-      key: "status",
-      header: t("usage.status"),
-      render: (r) => (
-        <Badge tone={r.status_code >= 200 && r.status_code < 300 ? "green" : "red"}>{r.status_code}</Badge>
-      ),
-    },
-    { key: "latency", header: t("usage.latency"), render: (r) => formatLatency(r.latency), className: "tabular-nums" },
-    { key: "prompt", header: t("usage.prompt"), render: (r) => formatNumber(r.prompt_tokens), className: "tabular-nums" },
-    { key: "completion", header: t("usage.completion"), render: (r) => formatNumber(r.completion_tokens), className: "tabular-nums" },
-    { key: "total", header: t("usage.total"), render: (r) => formatNumber(r.total_tokens), className: "tabular-nums" },
-    {
-      key: "cost_vendor",
-      header: t("usage.costVendor"),
-      // 模型币种金额按模型各自的币种展示，不能被行内 currency（结算币种）误标。
-      // 上游模型 ID 决定模型币种；行内 currency 是结算币种，不能误标。
-      render: (r) => formatNanos(r.cost_vendor_nanos, modelCurrencies.get(r.provider_model_id) ?? r.currency),
-      className: "tabular-nums",
-    },
-    {
-      key: "cost_platform",
-      header: t("usage.costSettlement"),
-      render: (r) => formatNanos(r.cost_platform_nanos, r.currency),
-      className: "tabular-nums",
-    },
-  ];
-
-  const rows = query.data?.logs ?? [];
-  const total = query.data?.total ?? 0;
-
-  const toggle = (id: number) => onExpand(expanded === id ? null : id);
-
-  return (
-    <div>
-      {query.isError ? (
-        <QueryError error={query.error} onRetry={() => void query.refetch()} />
-      ) : query.isLoading ? (
-        <Spinner label={t("common.loading")} />
-      ) : (
-        <>
-          {rows.length === 0 ? (
-            <EmptyState title={t("usage.emptyTitle")} />
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-line bg-surface">
-              <table className="min-w-full divide-y divide-line text-sm">
-                <thead className="bg-surface-muted text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                  <tr>
-                    {columns.map((c) => (
-                      <th key={c.key} className={"px-4 py-2 " + (c.className ?? "")}>
-                        {c.header}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {rows.map((row) => (
-                    <tr
-                      key={row.id}
-                      onClick={() => toggle(row.id)}
-                      className={
-                        "cursor-pointer " + (expanded === row.id ? "bg-blue-50" : "hover:bg-surface-raised")
-                      }
-                    >
-                      {columns.map((c) => (
-                        <td key={c.key} className={"px-4 py-2 align-middle " + (c.className ?? "")}>
-                          {c.render(row)}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {expanded !== null ? (
-            <LogDetail
-              row={rows.find((r) => r.id === expanded)}
-              modelCurrencies={modelCurrencies}
-              keyNames={keyNames}
-              userNames={userNames}
-              groupNames={groupNames}
-            />
-          ) : null}
-          {rows.length > 0 ? (
-            <div className="mt-3 flex items-center justify-between text-sm text-slate-600">
-              <span>
-                {formatNumber(total)} · {page}/{Math.max(1, Math.ceil(total / PAGE_SIZE))}
-              </span>
-              <div className="flex gap-2">
-                <Button variant="secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-                  {t("usage.prev")}
-                </Button>
-                <Button variant="secondary" disabled={page * PAGE_SIZE >= total} onClick={() => onPage(page + 1)}>
-                  {t("usage.next")}
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </>
-      )}
-    </div>
-  );
-}
-
-function LogDetail({
-  row,
-  modelCurrencies,
-  keyNames,
-  userNames,
-  groupNames,
-}: {
-  row?: UsageLogRow;
-  modelCurrencies: Map<number, string>;
-  keyNames: Map<number, string>;
-  userNames: Map<number, string>;
-  groupNames: Map<number, string>;
-}) {
-  const { t } = useI18n();
-  if (!row) return null;
-  return (
-    <div className="mt-3 rounded-xl border border-line bg-surface p-4 text-sm">
-      <div className="mb-2 font-medium text-slate-700">{t("usage.details")}</div>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-        <div>
-          <div className="text-xs text-slate-500">{t("usage.group.key")}</div>
-          {idText(row.api_key_id, keyNames.get(row.api_key_id))}
-        </div>
-        <div>
-          <div className="text-xs text-slate-500">{t("usage.group.user")}</div>
-          {idText(row.user_id, userNames.get(row.user_id))}
-        </div>
-        <div>
-          <div className="text-xs text-slate-500">{t("usage.group.group")}</div>
-          {idText(row.group_id, groupNames.get(row.group_id))}
-        </div>
-        <div>
-          <div className="text-xs text-slate-500">{t("usage.cacheRead")}</div>
-          {formatNumber(row.prompt_cache_read_tokens)}
-        </div>
-        <div>
-          <div className="text-xs text-slate-500">{t("usage.cacheWrite")}</div>
-          {formatNumber(row.prompt_cache_write_tokens)}
-        </div>
-        <div>
-          <div className="text-xs text-slate-500">{t("usage.costVendor")}</div>
-          {formatNanos(row.cost_vendor_nanos, modelCurrencies.get(row.provider_model_id) ?? row.currency)}
-        </div>
-        <div>
-          <div className="text-xs text-slate-500">{t("usage.costSettlement")}</div>
-          {formatNanos(row.cost_platform_nanos, row.currency)}
         </div>
       </div>
+      {values.length === 0 ? (
+        <p className="text-sm text-slate-500">{t("usage.emptyTitle")}</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-sm">
+            <thead className="text-left text-xs text-slate-500">
+              <tr>
+                <th scope="col" className="py-1 pr-4">{t("usage.group.date")}</th>
+                <th scope="col" className="py-1">{t(activeOption.label)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {values.map((value) => (
+                <tr key={value.date}>
+                  <td className="whitespace-nowrap py-1 pr-4">{value.date}</td>
+                  <td className="py-1">
+                    <div className="flex items-center gap-2">
+                      <div className="h-2 w-32 rounded bg-surface-muted">
+                        <div className="h-2 rounded bg-blue-500" style={{ width: widthFor(value) + "%" }} />
+                      </div>
+                      <span className="tabular-nums">{labelFor(value)}</span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TopPanel({
+  title,
+  rows,
+  totalCost,
+  currency,
+  labelFor,
+  loading,
+  error,
+  onRetry,
+  onSelect,
+}: {
+  title: string;
+  rows: UsageDashboardRow[];
+  totalCost: string;
+  currency: string;
+  labelFor: (row: UsageDashboardRow) => string;
+  loading: boolean;
+  error: unknown;
+  onRetry: () => void;
+  onSelect: (row: UsageDashboardRow) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="rounded-xl border border-line bg-surface p-4">
+      <h2 className="mb-3 text-sm font-medium text-slate-700">{title}</h2>
+      {error ? (
+        <QueryError error={error} onRetry={onRetry} />
+      ) : loading ? (
+        <Spinner label={t("common.loading")} />
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-slate-500">{t("usage.emptyTitle")}</p>
+      ) : (
+        <ul className="space-y-2">
+          {rows.map((row) => {
+            const share = sharePercent(row.cost_platform_nanos ?? "0", totalCost);
+            return (
+              <li key={labelFor(row) + ":" + (row.provider_model_id ?? row.api_key_id ?? "")}>
+                <button
+                  type="button"
+                  className="w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface-raised"
+                  onClick={() => onSelect(row)}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{labelFor(row)}</span>
+                    <span className="tabular-nums text-slate-600">
+                      {formatNanos(row.cost_platform_nanos ?? "0", currency)}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center gap-2">
+                    <div className="h-1.5 flex-1 rounded bg-surface-muted">
+                      <div className="h-1.5 rounded bg-blue-500" style={{ width: share + "%" }} />
+                    </div>
+                    <span className="w-12 text-right text-xs tabular-nums text-slate-500">{share}%</span>
+                  </div>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
