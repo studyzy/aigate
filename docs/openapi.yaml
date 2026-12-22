@@ -3135,7 +3135,7 @@ paths:
       description: |
         仅当启用请求日志插件（`-request-log` 不为 `none`）时注册；未启用时路由不存在（404）。
         列表行只含元数据，不含请求/响应正文与头；正文需按 id 调详情接口读取。
-        13 个筛选参数全部可选、可组合；`(page-1)*page_size + page_size` 不得超过
+        14 个筛选参数全部可选、可组合；`(page-1)*page_size + page_size` 不得超过
         `MaxResultWindow = 10000`（两种实现共用同一约束），否则 400 `page out of range`。
       security:
         - bearerAuth: []
@@ -3145,6 +3145,7 @@ paths:
         - $ref: '#/components/parameters/FilterAPIKeyID'
         - $ref: '#/components/parameters/FilterAPIKeyHash'
         - $ref: '#/components/parameters/FilterModel'
+        - $ref: '#/components/parameters/FilterProviderModelID'
         - $ref: '#/components/parameters/FilterPath'
         - $ref: '#/components/parameters/FilterStatusCode'
         - $ref: '#/components/parameters/FilterStream'
@@ -4327,7 +4328,7 @@ components:
       name: provider_model_id
       in: query
       required: false
-      description: 按实际转发到的上游模型过滤
+      description: 按实际使用或最后尝试的上游模型过滤（`ai_model.id`）；`0` / 缺省表示不过滤
       schema:
         type: integer
         format: uint
@@ -7164,6 +7165,10 @@ components:
         model:
           type: string
           description: 尽力从请求体解析的模型名，解析失败为空串
+        provider_model_id:
+          type: integer
+          format: uint
+          description: 请求实际使用或最后尝试的上游模型 ID（`ai_model.id`）；与尽力解析请求体得到的 `model` 名称不同。0 表示未采集，或在转发前即被拒绝、未发起任何上游尝试
         api_key_hash:
           type: string
           description: 凭据 token 的 sha256 hex；绝不存明文
@@ -7207,7 +7212,7 @@ components:
         truncated:
           type: boolean
           description: 任一侧正文超过 1 MiB 采集上限被截断
-      required: [id, created_at, method, path, model, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated]
+      required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated]
 
     RequestLogDetail:
       type: object
@@ -7224,6 +7229,10 @@ components:
           type: string
         model:
           type: string
+        provider_model_id:
+          type: integer
+          format: uint
+          description: 请求实际使用或最后尝试的上游模型 ID（`ai_model.id`）；0 表示未采集，或在转发前即被拒绝、未发起任何上游尝试
         api_key_hash:
           type: string
         username:
@@ -7267,7 +7276,7 @@ components:
         response_headers:
           type: string
           description: 白名单响应头的 JSON 对象字符串
-      required: [id, created_at, method, path, model, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated, request_body, response_body, request_headers, response_headers]
+      required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated, request_body, response_body, request_headers, response_headers]
 
     RequestLogs:
       type: object

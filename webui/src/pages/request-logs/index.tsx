@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 
 import type {
   ApiKey,
+  ProviderModel,
   RequestLogDetail,
   RequestLogFilter,
   RequestLogRow,
@@ -22,13 +23,14 @@ const POLL_INTERVAL_MS = 5000;
 type FilterKey = keyof RequestLogFilter;
 type UrlFilterKey = Exclude<FilterKey, "page" | "page_size">;
 
-// 13 个查询参数里除分页外的 11 个：全部取自 URL，queryKey 也全部带上。
+// 14 个查询参数里除分页外的 12 个：全部取自 URL，queryKey 也全部带上。
 const FILTER_KEYS: UrlFilterKey[] = [
   "start",
   "end",
   "api_key_id",
   "api_key_hash",
   "model",
+  "provider_model_id",
   "path",
   "status_code",
   "stream",
@@ -144,6 +146,7 @@ export function RequestLogsPage() {
     api_key_id: params.get("api_key_id") ?? "",
     api_key_hash: params.get("api_key_hash") ?? "",
     model: params.get("model") ?? "",
+    provider_model_id: params.get("provider_model_id") ?? "",
     path: params.get("path") ?? "",
     status_code: params.get("status_code") ?? "",
     stream: params.get("stream") ?? "",
@@ -176,6 +179,14 @@ export function RequestLogsPage() {
     queryKey: ["keys"],
     queryFn: () => api<{ keys: ApiKey[] }>("/admin/keys"),
   });
+  const providerModels = useQuery({
+    queryKey: ["provider-models"],
+    queryFn: () => api<{ models: ProviderModel[] }>("/admin/provider-models"),
+  });
+  const providerModelNames = new Map<number, string>();
+  (providerModels.data?.models ?? []).forEach((m) =>
+    providerModelNames.set(m.id, m.model_name || m.model_id),
+  );
   const settings = useQuery({
     queryKey: ["settings"],
     queryFn: () => api<{ platform_currency: string }>("/admin/settings"),
@@ -205,6 +216,15 @@ export function RequestLogsPage() {
   const columns: Column<RequestLogRow>[] = [
     { key: "time", header: t("requestLogs.time"), render: (r) => formatDateTime(r.created_at) },
     { key: "model", header: t("requestLogs.model"), render: (r) => r.model || "—" },
+    {
+      key: "upstreamModel",
+      header: t("requestLogs.upstreamModel"),
+      render: (r) => {
+        if (!r.provider_model_id || r.provider_model_id <= 0) return "—";
+        const name = providerModelNames.get(r.provider_model_id);
+        return name ? `${name} (#${r.provider_model_id})` : `#${r.provider_model_id}`;
+      },
+    },
     // provider 非空表示这一行成功关联到用量日志；缺失时各用量派生列统一显示 —。
     { key: "promptTokens", header: t("requestLogs.promptTokens"), render: (r) => (r.provider ? formatNumber(r.prompt_tokens) : "—"), className: "tabular-nums" },
     { key: "completionTokens", header: t("requestLogs.completionTokens"), render: (r) => (r.provider ? formatNumber(r.completion_tokens) : "—"), className: "tabular-nums" },
@@ -250,6 +270,13 @@ export function RequestLogsPage() {
         </Field>
         <Field label={t("requestLogs.model")}>
           <Input value={filter.model} onChange={(e) => setFilter("model", e.target.value)} />
+        </Field>
+        <Field label={t("requestLogs.providerModelId")}>
+          <Input
+            inputMode="numeric"
+            value={filter.provider_model_id}
+            onChange={(e) => setFilter("provider_model_id", e.target.value)}
+          />
         </Field>
         <Field label={t("requestLogs.path")}>
           <Input value={filter.path} onChange={(e) => setFilter("path", e.target.value)} placeholder="/v1/chat/completions" />

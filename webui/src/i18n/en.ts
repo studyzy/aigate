@@ -318,6 +318,8 @@ export const en = {
   "requestLogs.apiKey": "API key",
   "requestLogs.allKeys": "All keys",
   "requestLogs.model": "Model",
+  "requestLogs.providerModelId": "Upstream model ID",
+  "requestLogs.upstreamModel": "Upstream model",
   "requestLogs.path": "Path",
   "requestLogs.statusCode": "Status code",
   "requestLogs.stream": "Stream",

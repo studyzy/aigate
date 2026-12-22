@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `daily_usage_errors`) are maintained on the accounting path, and `llm_usage_logs` gains
   an `endpoint` column. `aigatectl usage dashboard` wraps the endpoint, and MySQL upgrades
   must run `sql/20261222-usage-dashboard.sql` before upgrading the binary.
+- **Request logs record and filter by upstream provider model.** Every request-log row
+  (SQLite, Elasticsearch and CLS) now carries `provider_model_id`, the `ai_model.id` of
+  the upstream model actually used or last attempted for the request (a routing fallback
+  records the last attempt); `0` means no upstream was attempted — including requests
+  rejected before forwarding — as well as old logs written before this field existed.
+  `model` still holds the requested model name parsed from the request body.
+  `GET /admin/request-logs` accepts `provider_model_id` as an exact integer filter
+  (`0` / absent means no filter), `aigatectl request-logs list` gains
+  `--provider-model-id`, and the WebUI request-log page shows and filters the upstream
+  model.
 
 - **LLM and keyword routing strategies.** Two new auto-routing strategies
   (`category: auto`) join `decision`: `llm` asks a configured upstream chat model

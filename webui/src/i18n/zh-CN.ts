@@ -319,6 +319,8 @@ export const zhCN: Record<MessageKey, string> = {
   "requestLogs.apiKey": "密钥",
   "requestLogs.allKeys": "全部密钥",
   "requestLogs.model": "模型",
+  "requestLogs.providerModelId": "上游模型 ID",
+  "requestLogs.upstreamModel": "上游模型",
   "requestLogs.path": "路径",
   "requestLogs.statusCode": "状态码",
   "requestLogs.stream": "流式",

@@ -3011,7 +3011,7 @@ configuration, retention and the recipe for adding an implementation.
 
 Paginated request-log rows, newest first. **Rows contain metadata only** — no request or
 response bodies and no headers; fetch `GET /admin/request-logs/{id}` for the full entry.
-All 13 filter parameters are optional and may be combined; `0` / empty means "no filter".
+All 14 filter parameters are optional and may be combined; `0` / empty means "no filter".
 
 | Parameter | Type | Notes |
 |-----------|------|-------|
@@ -3019,6 +3019,7 @@ All 13 filter parameters are optional and may be combined; `0` / empty means "no
 | `api_key_id` | integer | Filter by key. The admin plane resolves the key's current `proxy_token_hash` and filters on it; an unknown key → `404 api key not found`. When given together with `api_key_hash`, `api_key_id` wins. |
 | `api_key_hash` | string | Filter directly by credential sha256 hex. **After a key rotate, older rows are reachable only via this parameter**, not `api_key_id`. |
 | `model` | string | Exact match on the model name parsed from the request body. |
+| `provider_model_id` | integer | Filter by the upstream deployment row actually used or last attempted for the request (`ai_model.id`). Requests rejected before forwarding have no upstream attempt and record `0`. Unlike `model`, which matches the name parsed from the request body, this matches the concrete upstream row chosen by routing. |
 | `path` | string | Exact match on the ingress path, e.g. `/v1/messages`. |
 | `status_code` | integer | Exact HTTP status code match. |
 | `stream` | bool | `true` / `false` — only streaming or non-streaming rows. |
@@ -3035,6 +3036,7 @@ All 13 filter parameters are optional and may be combined; `0` / empty means "no
       "method": "POST",
       "path": "/v1/chat/completions",
       "model": "glm-5.1",
+      "provider_model_id": 1,
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "alice",
       "key_name": "prod-key",
@@ -3057,7 +3059,10 @@ All 13 filter parameters are optional and may be combined; `0` / empty means "no
 }
 ```
 
-`logs` is `[]` (never `null`) when nothing matches. Both implementations return the same
+`logs` is `[]` (never `null`) when nothing matches. `model` is the model name parsed from
+the request body, while `provider_model_id` is the upstream `ai_model.id` actually used or
+last attempted for the request; it is `0` when no upstream was attempted, including
+requests rejected before forwarding. Both implementations return the same
 field set and the same filter/pagination semantics. `created_at` is UTC; `error` is a
 status classification only when `status_code >= 400`; `truncated` marks a body cut at the
 1 MiB capture limit. `username` / `key_name` are resolved by the admin plane from
@@ -3088,6 +3093,7 @@ Path parameter `id` — the 32-character hex request ID from `X-AIGate-Request-I
   "method": "POST",
   "path": "/v1/chat/completions",
       "model": "glm-5.1",
+      "provider_model_id": 1,
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "",
       "key_name": "",

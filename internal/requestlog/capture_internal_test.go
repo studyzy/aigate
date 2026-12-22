@@ -19,6 +19,7 @@ package requestlog
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -592,4 +593,37 @@ func TestNewRequestID(t *testing.T) {
 	if first == second {
 		t.Fatalf("两次 NewRequestID() 返回相同值 %q", first)
 	}
+}
+
+func TestCapture_ProviderModelID(t *testing.T) {
+	t.Run("zero when handler never records", func(t *testing.T) {
+		sink := &recordingSink{}
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+		Middleware(next, sink).ServeHTTP(httptest.NewRecorder(),
+			newCaptureRequest("/v1/chat/completions", []byte(`{"model":"gpt-4"}`)))
+		if got := singleEntry(t, sink).ProviderModelID; got != 0 {
+			t.Fatalf("ProviderModelID = %d, want 0", got)
+		}
+	})
+
+	t.Run("records selected model and child context inherits it", func(t *testing.T) {
+		sink := &recordingSink{}
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			child, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			RecordProviderModel(child, 42)
+			w.WriteHeader(http.StatusOK)
+		})
+		Middleware(next, sink).ServeHTTP(httptest.NewRecorder(),
+			newCaptureRequest("/v1/chat/completions", []byte(`{"model":"gpt-4"}`)))
+		if got := singleEntry(t, sink).ProviderModelID; got != 42 {
+			t.Fatalf("ProviderModelID = %d, want 42", got)
+		}
+	})
+
+	t.Run("outside middleware is no-op", func(t *testing.T) {
+		RecordProviderModel(context.Background(), 7)
+	})
 }

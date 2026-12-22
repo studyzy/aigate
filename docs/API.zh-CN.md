@@ -2809,7 +2809,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 #### GET /admin/request-logs
 
 请求日志分页列表，按时间倒序。**列表行只含元数据**——不含请求/响应正文，也不含头列；
-完整字段需调 `GET /admin/request-logs/{id}`。13 个筛选参数全部可选、可组合；`0` / 空串
+完整字段需调 `GET /admin/request-logs/{id}`。14 个筛选参数全部可选、可组合；`0` / 空串
 表示「不过滤」。
 
 | 参数 | 类型 | 说明 |
@@ -2818,6 +2818,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 | `api_key_id` | integer | 按密钥过滤。管理面取出该密钥当前的 `proxy_token_hash` 后据此过滤；密钥不存在 → `404 api key not found`。与 `api_key_hash` 同时给出时以 `api_key_id` 为准。 |
 | `api_key_hash` | string | 直接按凭据 sha256 hex 过滤。**密钥 rotate 之后，旧日志只能用本参数查到**，不能用 `api_key_id`。 |
 | `model` | string | 精确匹配从请求体解析出的模型名。 |
+| `provider_model_id` | integer | 按请求实际使用或最后尝试的上游部署行过滤（`ai_model.id`）；转发前被拒绝的请求没有上游尝试，记录为 `0`。与 `model`（从请求体解析出的模型名）不同，它匹配路由选中的具体上游行。 |
 | `path` | string | 精确匹配入口路径，如 `/v1/messages`。 |
 | `status_code` | integer | 精确匹配 HTTP 状态码。 |
 | `stream` | bool | `true` / `false`，只取流式或非流式行。 |
@@ -2834,6 +2835,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
       "method": "POST",
       "path": "/v1/chat/completions",
       "model": "glm-5.1",
+      "provider_model_id": 1,
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "alice",
       "key_name": "prod-key",
@@ -2856,7 +2858,9 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 }
 ```
 
-无匹配时 `logs` 为 `[]`（不会是 `null`）。两种实现返回同一套字段、同一套筛选与分页
+无匹配时 `logs` 为 `[]`（不会是 `null`）。`model` 是从请求体解析出的模型名，
+`provider_model_id` 是请求实际使用或最后尝试的上游 `ai_model.id`；未发起任何上游尝试时为 `0`，
+包括在转发前被拒绝的请求。两种实现返回同一套字段、同一套筛选与分页
 语义。`created_at` 为 UTC；`error` 仅在 `status_code >= 400` 时填状态归类；
 `truncated` 表示正文在 1 MiB 采集上限处被截断。`username` / `key_name` 由管理面按
 `api_key_hash` 关联当前密钥与用户补齐；`prompt_tokens` / `completion_tokens` /
@@ -2884,6 +2888,7 @@ JSON 对象。凭据类头一律不入库。
   "method": "POST",
   "path": "/v1/chat/completions",
       "model": "glm-5.1",
+      "provider_model_id": 1,
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "",
       "key_name": "",
