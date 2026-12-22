@@ -735,3 +735,77 @@ func TestQueryUsageDashboardSuccessRateUsesAggregates(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryUsageDashboard_AgentDimension(t *testing.T) {
+	store, dsn := newTestStoreAt(t)
+	db := openReadDB(t, dsn)
+	d1 := mustDate(t, "2026-09-01")
+	d2 := mustDate(t, "2026-09-02")
+	rows := []model.DailyUsageAgent{
+		{Date: d1, Agent: "dsh", Endpoint: "/v1/chat/completions", RequestCount: 2, TotalTokens: 30},
+		{Date: d1, Agent: "codex", Endpoint: "/v1/chat/completions", RequestCount: 1, TotalTokens: 10},
+		{Date: d2, Agent: "dsh", Endpoint: "/v1/chat/completions", RequestCount: 1, TotalTokens: 5},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatalf("seed daily_usage_agents: %v", err)
+	}
+
+	t.Run("group by agent", func(t *testing.T) {
+		res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{GroupBy: "agent"})
+		if err != nil {
+			t.Fatalf("QueryUsageDashboard agent: %v", err)
+		}
+		if res.RowCount != 2 || len(res.Rows) != 2 {
+			t.Fatalf("agent row_count/len = %d/%d, want 2/2", res.RowCount, len(res.Rows))
+		}
+		got := map[string]model.UsageDashboardRow{}
+		for i, row := range res.Rows {
+			if row.Agent == nil {
+				t.Fatalf("row[%d] missing agent dimension: %+v", i, row)
+			}
+			got[*row.Agent] = row
+		}
+		if dsh, ok := got["dsh"]; !ok || dsh.RequestCount != 3 || dsh.TotalTokens != 35 {
+			t.Fatalf("dsh row = %+v, want request_count=3 total_tokens=35", got["dsh"])
+		}
+		if codex, ok := got["codex"]; !ok || codex.RequestCount != 1 || codex.TotalTokens != 10 {
+			t.Fatalf("codex row = %+v, want request_count=1 total_tokens=10", got["codex"])
+		}
+		if res.Totals.RequestCount != 4 || res.Totals.TotalTokens != 45 {
+			t.Fatalf("agent totals = %+v, want request_count=4 total_tokens=45", res.Totals)
+		}
+	})
+
+	t.Run("date trend filtered by agent", func(t *testing.T) {
+		dsh := "dsh"
+		res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+			GroupBy: "date", Agent: &dsh,
+		})
+		if err != nil {
+			t.Fatalf("QueryUsageDashboard date+agent: %v", err)
+		}
+		if res.RowCount != 2 || len(res.Rows) != 2 {
+			t.Fatalf("date+agent row_count/len = %d/%d, want 2/2", res.RowCount, len(res.Rows))
+		}
+		if *res.Rows[0].Date != "2026-09-01" || res.Rows[0].RequestCount != 2 || res.Rows[0].TotalTokens != 30 ||
+			*res.Rows[1].Date != "2026-09-02" || res.Rows[1].RequestCount != 1 || res.Rows[1].TotalTokens != 5 {
+			t.Fatalf("date+agent rows = %+v", res.Rows)
+		}
+		if res.Rows[0].Agent != nil {
+			t.Fatalf("date row must not carry agent dimension: %+v", res.Rows[0])
+		}
+		if res.Totals.RequestCount != 3 || res.Totals.TotalTokens != 35 {
+			t.Fatalf("date+agent totals = %+v, want request_count=3 total_tokens=35", res.Totals)
+		}
+	})
+
+	t.Run("agent filter rejected for other dimensions", func(t *testing.T) {
+		dsh := "dsh"
+		_, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
+			GroupBy: "key", Agent: &dsh,
+		})
+		if err == nil || !model.IsValidationError(err) {
+			t.Fatalf("group_by=key with agent error = %v, want validation error", err)
+		}
+	})
+}

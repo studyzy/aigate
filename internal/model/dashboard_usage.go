@@ -37,6 +37,7 @@ type UsageDashboardFilter struct {
 	UserID          *uint
 	GroupID         *uint
 	Endpoint        *string
+	Agent           *string
 	Sort            string
 	Order           string
 	Limit           int
@@ -68,6 +69,7 @@ type UsageDashboardRow struct {
 	UserID          *uint   `json:"user_id,omitempty"`
 	GroupID         *uint   `json:"group_id,omitempty"`
 	Endpoint        *string `json:"endpoint,omitempty"`
+	Agent           *string `json:"agent,omitempty"`
 	UsageDashboardMetrics
 }
 
@@ -89,13 +91,14 @@ type UsageDashboardResult struct {
 }
 
 type dashboardQuerySpec struct {
-	table     string
-	dims      []string
-	isErrors  bool
-	allowAPI  bool
-	allowUser bool
-	allowGrp  bool
-	allowMod  bool
+	table      string
+	dims       []string
+	isErrors   bool
+	allowAPI   bool
+	allowUser  bool
+	allowGrp   bool
+	allowMod   bool
+	allowAgent bool
 }
 
 // dashboardMetricsSelect 是四张实体用量表的聚合列，别名与 UsageDashboardMetrics 字段对应。
@@ -117,6 +120,9 @@ const dashboardErrorsSelect = "COALESCE(SUM(request_count), 0) AS request_count"
 func dashboardSpec(groupBy string, f UsageDashboardFilter) (dashboardQuerySpec, error) {
 	switch groupBy {
 	case "", "date":
+		if f.Agent != nil {
+			return dashboardQuerySpec{table: "daily_usage_agents", dims: []string{"date"}, allowAgent: true}, nil
+		}
 		spec := dashboardQuerySpec{dims: []string{"date"}, table: "daily_usage_keys"}
 		switch {
 		case f.ProviderModelID != nil || f.ServiceModelID != nil:
@@ -142,6 +148,8 @@ func dashboardSpec(groupBy string, f UsageDashboardFilter) (dashboardQuerySpec, 
 		return dashboardQuerySpec{table: "daily_usage_groups", dims: []string{"group_id"}, allowGrp: true}, nil
 	case "endpoint":
 		return dashboardQuerySpec{table: "daily_usage_keys", dims: []string{"endpoint"}}, nil
+	case "agent":
+		return dashboardQuerySpec{table: "daily_usage_agents", dims: []string{"agent"}, allowAgent: true}, nil
 	case "status_code":
 		return dashboardQuerySpec{table: "daily_usage_errors", dims: []string{"date", "endpoint", "status_code"}, isErrors: true}, nil
 	default:
@@ -235,6 +243,12 @@ func dashboardWhere(spec dashboardQuerySpec, f UsageDashboardFilter) (string, []
 	if f.Endpoint != nil {
 		add("endpoint", *f.Endpoint)
 	}
+	if f.Agent != nil {
+		if !spec.allowAgent {
+			return "", nil, invalidInput("agent filter is not allowed for this group_by")
+		}
+		add("agent", *f.Agent)
+	}
 	if len(clauses) == 0 {
 		return "", nil, nil
 	}
@@ -250,6 +264,7 @@ type dashboardAggRow struct {
 	UserID          uint
 	GroupID         uint
 	Endpoint        string
+	Agent           string
 	StatusCode      int
 	UsageDashboardMetrics
 }
@@ -354,6 +369,8 @@ func (s *Store) QueryUsageDashboard(ctx context.Context, f UsageDashboardFilter)
 			row.GroupID = uintPtr(a.GroupID)
 		case "endpoint":
 			row.Endpoint = stringPtr(a.Endpoint)
+		case "agent":
+			row.Agent = stringPtr(a.Agent)
 		}
 		result.Rows = append(result.Rows, row)
 	}

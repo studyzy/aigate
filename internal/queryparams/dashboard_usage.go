@@ -35,7 +35,7 @@ func ParseUsageDashboardFilter(r *http.Request) (model.UsageDashboardFilter, err
 	}
 	if v := strings.TrimSpace(q.Get("group_by")); v != "" {
 		switch v {
-		case "date", "model", "key", "user", "group", "endpoint", "status_code":
+		case "date", "model", "key", "user", "group", "endpoint", "agent", "status_code":
 			f.GroupBy = v
 		default:
 			return f, fmt.Errorf("invalid group_by")
@@ -111,6 +111,10 @@ func ParseUsageDashboardFilter(r *http.Request) (model.UsageDashboardFilter, err
 		v := q.Get("endpoint")
 		f.Endpoint = &v
 	}
+	if q.Has("agent") {
+		v := q.Get("agent")
+		f.Agent = &v
+	}
 	if err := validateDashboardFilterCombination(f); err != nil {
 		return f, err
 	}
@@ -140,6 +144,7 @@ func validateDashboardFilterCombination(f model.UsageDashboardFilter) error {
 	keyFilter := f.APIKeyID != nil
 	userFilter := f.UserID != nil
 	groupFilter := f.GroupID != nil
+	agentFilter := f.Agent != nil
 	classes := 0
 	for _, present := range []bool{modelFilter, keyFilter, userFilter, groupFilter} {
 		if present {
@@ -148,27 +153,34 @@ func validateDashboardFilterCombination(f model.UsageDashboardFilter) error {
 	}
 	switch f.GroupBy {
 	case "date":
+		if agentFilter && (modelFilter || keyFilter || groupFilter) {
+			return fmt.Errorf("invalid filter combination for group_by=date")
+		}
 		if classes > 1 {
 			return fmt.Errorf("invalid filter combination for group_by=date")
 		}
 	case "model":
-		if keyFilter || userFilter || groupFilter {
+		if keyFilter || userFilter || groupFilter || agentFilter {
 			return fmt.Errorf("invalid filter combination for group_by=model")
 		}
 	case "key":
-		if modelFilter || userFilter || groupFilter {
+		if modelFilter || userFilter || groupFilter || agentFilter {
 			return fmt.Errorf("invalid filter combination for group_by=key")
 		}
 	case "user":
-		if modelFilter || keyFilter || groupFilter {
+		if modelFilter || keyFilter || groupFilter || agentFilter {
 			return fmt.Errorf("invalid filter combination for group_by=user")
 		}
 	case "group":
-		if modelFilter || keyFilter || userFilter {
+		if modelFilter || keyFilter || userFilter || agentFilter {
 			return fmt.Errorf("invalid filter combination for group_by=group")
 		}
+	case "agent":
+		if modelFilter || keyFilter || userFilter || groupFilter {
+			return fmt.Errorf("invalid filter combination for group_by=agent")
+		}
 	case "endpoint", "status_code":
-		if classes > 0 {
+		if classes > 0 || agentFilter {
 			return fmt.Errorf("invalid filter combination for group_by=%s", f.GroupBy)
 		}
 	}

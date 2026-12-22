@@ -371,3 +371,113 @@ func TestUsageDashboard_PlatformCurrencyAndEmpty(t *testing.T) {
 		t.Errorf("empty totals = %+v", got.Totals)
 	}
 }
+
+// TestUsageDashboard_AgentFilter 覆盖 agent 分组、agent 过滤、按天走势与非法组合。
+func TestUsageDashboard_AgentFilter(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	d1 := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+	d2 := time.Date(2026, 9, 2, 10, 0, 0, 0, time.UTC)
+	seedDashboardUsage(t, store, &model.LLMUsageLog{
+		UserID: 1, APIKeyID: 11, Agent: "dsh", Endpoint: "/v1/chat/completions",
+		TotalTokens: 30, StatusCode: http.StatusOK, CreatedAt: d1,
+	})
+	seedDashboardUsage(t, store, &model.LLMUsageLog{
+		UserID: 2, APIKeyID: 12, Agent: "codex", Endpoint: "/v1/chat/completions",
+		TotalTokens: 10, StatusCode: http.StatusOK, CreatedAt: d1,
+	})
+	seedDashboardUsage(t, store, &model.LLMUsageLog{
+		UserID: 1, APIKeyID: 11, Agent: "", Endpoint: "/v1/responses",
+		TotalTokens: 7, StatusCode: http.StatusOK, CreatedAt: d2,
+	})
+	seedDashboardUsage(t, store, &model.LLMUsageLog{
+		UserID: 1, APIKeyID: 11, Agent: "dsh", Endpoint: "/v1/responses",
+		TotalTokens: 5, StatusCode: http.StatusOK, CreatedAt: d2,
+	})
+
+	t.Run("group by agent includes empty bucket", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/dashboard?group_by=agent", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[dashboardEnvelope](t, body)
+		if got.RowCount != 3 || len(got.Rows) != 3 {
+			t.Fatalf("row_count/len = %d/%d, want 3/3, body: %s", got.RowCount, len(got.Rows), body)
+		}
+		agents := map[string]map[string]any{}
+		for _, row := range got.Rows {
+			agent, ok := row["agent"].(string)
+			if !ok {
+				t.Fatalf("agent row missing agent field: %+v", row)
+			}
+			agents[agent] = row
+		}
+		if row, ok := agents[""]; !ok || row["request_count"] != float64(1) || row["total_tokens"] != float64(7) {
+			t.Fatalf("empty agent bucket = %+v, want explicit '' bucket with request_count=1 total_tokens=7", agents[""])
+		}
+		if row := agents["dsh"]; row == nil || row["request_count"] != float64(2) || row["total_tokens"] != float64(35) {
+			t.Fatalf("dsh row = %+v, want request_count=2 total_tokens=35", row)
+		}
+		if row := agents["codex"]; row == nil || row["request_count"] != float64(1) || row["total_tokens"] != float64(10) {
+			t.Fatalf("codex row = %+v, want request_count=1 total_tokens=10", row)
+		}
+	})
+
+	t.Run("date trend filtered by agent", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/dashboard?group_by=date&agent=dsh", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[dashboardEnvelope](t, body)
+		if got.RowCount != 2 || len(got.Rows) != 2 {
+			t.Fatalf("row_count/len = %d/%d, want 2/2, body: %s", got.RowCount, len(got.Rows), body)
+		}
+		if got.Rows[0]["date"] != "2026-09-01" || got.Rows[0]["request_count"] != float64(1) ||
+			got.Rows[0]["total_tokens"] != float64(30) ||
+			got.Rows[1]["date"] != "2026-09-02" || got.Rows[1]["request_count"] != float64(1) ||
+			got.Rows[1]["total_tokens"] != float64(5) {
+			t.Fatalf("date rows = %+v", got.Rows)
+		}
+		if _, ok := got.Rows[0]["agent"]; ok {
+			t.Errorf("date row must not carry agent dimension: %+v", got.Rows[0])
+		}
+		if got.Totals["request_count"] != float64(2) || got.Totals["total_tokens"] != float64(35) {
+			t.Errorf("totals = %+v, want request_count=2 total_tokens=35", got.Totals)
+		}
+	})
+
+	t.Run("agent filter with empty string", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/dashboard?group_by=agent&agent=", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[dashboardEnvelope](t, body)
+		if got.RowCount != 1 || len(got.Rows) != 1 {
+			t.Fatalf("row_count/len = %d/%d, want 1/1, body: %s", got.RowCount, len(got.Rows), body)
+		}
+		if got.Rows[0]["agent"] != "" || got.Rows[0]["request_count"] != float64(1) ||
+			got.Rows[0]["total_tokens"] != float64(7) {
+			t.Fatalf("empty agent row = %+v", got.Rows[0])
+		}
+	})
+
+	t.Run("group by agent with endpoint filter", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/dashboard?group_by=agent&endpoint=/v1/chat/completions", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[dashboardEnvelope](t, body)
+		if got.RowCount != 2 || len(got.Rows) != 2 {
+			t.Fatalf("row_count/len = %d/%d, want 2/2, body: %s", got.RowCount, len(got.Rows), body)
+		}
+		if got.Totals["request_count"] != float64(2) || got.Totals["total_tokens"] != float64(40) {
+			t.Fatalf("endpoint filtered totals = %+v, want request_count=2 total_tokens=40", got.Totals)
+		}
+		for _, row := range got.Rows {
+			if agent, ok := row["agent"].(string); !ok || (agent != "dsh" && agent != "codex") {
+				t.Errorf("unexpected endpoint filtered row: %+v", row)
+			}
+		}
+	})
+
+	t.Run("agent filter rejected for key and endpoint", func(t *testing.T) {
+		for _, q := range []string{"group_by=key&agent=dsh", "group_by=endpoint&agent=dsh"} {
+			status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/dashboard?"+q, adminToken, nil)
+			assertStatus(t, status, http.StatusBadRequest, body)
+			if decodeError(t, body).Error.Message == "" {
+				t.Errorf("%s: error body should carry an English message, got %s", q, body)
+			}
+		}
+	})
+}
