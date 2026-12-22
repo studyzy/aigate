@@ -277,14 +277,15 @@ func (e *Evaluator) transition(r Rule, hit bool, now time.Time) string {
 	}
 }
 
-// evaluateSlow 消费 OnRequest 写入的原子命中标志，经同一选主后由持锁者
-// 发触发事件；冷却结束且期间无新命中时由持锁者发一次恢复事件。
+// evaluateSlow 用 Load 判断是否需要选主，只有持锁者才 Swap 消费本地命中标志；
+// 未持锁实例保留标志到下个 tick 重试，避免选主失败时丢失慢请求命中。
+// 持锁者发触发事件；冷却结束且期间无新命中时发一次恢复事件。
 func (e *Evaluator) evaluateSlow(r Rule, now time.Time) {
 	hits := e.slowHits[r.Name]
 	if hits == nil {
 		return
 	}
-	hit := hits.Swap(nil)
+	hit := hits.Load()
 	e.mu.Lock()
 	st := e.lockedState(r.Name)
 	needed := hit != nil || st.active
@@ -293,9 +294,10 @@ func (e *Evaluator) evaluateSlow(r Rule, now time.Time) {
 		return
 	}
 	if !e.owns(r) {
-		slog.Debug("alert state machine skipped: another instance holds the leader lock", "rule", r.Name)
+		slog.Debug("alert state machine skipped: another instance holds the leader lock; keeping slow hit", "rule", r.Name)
 		return
 	}
+	hit = hits.Swap(nil)
 	typ, value := e.slowTransition(r, hit, now)
 	if typ == "" {
 		return

@@ -188,8 +188,10 @@ type fakeAggregator struct {
 	fleet      WindowSnapshot
 	winner     bool
 	winnerOnce bool
-	claimed    atomic.Bool
-	forbidIO   atomic.Bool
+	// acquireResults 按调用顺序给出选主结果，用尽后回落到 winner / winnerOnce。
+	acquireResults []bool
+	claimed        atomic.Bool
+	forbidIO       atomic.Bool
 
 	calls []string
 	rules []string
@@ -230,6 +232,14 @@ func (f *fakeAggregator) Acquire(ctx context.Context, rule string, ttl time.Dura
 	if f.acquireErr != nil {
 		return false, f.acquireErr
 	}
+	f.mu.Lock()
+	if len(f.acquireResults) > 0 {
+		ok := f.acquireResults[0]
+		f.acquireResults = f.acquireResults[1:]
+		f.mu.Unlock()
+		return ok, nil
+	}
+	f.mu.Unlock()
 	if f.winnerOnce {
 		return f.claimed.CompareAndSwap(false, true), nil
 	}
@@ -579,6 +589,60 @@ func TestEvaluatorSlowRequestUsesLeaderElection(t *testing.T) {
 	}
 	assertMetricZero(t, b.c, metricAlertState, KindSlowRequest)
 	assertMetricZero(t, b.c, metricAlertsTriggeredTotal, KindSlowRequest)
+}
+
+// TestEvaluatorSlowRequestHitSurvivesLostElection 只有非持锁实例有命中时，
+// 命中标志必须保留到后续 tick，最终由持锁者触发而不是被丢弃。
+func TestEvaluatorSlowRequestHitSurvivesLostElection(t *testing.T) {
+	agg := &fakeAggregator{acquireResults: []bool{false, false, true}}
+	a := newEvaluatorFixture(t, DefaultRules(), agg)
+	b := newEvaluatorFixture(t, DefaultRules(), agg)
+	a.e.OnRequest("/v1/chat/completions", http.StatusOK, 31*time.Second) // 仅 a 有命中
+	if b.e.slowHits[KindSlowRequest].Load() != nil {
+		t.Fatal("空闲实例不应有命中标志")
+	}
+
+	for tick := 1; tick <= 2; tick++ {
+		a.clock.advance(evalInterval)
+		b.clock.advance(evalInterval)
+		a.e.evaluate() // 未持锁
+		b.e.evaluate() // 空闲，不选主
+		if n := len(a.emitter.all()) + len(b.emitter.all()); n != 0 {
+			t.Fatalf("tick %d 未持锁却发事件 %d 条", tick, n)
+		}
+		if a.e.slowHits[KindSlowRequest].Load() == nil {
+			t.Fatalf("tick %d 未持锁实例丢失命中标志", tick)
+		}
+		assertMetricZero(t, a.c, metricAlertState, KindSlowRequest)
+		assertMetricZero(t, b.c, metricAlertState, KindSlowRequest)
+	}
+
+	// 第三个 tick：a 取得选主，命中最终由持锁者发出。
+	a.clock.advance(evalInterval)
+	b.clock.advance(evalInterval)
+	a.e.evaluate()
+	b.e.evaluate()
+	total := len(a.emitter.of(event.TypeAlertTriggered)) + len(b.emitter.of(event.TypeAlertTriggered))
+	if total != 1 {
+		t.Fatalf("三个 tick 共触发 %d 次, want 1: %+v / %+v", total, a.emitter.all(), b.emitter.all())
+	}
+	if d := a.emitter.of(event.TypeAlertTriggered); len(d) != 1 || d[0]["rule"] != KindSlowRequest {
+		t.Errorf("触发事件未由持锁实例发出: %+v", a.emitter.all())
+	}
+	if a.e.slowHits[KindSlowRequest].Load() != nil {
+		t.Error("命中标志未被持锁者消费")
+	}
+	if got := metricValue(t, a.c, metricAlertState, KindSlowRequest); got != "1" {
+		t.Errorf("持锁实例 aigate_alert_state = %q, want 1", got)
+	}
+	if got := metricValue(t, a.c, metricAlertsTriggeredTotal, KindSlowRequest); got != "1" {
+		t.Errorf("持锁实例触发计数 = %q, want 1", got)
+	}
+	assertMetricZero(t, b.c, metricAlertsTriggeredTotal, KindSlowRequest)
+	_, rules, _ := agg.snapshotOfCalls()
+	if len(rules) != 3 {
+		t.Errorf("Acquire 调用 = %v, want 3 次（每个 tick 一次）", rules)
+	}
 }
 
 // TestEvaluatorIgnoresMidStreamUpstreamFailureInErrorRate 流式中途上游失败只进上游失败率。
