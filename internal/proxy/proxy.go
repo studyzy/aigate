@@ -690,8 +690,6 @@ func (h *Handler) resolveAndCheckQuota(
 	// 用量/事件的下游维度同样取最外层。X-AIGate-Routed-Model 仍是最终 up 的 model_id。
 	res.ServiceModelID = svc.ID
 	res.ServiceModelName = svc.Name
-	// 选中的上游模型随请求上下文写入请求日志（未启用日志时为空操作）。
-	requestlog.RecordProviderModel(r.Context(), res.ProviderModelID)
 
 	// 响应头只回告实际选中的上游 model_id（下游名由响应体的 model 字段回显）。
 	w.Header().Set(autoRoutedHeader, res.ModelID)

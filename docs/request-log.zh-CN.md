@@ -65,11 +65,11 @@ func Open(ctx context.Context, name string, raw json.RawMessage) (Plugin, error)
 携带全部筛选字段（UTC 值）；`Page` 含 `rows`、`total`、`page`、`page_size`。确切的
 JSON 字段名见 [API.zh-CN.md](API.zh-CN.md) §3.12。
 
-`Entry` 与 `Row` 都带 `provider_model_id`：请求最终选中的上游模型的 `ai_model.id`
-（自增 ID；通常即最后一次实际尝试的目标，发生路由兜底时记录最后一次尝试；进入路由后但在
-转发前被拒绝的请求——例如配额不足——仍会记录选中的模型）。`0` / 缺省表示未知——该字段
-出现前写入的旧日志、鉴权失败，或未选中任何上游的请求。`model` 仍是请求体解析出的请求
-模型名，不是上游行。列表筛选按整数精确匹配；`0` / 缺省表示「不过滤」。
+`Entry` 与 `Row` 都带 `provider_model_id`：请求实际使用或最后尝试的上游模型的
+`ai_model.id`（自增 ID；发生路由兜底时记录最后一次尝试）。`0` / 缺省表示未发起任何上游
+尝试——包括在转发前被拒绝的请求（鉴权失败、路由失败、配额不足、限流准入拒绝、协议守卫、
+pre_call 护栏）——以及该字段出现前写入的旧日志。`model` 仍是请求体解析出的请求模型名，
+不是上游行。列表筛选按整数精确匹配；`0` / 缺省表示「不过滤」。
 
 每个请求生成一个 16 随机字节（32 位十六进制）的 ID，在 handler 运行前写入响应头
 `X-AIGate-Request-Id`，并作为行的 `id` 入库。
@@ -229,7 +229,7 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 | 3 | `api_key_id` | 密钥 ID；由管理面翻译成该密钥当前的 `proxy_token_hash`。密钥不存在 → 404；优先于 `api_key_hash`。 |
 | 4 | `api_key_hash` | 直接按凭据 sha256 hex 过滤。 |
 | 5 | `model` | 精确匹配从请求体解析出的模型名（下游服务模型名；响应侧回显用同一个下游名）。 |
-| 6 | `provider_model_id` | 精确匹配实际最后尝试的上游模型（`ai_model.id`）；`0` / 缺省表示不过滤。 |
+| 6 | `provider_model_id` | 精确匹配实际使用或最后尝试的上游模型（`ai_model.id`）；`0` / 缺省表示不过滤。 |
 | 7 | `path` | 精确匹配入口路径，如 `/v1/messages`。 |
 | 8 | `status_code` | 精确匹配 HTTP 状态码。 |
 | 9 | `stream` | 仅 `true` / `false`。 |

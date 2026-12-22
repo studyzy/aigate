@@ -72,13 +72,13 @@ never pulls bodies back. `Query` carries all filter fields as UTC values; `Page`
 [API.md](API.md) §3.12.
 
 `Entry` and `Row` both carry `provider_model_id`: the auto-increment `ai_model.id` of
-the final upstream model selected for the request (normally the last target actually
-attempted; a routing fallback records the last attempt, and a request rejected after
-routing but before forwarding — for example by quota — still records the selected
-model). `0` / absent means unknown — old logs written before this field existed, an
-auth failure, or a request for which no upstream was selected. `model` remains the
-requested model name parsed from the request body, not the upstream row. The list
-filter is an exact integer match; `0` / absent means "no filter".
+the upstream model actually used or last attempted for the request (a routing fallback
+records the last attempt). `0` / absent means no upstream was attempted — including
+requests rejected before forwarding (authentication, routing, quota, rate-limit
+admission, protocol guards, or a pre-call guardrail) — as well as old logs written
+before this field existed. `model` remains the requested model name parsed from the
+request body, not the upstream row. The list filter is an exact integer match; `0` /
+absent means "no filter".
 
 Each request gets a 16-random-byte (32 hex char) ID, set on the response header
 `X-AIGate-Request-Id` before the handler runs, and stored as the row `id`.
@@ -259,7 +259,7 @@ All 14 filter parameters are optional and combinable; `0` / empty means "no filt
 | 3 | `api_key_id` | Key ID; translated by the admin plane to the key's current `proxy_token_hash`. Unknown key → 404. Wins over `api_key_hash`. |
 | 4 | `api_key_hash` | Direct credential sha256 hex filter. |
 | 5 | `model` | Exact model name parsed from the request body (the downstream service-model name; the response-side echo uses the same downstream name). |
-| 6 | `provider_model_id` | Exact match on the final upstream model actually attempted (`ai_model.id`); `0` / absent means no filter. |
+| 6 | `provider_model_id` | Exact match on the upstream model actually used or last attempted (`ai_model.id`); `0` / absent means no filter. |
 | 7 | `path` | Exact ingress path, e.g. `/v1/messages`. |
 | 8 | `status_code` | Exact HTTP status code. |
 | 9 | `stream` | `true` / `false` only. |

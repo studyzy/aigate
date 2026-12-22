@@ -626,22 +626,27 @@ func filterSet(t *testing.T, p requestlog.Plugin) (day0, day1 time.Time) {
 		makeEntry("e4", day1),
 	}
 	entries[0].APIKeyHash, entries[0].Model, entries[0].Path = "h0", "m0", "/v1/chat/completions"
+	entries[0].ProviderModelID = 100
 	entries[0].StatusCode, entries[0].LatencyMS, entries[0].Stream = 200, 10, false
 	entries[0].RequestBody, entries[0].ResponseBody = "alpha", "resp0"
 
 	entries[1].APIKeyHash, entries[1].Model, entries[1].Path = "h1", "m1", "/v1/messages"
+	entries[1].ProviderModelID = 101
 	entries[1].StatusCode, entries[1].LatencyMS, entries[1].Stream = 400, 100, true
 	entries[1].RequestBody, entries[1].ResponseBody = "beta", "resp1"
 
 	entries[2].APIKeyHash, entries[2].Model, entries[2].Path = "h2", "m2", "/v1/chat/completions"
+	entries[2].ProviderModelID = 102
 	entries[2].StatusCode, entries[2].LatencyMS, entries[2].Stream = 429, 500, false
 	entries[2].RequestBody, entries[2].ResponseBody = "gamma", "resp2"
 
 	entries[3].APIKeyHash, entries[3].Model, entries[3].Path = "h3", "m3", "/v1/responses"
+	entries[3].ProviderModelID = 103
 	entries[3].StatusCode, entries[3].LatencyMS, entries[3].Stream = 500, 1000, true
 	entries[3].RequestBody, entries[3].ResponseBody = "delta", "resp3"
 
 	entries[4].APIKeyHash, entries[4].Model, entries[4].Path = "h4", "m4", "/v1/chat/completions"
+	entries[4].ProviderModelID = 104
 	entries[4].StatusCode, entries[4].LatencyMS, entries[4].Stream = 200, 2000, false
 	entries[4].RequestBody, entries[4].ResponseBody = "epsilon", "resp4"
 
@@ -683,6 +688,9 @@ func TestSQLite_AllFilters(t *testing.T) {
 
 	t.Run("api_key_hash", func(t *testing.T) { assertIDs(t, p, requestlog.Query{APIKeyHash: "h2"}, "e2") })
 	t.Run("model", func(t *testing.T) { assertIDs(t, p, requestlog.Query{Model: "m3"}, "e3") })
+	t.Run("provider_model_id", func(t *testing.T) {
+		assertIDs(t, p, requestlog.Query{ProviderModelID: 102}, "e2")
+	})
 	t.Run("path", func(t *testing.T) {
 		assertIDs(t, p, requestlog.Query{Path: "/v1/chat/completions"}, "e4", "e2", "e0")
 	})
@@ -713,16 +721,17 @@ func TestSQLite_AllFilters(t *testing.T) {
 
 	t.Run("all combined", func(t *testing.T) {
 		assertIDs(t, p, requestlog.Query{
-			Start:        timePtr(day0),
-			End:          timePtr(day1),
-			APIKeyHash:   "h2",
-			Model:        "m2",
-			Path:         "/v1/chat/completions",
-			StatusCode:   429,
-			Stream:       boolPtr(false),
-			MinLatencyMS: 100,
-			MaxLatencyMS: 1000,
-			Q:            "gamma",
+			Start:           timePtr(day0),
+			End:             timePtr(day1),
+			APIKeyHash:      "h2",
+			Model:           "m2",
+			ProviderModelID: 102,
+			Path:            "/v1/chat/completions",
+			StatusCode:      429,
+			Stream:          boolPtr(false),
+			MinLatencyMS:    100,
+			MaxLatencyMS:    1000,
+			Q:               "gamma",
 		}, "e2")
 	})
 

@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"aigate/internal/model"
+	"aigate/internal/ratelimit"
 	"aigate/internal/requestlog"
 )
 
@@ -62,17 +63,58 @@ func TestRequestLog_RecordsZeroWhenNoRouteSelected(t *testing.T) {
 	}
 }
 
-// TestRequestLog_RecordsFallbackTarget 验证 fallback 后日志行记录的是兜底模型 ID。
+// TestRequestLog_RecordsFallbackTarget 验证 chat/messages/responses 三条路径 fallback 后
+// 日志行记录的都是兜底模型 ID。
 func TestRequestLog_RecordsFallbackTarget(t *testing.T) {
-	logs := &logEntries{}
-	server, _, token, _, backupID := newFallbackEnv(t, requestLogMiddleware(logs))
+	cases := []struct {
+		name string
+		path string
+		body string
+	}{
+		{name: "chat", path: "/v1/chat/completions", body: reqWithModel("mock-a")},
+		{name: "messages", path: "/v1/messages", body: anthropicReq("mock-a", 64)},
+		{name: "responses", path: "/v1/responses", body: `{"model":"mock-a","input":"hi"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := &logEntries{}
+			server, _, token, _, backupID := newFallbackEnv(t, requestLogMiddleware(logs))
 
-	resp := postFallbackJSON(t, server, "/v1/chat/completions", token, reqWithModel("mock-a"))
-	assertStatus(t, resp, http.StatusOK)
+			resp := postFallbackJSON(t, server, tc.path, token, tc.body)
+			assertStatus(t, resp, http.StatusOK)
+			_ = readBody(t, resp)
+
+			if entry := logs.last(t); entry.ProviderModelID != backupID {
+				t.Fatalf("ProviderModelID = %d, want backup %d", entry.ProviderModelID, backupID)
+			}
+		})
+	}
+}
+
+// TestRequestLog_RecordsZeroWhenRejectedBeforeForwarding 验证路由已选中模型、但请求在转发前
+// 被拒绝（此处为密钥限流准入拒绝）时，日志行的上游模型 ID 仍为 0。
+func TestRequestLog_RecordsZeroWhenRejectedBeforeForwarding(t *testing.T) {
+	logs := &logEntries{}
+	e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, okChatBody),
+		ratelimit.NewMemory(), requestLogMiddleware(logs))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	key, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+	mustSetKeyRateLimits(t, e.store, key.ID, 1, 0)
+
+	first := e.postChat(t, token, reqWithModel("mock-a"), nil)
+	assertStatus(t, first, http.StatusOK)
+	_ = readBody(t, first)
+
+	resp := e.postChat(t, token, reqWithModel("mock-a"), nil)
+	assertStatus(t, resp, http.StatusTooManyRequests)
 	_ = readBody(t, resp)
 
-	if entry := logs.last(t); entry.ProviderModelID != backupID {
-		t.Fatalf("ProviderModelID = %d, want backup %d", entry.ProviderModelID, backupID)
+	entry := logs.last(t)
+	if entry.ProviderModelID != 0 {
+		t.Fatalf("ProviderModelID = %d, want 0 for a request rejected before forwarding", entry.ProviderModelID)
+	}
+	if entry.Path != "/v1/chat/completions" || entry.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("unexpected entry: path=%q status=%d", entry.Path, entry.StatusCode)
 	}
 }
 

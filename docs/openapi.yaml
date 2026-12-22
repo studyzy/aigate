@@ -4232,7 +4232,7 @@ components:
       name: provider_model_id
       in: query
       required: false
-      description: 按实际转发到的上游模型过滤
+      description: 按实际使用或最后尝试的上游模型过滤（`ai_model.id`）；`0` / 缺省表示不过滤
       schema:
         type: integer
         format: uint
@@ -6938,7 +6938,7 @@ components:
         provider_model_id:
           type: integer
           format: uint
-          description: 实际服务的上游模型 ID（`ai_model.id`）；与尽力解析请求体得到的 `model` 名称不同，0 表示未采集或未命中上游
+          description: 请求实际使用或最后尝试的上游模型 ID（`ai_model.id`）；与尽力解析请求体得到的 `model` 名称不同。0 表示未采集，或在转发前即被拒绝、未发起任何上游尝试
         api_key_hash:
           type: string
           description: 凭据 token 的 sha256 hex；绝不存明文
@@ -7002,6 +7002,7 @@ components:
         provider_model_id:
           type: integer
           format: uint
+          description: 请求实际使用或最后尝试的上游模型 ID（`ai_model.id`）；0 表示未采集，或在转发前即被拒绝、未发起任何上游尝试
         api_key_hash:
           type: string
         username:

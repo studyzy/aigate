@@ -496,6 +496,9 @@ func (h *Handler) startResponsesBackground(
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
+	// 后台任务使用脱离请求链的 ctx，请求日志行在 handler 返回时提交，
+	// 因此在同步阶段记录选定目标（未启用请求日志时为空操作）。
+	requestlog.RecordProviderModel(r.Context(), resolved.ProviderModelID)
 	// 建行 + 启动 goroutine 成功后结算所有权交给后台任务：入口的兜底 defer 不再退回租约。
 	if bg.rateLimit != nil {
 		bg.rateLimit.transfer()

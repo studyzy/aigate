@@ -11,10 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Request logs record and filter by upstream provider model.** Every request-log row
   (SQLite, Elasticsearch and CLS) now carries `provider_model_id`, the `ai_model.id` of
-  the final upstream model selected for the request (a routing fallback records the
-  last attempt); `0` means unknown — old logs, auth failures, or requests with no
-  upstream selected. `model` still holds the requested model name parsed from the
-  request body.
+  the upstream model actually used or last attempted for the request (a routing fallback
+  records the last attempt); `0` means no upstream was attempted — including requests
+  rejected before forwarding — as well as old logs written before this field existed.
+  `model` still holds the requested model name parsed from the request body.
   `GET /admin/request-logs` accepts `provider_model_id` as an exact integer filter
   (`0` / absent means no filter), `aigatectl request-logs list` gains
   `--provider-model-id`, and the WebUI request-log page shows and filters the upstream

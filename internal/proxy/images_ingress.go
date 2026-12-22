@@ -32,7 +32,6 @@ import (
 	"aigate/internal/httpx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
-	"aigate/internal/requestlog"
 	"aigate/internal/routemetrics"
 )
 
@@ -128,7 +127,6 @@ func (h *Handler) forwardImages(
 		}
 		sel.attempted = true
 		callback.ObserveAttempt(ctx)
-		requestlog.RecordProviderModel(ctx, target.ProviderModelID)
 		setFallbackHeader(w, primary, target)
 
 		body := modifiedBody
