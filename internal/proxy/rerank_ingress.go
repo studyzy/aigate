@@ -32,6 +32,7 @@ import (
 	"aigate/internal/jsonx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/requestlog"
 	"aigate/internal/routemetrics"
 )
 
@@ -117,6 +118,7 @@ func (h *Handler) forwardRerank(
 		}
 		sel.attempted = true
 		callback.ObserveAttempt(ctx)
+		requestlog.RecordProviderModel(ctx, target.ProviderModelID)
 		setFallbackHeader(w, primary, target)
 
 		p := provider.GetProvider(target.ModelType)
