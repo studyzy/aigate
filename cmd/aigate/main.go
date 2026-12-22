@@ -380,7 +380,8 @@ func run() error {
 			cfg.Callback,
 			"metrics_public",
 			cfg.MetricsPublic,
-			"alert_rules",
+			// 配置条数；评估器还会剔除带模型过滤的规则，故不等于实际生效条数。
+			"alert_rules_configured",
 			len(rules),
 		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

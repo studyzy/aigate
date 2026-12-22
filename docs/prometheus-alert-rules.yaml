@@ -11,6 +11,8 @@ groups:
   - name: aigate
     rules:
       # 5 分钟内 5xx 占比超过 5%：分子只数 status_code=~"5.."，分母是全部推理入口请求。
+      # 注意与内置默认 error_rate 规则口径不同：内置规则数全部非 2xx（含 4xx），
+      # 本示例只数 5xx，两者的分子与触发结果不保证一致。
       - alert: AIGateHighErrorRate
         expr: sum(rate(aigate_requests_total{status_code=~"5.."}[5m])) / sum(rate(aigate_requests_total[5m])) > 0.05
         for: 5m

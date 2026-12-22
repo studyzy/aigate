@@ -126,7 +126,22 @@ func (a *Aggregator) Fleet(ctx context.Context) (WindowSnapshot, error) {
 	return fleet, nil
 }
 
-// Acquire 用 SET <rule> <instance> NX EX <cooldown秒> 选出唯一执行状态机的实例。
+// acquireScript 是可重入选主：持锁者（GET == instance）直接续期并返回 1，
+// 其它实例仅在键不存在时 SET NX EX <cooldown秒> 抢锁；两步在 Lua 内原子执行，
+// 避免「检查持有者」与「续期/抢锁」之间被别的实例插入。
+var acquireScript = redis.NewScript(`
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+	redis.call("EXPIRE", KEYS[1], ARGV[2])
+	return 1
+end
+if redis.call("SET", KEYS[1], ARGV[1], "NX", "EX", ARGV[2]) then
+	return 1
+end
+return 0
+`)
+
+// Acquire 选出唯一执行状态机的实例：锁 TTL 取规则 cooldown，持锁者每次评估可重入并续期，
+// 因此恢复与新事故都能推进；其它实例在 TTL 内仍被排除。
 func (a *Aggregator) Acquire(ctx context.Context, rule string, ttl time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, redisTimeout)
 	defer cancel()
@@ -135,11 +150,11 @@ func (a *Aggregator) Acquire(ctx context.Context, rule string, ttl time.Duration
 		// Redis EX 的最小单位是 1 秒；规则 cooldown 已在加载期校验为正。
 		seconds = 1
 	}
-	ok, err := a.client.SetNX(ctx, lockKeyPrefix+rule, a.instance, time.Duration(seconds)*time.Second).Result()
+	n, err := acquireScript.Run(ctx, a.client, []string{lockKeyPrefix + rule}, a.instance, seconds).Int64()
 	if err != nil {
 		return false, fmt.Errorf("acquire alert leader lock: %w", err)
 	}
-	return ok, nil
+	return n == 1, nil
 }
 
 // encodeSnapshot 把快照编码成 4 个十进制计数与 11 个累积桶的逗号分隔值。

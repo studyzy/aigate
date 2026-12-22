@@ -47,6 +47,17 @@ func TestDefaultRules(t *testing.T) {
 	}
 }
 
+// TestAlertRulesExampleMatchesDefaults 保证可直接照抄的示例文件能加载为 4 条默认规则。
+func TestAlertRulesExampleMatchesDefaults(t *testing.T) {
+	got, err := metrics.LoadRules("", filepath.Join("..", "..", "docs", "alert-rules.example.json"))
+	if err != nil {
+		t.Fatalf("加载示例配置失败: %v", err)
+	}
+	if want := metrics.DefaultRules(); !reflect.DeepEqual(got, want) {
+		t.Errorf("示例配置 = %+v, want 默认规则 %+v", got, want)
+	}
+}
+
 func TestLoadRulesPrecedence(t *testing.T) {
 	inline := rulesJSON(`{"name":"inline","kind":"error_rate","threshold":0.2,"window":"5m","cooldown":"1m"}`)
 	fileBody := rulesJSON(`{"name":"file","kind":"latency","threshold":7,"window":"5m","cooldown":"2m"}`)

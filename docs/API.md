@@ -3775,16 +3775,16 @@ authentication for internal scrapes — keep the endpoint on a private interface
 scrape sources at the ingress (see `deploy.md`). `aigatectl metrics` uses the admin token
 and prints the response body verbatim.
 
-**Content-Type.** Prometheus text exposition (`text/plain; version=0.0.4; charset=utf-8`,
-with `Accept` negotiation for the OpenMetrics variant), including the Go runtime and
-process collectors. There is no JSON body.
+**Content-Type.** Prometheus text exposition (`text/plain; version=0.0.4; charset=utf-8`),
+including the Go runtime and process collectors. The OpenMetrics variant is not enabled;
+there is no `Accept` negotiation and no JSON body.
 
 **Scope.** Only **this instance's** metrics are exposed; cluster-level aggregation is done
 by Prometheus by summing over scraped instances (see `prometheus-alert-rules.yaml`). Labels
 are low-cardinality only (`endpoint`, `model`, `provider_model`, `status_code`, `outcome`,
 `kind`, `rule`); credentials, tokens, request ids, user ids and upstream URLs are never
-labels. Label values are escaped by the exposition library; exceeding the per-metric
-series cap folds values into an `overflow` series.
+labels. Label values are escaped by the exposition library; each label dimension accepts
+at most 1000 distinct values and values beyond the cap fold into an `overflow` series.
 
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
@@ -3823,7 +3823,8 @@ Built-in threshold evaluation (configured with `-alert-config` / `-alert-config-
 reuses the existing signed webhook event channel with two new event types:
 `alert.triggered` (a rule's condition was met and the state machine entered `active`)
 and `alert.resolved` (the condition recovered). Their `data` payload contains only
-structured fields:
+structured fields. Alerts are evaluated against the site-wide 5m window only; rules
+carrying `model` / `provider_model` are rejected at startup, so `model` is always empty:
 
 | Field | Meaning |
 |-------|---------|
@@ -3832,7 +3833,7 @@ structured fields:
 | `value` | Observed value that was compared to the threshold. |
 | `threshold` | Configured threshold for the rule. |
 | `window` | Evaluation window (`slow_request` evaluates a single request, not a window). |
-| `model` | Optional downstream model filter of the rule. |
+| `model` | Always empty in this release; per-model filtering is not supported. |
 | `instance` | Stable identifier of the process that emitted the event. |
 | `triggered_at` | RFC3339 timestamp of the trigger. |
 

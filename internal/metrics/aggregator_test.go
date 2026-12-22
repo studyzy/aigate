@@ -186,6 +186,18 @@ func TestAggregatorAcquireIsExclusive(t *testing.T) {
 		t.Errorf("选主键 TTL = %v, want %v", got, ttl)
 	}
 
+	// 持锁者重入成功并续期；其它实例在 TTL 内仍被排除。
+	s.FastForward(ttl / 2)
+	if ok, err := aggs[winnerIdx].Acquire(context.Background(), rule, ttl); err != nil || !ok {
+		t.Errorf("持锁者重入 = (%v, %v), want (true, nil)", ok, err)
+	}
+	if got := s.TTL(lockKey); got != ttl {
+		t.Errorf("重入后选主键 TTL = %v, want %v（续期）", got, ttl)
+	}
+	if ok, err := aggs[(winnerIdx+1)%n].Acquire(context.Background(), rule, ttl); err != nil || ok {
+		t.Errorf("锁期内其它实例抢锁 = (%v, %v), want (false, nil)", ok, err)
+	}
+
 	// 锁 TTL 过后释放，可重新被选主。
 	s.FastForward(ttl + time.Second)
 	ok, err := aggs[0].Acquire(context.Background(), rule, ttl)

@@ -3540,13 +3540,15 @@ MCP 请求；保留期由 `-mcp-call-retention-days`（默认 30，`0` = 永久�
 此时应只监听内网地址或由 ingress 限制来源（见 `deploy.md`）。`aigatectl metrics`
 携带 admin token 请求该端点，并把响应体原样写到 stdout。
 
-**Content-Type。** Prometheus 文本格式（`text/plain; version=0.0.4; charset=utf-8`，
-按 `Accept` 协商 OpenMetrics 变体），同时注册 Go runtime 与 process collector；没有 JSON 响应体。
+**Content-Type。** Prometheus 文本格式（`text/plain; version=0.0.4; charset=utf-8`），
+同时注册 Go runtime 与 process collector；未开启 OpenMetrics 变体，不按 `Accept` 协商，
+没有 JSON 响应体。
 
 **口径。** 只暴露**本实例**的指标，集群级聚合由 Prometheus 侧按实例求和完成
 （示例见 `prometheus-alert-rules.yaml`）。标签只保留低基数维度（`endpoint`、`model`、
 `provider_model`、`status_code`、`outcome`、`kind`、`rule`），不含凭据、token、请求 ID、
-用户标识与上游地址；标签值由 exposition 库转义，序列数超限时归入 `overflow` 序列。
+用户标识与上游地址；标签值由 exposition 库转义，按标签维度取值上限 1000，
+超限归入 `overflow` 序列。
 
 | 指标 | 类型 | 标签 | 含义 |
 |------|------|------|------|
@@ -3582,7 +3584,8 @@ aigate_alert_state{rule="error_rate"} 0
 
 内置阈值评估（`-alert-config` / `-alert-config-file` 配置）复用既有带签名的 webhook
 事件出口，新增两种事件类型：`alert.triggered`（规则条件命中、状态机进入 active）与
-`alert.resolved`（条件恢复）。`data` 载荷只含结构化字段：
+`alert.resolved`（条件恢复）。`data` 载荷只含结构化字段。告警只按全站 5m 窗口评估，
+带 `model` / `provider_model` 的规则在启动期被拒绝，因此 `model` 字段本期恒为空：
 
 | 字段 | 含义 |
 |------|------|
@@ -3591,7 +3594,7 @@ aigate_alert_state{rule="error_rate"} 0
 | `value` | 与阈值比较的实测值。 |
 | `threshold` | 规则配置的阈值。 |
 | `window` | 评估窗口（`slow_request` 按单次请求即时判定，无窗口）。 |
-| `model` | 规则可选的下游模型过滤条件。 |
+| `model` | 本期恒为空，不支持按模型过滤。 |
 | `instance` | 发出事件的进程稳定标识。 |
 | `triggered_at` | 触发时间，RFC3339。 |
 

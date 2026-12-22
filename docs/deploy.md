@@ -287,24 +287,64 @@ counters, no request-path I/O). On each evaluation tick every instance publishes
 delta under the `aigate:alert:` key prefix with a short TTL, reads all instance deltas and
 sums them into a **cluster-level window**, so a 5% error rate spread across pods still
 triggers and a single-pod wobble is not reported as a site-wide failure. A rule-level
-`SET NX` (TTL = the rule's `cooldown`) elects one instance to run the state machine, flip
-`aigate_alert_state`, increment `aigate_alerts_triggered_total` and emit the alert event;
-the others only log `slog.Debug`. Redis failures fail open to local evaluation with
-`slog.Warn` — the data plane never sees Redis state. Use the same `redis://` / `rediss://`
-URL as rate limiting and routing runtime state.
+reentrant lock (Lua: `GET == instance` renews, otherwise `SET NX EX`; TTL = the rule's
+`cooldown`) elects one instance to run the state machine, flip `aigate_alert_state`,
+increment `aigate_alerts_triggered_total` and emit the alert event; the holder re-enters on
+every evaluation and renews the TTL, so recovery and later incidents are not frozen for a
+whole cooldown, while other instances stay excluded until the TTL lapses. The others only
+log `slog.Debug`. Publish, Fleet or election failures fail open to local window evaluation
+with `slog.Warn` (a failed publish skips the Fleet read entirely); the data plane never sees
+Redis state. Use the same `redis://` / `rediss://` URL as rate limiting and routing runtime
+state.
 
 **Rules and events.** `-alert-config` takes an inline JSON object, `-alert-config-file` a
 file path (the file wins, matching request-log config precedence); both empty means the
-default rule set. Window rules are evaluated against the fixed 5m sliding window, so
-`window` must be exactly `5m` (a shorter or longer window is rejected rather than
-silently evaluated on 5m data); `cooldown` is required and positive, and `threshold`
-is required and positive. Negative or zero thresholds, short/long or zero windows,
+default rule set. Negative or zero thresholds, short/long or zero windows,
 unknown `kind`, duplicate names and invalid durations reject startup. A trigger or
 recovery emits `alert.triggered` / `alert.resolved` through the existing signed
 webhook channel, with only structured `rule`, `kind`, `value`, `threshold`, `window`,
 `model`, `instance`, `triggered_at` fields —
 no credentials, request bodies or user identifiers. Subscribe with `/admin/webhooks`
 `event_types` and inspect `/admin/webhooks/{id}/deliveries`.
+
+A copyable file with all fields and the four default rules is
+[alert-rules.example.json](alert-rules.example.json) (strict JSON, so the field explanations
+live here rather than as comments in the file). The same content as an inline
+`-alert-config` value:
+
+```json
+{
+  "rules": [
+    {"name": "error_rate", "kind": "error_rate", "threshold": 0.05, "window": "5m", "min_samples": 20, "cooldown": "10m", "model": "", "provider_model": ""},
+    {"name": "latency", "kind": "latency", "threshold": 10, "window": "5m", "min_samples": 20, "cooldown": "10m", "model": "", "provider_model": ""},
+    {"name": "upstream_failure_rate", "kind": "upstream_failure_rate", "threshold": 0.10, "window": "5m", "min_samples": 20, "cooldown": "10m", "model": "", "provider_model": ""},
+    {"name": "slow_request", "kind": "slow_request", "threshold": 30, "cooldown": "5m", "model": "", "provider_model": ""}
+  ]
+}
+```
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `name` | string | Unique, non-empty rule name; also the `rule` label and event field. |
+| `kind` | string | `error_rate`, `latency`, `upstream_failure_rate` or `slow_request`. |
+| `threshold` | number | Required and positive. A **ratio** for `error_rate` / `upstream_failure_rate` (e.g. `0.05` = 5%); **seconds** for `latency` (P99) / `slow_request` (single request). |
+| `window` | string | Fixed `5m` for window rules (a shorter or longer value is rejected at startup, not silently evaluated on 5m data); **not allowed** for `slow_request`. |
+| `min_samples` | integer | Optional, `>= 0`; minimum sample count for a window rule; **not allowed** for `slow_request`. |
+| `cooldown` | string | Required and positive duration (`time.ParseDuration`, e.g. `10m`); also the leader-lock TTL. |
+| `model` / `provider_model` | string | Must stay empty: per-model filtering is not supported in this release, and a non-empty value rejects startup with `model filter is not supported`. |
+
+The four default rules, used when both flags are empty: `error_rate` threshold `0.05`
+(5%), `latency` threshold `10` (seconds, P99), `upstream_failure_rate` threshold `0.10`
+(10%), all with `window: 5m`, `min_samples: 20`, `cooldown: 10m`; plus `slow_request`
+threshold `30` (seconds) with `cooldown: 5m` and no `window` / `min_samples`.
+
+To disable built-in alerting entirely, pass an explicit empty array (an empty `-alert-config`
+string would fall back to the defaults):
+
+```bash
+aigate -alert-config '{"rules":[]}'
+aigate -alert-config-file empty-rules.json   # {"rules":[]}
+```
 
 Alerts are evaluated against the site-wide 5m window only; per-model rule filters
 (`model` / `provider_model`) are not supported and such a config is rejected at

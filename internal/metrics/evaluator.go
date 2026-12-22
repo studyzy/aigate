@@ -185,18 +185,21 @@ func (e *Evaluator) evaluate() {
 	}
 }
 
-// snapshot 先上报本地窗口再读集群级窗口；失败时 slog.Warn 并回落到本地快照。
+// snapshot 先上报本地窗口再读集群级窗口；任一 Redis 失败均 slog.Warn 并回落到本地快照。
 func (e *Evaluator) snapshot() WindowSnapshot {
 	if e.agg == nil {
 		return e.collector.Window()
 	}
-	if err := e.agg.Publish(e.ctx, e.collector.Window()); err != nil {
-		slog.Warn("publish alert window failed; evaluating local data", "error", err)
+	local := e.collector.Window()
+	if err := e.agg.Publish(e.ctx, local); err != nil {
+		// 上报失败时 Fleet 里必然缺少本实例窗口，集群数据会被稀释；直接回落本地窗口。
+		slog.Warn("publish alert window failed; falling back to local window", "error", err)
+		return local
 	}
 	fleet, err := e.agg.Fleet(e.ctx)
 	if err != nil {
 		slog.Warn("read fleet alert window failed; falling back to local window", "error", err)
-		return e.collector.Window()
+		return local
 	}
 	return fleet
 }

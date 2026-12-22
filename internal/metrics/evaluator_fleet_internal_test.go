@@ -14,10 +14,12 @@
 package metrics
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,6 +94,108 @@ func TestFleetErrorRateTriggersOneAlert(t *testing.T) {
 	}
 	if got := metricValue(t, fb.c, metricAlertsTriggeredTotal, rules[0].Name); got != "1" {
 		t.Errorf("持锁实例 aigate_alerts_triggered_total = %q, want 1", got)
+	}
+}
+
+// TestFleetLeaderLockIsReentrant 用真实 miniredis + 假时钟复现多 pod 形态：
+// 触发 → 冷却期内恢复 → alert.resolved 且 gauge=0 → 随后新事故 → 第二条 alert.triggered；
+// 同时断言两个实例并发 Acquire 只有一个首次成功，但持锁者可重入并续期。
+func TestFleetLeaderLockIsReentrant(t *testing.T) {
+	s, client := newFleetRedis(t)
+	const rule = "fleet_recovery"
+	cooldown := 10 * time.Minute
+	rules := []Rule{{
+		Name: rule, Kind: KindErrorRate, Threshold: 0.05,
+		Window: windowSpan, MinSamples: 20, Cooldown: cooldown,
+	}}
+	a := NewAggregator(client, "node-a")
+	b := NewAggregator(client, "node-b")
+	fx := newEvaluatorFixture(t, rules, a)
+
+	// 两个实例并发首次选主只有一个成功，持锁者重入成功。
+	const probe = "reentrancy-probe"
+	start := make(chan struct{})
+	results := make([]bool, 2)
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i, agg := range []*Aggregator{a, b} {
+		wg.Add(1)
+		go func(i int, agg *Aggregator) {
+			defer wg.Done()
+			<-start
+			results[i], errs[i] = agg.Acquire(context.Background(), probe, cooldown)
+		}(i, agg)
+	}
+	close(start)
+	wg.Wait()
+	winner := -1
+	for i := range results {
+		if errs[i] != nil {
+			t.Fatalf("Acquire(probe, node-%d) 失败: %v", i, errs[i])
+		}
+		if results[i] {
+			if winner != -1 {
+				t.Fatal("并发首次选主出现两个持锁者")
+			}
+			winner = i
+		}
+	}
+	if winner == -1 {
+		t.Fatal("并发首次选主没有持锁者")
+	}
+	holder := []*Aggregator{a, b}[winner]
+	loser := []*Aggregator{a, b}[1-winner]
+	if ok, err := holder.Acquire(context.Background(), probe, cooldown); err != nil || !ok {
+		t.Errorf("持锁者重入 = (%v, %v), want (true, nil)", ok, err)
+	}
+	if ok, err := loser.Acquire(context.Background(), probe, cooldown); err != nil || ok {
+		t.Errorf("非持锁实例抢锁 = (%v, %v), want (false, nil)", ok, err)
+	}
+
+	// 首次事故：集群窗口 2/20 命中，node-a 持锁并触发。
+	fx.seedRequests(2)
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 1 {
+		t.Fatalf("首次事故触发 %d 条, want 1: %+v", n, fx.emitter.all())
+	}
+	if got := metricValue(t, fx.c, metricAlertState, rule); got != "1" {
+		t.Fatalf("首次事故 aigate_alert_state = %q, want 1", got)
+	}
+	lockKey := lockKeyPrefix + rule
+	s.CheckGet(t, lockKey, "node-a")
+
+	// 冷却期内（+5m）条件恢复：窗口数据过期，node-b 仍被排除，node-a 重入后发 resolved。
+	advance := windowSpan + time.Second
+	fx.clock.advance(advance)
+	s.FastForward(advance)
+	if ok, err := b.Acquire(context.Background(), rule, cooldown); err != nil || ok {
+		t.Errorf("冷却期内其它实例抢锁 = (%v, %v), want (false, nil)", ok, err)
+	}
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertResolved)); n != 1 {
+		t.Fatalf("冷却期内恢复事件 %d 条, want 1: %+v", n, fx.emitter.all())
+	}
+	if got := metricValue(t, fx.c, metricAlertState, rule); got != "0" {
+		t.Errorf("恢复后 aigate_alert_state = %q, want 0", got)
+	}
+	if got := s.TTL(lockKey); got != cooldown {
+		t.Errorf("持锁者重入后选主键 TTL = %v, want %v（续期）", got, cooldown)
+	}
+
+	// 随后新事故（+6m）：持锁者仍可重入，发出第二条 triggered。
+	advance = time.Minute - time.Second
+	fx.clock.advance(advance)
+	s.FastForward(advance)
+	fx.seedRequests(2)
+	fx.e.evaluate()
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 2 {
+		t.Fatalf("新事故后累计触发 %d 条, want 2: %+v", n, fx.emitter.all())
+	}
+	if got := metricValue(t, fx.c, metricAlertState, rule); got != "1" {
+		t.Errorf("新事故 aigate_alert_state = %q, want 1", got)
+	}
+	if got := metricValue(t, fx.c, metricAlertsTriggeredTotal, rule); got != "2" {
+		t.Errorf("aigate_alerts_triggered_total = %q, want 2", got)
 	}
 }
 

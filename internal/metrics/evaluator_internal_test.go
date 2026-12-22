@@ -491,8 +491,8 @@ func TestSlowRequestImmediate(t *testing.T) {
 	}
 }
 
-// TestEvaluatorModelFilter 带模型过滤的规则被明确拒绝、不进入评估。
-func TestEvaluatorModelFilter(t *testing.T) {
+// TestEvaluatorRejectsModelFilterRules 带模型过滤的规则被明确拒绝、不进入评估。
+func TestEvaluatorRejectsModelFilterRules(t *testing.T) {
 	base := Rule{Kind: KindErrorRate, Threshold: 0.05, Window: windowSpan, MinSamples: 20, Cooldown: 10 * time.Minute}
 	modelRule := base
 	modelRule.Name = "model-error-rate"
@@ -775,21 +775,31 @@ func TestEvaluatorAcquireErrorIsLocalOwner(t *testing.T) {
 	}
 }
 
-// TestEvaluatorPublishErrorStillFleets Publish 失败只告警，不阻断评估循环。
-func TestEvaluatorPublishErrorStillFleets(t *testing.T) {
+// TestEvaluatorPublishErrorFallsBackToLocalWindow Publish 失败立即回落本地窗口、
+// 跳过 Fleet，仍按本地数据触发一条告警。
+func TestEvaluatorPublishErrorFallsBackToLocalWindow(t *testing.T) {
 	agg := &fakeAggregator{
 		publishErr: errors.New("publish failed"),
 		winner:     true,
-		fleet:      WindowSnapshot{Requests: 20, Errors: 2, LatencyBuckets: make([]uint64, len(latencyBucketBounds)+1)},
+		// Fleet 数据不满足阈值：若误用 Fleet 就不会触发，可区分回落是否生效。
+		fleet: WindowSnapshot{Requests: 100, Errors: 0, LatencyBuckets: make([]uint64, len(latencyBucketBounds)+1)},
 	}
 	fx := newEvaluatorFixture(t, DefaultRules(), agg)
+	fx.seedRequests(2)
+	warn := captureWarnings(t)
 	fx.e.evaluate()
 	calls, _, _ := agg.snapshotOfCalls()
-	if len(calls) != 3 || calls[1] != "fleet" || calls[2] != "acquire" {
-		t.Errorf("Publish 失败后调用顺序 = %v, want [publish fleet acquire]", calls)
+	if len(calls) != 2 || calls[0] != "publish" || calls[1] != "acquire" {
+		t.Errorf("Publish 失败后调用顺序 = %v, want [publish acquire]（跳过 fleet）", calls)
 	}
 	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 1 {
-		t.Errorf("Publish 失败后触发 %d 次, want 1", n)
+		t.Errorf("回落本地窗口后触发 %d 次, want 1", n)
+	}
+	if got := metricValue(t, fx.c, metricAlertState, KindErrorRate); got != "1" {
+		t.Errorf("aigate_alert_state = %q, want 1", got)
+	}
+	if !strings.Contains(warn.String(), "falling back to local window") || !strings.Contains(warn.String(), "publish failed") {
+		t.Errorf("Publish 失败未按要求 slog.Warn 回落: %s", warn.String())
 	}
 }
 
