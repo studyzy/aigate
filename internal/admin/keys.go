@@ -41,17 +41,18 @@ type keyResponse = dto.KeyResponse
 type bindingRequest = dto.BindingRequest
 
 type keyCreateRequest struct {
-	Name            string           `json:"name"`
-	UserID          uint             `json:"user_id"`
-	GroupID         uint             `json:"group_id"`
-	MaxTokens       int              `json:"max_tokens"`
-	RPMLimit        int              `json:"rpm_limit"`         // 0 = 不限
-	TPMLimit        int              `json:"tpm_limit"`         // 0 = 不限
-	ModelRPMLimit   map[string]int   `json:"model_rpm_limit"`   // 下游名 → 上限；可空/缺省
-	ModelTPMLimit   map[string]int   `json:"model_tpm_limit"`   // 下游名 → 上限；可空/缺省
-	TokenQuotaRules *string          `json:"token_quota_rules"` // 可选：密钥级周期配额（空串 = 不限制）
-	ExpiresAt       *string          `json:"expires_at"`        // 可选，RFC3339；缺省/null = 永不过期
-	Bindings        []bindingRequest `json:"bindings"`
+	Name                string           `json:"name"`
+	UserID              uint             `json:"user_id"`
+	GroupID             uint             `json:"group_id"`
+	MaxTokens           int              `json:"max_tokens"`
+	RPMLimit            int              `json:"rpm_limit"`             // 0 = 不限
+	TPMLimit            int              `json:"tpm_limit"`             // 0 = 不限
+	MaxParallelRequests int              `json:"max_parallel_requests"` // 0 = 不限
+	ModelRPMLimit       map[string]int   `json:"model_rpm_limit"`       // 下游名 → 上限；可空/缺省
+	ModelTPMLimit       map[string]int   `json:"model_tpm_limit"`       // 下游名 → 上限；可空/缺省
+	TokenQuotaRules     *string          `json:"token_quota_rules"`     // 可选：密钥级周期配额（空串 = 不限制）
+	ExpiresAt           *string          `json:"expires_at"`            // 可选，RFC3339；缺省/null = 永不过期
+	Bindings            []bindingRequest `json:"bindings"`
 }
 
 // keyUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」；
@@ -59,17 +60,18 @@ type keyCreateRequest struct {
 // model_rpm_limit / model_tpm_limit 非 nil 时按指标整体替换；
 // expires_at 为 RawMessage：缺省 = 不变，显式 null = 清除。
 type keyUpdateRequest struct {
-	Name            *string                  `json:"name"`
-	MaxTokens       *int                     `json:"max_tokens"`
-	RPMLimit        *int                     `json:"rpm_limit"`
-	TPMLimit        *int                     `json:"tpm_limit"`
-	ModelRPMLimit   *map[string]int          `json:"model_rpm_limit"`
-	ModelTPMLimit   *map[string]int          `json:"model_tpm_limit"`
-	TokenQuotaRules *string                  `json:"token_quota_rules"`
-	Enabled         *bool                    `json:"enabled"`
-	ExpiresAt       json.RawMessage          `json:"expires_at"`
-	Bindings        *[]bindingRequest        `json:"bindings"`
-	MCPServers      *[]dto.KeyMCPServerGrant `json:"mcp_servers"`
+	Name                *string                  `json:"name"`
+	MaxTokens           *int                     `json:"max_tokens"`
+	RPMLimit            *int                     `json:"rpm_limit"`
+	TPMLimit            *int                     `json:"tpm_limit"`
+	MaxParallelRequests *int                     `json:"max_parallel_requests"`
+	ModelRPMLimit       *map[string]int          `json:"model_rpm_limit"`
+	ModelTPMLimit       *map[string]int          `json:"model_tpm_limit"`
+	TokenQuotaRules     *string                  `json:"token_quota_rules"`
+	Enabled             *bool                    `json:"enabled"`
+	ExpiresAt           json.RawMessage          `json:"expires_at"`
+	Bindings            *[]bindingRequest        `json:"bindings"`
+	MCPServers          *[]dto.KeyMCPServerGrant `json:"mcp_servers"`
 }
 
 func handleCreateKey(store *model.Store) http.HandlerFunc {
@@ -86,6 +88,10 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 		}
 		if req.TPMLimit < 0 {
 			httpx.WriteError(w, http.StatusBadRequest, "tpm_limit must not be negative")
+			return
+		}
+		if req.MaxParallelRequests < 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "max_parallel_requests must not be negative")
 			return
 		}
 		rpm, msg, err := resolveModelRateLimitMaps(r.Context(), store, req.ModelRPMLimit, "model_rpm_limit")
@@ -114,7 +120,7 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 		}
 		rules := ""
 		if req.TokenQuotaRules != nil {
-			normalized, err := normalizeKeyRules(*req.TokenQuotaRules)
+			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -136,17 +142,18 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 			return
 		}
 		key := &model.APIKey{
-			Name:             req.Name,
-			UserID:           req.UserID,
-			GroupID:          req.GroupID,
-			ProxyTokenHash:   hash,
-			ProxyTokenPrefix: prefix,
-			MaxTokens:        req.MaxTokens,
-			RPMLimit:         req.RPMLimit,
-			TPMLimit:         req.TPMLimit,
-			TokenQuotaRules:  rules,
-			Enabled:          true,
-			ExpiresAt:        expiresAt,
+			Name:                req.Name,
+			UserID:              req.UserID,
+			GroupID:             req.GroupID,
+			ProxyTokenHash:      hash,
+			ProxyTokenPrefix:    prefix,
+			MaxTokens:           req.MaxTokens,
+			RPMLimit:            req.RPMLimit,
+			TPMLimit:            req.TPMLimit,
+			MaxParallelRequests: req.MaxParallelRequests,
+			TokenQuotaRules:     rules,
+			Enabled:             true,
+			ExpiresAt:           expiresAt,
 		}
 		// 绑定、限流行与密钥行在同一事务：绑定非法（未知/重复/0 与正 ID 混用）不得留下孤儿密钥。
 		if err := store.CreateAPIKeyWithServiceModelsAndRateLimits(
@@ -241,8 +248,15 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 			}
 			fields["tpm_limit"] = *req.TPMLimit
 		}
+		if req.MaxParallelRequests != nil {
+			if *req.MaxParallelRequests < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "max_parallel_requests must not be negative")
+				return
+			}
+			fields["max_parallel_requests"] = *req.MaxParallelRequests
+		}
 		if req.TokenQuotaRules != nil {
-			normalized, err := normalizeKeyRules(*req.TokenQuotaRules)
+			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -476,10 +490,10 @@ func keyMCPServersExist(ctx context.Context, store *model.Store, grants []model.
 	return true, nil
 }
 
-// normalizeKeyRules 规范化密钥级配额文本：
+// normalizeOptionalRules 规范化可选的周期配额文本（密钥级 / 用户级）：
 //   - 空串（或仅空白）= 清除/未配置，原样返回空串（检查时不限制）；
 //   - 其余非空值必须是合法 JSON 数组，并经配额规则校验与规范化后返回。
-func normalizeKeyRules(raw string) (string, error) {
+func normalizeOptionalRules(raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", nil
 	}

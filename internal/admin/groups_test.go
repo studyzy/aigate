@@ -16,6 +16,7 @@ package admin_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -95,6 +96,91 @@ func createGroupExpect(
 	}
 	if got.TokenQuotaRules != wantRule {
 		t.Errorf("token_quota_rules want %q, got %q", wantRule, got.TokenQuotaRules)
+	}
+}
+
+// TestGroups_HierarchyLimits 覆盖分组 RPM/TPM/并发上限的创建、局部更新、列表/详情回显与负值拒绝。
+func TestGroups_HierarchyLimits(t *testing.T) {
+	srv, _, adminToken := newAdminServer(t)
+
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/user-groups", adminToken, map[string]any{
+		"name":                  "limited",
+		"rpm_limit":             30,
+		"tpm_limit":             30000,
+		"max_parallel_requests": 4,
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	g := mustDecode[groupResp](t, body)
+	if g.RPMLimit != 30 || g.TPMLimit != 30000 || g.MaxParallelRequests != 4 {
+		t.Fatalf("create echo want (30, 30000, 4), got (%d, %d, %d)",
+			g.RPMLimit, g.TPMLimit, g.MaxParallelRequests)
+	}
+
+	// 未传字段默认 0（不限）。
+	status, body = doRequest(t, srv, http.MethodPost, "/admin/user-groups", adminToken, map[string]any{
+		"name": "plain",
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	plain := mustDecode[groupResp](t, body)
+	if plain.RPMLimit != 0 || plain.TPMLimit != 0 || plain.MaxParallelRequests != 0 {
+		t.Errorf("default limits want 0/0/0, got (%d, %d, %d)",
+			plain.RPMLimit, plain.TPMLimit, plain.MaxParallelRequests)
+	}
+
+	t.Run("list echoes limits", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/user-groups", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		found := false
+		for _, item := range mustDecode[groupListResp](t, body).UserGroups {
+			if item.ID == g.ID {
+				found = true
+				if item.RPMLimit != 30 || item.TPMLimit != 30000 || item.MaxParallelRequests != 4 {
+					t.Errorf("list limits want (30, 30000, 4), got (%d, %d, %d)",
+						item.RPMLimit, item.TPMLimit, item.MaxParallelRequests)
+				}
+			}
+		}
+		if !found {
+			t.Error("list missing created group")
+		}
+	})
+
+	t.Run("partial update and zero clear", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/user-groups/"+itoa(g.ID), adminToken,
+			map[string]any{"rpm_limit": 0, "tpm_limit": 120, "max_parallel_requests": 2})
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[groupResp](t, body)
+		if got.RPMLimit != 0 || got.TPMLimit != 120 || got.MaxParallelRequests != 2 {
+			t.Errorf("update echo want (0, 120, 2), got (%d, %d, %d)",
+				got.RPMLimit, got.TPMLimit, got.MaxParallelRequests)
+		}
+		status, body = doRequest(t, srv, http.MethodPut, "/admin/user-groups/"+itoa(g.ID), adminToken,
+			map[string]any{"rpm_limit": 7})
+		assertStatus(t, status, http.StatusOK, body)
+		got = mustDecode[groupResp](t, body)
+		if got.RPMLimit != 7 || got.TPMLimit != 120 || got.MaxParallelRequests != 2 {
+			t.Errorf("partial update want (7, 120, 2), got (%d, %d, %d)",
+				got.RPMLimit, got.TPMLimit, got.MaxParallelRequests)
+		}
+	})
+
+	for _, field := range []string{"rpm_limit", "tpm_limit", "max_parallel_requests"} {
+		t.Run("create negative "+field, func(t *testing.T) {
+			status, body := doRequest(t, srv, http.MethodPost, "/admin/user-groups", adminToken,
+				map[string]any{"name": "bad-" + field, field: -1})
+			assertStatus(t, status, http.StatusBadRequest, body)
+			if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, field) {
+				t.Errorf("error = %q, want containing %q", msg, field)
+			}
+		})
+		t.Run("update negative "+field, func(t *testing.T) {
+			status, body := doRequest(t, srv, http.MethodPut, "/admin/user-groups/"+itoa(g.ID), adminToken,
+				map[string]any{field: -1})
+			assertStatus(t, status, http.StatusBadRequest, body)
+			if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, field) {
+				t.Errorf("error = %q, want containing %q", msg, field)
+			}
+		})
 	}
 }
 

@@ -35,18 +35,25 @@ type settingsResponse struct {
 	DefaultTokenQuotaRules string `json:"default_token_quota_rules"`
 	GlobalTokenQuotaRules  string `json:"global_token_quota_rules"`
 	GlobalQuotaScope       string `json:"global_quota_scope"`
-	UserKeyLimit           int    `json:"user_key_limit"`
+	// GlobalRPMLimit / GlobalTPMLimit / GlobalMaxParallelRequests 全站限流与并发上限（0 = 不限）。
+	GlobalRPMLimit            int `json:"global_rpm_limit"`
+	GlobalTPMLimit            int `json:"global_tpm_limit"`
+	GlobalMaxParallelRequests int `json:"global_max_parallel_requests"`
+	UserKeyLimit              int `json:"user_key_limit"`
 	// PlatformCurrency 平台结算币种（ISO 4217 三位大写，全局唯一）。
 	PlatformCurrency string `json:"platform_currency"`
 }
 
 // settingsUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
 type settingsUpdateRequest struct {
-	DefaultTokenQuotaRules *string `json:"default_token_quota_rules"`
-	GlobalTokenQuotaRules  *string `json:"global_token_quota_rules"`
-	GlobalQuotaScope       *string `json:"global_quota_scope"`
-	UserKeyLimit           *int    `json:"user_key_limit"`
-	PlatformCurrency       *string `json:"platform_currency"`
+	DefaultTokenQuotaRules    *string `json:"default_token_quota_rules"`
+	GlobalTokenQuotaRules     *string `json:"global_token_quota_rules"`
+	GlobalQuotaScope          *string `json:"global_quota_scope"`
+	GlobalRPMLimit            *int    `json:"global_rpm_limit"`
+	GlobalTPMLimit            *int    `json:"global_tpm_limit"`
+	GlobalMaxParallelRequests *int    `json:"global_max_parallel_requests"`
+	UserKeyLimit              *int    `json:"user_key_limit"`
+	PlatformCurrency          *string `json:"platform_currency"`
 }
 
 func handleGetSettings(store *model.Store) http.HandlerFunc {
@@ -100,6 +107,27 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			}
 			fields["user_key_limit"] = *req.UserKeyLimit
 		}
+		if req.GlobalRPMLimit != nil {
+			if *req.GlobalRPMLimit < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "global_rpm_limit must be >= 0")
+				return
+			}
+			fields["global_rpm_limit"] = *req.GlobalRPMLimit
+		}
+		if req.GlobalTPMLimit != nil {
+			if *req.GlobalTPMLimit < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "global_tpm_limit must be >= 0")
+				return
+			}
+			fields["global_tpm_limit"] = *req.GlobalTPMLimit
+		}
+		if req.GlobalMaxParallelRequests != nil {
+			if *req.GlobalMaxParallelRequests < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "global_max_parallel_requests must be >= 0")
+				return
+			}
+			fields["global_max_parallel_requests"] = *req.GlobalMaxParallelRequests
+		}
 		// 结算币种必须显式给出（空串不是「未配置」，而是非法值）。
 		if req.PlatformCurrency != nil {
 			currency, ok := normalizeCurrency(*req.PlatformCurrency)
@@ -130,11 +158,14 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 
 func toSettingsResponse(st *model.Setting) settingsResponse {
 	return settingsResponse{
-		DefaultTokenQuotaRules: st.DefaultTokenQuotaRules,
-		GlobalTokenQuotaRules:  st.GlobalTokenQuotaRules,
-		GlobalQuotaScope:       st.GlobalQuotaScope,
-		UserKeyLimit:           st.UserKeyLimit,
-		PlatformCurrency:       st.PlatformCurrency,
+		DefaultTokenQuotaRules:    st.DefaultTokenQuotaRules,
+		GlobalTokenQuotaRules:     st.GlobalTokenQuotaRules,
+		GlobalQuotaScope:          st.GlobalQuotaScope,
+		GlobalRPMLimit:            st.GlobalRPMLimit,
+		GlobalTPMLimit:            st.GlobalTPMLimit,
+		GlobalMaxParallelRequests: st.GlobalMaxParallelRequests,
+		UserKeyLimit:              st.UserKeyLimit,
+		PlatformCurrency:          st.PlatformCurrency,
 	}
 }
 

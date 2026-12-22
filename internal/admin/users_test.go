@@ -246,3 +246,262 @@ func TestUser_LastEnabledAdminGuard(t *testing.T) {
 		assertStatus(t, status, http.StatusOK, body)
 	})
 }
+
+// TestCreateUser_TypeAndHierarchyBudgets 覆盖 type 默认/显式值、project 不发放明文 token、
+// token_quota_rules 的规范化校验与三个限流/并发字段。
+func TestCreateUser_TypeAndHierarchyBudgets(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+
+	t.Run("default type is user", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username": "alice",
+		})
+		assertStatus(t, status, http.StatusCreated, body)
+		got := mustDecode[userResp](t, body)
+		if got.Type != model.UserTypeUser {
+			t.Errorf("default type want %q, got %q", model.UserTypeUser, got.Type)
+		}
+		if got.TokenQuotaRules != "" {
+			t.Errorf("default token_quota_rules want empty, got %q", got.TokenQuotaRules)
+		}
+		if got.RPMLimit != 0 || got.TPMLimit != 0 || got.MaxParallelRequests != 0 {
+			t.Errorf("default limits want 0/0/0, got (%d, %d, %d)",
+				got.RPMLimit, got.TPMLimit, got.MaxParallelRequests)
+		}
+	})
+
+	t.Run("project user has no usable token", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username": "proj-a",
+			"type":     model.UserTypeProject,
+		})
+		assertStatus(t, status, http.StatusCreated, body)
+		got := mustDecode[userResp](t, body)
+		if got.Type != model.UserTypeProject {
+			t.Errorf("type want %q, got %q", model.UserTypeProject, got.Type)
+		}
+		if got.Token != "" {
+			t.Errorf("project response should not contain plaintext token, got %q", got.Token)
+		}
+		if got.APITokenPrefix != "" {
+			t.Errorf("project response api_token_prefix want empty, got %q", got.APITokenPrefix)
+		}
+		if got.Role != model.RoleUser {
+			t.Errorf("project default role want %q, got %q", model.RoleUser, got.Role)
+		}
+		// 内部仍需落库非空随机哈希以满足 (api_token_hash, deleted_at) 唯一索引。
+		users, err := store.ListUsers(context.Background())
+		if err != nil {
+			t.Fatalf("ListUsers: %v", err)
+		}
+		var stored *model.User
+		for i := range users {
+			if users[i].ID == got.ID {
+				stored = &users[i]
+				break
+			}
+		}
+		if stored == nil {
+			t.Fatalf("project user %d missing from store", got.ID)
+		}
+		if stored.Type != model.UserTypeProject {
+			t.Errorf("stored type want %q, got %q", model.UserTypeProject, stored.Type)
+		}
+		if stored.APITokenHash == "" {
+			t.Error("stored project user missing api_token_hash")
+		}
+		if stored.APITokenPrefix != "" {
+			t.Errorf("stored project user api_token_prefix want empty, got %q", stored.APITokenPrefix)
+		}
+	})
+
+	t.Run("multiple projects share no unique-index collision", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username": "proj-b",
+			"type":     model.UserTypeProject,
+		})
+		assertStatus(t, status, http.StatusCreated, body)
+	})
+
+	t.Run("invalid type 400", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username": "bob",
+			"type":     "team",
+		})
+		assertStatus(t, status, http.StatusBadRequest, body)
+	})
+
+	t.Run("token_quota_rules normalized", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username":              "carol",
+			"token_quota_rules":     `[{"limit":10,"mode":"day"}]`,
+			"rpm_limit":             5,
+			"tpm_limit":             500,
+			"max_parallel_requests": 2,
+		})
+		assertStatus(t, status, http.StatusCreated, body)
+		got := mustDecode[userResp](t, body)
+		if got.TokenQuotaRules != `[{"mode":"day","limit":10}]` {
+			t.Errorf("token_quota_rules want normalized %q, got %q", `[{"mode":"day","limit":10}]`, got.TokenQuotaRules)
+		}
+		if got.RPMLimit != 5 || got.TPMLimit != 500 || got.MaxParallelRequests != 2 {
+			t.Errorf("limits want (5, 500, 2), got (%d, %d, %d)",
+				got.RPMLimit, got.TPMLimit, got.MaxParallelRequests)
+		}
+	})
+
+	t.Run("empty token_quota_rules stays unset", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username":          "dave",
+			"token_quota_rules": "",
+		})
+		assertStatus(t, status, http.StatusCreated, body)
+		if got := mustDecode[userResp](t, body); got.TokenQuotaRules != "" {
+			t.Errorf("empty rules want empty, got %q", got.TokenQuotaRules)
+		}
+	})
+
+	for _, raw := range []string{
+		"not-json",
+		"{}",
+		"null",
+		`[{"mode":"day","limit":1},{"mode":"day","limit":2}]`,
+		`[{"mode":"week","limit":1}]`,
+	} {
+		t.Run("invalid token_quota_rules "+raw, func(t *testing.T) {
+			status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+				"username":          "bad-rules",
+				"token_quota_rules": raw,
+			})
+			assertStatus(t, status, http.StatusBadRequest, body)
+		})
+	}
+
+	for _, field := range []string{"rpm_limit", "tpm_limit", "max_parallel_requests"} {
+		t.Run("create negative "+field, func(t *testing.T) {
+			status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+				"username": "neg-" + field,
+				field:      -1,
+			})
+			assertStatus(t, status, http.StatusBadRequest, body)
+			if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, field) {
+				t.Errorf("error = %q, want containing %q", msg, field)
+			}
+		})
+	}
+}
+
+// TestUpdateUser_HierarchyBudgetsAndTypeImmutable 覆盖更新写入配额/限流字段，且 type 不可通过更新改变。
+func TestUpdateUser_HierarchyBudgetsAndTypeImmutable(t *testing.T) {
+	srv, _, adminToken := newAdminServer(t)
+
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+		"username": "alice",
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	id := mustDecode[userResp](t, body).ID
+
+	t.Run("type cannot be changed from user to project", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(id), adminToken, map[string]any{
+			"type":                  model.UserTypeProject,
+			"token_quota_rules":     `[{"limit":50,"mode":"month"}]`,
+			"rpm_limit":             7,
+			"tpm_limit":             700,
+			"max_parallel_requests": 3,
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[userResp](t, body)
+		if got.Type != model.UserTypeUser {
+			t.Errorf("type should stay %q after update, got %q", model.UserTypeUser, got.Type)
+		}
+		if got.TokenQuotaRules != `[{"mode":"month","limit":50}]` {
+			t.Errorf("token_quota_rules want normalized rule, got %q", got.TokenQuotaRules)
+		}
+		if got.RPMLimit != 7 || got.TPMLimit != 700 || got.MaxParallelRequests != 3 {
+			t.Errorf("limits want (7, 700, 3), got (%d, %d, %d)",
+				got.RPMLimit, got.TPMLimit, got.MaxParallelRequests)
+		}
+	})
+
+	t.Run("type cannot be changed from project to user", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username": "proj",
+			"type":     model.UserTypeProject,
+		})
+		assertStatus(t, status, http.StatusCreated, body)
+		projID := mustDecode[userResp](t, body).ID
+
+		status, body = doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(projID), adminToken, map[string]any{
+			"type": model.UserTypeUser,
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		if got := mustDecode[userResp](t, body); got.Type != model.UserTypeProject {
+			t.Errorf("type should stay %q after update, got %q", model.UserTypeProject, got.Type)
+		}
+	})
+
+	t.Run("list echoes type and limits", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/users", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		found := false
+		for _, u := range mustDecode[userListResp](t, body).Users {
+			if u.ID == id {
+				found = true
+				if u.Type != model.UserTypeUser || u.RPMLimit != 7 || u.TPMLimit != 700 ||
+					u.MaxParallelRequests != 3 {
+					t.Errorf("list user mismatch: %+v", u)
+				}
+			}
+		}
+		if !found {
+			t.Error("list missing updated user")
+		}
+	})
+
+	t.Run("empty token_quota_rules clears", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(id), adminToken, map[string]any{
+			"token_quota_rules": "",
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		if got := mustDecode[userResp](t, body); got.TokenQuotaRules != "" {
+			t.Errorf("token_quota_rules after clear want empty, got %q", got.TokenQuotaRules)
+		}
+	})
+
+	for _, field := range []string{"rpm_limit", "tpm_limit", "max_parallel_requests"} {
+		t.Run("update negative "+field, func(t *testing.T) {
+			status, body := doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(id), adminToken, map[string]any{
+				field: -1,
+			})
+			assertStatus(t, status, http.StatusBadRequest, body)
+			if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, field) {
+				t.Errorf("error = %q, want containing %q", msg, field)
+			}
+		})
+	}
+
+	t.Run("invalid token_quota_rules update 400", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(id), adminToken, map[string]any{
+			"token_quota_rules": "not-json",
+		})
+		assertStatus(t, status, http.StatusBadRequest, body)
+	})
+}
+
+// TestRotateUser_ProjectRejected 断言 project 用户不支持 rotate，正常用户仍可 rotate。
+func TestRotateUser_ProjectRejected(t *testing.T) {
+	srv, _, adminToken := newAdminServer(t)
+
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+		"username": "proj-rotate",
+		"type":     model.UserTypeProject,
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	id := mustDecode[userResp](t, body).ID
+
+	status, body = doRequest(t, srv, http.MethodPost, "/admin/users/"+itoa(id)+"/rotate", adminToken, nil)
+	assertStatus(t, status, http.StatusBadRequest, body)
+	if got := decodeError(t, body).Error.Message; got != "project does not support token rotation" {
+		t.Errorf("error message = %q, want %q", got, "project does not support token rotation")
+	}
+}
