@@ -91,3 +91,26 @@ func TestDecideUnknownModel(t *testing.T) {
 		t.Fatalf("Decide(missing) error = %v, must not be the protocol-mismatch message", err)
 	}
 }
+
+// TestDecideRejectsDisabledModel：停用的决策协议 up 行不能当决策模型调用。
+func TestDecideRejectsDisabledModel(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+
+	m := newProviderModel("up-decider-disabled", e.upstream.URL+"/v1")
+	m.ProtocolType = model.ModelTypeDecisions
+	m.BillingMode = model.BillingModeInputOnly
+	m.Enabled = false
+	pm := mustCreateProviderModel(t, e.store, m)
+
+	_, err := e.handler.Decide(t.Context(), 0, pm.ID, "state",
+		[]proxy.DecisionOption{{Value: "x", Description: "choice x"}}, time.Second)
+	if err == nil {
+		t.Fatal("Decide(disabled model) 应返回错误")
+	}
+	if !strings.Contains(err.Error(), "decision model is disabled") {
+		t.Fatalf("Decide(disabled model) error = %v, want a disabled-model message", err)
+	}
+	if got := e.rec.Calls(); got != 0 {
+		t.Fatalf("upstream calls = %d, want 0", got)
+	}
+}

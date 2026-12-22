@@ -259,8 +259,8 @@ An upstream whose bucket is full is skipped for the next candidate in the chain;
 full and no attempt was made the response is `429` (breaker-only skips keep `502`; once an attempt
 occurred the existing failure semantics remain). For `background: true` Responses, the primary
 upstream is reserved before the queued row is created (full → `429`, no row). `/v1/decisions`,
-`/v1/systemone`, internal routing decision calls, the MCP plane and `GET /v1/models` are **not**
-rate limited.
+`/v1/systemone`, internal routing calls made by the `decision` and `llm` strategies, the MCP
+plane and `GET /v1/models` are **not** rate limited.
 
 ### POST /v1/messages
 
@@ -344,8 +344,8 @@ envelope, while chat/responses use the OpenAI-style error body. The messages are
 
 An upstream whose bucket is full is skipped for the next candidate; all full with no attempt →
 `429` (breaker-only skips keep `502`). `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same buckets (key overall, key ×
-service model, upstream model). `/v1/decisions`, `/v1/systemone`, internal routing
-decision calls, the MCP plane and `GET /v1/models` are **not** rate limited.
+service model, upstream model). `/v1/decisions`, `/v1/systemone`, internal routing calls made by
+the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not** rate limited.
 
 **Known limitations**
 
@@ -690,8 +690,9 @@ envelope. The messages are `Key rate limit exceeded (rpm|tpm)`,
 An upstream whose bucket is full is skipped for the next candidate; all full with no attempt →
 `429` (breaker-only skips keep `502`). `background: true` reserves the primary upstream before
 creating the queued row (full → `429`, no row). `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same buckets (key
-overall, key × service model, upstream model). `/v1/decisions`, `/v1/systemone`, internal
-routing decision calls, the MCP plane and `GET /v1/models` are **not** rate limited.
+overall, key × service model, upstream model). `/v1/decisions`, `/v1/systemone`, internal routing
+calls made by the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not**
+rate limited.
 
 **Unsupported capabilities**
 
@@ -903,7 +904,7 @@ either upstream format (cross-protocol calls are translated by the gateway).
 
 Neither ingress streams: `stream: true` is rejected with `400`.
 
-These ingresses (and the internal routing decision calls made by the `decision` strategy) are
+These ingresses (and the internal routing calls made by the `decision` and `llm` strategies) are
 **not** rate limited; only `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` are.
 
 **OpenAI Decisions request** — `model`, `input` (string or message array) and
@@ -2771,10 +2772,11 @@ and have their config normalised on write.
 
 - `decision` — asks a decision-protocol model which candidate is the cheapest that can still
   handle the request. Config: `decision_model_id` (required, an `ai_model.id` that must be an
-  `up` row whose `protocol_type` is a decision protocol — `openai-decisions` or `systemone`;
+  enabled `up` row whose `protocol_type` is a decision protocol — `openai-decisions` or `systemone`;
   pointing at any other row fails the decision call with
-  `decision model is not a decision-protocol model`. It is a site-level ID that is not itself
-  a candidate), `max_candidates`, `max_short_tokens`, `max_context_tokens`, `max_chars`,
+  `decision model is not a decision-protocol model`; a disabled row fails with
+  `decision model is disabled`. It is a site-level ID that is not itself a candidate),
+  `max_candidates`, `max_short_tokens`, `max_context_tokens`, `max_chars`,
   `timeout_ms`, `cooldown_seconds`, `short_circuit_enabled`. Causes: `single_candidate`,
   `short_circuit`, `llm_classifier`, `non-chat request` (embedding, image or other non-chat request skips the decision model).
   The Responses ingress (native `instructions` + `input`, no `messages` but a non-empty
@@ -2784,9 +2786,10 @@ and have their config normalised on write.
 - `llm` — uses one configured upstream chat model to pick a target candidate directly among the
   current candidates; the prompt is sent as chat messages and asks for JSON
   `{"choice":"<candidate key>"}`; the routing call is billed but does not count toward user
-  quota. Config: `llm_model_id` (required, an `ai_model.id` that must be an `up` row whose
+  quota. Config: `llm_model_id` (required, an `ai_model.id` that must be an enabled `up` row whose
   `protocol_type` belongs to the chat protocol family; pointing at any other row fails the
-  routing call with `routing model is not a chat-protocol model`), `max_candidates` (candidates
+  routing call with `routing model is not a chat-protocol model`, and a disabled row fails with
+  `routing chat model is disabled`), `max_candidates` (candidates
   beyond this are truncated by ascending price, default `8`), `max_chars` (longest request text
   sent to the routing model, truncated by rune, default `8000`), `timeout_ms` (hard deadline for
   one routing call, default `3000`), `cooldown_seconds` (circuit cooldown after a failed call,

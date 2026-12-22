@@ -7422,7 +7422,7 @@ components:
             `latency-based` 接受 `max_samples`（1..50，默认 10）与 `buffer_percent`（0..100，默认 0）。
             `least-busy` / `usage-based` / `cost-based` 只接受 `{}`。
             `decision` 的字段见 API 文档 §3.11。
-            `llm` 接受 `llm_model_id`（必填，chat 协议 `up` 行的 `ai_model.id`）、`max_candidates`
+            `llm` 接受 `llm_model_id`（必填，启用的 chat 协议 `up` 行的 `ai_model.id`）、`max_candidates`
             （默认 8）、`max_chars`（默认 8000）、`timeout_ms`（默认 3000）、`cooldown_seconds`（默认 30）。
             `keyword` 接受 `rules`：`[{"keywords":["python","代码"],"provider_model_id":12}]`（至少一条规则，
             每条规则 `keywords` 至少一个非空关键字、`provider_model_id` 为候选目标 `ai_model.id`）。

@@ -244,8 +244,8 @@ fail-open 处理并记 `slog.Warn`（**不**回退到进程内计数），见 `d
 
 上游桶满时跳到候选链的下一个候选；全部已满且未发起任何尝试时返回 `429`（仅熔断跳过仍为
 `502`；一旦发起过尝试，既有失败语义不变）。`background: true` 的 Responses 在创建 queued 行
-之前先预留主上游（满 → `429`，不建行）。`/v1/decisions`、`/v1/systemone`、路由策略的内部决策
-调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶。
+之前先预留主上游（满 → `429`，不建行）。`/v1/decisions`、`/v1/systemone`、`decision` / `llm`
+策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶。
 
 ### POST /v1/messages
 
@@ -332,7 +332,7 @@ message_start → content_block_start → content_block_delta* → content_block
 `X-RateLimit-*` 响应头，也不新增 webhook 事件。
 
 上游桶满时跳到下一个候选；全部已满且未发起任何尝试 → `429`（仅熔断跳过仍为 `502`）。
-`/v1/decisions`、`/v1/systemone`、路由策略的内部决策调用、MCP 面与 `GET /v1/models`
+`/v1/decisions`、`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models`
 **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶。
 
 **已知限制**
@@ -640,7 +640,7 @@ response.created → response.in_progress
 
 上游桶满时跳到下一个候选；全部已满且未发起任何尝试 → `429`（仅熔断跳过仍为 `502`）。
 `background: true` 在创建 queued 行之前先预留主上游（满 → `429`，不建行）。`/v1/decisions`、
-`/v1/systemone`、路由策略的内部决策调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶。
+`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶。
 
 **不支持的能力**
 
@@ -840,7 +840,7 @@ curl http://127.0.0.1:8080/v1/rerank \
 
 两条入口都**不支持流式**：请求体出现 `stream: true` 直接返回 `400`。
 
-这两条入口（以及 `decision` 路由策略发起的内部决策调用）**不接入**限流；只有
+这两条入口（以及 `decision` / `llm` 策略发起的内部调用）**不接入**限流；只有
 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations` 与 `/v1/rerank` 接入。
 
 #### 请求：OpenAI Decisions 形态
@@ -2617,9 +2617,10 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 `routing_strategy_args`。所有策略都会拒绝未知字段（`400`），并在写入时规范化配置。
 
 - `decision`：用一个决策协议模型判断候选里哪个最便宜且仍能胜任。配置项：
-  `decision_model_id`（必填，`ai_model.id`，必须是 `protocol_type` 为决策协议
+  `decision_model_id`（必填，`ai_model.id`，必须是启用的、`protocol_type` 为决策协议
   ——`openai-decisions` 或 `systemone`——的 `up` 行；指向其它行时决策调用报
-  `decision model is not a decision-protocol model`。它是一个站点级 ID，本身不进候选集）、
+  `decision model is not a decision-protocol model`，停用行报 `decision model is disabled`。
+  它是一个站点级 ID，本身不进候选集）、
   `max_candidates`、`max_short_tokens`、`max_context_tokens`、
   `max_chars`、`timeout_ms`、`cooldown_seconds`、`short_circuit_enabled`。`cause`：
   `single_candidate`、`short_circuit`、`llm_classifier`、`non-chat request`（嵌入、生图等非 chat 请求跳过决策模型）。
@@ -2628,8 +2629,9 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
   重排入口仍为 `non-chat request`。
 - `llm`：用一个配置的上游 chat 模型，在当前候选里直接选一个目标候选；题面以 chat 消息发送、
   要求返回 JSON `{"choice":"<候选键>"}`，判定调用真实记账但不占用户配额。配置项：
-  `llm_model_id`（必填，`ai_model.id`，必须是 `protocol_type` 属 chat 协议的 `up` 行；指向其它行时
-  判定调用报 `routing model is not a chat-protocol model`）、`max_candidates`（候选超过此数按价格升序
+  `llm_model_id`（必填，`ai_model.id`，必须是启用的、`protocol_type` 属 chat 协议的 `up` 行；
+  指向其它行时判定调用报 `routing model is not a chat-protocol model`，停用行报
+  `routing chat model is disabled`）、`max_candidates`（候选超过此数按价格升序
   截断，默认 8）、`max_chars`（发给判定模型的对话文本上限，按 rune 截断，默认 8000）、`timeout_ms`
   （单次判定调用硬超时，默认 3000）、`cooldown_seconds`（判定失败后的熔断冷却时长，默认 30）。
   行为：候选仅一个返回 `single_candidate`；无可判定文本（`LatestAsk` 为空，即嵌入/生图/重排入口）

@@ -87,6 +87,9 @@ func jsonRaw(s string) []byte {
 // 文案按设计评审口径（MUST 逐字一致）：`decision model is not a decision-protocol model`。
 var errDecisionModelProtocol = errors.New("decision model is not a decision-protocol model")
 
+// errDecisionModelDisabled 表示配置的 decision_model_id 指向已停用的 up 行。
+var errDecisionModelDisabled = errors.New("decision model is disabled")
+
 // Decide 实现 DecisionCaller：按下游模型隔离熔断，调用决策模型并把选项作为 choice 题下发。
 //
 // 决策调用是一次真实的上游消耗：成本照记，但不计入用户配额（见 logRoutingCall）。
@@ -107,6 +110,9 @@ func (h *Handler) Decide(
 	}
 	if !m.IsUp() || !provider.IsDecisionModelType(m.ProtocolType) {
 		return "", errDecisionModelProtocol
+	}
+	if !m.Enabled {
+		return "", errDecisionModelDisabled
 	}
 	// 上游密钥只经 credential_id 实时解密（ResolveAPIKeyForModel），不回退模型自带 key。
 	res, err := h.store.ResolveUpstreamByID(ctx, decisionModelID)
@@ -172,6 +178,9 @@ func (h *Handler) Decide(
 // 文案按设计口径（MUST 逐字一致）：`routing model is not a chat-protocol model`。
 var errRoutingChatProtocol = errors.New("routing model is not a chat-protocol model")
 
+// errRoutingChatDisabled 表示传入的模型 ID 指向已停用的 up 行。
+var errRoutingChatDisabled = errors.New("routing chat model is disabled")
+
 // errRoutingChatFailed 表示路由 chat 调用未返回可用的回复内容（无 choices / 空内容）。
 var errRoutingChatFailed = errors.New("routing chat model gave no usable content")
 
@@ -225,6 +234,9 @@ func (h *Handler) RouteChat(
 	}
 	if !m.IsUp() || provider.ProtocolFamily(m.ProtocolType) != provider.FamilyChat {
 		return "", errRoutingChatProtocol
+	}
+	if !m.Enabled {
+		return "", errRoutingChatDisabled
 	}
 	// 上游密钥只经 credential_id 实时解密（ResolveAPIKeyForModel），不回退模型自带 key。
 	res, err := h.store.ResolveUpstreamByID(ctx, modelID)

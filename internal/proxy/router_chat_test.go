@@ -38,6 +38,9 @@ const wantRouteChatProtocolMsg = "routing model is not a chat-protocol model"
 // wantRouteChatFailedMsg 是 RouteChat 在无可用回复内容（无 choices / 空 content）时的哨兵文案。
 const wantRouteChatFailedMsg = "routing chat model gave no usable content"
 
+// wantRouteChatDisabledMsg 是 RouteChat 在模型已停用时的错误文案。
+const wantRouteChatDisabledMsg = "routing chat model is disabled"
+
 // routeChatJudgeBody 是 RouteChat 用例的 mock 上游响应：assistant 回复是一段 JSON 字符串，usage 11/2/13。
 const routeChatJudgeBody = `{"id":"chatcmpl","object":"chat.completion","model":"judge",` +
 	`"choices":[{"index":0,"message":{"role":"assistant","content":"{\"choice\":\"candidate-a\"}"},` +
@@ -66,6 +69,23 @@ func TestRouteChatRejectsDownstreamModel(t *testing.T) {
 	_, err := e.handler.RouteChat(t.Context(), 0, down.ID, "sys", "user", time.Second)
 	if err == nil || !strings.Contains(err.Error(), wantRouteChatProtocolMsg) {
 		t.Fatalf("RouteChat(downstream model) error = %v, want %q", err, wantRouteChatProtocolMsg)
+	}
+}
+
+// TestRouteChatRejectsDisabledModel：停用的 up 行不能被选为路由判定模型。
+func TestRouteChatRejectsDisabledModel(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+
+	m := newProviderModel("judge-disabled", e.upstream.URL+"/v1")
+	m.Enabled = false
+	pm := mustCreateProviderModel(t, e.store, m)
+
+	_, err := e.handler.RouteChat(t.Context(), 0, pm.ID, "sys", "user", time.Second)
+	if err == nil || !strings.Contains(err.Error(), wantRouteChatDisabledMsg) {
+		t.Fatalf("RouteChat(disabled model) error = %v, want %q", err, wantRouteChatDisabledMsg)
+	}
+	if got := e.rec.Calls(); got != 0 {
+		t.Fatalf("upstream calls = %d, want 0", got)
 	}
 }
 
