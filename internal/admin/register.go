@@ -118,6 +118,7 @@ func Register(
 	m.HandleFunc("DELETE /admin/user-groups/{id}", handleDeleteGroup(store))
 
 	m.HandleFunc("GET /admin/usage/summary", handleUsageSummary(store))
+	m.HandleFunc("GET /admin/usage/dashboard", handleUsageDashboard(store))
 	m.HandleFunc("GET /admin/usage/export", handleUsageExport(store))
 	m.HandleFunc("GET /admin/usage/logs", handleUsageLogs(store))
 
