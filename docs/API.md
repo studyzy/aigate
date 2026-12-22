@@ -2617,16 +2617,24 @@ that references it.
 ```
 
 - `timezone` is an IANA name; `windows` must be non-empty when a timezone is given.
-- `days` uses Go `time.Weekday` numbering (`0` = Sunday … `6` = Saturday) and names the day
-  the window **starts**.
+- Each window matches days either by an explicit list or as a workday window:
+  - `days` uses Go `time.Weekday` numbering (`0` = Sunday … `6` = Saturday) and names the day
+    the window **starts**. It must contain at least one value in `0..6` unless `workdays` is
+    true.
+  - `workdays: true` makes the window match the days the billing calendar treats as working
+    days (unregistered dates fall back to Monday–Friday); `days` must be empty/omitted then.
 - `start`/`end` are `HH:MM` (`24:00` is valid). The interval is half-open `[start, end)`;
-  `end <= start` wraps past midnight, and the next day's `[00:00, end)` also counts.
+  `end <= start` wraps past midnight, and the next day's `[00:00, end)` also counts. For a
+  cross-midnight window the matching day is the day the window **starts** (the previous day).
 - `{}`, an empty string, and the literal string `"null"` all mean "no schedule"; a JSON `null` is rejected on correction as a missing required field (on create it decodes as an empty string, also meaning no schedule).
 - The **billing calendar** overrides the weekday rule: a date registered with
   `is_workday: false` is never peak (holidays), a date registered `true` stays a working day
-  (make-up working days). Unregistered dates fall back to Monday–Friday = working day.
+  (make-up working days). Unregistered dates fall back to Monday–Friday = working day. A
+  `workdays` window follows the same calendar: registered holidays do not match, registered
+  make-up working days do match.
 - Admin writes reject a `peak_hours` that could not be evaluated (bad timezone, malformed
-  clock, unusable `days`), because such a value would silently bill peak forever.
+  clock, unusable `days`, or `days` combined with `workdays: true`), because such a value
+  would silently bill peak forever.
 
 #### Routes and validation
 

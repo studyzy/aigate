@@ -527,7 +527,7 @@ describe("ProvidersPage", () => {
     });
 
     fireEvent.click(await within(drawer).findByTestId("price-row-correct-99"));
-    fireEvent.change(within(drawer).getByTestId("price-base-output_nanos"), { target: { value: "2" } });
+    fireEvent.change(within(drawer).getByTestId("price-base-output"), { target: { value: "2" } });
     fireEvent.click(within(drawer).getByTestId("price-submit-correct"));
     const correctConfirm = await screen.findByRole("alertdialog", { name: "Correct and recalculate history" });
     fireEvent.click(within(correctConfirm).getByRole("button", { name: "Confirm" }));
