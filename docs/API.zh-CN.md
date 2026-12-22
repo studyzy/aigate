@@ -3272,6 +3272,61 @@ curl -X POST http://127.0.0.1:8080/admin/guardrails \
 `guardrail_kind`、`stage`、`categories`。请求体 `metadata.guardrails` 只能**点名启用**
 护栏，不提供任何关闭键，且转发前会被剥离。
 
+### 3.15 审计日志
+
+管理面的写操作会追加写入审计日志（`admin_audit_logs`）：既有请求级兜底行，也有 handler
+补充的动作、资源与字段级变更前后值。敏感字段（密钥、token、请求头映射、带凭据的 URL）
+在落库前统一脱敏。API 不提供审计记录的写入或删除接口，审计日志仅可读。
+
+#### GET /admin/audit-logs
+
+按时间倒序分页返回审计记录（`created_at DESC, id DESC`）。全部查询参数可选、可组合；
+`0` / 空串表示「不过滤」。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `actor_id` | integer | 按操作者用户 ID 过滤。 |
+| `action` | string | 精确匹配审计动作，如 `create`、`update`、`delete`、`rotate`。 |
+| `resource_type` | string | 精确匹配资源类型，如 `user`、`api_key`、`settings`。 |
+| `resource_id` | integer | 按受影响资源 ID 过滤。 |
+| `start` / `end` | string | 时间范围。支持 `YYYY-MM-DD`（业务时区整天，日期形式的 `end` 含当日）或 RFC3339。两侧统一归一为半开 UTC 区间 `[start, end)`；含 `T` 的值按 RFC3339 解析。`start > end` → `400 invalid time range`。 |
+| `page` / `page_size` | integer | 默认 `1` / `50`，`page_size` 上限 `500`。与请求日志不同，这里没有结果窗口上限。 |
+
+```json
+{
+  "logs": [
+    {
+      "id": 12,
+      "created_at": "2026-12-22T07:30:00Z",
+      "actor_id": 1,
+      "actor_username": "root",
+      "action": "update",
+      "resource_type": "user",
+      "resource_id": 5,
+      "resource_name": "alice",
+      "changes": [
+        {"field": "role", "before": "user", "after": "admin"}
+      ],
+      "method": "PUT",
+      "path": "/admin/users/5",
+      "status_code": 200,
+      "client_ip": "127.0.0.1"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 50
+}
+```
+
+无匹配时 `logs` 恒为 `[]`（不会是 `null`）。某行没有字段级明细或存储的 JSON 无法解码时，
+`changes` 为 `[]`。请求级兜底行的 `action` 为空串；handler 未描述资源时
+`resource_type` / `resource_id` / `resource_name` 为空串或 0。`path` 不含查询串，
+`client_ip` 只取连接地址；`actor_username` 与 `resource_name` 是动作发生时的名称快照。
+
+错误码：`400`（参数或时间范围非法）、`401`（凭据缺失或无效）、`403`（非管理员）、
+`500`（存储错误）。
+
 ## 4. 用户面
 
 前缀 `/api/user/*`。任意启用用户 token（`user` 或 `admin`）均可访问。`user` 角色 token

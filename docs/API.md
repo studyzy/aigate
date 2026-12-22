@@ -3508,6 +3508,65 @@ is known). Errors use the standard `{"error": {...}}` envelope with `type` set t
 `guardrail_kind`, `stage` and `categories`. Request `metadata.guardrails` may **name**
 guardrails to enable but has no key to disable them; the key is stripped before forwarding.
 
+### 3.15 Audit Logs
+
+Admin-plane write operations are recorded in an append-only audit log
+(`admin_audit_logs`): fallback request-level rows plus handler-supplied action, resource and
+field-level before/after changes. Sensitive fields (secrets, tokens, header maps and
+credential-bearing URLs) are redacted before persistence. There are no audit write or delete
+endpoints; the log is read-only over the API.
+
+#### GET /admin/audit-logs
+
+Paginated audit rows, newest first (`created_at DESC, id DESC`). All query parameters are
+optional and may be combined; `0` / empty means "no filter".
+
+| Parameter | Type | Notes |
+|-----------|------|-------|
+| `actor_id` | integer | Filter by the acting user ID. |
+| `action` | string | Exact match on the audit action, e.g. `create`, `update`, `delete`, `rotate`. |
+| `resource_type` | string | Exact match on the resource type, e.g. `user`, `api_key`, `settings`. |
+| `resource_id` | integer | Filter by the affected resource ID. |
+| `start` / `end` | string | Time range. `YYYY-MM-DD` (business timezone, whole day; a date-form `end` includes that day) or RFC3339. Both bounds are normalised to a half-open UTC interval `[start, end)`; a value containing `T` is parsed as RFC3339. `start > end` → `400 invalid time range`. |
+| `page` / `page_size` | integer | Defaults `1` / `50`; `page_size` capped at `500`. Unlike request logs, there is no result-window cap. |
+
+```json
+{
+  "logs": [
+    {
+      "id": 12,
+      "created_at": "2026-12-22T07:30:00Z",
+      "actor_id": 1,
+      "actor_username": "root",
+      "action": "update",
+      "resource_type": "user",
+      "resource_id": 5,
+      "resource_name": "alice",
+      "changes": [
+        {"field": "role", "before": "user", "after": "admin"}
+      ],
+      "method": "PUT",
+      "path": "/admin/users/5",
+      "status_code": 200,
+      "client_ip": "127.0.0.1"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 50
+}
+```
+
+`logs` is `[]` (never `null`) when nothing matches. `changes` is `[]` when a row has no
+field-level detail or its stored JSON cannot be decoded. `action` is empty for fallback
+request-level rows; `resource_type` / `resource_id` / `resource_name` are empty or zero when no
+handler described the request. `path` excludes the query string, `client_ip` is derived from
+the connection address only, and `actor_username` / `resource_name` are snapshots from the time
+of the action.
+
+Errors: `400` (invalid parameter or time range), `401` (missing/invalid token), `403` (not
+an admin), `500` (storage error).
+
 ## 4. User plane
 
 Prefix `/api/user/*`. Any enabled user token (`user` or `admin`) may authenticate. A `user`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.

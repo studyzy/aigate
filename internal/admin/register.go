@@ -132,6 +132,8 @@ func Register(
 		m.HandleFunc("GET /admin/request-logs/{$}", handleRequestLogDetail(logs))
 	}
 
+	m.HandleFunc("GET /admin/audit-logs", handleListAuditLogs(store))
+
 	m.HandleFunc("GET /admin/settings", handleGetSettings(store))
 	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src))
 
