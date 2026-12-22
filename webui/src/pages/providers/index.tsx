@@ -169,6 +169,7 @@ export function ProvidersPage() {
               ),
             ].filter(Boolean);
             const endpoints = [...new Set(group.models.map((m) => m.url).filter(Boolean))];
+            const protocols = [...new Set(group.models.flatMap((m) => m.protocol_types ?? []))];
             return (
               <div key={group.key} className="border-b border-line last:border-b-0">
                 <div
@@ -187,7 +188,7 @@ export function ProvidersPage() {
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium">{group.key || t("provider.unnamed")}</span>
                       <span className="block truncate text-xs text-slate-500">
-                        {[...new Set(group.models.map((m) => m.protocol_type))].join(", ")}
+                        {protocols.join(", ")}
                       </span>
                     </span>
                   </button>

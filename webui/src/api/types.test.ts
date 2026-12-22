@@ -10,6 +10,7 @@ import type {
   Credential,
   KeyServiceModelBinding,
   PriceInput,
+  ProbeProtocolsResult,
   ProviderModel,
   ProviderModelInput,
   ProviderModelPrice,
@@ -158,7 +159,7 @@ describe("TestServiceModelTypes", () => {
       model_name: "GPT-4o",
       url: "https://api.openai.com/v1",
       credential_id: 3,
-      protocol_type: "openai-completions",
+      protocol_types: ["openai-completions"],
       mode: "chat",
       billing_mode: "per_token",
       custom_http_headers: null,
@@ -178,8 +179,8 @@ describe("TestServiceModelTypes", () => {
       updated_at: "",
     };
     expect(model.credential_id).toBe(3);
-    // 协议值读响应字段 protocol_type；kind 区分合并后的 up/down 行。
-    expect(model.protocol_type).toBe("openai-completions");
+    // 协议集合读响应字段 protocol_types；kind 区分合并后的 up/down 行。
+    expect(model.protocol_types).toEqual(["openai-completions"]);
     expect(model.mode).toBe("chat");
     expect(model.kind).toBe("up");
     // @ts-expect-error 响应不再输出旧协议字段 model_type
@@ -191,15 +192,29 @@ describe("TestServiceModelTypes", () => {
       model_name: "GPT-4o",
       url: "https://api.openai.com/v1",
     };
-    // 请求体仍用 model_type 表示协议值（创建/更新 payload 不变）。
-    const protocolInput: ProviderModelInput = { ...input, model_type: "openai-completions" };
-    expect(protocolInput.model_type).toBe("openai-completions");
+    // 请求体用协议集合 protocol_types（创建/更新 payload 同字段）。
+    const protocolInput: ProviderModelInput = { ...input, protocol_types: ["openai-responses", "openai-completions"] };
+    expect(protocolInput.protocol_types).toEqual(["openai-responses", "openai-completions"]);
+    // @ts-expect-error 旧标量协议字段 model_type 不再属于请求契约
+    input.model_type = "openai-completions";
     // 上游模型不再接受模型自带的 api_key（裁决 36），BYOK 的 user_key_required 也一并删除。
     // @ts-expect-error api_key 不在上游模型契约里
     input.api_key = "sk-x";
     // @ts-expect-error user_key_required 已随 BYOK 删除
     input.user_key_required = true;
     expect(input.provider).toBe("openai");
+  });
+
+  it("models the protocol probe response", () => {
+    const probe: ProbeProtocolsResult = {
+      protocols: ["openai-responses", "openai-completions"],
+      results: [
+        { protocol: "openai-responses", supported: true, status: 200 },
+        { protocol: "openai-completions", supported: true, status: 405 },
+      ],
+    };
+    expect(probe.protocols).toEqual(["openai-responses", "openai-completions"]);
+    expect(probe.results[1].supported).toBe(true);
   });
 
   it("keys prices by provider_model_id and usage by both dimensions", () => {

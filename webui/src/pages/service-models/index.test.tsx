@@ -49,7 +49,7 @@ const UPSTREAM: ProviderModel = {
   model_name: "GPT-4o snapshot",
   url: "https://api.openai.com/v1",
   credential_id: 1,
-  protocol_type: "openai-completions",
+  protocol_types: ["openai-completions"],
   mode: "chat",
   billing_mode: "per_token",
   custom_http_headers: null,
@@ -143,7 +143,7 @@ const DECISION_UPSTREAM: ProviderModel = {
   model_id: "decider",
   model_name: "Decision Judge",
   credential_id: 0,
-  protocol_type: "openai-decisions",
+  protocol_types: ["openai-decisions"],
   mode: "decisions",
 };
 
@@ -732,7 +732,7 @@ describe("service model page", () => {
         model_id: "decider",
         model_name: "Decision Judge",
         credential_id: 0,
-        protocol_type: "openai-decisions",
+        protocol_types: ["openai-decisions"],
         mode: "decisions",
       },
       {
@@ -741,10 +741,10 @@ describe("service model page", () => {
         model_id: "sysone",
         model_name: "System One",
         credential_id: 1,
-        protocol_type: "systemone",
+        protocol_types: ["systemone"],
         mode: "decisions",
       },
-      { ...UPSTREAM, id: 23, model_id: "resp", model_name: "Responses", credential_id: 1, protocol_type: "openai-responses" },
+      { ...UPSTREAM, id: 23, model_id: "resp", model_name: "Responses", credential_id: 1, protocol_types: ["openai-responses"] },
     ];
     renderPage();
     const dialog = await openNewDrawer("auto");
@@ -785,7 +785,7 @@ describe("service model page", () => {
         model_id: "decider",
         model_name: "Decision Judge",
         credential_id: 0,
-        protocol_type: "openai-decisions",
+        protocol_types: ["openai-decisions"],
         mode: "decisions",
       },
       {
@@ -794,7 +794,7 @@ describe("service model page", () => {
         model_id: "sysone",
         model_name: "System One",
         credential_id: 1,
-        protocol_type: "systemone",
+        protocol_types: ["systemone"],
         mode: "decisions",
       },
     ];

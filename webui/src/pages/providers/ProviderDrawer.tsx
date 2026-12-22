@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { Credential } from "@/api/types";
+import type { Credential, ProbeProtocolsResult } from "@/api/types";
 import { Drawer } from "@/components/ui/Overlay";
 import { useToast } from "@/components/ui/Toast";
 import { Button, ErrorText, Field, Input, Select } from "@/components/ui/primitives";
@@ -40,12 +40,32 @@ type DiscoveredModel = {
   mode?: string;
 };
 
-// MODEL_TYPE_OF_MODE：导入时按上游 mode 选协议（嵌入 → openai-embeddings，
-// 决策 → openai-decisions）；chat 或缺失时沿用表单选择的 model_type。
-function modelTypeForMode(mode: string | undefined, fallback: string): string {
-  if (mode === "embedding") return "openai-embeddings";
-  if (mode === "decisions") return "openai-decisions";
-  return fallback;
+// CHAT_PROTOCOLS 是支持多值组合的三种对话协议，顺序与服务端规范化优先级一致。
+const CHAT_PROTOCOLS = ["openai-responses", "anthropic-messages", "openai-completions"];
+
+function isChatProtocol(protocol: string): boolean {
+  return CHAT_PROTOCOLS.includes(protocol);
+}
+
+// NON_CHAT_PROTOCOLS 是手动登记非对话模型时可选的单值协议。
+const NON_CHAT_PROTOCOLS = [
+  "gemini-generate-content",
+  "openai-decisions",
+  "openai-embeddings",
+  "openai-images",
+  "cohere-rerank",
+];
+
+// protocolsForMode：导入时按上游 mode 选协议（嵌入 → openai-embeddings，
+// 决策 → openai-decisions）；chat 或缺失时沿用表单勾选的协议集合。
+function protocolsForMode(mode: string | undefined, selected: string[]): string[] {
+  if (mode === "embedding") return ["openai-embeddings"];
+  if (mode === "decisions") return ["openai-decisions"];
+  return selected;
+}
+
+function sameProtocolSet(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((p) => b.includes(p));
 }
 
 type DiscoverResult = {
@@ -106,10 +126,20 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
 
   const [name, setName] = useState(group?.key ?? "");
   const [url, setUrl] = useState(first?.url ?? "");
-  const [modelType, setModelType] = useState(first?.protocol_type || "openai-completions");
-  // url/type 只有被真正编辑过才回写：同组模型可能有不同端点，改名不该把它们压平。
+  const initialProtocols = first?.protocol_types ?? [];
+  const [chatProtocols, setChatProtocols] = useState<Set<string>>(() => {
+    const chat = initialProtocols.filter(isChatProtocol);
+    if (!first && chat.length === 0) return new Set(["openai-completions"]);
+    return new Set(chat);
+  });
+  const [otherProtocol, setOtherProtocol] = useState(
+    () => initialProtocols.find((protocol) => !isChatProtocol(protocol)) ?? "",
+  );
+  const [probing, setProbing] = useState(false);
+  const [probeError, setProbeError] = useState("");
+  const [probeEmpty, setProbeEmpty] = useState(false);
+  // url 只有被真正编辑过才回写：同组模型可能有不同端点，改名不该把它们压平。
   const [urlDirty, setUrlDirty] = useState(false);
-  const [typeDirty, setTypeDirty] = useState(false);
   const [credDialogOpen, setCredDialogOpen] = useState(false);
   const [fetched, setFetched] = useState<string[] | null>(null);
   const [fetchedMeta, setFetchedMeta] = useState<Map<string, DiscoveredModel>>(new Map());
@@ -131,6 +161,21 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
   );
   const candidateIDs = (fetched ?? []).filter((id) => !existingIDs.has(id));
   const distinctURLCount = new Set((group?.models ?? []).map((m) => m.url)).size;
+  const selectedProtocols =
+    otherProtocol !== "" ? [otherProtocol] : CHAT_PROTOCOLS.filter((protocol) => chatProtocols.has(protocol));
+  const protocolsDirty = Boolean(first) && !sameProtocolSet(selectedProtocols, initialProtocols);
+  const credentialKey = [...selectedCreds].sort((a, b) => a - b).join(",");
+
+  const mountedRef = useRef(true);
+  const probeSeqRef = useRef(0);
+  const protocolsTouchedRef = useRef(false);
+
+  useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    [],
+  );
 
   function toggleCred(id: number) {
     setSelectedCreds((prev) => {
@@ -165,6 +210,73 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
     return selectedCreds.has(0) ? 0 : null;
   }
 
+  function discoverModelType(): string {
+    if (chatProtocols.has("openai-completions")) return "openai-completions";
+    if (chatProtocols.has("openai-responses")) return "openai-responses";
+    if (chatProtocols.has("anthropic-messages")) return "anthropic-messages";
+    return otherProtocol !== "" ? otherProtocol : "openai-completions";
+  }
+
+  async function runProbe(force = false) {
+    const credID = credentialForRequest();
+    if (url.trim() === "" || credID === null) return;
+    const seq = ++probeSeqRef.current;
+    setProbing(true);
+    setProbeError("");
+    setProbeEmpty(false);
+    try {
+      const res = await api<ProbeProtocolsResult>("/admin/provider-models/probe-protocols", {
+        method: "POST",
+        body: JSON.stringify({ url, credential_id: credID }),
+      });
+      if (!mountedRef.current || seq !== probeSeqRef.current) return;
+      // 自动探测不覆盖用户已经手动选好的协议（或非对话协议），只有「重新探测」才强制回填。
+      if (!force && (protocolsTouchedRef.current || otherProtocol !== "")) return;
+      const protocols = (res?.protocols ?? []).filter(isChatProtocol);
+      if (protocols.length === 0) {
+        setProbeEmpty(true);
+        return;
+      }
+      setChatProtocols(new Set(protocols));
+      setOtherProtocol("");
+    } catch (err) {
+      if (!mountedRef.current || seq !== probeSeqRef.current) return;
+      setProbeError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (mountedRef.current && seq === probeSeqRef.current) setProbing(false);
+    }
+  }
+
+  function toggleChatProtocol(protocol: string) {
+    probeSeqRef.current += 1;
+    protocolsTouchedRef.current = true;
+    setProbing(false);
+    setProbeError("");
+    setProbeEmpty(false);
+    setOtherProtocol("");
+    setChatProtocols((prev) => {
+      const next = new Set(prev);
+      if (next.has(protocol)) next.delete(protocol);
+      else next.add(protocol);
+      return next;
+    });
+  }
+
+  function chooseOtherProtocol(protocol: string) {
+    probeSeqRef.current += 1;
+    protocolsTouchedRef.current = true;
+    setProbing(false);
+    setProbeError("");
+    setProbeEmpty(false);
+    setOtherProtocol(protocol);
+    if (protocol !== "") setChatProtocols(new Set());
+  }
+
+  useEffect(() => {
+    if (url.trim() === "" || credentialForRequest() === null) return;
+    void runProbe();
+  }, [url, credentialKey]);
+
   async function fetchModels() {
     setError("");
     const credID = credentialForRequest();
@@ -177,7 +289,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
       const res = await api<DiscoverResult>("/admin/provider-models/discover", {
         method: "POST",
         body: JSON.stringify({
-          model_type: modelType,
+          model_type: discoverModelType(),
           url,
           credential_id: credID,
         }),
@@ -229,6 +341,10 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
       setError(t("common.required"));
       return;
     }
+    if (selectedProtocols.length === 0) {
+      setError(t("provider.protocolRequired"));
+      return;
+    }
     const credIDs = [...selectedCreds];
     if (credIDs.length === 0) {
       setError(t("provider.selectCredentialRequired"));
@@ -252,7 +368,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
               model_id: id,
               model_name: meta?.name || id,
               url,
-              model_type: modelTypeForMode(meta?.mode, modelType),
+              protocol_types: protocolsForMode(meta?.mode, selectedProtocols),
               enabled: true,
               rpm_limit: 0,
               tpm_limit: 0,
@@ -269,7 +385,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
             model_id: p.modelId,
             model_name: p.modelName,
             url,
-            model_type: modelType,
+            protocol_types: selectedProtocols,
             enabled: true,
             rpm_limit: 0,
             tpm_limit: 0,
@@ -302,12 +418,12 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
             );
           }
         }
-        if (typeDirty) {
+        if (protocolsDirty) {
           for (const mg of modelGroups) {
             ops.push(() =>
               api("/admin/provider-model-groups/" + mg.rep.id, {
                 method: "PUT",
-                body: JSON.stringify({ model_type: modelType }),
+                body: JSON.stringify({ protocol_types: selectedProtocols }),
               }),
             );
           }
@@ -395,24 +511,57 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
           {group && distinctURLCount > 1 && !urlDirty ? (
             <p className="-mt-1 text-xs text-amber-600">{t("provider.multiEndpoint", { count: distinctURLCount })}</p>
           ) : null}
-          <Field label={t("model.protocolType")}>
+          <div>
+            <span className="mb-1 block text-sm font-medium text-slate-700">{t("provider.protocols")}</span>
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-3">
+                {CHAT_PROTOCOLS.map((protocol) => (
+                  <label key={protocol} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={chatProtocols.has(protocol)}
+                      onChange={() => toggleChatProtocol(protocol)}
+                      data-testid={"provider-protocol-" + protocol}
+                    />
+                    <span>{protocol}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={() => void runProbe()}
+                  disabled={busy || probing || url.trim() === "" || selectedCreds.size === 0}
+                >
+                  {t("provider.probe")}
+                </Button>
+              </div>
+              {probeError ? (
+                <p className="text-xs text-red-600" data-testid="provider-probe-error">
+                  {t("provider.probeFailed", { message: probeError })}
+                </p>
+              ) : null}
+              {probeEmpty ? (
+                <p className="text-xs text-amber-600" data-testid="provider-probe-empty">
+                  {t("provider.probeEmpty")}
+                </p>
+              ) : null}
+            </div>
+          </div>
+          <Field label={t("provider.otherProtocol")}>
             <Select
-              value={modelType}
-              onChange={(e) => {
-                setModelType(e.target.value);
-                setTypeDirty(true);
-              }}
+              value={otherProtocol}
+              onChange={(e) => chooseOtherProtocol(e.target.value)}
+              data-testid="provider-other-protocol"
             >
-              <option value="openai-completions">openai-completions</option>
-              <option value="anthropic-messages">anthropic-messages</option>
-              <option value="openai-responses">openai-responses</option>
-              <option value="gemini-generate-content">gemini-generate-content</option>
-              <option value="openai-decisions">openai-decisions</option>
+              <option value="">—</option>
+              {NON_CHAT_PROTOCOLS.map((protocol) => (
+                <option key={protocol} value={protocol}>
+                  {protocol}
+                </option>
+              ))}
               {/* 存量 systemone 模型保留当前值可选/展示，但新建时不再暴露第二种决策协议。 */}
-              {modelType === "systemone" ? <option value="systemone">systemone</option> : null}
-              <option value="openai-embeddings">openai-embeddings</option>
-              <option value="openai-images">openai-images</option>
-              <option value="cohere-rerank">cohere-rerank</option>
+              {otherProtocol === "systemone" ? <option value="systemone">systemone</option> : null}
             </Select>
           </Field>
 
