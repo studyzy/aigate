@@ -430,6 +430,55 @@ export interface UsageLogRow {
 
 export type GroupBy = "date" | "model" | "key" | "user" | "group";
 
+export type DashboardGroupBy = "date" | "model" | "key" | "user" | "group" | "endpoint" | "status_code";
+
+/** UsageDashboardRow 是 /admin/usage/dashboard 的一行；仅 request_count 必有，维度字段显式序列化。 */
+export interface UsageDashboardRow {
+  date?: string;
+  provider_model_id?: ID;
+  service_model_id?: ID;
+  api_key_id?: ID;
+  user_id?: ID;
+  group_id?: ID;
+  endpoint?: string;
+  request_count: number;
+  success_count?: number;
+  failure_count?: number;
+  prompt_tokens?: number;
+  prompt_cache_read_tokens?: number;
+  prompt_cache_write_tokens?: number;
+  total_tokens?: number;
+  completion_tokens?: number;
+  latency_sum_ms?: number;
+  timed_requests?: number;
+  /** 平台结算币种金额（纳元十进制字符串）。 */
+  cost_platform_nanos?: string;
+}
+
+/** UsageDashboardTotals 是完整过滤集合的合计；金额为十进制字符串。 */
+export interface UsageDashboardTotals {
+  request_count: number;
+  success_count: number;
+  failure_count: number;
+  prompt_tokens: number;
+  prompt_cache_read_tokens: number;
+  prompt_cache_write_tokens: number;
+  total_tokens: number;
+  completion_tokens: number;
+  latency_sum_ms: number;
+  timed_requests: number;
+  cost_platform_nanos: string;
+}
+
+export interface UsageDashboardResponse {
+  group_by: DashboardGroupBy;
+  platform_currency: string;
+  row_count: number;
+  coverage_start: string | null;
+  rows: UsageDashboardRow[];
+  totals: UsageDashboardTotals;
+}
+
 export interface UsageFilter {
   start?: string;
   end?: string;
