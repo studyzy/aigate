@@ -526,7 +526,7 @@ func (m *snapshotStatesMetrics) ObserveLatency(context.Context, uint, routemetri
 func (m *snapshotStatesMetrics) Close() error { return nil }
 
 // countingUsageLimiter 是只实现 Snapshot 的限流桩：返回固定各 scope 已用量。
-// Reserve/Settle 均不会被路由路径调用（准入在解析之后才发生，此处仅满足接口）。
+// Reserve/Settle/Parallel 均不会被路由路径调用（准入在解析之后才发生，此处仅满足接口）。
 type countingUsageLimiter struct {
 	mu    sync.Mutex
 	usage map[string]int64
@@ -536,6 +536,15 @@ func (l *countingUsageLimiter) Reserve(context.Context, []ratelimit.Scope, int, 
 	return ratelimit.Decision{Allowed: true}, nil
 }
 func (l *countingUsageLimiter) Settle(context.Context, []ratelimit.Scope, int64) error { return nil }
+func (l *countingUsageLimiter) AcquireParallel(context.Context, []ratelimit.ParallelScope, string, time.Time) (ratelimit.ParallelDecision, error) {
+	return ratelimit.ParallelDecision{Allowed: true}, nil
+}
+func (l *countingUsageLimiter) RefreshParallel(context.Context, []ratelimit.ParallelScope, string, time.Time) error {
+	return nil
+}
+func (l *countingUsageLimiter) ReleaseParallel(context.Context, []ratelimit.ParallelScope, string) error {
+	return nil
+}
 func (l *countingUsageLimiter) Snapshot(context.Context, []ratelimit.Scope, time.Time) (map[string]int64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
