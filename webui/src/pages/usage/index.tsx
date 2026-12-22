@@ -152,7 +152,7 @@ export function UsagePage() {
   }
 
   function selectTab(next: Tab) {
-    const changes: Record<string, string> = { tab: next, page: "" };
+    const changes: Record<string, string> = { tab: next, page: "", sort: "", order: "" };
     ENTITY_FILTERS.forEach((filter) => {
       if (!APPLICABLE_FILTERS[next].includes(filter)) changes[filter] = "";
     });

@@ -151,10 +151,14 @@ const mockApi = vi.hoisted(() => {
         return Promise.resolve({
           group_by: "status_code",
           platform_currency: "CNY",
-          row_count: 1,
+          row_count: 3,
           coverage_start: "2026-12-01",
-          totals: { request_count: 1 },
-          rows: [{ status_code: 500, endpoint: "/v1/chat/completions", request_count: 1 }],
+          totals: { request_count: 3 },
+          rows: [
+            { status_code: 500, endpoint: "/v1/chat/completions", date: "2026-12-20", request_count: 1 },
+            { status_code: 500, endpoint: "/v1/chat/completions", date: "2026-12-21", request_count: 1 },
+            { status_code: 502, endpoint: "/v1/chat/completions", date: "2026-12-21", request_count: 1 },
+          ],
         });
       }
       return Promise.resolve({});
@@ -311,5 +315,29 @@ describe("UsagePage dashboard", () => {
       expect(search).toContain("service_model_id=21");
     });
     expect(screen.getByRole("tab", { name: "Models" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("aggregates status codes when expanding an endpoint row", async () => {
+    renderPage("/usage?tab=endpoints");
+
+    const row = (await screen.findByText("/v1/chat/completions")).closest("tr");
+    expect(row).toBeTruthy();
+    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Expand" }));
+
+    await waitFor(() => {
+      const statusCall = mockApi.calls
+        .filter((path) => path.startsWith("/admin/usage/dashboard?"))
+        .map((path) => new URL(path, "http://localhost").searchParams)
+        .find((params) => params.get("group_by") === "status_code");
+      expect(statusCall?.get("endpoint")).toBe("/v1/chat/completions");
+    });
+
+    const statusList = await screen.findByRole("list", { name: "Status code breakdown" });
+    const items = within(statusList).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0].textContent).toContain("500");
+    expect(items[0].textContent).toContain("2");
+    expect(items[1].textContent).toContain("502");
+    expect(items[1].textContent).toContain("1");
   });
 });

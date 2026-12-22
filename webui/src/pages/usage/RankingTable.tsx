@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { DashboardGroupBy, UsageDashboardResponse, UsageDashboardRow } from "@/api/types";
 import { QueryError } from "@/components/ui/QueryError";
@@ -385,7 +385,17 @@ function RankingRowDetail({
   ];
 
   const detailRows = detail.data?.rows ?? [];
-  const statusRows = status.data?.rows ?? [];
+  // status_code 分组返回 (date, endpoint, status_code) 行；展示前按状态码合并请求数。
+  const statusTotals = useMemo(() => {
+    const totals = new Map<number, number>();
+    (status.data?.rows ?? []).forEach((row) => {
+      const code = row.status_code ?? 0;
+      totals.set(code, (totals.get(code) ?? 0) + row.request_count);
+    });
+    return Array.from(totals.entries())
+      .sort(([left], [right]) => left - right)
+      .map(([status_code, request_count]) => ({ status_code, request_count }));
+  }, [status.data]);
 
   return (
     <div className="grid gap-4 md:grid-cols-2">
@@ -441,13 +451,13 @@ function RankingRowDetail({
               <QueryError error={status.error} onRetry={() => void status.refetch()} />
             ) : status.isLoading ? (
               <Spinner label={t("common.loading")} />
-            ) : statusRows.length === 0 ? (
+            ) : statusTotals.length === 0 ? (
               <p className="text-sm text-slate-500">{t("usage.emptyTitle")}</p>
             ) : (
-              <ul className="space-y-1 text-sm">
-                {statusRows.map((statusRow) => (
-                  <li key={statusRow.status_code ?? 0} className="flex items-center justify-between gap-2">
-                    <span>{statusRow.status_code ?? "—"}</span>
+              <ul aria-label={t("usage.statusComposition")} className="space-y-1 text-sm">
+                {statusTotals.map((statusRow) => (
+                  <li key={statusRow.status_code} className="flex items-center justify-between gap-2">
+                    <span>{statusRow.status_code}</span>
                     <span className="tabular-nums">{formatNumber(statusRow.request_count)}</span>
                   </li>
                 ))}
