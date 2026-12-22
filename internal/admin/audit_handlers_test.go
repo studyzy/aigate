@@ -199,6 +199,46 @@ func TestAuditKeyRotateNoToken(t *testing.T) {
 	}
 }
 
+// TestAuditKeyCreateRecordsModelRateLimits 断言创建密钥时按模型限流写进审计字段。
+func TestAuditKeyCreateRecordsModelRateLimits(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	ownerID := seedOwner(t, store)
+	createServiceModel(t, srv, adminToken, "svc-audit")
+
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/keys", adminToken, map[string]any{
+		"name":            "limited-key",
+		"user_id":         ownerID,
+		"model_rpm_limit": map[string]int{"svc-audit": 5},
+		"model_tpm_limit": map[string]int{"svc-audit": 50},
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[keyResp](t, body)
+
+	rows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action:       "create",
+		ResourceType: "api_key",
+		ResourceID:   created.ID,
+	})
+	if len(rows) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(rows))
+	}
+	change := auditChangeByField(t, decodeAuditChanges(t, rows[0]), "model_rate_limits")
+	if change["before"] != nil {
+		t.Errorf("model_rate_limits before = %v, want nil", change["before"])
+	}
+	after, ok := change["after"].([]any)
+	if !ok || len(after) != 1 {
+		t.Fatalf("model_rate_limits after = %#v, want one row", change["after"])
+	}
+	row, ok := after[0].(map[string]any)
+	if !ok {
+		t.Fatalf("model_rate_limits row = %#v", after[0])
+	}
+	if row["service_model_id"] == nil || row["rpm_limit"] != float64(5) || row["tpm_limit"] != float64(50) {
+		t.Errorf("model_rate_limits row = %#v", row)
+	}
+}
+
 // TestAuditProviderModelLifecycle 断言上游模型创建、更新、删除分别落审计行，
 // 且 custom_http_headers 的敏感值被脱敏。
 func TestAuditProviderModelLifecycle(t *testing.T) {

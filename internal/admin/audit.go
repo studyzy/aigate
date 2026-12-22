@@ -196,6 +196,13 @@ func (w *auditStatusWriter) Write(p []byte) (int, error) {
 	return w.ResponseWriter.Write(p)
 }
 
+// Flush 透传底层 http.Flusher，避免包装层屏蔽流式响应的刷新能力。
+func (w *auditStatusWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
 // Unwrap 暴露底层 ResponseWriter，保持 http.ResponseController 等能力可用。
 func (w *auditStatusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 

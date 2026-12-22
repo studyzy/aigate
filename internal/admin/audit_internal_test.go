@@ -308,3 +308,50 @@ func TestWithAuditMiddleware(t *testing.T) {
 		t.Fatalf("actorless request wrote %d audit rows total, want 3", len(rows))
 	}
 }
+
+// flushRecorder 记录底层是否收到 Flush 调用。
+type flushRecorder struct {
+	header  http.Header
+	flushed bool
+}
+
+func (f *flushRecorder) Header() http.Header {
+	if f.header == nil {
+		f.header = make(http.Header)
+	}
+	return f.header
+}
+
+func (f *flushRecorder) Write(p []byte) (int, error) { return len(p), nil }
+func (f *flushRecorder) WriteHeader(int)             {}
+func (f *flushRecorder) Flush()                      { f.flushed = true }
+
+// TestWithAuditMiddlewarePreservesFlusher 断言审计中间件包装后的 ResponseWriter
+// 仍可断言 http.Flusher，且 Flush 会透到底层。
+func TestWithAuditMiddlewarePreservesFlusher(t *testing.T) {
+	store := newAuditTestStore(t)
+	_, token := seedAuditAdmin(t, store)
+
+	sawFlusher := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			t.Errorf("wrapped ResponseWriter does not implement http.Flusher")
+			return
+		}
+		sawFlusher = true
+		flusher.Flush()
+	})
+
+	rec := &flushRecorder{}
+	req := httptest.NewRequest(http.MethodGet, "/admin/usage/export?format=json", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	auth.RequireAdmin(store, withAudit(store, next)).ServeHTTP(rec, req)
+
+	if !sawFlusher {
+		t.Fatal("handler did not run with http.Flusher")
+	}
+	if !rec.flushed {
+		t.Fatal("Flush did not reach underlying ResponseWriter")
+	}
+}

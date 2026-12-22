@@ -168,6 +168,7 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 			auditChange{Field: "enabled", Before: nil, After: key.Enabled},
 			auditChange{Field: "expires_at", Before: nil, After: key.ExpiresAt},
 			auditChange{Field: "bindings", Before: nil, After: dto.ToServiceModelIDs(req.Bindings)},
+			auditChange{Field: "model_rate_limits", Before: nil, After: modelRateLimitAuditRows(rateLimitRows)},
 		)
 		resp, err := dto.BuildKeyResponse(r.Context(), store, key)
 		if err != nil {
