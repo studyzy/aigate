@@ -836,3 +836,20 @@ func providerModelUpdateAuditChanges(before, after *model.AIModel) []auditChange
 		before.CustomHTTPHeaders != after.CustomHTTPHeaders)
 	return changes
 }
+
+// providerModelGroupUpdateAuditChanges 只比较组级字段：PUT /admin/provider-model-groups/{id}
+// 允许路径使用组内任意变体行，而变体行的 url/credential_id/enabled 与代表行天然不同，
+// 若按整行对比，仅改 model_name 的请求也会记录虚假的变体字段差异。
+func providerModelGroupUpdateAuditChanges(before, after *model.AIModel) []auditChange {
+	changes := providerModelUpdateAuditChanges(before, after)
+	out := make([]auditChange, 0, len(changes))
+	for _, change := range changes {
+		switch change.Field {
+		case "url", "credential_id", "enabled":
+			continue
+		default:
+			out = append(out, change)
+		}
+	}
+	return out
+}

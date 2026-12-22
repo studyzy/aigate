@@ -271,7 +271,7 @@ func handleUpdateModelGroup(store *model.Store, src *billing.StoreSource) http.H
 		}
 		if len(rows) > 0 {
 			setAudit(r, auditActionUpdate, auditResourceProviderModelGroup, id,
-				providerModelGroupAuditName(&rows[0]), providerModelUpdateAuditChanges(before, &rows[0])...)
+				providerModelGroupAuditName(&rows[0]), providerModelGroupUpdateAuditChanges(before, &rows[0])...)
 		}
 		out, err := toModelResponsesWithPrice(r, store, rows)
 		if err != nil {

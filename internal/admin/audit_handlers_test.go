@@ -391,6 +391,60 @@ func TestAuditProviderGroupPriceAndVariant(t *testing.T) {
 	}
 }
 
+// TestAuditProviderGroupUpdateVariantID 断言以变体行 ID 更新模型组时，
+// 审计只记录实际改动的组级字段，不产生虚假的 url/credential_id/enabled 差异。
+func TestAuditProviderGroupUpdateVariantID(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	c1 := createCredential(t, srv, adminToken, "grp-update-1", []map[string]any{
+		headerSecret("api_key", "[REDACTED]"),
+	}, nil)
+	c2 := createCredential(t, srv, adminToken, "grp-update-2", []map[string]any{
+		headerSecret("api_key", "[REDACTED]"),
+	}, nil)
+
+	status, raw := doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups", adminToken,
+		createGroupReqForModel("audit-group-update", []uint{c1.ID}))
+	assertStatus(t, status, http.StatusCreated, raw)
+	rep := mustDecode[modelGroupResp](t, raw).Models[0]
+
+	status, raw = doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups/"+itoa(rep.ID)+"/variants", adminToken,
+		map[string]any{
+			"credential_id": c2.ID,
+			"url":           "https://variant.example/v1",
+			"enabled":       false,
+		})
+	assertStatus(t, status, http.StatusCreated, raw)
+	variant := mustDecode[struct {
+		Model modelResp `json:"model"`
+	}](t, raw).Model
+	if variant.URL == rep.URL || variant.CredentialID == rep.CredentialID || variant.Enabled == rep.Enabled {
+		t.Fatalf("variant did not differ from representative: variant=%+v rep=%+v", variant, rep)
+	}
+
+	status, raw = doRequest(t, srv, http.MethodPut, "/admin/provider-model-groups/"+itoa(variant.ID), adminToken,
+		map[string]any{"model_name": "Renamed Group"})
+	assertStatus(t, status, http.StatusOK, raw)
+	for _, m := range mustDecode[modelGroupResp](t, raw).Models {
+		if m.ModelName != "Renamed Group" {
+			t.Errorf("model_name = %q, want Renamed Group", m.ModelName)
+		}
+	}
+
+	rows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "update", ResourceType: "provider_model_group", ResourceID: variant.ID,
+	})
+	if len(rows) != 1 {
+		t.Fatalf("update audit rows = %d, want 1", len(rows))
+	}
+	changes := decodeAuditChanges(t, rows[0])
+	if len(changes) != 1 {
+		t.Fatalf("changes = %+v, want only model_name", changes)
+	}
+	if change := changes[0]; change["field"] != "model_name" || change["before"] != "GPT Group" || change["after"] != "Renamed Group" {
+		t.Errorf("model_name change = %+v, want before=GPT Group after=Renamed Group", change)
+	}
+}
+
 // TestAuditServiceTargetUpdate 断言更新服务模型关联边时记录目标资源与实际变化字段。
 func TestAuditServiceTargetUpdate(t *testing.T) {
 	withStrategies(t)
