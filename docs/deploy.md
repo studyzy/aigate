@@ -46,7 +46,9 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
 `sql/init.sql` creates every table (30 tables: `users`, `ai_model`,
-`api_keys`, `llm_usage_logs`, `daily_usage_summaries`, `user_groups`,
+`api_keys`, `llm_usage_logs`, `daily_usage_summaries`, `daily_usage_models`,
+`daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
+`daily_usage_errors`, `user_groups`,
 `settings`, `credentials`, `webhooks`, `webhook_deliveries`, `response_states`,
 `ai_model_prices`, `ai_model_price_rates`, `ai_model_price_corrections`,
 `billing_calendar`, `currency_rates`, `ai_model_targets`,

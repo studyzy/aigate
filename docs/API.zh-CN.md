@@ -1909,7 +1909,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `start` / `end` | string | `YYYY-MM-DD`，按业务时区解释；`end` 含当日整天；都不传则不限日期；非法日期或 `start > end` 返回 `400`。 |
 | `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | 可选精确过滤；参数出现即过滤，所以显式 `0` 也生效（`group_id=0` 表示未分组，`service_model_id=0` 表示未解析下游模型的流量）；出现但非合法非负整数返回 `400`。 |
 | `endpoint` | string | 可选精确过滤；参数出现即过滤，`endpoint=` 匹配空串（无法归类的流量）。 |
-| `sort` | string | `cost`（默认）、`requests`、`token`、`success_rate` 或 `dimension`；`date` 与 `status_code` 固定升序。 |
+| `sort` | string | `cost`（默认）、`requests`、`tokens`、`success_rate` 或 `dimension`；`date` 与 `status_code` 固定升序。 |
 | `order` | string | `asc` 或 `desc`（默认）。 |
 | `limit` / `offset` | integer | `limit` 默认 50（上限 500），`offset` 默认 0；两者只影响 `rows`。 |
 

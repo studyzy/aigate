@@ -88,7 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   restore API or UI is included.
 
 - **CLI parity with the control plane.** `aigatectl` now wraps every control-plane
-  operation in `docs/openapi.yaml` — 106 commands, one per admin, user-plane, `/healthz`
+  operation in `docs/openapi.yaml` — 107 commands, one per admin, user-plane, `/healthz`
   and `/version` endpoint. The previously unwrapped endpoints gain commands:
   `guardrails` (12), `guardrail-runs` (2), `mcp` (8), `request-logs` (2),
   `provider-model-groups` (7), `service-models targets-*` (4), `prices correct` (1).
