@@ -555,3 +555,71 @@ func TestGuardrailRetentionValidation(t *testing.T) {
 		t.Fatalf("flag 应覆盖 env：retention=%v err=%v", cfg, err)
 	}
 }
+
+// 指标与告警三项配置遵循 flag > env > 默认：默认 false / 空 / 空。
+func TestLoadMetricsAlertFlags(t *testing.T) {
+	// 显式清空相关环境变量，避免外部 env 干扰默认值断言。
+	t.Setenv("AIGATE_METRICS_PUBLIC", "")
+	t.Setenv("AIGATE_ALERT_CONFIG", "")
+	t.Setenv("AIGATE_ALERT_CONFIG_FILE", "")
+	cfg, err := config.Load(nil)
+	if err != nil {
+		t.Fatalf("Load(nil) 失败：%v", err)
+	}
+	if cfg.MetricsPublic || cfg.AlertConfig != "" || cfg.AlertConfigFile != "" {
+		t.Fatalf("默认值不符：public=%v config=%q file=%q",
+			cfg.MetricsPublic, cfg.AlertConfig, cfg.AlertConfigFile)
+	}
+
+	t.Setenv("AIGATE_METRICS_PUBLIC", "true")
+	t.Setenv("AIGATE_ALERT_CONFIG", `{"env":true}`)
+	t.Setenv("AIGATE_ALERT_CONFIG_FILE", "/env/alert.json")
+	cfg, err = config.Load(nil)
+	if err != nil {
+		t.Fatalf("Load(nil) 失败：%v", err)
+	}
+	if !cfg.MetricsPublic || cfg.AlertConfig != `{"env":true}` || cfg.AlertConfigFile != "/env/alert.json" {
+		t.Fatalf("env 未生效：public=%v config=%q file=%q",
+			cfg.MetricsPublic, cfg.AlertConfig, cfg.AlertConfigFile)
+	}
+
+	// flag 覆盖 env。
+	cfg, err = config.Load([]string{
+		"-metrics-public=false",
+		"-alert-config", `{"flag":true}`,
+		"-alert-config-file", "/flag/alert.json",
+	})
+	if err != nil {
+		t.Fatalf("Load(flags) 失败：%v", err)
+	}
+	if cfg.MetricsPublic || cfg.AlertConfig != `{"flag":true}` || cfg.AlertConfigFile != "/flag/alert.json" {
+		t.Fatalf("flag 未覆盖 env：public=%v config=%q file=%q",
+			cfg.MetricsPublic, cfg.AlertConfig, cfg.AlertConfigFile)
+	}
+}
+
+// 非法内联告警配置与空白配置文件路径都在启动期拒绝，禁止静默归一。
+func TestLoadRejectsInvalidAlertConfig(t *testing.T) {
+	cases := []struct {
+		name    string
+		args    []string
+		wantSub string
+	}{
+		{"inline is not a JSON object", []string{"-alert-config", "[]"}, "alert-config must be a valid JSON object"},
+		{"inline is malformed JSON", []string{"-alert-config", "{bad}"}, "alert-config must be a valid JSON object"},
+		{"blank config file path", []string{"-alert-config-file", "   "}, "alert-config-file must be a non-empty path"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.args)
+			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("Load(%v) err = %v，want 含 %q", tc.args, err, tc.wantSub)
+			}
+		})
+	}
+	// 非法 env 覆盖同口径。
+	t.Setenv("AIGATE_ALERT_CONFIG", "not-json")
+	if _, err := config.Load(nil); err == nil || !strings.Contains(err.Error(), "alert-config") {
+		t.Fatalf("非法 env 内联配置应拒绝，实得 %v", err)
+	}
+}

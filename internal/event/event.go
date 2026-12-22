@@ -46,6 +46,10 @@ const (
 	TypeGuardrailFlagged = "guardrail.flagged"
 	// TypeGuardrailError 护栏自身失败（载荷另带 error_type）。
 	TypeGuardrailError = "guardrail.error"
+	// TypeAlertTriggered 内置阈值告警规则命中。
+	TypeAlertTriggered = "alert.triggered"
+	// TypeAlertResolved 内置阈值告警规则条件恢复。
+	TypeAlertResolved = "alert.resolved"
 )
 
 // Event 是投递信封：JSON 序列化结果即投递 body（id 为投递 ID）。
