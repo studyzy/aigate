@@ -278,23 +278,24 @@ func TestParseRequestLogFilter_RFC3339(t *testing.T) {
 	}
 }
 
-// TestParseRequestLogFilter_AllFields 覆盖全部 13 个参数（R25）：逐一映射到对应字段，
+// TestParseRequestLogFilter_AllFields 覆盖全部 14 个参数（R25）：逐一映射到对应字段，
 // 含 stream=false（非 nil 且为 false）、字符串 trim、分页复用 ParsePagination。
 func TestParseRequestLogFilter_AllFields(t *testing.T) {
 	f, err := queryparams.ParseRequestLogFilter(newFilterReq(url.Values{
-		"start":          {"2026-11-01"},
-		"end":            {"2026-11-30"},
-		"api_key_id":     {"7"},
-		"api_key_hash":   {"  hash-abc  "},
-		"model":          {"  gpt-4o  "},
-		"path":           {"  /v1/chat/completions  "},
-		"status_code":    {"429"},
-		"stream":         {"false"},
-		"min_latency_ms": {"100"},
-		"max_latency_ms": {"900"},
-		"q":              {"  timeout  "},
-		"page":           {"2"},
-		"page_size":      {"10"},
+		"start":             {"2026-11-01"},
+		"end":               {"2026-11-30"},
+		"api_key_id":        {"7"},
+		"provider_model_id": {"42"},
+		"api_key_hash":      {"  hash-abc  "},
+		"model":             {"  gpt-4o  "},
+		"path":              {"  /v1/chat/completions  "},
+		"status_code":       {"429"},
+		"stream":            {"false"},
+		"min_latency_ms":    {"100"},
+		"max_latency_ms":    {"900"},
+		"q":                 {"  timeout  "},
+		"page":              {"2"},
+		"page_size":         {"10"},
 	}))
 	if err != nil {
 		t.Fatalf("ParseRequestLogFilter: %v", err)
@@ -307,6 +308,9 @@ func TestParseRequestLogFilter_AllFields(t *testing.T) {
 	}
 	if f.APIKeyID != 7 {
 		t.Errorf("APIKeyID = %d, want 7", f.APIKeyID)
+	}
+	if f.ProviderModelID != 42 {
+		t.Errorf("ProviderModelID = %d, want 42", f.ProviderModelID)
 	}
 	if f.APIKeyHash != "hash-abc" {
 		t.Errorf("APIKeyHash = %q, want trimmed %q", f.APIKeyHash, "hash-abc")
@@ -349,6 +353,8 @@ func TestParseRequestLogFilter_Invalid(t *testing.T) {
 		{name: "invalid end date", values: url.Values{"end": {"not-a-date"}}, want: "invalid end"},
 		{name: "invalid rfc3339 start", values: url.Values{"start": {"2026-11-25T99:99:99Z"}}, want: "invalid start"},
 		{name: "invalid api_key_id", values: url.Values{"api_key_id": {"abc"}}, want: "invalid api_key_id"},
+		{name: "invalid provider_model_id", values: url.Values{"provider_model_id": {"abc"}}, want: "invalid provider_model_id"},
+		{name: "negative provider_model_id", values: url.Values{"provider_model_id": {"-1"}}, want: "invalid provider_model_id"},
 		{name: "invalid status_code", values: url.Values{"status_code": {"abc"}}, want: "invalid status_code"},
 		{name: "negative status_code", values: url.Values{"status_code": {"-1"}}, want: "invalid status_code"},
 		{name: "invalid min_latency_ms", values: url.Values{"min_latency_ms": {"abc"}}, want: "invalid min_latency_ms"},

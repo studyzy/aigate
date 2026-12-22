@@ -57,6 +57,7 @@ import (
 	"aigate/internal/httpx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/requestlog"
 	"aigate/internal/routemetrics"
 )
 
@@ -99,6 +100,7 @@ const (
 
 // handleResponses 处理 POST /v1/responses。
 func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/responses"))
 	start := time.Now()
 
 	// 1. 密钥鉴权（Bearer）。
@@ -389,6 +391,8 @@ func (h *Handler) forwardResponsesWithFallback(
 		sel.attempted = true
 		// 每次上游尝试开始时计数：失败尝试通常不经过记账点，只能在这里计入。
 		callback.ObserveAttempt(ctx)
+		// 记录本次尝试的目标模型，供请求日志落库（后写覆盖先写）。
+		requestlog.RecordProviderModel(ctx, target.ProviderModelID)
 		// 响应头必须在首字节之前写：流式路线开始写 SSE 之后就没有机会再改了。
 		setFallbackHeader(w, primary, target)
 
@@ -488,12 +492,16 @@ func (h *Handler) startResponsesBackground(
 		passthrough:    resolved.ModelType == model.ModelTypeResponses,
 		customHeaders:  upstreamHeaders(r, resolved),
 		rateLimit:      rateLimitStateFromContext(r.Context()),
+		endpoint:       endpointFromContext(r.Context()),
 	}
 	if err := h.startResponseBackground(bg); err != nil {
 		slog.Error("create background response state failed", "error", err, "model", resolved.ModelID)
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
+	// 后台任务使用脱离请求链的 ctx，请求日志行在 handler 返回时提交，
+	// 因此在同步阶段记录选定目标（未启用请求日志时为空操作）。
+	requestlog.RecordProviderModel(r.Context(), resolved.ProviderModelID)
 	// 建行 + 启动 goroutine 成功后结算所有权交给后台任务：入口的兜底 defer 不再退回租约。
 	if bg.rateLimit != nil {
 		bg.rateLimit.transfer()

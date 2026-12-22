@@ -39,16 +39,19 @@ import (
 	"aigate/internal/httpx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/requestlog"
 	"aigate/internal/routemetrics"
 )
 
 // handleDecisions 处理 OpenAI Decisions 入口。
 func (h *Handler) handleDecisions(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/decisions"))
 	h.handleDecision(w, r, ingressDecisions)
 }
 
 // handleSystemOne 处理 TypeSafe System One 入口。
 func (h *Handler) handleSystemOne(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/systemone"))
 	h.handleDecision(w, r, ingressSystemOne)
 }
 
@@ -116,7 +119,8 @@ func (h *Handler) handleDecision(w http.ResponseWriter, r *http.Request, kind in
 		return
 	}
 
-	// 5. 发送。
+	// 5. 发送。实际发起上游请求时才记录上游模型（未启用请求日志时为空操作）。
+	requestlog.RecordProviderModel(r.Context(), resolved.ProviderModelID)
 	am := h.beginAttemptMetrics(r.Context(), resolved, false)
 	outcome := routemetrics.OutcomeFailure
 	defer func() { am.finish(outcome) }()

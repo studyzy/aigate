@@ -80,6 +80,8 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 		want := map[string]bool{
 			"users": true, "ai_model": true, "api_keys": true,
 			"llm_usage_logs": true, "daily_usage_summaries": true, "user_groups": true,
+			"daily_usage_models": true, "daily_usage_keys": true, "daily_usage_users": true,
+			"daily_usage_groups": true, "daily_usage_errors": true,
 			"settings": true, "credentials": true, "webhooks": true, "webhook_deliveries": true,
 			"response_states": true,
 			"ai_model_prices": true, "ai_model_price_rates": true, "ai_model_price_corrections": true,

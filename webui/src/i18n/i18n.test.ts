@@ -17,6 +17,30 @@ describe("i18n", () => {
     }
   });
 
+  it("exposes usage dashboard labels in both languages", () => {
+    for (const key of [
+      "usage.tab.overview",
+      "usage.tab.models",
+      "usage.tab.keys",
+      "usage.tab.users",
+      "usage.tab.groups",
+      "usage.tab.endpoints",
+      "usage.tab.logs",
+      "usage.metric.successRate",
+      "usage.metric.avgLatency",
+      "usage.metric.cacheReadRatio",
+      "usage.metric.share",
+      "usage.activeModels",
+      "usage.activeKeys",
+      "usage.coverage",
+      "usage.readOnlyRange",
+      "usage.expand",
+    ]) {
+      expect(en[key as keyof typeof en]).toBeTruthy();
+      expect(zhCN[key as keyof typeof zhCN]).toBeTruthy();
+    }
+  });
+
   it("translates by language", () => {
     expect(translate("en", "nav.dashboard")).toBe("Overview");
     expect(translate("zh-CN", "nav.dashboard")).toBe("总览");

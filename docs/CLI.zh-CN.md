@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version` 共 **107 个端点** 变成 **107 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version` 共 **108 个端点** 变成 **108 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -78,7 +78,7 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 `--help` 可写为 `-h`。`self` 的两个子组 `usage`、`keys` 需要再取一级动作，因此命令名是
 三个 token（如 `self usage summary`、`self keys list`）。
 
-## 3. 命令总表（107 条）
+## 3. 命令总表（108 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -192,11 +192,12 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 | 104 | `self keys update` | `PUT /api/user/keys/{id}` → PUT `/api/user/keys/{id}` | `aigatectl self keys update --id 1 --data @payload.json` |
 | 105 | `self keys delete` | `DELETE /api/user/keys/{id}` → DELETE `/api/user/keys/{id}` | `aigatectl self keys delete --id 1` |
 | 106 | `self keys usage` | `GET /api/user/keys/{id}/usage` → GET `/api/user/keys/{id}/usage` | `aigatectl self keys usage --id 1` |
-| 107 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
+| 108 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
+| 108 | `usage dashboard` | `GET /admin/usage/dashboard` → GET `/admin/usage/dashboard` | `aigatectl usage dashboard --group-by model` |
 
 `health` 是单 token 命令（`aigatectl health`），不需要任何凭据；其余命令为
 `<resource> <command>` 两级（`self` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 107 条 HTTP 命令。
+不计入这 108 条 HTTP 命令。
 
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>` 与 `request-logs get --id <id>` 是字符串路径段，`calendar
@@ -206,7 +207,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 
 ## 4. 查询参数（query flag）
 
-只有下列 21 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
+只有下列 22 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
 发送时转换为下划线形式（如 `--group-by` → `group_by`）；值不做业务校验，交给服务端。
 
 | CLI 命令 | 方法 · 路径 | 允许的 query flag |
@@ -214,6 +215,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 | `usage export` | `GET /admin/usage/export` | `--format`, `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
 | `usage logs` | `GET /admin/usage/logs` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
 | `usage summary` | `GET /admin/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
+| `usage dashboard` | `GET /admin/usage/dashboard` | `--group-by`, `--start`, `--end`, `--provider-model-id`, `--service-model-id`, `--api-key-id`, `--user-id`, `--group-id`, `--endpoint`, `--sort`, `--order`, `--limit`, `--offset` |
 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` | `--page`, `--page-size` |
 | `calendar list` | `GET /admin/billing-calendar` | `--year` |
 | `rates list` | `GET /admin/currency-rates` | `--from`, `--to` |
@@ -228,20 +230,21 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 | `self keys delete` | `DELETE /api/user/keys/{id}` | `--user-id` |
 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` | `--user-id` |
 | `self keys usage` | `GET /api/user/keys/{id}/usage` | `--start`, `--end`, `--user-id` |
-| `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
+| `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--provider-model-id`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
 | `mcp list` | `GET /admin/mcp/servers` | `--enabled`, `--keyword` |
 | `guardrail-runs list` | `GET /admin/guardrail-runs` | `--request-id`, `--guardrail-id`, `--action`, `--start`, `--end`, `--page`, `--page-size` |
 | `guardrails templates` | `GET /admin/guardrails/templates` | `--lang` |
 
 要点：
 
-- `--group-by` 只出现在 `usage summary` 与 `self usage summary` 两条命令上。
+- `--group-by` 出现在 `usage summary`、`usage dashboard` 与 `self usage summary` 三条命令上。
 - `--page` / `--page-size` 出现在 `usage logs`、`self usage logs`、`webhooks deliveries`、
   `request-logs list` 与 `guardrail-runs list` 上。
 - `--format` 只出现在 `usage export` 上。
+- `--endpoint` / `--sort` / `--order` / `--limit` / `--offset` 只出现在 `usage dashboard` 上；`--limit` 缺省 50（上限 500），`--offset` 缺省 0。
 - `--provider-model-id` 与 `--service-model-id` 是取代已退役 `--ai-model-id` 的两个模型维度：
   前者按上游部署（`model_type='up'` 的 `ai_model` 行）过滤，后者按调用方请求的下游名（`model_type='down'` 的 `ai_model` 行）过滤；
-  二者可同时给出，所有用量命令都暴露它们。
+  二者可同时给出，所有用量命令都暴露它们；`request-logs list` 也提供 `--provider-model-id`。
 - `--year`（4 位年份，缺省按当前业务年度）只出现在 `calendar list` 上；
   `--from` / `--to`（ISO 4217 币种）只出现在 `rates list` 上，二者服务端均为必填，
   缺一个由网关返回 400。

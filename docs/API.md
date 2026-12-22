@@ -2037,6 +2037,63 @@ Money amounts are **integer nanos** encoded as decimal digit strings in both for
 curl -OJ http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01   -H "Authorization: Bearer <ADMIN_TOKEN>"
 ```
 
+#### GET /admin/usage/dashboard
+
+Per-dimension usage dashboard query. Only counted, quota-eligible requests (including failures) are included; the legacy `summary`/`logs`/`export` endpoints keep their fields and semantics.
+
+| Parameter | Type | Notes |
+|-----------|------|-------|
+| `group_by` | string | `date` (default), `model`, `key`, `user`, `group`, `endpoint`, or `status_code`. |
+| `start` / `end` | string | `YYYY-MM-DD`, interpreted in the business timezone; `end` includes the whole day; omitting both means no date bound; an invalid date or `start > end` returns `400`. |
+| `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | Optional exact filters; presence matters, so explicit `0` is a filter too (`group_id=0` = ungrouped, `service_model_id=0` = traffic without a resolved downstream model). A non-negative-integer value is required (`400` otherwise). |
+| `endpoint` | string | Optional exact filter; presence matters, so `endpoint=` matches the empty endpoint (unclassified traffic). |
+| `sort` | string | `cost` (default), `requests`, `tokens`, `success_rate`, or `dimension`. `date` and `status_code` are always ascending. |
+| `order` | string | `asc` or `desc` (default). |
+| `limit` / `offset` | integer | `limit` defaults to 50 (max 500), `offset` defaults to 0; both affect `rows` only. |
+
+Table selection (one table answers each query; cross-class filters such as `group_by=key` with `group_id` return `400`): `date` alone or with `endpoint` reads `daily_usage_keys`; `date` with one entity filter reads that entity's daily table; `model`/`key`/`user`/`group` read their own table; `endpoint` aggregates `daily_usage_keys`; `status_code` reads `daily_usage_errors` (failed requests only). `totals` and `row_count` always cover the full filtered set. When sorting by `success_rate`, rows without requests count as `0`.
+
+```json
+{
+  "group_by": "model",
+  "platform_currency": "CNY",
+  "row_count": 123,
+  "coverage_start": "2026-09-01",
+  "rows": [
+    {
+      "provider_model_id": 1,
+      "service_model_id": 2,
+      "request_count": 3,
+      "success_count": 2,
+      "failure_count": 1,
+      "prompt_tokens": 120,
+      "completion_tokens": 40,
+      "total_tokens": 160,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "latency_sum_ms": 900,
+      "timed_requests": 3,
+      "cost_platform_nanos": "500000000"
+    }
+  ],
+  "totals": {
+    "request_count": 3,
+    "success_count": 2,
+    "failure_count": 1,
+    "prompt_tokens": 120,
+    "completion_tokens": 40,
+    "total_tokens": 160,
+    "prompt_cache_read_tokens": 0,
+    "prompt_cache_write_tokens": 0,
+    "latency_sum_ms": 900,
+    "timed_requests": 3,
+    "cost_platform_nanos": "500000000"
+  }
+}
+```
+
+Rows carry only the dimension field(s) selected by `group_by`: `date` for `date`; `provider_model_id` and `service_model_id` for `model`; `api_key_id` for `key`; `user_id` for `user`; `group_id` for `group`; `endpoint` for `endpoint`; and `date`, `endpoint`, `status_code` for `status_code`. Unselected dimension fields are omitted, and a selected dimension whose value is `0` or `""` is still serialized explicitly rather than omitted. `status_code` rows carry only `date`, `endpoint`, `status_code`, and `request_count`; their totals carry only `request_count`. `coverage_start` is the earliest date in the queried table, `null` when there is no data. `cost_platform_nanos` is a decimal string in settlement-currency nanos; the model currency is not returned here.
+
 ### 3.7 Settings
 
 Global settings, stored as a single row.
@@ -2535,6 +2592,9 @@ after commit:
   currency `1e6` is equivalent to no conversion).
 - Applies each recalculated row's delta to existing `daily_usage_summaries` rows (only rows
   with `count_toward_quota=true` and `total_tokens > 0`; no new summary rows are created).
+- The same platform-amount delta also updates existing derived daily rows in
+  `daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, and `daily_usage_groups`;
+  missing historical derived rows are skipped, not inserted.
 - Appends an `ai_model_price_corrections` audit row with normalized before/after snapshot
   JSON, `affected_usage_count`, `skipped_upstream_count`, and `corrected_at`; the audit is
   append-only and is not deleted with the price or model.
@@ -3000,7 +3060,7 @@ configuration, retention and the recipe for adding an implementation.
 
 Paginated request-log rows, newest first. **Rows contain metadata only** — no request or
 response bodies and no headers; fetch `GET /admin/request-logs/{id}` for the full entry.
-All 13 filter parameters are optional and may be combined; `0` / empty means "no filter".
+All 14 filter parameters are optional and may be combined; `0` / empty means "no filter".
 
 | Parameter | Type | Notes |
 |-----------|------|-------|
@@ -3008,6 +3068,7 @@ All 13 filter parameters are optional and may be combined; `0` / empty means "no
 | `api_key_id` | integer | Filter by key. The admin plane resolves the key's current `proxy_token_hash` and filters on it; an unknown key → `404 api key not found`. When given together with `api_key_hash`, `api_key_id` wins. |
 | `api_key_hash` | string | Filter directly by credential sha256 hex. **After a key rotate, older rows are reachable only via this parameter**, not `api_key_id`. |
 | `model` | string | Exact match on the model name parsed from the request body. |
+| `provider_model_id` | integer | Filter by the upstream deployment row actually used or last attempted for the request (`ai_model.id`). Requests rejected before forwarding have no upstream attempt and record `0`. Unlike `model`, which matches the name parsed from the request body, this matches the concrete upstream row chosen by routing. |
 | `path` | string | Exact match on the ingress path, e.g. `/v1/messages`. |
 | `status_code` | integer | Exact HTTP status code match. |
 | `stream` | bool | `true` / `false` — only streaming or non-streaming rows. |
@@ -3024,6 +3085,7 @@ All 13 filter parameters are optional and may be combined; `0` / empty means "no
       "method": "POST",
       "path": "/v1/chat/completions",
       "model": "glm-5.1",
+      "provider_model_id": 1,
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "alice",
       "key_name": "prod-key",
@@ -3046,7 +3108,10 @@ All 13 filter parameters are optional and may be combined; `0` / empty means "no
 }
 ```
 
-`logs` is `[]` (never `null`) when nothing matches. Both implementations return the same
+`logs` is `[]` (never `null`) when nothing matches. `model` is the model name parsed from
+the request body, while `provider_model_id` is the upstream `ai_model.id` actually used or
+last attempted for the request; it is `0` when no upstream was attempted, including
+requests rejected before forwarding. Both implementations return the same
 field set and the same filter/pagination semantics. `created_at` is UTC; `error` is a
 status classification only when `status_code >= 400`; `truncated` marks a body cut at the
 1 MiB capture limit. `username` / `key_name` are resolved by the admin plane from
@@ -3077,6 +3142,7 @@ Path parameter `id` — the 32-character hex request ID from `X-AIGate-Request-I
   "method": "POST",
   "path": "/v1/chat/completions",
       "model": "glm-5.1",
+      "provider_model_id": 1,
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "",
       "key_name": "",

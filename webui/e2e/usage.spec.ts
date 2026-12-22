@@ -31,20 +31,41 @@ test("records a proxied request in the usage page", async ({ page, request }) =>
 
   await login(page);
   await page.getByRole("link", { name: "Usage" }).click();
-  await page.getByLabel("Group by").selectOption("model");
+  await page.getByRole("tab", { name: "Models" }).click();
+  await expect(page.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("table")).toBeVisible();
   // 聚合行按下游对外名展示（用户视角），回退到上游展示名。
   await expect(page.getByText(modelName).first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Cost (settlement)" })).toBeVisible();
 
   // 明细表的两列金额：模型币种金额与结算币种金额。
-  await page.getByRole("button", { name: "Request logs" }).click();
+  await page.getByRole("tab", { name: "Request logs" }).click();
   await expect(page.getByRole("columnheader", { name: "Cost (model currency)" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Cost (settlement)" })).toBeVisible();
 });
 
-test("shows cost columns and total in the usage report", async ({ page }) => {
+test("shows spend and request metrics on the usage overview", async ({ page }) => {
   await login(page);
   await page.goto("/ui/usage");
-  await expect(page.getByRole("columnheader", { name: "Cost (settlement)" })).toBeVisible();
   await expect(page.getByTestId("usage-total-cost")).toContainText("¥");
+  await expect(page.getByText("Requests").first()).toBeVisible();
+});
+
+test("maps legacy group_by links to the Models tab", async ({ page }) => {
+  await login(page);
+  await page.goto("/ui/usage?group_by=model");
+  await expect(page).toHaveURL(/tab=models/);
+  expect(page.url()).not.toContain("group_by");
+  await expect(page.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("exposes users, groups, endpoints, and request-log guidance", async ({ page }) => {
+  await login(page);
+  await page.goto("/ui/usage");
+  for (const name of ["Users", "Groups", "Endpoints"]) {
+    await page.getByRole("tab", { name }).click();
+    await expect(page.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+  }
+  await page.getByRole("tab", { name: "Request logs" }).click();
+  await expect(page.getByText(/Request logs include/)).toBeVisible();
 });

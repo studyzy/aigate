@@ -71,7 +71,7 @@ func recvQueryRecorded(t *testing.T, ch <-chan queryRecorded) queryRecorded {
 	}
 }
 
-// TestUsageCommands 逐字覆盖 §5 表格的 3 条 usage 命令（不带 query flag）。
+// TestUsageCommands 逐字覆盖 §5 表格的 4 条 usage 命令（不带 query flag）。
 func TestUsageCommands(t *testing.T) {
 	runCommandCases(t, []commandCase{
 		{
@@ -91,6 +91,12 @@ func TestUsageCommands(t *testing.T) {
 			args:       []string{"usage", "export"},
 			wantMethod: http.MethodGet,
 			wantPath:   "/admin/usage/export",
+		},
+		{
+			name:       "usage dashboard",
+			args:       []string{"usage", "dashboard"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/admin/usage/dashboard",
 		},
 	})
 }
@@ -136,6 +142,16 @@ func TestQueryFlags(t *testing.T) {
 			args:      []string{"usage", "summary", "--service-model-id", "9"},
 			wantPath:  "/admin/usage/summary",
 			wantQuery: "service_model_id=9",
+		},
+		{
+			name: "usage dashboard",
+			args: []string{"usage", "dashboard", "--group-by", "model", "--start", "2026-01-01", "--end", "2026-01-02",
+				"--provider-model-id", "4", "--service-model-id", "9", "--api-key-id", "3", "--user-id", "2",
+				"--group-id", "0", "--endpoint", "/v1/responses", "--sort", "cost", "--order", "asc",
+				"--limit", "5", "--offset", "10"},
+			wantPath: "/admin/usage/dashboard",
+			wantQuery: "api_key_id=3&end=2026-01-02&endpoint=%2Fv1%2Fresponses&group_by=model&group_id=0&limit=5&offset=10" +
+				"&order=asc&provider_model_id=4&service_model_id=9&sort=cost&start=2026-01-01&user_id=2",
 		},
 		{
 			name:      "webhooks deliveries",

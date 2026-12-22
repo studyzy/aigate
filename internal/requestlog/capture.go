@@ -19,6 +19,7 @@ package requestlog
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -27,6 +28,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"aigate/internal/piimask"
@@ -41,6 +43,33 @@ const RequestIDHeader = "X-AIGate-Request-Id"
 // Sink 是采集结果的下游出口（由异步 Writer 实现），Submit 必须非阻塞。
 type Sink interface {
 	Submit(e Entry)
+}
+
+// providerModelKey 是请求上下文中上游模型记录器的键。
+type providerModelKey struct{}
+
+// providerModelRecorder 记录本轮请求最后一次选中/尝试的上游模型 ID。
+// 数据面与采集中间件通过请求上下文共享同一实例，并以互斥锁保证并发安全。
+type providerModelRecorder struct {
+	mu              sync.Mutex
+	providerModelID uint
+}
+
+// withProviderModelRecorder 把记录器注入上下文，供后续子上下文继承。
+func withProviderModelRecorder(ctx context.Context, rec *providerModelRecorder) context.Context {
+	return context.WithValue(ctx, providerModelKey{}, rec)
+}
+
+// RecordProviderModel 记录本轮请求最后一次选中/尝试的上游模型 ID（后写覆盖先写）。
+// 上下文没有记录器时直接返回，不 panic：未启用请求日志（未经过本包中间件）时调用是安全的空操作。
+func RecordProviderModel(ctx context.Context, providerModelID uint) {
+	rec, ok := ctx.Value(providerModelKey{}).(*providerModelRecorder)
+	if !ok || rec == nil {
+		return
+	}
+	rec.mu.Lock()
+	rec.providerModelID = providerModelID
+	rec.mu.Unlock()
 }
 
 // capturedPaths 是唯一会被采集的推理入口（POST + 精确路径），其余一律直通。
@@ -89,13 +118,21 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 
 		// 日志掩码：护栏命中区间通过 ctx 里的 Recorder 汇集，组装 Entry 前统一替换。
 		// ctx 已有 Recorder（外层 callback 先装）时复用同一个，两侧掩码结果一致。
-		r = r.WithContext(piimask.WithRecorder(r.Context(), piimask.NewRecorder()))
+		// 上游模型记录器同样随请求上下文注入，数据面在转发时调用 RecordProviderModel 记录最后
+		// 选中/尝试的上游模型；日志未启用（未经过本中间件）时该调用为空操作。
+		ctx := piimask.WithRecorder(r.Context(), piimask.NewRecorder())
+		pmRec := &providerModelRecorder{}
+		ctx = withProviderModelRecorder(ctx, pmRec)
+		r = r.WithContext(ctx)
 
 		cw := &captureWriter{w: w, statusCode: http.StatusOK}
 		start := time.Now()
 		cw.start = start
 		next.ServeHTTP(cw, r)
 		latencyMS := int(time.Since(start).Milliseconds())
+		pmRec.mu.Lock()
+		providerModelID := pmRec.providerModelID
+		pmRec.mu.Unlock()
 
 		// 先掩码再截断：截断边界若切在 PII 中间，先掩码能救回完全落在 prefix 内的片段。
 		rec := piimask.RecorderFrom(r.Context())
@@ -119,6 +156,7 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 			Method:          r.Method,
 			Path:            r.URL.Path,
 			Model:           model,
+			ProviderModelID: providerModelID,
 			APIKeyHash:      apiKeyHash,
 			StatusCode:      cw.statusCode,
 			LatencyMS:       latencyMS,

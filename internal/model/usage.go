@@ -42,9 +42,12 @@ type LLMUsageLog struct {
 	// ProviderModelID 是本次请求实际转发到的上游模型（价目与成本按它归属）。
 	ProviderModelID uint `gorm:"not null;default:0"`
 	// ServiceModelID 是本次请求命中的下游对外模型（0 表示未经过下游名，如护栏内部直连）。
-	ServiceModelID         uint   `gorm:"not null;default:0"`
-	Model                  string `gorm:"size:191;not null;default:''"`
-	Provider               string `gorm:"size:64;not null;default:''"`
+	ServiceModelID uint   `gorm:"not null;default:0"`
+	Model          string `gorm:"size:191;not null;default:''"`
+	Provider       string `gorm:"size:64;not null;default:''"`
+	// Endpoint 本次请求命中的数据面端点（如 /v1/chat/completions）；无法归类时为空串。
+	// 仅供派生日表按端点聚合，不在旧的明细/导出接口中透出。
+	Endpoint               string `gorm:"size:64;not null;default:''"`
 	PromptTokens           int    `gorm:"not null;default:0"`
 	CompletionTokens       int    `gorm:"not null;default:0"`
 	TotalTokens            int    `gorm:"not null;default:0"`

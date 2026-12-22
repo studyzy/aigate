@@ -65,6 +65,12 @@ func Open(ctx context.Context, name string, raw json.RawMessage) (Plugin, error)
 携带全部筛选字段（UTC 值）；`Page` 含 `rows`、`total`、`page`、`page_size`。确切的
 JSON 字段名见 [API.zh-CN.md](API.zh-CN.md) §3.12。
 
+`Entry` 与 `Row` 都带 `provider_model_id`：请求实际使用或最后尝试的上游模型的
+`ai_model.id`（自增 ID；发生路由兜底时记录最后一次尝试）。`0` / 缺省表示未发起任何上游
+尝试——包括在转发前被拒绝的请求（鉴权失败、路由失败、配额不足、限流准入拒绝、协议守卫、
+pre_call 护栏）——以及该字段出现前写入的旧日志。`model` 仍是请求体解析出的请求模型名，
+不是上游行。列表筛选按整数精确匹配；`0` / 缺省表示「不过滤」。
+
 每个请求生成一个 16 随机字节（32 位十六进制）的 ID，在 handler 运行前写入响应头
 `X-AIGate-Request-Id`，并作为行的 `id` 入库。
 
@@ -184,12 +190,13 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 
 索引字段（`cls.go` 的 `clsIndexFields` 是单一事实源）：`id` / `method` / `path` / `model` /
 `api_key_hash` / `error` / `stream` / `truncated` 为 `text`（`stream` / `truncated` 的值为
-`"true"` / `"false"`，CLS 无布尔索引），`status_code` / `latency_ms` / `ttft_ms` 为 `long`。
+`"true"` / `"false"`，CLS 无布尔索引），`provider_model_id` / `status_code` / `latency_ms` /
+`ttft_ms` 为 `long`。
 四个正文/头字段**不建索引**。`created_at` **也不建索引**：时间范围由 `SearchLog` 的 `From` / `To` 参数
 过滤日志时间戳，不走 CQL；它只作为字段写入，供详情接口还原时间。
 
-**检索**：`SearchLog` 显式使用 CQL（`QuerySyntax=1`）。13 个筛选参数转成 CQL：字符串用
-`field:"value"`，数值范围用 `field>=a AND field<=b`（CQL 不支持 `[a TO b]`）。`q` 是自由文本，
+**检索**：`SearchLog` 显式使用 CQL（`QuerySyntax=1`）。14 个筛选参数转成 CQL：字符串用
+`field:"value"`，数值精确匹配用 `field:N`，数值范围用 `field>=a AND field<=b`（CQL 不支持 `[a TO b]`）。`q` 是自由文本，
 其中的 CQL 特殊符号（含 `|`）会被转义后按字面检索——`|` 若不转义会开启 SQL 管道，改变返回列。
 最终检索条件超过 12KB（CLS 上限）时返回错误。
 
@@ -205,7 +212,7 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 **拆批与容错**：单 LogGroup 的字节上限 5MB，`Write` 按字节预算（含每字段编码开销）拆分多次
 `UploadLog`；某批失败不中断其余批次，只返回首个错误供写入器告警。
 
-## 读接口与全部 13 个筛选参数
+## 读接口与全部 14 个筛选参数
 
 `GET /admin/request-logs`（列表）与 `GET /admin/request-logs/{id}`（详情）**仅在启用插件时
 注册**，都挂在既有管理面 Bearer 鉴权子树下。列表返回
@@ -213,7 +220,7 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 （列表行字段之外补出 `request_body`、`response_body`、`request_headers`、
 `response_headers`）。
 
-13 个筛选参数全部可选、可组合；`0` / 空串表示「不过滤」：
+14 个筛选参数全部可选、可组合；`0` / 空串表示「不过滤」：
 
 | # | 参数 | 含义 |
 |---|------|------|
@@ -222,14 +229,15 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 | 3 | `api_key_id` | 密钥 ID；由管理面翻译成该密钥当前的 `proxy_token_hash`。密钥不存在 → 404；优先于 `api_key_hash`。 |
 | 4 | `api_key_hash` | 直接按凭据 sha256 hex 过滤。 |
 | 5 | `model` | 精确匹配从请求体解析出的模型名（下游服务模型名；响应侧回显用同一个下游名）。 |
-| 6 | `path` | 精确匹配入口路径，如 `/v1/messages`。 |
-| 7 | `status_code` | 精确匹配 HTTP 状态码。 |
-| 8 | `stream` | 仅 `true` / `false`。 |
-| 9 | `min_latency_ms` | 延迟下界（含端点）。 |
-| 10 | `max_latency_ms` | 延迟上界（含端点）；`min > max` → 400。 |
-| 11 | `q` | 全文，尽力而为：sqlite 用 `LIKE`、es 用 `multi_match`，不承诺打分一致。 |
-| 12 | `page` | 从 1 开始，默认 `1`。 |
-| 13 | `page_size` | 默认 `50`，上限 `500`。 |
+| 6 | `provider_model_id` | 精确匹配实际使用或最后尝试的上游模型（`ai_model.id`）；`0` / 缺省表示不过滤。 |
+| 7 | `path` | 精确匹配入口路径，如 `/v1/messages`。 |
+| 8 | `status_code` | 精确匹配 HTTP 状态码。 |
+| 9 | `stream` | 仅 `true` / `false`。 |
+| 10 | `min_latency_ms` | 延迟下界（含端点）。 |
+| 11 | `max_latency_ms` | 延迟上界（含端点）；`min > max` → 400。 |
+| 12 | `q` | 全文，尽力而为：sqlite 用 `LIKE`、es 用 `multi_match`，不承诺打分一致。 |
+| 13 | `page` | 从 1 开始，默认 `1`。 |
+| 14 | `page_size` | 默认 `50`，上限 `500`。 |
 
 ## 日期与分页语义
 

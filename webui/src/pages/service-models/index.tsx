@@ -2415,12 +2415,15 @@ function RouteDefinitionDiagram({
         };
       });
 
-  const width = Math.max(
-    DIAGRAM_MIN_WIDTH,
-    upstreams.length * (DIAGRAM_CARD_W + DIAGRAM_CARD_GAP) - DIAGRAM_CARD_GAP + DIAGRAM_PAD * 2,
-  );
+  const contentW =
+    upstreams.length > 0
+      ? upstreams.length * (DIAGRAM_CARD_W + DIAGRAM_CARD_GAP) - DIAGRAM_CARD_GAP
+      : 0;
+  const width = Math.max(DIAGRAM_MIN_WIDTH, contentW + DIAGRAM_PAD * 2);
   const midX = width / 2;
   const busY = DIAGRAM_WEIGHT_Y + 16;
+  // 卡片行整体居中：上游不足一行宽时也要以 midX 为轴，否则单卡会偏左。
+  const rowStartX = (width - contentW) / 2;
 
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-surface-muted p-2">
@@ -2474,8 +2477,11 @@ function RouteDefinitionDiagram({
           </text>
         ) : (
           upstreams.map((upstream, index) => {
-            const cx = DIAGRAM_PAD + index * (DIAGRAM_CARD_W + DIAGRAM_CARD_GAP) + DIAGRAM_CARD_W / 2;
+            const cx = rowStartX + index * (DIAGRAM_CARD_W + DIAGRAM_CARD_GAP) + DIAGRAM_CARD_W / 2;
             const x = cx - DIAGRAM_CARD_W / 2;
+            // 连线朝中心线弯曲：左侧卡片向右拐，右侧卡片向左拐，居中的单卡直落。
+            const bendDir = Math.sign(midX - cx);
+            const bendX = cx + bendDir * 28;
             return (
               <g key={upstream.id} data-testid={"preview-upstream-" + upstream.id}>
                 <rect
@@ -2506,7 +2512,11 @@ function RouteDefinitionDiagram({
                   strokeWidth={1.5}
                 />
                 <path
-                  d={`M ${cx} ${busY - 14} Q ${cx} ${busY} ${cx - 28} ${busY} L ${midX} ${busY}`}
+                  d={
+                    bendDir === 0
+                      ? `M ${cx} ${busY - 14} L ${cx} ${busY}`
+                      : `M ${cx} ${busY - 14} Q ${cx} ${busY} ${bendX} ${busY} L ${midX} ${busY}`
+                  }
                   className="diagram-link"
                   fill="none"
                   strokeWidth={1.5}

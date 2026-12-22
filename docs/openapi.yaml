@@ -1405,7 +1405,9 @@ paths:
         `pricing_period` 非空的行按新调度与当前计费日历在 `created_at` 重判，原 `""`
         保持 `""`；平台金额按记录的 `fx_rate_micros` 折算（`0` 保持 `0`）；按新旧差额
         增量更新已存在的 `daily_usage_summaries` 行（仅 `count_toward_quota=true` 且
-        `total_tokens > 0` 的行，不新增聚合行）；写入
+        `total_tokens > 0` 的行，不新增聚合行）；同一平台金额差额也会增量更新已存在的
+        四张派生日报表 `daily_usage_models`、`daily_usage_keys`、`daily_usage_users`、
+        `daily_usage_groups` 的行（缺失的历史派生行跳过，不补插）；写入
         `ai_model_price_corrections` 审计行（规范化前后快照 JSON、重算条数、跳过条数、
         `corrected_at`）。任一步失败整体回滚；提交后立即失效该模型的计价缓存。提交后还会
         在独立事务中执行一次重同步：重读快照并补扫纠错期间并发落库的自算行，仅更新金额或
@@ -3083,6 +3085,89 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/usage/dashboard:
+    get:
+      tags: [admin]
+      summary: 用量 Dashboard 聚合查询
+      description: |
+        按维度返回区间聚合行、分页/排序结果、总计与覆盖起点。仅统计已记账且计入配额的
+        请求（含失败）；旧 `/admin/usage/summary` 的字段与语义保持不变。
+        `sort`/`order` 对 `date`（固定升序）与 `status_code`（固定升序）例外按固定方向。
+        `limit`/`offset` 只影响 `rows`；`totals` 与 `row_count` 始终针对完整过滤集合计算。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Authorization
+          in: header
+          required: true
+          description: '管理面访问 token，格式 `Bearer <token>`（与全局 `bearerAuth` 等价）。'
+          schema:
+            type: string
+        - $ref: '#/components/parameters/DashboardGroupBy'
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/FilterProviderModelID'
+        - $ref: '#/components/parameters/FilterServiceModelID'
+        - $ref: '#/components/parameters/FilterAPIKeyID'
+        - $ref: '#/components/parameters/FilterUserID'
+        - $ref: '#/components/parameters/FilterGroupID'
+        - name: endpoint
+          in: query
+          required: false
+          description: |
+            端点过滤，参数出现即精确匹配（取值如 `/v1/chat/completions`、`/v1/responses`）。
+            允许空串：`endpoint=` 表示匹配空串（无法归类的流量）。不设 minimum。
+          schema:
+            type: string
+        - name: sort
+          in: query
+          required: false
+          description: 排序字段，缺省 `cost`；`date` 与 `status_code` 固定升序
+          schema:
+            type: string
+            enum: [cost, requests, tokens, success_rate, dimension]
+            default: cost
+        - name: order
+          in: query
+          required: false
+          description: 排序方向，缺省 `desc`
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - name: limit
+          in: query
+          required: false
+          description: 返回 `rows` 的最大条数，缺省 50、上限 500；不影响 `totals` 与 `row_count`
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          description: 返回 `rows` 的偏移，缺省 0
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Dashboard 聚合结果（无数据时 `rows` 为空数组、`coverage_start` 为 `null`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageDashboardResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/request-logs:
     get:
       tags: [admin]
@@ -3090,7 +3175,7 @@ paths:
       description: |
         仅当启用请求日志插件（`-request-log` 不为 `none`）时注册；未启用时路由不存在（404）。
         列表行只含元数据，不含请求/响应正文与头；正文需按 id 调详情接口读取。
-        13 个筛选参数全部可选、可组合；`(page-1)*page_size + page_size` 不得超过
+        14 个筛选参数全部可选、可组合；`(page-1)*page_size + page_size` 不得超过
         `MaxResultWindow = 10000`（两种实现共用同一约束），否则 400 `page out of range`。
       security:
         - bearerAuth: []
@@ -3100,6 +3185,7 @@ paths:
         - $ref: '#/components/parameters/FilterAPIKeyID'
         - $ref: '#/components/parameters/FilterAPIKeyHash'
         - $ref: '#/components/parameters/FilterModel'
+        - $ref: '#/components/parameters/FilterProviderModelID'
         - $ref: '#/components/parameters/FilterPath'
         - $ref: '#/components/parameters/FilterStatusCode'
         - $ref: '#/components/parameters/FilterStream'
@@ -4230,6 +4316,17 @@ components:
         type: string
         enum: [date, model, key, user, group]
         default: date
+    DashboardGroupBy:
+      name: group_by
+      in: query
+      required: false
+      description: |
+        聚合维度，缺省 `date`。与 `usage/summary` 的 `GroupBy` 独立，额外支持
+        `endpoint` 与 `status_code`。
+      schema:
+        type: string
+        enum: [date, model, key, user, group, endpoint, status_code]
+        default: date
     StartDate:
       name: start
       in: query
@@ -4271,7 +4368,7 @@ components:
       name: provider_model_id
       in: query
       required: false
-      description: 按实际转发到的上游模型过滤
+      description: 按实际使用或最后尝试的上游模型过滤（`ai_model.id`）；`0` / 缺省表示不过滤
       schema:
         type: integer
         format: uint
@@ -7021,6 +7118,140 @@ components:
           type: integer
       required: [logs, total, page, page_size]
 
+    UsageDashboardRow:
+      type: object
+      description: |
+        Dashboard 聚合行。维度字段只出现 `group_by` 选中的维度：按日期或状态码含
+        `date`；按模型含 `provider_model_id` 与 `service_model_id`；按密钥含
+        `api_key_id`；按用户含 `user_id`；按分组含 `group_id`；按端点含 `endpoint`。
+        未选中的维度字段不序列化；选中的维度即使取值为 0 或空串也显式序列化（不省略）。
+        `status_code` 行只有 `date`、`endpoint`、`status_code` 与 `request_count`。
+      properties:
+        date:
+          type: string
+          description: 仅 `group_by=date` 或 `group_by=status_code` 时出现，固定 `YYYY-MM-DD` 字符串
+        provider_model_id:
+          type: integer
+          format: uint
+        service_model_id:
+          type: integer
+          format: uint
+        api_key_id:
+          type: integer
+          format: uint
+        user_id:
+          type: integer
+          format: uint
+        group_id:
+          type: integer
+          format: uint
+          description: 0 表示未分组
+        endpoint:
+          type: string
+          description: 仅 `group_by=endpoint` 或 `group_by=status_code` 时出现；空串表示无法归类的流量
+        status_code:
+          type: integer
+          description: 仅 `group_by=status_code` 时出现，为失败请求的 HTTP 状态码
+        request_count:
+          type: integer
+          format: int64
+        success_count:
+          type: integer
+          format: int64
+        failure_count:
+          type: integer
+          format: int64
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        prompt_cache_read_tokens:
+          type: integer
+          format: int64
+        prompt_cache_write_tokens:
+          type: integer
+          format: int64
+        latency_sum_ms:
+          type: integer
+          format: int64
+        timed_requests:
+          type: integer
+          format: int64
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 平台结算币种金额（纳元，十进制字符串）
+
+    UsageDashboardTotals:
+      type: object
+      description: |
+        完整过滤集合的指标求和（不受 `limit`/`offset` 影响）；金额为十进制字符串。
+        `status_code` 分组下按 `daily_usage_errors` 实际存在的字段汇总。
+      properties:
+        request_count:
+          type: integer
+          format: int64
+        success_count:
+          type: integer
+          format: int64
+        failure_count:
+          type: integer
+          format: int64
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        prompt_cache_read_tokens:
+          type: integer
+          format: int64
+        prompt_cache_write_tokens:
+          type: integer
+          format: int64
+        latency_sum_ms:
+          type: integer
+          format: int64
+        timed_requests:
+          type: integer
+          format: int64
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+
+    UsageDashboardResponse:
+      type: object
+      properties:
+        group_by:
+          type: string
+          enum: [date, model, key, user, group, endpoint, status_code]
+        platform_currency:
+          type: string
+          description: 结算币种（取自 `settings.platform_currency`）
+        row_count:
+          type: integer
+          format: int64
+          description: 完整过滤集合的行数（不受 `limit`/`offset` 影响）
+        coverage_start:
+          type: string
+          nullable: true
+          description: 该查询数据表的最早日期（`YYYY-MM-DD`），无数据为 `null`
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageDashboardRow'
+        totals:
+          $ref: '#/components/schemas/UsageDashboardTotals'
+      required: [group_by, platform_currency, row_count, coverage_start, rows, totals]
+
     # ------------------------------------------------------------------
     # 管理面：请求日志
     # ------------------------------------------------------------------
@@ -7045,6 +7276,10 @@ components:
         model:
           type: string
           description: 尽力从请求体解析的模型名，解析失败为空串
+        provider_model_id:
+          type: integer
+          format: uint
+          description: 请求实际使用或最后尝试的上游模型 ID（`ai_model.id`）；与尽力解析请求体得到的 `model` 名称不同。0 表示未采集，或在转发前即被拒绝、未发起任何上游尝试
         api_key_hash:
           type: string
           description: 凭据 token 的 sha256 hex；绝不存明文
@@ -7088,7 +7323,7 @@ components:
         truncated:
           type: boolean
           description: 任一侧正文超过 1 MiB 采集上限被截断
-      required: [id, created_at, method, path, model, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated]
+      required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated]
 
     RequestLogDetail:
       type: object
@@ -7105,6 +7340,10 @@ components:
           type: string
         model:
           type: string
+        provider_model_id:
+          type: integer
+          format: uint
+          description: 请求实际使用或最后尝试的上游模型 ID（`ai_model.id`）；0 表示未采集，或在转发前即被拒绝、未发起任何上游尝试
         api_key_hash:
           type: string
         username:
@@ -7148,7 +7387,7 @@ components:
         response_headers:
           type: string
           description: 白名单响应头的 JSON 对象字符串
-      required: [id, created_at, method, path, model, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated, request_body, response_body, request_headers, response_headers]
+      required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated, request_body, response_body, request_headers, response_headers]
 
     RequestLogs:
       type: object

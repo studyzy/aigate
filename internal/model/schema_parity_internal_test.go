@@ -253,6 +253,21 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"api_key_model_rate_limits": {
 		"uk_api_key_model_rate_limits": {"api_key_id": true, "model_id": true, "deleted_at": true},
 	},
+	"daily_usage_models": {
+		"uk_daily_usage_models": {"date": true, "provider_model_id": true, "service_model_id": true, "endpoint": true},
+	},
+	"daily_usage_keys": {
+		"uk_daily_usage_keys": {"date": true, "api_key_id": true, "endpoint": true},
+	},
+	"daily_usage_users": {
+		"uk_daily_usage_users": {"date": true, "user_id": true, "endpoint": true},
+	},
+	"daily_usage_groups": {
+		"uk_daily_usage_groups": {"date": true, "group_id": true, "endpoint": true},
+	},
+	"daily_usage_errors": {
+		"uk_daily_usage_errors": {"date": true, "endpoint": true, "status_code": true},
+	},
 }
 
 // initSQLUniqueKeys 解析 sql/init.sql 的 UNIQUE KEY 声明（只保留有唯一键的表）。

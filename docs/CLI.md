@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **107** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **108** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz` and `GET /version` — into
-**107** stable commands: one command per exposed endpoint, no workflow orchestration, and no
+**108** stable commands: one command per exposed endpoint, no workflow orchestration, and no
 wrapping of the data-plane `/v1/*` inference endpoints. Response bodies are written to stdout
 verbatim, diagnostics go only to stderr, and exit codes are fixed so shell scripts, `make`,
 and CI can consume the tool directly.
@@ -85,7 +85,7 @@ aigatectl self keys --help             # subgroup: list/get/create/update/delete
 more action token, so those command names have three tokens (e.g. `self usage summary`,
 `self keys list`).
 
-## 3. Command reference (107 commands)
+## 3. Command reference (108 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -200,11 +200,12 @@ endpoint one-to-one. There is no `GET /admin/users/{id}`, so no `users get` comm
 | 104 | `self keys update` | `PUT /api/user/keys/{id}` → PUT `/api/user/keys/{id}` | `aigatectl self keys update --id 1 --data @payload.json` |
 | 105 | `self keys delete` | `DELETE /api/user/keys/{id}` → DELETE `/api/user/keys/{id}` | `aigatectl self keys delete --id 1` |
 | 106 | `self keys usage` | `GET /api/user/keys/{id}/usage` → GET `/api/user/keys/{id}/usage` | `aigatectl self keys usage --id 1` |
-| 107 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
+| 108 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
+| 108 | `usage dashboard` | `GET /admin/usage/dashboard` → GET `/admin/usage/dashboard` | `aigatectl usage dashboard --group-by model` |
 
 `health` is a single-token command (`aigatectl health`) and needs no credentials; every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 107 HTTP commands.
+local commands `version` and `--help` are not counted among these 108 HTTP commands.
 
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
@@ -214,7 +215,7 @@ segments), and `--sub-id` is the trailing integer path parameter (e.g. `target_i
 
 ## 4. Query flags
 
-Only the following 21 commands accept query flags; parameters not declared in the contract
+Only the following 22 commands accept query flags; parameters not declared in the contract
 are never exposed. Flag names use hyphens and are converted to underscores when sent
 (e.g. `--group-by` → `group_by`); values are passed through without business validation.
 
@@ -223,6 +224,7 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `usage export` | `GET /admin/usage/export` | `--format`, `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
 | `usage logs` | `GET /admin/usage/logs` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
 | `usage summary` | `GET /admin/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
+| `usage dashboard` | `GET /admin/usage/dashboard` | `--group-by`, `--start`, `--end`, `--provider-model-id`, `--service-model-id`, `--api-key-id`, `--user-id`, `--group-id`, `--endpoint`, `--sort`, `--order`, `--limit`, `--offset` |
 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` | `--page`, `--page-size` |
 | `calendar list` | `GET /admin/billing-calendar` | `--year` |
 | `rates list` | `GET /admin/currency-rates` | `--from`, `--to` |
@@ -237,21 +239,22 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `self keys delete` | `DELETE /api/user/keys/{id}` | `--user-id` |
 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` | `--user-id` |
 | `self keys usage` | `GET /api/user/keys/{id}/usage` | `--start`, `--end`, `--user-id` |
-| `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
+| `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--provider-model-id`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
 | `mcp list` | `GET /admin/mcp/servers` | `--enabled`, `--keyword` |
 | `guardrail-runs list` | `GET /admin/guardrail-runs` | `--request-id`, `--guardrail-id`, `--action`, `--start`, `--end`, `--page`, `--page-size` |
 | `guardrails templates` | `GET /admin/guardrails/templates` | `--lang` |
 
 Key points:
 
-- `--group-by` appears only on `usage summary` and `self usage summary`.
+- `--group-by` appears on `usage summary`, `usage dashboard`, and `self usage summary`.
 - `--page` / `--page-size` appear on `usage logs`, `self usage logs`, `webhooks deliveries`,
   `request-logs list` and `guardrail-runs list`.
 - `--format` appears only on `usage export`.
+- `--endpoint` / `--sort` / `--order` / `--limit` / `--offset` appear only on `usage dashboard`; `--limit` defaults to 50 (max 500) and `--offset` to 0.
 - `--provider-model-id` and `--service-model-id` are the two model dimensions that replaced
   the retired `--ai-model-id` filter: the former selects by the upstream deployment
   (`ai_model` row with `model_type='up'`), the latter by the downstream name a caller requested
-  (`ai_model` row with `model_type='down'`). They can be combined, and both are offered on every usage command.
+  (`ai_model` row with `model_type='down'`). They can be combined, and both are offered on every usage command; `--provider-model-id` is also offered on `request-logs list`.
 - `--year` (a 4-digit year; omitted means the current business year) appears only on
   `calendar list`; `--from` / `--to` (ISO 4217 codes) appear only on `rates list` and are
   required by the server — omitting one is reported by the gateway as a 400.

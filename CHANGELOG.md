@@ -35,6 +35,25 @@ the updated `sql/init.sql` when upgrading.
 
 ### Added
 
+- **Usage dashboard API and CLI.** New `GET /admin/usage/dashboard` endpoint queries
+  per-dimension daily aggregates (`date`, `model`, `key`, `user`, `group`, `endpoint`,
+  `status_code`) with `start`/`end`, id filters, `endpoint`, `sort`/`order`,
+  `limit`/`offset`, returning rows, totals and `coverage_start`. Five new tables
+  (`daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
+  `daily_usage_errors`) are maintained on the accounting path, and `llm_usage_logs` gains
+  an `endpoint` column. `aigatectl usage dashboard` wraps the endpoint, and MySQL upgrades
+  must run `sql/20261222-usage-dashboard.sql` before upgrading the binary.
+- **Request logs record and filter by upstream provider model.** Every request-log row
+  (SQLite, Elasticsearch and CLS) now carries `provider_model_id`, the `ai_model.id` of
+  the upstream model actually used or last attempted for the request (a routing fallback
+  records the last attempt); `0` means no upstream was attempted — including requests
+  rejected before forwarding — as well as old logs written before this field existed.
+  `model` still holds the requested model name parsed from the request body.
+  `GET /admin/request-logs` accepts `provider_model_id` as an exact integer filter
+  (`0` / absent means no filter), `aigatectl request-logs list` gains
+  `--provider-model-id`, and the WebUI request-log page shows and filters the upstream
+  model.
+
 - **LLM and keyword routing strategies.** Two new auto-routing strategies
   (`category: auto`) join `decision`: `llm` asks a configured upstream chat model
   (`llm_model_id`, an `up` row in the chat protocol family) to pick a candidate and
@@ -105,7 +124,7 @@ the updated `sql/init.sql` when upgrading.
   restore API or UI is included.
 
 - **CLI parity with the control plane.** `aigatectl` now wraps every control-plane
-  operation in `docs/openapi.yaml` — 106 commands, one per admin, user-plane, `/healthz`
+  operation in `docs/openapi.yaml` — 107 commands, one per admin, user-plane, `/healthz`
   and `/version` endpoint. The previously unwrapped endpoints gain commands:
   `guardrails` (12), `guardrail-runs` (2), `mcp` (8), `request-logs` (2),
   `provider-model-groups` (7), `service-models targets-*` (4), `prices correct` (1).

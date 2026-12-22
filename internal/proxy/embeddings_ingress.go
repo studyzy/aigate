@@ -35,6 +35,7 @@ import (
 
 // handleEmbeddings 处理 POST /v1/embeddings。
 func (h *Handler) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/embeddings"))
 	start := time.Now()
 
 	// 1. 密钥鉴权。

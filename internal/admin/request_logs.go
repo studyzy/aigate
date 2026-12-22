@@ -33,6 +33,7 @@ type requestLogRow struct {
 	Method                string    `json:"method"`
 	Path                  string    `json:"path"`
 	Model                 string    `json:"model"`
+	ProviderModelID       uint      `json:"provider_model_id"`
 	APIKeyHash            string    `json:"api_key_hash"`
 	Username              string    `json:"username"`
 	KeyName               string    `json:"key_name"`
@@ -69,18 +70,19 @@ type requestLogListResponse struct {
 // toRequestLogRow 把插件契约行映射为对外 DTO。
 func toRequestLogRow(r *requestlog.Row) requestLogRow {
 	return requestLogRow{
-		ID:         r.ID,
-		CreatedAt:  r.CreatedAt,
-		Method:     r.Method,
-		Path:       r.Path,
-		Model:      r.Model,
-		APIKeyHash: r.APIKeyHash,
-		StatusCode: r.StatusCode,
-		LatencyMS:  r.LatencyMS,
-		TTFTMS:     r.TTFTMS,
-		Stream:     r.Stream,
-		Error:      r.Error,
-		Truncated:  r.Truncated,
+		ID:              r.ID,
+		CreatedAt:       r.CreatedAt,
+		Method:          r.Method,
+		Path:            r.Path,
+		Model:           r.Model,
+		ProviderModelID: r.ProviderModelID,
+		APIKeyHash:      r.APIKeyHash,
+		StatusCode:      r.StatusCode,
+		LatencyMS:       r.LatencyMS,
+		TTFTMS:          r.TTFTMS,
+		Stream:          r.Stream,
+		Error:           r.Error,
+		Truncated:       r.Truncated,
 	}
 }
 
@@ -88,18 +90,19 @@ func toRequestLogRow(r *requestlog.Row) requestLogRow {
 func toRequestLogDetail(e *requestlog.Entry) requestLogDetail {
 	return requestLogDetail{
 		requestLogRow: requestLogRow{
-			ID:         e.ID,
-			CreatedAt:  e.CreatedAt,
-			Method:     e.Method,
-			Path:       e.Path,
-			Model:      e.Model,
-			APIKeyHash: e.APIKeyHash,
-			StatusCode: e.StatusCode,
-			LatencyMS:  e.LatencyMS,
-			TTFTMS:     e.TTFTMS,
-			Stream:     e.Stream,
-			Error:      e.Error,
-			Truncated:  e.Truncated,
+			ID:              e.ID,
+			CreatedAt:       e.CreatedAt,
+			Method:          e.Method,
+			Path:            e.Path,
+			Model:           e.Model,
+			ProviderModelID: e.ProviderModelID,
+			APIKeyHash:      e.APIKeyHash,
+			StatusCode:      e.StatusCode,
+			LatencyMS:       e.LatencyMS,
+			TTFTMS:          e.TTFTMS,
+			Stream:          e.Stream,
+			Error:           e.Error,
+			Truncated:       e.Truncated,
 		},
 		RequestBody:     e.RequestBody,
 		ResponseBody:    e.ResponseBody,
@@ -184,18 +187,19 @@ func handleRequestLogs(store *model.Store, logs requestlog.Reader) http.HandlerF
 			return
 		}
 		q := requestlog.Query{
-			Start:        f.Start,
-			End:          f.End,
-			APIKeyHash:   f.APIKeyHash,
-			Model:        f.Model,
-			Path:         f.Path,
-			StatusCode:   f.StatusCode,
-			Stream:       f.Stream,
-			MinLatencyMS: f.MinLatencyMS,
-			MaxLatencyMS: f.MaxLatencyMS,
-			Q:            f.Q,
-			Page:         f.Page,
-			PageSize:     f.PageSize,
+			Start:           f.Start,
+			End:             f.End,
+			APIKeyHash:      f.APIKeyHash,
+			Model:           f.Model,
+			ProviderModelID: f.ProviderModelID,
+			Path:            f.Path,
+			StatusCode:      f.StatusCode,
+			Stream:          f.Stream,
+			MinLatencyMS:    f.MinLatencyMS,
+			MaxLatencyMS:    f.MaxLatencyMS,
+			Q:               f.Q,
+			Page:            f.Page,
+			PageSize:        f.PageSize,
 		}
 		// api_key_id 优先：经 model 层把密钥 ID 翻译成采集时的 proxy_token_hash；
 		// 与 api_key_hash 同时给出时以 id 的翻译结果为准。

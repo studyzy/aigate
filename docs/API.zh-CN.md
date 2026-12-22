@@ -1952,6 +1952,63 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
   -H "Authorization: Bearer <ADMIN_TOKEN>"
 ```
 
+#### GET /admin/usage/dashboard
+
+按维度查询用量 Dashboard。仅统计已记账且计入配额的请求（含失败）；旧 `summary`/`logs`/`export` 的字段与语义保持不变。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `group_by` | string | `date`（默认）、`model`、`key`、`user`、`group`、`endpoint` 或 `status_code`。 |
+| `start` / `end` | string | `YYYY-MM-DD`，按业务时区解释；`end` 含当日整天；都不传则不限日期；非法日期或 `start > end` 返回 `400`。 |
+| `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | 可选精确过滤；参数出现即过滤，所以显式 `0` 也生效（`group_id=0` 表示未分组，`service_model_id=0` 表示未解析下游模型的流量）；出现但非合法非负整数返回 `400`。 |
+| `endpoint` | string | 可选精确过滤；参数出现即过滤，`endpoint=` 匹配空串（无法归类的流量）。 |
+| `sort` | string | `cost`（默认）、`requests`、`tokens`、`success_rate` 或 `dimension`；`date` 与 `status_code` 固定升序。 |
+| `order` | string | `asc` 或 `desc`（默认）。 |
+| `limit` / `offset` | integer | `limit` 默认 50（上限 500），`offset` 默认 0；两者只影响 `rows`。 |
+
+表选择（单表回答，不支持跨类过滤；如 `group_by=key` 同时带 `group_id` 等组合返回 `400`）：`date` 单独或仅带 `endpoint` 读 `daily_usage_keys`；`date` 带一类实体过滤读该实体日表；`model`/`key`/`user`/`group` 各读其日表；`endpoint` 聚合 `daily_usage_keys`；`status_code` 读 `daily_usage_errors`（仅失败请求）。`totals` 与 `row_count` 始终覆盖完整过滤集合。按 `success_rate` 排序时无请求的行按 `0` 计。
+
+```json
+{
+  "group_by": "model",
+  "platform_currency": "CNY",
+  "row_count": 123,
+  "coverage_start": "2026-09-01",
+  "rows": [
+    {
+      "provider_model_id": 1,
+      "service_model_id": 2,
+      "request_count": 3,
+      "success_count": 2,
+      "failure_count": 1,
+      "prompt_tokens": 120,
+      "completion_tokens": 40,
+      "total_tokens": 160,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "latency_sum_ms": 900,
+      "timed_requests": 3,
+      "cost_platform_nanos": "500000000"
+    }
+  ],
+  "totals": {
+    "request_count": 3,
+    "success_count": 2,
+    "failure_count": 1,
+    "prompt_tokens": 120,
+    "completion_tokens": 40,
+    "total_tokens": 160,
+    "prompt_cache_read_tokens": 0,
+    "prompt_cache_write_tokens": 0,
+    "latency_sum_ms": 900,
+    "timed_requests": 3,
+    "cost_platform_nanos": "500000000"
+  }
+}
+```
+
+每行只包含 `group_by` 选中的维度字段：按日期为 `date`；按模型为 `provider_model_id` 与 `service_model_id`；按密钥为 `api_key_id`；按用户为 `user_id`；按分组为 `group_id`；按端点为 `endpoint`；按状态码为 `date`、`endpoint` 与 `status_code`。未选中的维度字段省略；选中的维度即使值为 `0` 或 `""` 也显式序列化，不省略。`status_code` 的行只有 `date`、`endpoint`、`status_code` 与 `request_count`，其 `totals` 只有 `request_count`。`coverage_start` 是所查数据表的最早日期，无数据时为 `null`。`cost_platform_nanos` 是结算币种纳元的十进制字符串；本接口不返回模型币种。
+
 ### 3.7 全局设置
 
 全局设置以单行存储。
@@ -2415,7 +2472,9 @@ API 里所有金额都是**整数纳元**（字段后缀 `_nanos`），1 纳元 
   `pricing_period` 为 `""`（关闭峰谷计价）时保持 `""`。
 - 平台金额按行上记录的 `fx_rate_micros` 折算（`0` 保持 `0`；同币种 `1e6` 等价于不折算）。
 - 日聚合按每条重算行的新旧差额增量更新已有 `daily_usage_summaries` 行（仅
-  `count_toward_quota=true` 且 `total_tokens > 0` 的行；不新增聚合行）。
+  `count_toward_quota=true` 且 `total_tokens > 0` 的行；不新增聚合行）；同一平台金额
+  差额也会增量更新已有四张派生日报表 `daily_usage_models`、`daily_usage_keys`、
+  `daily_usage_users`、`daily_usage_groups` 的行（缺失的历史派生行跳过，不补插）。
 - 写入 `ai_model_price_corrections` 审计行：规范化前后快照 JSON、`affected_usage_count`、
   `skipped_upstream_count`、`corrected_at`；审计只追加，不随价目/模型删除而删除。
 - 纠错事务提交后，handler 先失效该模型缓存，再在独立事务中执行提交后重同步：重新读取
@@ -2803,7 +2862,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 #### GET /admin/request-logs
 
 请求日志分页列表，按时间倒序。**列表行只含元数据**——不含请求/响应正文，也不含头列；
-完整字段需调 `GET /admin/request-logs/{id}`。13 个筛选参数全部可选、可组合；`0` / 空串
+完整字段需调 `GET /admin/request-logs/{id}`。14 个筛选参数全部可选、可组合；`0` / 空串
 表示「不过滤」。
 
 | 参数 | 类型 | 说明 |
@@ -2812,6 +2871,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 | `api_key_id` | integer | 按密钥过滤。管理面取出该密钥当前的 `proxy_token_hash` 后据此过滤；密钥不存在 → `404 api key not found`。与 `api_key_hash` 同时给出时以 `api_key_id` 为准。 |
 | `api_key_hash` | string | 直接按凭据 sha256 hex 过滤。**密钥 rotate 之后，旧日志只能用本参数查到**，不能用 `api_key_id`。 |
 | `model` | string | 精确匹配从请求体解析出的模型名。 |
+| `provider_model_id` | integer | 按请求实际使用或最后尝试的上游部署行过滤（`ai_model.id`）；转发前被拒绝的请求没有上游尝试，记录为 `0`。与 `model`（从请求体解析出的模型名）不同，它匹配路由选中的具体上游行。 |
 | `path` | string | 精确匹配入口路径，如 `/v1/messages`。 |
 | `status_code` | integer | 精确匹配 HTTP 状态码。 |
 | `stream` | bool | `true` / `false`，只取流式或非流式行。 |
@@ -2828,6 +2888,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
       "method": "POST",
       "path": "/v1/chat/completions",
       "model": "glm-5.1",
+      "provider_model_id": 1,
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "alice",
       "key_name": "prod-key",
@@ -2850,7 +2911,9 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 }
 ```
 
-无匹配时 `logs` 为 `[]`（不会是 `null`）。两种实现返回同一套字段、同一套筛选与分页
+无匹配时 `logs` 为 `[]`（不会是 `null`）。`model` 是从请求体解析出的模型名，
+`provider_model_id` 是请求实际使用或最后尝试的上游 `ai_model.id`；未发起任何上游尝试时为 `0`，
+包括在转发前被拒绝的请求。两种实现返回同一套字段、同一套筛选与分页
 语义。`created_at` 为 UTC；`error` 仅在 `status_code >= 400` 时填状态归类；
 `truncated` 表示正文在 1 MiB 采集上限处被截断。`username` / `key_name` 由管理面按
 `api_key_hash` 关联当前密钥与用户补齐；`prompt_tokens` / `completion_tokens` /
@@ -2878,6 +2941,7 @@ JSON 对象。凭据类头一律不入库。
   "method": "POST",
   "path": "/v1/chat/completions",
       "model": "glm-5.1",
+      "provider_model_id": 1,
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "",
       "key_name": "",

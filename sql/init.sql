@@ -119,6 +119,9 @@ CREATE TABLE IF NOT EXISTS `llm_usage_logs` (
     `service_model_id`          BIGINT UNSIGNED NOT NULL DEFAULT 0,
     `model`                     VARCHAR(191)    NOT NULL DEFAULT '',
     `provider`                  VARCHAR(64)     NOT NULL DEFAULT '',
+    -- endpoint: the data-plane endpoint that served the request (e.g. /v1/chat/completions);
+    -- '' when it cannot be classified. Stored for dashboards only, not exposed by legacy APIs.
+    `endpoint`                  VARCHAR(64)     NOT NULL DEFAULT '',
     `prompt_tokens`             BIGINT          NOT NULL DEFAULT 0,
     `completion_tokens`         BIGINT          NOT NULL DEFAULT 0,
     `total_tokens`              BIGINT          NOT NULL DEFAULT 0,
@@ -174,6 +177,110 @@ CREATE TABLE IF NOT EXISTS `daily_usage_summaries` (
     -- downstream names is two distinct consumptions and must not be merged.
     UNIQUE KEY `uk_daily_usage` (`date`, `user_id`, `api_key_id`, `provider_model_id`, `service_model_id`),
     KEY `idx_daily_usage_summaries_group_id` (`group_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Derived daily rollups per dimension, written only for usage rows that count toward quota.
+-- They serve dashboard reports; daily_usage_summaries remains the quota ledger.
+CREATE TABLE IF NOT EXISTS `daily_usage_models` (
+    `id`                        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `date`                      DATETIME(3)     NOT NULL,
+    `provider_model_id`         BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `service_model_id`          BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `endpoint`                  VARCHAR(64)     NOT NULL DEFAULT '',
+    `request_count`             BIGINT          NOT NULL DEFAULT 0,
+    `success_count`             BIGINT          NOT NULL DEFAULT 0,
+    `failure_count`             BIGINT          NOT NULL DEFAULT 0,
+    `prompt_tokens`             BIGINT          NOT NULL DEFAULT 0,
+    `completion_tokens`         BIGINT          NOT NULL DEFAULT 0,
+    `total_tokens`              BIGINT          NOT NULL DEFAULT 0,
+    `prompt_cache_read_tokens`  BIGINT          NOT NULL DEFAULT 0,
+    `prompt_cache_write_tokens` BIGINT          NOT NULL DEFAULT 0,
+    `latency_sum_ms`            BIGINT          NOT NULL DEFAULT 0,
+    `timed_requests`            BIGINT          NOT NULL DEFAULT 0,
+    `cost_platform_nanos`       BIGINT          NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_daily_usage_models` (`date`, `provider_model_id`, `service_model_id`, `endpoint`),
+    KEY `idx_daily_usage_models_model_date` (`provider_model_id`, `service_model_id`, `date`),
+    KEY `idx_daily_usage_models_date` (`date`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `daily_usage_keys` (
+    `id`                        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `date`                      DATETIME(3)     NOT NULL,
+    `api_key_id`                BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `endpoint`                  VARCHAR(64)     NOT NULL DEFAULT '',
+    `request_count`             BIGINT          NOT NULL DEFAULT 0,
+    `success_count`             BIGINT          NOT NULL DEFAULT 0,
+    `failure_count`             BIGINT          NOT NULL DEFAULT 0,
+    `prompt_tokens`             BIGINT          NOT NULL DEFAULT 0,
+    `completion_tokens`         BIGINT          NOT NULL DEFAULT 0,
+    `total_tokens`              BIGINT          NOT NULL DEFAULT 0,
+    `prompt_cache_read_tokens`  BIGINT          NOT NULL DEFAULT 0,
+    `prompt_cache_write_tokens` BIGINT          NOT NULL DEFAULT 0,
+    `latency_sum_ms`            BIGINT          NOT NULL DEFAULT 0,
+    `timed_requests`            BIGINT          NOT NULL DEFAULT 0,
+    `cost_platform_nanos`       BIGINT          NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_daily_usage_keys` (`date`, `api_key_id`, `endpoint`),
+    KEY `idx_daily_usage_keys_key_date` (`api_key_id`, `date`),
+    KEY `idx_daily_usage_keys_date` (`date`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `daily_usage_users` (
+    `id`                        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `date`                      DATETIME(3)     NOT NULL,
+    `user_id`                   BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `endpoint`                  VARCHAR(64)     NOT NULL DEFAULT '',
+    `request_count`             BIGINT          NOT NULL DEFAULT 0,
+    `success_count`             BIGINT          NOT NULL DEFAULT 0,
+    `failure_count`             BIGINT          NOT NULL DEFAULT 0,
+    `prompt_tokens`             BIGINT          NOT NULL DEFAULT 0,
+    `completion_tokens`         BIGINT          NOT NULL DEFAULT 0,
+    `total_tokens`              BIGINT          NOT NULL DEFAULT 0,
+    `prompt_cache_read_tokens`  BIGINT          NOT NULL DEFAULT 0,
+    `prompt_cache_write_tokens` BIGINT          NOT NULL DEFAULT 0,
+    `latency_sum_ms`            BIGINT          NOT NULL DEFAULT 0,
+    `timed_requests`            BIGINT          NOT NULL DEFAULT 0,
+    `cost_platform_nanos`       BIGINT          NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_daily_usage_users` (`date`, `user_id`, `endpoint`),
+    KEY `idx_daily_usage_users_user_date` (`user_id`, `date`),
+    KEY `idx_daily_usage_users_date` (`date`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `daily_usage_groups` (
+    `id`                        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `date`                      DATETIME(3)     NOT NULL,
+    `group_id`                  BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `endpoint`                  VARCHAR(64)     NOT NULL DEFAULT '',
+    `request_count`             BIGINT          NOT NULL DEFAULT 0,
+    `success_count`             BIGINT          NOT NULL DEFAULT 0,
+    `failure_count`             BIGINT          NOT NULL DEFAULT 0,
+    `prompt_tokens`             BIGINT          NOT NULL DEFAULT 0,
+    `completion_tokens`         BIGINT          NOT NULL DEFAULT 0,
+    `total_tokens`              BIGINT          NOT NULL DEFAULT 0,
+    `prompt_cache_read_tokens`  BIGINT          NOT NULL DEFAULT 0,
+    `prompt_cache_write_tokens` BIGINT          NOT NULL DEFAULT 0,
+    `latency_sum_ms`            BIGINT          NOT NULL DEFAULT 0,
+    `timed_requests`            BIGINT          NOT NULL DEFAULT 0,
+    `cost_platform_nanos`       BIGINT          NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_daily_usage_groups` (`date`, `group_id`, `endpoint`),
+    KEY `idx_daily_usage_groups_group_date` (`group_id`, `date`),
+    KEY `idx_daily_usage_groups_date` (`date`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Failed requests only (non-2xx): request count, no tokens or cost.
+CREATE TABLE IF NOT EXISTS `daily_usage_errors` (
+    `id`            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `date`          DATETIME(3)     NOT NULL,
+    `endpoint`      VARCHAR(64)     NOT NULL DEFAULT '',
+    `status_code`   BIGINT          NOT NULL DEFAULT 0,
+    `request_count` BIGINT          NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_daily_usage_errors` (`date`, `endpoint`, `status_code`),
+    KEY `idx_daily_usage_errors_endpoint_status_date` (`endpoint`, `status_code`, `date`),
+    KEY `idx_daily_usage_errors_date` (`date`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `user_groups` (

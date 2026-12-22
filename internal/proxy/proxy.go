@@ -36,6 +36,7 @@ import (
 	"aigate/internal/provider"
 	"aigate/internal/quota"
 	"aigate/internal/ratelimit"
+	"aigate/internal/requestlog"
 	"aigate/internal/routecache"
 	"aigate/internal/routemetrics"
 )
@@ -264,6 +265,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 }
 
 func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), "/v1/chat/completions"))
 	start := time.Now()
 
 	// 1. 密钥鉴权（哈希查询）。
@@ -371,6 +373,8 @@ func (h *Handler) forwardChatWithFallback(
 		sel.attempted = true
 		// 每次上游尝试开始时计数：失败尝试通常不经过记账点，只能在这里计入。
 		callback.ObserveAttempt(ctx)
+		// 记录本次尝试的目标模型，供请求日志落库（后写覆盖先写）。
+		requestlog.RecordProviderModel(ctx, target.ProviderModelID)
 		// 响应头必须在首字节之前写：流式路线开始写 SSE 之后就没有机会再改了。
 		setFallbackHeader(w, primary, target)
 
@@ -1161,6 +1165,7 @@ func (h *Handler) logUsage(
 		ServiceModelID:  resolved.ServiceModelID,
 		Model:           resolved.ModelID,
 		Provider:        resolved.Provider,
+		Endpoint:        endpointFromContext(ctx),
 		StatusCode:      statusCode,
 		Latency:         int(time.Since(start).Milliseconds()),
 		CreatedAt:       time.Now().UTC(),

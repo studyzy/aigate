@@ -40,8 +40,9 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` 会创建全部表（共 25 张：`users`、`ai_model`、`api_keys`、
-`llm_usage_logs`、`daily_usage_summaries`、`user_groups`、`settings`、`credentials`、
+`sql/init.sql` 会创建全部表（共 30 张：`users`、`ai_model`、`api_keys`、
+`llm_usage_logs`、`daily_usage_summaries`、`daily_usage_models`、`daily_usage_keys`、
+`daily_usage_users`、`daily_usage_groups`、`daily_usage_errors`、`user_groups`、`settings`、`credentials`、
 `webhooks`、`webhook_deliveries`、`response_states`、`ai_model_prices`、
 `ai_model_price_rates`、`ai_model_price_corrections`、`billing_calendar`、`currency_rates`、
 `ai_model_targets`、`api_key_service_models`、
@@ -467,3 +468,18 @@ mysql -u... -p dbname < sql/20261216-auto-service-model.sql # auto_key + uk_serv
 列/索引、不改写已有行，因此升级前路由行为不变；新二进制首次启动时的一次性回填
 （`settings.auto_service_model_backfill_v1`）会为每个既有 `(provider, model_id)` 模型组
 创建一个服务模型、挂上 `auto_created=true` 关联边、名称冲突跳过并告警，然后置位回填标记。
+
+### 用量 Dashboard schema 升级（仅 MySQL）
+
+用量页 Dashboard 能力为 `llm_usage_logs` 增加 `endpoint` 列，并新增五张派生日聚合表
+（`daily_usage_models`、`daily_usage_keys`、`daily_usage_users`、`daily_usage_groups`、
+`daily_usage_errors`）及其索引。**MySQL 升级前请先执行 `sql/20261222-usage-dashboard.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261222-usage-dashboard.sql # endpoint 列 + 五张日聚合表
+```
+
+其中 `ALTER TABLE` 部分仅用于升级且不可重复执行（第二次执行会以 `Duplicate column name`
+报错，这是刻意的）；`CREATE TABLE IF NOT EXISTS` 部分可安全重复执行。SQLite 由启动时
+AutoMigrate 补齐新列与新表。旧二进制兼容新增列（带默认值）。历史用量不会回填到新表；
+跨升级日期的查询用 `coverage_start` 提示部分覆盖。

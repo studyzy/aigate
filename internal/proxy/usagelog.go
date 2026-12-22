@@ -67,8 +67,11 @@ func (w *UsageWriter) Start() {
 			ctx := context.Background()
 			for entry := range w.ch {
 				w.bill(ctx, &entry)
+				detailInserted := false
 				if err := w.store.InsertUsageLog(ctx, &entry); err != nil {
 					slog.Error("write usage log failed", "error", err)
+				} else {
+					detailInserted = true
 				}
 				// 不计配额的用量（auto 路由的决策调用）只留明细、不累加日聚合：
 				// 模型日配额（quota_day）读的正是日聚合表，跳过它即不占模型配额；
@@ -77,8 +80,21 @@ func (w *UsageWriter) Start() {
 				if !entry.CountsTowardQuota() {
 					continue
 				}
-				if err := w.store.UpsertDailyUsage(ctx, &entry); err != nil {
-					slog.Error("upsert daily usage failed", "error", err)
+				// 派生日表按维度（含 endpoint）累加；仅明细落库成功时写入，失败不回滚已落明细，仅记结构化日志。
+				if detailInserted {
+					if err := w.store.UpsertUsageDailyStats(ctx, &entry); err != nil {
+						slog.Error("upsert derived daily usage stats failed",
+							"error", err,
+							"api_key_id", entry.APIKeyID,
+							"endpoint", entry.Endpoint)
+					}
+				}
+				// 旧日汇总表保持原条件（total_tokens>0）与原坐标，不改变既有行为：
+				// 即使明细插入失败也继续尝试写入旧日汇总。
+				if entry.TotalTokens > 0 {
+					if err := w.store.UpsertDailyUsage(ctx, &entry); err != nil {
+						slog.Error("upsert daily usage failed", "error", err)
+					}
 				}
 			}
 		}()
