@@ -11,21 +11,60 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { RequestLogRow } from "@/api/types";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 
 import { RequestLogsPage } from "./index";
 
+const apiState = vi.hoisted(() => ({
+  logs: [] as RequestLogRow[],
+}));
+
 // 只替身网络边界：页面仍走真实的 useQuery / useSearchParams / i18n。
 vi.mock("@/lib/api", () => ({
-  api: vi.fn((path: string) =>
-    path.startsWith("/admin/keys")
-      ? Promise.resolve({ keys: [] })
-      : path === "/admin/settings"
-        ? Promise.resolve({ platform_currency: "CNY" })
-      : Promise.resolve({ logs: [], total: 0, page: 1, page_size: 20 }),
-  ),
+  api: vi.fn((path: string) => {
+    if (path.startsWith("/admin/keys")) return Promise.resolve({ keys: [] });
+    if (path === "/admin/settings") return Promise.resolve({ platform_currency: "CNY" });
+    if (path === "/admin/provider-models") {
+      return Promise.resolve({
+        models: [{ id: 42, model_id: "gpt-4", model_name: "GPT-4" }],
+      });
+    }
+    return Promise.resolve({
+      logs: apiState.logs,
+      total: apiState.logs.length,
+      page: 1,
+      page_size: 20,
+    });
+  }),
 }));
+
+function logRow(overrides: Partial<RequestLogRow> = {}): RequestLogRow {
+  return {
+    id: "row-1",
+    created_at: "2026-12-22T10:00:00Z",
+    method: "POST",
+    path: "/v1/chat/completions",
+    model: "gpt-4",
+    api_key_hash: "hash",
+    username: "alice",
+    key_name: "default",
+    prompt_tokens: 10,
+    completion_tokens: 5,
+    prompt_cache_read_tokens: 0,
+    cost_platform_nanos: "0",
+    provider: "openai",
+    ttft_ms: 5,
+    status_code: 200,
+    latency_ms: 20,
+    stream: true,
+    error: "",
+    truncated: false,
+    provider_model_id: 0,
+    ...overrides,
+  };
+}
 
 function renderPage(initialEntries: string[] = ["/request-logs"]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -49,6 +88,7 @@ describe("RequestLogsPage", () => {
   beforeEach(() => {
     setLang("en");
     vi.mocked(api).mockClear();
+    apiState.logs = [];
   });
 
   it("renders and requests the first page of logs", async () => {
@@ -108,5 +148,26 @@ describe("RequestLogsPage", () => {
     expect(end).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
     const delta = Date.parse(end) - Date.parse(start);
     expect(Math.abs(delta - 7 * 86400000)).toBeLessThan(2 * 3600000);
+  });
+
+  it("filters request logs by upstream model id and resets the page", async () => {
+    renderPage(["/request-logs?page=3"]);
+
+    fireEvent.change(screen.getByLabelText("Upstream model ID"), { target: { value: "42" } });
+
+    await waitFor(() => {
+      expect(api).toHaveBeenCalledWith(expect.stringContaining("provider_model_id=42&page=1"));
+    });
+  });
+
+  it("shows the resolved upstream model name and a dash when there is none", async () => {
+    apiState.logs = [
+      logRow({ id: "row-1", provider_model_id: 42 }),
+      logRow({ id: "row-2", provider_model_id: 0 }),
+    ];
+    renderPage();
+
+    expect(await screen.findByText("GPT-4 (#42)")).toBeTruthy();
+    expect(screen.getByText("—")).toBeTruthy();
   });
 });

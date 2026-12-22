@@ -614,6 +614,7 @@ export interface RequestLogRow {
   prompt_cache_read_tokens: number;
   cost_platform_nanos: string;
   provider: string;
+  provider_model_id: number;
   ttft_ms: number;
   status_code: number;
   latency_ms: number;
@@ -637,13 +638,14 @@ export interface RequestLogsResponse {
   page_size: number;
 }
 
-/** 列表接口的 13 个查询参数；页面把它们放在 URL search params 里，取值均为字符串。 */
+/** 列表接口的 14 个查询参数；页面把它们放在 URL search params 里，取值均为字符串。 */
 export interface RequestLogFilter {
   start?: string;
   end?: string;
   api_key_id?: string;
   api_key_hash?: string;
   model?: string;
+  provider_model_id?: string;
   path?: string;
   status_code?: string;
   stream?: string;
