@@ -20,10 +20,13 @@ package proxy
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"aigate/internal/httpx"
@@ -36,8 +39,13 @@ const (
 	defaultOutputReserve = 1024
 	// msgUpstreamRateLimit 是上游桶超限的统一对外英文文案（不区分 rpm/tpm）。
 	msgUpstreamRateLimit = "Upstream model rate limit exceeded"
+	// msgMaxParallelRequests 是并发上限拒绝的统一对外英文文案。
+	msgMaxParallelRequests = "Max parallel requests exceeded"
 
-	// 三组 scope 的类别标识，由 Decision.Class 原样回传用于挑选 429 文案。
+	// 各层 scope 的类别标识，由 Decision.Class 原样回传用于挑选 429 文案。
+	rateLimitClassOrg      = "org"
+	rateLimitClassGroup    = "group"
+	rateLimitClassUser     = "user"
 	rateLimitClassKey      = "key"
 	rateLimitClassKeyModel = "key-model"
 	rateLimitClassUpstream = "upstream"
@@ -75,9 +83,87 @@ type rateLimitState struct {
 	limiter     ratelimit.Limiter
 	key         *rateLimitLease
 	upstream    *rateLimitLease
+	parallel    *parallelLease
 	reserved    int64
 	keySettled  bool
 	transferred bool
+}
+
+// parallelLease 是一次请求持有的并发租约：scopes 为占用的桶，leaseID 为请求标识，
+// stop 用于释放时停止续约心跳。
+type parallelLease struct {
+	scopes      []ratelimit.ParallelScope
+	leaseID     string
+	stop        chan struct{}
+	stopOnce    sync.Once
+	releaseOnce sync.Once
+}
+
+// newParallelLease 构造并发租约并初始化心跳停止通道（发布到状态前即就绪）。
+func newParallelLease(scopes []ratelimit.ParallelScope, leaseID string) *parallelLease {
+	return &parallelLease{scopes: scopes, leaseID: leaseID, stop: make(chan struct{})}
+}
+
+// startRefresh 启动并发租约的定期续约，间隔为 ParallelLeaseTTL/3，使用独立超时 ctx。
+func (l *parallelLease) startRefresh(limiter ratelimit.Limiter) {
+	if l == nil || limiter == nil {
+		return
+	}
+	interval := ratelimit.ParallelLeaseTTL / 3
+	if interval <= 0 {
+		interval = time.Second
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-l.stop:
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
+				if err := limiter.RefreshParallel(ctx, l.scopes, l.leaseID, time.Now()); err != nil {
+					slog.Warn("parallel rate limit refresh failed", "error", err, "scopes", len(l.scopes))
+				}
+				cancel()
+			}
+		}
+	}()
+}
+
+// stopRefresh 关闭心跳通道（幂等）。
+func (l *parallelLease) stopRefresh() {
+	if l == nil {
+		return
+	}
+	l.stopOnce.Do(func() { close(l.stop) })
+}
+
+// release 停止心跳并释放并发租约（幂等）；limiter 为 nil 时仅停止心跳。
+func (l *parallelLease) release(limiter ratelimit.Limiter) {
+	if l == nil {
+		return
+	}
+	l.releaseOnce.Do(func() {
+		l.stopRefresh()
+		if limiter == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
+		defer cancel()
+		if err := limiter.ReleaseParallel(ctx, l.scopes, l.leaseID); err != nil {
+			slog.Warn("parallel rate limit release failed", "error", err, "scopes", len(l.scopes))
+		}
+	})
+}
+
+// setParallel 登记已占用的并发租约并启动续约心跳。
+func (s *rateLimitState) setParallel(l *parallelLease) {
+	s.mu.Lock()
+	s.parallel = l
+	limiter := s.limiter
+	s.mu.Unlock()
+	l.startRefresh(limiter)
 }
 
 // reserve 返回本次请求只算一次的 TPM 预留量（密钥准入与所有上游尝试复用）。
@@ -129,9 +215,12 @@ func (s *rateLimitState) settle(providerModelID uint, actual int64) {
 	if s.upstream != nil && s.upstream.providerModelID == providerModelID {
 		upstream, s.upstream = s.upstream, nil
 	}
+	parallel := s.parallel
+	s.parallel = nil
 	s.mu.Unlock()
 	s.settleLease(key, actual)
 	s.settleLease(upstream, actual)
+	parallel.release(s.limiter)
 }
 
 // refundUnsettled 是处理函数 / goroutine 的 defer 兜底：未结算租约按实际用量 0 全额退回。
@@ -156,9 +245,12 @@ func (s *rateLimitState) refundUnsettledLocked(force bool) {
 	}
 	key, upstream := s.key, s.upstream
 	s.key, s.upstream = nil, nil
+	parallel := s.parallel
+	s.parallel = nil
 	s.mu.Unlock()
 	s.settleLease(key, 0)
 	s.settleLease(upstream, 0)
+	parallel.release(s.limiter)
 }
 
 // transfer 把结算所有权交给后台任务（background 分支建行成功后调用）。
@@ -228,6 +320,103 @@ func keyScopes(key *model.APIKey, row *model.APIKeyModelRateLimit, serviceModelI
 		add(ratelimit.TPM, modelBase+":tpm", rateLimitClassKeyModel, row.TPMLimit)
 	}
 	return scopes
+}
+
+// rateLimitHierarchy 是一次请求从站点 / 分组 / 用户三层读取到的限流上限。
+// 某层读取失败或无记录时保持零值，该层视为不限（跳过，不阻断请求）。
+type rateLimitHierarchy struct {
+	orgRPM, orgTPM, orgParallel       int
+	groupRPM, groupTPM, groupParallel int
+	userRPM, userTPM, userParallel    int
+}
+
+// loadRateLimitHierarchy 读取 Org（settings）、分组与用户三层的限流配置；
+// 读取失败或无记录仅告警并跳过该层级。
+func (h *Handler) loadRateLimitHierarchy(ctx context.Context, key *model.APIKey) rateLimitHierarchy {
+	var hierarchy rateLimitHierarchy
+	settings, err := h.store.GetSettings(ctx)
+	if err != nil {
+		slog.Warn("load org rate limits failed", "error", err)
+	} else {
+		hierarchy.orgRPM = settings.GlobalRPMLimit
+		hierarchy.orgTPM = settings.GlobalTPMLimit
+		hierarchy.orgParallel = settings.GlobalMaxParallelRequests
+	}
+	if key.GroupID > 0 {
+		group, err := h.store.GetGroup(ctx, key.GroupID)
+		if err != nil {
+			slog.Warn("load group rate limits failed", "error", err, "group_id", key.GroupID)
+		} else {
+			hierarchy.groupRPM = group.RPMLimit
+			hierarchy.groupTPM = group.TPMLimit
+			hierarchy.groupParallel = group.MaxParallelRequests
+		}
+	}
+	if key.UserID > 0 {
+		user, err := h.store.GetUserByID(ctx, key.UserID)
+		if err != nil {
+			slog.Warn("load user rate limits failed", "error", err, "user_id", key.UserID)
+		} else {
+			hierarchy.userRPM = user.RPMLimit
+			hierarchy.userTPM = user.TPMLimit
+			hierarchy.userParallel = user.MaxParallelRequests
+		}
+	}
+	return hierarchy
+}
+
+// hierarchyScopes 构造 Org → 分组 → 用户三层的 RPM/TPM scope；Limit<=0 的桶不生成。
+func hierarchyScopes(key *model.APIKey, h rateLimitHierarchy) []ratelimit.Scope {
+	var scopes []ratelimit.Scope
+	add := func(kind ratelimit.Kind, bucket, class string, limit int) {
+		if limit > 0 {
+			scopes = append(scopes, ratelimit.Scope{Kind: kind, Key: bucket, Limit: limit, Class: class})
+		}
+	}
+	add(ratelimit.RPM, "org:rpm", rateLimitClassOrg, h.orgRPM)
+	add(ratelimit.TPM, "org:tpm", rateLimitClassOrg, h.orgTPM)
+	if key.GroupID > 0 {
+		base := "group:" + strconv.FormatUint(uint64(key.GroupID), 10)
+		add(ratelimit.RPM, base+":rpm", rateLimitClassGroup, h.groupRPM)
+		add(ratelimit.TPM, base+":tpm", rateLimitClassGroup, h.groupTPM)
+	}
+	if key.UserID > 0 {
+		base := "user:" + strconv.FormatUint(uint64(key.UserID), 10)
+		add(ratelimit.RPM, base+":rpm", rateLimitClassUser, h.userRPM)
+		add(ratelimit.TPM, base+":tpm", rateLimitClassUser, h.userTPM)
+	}
+	return scopes
+}
+
+// hierarchyParallelScopes 构造 Org → 分组 → 用户 → 密钥四层的并发 scope，仅含 Limit>0。
+func hierarchyParallelScopes(key *model.APIKey, h rateLimitHierarchy) []ratelimit.ParallelScope {
+	var scopes []ratelimit.ParallelScope
+	add := func(bucket, class string, limit int) {
+		if limit > 0 {
+			scopes = append(scopes, ratelimit.ParallelScope{Key: bucket, Limit: limit, Class: class})
+		}
+	}
+	add("org:parallel", rateLimitClassOrg, h.orgParallel)
+	if key.GroupID > 0 {
+		add("group:"+strconv.FormatUint(uint64(key.GroupID), 10)+":parallel", rateLimitClassGroup, h.groupParallel)
+	}
+	if key.UserID > 0 {
+		add("user:"+strconv.FormatUint(uint64(key.UserID), 10)+":parallel", rateLimitClassUser, h.userParallel)
+	}
+	add("key:"+strconv.FormatUint(uint64(key.ID), 10)+":parallel", rateLimitClassKey, key.MaxParallelRequests)
+	return scopes
+}
+
+var parallelLeaseSeq atomic.Uint64
+
+// newParallelLeaseID 生成一次请求的并发租约标识；随机源不可用时退化为时间戳+序号。
+func newParallelLeaseID() string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return "lease-" + hex.EncodeToString(b[:])
+	}
+	return "lease-" + strconv.FormatInt(time.Now().UnixNano(), 10) + "-" +
+		strconv.FormatUint(parallelLeaseSeq.Add(1), 10)
 }
 
 // upstreamRPMKey 返回上游模型 RPM 桶的 key（与 enforcement / 用量查询一致）。
@@ -388,10 +577,12 @@ func (h *Handler) lookupKeyModelRateLimit(ctx context.Context, keyID, serviceMod
 // selectedTPM 由调用方显式传入；路由预过滤阶段尚无选中项时传 0（选中候选的上限已包含在
 // candidates 中），保证与准入阶段使用同一组上限。
 func reserveTokenLimits(
-	keyTPM, selectedTPM int, row *model.APIKeyModelRateLimit, candidates []model.Candidate,
+	keyTPM, selectedTPM int, hierarchy rateLimitHierarchy,
+	row *model.APIKeyModelRateLimit, candidates []model.Candidate,
 ) []int {
-	limits := make([]int, 0, 4+len(candidates))
-	limits = append(limits, keyTPM, selectedTPM)
+	limits := make([]int, 0, 7+len(candidates))
+	limits = append(limits, keyTPM, selectedTPM,
+		hierarchy.orgTPM, hierarchy.groupTPM, hierarchy.userTPM)
 	if row != nil {
 		limits = append(limits, row.TPMLimit)
 	}
@@ -412,12 +603,19 @@ func (h *Handler) routingTPMReserve(
 	kind IngressKind,
 ) int64 {
 	row := h.lookupKeyModelRateLimit(ctx, key.ID, serviceModelID)
-	return reserveTokensFor(kind, reqBody, reserveTokenLimits(key.TPMLimit, 0, row, candidates)...)
+	hierarchy := h.loadRateLimitHierarchy(ctx, key)
+	return reserveTokensFor(kind, reqBody, reserveTokenLimits(key.TPMLimit, 0, hierarchy, row, candidates)...)
 }
 
 // rateLimitMessage 按命中的 scope 类别与维度生成对外英文文案。
 func rateLimitMessage(class string, kind ratelimit.Kind) string {
 	switch class {
+	case rateLimitClassOrg:
+		return "Org rate limit exceeded (" + string(kind) + ")"
+	case rateLimitClassGroup:
+		return "Group rate limit exceeded (" + string(kind) + ")"
+	case rateLimitClassUser:
+		return "User rate limit exceeded (" + string(kind) + ")"
 	case rateLimitClassKey:
 		return "Key rate limit exceeded (" + string(kind) + ")"
 	case rateLimitClassKeyModel:
@@ -462,25 +660,45 @@ func (h *Handler) admitKeyRateLimit(
 	if h.rateLimiter == nil {
 		return st, true
 	}
+	hierarchy := h.loadRateLimitHierarchy(r.Context(), key)
+	parallelScopes := hierarchyParallelScopes(key, hierarchy)
+	var parallel *parallelLease
+	if len(parallelScopes) > 0 {
+		leaseID := newParallelLeaseID()
+		d, err := h.rateLimiter.AcquireParallel(r.Context(), parallelScopes, leaseID, time.Now())
+		switch {
+		case err != nil:
+			slog.Warn("parallel rate limit acquire failed", "error", err, "key_id", key.ID)
+		case !d.Allowed:
+			h.writeRateLimitExceeded(w, r, msgMaxParallelRequests, time.Second)
+			return nil, false
+		default:
+			parallel = newParallelLease(parallelScopes, leaseID)
+		}
+	}
 	// 按模型配置读取失败视为「该模型未配置限流」，不阻断请求。
 	row := h.lookupKeyModelRateLimit(r.Context(), key.ID, resolved.ServiceModelID)
-	// 预留量取本次请求可触达的全部 TPM 上限最小值（密钥、密钥模型、选中上游、候选上游）。
+	// 预留量取本次请求可触达的全部 TPM 上限最小值（层级、密钥、密钥模型、选中与候选上游）。
 	st.setReserved(reserveTokensFor(kind, reqBody,
-		reserveTokenLimits(key.TPMLimit, resolved.TPMLimit, row, resolved.Candidates)...))
-	scopes := keyScopes(key, row, resolved.ServiceModelID)
+		reserveTokenLimits(key.TPMLimit, resolved.TPMLimit, hierarchy, row, resolved.Candidates)...))
+	scopes := append(hierarchyScopes(key, hierarchy), keyScopes(key, row, resolved.ServiceModelID)...)
 	if len(scopes) == 0 {
+		st.setParallel(parallel)
 		return st, true
 	}
 	d, err := h.rateLimiter.Reserve(r.Context(), scopes, int(st.reserve()), time.Now())
 	if err != nil {
 		slog.Warn("key rate limit reserve failed", "error", err, "key_id", key.ID)
+		parallel.release(h.rateLimiter)
 		return st, true
 	}
 	if !d.Allowed {
+		parallel.release(h.rateLimiter)
 		h.writeRateLimitExceeded(w, r, rateLimitMessage(d.Class, d.Kind), d.RetryAfter)
 		return nil, false
 	}
 	st.setKey(&rateLimitLease{scopes: scopes, reserved: st.reserve()})
+	st.setParallel(parallel)
 	return st, true
 }
 

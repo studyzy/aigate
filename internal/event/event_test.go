@@ -41,12 +41,16 @@ func TestGuardrailEventConstants(t *testing.T) {
 	seen := map[string]bool{}
 	for _, typ := range []string{
 		TypeGuardrailBlocked, TypeGuardrailFlagged, TypeGuardrailError,
-		TypeRequestCompleted, TypeQuotaExceeded, TypeKeyDisabled, TypeKeyExpired,
+		TypeRequestCompleted, TypeQuotaExceeded, TypeQuotaSoftExceeded,
+		TypeKeyDisabled, TypeKeyExpired,
 	} {
 		if seen[typ] {
 			t.Fatalf("事件类型重复: %q", typ)
 		}
 		seen[typ] = true
+	}
+	if TypeQuotaSoftExceeded != "quota.soft_exceeded" {
+		t.Fatalf("TypeQuotaSoftExceeded = %q, want %q", TypeQuotaSoftExceeded, "quota.soft_exceeded")
 	}
 }
 

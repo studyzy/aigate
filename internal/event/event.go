@@ -36,6 +36,8 @@ const (
 	TypeRequestCompleted = "request.completed"
 	// TypeQuotaExceeded 请求因配额超限被拒绝。
 	TypeQuotaExceeded = "quota.exceeded"
+	// TypeQuotaSoftExceeded 请求达到软预算阈值（同一规则同一窗口只发一次）。
+	TypeQuotaSoftExceeded = "quota.soft_exceeded"
 	// TypeKeyDisabled 密钥被管理面禁用或删除。
 	TypeKeyDisabled = "key.disabled"
 	// TypeKeyExpired 密钥首次因过期被数据面拒绝（同一有效期内只发一次）。
