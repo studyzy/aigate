@@ -14,41 +14,71 @@
 package provider
 
 import (
+	"net/url"
 	"strings"
 
 	"aigate/internal/protocol"
 )
 
-// 三种对话协议共用的上游端点路径（base 已去掉尾 / 与末尾 /v1 段）。
+// 三种对话协议在归一 base 后的协议尾路径。
 const (
-	chatCompletionsPath = "/v1/chat/completions"
-	chatResponsesPath   = "/v1/responses"
-	chatMessagesPath    = "/v1/messages"
+	chatCompletionsPath = "/chat/completions"
+	chatResponsesPath   = "/responses"
+	chatMessagesPath    = "/messages"
 )
 
 // NormalizeChatBaseURL 归一三种对话协议的共享 base URL：
-// 去掉尾 / 与末尾 /v1 段（例如 https://host/v1/ → https://host）。
-// 上游可能把 /v1 配进 BaseUrl 也可能只配 host，归一后由 ChatEndpoint 统一补齐。
+// 去掉尾 /；若路径以版本段 /v<数字> 结尾（如 /v1、/v4）则保留该版本段，
+// 否则补上 /v1。返回的 base 可直接拼接协议尾路径。
 func NormalizeChatBaseURL(raw string) string {
-	return strings.TrimSuffix(strings.TrimRight(raw, "/"), "/v1")
+	base := strings.TrimRight(raw, "/")
+	if hasVersionSegment(base) {
+		return base
+	}
+	return base + "/v1"
+}
+
+// hasVersionSegment 报告 raw 的路径是否以 /v<数字> 结尾。
+func hasVersionSegment(raw string) bool {
+	path := raw
+	if parsed, err := url.Parse(raw); err == nil {
+		path = parsed.Path
+	}
+	idx := strings.LastIndex(path, "/")
+	if idx < 0 {
+		return false
+	}
+	segment := path[idx+1:]
+	if len(segment) < 2 || segment[0] != 'v' {
+		return false
+	}
+	for _, r := range segment[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ChatEndpoint 按协议返回对话上游端点：
-//   - openai-completions → <base>/v1/chat/completions
-//   - openai-responses   → <base>/v1/responses
-//   - anthropic-messages → <base>/v1/messages
+//   - openai-completions → <base>/chat/completions
+//   - openai-responses   → <base>/responses
+//   - anthropic-messages → <base>/messages
 //
-// 未知协议返回空串，调用方需自行兜底，避免拼出相对 URL 发往上游。
+// <base> 经 NormalizeChatBaseURL 归一：裸 host 或无版本前缀会补 /v1，
+// 已带 /v<数字> 版本段则直接沿用。未知协议返回空串，调用方需自行兜底，
+// 避免拼出相对 URL 发往上游。
 func ChatEndpoint(rawBaseURL, protocolType string) string {
-	base := NormalizeChatBaseURL(rawBaseURL)
+	var tail string
 	switch protocolType {
 	case protocol.TypeOpenAICompletions:
-		return base + chatCompletionsPath
+		tail = chatCompletionsPath
 	case protocol.TypeOpenAIResponses:
-		return base + chatResponsesPath
+		tail = chatResponsesPath
 	case protocol.TypeAnthropicMessages:
-		return base + chatMessagesPath
+		tail = chatMessagesPath
 	default:
 		return ""
 	}
+	return NormalizeChatBaseURL(rawBaseURL) + tail
 }

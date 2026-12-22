@@ -1178,7 +1178,7 @@ curl -X PUT http://127.0.0.1:8080/admin/provider-models/1 \
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `model_type` | string，必填 | `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images` 或 `cohere-rerank`。 |
-| `url` | string，必填 | 与 `model.url` 语义一致；三种对话协议共用 BaseUrl（自动去掉末尾 `/` 与 `/v1` 段），`gemini-generate-content` 是带 `/v1beta` 的 base。 |
+| `url` | string，必填 | 与 `model.url` 语义一致；三种对话协议共用 BaseUrl（去掉末尾 `/`；路径以 `/v1`、`/v4` 等版本段结尾时保留该段并直接拼协议尾路径，否则先补 `/v1`），`gemini-generate-content` 是带 `/v1beta` 的 base。 |
 | `api_key` | string，可选 | 直接使用（适用于尚未落库的新密钥）；保留兼容。 |
 | `credential_id` | number，可选 | 改用已保存凭据的第一个 header 密钥；`0` 表示不使用凭据。 |
 
@@ -1223,7 +1223,7 @@ OpenAI / Anthropic / Gemini 的老形状，把各路别名归一到这一套字�
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `url` | string，必填 | 上游 BaseUrl。三种对话协议共用同一 BaseUrl；探测前会去掉末尾 `/` 与末尾 `/v1` 段。 |
+| `url` | string，必填 | 上游 BaseUrl。三种对话协议共用同一 BaseUrl；会去掉末尾 `/`，保留 `/v1`、`/v4` 等版本段，没有版本段时补 `/v1`。 |
 | `api_key` | string，可选 | 尚未落库的临时明文密钥；与 `credential_id` 同时给出时以它为准。 |
 | `credential_id` | number，可选 | 改用已保存凭据的第一个 header 密钥；`0` 表示不使用凭据。 |
 
@@ -3645,14 +3645,14 @@ MCP 面沿用 `401 missing API key` / `401 invalid API key`，并增加
 
 `ai_model.protocol_type`（`up` 行的协议集合，管理 API 字段为 `protocol_types`）里的值决定 `url` 如何拼接。
 三种对话协议（`openai-completions`、`openai-responses`、`anthropic-messages`）共用同一个 BaseUrl：
-拼接前先去掉 `url` 末尾的 `/` 以及末尾的 `/v1` 段，再追加固定路径，因此带不带 `/v1` 的写法等价。
+会先去掉 `url` 末尾的 `/`；若路径以版本段 `/v<数字>`（如 `/v1`、`/v4`）结尾，则保留该段并直接追加协议尾路径，否则先补 `/v1` 再追加。
 其它协议族的拼接方式保持不变：
 
 | `protocol_types` 中的值 | `url` 应写成 | 网关实际请求的地址 |
 |--------------|--------------|--------------------|
-| `openai-completions` | `<host>` 或 `<host>/v1` | `<base>/v1/chat/completions` |
-| `openai-responses` | `<host>` 或 `<host>/v1` | `<base>/v1/responses` |
-| `anthropic-messages` | `<host>` 或 `<host>/v1` | `<base>/v1/messages` |
+| `openai-completions` | `<host>` 或 `<host>/v<数字>` | `<host>/v1/chat/completions` 或 `<host>/v<数字>/chat/completions` |
+| `openai-responses` | `<host>` 或 `<host>/v<数字>` | `<host>/v1/responses` 或 `<host>/v<数字>/responses` |
+| `anthropic-messages` | `<host>` 或 `<host>/v<数字>` | `<host>/v1/messages` 或 `<host>/v<数字>/messages` |
 | `openai-decisions` | `<host>/v1` | `<url>/decisions` |
 | `systemone` | `<host>/v1` | `<url>/systemone` |
 | `gemini-generate-content` | `https://generativelanguage.googleapis.com/v1beta` | `<url>/models/{model}:generateContent`（流式 `<url>/models/{model}:streamGenerateContent?alt=sse`） |
@@ -3660,10 +3660,11 @@ MCP 面沿用 `401 missing API key` / `401 invalid API key`，并增加
 | `openai-images` | `<host>/v1` | `<url>/images/generations` |
 | `cohere-rerank` | `<host>/v1` | `<url>/rerank` |
 
-三种对话协议的 `url` 末尾斜杠与末尾 `/v1` 会被去掉后再拼接。因此
+三种对话协议都会去掉 `url` 末尾斜杠；路径以版本段 `/v<数字>` 结尾时直接追加协议尾路径（`/chat/completions`、`/responses`、`/messages`），否则先补 `/v1`。因此
 `https://api.openai.com/v1` 与 `https://api.openai.com` 配 `openai-responses` 都请求
-`https://api.openai.com/v1/responses`。`protocol_types` 为空或未知取值时按 `openai-completions` 处理
-（兼容历史数据）；新建模型建议显式填写。
+`https://api.openai.com/v1/responses`，`https://open.bigmodel.cn/api/paas/v4` 配 `openai-completions` 请求
+`https://open.bigmodel.cn/api/paas/v4/chat/completions`。`protocol_types` 为空、含未知取值或格式非法时协议集合为空，
+该行不会成为任何请求的候选；新建模型建议显式填写。
 
 #### Gemini 上游（`gemini-generate-content`）的限制
 

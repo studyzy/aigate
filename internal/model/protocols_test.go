@@ -63,6 +63,8 @@ func TestProtocolListValueAndScan(t *testing.T) {
 		{name: "legacy bare string", src: "openai-completions"},
 		{name: "empty bytes", src: []byte{}},
 		{name: "non-string JSON array", src: `[1,2]`},
+		{name: "unknown protocol array", src: `["unknown-protocol"]`},
+		{name: "mixed family array", src: `["openai-completions","openai-embeddings"]`},
 		{name: "unsupported type", src: 42},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,6 +76,17 @@ func TestProtocolListValueAndScan(t *testing.T) {
 				t.Fatalf("Scan(%#v) = %#v, want empty list", tc.src, got)
 			}
 		})
+	}
+}
+
+func TestProtocolListScanNormalizesValidArray(t *testing.T) {
+	var got model.ProtocolList
+	if err := got.Scan(`[" openai-completions ", "openai-responses"]`); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	want := model.ProtocolList{model.ModelTypeResponses, model.ModelTypeOpenAI}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Scan = %#v, want normalized %#v", got, want)
 	}
 }
 

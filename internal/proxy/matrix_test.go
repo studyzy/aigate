@@ -99,7 +99,8 @@ type matrixUpstream struct {
 	// apiModel 把 mock 地址换算成该协议在 ai_model.url 里应填的值。
 	//
 	// 关键约定：三种对话协议的配置 URL 可以带也可以不带 /v1，provider 统一归一
-	// （去掉尾 / 与末尾 /v1 段后补齐协议路径 /v1/<path>）。ai_model.url 按各自约定填写：
+	// （去掉尾 /；路径以 /v<数字> 版本段结尾时直接拼协议尾路径，否则补 /v1 再拼）。
+	// ai_model.url 按各自约定填写：
 	// openai-completions / openai-responses 带 /v1，anthropic-messages 填 host。
 	// mock 的路径就是归一后的最终路径；归一写错（例如多塞一个 /v1）会让请求落到
 	// /v1/v1/...，mock 回 404，该格立刻变红——这正是本用例要暴露的路径错位。

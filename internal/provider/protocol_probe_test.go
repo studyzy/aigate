@@ -90,6 +90,7 @@ func TestProbeChatProtocols(t *testing.T) {
 		{http.StatusUnauthorized, true, false},
 		{http.StatusTooManyRequests, true, false},
 		{http.StatusNotFound, false, false},
+		{http.StatusMethodNotAllowed, false, false},
 		{http.StatusNotImplemented, false, false},
 		{http.StatusInternalServerError, false, true},
 	}

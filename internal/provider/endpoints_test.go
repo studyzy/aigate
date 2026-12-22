@@ -20,28 +20,32 @@ import (
 	"aigate/internal/provider"
 )
 
-// TestChatEndpoint 验证三种对话协议的端点拼接：先去掉尾 / 与末尾 /v1 段，
-// 再按协议补上 /v1/<path>，避免上游多配或少配 /v1 时拼出重复或缺失的路径。
+// TestChatEndpoint 验证三种对话协议的端点拼接：去掉尾 /；路径以版本段 /v<数字>
+// 结尾时直接追加协议尾路径，否则补 /v1 再追加，避免拼出重复或缺失的版本段。
 func TestChatEndpoint(t *testing.T) {
 	bases := []struct {
 		name     string
 		raw      string
 		wantBase string
 	}{
-		{name: "bare", raw: "https://api.example.com", wantBase: "https://api.example.com"},
-		{name: "trailing slash", raw: "https://api.example.com/", wantBase: "https://api.example.com"},
-		{name: "with v1", raw: "https://api.example.com/v1", wantBase: "https://api.example.com"},
-		{name: "with v1 and trailing slash", raw: "https://api.example.com/v1/", wantBase: "https://api.example.com"},
-		{name: "nested prefix with v1", raw: "https://api.example.com/openai/v1", wantBase: "https://api.example.com/openai"},
+		{name: "bare host", raw: "https://api.example.com", wantBase: "https://api.example.com/v1"},
+		{name: "trailing slash", raw: "https://api.example.com/", wantBase: "https://api.example.com/v1"},
+		{name: "with v1", raw: "https://api.example.com/v1", wantBase: "https://api.example.com/v1"},
+		{name: "with v1 and trailing slash", raw: "https://api.example.com/v1/", wantBase: "https://api.example.com/v1"},
+		{name: "with v4", raw: "https://open.bigmodel.cn/api/paas/v4", wantBase: "https://open.bigmodel.cn/api/paas/v4"},
+		{name: "with v4 and trailing slash", raw: "https://open.bigmodel.cn/api/paas/v4/", wantBase: "https://open.bigmodel.cn/api/paas/v4"},
+		{name: "bare prefix", raw: "https://api.example.com/openai", wantBase: "https://api.example.com/openai/v1"},
+		{name: "nested prefix with v1", raw: "https://api.example.com/openai/v1", wantBase: "https://api.example.com/openai/v1"},
+		{name: "host named v1", raw: "https://v1", wantBase: "https://v1/v1"},
 	}
 	protos := []struct {
 		name     string
 		protocol string
 		path     string
 	}{
-		{name: "openai-completions", protocol: protocol.TypeOpenAICompletions, path: "/v1/chat/completions"},
-		{name: "openai-responses", protocol: protocol.TypeOpenAIResponses, path: "/v1/responses"},
-		{name: "anthropic-messages", protocol: protocol.TypeAnthropicMessages, path: "/v1/messages"},
+		{name: "openai-completions", protocol: protocol.TypeOpenAICompletions, path: "/chat/completions"},
+		{name: "openai-responses", protocol: protocol.TypeOpenAIResponses, path: "/responses"},
+		{name: "anthropic-messages", protocol: protocol.TypeAnthropicMessages, path: "/messages"},
 	}
 	for _, b := range bases {
 		for _, p := range protos {

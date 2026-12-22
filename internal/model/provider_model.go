@@ -28,9 +28,9 @@ import (
 
 // 模型接口类型。
 const (
-	ModelTypeOpenAI     = protocol.TypeOpenAICompletions     // OpenAI 兼容端点（URL 含 /v1，转发时拼 /chat/completions）
-	ModelTypeAnthropic  = protocol.TypeAnthropicMessages     // Anthropic Messages（URL 为 host，转发时拼 /v1/messages）
-	ModelTypeResponses  = protocol.TypeOpenAIResponses       // OpenAI Responses（URL 含 /v1，转发时拼 /responses）
+	ModelTypeOpenAI     = protocol.TypeOpenAICompletions     // OpenAI 兼容对话端点（URL 带版本段时直接拼 /chat/completions，否则补 /v1）
+	ModelTypeAnthropic  = protocol.TypeAnthropicMessages     // Anthropic Messages（URL 带版本段时直接拼 /messages，否则补 /v1）
+	ModelTypeResponses  = protocol.TypeOpenAIResponses       // OpenAI Responses（URL 带版本段时直接拼 /responses，否则补 /v1）
 	ModelTypeDecisions  = protocol.TypeOpenAIDecisions       // OpenAI Decisions（URL 含 /v1，转发时拼 /decisions）
 	ModelTypeSystemOne  = protocol.TypeSystemOne             // TypeSafe System One（URL 含 /v1，转发时拼 /systemone）
 	ModelTypeGemini     = protocol.TypeGeminiGenerateContent // Google Gemini（URL 含 /v1beta，转发时拼 /models/{model}:generateContent）

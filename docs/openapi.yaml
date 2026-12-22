@@ -5424,11 +5424,11 @@ components:
             服务端去重后按该优先级排序；其它协议为单元素集合。
 
             转发时按下游入口协议从集合中选择：入口协议在集合内则直传，否则按同一优先级选一个转换目标。
-            协议决定 `url` 的拼接方式；三种对话协议共用 BaseUrl（先去掉 `url` 末尾的 `/` 与末尾 `/v1` 段）：
+            协议决定 `url` 的拼接方式；三种对话协议共用 BaseUrl（去掉 `url` 末尾的 `/`；路径以 `/v<数字>` 版本段结尾时保留该段并直接追加协议尾路径，否则先补 `/v1`）：
 
-            - `openai-completions`：转发到 `<url>/v1/chat/completions`
-            - `openai-responses`：转发到 `<url>/v1/responses`
-            - `anthropic-messages`：转发到 `<url>/v1/messages`
+            - `openai-completions`：转发到 `<host>/v1/chat/completions` 或 `<host>/v<数字>/chat/completions`
+            - `openai-responses`：转发到 `<host>/v1/responses` 或 `<host>/v<数字>/responses`
+            - `anthropic-messages`：转发到 `<host>/v1/messages` 或 `<host>/v<数字>/messages`
             - `openai-decisions`：转发到 `<url>/decisions`（`url` 须含 `/v1`）
             - `systemone`：转发到 `<url>/systemone`（`url` 须含 `/v1`）
             - `gemini-generate-content`：转发到 `<url>/models/{model}:generateContent`
@@ -5988,7 +5988,7 @@ components:
       properties:
         url:
           type: string
-          description: 上游 BaseUrl（三种对话协议共用；探测前去掉末尾 `/` 与末尾 `/v1` 段）
+          description: 上游 BaseUrl（三种对话协议共用；去掉末尾 `/`，保留 `/v<数字>` 版本段，无版本段时补 `/v1`）
         credential_id:
           type: integer
           description: 改用已保存凭据的第一个 header 密钥；`0` 表示不使用凭据

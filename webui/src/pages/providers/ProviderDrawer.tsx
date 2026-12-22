@@ -273,9 +273,11 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
   }
 
   useEffect(() => {
+    // 编辑抽屉不自动探测：打开即探测会在用户不知情时改写已勾选协议，无关编辑保存时也会回写 protocol_types。
+    if (isEdit) return;
     if (url.trim() === "" || credentialForRequest() === null) return;
     void runProbe();
-  }, [url, credentialKey]);
+  }, [isEdit, url, credentialKey]);
 
   async function fetchModels() {
     setError("");

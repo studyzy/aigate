@@ -1065,7 +1065,7 @@ describe("ProvidersPage", () => {
     });
   });
 
-  it("re-applies the probe result after a manual checkbox edit when Re-probe is clicked", async () => {
+  it("does not auto-probe when editing and re-applies the probe result on Re-probe", async () => {
     const probe = vi
       .fn()
       .mockResolvedValueOnce({ protocols: ["openai-completions"], results: [] })
@@ -1075,9 +1075,16 @@ describe("ProvidersPage", () => {
     const providerRow = await expandProvider();
     fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
-    await waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+    await within(drawer).findByTestId("provider-protocol-anthropic-messages");
+    // 编辑抽屉打开后不应自动探测，否则无关编辑的保存会回写 protocol_types。
+    expect(probe).not.toHaveBeenCalled();
 
-    // 手动勾选一项后，显式「重新探测」应强制回填探测结果。
+    // 显式「重新探测」应先应用一次探测结果；手动勾选后再探测应强制回填。
+    fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));
+    await waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true),
+    );
     fireEvent.click(within(drawer).getByTestId("provider-protocol-anthropic-messages"));
     expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(true);
     fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));

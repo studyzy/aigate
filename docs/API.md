@@ -1207,7 +1207,7 @@ Request body:
 | Field | Type | Meaning |
 |-------|------|---------|
 | `model_type` | string, required | `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images` or `cohere-rerank`. |
-| `url` | string, required | Same semantics as an upstream `ai_model` row's `url`; the three chat protocols share one BaseUrl (a trailing `/` or `/v1` segment is trimmed automatically), `gemini-generate-content` is the `/v1beta` base. |
+| `url` | string, required | Same semantics as an upstream `ai_model` row's `url`; the three chat protocols share one BaseUrl (a trailing `/` is trimmed; a trailing version segment such as `/v1` or `/v4` is kept and the protocol tail is appended directly, otherwise `/v1` is inserted), `gemini-generate-content` is the `/v1beta` base. |
 | `api_key` | string, optional | Used directly — for a key that has not been stored yet. Retained for compatibility. |
 | `credential_id` | number, optional | Resolve the credential's first header secret instead of passing a key. `0` means no credential. |
 
@@ -1256,7 +1256,7 @@ Request body:
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `url` | string, required | Upstream BaseUrl. The three chat protocols share one BaseUrl; a trailing `/` and a trailing `/v1` segment are trimmed before probing. |
+| `url` | string, required | Upstream BaseUrl. The three chat protocols share one BaseUrl; a trailing `/` is trimmed, a trailing version segment such as `/v1` or `/v4` is kept, and `/v1` is inserted when there is no version segment. |
 | `api_key` | string, optional | A transient plaintext key that has not been stored yet; wins when both key sources are present. |
 | `credential_id` | number, optional | Resolve the credential's first header secret instead. `0` means no credential. |
 
@@ -3865,15 +3865,16 @@ See [docs/deploy.md](deploy.md) for the full runbook, including the warning to b
 
 The values in `ai_model.protocol_type` (exposed as the `protocol_types` array in the management API)
 determine how `url` is joined. The three chat protocols (`openai-completions`, `openai-responses`,
-`anthropic-messages`) share one BaseUrl: a trailing `/` and a trailing `/v1` segment are trimmed
-before the fixed path is appended, so both forms with and without `/v1` are equivalent. Other
-protocol families keep their existing joining rules:
+`anthropic-messages`) share one BaseUrl: a trailing `/` is trimmed; if the path ends with a version
+segment `/v<number>` (such as `/v1` or `/v4`), the protocol tail is appended directly to it;
+otherwise `/v1` is inserted before the tail. Other protocol families keep their existing joining
+rules:
 
 | Value in `protocol_types` | `url` should be | The gateway actually requests |
 |--------------|-----------------|-------------------------------|
-| `openai-completions` | `<host>` or `<host>/v1` | `<base>/v1/chat/completions` |
-| `openai-responses` | `<host>` or `<host>/v1` | `<base>/v1/responses` |
-| `anthropic-messages` | `<host>` or `<host>/v1` | `<base>/v1/messages` |
+| `openai-completions` | `<host>` or `<host>/v<number>` | `<host>/v1/chat/completions` or `<host>/v<number>/chat/completions` |
+| `openai-responses` | `<host>` or `<host>/v<number>` | `<host>/v1/responses` or `<host>/v<number>/responses` |
+| `anthropic-messages` | `<host>` or `<host>/v<number>` | `<host>/v1/messages` or `<host>/v<number>/messages` |
 | `openai-decisions` | `<host>/v1` | `<url>/decisions` |
 | `systemone` | `<host>/v1` | `<url>/systemone` |
 | `gemini-generate-content` | `https://generativelanguage.googleapis.com/v1beta` | `<url>/models/{model}:generateContent` (streaming: `<url>/models/{model}:streamGenerateContent?alt=sse`) |
@@ -3881,12 +3882,15 @@ protocol families keep their existing joining rules:
 | `openai-images` | `<host>/v1` | `<url>/images/generations` |
 | `cohere-rerank` | `<host>/v1` | `<url>/rerank` |
 
-For the three chat protocols, a trailing slash and a trailing `/v1` segment are trimmed before the
-fixed path is appended. Hence both `https://api.openai.com/v1` and `https://api.openai.com` with
-`openai-responses` request `https://api.openai.com/v1/responses`.
+For the three chat protocols, a trailing slash is trimmed. When the path ends with a version
+segment `/v<number>`, the protocol tail (`/chat/completions`, `/responses` or `/messages`) is
+appended directly; otherwise `/v1` is inserted first. Hence both `https://api.openai.com/v1` and
+`https://api.openai.com` with `openai-responses` request `https://api.openai.com/v1/responses`, and
+`https://open.bigmodel.cn/api/paas/v4` with `openai-completions` requests
+`https://open.bigmodel.cn/api/paas/v4/chat/completions`.
 
-An empty or unknown `protocol_types` value is treated as `openai-completions` (for compatibility
-with historical data); set it explicitly when creating a model.
+An empty, unknown or malformed `protocol_types` value yields an empty protocol set, so the row is
+not a candidate for any request; set it explicitly when creating a model.
 
 #### Gemini upstream (`gemini-generate-content`) limits
 

@@ -961,12 +961,12 @@ func TestE2E_Admin_ModelsAndForwardingFixture(t *testing.T) {
 	)
 
 	t.Run("1. create two models", func(t *testing.T) {
-		// OpenAI 兼容端点的 base url 带 /v1，网关会拼 /chat/completions。
+		// OpenAI 兼容端点的 base url 带 /v1，网关直接拼 /chat/completions（无版本段时补 /v1）。
 		openAIModelRowID, openAIServiceModelID, openAIDownstreamName = newDownstream(
 			t, gw.baseURL, openAIModelID, openAIMock.URL()+"/v1", "openai-completions", nil)
 		t.Logf("OpenAI-type model row id=%d", openAIModelRowID)
 
-		// Anthropic 端点不带 /v1，网关会拼 /v1/messages。
+		// Anthropic 端点不带 /v1，网关会补 /v1 再拼 /messages。
 		anthropicModelRowID, anthropicServiceModelID, anthropicDownstreamName = newDownstream(
 			t, gw.baseURL, anthropicModelID, anthropicMock.URL(), "anthropic-messages", nil)
 		t.Logf("Anthropic-type model row id=%d", anthropicModelRowID)

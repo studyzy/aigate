@@ -66,8 +66,8 @@ func (p ProtocolList) Value() (driver.Value, error) {
 	return p.JSON(), nil
 }
 
-// Scan 实现 sql.Scanner：接受 nil、string、[]byte，只解析 JSON 字符串数组；
-// 其它取值（含旧裸字符串与非法 JSON）一律置为空集合并返回 nil。
+// Scan 实现 sql.Scanner：接受 nil、string、[]byte，解析 JSON 字符串数组并做语义校验；
+// 其它取值（含旧裸字符串、非法 JSON、未知协议或混合协议族）一律置为空集合并返回 nil。
 func (p *ProtocolList) Scan(src any) error {
 	if p == nil {
 		return fmt.Errorf("protocol list: scan into nil receiver")
@@ -91,9 +91,11 @@ func (p *ProtocolList) Scan(src any) error {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil
 	}
-	if len(out) > 0 {
-		*p = out
+	normalized, err := NormalizeProtocols(out)
+	if err != nil {
+		return nil
 	}
+	*p = normalized
 	return nil
 }
 
