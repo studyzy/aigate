@@ -1,0 +1,84 @@
+//
+//
+// Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
+//
+// Copyright (C) 2026 Tencent.
+// All rights reserved.
+//
+// If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
+// please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
+// A copy of the Apache 2.0 License is included in this file.
+//
+//
+
+// Package agentua 从请求的 User-Agent 中解析归一化的 Agent 标识。
+// 只做纯字符串处理、不依赖其他包，供用量记账按 Agent 维度聚合时调用。
+package agentua
+
+import (
+	"strings"
+	"unicode"
+)
+
+// maxAgentLen 是归一化后 Agent 标识的最大字节数。
+const maxAgentLen = 64
+
+// Parse 从 User-Agent 解析小写归一化的 Agent 标识。
+// 取首个 '/'、'('、';' 或空白之前的子串，只保留 RFC 9110 产品 token 字符；
+// 空串或无法解析时返回 ""，结果超过 64 字节时截断。
+func Parse(userAgent string) string {
+	s := strings.TrimSpace(userAgent)
+	end := len(s)
+	for i, r := range s {
+		if r == '/' || r == '(' || r == ';' || unicode.IsSpace(r) {
+			end = i
+			break
+		}
+	}
+	s = s[:end]
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if isTokenChar(c) {
+			b.WriteByte(c)
+		}
+	}
+	s = b.String()
+	if len(s) > maxAgentLen {
+		s = s[:maxAgentLen]
+	}
+	if s == "" {
+		return ""
+	}
+	switch {
+	case hasFamilyPrefix(s, "codex"):
+		return "codex"
+	case hasFamilyPrefix(s, "deepseek-harness"), hasFamilyPrefix(s, "dsh"):
+		return "dsh"
+	default:
+		return s
+	}
+}
+
+// isTokenChar 判断字节是否为 RFC 9110 产品 token 字符。
+func isTokenChar(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		return true
+	}
+	switch c {
+	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	}
+	return false
+}
+
+// hasFamilyPrefix 判断 s 是否属于以 base 为前缀的 Agent 家族，
+// 允许 base 本身或 base 后紧跟 '-' / '_'。
+func hasFamilyPrefix(s, base string) bool {
+	return s == base || strings.HasPrefix(s, base+"-") || strings.HasPrefix(s, base+"_")
+}
