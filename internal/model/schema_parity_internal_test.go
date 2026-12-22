@@ -265,6 +265,9 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"daily_usage_groups": {
 		"uk_daily_usage_groups": {"date": true, "group_id": true, "endpoint": true},
 	},
+	"daily_usage_agents": {
+		"uk_daily_usage_agents": {"date": true, "agent": true, "endpoint": true},
+	},
 	"daily_usage_errors": {
 		"uk_daily_usage_errors": {"date": true, "endpoint": true, "status_code": true},
 	},

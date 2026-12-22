@@ -47,7 +47,10 @@ type LLMUsageLog struct {
 	Provider       string `gorm:"size:64;not null;default:''"`
 	// Endpoint 本次请求命中的数据面端点（如 /v1/chat/completions）；无法归类时为空串。
 	// 仅供派生日表按端点聚合，不在旧的明细/导出接口中透出。
-	Endpoint               string `gorm:"size:64;not null;default:''"`
+	Endpoint string `gorm:"size:64;not null;default:''"`
+	// Agent 从请求 User-Agent 解析出的客户端 Agent（如 codex / dsh）；无法识别时为空串。
+	// 仅供派生日表按 Agent 聚合，不在旧的明细/导出接口中透出。
+	Agent                  string `gorm:"size:64;not null;default:''"`
 	PromptTokens           int    `gorm:"not null;default:0"`
 	CompletionTokens       int    `gorm:"not null;default:0"`
 	TotalTokens            int    `gorm:"not null;default:0"`

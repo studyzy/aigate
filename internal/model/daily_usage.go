@@ -25,8 +25,8 @@ import (
 
 // 用量看板派生日表：按维度预聚合，供报表查询，不替代配额账本 daily_usage_summaries。
 //
-// 四张实体用量表（daily_usage_models / daily_usage_keys / daily_usage_users /
-// daily_usage_groups）的指标列一致：请求数、成功数、失败数、四类 token 计数、
+// 五张实体用量表（daily_usage_models / daily_usage_keys / daily_usage_users /
+// daily_usage_groups / daily_usage_agents）的指标列一致：请求数、成功数、失败数、四类 token 计数、
 // 延迟合计与延迟样本数、平台结算币金额。成功口径为已记账请求中 HTTP 状态码 200–299
 // 的请求，其余（含 0）计入失败。
 // daily_usage_errors 只统计失败请求（非 2xx），仅含请求数，不含 token 与金额。
@@ -123,6 +123,28 @@ type DailyUsageGroup struct {
 // TableName 显式指定表名（与 sql/init.sql 一致）。
 func (DailyUsageGroup) TableName() string { return "daily_usage_groups" }
 
+// DailyUsageAgent 按（日期，客户端 Agent，端点）聚合的日用量。
+type DailyUsageAgent struct {
+	ID                     uint      `gorm:"primaryKey"`
+	Date                   time.Time `gorm:"not null;uniqueIndex:uk_daily_usage_agents,priority:1;index:idx_daily_usage_agents_date;index:idx_daily_usage_agents_agent_date,priority:2"`
+	Agent                  string    `gorm:"size:64;not null;default:'';uniqueIndex:uk_daily_usage_agents,priority:2;index:idx_daily_usage_agents_agent_date,priority:1"`
+	Endpoint               string    `gorm:"size:64;not null;default:'';uniqueIndex:uk_daily_usage_agents,priority:3"`
+	RequestCount           int64     `gorm:"not null;default:0"`
+	SuccessCount           int64     `gorm:"not null;default:0"`
+	FailureCount           int64     `gorm:"not null;default:0"`
+	PromptTokens           int64     `gorm:"not null;default:0"`
+	CompletionTokens       int64     `gorm:"not null;default:0"`
+	TotalTokens            int64     `gorm:"not null;default:0"`
+	PromptCacheReadTokens  int64     `gorm:"not null;default:0"`
+	PromptCacheWriteTokens int64     `gorm:"not null;default:0"`
+	LatencySumMS           int64     `gorm:"not null;default:0"`
+	TimedRequests          int64     `gorm:"not null;default:0"`
+	CostPlatformNanos      int64     `gorm:"not null;default:0"`
+}
+
+// TableName 显式指定表名（与 sql/init.sql 一致）。
+func (DailyUsageAgent) TableName() string { return "daily_usage_agents" }
+
 // DailyUsageError 按（日期，端点，HTTP 状态码）聚合的失败请求数。
 type DailyUsageError struct {
 	ID           uint      `gorm:"primaryKey"`
@@ -135,7 +157,7 @@ type DailyUsageError struct {
 // TableName 显式指定表名（与 sql/init.sql 一致）。
 func (DailyUsageError) TableName() string { return "daily_usage_errors" }
 
-// UpsertUsageDailyStats 累加派生日表：四张实体用量表按各自维度 + endpoint 累加全部指标，
+// UpsertUsageDailyStats 累加派生日表：五张实体用量表按各自维度 + endpoint 累加全部指标，
 // 非 2xx 请求额外按（日期, endpoint, status_code）累加 daily_usage_errors 的请求数。
 //
 // 仅记录计入配额的已记账用量（CountsTowardQuota()==false 的内部开销不进入派生表）。
@@ -252,6 +274,22 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 		); err != nil {
 			return err
 		}
+		if err := upsert(
+			db,
+			&DailyUsageAgent{
+				Date: date, Agent: entry.Agent, Endpoint: entry.Endpoint,
+				RequestCount: 1, SuccessCount: successCount, FailureCount: failureCount,
+				PromptTokens: int64(entry.PromptTokens), CompletionTokens: int64(entry.CompletionTokens),
+				TotalTokens:           int64(entry.TotalTokens),
+				PromptCacheReadTokens: int64(entry.PromptCacheReadTokens), PromptCacheWriteTokens: int64(entry.PromptCacheWriteTokens),
+				LatencySumMS: int64(entry.Latency), TimedRequests: 1,
+				CostPlatformNanos: entry.CostPlatformNanos,
+			},
+			[]string{"date", "agent", "endpoint"},
+			metricUpdates(), "daily_usage_agents",
+		); err != nil {
+			return err
+		}
 		if failureCount > 0 {
 			if err := upsert(
 				db,
@@ -268,8 +306,8 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 	})
 }
 
-// UsageDailyCostDelta 是价格纠错对四张实体用量表的一笔平台结算币成本增量。
-// Table 取 "models" / "keys" / "users" / "groups"，各自按该表唯一键定位已存在的日聚合行；
+// UsageDailyCostDelta 是价格纠错对五张实体用量表的一笔平台结算币成本增量。
+// Table 取 "models" / "keys" / "users" / "groups" / "agents"，各自按该表唯一键定位已存在的日聚合行；
 // 只累加 cost_platform_nanos，不插入新行（上线前历史明细没有派生行）。
 type UsageDailyCostDelta struct {
 	Table           string
@@ -280,11 +318,12 @@ type UsageDailyCostDelta struct {
 	UserID          uint
 	GroupID         uint
 	Endpoint        string
+	Agent           string
 	PlatformNanos   int64
 }
 
-// ApplyUsageDailyCostDeltas 按表名、日期、各维度 ID 与端点稳定排序后，逐条增量更新
-// 四张实体用量表的 cost_platform_nanos。PlatformNanos 为 0 的项跳过；未命中行计入 skipped
+// ApplyUsageDailyCostDeltas 按表名、日期、各维度 ID、Agent 与端点稳定排序后，逐条增量更新
+// 五张实体用量表的 cost_platform_nanos。PlatformNanos 为 0 的项跳过；未命中行计入 skipped
 // 并继续（不失败、不插入）；未知表名或 SQL 错误返回 error。
 func (s *Store) ApplyUsageDailyCostDeltas(ctx context.Context, deltas []UsageDailyCostDelta) (int, error) {
 	skipped := 0
@@ -316,6 +355,9 @@ func (s *Store) ApplyUsageDailyCostDeltas(ctx context.Context, deltas []UsageDai
 		if a.GroupID != b.GroupID {
 			return a.GroupID < b.GroupID
 		}
+		if a.Agent != b.Agent {
+			return a.Agent < b.Agent
+		}
 		return a.Endpoint < b.Endpoint
 	})
 	for _, d := range sorted {
@@ -342,6 +384,10 @@ func (s *Store) ApplyUsageDailyCostDeltas(ctx context.Context, deltas []UsageDai
 			rowModel = &DailyUsageGroup{}
 			where = "date = ? AND group_id = ? AND endpoint = ?"
 			args = []any{d.Date, d.GroupID, d.Endpoint}
+		case "agents":
+			rowModel = &DailyUsageAgent{}
+			where = "date = ? AND agent = ? AND endpoint = ?"
+			args = []any{d.Date, d.Agent, d.Endpoint}
 		default:
 			return skipped, fmt.Errorf("apply usage daily cost delta: unknown table %q", d.Table)
 		}

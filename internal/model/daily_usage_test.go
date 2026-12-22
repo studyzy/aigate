@@ -439,3 +439,53 @@ func TestUpsertUsageDailyStats_SkipsNonQuotaEntries(t *testing.T) {
 		}
 	}
 }
+
+// Agent 维度独立聚合：按（日期, agent, endpoint）累加，不计配额的记录不参与累加。
+func TestUpsertUsageDailyStats_RecordsAgentDimension(t *testing.T) {
+	store, dsn := newTestStoreAt(t)
+	db := openReadDB(t, dsn)
+	ctx := testCtx()
+	date := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+
+	mk := func(agent string, tokens int) *model.LLMUsageLog {
+		e := dailyStatEntry()
+		e.Agent = agent
+		e.TotalTokens = tokens
+		e.CreatedAt = date
+		return e
+	}
+	for i, e := range []*model.LLMUsageLog{
+		mk("codex", 10),
+		mk("codex", 5),
+		mk("dsh", 7),
+	} {
+		if err := store.UpsertUsageDailyStats(ctx, e); err != nil {
+			t.Fatalf("UpsertUsageDailyStats(entry %d): %v", i, err)
+		}
+	}
+	nonQuota := mk("codex", 100)
+	nonQuota.SetCountTowardQuota(false)
+	if err := store.UpsertUsageDailyStats(ctx, nonQuota); err != nil {
+		t.Fatalf("UpsertUsageDailyStats(non-quota): %v", err)
+	}
+
+	var rows []model.DailyUsageAgent
+	if err := db.Order("agent ASC").Find(&rows).Error; err != nil {
+		t.Fatalf("read daily_usage_agents: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("daily_usage_agents rows = %d, want 2 (%+v)", len(rows), rows)
+	}
+	codex, dsh := rows[0], rows[1]
+	if codex.Agent != "codex" || codex.Endpoint != "/v1/chat/completions" ||
+		codex.RequestCount != 2 || codex.TotalTokens != 15 {
+		t.Fatalf("codex row = %+v, want request_count=2 total_tokens=15", codex)
+	}
+	if dsh.Agent != "dsh" || dsh.Endpoint != "/v1/chat/completions" ||
+		dsh.RequestCount != 1 || dsh.TotalTokens != 7 {
+		t.Fatalf("dsh row = %+v, want request_count=1 total_tokens=7", dsh)
+	}
+	if !codex.Date.Equal(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("codex Date = %s, want 2026-12-20 UTC", codex.Date)
+	}
+}

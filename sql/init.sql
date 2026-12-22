@@ -121,6 +121,9 @@ CREATE TABLE IF NOT EXISTS `llm_usage_logs` (
     -- endpoint: the data-plane endpoint that served the request (e.g. /v1/chat/completions);
     -- '' when it cannot be classified. Stored for dashboards only, not exposed by legacy APIs.
     `endpoint`                  VARCHAR(64)     NOT NULL DEFAULT '',
+    -- agent: client agent parsed from the request User-Agent (e.g. codex / dsh);
+    -- '' when it cannot be recognized. Stored for dashboards only, not exposed by legacy APIs.
+    `agent`                     VARCHAR(64)     NOT NULL DEFAULT '',
     `prompt_tokens`             BIGINT          NOT NULL DEFAULT 0,
     `completion_tokens`         BIGINT          NOT NULL DEFAULT 0,
     `total_tokens`              BIGINT          NOT NULL DEFAULT 0,
@@ -267,6 +270,28 @@ CREATE TABLE IF NOT EXISTS `daily_usage_groups` (
     UNIQUE KEY `uk_daily_usage_groups` (`date`, `group_id`, `endpoint`),
     KEY `idx_daily_usage_groups_group_date` (`group_id`, `date`),
     KEY `idx_daily_usage_groups_date` (`date`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `daily_usage_agents` (
+    `id`                        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `date`                      DATETIME(3)     NOT NULL,
+    `agent`                     VARCHAR(64)     NOT NULL DEFAULT '',
+    `endpoint`                  VARCHAR(64)     NOT NULL DEFAULT '',
+    `request_count`             BIGINT          NOT NULL DEFAULT 0,
+    `success_count`             BIGINT          NOT NULL DEFAULT 0,
+    `failure_count`             BIGINT          NOT NULL DEFAULT 0,
+    `prompt_tokens`             BIGINT          NOT NULL DEFAULT 0,
+    `completion_tokens`         BIGINT          NOT NULL DEFAULT 0,
+    `total_tokens`              BIGINT          NOT NULL DEFAULT 0,
+    `prompt_cache_read_tokens`  BIGINT          NOT NULL DEFAULT 0,
+    `prompt_cache_write_tokens` BIGINT          NOT NULL DEFAULT 0,
+    `latency_sum_ms`            BIGINT          NOT NULL DEFAULT 0,
+    `timed_requests`            BIGINT          NOT NULL DEFAULT 0,
+    `cost_platform_nanos`       BIGINT          NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_daily_usage_agents` (`date`, `agent`, `endpoint`),
+    KEY `idx_daily_usage_agents_agent_date` (`agent`, `date`),
+    KEY `idx_daily_usage_agents_date` (`date`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- Failed requests only (non-2xx): request count, no tokens or cost.

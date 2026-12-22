@@ -111,6 +111,7 @@ var autoMigrateModels = []any{
 	&DailyUsageKey{},
 	&DailyUsageUser{},
 	&DailyUsageGroup{},
+	&DailyUsageAgent{},
 	&DailyUsageError{},
 	&Group{},
 	&Setting{},

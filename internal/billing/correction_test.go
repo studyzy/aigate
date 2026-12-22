@@ -1532,6 +1532,7 @@ func TestCorrectPrice_RecalculatesDerivedTables(t *testing.T) {
 			ProviderModelID:   m.ID,
 			ServiceModelID:    3,
 			Endpoint:          endpoint,
+			Agent:             "codex",
 			PromptTokens:      10,
 			CompletionTokens:  100,
 			TotalTokens:       110,
@@ -1585,6 +1586,8 @@ func TestCorrectPrice_RecalculatesDerivedTables(t *testing.T) {
 		{"daily_usage_users", "user_id = ? AND endpoint = ?", []any{1, "/v1/messages"}},
 		{"daily_usage_groups", "group_id = ? AND endpoint = ?", []any{4, "/v1/chat/completions"}},
 		{"daily_usage_groups", "group_id = ? AND endpoint = ?", []any{5, "/v1/messages"}},
+		{"daily_usage_agents", "agent = ? AND endpoint = ?", []any{"codex", "/v1/chat/completions"}},
+		{"daily_usage_agents", "agent = ? AND endpoint = ?", []any{"codex", "/v1/messages"}},
 	} {
 		if got := derivedUsageCost(t, raw, tc.table, tc.where, tc.args...); got != 200 {
 			t.Fatalf("%s cost (%s %v) = %d, want 200", tc.table, tc.where, tc.args, got)
@@ -1650,7 +1653,7 @@ func TestCorrectPrice_MissingDerivedRowSkipped(t *testing.T) {
 	if summary := findUsageSummary(t, store, m.ID, 3); summary.CostPlatformNanos != 200 {
 		t.Fatalf("daily summary = %d, want 200", summary.CostPlatformNanos)
 	}
-	for _, table := range []string{"daily_usage_models", "daily_usage_keys", "daily_usage_users", "daily_usage_groups"} {
+	for _, table := range []string{"daily_usage_models", "daily_usage_keys", "daily_usage_users", "daily_usage_groups", "daily_usage_agents"} {
 		if n := countRawRows(t, raw, table); n != 0 {
 			t.Fatalf("%s rows = %d, want 0 (must not insert missing derived rows)", table, n)
 		}
@@ -1681,6 +1684,7 @@ func TestResyncPriceUsage_UpdatesDerivedTables(t *testing.T) {
 			ProviderModelID:   m.ID,
 			ServiceModelID:    3,
 			Endpoint:          endpoint,
+			Agent:             "codex",
 			PromptTokens:      10,
 			CompletionTokens:  100,
 			TotalTokens:       110,
@@ -1744,6 +1748,7 @@ func TestResyncPriceUsage_UpdatesDerivedTables(t *testing.T) {
 		{"daily_usage_keys", "api_key_id = ? AND endpoint = ?", []any{2, "/v1/messages"}},
 		{"daily_usage_users", "user_id = ? AND endpoint = ?", []any{1, "/v1/messages"}},
 		{"daily_usage_groups", "group_id = ? AND endpoint = ?", []any{5, "/v1/messages"}},
+		{"daily_usage_agents", "agent = ? AND endpoint = ?", []any{"codex", "/v1/messages"}},
 	} {
 		if got := derivedUsageCost(t, raw, tc.table, tc.where, tc.args...); got != 200 {
 			t.Fatalf("%s cost (%s %v) = %d, want 200", tc.table, tc.where, tc.args, got)

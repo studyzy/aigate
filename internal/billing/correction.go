@@ -77,8 +77,8 @@ type dailyDeltaKey struct {
 	ServiceModelID  uint
 }
 
-// usageDailyCostDeltaKey 是四张实体用量表成本增量的聚合键：每张表按各自唯一键聚合，
-// 包含 endpoint 与 group_id，避免旧日聚合坐标无法表达二者差异。
+// usageDailyCostDeltaKey 是五张实体用量表成本增量的聚合键：每张表按各自唯一键聚合，
+// 包含 endpoint、group_id 与 agent，避免旧日聚合坐标无法表达三者的差异。
 type usageDailyCostDeltaKey struct {
 	Table           string
 	Date            time.Time
@@ -88,6 +88,7 @@ type usageDailyCostDeltaKey struct {
 	UserID          uint
 	GroupID         uint
 	Endpoint        string
+	Agent           string
 }
 
 func addUsageDailyCostDelta(deltas map[usageDailyCostDeltaKey]model.UsageDailyCostDelta, key usageDailyCostDeltaKey, delta int64) {
@@ -100,6 +101,7 @@ func addUsageDailyCostDelta(deltas map[usageDailyCostDeltaKey]model.UsageDailyCo
 	d.UserID = key.UserID
 	d.GroupID = key.GroupID
 	d.Endpoint = key.Endpoint
+	d.Agent = key.Agent
 	d.PlatformNanos += delta
 	deltas[key] = d
 }
@@ -429,6 +431,10 @@ func recomputeComputedUsage(ctx context.Context, tx *model.Store, priceID uint, 
 						addUsageDailyCostDelta(derivedDeltas, usageDailyCostDeltaKey{
 							Table: "groups", Date: date,
 							GroupID: row.GroupID, Endpoint: row.Endpoint,
+						}, platformDelta)
+						addUsageDailyCostDelta(derivedDeltas, usageDailyCostDeltaKey{
+							Table: "agents", Date: date,
+							Agent: row.Agent, Endpoint: row.Endpoint,
 						}, platformDelta)
 					}
 				}

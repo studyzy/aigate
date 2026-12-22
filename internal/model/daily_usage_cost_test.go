@@ -30,6 +30,7 @@ func TestApplyUsageDailyCostDeltas_UpdatesMatchingDerivedRows(t *testing.T) {
 	entry := dailyStatEntry()
 	entry.CreatedAt = date
 	entry.CostPlatformNanos = 10
+	entry.Agent = "codex"
 	if err := store.UpsertDailyUsage(ctx, entry); err != nil {
 		t.Fatalf("UpsertDailyUsage: %v", err)
 	}
@@ -42,6 +43,7 @@ func TestApplyUsageDailyCostDeltas_UpdatesMatchingDerivedRows(t *testing.T) {
 		{Table: "keys", Date: date, APIKeyID: 11, Endpoint: entry.Endpoint, PlatformNanos: 6},
 		{Table: "users", Date: date, UserID: 22, Endpoint: entry.Endpoint, PlatformNanos: 7},
 		{Table: "groups", Date: date, GroupID: 33, Endpoint: entry.Endpoint, PlatformNanos: 8},
+		{Table: "agents", Date: date, Agent: "codex", Endpoint: entry.Endpoint, PlatformNanos: 9},
 	}
 	skipped, err := store.ApplyUsageDailyCostDeltas(ctx, deltas)
 	if err != nil {
@@ -65,20 +67,29 @@ func TestApplyUsageDailyCostDeltas_UpdatesMatchingDerivedRows(t *testing.T) {
 	assertCost("daily_usage_keys", "api_key_id = ? AND endpoint = ?", []any{11, entry.Endpoint}, 16)
 	assertCost("daily_usage_users", "user_id = ? AND endpoint = ?", []any{22, entry.Endpoint}, 17)
 	assertCost("daily_usage_groups", "group_id = ? AND endpoint = ?", []any{33, entry.Endpoint}, 18)
+	assertCost("daily_usage_agents", "agent = ? AND endpoint = ?", []any{"codex", entry.Endpoint}, 19)
 	assertCost("daily_usage_summaries", "user_id = ? AND api_key_id = ? AND provider_model_id = ? AND service_model_id = ?", []any{22, 11, 44, 45}, 10)
 
 	// 维度不匹配的增量命中 0 行：计入 skipped 并继续。
 	skipped, err = store.ApplyUsageDailyCostDeltas(ctx, []model.UsageDailyCostDelta{
 		{Table: "models", Date: date, ProviderModelID: 44, ServiceModelID: 45, Endpoint: "/v1/missing", PlatformNanos: 9},
 		{Table: "keys", Date: date, APIKeyID: 11, Endpoint: entry.Endpoint, PlatformNanos: 4},
+		{Table: "agents", Date: date, Agent: "missing", Endpoint: entry.Endpoint, PlatformNanos: 4},
 	})
 	if err != nil {
 		t.Fatalf("ApplyUsageDailyCostDeltas(missing): %v", err)
 	}
-	if skipped != 1 {
-		t.Fatalf("skipped = %d, want 1", skipped)
+	if skipped != 2 {
+		t.Fatalf("skipped = %d, want 2", skipped)
 	}
 	assertCost("daily_usage_keys", "api_key_id = ? AND endpoint = ?", []any{11, entry.Endpoint}, 20)
+	var missingAgents int64
+	if err := db.Table("daily_usage_agents").Where("agent = ?", "missing").Count(&missingAgents).Error; err != nil {
+		t.Fatalf("count missing agent rows: %v", err)
+	}
+	if missingAgents != 0 {
+		t.Fatalf("daily_usage_agents rows for missing agent = %d, want 0", missingAgents)
+	}
 }
 
 // 未知表名或 SQL 执行失败返回 error，不静默忽略。
