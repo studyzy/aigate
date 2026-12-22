@@ -1973,7 +1973,8 @@ Per-request usage details, newest first. Accepts the same time-range and id filt
 `codex`, `dsh`, or a plain product token such as `curl`): the leading product token,
 lowercased and truncated to 64 bytes, with known families (`codex*` variants and
 `deepseek-harness`/`dsh`) collapsed to `codex` and `dsh`. Rows written before this
-field existed, and requests without a recognizable product token, carry `""`.
+field existed, and requests whose `User-Agent` is missing or has no parseable product
+token, carry `""`.
 
 Errors on both: `400` for an invalid date, `group_by`, or id filter; `500` on a database error.
 
@@ -2554,7 +2555,8 @@ after commit:
 - Applies each recalculated row's delta to existing `daily_usage_summaries` rows (only rows
   with `count_toward_quota=true` and `total_tokens > 0`; no new summary rows are created).
 - The same platform-amount delta also updates existing derived daily rows in
-  `daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, and `daily_usage_groups`;
+  `daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`, and
+  `daily_usage_agents`;
   missing historical derived rows are skipped, not inserted.
 - Appends an `ai_model_price_corrections` audit row with normalized before/after snapshot
   JSON, `affected_usage_count`, `skipped_upstream_count`, and `corrected_at`; the audit is

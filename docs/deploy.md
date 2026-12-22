@@ -45,10 +45,10 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` creates every table (30 tables: `users`, `ai_model`,
+`sql/init.sql` creates every table (31 tables: `users`, `ai_model`,
 `api_keys`, `llm_usage_logs`, `daily_usage_summaries`, `daily_usage_models`,
 `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
-`daily_usage_errors`, `user_groups`,
+`daily_usage_agents`, `daily_usage_errors`, `user_groups`,
 `settings`, `credentials`, `webhooks`, `webhook_deliveries`, `response_states`,
 `ai_model_prices`, `ai_model_price_rates`, `ai_model_price_corrections`,
 `billing_calendar`, `currency_rates`, `ai_model_targets`,
@@ -570,7 +570,7 @@ one-time backfill (`settings.auto_service_model_backfill_v1`) creates one servic
 existing `(provider, model_id)` group, attaches `auto_created=true` edges, skips name clashes
 with a warning, and marks the backfill done.
 
-### Usage dashboard schema upgrade (MySQL only)
+### Usage dashboard and agent schema upgrade (MySQL only)
 
 The usage dashboard feature adds `llm_usage_logs.endpoint` and five daily aggregate tables
 (`daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
@@ -581,9 +581,17 @@ before upgrading the binary**:
 mysql -u... -p dbname < sql/20261222-usage-dashboard.sql # endpoint column + five daily aggregate tables
 ```
 
-The `ALTER TABLE` part is upgrade-only and non-idempotent (a second run fails with
-`Duplicate column name`, deliberately); the `CREATE TABLE IF NOT EXISTS` part is safe to
-re-run. SQLite picks up the new column and tables from AutoMigrate at startup. The old
-binary tolerates the added column (it has a default). Existing historical usage is not
-backfilled into the new tables; queries spanning the upgrade date use `coverage_start` to
-indicate partial coverage.
+The usage agent dimension adds `llm_usage_logs.agent` and the `daily_usage_agents` daily
+aggregate table. **On MySQL, run `sql/20261222-usage-agent.sql` after the dashboard script
+and before upgrading the binary** (it places `agent` after `endpoint`):
+
+```bash
+mysql -u... -p dbname < sql/20261222-usage-agent.sql # agent column + daily_usage_agents table
+```
+
+The `ALTER TABLE` parts of both scripts are upgrade-only and non-idempotent (a second run
+fails with `Duplicate column name`, deliberately); the `CREATE TABLE IF NOT EXISTS` parts
+are safe to re-run. SQLite picks up the new columns and tables from AutoMigrate at
+startup. The old binary tolerates the added columns (they have defaults). Existing
+historical usage is not backfilled into the new tables; queries spanning the upgrade date
+use `coverage_start` to indicate partial coverage.

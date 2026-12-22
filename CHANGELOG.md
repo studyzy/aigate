@@ -12,8 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Usage agent dimension.** Usage detail rows and CSV exports (`GET /admin/usage/logs`,
   `GET /admin/usage/export`) now carry an `agent` field (CSV column right after
   `provider`) normalized from the request `User-Agent` (leading product token,
-  lowercased; `codex*` variants become `codex`, `deepseek-harness`/`dsh` become `dsh`;
-  empty when unrecognized or for historical rows). `GET /admin/usage/dashboard` gains
+  lowercased and truncated to 64 bytes; only `codex*` and `deepseek-harness`/`dsh`
+  families collapse to `codex` and `dsh`, while other product tokens such as `curl` are
+  kept as-is; empty when the `User-Agent` is missing/unparseable or for historical rows).
+  `GET /admin/usage/dashboard` gains
   `group_by=agent` and an `agent` filter accepted with `group_by=agent` or
   `group_by=date` (either may also combine with `endpoint`; other combinations return
   400), backed by the new `daily_usage_agents` daily aggregate table. `aigatectl usage

@@ -1879,7 +1879,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 }
 ```
 
-`agent` 是从请求 `User-Agent` 归一化出的智能体标识（例如 `codex`、`dsh`，或 `curl` 这类产品 token）：取 User-Agent 首个产品 token，转小写并截断到 64 字节，已知家族（`codex*` 变体与 `deepseek-harness`/`dsh`）分别归一为 `codex` 与 `dsh`。该字段出现前的历史行，以及没有可识别产品 token 的请求，取值为空串 `""`。
+`agent` 是从请求 `User-Agent` 归一化出的智能体标识（例如 `codex`、`dsh`，或 `curl` 这类产品 token）：取 User-Agent 首个产品 token，转小写并截断到 64 字节，已知家族（`codex*` 变体与 `deepseek-harness`/`dsh`）分别归一为 `codex` 与 `dsh`，其余标识原样保留。该字段出现前的历史行，以及 `User-Agent` 缺失或没有可解析产品 token 的请求，取值为空串 `""`。
 
 两者的错误：日期 / `group_by` / id 过滤非法返回 `400`；数据库错误返回 `500`。
 
@@ -2426,8 +2426,8 @@ API 里所有金额都是**整数纳元**（字段后缀 `_nanos`），1 纳元 
 - 平台金额按行上记录的 `fx_rate_micros` 折算（`0` 保持 `0`；同币种 `1e6` 等价于不折算）。
 - 日聚合按每条重算行的新旧差额增量更新已有 `daily_usage_summaries` 行（仅
   `count_toward_quota=true` 且 `total_tokens > 0` 的行；不新增聚合行）；同一平台金额
-  差额也会增量更新已有四张派生日报表 `daily_usage_models`、`daily_usage_keys`、
-  `daily_usage_users`、`daily_usage_groups` 的行（缺失的历史派生行跳过，不补插）。
+  差额也会增量更新已有五张派生日报表 `daily_usage_models`、`daily_usage_keys`、
+  `daily_usage_users`、`daily_usage_groups`、`daily_usage_agents` 的行（缺失的历史派生行跳过，不补插）。
 - 写入 `ai_model_price_corrections` 审计行：规范化前后快照 JSON、`affected_usage_count`、
   `skipped_upstream_count`、`corrected_at`；审计只追加，不随价目/模型删除而删除。
 - 纠错事务提交后，handler 先失效该模型缓存，再在独立事务中执行提交后重同步：重新读取
