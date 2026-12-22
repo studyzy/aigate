@@ -590,6 +590,7 @@ export const en = {
   "peak.timezone.none": "Not configured",
   "peak.timezoneRequired": "Choose a time zone when peak hours are configured",
   "peak.empty": "No peak hours configured",
+  "peak.workdays": "Workdays",
   "peak.start": "Start",
   "peak.end": "End",
   "peak.crossMidnight": "End is not after start — this window crosses midnight",
