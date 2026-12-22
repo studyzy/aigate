@@ -589,7 +589,7 @@ func TestUsageWriter_WritesDailyStats(t *testing.T) {
 		}
 	})
 
-	t.Run("detail insert failure skips daily stats", func(t *testing.T) {
+	t.Run("detail insert failure skips derived stats but keeps legacy summary", func(t *testing.T) {
 		store, dsn := newTestStore(t)
 		read := openReadDB(t, dsn)
 		if err := read.Migrator().DropTable(&model.LLMUsageLog{}); err != nil {
@@ -609,16 +609,18 @@ func TestUsageWriter_WritesDailyStats(t *testing.T) {
 		w.Stop(context.Background())
 
 		for name, dest := range map[string]any{
-			"daily_usage_models":    &model.DailyUsageModel{},
-			"daily_usage_keys":      &model.DailyUsageKey{},
-			"daily_usage_users":     &model.DailyUsageUser{},
-			"daily_usage_groups":    &model.DailyUsageGroup{},
-			"daily_usage_errors":    &model.DailyUsageError{},
-			"daily_usage_summaries": &model.DailyUsageSummary{},
+			"daily_usage_models": &model.DailyUsageModel{},
+			"daily_usage_keys":   &model.DailyUsageKey{},
+			"daily_usage_users":  &model.DailyUsageUser{},
+			"daily_usage_groups": &model.DailyUsageGroup{},
+			"daily_usage_errors": &model.DailyUsageError{},
 		} {
 			if n := countRows(t, read, dest); n != 0 {
 				t.Fatalf("%s rows = %d, want 0 when detail insert fails", name, n)
 			}
+		}
+		if n := countRows(t, read, &model.DailyUsageSummary{}); n != 1 {
+			t.Fatalf("daily_usage_summaries rows = %d, want 1 (legacy summary still attempted)", n)
 		}
 	})
 }
