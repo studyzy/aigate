@@ -87,6 +87,10 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, "type must be user or project")
 			return
 		}
+		if userType == model.UserTypeProject && role == model.RoleAdmin {
+			httpx.WriteError(w, http.StatusBadRequest, "project user cannot have admin role")
+			return
+		}
 		if req.RPMLimit < 0 {
 			httpx.WriteError(w, http.StatusBadRequest, "rpm_limit must not be negative")
 			return
@@ -188,6 +192,10 @@ func handleUpdateUser(store *model.Store) http.HandlerFunc {
 		before, err := store.GetUserByID(r.Context(), id)
 		if err != nil {
 			writeLookupError(w, err, "user")
+			return
+		}
+		if req.Role != nil && *req.Role == model.RoleAdmin && before.Type == model.UserTypeProject {
+			httpx.WriteError(w, http.StatusBadRequest, "project user cannot have admin role")
 			return
 		}
 		// 保护「最后一个启用中的管理员」：降级 / 禁用会让自己永久失去管理面入口。

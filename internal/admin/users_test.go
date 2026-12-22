@@ -505,3 +505,70 @@ func TestRotateUser_ProjectRejected(t *testing.T) {
 		t.Errorf("error message = %q, want %q", got, "project does not support token rotation")
 	}
 }
+
+// TestUser_ProjectCannotBeAdmin 断言 project 类型用户不能拥有 admin 角色：
+// 创建时拒绝，更新已有 project 用户角色为 admin 时拒绝，普通用户仍可提升为 admin。
+func TestUser_ProjectCannotBeAdmin(t *testing.T) {
+	srv, _, adminToken := newAdminServer(t)
+
+	t.Run("create project admin rejected", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username": "proj-admin",
+			"type":     model.UserTypeProject,
+			"role":     model.RoleAdmin,
+		})
+		assertStatus(t, status, http.StatusBadRequest, body)
+		if got := decodeError(t, body).Error.Message; got != "project user cannot have admin role" {
+			t.Errorf("error message = %q, want %q", got, "project user cannot have admin role")
+		}
+
+		status, body = doRequest(t, srv, http.MethodGet, "/admin/users", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		for _, u := range mustDecode[userListResp](t, body).Users {
+			if u.Username == "proj-admin" {
+				t.Errorf("rejected project admin should not be persisted, got %+v", u)
+			}
+		}
+	})
+
+	t.Run("update project role to admin rejected", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username": "proj-user",
+			"type":     model.UserTypeProject,
+		})
+		assertStatus(t, status, http.StatusCreated, body)
+		id := mustDecode[userResp](t, body).ID
+
+		status, body = doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(id), adminToken, map[string]any{
+			"role": model.RoleAdmin,
+		})
+		assertStatus(t, status, http.StatusBadRequest, body)
+		if got := decodeError(t, body).Error.Message; got != "project user cannot have admin role" {
+			t.Errorf("error message = %q, want %q", got, "project user cannot have admin role")
+		}
+
+		status, body = doRequest(t, srv, http.MethodGet, "/admin/users", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		for _, u := range mustDecode[userListResp](t, body).Users {
+			if u.ID == id && u.Role != model.RoleUser {
+				t.Errorf("project user role should stay %q, got %q", model.RoleUser, u.Role)
+			}
+		}
+	})
+
+	t.Run("regular user can be promoted to admin", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username": "promote-me",
+		})
+		assertStatus(t, status, http.StatusCreated, body)
+		id := mustDecode[userResp](t, body).ID
+
+		status, body = doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(id), adminToken, map[string]any{
+			"role": model.RoleAdmin,
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		if got := mustDecode[userResp](t, body); got.Role != model.RoleAdmin {
+			t.Errorf("role after promote want %q, got %q", model.RoleAdmin, got.Role)
+		}
+	})
+}
