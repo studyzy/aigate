@@ -57,7 +57,7 @@ aigatectl [global flags] <resource> <command> [flags]
 | 环境变量 | 适用端点 | 说明 |
 |---|---|---|
 | `AIGATE_ADMIN_TOKEN` | `/admin/*` | 管理面 admin 访问 token |
-| `AIGATE_ADMIN_TOKEN` | `/metrics` | Prometheus 指标端点的 admin 访问 token；网关设置 `-metrics-public=true` 时不需要凭据 |
+| `AIGATE_ADMIN_TOKEN` | `/metrics` | `aigatectl metrics` 命令始终需要 admin 访问 token（`PlaneAdmin`）；网关设置 `-metrics-public=true` 时该端点本身免鉴权，`curl` / Prometheus 抓取不需要凭据 |
 | `AIGATE_USER_TOKEN` | `/api/user/*` | 用户面访问 token；未设置时回退 `AIGATE_ADMIN_TOKEN` |
 | （无） | `/healthz` | 健康检查不需要凭据 |
 | （无） | `/version` | 构建信息同样不需要凭据 |

@@ -18,6 +18,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 | MCP 面 | `/mcp/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-…`） |
 | 健康检查 | `/healthz` | 无 | — |
 | 构建信息 | `/version` | 无 | — |
+| Prometheus 指标 | `/metrics` | 默认 `Authorization: Bearer <token>`；`-metrics-public=true` 时为无 | `role=admin` 用户的访问 token（`gk-…`） |
 
 `Authorization` 头的值必须以 `Bearer ` 开头（管理面对 scheme 大小写不敏感；数据面要求精确的 `Bearer ` 前缀）。token 两端的空白会被去除。不接受来自查询串或其他头的 token。`/v1/messages` 与 MCP 面上若同时携带 `x-api-key` 与 `Authorization`，以 `x-api-key` 为准。
 

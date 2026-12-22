@@ -18,6 +18,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | MCP plane | `/mcp/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-…`) |
 | Health check | `/healthz` | none | — |
 | Build info | `/version` | none | — |
+| Prometheus metrics | `/metrics` | `Authorization: Bearer <token>` by default; none when `-metrics-public=true` | Access token of a user with `role=admin` (`gk-…`) |
 
 The `Authorization` header value must start with `Bearer ` (case-insensitive scheme match on the admin plane; the data plane requires the exact `Bearer ` prefix). The token is trimmed of surrounding whitespace. Tokens are never accepted from query strings or other headers. On `/v1/messages` and the MCP plane, an `x-api-key` header takes precedence over `Authorization` when both are present.
 

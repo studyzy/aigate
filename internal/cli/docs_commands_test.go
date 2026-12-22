@@ -101,7 +101,7 @@ func TestCLIPathsMatchDocs(t *testing.T) {
 		case "models", "routers":
 			t.Fatalf("文档仍列退役命令 %q", row.command)
 		}
-		// 单 token 命令（health / build-info）走「默认 action」约定：命令名与资源同名。
+		// 单 token 命令（health / build-info / metrics）走「默认 action」约定：命令名与资源同名。
 		name := tokens[0]
 		if len(tokens) > 1 {
 			name = tokens[1]

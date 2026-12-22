@@ -54,3 +54,25 @@ func TestMetricsCommandUsesAdminPlane(t *testing.T) {
 		t.Errorf("metrics 不应带 Content-Type，实际 %q", rec.contentType)
 	}
 }
+
+// TestMetricsCommandRequiresAdminToken 钉住「端点免鉴权不等于 CLI 免凭据」：
+// 即便网关设置了 -metrics-public=true，aigatectl metrics 仍走 PlaneAdmin，
+// 缺少 AIGATE_ADMIN_TOKEN 时本地退出 2 且不发请求。
+func TestMetricsCommandRequiresAdminToken(t *testing.T) {
+	srv, hits := newMockServer(t)
+	env := defaultEnv()
+	delete(env, "AIGATE_ADMIN_TOKEN")
+	got := runCLIWithInput(t, strings.NewReader(""), env, "--url", srv.URL, "metrics")
+	if got.code != 2 {
+		t.Fatalf("code = %d, 期望 2 (stdout=%q stderr=%q)", got.code, got.stdout, got.stderr)
+	}
+	if !strings.Contains(got.stderr, "missing token") {
+		t.Errorf("stderr = %q, 期望含 missing token", got.stderr)
+	}
+	if got.stdout != "" {
+		t.Errorf("stdout 应为空，实际 %q", got.stdout)
+	}
+	if *hits != 0 {
+		t.Errorf("缺 token 不应发出请求，实际 %d 次", *hits)
+	}
+}

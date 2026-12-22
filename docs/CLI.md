@@ -62,7 +62,7 @@ flag, and tokens never enter argv, `ps` output, or logs.
 | Environment variable | Applies to | Purpose |
 |---|---|---|
 | `AIGATE_ADMIN_TOKEN` | `/admin/*` | Admin access token for the admin plane |
-| `AIGATE_ADMIN_TOKEN` | `/metrics` | Admin access token for the Prometheus metrics endpoint; not needed when `-metrics-public=true` is set on the gateway |
+| `AIGATE_ADMIN_TOKEN` | `/metrics` | Admin access token always required by the `aigatectl metrics` command (`PlaneAdmin`); the gateway endpoint itself becomes unauthenticated with `-metrics-public=true`, so `curl` / Prometheus scrapes need no token |
 | `AIGATE_USER_TOKEN` | `/api/user/*` | User-plane access token; falls back to `AIGATE_ADMIN_TOKEN` when unset |
 | (none) | `/healthz` | The health check needs no credentials |
 | (none) | `/version` | Build info needs no credentials either |
