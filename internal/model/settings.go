@@ -22,16 +22,20 @@ import (
 	"gorm.io/gorm"
 )
 
-// Group 用户分组（扁平结构，组树后置）。TokenQuotaRules 为配额规则 JSON（M2 使用）。
+// Group 用户分组。TokenQuotaRules 为组内成员默认预算规则 JSON；
+// GlobalTokenQuotaRules 为组共享预算规则（不再覆盖站点规则）。
 type Group struct {
 	ID              uint   `gorm:"primaryKey"`
 	Name            string `gorm:"size:128;not null;default:''"`
-	TokenQuotaRules string `gorm:"type:text;not null"`
-	// GlobalTokenQuotaRules 组级全局配额规则（可空语义）：
-	//   - 空串/非法 JSON：未配置 → 全局检查回退站点规则（与升级前一致）；
-	//   - "[]"：显式不限（跳过全局检查）；
+	TokenQuotaRules string `gorm:"type:text;not null"` // 组内成员默认预算规则 JSON
+	// GlobalTokenQuotaRules 组共享预算规则（可空语义）：
+	//   - 空串/非法 JSON：未配置；
+	//   - "[]"：显式不限；
 	//   - 规则 JSON：命中时该组固定按组计量（组用量 vs 组规则）。
 	GlobalTokenQuotaRules string         `gorm:"type:text;not null"`
+	RPMLimit              int            `gorm:"not null;default:0"` // 组整体每分钟请求数上限；0 = 不限
+	TPMLimit              int            `gorm:"not null;default:0"` // 组整体每分钟 token 上限；0 = 不限
+	MaxParallelRequests   int            `gorm:"not null;default:0"` // 组最大并发请求数；0 = 不限
 	DeletedAt             gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00"`
 	CreatedAt             time.Time      `gorm:"not null"`
 	UpdatedAt             time.Time      `gorm:"not null"`
@@ -43,12 +47,15 @@ func (Group) TableName() string { return "user_groups" }
 // Setting 全局设置（单行，id=1）。
 // 禁止加 gorm.DeletedAt：保留期清理循环依赖物理删（软删会让清理永远扫不到旧行）。
 type Setting struct {
-	ID                     uint   `gorm:"primaryKey"`
-	DefaultTokenQuotaRules string `gorm:"type:text;not null"` // 全局默认用户配额规则（M2）
-	GlobalTokenQuotaRules  string `gorm:"type:text;not null"` // 全站/按组全局配额规则（M2）
-	GlobalQuotaScope       string `gorm:"size:16;not null;default:'site'"`
-	UserKeyLimit           int    `gorm:"not null;default:5"`            // 普通用户可创建的密钥数上限；0 = 不限
-	PlatformCurrency       string `gorm:"size:3;not null;default:'CNY'"` // 平台结算币种（ISO 4217），全局唯一
+	ID                        uint   `gorm:"primaryKey"`
+	DefaultTokenQuotaRules    string `gorm:"type:text;not null"` // 全局默认用户配额规则（M2）
+	GlobalTokenQuotaRules     string `gorm:"type:text;not null"` // 全站/按组全局配额规则（M2）
+	GlobalQuotaScope          string `gorm:"size:16;not null;default:'site'"`
+	GlobalRPMLimit            int    `gorm:"not null;default:0"`            // 全站每分钟请求数上限；0 = 不限
+	GlobalTPMLimit            int    `gorm:"not null;default:0"`            // 全站每分钟 token 上限；0 = 不限
+	GlobalMaxParallelRequests int    `gorm:"not null;default:0"`            // 全站最大并发请求数；0 = 不限
+	UserKeyLimit              int    `gorm:"not null;default:5"`            // 普通用户可创建的密钥数上限；0 = 不限
+	PlatformCurrency          string `gorm:"size:3;not null;default:'CNY'"` // 平台结算币种（ISO 4217），全局唯一
 	// AutoServiceModelBackfillV1 是一次性回填标记；内部字段，不进入对外 DTO。
 	AutoServiceModelBackfillV1 bool      `gorm:"not null;default:false"`
 	UpdatedAt                  time.Time `gorm:"not null"`

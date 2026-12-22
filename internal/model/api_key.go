@@ -25,22 +25,23 @@ import (
 
 // APIKey 数据面密钥（sk-）。token 只存哈希，明文仅创建/rotate 时返回一次。
 type APIKey struct {
-	ID               uint           `gorm:"primaryKey"`
-	Name             string         `gorm:"size:128;not null;default:''"`
-	UserID           uint           `gorm:"not null;default:0;index"`
-	GroupID          uint           `gorm:"not null;default:0;index"`
-	ProxyTokenHash   string         `gorm:"size:64;not null;default:'';uniqueIndex:uk_api_keys_proxy_token_hash,priority:1"`
-	ProxyTokenPrefix string         `gorm:"column:proxy_token_prefix;size:32;not null;default:''"`
-	MaxTokens        int            `gorm:"not null;default:0"` // >0 时截断请求的 max_tokens 上限
-	TokenQuotaRules  string         `gorm:"type:text;not null"` // 密钥级周期配额 JSON（空串 = 不限制）
-	RPMLimit         int            `gorm:"not null;default:0"` // 密钥整体每分钟请求数上限（0 = 不限）
-	TPMLimit         int            `gorm:"not null;default:0"` // 密钥整体每分钟 token 上限（0 = 不限）
-	Enabled          bool           `gorm:"not null;default:true"`
-	ExpiresAt        *time.Time     `gorm:"default:null"` // 可选有效期（UTC）；NULL = 永不过期
-	ExpiredAt        *time.Time     `gorm:"default:null"` // 首次因过期被拒绝的观测时间（key.expired 去重用）
-	DeletedAt        gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_api_keys_proxy_token_hash,priority:2"`
-	CreatedAt        time.Time      `gorm:"not null"`
-	UpdatedAt        time.Time      `gorm:"not null"`
+	ID                  uint           `gorm:"primaryKey"`
+	Name                string         `gorm:"size:128;not null;default:''"`
+	UserID              uint           `gorm:"not null;default:0;index"`
+	GroupID             uint           `gorm:"not null;default:0;index"`
+	ProxyTokenHash      string         `gorm:"size:64;not null;default:'';uniqueIndex:uk_api_keys_proxy_token_hash,priority:1"`
+	ProxyTokenPrefix    string         `gorm:"column:proxy_token_prefix;size:32;not null;default:''"`
+	MaxTokens           int            `gorm:"not null;default:0"` // >0 时截断请求的 max_tokens 上限
+	TokenQuotaRules     string         `gorm:"type:text;not null"` // 密钥级周期配额 JSON（空串 = 不限制）
+	RPMLimit            int            `gorm:"not null;default:0"` // 密钥整体每分钟请求数上限（0 = 不限）
+	TPMLimit            int            `gorm:"not null;default:0"` // 密钥整体每分钟 token 上限（0 = 不限）
+	MaxParallelRequests int            `gorm:"not null;default:0"` // 密钥最大并发请求数（0 = 不限）
+	Enabled             bool           `gorm:"not null;default:true"`
+	ExpiresAt           *time.Time     `gorm:"default:null"` // 可选有效期（UTC）；NULL = 永不过期
+	ExpiredAt           *time.Time     `gorm:"default:null"` // 首次因过期被拒绝的观测时间（key.expired 去重用）
+	DeletedAt           gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_api_keys_proxy_token_hash,priority:2"`
+	CreatedAt           time.Time      `gorm:"not null"`
+	UpdatedAt           time.Time      `gorm:"not null"`
 }
 
 // APIKeyServiceModel 密钥与下游模型（ai_model 的 down 行）的绑定：只表达可见性，与上游无关。

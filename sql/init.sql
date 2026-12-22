@@ -7,8 +7,16 @@
 CREATE TABLE IF NOT EXISTS `users` (
     `id`           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `username`         VARCHAR(128)    NOT NULL DEFAULT '',
+    -- type: user | project (tenant hierarchy)
+    `type`             VARCHAR(16)     NOT NULL DEFAULT 'user',
     `role`             VARCHAR(16)     NOT NULL DEFAULT 'user',
     `group_id`         BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    -- token_quota_rules: per-user period quota JSON ('' = not configured)
+    `token_quota_rules` TEXT           NOT NULL,
+    -- rpm_limit / tpm_limit / max_parallel_requests: per-user rate and concurrency caps; 0 = unlimited
+    `rpm_limit`            INT         NOT NULL DEFAULT 0,
+    `tpm_limit`            INT         NOT NULL DEFAULT 0,
+    `max_parallel_requests` INT        NOT NULL DEFAULT 0,
     `api_token_hash`   VARCHAR(64)     NOT NULL DEFAULT '',
     `api_token_prefix` VARCHAR(32)     NOT NULL DEFAULT '',
     `enabled`          TINYINT(1)      NOT NULL DEFAULT 1,
@@ -99,6 +107,8 @@ CREATE TABLE IF NOT EXISTS `api_keys` (
     -- rpm_limit / tpm_limit: per-key requests/tokens per minute; 0 = unlimited
     `rpm_limit`    INT             NOT NULL DEFAULT 0,
     `tpm_limit`    INT             NOT NULL DEFAULT 0,
+    -- max_parallel_requests: per-key in-flight request cap; 0 = unlimited
+    `max_parallel_requests` INT    NOT NULL DEFAULT 0,
     `deleted_at`   DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
     `created_at`   DATETIME(3)     NOT NULL,
     `updated_at`   DATETIME(3)     NOT NULL,
@@ -311,9 +321,14 @@ CREATE TABLE IF NOT EXISTS `daily_usage_errors` (
 CREATE TABLE IF NOT EXISTS `user_groups` (
     `id`                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `name`              VARCHAR(128)    NOT NULL DEFAULT '',
+    -- token_quota_rules: default budget rules for group members
     `token_quota_rules` TEXT            NOT NULL,
-    -- global_token_quota_rules: group-level global quota override ('' = fall back to site rules)
+    -- global_token_quota_rules: group shared budget rules ('' = not configured)
     `global_token_quota_rules` TEXT     NOT NULL,
+    -- rpm_limit / tpm_limit / max_parallel_requests: per-group rate and concurrency caps; 0 = unlimited
+    `rpm_limit`            INT          NOT NULL DEFAULT 0,
+    `tpm_limit`            INT          NOT NULL DEFAULT 0,
+    `max_parallel_requests` INT         NOT NULL DEFAULT 0,
     `deleted_at`        DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
     `created_at`        DATETIME(3)     NOT NULL,
     `updated_at`        DATETIME(3)     NOT NULL,
@@ -325,6 +340,10 @@ CREATE TABLE IF NOT EXISTS `settings` (
     `default_token_quota_rules`      TEXT            NOT NULL,
     `global_token_quota_rules`       TEXT            NOT NULL,
     `global_quota_scope`             VARCHAR(16)     NOT NULL DEFAULT 'site',
+    -- global_rpm_limit / global_tpm_limit / global_max_parallel_requests: site-wide caps; 0 = unlimited
+    `global_rpm_limit`               INT             NOT NULL DEFAULT 0,
+    `global_tpm_limit`               INT             NOT NULL DEFAULT 0,
+    `global_max_parallel_requests`   INT             NOT NULL DEFAULT 0,
     `user_key_limit`                 INT             NOT NULL DEFAULT 5,
     -- platform_currency: single settlement currency for monetary quotas and reports
     `platform_currency`              VARCHAR(3)      NOT NULL DEFAULT 'CNY',
@@ -665,4 +684,18 @@ CREATE TABLE IF NOT EXISTS `api_key_model_rate_limits` (
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_api_key_model_rate_limits` (`api_key_id`, `model_id`, `deleted_at`),
     KEY `idx_api_key_model_rate_limits_model_id` (`model_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Per-rule quota soft alert dedup: one row per (scope, scope_id, rule_index, window_start).
+-- Written with ON CONFLICT DO NOTHING; a unique-key hit means the alert for this window was
+-- already emitted and must not be re-sent.
+CREATE TABLE IF NOT EXISTS `quota_soft_alerts` (
+    `id`           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `scope`        VARCHAR(16)     NOT NULL DEFAULT '',
+    `scope_id`     BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `rule_index`   INT             NOT NULL DEFAULT 0,
+    `window_start` BIGINT          NOT NULL DEFAULT 0,
+    `created_at`   DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_quota_soft_alerts` (`scope`, `scope_id`, `rule_index`, `window_start`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
