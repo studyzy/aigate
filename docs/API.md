@@ -856,7 +856,7 @@ curl http://127.0.0.1:8080/v1/embeddings \
 
 Forward an OpenAI-compatible images request (`prompt` required; `size`, `quality`, `n`, `response_format`, etc. are forwarded as the upstream expects) to an upstream whose `protocol_types` contains `openai-images`. The endpoint resolves the downstream service model exactly like `/v1/chat/completions` (model binding, quota, routing strategy, candidates), then posts to `<url>/images/generations` with only the top-level `model` replaced by the resolved upstream `model_id`.
 
-- **Acceptance baseline**: this protocol only guarantees the `POST {base}/images/generations` path, the auth/custom headers and byte-for-byte response pass-through — it does not commit to any particular upstream shape (gpt-image family vs dall-e-2/3). There is no shape normalisation: `size` / `quality` / `output_format` / `response_format` are not validated and no `url` ↔ `b64_json` conversion is done; fill parameters according to the upstream's native semantics. The upstream `url` is registered **with `/v1`** (same convention as `openai-embeddings`, see §8 "Upstream URL joining").
+- **Acceptance baseline**: this protocol only guarantees the `POST {base}/images/generations` path, the auth/custom headers and byte-for-byte response pass-through — it does not commit to any particular upstream shape (gpt-image family vs dall-e-2/3). There is no shape normalisation: `size` / `quality` / `output_format` / `response_format` are not validated and no `url` ↔ `b64_json` conversion is done; fill parameters according to the upstream's native semantics. The upstream `url` is registered **with `/v1`** (same convention as `openai-embeddings`, see §9 "Upstream URL joining").
 - **Protocol guard**: only `openai-images` models are accepted; a chat, decision or embedding model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the image ingress's candidates) and never reaches an upstream. The existing non-chat short-circuit in `strategy_decision.go` (a request with no messages) also applies to image requests, so no decision call is made.
 - **Response**: `Content-Type: application/json`, upstream status code relayed, **response body written back byte-for-byte** (no `model` echo, no `data[].b64_json` re-encoding, no `sanitizeUsage`); non-2xx upstream error bodies pass through as-is. Streaming is not supported; `/v1/images/edits` and `/v1/images/variations` are not exposed, and there is no unversioned alias.
 - **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (key overall, key × service model, upstream model) apply; an image request has no output tokens, so the TPM reservation is the estimated input size only (UTF-8 chars of `prompt` / 4, rounded up, at least 1; no default output reserve). Fallback candidates are limited to the `openai-images` protocol family.
@@ -976,7 +976,7 @@ paths (`/admin/provider-models` and `/admin/service-models`); each filters the s
 | `model_name` | string | Display name. |
 | `url` | string | Upstream base URL. |
 | `credential_id` | integer | Credential referenced for the upstream key; `0` means none. |
-| `protocol_types` | array of string | Upstream protocol set (stored as `ai_model.protocol_type`, a JSON string array): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `cohere-rerank`. Only the three chat protocols (`openai-responses`, `anthropic-messages`, `openai-completions`) allow multiple values; the server deduplicates and sorts them in that priority order. Other protocols are single-element sets. Forwarding picks a protocol from the set: the ingress protocol passes through when present, otherwise one is selected in the same priority order and translated. The set also determines how `url` is joined (see "Upstream URL joining" in §8). |
+| `protocol_types` | array of string | Upstream protocol set (stored as `ai_model.protocol_type`, a JSON string array): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `cohere-rerank`. Only the three chat protocols (`openai-responses`, `anthropic-messages`, `openai-completions`) allow multiple values; the server deduplicates and sorts them in that priority order. Other protocols are single-element sets. Forwarding picks a protocol from the set: the ingress protocol passes through when present, otherwise one is selected in the same priority order and translated. The set also determines how `url` is joined (see "Upstream URL joining" in §9). |
 | `mode` | string | Read-only model type derived from `protocol_types`: `chat`, `embedding`, `decisions`, `image` or `rerank` (`openai-decisions` / `systemone` → `decisions`; `openai-images` → `image`; `cohere-rerank` → `rerank`). Same value domain as `GET /v1/models.mode`. |
 | `billing_mode` | string | Billing basis: `per_token` (default, recorded as reported) or `input_only` (completion recorded as 0). Decision protocols (`openai-decisions` / `systemone`), `openai-embeddings`, `openai-images` and `cohere-rerank` default to `input_only` on creation. |
 | `custom_http_headers` | object \| null | Allowed headers for passthrough (string values). |
@@ -3763,7 +3763,85 @@ Response `200 OK`:
 | `go_version` | Go toolchain that compiled the binary. |
 | `started_at` | RFC3339 UTC process start time; `unknown` if the process did not record it. |
 
-## 8. Appendix
+## 8. Prometheus metrics
+
+### GET /metrics
+
+**Authentication.** By default `auth.RequireAdmin` requires an admin access token
+(`Authorization: Bearer <gk-…>`); a missing or invalid token yields 401 with the usual
+`ErrorResponse`. `-metrics-public=true` / `AIGATE_METRICS_PUBLIC=true` explicitly removes
+authentication for internal scrapes — keep the endpoint on a private interface or restrict
+scrape sources at the ingress (see `deploy.md`). `aigatectl metrics` uses the admin token
+and prints the response body verbatim.
+
+**Content-Type.** Prometheus text exposition (`text/plain; version=0.0.4; charset=utf-8`,
+with `Accept` negotiation for the OpenMetrics variant), including the Go runtime and
+process collectors. There is no JSON body.
+
+**Scope.** Only **this instance's** metrics are exposed; cluster-level aggregation is done
+by Prometheus by summing over scraped instances (see `prometheus-alert-rules.yaml`). Labels
+are low-cardinality only (`endpoint`, `model`, `provider_model`, `status_code`, `outcome`,
+`kind`, `rule`); credentials, tokens, request ids, user ids and upstream URLs are never
+labels. Label values are escaped by the exposition library; exceeding the per-metric
+series cap folds values into an `overflow` series.
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `aigate_requests_total` | counter | `endpoint`, `status_code` | Inference-ingress requests by the client-visible status code. |
+| `aigate_request_duration_seconds` | histogram | `endpoint` | Wall-clock request duration, covering the whole SSE lifetime for streaming. |
+| `aigate_inflight_requests` | gauge | `endpoint` | Requests currently in flight. |
+| `aigate_tokens_total` | counter | `endpoint`, `model`, `kind` | Token counts; `kind` is `input` or `output`. |
+| `aigate_cost_nanos_total` | counter | `endpoint`, `model` | Settled amount in nanos of the site's single settlement currency (no currency label). |
+| `aigate_upstream_requests_total` | counter | `provider_model`, `outcome` | Upstream attempts; `outcome` is `success`, `failure` or `neutral`. |
+| `aigate_upstream_duration_seconds` | histogram | `provider_model`, `kind` | Upstream attempt latency; `kind` is `ttft` or `total`. |
+| `aigate_alert_state` | gauge | `rule` | 1 while the built-in threshold rule is active, 0 once resolved. |
+| `aigate_alerts_triggered_total` | counter | `rule` | Monotonic count of built-in alert triggers. |
+
+`endpoint` is a finite enumeration of inference ingresses (`/v1/chat/completions`,
+`/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/rerank`,
+`/v1/images/generations`, `/v1/decisions`, `/v1/systemone`); `/v1/models` and the
+Responses lifecycle routes are not counted. `model` is the downstream service-model name
+(same value as the `model` in `request.completed`), `provider_model` the upstream display
+name. Retries/fallbacks produce multiple `aigate_upstream_requests_total` increments but
+only one `aigate_requests_total` increment.
+
+Example response (excerpt):
+
+```text
+# HELP aigate_requests_total Inference-ingress requests by client-visible status code.
+# TYPE aigate_requests_total counter
+aigate_requests_total{endpoint="/v1/chat/completions",status_code="200"} 42
+# HELP aigate_alert_state Built-in threshold rule state (0/1).
+# TYPE aigate_alert_state gauge
+aigate_alert_state{rule="error_rate"} 0
+```
+
+### Alert events
+
+Built-in threshold evaluation (configured with `-alert-config` / `-alert-config-file`)
+reuses the existing signed webhook event channel with two new event types:
+`alert.triggered` (a rule's condition was met and the state machine entered `active`)
+and `alert.resolved` (the condition recovered). Their `data` payload contains only
+structured fields:
+
+| Field | Meaning |
+|-------|---------|
+| `rule` | Rule name from the alert configuration. |
+| `kind` | `error_rate`, `slow_request`, `latency` or `upstream_failure_rate`. |
+| `value` | Observed value that was compared to the threshold. |
+| `threshold` | Configured threshold for the rule. |
+| `window` | Evaluation window (`slow_request` evaluates a single request, not a window). |
+| `model` | Optional downstream model filter of the rule. |
+| `instance` | Stable identifier of the process that emitted the event. |
+| `triggered_at` | RFC3339 timestamp of the trigger. |
+
+No request content, credentials, tokens, customer data or upstream addresses appear in
+the payload. Subscribe precisely via `/admin/webhooks` `event_types` and inspect delivery
+records at `/admin/webhooks/{id}/deliveries`; the usual signature and at-least-once
+delivery semantics (§9 "Webhook event delivery") apply. Triggering also flips
+`aigate_alert_state{rule}` to 1 and increments `aigate_alerts_triggered_total{rule}`.
+
+## 9. Appendix
 
 ### Status code summary
 
@@ -3844,6 +3922,8 @@ Verify the signature by computing HMAC-SHA256 over the **raw request body** with
 | `guardrail.blocked` | A `pre_call` or `post_call` guardrail rejects content. | `request_id`, `guardrail`, `kind`, `stage`, `model`, `categories` |
 | `guardrail.flagged` | A guardrail matches but only records the hit (`log` / `flag`). | `request_id`, `guardrail`, `kind`, `stage`, `model`, `categories` |
 | `guardrail.error` | A guardrail fails (including `fail_closed` unavailability). | `request_id`, `guardrail`, `kind`, `stage`, `model`, `categories`, `error_type` |
+| `alert.triggered` | A built-in threshold rule's condition is met (§8). | `rule`, `kind`, `value`, `threshold`, `window`, `model`, `instance`, `triggered_at` |
+| `alert.resolved` | An active built-in threshold rule's condition recovers (§8). | `rule`, `kind`, `value`, `threshold`, `window`, `model`, `instance`, `triggered_at` |
 
 Only enabled subscriptions whose `event_types` is empty or contains the event type receive it.
 

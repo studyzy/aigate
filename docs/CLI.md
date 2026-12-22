@@ -2,15 +2,15 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **108** gateway endpoints — the admin
-plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz` and `GET /version` — into
-**108** stable commands: one command per exposed endpoint, no workflow orchestration, and no
-wrapping of the data-plane `/v1/*` inference endpoints. Response bodies are written to stdout
-verbatim, diagnostics go only to stderr, and exit codes are fixed so shell scripts, `make`,
-and CI can consume the tool directly.
+`aigatectl` is the AIGate management CLI. It turns **109** gateway endpoints — the admin
+plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
+`GET /metrics` — into **109** stable commands: one command per exposed endpoint, no
+workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
+Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
+are fixed so shell scripts, `make`, and CI can consume the tool directly.
 
 The command count is **1:1** with the control-plane operations in `docs/openapi.yaml`:
-every admin, user-plane, `/healthz` and `/version` operation has exactly one `aigatectl`
+every admin, user-plane, `/healthz`, `/version` and `/metrics` operation has exactly one `aigatectl`
 command, and `internal/cli/openapi_test.go` asserts that coverage against the OpenAPI
 document — adding a route on either side without a command fails the test. Data-plane
 `/v1/*` and the data-plane MCP entrypoints `/mcp*` are not control-plane operations and are
@@ -62,6 +62,7 @@ flag, and tokens never enter argv, `ps` output, or logs.
 | Environment variable | Applies to | Purpose |
 |---|---|---|
 | `AIGATE_ADMIN_TOKEN` | `/admin/*` | Admin access token for the admin plane |
+| `AIGATE_ADMIN_TOKEN` | `/metrics` | Admin access token for the Prometheus metrics endpoint; not needed when `-metrics-public=true` is set on the gateway |
 | `AIGATE_USER_TOKEN` | `/api/user/*` | User-plane access token; falls back to `AIGATE_ADMIN_TOKEN` when unset |
 | (none) | `/healthz` | The health check needs no credentials |
 | (none) | `/version` | Build info needs no credentials either |
@@ -85,7 +86,7 @@ aigatectl self keys --help             # subgroup: list/get/create/update/delete
 more action token, so those command names have three tokens (e.g. `self usage summary`,
 `self keys list`).
 
-## 3. Command reference (108 commands)
+## 3. Command reference (109 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -200,12 +201,14 @@ endpoint one-to-one. There is no `GET /admin/users/{id}`, so no `users get` comm
 | 104 | `self keys update` | `PUT /api/user/keys/{id}` → PUT `/api/user/keys/{id}` | `aigatectl self keys update --id 1 --data @payload.json` |
 | 105 | `self keys delete` | `DELETE /api/user/keys/{id}` → DELETE `/api/user/keys/{id}` | `aigatectl self keys delete --id 1` |
 | 106 | `self keys usage` | `GET /api/user/keys/{id}/usage` → GET `/api/user/keys/{id}/usage` | `aigatectl self keys usage --id 1` |
-| 108 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
+| 107 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
 | 108 | `usage dashboard` | `GET /admin/usage/dashboard` → GET `/admin/usage/dashboard` | `aigatectl usage dashboard --group-by model` |
+| 109 | `metrics` | `GET /metrics` → GET `/metrics` | `aigatectl metrics` |
 
-`health` is a single-token command (`aigatectl health`) and needs no credentials; every
+`health` and `metrics` are single-token commands (`aigatectl health`, `aigatectl metrics`);
+`health` needs no credentials while `metrics` uses the admin token. Every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 108 HTTP commands.
+local commands `version` and `--help` are not counted among these 109 HTTP commands.
 
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
@@ -325,6 +328,8 @@ cat credential.json | aigatectl credentials create --data -     # or read from s
   (`details[].action=error`); likewise judged by HTTP status with exit 0.
 - `usage export --format csv` returns a `text/csv` stream that the CLI prints verbatim
   without JSON decoding.
+- `metrics` maps to `GET /metrics`, uses the admin token, and prints the `text/plain`
+  Prometheus exposition verbatim without JSON decoding.
 - `DELETE` commands return `{"ok":true}`, printed verbatim.
 - The `token` in `create` / `rotate` responses is a one-time plaintext value: it appears
   on stdout exactly once, is never logged, cached, or written to disk, and no list or

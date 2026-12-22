@@ -3,12 +3,12 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version` 共 **108 个端点** 变成 **108 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **109 个端点** 变成 **109 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
 命令数与路由数**是 1:1**：`docs/openapi.yaml` 里的每一个控制面操作（管理面、用户面、
-`/healthz`、`/version`）都有一条 `aigatectl` 命令，`internal/cli/openapi_test.go`
+`/healthz`、`/version`、`/metrics`）都有一条 `aigatectl` 命令，`internal/cli/openapi_test.go`
 用该文件逐条断言覆盖关系，任何一端新增或遗漏都会让测试失败。数据面 `/v1/*` 与数据面
 MCP 入口 `/mcp*` 不属于控制面，不在封装范围内。每条命令精确对应一个已有 HTTP 端点，
 服务端不多开接口。
@@ -57,6 +57,7 @@ aigatectl [global flags] <resource> <command> [flags]
 | 环境变量 | 适用端点 | 说明 |
 |---|---|---|
 | `AIGATE_ADMIN_TOKEN` | `/admin/*` | 管理面 admin 访问 token |
+| `AIGATE_ADMIN_TOKEN` | `/metrics` | Prometheus 指标端点的 admin 访问 token；网关设置 `-metrics-public=true` 时不需要凭据 |
 | `AIGATE_USER_TOKEN` | `/api/user/*` | 用户面访问 token；未设置时回退 `AIGATE_ADMIN_TOKEN` |
 | （无） | `/healthz` | 健康检查不需要凭据 |
 | （无） | `/version` | 构建信息同样不需要凭据 |
@@ -78,7 +79,7 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 `--help` 可写为 `-h`。`self` 的两个子组 `usage`、`keys` 需要再取一级动作，因此命令名是
 三个 token（如 `self usage summary`、`self keys list`）。
 
-## 3. 命令总表（108 条）
+## 3. 命令总表（109 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -192,12 +193,14 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 | 104 | `self keys update` | `PUT /api/user/keys/{id}` → PUT `/api/user/keys/{id}` | `aigatectl self keys update --id 1 --data @payload.json` |
 | 105 | `self keys delete` | `DELETE /api/user/keys/{id}` → DELETE `/api/user/keys/{id}` | `aigatectl self keys delete --id 1` |
 | 106 | `self keys usage` | `GET /api/user/keys/{id}/usage` → GET `/api/user/keys/{id}/usage` | `aigatectl self keys usage --id 1` |
-| 108 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
+| 107 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
 | 108 | `usage dashboard` | `GET /admin/usage/dashboard` → GET `/admin/usage/dashboard` | `aigatectl usage dashboard --group-by model` |
+| 109 | `metrics` | `GET /metrics` → GET `/metrics` | `aigatectl metrics` |
 
-`health` 是单 token 命令（`aigatectl health`），不需要任何凭据；其余命令为
+`health` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl metrics`）：
+`health` 不需要任何凭据，`metrics` 使用 admin token；其余命令为
 `<resource> <command>` 两级（`self` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 108 条 HTTP 命令。
+不计入这 109 条 HTTP 命令。
 
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>` 与 `request-logs get --id <id>` 是字符串路径段，`calendar
@@ -304,6 +307,8 @@ cat credential.json | aigatectl credentials create --data -     # 或从 stdin �
   `service_model_id` / `provider_model_id`，且不含 `router_id` 与 `fallback` 字段。
 - `import run` 单条失败仍返回 200（`details[].action=error`）；同样按 HTTP 判定、退出 0。
 - `usage export --format csv` 返回 `text/csv` 文本流，CLI 原样打印，不做 JSON 解码。
+- `metrics` 对应 `GET /metrics`，使用 admin token，原样打印 `text/plain` 的
+  Prometheus 文本指标，不做 JSON 解码。
 - `DELETE` 类命令返回 `{"ok":true}`，原样输出。
 - `create` / `rotate` 类命令响应里的 `token` 是一次性明文，只经 stdout 出现一次，
   不写日志、不缓存、不落盘；之后任何列表/详情接口都不再回显。

@@ -25,6 +25,9 @@ Day-to-day work is tracked in issues, and shipped work is recorded in
   `/healthz` and `/version` operations in `docs/openapi.yaml`), soft delete for config
   entities, the merged `ai_model` table and image generation (`/v1/images/generations` +
   `openai-images`).
+- **Unreleased** — Prometheus `GET /metrics` with nine `aigate_` metrics, built-in threshold
+  alerting (single instance or fleet aggregation over Redis) with `alert.triggered` /
+  `alert.resolved` webhook events, `aigatectl metrics` and cluster-level alert rule examples.
 
 See [CHANGELOG.md](../CHANGELOG.md) for details.
 
@@ -32,8 +35,6 @@ See [CHANGELOG.md](../CHANGELOG.md) for details.
 
 - **Finer-grained quota management** — more flexible quota settings for users
   and groups.
-- **Observability** — metrics for requests, errors and latency, ready for
-  dashboards and alerting.
 
 ## Later — exploring
 

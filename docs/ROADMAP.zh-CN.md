@@ -19,13 +19,15 @@
   `aigatectl` 全量封装控制面端点（106 条命令一一对应 `docs/openapi.yaml` 的管理面、
   用户面与 `/healthz`、`/version`）、配置实体软删除、合并后的 `ai_model` 表与图像生成
   （`/v1/images/generations` + `openai-images`）。
+- **未发布** —— Prometheus `GET /metrics` 与 9 个 `aigate_` 指标、内置阈值告警
+  （单机或 Redis 多副本聚合）与 `alert.triggered` / `alert.resolved` webhook 事件、
+  `aigatectl metrics` 命令、集群级告警规则示例。
 
 明细见 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 下一步 — 候选
 
 - **更细的配额管理** —— 按用户、按分组更灵活的配额配置。
-- **可观测性** —— 请求、错误与时延指标，为看板与告警做好准备。
 
 ## 更远 — 探索中
 

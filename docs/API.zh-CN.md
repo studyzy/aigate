@@ -799,7 +799,7 @@ curl http://127.0.0.1:8080/v1/embeddings \
 
 把 OpenAI 兼容的文生图请求（`prompt` 必填；`size` / `quality` / `n` / `response_format` 等按上游原生语义填写）转发到 `protocol_types` 包含 `openai-images` 的上游。入口与 `/v1/chat/completions` 使用同一条模型解析链（密钥绑定、配额、路由策略、候选集），再请求 `<url>/images/generations`，请求体只把顶层 `model` 替换为解析出的上游 `model_id`。
 
-- **验收基线**：只保证 `POST {base}/images/generations` 路径、鉴权头/自定义头与响应字节透传，不承诺上游属于 gpt-image 系还是 dall-e-2/3 系。不做形态归一：`size` / `quality` / `output_format` / `response_format` 不做枚举校验，不做 `url` ↔ `b64_json` 转换，参数按上游原生语义填写。上游 `url` 按**含 `/v1`** 登记（与 `openai-embeddings` 同口径，见 §8「上游 URL 拼接规则」）。
+- **验收基线**：只保证 `POST {base}/images/generations` 路径、鉴权头/自定义头与响应字节透传，不承诺上游属于 gpt-image 系还是 dall-e-2/3 系。不做形态归一：`size` / `quality` / `output_format` / `response_format` 不做枚举校验，不做 `url` ↔ `b64_json` 转换，参数按上游原生语义填写。上游 `url` 按**含 `/v1`** 登记（与 `openai-embeddings` 同口径，见 §9「上游 URL 拼接规则」）。
 - **协议守卫**：只接受 `openai-images` 模型；chat / 决策 / 嵌入模型在该入口的候选集里被协议族过滤，返回 `400 no available upstream model for this model`，不会到达上游。`strategy_decision.go` 既有的 non-chat 短路（请求没有 `messages`）同样对生图请求生效，不会发起决策调用。
 - **响应**：`Content-Type: application/json`，状态码透传，**响应体逐字节原样写回**（不回显 `model`、不重编码 `data[].b64_json`、不 `sanitizeUsage`）；非 2xx 的上游错误体原样透传。不支持流式；不暴露 `/v1/images/edits` 与 `/v1/images/variations`；不加无版本别名。
 - **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（密钥整体、密钥 × 下游模型、选中的上游模型）；生图请求没有输出 token，TPM 预留只按 `prompt` 估算输入（UTF-8 字符数 / 4，向上取整，至少 1；不叠加默认输出预留）。fallback 候选只保留 `openai-images` 协议族。
@@ -955,7 +955,7 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 | `model_name` | string | 展示名。 |
 | `url` | string | 上游基础地址。 |
 | `credential_id` | integer | 引用的凭据 ID；`0` 表示未引用。 |
-| `protocol_types` | string[] | 上游协议集合（落库为 `ai_model.protocol_type` 的 JSON 字符串数组）：取值 `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`cohere-rerank`。仅三种对话协议（`openai-responses`、`anthropic-messages`、`openai-completions`）允许多值，服务端去重并按该优先级排序；其它协议为单元素集合。转发时按下游入口协议从集合中选择：命中入口协议则直通，否则按同一优先级选一个转换目标。同时决定 `url` 的拼接方式（见 §8「运行须知」）。 |
+| `protocol_types` | string[] | 上游协议集合（落库为 `ai_model.protocol_type` 的 JSON 字符串数组）：取值 `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`cohere-rerank`。仅三种对话协议（`openai-responses`、`anthropic-messages`、`openai-completions`）允许多值，服务端去重并按该优先级排序；其它协议为单元素集合。转发时按下游入口协议从集合中选择：命中入口协议则直通，否则按同一优先级选一个转换目标。同时决定 `url` 的拼接方式（见 §9「运行须知」）。 |
 | `mode` | string | 只读模型类型，由 `protocol_types` 的协议族派生：`chat`、`embedding`、`decisions`、`image` 或 `rerank`（`openai-decisions` / `systemone` → `decisions`；`openai-images` → `image`；`cohere-rerank` → `rerank`）。与 `GET /v1/models` 的 `mode` 同源同值。 |
 | `billing_mode` | string | 计费口径：`per_token`（默认，如实记账）或 `input_only`（completion 记 0）。决策类协议（`openai-decisions` / `systemone`）、`openai-embeddings`、`openai-images` 与 `cohere-rerank` 创建时缺省为 `input_only`。 |
 | `custom_http_headers` | object \| null | 允许透传的头（字符串值）。 |
@@ -3529,7 +3529,77 @@ MCP 请求；保留期由 `-mcp-call-retention-days`（默认 30，`0` = 永久�
 | `go_version` | 编译所用的 Go 工具链版本。 |
 | `started_at` | 进程启动时间，RFC3339 UTC；未记录时为 `unknown`。 |
 
-## 8. 附录
+## 8. Prometheus 指标
+
+### GET /metrics
+
+**鉴权。** 默认经 `auth.RequireAdmin` 要求 admin 访问 token
+（`Authorization: Bearer <gk-…>`），缺失或非法时返回 401 与统一的 `ErrorResponse`。
+`-metrics-public=true` / `AIGATE_METRICS_PUBLIC=true` 显式放开为免鉴权，供内网 scrape；
+此时应只监听内网地址或由 ingress 限制来源（见 `deploy.md`）。`aigatectl metrics`
+携带 admin token 请求该端点，并把响应体原样写到 stdout。
+
+**Content-Type。** Prometheus 文本格式（`text/plain; version=0.0.4; charset=utf-8`，
+按 `Accept` 协商 OpenMetrics 变体），同时注册 Go runtime 与 process collector；没有 JSON 响应体。
+
+**口径。** 只暴露**本实例**的指标，集群级聚合由 Prometheus 侧按实例求和完成
+（示例见 `prometheus-alert-rules.yaml`）。标签只保留低基数维度（`endpoint`、`model`、
+`provider_model`、`status_code`、`outcome`、`kind`、`rule`），不含凭据、token、请求 ID、
+用户标识与上游地址；标签值由 exposition 库转义，序列数超限时归入 `overflow` 序列。
+
+| 指标 | 类型 | 标签 | 含义 |
+|------|------|------|------|
+| `aigate_requests_total` | counter | `endpoint`、`status_code` | 推理入口请求数，按客户端可见状态码分类。 |
+| `aigate_request_duration_seconds` | histogram | `endpoint` | 请求墙钟耗时；流式即整条 SSE 生命周期。 |
+| `aigate_inflight_requests` | gauge | `endpoint` | 当前在途请求数。 |
+| `aigate_tokens_total` | counter | `endpoint`、`model`、`kind` | token 计数；`kind` 为 `input` 或 `output`。 |
+| `aigate_cost_nanos_total` | counter | `endpoint`、`model` | 站点唯一结算币种的纳元金额计数（不带币种标签）。 |
+| `aigate_upstream_requests_total` | counter | `provider_model`、`outcome` | 上游尝试数；`outcome` 为 `success`、`failure` 或 `neutral`。 |
+| `aigate_upstream_duration_seconds` | histogram | `provider_model`、`kind` | 上游尝试延迟；`kind` 为 `ttft` 或 `total`。 |
+| `aigate_alert_state` | gauge | `rule` | 内置阈值规则处于告警态为 1，恢复后为 0。 |
+| `aigate_alerts_triggered_total` | counter | `rule` | 内置告警触发次数的单调计数。 |
+
+`endpoint` 是推理入口的有限枚举（`/v1/chat/completions`、`/v1/messages`、
+`/v1/responses`、`/v1/embeddings`、`/v1/rerank`、`/v1/images/generations`、
+`/v1/decisions`、`/v1/systemone`），不含 `/v1/models` 与 Responses 生命周期路由。
+`model` 为下游对外服务模型名（与 `request.completed` 的 `model` 同口径），
+`provider_model` 为上游展示名。重试/回退会产生多次 `aigate_upstream_requests_total`
+增长，但 `aigate_requests_total` 只增长一次。
+
+响应示例（节选）：
+
+```text
+# HELP aigate_requests_total 按客户端可见状态码统计的推理入口请求数。
+# TYPE aigate_requests_total counter
+aigate_requests_total{endpoint="/v1/chat/completions",status_code="200"} 42
+# HELP aigate_alert_state 内置阈值规则状态（0/1）。
+# TYPE aigate_alert_state gauge
+aigate_alert_state{rule="error_rate"} 0
+```
+
+### 告警事件
+
+内置阈值评估（`-alert-config` / `-alert-config-file` 配置）复用既有带签名的 webhook
+事件出口，新增两种事件类型：`alert.triggered`（规则条件命中、状态机进入 active）与
+`alert.resolved`（条件恢复）。`data` 载荷只含结构化字段：
+
+| 字段 | 含义 |
+|------|------|
+| `rule` | 告警配置里的规则名。 |
+| `kind` | `error_rate`、`slow_request`、`latency` 或 `upstream_failure_rate`。 |
+| `value` | 与阈值比较的实测值。 |
+| `threshold` | 规则配置的阈值。 |
+| `window` | 评估窗口（`slow_request` 按单次请求即时判定，无窗口）。 |
+| `model` | 规则可选的下游模型过滤条件。 |
+| `instance` | 发出事件的进程稳定标识。 |
+| `triggered_at` | 触发时间，RFC3339。 |
+
+载荷不含请求内容、凭据、token、客户数据与上游地址。可用 `/admin/webhooks` 的
+`event_types` 精确订阅，并在 `/admin/webhooks/{id}/deliveries` 查投递记录；签名与
+「至少一次」投递语义同 §9「webhook 事件交付」。触发时 `aigate_alert_state{rule}`
+翻转为 1，`aigate_alerts_triggered_total{rule}` 递增。
+
+## 9. 附录
 
 ### 状态码汇总
 
@@ -3616,6 +3686,8 @@ MCP 面沿用 `401 missing API key` / `401 invalid API key`，并增加
 | `guardrail.blocked` | `pre_call` 或 `post_call` 护栏拒绝内容。 | `request_id`、`guardrail`、`kind`、`stage`、`model`、`categories` |
 | `guardrail.flagged` | 护栏命中但只记录（`log` / `flag`）。 | `request_id`、`guardrail`、`kind`、`stage`、`model`、`categories` |
 | `guardrail.error` | 护栏自身失败（含 `fail_closed` 不可用）。 | `request_id`、`guardrail`、`kind`、`stage`、`model`、`categories`、`error_type` |
+| `alert.triggered` | 内置阈值规则条件命中（§8）。 | `rule`、`kind`、`value`、`threshold`、`window`、`model`、`instance`、`triggered_at` |
+| `alert.resolved` | 已触发的内置阈值规则条件恢复（§8）。 | `rule`、`kind`、`value`、`threshold`、`window`、`model`、`instance`、`triggered_at` |
 
 只有 `enabled=true` 且 `event_types` 为空或包含该类型的订阅才会收到。
 

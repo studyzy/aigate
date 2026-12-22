@@ -25,6 +25,18 @@ any candidate set; rebuild the database from the updated `sql/init.sql` when upg
 
 ### Added
 
+- **Prometheus metrics and built-in threshold alerting.** New `GET /metrics` endpoint
+  (admin token by default; `-metrics-public=true` / `AIGATE_METRICS_PUBLIC=true` opens it for
+  internal scrapes) exposes nine `aigate_` metrics — requests, duration, inflight, tokens,
+  cost, upstream attempts and latency, alert state and trigger count — with low-cardinality
+  labels only. Threshold rules (`-alert-config` / `AIGATE_ALERT_CONFIG` and
+  `-alert-config-file` / `AIGATE_ALERT_CONFIG_FILE`) drive a cooldown state machine that
+  evaluates `error_rate`, `slow_request`, `latency` and `upstream_failure_rate`; with
+  `-redis-url` set, window deltas are aggregated across pods and one instance is elected
+  per rule, while Redis failures fail open to local evaluation. Triggers and recoveries emit
+  `alert.triggered` / `alert.resolved` through the existing signed webhook channel.
+  `aigatectl metrics` wraps the endpoint with the admin token; `docs/prometheus-alert-rules.yaml`
+  provides cluster-level error-rate and P99-latency rule examples.
 - **Provider protocol endpoint probing.** New `POST /admin/provider-models/probe-protocols`
   sends `POST {}` once to the Responses, Messages and Chat endpoints and returns per-endpoint
   `supported` / `status` / `error` with the confirmed protocols in priority order. A new CLI

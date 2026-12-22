@@ -107,8 +107,9 @@ bad `timezone`, `usage-buffer < 1`, `webhook-buffer < 1`, a negative
 `webhook-delivery-retention-days`, a negative `response-retention-days` or one
 above 36500, a non-positive `response-background-timeout`, a
 `quota-exceeded-status` other than 429 or 403, an invalid `redis-url`, a negative
-`mcp-call-retention-days` or one above 36500, empty `addr`/`db-dsn`, or a
-malformed master key) makes the process exit rather than fall back silently.
+`mcp-call-retention-days` or one above 36500, empty `addr`/`db-dsn`, a
+malformed master key, a non-JSON-object `-alert-config` or an invalid alert rule)
+makes the process exit rather than fall back silently.
 
 | Flag | Environment variable | Default | Validation / notes |
 |------|----------------------|---------|--------------------|
@@ -137,6 +138,9 @@ malformed master key) makes the process exit rather than fall back silently.
 | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-callback-config`. **Put Langfuse credentials here**. |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | Days to retain `mcp_tool_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | Days to retain `guardrail_runs` rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
+| `-metrics-public` | `AIGATE_METRICS_PUBLIC` | `false` | Allow unauthenticated access to `GET /metrics`. By default the endpoint requires an admin access token; enabling this must be paired with a private listener or ingress source restriction. See "Metrics and alerting". |
+| `-alert-config` | `AIGATE_ALERT_CONFIG` | (empty) | Inline JSON object with built-in threshold rules; a non-empty value must be a valid JSON object. |
+| `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | (empty) | Path to an alert-rules JSON file; takes precedence over `-alert-config`. Rule fields out of range reject startup. |
 
 The request-log plugin is **off by default**; the core storage schema is unchanged, so
 enabling it needs **no SQL migration**. Implementation-specific configuration (and ES
@@ -256,6 +260,47 @@ fails open — metrics return empty/zero values and never fail a request — and
 5-second command cooldown during which metric commands skip Redis (the error warning is
 rate-limited to once per 10 seconds). With `-redis-url` empty, inflight, latency and health are
 per-instance only, alongside the in-process rate limiter.
+
+## Metrics and alerting
+
+`GET /metrics` serves Prometheus text exposition with the nine `aigate_` metrics (requests,
+duration, inflight, tokens, cost, upstream attempts/latency, alert state and trigger count),
+plus the Go runtime and process collectors. See §8 of [API.md](API.md) for the metric and
+label list and [prometheus-alert-rules.yaml](prometheus-alert-rules.yaml) for two cluster-level
+rule examples.
+
+**Scrape and access.** By default `GET /metrics` requires an admin access token
+(`auth.RequireAdmin`); `aigatectl metrics` uses it and prints the body verbatim. Set
+`-metrics-public=true` / `AIGATE_METRICS_PUBLIC=true` only when the scrape source is trusted:
+bind the gateway to a private interface, or restrict `/metrics` by source at the ingress /
+network policy. **Do not expose an unauthenticated `/metrics` to the public internet** —
+model names and traffic patterns are observable there. The endpoint always reports **this
+instance's** counters; cluster-level sums belong in Prometheus.
+
+**Single instance (`-redis-url` empty).** The threshold evaluator uses only the in-memory
+sliding window; no Redis commands are issued and startup logs the single-instance mode.
+`error_rate`, `latency`, `slow_request` and `upstream_failure_rate` are evaluated locally,
+with a cooldown state machine per rule. `/metrics` needs no extra configuration.
+
+**Multiple pods (`-redis-url` set).** Data-plane observation stays in-memory (atomic
+counters, no request-path I/O). On each evaluation tick every instance publishes its window
+delta under the `aigate:alert:` key prefix with a short TTL, reads all instance deltas and
+sums them into a **cluster-level window**, so a 5% error rate spread across pods still
+triggers and a single-pod wobble is not reported as a site-wide failure. A rule-level
+`SET NX` (TTL = the rule's `cooldown`) elects one instance to run the state machine, flip
+`aigate_alert_state`, increment `aigate_alerts_triggered_total` and emit the alert event;
+the others only log `slog.Debug`. Redis failures fail open to local evaluation with
+`slog.Warn` — the data plane never sees Redis state. Use the same `redis://` / `rediss://`
+URL as rate limiting and routing runtime state.
+
+**Rules and events.** `-alert-config` takes an inline JSON object, `-alert-config-file` a
+file path (the file wins, matching request-log config precedence); both empty means the
+default rule set. Negative thresholds, zero windows, unknown `kind`, duplicate names and
+invalid durations reject startup. A trigger or recovery emits `alert.triggered` /
+`alert.resolved` through the existing signed webhook channel, with only structured
+`rule`, `kind`, `value`, `threshold`, `window`, `model`, `instance`, `triggered_at` fields —
+no credentials, request bodies or user identifiers. Subscribe with `/admin/webhooks`
+`event_types` and inspect `/admin/webhooks/{id}/deliveries`.
 
 ## Secret encryption
 

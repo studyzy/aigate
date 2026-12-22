@@ -37,7 +37,7 @@ var (
 )
 
 // parseOpenAPIConsoleOps 读取 docs/openapi.yaml，返回 CLI 应覆盖的控制面操作：
-// 管理面 /admin/*、用户面 /api/user/*，以及 /healthz、/version。数据面 /v1/* 与
+// 管理面 /admin/*、用户面 /api/user/*，以及 /healthz、/version、/metrics。数据面 /v1/* 与
 // 数据面 MCP 入口（/mcp*）不封装为 aigatectl 命令。
 func parseOpenAPIConsoleOps(t *testing.T) []openapiOp {
 	t.Helper()
@@ -57,7 +57,7 @@ func parseOpenAPIConsoleOps(t *testing.T) []openapiOp {
 			continue
 		}
 		if !strings.HasPrefix(cur, "/admin/") && !strings.HasPrefix(cur, "/api/user/") &&
-			cur != "/healthz" && cur != "/version" {
+			cur != "/healthz" && cur != "/version" && cur != "/metrics" {
 			continue
 		}
 		ops = append(ops, openapiOp{method: strings.ToUpper(m[1]), path: cur})
@@ -163,7 +163,7 @@ func docsArgs(row docsCommandRow) []string {
 }
 
 // TestOpenAPICoverage 是 CLI 与 openapi 的单一事实源断言：docs/openapi.yaml 的
-// 每个控制面操作（管理面 + 用户面 + healthz + version）都必须有且仅有一条命令
+// 每个控制面操作（管理面 + 用户面 + healthz + version + metrics）都必须有且仅有一条命令
 // 以相同的 HTTP 方法与路径发出；文档表格声明的命令集合也必须与之一致。
 func TestOpenAPICoverage(t *testing.T) {
 	ops := parseOpenAPIConsoleOps(t)

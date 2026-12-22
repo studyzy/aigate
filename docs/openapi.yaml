@@ -14,6 +14,7 @@ info:
       始终注册；未登记任何上游服务器时服务器列表为空。工具目录由密钥级授权收窄。
     - **健康检查** `/healthz`：无需鉴权。
     - **构建信息** `/version`：无需鉴权，返回版本号、commit、构建时间与进程启动时间。
+    - **Prometheus 指标** `/metrics`：默认需 admin 访问 token，`-metrics-public=true` 时免鉴权；返回 `text/plain` 文本格式指标。
 
     约定：
 
@@ -55,6 +56,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
+
+  /metrics:
+    get:
+      tags: [health]
+      summary: Prometheus 指标
+      description: |
+        默认经 `auth.RequireAdmin` 要求 admin 访问 token（`-metrics-public=true` 时免鉴权，
+        供内网 scrape）。返回 Prometheus 文本格式（含 Go runtime 与 process collector），
+        只暴露本实例的 9 个 `aigate_` 指标，集群级聚合由 Prometheus 侧按实例求和完成。
+        标签只保留低基数维度，不含凭据、token、客户数据或上游地址；可用 `aigatectl metrics`
+        携带 admin token 原样核对响应体。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 本实例的 Prometheus 文本指标
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
   /version:
     get:
