@@ -865,8 +865,8 @@ func (h *Handler) checkQuota(
 	key *model.APIKey,
 	res *model.Resolved,
 ) bool {
-	// 配额检查（全局 → 模型日配额 → 用户 → 密钥；首个超限即拒绝，带 Retry-After）。
-	if st := quota.CheckRequest(r.Context(), h.store, key, res, time.Now()); st.Exceeded {
+	// 配额检查（Org → 模型日配额 → Group → 用户/项目 → 密钥；首个超限即拒绝，带 Retry-After）。
+	if st, _ := quota.CheckRequest(r.Context(), h.store, key, res, time.Now()); st.Exceeded {
 		h.writeIngressQuotaExceeded(w, r, key, res, st)
 		return false
 	}
