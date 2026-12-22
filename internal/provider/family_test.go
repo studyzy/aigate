@@ -61,6 +61,28 @@ func TestProtocolFamily(t *testing.T) {
 	}
 }
 
+func TestHasProtocolFamily(t *testing.T) {
+	chat := []string{protocol.TypeOpenAICompletions, protocol.TypeOpenAIResponses}
+	if !provider.HasProtocolFamily(chat, provider.FamilyChat) {
+		t.Fatal("HasProtocolFamily(chat protocols, chat) = false")
+	}
+	if provider.HasProtocolFamily(chat, provider.FamilyEmbedding) {
+		t.Fatal("HasProtocolFamily(chat protocols, embedding) = true")
+	}
+
+	embedding := []string{protocol.TypeOpenAIEmbeddings}
+	if provider.HasProtocolFamily(embedding, provider.FamilyChat) {
+		t.Fatal("HasProtocolFamily(embedding protocol, chat) = true")
+	}
+	if !provider.HasProtocolFamily(embedding, provider.FamilyEmbedding) {
+		t.Fatal("HasProtocolFamily(embedding protocol, embedding) = false")
+	}
+
+	if provider.HasProtocolFamily(nil, provider.FamilyChat) {
+		t.Fatal("HasProtocolFamily(nil, chat) = true")
+	}
+}
+
 func TestModeForProtocol(t *testing.T) {
 	cases := map[string]string{
 		protocol.TypeOpenAICompletions:     "chat",
