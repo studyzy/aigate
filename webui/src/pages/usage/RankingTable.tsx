@@ -7,6 +7,7 @@ import { Button, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatLatency, formatNanosCompact, formatNumber } from "@/lib/format";
+import { uniqueLabels } from "@/lib/labels";
 
 import { averageLatency, sharePercent, successRate } from "./aggregation";
 
@@ -141,6 +142,7 @@ interface RankingTableProps {
   onPage: (page: number) => void;
   rowLabel: (row: UsageDashboardRow) => string;
   rowDetail?: (row: UsageDashboardRow) => string;
+  rowIdentifier?: (row: UsageDashboardRow) => string;
   onViewLogs?: (row: UsageDashboardRow) => void;
 }
 
@@ -160,6 +162,7 @@ export function RankingTable({
   onPage,
   rowLabel,
   rowDetail,
+  rowIdentifier,
   onViewLogs,
 }: RankingTableProps) {
   const { t } = useI18n();
@@ -169,21 +172,7 @@ export function RankingTable({
     setExpandedKey(null);
   }, [dimension, start, end, sort, order, page]);
 
-  const labels = rows.map((row) => rowLabel(row));
-  const labelCounts = new Map<string, number>();
-  labels.forEach((label) => labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1));
-
-  const displayLabel = (row: UsageDashboardRow, index: number): string => {
-    const label = labels[index];
-    if ((labelCounts.get(label) ?? 0) > 1) {
-      const detail = rowDetail?.(row) ?? "";
-      if (detail) return label + " · " + detail;
-      if (dimension === "model") {
-        return label + " (#" + (row.provider_model_id ?? 0) + ":" + (row.service_model_id ?? 0) + ")";
-      }
-    }
-    return label;
-  };
+  const labels = uniqueLabels(rows, rowLabel, rowDetail, rowIdentifier);
 
   const dimensionHeader = {
     model: t("usage.group.model"),
@@ -238,7 +227,7 @@ export function RankingTable({
                 <FragmentRow
                   key={key}
                   row={row}
-                  label={displayLabel(row, index)}
+                  label={labels[index]}
                   expanded={expanded}
                   onToggle={() => setExpandedKey(expanded ? null : key)}
                   successRateText={formatRate(successRate(success, success + failure))}

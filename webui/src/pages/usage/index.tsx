@@ -18,6 +18,7 @@ import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
 import { formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
+import { uniqueLabels } from "@/lib/labels";
 
 import { cacheReadRatio, compareNanos, sharePercent, successRate } from "./aggregation";
 import { LogsTab } from "./LogsTab";
@@ -331,6 +332,20 @@ export function UsagePage() {
         return "";
     }
   };
+  const rankingRowIdentifier = (row: UsageDashboardRow): string => {
+    switch (rankingGroupBy) {
+      case "model":
+        return (row.provider_model_id ?? 0) + ":" + (row.service_model_id ?? 0);
+      case "key":
+        return String(row.api_key_id ?? 0);
+      case "user":
+        return String(row.user_id ?? 0);
+      case "group":
+        return String(row.group_id ?? 0);
+      default:
+        return "";
+    }
+  };
 
   function viewLogsForRow(row: UsageDashboardRow) {
     const changes: Record<string, string> = {
@@ -444,7 +459,7 @@ export function UsagePage() {
               <Spinner label={t("common.loading")} />
             ) : (
               <>
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-7">
                   <Card
                     title={t("usage.costTotal")}
                     value={formatNanosCompact(totalCost, currency)}
@@ -473,6 +488,7 @@ export function UsagePage() {
                 currency={currency}
                 labelFor={modelLabel}
                 detailFor={modelDetail}
+                identifierFor={(row) => (row.provider_model_id ?? 0) + ":" + (row.service_model_id ?? 0)}
                 loading={modelTopQuery.isLoading}
                 error={modelTopQuery.isError ? modelTopQuery.error : null}
                 onRetry={() => void modelTopQuery.refetch()}
@@ -484,7 +500,7 @@ export function UsagePage() {
                 totalCost={keyTopQuery.data?.totals.cost_platform_nanos ?? totalCost}
                 currency={currency}
                 labelFor={(row) => nameOrId(keyNames, row.api_key_id)}
-                detailFor={(row) => "#" + (row.api_key_id ?? 0)}
+                identifierFor={(row) => String(row.api_key_id ?? 0)}
                 loading={keyTopQuery.isLoading}
                 error={keyTopQuery.isError ? keyTopQuery.error : null}
                 onRetry={() => void keyTopQuery.refetch()}
@@ -538,6 +554,7 @@ export function UsagePage() {
                   onPage={(next) => patch({ page: String(next) })}
                   rowLabel={rankingRowLabel}
                   rowDetail={rankingRowDetail}
+                  rowIdentifier={rankingRowIdentifier}
                   onViewLogs={rankingGroupBy === "key" || rankingGroupBy === "user" || rankingGroupBy === "group" ? viewLogsForRow : undefined}
                 />
               )
@@ -666,6 +683,7 @@ function TopPanel({
   currency,
   labelFor,
   detailFor,
+  identifierFor,
   loading,
   error,
   onRetry,
@@ -677,22 +695,14 @@ function TopPanel({
   currency: string;
   labelFor: (row: UsageDashboardRow) => string;
   detailFor?: (row: UsageDashboardRow) => string;
+  identifierFor?: (row: UsageDashboardRow) => string;
   loading: boolean;
   error: unknown;
   onRetry: () => void;
   onSelect: (row: UsageDashboardRow) => void;
 }) {
   const { t } = useI18n();
-  const labels = rows.map(labelFor);
-  const labelCounts = new Map<string, number>();
-  labels.forEach((label) => labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1));
-  const displayLabel = (row: UsageDashboardRow, index: number): string => {
-    const label = labels[index];
-    if ((labelCounts.get(label) ?? 0) <= 1) return label;
-    const detail = detailFor?.(row) ?? "";
-    if (detail) return label + " · " + detail;
-    return label + " (#" + (row.provider_model_id ?? 0) + ":" + (row.service_model_id ?? 0) + ")";
-  };
+  const labels = uniqueLabels(rows, labelFor, detailFor, identifierFor);
   return (
     <div className="rounded-xl border border-line bg-surface p-4">
       <h2 className="mb-3 text-sm font-medium text-slate-700">{title}</h2>
@@ -714,7 +724,7 @@ function TopPanel({
                   onClick={() => onSelect(row)}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{displayLabel(row, index)}</span>
+                    <span className="font-medium">{labels[index]}</span>
                     <span className="tabular-nums text-slate-600">
                       {formatNanosCompact(row.cost_platform_nanos ?? "0", currency)}
                     </span>

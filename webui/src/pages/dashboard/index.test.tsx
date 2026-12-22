@@ -53,6 +53,7 @@ vi.mock("@/lib/api", () => ({
         rows: [
           row({ provider_model_id: 11, service_model_id: 21, total_tokens: 500 }),
           row({ provider_model_id: 12, service_model_id: 21, total_tokens: 300 }),
+          row({ provider_model_id: 13, service_model_id: 22, total_tokens: 200 }),
           row({ provider_model_id: 99, service_model_id: 0, total_tokens: 100 }),
         ],
       });
@@ -69,13 +70,17 @@ vi.mock("@/lib/api", () => ({
       return Promise.resolve({
         models: [
           { id: 11, model_id: "mock-a", model_name: "Mock A", currency: "CNY" },
-          { id: 12, model_id: "mock-b", model_name: "Mock B", currency: "CNY" },
+          { id: 12, model_id: "mock-a", model_name: "Mock A", currency: "CNY" },
+          { id: 13, model_id: "mock-b", model_name: "Mock B", currency: "CNY" },
         ],
       });
     }
     if (path === "/admin/service-models") {
       return Promise.resolve({
-        service_models: [{ id: 21, name: "svc-a", display_name: "Service A" }],
+        service_models: [
+          { id: 21, name: "svc-a", display_name: "Service A" },
+          { id: 22, name: "svc-b", display_name: "Service B" },
+        ],
       });
     }
     if (path === "/admin/keys") {
@@ -113,8 +118,9 @@ describe("DashboardPage", () => {
     renderPage();
 
     expect((await screen.findByTestId("dashboard-cost")).textContent).toBe("¥2.2307");
-    expect(screen.getByText("Service A · Mock A")).toBeTruthy();
-    expect(screen.getByText("Service A · Mock B")).toBeTruthy();
+    expect(screen.getByText("Service A (#11:21)")).toBeTruthy();
+    expect(screen.getByText("Service A (#12:21)")).toBeTruthy();
+    expect(screen.getByText("Service B")).toBeTruthy();
     expect(screen.getByText("Model #99")).toBeTruthy();
     expect(screen.getByText("User #99")).toBeTruthy();
   });

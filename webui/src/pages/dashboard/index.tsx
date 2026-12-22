@@ -9,6 +9,7 @@ import { Card, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
+import { uniqueLabels } from "@/lib/labels";
 
 type Range = "today" | "7d" | "30d";
 
@@ -103,16 +104,12 @@ export function DashboardPage() {
     .slice()
     .sort((a, b) => b.total_tokens - a.total_tokens)
     .slice(0, 5);
-  const topModelLabels = topModels.map(modelLabel);
-  const topModelLabelCounts = new Map<string, number>();
-  topModelLabels.forEach((label) => topModelLabelCounts.set(label, (topModelLabelCounts.get(label) ?? 0) + 1));
-  const topModelDisplayLabel = (row: UsageSummaryRow, index: number): string => {
-    const label = topModelLabels[index];
-    if ((topModelLabelCounts.get(label) ?? 0) <= 1) return label;
-    const detail = modelDetail(row);
-    if (detail) return label + " · " + detail;
-    return label + " (#" + (row.provider_model_id ?? 0) + ":" + (row.service_model_id ?? 0) + ")";
-  };
+  const topModelLabels = uniqueLabels(
+    topModels,
+    modelLabel,
+    modelDetail,
+    (row) => (row.provider_model_id ?? 0) + ":" + (row.service_model_id ?? 0),
+  );
 
   const loading = summary.isLoading || models.isLoading || serviceModels.isLoading || keys.isLoading || users.isLoading;
   const failed =
@@ -189,7 +186,7 @@ export function DashboardPage() {
                       key={(row.service_model_id ?? 0) + ":" + (row.provider_model_id ?? 0)}
                       className="flex items-center justify-between py-2"
                     >
-                      <span>{topModelDisplayLabel(row, index)}</span>
+                      <span>{topModelLabels[index]}</span>
                       <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens)}</span>
                     </li>
                   ))}
