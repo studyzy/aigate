@@ -78,8 +78,9 @@ func SetServiceModelPreviewer(p RouterPreviewer) { routerPreviewer = p }
 // name_key 只读（由 name 归一化派生）；routing_strategy_args 是策略私有配置 JSON 原文，
 // 前端按策略描述渲染表单。
 type serviceModelResponse struct {
-	ID           uint   `json:"id"`
-	Kind         string `json:"kind"`
+	ID   uint   `json:"id"`
+	Kind string `json:"kind"`
+	// ProtocolType 仅为兼容旧响应保留：down 行没有协议集合，恒为空串。
 	ProtocolType string `json:"protocol_type"`
 	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image），由直接 up 候选的上游协议族派生；
 	// 只在列表响应返回，单资源响应无消费方、不额外查询。
@@ -180,7 +181,7 @@ func toServiceModelResponse(m *model.AIModel) serviceModelResponse {
 	return serviceModelResponse{
 		ID:                      m.ID,
 		Kind:                    kindOf(*m),
-		ProtocolType:            m.ProtocolType,
+		ProtocolType:            "",
 		Name:                    m.Name,
 		NameKey:                 m.NameKey,
 		DisplayName:             m.DisplayName,

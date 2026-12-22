@@ -63,7 +63,7 @@ func (h *Handler) handleImages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. 模型解析 + 配额。
-	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindImage)
+	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindImage, model.ModelTypeImages)
 	if !ok {
 		return
 	}
@@ -93,7 +93,7 @@ func (h *Handler) handleImages(w http.ResponseWriter, r *http.Request) {
 	defer st.refundUnsettled()
 
 	// 7. 上游转发（fallback + 熔断 + 上游桶）。
-	h.forwardImages(w, r, key, resolved, reqBody, modifiedBody, start)
+	h.forwardImages(w, r, key, resolved, reqBody, modifiedBody, start, model.ModelTypeImages)
 }
 
 // forwardImages 在生图入口按 L1 重试 → L3 fallback 的顺序尝试候选（非流式、无护栏）。
@@ -105,9 +105,10 @@ func (h *Handler) forwardImages(
 	reqBody map[string]any,
 	modifiedBody []byte,
 	start time.Time,
+	desiredProtocol string,
 ) {
 	ctx := r.Context()
-	chain := h.fallbackChainFor(ctx, key, primary, reqBody, KindImage)
+	chain := h.fallbackChainFor(ctx, key, primary, reqBody, KindImage, desiredProtocol)
 	tried := map[uint]bool{}
 	sel := &fallbackSelection{}
 	st := rateLimitStateFromContext(ctx)

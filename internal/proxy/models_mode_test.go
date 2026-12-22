@@ -29,7 +29,7 @@ import (
 func seedModeServiceModel(t *testing.T, e *env, name, upstreamModelID, protocolType string) *model.AIModel {
 	t.Helper()
 	m := newProviderModel(upstreamModelID, e.upstream.URL+"/v1")
-	m.ProtocolType = protocolType
+	m.Protocols = []string{protocolType}
 	mustCreateProviderModel(t, e.store, m)
 	svc := mustCreateServiceModel(t, e.store, name)
 	mustAddTarget(t, e.store, svc.ID, m.ID, 0)
@@ -161,7 +161,7 @@ func seedMultiProtocolServiceModel(
 	svc := mustCreateServiceModel(t, e.store, name)
 	for i, protocolType := range protocolTypes {
 		m := newProviderModel(upstreamModelID+"-"+protocolType, e.upstream.URL+"/v1")
-		m.ProtocolType = protocolType
+		m.Protocols = []string{protocolType}
 		mustCreateProviderModel(t, e.store, m)
 		mustAddTarget(t, e.store, svc.ID, m.ID, i)
 	}

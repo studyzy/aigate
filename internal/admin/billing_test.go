@@ -112,12 +112,12 @@ type billingModelResp struct {
 func createBillingModel(t *testing.T, srv *httptest.Server, adminToken string, extra map[string]any) uint {
 	t.Helper()
 	body := map[string]any{
-		"provider":   "mock",
-		"model_id":   "m",
-		"model_name": "m",
-		"url":        "https://upstream.example/v1",
-		"api_key":    "sk-upstream-secret",
-		"model_type": "openai-completions",
+		"provider":       "mock",
+		"model_id":       "m",
+		"model_name":     "m",
+		"url":            "https://upstream.example/v1",
+		"api_key":        "sk-upstream-secret",
+		"protocol_types": []string{"openai-completions"},
 	}
 	for k, v := range extra {
 		body[k] = v
@@ -837,11 +837,11 @@ func TestAdminBilling_ModelCarriesPricingFields(t *testing.T) {
 	_, adminToken := seedAdmin(t, store)
 
 	body := map[string]any{
-		"provider":   "mock",
-		"model_id":   "m",
-		"url":        "https://x",
-		"model_type": "openai-completions",
-		"currency":   "cny",
+		"provider":       "mock",
+		"model_id":       "m",
+		"url":            "https://x",
+		"protocol_types": []string{"openai-completions"},
+		"currency":       "cny",
 		// 显式关闭「采信上游成本」：零值必须真的落库（列默认 true）。
 		"use_upstream_cost":   false,
 		"enable_peak_pricing": true,
@@ -859,7 +859,7 @@ func TestAdminBilling_ModelCarriesPricingFields(t *testing.T) {
 
 	// 默认值口径：不传时时 currency 为空、峰谷关闭、采信上游成本开启。
 	status, raw = doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
-		"provider": "mock", "model_id": "d", "url": "https://x", "model_type": "openai-completions",
+		"provider": "mock", "model_id": "d", "url": "https://x", "protocol_types": []string{"openai-completions"},
 	})
 	assertStatus(t, status, http.StatusCreated, raw)
 	if def := mustDecode[billingModelResp](t, raw); def.Currency != "" || def.EnablePeakPricing || !def.UseUpstreamCost {
@@ -1282,7 +1282,7 @@ func TestAdminBilling_ModelCapabilityFields(t *testing.T) {
 	_, adminToken := seedAdmin(t, store)
 
 	status, raw := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
-		"provider": "mock", "model_id": "m", "url": "https://x", "model_type": "openai-completions",
+		"provider": "mock", "model_id": "m", "url": "https://x", "protocol_types": []string{"openai-completions"},
 	})
 	assertStatus(t, status, http.StatusCreated, raw)
 	def := mustDecode[billingModelResp](t, raw)
@@ -1340,7 +1340,7 @@ func TestAdminBilling_ModelCapabilityFields(t *testing.T) {
 		assertStatus(t, status, http.StatusBadRequest, raw)
 	}
 	status, raw = doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
-		"provider": "mock", "model_id": "bad", "url": "https://x", "model_type": "openai-completions",
+		"provider": "mock", "model_id": "bad", "url": "https://x", "protocol_types": []string{"openai-completions"},
 		"effort_levels": []string{"extreme"},
 	})
 	assertStatus(t, status, http.StatusBadRequest, raw)

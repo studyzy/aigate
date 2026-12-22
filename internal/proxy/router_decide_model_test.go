@@ -61,7 +61,7 @@ func TestDecideAcceptsDecisionProtocolModel(t *testing.T) {
 	e := newEnv(t, respondConstantJSON(http.StatusOK,
 		`{"model":"decider","answers":[{"type":"choice","name":"auto","choice":"x"}]}`))
 	m := newProviderModel("up-decider", e.upstream.URL+"/v1")
-	m.ProtocolType = model.ModelTypeDecisions
+	m.Protocols = []string{model.ModelTypeDecisions}
 	m.BillingMode = model.BillingModeInputOnly
 	pm := mustCreateProviderModel(t, e.store, m)
 
@@ -97,7 +97,7 @@ func TestDecideRejectsDisabledModel(t *testing.T) {
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	m := newProviderModel("up-decider-disabled", e.upstream.URL+"/v1")
-	m.ProtocolType = model.ModelTypeDecisions
+	m.Protocols = []string{model.ModelTypeDecisions}
 	m.BillingMode = model.BillingModeInputOnly
 	m.Enabled = false
 	pm := mustCreateProviderModel(t, e.store, m)

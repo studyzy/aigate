@@ -25,11 +25,11 @@ import (
 
 func TestCandidatesForKind_RerankOnly(t *testing.T) {
 	pool := []model.Candidate{
-		{ProviderModelID: 1, ModelID: "chat-up", ModelType: model.ModelTypeOpenAI},
-		{ProviderModelID: 2, ModelID: "decider", ModelType: model.ModelTypeDecisions},
-		{ProviderModelID: 3, ModelID: "embed-up", ModelType: model.ModelTypeEmbeddings},
-		{ProviderModelID: 4, ModelID: "image-up", ModelType: model.ModelTypeImages},
-		{ProviderModelID: 5, ModelID: "rerank-up", ModelType: model.ModelTypeRerank},
+		{ProviderModelID: 1, ModelID: "chat-up", Protocols: []string{model.ModelTypeOpenAI}},
+		{ProviderModelID: 2, ModelID: "decider", Protocols: []string{model.ModelTypeDecisions}},
+		{ProviderModelID: 3, ModelID: "embed-up", Protocols: []string{model.ModelTypeEmbeddings}},
+		{ProviderModelID: 4, ModelID: "image-up", Protocols: []string{model.ModelTypeImages}},
+		{ProviderModelID: 5, ModelID: "rerank-up", Protocols: []string{model.ModelTypeRerank}},
 		{ProviderModelID: 6, DownstreamID: 6, IsDownstream: true},
 	}
 	cases := []struct {
@@ -54,8 +54,8 @@ func TestCandidatesForKind_RerankOnly(t *testing.T) {
 
 func TestCandidatesKind_RerankPool(t *testing.T) {
 	pool := []model.Candidate{
-		{ProviderModelID: 1, ModelID: "rerank-a", ModelType: model.ModelTypeRerank},
-		{ProviderModelID: 2, ModelID: "rerank-b", ModelType: model.ModelTypeRerank},
+		{ProviderModelID: 1, ModelID: "rerank-a", Protocols: []string{model.ModelTypeRerank}},
+		{ProviderModelID: 2, ModelID: "rerank-b", Protocols: []string{model.ModelTypeRerank}},
 	}
 	if got := candidatesKind(pool); got != KindRerank {
 		t.Fatalf("candidatesKind(rerank pool) = %v, want KindRerank", got)
@@ -63,7 +63,7 @@ func TestCandidatesKind_RerankPool(t *testing.T) {
 	if got := candidatesForKind(pool, candidatesKind(pool)); !reflect.DeepEqual(candidateIDs(got), []uint{1, 2}) {
 		t.Fatalf("Preview 口径下候选 = %v, want the two rerank candidates", got)
 	}
-	mixed := append(pool, model.Candidate{ProviderModelID: 3, ModelID: "chat", ModelType: model.ModelTypeOpenAI})
+	mixed := append(pool, model.Candidate{ProviderModelID: 3, ModelID: "chat", Protocols: []string{model.ModelTypeOpenAI}})
 	if got := candidatesKind(mixed); got != KindChat {
 		t.Fatalf("candidatesKind(mixed pool) = %v, want KindChat", got)
 	}
@@ -72,8 +72,8 @@ func TestCandidatesKind_RerankPool(t *testing.T) {
 func TestRerankStrategy_NoDecisionCall(t *testing.T) {
 	decider := &panickingDecider{}
 	cands := []model.Candidate{
-		{ProviderModelID: 1, ModelID: "rerank-a", ModelType: model.ModelTypeRerank},
-		{ProviderModelID: 2, ModelID: "rerank-b", ModelType: model.ModelTypeRerank},
+		{ProviderModelID: 1, ModelID: "rerank-a", Protocols: []string{model.ModelTypeRerank}},
+		{ProviderModelID: 2, ModelID: "rerank-b", Protocols: []string{model.ModelTypeRerank}},
 	}
 	in := RouteInput{
 		Candidates: cands,

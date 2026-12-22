@@ -68,7 +68,7 @@ export async function seed(request: APIRequestContext, suffix: string) {
       model_id: "mock-model-" + suffix,
       model_name: "Mock " + suffix,
       url: "http://127.0.0.1:19090/v1",
-      model_type: "openai-completions",
+      protocol_types: ["openai-completions"],
       credential_id: credentialID,
       enabled: true,
     },
@@ -179,7 +179,7 @@ export async function providerModelID(request: APIRequestContext, modelKey: stri
 /**
  * createDecisionModel 建一个决策协议的上游行并回 ID。
  *
- * 决策模型字段的下拉只列 protocol_type 为决策协议（openai-decisions / systemone）的行，
+ * 决策模型字段的下拉只列协议集合含决策协议（openai-decisions / systemone）的行，
  * 普通 chat 上游（openai-completions）选不中，所以 e2e 走 UI 选决策模型前必须先有这一行。
  */
 export async function createDecisionModel(
@@ -193,7 +193,7 @@ export async function createDecisionModel(
       model_id: input.modelKey,
       model_name: "Decision " + input.modelKey,
       url: "http://127.0.0.1:19090/v1",
-      model_type: "openai-decisions",
+      protocol_types: ["openai-decisions"],
       credential_id: input.credentialID,
       enabled: true,
     },

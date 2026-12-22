@@ -36,7 +36,7 @@ func TestSoftDeleteJoin_MatchTargetsExcludesDeletedUpstream(t *testing.T) {
 	ctx := context.Background()
 
 	up := &AIModel{Provider: "p", ModelID: "soft-del-join-up", URL: "https://u/v1",
-		ProtocolType: ModelTypeOpenAI, Enabled: true, QuotaDay: -1}
+		Protocols: []string{ModelTypeOpenAI}, Enabled: true, QuotaDay: -1}
 	if err := store.CreateProviderModel(ctx, up); err != nil {
 		t.Fatalf("CreateProviderModel: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestSoftDeleteJoin_ServiceModelProtocolsExcludesDeletedUpstream(t *testing.
 	ctx := context.Background()
 
 	up := &AIModel{Provider: "p", ModelID: "soft-del-join-proto-up", URL: "https://u/v1",
-		ProtocolType: ModelTypeDecisions, Enabled: true, QuotaDay: -1}
+		Protocols: []string{ModelTypeDecisions}, Enabled: true, QuotaDay: -1}
 	if err := store.CreateProviderModel(ctx, up); err != nil {
 		t.Fatalf("CreateProviderModel: %v", err)
 	}

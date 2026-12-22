@@ -71,12 +71,12 @@ type ServiceModelBindingInfo struct {
 }
 
 // Candidate 是路由候选：由 ai_model_targets 关联边 JOIN ai_model 构造。
-// 需要 ModelType（排除决策协议）与 Currency（比价），故不并入 ServiceModelBindingInfo
+// 需要 Protocols（排除决策协议）与 Currency（比价），故不并入 ServiceModelBindingInfo
 // ——后者是对外展示视图，不应因路由需求而膨胀。
 //
 // 候选可指向 down 行（递归路由）：此时 IsDownstream=true、DownstreamID=该行 id，
-// ModelType 为空串（down 行的 protocol_type 恒为空）；up 行 IsDownstream=false、
-// DownstreamID=0、ModelType 为协议值。数据面据此区分二者（见设计 A2/评审修订）。
+// Protocols 为空集合（down 行的 protocol_type 恒为空）；up 行 IsDownstream=false、
+// DownstreamID=0、Protocols 为协议集合。数据面据此区分二者（见设计 A2/评审修订）。
 type Candidate struct {
 	ProviderModelID uint
 	// DownstreamID 是候选指向的 down 行 id（仅 IsDownstream=true 时有意义）。
@@ -86,7 +86,7 @@ type Candidate struct {
 	ModelID       string
 	ModelName     string
 	Provider      string
-	ModelType     string
+	Protocols     ProtocolList `gorm:"column:protocol_type"`
 	Currency      string
 	Priority      int
 	Scope         string
@@ -101,10 +101,11 @@ type Resolved struct {
 	ServiceModelID  uint
 	// ServiceModelName 是下游对外模型名（ai_model.name 的 down 行）：响应体与 /v1/models 回显它，
 	// 与上游 model_id 刻意不同（裁决 38）。
-	ServiceModelName  string
-	ModelID           string
-	ModelName         string
-	Provider          string
+	ServiceModelName string
+	ModelID          string
+	ModelName        string
+	Provider         string
+	// ModelType 是本次请求选中的单协议（来自上游行的协议集合），转发层按它分发。
 	ModelType         string
 	BillingMode       string
 	URL               string
@@ -409,12 +410,15 @@ func (s *Store) ListKeyServiceModelBindings(
 // ErrNotUpstreamModel（"not an upstream model"）。
 // 凭据只经 credential_id 取首条 header 密钥；凭据不可用时返回包装
 // ErrCredentialUnavailable 的错误，供解析链顺延下一个候选。
-func (s *Store) ResolveUpstreamByID(ctx context.Context, id uint) (*Resolved, error) {
+//
+// desiredProtocol 是本次调用的期望下游入口协议：多协议上游优先选它；为空表示
+// 没有入口协议的内部调用，按单元素或对话协议优先级选择。
+func (s *Store) ResolveUpstreamByID(ctx context.Context, id uint, desiredProtocol string) (*Resolved, error) {
 	m, err := s.GetProviderModel(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get provider model %d: %w", id, err)
 	}
-	return s.resolvedFromProviderModel(ctx, *m)
+	return s.resolvedFromProviderModel(ctx, *m, desiredProtocol)
 }
 
 // LookupServiceModel 按「归一化名 → name_key → 权限 → 分档候选」取出下游模型与候选集。
@@ -479,7 +483,7 @@ func (s *Store) ListKeyServiceModels(ctx context.Context, keyID uint, onlyEnable
 
 // resolvedFromProviderModel 把命中的模型装配为转发目标，并实时解析上游鉴权密钥。
 // 密钥只经 CredentialID 取凭据首条 header 密钥；绑定行密钥与模型自身 api_key 均不参与。
-func (s *Store) resolvedFromProviderModel(ctx context.Context, m AIModel) (*Resolved, error) {
+func (s *Store) resolvedFromProviderModel(ctx context.Context, m AIModel, desiredProtocol string) (*Resolved, error) {
 	apiKey, err := ResolveAPIKeyForModel(ctx, s, &m)
 	if err != nil {
 		return nil, err
@@ -489,7 +493,7 @@ func (s *Store) resolvedFromProviderModel(ctx context.Context, m AIModel) (*Reso
 		ModelID:           m.ModelID,
 		ModelName:         m.ModelName,
 		Provider:          m.Provider,
-		ModelType:         m.ProtocolType,
+		ModelType:         SelectProtocol(desiredProtocol, m.Protocols),
 		BillingMode:       m.BillingMode,
 		URL:               m.URL,
 		APIKey:            apiKey,

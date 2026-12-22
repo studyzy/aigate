@@ -31,15 +31,15 @@ import (
 // modelResponse 是模型的对外表示：绝不包含 api_key。
 type modelResponse struct {
 	ID uint `json:"id"`
-	// Kind 是资源种类（up / down），所有模型响应共用 kindOf；协议值输出在 protocol_type。
-	Kind         string `json:"kind"`
-	Provider     string `json:"provider"`
-	ModelID      string `json:"model_id"`
-	ModelName    string `json:"model_name"`
-	URL          string `json:"url"`
-	CredentialID uint   `json:"credential_id"`
-	ProtocolType string `json:"protocol_type"`
-	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image），由 ProtocolType 派生；
+	// Kind 是资源种类（up / down），所有模型响应共用 kindOf；协议集合输出在 protocol_types。
+	Kind          string   `json:"kind"`
+	Provider      string   `json:"provider"`
+	ModelID       string   `json:"model_id"`
+	ModelName     string   `json:"model_name"`
+	URL           string   `json:"url"`
+	CredentialID  uint     `json:"credential_id"`
+	ProtocolTypes []string `json:"protocol_types"`
+	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image），由 ProtocolTypes 派生；
 	// 与 GET /v1/models 的 mode 同源同值。
 	Mode              string            `json:"mode"`
 	BillingMode       string            `json:"billing_mode"`
@@ -82,7 +82,7 @@ type modelCreateRequest struct {
 	ModelName         string           `json:"model_name"`
 	URL               string           `json:"url"`
 	CredentialID      *uint            `json:"credential_id"`
-	ModelType         string           `json:"model_type"`
+	ProtocolTypes     []string         `json:"protocol_types"`
 	BillingMode       string           `json:"billing_mode"`
 	CustomHTTPHeaders *json.RawMessage `json:"custom_http_headers"`
 	QuotaDay          *int             `json:"quota_day"`
@@ -106,7 +106,7 @@ type modelUpdateRequest struct {
 	ModelName         *string          `json:"model_name"`
 	URL               *string          `json:"url"`
 	CredentialID      *uint            `json:"credential_id"`
-	ModelType         *string          `json:"model_type"`
+	ProtocolTypes     *[]string        `json:"protocol_types"`
 	BillingMode       *string          `json:"billing_mode"`
 	CustomHTTPHeaders *json.RawMessage `json:"custom_http_headers"`
 	QuotaDay          *int             `json:"quota_day"`
@@ -141,13 +141,17 @@ func buildModelFromCreateRequest(req *modelCreateRequest) (*model.AIModel, map[s
 	if !ok {
 		return nil, nil, "currency must be a 3-letter ISO 4217 code"
 	}
-	billingMode, msg := resolveBillingMode(req.ModelType, req.BillingMode)
+	protocols, msg := normalizeModelProtocols(req.ProtocolTypes)
+	if msg != "" {
+		return nil, nil, msg
+	}
+	billingMode, msg := resolveBillingMode(protocols[0], req.BillingMode)
 	if msg != "" {
 		return nil, nil, msg
 	}
 	m := &model.AIModel{
 		Provider: req.Provider, ModelID: req.ModelID, ModelName: req.ModelName,
-		URL: req.URL, ProtocolType: req.ModelType, BillingMode: billingMode,
+		URL: req.URL, Protocols: protocols, BillingMode: billingMode,
 		CustomHTTPHeaders: headers, CompatOptions: compat,
 		QuotaDay: -1, Enabled: true, Currency: currency,
 		RPMLimit:          0,
@@ -287,7 +291,7 @@ func handleUpdateModel(store *model.Store, src *billing.StoreSource) http.Handle
 		// 判据用 CountManualProviderModelTargets（手工关联边）而不是密钥绑定数：密钥只绑定下游名，
 		// 从不直接引用上游，`/admin/keys` 的写路径根本不产生可计数的上游绑定行——
 		// 按密钥绑定数判断会让这道防御在生产上永远为 0（看起来有校验，实际不生效）。
-		if req.ModelType != nil && provider.ProtocolFamily(*req.ModelType) != provider.ProtocolFamily(before.ProtocolType) {
+		if req.ProtocolTypes != nil && modelProtocolFamily(*req.ProtocolTypes) != modelProtocolFamily(before.Protocols) {
 			targets, err := store.CountManualProviderModelTargets(r.Context(), id)
 			if err != nil {
 				writeInternalError(w, err)
@@ -295,7 +299,7 @@ func handleUpdateModel(store *model.Store, src *billing.StoreSource) http.Handle
 			}
 			if targets > 0 {
 				httpx.WriteError(w, http.StatusBadRequest,
-					fmt.Sprintf("upstream model is a target of %d service model(s); detach it before changing model_type family",
+					fmt.Sprintf("upstream model is a target of %d service model(s); detach it before changing protocol_types family",
 						targets))
 				return
 			}
@@ -407,8 +411,8 @@ func toModelResponse(m *model.AIModel) modelResponse {
 		ModelName:         m.ModelName,
 		URL:               m.URL,
 		CredentialID:      m.CredentialID,
-		ProtocolType:      m.ProtocolType,
-		Mode:              provider.ModeForProtocol(m.ProtocolType),
+		ProtocolTypes:     []string(m.Protocols),
+		Mode:              provider.ModeForProtocols([]string(m.Protocols)),
 		BillingMode:       billingModeOrDefault(m.BillingMode),
 		CustomHTTPHeaders: m.GetCustomHTTPHeaders(),
 		QuotaDay:          m.QuotaDay,
@@ -461,6 +465,25 @@ func toModelResponsesWithPrice(r *http.Request, store *model.Store, rows []model
 	return out, nil
 }
 
+// normalizeModelProtocols 校验并规范化协议集合，返回 400 错误文案（空串表示通过）。
+func normalizeModelProtocols(protocols []string) (model.ProtocolList, string) {
+	normalized, err := model.NormalizeProtocols(protocols)
+	if err != nil {
+		return nil, "protocol_types must be one of: " + modelTypeList() + " (" + err.Error() + ")"
+	}
+	return normalized, ""
+}
+
+// modelProtocolFamily 返回协议集合所属协议族；空集合按 chat 处理（与 provider 侧兜底一致）。
+func modelProtocolFamily(protocols []string) string {
+	for _, p := range protocols {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			return provider.ProtocolFamily(trimmed)
+		}
+	}
+	return provider.FamilyChat
+}
+
 // validateModelCreate 校验模型创建请求的纯字段约束，返回错误消息（空串表示通过）。
 // 依赖存储的校验（凭据存在性等）留在 handler 内执行。
 func validateModelCreate(req *modelCreateRequest) string {
@@ -470,8 +493,8 @@ func validateModelCreate(req *modelCreateRequest) string {
 	if strings.TrimSpace(req.URL) == "" {
 		return "url is required"
 	}
-	if !validModelType(req.ModelType) {
-		return "model_type must be one of: " + modelTypeList()
+	if _, msg := normalizeModelProtocols(req.ProtocolTypes); msg != "" {
+		return msg
 	}
 	if req.ContextWindow != nil && *req.ContextWindow < 0 {
 		return "context_window must not be negative"
@@ -496,6 +519,11 @@ func validateModelCreate(req *modelCreateRequest) string {
 // validateModelUpdate 校验模型更新请求的纯字段约束，返回错误消息（空串表示通过）。
 // 与既有状态相关的约束（跨族变更、凭据存在性）留在 handler 内执行。
 func validateModelUpdate(req *modelUpdateRequest) string {
+	if req.ProtocolTypes != nil {
+		if _, msg := normalizeModelProtocols(*req.ProtocolTypes); msg != "" {
+			return msg
+		}
+	}
 	if req.ContextWindow != nil && *req.ContextWindow < 0 {
 		return "context_window must not be negative"
 	}
@@ -537,12 +565,13 @@ func modelUpdateFields(req *modelUpdateRequest) (map[string]any, string) {
 		}
 		fields["url"] = *req.URL
 	}
-	if req.ModelType != nil {
-		if !validModelType(*req.ModelType) {
-			return nil, "model_type must be one of: " + modelTypeList()
+	if req.ProtocolTypes != nil {
+		protocols, msg := normalizeModelProtocols(*req.ProtocolTypes)
+		if msg != "" {
+			return nil, msg
 		}
-		// 请求体 model_type 是协议值，落库列改名为 protocol_type（与 ai_model 列名一致）。
-		fields["protocol_type"] = *req.ModelType
+		// 协议集合落库为 JSON 文本（GORM 更新 map 不会走自定义类型的 Value）。
+		fields["protocol_type"] = protocols.JSON()
 	}
 	if req.BillingMode != nil {
 		if !model.ValidBillingMode(*req.BillingMode) {
@@ -605,7 +634,7 @@ func validModelType(t string) bool {
 	}
 }
 
-// modelTypeList 是 model_type 合法取值的文案（四处错误消息共用）。
+// modelTypeList 是协议合法取值的文案（discover 的 model_type 与 protocol_types 校验共用）。
 func modelTypeList() string {
 	return model.ModelTypeOpenAI + ", " + model.ModelTypeAnthropic + ", " + model.ModelTypeResponses +
 		", " + model.ModelTypeDecisions + ", " + model.ModelTypeSystemOne + ", " + model.ModelTypeGemini +

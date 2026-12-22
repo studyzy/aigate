@@ -262,7 +262,7 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 	}
 
 	// 6. 模型解析 → 配额检查 → max_tokens 上限 → body 重写。
-	resolved, rewrittenBody, ok := h.prepareForward(w, r, key, openAIBody, KindChat)
+	resolved, rewrittenBody, ok := h.prepareForward(w, r, key, openAIBody, KindChat, model.ModelTypeAnthropic)
 	if !ok {
 		return
 	}
@@ -289,14 +289,14 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 	//    sink 挂在循环之外：非流式在此只累积 body，循环返回后由 Commit 统一跑 post_call。
 	if h.guardrails == nil {
 		h.forwardAnthropicWithFallback(w, r, key, resolved, pre.rawBody, pre.rewrittenBody,
-			pre.openAIBody, isStream, start, anthropicInboundHeaders(r), KindChat)
+			pre.openAIBody, isStream, start, anthropicInboundHeaders(r), KindChat, model.ModelTypeAnthropic)
 		return
 	}
 	sink := newGuardrailSink(&anthropicGuardrailErrorWriter{w: w}, h.guardrails, pre.meta)
 	sink.ctx = r.Context()
 	sink.SetDetokenizer(h.guardrails.DetokenizerFor(r.Context(), pre.meta, pre.producedTokens))
 	h.forwardAnthropicWithFallback(sink, r, key, resolved, pre.rawBody, pre.rewrittenBody,
-		pre.openAIBody, isStream, start, anthropicInboundHeaders(r), KindChat)
+		pre.openAIBody, isStream, start, anthropicInboundHeaders(r), KindChat, model.ModelTypeAnthropic)
 	_ = sink.Commit(newAnthropicResponseSurface)
 }
 
@@ -594,9 +594,10 @@ func (h *Handler) forwardAnthropicWithFallback(
 	start time.Time,
 	inboundHeaders map[string]string,
 	kind IngressKind,
+	desiredProtocol string,
 ) {
 	ctx := r.Context()
-	chain := h.fallbackChainFor(ctx, key, primary, openAIBody, kind)
+	chain := h.fallbackChainFor(ctx, key, primary, openAIBody, kind, desiredProtocol)
 	tried := map[uint]bool{}
 	sel := &fallbackSelection{}
 	st := rateLimitStateFromContext(ctx)
@@ -698,7 +699,12 @@ func (h *Handler) anthropicPassthroughAttempt(
 		writeAnthropicError(w, http.StatusInternalServerError, kindAPIError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
-	url := strings.TrimRight(target.URL, "/") + anthropicMessagesPath
+	url := provider.ChatEndpoint(target.URL, target.ModelType)
+	if url == "" {
+		slog.Error("anthropic passthrough endpoint unresolved", "protocol", target.ModelType, "model", target.ModelID)
+		writeAnthropicError(w, http.StatusBadGateway, kindAPIError, msgUpstreamConnect)
+		return attemptOutcome{committed: true}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(outBody))
 	if err != nil {
 		slog.Error("build anthropic passthrough request failed", "error", err, "model", target.ModelID)
@@ -936,7 +942,12 @@ func (h *Handler) forwardAnthropicPassthrough(
 		return
 	}
 
-	url := strings.TrimRight(resolved.URL, "/") + anthropicMessagesPath
+	url := provider.ChatEndpoint(resolved.URL, resolved.ModelType)
+	if url == "" {
+		slog.Error("anthropic passthrough endpoint unresolved", "protocol", resolved.ModelType, "model", resolved.ModelID)
+		writeAnthropicError(w, http.StatusBadGateway, kindAPIError, msgUpstreamConnect)
+		return
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(outBody))
 	if err != nil {
 		slog.Error("build anthropic passthrough request failed", "error", err, "model", resolved.ModelID)

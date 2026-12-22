@@ -61,7 +61,7 @@ func (h *Handler) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. 模型解析 + 配额。
-	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindEmbedding)
+	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindEmbedding, model.ModelTypeEmbeddings)
 	if !ok {
 		return
 	}
@@ -91,7 +91,7 @@ func (h *Handler) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 	defer st.refundUnsettled()
 
 	// 7. 上游转发（fallback + 熔断 + 上游桶）。
-	h.forwardEmbeddings(w, r, key, resolved, reqBody, modifiedBody, start)
+	h.forwardEmbeddings(w, r, key, resolved, reqBody, modifiedBody, start, model.ModelTypeEmbeddings)
 }
 
 // forwardEmbeddings 在嵌入入口按 L1 重试 → L3 fallback 的顺序尝试候选（非流式、无护栏）。
@@ -103,9 +103,10 @@ func (h *Handler) forwardEmbeddings(
 	reqBody map[string]any,
 	modifiedBody []byte,
 	start time.Time,
+	desiredProtocol string,
 ) {
 	ctx := r.Context()
-	chain := h.fallbackChainFor(ctx, key, primary, reqBody, KindEmbedding)
+	chain := h.fallbackChainFor(ctx, key, primary, reqBody, KindEmbedding, desiredProtocol)
 	tried := map[uint]bool{}
 	sel := &fallbackSelection{}
 	st := rateLimitStateFromContext(ctx)

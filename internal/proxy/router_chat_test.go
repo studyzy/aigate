@@ -52,7 +52,7 @@ func TestRouteChatRejectsNonChatProtocolModel(t *testing.T) {
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	m := newProviderModel("up-decisions", e.upstream.URL+"/v1")
-	m.ProtocolType = model.ModelTypeDecisions
+	m.Protocols = []string{model.ModelTypeDecisions}
 	pm := mustCreateProviderModel(t, e.store, m)
 
 	_, err := e.handler.RouteChat(t.Context(), 0, pm.ID, "sys", "user", time.Second)

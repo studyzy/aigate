@@ -74,7 +74,7 @@ curl -fsS -X POST "$BASE/admin/provider-models" \
     \"model_name\": \"Demo Model\",
     \"url\": \"http://host.docker.internal:$UPSTREAM_PORT/v1\",
     \"credential_id\": $CREDENTIAL_ID,
-    \"model_type\": \"openai-completions\",
+    \"protocol_types\": [\"openai-completions\"],
     \"enabled\": true
   }" >"$TMP_DIR/provider-model.json"
 PROVIDER_MODEL_ID="$(json_field "$TMP_DIR/provider-model.json" id)"

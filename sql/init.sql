@@ -23,9 +23,10 @@ CREATE TABLE IF NOT EXISTS `users` (
 -- AI models: one table for upstream models (model_type = 'up') and downstream model
 -- services (model_type = 'down'); a row is exactly one kind. Upstream-only columns are
 -- zero on down rows and downstream-only columns are zero on up rows.
--- NOTE: the protocol column is `protocol_type` (e.g. openai-completions) -- NOT model_type,
--- which is the up/down discriminator. Down rows must have protocol_type = '' (no default is
--- applied on the down path), which is how recursive routing tells a down node apart.
+-- NOTE: the protocol column is `protocol_type` (a JSON array of protocol ids, e.g.
+-- ["openai-completions"]) -- NOT model_type, which is the up/down discriminator. Down rows
+-- must have protocol_type = '' (no default is applied on the down path), which is how
+-- recursive routing tells a down node apart.
 CREATE TABLE IF NOT EXISTS `ai_model` (
     `id`                  BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `model_type`          VARCHAR(8)      NOT NULL DEFAULT '',
@@ -34,7 +35,7 @@ CREATE TABLE IF NOT EXISTS `ai_model` (
     `provider`            VARCHAR(64)     NOT NULL DEFAULT '',
     `url`                 VARCHAR(512)    NOT NULL DEFAULT '',
     `credential_id`       BIGINT UNSIGNED NOT NULL DEFAULT 0,
-    `protocol_type`       VARCHAR(32)     NOT NULL DEFAULT 'openai-completions',
+    `protocol_type`       TEXT            NOT NULL,
     `billing_mode`        VARCHAR(32)     NOT NULL DEFAULT 'per_token',
     `custom_http_headers` TEXT            NOT NULL,
     `quota_day`           BIGINT          NOT NULL DEFAULT -1,

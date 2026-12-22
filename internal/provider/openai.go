@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"aigate/internal/protocol"
 )
 
 // OpenAIProvider handles any OpenAI-compatible endpoint.
@@ -158,7 +160,7 @@ func (p *OpenAIProvider) postChatCompletion(
 	if err != nil {
 		return nil, err
 	}
-	httpReq, err := newUpstreamRequest(ctx, p.baseURL(apiBase)+"/chat/completions", body, func(h http.Header) {
+	httpReq, err := newUpstreamRequest(ctx, ChatEndpoint(apiBase, protocol.TypeOpenAICompletions), body, func(h http.Header) {
 		h.Set("Authorization", "Bearer "+apiKey)
 	}, customHeaders)
 	if err != nil {
@@ -327,7 +329,7 @@ func (p *OpenAIProvider) CheckConnectivityWithChat(
 		return 0, ProbeOutcome{}, &ConnectivityError{Kind: ErrNetworkUnreachable, Cause: err}
 	}
 
-	httpReq, err := newProbeRequest(ctx, p.baseURL(apiBase)+"/chat/completions", body, func(h http.Header) {
+	httpReq, err := newProbeRequest(ctx, ChatEndpoint(apiBase, protocol.TypeOpenAICompletions), body, func(h http.Header) {
 		if apiKey != "" {
 			h.Set("Authorization", "Bearer "+apiKey)
 		}

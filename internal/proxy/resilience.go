@@ -292,6 +292,7 @@ func (h *Handler) resolveFallbacks(
 	primary *model.Resolved,
 	reqBody map[string]any,
 	kind IngressKind,
+	desiredProtocol string,
 ) []*model.Resolved {
 	if primary == nil {
 		return nil
@@ -320,7 +321,7 @@ func (h *Handler) resolveFallbacks(
 			path[down.ID] = true
 			// 递归深度从 root=0 起算，down 候选本身是第一层（depth 0 → 递归深度 1）。
 			// resolveFallbacks 没有 *http.Request：传 nil 表示无会话头（按 every_request 判定）。
-			sub, _, rerr := h.resolveRouter(ctx, nil, key, reqBody, kind, down, 1, path)
+			sub, _, rerr := h.resolveRouter(ctx, nil, key, reqBody, kind, desiredProtocol, down, 1, path)
 			if rerr != nil {
 				slog.Warn("resolve fallback downstream candidate failed, skipping",
 					"error", rerr, "downstream_id", c.DownstreamID,
@@ -332,7 +333,7 @@ func (h *Handler) resolveFallbacks(
 			out = append(out, sub)
 			continue
 		}
-		res, err := h.store.ResolveUpstreamByID(ctx, c.ProviderModelID)
+		res, err := h.store.ResolveUpstreamByID(ctx, c.ProviderModelID, desiredProtocol)
 		if err != nil {
 			slog.Warn("resolve fallback candidate failed, skipping",
 				"error", err, "provider_model_id", c.ProviderModelID,

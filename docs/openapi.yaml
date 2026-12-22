@@ -333,6 +333,8 @@ paths:
       description: |
         把 OpenAI Chat Completions 请求转发给密钥绑定命中的上游模型。
         网关只读取并改写 `model`、`stream`、`max_tokens`、`max_completion_tokens`，其余字段原样转发。
+        转发协议从命中上游模型的 `protocol_types` 中选择：包含本入口的 `openai-completions` 时直通，
+        否则按 `openai-responses` > `anthropic-messages` > `openai-completions` 顺序选择转换目标。
 
         模型解析：`model` 必填，按下游服务模型（`ai_model` 中 `model_type='down'` 的行）的归一化 `name_key` 精确匹配
         （小写、去空白、`/` `:` 归一为 `-`）；不再有 `provider/model_id` 前缀消歧，也不再有 primary 兜底。
@@ -408,7 +410,7 @@ paths:
       summary: OpenAI 兼容的嵌入请求
       description: |
         把 OpenAI 兼容的嵌入请求（`input` 字符串或数组，可选 `dimensions` / `encoding_format`）转发到
-        `protocol_type` 为 `openai-embeddings` 的上游模型。入口与 `/v1/chat/completions` 使用同一条
+        `protocol_types` 包含 `openai-embeddings` 的上游模型。入口与 `/v1/chat/completions` 使用同一条
         模型解析链（密钥绑定、配额、路由策略、候选集）。
 
         - 只接受 `openai-embeddings` 模型；chat/决策模型在该入口的候选集里被协议族过滤，返回
@@ -449,7 +451,7 @@ paths:
       summary: OpenAI 兼容的文生图请求
       description: |
         把 OpenAI 兼容的文生图请求（`prompt` 必填，`size` / `quality` / `response_format` 等
-        按上游原生语义填写）转发到 `protocol_type` 为 `openai-images` 的上游模型。入口与
+        按上游原生语义填写）转发到 `protocol_types` 包含 `openai-images` 的上游模型。入口与
         `/v1/chat/completions` 使用同一条模型解析链（密钥绑定、配额、路由策略、候选集），
         再请求 `<url>/images/generations`；请求体只把顶层 `model` 替换为解析出的上游 `model_id`。
 
@@ -508,7 +510,7 @@ paths:
       summary: Cohere 兼容的重排请求
       description: |
         把 Cohere 兼容的重排请求（`query` + `documents`，可选 `top_n` / `return_documents` 等）
-        转发到 `protocol_type` 为 `cohere-rerank` 的上游模型。入口与 `/v1/chat/completions` 使用
+        转发到 `protocol_types` 包含 `cohere-rerank` 的上游模型。入口与 `/v1/chat/completions` 使用
         同一条模型解析链（密钥绑定、配额、路由策略、候选集），再请求 `<url>/rerank`
         （`url` 须含 `/v1`，例如聚合站的 `https://example.com/api/v1`）。
 
@@ -565,7 +567,7 @@ paths:
         接受 OpenAI Decisions 请求体（`input` + `questions` 数组），返回 `answers` 数组，
         顺序与请求 `questions` 一致。
 
-        **上游路径**：命中模型 `protocol_type` 为 `openai-decisions` 时同协议直通；
+        **上游路径**：命中模型的 `protocol_types` 包含 `openai-decisions` 时同协议直通；
         为 `systemone` 时由网关翻译（有损字段 `assets` 无法到达，会返回 400）。
 
         不支持流式：`stream: true` 返回 400。别名 `POST /decisions` 行为完全一致。
@@ -601,7 +603,7 @@ paths:
         接受 System One 请求体（`state` + `questions` 对象），返回以问题名为 key 的
         `answers` 对象。
 
-        **上游路径**：命中模型 `protocol_type` 为 `systemone` 时同协议直通；
+        **上游路径**：命中模型的 `protocol_types` 包含 `systemone` 时同协议直通；
         为 `openai-decisions` 时由网关翻译（`safety_identifier` 无法到达，会返回 400）。
 
         不支持流式：`stream: true` 返回 400。别名 `POST /systemone` 行为完全一致。
@@ -670,7 +672,8 @@ paths:
         请求校验：`model` 必填、`max_tokens` 必填且 > 0，否则 400 `invalid_request_error`；
         未知字段忽略（前向兼容）。
 
-        上游按命中模型的 `protocol_type` 走两条路径：
+        上游按命中模型的 `protocol_types` 选择转发协议（本入口偏好 `anthropic-messages`，否则按
+        `openai-responses` > `anthropic-messages` > `openai-completions` 选择）：
 
         - `openai-completions`：请求转换为 OpenAI 格式（`system` → system 消息、图片转 data URI、
           `tool_use`/`tool_result` → `tool_calls`/`role=tool`、`tools`/`tool_choice`/`stop_sequences` 映射），
@@ -761,8 +764,8 @@ paths:
         （`response storage is disabled on this gateway, previous_response_id and conversation are unavailable`）、
         `background: true`（`response storage is disabled on this gateway, background is unavailable`）。
 
-        **上游路径**：命中模型 `protocol_type` 为 `openai-responses` 时直通上游 `/responses`
-        （原样响应与 SSE）；为 `openai-completions` / `anthropic-messages` 时经 chat completions
+        **上游路径**：命中模型的 `protocol_types` 选中 `openai-responses` 时直通上游 `/responses`
+        （原样响应与 SSE）；选中 `openai-completions` / `anthropic-messages` 时经 chat completions
         转换（有损：reasoning item、内置工具等 Responses 专有结构被丢弃）。两条路径都强制上游
         `store: false`，并在响应中把 `id` 改写为网关生成的 `resp_` + 32 位十六进制。
       security:
@@ -991,9 +994,9 @@ paths:
         修改 `provider` / `model_id` 按自动归属规则处理：旧身份仍有其他行时旧组保留自动实例、
         只把该行改挂目的地实例；最后一行且新 key 空闲时迁移 `auto_key`（保留实例名与已有边）并
         给既有目的地行补挂自动边；新 key 冲突时由目的地实例接管该行、旧实例保留并告警。
-        跨协议族（chat / embedding / rerank / decisions / image）修改 `model_type` 时，若该模型仍被下游服务模型的手工关联边
+        跨协议族（chat / embedding / rerank / decisions / image）修改 `protocol_types` 时，若该模型仍被下游服务模型的手工关联边
         （`auto_created=false`）引用，
-        返回 400 `upstream model is a target of N service model(s); detach it before changing model_type family`。
+        返回 400 `upstream model is a target of N service model(s); detach it before changing protocol_types family`。
       security:
         - bearerAuth: []
       requestBody:
@@ -1072,7 +1075,7 @@ paths:
         模型没有 `credential_id` 引用时不会发送 `Authorization` 头；上游若因此回 401，
         `error_kind` 仍为 `invalid_api_key`，但 `message` 会补一句「本地未配置上游密钥」的提示。
 
-        按 `protocol_type` 的协议族分派：生图模型（`openai-images`）退化为一次 `/v1/models`
+        按 `protocol_types` 选中的协议族分派：生图模型（`openai-images`）退化为一次 `/v1/models`
         **可达性检查**，不发送真实生图请求、不产生真实计费；成功时 `reply` 为固定文案
         `reachability check only: /v1/models responded, this does not guarantee image generation will succeed`
         ——**生图模型的连通性 = 可达性检查，不代表模型可成功出图**。其余协议族的探测口径不变。
@@ -1130,10 +1133,10 @@ paths:
               properties:
                 model_type:
                   type: string
-                  enum: [openai-completions, anthropic-messages, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+                  enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
                 url:
                   type: string
-                  description: 与上游 ai_model 行 url 语义一致（openai 带 /v1，anthropic 为 host，gemini 带 /v1beta）
+                  description: 与上游 ai_model 行 url 语义一致（三种对话协议共用 BaseUrl；gemini 带 /v1beta）
                 api_key:
                   type: string
                   description: 直接使用该密钥（尚未落库时）；保留兼容
@@ -1191,6 +1194,43 @@ paths:
                     type: string
                   message:
                     type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/provider-models/probe-protocols:
+    post:
+      tags: [admin]
+      summary: 探测上游对话协议端点
+      description: |
+        用 BaseUrl 与凭据对三种对话协议端点各探测一次（`POST {}`，不产生推理 token），
+        返回确认支持的协议集合与逐端点明细，供 WebUI 在添加/编辑供应商时预选协议。
+
+        判定：`404`/`405`/`501` 视为不支持（`supported:false` 且无 `error`）；
+        网络错误、SSRF 拦截或 `5xx` 记为该端点失败（`supported:false` 且带 `error`）；
+        其它状态码（如 `400`、`401`、`429`）视为端点存在（`supported:true`）。
+
+        凭据来源与 discover 同口径：`api_key` 优先于 `credential_id`；两者均为空时匿名探测。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProbeProtocolsRequest'
+      responses:
+        '200':
+          description: 探测结果（可能只有部分端点支持；全部不支持时 protocols 为 []）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeProtocolsResult'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1455,7 +1495,7 @@ paths:
         `{id}` 可为组内任意一行 ID，服务端按 `(provider, model_id)` 定位整组并把模型级字段在同一事务内
         同步到每个变体。请求体不含 `provider`/`model_id`/`url`/`credential_id`/`enabled`
         （组身份与变体级字段）；当任一变体仍被下游服务模型的手工关联边（`auto_created=false`）
-        引用时，跨协议族修改 `model_type` 返回 400；自动创建边不阻塞。
+        引用时，跨协议族修改 `protocol_types` 返回 400；自动创建边不阻塞。
       security:
         - bearerAuth: []
       requestBody:
@@ -5366,7 +5406,7 @@ components:
       type: object
       description: |
         上游模型（`ai_model` 表中 `model_type='up'` 的行）。`kind` 为只读资源种类（本资源恒为 `up`）；
-        协议值输出在 `protocol_type`（请求体仍用 `model_type` 表示协议）。下游服务模型（`down` 行）见
+        协议集合输出在 `protocol_types`（JSON 字符串数组；原单值字段 `model_type` 已移除）。下游服务模型（`down` 行）见
         `ServiceModel`，两者共用同一张 `ai_model` 表但保留两条资源路径。
       properties:
         id:
@@ -5385,16 +5425,22 @@ components:
           type: string
         url:
           type: string
-        protocol_type:
-          type: string
-          enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+        protocol_types:
+          type: array
+          items:
+            type: string
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
           description: |
-            上游协议（`ai_model.protocol_type` 的单一事实源；原字段名 `model_type`）。
-            它同时决定 `url` 的拼接方式：
+            上游协议集合（`ai_model.protocol_type` 列存 JSON 字符串数组；原单值字段 `model_type`）。
+            仅 `openai-responses`、`anthropic-messages`、`openai-completions` 三种对话协议允许多元素，
+            服务端去重后按该优先级排序；其它协议为单元素集合。
 
-            - `openai-completions`：转发到 `<url>/chat/completions`
-            - `openai-responses`：转发到 `<url>/responses`（`url` 须含 `/v1`）
-            - `anthropic-messages`：转发到 `<url>/v1/messages`（`url` 只到 host）
+            转发时按下游入口协议从集合中选择：入口协议在集合内则直传，否则按同一优先级选一个转换目标。
+            协议决定 `url` 的拼接方式；三种对话协议共用 BaseUrl（去掉 `url` 末尾的 `/`；路径以 `/v<数字>` 版本段结尾时保留该段并直接追加协议尾路径，否则先补 `/v1`）：
+
+            - `openai-completions`：转发到 `<host>/v1/chat/completions` 或 `<host>/v<数字>/chat/completions`
+            - `openai-responses`：转发到 `<host>/v1/responses` 或 `<host>/v<数字>/responses`
+            - `anthropic-messages`：转发到 `<host>/v1/messages` 或 `<host>/v<数字>/messages`
             - `openai-decisions`：转发到 `<url>/decisions`（`url` 须含 `/v1`）
             - `systemone`：转发到 `<url>/systemone`（`url` 须含 `/v1`）
             - `gemini-generate-content`：转发到 `<url>/models/{model}:generateContent`
@@ -5405,14 +5451,13 @@ components:
               只保证路径与响应字节透传，不承诺上游形态）
             - `cohere-rerank`：转发到 `<url>/rerank`（`url` 须含 `/v1`；重排模型默认 `billing_mode=input_only`；
               只接受 Cohere 兼容的 `query` + `documents` 请求，响应只回显顶层 `model`）
-
-            `url` 末尾的斜杠会被去除。未知或空值按 `openai-completions` 处理（兼容历史数据）。
         mode:
           type: string
-          enum: [chat, embedding, decisions, rerank]
+          enum: [chat, embedding, decisions, image, rerank]
           readOnly: true
           description: |
-            只读模型类型，由 `protocol_type` 的协议族派生（`openai-embeddings` → `embedding`；
+            只读模型类型，由 `protocol_types` 的协议族派生（`openai-images` → `image`；
+            `openai-embeddings` → `embedding`；
             `cohere-rerank` → `rerank`；`openai-decisions` / `systemone` → `decisions`；
             其余含未知协议 → `chat`）。
             与 `GET /v1/models` 的 `mode` 同源同值。
@@ -5496,7 +5541,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, kind, provider, model_id, model_name, url, protocol_type, mode, quota_day, rpm_limit, tpm_limit, enabled, credential_id, currency, enable_peak_pricing, use_upstream_cost, context_window, max_output_tokens, supports_image, effort_levels, created_at, updated_at]
+      required: [id, kind, provider, model_id, model_name, url, protocol_types, mode, quota_day, rpm_limit, tpm_limit, enabled, credential_id, currency, enable_peak_pricing, use_upstream_cost, context_window, max_output_tokens, supports_image, effort_levels, created_at, updated_at]
 
     ModelCompatOptions:
       type: object
@@ -5583,10 +5628,16 @@ components:
           type: string
         url:
           type: string
-        model_type:
-          type: string
-          enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
-          description: 协议值（请求字段名；落库到 `ai_model.protocol_type`，响应字段为 `protocol_type`）。
+        protocol_types:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+          description: |
+            协议集合（写入 `ai_model.protocol_type` 列）。单协议传单元素数组；仅三种对话协议
+            （`openai-responses`、`anthropic-messages`、`openai-completions`）允许多元素；
+            混合协议族或未知取值返回 400。服务端去重并按 Responses > Messages > Completions 排序。
         custom_http_headers:
           type: object
           nullable: true
@@ -5644,7 +5695,7 @@ components:
             type: string
             enum: [none, minimal, low, medium, high, xhigh, max]
           description: 未知取值或重复取值返回 400；大小写不敏感，按阶梯升序落库。
-      required: [model_id, url, model_type]
+      required: [model_id, url, protocol_types]
 
     ModelUpdateRequest:
       type: object
@@ -5658,10 +5709,14 @@ components:
           type: string
         url:
           type: string
-        model_type:
-          type: string
-          enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
-          description: 协议值（请求字段名；落库到 `ai_model.protocol_type`，响应字段为 `protocol_type`）。
+        protocol_types:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+          description: |
+            协议集合整体替换。单元素可为任意合法协议；多元素仅限三种对话协议。校验同创建。
         custom_http_headers:
           type: object
           nullable: true
@@ -5723,13 +5778,18 @@ components:
           type: string
         url:
           type: string
-        model_type:
-          type: string
-          enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+        protocol_types:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+          description: |
+            协议集合。单协议传单元素数组；仅三种对话协议允许多元素；校验同创建。
         billing_mode:
           type: string
           enum: [per_token, input_only]
-          description: 计费口径：per_token（默认，如实记账）或 input_only（completion 记 0）；决策类 protocol_type、openai-embeddings、openai-images 与 cohere-rerank 创建时缺省为 input_only。
+          description: 计费口径：per_token（默认，如实记账）或 input_only（completion 记 0）；决策类协议、openai-embeddings、openai-images 与 cohere-rerank 创建时缺省为 input_only。
         custom_http_headers:
           type: object
           nullable: true
@@ -5789,7 +5849,7 @@ components:
           items:
             type: string
             enum: [none, minimal, low, medium, high, xhigh, max]
-      required: [model_id, url, model_type, credential_ids]
+      required: [model_id, url, protocol_types, credential_ids]
 
     ModelGroupUpdateRequest:
       type: object
@@ -5797,10 +5857,13 @@ components:
       properties:
         model_name:
           type: string
-        model_type:
-          type: string
-          enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
-          description: 协议值（请求字段名；落库到 `ai_model.protocol_type`）。
+        protocol_types:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+          description: 协议集合整体替换；单元素可为任意合法协议，多元素仅限三种对话协议。
         billing_mode:
           type: string
           enum: [per_token, input_only]
@@ -5930,6 +5993,54 @@ components:
           type: string
           description: 人类可读的失败原因（`ok=false` 时存在）
       required: [ok]
+
+    ProbeProtocolsRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: 上游 BaseUrl（三种对话协议共用；去掉末尾 `/`，保留 `/v<数字>` 版本段，无版本段时补 `/v1`）
+        credential_id:
+          type: integer
+          description: 改用已保存凭据的第一个 header 密钥；`0` 表示不使用凭据
+        api_key:
+          type: string
+          description: 尚未落库的临时明文密钥；与 credential_id 同时给出时以它为准
+
+    ProtocolProbe:
+      type: object
+      required: [protocol, supported]
+      properties:
+        protocol:
+          type: string
+          enum: [openai-responses, anthropic-messages, openai-completions]
+          description: 被探测的协议端点（固定顺序：Responses → Messages → Completions）
+        supported:
+          type: boolean
+          description: 端点存在时为 true（404/405/501 为 false）
+        status:
+          type: integer
+          description: 上游返回的 HTTP 状态码（拿到响应时存在）
+        error:
+          type: string
+          description: 该端点探测失败的原因（网络错误、SSRF 拦截或 5xx）；端点不存在时为空
+
+    ProbeProtocolsResult:
+      type: object
+      required: [protocols, results]
+      properties:
+        protocols:
+          type: array
+          items:
+            type: string
+            enum: [openai-responses, anthropic-messages, openai-completions]
+          description: 确认支持的协议，按 Responses → Messages → Completions 排序；全部不支持时为空数组
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProtocolProbe'
+          description: 三个端点的逐条探测明细，顺序固定
 
     # ------------------------------------------------------------------
     # 管理面：凭据
@@ -7644,12 +7755,12 @@ components:
           description: '`down` 行恒为空串（协议值只写在 `up` 行）。'
         mode:
           type: string
-          enum: [chat, embedding, decisions, rerank]
+          enum: [chat, embedding, decisions, image, rerank]
           readOnly: true
           description: |
             只读模型类型，由 `ai_model_targets` 中**直接指向 up 行**的候选协议族派生，与 `GET /v1/models` 的
             `mode` 同源同值，按写死优先级 image > embedding > rerank > decisions > chat：
-            任一嵌入候选 → `embedding`；否则任一重排候选（`cohere-rerank`）→ `rerank`；
+            任一生图候选（`openai-images`）→ `image`；否则任一嵌入候选 → `embedding`；否则任一重排候选（`cohere-rerank`）→ `rerank`；
             否则任一决策候选（含 chat+decision 混合）→ `decisions`；其余（含无候选、只有递归 down 候选）→ `chat`。
             递归 down 候选不参与，
             disabled 标记与作用域**不作为过滤条件**（不排除候选）；混合候选按优先级只给单一值。
@@ -8256,10 +8367,13 @@ components:
         credential:
           type: string
           description: 凭据**名**（可指向库中已有或本次导入的凭据）；空 = 不引用
-        model_type:
-          type: string
-          enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
-          description: 协议值（写入 `ai_model.protocol_type`）。
+        protocol_types:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+          description: 协议集合（写入 `ai_model.protocol_type`）。
         quota_day:
           type: integer
           default: -1

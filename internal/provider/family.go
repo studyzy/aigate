@@ -51,6 +51,16 @@ func ProtocolFamily(modelType string) string {
 	}
 }
 
+// HasProtocolFamily 报告协议列表中是否有任一协议属于指定协议族。
+func HasProtocolFamily(protocols []string, family string) bool {
+	for _, p := range protocols {
+		if ProtocolFamily(p) == family {
+			return true
+		}
+	}
+	return false
+}
+
 // 模型类型（mode）的对外取值，与 GET /v1/models 的 mode 契约一致。
 const (
 	ModeChat      = "chat"

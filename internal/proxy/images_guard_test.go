@@ -36,7 +36,7 @@ func newImageGuardEnv(t *testing.T) (*env, string) {
 	t.Helper()
 	e := newEnv(t, respondConstantJSON(http.StatusOK, `{"object":"list","data":[]}`))
 	m := newProviderModel("up-image", e.upstream.URL+"/v1")
-	m.ProtocolType = model.ModelTypeImages
+	m.Protocols = []string{model.ModelTypeImages}
 	m.BillingMode = model.BillingModeInputOnly
 	mustCreateProviderModel(t, e.store, m)
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

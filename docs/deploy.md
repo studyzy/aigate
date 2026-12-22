@@ -58,7 +58,8 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 singleton `settings` row used for global defaults.
 `ai_model` holds both kinds of model row, distinguished by `model_type` (`up`
 for upstream deployments, `down` for public downstream names); the protocol
-column is `protocol_type` (empty on `down` rows). `ai_model_targets` holds the
+column is `protocol_type` (a JSON string array on `up` rows, empty on `down`
+rows). `ai_model_targets` holds the
 routing edges (`router_id` = `down` row, `upstream_id` = `up` or `down` row) and
 `api_key_service_models` key visibility (column `model_id`);
 `api_key_model_rate_limits` holds the

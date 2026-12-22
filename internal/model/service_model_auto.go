@@ -393,9 +393,13 @@ func (s *Store) CreateProviderModelWithAutoServiceModel(
 			if err := lockProviderModelGroupTx(tx, m.Provider, m.ModelID); err != nil {
 				return err
 			}
-			// 显式写 up 种类与协议默认值：协议列在 up 行必须非空（BeforeCreate 只是兜底）。
+			// 显式写 up 种类与协议默认值：协议集合在 up 行必须非空（BeforeCreate 只是兜底）。
 			m.ModelType = AIModelKindUp
-			m.ProtocolType = defaultUpstreamProtocol(m.ProtocolType)
+			normalized, normErr := NormalizeProtocols(defaultUpstreamProtocols(m.Protocols))
+			if normErr != nil {
+				return fmt.Errorf("create provider model: %w", normErr)
+			}
+			m.Protocols = normalized
 			if err := tx.Create(m).Error; err != nil {
 				return fmt.Errorf("create provider model: %w", err)
 			}

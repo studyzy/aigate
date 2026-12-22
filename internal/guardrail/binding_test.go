@@ -58,7 +58,7 @@ func mustCreateBindingUpstream(t *testing.T, store *model.Store, modelID string)
 	t.Helper()
 	m := &model.AIModel{
 		Provider: "test", ModelID: modelID, ModelName: modelID,
-		URL: "https://upstream.test/v1", ModelType: model.AIModelKindUp, ProtocolType: model.ModelTypeOpenAI,
+		URL: "https://upstream.test/v1", ModelType: model.AIModelKindUp, Protocols: []string{model.ModelTypeOpenAI},
 		QuotaDay: -1, Enabled: true, CustomHTTPHeaders: "{}", CompatOptions: "{}",
 	}
 	if err := store.CreateProviderModel(context.Background(), m); err != nil {

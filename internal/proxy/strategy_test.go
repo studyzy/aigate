@@ -92,11 +92,11 @@ func TestStrategyInvariantFallsBackToFirstCandidate(t *testing.T) {
 // down 候选只在 chat 入口保留。
 func TestCandidatesForKindComplement(t *testing.T) {
 	pool := []model.Candidate{
-		{ProviderModelID: 1, ModelID: "chat-up", ModelType: model.ModelTypeOpenAI},
-		{ProviderModelID: 2, ModelID: "decider", ModelType: model.ModelTypeDecisions},
-		{ProviderModelID: 3, ModelID: "anthropic-up", ModelType: model.ModelTypeAnthropic},
-		{ProviderModelID: 5, ModelID: "embed-up", ModelType: model.ModelTypeEmbeddings},
-		{ProviderModelID: 6, ModelID: "image-up", ModelType: model.ModelTypeImages},
+		{ProviderModelID: 1, ModelID: "chat-up", Protocols: []string{model.ModelTypeOpenAI}},
+		{ProviderModelID: 2, ModelID: "decider", Protocols: []string{model.ModelTypeDecisions}},
+		{ProviderModelID: 3, ModelID: "anthropic-up", Protocols: []string{model.ModelTypeAnthropic}},
+		{ProviderModelID: 5, ModelID: "embed-up", Protocols: []string{model.ModelTypeEmbeddings}},
+		{ProviderModelID: 6, ModelID: "image-up", Protocols: []string{model.ModelTypeImages}},
 		// down 候选（ModelID 空、ModelType 空）不是决策协议，按 chat 候选保留。
 		{ProviderModelID: 4, DownstreamID: 4, IsDownstream: true},
 	}
@@ -140,30 +140,30 @@ func TestCandidatesKind(t *testing.T) {
 		want IngressKind
 	}{
 		{"all decision candidates", []model.Candidate{
-			{ProviderModelID: 1, ModelType: model.ModelTypeDecisions},
-			{ProviderModelID: 2, ModelType: model.ModelTypeSystemOne},
+			{ProviderModelID: 1, Protocols: []string{model.ModelTypeDecisions}},
+			{ProviderModelID: 2, Protocols: []string{model.ModelTypeSystemOne}},
 		}, KindDecision},
 		{"all embedding candidates", []model.Candidate{
-			{ProviderModelID: 1, ModelType: model.ModelTypeEmbeddings},
+			{ProviderModelID: 1, Protocols: []string{model.ModelTypeEmbeddings}},
 		}, KindEmbedding},
 		{"all image candidates", []model.Candidate{
-			{ProviderModelID: 1, ModelType: model.ModelTypeImages},
-			{ProviderModelID: 2, ModelType: model.ModelTypeImages},
+			{ProviderModelID: 1, Protocols: []string{model.ModelTypeImages}},
+			{ProviderModelID: 2, Protocols: []string{model.ModelTypeImages}},
 		}, KindImage},
 		{"mixed candidates", []model.Candidate{
-			{ProviderModelID: 1, ModelType: model.ModelTypeDecisions},
-			{ProviderModelID: 2, ModelType: model.ModelTypeOpenAI},
+			{ProviderModelID: 1, Protocols: []string{model.ModelTypeDecisions}},
+			{ProviderModelID: 2, Protocols: []string{model.ModelTypeOpenAI}},
 		}, KindChat},
 		{"image plus chat", []model.Candidate{
-			{ProviderModelID: 1, ModelType: model.ModelTypeImages},
-			{ProviderModelID: 2, ModelType: model.ModelTypeOpenAI},
+			{ProviderModelID: 1, Protocols: []string{model.ModelTypeImages}},
+			{ProviderModelID: 2, Protocols: []string{model.ModelTypeOpenAI}},
 		}, KindChat},
 		{"image plus downstream", []model.Candidate{
-			{ProviderModelID: 1, ModelType: model.ModelTypeImages},
+			{ProviderModelID: 1, Protocols: []string{model.ModelTypeImages}},
 			{ProviderModelID: 2, DownstreamID: 2, IsDownstream: true},
 		}, KindChat},
 		{"chat only", []model.Candidate{
-			{ProviderModelID: 1, ModelType: model.ModelTypeOpenAI},
+			{ProviderModelID: 1, Protocols: []string{model.ModelTypeOpenAI}},
 		}, KindChat},
 		{"empty", nil, KindChat},
 	}

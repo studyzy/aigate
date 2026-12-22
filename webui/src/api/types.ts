@@ -4,7 +4,7 @@ export type ID = number;
 
 /**
  * ProviderModel 是 ai_model 表的上游行（kind=up）：一行 = 供应商 + 凭据 + 单上游模型。
- * kind 区分上下游，协议值输出在 protocol_type（请求体仍用 model_type 表示协议）。
+ * kind 区分上下游，协议集合以 protocol_types 输出（请求体同样用 protocol_types）。
  * 密钥只经 credential_id 关联凭据（凭据表保持多密钥项，裁决 36），模型行上没有 api_key。
  */
 export interface ProviderModel {
@@ -16,9 +16,9 @@ export interface ProviderModel {
   model_name: string;
   url: string;
   credential_id: ID;
-  /** 协议值（openai-completions / anthropic-messages 等）；响应字段名 protocol_type。 */
-  protocol_type: string;
-  /** 只读模型类型（chat / embedding / decisions / rerank），由 protocol_type 派生。 */
+  /** 协议集合（对话协议可多值）；响应字段名 protocol_types。 */
+  protocol_types: string[];
+  /** 只读模型类型（chat / embedding / decisions / rerank），由 protocol_types 派生。 */
   mode?: "chat" | "embedding" | "decisions" | "rerank";
   billing_mode: string;
   custom_http_headers: Record<string, string> | null;
@@ -55,7 +55,7 @@ export interface ProviderModelInput {
   model_name: string;
   url: string;
   credential_id?: ID;
-  model_type?: string;
+  protocol_types?: string[];
   billing_mode?: string;
   custom_http_headers?: Record<string, string>;
   quota_day?: number;
@@ -77,7 +77,7 @@ export interface ProviderModelGroupInput extends Omit<ProviderModelInput, "crede
 
 export interface ProviderModelGroupUpdate {
   model_name?: string;
-  model_type?: string;
+  protocol_types?: string[];
   billing_mode?: string;
   custom_http_headers?: Record<string, string>;
   compat_options?: Record<string, unknown>;
@@ -91,6 +91,20 @@ export interface ProviderModelGroupUpdate {
   max_output_tokens?: number;
   supports_image?: boolean;
   effort_levels?: string[];
+}
+
+/** ProtocolProbe 是单个对话协议端点的探测结果。 */
+export interface ProtocolProbe {
+  protocol: string;
+  supported: boolean;
+  status?: number;
+  error?: string;
+}
+
+/** ProbeProtocolsResult 是 POST /admin/provider-models/probe-protocols 的响应。 */
+export interface ProbeProtocolsResult {
+  protocols: string[];
+  results: ProtocolProbe[];
 }
 
 /** PeakWindow 是一个高峰时段窗口；days 用 Go time.Weekday 编号（0=周日 … 6=周六）。 */

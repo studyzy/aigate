@@ -200,8 +200,8 @@ func (s *Store) ListAIModelTargets(ctx context.Context, routerID uint) ([]AIMode
 	return rows, nil
 }
 
-// ServiceModelProtocols 批量返回每个下游服务模型（down 行）候选上游的 protocol_type 列表
-// （去重，键为下游模型 ID，值为协议名）。
+// ServiceModelProtocols 批量返回每个下游服务模型（down 行）候选上游的协议名集合
+// （展开多协议候选并去重，键为下游模型 ID，值为协议名）。
 //
 // 只沿 ai_model_targets 的一条边取 up 行的 protocol_type：down 候选（递归路由）不承载协议族，
 // 不计入；没有候选边或候选全部为 down 行的下游模型对应空切片（调用方按 chat 兜底）。
@@ -214,7 +214,7 @@ func (s *Store) ServiceModelProtocols(ctx context.Context, serviceModelIDs []uin
 	}
 	type row struct {
 		RouterID     uint
-		ProtocolType string
+		ProtocolType ProtocolList
 	}
 	var rows []row
 	if err := s.db.WithContext(ctx).
@@ -226,20 +226,30 @@ func (s *Store) ServiceModelProtocols(ctx context.Context, serviceModelIDs []uin
 		Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list service model protocols: %w", err)
 	}
+	seen := make(map[uint]map[string]bool, len(rows))
 	for _, r := range rows {
-		out[r.RouterID] = append(out[r.RouterID], r.ProtocolType)
+		if seen[r.RouterID] == nil {
+			seen[r.RouterID] = make(map[string]bool)
+		}
+		for _, p := range r.ProtocolType {
+			if p == "" || seen[r.RouterID][p] {
+				continue
+			}
+			seen[r.RouterID][p] = true
+			out[r.RouterID] = append(out[r.RouterID], p)
+		}
 	}
 	return out, nil
 }
 
 // matchTargetsSelect 是 MatchTargets 的候选字段投影：
-// down 行的 protocol_type 为空串，不能让候选 ModelType 变空；用 CASE 只在 up 行取协议值。
+// down 行的 protocol_type 为空串，不能让候选 Protocols 变空；用 CASE 只在 up 行取协议值。
 const matchTargetsSelect = "ai_model_targets.priority AS priority, ai_model_targets.scope AS scope," +
 	" ai_model.id AS provider_model_id," +
 	" CASE WHEN ai_model.model_type = 'down' THEN ai_model.id ELSE 0 END AS downstream_id," +
 	" ai_model.model_id AS model_id," +
 	" ai_model.model_name AS model_name, ai_model.provider AS provider," +
-	" CASE WHEN ai_model.model_type = 'up' THEN ai_model.protocol_type ELSE '' END AS model_type," +
+	" CASE WHEN ai_model.model_type = 'up' THEN ai_model.protocol_type ELSE '' END AS protocol_type," +
 	" CASE WHEN ai_model.model_type = 'down' THEN 1 ELSE 0 END AS is_downstream," +
 	" ai_model.currency AS currency, ai_model.context_window AS context_window," +
 	" ai_model.rpm_limit AS rpm_limit, ai_model.tpm_limit AS tpm_limit"

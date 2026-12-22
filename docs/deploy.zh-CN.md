@@ -49,7 +49,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `api_key_model_rate_limits`、`mcp_servers`、`api_key_mcp_servers`、`mcp_tool_calls`、
 `guardrails`、`guardrail_bindings`、`guardrail_runs`），并写入单例 `settings` 行，作为全局默认值的承载。
 `ai_model` 一张表同时承载上下游模型行，由 `model_type` 区分（`up` 上游部署、`down` 公开下游名），
-协议列为 `protocol_type`（`down` 行为空串）；`ai_model_targets` 是路由关联边（`router_id` 必须是
+协议列为 `protocol_type`（`up` 行存 JSON 字符串数组，`down` 行为空串）；`ai_model_targets` 是路由关联边（`router_id` 必须是
 `down` 行，`upstream_id` 可以是 `up` 或 `down` 行），`api_key_service_models` 是密钥可见性（列
 `model_id`）；`api_key_model_rate_limits` 是密钥 × 下游模型的限流配置；
 `ai_model_price_rates` 是价目扩展费率行、`ai_model_price_corrections` 是价目纠错审计。三张 `mcp_*` 是 MCP 网关的服务器注册表、密钥级授权与

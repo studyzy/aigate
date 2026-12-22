@@ -682,11 +682,11 @@ func TestE2E_Billing_ModelCapabilitiesInModelList(t *testing.T) {
 	// 两个上游（下游名各自一条边），能力声明分别挂在两个下游名上。
 	richProviderID := createModel(t, gw.baseURL, adminToken, map[string]any{
 		"provider": "mock", "model_id": "cap-rich-upstream", "model_name": "cap-rich-upstream",
-		"url": openAIMock.URL() + "/v1", "model_type": "openai-completions", "quota_day": -1, "enabled": true,
+		"url": openAIMock.URL() + "/v1", "protocol_types": []string{"openai-completions"}, "quota_day": -1, "enabled": true,
 	})
 	bareProviderID := createModel(t, gw.baseURL, adminToken, map[string]any{
 		"provider": "mock", "model_id": "cap-bare-upstream", "model_name": "cap-bare-upstream",
-		"url": openAIMock.URL() + "/v1", "model_type": "openai-completions", "quota_day": -1, "enabled": true,
+		"url": openAIMock.URL() + "/v1", "protocol_types": []string{"openai-completions"}, "quota_day": -1, "enabled": true,
 	})
 
 	// 配了能力的下游名（effort 故意乱序给出，服务端应按阶梯归一化）。

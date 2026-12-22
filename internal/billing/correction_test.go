@@ -1287,8 +1287,8 @@ func TestCorrectPriceGroup_CorrectsAllVariantsAtomically(t *testing.T) {
 	store, raw := newCorrectionTestStore(t)
 	ctx := context.Background()
 	rows := []model.AIModel{
-		{Provider: "p", ModelID: "group-correct", ModelName: "m", URL: "https://up.example/v1", CredentialID: 1, ModelType: model.AIModelKindUp, ProtocolType: "openai-completions", QuotaDay: -1, Enabled: true},
-		{Provider: "p", ModelID: "group-correct", ModelName: "m", URL: "https://up.example/v1", CredentialID: 2, ModelType: model.AIModelKindUp, ProtocolType: "openai-completions", QuotaDay: -1, Enabled: true},
+		{Provider: "p", ModelID: "group-correct", ModelName: "m", URL: "https://up.example/v1", CredentialID: 1, ModelType: model.AIModelKindUp, Protocols: []string{"openai-completions"}, QuotaDay: -1, Enabled: true},
+		{Provider: "p", ModelID: "group-correct", ModelName: "m", URL: "https://up.example/v1", CredentialID: 2, ModelType: model.AIModelKindUp, Protocols: []string{"openai-completions"}, QuotaDay: -1, Enabled: true},
 	}
 	if err := store.CreateProviderModelGroup(ctx, rows, nil); err != nil {
 		t.Fatalf("CreateProviderModelGroup: %v", err)
@@ -1423,8 +1423,8 @@ func TestCorrectPriceGroup_RollsBackAllVariantsOnFailure(t *testing.T) {
 	store, raw := newCorrectionTestStore(t)
 	ctx := context.Background()
 	rows := []model.AIModel{
-		{Provider: "p", ModelID: "group-rollback", ModelName: "m", URL: "https://up.example/v1", CredentialID: 1, ModelType: model.AIModelKindUp, ProtocolType: "openai-completions", QuotaDay: -1, Enabled: true},
-		{Provider: "p", ModelID: "group-rollback", ModelName: "m", URL: "https://up.example/v1", CredentialID: 2, ModelType: model.AIModelKindUp, ProtocolType: "openai-completions", QuotaDay: -1, Enabled: true},
+		{Provider: "p", ModelID: "group-rollback", ModelName: "m", URL: "https://up.example/v1", CredentialID: 1, ModelType: model.AIModelKindUp, Protocols: []string{"openai-completions"}, QuotaDay: -1, Enabled: true},
+		{Provider: "p", ModelID: "group-rollback", ModelName: "m", URL: "https://up.example/v1", CredentialID: 2, ModelType: model.AIModelKindUp, Protocols: []string{"openai-completions"}, QuotaDay: -1, Enabled: true},
 	}
 	if err := store.CreateProviderModelGroup(ctx, rows, nil); err != nil {
 		t.Fatalf("CreateProviderModelGroup: %v", err)

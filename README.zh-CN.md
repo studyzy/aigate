@@ -204,10 +204,10 @@ curl -sS "$BASE/admin/credentials" \
   -d '{"name": "zhipu",
        "secrets": [{"key": "Authorization", "value": "Bearer <上游密钥>"}]}'
 
-# 2) 注册引用该凭据的上游模型。model_type 决定适配器：
-#    - openai-completions：url 为 OpenAI 兼容基地址；网关仅在其后拼接 /chat/completions
-#      （如 OpenAI 为 .../v1，智谱为 .../api/paas/v4）
-#    - anthropic-messages：url 为 host（网关拼接 /v1/messages）
+# 2) 注册引用该凭据的上游模型。protocol_types 是协议集合：三种对话协议可多选，
+#    并共用同一个基地址（末尾 `/` 或 `/v1` 会被去掉）：
+#    openai-completions / openai-responses / anthropic-messages。
+#    其它协议（嵌入、生图、重排等）为单元素列表。
 curl -sS "$BASE/admin/provider-models" \
   -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
   -d '{
@@ -216,7 +216,7 @@ curl -sS "$BASE/admin/provider-models" \
         "model_name": "GLM-5.1",
         "url": "https://open.bigmodel.cn/api/paas/v4",
         "credential_id": 1,
-        "model_type": "openai-completions"
+        "protocol_types": ["openai-completions"]
       }'
 
 # 3) 创建下游服务模型（客户端发送的公开名），再把上游挂成它的关联边。

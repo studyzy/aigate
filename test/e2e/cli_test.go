@@ -103,13 +103,13 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 	// 2. provider-models create --data @file：解析 id，并直连数据库断言 ai_model 落库。
 	t.Run("2. provider-models create and the row exists in ai_model", func(t *testing.T) {
 		file := cliDataFile(t, "model.json", map[string]any{
-			"provider":   "mock",
-			"model_id":   cliModelID,
-			"model_name": cliModelID,
-			"url":        mock.URL() + "/v1",
-			"model_type": "openai-completions",
-			"quota_day":  -1,
-			"enabled":    true,
+			"provider":       "mock",
+			"model_id":       cliModelID,
+			"model_name":     cliModelID,
+			"url":            mock.URL() + "/v1",
+			"protocol_types": []string{"openai-completions"},
+			"quota_day":      -1,
+			"enabled":        true,
 		})
 		code, out, errOut := runCLI(t, cliBin, gw.baseURL, creds, "provider-models", "create", "--data", "@"+file)
 		var created createModelResponse
@@ -348,13 +348,13 @@ func TestE2E_CLI_SpecialSemantics(t *testing.T) {
 
 	t.Run("connectivity ok=false is still HTTP 200 -> exit 0 with body verbatim", func(t *testing.T) {
 		file := cliDataFile(t, "down-model.json", map[string]any{
-			"provider":   "mock",
-			"model_id":   "cli-down-model",
-			"model_name": "cli-down-model",
-			"url":        "http://127.0.0.1:1/v1",
-			"model_type": "openai-completions",
-			"quota_day":  -1,
-			"enabled":    true,
+			"provider":       "mock",
+			"model_id":       "cli-down-model",
+			"model_name":     "cli-down-model",
+			"url":            "http://127.0.0.1:1/v1",
+			"protocol_types": []string{"openai-completions"},
+			"quota_day":      -1,
+			"enabled":        true,
 		})
 		code, out, errOut := runCLI(t, cliBin, gw.baseURL, admin, "provider-models", "create", "--data", "@"+file)
 		var created createModelResponse

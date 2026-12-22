@@ -145,7 +145,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	//    因此解析/配额走 resolveAndCheckQuota，两条路径各自施加自己的一处上限压制：
 	//      · 直通：第 4 步已压 max_output_tokens，路径内只改 model 与 store；
 	//      · 转换：第 4 步 → 转换器映射成 max_tokens → 转换路径内再幂等复压。
-	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindChat)
+	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindChat, model.ModelTypeResponses)
 	if !ok {
 		return
 	}
@@ -211,13 +211,13 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	//    统一跑响应侧 post_call（设计 §5.3、§响应侧接入点）。引擎为 nil 时 writer
 	//    原样透传，行为与接入前逐字一致。
 	if h.guardrails == nil {
-		h.forwardResponsesWithFallback(w, r, key, resolved, reqBody, requestedModel, isStream, start, state, KindChat)
+		h.forwardResponsesWithFallback(w, r, key, resolved, reqBody, requestedModel, isStream, start, state, KindChat, model.ModelTypeResponses)
 		return
 	}
 	sink := newGuardrailSink(w, h.guardrails, pre)
 	sink.ctx = r.Context()
 	sink.SetDetokenizer(h.guardrails.DetokenizerFor(r.Context(), pre, preProducedTokens))
-	h.forwardResponsesWithFallback(sink, r, key, resolved, reqBody, requestedModel, isStream, start, state, KindChat)
+	h.forwardResponsesWithFallback(sink, r, key, resolved, reqBody, requestedModel, isStream, start, state, KindChat, model.ModelTypeResponses)
 	_ = sink.Commit(newResponsesResponseSurface)
 }
 
@@ -364,9 +364,10 @@ func (h *Handler) forwardResponsesWithFallback(
 	start time.Time,
 	state *responsesStatefulInput,
 	kind IngressKind,
+	desiredProtocol string,
 ) {
 	ctx := r.Context()
-	chain := h.fallbackChainFor(ctx, key, primary, reqBody, kind)
+	chain := h.fallbackChainFor(ctx, key, primary, reqBody, kind, desiredProtocol)
 	tried := map[uint]bool{}
 	sel := &fallbackSelection{}
 	st := rateLimitStateFromContext(ctx)
@@ -975,7 +976,10 @@ func (h *Handler) openResponsesPassthrough(
 	headers map[string]string,
 	timeout time.Duration,
 ) (*http.Response, error) {
-	url := strings.TrimRight(resolved.URL, "/") + "/responses"
+	url := provider.ChatEndpoint(resolved.URL, resolved.ModelType)
+	if url == "" {
+		return nil, fmt.Errorf("responses upstream endpoint unresolved for protocol %q", resolved.ModelType)
+	}
 	// 指标口径：本循环的 L1 重试与 provider 内部重试一致，合并计入调用方的一次 ingress 层
 	// 尝试（Begin/Finish 包在 forwardResponsesPassthrough）；provider 层不新增逐次重试埋点。
 	for attempt := 0; ; attempt++ {

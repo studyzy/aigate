@@ -8,10 +8,11 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Credential, ProviderModel } from "@/api/types";
+import type { Credential, ProbeProtocolsResult, ProviderModel } from "@/api/types";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
@@ -34,7 +35,7 @@ function row(over: Partial<ProviderModel>): ProviderModel {
     model_name: "GPT-4o",
     url: "http://up/v1",
     credential_id: 1,
-    protocol_type: "openai-completions",
+    protocol_types: ["openai-completions"],
     billing_mode: "per_token",
     custom_http_headers: null,
     compat_options: {},
@@ -68,6 +69,7 @@ type InstallApiOptions = {
   failVariantPost?: Record<number, string>;
   applyVariantPosts?: boolean;
   discover?: { ok: boolean; models?: string[]; model_info?: Array<Record<string, unknown>> };
+  probe?: () => Promise<ProbeProtocolsResult>;
 };
 
 function installApi(
@@ -90,6 +92,10 @@ function installApi(
     }
     if (path === "/admin/provider-models/discover" && method === "POST") {
       return Promise.resolve(options.discover ?? { ok: true, models: ["discovered-model"] });
+    }
+    if (path === "/admin/provider-models/probe-protocols" && method === "POST") {
+      if (options.probe) return options.probe();
+      return Promise.resolve({ protocols: ["openai-completions"], results: [] });
     }
     if (/^\/admin\/provider-models\/\d+\/prices$/.test(path) && method === "GET") {
       return Promise.resolve({ prices: currentPrices });
@@ -169,17 +175,18 @@ function installApi(
   });
 }
 
-function renderPage() {
+function renderPage(strict = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const page = (
     <QueryClientProvider client={client}>
       <ToastProvider>
         <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <ProvidersPage />
         </MemoryRouter>
       </ToastProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  return render(strict ? <StrictMode>{page}</StrictMode> : page);
 }
 
 // ServiceModelsProbe 只代表另一个正在观察 ["service-models"] 的页面（模型服务页）：
@@ -588,12 +595,12 @@ describe("ProvidersPage", () => {
     });
   });
 
-  it("offers openai-embeddings in the protocol type select and sends it on create", async () => {
+  it("offers openai-embeddings in the other protocol select and sends it on create", async () => {
     renderPage();
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    const select = within(drawer).getByLabelText("Protocol type") as HTMLSelectElement;
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
     expect([...select.options].map((o) => o.value)).toContain("openai-embeddings");
 
     fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "embed-prov" } });
@@ -611,18 +618,18 @@ describe("ProvidersPage", () => {
       expect(calls[0]).toMatchObject({
         provider: "embed-prov",
         model_id: "text-embedding-3-small",
-        model_type: "openai-embeddings",
+        protocol_types: ["openai-embeddings"],
         credential_ids: [0],
       });
     });
   });
 
-  it("offers openai-images in the model type select and sends it on create", async () => {
+  it("offers openai-images in the other protocol select and sends it on create", async () => {
     renderPage();
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    const select = within(drawer).getByLabelText("Protocol type") as HTMLSelectElement;
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
     expect([...select.options].map((o) => o.value)).toContain("openai-images");
 
     fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "image-prov" } });
@@ -640,18 +647,18 @@ describe("ProvidersPage", () => {
       expect(calls[0]).toMatchObject({
         provider: "image-prov",
         model_id: "gpt-image-1",
-        model_type: "openai-images",
+        protocol_types: ["openai-images"],
         credential_ids: [0],
       });
     });
   });
 
-  it("offers cohere-rerank in the protocol type select and sends it on create", async () => {
+  it("offers cohere-rerank in the other protocol select and sends it on create", async () => {
     renderPage();
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    const select = within(drawer).getByLabelText("Protocol type") as HTMLSelectElement;
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
     expect([...select.options].map((o) => o.value)).toContain("cohere-rerank");
 
     fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "rerank-prov" } });
@@ -669,7 +676,7 @@ describe("ProvidersPage", () => {
       expect(calls[0]).toMatchObject({
         provider: "rerank-prov",
         model_id: "cohere/rerank-v3.5",
-        model_type: "cohere-rerank",
+        protocol_types: ["cohere-rerank"],
         credential_ids: [0],
       });
     });
@@ -693,14 +700,15 @@ describe("ProvidersPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
 
-    const select = within(drawer).getByLabelText("Protocol type") as HTMLSelectElement;
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
     expect([...select.options].map((o) => o.value)).not.toContain("systemone");
     expect([...select.options].map((o) => o.value)).toContain("openai-decisions");
 
     fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "mixed-prov" } });
     fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://mixed/v1" } });
-    fireEvent.change(select, { target: { value: "anthropic-messages" } });
     fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(within(drawer).getByTestId("provider-protocol-openai-completions"));
+    fireEvent.click(within(drawer).getByTestId("provider-protocol-anthropic-messages"));
     fireEvent.click(within(drawer).getByRole("button", { name: "Fetch models" }));
 
     await within(drawer).findByTestId("fetch-meta-lay-decision");
@@ -713,15 +721,15 @@ describe("ProvidersPage", () => {
       const calls = apiCalls("/admin/provider-model-groups", "POST");
       expect(calls).toHaveLength(4);
       const byModel = new Map(calls.map((c) => [c.model_id as string, c]));
-      expect(byModel.get("lay-decision")).toMatchObject({ model_type: "openai-decisions" });
-      expect(byModel.get("emb-a")).toMatchObject({ model_type: "openai-embeddings" });
-      expect(byModel.get("chat-a")).toMatchObject({ model_type: "anthropic-messages" });
-      expect(byModel.get("no-mode-a")).toMatchObject({ model_type: "anthropic-messages" });
+      expect(byModel.get("lay-decision")).toMatchObject({ protocol_types: ["openai-decisions"] });
+      expect(byModel.get("emb-a")).toMatchObject({ protocol_types: ["openai-embeddings"] });
+      expect(byModel.get("chat-a")).toMatchObject({ protocol_types: ["anthropic-messages"] });
+      expect(byModel.get("no-mode-a")).toMatchObject({ protocol_types: ["anthropic-messages"] });
     });
   });
 
   it("keeps the current systemone protocol visible when editing a legacy systemone provider", async () => {
-    installApi([row({ id: 30, credential_id: 1, protocol_type: "systemone", provider: "sys", model_id: "sys-model" })]);
+    installApi([row({ id: 30, credential_id: 1, protocol_types: ["systemone"], provider: "sys", model_id: "sys-model" })]);
     renderPage();
     await screen.findByTestId("provider-row-sys");
     const providerRow = screen.getByTestId("provider-row-sys");
@@ -729,7 +737,7 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
 
-    const select = within(drawer).getByLabelText("Protocol type") as HTMLSelectElement;
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
     expect(select.value).toBe("systemone");
     expect([...select.options].map((o) => o.value)).toContain("systemone");
   });
@@ -774,7 +782,8 @@ describe("ProvidersPage", () => {
 
     fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "renamed" } });
     fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://renamed/v1" } });
-    fireEvent.change(within(drawer).getByLabelText("Protocol type"), { target: { value: "anthropic-messages" } });
+    fireEvent.click(within(drawer).getByTestId("provider-protocol-openai-completions"));
+    fireEvent.click(within(drawer).getByTestId("provider-protocol-anthropic-messages"));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -784,8 +793,8 @@ describe("ProvidersPage", () => {
           { url: "http://renamed/v1" },
         ]);
       }
-      expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toEqual([{ model_type: "anthropic-messages" }]);
-      expect(apiCalls("/admin/provider-model-groups/12", "PUT")).toEqual([{ model_type: "anthropic-messages" }]);
+      expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toEqual([{ protocol_types: ["anthropic-messages"] }]);
+      expect(apiCalls("/admin/provider-model-groups/12", "PUT")).toEqual([{ protocol_types: ["anthropic-messages"] }]);
     });
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Edit provider" })).toBeNull();
@@ -948,5 +957,158 @@ describe("ProvidersPage", () => {
     expect(apiCalls("/admin/provider-models/10", "PUT")).toHaveLength(0);
     expect(apiCalls("/admin/provider-models/11", "PUT")).toHaveLength(0);
     expect(apiCalls("/admin/provider-models/12", "PUT")).toHaveLength(0);
+  });
+
+  it("auto-probes protocols and creates models with the final checked set", async () => {
+    const probe = vi.fn().mockResolvedValue({
+      protocols: ["openai-completions", "openai-responses"],
+      results: [
+        { protocol: "openai-completions", supported: true, status: 405 },
+        { protocol: "anthropic-messages", supported: false, status: 404 },
+        { protocol: "openai-responses", supported: true, status: 405 },
+      ],
+    });
+    installApi(baseModels, [], { probe });
+    renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "probed" } });
+    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://probed/v1" } });
+    await within(drawer).findByTestId("provider-credential-1");
+    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+
+    await waitFor(() => {
+      expect(apiCalls("/admin/provider-models/probe-protocols", "POST")).toEqual([
+        { url: "http://probed/v1", credential_id: 1 },
+      ]);
+    });
+    await waitFor(() => {
+      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true);
+      expect((within(drawer).getByTestId("provider-protocol-openai-responses") as HTMLInputElement).checked).toBe(true);
+      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(false);
+    });
+
+    // 取消勾选一项后，创建请求体应带最终勾选集合。
+    fireEvent.click(within(drawer).getByTestId("provider-protocol-openai-completions"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
+    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "probed-model" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const calls = apiCalls("/admin/provider-model-groups", "POST");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({ model_id: "probed-model", protocol_types: ["openai-responses"] });
+    });
+  });
+
+  it("re-probes protocols when editing and only writes the group after save", async () => {
+    const probe = vi.fn().mockResolvedValue({
+      protocols: ["openai-completions", "anthropic-messages"],
+      results: [],
+    });
+    installApi(baseModels, [], { probe });
+    renderPage();
+    const providerRow = await expandProvider();
+    fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
+    await within(drawer).findByTestId("provider-protocol-openai-completions");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));
+
+    await waitFor(() => {
+      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(true);
+    });
+    expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toHaveLength(0);
+    expect(apiCalls("/admin/provider-model-groups/12", "PUT")).toHaveLength(0);
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      const expected = [{ protocol_types: ["anthropic-messages", "openai-completions"] }];
+      expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toEqual(expected);
+      expect(apiCalls("/admin/provider-model-groups/12", "PUT")).toEqual(expected);
+    });
+  });
+
+  it("shows the union of protocols across a provider's models", async () => {
+    installApi([
+      row({ id: 10, credential_id: 1, model_id: "gpt-4o", protocol_types: ["openai-completions"] }),
+      row({ id: 11, credential_id: 2, model_id: "gpt-4o", protocol_types: ["openai-responses"] }),
+    ]);
+    renderPage();
+    const providerRow = await screen.findByTestId("provider-row-openai");
+    expect(within(providerRow).getByText("openai-completions, openai-responses")).toBeTruthy();
+  });
+
+  it("keeps manual creation working when the protocol probe fails", async () => {
+    const probe = vi.fn().mockRejectedValue(new Error("upstream down"));
+    installApi(baseModels, [], { probe });
+    renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "probe-fail" } });
+    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://fail/v1" } });
+    await within(drawer).findByTestId("provider-credential-1");
+    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    const probeError = await within(drawer).findByTestId("provider-probe-error");
+    expect(probeError.textContent).toContain("upstream down");
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
+    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "manual-model" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      const calls = apiCalls("/admin/provider-model-groups", "POST");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({ model_id: "manual-model", protocol_types: ["openai-completions"] });
+    });
+  });
+
+  it("does not auto-probe when editing and re-applies the probe result on Re-probe", async () => {
+    const probe = vi
+      .fn()
+      .mockResolvedValueOnce({ protocols: ["openai-completions"], results: [] })
+      .mockResolvedValueOnce({ protocols: ["openai-completions", "openai-responses"], results: [] });
+    installApi(baseModels, [], { probe });
+    renderPage();
+    const providerRow = await expandProvider();
+    fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
+    await within(drawer).findByTestId("provider-protocol-anthropic-messages");
+    // 编辑抽屉打开后不应自动探测，否则无关编辑的保存会回写 protocol_types。
+    expect(probe).not.toHaveBeenCalled();
+
+    // 显式「重新探测」应先应用一次探测结果；手动勾选后再探测应强制回填。
+    fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));
+    await waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true),
+    );
+    fireEvent.click(within(drawer).getByTestId("provider-protocol-anthropic-messages"));
+    expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));
+    await waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true);
+      expect((within(drawer).getByTestId("provider-protocol-openai-responses") as HTMLInputElement).checked).toBe(true);
+      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(false);
+    });
+  });
+
+  it("applies auto-probe results after StrictMode effect re-setup", async () => {
+    const probe = vi.fn().mockResolvedValue({ protocols: ["openai-completions", "openai-responses"], results: [] });
+    installApi(baseModels, [], { probe });
+    renderPage(true);
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "strict" } });
+    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://strict/v1" } });
+    const cred = await within(drawer).findByTestId("provider-credential-1");
+    fireEvent.click(cred);
+    await waitFor(() => {
+      expect((within(drawer).getByTestId("provider-protocol-openai-responses") as HTMLInputElement).checked).toBe(true);
+    });
   });
 });

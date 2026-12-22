@@ -28,10 +28,10 @@ import (
 // down 候选仍只在 chat 入口保留（既有语义，不随新增族改变）。
 func TestCandidatesForKind_ImageOnly(t *testing.T) {
 	pool := []model.Candidate{
-		{ProviderModelID: 1, ModelID: "chat-up", ModelType: model.ModelTypeOpenAI},
-		{ProviderModelID: 2, ModelID: "decider", ModelType: model.ModelTypeDecisions},
-		{ProviderModelID: 3, ModelID: "embed-up", ModelType: model.ModelTypeEmbeddings},
-		{ProviderModelID: 4, ModelID: "image-up", ModelType: model.ModelTypeImages},
+		{ProviderModelID: 1, ModelID: "chat-up", Protocols: []string{model.ModelTypeOpenAI}},
+		{ProviderModelID: 2, ModelID: "decider", Protocols: []string{model.ModelTypeDecisions}},
+		{ProviderModelID: 3, ModelID: "embed-up", Protocols: []string{model.ModelTypeEmbeddings}},
+		{ProviderModelID: 4, ModelID: "image-up", Protocols: []string{model.ModelTypeImages}},
 		{ProviderModelID: 5, DownstreamID: 5, IsDownstream: true},
 	}
 	cases := []struct {
@@ -56,8 +56,8 @@ func TestCandidatesForKind_ImageOnly(t *testing.T) {
 // TestCandidatesKind_ImagePool：预览契约没有 kind 参数，全生图候选池要推断成生图入口。
 func TestCandidatesKind_ImagePool(t *testing.T) {
 	pool := []model.Candidate{
-		{ProviderModelID: 1, ModelID: "image-a", ModelType: model.ModelTypeImages},
-		{ProviderModelID: 2, ModelID: "image-b", ModelType: model.ModelTypeImages},
+		{ProviderModelID: 1, ModelID: "image-a", Protocols: []string{model.ModelTypeImages}},
+		{ProviderModelID: 2, ModelID: "image-b", Protocols: []string{model.ModelTypeImages}},
 	}
 	if got := candidatesKind(pool); got != KindImage {
 		t.Fatalf("candidatesKind(image pool) = %v, want KindImage", got)
@@ -74,11 +74,11 @@ func TestCandidatesKind_MixedPool(t *testing.T) {
 		pool []model.Candidate
 	}{
 		{"image plus chat", []model.Candidate{
-			{ProviderModelID: 1, ModelType: model.ModelTypeImages},
-			{ProviderModelID: 2, ModelType: model.ModelTypeOpenAI},
+			{ProviderModelID: 1, Protocols: []string{model.ModelTypeImages}},
+			{ProviderModelID: 2, Protocols: []string{model.ModelTypeOpenAI}},
 		}},
 		{"image plus downstream", []model.Candidate{
-			{ProviderModelID: 1, ModelType: model.ModelTypeImages},
+			{ProviderModelID: 1, Protocols: []string{model.ModelTypeImages}},
 			{ProviderModelID: 2, DownstreamID: 2, IsDownstream: true},
 		}},
 	}
@@ -96,8 +96,8 @@ func TestCandidatesKind_MixedPool(t *testing.T) {
 func TestImageStrategy_NoDecisionCall(t *testing.T) {
 	decider := &panickingDecider{}
 	cands := []model.Candidate{
-		{ProviderModelID: 1, ModelID: "image-a", ModelType: model.ModelTypeImages},
-		{ProviderModelID: 2, ModelID: "image-b", ModelType: model.ModelTypeImages},
+		{ProviderModelID: 1, ModelID: "image-a", Protocols: []string{model.ModelTypeImages}},
+		{ProviderModelID: 2, ModelID: "image-b", Protocols: []string{model.ModelTypeImages}},
 	}
 	in := RouteInput{
 		Candidates: cands,

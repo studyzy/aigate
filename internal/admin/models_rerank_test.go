@@ -27,12 +27,12 @@ func TestCreateModel_CohereRerankDefaultsInputOnlyAndMode(t *testing.T) {
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
 		"provider": "mock", "model_id": "rerank-model", "model_name": "Rerank Model",
-		"url": "https://api.example.com/v1", "model_type": "cohere-rerank",
+		"url": "https://api.example.com/v1", "protocol_types": []string{"cohere-rerank"},
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	created := mustDecode[modelResp](t, body)
-	if created.ModelType != "cohere-rerank" {
-		t.Fatalf("model_type = %q, want cohere-rerank", created.ModelType)
+	if created.firstProtocol() != "cohere-rerank" {
+		t.Fatalf("model_type = %q, want cohere-rerank", created.firstProtocol())
 	}
 	if created.Mode != "rerank" {
 		t.Fatalf("mode = %q, want rerank", created.Mode)
@@ -48,7 +48,7 @@ func TestValidModelType_CohereRerank(t *testing.T) {
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
 		"model_id": "rerank-invalid", "url": "https://api.example.com/v1",
-		"model_type": "bogus-model-type",
+		"protocol_types": []string{"bogus-model-type"},
 	})
 	assertStatus(t, status, http.StatusBadRequest, body)
 	if !strings.Contains(string(body), "cohere-rerank") {
@@ -57,10 +57,10 @@ func TestValidModelType_CohereRerank(t *testing.T) {
 
 	id := createModel(t, srv, token, "rerank-updatable", model.ModelTypeOpenAI)
 	status, body = doRequest(t, srv, http.MethodPut, "/admin/provider-models/"+itoa(id), token,
-		map[string]any{"model_type": "cohere-rerank"})
+		map[string]any{"protocol_types": []string{"cohere-rerank"}})
 	assertStatus(t, status, http.StatusOK, body)
 	updated := mustDecode[modelResp](t, body)
-	if updated.ModelType != "cohere-rerank" || updated.Mode != "rerank" {
-		t.Fatalf("updated = (%q, %q), want (cohere-rerank, rerank)", updated.ModelType, updated.Mode)
+	if updated.firstProtocol() != "cohere-rerank" || updated.Mode != "rerank" {
+		t.Fatalf("updated = (%q, %q), want (cohere-rerank, rerank)", updated.firstProtocol(), updated.Mode)
 	}
 }

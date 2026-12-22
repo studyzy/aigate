@@ -45,7 +45,7 @@ const okResponsesBody = `{"id":"resp_upstream_1","object":"response","model":"mo
 // newResponsesProviderModel 构造一个 openai-responses 类型的上游模型（未入库）。
 func newResponsesProviderModel(modelID, upstreamURL string) *model.AIModel {
 	m := newProviderModel(modelID, upstreamURL)
-	m.ProtocolType = model.ModelTypeResponses
+	m.Protocols = []string{model.ModelTypeResponses}
 	// Responses 上游路径已含 /v1，baseURL 直接拼接 /responses。
 	m.URL = upstreamURL + "/v1"
 	return m

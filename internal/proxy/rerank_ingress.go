@@ -63,7 +63,7 @@ func (h *Handler) handleRerank(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. 模型解析 + 配额。
-	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindRerank)
+	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindRerank, model.ModelTypeRerank)
 	if !ok {
 		return
 	}
@@ -83,7 +83,7 @@ func (h *Handler) handleRerank(w http.ResponseWriter, r *http.Request) {
 	defer st.refundUnsettled()
 
 	// 6. 上游转发：保留原始请求字节，由每次尝试的 Provider 按目标 model 做区间替换。
-	h.forwardRerank(w, r, key, resolved, body, reqBody, start)
+	h.forwardRerank(w, r, key, resolved, body, reqBody, start, model.ModelTypeRerank)
 }
 
 // forwardRerank 在重排入口按 L1 重试 → L3 fallback 的顺序尝试候选（非流式、无护栏）。
@@ -95,9 +95,10 @@ func (h *Handler) forwardRerank(
 	originalBody []byte,
 	reqBody map[string]any,
 	start time.Time,
+	desiredProtocol string,
 ) {
 	ctx := r.Context()
-	chain := h.fallbackChainFor(ctx, key, primary, reqBody, KindRerank)
+	chain := h.fallbackChainFor(ctx, key, primary, reqBody, KindRerank, desiredProtocol)
 	tried := map[uint]bool{}
 	sel := &fallbackSelection{}
 	st := rateLimitStateFromContext(ctx)

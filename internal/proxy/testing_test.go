@@ -134,7 +134,7 @@ func newProviderModel(modelID, upstreamURL string) *model.AIModel {
 		ModelID:           modelID,
 		ModelName:         "name-" + modelID,
 		URL:               upstreamURL,
-		ModelType:         model.ModelTypeOpenAI,
+		Protocols:         []string{model.ModelTypeOpenAI},
 		CustomHTTPHeaders: "",
 		QuotaDay:          -1,
 		Enabled:           true,

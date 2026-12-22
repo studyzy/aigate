@@ -30,7 +30,7 @@ func newRerankIngressEnv(t *testing.T, respond func(http.ResponseWriter, *http.R
 	t.Helper()
 	e := newEnv(t, respond)
 	m := newProviderModel("up-rerank", e.upstream.URL+"/v1")
-	m.ProtocolType = model.ModelTypeRerank
+	m.Protocols = []string{model.ModelTypeRerank}
 	m.BillingMode = model.BillingModeInputOnly
 	mustCreateProviderModel(t, e.store, m)
 	svc := mustCreateServiceModel(t, e.store, "down-rerank")
@@ -232,11 +232,11 @@ func TestRerankIngressFallbackOnlyToRerankCandidate(t *testing.T) {
 		}
 	})
 	primary := newProviderModel("rerank-primary", e.upstream.URL+"/primary/v1")
-	primary.ProtocolType = model.ModelTypeRerank
+	primary.Protocols = []string{model.ModelTypeRerank}
 	primary.CompatOptions = `{"fallback":"on"}`
 	mustCreateProviderModel(t, e.store, primary)
 	backup := newProviderModel("rerank-backup", e.upstream.URL+"/backup/v1")
-	backup.ProtocolType = model.ModelTypeRerank
+	backup.Protocols = []string{model.ModelTypeRerank}
 	mustCreateProviderModel(t, e.store, backup)
 	chat := newProviderModel("chat-up", e.upstream.URL+"/chat/v1")
 	mustCreateProviderModel(t, e.store, chat)

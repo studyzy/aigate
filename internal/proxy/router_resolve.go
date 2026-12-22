@@ -108,14 +108,14 @@ func (h *Handler) Decide(
 	if err != nil {
 		return "", err
 	}
-	if !m.IsUp() || !provider.IsDecisionModelType(m.ProtocolType) {
+	if !m.IsUp() || !provider.HasProtocolFamily(m.Protocols, provider.FamilyDecision) {
 		return "", errDecisionModelProtocol
 	}
 	if !m.Enabled {
 		return "", errDecisionModelDisabled
 	}
 	// 上游密钥只经 credential_id 实时解密（ResolveAPIKeyForModel），不回退模型自带 key。
-	res, err := h.store.ResolveUpstreamByID(ctx, decisionModelID)
+	res, err := h.store.ResolveUpstreamByID(ctx, decisionModelID, "")
 	if err != nil {
 		return "", err
 	}
@@ -232,14 +232,15 @@ func (h *Handler) RouteChat(
 	if err != nil {
 		return "", err
 	}
-	if !m.IsUp() || provider.ProtocolFamily(m.ProtocolType) != provider.FamilyChat {
+	if !m.IsUp() || !provider.HasProtocolFamily(m.Protocols, provider.FamilyChat) {
 		return "", errRoutingChatProtocol
 	}
 	if !m.Enabled {
 		return "", errRoutingChatDisabled
 	}
 	// 上游密钥只经 credential_id 实时解密（ResolveAPIKeyForModel），不回退模型自带 key。
-	res, err := h.store.ResolveUpstreamByID(ctx, modelID)
+	// 路由 chat 调用的请求体是 chat 形状，按 chat 期望协议选择多协议上游。
+	res, err := h.store.ResolveUpstreamByID(ctx, modelID, model.ModelTypeOpenAI)
 	if err != nil {
 		return "", err
 	}

@@ -24,6 +24,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"aigate/internal/protocol"
 )
 
 // 本文件实现 OpenAI Responses API（/responses）上游适配器。
@@ -37,9 +39,6 @@ const (
 	// responsesStreamTimeout 是流式上游超时（与 anthropic 侧对齐）。
 	responsesStreamTimeout = 30 * time.Minute
 
-	// responsesPath 是 Responses 上游路径（apiBase 已含 /v1）。
-	responsesPath = "/responses"
-
 	// responsesSSE 单行上限：工具参数等大块 delta 会超过 bufio 默认 64 KiB。
 	responsesSSEMaxLineBytes = 1024 * 1024
 )
@@ -48,10 +47,6 @@ const (
 type OpenAIResponsesProvider struct{}
 
 var _ Provider = (*OpenAIResponsesProvider)(nil)
-
-func (p *OpenAIResponsesProvider) baseURL(apiBase string) string {
-	return strings.TrimRight(apiBase, "/")
-}
 
 // ChatCompletion 发送非流式请求，并把上游 Responses 响应转换为 chat 形状。
 func (p *OpenAIResponsesProvider) ChatCompletion(
@@ -64,7 +59,7 @@ func (p *OpenAIResponsesProvider) ChatCompletion(
 	if err != nil {
 		return nil, 0, err
 	}
-	httpReq, err := newUpstreamRequest(ctx, p.baseURL(apiBase)+responsesPath, body, func(h http.Header) {
+	httpReq, err := newUpstreamRequest(ctx, ChatEndpoint(apiBase, protocol.TypeOpenAIResponses), body, func(h http.Header) {
 		h.Set("Authorization", "Bearer "+apiKey)
 	}, customHeaders)
 	if err != nil {
@@ -106,7 +101,7 @@ func (p *OpenAIResponsesProvider) ChatCompletionStream(
 	if err != nil {
 		return nil, 0, err
 	}
-	httpReq, err := newUpstreamRequest(ctx, p.baseURL(apiBase)+responsesPath, body, func(h http.Header) {
+	httpReq, err := newUpstreamRequest(ctx, ChatEndpoint(apiBase, protocol.TypeOpenAIResponses), body, func(h http.Header) {
 		h.Set("Authorization", "Bearer "+apiKey)
 	}, customHeaders)
 	if err != nil {
@@ -148,7 +143,7 @@ func (p *OpenAIResponsesProvider) CheckConnectivityWithChat(
 	if err != nil {
 		return 0, ProbeOutcome{}, &ConnectivityError{Kind: ErrNetworkUnreachable, Cause: err}
 	}
-	httpReq, err := newProbeRequest(ctx, p.baseURL(apiBase)+responsesPath, body, func(h http.Header) {
+	httpReq, err := newProbeRequest(ctx, ChatEndpoint(apiBase, protocol.TypeOpenAIResponses), body, func(h http.Header) {
 		if apiKey != "" {
 			h.Set("Authorization", "Bearer "+apiKey)
 		}

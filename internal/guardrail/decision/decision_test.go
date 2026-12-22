@@ -669,7 +669,7 @@ func TestDecisionWrongModelTypeInStore(t *testing.T) {
 	up := newDecisionUpstream(t, predicateAnswers(0.9))
 	modelID := seedDecisionModel(t, store, up.srv.URL+"/v1")
 	if _, err := store.UpdateProviderModel(context.Background(), modelID, map[string]any{
-		"protocol_type": protocol.TypeOpenAICompletions,
+		"protocol_type": fmt.Sprintf(`["%s"]`, protocol.TypeOpenAICompletions),
 	}); err != nil {
 		t.Fatalf("update protocol_type: %v", err)
 	}
@@ -771,7 +771,7 @@ func seedDecisionModel(t *testing.T, store *model.Store, url string) uint {
 		ModelName:         "decider",
 		URL:               url,
 		ModelType:         model.AIModelKindUp,
-		ProtocolType:      protocol.TypeOpenAIDecisions,
+		Protocols:         []string{protocol.TypeOpenAIDecisions},
 		CustomHTTPHeaders: `{}`,
 		CompatOptions:     `{}`,
 		QuotaDay:          -1,

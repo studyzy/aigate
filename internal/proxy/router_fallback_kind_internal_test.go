@@ -45,7 +45,7 @@ func TestResolveFallbacksThreadsIngressKind(t *testing.T) {
 
 	decider := &model.AIModel{
 		Provider: "mock-provider", ModelID: "decider-up", ModelName: "decider-up",
-		URL: "http://127.0.0.1:1/v1", ProtocolType: model.ModelTypeDecisions,
+		URL: "http://127.0.0.1:1/v1", Protocols: []string{model.ModelTypeDecisions},
 		QuotaDay: -1, Enabled: true,
 	}
 	if err := store.CreateProviderModel(ctx, decider); err != nil {
@@ -70,17 +70,17 @@ func TestResolveFallbacksThreadsIngressKind(t *testing.T) {
 		ProviderModelID: 999, ModelID: "primary", ModelType: model.ModelTypeOpenAI,
 		ServiceModelID: down.ID + 100, ServiceModelName: "outer-svc",
 		Candidates: []model.Candidate{
-			{ProviderModelID: 999, ModelID: "primary", ModelType: model.ModelTypeOpenAI},
+			{ProviderModelID: 999, ModelID: "primary", Protocols: []string{model.ModelTypeOpenAI}},
 			{ProviderModelID: down.ID, DownstreamID: down.ID, IsDownstream: true},
 		},
 	}
 	body := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "hi"}}}
 
-	chat := h.resolveFallbacks(ctx, key, primary, body, KindChat)
+	chat := h.resolveFallbacks(ctx, key, primary, body, KindChat, "")
 	if len(chat) != 0 {
 		t.Fatalf("KindChat fallbacks = %+v, want none (decision-protocol candidate filtered out)", chat)
 	}
-	decision := h.resolveFallbacks(ctx, key, primary, body, KindDecision)
+	decision := h.resolveFallbacks(ctx, key, primary, body, KindDecision, "")
 	if len(decision) != 1 || decision[0].ModelID != "decider-up" {
 		t.Fatalf("KindDecision fallbacks = %+v, want the decision model resolved through the down candidate", decision)
 	}
@@ -94,7 +94,7 @@ func TestResolveFallbacksThreadsImageKind(t *testing.T) {
 
 	imageUp := &model.AIModel{
 		Provider: "mock-provider", ModelID: "image-up", ModelName: "image-up",
-		URL: "http://127.0.0.1:1/v1", ProtocolType: model.ModelTypeImages,
+		URL: "http://127.0.0.1:1/v1", Protocols: []string{model.ModelTypeImages},
 		QuotaDay: -1, Enabled: true,
 	}
 	if err := store.CreateProviderModel(ctx, imageUp); err != nil {
@@ -119,17 +119,17 @@ func TestResolveFallbacksThreadsImageKind(t *testing.T) {
 		ProviderModelID: 999, ModelID: "primary", ModelType: model.ModelTypeImages,
 		ServiceModelID: down.ID + 100, ServiceModelName: "outer-image",
 		Candidates: []model.Candidate{
-			{ProviderModelID: 999, ModelID: "primary", ModelType: model.ModelTypeImages},
+			{ProviderModelID: 999, ModelID: "primary", Protocols: []string{model.ModelTypeImages}},
 			{ProviderModelID: down.ID, DownstreamID: down.ID, IsDownstream: true},
 		},
 	}
 	body := map[string]any{"prompt": "a cat"}
 
-	chat := h.resolveFallbacks(ctx, key, primary, body, KindChat)
+	chat := h.resolveFallbacks(ctx, key, primary, body, KindChat, "")
 	if len(chat) != 0 {
 		t.Fatalf("KindChat fallbacks = %+v, want none (image-protocol candidate filtered out)", chat)
 	}
-	image := h.resolveFallbacks(ctx, key, primary, body, KindImage)
+	image := h.resolveFallbacks(ctx, key, primary, body, KindImage, "")
 	if len(image) != 1 || image[0].ModelID != "image-up" {
 		t.Fatalf("KindImage fallbacks = %+v, want the image model resolved through the down candidate", image)
 	}

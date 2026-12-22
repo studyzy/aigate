@@ -185,8 +185,8 @@ func TestDecisionStrategyRoutesResponsesHumanInput(t *testing.T) {
 func TestDecisionStrategySkipsEmbeddingRequestWithInput(t *testing.T) {
 	decider := &panickingDecider{}
 	cands := []model.Candidate{
-		{ProviderModelID: 1, ModelID: "embed-a", ModelType: model.ModelTypeEmbeddings},
-		{ProviderModelID: 2, ModelID: "embed-b", ModelType: model.ModelTypeEmbeddings},
+		{ProviderModelID: 1, ModelID: "embed-a", Protocols: []string{model.ModelTypeEmbeddings}},
+		{ProviderModelID: 2, ModelID: "embed-b", Protocols: []string{model.ModelTypeEmbeddings}},
 	}
 	in := RouteInput{
 		Candidates: cands,

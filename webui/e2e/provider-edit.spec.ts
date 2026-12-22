@@ -107,7 +107,7 @@ test("keeps each existing model's own endpoint when saving", async ({ page, requ
         model_id: id,
         model_name: "Multi " + id,
         url,
-        model_type: "openai-completions",
+        protocol_types: ["openai-completions"],
         credential_id: credentialID,
       },
     });
@@ -136,7 +136,7 @@ test("does not roll back fields the user never touched", async ({ page, request 
       model_id: "untouched-model",
       model_name: "Untouched",
       url: "http://127.0.0.1:19090/v1",
-      model_type: "openai-completions",
+      protocol_types: ["openai-completions"],
       credential_id: credentialID,
     },
   });

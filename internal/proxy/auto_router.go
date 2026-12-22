@@ -35,7 +35,7 @@ import (
 // candidatesForKind 按入口 kind 过滤候选：五种入口族互斥（chat / decision / embedding / image / rerank）。
 // chat/Responses 排除决策、嵌入、生图与重排协议模型；决策/嵌入/生图/重排入口只保留各自协议族模型。
 //
-// down 候选（IsDownstream=true、ModelType 为空串）不承载协议族：按 chat 候选保留，
+// down 候选（IsDownstream=true、Protocols 为空集合）不承载协议族：按 chat 候选保留，
 // 在决策/嵌入/生图/重排入口被丢弃——递归解析后它自己的候选集再按 kind 过滤，入口协议口径一致。
 func candidatesForKind(pool []model.Candidate, kind IngressKind) []model.Candidate {
 	out := make([]model.Candidate, 0, len(pool))
@@ -46,26 +46,26 @@ func candidatesForKind(pool []model.Candidate, kind IngressKind) []model.Candida
 			}
 			continue
 		}
-		if protocolMatchesKind(provider.ProtocolFamily(c.ModelType), kind) {
+		if protocolMatchesKind(c.Protocols, kind) {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// protocolMatchesKind 判定某个协议族是否属于入口 kind 的候选口径。
-func protocolMatchesKind(family string, kind IngressKind) bool {
+// protocolMatchesKind 判定协议集合里是否有协议属于入口 kind 的候选口径。
+func protocolMatchesKind(protocols []string, kind IngressKind) bool {
 	switch kind {
 	case KindDecision:
-		return family == provider.FamilyDecision
+		return provider.HasProtocolFamily(protocols, provider.FamilyDecision)
 	case KindEmbedding:
-		return family == provider.FamilyEmbedding
+		return provider.HasProtocolFamily(protocols, provider.FamilyEmbedding)
 	case KindImage:
-		return family == provider.FamilyImage
+		return provider.HasProtocolFamily(protocols, provider.FamilyImage)
 	case KindRerank:
-		return family == provider.FamilyRerank
+		return provider.HasProtocolFamily(protocols, provider.FamilyRerank)
 	default:
-		return family == provider.FamilyChat
+		return provider.HasProtocolFamily(protocols, provider.FamilyChat)
 	}
 }
 
@@ -78,7 +78,7 @@ func candidatesKind(pool []model.Candidate) IngressKind {
 	}
 	all := func(family string) bool {
 		for _, c := range pool {
-			if c.IsDownstream || provider.ProtocolFamily(c.ModelType) != family {
+			if c.IsDownstream || !provider.HasProtocolFamily(c.Protocols, family) {
 				return false
 			}
 		}

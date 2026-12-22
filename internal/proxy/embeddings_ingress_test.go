@@ -30,7 +30,7 @@ func newEmbeddingIngressEnv(t *testing.T, respond func(http.ResponseWriter, *htt
 	t.Helper()
 	e := newEnv(t, respond)
 	m := newProviderModel("up-embed", e.upstream.URL+"/v1")
-	m.ProtocolType = model.ModelTypeEmbeddings
+	m.Protocols = []string{model.ModelTypeEmbeddings}
 	m.BillingMode = model.BillingModeInputOnly
 	mustCreateProviderModel(t, e.store, m)
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -142,11 +142,11 @@ func TestEmbeddingsIngressFallbackToEmbeddingCandidate(t *testing.T) {
 		_, _ = w.Write([]byte(embeddingUpstreamReply))
 	})
 	primary := newProviderModel("embed-primary", e.upstream.URL+"/primary/v1")
-	primary.ProtocolType = model.ModelTypeEmbeddings
+	primary.Protocols = []string{model.ModelTypeEmbeddings}
 	primary.CompatOptions = `{"fallback":"on"}`
 	mustCreateProviderModel(t, e.store, primary)
 	backup := newProviderModel("embed-backup", e.upstream.URL+"/backup/v1")
-	backup.ProtocolType = model.ModelTypeEmbeddings
+	backup.Protocols = []string{model.ModelTypeEmbeddings}
 	mustCreateProviderModel(t, e.store, backup)
 	svc := mustAddCandidateService(t, e.store, "up-embed", primary, backup)
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0)

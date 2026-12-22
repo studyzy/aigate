@@ -23,14 +23,14 @@ import (
 
 // AIModelKind 是 ai_model 行的种类：上游模型（up）或下游对外模型服务（down）。
 //
-// 与协议列 protocol_type 无关系：协议列在 up 行是 openai-completions 等协议值，
-// 在 down 行恒为空串（递归解析靠 protocol_type == "" 判定 down 节点）。
+// 与协议列 protocol_type 无关系：协议列在 up 行是协议集合，在 down 行为空集合
+// （落库为空串，递归解析靠 protocol_type == "" 判定 down 节点）。
 type AIModelKind string
 
 const (
 	// AIModelKindUp 上游模型：可直接作为转发目标，protocol_type 非空。
 	AIModelKindUp AIModelKind = "up"
-	// AIModelKindDown 下游模型服务：持有 name_key 与路由策略，protocol_type 为空串。
+	// AIModelKindDown 下游模型服务：持有 name_key 与路由策略，协议集合为空。
 	AIModelKindDown AIModelKind = "down"
 )
 
@@ -72,15 +72,15 @@ type AIModel struct {
 	// CredentialID 上游凭据引用；>0 时转发用凭据的首条 header 密钥实时解析。
 	// 模型行**不保存**任何密钥：双通道（模型 api_key / 绑定 api_key）已随 BYOK 一并删除。
 	CredentialID uint `gorm:"not null;default:0;index"`
-	// ProtocolType 是协议列（原 model_type）。
+	// Protocols 是协议集合列（原 model_type），以 JSON 字符串数组落库到 protocol_type。
 	//
 	// 刻意不带 gorm default 标签：GORM 在 INSERT 时会用 default 标签替换零值字段，
-	// down 行的空协议值会被写成 openai-completions，递归解析就再也分不出 down 节点。
-	// 所以零值必须原样落库；up 行的 openai-completions 默认值由写入路径负责
-	// （sql/init.sql 的列默认值仍保留，供裸 SQL 运维写入）。
-	// down 行的 protocol_type 恒为空串，up 行非空——这是递归解析的判定依据。
-	ProtocolType string `gorm:"column:protocol_type;size:32;not null"`
-	BillingMode  string `gorm:"size:32;not null;default:'per_token'"`
+	// down 行的空集合会被写成默认协议，递归解析就再也分不出 down 节点。
+	// 所以零值必须原样落库；up 行的默认协议集合由写入路径负责
+	// （sql/init.sql 的列不设默认值）。
+	// down 行的协议集合恒为空、up 行非空——这是递归解析的判定依据。
+	Protocols   ProtocolList `gorm:"column:protocol_type;type:text;not null"`
+	BillingMode string       `gorm:"size:32;not null;default:'per_token'"`
 	// CustomHTTPHeaders 是 JSON 对象字符串。
 	CustomHTTPHeaders string `gorm:"type:text;not null"`
 	QuotaDay          int    `gorm:"not null;default:-1"`
@@ -125,23 +125,27 @@ type AIModel struct {
 // 不能依赖 GORM 默认复数化：显式声明把这条契约钉在类型上（改类型名不会静默改表名）。
 func (AIModel) TableName() string { return "ai_model" }
 
-// defaultUpstreamProtocol 补齐 up 行的协议默认值：空串按 openai-completions 落库，
-// 与 sql/init.sql 的 protocol_type 默认值一致（协议列在 up 行必须非空）。
-func defaultUpstreamProtocol(protocolType string) string {
-	if protocolType == "" {
-		return ModelTypeOpenAI
+// defaultUpstreamProtocols 补齐 up 行的协议默认集合：空集合按 [openai-completions] 落库
+// （协议集合在 up 行必须非空）。
+func defaultUpstreamProtocols(protocols ProtocolList) ProtocolList {
+	if len(protocols) == 0 {
+		return ProtocolList{ModelTypeOpenAI}
 	}
-	return protocolType
+	return protocols
 }
 
 // BeforeCreate 是 GORM 入库前的兜底：up 行的 protocol_type 为空串时补默认协议。
 //
-// down 行不动——protocol_type 在 down 行恒为空串，是递归解析判定 down 节点的依据。
-// 协议列刻意不带 gorm default 标签（见 ProtocolType 注释），所以补齐只能在写入路径做；
+// down 行不动——协议集合在 down 行恒为空，是递归解析判定 down 节点的依据。
+// 协议列刻意不带 gorm default 标签（见 Protocols 注释），所以补齐只能在写入路径做；
 // 这里再兜一层，覆盖直接 tx.Create(&AIModel{ModelType: up}) 的写入路径（如组创建/变体）。
 func (m *AIModel) BeforeCreate(*gorm.DB) error {
 	if m.ModelType == AIModelKindUp {
-		m.ProtocolType = defaultUpstreamProtocol(m.ProtocolType)
+		normalized, err := NormalizeProtocols(defaultUpstreamProtocols(m.Protocols))
+		if err != nil {
+			return err
+		}
+		m.Protocols = normalized
 	}
 	return nil
 }

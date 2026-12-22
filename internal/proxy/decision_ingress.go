@@ -102,7 +102,8 @@ func (h *Handler) handleDecision(w http.ResponseWriter, r *http.Request, kind in
 	}
 
 	// 3. 模型解析 + 配额（不做 max_tokens 压制：决策协议没有这个概念）。
-	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindDecision)
+	// 决策入口传空期望协议：决策族（决策 / systemone）是单元素集合，按模型自身协议选择。
+	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindDecision, "")
 	if !ok {
 		return
 	}

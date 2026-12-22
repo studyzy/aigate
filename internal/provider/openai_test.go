@@ -172,7 +172,7 @@ func TestOpenAIChatCompletion_EmptyBaseIsRejected(t *testing.T) {
 // 可达 mock 上游（allowPrivate=true，恢复迁移前的原语义）
 // ---------------------------------------------------------------------------
 
-// TestOpenAIChatCompletion_ReachableUpstream 验证非流式转发命中 /chat/completions、
+// TestOpenAIChatCompletion_ReachableUpstream 验证非流式转发命中 /v1/chat/completions、
 // 注入 model、带上 Bearer 鉴权，并透传 200 响应体与 usage。
 func TestOpenAIChatCompletion_ReachableUpstream(t *testing.T) {
 	allowPrivateForTest(t)
@@ -210,8 +210,8 @@ func TestOpenAIChatCompletion_ReachableUpstream(t *testing.T) {
 	if result == nil || result.Usage == nil || result.Usage.TotalTokens != 5 {
 		t.Fatalf("result = %#v, want usage.total=5", result)
 	}
-	if gotMethod != http.MethodPost || gotPath != "/chat/completions" {
-		t.Fatalf("upstream = %s %s, want POST /chat/completions", gotMethod, gotPath)
+	if gotMethod != http.MethodPost || gotPath != "/v1/chat/completions" {
+		t.Fatalf("upstream = %s %s, want POST /v1/chat/completions", gotMethod, gotPath)
 	}
 	if gotAuth != "Bearer sk-ok" {
 		t.Fatalf("auth = %q, want Bearer sk-ok", gotAuth)
@@ -221,7 +221,7 @@ func TestOpenAIChatCompletion_ReachableUpstream(t *testing.T) {
 	}
 }
 
-// TestOpenAIChatCompletionStream_ReachableUpstream 验证流式转发命中 /chat/completions、
+// TestOpenAIChatCompletionStream_ReachableUpstream 验证流式转发命中 /v1/chat/completions、
 // 注入 stream=true / stream_options，并把 SSE 分片与 usage 透传给客户端。
 func TestOpenAIChatCompletionStream_ReachableUpstream(t *testing.T) {
 	allowPrivateForTest(t)
@@ -260,7 +260,7 @@ func TestOpenAIChatCompletionStream_ReachableUpstream(t *testing.T) {
 	}
 }
 
-// TestOpenAICheckConnectivityWithChat_Success 验证探测打到 /chat/completions，
+// TestOpenAICheckConnectivityWithChat_Success 验证探测打到 /v1/chat/completions，
 // 带上 Bearer 鉴权与最小化请求体（单个 user message、legacy max_tokens），并接受 200 响应。
 func TestOpenAICheckConnectivityWithChat_Success(t *testing.T) {
 	allowPrivateForTest(t)
@@ -295,8 +295,8 @@ func TestOpenAICheckConnectivityWithChat_Success(t *testing.T) {
 	if gotMethod != http.MethodPost {
 		t.Fatalf("method = %s, want POST", gotMethod)
 	}
-	if gotPath != "/chat/completions" {
-		t.Fatalf("path = %s, want /chat/completions", gotPath)
+	if gotPath != "/v1/chat/completions" {
+		t.Fatalf("path = %s, want /v1/chat/completions", gotPath)
 	}
 	if gotAuth != "Bearer sk-ok" {
 		t.Fatalf("auth = %q, want Bearer sk-ok", gotAuth)
