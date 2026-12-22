@@ -59,6 +59,7 @@ export function LogsTab({
     { key: "time", header: t("usage.time"), render: (r) => formatDateTime(r.created_at) },
     { key: "model", header: t("usage.model"), render: (r) => r.model || "—" },
     { key: "provider", header: t("usage.provider"), render: (r) => r.provider || "—" },
+    { key: "agent", header: t("usage.agent"), render: (r) => r.agent || "—" },
     {
       key: "status",
       header: t("usage.status"),

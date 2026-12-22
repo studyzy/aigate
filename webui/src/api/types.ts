@@ -412,6 +412,7 @@ export interface UsageLogRow {
   service_model_id: ID;
   model: string;
   provider: string;
+  agent?: string;
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
@@ -430,7 +431,7 @@ export interface UsageLogRow {
 
 export type GroupBy = "date" | "model" | "key" | "user" | "group";
 
-export type DashboardGroupBy = "date" | "model" | "key" | "user" | "group" | "endpoint" | "status_code";
+export type DashboardGroupBy = "date" | "model" | "key" | "user" | "group" | "agent" | "endpoint" | "status_code";
 
 /** UsageDashboardRow 是 /admin/usage/dashboard 的一行；仅 request_count 必有，维度字段显式序列化。 */
 export interface UsageDashboardRow {
@@ -440,6 +441,7 @@ export interface UsageDashboardRow {
   api_key_id?: ID;
   user_id?: ID;
   group_id?: ID;
+  agent?: string;
   endpoint?: string;
   status_code?: number;
   request_count: number;

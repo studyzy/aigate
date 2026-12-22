@@ -25,10 +25,10 @@ import { RankingTable, dashboardPath, type RankingOrder, type RankingSort } from
 
 const RANKING_PAGE_SIZE = 50;
 
-type Tab = "overview" | "models" | "keys" | "users" | "groups" | "endpoints" | "logs";
+type Tab = "overview" | "models" | "keys" | "users" | "groups" | "agents" | "endpoints" | "logs";
 type EntityFilter = "provider_model_id" | "service_model_id" | "api_key_id" | "user_id" | "group_id" | "endpoint";
 
-const TABS: readonly Tab[] = ["overview", "models", "keys", "users", "groups", "endpoints", "logs"];
+const TABS: readonly Tab[] = ["overview", "models", "keys", "users", "groups", "agents", "endpoints", "logs"];
 const ENTITY_FILTERS: readonly EntityFilter[] = [
   "provider_model_id",
   "service_model_id",
@@ -49,6 +49,7 @@ const RANKING_GROUP_BY: Partial<Record<Tab, DashboardGroupBy>> = {
   keys: "key",
   users: "user",
   groups: "group",
+  agents: "agent",
   endpoints: "endpoint",
 };
 const APPLICABLE_FILTERS: Record<Tab, readonly EntityFilter[]> = {
@@ -57,6 +58,7 @@ const APPLICABLE_FILTERS: Record<Tab, readonly EntityFilter[]> = {
   keys: ["api_key_id"],
   users: ["user_id"],
   groups: ["group_id"],
+  agents: [],
   endpoints: ["endpoint"],
   logs: ["provider_model_id", "service_model_id", "api_key_id", "user_id", "group_id"],
 };
@@ -298,6 +300,8 @@ export function UsagePage() {
         return nameOrId(userNames, row.user_id);
       case "group":
         return nameOrId(groupNames, row.group_id);
+      case "agent":
+        return row.agent || "—";
       case "endpoint":
         return row.endpoint || "—";
       default:
@@ -491,7 +495,7 @@ export function UsagePage() {
                 <EmptyState title={t("usage.emptyTitle")} />
               ) : (
                 <RankingTable
-                  dimension={rankingGroupBy as "model" | "key" | "user" | "group" | "endpoint"}
+                  dimension={rankingGroupBy as "model" | "key" | "user" | "group" | "agent" | "endpoint"}
                   rows={rankingQuery.data?.rows ?? []}
                   rowCount={rankingQuery.data?.row_count ?? 0}
                   currency={rankingQuery.data?.platform_currency ?? currency}

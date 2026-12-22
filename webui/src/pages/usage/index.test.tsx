@@ -135,6 +135,19 @@ const mockApi = vi.hoisted(() => {
           ],
         });
       }
+      if (groupBy === "agent") {
+        return Promise.resolve({
+          group_by: "agent",
+          platform_currency: "CNY",
+          row_count: 2,
+          coverage_start: "2026-12-01",
+          totals: { request_count: 4, success_count: 4, failure_count: 0, prompt_tokens: 40, total_tokens: 45, cost_platform_nanos: "90000000" },
+          rows: [
+            { agent: "dsh", request_count: 3, total_tokens: 35 },
+            { agent: "codex", request_count: 1, total_tokens: 10 },
+          ],
+        });
+      }
       if (groupBy === "endpoint") {
         return Promise.resolve({
           group_by: "endpoint",
@@ -164,7 +177,35 @@ const mockApi = vi.hoisted(() => {
       return Promise.resolve({});
     }
     if (path.startsWith("/admin/usage/logs?")) {
-      return Promise.resolve({ logs: [], total: 0, page: 1, page_size: 20 });
+      return Promise.resolve({
+        logs: [
+          {
+            id: 1,
+            api_key_id: 31,
+            user_id: 41,
+            group_id: 51,
+            provider_model_id: 11,
+            service_model_id: 21,
+            model: "mock-a",
+            provider: "vendor-a",
+            agent: "codex",
+            prompt_tokens: 10,
+            completion_tokens: 5,
+            total_tokens: 15,
+            prompt_cache_read_tokens: 0,
+            prompt_cache_write_tokens: 0,
+            status_code: 200,
+            latency: 100,
+            currency: "CNY",
+            cost_vendor_nanos: "0",
+            cost_platform_nanos: "0",
+            created_at: "2026-12-20T10:00:00Z",
+          },
+        ],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      });
     }
     return Promise.resolve({});
   });
@@ -300,6 +341,35 @@ describe("UsagePage dashboard", () => {
     expect(params.get("page_size")).toBe("20");
     expect(params.get("start")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(params.get("end")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("shows the agents tab and drills into a date series", async () => {
+    renderPage("/usage?tab=agents");
+
+    const row = (await screen.findByText("dsh")).closest("tr");
+    expect(row).toBeTruthy();
+    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Expand" }));
+
+    await waitFor(() => {
+      expect(
+        mockApi.calls.some((path) => {
+          if (!path.startsWith("/admin/usage/dashboard?")) return false;
+          const params = new URL(path, "http://localhost").searchParams;
+          return params.get("group_by") === "date" && params.get("agent") === "dsh";
+        }),
+      ).toBe(true);
+    });
+  });
+
+  it("renders the agent column right after provider in request logs", async () => {
+    renderPage("/usage?tab=logs");
+
+    const table = await screen.findByRole("table");
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent);
+    expect(headers.indexOf("Agent")).toBe(headers.indexOf("Provider") + 1);
+    expect(within(table).getByText("codex")).toBeTruthy();
   });
 
   it("selects the model from overview Top 5 via URL filters", async () => {

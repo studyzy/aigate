@@ -10,7 +10,7 @@ import { formatLatency, formatNanos, formatNumber } from "@/lib/format";
 
 import { averageLatency, sharePercent, successRate } from "./aggregation";
 
-export type RankingDimension = "model" | "key" | "user" | "group" | "endpoint";
+export type RankingDimension = "model" | "key" | "user" | "group" | "agent" | "endpoint";
 export type RankingSort = "cost" | "requests" | "tokens" | "success_rate" | "dimension";
 export type RankingOrder = "asc" | "desc";
 
@@ -86,6 +86,8 @@ function rowKey(dimension: RankingDimension, row: UsageDashboardRow): string {
       return "user:" + (row.user_id ?? 0);
     case "group":
       return "group:" + (row.group_id ?? 0);
+    case "agent":
+      return "agent:" + (row.agent ?? "");
     default:
       return "endpoint:" + (row.endpoint ?? "");
   }
@@ -104,6 +106,8 @@ function rowFilters(dimension: RankingDimension, row: UsageDashboardRow): Record
       return { user_id: String(row.user_id ?? 0) };
     case "group":
       return { group_id: String(row.group_id ?? 0) };
+    case "agent":
+      return { agent: row.agent ?? "" };
     default:
       return { endpoint: row.endpoint ?? "" };
   }
@@ -180,6 +184,7 @@ export function RankingTable({
     key: t("usage.group.key"),
     user: t("usage.group.user"),
     group: t("usage.group.group"),
+    agent: t("usage.agent"),
     endpoint: t("usage.endpoint"),
   }[dimension];
 
