@@ -25,6 +25,11 @@ any candidate set; rebuild the database from the updated `sql/init.sql` when upg
 
 ### Added
 
+- **Peak hours `workdays` windows.** `peak_hours` windows may now set `workdays: true`
+  instead of an explicit `days` list; the window then matches whichever days the billing
+  calendar treats as working days (registered holidays do not count, registered make-up
+  working days do, unregistered days fall back to Monday–Friday). `workdays: true` with a
+  non-empty `days` list is rejected on write.
 - **Provider protocol endpoint probing.** New `POST /admin/provider-models/probe-protocols`
   sends `POST {}` once to the Responses, Messages and Chat endpoints and returns per-endpoint
   `supported` / `status` / `error` with the confirmed protocols in priority order. A new CLI

@@ -1300,7 +1300,8 @@ paths:
         - 否则必须形如
           `{"timezone":"Asia/Shanghai","windows":[{"days":[1,2,3,4,5],"start":"09:00","end":"12:00"}]}`；
           `timezone` 为 IANA 名称，`windows` 非空；`days` 取 Go `time.Weekday`
-          编号（0=周日 … 6=周六），指窗口**开始**的那一天，每个窗口至少有一个 0..6 的值；
+          编号（0=周日 … 6=周六），指窗口**开始**的那一天，非 `workdays` 窗口至少有一个 0..6 的值；
+          也可改用 `workdays: true` 按计费日历匹配工作日（此时 `days` 必须为空/省略）；
           `start`/`end` 为 `HH:MM`（`24:00` 合法），半开区间 `[start, end)`，
           `end <= start` 表示跨午夜。
 
@@ -7639,8 +7640,11 @@ components:
 
         - 时区为 IANA 名称；`windows` 里每个窗口命中即为高峰；
         - `days` 取 Go `time.Weekday`（0=周日 … 6=周六），指窗口**开始**的那一天；
+        - 窗口必须二选一：`days`（至少一个 0..6 的合法值）或 `workdays: true`
+          （此时 `days` 必须为空/省略）；`workdays: true` 按计费日历判定工作日——
+          登记 `is_workday: false` 的节假日不算、登记 `true` 的调休上班算、未登记按周一至周五；
         - `start`/`end` 为 `HH:MM`，半开区间 `[start, end)`；`24:00` 合法；`end <= start`
-          表示跨午夜，此时次日 `[00:00, end)` 也算——按前一天是否在 `days` 里判定；
+          表示跨午夜，此时次日 `[00:00, end)` 也算——按窗口开始日（前一天）的匹配结果判定；
         - 计费日历把某日登记为节假日时，该日整日强制非高峰（即使命中窗口）；
         - **无法评估时 fail-closed 取高峰价**：时区非法、窗口时钟串非法、`days` 全越界
           都算无法评估——前提是模型开了 `enable_peak_pricing`；没开时时段维度固定为 `""`，
@@ -7657,12 +7661,18 @@ components:
             properties:
               days:
                 type: array
-                description: 窗口开始日的星期编号（0..6，至少一个合法值）
+                description: 窗口开始日的星期编号（0..6，未提供 `workdays` 时至少一个合法值）；与 `workdays: true` 互斥
                 items:
                   type: integer
                   minimum: 0
                   maximum: 6
                 example: [1, 2, 3, 4, 5]
+              workdays:
+                type: boolean
+                description: |
+                  `true` = 按计费日历匹配工作日（登记的节假日不算、登记的调休上班算、
+                  未登记按周一至周五）；此时 `days` 必须为空/省略
+                example: true
               start:
                 type: string
                 pattern: '^([01][0-9]|2[0-4]):[0-5][0-9]$'
@@ -7671,7 +7681,7 @@ components:
                 type: string
                 pattern: '^([01][0-9]|2[0-4]):[0-5][0-9]$'
                 example: '12:00'
-            required: [days, start, end]
+            required: [start, end]
 
     BillingCalendarDay:
       type: object
