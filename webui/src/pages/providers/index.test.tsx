@@ -8,6 +8,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -174,17 +175,18 @@ function installApi(
   });
 }
 
-function renderPage() {
+function renderPage(strict = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const page = (
     <QueryClientProvider client={client}>
       <ToastProvider>
         <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <ProvidersPage />
         </MemoryRouter>
       </ToastProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  return render(strict ? <StrictMode>{page}</StrictMode> : page);
 }
 
 // ServiceModelsProbe 只代表另一个正在观察 ["service-models"] 的页面（模型服务页）：
@@ -1060,6 +1062,46 @@ describe("ProvidersPage", () => {
       const calls = apiCalls("/admin/provider-model-groups", "POST");
       expect(calls).toHaveLength(1);
       expect(calls[0]).toMatchObject({ model_id: "manual-model", protocol_types: ["openai-completions"] });
+    });
+  });
+
+  it("re-applies the probe result after a manual checkbox edit when Re-probe is clicked", async () => {
+    const probe = vi
+      .fn()
+      .mockResolvedValueOnce({ protocols: ["openai-completions"], results: [] })
+      .mockResolvedValueOnce({ protocols: ["openai-completions", "openai-responses"], results: [] });
+    installApi(baseModels, [], { probe });
+    renderPage();
+    const providerRow = await expandProvider();
+    fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
+    await waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+
+    // 手动勾选一项后，显式「重新探测」应强制回填探测结果。
+    fireEvent.click(within(drawer).getByTestId("provider-protocol-anthropic-messages"));
+    expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));
+    await waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true);
+      expect((within(drawer).getByTestId("provider-protocol-openai-responses") as HTMLInputElement).checked).toBe(true);
+      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(false);
+    });
+  });
+
+  it("applies auto-probe results after StrictMode effect re-setup", async () => {
+    const probe = vi.fn().mockResolvedValue({ protocols: ["openai-completions", "openai-responses"], results: [] });
+    installApi(baseModels, [], { probe });
+    renderPage(true);
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "strict" } });
+    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://strict/v1" } });
+    const cred = await within(drawer).findByTestId("provider-credential-1");
+    fireEvent.click(cred);
+    await waitFor(() => {
+      expect((within(drawer).getByTestId("provider-protocol-openai-responses") as HTMLInputElement).checked).toBe(true);
     });
   });
 });

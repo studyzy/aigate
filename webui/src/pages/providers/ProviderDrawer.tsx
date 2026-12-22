@@ -170,12 +170,12 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
   const probeSeqRef = useRef(0);
   const protocolsTouchedRef = useRef(false);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   function toggleCred(id: number) {
     setSelectedCreds((prev) => {
@@ -530,7 +530,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
               <div className="flex items-center gap-2">
                 <Button
                   variant="secondary"
-                  onClick={() => void runProbe()}
+                  onClick={() => void runProbe(true)}
                   disabled={busy || probing || url.trim() === "" || selectedCreds.size === 0}
                 >
                   {t("provider.probe")}
