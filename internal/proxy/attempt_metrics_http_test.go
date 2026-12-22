@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/proxy"
 	"aigate/internal/routemetrics"
@@ -115,6 +116,42 @@ func waitForAttemptFinishes(t *testing.T, rm *httpAttemptMetrics, want int) {
 			t.Fatalf("attempt finishes = %d, want %d within %s", rm.finishCount(), want, attemptMetricsPollTimeout)
 		}
 		time.Sleep(attemptMetricsPollInterval)
+	}
+}
+
+// TestAttemptMetrics_HTTPObserverWiring 用真实 HTTP 验证两个 setter 的端到端口径：
+// 用量观测拿到下游对外名，上游尝试观测拿到上游展示名与结果分类，且各只记一次。
+func TestAttemptMetrics_HTTPObserverWiring(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
+	obs := &recordingMetricsObserver{}
+	e.usage.SetObserver(obs)
+	e.handler.SetMetricsObserver(obs)
+
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postChat(t, token, reqWithModel("mock-a"), nil)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	e.stopUsage()
+
+	tokens, costs, upstreams := obs.snapshot()
+	if len(tokens) != 1 || tokens[0] != (metricsTokenCall{
+		endpoint: "/v1/chat/completions", model: "mock-a", input: 3, output: 2,
+	}) {
+		t.Fatalf("ObserveTokens = %+v, want one call with endpoint/model=3/2", tokens)
+	}
+	if len(costs) != 1 || costs[0] != (metricsCostCall{
+		endpoint: "/v1/chat/completions", model: "mock-a", nanos: 0,
+	}) {
+		t.Fatalf("ObserveCost = %+v, want one call with zero cost (no biller in fixture)", costs)
+	}
+	if len(upstreams) != 1 {
+		t.Fatalf("ObserveUpstream = %+v, want exactly one call", upstreams)
+	}
+	got := upstreams[0]
+	if got.providerModel != "name-mock-a" || got.outcome != "success" || got.latencyKind != metrics.LatencyTotal {
+		t.Fatalf("ObserveUpstream = %+v, want provider=name-mock-a outcome=success kind=total", got)
 	}
 }
 

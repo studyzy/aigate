@@ -86,6 +86,9 @@ type LLMUsageLog struct {
 	// Currency 是本次请求计价所用币种，非持久化（明细表不冗余币种）：
 	// 仅用于把模型币种带给日聚合的 Currency 列，日聚合按聚合键币种唯一。
 	Currency string `gorm:"-"`
+	// ServiceModelName 是本次请求命中的下游对外服务模型名，非持久化：
+	// logUsage 用它把指标标签带到 UsageWriter 消费侧，与 request.completed 事件的回显口径一致。
+	ServiceModelName string `gorm:"-"`
 }
 
 // CountsTowardQuota 报告该用量是否计入配额；未显式设置时按 true（与列默认值一致）。

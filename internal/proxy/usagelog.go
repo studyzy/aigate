@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 
 	"aigate/internal/billing"
+	"aigate/internal/metrics"
 	"aigate/internal/model"
 )
 
@@ -30,11 +31,13 @@ import (
 // 计价同样在消费侧完成：数据面从不调用计价引擎，因此价目/汇率/日历查询（可能触达
 // 数据库）永远不会拖慢请求。代价是金额在落库前才定，与 entry.CreatedAt 口径一致。
 type UsageWriter struct {
-	store   *model.Store
-	biller  *billing.Engine
-	ch      chan model.LLMUsageLog
-	done    chan struct{}
-	dropped atomic.Int64
+	store  *model.Store
+	biller *billing.Engine
+	// observer 是可选的指标观测器；装配阶段由 SetObserver 设置，运行期只读，故不需要加锁。
+	observer metrics.Observer
+	ch       chan model.LLMUsageLog
+	done     chan struct{}
+	dropped  atomic.Int64
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -59,6 +62,12 @@ func NewUsageWriter(store *model.Store, buffer int, biller *billing.Engine) *Usa
 	}
 }
 
+// SetObserver 装配指标观测器；传入 nil 表示不观测 token / 成本指标。
+// 与其它装配期 setter 同口径，运行期只读，故不需要加锁。
+func (w *UsageWriter) SetObserver(o metrics.Observer) {
+	w.observer = o
+}
+
 // Start 启动消费 goroutine（重复调用为空操作）。
 func (w *UsageWriter) Start() {
 	w.startOnce.Do(func() {
@@ -67,6 +76,7 @@ func (w *UsageWriter) Start() {
 			ctx := context.Background()
 			for entry := range w.ch {
 				w.bill(ctx, &entry)
+				w.observe(&entry)
 				detailInserted := false
 				if err := w.store.InsertUsageLog(ctx, &entry); err != nil {
 					slog.Error("write usage log failed", "error", err)
@@ -99,6 +109,24 @@ func (w *UsageWriter) Start() {
 			}
 		}()
 	})
+}
+
+// observe 在计价之后、落库之前把 token 与平台金额交给指标 observer；只做内存原子操作。
+// Counter 不接受负值，而价目纠错可能产出负的 token 或金额，因此观测前统一夹到 0。
+func (w *UsageWriter) observe(entry *model.LLMUsageLog) {
+	if w.observer == nil {
+		return
+	}
+	w.observer.ObserveTokens(entry.Endpoint, entry.ServiceModelName,
+		clampNonNegative(int64(entry.PromptTokens)), clampNonNegative(int64(entry.CompletionTokens)))
+	w.observer.ObserveCost(entry.Endpoint, entry.ServiceModelName, clampNonNegative(entry.CostPlatformNanos))
+}
+
+func clampNonNegative(v int64) int64 {
+	if v < 0 {
+		return 0
+	}
+	return v
 }
 
 // bill 在落库前就地补齐 entry 的全部计价元数据：两个金额列（CostVendorNanos、

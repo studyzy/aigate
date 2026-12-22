@@ -32,6 +32,7 @@ import (
 	"aigate/internal/guardrail"
 	"aigate/internal/guardrail/preset"
 	"aigate/internal/httpx"
+	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/provider"
 	"aigate/internal/quota"
@@ -120,6 +121,10 @@ type Handler struct {
 	// 装配阶段由 SetRouterMetrics 设置，运行期只读（实现自身并发安全），故不需要加锁。
 	routerMetrics routemetrics.Metrics
 
+	// metricsObserver 是数据面指标观测器；nil 表示未装配，埋点为空操作。
+	// 装配阶段由 SetMetricsObserver 设置，运行期只读（实现只做内存原子操作），故不需要加锁。
+	metricsObserver metrics.Observer
+
 	// routeCache 是路由决策缓存（按下游服务模型 + 会话记住上次选中的候选）；
 	// nil 表示未装配，行为等价 every_request（每次请求重新判定，不读写缓存）。
 	// 装配阶段由 SetRouteCache 设置，运行期只读（实现自身并发安全），故不需要加锁。
@@ -159,6 +164,12 @@ func (h *Handler) SetRateLimiter(l ratelimit.Limiter) {
 // RuntimeAware 策略看到的 inflight/延迟/冷却为零值。
 func (h *Handler) SetRouterMetrics(m routemetrics.Metrics) {
 	h.routerMetrics = m
+}
+
+// SetMetricsObserver 装配数据面指标观测器；传入 nil 表示不观测上游尝试指标。
+// 装配阶段调用，运行期只读，故不需要加锁。
+func (h *Handler) SetMetricsObserver(o metrics.Observer) {
+	h.metricsObserver = o
 }
 
 // SetRouteCache 装配路由决策缓存（按分类频率复用上次决策）；传入 nil 表示未启用，
@@ -1157,19 +1168,26 @@ func (h *Handler) logUsage(
 		st.settle(resolved.ProviderModelID, actual)
 	}
 
+	// 下游对外名与 event.TypeRequestCompleted 的回显口径一致；空则回退上游 model_id。
+	modelName := resolved.ServiceModelName
+	if modelName == "" {
+		modelName = resolved.ModelID
+	}
+
 	entry := model.LLMUsageLog{
-		APIKeyID:        key.ID,
-		UserID:          key.UserID,
-		GroupID:         key.GroupID,
-		ProviderModelID: resolved.ProviderModelID,
-		ServiceModelID:  resolved.ServiceModelID,
-		Model:           resolved.ModelID,
-		Provider:        resolved.Provider,
-		Endpoint:        endpointFromContext(ctx),
-		Agent:           agentFromContext(ctx),
-		StatusCode:      statusCode,
-		Latency:         int(time.Since(start).Milliseconds()),
-		CreatedAt:       time.Now().UTC(),
+		APIKeyID:         key.ID,
+		UserID:           key.UserID,
+		GroupID:          key.GroupID,
+		ProviderModelID:  resolved.ProviderModelID,
+		ServiceModelID:   resolved.ServiceModelID,
+		Model:            resolved.ModelID,
+		ServiceModelName: modelName,
+		Provider:         resolved.Provider,
+		Endpoint:         endpointFromContext(ctx),
+		Agent:            agentFromContext(ctx),
+		StatusCode:       statusCode,
+		Latency:          int(time.Since(start).Milliseconds()),
+		CreatedAt:        time.Now().UTC(),
 	}
 	if usage != nil {
 		entry.PromptTokens = usage.PromptTokens
@@ -1207,10 +1225,6 @@ func (h *Handler) logUsage(
 	h.usage.Submit(entry)
 
 	// webhook 事件按回显口径用下游名，上游 model_id 只留给响应头与回调（裁决 38）。
-	modelName := resolved.ServiceModelName
-	if modelName == "" {
-		modelName = resolved.ModelID
-	}
 	event.Emit(event.TypeRequestCompleted, map[string]any{
 		"api_key_id":  key.ID,
 		"user_id":     key.UserID,

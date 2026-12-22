@@ -17,13 +17,147 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"aigate/internal/billing"
+	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/proxy"
 )
+
+// metricsTokenCall / metricsCostCall / metricsUpstreamCall 记录一次观测的参数。
+type metricsTokenCall struct {
+	endpoint, model string
+	input, output   int64
+}
+
+type metricsCostCall struct {
+	endpoint, model string
+	nanos           int64
+}
+
+type metricsUpstreamCall struct {
+	providerModel, outcome, latencyKind string
+	duration                            time.Duration
+}
+
+// recordingMetricsObserver 是 metrics.Observer 的桩：只记录调用，不做任何 I/O。
+type recordingMetricsObserver struct {
+	mu        sync.Mutex
+	tokens    []metricsTokenCall
+	costs     []metricsCostCall
+	upstreams []metricsUpstreamCall
+}
+
+var _ metrics.Observer = (*recordingMetricsObserver)(nil)
+
+func (o *recordingMetricsObserver) ObserveRequest(string, int, time.Duration) {}
+
+func (o *recordingMetricsObserver) ObserveTokens(endpoint, model string, input, output int64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.tokens = append(o.tokens, metricsTokenCall{endpoint: endpoint, model: model, input: input, output: output})
+}
+
+func (o *recordingMetricsObserver) ObserveCost(endpoint, model string, nanos int64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.costs = append(o.costs, metricsCostCall{endpoint: endpoint, model: model, nanos: nanos})
+}
+
+func (o *recordingMetricsObserver) ObserveUpstream(providerModel, outcome, latencyKind string, d time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.upstreams = append(o.upstreams, metricsUpstreamCall{
+		providerModel: providerModel, outcome: outcome, latencyKind: latencyKind, duration: d,
+	})
+}
+
+func (o *recordingMetricsObserver) snapshot() ([]metricsTokenCall, []metricsCostCall, []metricsUpstreamCall) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]metricsTokenCall(nil), o.tokens...),
+		append([]metricsCostCall(nil), o.costs...),
+		append([]metricsUpstreamCall(nil), o.upstreams...)
+}
+
+// TestUsageWriterObservesTokensAndCost 钉住消费侧观测：计价后观测，且标签用下游对外名。
+func TestUsageWriterObservesTokensAndCost(t *testing.T) {
+	store, _ := newTestStore(t)
+	fake := &recordingMetricsObserver{}
+	w := proxy.NewUsageWriter(store, 8, billing.NewEngine(okSource{}, time.UTC))
+	w.SetObserver(fake)
+	w.Start()
+	entry := model.LLMUsageLog{
+		ProviderModelID:  7,
+		Endpoint:         "/v1/chat/completions",
+		ServiceModelName: "svc-downstream",
+		PromptTokens:     11,
+		CompletionTokens: 22,
+		TotalTokens:      33,
+		CreatedAt:        time.Now().UTC(),
+	}
+	w.Submit(entry)
+	w.Stop(context.Background())
+
+	logs, _, err := store.ListUsageLogs(context.Background(), model.UsageFilter{}, 1, 10)
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("logs = %+v err=%v", logs, err)
+	}
+	tokens, costs, _ := fake.snapshot()
+	wantToken := metricsTokenCall{endpoint: entry.Endpoint, model: entry.ServiceModelName, input: 11, output: 22}
+	if len(tokens) != 1 || tokens[0] != wantToken {
+		t.Fatalf("ObserveTokens = %+v, want [%+v]", tokens, wantToken)
+	}
+	wantCost := metricsCostCall{endpoint: entry.Endpoint, model: entry.ServiceModelName, nanos: logs[0].CostPlatformNanos}
+	if len(costs) != 1 || costs[0] != wantCost {
+		t.Fatalf("ObserveCost = %+v, want [%+v]", costs, wantCost)
+	}
+	if logs[0].CostPlatformNanos <= 0 {
+		t.Fatalf("cost must be positive after billing, got %d", logs[0].CostPlatformNanos)
+	}
+}
+
+// TestUsageWriterObservesNegativeValuesClamped 钉住负值夹到 0：
+// client_golang 的 Counter.Add 收到负值会 panic，价目纠错可能产出负的 token / 金额。
+func TestUsageWriterObservesNegativeValuesClamped(t *testing.T) {
+	t.Run("fake observer", func(t *testing.T) {
+		store, _ := newTestStore(t)
+		fake := &recordingMetricsObserver{}
+		w := proxy.NewUsageWriter(store, 8, nil)
+		w.SetObserver(fake)
+		w.Start()
+		w.Submit(model.LLMUsageLog{
+			Endpoint:          "/v1/chat/completions",
+			ServiceModelName:  "svc-downstream",
+			PromptTokens:      -3,
+			CompletionTokens:  -5,
+			CostPlatformNanos: -7,
+		})
+		w.Stop(context.Background())
+
+		tokens, costs, _ := fake.snapshot()
+		if len(tokens) != 1 || tokens[0].input != 0 || tokens[0].output != 0 {
+			t.Fatalf("ObserveTokens = %+v, want one call with 0/0", tokens)
+		}
+		if len(costs) != 1 || costs[0].nanos != 0 {
+			t.Fatalf("ObserveCost = %+v, want one call with 0", costs)
+		}
+	})
+
+	t.Run("real collector does not panic", func(t *testing.T) {
+		store, _ := newTestStore(t)
+		w := proxy.NewUsageWriter(store, 8, nil)
+		w.SetObserver(metrics.NewCollector())
+		w.Start()
+		w.Submit(model.LLMUsageLog{
+			PromptTokens: -3, CompletionTokens: -5, CostPlatformNanos: -7,
+		})
+		w.Stop(context.Background())
+	})
+}
 
 // TestDecisionCallLogsServiceModelID 钉住决策模型内部调用的记账归属：
 // 上游维度记决策模型自己（provider_model_id），归属维度记本次请求命中的下游名
@@ -393,7 +527,7 @@ func TestUsageLog_TransportFieldsNotPersisted(t *testing.T) {
 	store, dsn := newTestStore(t)
 	reported := 1.25
 	entry := model.LLMUsageLog{UserID: 1, ProviderModelID: 7, TotalTokens: 1, CreatedAt: time.Now().UTC(),
-		ReportedCost: &reported, Currency: "CNY"}
+		ReportedCost: &reported, Currency: "CNY", ServiceModelName: "svc-downstream"}
 	if err := store.InsertUsageLog(context.Background(), &entry); err != nil {
 		t.Fatalf("insert usage log: %v", err)
 	}
@@ -402,12 +536,13 @@ func TestUsageLog_TransportFieldsNotPersisted(t *testing.T) {
 	if err := read.Order("id DESC").First(&row).Error; err != nil {
 		t.Fatalf("load usage log: %v", err)
 	}
-	if row.ReportedCost != nil || row.Currency != "" {
+	if row.ReportedCost != nil || row.Currency != "" || row.ServiceModelName != "" {
 		t.Fatalf("transport fields leaked into database: %+v", row)
 	}
-	// 表结构里也不得出现这两列。
+	// 表结构里也不得出现这些传输字段对应的列。
 	if read.Migrator().HasColumn(&model.LLMUsageLog{}, "reported_cost") ||
-		read.Migrator().HasColumn(&model.LLMUsageLog{}, "currency") {
+		read.Migrator().HasColumn(&model.LLMUsageLog{}, "currency") ||
+		read.Migrator().HasColumn(&model.LLMUsageLog{}, "service_model_name") {
 		t.Fatalf("transport fields must not be columns of llm_usage_logs")
 	}
 }
