@@ -289,6 +289,7 @@ export const en = {
   "usage.costSettlement": "Cost (settlement)",
   "usage.costVendor": "Cost (model currency)",
   "usage.costTotal": "Total spend",
+  "usage.unnamedModel": "Model #{id}",
   "usage.mixedCurrencyNote": "Rows span several billing currencies, so the model-currency amounts cannot be added up across models; only the settlement-currency total is meaningful.",
   "usage.tab.overview": "Overview",
   "usage.tab.models": "Models",

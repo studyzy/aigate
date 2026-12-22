@@ -290,6 +290,7 @@ export const zhCN: Record<MessageKey, string> = {
   "usage.costSettlement": "花费（结算币）",
   "usage.costVendor": "花费（模型币）",
   "usage.costTotal": "花费合计",
+  "usage.unnamedModel": "模型 #{id}",
   "usage.mixedCurrencyNote": "这些行跨越了多个计价币种，模型币种金额不能跨模型相加；只有结算币种合计有意义。",
   "usage.tab.overview": "总览",
   "usage.tab.models": "模型",

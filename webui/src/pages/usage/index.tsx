@@ -17,7 +17,7 @@ import { Button, Card, EmptyState, Input, PageHeader, Spinner } from "@/componen
 import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
-import { formatNanos, formatNumber, todayISO } from "@/lib/format";
+import { formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
 
 import { cacheReadRatio, compareNanos, sharePercent, successRate } from "./aggregation";
 import { LogsTab } from "./LogsTab";
@@ -209,10 +209,19 @@ export function UsagePage() {
   const groupNames = new Map<number, string>();
   (groups.data?.user_groups ?? []).forEach((g) => groupNames.set(g.id, g.name));
 
+  const providerModelLabel = (row: UsageDashboardRow): string => {
+    const id = row.provider_model_id ?? 0;
+    return modelNames.get(id) ?? t("usage.unnamedModel", { id });
+  };
   const modelLabel = (row: UsageDashboardRow): string => {
     const service = serviceModelNames.get(row.service_model_id ?? 0);
     if (service) return service;
-    return nameOrId(modelNames, row.provider_model_id);
+    return providerModelLabel(row);
+  };
+  const modelDetail = (row: UsageDashboardRow): string => {
+    const service = serviceModelNames.get(row.service_model_id ?? 0);
+    const provider = providerModelLabel(row);
+    return service && service !== provider ? provider : "";
   };
 
   const overview = tab === "overview";
@@ -306,6 +315,20 @@ export function UsagePage() {
         return row.endpoint || "—";
       default:
         return "—";
+    }
+  };
+  const rankingRowDetail = (row: UsageDashboardRow): string => {
+    switch (rankingGroupBy) {
+      case "model":
+        return modelDetail(row);
+      case "key":
+        return "#" + (row.api_key_id ?? 0);
+      case "user":
+        return "#" + (row.user_id ?? 0);
+      case "group":
+        return "#" + (row.group_id ?? 0);
+      default:
+        return "";
     }
   };
 
@@ -422,7 +445,11 @@ export function UsagePage() {
             ) : (
               <>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
-                  <Card title={t("usage.costTotal")} value={formatNanos(totalCost, currency)} valueTestId="usage-total-cost" />
+                  <Card
+                    title={t("usage.costTotal")}
+                    value={formatNanosCompact(totalCost, currency)}
+                    valueTestId="usage-total-cost"
+                  />
                   <Card title={t("usage.requests")} value={formatNumber(totalRequests)} />
                   <Card title={t("usage.metric.successRate")} value={successRateText} />
                   <Card title={t("usage.metric.totalTokens")} value={formatNumber(totals?.total_tokens ?? 0)} />
@@ -445,6 +472,7 @@ export function UsagePage() {
                 totalCost={modelTopQuery.data?.totals.cost_platform_nanos ?? totalCost}
                 currency={currency}
                 labelFor={modelLabel}
+                detailFor={modelDetail}
                 loading={modelTopQuery.isLoading}
                 error={modelTopQuery.isError ? modelTopQuery.error : null}
                 onRetry={() => void modelTopQuery.refetch()}
@@ -456,6 +484,7 @@ export function UsagePage() {
                 totalCost={keyTopQuery.data?.totals.cost_platform_nanos ?? totalCost}
                 currency={currency}
                 labelFor={(row) => nameOrId(keyNames, row.api_key_id)}
+                detailFor={(row) => "#" + (row.api_key_id ?? 0)}
                 loading={keyTopQuery.isLoading}
                 error={keyTopQuery.isError ? keyTopQuery.error : null}
                 onRetry={() => void keyTopQuery.refetch()}
@@ -508,6 +537,7 @@ export function UsagePage() {
                   onSort={changeSort}
                   onPage={(next) => patch({ page: String(next) })}
                   rowLabel={rankingRowLabel}
+                  rowDetail={rankingRowDetail}
                   onViewLogs={rankingGroupBy === "key" || rankingGroupBy === "user" || rankingGroupBy === "group" ? viewLogsForRow : undefined}
                 />
               )
@@ -571,7 +601,7 @@ function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: s
       case "cache_read_ratio":
         return formatRate(value.cacheRatio);
       default:
-        return formatNanos(value.costNanos, currency);
+        return formatNanosCompact(value.costNanos, currency);
     }
   };
 
@@ -635,6 +665,7 @@ function TopPanel({
   totalCost,
   currency,
   labelFor,
+  detailFor,
   loading,
   error,
   onRetry,
@@ -645,12 +676,23 @@ function TopPanel({
   totalCost: string;
   currency: string;
   labelFor: (row: UsageDashboardRow) => string;
+  detailFor?: (row: UsageDashboardRow) => string;
   loading: boolean;
   error: unknown;
   onRetry: () => void;
   onSelect: (row: UsageDashboardRow) => void;
 }) {
   const { t } = useI18n();
+  const labels = rows.map(labelFor);
+  const labelCounts = new Map<string, number>();
+  labels.forEach((label) => labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1));
+  const displayLabel = (row: UsageDashboardRow, index: number): string => {
+    const label = labels[index];
+    if ((labelCounts.get(label) ?? 0) <= 1) return label;
+    const detail = detailFor?.(row) ?? "";
+    if (detail) return label + " · " + detail;
+    return label + " (#" + (row.provider_model_id ?? 0) + ":" + (row.service_model_id ?? 0) + ")";
+  };
   return (
     <div className="rounded-xl border border-line bg-surface p-4">
       <h2 className="mb-3 text-sm font-medium text-slate-700">{title}</h2>
@@ -662,19 +704,19 @@ function TopPanel({
         <p className="text-sm text-slate-500">{t("usage.emptyTitle")}</p>
       ) : (
         <ul className="space-y-2">
-          {rows.map((row) => {
+          {rows.map((row, index) => {
             const share = sharePercent(row.cost_platform_nanos ?? "0", totalCost);
             return (
-              <li key={labelFor(row) + ":" + (row.provider_model_id ?? row.api_key_id ?? "")}>
+              <li key={[labels[index], row.provider_model_id ?? "", row.service_model_id ?? "", row.api_key_id ?? "", index].join(":")}>
                 <button
                   type="button"
                   className="w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface-raised"
                   onClick={() => onSelect(row)}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{labelFor(row)}</span>
+                    <span className="font-medium">{displayLabel(row, index)}</span>
                     <span className="tabular-nums text-slate-600">
-                      {formatNanos(row.cost_platform_nanos ?? "0", currency)}
+                      {formatNanosCompact(row.cost_platform_nanos ?? "0", currency)}
                     </span>
                   </div>
                   <div className="mt-1 flex items-center gap-2">
