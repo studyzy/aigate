@@ -29,7 +29,11 @@ import (
 )
 
 // 累积直方图桶数：10 个延迟边界 + 1 个溢出桶。
-const snapshotBucketCount = 11
+const (
+	snapshotBucketCount = 11
+	// 上报快照的短 TTL：3 * evalInterval（10s 评估周期），远小于 5m 窗口。
+	publishTTLTest = 30 * time.Second
+)
 
 // newSharedRedis 启动 miniredis 并返回共享 client，模拟多 pod 共用一个 Redis。
 func newSharedRedis(t *testing.T) (*miniredis.Miniredis, *redis.Client) {
@@ -93,8 +97,8 @@ func TestAggregatorFleetSumsInstances(t *testing.T) {
 		if !s.Exists(key) {
 			t.Errorf("窗口键 %q 不存在", key)
 		}
-		if got := s.TTL(key); got != time.Hour {
-			t.Errorf("窗口键 %q TTL = %v, want 1h", key, got)
+		if got := s.TTL(key); got != publishTTLTest {
+			t.Errorf("窗口键 %q TTL = %v, want %v", key, got, publishTTLTest)
 		}
 	}
 	if got := s.HGet("aigate:alert:window:node-a", "requests"); got != "20" {
@@ -171,9 +175,9 @@ func TestAggregatorExpiry(t *testing.T) {
 		t.Fatalf("过期前 Fleet = (%+v, %v), want Requests=100", got, err)
 	}
 
-	s.FastForward(time.Hour + time.Second)
+	s.FastForward(publishTTLTest + time.Second)
 	if s.Exists("aigate:alert:window:stale") {
-		t.Error("超过 publishTTL 后旧实例键仍存在")
+		t.Errorf("超过 %v 后旧实例键仍存在", publishTTLTest)
 	}
 	if got, err := b.Fleet(ctx); err != nil {
 		t.Fatalf("全部过期后 Fleet 失败: %v", err)
@@ -191,6 +195,9 @@ func TestAggregatorExpiry(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, fresh) {
 		t.Errorf("Fleet = %+v, want 仅新实例 %+v", got, fresh)
+	}
+	if got.Requests != fresh.Requests || got.Errors != fresh.Errors {
+		t.Errorf("%v 后旧实例增量仍被 Fleet 计入求和: %+v, want %+v", publishTTLTest, got, fresh)
 	}
 }
 

@@ -29,9 +29,11 @@ const (
 	alertKeyPrefix  = "aigate:alert:"
 	windowKeyPrefix = alertKeyPrefix + "window:"
 	lockKeyPrefix   = alertKeyPrefix + "lock:"
-	publishTTL      = time.Hour
-	redisTimeout    = 500 * time.Millisecond
-	scanCount       = 100
+	// 上报快照的短 TTL：覆盖 3 个评估周期的抖动，且远小于 5m 窗口，
+	// 实例停摆后旧快照不会被长期计入 Fleet 求和。
+	publishTTL   = 3 * evalInterval
+	redisTimeout = 500 * time.Millisecond
+	scanCount    = 100
 )
 
 // HSET 字段名：4 个计数用十进制字符串，buckets 是累积桶的逗号分隔紧凑编码。
