@@ -29,6 +29,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"aigate/internal/admin"
+	"aigate/internal/auth"
 	"aigate/internal/billing"
 	"aigate/internal/callback"
 	"aigate/internal/config"
@@ -41,6 +42,7 @@ import (
 	_ "aigate/internal/guardrail/llmjudge"  // 空导入：init() 注册 llm_judge kind
 	"aigate/internal/httpx"
 	"aigate/internal/mcp"
+	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/provider"
 	"aigate/internal/proxy"
@@ -207,6 +209,13 @@ func run() error {
 	}
 
 	mux := http.NewServeMux()
+	// Prometheus 指标端点：与 /healthz、/version 同级，默认要求 admin token。
+	metricsCollector := metrics.NewCollector()
+	rules, err := metrics.LoadRules(cfg.AlertConfig, cfg.AlertConfigFile)
+	if err != nil {
+		return fmt.Errorf("load alert rules: %w", err)
+	}
+	mux.Handle("GET /metrics", metricsHandler(store, cfg.MetricsPublic, metricsCollector))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -232,7 +241,21 @@ func run() error {
 			slog.Warn("redis ping failed; shared rate-limit/routing state will fail open until redis recovers", "error", err)
 		}
 		cancel()
+	} else {
+		slog.Info("redis is not configured; alert evaluation runs in single-instance mode")
 	}
+	// 告警聚合器：client 为 nil 时 NewAggregator 返回 nil 指针，若直接赋给接口参数会得到
+	// 「非 nil 接口持有 nil 指针」，评估器会误判为集群模式，故仅在有 Redis 时装配。
+	instance := metrics.NewInstanceID()
+	var agg metrics.AlertAggregator
+	if redisClient != nil {
+		agg = metrics.NewAggregator(redisClient, instance)
+	}
+	eval := metrics.NewEvaluator(metricsCollector, rules, agg, instance)
+	metricsCollector.SetRequestHook(eval.OnRequest)
+	usage.SetObserver(metricsCollector)
+	proxyHandler.SetMetricsObserver(metricsCollector)
+	eval.Start()
 	// 可逆令牌化的映射存储：未配主密钥时 NewWithClient 返回 nil（tokenize 全量降级为
 	// 不可逆 mask）；单实例且未配 Redis 时回退内存实现并告警。注入后 Reload 一次，
 	// 让本次加载的快照条目拿到 vault（引擎首次 Start 早于此处）。
@@ -257,15 +280,15 @@ func run() error {
 	}
 	defer rl.Close()
 	proxyHandler.SetRateLimiter(rl)
-	// 指标借用同一个 client；nil 时返回内存实现，Close 不关闭借用 client。
-	metrics := routemetrics.NewWithClient(redisClient)
+	// 路由运行态指标借用同一个 client；nil 时返回内存实现，Close 不关闭借用 client。
+	routeMetrics := routemetrics.NewWithClient(redisClient)
 	if redisClient != nil {
 		defer redisClient.Close()
 	}
-	defer metrics.Close()
-	proxyHandler.SetRouterMetrics(metrics)
+	defer routeMetrics.Close()
+	proxyHandler.SetRouterMetrics(routeMetrics)
 	// 路由决策缓存：按分类频率复用上次选中的候选。nil client 时返回内存实现，
-	// Close 不关闭借用的 client（与 metrics 同口径）。
+	// Close 不关闭借用的 client（与路由运行态指标同口径）。
 	routeCache := routecache.NewWithClient(redisClient)
 	defer routeCache.Close()
 	proxyHandler.SetRouteCache(routeCache)
@@ -318,6 +341,9 @@ func run() error {
 	if cfg.Callback != "none" {
 		handler = callback.Middleware(handler, callbackDispatcher)
 	}
+	// 指标中间件置于最外层：保证观测到客户端实际看到的状态码与完整墙钟耗时，
+	// 且不依赖 -request-log / -callback 开关，默认部署始终生效。
+	handler = metrics.Middleware(handler, metricsCollector)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
@@ -352,6 +378,10 @@ func run() error {
 			cfg.RequestLog,
 			"callback",
 			cfg.Callback,
+			"metrics_public",
+			cfg.MetricsPublic,
+			"alert_rules",
+			len(rules),
 		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
@@ -368,7 +398,7 @@ func run() error {
 	}
 
 	// 优雅停机：停新请求 → 关闭 MCP 下游会话并排空审计队列 → 排空请求日志与回调事件 →
-	// 卸载事件投递器 → 排空护栏运行记录、用量与事件队列（共用同一 10s 停机预算）→ 退出。
+	// 停告警评估循环 → 卸载事件投递器 → 排空护栏运行记录、用量与事件队列（共用同一 10s 停机预算）→ 退出。
 	slog.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -385,6 +415,8 @@ func run() error {
 	writer.Stop(shutdownCtx)
 	// 排空回调事件：callbackDispatcher.Stop 负责 Close 插件，同样受停机预算约束。
 	callbackDispatcher.Stop(shutdownCtx)
+	// 评估循环停止后才能卸载事件投递器，否则最后一轮 alert 事件会落到 no-op 出口。
+	eval.Stop(shutdownCtx)
 	event.SetDefault(nil)
 	// 共用同一 10s 预算，且排在 srv.Shutdown 排空数据面 handler 之后：
 	// 先排空 logging_only 队列，再停引擎运行记录写入器（顺序见 stopGuardrail）。
@@ -399,6 +431,14 @@ func run() error {
 		"mcp_dropped", gw.Dropped(),
 	)
 	return runErr
+}
+
+// metricsHandler 装配 /metrics：默认经 admin 鉴权，显式 public 时免鉴权供内网抓取。
+func metricsHandler(store *model.Store, public bool, c *metrics.Collector) http.Handler {
+	if public {
+		return c.Handler()
+	}
+	return auth.RequireAdmin(store, c.Handler())
 }
 
 // guardrailRunPruneInterval 是护栏运行记录的清理周期（与 webhook 投递记录清理一致，每小时一次）。

@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"aigate/internal/billing"
 	"aigate/internal/config"
 	"aigate/internal/guardrail"
+	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/proxy"
 )
@@ -50,6 +52,7 @@ func newDeploymentMux(t *testing.T) *http.ServeMux {
 	mux := http.NewServeMux()
 	usage := proxy.NewUsageWriter(store, 16, billing.NewEngine(src, time.UTC))
 	proxy.NewHandler(store, usage, 429).Register(mux)
+	mux.Handle("GET /metrics", metricsHandler(store, true, metrics.NewCollector()))
 
 	cfg := &config.Config{MCPCallRetentionDays: 30}
 	gw, err := registerMCPGateway(context.Background(), mux, store, src, nil, cfg, nil)
@@ -75,6 +78,86 @@ func deploymentRequest(t *testing.T, mux *http.ServeMux, method, target string) 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
 	return rec
+}
+
+// newMetricsStore 建临时库并写入一个启用的管理员，返回其明文 token 供 Bearer 鉴权断言。
+func newMetricsStore(t *testing.T) (*model.Store, string) {
+	t.Helper()
+	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "metrics.db"))
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	if err := store.AutoMigrate(); err != nil {
+		_ = store.Close()
+		t.Fatalf("auto migrate: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	if err != nil {
+		t.Fatalf("generate admin token: %v", err)
+	}
+	if err := store.CreateUser(context.Background(), &model.User{
+		Username: "root", Role: model.RoleAdmin, Enabled: true,
+		APITokenHash: hash, APITokenPrefix: prefix,
+	}); err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	return store, plain
+}
+
+// TestMetricsHandlerRequiresAdmin 钉死 /metrics 默认需 admin token，显式 public 才免鉴权。
+func TestMetricsHandlerRequiresAdmin(t *testing.T) {
+	store, token := newMetricsStore(t)
+	c := metrics.NewCollector()
+
+	cases := []struct {
+		name          string
+		public        bool
+		authorization string
+		wantStatus    int
+	}{
+		{name: "default rejects anonymous", public: false, wantStatus: http.StatusUnauthorized},
+		{
+			name: "default allows admin", public: false,
+			authorization: "Bearer " + token, wantStatus: http.StatusOK,
+		},
+		{name: "public allows anonymous", public: true, wantStatus: http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+			if tc.authorization != "" {
+				req.Header.Set("Authorization", tc.authorization)
+			}
+			rec := httptest.NewRecorder()
+			metricsHandler(store, tc.public, c).ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body = %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if tc.wantStatus != http.StatusOK {
+				return
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain; version=0.0.4") {
+				t.Errorf("Content-Type = %q, want Prometheus text format", ct)
+			}
+			if !strings.Contains(rec.Body.String(), "# HELP aigate_requests_total ") {
+				t.Errorf("body 缺少 aigate_requests_total 帮助行: %s", rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestDeploymentRegistersMetricsRoute 核对 run() 的装配顺序里 /metrics 与数据面、管理面共存。
+func TestDeploymentRegistersMetricsRoute(t *testing.T) {
+	mux := newDeploymentMux(t)
+
+	rec := deploymentRequest(t, mux, "GET", "/metrics")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /metrics = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "# HELP aigate_requests_total ") {
+		t.Errorf("GET /metrics body 缺少 aigate_requests_total 帮助行")
+	}
 }
 
 // TestDeploymentRegistersMCPRoutes 核对 MCP 路由始终挂上，且 /mcp/enabled 只回布尔开关。
