@@ -1094,6 +1094,63 @@ describe("service model page", () => {
     expect(within(dialog).queryByTestId("service-model-preview-result")).toBeNull();
   });
 
+  it("centers a single upstream card and drops its connector straight to the router", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-preview-5"));
+    const dialog = await screen.findByRole("dialog", { name: "Preview routing" });
+    const diagram = await within(dialog).findByTestId("service-model-preview-diagram");
+    const card = await within(diagram).findByTestId("preview-upstream-9");
+    const rect = card.querySelector("rect")!;
+    const width = Number(diagram.getAttribute("width"));
+    const cardCx = Number(rect.getAttribute("x")) + Number(rect.getAttribute("width")) / 2;
+    expect(cardCx).toBe(width / 2);
+    // 居中的单卡连线没有水平拐弯（带 Q 的曲线段会向一侧偏移）。
+    const paths = card.querySelectorAll("path");
+    expect(paths[paths.length - 1].getAttribute("d")).not.toContain("Q");
+  });
+
+  it("bends each upstream connector toward the central router line", async () => {
+    UPSTREAMS = [
+      UPSTREAM,
+      { ...UPSTREAM, id: 12, model_id: "gpt-4o-mini", model_name: "GPT-4o mini", credential_id: 1 },
+    ];
+    TARGETS = [TARGETS[0], { ...TARGETS[0], id: 22, provider_model_id: 12 }];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-preview-5"));
+    const dialog = await screen.findByRole("dialog", { name: "Preview routing" });
+    const diagram = await within(dialog).findByTestId("service-model-preview-diagram");
+    await waitFor(() => expect(within(diagram).getByTestId("preview-upstream-12")).toBeTruthy());
+    const width = Number(diagram.getAttribute("width"));
+    for (const id of [9, 12]) {
+      const card = within(diagram).getByTestId("preview-upstream-" + id);
+      const rect = card.querySelector("rect")!;
+      const cx = Number(rect.getAttribute("x")) + Number(rect.getAttribute("width")) / 2;
+      const paths = card.querySelectorAll("path");
+      const d = paths[paths.length - 1].getAttribute("d") ?? "";
+      const curve = /Q\s+[^ ]+\s+[^ ]+\s+([^ ]+)\s+[^ ]+\s+L\s+([^ ]+)/.exec(d);
+      expect(curve).toBeTruthy();
+      const bendX = Number(curve![1]);
+      const endX = Number(curve![2]);
+      expect(endX).toBe(width / 2);
+      // 中心线左侧的卡片向右弯（bendX > cx），右侧的向左弯（bendX < cx）。
+      expect(cx < width / 2 ? bendX > cx : bendX < cx).toBe(true);
+    }
+  });
+
+  it("centers a single upstream card on the auto-routing tab too", async () => {
+    // 非 shuffle 策略不画权重，但卡片行仍须居中。
+    SERVICE_MODELS = [{ ...SERVICE_MODEL, routing_strategy: "decision" }];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    fireEvent.click(await screen.findByTestId("service-model-preview-5"));
+    const dialog = await screen.findByRole("dialog", { name: "Preview routing" });
+    const diagram = await within(dialog).findByTestId("service-model-preview-diagram");
+    const card = await within(diagram).findByTestId("preview-upstream-9");
+    const rect = card.querySelector("rect")!;
+    const cardCx = Number(rect.getAttribute("x")) + Number(rect.getAttribute("width")) / 2;
+    expect(cardCx).toBe(Number(diagram.getAttribute("width")) / 2);
+  });
+
   it("draws the strategy and downstream layers of the diagram", async () => {
     SERVICE_MODELS = [
       {
