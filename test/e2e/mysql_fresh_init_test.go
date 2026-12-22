@@ -90,6 +90,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"guardrails": true, "guardrail_bindings": true, "guardrail_runs": true,
 			"ai_model_targets": true, "api_key_service_models": true,
 			"api_key_model_rate_limits": true,
+			"quota_soft_alerts": true,
 		}
 		rows, err := freshDBHandle.Query("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
 		if err != nil {
