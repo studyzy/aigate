@@ -13,7 +13,14 @@
 
 package model
 
-import "time"
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
 
 // 用量看板派生日表：按维度预聚合，供报表查询，不替代配额账本 daily_usage_summaries。
 //
@@ -126,3 +133,136 @@ type DailyUsageError struct {
 
 // TableName 显式指定表名（与 sql/init.sql 一致）。
 func (DailyUsageError) TableName() string { return "daily_usage_errors" }
+
+// UpsertUsageDailyStats 累加派生日表：四张实体用量表按各自维度 + endpoint 累加全部指标，
+// 非 2xx 请求额外按（日期, endpoint, status_code）累加 daily_usage_errors 的请求数。
+//
+// 仅记录计入配额的已记账用量（CountsTowardQuota()==false 的内部开销不进入派生表）。
+// 旧日汇总表 daily_usage_summaries 不在本方法写入范围内，仍由 UpsertDailyUsage 负责。
+func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) error {
+	if entry == nil || !entry.CountsTowardQuota() {
+		return nil
+	}
+	date := entry.CreatedAt
+	if date.IsZero() {
+		date = time.Now()
+	}
+	date = localDate(date)
+
+	successCount, failureCount := int64(0), int64(0)
+	if entry.StatusCode >= 200 && entry.StatusCode <= 299 {
+		successCount = 1
+	} else {
+		failureCount = 1
+	}
+	metricUpdates := func() map[string]any {
+		return map[string]any{
+			"request_count":             gorm.Expr("request_count + 1"),
+			"success_count":             gorm.Expr("success_count + ?", successCount),
+			"failure_count":             gorm.Expr("failure_count + ?", failureCount),
+			"prompt_tokens":             gorm.Expr("prompt_tokens + ?", entry.PromptTokens),
+			"completion_tokens":         gorm.Expr("completion_tokens + ?", entry.CompletionTokens),
+			"total_tokens":              gorm.Expr("total_tokens + ?", entry.TotalTokens),
+			"prompt_cache_read_tokens":  gorm.Expr("prompt_cache_read_tokens + ?", entry.PromptCacheReadTokens),
+			"prompt_cache_write_tokens": gorm.Expr("prompt_cache_write_tokens + ?", entry.PromptCacheWriteTokens),
+			// 当前每笔记账都记录延迟，timed_requests 与 request_count 同步累加。
+			"latency_sum_ms":      gorm.Expr("latency_sum_ms + ?", entry.Latency),
+			"timed_requests":      gorm.Expr("timed_requests + 1"),
+			"cost_platform_nanos": gorm.Expr("cost_platform_nanos + ?", entry.CostPlatformNanos),
+		}
+	}
+	upsert := func(db *gorm.DB, row any, columns []string, updates map[string]any, table string) error {
+		cols := make([]clause.Column, 0, len(columns))
+		for _, name := range columns {
+			cols = append(cols, clause.Column{Name: name})
+		}
+		if err := db.
+			Clauses(clause.OnConflict{Columns: cols, DoUpdates: clause.Assignments(updates)}).
+			Create(row).Error; err != nil {
+			return fmt.Errorf("upsert %s: %w", table, err)
+		}
+		return nil
+	}
+
+	return s.WithTx(ctx, func(tx *Store) error {
+		db := tx.db.WithContext(ctx)
+		if err := upsert(
+			db,
+			&DailyUsageModel{
+				Date: date, ProviderModelID: entry.ProviderModelID, ServiceModelID: entry.ServiceModelID,
+				Endpoint:     entry.Endpoint,
+				RequestCount: 1, SuccessCount: successCount, FailureCount: failureCount,
+				PromptTokens: int64(entry.PromptTokens), CompletionTokens: int64(entry.CompletionTokens),
+				TotalTokens:           int64(entry.TotalTokens),
+				PromptCacheReadTokens: int64(entry.PromptCacheReadTokens), PromptCacheWriteTokens: int64(entry.PromptCacheWriteTokens),
+				LatencySumMS: int64(entry.Latency), TimedRequests: 1,
+				CostPlatformNanos: entry.CostPlatformNanos,
+			},
+			[]string{"date", "provider_model_id", "service_model_id", "endpoint"},
+			metricUpdates(), "daily_usage_models",
+		); err != nil {
+			return err
+		}
+		if err := upsert(
+			db,
+			&DailyUsageKey{
+				Date: date, APIKeyID: entry.APIKeyID, Endpoint: entry.Endpoint,
+				RequestCount: 1, SuccessCount: successCount, FailureCount: failureCount,
+				PromptTokens: int64(entry.PromptTokens), CompletionTokens: int64(entry.CompletionTokens),
+				TotalTokens:           int64(entry.TotalTokens),
+				PromptCacheReadTokens: int64(entry.PromptCacheReadTokens), PromptCacheWriteTokens: int64(entry.PromptCacheWriteTokens),
+				LatencySumMS: int64(entry.Latency), TimedRequests: 1,
+				CostPlatformNanos: entry.CostPlatformNanos,
+			},
+			[]string{"date", "api_key_id", "endpoint"},
+			metricUpdates(), "daily_usage_keys",
+		); err != nil {
+			return err
+		}
+		if err := upsert(
+			db,
+			&DailyUsageUser{
+				Date: date, UserID: entry.UserID, Endpoint: entry.Endpoint,
+				RequestCount: 1, SuccessCount: successCount, FailureCount: failureCount,
+				PromptTokens: int64(entry.PromptTokens), CompletionTokens: int64(entry.CompletionTokens),
+				TotalTokens:           int64(entry.TotalTokens),
+				PromptCacheReadTokens: int64(entry.PromptCacheReadTokens), PromptCacheWriteTokens: int64(entry.PromptCacheWriteTokens),
+				LatencySumMS: int64(entry.Latency), TimedRequests: 1,
+				CostPlatformNanos: entry.CostPlatformNanos,
+			},
+			[]string{"date", "user_id", "endpoint"},
+			metricUpdates(), "daily_usage_users",
+		); err != nil {
+			return err
+		}
+		if err := upsert(
+			db,
+			&DailyUsageGroup{
+				Date: date, GroupID: entry.GroupID, Endpoint: entry.Endpoint,
+				RequestCount: 1, SuccessCount: successCount, FailureCount: failureCount,
+				PromptTokens: int64(entry.PromptTokens), CompletionTokens: int64(entry.CompletionTokens),
+				TotalTokens:           int64(entry.TotalTokens),
+				PromptCacheReadTokens: int64(entry.PromptCacheReadTokens), PromptCacheWriteTokens: int64(entry.PromptCacheWriteTokens),
+				LatencySumMS: int64(entry.Latency), TimedRequests: 1,
+				CostPlatformNanos: entry.CostPlatformNanos,
+			},
+			[]string{"date", "group_id", "endpoint"},
+			metricUpdates(), "daily_usage_groups",
+		); err != nil {
+			return err
+		}
+		if failureCount > 0 {
+			if err := upsert(
+				db,
+				&DailyUsageError{
+					Date: date, Endpoint: entry.Endpoint, StatusCode: entry.StatusCode, RequestCount: 1,
+				},
+				[]string{"date", "endpoint", "status_code"},
+				map[string]any{"request_count": gorm.Expr("request_count + 1")}, "daily_usage_errors",
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
