@@ -39,6 +39,43 @@ func newListingServer(t *testing.T, body string) string {
 	return srv.URL
 }
 
+// TestListModels_DialogProtocolBaseURLNormalization 验证三种对话协议的模型列表探测
+// 都会先把 BaseUrl 归一到 <host>，再拼 /v1/models：配置值无论带不带 /v1 都不应拼出
+// /v1/v1/models。
+func TestListModels_DialogProtocolBaseURLNormalization(t *testing.T) {
+	allowPrivateForTest(t)
+
+	protocols := []string{
+		protocol.TypeOpenAICompletions,
+		protocol.TypeOpenAIResponses,
+		protocol.TypeAnthropicMessages,
+	}
+	for _, modelType := range protocols {
+		for _, suffix := range []string{"", "/v1", "/v1/"} {
+			t.Run(modelType+suffix, func(t *testing.T) {
+				var gotPath string
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					gotPath = r.URL.Path
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"data":[{"id":"m1"}]}`)
+				}))
+				defer srv.Close()
+
+				ids, err := provider.ListModels(context.Background(), modelType, "sk", srv.URL+suffix)
+				if err != nil {
+					t.Fatalf("ListModels: %v", err)
+				}
+				if gotPath != "/v1/models" {
+					t.Fatalf("requested path = %q, want /v1/models (never /v1/v1/models)", gotPath)
+				}
+				if len(ids) != 1 || ids[0].ID != "m1" {
+					t.Fatalf("ids = %v, want [m1]", ids)
+				}
+			})
+		}
+	}
+}
+
 // Gemini 的列表接口响应是 models[].name 而不是 data[].id。
 func TestListModels_Gemini(t *testing.T) {
 	provider.SetAllowPrivateUpstreams(true)
