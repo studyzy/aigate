@@ -289,7 +289,7 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// 3. 模型解析 → 配额检查 → max_tokens 强制 → body 重写（与 /v1/messages 共用）。
-	resolved, modifiedBody, ok := h.prepareForward(w, r, key, reqBody, KindChat)
+	resolved, modifiedBody, ok := h.prepareForward(w, r, key, reqBody, KindChat, model.ModelTypeOpenAI)
 	if !ok {
 		return
 	}
@@ -317,13 +317,13 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	//    由 Commit 统一跑 post_call 并下发（设计 §响应侧接入点 不变式 1）。
 	if h.guardrails == nil {
 		// 未启用护栏：writer 原样透传，行为与接入前逐字一致。
-		h.forwardChatWithFallback(w, r, key, resolved, reqBody, modifiedBody, isStreaming, start, KindChat)
+		h.forwardChatWithFallback(w, r, key, resolved, reqBody, modifiedBody, isStreaming, start, KindChat, model.ModelTypeOpenAI)
 		return
 	}
 	sink := newGuardrailSink(w, h.guardrails, pre.meta)
 	sink.ctx = r.Context()
 	sink.SetDetokenizer(h.guardrails.DetokenizerFor(r.Context(), pre.meta, pre.producedTokens))
-	h.forwardChatWithFallback(sink, r, key, resolved, reqBody, modifiedBody, isStreaming, start, KindChat)
+	h.forwardChatWithFallback(sink, r, key, resolved, reqBody, modifiedBody, isStreaming, start, KindChat, model.ModelTypeOpenAI)
 	_ = sink.Commit(newChatResponseSurface)
 }
 
@@ -342,9 +342,10 @@ func (h *Handler) forwardChatWithFallback(
 	isStreaming bool,
 	start time.Time,
 	kind IngressKind,
+	desiredProtocol string,
 ) {
 	ctx := r.Context()
-	chain := h.fallbackChainFor(ctx, key, primary, reqBody, kind)
+	chain := h.fallbackChainFor(ctx, key, primary, reqBody, kind, desiredProtocol)
 	tried := map[uint]bool{}
 	sel := &fallbackSelection{}
 	st := rateLimitStateFromContext(ctx)
@@ -553,11 +554,12 @@ func (h *Handler) fallbackChainFor(
 	primary *model.Resolved,
 	reqBody map[string]any,
 	kind IngressKind,
+	desiredProtocol string,
 ) fallbackChain {
 	if !fallbackEnabled(primary) {
 		return fallbackChain{targets: []*model.Resolved{primary}}
 	}
-	chain := buildFallbackChain(primary, h.resolveFallbacks(ctx, key, primary, reqBody, kind), estimateInputTokens(reqBody))
+	chain := buildFallbackChain(primary, h.resolveFallbacks(ctx, key, primary, reqBody, kind, desiredProtocol), estimateInputTokens(reqBody))
 	for _, skipped := range chain.skipped {
 		slog.Info("fallback candidate skipped",
 			"model", skipped.resolved.ModelID, "reason", skipped.reason)
@@ -601,9 +603,10 @@ func (h *Handler) prepareForward(
 	key *model.APIKey,
 	reqBody map[string]any,
 	kind IngressKind,
+	desiredProtocol string,
 ) (resolved *model.Resolved, body []byte, ok bool) {
 	// 解析模型 + 配额检查。
-	res, ok := h.resolveAndCheckQuota(w, r, key, reqBody, kind)
+	res, ok := h.resolveAndCheckQuota(w, r, key, reqBody, kind, desiredProtocol)
 	if !ok {
 		return nil, nil, false
 	}
@@ -645,6 +648,7 @@ func (h *Handler) resolveAndCheckQuota(
 	key *model.APIKey,
 	reqBody map[string]any,
 	kind IngressKind,
+	desiredProtocol string,
 ) (*model.Resolved, bool) {
 	ctx := r.Context()
 	svc, _, err := h.store.LookupServiceModel(ctx, key, extractRequestedModel(reqBody))
@@ -665,7 +669,7 @@ func (h *Handler) resolveAndCheckQuota(
 		return nil, false
 	}
 
-	res, _, rerr := h.resolveRouter(ctx, r, key, reqBody, kind, svc, 0, map[uint]bool{svc.ID: true})
+	res, _, rerr := h.resolveRouter(ctx, r, key, reqBody, kind, desiredProtocol, svc, 0, map[uint]bool{svc.ID: true})
 	if rerr != nil {
 		switch {
 		case errors.Is(rerr, model.ErrNoUsableTarget):
@@ -710,6 +714,7 @@ func (h *Handler) resolveRouter(
 	key *model.APIKey,
 	reqBody map[string]any,
 	kind IngressKind,
+	desiredProtocol string,
 	router *model.AIModel,
 	depth int,
 	path map[uint]bool,
@@ -747,7 +752,7 @@ func (h *Handler) resolveRouter(
 	// 顺延顺序为「选中目标优先 + 候选集其余按 (priority, upstream_id)」。
 	// down 候选与 up 候选在同一条候选集内比较时，用 candidateKey 判等（down 的键是 down:<id>）。
 	order := candidateOrder(candidates, chosen)
-	res, innerCause, rerr := h.resolveCandidateOrder(ctx, r, key, reqBody, kind, router, depth, path, order)
+	res, innerCause, rerr := h.resolveCandidateOrder(ctx, r, key, reqBody, kind, desiredProtocol, router, depth, path, order)
 	if rerr != nil {
 		return nil, "", rerr
 	}
@@ -794,6 +799,7 @@ func (h *Handler) resolveCandidateOrder(
 	key *model.APIKey,
 	reqBody map[string]any,
 	kind IngressKind,
+	desiredProtocol string,
 	router *model.AIModel,
 	depth int,
 	path map[uint]bool,
@@ -818,7 +824,7 @@ func (h *Handler) resolveCandidateOrder(
 				next[id] = true
 			}
 			next[down.ID] = true
-			subRes, subCause, rerr := h.resolveRouter(ctx, r, key, reqBody, kind, down, depth+1, next)
+			subRes, subCause, rerr := h.resolveRouter(ctx, r, key, reqBody, kind, desiredProtocol, down, depth+1, next)
 			if rerr == nil {
 				return subRes, subCause, nil
 			}
@@ -830,7 +836,7 @@ func (h *Handler) resolveCandidateOrder(
 			}
 			return nil, "", rerr
 		}
-		candidateRes, rerr := h.store.ResolveUpstreamByID(ctx, c.ProviderModelID)
+		candidateRes, rerr := h.store.ResolveUpstreamByID(ctx, c.ProviderModelID, desiredProtocol)
 		if rerr == nil {
 			return candidateRes, "", nil
 		}

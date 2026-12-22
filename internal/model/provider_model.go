@@ -88,7 +88,7 @@ func (s *Store) GetProviderModel(ctx context.Context, id uint) (*AIModel, error)
 }
 
 // GetAIModelByID 按 ID 读取任意 ai_model 行（up 或 down 都返回），不校验种类。
-// 递归路由据此加载 down 候选行；up 行的转发目标装配仍走 ResolveUpstreamByID。
+// 递归路由据此加载 down 候选行；up 行的转发目标装配仍走 ResolveUpstreamByID（带期望入口协议）。
 func (s *Store) GetAIModelByID(ctx context.Context, id uint) (*AIModel, error) {
 	var m AIModel
 	if err := s.db.WithContext(ctx).First(&m, id).Error; err != nil {

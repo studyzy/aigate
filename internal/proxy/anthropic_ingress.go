@@ -260,7 +260,7 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 	}
 
 	// 6. 模型解析 → 配额检查 → max_tokens 上限 → body 重写。
-	resolved, rewrittenBody, ok := h.prepareForward(w, r, key, openAIBody, KindChat)
+	resolved, rewrittenBody, ok := h.prepareForward(w, r, key, openAIBody, KindChat, model.ModelTypeAnthropic)
 	if !ok {
 		return
 	}
@@ -287,14 +287,14 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 	//    sink 挂在循环之外：非流式在此只累积 body，循环返回后由 Commit 统一跑 post_call。
 	if h.guardrails == nil {
 		h.forwardAnthropicWithFallback(w, r, key, resolved, pre.rawBody, pre.rewrittenBody,
-			pre.openAIBody, isStream, start, anthropicInboundHeaders(r), KindChat)
+			pre.openAIBody, isStream, start, anthropicInboundHeaders(r), KindChat, model.ModelTypeAnthropic)
 		return
 	}
 	sink := newGuardrailSink(&anthropicGuardrailErrorWriter{w: w}, h.guardrails, pre.meta)
 	sink.ctx = r.Context()
 	sink.SetDetokenizer(h.guardrails.DetokenizerFor(r.Context(), pre.meta, pre.producedTokens))
 	h.forwardAnthropicWithFallback(sink, r, key, resolved, pre.rawBody, pre.rewrittenBody,
-		pre.openAIBody, isStream, start, anthropicInboundHeaders(r), KindChat)
+		pre.openAIBody, isStream, start, anthropicInboundHeaders(r), KindChat, model.ModelTypeAnthropic)
 	_ = sink.Commit(newAnthropicResponseSurface)
 }
 
@@ -592,9 +592,10 @@ func (h *Handler) forwardAnthropicWithFallback(
 	start time.Time,
 	inboundHeaders map[string]string,
 	kind IngressKind,
+	desiredProtocol string,
 ) {
 	ctx := r.Context()
-	chain := h.fallbackChainFor(ctx, key, primary, openAIBody, kind)
+	chain := h.fallbackChainFor(ctx, key, primary, openAIBody, kind, desiredProtocol)
 	tried := map[uint]bool{}
 	sel := &fallbackSelection{}
 	st := rateLimitStateFromContext(ctx)

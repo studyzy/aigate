@@ -278,7 +278,7 @@ func TestResolvedCarriesRateLimits(t *testing.T) {
 		t.Fatalf("CreateProviderModel: %v", err)
 	}
 
-	resolved, err := store.ResolveUpstreamByID(ctx, up.ID)
+	resolved, err := store.ResolveUpstreamByID(ctx, up.ID, "")
 	if err != nil {
 		t.Fatalf("ResolveUpstreamByID: %v", err)
 	}

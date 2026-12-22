@@ -76,11 +76,11 @@ func TestResolveFallbacksThreadsIngressKind(t *testing.T) {
 	}
 	body := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "hi"}}}
 
-	chat := h.resolveFallbacks(ctx, key, primary, body, KindChat)
+	chat := h.resolveFallbacks(ctx, key, primary, body, KindChat, "")
 	if len(chat) != 0 {
 		t.Fatalf("KindChat fallbacks = %+v, want none (decision-protocol candidate filtered out)", chat)
 	}
-	decision := h.resolveFallbacks(ctx, key, primary, body, KindDecision)
+	decision := h.resolveFallbacks(ctx, key, primary, body, KindDecision, "")
 	if len(decision) != 1 || decision[0].ModelID != "decider-up" {
 		t.Fatalf("KindDecision fallbacks = %+v, want the decision model resolved through the down candidate", decision)
 	}
@@ -125,11 +125,11 @@ func TestResolveFallbacksThreadsImageKind(t *testing.T) {
 	}
 	body := map[string]any{"prompt": "a cat"}
 
-	chat := h.resolveFallbacks(ctx, key, primary, body, KindChat)
+	chat := h.resolveFallbacks(ctx, key, primary, body, KindChat, "")
 	if len(chat) != 0 {
 		t.Fatalf("KindChat fallbacks = %+v, want none (image-protocol candidate filtered out)", chat)
 	}
-	image := h.resolveFallbacks(ctx, key, primary, body, KindImage)
+	image := h.resolveFallbacks(ctx, key, primary, body, KindImage, "")
 	if len(image) != 1 || image[0].ModelID != "image-up" {
 		t.Fatalf("KindImage fallbacks = %+v, want the image model resolved through the down candidate", image)
 	}

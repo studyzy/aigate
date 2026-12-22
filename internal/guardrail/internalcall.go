@@ -56,7 +56,7 @@ func ResolveChatModel(ctx context.Context, store *model.Store, modelID uint) (*m
 		return nil, fmt.Errorf("%w: model %d has protocol %q, expected a chat model protocol",
 			ErrInvalidConfig, modelID, m.Protocols)
 	}
-	return resolveProviderModel(ctx, store, modelID)
+	return resolveProviderModel(ctx, store, modelID, model.ModelTypeOpenAI)
 }
 
 // ResolveDecisionModel 解析并校验供 decision_model 护栏使用的决策协议模型。
@@ -70,7 +70,7 @@ func ResolveDecisionModel(ctx context.Context, store *model.Store, modelID uint)
 		return nil, fmt.Errorf("%w: model %d has protocol %q, expected a decision model protocol",
 			ErrInvalidConfig, modelID, m.Protocols)
 	}
-	return resolveProviderModel(ctx, store, modelID)
+	return resolveProviderModel(ctx, store, modelID, "")
 }
 
 // CallChatModel 用已解析的模型直连发起一次非流式 chat 调用，返回首条回复文本。
@@ -138,8 +138,8 @@ func checkedProviderModel(ctx context.Context, store *model.Store, modelID uint)
 // 凭据不可用（禁用/不存在/首条 header 密钥为空/解密失败）原样上抛：
 // 内部直连没有候选集，不套用「顺延下一候选」，由各护栏按 failure_mode 处理
 // （设计裁决 38）。
-func resolveProviderModel(ctx context.Context, store *model.Store, modelID uint) (*model.Resolved, error) {
-	r, err := store.ResolveUpstreamByID(ctx, modelID)
+func resolveProviderModel(ctx context.Context, store *model.Store, modelID uint, desiredProtocol string) (*model.Resolved, error) {
+	r, err := store.ResolveUpstreamByID(ctx, modelID, desiredProtocol)
 	if err != nil {
 		return nil, fmt.Errorf("%w: resolve provider model %d: %v", ErrGuardrailUnavailable, modelID, err)
 	}

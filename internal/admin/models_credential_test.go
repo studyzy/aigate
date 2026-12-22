@@ -72,7 +72,7 @@ func resolveModelKey(t *testing.T, store *model.Store, keyID uint, serviceModelN
 	if len(candidates) == 0 {
 		t.Fatalf("LookupServiceModel(%q): no candidates", serviceModelName)
 	}
-	got, err := store.ResolveUpstreamByID(ctx, candidates[0].ProviderModelID)
+	got, err := store.ResolveUpstreamByID(ctx, candidates[0].ProviderModelID, "")
 	if err != nil {
 		t.Fatalf("ResolveUpstreamByID: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestModelCredential_ResolveLiveAndNoFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LookupServiceModel: %v", err)
 	}
-	if got, err := store.ResolveUpstreamByID(context.Background(), candidates[0].ProviderModelID); err == nil {
+	if got, err := store.ResolveUpstreamByID(context.Background(), candidates[0].ProviderModelID, ""); err == nil {
 		t.Fatalf("disabled credential: want error and no fallback key, got %+v", got)
 	}
 
@@ -273,7 +273,7 @@ func TestModelCredential_DecryptFailureFailsRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LookupServiceModel: %v", err)
 	}
-	if got, err := store.ResolveUpstreamByID(context.Background(), candidates[0].ProviderModelID); err == nil {
+	if got, err := store.ResolveUpstreamByID(context.Background(), candidates[0].ProviderModelID, ""); err == nil {
 		t.Fatalf("resolve after key rotation want error, got success: %+v", got)
 	}
 }

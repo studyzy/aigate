@@ -111,7 +111,8 @@ func (h *Handler) Preview(
 	// 目标装配与数据面共用同一条顺延链：down 候选递归解析到最终 up 行，
 	// 循环/深度守卫与凭据顺延口径完全一致。
 	path := map[uint]bool{svc.ID: true}
-	res, innerCause, rerr := h.resolveCandidateOrder(ctx, nil, key, reqBody, kind,
+	// 预览没有入口协议，传空期望协议：多协议上游按自身优先级选择。
+	res, innerCause, rerr := h.resolveCandidateOrder(ctx, nil, key, reqBody, kind, "",
 		svc, 0, path, candidateOrder(candidates, chosen))
 	if rerr != nil {
 		return dto.RouterPreviewResult{}, rerr

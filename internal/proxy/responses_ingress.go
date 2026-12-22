@@ -143,7 +143,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	//    因此解析/配额走 resolveAndCheckQuota，两条路径各自施加自己的一处上限压制：
 	//      · 直通：第 4 步已压 max_output_tokens，路径内只改 model 与 store；
 	//      · 转换：第 4 步 → 转换器映射成 max_tokens → 转换路径内再幂等复压。
-	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindChat)
+	resolved, ok := h.resolveAndCheckQuota(w, r, key, reqBody, KindChat, model.ModelTypeResponses)
 	if !ok {
 		return
 	}
@@ -209,13 +209,13 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	//    统一跑响应侧 post_call（设计 §5.3、§响应侧接入点）。引擎为 nil 时 writer
 	//    原样透传，行为与接入前逐字一致。
 	if h.guardrails == nil {
-		h.forwardResponsesWithFallback(w, r, key, resolved, reqBody, requestedModel, isStream, start, state, KindChat)
+		h.forwardResponsesWithFallback(w, r, key, resolved, reqBody, requestedModel, isStream, start, state, KindChat, model.ModelTypeResponses)
 		return
 	}
 	sink := newGuardrailSink(w, h.guardrails, pre)
 	sink.ctx = r.Context()
 	sink.SetDetokenizer(h.guardrails.DetokenizerFor(r.Context(), pre, preProducedTokens))
-	h.forwardResponsesWithFallback(sink, r, key, resolved, reqBody, requestedModel, isStream, start, state, KindChat)
+	h.forwardResponsesWithFallback(sink, r, key, resolved, reqBody, requestedModel, isStream, start, state, KindChat, model.ModelTypeResponses)
 	_ = sink.Commit(newResponsesResponseSurface)
 }
 
@@ -362,9 +362,10 @@ func (h *Handler) forwardResponsesWithFallback(
 	start time.Time,
 	state *responsesStatefulInput,
 	kind IngressKind,
+	desiredProtocol string,
 ) {
 	ctx := r.Context()
-	chain := h.fallbackChainFor(ctx, key, primary, reqBody, kind)
+	chain := h.fallbackChainFor(ctx, key, primary, reqBody, kind, desiredProtocol)
 	tried := map[uint]bool{}
 	sel := &fallbackSelection{}
 	st := rateLimitStateFromContext(ctx)

@@ -410,12 +410,15 @@ func (s *Store) ListKeyServiceModelBindings(
 // ErrNotUpstreamModel（"not an upstream model"）。
 // 凭据只经 credential_id 取首条 header 密钥；凭据不可用时返回包装
 // ErrCredentialUnavailable 的错误，供解析链顺延下一个候选。
-func (s *Store) ResolveUpstreamByID(ctx context.Context, id uint) (*Resolved, error) {
+//
+// desiredProtocol 是本次调用的期望下游入口协议：多协议上游优先选它；为空表示
+// 没有入口协议的内部调用，按单元素或对话协议优先级选择。
+func (s *Store) ResolveUpstreamByID(ctx context.Context, id uint, desiredProtocol string) (*Resolved, error) {
 	m, err := s.GetProviderModel(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get provider model %d: %w", id, err)
 	}
-	return s.resolvedFromProviderModel(ctx, *m)
+	return s.resolvedFromProviderModel(ctx, *m, desiredProtocol)
 }
 
 // LookupServiceModel 按「归一化名 → name_key → 权限 → 分档候选」取出下游模型与候选集。
@@ -480,7 +483,7 @@ func (s *Store) ListKeyServiceModels(ctx context.Context, keyID uint, onlyEnable
 
 // resolvedFromProviderModel 把命中的模型装配为转发目标，并实时解析上游鉴权密钥。
 // 密钥只经 CredentialID 取凭据首条 header 密钥；绑定行密钥与模型自身 api_key 均不参与。
-func (s *Store) resolvedFromProviderModel(ctx context.Context, m AIModel) (*Resolved, error) {
+func (s *Store) resolvedFromProviderModel(ctx context.Context, m AIModel, desiredProtocol string) (*Resolved, error) {
 	apiKey, err := ResolveAPIKeyForModel(ctx, s, &m)
 	if err != nil {
 		return nil, err
@@ -490,7 +493,7 @@ func (s *Store) resolvedFromProviderModel(ctx context.Context, m AIModel) (*Reso
 		ModelID:           m.ModelID,
 		ModelName:         m.ModelName,
 		Provider:          m.Provider,
-		ModelType:         SelectProtocol("", m.Protocols),
+		ModelType:         SelectProtocol(desiredProtocol, m.Protocols),
 		BillingMode:       m.BillingMode,
 		URL:               m.URL,
 		APIKey:            apiKey,
