@@ -63,7 +63,7 @@ func usageCommands() map[string]Command {
 					Plane:  client.PlaneAdmin,
 					Method: http.MethodGet,
 					Path:   "/admin/usage/dashboard",
-				}, "group-by", "start", "end", "provider-model-id", "service-model-id", "api-key-id", "user-id", "group-id", "endpoint", "sort", "order", "limit", "offset")
+				}, "group-by", "start", "end", "provider-model-id", "service-model-id", "api-key-id", "user-id", "group-id", "endpoint", "agent", "sort", "order", "limit", "offset")
 			},
 		},
 	}
