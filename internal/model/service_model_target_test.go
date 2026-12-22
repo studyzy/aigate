@@ -214,7 +214,7 @@ func TestMatchTargetsJoinsUpstreamFields(t *testing.T) {
 	up := mustCreateRouteUpstream(t, f.store, "gpt-4o", func(m *model.AIModel) {
 		m.ModelName = "GPT-4o"
 		m.Provider = "openai"
-		m.ProtocolType = model.ModelTypeAnthropic
+		m.Protocols = []string{model.ModelTypeAnthropic}
 		m.Currency = "USD"
 		m.ContextWindow = 128000
 	})
@@ -233,8 +233,8 @@ func TestMatchTargetsJoinsUpstreamFields(t *testing.T) {
 		t.Errorf("provider_model_id = %d, want %d", c.ProviderModelID, up.ID)
 	case c.ModelID != "gpt-4o" || c.ModelName != "GPT-4o" || c.Provider != "openai":
 		t.Errorf("upstream names = %q/%q/%q", c.ModelID, c.ModelName, c.Provider)
-	case c.ModelType != model.ModelTypeAnthropic || c.Currency != "USD":
-		t.Errorf("model_type = %q, currency = %q", c.ModelType, c.Currency)
+	case len(c.Protocols) != 1 || c.Protocols[0] != model.ModelTypeAnthropic || c.Currency != "USD":
+		t.Errorf("protocols = %v, currency = %q", c.Protocols, c.Currency)
 	case c.ContextWindow != 128000:
 		t.Errorf("context_window = %d, want 128000", c.ContextWindow)
 	case c.Priority != 3 || c.Scope != model.RouterScopeUser:
@@ -337,7 +337,7 @@ func TestAIModelTargetRejectsUnknownRouterAndUpstream(t *testing.T) {
 func TestMatchTargetsJoinsAIModel(t *testing.T) {
 	f := newMatchTargetsFixture(t)
 	up := mustCreateRouteUpstream(t, f.store, "gpt-4o", func(m *model.AIModel) {
-		m.ProtocolType = model.ModelTypeAnthropic
+		m.Protocols = []string{model.ModelTypeAnthropic}
 	})
 	down := mustCreateRouteServiceModel(t, f.store, "nested-downstream")
 
@@ -356,12 +356,12 @@ func TestMatchTargetsJoinsAIModel(t *testing.T) {
 	switch {
 	case upCand.ProviderModelID != up.ID || upCand.IsDownstream || upCand.DownstreamID != 0:
 		t.Errorf("up candidate = %+v, want upstream %d / not downstream", upCand, up.ID)
-	case upCand.ModelType != model.ModelTypeAnthropic:
-		t.Errorf("up candidate model_type = %q, want protocol %q", upCand.ModelType, model.ModelTypeAnthropic)
+	case len(upCand.Protocols) != 1 || upCand.Protocols[0] != model.ModelTypeAnthropic:
+		t.Errorf("up candidate protocols = %v, want protocol %q", upCand.Protocols, model.ModelTypeAnthropic)
 	case downCand.ProviderModelID != down.ID || !downCand.IsDownstream || downCand.DownstreamID != down.ID:
 		t.Errorf("down candidate = %+v, want downstream %d", downCand, down.ID)
-	case downCand.ModelType != "":
-		t.Errorf("down candidate model_type = %q, want empty string", downCand.ModelType)
+	case len(downCand.Protocols) != 0:
+		t.Errorf("down candidate protocols = %v, want empty", downCand.Protocols)
 	}
 }
 

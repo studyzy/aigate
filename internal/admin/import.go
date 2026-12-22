@@ -86,14 +86,14 @@ type importCredential struct {
 // (provider, model_id) 为幂等键，credential 按凭据**名**引用（可指向库中已有凭据）。
 // 上游密钥只经凭据引用，模型行本身不再保存任何密钥。
 type importProviderModel struct {
-	Provider   string `json:"provider"`
-	ModelID    string `json:"model_id"`
-	ModelName  string `json:"model_name"`
-	URL        string `json:"url"`
-	Credential string `json:"credential"`
-	ModelType  string `json:"model_type"`
-	QuotaDay   *int   `json:"quota_day"`
-	Enabled    *bool  `json:"enabled"`
+	Provider      string   `json:"provider"`
+	ModelID       string   `json:"model_id"`
+	ModelName     string   `json:"model_name"`
+	URL           string   `json:"url"`
+	Credential    string   `json:"credential"`
+	ProtocolTypes []string `json:"protocol_types"`
+	QuotaDay      *int     `json:"quota_day"`
+	Enabled       *bool    `json:"enabled"`
 	// 以下四项为可选能力声明（与 POST /admin/provider-models 同一校验口径）；省略表示不配置。
 	ContextWindow   *int      `json:"context_window"`
 	MaxOutputTokens *int      `json:"max_output_tokens"`
@@ -482,9 +482,14 @@ func (r *importRun) importProviderModels(items []importProviderModel) {
 			r.record(importKindProviderModel, ref, importActionSkipped, "model already exists")
 			continue
 		}
-		// 复用模型创建的纯字段校验（url / model_type / 能力声明 / effort_levels 同口径）。
+		// 复用模型创建的纯字段校验（url / protocol_types / 能力声明 / effort_levels 同口径）。
+		protocols, protocolMsg := normalizeModelProtocols(item.ProtocolTypes)
+		if protocolMsg != "" {
+			r.record(importKindProviderModel, ref, importActionError, protocolMsg)
+			continue
+		}
 		if msg := validateModelCreate(&modelCreateRequest{
-			ModelID: modelID, URL: item.URL, ModelType: item.ModelType,
+			ModelID: modelID, URL: item.URL, ProtocolTypes: item.ProtocolTypes,
 			ContextWindow: item.ContextWindow, MaxOutputTokens: item.MaxOutputTokens,
 			EffortLevels: item.EffortLevels,
 		}); msg != "" {
@@ -502,7 +507,7 @@ func (r *importRun) importProviderModels(items []importProviderModel) {
 				"credential not found: "+strings.TrimSpace(item.Credential))
 			continue
 		}
-		billingMode, msg := resolveBillingMode(item.ModelType, "")
+		billingMode, msg := resolveBillingMode(protocols[0], "")
 		if msg != "" {
 			r.record(importKindProviderModel, ref, importActionError, msg)
 			continue
@@ -514,7 +519,7 @@ func (r *importRun) importProviderModels(items []importProviderModel) {
 			ModelName:     item.ModelName,
 			URL:           item.URL,
 			CredentialID:  credentialID,
-			ProtocolType:  item.ModelType,
+			Protocols:     protocols,
 			BillingMode:   billingMode,
 			CompatOptions: compat,
 			QuotaDay:      -1,

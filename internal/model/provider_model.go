@@ -57,10 +57,14 @@ func ValidBillingMode(m string) bool {
 //
 // 模型行不含任何密钥列（凭据经 CredentialID 关联），因此创建路径没有任何加密步骤。
 func (s *Store) CreateProviderModel(ctx context.Context, m *AIModel) error {
-	// 上游模型在单表里以 model_type='up' 落库；协议列为空时按默认协议补齐，
-	// 与 sql/init.sql 的 protocol_type 默认值保持一致（down 行不经过此处）。
+	// 上游模型在单表里以 model_type='up' 落库；协议集合为空时按默认协议补齐
+	// （down 行不经过此处）。
 	m.ModelType = AIModelKindUp
-	m.ProtocolType = defaultUpstreamProtocol(m.ProtocolType)
+	normalized, err := NormalizeProtocols(defaultUpstreamProtocols(m.Protocols))
+	if err != nil {
+		return fmt.Errorf("create provider model: %w", err)
+	}
+	m.Protocols = normalized
 	if err := s.db.WithContext(ctx).Create(m).Error; err != nil {
 		return fmt.Errorf("create provider model: %w", err)
 	}

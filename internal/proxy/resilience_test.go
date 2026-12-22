@@ -421,7 +421,7 @@ func TestResilience_L3_FallbackSkipsDecisionModels(t *testing.T) {
 	pm := mustCreateProviderModel(t, e.store, withCompat(newProviderModel("mock-a", upA.URL()),
 		compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
 	decision := newProviderModel("mock-decision", upB.URL())
-	decision.ProtocolType = model.ModelTypeDecisions
+	decision.Protocols = []string{model.ModelTypeDecisions}
 	dm := mustCreateProviderModel(t, e.store, decision)
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
 	seedCandidateChain(t, e.store, key, "mock-a", pm, dm)

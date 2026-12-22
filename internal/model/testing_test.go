@@ -121,7 +121,7 @@ func newTestProviderModel(modelID string) *model.AIModel {
 		ModelName:         "name-" + modelID,
 		URL:               "https://upstream.test/v1",
 		ModelType:         model.AIModelKindUp,
-		ProtocolType:      model.ModelTypeOpenAI,
+		Protocols:         []string{model.ModelTypeOpenAI},
 		CustomHTTPHeaders: `{"X-Test":"1"}`,
 		QuotaDay:          -1,
 		Enabled:           true,

@@ -45,7 +45,7 @@ func TestResolveFallbacksThreadsIngressKind(t *testing.T) {
 
 	decider := &model.AIModel{
 		Provider: "mock-provider", ModelID: "decider-up", ModelName: "decider-up",
-		URL: "http://127.0.0.1:1/v1", ProtocolType: model.ModelTypeDecisions,
+		URL: "http://127.0.0.1:1/v1", Protocols: []string{model.ModelTypeDecisions},
 		QuotaDay: -1, Enabled: true,
 	}
 	if err := store.CreateProviderModel(ctx, decider); err != nil {
@@ -70,7 +70,7 @@ func TestResolveFallbacksThreadsIngressKind(t *testing.T) {
 		ProviderModelID: 999, ModelID: "primary", ModelType: model.ModelTypeOpenAI,
 		ServiceModelID: down.ID + 100, ServiceModelName: "outer-svc",
 		Candidates: []model.Candidate{
-			{ProviderModelID: 999, ModelID: "primary", ModelType: model.ModelTypeOpenAI},
+			{ProviderModelID: 999, ModelID: "primary", Protocols: []string{model.ModelTypeOpenAI}},
 			{ProviderModelID: down.ID, DownstreamID: down.ID, IsDownstream: true},
 		},
 	}
@@ -94,7 +94,7 @@ func TestResolveFallbacksThreadsImageKind(t *testing.T) {
 
 	imageUp := &model.AIModel{
 		Provider: "mock-provider", ModelID: "image-up", ModelName: "image-up",
-		URL: "http://127.0.0.1:1/v1", ProtocolType: model.ModelTypeImages,
+		URL: "http://127.0.0.1:1/v1", Protocols: []string{model.ModelTypeImages},
 		QuotaDay: -1, Enabled: true,
 	}
 	if err := store.CreateProviderModel(ctx, imageUp); err != nil {
@@ -119,7 +119,7 @@ func TestResolveFallbacksThreadsImageKind(t *testing.T) {
 		ProviderModelID: 999, ModelID: "primary", ModelType: model.ModelTypeImages,
 		ServiceModelID: down.ID + 100, ServiceModelName: "outer-image",
 		Candidates: []model.Candidate{
-			{ProviderModelID: 999, ModelID: "primary", ModelType: model.ModelTypeImages},
+			{ProviderModelID: 999, ModelID: "primary", Protocols: []string{model.ModelTypeImages}},
 			{ProviderModelID: down.ID, DownstreamID: down.ID, IsDownstream: true},
 		},
 	}

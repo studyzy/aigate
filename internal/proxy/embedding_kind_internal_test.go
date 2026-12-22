@@ -29,7 +29,7 @@ func TestResolveFallbacksThreadsEmbeddingKind(t *testing.T) {
 
 	embed := &model.AIModel{
 		Provider: "mock-provider", ModelID: "embed-up", ModelName: "embed-up",
-		URL: "http://127.0.0.1:1/v1", ProtocolType: model.ModelTypeEmbeddings,
+		URL: "http://127.0.0.1:1/v1", Protocols: []string{model.ModelTypeEmbeddings},
 		QuotaDay: -1, Enabled: true,
 	}
 	if err := store.CreateProviderModel(ctx, embed); err != nil {
@@ -54,7 +54,7 @@ func TestResolveFallbacksThreadsEmbeddingKind(t *testing.T) {
 		ProviderModelID: 999, ModelID: "primary", ModelType: model.ModelTypeEmbeddings,
 		ServiceModelID: down.ID + 100, ServiceModelName: "outer-embed",
 		Candidates: []model.Candidate{
-			{ProviderModelID: 999, ModelID: "primary", ModelType: model.ModelTypeEmbeddings},
+			{ProviderModelID: 999, ModelID: "primary", Protocols: []string{model.ModelTypeEmbeddings}},
 			{ProviderModelID: down.ID, DownstreamID: down.ID, IsDownstream: true},
 		},
 	}
@@ -71,11 +71,11 @@ func TestResolveFallbacksThreadsEmbeddingKind(t *testing.T) {
 }
 
 func TestCandidatesKindInfersEmbedding(t *testing.T) {
-	pool := []model.Candidate{{ProviderModelID: 1, ModelType: model.ModelTypeEmbeddings}}
+	pool := []model.Candidate{{ProviderModelID: 1, Protocols: []string{model.ModelTypeEmbeddings}}}
 	if got := candidatesKind(pool); got != KindEmbedding {
 		t.Fatalf("candidatesKind(embedding pool) = %v, want KindEmbedding", got)
 	}
-	chat := []model.Candidate{{ProviderModelID: 1, ModelType: model.ModelTypeOpenAI}}
+	chat := []model.Candidate{{ProviderModelID: 1, Protocols: []string{model.ModelTypeOpenAI}}}
 	if got := candidatesKind(chat); got != KindChat {
 		t.Fatalf("candidatesKind(chat pool) = %v, want KindChat", got)
 	}
@@ -83,9 +83,9 @@ func TestCandidatesKindInfersEmbedding(t *testing.T) {
 
 func TestCandidatesForKindExcludesEmbeddingOnChat(t *testing.T) {
 	pool := []model.Candidate{
-		{ProviderModelID: 1, ModelType: model.ModelTypeOpenAI},
-		{ProviderModelID: 2, ModelType: model.ModelTypeEmbeddings},
-		{ProviderModelID: 3, ModelType: model.ModelTypeDecisions},
+		{ProviderModelID: 1, Protocols: []string{model.ModelTypeOpenAI}},
+		{ProviderModelID: 2, Protocols: []string{model.ModelTypeEmbeddings}},
+		{ProviderModelID: 3, Protocols: []string{model.ModelTypeDecisions}},
 	}
 	chat := candidatesForKind(pool, KindChat)
 	if len(chat) != 1 || chat[0].ProviderModelID != 1 {

@@ -514,14 +514,14 @@ func newPreviewFixtureWithProtocol(
 
 	ctx := context.Background()
 	pm := &model.AIModel{
-		Provider:     "mock-provider",
-		ModelID:      "up-a",
-		ModelName:    "name-up-a",
-		URL:          "http://127.0.0.1:1",
-		ModelType:    model.AIModelKindUp,
-		ProtocolType: protocolType,
-		QuotaDay:     -1,
-		Enabled:      true,
+		Provider:  "mock-provider",
+		ModelID:   "up-a",
+		ModelName: "name-up-a",
+		URL:       "http://127.0.0.1:1",
+		ModelType: model.AIModelKindUp,
+		Protocols: []string{protocolType},
+		QuotaDay:  -1,
+		Enabled:   true,
 	}
 	if err := store.CreateProviderModel(ctx, pm); err != nil {
 		t.Fatalf("create provider model: %v", err)

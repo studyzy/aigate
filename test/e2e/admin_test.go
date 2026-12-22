@@ -108,12 +108,12 @@ func m3bImportPayload(dryRun bool, upstreamURL string) map[string]any {
 			{
 				"provider": "mock", "model_id": "m3b-legacy", "model_name": "m3b-legacy",
 				"url": upstreamURL + "/v1", "credential": "m3b-legacy-cred",
-				"model_type": "openai-completions", "quota_day": -1, "enabled": true,
+				"protocol_types": []string{"openai-completions"}, "quota_day": -1, "enabled": true,
 			},
 			{
 				"provider": "mock", "model_id": "m3b-decider", "model_name": "m3b-decider",
 				"url": upstreamURL + "/v1", "credential": "m3b-legacy-cred",
-				"model_type": "openai-decisions", "quota_day": -1, "enabled": true,
+				"protocol_types": []string{"openai-decisions"}, "quota_day": -1, "enabled": true,
 			},
 		},
 		"service_models": []map[string]any{ // renamed:asserts-absence
@@ -705,13 +705,13 @@ func TestE2E_Admin_CredentialAndImport(t *testing.T) {
 			}
 
 			downModelRowID = createModel(t, gw.baseURL, adminAuth, map[string]any{
-				"provider":   "mock",
-				"model_id":   "mock-down-e2e",
-				"model_name": "mock-down-e2e",
-				"url":        "http://127.0.0.1:1/v1",
-				"model_type": "openai-completions",
-				"quota_day":  -1,
-				"enabled":    true,
+				"provider":       "mock",
+				"model_id":       "mock-down-e2e",
+				"model_name":     "mock-down-e2e",
+				"url":            "http://127.0.0.1:1/v1",
+				"protocol_types": []string{"openai-completions"},
+				"quota_day":      -1,
+				"enabled":        true,
 			})
 			// 不可达也是 HTTP 200（结论在响应体里），因此 CLI 仍应退出 0 并原样输出该结论。
 			var down connectivityResult
@@ -876,8 +876,8 @@ func TestE2E_Admin_KeyTTLAndBindingPromotion(t *testing.T) {
 			t, gw.baseURL, "m3b-priority", openAIMock.URL()+"/v1", "openai-completions", nil)
 		modelB := createModel(t, gw.baseURL, adminAuth, map[string]any{
 			"provider": "mock", "model_id": "m3b-priority-b", "model_name": "m3b-priority-b",
-			"url":        openAIMock.URL() + "/v1",
-			"model_type": "openai-completions", "quota_day": -1, "enabled": true,
+			"url":            openAIMock.URL() + "/v1",
+			"protocol_types": []string{"openai-completions"}, "quota_day": -1, "enabled": true,
 		})
 		// 第二条边优先级更大：候选按 (priority, provider_model_id) 排序，它排在后面。
 		createTarget(t, gw.baseURL, serviceModelID, modelB, "global", 5)
@@ -1306,13 +1306,13 @@ func TestE2E_Admin_AutoServiceModelFlow(t *testing.T) {
 	// 上游会共享同一个自动实例并累积多条自动候选边，这里要断言「恰好一条」。
 	modelID := uniqueServiceModelName("auto-flow")
 	providerModelID := createModel(t, gw.baseURL, adminToken, map[string]any{
-		"provider":   "mock",
-		"model_id":   modelID,
-		"model_name": modelID,
-		"url":        mock.URL() + "/v1",
-		"model_type": "openai-completions",
-		"quota_day":  -1,
-		"enabled":    true,
+		"provider":       "mock",
+		"model_id":       modelID,
+		"model_name":     modelID,
+		"url":            mock.URL() + "/v1",
+		"protocol_types": []string{"openai-completions"},
+		"quota_day":      -1,
+		"enabled":        true,
 	})
 	autoName := "mock/" + modelID
 

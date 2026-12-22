@@ -198,7 +198,7 @@ type modelResp struct {
 	ModelID           string            `json:"model_id"`
 	ModelName         string            `json:"model_name"`
 	URL               string            `json:"url"`
-	ModelType         string            `json:"protocol_type"`
+	ProtocolTypes     []string          `json:"protocol_types"`
 	Mode              string            `json:"mode"`
 	CustomHTTPHeaders map[string]string `json:"custom_http_headers"`
 	CompatOptions     map[string]any    `json:"compat_options"`
@@ -214,6 +214,14 @@ type modelResp struct {
 	CurrentPrice      *priceResp        `json:"current_price"`
 	CreatedAt         string            `json:"created_at"`
 	UpdatedAt         string            `json:"updated_at"`
+}
+
+// firstProtocol 返回单协议响应中的协议值；多协议用例直接断言 ProtocolTypes。
+func (m modelResp) firstProtocol() string {
+	if len(m.ProtocolTypes) == 0 {
+		return ""
+	}
+	return m.ProtocolTypes[0]
 }
 
 type modelListResp struct {
@@ -356,11 +364,11 @@ type okResp struct {
 func createModel(t *testing.T, srv *httptest.Server, adminToken, modelID, modelType string) uint {
 	t.Helper()
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
-		"provider":   "mock",
-		"model_id":   modelID,
-		"model_name": modelID,
-		"url":        "https://upstream.example/v1",
-		"model_type": modelType,
+		"provider":       "mock",
+		"model_id":       modelID,
+		"model_name":     modelID,
+		"url":            "https://upstream.example/v1",
+		"protocol_types": []string{modelType},
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	return mustDecode[modelResp](t, body).ID

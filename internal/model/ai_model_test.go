@@ -112,7 +112,7 @@ func TestAIModelMultipleUpRowsAllowed(t *testing.T) {
 	for _, modelID := range []string{"m1", "m2"} {
 		up := AIModel{
 			ModelType: AIModelKindUp, Provider: "p", ModelID: modelID, ModelName: modelID,
-			Enabled: true, ProtocolType: ModelTypeOpenAI,
+			Enabled: true, Protocols: []string{ModelTypeOpenAI},
 			CreatedAt: time.Now(), UpdatedAt: time.Now(),
 		}
 		if err := store.CreateProviderModel(context.Background(), &up); err != nil {

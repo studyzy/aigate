@@ -771,7 +771,7 @@ func seedDecisionModel(t *testing.T, store *model.Store, url string) uint {
 		ModelName:         "decider",
 		URL:               url,
 		ModelType:         model.AIModelKindUp,
-		ProtocolType:      protocol.TypeOpenAIDecisions,
+		Protocols:         []string{protocol.TypeOpenAIDecisions},
 		CustomHTTPHeaders: `{}`,
 		CompatOptions:     `{}`,
 		QuotaDay:          -1,

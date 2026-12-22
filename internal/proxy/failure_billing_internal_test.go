@@ -80,7 +80,7 @@ func TestProxy_UpstreamErrorWithUsageIsBilled(t *testing.T) {
 		ModelID:   "mock-a",
 		ModelName: "name-mock-a",
 		URL:       upstream.URL,
-		ModelType: model.ModelTypeOpenAI,
+		Protocols: []string{model.ModelTypeOpenAI},
 		QuotaDay:  -1,
 		Enabled:   true,
 	}

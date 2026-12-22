@@ -141,7 +141,7 @@ func (a *autoEnv) mustCreateDecisionModel(t *testing.T, modelID string) *model.A
 		ModelID:           modelID,
 		ModelName:         "name-" + modelID,
 		URL:               a.decision.URL + "/v1",
-		ProtocolType:      model.ModelTypeDecisions,
+		Protocols:         []string{model.ModelTypeDecisions},
 		CustomHTTPHeaders: "",
 		QuotaDay:          -1,
 		Enabled:           true,

@@ -59,12 +59,12 @@ func createProbeModel(t *testing.T, srv *httptest.Server, adminToken, modelID, m
 		headerSecret("Authorization", "sk-upstream-secret"),
 	}, nil)
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
-		"provider":      "mock",
-		"model_id":      modelID,
-		"model_name":    modelID,
-		"url":           url,
-		"credential_id": cred.ID,
-		"model_type":    modelType,
+		"provider":       "mock",
+		"model_id":       modelID,
+		"model_name":     modelID,
+		"url":            url,
+		"credential_id":  cred.ID,
+		"protocol_types": []string{modelType},
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	return mustDecode[modelResp](t, body).ID
@@ -317,11 +317,11 @@ func TestModelConnectivity_NoLocalKeyHint(t *testing.T) {
 
 	// 不带 api_key、不引用凭据：模型创建后没有可用的上游密钥。
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
-		"provider":   "mock",
-		"model_id":   "m-nokey",
-		"model_name": "m-nokey",
-		"url":        upstream.URL + "/v1",
-		"model_type": "openai-completions",
+		"provider":       "mock",
+		"model_id":       "m-nokey",
+		"model_name":     "m-nokey",
+		"url":            upstream.URL + "/v1",
+		"protocol_types": []string{"openai-completions"},
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	id := mustDecode[modelResp](t, body).ID

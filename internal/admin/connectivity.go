@@ -85,8 +85,10 @@ func handleModelConnectivity(store *model.Store) http.HandlerFunc {
 		}
 
 		// 决策模型没有「聊一句」的概念，改发一道二元问句并以「是」的概率作为回执。
-		if provider.ProtocolFamily(m.ProtocolType) == provider.FamilyDecision {
-			latency, yes, err := provider.ProbeDecision(r.Context(), m.ProtocolType, apiKey, m.URL, m.ModelID)
+		// 多协议上游由 SelectProtocol 选定单协议做探测（chat 协议优先）。
+		probeProtocol := model.SelectProtocol(model.ModelTypeOpenAI, m.Protocols)
+		if provider.ProtocolFamily(probeProtocol) == provider.FamilyDecision {
+			latency, yes, err := provider.ProbeDecision(r.Context(), probeProtocol, apiKey, m.URL, m.ModelID)
 			if err != nil {
 				writeConnectivityFailure(w, err, apiKey)
 				return
@@ -99,7 +101,7 @@ func handleModelConnectivity(store *model.Store) http.HandlerFunc {
 			return
 		}
 		// 嵌入模型发最小 /embeddings 请求（chat 探测对嵌入模型必然失败）。
-		if provider.ProtocolFamily(m.ProtocolType) == provider.FamilyEmbedding {
+		if provider.ProtocolFamily(probeProtocol) == provider.FamilyEmbedding {
 			latency, outcome, err := provider.CheckConnectivityWithEmbedding(
 				r.Context(), apiKey, m.URL, m.ModelID)
 			if err != nil {
@@ -115,7 +117,7 @@ func handleModelConnectivity(store *model.Store) http.HandlerFunc {
 			return
 		}
 		// 重排模型发最小 /rerank 请求，要求返回可解析且非空 results，才算模型真正可用。
-		if provider.ProtocolFamily(m.ProtocolType) == provider.FamilyRerank {
+		if provider.ProtocolFamily(probeProtocol) == provider.FamilyRerank {
 			latency, outcome, err := provider.CheckConnectivityWithRerank(
 				r.Context(), apiKey, m.URL, m.ModelID)
 			if err != nil {
@@ -133,11 +135,11 @@ func handleModelConnectivity(store *model.Store) http.HandlerFunc {
 		// 生图模型不做真实生图请求（会消耗额度且常超共享探针的 15s/1 MiB 限制）：
 		// 改为按 ListModels 发现分支的同族口径做一次 /v1/models 可达性检查。
 		// 可达只说明「上游连通且鉴权通过」，不代表模型可成功出图。
-		if provider.ProtocolFamily(m.ProtocolType) == provider.FamilyImage {
-			writeImageReachability(w, r, m.ProtocolType, apiKey, m.URL)
+		if provider.ProtocolFamily(probeProtocol) == provider.FamilyImage {
+			writeImageReachability(w, r, probeProtocol, apiKey, m.URL)
 			return
 		}
-		latency, outcome, err := provider.GetProvider(m.ProtocolType).
+		latency, outcome, err := provider.GetProvider(probeProtocol).
 			CheckConnectivityWithChat(r.Context(), apiKey, m.URL, m.ModelID)
 		if err != nil {
 			writeConnectivityFailure(w, err, apiKey)

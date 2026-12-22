@@ -26,8 +26,8 @@ func TestServiceModelProtocols(t *testing.T) {
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 
-	up := func(modelID, protocol string) *AIModel {
-		m := &AIModel{Provider: "p", ModelID: modelID, URL: "http://u/v1", ProtocolType: protocol, Enabled: true, QuotaDay: -1}
+	up := func(modelID string, protocols ...string) *AIModel {
+		m := &AIModel{Provider: "p", ModelID: modelID, URL: "http://u/v1", Protocols: protocols, Enabled: true, QuotaDay: -1}
 		if err := store.CreateProviderModel(ctx, m); err != nil {
 			t.Fatalf("create upstream %q: %v", modelID, err)
 		}
@@ -52,11 +52,13 @@ func TestServiceModelProtocols(t *testing.T) {
 	decision := up("decision-up", ModelTypeDecisions)
 	systemone := up("systemone-up", ModelTypeSystemOne)
 	embedding := up("embedding-up", ModelTypeEmbeddings)
+	multiChat := up("multi-chat-up", ModelTypeResponses, ModelTypeOpenAI)
 
 	mixed := svc("mixed")
 	link(mixed.ID, decision.ID)
 	link(mixed.ID, embedding.ID)
 	link(mixed.ID, chat.ID)
+	link(mixed.ID, multiChat.ID)
 	other := svc("other")
 	link(other.ID, decision.ID)
 
@@ -73,7 +75,7 @@ func TestServiceModelProtocols(t *testing.T) {
 		t.Fatalf("ServiceModelProtocols: %v", err)
 	}
 	want := map[uint][]string{
-		mixed.ID:        {ModelTypeOpenAI, ModelTypeDecisions, ModelTypeEmbeddings},
+		mixed.ID:        {ModelTypeOpenAI, ModelTypeResponses, ModelTypeDecisions, ModelTypeEmbeddings},
 		onlyDecision.ID: {ModelTypeSystemOne},
 	}
 	for id, protocols := range want {

@@ -55,7 +55,7 @@ func internalTestGuardrail(t *testing.T, store *Store, name string) uint {
 func internalTestModel(t *testing.T, store *Store, modelID string) uint {
 	t.Helper()
 	m := &AIModel{Provider: "test-provider", ModelID: modelID, ModelName: modelID, URL: "https://upstream.test/v1",
-		ProtocolType: ModelTypeOpenAI, QuotaDay: -1, Enabled: true}
+		Protocols: []string{ModelTypeOpenAI}, QuotaDay: -1, Enabled: true}
 	if err := store.CreateProviderModel(context.Background(), m); err != nil {
 		t.Fatalf("create provider model %q: %v", modelID, err)
 	}

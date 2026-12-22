@@ -291,13 +291,13 @@ func newDownstream(
 	t.Helper()
 
 	payload := map[string]any{
-		"provider":   "mock",
-		"model_id":   baseName,
-		"model_name": baseName,
-		"url":        url,
-		"model_type": modelType,
-		"quota_day":  -1,
-		"enabled":    true,
+		"provider":       "mock",
+		"model_id":       baseName,
+		"model_name":     baseName,
+		"url":            url,
+		"protocol_types": []string{modelType},
+		"quota_day":      -1,
+		"enabled":        true,
 	}
 	for k, v := range extra {
 		payload[k] = v

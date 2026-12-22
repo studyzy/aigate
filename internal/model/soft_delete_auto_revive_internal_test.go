@@ -37,7 +37,7 @@ func TestEnsureAutoServiceModelAfterDeleteRecreateWithFrozenClock(t *testing.T) 
 
 	newModel := func() *AIModel {
 		return &AIModel{Provider: "p", ModelID: "m", ModelName: "M", URL: "https://up/v1",
-			ProtocolType: ModelTypeOpenAI, QuotaDay: -1, Enabled: true}
+			Protocols: []string{ModelTypeOpenAI}, QuotaDay: -1, Enabled: true}
 	}
 	first := newModel()
 	if err := store.CreateProviderModelWithAutoServiceModel(ctx, first, nil); err != nil {
@@ -86,7 +86,7 @@ func TestEnsureAutoServiceModelRevivesHiddenTargetRow(t *testing.T) {
 	ctx := context.Background()
 
 	up := &AIModel{Provider: "p", ModelID: "m", ModelName: "M", URL: "https://up/v1",
-		ProtocolType: ModelTypeOpenAI, QuotaDay: -1, Enabled: true}
+		Protocols: []string{ModelTypeOpenAI}, QuotaDay: -1, Enabled: true}
 	if err := store.CreateProviderModelWithAutoServiceModel(ctx, up, nil); err != nil {
 		t.Fatalf("create provider model: %v", err)
 	}

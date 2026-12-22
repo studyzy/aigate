@@ -164,7 +164,7 @@ func mustCreateModel(t *testing.T, store *model.Store, modelID string, quotaDay 
 		ModelName:         "name-" + modelID,
 		URL:               "https://upstream.test/v1",
 		ModelType:         model.AIModelKindUp,
-		ProtocolType:      model.ModelTypeOpenAI,
+		Protocols:         []string{model.ModelTypeOpenAI},
 		CustomHTTPHeaders: "{}",
 		QuotaDay:          quotaDay,
 		Enabled:           true,

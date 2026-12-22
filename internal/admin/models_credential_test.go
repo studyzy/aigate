@@ -37,13 +37,13 @@ type modelCredResp struct {
 func createModelWithCredential(t *testing.T, srv *httptest.Server, adminToken, modelID string, credID uint) uint {
 	t.Helper()
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
-		"provider":      "mock",
-		"model_id":      modelID,
-		"model_name":    modelID,
-		"url":           "https://upstream.example/v1",
-		"api_key":       upstreamPlainKey,
-		"credential_id": credID,
-		"model_type":    "openai-completions",
+		"provider":       "mock",
+		"model_id":       modelID,
+		"model_name":     modelID,
+		"url":            "https://upstream.example/v1",
+		"api_key":        upstreamPlainKey,
+		"credential_id":  credID,
+		"protocol_types": []string{"openai-completions"},
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	resp := mustDecode[modelCredResp](t, body)
@@ -112,10 +112,10 @@ func TestCreateModel_WithCredentialRef(t *testing.T) {
 func TestCreateModel_UnknownCredentialRejected(t *testing.T) {
 	srv, _, _, adminToken := credServer(t)
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
-		"model_id":      "gpt-bad-cred",
-		"url":           "https://upstream.example/v1",
-		"model_type":    "openai-completions",
-		"credential_id": 999999,
+		"model_id":       "gpt-bad-cred",
+		"url":            "https://upstream.example/v1",
+		"protocol_types": []string{"openai-completions"},
+		"credential_id":  999999,
 	})
 	assertStatus(t, status, http.StatusBadRequest, body)
 	if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, "credential") {

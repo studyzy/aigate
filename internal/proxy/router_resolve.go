@@ -108,7 +108,7 @@ func (h *Handler) Decide(
 	if err != nil {
 		return "", err
 	}
-	if !m.IsUp() || !provider.IsDecisionModelType(m.ProtocolType) {
+	if !m.IsUp() || !provider.HasProtocolFamily(m.Protocols, provider.FamilyDecision) {
 		return "", errDecisionModelProtocol
 	}
 	if !m.Enabled {
@@ -232,7 +232,7 @@ func (h *Handler) RouteChat(
 	if err != nil {
 		return "", err
 	}
-	if !m.IsUp() || provider.ProtocolFamily(m.ProtocolType) != provider.FamilyChat {
+	if !m.IsUp() || !provider.HasProtocolFamily(m.Protocols, provider.FamilyChat) {
 		return "", errRoutingChatProtocol
 	}
 	if !m.Enabled {

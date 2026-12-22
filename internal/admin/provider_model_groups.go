@@ -25,7 +25,6 @@ import (
 	"aigate/internal/guardrail"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
-	"aigate/internal/provider"
 )
 
 type modelGroupCreateRequest struct {
@@ -33,7 +32,7 @@ type modelGroupCreateRequest struct {
 	ModelID           string           `json:"model_id"`
 	ModelName         string           `json:"model_name"`
 	URL               string           `json:"url"`
-	ModelType         string           `json:"model_type"`
+	ProtocolTypes     []string         `json:"protocol_types"`
 	BillingMode       string           `json:"billing_mode"`
 	CustomHTTPHeaders *json.RawMessage `json:"custom_http_headers"`
 	QuotaDay          *int             `json:"quota_day"`
@@ -53,7 +52,7 @@ type modelGroupCreateRequest struct {
 
 type modelGroupUpdateRequest struct {
 	ModelName         *string          `json:"model_name"`
-	ModelType         *string          `json:"model_type"`
+	ProtocolTypes     *[]string        `json:"protocol_types"`
 	BillingMode       *string          `json:"billing_mode"`
 	CustomHTTPHeaders *json.RawMessage `json:"custom_http_headers"`
 	QuotaDay          *int             `json:"quota_day"`
@@ -130,7 +129,7 @@ func handleCreateModelGroup(store *model.Store, src *billing.StoreSource) http.H
 		}
 		baseReq := modelCreateRequest{
 			Provider: req.Provider, ModelID: req.ModelID, ModelName: req.ModelName, URL: req.URL,
-			ModelType: req.ModelType, BillingMode: req.BillingMode,
+			ProtocolTypes: req.ProtocolTypes, BillingMode: req.BillingMode,
 			CustomHTTPHeaders: req.CustomHTTPHeaders, QuotaDay: req.QuotaDay,
 			RPMLimit: req.RPMLimit, TPMLimit: req.TPMLimit, Enabled: req.Enabled,
 			Currency: req.Currency, EnablePeakPricing: req.EnablePeakPricing, UseUpstreamCost: req.UseUpstreamCost,
@@ -195,7 +194,7 @@ func handleUpdateModelGroup(store *model.Store, src *billing.StoreSource) http.H
 			return
 		}
 		ur := modelUpdateRequest{
-			ModelName: req.ModelName, ModelType: req.ModelType, BillingMode: req.BillingMode,
+			ModelName: req.ModelName, ProtocolTypes: req.ProtocolTypes, BillingMode: req.BillingMode,
 			CustomHTTPHeaders: req.CustomHTTPHeaders, QuotaDay: req.QuotaDay,
 			RPMLimit: req.RPMLimit, TPMLimit: req.TPMLimit, Currency: req.Currency,
 			EnablePeakPricing: req.EnablePeakPricing, UseUpstreamCost: req.UseUpstreamCost,
@@ -211,15 +210,15 @@ func handleUpdateModelGroup(store *model.Store, src *billing.StoreSource) http.H
 			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return
 		}
-		if req.ModelType != nil {
-			newFamily := provider.ProtocolFamily(*req.ModelType)
+		if req.ProtocolTypes != nil {
+			newFamily := modelProtocolFamily(*req.ProtocolTypes)
 			rows, err := store.ListProviderModelGroup(r.Context(), id)
 			if err != nil {
 				writeLookupError(w, err, "model")
 				return
 			}
 			for _, row := range rows {
-				if provider.ProtocolFamily(row.ProtocolType) == newFamily {
+				if modelProtocolFamily(row.Protocols) == newFamily {
 					continue
 				}
 				// 只有手工候选边（auto_created=false）阻塞跨族变更；自动边由自动维护流程管理。
@@ -230,7 +229,7 @@ func handleUpdateModelGroup(store *model.Store, src *billing.StoreSource) http.H
 				}
 				if targets > 0 {
 					httpx.WriteError(w, http.StatusBadRequest,
-						fmt.Sprintf("upstream model is a target of %d service model(s); detach it before changing model_type family", targets))
+						fmt.Sprintf("upstream model is a target of %d service model(s); detach it before changing protocol_types family", targets))
 					return
 				}
 			}

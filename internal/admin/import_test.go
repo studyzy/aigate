@@ -73,7 +73,7 @@ func importFixture(dryRun bool) map[string]any {
 			{
 				"provider": "mock", "model_id": "m1", "model_name": "M1",
 				"url": "http://upstream.example/v1", "credential": "cred-mock",
-				"model_type": "openai-completions", "quota_day": -1, "enabled": true,
+				"protocol_types": []string{"openai-completions"}, "quota_day": -1, "enabled": true,
 			},
 		},
 		"service_models": []map[string]any{ // renamed:asserts-absence
@@ -256,7 +256,7 @@ func TestImportFiveSegments(t *testing.T) {
 	if m1 == nil {
 		t.Fatalf("provider model m1 not persisted")
 	}
-	if m1.Provider != "mock" || m1.URL != "http://upstream.example/v1" || m1.ProtocolType != model.ModelTypeOpenAI {
+	if m1.Provider != "mock" || m1.URL != "http://upstream.example/v1" || len(m1.Protocols) != 1 || m1.Protocols[0] != model.ModelTypeOpenAI {
 		t.Fatalf("m1 = %+v", m1)
 	}
 	if m1.CredentialID != credentials[0].ID {
@@ -316,7 +316,7 @@ func TestImportProviderModelCapabilitiesAndAutoServiceModel(t *testing.T) {
 		"dry_run": true,
 		"provider_models": []map[string]any{{ // renamed:asserts-absence
 			"provider": "acme", "model_id": "m-auto", "model_name": "Auto",
-			"url": "http://upstream.example/v1", "model_type": "openai-completions",
+			"url": "http://upstream.example/v1", "protocol_types": []string{"openai-completions"},
 			"context_window": 64000, "max_output_tokens": 2048,
 			"supports_image": true, "effort_levels": []string{"high", "low"},
 		}},
@@ -392,7 +392,7 @@ func TestImportExplicitSameNameServiceModelIsNotHijacked(t *testing.T) {
 		"dry_run": true,
 		"provider_models": []map[string]any{{ // renamed:asserts-absence
 			"provider": "acme", "model_id": "m", "model_name": "M",
-			"url": "http://upstream.example/v1", "model_type": "openai-completions",
+			"url": "http://upstream.example/v1", "protocol_types": []string{"openai-completions"},
 		}},
 		"service_models": []map[string]any{{ // renamed:asserts-absence
 			"name": "acme/m", "display_name": "Explicit",
@@ -445,13 +445,13 @@ func TestImportProviderModelCapabilityValidation(t *testing.T) {
 	payload := map[string]any{
 		"provider_models": []map[string]any{ // renamed:asserts-absence
 			{"provider": "acme", "model_id": "bad-ctx", "url": "http://upstream.example/v1",
-				"model_type": "openai-completions", "context_window": -1},
+				"protocol_types": []string{"openai-completions"}, "context_window": -1},
 			{"provider": "acme", "model_id": "bad-out", "url": "http://upstream.example/v1",
-				"model_type": "openai-completions", "max_output_tokens": -1},
+				"protocol_types": []string{"openai-completions"}, "max_output_tokens": -1},
 			{"provider": "acme", "model_id": "bad-effort", "url": "http://upstream.example/v1",
-				"model_type": "openai-completions", "effort_levels": []string{"extreme"}},
+				"protocol_types": []string{"openai-completions"}, "effort_levels": []string{"extreme"}},
 			{"provider": "acme", "model_id": "ok", "url": "http://upstream.example/v1",
-				"model_type": "openai-completions", "context_window": 0, "max_output_tokens": 0,
+				"protocol_types": []string{"openai-completions"}, "context_window": 0, "max_output_tokens": 0,
 				"supports_image": false, "effort_levels": []string{}},
 		},
 	}
@@ -490,9 +490,9 @@ func TestImportCredentialsBeforeProviderModels(t *testing.T) {
 		},
 		"provider_models": []map[string]any{ // renamed:asserts-absence
 			{"provider": "mock", "model_id": "ok", "url": "http://upstream.example/v1",
-				"credential": "cred-a", "model_type": "openai-completions"},
+				"credential": "cred-a", "protocol_types": []string{"openai-completions"}},
 			{"provider": "mock", "model_id": "bad", "url": "http://upstream.example/v1",
-				"credential": "ghost-cred", "model_type": "openai-completions"},
+				"credential": "ghost-cred", "protocol_types": []string{"openai-completions"}},
 		},
 	}
 	resp, _ := runImport(t, srv, adminToken, payload)
@@ -588,9 +588,9 @@ func TestImportIdempotencySamePayloadDuplicateTarget(t *testing.T) {
 	payload = importFixture(true)
 	payload["provider_models"] = []map[string]any{ // renamed:asserts-absence
 		{"provider": "mock", "model_id": "m1", "url": "http://upstream.example/v1",
-			"credential": "cred-mock", "model_type": "openai-completions"},
+			"credential": "cred-mock", "protocol_types": []string{"openai-completions"}},
 		{"provider": "mock", "model_id": "m2", "url": "http://upstream.example/v1",
-			"credential": "cred-mock", "model_type": "openai-completions"},
+			"credential": "cred-mock", "protocol_types": []string{"openai-completions"}},
 	}
 	payload["targets"] = []map[string]any{
 		{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "priority": 0},
@@ -807,9 +807,9 @@ func TestImportTargetErrorsRecordAndContinue(t *testing.T) {
 	// 表达两个不同的作用域错误（details.ref 会重合）。
 	payload["provider_models"] = []map[string]any{ // renamed:asserts-absence
 		{"provider": "mock", "model_id": "m1", "url": "http://upstream.example/v1",
-			"credential": "cred-mock", "model_type": "openai-completions"},
+			"credential": "cred-mock", "protocol_types": []string{"openai-completions"}},
 		{"provider": "mock", "model_id": "m2", "url": "http://upstream.example/v1",
-			"credential": "cred-mock", "model_type": "openai-completions"},
+			"credential": "cred-mock", "protocol_types": []string{"openai-completions"}},
 	}
 	payload["targets"] = []map[string]any{
 		{"service_model": "missing", "provider": "mock", "model_id": "m1"},
@@ -1013,8 +1013,8 @@ func TestImport_AcceptsOpenAIResponsesModelType(t *testing.T) {
 		"provider_models": []map[string]any{ // renamed:asserts-absence
 			{
 				"provider": "openai", "model_id": "gpt-5-responses", "model_name": "GPT-5",
-				"url":        "https://upstream.example/v1",
-				"model_type": "openai-responses", "quota_day": -1, "enabled": true,
+				"url":            "https://upstream.example/v1",
+				"protocol_types": []string{"openai-responses"}, "quota_day": -1, "enabled": true,
 			},
 		},
 	}
@@ -1028,8 +1028,8 @@ func TestImport_AcceptsOpenAIResponsesModelType(t *testing.T) {
 	if err != nil || len(models) != 1 {
 		t.Fatalf("responses model not persisted: models=%+v err=%v", models, err)
 	}
-	if models[0].ProtocolType != model.ModelTypeResponses {
-		t.Fatalf("protocol_type = %q, want %q", models[0].ProtocolType, model.ModelTypeResponses)
+	if len(models[0].Protocols) != 1 || models[0].Protocols[0] != model.ModelTypeResponses {
+		t.Fatalf("protocols = %v, want %q", models[0].Protocols, model.ModelTypeResponses)
 	}
 }
 

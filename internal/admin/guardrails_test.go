@@ -1269,7 +1269,7 @@ func TestDeleteProviderModelReloadsGuardrailSnapshot(t *testing.T) {
 	created := createGuardrail(t, srv, token, keywordBody("reload-after-upstream-delete"))
 	status, raw := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
 		"provider": "mock", "model_id": "reload-up", "model_name": "reload-up",
-		"url": "https://upstream.example/v1", "model_type": model.ModelTypeOpenAI,
+		"url": "https://upstream.example/v1", "protocol_types": []string{model.ModelTypeOpenAI},
 	})
 	assertStatus(t, status, http.StatusCreated, raw)
 	upID := mustDecode[modelResp](t, raw).ID
