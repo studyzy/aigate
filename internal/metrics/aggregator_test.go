@@ -15,6 +15,7 @@ package metrics_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -51,6 +52,38 @@ func filledBuckets(base uint64) []uint64 {
 		buckets[i] = base + uint64(i)
 	}
 	return buckets
+}
+
+// lostPublishReply 让客户端在 Redis 已执行事务后「丢失」回复：模拟 500ms ctx
+// 到期/断连导致 Publish 返回 error，但服务端两条命令都已生效。
+type lostPublishReply struct{}
+
+func (lostPublishReply) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (lostPublishReply) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return next
+}
+func (lostPublishReply) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		err := next(ctx, cmds)
+		if !isWindowWrite(cmds) {
+			return err
+		}
+		return errors.New("injected publish reply loss")
+	}
+}
+
+// isWindowWrite 只命中「HSET + EXPIRE 同一批」的上报事务，不影响连接初始化等其它 pipeline。
+func isWindowWrite(cmds []redis.Cmder) bool {
+	var hset, expire bool
+	for _, cmd := range cmds {
+		switch cmd.Name() {
+		case "hset":
+			hset = true
+		case "expire":
+			expire = true
+		}
+	}
+	return hset && expire
 }
 
 // TestAggregatorFleetSumsInstances 两个实例各上报一份快照，Fleet 应为逐字段求和。
@@ -215,5 +248,38 @@ func TestAggregatorFailOpen(t *testing.T) {
 	}
 	if ok, err := agg.Acquire(ctx, "error_rate", time.Minute); err == nil || ok {
 		t.Errorf("Acquire 在 Redis 关闭后 = (%v, %v), want (false, error)", ok, err)
+	}
+}
+
+// TestAggregatorPublishErrorLeavesNoOrphanKey 回复丢失导致 Publish 返回 error 时，
+// 窗口键仍应带 TTL：否则带 PID 的实例 ID 重启后永不刷新，旧快照会被 Fleet 永久计入。
+func TestAggregatorPublishErrorLeavesNoOrphanKey(t *testing.T) {
+	s, client := newSharedRedis(t)
+	client.AddHook(lostPublishReply{})
+	agg := metrics.NewAggregator(client, "node-a")
+	ctx := context.Background()
+	snap := metrics.WindowSnapshot{Requests: 100, Errors: 100, LatencyBuckets: filledBuckets(5)}
+	if err := agg.Publish(ctx, snap); err == nil {
+		t.Fatal("回复丢失注入未生效：Publish 应返回 error 供评估器 fail-open")
+	}
+	key := "aigate:alert:window:node-a"
+	if !s.Exists(key) {
+		t.Fatal("HSET 应已被 Redis 执行")
+	}
+	if got := s.TTL(key); got != publishTTLTest {
+		t.Errorf("Publish 返回 error 后窗口键 TTL = %v, want %v（不得出现永不过期的孤儿键）", got, publishTTLTest)
+	}
+
+	// 短 TTL 到期后该实例快照不再进入 Fleet 求和。
+	s.FastForward(publishTTLTest + time.Second)
+	if s.Exists(key) {
+		t.Error("孤儿键在短 TTL 后仍存在")
+	}
+	got, err := agg.Fleet(ctx)
+	if err != nil {
+		t.Fatalf("Fleet 失败: %v", err)
+	}
+	if got.Requests != 0 || got.Errors != 0 {
+		t.Errorf("旧实例快照仍被 Fleet 计入: %+v, want 零快照", got)
 	}
 }

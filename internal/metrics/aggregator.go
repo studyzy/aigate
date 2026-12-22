@@ -71,16 +71,18 @@ func NewInstanceID() string {
 	return fmt.Sprintf("%s@%d", host, os.Getpid())
 }
 
-// Publish 用 HSET 覆盖本实例最新的 5m 窗口快照并刷新 TTL；不写逐请求明细。
+// Publish 用 TxPipeline 把 HSET 与 EXPIRE 一次提交：Redis 会执行事务内的两条命令，
+// 即使客户端因超时/断连丢失 EXEC 回复，窗口键也一定带 TTL，不会留下永不过期的孤儿键
+// （实例 ID 含 PID，重启不会再刷新旧键）。错误仍原样返回由评估器 fail-open。
 func (a *Aggregator) Publish(ctx context.Context, s WindowSnapshot) error {
 	ctx, cancel := context.WithTimeout(ctx, redisTimeout)
 	defer cancel()
 	key := windowKeyPrefix + a.instance
-	if err := a.client.HSet(ctx, key, encodeSnapshot(s)).Err(); err != nil {
+	pipe := a.client.TxPipeline()
+	pipe.HSet(ctx, key, encodeSnapshot(s))
+	pipe.Expire(ctx, key, publishTTL)
+	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("publish alert window: %w", err)
-	}
-	if err := a.client.Expire(ctx, key, publishTTL).Err(); err != nil {
-		return fmt.Errorf("expire alert window: %w", err)
 	}
 	return nil
 }
