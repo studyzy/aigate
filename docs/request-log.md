@@ -71,6 +71,15 @@ never pulls bodies back. `Query` carries all filter fields as UTC values; `Page`
 `rows`, `total`, `page`, `page_size`. The exact JSON field names are in
 [API.md](API.md) §3.12.
 
+`Entry` and `Row` both carry `provider_model_id`: the auto-increment `ai_model.id` of
+the final upstream model selected for the request (normally the last target actually
+attempted; a routing fallback records the last attempt, and a request rejected after
+routing but before forwarding — for example by quota — still records the selected
+model). `0` / absent means unknown — old logs written before this field existed, an
+auth failure, or a request for which no upstream was selected. `model` remains the
+requested model name parsed from the request body, not the upstream row. The list
+filter is an exact integer match; `0` / absent means "no filter".
+
 Each request gets a 16-random-byte (32 hex char) ID, set on the response header
 `X-AIGate-Request-Id` before the handler runs, and stored as the row `id`.
 
@@ -206,13 +215,14 @@ which is harder to diagnose than a startup failure.
 
 Indexed fields (`clsIndexFields` in `cls.go` is the single source of truth): `id` / `method`
 / `path` / `model` / `api_key_hash` / `error` / `stream` / `truncated` are `text` (`stream` /
-`truncated` hold `"true"` / `"false"`; CLS has no boolean index), `status_code` /
-`latency_ms` / `ttft_ms` are `long`. The four body/header fields are **not indexed**. `created_at` is
+`truncated` hold `"true"` / `"false"`; CLS has no boolean index), `provider_model_id` /
+`status_code` / `latency_ms` / `ttft_ms` are `long`. The four body/header fields are **not indexed**. `created_at` is
 **also not indexed**: the time range is filtered by `SearchLog`'s `From` / `To` parameters
 (log timestamps), not CQL; it is written only as a field to restore the time for detail.
 
-**Search** uses CQL explicitly (`QuerySyntax=1`). The 13 filters map to CQL: strings as
-`field:"value"`, numeric ranges as `field>=a AND field<=b` (CQL has no `[a TO b]`). `q` is
+**Search** uses CQL explicitly (`QuerySyntax=1`). The 14 filters map to CQL: strings as
+`field:"value"`, exact numeric matches as `field:N`, numeric ranges as
+`field>=a AND field<=b` (CQL has no `[a TO b]`). `q` is
 free text; its CQL special characters (including `|`) are escaped and searched literally —
 an unescaped `|` opens a SQL pipe and changes the returned columns. A final condition over
 12KB (the CLS limit) returns an error.
@@ -232,7 +242,7 @@ much memory.
 multiple `UploadLog` calls by byte budget (including per-field encoding overhead); a failing
 batch does not abort the rest, and the first error is returned for the writer to log.
 
-## Read API and all 13 filter parameters
+## Read API and all 14 filter parameters
 
 `GET /admin/request-logs` (list) and `GET /admin/request-logs/{id}` (detail) are
 registered **only when a plugin is enabled**; both sit behind the existing admin Bearer
@@ -240,7 +250,7 @@ auth. The list returns `{"logs":[Row...],"total":N,"page":P,"page_size":S}` with
 only; the detail returns the full `Entry` (the Row plus `request_body`, `response_body`,
 `request_headers`, `response_headers`).
 
-All 13 filter parameters are optional and combinable; `0` / empty means "no filter":
+All 14 filter parameters are optional and combinable; `0` / empty means "no filter":
 
 | # | Parameter | Meaning |
 |---|-----------|---------|
@@ -249,14 +259,15 @@ All 13 filter parameters are optional and combinable; `0` / empty means "no filt
 | 3 | `api_key_id` | Key ID; translated by the admin plane to the key's current `proxy_token_hash`. Unknown key → 404. Wins over `api_key_hash`. |
 | 4 | `api_key_hash` | Direct credential sha256 hex filter. |
 | 5 | `model` | Exact model name parsed from the request body (the downstream service-model name; the response-side echo uses the same downstream name). |
-| 6 | `path` | Exact ingress path, e.g. `/v1/messages`. |
-| 7 | `status_code` | Exact HTTP status code. |
-| 8 | `stream` | `true` / `false` only. |
-| 9 | `min_latency_ms` | Inclusive lower latency bound. |
-| 10 | `max_latency_ms` | Inclusive upper latency bound; `min > max` → 400. |
-| 11 | `q` | Full text, best effort: `LIKE` in sqlite, `multi_match` in es. No consistent scoring is promised. |
-| 12 | `page` | 1-based, default `1`. |
-| 13 | `page_size` | Default `50`, capped at `500`. |
+| 6 | `provider_model_id` | Exact match on the final upstream model actually attempted (`ai_model.id`); `0` / absent means no filter. |
+| 7 | `path` | Exact ingress path, e.g. `/v1/messages`. |
+| 8 | `status_code` | Exact HTTP status code. |
+| 9 | `stream` | `true` / `false` only. |
+| 10 | `min_latency_ms` | Inclusive lower latency bound. |
+| 11 | `max_latency_ms` | Inclusive upper latency bound; `min > max` → 400. |
+| 12 | `q` | Full text, best effort: `LIKE` in sqlite, `multi_match` in es. No consistent scoring is promised. |
+| 13 | `page` | 1-based, default `1`. |
+| 14 | `page_size` | Default `50`, capped at `500`. |
 
 ## Date and pagination semantics
 
