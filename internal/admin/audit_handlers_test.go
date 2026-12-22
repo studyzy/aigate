@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"aigate/internal/model"
 )
@@ -41,6 +42,18 @@ func decodeAuditChanges(t *testing.T, row model.AdminAuditLog) []map[string]any 
 		t.Fatalf("decode changes json: %v, raw: %s", err, row.ChangesJSON)
 	}
 	return changes
+}
+
+// auditChangeByField 从 changes 中按字段名取出一条差异，找不到即失败。
+func auditChangeByField(t *testing.T, changes []map[string]any, field string) map[string]any {
+	t.Helper()
+	for _, change := range changes {
+		if change["field"] == field {
+			return change
+		}
+	}
+	t.Fatalf("missing audit change for field %q in %+v", field, changes)
+	return nil
 }
 
 // TestAuditUserRoleChange 断言改角色写入审计行：操作者、资源标识与 role 的 before/after。
@@ -183,5 +196,235 @@ func TestAuditKeyRotateNoToken(t *testing.T) {
 	}
 	if len(decodeAuditChanges(t, createRow)) == 0 {
 		t.Errorf("create audit changes should describe key fields: %s", createRow.ChangesJSON)
+	}
+}
+
+// TestAuditProviderModelLifecycle 断言上游模型创建、更新、删除分别落审计行，
+// 且 custom_http_headers 的敏感值被脱敏。
+func TestAuditProviderModelLifecycle(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
+		"provider":       "mock",
+		"model_id":       "audit-model",
+		"model_name":     "Audit Model",
+		"url":            "https://upstream.example/v1",
+		"protocol_types": []string{model.ModelTypeOpenAI},
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[modelResp](t, body)
+
+	status, body = doRequest(t, srv, http.MethodPut, "/admin/provider-models/"+itoa(created.ID), adminToken, map[string]any{
+		"custom_http_headers": map[string]string{"X-Tenant-Secret": "super-secret-header"},
+	})
+	assertStatus(t, status, http.StatusOK, body)
+
+	status, body = doRequest(t, srv, http.MethodDelete, "/admin/provider-models/"+itoa(created.ID), adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+
+	rows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		ResourceType: "provider_model",
+		ResourceID:   created.ID,
+	})
+	if len(rows) != 3 {
+		t.Fatalf("audit rows = %d, want 3 (create + update + delete)", len(rows))
+	}
+	byAction := make(map[string]model.AdminAuditLog, len(rows))
+	for _, row := range rows {
+		byAction[row.Action] = row
+	}
+	createRow, ok := byAction["create"]
+	if !ok {
+		t.Fatalf("missing create audit row: %+v", rows)
+	}
+	updateRow, ok := byAction["update"]
+	if !ok {
+		t.Fatalf("missing update audit row: %+v", rows)
+	}
+	deleteRow, ok := byAction["delete"]
+	if !ok {
+		t.Fatalf("missing delete audit row: %+v", rows)
+	}
+	for _, row := range []model.AdminAuditLog{createRow, updateRow, deleteRow} {
+		if row.ResourceType != "provider_model" || row.ResourceID != created.ID {
+			t.Errorf("resource = %q/%d, want provider_model/%d", row.ResourceType, row.ResourceID, created.ID)
+		}
+		if row.ResourceName != "Audit Model" {
+			t.Errorf("resource_name = %q, want Audit Model", row.ResourceName)
+		}
+	}
+	if createRow.Method != http.MethodPost || updateRow.Method != http.MethodPut || deleteRow.Method != http.MethodDelete {
+		t.Errorf("methods = %s/%s/%s", createRow.Method, updateRow.Method, deleteRow.Method)
+	}
+
+	createChanges := decodeAuditChanges(t, createRow)
+	nameChange := auditChangeByField(t, createChanges, "model_name")
+	if nameChange["before"] != nil || nameChange["after"] != "Audit Model" {
+		t.Errorf("model_name change = %+v", nameChange)
+	}
+
+	updateChanges := decodeAuditChanges(t, updateRow)
+	headerChange := auditChangeByField(t, updateChanges, "custom_http_headers")
+	if headerChange["before"] != "***" || headerChange["after"] != "***" {
+		t.Errorf("custom_http_headers change = %+v, want masked both sides", headerChange)
+	}
+	if strings.Contains(updateRow.ChangesJSON, "super-secret-header") {
+		t.Errorf("update audit changes leaked header secret: %s", updateRow.ChangesJSON)
+	}
+	if deleteRow.ChangesJSON != "[]" {
+		t.Errorf("delete changes = %s, want []", deleteRow.ChangesJSON)
+	}
+}
+
+// TestAuditProviderGroupPriceAndVariant 断言模型组价目的建/纠错/删与组变体新建的审计资源身份与变化摘要。
+func TestAuditProviderGroupPriceAndVariant(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	c1 := createCredential(t, srv, adminToken, "grp-audit-1", []map[string]any{
+		headerSecret("api_key", "sk-grp-audit-1"),
+	}, nil)
+	c2 := createCredential(t, srv, adminToken, "grp-audit-2", []map[string]any{
+		headerSecret("api_key", "sk-grp-audit-2"),
+	}, nil)
+
+	status, raw := doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups", adminToken,
+		createGroupReqForModel("audit-group", []uint{c1.ID}))
+	assertStatus(t, status, http.StatusCreated, raw)
+	groupModels := mustDecode[modelGroupResp](t, raw).Models
+	if len(groupModels) != 1 {
+		t.Fatalf("group models = %+v", groupModels)
+	}
+	repID := groupModels[0].ID
+
+	groupRows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "create", ResourceType: "provider_model_group", ResourceID: repID,
+	})
+	if len(groupRows) != 1 {
+		t.Fatalf("group audit rows = %d, want 1", len(groupRows))
+	}
+	if groupRows[0].ResourceName != "openai/audit-group" {
+		t.Errorf("group resource_name = %q, want openai/audit-group", groupRows[0].ResourceName)
+	}
+
+	effective := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	priceBody := map[string]any{
+		"effective_at": effective, "currency": "USD", "peak_hours": "{}",
+		"base": map[string]any{
+			"input_nanos": "1", "output_nanos": "2", "cache_read_nanos": "0", "cache_write_nanos": "0",
+		},
+		"rates": []map[string]any{},
+	}
+	groupPricesPath := "/admin/provider-model-groups/" + itoa(repID) + "/prices"
+	status, raw = doRequest(t, srv, http.MethodPost, groupPricesPath, adminToken, priceBody)
+	assertStatus(t, status, http.StatusCreated, raw)
+
+	status, raw = doRequest(t, srv, http.MethodGet, "/admin/provider-models/"+itoa(repID)+"/prices", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	priceID := mustDecode[priceListResp](t, raw).Prices[0].ID
+	if priceID == 0 {
+		t.Fatalf("created group price id = 0")
+	}
+
+	createPriceRows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "create", ResourceType: "provider_model_group_price", ResourceID: repID,
+	})
+	if len(createPriceRows) != 1 {
+		t.Fatalf("group price create audit rows = %d, want 1", len(createPriceRows))
+	}
+	priceChange := auditChangeByField(t, decodeAuditChanges(t, createPriceRows[0]), "price_id")
+	if priceChange["after"] != float64(priceID) {
+		t.Errorf("price_id change = %+v, want %d", priceChange, priceID)
+	}
+
+	correctPath := groupPricesPath + "/" + itoa(priceID) + "/correct"
+	status, raw = doRequest(t, srv, http.MethodPost, correctPath, adminToken, map[string]any{
+		"peak_hours": "{}",
+		"base": map[string]any{
+			"input_nanos": "3", "output_nanos": "4", "cache_write_nanos": "0", "cache_read_nanos": "0",
+		},
+		"rates": []map[string]any{},
+	})
+	assertStatus(t, status, http.StatusOK, raw)
+
+	correctRows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "correct", ResourceType: "provider_model_group_price", ResourceID: repID,
+	})
+	if len(correctRows) != 1 {
+		t.Fatalf("group price correct audit rows = %d, want 1", len(correctRows))
+	}
+	correctChanges := decodeAuditChanges(t, correctRows[0])
+	if change := auditChangeByField(t, correctChanges, "price_id"); change["after"] != float64(priceID) {
+		t.Errorf("price_id correct change = %+v, want after %d", change, priceID)
+	}
+	if change := auditChangeByField(t, correctChanges, "base"); change["before"] == nil || change["after"] == nil {
+		t.Errorf("base change = %+v, want before and after", change)
+	}
+
+	status, raw = doRequest(t, srv, http.MethodDelete, groupPricesPath+"/"+itoa(priceID), adminToken, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+
+	deleteRows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "delete", ResourceType: "provider_model_group_price", ResourceID: repID,
+	})
+	if len(deleteRows) != 1 {
+		t.Fatalf("group price delete audit rows = %d, want 1", len(deleteRows))
+	}
+	deleteChange := auditChangeByField(t, decodeAuditChanges(t, deleteRows[0]), "price_id")
+	if deleteChange["before"] != float64(priceID) {
+		t.Errorf("price_id delete change = %+v, want before %d", deleteChange, priceID)
+	}
+
+	status, raw = doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups/"+itoa(repID)+"/variants", adminToken,
+		map[string]any{"credential_id": c2.ID})
+	assertStatus(t, status, http.StatusCreated, raw)
+	variant := mustDecode[struct {
+		Model modelResp `json:"model"`
+	}](t, raw).Model
+
+	variantRows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "create", ResourceType: "provider_model", ResourceID: variant.ID,
+	})
+	if len(variantRows) != 1 {
+		t.Fatalf("variant audit rows = %d, want 1", len(variantRows))
+	}
+	if variantRows[0].ResourceName != variant.ModelName {
+		t.Errorf("variant resource_name = %q, want %q", variantRows[0].ResourceName, variant.ModelName)
+	}
+}
+
+// TestAuditServiceTargetUpdate 断言更新服务模型关联边时记录目标资源与实际变化字段。
+func TestAuditServiceTargetUpdate(t *testing.T) {
+	withStrategies(t)
+	srv, store, token := newAdminServer(t)
+	svc := createServiceModelBody(t, srv, token, serviceModelBody("svc-audit"))
+	upA := createModel(t, srv, token, "up-audit-a", model.ModelTypeOpenAI)
+
+	base := "/admin/service-models/" + itoa(svc.ID) + "/targets"
+	status, body := doRequest(t, srv, http.MethodPost, base, token, map[string]any{
+		"provider_model_id": upA,
+		"priority":          10,
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	target := mustDecode[serviceModelTargetResp](t, body)
+
+	status, body = doRequest(t, srv, http.MethodPut, base+"/"+itoa(target.ID), token, map[string]any{
+		"priority": 1,
+		"enabled":  false,
+	})
+	assertStatus(t, status, http.StatusOK, body)
+
+	rows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+		Action: "update", ResourceType: "service_model_target", ResourceID: target.ID,
+	})
+	if len(rows) != 1 {
+		t.Fatalf("target update audit rows = %d, want 1", len(rows))
+	}
+	changes := decodeAuditChanges(t, rows[0])
+	priority := auditChangeByField(t, changes, "priority")
+	if priority["before"] != float64(10) || priority["after"] != float64(1) {
+		t.Errorf("priority change = %+v, want 10 -> 1", priority)
+	}
+	enabled := auditChangeByField(t, changes, "enabled")
+	if enabled["before"] != true || enabled["after"] != false {
+		t.Errorf("enabled change = %+v, want true -> false", enabled)
 	}
 }
