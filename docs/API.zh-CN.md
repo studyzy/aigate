@@ -1859,6 +1859,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
       "service_model_id": 2,
       "model": "glm-5.1",
       "provider": "zhipu",
+      "agent": "dsh",
       "prompt_tokens": 120,
       "completion_tokens": 40,
       "total_tokens": 160,
@@ -1878,6 +1879,8 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 }
 ```
 
+`agent` 是从请求 `User-Agent` 归一化出的智能体标识（例如 `codex`、`dsh`，或 `curl` 这类产品 token）：取 User-Agent 首个产品 token，转小写并截断到 64 字节，已知家族（`codex*` 变体与 `deepseek-harness`/`dsh`）分别归一为 `codex` 与 `dsh`。该字段出现前的历史行，以及没有可识别产品 token 的请求，取值为空串 `""`。
+
 两者的错误：日期 / `group_by` / id 过滤非法返回 `400`；数据库错误返回 `500`。
 
 #### GET /admin/usage/export
@@ -1889,8 +1892,8 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 | `format` | string | `csv`（默认）或 `json`；其余取值返回 `400 format must be csv or json`。 |
 | `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | 语义同 `/admin/usage/logs`。 |
 
-- `format=csv` → `text/csv` 附件，首行为表头（`id,api_key_id,user_id,group_id,provider_model_id,service_model_id,model,provider,prompt_tokens,completion_tokens,total_tokens,prompt_cache_read_tokens,prompt_cache_write_tokens,status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at`）。
-- `format=json` → `{"logs": [ … ]}` 流式输出，行对象与 `logs` 一致（含 `cost_vendor_nanos`、`cost_platform_nanos` 与 `currency`）。
+- `format=csv` → `text/csv` 附件，首行为表头（`id,api_key_id,user_id,group_id,provider_model_id,service_model_id,model,provider,agent,prompt_tokens,completion_tokens,total_tokens,prompt_cache_read_tokens,prompt_cache_write_tokens,status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at`）。
+- `format=json` → `{"logs": [ … ]}` 流式输出，行对象与 `logs` 一致（含 `agent`、`cost_vendor_nanos`、`cost_platform_nanos` 与 `currency`）。
 
 两种格式里的金额都是**整数纳元**的十进制数字串（CSV 列与 JSON 字段同名），单位与两列含义见 §3.10。
 
@@ -1905,15 +1908,16 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
-| `group_by` | string | `date`（默认）、`model`、`key`、`user`、`group`、`endpoint` 或 `status_code`。 |
+| `group_by` | string | `date`（默认）、`model`、`key`、`user`、`group`、`endpoint`、`agent` 或 `status_code`。 |
 | `start` / `end` | string | `YYYY-MM-DD`，按业务时区解释；`end` 含当日整天；都不传则不限日期；非法日期或 `start > end` 返回 `400`。 |
 | `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | 可选精确过滤；参数出现即过滤，所以显式 `0` 也生效（`group_id=0` 表示未分组，`service_model_id=0` 表示未解析下游模型的流量）；出现但非合法非负整数返回 `400`。 |
 | `endpoint` | string | 可选精确过滤；参数出现即过滤，`endpoint=` 匹配空串（无法归类的流量）。 |
+| `agent` | string | 可选精确过滤，值为按 `/admin/usage/logs` 同样规则从请求 `User-Agent` 归一化出的智能体。仅允许与 `group_by=agent` 或 `group_by=date` 组合（两者均可再带 `endpoint`），且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用，其他组合返回 `400`。参数出现即过滤，`agent=` 匹配未知智能体（空串）；与 `group_by=date` 组合时得到该智能体的按日走势。 |
 | `sort` | string | `cost`（默认）、`requests`、`tokens`、`success_rate` 或 `dimension`；`date` 与 `status_code` 固定升序。 |
 | `order` | string | `asc` 或 `desc`（默认）。 |
 | `limit` / `offset` | integer | `limit` 默认 50（上限 500），`offset` 默认 0；两者只影响 `rows`。 |
 
-表选择（单表回答，不支持跨类过滤；如 `group_by=key` 同时带 `group_id` 等组合返回 `400`）：`date` 单独或仅带 `endpoint` 读 `daily_usage_keys`；`date` 带一类实体过滤读该实体日表；`model`/`key`/`user`/`group` 各读其日表；`endpoint` 聚合 `daily_usage_keys`；`status_code` 读 `daily_usage_errors`（仅失败请求）。`totals` 与 `row_count` 始终覆盖完整过滤集合。按 `success_rate` 排序时无请求的行按 `0` 计。
+表选择（单表回答，不支持跨类过滤；如 `group_by=key` 同时带 `group_id` 等组合返回 `400`）：`date` 单独或仅带 `endpoint` 读 `daily_usage_keys`；`date` 带 `agent`（可再带 `endpoint`）读 `daily_usage_agents`；`date` 带一类实体过滤读该实体日表；`model`/`key`/`user`/`group` 各读其日表；`endpoint` 聚合 `daily_usage_keys`；`status_code` 读 `daily_usage_errors`（仅失败请求）。`totals` 与 `row_count` 始终覆盖完整过滤集合。按 `success_rate` 排序时无请求的行按 `0` 计。
 
 ```json
 {
@@ -1954,7 +1958,9 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 }
 ```
 
-每行只包含 `group_by` 选中的维度字段：按日期为 `date`；按模型为 `provider_model_id` 与 `service_model_id`；按密钥为 `api_key_id`；按用户为 `user_id`；按分组为 `group_id`；按端点为 `endpoint`；按状态码为 `date`、`endpoint` 与 `status_code`。未选中的维度字段省略；选中的维度即使值为 `0` 或 `""` 也显式序列化，不省略。`status_code` 的行只有 `date`、`endpoint`、`status_code` 与 `request_count`，其 `totals` 只有 `request_count`。`coverage_start` 是所查数据表的最早日期，无数据时为 `null`。`cost_platform_nanos` 是结算币种纳元的十进制字符串；本接口不返回模型币种。
+每行只包含 `group_by` 选中的维度字段：按日期为 `date`；按模型为 `provider_model_id` 与 `service_model_id`；按密钥为 `api_key_id`；按用户为 `user_id`；按分组为 `group_id`；按智能体为 `agent`；按端点为 `endpoint`；按状态码为 `date`、`endpoint` 与 `status_code`。未选中的维度字段省略；选中的维度即使值为 `0` 或 `""` 也显式序列化，不省略。`status_code` 的行只有 `date`、`endpoint`、`status_code` 与 `request_count`，其 `totals` 只有 `request_count`。`coverage_start` 是所查数据表的最早日期，无数据时为 `null`。`cost_platform_nanos` 是结算币种纳元的十进制字符串；本接口不返回模型币种。
+
+`GET /admin/usage/dashboard?group_by=agent` 返回形如 `{"agent": "dsh", …指标}` 的行（未知智能体为 `agent: ""`）；`GET /admin/usage/dashboard?group_by=date&agent=dsh` 返回该智能体的按日走势（行内不带 `agent` 字段）。
 
 ### 3.7 全局设置
 

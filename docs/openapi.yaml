@@ -3079,6 +3079,16 @@ paths:
             允许空串：`endpoint=` 表示匹配空串（无法归类的流量）。不设 minimum。
           schema:
             type: string
+        - name: agent
+          in: query
+          required: false
+          description: |
+            智能体精确过滤（来自请求 User-Agent 的归一化标识，如 `codex`、`dsh`）。
+            仅允许与 `group_by=agent` 或 `group_by=date` 组合（均可再带 `endpoint`），
+            且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用；其他组合返回 400。
+            参数出现即过滤：`agent=` 匹配无法识别（空串）的流量。
+          schema:
+            type: string
         - name: sort
           in: query
           required: false
@@ -4282,10 +4292,12 @@ components:
       required: false
       description: |
         聚合维度，缺省 `date`。与 `usage/summary` 的 `GroupBy` 独立，额外支持
-        `endpoint` 与 `status_code`。
+        `endpoint`、`agent` 与 `status_code`。`agent` 按请求 User-Agent 归一化出的
+        客户端智能体聚合；`group_by=date` 可与 `agent` 过滤组合，得到单个智能体的
+        按日走势。
       schema:
         type: string
-        enum: [date, model, key, user, group, endpoint, status_code]
+        enum: [date, model, key, user, group, endpoint, agent, status_code]
         default: date
     StartDate:
       name: start
@@ -6958,6 +6970,11 @@ components:
           description: 解析命中的上游模型 ID
         provider:
           type: string
+        agent:
+          type: string
+          description: |
+            从请求 User-Agent 归一化出的客户端智能体标识（如 `codex`、`dsh`）；
+            无法识别以及该字段出现前的历史行为空串。
         prompt_tokens:
           type: integer
         completion_tokens:
@@ -6989,7 +7006,7 @@ components:
         created_at:
           type: string
           format: date-time
-      required: [id, api_key_id, user_id, group_id, provider_model_id, service_model_id, model, provider, prompt_tokens, completion_tokens, total_tokens, status_code, latency, currency, cost_vendor_nanos, cost_platform_nanos, created_at]
+      required: [id, api_key_id, user_id, group_id, provider_model_id, service_model_id, model, provider, agent, prompt_tokens, completion_tokens, total_tokens, status_code, latency, currency, cost_vendor_nanos, cost_platform_nanos, created_at]
 
     UsageLogs:
       type: object
@@ -7012,7 +7029,8 @@ components:
       description: |
         Dashboard 聚合行。维度字段只出现 `group_by` 选中的维度：按日期或状态码含
         `date`；按模型含 `provider_model_id` 与 `service_model_id`；按密钥含
-        `api_key_id`；按用户含 `user_id`；按分组含 `group_id`；按端点含 `endpoint`。
+        `api_key_id`；按用户含 `user_id`；按分组含 `group_id`；按智能体含 `agent`；
+        按端点含 `endpoint`。
         未选中的维度字段不序列化；选中的维度即使取值为 0 或空串也显式序列化（不省略）。
         `status_code` 行只有 `date`、`endpoint`、`status_code` 与 `request_count`。
       properties:
@@ -7038,6 +7056,9 @@ components:
         endpoint:
           type: string
           description: 仅 `group_by=endpoint` 或 `group_by=status_code` 时出现；空串表示无法归类的流量
+        agent:
+          type: string
+          description: 仅 `group_by=agent` 时出现；空串表示无法识别的 Agent
         status_code:
           type: integer
           description: 仅 `group_by=status_code` 时出现，为失败请求的 HTTP 状态码
@@ -7121,7 +7142,7 @@ components:
       properties:
         group_by:
           type: string
-          enum: [date, model, key, user, group, endpoint, status_code]
+          enum: [date, model, key, user, group, endpoint, agent, status_code]
         platform_currency:
           type: string
           description: 结算币种（取自 `settings.platform_currency`）

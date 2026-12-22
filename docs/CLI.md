@@ -223,7 +223,7 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `usage export` | `GET /admin/usage/export` | `--format`, `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
 | `usage logs` | `GET /admin/usage/logs` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
 | `usage summary` | `GET /admin/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
-| `usage dashboard` | `GET /admin/usage/dashboard` | `--group-by`, `--start`, `--end`, `--provider-model-id`, `--service-model-id`, `--api-key-id`, `--user-id`, `--group-id`, `--endpoint`, `--sort`, `--order`, `--limit`, `--offset` |
+| `usage dashboard` | `GET /admin/usage/dashboard` | `--group-by`, `--start`, `--end`, `--provider-model-id`, `--service-model-id`, `--api-key-id`, `--user-id`, `--group-id`, `--endpoint`, `--agent`, `--sort`, `--order`, `--limit`, `--offset` |
 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` | `--page`, `--page-size` |
 | `calendar list` | `GET /admin/billing-calendar` | `--year` |
 | `rates list` | `GET /admin/currency-rates` | `--from`, `--to` |
@@ -250,6 +250,7 @@ Key points:
   `request-logs list` and `guardrail-runs list`.
 - `--format` appears only on `usage export`.
 - `--endpoint` / `--sort` / `--order` / `--limit` / `--offset` appear only on `usage dashboard`; `--limit` defaults to 50 (max 500) and `--offset` to 0.
+- `--agent` appears only on `usage dashboard`; it filters by the agent normalized from the request `User-Agent` (e.g. `codex`, `dsh`) and is accepted only with `--group-by agent` or `--group-by date` (either may also take `--endpoint`); other combinations return 400. `--agent ""` matches unknown agents.
 - `--provider-model-id` and `--service-model-id` are the two model dimensions that replaced
   the retired `--ai-model-id` filter: the former selects by the upstream deployment
   (`ai_model` row with `model_type='up'`), the latter by the downstream name a caller requested

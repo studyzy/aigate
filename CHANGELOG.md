@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Usage agent dimension.** Usage detail rows and CSV exports (`GET /admin/usage/logs`,
+  `GET /admin/usage/export`) now carry an `agent` field (CSV column right after
+  `provider`) normalized from the request `User-Agent` (leading product token,
+  lowercased; `codex*` variants become `codex`, `deepseek-harness`/`dsh` become `dsh`;
+  empty when unrecognized or for historical rows). `GET /admin/usage/dashboard` gains
+  `group_by=agent` and an `agent` filter accepted with `group_by=agent` or
+  `group_by=date` (either may also combine with `endpoint`; other combinations return
+  400), backed by the new `daily_usage_agents` daily aggregate table. `aigatectl usage
+  dashboard` gains `--agent`, and the WebUI usage page adds an Agents tab (no "view logs"
+  drill-down) and an Agent column in request logs. MySQL upgrades must run
+  `sql/20261222-usage-agent.sql` before upgrading the binary.
+
 ## [0.3.0] - 2026-12-21
 
 ### Added

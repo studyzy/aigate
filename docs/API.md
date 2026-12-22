@@ -1949,6 +1949,7 @@ Per-request usage details, newest first. Accepts the same time-range and id filt
       "service_model_id": 2,
       "model": "glm-5.1",
       "provider": "zhipu",
+      "agent": "dsh",
       "prompt_tokens": 120,
       "completion_tokens": 40,
       "total_tokens": 160,
@@ -1968,6 +1969,12 @@ Per-request usage details, newest first. Accepts the same time-range and id filt
 }
 ```
 
+`agent` is the client agent normalized from the request `User-Agent` (for example
+`codex`, `dsh`, or a plain product token such as `curl`): the leading product token,
+lowercased and truncated to 64 bytes, with known families (`codex*` variants and
+`deepseek-harness`/`dsh`) collapsed to `codex` and `dsh`. Rows written before this
+field existed, and requests without a recognizable product token, carry `""`.
+
 Errors on both: `400` for an invalid date, `group_by`, or id filter; `500` on a database error.
 
 #### GET /admin/usage/export
@@ -1979,8 +1986,8 @@ Streams usage details (the same fields as `/admin/usage/logs`) as a downloadable
 | `format` | string | `csv` (default) or `json`. Anything else returns `400 format must be csv or json`. |
 | `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | Same semantics as `/admin/usage/logs`. |
 
-- `format=csv` → `text/csv` attachment with a header row (`id,api_key_id,user_id,group_id,provider_model_id,service_model_id,model,provider,prompt_tokens,completion_tokens,total_tokens,prompt_cache_read_tokens,prompt_cache_write_tokens,status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at`).
-- `format=json` → `{"logs": [ … ]}` streamed with the same row objects as `logs` (`cost_vendor_nanos`, `cost_platform_nanos` and `currency` included).
+- `format=csv` → `text/csv` attachment with a header row (`id,api_key_id,user_id,group_id,provider_model_id,service_model_id,model,provider,agent,prompt_tokens,completion_tokens,total_tokens,prompt_cache_read_tokens,prompt_cache_write_tokens,status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at`).
+- `format=json` → `{"logs": [ … ]}` streamed with the same row objects as `logs` (`agent`, `cost_vendor_nanos`, `cost_platform_nanos` and `currency` included).
 
 Money amounts are **integer nanos** encoded as decimal digit strings in both formats (the CSV columns and JSON fields have the same names) — see §3.10 for the unit and the meaning of the two columns.
 
@@ -1998,11 +2005,12 @@ Per-dimension usage dashboard query. Only counted, quota-eligible requests (incl
 | `start` / `end` | string | `YYYY-MM-DD`, interpreted in the business timezone; `end` includes the whole day; omitting both means no date bound; an invalid date or `start > end` returns `400`. |
 | `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | Optional exact filters; presence matters, so explicit `0` is a filter too (`group_id=0` = ungrouped, `service_model_id=0` = traffic without a resolved downstream model). A non-negative-integer value is required (`400` otherwise). |
 | `endpoint` | string | Optional exact filter; presence matters, so `endpoint=` matches the empty endpoint (unclassified traffic). |
+| `agent` | string | Optional exact filter for the agent normalized from the request `User-Agent` (same normalization as `/admin/usage/logs`). Accepted only with `group_by=agent` or `group_by=date` (either may also carry `endpoint`) and cannot be combined with the model/key/user/group id filters; other combinations return `400`. Presence matters, so `agent=` matches unknown agents (empty string). With `group_by=date` it yields that agent's daily trend. |
 | `sort` | string | `cost` (default), `requests`, `tokens`, `success_rate`, or `dimension`. `date` and `status_code` are always ascending. |
 | `order` | string | `asc` or `desc` (default). |
 | `limit` / `offset` | integer | `limit` defaults to 50 (max 500), `offset` defaults to 0; both affect `rows` only. |
 
-Table selection (one table answers each query; cross-class filters such as `group_by=key` with `group_id` return `400`): `date` alone or with `endpoint` reads `daily_usage_keys`; `date` with one entity filter reads that entity's daily table; `model`/`key`/`user`/`group` read their own table; `endpoint` aggregates `daily_usage_keys`; `status_code` reads `daily_usage_errors` (failed requests only). `totals` and `row_count` always cover the full filtered set. When sorting by `success_rate`, rows without requests count as `0`.
+Table selection (one table answers each query; cross-class filters such as `group_by=key` with `group_id` return `400`): `date` alone or with `endpoint` reads `daily_usage_keys`; `date` with `agent` (optionally with `endpoint`) reads `daily_usage_agents`; `date` with one entity filter reads that entity's daily table; `model`/`key`/`user`/`group` read their own table; `endpoint` aggregates `daily_usage_keys`; `status_code` reads `daily_usage_errors` (failed requests only). `totals` and `row_count` always cover the full filtered set. When sorting by `success_rate`, rows without requests count as `0`.
 
 ```json
 {
@@ -2043,7 +2051,9 @@ Table selection (one table answers each query; cross-class filters such as `grou
 }
 ```
 
-Rows carry only the dimension field(s) selected by `group_by`: `date` for `date`; `provider_model_id` and `service_model_id` for `model`; `api_key_id` for `key`; `user_id` for `user`; `group_id` for `group`; `endpoint` for `endpoint`; and `date`, `endpoint`, `status_code` for `status_code`. Unselected dimension fields are omitted, and a selected dimension whose value is `0` or `""` is still serialized explicitly rather than omitted. `status_code` rows carry only `date`, `endpoint`, `status_code`, and `request_count`; their totals carry only `request_count`. `coverage_start` is the earliest date in the queried table, `null` when there is no data. `cost_platform_nanos` is a decimal string in settlement-currency nanos; the model currency is not returned here.
+Rows carry only the dimension field(s) selected by `group_by`: `date` for `date`; `provider_model_id` and `service_model_id` for `model`; `api_key_id` for `key`; `user_id` for `user`; `group_id` for `group`; `agent` for `agent`; `endpoint` for `endpoint`; and `date`, `endpoint`, `status_code` for `status_code`. Unselected dimension fields are omitted, and a selected dimension whose value is `0` or `""` is still serialized explicitly rather than omitted. `status_code` rows carry only `date`, `endpoint`, `status_code`, and `request_count`; their totals carry only `request_count`. `coverage_start` is the earliest date in the queried table, `null` when there is no data. `cost_platform_nanos` is a decimal string in settlement-currency nanos; the model currency is not returned here.
+
+`GET /admin/usage/dashboard?group_by=agent` returns rows shaped `{"agent": "dsh", …metrics}` (with `agent: ""` for unknown agents), and `GET /admin/usage/dashboard?group_by=date&agent=dsh` returns that agent's daily trend (the rows carry no `agent` field).
 
 ### 3.7 Settings
 
