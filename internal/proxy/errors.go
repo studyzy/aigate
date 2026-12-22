@@ -31,6 +31,7 @@ const (
 	msgStreamNotSupported  = "streaming not supported by server"
 	msgUpstreamConnect     = "failed to connect to LLM backend"
 	msgGlobalQuotaExceeded = "Global token quota exceeded"
+	msgGroupQuotaExceeded  = "Group token quota exceeded"
 	msgModelQuotaExceeded  = "Model daily token quota exceeded"
 	msgUserQuotaExceeded   = "User token quota exceeded"
 	msgKeyQuotaExceeded    = "Key token quota exceeded"
