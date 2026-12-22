@@ -236,10 +236,10 @@ curl -sS "$BASE/admin/credentials" \
        "secrets": [{"key": "Authorization", "value": "Bearer <upstream-api-key>"}]}'
 
 # 2) Register an upstream provider model that references the credential.
-#    `model_type` picks the adapter:
-#    - openai-completions: url is the OpenAI-compatible base URL; the gateway
-#      appends only /chat/completions (e.g. OpenAI ".../v1", Zhipu ".../api/paas/v4")
-#    - anthropic-messages: url is the host (the gateway appends /v1/messages)
+#    `protocol_types` is the protocol list; the three chat protocols may be
+#    combined and share one base URL (a trailing `/` or `/v1` is trimmed):
+#    openai-completions / openai-responses / anthropic-messages.
+#    Other protocols (embeddings, images, rerank, ...) are single-element lists.
 curl -sS "$BASE/admin/provider-models" \
   -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
   -d '{
@@ -248,7 +248,7 @@ curl -sS "$BASE/admin/provider-models" \
         "model_name": "GLM-5.1",
         "url": "https://open.bigmodel.cn/api/paas/v4",
         "credential_id": 1,
-        "model_type": "openai-completions"
+        "protocol_types": ["openai-completions"]
       }'
 
 # 3) Create a downstream service model (the public name clients send) and

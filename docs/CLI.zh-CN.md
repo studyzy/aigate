@@ -277,7 +277,7 @@ cat credential.json | aigatectl credentials create --data -     # 或从 stdin �
 > 进程列表看到。**含敏感字段的请求体——`provider-models discover` / `probe-protocols` 的一次性 `api_key`、
 > 凭据 `secrets`（`secret_value`）、导入数据里的明文 `token`、webhook `secret`——必须用
 > `--data @file` 或 `--data -`，绝不能放 argv。** 上游模型已不再保存 `api_key`，
-> 只通过 `credential_id` 引用凭据；仅 `discover` 接收一次性明文且不落库。
+> 只通过 `credential_id` 引用凭据；仅 `discover` 与 `probe-protocols` 接收一次性明文且不落库。
 > CLI 不检测请求体内容，是否走文件/stdin 由调用方负责。同理，凭据只从环境变量读取，
 > 不提供 `--token`。
 

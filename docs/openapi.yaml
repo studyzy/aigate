@@ -5344,10 +5344,11 @@ components:
               只接受 Cohere 兼容的 `query` + `documents` 请求，响应只回显顶层 `model`）
         mode:
           type: string
-          enum: [chat, embedding, decisions, rerank]
+          enum: [chat, embedding, decisions, image, rerank]
           readOnly: true
           description: |
-            只读模型类型，由 `protocol_types` 的协议族派生（`openai-embeddings` → `embedding`；
+            只读模型类型，由 `protocol_types` 的协议族派生（`openai-images` → `image`；
+            `openai-embeddings` → `embedding`；
             `cohere-rerank` → `rerank`；`openai-decisions` / `systemone` → `decisions`；
             其余含未知协议 → `chat`）。
             与 `GET /v1/models` 的 `mode` 同源同值。
@@ -7493,12 +7494,12 @@ components:
           description: '`down` 行恒为空串（协议值只写在 `up` 行）。'
         mode:
           type: string
-          enum: [chat, embedding, decisions, rerank]
+          enum: [chat, embedding, decisions, image, rerank]
           readOnly: true
           description: |
             只读模型类型，由 `ai_model_targets` 中**直接指向 up 行**的候选协议族派生，与 `GET /v1/models` 的
             `mode` 同源同值，按写死优先级 image > embedding > rerank > decisions > chat：
-            任一嵌入候选 → `embedding`；否则任一重排候选（`cohere-rerank`）→ `rerank`；
+            任一生图候选（`openai-images`）→ `image`；否则任一嵌入候选 → `embedding`；否则任一重排候选（`cohere-rerank`）→ `rerank`；
             否则任一决策候选（含 chat+decision 混合）→ `decisions`；其余（含无候选、只有递归 down 候选）→ `chat`。
             递归 down 候选不参与，
             disabled 标记与作用域**不作为过滤条件**（不排除候选）；混合候选按优先级只给单一值。

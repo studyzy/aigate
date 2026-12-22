@@ -5,6 +5,32 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### ⚠️ Breaking
+
+**Provider protocols are stored as a JSON array, with no compatibility for old bare-string
+rows.** `ai_model.protocol_type` now holds a JSON string array (for example
+`["anthropic-messages","openai-completions"]`; `down` rows stay `""`). A legacy bare-string
+value is ignored on read, so the row does not enter any candidate set; rebuild the database from
+the updated `sql/init.sql` when upgrading.
+
+- **Admin API.** Model create/update/list, model-group and import payloads use the
+  `protocol_types` array instead of the scalar `model_type` field; empty, unknown, duplicate-only
+  and mixed-family arrays are rejected. Upstream `discover` keeps its scalar `model_type` probe
+  parameter.
+- **Data plane.** Forwarding selects a protocol from the row's list for each ingress; the three
+  chat protocols share one base URL, with a trailing `/` or `/v1` trimmed before joining.
+
+### Added
+
+- **Provider protocol endpoint probing.** New `POST /admin/provider-models/probe-protocols`
+  sends `POST {}` once to the Responses, Messages and Chat endpoints and returns per-endpoint
+  `supported` / `status` / `error` with the confirmed protocols in priority order. A new CLI
+  command `aigatectl provider-models probe-protocols` wraps it, and the provider drawer probes
+  automatically when the URL and credential are set (it does not overwrite manually selected
+  protocols; "Re-probe" forces the result back in).
+
 ## [0.3.0] - 2026-12-21
 
 ### Added

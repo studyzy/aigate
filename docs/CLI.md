@@ -292,7 +292,7 @@ cat credential.json | aigatectl credentials create --data -     # or read from s
 > `api_key` of `provider-models discover` / `probe-protocols`, credential `secrets` (`secret_value`), import
 > plaintext `token` values, or webhook `secret` — must use `--data @file` or `--data -`;
 > never put them in argv.** Provider models no longer carry a stored `api_key`: they
-> reference `credential_id`, and only `discover` takes a one-shot plaintext key that is
+> reference `credential_id`, and only `discover` and `probe-protocols` take a one-shot plaintext key that is
 > never persisted. The CLI does not inspect body contents, so choosing file/stdin is the
 > caller's responsibility. Likewise, credentials come only from the environment; there is
 > no `--token` flag.

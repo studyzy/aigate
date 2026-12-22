@@ -1132,7 +1132,7 @@ curl -X PUT http://127.0.0.1:8080/admin/provider-models/1 \
 
 重排模型（`cohere-rerank`）发送一次最小 `/rerank` 请求（`query: "hello"`、`documents: ["world"]`、`top_n: 1`），响应须为合法 JSON 且 `results` 非空才算成功（`reply` 为 `rerank ok`）；这是真实上游调用，**可能产生上游费用**。
 
-**探测结果一律以 HTTP `200` 返回**，成功/失败体现在 body 的 `ok`：
+**探测完成时以 HTTP `200` 返回**，成功/失败体现在 body 的 `ok`：
 
 | Body | 含义 |
 |------|------|
@@ -1160,7 +1160,7 @@ curl -X PUT http://127.0.0.1:8080/admin/provider-models/1 \
 `network_unreachable`。上游密钥从凭据首条 header 密钥实时解析；解析失败属服务端配置问题，
 按 `500` 返回而非探测结果。
 
-仅路径 id 非法（`400`）与模型不存在（`404`）走统一错误体。
+路径 id 非法（`400`）、模型不存在（`404`）与凭据/密钥解析失败（`500`）走统一错误体。
 
 | 状态码 | 条件 |
 |--------|------|
@@ -1184,7 +1184,7 @@ curl -X PUT http://127.0.0.1:8080/admin/provider-models/1 \
 
 两种密钥来源都是可选的；同时给时以 `api_key` 为准。当 `api_key` 为空且 `credential_id` 为 `0`（或未传）时，以匿名请求上游 `/models`，不发送 `Authorization` 头。
 
-返回沿用连通性探测的口径：一律 HTTP `200`，成功/失败体现在 body：
+返回沿用连通性探测的口径：探测完成时返回 HTTP `200`，成功/失败体现在 body：
 
 | Body | 含义 |
 |------|------|
@@ -1235,14 +1235,14 @@ OpenAI / Anthropic / Gemini 的老形状，把各路别名归一到这一套字�
 | `5xx`、网络错误、超时或 SSRF 拦截 | `false` | 非空英文原因 | 该端点探测失败 |
 | 其它状态码（如 `400`、`401`、`429`） | `true` | 空 | 端点存在；鉴权或参数不影响支持判定 |
 
-返回一律 HTTP `200`，body：
+探测完成后返回 HTTP `200`（入参非法返回 `400`，凭据不存在返回 `404`），body：
 
 ```json
 {
   "protocols": ["openai-responses", "anthropic-messages", "openai-completions"],
   "results": [
     {"protocol": "openai-responses", "supported": true, "status": 401},
-    {"protocol": "anthropic-messages", "supported": false, "error": "upstream returned status 500"},
+    {"protocol": "anthropic-messages", "supported": false, "status": 500, "error": "upstream returned status 500"},
     {"protocol": "openai-completions", "supported": false}
   ]
 }

@@ -1161,7 +1161,7 @@ Probe an upstream with a minimal request — one user message asking the model t
 
 The probe is dispatched by the model's protocol family. For an image model (`openai-images`) it degrades to a `/v1/models` **reachability check** only: no real image-generation request is sent and no real billing is incurred. On success `reply` is the fixed text `reachability check only: /v1/models responded, this does not guarantee image generation will succeed` — **connectivity for an image model is a reachability check and does not mean the model can generate images**. For a rerank model (`cohere-rerank`) it sends a minimal real `/rerank` request (`query: "hello"`, `documents: ["world"]`, `top_n: 1`); success requires valid JSON with a non-empty `results` array (`reply` is `rerank ok`), and the probe may incur upstream charges. Other families keep their existing probe.
 
-**The probe result is always returned with HTTP `200`**; success or failure lives in the body's `ok` field:
+**A completed probe returns HTTP `200`**; success or failure lives in the body's `ok` field:
 
 | Body | Meaning |
 |------|---------|
@@ -1189,7 +1189,7 @@ A 2xx response alone is not treated as success: the body must parse into a non-e
 
 The outbound request uses the same SSRF protection as the data plane: a private/loopback upstream is allowed by default; start with `-allow-private-upstreams=false` for strict mode, which blocks it and classifies the failure as `network_unreachable`. The upstream key is resolved live from the credential's first header secret; a resolution failure is a server-configuration error and returns `500` rather than a probe result.
 
-Only an invalid path id (`400`) and a missing model (`404`) use the standard error envelope.
+An invalid path id (`400`), a missing model (`404`), and a credential/secret resolution failure (`500`) use the standard error envelope.
 
 | Status | Condition |
 |--------|-----------|
@@ -1213,7 +1213,7 @@ Request body:
 
 Both key sources are optional. `api_key` wins when both are present. When `api_key` is empty and `credential_id` is `0` (or omitted), the request is sent anonymously to the upstream `/models` endpoint without an `Authorization` header.
 
-The result follows the connectivity convention — always HTTP `200`, with success or failure in the body:
+The result follows the connectivity convention — HTTP `200` when discovery completes, with success or failure in the body:
 
 | Body | Meaning |
 |------|---------|
@@ -1268,14 +1268,14 @@ Endpoint verdicts:
 | `5xx`, network error, timeout or SSRF rejection | `false` | non-empty English reason | This endpoint failed to probe |
 | Any other status (e.g. `400`, `401`, `429`) | `true` | empty | Endpoint exists; auth or parameters do not affect support |
 
-The response is always HTTP `200` with a body such as:
+A completed probe returns HTTP `200` (invalid input returns `400`; a missing credential returns `404`) with a body such as:
 
 ```json
 {
   "protocols": ["openai-responses", "anthropic-messages", "openai-completions"],
   "results": [
     {"protocol": "openai-responses", "supported": true, "status": 401},
-    {"protocol": "anthropic-messages", "supported": false, "error": "upstream returned status 500"},
+    {"protocol": "anthropic-messages", "supported": false, "status": 500, "error": "upstream returned status 500"},
     {"protocol": "openai-completions", "supported": false}
   ]
 }
