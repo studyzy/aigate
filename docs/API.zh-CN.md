@@ -1954,7 +1954,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 }
 ```
 
-维度字段（`date`、`provider_model_id`、`service_model_id`、`api_key_id`、`user_id`、`group_id`、`endpoint`、`status_code`）始终显式序列化（输出 `0` 或 `""`，不省略）。`status_code` 的行与 `totals` 只有 `request_count`。`coverage_start` 是所查数据表的最早日期，无数据时为 `null`。`cost_platform_nanos` 是结算币种纳元的十进制字符串；本接口不返回模型币种。
+每行只包含 `group_by` 选中的维度字段：按日期为 `date`；按模型为 `provider_model_id` 与 `service_model_id`；按密钥为 `api_key_id`；按用户为 `user_id`；按分组为 `group_id`；按端点为 `endpoint`；按状态码为 `date`、`endpoint` 与 `status_code`。未选中的维度字段省略；选中的维度即使值为 `0` 或 `""` 也显式序列化，不省略。`status_code` 的行只有 `date`、`endpoint`、`status_code` 与 `request_count`，其 `totals` 只有 `request_count`。`coverage_start` 是所查数据表的最早日期，无数据时为 `null`。`cost_platform_nanos` 是结算币种纳元的十进制字符串；本接口不返回模型币种。
 
 ### 3.7 全局设置
 
@@ -2419,7 +2419,9 @@ API 里所有金额都是**整数纳元**（字段后缀 `_nanos`），1 纳元 
   `pricing_period` 为 `""`（关闭峰谷计价）时保持 `""`。
 - 平台金额按行上记录的 `fx_rate_micros` 折算（`0` 保持 `0`；同币种 `1e6` 等价于不折算）。
 - 日聚合按每条重算行的新旧差额增量更新已有 `daily_usage_summaries` 行（仅
-  `count_toward_quota=true` 且 `total_tokens > 0` 的行；不新增聚合行）。
+  `count_toward_quota=true` 且 `total_tokens > 0` 的行；不新增聚合行）；同一平台金额
+  差额也会增量更新已有四张派生日报表 `daily_usage_models`、`daily_usage_keys`、
+  `daily_usage_users`、`daily_usage_groups` 的行（缺失的历史派生行跳过，不补插）。
 - 写入 `ai_model_price_corrections` 审计行：规范化前后快照 JSON、`affected_usage_count`、
   `skipped_upstream_count`、`corrected_at`；审计只追加，不随价目/模型删除而删除。
 - 纠错事务提交后，handler 先失效该模型缓存，再在独立事务中执行提交后重同步：重新读取

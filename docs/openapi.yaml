@@ -1365,7 +1365,9 @@ paths:
         `pricing_period` 非空的行按新调度与当前计费日历在 `created_at` 重判，原 `""`
         保持 `""`；平台金额按记录的 `fx_rate_micros` 折算（`0` 保持 `0`）；按新旧差额
         增量更新已存在的 `daily_usage_summaries` 行（仅 `count_toward_quota=true` 且
-        `total_tokens > 0` 的行，不新增聚合行）；写入
+        `total_tokens > 0` 的行，不新增聚合行）；同一平台金额差额也会增量更新已存在的
+        四张派生日报表 `daily_usage_models`、`daily_usage_keys`、`daily_usage_users`、
+        `daily_usage_groups` 的行（缺失的历史派生行跳过，不补插）；写入
         `ai_model_price_corrections` 审计行（规范化前后快照 JSON、重算条数、跳过条数、
         `corrected_at`）。任一步失败整体回滚；提交后立即失效该模型的计价缓存。提交后还会
         在独立事务中执行一次重同步：重读快照并补扫纠错期间并发落库的自算行，仅更新金额或
@@ -7007,12 +7009,15 @@ components:
     UsageDashboardRow:
       type: object
       description: |
-        Dashboard 聚合行。维度字段按 `group_by` 只出现对应字段，但始终显式序列化
-        （0 或空串不省略）。`status_code` 行只有 `request_count`。
+        Dashboard 聚合行。维度字段只出现 `group_by` 选中的维度：按日期或状态码含
+        `date`；按模型含 `provider_model_id` 与 `service_model_id`；按密钥含
+        `api_key_id`；按用户含 `user_id`；按分组含 `group_id`；按端点含 `endpoint`。
+        未选中的维度字段不序列化；选中的维度即使取值为 0 或空串也显式序列化（不省略）。
+        `status_code` 行只有 `date`、`endpoint`、`status_code` 与 `request_count`。
       properties:
         date:
           type: string
-          description: 仅 `group_by=date` 时出现，固定 `YYYY-MM-DD` 字符串
+          description: 仅 `group_by=date` 或 `group_by=status_code` 时出现，固定 `YYYY-MM-DD` 字符串
         provider_model_id:
           type: integer
           format: uint
@@ -7031,9 +7036,10 @@ components:
           description: 0 表示未分组
         endpoint:
           type: string
-          description: 端点路径；空串表示无法归类的流量
+          description: 仅 `group_by=endpoint` 或 `group_by=status_code` 时出现；空串表示无法归类的流量
         status_code:
           type: integer
+          description: 仅 `group_by=status_code` 时出现，为失败请求的 HTTP 状态码
         request_count:
           type: integer
           format: int64

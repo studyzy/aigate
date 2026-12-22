@@ -2043,7 +2043,7 @@ Table selection (one table answers each query; cross-class filters such as `grou
 }
 ```
 
-Dimension fields (`date`, `provider_model_id`, `service_model_id`, `api_key_id`, `user_id`, `group_id`, `endpoint`, `status_code`) are always serialized explicitly (0 or `""` rather than omitted). `status_code` rows and totals carry only `request_count`. `coverage_start` is the earliest date in the queried table, `null` when there is no data. `cost_platform_nanos` is a decimal string in settlement-currency nanos; the model currency is not returned here.
+Rows carry only the dimension field(s) selected by `group_by`: `date` for `date`; `provider_model_id` and `service_model_id` for `model`; `api_key_id` for `key`; `user_id` for `user`; `group_id` for `group`; `endpoint` for `endpoint`; and `date`, `endpoint`, `status_code` for `status_code`. Unselected dimension fields are omitted, and a selected dimension whose value is `0` or `""` is still serialized explicitly rather than omitted. `status_code` rows carry only `date`, `endpoint`, `status_code`, and `request_count`; their totals carry only `request_count`. `coverage_start` is the earliest date in the queried table, `null` when there is no data. `cost_platform_nanos` is a decimal string in settlement-currency nanos; the model currency is not returned here.
 
 ### 3.7 Settings
 
@@ -2543,6 +2543,9 @@ after commit:
   currency `1e6` is equivalent to no conversion).
 - Applies each recalculated row's delta to existing `daily_usage_summaries` rows (only rows
   with `count_toward_quota=true` and `total_tokens > 0`; no new summary rows are created).
+- The same platform-amount delta also updates existing derived daily rows in
+  `daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, and `daily_usage_groups`;
+  missing historical derived rows are skipped, not inserted.
 - Appends an `ai_model_price_corrections` audit row with normalized before/after snapshot
   JSON, `affected_usage_count`, `skipped_upstream_count`, and `corrected_at`; the audit is
   append-only and is not deleted with the price or model.
