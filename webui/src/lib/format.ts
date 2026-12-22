@@ -58,6 +58,36 @@ export function formatNanos(nanos: string, currency: string): string {
   const text = nanosToInput(negative ? text0.slice(1) : text0);
   const [whole, fraction = ""] = text.split(".");
   const amount = whole + "." + fraction.padEnd(2, "0");
+  return formatCurrencyAmount(amount, negative, code);
+}
+
+/**
+ * formatNanosCompact 把纳元字符串渲染成看板用的紧凑金额：千分位、最少 2 位小数、最多 4 位小数；
+ * 极小非零金额（四舍五入到 4 位后为 0）保留原有精度，避免显示成 0.00。
+ */
+export function formatNanosCompact(nanos: string, currency: string): string {
+  const code = currency.trim().toUpperCase();
+  const text0 = nanos.trim();
+  const negative = text0.startsWith("-");
+  const digits = negative ? text0.slice(1) : text0;
+  const value = /^\d+$/.test(digits) ? BigInt(digits) : 0n;
+  const rounded = (value + 50_000n) / 100_000n;
+  let amount: string;
+  if (rounded === 0n && value > 0n) {
+    const [whole, fraction = ""] = nanosToInput(value.toString()).split(".");
+    amount = withThousands(whole) + "." + fraction.padEnd(2, "0");
+  } else {
+    const [whole, fraction = ""] = nanosToInput((rounded * 100_000n).toString()).split(".");
+    amount = withThousands(whole) + "." + fraction.padEnd(2, "0");
+  }
+  return formatCurrencyAmount(amount, negative, code);
+}
+
+function withThousands(whole: string): string {
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function formatCurrencyAmount(amount: string, negative: boolean, code: string): string {
   const sign = negative ? "-" : "";
   const symbol = CURRENCY_SYMBOLS[code];
   if (symbol) return sign + symbol + amount;

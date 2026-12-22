@@ -75,6 +75,20 @@ const mockApi = vi.hoisted(() => {
         });
       }
       if (groupBy === "model" && !modelFilter) {
+        if (params.get("limit") === "5") {
+          return Promise.resolve({
+            group_by: "model",
+            platform_currency: "CNY",
+            row_count: 3,
+            coverage_start: "2026-12-01",
+            totals: { request_count: 5, success_count: 4, failure_count: 1, prompt_tokens: 400, prompt_cache_read_tokens: 100, total_tokens: 460, cost_platform_nanos: "2000000000" },
+            rows: [
+              { provider_model_id: 11, service_model_id: 21, request_count: 5, success_count: 4, failure_count: 1, total_tokens: 460, cost_platform_nanos: "2000000000" },
+              { provider_model_id: 12, service_model_id: 21, request_count: 2, success_count: 1, failure_count: 1, total_tokens: 120, cost_platform_nanos: "100000000" },
+              { provider_model_id: 99, service_model_id: 0, request_count: 1, total_tokens: 10, cost_platform_nanos: "0" },
+            ],
+          });
+        }
         return Promise.resolve({
           group_by: "model",
           platform_currency: "CNY",
@@ -259,6 +273,9 @@ describe("UsagePage dashboard", () => {
     expect(dashboardCalls.filter((path) => path.includes("group_by=key&sort=cost&order=desc&limit=5"))).toHaveLength(1);
 
     expect(screen.getByTestId("usage-total-cost").textContent).toBe("¥4.00");
+    expect(screen.getByRole("button", { name: /Service A · Mock A/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Service A · Mock B/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Model #99/ })).toBeTruthy();
     expect(screen.getByText("80%")).toBeTruthy();
     expect(screen.getByText("25%")).toBeTruthy();
     expect(screen.getByText("3")).toBeTruthy();
@@ -375,7 +392,7 @@ describe("UsagePage dashboard", () => {
   it("selects the model from overview Top 5 via URL filters", async () => {
     renderPage();
 
-    const modelButton = await screen.findByRole("button", { name: /Service A/ });
+    const modelButton = await screen.findByRole("button", { name: /Service A · Mock A/ });
     fireEvent.click(modelButton);
 
     await waitFor(() => {
