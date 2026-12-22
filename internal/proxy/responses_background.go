@@ -88,6 +88,8 @@ type responsesBackgroundRequest struct {
 	rateLimit *rateLimitState
 	// endpoint 是请求命中的数据面端点；后台 ctx 与原请求脱离后仍需携带它记账。
 	endpoint string
+	// agent 是请求 User-Agent 解析出的客户端 Agent；与 endpoint 同理，需跨 ctx 携带记账。
+	agent string
 }
 
 // SetResponseBackgroundTimeout 配置 background:true 的后台执行超时（-response-background-timeout）。
@@ -213,6 +215,9 @@ func (h *Handler) runResponseBackground(bg *responsesBackgroundRequest) {
 	defer cancel()
 	if bg.endpoint != "" {
 		ctx = withEndpoint(ctx, bg.endpoint)
+	}
+	if bg.agent != "" {
+		ctx = withAgent(ctx, bg.agent)
 	}
 	// 结算点靠 ctx 找到租约状态（logUsage 有约 30 处调用点，不改签名）；
 	// 中途提前返回（行没了 / 已取消 / 读行失败）时由兜底全额退回未结算租约。

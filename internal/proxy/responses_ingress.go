@@ -492,6 +492,7 @@ func (h *Handler) startResponsesBackground(
 		customHeaders:  upstreamHeaders(r, resolved),
 		rateLimit:      rateLimitStateFromContext(r.Context()),
 		endpoint:       endpointFromContext(r.Context()),
+		agent:          agentFromContext(r.Context()),
 	}
 	if err := h.startResponseBackground(bg); err != nil {
 		slog.Error("create background response state failed", "error", err, "model", resolved.ModelID)
