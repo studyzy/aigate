@@ -8,7 +8,7 @@ import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { Card, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
-import { formatNanos, formatNumber, todayISO } from "@/lib/format";
+import { formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
 
 type Range = "today" | "7d" | "30d";
 
@@ -80,7 +80,12 @@ export function DashboardPage() {
     const service = serviceModelNames.get(row.service_model_id ?? 0);
     if (service) return service;
     const provider = providerModelNames.get(row.provider_model_id ?? 0);
-    return provider ?? "#" + (row.provider_model_id ?? 0);
+    return provider ?? t("dashboard.unnamedModel", { id: row.provider_model_id ?? 0 });
+  };
+  const modelDetail = (row: UsageSummaryRow): string => {
+    const service = serviceModelNames.get(row.service_model_id ?? 0);
+    const provider = providerModelNames.get(row.provider_model_id ?? 0);
+    return service && provider && service !== provider ? provider : "";
   };
 
   const userNameByID = useMemo(() => {
@@ -98,6 +103,16 @@ export function DashboardPage() {
     .slice()
     .sort((a, b) => b.total_tokens - a.total_tokens)
     .slice(0, 5);
+  const topModelLabels = topModels.map(modelLabel);
+  const topModelLabelCounts = new Map<string, number>();
+  topModelLabels.forEach((label) => topModelLabelCounts.set(label, (topModelLabelCounts.get(label) ?? 0) + 1));
+  const topModelDisplayLabel = (row: UsageSummaryRow, index: number): string => {
+    const label = topModelLabels[index];
+    if ((topModelLabelCounts.get(label) ?? 0) <= 1) return label;
+    const detail = modelDetail(row);
+    if (detail) return label + " · " + detail;
+    return label + " (#" + (row.provider_model_id ?? 0) + ":" + (row.service_model_id ?? 0) + ")";
+  };
 
   const loading = summary.isLoading || models.isLoading || serviceModels.isLoading || keys.isLoading || users.isLoading;
   const failed =
@@ -132,13 +147,17 @@ export function DashboardPage() {
         />
       ) : (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
             <Card title={t("dashboard.requests")} value={formatNumber(totals.requests)} />
             <Card title={t("dashboard.tokens")} value={formatNumber(totals.tokens)} />
             <Card title={t("dashboard.models")} value={formatNumber(serviceModels.data?.service_models.length ?? 0)} />
             <Card title={t("dashboard.keys")} value={formatNumber(keys.data?.keys.length ?? 0)} />
             {/* 本期花费：结算币金额在记账时已统一，按日期维度聚合可直接求和。 */}
-            <Card title={t("dashboard.cost")} value={formatNanos(summary.data?.total_cost_platform_nanos ?? "0", summary.data?.platform_currency ?? "")} valueTestId="dashboard-cost" />
+            <Card
+              title={t("dashboard.cost")}
+              value={formatNanosCompact(summary.data?.total_cost_platform_nanos ?? "0", summary.data?.platform_currency ?? "")}
+              valueTestId="dashboard-cost"
+            />
           </div>
 
           <div className="rounded-xl border border-line bg-surface p-4">
@@ -165,12 +184,12 @@ export function DashboardPage() {
                 <p className="text-sm text-slate-500">{t("common.empty")}</p>
               ) : (
                 <ul className="divide-y divide-line text-sm">
-                  {topModels.map((row) => (
+                  {topModels.map((row, index) => (
                     <li
                       key={(row.service_model_id ?? 0) + ":" + (row.provider_model_id ?? 0)}
                       className="flex items-center justify-between py-2"
                     >
-                      <span>{modelLabel(row)}</span>
+                      <span>{topModelDisplayLabel(row, index)}</span>
                       <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens)}</span>
                     </li>
                   ))}
@@ -186,7 +205,9 @@ export function DashboardPage() {
                 <ul className="divide-y divide-line text-sm">
                   {topUsers.map((row) => (
                     <li key={row.user_id} className="flex items-center justify-between py-2">
-                      <span>{userNameByID.get(row.user_id ?? 0) ?? "#" + row.user_id}</span>
+                      <span>
+                        {userNameByID.get(row.user_id ?? 0) ?? t("dashboard.unnamedUser", { id: row.user_id ?? 0 })}
+                      </span>
                       <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens)}</span>
                     </li>
                   ))}

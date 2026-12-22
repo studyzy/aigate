@@ -259,6 +259,8 @@ export const zhCN: Record<MessageKey, string> = {
   "dashboard.trend": "请求与 token 趋势",
   "dashboard.topModels": "模型 Top",
   "dashboard.topUsers": "用户 Top",
+  "dashboard.unnamedModel": "模型 #{id}",
+  "dashboard.unnamedUser": "用户 #{id}",
   "dashboard.emptyTitle": "还没有流量",
   "dashboard.emptyHint": "先为调用方要发送的模型名建一个模型服务，接上上游，再签发一把绑定它的密钥。",
   "usage.summary": "汇总",

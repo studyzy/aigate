@@ -258,6 +258,8 @@ export const en = {
   "dashboard.trend": "Requests and tokens",
   "dashboard.topModels": "Top models",
   "dashboard.topUsers": "Top users",
+  "dashboard.unnamedModel": "Model #{id}",
+  "dashboard.unnamedUser": "User #{id}",
   "dashboard.emptyTitle": "No traffic yet",
   "dashboard.emptyHint": "Create a model service for the name your callers will send, point it at an upstream, then issue a key bound to it.",
   "usage.summary": "Summary",
