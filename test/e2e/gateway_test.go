@@ -87,7 +87,8 @@ func startGateway(t *testing.T, bin, dsn string) *gatewayProcess {
 
 // startGatewayAt 在指定端口启动网关。自定义端口必须落在端口池内：绝不能落到 8080，否则会与
 // 本机常驻的 AIGate 服务抢端口，用例可能打到别人的实例上。
-func startGatewayAt(t *testing.T, bin, dsn string, port int) *gatewayProcess {
+// extra 追加额外启动 flag（如 -metrics-public=true），不传时与 startGateway 行为一致。
+func startGatewayAt(t *testing.T, bin, dsn string, port int, extra ...string) *gatewayProcess {
 	t.Helper()
 	if port < gatewayPortMin || port > gatewayPortMax {
 		t.Fatalf("gateway port %d is outside the e2e port pool [%d, %d]", port, gatewayPortMin, gatewayPortMax)
@@ -96,7 +97,7 @@ func startGatewayAt(t *testing.T, bin, dsn string, port int) *gatewayProcess {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 
 	out := &syncBuffer{}
-	cmd := exec.Command(bin,
+	args := []string{
 		"-addr", addr,
 		"-db-type", dbType(),
 		"-db-dsn", dsn,
@@ -109,7 +110,9 @@ func startGatewayAt(t *testing.T, bin, dsn string, port int) *gatewayProcess {
 		// 之后的 flag（如 -master-key）会被静默忽略。
 		"-allow-private-upstreams=true",
 		"-master-key", e2eMasterKey,
-	)
+	}
+	args = append(args, extra...)
+	cmd := exec.Command(bin, args...)
 	// 隔离监听与库相关环境变量：即使外部 export 了 AIGATE_ADDR（例如指向 8080）也不会覆盖 -addr；
 	// AIGATE_DB_DSN 则作为进程环境标记，供 run.sh 的兜底清理精确定位仍连着测试库的网关进程。
 	cmd.Env = append(os.Environ(), "AIGATE_ADDR="+addr, "AIGATE_DB_DSN="+dsn)
