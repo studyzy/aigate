@@ -310,7 +310,10 @@ Alerts are evaluated against the site-wide 5m window only; per-model rule filter
 (`model` / `provider_model`) are not supported and such a config is rejected at
 startup with `model filter is not supported`. `slow_request` is detected on the
 request path with an atomic flag, but its event is emitted by the 10s evaluation
-tick (after the same leader election), so delivery lags by at most one tick.
+tick (after the same leader election): in single-instance/normal cases delivery
+lags by at most one tick; in cluster mode, if the rule's leader lock is still
+held, the hit is kept locally and emitted on the first tick after the lock is
+released — never lost, but the delay can be longer.
 
 ## Secret encryption
 
