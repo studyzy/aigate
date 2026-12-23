@@ -5,7 +5,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,6 +63,7 @@ vi.mock("@/lib/api", () => ({
         rows: [
           row({ user_id: 41, total_tokens: 800 }),
           row({ user_id: 99, total_tokens: 100 }),
+          row({ user_id: 55, total_tokens: 950 }),
         ],
       });
     }
@@ -96,6 +97,9 @@ vi.mock("@/lib/api", () => ({
     }
     if (path === "/admin/users") {
       return Promise.resolve({ users: [{ id: 41, username: "admin" }] });
+    }
+    if (path === "/admin/projects") {
+      return Promise.resolve({ projects: [{ id: 55, name: "Gamma" }] });
     }
     return Promise.resolve({});
   }),
@@ -143,5 +147,19 @@ describe("DashboardPage", () => {
     expect(screen.getByText("codebuddy-code")).toBeTruthy();
     expect(container.querySelector('[data-brand-icon="codex"]')).toBeTruthy();
     expect(container.querySelector('[data-brand-icon="codebuddy"]')).toBeTruthy();
+  });
+
+  it("adds a projects KPI and top projects card while keeping projects out of top users", async () => {
+    renderPage();
+
+    expect((await screen.findByTestId("dashboard-cost")).textContent).toBe("¥2.2307");
+    expect(screen.getByText("Projects")).toBeTruthy();
+    expect(screen.getByText("Top projects")).toBeTruthy();
+    expect(screen.getByText("Gamma")).toBeTruthy();
+
+    const topUsers = screen.getByText("Top users").closest("div") as HTMLElement;
+    expect(within(topUsers).queryByText("Gamma")).toBeNull();
+    expect(within(topUsers).getByText("admin")).toBeTruthy();
+    expect(within(topUsers).getByText("User #99")).toBeTruthy();
   });
 });

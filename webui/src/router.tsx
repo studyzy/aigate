@@ -34,6 +34,9 @@ const UsersPage = lazy(() =>
 const GroupsPage = lazy(() =>
   import("./pages/groups").then((m) => ({ default: m.GroupsPage })),
 );
+const ProjectsPage = lazy(() =>
+  import("./pages/projects").then((m) => ({ default: m.ProjectsPage })),
+);
 const SettingsPage = lazy(() =>
   import("./pages/settings").then((m) => ({ default: m.SettingsPage })),
 );
@@ -88,6 +91,7 @@ export const router = createBrowserRouter(
             { path: "keys", element: page(KeysPage) },
             { path: "users", element: page(UsersPage) },
             { path: "groups", element: page(GroupsPage) },
+            { path: "projects", element: page(ProjectsPage) },
             { path: "settings", element: page(SettingsPage) },
             { path: "webhooks", element: page(WebhooksPage) },
             { path: "import", element: page(ImportPage) },

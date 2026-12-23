@@ -997,7 +997,7 @@ response body still carries the upstream usage verbatim. Setting
 
 ## 3. Admin plane
 
-All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin`. Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|webhook|service model|target> id`. A missing target yields `404 <model|credential|key|user|group|webhook|service model|target> not found`.
+All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin`. Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`. A missing target yields `404 <model|credential|key|user|group|project|webhook|service model|target> not found`.
 
 See "Authentication failures" in the appendix for `401` vs `403` semantics.
 
@@ -1844,7 +1844,7 @@ Response `200 OK` — the key object with a fresh one-time `token`.
 
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
 
-Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`) and the user plane. A user with `type=project` is a project identity used only for quota, rate and concurrency attribution: it is created without a usable access token (no `token` field, `api_token_prefix` stays empty) and cannot be rotated.
+Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`) and the user plane. Project principals (`type=project`) live in the same `users` table but are managed through the `/admin/projects` endpoints below; the endpoints in this section only list and write normal users.
 
 User objects returned by the API:
 
@@ -1852,7 +1852,7 @@ User objects returned by the API:
 |-------|------|-------|
 | `id` | integer | Server-assigned. |
 | `username` | string | |
-| `type` | string | `user` (default) or `project`. A `project` user cannot have the `admin` role. |
+| `type` | string | Always `user` on the user endpoints; project rows are served by `/admin/projects` (see Projects below). |
 | `role` | string | `admin` or `user`. |
 | `group_id` | integer | `0` when unset. |
 | `api_token_prefix` | string | Display prefix. |
@@ -1862,14 +1862,14 @@ User objects returned by the API:
 | `tpm_limit` | integer | User-wide tokens per minute (`0` = unlimited). |
 | `max_parallel_requests` | integer | User-wide maximum concurrent in-flight requests (`0` = unlimited). |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
-| `token` | string | **Only** present in the create and rotate responses. Omitted for `project` users. |
+| `token` | string | **Only** present in the create and rotate responses. |
 
 #### POST /admin/users
 
 | Field | Type | Required | Default | Notes |
 |-------|------|----------|---------|-------|
 | `username` | string | no | `""` | |
-| `type` | string | no | `user` | `user` or `project`. `project` with `role=admin` returns `400 project user cannot have admin role`. |
+| `type` | string | no | `user` | `user` only; any other value (including `project`) returns `400 type must be user`. Create projects with `POST /admin/projects`. |
 | `role` | string | no | `user` | Must be `admin` or `user`. |
 | `group_id` | integer | no | `0` | |
 | `enabled` | bool | no | `true` | |
@@ -1885,17 +1885,17 @@ curl -X POST http://127.0.0.1:8080/admin/users \
   -d '{"username": "alice", "role": "user", "group_id": 0}'
 ```
 
-Response `201 Created` — a user object whose `token` holds the one-time plaintext (`gk-…`); without `token` (and with an empty `api_token_prefix`) when `type=project`.
+Response `201 Created` — a user object whose `token` holds the one-time plaintext (`gk-…`).
 
 | Status | Condition |
 |--------|-----------|
 | 201 | Created. |
-| 400 | Invalid JSON; invalid `role`; invalid `type` (`type must be user or project`); `project` with `role=admin`; invalid `token_quota_rules`; negative limits. |
+| 400 | Invalid JSON; invalid `role`; `type` other than empty/`user` (`type must be user`); invalid `token_quota_rules`; negative limits. |
 | 500 | Database error. |
 
 #### GET /admin/users
 
-Response `200 OK`:
+Response `200 OK`; only normal users (`type=user`) are returned — project rows are excluded:
 
 ```json
 {"users": [ /* user objects, without token */ ]}
@@ -1918,14 +1918,17 @@ Partial update.
 | `tpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | `>= 0`; `0` = unlimited. Negative → `400 max_parallel_requests must not be negative`. |
 
-`type` is immutable on update: it cannot be changed, and a `project` user cannot be promoted to
-`admin` (`400 project user cannot have admin role`).
+`type` is immutable on update (a `type` field in the body is ignored). The endpoints in this
+section only operate on normal users: an id that names a project row returns `404 user not found`
+(and an id that names no row does too).
 
 Response `200 OK` — the updated user object (no `token`). `404 user not found` when absent.
 
 #### DELETE /admin/users/{id}
 
 Deletes the user and cascades to that user's keys and their bindings. Historical usage logs are retained.
+An id that names a project row returns `404 user not found`; delete projects through
+`DELETE /admin/projects/{id}`.
 
 Response `200 OK`:
 
@@ -1935,10 +1938,82 @@ Response `200 OK`:
 
 #### POST /admin/users/{id}/rotate
 
-Issues a new access token and invalidates the old one immediately. A `project` user cannot rotate
-tokens (`400 project does not support token rotation`).
+Issues a new access token and invalidates the old one immediately. Only normal users can rotate;
+an id that names a project row returns `404 user not found`.
 
 Response `200 OK` — the user object with a fresh one-time `token`.
+
+#### Projects
+
+Projects are quota, rate-limit and concurrency principals stored in the same `users` table as
+`type=project` rows (`role=user`, no usable access token, cannot be rotated). Data-plane keys belong
+to a project through `api_keys.user_id` = the project `id`, exactly as for a user. The endpoints
+below are the only management surface for them: `/admin/users` neither lists nor accepts projects.
+Deleting a project cascades to its keys and their bindings; historical usage logs are retained.
+
+Project objects returned by the API (they omit `token`, `api_token_prefix`, `role` and `type`):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | integer | Server-assigned; also the `user_id` of the project's keys. |
+| `name` | string | Maps to `users.username`. |
+| `group_id` | integer | `0` when unset. |
+| `enabled` | bool | Whether the project is enabled (stored on `users.enabled`). |
+| `token_quota_rules` | string | Per-project budget rule JSON; `""` means unconfigured (fall back to group member default rules, then `settings.default_token_quota_rules`). |
+| `rpm_limit` | integer | Project-wide requests per minute (`0` = unlimited). |
+| `tpm_limit` | integer | Project-wide tokens per minute (`0` = unlimited). |
+| `max_parallel_requests` | integer | Project-wide maximum concurrent in-flight requests (`0` = unlimited). |
+| `created_at` / `updated_at` | string | RFC 3339 timestamps. |
+
+##### GET /admin/projects
+
+Response `200 OK`; only `type=project` rows, ordered by ascending `id`:
+
+```json
+{"projects": [ /* project objects */ ]}
+```
+
+There is no single-project read endpoint.
+
+##### POST /admin/projects
+
+| Field | Type | Required | Default | Notes |
+|-------|------|----------|---------|-------|
+| `name` | string | yes | — | Trimmed; empty or whitespace-only → `400 name is required`. |
+| `group_id` | integer | no | `0` | |
+| `enabled` | bool | no | `true` | |
+| `token_quota_rules` | string | no | `""` | Omitted/empty = unconfigured. Otherwise a valid rule JSON array (validated and normalised). |
+| `rpm_limit` | integer | no | `0` | Negative → `400 rpm_limit must not be negative`. |
+| `tpm_limit` | integer | no | `0` | Negative → `400 tpm_limit must not be negative`. |
+| `max_parallel_requests` | integer | no | `0` | Negative → `400 max_parallel_requests must not be negative`. |
+
+`type` and `role` in the body are ignored: project rows are always `type=project`, `role=user`, and
+never receive a usable access token (no `token` is returned and `api_token_prefix` stays empty).
+
+Response `201 Created` — the created project object.
+
+##### PUT /admin/projects/{id}
+
+Partial update of `name`, `group_id`, `enabled`, `token_quota_rules` (`""` clears it), `rpm_limit`,
+`tpm_limit` and `max_parallel_requests`, with the same validation as create.
+
+Response `200 OK` — the updated project object. `400 invalid project id` for a non-numeric or zero id;
+`404 project not found` when the id is absent **or names a normal user** (the two APIs never cross
+over).
+
+##### DELETE /admin/projects/{id}
+
+Deletes the project, cascades to that project's keys and their bindings, and retains historical usage
+logs.
+
+Response `200 OK`:
+
+```json
+{"ok": true}
+```
+
+`400 invalid project id` for a non-numeric or zero id; `404 project not found` when the id is absent
+or names a normal user.
 
 ### 3.5 Groups
 

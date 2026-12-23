@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import type {
   ApiKey,
   DashboardGroupBy,
+  Project,
   ProviderModel,
   ServiceModel,
   UsageDashboardResponse,
@@ -192,6 +193,7 @@ export function UsagePage() {
   });
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => api<{ keys: ApiKey[] }>("/admin/keys") });
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<{ users: User[] }>("/admin/users") });
+  const projects = useQuery({ queryKey: ["projects"], queryFn: () => api<{ projects: Project[] }>("/admin/projects") });
   const groups = useQuery({
     queryKey: ["groups"],
     queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups"),
@@ -216,6 +218,7 @@ export function UsagePage() {
   (keys.data?.keys ?? []).forEach((k) => keyNames.set(k.id, k.name));
   const userNames = new Map<number, string>();
   (users.data?.users ?? []).forEach((u) => userNames.set(u.id, u.username));
+  (projects.data?.projects ?? []).forEach((p) => userNames.set(p.id, p.name));
   const groupNames = new Map<number, string>();
   (groups.data?.user_groups ?? []).forEach((g) => groupNames.set(g.id, g.name));
 

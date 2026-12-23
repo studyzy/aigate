@@ -14,6 +14,7 @@
 | cursor | cursor.svg | cursor | https://asvg.app/assets/svg/cursor/cursor-logomark-color.svg |
 | opencode | opencode.svg | opencode | https://asvg.app/assets/svg/opencode/opencode-logomark-dark.svg |
 | github-copilot | github-copilot.svg | github-copilot | https://asvg.app/assets/svg/github-copilot/github-copilot-logomark-black.svg |
+| pi | pi.svg | Pi (Pi Agent) | https://asvg.app/assets/svg/pi/pi-logomark-mono-on-light.svg |
 | openai | openai.svg | openai | https://asvg.app/assets/svg/openai/openai-logomark-mono.svg |
 | chatgpt | chatgpt.svg | chatgpt | https://asvg.app/assets/svg/chatgpt/chatgpt-logomark-mono.svg |
 | anthropic | anthropic.svg | anthropic | https://asvg.app/assets/svg/anthropic/anthropic-logomark-mono.svg |

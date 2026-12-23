@@ -8,6 +8,7 @@ import iconKimiCode from "@/assets/brands/kimi-code.svg";
 import iconCursor from "@/assets/brands/cursor.svg";
 import iconOpencode from "@/assets/brands/opencode.svg";
 import iconGithubCopilot from "@/assets/brands/github-copilot.svg";
+import iconPi from "@/assets/brands/pi.svg";
 import iconOpenai from "@/assets/brands/openai.svg";
 import iconChatgpt from "@/assets/brands/chatgpt.svg";
 import iconAnthropic from "@/assets/brands/anthropic.svg";
@@ -72,6 +73,7 @@ const icons: Record<string, BrandIcon> = {
   "cursor": { key: "cursor", src: iconCursor },
   "opencode": { key: "opencode", src: iconOpencode },
   "github-copilot": { key: "github-copilot", src: iconGithubCopilot },
+  "pi": { key: "pi", src: iconPi },
   "openai": { key: "openai", src: iconOpenai },
   "chatgpt": { key: "chatgpt", src: iconChatgpt },
   "anthropic": { key: "anthropic", src: iconAnthropic },
@@ -131,6 +133,7 @@ const agentRules: Array<[RegExp, string]> = [
   [/^cursor\b/, "cursor"],
   [/^opencode\b/, "opencode"],
   [/^github-copilot\b/, "github-copilot"],
+  [/^pi\b/, "pi"],
 ];
 
 const modelRules: Array<[RegExp, string]> = [
@@ -147,7 +150,7 @@ const modelRules: Array<[RegExp, string]> = [
   [/seed/, "seed"],
   [/kimi/, "kimi"],
   [/glm|chatglm/, "chatglm"],
-  [/hunyuan/, "hunyuan"],
+  [/hunyuan|\bhy\d/, "hunyuan"],
   [/ernie|wenxin/, "wenxin"],
   [/minimax|abab/, "minimax"],
   [/mimo/, "xiaomi-mimo"],

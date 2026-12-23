@@ -91,6 +91,15 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return users, nil
 }
 
+// ListUsersByType 按类型（user | project）列出用户，按 id 升序。
+func (s *Store) ListUsersByType(ctx context.Context, userType string) ([]User, error) {
+	var users []User
+	if err := s.db.WithContext(ctx).Where("type = ?", userType).Order("id ASC").Find(&users).Error; err != nil {
+		return nil, fmt.Errorf("list users by type: %w", err)
+	}
+	return users, nil
+}
+
 // CountUsersByRole 统计指定角色的用户数。
 func (s *Store) CountUsersByRole(ctx context.Context, role string) (int64, error) {
 	var n int64

@@ -345,6 +345,30 @@ export interface GroupInput {
   global_token_quota_rules?: string;
 }
 
+/** Project 复用 users 表 type=project 的行，Key 通过 user_id 归属项目。 */
+export interface Project {
+  id: ID;
+  name: string;
+  group_id: ID;
+  enabled: boolean;
+  token_quota_rules: string;
+  rpm_limit: number;
+  tpm_limit: number;
+  max_parallel_requests: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectInput {
+  name: string;
+  group_id: ID;
+  enabled: boolean;
+  token_quota_rules: string;
+  rpm_limit: number;
+  tpm_limit: number;
+  max_parallel_requests: number;
+}
+
 export interface Settings {
   default_token_quota_rules: string;
   global_token_quota_rules: string;

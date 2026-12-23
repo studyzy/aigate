@@ -32,6 +32,15 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Added
 
+- **Project management API and CLI.** New `GET/POST /admin/projects` and
+  `PUT/DELETE /admin/projects/{id}` manage the `type='project'` rows of `users` (no schema
+  change). The `Project` object exposes `id`, `name`, `group_id`, `enabled`,
+  `token_quota_rules`, `rpm_limit`, `tpm_limit`, `max_parallel_requests`, `created_at`
+  and `updated_at`; data-plane keys belong to a project through `api_keys.user_id`.
+  Projects never receive a usable token and cannot rotate. `aigatectl projects
+  list/create/update/delete` wrap the four endpoints, and the WebUI gains a Projects page
+  under Access plus a project count KPI and a Top projects ranking on the dashboard;
+  key and usage owner mappings include projects.
 - **Prometheus metrics and built-in threshold alerting.** New `GET /metrics` endpoint
   (admin token by default; `-metrics-public=true` / `AIGATE_METRICS_PUBLIC=true` opens it for
   internal scrapes) exposes nine `aigate_` metrics — requests, duration, inflight, tokens,
@@ -105,6 +114,10 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Changed
 
+- **The user API no longer exposes projects.** `GET /admin/users` lists only `type=user`
+  rows; `POST /admin/users` rejects `type=project` with `400 type must be user`; and
+  update/delete/rotate return `404 user not found` when the id names a project row.
+  Project management moved to `/admin/projects`.
 - **Any `ai_model` can be a routing upstream, recursively.** Service-model candidates may now
   target another service model (`down` row) as well as a provider model (`up` row); every
   ingress family routes through the chain and the deepest candidate set now drives fallback

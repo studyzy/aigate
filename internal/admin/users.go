@@ -42,7 +42,7 @@ type userResponse struct {
 
 type userCreateRequest struct {
 	Username            string  `json:"username"`
-	Type                string  `json:"type"` // user（默认）| project
+	Type                string  `json:"type"` // user（默认）；项目请走 /admin/projects
 	Role                string  `json:"role"`
 	GroupID             uint    `json:"group_id"`
 	Enabled             *bool   `json:"enabled"`
@@ -79,16 +79,8 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, "role must be admin or user")
 			return
 		}
-		userType := req.Type
-		if userType == "" {
-			userType = model.UserTypeUser
-		}
-		if !validUserType(userType) {
-			httpx.WriteError(w, http.StatusBadRequest, "type must be user or project")
-			return
-		}
-		if userType == model.UserTypeProject && role == model.RoleAdmin {
-			httpx.WriteError(w, http.StatusBadRequest, "project user cannot have admin role")
+		if req.Type != "" && req.Type != model.UserTypeUser {
+			httpx.WriteError(w, http.StatusBadRequest, "type must be user")
 			return
 		}
 		if req.RPMLimit < 0 {
@@ -118,14 +110,9 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
-		if userType == model.UserTypeProject {
-			// project 不对外发放 token：哈希保留用于满足唯一索引，明文与前缀丢弃。
-			plain = ""
-			prefix = ""
-		}
 		u := &model.User{
 			Username:            req.Username,
-			Type:                userType,
+			Type:                model.UserTypeUser,
 			Role:                role,
 			GroupID:             req.GroupID,
 			TokenQuotaRules:     rules,
@@ -162,7 +149,7 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 
 func handleListUsers(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		users, err := store.ListUsers(r.Context())
+		users, err := store.ListUsersByType(r.Context(), model.UserTypeUser)
 		if err != nil {
 			writeInternalError(w, err)
 			return
@@ -196,8 +183,8 @@ func handleUpdateUser(store *model.Store) http.HandlerFunc {
 			writeLookupError(w, err, "user")
 			return
 		}
-		if req.Role != nil && *req.Role == model.RoleAdmin && before.Type == model.UserTypeProject {
-			httpx.WriteError(w, http.StatusBadRequest, "project user cannot have admin role")
+		if before.Type != model.UserTypeUser {
+			httpx.WriteError(w, http.StatusNotFound, "user not found")
 			return
 		}
 		// 保护「最后一个启用中的管理员」：降级 / 禁用会让自己永久失去管理面入口。
@@ -271,6 +258,10 @@ func handleDeleteUser(store *model.Store) http.HandlerFunc {
 			writeLookupError(w, err, "user")
 			return
 		}
+		if target.Type != model.UserTypeUser {
+			httpx.WriteError(w, http.StatusNotFound, "user not found")
+			return
+		}
 		// 保护「最后一个启用中的管理员」：删除后管理面将无可用入口（需重启进程重建）。
 		if !guardLastEnabledAdmin(w, r, store, target, true) {
 			return
@@ -321,8 +312,8 @@ func handleRotateUser(store *model.Store) http.HandlerFunc {
 			writeLookupError(w, err, "user")
 			return
 		}
-		if u.Type == model.UserTypeProject {
-			httpx.WriteError(w, http.StatusBadRequest, "project does not support token rotation")
+		if u.Type != model.UserTypeUser {
+			httpx.WriteError(w, http.StatusNotFound, "user not found")
 			return
 		}
 		plain, displayPrefix, err := store.RotateUserToken(r.Context(), id)
@@ -405,9 +396,4 @@ func userUpdateAuditChanges(before, after *model.User) []auditChange {
 		changes = append(changes, auditChange{Field: "max_parallel_requests", Before: before.MaxParallelRequests, After: after.MaxParallelRequests})
 	}
 	return changes
-}
-
-// validUserType 校验用户类型取值（空串表示使用默认 user）。
-func validUserType(userType string) bool {
-	return userType == "" || userType == model.UserTypeUser || userType == model.UserTypeProject
 }
