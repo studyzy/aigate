@@ -23,8 +23,8 @@ const mockApi = vi.hoisted(() => {
     if (path === "/admin/provider-models") {
       return Promise.resolve({
         models: [
-          { id: 11, model_id: "mock-a", model_name: "Mock A", currency: "CNY" },
-          { id: 12, model_id: "mock-b", model_name: "Mock B", currency: "CNY" },
+          { id: 11, provider: "openai", model_id: "gpt-4o", model_name: "Mock A", currency: "CNY" },
+          { id: 12, provider: "anthropic", model_id: "claude-sonnet-4", model_name: "Mock B", currency: "CNY" },
         ],
       });
     }
@@ -200,8 +200,8 @@ const mockApi = vi.hoisted(() => {
             group_id: 51,
             provider_model_id: 11,
             service_model_id: 21,
-            model: "mock-a",
-            provider: "vendor-a",
+            model: "gpt-4o",
+            provider: "openai",
             agent: "codex",
             prompt_tokens: 10,
             completion_tokens: 5,
@@ -260,7 +260,7 @@ describe("UsagePage dashboard", () => {
   });
 
   it("renders overview by default and issues the three overview queries", async () => {
-    renderPage();
+    const { container } = renderPage();
 
     await screen.findByTestId("usage-total-cost");
     await waitFor(() => {
@@ -280,6 +280,8 @@ describe("UsagePage dashboard", () => {
     expect(screen.getByText("25%")).toBeTruthy();
     expect(screen.getByText("3")).toBeTruthy();
     expect(screen.getByText("2")).toBeTruthy();
+    expect(container.querySelector('[data-brand-icon="openai"]')).toBeTruthy();
+    expect(container.querySelector('[data-brand-icon="claude"]')).toBeTruthy();
   });
 
   it("maps legacy group_by=model to Models tab and normalizes the URL", async () => {
@@ -304,6 +306,7 @@ describe("UsagePage dashboard", () => {
 
     const row = (await screen.findByText("Service A")).closest("tr");
     expect(row).toBeTruthy();
+    expect((row as HTMLElement).querySelector('[data-brand-icon="openai"]')).toBeTruthy();
     const expandButton = within(row as HTMLElement).getByRole("button", { name: "Expand" });
     expect(expandButton.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(expandButton);
@@ -365,6 +368,9 @@ describe("UsagePage dashboard", () => {
 
     const row = (await screen.findByText("dsh")).closest("tr");
     expect(row).toBeTruthy();
+    expect((row as HTMLElement).querySelector('[data-brand-icon="deepseek-harness"]')).toBeTruthy();
+    const codexRow = screen.getByText("codex").closest("tr");
+    expect((codexRow as HTMLElement).querySelector('[data-brand-icon="codex"]')).toBeTruthy();
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Expand" }));
 
     await waitFor(() => {
@@ -387,6 +393,8 @@ describe("UsagePage dashboard", () => {
       .map((header) => header.textContent);
     expect(headers.indexOf("Agent")).toBe(headers.indexOf("Provider") + 1);
     expect(within(table).getByText("codex")).toBeTruthy();
+    expect(table.querySelector('[data-brand-icon="codex"]')).toBeTruthy();
+    expect(table.querySelector('[data-brand-icon="openai"]')).toBeTruthy();
   });
 
   it("selects the model from overview Top 5 via URL filters", async () => {

@@ -3,10 +3,12 @@ import { useState } from "react";
 
 import type { UsageLogRow } from "@/api/types";
 import { QueryError } from "@/components/ui/QueryError";
+import { EntityIcon } from "@/components/EntityIcon";
 import { Badge, Button, Spinner } from "@/components/ui/primitives";
 import type { Column } from "@/components/ui/Table";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
 import { formatDateTime, formatLatency, formatNanos, formatNumber } from "@/lib/format";
 
 const PAGE_SIZE = 20;
@@ -57,9 +59,33 @@ export function LogsTab({
 
   const columns: Column<UsageLogRow>[] = [
     { key: "time", header: t("usage.time"), render: (r) => formatDateTime(r.created_at) },
-    { key: "model", header: t("usage.model"), render: (r) => r.model || "—" },
+    {
+      key: "model",
+      header: t("usage.model"),
+      render: (r) =>
+        r.model ? (
+          <span className="inline-flex items-center gap-2">
+            <EntityIcon icon={resolveModelIcon({ provider: r.provider, modelId: r.model, modelName: r.model })} />
+            <span>{r.model}</span>
+          </span>
+        ) : (
+          "—"
+        ),
+    },
     { key: "provider", header: t("usage.provider"), render: (r) => r.provider || "—" },
-    { key: "agent", header: t("usage.agent"), render: (r) => r.agent || "—" },
+    {
+      key: "agent",
+      header: t("usage.agent"),
+      render: (r) =>
+        r.agent ? (
+          <span className="inline-flex items-center gap-2">
+            <EntityIcon icon={resolveAgentIcon(r.agent)} />
+            <span>{r.agent}</span>
+          </span>
+        ) : (
+          "—"
+        ),
+    },
     {
       key: "status",
       header: t("usage.status"),

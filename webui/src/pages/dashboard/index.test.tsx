@@ -69,9 +69,17 @@ vi.mock("@/lib/api", () => ({
     if (path === "/admin/provider-models") {
       return Promise.resolve({
         models: [
-          { id: 11, model_id: "mock-a", model_name: "Mock A", currency: "CNY" },
-          { id: 12, model_id: "mock-a", model_name: "Mock A", currency: "CNY" },
-          { id: 13, model_id: "mock-b", model_name: "Mock B", currency: "CNY" },
+          { id: 11, provider: "openai", model_id: "gpt-4o", model_name: "Mock A", currency: "CNY" },
+          { id: 12, provider: "anthropic", model_id: "claude-sonnet-4", model_name: "Mock A", currency: "CNY" },
+          { id: 13, provider: "deepseek", model_id: "deepseek-chat", model_name: "Mock B", currency: "CNY" },
+        ],
+      });
+    }
+    if (path.startsWith("/admin/usage/dashboard?") && path.includes("group_by=agent")) {
+      return Promise.resolve({
+        rows: [
+          row({ agent: "codex", total_tokens: 420 }),
+          row({ agent: "codebuddy-code", total_tokens: 120 }),
         ],
       });
     }
@@ -115,7 +123,7 @@ describe("DashboardPage", () => {
   });
 
   it("formats spend compactly and disambiguates duplicate model names", async () => {
-    renderPage();
+    const { container } = renderPage();
 
     expect((await screen.findByTestId("dashboard-cost")).textContent).toBe("¥2.2307");
     expect(screen.getByText("Service A (#11:21)")).toBeTruthy();
@@ -123,5 +131,17 @@ describe("DashboardPage", () => {
     expect(screen.getByText("Service B")).toBeTruthy();
     expect(screen.getByText("Model #99")).toBeTruthy();
     expect(screen.getByText("User #99")).toBeTruthy();
+    expect(container.querySelector('[data-brand-icon="openai"]')).toBeTruthy();
+    expect(container.querySelector('[data-brand-icon="claude"]')).toBeTruthy();
+  });
+
+  it("shows top agents with their brand icons", async () => {
+    const { container } = renderPage();
+
+    expect(await screen.findByText("Top agents")).toBeTruthy();
+    expect(screen.getByText("codex")).toBeTruthy();
+    expect(screen.getByText("codebuddy-code")).toBeTruthy();
+    expect(container.querySelector('[data-brand-icon="codex"]')).toBeTruthy();
+    expect(container.querySelector('[data-brand-icon="codebuddy"]')).toBeTruthy();
   });
 });

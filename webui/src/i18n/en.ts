@@ -287,6 +287,7 @@ export const en = {
   "dashboard.cost": "Spend this period",
   "dashboard.trend": "Requests and tokens",
   "dashboard.topModels": "Top models",
+  "dashboard.topAgents": "Top agents",
   "dashboard.topUsers": "Top users",
   "dashboard.unnamedModel": "Model #{id}",
   "dashboard.unnamedUser": "User #{id}",

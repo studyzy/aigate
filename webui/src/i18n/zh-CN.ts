@@ -288,6 +288,7 @@ export const zhCN: Record<MessageKey, string> = {
   "dashboard.cost": "本期花费",
   "dashboard.trend": "请求与 token 趋势",
   "dashboard.topModels": "模型 Top",
+  "dashboard.topAgents": "智能体 Top",
   "dashboard.topUsers": "用户 Top",
   "dashboard.unnamedModel": "模型 #{id}",
   "dashboard.unnamedUser": "用户 #{id}",
