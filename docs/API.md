@@ -120,8 +120,8 @@ service model; the selected candidate is
 chosen by the service model's `routing_strategy` / `routing_strategy_args` (built-ins:
 `decision`, `llm`, `keyword`, `simple-shuffle`, `least-busy`, `latency-based`, `usage-based` and `cost-based`;
 see §3.11). Ties and any strategy error fall back to the first candidate ordered by
-`(priority, upstream_id)`. Priority is only an ordering hint,
-not a hard tier or a uniqueness constraint, so several upstreams may share a priority. The
+`(priority, upstream_id)`. Priority is only an ordering hint, not a hard grouping, and
+several upstreams may share a priority. The
 candidate set is also the fallback chain: when an
 upstream fails after retries and the selected upstream's `compat_options.fallback` is `on`,
 the next candidate is tried (see §3.11 and the `compat_options` table in §2).
@@ -140,8 +140,8 @@ chain that reaches a down candidate resolves it recursively too. The response bo
 
 Three independent switches gate a candidate: the downstream service model row's `enabled`,
 the edge `ai_model_targets.enabled`, and the target `ai_model` row's `enabled`. A disabled
-downstream name is `unknown model`; a disabled upstream inside the matched tier surfaces as
-`no available upstream model for this model`.
+downstream name is `unknown model`; a disabled upstream target in the candidate set surfaces
+as `no available upstream model for this model`.
 
 Upstream credentials are resolved live from the selected candidate's `credential_id` (first
 header secret). A missing, disabled or undecryptable credential is **not** a terminal error:
@@ -1053,7 +1053,7 @@ the next candidate).
 
 Creating an upstream model also ensures an **auto-created service model** for its
 `(provider, model_id)` group, and attaches the group's variants to it as `auto_created=true`
-global target edges (see "Auto-created service models" in §3.11). The same ensure runs when a
+target edges (see "Auto-created service models" in §3.11). The same ensure runs when a
 model group or a new variant is created. Renaming `provider` / `model_id` through
 `PUT /admin/provider-models/{id}` follows the rename rules in §3.11 (the old group keeps its
 auto-created instance while other rows share the old identity; renaming the last row migrates
@@ -2991,7 +2991,7 @@ header, otherwise turn detection does not apply.
 `decision`, `llm`, `keyword`. Strategy names and `routing_strategy_args` field
 names are AIGate's own; the selection semantics follow common routing practice, and the
 configuration is self-contained: there is no `ttl` or `ttft_percentile` parameter,
-`priority` is not a hard tier, and weights are not set on target edges — they live in the
+`priority` is only an ordering hint, and weights are not set on target edges — they live in the
 routing instance's `routing_strategy_args`. All strategies reject unknown fields with `400`
 and have their config normalised on write.
 
@@ -3124,7 +3124,7 @@ created service models have no `auto_key` and are never claimed by this flow.
 - **Non-destructive maintenance.** Once an auto-created instance exists, ensure only adds
   missing `auto_created` edges; it never overwrites an administrator's rename, strategy,
   strategy args, capabilities or `enabled` value, and never creates a duplicate edge when a
-  manual edge already occupies the same four-tuple.
+  manual edge already exists for the same `(service_model_id, provider_model_id)` pair.
 - **Lifecycle.** Renaming an upstream `provider` / `model_id` (single-row
   `PUT /admin/provider-models/{id}`; model-group updates reject changing these fields) updates
   the auto-created attachment as follows. If other rows still share the old identity, the old

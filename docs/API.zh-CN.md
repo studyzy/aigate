@@ -121,8 +121,8 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 下游服务模型从 `ai_model_targets` 关联边取**候选集**：取该下游名的全部启用候选边；由下游名的 `routing_strategy` /
 `routing_strategy_args` 选出候选（内置策略：`decision`、`llm`、`keyword`、`simple-shuffle`、
 `least-busy`、`latency-based`、`usage-based`、`cost-based`，见 §3.11）。并列与策略出错时按
-`(priority, upstream_id)` 排序取首个候选。优先级只是排序提示，
-不是硬分档或唯一约束，多个上游可以同优先级。候选集同时就是 fallback 链：上游重试用尽失败且选中上游的
+`(priority, upstream_id)` 排序取首个候选。优先级只是排序提示，不是硬性分组，
+多个上游可以同优先级。候选集同时就是 fallback 链：上游重试用尽失败且选中上游的
 `compat_options.fallback` 为 `on` 时，按 `(priority, upstream_id)` 尝试下一个候选。
 
 一条候选边可以指向 `up` 行（直接转发目标），**也可以指向另一条 `down` 行**（递归路由）：该
@@ -135,7 +135,7 @@ levels）时返回 `400 routing depth limit exceeded`。递归跳转同样使用
 `up` 行的 `model_id`。
 
 候选受三层开关约束：下游服务模型行的 `enabled`、关联边 `ai_model_targets.enabled`、目标
-`ai_model` 行的 `enabled` 全为真。停用下游名表现为 `unknown model`；命中档内停用上游表现为
+`ai_model` 行的 `enabled` 全为真。停用下游名表现为 `unknown model`；候选边中的上游停用表现为
 `no available upstream model for this model`。
 
 上游凭据从选中候选的 `credential_id` 实时解析（取首条 header 密钥）。凭据缺失/禁用/解密失败
@@ -1016,7 +1016,7 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 （`slog.Warn`，顺延下一个候选）。
 
 创建上游模型时会为它的 `(provider, model_id)` 模型组确保一个**自动创建的服务模型**，并把
-组内变体作为 `auto_created=true` 的 `global` 关联边挂到它下面（见 §3.11「自动创建的服务模型」）。
+组内变体作为 `auto_created=true` 的关联边挂到它下面（见 §3.11「自动创建的服务模型」）。
 创建模型组、新增变体时同样会执行该 ensure。通过 `PUT /admin/provider-models/{id}` 修改
 `provider` / `model_id` 按 §3.11 的重命名规则维护自动归属（旧身份仍有其他行时旧组保留自动
 实例、只把该行改挂目的地实例；最后一行重命名迁移归属键；目的地 key 冲突时改挂既有目的地
@@ -2814,7 +2814,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 `simple-shuffle`、`least-busy`、`latency-based`、`usage-based`、`cost-based`；自动路由：
 `decision`、`llm`、`keyword`。策略名与 `routing_strategy_args` 字段名是 AIGate 自己的命名；
 选择语义沿用常见路由策略，配置自成体系：没有 `ttl` / `ttft_percentile` 参数，
-`priority` 不是硬分档，权重也不设置在关联边上——权重只存在于路由实例的
+`priority` 只是排序提示，权重也不设置在关联边上——权重只存在于路由实例的
 `routing_strategy_args`。所有策略都会拒绝未知字段（`400`），并在写入时规范化配置。
 
 - `decision`：用一个决策协议模型判断候选里哪个最便宜且仍能胜任。配置项：
@@ -2912,7 +2912,8 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
   接口仍然成功；导入时记一条 `skipped` 明细，`message` 为
   `auto service model skipped: name key already taken`。
 - **非破坏性维护。** 自动实例存在后，ensure 只补挂缺失的 `auto_created` 关联边，绝不覆盖管理员
-  改过的名称、策略、策略参数、能力或 `enabled`，也不会在手工边已占用同一四元组时重复建边。
+  改过的名称、策略、策略参数、能力或 `enabled`，也不会在手工边已占用同一
+  `(service_model_id, provider_model_id)` 组合时重复建边。
 - **生命周期。** 通过单行 `PUT /admin/provider-models/{id}` 重命名上游 `provider` / `model_id`
   （模型组更新禁止改这两个字段）时，自动归属按如下规则更新：旧身份仍有其他行时，**不**移动旧
   实例的 `auto_key`，先删除被重命名行的 `auto_created` 关联边，再 ensure 目的地模型组（新身份

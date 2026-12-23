@@ -388,7 +388,7 @@ func createModel(t *testing.T, srv *httptest.Server, adminToken, modelID, modelT
 }
 
 // createServiceModel 经管理面创建下游模型（名字默认取上游 model_id），
-// 并按给定顺序把上游模型加成 global 关联边（priority = 下标）。
+// 并按给定顺序把上游模型加成关联边（priority = 下标）。
 func createServiceModel(
 	t *testing.T, srv *httptest.Server, adminToken, name string, providerModelIDs ...uint,
 ) serviceModelResp {

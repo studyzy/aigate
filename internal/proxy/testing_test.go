@@ -178,7 +178,7 @@ func mustCreateProviderModelNoCredential(t *testing.T, store *model.Store, m *mo
 // mustCreateKey 入库一个数据面密钥（含下游模型绑定），返回实体与 token 明文。
 //
 // 入参是上游模型 ID：新解析链的下游名由上游 model_id 归一化生成，夹具据此补齐
-// 下游名、一条 global 关联边与密钥绑定（见 seedServiceRoute）。
+// 下游名、一条关联边与密钥绑定（见 seedServiceRoute）。
 func mustCreateKey(
 	t *testing.T,
 	store *model.Store,
@@ -207,7 +207,7 @@ func mustCreateKey(
 }
 
 // seedServiceRoute 为给定上游模型补齐新解析链所需的三件实体：
-// 下游名（name_key 由上游 model_id 归一化）、一条 global 关联边、一条密钥绑定。
+// 下游名（name_key 由上游 model_id 归一化）、一条关联边、一条密钥绑定。
 func seedServiceRoute(t *testing.T, store *model.Store, keyID uint, providerModelIDs []uint) {
 	t.Helper()
 	seen := make(map[uint]struct{}, len(providerModelIDs))
@@ -276,7 +276,7 @@ func seedServiceRoute(t *testing.T, store *model.Store, keyID uint, providerMode
 // 决定，不再来自密钥绑定的 sort_order）；保留签名只为让既有调用点保持逐字可读。
 func primary(providerModelID uint, _ int) uint { return providerModelID }
 
-// mustAddCandidateService 入库一个下游名，并把给定上游按顺序加成 global 关联边
+// mustAddCandidateService 入库一个下游名，并把给定上游按顺序加成关联边
 // （priority = 下标，越小越先）。不绑定密钥：绑定由调用方经 mustBindServiceModels 完成，
 // 因为一个密钥可以同时绑定多个下游名。
 func mustAddCandidateService(t *testing.T, store *model.Store, name string, models ...*model.AIModel) *model.AIModel {

@@ -20,7 +20,7 @@ import (
 	"aigate/internal/model"
 )
 
-// matchTargetsFixture 是分档取候选测试的共享夹具：一个下游模型与一个带用户/分组的密钥。
+// matchTargetsFixture 是候选选择语义测试的共享夹具：一个下游模型与一个带用户/分组的密钥。
 type matchTargetsFixture struct {
 	store *model.Store
 	svc   *model.AIModel
@@ -106,8 +106,8 @@ func candidateIDs(got []model.Candidate) []uint {
 	return out
 }
 
-// TestMatchTargetsReturnsAllEnabledEdges 同一路由下返回全部启用边，不再按作用域分档：
-// 历史 global 与 key 标记的边一并返回，按 priority 升序。
+// TestMatchTargetsReturnsAllEnabledEdges 同一路由下返回全部启用边，按 priority 升序；
+// 上游名称不参与候选筛选。
 func TestMatchTargetsReturnsAllEnabledEdges(t *testing.T) {
 	f := newMatchTargetsFixture(t)
 	globalUp := mustCreateRouteUpstream(t, f.store, "global-up", nil)

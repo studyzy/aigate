@@ -13,7 +13,7 @@
 
 package proxy_test
 
-// 本文件钉住「下游名 → 权限 → 分档候选 → 策略 → 凭据顺延 → 配额」解析链的行为，
+// 本文件钉住「下游名 → 权限 → 候选边 → 策略 → 凭据顺延 → 配额」解析链的行为，
 // 以及预览与 /v1/models 的新契约。用例经真实 HTTP 或 Store 公开方法驱动，不碰内部实现。
 
 import (
@@ -44,7 +44,7 @@ func mustCreateServiceModel(t *testing.T, store *model.Store, name string) *mode
 	return svc
 }
 
-// mustAddTarget 给下游名追加一条 global 关联边。
+// mustAddTarget 给下游名追加一条关联边。
 func mustAddTarget(t *testing.T, store *model.Store, serviceModelID, providerModelID uint, priority int) {
 	t.Helper()
 	tgt := &model.AIModelTarget{

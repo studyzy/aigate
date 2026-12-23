@@ -564,7 +564,7 @@ func handleUpdateServiceModelTarget(store *model.Store) http.HandlerFunc {
 			writeServiceModelTargetError(w, err)
 			return
 		}
-		// 边只在其所属下游名的作用域内可写：避免跨下游名改边。
+		// 边只在其所属下游名下可写：避免跨下游名改边。
 		if current.RouterID != serviceModelID {
 			httpx.WriteError(w, http.StatusNotFound, "target not found")
 			return

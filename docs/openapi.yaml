@@ -2023,7 +2023,7 @@ paths:
       tags: [admin]
       summary: 更新关联边（局部更新）
       description: |
-        边只在其所属下游名的作用域内可写：`target_id` 不属于路径中的 `{id}` 时返回 404
+        边只在其所属下游名下可写：`target_id` 不属于路径中的 `{id}` 时返回 404
         `target not found`。`provider_model_id` 须引用存在的 `ai_model` 行（`up` 行或另一条
         `down` 行，即递归路由候选）。
       security:
@@ -8145,7 +8145,7 @@ components:
           description: |
             已注册策略名：`decision`、`llm`、`keyword`、`simple-shuffle`、`least-busy`、
             `latency-based`、`usage-based` 或 `cost-based`。策略名与参数名是 AIGate 自己的命名，
-            语义沿用常见路由策略，配置自成体系（没有 `ttl`/`ttft_percentile`；`priority` 不是硬分档）。
+            语义沿用常见路由策略，配置自成体系（没有 `ttl`/`ttft_percentile`；`priority` 只是排序提示）。
         routing_strategy_args:
           type: string
           description: |
