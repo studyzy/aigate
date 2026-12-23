@@ -137,7 +137,7 @@ access are defaults, not add-ons. The full story is in
   OpenAI-compatible endpoint or an Anthropic Messages endpoint.
 - **Service models with 1:N routing** — clients call a stable downstream
   service-model name; its routing strategy (`decision`) picks among candidate
-  upstreams attached through scoped, prioritized target edges, and falls back
+  upstreams attached through prioritized target edges, and falls back
   within that candidate set. Forced replacement of the upstream model ID,
   `max_tokens` cap enforcement, and opt-in custom-header passthrough remain.
 - **Quota and usage accounting** — four-level token quotas (global → model →

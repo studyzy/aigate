@@ -110,16 +110,16 @@ func candidateIDs(got []model.Candidate) []uint {
 // 上游名称不参与候选筛选。
 func TestMatchTargetsReturnsAllEnabledEdges(t *testing.T) {
 	f := newMatchTargetsFixture(t)
-	globalUp := mustCreateRouteUpstream(t, f.store, "global-up", nil)
+	otherUp := mustCreateRouteUpstream(t, f.store, "other-up", nil)
 	keyUp := mustCreateRouteUpstream(t, f.store, "key-up", nil)
 	mustCreateRouteTarget(t, f.store, f.svc.ID, keyUp.ID, 9, true)
-	mustCreateRouteTarget(t, f.store, f.svc.ID, globalUp.ID, 1, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, otherUp.ID, 1, true)
 
 	got, err := f.store.MatchTargets(testCtx(), f.svc.ID)
 	if err != nil {
 		t.Fatalf("MatchTargets: %v", err)
 	}
-	want := []uint{globalUp.ID, keyUp.ID}
+	want := []uint{otherUp.ID, keyUp.ID}
 	ids := candidateIDs(got)
 	if len(ids) != len(want) {
 		t.Fatalf("got %d candidates %v, want %v", len(ids), ids, want)
@@ -138,17 +138,17 @@ func TestMatchTargetsFiltersDisabledTarget(t *testing.T) {
 	f := newMatchTargetsFixture(t)
 	disabledUp := mustCreateRouteUpstream(t, f.store, "disabled-target-up", nil)
 	keyUp := mustCreateRouteUpstream(t, f.store, "key-up", nil)
-	globalUp := mustCreateRouteUpstream(t, f.store, "global-up", nil)
+	otherUp := mustCreateRouteUpstream(t, f.store, "other-up", nil)
 	// 同路由一条停用边、两条启用边。
 	mustCreateRouteTarget(t, f.store, f.svc.ID, disabledUp.ID, 1, false)
 	mustCreateRouteTarget(t, f.store, f.svc.ID, keyUp.ID, 3, true)
-	mustCreateRouteTarget(t, f.store, f.svc.ID, globalUp.ID, 2, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, otherUp.ID, 2, true)
 
 	got, err := f.store.MatchTargets(testCtx(), f.svc.ID)
 	if err != nil {
 		t.Fatalf("MatchTargets: %v", err)
 	}
-	want := []uint{globalUp.ID, keyUp.ID}
+	want := []uint{otherUp.ID, keyUp.ID}
 	ids := candidateIDs(got)
 	if len(ids) != len(want) {
 		t.Fatalf("got candidates %v, want %v", ids, want)

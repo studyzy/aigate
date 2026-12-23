@@ -110,11 +110,6 @@ test("creates a model service from the strategy form, adds a target and previews
   expect(rows[0]).toMatchObject({ provider_model_id: upstreamID, priority: 5 });
 
   // 预览：打开抽屉即显示按已保存配置画出的 SVG 路由定义图，不再填密钥/消息或点击运行。
-  await request.post("/admin/service-models/" + svc!.id + "/targets", {
-    headers: HEADERS,
-    data: { provider_model_id: upstreamID, priority: 0, enabled: true },
-  });
-
   await row.getByRole("button", { name: "Preview" }).click();
   const preview = page.getByRole("dialog", { name: "Preview routing" });
   const diagram = preview.getByTestId("service-model-preview-diagram");

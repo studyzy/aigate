@@ -858,6 +858,52 @@ func TestImportTargetErrorsRecordAndContinue(t *testing.T) {
 	}
 }
 
+// TestImportTargetLegacyScopeFieldsIgnored 验证带历史 scope/scope_id 字段的关联边
+// 仍按原三元组正常导入（200 且不报错），历史字段被静默忽略，不参与落库。
+func TestImportTargetLegacyScopeFieldsIgnored(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	ctx := context.Background()
+
+	payload := importFixture(false)
+	payload["targets"] = []map[string]any{
+		{"service_model": "chat-a", "provider": "mock", "model_id": "m1",
+			"priority": 0, "scope": "user", "scope_id": 7},
+	}
+	resp, _ := runImport(t, srv, adminToken, payload)
+
+	if want := (importSummaryResp{Created: importFixtureItems}); resp.Summary != want {
+		t.Fatalf("summary = %+v, want %+v (details=%+v)", resp.Summary, want, resp.Details)
+	}
+	if d := findDetail(t, resp, "target", "chat-a→mock/m1"); d.Action != "created" {
+		t.Fatalf("target detail = %+v, want created", d)
+	}
+
+	services, err := store.ListServiceModels(ctx)
+	if err != nil {
+		t.Fatalf("ListServiceModels: %v", err)
+	}
+	chatA := findServiceModel(services, "chat-a")
+	if chatA == nil {
+		t.Fatalf("service models = %+v, want explicit chat-a", services)
+	}
+	targets, err := store.ListAIModelTargets(ctx, chatA.ID)
+	if err != nil {
+		t.Fatalf("ListAIModelTargets: %v", err)
+	}
+	providers, err := store.ListProviderModels(ctx)
+	if err != nil {
+		t.Fatalf("ListProviderModels: %v", err)
+	}
+	m1 := findProviderModel(providers, "m1")
+	if m1 == nil {
+		t.Fatalf("provider model m1 not found: %+v", providers)
+	}
+	if len(targets) != 1 || targets[0].UpstreamID != m1.ID ||
+		targets[0].Priority != 0 || !targets[0].Enabled {
+		t.Fatalf("targets = %+v, want one enabled edge to m1(%d) with priority 0", targets, m1.ID)
+	}
+}
+
 // TestImport_ResponseNeverEchoesPlaintext 验证任意长度的 token 都以展示前缀呈现，明文绝不整串回显。
 func TestImport_ResponseNeverEchoesPlaintext(t *testing.T) {
 	srv, _, adminToken := newAdminServer(t)

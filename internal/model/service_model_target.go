@@ -34,14 +34,14 @@ var ErrNoUsableTarget = errors.New("no usable target")
 type AIModelTarget struct {
 	ID         uint `gorm:"primaryKey"`
 	RouterID   uint `gorm:"not null;uniqueIndex:uk_ai_model_targets,priority:1;index:idx_ai_model_targets_router_id"`
-	UpstreamID uint `gorm:"not null;uniqueIndex:uk_ai_model_targets,priority:3;index:idx_ai_model_targets_upstream_id"`
+	UpstreamID uint `gorm:"not null;uniqueIndex:uk_ai_model_targets,priority:2;index:idx_ai_model_targets_upstream_id"`
 	Priority   int  `gorm:"not null;default:0"`
 	// 不带 default 标签：显式 false 必须原样落库（GORM 会跳过带默认值的零值字段）。
 	Enabled bool `gorm:"not null"`
 	// AutoCreated 标记该边由自动创建/维护流程产生；删除上游时只自动清理此类边。
 	// 不带 default 标签：显式 false 必须原样落库。
 	AutoCreated bool           `gorm:"not null"`
-	DeletedAt   gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_ai_model_targets,priority:4"`
+	DeletedAt   gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_ai_model_targets,priority:3"`
 	CreatedAt   time.Time      `gorm:"not null"`
 	UpdatedAt   time.Time      `gorm:"not null"`
 }
