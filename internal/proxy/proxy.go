@@ -779,6 +779,7 @@ func (h *Handler) resolveRouter(
 	}
 	res.ServiceModelID = router.ID
 	res.ServiceModelName = router.Name
+	res.RoutePath = append([]uint{router.ID}, res.RoutePath...)
 	// 候选集只登记最外层 router 的候选：内层候选集属于递归下来的那个 down 模型，
 	// 不能覆盖掉外层 fallback / 限流预留使用的候选集。
 	if depth == 0 {
@@ -820,6 +821,7 @@ func (h *Handler) resolveCandidateOrder(
 	path map[uint]bool,
 	order []model.Candidate,
 ) (*model.Resolved, autoCause, error) {
+	skippedNoTarget := false
 	for _, c := range order {
 		if c.IsDownstream {
 			if path[c.DownstreamID] {
@@ -845,6 +847,9 @@ func (h *Handler) resolveCandidateOrder(
 			}
 			if errors.Is(rerr, model.ErrCredentialUnavailable) || errors.Is(rerr, model.ErrNoUsableTarget) {
 				// 子 down 候选无可解析目标（全部禁用/被过滤）与凭据不可用同口径：跳过它看外层下一候选。
+				if errors.Is(rerr, model.ErrNoUsableTarget) {
+					skippedNoTarget = true
+				}
 				slog.Warn("downstream candidate unresolvable, advancing to next candidate",
 					"error", rerr, "service_model_id", router.ID, "downstream_id", c.DownstreamID)
 				continue
@@ -863,6 +868,11 @@ func (h *Handler) resolveCandidateOrder(
 		slog.Error("resolve routing candidate failed",
 			"error", rerr, "service_model_id", router.ID, "provider_model_id", c.ProviderModelID)
 		return nil, "", rerr
+	}
+	if skippedNoTarget {
+		slog.Warn("all routing candidates have no usable target or credential",
+			"service_model_id", router.ID, "key_id", key.ID)
+		return nil, "", model.ErrNoUsableTarget
 	}
 	slog.Error("all routing candidates have unavailable credentials",
 		"service_model_id", router.ID, "key_id", key.ID)

@@ -85,6 +85,15 @@ any candidate set; rebuild the database from the updated `sql/init.sql` when upg
 
 ### Changed
 
+- **Any `ai_model` can be a routing upstream, recursively.** Service-model candidates may now
+  target another service model (`down` row) as well as a provider model (`up` row); every
+  ingress family routes through the chain and the deepest candidate set now drives fallback
+  retries before unwinding outward. Candidate selectors in WebUI (target edges, `weights`,
+  `keyword` rules) merge provider and service-model catalogs and exclude the model itself; the
+  API rejects self-targeting edges with a 400. Remaining limits: recursive hops still read only
+  `global` candidate edges, and leaf cost/runtime metrics are not aggregated back onto a
+  routing candidate.
+
 - **Data-plane keys now use the `sk-ag-` prefix.** Newly generated keys start with
   `sk-ag-` (the `sk-` prefix is kept for OpenAI-compatible clients), and
   `proxy_token_prefix` shows the new format (e.g. `sk-ag-12…wxyz`). Authentication

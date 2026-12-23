@@ -1985,7 +1985,8 @@ paths:
       description: |
         四元组 `(service_model_id, provider_model_id, scope, scope_id)` 唯一；重复返回 409
         `this upstream model is already a target in the same scope`。`provider_model_id` 可引用
-        `up` 行或另一条 `down` 行（递归路由候选）。请求体没有 weight 与
+        `up` 行或另一条 `down` 行（递归路由候选），但不能等于 `{id}` 自身（400
+        `upstream model cannot be the router itself`）。请求体没有 weight 与
         `auto_created` 字段：权重配置在所属服务模型的 `routing_strategy_args`，手工创建的边
         `auto_created=false`。
       security:
@@ -2025,7 +2026,8 @@ paths:
       description: |
         边只在其所属下游名的作用域内可写：`target_id` 不属于路径中的 `{id}` 时返回 404
         `target not found`。`provider_model_id` 须引用存在的 `ai_model` 行（`up` 行或另一条
-        `down` 行，即递归路由候选）。
+        `down` 行，即递归路由候选）；不能等于该边所属服务模型自身（400
+        `upstream model cannot be the router itself`）。
       security:
         - bearerAuth: []
       requestBody:
@@ -8276,7 +8278,8 @@ components:
       description: |
         下游服务模型到目标模型的关联边（`ai_model_targets(router_id, upstream_id, ...)`），承载作用域
         与顺序元数据。`router_id` 必须是 `down` 行；`upstream_id` 可以是 `up` 行，也可以是另一条
-        `down` 行（递归路由，数据面按深度上限 4 递归解析，成环报 `routing loop detected`）。
+        `down` 行（递归路由，所有入口族均支持，数据面按深度上限 4 递归解析，成环报
+        `routing loop detected`）。
         边上**没有 weight 字段**；路由权重配置在所属服务模型的 `routing_strategy_args`。
       properties:
         id:
@@ -8317,7 +8320,7 @@ components:
         provider_model_id:
           type: integer
           format: uint
-          description: 必填；须引用存在的 `ai_model` 行（`up` 行或另一条 `down` 行，递归路由）
+          description: 必填；须引用存在的 `ai_model` 行（`up` 行或另一条 `down` 行，递归路由），且不能等于所属服务模型自身
         scope:
           type: string
           enum: [global, group, user, key]
@@ -8341,7 +8344,7 @@ components:
         provider_model_id:
           type: integer
           format: uint
-          description: 须 > 0 且引用存在的 `ai_model` 行（`up` 行或另一条 `down` 行）
+          description: 须 > 0 且引用存在的 `ai_model` 行（`up` 行或另一条 `down` 行），且不能等于该边所属服务模型自身
         scope:
           type: string
           enum: [global, group, user, key]

@@ -57,25 +57,26 @@ GBP、JPY、SGD、AUD、CAD、KRW），也可手输任意 ISO 4217 三位代码�
 - **新建服务模型**：一个新的抽屉在一个表单里配齐基本信息、能力、路由策略与参数、候选边。
 - **策略参数可视化编辑**：策略参数不再只靠原始 JSON 文本域，按 `GET /admin/service-models/strategies`
   下发的字段渲染成表单——`simple-shuffle` 的 `weights` 是「上游 → 权重」行编辑器（每行从
-  `/admin/provider-models` 的**全部上游行**里选一个，填 1..10000 的整数权重，可增删行；空行与
-  越界权重忽略、不提交），`default_weight` 是数字输入；`latency-based` 的 `max_samples`/
+  `/admin/provider-models` 与 `/admin/service-models` 合并后的全部模型里选一个（包含上游行和服务
+  模型行，编辑已有服务模型时排除自身），填 1..10000 的整数权重，可增删行；空行与越界权重忽略、
+  不提交），`default_weight` 是数字输入；`latency-based` 的 `max_samples`/
   `buffer_percent` 是数字输入；其余 `json` 字段（含未知字段）仍用 JSON 文本域承接；`model` 字段
   （`decision` 的 `decision_model_id`、`llm` 的 `llm_model_id`）是下拉，按字段声明的 `model_mode`
-  过滤 `/admin/provider-models` 中的 `kind !== "down"` 行：`model_mode=decisions` 只列决策协议行
+  过滤 `/admin/provider-models` 中的 `up` 行：`model_mode=decisions` 只列决策协议行
   （`openai-decisions`/`systemone`），`model_mode=chat` 只列 chat 协议行（`openai-completions`/
   `anthropic-messages`/`openai-responses`/`gemini-generate-content`），没有可选模型时显示空态提示；
   该过滤对所有 `type=model` 字段无条件生效：字段未声明 `model_mode` 时按 `decisions` 过滤（不列出
   全部上游）；
   `keyword` 的 `rules`（`keyword_rules` 类型）是规则行编辑器：每行一个关键字输入（逗号分隔）+
-  目标上游下拉（选项取 `/admin/provider-models` 的全部上游行，已保存但目录里没有的 ID 保留为
-  选项）+ 删除按钮，可「新增规则」，规则数组以配置数组承接、不转成 JSON 文本。
-- **候选边**：候选边下拉仍只列 `/admin/provider-models` 中的上游行（`up` 行）。合并后的
-  `ai_model_targets.upstream_id` 在 API 层已允许指向 `down` 行（数据面递归解析，见
-  [docs/API.zh-CN.md](API.zh-CN.md) §2/§3.11），但当前 UI 的候选边选择器尚未提供下游模型。
+  目标上游下拉（选项取合并后的全部模型并排除自身，已保存但目录里没有的 ID 保留为选项）+
+  删除按钮，可「新增规则」，规则数组以配置数组承接、不转成 JSON 文本。
+- **候选边**：候选边下拉选项来自 `/admin/provider-models`（`up` 行）与 `/admin/service-models`
+  （`down` 行）的合并目录，编辑已有服务模型时排除自身。候选为服务模型时，路由按该服务模型自己的
+  策略与候选边继续递归解析（见 [docs/API.zh-CN.md](API.zh-CN.md) §2/§3.11），环由数据面检测。
 - **预览图**：预览抽屉先跑一次策略（`POST /admin/service-models/{id}/preview`，`decision` 策略
   会真实调用决策模型、`llm` 策略会真实调用配置的 chat 模型），再用三层图展示「候选上游卡片 → 路由策略与参数 → 下游模型」：上层只读
   该下游名的候选边（`GET /admin/service-models/{id}/targets`）按上游去重，`up` 行显示
-  「模型名 · 凭据 · #id」，指向 `down` 行的边只显示 `#id`；中层显示本次命中的策略标题与参数
+  「模型名 · 凭据 · #id」，指向 `down` 行的边显示该服务模型的展示名（无则对外名）；中层显示本次命中的策略标题与参数
   （仅当结果的 `strategy` 与保存的 `routing_strategy` 一致时才展示保存的参数）；下层是下游模型
   卡片（展示名、对外名与能力摘要）；结果信息条显示策略、`cause` 与 `#provider_model_id`。
   所有候选卡片一视同仁，**没有选中态**；候选边加载中/失败/为空均有对应占位提示。

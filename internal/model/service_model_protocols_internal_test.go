@@ -13,8 +13,8 @@
 
 package model
 
-// 白盒单测：ServiceModelProtocols 的批量查询口径——只算 up 候选、down 候选与无候选不计、
-// 重复协议去重、空 ID 列表不发查询。
+// 白盒单测：ServiceModelProtocols 的批量查询口径——沿 down 候选递归聚合叶子 up 协议、
+// 重复协议去重、空 ID 列表不发查询，并防止候选环。
 
 import (
 	"context"
@@ -68,15 +68,21 @@ func TestServiceModelProtocols(t *testing.T) {
 	empty := svc("empty")
 
 	nested := svc("nested")
-	link(nested.ID, mixed.ID) // down 候选（递归路由）不承载协议族，不计入
+	link(nested.ID, mixed.ID) // down 候选：递归聚合 mixed 的叶子协议
 
-	got, err := store.ServiceModelProtocols(ctx, []uint{mixed.ID, onlyDecision.ID, empty.ID, nested.ID})
+	cyclicA := svc("cyclic-a")
+	cyclicB := svc("cyclic-b")
+	link(cyclicA.ID, cyclicB.ID)
+	link(cyclicB.ID, cyclicA.ID)
+
+	got, err := store.ServiceModelProtocols(ctx, []uint{mixed.ID, onlyDecision.ID, empty.ID, nested.ID, cyclicA.ID})
 	if err != nil {
 		t.Fatalf("ServiceModelProtocols: %v", err)
 	}
 	want := map[uint][]string{
 		mixed.ID:        {ModelTypeOpenAI, ModelTypeResponses, ModelTypeDecisions, ModelTypeEmbeddings},
 		onlyDecision.ID: {ModelTypeSystemOne},
+		nested.ID:       {ModelTypeOpenAI, ModelTypeResponses, ModelTypeDecisions, ModelTypeEmbeddings},
 	}
 	for id, protocols := range want {
 		sort.Strings(protocols)

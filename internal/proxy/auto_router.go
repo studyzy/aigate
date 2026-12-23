@@ -35,15 +35,13 @@ import (
 // candidatesForKind 按入口 kind 过滤候选：五种入口族互斥（chat / decision / embedding / image / rerank）。
 // chat/Responses 排除决策、嵌入、生图与重排协议模型；决策/嵌入/生图/重排入口只保留各自协议族模型。
 //
-// down 候选（IsDownstream=true、Protocols 为空集合）不承载协议族：按 chat 候选保留，
-// 在决策/嵌入/生图/重排入口被丢弃——递归解析后它自己的候选集再按 kind 过滤，入口协议口径一致。
+// down 候选（IsDownstream=true、Protocols 为空集合）不承载协议族，对所有入口放行；
+// 递归解析后它自己的候选集再按 kind 过滤，因此入口协议口径一致。
 func candidatesForKind(pool []model.Candidate, kind IngressKind) []model.Candidate {
 	out := make([]model.Candidate, 0, len(pool))
 	for _, c := range pool {
 		if c.IsDownstream {
-			if kind == KindChat {
-				out = append(out, c)
-			}
+			out = append(out, c)
 			continue
 		}
 		if protocolMatchesKind(c.Protocols, kind) {
@@ -76,13 +74,26 @@ func candidatesKind(pool []model.Candidate) IngressKind {
 	if len(pool) == 0 {
 		return KindChat
 	}
+	var protocols []string
+	for _, c := range pool {
+		if c.IsDownstream {
+			return KindChat
+		}
+		protocols = append(protocols, c.Protocols...)
+	}
+	return ingressKindForProtocols(protocols)
+}
+
+// ingressKindForProtocols 从一组叶子协议推断入口种类：全部属于同一族时取该族，
+// 混合族或空集回退 chat。
+func ingressKindForProtocols(protocols []string) IngressKind {
 	all := func(family string) bool {
-		for _, c := range pool {
-			if c.IsDownstream || !provider.HasProtocolFamily(c.Protocols, family) {
+		for _, p := range protocols {
+			if !provider.HasProtocolFamily([]string{p}, family) {
 				return false
 			}
 		}
-		return true
+		return len(protocols) > 0
 	}
 	switch {
 	case all(provider.FamilyDecision):

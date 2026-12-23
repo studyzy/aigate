@@ -25,7 +25,7 @@ import (
 )
 
 // TestCandidatesForKind_ImageOnly：生图协议候选只在生图入口出现；
-// down 候选仍只在 chat 入口保留（既有语义，不随新增族改变）。
+// down 候选对所有入口放行，由下一跳按自己的协议族过滤。
 func TestCandidatesForKind_ImageOnly(t *testing.T) {
 	pool := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "chat-up", Protocols: []string{model.ModelTypeOpenAI}},
@@ -40,9 +40,9 @@ func TestCandidatesForKind_ImageOnly(t *testing.T) {
 		want []uint
 	}{
 		{"chat", KindChat, []uint{1, 5}},
-		{"decision", KindDecision, []uint{2}},
-		{"embedding", KindEmbedding, []uint{3}},
-		{"image", KindImage, []uint{4}},
+		{"decision", KindDecision, []uint{2, 5}},
+		{"embedding", KindEmbedding, []uint{3, 5}},
+		{"image", KindImage, []uint{4, 5}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

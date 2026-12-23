@@ -1167,3 +1167,47 @@ func TestKindMismatchIsNotFound(t *testing.T) {
 		}
 	}
 }
+
+// TestServiceModelTargetRejectsSelfReference：候选边不能指向服务模型自身，
+// 创建与更新都返回 400，且不落库。
+func TestServiceModelTargetRejectsSelfReference(t *testing.T) {
+	withStrategies(t)
+	srv, _, token := newAdminServer(t)
+	svc := createServiceModelBody(t, srv, token, serviceModelBody("Chat-Self"))
+	base := "/admin/service-models/" + itoa(svc.ID) + "/targets"
+
+	status, body := doRequest(t, srv, http.MethodPost, base, token, map[string]any{
+		"provider_model_id": svc.ID,
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("create self target = %d, want 400 (body=%s)", status, body)
+	}
+	if !strings.Contains(string(body), "upstream model cannot be the router itself") {
+		t.Fatalf("create self target body = %s, want self-reference message", body)
+	}
+
+	up := createModel(t, srv, token, "up-self-check", model.ModelTypeOpenAI)
+	status, body = doRequest(t, srv, http.MethodPost, base, token, map[string]any{
+		"provider_model_id": up,
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[serviceModelTargetResp](t, body)
+
+	targetPath := base + "/" + itoa(created.ID)
+	status, body = doRequest(t, srv, http.MethodPut, targetPath, token, map[string]any{
+		"provider_model_id": svc.ID,
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("update to self target = %d, want 400 (body=%s)", status, body)
+	}
+	if !strings.Contains(string(body), "upstream model cannot be the router itself") {
+		t.Fatalf("update to self target body = %s, want self-reference message", body)
+	}
+
+	status, body = doRequest(t, srv, http.MethodGet, base, token, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	got := mustDecode[serviceModelTargetsResp](t, body)
+	if len(got.Targets) != 1 || got.Targets[0].ProviderModelID != up {
+		t.Fatalf("targets after self update = %+v, want unchanged upstream %d", got.Targets, up)
+	}
+}

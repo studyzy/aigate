@@ -127,6 +127,8 @@ type Resolved struct {
 	// Candidates 是本次请求的候选集（按 (priority, upstream_id) 排序），
 	// 由解析链装配后交给候选集内 fallback 链使用。
 	Candidates []Candidate
+	// RoutePath 是本次命中的服务模型链（由外到内，运行时使用）。
+	RoutePath []uint
 }
 
 var (
