@@ -2199,7 +2199,7 @@ function RoutingDrawer({
           </Button>
           <Button
             onClick={() => void saveStrategy()}
-          disabled={saving || !canSaveStrategy}
+            disabled={saving || !canSaveStrategy}
             data-testid="service-model-save"
           >
             {t("common.save")}

@@ -2752,7 +2752,7 @@ chat。管理面不做强制校验。
 | `service_model_id` | integer | 所属服务模型（`ai_model_targets.router_id`；必须是 `down` 行）。 |
 | `provider_model_id` | integer | 目标 `ai_model.id`（`ai_model_targets.upstream_id`）；可以是 `up` 行或另一条 `down` 行（递归路由）；不能等于本条边所属服务模型自身的 id（`400 upstream model cannot be the router itself`）。 |
 | `priority` | integer | 排序提示；多个边可同优先级。 |
-| `tier` | string | 可选层级标签，去首尾空白且最多 64 个字符（`400 tier must not exceed 64 characters`）；空串表示未标注层级。所属服务模型的 `routing_strategy_args` 配置了 `tiers`（`decision` 策略）时，每条启用边都必须标注已定义的层级 `id`（否则保存返回 `400 invalid config: tier of target <边 id> is not defined`），且非 0 的 `default_model_id` 必须等于某条边的 `provider_model_id`（否则返回 `400 invalid config: default_model_id must be a target of this route`）。禁用边不参与层级校验。 |
+| `tier` | string | 可选层级标签，去首尾空白且最多 64 个字符（`400 tier must not exceed 64 characters`）；空串表示未标注层级。所属服务模型的 `routing_strategy_args` 配置了 `tiers`（`decision` 策略）时，每条启用边都必须标注已定义的层级 `id`（否则保存返回 `400 invalid config: tier of target <边 id> (provider_model_id <upstream id>, tier <tier label>) is not defined`），且非 0 的 `default_model_id` 必须等于某条边的 `provider_model_id`（否则返回 `400 invalid config: default_model_id must be a target of this route`）。禁用边不参与层级校验。 |
 | `enabled` | bool | 边级开关。 |
 | `auto_created` | bool | 只读。由自动创建流程产生/维护的边为 `true`，手工创建的边为 `false`。创建/更新请求体不接受该字段（未知 JSON 字段会被忽略）。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
@@ -2775,7 +2775,7 @@ chat。管理面不做强制校验。
 | `PUT /admin/service-models/{id}` | 局部更新；未出现字段不变。策略配置重新校验，规范化结果写回。 |
 | `DELETE /admin/service-models/{id}` | 删除：`204`。同一事务内清掉它的关联边、密钥绑定与 `guardrail_bindings.scope=model` 绑定。 |
 | `GET /admin/service-models/strategies` | 可用策略及其配置字段：`{"strategies": [...]}`。数据面未装配时返回 `503`。 |
-| `POST /admin/service-models/{id}/preview` | 用一个真实密钥跑一次该服务模型的策略判断，不发出转发请求：`{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`。`cause` 为 `single_candidate` / `short_circuit` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` 之一（`first_candidate`：策略未给出可用结论时按 `(priority, upstream_id)` 取首个候选；`llm_classifier`：`decision` 判定命中某个层级并在该层级池中选出候选；`tier_fallback`：`decision` 判定命中未知层级或该层级池为空，改用回退层级池；`default_model`：`decision` 判定调用失败或回退层级池也为空，改用配置的默认模型；按层级判定的 cause 在 `detail.tier` 给出层级 `id`；`llm_route`：`llm` 策略的 chat 模型选出了候选；`keyword_match`：`keyword` 策略命中规则，`detail.keyword` 为规则原始大小写关键字；`keyword_no_match`：`keyword` 策略无命中，回退候选序首个；`non-chat request`：非 chat 且无 `LatestAsk` 的请求（如嵌入/生图/重排），`decision` / `llm` 策略跳过判定模型、直接返回首个已定价候选，`keyword` 走无命中路径）。`decision` / `llm` 策略会真实调用对应判定模型（`decision` 调决策模型，`llm` 调配置的 chat 模型）。注意：Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再因无 messages 被跳过，`decision` / `llm` / `keyword` 都按最新人类输入正常判定。 |
+| `POST /admin/service-models/{id}/preview` | 用一个真实密钥跑一次该服务模型的策略判断，不发出转发请求：`{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`。`cause` 为 `single_candidate` / `short_circuit` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` 之一（`first_candidate`：策略未给出可用结论时按 `(priority, upstream_id)` 取首个候选；`llm_classifier`：`decision` 判定命中某个层级并在该层级池中选出候选；`tier_fallback`：`decision` 判定命中未知层级或该层级池为空，改用回退层级池；`default_model`：`decision` 判定调用失败或回退层级池也为空，改用配置的默认模型；`short_circuit`：`decision` 跳过判定调用，在最低层模型池中选候选，最低层池为空时改取回退层级池；`detail.tier` 在 `llm_classifier`、`tier_fallback` 与 `short_circuit` 时给出所选层级 `id`（`default_model` 不带该字段）；`llm_route`：`llm` 策略的 chat 模型选出了候选；`keyword_match`：`keyword` 策略命中规则，`detail.keyword` 为规则原始大小写关键字；`keyword_no_match`：`keyword` 策略无命中，回退候选序首个；`non-chat request`：非 chat 且无 `LatestAsk` 的请求（如嵌入/生图/重排），`decision` / `llm` 策略跳过判定模型、直接返回首个已定价候选，`keyword` 走无命中路径）。`decision` / `llm` 策略会真实调用对应判定模型（`decision` 调决策模型，`llm` 调配置的 chat 模型）。注意：Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再因无 messages 被跳过，`decision` / `llm` / `keyword` 都按最新人类输入正常判定。 |
 | `GET /admin/service-models/{id}/targets` | 列出关联边：`{"targets": [...]}`。 |
 | `POST /admin/service-models/{id}/targets` | 新建关联边：`{"provider_model_id", "priority", "tier", "enabled"}` → `201`。`provider_model_id` 可以是 `up` 行或另一条 `down` 行（`ai_model.id`），但不能等于 `{id}` 自身（`400 upstream model cannot be the router itself`）。`tier` 去首尾空白且最多 64 个字符。重复 → `409 this upstream model is already a target`；`provider_model_id` 不存在 → `400 upstream model N not found`。此接口不校验 `tier` 是否在已定义层级内，该检查在保存所属服务模型时执行。旧请求中的 `scope` / `scope_id` 字段被忽略。 |
 | `PUT /admin/service-models/{id}/targets/{target_id}` | 局部更新属于服务模型 `{id}` 的边；属于别的服务模型的边返回 `404 target not found`；把 `provider_model_id` 改成自身同样返回 `400 upstream model cannot be the router itself`。`tier` 去首尾空白且最多 64 个字符，空串表示清除标注；已定义层级校验在保存所属服务模型时执行。 |
@@ -2826,7 +2826,7 @@ chat。管理面不做强制校验。
   `decision model is not a decision-protocol model`，停用行报 `decision model is disabled`。
   它是一个站点级 ID，本身不进候选集）、`tiers`（必填，1–32 项
   `{"id","name","description"}`，按从简单到困难排序：`id`、`name` 去首尾空白后非空且不超过
-  64 个字符，`id` 唯一、`name` 忽略大小写唯一，`description` 去首尾空白后不超过 500 个字符且为空时省略）、
+  64 个字符，`id` 与 `name` 均忽略大小写唯一，`description` 去首尾空白后不超过 500 个字符且为空时省略）、
   `fallback_tier`（必填，必须是已定义层级的 `id`）、`default_model_id`（可选，`0` 或省略表示未设置，
   非 0 时必须匹配该服务模型某条关联边的 `provider_model_id`）、`max_short_tokens`（默认 `200`）、
   `max_context_tokens`（默认 `8000`）、`max_chars`（默认 `8000`）、`timeout_ms`（默认 `2000`）、
@@ -2834,12 +2834,13 @@ chat。管理面不做强制校验。
   `max_candidates` 字段按未知字段拒绝（`400 invalid config: unknown field "max_candidates"`），
   缺少 `tiers` / `fallback_tier` 会校验失败（`invalid config: tiers is required` /
   `fallback_tier is required`）。选择顺序：候选仅一个时返回 `single_candidate`；短路请求在
-  首个层级的模型池内选最便宜候选，池空则用回退层级池（`short_circuit`）；两级池均为空时，
+  首个层级的模型池内选最便宜候选（`short_circuit`、`detail.tier = <首个层级 id>`），
+  池空则用回退层级池（`short_circuit`、`detail.tier = <回退层级 id>`）；两级池均为空时，
   配置了 `default_model_id` 则选它（`default_model`），否则策略报错并回退到候选集首个
   （`first_candidate`）；非 chat 请求跳过判定模型、
   返回首个已定价候选（`non-chat request`）；其余情况判定模型收到每个层级一个选项
   （`value` 为层级 `id`，描述为 `name`，有 `description` 时为 `name — description`），
-  回答去首尾空白后先按 `id`、再按 `name` 匹配层级，两者都忽略大小写。匹配层级池非空时在其中选最便宜候选，
+  回答去首尾空白后忽略大小写地先按 `id`、再按 `name` 匹配层级。匹配层级池非空时在其中选最便宜候选，
   `cause = llm_classifier`、`detail.tier = <层级 id>`；回答未知或该层级池为空时改用
   `fallback_tier` 的池，`cause = tier_fallback`、`detail.tier = <回退层级 id>`，回退路径不调用额外模型。
   判定调用失败（含空回答）或回退层级池也为空时，若配置了 `default_model_id` 且它仍在当前候选中，

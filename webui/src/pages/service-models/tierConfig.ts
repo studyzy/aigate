@@ -74,7 +74,7 @@ export function validateTiers(tiers: TierDraft[]): TierValidationError {
   for (const tier of tiers) {
     const nameError = tierNameError(tiers, tier.id);
     if (nameError !== "") return nameError;
-    if (tier.description.trim().length > MAX_TIER_DESCRIPTION_LENGTH) {
+    if ((tier.description ?? "").trim().length > MAX_TIER_DESCRIPTION_LENGTH) {
       return "serviceModels.tier.descriptionTooLong";
     }
   }

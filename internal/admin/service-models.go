@@ -818,7 +818,7 @@ func validateDecisionRouteTargetsList(args string, targets []model.AIModelTarget
 		if !target.Enabled {
 			continue
 		}
-		if msg := validateDecisionRouteTier(cfg, target.Tier, fmt.Sprint(target.ID)); msg != "" {
+		if msg := validateDecisionRouteTier(cfg, target.Tier, target.ID, target.UpstreamID); msg != "" {
 			return msg
 		}
 	}
@@ -838,15 +838,16 @@ func validateDecisionRouteTargetsList(args string, targets []model.AIModelTarget
 }
 
 // validateDecisionRouteTier 校验单条候选边的 tier 是否在路由配置的 tiers 中。
-func validateDecisionRouteTier(cfg decisionRouteTierConfig, tier, ref string) string {
+// 错误文案同时带上候选边 id、上游 id 与 tier 标签，导入时边尚未落库（id 为 0）也能定位。
+func validateDecisionRouteTier(cfg decisionRouteTierConfig, tier string, targetID, upstreamID uint) string {
 	tier = strings.TrimSpace(tier)
-	if tier == "" {
-		return fmt.Sprintf("invalid config: tier of target %s is not defined", ref)
+	if tier != "" {
+		if _, defined := cfg.tiers[tier]; defined {
+			return ""
+		}
 	}
-	if _, defined := cfg.tiers[tier]; !defined {
-		return fmt.Sprintf("invalid config: tier of target %s is not defined", ref)
-	}
-	return ""
+	return fmt.Sprintf("invalid config: tier of target %d (provider_model_id %d, tier %q) is not defined",
+		targetID, upstreamID, tier)
 }
 
 // validateDecisionRouteTargets 读取路由既有候选边并校验层级引用完整性。

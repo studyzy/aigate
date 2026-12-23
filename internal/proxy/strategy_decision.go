@@ -177,7 +177,7 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 			return nil, fmt.Errorf("invalid config: unknown field %q", k)
 		}
 	}
-	// 层级配置：数量 1–32；id/name 去空白后非空、限长且各自唯一（name 忽略大小写）；
+	// 层级配置：数量 1–32；id/name 去空白后非空、限长且忽略大小写各自唯一；
 	// description 去空白后限长。规范化时裁剪首尾空白并保留原始层级顺序。
 	if len(cfg.Tiers) == 0 {
 		return nil, errors.New("invalid config: tiers is required")
@@ -186,6 +186,7 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 		return nil, fmt.Errorf("invalid config: tiers must not exceed %d", decisionMaxTiers)
 	}
 	tierIDs := make(map[string]bool, len(cfg.Tiers))
+	tierIDsFold := make(map[string]bool, len(cfg.Tiers))
 	tierNames := make(map[string]bool, len(cfg.Tiers))
 	for i, tier := range cfg.Tiers {
 		id := strings.TrimSpace(tier.ID)
@@ -196,7 +197,7 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 			return nil, fmt.Errorf("invalid config: tier %d id is required", i+1)
 		case utf8.RuneCountInString(id) > decisionMaxTierIDRunes:
 			return nil, fmt.Errorf("invalid config: tier %d id must not exceed %d characters", i+1, decisionMaxTierIDRunes)
-		case tierIDs[id]:
+		case tierIDsFold[strings.ToLower(id)]:
 			return nil, errors.New("invalid config: tier id duplicated")
 		case name == "":
 			return nil, fmt.Errorf("invalid config: tier %d name is required", i+1)
@@ -208,6 +209,7 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 			return nil, fmt.Errorf("invalid config: tier %d description must not exceed %d characters", i+1, decisionMaxTierDescRunes)
 		}
 		tierIDs[id] = true
+		tierIDsFold[strings.ToLower(id)] = true
 		tierNames[strings.ToLower(name)] = true
 		cfg.Tiers[i] = RouterTier{ID: id, Name: name, Description: desc}
 	}
@@ -297,6 +299,11 @@ func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in Rout
 		return RouteResult{ProviderModelID: chosen.candidate.ProviderModelID, Cause: "non-chat request"}, nil
 	}
 
+	// 旧配置可能只有 decision_model_id；层级配置不完整时直接报错，不向判定模型发送空选项。
+	if err := validateDecisionConfig(c); err != nil {
+		return RouteResult{}, err
+	}
+
 	choice, err := askDecisionModel(ctx, c, in, deps, userText)
 	if err != nil {
 		return defaultModelOrError(c, in.Candidates, err)
@@ -320,6 +327,19 @@ func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in Rout
 	}
 	return defaultModelOrError(c, in.Candidates,
 		fmt.Errorf("decision model tier %q has no candidate and fallback tier %q is empty", choice, c.FallbackTier))
+}
+
+// validateDecisionConfig 校验运行时配置的层级完整性：至少定义一个层级，且回退层级必须是已定义层级的 id。
+func validateDecisionConfig(c decisionConfig) error {
+	if len(c.Tiers) == 0 {
+		return errors.New("decision config defines no tiers")
+	}
+	for _, tier := range c.Tiers {
+		if tier.ID == c.FallbackTier {
+			return nil
+		}
+	}
+	return fmt.Errorf("fallback tier %q is not a defined tier", c.FallbackTier)
 }
 
 // tierOptions 把层级配置转成判定模型的选项：值=层级 id，描述为名称或「名称 — 描述」。

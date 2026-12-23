@@ -564,3 +564,35 @@ func TestPreviewDoesNotFetchRuntimeForDecision(t *testing.T) {
 		t.Fatalf("Snapshot calls = %d, want 0 for the non-runtime-aware decision strategy", metrics.calls)
 	}
 }
+
+// Preview 结果透传策略 Detail：decision 命中层级时 detail.tier 返回所选层级 id。
+func TestPreviewCarriesDecisionTierDetail(t *testing.T) {
+	a := newAutoEnv(t, nil)
+	decider := a.mustCreateDecisionModel(t, "decider")
+	cheap := a.mustCreateChatModel(t, "cheap-model")
+	strong := a.mustCreateChatModel(t, "strong-model")
+	a.addPrice(t, cheap.ID, 100)
+	a.addPrice(t, strong.ID, 10_000)
+	svc := a.mustCreateService(t, "svc", decider.ID)
+	a.addTieredTarget(t, svc, cheap.ID, 0, "simple")
+	a.addTieredTarget(t, svc, strong.ID, 1, "complex")
+	key, _ := a.bindKey(t, svc.ID)
+
+	h := proxy.NewHandler(a.store, a.usage, 429)
+	out, err := h.Preview(ctx(), svc.ID, key.ID, map[string]any{
+		"messages": []any{
+			map[string]any{"role": "user", "content": "analyze this distributed system"},
+			map[string]any{"role": "assistant", "content": "sure"},
+			map[string]any{"role": "user", "content": "why did that fail?"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	if out.Cause != "llm_classifier" || out.ProviderModelID != strong.ID {
+		t.Fatalf("Preview = %+v, want llm_classifier hitting strong-model", out)
+	}
+	if got := out.Detail["tier"]; got != "complex" {
+		t.Fatalf("Detail.tier = %v, want complex", got)
+	}
+}

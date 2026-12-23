@@ -19,6 +19,7 @@ package admin_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -176,8 +177,11 @@ func TestServiceModelTierDecisionRouteValidation(t *testing.T) {
 
 	// 启用中的边没标层级：保存被拒，且同一次提交的其他字段不落库。
 	status, body = putRoute("renamed", tiersArgs(upA, 0))
-	wantUndefined := "invalid config: tier of target " + itoa(target.ID) + " is not defined"
-	if status != http.StatusBadRequest || decodeError(t, body).Error.Message != wantUndefined {
+	wantTierError := func(tier string) string {
+		return fmt.Sprintf("invalid config: tier of target %d (provider_model_id %d, tier %q) is not defined",
+			target.ID, upA, tier)
+	}
+	if status != http.StatusBadRequest || decodeError(t, body).Error.Message != wantTierError("") {
 		t.Fatalf("save with unlabeled target = %d %s", status, body)
 	}
 	status, body = doRequest(t, srv, http.MethodGet, "/admin/service-models/"+itoa(svc.ID), token, nil)
@@ -192,7 +196,7 @@ func TestServiceModelTierDecisionRouteValidation(t *testing.T) {
 	})
 	assertStatus(t, status, http.StatusOK, body)
 	status, body = putRoute("", tiersArgs(upA, 0))
-	if status != http.StatusBadRequest || decodeError(t, body).Error.Message != wantUndefined {
+	if status != http.StatusBadRequest || decodeError(t, body).Error.Message != wantTierError("gold") {
 		t.Fatalf("save with undefined target tier = %d %s", status, body)
 	}
 
@@ -299,8 +303,9 @@ func TestServiceModelTierImport(t *testing.T) {
 				},
 			})
 			d := findDetail(t, resp, "service_model", "import-bad-tier")
-			if d.Action != "error" || !strings.Contains(d.Message, "tier of target") ||
-				!strings.Contains(d.Message, "is not defined") {
+			if d.Action != "error" ||
+				d.Message != fmt.Sprintf("invalid config: tier of target 0 (provider_model_id %s, tier %q) is not defined",
+					itoa(upA), "missing") {
 				t.Fatalf("dryRun=%v detail = %+v", dryRun, d)
 			}
 			services, err := store.ListServiceModels(context.Background())

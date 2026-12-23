@@ -304,7 +304,8 @@ func newDownstream(
 	providerModelID := createModel(t, baseURL, adminToken, payload)
 
 	name := uniqueServiceModelName(baseName)
-	// decision 是当前唯一注册的策略，decision_model_id 是它唯一的必填项。
+	// decision 是当前唯一注册的策略；除 decision_model_id 外 tiers 与 fallback_tier 也是必填项，
+	// 由 decisionTierArgs 统一补齐。
 	// 这里刻意指向候选里的某个 chat 上游：候选只有一个时 selectCandidate 直接短路、
 	// 根本不看配置；候选多于一个时决策调用会因「目标不是决策协议」立刻失败（无网络请求），
 	// 按策略不变量兜底到 (priority, provider_model_id) 最小的候选。两种情形都可预期。

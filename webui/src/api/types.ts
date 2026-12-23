@@ -585,7 +585,7 @@ export interface RouterStrategy {
 export interface RouterTier {
   id: string;
   name: string;
-  description: string;
+  description?: string;
 }
 
 /**

@@ -543,3 +543,35 @@ func TestDecisionTierSelectNonChatSkipsDecider(t *testing.T) {
 		t.Fatalf("decider calls = %d, want 0", decider.calls)
 	}
 }
+
+// TestDecisionSelectRejectsIncompleteTierConfig 断言旧版只有 decision_model_id（缺 tiers / 回退层级未定义）
+// 的配置在调用判定模型前被拒绝：返回 error 且不发起付费判定调用。
+func TestDecisionSelectRejectsIncompleteTierConfig(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  string
+	}{
+		{name: "legacy config without tiers", cfg: `{"decision_model_id":1}`},
+		{name: "undefined fallback tier", cfg: `{"decision_model_id":1,"tiers":[{"id":"simple","name":"Simple"}],"fallback_tier":"missing"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			decider := &tierSelectDecider{choice: "simple"}
+			cands := []model.Candidate{
+				{ProviderModelID: 1, Tier: "simple"},
+				{ProviderModelID: 2, Tier: "simple"},
+			}
+			in := RouteInput{Candidates: cands, Request: tierSelectRequest(), Now: costNow}
+			deps := StrategyDeps{
+				Decide: decider,
+				Prices: staticPrices{nanos: map[uint]int64{1: 1_000_000, 2: 2_000_000}},
+			}
+			if _, err := (decisionStrategy{}).Select(context.Background(), json.RawMessage(tc.cfg), in, deps); err == nil {
+				t.Fatalf("Select err = nil, want error for config %s", tc.cfg)
+			}
+			if decider.calls != 0 {
+				t.Fatalf("decider calls = %d, want 0", decider.calls)
+			}
+		})
+	}
+}

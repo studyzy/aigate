@@ -529,6 +529,8 @@ describe("service model page", () => {
     const dialog = await openRouting();
 
     fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
+    // 本地化策略说明：按层级选池内最便宜模型，而非直接挑全局最便宜候选。
+    expect(within(dialog).getByText(/uses the cheapest upstream model in that tier's pool/)).toBeTruthy();
     // decision_model_id 必填：缺它时 Save 必须挡住。
     const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -1727,7 +1729,9 @@ describe("service model page", () => {
     expect(select.selectedOptions[0]?.textContent).toBe("决策模型路由");
     expect(within(dialog).getByText("决策模型")).toBeTruthy();
     expect(
-      within(dialog).getByText("由决策模型判断哪个候选最便宜且仍能处理该请求。"),
+      within(dialog).getByText(
+        "由决策模型按名称与说明选择层级，再取该层级模型池中最便宜的上游模型。所选层级未定义或池为空时回退到回退层级，判定调用失败时使用默认模型。",
+      ),
     ).toBeTruthy();
     expect(within(dialog).getByTestId("service-model-required-hint").textContent).toContain("决策模型");
   });

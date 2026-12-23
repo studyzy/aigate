@@ -153,7 +153,8 @@ export async function createCredential(request: APIRequestContext, name: string)
 
 /**
  * createServiceModel 建一个下游对外名并连一条候选边到给定上游模型。
- * 策略固定用 decision：它只要求 decision_model_id 非零，最适合 e2e 造数据。
+ * 策略固定用 decision：decisionArgs 会补齐必填的 decision_model_id、tiers 与 fallback_tier，
+ * 最适合 e2e 造数据。
  */
 export async function createServiceModel(
   request: APIRequestContext,

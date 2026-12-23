@@ -107,6 +107,7 @@ func TestDecisionTierConfig(t *testing.T) {
 		{"tiers 为空数组", `{"decision_model_id":1,"tiers":[],"fallback_tier":"simple"}`},
 		{"tiers 超过 32 个", `{"decision_model_id":1,"tiers":[` + decisionTiersJSON(33) + `],"fallback_tier":"t0"}`},
 		{"tiers id 重复", `{"decision_model_id":1,"tiers":[{"id":"simple","name":"A"},{"id":"simple","name":"B"}],"fallback_tier":"simple"}`},
+		{"tiers id 忽略大小写重复", `{"decision_model_id":1,"tiers":[{"id":"simple","name":"A"},{"id":"SIMPLE","name":"B"}],"fallback_tier":"simple"}`},
 		{"tiers id 仅空白", `{"decision_model_id":1,"tiers":[{"id":"  ","name":"A"}],"fallback_tier":"simple"}`},
 		{"tiers id 超过 64 字符", `{"decision_model_id":1,"tiers":[{"id":"` + strings.Repeat("a", 65) + `","name":"A"}],"fallback_tier":"` + strings.Repeat("a", 65) + `"}`},
 		{"tiers name 忽略大小写重复", `{"decision_model_id":1,"tiers":[{"id":"a","name":"Simple"},{"id":"b","name":"simple"}],"fallback_tier":"a"}`},

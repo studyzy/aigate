@@ -87,6 +87,7 @@ func (stubPreviewer) Preview(
 		ModelID:         "upstream-7",
 		ModelName:       "Upstream 7",
 		Cause:           "cheapest",
+		Detail:          map[string]any{"tier": "simple"},
 	}, nil
 }
 
@@ -615,6 +616,9 @@ func TestServiceModelsPreviewEndpoint(t *testing.T) {
 	}
 	if raw["service_model_id"] != float64(svc.ID) || raw["provider_model_id"] != float64(7) {
 		t.Fatalf("preview = %s, want service_model_id=%d provider_model_id=7", body, svc.ID)
+	}
+	if detail, ok := raw["detail"].(map[string]any); !ok || detail["tier"] != "simple" {
+		t.Fatalf("preview detail = %v, want tier simple", raw["detail"])
 	}
 	// 新契约没有 router_id / ai_model_id / fallback 这三个退役字段。 // renamed:asserts-absence
 	for _, gone := range []string{"router_id", "ai_model_id", "fallback", "fallback_of"} { // renamed:asserts-absence

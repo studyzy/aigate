@@ -8157,7 +8157,7 @@ components:
             `latency-based` 接受 `max_samples`（1..50，默认 10）与 `buffer_percent`（0..100，默认 0）。
             `least-busy` / `usage-based` / `cost-based` 只接受 `{}`。
             `decision` 接受 `decision_model_id`（必填）、`tiers`（必填，1..32 项
-            `{"id","name","description"}`，`id`/`name` 非空且 ≤64 字符、`id` 与忽略大小写的 `name` 各自唯一，
+            `{"id","name","description"}`，`id`/`name` 非空且 ≤64 字符、`id` 与 `name` 均忽略大小写唯一，
             `description` ≤500 字符）、`fallback_tier`（必填，须等于某个层级 `id`）与
             `default_model_id`（可选，须等于该服务模型某条边的上游 id），以及 `max_short_tokens`、
             `max_context_tokens`、`max_chars`、`timeout_ms`、`cooldown_seconds`、`short_circuit_enabled`；
@@ -8417,7 +8417,9 @@ components:
             `usage-based` 仅在超限过滤后恰好剩一个有效候选时返回 `single_candidate`，唯一候选若
             超限则回退 `first_candidate`。
             `decision` 按层级选候选时：命中层级池返回 `llm_classifier`，命中回退层级池返回
-            `tier_fallback`，配置的默认模型兜底返回 `default_model`（`detail.tier` 给出层级 `id`）；
+            `tier_fallback`，跳过判定并命中最低层或回退层池返回 `short_circuit`（这三者的
+            `detail.tier` 给出命中层级 `id`），配置的默认模型兜底返回 `default_model`（无
+            `detail.tier`）；
             策略无法给出结果时回退候选序首个 `first_candidate`。
             `llm` 成功判定返回 `llm_route`（判定失败/超时/非法回答回退 `first_candidate`）；
             `keyword` 命中某候选返回 `keyword_match`（`detail.keyword` 为命中的规则原始大小写关键字），
