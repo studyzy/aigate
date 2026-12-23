@@ -828,14 +828,19 @@ func writeServiceModelError(w http.ResponseWriter, err error) {
 	case model.IsNotFound(err):
 		httpx.WriteError(w, http.StatusNotFound, "service model not found")
 	case errors.Is(err, model.ErrServiceModelConflict):
-		// 冲突错误同时是 ValidationError；先去掉冗余的哨兵后缀，只回英文冲突原因。
-		httpx.WriteError(w, http.StatusBadRequest,
-			strings.TrimSuffix(err.Error(), ": "+model.ErrServiceModelConflict.Error()))
+		// 冲突错误同时是 ValidationError；只回清洗后的英文冲突原因。
+		httpx.WriteError(w, http.StatusBadRequest, cleanServiceModelConflict(err))
 	case model.IsValidationError(err):
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 	default:
 		writeInternalError(w, err)
 	}
+}
+
+// cleanServiceModelConflict 去掉冲突错误冗余的内部哨兵后缀，只保留英文冲突原因。
+// 管理面错误响应与导入明细（真实导入与 dry-run）共用同一份文案口径。
+func cleanServiceModelConflict(err error) string {
+	return strings.TrimSuffix(err.Error(), ": "+model.ErrServiceModelConflict.Error())
 }
 
 // writeServiceModelTargetError 把关联边的 model 层错误映射成 HTTP 响应。

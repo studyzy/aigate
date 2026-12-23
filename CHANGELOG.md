@@ -37,7 +37,9 @@ payloads are ignored, so existing callers keep working), from the import contrac
   (`service_models[].aliases`; PUT omits the field to keep it, `[]` clears it). The data plane
   resolves a request `model` by `name_key` first, then by a normalized alias; routing, key
   bindings, rate limits, billing, usage logs and the response `model` all keep using the canonical
-  `name`. `GET /v1/models` lists the canonical name and each alias as separate entries with the
+  `name`, while the request log's `model` keeps the raw name sent by the client (alias or
+  canonical) — `GET /admin/request-logs?model=<canonical-name>` does not match alias requests.
+  `GET /v1/models` lists the canonical name and each alias as separate entries with the
   same capability fields and mode. Canonical names and aliases share one namespace (including
   disabled rows): empty, overlong, normalized-duplicate and conflicting aliases return 400.
   MySQL upgrades must run `sql/20261223-service-model-alias.sql` before upgrading the binary.

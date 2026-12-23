@@ -193,6 +193,43 @@ type importNewProviderGroup struct {
 	providerKey string // importProviderModelKey(provider, modelID)
 }
 
+// importPlannedServiceModel 记录 dry-run 已计划但尚未落库的下游模型名与别名。
+type importPlannedServiceModel struct {
+	nameKey string
+	aliases []string
+}
+
+// importServiceModelConflict 构造与 model 层同口径的冲突错误（哨兵后缀由
+// cleanServiceModelConflict 清洗），让 payload 内部冲突与真实导入的明细文案一致。
+func importServiceModelConflict(format string, args ...any) error {
+	return fmt.Errorf("%s: %w", fmt.Sprintf(format, args...), model.ErrServiceModelConflict)
+}
+
+// plannedServiceModelAliasConflicts 对本次 dry-run 已计划的行做与
+// checkServiceModelAliasConflictsTx 同口径的命名空间校验：规范名撞已计划别名、
+// 别名撞自身规范名/已计划规范名/已计划别名。
+func plannedServiceModelAliasConflicts(
+	planned []importPlannedServiceModel, nameKey string, aliases []string,
+) error {
+	names := make(map[string]bool, len(planned))
+	existing := make(map[string]bool)
+	for _, row := range planned {
+		names[row.nameKey] = true
+		for _, alias := range row.aliases {
+			existing[model.NormalizeServiceModelName(alias)] = true
+		}
+	}
+	if existing[nameKey] {
+		return importServiceModelConflict("name %q conflicts with an existing alias", nameKey)
+	}
+	for _, alias := range aliases {
+		if key := model.NormalizeServiceModelName(alias); key == nameKey || names[key] || existing[key] {
+			return importServiceModelConflict("alias %q conflicts with an existing service model or alias", alias)
+		}
+	}
+	return nil
+}
+
 // handleImport 实现 `POST /admin/import`：一次性导入存量（分组/用户/凭据/上下游模型与边/密钥）。
 //
 // 语义要点：
@@ -724,6 +761,8 @@ func (r *importRun) recordAutoTarget(nameKey, providerKey, ref string) {
 }
 
 func (r *importRun) importServiceModels(items []importServiceModel) {
+	// dry-run 已计划的行：与库内既有命名空间同样参与本次 payload 的冲突校验。
+	var planned []importPlannedServiceModel
 	for _, item := range items {
 		name := strings.TrimSpace(item.Name)
 		nameKey := model.NormalizeServiceModelName(name)
@@ -771,12 +810,22 @@ func (r *importRun) importServiceModels(items []importServiceModel) {
 			continue
 		}
 		if r.dryRun {
+			aliases := model.ParseServiceModelAliases(m.Aliases)
+			if err := r.store.CheckServiceModelAliasConflicts(r.ctx, 0, nameKey, aliases); err != nil {
+				r.record(importKindServiceModel, name, importActionError, cleanServiceModelConflict(err))
+				continue
+			}
+			if err := plannedServiceModelAliasConflicts(planned, nameKey, aliases); err != nil {
+				r.record(importKindServiceModel, name, importActionError, cleanServiceModelConflict(err))
+				continue
+			}
 			r.serviceModelIDs[nameKey] = 0
+			planned = append(planned, importPlannedServiceModel{nameKey: nameKey, aliases: aliases})
 			r.record(importKindServiceModel, name, importActionCreated, "")
 			continue
 		}
 		if err := r.store.CreateServiceModel(r.ctx, m); err != nil {
-			r.record(importKindServiceModel, name, importActionError, err.Error())
+			r.record(importKindServiceModel, name, importActionError, cleanServiceModelConflict(err))
 			continue
 		}
 		r.serviceModelIDs[nameKey] = m.ID

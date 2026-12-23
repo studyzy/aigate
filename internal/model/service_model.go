@@ -242,28 +242,58 @@ func (s *Store) GetServiceModelByNameKey(ctx context.Context, nameKey string) (*
 	return &m, nil
 }
 
+// serviceModelAliasRow 是别名匹配阶段只加载的轻量行（避免热路径全行扫描）。
+type serviceModelAliasRow struct {
+	ID      uint
+	Aliases string
+}
+
 // GetServiceModelByAlias 按归一化别名匹配未软删的 down 行；不过滤 enabled，
 // 停用语义由调用方 LookupServiceModel 沿用既有 !Enabled → ErrUnknownModel 检查。
-// 返回第一条命中；未命中返回 gorm.ErrRecordNotFound。
+// 两段查询：先只取 id/aliases 定位第一条命中，再按 ID 取整行；
+// 未命中返回 gorm.ErrRecordNotFound。
 func (s *Store) GetServiceModelByAlias(ctx context.Context, alias string) (*AIModel, error) {
 	want := NormalizeServiceModelName(alias)
 	if want == "" {
 		return nil, gorm.ErrRecordNotFound
 	}
-	var rows []AIModel
-	if err := s.db.WithContext(ctx).
+	var rows []serviceModelAliasRow
+	if err := s.db.WithContext(ctx).Model(&AIModel{}).
+		Select("id", "aliases").
 		Where("model_type = ? AND aliases <> ?", AIModelKindDown, "").
 		Order("id ASC").Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list service models by alias: %w", err)
 	}
+	var id uint
 	for i := range rows {
 		for _, stored := range ParseServiceModelAliases(rows[i].Aliases) {
 			if NormalizeServiceModelName(stored) == want {
-				return &rows[i], nil
+				id = rows[i].ID
+				break
 			}
 		}
+		if id != 0 {
+			break
+		}
 	}
-	return nil, gorm.ErrRecordNotFound
+	if id == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var m AIModel
+	if err := s.db.WithContext(ctx).
+		Where("id = ? AND model_type = ?", id, AIModelKindDown).
+		First(&m).Error; err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// CheckServiceModelAliasConflicts 只读校验规范名与别名是否撞库中既有命名空间
+// （selfID=0 表示不排除任何行），供导入 dry-run 复用写路径的同一口径。
+func (s *Store) CheckServiceModelAliasConflicts(
+	ctx context.Context, selfID uint, nameKey string, aliases []string,
+) error {
+	return checkServiceModelAliasConflictsTx(s.db.WithContext(ctx), selfID, nameKey, aliases)
 }
 
 // checkServiceModelAliasConflictsTx 在调用方的事务内校验规范名与别名共用命名空间。

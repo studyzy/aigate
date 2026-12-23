@@ -2918,9 +2918,11 @@ not enforce this.
 **Global aliases.** `aliases` holds globally callable alternative names for this downstream model.
 The data plane resolves a request `model` by exact `name_key` first, then — with the same
 normalisation (lower-case, trim, `/` `:` → `-`) — against the aliases of non-soft-deleted
-downstream rows. An alias hit is fully equivalent to using the canonical name: routing candidates,
-key bindings and key-level model rate limits, quotas, usage/request logs all use the canonical
-`name`, and the response body `model` echoes the canonical name. A disabled model hit through an
+downstream rows. An alias hit is fully equivalent to using the canonical name for routing candidates,
+key bindings and key-level model rate limits, quotas, and usage/billing: these all use the canonical
+`name`, and the response body `model` echoes the canonical name. The request log's `model` keeps the
+raw name sent by the client (alias or canonical), so `GET /admin/request-logs?model=<canonical-name>`
+cannot match requests sent through an alias. A disabled model hit through an
 alias is still `unknown model`. Canonical names and aliases share one namespace: an empty alias,
 one longer than 191 runes, a normalized duplicate, or a clash with the `name_key`/alias of any
 non-soft-deleted downstream row (including disabled ones) returns `400` with an English message;

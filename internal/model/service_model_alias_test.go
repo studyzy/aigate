@@ -15,6 +15,7 @@ package model_test
 
 import (
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +30,83 @@ func aliasServiceModel(name string, aliases ...string) *model.AIModel {
 	return &model.AIModel{
 		Name: name, Enabled: true,
 		Aliases: model.EncodeServiceModelAliases(aliases),
+	}
+}
+
+// TestAutoMigrateAddsAliasesToLegacySQLite 存量 SQLite 库（无 aliases 列且已有 down 行）
+// 升级时 AutoMigrate 必须能加列：旧行可读、aliases 为空串、解析结果为非 nil 空切片。
+func TestAutoMigrateAddsAliasesToLegacySQLite(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "legacy.db")
+	store, err := model.Open(model.DBTypeSQLite, dsn)
+	if err != nil {
+		t.Fatalf("open legacy store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("bootstrap migrate: %v", err)
+	}
+	// 退回别名特性之前的 schema：删掉 aliases 列，再写入一行存量 down 数据。
+	db := store.UnscopedDB()
+	if err := db.Exec("ALTER TABLE ai_model DROP COLUMN aliases").Error; err != nil {
+		t.Fatalf("drop aliases column: %v", err)
+	}
+	if err := db.Exec(`INSERT INTO ai_model
+		(model_type, enabled, protocol_type, custom_http_headers, compat_options,
+		 routing_strategy_args, name, name_key, created_at, updated_at)
+		VALUES ('down', 1, '', '', '', '{}', 'legacy-down', 'legacy-down',
+		        '2026-01-01 00:00:00', '2026-01-01 00:00:00')`).Error; err != nil {
+		t.Fatalf("insert legacy down row: %v", err)
+	}
+
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate legacy schema: %v", err)
+	}
+	rows, err := store.ListServiceModels(testCtx())
+	if err != nil {
+		t.Fatalf("list service models: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Name != "legacy-down" {
+		t.Fatalf("legacy rows = %+v, want only legacy-down", rows)
+	}
+	if rows[0].Aliases != "" {
+		t.Errorf("legacy aliases = %q, want empty string", rows[0].Aliases)
+	}
+	if got := model.ParseServiceModelAliases(rows[0].Aliases); got == nil || len(got) != 0 {
+		t.Errorf("ParseServiceModelAliases(%q) = %v, want non-nil empty slice", rows[0].Aliases, got)
+	}
+	// 升级后的库仍可写入带别名的下游模型。
+	if err := store.CreateServiceModel(testCtx(), aliasServiceModel("fresh", "Fresh-Alias")); err != nil {
+		t.Fatalf("create service model after upgrade: %v", err)
+	}
+}
+
+// TestGetServiceModelByAliasLoadsFullRow 两段查询后返回的仍是完整 down 行，
+// 且未命中口径不变。
+func TestGetServiceModelByAliasLoadsFullRow(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+
+	svc := aliasServiceModel("primary", "Legacy")
+	svc.DisplayName = "Primary Display"
+	svc.Description = "primary description"
+	if err := store.CreateServiceModel(ctx, svc); err != nil {
+		t.Fatalf("create service model: %v", err)
+	}
+	got, err := store.GetServiceModelByAlias(ctx, " LEGACY ")
+	if err != nil {
+		t.Fatalf("get by alias: %v", err)
+	}
+	if got.ID != svc.ID || got.Name != "primary" || got.DisplayName != "Primary Display" ||
+		got.Description != "primary description" {
+		t.Errorf("full row = %+v, want id %d and the stored display fields", got, svc.ID)
+	}
+	if aliases := model.ParseServiceModelAliases(got.Aliases); !slices.Equal(aliases, []string{"Legacy"}) {
+		t.Errorf("full row aliases = %v, want [Legacy]", aliases)
+	}
+	for _, alias := range []string{"", "   ", "missing"} {
+		if _, err := store.GetServiceModelByAlias(ctx, alias); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Errorf("GetServiceModelByAlias(%q): err = %v, want gorm.ErrRecordNotFound", alias, err)
+		}
 	}
 }
 

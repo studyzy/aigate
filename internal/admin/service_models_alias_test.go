@@ -31,7 +31,7 @@ type aliasServiceModelResp struct {
 }
 
 type aliasServiceModelListResp struct {
-	ServiceModels []aliasServiceModelResp `json:"service_models"`
+	ServiceModels []aliasServiceModelResp `json:"service_models"` // renamed:asserts-absence
 }
 
 // aliasServiceModelBody 构造一份带别名的合法下游模型创建请求（decision 策略的最小配置）。
@@ -39,6 +39,27 @@ func aliasServiceModelBody(name string, aliases ...string) map[string]any {
 	body := serviceModelBody(name)
 	body["aliases"] = aliases
 	return body
+}
+
+// importAliasRow 构造一份带别名的合法下游模型导入条目。
+func importAliasRow(name string, aliases ...string) map[string]any {
+	row := map[string]any{
+		"name":                  name,
+		"routing_strategy":      "decision",
+		"routing_strategy_args": `{"decision_model_id":1}`,
+	}
+	if len(aliases) > 0 {
+		row["aliases"] = aliases
+	}
+	return row
+}
+
+// importAliasPayload 构造只含下游模型段的导入载荷。
+func importAliasPayload(dryRun bool, rows ...map[string]any) map[string]any {
+	return map[string]any{
+		"dry_run":        dryRun,
+		"service_models": rows, // renamed:asserts-absence
+	}
 }
 
 // assertAliases 断言别名切片与期望一致。
@@ -221,5 +242,105 @@ func TestImportServiceModelsAliases(t *testing.T) {
 	}
 	if len(services) != 1 || services[0].Name != "import-primary" {
 		t.Fatalf("stored service models = %+v, want only import-primary", services)
+	}
+}
+
+// TestImportDryRunAliasConflictsWithStoredAlias dry-run 必须校验库内别名命名空间，
+// 与真实导入同口径报错，且错误详情不暴露内部哨兵。
+func TestImportDryRunAliasConflictsWithStoredAlias(t *testing.T) {
+	withStrategies(t)
+	srv, store, token := newAdminServer(t)
+	createServiceModelBody(t, srv, token, aliasServiceModelBody("holder", "Taken-Alias"))
+
+	for _, dryRun := range []bool{true, false} {
+		resp, body := runImport(t, srv, token,
+			importAliasPayload(dryRun, importAliasRow("candidate", "taken:alias")))
+		if resp.Summary.Created != 0 || resp.Summary.Errors != 1 {
+			t.Fatalf("dry_run=%v summary = %+v, want created 0 / errors 1 (body=%s)",
+				dryRun, resp.Summary, body)
+		}
+		d := findDetail(t, resp, "service_model", "candidate")
+		if d.Action != "error" || !strings.Contains(d.Message, "conflicts") {
+			t.Fatalf("dry_run=%v detail = %+v, want an English conflict error", dryRun, d)
+		}
+		if strings.Contains(d.Message, ": service model alias conflict") {
+			t.Fatalf("dry_run=%v detail leaks the internal sentinel: %+v", dryRun, d)
+		}
+	}
+	services, err := store.ListServiceModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListServiceModels: %v", err)
+	}
+	if len(services) != 1 || services[0].Name != "holder" {
+		t.Fatalf("stored service models = %+v, want only holder", services)
+	}
+}
+
+// TestImportDryRunAliasConflictsWithinPayload dry-run 已计划但尚未落库的行
+// 也要与后续行做同口径的命名空间校验，冲突行不得记为 created。
+func TestImportDryRunAliasConflictsWithinPayload(t *testing.T) {
+	withStrategies(t)
+
+	for _, tc := range []struct {
+		name    string
+		second  map[string]any
+		ref     string
+		wantMsg string
+	}{
+		{
+			name: "alias vs planned alias", second: importAliasRow("second", "SHARED/alias"),
+			ref: "second", wantMsg: `alias "SHARED/alias" conflicts`,
+		},
+		{
+			name: "canonical name vs planned alias", second: importAliasRow("shared:alias"),
+			ref: "shared:alias", wantMsg: `name "shared-alias" conflicts`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, token := newAdminServer(t)
+			rows := []map[string]any{importAliasRow("first", "Shared-Alias"), tc.second}
+			resp, body := runImport(t, srv, token, importAliasPayload(true, rows...))
+			if resp.Summary.Created != 1 || resp.Summary.Errors != 1 {
+				t.Fatalf("summary = %+v, want created 1 / errors 1 (body=%s)", resp.Summary, body)
+			}
+			d := findDetail(t, resp, "service_model", tc.ref)
+			if d.Action != "error" || !strings.Contains(d.Message, tc.wantMsg) {
+				t.Fatalf("conflicting detail = %+v, want error with %q", d, tc.wantMsg)
+			}
+			if n := countDetails(resp, "service_model", "created"); n != 1 {
+				t.Fatalf("created service_model details = %d, want 1 (details=%+v)", n, resp.Details)
+			}
+
+			// 同一 payload 真实导入的冲突文案必须与 dry-run 一致。
+			real, body := runImport(t, srv, token, importAliasPayload(false, rows...))
+			if real.Summary.Created != 1 || real.Summary.Errors != 1 {
+				t.Fatalf("real import summary = %+v, want created 1 / errors 1 (body=%s)", real.Summary, body)
+			}
+			if got := findDetail(t, real, "service_model", tc.ref); got.Action != "error" || got.Message != d.Message {
+				t.Fatalf("real import detail = %+v, want same error message as dry-run %q", got, d.Message)
+			}
+		})
+	}
+}
+
+// TestImportDryRunValidAliasStillCreated 合法别名的 dry-run 仍按 created 计划，且不写库。
+func TestImportDryRunValidAliasStillCreated(t *testing.T) {
+	withStrategies(t)
+	srv, store, token := newAdminServer(t)
+
+	resp, body := runImport(t, srv, token,
+		importAliasPayload(true, importAliasRow("fresh", " Fresh-Alias ")))
+	if resp.Summary.Created != 1 || resp.Summary.Errors != 0 {
+		t.Fatalf("summary = %+v, want created 1 / errors 0 (body=%s)", resp.Summary, body)
+	}
+	if d := findDetail(t, resp, "service_model", "fresh"); d.Action != "created" {
+		t.Fatalf("valid entry detail = %+v, want created", d)
+	}
+	services, err := store.ListServiceModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListServiceModels: %v", err)
+	}
+	if len(services) != 0 {
+		t.Fatalf("dry-run wrote service models to db: %+v", services)
 	}
 }
