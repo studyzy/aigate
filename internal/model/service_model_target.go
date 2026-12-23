@@ -26,24 +26,22 @@ import (
 var ErrNoUsableTarget = errors.New("no usable target")
 
 // AIModelTarget 是 ai_model 的自关联边：router_id（下游模型）到 upstream_id（任意模型）。
-// 四元组 (router_id, upstream_id, scope, scope_id) 唯一；
-// 定序统一按 (priority, upstream_id)，同一档内 upstream_id 不重复。
+// 候选边 (router_id, upstream_id) 在活跃行内唯一；
+// 定序统一按 (priority, upstream_id)。
 //
 // router_id 必须指向 model_type='down' 的行（CreateAIModelTarget 校验）；
 // upstream_id 可以是 up 或 down 行（down 行参与递归路由，由数据面解析）。
 type AIModelTarget struct {
-	ID         uint   `gorm:"primaryKey"`
-	RouterID   uint   `gorm:"not null;uniqueIndex:uk_ai_model_targets,priority:1;index:idx_ai_model_targets_router_id"`
-	UpstreamID uint   `gorm:"not null;uniqueIndex:uk_ai_model_targets,priority:2;index:idx_ai_model_targets_upstream_id"`
-	Scope      string `gorm:"size:16;not null;default:'global';uniqueIndex:uk_ai_model_targets,priority:3"`
-	ScopeID    uint   `gorm:"not null;default:0;uniqueIndex:uk_ai_model_targets,priority:4;index:idx_ai_model_targets_scope_id"`
-	Priority   int    `gorm:"not null;default:0"`
+	ID         uint `gorm:"primaryKey"`
+	RouterID   uint `gorm:"not null;uniqueIndex:uk_ai_model_targets,priority:1;index:idx_ai_model_targets_router_id"`
+	UpstreamID uint `gorm:"not null;uniqueIndex:uk_ai_model_targets,priority:3;index:idx_ai_model_targets_upstream_id"`
+	Priority   int  `gorm:"not null;default:0"`
 	// 不带 default 标签：显式 false 必须原样落库（GORM 会跳过带默认值的零值字段）。
 	Enabled bool `gorm:"not null"`
 	// AutoCreated 标记该边由自动创建/维护流程产生；删除上游时只自动清理此类边。
 	// 不带 default 标签：显式 false 必须原样落库。
 	AutoCreated bool           `gorm:"not null"`
-	DeletedAt   gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_ai_model_targets,priority:5"`
+	DeletedAt   gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_ai_model_targets,priority:4"`
 	CreatedAt   time.Time      `gorm:"not null"`
 	UpdatedAt   time.Time      `gorm:"not null"`
 }
@@ -52,17 +50,12 @@ type AIModelTarget struct {
 func (AIModelTarget) TableName() string { return "ai_model_targets" }
 
 // CreateAIModelTarget 创建关联边；router_id 必须是 down 行，upstream_id 必须指向存在的
-// ai_model 行，作用域经 NormalizeRouterScope 规范化，四元组重复时原样返回唯一键冲突
+// ai_model 行，候选边 (router_id, upstream_id) 重复时原样返回唯一键冲突
 // （调用方经 IsDuplicated 映射 409）。
 //
 // 存在性校验与插入在**同一事务**内：router 与 upstream 指向的行可能在并发删除，
 // 分开查会让插入绕过校验（同 CreateServiceModel 的写法）。
 func (s *Store) CreateAIModelTarget(ctx context.Context, t *AIModelTarget) error {
-	scope, scopeID, err := NormalizeRouterScope(t.Scope, t.ScopeID)
-	if err != nil {
-		return err
-	}
-	t.Scope, t.ScopeID = scope, scopeID
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := ensureDownRouterExistsTx(tx, t.RouterID); err != nil {
 			return err
@@ -111,37 +104,16 @@ func (s *Store) GetAIModelTarget(ctx context.Context, id uint) (*AIModelTarget, 
 	return &t, nil
 }
 
-// UpdateAIModelTarget 按字段更新关联边；作用域变更时重新规范化。
+// UpdateAIModelTarget 按字段更新关联边。
 func (s *Store) UpdateAIModelTarget(
 	ctx context.Context,
 	id uint,
 	fields map[string]any,
 ) (*AIModelTarget, error) {
-	existing, err := s.GetAIModelTarget(ctx, id)
-	if err != nil {
+	if _, err := s.GetAIModelTarget(ctx, id); err != nil {
 		return nil, err
 	}
 	updates := copyUpdateFields(fields)
-	merged := *existing
-	if v, ok := updates["scope"]; ok {
-		scope, err := fieldsString(v, "scope")
-		if err != nil {
-			return nil, err
-		}
-		merged.Scope, updates["scope"] = scope, scope
-	}
-	if v, ok := updates["scope_id"]; ok {
-		scopeID, err := fieldsUint(v, "scope_id")
-		if err != nil {
-			return nil, err
-		}
-		merged.ScopeID, updates["scope_id"] = scopeID, scopeID
-	}
-	scope, scopeID, err := NormalizeRouterScope(merged.Scope, merged.ScopeID)
-	if err != nil {
-		return nil, err
-	}
-	updates["scope"], updates["scope_id"] = scope, scopeID
 	if len(updates) > 0 {
 		if err := s.db.WithContext(ctx).Model(&AIModelTarget{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 			return nil, fmt.Errorf("update ai model target: %w", err)

@@ -288,7 +288,7 @@ func TestResolvedCarriesRateLimits(t *testing.T) {
 
 	svc := mustCreateServiceModel(t, store, "limited-downstream")
 	key, _ := mustCreateAPIKey(t, store, 1, svc.ID)
-	mustCreateRouteTarget(t, store, svc.ID, up.ID, model.RouterScopeGlobal, 0, 1, true)
+	mustCreateRouteTarget(t, store, svc.ID, up.ID, 1, true)
 	_, candidates, err := store.LookupServiceModel(ctx, key, svc.NameKey)
 	if err != nil {
 		t.Fatalf("LookupServiceModel: %v", err)

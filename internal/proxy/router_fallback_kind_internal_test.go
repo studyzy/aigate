@@ -56,7 +56,7 @@ func TestResolveFallbacksThreadsIngressKind(t *testing.T) {
 		t.Fatalf("create down model: %v", err)
 	}
 	if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{
-		RouterID: down.ID, UpstreamID: decider.ID, Scope: model.RouterScopeGlobal, Enabled: true,
+		RouterID: down.ID, UpstreamID: decider.ID, Enabled: true,
 	}); err != nil {
 		t.Fatalf("create target: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestResolveFallbacksThreadsImageKind(t *testing.T) {
 		t.Fatalf("create down model: %v", err)
 	}
 	if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{
-		RouterID: down.ID, UpstreamID: imageUp.ID, Scope: model.RouterScopeGlobal, Enabled: true,
+		RouterID: down.ID, UpstreamID: imageUp.ID, Enabled: true,
 	}); err != nil {
 		t.Fatalf("create target: %v", err)
 	}

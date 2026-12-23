@@ -83,15 +83,13 @@ func mustCreateRouteTarget(
 	t *testing.T,
 	store *model.Store,
 	svcID, upstreamID uint,
-	scope string,
-	scopeID uint,
 	priority int,
 	enabled bool,
 ) *model.AIModelTarget {
 	t.Helper()
 	target := &model.AIModelTarget{
 		RouterID: svcID, UpstreamID: upstreamID,
-		Scope: scope, ScopeID: scopeID, Priority: priority, Enabled: enabled,
+		Priority: priority, Enabled: enabled,
 	}
 	if err := store.CreateAIModelTarget(testCtx(), target); err != nil {
 		t.Fatalf("create target: %v", err)
@@ -114,8 +112,8 @@ func TestMatchTargetsReturnsAllEnabledEdges(t *testing.T) {
 	f := newMatchTargetsFixture(t)
 	globalUp := mustCreateRouteUpstream(t, f.store, "global-up", nil)
 	keyUp := mustCreateRouteUpstream(t, f.store, "key-up", nil)
-	mustCreateRouteTarget(t, f.store, f.svc.ID, keyUp.ID, model.RouterScopeKey, f.key.ID, 9, true)
-	mustCreateRouteTarget(t, f.store, f.svc.ID, globalUp.ID, model.RouterScopeGlobal, 0, 1, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, keyUp.ID, 9, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, globalUp.ID, 1, true)
 
 	got, err := f.store.MatchTargets(testCtx(), f.svc.ID)
 	if err != nil {
@@ -142,9 +140,9 @@ func TestMatchTargetsFiltersDisabledTarget(t *testing.T) {
 	keyUp := mustCreateRouteUpstream(t, f.store, "key-up", nil)
 	globalUp := mustCreateRouteUpstream(t, f.store, "global-up", nil)
 	// 同路由一条停用边、两条启用边。
-	mustCreateRouteTarget(t, f.store, f.svc.ID, disabledUp.ID, model.RouterScopeKey, f.key.ID, 1, false)
-	mustCreateRouteTarget(t, f.store, f.svc.ID, keyUp.ID, model.RouterScopeKey, f.key.ID, 3, true)
-	mustCreateRouteTarget(t, f.store, f.svc.ID, globalUp.ID, model.RouterScopeGlobal, 0, 2, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, disabledUp.ID, 1, false)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, keyUp.ID, 3, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, globalUp.ID, 2, true)
 
 	got, err := f.store.MatchTargets(testCtx(), f.svc.ID)
 	if err != nil {
@@ -163,7 +161,7 @@ func TestMatchTargetsFiltersDisabledTarget(t *testing.T) {
 
 	// 只有停用边的路由返回 ErrNoUsableTarget。
 	other := mustCreateRouteServiceModel(t, f.store, "disabled-only")
-	mustCreateRouteTarget(t, f.store, other.ID, disabledUp.ID, model.RouterScopeGlobal, 0, 1, false)
+	mustCreateRouteTarget(t, f.store, other.ID, disabledUp.ID, 1, false)
 	got, err = f.store.MatchTargets(testCtx(), other.ID)
 	if !errors.Is(err, model.ErrNoUsableTarget) {
 		t.Fatalf("disabled-only route: err = %v, want ErrNoUsableTarget", err)
@@ -180,9 +178,9 @@ func TestMatchTargetsStableOrder(t *testing.T) {
 	second := mustCreateRouteUpstream(t, f.store, "up-2", nil)
 	third := mustCreateRouteUpstream(t, f.store, "up-3", nil)
 	// 插入顺序与期望顺序相反；两条边同 priority，按上游 ID 升序打破并列。
-	mustCreateRouteTarget(t, f.store, f.svc.ID, second.ID, model.RouterScopeGlobal, 0, 5, true)
-	mustCreateRouteTarget(t, f.store, f.svc.ID, third.ID, model.RouterScopeGlobal, 0, 1, true)
-	mustCreateRouteTarget(t, f.store, f.svc.ID, first.ID, model.RouterScopeGlobal, 0, 5, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, second.ID, 5, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, third.ID, 1, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, first.ID, 5, true)
 
 	got, err := f.store.MatchTargets(testCtx(), f.svc.ID)
 	if err != nil {
@@ -210,7 +208,7 @@ func TestMatchTargetsJoinsUpstreamFields(t *testing.T) {
 		m.Currency = "USD"
 		m.ContextWindow = 128000
 	})
-	mustCreateRouteTarget(t, f.store, f.svc.ID, up.ID, model.RouterScopeUser, f.key.UserID, 3, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, up.ID, 3, true)
 
 	got, err := f.store.MatchTargets(testCtx(), f.svc.ID)
 	if err != nil {
@@ -243,7 +241,7 @@ func TestAIModelTargetRequiresDownRouter(t *testing.T) {
 
 	target := &model.AIModelTarget{
 		RouterID: up.ID, UpstreamID: upstream.ID,
-		Scope: model.RouterScopeGlobal, Enabled: true,
+		Enabled: true,
 	}
 	err := f.store.CreateAIModelTarget(testCtx(), target)
 	if err == nil {
@@ -264,7 +262,7 @@ func TestAIModelTargetRequiresDownRouter(t *testing.T) {
 	// down 行当 router 正常通过，边指向 up 行。
 	edge := &model.AIModelTarget{
 		RouterID: f.svc.ID, UpstreamID: upstream.ID,
-		Scope: model.RouterScopeGlobal, Enabled: true,
+		Enabled: true,
 	}
 	if err := f.store.CreateAIModelTarget(testCtx(), edge); err != nil {
 		t.Fatalf("CreateAIModelTarget with down router: %v", err)
@@ -281,7 +279,7 @@ func TestAIModelTargetRejectsUnknownRouterAndUpstream(t *testing.T) {
 	up := mustCreateRouteUpstream(t, f.store, "existing-up", nil)
 
 	// router 不存在。
-	unknownRouter := &model.AIModelTarget{RouterID: 999999, UpstreamID: up.ID, Scope: model.RouterScopeGlobal, Enabled: true}
+	unknownRouter := &model.AIModelTarget{RouterID: 999999, UpstreamID: up.ID, Enabled: true}
 	if err := f.store.CreateAIModelTarget(testCtx(), unknownRouter); err == nil {
 		t.Fatal("CreateAIModelTarget with unknown router succeeded, want error")
 	} else if !model.IsValidationError(err) {
@@ -292,7 +290,7 @@ func TestAIModelTargetRejectsUnknownRouterAndUpstream(t *testing.T) {
 	}
 
 	// upstream 不存在。
-	unknownUpstream := &model.AIModelTarget{RouterID: f.svc.ID, UpstreamID: 999999, Scope: model.RouterScopeGlobal, Enabled: true}
+	unknownUpstream := &model.AIModelTarget{RouterID: f.svc.ID, UpstreamID: 999999, Enabled: true}
 	if err := f.store.CreateAIModelTarget(testCtx(), unknownUpstream); err == nil {
 		t.Fatal("CreateAIModelTarget with unknown upstream succeeded, want error")
 	} else if !model.IsValidationError(err) {
@@ -319,8 +317,8 @@ func TestMatchTargetsJoinsAIModel(t *testing.T) {
 	down := mustCreateRouteServiceModel(t, f.store, "nested-downstream")
 
 	// 一条边指向 up 行，一条边指向 down 行；priority 决定顺序。
-	mustCreateRouteTarget(t, f.store, f.svc.ID, up.ID, model.RouterScopeGlobal, 0, 1, true)
-	mustCreateRouteTarget(t, f.store, f.svc.ID, down.ID, model.RouterScopeGlobal, 0, 2, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, up.ID, 1, true)
+	mustCreateRouteTarget(t, f.store, f.svc.ID, down.ID, 2, true)
 
 	got, err := f.store.MatchTargets(testCtx(), f.svc.ID)
 	if err != nil {

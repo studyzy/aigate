@@ -550,7 +550,6 @@ func newPreviewFixtureWithProtocol(
 	target := &model.AIModelTarget{
 		RouterID:   svc.ID,
 		UpstreamID: pm.ID,
-		Scope:      model.RouterScopeGlobal,
 		Enabled:    true,
 	}
 	if err := store.CreateAIModelTarget(ctx, target); err != nil {

@@ -50,7 +50,6 @@ func mustAddTarget(t *testing.T, store *model.Store, serviceModelID, providerMod
 	tgt := &model.AIModelTarget{
 		RouterID:   serviceModelID,
 		UpstreamID: providerModelID,
-		Scope:      model.RouterScopeGlobal,
 		Priority:   priority,
 		Enabled:    true,
 	}
@@ -173,7 +172,7 @@ func TestErrorMessages(t *testing.T) {
 	var targetID uint
 	tgt := &model.AIModelTarget{
 		RouterID: svc.ID, UpstreamID: pm.ID,
-		Scope: model.RouterScopeGlobal, Enabled: true,
+		Enabled: true,
 	}
 	if err := e.store.CreateAIModelTarget(ctx(), tgt); err != nil {
 		t.Fatalf("create target: %v", err)
@@ -609,7 +608,7 @@ func TestResolveRecursiveHopUsesAllEnabledTargets(t *testing.T) {
 	downB := mustCreateDown(t, e.store, "down-b")
 	kt := &model.AIModelTarget{
 		RouterID: downB.ID, UpstreamID: keyScopedUp.ID,
-		Scope: model.RouterScopeKey, ScopeID: key.ID, Priority: 0, Enabled: true,
+		Priority: 0, Enabled: true,
 	}
 	if err := e.store.CreateAIModelTarget(ctx(), kt); err != nil {
 		t.Fatalf("create key-scoped target: %v", err)

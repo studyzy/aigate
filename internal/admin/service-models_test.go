@@ -1074,8 +1074,8 @@ func TestServiceModelsTargetsIgnoreLegacyScope(t *testing.T) {
 		}
 	}
 	rows, err := store.ListAIModelTargets(context.Background(), svc.ID)
-	if err != nil || len(rows) != 1 || rows[0].Scope != model.RouterScopeGlobal || rows[0].ScopeID != 0 {
-		t.Fatalf("stored targets = %+v, err = %v, want one global target", rows, err)
+	if err != nil || len(rows) != 1 || rows[0].Priority != 2 {
+		t.Fatalf("stored targets = %+v, err = %v, want one target with priority 2", rows, err)
 	}
 
 	targetPath := base + "/" + itoa(created.ID)
@@ -1089,9 +1089,8 @@ func TestServiceModelsTargetsIgnoreLegacyScope(t *testing.T) {
 		t.Fatalf("updated target = %+v, want priority 3", got)
 	}
 	rows, err = store.ListAIModelTargets(context.Background(), svc.ID)
-	if err != nil || len(rows) != 1 || rows[0].Scope != model.RouterScopeGlobal ||
-		rows[0].ScopeID != 0 || rows[0].Priority != 3 {
-		t.Fatalf("stored targets after update = %+v, err = %v, want global/0 priority 3", rows, err)
+	if err != nil || len(rows) != 1 || rows[0].Priority != 3 {
+		t.Fatalf("stored targets after update = %+v, err = %v, want priority 3", rows, err)
 	}
 }
 

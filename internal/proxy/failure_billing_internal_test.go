@@ -117,7 +117,7 @@ func TestProxy_UpstreamErrorWithUsageIsBilled(t *testing.T) {
 	}
 	if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{
 		RouterID: svc.ID, UpstreamID: aiModel.ID,
-		Scope: model.RouterScopeGlobal, Enabled: true,
+		Enabled: true,
 	}); err != nil {
 		t.Fatalf("create service model target: %v", err)
 	}

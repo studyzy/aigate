@@ -54,8 +54,7 @@ func TestCreateProviderModelGroupAutoCreatesServiceModel(t *testing.T) {
 		t.Fatalf("targets = %+v err=%v", targets, err)
 	}
 	for _, tg := range targets {
-		if tg.Scope != model.RouterScopeGlobal || tg.ScopeID != 0 || tg.Priority != 0 ||
-			!tg.Enabled || !tg.AutoCreated {
+		if tg.Priority != 0 || !tg.Enabled || !tg.AutoCreated {
 			t.Fatalf("auto target = %+v", tg)
 		}
 	}
@@ -323,7 +322,7 @@ func TestEnsurePreservesAutoServiceModelEdits(t *testing.T) {
 	}
 }
 
-// TestEnsureAppendsOnlyMissingAutoEdges 覆盖已有四元组边（即使不是自动边）不被重复插入或改写，
+// TestEnsureAppendsOnlyMissingAutoEdges 覆盖已有候选边（即使不是自动边）不被重复插入或改写，
 // 只补挂缺失的自动边。
 func TestEnsureAppendsOnlyMissingAutoEdges(t *testing.T) {
 	store := newTestStore(t)
@@ -359,7 +358,7 @@ func TestEnsureAppendsOnlyMissingAutoEdges(t *testing.T) {
 	}
 	manual := &model.AIModelTarget{
 		RouterID: svc.ID, UpstreamID: rows[1].ID,
-		Scope: model.RouterScopeGlobal, Priority: 5, Enabled: false, AutoCreated: false,
+		Priority: 5, Enabled: false, AutoCreated: false,
 	}
 	if err := store.CreateAIModelTarget(ctx, manual); err != nil {
 		t.Fatalf("create manual edge: %v", err)
@@ -379,7 +378,7 @@ func TestEnsureAppendsOnlyMissingAutoEdges(t *testing.T) {
 				t.Fatalf("existing edge overwritten = %+v", tg)
 			}
 		case created.ID:
-			if !tg.AutoCreated || !tg.Enabled || tg.Priority != 0 || tg.Scope != model.RouterScopeGlobal || tg.ScopeID != 0 {
+			if !tg.AutoCreated || !tg.Enabled || tg.Priority != 0 {
 				t.Fatalf("new auto edge = %+v", tg)
 			}
 		}
@@ -514,7 +513,7 @@ func TestDeleteProviderModelCleansAutoTargetsAndKeepsManualRefusal(t *testing.T)
 	svc2, _ := store.GetServiceModelByNameKey(ctx, "other-m2")
 	extra := mustCreateProviderModel(t, store, "extra")
 	if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{
-		RouterID: svc2.ID, UpstreamID: extra.ID, Scope: model.RouterScopeGlobal, Enabled: true,
+		RouterID: svc2.ID, UpstreamID: extra.ID, Enabled: true,
 	}); err != nil {
 		t.Fatalf("create extra target: %v", err)
 	}
@@ -540,7 +539,7 @@ func TestDeleteProviderModelCleansAutoTargetsAndKeepsManualRefusal(t *testing.T)
 	}
 	other := mustCreateServiceModel(t, store, "manual-svc")
 	manual := &model.AIModelTarget{RouterID: other.ID, UpstreamID: pm.ID,
-		Scope: model.RouterScopeGlobal, Enabled: true}
+		Enabled: true}
 	if err := store.CreateAIModelTarget(ctx, manual); err != nil {
 		t.Fatalf("create manual target: %v", err)
 	}

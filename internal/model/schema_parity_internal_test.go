@@ -239,7 +239,7 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	},
 	"ai_model_targets": {
 		"uk_ai_model_targets": {
-			"router_id": true, "upstream_id": true, "scope": true, "scope_id": true, "deleted_at": true,
+			"router_id": true, "upstream_id": true, "deleted_at": true,
 		},
 	},
 	"ai_model_prices": {

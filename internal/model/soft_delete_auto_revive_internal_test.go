@@ -75,7 +75,7 @@ func TestEnsureAutoServiceModelAfterDeleteRecreateWithFrozenClock(t *testing.T) 
 }
 
 // TestEnsureAutoServiceModelRevivesHiddenTargetRow 钉住「不可见但占键」的候选边行：
-// 唯一键 (router_id, upstream_id, scope, scope_id, deleted_at) 被一条 deleted_at 按时间值
+// 唯一键 (router_id, upstream_id, deleted_at) 被一条 deleted_at 按时间值
 // 等价哨兵、但文本不等于哨兵（SQLite 序列化为 "1970-01-01 00:00:00+00:00"）的行占住时，
 // GORM 软删查询查不到它；reviveHiddenRowsTx 必须把它恢复为活跃文本哨兵并让它重新可见。
 // 这里直接白盒调用 reviveHiddenRowsTx —— ensure 的跳过分支只有在插入真正被 ON CONFLICT

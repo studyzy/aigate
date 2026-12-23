@@ -40,7 +40,7 @@ func TestResolveFallbacksThreadsEmbeddingKind(t *testing.T) {
 		t.Fatalf("create down model: %v", err)
 	}
 	if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{
-		RouterID: down.ID, UpstreamID: embed.ID, Scope: model.RouterScopeGlobal, Enabled: true,
+		RouterID: down.ID, UpstreamID: embed.ID, Enabled: true,
 	}); err != nil {
 		t.Fatalf("create target: %v", err)
 	}

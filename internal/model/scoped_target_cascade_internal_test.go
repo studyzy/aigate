@@ -13,8 +13,7 @@
 
 package model
 
-// 白盒单测：删除密钥 / 用户 / 分组不再清理 ai_model_targets 中既有候选边
-// （历史带 scope 标记的边也必须保留）。
+// 白盒单测：删除密钥 / 用户 / 分组不再清理 ai_model_targets 中既有候选边。
 //
 // 必须断内部实现而非黑盒断言的理由：三条删除路径（DeleteAPIKey / DeleteUser / DeleteGroup）
 // 都曾有事务内的 scope 边清理，回归时黑盒难以覆盖每条路径。
@@ -39,16 +38,13 @@ func internalTestRouteTarget(
 	t *testing.T,
 	store *Store,
 	svcID, upstreamID uint,
-	scope string,
-	scopeID uint,
 ) uint {
 	t.Helper()
 	edge := &AIModelTarget{
-		RouterID: svcID, UpstreamID: upstreamID,
-		Scope: scope, ScopeID: scopeID, Enabled: true,
+		RouterID: svcID, UpstreamID: upstreamID, Enabled: true,
 	}
 	if err := store.CreateAIModelTarget(context.Background(), edge); err != nil {
-		t.Fatalf("create route target (%s %d): %v", scope, scopeID, err)
+		t.Fatalf("create route target (upstream %d): %v", upstreamID, err)
 	}
 	return edge.ID
 }
@@ -58,14 +54,16 @@ func TestDeleteEntityKeepsRouteTargets(t *testing.T) {
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	svcID := internalTestServiceModel(t, store, "entity-keeps-targets")
-	upstreamID := internalTestModel(t, store, "entity-keeps-upstream")
+	keyUpstreamID := internalTestModel(t, store, "entity-keeps-upstream-key")
+	userUpstreamID := internalTestModel(t, store, "entity-keeps-upstream-user")
+	groupUpstreamID := internalTestModel(t, store, "entity-keeps-upstream-group")
 	userID := internalTestUser(t, store, "cascade-user")
 	keyID := internalTestKey(t, store, userID, "cascade-key")
 	groupID := internalTestGroup(t, store, "cascade-group")
 
-	keyEdge := internalTestRouteTarget(t, store, svcID, upstreamID, RouterScopeKey, keyID)
-	userEdge := internalTestRouteTarget(t, store, svcID, upstreamID, RouterScopeUser, userID)
-	groupEdge := internalTestRouteTarget(t, store, svcID, upstreamID, RouterScopeGroup, groupID)
+	keyEdge := internalTestRouteTarget(t, store, svcID, keyUpstreamID)
+	userEdge := internalTestRouteTarget(t, store, svcID, userUpstreamID)
+	groupEdge := internalTestRouteTarget(t, store, svcID, groupUpstreamID)
 
 	assertKept := func(t *testing.T, step string) {
 		t.Helper()
@@ -82,7 +80,7 @@ func TestDeleteEntityKeepsRouteTargets(t *testing.T) {
 			id   uint
 		}{{"key", keyEdge}, {"user", userEdge}, {"group", groupEdge}} {
 			if !kept[edge.id] {
-				t.Errorf("deleting %s removed %s-scoped route target %d", step, edge.name, edge.id)
+				t.Errorf("deleting %s removed %s route target %d", step, edge.name, edge.id)
 			}
 		}
 	}
@@ -104,17 +102,18 @@ func TestDeleteEntityKeepsRouteTargets(t *testing.T) {
 }
 
 // TestDeleteUserKeepsRouteTargetsWithOwnedKeys 覆盖 DeleteUser 命中「用户仍有密钥」分支：
-// 删用户连同裸 SQL 删密钥时，user/key 作用域标记的历史候选边都保持不变。
+// 删用户连同裸 SQL 删密钥时，既有候选边都保持不变。
 func TestDeleteUserKeepsRouteTargetsWithOwnedKeys(t *testing.T) {
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	svcID := internalTestServiceModel(t, store, "owned-key-keeps-targets")
-	upstreamID := internalTestModel(t, store, "owned-key-keeps-upstream")
+	userUpstreamID := internalTestModel(t, store, "owned-key-keeps-upstream-user")
+	keyUpstreamID := internalTestModel(t, store, "owned-key-keeps-upstream-key")
 	userID := internalTestUser(t, store, "owned-key-owner")
 	keyID := internalTestKey(t, store, userID, "owned-key")
 
-	userEdge := internalTestRouteTarget(t, store, svcID, upstreamID, RouterScopeUser, userID)
-	keyEdge := internalTestRouteTarget(t, store, svcID, upstreamID, RouterScopeKey, keyID)
+	userEdge := internalTestRouteTarget(t, store, svcID, userUpstreamID)
+	keyEdge := internalTestRouteTarget(t, store, svcID, keyUpstreamID)
 
 	if err := store.DeleteUser(ctx, userID); err != nil {
 		t.Fatalf("delete user: %v", err)
@@ -136,7 +135,7 @@ func TestDeleteUserKeepsRouteTargetsWithOwnedKeys(t *testing.T) {
 		id   uint
 	}{{"user", userEdge}, {"key", keyEdge}} {
 		if !kept[edge.id] {
-			t.Errorf("deleting user with owned key removed %s-scoped route target %d", edge.name, edge.id)
+			t.Errorf("deleting user with owned key removed %s route target %d", edge.name, edge.id)
 		}
 	}
 }

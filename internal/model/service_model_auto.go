@@ -202,7 +202,7 @@ func ensureAutoServiceModelsTx(tx *gorm.DB, rows []AIModel) (AutoEnsureResult, e
 	for _, row := range rows {
 		target := AIModelTarget{
 			RouterID: svc.ID, UpstreamID: row.ID,
-			Scope: RouterScopeGlobal, ScopeID: 0, Priority: 0, Enabled: true, AutoCreated: true,
+			Priority: 0, Enabled: true, AutoCreated: true,
 		}
 		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&target)
 		if res.Error != nil {
@@ -217,16 +217,14 @@ func ensureAutoServiceModelsTx(tx *gorm.DB, rows []AIModel) (AutoEnsureResult, e
 		// 此时恢复该行为活跃文本哨兵，让 ensure 结果仍然产出可用的活跃候选边。
 		var active int64
 		if err := tx.Model(&AIModelTarget{}).
-			Where("router_id = ? AND upstream_id = ? AND scope = ? AND scope_id = 0",
-				svc.ID, row.ID, RouterScopeGlobal).Count(&active).Error; err != nil {
+			Where("router_id = ? AND upstream_id = ?", svc.ID, row.ID).Count(&active).Error; err != nil {
 			return out, fmt.Errorf("count auto service model target: %w", err)
 		}
 		if active > 0 {
 			continue
 		}
 		revived, err := reviveHiddenRowsTx(tx, &AIModelTarget{},
-			"router_id = ? AND upstream_id = ? AND scope = ? AND scope_id = 0",
-			svc.ID, row.ID, RouterScopeGlobal)
+			"router_id = ? AND upstream_id = ?", svc.ID, row.ID)
 		if err != nil {
 			return out, fmt.Errorf("revive auto service model target: %w", err)
 		}
@@ -290,8 +288,7 @@ func (s *Store) PreviewAutoEnsure(ctx context.Context, provider, modelID string)
 		for _, row := range rows {
 			var n int64
 			if err := s.db.WithContext(ctx).Model(&AIModelTarget{}).
-				Where("router_id = ? AND upstream_id = ? AND scope = ? AND scope_id = 0",
-					svc.ID, row.ID, RouterScopeGlobal).Count(&n).Error; err != nil {
+				Where("router_id = ? AND upstream_id = ?", svc.ID, row.ID).Count(&n).Error; err != nil {
 				return out, err
 			}
 			if n == 0 {

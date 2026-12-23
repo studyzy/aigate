@@ -28,8 +28,7 @@ func TestSoftDelete_MatchTargetsExcludesDeleted(t *testing.T) {
 	up := mustCreateProviderModel(t, store, "soft-del-up")
 	svc := mustCreateServiceModel(t, store, "soft-del-svc")
 	if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{
-		RouterID: svc.ID, UpstreamID: up.ID, Scope: model.RouterScopeGlobal,
-		Priority: 1, Enabled: true, AutoCreated: true,
+		RouterID: svc.ID, UpstreamID: up.ID, Priority: 1, Enabled: true, AutoCreated: true,
 	}); err != nil {
 		t.Fatalf("CreateAIModelTarget: %v", err)
 	}

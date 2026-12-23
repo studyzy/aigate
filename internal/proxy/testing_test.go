@@ -251,7 +251,6 @@ func seedServiceRoute(t *testing.T, store *model.Store, keyID uint, providerMode
 			tgt := &model.AIModelTarget{
 				RouterID:   svc.ID,
 				UpstreamID: m.ID,
-				Scope:      model.RouterScopeGlobal,
 				Enabled:    true,
 			}
 			if err := store.CreateAIModelTarget(ctx(), tgt); err != nil {

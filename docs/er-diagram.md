@@ -171,8 +171,6 @@ erDiagram
         bigint id "主键"
         bigint router_id "下游路由节点ID"
         bigint upstream_id "上游候选节点ID"
-        varchar scope "作用域(global/model/key)"
-        bigint scope_id "作用域对象ID"
         int priority "优先级"
         boolean enabled "是否启用"
         boolean auto_created "是否自动创建"

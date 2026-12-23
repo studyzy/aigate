@@ -101,7 +101,7 @@ func TestUpdateServiceModelRecomputesNameKey(t *testing.T) {
 	}
 }
 
-// TestTargetUniqueConstraint 同一四元组重复建边必须命中唯一约束（供管理面映射 409）。
+// TestTargetUniqueConstraint 同一 (router_id, upstream_id) 重复建边必须命中唯一约束（供管理面映射 409）。
 func TestTargetUniqueConstraint(t *testing.T) {
 	store := newTestStore(t)
 	ctx := testCtx()
@@ -114,14 +114,14 @@ func TestTargetUniqueConstraint(t *testing.T) {
 
 	first := &model.AIModelTarget{
 		RouterID: svc.ID, UpstreamID: upstream.ID,
-		Scope: model.RouterScopeGlobal, Enabled: true,
+		Enabled: true,
 	}
 	if err := store.CreateAIModelTarget(ctx, first); err != nil {
 		t.Fatalf("create target: %v", err)
 	}
 	duplicate := &model.AIModelTarget{
 		RouterID: svc.ID, UpstreamID: upstream.ID,
-		Scope: model.RouterScopeGlobal, Enabled: true,
+		Enabled: true,
 	}
 	if err := store.CreateAIModelTarget(ctx, duplicate); !model.IsDuplicated(err) {
 		t.Errorf("duplicate target: err = %v, want unique key violation", err)
@@ -148,7 +148,7 @@ func TestCreateDisabledServiceModelAndTarget(t *testing.T) {
 	upstream := mustCreateProviderModel(t, store, "off-upstream")
 	target := &model.AIModelTarget{
 		RouterID: svc.ID, UpstreamID: upstream.ID,
-		Scope: model.RouterScopeGlobal, Enabled: false,
+		Enabled: false,
 	}
 	if err := store.CreateAIModelTarget(ctx, target); err != nil {
 		t.Fatalf("create disabled target: %v", err)
@@ -196,62 +196,34 @@ func TestUpdateServiceModelFieldTypesAndNoMutation(t *testing.T) {
 	}
 }
 
-// TestUpdateAIModelTargetFieldTypesAndNoMutation JSON 常见数值形态必须生效，
-// 非法类型明确报错，且不改写调用方的 fields。
-func TestUpdateAIModelTargetFieldTypesAndNoMutation(t *testing.T) {
+// TestUpdateAIModelTargetFieldsAndNoMutation priority/enabled 更新生效，且不改写调用方的 fields。
+func TestUpdateAIModelTargetFieldsAndNoMutation(t *testing.T) {
 	store := newTestStore(t)
 	ctx := testCtx()
 
-	svc := &model.AIModel{Name: "scoped", Enabled: true}
+	svc := &model.AIModel{Name: "routed", Enabled: true}
 	if err := store.CreateServiceModel(ctx, svc); err != nil {
 		t.Fatalf("create service model: %v", err)
 	}
-	upstream := mustCreateProviderModel(t, store, "scoped-upstream")
+	upstream := mustCreateProviderModel(t, store, "routed-upstream")
 	target := &model.AIModelTarget{
 		RouterID: svc.ID, UpstreamID: upstream.ID,
-		Scope: model.RouterScopeGlobal, Enabled: true,
+		Enabled: true,
 	}
 	if err := store.CreateAIModelTarget(ctx, target); err != nil {
 		t.Fatalf("create target: %v", err)
 	}
 
-	fields := map[string]any{"scope": model.RouterScopeUser, "scope_id": float64(42)}
+	fields := map[string]any{"priority": float64(7), "enabled": false}
 	updated, err := store.UpdateAIModelTarget(ctx, target.ID, fields)
 	if err != nil {
 		t.Fatalf("update target with JSON number: %v", err)
 	}
-	if updated.Scope != model.RouterScopeUser || updated.ScopeID != 42 {
-		t.Errorf("scope = %q, scope_id = %d, want user/42", updated.Scope, updated.ScopeID)
+	if updated.Priority != 7 || updated.Enabled {
+		t.Errorf("priority = %d, enabled = %v, want 7/false", updated.Priority, updated.Enabled)
 	}
-	if v, ok := fields["scope_id"].(float64); !ok || v != 42 {
+	if len(fields) != 2 || fields["priority"] != float64(7) || fields["enabled"] != false {
 		t.Errorf("caller fields map was mutated: %v", fields)
-	}
-
-	strFields := map[string]any{"scope_id": "9"}
-	updated, err = store.UpdateAIModelTarget(ctx, target.ID, strFields)
-	if err != nil {
-		t.Fatalf("update target with numeric string: %v", err)
-	}
-	if updated.ScopeID != 9 {
-		t.Errorf("scope_id = %d, want 9", updated.ScopeID)
-	}
-
-	for _, bad := range []map[string]any{
-		{"scope_id": "not-a-number"},
-		{"scope_id": -1},
-		{"scope": float64(1)},
-		{"scope_id": true},
-	} {
-		if _, err := store.UpdateAIModelTarget(ctx, target.ID, bad); !model.IsValidationError(err) {
-			t.Errorf("invalid fields %v: err = %v, want validation error", bad, err)
-		}
-	}
-	unchanged, err := store.GetAIModelTarget(ctx, target.ID)
-	if err != nil {
-		t.Fatalf("get after rejected updates: %v", err)
-	}
-	if unchanged.Scope != model.RouterScopeUser || unchanged.ScopeID != 9 {
-		t.Errorf("rejected updates changed row: scope = %q, scope_id = %d", unchanged.Scope, unchanged.ScopeID)
 	}
 }
 

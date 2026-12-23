@@ -44,7 +44,7 @@ func TestSoftDeleteJoin_MatchTargetsExcludesDeletedUpstream(t *testing.T) {
 	if err := store.CreateServiceModel(ctx, svc); err != nil {
 		t.Fatalf("CreateServiceModel: %v", err)
 	}
-	edge := &AIModelTarget{RouterID: svc.ID, UpstreamID: up.ID, Scope: RouterScopeGlobal,
+	edge := &AIModelTarget{RouterID: svc.ID, UpstreamID: up.ID,
 		Priority: 1, Enabled: true, AutoCreated: true}
 	if err := store.CreateAIModelTarget(ctx, edge); err != nil {
 		t.Fatalf("CreateAIModelTarget: %v", err)
@@ -73,7 +73,7 @@ func TestSoftDeleteJoin_ServiceModelProtocolsExcludesDeletedUpstream(t *testing.
 		t.Fatalf("CreateServiceModel: %v", err)
 	}
 	if err := store.CreateAIModelTarget(ctx, &AIModelTarget{RouterID: svc.ID, UpstreamID: up.ID,
-		Scope: RouterScopeGlobal, Enabled: true}); err != nil {
+		Enabled: true}); err != nil {
 		t.Fatalf("CreateAIModelTarget: %v", err)
 	}
 	softDeleteByID(t, store, &AIModel{}, up.ID)

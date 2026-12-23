@@ -97,7 +97,7 @@ func TestDeleteEmptyAutoServiceModelTx(t *testing.T) {
 			t.Fatalf("create other service model: %v", err)
 		}
 		if err := store.CreateAIModelTarget(ctx, &AIModelTarget{
-			RouterID: other.ID, UpstreamID: svc.ID, Scope: RouterScopeGlobal, Enabled: true,
+			RouterID: other.ID, UpstreamID: svc.ID, Enabled: true,
 		}); err != nil {
 			t.Fatalf("create incoming target: %v", err)
 		}

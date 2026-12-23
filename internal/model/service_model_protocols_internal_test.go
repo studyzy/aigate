@@ -42,7 +42,7 @@ func TestServiceModelProtocols(t *testing.T) {
 	}
 	link := func(routerID, upstreamID uint) {
 		if err := store.CreateAIModelTarget(ctx, &AIModelTarget{
-			RouterID: routerID, UpstreamID: upstreamID, Scope: RouterScopeGlobal, Enabled: true,
+			RouterID: routerID, UpstreamID: upstreamID, Enabled: true,
 		}); err != nil {
 			t.Fatalf("create target: %v", err)
 		}

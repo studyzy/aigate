@@ -637,13 +637,11 @@ CREATE TABLE IF NOT EXISTS `guardrail_runs` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- ai_model self edges: router_id (a model_type='down' row) to upstream_id (an up or down row),
--- carrying scope and ordering. The four-tuple is unique; ordering is (priority, upstream_id).
+-- carrying ordering. The pair is unique among active rows; ordering is (priority, upstream_id).
 CREATE TABLE IF NOT EXISTS `ai_model_targets` (
     `id`          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `router_id`   BIGINT UNSIGNED NOT NULL,
     `upstream_id` BIGINT UNSIGNED NOT NULL,
-    `scope`       VARCHAR(16)     NOT NULL DEFAULT 'global',
-    `scope_id`    BIGINT UNSIGNED NOT NULL DEFAULT 0,
     `priority`    INT             NOT NULL DEFAULT 0,
     `enabled`     TINYINT(1)      NOT NULL DEFAULT 1,
     `auto_created` TINYINT(1)     NOT NULL DEFAULT 0,
@@ -651,10 +649,9 @@ CREATE TABLE IF NOT EXISTS `ai_model_targets` (
     `created_at`  DATETIME(3)     NOT NULL,
     `updated_at`  DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_ai_model_targets` (`router_id`, `upstream_id`, `scope`, `scope_id`, `deleted_at`),
+    UNIQUE KEY `uk_ai_model_targets` (`router_id`, `upstream_id`, `deleted_at`),
     KEY `idx_ai_model_targets_router_id` (`router_id`),
-    KEY `idx_ai_model_targets_upstream_id` (`upstream_id`),
-    KEY `idx_ai_model_targets_scope_id` (`scope_id`)
+    KEY `idx_ai_model_targets_upstream_id` (`upstream_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- Per-key grants of downstream ai_model rows (visibility only, no upstream key material).

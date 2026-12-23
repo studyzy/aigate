@@ -244,7 +244,7 @@ func TestProviderModelGroup_DeleteRefusesReferenced(t *testing.T) {
 		t.Fatalf("create service model: %v", err)
 	}
 	if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{
-		RouterID: svc.ID, UpstreamID: variant.ID, Scope: model.RouterScopeGlobal, Enabled: true,
+		RouterID: svc.ID, UpstreamID: variant.ID, Enabled: true,
 	}); err != nil {
 		t.Fatalf("create target: %v", err)
 	}

@@ -143,7 +143,7 @@ func TestGuardrailBindingSurvivesCandidateDrift(t *testing.T) {
 	for _, up := range []*model.AIModel{upA, upB} {
 		if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{
 			RouterID: svc.ID, UpstreamID: up.ID,
-			Scope: model.RouterScopeGlobal, ScopeID: 0, Priority: 0, Enabled: true,
+			Priority: 0, Enabled: true,
 		}); err != nil {
 			t.Fatalf("create target for %q: %v", up.ModelID, err)
 		}
