@@ -58,7 +58,7 @@ type keyCreateRequest struct {
 }
 
 // keyUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」；
-// bindings、mcp_servers 为指针，非 nil 时整体替换（含空数组 → 清空）；
+// bindings、mcp_servers、agents 为指针，非 nil 时整体替换（含空数组 → 清空）；
 // model_rpm_limit / model_tpm_limit 非 nil 时按指标整体替换；
 // expires_at 为 RawMessage：缺省 = 不变，显式 null = 清除。
 type keyUpdateRequest struct {
@@ -74,6 +74,7 @@ type keyUpdateRequest struct {
 	ExpiresAt           json.RawMessage          `json:"expires_at"`
 	Bindings            *[]bindingRequest        `json:"bindings"`
 	MCPServers          *[]dto.KeyMCPServerGrant `json:"mcp_servers"`
+	Agents              *[]dto.KeyAgentGrant     `json:"agents"`
 }
 
 func handleCreateKey(store *model.Store) http.HandlerFunc {
@@ -314,6 +315,24 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 				return
 			}
 		}
+		var agentGrants []model.APIKeyAgent
+		if req.Agents != nil {
+			var err error
+			agentGrants, err = dto.ToKeyAgents(*req.Agents)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			known, err := keyAgentsExist(r.Context(), store, agentGrants)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			if !known {
+				httpx.WriteError(w, http.StatusBadRequest, "agent not found")
+				return
+			}
+		}
 		// 按模型限流：按指标整体替换，先在内存算出最终行集（校验失败不发生任何写）。
 		var rateLimitRows []model.APIKeyModelRateLimit
 		var beforeRateLimits []model.APIKeyModelRateLimit
@@ -380,6 +399,12 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 				beforeGrants = rows
 			}
 		}
+		var beforeAgentGrants []model.APIKeyAgent
+		if req.Agents != nil {
+			if rows, err := store.ListKeyAgents(r.Context(), id); err == nil {
+				beforeAgentGrants = rows
+			}
+		}
 		if req.Bindings != nil {
 			if err := store.ReplaceKeyServiceModels(
 				r.Context(), id, dto.ToServiceModelIDs(*req.Bindings),
@@ -405,6 +430,20 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 			if !reflect.DeepEqual(beforeGrantsAudit, afterGrantsAudit) {
 				changes = append(changes, auditChange{
 					Field: "mcp_servers", Before: beforeGrantsAudit, After: afterGrantsAudit,
+				})
+			}
+			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
+		}
+		if req.Agents != nil {
+			if err := store.ReplaceKeyAgents(r.Context(), id, agentGrants); err != nil {
+				writeMutationError(w, err)
+				return
+			}
+			beforeAgentsAudit := keyAgentAuditRows(beforeAgentGrants)
+			afterAgentsAudit := keyAgentAuditRows(agentGrants)
+			if !reflect.DeepEqual(beforeAgentsAudit, afterAgentsAudit) {
+				changes = append(changes, auditChange{
+					Field: "agents", Before: beforeAgentsAudit, After: afterAgentsAudit,
 				})
 			}
 			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
@@ -557,6 +596,27 @@ func keyMCPServersExist(ctx context.Context, store *model.Store, grants []model.
 	return true, nil
 }
 
+// keyAgentsExist 校验授权引用的 Agent 都存在，避免写入幽灵授权行。
+func keyAgentsExist(ctx context.Context, store *model.Store, grants []model.APIKeyAgent) (bool, error) {
+	if len(grants) == 0 {
+		return true, nil
+	}
+	rows, err := store.ListAgents(ctx, false)
+	if err != nil {
+		return false, err
+	}
+	known := make(map[uint]struct{}, len(rows))
+	for i := range rows {
+		known[rows[i].ID] = struct{}{}
+	}
+	for i := range grants {
+		if _, ok := known[grants[i].AgentID]; !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // normalizeOptionalRules 规范化可选的周期配额文本（密钥级 / 用户级）：
 //   - 空串（或仅空白）= 清除/未配置，原样返回空串（检查时不限制）；
 //   - 其余非空值必须是合法 JSON 数组，并经配额规则校验与规范化后返回。
@@ -689,6 +749,16 @@ func keyMCPGrantAuditRows(rows []model.APIKeyMCPServer) []map[string]any {
 	sort.Slice(out, func(i, j int) bool {
 		return out[i]["server_id"].(uint) < out[j]["server_id"].(uint)
 	})
+	return out
+}
+
+// keyAgentAuditRows 把密钥级 Agent 授权整理成稳定排序的审计行 ID 列表。
+func keyAgentAuditRows(rows []model.APIKeyAgent) []uint {
+	out := make([]uint, 0, len(rows))
+	for i := range rows {
+		out = append(out, rows[i].AgentID)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
 }
 
