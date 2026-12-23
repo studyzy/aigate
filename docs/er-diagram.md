@@ -1,8 +1,8 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（33 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（36 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
-> 软删除：13 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。
+> 软删除：15 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。
 
 ## 用户与密钥
 
@@ -453,6 +453,58 @@ erDiagram
         varchar error_kind "错误类型"
         int latency_ms "耗时(毫秒)"
         bigint cost_nanos "费用(钠元)"
+        datetime created_at "创建时间"
+    }
+```
+
+## Agent 网关
+
+```mermaid
+erDiagram
+    credentials ||--o{ agents : "Agent凭据引用"
+    agents ||--o{ api_key_agents : "密钥授权"
+    agents ||--o{ agent_calls : "调用审计"
+    api_keys ||--o{ agent_calls : "调用归属"
+
+    agents {
+        bigint id "主键"
+        varchar name "Agent名称(网关URL段)"
+        varchar description "描述(覆盖卡片描述)"
+        varchar card_url "上游卡片地址"
+        text card_json "上游卡片快照(原始JSON)"
+        datetime card_fetched_at "卡片快照时间"
+        varchar jsonrpc_url "上游JSON-RPC接口地址"
+        varchar protocol_version "A2A协议版本"
+        varchar auth_mode "鉴权方式(none/credential)"
+        bigint credential_id "凭据ID"
+        int timeout_seconds "请求超时秒数"
+        boolean enabled "是否启用"
+        datetime deleted_at "软删除时间(哨兵=未删除)"
+        datetime created_at "创建时间"
+        datetime updated_at "更新时间"
+    }
+
+    api_key_agents {
+        bigint id "主键"
+        bigint api_key_id "密钥ID"
+        bigint agent_id "Agent ID"
+        datetime deleted_at "软删除时间(哨兵=未删除)"
+        datetime created_at "创建时间"
+    }
+
+    agent_calls {
+        bigint id "主键"
+        varchar request_id "请求ID"
+        bigint api_key_id "密钥ID"
+        bigint user_id "用户ID"
+        bigint group_id "分组ID"
+        bigint agent_id "Agent ID"
+        varchar agent_name "Agent名称"
+        varchar method "JSON-RPC方法原文"
+        boolean is_error "是否出错"
+        int status_code "响应状态码"
+        varchar error_kind "错误类型"
+        int latency_ms "耗时(毫秒)"
         datetime created_at "创建时间"
     }
 ```
