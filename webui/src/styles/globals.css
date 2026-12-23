@@ -29,6 +29,7 @@ body,
   --surface-raised: 255 255 255;
   --surface-overlay: 255 255 255;
   --surface-muted: 248 250 252;
+  --surface-hover: 241 245 249;
   --border-subtle: 226 232 240;
   --border: 203 213 225;
   --border-strong: 148 163 184;
@@ -115,6 +116,7 @@ body,
   --surface-raised: 35 35 36;
   --surface-overlay: 44 44 46;
   --surface-muted: 21 21 23;
+  --surface-hover: 42 42 46;
   --border-subtle: 48 48 52;
   --border: 56 56 60;
   --border-strong: 90 90 96;

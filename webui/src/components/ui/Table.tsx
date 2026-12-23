@@ -25,10 +25,10 @@ export function Table<T>({
   return (
     <div className="overflow-x-auto rounded-xl border border-line bg-surface">
       <table className="min-w-full divide-y divide-line text-sm">
-        <thead className="bg-surface-muted text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+        <thead className="bg-surface-muted text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
           <tr>
             {columns.map((c) => (
-              <th key={c.key} className={"px-4 py-2 " + (c.className ?? "")}>
+              <th key={c.key} className={"px-4 py-2.5 " + (c.className ?? "")}>
                 {c.header}
               </th>
             ))}
@@ -36,9 +36,9 @@ export function Table<T>({
         </thead>
         <tbody className="divide-y divide-line">
           {rows.map((row) => (
-            <tr key={rowKey(row)} className="hover:bg-surface-raised">
+            <tr key={rowKey(row)} className="transition-colors hover:bg-surface-hover">
               {columns.map((c) => (
-                <td key={c.key} className={"px-4 py-2 align-middle " + (c.className ?? "")}>
+                <td key={c.key} className={"px-4 py-2.5 align-middle " + (c.className ?? "")}>
                   {c.render(row)}
                 </td>
               ))}

@@ -8,15 +8,15 @@ export function Button({
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "danger" | "ghost" }) {
   const styles = {
     primary: "bg-blue-600 text-[rgb(var(--c-on-accent))] hover:bg-blue-700 dark:hover:bg-blue-600",
-    secondary: "border border-line-strong bg-surface text-slate-700 hover:bg-surface-raised",
+    secondary: "border border-line-strong bg-surface text-slate-700 hover:bg-surface-hover",
     danger: "bg-red-600 text-[rgb(var(--c-on-accent))] hover:bg-red-700 dark:hover:bg-red-600",
-    ghost: "text-slate-600 hover:bg-surface-raised",
+    ghost: "text-slate-600 hover:bg-surface-hover",
   }[variant];
   return (
     <button
       type="button"
       className={clsx(
-        "whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:opacity-50",
+        "whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:opacity-50",
         styles,
         className,
       )}
@@ -29,7 +29,7 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
   return (
     <input
       className={clsx(
-        "w-full rounded-md border border-line-strong px-3 py-2 text-sm outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40",
+        "w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm transition-colors outline-none placeholder:text-slate-400 focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:opacity-60",
         className,
       )}
       {...props}
@@ -41,7 +41,7 @@ export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectE
   return (
     <select
       className={clsx(
-        "w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40",
+        "w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm transition-colors outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:opacity-60",
         className,
       )}
       {...props}
@@ -73,8 +73,8 @@ export function Field({
 export function Card({ title, value, hint, valueTestId }: { title: string; value: string; hint?: string; valueTestId?: string }) {
   return (
     <div className="min-w-0 rounded-xl border border-line bg-surface p-4">
-      <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{title}</div>
-      <div className="mt-2 break-words text-2xl font-semibold tabular-nums text-slate-900" data-testid={valueTestId}>
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{title}</div>
+      <div className="mt-2 break-words text-2xl font-semibold tabular-nums tracking-tight text-slate-900" data-testid={valueTestId}>
         {value}
       </div>
       {hint ? <div className="mt-1 text-xs text-slate-500">{hint}</div> : null}
@@ -95,7 +95,7 @@ export function Badge({ tone = "slate", children }: { tone?: "slate" | "green" |
 export function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-xl font-semibold">{title}</h1>
+      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
       <div className="flex flex-wrap items-center gap-2">{actions}</div>
     </div>
   );
@@ -111,7 +111,7 @@ export function Spinner({ label }: { label: string }) {
 
 export function EmptyState({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed border-line-strong bg-surface px-6 py-10 text-center">
+    <div className="rounded-xl border border-dashed border-line-strong bg-surface-muted/40 px-6 py-10 text-center">
       <p className="text-sm font-medium text-slate-700">{title}</p>
       {description ? <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">{description}</p> : null}
       {action ? <div className="mt-4 flex justify-center">{action}</div> : null}

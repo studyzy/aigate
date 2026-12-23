@@ -25,6 +25,7 @@ export default {
         "surface-muted": v("surface-muted"),
         "surface-raised": v("surface-raised"),
         "surface-overlay": v("surface-overlay"),
+        "surface-hover": v("surface-hover"),
         line: v("border-subtle"),
         "line-strong": v("border-strong"),
         scrim: v("scrim"),
