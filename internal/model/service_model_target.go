@@ -23,7 +23,7 @@ import (
 )
 
 // ErrNoUsableTarget 表示路由没有可用的候选边。
-var ErrNoUsableTarget = errors.New("no usable target in most specific scope")
+var ErrNoUsableTarget = errors.New("no usable target")
 
 // AIModelTarget 是 ai_model 的自关联边：router_id（下游模型）到 upstream_id（任意模型）。
 // 四元组 (router_id, upstream_id, scope, scope_id) 唯一；

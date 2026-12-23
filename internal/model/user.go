@@ -124,8 +124,8 @@ func (s *Store) UpdateUser(ctx context.Context, id uint, fields map[string]any) 
 // DeleteUser 删除用户，并级联删除其名下的数据面密钥（含下游模型绑定、限流配置与护栏绑定）。
 // 历史用量日志保留（api_key_id 作为历史引用）。
 //
-// 密钥用裸 SQL 批量删除、不经过 DeleteAPIKey，所以限流配置与护栏绑定必须在这里单独清理，
-// 否则删用户会留下指向已不存在密钥的 scope=key 悬空绑定（见设计 §需要修改的现有文件）。
+// 密钥用裸 SQL 批量删除、不经过 DeleteAPIKey，所以下游模型绑定、限流配置与护栏绑定必须在这里
+// 单独清理，否则删用户会留下指向已不存在密钥的悬空绑定（见设计 §需要修改的现有文件）。
 func (s *Store) DeleteUser(ctx context.Context, id uint) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var keyIDs []uint
