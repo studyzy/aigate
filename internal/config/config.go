@@ -31,7 +31,7 @@ import (
 
 // maxRetentionDays 是「按天计的保留期」配置项的统一上界（100 年）：
 // -webhook-delivery-retention-days、-response-retention-days 与
-// -mcp-call-retention-days、-guardrail-run-retention-days 共用。
+// -mcp-call-retention-days、-agent-call-retention-days、-guardrail-run-retention-days 共用。
 //
 // 取它的理由不是业务上限，而是挡住 time.Duration 溢出：装配层统一用
 // time.Duration(days) * 24 * time.Hour 换算，超过 ~106751 天就溢出成负数，
@@ -62,6 +62,7 @@ type Config struct {
 	AllowResponseStorage         bool          // Responses 站点级存储开关（默认 true；false 时有状态能力整体不可用）
 	ResponseRetentionDays        int           // Responses 会话状态保留天数（0 = 不清理）
 	MCPCallRetentionDays         int           // MCP 工具调用记录保留天数（默认 30；0 = 不清理）
+	AgentCallRetentionDays       int           // Agent 调用记录保留天数（默认 30；0 = 不清理）
 	ResponseBackgroundTimeout    time.Duration // Responses background:true 的后台执行超时（默认 30 分钟）
 	GuardrailRunRetentionDays    int           // 护栏运行记录保留天数（0 = 不清理）
 	MaxRequestBodyMB             int           // 数据面请求体上限（MiB，默认 200；Codex 等带完整历史与截图的客户端需调大）
@@ -115,6 +116,10 @@ func Load(args []string) (*Config, error) {
 		return nil, err
 	}
 	mcpCallRetentionDefault, err := envInt("AIGATE_MCP_CALL_RETENTION_DAYS", 30)
+	if err != nil {
+		return nil, err
+	}
+	agentCallRetentionDefault, err := envInt("AIGATE_AGENT_CALL_RETENTION_DAYS", 30)
 	if err != nil {
 		return nil, err
 	}
@@ -173,6 +178,12 @@ func Load(args []string) (*Config, error) {
 		"mcp-call-retention-days",
 		mcpCallRetentionDefault,
 		"days to retain MCP tool call records (0 = keep forever)",
+	)
+	fs.IntVar(
+		&cfg.AgentCallRetentionDays,
+		"agent-call-retention-days",
+		agentCallRetentionDefault,
+		"days to retain agent call records (0 = keep forever)",
 	)
 	fs.IntVar(
 		&cfg.GuardrailRunRetentionDays,
@@ -300,6 +311,9 @@ func (c *Config) validate() error {
 	if c.MCPCallRetentionDays < 0 {
 		return fmt.Errorf("mcp-call-retention-days must be >= 0")
 	}
+	if c.AgentCallRetentionDays < 0 {
+		return fmt.Errorf("agent-call-retention-days must be >= 0")
+	}
 	if c.GuardrailRunRetentionDays < 0 {
 		return fmt.Errorf("guardrail-run-retention-days must be >= 0")
 	}
@@ -313,6 +327,9 @@ func (c *Config) validate() error {
 	}
 	if c.MCPCallRetentionDays > maxRetentionDays {
 		return fmt.Errorf("mcp-call-retention-days must be <= %d", maxRetentionDays)
+	}
+	if c.AgentCallRetentionDays > maxRetentionDays {
+		return fmt.Errorf("agent-call-retention-days must be <= %d", maxRetentionDays)
 	}
 	if c.GuardrailRunRetentionDays > maxRetentionDays {
 		return fmt.Errorf("guardrail-run-retention-days must be <= %d", maxRetentionDays)

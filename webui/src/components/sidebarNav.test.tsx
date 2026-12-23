@@ -16,7 +16,7 @@ import { SidebarNavLinks } from "./AppLayout";
 import { NavIcon, type NavIconName } from "./NavIcon";
 import { SIDEBAR_GROUPS } from "./sidebarNav";
 
-// 17 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
+// 18 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
 const EXPECTED_ROUTES = [
   "/",
   "/usage",
@@ -25,6 +25,7 @@ const EXPECTED_ROUTES = [
   "/credentials",
   "/service-models",
   "/mcp",
+  "/agents",
   "/keys",
   "/users",
   "/projects",
@@ -46,6 +47,7 @@ const VALID_ICON_NAMES: NavIconName[] = [
   "credentials",
   "serviceModels",
   "mcp",
+  "agents",
   "keys",
   "users",
   "projects",
@@ -65,9 +67,9 @@ describe("sidebarNav", () => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
   });
 
-  it("defines six groups and seventeen unique routes matching the menu table", () => {
+  it("defines six groups and eighteen unique routes matching the menu table", () => {
     expect(SIDEBAR_GROUPS).toHaveLength(6);
-    expect(ALL_ITEMS).toHaveLength(17);
+    expect(ALL_ITEMS).toHaveLength(18);
 
     const routes = ALL_ITEMS.map((item) => item.to);
     expect(new Set(routes).size).toBe(routes.length);

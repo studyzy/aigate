@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **114** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **121** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **114** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **121** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -86,7 +86,7 @@ aigatectl self keys --help             # subgroup: list/get/create/update/delete
 more action token, so those command names have three tokens (e.g. `self usage summary`,
 `self keys list`).
 
-## 3. Command reference (114 commands)
+## 3. Command reference (121 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -206,15 +206,22 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 108 | `usage dashboard` | `GET /admin/usage/dashboard` → GET `/admin/usage/dashboard` | `aigatectl usage dashboard --group-by model` |
 | 109 | `metrics` | `GET /metrics` → GET `/metrics` | `aigatectl metrics` |
 | 110 | `audit-logs list` | `GET /admin/audit-logs` → GET `/admin/audit-logs` | `aigatectl audit-logs list` |
-| 111 | `projects list` | `GET /admin/projects` → GET `/admin/projects` | `aigatectl projects list` |
-| 112 | `projects create` | `POST /admin/projects` → POST `/admin/projects` | `aigatectl projects create --data @payload.json` |
-| 113 | `projects update` | `PUT /admin/projects/{id}` → PUT `/admin/projects/{id}` | `aigatectl projects update --id 1 --data @payload.json` |
-| 114 | `projects delete` | `DELETE /admin/projects/{id}` → DELETE `/admin/projects/{id}` | `aigatectl projects delete --id 1` |
+| 111 | `agent list` | `GET /admin/agents` → GET `/admin/agents` | `aigatectl agent list` |
+| 112 | `agent create` | `POST /admin/agents` → POST `/admin/agents` | `aigatectl agent create --data @payload.json` |
+| 113 | `agent discover` | `POST /admin/agents/discover` → POST `/admin/agents/discover` | `aigatectl agent discover --data @payload.json` |
+| 114 | `agent get` | `GET /admin/agents/{id}` → GET `/admin/agents/{id}` | `aigatectl agent get --id 1` |
+| 115 | `agent update` | `PUT /admin/agents/{id}` → PUT `/admin/agents/{id}` | `aigatectl agent update --id 1 --data @payload.json` |
+| 116 | `agent delete` | `DELETE /admin/agents/{id}` → DELETE `/admin/agents/{id}` | `aigatectl agent delete --id 1` |
+| 117 | `agent refresh` | `POST /admin/agents/{id}/refresh` → POST `/admin/agents/{id}/refresh` | `aigatectl agent refresh --id 1` |
+| 118 | `projects list` | `GET /admin/projects` → GET `/admin/projects` | `aigatectl projects list` |
+| 119 | `projects create` | `POST /admin/projects` → POST `/admin/projects` | `aigatectl projects create --data @payload.json` |
+| 120 | `projects update` | `PUT /admin/projects/{id}` → PUT `/admin/projects/{id}` | `aigatectl projects update --id 1 --data @payload.json` |
+| 121 | `projects delete` | `DELETE /admin/projects/{id}` → DELETE `/admin/projects/{id}` | `aigatectl projects delete --id 1` |
 
 `health` and `metrics` are single-token commands (`aigatectl health`, `aigatectl metrics`);
 `health` needs no credentials while `metrics` uses the admin token. Every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 114 HTTP commands.
+local commands `version` and `--help` are not counted among these 121 HTTP commands.
 
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
@@ -224,7 +231,7 @@ segments), and `--sub-id` is the trailing integer path parameter (e.g. `target_i
 
 ## 4. Query flags
 
-Only the following 23 commands accept query flags; parameters not declared in the contract
+Only the following 24 commands accept query flags; parameters not declared in the contract
 are never exposed. Flag names use hyphens and are converted to underscores when sent
 (e.g. `--group-by` → `group_by`); values are passed through without business validation.
 
@@ -251,6 +258,7 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--provider-model-id`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
 | `audit-logs list` | `GET /admin/audit-logs` | `--actor-id`, `--action`, `--resource-type`, `--resource-id`, `--start`, `--end`, `--page`, `--page-size` |
 | `mcp list` | `GET /admin/mcp/servers` | `--enabled`, `--keyword` |
+| `agent list` | `GET /admin/agents` | `--enabled` |
 | `guardrail-runs list` | `GET /admin/guardrail-runs` | `--request-id`, `--guardrail-id`, `--action`, `--start`, `--end`, `--page`, `--page-size` |
 | `guardrails templates` | `GET /admin/guardrails/templates` | `--lang` |
 

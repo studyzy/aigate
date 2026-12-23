@@ -2,7 +2,9 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import type {
+  AgentResponse,
   ApiKey,
+  KeyAgentGrant,
   KeyInput,
   KeyMCPServerGrant,
   KeyServiceModelBinding,
@@ -214,6 +216,7 @@ function KeyDrawer({
     expires_at: apiKey?.expires_at ?? null,
     bindings: (apiKey?.bindings ?? []).map((b: KeyServiceModelBinding) => ({ service_model_id: b.service_model_id })),
     mcp_servers: (apiKey?.mcp_servers ?? []).map((g) => ({ server_id: g.server_id, allowed_tools: [...g.allowed_tools] })),
+    agents: (apiKey?.agents ?? []).map((g) => ({ agent_id: g.agent_id })),
   });
   // 编辑行从回显值初始化；保存时按行重建完整 map（PUT 语义为按指标整体替换）。
   const [modelRows, setModelRows] = useState<ModelLimitRow[]>(() =>
@@ -234,8 +237,10 @@ function KeyDrawer({
         server_id: g.server_id,
         allowed_tools: g.allowed_tools,
       }));
+      payload.agents = (form.agents ?? []).map((g) => ({ agent_id: g.agent_id }));
     } else {
       delete payload.mcp_servers;
+      delete payload.agents;
     }
     return api<ApiKey>(apiKey ? "/admin/keys/" + apiKey.id : "/admin/keys", {
       method: apiKey ? "PUT" : "POST",
@@ -428,10 +433,16 @@ function KeyDrawer({
           </Button>
         </div>
         {apiKey ? (
-          <MCPGrantEditor
-            value={form.mcp_servers ?? []}
-            onChange={(next) => set("mcp_servers", next)}
-          />
+          <>
+            <MCPGrantEditor
+              value={form.mcp_servers ?? []}
+              onChange={(next) => set("mcp_servers", next)}
+            />
+            <AgentGrantEditor
+              value={form.agents ?? []}
+              onChange={(next) => set("agents", next)}
+            />
+          </>
         ) : null}
       </div>
     </Drawer>
@@ -522,6 +533,44 @@ function MCPGrantEditor({ value, onChange }: { value: KeyMCPServerGrant[]; onCha
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** AgentGrantEditor 勾选密钥可见的 Agent；PUT 时整体替换授权。 */
+function AgentGrantEditor({ value, onChange }: { value: KeyAgentGrant[]; onChange: (next: KeyAgentGrant[]) => void }) {
+  const { t } = useI18n();
+  const agents = useQuery({
+    queryKey: ["agents"],
+    queryFn: () => api<{ agents: AgentResponse[] }>("/admin/agents"),
+  });
+
+  const toggle = (id: number) =>
+    onChange(
+      value.some((g) => g.agent_id === id)
+        ? value.filter((g) => g.agent_id !== id)
+        : [...value, { agent_id: id }],
+    );
+
+  return (
+    <div className="space-y-2">
+      <div className="text-sm font-medium text-slate-700">{t("key.agents")}</div>
+      {agents.isError ? <p className="text-xs text-red-600">{t("key.agentGrantsFailed")}</p> : null}
+      {agents.isSuccess && (agents.data?.agents ?? []).length === 0 ? (
+        <p className="text-xs text-slate-500">{t("key.noAgents")}</p>
+      ) : null}
+      {(agents.data?.agents ?? []).map((agent) => (
+        <label key={agent.id} className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            aria-label={agent.name}
+            checked={value.some((g) => g.agent_id === agent.id)}
+            onChange={() => toggle(agent.id)}
+          />
+          <span>{agent.name}</span>
+          {agent.enabled === false ? <span className="text-xs text-slate-500">{t("common.disabled")}</span> : null}
+        </label>
+      ))}
     </div>
   );
 }

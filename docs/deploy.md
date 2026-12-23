@@ -45,7 +45,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` creates every table (31 tables: `users`, `ai_model`,
+`sql/init.sql` creates every table (36 tables: `users`, `ai_model`,
 `api_keys`, `llm_usage_logs`, `daily_usage_summaries`, `daily_usage_models`,
 `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
 `daily_usage_agents`, `daily_usage_errors`, `user_groups`,
@@ -54,7 +54,8 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `billing_calendar`, `currency_rates`, `ai_model_targets`,
 `api_key_service_models`, `api_key_model_rate_limits`, `mcp_servers`,
 `api_key_mcp_servers`, `mcp_tool_calls`, `guardrails`, `guardrail_bindings`,
-`guardrail_runs`) and seeds the
+`guardrail_runs`, `agents`, `api_key_agents`, `agent_calls`, `admin_audit_logs`,
+`quota_soft_alerts`) and seeds the
 singleton `settings` row used for global defaults.
 `ai_model` holds both kinds of model row, distinguished by `model_type` (`up`
 for upstream deployments, `down` for public downstream names); the protocol
@@ -66,7 +67,9 @@ routing edges (`router_id` = `down` row, `upstream_id` = `up` or `down` row) and
 per-key, per-downstream-model rate limits; `ai_model_price_rates` holds extension
 rate rows and `ai_model_price_corrections` the price-correction audit. The three
 `mcp_*` tables are the MCP gateway's server registry, per-key grants and tool-call
-audit (see [docs/mcp.md](mcp.md)); the three `guardrail*` tables are the guardrail
+audit (see [docs/mcp.md](mcp.md)); the three Agent gateway tables (`agents`,
+`api_key_agents`, `agent_calls`) are its registry, per-key grants and call audit; the
+three `guardrail*` tables are the guardrail
 engine's configuration, bindings and run audit (see [docs/guardrail.zh-CN.md](guardrail.zh-CN.md)).
 
 Then start the gateway against the DSN. The DSN follows the
@@ -107,7 +110,7 @@ bad `timezone`, `usage-buffer < 1`, `webhook-buffer < 1`, a negative
 `webhook-delivery-retention-days`, a negative `response-retention-days` or one
 above 36500, a non-positive `response-background-timeout`, a
 `quota-exceeded-status` other than 429 or 403, an invalid `redis-url`, a negative
-`mcp-call-retention-days` or one above 36500, empty `addr`/`db-dsn`, a
+`mcp-call-retention-days` or `agent-call-retention-days` or one above 36500, empty `addr`/`db-dsn`, a
 malformed master key, a non-JSON-object `-alert-config` or an invalid alert rule)
 makes the process exit rather than fall back silently.
 
@@ -137,6 +140,7 @@ makes the process exit rather than fall back silently.
 | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | (empty) | Inline JSON object handed verbatim to the callback plugin; a non-empty value must be a valid JSON object. |
 | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-callback-config`. **Put Langfuse credentials here**. |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | Days to retain `mcp_tool_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
+| `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | Days to retain `agent_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | Days to retain `guardrail_runs` rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-metrics-public` | `AIGATE_METRICS_PUBLIC` | `false` | Allow unauthenticated access to `GET /metrics`. By default the endpoint requires an admin access token; enabling this must be paired with a private listener or ingress source restriction. See "Metrics and alerting". |
 | `-alert-config` | `AIGATE_ALERT_CONFIG` | (empty) | Inline JSON object with built-in threshold rules; a non-empty value must be a valid JSON object. |
@@ -707,3 +711,16 @@ mysql -u... -p dbname < sql/20261222-admin-audit-log.sql # admin_audit_logs tabl
 
 The script contains only `CREATE TABLE IF NOT EXISTS` and is safe to re-run; no existing
 rows are rewritten. SQLite picks the table up from AutoMigrate at startup.
+
+### Agent gateway schema upgrade (MySQL only)
+
+The A2A Agent gateway adds the `agents`, `api_key_agents` and `agent_calls` tables.
+**On MySQL, run `sql/20261223-agent-gateway.sql` before upgrading the binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261223-agent-gateway.sql # agents, api_key_agents, agent_calls tables
+```
+
+The script contains only `CREATE TABLE IF NOT EXISTS` and is safe to re-run; no existing
+rows are rewritten. SQLite picks the tables up from AutoMigrate at startup, and the old
+binary ignores them.

@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"aigate/internal/agentgw"
 	"aigate/internal/billing"
 	"aigate/internal/config"
 	"aigate/internal/guardrail"
@@ -54,8 +55,9 @@ func newDeploymentMux(t *testing.T) *http.ServeMux {
 	proxy.NewHandler(store, usage, 429).Register(mux)
 	mux.Handle("GET /metrics", metricsHandler(store, true, metrics.NewCollector()))
 
-	cfg := &config.Config{MCPCallRetentionDays: 30}
-	gw, err := registerMCPGateway(context.Background(), mux, store, src, nil, cfg, nil)
+	agw := agentgw.NewGateway(store)
+	cfg := &config.Config{MCPCallRetentionDays: 30, AgentCallRetentionDays: 30}
+	gw, err := registerMCPGateway(context.Background(), mux, store, src, nil, cfg, nil, agw)
 	if err != nil {
 		t.Fatalf("registerMCPGateway: %v", err)
 	}
@@ -64,6 +66,13 @@ func newDeploymentMux(t *testing.T) *http.ServeMux {
 		defer cancel()
 		if err := gw.Close(ctx); err != nil {
 			t.Errorf("Close: %v", err)
+		}
+	})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := agw.Stop(ctx); err != nil {
+			t.Errorf("Stop: %v", err)
 		}
 	})
 

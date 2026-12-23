@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"aigate/internal/admin"
+	"aigate/internal/agentgw"
 	"aigate/internal/billing"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
@@ -66,7 +67,7 @@ func newTestBillingServer(t *testing.T) (*httptest.Server, *model.Store, *billin
 	store := newTestStore(t)
 	src := billing.NewStoreSource(store)
 	mux := http.NewServeMux()
-	admin.Register(mux, store, src, nil, nil, nil)
+	admin.Register(mux, store, src, nil, nil, nil, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, store, src
@@ -76,6 +77,20 @@ func newTestBillingServer(t *testing.T) (*httptest.Server, *model.Store, *billin
 func newAdminServer(t *testing.T) (*httptest.Server, *model.Store, string) {
 	t.Helper()
 	srv, store := newTestServer(t)
+	_, token := seedAdmin(t, store)
+	return srv, store, token
+}
+
+// newAgentAdminServer 装配带 Agent 网关的管理面服务（Agent 管理路由需要 agw 非 nil），
+// 并预置一个管理员用户。
+func newAgentAdminServer(t *testing.T) (*httptest.Server, *model.Store, string) {
+	t.Helper()
+	store := newTestStore(t)
+	src := billing.NewStoreSource(store)
+	mux := http.NewServeMux()
+	admin.Register(mux, store, src, nil, nil, nil, agentgw.NewGateway(store))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(func() { srv.Close() })
 	_, token := seedAdmin(t, store)
 	return srv, store, token
 }

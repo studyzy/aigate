@@ -86,8 +86,8 @@ func TestCLIPathsMatchDocs(t *testing.T) {
 	rows := parseDocsCommands(t)
 
 	// 总数与 docs/openapi.yaml 的控制面操作数一致（TestOpenAPICoverage 逐条断言覆盖）。
-	if len(rows) != 114 {
-		t.Fatalf("docs/CLI.md 命令总表 = %d 条, 期望 114", len(rows))
+	if len(rows) != 121 {
+		t.Fatalf("docs/CLI.md 命令总表 = %d 条, 期望 121", len(rows))
 	}
 
 	// 资源 → 文档声明的命令集合；同时拒绝退役命令名。
@@ -176,7 +176,7 @@ func expandDocPath(path string) string {
 }
 
 // TestCLIDocsDeclareFullCoverage 钉住文档的「命令与 openapi 控制面操作 1:1」口径：
-// 两份 CLI 文档都必须声称 114 条命令，不再出现旧的「端点未暴露 / 故意不在表内」
+// 两份 CLI 文档都必须声称 121 条命令，不再出现旧的「端点未暴露 / 故意不在表内」
 // 之类的排除说明，也不得保留退役路径/命令。
 func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 	for _, path := range []string{"../../docs/CLI.md", "../../docs/CLI.zh-CN.md"} {
@@ -193,12 +193,16 @@ func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 				t.Errorf("%s 仍含旧的排除说明 %q", path, banned)
 			}
 		}
-		if !strings.Contains(doc, "114") {
-			t.Errorf("%s 缺少 114 条命令计数", path)
+		if !strings.Contains(doc, "121") {
+			t.Errorf("%s 缺少 121 条命令计数", path)
 		}
-		for _, cmd := range []string{"projects list", "projects create", "projects update", "projects delete"} {
+		for _, cmd := range []string{
+			"agent list", "agent create", "agent discover", "agent get",
+			"agent update", "agent delete", "agent refresh",
+			"projects list", "projects create", "projects update", "projects delete",
+		} {
 			if !strings.Contains(doc, "`"+cmd+"`") {
-				t.Errorf("%s 缺少 projects 命令 %q", path, cmd)
+				t.Errorf("%s 缺少命令 %q", path, cmd)
 			}
 		}
 		if strings.Contains(doc, "(70 commands)") || strings.Contains(doc, "（70 条）") {

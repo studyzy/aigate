@@ -109,6 +109,17 @@ payloads are ignored, so existing callers keep working), from the import contrac
   per rule + window) without rejecting the request. `User.type` (`user` / `project`) adds
   project principals that cannot hold `admin` role or rotate tokens. MySQL upgrades must run
   `sql/20261222-tenant-hierarchy-quota.sql` before upgrading the binary.
+- **A2A Agent gateway.** The admin API exposes `/admin/agents` (list, create, discover, get,
+  update, delete, refresh) for registering upstream A2A Agents: the Agent card is discovered from
+  `card_url` (a bare base URL tries `/.well-known/agent-card.json`, then
+  `/.well-known/agent.json`) with `auth_mode` `none` or `credential` and a per-Agent timeout.
+  The data plane publishes rewritten cards at `/a2a/{name}/.well-known/agent-card.json` and
+  `.well-known/agent.json`, and forwards A2A JSON-RPC 2.0 requests at `POST /a2a/{name}` with
+  `sk-ag-` key authentication, per-key Agent grants (`agents` on `PUT /admin/keys/{id}` and on
+  self-service key create/update), and asynchronous call audit. `aigatectl agent
+  list/create/discover/get/update/delete/refresh` mirrors the admin API. MySQL upgrades must run
+  `sql/20261223-agent-gateway.sql`; `agent_calls` retention is controlled by
+  `-agent-call-retention-days` (default 30, `0` = keep forever).
 - **Tiered `decision` routing.** The `decision` strategy config replaces `max_candidates` with
   an ordered `tiers` list (1–32 entries of `{id, name, description}`), `fallback_tier` (a
   declared tier `id`) and optional `default_model_id` (an upstream model id). Candidate edges

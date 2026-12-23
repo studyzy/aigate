@@ -241,7 +241,7 @@ func (s *Store) CountMCPCredentialRefs(ctx context.Context, credID uint) (int64,
 	return n, nil
 }
 
-// CountCredentialRefs 统计引用该凭据的模型与 MCP 服务器总数（删除前的引用保护）。
+// CountCredentialRefs 统计引用该凭据的模型、MCP 服务器与 Agent 总数（删除前的引用保护）。
 func (s *Store) CountCredentialRefs(ctx context.Context, credID uint) (int64, error) {
 	models, err := s.CountModelCredentialRefs(ctx, credID)
 	if err != nil {
@@ -251,7 +251,11 @@ func (s *Store) CountCredentialRefs(ctx context.Context, credID uint) (int64, er
 	if err != nil {
 		return 0, fmt.Errorf("count credential refs: %w", err)
 	}
-	return models + servers, nil
+	agents, err := s.CountAgentCredentialRefs(ctx, credID)
+	if err != nil {
+		return 0, fmt.Errorf("count credential refs: %w", err)
+	}
+	return models + servers + agents, nil
 }
 
 // CredentialNameExists 判断是否存在同名凭据（trim 后忽略大小写）；excludeID 非 0 时排除自身。

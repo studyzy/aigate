@@ -9,6 +9,7 @@ export type NavIconName =
   | "credentials"
   | "serviceModels"
   | "mcp"
+  | "agents"
   | "keys"
   | "users"
   | "projects"
@@ -78,6 +79,17 @@ const ICON_SHAPES: Record<NavIconName, ReactNode> = {
       <path d="M8.2 2.8v3.6M11.8 2.8v3.6" />
       <path d="M6.2 6.4h7.6v3.4a3.8 3.8 0 01-7.6 0V6.4z" />
       <path d="M10 13.6v3.6" />
+    </>
+  ),
+  // Agent：机器人头像
+  agents: (
+    <>
+      <rect x="4" y="6" width="12" height="10.5" rx="2" />
+      <path d="M10 6V3.2" />
+      <circle cx="10" cy="2.6" r="0.8" />
+      <circle cx="7.6" cy="10.6" r="1" />
+      <circle cx="12.4" cy="10.6" r="1" />
+      <path d="M7.6 13.6h4.8" />
     </>
   ),
   // 密钥：斜向钥匙

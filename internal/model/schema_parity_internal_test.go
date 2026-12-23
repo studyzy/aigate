@@ -234,6 +234,12 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"api_key_mcp_servers": {
 		"uk_api_key_mcp_server": {"api_key_id": true, "mcp_server_id": true, "deleted_at": true},
 	},
+	"agents": {
+		"uk_agents_name": {"name": true, "deleted_at": true},
+	},
+	"api_key_agents": {
+		"uk_api_key_agent": {"api_key_id": true, "agent_id": true, "deleted_at": true},
+	},
 	"api_key_service_models": {
 		"uk_api_key_service_model": {"api_key_id": true, "model_id": true, "deleted_at": true},
 	},

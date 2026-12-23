@@ -8,7 +8,7 @@ export type SidebarItem = { key: MessageKey; to: string; icon: NavIconName };
 /** SidebarGroup 描述侧栏一个分组：分组标题键与导航项列表。 */
 export type SidebarGroup = { title: MessageKey; items: SidebarItem[] };
 
-/** SIDEBAR_GROUPS 是侧栏的唯一菜单配置源：6 组 17 项，图标必填。 */
+/** SIDEBAR_GROUPS 是侧栏的唯一菜单配置源：6 组 18 项，图标必填。 */
 export const SIDEBAR_GROUPS: SidebarGroup[] = [
   {
     title: "nav.monitor",
@@ -25,6 +25,7 @@ export const SIDEBAR_GROUPS: SidebarGroup[] = [
       { key: "nav.credentials", to: "/credentials", icon: "credentials" },
       { key: "nav.serviceModels", to: "/service-models", icon: "serviceModels" },
       { key: "nav.mcp", to: "/mcp", icon: "mcp" },
+      { key: "nav.agents", to: "/agents", icon: "agents" },
     ],
   },
   {
