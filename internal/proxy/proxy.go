@@ -734,6 +734,7 @@ func (h *Handler) resolveRouter(
 	depth int,
 	path map[uint]bool,
 ) (*model.Resolved, autoCause, error) {
+	ctx = withRouteGuard(ctx, path, depth)
 	pool, err := h.store.MatchTargets(ctx, router.ID)
 	if err != nil {
 		return nil, "", err
@@ -752,7 +753,13 @@ func (h *Handler) resolveRouter(
 	// 运行态策略的 TPM 预过滤必须与准入/强制使用同一预留量：这里用实际的密钥、密钥模型
 	// 限流与全部候选 TPM 上限计算（只有 RuntimeAware 策略会读取 Request.TPMReserveTokens）。
 	if strategyUsesRuntime(strategy) {
-		shape.TPMReserveTokens = int(h.routingTPMReserve(ctx, key, router.ID, candidates, reqBody, kind))
+		if key == nil {
+			// 判定调用没有用户密钥：只按候选上游的 TPM 上限计算预留。
+			shape.TPMReserveTokens = int(reserveTokensFor(kind, reqBody,
+				reserveTokenLimits(0, 0, rateLimitHierarchy{}, nil, candidates)...))
+		} else {
+			shape.TPMReserveTokens = int(h.routingTPMReserve(ctx, key, router.ID, candidates, reqBody, kind))
+		}
 	}
 	chosen, result, _ := h.decideRoute(ctx, r, key, router, candidates, strategy, shape, reqBody, kind)
 
@@ -779,7 +786,7 @@ func (h *Handler) resolveRouter(
 	}
 
 	slog.Debug("service model routing decision",
-		"key_id", key.ID, "service_model_id", router.ID, "provider_model_id", res.ProviderModelID,
+		"key_id", keyLogID(key), "service_model_id", router.ID, "provider_model_id", res.ProviderModelID,
 		"cause", result.Cause, "down_cause", string(innerCause), "model", res.ModelID, "depth", depth)
 	return res, autoCause(result.Cause), nil
 }
@@ -863,12 +870,20 @@ func (h *Handler) resolveCandidateOrder(
 	}
 	if skippedNoTarget {
 		slog.Warn("all routing candidates have no usable target or credential",
-			"service_model_id", router.ID, "key_id", key.ID)
+			"service_model_id", router.ID, "key_id", keyLogID(key))
 		return nil, "", model.ErrNoUsableTarget
 	}
 	slog.Error("all routing candidates have unavailable credentials",
-		"service_model_id", router.ID, "key_id", key.ID)
+		"service_model_id", router.ID, "key_id", keyLogID(key))
 	return nil, "", model.ErrCredentialUnavailable
+}
+
+// keyLogID 返回日志用密钥 ID；判定调用没有用户密钥时记 0。
+func keyLogID(key *model.APIKey) uint {
+	if key == nil {
+		return 0
+	}
+	return key.ID
 }
 
 // checkQuota 做配额检查；超限时已写出错误响应并返回 false。

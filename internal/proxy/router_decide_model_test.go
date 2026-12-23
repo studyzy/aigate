@@ -14,10 +14,11 @@
 package proxy_test
 
 // 本文件钉住路由决策模型（decision_model_id）的运行时协议校验：
-// decision_model_id 指向 ai_model 行，只有 up 且 protocol_type 是决策协议的行才能被 Decide 调用；
-// 非决策协议（chat）或 down 行必须返回明确的协议错误，而不是把上游错误文案漏出来。
+// decision_model_id 指向 ai_model 行：up 行须启用且 protocol_type 是决策协议，down 行按策略递归解析；
+// 无法解析到决策协议模型时必须返回明确的协议错误，而不是把上游错误文案漏出来。
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -48,12 +49,16 @@ func TestDecideRejectsChatProtocolModel(t *testing.T) {
 	assertDecideRejectsNonDecision(t, e.handler, pm.ID)
 }
 
-// TestDecideRejectsDownstreamModel：down 行没有 protocol_type，不能当决策模型（当前不支持）。
-func TestDecideRejectsDownstreamModel(t *testing.T) {
+// TestDecideDownstreamWithoutTargets：down 行按策略递归解析，没有可用候选时报错而不是协议错误。
+func TestDecideDownstreamWithoutTargets(t *testing.T) {
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	down := mustCreateServiceModel(t, e.store, "down-decide-candidate")
-	assertDecideRejectsNonDecision(t, e.handler, down.ID)
+	_, err := e.handler.Decide(t.Context(), 0, down.ID, "state",
+		[]proxy.DecisionOption{{Value: "x", Description: "choice x"}}, time.Second)
+	if !errors.Is(err, model.ErrNoUsableTarget) {
+		t.Fatalf("Decide(downstream model without targets) error = %v, want ErrNoUsableTarget", err)
+	}
 }
 
 // TestDecideAcceptsDecisionProtocolModel：决策协议 up 行可以正常调用（正向对照）。

@@ -14,7 +14,7 @@
 package proxy_test
 
 // 本文件钉住路由内部 chat 调用能力（Handler.RouteChat）的契约：
-// 只接受 up 且 chat 协议的模型；请求体固定为 system + user 两条消息、json_object 输出、
+// up 行直连且必须是 chat 协议、down 行按策略递归解析；请求体固定为 system + user 两条消息、json_object 输出、
 // temperature=0；200 且带 usage 的响应对应记账（不占用户配额），无 choices / 空内容返回 error；
 // 超时经 context.WithTimeout 真实生效。
 
@@ -61,14 +61,14 @@ func TestRouteChatRejectsNonChatProtocolModel(t *testing.T) {
 	}
 }
 
-// TestRouteChatRejectsDownstreamModel：down 行没有 protocol_type，不能当路由 chat 模型。
-func TestRouteChatRejectsDownstreamModel(t *testing.T) {
+// TestRouteChatDownstreamWithoutTargets：down 行按策略递归解析，没有可用候选时报错而不是协议错误。
+func TestRouteChatDownstreamWithoutTargets(t *testing.T) {
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	down := mustCreateServiceModel(t, e.store, "down-chat")
 	_, err := e.handler.RouteChat(t.Context(), 0, down.ID, "sys", "user", time.Second)
-	if err == nil || !strings.Contains(err.Error(), wantRouteChatProtocolMsg) {
-		t.Fatalf("RouteChat(downstream model) error = %v, want %q", err, wantRouteChatProtocolMsg)
+	if !errors.Is(err, model.ErrNoUsableTarget) {
+		t.Fatalf("RouteChat(downstream model without targets) error = %v, want ErrNoUsableTarget", err)
 	}
 }
 

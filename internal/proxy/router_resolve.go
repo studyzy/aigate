@@ -39,6 +39,50 @@ const decisionQuestionName = "auto"
 // autoRoutedHeader 在路由生效时携带实际使用的上游模型名。
 const autoRoutedHeader = "X-AIGate-Routed-Model"
 
+// routeGuard 是判定调用递归解析时的守卫：path 记录评估链上已进入的服务模型，
+// depth 是当前下钻深度。
+type routeGuard struct {
+	path  map[uint]bool
+	depth int
+}
+
+type routeGuardKey struct{}
+
+// withRouteGuard 把守卫写入 context；复制 path 避免共享 map 被修改。
+func withRouteGuard(ctx context.Context, path map[uint]bool, depth int) context.Context {
+	copied := make(map[uint]bool, len(path))
+	for id := range path {
+		copied[id] = true
+	}
+	return context.WithValue(ctx, routeGuardKey{}, routeGuard{path: copied, depth: depth})
+}
+
+// routeGuardFrom 读取 context 中的守卫；缺失时返回空守卫。
+func routeGuardFrom(ctx context.Context) routeGuard {
+	guard, _ := ctx.Value(routeGuardKey{}).(routeGuard)
+	return guard
+}
+
+// addNode 返回把 id 加入路径后的守卫副本（深度不变，由调用方按需递增）。
+func (g routeGuard) addNode(id uint) routeGuard {
+	next := make(map[uint]bool, len(g.path)+1)
+	for existing := range g.path {
+		next[existing] = true
+	}
+	if id != 0 {
+		next[id] = true
+	}
+	return routeGuard{path: next, depth: g.depth}
+}
+
+// judgeProtocolError 按协议族返回既有的协议不匹配文案。
+func judgeProtocolError(family string) error {
+	if family == provider.FamilyChat {
+		return errRoutingChatProtocol
+	}
+	return errDecisionModelProtocol
+}
+
 // autoCause 是一次路由的判定原因，用于日志与排障。
 //
 // 多跳递归（down 候选 → 子路由 → … → up）时，路由器层报告的 cause 始终是最外层 hop 的
@@ -92,14 +136,14 @@ func jsonRaw(s string) []byte {
 // 文案按设计评审口径（MUST 逐字一致）：`decision model is not a decision-protocol model`。
 var errDecisionModelProtocol = errors.New("decision model is not a decision-protocol model")
 
-// errDecisionModelDisabled 表示配置的 decision_model_id 指向已停用的 up 行。
+// errDecisionModelDisabled 表示配置的 decision_model_id 指向已停用的模型行（up 或 down）。
 var errDecisionModelDisabled = errors.New("decision model is disabled")
 
 // Decide 实现 DecisionCaller：按下游模型隔离熔断，调用决策模型并把选项作为 choice 题下发。
 //
 // 决策调用是一次真实的上游消耗：成本照记，但不计入用户配额（见 logRoutingCall）。
-// decision_model_id 指向 ai_model 行（up 决策协议行；down 行不支持——down 行没有协议值，
-// 递归解析到最终 up 需要候选集与策略，超出决策调用「站点级直连」的契约），
+// decision_model_id 指向 ai_model 行：up 行直连（协议族必须匹配），down 行按自身策略
+// 递归解析到匹配协议族的叶子 up 行。
 // 指向非决策协议行时必须返回明确的协议错误，而不是让 GetDecisionProvider 的泛化错误漏出去。
 func (h *Handler) Decide(
 	ctx context.Context,
@@ -108,19 +152,15 @@ func (h *Handler) Decide(
 	options []DecisionOption,
 	timeout time.Duration,
 ) (string, error) {
-	// 先按 ID 读任意 ai_model 行做协议校验：down 行没有 protocol_type，直接按协议报错。
-	m, err := h.store.GetAIModelByID(ctx, decisionModelID)
-	if err != nil {
-		return "", err
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	probeBody := map[string]any{
+		"messages": []any{
+			map[string]any{"role": "user", "content": state},
+		},
 	}
-	if !m.IsUp() || !provider.HasProtocolFamily(m.Protocols, provider.FamilyDecision) {
-		return "", errDecisionModelProtocol
-	}
-	if !m.Enabled {
-		return "", errDecisionModelDisabled
-	}
-	// 上游密钥只经 credential_id 实时解密（ResolveAPIKeyForModel），不回退模型自带 key。
-	res, err := h.store.ResolveUpstreamByID(ctx, decisionModelID, "")
+	res, err := h.resolveJudgeModel(cctx, serviceModelID, decisionModelID,
+		provider.FamilyDecision, "", probeBody)
 	if err != nil {
 		return "", err
 	}
@@ -144,8 +184,6 @@ func (h *Handler) Decide(
 		}},
 	}
 
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	start := time.Now()
 
 	// 自定义头传 nil：extractCustomHeaders 的契约是「把入站请求确实带着的头回传给上游」，
@@ -179,11 +217,11 @@ func (h *Handler) Decide(
 // ChatCaller 实现：调用路由判定用的 chat 模型
 // ---------------------------------------------------------------------------
 
-// errRoutingChatProtocol 表示传入的模型 ID 指向的行不是 chat 协议模型（或不是 up 行）。
+// errRoutingChatProtocol 表示传入的模型 ID 指向的行无法解析到 chat 协议模型。
 // 文案按设计口径（MUST 逐字一致）：`routing model is not a chat-protocol model`。
 var errRoutingChatProtocol = errors.New("routing model is not a chat-protocol model")
 
-// errRoutingChatDisabled 表示传入的模型 ID 指向已停用的 up 行。
+// errRoutingChatDisabled 表示传入的模型 ID 指向已停用的模型行（up 或 down）。
 var errRoutingChatDisabled = errors.New("routing chat model is disabled")
 
 // errRoutingChatFailed 表示路由 chat 调用未返回可用的回复内容（无 choices / 空内容）。
@@ -225,27 +263,26 @@ type routeChatMessage struct {
 // RouteChat 实现 ChatCaller：调用路由判定用的 chat 模型，返回首条回复文本。
 //
 // 与 Decide 平行：chat 调用是一次真实的上游消耗：成本照记，但不计入用户配额（见 logRoutingCall）。
-// 只接受 up 且 chat 协议的 ai_model 行；down 行没有 protocol_type，直接按协议报错。
+// 判定模型指向 ai_model 行：up 行直连（协议族必须匹配），down 行按自身策略递归解析到
+// 匹配协议族的叶子 up 行。
 func (h *Handler) RouteChat(
 	ctx context.Context,
 	serviceModelID, modelID uint,
 	systemPrompt, userPrompt string,
 	timeout time.Duration,
 ) (string, error) {
-	// 先按 ID 读任意 ai_model 行做协议校验：down 行没有 protocol_type，直接按协议报错。
-	m, err := h.store.GetAIModelByID(ctx, modelID)
-	if err != nil {
-		return "", err
-	}
-	if !m.IsUp() || !provider.HasProtocolFamily(m.Protocols, provider.FamilyChat) {
-		return "", errRoutingChatProtocol
-	}
-	if !m.Enabled {
-		return "", errRoutingChatDisabled
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	probeBody := map[string]any{
+		"messages": []any{
+			map[string]any{"role": "system", "content": systemPrompt},
+			map[string]any{"role": "user", "content": userPrompt},
+		},
 	}
 	// 上游密钥只经 credential_id 实时解密（ResolveAPIKeyForModel），不回退模型自带 key。
 	// 路由 chat 调用的请求体是 chat 形状，按 chat 期望协议选择多协议上游。
-	res, err := h.store.ResolveUpstreamByID(ctx, modelID, model.ModelTypeOpenAI)
+	res, err := h.resolveJudgeModel(cctx, serviceModelID, modelID,
+		provider.FamilyChat, model.ModelTypeOpenAI, probeBody)
 	if err != nil {
 		return "", err
 	}
@@ -253,8 +290,6 @@ func (h *Handler) RouteChat(
 
 	reqBody := buildRouteChatRequest(systemPrompt, userPrompt)
 
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	start := time.Now()
 
 	// 自定义头传 nil：extractCustomHeaders 的契约是「把入站请求确实带着的头回传给上游」，
@@ -287,6 +322,68 @@ func (h *Handler) RouteChat(
 		return "", contentErr
 	}
 	return content, nil
+}
+
+// resolveJudgeModel 解析判定模型 ID 指向的目标：up 行保持直连（启用与协议族校验），
+// down 行按该服务模型自己的 routing_strategy 递归解析到匹配协议族的叶子 up 行。
+// 判定调用没有用户密钥，解析链从 ctx 读取守卫路径与深度。
+func (h *Handler) resolveJudgeModel(
+	ctx context.Context,
+	requestingModelID, modelID uint,
+	family, desiredProtocol string,
+	probeBody map[string]any,
+) (*model.Resolved, error) {
+	guard := routeGuardFrom(ctx)
+	if requestingModelID != 0 {
+		guard = guard.addNode(requestingModelID)
+	}
+	m, err := h.store.GetAIModelByID(ctx, modelID)
+	if err != nil {
+		return nil, err
+	}
+	if !m.Enabled {
+		if family == provider.FamilyChat {
+			return nil, errRoutingChatDisabled
+		}
+		return nil, errDecisionModelDisabled
+	}
+	if m.IsUp() {
+		if !provider.HasProtocolFamily(m.Protocols, family) {
+			return nil, judgeProtocolError(family)
+		}
+		// 上游密钥只经 credential_id 实时解密（ResolveAPIKeyForModel），不回退模型自带 key。
+		res, rerr := h.store.ResolveUpstreamByID(ctx, modelID, desiredProtocol)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if provider.ProtocolFamily(res.ModelType) != family {
+			return nil, judgeProtocolError(family)
+		}
+		return res, nil
+	}
+	if !m.IsDown() {
+		return nil, judgeProtocolError(family)
+	}
+	if guard.path[modelID] {
+		return nil, model.ErrRoutingLoop
+	}
+	if guard.depth+1 > maxRoutingDepth {
+		return nil, model.ErrRoutingDepth
+	}
+	next := guard.addNode(modelID)
+	next.depth = guard.depth + 1
+	kind := KindChat
+	if family == provider.FamilyDecision {
+		kind = KindDecision
+	}
+	res, _, rerr := h.resolveRouter(
+		withRouteGuard(ctx, next.path, next.depth),
+		nil, nil, probeBody, kind, desiredProtocol, m, next.depth, next.path,
+	)
+	if rerr != nil {
+		return nil, rerr
+	}
+	return res, nil
 }
 
 // buildRouteChatRequest 组装路由 chat 调用的固定请求体。
