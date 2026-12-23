@@ -599,16 +599,14 @@ func TestResolveFallbackReachesDownCandidate(t *testing.T) {
 	}
 }
 
-// TestResolveRecursiveHopIgnoresKeyScopedEdge：递归到 downB 时不按请求密钥匹配 key 级边，
-// 只看 global 档；否则未绑定 downB 的密钥也能通过 downB 的 key 级边转发。
-func TestResolveRecursiveHopIgnoresKeyScopedEdge(t *testing.T) {
+// TestResolveRecursiveHopUsesAllEnabledTargets：递归下钻同样取路由的全部启用候选边，
+// 不再按请求密钥过滤历史 key 级边。
+func TestResolveRecursiveHopUsesAllEnabledTargets(t *testing.T) {
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	keyScopedUp := mustCreateProviderModel(t, e.store, newProviderModel("key-scoped-up", e.upstream.URL))
-	globalUp := mustCreateProviderModel(t, e.store, newProviderModel("global-up", e.upstream.URL))
 
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
 	downB := mustCreateDown(t, e.store, "down-b")
-	// key 级边优先级更高，但递归跳转必须忽略它。
 	kt := &model.AIModelTarget{
 		RouterID: downB.ID, UpstreamID: keyScopedUp.ID,
 		Scope: model.RouterScopeKey, ScopeID: key.ID, Priority: 0, Enabled: true,
@@ -616,7 +614,6 @@ func TestResolveRecursiveHopIgnoresKeyScopedEdge(t *testing.T) {
 	if err := e.store.CreateAIModelTarget(ctx(), kt); err != nil {
 		t.Fatalf("create key-scoped target: %v", err)
 	}
-	mustAddTarget(t, e.store, downB.ID, globalUp.ID, 1)
 
 	downA := mustCreateDown(t, e.store, "down-a")
 	mustAddTarget(t, e.store, downA.ID, downB.ID, 0)
@@ -625,8 +622,8 @@ func TestResolveRecursiveHopIgnoresKeyScopedEdge(t *testing.T) {
 	resp := e.postChat(t, token, reqWithModel("down-a"), nil)
 	assertStatus(t, resp, http.StatusOK)
 	_ = readBody(t, resp)
-	if got := e.rec.Body()["model"]; got != "global-up" {
-		t.Fatalf("upstream model = %v, want global-up (key-scoped edge must be ignored on recursive hop)", got)
+	if got := e.rec.Body()["model"]; got != "key-scoped-up" {
+		t.Fatalf("upstream model = %v, want key-scoped-up (recursive hop uses all enabled targets)", got)
 	}
 }
 

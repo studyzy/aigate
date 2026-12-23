@@ -68,7 +68,7 @@ func TestEnsureAutoServiceModelAfterDeleteRecreateWithFrozenClock(t *testing.T) 
 		targets[0].DeletedAt.Valid == false || !targets[0].DeletedAt.Time.Equal(sentinelTime()) {
 		t.Fatalf("active targets = %+v err=%v, want exactly the recreated upstream %d", targets, err, second.ID)
 	}
-	cands, err := store.MatchTargets(ctx, svc.ID, nil)
+	cands, err := store.MatchTargets(ctx, svc.ID)
 	if err != nil || len(cands) != 1 || cands[0].ProviderModelID != second.ID {
 		t.Fatalf("MatchTargets = (%+v, %v), want candidate upstream %d", cands, err, second.ID)
 	}
@@ -126,7 +126,7 @@ func TestEnsureAutoServiceModelRevivesHiddenTargetRow(t *testing.T) {
 	if err != nil || len(targets) != 1 || targets[0].UpstreamID != up.ID {
 		t.Fatalf("active targets = %+v err=%v, want revived upstream %d", targets, err, up.ID)
 	}
-	cands, err := store.MatchTargets(ctx, svc.ID, nil)
+	cands, err := store.MatchTargets(ctx, svc.ID)
 	if err != nil || len(cands) != 1 || cands[0].ProviderModelID != up.ID {
 		t.Fatalf("MatchTargets = (%+v, %v), want candidate upstream %d", cands, err, up.ID)
 	}

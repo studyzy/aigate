@@ -22,7 +22,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrNoUsableTarget 表示最具体档已命中，但档内没有可用候选（不降档到更宽作用域）。
+// ErrNoUsableTarget 表示路由没有可用的候选边。
 var ErrNoUsableTarget = errors.New("no usable target in most specific scope")
 
 // AIModelTarget 是 ai_model 的自关联边：router_id（下游模型）到 upstream_id（任意模型）。
@@ -150,18 +150,6 @@ func (s *Store) UpdateAIModelTarget(
 	return s.GetAIModelTarget(ctx, id)
 }
 
-// deleteAIModelTargetsByScope 删除某作用域下指向 targetID 的全部关联边，返回删除行数。
-//
-// 仅供删除被引用实体（密钥 / 用户 / 分组）的同一事务内调用：作用域 ID 会随自增回收复用，
-// 悬空边会在新实体沿用旧 ID 时被 TargetsMatchScope 命中，劫持路由（Spec §7 / 裁决 34）。
-func deleteAIModelTargetsByScope(db *gorm.DB, scope string, targetID uint) (int64, error) {
-	res := db.Where("scope = ? AND scope_id = ?", scope, targetID).Delete(&AIModelTarget{})
-	if res.Error != nil {
-		return 0, fmt.Errorf("delete ai model targets for scope %q: %w", scope, res.Error)
-	}
-	return res.RowsAffected, nil
-}
-
 // DeleteAIModelTarget 删除关联边；不存在时返回 gorm.ErrRecordNotFound。
 // 删除成功后若 router 是自动创建的下游模型且候选边归零，在同一事务内级联删除该下游模型。
 // 返回被级联删除的自动下游模型 ID（未被删除时为 0）。
@@ -244,7 +232,7 @@ func (s *Store) ServiceModelProtocols(ctx context.Context, serviceModelIDs []uin
 
 // matchTargetsSelect 是 MatchTargets 的候选字段投影：
 // down 行的 protocol_type 为空串，不能让候选 Protocols 变空；用 CASE 只在 up 行取协议值。
-const matchTargetsSelect = "ai_model_targets.priority AS priority, ai_model_targets.scope AS scope," +
+const matchTargetsSelect = "ai_model_targets.priority AS priority," +
 	" ai_model.id AS provider_model_id," +
 	" CASE WHEN ai_model.model_type = 'down' THEN ai_model.id ELSE 0 END AS downstream_id," +
 	" ai_model.model_id AS model_id," +
@@ -254,63 +242,26 @@ const matchTargetsSelect = "ai_model_targets.priority AS priority, ai_model_targ
 	" ai_model.currency AS currency, ai_model.context_window AS context_window," +
 	" ai_model.rpm_limit AS rpm_limit, ai_model.tpm_limit AS tpm_limit"
 
-// MatchTargets 分档取候选：按 key > user > group > global 找最具体档，只返回该档内
-// 全部可用候选（targets.enabled 与上游行 enabled 都为真），按 (priority, upstream_id) 排序。
+// MatchTargets 返回某路由的全部可用候选边（ai_model_targets.enabled 与上游行
+// enabled 都为真，且上游未软删），按 (priority, upstream_id) 排序；
+// 没有可用候选边时返回 ErrNoUsableTarget。
 //
 // 候选可指向 down 行（递归路由，由数据面解析，见 IsDownstream/DownstreamID）。
-//
-// 「档命中」= 该 scope 存在命中此密钥的边（不论 enabled）；命中即定档，
-// 档内无可用候选返回 ErrNoUsableTarget，不再降档。
-func (s *Store) MatchTargets(ctx context.Context, routerID uint, key *APIKey) ([]Candidate, error) {
-	return s.matchTargets(ctx, routerID, key, false)
-}
-
-// MatchGlobalTargets 是递归路由（down 候选）用到的候选查询：只考虑 global 作用域，
-// 不按请求密钥匹配 key/user/group 级边。
-//
-// 递归到的 down 候选不经过密钥绑定校验；若仍按请求密钥匹配 key/user 级边，等于把
-// 「未绑定该下游的密钥也能命中其 key 级路由」的权限漏洞打开（Spec：递归到的 down
-// 候选不再查密钥权限）。因此递归跳转固定只看 global 档。
-func (s *Store) MatchGlobalTargets(ctx context.Context, routerID uint) ([]Candidate, error) {
-	return s.matchTargets(ctx, routerID, nil, true)
-}
-
-// matchTargets 是 MatchTargets / MatchGlobalTargets 的公共实现；globalOnly=true 时
-// 跳过 key/user/group 档，只在 global 档里取候选。
-func (s *Store) matchTargets(ctx context.Context, routerID uint, key *APIKey, globalOnly bool) ([]Candidate, error) {
-	edges, err := s.ListAIModelTargets(ctx, routerID)
+func (s *Store) MatchTargets(ctx context.Context, routerID uint) ([]Candidate, error) {
+	var out []Candidate
+	err := s.db.WithContext(ctx).Model(&AIModelTarget{}).
+		Joins("JOIN ai_model ON ai_model.id = ai_model_targets.upstream_id").
+		Where("ai_model_targets.router_id = ?", routerID).
+		Where("ai_model_targets.enabled = ? AND ai_model.enabled = ?", true, true).
+		Where("ai_model.deleted_at = ?", "1970-01-01 00:00:00").
+		Select(matchTargetsSelect).
+		Order("ai_model_targets.priority ASC, ai_model_targets.upstream_id ASC").
+		Scan(&out).Error
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("match ai model targets: %w", err)
 	}
-	for _, scope := range targetScopesBySpecificity() {
-		if globalOnly && scope != RouterScopeGlobal {
-			continue
-		}
-		var ids []uint
-		for _, t := range edges {
-			if t.Scope == scope && (globalOnly || TargetsMatchScope(t, key)) {
-				ids = append(ids, t.ID)
-			}
-		}
-		if len(ids) == 0 {
-			continue
-		}
-		var out []Candidate
-		err := s.db.WithContext(ctx).Model(&AIModelTarget{}).
-			Joins("JOIN ai_model ON ai_model.id = ai_model_targets.upstream_id").
-			Where("ai_model_targets.id IN ?", ids).
-			Where("ai_model_targets.enabled = ? AND ai_model.enabled = ?", true, true).
-			Where("ai_model.deleted_at = ?", "1970-01-01 00:00:00").
-			Select(matchTargetsSelect).
-			Order("ai_model_targets.priority ASC, ai_model_targets.upstream_id ASC").
-			Scan(&out).Error
-		if err != nil {
-			return nil, fmt.Errorf("match ai model targets: %w", err)
-		}
-		if len(out) == 0 {
-			return nil, ErrNoUsableTarget
-		}
-		return out, nil
+	if len(out) == 0 {
+		return nil, ErrNoUsableTarget
 	}
-	return nil, ErrNoUsableTarget
+	return out, nil
 }

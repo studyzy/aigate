@@ -153,12 +153,9 @@ func (s *Store) UpdateGroup(ctx context.Context, id uint, fields map[string]any)
 	return s.GetGroup(ctx, id)
 }
 
-// DeleteGroup 删除分组，并在同一事务内清除 scope=group 的路由关联边。
+// DeleteGroup 删除分组。
 func (s *Store) DeleteGroup(ctx context.Context, id uint) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := deleteAIModelTargetsByScope(tx, RouterScopeGroup, id); err != nil {
-			return err
-		}
 		if err := tx.Delete(&Group{}, id).Error; err != nil {
 			return fmt.Errorf("delete group: %w", err)
 		}

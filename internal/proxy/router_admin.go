@@ -84,7 +84,7 @@ func (h *Handler) Preview(
 	if err != nil {
 		return dto.RouterPreviewResult{}, err
 	}
-	pool, err := h.store.MatchTargets(ctx, svc.ID, key)
+	pool, err := h.store.MatchTargets(ctx, svc.ID)
 	if err != nil {
 		return dto.RouterPreviewResult{}, fmt.Errorf("match targets: %w", err)
 	}

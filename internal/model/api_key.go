@@ -90,7 +90,6 @@ type Candidate struct {
 	Protocols     ProtocolList `gorm:"column:protocol_type"`
 	Currency      string
 	Priority      int
-	Scope         string
 	ContextWindow int
 	RPMLimit      int
 	TPMLimit      int
@@ -265,7 +264,7 @@ func (s *Store) UpdateAPIKey(ctx context.Context, id uint, fields map[string]any
 	return s.GetAPIKeyByID(ctx, id)
 }
 
-// DeleteAPIKey 删除密钥并清理其下游模型绑定、限流配置、护栏绑定与 scope=key 的路由关联边。
+// DeleteAPIKey 删除密钥并清理其下游模型绑定、限流配置与护栏绑定。
 func (s *Store) DeleteAPIKey(ctx context.Context, id uint) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("api_key_id = ?", id).Delete(&APIKeyServiceModel{}).Error; err != nil {
@@ -277,9 +276,6 @@ func (s *Store) DeleteAPIKey(ctx context.Context, id uint) error {
 		if err := tx.Where("scope = ? AND target_id = ?", GuardrailScopeKey, id).
 			Delete(&GuardrailBinding{}).Error; err != nil {
 			return fmt.Errorf("delete guardrail bindings: %w", err)
-		}
-		if _, err := deleteAIModelTargetsByScope(tx, RouterScopeKey, id); err != nil {
-			return err
 		}
 		if err := tx.Delete(&APIKey{}, id).Error; err != nil {
 			return fmt.Errorf("delete api key: %w", err)
@@ -422,7 +418,7 @@ func (s *Store) ResolveUpstreamByID(ctx context.Context, id uint, desiredProtoco
 	return s.resolvedFromProviderModel(ctx, *m, desiredProtocol)
 }
 
-// LookupServiceModel 按「归一化名 → name_key → 权限 → 分档候选」取出下游模型与候选集。
+// LookupServiceModel 按「归一化名 → name_key → 权限 → 候选集」取出下游模型与候选集。
 // 持有 service_model_id = 0 通配绑定的密钥可解析任意已启用的下游名，跳过逐条绑定计数。
 //
 // 模型层只取数：策略选择与 Resolved 装配在 proxy 层完成（model 不 import proxy）。
@@ -460,7 +456,7 @@ func (s *Store) LookupServiceModel(
 			return nil, nil, ErrModelNotAllowed
 		}
 	}
-	candidates, err := s.MatchTargets(ctx, svc.ID, key)
+	candidates, err := s.MatchTargets(ctx, svc.ID)
 	if err != nil {
 		return nil, nil, err
 	}

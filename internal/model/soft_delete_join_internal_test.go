@@ -52,7 +52,7 @@ func TestSoftDeleteJoin_MatchTargetsExcludesDeletedUpstream(t *testing.T) {
 	// 只软删上游行，边保持存活（绕过级联），隔离 JOIN 过滤。
 	softDeleteByID(t, store, &AIModel{}, up.ID)
 
-	cands, err := store.MatchTargets(ctx, svc.ID, nil)
+	cands, err := store.MatchTargets(ctx, svc.ID)
 	if !errors.Is(err, ErrNoUsableTarget) {
 		t.Fatalf("MatchTargets = (%+v, %v), want ErrNoUsableTarget", cands, err)
 	}

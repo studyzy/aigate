@@ -734,15 +734,7 @@ func (h *Handler) resolveRouter(
 	depth int,
 	path map[uint]bool,
 ) (*model.Resolved, autoCause, error) {
-	// 递归跳转（depth>0）只看 global 作用域：递归到的 down 候选不经过密钥绑定校验，
-	// 按请求密钥匹配 key/user 级边会绕过「密钥必须绑定该下游」的权限口径（见 MatchGlobalTargets）。
-	var pool []model.Candidate
-	var err error
-	if depth > 0 {
-		pool, err = h.store.MatchGlobalTargets(ctx, router.ID)
-	} else {
-		pool, err = h.store.MatchTargets(ctx, router.ID, key)
-	}
+	pool, err := h.store.MatchTargets(ctx, router.ID)
 	if err != nil {
 		return nil, "", err
 	}

@@ -152,7 +152,7 @@ func TestGuardrailBindingSurvivesCandidateDrift(t *testing.T) {
 	e := newLoadedEngine(t, store)
 
 	// 漂移前：候选集含 A 与 B，路由选中 A。
-	before, err := store.MatchTargets(ctx, svc.ID, key)
+	before, err := store.MatchTargets(ctx, svc.ID)
 	if err != nil {
 		t.Fatalf("match targets before drift: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestGuardrailBindingSurvivesCandidateDrift(t *testing.T) {
 	if _, err := store.UpdateProviderModel(ctx, upA.ID, map[string]any{"enabled": false}); err != nil {
 		t.Fatalf("disable upstream a: %v", err)
 	}
-	after, err := store.MatchTargets(ctx, svc.ID, key)
+	after, err := store.MatchTargets(ctx, svc.ID)
 	if err != nil {
 		t.Fatalf("match targets after drift: %v", err)
 	}

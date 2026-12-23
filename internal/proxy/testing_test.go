@@ -242,7 +242,7 @@ func seedServiceRoute(t *testing.T, store *model.Store, keyID uint, providerMode
 		}
 		exists := false
 		for _, tgt := range targets {
-			if tgt.UpstreamID == m.ID && tgt.Scope == model.RouterScopeGlobal && tgt.ScopeID == 0 {
+			if tgt.UpstreamID == m.ID {
 				exists = true
 				break
 			}

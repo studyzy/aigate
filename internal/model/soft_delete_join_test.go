@@ -36,9 +36,8 @@ func TestSoftDelete_MatchTargetsExcludesDeleted(t *testing.T) {
 	if err := store.DeleteProviderModel(ctx, up.ID); err != nil {
 		t.Fatalf("DeleteProviderModel: %v", err)
 	}
-	key, _ := mustCreateAPIKey(t, store, 1, svc.ID)
 	// 候选不得再含已删上游（级联会把自动边一并软删）。
-	cands, err := store.MatchTargets(ctx, svc.ID, key)
+	cands, err := store.MatchTargets(ctx, svc.ID)
 	if err == nil {
 		for _, c := range cands {
 			if c.ProviderModelID == up.ID {
