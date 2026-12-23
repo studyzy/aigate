@@ -1,0 +1,107 @@
+const ORIGINAL_NODE_ENV = vi.hoisted(() => {
+  const original = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  return original;
+});
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { QuotaRule, User } from "@/api/types";
+import { setLang } from "@/i18n";
+import { api } from "@/lib/api";
+
+import { QuotaDrawer } from "./QuotaDrawer";
+
+vi.mock("@/lib/api", () => ({ api: vi.fn() }));
+
+function makeUser(tokenQuotaRules: string): User {
+  return {
+    id: 7,
+    username: "alice",
+    role: "user",
+    group_id: 3,
+    api_token_prefix: "sk-test",
+    enabled: true,
+    token_quota_rules: tokenQuotaRules,
+    rpm_limit: 5,
+    tpm_limit: 10,
+    max_parallel_requests: 2,
+    created_at: "",
+    updated_at: "",
+  };
+}
+
+function renderDrawer(user: User, inheritedRules: QuotaRule[] = []) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <QuotaDrawer user={user} inheritedRules={inheritedRules} onClose={() => undefined} onSaved={() => undefined} />
+    </QueryClientProvider>,
+  );
+}
+
+function lastBody() {
+  const call = vi.mocked(api).mock.calls.at(-1);
+  return JSON.parse(String(call?.[1]?.body));
+}
+
+describe("QuotaDrawer", () => {
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+  });
+
+  beforeEach(() => {
+    setLang("en");
+    vi.mocked(api).mockReset();
+    vi.mocked(api).mockResolvedValue({} as never);
+  });
+
+  it("saves inherited policy as an empty string", async () => {
+    renderDrawer(makeUser(""), [{ mode: "month", limit: 100 }]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api).mock.calls[0]?.[0]).toBe("/admin/users/7");
+    expect(vi.mocked(api).mock.calls[0]?.[1]?.method).toBe("PUT");
+    expect(lastBody()).toEqual({
+      token_quota_rules: "",
+      rpm_limit: 5,
+      tpm_limit: 10,
+      max_parallel_requests: 2,
+    });
+  });
+
+  it("saves explicitly unlimited policy as an empty array", async () => {
+    renderDrawer(makeUser(""));
+
+    fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "unlimited" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+    expect(lastBody().token_quota_rules).toBe("[]");
+  });
+
+  it("prefills inherited rules when switching to custom", async () => {
+    const inherited: QuotaRule[] = [{ mode: "month", limit: 100, unit: "cost", soft_limit: 80 }];
+    renderDrawer(makeUser(""), inherited);
+
+    fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "custom" } });
+
+    expect((screen.getByLabelText("Limit") as HTMLInputElement).value).toBe("100");
+    expect((screen.getByLabelText("Unit") as HTMLSelectElement).value).toBe("cost");
+    expect((screen.getByLabelText(/Soft limit/) as HTMLInputElement).value).toBe("80");
+  });
+
+  it("blocks saving when the soft limit is not below the hard limit", async () => {
+    renderDrawer(makeUser('[{"mode":"day","limit":100,"soft_limit":50}]'));
+
+    fireEvent.change(screen.getByLabelText(/Soft limit/), { target: { value: "100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Soft limit must be less than the limit");
+    expect(api).not.toHaveBeenCalled();
+  });
+});
