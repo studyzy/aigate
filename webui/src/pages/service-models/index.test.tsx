@@ -241,6 +241,7 @@ describe("service model page", () => {
         provider_model_id: 9,
         priority: 0,
         enabled: true,
+        tier: "",
         auto_created: false,
         created_at: "",
         updated_at: "",

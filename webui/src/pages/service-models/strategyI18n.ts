@@ -25,9 +25,17 @@ const STRATEGY_MESSAGES: Record<string, StrategyMessages> = {
         title: "strategy.decision.field.decision_model_id.title",
         description: "strategy.decision.field.decision_model_id.description",
       },
-      max_candidates: {
-        title: "strategy.decision.field.max_candidates.title",
-        description: "strategy.decision.field.max_candidates.description",
+      tiers: {
+        title: "strategy.decision.field.tiers.title",
+        description: "strategy.decision.field.tiers.description",
+      },
+      fallback_tier: {
+        title: "strategy.decision.field.fallback_tier.title",
+        description: "strategy.decision.field.fallback_tier.description",
+      },
+      default_model_id: {
+        title: "strategy.decision.field.default_model_id.title",
+        description: "strategy.decision.field.default_model_id.description",
       },
       short_circuit_enabled: {
         title: "strategy.decision.field.short_circuit_enabled.title",

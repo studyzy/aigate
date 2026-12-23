@@ -581,6 +581,13 @@ export interface RouterStrategy {
   fields: RouterStrategyField[];
 }
 
+/** 决策路由的难度层级；id 稳定用于候选边引用，name 可改。 */
+export interface RouterTier {
+  id: string;
+  name: string;
+  description: string;
+}
+
 /**
  * ServiceModel 是下游对外模型服务（`service_models`）：稳定的对外名 + 一份路由策略配置。
  * name 只作展示；name_key 由 name 归一化派生、只读，是数据面唯一匹配键。
@@ -638,6 +645,8 @@ export interface ServiceModelTarget {
   provider_model_id: ID;
   priority: number;
   enabled: boolean;
+  /** 所属层级 id；空串表示未分配（仅非 decision 策略允许）。 */
+  tier: string;
   /** 由自动创建流程生成的候选边；手工建的边为 false，且权重只存在于 routing_strategy_args。 */
   auto_created: boolean;
   created_at: string;
@@ -647,6 +656,7 @@ export interface ServiceModelTarget {
 export interface ServiceModelTargetInput {
   provider_model_id: ID;
   priority?: number;
+  tier?: string;
   enabled?: boolean;
 }
 
