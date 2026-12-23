@@ -177,6 +177,8 @@ describe("TierEditor", () => {
     render(<Harness onChangeTiers={onChangeTiers} />);
     expect(screen.queryByTestId("tier-name-simple")).toBeNull();
     fireEvent.click(screen.getByTestId("tier-edit-simple"));
+    expect(screen.getByTestId("tier-name-simple")).toHaveAttribute("maxlength", "64");
+    expect(screen.getByTestId("tier-description-simple")).toHaveAttribute("maxlength", "500");
     fireEvent.change(screen.getByTestId("tier-name-simple"), { target: { value: "EASY" } });
     fireEvent.change(screen.getByTestId("tier-description-simple"), {
       target: { value: "Easy requests" },
@@ -191,6 +193,45 @@ describe("TierEditor", () => {
     expect(
       within(screen.getByTestId("tier-card-simple")).getByText("EASY"),
     ).toBeInTheDocument();
+  });
+
+  it("validates trimmed names as required and case-insensitively unique", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByTestId("tier-edit-simple"));
+    fireEvent.change(screen.getByTestId("tier-name-simple"), { target: { value: "   " } });
+    expect(screen.getByText("Tier name is required")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("tier-name-simple"), { target: { value: "medium" } });
+    expect(screen.getByText("Tier names must be unique")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("tier-name-simple"), { target: { value: "easy" } });
+    expect(screen.queryByText("Tier names must be unique")).toBeNull();
+    expect(screen.queryByText("Tier name is required")).toBeNull();
+  });
+
+  it("disables the edit toggle and text inputs while busy", () => {
+    const { rerender } = render(<Harness busy={false} />);
+    fireEvent.click(screen.getByTestId("tier-edit-simple"));
+    rerender(<Harness busy />);
+    expect(screen.getByTestId("tier-edit-simple")).toBeDisabled();
+    expect(screen.getByTestId("tier-name-simple")).toBeDisabled();
+    expect(screen.getByTestId("tier-description-simple")).toBeDisabled();
+    expect(screen.getByTestId("tier-remove-simple")).toBeDisabled();
+    expect(screen.getByTestId("tier-add")).toBeDisabled();
+    expect(screen.getByTestId("tier-restore-defaults")).toBeDisabled();
+    expect(screen.getByTestId("tier-fallback")).toBeDisabled();
+    expect(screen.getByTestId("tier-default-model")).toBeDisabled();
+  });
+
+  it("drops removed tier edit state when a tier id comes back", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByTestId("tier-edit-simple"));
+    expect(screen.getByTestId("tier-name-simple")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("tier-remove-simple"));
+    expect(screen.queryByTestId("tier-card-simple")).toBeNull();
+    fireEvent.click(screen.getByTestId("tier-restore-defaults"));
+    expect(screen.getByTestId("tier-card-simple")).toBeInTheDocument();
+    expect(screen.queryByTestId("tier-name-simple")).toBeNull();
   });
 
   it("removes a tier, moves its fallback and clears its target assignments", () => {
@@ -359,6 +400,16 @@ describe("tierConfig", () => {
       description: "",
     }));
     expect(normalizeTiers(raw)).toHaveLength(32);
+  });
+
+  it("clamps names and descriptions to backend limits and drops oversized ids", () => {
+    const tiers = normalizeTiers([
+      { id: "x".repeat(65), name: "DROPPED", description: "" },
+      { id: "ok", name: "  " + "n".repeat(80) + "  ", description: "d".repeat(600) },
+    ]);
+    expect(tiers).toEqual([
+      { id: "ok", name: "n".repeat(64), description: "d".repeat(500) },
+    ]);
   });
 
   it("generates the first unused tN id", () => {

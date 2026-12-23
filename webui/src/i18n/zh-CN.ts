@@ -125,6 +125,8 @@ export const zhCN: Record<MessageKey, string> = {
   "serviceModels.tier.remove": "移除层级",
   "serviceModels.tier.name": "名称",
   "serviceModels.tier.namePlaceholder": "层级名称",
+  "serviceModels.tier.nameRequired": "层级名称不能为空",
+  "serviceModels.tier.nameDuplicate": "层级名称不能重复",
   "serviceModels.tier.description": "说明",
   "serviceModels.tier.descriptionPlaceholder": "说明什么样的请求会归入该层级",
   "serviceModels.tier.addModel": "分配模型",

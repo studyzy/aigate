@@ -7,6 +7,8 @@ import { useI18n } from "@/i18n";
 import {
   DEFAULT_TIERS,
   DEFAULT_FALLBACK_TIER_ID,
+  MAX_TIER_DESCRIPTION_LENGTH,
+  MAX_TIER_NAME_LENGTH,
   MAX_TIERS,
   defaultTiers,
   nextTierId,
@@ -44,6 +46,21 @@ const BUILTIN_TIER_IDS = new Set(DEFAULT_TIERS.map((tier) => tier.id));
 
 function tierLabel(tier: TierDraft): string {
   return tier.name.trim() || tier.id;
+}
+
+type TierNameError = "" | "serviceModels.tier.nameRequired" | "serviceModels.tier.nameDuplicate";
+
+/** tierNameError 校验单个层级的名称：去空白后非空，且忽略大小写唯一。 */
+function tierNameError(tiers: TierDraft[], id: string): TierNameError {
+  const tier = tiers.find((item) => item.id === id);
+  if (!tier) return "";
+  const name = tier.name.trim();
+  if (name === "") return "serviceModels.tier.nameRequired";
+  const lowered = name.toLowerCase();
+  const duplicated = tiers.some(
+    (item) => item.id !== id && item.name.trim().toLowerCase() === lowered,
+  );
+  return duplicated ? "serviceModels.tier.nameDuplicate" : "";
 }
 
 /**
@@ -98,6 +115,12 @@ export function TierEditor({
     const remaining = tiers.filter((tier) => tier.id !== id);
     if (remaining.length === 0) return;
     onChangeTiers(remaining);
+    setEditing((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
     // 层级被移除后，原属该层的模型回到未分配，避免保存时残留未定义 tier。
     for (const target of targets) {
       if (target.tier === id) onMoveTarget(target.id, "");
@@ -119,6 +142,7 @@ export function TierEditor({
       {tiers.map((tier, index) => {
         const isEditing = editing.has(tier.id);
         const pool = targets.filter((target) => target.tier === tier.id);
+        const nameError = tierNameError(tiers, tier.id);
         return (
           <div
             key={tier.id}
@@ -139,6 +163,7 @@ export function TierEditor({
               <div className="flex items-center gap-1">
                 <Button
                   variant="ghost"
+                  disabled={busy}
                   onClick={() => setEditingFor(tier.id, !isEditing)}
                   data-testid={"tier-edit-" + tier.id}
                 >
@@ -158,9 +183,11 @@ export function TierEditor({
 
             {isEditing ? (
               <div className="grid gap-2 sm:grid-cols-2">
-                <Field label={t("serviceModels.tier.name")}>
+                <Field label={t("serviceModels.tier.name")} error={nameError ? t(nameError) : undefined}>
                   <Input
                     value={tier.name}
+                    maxLength={MAX_TIER_NAME_LENGTH}
+                    disabled={busy}
                     placeholder={t("serviceModels.tier.namePlaceholder")}
                     onChange={(event) => updateTier(tier.id, { name: event.target.value })}
                     data-testid={"tier-name-" + tier.id}
@@ -169,6 +196,8 @@ export function TierEditor({
                 <Field label={t("serviceModels.tier.description")}>
                   <Input
                     value={tier.description}
+                    maxLength={MAX_TIER_DESCRIPTION_LENGTH}
+                    disabled={busy}
                     placeholder={t("serviceModels.tier.descriptionPlaceholder")}
                     onChange={(event) => updateTier(tier.id, { description: event.target.value })}
                     data-testid={"tier-description-" + tier.id}

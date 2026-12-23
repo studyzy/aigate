@@ -124,6 +124,8 @@ export const en = {
   "serviceModels.tier.remove": "Remove tier",
   "serviceModels.tier.name": "Name",
   "serviceModels.tier.namePlaceholder": "Tier name",
+  "serviceModels.tier.nameRequired": "Tier name is required",
+  "serviceModels.tier.nameDuplicate": "Tier names must be unique",
   "serviceModels.tier.description": "Description",
   "serviceModels.tier.descriptionPlaceholder": "When should a request classify into this tier?",
   "serviceModels.tier.addModel": "Assign a model",
