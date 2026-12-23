@@ -41,7 +41,7 @@ func newRealProxyAdminServer(t *testing.T) (*httptest.Server, string) {
 	t.Cleanup(func() { admin.SetServiceModelStrategies(nil) })
 
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	_, token := seedAdmin(t, store)

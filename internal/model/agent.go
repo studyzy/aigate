@@ -134,11 +134,23 @@ func validateAgent(a *Agent, defaultTimeout bool) error {
 
 // CreateAgent 创建 Agent。
 func (s *Store) CreateAgent(ctx context.Context, a *Agent) error {
+	// GORM 会把带 default 标签的零值字段在 INSERT 前改写成列默认值，
+	// 因此先记下调用方期望的 Enabled，创建后再按需定向补写。
+	wantEnabled := a.Enabled
 	if err := validateAgent(a, true); err != nil {
 		return err
 	}
 	if err := s.db.WithContext(ctx).Create(a).Error; err != nil {
 		return fmt.Errorf("create agent: %w", err)
+	}
+	// enabled 列带 default:true，GORM 在 INSERT 前会把显式 false 零值替换成列默认值；
+	// 创建后补一次定向更新，保证 Enabled=false 真正落库。
+	if !wantEnabled {
+		if err := s.db.WithContext(ctx).Model(&Agent{}).
+			Where("id = ?", a.ID).Update("enabled", false).Error; err != nil {
+			return fmt.Errorf("persist agent disabled: %w", err)
+		}
+		a.Enabled = false
 	}
 	return nil
 }

@@ -22,6 +22,7 @@ package admin
 import (
 	"net/http"
 
+	"aigate/internal/agentgw"
 	"aigate/internal/auth"
 	"aigate/internal/billing"
 	"aigate/internal/guardrail"
@@ -37,6 +38,7 @@ import (
 // 缓存——仅供未装配数据面的纯 HTTP 测试使用；生产装配必须传入真实实例。
 // logs 是请求日志读取器；为 nil 时两个请求日志读接口不注册（未启用该能力 → 404，语义诚实）。
 // gw 是 MCP 网关；为 nil 时 MCP 管理路由不注册（未启用该能力 → 404，语义诚实）。
+// agw 是 Agent 网关；为 nil 时 Agent 管理路由不注册（未启用该能力 → 404，语义诚实）。
 // guardrails 是护栏引擎；为 nil 时护栏读接口仍可用、测试面板按 503 明确拒绝。
 func Register(
 	mux *http.ServeMux,
@@ -45,6 +47,7 @@ func Register(
 	logs requestlog.Reader,
 	gw *mcp.Gateway,
 	guardrails *guardrail.Engine,
+	agw *agentgw.Gateway,
 ) {
 	m := http.NewServeMux()
 
@@ -156,6 +159,17 @@ func Register(
 		m.HandleFunc("DELETE /admin/mcp/servers/{id}", handleDeleteMCPServer(store, gw))
 		m.HandleFunc("POST /admin/mcp/servers/{id}/test", withoutAudit(handleTestMCPServer(store, gw)))
 		m.HandleFunc("GET /admin/mcp/servers/{id}/tools", handleMCPServerTools(store, gw))
+	}
+
+	// Agent 登记管理：只在装配了 agw 时注册（子树继承 auth.RequireAdmin）。
+	if agw != nil {
+		m.HandleFunc("GET /admin/agents", handleListAgents(store))
+		m.HandleFunc("POST /admin/agents", handleCreateAgent(store, agw))
+		m.HandleFunc("POST /admin/agents/discover", withoutAudit(handleDiscoverAgent(store)))
+		m.HandleFunc("GET /admin/agents/{id}", handleGetAgent(store))
+		m.HandleFunc("PUT /admin/agents/{id}", handleUpdateAgent(store, agw))
+		m.HandleFunc("DELETE /admin/agents/{id}", handleDeleteAgent(store, agw))
+		m.HandleFunc("POST /admin/agents/{id}/refresh", handleRefreshAgent(store, agw))
 	}
 
 	// 护栏管理面（设计 §6.3）：写操作成功后由 handler 同步 Reload 引擎快照。

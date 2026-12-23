@@ -47,7 +47,7 @@ func credServer(t *testing.T) (*httptest.Server, *model.Store, string, string) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
@@ -90,6 +90,7 @@ type credentialResp struct {
 	Enabled     bool               `json:"enabled"`
 	ModelRefs   int64              `json:"model_refs"`
 	MCPRefs     int64              `json:"mcp_refs"`
+	AgentRefs   int64              `json:"agent_refs"`
 	CreatedAt   string             `json:"created_at"`
 	UpdatedAt   string             `json:"updated_at"`
 }

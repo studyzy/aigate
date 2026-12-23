@@ -29,6 +29,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"aigate/internal/admin"
+	"aigate/internal/agentgw"
 	"aigate/internal/auth"
 	"aigate/internal/billing"
 	"aigate/internal/callback"
@@ -316,7 +317,8 @@ func run() error {
 	// MCP 网关：在 proxy.NewHandler 之后装配，注册表、下游路由与审计写入器始终装配；
 	// 没有登记任何 MCP 服务器时只是空注册表，不影响既有数据面。
 	// admin.Register 由它统一调用，同时传入护栏引擎以注册 /admin/guardrails/* 与运行记录路由。
-	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng)
+	agw := agentgw.NewGateway(store)
+	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agw)
 	if err != nil {
 		return err
 	}
@@ -411,6 +413,10 @@ func run() error {
 	// 未启用时只构造了空骨架，仍走同一条排空路径。
 	if err := gw.Close(shutdownCtx); err != nil {
 		slog.Warn("mcp gateway close incomplete", "error", err)
+	}
+	// 停止 Agent 调用审计写入器并等待排空；与其余 Stop 共用同一 10s 停机预算。
+	if err := agw.Stop(shutdownCtx); err != nil {
+		slog.Warn("agent gateway stop incomplete", "error", err)
 	}
 	// 排空请求日志：与其余 Stop 共用同一 10s 停机预算；plugin.Close() 由 writer.Stop 负责。
 	writer.Stop(shutdownCtx)
@@ -513,7 +519,7 @@ func pruneGuardrailRuns(ctx context.Context, store *model.Store, retention time.
 	}
 }
 
-// registerMCPGateway 装配 MCP 网关与管理面路由，返回 Gateway 供停机排空。
+// registerMCPGateway 装配 MCP/Agent 网关与管理面路由，返回 MCP Gateway 供停机排空。
 //
 // guardrails 一并传给 admin.Register 以注册护栏管理路由。
 // MCP 网关始终装配，初始化失败时拒绝启动。
@@ -525,6 +531,7 @@ func registerMCPGateway(
 	logs requestlog.Reader,
 	cfg *config.Config,
 	guardrails *guardrail.Engine,
+	agw *agentgw.Gateway,
 ) (*mcp.Gateway, error) {
 	gw := mcp.NewGateway(store)
 	if err := gw.ReloadRegistry(ctx); err != nil {
@@ -532,7 +539,14 @@ func registerMCPGateway(
 	}
 	gw.Register(mux)
 	gw.Start(cfg.MCPCallRetentionDays)
-	admin.Register(mux, store, src, logs, gw, guardrails)
+	if agw != nil {
+		if err := agw.ReloadRegistry(ctx); err != nil {
+			return nil, fmt.Errorf("initialize agent gateway: %w", err)
+		}
+		agw.Register(mux)
+		agw.Start(cfg.AgentCallRetentionDays)
+	}
+	admin.Register(mux, store, src, logs, gw, guardrails, agw)
 	return gw, nil
 }
 
