@@ -312,6 +312,16 @@ func handleCreateServiceModel(store *model.Store) http.HandlerFunc {
 		if !validateServiceModelFields(w, r, m) {
 			return
 		}
+		derivedIDs, derived, deriveMsg, err := deriveStrategyTargets(
+			r.Context(), store, 0, m.RoutingStrategy, m.RoutingStrategyArgs)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		if deriveMsg != "" {
+			httpx.WriteError(w, http.StatusBadRequest, deriveMsg)
+			return
+		}
 		msg, err := validateDecisionRouteTargets(r.Context(), store, 0, m.RoutingStrategyArgs)
 		if err != nil {
 			writeInternalError(w, err)
@@ -324,6 +334,13 @@ func handleCreateServiceModel(store *model.Store) http.HandlerFunc {
 		if err := store.CreateServiceModel(r.Context(), m); err != nil {
 			writeServiceModelError(w, err)
 			return
+		}
+		if derived {
+			// 服务行已创建；派生候选边同步失败返回 500，客户端重试 PUT 即可补齐。
+			if err := store.SyncAIModelTargets(r.Context(), m.ID, derivedIDs); err != nil {
+				writeInternalError(w, err)
+				return
+			}
 		}
 		setAudit(r, auditActionCreate, auditResourceServiceModel, m.ID, serviceModelAuditName(m),
 			serviceModelCreateAuditChanges(m)...)
@@ -405,6 +422,16 @@ func handleUpdateServiceModel(store *model.Store) http.HandlerFunc {
 		if !validateServiceModelFields(w, r, &merged) {
 			return
 		}
+		derivedIDs, derived, deriveMsg, err := deriveStrategyTargets(
+			r.Context(), store, id, merged.RoutingStrategy, merged.RoutingStrategyArgs)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		if deriveMsg != "" {
+			httpx.WriteError(w, http.StatusBadRequest, deriveMsg)
+			return
+		}
 		// 校验已就地规范化别名：写库字段必须是编码后的存储值。
 		if req.Aliases != nil {
 			fields["aliases"] = merged.Aliases
@@ -426,6 +453,13 @@ func handleUpdateServiceModel(store *model.Store) http.HandlerFunc {
 		if err != nil {
 			writeServiceModelError(w, err)
 			return
+		}
+		if derived {
+			// 更新已落库；派生候选边同步失败返回 500，客户端重试 PUT 即可补齐。
+			if err := store.SyncAIModelTargets(r.Context(), updated.ID, derivedIDs); err != nil {
+				writeInternalError(w, err)
+				return
+			}
 		}
 		setAudit(r, auditActionUpdate, auditResourceServiceModel, updated.ID, serviceModelAuditName(updated),
 			serviceModelUpdateAuditChanges(current, updated)...)
@@ -881,6 +915,35 @@ func validateDecisionRouteTargets(
 		return "", fmt.Errorf("list service model targets: %w", err)
 	}
 	return validateDecisionRouteTargetsList(args, targets), nil
+}
+
+// deriveStrategyTargets 返回策略配置派生的有序候选上游 ID。
+// 第二个返回值表示该策略是否属于派生策略；msg 为英文校验错误文案，空串表示通过。
+func deriveStrategyTargets(
+	ctx context.Context, store *model.Store, routerID uint, strategy, args string,
+) (ids []uint, derived bool, msg string, err error) {
+	if routerStrategies == nil {
+		return nil, false, "", nil
+	}
+	ids, derived, err = routerStrategies.DeriveTargets(ctx, strategy, args)
+	if err != nil {
+		return nil, false, "", fmt.Errorf("derive strategy targets: %w", err)
+	}
+	if !derived {
+		return nil, false, "", nil
+	}
+	for _, upstreamID := range ids {
+		if upstreamID == routerID {
+			return nil, true, "invalid config: rule target cannot be the router itself", nil
+		}
+		if _, err := store.GetAIModelByID(ctx, upstreamID); err != nil {
+			if model.IsNotFound(err) {
+				return nil, true, fmt.Sprintf("invalid config: rule target upstream model %d not found", upstreamID), nil
+			}
+			return nil, true, "", fmt.Errorf("lookup rule target upstream model %d: %w", upstreamID, err)
+		}
+	}
+	return ids, true, "", nil
 }
 
 // validateServiceModelFields 做结构性校验并调用策略的语义校验；失败时已写出 400。

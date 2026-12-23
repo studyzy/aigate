@@ -26,11 +26,20 @@ import (
 	"aigate/internal/admin"
 	"aigate/internal/billing"
 	"aigate/internal/dto"
+	"aigate/internal/model"
 	"aigate/internal/proxy"
 )
 
 // newRealProxyAdminServer 按 cmd/aigate 的真实装配创建管理面测试服务（注入真实策略能力）。
 func newRealProxyAdminServer(t *testing.T) (*httptest.Server, string) {
+	t.Helper()
+	srv, _, token := newRealProxyAdminServerWithStore(t)
+	return srv, token
+}
+
+// newRealProxyAdminServerWithStore 与 newRealProxyAdminServer 相同，并返回底层 store
+// （供需要直接造表的用例使用）。
+func newRealProxyAdminServerWithStore(t *testing.T) (*httptest.Server, *model.Store, string) {
 	t.Helper()
 	store := newTestStore(t)
 	usage := proxy.NewUsageWriter(store, 0, nil)
@@ -45,7 +54,7 @@ func newRealProxyAdminServer(t *testing.T) (*httptest.Server, string) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	_, token := seedAdmin(t, store)
-	return srv, token
+	return srv, store, token
 }
 
 // fieldByName 取策略描述里的指定字段；找不到返回零值。
@@ -61,6 +70,7 @@ func fieldByName(s dto.RouterStrategy, key string) dto.RouterStrategyField {
 // TestStrategyCatalogAndServiceModelValidationWithRealProxy 验证策略目录与新策略配置的创建/更新校验。
 func TestStrategyCatalogAndServiceModelValidationWithRealProxy(t *testing.T) {
 	srv, token := newRealProxyAdminServer(t)
+	kwUpstream := createModel(t, srv, token, "kw-upstream", model.ModelTypeOpenAI)
 
 	// 策略目录：8 个策略、分类、字段类型与 model_mode。
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/service-models/strategies", token, nil)
@@ -126,7 +136,7 @@ func TestStrategyCatalogAndServiceModelValidationWithRealProxy(t *testing.T) {
 	// keyword 合法配置：201 且规范化 keywords 为 ["Refund"]。
 	status, body = doRequest(t, srv, http.MethodPost, "/admin/service-models", token, map[string]any{
 		"name": "kw-svc", "routing_strategy": "keyword",
-		"routing_strategy_args": `{"rules":[{"keywords":["Refund"," refund "],"provider_model_id":2}]}`,
+		"routing_strategy_args": `{"rules":[{"keywords":["Refund"," refund "],"provider_model_id":` + itoa(kwUpstream) + `}]}`,
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	kwSvc := mustDecode[serviceModelResp](t, body)
@@ -146,7 +156,7 @@ func TestStrategyCatalogAndServiceModelValidationWithRealProxy(t *testing.T) {
 	putPath := "/admin/service-models/" + itoa(llmSvc.ID)
 	status, body = doRequest(t, srv, http.MethodPut, putPath, token, map[string]any{
 		"routing_strategy":      "keyword",
-		"routing_strategy_args": `{"rules":[{"keywords":[" Refund ","refund"],"provider_model_id":2}]}`,
+		"routing_strategy_args": `{"rules":[{"keywords":[" Refund ","refund"],"provider_model_id":` + itoa(kwUpstream) + `}]}`,
 	})
 	assertStatus(t, status, http.StatusOK, body)
 	updated := mustDecode[serviceModelResp](t, body)
@@ -169,12 +179,13 @@ func TestStrategyCatalogAndServiceModelValidationWithRealProxy(t *testing.T) {
 // TestImportAcceptsNewStrategies 验证导入路径接受 llm 与 keyword 策略配置。
 func TestImportAcceptsNewStrategies(t *testing.T) {
 	srv, token := newRealProxyAdminServer(t)
+	kwUpstream := createModel(t, srv, token, "kw-import-upstream", model.ModelTypeOpenAI)
 	payload := map[string]any{
 		"dry_run": false,
 		"service_models": []map[string]any{ // renamed:asserts-absence
 			{"name": "llm-import", "routing_strategy": "llm", "routing_strategy_args": `{"llm_model_id":2}`},
 			{"name": "keyword-import", "routing_strategy": "keyword",
-				"routing_strategy_args": `{"rules":[{"keywords":["refund"],"provider_model_id":3}]}`},
+				"routing_strategy_args": `{"rules":[{"keywords":["refund"],"provider_model_id":` + itoa(kwUpstream) + `}]}`},
 		},
 	}
 	resp, _ := runImport(t, srv, token, payload)

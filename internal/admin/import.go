@@ -175,16 +175,17 @@ type importRun struct {
 	summary importSummary
 	details []importDetail
 
-	groupIDs          map[string]uint          // 分组名 → ID
-	userIDs           map[string]uint          // 用户名 → ID
-	credentialIDs     map[string]uint          // 凭据名 → ID
-	providerModelIDs  map[string]uint          // provider/model_id → ID（上游模型幂等键）
-	providerModelKeys map[uint]string          // ID → provider/model_id（关联边幂等键的反查表）
-	serviceModelIDs   map[string]uint          // name_key → ID（下游名幂等键与引用解析表）
-	targetKeys        map[string]struct{}      // 关联边幂等键
-	keyHashes         map[string]struct{}      // 密钥 token 哈希
-	autoServiceModels map[string]model.AIModel // auto_key → 既有自动路由实例（dry-run 预览）
-	newProviderGroups []importNewProviderGroup // 本次新建的上游模型组（延迟 ensure）
+	groupIDs             map[string]uint          // 分组名 → ID
+	userIDs              map[string]uint          // 用户名 → ID
+	credentialIDs        map[string]uint          // 凭据名 → ID
+	providerModelIDs     map[string]uint          // provider/model_id → ID（上游模型幂等键）
+	providerModelKeys    map[uint]string          // ID → provider/model_id（关联边幂等键的反查表）
+	serviceModelIDs      map[string]uint          // name_key → ID（下游名幂等键与引用解析表）
+	targetKeys           map[string]struct{}      // 关联边幂等键
+	derivedServiceModels map[string]struct{}      // 本次由策略规则派生候选边的下游名 name_key
+	keyHashes            map[string]struct{}      // 密钥 token 哈希
+	autoServiceModels    map[string]model.AIModel // auto_key → 既有自动路由实例（dry-run 预览）
+	newProviderGroups    []importNewProviderGroup // 本次新建的上游模型组（延迟 ensure）
 }
 
 // importNewProviderGroup 记录本次导入新建的上游模型组：显式 service-models / targets
@@ -316,18 +317,19 @@ func importAuditCreatedRefs(details []importDetail) ([]string, bool) {
 // name_key / 关联边幂等键 / token 哈希）。
 func newImportRun(ctx context.Context, store *model.Store, dryRun bool) (*importRun, error) {
 	run := &importRun{
-		ctx:               ctx,
-		store:             store,
-		dryRun:            dryRun,
-		groupIDs:          map[string]uint{},
-		userIDs:           map[string]uint{},
-		credentialIDs:     map[string]uint{},
-		providerModelIDs:  map[string]uint{},
-		providerModelKeys: map[uint]string{},
-		serviceModelIDs:   map[string]uint{},
-		targetKeys:        map[string]struct{}{},
-		keyHashes:         map[string]struct{}{},
-		autoServiceModels: map[string]model.AIModel{},
+		ctx:                  ctx,
+		store:                store,
+		dryRun:               dryRun,
+		groupIDs:             map[string]uint{},
+		userIDs:              map[string]uint{},
+		credentialIDs:        map[string]uint{},
+		providerModelIDs:     map[string]uint{},
+		providerModelKeys:    map[uint]string{},
+		serviceModelIDs:      map[string]uint{},
+		targetKeys:           map[string]struct{}{},
+		derivedServiceModels: map[string]struct{}{},
+		keyHashes:            map[string]struct{}{},
+		autoServiceModels:    map[string]model.AIModel{},
 	}
 
 	groups, err := store.ListGroups(ctx)
@@ -847,6 +849,19 @@ func (r *importRun) importServiceModels(items []importServiceModel, targets []im
 			r.record(importKindServiceModel, name, importActionError, msg)
 			continue
 		}
+		derivedIDs, derived, deriveMsg, err := deriveStrategyTargets(
+			r.ctx, r.store, 0, m.RoutingStrategy, m.RoutingStrategyArgs)
+		if err != nil {
+			r.record(importKindServiceModel, name, importActionError, err.Error())
+			continue
+		}
+		if deriveMsg != "" {
+			r.record(importKindServiceModel, name, importActionError, deriveMsg)
+			continue
+		}
+		if derived {
+			r.derivedServiceModels[nameKey] = struct{}{}
+		}
 		// 配置了 tiers 的决策路由：按最终目标集合校验层级引用与默认模型。
 		if msg := validateDecisionRouteTargetsList(m.RoutingStrategyArgs, plannedTargets[nameKey]); msg != "" {
 			r.record(importKindServiceModel, name, importActionError, msg)
@@ -870,6 +885,12 @@ func (r *importRun) importServiceModels(items []importServiceModel, targets []im
 		if err := r.store.CreateServiceModel(r.ctx, m); err != nil {
 			r.record(importKindServiceModel, name, importActionError, cleanServiceModelConflict(err))
 			continue
+		}
+		if derived {
+			if err := r.store.SyncAIModelTargets(r.ctx, m.ID, derivedIDs); err != nil {
+				r.record(importKindServiceModel, name, importActionError, err.Error())
+				continue
+			}
 		}
 		r.serviceModelIDs[nameKey] = m.ID
 		r.record(importKindServiceModel, name, importActionCreated, "")
@@ -897,6 +918,10 @@ func (r *importRun) importTargets(items []importTarget) {
 			continue
 		}
 		ref := importTargetRef(serviceName, providerRef)
+		if _, derived := r.derivedServiceModels[nameKey]; derived {
+			r.record(importKindTarget, ref, importActionSkipped, "candidate targets are derived from keyword rules")
+			continue
+		}
 		tier := strings.TrimSpace(item.Tier)
 		if utf8.RuneCountInString(tier) > maxTargetTierLength {
 			r.record(importKindTarget, ref, importActionError, targetTierTooLongMsg)
