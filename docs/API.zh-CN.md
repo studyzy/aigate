@@ -2834,10 +2834,12 @@ chat。管理面不做强制校验。
   `max_candidates` 字段按未知字段拒绝（`400 invalid config: unknown field "max_candidates"`），
   缺少 `tiers` / `fallback_tier` 会校验失败（`invalid config: tiers is required` /
   `fallback_tier is required`）。选择顺序：候选仅一个时返回 `single_candidate`；短路请求在
-  首个层级的模型池内选最便宜候选，池空则用回退层级池（`short_circuit`）；非 chat 请求跳过判定模型、
+  首个层级的模型池内选最便宜候选，池空则用回退层级池（`short_circuit`）；两级池均为空时，
+  配置了 `default_model_id` 则选它（`default_model`），否则策略报错并回退到候选集首个
+  （`first_candidate`）；非 chat 请求跳过判定模型、
   返回首个已定价候选（`non-chat request`）；其余情况判定模型收到每个层级一个选项
   （`value` 为层级 `id`，描述为 `name`，有 `description` 时为 `name — description`），
-  回答去首尾空白后先按 `id`、再按 `name` 忽略大小写匹配层级。匹配层级池非空时在其中选最便宜候选，
+  回答去首尾空白后先按 `id`、再按 `name` 匹配层级，两者都忽略大小写。匹配层级池非空时在其中选最便宜候选，
   `cause = llm_classifier`、`detail.tier = <层级 id>`；回答未知或该层级池为空时改用
   `fallback_tier` 的池，`cause = tier_fallback`、`detail.tier = <回退层级 id>`，回退路径不调用额外模型。
   判定调用失败（含空回答）或回退层级池也为空时，若配置了 `default_model_id` 且它仍在当前候选中，

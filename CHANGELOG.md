@@ -95,11 +95,12 @@ payloads are ignored, so existing callers keep working), from the import contrac
   carry an optional `tier` label (target create/update/read and import `targets`); saving a
   service model validates that every enabled edge names a declared tier and that
   `default_model_id` is one of the route's edges. The decision model picks a tier (matched by
-  `id`, then case-insensitive `name`), the cheapest candidate in that tier's pool wins
+  `id`, then `name`, both case-insensitively), the cheapest candidate in that tier's pool wins
   (`llm_classifier`, `detail.tier`), an unknown tier or an empty pool falls back to
   `fallback_tier` (`tier_fallback`), and a failed decision call or an empty fallback pool uses
-  `default_model` (`default_model`), otherwise `first_candidate`. Saving a legacy config without
-  `tiers` now returns `400` (`invalid config: tiers is required`). The WebUI service-model
+  `default_model` (`default_model`), otherwise `first_candidate`. A legacy config that still
+  carries `max_candidates` fails with `400` (`invalid config: unknown field "max_candidates"`),
+  and a config without `tiers` fails with `invalid config: tiers is required`. The WebUI service-model
   routing drawer edits tiers, fallback tier, and default model in place of the flat edge table.
 
 ### Changed

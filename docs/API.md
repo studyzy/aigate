@@ -3019,11 +3019,13 @@ and have their config normalised on write.
   unknown field "max_candidates"`), and missing `tiers` / `fallback_tier` return `invalid
   config: tiers is required` / `invalid config: fallback_tier is required`. Selection: a
   single candidate returns `single_candidate`; a short-circuit request selects the cheapest
-  candidate in the first tier's pool, else the fallback tier's pool (`short_circuit`); a
-  non-chat request skips the decider and returns the cheapest priced candidate (`non-chat
+  candidate in the first tier's pool, else the fallback tier's pool (`short_circuit`); if
+  both pools are empty it falls back to `default_model_id` (`default_model`) when configured,
+  otherwise the strategy errors and selection uses the candidate-first `first_candidate`
+  path. A non-chat request skips the decider and returns the cheapest priced candidate (`non-chat
   request`); otherwise the decider receives one option per tier (`value` = tier `id`;
   description = `name`, or `name — description` when set) and its answer is trimmed, matched
-  to a tier by `id` first and then by `name` case-insensitively. A non-empty matched pool
+  to a tier by `id` first and then by `name`, both case-insensitively. A non-empty matched pool
   selects its cheapest candidate with `cause = llm_classifier` and `detail.tier = <tier id>`;
   an unknown answer or an empty matched pool falls back to the `fallback_tier` pool with
   `cause = tier_fallback` and `detail.tier = <fallback tier id>`, without any extra model
