@@ -109,7 +109,7 @@ func (llmStrategy) Describe() StrategyDescriptor {
 				Description: "Longest request text sent to the LLM routing model.",
 				Default:     llmDefaults.MaxChars, Min: &min1},
 			{Key: "timeout_ms", Type: "int", Title: "Routing timeout (ms)",
-				Description: "Hard deadline for one routing call; on expiry the request falls back to the first candidate by (priority, provider_model_id).",
+				Description: "Hard deadline for one routing call, including resolving a down service model judge through its routing strategy; on expiry the request falls back to the first candidate by (priority, provider_model_id).",
 				Default:     llmDefaults.TimeoutMs, Min: &min1},
 			{Key: "cooldown_seconds", Type: "int", Title: "Circuit cooldown (s)",
 				Description: "After a failed routing call, routing falls back without calling it for this long.",

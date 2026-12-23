@@ -2952,9 +2952,11 @@ chat。管理面不做强制校验。
   ——`openai-decisions` 或 `systemone`——的 `up` 行，或启用的 `down` 服务模型；`down` 行运行时
   按其自身的路由策略递归解析到决策协议族的叶子 `up` 行，沿用既有的环与深度守卫；解析不需要
   用户密钥（不执行用户/密钥准入限流、不读写路由决策缓存），判定调用本身照常记账且
-  `count_toward_quota = 0`，`timeout_ms` 覆盖整个解析加协议调用；无法解析出决策协议叶子时
-  决策调用报 `decision model is not a decision-protocol model`，停用的 `up`/`down` 行报
-  `decision model is disabled`。它是一个站点级 ID，本身不进候选集）、`tiers`（必填，1–32 项
+  `count_toward_quota = 0`，`timeout_ms` 覆盖整个解析加协议调用；停用的 `up`/`down` 行报
+  `decision model is disabled`，启用的 `up` 行协议族不含决策协议时决策调用报
+  `decision model is not a decision-protocol model`；`down` 行解析失败则原样透传内层解析错误
+  （例如 `no available upstream model for this model`、内层策略不可用或凭据缺失），不存在的 ID
+  返回 NotFound 错误。它是一个站点级 ID，本身不进候选集）、`tiers`（必填，1–32 项
   `{"id","name","description"}`，按从简单到困难排序：`id`、`name` 去首尾空白后非空且不超过
   64 个字符，`id` 与 `name` 均忽略大小写唯一，`description` 去首尾空白后不超过 500 个字符且为空时省略）、
   `fallback_tier`（必填，必须是已定义层级的 `id`）、`default_model_id`（可选，`0` 或省略表示未设置，
@@ -2986,8 +2988,10 @@ chat。管理面不做强制校验。
   或启用的 `down` 服务模型；`down` 行运行时按其自身路由策略递归解析到 chat 协议族的叶子
   `up` 行，沿用既有的环与深度守卫；解析不需要用户密钥（不执行用户/密钥准入限流、不读写路由
   决策缓存），判定调用本身照常记账且 `count_toward_quota = 0`，`timeout_ms` 覆盖整个解析加协议
-  调用；无法解析出 chat 协议叶子时判定调用报 `routing model is not a chat-protocol model`，
-  停用的 `up`/`down` 行报 `routing chat model is disabled`）、`max_candidates`（候选超过此数按价格升序
+  调用；停用的 `up`/`down` 行报 `routing chat model is disabled`，启用的 `up` 行协议族不含 chat
+  协议时判定调用报 `routing model is not a chat-protocol model`；`down` 行解析失败则原样透传内层
+  解析错误（例如 `no available upstream model for this model`、内层策略不可用或凭据缺失），不存在的
+  ID 返回 NotFound 错误）、`max_candidates`（候选超过此数按价格升序
   截断，默认 8）、`max_chars`（发给判定模型的对话文本上限，按 rune 截断，默认 8000）、`timeout_ms`
   （整个判定调用（含 `down` 判定模型的递归解析）的硬超时，默认 3000）、`cooldown_seconds`（判定失败后的熔断冷却时长，默认 30）。
   行为：候选仅一个返回 `single_candidate`；无可判定文本（`LatestAsk` 为空，即嵌入/生图/重排入口）

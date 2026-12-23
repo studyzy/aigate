@@ -140,7 +140,7 @@ func (decisionStrategy) Describe() StrategyDescriptor {
 			{Key: "max_chars", Type: "int", Title: "Prompt budget (chars)",
 				Description: "Longest conversation text sent to the decision model.", Default: decisionDefaults.MaxChars, Min: &min1},
 			{Key: "timeout_ms", Type: "int", Title: "Decision timeout (ms)",
-				Description: "Hard deadline for one decision call; on expiry routing uses the default model when configured, otherwise the first candidate by (priority, provider_model_id).",
+				Description: "Hard deadline for one decision call, including resolving a down service model judge through its routing strategy; on expiry routing uses the default model when configured, otherwise the first candidate by (priority, provider_model_id).",
 				Default:     decisionDefaults.TimeoutMs, Min: &min1},
 			{Key: "cooldown_seconds", Type: "int", Title: "Circuit cooldown (s)",
 				Description: "After a failed decision call, routing falls back to the default model (or first candidate) without calling the decision model for this long.",

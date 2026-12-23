@@ -3148,10 +3148,13 @@ and have their config normalised on write.
   row in the decision protocol family, using the existing loop and depth guards; resolution
   runs without a user key (no user/key admission rate limits, no routing decision cache) while
   the call is still billed with `count_toward_quota = 0`, and `timeout_ms` covers the whole
-  resolution plus the protocol call. A row that fails to produce a decision-protocol leaf fails
-  the decision call with `decision model is not a decision-protocol model`; a disabled `up` or
-  `down` row fails with `decision model is disabled`. It is a site-level ID that is not itself
-  a candidate),
+  resolution plus the protocol call. A disabled `up` or `down` row fails with
+  `decision model is disabled`, and an enabled `up` row whose `protocol_types` lacks a decision
+  protocol fails with `decision model is not a decision-protocol model`. A `down` row that fails
+  to resolve to a decision-protocol leaf reports the inner resolution error unchanged (for
+  example `no available upstream model for this model`, an unavailable inner strategy, or a
+  missing credential); an unknown ID returns a not-found error. It is a site-level ID that is
+  not itself a candidate),
   `tiers` (required, 1–32 entries of `{"id","name","description"}` ordered from simplest to
   hardest: `id` and `name` are trimmed, must be non-empty and at most 64 runes; `id` and
   `name` are each unique case-insensitively; `description` is trimmed, at most 500 runes
@@ -3193,9 +3196,12 @@ and have their config normalised on write.
   model's own routing strategy to a leaf `up` row in the chat protocol family using the existing
   loop and depth guards; resolution runs without a user key (no user/key admission rate limits,
   no routing decision cache) while the call is still billed with `count_toward_quota = 0`, and
-  `timeout_ms` covers the whole resolution plus the protocol call. A row that fails to produce a
-  chat-protocol leaf fails the routing call with `routing model is not a chat-protocol model`, and
-  a disabled `up` or `down` row fails with `routing chat model is disabled`), `max_candidates` (candidates
+  `timeout_ms` covers the whole resolution plus the protocol call. A disabled `up` or `down` row
+  fails with `routing chat model is disabled`, and an enabled `up` row whose `protocol_types`
+  lacks a chat protocol fails with `routing model is not a chat-protocol model`. A `down` row that
+  fails to resolve to a chat-protocol leaf reports the inner resolution error unchanged (for
+  example `no available upstream model for this model`, an unavailable inner strategy, or a
+  missing credential); an unknown ID returns a not-found error), `max_candidates` (candidates
   beyond this are truncated by ascending price, default `8`), `max_chars` (longest request text
   sent to the routing model, truncated by rune, default `8000`), `timeout_ms` (hard deadline for
   the whole routing call including resolving a `down` judge model, default `3000`), `cooldown_seconds` (circuit cooldown after a failed call,
