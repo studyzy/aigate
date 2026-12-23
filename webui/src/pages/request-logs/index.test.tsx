@@ -8,10 +8,10 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useSearchParams } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RequestLogRow } from "@/api/types";
+import type { RequestLogDetail, RequestLogRow } from "@/api/types";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 
@@ -19,6 +19,7 @@ import { RequestLogsPage } from "./index";
 
 const apiState = vi.hoisted(() => ({
   logs: [] as RequestLogRow[],
+  detail: null as RequestLogDetail | null,
 }));
 
 // 只替身网络边界：页面仍走真实的 useQuery / useSearchParams / i18n。
@@ -30,6 +31,9 @@ vi.mock("@/lib/api", () => ({
       return Promise.resolve({
         models: [{ id: 42, model_id: "gpt-4", model_name: "GPT-4" }],
       });
+    }
+    if (path.startsWith("/admin/request-logs/") && apiState.detail) {
+      return Promise.resolve(apiState.detail);
     }
     return Promise.resolve({
       logs: apiState.logs,
@@ -68,6 +72,10 @@ function logRow(overrides: Partial<RequestLogRow> = {}): RequestLogRow {
 
 function renderPage(initialEntries: string[] = ["/request-logs"]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function SearchProbe() {
+    const [params] = useSearchParams();
+    return <div data-testid="search">{params.toString()}</div>;
+  }
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter
@@ -75,6 +83,7 @@ function renderPage(initialEntries: string[] = ["/request-logs"]) {
         future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <RequestLogsPage />
+        <SearchProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -89,6 +98,7 @@ describe("RequestLogsPage", () => {
     setLang("en");
     vi.mocked(api).mockClear();
     apiState.logs = [];
+    apiState.detail = null;
   });
 
   it("renders and requests the first page of logs", async () => {
@@ -153,6 +163,7 @@ describe("RequestLogsPage", () => {
   it("filters request logs by upstream model id and resets the page", async () => {
     renderPage(["/request-logs?page=3"]);
 
+    fireEvent.click(screen.getByRole("button", { name: "More filters" }));
     fireEvent.change(screen.getByLabelText("Upstream model ID"), { target: { value: "42" } });
 
     await waitFor(() => {
@@ -179,5 +190,70 @@ describe("RequestLogsPage", () => {
 
     expect(await screen.findByText("—")).toBeTruthy();
     expect(screen.queryByText(/#undefined/)).toBeNull();
+  });
+
+  it("shows the full response JSON by default and switches to the raw body", async () => {
+    apiState.logs = [logRow({ id: "row-stream", stream: true })];
+    apiState.detail = {
+      ...logRow({ id: "row-stream", stream: true }),
+      request_body: "{}",
+      request_headers: "",
+      response_headers: "",
+      response_body:
+        'data: {"choices":[{"index":0,"delta":{"reasoning_content":"hindsight_search_p"}}]}\n\n' +
+        'data: {"choices":[{"index":0,"delta":{"reasoning_content":"lan"}}]}\n\n',
+    };
+    renderPage();
+
+    fireEvent.click(await screen.findByText("gpt-4"));
+    expect(screen.getByTestId("search").textContent).toBe("request_log_id=row-stream");
+
+    expect((await screen.findAllByText('"reasoning_content"')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('"hindsight_search_plan"')).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "JSON" }).getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Raw" }));
+    expect(screen.getByText(/data: \{"choices"/)).toBeTruthy();
+  });
+
+  it("renders the markdown tab after text content and formats markdown", async () => {
+    apiState.logs = [logRow({ id: "row-md", stream: true })];
+    apiState.detail = {
+      ...logRow({ id: "row-md", stream: true }),
+      request_body: "{}",
+      request_headers: "",
+      response_headers: "",
+      response_body:
+        "data: " +
+        JSON.stringify({ choices: [{ index: 0, delta: { content: "# 标题\n\n**加粗**" } }] }) +
+        "\n\n",
+    };
+    renderPage();
+
+    fireEvent.click(await screen.findByText("gpt-4"));
+    await screen.findAllByText(/# 标题/);
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["JSON", "Markdown", "Raw"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Markdown" }));
+    expect(await screen.findByRole("heading", { name: "标题" })).toBeTruthy();
+    expect(screen.getByText("加粗").tagName).toBe("STRONG");
+    expect(screen.queryByText("# 标题")).toBeNull();
+  });
+
+  it("writes the opened log to the URL and restores it from a shared link", async () => {
+    apiState.logs = [logRow({ id: "row-shared" })];
+    apiState.detail = {
+      ...logRow({ id: "row-shared" }),
+      request_body: '{"model":"gpt-4"}',
+      request_headers: "",
+      response_headers: "",
+      response_body: '{"ok":true}',
+    };
+    renderPage(["/request-logs?request_log_id=row-shared"]);
+
+    expect(screen.getByTestId("search").textContent).toBe("request_log_id=row-shared");
+    expect(await screen.findByText("Request")).toBeTruthy();
+    expect(await screen.findByText('"model"')).toBeTruthy();
   });
 });

@@ -75,8 +75,8 @@ test("filters request logs by api key and time, then shows request body", async 
   await expect(page.getByRole("table").locator("tbody tr")).toHaveCount(1);
 
   await page.getByRole("table").locator("tbody tr").click();
-  await expect(page.getByText("Request body", { exact: true })).toBeVisible();
-  const requestBody = page.locator("pre").filter({ hasText: markerA });
-  await expect(requestBody).toBeVisible();
-  await expect(requestBody).not.toContainText(markerB);
+  await expect(page).toHaveURL(/[?&]request_log_id=/);
+  await expect(page.getByText("Request", { exact: true })).toBeVisible();
+  await expect(page.getByText(markerA)).toBeVisible();
+  await expect(page.getByText(markerB)).toHaveCount(0);
 });

@@ -182,3 +182,94 @@ body {
   background-color: rgb(var(--page-bg));
   @apply text-slate-900 antialiased;
 }
+
+/* 请求日志详情里的 Markdown 渲染样式（Tailwind preflight 清掉了默认排版） */
+.md-body {
+  @apply text-sm leading-6 text-slate-700;
+}
+
+.md-body > :first-child {
+  margin-top: 0;
+}
+
+.md-body > :last-child {
+  margin-bottom: 0;
+}
+
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4,
+.md-body h5,
+.md-body h6 {
+  @apply mb-2 mt-4 font-semibold text-slate-900;
+}
+
+.md-body h1 {
+  @apply text-xl;
+}
+
+.md-body h2 {
+  @apply text-lg;
+}
+
+.md-body h3 {
+  @apply text-base;
+}
+
+.md-body p {
+  @apply my-2;
+}
+
+.md-body ul {
+  @apply my-2 list-disc pl-5;
+}
+
+.md-body ol {
+  @apply my-2 list-decimal pl-5;
+}
+
+.md-body li {
+  @apply my-1;
+}
+
+.md-body a {
+  @apply break-all text-blue-600 hover:underline;
+}
+
+.md-body blockquote {
+  @apply my-2 border-l-2 border-line-strong pl-3 text-slate-500;
+}
+
+.md-body hr {
+  @apply my-3 border-line;
+}
+
+.md-body code {
+  @apply rounded border border-line bg-surface px-1 py-0.5 text-xs text-slate-800;
+}
+
+.md-body pre {
+  @apply my-2 overflow-x-auto rounded-md border border-line bg-surface p-3 text-xs text-slate-800;
+}
+
+.md-body pre code {
+  @apply bg-transparent p-0 text-inherit;
+}
+
+.md-body table {
+  @apply my-2 w-full border-collapse text-left text-xs;
+}
+
+.md-body th,
+.md-body td {
+  @apply border border-line px-2 py-1 align-top;
+}
+
+.md-body th {
+  @apply bg-surface-muted font-medium text-slate-700;
+}
+
+.md-body img {
+  @apply max-w-full;
+}
