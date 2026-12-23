@@ -24,6 +24,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -511,5 +512,59 @@ func TestBaseURL(t *testing.T) {
 	secure.Host = "edge.example.test:8443"
 	if got := agentgw.BaseURL(secure); got != "https://edge.example.test:8443" {
 		t.Errorf("BaseURL = %q, want https://edge.example.test:8443", got)
+	}
+}
+
+func TestDiscoverCardRejectsCrossOriginRedirect(t *testing.T) {
+	allowCardTestLoopback(t)
+	store := newCardTestStore(t)
+	credID := mustCreateCardTestCredential(t, store, true,
+		model.SecretItem{Key: "Authorization", Value: "Bearer secret", Location: model.SecretLocationHeader})
+
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, `{"url":"`+r.Host+`/rpc"}`)
+	}))
+	defer target.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/card", http.StatusFound)
+	}))
+	defer origin.Close()
+
+	for _, tc := range []struct {
+		name         string
+		authMode     string
+		credentialID uint
+	}{
+		{name: "none", authMode: model.AgentAuthModeNone},
+		{name: "credential", authMode: model.AgentAuthModeCredential, credentialID: credID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := agentgw.DiscoverCard(context.Background(), store, origin.URL+"/card",
+				tc.authMode, tc.credentialID, 2*time.Second)
+			if err == nil || !strings.Contains(err.Error(), "cross-origin redirect") {
+				t.Fatalf("err = %v, want cross-origin redirect rejection", err)
+			}
+		})
+	}
+	if got := hits.Load(); got != 0 {
+		t.Errorf("cross-origin target hit %d times, want 0", got)
+	}
+}
+
+func TestDiscoverCardRejectsOversizedBody(t *testing.T) {
+	allowCardTestLoopback(t)
+	store := newCardTestStore(t)
+	body := `{"url":"https://agent.example.test/rpc","pad":"` + strings.Repeat("a", 1<<20) + `"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+
+	_, err := agentgw.DiscoverCard(context.Background(), store, srv.URL+"/card",
+		model.AgentAuthModeNone, 0, 2*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("err = %v, want body exceeds size limit", err)
 	}
 }

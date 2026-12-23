@@ -692,6 +692,7 @@ export const en = {
   "agent.enable": "Enable",
   "agent.disable": "Disable",
   "agent.discover": "Discover card",
+  "agent.refreshCard": "Refresh card",
   "agent.nameRequired": "Name is required",
   "agent.cardUrlRequired": "Agent card URL is required",
   "agent.deleteConfirm": "Delete this agent?",

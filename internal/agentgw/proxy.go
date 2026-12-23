@@ -216,12 +216,10 @@ func (g *Gateway) handleAgentRPC(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// rpcHTTPClient 返回 SSRF 安全的 RPC 客户端；凭据模式下同时限制重定向同源。
+// rpcHTTPClient 返回 SSRF 安全的 RPC 客户端；所有模式都限制重定向同源，
+// 凭据模式还要求 JSON-RPC 接口与 card_url 同源。
 func (g *Gateway) rpcHTTPClient(agent *model.Agent) (*http.Client, error) {
 	client := *g.client
-	if agent.AuthMode != model.AgentAuthModeCredential {
-		return &client, nil
-	}
 	cardURL, err := url.Parse(agent.CardURL)
 	if err != nil {
 		return nil, err
@@ -230,7 +228,7 @@ func (g *Gateway) rpcHTTPClient(agent *model.Agent) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !sameOrigin(cardURL, rpcURL) {
+	if agent.AuthMode == model.AgentAuthModeCredential && !sameOrigin(cardURL, rpcURL) {
 		return nil, errors.New("agent JSON-RPC interface has different origin than card_url")
 	}
 	baseCheck := g.client.CheckRedirect

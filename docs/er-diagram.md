@@ -471,7 +471,7 @@ erDiagram
         varchar name "Agent名称(网关URL段)"
         varchar description "描述(覆盖卡片描述)"
         varchar card_url "上游卡片地址"
-        text card_json "上游卡片快照(原始JSON)"
+        mediumtext card_json "上游卡片快照(原始JSON)"
         datetime card_fetched_at "卡片快照时间"
         varchar jsonrpc_url "上游JSON-RPC接口地址"
         varchar protocol_version "A2A协议版本"

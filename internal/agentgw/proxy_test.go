@@ -508,3 +508,101 @@ func TestRPCProxyBodyReadClientCanceled(t *testing.T) {
 		t.Errorf("审计行 = %+v, want client_canceled/status_code=0", rows[0])
 	}
 }
+
+func TestRPCProxyRejectsCrossOriginRedirect(t *testing.T) {
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	}))
+	defer target.Close()
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/next", http.StatusFound)
+	})
+	_, _, _, _, mux := newProxyTestEnv(t, upstream)
+
+	rec := serveProxyRPC(mux, `{"jsonrpc":"2.0","id":1,"method":"message/send"}`, nil)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (body=%s)", rec.Code, rec.Body.String())
+	}
+	got := decodeTestRPCError(t, rec.Body.Bytes())
+	if got.Error.Code != -32603 {
+		t.Errorf("error.code = %d, want -32603", got.Error.Code)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("cross-origin redirect target hit %d times, want 0", n)
+	}
+}
+
+func TestRPCProxyRejectsSSRFUpstream(t *testing.T) {
+	gw, store, agent, _, mux := newProxyTestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("SSRF upstream must not be contacted")
+	}))
+	if _, err := store.UpdateAgent(context.Background(), agent.ID, map[string]any{
+		"jsonrpc_url": "http://169.254.169.254/latest/meta-data/",
+	}); err != nil {
+		t.Fatalf("UpdateAgent: %v", err)
+	}
+	if err := gw.ReloadRegistry(context.Background()); err != nil {
+		t.Fatalf("ReloadRegistry: %v", err)
+	}
+
+	rec := serveProxyRPC(mux, `{"jsonrpc":"2.0","id":9,"method":"message/send"}`, nil)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (body=%s)", rec.Code, rec.Body.String())
+	}
+	got := decodeTestRPCError(t, rec.Body.Bytes())
+	if got.Error.Code != -32603 {
+		t.Errorf("error.code = %d, want -32603", got.Error.Code)
+	}
+	if string(got.ID) != "9" {
+		t.Errorf("id = %s, want 9", got.ID)
+	}
+}
+
+func TestRPCProxyUpstreamUnreachable(t *testing.T) {
+	closed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+
+	gw, store, agent, _, mux := newProxyTestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("unreachable upstream handler should not run")
+	}))
+	if _, err := store.UpdateAgent(context.Background(), agent.ID, map[string]any{
+		"jsonrpc_url": closedURL + "/rpc",
+	}); err != nil {
+		t.Fatalf("UpdateAgent: %v", err)
+	}
+	if err := gw.ReloadRegistry(context.Background()); err != nil {
+		t.Fatalf("ReloadRegistry: %v", err)
+	}
+
+	rec := serveProxyRPC(mux, `{"jsonrpc":"2.0","id":11,"method":"message/send"}`, nil)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (body=%s)", rec.Code, rec.Body.String())
+	}
+	got := decodeTestRPCError(t, rec.Body.Bytes())
+	if got.Error.Code != -32603 {
+		t.Errorf("error.code = %d, want -32603", got.Error.Code)
+	}
+	if string(got.ID) != "11" {
+		t.Errorf("id = %s, want 11", got.ID)
+	}
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := gw.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	var rows []model.AgentCall
+	if err := store.UnscopedDB().Order("id ASC").Find(&rows).Error; err != nil {
+		t.Fatalf("query agent_calls: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("审计行数 = %d, want 1", len(rows))
+	}
+	if rows[0].ErrorKind != "upstream_unreachable" || rows[0].StatusCode != http.StatusBadGateway || !rows[0].IsError {
+		t.Errorf("审计行 = %+v, want upstream_unreachable/502", rows[0])
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"aigate/internal/model"
@@ -279,4 +280,61 @@ func TestAdminCredentialAgentRefConflict(t *testing.T) {
 	assertStatus(t, status, http.StatusOK, body)
 	status, body = doRequest(t, srv, http.MethodDelete, "/admin/credentials/"+itoa(cred.ID), adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
+}
+
+// TestAdminAgentsRefresh 覆盖 POST /admin/agents/{id}/refresh 成功与失败保留旧快照。
+func TestAdminAgentsRefresh(t *testing.T) {
+	allowPrivateUpstreamsForTest(t)
+	var (
+		card atomic.Value
+		fail atomic.Bool
+	)
+	card.Store(`{"name":"weather","description":"upstream weather agent","url":"","protocolVersion":"0.3.0"}`)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "upstream down", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(card.Load().(string)))
+	}))
+	t.Cleanup(upstream.Close)
+	card.Store(`{"name":"weather","description":"upstream weather agent","url":"` + upstream.URL + `/rpc","protocolVersion":"0.3.0"}`)
+
+	srv, _, adminToken := newAgentAdminServer(t)
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/agents", adminToken, map[string]any{
+		"name":     "weather",
+		"card_url": upstream.URL,
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[agentResp](t, body)
+	if created.JSONRPCURL != upstream.URL+"/rpc" {
+		t.Fatalf("create jsonrpc_url = %q", created.JSONRPCURL)
+	}
+
+	// 上游卡片变更后刷新应更新快照与运行时视图。
+	card.Store(`{"name":"weather","description":"upstream weather agent","url":"` + upstream.URL + `/rpc-v2","protocolVersion":"1.2.0"}`)
+	status, body = doRequest(t, srv, http.MethodPost, "/admin/agents/"+itoa(created.ID)+"/refresh", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	refreshed := mustDecode[agentResp](t, body)
+	if refreshed.JSONRPCURL != upstream.URL+"/rpc-v2" || refreshed.ProtocolVersion != "1.2.0" ||
+		!strings.Contains(string(refreshed.Card), "rpc-v2") || refreshed.Description != "upstream weather agent" {
+		t.Fatalf("refresh response = %+v card=%s", refreshed, refreshed.Card)
+	}
+
+	// 刷新失败返回 502 并保留旧快照。
+	fail.Store(true)
+	status, body = doRequest(t, srv, http.MethodPost, "/admin/agents/"+itoa(created.ID)+"/refresh", adminToken, nil)
+	assertStatus(t, status, http.StatusBadGateway, body)
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/agents/"+itoa(created.ID), adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	got := mustDecode[agentResp](t, body)
+	if got.JSONRPCURL != upstream.URL+"/rpc-v2" || got.ProtocolVersion != "1.2.0" ||
+		!strings.Contains(string(got.Card), "rpc-v2") {
+		t.Fatalf("failed refresh changed snapshot: %+v card=%s", got, got.Card)
+	}
+
+	// 不存在的 Agent 返回 404。
+	status, body = doRequest(t, srv, http.MethodPost, "/admin/agents/999999/refresh", adminToken, nil)
+	assertStatus(t, status, http.StatusNotFound, body)
 }

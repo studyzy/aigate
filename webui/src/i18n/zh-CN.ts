@@ -693,6 +693,7 @@ export const zhCN: Record<MessageKey, string> = {
   "agent.enable": "启用",
   "agent.disable": "停用",
   "agent.discover": "探测卡片",
+  "agent.refreshCard": "刷新卡片",
   "agent.nameRequired": "请填写名称",
   "agent.cardUrlRequired": "请填写 Agent 卡片地址",
   "agent.deleteConfirm": "删除该 Agent？",

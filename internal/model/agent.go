@@ -53,7 +53,7 @@ type Agent struct {
 	Name            string         `gorm:"size:64;not null;default:'';uniqueIndex:uk_agents_name,priority:1"`
 	Description     string         `gorm:"size:1024;not null;default:''"`
 	CardURL         string         `gorm:"column:card_url;size:512;not null;default:''"`
-	CardJSON        string         `gorm:"column:card_json;type:text;not null"`
+	CardJSON        string         `gorm:"column:card_json;type:mediumtext;not null"`
 	CardFetchedAt   time.Time      `gorm:"not null"`
 	JSONRPCURL      string         `gorm:"column:jsonrpc_url;size:512;not null;default:''"`
 	ProtocolVersion string         `gorm:"size:64;not null;default:''"`

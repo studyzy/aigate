@@ -194,4 +194,21 @@ describe("AgentsPage", () => {
       });
     });
   });
+
+  it("refreshes a card with POST and refetches the agent list", async () => {
+    renderPage();
+
+    const row = (await screen.findByText("weather")).closest("tr");
+    expect(row).toBeTruthy();
+    const listCallsBefore = vi.mocked(api).mock.calls.filter(([path]) => path === "/admin/agents").length;
+    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Refresh card" }));
+
+    await waitFor(() => {
+      expect(api).toHaveBeenCalledWith("/admin/agents/1/refresh", { method: "POST" });
+    });
+    await waitFor(() => {
+      const listCallsAfter = vi.mocked(api).mock.calls.filter(([path]) => path === "/admin/agents").length;
+      expect(listCallsAfter).toBeGreaterThan(listCallsBefore);
+    });
+  });
 });

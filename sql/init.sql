@@ -577,7 +577,7 @@ CREATE TABLE IF NOT EXISTS `agents` (
     `name`             VARCHAR(64)     NOT NULL DEFAULT '',
     `description`      VARCHAR(1024)   NOT NULL DEFAULT '',
     `card_url`         VARCHAR(512)    NOT NULL DEFAULT '',
-    `card_json`        TEXT            NOT NULL,
+    `card_json`        MEDIUMTEXT      NOT NULL,
     `card_fetched_at`  DATETIME(3)     NOT NULL,
     `jsonrpc_url`      VARCHAR(512)    NOT NULL DEFAULT '',
     `protocol_version` VARCHAR(64)     NOT NULL DEFAULT '',

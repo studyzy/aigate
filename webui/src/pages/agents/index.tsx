@@ -29,6 +29,8 @@ export function AgentsPage() {
   });
   const toggle = useApiMutation([["agents"]], (agent: AgentResponse) =>
     api("/admin/agents/" + agent.id, { method: "PUT", body: JSON.stringify({ enabled: !agent.enabled }) }));
+  const refresh = useApiMutation([["agents"]], (id: number) =>
+    api("/admin/agents/" + id + "/refresh", { method: "POST" }));
 
   const columns: Column<AgentResponse>[] = [
     { key: "name", header: t("agent.name"), render: (a) => <span className="font-medium">{a.name}</span> },
@@ -59,6 +61,9 @@ export function AgentsPage() {
         <div className="flex gap-1">
           <Button variant="ghost" onClick={() => setEditing(a)}>
             {t("common.edit")}
+          </Button>
+          <Button variant="ghost" onClick={() => refresh.mutate(a.id)} disabled={refresh.isPending}>
+            {t("agent.refreshCard")}
           </Button>
           <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(a)}>
             {t("common.delete")}
