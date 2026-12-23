@@ -15,6 +15,8 @@ describe("quotaRules", () => {
     expect(parseQuotaRules("")).toBeNull();
     expect(parseQuotaRules("not-json")).toBeNull();
     expect(parseQuotaRules("{}")).toBeNull();
+    expect(parseQuotaRules("null")).toEqual([]);
+    expect(parseQuotaRules("[null]")).toBeNull();
     expect(parseQuotaRules("[]")).toEqual([]);
     expect(parseQuotaRules('[{"mode":"day","limit":10}]')).toEqual([{ mode: "day", limit: 10 }]);
   });

@@ -543,6 +543,8 @@ export const zhCN: Record<MessageKey, string> = {
   "user.summary.policy.unlimited": "显式不限",
   "user.summary.policy.inheritHint": "依次使用分组默认策略、站点默认策略。",
   "user.summary.policy.unlimitedHint": "用户层不施加周期配额。",
+  "user.summary.inheritedUnavailable": "继承的配额来源暂不可用，当前无法使用自定义规则。",
+  "user.summary.quotaCustomHint": "上限设为 -1 表示该周期不限量。",
   "user.summary.rules": "规则",
   "user.summary.validation.empty": "至少添加一条规则",
   "user.summary.validation.duplicateMode": "同一窗口只允许一条规则",

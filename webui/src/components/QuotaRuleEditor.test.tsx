@@ -72,4 +72,10 @@ describe("QuotaRuleEditor", () => {
     expect(screen.queryByLabelText("Unit")).toBeNull();
     expect(screen.queryByLabelText("Soft limit")).toBeNull();
   });
+
+  it("uses a caller-provided empty hint", () => {
+    render(<QuotaRuleEditor value="" onChange={() => undefined} emptyHint="Add at least one rule" />);
+
+    expect(screen.getByText("Add at least one rule")).toBeTruthy();
+  });
 });

@@ -15,9 +15,10 @@ import {
   validateQuotaRules,
   type QuotaPolicy,
   type QuotaRuleError,
+  type QuotaSource,
 } from "@/lib/quotaRules";
 
-const DEFAULT_RULE: QuotaRule = { mode: "day", limit: 0 };
+const DEFAULT_RULE: QuotaRule = { mode: "day", limit: -1 };
 
 const RULE_ERROR_KEYS: Record<QuotaRuleError, MessageKey> = {
   empty: "user.summary.validation.empty",
@@ -31,11 +32,13 @@ const RULE_ERROR_KEYS: Record<QuotaRuleError, MessageKey> = {
 export function QuotaDrawer({
   user,
   inheritedRules,
+  source,
   onClose,
   onSaved,
 }: {
   user: User;
   inheritedRules: QuotaRule[];
+  source: QuotaSource;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -62,8 +65,11 @@ export function QuotaDrawer({
   });
 
   function changePolicy(next: QuotaPolicy) {
-    if (next === "custom" && rules.length === 0) {
-      setRules(policy === "inherit" && inheritedRules.length > 0 ? inheritedRules : [DEFAULT_RULE]);
+    if (next === "custom") {
+      if (source === "unknown") return;
+      if (policy !== "custom") {
+        setRules(policy === "inherit" && inheritedRules.length > 0 ? inheritedRules : [DEFAULT_RULE]);
+      }
     }
     setValidationError(null);
     setPolicy(next);
@@ -105,10 +111,17 @@ export function QuotaDrawer({
         <Field label={t("user.summary.quotaPolicy")}>
           <Select value={policy} onChange={(e) => changePolicy(e.target.value as QuotaPolicy)}>
             <option value="inherit">{t("user.summary.policy.inherit")}</option>
-            <option value="custom">{t("user.summary.policy.custom")}</option>
+            <option value="custom" disabled={source === "unknown"}>
+              {t("user.summary.policy.custom")}
+            </option>
             <option value="unlimited">{t("user.summary.policy.unlimited")}</option>
           </Select>
         </Field>
+        {source === "unknown" ? (
+          <p role="status" className="text-xs text-amber-700">
+            {t("user.summary.inheritedUnavailable")}
+          </p>
+        ) : null}
         {policy === "inherit" ? (
           <p className="text-xs text-slate-500">{t("user.summary.policy.inheritHint")}</p>
         ) : null}
@@ -120,12 +133,14 @@ export function QuotaDrawer({
             <div className="mb-1 text-sm font-medium text-slate-700">{t("user.summary.rules")}</div>
             <QuotaRuleEditor
               detailed
+              emptyHint={t("user.summary.validation.empty")}
               value={rules.length === 0 ? "" : JSON.stringify(rules)}
               onChange={(next) => {
                 setRules(parseQuotaRules(next) ?? []);
                 setValidationError(null);
               }}
             />
+            <p className="mt-1 text-xs text-slate-500">{t("user.summary.quotaCustomHint")}</p>
           </div>
         ) : null}
         <div className="grid gap-3 sm:grid-cols-3">

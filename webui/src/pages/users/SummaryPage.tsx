@@ -69,8 +69,10 @@ export function SummaryPage() {
 
   const rawStart = searchParams.get("start") ?? "";
   const rawEnd = searchParams.get("end") ?? "";
-  const appliedStart = isValidDateLabel(rawStart) && isValidDateLabel(rawEnd) && rawStart <= rawEnd ? rawStart : todayISO(-6);
-  const appliedEnd = isValidDateLabel(rawStart) && isValidDateLabel(rawEnd) && rawStart <= rawEnd ? rawEnd : todayISO();
+  const hasRangeParams = rawStart !== "" || rawEnd !== "";
+  const rangesValid = isValidDateLabel(rawStart) && isValidDateLabel(rawEnd) && rawStart <= rawEnd;
+  const appliedStart = rangesValid ? rawStart : todayISO(-6);
+  const appliedEnd = rangesValid ? rawEnd : todayISO();
   const [draftStart, setDraftStart] = useState(appliedStart);
   const [draftEnd, setDraftEnd] = useState(appliedEnd);
   const [metric, setMetric] = useState<"cost" | "requests" | "tokens">("cost");
@@ -132,7 +134,11 @@ export function SummaryPage() {
   }
 
   const dateRows = dateQuery.data?.rows ?? [];
-  const rangeInvalid = !isValidDateLabel(draftStart) || !isValidDateLabel(draftEnd) || draftStart > draftEnd;
+  const rangeInvalid =
+    (hasRangeParams && !rangesValid) ||
+    !isValidDateLabel(draftStart) ||
+    !isValidDateLabel(draftEnd) ||
+    draftStart > draftEnd;
   const totals = dateRows.reduce(
     (acc, row) => ({
       requests: acc.requests + row.request_count,
@@ -223,7 +229,12 @@ export function SummaryPage() {
     breakdownRows,
     rowName,
     rowDetail,
-    (row) => `${row.provider_model_id ?? 0}-${row.service_model_id ?? 0}`,
+    (row) =>
+      tab === "key"
+        ? `${row.api_key_id ?? 0}`
+        : tab === "date"
+          ? `${row.date ?? ""}`
+          : `model-${row.provider_model_id ?? 0}-${row.service_model_id ?? 0}`,
   );
   const columns: Column<UsageSummaryRow>[] = [
     {
@@ -254,6 +265,9 @@ export function SummaryPage() {
         <Badge tone={user.enabled ? "green" : undefined}>{user.enabled ? t("common.enabled") : t("common.disabled")}</Badge>
         <Badge>{t(("user.role." + user.role) as MessageKey)}</Badge>
         <span>{t("user.group")}: {user.group_id === 0 ? "—" : groupName ?? "#" + user.group_id}</span>
+        <span>
+          {t("user.prefix")}: <span className="font-mono text-xs">{user.api_token_prefix || "—"}…</span>
+        </span>
         <span>{t("user.summary.created")}: {user.created_at ? formatDate(user.created_at) : "—"}</span>
       </div>
 
@@ -362,6 +376,8 @@ export function SummaryPage() {
               key={key}
               type="button"
               role="tab"
+              id={`summary-tab-${key}`}
+              aria-controls="summary-tabpanel"
               aria-selected={tab === key}
               className={
                 "whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium " +
@@ -373,19 +389,32 @@ export function SummaryPage() {
             </button>
           ))}
         </div>
-        {tab !== "date" && breakdownQuery.isError ? (
-          <QueryError error={breakdownQuery.error} onRetry={() => void breakdownQuery.refetch()} />
-        ) : tab !== "date" && breakdownQuery.isLoading ? (
-          <Spinner label={t("common.loading")} />
-        ) : (
-          <Table columns={columns} rows={breakdownRows} rowKey={(row) => `${row.date ?? ""}-${row.api_key_id ?? ""}-${row.provider_model_id ?? ""}-${row.service_model_id ?? ""}`} empty={<p className="text-sm text-slate-500">{t("user.summary.empty")}</p>} />
-        )}
+        <div role="tabpanel" id="summary-tabpanel" aria-labelledby={`summary-tab-${tab}`}>
+          {(tab === "date" ? dateQuery.isError : breakdownQuery.isError) ? (
+            <QueryError
+              error={tab === "date" ? dateQuery.error : breakdownQuery.error}
+              onRetry={() => void (tab === "date" ? dateQuery.refetch() : breakdownQuery.refetch())}
+            />
+          ) : (tab === "date" ? dateQuery.isLoading : breakdownQuery.isLoading) ? (
+            <Spinner label={t("common.loading")} />
+          ) : (
+            <Table
+              columns={columns}
+              rows={breakdownRows}
+              rowKey={(row) =>
+                `${row.date ?? ""}-${row.api_key_id ?? ""}-${row.provider_model_id ?? ""}-${row.service_model_id ?? ""}`
+              }
+              empty={<p className="text-sm text-slate-500">{t("user.summary.empty")}</p>}
+            />
+          )}
+        </div>
       </div>
 
       {quotaOpen ? (
         <QuotaDrawer
           user={user}
           inheritedRules={quotaSource.rules}
+          source={quotaSource.source}
           onClose={() => setQuotaOpen(false)}
           onSaved={() => {
             setQuotaOpen(false);

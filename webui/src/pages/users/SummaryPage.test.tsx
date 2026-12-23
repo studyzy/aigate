@@ -5,7 +5,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +24,8 @@ vi.mock("recharts", () => ({
 }));
 
 const apiMock = vi.hoisted(() => {
+  const state = { failGroups: false };
+
   function user(overrides: Record<string, unknown> = {}) {
     return {
       id: 7,
@@ -53,6 +55,7 @@ const apiMock = vi.hoisted(() => {
       });
     }
     if (path === "/admin/user-groups") {
+      if (state.failGroups) return Promise.reject(new Error("group lookup failed"));
       return Promise.resolve({
         user_groups: [
           {
@@ -118,6 +121,12 @@ const apiMock = vi.hoisted(() => {
               prompt_cache_read_tokens: 100,
               cost_platform_nanos: "2500000000",
             },
+            {
+              api_key_id: 32,
+              request_count: 0,
+              total_tokens: 0,
+              cost_platform_nanos: "0",
+            },
           ],
           total_cost_platform_nanos: "2500000000",
           platform_currency: "CNY",
@@ -179,11 +188,16 @@ const apiMock = vi.hoisted(() => {
       });
     }
     if (path === "/admin/keys") {
-      return Promise.resolve({ keys: [{ id: 31, name: "key-a", user_id: 7 }] });
+      return Promise.resolve({
+        keys: [
+          { id: 31, name: "key-a", user_id: 7 },
+          { id: 32, name: "key-a", user_id: 7 },
+        ],
+      });
     }
     return Promise.resolve({});
   }
-  return { call: vi.fn(call) };
+  return { call: vi.fn(call), state };
 });
 
 vi.mock("@/lib/api", () => ({ api: apiMock.call }));
@@ -209,12 +223,14 @@ describe("SummaryPage", () => {
   beforeEach(() => {
     setLang("en");
     apiMock.call.mockClear();
+    apiMock.state.failGroups = false;
   });
 
   it("shows the user identity, quota source, and usage metrics", async () => {
     renderPage();
 
     expect(await screen.findByText("alice")).toBeTruthy();
+    expect(screen.getByText(/sk-ag-test/)).toBeTruthy();
     expect(await screen.findByText(/Group default/)).toBeTruthy();
     expect(await screen.findByText("¥2.50 / ¥10.00")).toBeTruthy();
     expect(screen.getByTestId("summary-cost").textContent).toBe("¥2.50");
@@ -240,7 +256,8 @@ describe("SummaryPage", () => {
     await screen.findByText("Service A · Upstream A");
     fireEvent.click(screen.getByRole("tab", { name: "By key" }));
 
-    expect(await screen.findByText("key-a")).toBeTruthy();
+    expect(await screen.findByText("key-a (#31)")).toBeTruthy();
+    expect(await screen.findByText("key-a (#32)")).toBeTruthy();
     const keyCall = apiMock.call.mock.calls.find(
       ([path]) => String(path).includes("group_by=key") && String(path).includes("user_id=7"),
     );
@@ -271,5 +288,29 @@ describe("SummaryPage", () => {
 
     expect(screen.getByRole("alert").textContent).toContain("Start date must not be after the end date");
     expect(apiMock.call.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("disables custom quota editing when the inherited source cannot be loaded", async () => {
+    apiMock.state.failGroups = true;
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit quota" }));
+
+    expect(await screen.findByText(/inherited quota source is unavailable/)).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Custom rules" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("refetches the user and quota after saving", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit quota" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(apiMock.call.mock.calls.filter(([path]) => path === "/admin/users")).toHaveLength(2);
+      expect(
+        apiMock.call.mock.calls.filter(([path]) => String(path).startsWith("/api/user/quota?")),
+      ).toHaveLength(2);
+    });
   });
 });

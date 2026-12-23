@@ -17,10 +17,20 @@ export function parseQuotaRules(raw: string): QuotaRule[] | null {
   if (!text) return null;
   try {
     const parsed = JSON.parse(text);
-    return Array.isArray(parsed) ? (parsed as QuotaRule[]) : null;
+    if (parsed === null) return [];
+    return Array.isArray(parsed) && parsed.every(isQuotaRule) ? parsed : null;
   } catch {
     return null;
   }
+}
+
+function isQuotaRule(value: unknown): value is QuotaRule {
+  if (typeof value !== "object" || value === null) return false;
+  const rule = value as Partial<QuotaRule>;
+  return (
+    (rule.mode === "day" || rule.mode === "month" || rule.mode === "year" || rule.mode === "custom") &&
+    typeof rule.limit === "number"
+  );
 }
 
 export function quotaPolicy(raw: string): QuotaPolicy {

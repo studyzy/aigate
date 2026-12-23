@@ -18,10 +18,12 @@ export function QuotaRuleEditor({
   value,
   onChange,
   detailed = false,
+  emptyHint,
 }: {
   value: string;
   onChange: (next: string) => void;
   detailed?: boolean;
+  emptyHint?: string;
 }) {
   const { t } = useI18n();
   const rules = parseQuotaRules(value) ?? [];
@@ -44,7 +46,7 @@ export function QuotaRuleEditor({
 
   return (
     <div className="space-y-2">
-      {rules.length === 0 ? <p className="text-xs text-slate-500">{t("quota.empty")}</p> : null}
+      {rules.length === 0 ? <p className="text-xs text-slate-500">{emptyHint ?? t("quota.empty")}</p> : null}
       {rules.map((rule, index) => (
         <div key={index} className="space-y-2 rounded-lg border border-line p-3">
           <div className="flex gap-2">

@@ -11,6 +11,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QuotaRule, User } from "@/api/types";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import type { QuotaSource } from "@/lib/quotaRules";
 
 import { QuotaDrawer } from "./QuotaDrawer";
 
@@ -33,11 +34,17 @@ function makeUser(tokenQuotaRules: string): User {
   };
 }
 
-function renderDrawer(user: User, inheritedRules: QuotaRule[] = []) {
+function renderDrawer(user: User, inheritedRules: QuotaRule[] = [], source: QuotaSource = "group") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <QuotaDrawer user={user} inheritedRules={inheritedRules} onClose={() => undefined} onSaved={() => undefined} />
+      <QuotaDrawer
+        user={user}
+        inheritedRules={inheritedRules}
+        source={source}
+        onClose={() => undefined}
+        onSaved={() => undefined}
+      />
     </QueryClientProvider>,
   );
 }
@@ -103,5 +110,20 @@ describe("QuotaDrawer", () => {
 
     expect((await screen.findByRole("alert")).textContent).toContain("Soft limit must be less than the limit");
     expect(api).not.toHaveBeenCalled();
+  });
+
+  it("disables custom rules while the inherited quota source is unavailable", () => {
+    renderDrawer(makeUser(""), [], "unknown");
+
+    expect(screen.getByText("The inherited quota source is unavailable; custom rules are disabled.")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Custom rules" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("starts a new custom rule from unlimited when no inherited rule exists", () => {
+    renderDrawer(makeUser(""), [], "none");
+
+    fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "custom" } });
+
+    expect((screen.getByLabelText("Limit") as HTMLInputElement).value).toBe("-1");
   });
 });

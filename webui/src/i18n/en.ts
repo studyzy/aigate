@@ -542,6 +542,8 @@ export const en = {
   "user.summary.policy.unlimited": "Explicitly unlimited",
   "user.summary.policy.inheritHint": "Uses the group default, then the site default.",
   "user.summary.policy.unlimitedHint": "No periodic quota is applied at the user level.",
+  "user.summary.inheritedUnavailable": "The inherited quota source is unavailable; custom rules are disabled.",
+  "user.summary.quotaCustomHint": "A limit of -1 leaves that window uncapped.",
   "user.summary.rules": "Rules",
   "user.summary.validation.empty": "Add at least one rule",
   "user.summary.validation.duplicateMode": "Only one rule per window is allowed",
