@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+
+import { resolveAgentIcon, resolveModelIcon } from "./brandIcons";
+
+describe("resolveAgentIcon", () => {
+  it("maps CodeBuddy agent variants to the CodeBuddy icon", () => {
+    expect(resolveAgentIcon("codebuddy-code").key).toBe("codebuddy");
+    expect(resolveAgentIcon("codebuddy-ide").key).toBe("codebuddy");
+    expect(resolveAgentIcon("WorkBuddy").key).toBe("workbuddy");
+  });
+
+  it("maps known agents to their product icons", () => {
+    expect(resolveAgentIcon("dsh").key).toBe("deepseek-harness");
+    expect(resolveAgentIcon("codex").key).toBe("codex");
+    expect(resolveAgentIcon("claude-code").key).toBe("claude-code");
+    expect(resolveAgentIcon("cursor").key).toBe("cursor");
+    expect(resolveAgentIcon("gemini-cli").key).toBe("gemini-cli");
+    expect(resolveAgentIcon("kimi-code").key).toBe("kimi-code");
+    expect(resolveAgentIcon("opencode").key).toBe("opencode");
+    expect(resolveAgentIcon("github-copilot").key).toBe("github-copilot");
+  });
+
+  it("falls back to the generic agent icon", () => {
+    expect(resolveAgentIcon("").key).toBe("generic-agent");
+    expect(resolveAgentIcon(undefined).key).toBe("generic-agent");
+    expect(resolveAgentIcon("unknown-agent").key).toBe("generic-agent");
+  });
+});
+
+describe("resolveModelIcon", () => {
+  it("maps model families to their product icons", () => {
+    expect(resolveModelIcon({ modelId: "claude-sonnet-4" }).key).toBe("claude");
+    expect(resolveModelIcon({ modelId: "gpt-4o", provider: "openai" }).key).toBe("openai");
+    expect(resolveModelIcon({ modelId: "deepseek-chat" }).key).toBe("deepseek");
+    expect(resolveModelIcon({ modelId: "qwen-max" }).key).toBe("qwen");
+    expect(resolveModelIcon({ modelId: "doubao-1.5-pro" }).key).toBe("doubao");
+  });
+
+  it("falls back to the provider icon when the model family is unknown", () => {
+    expect(resolveModelIcon({ modelId: "custom-model", provider: "moonshot" }).key).toBe("moonshot");
+    expect(resolveModelIcon({ modelId: "custom-model", provider: "anthropic" }).key).toBe("anthropic");
+  });
+
+  it("falls back to the generic model icon", () => {
+    expect(resolveModelIcon({}).key).toBe("generic-model");
+    expect(resolveModelIcon(undefined).key).toBe("generic-model");
+    expect(resolveModelIcon({ modelId: "unknown-model", provider: "unknown-vendor" }).key).toBe("generic-model");
+  });
+});
