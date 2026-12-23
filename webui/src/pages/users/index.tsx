@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import type { User, UserGroup } from "@/api/types";
 import { TokenDialog } from "@/components/TokenDialog";
@@ -35,7 +36,15 @@ export function UsersPage() {
   });
 
   const columns: Column<User>[] = [
-    { key: "username", header: t("user.username"), render: (u) => <span className="font-medium">{u.username}</span> },
+    {
+      key: "username",
+      header: t("user.username"),
+      render: (u) => (
+        <Link className="font-medium text-blue-600 hover:underline" to={"/users/" + u.id}>
+          {u.username}
+        </Link>
+      ),
+    },
     { key: "role", header: t("user.role"), render: (u) => t(("user.role." + u.role) as "user.role.admin") },
     { key: "group", header: t("user.group"), render: (u) => groupName.get(u.group_id) ?? "—" },
     { key: "prefix", header: t("user.prefix"), render: (u) => <span className="font-mono text-xs">{u.api_token_prefix}…</span> },

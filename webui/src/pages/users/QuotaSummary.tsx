@@ -52,7 +52,11 @@ export function QuotaSummary({
 
       {usages.length === 0 ? (
         <p className="text-sm text-slate-500">
-          {source === "unknown" ? t("user.summary.source.unknown") : t("user.summary.noPeriodicQuota")}
+          {source === "unknown"
+            ? t("user.summary.source.unknown")
+            : source !== "none" && rules.length === 0
+              ? t("user.summary.unlimited")
+              : t("user.summary.noPeriodicQuota")}
         </p>
       ) : (
         <ul className="space-y-2">

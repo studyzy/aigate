@@ -93,6 +93,23 @@ describe("QuotaSummary", () => {
     expect(screen.getAllByText("Source unavailable")).toHaveLength(1);
   });
 
+  it("distinguishes an explicit unlimited policy from an unset one", () => {
+    const { rerender } = renderSummary([], [], "user");
+    expect(screen.getByText("Unlimited")).toBeTruthy();
+
+    rerender(
+      <QuotaSummary
+        user={user}
+        rules={[]}
+        usages={[]}
+        source="none"
+        currency="CNY"
+        onEdit={() => undefined}
+      />,
+    );
+    expect(screen.getByText("No periodic quota configured")).toBeTruthy();
+  });
+
   it("does not crash when a usage has no matching rule", () => {
     renderSummary([], [usage({ rule_index: 9 })], "user");
 
