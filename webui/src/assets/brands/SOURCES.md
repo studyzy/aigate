@@ -1,6 +1,6 @@
 # 品牌图标来源清单
 
-所有 SVG 均原样取自 asvg.app 图标页，未修改文件内容。品牌名称与图形归各权利人所有。
+除单独标注官方来源的条目外，所有 SVG 均原样取自 asvg.app 图标页，未修改文件内容。品牌名称与图形归各权利人所有。
 
 | 图标键 | 文件 | 品牌/产品 | 来源 |
 | --- | --- | --- | --- |
@@ -15,6 +15,7 @@
 | opencode | opencode.svg | opencode | https://asvg.app/assets/svg/opencode/opencode-logomark-dark.svg |
 | github-copilot | github-copilot.svg | github-copilot | https://asvg.app/assets/svg/github-copilot/github-copilot-logomark-black.svg |
 | pi | pi.svg | Pi (Pi Agent) | https://asvg.app/assets/svg/pi/pi-logomark-mono-on-light.svg |
+| omp | omp.svg | Oh My Pi (omp) | https://omp.sh/favicon.svg |
 | openai | openai.svg | openai | https://asvg.app/assets/svg/openai/openai-logomark-mono.svg |
 | chatgpt | chatgpt.svg | chatgpt | https://asvg.app/assets/svg/chatgpt/chatgpt-logomark-mono.svg |
 | anthropic | anthropic.svg | anthropic | https://asvg.app/assets/svg/anthropic/anthropic-logomark-mono.svg |
@@ -59,3 +60,5 @@
 | xiaomi-mimo | xiaomi-mimo.svg | xiaomi-mimo | https://asvg.app/assets/svg/xiaomi-mimo/xiaomi-mimo-symbol-monochrome.svg |
 
 `generic-agent.svg` 与 `generic-model.svg` 为本项目自绘的通用占位图标，不是品牌素材。
+
+`omp.svg` 取自 omp 官方站点 favicon，与 [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi) 仓库 `packages/collab-web/public/favicon.svg` 内容完全一致（MIT 许可），文件原样入仓。
