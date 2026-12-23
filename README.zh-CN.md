@@ -92,7 +92,7 @@ make run
 > 不是平台。
 
 <p align="center">
-  <img src="assets/architecture.svg" alt="客户端以 sk- 密钥发送 OpenAI 或 Anthropic 格式请求；网关负责鉴权、模型路由、配额、用量记账、Webhook 事件与 SSRF 防护出站；上游为 OpenAI 兼容端点或 Anthropic Messages API" width="100%">
+  <img src="assets/architecture.svg" alt="客户端以 sk-ag- 密钥发送 OpenAI 或 Anthropic 格式请求；网关负责鉴权、模型路由、配额、用量记账、Webhook 事件与 SSRF 防护出站；上游为 OpenAI 兼容端点或 Anthropic Messages API" width="100%">
 </p>
 
 ## 来历
@@ -117,7 +117,7 @@ AIGate 由 [ClawPro](https://cloud.tencent.com/document/product/213/129156)
 - **管控后台（Web UI）** —— 同一个二进制内嵌 React 单页应用，挂在 `/ui/`；覆盖模型、
   凭据、密钥、用户、分组、用量、设置、Webhook 与导入，中英双语，单页切换语言即时生效。
 - **双协议数据面** —— `POST /v1/chat/completions`、`POST /v1/messages`
-  （Anthropic Messages 入站）与 `GET /v1/models`，以 `sk-` 密钥鉴权；密钥只存哈希、
+  （Anthropic Messages 入站）与 `GET /v1/models`，以 `sk-ag-` 密钥鉴权；密钥只存哈希、
   不落明文。
 - **Anthropic 入站与直通保真** —— 鉴权接受 `x-api-key`（优先）或
   `Authorization: Bearer`；`anthropic-messages` 上游收到原生请求（`cache_control`
@@ -147,7 +147,7 @@ AIGate 由 [ClawPro](https://cloud.tencent.com/document/product/213/129156)
 - **管理面 API** —— `/admin/*` 下提供模型、凭据、密钥、用户、分组、设置、webhook、
   导入与用量查询；仅 Bearer 鉴权，界面在 `/ui/` 管理台。
 - **MCP 网关** —— 始终启用（无单独开关）：把上游 MCP 服务器聚合成
-  `/mcp` 与 `/mcp/{name}` 端点，以 `sk-` 密钥鉴权，按密钥授权服务器与工具，工具名带
+  `/mcp` 与 `/mcp/{name}` 端点，以 `sk-ag-` 密钥鉴权，按密钥授权服务器与工具，工具名带
   服务器前缀，调用写入 `mcp_tool_calls` 审计表（不记正文与凭据明文）；支持 Streamable
   HTTP 与旧版 SSE，管理面 `/admin/mcp/servers` 与 WebUI 页维护注册表，见
   [docs/mcp.zh-CN.md](docs/mcp.zh-CN.md)。
@@ -234,7 +234,7 @@ curl -sS "$BASE/admin/service-models/3/targets" \
   -d '{"provider_model_id": 2}'
 
 # 4) 创建数据面密钥的所属用户，并签发绑定下游服务模型的密钥
-#    （sk- 明文只返回这一次）。
+#    （sk-ag- 明文只返回这一次）。
 curl -sS "$BASE/admin/users" \
   -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
   -d '{"username": "demo"}'
@@ -244,14 +244,14 @@ curl -sS "$BASE/admin/keys" \
   -d '{"name": "demo-key", "user_id": 5,
        "bindings": [{"service_model_id": 3}]}'
 
-# 5) 用 sk- 密钥经网关转发请求，指名下游服务模型。同一 token 也可用
+# 5) 用 sk-ag- 密钥经网关转发请求，指名下游服务模型。同一 token 也可用
 #    x-api-key 走 Anthropic 兼容入站。
 curl -sS "$BASE/v1/chat/completions" \
-  -H "Authorization: Bearer sk-..." -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer sk-ag-..." -H 'Content-Type: application/json' \
   -d '{"model": "glm-5.1", "messages": [{"role": "user", "content": "hello"}]}'
 
 curl -sS "$BASE/v1/messages" \
-  -H "x-api-key: sk-..." -H 'Content-Type: application/json' \
+  -H "x-api-key: sk-ag-..." -H 'Content-Type: application/json' \
   -d '{"model": "glm-5.1", "max_tokens": 64,
        "messages": [{"role": "user", "content": "hello"}]}'
 ```

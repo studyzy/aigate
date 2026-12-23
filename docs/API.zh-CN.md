@@ -12,10 +12,10 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 
 | 层面 | 路径前缀 | 认证方式 | 凭据 |
 |------|----------|----------|------|
-| 数据面 | `/v1/*` | `Authorization: Bearer <token>`；`/v1/messages` 另接受 `x-api-key` | 数据面密钥（`sk-…`） |
+| 数据面 | `/v1/*` | `Authorization: Bearer <token>`；`/v1/messages` 另接受 `x-api-key` | 数据面密钥（`sk-ag-…`） |
 | 管理面 | `/admin/*` | `Authorization: Bearer <token>` | `role=admin` 用户的访问 token（`gk-…`） |
 | 用户面 | `/api/user/*` | `Authorization: Bearer <token>` | 任意启用用户的访问 token（`gk-…`） |
-| MCP 面 | `/mcp/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-…`） |
+| MCP 面 | `/mcp/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | 健康检查 | `/healthz` | 无 | — |
 | 构建信息 | `/version` | 无 | — |
 | Prometheus 指标 | `/metrics` | 默认 `Authorization: Bearer <token>`；`-metrics-public=true` 时为无 | `role=admin` 用户的访问 token（`gk-…`） |
@@ -57,7 +57,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 
 | 规则 | 说明 |
 |------|------|
-| 存储 | 只持久化 SHA-256 哈希与展示前缀（形如 `sk-abcd1234…wxyz`），明文永不落库。 |
+| 存储 | 只持久化 SHA-256 哈希与展示前缀（形如 `sk-ag-abcd1234…wxyz`），明文永不落库。 |
 | 一次性展示 | 明文仅在创建与 rotate 两个时机返回一次，任何列表/详情接口都不会回显。 |
 | 上游凭据 | 只存于 `credentials.secrets_json`，`ai_model.credential_id`（上游行，`model_type='up'`）引用它；明文在任何响应中都不出现（见 §3.2）。模型行本身不带密钥。 |
 | 凭据密钥 | 凭据中的密钥值在每次读取时都以掩码返回（见 §3.2），明文绝不回显。 |
@@ -80,7 +80,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 `openai-responses` > `anthropic-messages` > `openai-completions` 选择一个目标协议并转换
 （例如 `anthropic-messages` 上游会与 Anthropic Messages API 互相转换）。
 
-**认证：** `Authorization: Bearer sk-…`
+**认证：** `Authorization: Bearer sk-ag-…`
 
 **请求字段**
 
@@ -289,7 +289,7 @@ Anthropic Messages 入站。把 Anthropic 格式的请求转发给密钥绑定�
 Anthropic 上游保留 Anthropic 语义，对 OpenAI 兼容上游做转换。支持流式与非流式、文本、
 图片与工具调用。
 
-**认证：** `x-api-key: sk-…`（优先）或 `Authorization: Bearer sk-…`。鉴权失败一律使用
+**认证：** `x-api-key: sk-ag-…`（优先）或 `Authorization: Bearer sk-ag-…`。鉴权失败一律使用
 Anthropic 错误信封。
 
 **请求字段**
@@ -396,7 +396,7 @@ curl http://127.0.0.1:8080/v1/messages \
 
 以 OpenAI list 格式列出该密钥可用的模型。
 
-**认证：** `Authorization: Bearer sk-…`
+**认证：** `Authorization: Bearer sk-ag-…`
 
 **响应**
 
@@ -480,7 +480,7 @@ OpenAI Responses API 入站。把 Responses 请求转发给密钥绑定命中的
 completions 转换。支持流式与非流式、文本、图片与函数工具调用，以及 `store` /
 `previous_response_id` / `conversation` / `background` 四项有状态能力。
 
-**认证：** `Authorization: Bearer sk-…`。错误统一使用本文件的 `ErrorResponse` 信封
+**认证：** `Authorization: Bearer sk-ag-…`。错误统一使用本文件的 `ErrorResponse` 信封
 （**不是** Anthropic 信封），`code` 等于 HTTP 状态码。
 
 > ⚠️ **隐私警示一：`store` 缺省为 `true`——不传 `store` 也会落库。**
@@ -736,7 +736,7 @@ curl http://127.0.0.1:8080/v1/responses \
 
 读取一行已存储的响应。返回的响应对象与 `POST /v1/responses` 同一形状。
 
-**认证：** `Authorization: Bearer sk-…`
+**认证：** `Authorization: Bearer sk-ag-…`
 
 **响应**：`200` 返回该行的响应对象——后台任务尚未写回时是 `status: queued` 的对象，写回后是
 终态对象（`completed` / `incomplete` / `failed` / `cancelled`）。
@@ -759,7 +759,7 @@ curl http://127.0.0.1:8080/v1/responses/resp_0f3a… \
 删除已完成的响应。**仅终态**（`completed` / `failed` / `incomplete` / `cancelled`）可删除；
 在途的行必须先 `cancel`。
 
-**认证：** `Authorization: Bearer sk-…`
+**认证：** `Authorization: Bearer sk-ag-…`
 
 **响应**：`200`
 
@@ -784,7 +784,7 @@ ID 不能再作为 `previous_response_id` 使用（返回 404）。
 取消一个在途（`queued` / `in_progress`）的响应：状态置为 `cancelled`，**并中断其正在进行的上游
 请求**（避免算力与配额白烧到后台超时）。
 
-**认证：** `Authorization: Bearer sk-…`
+**认证：** `Authorization: Bearer sk-ag-…`
 
 **响应**：`200` 返回取消后的响应对象（`status: "cancelled"`）。
 
@@ -828,7 +828,7 @@ GET 就能拿到结果或失败原因：
 
 ```bash
 curl http://127.0.0.1:8080/v1/embeddings \
-  -H "Authorization: Bearer sk-your-data-plane-key" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
   -H "Content-Type: application/json" \
   -d '{"model":"text-embedding-3-small","input":"hello world"}'
 ```
@@ -848,7 +848,7 @@ curl http://127.0.0.1:8080/v1/embeddings \
 
 ```bash
 curl http://127.0.0.1:8080/v1/images/generations \
-  -H "Authorization: Bearer sk-your-data-plane-key" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
   -H "Content-Type: application/json" \
   -d '{"model":"gpt-image-1","prompt":"雪地里的红狐狸"}'
 ```
@@ -867,7 +867,7 @@ curl http://127.0.0.1:8080/v1/images/generations \
 
 ```bash
 curl http://127.0.0.1:8080/v1/rerank \
-  -H "Authorization: Bearer sk-your-data-plane-key" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
   -H "Content-Type: application/json" \
   -d '{"model":"rerank-v3","query":"什么是网关？","documents":["一个代理","一个 LLM 网关"],"top_n":2}'
 ```
@@ -891,7 +891,7 @@ curl http://127.0.0.1:8080/v1/rerank \
 
 ```bash
 curl -X POST http://127.0.0.1:8080/v1/decisions \
-  -H "Authorization: Bearer sk-xxx" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer sk-ag-xxx" -H "Content-Type: application/json" \
   -d '{"model":"luna","input":"Customer wrote: I was charged twice.",
        "questions":[{"type":"predicate","name":"is_refund","instructions":"Refund request?"},
                     {"type":"choice","name":"dept","instructions":"Team?",
@@ -913,7 +913,7 @@ curl -X POST http://127.0.0.1:8080/v1/decisions \
 
 ```bash
 curl -X POST http://127.0.0.1:8080/v1/systemone \
-  -H "Authorization: Bearer sk-xxx" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer sk-ag-xxx" -H "Content-Type: application/json" \
   -d '{"model":"jev","state":"Customer wrote: I was charged twice.",
        "questions":{"is_refund":{"type":"noul","instructions":"Refund request?"},
                     "dept":{"type":"choice","instructions":"Team?","criteria":{"billing":"","technical":""}},
@@ -1558,7 +1558,7 @@ curl -X POST http://127.0.0.1:8080/admin/credentials \
 
 > **软删除**：本节资源的删除接口均为逻辑删除——行保留在库中（`deleted_at` 记删除时间），不是物理删除，可由运维恢复。
 
-数据面密钥（`sk-…`）归属于某个用户，并可绑定一组下游服务模型。
+数据面密钥（`sk-ag-…`）归属于某个用户，并可绑定一组下游服务模型。
 
 密钥对象的字段：
 
@@ -1568,7 +1568,7 @@ curl -X POST http://127.0.0.1:8080/admin/credentials \
 | `name` | string | |
 | `user_id` | integer | 属主用户 ID。 |
 | `group_id` | integer | 可选分组，未设置时为 `0`。 |
-| `proxy_token_prefix` | string | 展示前缀，形如 `sk-abcd1234…wxyz`。 |
+| `proxy_token_prefix` | string | 展示前缀，形如 `sk-ag-abcd1234…wxyz`。 |
 | `max_tokens` | integer | 请求侧上限；`<= 0` 表示不限。 |
 | `rpm_limit` | integer | 密钥整体的每分钟请求数；`0` = 不限。 |
 | `tpm_limit` | integer | 密钥整体的每分钟 token 数；`0` = 不限。 |
@@ -1659,7 +1659,7 @@ curl -X POST http://127.0.0.1:8080/admin/keys \
   }'
 ```
 
-响应 `201 Created` —— 密钥对象，其 `token` 字段为一次性明文（`sk-…`）。除 rotate 外这是唯一一次返回。
+响应 `201 Created` —— 密钥对象，其 `token` 字段为一次性明文（`sk-ag-…`）。除 rotate 外这是唯一一次返回。
 
 | 状态码 | 条件 |
 |--------|------|
@@ -1726,7 +1726,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 
 #### POST /admin/keys/{id}/rotate
 
-换发新的 `sk-` 凭据，旧凭据立即失效。密钥的绑定与设置保留。
+换发新的 `sk-ag-` 凭据，旧凭据立即失效。密钥的绑定与设置保留。
 
 响应 `200 OK` —— 带一次性 `token` 的密钥对象。
 
@@ -3062,7 +3062,7 @@ JSON 对象。凭据类头一律不入库。
 > **软删除**：本节资源的删除接口均为逻辑删除——行保留在库中（`deleted_at` 记删除时间），不是物理删除，可由运维恢复。
 
 管理面登记上游 MCP 服务器、探测连通性并读取工具目录。全部挂在既有 `/admin/` 子树下，
-始终注册。管理面仍用 `role=admin` 的 `gk-…` token，与下游 MCP 面的 `sk-…` 密钥鉴权互不相干。
+始终注册。管理面仍用 `role=admin` 的 `gk-…` token，与下游 MCP 面的 `sk-ag-…` 密钥鉴权互不相干。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -3550,7 +3550,7 @@ curl -X POST http://127.0.0.1:8080/api/user/keys \
 
 #### POST /api/user/keys/{id}/rotate
 
-换发新的 `sk-` 凭据，旧凭据立即失效。响应 `200 OK` —— 带一次性 `token` 的密钥对象。
+换发新的 `sk-ag-` 凭据，旧凭据立即失效。响应 `200 OK` —— 带一次性 `token` 的密钥对象。
 
 #### GET /api/user/keys/{id}/usage
 
@@ -3601,14 +3601,14 @@ MCP 端点。路由始终注册；未登记任何上游服务器时列表为空�
 ### 鉴权与授权
 
 - 每个 MCP HTTP 请求（含带 session id 的 GET/POST/DELETE）都重新鉴权一次。取 token 时
-  `x-api-key` 优先，回落 `Authorization: Bearer`；两者都是数据面密钥 `sk-…`。
+  `x-api-key` 优先，回落 `Authorization: Bearer`；两者都是数据面密钥 `sk-ag-…`。
   缺失返回 `401 missing API key`，密钥不存在/禁用/过期返回 `401 invalid API key`（不可区分），
   过期密钥同样发出一次 `key.expired` 事件。
 - 准入后按 `api_key_mcp_servers` 计算本次可访问的服务器集合；停用/删除的服务器不在注册表内，
   不会被凭空造出来。聚合端点可用 `?servers=a,b` 或 `x-mcp-servers: a,b`（查询参数优先）
   **收窄**范围，绝不能扩大；`/mcp/{name}` 要求该 name 在授权集合内，否则
   `403 MCP server is not available to this key`。
-  该收窄在每个走 `sk-` 鉴权的 Streamable HTTP 请求上逐次重算（含带会话 id 的 GET/DELETE）。
+  该收窄在每个走 `sk-ag-` 鉴权的 Streamable HTTP 请求上逐次重算（含带会话 id 的 GET/DELETE）。
   旧版 `/mcp/sse` 是例外：服务器集合在建流 GET 时确定，之后逐请求与当前授权求交，SSE POST
   不接受这两个参数；收窄也不作用于单服务器端点 `/mcp/{name}`。
 - 密钥级 `allowed_tools` 再收窄工具：`[]` 表示该服务器全部工具。服务器级

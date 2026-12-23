@@ -173,7 +173,7 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 		creds.secrets = append(creds.secrets, userTok)
 	})
 
-	// 5. keys create 把该模型与该用户绑定，返回一次性 sk- 数据面凭据。
+	// 5. keys create 把该模型与该用户绑定，返回一次性 sk-ag- 数据面凭据。
 	t.Run("5. keys create binds the model and the user", func(t *testing.T) {
 		file := cliDataFile(t, "key.json", map[string]any{
 			"name":    "cli-closedloop-key",
@@ -185,8 +185,8 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 		code, out, errOut := runCLI(t, cliBin, gw.baseURL, creds, "keys", "create", "--data", "@"+file)
 		var created createKeyResponse
 		cliOK(t, "keys create", code, out, errOut, &created)
-		if created.ID == 0 || !strings.HasPrefix(created.Token, "sk-") {
-			t.Fatalf("keys create should return id and an sk- token, got %+v (stdout=%q)", created, out)
+		if created.ID == 0 || !strings.HasPrefix(created.Token, "sk-ag-") {
+			t.Fatalf("keys create should return id and an sk-ag- token, got %+v (stdout=%q)", created, out)
 		}
 		if len(created.Bindings) != 1 || created.Bindings[0].ServiceModelID != serviceModelID {
 			t.Errorf("keys create should bind service_model_id=%d, got %+v", serviceModelID, created.Bindings)
@@ -199,8 +199,8 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 		creds.secrets = append(creds.secrets, keyTok)
 	})
 
-	// 6. 关键断言：CLI 签发的 sk- 凭据真的能驱动数据面，且用量落到 MySQL。
-	t.Run("6. the CLI-issued sk- token drives the data plane and usage lands in MySQL", func(t *testing.T) {
+	// 6. 关键断言：CLI 签发的 sk-ag- 凭据真的能驱动数据面，且用量落到 MySQL。
+	t.Run("6. the CLI-issued sk-ag- token drives the data plane and usage lands in MySQL", func(t *testing.T) {
 		status, body := postChatCompletion(t, gw.baseURL, keyTok, map[string]any{
 			"model":    downstreamName,
 			"messages": []map[string]string{{"role": "user", "content": "hi"}},
@@ -273,15 +273,15 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 	})
 
 	// 8. keys rotate 换发新凭据后，旧 sk- 凭据被数据面拒绝（401）。
-	t.Run("8. keys rotate invalidates the old sk- token on the data plane", func(t *testing.T) {
+	t.Run("8. keys rotate invalidates the old sk-ag- token on the data plane", func(t *testing.T) {
 		code, out, errOut := runCLI(t, cliBin, gw.baseURL, creds, "keys", "rotate", "--id", strconv.FormatInt(keyRowID, 10))
 		var rotated struct {
 			ID    int64  `json:"id"`
 			Token string `json:"token"`
 		}
 		cliOK(t, "keys rotate", code, out, errOut, &rotated)
-		if rotated.ID != keyRowID || !strings.HasPrefix(rotated.Token, "sk-") || rotated.Token == keyTok {
-			t.Fatalf("keys rotate should return a fresh sk- token, got %+v", rotated)
+		if rotated.ID != keyRowID || !strings.HasPrefix(rotated.Token, "sk-ag-") || rotated.Token == keyTok {
+			t.Fatalf("keys rotate should return a fresh sk-ag- token, got %+v", rotated)
 		}
 		creds.secrets = append(creds.secrets, rotated.Token)
 
@@ -290,7 +290,7 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 			"messages": []map[string]string{{"role": "user", "content": "hi"}},
 		})
 		if status != http.StatusUnauthorized {
-			t.Fatalf("the rotated-away sk- token expected 401 on the data plane, got %d, response: %s", status, body)
+			t.Fatalf("the rotated-away sk-ag- token expected 401 on the data plane, got %d, response: %s", status, body)
 		}
 	})
 }

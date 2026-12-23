@@ -987,8 +987,8 @@ func TestE2E_Admin_ModelsAndForwardingFixture(t *testing.T) {
 				{"service_model_id": anthropicServiceModelID},
 			},
 		})
-		if !strings.HasPrefix(resp.Token, "sk-") {
-			t.Fatalf("the token returned by key creation should start with sk-, got: %q", resp.Token)
+		if !strings.HasPrefix(resp.Token, "sk-ag-") {
+			t.Fatalf("the token returned by key creation should start with sk-ag-, got: %q", resp.Token)
 		}
 		if resp.ProxyTokenPrefix == "" {
 			t.Fatal("key creation response is missing proxy_token_prefix")

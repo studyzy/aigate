@@ -12,10 +12,10 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 
 | Plane | Path prefix | Authentication | Credential |
 |-------|-------------|----------------|------------|
-| Data plane | `/v1/*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key` | Data-plane key (`sk-…`) |
+| Data plane | `/v1/*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key` | Data-plane key (`sk-ag-…`) |
 | Admin plane | `/admin/*` | `Authorization: Bearer <token>` | Access token of a user with `role=admin` (`gk-…`) |
 | User plane | `/api/user/*` | `Authorization: Bearer <token>` | Access token of any enabled user (`gk-…`) |
-| MCP plane | `/mcp/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-…`) |
+| MCP plane | `/mcp/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | Health check | `/healthz` | none | — |
 | Build info | `/version` | none | — |
 | Prometheus metrics | `/metrics` | `Authorization: Bearer <token>` by default; none when `-metrics-public=true` | Access token of a user with `role=admin` (`gk-…`) |
@@ -56,7 +56,7 @@ On startup the gateway ensures that at least one `role=admin` user exists:
 
 | Rule | Detail |
 |------|--------|
-| Storage | Only the SHA-256 hash and a display prefix (`sk-abcd1234…wxyz`) are persisted. Plaintext is never stored. |
+| Storage | Only the SHA-256 hash and a display prefix (`sk-ag-abcd1234…wxyz`) are persisted. Plaintext is never stored. |
 | One-time disclosure | The plaintext is returned exactly once — at creation and at rotation. No list or detail endpoint ever echoes it. |
 | Upstream credentials | Stored only in `credentials.secrets_json` and referenced by `ai_model.credential_id` (upstream rows, `model_type='up'`); plaintext is never returned by any response (see §3.2). Model rows carry no key of their own. |
 | Credential secrets | Credential values are returned masked on every read (see §3.2); the plaintext is never echoed back. |
@@ -76,7 +76,7 @@ On startup the gateway ensures that at least one `role=admin` user exists:
 
 Forward an OpenAI-style chat completion request to the upstream model bound to the presented key. Streaming and non-streaming are both supported. The forwarding protocol is selected from the upstream model's `protocol_types`: when the set contains `openai-completions` the request passes through directly, otherwise one protocol is selected in `openai-responses` > `anthropic-messages` > `openai-completions` order and the request/response are translated (for example, an `anthropic-messages` upstream is translated to and from the Anthropic Messages API).
 
-**Authentication:** `Authorization: Bearer sk-…`
+**Authentication:** `Authorization: Bearer sk-ag-…`
 
 **Request fields**
 
@@ -308,7 +308,7 @@ enforcement.
 
 Anthropic Messages ingress. Forward an Anthropic-format request to the upstream model bound to the presented key, preserving Anthropic semantics for Anthropic upstreams and translating for OpenAI-compatible ones. Streaming and non-streaming, text, images, and tool calls are supported.
 
-**Authentication:** `x-api-key: sk-…` (preferred) or `Authorization: Bearer sk-…`. Authentication failures always use the Anthropic error envelope.
+**Authentication:** `x-api-key: sk-ag-…` (preferred) or `Authorization: Bearer sk-ag-…`. Authentication failures always use the Anthropic error envelope.
 
 **Request fields**
 
@@ -415,7 +415,7 @@ curl http://127.0.0.1:8080/v1/messages \
 
 List the models available to the presented key, in OpenAI list format.
 
-**Authentication:** `Authorization: Bearer sk-…`
+**Authentication:** `Authorization: Bearer sk-ag-…`
 
 **Response**
 
@@ -506,7 +506,7 @@ completions for `openai-completions` / `anthropic-messages` upstreams. Streaming
 non-streaming, text, images and function tool calls are supported, along with the four stateful
 options `store`, `previous_response_id`, `conversation` and `background`.
 
-**Authentication:** `Authorization: Bearer sk-…`. Errors use this document's `ErrorResponse`
+**Authentication:** `Authorization: Bearer sk-ag-…`. Errors use this document's `ErrorResponse`
 envelope (**not** the Anthropic envelope), with `code` equal to the HTTP status code.
 
 > ⚠️ **Privacy warning 1: `store` defaults to `true` — omitting it still persists.**
@@ -802,7 +802,7 @@ curl http://127.0.0.1:8080/v1/responses \
 Reads one stored response. The returned object has the same shape as the `POST /v1/responses`
 reply.
 
-**Authentication:** `Authorization: Bearer sk-…`
+**Authentication:** `Authorization: Bearer sk-ag-…`
 
 **Response:** `200` returns that row's response object — a `status: queued` object while the
 background task has not written back yet, and the terminal object (`completed` / `incomplete` /
@@ -826,7 +826,7 @@ curl http://127.0.0.1:8080/v1/responses/resp_0f3a… \
 Deletes a finished response. **Only terminal** rows (`completed` / `failed` / `incomplete` /
 `cancelled`) may be deleted; an in-flight row must be `cancel`led first.
 
-**Authentication:** `Authorization: Bearer sk-…`
+**Authentication:** `Authorization: Bearer sk-ag-…`
 
 **Response:** `200`
 
@@ -853,7 +853,7 @@ Cancels an in-flight (`queued` / `in_progress`) response: the status becomes `ca
 in-progress **upstream request is interrupted** (so compute and quota are not burned until the
 background timeout).
 
-**Authentication:** `Authorization: Bearer sk-…`
+**Authentication:** `Authorization: Bearer sk-ag-…`
 
 **Response:** `200` returns the cancelled response object (`status: "cancelled"`).
 
@@ -899,7 +899,7 @@ Forward an OpenAI-compatible embeddings request (`input` string or array, option
 
 ```bash
 curl http://127.0.0.1:8080/v1/embeddings \
-  -H "Authorization: Bearer sk-your-data-plane-key" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
   -H "Content-Type: application/json" \
   -d '{"model":"text-embedding-3-small","input":"hello world"}'
 ```
@@ -919,7 +919,7 @@ Forward an OpenAI-compatible images request (`prompt` required; `size`, `quality
 
 ```bash
 curl http://127.0.0.1:8080/v1/images/generations \
-  -H "Authorization: Bearer sk-your-data-plane-key" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
   -H "Content-Type: application/json" \
   -d '{"model":"gpt-image-1","prompt":"a red fox in snow"}'
 ```
@@ -938,7 +938,7 @@ Forward a Cohere-compatible rerank request (`query` and `documents`, optional `t
 
 ```bash
 curl http://127.0.0.1:8080/v1/rerank \
-  -H "Authorization: Bearer sk-your-data-plane-key" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
   -H "Content-Type: application/json" \
   -d '{"model":"rerank-v3","query":"what is a gateway?","documents":["a proxy","an LLM gateway"],"top_n":2}'
 ```
@@ -1658,7 +1658,7 @@ Detach the models (set their `credential_id` to `0` or another credential) and M
 
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
 
-Data-plane keys (`sk-…`) owned by a user and optionally bound to a set of downstream service models.
+Data-plane keys (`sk-ag-…`) owned by a user and optionally bound to a set of downstream service models.
 
 Key objects returned by the API:
 
@@ -1668,7 +1668,7 @@ Key objects returned by the API:
 | `name` | string | |
 | `user_id` | integer | Owning user ID. |
 | `group_id` | integer | Optional group, `0` when unset. |
-| `proxy_token_prefix` | string | Display prefix, e.g. `sk-abcd1234…wxyz`. |
+| `proxy_token_prefix` | string | Display prefix, e.g. `sk-ag-abcd1234…wxyz`. |
 | `max_tokens` | integer | Request-side cap; `<= 0` means unlimited. |
 | `rpm_limit` | integer | Key-wide requests per minute; `0` = unlimited. |
 | `tpm_limit` | integer | Key-wide tokens per minute; `0` = unlimited. |
@@ -1761,7 +1761,7 @@ curl -X POST http://127.0.0.1:8080/admin/keys \
   }'
 ```
 
-Response `201 Created` — a key object whose `token` field holds the one-time plaintext (`sk-…`). This is the only time it is returned besides rotation.
+Response `201 Created` — a key object whose `token` field holds the one-time plaintext (`sk-ag-…`). This is the only time it is returned besides rotation.
 
 | Status | Condition |
 |--------|-----------|
@@ -1828,7 +1828,7 @@ Deletes the key and its bindings. Response `200 OK`:
 
 #### POST /admin/keys/{id}/rotate
 
-Issues a new `sk-` credential and invalidates the old one immediately. The key's bindings and settings are preserved.
+Issues a new `sk-ag-` credential and invalidates the old one immediately. The key's bindings and settings are preserved.
 
 Response `200 OK` — the key object with a fresh one-time `token`.
 
@@ -3290,7 +3290,7 @@ Errors: `400` (empty id), `401` (missing/invalid token), `403` (not an admin),
 
 The admin plane registers upstream MCP servers, probes connectivity and reads tool catalogs.
 Everything lives under the existing `/admin/` subtree and is always registered. The admin
-plane still uses a `role=admin` `gk-…` token, unrelated to the `sk-…` key authentication of
+plane still uses a `role=admin` `gk-…` token, unrelated to the `sk-ag-…` key authentication of
 the downstream MCP plane.
 
 | Method | Path | Notes |
@@ -3798,7 +3798,7 @@ Response `200 OK`:
 
 #### POST /api/user/keys/{id}/rotate
 
-Issues a new `sk-` credential and invalidates the old one immediately. Response `200 OK` — the key object with a fresh one-time `token`.
+Issues a new `sk-ag-` credential and invalidates the old one immediately. Response `200 OK` — the key object with a fresh one-time `token`.
 
 #### GET /api/user/keys/{id}/usage
 
@@ -3851,13 +3851,13 @@ URL with `?sessionid=`, and clients POST to that URL.
 
 - Every MCP HTTP request (including GET/POST/DELETE carrying a session id) is authenticated
   again. `x-api-key` takes precedence over `Authorization: Bearer`; both carry a data-plane
-  `sk-…` key. A missing token yields `401 missing API key`; an unknown, disabled or expired key
+  `sk-ag-…` key. A missing token yields `401 missing API key`; an unknown, disabled or expired key
   yields `401 invalid API key` (indistinguishable), and an expired key also emits one
   `key.expired` event.
 - The accessible server set comes from `api_key_mcp_servers`; disabled or deleted servers are
   absent from the registry and are never invented. The aggregate endpoint can **narrow** the set
   with `?servers=a,b` or `x-mcp-servers: a,b` (query parameter first), never widen it;
-  this narrowing is re-evaluated on every `sk-`-authenticated Streamable HTTP request
+  this narrowing is re-evaluated on every `sk-ag-`-authenticated Streamable HTTP request
   (including GET/DELETE with a session id). Legacy `/mcp/sse` is the exception: the server set
   is fixed when the GET stream opens and intersected with current grants per request; SSE POST
   does not accept these parameters. Narrowing does not apply to `/mcp/{name}`;

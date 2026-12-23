@@ -85,6 +85,11 @@ any candidate set; rebuild the database from the updated `sql/init.sql` when upg
 
 ### Changed
 
+- **Data-plane keys now use the `sk-ag-` prefix.** Newly generated keys start with
+  `sk-ag-` (the `sk-` prefix is kept for OpenAI-compatible clients), and
+  `proxy_token_prefix` shows the new format (e.g. `sk-ag-12…wxyz`). Authentication
+  hashes the full token and never parses the prefix, so already-issued `sk-` keys
+  remain valid without migration.
 - **Group budget no longer overrides the site budget.** `settings.global_token_quota_rules`
   is always enforced as the Org tier and `user_groups.global_token_quota_rules` applies as an
   additional per-group (key group snapshot) budget; `settings.global_quota_scope` is kept for

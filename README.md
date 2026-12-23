@@ -99,7 +99,7 @@ For the `aigatectl` management CLI, see [docs/CLI.md](docs/CLI.md).
 > choosing. AIGate deliberately does less: it is a gateway, not a platform.
 
 <p align="center">
-  <img src="assets/architecture.svg" alt="Clients send OpenAI- or Anthropic-format requests with an sk- key; the gateway handles auth, model routing, quota, usage accounting, webhook events and SSRF-hardened egress; upstreams are an OpenAI-compatible endpoint or the Anthropic Messages API" width="100%">
+  <img src="assets/architecture.svg" alt="Clients send OpenAI- or Anthropic-format requests with an sk-ag- key; the gateway handles auth, model routing, quota, usage accounting, webhook events and SSRF-hardened egress; upstreams are an OpenAI-compatible endpoint or the Anthropic Messages API" width="100%">
 </p>
 
 ## Origin
@@ -127,7 +127,7 @@ access are defaults, not add-ons. The full story is in
   `/ui/`, covering models, credentials, keys, users, groups, usage, settings,
   webhooks and import; English and Simplified Chinese with instant switching.
 - **Dual-format data plane** — `POST /v1/chat/completions`, `POST /v1/messages`
-  (Anthropic Messages ingress), and `GET /v1/models`, authenticated with `sk-`
+  (Anthropic Messages ingress), and `GET /v1/models`, authenticated with `sk-ag-`
   keys that are stored only as SHA-256 hashes and never in plaintext.
 - **Anthropic ingress with passthrough fidelity** — `x-api-key` (preferred) or
   `Authorization: Bearer`; an `anthropic-messages` upstream receives the request
@@ -169,7 +169,7 @@ access are defaults, not add-ons. The full story is in
 - **Admin API** — models, credentials, keys, users, groups, settings, webhooks,
   import, and usage queries under `/admin/*`; Bearer-only, no frontend.
 - **MCP gateway** — always enabled (no separate switch): aggregates upstream
-  MCP servers into `/mcp` and `/mcp/{name}` endpoints, authenticated with `sk-`
+  MCP servers into `/mcp` and `/mcp/{name}` endpoints, authenticated with `sk-ag-`
   keys and scoped by per-key server/tool grants, with server-prefixed tool names
   and an `mcp_tool_calls` audit table that stores no bodies or credential
   plaintext. Supports Streamable HTTP and legacy SSE; the registry is managed via
@@ -268,7 +268,7 @@ curl -sS "$BASE/admin/service-models/3/targets" \
   -d '{"provider_model_id": 2}'
 
 # 4) Create the user that owns the data-plane key and issue a key bound to the
-#    downstream service model. The sk- token is returned exactly once.
+#    downstream service model. The sk-ag- token is returned exactly once.
 curl -sS "$BASE/admin/users" \
   -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
   -d '{"username": "demo"}'
@@ -278,15 +278,15 @@ curl -sS "$BASE/admin/keys" \
   -d '{"name": "demo-key", "user_id": 5,
        "bindings": [{"service_model_id": 3}]}'
 
-# 5) Forward a request through the gateway using the sk- token, naming the
+# 5) Forward a request through the gateway using the sk-ag- token, naming the
 #    downstream service model. The same token also works on the
 #    Anthropic-compatible ingress via x-api-key.
 curl -sS "$BASE/v1/chat/completions" \
-  -H "Authorization: Bearer sk-..." -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer sk-ag-..." -H 'Content-Type: application/json' \
   -d '{"model": "glm-5.1", "messages": [{"role": "user", "content": "hello"}]}'
 
 curl -sS "$BASE/v1/messages" \
-  -H "x-api-key: sk-..." -H 'Content-Type: application/json' \
+  -H "x-api-key: sk-ag-..." -H 'Content-Type: application/json' \
   -d '{"model": "glm-5.1", "max_tokens": 64,
        "messages": [{"role": "user", "content": "hello"}]}'
 ```

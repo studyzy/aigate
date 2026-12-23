@@ -87,7 +87,7 @@ test("guides an empty install to a working key", async ({ page, request }) => {
   await page.getByLabel("e2e-chat").check();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByTestId("token-value")).toBeVisible();
-  await expect(page.getByTestId("token-value")).toHaveText(/^sk-/);
+  await expect(page.getByTestId("token-value")).toHaveText(/^sk-ag-/);
 
   // 端到端：用这个密钥按对外名发一次请求，应该真的走通。
   const key = page.getByTestId("token-value");

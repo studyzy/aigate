@@ -23,7 +23,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// APIKey 数据面密钥（sk-）。token 只存哈希，明文仅创建/rotate 时返回一次。
+// APIKey 数据面密钥（sk-ag-）。token 只存哈希，明文仅创建/rotate 时返回一次。
 type APIKey struct {
 	ID                  uint           `gorm:"primaryKey"`
 	Name                string         `gorm:"size:128;not null;default:''"`

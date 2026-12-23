@@ -8,10 +8,10 @@
 
 四面 API，同一进程（Go 1.27）：
 
-- 数据面 `internal/proxy`：`POST /v1/chat/completions`、`POST /v1/messages`（Anthropic 入口）、`POST /v1/responses`（及 `GET/DELETE /v1/responses/{id}`、`POST /v1/responses/{id}/cancel`）、`POST /v1/embeddings`、`POST /v1/rerank`、`POST /v1/decisions`、`POST /v1/systemone`、`GET /v1/models`，`sk-` 密钥鉴权。模型路由支持递归下钻下游模型（深度/环检测）；限流与路由运行态可通过 `-redis-url` 共享。
+- 数据面 `internal/proxy`：`POST /v1/chat/completions`、`POST /v1/messages`（Anthropic 入口）、`POST /v1/responses`（及 `GET/DELETE /v1/responses/{id}`、`POST /v1/responses/{id}/cancel`）、`POST /v1/embeddings`、`POST /v1/rerank`、`POST /v1/decisions`、`POST /v1/systemone`、`GET /v1/models`，`sk-ag-` 密钥鉴权。模型路由支持递归下钻下游模型（深度/环检测）；限流与路由运行态可通过 `-redis-url` 共享。
 - 管理面 `internal/admin`：`/admin/*`，上游模型（`/admin/provider-models`）、模型组（`/admin/provider-model-groups`）、下游服务模型与候选边（`/admin/service-models`）、凭据、密钥、用户、分组、用量、价目与纠错、计息日历、汇率、请求日志（`/admin/request-logs`）、护栏（`/admin/guardrails*`、`/admin/guardrail-runs*`）、MCP 服务器（`/admin/mcp/servers*`）、设置、webhook、导入。
 - 用户面 `internal/userapi`：`/api/user/*`，本人信息、配额、用量，以及本人密钥的增删改查、rotate 与用量（`/api/user/keys`）。
-- MCP 面 `internal/mcp`：`/mcp`、`/mcp/{name}`、`/mcp/sse`、`/mcp/enabled`，始终注册；`sk-` 密钥鉴权 + 密钥级服务器/工具授权 + 工具调用审计。管理面路由 `/admin/mcp/servers*` 在 `internal/admin` 内。
+- MCP 面 `internal/mcp`：`/mcp`、`/mcp/{name}`、`/mcp/sse`、`/mcp/enabled`，始终注册；`sk-ag-` 密钥鉴权 + 密钥级服务器/工具授权 + 工具调用审计。管理面路由 `/admin/mcp/servers*` 在 `internal/admin` 内。
 - `GET /healthz` 健康检查、`GET /version` 构建信息。
 - CLI `cmd/aigatectl`（`internal/cli`）：把 `docs/openapi.yaml` 的全部控制面操作（管理面 + 用户面 + `/healthz`、`/version`）一一封装为 `aigatectl` 命令；`internal/cli/openapi_test.go` 逐条断言覆盖，新增路由必须同步补命令与 `docs/CLI*.md`。
 

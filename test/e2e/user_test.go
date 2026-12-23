@@ -66,8 +66,8 @@ func TestE2E_User_SelfServiceKeys(t *testing.T) {
 			t.Fatalf("self-service creation expected exit 0, got %d, stdout: %s", status, body)
 		}
 		var created createKeyResponse
-		if err := json.Unmarshal(body, &created); err != nil || !strings.HasPrefix(created.Token, "sk-") {
-			t.Fatalf("self-service creation should return a one-time sk- plaintext: %v, response: %s", err, body)
+		if err := json.Unmarshal(body, &created); err != nil || !strings.HasPrefix(created.Token, "sk-ag-") {
+			t.Fatalf("self-service creation should return a one-time sk-ag- plaintext: %v, response: %s", err, body)
 		}
 
 		// 绑定未获批模型（不可达模型不属于 U 的任何已有密钥）→ 400：CLI 退出码 4，文案落到 stderr。

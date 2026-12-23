@@ -2,7 +2,7 @@
 
 MCP 网关**始终启用**（不是插件链）。没有登记任何上游 MCP 服务器时，MCP 路由照常注册，
 只是列表为空、调用不具备可用的上游服务器。它把管理面登记的上游 MCP
-服务器聚合成一个下游 MCP 端点：用同一把数据面密钥（`sk-…`）鉴权，按密钥授权服务器与工具，
+服务器聚合成一个下游 MCP 端点：用同一把数据面密钥（`sk-ag-…`）鉴权，按密钥授权服务器与工具，
 给工具名加服务器前缀，逐请求复核会话归属，并把工具调用元数据写入审计表。它不需要额外服务，
 但 MySQL 存量实例要补增量脚本。
 
@@ -62,7 +62,7 @@ MCP 网关**始终启用**（不是插件链）。没有登记任何上游 MCP �
 `/mcp/sse/messages` **不注册**：旧版 SSE 的 `endpoint` 事件给出带 `?sessionid=` 的回传
 URL，客户端按该 URL POST 即可。聚合端点可用 `?servers=a,b` 或 `x-mcp-servers: a,b`
 （查询参数优先）**收窄**本次范围，名字按 `name` 或 `alias` 匹配，绝不能扩大授权集合。
-该收窄在**每个**走 `sk-` 鉴权的 Streamable HTTP 请求上逐次重算（含带会话 id 的
+该收窄在**每个**走 `sk-ag-` 鉴权的 Streamable HTTP 请求上逐次重算（含带会话 id 的
 GET/DELETE）。旧版 `/mcp/sse` 不同：服务器范围在 `GET /mcp/sse` 建流时确定（SDK 的
 handler ctx 派生自该 GET），之后每个请求只把该冻结集合与密钥当前授权求交（只收窄不扩大），
 密钥级 `allowed_tools` 每请求重读。`/mcp/sse` 的消息回传 POST **不支持** `?servers=` /
@@ -71,7 +71,7 @@ handler ctx 派生自该 GET），之后每个请求只把该冻结集合与密�
 ## 鉴权与授权语义
 
 - 每个 MCP HTTP 请求（含带 session id 的 GET/POST/DELETE）都重新鉴权一次。取 token 时
-  `x-api-key` 优先、回落 `Authorization: Bearer`，两者都是 `sk-…` 数据面密钥；不接受
+  `x-api-key` 优先、回落 `Authorization: Bearer`，两者都是 `sk-ag-…` 数据面密钥；不接受
   查询串里的 token。密钥哈希查库、`enabled` 与过期判定同数据面口径（过期同样发出一次
   `key.expired` 事件）。缺失为 `401 missing API key`，不存在/禁用/过期统一为
   `401 invalid API key`，不区分具体原因。

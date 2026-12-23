@@ -6,11 +6,11 @@ info:
   description: |
     Tencent Cloud AIGate 是自托管的 LLM API 网关，同一二进制内置 `/ui/` 管理控制台。四个平面：
 
-    - **数据面** `/v1/*`：以数据面密钥（`sk-…`）经 `Authorization: Bearer` 鉴权；
+    - **数据面** `/v1/*`：以数据面密钥（`sk-ag-…`）经 `Authorization: Bearer` 鉴权；
       `/v1/messages` 额外接受 `x-api-key` 头（二者并存时 `x-api-key` 优先）。
     - **管理面** `/admin/*`：以 `role=admin` 用户的访问 token（`gk-…`）经 `Authorization: Bearer` 鉴权。
     - **用户面** `/api/user/*`：任意启用用户（`user` / `admin`）的访问 token 均可访问，`user` 角色强制行级隔离到本人。
-    - **MCP 面** `/mcp/*`：以数据面密钥（`sk-…`）经 `x-api-key`（优先）或 `Authorization: Bearer` 鉴权；
+    - **MCP 面** `/mcp/*`：以数据面密钥（`sk-ag-…`）经 `x-api-key`（优先）或 `Authorization: Bearer` 鉴权；
       始终注册；未登记任何上游服务器时服务器列表为空。工具目录由密钥级授权收窄。
     - **健康检查** `/healthz`：无需鉴权。
     - **构建信息** `/version`：无需鉴权，返回版本号、commit、构建时间与进程启动时间。
@@ -31,13 +31,13 @@ tags:
   - name: health
     description: 健康检查（无鉴权）
   - name: data-plane
-    description: 数据面（`sk-` 数据面密钥）
+    description: 数据面（`sk-ag-` 数据面密钥）
   - name: admin
     description: 管理面（`admin` 角色访问 token）
   - name: user
     description: 用户面（本人身份与用量）
   - name: mcp
-    description: MCP 面（`sk-` 数据面密钥；始终注册）
+    description: MCP 面（`sk-ag-` 数据面密钥；始终注册）
 
 servers:
   - url: http://127.0.0.1:8080
@@ -697,7 +697,7 @@ paths:
       tags: [data-plane]
       summary: Anthropic Messages 入站（文本 / 工具 / 图片，流式 / 非流式）
       description: |
-        Anthropic Messages 原生入站。鉴权接受 `x-api-key: sk-…` 或 `Authorization: Bearer sk-…`，
+        Anthropic Messages 原生入站。鉴权接受 `x-api-key: sk-ag-…` 或 `Authorization: Bearer sk-ag-…`，
         两者并存时 `x-api-key` 优先；凭据无效或缺失返回 401 `authentication_error`。
 
         请求校验：`model` 必填、`max_tokens` 必填且 > 0，否则 400 `invalid_request_error`；
@@ -775,7 +775,7 @@ paths:
       tags: [data-plane]
       summary: OpenAI Responses 入站（有状态 / 无状态，流式 / 非流式）
       description: |
-        OpenAI Responses API 原生入站。鉴权为 `Authorization: Bearer sk-…`；错误统一为
+        OpenAI Responses API 原生入站。鉴权为 `Authorization: Bearer sk-ag-…`；错误统一为
         `ErrorResponse`（`code` 等于 HTTP 状态码，不是 Anthropic 信封）。
 
         **有状态字段**
@@ -2766,7 +2766,7 @@ paths:
     post:
       tags: [admin]
       summary: 换发密钥
-      description: 生成新的 `sk-` 凭据并立即失效旧凭据；绑定与设置保留。
+      description: 生成新的 `sk-ag-` 凭据并立即失效旧凭据；绑定与设置保留。
       security:
         - bearerAuth: []
       responses:
@@ -4182,7 +4182,7 @@ paths:
         自助接口以 403 `model not available for this user` 拒绝）→ 模型范围（只能绑定该用户名下任意已有密钥出现过的模型，
         否则 400）→ MCP 授权范围（只能选该用户名下已有密钥已授予的服务器与工具并集，
         否则 403 `mcp server not available for this user` / `mcp tool not available for this user`）
-        → 落库。返回 201 与一次性明文 `sk-` token。
+        → 落库。返回 201 与一次性明文 `sk-ag-` token。
       security:
         - bearerAuth: []
       parameters:
@@ -4320,7 +4320,7 @@ paths:
     post:
       tags: [user]
       summary: 换发自助密钥
-      description: 换发新的 `sk-` 明文并立即使旧凭据失效；绑定与设置保留。
+      description: 换发新的 `sk-ag-` 明文并立即使旧凭据失效；绑定与设置保留。
       security:
         - bearerAuth: []
       parameters:
@@ -4345,15 +4345,15 @@ components:
       type: http
       scheme: bearer
       description: |
-        `Authorization: Bearer <token>`。数据面用数据面密钥 `sk-…`；
-        MCP 面同样用 `sk-…`（`x-api-key` 优先）；
+        `Authorization: Bearer <token>`。数据面用数据面密钥 `sk-ag-…`；
+        MCP 面同样用 `sk-ag-…`（`x-api-key` 优先）；
         管理面/用户面用访问 token `gk-…`（管理面要求 `role=admin`）。
     apiKeyHeader:
       type: apiKey
       in: header
       name: x-api-key
       description: |
-        `POST /v1/messages` 与 MCP 面支持：以 `sk-…` 数据面密钥替代 `Authorization` 头；
+        `POST /v1/messages` 与 MCP 面支持：以 `sk-ag-…` 数据面密钥替代 `Authorization` 头；
         二者并存时 `x-api-key` 优先。
 
   parameters:
@@ -6432,7 +6432,7 @@ components:
           format: uint
         proxy_token_prefix:
           type: string
-          description: 展示前缀，形如 `sk-abcd1234…wxyz`
+          description: 展示前缀，形如 `sk-ag-abcd1234…wxyz`
         max_tokens:
           type: integer
           description: 请求侧 `max_tokens` 上限；`<= 0` 表示不限

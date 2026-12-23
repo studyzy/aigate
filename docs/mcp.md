@@ -3,7 +3,7 @@
 The MCP gateway is **always enabled** (not a plugin chain). With no upstream MCP servers
 registered, the MCP routes are still served and simply expose an empty server list. It
 aggregates upstream MCP servers registered on the admin plane into a downstream MCP endpoint:
-authentication with the same data-plane `sk-…` key, per-key server/tool grants, server-prefixed
+authentication with the same data-plane `sk-ag-…` key, per-key server/tool grants, server-prefixed
 tool names, per-request session-ownership checks, and an audit row for every tool call.
 It requires no extra service, but an existing MySQL instance needs the incremental
 schema script.
@@ -75,7 +75,7 @@ deleting a credential still referenced by an MCP server returns 409
 return URL with `?sessionid=`, and clients POST to that URL. The aggregate endpoint can
 **narrow** the scope with `?servers=a,b` or `x-mcp-servers: a,b` (query parameter first),
 matching `name` or `alias`; it can never widen the granted set.
-The narrowing is re-evaluated on every `sk-`-authenticated Streamable HTTP request (including
+The narrowing is re-evaluated on every `sk-ag-`-authenticated Streamable HTTP request (including
 GET/DELETE carrying a session id). For legacy `/mcp/sse`, the server scope is fixed when the
 `GET /mcp/sse` stream is opened (the SDK handler context derives from that GET); every later
 request intersects that frozen set with the key's current grants — it can shrink, never grow —
@@ -85,7 +85,7 @@ and re-reads per-key `allowed_tools`. Message-return POSTs to `/mcp/sse` do **no
 ## Authentication and authorisation
 
 - Every MCP HTTP request (including GET/POST/DELETE carrying a session id) is authenticated
-  again. `x-api-key` takes precedence over `Authorization: Bearer`; both carry an `sk-…`
+  again. `x-api-key` takes precedence over `Authorization: Bearer`; both carry an `sk-ag-…`
   data-plane key. Tokens are never accepted from the query string. Key lookup by hash,
   `enabled` and expiry checks follow the data-plane semantics (an expired key also emits one
   `key.expired` event). A missing token yields `401 missing API key`; unknown, disabled and
