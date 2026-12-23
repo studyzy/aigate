@@ -178,7 +178,7 @@ type importRun struct {
 	providerModelIDs  map[string]uint          // provider/model_id → ID（上游模型幂等键）
 	providerModelKeys map[uint]string          // ID → provider/model_id（关联边幂等键的反查表）
 	serviceModelIDs   map[string]uint          // name_key → ID（下游名幂等键与引用解析表）
-	targetKeys        map[string]struct{}      // 关联边四元组
+	targetKeys        map[string]struct{}      // 关联边幂等键
 	keyHashes         map[string]struct{}      // 密钥 token 哈希
 	autoServiceModels map[string]model.AIModel // auto_key → 既有自动路由实例（dry-run 预览）
 	newProviderGroups []importNewProviderGroup // 本次新建的上游模型组（延迟 ensure）
@@ -273,7 +273,7 @@ func importAuditCreatedRefs(details []importDetail) ([]string, bool) {
 }
 
 // newImportRun 预载既有实体的幂等键（分组名 / 用户名 / 凭据名 / provider+model_id /
-// name_key / 关联边四元组 / token 哈希）。
+// name_key / 关联边幂等键 / token 哈希）。
 func newImportRun(ctx context.Context, store *model.Store, dryRun bool) (*importRun, error) {
 	run := &importRun{
 		ctx:               ctx,
@@ -823,7 +823,7 @@ func (r *importRun) importTargets(items []importTarget) {
 			edge.Enabled = *item.Enabled
 		}
 		if err := r.store.CreateAIModelTarget(r.ctx, edge); err != nil {
-			// 回滚预登记：落库失败的行不应让后续同四元组被误判为已存在。
+			// 回滚预登记：落库失败的行不应让后续同幂等键被误判为已存在。
 			delete(r.targetKeys, key)
 			r.record(importKindTarget, ref, importActionError, err.Error())
 			continue

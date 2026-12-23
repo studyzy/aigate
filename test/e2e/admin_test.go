@@ -880,7 +880,7 @@ func TestE2E_Admin_KeyTTLAndBindingPromotion(t *testing.T) {
 			"protocol_types": []string{"openai-completions"}, "quota_day": -1, "enabled": true,
 		})
 		// 第二条边优先级更大：候选按 (priority, provider_model_id) 排序，它排在后面。
-		createTarget(t, gw.baseURL, serviceModelID, modelB, "global", 5)
+		createTarget(t, gw.baseURL, serviceModelID, modelB, 5)
 
 		key := createKey(t, gw.baseURL, map[string]any{
 			"name": "m3b-priority-key", "user_id": 1,

@@ -699,13 +699,13 @@ func TestE2E_Billing_ModelCapabilitiesInModelList(t *testing.T) {
 			"supports_image":    true,
 			"effort_levels":     []string{"medium", "low", "high"},
 		})
-	createTarget(t, gw.baseURL, richID, richProviderID, "global", 0)
+	createTarget(t, gw.baseURL, richID, richProviderID, 0)
 
 	// 一项能力都没配的下游名：用于钉住「未声明」的下发形状。
 	bareName := uniqueServiceModelName("cap-bare")
 	bareID := createServiceModel(t, gw.baseURL, bareName, "decision",
 		map[string]any{"decision_model_id": bareProviderID}, nil)
-	createTarget(t, gw.baseURL, bareID, bareProviderID, "global", 0)
+	createTarget(t, gw.baseURL, bareID, bareProviderID, 0)
 
 	// 管理面往返：effort 由服务端按阶梯升序归一化，而不是照抄入参顺序。
 	status, raw := adminJSON(t, gw.baseURL, http.MethodGet, fmt.Sprintf("/admin/service-models/%d", richID), nil)

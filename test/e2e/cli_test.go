@@ -131,7 +131,7 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 		downstreamName = uniqueServiceModelName(cliModelID)
 		serviceModelID = createServiceModel(t, gw.baseURL, downstreamName, "decision",
 			map[string]any{"decision_model_id": modelRowID}, nil)
-		createTarget(t, gw.baseURL, serviceModelID, modelRowID, "global", 0)
+		createTarget(t, gw.baseURL, serviceModelID, modelRowID, 0)
 	})
 
 	// 3. provider-models list / get 都能看到刚创建的模型。

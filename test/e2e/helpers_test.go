@@ -248,12 +248,11 @@ func createServiceModel(
 //
 // aigatectl 目前没有 targets 子命令（变更边属于管理面独有能力），因此这里走原生 HTTP；
 // 与其它夹具一样断言 201，失败即 Fatal。
-func createTarget(t *testing.T, baseURL string, serviceModelID, providerModelID int64, scope string, priority int) int64 {
+func createTarget(t *testing.T, baseURL string, serviceModelID, providerModelID int64, priority int) int64 {
 	t.Helper()
 
 	payload := map[string]any{
 		"provider_model_id": providerModelID,
-		"scope":             scope,
 		"priority":          priority,
 		"enabled":           true,
 	}
@@ -265,21 +264,20 @@ func createTarget(t *testing.T, baseURL string, serviceModelID, providerModelID 
 			serviceModelID, status, body)
 	}
 	var out struct {
-		ID              int64  `json:"id"`
-		ServiceModelID  int64  `json:"service_model_id"`
-		ProviderModelID int64  `json:"provider_model_id"`
-		Scope           string `json:"scope"`
+		ID              int64 `json:"id"`
+		ServiceModelID  int64 `json:"service_model_id"`
+		ProviderModelID int64 `json:"provider_model_id"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil || out.ID == 0 {
 		t.Fatalf("failed to parse the created target: %v, response: %s", err, body)
 	}
-	if out.ServiceModelID != serviceModelID || out.ProviderModelID != providerModelID || out.Scope != scope {
+	if out.ServiceModelID != serviceModelID || out.ProviderModelID != providerModelID {
 		t.Fatalf("the created target does not match the request: %+v", out)
 	}
 	return out.ID
 }
 
-// newDownstream 建「一个上游 + 一个下游名 + 一条 global 边」，返回 (provider id, 下游 id, 下游名)。
+// newDownstream 建「一个上游 + 一个下游名 + 一条关联边」，返回 (provider id, 下游 id, 下游名)。
 //
 // url / modelType 写进 provider-models 载荷，extra 覆盖其它默认字段（如 credential_id、
 // currency、上下文能力等）。下游名按 baseName 生成本进程内唯一值。
@@ -314,17 +312,16 @@ func newDownstream(
 	// 默认全为「未声明」，需要能力声明的用例自己建下游名。
 	serviceModelID := createServiceModel(t, baseURL, name, "decision",
 		map[string]any{"decision_model_id": providerModelID}, nil)
-	createTarget(t, baseURL, serviceModelID, providerModelID, "global", 0)
+	createTarget(t, baseURL, serviceModelID, providerModelID, 0)
 	return providerModelID, serviceModelID, name
 }
 
 // serviceModelTarget 是关联边列表里本夹具需要的字段。
 type serviceModelTarget struct {
-	ID              int64  `json:"id"`
-	ServiceModelID  int64  `json:"service_model_id"`
-	ProviderModelID int64  `json:"provider_model_id"`
-	Scope           string `json:"scope"`
-	Priority        int    `json:"priority"`
+	ID              int64 `json:"id"`
+	ServiceModelID  int64 `json:"service_model_id"`
+	ProviderModelID int64 `json:"provider_model_id"`
+	Priority        int   `json:"priority"`
 }
 
 // listTargets 读取某下游名的关联边（服务端按 (priority, provider_model_id) 排序）。

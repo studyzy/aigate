@@ -194,7 +194,7 @@ func findUserByName(users []model.User, name string) *model.User {
 // 用例
 // ---------------------------------------------------------------------------
 
-// TestImportFiveSegments 验证五段 payload 各自落库，且跨段引用（凭据名 / 四元组 / 下游名）
+// TestImportFiveSegments 验证五段 payload 各自落库，且跨段引用（凭据名 / 幂等键 / 下游名）
 // 在同一个请求内解析成功。
 func TestImportFiveSegments(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)
@@ -565,7 +565,7 @@ func TestImportIdempotency(t *testing.T) {
 	}
 }
 
-// TestImportIdempotencySamePayloadDuplicateTarget 验证同一份 payload 内重复的四元组按
+// TestImportIdempotencySamePayloadDuplicateTarget 验证同一份 payload 内重复的关联边按
 // 「已存在」处理（第二次 skipped），不会撞唯一约束报错。
 func TestImportIdempotencySamePayloadDuplicateTarget(t *testing.T) {
 	srv, _, adminToken := newAdminServer(t)

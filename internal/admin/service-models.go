@@ -721,7 +721,7 @@ func serviceModelTargetUpdateAuditChanges(before, after *model.AIModelTarget) []
 	if before == nil || after == nil {
 		return nil
 	}
-	changes := make([]auditChange, 0, 5)
+	changes := make([]auditChange, 0, 3)
 	add := func(field string, b, a any, changed bool) {
 		if changed {
 			changes = append(changes, auditChange{Field: field, Before: b, After: a})
