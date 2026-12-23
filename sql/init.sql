@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS `ai_model` (
     `name_key`            VARCHAR(191)    NOT NULL DEFAULT '',
     `display_name`        VARCHAR(191)    NOT NULL DEFAULT '',
     `description`         VARCHAR(512)    NOT NULL DEFAULT '',
+    `aliases`             TEXT            NOT NULL,
     `routing_strategy`    VARCHAR(32)     NOT NULL DEFAULT '',
     -- routing_strategy_args: strategy-private JSON; capability columns are display-only
     `routing_strategy_args` TEXT          NOT NULL,
@@ -702,6 +703,7 @@ CREATE TABLE IF NOT EXISTS `ai_model_targets` (
     `router_id`   BIGINT UNSIGNED NOT NULL,
     `upstream_id` BIGINT UNSIGNED NOT NULL,
     `priority`    INT             NOT NULL DEFAULT 0,
+    `tier`        VARCHAR(64)     NOT NULL DEFAULT '',
     `enabled`     TINYINT(1)      NOT NULL DEFAULT 1,
     `auto_created` TINYINT(1)     NOT NULL DEFAULT 0,
     `deleted_at`  DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',

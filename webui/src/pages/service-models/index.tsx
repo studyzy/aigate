@@ -29,6 +29,14 @@ import {
   strategyFieldTitle,
   strategyTitle,
 } from "./strategyI18n";
+import { TierEditor } from "./TierEditor";
+import {
+  DEFAULT_FALLBACK_TIER_ID,
+  defaultTiers,
+  normalizeTiers,
+  validateTiers,
+  type TierDraft,
+} from "./tierConfig";
 
 // EFFORT_OPTIONS 是 reasoning_effort 的可选等级（升序）；与后端 model.effortLevelLadder 同口径。
 const EFFORT_OPTIONS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -92,6 +100,17 @@ function categoryOf(model: ServiceModel, strategies: RouterStrategy[]): Strategy
  */
 const WEIGHTS_FIELD = "weights";
 
+// DECISION_STRATEGY 是决策路由策略名：层级、回退层级与默认模型由专用区域编辑。
+const DECISION_STRATEGY = "decision";
+
+// DECISION_TIER_FIELDS 由外层专用区域渲染，通用参数表单不再重复渲染。
+const DECISION_TIER_FIELDS = new Set(["tiers", "fallback_tier", "default_model_id"]);
+
+/** isDecisionTierField 判断字段是否属于 decision 策略的层级专用配置。 */
+function isDecisionTierField(strategyName: string | undefined, key: string): boolean {
+  return strategyName === DECISION_STRATEGY && DECISION_TIER_FIELDS.has(key);
+}
+
 /** isWeightsField 判断策略字段是不是权重行编辑器。 */
 function isWeightsField(field: RouterStrategyField): boolean {
   return field.type === "json" && field.key === WEIGHTS_FIELD;
@@ -125,6 +144,7 @@ function weightObject(raw: unknown): Record<string, number> {
 function defaultConfig(strategy?: RouterStrategy): Record<string, unknown> {
   const cfg: Record<string, unknown> = {};
   for (const f of strategy?.fields ?? []) {
+    if (isDecisionTierField(strategy?.name, f.key)) continue;
     if (isWeightsField(f)) cfg[f.key] = weightObject(f.default);
     else if (isKeywordRulesField(f)) cfg[f.key] = [];
     else if (f.type === "json") cfg[f.key] = JSON.stringify(f.default ?? {});
@@ -132,6 +152,11 @@ function defaultConfig(strategy?: RouterStrategy): Record<string, unknown> {
     else if (f.type === "bool") cfg[f.key] = false;
     else if (f.type === "int") cfg[f.key] = 0;
     else cfg[f.key] = "";
+  }
+  if (strategy?.name === DECISION_STRATEGY) {
+    cfg.tiers = defaultTiers();
+    cfg.fallback_tier = DEFAULT_FALLBACK_TIER_ID;
+    cfg.default_model_id = 0;
   }
   return cfg;
 }
@@ -146,6 +171,36 @@ function parseConfig(raw: string): Record<string, unknown> {
   }
 }
 
+/** resolveFallbackTier 将回退层级收敛到已定义层级；坏数据回落到默认层级或首个层级。 */
+function resolveFallbackTier(raw: unknown, tiers: TierDraft[]): string {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (value !== "" && tiers.some((tier) => tier.id === value)) return value;
+  if (tiers.some((tier) => tier.id === DEFAULT_FALLBACK_TIER_ID)) {
+    return DEFAULT_FALLBACK_TIER_ID;
+  }
+  return tiers[0]?.id ?? "";
+}
+
+/** parseDefaultModelID 把默认模型 ID 收敛成非负安全整数；坏数据视为未设置。 */
+function parseDefaultModelID(raw: unknown): number {
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+/** decisionTierState 从表单配置读取 decision 专用层级状态，避免组件内重复解析。 */
+function decisionTierState(config: Record<string, unknown>): {
+  tiers: TierDraft[];
+  fallbackTier: string;
+  defaultModelID: number;
+} {
+  const tiers = Array.isArray(config.tiers) ? (config.tiers as TierDraft[]) : defaultTiers();
+  return {
+    tiers,
+    fallbackTier: resolveFallbackTier(config.fallback_tier, tiers),
+    defaultModelID: parseDefaultModelID(config.default_model_id),
+  };
+}
+
 /**
  * formConfig 把库里的策略参数整理成表单态：weights 转对象，keyword_rules 保持数组，
  * 其余 json 字段转成 JSON 文本。
@@ -153,12 +208,19 @@ function parseConfig(raw: string): Record<string, unknown> {
 function formConfig(raw: string, strategy?: RouterStrategy): Record<string, unknown> {
   const cfg = parseConfig(raw);
   for (const f of strategy?.fields ?? []) {
+    if (isDecisionTierField(strategy?.name, f.key)) continue;
     if (isWeightsField(f)) cfg[f.key] = weightObject(cfg[f.key] ?? f.default);
     else if (isKeywordRulesField(f)) {
       // 规则列表保持数组（不 stringify）：行编辑器按数组解析；坏数据回落到字段默认值或空数组。
       cfg[f.key] = Array.isArray(cfg[f.key]) ? cfg[f.key] : Array.isArray(f.default) ? f.default : [];
     }
     else if (f.type === "json") cfg[f.key] = JSON.stringify(cfg[f.key] ?? f.default ?? {});
+  }
+  if (strategy?.name === DECISION_STRATEGY) {
+    const tiers = normalizeTiers(cfg.tiers);
+    cfg.tiers = tiers;
+    cfg.fallback_tier = resolveFallbackTier(cfg.fallback_tier, tiers);
+    cfg.default_model_id = parseDefaultModelID(cfg.default_model_id);
   }
   return cfg;
 }
@@ -169,7 +231,9 @@ function formConfig(raw: string, strategy?: RouterStrategy): Record<string, unkn
  */
 function strategyArgs(strategy: RouterStrategy | undefined, config: Record<string, unknown>): Record<string, unknown> {
   const out = { ...config };
+  const isDecision = strategy?.name === DECISION_STRATEGY;
   for (const f of strategy?.fields ?? []) {
+    if (isDecision && DECISION_TIER_FIELDS.has(f.key)) continue;
     if (f.type === "model") {
       // model 类型是上游 provider model ID：下拉给的是字符串，请求体必须是数字。
       out[f.key] = Number(config[f.key] ?? 0) || 0;
@@ -197,6 +261,18 @@ function strategyArgs(strategy: RouterStrategy | undefined, config: Record<strin
     }
     out[f.key] = parsed;
   }
+  if (isDecision) {
+    const tiers = normalizeTiers(config.tiers);
+    out.tiers = tiers.map((tier) => ({
+      id: tier.id,
+      name: tier.name,
+      description: tier.description,
+    }));
+    out.fallback_tier = resolveFallbackTier(config.fallback_tier, tiers);
+    out.default_model_id = parseDefaultModelID(config.default_model_id);
+    // 旧决策配置可能带早已下线的 max_candidates；后端不再接受该字段。
+    delete out.max_candidates;
+  }
   return out;
 }
 
@@ -208,6 +284,14 @@ function parsePriority(raw: string): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
+/** parseAliases 把逗号分隔文本拆成别名数组：去空白、丢空项，保留顺序不去重（重复项由后端校验）。 */
+function parseAliases(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((alias) => alias.trim())
+    .filter((alias) => alias !== "");
+}
+
 function emptyForm(strategies: RouterStrategy[], category: StrategyCategory): ServiceModelInput {
   const strategy = defaultStrategy(strategies, category);
   return {
@@ -215,6 +299,7 @@ function emptyForm(strategies: RouterStrategy[], category: StrategyCategory): Se
     display_name: "",
     description: "",
     enabled: true,
+    aliases: [],
     routing_strategy: strategy?.name ?? "",
     routing_strategy_args: JSON.stringify(defaultConfig(strategy)),
     classification_frequency: "every_request",
@@ -231,6 +316,7 @@ function formFrom(model: ServiceModel): ServiceModelInput {
     display_name: model.display_name,
     description: model.description,
     enabled: model.enabled,
+    aliases: model.aliases ?? [],
     routing_strategy: model.routing_strategy,
     routing_strategy_args: model.routing_strategy_args,
     classification_frequency: model.classification_frequency,
@@ -577,6 +663,9 @@ function StrategyEditor({
 }) {
   const { t } = useI18n();
   const activeStrategy = strategies.find((s) => s.name === strategyName);
+  const fields = (activeStrategy?.fields ?? []).filter(
+    (field) => !isDecisionTierField(activeStrategy?.name, field.key),
+  );
   // 策略下拉按 category 分组（新建抽屉只有单一分类，只会渲染一个 optgroup）。
   const groups = STRATEGY_GROUPS.map((group) => ({
     category: group.category,
@@ -638,7 +727,7 @@ function StrategyEditor({
       <div className="border-t border-line pt-4">
         <div className="mb-2 text-sm font-medium text-slate-700">{t("serviceModels.strategyConfig")}</div>
         <div className="space-y-3">
-          {(activeStrategy?.fields ?? []).map((field) => (
+          {fields.map((field) => (
             <StrategyFieldInput
               key={field.key}
               strategyName={activeStrategy?.name ?? strategyName}
@@ -705,6 +794,25 @@ function RequiredStrategyHint({
   );
 }
 
+/** AliasField 用本地草稿承接逗号分隔文本，变更时把解析后的别名数组同步回表单。 */
+function AliasField({ aliases, onChange }: { aliases: string[]; onChange: (next: string[]) => void }) {
+  const { t } = useI18n();
+  // 草稿保留用户键入的逗号与空格：受控值不能直接回写解析结果，否则敲不出分隔符。
+  const [draft, setDraft] = useState(() => aliases.join(", "));
+  return (
+    <Field label={t("serviceModels.aliases")} hint={t("serviceModels.aliasesHint")}>
+      <Input
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          onChange(parseAliases(e.target.value));
+        }}
+        data-testid="service-model-aliases"
+      />
+    </Field>
+  );
+}
+
 /**
  * EditDrawer 只渲染模型自身信息与能力声明。
  *
@@ -742,6 +850,7 @@ function EditDrawer({
         display_name: form.display_name,
         description: form.description,
         enabled: form.enabled,
+        aliases: form.aliases ?? [],
         context_window: form.context_window,
         max_output_tokens: form.max_output_tokens,
         supports_image: form.supports_image,
@@ -799,6 +908,8 @@ function EditDrawer({
           <Input value={form.description ?? ""} onChange={(e) => set("description", e.target.value)} />
         </Field>
 
+        <AliasField aliases={form.aliases ?? []} onChange={(next) => set("aliases", next)} />
+
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input
             type="checkbox"
@@ -842,16 +953,19 @@ type TargetRowDraft = {
 type TargetDraft = {
   provider_model_id: number;
   priority: number;
+  tier?: string;
 };
 
 const emptyTargetRow: TargetRowDraft = { provider_model_id: 0, priority: "0" };
 
 /** draftToTarget 按路由设置抽屉的同一口径校验一行草稿；非法时返回错误文案。 */
-function draftToTarget(row: TargetRowDraft, t: Translate): TargetDraft | string {
+function draftToTarget(row: TargetRowDraft, t: Translate, tier?: string): TargetDraft | string {
   if (row.provider_model_id <= 0) return t("serviceModels.targetRequired");
   const priority = parsePriority(row.priority);
   if (priority === null) return t("model.positiveIntegerRequired");
-  return { provider_model_id: row.provider_model_id, priority };
+  return tier === undefined
+    ? { provider_model_id: row.provider_model_id, priority }
+    : { provider_model_id: row.provider_model_id, priority, tier };
 }
 
 /**
@@ -864,10 +978,15 @@ function TargetDraftEditor({
   drafts,
   onChange,
   excludeServiceModelID,
+  tiers,
+  fallbackTier,
 }: {
   drafts: TargetDraft[];
   onChange: (next: TargetDraft[]) => void;
   excludeServiceModelID?: number | null;
+  /** tiers 仅在 decision 策略下传入：每行草稿都要选归属层级。 */
+  tiers?: TierDraft[];
+  fallbackTier?: string;
 }) {
   const { t } = useI18n();
   const [adding, setAdding] = useState<TargetRowDraft>(emptyTargetRow);
@@ -875,7 +994,8 @@ function TargetDraftEditor({
   const catalog = useCandidateCatalog(excludeServiceModelID);
 
   function add() {
-    const parsed = draftToTarget(adding, t);
+    const tier = tiers ? fallbackTier || tiers[0]?.id : undefined;
+    const parsed = draftToTarget(adding, t, tier);
     if (typeof parsed === "string") {
       setError(parsed);
       return;
@@ -903,6 +1023,25 @@ function TargetDraftEditor({
                   " · " +
                   draft.priority}
               </span>
+              {tiers ? (
+                <Select
+                  value={draft.tier ?? fallbackTier ?? ""}
+                  data-testid={"new-target-tier-" + index}
+                  onChange={(e) =>
+                    onChange(
+                      drafts.map((item, i) =>
+                        i === index ? { ...item, tier: e.target.value } : item,
+                      ),
+                    )
+                  }
+                >
+                  {tiers.map((tier) => (
+                    <option key={tier.id} value={tier.id}>
+                      {tier.name.trim() || tier.id}
+                    </option>
+                  ))}
+                </Select>
+              ) : null}
               <Button
                 variant="ghost"
                 className="text-red-600"
@@ -984,6 +1123,8 @@ function NewServiceDrawer({
   const [postedDrafts, setPostedDrafts] = useState<Set<number>>(() => new Set());
 
   const activeStrategy = strategies.find((s) => s.name === form.routing_strategy);
+  const decisionState =
+    activeStrategy?.name === DECISION_STRATEGY ? decisionTierState(config) : null;
   const set = <K extends keyof ServiceModelInput>(key: K, value: ServiceModelInput[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
 
@@ -1022,13 +1163,17 @@ function NewServiceDrawer({
       }
       for (const [index, draft] of drafts.entries()) {
         if (postedDrafts.has(index)) continue;
+        const targetBody: Record<string, unknown> = {
+          provider_model_id: draft.provider_model_id,
+          priority: draft.priority,
+          enabled: true,
+        };
+        if (decisionState) {
+          targetBody.tier = draft.tier ?? decisionState.fallbackTier;
+        }
         await api("/admin/service-models/" + id + "/targets", {
           method: "POST",
-          body: JSON.stringify({
-            provider_model_id: draft.provider_model_id,
-            priority: draft.priority,
-            enabled: true,
-          }),
+          body: JSON.stringify(targetBody),
         });
         setPostedDrafts((prev) => new Set(prev).add(index));
       }
@@ -1081,6 +1226,8 @@ function NewServiceDrawer({
           <Input value={form.description ?? ""} onChange={(e) => set("description", e.target.value)} />
         </Field>
 
+        <AliasField aliases={form.aliases ?? []} onChange={(next) => set("aliases", next)} />
+
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input
             type="checkbox"
@@ -1104,7 +1251,13 @@ function NewServiceDrawer({
 
         <div className="border-t border-line pt-4">
           <div className="mb-2 text-sm font-medium text-slate-700">{t("serviceModels.candidates")}</div>
-          <TargetDraftEditor drafts={drafts} onChange={setDrafts} excludeServiceModelID={createdID} />
+          <TargetDraftEditor
+            drafts={drafts}
+            onChange={setDrafts}
+            excludeServiceModelID={createdID}
+            tiers={decisionState?.tiers}
+            fallbackTier={decisionState?.fallbackTier}
+          />
         </div>
 
         <div className="border-t border-line pt-4">
@@ -1820,8 +1973,12 @@ function RoutingDrawer({
   }
 
   const activeStrategy = strategies.find((s) => s.name === strategyName);
+  const isDecision = strategyName === DECISION_STRATEGY;
+  const decisionState = isDecision ? decisionTierState(config) : null;
   const missingRequired = missingStrategyFields(activeStrategy, config);
-  const canSaveStrategy = missingRequired.length === 0;
+  const tierValidationError =
+    isDecision && decisionState ? validateTiers(decisionState.tiers) : "";
+  const canSaveStrategy = missingRequired.length === 0 && tierValidationError === "";
 
   function switchStrategy(name: string) {
     setStrategyName(name);
@@ -1829,6 +1986,10 @@ function RoutingDrawer({
   }
 
   async function saveStrategy() {
+    if (isDecision && tierValidationError !== "") {
+      setStrategyError(t(tierValidationError));
+      return;
+    }
     let args: Record<string, unknown>;
     try {
       args = strategyArgs(activeStrategy, config);
@@ -1839,6 +2000,24 @@ function RoutingDrawer({
     setSaving(true);
     setStrategyError(null);
     try {
+      let patchedTargets = false;
+      if (isDecision && decisionState) {
+        const tierIDs = new Set(decisionState.tiers.map((tier) => tier.id));
+        const fallbackTier = decisionState.fallbackTier;
+        if (fallbackTier === "") {
+          setStrategyError(t("serviceModels.tier.minOne"));
+          return;
+        }
+        const rows = targets.data?.targets ?? (await targets.refetch()).data?.targets ?? [];
+        for (const target of rows) {
+          if (!target.enabled || tierIDs.has(target.tier)) continue;
+          await api("/admin/service-models/" + model.id + "/targets/" + target.id, {
+            method: "PUT",
+            body: JSON.stringify({ tier: fallbackTier }),
+          });
+          patchedTargets = true;
+        }
+      }
       await api("/admin/service-models/" + model.id, {
         method: "PUT",
         body: JSON.stringify({
@@ -1847,6 +2026,7 @@ function RoutingDrawer({
           classification_frequency: frequency,
         }),
       });
+      if (patchedTargets) await refresh();
       toast(t("common.saved"), "success");
       await onSaved();
     } catch (err) {
@@ -1905,6 +2085,43 @@ function RoutingDrawer({
     }
   }
 
+  async function addTierTarget(providerModelID: number, tier: string) {
+    if (providerModelID <= 0) {
+      setError(t("serviceModels.targetRequired"));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await api("/admin/service-models/" + model.id + "/targets", {
+        method: "POST",
+        body: JSON.stringify({
+          provider_model_id: providerModelID,
+          priority: parsePriority(adding.priority) ?? 0,
+          enabled: true,
+          tier,
+        }),
+      });
+      toast(t("common.saved"), "success");
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function moveTierTarget(targetID: number, tier: string) {
+    const target = (targets.data?.targets ?? []).find((row) => row.id === targetID);
+    if (!target) return;
+    await patch(target, { tier });
+  }
+
+  function removeTierTarget(targetID: number) {
+    const target = (targets.data?.targets ?? []).find((row) => row.id === targetID);
+    if (target) void remove(target);
+  }
+
   /** draftOf 取行草稿；未编辑过时回落到服务端的当前值。 */
   function draftOf(row: ServiceModelTarget) {
     return {
@@ -1930,6 +2147,13 @@ function RoutingDrawer({
   async function remove(target: ServiceModelTarget) {
     try {
       await api("/admin/service-models/" + model.id + "/targets/" + target.id, { method: "DELETE" });
+      if (
+        isDecision &&
+        decisionState &&
+        target.provider_model_id === decisionState.defaultModelID
+      ) {
+        setConfig((prev) => ({ ...prev, default_model_id: 0 }));
+      }
       await refresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err));
@@ -2022,6 +2246,11 @@ function RoutingDrawer({
           <div className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{strategyError}</div>
         ) : null}
         <RequiredStrategyHint strategy={activeStrategy} missing={missingRequired} />
+        {tierValidationError ? (
+          <p className="text-xs text-amber-600" data-testid="service-model-tier-error">
+            {t(tierValidationError)}
+          </p>
+        ) : null}
 
         <StrategyEditor
           strategies={strategies}
@@ -2035,51 +2264,83 @@ function RoutingDrawer({
         />
 
         <div className="border-t border-line pt-4">
-          <p className="text-xs text-slate-500">{t("serviceModels.routingHint")}</p>
-
-          {targets.isError ? (
-            <QueryError error={targets.error} onRetry={() => void targets.refetch()} />
-          ) : targets.isLoading ? (
-            <Spinner label={t("common.loading")} />
+          {isDecision ? (
+            <>
+              {targets.isError ? (
+                <QueryError error={targets.error} onRetry={() => void targets.refetch()} />
+              ) : targets.isLoading ? (
+                <Spinner label={t("common.loading")} />
+              ) : (
+                <TierEditor
+                  tiers={decisionState?.tiers ?? []}
+                  fallbackTier={decisionState?.fallbackTier ?? ""}
+                  defaultModelID={decisionState?.defaultModelID ?? 0}
+                  targets={targets.data?.targets ?? []}
+                  catalog={catalog}
+                  onChangeTiers={(tiers) => setConfig((prev) => ({ ...prev, tiers }))}
+                  onChangeFallback={(fallback) =>
+                    setConfig((prev) => ({ ...prev, fallback_tier: fallback }))
+                  }
+                  onChangeDefault={(id) => setConfig((prev) => ({ ...prev, default_model_id: id }))}
+                  onAddTarget={(id, tier) => void addTierTarget(id, tier)}
+                  onRemoveTarget={removeTierTarget}
+                  onMoveTarget={(id, tier) => void moveTierTarget(id, tier)}
+                  busy={busy}
+                />
+              )}
+              {error ? <ErrorText>{error}</ErrorText> : null}
+            </>
           ) : (
-            <Table
-              columns={columns}
-              rows={targets.data?.targets ?? []}
-              rowKey={(row) => row.id}
-              empty={<EmptyState title={t("serviceModels.targetsEmpty")} />}
-            />
+            <>
+              <p className="text-xs text-slate-500">{t("serviceModels.routingHint")}</p>
+
+              {targets.isError ? (
+                <QueryError error={targets.error} onRetry={() => void targets.refetch()} />
+              ) : targets.isLoading ? (
+                <Spinner label={t("common.loading")} />
+              ) : (
+                <Table
+                  columns={columns}
+                  rows={targets.data?.targets ?? []}
+                  rowKey={(row) => row.id}
+                  empty={<EmptyState title={t("serviceModels.targetsEmpty")} />}
+                />
+              )}
+            </>
           )}
         </div>
 
-        <div className="space-y-2 rounded-lg border border-line p-3">
-          <div className="text-sm font-medium text-slate-700">{t("serviceModels.addTarget")}</div>
-          <Field label={t("serviceModels.target")}>
-            <Select
-              value={adding.provider_model_id}
-              data-testid="new-target-provider"
-              onChange={(e) => setAdding({ ...adding, provider_model_id: Number(e.target.value) })}
-            >
-              <option value={0}>{t("common.select")}</option>
-              {catalog.choices.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label={t("serviceModels.priority")}>
-            <Input
-              type="number"
-              value={adding.priority}
-              data-testid="new-target-priority"
-              onChange={(e) => setAdding({ ...adding, priority: e.target.value })}
-            />
-          </Field>
-          {error ? <ErrorText>{error}</ErrorText> : null}
-          <Button onClick={() => void add()} disabled={busy} data-testid="new-target-add">
-            {t("serviceModels.addTarget")}
-          </Button>
-        </div>
+        {!isDecision ? (
+          <div className="space-y-2 rounded-lg border border-line p-3">
+            <div className="text-sm font-medium text-slate-700">{t("serviceModels.addTarget")}</div>
+            <Field label={t("serviceModels.target")}>
+              <Select
+                value={adding.provider_model_id}
+                data-testid="new-target-provider"
+                onChange={(e) => setAdding({ ...adding, provider_model_id: Number(e.target.value) })}
+              >
+                <option value={0}>{t("common.select")}</option>
+                {catalog.choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label={t("serviceModels.priority")}>
+              <Input
+                type="number"
+                value={adding.priority}
+                data-testid="new-target-priority"
+                onChange={(e) => setAdding({ ...adding, priority: e.target.value })}
+              />
+            </Field>
+            {error ? <ErrorText>{error}</ErrorText> : null}
+            <Button onClick={() => void add()} disabled={busy} data-testid="new-target-add">
+              {t("serviceModels.addTarget")}
+            </Button>
+          </div>
+        ) : null}
       </div>
     </Drawer>
   );
@@ -2146,6 +2407,7 @@ interface DiagramUpstream {
   name: string;
   credential: string;
   weight: number;
+  tier: string;
 }
 
 const DIAGRAM_CARD_W = 168;
@@ -2194,7 +2456,13 @@ function RouteDefinitionDiagram({
   const weights = weightObject(args.weights);
   const defaultWeight = Number.isInteger(args.default_weight) ? Number(args.default_weight) : 1;
   const isShuffle = model.routing_strategy === "simple-shuffle";
+  const isDecision = model.routing_strategy === DECISION_STRATEGY;
   const strategy = strategies.find((s) => s.name === model.routing_strategy);
+  const tiers = isDecision ? normalizeTiers(args.tiers) : [];
+  const tierNameOf = (tierID: string) => {
+    const tier = tiers.find((item) => item.id === tierID);
+    return tier ? tier.name.trim() || tier.id : tierID;
+  };
 
   // 候选上游按 provider_model_id 去重，保留第一条边的顺序（与路由优先级一致）。
   const seen = new Set<number>();
@@ -2217,11 +2485,12 @@ function RouteDefinitionDiagram({
             : "#" + edge.provider_model_id,
         credential: upstream ? catalog.credentialLabel.get(edge.provider_model_id) ?? "" : "",
         weight: weights[String(edge.provider_model_id)] ?? defaultWeight,
+        tier: edge.tier ?? "",
       };
     });
 
   // 策略参数逐项展示：字段标题走 strategyFieldTitle（按策略名/字段 key 本地化）。
-  const fieldEntries = isShuffle
+  const fieldEntries = isShuffle || isDecision
     ? []
     : Object.entries(args).map(([key, value]) => {
         const field = strategy?.fields.find((f) => f.key === key);
@@ -2231,6 +2500,34 @@ function RouteDefinitionDiagram({
           value: typeof value === "object" && value !== null ? JSON.stringify(value) : String(value),
         };
       });
+  // decision 策略盒只展示回退层级与默认模型（若设置），不展开原始配置。
+  const decisionEntries: { key: string; label: string; value: string }[] = [];
+  if (isDecision) {
+    const fallbackTier = typeof args.fallback_tier === "string" ? args.fallback_tier.trim() : "";
+    if (fallbackTier !== "") {
+      decisionEntries.push({
+        key: "fallback_tier",
+        label: t("serviceModels.tier.fallback"),
+        value: tierNameOf(fallbackTier),
+      });
+    }
+    const defaultModelID = Number(args.default_model_id);
+    if (Number.isInteger(defaultModelID) && defaultModelID > 0) {
+      const upstream = catalog.models.find((m) => m.id === defaultModelID);
+      const downstream = serviceModels.find((m) => m.id === defaultModelID);
+      const label = upstream
+        ? upstream.model_name || upstream.model_id
+        : downstream
+          ? downstream.display_name || downstream.name
+          : "#" + defaultModelID;
+      decisionEntries.push({
+        key: "default_model_id",
+        label: t("serviceModels.tier.defaultModel"),
+        value: label,
+      });
+    }
+  }
+  const entries = isDecision ? decisionEntries : fieldEntries;
 
   const contentW =
     upstreams.length > 0
@@ -2320,7 +2617,11 @@ function RouteDefinitionDiagram({
                   #{upstream.id}
                 </text>
                 <text x={cx} y={DIAGRAM_WEIGHT_Y} textAnchor="middle" className="fill-slate-600" fontSize={11}>
-                  {isShuffle ? t("serviceModels.preview.weight") + ": " + upstream.weight : "#" + upstream.id + ""}
+                  {isShuffle
+                    ? t("serviceModels.preview.weight") + ": " + upstream.weight
+                    : isDecision
+                      ? truncateText(tierNameOf(upstream.tier) || "—", 24)
+                      : "#" + upstream.id}
                 </text>
                 <path
                   d={`M ${cx} ${DIAGRAM_TOP_Y + DIAGRAM_TOP_CARD_H} L ${cx} ${DIAGRAM_WEIGHT_Y - 14}`}
@@ -2373,12 +2674,12 @@ function RouteDefinitionDiagram({
                 {upstreams.length > 0 ? upstreams.map((u) => u.weight).join(" : ") : "—"}
               </text>
             </>
-          ) : fieldEntries.length === 0 ? (
+          ) : entries.length === 0 ? (
             <text x={midX} y={DIAGRAM_MID_Y + 48} textAnchor="middle" className="fill-slate-500" fontSize={11}>
               {t("serviceModels.preview.noParams")}
             </text>
           ) : (
-            fieldEntries.slice(0, 2).map((entry, index) => (
+            entries.slice(0, 2).map((entry, index) => (
               <text
                 key={entry.key}
                 x={midX}

@@ -134,10 +134,11 @@ func TestRequestShapeForKindSetsLatestAsk(t *testing.T) {
 	}
 }
 
-// recordingDecider 记录 decision 策略下发的 state 并固定返回 choice "b"。
+// recordingDecider 记录 decision 策略下发的 state 并返回指定的层级选择。
 type recordingDecider struct {
-	calls int
-	state string
+	calls  int
+	state  string
+	choice string
 }
 
 func (d *recordingDecider) Decide(
@@ -146,23 +147,23 @@ func (d *recordingDecider) Decide(
 ) (string, error) {
 	d.calls++
 	d.state = state
-	return "b", nil
+	return d.choice, nil
 }
 
 // TestDecisionStrategyRoutesResponsesHumanInput：Responses 原生请求（无 messages、
 // 有 human input）在 decision 策略里按 chat 处理，题面 state 含 SystemPrompt 与 LatestAsk。
 func TestDecisionStrategyRoutesResponsesHumanInput(t *testing.T) {
-	d := &recordingDecider{}
+	d := &recordingDecider{choice: "complex"}
 	cands := []model.Candidate{
-		{ProviderModelID: 1, ModelID: "a"},
-		{ProviderModelID: 2, ModelID: "b"},
+		{ProviderModelID: 1, ModelID: "a", Tier: "simple"},
+		{ProviderModelID: 2, ModelID: "b", Tier: "complex"},
 	}
 	in := RouteInput{
 		Candidates: cands,
 		Request:    requestShapeForKind(map[string]any{"instructions": "be brief", "input": "hello"}, KindChat),
 		Now:        time.Now(),
 	}
-	got, err := decisionStrategy{}.Select(context.Background(), []byte(`{}`), in, StrategyDeps{Decide: d})
+	got, err := decisionStrategy{}.Select(context.Background(), tierSelectTestConfig(0), in, StrategyDeps{Decide: d})
 	if err != nil {
 		t.Fatalf("Select err = %v", err)
 	}
@@ -177,6 +178,9 @@ func TestDecisionStrategyRoutesResponsesHumanInput(t *testing.T) {
 	}
 	if got.Cause != "llm_classifier" {
 		t.Fatalf("Cause = %q, want llm_classifier", got.Cause)
+	}
+	if got.Detail["tier"] != "complex" {
+		t.Fatalf("Detail[tier] = %v, want complex", got.Detail["tier"])
 	}
 }
 
@@ -193,7 +197,7 @@ func TestDecisionStrategySkipsEmbeddingRequestWithInput(t *testing.T) {
 		Request:    requestShapeForKind(map[string]any{"input": "hello"}, KindEmbedding),
 		Now:        time.Now(),
 	}
-	got, err := decisionStrategy{}.Select(context.Background(), []byte(`{}`), in, StrategyDeps{Decide: decider})
+	got, err := decisionStrategy{}.Select(context.Background(), tierSelectTestConfig(0), in, StrategyDeps{Decide: decider})
 	if err != nil {
 		t.Fatalf("Select err = %v", err)
 	}

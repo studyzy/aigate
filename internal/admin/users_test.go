@@ -87,6 +87,7 @@ func TestCreateUser_RolesAndToken(t *testing.T) {
 func TestListUsers_NoTokenHash(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)
 	seedUser(t, store, "alice", model.RoleUser, true)
+	projID := seedProject(t, store, "hidden-project")
 
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/users", adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
@@ -96,6 +97,11 @@ func TestListUsers_NoTokenHash(t *testing.T) {
 	list := mustDecode[userListResp](t, body)
 	if len(list.Users) != 2 {
 		t.Fatalf("user list want 2 entries (including admin), got %d", len(list.Users))
+	}
+	for _, u := range list.Users {
+		if u.ID == projID || u.Type != model.UserTypeUser {
+			t.Errorf("user list should exclude project rows, got %+v", u)
+		}
 	}
 }
 
@@ -250,7 +256,7 @@ func TestUser_LastEnabledAdminGuard(t *testing.T) {
 // TestCreateUser_TypeAndHierarchyBudgets 覆盖 type 默认/显式值、project 不发放明文 token、
 // token_quota_rules 的规范化校验与三个限流/并发字段。
 func TestCreateUser_TypeAndHierarchyBudgets(t *testing.T) {
-	srv, store, adminToken := newAdminServer(t)
+	srv, _, adminToken := newAdminServer(t)
 
 	t.Run("default type is user", func(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
@@ -270,57 +276,15 @@ func TestCreateUser_TypeAndHierarchyBudgets(t *testing.T) {
 		}
 	})
 
-	t.Run("project user has no usable token", func(t *testing.T) {
+	t.Run("type=project rejected", func(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 			"username": "proj-a",
 			"type":     model.UserTypeProject,
 		})
-		assertStatus(t, status, http.StatusCreated, body)
-		got := mustDecode[userResp](t, body)
-		if got.Type != model.UserTypeProject {
-			t.Errorf("type want %q, got %q", model.UserTypeProject, got.Type)
+		assertStatus(t, status, http.StatusBadRequest, body)
+		if msg := decodeError(t, body).Error.Message; msg != "type must be user" {
+			t.Errorf("error message = %q, want %q", msg, "type must be user")
 		}
-		if got.Token != "" {
-			t.Errorf("project response should not contain plaintext token, got %q", got.Token)
-		}
-		if got.APITokenPrefix != "" {
-			t.Errorf("project response api_token_prefix want empty, got %q", got.APITokenPrefix)
-		}
-		if got.Role != model.RoleUser {
-			t.Errorf("project default role want %q, got %q", model.RoleUser, got.Role)
-		}
-		// 内部仍需落库非空随机哈希以满足 (api_token_hash, deleted_at) 唯一索引。
-		users, err := store.ListUsers(context.Background())
-		if err != nil {
-			t.Fatalf("ListUsers: %v", err)
-		}
-		var stored *model.User
-		for i := range users {
-			if users[i].ID == got.ID {
-				stored = &users[i]
-				break
-			}
-		}
-		if stored == nil {
-			t.Fatalf("project user %d missing from store", got.ID)
-		}
-		if stored.Type != model.UserTypeProject {
-			t.Errorf("stored type want %q, got %q", model.UserTypeProject, stored.Type)
-		}
-		if stored.APITokenHash == "" {
-			t.Error("stored project user missing api_token_hash")
-		}
-		if stored.APITokenPrefix != "" {
-			t.Errorf("stored project user api_token_prefix want empty, got %q", stored.APITokenPrefix)
-		}
-	})
-
-	t.Run("multiple projects share no unique-index collision", func(t *testing.T) {
-		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
-			"username": "proj-b",
-			"type":     model.UserTypeProject,
-		})
-		assertStatus(t, status, http.StatusCreated, body)
 	})
 
 	t.Run("invalid type 400", func(t *testing.T) {
@@ -423,20 +387,28 @@ func TestUpdateUser_HierarchyBudgetsAndTypeImmutable(t *testing.T) {
 		}
 	})
 
-	t.Run("type cannot be changed from project to user", func(t *testing.T) {
-		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
-			"username": "proj",
-			"type":     model.UserTypeProject,
-		})
-		assertStatus(t, status, http.StatusCreated, body)
-		projID := mustDecode[userResp](t, body).ID
+	t.Run("project rows are not reachable through the user API", func(t *testing.T) {
+		proj := createProjectAPI(t, srv, adminToken, "proj")
 
-		status, body = doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(projID), adminToken, map[string]any{
-			"type": model.UserTypeUser,
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(proj.ID), adminToken, map[string]any{
+			"username": "hijacked",
 		})
+		assertStatus(t, status, http.StatusNotFound, body)
+		if msg := decodeError(t, body).Error.Message; msg != "user not found" {
+			t.Errorf("PUT project row via user API message = %q, want %q", msg, "user not found")
+		}
+
+		status, body = doRequest(t, srv, http.MethodDelete, "/admin/users/"+itoa(proj.ID), adminToken, nil)
+		assertStatus(t, status, http.StatusNotFound, body)
+		if msg := decodeError(t, body).Error.Message; msg != "user not found" {
+			t.Errorf("DELETE project row via user API message = %q, want %q", msg, "user not found")
+		}
+
+		status, body = doRequest(t, srv, http.MethodGet, "/admin/projects", adminToken, nil)
 		assertStatus(t, status, http.StatusOK, body)
-		if got := mustDecode[userResp](t, body); got.Type != model.UserTypeProject {
-			t.Errorf("type should stay %q after update, got %q", model.UserTypeProject, got.Type)
+		kept := mustDecode[projectListResp](t, body).Projects
+		if len(kept) != 1 || kept[0].ID != proj.ID || kept[0].Name != "proj" {
+			t.Errorf("project row should stay intact, got %+v", kept)
 		}
 	})
 
@@ -488,38 +460,31 @@ func TestUpdateUser_HierarchyBudgetsAndTypeImmutable(t *testing.T) {
 	})
 }
 
-// TestRotateUser_ProjectRejected 断言 project 用户不支持 rotate，正常用户仍可 rotate。
+// TestRotateUser_ProjectRejected 断言 project 行在用户接口 rotate 上按 404 user not found 处理。
 func TestRotateUser_ProjectRejected(t *testing.T) {
 	srv, _, adminToken := newAdminServer(t)
+	proj := createProjectAPI(t, srv, adminToken, "proj-rotate")
 
-	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
-		"username": "proj-rotate",
-		"type":     model.UserTypeProject,
-	})
-	assertStatus(t, status, http.StatusCreated, body)
-	id := mustDecode[userResp](t, body).ID
-
-	status, body = doRequest(t, srv, http.MethodPost, "/admin/users/"+itoa(id)+"/rotate", adminToken, nil)
-	assertStatus(t, status, http.StatusBadRequest, body)
-	if got := decodeError(t, body).Error.Message; got != "project does not support token rotation" {
-		t.Errorf("error message = %q, want %q", got, "project does not support token rotation")
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/users/"+itoa(proj.ID)+"/rotate", adminToken, nil)
+	assertStatus(t, status, http.StatusNotFound, body)
+	if got := decodeError(t, body).Error.Message; got != "user not found" {
+		t.Errorf("error message = %q, want %q", got, "user not found")
 	}
 }
 
-// TestUser_ProjectCannotBeAdmin 断言 project 类型用户不能拥有 admin 角色：
-// 创建时拒绝，更新已有 project 用户角色为 admin 时拒绝，普通用户仍可提升为 admin。
+// TestUser_ProjectCannotBeAdmin 断言用户接口不能创建 project 行，普通用户仍可提升为 admin。
 func TestUser_ProjectCannotBeAdmin(t *testing.T) {
 	srv, _, adminToken := newAdminServer(t)
 
-	t.Run("create project admin rejected", func(t *testing.T) {
+	t.Run("user API cannot create project", func(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 			"username": "proj-admin",
 			"type":     model.UserTypeProject,
 			"role":     model.RoleAdmin,
 		})
 		assertStatus(t, status, http.StatusBadRequest, body)
-		if got := decodeError(t, body).Error.Message; got != "project user cannot have admin role" {
-			t.Errorf("error message = %q, want %q", got, "project user cannot have admin role")
+		if got := decodeError(t, body).Error.Message; got != "type must be user" {
+			t.Errorf("error message = %q, want %q", got, "type must be user")
 		}
 
 		status, body = doRequest(t, srv, http.MethodGet, "/admin/users", adminToken, nil)
@@ -527,31 +492,6 @@ func TestUser_ProjectCannotBeAdmin(t *testing.T) {
 		for _, u := range mustDecode[userListResp](t, body).Users {
 			if u.Username == "proj-admin" {
 				t.Errorf("rejected project admin should not be persisted, got %+v", u)
-			}
-		}
-	})
-
-	t.Run("update project role to admin rejected", func(t *testing.T) {
-		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
-			"username": "proj-user",
-			"type":     model.UserTypeProject,
-		})
-		assertStatus(t, status, http.StatusCreated, body)
-		id := mustDecode[userResp](t, body).ID
-
-		status, body = doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(id), adminToken, map[string]any{
-			"role": model.RoleAdmin,
-		})
-		assertStatus(t, status, http.StatusBadRequest, body)
-		if got := decodeError(t, body).Error.Message; got != "project user cannot have admin role" {
-			t.Errorf("error message = %q, want %q", got, "project user cannot have admin role")
-		}
-
-		status, body = doRequest(t, srv, http.MethodGet, "/admin/users", adminToken, nil)
-		assertStatus(t, status, http.StatusOK, body)
-		for _, u := range mustDecode[userListResp](t, body).Users {
-			if u.ID == id && u.Role != model.RoleUser {
-				t.Errorf("project user role should stay %q, got %q", model.RoleUser, u.Role)
 			}
 		}
 	})

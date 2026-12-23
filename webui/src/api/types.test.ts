@@ -30,6 +30,7 @@ const SERVICE_MODEL: ServiceModel = {
   display_name: "GPT-4o",
   description: "",
   enabled: true,
+  aliases: [],
   routing_strategy: "decision",
   routing_strategy_args: '{"decision_model_id":2}',
   context_window: 128000,
@@ -44,6 +45,7 @@ describe("TestServiceModelTypes", () => {
   it("models a downstream service model with routing fields", () => {
     // name_key 是只读派生列，数据面按它匹配；routing_strategy* 是策略私有配置。
     expect(Object.keys(SERVICE_MODEL).sort()).toEqual([
+      "aliases",
       "context_window",
       "created_at",
       "description",
@@ -101,6 +103,7 @@ describe("TestServiceModelTypes", () => {
       provider_model_id: 9,
       priority: 0,
       enabled: true,
+      tier: "",
       auto_created: false,
       created_at: "",
       updated_at: "",

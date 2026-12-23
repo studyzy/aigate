@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **117 个端点** 变成 **117 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **121 个端点** 变成 **121 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -79,11 +79,11 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 `--help` 可写为 `-h`。`self` 的两个子组 `usage`、`keys` 需要再取一级动作，因此命令名是
 三个 token（如 `self usage summary`、`self keys list`）。
 
-## 3. 命令总表（117 条）
+## 3. 命令总表（121 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
-管理面没有 `GET /admin/users/{id}`，因此不提供 `users get`。
+管理面没有 `GET /admin/users/{id}`，因此不提供 `users get`；也没有 `GET /admin/projects/{id}`，因此不提供 `projects get`。
 
 | # | 命令 | 方法 · 路径 | 示例 |
 |---|---|---|---|
@@ -204,11 +204,15 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 | 115 | `agent update` | `PUT /admin/agents/{id}` → PUT `/admin/agents/{id}` | `aigatectl agent update --id 1 --data @payload.json` |
 | 116 | `agent delete` | `DELETE /admin/agents/{id}` → DELETE `/admin/agents/{id}` | `aigatectl agent delete --id 1` |
 | 117 | `agent refresh` | `POST /admin/agents/{id}/refresh` → POST `/admin/agents/{id}/refresh` | `aigatectl agent refresh --id 1` |
+| 118 | `projects list` | `GET /admin/projects` → GET `/admin/projects` | `aigatectl projects list` |
+| 119 | `projects create` | `POST /admin/projects` → POST `/admin/projects` | `aigatectl projects create --data @payload.json` |
+| 120 | `projects update` | `PUT /admin/projects/{id}` → PUT `/admin/projects/{id}` | `aigatectl projects update --id 1 --data @payload.json` |
+| 121 | `projects delete` | `DELETE /admin/projects/{id}` → DELETE `/admin/projects/{id}` | `aigatectl projects delete --id 1` |
 
 `health` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl metrics`）：
 `health` 不需要任何凭据，`metrics` 使用 admin token；其余命令为
 `<resource> <command>` 两级（`self` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 117 条 HTTP 命令。
+不计入这 121 条 HTTP 命令。
 
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>` 与 `request-logs get --id <id>` 是字符串路径段，`calendar
@@ -322,7 +326,7 @@ cat credential.json | aigatectl credentials create --data -     # 或从 stdin �
 - `DELETE` 类命令返回 `{"ok":true}`，原样输出。
 - `create` / `rotate` 类命令响应里的 `token` 是一次性明文，只经 stdout 出现一次，
   不写日志、不缓存、不落盘；之后任何列表/详情接口都不再回显。
-- 管理面没有 `GET /admin/users/{id}`，故不提供 `users get`。
+- 管理面没有 `GET /admin/users/{id}`，故不提供 `users get`；也没有 `GET /admin/projects/{id}`，故不提供 `projects get`。
 - `health` 对应 `GET /healthz`，不需要任何凭据；`version` 是本地命令，报告的是
   **aigatectl 二进制自身**，不发请求。
 - `build-info` 对应 `GET /version`，不需要凭据，原样打印**网关**的构建信息

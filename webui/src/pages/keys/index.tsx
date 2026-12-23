@@ -10,6 +10,7 @@ import type {
   KeyServiceModelBinding,
   MCPServer,
   MCPTool,
+  Project,
   ServiceModel,
   User,
   UserGroup,
@@ -35,6 +36,7 @@ export function KeysPage() {
 
   const list = useQuery({ queryKey: ["keys"], queryFn: () => api<{ keys: ApiKey[] }>("/admin/keys") });
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<{ users: User[] }>("/admin/users") });
+  const projects = useQuery({ queryKey: ["projects"], queryFn: () => api<{ projects: Project[] }>("/admin/projects") });
   const groups = useQuery({ queryKey: ["groups"], queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups") });
 
   const remove = useApiMutation([["keys"]], (id: number) => api("/admin/keys/" + id, { method: "DELETE" }), {
@@ -50,6 +52,7 @@ export function KeysPage() {
 
   const userName = new Map<number, string>();
   (users.data?.users ?? []).forEach((u) => userName.set(u.id, u.username));
+  (projects.data?.projects ?? []).forEach((p) => userName.set(p.id, `${p.name} (${t("project.tag")})`));
   const groupName = new Map<number, string>();
   (groups.data?.user_groups ?? []).forEach((g) => groupName.set(g.id, g.name));
 
@@ -114,6 +117,7 @@ export function KeysPage() {
         <KeyDrawer
           apiKey={editing}
           users={users.data?.users ?? []}
+          projects={projects.data?.projects ?? []}
           groups={groups.data?.user_groups ?? []}
           onClose={() => {
             setCreating(false);
@@ -181,12 +185,14 @@ function limitsFromRows(rows: ModelLimitRow[]) {
 function KeyDrawer({
   apiKey,
   users,
+  projects,
   groups,
   onClose,
   onCreated,
 }: {
   apiKey: ApiKey | null;
   users: User[];
+  projects: Project[];
   groups: UserGroup[];
   onClose: () => void;
   onCreated: (token: string) => void;
@@ -293,6 +299,11 @@ function KeyDrawer({
             {users.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.username}
+              </option>
+            ))}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({t("project.tag")})
               </option>
             ))}
           </Select>

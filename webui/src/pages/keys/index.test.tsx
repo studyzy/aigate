@@ -41,10 +41,11 @@ const key = (
   name: string,
   bindings: ReturnType<typeof binding>[],
   agents: { agent_id: number; name?: string }[] = [],
+  userId = 1,
 ) => ({
   id,
   name,
-  user_id: 1,
+  user_id: userId,
   group_id: 0,
   proxy_token_prefix: "sk-abc",
   max_tokens: 0,
@@ -61,12 +62,14 @@ const keys = [
   key(3, "plain-key", [binding(2, "e2e-chat")], [{ agent_id: 2, name: "planner" }]),
   // 后端把通配绑定回显成 service_model_id=0、name="*" 的一项。
   key(7, "all-key", [binding(0, "*")]),
+  key(8, "project-key", [binding(2, "e2e-chat")], [], 2),
 ];
 
 vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string) => {
     if (path === "/admin/keys") return Promise.resolve({ keys });
     if (path === "/admin/users") return Promise.resolve({ users: [{ id: 1, username: "admin" }] });
+    if (path === "/admin/projects") return Promise.resolve({ projects: [{ id: 2, name: "Ops" }] });
     if (path === "/admin/user-groups") return Promise.resolve({ user_groups: [] });
     if (path === "/admin/service-models") return Promise.resolve({ service_models: serviceModels });
     if (path === "/admin/mcp/servers") return Promise.resolve({ mcp_servers: [] });
@@ -189,6 +192,17 @@ describe("KeysPage model bindings", () => {
 
     const row = (await screen.findByText("all-key")).closest("tr");
     expect(within(row as HTMLElement).getByText("All models")).toBeTruthy();
+  });
+
+  it("shows projects as key owners and offers them in the owner select", async () => {
+    renderPage();
+
+    const row = (await screen.findByText("project-key")).closest("tr");
+    expect(await within(row as HTMLElement).findByText("Ops (project)")).toBeTruthy();
+
+    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit key" });
+    expect(within(drawer).getByRole("option", { name: "Ops (project)" })).toBeTruthy();
   });
 });
 

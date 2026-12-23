@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"aigate/internal/httpx"
 	"aigate/internal/model"
@@ -116,6 +117,7 @@ type importServiceModel struct {
 	MaxOutputTokens         *int      `json:"max_output_tokens"`
 	SupportsImage           *bool     `json:"supports_image"`
 	EffortLevels            *[]string `json:"effort_levels"`
+	Aliases                 []string  `json:"aliases"`
 }
 
 // importTarget 是待导入的关联边；三元组 (service_model, provider, model_id)
@@ -125,6 +127,7 @@ type importTarget struct {
 	Provider     string `json:"provider"`
 	ModelID      string `json:"model_id"`
 	Priority     int    `json:"priority"`
+	Tier         string `json:"tier"`
 	Enabled      *bool  `json:"enabled"`
 }
 
@@ -192,6 +195,43 @@ type importNewProviderGroup struct {
 	providerKey string // importProviderModelKey(provider, modelID)
 }
 
+// importPlannedServiceModel 记录 dry-run 已计划但尚未落库的下游模型名与别名。
+type importPlannedServiceModel struct {
+	nameKey string
+	aliases []string
+}
+
+// importServiceModelConflict 构造与 model 层同口径的冲突错误（哨兵后缀由
+// cleanServiceModelConflict 清洗），让 payload 内部冲突与真实导入的明细文案一致。
+func importServiceModelConflict(format string, args ...any) error {
+	return fmt.Errorf("%s: %w", fmt.Sprintf(format, args...), model.ErrServiceModelConflict)
+}
+
+// plannedServiceModelAliasConflicts 对本次 dry-run 已计划的行做与
+// checkServiceModelAliasConflictsTx 同口径的命名空间校验：规范名撞已计划别名、
+// 别名撞自身规范名/已计划规范名/已计划别名。
+func plannedServiceModelAliasConflicts(
+	planned []importPlannedServiceModel, nameKey string, aliases []string,
+) error {
+	names := make(map[string]bool, len(planned))
+	existing := make(map[string]bool)
+	for _, row := range planned {
+		names[row.nameKey] = true
+		for _, alias := range row.aliases {
+			existing[model.NormalizeServiceModelName(alias)] = true
+		}
+	}
+	if existing[nameKey] {
+		return importServiceModelConflict("name %q conflicts with an existing alias", nameKey)
+	}
+	for _, alias := range aliases {
+		if key := model.NormalizeServiceModelName(alias); key == nameKey || names[key] || existing[key] {
+			return importServiceModelConflict("alias %q conflicts with an existing service model or alias", alias)
+		}
+	}
+	return nil
+}
+
 // handleImport 实现 `POST /admin/import`：一次性导入存量（分组/用户/凭据/上下游模型与边/密钥）。
 //
 // 语义要点：
@@ -215,7 +255,7 @@ func handleImport(store *model.Store) http.HandlerFunc {
 		run.importUsers(req.Users)
 		run.importCredentials(req.Credentials)
 		run.importProviderModels(req.ProviderModels)
-		run.importServiceModels(req.ServiceModels)
+		run.importServiceModels(req.ServiceModels, req.Targets)
 		run.importTargets(req.Targets)
 		run.importAutoServiceModels()
 		run.importKeys(req.Keys)
@@ -722,7 +762,45 @@ func (r *importRun) recordAutoTarget(nameKey, providerKey, ref string) {
 	r.record(importKindTarget, ref, importActionCreated, "")
 }
 
-func (r *importRun) importServiceModels(items []importServiceModel) {
+// importPlannedTargets 按下游名归一化键索引本次导入请求声明的关联边，
+// 供保存路由时按「最终目标集合」校验层级引用与默认模型（dry-run 与真实执行共用）。
+func (r *importRun) importPlannedTargets(
+	items []importServiceModel, targets []importTarget,
+) map[string][]model.AIModelTarget {
+	names := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		names[model.NormalizeServiceModelName(strings.TrimSpace(item.Name))] = struct{}{}
+	}
+	out := make(map[string][]model.AIModelTarget)
+	for _, item := range targets {
+		nameKey := model.NormalizeServiceModelName(strings.TrimSpace(item.ServiceModel))
+		if _, ok := names[nameKey]; !ok {
+			continue
+		}
+		enabled := true
+		if item.Enabled != nil {
+			enabled = *item.Enabled
+		}
+		providerKey := importProviderModelKey(strings.TrimSpace(item.Provider), strings.TrimSpace(item.ModelID))
+		upstreamID, ok := r.providerModelIDs[providerKey]
+		if !ok {
+			// 上游引用缺失的边会在 target 条目上单独报错，不参与路由聚合校验。
+			continue
+		}
+		out[nameKey] = append(out[nameKey], model.AIModelTarget{
+			// 关联边尚未落库，ID 以 0 占位；校验文案里的 id 仅用于定位。
+			UpstreamID: upstreamID,
+			Tier:       strings.TrimSpace(item.Tier),
+			Enabled:    enabled,
+		})
+	}
+	return out
+}
+
+func (r *importRun) importServiceModels(items []importServiceModel, targets []importTarget) {
+	plannedTargets := r.importPlannedTargets(items, targets)
+	// dry-run 已计划的行：与库内既有命名空间同样参与本次 payload 的冲突校验。
+	var planned []importPlannedServiceModel
 	for _, item := range items {
 		name := strings.TrimSpace(item.Name)
 		nameKey := model.NormalizeServiceModelName(name)
@@ -743,6 +821,7 @@ func (r *importRun) importServiceModels(items []importServiceModel) {
 			RoutingStrategy:         strings.TrimSpace(item.RoutingStrategy),
 			RoutingStrategyArgs:     item.RoutingStrategyArgs,
 			ClassificationFrequency: strings.TrimSpace(item.ClassificationFrequency),
+			Aliases:                 model.EncodeServiceModelAliases(item.Aliases),
 		}
 		if item.Enabled != nil {
 			m.Enabled = *item.Enabled
@@ -768,13 +847,28 @@ func (r *importRun) importServiceModels(items []importServiceModel) {
 			r.record(importKindServiceModel, name, importActionError, msg)
 			continue
 		}
+		// 配置了 tiers 的决策路由：按最终目标集合校验层级引用与默认模型。
+		if msg := validateDecisionRouteTargetsList(m.RoutingStrategyArgs, plannedTargets[nameKey]); msg != "" {
+			r.record(importKindServiceModel, name, importActionError, msg)
+			continue
+		}
 		if r.dryRun {
+			aliases := model.ParseServiceModelAliases(m.Aliases)
+			if err := r.store.CheckServiceModelAliasConflicts(r.ctx, 0, nameKey, aliases); err != nil {
+				r.record(importKindServiceModel, name, importActionError, cleanServiceModelConflict(err))
+				continue
+			}
+			if err := plannedServiceModelAliasConflicts(planned, nameKey, aliases); err != nil {
+				r.record(importKindServiceModel, name, importActionError, cleanServiceModelConflict(err))
+				continue
+			}
 			r.serviceModelIDs[nameKey] = 0
+			planned = append(planned, importPlannedServiceModel{nameKey: nameKey, aliases: aliases})
 			r.record(importKindServiceModel, name, importActionCreated, "")
 			continue
 		}
 		if err := r.store.CreateServiceModel(r.ctx, m); err != nil {
-			r.record(importKindServiceModel, name, importActionError, err.Error())
+			r.record(importKindServiceModel, name, importActionError, cleanServiceModelConflict(err))
 			continue
 		}
 		r.serviceModelIDs[nameKey] = m.ID
@@ -803,6 +897,11 @@ func (r *importRun) importTargets(items []importTarget) {
 			continue
 		}
 		ref := importTargetRef(serviceName, providerRef)
+		tier := strings.TrimSpace(item.Tier)
+		if utf8.RuneCountInString(tier) > maxTargetTierLength {
+			r.record(importKindTarget, ref, importActionError, targetTierTooLongMsg)
+			continue
+		}
 		key := importTargetKey(nameKey, providerKey)
 		if _, exists := r.targetKeys[key]; exists {
 			r.record(importKindTarget, ref, importActionSkipped, "target already exists")
@@ -817,6 +916,7 @@ func (r *importRun) importTargets(items []importTarget) {
 			RouterID:   serviceModelID,
 			UpstreamID: providerModelID,
 			Priority:   item.Priority,
+			Tier:       tier,
 			Enabled:    true,
 		}
 		if item.Enabled != nil {

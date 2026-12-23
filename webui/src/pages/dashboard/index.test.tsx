@@ -5,7 +5,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,15 +63,24 @@ vi.mock("@/lib/api", () => ({
         rows: [
           row({ user_id: 41, total_tokens: 800 }),
           row({ user_id: 99, total_tokens: 100 }),
+          row({ user_id: 55, total_tokens: 950 }),
         ],
       });
     }
     if (path === "/admin/provider-models") {
       return Promise.resolve({
         models: [
-          { id: 11, model_id: "mock-a", model_name: "Mock A", currency: "CNY" },
-          { id: 12, model_id: "mock-a", model_name: "Mock A", currency: "CNY" },
-          { id: 13, model_id: "mock-b", model_name: "Mock B", currency: "CNY" },
+          { id: 11, provider: "openai", model_id: "gpt-4o", model_name: "Mock A", currency: "CNY" },
+          { id: 12, provider: "anthropic", model_id: "claude-sonnet-4", model_name: "Mock A", currency: "CNY" },
+          { id: 13, provider: "deepseek", model_id: "deepseek-chat", model_name: "Mock B", currency: "CNY" },
+        ],
+      });
+    }
+    if (path.startsWith("/admin/usage/dashboard?") && path.includes("group_by=agent")) {
+      return Promise.resolve({
+        rows: [
+          row({ agent: "codex", total_tokens: 420 }),
+          row({ agent: "codebuddy-code", total_tokens: 120 }),
         ],
       });
     }
@@ -88,6 +97,9 @@ vi.mock("@/lib/api", () => ({
     }
     if (path === "/admin/users") {
       return Promise.resolve({ users: [{ id: 41, username: "admin" }] });
+    }
+    if (path === "/admin/projects") {
+      return Promise.resolve({ projects: [{ id: 55, name: "Gamma" }] });
     }
     return Promise.resolve({});
   }),
@@ -115,7 +127,7 @@ describe("DashboardPage", () => {
   });
 
   it("formats spend compactly and disambiguates duplicate model names", async () => {
-    renderPage();
+    const { container } = renderPage();
 
     expect((await screen.findByTestId("dashboard-cost")).textContent).toBe("¥2.2307");
     expect(screen.getByText("Service A (#11:21)")).toBeTruthy();
@@ -123,5 +135,31 @@ describe("DashboardPage", () => {
     expect(screen.getByText("Service B")).toBeTruthy();
     expect(screen.getByText("Model #99")).toBeTruthy();
     expect(screen.getByText("User #99")).toBeTruthy();
+    expect(container.querySelector('[data-brand-icon="openai"]')).toBeTruthy();
+    expect(container.querySelector('[data-brand-icon="claude"]')).toBeTruthy();
+  });
+
+  it("shows top agents with their brand icons", async () => {
+    const { container } = renderPage();
+
+    expect(await screen.findByText("Top agents")).toBeTruthy();
+    expect(screen.getByText("codex")).toBeTruthy();
+    expect(screen.getByText("codebuddy-code")).toBeTruthy();
+    expect(container.querySelector('[data-brand-icon="codex"]')).toBeTruthy();
+    expect(container.querySelector('[data-brand-icon="codebuddy"]')).toBeTruthy();
+  });
+
+  it("adds a projects KPI and top projects card while keeping projects out of top users", async () => {
+    renderPage();
+
+    expect((await screen.findByTestId("dashboard-cost")).textContent).toBe("¥2.2307");
+    expect(screen.getByText("Projects")).toBeTruthy();
+    expect(screen.getByText("Top projects")).toBeTruthy();
+    expect(screen.getByText("Gamma")).toBeTruthy();
+
+    const topUsers = screen.getByText("Top users").closest("div") as HTMLElement;
+    expect(within(topUsers).queryByText("Gamma")).toBeNull();
+    expect(within(topUsers).getByText("admin")).toBeTruthy();
+    expect(within(topUsers).getByText("User #99")).toBeTruthy();
   });
 });

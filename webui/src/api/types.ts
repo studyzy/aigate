@@ -349,6 +349,30 @@ export interface GroupInput {
   global_token_quota_rules?: string;
 }
 
+/** Project 复用 users 表 type=project 的行，Key 通过 user_id 归属项目。 */
+export interface Project {
+  id: ID;
+  name: string;
+  group_id: ID;
+  enabled: boolean;
+  token_quota_rules: string;
+  rpm_limit: number;
+  tpm_limit: number;
+  max_parallel_requests: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectInput {
+  name: string;
+  group_id: ID;
+  enabled: boolean;
+  token_quota_rules: string;
+  rpm_limit: number;
+  tpm_limit: number;
+  max_parallel_requests: number;
+}
+
 export interface Settings {
   default_token_quota_rules: string;
   global_token_quota_rules: string;
@@ -585,6 +609,13 @@ export interface RouterStrategy {
   fields: RouterStrategyField[];
 }
 
+/** 决策路由的难度层级；id 稳定用于候选边引用，name 可改。 */
+export interface RouterTier {
+  id: string;
+  name: string;
+  description?: string;
+}
+
 /**
  * ServiceModel 是下游对外模型服务（`service_models`）：稳定的对外名 + 一份路由策略配置。
  * name 只作展示；name_key 由 name 归一化派生、只读，是数据面唯一匹配键。
@@ -603,6 +634,8 @@ export interface ServiceModel {
   display_name: string;
   description: string;
   enabled: boolean;
+  /** 全局别名：客户端可用来替代对外名的其它模型名；未配置时为空数组。 */
+  aliases: string[];
   routing_strategy: string;
   /** 策略私有配置 JSON 原文，形状由策略的 Describe/ValidateConfig 决定。 */
   routing_strategy_args: string;
@@ -622,6 +655,8 @@ export interface ServiceModelInput {
   display_name?: string;
   description?: string;
   enabled?: boolean;
+  /** 逗号分隔文本解析出的别名数组；PUT 时传空数组表示清空（缺省表示不改）。 */
+  aliases?: string[];
   routing_strategy: string;
   routing_strategy_args: string;
   classification_frequency?: string;
@@ -642,6 +677,8 @@ export interface ServiceModelTarget {
   provider_model_id: ID;
   priority: number;
   enabled: boolean;
+  /** 所属层级 id；空串表示未分配（仅非 decision 策略允许）。 */
+  tier: string;
   /** 由自动创建流程生成的候选边；手工建的边为 false，且权重只存在于 routing_strategy_args。 */
   auto_created: boolean;
   created_at: string;
@@ -651,6 +688,7 @@ export interface ServiceModelTarget {
 export interface ServiceModelTargetInput {
   provider_model_id: ID;
   priority?: number;
+  tier?: string;
   enabled?: boolean;
 }
 

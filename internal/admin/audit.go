@@ -59,6 +59,7 @@ const (
 	auditResourceCredential              = "credential"
 	auditResourceAPIKey                  = "api_key"
 	auditResourceUser                    = "user"
+	auditResourceProject                 = "project"
 	auditResourceUserGroup               = "user_group"
 	auditResourceSettings                = "settings"
 	auditResourceWebhook                 = "webhook"

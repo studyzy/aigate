@@ -35,6 +35,23 @@ export async function openAutoNewService(page: Page) {
   return page.getByRole("dialog", { name: "New model service" });
 }
 
+/** DECISION_TIERS 是 decision 策略的默认层级夹具，与前端默认值对齐。 */
+export const DECISION_TIERS = [
+  { id: "simple", name: "SIMPLE", description: "" },
+  { id: "medium", name: "MEDIUM", description: "" },
+  { id: "complex", name: "COMPLEX", description: "" },
+];
+
+/** decisionArgs 拼出 decision 策略的最小合法配置（含 tiers 与 fallback_tier）。 */
+export function decisionArgs(decisionModelID: number): string {
+  return JSON.stringify({
+    decision_model_id: decisionModelID,
+    tiers: DECISION_TIERS,
+    fallback_tier: "medium",
+    default_model_id: 0,
+  });
+}
+
 /** createCredentialInDialog 在供应商抽屉里新建凭据并等待其自动勾选。 */
 export async function createCredentialInDialog(page: Page, name: string) {
   await page.getByRole("button", { name: "New credential" }).click();
@@ -84,7 +101,7 @@ export async function seed(request: APIRequestContext, suffix: string) {
       name: serviceName,
       display_name: "Mock " + suffix,
       routing_strategy: "decision",
-      routing_strategy_args: JSON.stringify({ decision_model_id: modelID }),
+      routing_strategy_args: decisionArgs(modelID),
       enabled: true,
     },
   });
@@ -93,7 +110,7 @@ export async function seed(request: APIRequestContext, suffix: string) {
 
   const target = await request.post("/admin/service-models/" + serviceModelID + "/targets", {
     headers,
-    data: { provider_model_id: modelID, priority: 0, enabled: true },
+    data: { provider_model_id: modelID, priority: 0, enabled: true, tier: "medium" },
   });
   expect(target.ok()).toBeTruthy();
 
@@ -136,7 +153,8 @@ export async function createCredential(request: APIRequestContext, name: string)
 
 /**
  * createServiceModel 建一个下游对外名并连一条候选边到给定上游模型。
- * 策略固定用 decision：它只要求 decision_model_id 非零，最适合 e2e 造数据。
+ * 策略固定用 decision：decisionArgs 会补齐必填的 decision_model_id、tiers 与 fallback_tier，
+ * 最适合 e2e 造数据。
  */
 export async function createServiceModel(
   request: APIRequestContext,
@@ -149,7 +167,7 @@ export async function createServiceModel(
       name: input.name,
       display_name: input.displayName ?? input.name,
       routing_strategy: "decision",
-      routing_strategy_args: JSON.stringify({ decision_model_id: input.providerModelID }),
+      routing_strategy_args: decisionArgs(input.providerModelID),
       enabled: true,
     },
   });
@@ -158,7 +176,7 @@ export async function createServiceModel(
 
   const target = await request.post("/admin/service-models/" + serviceModelID + "/targets", {
     headers,
-    data: { provider_model_id: input.providerModelID, priority: 0, enabled: true },
+    data: { provider_model_id: input.providerModelID, priority: 0, enabled: true, tier: "medium" },
   });
   expect(target.ok()).toBeTruthy();
   return serviceModelID;

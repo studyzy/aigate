@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **117** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **121** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **117** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **121** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -86,12 +86,13 @@ aigatectl self keys --help             # subgroup: list/get/create/update/delete
 more action token, so those command names have three tokens (e.g. `self usage summary`,
 `self keys list`).
 
-## 3. Command reference (117 commands)
+## 3. Command reference (121 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
 The command table is kept in sync with `docs/openapi.yaml`: it covers every control-plane
-endpoint one-to-one. There is no `GET /admin/users/{id}`, so no `users get` command exists.
+endpoint one-to-one. There is no `GET /admin/users/{id}`, so no `users get` command exists;
+likewise there is no `GET /admin/projects/{id}`, so no `projects get` command exists.
 
 | # | Command | Method · path | Example |
 |---|---|---|---|
@@ -212,11 +213,15 @@ endpoint one-to-one. There is no `GET /admin/users/{id}`, so no `users get` comm
 | 115 | `agent update` | `PUT /admin/agents/{id}` → PUT `/admin/agents/{id}` | `aigatectl agent update --id 1 --data @payload.json` |
 | 116 | `agent delete` | `DELETE /admin/agents/{id}` → DELETE `/admin/agents/{id}` | `aigatectl agent delete --id 1` |
 | 117 | `agent refresh` | `POST /admin/agents/{id}/refresh` → POST `/admin/agents/{id}/refresh` | `aigatectl agent refresh --id 1` |
+| 118 | `projects list` | `GET /admin/projects` → GET `/admin/projects` | `aigatectl projects list` |
+| 119 | `projects create` | `POST /admin/projects` → POST `/admin/projects` | `aigatectl projects create --data @payload.json` |
+| 120 | `projects update` | `PUT /admin/projects/{id}` → PUT `/admin/projects/{id}` | `aigatectl projects update --id 1 --data @payload.json` |
+| 121 | `projects delete` | `DELETE /admin/projects/{id}` → DELETE `/admin/projects/{id}` | `aigatectl projects delete --id 1` |
 
 `health` and `metrics` are single-token commands (`aigatectl health`, `aigatectl metrics`);
 `health` needs no credentials while `metrics` uses the admin token. Every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 117 HTTP commands.
+local commands `version` and `--help` are not counted among these 121 HTTP commands.
 
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
@@ -344,7 +349,8 @@ cat credential.json | aigatectl credentials create --data -     # or read from s
 - The `token` in `create` / `rotate` responses is a one-time plaintext value: it appears
   on stdout exactly once, is never logged, cached, or written to disk, and no list or
   detail endpoint ever echoes it again.
-- There is no `GET /admin/users/{id}`, so no `users get` command is provided.
+- There is no `GET /admin/users/{id}`, so no `users get` command is provided, and no
+  `GET /admin/projects/{id}`, so no `projects get` command is provided either.
 - `health` maps to `GET /healthz` and needs no credentials; `version` is a local command
   that issues no request.
 - `build-info` maps to `GET /version` and needs no credentials. It prints the **gateway's**

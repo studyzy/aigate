@@ -115,6 +115,11 @@ func Register(
 	m.HandleFunc("DELETE /admin/users/{id}", handleDeleteUser(store))
 	m.HandleFunc("POST /admin/users/{id}/rotate", handleRotateUser(store))
 
+	m.HandleFunc("GET /admin/projects", handleListProjects(store))
+	m.HandleFunc("POST /admin/projects", handleCreateProject(store))
+	m.HandleFunc("PUT /admin/projects/{id}", handleUpdateProject(store))
+	m.HandleFunc("DELETE /admin/projects/{id}", handleDeleteProject(store))
+
 	m.HandleFunc("POST /admin/user-groups", handleCreateGroup(store))
 	m.HandleFunc("GET /admin/user-groups", handleListGroups(store))
 	m.HandleFunc("GET /admin/user-groups/{id}", handleGetGroup(store))

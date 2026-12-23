@@ -38,6 +38,7 @@ const GROUPS: { title: MessageKey; items: { key: MessageKey; to: string }[] }[] 
     items: [
       { key: "nav.keys", to: "/keys" },
       { key: "nav.users", to: "/users" },
+      { key: "nav.projects", to: "/projects" },
       { key: "nav.groups", to: "/groups" },
     ],
   },

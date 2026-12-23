@@ -32,6 +32,26 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Added
 
+- **Global aliases for downstream service models.** `down` rows now carry an `aliases` JSON
+  string array, maintainable through `POST` / `PUT /admin/service-models` and `POST /admin/import`
+  (`service_models[].aliases`; PUT omits the field to keep it, `[]` clears it). The data plane
+  resolves a request `model` by `name_key` first, then by a normalized alias; routing, key
+  bindings, rate limits, billing, usage logs and the response `model` all keep using the canonical
+  `name`, while the request log's `model` keeps the raw name sent by the client (alias or
+  canonical) — `GET /admin/request-logs?model=<canonical-name>` does not match alias requests.
+  `GET /v1/models` lists the canonical name and each alias as separate entries with the
+  same capability fields and mode. Canonical names and aliases share one namespace (including
+  disabled rows): empty, overlong, normalized-duplicate and conflicting aliases return 400.
+  MySQL upgrades must run `sql/20261223-service-model-alias.sql` before upgrading the binary.
+- **Project management API and CLI.** New `GET/POST /admin/projects` and
+  `PUT/DELETE /admin/projects/{id}` manage the `type='project'` rows of `users` (no schema
+  change). The `Project` object exposes `id`, `name`, `group_id`, `enabled`,
+  `token_quota_rules`, `rpm_limit`, `tpm_limit`, `max_parallel_requests`, `created_at`
+  and `updated_at`; data-plane keys belong to a project through `api_keys.user_id`.
+  Projects never receive a usable token and cannot rotate. `aigatectl projects
+  list/create/update/delete` wrap the four endpoints, and the WebUI gains a Projects page
+  under Access plus a project count KPI and a Top projects ranking on the dashboard;
+  key and usage owner mappings include projects.
 - **Prometheus metrics and built-in threshold alerting.** New `GET /metrics` endpoint
   (admin token by default; `-metrics-public=true` / `AIGATE_METRICS_PUBLIC=true` opens it for
   internal scrapes) exposes nine `aigate_` metrics — requests, duration, inflight, tokens,
@@ -100,9 +120,26 @@ payloads are ignored, so existing callers keep working), from the import contrac
   list/create/discover/get/update/delete/refresh` mirrors the admin API. MySQL upgrades must run
   `sql/20261223-agent-gateway.sql`; `agent_calls` retention is controlled by
   `-agent-call-retention-days` (default 30, `0` = keep forever).
+- **Tiered `decision` routing.** The `decision` strategy config replaces `max_candidates` with
+  an ordered `tiers` list (1–32 entries of `{id, name, description}`), `fallback_tier` (a
+  declared tier `id`) and optional `default_model_id` (an upstream model id). Candidate edges
+  carry an optional `tier` label (target create/update/read and import `targets`); saving a
+  service model validates that every enabled edge names a declared tier and that
+  `default_model_id` is one of the route's edges. The decision model picks a tier (matched by
+  `id`, then `name`, both case-insensitively), the cheapest candidate in that tier's pool wins
+  (`llm_classifier`, `detail.tier`), an unknown tier or an empty pool falls back to
+  `fallback_tier` (`tier_fallback`), and a failed decision call or an empty fallback pool uses
+  `default_model` (`default_model`), otherwise `first_candidate`. A legacy config that still
+  carries `max_candidates` fails with `400` (`invalid config: unknown field "max_candidates"`),
+  and a config without `tiers` fails with `invalid config: tiers is required`. The WebUI service-model
+  routing drawer edits tiers, fallback tier, and default model in place of the flat edge table.
 
 ### Changed
 
+- **The user API no longer exposes projects.** `GET /admin/users` lists only `type=user`
+  rows; `POST /admin/users` rejects `type=project` with `400 type must be user`; and
+  update/delete/rotate return `404 user not found` when the id names a project row.
+  Project management moved to `/admin/projects`.
 - **Any `ai_model` can be a routing upstream, recursively.** Service-model candidates may now
   target another service model (`down` row) as well as a provider model (`up` row); every
   ingress family routes through the chain and the deepest candidate set now drives fallback

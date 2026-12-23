@@ -1,0 +1,210 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+
+import type { ApiKey, Project, ProjectInput, UserGroup } from "@/api/types";
+import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
+import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
+import { Table, type Column } from "@/components/ui/Table";
+import { QueryError } from "@/components/ui/QueryError";
+import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { useApiMutation } from "@/hooks/useApiMutation";
+import { useI18n } from "@/i18n";
+import { api } from "@/lib/api";
+
+export function ProjectsPage() {
+  const { t } = useI18n();
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Project | null>(null);
+  const [deleting, setDeleting] = useState<Project | null>(null);
+
+  const list = useQuery({ queryKey: ["projects"], queryFn: () => api<{ projects: Project[] }>("/admin/projects") });
+  const groups = useQuery({ queryKey: ["groups"], queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups") });
+  const keys = useQuery({ queryKey: ["keys"], queryFn: () => api<{ keys: ApiKey[] }>("/admin/keys") });
+  // 删除项目会级联删除其 Key，故同时失效 ["keys"]。
+  const remove = useApiMutation([["projects"], ["keys"]], (id: number) => api("/admin/projects/" + id, { method: "DELETE" }), {
+    onSuccess: () => setDeleting(null),
+  });
+
+  const groupName = new Map<number, string>();
+  (groups.data?.user_groups ?? []).forEach((g) => groupName.set(g.id, g.name));
+  const keyCount = new Map<number, number>();
+  (keys.data?.keys ?? []).forEach((k) => keyCount.set(k.user_id, (keyCount.get(k.user_id) ?? 0) + 1));
+
+  const columns: Column<Project>[] = [
+    { key: "name", header: t("project.name"), render: (p) => <span className="font-medium">{p.name}</span> },
+    { key: "group", header: t("project.group"), render: (p) => groupName.get(p.group_id) ?? "—" },
+    { key: "quota", header: t("key.quota"), render: (p) => p.token_quota_rules || "—" },
+    { key: "rpm", header: t("key.rpm"), render: (p) => p.rpm_limit },
+    { key: "tpm", header: t("key.tpm"), render: (p) => p.tpm_limit },
+    { key: "maxParallel", header: t("project.maxParallel"), render: (p) => p.max_parallel_requests },
+    { key: "keys", header: t("project.keys"), render: (p) => keyCount.get(p.id) ?? 0 },
+    {
+      key: "status",
+      header: t("common.enabled"),
+      render: (p) => (p.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>),
+    },
+    {
+      key: "actions",
+      header: t("common.actions"),
+      render: (p) => (
+        <div className="flex gap-1">
+          <Button variant="ghost" onClick={() => setEditing(p)}>
+            {t("common.edit")}
+          </Button>
+          <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(p)}>
+            {t("common.delete")}
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <section>
+      <PageHeader title={t("project.title")} actions={<Button onClick={() => setCreating(true)}>{t("project.new")}</Button>} />
+      {list.isError ? (
+        <QueryError error={list.error} onRetry={() => void list.refetch()} />
+      ) : list.isLoading ? (
+        <Spinner label={t("common.loading")} />
+      ) : (
+        <Table
+          columns={columns}
+          rows={list.data?.projects ?? []}
+          rowKey={(p) => p.id}
+          empty={
+            <EmptyState
+              title={t("project.emptyTitle")}
+              action={<Button onClick={() => setCreating(true)}>{t("project.new")}</Button>}
+            />
+          }
+        />
+      )}
+
+      {creating || editing ? (
+        <ProjectDrawer
+          project={editing}
+          groups={groups.data?.user_groups ?? []}
+          onClose={() => {
+            setCreating(false);
+            setEditing(null);
+          }}
+        />
+      ) : null}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        title={t("common.deleteConfirm")}
+        description={deleting?.name}
+        danger
+        busy={remove.isPending}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+      />
+    </section>
+  );
+}
+
+function ProjectDrawer({
+  project,
+  groups,
+  onClose,
+}: {
+  project: Project | null;
+  groups: UserGroup[];
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [form, setForm] = useState<ProjectInput>({
+    name: project?.name ?? "",
+    group_id: project?.group_id ?? 0,
+    enabled: project?.enabled ?? true,
+    token_quota_rules: project?.token_quota_rules ?? "",
+    rpm_limit: project?.rpm_limit ?? 0,
+    tpm_limit: project?.tpm_limit ?? 0,
+    max_parallel_requests: project?.max_parallel_requests ?? 0,
+  });
+
+  const save = useApiMutation([["projects"]], () => {
+    // 请求体严格限定为这 7 个字段，不带 id / 时间戳。
+    const payload: ProjectInput = {
+      name: form.name,
+      group_id: form.group_id,
+      enabled: form.enabled,
+      token_quota_rules: form.token_quota_rules,
+      rpm_limit: form.rpm_limit,
+      tpm_limit: form.tpm_limit,
+      max_parallel_requests: form.max_parallel_requests,
+    };
+    return api<Project>(project ? "/admin/projects/" + project.id : "/admin/projects", {
+      method: project ? "PUT" : "POST",
+      body: JSON.stringify(payload),
+    });
+  }, { onSuccess: onClose });
+
+  const set = <K extends keyof ProjectInput>(key: K, value: ProjectInput[K]) =>
+    setForm((f) => ({ ...f, [key]: value }));
+
+  return (
+    <Drawer
+      open
+      title={project ? t("project.edit") : t("project.new")}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || form.name.trim() === ""}>
+            {t("common.save")}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field label={t("project.name")}>
+          <Input value={form.name} onChange={(e) => set("name", e.target.value)} />
+        </Field>
+        <Field label={t("project.group")}>
+          <Select value={form.group_id} onChange={(e) => set("group_id", Number(e.target.value))}>
+            <option value={0}>{t("common.select")}</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
+          <span>{t("common.enabled")}</span>
+        </label>
+        <div>
+          <div className="mb-1 text-sm font-medium text-slate-700">{t("key.quota")}</div>
+          <QuotaRuleEditor value={form.token_quota_rules} onChange={(next) => set("token_quota_rules", next)} />
+        </div>
+        <div className="flex items-end gap-3">
+          <div className="flex-1">
+            <Field label={t("key.rpm")}>
+              <Input type="number" min={0} value={form.rpm_limit} onChange={(e) => set("rpm_limit", Number(e.target.value))} />
+            </Field>
+          </div>
+          <div className="flex-1">
+            <Field label={t("key.tpm")}>
+              <Input type="number" min={0} value={form.tpm_limit} onChange={(e) => set("tpm_limit", Number(e.target.value))} />
+            </Field>
+          </div>
+          <div className="flex-1">
+            <Field label={t("project.maxParallel")}>
+              <Input
+                type="number"
+                min={0}
+                value={form.max_parallel_requests}
+                onChange={(e) => set("max_parallel_requests", Number(e.target.value))}
+              />
+            </Field>
+          </div>
+        </div>
+      </div>
+    </Drawer>
+  );
+}
