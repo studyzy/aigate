@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"aigate/internal/billing"
 	"aigate/internal/model"
 	"aigate/internal/proxy"
 )
@@ -268,5 +269,135 @@ func TestRouteChatRejectsCandidateCycle(t *testing.T) {
 	}
 	if got := e.rec.Calls(); got != 0 {
 		t.Fatalf("upstream calls = %d, want 0", got)
+	}
+}
+
+// TestRouteChatThroughNestedDownCandidate：判定模型是 down 服务模型，且它自己的策略
+// 选中的候选仍是 down 服务模型，最终递归解析到 chat 叶子 up 行。
+func TestRouteChatThroughNestedDownCandidate(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, routeChatJudgeBody))
+	up := mustCreateProviderModel(t, e.store, newProviderModel("judge-nested-chat", e.upstream.URL+"/v1"))
+	inner := createServiceModel(t, e.store, "judge-inner-down", "simple-shuffle", "{}")
+	mustAddTarget(t, e.store, inner.ID, up.ID, 0)
+	outer := createServiceModel(t, e.store, "judge-outer-down", "simple-shuffle", "{}")
+	mustAddTarget(t, e.store, outer.ID, inner.ID, 0)
+
+	content, err := e.handler.RouteChat(t.Context(), 0, outer.ID, "sys", "user", time.Second)
+	if err != nil {
+		t.Fatalf("RouteChat through nested down candidates error = %v", err)
+	}
+	if content != `{"choice":"candidate-a"}` {
+		t.Fatalf("content = %q, want %q", content, `{"choice":"candidate-a"}`)
+	}
+	if got := e.rec.Calls(); got != 1 {
+		t.Fatalf("upstream calls = %d, want 1", got)
+	}
+}
+
+// TestNestedJudgeUnknownStrategyFallsBack：判定模型指向的 down 服务模型配置了未知内部策略时，
+// 判定解析返回错误，外层 llm 策略按既有不变量回退首个候选。
+func TestNestedJudgeUnknownStrategyFallsBack(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	cheap := mustCreateProviderModel(t, e.store, newProviderModel("unknown-judge-cheap", e.upstream.URL+"/v1"))
+	chosen := mustCreateProviderModel(t, e.store, newProviderModel("unknown-judge-chosen", e.upstream.URL+"/v1"))
+	judgeDown := createServiceModel(t, e.store, "judge-down-unknown-strategy", "no-such-strategy", "{}")
+	mustAddTarget(t, e.store, judgeDown.ID, chosen.ID, 0)
+	svc := createServiceModel(t, e.store, "svc-unknown-judge-strategy", "llm",
+		fmt.Sprintf(`{"llm_model_id":%d}`, judgeDown.ID))
+	mustAddTarget(t, e.store, svc.ID, cheap.ID, 0)
+	mustAddTarget(t, e.store, svc.ID, chosen.ID, 1)
+	key, _ := mustCreateKey(t, e.store, e.user.ID, 0)
+
+	h := proxy.NewHandler(e.store, e.usage, 429)
+	h.SetAutoPriceSource(billing.NewStoreSource(e.store))
+	out, err := h.Preview(ctx(), svc.ID, key.ID, map[string]any{
+		"messages": []any{map[string]any{"role": "user", "content": "please refactor"}},
+	})
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	if out.Cause != "first_candidate" {
+		t.Fatalf("Cause = %q, want first_candidate", out.Cause)
+	}
+	if out.ProviderModelID != cheap.ID {
+		t.Fatalf("ProviderModelID = %d, want %d (first candidate)", out.ProviderModelID, cheap.ID)
+	}
+}
+
+// TestNestedSlowJudgeBoundedByTimeout：外层 llm 策略的 timeout_ms 覆盖 down 判定模型的
+// 嵌套解析与其内部判定调用；内部判定很慢时，外层在期限内失败并回退首个候选。
+func TestNestedSlowJudgeBoundedByTimeout(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, llmJudgeReply))
+	slowSrv, slowRec := startUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(3 * time.Second):
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chatcmpl","object":"chat.completion","model":"slow-judge",` +
+			`"choices":[{"index":0,"message":{"role":"assistant","content":"{\"choice\":\"judge-b\"}"},` +
+			`"finish_reason":"stop"}],` +
+			`"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+	})
+	slowJudge := mustCreateProviderModel(t, e.store, newProviderModel("slow-judge", slowSrv.URL+"/v1"))
+	judgeA := mustCreateProviderModel(t, e.store, newProviderModel("judge-a", e.upstream.URL+"/v1"))
+	judgeB := mustCreateProviderModel(t, e.store, newProviderModel("judge-b", e.upstream.URL+"/v1"))
+	judgeDown := createServiceModel(t, e.store, "judge-down-slow", "llm",
+		fmt.Sprintf(`{"llm_model_id":%d,"timeout_ms":5000}`, slowJudge.ID))
+	mustAddTarget(t, e.store, judgeDown.ID, judgeA.ID, 0)
+	mustAddTarget(t, e.store, judgeDown.ID, judgeB.ID, 1)
+	cheap := mustCreateProviderModel(t, e.store, newProviderModel("slow-judge-cheap", e.upstream.URL+"/v1"))
+	chosen := mustCreateProviderModel(t, e.store, newProviderModel("chosen-model", e.upstream.URL+"/v1"))
+	svc := createServiceModel(t, e.store, "svc-slow-judge", "llm",
+		fmt.Sprintf(`{"llm_model_id":%d,"timeout_ms":50}`, judgeDown.ID))
+	mustAddTarget(t, e.store, svc.ID, cheap.ID, 0)
+	mustAddTarget(t, e.store, svc.ID, chosen.ID, 1)
+	key, _ := mustCreateKey(t, e.store, e.user.ID, 0)
+
+	h := proxy.NewHandler(e.store, e.usage, 429)
+	h.SetAutoPriceSource(billing.NewStoreSource(e.store))
+	start := time.Now()
+	out, err := h.Preview(ctx(), svc.ID, key.ID, map[string]any{
+		"messages": []any{map[string]any{"role": "user", "content": "please refactor"}},
+	})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	if out.Cause != "first_candidate" {
+		t.Fatalf("Cause = %q, want first_candidate (timeout fallback)", out.Cause)
+	}
+	if out.ProviderModelID != cheap.ID {
+		t.Fatalf("ProviderModelID = %d, want %d (first candidate)", out.ProviderModelID, cheap.ID)
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("Preview elapsed = %v, want bounded by outer timeout_ms (50ms)", elapsed)
+	}
+	if got := slowRec.Calls(); got != 1 {
+		t.Fatalf("slow nested judge calls = %d, want 1", got)
+	}
+}
+
+// TestDisabledUpJudgeKeepsProtocolErrorPrecedence：停用的 up 判定模型仍先报协议族错误，
+// 保持改造前的错误优先级；停用的 down 模型则报 disabled（覆盖见各 RejectsDisabledDown 用例）。
+func TestDisabledUpJudgeKeepsProtocolErrorPrecedence(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+
+	decisionUp := newProviderModel("disabled-decision-up", e.upstream.URL+"/v1")
+	decisionUp.Protocols = []string{model.ModelTypeDecisions}
+	decisionUp.Enabled = false
+	decisionUp = mustCreateProviderModel(t, e.store, decisionUp)
+	if _, err := e.handler.RouteChat(t.Context(), 0, decisionUp.ID, "sys", "user", time.Second); err == nil ||
+		!strings.Contains(err.Error(), wantRouteChatProtocolMsg) {
+		t.Fatalf("RouteChat(disabled non-chat up) error = %v, want %q", err, wantRouteChatProtocolMsg)
+	}
+
+	chatUp := newProviderModel("disabled-chat-up", e.upstream.URL+"/v1")
+	chatUp.Enabled = false
+	chatUp = mustCreateProviderModel(t, e.store, chatUp)
+	if _, err := e.handler.Decide(t.Context(), 0, chatUp.ID, "state",
+		[]proxy.DecisionOption{{Value: "x"}}, time.Second); err == nil ||
+		!strings.Contains(err.Error(), wantDecideProtocolMsg) {
+		t.Fatalf("Decide(disabled non-decision up) error = %v, want %q", err, wantDecideProtocolMsg)
 	}
 }

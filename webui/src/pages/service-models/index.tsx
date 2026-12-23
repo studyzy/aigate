@@ -1906,8 +1906,8 @@ function StrategyFieldInput({
   }
 
   if (field.type === "model") {
-    // model 类型指上游 provider model ID（判定模型是站点级直连，不经下游名），
-    // 下拉按字段声明的 model_mode 过滤 ai_model 行，避免手抄 ID 选错协议族。
+    // model 类型指 ai_model 行 ID：up 行按字段声明的 model_mode 过滤协议族，
+    // down 服务模型全部列出，运行时按其路由策略递归解析到匹配协议族的 up 行。
     return (
       <Field label={title} hint={description}>
         <ModelSelect

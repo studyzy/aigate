@@ -83,6 +83,14 @@ func judgeProtocolError(family string) error {
 	return errDecisionModelProtocol
 }
 
+// judgeDisabledError 按协议族返回既有的停用文案。
+func judgeDisabledError(family string) error {
+	if family == provider.FamilyChat {
+		return errRoutingChatDisabled
+	}
+	return errDecisionModelDisabled
+}
+
 // autoCause 是一次路由的判定原因，用于日志与排障。
 //
 // 多跳递归（down 候选 → 子路由 → … → up）时，路由器层报告的 cause 始终是最外层 hop 的
@@ -340,15 +348,13 @@ func (h *Handler) resolveJudgeModel(
 	if err != nil {
 		return nil, err
 	}
-	if !m.Enabled {
-		if family == provider.FamilyChat {
-			return nil, errRoutingChatDisabled
-		}
-		return nil, errDecisionModelDisabled
-	}
 	if m.IsUp() {
+		// up 行沿用既有错误优先级：先协议族，再启用状态。
 		if !provider.HasProtocolFamily(m.Protocols, family) {
 			return nil, judgeProtocolError(family)
+		}
+		if !m.Enabled {
+			return nil, judgeDisabledError(family)
 		}
 		// 上游密钥只经 credential_id 实时解密（ResolveAPIKeyForModel），不回退模型自带 key。
 		res, rerr := h.store.ResolveUpstreamByID(ctx, modelID, desiredProtocol)
@@ -363,6 +369,9 @@ func (h *Handler) resolveJudgeModel(
 	}
 	if !m.IsDown() {
 		return nil, judgeProtocolError(family)
+	}
+	if !m.Enabled {
+		return nil, judgeDisabledError(family)
 	}
 	if guard.path[modelID] {
 		return nil, model.ErrRoutingLoop
