@@ -607,6 +607,8 @@ export interface RouterStrategy {
   title: string;
   description?: string;
   fields: RouterStrategyField[];
+  /** 候选边来源：derived 表示候选边由策略配置自动派生，WebUI 应隐藏候选边编辑；缺省视作 manual。 */
+  candidate_source?: "manual" | "derived";
 }
 
 /** 决策路由的难度层级；id 稳定用于候选边引用，name 可改。 */

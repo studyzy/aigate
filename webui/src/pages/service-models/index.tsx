@@ -1123,6 +1123,7 @@ function NewServiceDrawer({
   const [postedDrafts, setPostedDrafts] = useState<Set<number>>(() => new Set());
 
   const activeStrategy = strategies.find((s) => s.name === form.routing_strategy);
+  const derivedCandidates = activeStrategy?.candidate_source === "derived";
   const decisionState =
     activeStrategy?.name === DECISION_STRATEGY ? decisionTierState(config) : null;
   const set = <K extends keyof ServiceModelInput>(key: K, value: ServiceModelInput[K]) =>
@@ -1161,21 +1162,23 @@ function NewServiceDrawer({
         // 传完整表单即可），否则用户改过的名字/描述会被静默丢弃。
         await api("/admin/service-models/" + id, { method: "PUT", body: JSON.stringify(body) });
       }
-      for (const [index, draft] of drafts.entries()) {
-        if (postedDrafts.has(index)) continue;
-        const targetBody: Record<string, unknown> = {
-          provider_model_id: draft.provider_model_id,
-          priority: draft.priority,
-          enabled: true,
-        };
-        if (decisionState) {
-          targetBody.tier = draft.tier ?? decisionState.fallbackTier;
+      if (!derivedCandidates) {
+        for (const [index, draft] of drafts.entries()) {
+          if (postedDrafts.has(index)) continue;
+          const targetBody: Record<string, unknown> = {
+            provider_model_id: draft.provider_model_id,
+            priority: draft.priority,
+            enabled: true,
+          };
+          if (decisionState) {
+            targetBody.tier = draft.tier ?? decisionState.fallbackTier;
+          }
+          await api("/admin/service-models/" + id + "/targets", {
+            method: "POST",
+            body: JSON.stringify(targetBody),
+          });
+          setPostedDrafts((prev) => new Set(prev).add(index));
         }
-        await api("/admin/service-models/" + id + "/targets", {
-          method: "POST",
-          body: JSON.stringify(targetBody),
-        });
-        setPostedDrafts((prev) => new Set(prev).add(index));
       }
       toast(t("common.saved"), "success");
       await onSaved();
@@ -1249,16 +1252,18 @@ function NewServiceDrawer({
           excludeServiceModelID={createdID}
         />
 
-        <div className="border-t border-line pt-4">
-          <div className="mb-2 text-sm font-medium text-slate-700">{t("serviceModels.candidates")}</div>
-          <TargetDraftEditor
-            drafts={drafts}
-            onChange={setDrafts}
-            excludeServiceModelID={createdID}
-            tiers={decisionState?.tiers}
-            fallbackTier={decisionState?.fallbackTier}
-          />
-        </div>
+        {!derivedCandidates ? (
+          <div className="border-t border-line pt-4">
+            <div className="mb-2 text-sm font-medium text-slate-700">{t("serviceModels.candidates")}</div>
+            <TargetDraftEditor
+              drafts={drafts}
+              onChange={setDrafts}
+              excludeServiceModelID={createdID}
+              tiers={decisionState?.tiers}
+              fallbackTier={decisionState?.fallbackTier}
+            />
+          </div>
+        ) : null}
 
         <div className="border-t border-line pt-4">
           <div className="mb-2 text-sm font-medium text-slate-700">{t("serviceModels.capabilities")}</div>
@@ -1973,6 +1978,7 @@ function RoutingDrawer({
   }
 
   const activeStrategy = strategies.find((s) => s.name === strategyName);
+  const derivedCandidates = activeStrategy?.candidate_source === "derived";
   const isDecision = strategyName === DECISION_STRATEGY;
   const decisionState = isDecision ? decisionTierState(config) : null;
   const missingRequired = missingStrategyFields(activeStrategy, config);
@@ -2026,7 +2032,7 @@ function RoutingDrawer({
           classification_frequency: frequency,
         }),
       });
-      if (patchedTargets) await refresh();
+      if (patchedTargets || derivedCandidates) await refresh();
       toast(t("common.saved"), "success");
       await onSaved();
     } catch (err) {
@@ -2290,6 +2296,8 @@ function RoutingDrawer({
               )}
               {error ? <ErrorText>{error}</ErrorText> : null}
             </>
+          ) : derivedCandidates ? (
+            <p className="text-xs text-slate-500">{t("serviceModels.candidatesDerivedHint")}</p>
           ) : (
             <>
               <p className="text-xs text-slate-500">{t("serviceModels.routingHint")}</p>
@@ -2310,7 +2318,7 @@ function RoutingDrawer({
           )}
         </div>
 
-        {!isDecision ? (
+        {!isDecision && !derivedCandidates ? (
           <div className="space-y-2 rounded-lg border border-line p-3">
             <div className="text-sm font-medium text-slate-700">{t("serviceModels.addTarget")}</div>
             <Field label={t("serviceModels.target")}>

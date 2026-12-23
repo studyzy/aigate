@@ -106,6 +106,7 @@ const STRATEGIES: RouterStrategy[] = [
     title: "Keyword routing",
     description: "",
     fields: [{ key: "rules", type: "keyword_rules", title: "Keyword rules", required: true }],
+    candidate_source: "derived",
   },
   {
     name: "llm",
@@ -660,6 +661,7 @@ describe("service model page", () => {
     renderPage();
     const dialog = await openNewDrawer("auto");
     fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "keyword" } });
+    expect(within(dialog).queryByTestId("new-target-add")).toBeNull();
     fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-keyword" } });
 
     // 第一行：英文逗号 + 中文逗号混合的关键字，两边都拆开。
@@ -692,6 +694,69 @@ describe("service model page", () => {
         { keywords: ["code"], provider_model_id: 12 },
       ]);
     });
+    expect(callBodies("/admin/service-models/77/targets", "POST")).toHaveLength(0);
+  });
+
+  it("hides candidate edge editors for a saved keyword route until the strategy changes", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "keyword",
+        routing_strategy_args: '{"rules":[{"keywords":["refund"],"provider_model_id":9}]}',
+      },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const dialog = await openRouting();
+    await within(dialog).findByTestId("keyword-rule-keywords-0");
+
+    expect(within(dialog).queryByTestId("new-target-add")).toBeNull();
+    expect(within(dialog).queryByTestId("new-target-provider")).toBeNull();
+    expect(within(dialog).queryByTestId("target-provider-9")).toBeNull();
+    expect(
+      within(dialog).getByText(
+        "Candidate upstreams are derived from the strategy config: ordered by each target's first appearance in the rules; the first rule's target is used as fallback.",
+      ),
+    ).toBeTruthy();
+
+    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), {
+      target: { value: "simple-shuffle" },
+    });
+    expect(within(dialog).getByTestId("new-target-add")).toBeTruthy();
+  });
+
+  it("saves a keyword route without posting candidate edges", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "keyword",
+        routing_strategy_args: '{"rules":[{"keywords":["refund"],"provider_model_id":9}]}',
+      },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const dialog = await openRouting();
+    await within(dialog).findByTestId("keyword-rule-keywords-0");
+    const targetsPath = "/admin/service-models/5/targets";
+    const targetGets = () =>
+      vi
+        .mocked(api)
+        .mock.calls.filter(([p, init]) => String(p) === targetsPath && !init?.method).length;
+    await waitFor(() => expect(targetGets()).toBe(1));
+    const before = targetGets();
+
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+    await waitFor(() => {
+      const puts = callBodies("/admin/service-models/5", "PUT");
+      expect(puts).toHaveLength(1);
+      const body = puts[0] as { routing_strategy: string; routing_strategy_args: string };
+      expect(body.routing_strategy).toBe("keyword");
+      expect(JSON.parse(body.routing_strategy_args)).toEqual({
+        rules: [{ keywords: ["refund"], provider_model_id: 9 }],
+      });
+    });
+    await waitFor(() => expect(targetGets()).toBeGreaterThan(before));
+    expect(callBodies(targetsPath, "POST")).toHaveLength(0);
   });
 
   it("blocks saving keyword routing until a valid rule exists", async () => {
