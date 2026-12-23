@@ -285,6 +285,8 @@ export interface ApiKey {
   bindings: KeyServiceModelBinding[];
   /** 密钥级 MCP 服务器授权；管理面列表/详情都会返回，旧服务端可能缺省。 */
   mcp_servers?: KeyMCPServerGrant[];
+  /** 密钥级 Agent 授权；管理面列表/详情都会返回，旧服务端可能缺省。 */
+  agents?: KeyAgentGrant[];
   token?: string;
 }
 
@@ -309,6 +311,8 @@ export interface KeyInput {
   bindings: BindingRequest[];
   /** 仅管理面 PUT 接受：非 nil 时全量替换授权（空数组 = 清空）。 */
   mcp_servers?: KeyMCPServerGrant[];
+  /** 仅管理面 PUT 接受：全量替换密钥级 Agent 授权（空数组 = 清空）。 */
+  agents?: KeyAgentGrant[];
 }
 
 export interface User {
@@ -790,4 +794,67 @@ export interface KeyMCPServerGrant {
   name?: string;
   prefix?: string;
   allowed_tools: string[];
+}
+
+/** 密钥级 Agent 授权；提交时只需 agent_id。 */
+export interface KeyAgentGrant {
+  agent_id: ID;
+  /** 服务端补出的只读字段。 */
+  name?: string;
+}
+
+/** Agent 卡片里的技能条目（仅列出界面需要的字段，其余原样透传）。 */
+export interface AgentSkill {
+  id?: string;
+  name?: string;
+  description?: string;
+  [key: string]: unknown;
+}
+
+/** Agent 卡片的对外视图（discover 的 public_card；其余字段原样透传）。 */
+export interface AgentCard {
+  name?: string;
+  description?: string;
+  version?: string;
+  protocolVersion?: string;
+  skills?: AgentSkill[];
+  capabilities?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** 注册的 Agent 对外表示；card 为上游卡片原始快照。 */
+export interface AgentResponse {
+  id: ID;
+  name: string;
+  description: string;
+  card_url: string;
+  jsonrpc_url: string;
+  protocol_version: string;
+  card: AgentCard;
+  card_fetched_at: string;
+  auth_mode: string;
+  credential_id: ID;
+  timeout_seconds: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Agent 创建/局部更新入参；省略字段由服务端按默认值补齐。 */
+export interface AgentInput {
+  name?: string;
+  description?: string;
+  card_url?: string;
+  auth_mode?: string;
+  credential_id?: ID;
+  timeout_seconds?: number;
+  enabled?: boolean;
+}
+
+/** 保存前探测结果：public_card 为接口地址替换成当前网关后的对外卡片。 */
+export interface AgentDiscoverResponse {
+  card: AgentCard;
+  public_card: AgentCard;
+  jsonrpc_url: string;
+  protocol_version: string;
 }

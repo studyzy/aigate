@@ -36,7 +36,12 @@ const binding = (service_model_id: number, name: string) => ({
   effort_levels: "",
 });
 
-const key = (id: number, name: string, bindings: ReturnType<typeof binding>[]) => ({
+const key = (
+  id: number,
+  name: string,
+  bindings: ReturnType<typeof binding>[],
+  agents: { agent_id: number; name?: string }[] = [],
+) => ({
   id,
   name,
   user_id: 1,
@@ -49,10 +54,11 @@ const key = (id: number, name: string, bindings: ReturnType<typeof binding>[]) =
   expired_at: null,
   bindings,
   mcp_servers: [],
+  agents,
 });
 
 const keys = [
-  key(3, "plain-key", [binding(2, "e2e-chat")]),
+  key(3, "plain-key", [binding(2, "e2e-chat")], [{ agent_id: 2, name: "planner" }]),
   // 后端把通配绑定回显成 service_model_id=0、name="*" 的一项。
   key(7, "all-key", [binding(0, "*")]),
 ];
@@ -64,6 +70,14 @@ vi.mock("@/lib/api", () => ({
     if (path === "/admin/user-groups") return Promise.resolve({ user_groups: [] });
     if (path === "/admin/service-models") return Promise.resolve({ service_models: serviceModels });
     if (path === "/admin/mcp/servers") return Promise.resolve({ mcp_servers: [] });
+    if (path === "/admin/agents") {
+      return Promise.resolve({
+        agents: [
+          { id: 1, name: "weather", enabled: true },
+          { id: 2, name: "planner", enabled: false },
+        ],
+      });
+    }
     return Promise.resolve({});
   }),
 }));
@@ -175,5 +189,56 @@ describe("KeysPage model bindings", () => {
 
     const row = (await screen.findByText("all-key")).closest("tr");
     expect(within(row as HTMLElement).getByText("All models")).toBeTruthy();
+  });
+});
+
+describe("KeysPage Agent grants", () => {
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+  });
+
+  beforeEach(() => {
+    setLang("en");
+    vi.mocked(api).mockClear();
+  });
+
+  it("loads granted agents and submits a full replacement on save", async () => {
+    renderPage();
+    const drawer = await openEditor("plain-key");
+    expect(within(drawer).getByText("Agents")).toBeTruthy();
+    const weather = (await within(drawer).findByLabelText("weather")) as HTMLInputElement;
+    expect(weather.checked).toBe(false);
+    // 既有授权默认勾选。
+    expect((within(drawer).getByLabelText("planner") as HTMLInputElement).checked).toBe(true);
+
+    fireEvent.click(weather);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi
+        .mocked(api)
+        .mock.calls.find(([path, init]) => path === "/admin/keys/3" && init?.method === "PUT");
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String(call?.[1]?.body)) as { agents: { agent_id: number }[] };
+      // 全量替换：保留既有授权并追加新勾选的 Agent。
+      expect(body.agents).toEqual([{ agent_id: 2 }, { agent_id: 1 }]);
+    });
+  });
+
+  it("does not send agents when creating a key", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "New key" }));
+    const drawer = await screen.findByRole("dialog", { name: "New key" });
+    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "fresh" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi
+        .mocked(api)
+        .mock.calls.find(([path, init]) => path === "/admin/keys" && init?.method === "POST");
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body))).not.toHaveProperty("agents");
+    });
   });
 });

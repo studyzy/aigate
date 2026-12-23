@@ -30,6 +30,7 @@ const GROUPS: { title: MessageKey; items: { key: MessageKey; to: string }[] }[] 
       { key: "nav.credentials", to: "/credentials" },
       { key: "nav.serviceModels", to: "/service-models" },
       { key: "nav.mcp", to: "/mcp" },
+      { key: "nav.agents", to: "/agents" },
     ],
   },
   {
