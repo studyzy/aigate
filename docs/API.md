@@ -3085,7 +3085,7 @@ auto-created instances look like ordinary service models in the response.
 | `PUT /admin/service-models/{id}` | Partial update; absent fields unchanged. Omitting `aliases` leaves them unchanged, `[]` clears them; invalid or conflicting alias → `400` (see "Global aliases" above). Strategy config is re-validated; normalised config is written back; a derived strategy (`keyword`) recomputes and replaces the target edges on save. |
 | `DELETE /admin/service-models/{id}` | Delete: `204`. In the same transaction clears its target edges, key bindings and `guardrail_bindings.scope=model` bindings. |
 | `GET /admin/service-models/strategies` | Available strategies and their config fields: `{"strategies": [...]}`. `503` when the data plane is not wired. |
-| `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_classifier`: for `decision`, the answer matched a tier and a candidate in its pool was picked; `tier_fallback`: for `decision`, the answer named an unknown tier or its pool was empty, so the fallback tier's pool was used; `default_model`: for `decision`, the decision call failed or the fallback pool was empty, so the configured default model was used; `detail.tier` carries the picked tier `id` for `llm_classifier`, `tier_fallback`, and `short_circuit` (not set for `default_model`); `short_circuit`: for `decision`, the request skipped the decision call and picked from the lowest tier's pool, or from the fallback tier's pool when the lowest pool was empty; `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
+| `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_classifier`: for `decision`, the answer matched a tier and a candidate in its pool was picked; `tier_fallback`: for `decision`, the answer named an unknown tier or its pool was empty, so the fallback tier's pool was used; `default_model`: for `decision`, the decision call failed or the fallback pool was empty, so the configured default model was used; `detail.tier` carries the picked tier `id` for `llm_classifier` and `tier_fallback` (not set for `default_model`); `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
 | `GET /admin/service-models/{id}/targets` | List edges: `{"targets": [...]}`. |
 | `POST /admin/service-models/{id}/targets` | Create an edge: `{"provider_model_id", "priority", "tier", "enabled"}` → `201`. `provider_model_id` may reference an `up` row or another `down` row (`ai_model.id`), but not `{id}` itself (`400 upstream model cannot be the router itself`). `tier` is trimmed and limited to 64 characters. Duplicate → `409 this upstream model is already a target`; unknown `provider_model_id` → `400 upstream model N not found`. Tier ownership is not checked here; it is checked when the owning service model is saved. Legacy `scope` / `scope_id` request fields are ignored. |
 | `PUT /admin/service-models/{id}/targets/{target_id}` | Partial update of an edge owned by service model `{id}`; a target belonging to another service model yields `404 target not found`; changing `provider_model_id` to the owning model's own id yields `400 upstream model cannot be the router itself`. `tier` is trimmed and limited to 64 characters; the empty string clears it. Declared-tier validation runs when the owning service model is saved. |
@@ -3163,28 +3163,33 @@ and have their config normalised on write.
 
 - `decision` — asks a decision-protocol model which tier a request belongs to, then picks the
   cheapest candidate in that tier's model pool. Config: `decision_model_id` (required, an
-  `ai_model.id` that must be an enabled `up` row whose `protocol_types` contains a decision
-  protocol — `openai-decisions` or `systemone`; pointing at any other row fails the decision
-  call with `decision model is not a decision-protocol model`; a disabled row fails with
-  `decision model is disabled`. It is a site-level ID that is not itself a candidate),
+  `ai_model.id` that is either an enabled `up` row whose `protocol_types` contains a decision
+  protocol — `openai-decisions` or `systemone` — or an enabled `down` service model. A `down`
+  row is resolved at runtime through that service model's own routing strategy to a leaf `up`
+  row in the decision protocol family, using the existing loop and depth guards; resolution
+  runs without a user key (no user/key admission rate limits, no routing decision cache) while
+  the call is still billed with `count_toward_quota = 0`, and `timeout_ms` covers the whole
+  resolution plus the protocol call. A disabled `up` or `down` row fails with
+  `decision model is disabled`, and an enabled `up` row whose `protocol_types` lacks a decision
+  protocol fails with `decision model is not a decision-protocol model`. A `down` row that fails
+  to resolve to a decision-protocol leaf reports the inner resolution error unchanged (for
+  example `no available upstream model for this model`, an unavailable inner strategy, or a
+  missing credential); an unknown ID returns a not-found error. It is a site-level ID that is
+  not itself a candidate),
   `tiers` (required, 1–32 entries of `{"id","name","description"}` ordered from simplest to
   hardest: `id` and `name` are trimmed, must be non-empty and at most 64 runes; `id` and
   `name` are each unique case-insensitively; `description` is trimmed, at most 500 runes
   and omitted when empty), `fallback_tier` (required; must equal a declared tier `id`),
   `default_model_id` (optional; `0` or omitted means unset; a non-zero value must match one
-  of this service model's target `provider_model_id`s), `max_short_tokens` (default `200`),
-  `max_context_tokens` (default `8000`), `max_chars` (default `8000`), `timeout_ms` (default
-  `2000`), `cooldown_seconds` (default `30`) and `short_circuit_enabled` (default `true`).
+  of this service model's target `provider_model_id`s), `max_chars` (default `8000`),
+  `timeout_ms` (default `2000`, covering the whole decision call including resolving a `down` judge model)
+  and `cooldown_seconds` (default `30`).
   The retired `max_candidates` field is rejected as an unknown field (`400 invalid config:
   unknown field "max_candidates"`), and missing `tiers` / `fallback_tier` return `invalid
   config: tiers is required` / `invalid config: fallback_tier is required`. Selection: a
-  single candidate returns `single_candidate`; a short-circuit request selects the cheapest
-  candidate in the first tier's pool (`short_circuit`, `detail.tier = <first tier id>`), else
-  the fallback tier's pool (`short_circuit`, `detail.tier = <fallback tier id>`); if
-  both pools are empty it falls back to `default_model_id` (`default_model`) when configured,
-  otherwise the strategy errors and selection uses the candidate-first `first_candidate`
-  path. A non-chat request skips the decider and returns the cheapest priced candidate (`non-chat
-  request`); otherwise the decider receives one option per tier (`value` = tier `id`;
+  single candidate returns `single_candidate`; a non-chat request skips the decider and returns
+  the cheapest priced candidate (`non-chat request`); otherwise the decider receives one option
+  per tier (`value` = tier `id`;
   description = `name`, or `name — description` when set) and its answer is trimmed, then
   matched case-insensitively by `id` first and by `name` second. A non-empty matched pool
   selects its cheapest candidate with `cause = llm_classifier` and `detail.tier = <tier id>`;
@@ -3201,13 +3206,21 @@ and have their config normalised on write.
 - `llm` — uses one configured upstream chat model to pick a target candidate directly among the
   current candidates; the prompt is sent as chat messages and asks for JSON
   `{"choice":"<candidate key>"}`; the routing call is billed but does not count toward user
-  quota. Config: `llm_model_id` (required, an `ai_model.id` that must be an enabled `up` row whose
-  `protocol_types` contains a chat protocol (`openai-completions`, `anthropic-messages` or `openai-responses`); pointing at any other row fails the
-  routing call with `routing model is not a chat-protocol model`, and a disabled row fails with
-  `routing chat model is disabled`), `max_candidates` (candidates
+  quota. Config: `llm_model_id` (required, an `ai_model.id` that is either an enabled `up` row
+  whose `protocol_types` contains a chat protocol (`openai-completions`, `anthropic-messages` or
+  `openai-responses`) or an enabled `down` service model resolved at runtime through that service
+  model's own routing strategy to a leaf `up` row in the chat protocol family using the existing
+  loop and depth guards; resolution runs without a user key (no user/key admission rate limits,
+  no routing decision cache) while the call is still billed with `count_toward_quota = 0`, and
+  `timeout_ms` covers the whole resolution plus the protocol call. A disabled `up` or `down` row
+  fails with `routing chat model is disabled`, and an enabled `up` row whose `protocol_types`
+  lacks a chat protocol fails with `routing model is not a chat-protocol model`. A `down` row that
+  fails to resolve to a chat-protocol leaf reports the inner resolution error unchanged (for
+  example `no available upstream model for this model`, an unavailable inner strategy, or a
+  missing credential); an unknown ID returns a not-found error), `max_candidates` (candidates
   beyond this are truncated by ascending price, default `8`), `max_chars` (longest request text
   sent to the routing model, truncated by rune, default `8000`), `timeout_ms` (hard deadline for
-  one routing call, default `3000`), `cooldown_seconds` (circuit cooldown after a failed call,
+  the whole routing call including resolving a `down` judge model, default `3000`), `cooldown_seconds` (circuit cooldown after a failed call,
   default `30`). Behaviour: a single candidate returns `single_candidate`; no classifiable text
   (`LatestAsk` empty, i.e. embedding / image / rerank ingresses) returns the first priced
   candidate with `cause = non-chat request`; a successful call returns `llm_route`; a failed or

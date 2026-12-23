@@ -16,7 +16,7 @@ package proxy
 // 本文件实现第一个路由策略：decision —— 用决策模型判定请求所属层级，
 // 再在该层级的模型池内比价选出最便宜且能胜任的模型。
 //
-// 行为与先前站点级 auto 伪模型一致（短路、题面、兜底语义逐条保留），
+// 行为与先前站点级 auto 伪模型一致（题面、兜底语义逐条保留），
 // 差别只在于配置来源：从 ai_model（down 行）的 routing_strategy_args 读取，
 // 候选集来自关联边而不是密钥绑定池。
 
@@ -57,26 +57,20 @@ const (
 
 // decisionConfig 是 decision 策略的配置（落库为 JSON）。
 type decisionConfig struct {
-	DecisionModelID     uint         `json:"decision_model_id"`
-	Tiers               []RouterTier `json:"tiers"`
-	FallbackTier        string       `json:"fallback_tier"`
-	DefaultModelID      uint         `json:"default_model_id"`
-	MaxShortTokens      int          `json:"max_short_tokens"`
-	MaxContextTokens    int          `json:"max_context_tokens"`
-	MaxChars            int          `json:"max_chars"`
-	TimeoutMs           int          `json:"timeout_ms"`
-	CooldownSeconds     int          `json:"cooldown_seconds"`
-	ShortCircuitEnabled bool         `json:"short_circuit_enabled"`
+	DecisionModelID uint         `json:"decision_model_id"`
+	Tiers           []RouterTier `json:"tiers"`
+	FallbackTier    string       `json:"fallback_tier"`
+	DefaultModelID  uint         `json:"default_model_id"`
+	MaxChars        int          `json:"max_chars"`
+	TimeoutMs       int          `json:"timeout_ms"`
+	CooldownSeconds int          `json:"cooldown_seconds"`
 }
 
 // decisionDefaults 与配置字段的默认值保持一致。
 var decisionDefaults = decisionConfig{
-	MaxShortTokens:      model.DefaultAutoRouterMaxShortTokens,
-	MaxContextTokens:    model.DefaultAutoRouterMaxContextTokens,
-	MaxChars:            model.DefaultAutoRouterMaxChars,
-	TimeoutMs:           model.DefaultAutoRouterTimeoutMs,
-	CooldownSeconds:     model.DefaultAutoRouterCooldownSeconds,
-	ShortCircuitEnabled: true,
+	MaxChars:        model.DefaultAutoRouterMaxChars,
+	TimeoutMs:       model.DefaultAutoRouterTimeoutMs,
+	CooldownSeconds: model.DefaultAutoRouterCooldownSeconds,
 }
 
 // parseDecisionConfig 解析配置并对缺省字段补默认值（落库前已校验过，这里只做容错读取）。
@@ -86,12 +80,6 @@ func parseDecisionConfig(raw json.RawMessage) decisionConfig {
 		return cfg
 	}
 	_ = json.Unmarshal(raw, &cfg)
-	if cfg.MaxShortTokens <= 0 {
-		cfg.MaxShortTokens = decisionDefaults.MaxShortTokens
-	}
-	if cfg.MaxContextTokens <= 0 {
-		cfg.MaxContextTokens = decisionDefaults.MaxContextTokens
-	}
 	if cfg.MaxChars <= 0 {
 		cfg.MaxChars = decisionDefaults.MaxChars
 	}
@@ -120,8 +108,9 @@ func (decisionStrategy) Describe() StrategyDescriptor {
 		Description: "Asks a decision model which tier can handle the request, then uses the cheapest candidate in that tier's pool.",
 		Fields: []StrategyConfigField{
 			{Key: "decision_model_id", Type: "model", Title: "Decision model",
-				Description: "An ai_model row whose protocol_type is a decision protocol.", Required: true,
-				ModelMode: "decisions"},
+				Description: "An enabled ai_model row whose protocol family includes a decision protocol (an up row), or an enabled service model (a down row) resolved at runtime through its own routing strategy to a decision-protocol up row.",
+				Required:    true,
+				ModelMode:   "decisions"},
 			{Key: "tiers", Type: "json", Title: "Tiers",
 				Description: "Ordered routing tiers from simplest to hardest; the decision model picks a tier by name and description, and the cheapest candidate in that tier's pool is used.",
 				Required:    true},
@@ -129,17 +118,10 @@ func (decisionStrategy) Describe() StrategyDescriptor {
 				Description: "Tier whose candidate pool is used when the decision model picks an unknown tier or a tier with no available candidates.", Required: true},
 			{Key: "default_model_id", Type: "model", Title: "Default model",
 				Description: "Last-resort upstream model used when the decision call fails (including an empty answer) or the fallback tier pool is empty; otherwise selection falls back to the first candidate.", ModelMode: "chat"},
-			{Key: "short_circuit_enabled", Type: "bool", Title: "Short-circuit simple requests",
-				Description: "Skip the decision call for short single-turn requests that hit a simple-task signal.",
-				Default:     decisionDefaults.ShortCircuitEnabled},
-			{Key: "max_short_tokens", Type: "int", Title: "Short-circuit token limit",
-				Description: "Longest estimated prompt that may be short-circuited.", Default: decisionDefaults.MaxShortTokens, Min: &min1},
-			{Key: "max_context_tokens", Type: "int", Title: "Short-circuit context limit",
-				Description: "Conversations longer than this always ask the decision model.", Default: decisionDefaults.MaxContextTokens, Min: &min1},
 			{Key: "max_chars", Type: "int", Title: "Prompt budget (chars)",
 				Description: "Longest conversation text sent to the decision model.", Default: decisionDefaults.MaxChars, Min: &min1},
 			{Key: "timeout_ms", Type: "int", Title: "Decision timeout (ms)",
-				Description: "Hard deadline for one decision call; on expiry routing uses the default model when configured, otherwise the first candidate by (priority, provider_model_id).",
+				Description: "Hard deadline for one decision call, including resolving a down service model judge through its routing strategy; on expiry routing uses the default model when configured, otherwise the first candidate by (priority, provider_model_id).",
 				Default:     decisionDefaults.TimeoutMs, Min: &min1},
 			{Key: "cooldown_seconds", Type: "int", Title: "Circuit cooldown (s)",
 				Description: "After a failed decision call, routing falls back to the default model (or first candidate) without calling the decision model for this long.",
@@ -157,8 +139,6 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 	if err := json.Unmarshal([]byte(raw), &in); err != nil {
 		return nil, fmt.Errorf("invalid config: %w", err)
 	}
-	// 从默认值出发再反序列化：bool 字段无法用「== 0」判断是否缺省，
-	// 从零值开始会让 short_circuit_enabled 的声明默认值（true）被静默改成 false。
 	cfg := decisionDefaults
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return nil, fmt.Errorf("invalid config: %w", err)
@@ -169,8 +149,7 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 	// 未知字段一律拒绝：拼错的键静默失效比报错更难查。
 	known := map[string]bool{
 		"decision_model_id": true, "tiers": true, "fallback_tier": true, "default_model_id": true,
-		"max_short_tokens": true, "max_context_tokens": true, "max_chars": true,
-		"timeout_ms": true, "cooldown_seconds": true, "short_circuit_enabled": true,
+		"max_chars": true, "timeout_ms": true, "cooldown_seconds": true,
 	}
 	for k := range in {
 		if !known[k] {
@@ -224,8 +203,7 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 		name string
 		v    int
 	}{
-		{"max_short_tokens", cfg.MaxShortTokens},
-		{"max_context_tokens", cfg.MaxContextTokens}, {"max_chars", cfg.MaxChars},
+		{"max_chars", cfg.MaxChars},
 		{"timeout_ms", cfg.TimeoutMs}, {"cooldown_seconds", cfg.CooldownSeconds},
 	} {
 		if p.v < 0 {
@@ -233,12 +211,6 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 		}
 	}
 	// 补齐默认值，使落库配置自解释（读取侧仍做容错）。
-	if cfg.MaxShortTokens == 0 {
-		cfg.MaxShortTokens = decisionDefaults.MaxShortTokens
-	}
-	if cfg.MaxContextTokens == 0 {
-		cfg.MaxContextTokens = decisionDefaults.MaxContextTokens
-	}
 	if cfg.MaxChars == 0 {
 		cfg.MaxChars = decisionDefaults.MaxChars
 	}
@@ -263,8 +235,7 @@ type pricedCandidate struct {
 	ok    bool
 }
 
-// Select 实现 Strategy：单候选 → 短路（最低层/回退层）→ 非 chat 入口 → 判定模型选层级
-// → 回退层级 → 默认模型 → 首候选兜底。
+// Select 实现 Strategy：单候选 → 非 chat 入口 → 判定模型选层级 → 回退层级 → 默认模型 → 首候选兜底。
 //
 // 返回 error 表示本策略无法给出结论（未配置决策模型、决策失败、空回答、层级不可用等），
 // 调用方按策略不变量兜底到候选集首个（见 strategy.go 的 selectCandidate）。
@@ -274,10 +245,6 @@ func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in Rout
 	// 候选只有一个：直接用它，不为一次没有选择的决定付决策费。
 	if len(in.Candidates) == 1 {
 		return RouteResult{ProviderModelID: in.Candidates[0].ProviderModelID, Cause: string(causeSingleCandidate)}, nil
-	}
-
-	if c.ShortCircuitEnabled && shouldShortCircuit(c, in.Request) {
-		return shortCircuitTier(ctx, c, in, deps)
 	}
 
 	// 非 chat 请求（嵌入等没有 messages 的入口）没有可供决策模型判断的对话文本：
@@ -400,26 +367,6 @@ func pickFromTier(ctx context.Context, candidates []model.Candidate, tierID stri
 		Detail: map[string]any{"tier": tierID}}, true, nil
 }
 
-// shortCircuitTier 处理短路命中：优先最低层（tiers 首项）模型池，空则取 fallback_tier 模型池；
-// 两级均空时按判定失败兜底（默认模型或 error）。
-func shortCircuitTier(ctx context.Context, cfg decisionConfig, in RouteInput, deps StrategyDeps) (RouteResult, error) {
-	if len(cfg.Tiers) > 0 {
-		if result, picked, err := pickFromTier(ctx, in.Candidates, cfg.Tiers[0].ID, in.Now, deps, causeShortCircuit); err != nil {
-			return RouteResult{}, err
-		} else if picked {
-			return result, nil
-		}
-	}
-	if cfg.FallbackTier != "" {
-		if result, picked, err := pickFromTier(ctx, in.Candidates, cfg.FallbackTier, in.Now, deps, causeShortCircuit); err != nil {
-			return RouteResult{}, err
-		} else if picked {
-			return result, nil
-		}
-	}
-	return defaultModelOrError(cfg, in.Candidates, errors.New("no candidate in lowest or fallback tier"))
-}
-
 // defaultModelResult 在回退层级也不可用时返回配置的默认模型；仅当该模型仍在候选集内才生效。
 func defaultModelResult(cfg decisionConfig, candidates []model.Candidate) (RouteResult, bool) {
 	if cfg.DefaultModelID == 0 {
@@ -518,29 +465,4 @@ func priceCandidates(ctx context.Context, candidates []model.Candidate, now time
 		return out[i].nanos < out[j].nanos
 	})
 	return out, nil
-}
-
-// shouldShortCircuit 判定是否可以跳过决策模型、直接选候选池里最便宜的一个。
-//
-// 六个条件全满足才短路（design §7.3）。第 6 条要求「至少命中一个简单信号」，
-// 这是刻意保守：什么都不命中的 prompt 会被「默认」判为最简档
-// 而非「有证据地」判为最简档，约一半通用流量属此类——那正是要靠决策模型兜住的一半。
-func shouldShortCircuit(cfg decisionConfig, req RequestShape) bool {
-	if req.LastUser == "" || req.MessageCount != 1 {
-		return false
-	}
-	if req.SystemPrompt != "" {
-		// 有角色设定时任务通常不是「翻译一句话」那么明摆着简单。
-		return false
-	}
-	if req.HasTools || req.HasComplexShape {
-		return false
-	}
-	if estimateTokens(req.LastUser) > cfg.MaxShortTokens {
-		return false
-	}
-	if req.TotalChars > cfg.MaxContextTokens {
-		return false
-	}
-	return hasSimpleSignal(req.LastUser)
 }

@@ -45,14 +45,8 @@ type RequestShape struct {
 	// user 文本，Responses 原生取 input 中最新非空 user 项），用于 keyword / llm 策略与
 	// Responses 决策；嵌入/生图/重排入口为空。
 	LatestAsk string
-	// TotalChars 是全部对话文本的字符数。
-	TotalChars int
 	// MessageCount 是 messages 数组长度（非 chat 入口可能是 0）。
 	MessageCount int
-	// HasTools 表示请求携带了工具定义。
-	HasTools bool
-	// HasComplexShape 表示存在多模态 content 数组或结构化输出要求。
-	HasComplexShape bool
 	// Streaming 表示请求要求流式响应（stream=true）。
 	Streaming bool
 	// TPMReserveTokens 是本次请求在 TPM 限额判定里的预留 token 数：与限流准入/强制
@@ -90,7 +84,7 @@ type RouteInput struct {
 type RouteResult struct {
 	// ProviderModelID 是选定的上游模型 ID，必须在 Candidates 内。
 	ProviderModelID uint
-	// Cause 是判定原因，写入日志与预览（如 short_circuit / llm_classifier）。
+	// Cause 是判定原因，写入日志与预览（如 llm_classifier / single_candidate）。
 	Cause string
 	// Detail 是可选的可解释信息（预览与排障用，不参与任何语义判断）。
 	Detail map[string]any

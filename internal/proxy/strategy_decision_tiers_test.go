@@ -53,16 +53,13 @@ func TestDecisionTierConfig(t *testing.T) {
 			t.Fatalf("ValidateConfig err = %v, want nil", err)
 		}
 		var norm struct {
-			DecisionModelID     uint         `json:"decision_model_id"`
-			Tiers               []RouterTier `json:"tiers"`
-			FallbackTier        string       `json:"fallback_tier"`
-			DefaultModelID      uint         `json:"default_model_id"`
-			ShortCircuitEnabled bool         `json:"short_circuit_enabled"`
-			MaxShortTokens      int          `json:"max_short_tokens"`
-			MaxContextTokens    int          `json:"max_context_tokens"`
-			MaxChars            int          `json:"max_chars"`
-			TimeoutMs           int          `json:"timeout_ms"`
-			CooldownSeconds     int          `json:"cooldown_seconds"`
+			DecisionModelID uint         `json:"decision_model_id"`
+			Tiers           []RouterTier `json:"tiers"`
+			FallbackTier    string       `json:"fallback_tier"`
+			DefaultModelID  uint         `json:"default_model_id"`
+			MaxChars        int          `json:"max_chars"`
+			TimeoutMs       int          `json:"timeout_ms"`
+			CooldownSeconds int          `json:"cooldown_seconds"`
 		}
 		if err := json.Unmarshal(got, &norm); err != nil {
 			t.Fatalf("unmarshal normalized config: %v", err)
@@ -87,10 +84,7 @@ func TestDecisionTierConfig(t *testing.T) {
 		if strings.Contains(string(got), `"description":""`) {
 			t.Errorf("normalized config should omit empty description: %s", got)
 		}
-		if norm.ShortCircuitEnabled != decisionDefaults.ShortCircuitEnabled ||
-			norm.MaxShortTokens != decisionDefaults.MaxShortTokens ||
-			norm.MaxContextTokens != decisionDefaults.MaxContextTokens ||
-			norm.MaxChars != decisionDefaults.MaxChars ||
+		if norm.MaxChars != decisionDefaults.MaxChars ||
 			norm.TimeoutMs != decisionDefaults.TimeoutMs ||
 			norm.CooldownSeconds != decisionDefaults.CooldownSeconds {
 			t.Errorf("numeric defaults not filled: %s", got)

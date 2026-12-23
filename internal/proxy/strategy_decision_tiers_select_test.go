@@ -65,10 +65,6 @@ func tierSelectRequest() RequestShape {
 	return RequestShape{LastUser: "please reason about this distributed system", MessageCount: 2}
 }
 
-func tierShortCircuitRequest() RequestShape {
-	return RequestShape{LastUser: "translate this", MessageCount: 1}
-}
-
 // TestDecisionTierSelectOptionsAndChoice 断言下发给判定模型的选项（id、名称+说明、顺序）
 // 以及判定选 complex 时在 complex 池内比价，未分配层级的候选不进入模型池。
 func TestDecisionTierSelectOptionsAndChoice(t *testing.T) {
@@ -326,93 +322,6 @@ func TestDecisionTierSelectFallbackErrorToSelectCandidate(t *testing.T) {
 	}
 }
 
-// TestDecisionTierSelectShortCircuit 断言短路在最低层模型池内选最便宜者；最低层为空时用回退层，
-// 两级均空时走默认模型兜底。
-func TestDecisionTierSelectShortCircuit(t *testing.T) {
-	t.Run("picks cheapest in lowest tier", func(t *testing.T) {
-		decider := &tierSelectDecider{}
-		cands := []model.Candidate{
-			{ProviderModelID: 1, Tier: "complex"},
-			{ProviderModelID: 2, Tier: "simple"},
-			{ProviderModelID: 3, Tier: ""},
-			{ProviderModelID: 4, Tier: "simple"},
-		}
-		deps := StrategyDeps{
-			Decide: decider,
-			Prices: staticPrices{nanos: map[uint]int64{
-				1: 100,
-				2: 9_000_000,
-				3: 50,
-				4: 1_000_000,
-			}},
-		}
-		got, err := decisionStrategy{}.Select(context.Background(), tierSelectTestConfig(0),
-			RouteInput{Candidates: cands, Request: tierShortCircuitRequest(), Now: costNow}, deps)
-		if err != nil {
-			t.Fatalf("Select err = %v", err)
-		}
-		if got.ProviderModelID != 4 {
-			t.Fatalf("ProviderModelID = %d, want 4 (cheapest in lowest tier)", got.ProviderModelID)
-		}
-		if got.Cause != string(causeShortCircuit) {
-			t.Fatalf("Cause = %q, want short_circuit", got.Cause)
-		}
-		if got.Detail["tier"] != "simple" {
-			t.Fatalf("Detail.tier = %v, want simple", got.Detail["tier"])
-		}
-		if decider.calls != 0 {
-			t.Fatalf("decider calls = %d, want 0 when short-circuiting", decider.calls)
-		}
-	})
-
-	t.Run("lowest tier empty uses fallback tier", func(t *testing.T) {
-		decider := &tierSelectDecider{}
-		cands := []model.Candidate{
-			{ProviderModelID: 1, Tier: "medium"},
-			{ProviderModelID: 2, Tier: "medium"},
-			{ProviderModelID: 3, Tier: "complex"},
-		}
-		deps := StrategyDeps{
-			Decide: decider,
-			Prices: staticPrices{nanos: map[uint]int64{1: 5_000_000, 2: 1_000_000, 3: 100}},
-		}
-		got, err := decisionStrategy{}.Select(context.Background(), tierSelectTestConfig(0),
-			RouteInput{Candidates: cands, Request: tierShortCircuitRequest(), Now: costNow}, deps)
-		if err != nil {
-			t.Fatalf("Select err = %v", err)
-		}
-		if got.ProviderModelID != 2 || got.Cause != string(causeShortCircuit) {
-			t.Fatalf("result = %+v, want id=2 cause=short_circuit", got)
-		}
-		if got.Detail["tier"] != "medium" {
-			t.Fatalf("Detail.tier = %v, want medium", got.Detail["tier"])
-		}
-		if decider.calls != 0 {
-			t.Fatalf("decider calls = %d, want 0 when short-circuiting", decider.calls)
-		}
-	})
-
-	t.Run("both tiers empty uses default model", func(t *testing.T) {
-		decider := &tierSelectDecider{}
-		cands := []model.Candidate{
-			{ProviderModelID: 5, Tier: "complex"},
-			{ProviderModelID: 1, Tier: ""},
-		}
-		deps := StrategyDeps{Decide: decider}
-		got, err := decisionStrategy{}.Select(context.Background(), tierSelectTestConfig(5),
-			RouteInput{Candidates: cands, Request: tierShortCircuitRequest(), Now: costNow}, deps)
-		if err != nil {
-			t.Fatalf("Select err = %v", err)
-		}
-		if got.ProviderModelID != 5 || got.Cause != string(causeDefaultModel) {
-			t.Fatalf("result = %+v, want id=5 cause=default_model", got)
-		}
-		if decider.calls != 0 {
-			t.Fatalf("decider calls = %d, want 0", decider.calls)
-		}
-	})
-}
-
 // TestDecisionTierSelectUnassignedExcludedFromPools 断言未分配层级的候选不会进入任何模型池。
 func TestDecisionTierSelectUnassignedExcludedFromPools(t *testing.T) {
 	t.Run("decision path", func(t *testing.T) {
@@ -458,48 +367,6 @@ func TestDecisionTierSelectUnassignedExcludedFromPools(t *testing.T) {
 		}
 	})
 
-	t.Run("short-circuit path", func(t *testing.T) {
-		decider := &tierSelectDecider{}
-		cands := []model.Candidate{
-			{ProviderModelID: 1, Tier: ""},
-			{ProviderModelID: 2, Tier: "unknown-tier"},
-		}
-		deps := StrategyDeps{Decide: decider}
-		got, err := (decisionStrategy{}).Select(context.Background(), tierSelectTestConfig(0),
-			RouteInput{Candidates: cands, Request: tierShortCircuitRequest(), Now: costNow}, deps)
-		if err == nil {
-			t.Fatal("Select error = nil, want error when no candidate belongs to lowest or fallback tier")
-		}
-		if got.ProviderModelID != 0 || got.Cause != "" {
-			t.Fatalf("result = %+v, want zero result when no candidate belongs to lowest or fallback tier", got)
-		}
-		if decider.calls != 0 {
-			t.Fatalf("decider calls = %d, want 0", decider.calls)
-		}
-	})
-
-	t.Run("short-circuit path ignores cheaper unassigned candidate", func(t *testing.T) {
-		decider := &tierSelectDecider{}
-		cands := []model.Candidate{
-			{ProviderModelID: 1, Tier: ""},
-			{ProviderModelID: 2, Tier: "simple"},
-		}
-		deps := StrategyDeps{
-			Decide: decider,
-			Prices: staticPrices{nanos: map[uint]int64{1: 100, 2: 9_000_000}},
-		}
-		got, err := (decisionStrategy{}).Select(context.Background(), tierSelectTestConfig(0),
-			RouteInput{Candidates: cands, Request: tierShortCircuitRequest(), Now: costNow}, deps)
-		if err != nil {
-			t.Fatalf("Select err = %v", err)
-		}
-		if got.ProviderModelID != 2 || got.Cause != string(causeShortCircuit) {
-			t.Fatalf("result = %+v, want id=2 cause=short_circuit", got)
-		}
-		if got.Detail["tier"] != "simple" {
-			t.Fatalf("Detail.tier = %v, want simple", got.Detail["tier"])
-		}
-	})
 }
 
 // TestDecisionTierSelectSingleCandidateSkipsDecider 断言单候选早于层级逻辑直接返回。

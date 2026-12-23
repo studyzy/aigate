@@ -59,7 +59,7 @@ func (stubStrategies) ValidateConfig(ctx context.Context, strategy, raw string) 
 		return nil, err
 	}
 	known := map[string]bool{
-		"decision_model_id": true, "max_candidates": true, "short_circuit_enabled": true,
+		"decision_model_id": true, "max_candidates": true,
 		"tiers": true, "fallback_tier": true, "default_model_id": true,
 	}
 	for k := range cfg {
