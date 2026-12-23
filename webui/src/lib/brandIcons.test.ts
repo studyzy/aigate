@@ -20,6 +20,12 @@ describe("resolveAgentIcon", () => {
     expect(resolveAgentIcon("github-copilot").key).toBe("github-copilot");
   });
 
+  it("maps Pi agent variants to the Pi icon", () => {
+    expect(resolveAgentIcon("pi").key).toBe("pi");
+    expect(resolveAgentIcon("PI").key).toBe("pi");
+    expect(resolveAgentIcon("pi-ai").key).toBe("pi");
+  });
+
   it("falls back to the generic agent icon", () => {
     expect(resolveAgentIcon("").key).toBe("generic-agent");
     expect(resolveAgentIcon(undefined).key).toBe("generic-agent");
