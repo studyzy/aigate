@@ -1,16 +1,7 @@
 import { Button, Field, Input, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { QuotaRule } from "@/api/types";
-
-function parse(raw: string): QuotaRule[] {
-  if (!raw.trim()) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as QuotaRule[]) : [];
-  } catch {
-    return [];
-  }
-}
+import { parseQuotaRules } from "@/lib/quotaRules";
 
 function toISO(seconds?: number): string {
   if (!seconds) return "";
@@ -23,16 +14,32 @@ function fromISO(value: string): number | undefined {
 }
 
 /** QuotaRuleEditor 用「窗口 + 阈值」行式编辑配额规则，产出 API 需要的 JSON 文本。 */
-export function QuotaRuleEditor({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+export function QuotaRuleEditor({
+  value,
+  onChange,
+  detailed = false,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  detailed?: boolean;
+}) {
   const { t } = useI18n();
-  const rules = parse(value);
+  const rules = parseQuotaRules(value) ?? [];
 
   function commit(next: QuotaRule[]) {
     onChange(next.length === 0 ? "" : JSON.stringify(next));
   }
 
   function update(index: number, patch: Partial<QuotaRule>) {
-    commit(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
+    commit(
+      rules.map((rule, i) => {
+        if (i !== index) return rule;
+        const merged = { ...rule, ...patch };
+        if (!merged.unit || merged.unit === "token") delete merged.unit;
+        if (merged.soft_limit === undefined) delete merged.soft_limit;
+        return merged;
+      }),
+    );
   }
 
   return (
@@ -52,10 +59,23 @@ export function QuotaRuleEditor({ value, onChange }: { value: string; onChange: 
                 <option value="custom">{t("quota.mode.custom")}</option>
               </Select>
             </Field>
+            {detailed ? (
+              <Field label={t("quota.unit")}>
+                <Select
+                  value={rule.unit ?? "token"}
+                  onChange={(e) =>
+                    update(index, { unit: e.target.value === "cost" ? "cost" : undefined })
+                  }
+                >
+                  <option value="token">{t("quota.unit.token")}</option>
+                  <option value="cost">{t("quota.unit.cost")}</option>
+                </Select>
+              </Field>
+            ) : null}
             <Field label={t("quota.limit")}>
               <Input
                 type="number"
-                min={0}
+                min={detailed ? -1 : 0}
                 value={rule.limit}
                 onChange={(e) => update(index, { limit: Number(e.target.value) })}
               />
@@ -66,6 +86,20 @@ export function QuotaRuleEditor({ value, onChange }: { value: string; onChange: 
               </Button>
             </div>
           </div>
+          {detailed ? (
+            <Field label={t("quota.softLimit")} hint={t("quota.softLimitHint")}>
+              <Input
+                type="number"
+                min={0}
+                value={rule.soft_limit ?? ""}
+                onChange={(e) =>
+                  update(index, {
+                    soft_limit: e.target.value === "" ? undefined : Number(e.target.value),
+                  } as Partial<QuotaRule>)
+                }
+              />
+            </Field>
+          ) : null}
           {rule.mode === "custom" ? (
             <div className="flex gap-2">
               <Field label={t("quota.start")}>
