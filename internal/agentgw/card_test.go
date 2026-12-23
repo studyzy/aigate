@@ -392,10 +392,10 @@ func TestRewriteCardV1(t *testing.T) {
 	if got["supportsAuthenticatedExtendedCard"] != false {
 		t.Errorf("supportsAuthenticatedExtendedCard = %#v, want false", got["supportsAuthenticatedExtendedCard"])
 	}
-	if want := map[string]any{"AIGatewayKey": map[string]any{"type": "http", "scheme": "bearer"}}; !reflect.DeepEqual(got["securitySchemes"], want) {
+	if want := map[string]any{"AIGateApiKey": map[string]any{"type": "http", "scheme": "bearer"}}; !reflect.DeepEqual(got["securitySchemes"], want) {
 		t.Errorf("securitySchemes = %#v, want %#v", got["securitySchemes"], want)
 	}
-	if want := []any{map[string]any{"AIGatewayKey": []any{}}}; !reflect.DeepEqual(got["security"], want) {
+	if want := []any{map[string]any{"AIGateApiKey": []any{}}}; !reflect.DeepEqual(got["security"], want) {
 		t.Errorf("security = %#v, want %#v", got["security"], want)
 	}
 	for _, key := range []string{"name", "version", "protocolVersion", "skills", "provider", "documentationUrl"} {
@@ -467,10 +467,10 @@ func TestRewriteCardV03(t *testing.T) {
 	if got["description"] != "upstream description" {
 		t.Errorf("description = %#v, want preserved", got["description"])
 	}
-	if want := map[string]any{"AIGatewayKey": map[string]any{"type": "http", "scheme": "bearer"}}; !reflect.DeepEqual(got["securitySchemes"], want) {
+	if want := map[string]any{"AIGateApiKey": map[string]any{"type": "http", "scheme": "bearer"}}; !reflect.DeepEqual(got["securitySchemes"], want) {
 		t.Errorf("securitySchemes = %#v, want %#v", got["securitySchemes"], want)
 	}
-	if want := []any{map[string]any{"AIGatewayKey": []any{}}}; !reflect.DeepEqual(got["security"], want) {
+	if want := []any{map[string]any{"AIGateApiKey": []any{}}}; !reflect.DeepEqual(got["security"], want) {
 		t.Errorf("security = %#v, want %#v", got["security"], want)
 	}
 	if s := string(out); strings.Contains(s, "upstream.example.test") {

@@ -350,8 +350,8 @@ func RewriteCard(card json.RawMessage, gatewayBase, name, description, protocolV
 	if _, ok := fields["supportsAuthenticatedExtendedCard"]; ok {
 		fields["supportsAuthenticatedExtendedCard"] = json.RawMessage("false")
 	}
-	fields["securitySchemes"] = json.RawMessage(`{"AIGatewayKey":{"type":"http","scheme":"bearer"}}`)
-	fields["security"] = json.RawMessage(`[{"AIGatewayKey":[]}]`)
+	fields["securitySchemes"] = json.RawMessage(`{"AIGateApiKey":{"type":"http","scheme":"bearer"}}`)
+	fields["security"] = json.RawMessage(`[{"AIGateApiKey":[]}]`)
 
 	out, err := json.Marshal(fields)
 	if err != nil {
