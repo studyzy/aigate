@@ -239,8 +239,6 @@ describe("service model page", () => {
         id: 21,
         service_model_id: 5,
         provider_model_id: 9,
-        scope: "global",
-        scope_id: 0,
         priority: 0,
         enabled: true,
         auto_created: false,
@@ -858,7 +856,7 @@ describe("service model page", () => {
     await waitFor(() => {
       const calls = callBodies("/admin/service-models/5/targets", "POST");
       expect(calls).toHaveLength(1);
-      expect(calls[0]).toEqual({ provider_model_id: 9, scope: "global", scope_id: 0, priority: 0, enabled: true });
+      expect(calls[0]).toEqual({ provider_model_id: 9, priority: 0, enabled: true });
       expect(calls[0]).not.toHaveProperty("weight");
     });
   });
@@ -904,28 +902,18 @@ describe("service model page", () => {
     });
   });
 
-  it("does not narrow a global edge until a scope id is supplied", async () => {
+  it("hides scope controls on target rows and new-target form", async () => {
     renderPage();
     const dialog = await openRouting();
-    const scope = (await within(dialog).findByTestId("target-scope-21")) as HTMLSelectElement;
-    expect(scope.value).toBe("global");
-    // global 边的 scope_id 输入留空（不是 0）。
-    expect((within(dialog).getByTestId("target-scope-id-21") as HTMLInputElement).value).toBe("");
-    // 没有 ID 时更具体的作用域不可选：只发 { scope } 会被旧的 0 判成非法。
-    expect((scope.querySelector('option[value="key"]') as HTMLOptionElement).disabled).toBe(true);
-
-    fireEvent.change(within(dialog).getByTestId("target-scope-id-21"), { target: { value: "42" } });
-    expect((scope.querySelector('option[value="key"]') as HTMLOptionElement).disabled).toBe(false);
-    fireEvent.change(scope, { target: { value: "key" } });
-
-    // 一次成对 PUT：scope 与 scope_id 同时下发，后端不会用旧 0 兜底。
-    await waitFor(() => {
-      const bodies = putCalls(21);
-      expect(bodies.at(-1)).toEqual({ scope: "key", scope_id: 42 });
-    });
+    await within(dialog).findByTestId("target-provider-9");
+    expect(within(dialog).queryByTestId(/^target-scope-/)).toBeNull();
+    expect(within(dialog).queryByTestId("new-target-scope")).toBeNull();
+    expect(within(dialog).queryByTestId("new-target-scope-id")).toBeNull();
+    expect(within(dialog).getByTestId("target-priority-21")).toBeTruthy();
+    expect(within(dialog).getByTestId("new-target-priority")).toBeTruthy();
   });
 
-  it("writes a numeric field only once when editing ends", async () => {
+  it("writes the priority only once when editing ends", async () => {
     renderPage();
     const dialog = await openRouting();
     const priority = (await within(dialog).findByTestId("target-priority-21")) as HTMLInputElement;
@@ -939,31 +927,15 @@ describe("service model page", () => {
     await waitFor(() => expect(putCalls(21)).toEqual([{ priority: 12 }]));
   });
 
-  it("does not PUT when the scope id box is cleared", async () => {
-    TARGETS = [{ ...TARGETS[0], scope: "key", scope_id: 7 }];
-    renderPage();
-    const dialog = await openRouting();
-    const scopeID = (await within(dialog).findByTestId("target-scope-id-21")) as HTMLInputElement;
-    expect(scopeID.value).toBe("7");
-
-    // 清空后失焦：空串不是 0，绝不能发出一个必然非法的请求；输入框回滚到真值。
-    fireEvent.change(scopeID, { target: { value: "" } });
-    fireEvent.blur(scopeID);
-    expect(putCalls(21)).toHaveLength(0);
-    await waitFor(() => expect(scopeID.value).toBe("7"));
-  });
-
   it("posts the service model first, then each candidate edge draft in order", async () => {
     renderPage();
     const dialog = await openNewDrawer();
     fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-edges" } });
 
-    // 新建抽屉里的候选边上内存草稿：加两条，分别配作用域与优先级。
+    // 新建抽屉里的候选边上内存草稿：加两条，分别配优先级。
     const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
     await waitFor(() => expect(select.querySelector('option[value="9"]')).toBeTruthy());
     fireEvent.change(select, { target: { value: "9" } });
-    fireEvent.change(within(dialog).getByTestId("new-target-scope"), { target: { value: "key" } });
-    fireEvent.change(within(dialog).getByTestId("new-target-scope-id"), { target: { value: "7" } });
     fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "5" } });
     fireEvent.click(within(dialog).getByTestId("new-target-add"));
     expect(callBodies("/admin/service-models/77/targets", "POST")).toHaveLength(0);
@@ -983,8 +955,8 @@ describe("service model page", () => {
       expect(posted).toHaveLength(1);
       const targets = callBodies("/admin/service-models/77/targets", "POST");
       expect(targets).toEqual([
-        { provider_model_id: 9, scope: "key", scope_id: 7, priority: 5, enabled: true },
-        { provider_model_id: 9, scope: "global", scope_id: 0, priority: 1, enabled: true },
+        { provider_model_id: 9, priority: 5, enabled: true },
+        { provider_model_id: 9, priority: 1, enabled: true },
       ]);
     });
     // 创建服务在前，逐条建边在后。
@@ -1003,9 +975,9 @@ describe("service model page", () => {
     let failing = true;
     mocked.mockImplementation(((path: string, init?: { method?: string; body?: string }) => {
       if (String(path) === "/admin/service-models/77/targets" && init?.method === "POST") {
-        const body = JSON.parse(String(init?.body ?? "{}")) as { scope: string };
-        // 第二条边（global）先失败：第一条（key 作用域）已成功 POST，重试时不得再发。
-        if (failing && body.scope === "global") return Promise.reject(new Error("target exploded"));
+        const body = JSON.parse(String(init?.body ?? "{}")) as { priority: number };
+        // 第二条边（priority 1）先失败：第一条（priority 5）已成功 POST，重试时不得再发。
+        if (failing && body.priority === 1) return Promise.reject(new Error("target exploded"));
       }
       return original?.(path, init);
     }) as never);
@@ -1015,14 +987,13 @@ describe("service model page", () => {
       fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-fail" } });
       const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
       await waitFor(() => expect(select.querySelector('option[value="9"]')).toBeTruthy());
-      // 第一条：key 作用域。第二条：global。
+      // 第一条：priority 5。第二条：priority 1。
       fireEvent.change(select, { target: { value: "9" } });
-      fireEvent.change(within(dialog).getByTestId("new-target-scope"), { target: { value: "key" } });
-      fireEvent.change(within(dialog).getByTestId("new-target-scope-id"), { target: { value: "7" } });
+      fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "5" } });
       fireEvent.click(within(dialog).getByTestId("new-target-add"));
       await waitFor(() => expect(within(dialog).getByTestId("new-target-row-0")).toBeTruthy());
       fireEvent.change(select, { target: { value: "9" } });
-      fireEvent.change(within(dialog).getByTestId("new-target-scope"), { target: { value: "global" } });
+      fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "1" } });
       fireEvent.click(within(dialog).getByTestId("new-target-add"));
       await waitFor(() => expect(within(dialog).getByTestId("new-target-row-1")).toBeTruthy());
       fireEvent.click(within(dialog).getByTestId("service-model-save"));
@@ -1048,8 +1019,8 @@ describe("service model page", () => {
       await waitFor(() => {
         const posts = callBodies("/admin/service-models/77/targets", "POST");
         expect(posts).toHaveLength(3);
-        expect(posts.filter((b) => b.scope === "key")).toHaveLength(1);
-        expect(posts.filter((b) => b.scope === "global")).toHaveLength(2);
+        expect(posts.filter((b) => b.priority === 5)).toHaveLength(1);
+        expect(posts.filter((b) => b.priority === 1)).toHaveLength(2);
       });
       // 服务只 POST 一次；第二次保存用 PUT 带上改动，不再 POST 服务。
       expect(callBodies("/admin/service-models", "POST")).toHaveLength(1);
@@ -1211,10 +1182,10 @@ describe("service model page", () => {
       UPSTREAM,
       { ...UPSTREAM, id: 12, model_id: "gpt-4o-mini", model_name: "GPT-4o mini", credential_id: 1 },
     ];
-    // 同一 provider_model_id 两条作用域边 → 只画一张卡；12 未配置权重 → default_weight 2。
+    // 同一 provider_model_id 两条边 → 只画一张卡；12 未配置权重 → default_weight 2。
     TARGETS = [
       TARGETS[0],
-      { ...TARGETS[0], id: 22, scope: "key", scope_id: 7 },
+      { ...TARGETS[0], id: 22 },
       { ...TARGETS[0], id: 23, provider_model_id: 12 },
     ];
     renderPage();

@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Credential,
   ProviderModel,
-  RouterScope,
   RouterStrategy,
   RouterStrategyField,
   ServiceModel,
@@ -30,18 +29,6 @@ import {
   strategyFieldTitle,
   strategyTitle,
 } from "./strategyI18n";
-
-// SCOPES 与后端 model.ValidRouterScope 对齐；顺序即匹配优先级（具体 → 宽泛）。
-const SCOPES: RouterScope[] = ["key", "user", "group", "global"];
-
-// SCOPE_LABEL 是作用域到文案 key 的显式映射：t() 只接受字面量 key，
-// 拼接字符串会绕过类型检查，漏译在编译期就发现不了。
-const SCOPE_LABEL = {
-  key: "scope.key",
-  user: "scope.user",
-  group: "scope.group",
-  global: "scope.global",
-} as const;
 
 // EFFORT_OPTIONS 是 reasoning_effort 的可选等级（升序）；与后端 model.effortLevelLadder 同口径。
 const EFFORT_OPTIONS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -211,21 +198,6 @@ function strategyArgs(strategy: RouterStrategy | undefined, config: Record<strin
     out[f.key] = parsed;
   }
   return out;
-}
-
-/**
- * parseScopeID 解析作用域 ID 输入：空串与非法值都返回 null（表示「尚未给出」）。
- *
- * 必须区分「空」与 0：后端把作用域与库里的旧 scope_id 合并后统一走
- * NormalizeRouterScope，scope=key 配 scope_id=0 会被判非法。前端因此不能把
- * 空输入强转成 0，否则清空输入框就会发出一个必然失败的 PUT。
- */
-function parseScopeID(raw: string): number | null {
-  const text = raw.trim();
-  if (text === "") return null;
-  const value = Number(text);
-  if (!Number.isSafeInteger(value) || value <= 0) return null;
-  return value;
 }
 
 /** parsePriority 解析优先级输入：空串视为「未改动」，返回 null 表示不发请求。 */
@@ -860,30 +832,23 @@ function EditDrawer({
 /** TargetRowDraft 是候选边表单行：字符串承接草稿，保存时再校验并转数字。 */
 type TargetRowDraft = {
   provider_model_id: number;
-  scope: RouterScope;
-  scope_id: string;
   priority: string;
 };
 
 /** TargetDraft 是校验通过、待提交的候选边。 */
 type TargetDraft = {
   provider_model_id: number;
-  scope: RouterScope;
-  scope_id: number;
   priority: number;
 };
 
-const emptyTargetRow: TargetRowDraft = { provider_model_id: 0, scope: "global", scope_id: "", priority: "0" };
+const emptyTargetRow: TargetRowDraft = { provider_model_id: 0, priority: "0" };
 
 /** draftToTarget 按路由设置抽屉的同一口径校验一行草稿；非法时返回错误文案。 */
 function draftToTarget(row: TargetRowDraft, t: Translate): TargetDraft | string {
   if (row.provider_model_id <= 0) return t("serviceModels.targetRequired");
-  // 作用域与 scope_id 必须成对合法：非 global 需要正整数 ID。
-  const scopeID = row.scope === "global" ? 0 : parseScopeID(row.scope_id);
-  if (scopeID === null) return t("serviceModels.scopeIdRequired");
   const priority = parsePriority(row.priority);
   if (priority === null) return t("model.positiveIntegerRequired");
-  return { provider_model_id: row.provider_model_id, scope: row.scope, scope_id: scopeID, priority };
+  return { provider_model_id: row.provider_model_id, priority };
 }
 
 /**
@@ -959,9 +924,6 @@ function TargetDraftEditor({
                     ? " · " + providerCredentialName.get(draft.provider_model_id)
                     : "") +
                   " · " +
-                  t(SCOPE_LABEL[draft.scope]) +
-                  (draft.scope === "global" ? "" : " #" + draft.scope_id) +
-                  " · " +
                   draft.priority}
               </span>
               <Button
@@ -996,32 +958,7 @@ function TargetDraftEditor({
             })}
           </Select>
         </Field>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label={t("scope.label")}>
-            <Select
-              value={adding.scope}
-              data-testid="new-target-scope"
-              onChange={(e) => setAdding({ ...adding, scope: e.target.value as RouterScope })}
-            >
-              {SCOPES.map((scope) => (
-                <option key={scope} value={scope}>
-                  {t(SCOPE_LABEL[scope])}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label={t("scope.id")}>
-            <Input
-              type="number"
-              min={1}
-              value={adding.scope_id}
-              disabled={adding.scope === "global"}
-              data-testid="new-target-scope-id"
-              onChange={(e) => setAdding({ ...adding, scope_id: e.target.value })}
-            />
-          </Field>
-        </div>
-        <Field label={t("scope.priority")} hint={t("scope.priorityHint")}>
+        <Field label={t("serviceModels.priority")}>
           <Input
             type="number"
             value={adding.priority}
@@ -1069,7 +1006,7 @@ function NewServiceDrawer({
   // 建服务成功后记下 id：候选边重试时不再重复 POST 服务本身。
   const [createdID, setCreatedID] = useState<number | null>(null);
   // 已成功 POST 的草稿下标：某条边失败后重试时只补发剩下的边，
-  // 否则已建成功的边会被重复 POST（四元组唯一，后端会 409）。
+  // 否则已建成功的边会被重复 POST（候选边二元组唯一，后端会 409）。
   const [postedDrafts, setPostedDrafts] = useState<Set<number>>(() => new Set());
 
   const activeStrategy = strategies.find((s) => s.name === form.routing_strategy);
@@ -1115,8 +1052,6 @@ function NewServiceDrawer({
           method: "POST",
           body: JSON.stringify({
             provider_model_id: draft.provider_model_id,
-            scope: draft.scope,
-            scope_id: draft.scope_id,
             priority: draft.priority,
             enabled: true,
           }),
@@ -1795,7 +1730,7 @@ function StrategyFieldInput({
 
 /**
  * RoutingDrawer（路由设置）管理这个下游名的路由配置：策略下拉 + 参数表单 +
- * 候选上游关联边（作用域 / 优先级 / 启停）。
+ * 候选上游关联边（优先级 / 启停）。
  *
  * 策略与参数由底部「保存」提交 PUT /admin/service-models/{id}；候选边仍是即时
  * 增删改（与之前 TargetsDrawer 行为一致）。
@@ -1825,18 +1760,16 @@ function RoutingDrawer({
       strategies.find((s) => s.name === model.routing_strategy),
     ),
   );
-  // 新建边也用字符串承接 scope_id / priority：空格与 "128K" 式误输入不该变成 0。
+  // 新建边也用字符串承接 priority：空格与 "128K" 式误输入不该变成 0。
   const [adding, setAdding] = useState<{
     provider_model_id: number;
-    scope: RouterScope;
-    scope_id: string;
     priority: string;
-  }>({ provider_model_id: 0, scope: "global", scope_id: "", priority: "0" });
+  }>({ provider_model_id: 0, priority: "0" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // 每行一个草稿：输入框按键只改草稿，blur/Enter 才发 PUT，
-  // 否则输入 "12" 会先写 1 再写 12（以及作用域未定时的半成品请求）。
-  const [drafts, setDrafts] = useState<Record<number, { scopeID: string; priority: string }>>({});
+  // 否则输入 "12" 会先写 1 再写 12。
+  const [drafts, setDrafts] = useState<Record<number, { priority: string }>>({});
 
   const targets = useQuery({
     queryKey: ["service-model-targets", model.id],
@@ -1916,12 +1849,6 @@ function RoutingDrawer({
       setError(t("serviceModels.targetRequired"));
       return;
     }
-    // 作用域与 scope_id 必须成对合法：非 global 需要正整数 ID。
-    const scopeID = adding.scope === "global" ? 0 : parseScopeID(adding.scope_id);
-    if (scopeID === null) {
-      setError(t("serviceModels.scopeIdRequired"));
-      return;
-    }
     const priority = parsePriority(adding.priority);
     if (priority === null) {
       setError(t("model.positiveIntegerRequired"));
@@ -1934,14 +1861,12 @@ function RoutingDrawer({
         method: "POST",
         body: JSON.stringify({
           provider_model_id: adding.provider_model_id,
-          scope: adding.scope,
-          scope_id: scopeID,
           priority,
           enabled: true,
         }),
       });
       toast(t("common.saved"), "success");
-      setAdding({ provider_model_id: 0, scope: "global", scope_id: "", priority: "0" });
+      setAdding({ provider_model_id: 0, priority: "0" });
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1971,67 +1896,15 @@ function RoutingDrawer({
   /** draftOf 取行草稿；未编辑过时回落到服务端的当前值。 */
   function draftOf(row: ServiceModelTarget) {
     return {
-      // global 边的 scope_id 恒为 0，输入框留空而不是显示 "0"：
-      // 否则用户点进去再离开就会被当成「填了非法 ID」。
-      scopeID: drafts[row.id]?.scopeID ?? (row.scope === "global" ? "" : String(row.scope_id)),
       priority: drafts[row.id]?.priority ?? String(row.priority),
     };
   }
 
-  function setDraft(row: ServiceModelTarget, next: Partial<{ scopeID: string; priority: string }>) {
+  function setDraft(row: ServiceModelTarget, next: Partial<{ priority: string }>) {
     setDrafts((prev) => ({
       ...prev,
       [row.id]: { ...draftOf(row), ...prev[row.id], ...next },
     }));
-  }
-
-  /** dropDraft 丢掉该行的草稿，让输入框回到服务端真值。 */
-  function dropDraft(id: number) {
-    setDrafts((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-  }
-
-  /**
-   * commitScope 提交一次完整的作用域切换：scope 与 scope_id 必须成对下发。
-   *
-   * 后端把请求里缺省的字段与库里旧值合并后再规范化，所以只发 scope 时
-   * global 边的旧 scope_id=0 会让 scope=key 直接非法；而只发 scope_id 也同理。
-   * 这里要求切换前已有非零 ID，否则不改作用域（避免"只能删了重建"）。
-   */
-  async function commitScope(row: ServiceModelTarget, scope: RouterScope) {
-    if (scope === row.scope) return;
-    if (scope === "global") {
-      await patch(row, { scope, scope_id: 0 });
-      return;
-    }
-    const scopeID = parseScopeID(draftOf(row).scopeID);
-    if (scopeID === null) {
-      // 没有可用 ID 就不发请求：留在这里只会换来一个必然失败的 PUT。
-      toast(t("serviceModels.scopeIdRequired"));
-      return;
-    }
-    await patch(row, { scope, scope_id: scopeID });
-  }
-
-  /** commitScopeID 在输入结束时提交作用域 ID；空串与非正整数一律不发请求。 */
-  async function commitScopeID(row: ServiceModelTarget) {
-    const raw = draftOf(row).scopeID;
-    const scopeID = parseScopeID(raw);
-    if (scopeID === null) {
-      // 非法或空输入原样留在输入框会与库里的真值不一致，且会一直卡住作用域切换；
-      // 直接回滚草稿并提示，用户能看到「没生效」这个结果。
-      dropDraft(row.id);
-      if (raw.trim() !== "") toast(t("serviceModels.scopeIdRequired"));
-      return;
-    }
-    // global 边的 scope_id 恒为 0：这里只把输入留作草稿，
-    // 等用户把作用域也切走时由 commitScope 成对提交。
-    if (row.scope === "global") return;
-    if (scopeID === row.scope_id) return;
-    await patch(row, { scope: row.scope, scope_id: scopeID });
   }
 
   /** commitPriority 在输入结束时提交优先级；空串不改动。 */
@@ -2072,50 +1945,8 @@ function RoutingDrawer({
       },
     },
     {
-      key: "scope",
-      header: t("scope.label"),
-      render: (row) => {
-        // 切到非 global 作用域必须同时给出非零 scope_id，否则这次 PUT 必然非法。
-        // 数字框始终可编辑，用户先填 ID、再切作用域即可；没有 ID 时只禁用「更具体」的选项
-        // （global 永远可选，否则清空 ID 就再也回不去了）。
-        const pendingID = parseScopeID(draftOf(row).scopeID);
-        return (
-          <Select
-            value={row.scope}
-            data-testid={"target-scope-" + row.id}
-            onChange={(e) => void commitScope(row, e.target.value as RouterScope)}
-            title={pendingID === null ? t("serviceModels.scopeIdRequired") : undefined}
-          >
-            {SCOPES.map((scope) => (
-              <option key={scope} value={scope} disabled={scope !== "global" && pendingID === null}>
-                {t(SCOPE_LABEL[scope])}
-              </option>
-            ))}
-          </Select>
-        );
-      },
-    },
-    {
-      key: "scope_id",
-      header: t("scope.id"),
-      render: (row) => (
-        <Input
-          type="number"
-          min={1}
-          value={draftOf(row).scopeID}
-          data-testid={"target-scope-id-" + row.id}
-          onChange={(e) => setDraft(row, { scopeID: e.target.value })}
-          // 只在编辑结束时写库：逐键 PUT 会把 "12" 拆成 1 和 12 两次写入。
-          onBlur={() => void commitScopeID(row)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void commitScopeID(row);
-          }}
-        />
-      ),
-    },
-    {
       key: "priority",
-      header: t("scope.priority"),
+      header: t("serviceModels.priority"),
       render: (row) => (
         <Input
           type="number"
@@ -2225,32 +2056,7 @@ function RoutingDrawer({
               })}
             </Select>
           </Field>
-          <div className="grid grid-cols-2 gap-2">
-            <Field label={t("scope.label")}>
-              <Select
-                value={adding.scope}
-                data-testid="new-target-scope"
-                onChange={(e) => setAdding({ ...adding, scope: e.target.value as RouterScope })}
-              >
-                {SCOPES.map((scope) => (
-                  <option key={scope} value={scope}>
-                    {t(SCOPE_LABEL[scope])}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label={t("scope.id")}>
-              <Input
-                type="number"
-                min={1}
-                value={adding.scope_id}
-                disabled={adding.scope === "global"}
-                data-testid="new-target-scope-id"
-                onChange={(e) => setAdding({ ...adding, scope_id: e.target.value })}
-              />
-            </Field>
-          </div>
-          <Field label={t("scope.priority")} hint={t("scope.priorityHint")}>
+          <Field label={t("serviceModels.priority")}>
             <Input
               type="number"
               value={adding.priority}

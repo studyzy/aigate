@@ -94,13 +94,11 @@ describe("TestServiceModelTypes", () => {
     expect(withMode.mode).toBe("decisions");
   });
 
-  it("models target edges with scope and priority", () => {
+  it("models target edges with priority", () => {
     const target: ServiceModelTarget = {
       id: 3,
       service_model_id: 1,
       provider_model_id: 9,
-      scope: "global",
-      scope_id: 0,
       priority: 0,
       enabled: true,
       auto_created: false,
@@ -110,8 +108,8 @@ describe("TestServiceModelTypes", () => {
     expect(target.provider_model_id).toBe(9);
     expect(target.auto_created).toBe(false);
 
-    const input: ServiceModelTargetInput = { provider_model_id: 9, scope: "key", scope_id: 4, priority: 1 };
-    expect(input.scope).toBe("key");
+    const input: ServiceModelTargetInput = { provider_model_id: 9, priority: 1 };
+    expect(input.priority).toBe(1);
   });
 
   it("reports the selected upstream model without a fallback flag", () => {

@@ -555,9 +555,6 @@ export interface BuildInfo {
   started_at: string;
 }
 
-/** 关联边作用域：越具体越优先（key > user > group > global）。 */
-export type RouterScope = "global" | "group" | "user" | "key";
-
 /** 策略配置字段；type 决定控件类型（string/int/bool/enum/model/json/keyword_rules）。 */
 export interface RouterStrategyField {
   key: string;
@@ -631,16 +628,14 @@ export interface ServiceModelInput {
 }
 
 /**
- * ServiceModelTarget 是下游模型到上游模型的关联边，承载作用域与顺序元数据。
- * 四元组 (service_model_id, provider_model_id, scope, scope_id) 唯一；
+ * ServiceModelTarget 是下游模型到上游模型的关联边，承载顺序元数据。
+ * 候选边 (service_model_id, provider_model_id) 唯一；
  * 定序统一按 (priority, provider_model_id)。
  */
 export interface ServiceModelTarget {
   id: ID;
   service_model_id: ID;
   provider_model_id: ID;
-  scope: RouterScope;
-  scope_id: number;
   priority: number;
   enabled: boolean;
   /** 由自动创建流程生成的候选边；手工建的边为 false，且权重只存在于 routing_strategy_args。 */
@@ -651,8 +646,6 @@ export interface ServiceModelTarget {
 
 export interface ServiceModelTargetInput {
   provider_model_id: ID;
-  scope: RouterScope;
-  scope_id?: number;
   priority?: number;
   enabled?: boolean;
 }

@@ -76,7 +76,7 @@ test("creates a model service from the strategy form, adds a target and previews
   expect(svc!.supports_image).toBe(true);
   expect(svc!.effort_levels).toEqual(["high"]);
 
-  // 候选上游边：列表里编辑作用域/优先级，保存后落库。
+  // 候选上游边：在路由设置抽屉里加一条带优先级的边，保存后落库。
   // 保存后行留在自动 Tab（决策策略归自动路由）；简单 Tab 里看不到它。
   const row = page.getByRole("row").filter({ hasText: serviceName }).first();
   await expect(row).toBeVisible();
@@ -91,16 +91,12 @@ test("creates a model service from the strategy form, adds a target and previews
   await expect(targets.getByText("No candidate upstreams yet")).toBeVisible();
 
   await targets.getByTestId("new-target-provider").selectOption(String(upstreamID));
-  await targets.getByTestId("new-target-scope").selectOption("key");
-  await targets.getByTestId("new-target-scope-id").fill("7");
   await targets.getByTestId("new-target-priority").fill("5");
   await targets.getByTestId("new-target-add").click();
 
   const enabled = targets.getByTestId(/^target-enabled-/).first();
   await expect(enabled).toBeVisible();
   await expect(enabled).toBeChecked();
-  const scopeSelect = targets.getByTestId(/^target-scope-/).first();
-  await expect(scopeSelect).toHaveValue("key");
   // 抽屉的 × 与底部按钮都叫 Close，用 Escape 关闭避免 strict mode 冲突。
   await page.keyboard.press("Escape");
   await expect(targets).toHaveCount(0);
@@ -108,17 +104,15 @@ test("creates a model service from the strategy form, adds a target and previews
   const targetsResp = await request.get("/admin/service-models/" + svc!.id + "/targets", { headers: HEADERS });
   const rows = (await targetsResp.json()).targets as {
     provider_model_id: number;
-    scope: string;
-    scope_id: number;
     priority: number;
   }[];
   expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({ provider_model_id: upstreamID, scope: "key", scope_id: 7, priority: 5 });
+  expect(rows[0]).toMatchObject({ provider_model_id: upstreamID, priority: 5 });
 
   // 预览：打开抽屉即显示按已保存配置画出的 SVG 路由定义图，不再填密钥/消息或点击运行。
   await request.post("/admin/service-models/" + svc!.id + "/targets", {
     headers: HEADERS,
-    data: { provider_model_id: upstreamID, scope: "global", priority: 0, enabled: true },
+    data: { provider_model_id: upstreamID, priority: 0, enabled: true },
   });
 
   await row.getByRole("button", { name: "Preview" }).click();
@@ -151,49 +145,6 @@ test("deletes a model service and its edges", async ({ page, request }) => {
 
   const gone = await request.get("/admin/service-models/" + serviceName, { headers: HEADERS });
   expect(gone.status()).toBe(404);
-});
-// 回归：global 边的 scope_id 恒为 0，而 PUT 会把请求里缺省的字段与库里旧值合并后
-// 再规范化。只发 { scope: "key" } 会被旧 scope_id=0 判成非法（scope=key 缺 scope id），
-// 修前的唯一出路是删边重建。这里钉住「能收窄到 key 也能收回 global」。
-test("narrows a global edge to key scope and back", async ({ page, request }) => {
-  const suffix = "narrow-" + String(Date.now());
-  await seed(request, suffix);
-  const upstreamID = await providerModelID(request, "mock-model-" + suffix);
-  const serviceModelID = await createServiceModel(request, {
-    name: "svc-narrow-" + suffix,
-    providerModelID: upstreamID,
-  });
-
-  await login(page);
-  await openModelServices(page);
-  const row = page.getByRole("row").filter({ hasText: "svc-narrow-" + suffix }).first();
-  await row.getByRole("button", { name: "Routing settings" }).click();
-  const targets = page.getByRole("dialog", { name: /Routing settings/ });
-
-  const scope = targets.getByTestId(/^target-scope-/).first();
-  const scopeID = targets.getByTestId(/^target-scope-id-/).first();
-  await expect(scope).toHaveValue("global");
-  await expect(scopeID).toHaveValue("");
-
-  // 没有 ID 时「更具体」的作用域不可选（global 永远可选，否则清空 ID 就回不去）。
-  await expect(scope.locator('option[value="key"]')).toBeDisabled();
-
-  // 先填 ID（此时只改草稿、不发请求），再切作用域 → 一次成对的 PUT。
-  await scopeID.fill("42");
-  await expect(scope.locator('option[value="key"]')).toBeEnabled();
-  await scope.selectOption("key");
-  await expect(scope).toHaveValue("key");
-
-  const current = async () => {
-    const res = await request.get("/admin/service-models/" + serviceModelID + "/targets", { headers: HEADERS });
-    const rows = ((await res.json()) as { targets: { scope: string; scope_id: number }[] }).targets;
-    return rows[0] ?? null;
-  };
-  await expect.poll(current).toMatchObject({ scope: "key", scope_id: 42 });
-
-  // 收回 global：global 恒用 0，不读输入框里残留的 ID。
-  await scope.selectOption("global");
-  await expect.poll(current).toMatchObject({ scope: "global", scope_id: 0 });
 });
 
 // 自动路由 Tab 的新建表单只列自动类策略：llm 的 llm_model_id 选 chat 上游，
