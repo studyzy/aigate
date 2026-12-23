@@ -29,8 +29,8 @@ func TestResponsesIngressRoutesThroughDecisionModel(t *testing.T) {
 	cheap := a.mustCreateChatModel(t, "cheap-model")
 	chosen := a.mustCreateChatModel(t, "chosen-model")
 	svc := a.mustCreateService(t, "svc", decider.ID)
-	a.addTarget(t, svc, cheap.ID, 0)
-	a.addTarget(t, svc, chosen.ID, 1)
+	a.addTieredTarget(t, svc, cheap.ID, 0, "simple")
+	a.addTieredTarget(t, svc, chosen.ID, 1, "complex")
 	_, token := a.bindKey(t, svc.ID)
 
 	resp := postJSON(t, a.env, "/v1/responses", token,

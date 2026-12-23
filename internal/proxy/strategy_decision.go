@@ -13,7 +13,8 @@
 
 package proxy
 
-// 本文件实现第一个路由策略：decision —— 用决策模型在候选里挑最便宜且能胜任的模型。
+// 本文件实现第一个路由策略：decision —— 用决策模型判定请求所属层级，
+// 再在该层级的模型池内比价选出最便宜且能胜任的模型。
 //
 // 行为与先前站点级 auto 伪模型一致（短路、题面、兜底语义逐条保留），
 // 差别只在于配置来源：从 ai_model（down 行）的 routing_strategy_args 读取，
@@ -272,15 +273,8 @@ func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in Rout
 		return RouteResult{ProviderModelID: in.Candidates[0].ProviderModelID, Cause: string(causeSingleCandidate)}, nil
 	}
 
-	priced, err := priceCandidates(ctx, in.Candidates, in.Now, deps)
-	if err != nil {
-		return RouteResult{}, err
-	}
-
 	if c.ShortCircuitEnabled && shouldShortCircuit(c, in.Request) {
-		chosen := pickCheapest(priced)
-		return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(causeShortCircuit),
-			Detail: map[string]any{"reason": "short_circuit"}}, nil
+		return shortCircuitTier(ctx, c, in, deps)
 	}
 
 	// 非 chat 请求（嵌入等没有 messages 的入口）没有可供决策模型判断的对话文本：
@@ -288,27 +282,149 @@ func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in Rout
 	//
 	// 例外（窄路径）：Responses 原生请求没有 messages，但 LatestAsk 非空时按 chat 处理，
 	// 用 LatestAsk 作题面里的用户文本；chat / Anthropic 入口已有 messages，走原逻辑不变。
-	nonChat := in.Request.LastUser == "" && in.Request.MessageCount == 0
+	nonChat := in.Request.LastUser == "" && in.Request.MessageCount == 0 && in.Request.LatestAsk == ""
 	userText := in.Request.LastUser
-	if nonChat && in.Request.LatestAsk != "" {
-		nonChat = false
+	if userText == "" && in.Request.MessageCount == 0 && in.Request.LatestAsk != "" {
 		userText = in.Request.LatestAsk
 	}
 	if nonChat {
+		priced, err := priceCandidates(ctx, in.Candidates, in.Now, deps)
+		if err != nil {
+			return RouteResult{}, err
+		}
 		chosen := priced[0]
 		return RouteResult{ProviderModelID: chosen.candidate.ProviderModelID, Cause: "non-chat request"}, nil
 	}
 
-	choice, err := askDecisionModel(ctx, c, in, priced, deps, userText)
+	choice, err := askDecisionModel(ctx, c, in, deps, userText)
 	if err != nil {
-		return RouteResult{}, err
+		return defaultModelOrError(c, in.Candidates, err)
 	}
-	options := buildChoices(priced)
-	chosen, found := resolveAutoChoice(priced, options, choice)
-	if !found {
-		return RouteResult{}, fmt.Errorf("decision model returned unknown choice %q", choice)
+	if strings.TrimSpace(choice) == "" {
+		return defaultModelOrError(c, in.Candidates, errors.New("decision model returned an empty tier"))
 	}
-	return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(causeLLMClassifier)}, nil
+	if tier, ok := resolveTierChoice(c.Tiers, choice); ok {
+		if pool := tierPool(in.Candidates, tier.ID); len(pool) > 0 {
+			chosen, err := chooseFromPool(ctx, pool, in.Now, deps)
+			if err != nil {
+				return RouteResult{}, err
+			}
+			return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(causeLLMClassifier),
+				Detail: map[string]any{"tier": tier.ID}}, nil
+		}
+	}
+	if c.FallbackTier != "" {
+		if pool := tierPool(in.Candidates, c.FallbackTier); len(pool) > 0 {
+			chosen, err := chooseFromPool(ctx, pool, in.Now, deps)
+			if err != nil {
+				return RouteResult{}, err
+			}
+			return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(causeTierFallback),
+				Detail: map[string]any{"tier": c.FallbackTier}}, nil
+		}
+	}
+	return defaultModelOrError(c, in.Candidates,
+		fmt.Errorf("decision model tier %q has no candidate and fallback tier %q is empty", choice, c.FallbackTier))
+}
+
+// tierOptions 把层级配置转成判定模型的选项：值=层级 id，描述为名称或「名称 — 描述」。
+func tierOptions(tiers []RouterTier) []DecisionOption {
+	options := make([]DecisionOption, 0, len(tiers))
+	for _, tier := range tiers {
+		desc := tier.Name
+		if tier.Description != "" {
+			desc = tier.Name + " — " + tier.Description
+		}
+		options = append(options, DecisionOption{Value: tier.ID, Description: desc})
+	}
+	return options
+}
+
+// resolveTierChoice 把判定回答解析回层级：去首尾空白后先按 id 精确匹配，再按 Name 忽略大小写匹配。
+func resolveTierChoice(tiers []RouterTier, choice string) (RouterTier, bool) {
+	choice = strings.TrimSpace(choice)
+	if choice == "" {
+		return RouterTier{}, false
+	}
+	for _, tier := range tiers {
+		if tier.ID == choice {
+			return tier, true
+		}
+	}
+	for _, tier := range tiers {
+		if strings.EqualFold(tier.Name, choice) {
+			return tier, true
+		}
+	}
+	return RouterTier{}, false
+}
+
+// tierPool 返回属于指定层级的候选，保持入参顺序；未分配层级或层级未配置的候选不进入任何池。
+func tierPool(candidates []model.Candidate, tierID string) []model.Candidate {
+	var pool []model.Candidate
+	for _, candidate := range candidates {
+		if candidate.Tier == tierID {
+			pool = append(pool, candidate)
+		}
+	}
+	return pool
+}
+
+// chooseFromPool 在单个层级模型池内复用现有比价规则选最便宜候选（未知价排后，同价保持原顺序）。
+func chooseFromPool(ctx context.Context, pool []model.Candidate, now time.Time, deps StrategyDeps) (model.Candidate, error) {
+	priced, err := priceCandidates(ctx, pool, now, deps)
+	if err != nil {
+		return model.Candidate{}, err
+	}
+	return pickCheapest(priced), nil
+}
+
+// shortCircuitTier 处理短路命中：优先最低层（tiers 首项）模型池，空则取 fallback_tier 模型池；
+// 两级均空时按判定失败兜底（默认模型或 error）。
+func shortCircuitTier(ctx context.Context, cfg decisionConfig, in RouteInput, deps StrategyDeps) (RouteResult, error) {
+	if len(cfg.Tiers) > 0 {
+		tierID := cfg.Tiers[0].ID
+		if pool := tierPool(in.Candidates, tierID); len(pool) > 0 {
+			chosen, err := chooseFromPool(ctx, pool, in.Now, deps)
+			if err != nil {
+				return RouteResult{}, err
+			}
+			return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(causeShortCircuit),
+				Detail: map[string]any{"tier": tierID}}, nil
+		}
+	}
+	if cfg.FallbackTier != "" {
+		if pool := tierPool(in.Candidates, cfg.FallbackTier); len(pool) > 0 {
+			chosen, err := chooseFromPool(ctx, pool, in.Now, deps)
+			if err != nil {
+				return RouteResult{}, err
+			}
+			return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(causeShortCircuit),
+				Detail: map[string]any{"tier": cfg.FallbackTier}}, nil
+		}
+	}
+	return defaultModelOrError(cfg, in.Candidates, errors.New("no candidate in lowest or fallback tier"))
+}
+
+// defaultModelResult 在回退层级也不可用时返回配置的默认模型；仅当该模型仍在候选集内才生效。
+func defaultModelResult(cfg decisionConfig, candidates []model.Candidate) (RouteResult, bool) {
+	if cfg.DefaultModelID == 0 {
+		return RouteResult{}, false
+	}
+	for _, candidate := range candidates {
+		if candidate.ProviderModelID == cfg.DefaultModelID {
+			return RouteResult{ProviderModelID: candidate.ProviderModelID, Cause: string(causeDefaultModel)}, true
+		}
+	}
+	return RouteResult{}, false
+}
+
+// defaultModelOrError 优先选配置的默认模型，否则返回原错误交由 selectCandidate 取首个候选。
+func defaultModelOrError(cfg decisionConfig, candidates []model.Candidate, err error) (RouteResult, error) {
+	if result, ok := defaultModelResult(cfg, candidates); ok {
+		return result, nil
+	}
+	return RouteResult{}, err
 }
 
 // askDecisionModel 询问决策模型：熔断检查 → 题面构造 → 调用 → 熔断记账。
@@ -319,7 +435,6 @@ func askDecisionModel(
 	ctx context.Context,
 	cfg decisionConfig,
 	in RouteInput,
-	priced []pricedCandidate,
 	deps StrategyDeps,
 	userText string,
 ) (string, error) {
@@ -334,11 +449,7 @@ func askDecisionModel(
 		return "", errors.New("decision caller is not wired")
 	}
 
-	options := buildChoices(priced)
-	domOpts := make([]DecisionOption, 0, len(options))
-	for _, o := range options {
-		domOpts = append(domOpts, DecisionOption{Value: o.Value, Description: o.Description})
-	}
+	options := tierOptions(cfg.Tiers)
 
 	state := in.Request.SystemPrompt
 	if userText != "" {
@@ -353,7 +464,7 @@ func askDecisionModel(
 
 	cooldown := time.Duration(cfg.CooldownSeconds) * time.Second
 	choice, err := deps.Decide.Decide(ctx, serviceModelID, cfg.DecisionModelID, state,
-		domOpts, time.Duration(cfg.TimeoutMs)*time.Millisecond)
+		options, time.Duration(cfg.TimeoutMs)*time.Millisecond)
 	if err != nil {
 		if deps.Breaker != nil {
 			deps.Breaker.Fail(serviceModelID, cooldown)

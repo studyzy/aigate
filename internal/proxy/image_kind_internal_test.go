@@ -104,7 +104,7 @@ func TestImageStrategy_NoDecisionCall(t *testing.T) {
 		Request:    requestShape(map[string]any{"prompt": "a cat"}),
 		Now:        autoNow(),
 	}
-	got, err := decisionStrategy{}.Select(context.Background(), []byte(`{}`), in, StrategyDeps{Decide: decider})
+	got, err := decisionStrategy{}.Select(context.Background(), tierSelectTestConfig(0), in, StrategyDeps{Decide: decider})
 	if err != nil {
 		t.Fatalf("Select err = %v", err)
 	}

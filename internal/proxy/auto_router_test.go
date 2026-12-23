@@ -42,12 +42,12 @@ type autoEnv struct {
 }
 
 // newAutoEnv 组装策略用例夹具。decisionRespond 为 nil 时决策上游返回一个
-// 固定指向 "chosen" 的合法应答。
+// 固定选择 complex 层级的合法应答。
 func newAutoEnv(t *testing.T, decisionRespond func(http.ResponseWriter, *http.Request)) *autoEnv {
 	t.Helper()
 	if decisionRespond == nil {
 		decisionRespond = respondConstantJSON(http.StatusOK,
-			`{"model":"decider","answers":[{"type":"choice","name":"auto","choice":"chosen-model"}]}`)
+			`{"model":"decider","answers":[{"type":"choice","name":"auto","choice":"complex"}]}`)
 	}
 	e := newEnv(t, respondConstantJSON(http.StatusOK,
 		`{"id":"chatcmpl","object":"chat.completion","model":"upstream","choices":[`+
@@ -114,6 +114,21 @@ func (a *autoEnv) mustCreateService(t *testing.T, name string, decisionModelID u
 func (a *autoEnv) addTarget(t *testing.T, svc *model.AIModel, providerModelID uint, priority int) {
 	t.Helper()
 	mustAddTarget(t, a.store, svc.ID, providerModelID, priority)
+}
+
+// addTieredTarget 给下游名追加一条带层级标签的 global 边。
+func (a *autoEnv) addTieredTarget(t *testing.T, svc *model.AIModel, providerModelID uint, priority int, tier string) {
+	t.Helper()
+	tgt := &model.AIModelTarget{
+		RouterID:   svc.ID,
+		UpstreamID: providerModelID,
+		Priority:   priority,
+		Tier:       tier,
+		Enabled:    true,
+	}
+	if err := a.store.CreateAIModelTarget(ctx(), tgt); err != nil {
+		t.Fatalf("create tiered target: %v", err)
+	}
 }
 
 // bindKey 建一个只绑定给定下游名的密钥。
@@ -207,8 +222,8 @@ func TestChain_DecisionPicksModel(t *testing.T) {
 	a.addPrice(t, cheap.ID, 100)
 	a.addPrice(t, strong.ID, 10_000)
 	svc := a.mustCreateService(t, "svc", decider.ID)
-	a.addTarget(t, svc, cheap.ID, 0)
-	a.addTarget(t, svc, strong.ID, 1)
+	a.addTieredTarget(t, svc, cheap.ID, 0, "simple")
+	a.addTieredTarget(t, svc, strong.ID, 1, "complex")
 	_, token := a.bindKey(t, svc.ID)
 
 	resp := a.postChat(t, token, strings.Replace(multiTurnBody, "%s", "svc", 1), nil)
@@ -224,17 +239,17 @@ func TestChain_DecisionPicksModel(t *testing.T) {
 	if routed := resp.Header.Get("X-AIGate-Routed-Model"); routed != "chosen-model" {
 		t.Fatalf("routed header = %q, want chosen-model", routed)
 	}
-	// 题面只写相对档位，不写绝对价格数字（决策模型对绝对单价没有校准能力）。
+	// 判定模型只看层级，不把候选价格放进题面。
 	raw := string(a.decRec.RawBody())
 	if strings.Contains(raw, "10000") {
 		t.Fatalf("decision prompt must not carry absolute prices: %s", raw)
 	}
 	choices := decisionChoices(t, a.decRec.RawBody())
-	if got := choices["cheap-model"]; !strings.Contains(got, "cheapest") {
-		t.Fatalf("cheap-model description = %q, want it described as cheapest", got)
+	if got := choices["simple"]; got != "Simple" {
+		t.Fatalf("simple choice description = %q, want Simple", got)
 	}
-	if got := choices["chosen-model"]; !strings.Contains(got, "most expensive") {
-		t.Fatalf("chosen-model description = %q, want it described as most expensive", got)
+	if got := choices["complex"]; got != "Complex" {
+		t.Fatalf("complex choice description = %q, want Complex", got)
 	}
 }
 
@@ -272,8 +287,8 @@ func TestChain_ShortCircuitPicksCheapest(t *testing.T) {
 	a.addPrice(t, pricey.ID, 10_000)
 	svc := a.mustCreateService(t, "svc", decider.ID)
 	// priority 故意让贵的在前，验证短路按价格而不是候选顺序。
-	a.addTarget(t, svc, pricey.ID, 0)
-	a.addTarget(t, svc, cheap.ID, 1)
+	a.addTieredTarget(t, svc, pricey.ID, 0, "simple")
+	a.addTieredTarget(t, svc, cheap.ID, 1, "simple")
 	_, token := a.bindKey(t, svc.ID)
 
 	body := `{"model":"svc","messages":[{"role":"user","content":"把这句话翻译成英文"}]}`
@@ -318,8 +333,8 @@ func TestChain_FallbackOnUnknownChoice(t *testing.T) {
 	first := a.mustCreateChatModel(t, "first-model")
 	other := a.mustCreateChatModel(t, "other-model")
 	svc := a.mustCreateService(t, "svc", decider.ID)
-	a.addTarget(t, svc, first.ID, 0)
-	a.addTarget(t, svc, other.ID, 1)
+	a.addTieredTarget(t, svc, first.ID, 0, "medium")
+	a.addTieredTarget(t, svc, other.ID, 1, "medium")
 	_, token := a.bindKey(t, svc.ID)
 
 	resp := a.postChat(t, token, strings.Replace(multiTurnBody, "%s", "svc", 1), nil)
@@ -337,8 +352,8 @@ func TestChain_DecisionCallBilledButNotCountedTowardQuota(t *testing.T) {
 	cheap := a.mustCreateChatModel(t, "cheap-model")
 	strong := a.mustCreateChatModel(t, "chosen-model")
 	svc := a.mustCreateService(t, "svc", decider.ID)
-	a.addTarget(t, svc, cheap.ID, 0)
-	a.addTarget(t, svc, strong.ID, 1)
+	a.addTieredTarget(t, svc, cheap.ID, 0, "simple")
+	a.addTieredTarget(t, svc, strong.ID, 1, "complex")
 	_, token := a.bindKey(t, svc.ID)
 
 	resp := a.postChat(t, token, strings.Replace(multiTurnBody, "%s", "svc", 1), nil)
@@ -411,8 +426,8 @@ func TestChain_PriceSourceWired(t *testing.T) {
 	a.client = srv.Client()
 
 	svc := a.mustCreateService(t, "svc", decider.ID)
-	a.addTarget(t, svc, pricey.ID, 0)
-	a.addTarget(t, svc, cheap.ID, 1)
+	a.addTieredTarget(t, svc, pricey.ID, 0, "simple")
+	a.addTieredTarget(t, svc, cheap.ID, 1, "simple")
 	_, token := a.bindKey(t, svc.ID)
 
 	body := `{"model":"svc","messages":[{"role":"user","content":"请翻译这段话"}]}`
@@ -431,8 +446,8 @@ func TestChain_AnthropicSystemPromptIncluded(t *testing.T) {
 	cheap := a.mustCreateChatModel(t, "cheap-model")
 	strong := a.mustCreateChatModel(t, "chosen-model")
 	svc := a.mustCreateService(t, "svc", decider.ID)
-	a.addTarget(t, svc, cheap.ID, 0)
-	a.addTarget(t, svc, strong.ID, 1)
+	a.addTieredTarget(t, svc, cheap.ID, 0, "simple")
+	a.addTieredTarget(t, svc, strong.ID, 1, "complex")
 	_, token := a.bindKey(t, svc.ID)
 
 	body := `{"model":"svc","system":"You are a strict reviewer.","max_tokens":64,` +

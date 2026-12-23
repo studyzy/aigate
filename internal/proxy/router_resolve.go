@@ -50,6 +50,11 @@ const (
 	causeSingleCandidate autoCause = "single_candidate"
 	causeShortCircuit    autoCause = "short_circuit"
 	causeLLMClassifier   autoCause = "llm_classifier"
+	// causeTierFallback 是判定模型给出未知/空层级，或所选层级模型池为空时，
+	// 回退到配置的 fallback_tier 并在其模型池内比价选中的判定原因。
+	causeTierFallback autoCause = "tier_fallback"
+	// causeDefaultModel 是判定失败或回退层级也不可用时，取配置的默认模型的判定原因。
+	causeDefaultModel autoCause = "default_model"
 	// causeFirstCandidate 是「策略未给出可用结论，按不变量取候选集首个」的判定原因。
 	// 旧值 fallback_primary 是 primary/fallback 时代的对外契约值：那个语义（回退到 primary）
 	// 已随旧结构删除，继续沿用它会让预览与日志指向一个不存在的概念。
