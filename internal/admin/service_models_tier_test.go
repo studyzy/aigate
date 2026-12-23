@@ -377,11 +377,11 @@ func TestServiceModelTierImport(t *testing.T) {
 		}
 	})
 
-	t.Run("target only import validates tier", func(t *testing.T) {
+	t.Run("target only import allows undefined tier until route save", func(t *testing.T) {
 		withTierTestStrategies(t)
 		srv, store, token := newAdminServer(t)
 		upA := createModel(t, srv, token, "up-import-e", model.ModelTypeOpenAI)
-		upB := createModel(t, srv, token, "up-import-f", model.ModelTypeOpenAI)
+		createModel(t, srv, token, "up-import-f", model.ModelTypeOpenAI)
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/service-models", token, map[string]any{
 			"name": "import-target-route", "routing_strategy": "decision",
 			"routing_strategy_args": tiersArgs(upA, 0),
@@ -393,16 +393,13 @@ func TestServiceModelTierImport(t *testing.T) {
 				{"service_model": "import-target-route", "provider": "mock", "model_id": "up-import-e",
 					"tier": "missing"},
 				{"service_model": "import-target-route", "provider": "mock", "model_id": "up-import-f",
-					"tier": "simple"},
+					"tier": ""},
 			},
 		})
-		bad := findDetail(t, resp, "target", "import-target-route→mock/up-import-e")
-		if bad.Action != "error" || !strings.Contains(bad.Message, "is not defined") {
-			t.Fatalf("bad target detail = %+v", bad)
-		}
-		good := findDetail(t, resp, "target", "import-target-route→mock/up-import-f")
-		if good.Action != "created" {
-			t.Fatalf("good target detail = %+v", good)
+		for _, ref := range []string{"import-target-route→mock/up-import-e", "import-target-route→mock/up-import-f"} {
+			if d := findDetail(t, resp, "target", ref); d.Action != "created" {
+				t.Fatalf("target detail %s = %+v, want created", ref, d)
+			}
 		}
 		services, err := store.ListServiceModels(context.Background())
 		if err != nil {
@@ -416,8 +413,14 @@ func TestServiceModelTierImport(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListAIModelTargets: %v", err)
 		}
-		if len(targets) != 1 || targets[0].UpstreamID != upB || targets[0].Tier != "simple" {
-			t.Fatalf("targets = %+v, want only upB with tier simple", targets)
+		if len(targets) != 2 {
+			t.Fatalf("targets = %+v, want 2 imported targets", targets)
+		}
+		// 层级归属只在保存服务模型时校验。
+		status, body = doRequest(t, srv, http.MethodPut, "/admin/service-models/"+itoa(svc.ID), token,
+			map[string]any{"routing_strategy_args": tiersArgs(upA, 0)})
+		if status != http.StatusBadRequest || !strings.Contains(string(body), "is not defined") {
+			t.Fatalf("save route with unlabeled targets = %d %s", status, body)
 		}
 	})
 }

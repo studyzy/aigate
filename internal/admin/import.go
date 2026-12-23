@@ -180,7 +180,6 @@ type importRun struct {
 	providerModelIDs  map[string]uint          // provider/model_id → ID（上游模型幂等键）
 	providerModelKeys map[uint]string          // ID → provider/model_id（关联边幂等键的反查表）
 	serviceModelIDs   map[string]uint          // name_key → ID（下游名幂等键与引用解析表）
-	serviceModelArgs  map[string]string        // name_key → routing_strategy_args（层级校验用）
 	targetKeys        map[string]struct{}      // 关联边幂等键
 	keyHashes         map[string]struct{}      // 密钥 token 哈希
 	autoServiceModels map[string]model.AIModel // auto_key → 既有自动路由实例（dry-run 预览）
@@ -288,7 +287,6 @@ func newImportRun(ctx context.Context, store *model.Store, dryRun bool) (*import
 		providerModelIDs:  map[string]uint{},
 		providerModelKeys: map[uint]string{},
 		serviceModelIDs:   map[string]uint{},
-		serviceModelArgs:  map[string]string{},
 		targetKeys:        map[string]struct{}{},
 		keyHashes:         map[string]struct{}{},
 		autoServiceModels: map[string]model.AIModel{},
@@ -334,7 +332,6 @@ func newImportRun(ctx context.Context, store *model.Store, dryRun bool) (*import
 	}
 	for i := range serviceModels {
 		run.serviceModelIDs[serviceModels[i].NameKey] = serviceModels[i].ID
-		run.serviceModelArgs[serviceModels[i].NameKey] = serviceModels[i].RoutingStrategyArgs
 		if serviceModels[i].AutoKey != nil {
 			run.autoServiceModels[*serviceModels[i].AutoKey] = serviceModels[i]
 		}
@@ -816,7 +813,6 @@ func (r *importRun) importServiceModels(items []importServiceModel, targets []im
 		}
 		if r.dryRun {
 			r.serviceModelIDs[nameKey] = 0
-			r.serviceModelArgs[nameKey] = m.RoutingStrategyArgs
 			r.record(importKindServiceModel, name, importActionCreated, "")
 			continue
 		}
@@ -825,7 +821,6 @@ func (r *importRun) importServiceModels(items []importServiceModel, targets []im
 			continue
 		}
 		r.serviceModelIDs[nameKey] = m.ID
-		r.serviceModelArgs[nameKey] = m.RoutingStrategyArgs
 		r.record(importKindServiceModel, name, importActionCreated, "")
 	}
 }
@@ -855,12 +850,6 @@ func (r *importRun) importTargets(items []importTarget) {
 		if utf8.RuneCountInString(tier) > maxTargetTierLength {
 			r.record(importKindTarget, ref, importActionError, targetTierTooLongMsg)
 			continue
-		}
-		if item.Enabled == nil || *item.Enabled {
-			if msg := validateDecisionRouteTargetTier(r.serviceModelArgs[nameKey], tier, ref); msg != "" {
-				r.record(importKindTarget, ref, importActionError, msg)
-				continue
-			}
 		}
 		key := importTargetKey(nameKey, providerKey)
 		if _, exists := r.targetKeys[key]; exists {

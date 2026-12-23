@@ -305,7 +305,12 @@ func handleCreateServiceModel(store *model.Store) http.HandlerFunc {
 		if !validateServiceModelFields(w, r, m) {
 			return
 		}
-		if msg := validateDecisionRouteTargets(r.Context(), store, 0, m.RoutingStrategyArgs); msg != "" {
+		msg, err := validateDecisionRouteTargets(r.Context(), store, 0, m.RoutingStrategyArgs)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		if msg != "" {
 			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return
 		}
@@ -390,7 +395,12 @@ func handleUpdateServiceModel(store *model.Store) http.HandlerFunc {
 		if !validateServiceModelFields(w, r, &merged) {
 			return
 		}
-		if msg := validateDecisionRouteTargets(r.Context(), store, id, merged.RoutingStrategyArgs); msg != "" {
+		msg, err := validateDecisionRouteTargets(r.Context(), store, id, merged.RoutingStrategyArgs)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		if msg != "" {
 			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return
 		}
@@ -771,7 +781,6 @@ func serviceModelTargetUpdateAuditChanges(before, after *model.AIModelTarget) []
 // decisionRouteTierConfig 是 decision 路由配置中与候选边引用校验相关的字段。
 type decisionRouteTierConfig struct {
 	tiers          map[string]struct{}
-	fallbackTier   string // 由策略层校验取值，管理面这里仅保留解析结果
 	defaultModelID uint
 }
 
@@ -782,15 +791,13 @@ func parseDecisionRouteTierConfig(args string) (decisionRouteTierConfig, bool) {
 		Tiers *[]struct {
 			ID string `json:"id"`
 		} `json:"tiers"`
-		FallbackTier   string `json:"fallback_tier"`
-		DefaultModelID uint   `json:"default_model_id"`
+		DefaultModelID uint `json:"default_model_id"`
 	}
 	if err := json.Unmarshal([]byte(args), &raw); err != nil || raw.Tiers == nil {
 		return decisionRouteTierConfig{}, false
 	}
 	cfg := decisionRouteTierConfig{
 		tiers:          make(map[string]struct{}, len(*raw.Tiers)),
-		fallbackTier:   strings.TrimSpace(raw.FallbackTier),
 		defaultModelID: raw.DefaultModelID,
 	}
 	for _, tier := range *raw.Tiers {
@@ -842,28 +849,19 @@ func validateDecisionRouteTier(cfg decisionRouteTierConfig, tier, ref string) st
 	return ""
 }
 
-// validateDecisionRouteTargetTier 按路由配置校验导入候选边的 tier（导入路径用）。
-func validateDecisionRouteTargetTier(args, tier, ref string) string {
-	cfg, ok := parseDecisionRouteTierConfig(args)
-	if !ok {
-		return ""
-	}
-	return validateDecisionRouteTier(cfg, tier, ref)
-}
-
 // validateDecisionRouteTargets 读取路由既有候选边并校验层级引用完整性。
 // 新建路由（routerID 为 0、尚无候选边）同样适用，因此 default_model_id 必须为 0。
 func validateDecisionRouteTargets(
 	ctx context.Context, store *model.Store, routerID uint, args string,
-) string {
+) (string, error) {
 	if _, ok := parseDecisionRouteTierConfig(args); !ok {
-		return ""
+		return "", nil
 	}
 	targets, err := store.ListAIModelTargets(ctx, routerID)
 	if err != nil {
-		return "invalid config: failed to load service model targets"
+		return "", fmt.Errorf("list service model targets: %w", err)
 	}
-	return validateDecisionRouteTargetsList(args, targets)
+	return validateDecisionRouteTargetsList(args, targets), nil
 }
 
 // validateServiceModelFields 做结构性校验并调用策略的语义校验；失败时已写出 400。
