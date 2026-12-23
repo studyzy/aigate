@@ -32,6 +32,12 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Added
 
+- **Administrator user summary page.** Clicking a username in the Users table opens a per-user
+  summary showing periodic quota usage and rule source, user-level RPM/TPM/concurrency limits,
+  range spend, request and token totals, cache hit rate, a trend chart, and daily/model/key
+  breakdowns. The quota drawer edits the user's policy (inherit defaults, explicit unlimited, or
+  custom token/cost rules including soft thresholds) plus RPM, TPM and concurrency; no API or
+  database changes are required.
 - **Global aliases for downstream service models.** `down` rows now carry an `aliases` JSON
   string array, maintainable through `POST` / `PUT /admin/service-models` and `POST /admin/import`
   (`service_models[].aliases`; PUT omits the field to keep it, `[]` clears it). The data plane
