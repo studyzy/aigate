@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 
+import logoMark from "@/assets/logo-mark.svg";
 import { useI18n } from "@/i18n";
-import type { MessageKey } from "@/i18n/en";
 
 import { Brand } from "./Brand";
 import { BuildInfoBadge } from "./BuildInfoBadge";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { NavIcon } from "./NavIcon";
+import { SIDEBAR_GROUPS } from "./sidebarNav";
 import { useModalA11y } from "./ui/useModalA11y";
 import { LangSwitch } from "./LangSwitch";
 import { ThemeSwitch } from "./ThemeSwitch";
@@ -14,65 +16,51 @@ import { clearToken } from "@/lib/session";
 
 const SIDEBAR_KEY = "aigate.ui.sidebar";
 
-const GROUPS: { title: MessageKey; items: { key: MessageKey; to: string }[] }[] = [
-  {
-    title: "nav.monitor",
-    items: [
-      { key: "nav.dashboard", to: "/" },
-      { key: "nav.usage", to: "/usage" },
-      { key: "nav.requestLogs", to: "/request-logs" },
-    ],
-  },
-  {
-    title: "nav.resources",
-    items: [
-      { key: "nav.providers", to: "/providers" },
-      { key: "nav.credentials", to: "/credentials" },
-      { key: "nav.serviceModels", to: "/service-models" },
-      { key: "nav.mcp", to: "/mcp" },
-    ],
-  },
-  {
-    title: "nav.access",
-    items: [
-      { key: "nav.keys", to: "/keys" },
-      { key: "nav.users", to: "/users" },
-      { key: "nav.projects", to: "/projects" },
-      { key: "nav.groups", to: "/groups" },
-    ],
-  },
-  {
-    title: "nav.security",
-    items: [{ key: "nav.guardrails", to: "/guardrails" }],
-  },
-  {
-    title: "nav.billing",
-    items: [
-      { key: "nav.billingCalendar", to: "/billing-calendar" },
-      { key: "nav.currencyRates", to: "/currency-rates" },
-    ],
-  },
-  {
-    title: "nav.system",
-    items: [
-      { key: "nav.settings", to: "/settings" },
-      { key: "nav.webhooks", to: "/webhooks" },
-      { key: "nav.import", to: "/import" },
-    ],
-  },
-];
-
 // readCollapsed 读取侧栏折叠偏好，仅 "collapsed" 视为收起。
 function readCollapsed(): boolean {
   if (typeof localStorage === "undefined") return false;
   return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
 }
 
-function SidebarNavLinks({ onNavigate }: { onNavigate?: () => void }) {
+function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
   const { t } = useI18n();
+
+  // 窄栏只保留图标：链接为居中的 36×36 按钮，可访问名称仍为本地化菜单文字。
+  if (collapsed) {
+    return (
+      <nav className="flex flex-1 flex-col overflow-y-auto px-2 py-3">
+        {SIDEBAR_GROUPS.map((group, index) => (
+          <div key={group.title}>
+            {index > 0 ? <div className="my-2 h-px bg-line" aria-hidden="true" /> : null}
+            <div className="flex flex-col items-center gap-1">
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.to === "/"}
+                  onClick={onNavigate}
+                  title={t(item.key)}
+                  aria-label={t(item.key)}
+                  className={({ isActive }) =>
+                    "relative flex h-9 w-9 items-center justify-center rounded-md " +
+                    (isActive
+                      ? "bg-blue-50 font-medium text-blue-700"
+                      : "text-slate-700 transition-colors hover:bg-surface-hover")
+                  }
+                >
+                  <NavIcon name={item.icon} />
+                </NavLink>
+              ))}
+            </div>
+          </div>
+        ))}
+      </nav>
+    );
+  }
+
   return (
     <nav className="flex-1 overflow-y-auto p-3">
-      {GROUPS.map((group) => (
+      {SIDEBAR_GROUPS.map((group) => (
         <div key={group.title} className="mb-4">
           <div className="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-slate-500">
             {t(group.title)}
@@ -84,11 +72,24 @@ function SidebarNavLinks({ onNavigate }: { onNavigate?: () => void }) {
               end={item.to === "/"}
               onClick={onNavigate}
               className={({ isActive }) =>
-                "block rounded-md px-2 py-1.5 text-sm " +
-                (isActive ? "bg-blue-50 font-medium text-blue-700" : "text-slate-700 hover:bg-surface-raised")
+                "relative flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm " +
+                (isActive
+                  ? "bg-blue-50 font-medium text-blue-700"
+                  : "text-slate-700 transition-colors hover:bg-surface-hover")
               }
             >
-              {t(item.key)}
+              {({ isActive }) => (
+                <>
+                  {isActive ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-blue-600"
+                    />
+                  ) : null}
+                  <NavIcon name={item.icon} />
+                  <span className="truncate">{t(item.key)}</span>
+                </>
+              )}
             </NavLink>
           ))}
         </div>
@@ -146,15 +147,28 @@ export function AppLayout() {
 
   return (
     <div className="flex h-full">
-      {collapsed ? null : (
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
-          <div className="flex h-14 items-center border-b border-line px-4">
-            <Brand name={t("app.name")} />
-          </div>
-          <SidebarNavLinks />
-          <BuildInfoBadge />
-        </aside>
-      )}
+      <aside
+        className={
+          "hidden shrink-0 flex-col border-r border-line bg-surface md:flex " + (collapsed ? "w-14" : "w-60")
+        }
+      >
+        {collapsed ? (
+          <>
+            <div className="flex h-14 items-center justify-center border-b border-line">
+              <img src={logoMark} alt="" aria-hidden="true" className="h-7 w-7" />
+            </div>
+            <SidebarNavLinks collapsed />
+          </>
+        ) : (
+          <>
+            <div className="flex h-14 items-center border-b border-line px-4">
+              <Brand name={t("app.name")} />
+            </div>
+            <SidebarNavLinks />
+            <BuildInfoBadge />
+          </>
+        )}
+      </aside>
 
       {mobileOpen ? (
         <div className="fixed inset-0 z-40 flex md:hidden">

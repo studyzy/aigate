@@ -1,0 +1,92 @@
+// 本环境 NODE_ENV=production 会加载 React 生产构建，@testing-library/react 的 act 不可用。
+// vi.hoisted 先于所有 import 执行，把 React 切到 development 构建；用例结束后还原。
+const ORIGINAL_NODE_ENV = vi.hoisted(() => {
+  const original = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  return original;
+});
+
+import { render } from "@testing-library/react";
+import { afterAll, describe, expect, it } from "vitest";
+
+import { NavIcon, type NavIconName } from "./NavIcon";
+import { SIDEBAR_GROUPS } from "./sidebarNav";
+
+// 17 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
+const EXPECTED_ROUTES = [
+  "/",
+  "/usage",
+  "/request-logs",
+  "/providers",
+  "/credentials",
+  "/service-models",
+  "/mcp",
+  "/keys",
+  "/users",
+  "/projects",
+  "/groups",
+  "/guardrails",
+  "/billing-calendar",
+  "/currency-rates",
+  "/settings",
+  "/webhooks",
+  "/import",
+];
+
+// 全部合法图标名；每个名称都必须渲染出符合约定的 inline SVG。
+const VALID_ICON_NAMES: NavIconName[] = [
+  "dashboard",
+  "usage",
+  "requestLogs",
+  "providers",
+  "credentials",
+  "serviceModels",
+  "mcp",
+  "keys",
+  "users",
+  "projects",
+  "groups",
+  "guardrails",
+  "billingCalendar",
+  "currencyRates",
+  "settings",
+  "webhooks",
+  "import",
+];
+
+const ALL_ITEMS = SIDEBAR_GROUPS.flatMap((group) => group.items);
+
+describe("sidebarNav", () => {
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+  });
+
+  it("defines six groups and seventeen unique routes matching the menu table", () => {
+    expect(SIDEBAR_GROUPS).toHaveLength(6);
+    expect(ALL_ITEMS).toHaveLength(17);
+
+    const routes = ALL_ITEMS.map((item) => item.to);
+    expect(new Set(routes).size).toBe(routes.length);
+    expect([...routes].sort()).toEqual([...EXPECTED_ROUTES].sort());
+  });
+
+  it("assigns a non-empty valid icon name to every item", () => {
+    for (const item of ALL_ITEMS) {
+      expect(item.icon).toBeTruthy();
+      expect(VALID_ICON_NAMES).toContain(item.icon);
+    }
+  });
+
+  it("renders a decorative inline svg for every icon name", () => {
+    for (const name of VALID_ICON_NAMES) {
+      const { container, unmount } = render(<NavIcon name={name} />);
+      const svg = container.querySelector("svg");
+      expect(svg).not.toBeNull();
+      expect(svg?.getAttribute("aria-hidden")).toBe("true");
+      expect(svg?.getAttribute("data-nav-icon")).toBe(name);
+      expect(svg?.getAttribute("stroke")).toBe("currentColor");
+      expect(svg?.getAttribute("viewBox")).toBe("0 0 20 20");
+      unmount();
+    }
+  });
+});
