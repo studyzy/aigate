@@ -672,9 +672,10 @@ paths:
       tags: [data-plane]
       summary: 列出密钥可用的模型
       description: |
-        以 OpenAI list 格式返回密钥绑定的**启用**下游服务模型（`ai_model` 中 `model_type='down'` 的行），`id` 为下游名
+        以 OpenAI list 格式返回密钥绑定的**启用**下游服务模型（`ai_model` 中 `model_type='down'` 的行），`id` 为下游规范名
         `name`，不再注入 `auto` 伪模型。持有通配绑定（`service_model_id: 0`）的密钥列出全部
-        已启用下游服务模型（含以后新增的）。
+        已启用下游服务模型（含以后新增的）。每个可见且启用的模型除规范名外，还为其每个全局别名
+        下发一个独立条目（`id` 为别名原文，能力字段与 `mode` 同规范名条目）；别名可直接作为请求 `model` 使用。
       security:
         - bearerAuth: []
       responses:
@@ -1797,7 +1798,7 @@ paths:
         `name` 归一化为 `name_key` 后全局唯一；重复返回 409 `a service model with the same name already exists`。
         `routing_strategy` 必填且须为已注册策略（`decision` / `llm` / `keyword` / `simple-shuffle` /
         `least-busy` / `latency-based` / `usage-based` / `cost-based`），`routing_strategy_args`
-        由策略校验并规范化。
+        由策略校验并规范化。`aliases` 可选（全局别名），非法项或命名空间冲突返回 400。
       security:
         - bearerAuth: []
       requestBody:
@@ -1870,7 +1871,9 @@ paths:
     put:
       tags: [admin]
       summary: 局部更新下游服务模型
-      description: 仅更新请求中出现的字段；策略配置会被重新校验并写回规范化结果。
+      description: |
+        仅更新请求中出现的字段；策略配置会被重新校验并写回规范化结果。
+        `aliases` 省略表示不变，`[]` 清空；非法项或命名空间冲突返回 400。
       security:
         - bearerAuth: []
       requestBody:
@@ -4955,7 +4958,7 @@ components:
             properties:
               id:
                 type: string
-                description: 上游 `model_id`（小写）
+                description: 下游服务模型规范名 `name`；全局别名也各自作为独立条目下发，此时 `id` 为别名原文
               object:
                 type: string
                 enum: [model]
@@ -8135,6 +8138,17 @@ components:
           type: string
           readOnly: true
           description: 归一化匹配键（小写、去空白、`/` `:` → `-`），全局唯一
+        aliases:
+          type: array
+          items:
+            type: string
+          description: |
+            全局别名（`down` 行专用，`ai_model.aliases` 为 JSON 字符串数组）；未配置返回空数组。
+            数据面解析 `model` 时先按 `name_key` 精确匹配，未命中再按同一归一化口径匹配别名；
+            命中与使用规范名 `name` 完全等价（响应 `model`、用量/计费、密钥绑定与限流均用规范名），
+            停用模型命中别名仍返回 400 `unknown model`。规范名与别名共用命名空间：空别名、超长、
+            归一化后重复或与任何未软删下游行（含停用）的 `name_key`/别名冲突均返回 400。
+            `GET /v1/models` 为每个可见且启用模型的每个别名下发独立条目（`id` 为别名）。
         display_name:
           type: string
         description:
@@ -8236,6 +8250,11 @@ components:
           items:
             type: string
             enum: [none, minimal, low, medium, high, xhigh, max]
+        aliases:
+          type: array
+          items:
+            type: string
+          description: 可选全局别名；逐项 trim 后校验非空、长度、归一化后不重复且与规范名/别名命名空间不冲突，非法返回 400
       required: [name, routing_strategy]
 
     ServiceModelUpdateRequest:
@@ -8271,6 +8290,11 @@ components:
           items:
             type: string
             enum: [none, minimal, low, medium, high, xhigh, max]
+        aliases:
+          type: array
+          items:
+            type: string
+          description: 可选全局别名；省略不变，`[]` 清空；校验同 `ServiceModelCreateRequest.aliases`，非法返回 400
 
     ServiceModelTarget:
       type: object
@@ -8786,6 +8810,11 @@ components:
           items:
             type: string
             enum: [none, minimal, low, medium, high, xhigh, max]
+        aliases:
+          type: array
+          items:
+            type: string
+          description: 可选全局别名；校验与 `POST /admin/service-models` 同口径；导入引用键仍是规范名 `name`
       description: 幂等键为 `name_key`。
 
     ImportTarget:

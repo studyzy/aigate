@@ -84,7 +84,7 @@ The body is an OpenAI Chat Completions object. The gateway reads and rewrites on
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `model` | string | **yes** | Target model. Must be non-empty and resolve to a downstream service model (`ai_model.name_key` with `model_type='down'`) that this key is bound to (see resolution rules). |
+| `model` | string | **yes** | Target model. Must be non-empty and resolve to a downstream service model (`ai_model.name_key` or a global alias, with `model_type='down'`) that this key is bound to (see resolution rules). |
 | `stream` | bool | no | `true` selects SSE streaming. |
 | `max_tokens` | integer | Truncated down to the key's `max_tokens` limit when that limit is `> 0`. |
 | `max_completion_tokens` | integer | Truncated by the same ceiling. |
@@ -102,16 +102,18 @@ The body is an OpenAI Chat Completions object. The gateway reads and rewrites on
 
 **Model resolution rules**
 
-A request names a **downstream service model** (`ai_model` row with `model_type='down'`), not an upstream row. The
-service model's `name_key` (its `name` lower-cased, trimmed and with `/` `:` normalised to `-`)
-is the only match key: case and `/`/`:`/`-` differences are absorbed by that normalisation,
-and there is **no** `provider/model_id` prefix disambiguation.
+A request names a **downstream service model** (`ai_model` row with `model_type='down'`), not an upstream row. Resolution
+first matches the service model's `name_key` (its `name` lower-cased, trimmed and with `/` `:` normalised to `-`)
+exactly; on a miss, a global alias (`aliases`, §3.11) of a non-soft-deleted downstream row is matched with the
+same normalisation. Case and `/`/`:`/`-` differences are absorbed by that normalisation, the canonical name always
+wins, a request resolved through an alias is equivalent to using the canonical name, and there is **no**
+`provider/model_id` prefix disambiguation.
 
 | Client `model` | Result |
 |----------------|--------|
 | absent or empty string | `400 model is required`. There is no default (primary) model. |
 | matches a **bound** enabled service model, whose candidate set is non-empty | Forward to the candidate selected by the service model's routing strategy (`routing_strategy` / `routing_strategy_args`). The served upstream is reported in `X-AIGate-Routed-Model`. |
-| no service model with that `name_key` (unknown, or disabled) | `400 unknown model`. |
+| no service model with that `name_key` or a matching alias (unknown, or disabled) | `400 unknown model`. |
 | service model exists but the key is not bound to it | `400 model not allowed for this key`. |
 | bound service model, but its candidate set is empty (all its upstreams are disabled / none usable) | `400 no available upstream model for this model`. |
 
@@ -161,10 +163,11 @@ The same resolution, quota, and `max_tokens` logic applies to `/v1/chat/completi
 | `X-AIGate-Routed-Model` | The upstream `model_id` that actually served the request. |
 | `X-AIGate-Fallback-Model` | Present only when a fallback to another candidate succeeded; carries that candidate's upstream `model_id`. `X-AIGate-Routed-Model` is updated to the final target. |
 
-The response body **echoes the downstream name the client asked for** (the
-`ai_model.name` of the requested down row); it never carries the upstream `model_id`. The same downstream-name
-echo applies to `response_states.request_model`, webhook events and `GET /v1/models` (see §2
-`GET /v1/models`).
+The response body **echoes the canonical name of the resolved downstream service model** (the
+`ai_model.name` of the down row): an alias request still echoes the canonical name, never the upstream
+`model_id`. `response_states.request_model`, usage/billing, key bindings, rate limits and webhook events
+all use the canonical name too. `GET /v1/models` lists the canonical name and its aliases as separate
+entries (see §2 `GET /v1/models`).
 
 **Custom header passthrough**
 
@@ -225,7 +228,7 @@ The response uses `Content-Type: text/event-stream` with `Cache-Control: no-cach
 | 413 | `request body too large` | The request body exceeds the data-plane limit (default 200 MiB, `-max-request-body-mb`); rejected outright, never truncated. |
 | 400 | `invalid json body` | The body is not a JSON object. |
 | 400 | `model is required` | No `model` field, or it is empty. |
-| 400 | `unknown model` | No enabled service model has this `name_key` (unknown or disabled). |
+| 400 | `unknown model` | No enabled service model has this `name_key` or a matching alias (unknown or disabled). |
 | 400 | `model not allowed for this key` | The service model exists and is enabled, but the key is not bound to it. |
 | 400 | `no available upstream model for this model` | No usable candidate (e.g. all its upstreams are disabled). |
 | 400 | `routing strategy is not available` | The service model's `routing_strategy` names no registered strategy (configuration error). |
@@ -424,7 +427,7 @@ List the models available to the presented key, in OpenAI list format.
 | Field | Type | Notes |
 |-------|------|-------|
 | `object` | string | Always `"list"`. |
-| `data[].id` | string | The **downstream service model `name`** (the same name the client sends as `model`). |
+| `data[].id` | string | The **canonical `name` of a downstream service model**, or one of its global aliases (each alias is a separate entry whose `id` is the alias). The `id` can be sent as `model` directly. |
 | `data[].object` | string | Always `"model"`. |
 | `data[].created` | integer | Unix seconds at request time (not a stored timestamp). |
 | `data[].owned_by` | string | Always `"aigate"`. |
@@ -443,7 +446,8 @@ List the models available to the presented key, in OpenAI list format.
 | `data[].supported_reasoning_levels` / `data[].reasoning.supported_efforts` | string[] | `effort_levels` without `minimal` (`none` stays as the off switch); omitted when unconfigured or when filtering leaves no level. |
 
 Only the key's bound **enabled** downstream service models are returned; each appears once under
-its `name`. There is no synthetic `auto` item. A key holding the wildcard binding
+its canonical `name`, plus one separate entry per global alias (`id` = alias, same capability fields
+and `mode` as the canonical entry). There is no synthetic `auto` item. A key holding the wildcard binding
 (`service_model_id: 0`) lists every enabled downstream service model, including ones added later.
 
 **Fetching from an upstream whose `max_input_tokens` is a true input ceiling**: that
@@ -545,7 +549,7 @@ below; every other field is forwarded verbatim on the passthrough path.
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `model` | string | no | Target model. Resolution rules are identical to `/v1/chat/completions` (downstream service model `name_key`; `model is required` / `unknown model` / `model not allowed for this key` / `no available upstream model for this model`). |
+| `model` | string | no | Target model. Resolution rules are identical to `/v1/chat/completions` (downstream service model `name_key` or global alias; `model is required` / `unknown model` / `model not allowed for this key` / `no available upstream model for this model`). |
 | `input` | string \| array | **yes** | A string, or an array of input items. On the translation path, producing no chat message at all yields `400 invalid input`. |
 | `instructions` | string | no | System prompt. Mapped to a system message on the translation path; **not** written into the conversation history snapshot (so a later turn does not re-inject it). |
 | `stream` | bool | no | `true` selects SSE streaming. |
@@ -2435,6 +2439,7 @@ name-key clash records a `service_model` `skipped` warning with message
 | `service_models[].routing_strategy` | string | Required; must be a registered strategy (see `GET /admin/service-models/strategies`). |
 | `service_models[].routing_strategy_args` | string | Strategy-private config JSON; validated and normalized like `POST /admin/service-models`. |
 | `service_models[].classification_frequency` | string | Optional; `every_request` (default), `per_message` or `per_session`, validated like `POST /admin/service-models`. |
+| `service_models[].aliases` | array | Optional global aliases; validated like `POST /admin/service-models` (see §3.11). Import references still use the canonical `name`. |
 | `service_models[].context_window` / `max_output_tokens` / `supports_image` / `effort_levels` | integer / integer / bool / array | Optional capability declarations; only surfaced by `/v1/models`, never enforced. |
 | `targets[].service_model` | string | Downstream **name**; required and must resolve. |
 | `targets[].provider` / `model_id` | string | Upstream model reference; required and must resolve to an existing/planned upstream row (`ai_model` with `model_type='up'`). |
@@ -2900,14 +2905,30 @@ not enforce this.
 | `protocol_type` | string | Always the empty string for a `down` row (`protocol_type` carries the protocol value only on `up` rows). |
 | `mode` | string | Read-only model type derived from the protocol families of leaf `up` targets reachable through `ai_model_targets` (recursive `down` candidates are followed); same value domain and rules as `GET /v1/models.mode` (priority image > embedding > rerank > decisions > chat; disabled flags are **not applied as filters** — candidates are not excluded from derivation on those grounds). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
 | `name` | string | Public name; echoed back to clients. `name_key` is derived from it. |
-| `name_key` | string | Read-only normalised match key (`name` lower-cased, trimmed, `/` and `:` → `-`), globally unique. The data plane matches only on it. |
+| `name_key` | string | Read-only normalised match key (`name` lower-cased, trimmed, `/` and `:` → `-`), globally unique. The data plane matches on it first, then on normalised aliases (see "Global aliases" below). |
 | `display_name` / `description` | string | Optional. |
+| `aliases` | string[] | Global aliases (`down` rows only, stored as a JSON string array); an empty array when unset. See "Global aliases" below for resolution and validation. |
 | `enabled` | bool | Disabled service models resolve to `unknown model`. |
 | `routing_strategy` | string | Registered strategy name: `decision`, `llm`, `keyword`, `simple-shuffle`, `least-busy`, `latency-based`, `usage-based` or `cost-based`. |
 | `routing_strategy_args` | string | Strategy-private config JSON string. Parsed, validated and normalised by the strategy on write; unknown fields are rejected. Accepted fields per strategy are listed under "Strategies" below. |
 | `classification_frequency` | string | How often the strategy runs for one session: `every_request` (default), `per_message` or `per_session`. See "Routing decision frequency" below. Empty / unknown → `every_request`. |
 | `context_window` / `max_output_tokens` / `supports_image` / `effort_levels` | int / int / bool / string[] | Capability declarations, shown by `/v1/models` only, never enforced. |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
+
+**Global aliases.** `aliases` holds globally callable alternative names for this downstream model.
+The data plane resolves a request `model` by exact `name_key` first, then — with the same
+normalisation (lower-case, trim, `/` `:` → `-`) — against the aliases of non-soft-deleted
+downstream rows. An alias hit is fully equivalent to using the canonical name: routing candidates,
+key bindings and key-level model rate limits, quotas, usage/request logs all use the canonical
+`name`, and the response body `model` echoes the canonical name. A disabled model hit through an
+alias is still `unknown model`. Canonical names and aliases share one namespace: an empty alias,
+one longer than 191 runes, a normalized duplicate, or a clash with the `name_key`/alias of any
+non-soft-deleted downstream row (including disabled ones) returns `400` with an English message;
+`POST` / `PUT` / import share this validation. `PUT` omitting `aliases` leaves them unchanged and
+`[]` clears them. `GET /v1/models` lists, besides the canonical name, one separate entry per
+alias for each visible and enabled model (`id` = alias, same capability fields and `mode` as the
+canonical entry). Aliases are not reference keys: imported target edges and key-level model
+rate-limit maps still refer to downstream models by their canonical `name`.
 
 **Target edge object**
 
@@ -2936,9 +2957,9 @@ auto-created instances look like ordinary service models in the response.
 | Route | Purpose |
 |-------|---------|
 | `GET /admin/service-models` | List service models: `{"service_models": [...]}`. |
-| `POST /admin/service-models` | Create: `{"name", "display_name", "description", "enabled", "routing_strategy", "routing_strategy_args", "classification_frequency", "context_window", "max_output_tokens", "supports_image", "effort_levels"}` → `201`. `enabled` defaults to `true`; `classification_frequency` defaults to `every_request`. Duplicate `name_key` → `409 a service model with the same name already exists`. |
+| `POST /admin/service-models` | Create: `{"name", "display_name", "description", "enabled", "routing_strategy", "routing_strategy_args", "classification_frequency", "context_window", "max_output_tokens", "supports_image", "effort_levels", "aliases"}` → `201`. `aliases` is optional (`string[]`, empty array when unset); `enabled` defaults to `true`; `classification_frequency` defaults to `every_request`. Duplicate `name_key` → `409 a service model with the same name already exists`; invalid or conflicting alias → `400` (see "Global aliases" above). |
 | `GET /admin/service-models/{id}` | One service model. |
-| `PUT /admin/service-models/{id}` | Partial update; absent fields unchanged. Strategy config is re-validated; normalised config is written back. |
+| `PUT /admin/service-models/{id}` | Partial update; absent fields unchanged. Omitting `aliases` leaves them unchanged, `[]` clears them; invalid or conflicting alias → `400` (see "Global aliases" above). Strategy config is re-validated; normalised config is written back. |
 | `DELETE /admin/service-models/{id}` | Delete: `204`. In the same transaction clears its target edges, key bindings and `guardrail_bindings.scope=model` bindings. |
 | `GET /admin/service-models/strategies` | Available strategies and their config fields: `{"strategies": [...]}`. `503` when the data plane is not wired. |
 | `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
@@ -2958,8 +2979,9 @@ array field (see `keyword` below).
 **Validation.** Structural checks in the admin plane — name required, strategy required and
 registered (`400 unknown routing strategy: <name>`), `classification_frequency` one of
 `every_request` / `per_message` / `per_session` (`400 classification_frequency must be one of
-every_request, per_message, per_session`), capability values non-negative — plus
-the strategy's own validator (required, unknown and out-of-range fields) both run before
+every_request, per_message, per_session`), capability values non-negative, and `aliases`
+validation/namespace conflicts (see "Global aliases" above) — plus the strategy's own validator
+(required, unknown and out-of-range fields) both run before
 writing, so a misconfigured service model is a `400` rather than a runtime surprise.
 `routing_strategy_args` is normalised by the strategy on write.
 

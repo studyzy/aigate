@@ -32,6 +32,15 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Added
 
+- **Global aliases for downstream service models.** `down` rows now carry an `aliases` JSON
+  string array, maintainable through `POST` / `PUT /admin/service-models` and `POST /admin/import`
+  (`service_models[].aliases`; PUT omits the field to keep it, `[]` clears it). The data plane
+  resolves a request `model` by `name_key` first, then by a normalized alias; routing, key
+  bindings, rate limits, billing, usage logs and the response `model` all keep using the canonical
+  `name`. `GET /v1/models` lists the canonical name and each alias as separate entries with the
+  same capability fields and mode. Canonical names and aliases share one namespace (including
+  disabled rows): empty, overlong, normalized-duplicate and conflicting aliases return 400.
+  MySQL upgrades must run `sql/20261223-service-model-alias.sql` before upgrading the binary.
 - **Prometheus metrics and built-in threshold alerting.** New `GET /metrics` endpoint
   (admin token by default; `-metrics-public=true` / `AIGATE_METRICS_PUBLIC=true` opens it for
   internal scrapes) exposes nine `aigate_` metrics — requests, duration, inflight, tokens,
