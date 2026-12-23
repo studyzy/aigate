@@ -63,11 +63,12 @@ GBP、JPY、SGD、AUD、CAD、KRW），也可手输任意 ISO 4217 三位代码�
   模型行，编辑已有服务模型时排除自身），填 1..10000 的整数权重，可增删行；空行与越界权重忽略、
   不提交），`default_weight` 是数字输入；`latency-based` 的 `max_samples`/
   `buffer_percent` 是数字输入；其余 `json` 字段（含未知字段）仍用 JSON 文本域承接；`model` 字段
-  （`decision` 的 `decision_model_id`、`llm` 的 `llm_model_id`）是下拉，按字段声明的 `model_mode`
-  过滤 `/admin/provider-models` 中的 `up` 行：`model_mode=decisions` 只列决策协议行
+  （`decision` 的 `decision_model_id`、`llm` 的 `llm_model_id`）是下拉：`up` 行按字段声明的
+  `model_mode` 过滤（`model_mode=decisions` 只列决策协议行
   （`openai-decisions`/`systemone`），`model_mode=chat` 只列 chat 协议行（`openai-completions`/
-  `anthropic-messages`/`openai-responses`/`gemini-generate-content`），没有可选模型时显示空态提示；
-  该过滤对所有 `type=model` 字段无条件生效：字段未声明 `model_mode` 时按 `decisions` 过滤（不列出
+  `anthropic-messages`/`openai-responses`/`gemini-generate-content`）），并列出全部服务模型
+  （编辑已有服务模型时排除自身）；没有任何可选项时显示空态提示；
+  该 `up` 行过滤对所有 `type=model` 字段无条件生效：字段未声明 `model_mode` 时按 `decisions` 过滤（不列出
   全部上游）；
   `keyword` 的 `rules`（`keyword_rules` 类型）是规则行编辑器：每行一个关键字输入（逗号分隔）+
   目标上游下拉（选项取合并后的全部模型并排除自身，已保存但目录里没有的 ID 保留为选项）+

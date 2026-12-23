@@ -100,7 +100,7 @@ func (llmStrategy) Describe() StrategyDescriptor {
 		Description: "Asks a chat model which candidate can best handle the request, preferring cheaper ones.",
 		Fields: []StrategyConfigField{
 			{Key: "llm_model_id", Type: "model", Title: "LLM model",
-				Description: "A chat-protocol upstream model (ai_model row) used to choose a candidate.",
+				Description: "An enabled ai_model row whose protocol family includes a chat protocol (an up row), or an enabled service model (a down row) resolved at runtime through its own routing strategy to a chat-protocol up row, used to choose a candidate.",
 				Required:    true, ModelMode: "chat"},
 			{Key: "max_candidates", Type: "int", Title: "Max candidates",
 				Description: "Candidates beyond this are truncated by ascending price.",

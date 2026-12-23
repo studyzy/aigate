@@ -2948,15 +2948,19 @@ chat。管理面不做强制校验。
 `routing_strategy_args`。所有策略都会拒绝未知字段（`400`），并在写入时规范化配置。
 
 - `decision`：用一个决策协议模型判断请求所属层级，再在该层级的模型池内选出最便宜的候选。配置项：
-  `decision_model_id`（必填，`ai_model.id`，必须是启用的、`protocol_types` 含决策协议
-  ——`openai-decisions` 或 `systemone`——的 `up` 行；指向其它行时决策调用报
-  `decision model is not a decision-protocol model`，停用行报 `decision model is disabled`。
-  它是一个站点级 ID，本身不进候选集）、`tiers`（必填，1–32 项
+  `decision_model_id`（必填，`ai_model.id`，可为启用的、`protocol_types` 含决策协议
+  ——`openai-decisions` 或 `systemone`——的 `up` 行，或启用的 `down` 服务模型；`down` 行运行时
+  按其自身的路由策略递归解析到决策协议族的叶子 `up` 行，沿用既有的环与深度守卫；解析不需要
+  用户密钥（不执行用户/密钥准入限流、不读写路由决策缓存），判定调用本身照常记账且
+  `count_toward_quota = 0`，`timeout_ms` 覆盖整个解析加协议调用；无法解析出决策协议叶子时
+  决策调用报 `decision model is not a decision-protocol model`，停用的 `up`/`down` 行报
+  `decision model is disabled`。它是一个站点级 ID，本身不进候选集）、`tiers`（必填，1–32 项
   `{"id","name","description"}`，按从简单到困难排序：`id`、`name` 去首尾空白后非空且不超过
   64 个字符，`id` 与 `name` 均忽略大小写唯一，`description` 去首尾空白后不超过 500 个字符且为空时省略）、
   `fallback_tier`（必填，必须是已定义层级的 `id`）、`default_model_id`（可选，`0` 或省略表示未设置，
   非 0 时必须匹配该服务模型某条关联边的 `provider_model_id`）、`max_short_tokens`（默认 `200`）、
-  `max_context_tokens`（默认 `8000`）、`max_chars`（默认 `8000`）、`timeout_ms`（默认 `2000`）、
+  `max_context_tokens`（默认 `8000`）、`max_chars`（默认 `8000`）、`timeout_ms`（默认 `2000`，
+  覆盖整个判定调用（含 `down` 判定模型的递归解析））、
   `cooldown_seconds`（默认 `30`）与 `short_circuit_enabled`（默认 `true`）。已下线的
   `max_candidates` 字段按未知字段拒绝（`400 invalid config: unknown field "max_candidates"`），
   缺少 `tiers` / `fallback_tier` 会校验失败（`invalid config: tiers is required` /
@@ -2978,11 +2982,14 @@ chat。管理面不做强制校验。
   重排入口仍为 `non-chat request`。
 - `llm`：用一个配置的上游 chat 模型，在当前候选里直接选一个目标候选；题面以 chat 消息发送、
   要求返回 JSON `{"choice":"<候选键>"}`，判定调用真实记账但不占用户配额。配置项：
-  `llm_model_id`（必填，`ai_model.id`，必须是启用的、`protocol_types` 含 chat 协议（`openai-completions` / `anthropic-messages` / `openai-responses`）的 `up` 行；
-  指向其它行时判定调用报 `routing model is not a chat-protocol model`，停用行报
-  `routing chat model is disabled`）、`max_candidates`（候选超过此数按价格升序
+  `llm_model_id`（必填，`ai_model.id`，可为启用的、`protocol_types` 含 chat 协议（`openai-completions` / `anthropic-messages` / `openai-responses`）的 `up` 行，
+  或启用的 `down` 服务模型；`down` 行运行时按其自身路由策略递归解析到 chat 协议族的叶子
+  `up` 行，沿用既有的环与深度守卫；解析不需要用户密钥（不执行用户/密钥准入限流、不读写路由
+  决策缓存），判定调用本身照常记账且 `count_toward_quota = 0`，`timeout_ms` 覆盖整个解析加协议
+  调用；无法解析出 chat 协议叶子时判定调用报 `routing model is not a chat-protocol model`，
+  停用的 `up`/`down` 行报 `routing chat model is disabled`）、`max_candidates`（候选超过此数按价格升序
   截断，默认 8）、`max_chars`（发给判定模型的对话文本上限，按 rune 截断，默认 8000）、`timeout_ms`
-  （单次判定调用硬超时，默认 3000）、`cooldown_seconds`（判定失败后的熔断冷却时长，默认 30）。
+  （整个判定调用（含 `down` 判定模型的递归解析）的硬超时，默认 3000）、`cooldown_seconds`（判定失败后的熔断冷却时长，默认 30）。
   行为：候选仅一个返回 `single_candidate`；无可判定文本（`LatestAsk` 为空，即嵌入/生图/重排入口）
   返回首个已定价候选、`cause = non-chat request`；判定成功返回 `llm_route`；判定失败、超时或
   非法回答时回退按 `(priority, upstream_id)` 的首个候选、`cause = first_candidate`。`llm` 预览会

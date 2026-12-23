@@ -3142,10 +3142,16 @@ and have their config normalised on write.
 
 - `decision` — asks a decision-protocol model which tier a request belongs to, then picks the
   cheapest candidate in that tier's model pool. Config: `decision_model_id` (required, an
-  `ai_model.id` that must be an enabled `up` row whose `protocol_types` contains a decision
-  protocol — `openai-decisions` or `systemone`; pointing at any other row fails the decision
-  call with `decision model is not a decision-protocol model`; a disabled row fails with
-  `decision model is disabled`. It is a site-level ID that is not itself a candidate),
+  `ai_model.id` that is either an enabled `up` row whose `protocol_types` contains a decision
+  protocol — `openai-decisions` or `systemone` — or an enabled `down` service model. A `down`
+  row is resolved at runtime through that service model's own routing strategy to a leaf `up`
+  row in the decision protocol family, using the existing loop and depth guards; resolution
+  runs without a user key (no user/key admission rate limits, no routing decision cache) while
+  the call is still billed with `count_toward_quota = 0`, and `timeout_ms` covers the whole
+  resolution plus the protocol call. A row that fails to produce a decision-protocol leaf fails
+  the decision call with `decision model is not a decision-protocol model`; a disabled `up` or
+  `down` row fails with `decision model is disabled`. It is a site-level ID that is not itself
+  a candidate),
   `tiers` (required, 1–32 entries of `{"id","name","description"}` ordered from simplest to
   hardest: `id` and `name` are trimmed, must be non-empty and at most 64 runes; `id` and
   `name` are each unique case-insensitively; `description` is trimmed, at most 500 runes
@@ -3153,7 +3159,8 @@ and have their config normalised on write.
   `default_model_id` (optional; `0` or omitted means unset; a non-zero value must match one
   of this service model's target `provider_model_id`s), `max_short_tokens` (default `200`),
   `max_context_tokens` (default `8000`), `max_chars` (default `8000`), `timeout_ms` (default
-  `2000`), `cooldown_seconds` (default `30`) and `short_circuit_enabled` (default `true`).
+  `2000`, covering the whole decision call including resolving a `down` judge model),
+  `cooldown_seconds` (default `30`) and `short_circuit_enabled` (default `true`).
   The retired `max_candidates` field is rejected as an unknown field (`400 invalid config:
   unknown field "max_candidates"`), and missing `tiers` / `fallback_tier` return `invalid
   config: tiers is required` / `invalid config: fallback_tier is required`. Selection: a
@@ -3180,13 +3187,18 @@ and have their config normalised on write.
 - `llm` — uses one configured upstream chat model to pick a target candidate directly among the
   current candidates; the prompt is sent as chat messages and asks for JSON
   `{"choice":"<candidate key>"}`; the routing call is billed but does not count toward user
-  quota. Config: `llm_model_id` (required, an `ai_model.id` that must be an enabled `up` row whose
-  `protocol_types` contains a chat protocol (`openai-completions`, `anthropic-messages` or `openai-responses`); pointing at any other row fails the
-  routing call with `routing model is not a chat-protocol model`, and a disabled row fails with
-  `routing chat model is disabled`), `max_candidates` (candidates
+  quota. Config: `llm_model_id` (required, an `ai_model.id` that is either an enabled `up` row
+  whose `protocol_types` contains a chat protocol (`openai-completions`, `anthropic-messages` or
+  `openai-responses`) or an enabled `down` service model resolved at runtime through that service
+  model's own routing strategy to a leaf `up` row in the chat protocol family using the existing
+  loop and depth guards; resolution runs without a user key (no user/key admission rate limits,
+  no routing decision cache) while the call is still billed with `count_toward_quota = 0`, and
+  `timeout_ms` covers the whole resolution plus the protocol call. A row that fails to produce a
+  chat-protocol leaf fails the routing call with `routing model is not a chat-protocol model`, and
+  a disabled `up` or `down` row fails with `routing chat model is disabled`), `max_candidates` (candidates
   beyond this are truncated by ascending price, default `8`), `max_chars` (longest request text
   sent to the routing model, truncated by rune, default `8000`), `timeout_ms` (hard deadline for
-  one routing call, default `3000`), `cooldown_seconds` (circuit cooldown after a failed call,
+  the whole routing call including resolving a `down` judge model, default `3000`), `cooldown_seconds` (circuit cooldown after a failed call,
   default `30`). Behaviour: a single candidate returns `single_candidate`; no classifiable text
   (`LatestAsk` empty, i.e. embedding / image / rerank ingresses) returns the first priced
   candidate with `cause = non-chat request`; a successful call returns `llm_route`; a failed or

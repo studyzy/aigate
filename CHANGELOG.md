@@ -32,6 +32,14 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Added
 
+- **Service models as auto-routing judges.** The `decision` strategy's `decision_model_id` and the
+  `llm` strategy's `llm_model_id` may now point at an enabled `down` service model instead of only
+  an enabled `up` row. The data plane resolves the judge through that service model's own routing
+  strategy to a leaf `up` row of the protocol family the strategy needs, reusing the existing depth
+  and loop guards and credential fallback; judge resolution runs without a user key (no user/key
+  admission rate limit, no routing decision cache), is billed with `count_toward_quota = 0`, and the
+  strategy timeout covers the whole resolution. The strategies catalogue and the WebUI dropdowns
+  list service models alongside `up` rows.
 - **Global aliases for downstream service models.** `down` rows now carry an `aliases` JSON
   string array, maintainable through `POST` / `PUT /admin/service-models` and `POST /admin/import`
   (`service_models[].aliases`; PUT omits the field to keep it, `[]` clears it). The data plane

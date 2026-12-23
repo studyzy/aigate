@@ -8901,6 +8901,9 @@ components:
             已移除 `max_candidates`（传入会因未知字段返回 400），其余见 API 文档 §3.11。
             `llm` 接受 `llm_model_id`（必填，启用的 chat 协议 `up` 行的 `ai_model.id`）、`max_candidates`
             （默认 8）、`max_chars`（默认 8000）、`timeout_ms`（默认 3000）、`cooldown_seconds`（默认 30）。
+            `decision_model_id` / `llm_model_id` 可为启用的 `up` 行，也可为启用的 `down` 服务模型：
+            `down` 判定模型运行时按其自身路由策略递归解析到匹配协议族的叶子 `up` 行，沿用既有的环与
+            深度守卫；解析不执行用户/密钥准入限流、不读用户路由决策缓存，`timeout_ms` 覆盖整个解析。
             `keyword` 接受 `rules`：`[{"keywords":["python","代码"],"provider_model_id":12}]`（至少一条规则，
             每条规则 `keywords` 至少一个非空关键字、`provider_model_id` 为候选目标 `ai_model.id`）。
         classification_frequency:
