@@ -52,7 +52,10 @@ func (stubStrategies) ValidateConfig(ctx context.Context, strategy, raw string) 
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return nil, err
 	}
-	known := map[string]bool{"decision_model_id": true, "max_candidates": true, "short_circuit_enabled": true}
+	known := map[string]bool{
+		"decision_model_id": true, "max_candidates": true, "short_circuit_enabled": true,
+		"tiers": true, "fallback_tier": true, "default_model_id": true,
+	}
 	for k := range cfg {
 		if !known[k] {
 			return nil, errors.New("invalid config: unknown field " + k)
@@ -138,7 +141,7 @@ func serviceModelBody(name string) map[string]any {
 	return map[string]any{
 		"name":                  name,
 		"routing_strategy":      "decision",
-		"routing_strategy_args": `{"decision_model_id":1}`,
+		"routing_strategy_args": `{"decision_model_id":1,"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}`,
 		"context_window":        128000,
 		"max_output_tokens":     4096,
 		"supports_image":        true,

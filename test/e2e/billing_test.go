@@ -692,7 +692,7 @@ func TestE2E_Billing_ModelCapabilitiesInModelList(t *testing.T) {
 	// 配了能力的下游名（effort 故意乱序给出，服务端应按阶梯归一化）。
 	richName := uniqueServiceModelName("cap-rich")
 	richID := createServiceModel(t, gw.baseURL, richName, "decision",
-		map[string]any{"decision_model_id": richProviderID},
+		decisionTierArgs(richProviderID),
 		map[string]any{
 			"context_window":    200000,
 			"max_output_tokens": 64000,
@@ -704,7 +704,7 @@ func TestE2E_Billing_ModelCapabilitiesInModelList(t *testing.T) {
 	// 一项能力都没配的下游名：用于钉住「未声明」的下发形状。
 	bareName := uniqueServiceModelName("cap-bare")
 	bareID := createServiceModel(t, gw.baseURL, bareName, "decision",
-		map[string]any{"decision_model_id": bareProviderID}, nil)
+		decisionTierArgs(bareProviderID), nil)
 	createTarget(t, gw.baseURL, bareID, bareProviderID, 0)
 
 	// 管理面往返：effort 由服务端按阶梯升序归一化，而不是照抄入参顺序。

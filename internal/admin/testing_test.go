@@ -396,7 +396,7 @@ func createServiceModel(
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/service-models", adminToken, map[string]any{
 		"name":                  name,
 		"routing_strategy":      "decision",
-		"routing_strategy_args": `{"decision_model_id":1}`,
+		"routing_strategy_args": `{"decision_model_id":1,"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}`,
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	svc := mustDecode[serviceModelResp](t, body)
@@ -405,6 +405,7 @@ func createServiceModel(
 			"/admin/service-models/"+itoa(svc.ID)+"/targets", adminToken, map[string]any{
 				"provider_model_id": providerID,
 				"priority":          i,
+				"tier":              "simple",
 			})
 		assertStatus(t, status, http.StatusCreated, body)
 	}

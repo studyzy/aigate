@@ -79,11 +79,12 @@ func importFixture(dryRun bool) map[string]any {
 		"service_models": []map[string]any{ // renamed:asserts-absence
 			{
 				"name": "chat-a", "display_name": "Chat A",
-				"routing_strategy": "decision", "routing_strategy_args": `{"decision_model_id":1}`,
+				"routing_strategy":      "decision",
+				"routing_strategy_args": `{"decision_model_id":1,"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}`,
 			},
 		},
 		"targets": []map[string]any{
-			{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "priority": 0},
+			{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "priority": 0, "tier": "simple"},
 		},
 		"keys": []map[string]any{
 			{
@@ -395,7 +396,7 @@ func TestImportExplicitSameNameServiceModelIsNotHijacked(t *testing.T) {
 		}},
 		"service_models": []map[string]any{{ // renamed:asserts-absence
 			"name": "acme/m", "display_name": "Explicit",
-			"routing_strategy": "decision", "routing_strategy_args": `{"decision_model_id":1}`,
+			"routing_strategy": "decision", "routing_strategy_args": `{"decision_model_id":1,"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}`,
 		}},
 	}
 
@@ -425,7 +426,7 @@ func TestImportExplicitSameNameServiceModelIsNotHijacked(t *testing.T) {
 	}
 	got := services[0]
 	if got.Name != "acme/m" || got.DisplayName != "Explicit" || got.RoutingStrategy != "decision" ||
-		got.RoutingStrategyArgs != `{"decision_model_id":1}` ||
+		got.RoutingStrategyArgs != `{"decision_model_id":1,"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}` ||
 		got.ContextWindow != 0 || got.MaxOutputTokens != 0 || got.SupportsImage || got.EffortLevels != "" ||
 		got.AutoKey != nil {
 		t.Fatalf("explicit same-name service model changed = %+v", got)
@@ -572,8 +573,8 @@ func TestImportIdempotencySamePayloadDuplicateTarget(t *testing.T) {
 
 	payload := importFixture(false)
 	payload["targets"] = []map[string]any{
-		{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "priority": 0},
-		{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "priority": 9},
+		{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "priority": 0, "tier": "simple"},
+		{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "priority": 9, "tier": "simple"},
 	}
 	resp, _ := runImport(t, srv, adminToken, payload)
 
@@ -592,8 +593,8 @@ func TestImportIdempotencySamePayloadDuplicateTarget(t *testing.T) {
 			"credential": "cred-mock", "protocol_types": []string{"openai-completions"}},
 	}
 	payload["targets"] = []map[string]any{
-		{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "priority": 0},
-		{"service_model": "chat-a", "provider": "mock", "model_id": "m2", "priority": 1},
+		{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "priority": 0, "tier": "simple"},
+		{"service_model": "chat-a", "provider": "mock", "model_id": "m2", "priority": 1, "tier": "simple"},
 	}
 	resp2, _ := runImport(t, srv2, adminToken2, payload)
 	// 夹具原有 1 个上游 + 1 条边被替换成 2 个上游 + 2 条边（显式多 2 条），
@@ -677,8 +678,10 @@ func TestImportDryRunAcceptsDistinctServiceModelBindings(t *testing.T) {
 	payload := map[string]any{
 		"dry_run": true,
 		"service_models": []map[string]any{ // renamed:asserts-absence
-			{"name": "chat-a", "routing_strategy": "decision"},
-			{"name": "chat-b", "routing_strategy": "decision"},
+			{"name": "chat-a", "routing_strategy": "decision",
+				"routing_strategy_args": `{"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}`},
+			{"name": "chat-b", "routing_strategy": "decision",
+				"routing_strategy_args": `{"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}`},
 		},
 		"keys": []map[string]any{
 			{"name": "k1", "user": "root", "token": "sk-two-bindings",
@@ -710,7 +713,7 @@ func TestImportServiceModelValidation(t *testing.T) {
 			{"name": "unknown-strategy", "routing_strategy": "nope"},
 			{"name": "bad-args", "routing_strategy": "decision", "routing_strategy_args": `{"x":1}`},
 			{"name": "good", "routing_strategy": "decision",
-				"routing_strategy_args": `{"decision_model_id":3}`},
+				"routing_strategy_args": `{"decision_model_id":3,"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}`},
 		},
 	}
 	resp, _ := runImport(t, srv, adminToken, payload)
@@ -737,7 +740,7 @@ func TestImportServiceModelValidation(t *testing.T) {
 	if len(services) != 1 || services[0].Name != "good" {
 		t.Fatalf("services = %+v, want only good", services)
 	}
-	if services[0].RoutingStrategyArgs != `{"decision_model_id":3}` {
+	if services[0].RoutingStrategyArgs != `{"decision_model_id":3,"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}` {
 		t.Fatalf("routing_strategy_args = %q", services[0].RoutingStrategyArgs)
 	}
 }
@@ -751,7 +754,8 @@ func TestImportKeyBindingsByNameKey(t *testing.T) {
 	payload := map[string]any{
 		"dry_run": false,
 		"service_models": []map[string]any{ // renamed:asserts-absence
-			{"name": "Chat-A", "routing_strategy": "decision"},
+			{"name": "Chat-A", "routing_strategy": "decision",
+				"routing_strategy_args": `{"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}`},
 		},
 		"keys": []map[string]any{
 			{"name": "k-by-key", "user": "root", "token": "sk-by-name-key",
@@ -812,7 +816,7 @@ func TestImportTargetErrorsRecordAndContinue(t *testing.T) {
 	payload["targets"] = []map[string]any{
 		{"service_model": "missing", "provider": "mock", "model_id": "m1"},
 		{"service_model": "chat-a", "provider": "mock", "model_id": "missing"},
-		{"service_model": "chat-a", "provider": "mock", "model_id": "m1"},
+		{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "tier": "simple"},
 	}
 	resp, _ := runImport(t, srv, adminToken, payload)
 
@@ -867,7 +871,7 @@ func TestImportTargetLegacyScopeFieldsIgnored(t *testing.T) {
 	payload := importFixture(false)
 	payload["targets"] = []map[string]any{
 		{"service_model": "chat-a", "provider": "mock", "model_id": "m1",
-			"priority": 0, "scope": "user", "scope_id": 7},
+			"priority": 0, "scope": "user", "scope_id": 7, "tier": "simple"},
 	}
 	resp, _ := runImport(t, srv, adminToken, payload)
 

@@ -254,6 +254,7 @@ func createTarget(t *testing.T, baseURL string, serviceModelID, providerModelID 
 	payload := map[string]any{
 		"provider_model_id": providerModelID,
 		"priority":          priority,
+		"tier":              "medium",
 		"enabled":           true,
 	}
 	status, body := doRequest(t, http.MethodPost,
@@ -311,9 +312,22 @@ func newDownstream(
 	// 能力声明（context_window 等）只影响对外的 /v1/models 与预览提示，这里不重复配置：
 	// 默认全为「未声明」，需要能力声明的用例自己建下游名。
 	serviceModelID := createServiceModel(t, baseURL, name, "decision",
-		map[string]any{"decision_model_id": providerModelID}, nil)
+		decisionTierArgs(providerModelID), nil)
 	createTarget(t, baseURL, serviceModelID, providerModelID, 0)
 	return providerModelID, serviceModelID, name
+}
+
+// decisionTierArgs 返回合法的层级化 decision 策略配置；关联边夹具默认落在 medium 层。
+func decisionTierArgs(decisionModelID int64) map[string]any {
+	return map[string]any{
+		"decision_model_id": decisionModelID,
+		"tiers": []map[string]any{
+			{"id": "simple", "name": "SIMPLE"},
+			{"id": "medium", "name": "MEDIUM"},
+			{"id": "complex", "name": "COMPLEX"},
+		},
+		"fallback_tier": "medium",
+	}
 }
 
 // serviceModelTarget 是关联边列表里本夹具需要的字段。
