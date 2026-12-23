@@ -21,6 +21,7 @@ import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 
 import { ServiceModelPage } from "./index";
+import { defaultTiers } from "./tierConfig";
 
 // 只替身网络边界：页面仍走真实的 useQuery / 抽屉 / i18n。
 const SERVICE_MODEL: ServiceModel = {
@@ -92,7 +93,9 @@ const STRATEGIES: RouterStrategy[] = [
         title: "Decision model",
         required: true,
       },
-      { key: "max_candidates", type: "int", title: "Max candidates", default: 8 },
+      { key: "tiers", type: "json", title: "Tiers", required: true },
+      { key: "fallback_tier", type: "string", title: "Fallback tier", required: true },
+      { key: "default_model_id", type: "model", model_mode: "chat", title: "Default model" },
       { key: "short_circuit_enabled", type: "bool", title: "Short circuit", default: true },
     ],
   },
@@ -161,10 +164,51 @@ vi.mock("@/lib/api", () => ({
     if (url === "/admin/credentials") {
       return Promise.resolve({ credentials: [{ id: 1, name: "cred-one" }] });
     }
-    if (url === "/admin/service-models/5/targets" && !init?.method) {
-      if (TARGETS_ERROR) return Promise.reject(new Error("targets exploded"));
-      if (TARGETS_PENDING) return new Promise(() => {});
-      return Promise.resolve({ targets: TARGETS });
+    const targetRoute = /^\/admin\/service-models\/(\d+)\/targets(?:\/(\d+))?$/.exec(url);
+    if (targetRoute) {
+      const serviceModelID = Number(targetRoute[1]);
+      const targetID = targetRoute[2] ? Number(targetRoute[2]) : null;
+      const method = init?.method ?? "GET";
+      if (method === "GET") {
+        if (TARGETS_ERROR) return Promise.reject(new Error("targets exploded"));
+        if (TARGETS_PENDING) return new Promise(() => {});
+        return Promise.resolve({
+          targets: TARGETS.filter((target) => target.service_model_id === serviceModelID),
+        });
+      }
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      if (method === "POST") {
+        const created = {
+          id: TARGETS.reduce((max, target) => Math.max(max, target.id), 0) + 1,
+          service_model_id: serviceModelID,
+          provider_model_id: Number(body.provider_model_id),
+          priority: Number(body.priority ?? 0),
+          enabled: body.enabled !== false,
+          tier: typeof body.tier === "string" ? body.tier : "",
+          auto_created: false,
+          created_at: "",
+          updated_at: "",
+        };
+        TARGETS = [...TARGETS, created];
+        return Promise.resolve(created);
+      }
+      if (method === "PUT" && targetID !== null) {
+        TARGETS = TARGETS.map((target) =>
+          target.id === targetID
+            ? {
+                ...target,
+                ...(body.tier !== undefined ? { tier: String(body.tier) } : {}),
+                ...(body.priority !== undefined ? { priority: Number(body.priority) } : {}),
+                ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+              }
+            : target,
+        );
+        return Promise.resolve(TARGETS.find((target) => target.id === targetID));
+      }
+      if (method === "DELETE" && targetID !== null) {
+        TARGETS = TARGETS.filter((target) => target.id !== targetID);
+        return Promise.resolve({});
+      }
     }
     return Promise.resolve({});
   }),
@@ -720,6 +764,239 @@ describe("service model page", () => {
     fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
     expect(within(dialog).getByLabelText("关键字（逗号分隔）")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "新增规则" })).toBeTruthy();
+  });
+
+  it("renders the tier editor instead of the flat target table for decision services", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "decision",
+        routing_strategy_args: JSON.stringify({
+          decision_model_id: DECISION_UPSTREAM.id,
+          tiers: defaultTiers(),
+          fallback_tier: "medium",
+          default_model_id: 0,
+        }),
+      },
+    ];
+    TARGETS = [{ ...TARGETS[0], tier: "simple" }];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const dialog = await openRouting();
+    await within(dialog).findByTestId("tier-card-simple");
+
+    expect(within(dialog).queryByTestId("strategy-field-max_candidates")).toBeNull();
+    expect(within(dialog).queryByTestId("new-target-provider")).toBeNull();
+    expect(within(dialog).queryByTestId("target-provider-9")).toBeNull();
+    expect(within(dialog).getByTestId("tier-target-21")).toBeTruthy();
+  });
+
+  it("normalizes bad saved tier config and keeps unknown target tier assignments visible", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "decision",
+        routing_strategy_args: JSON.stringify({
+          decision_model_id: DECISION_UPSTREAM.id,
+          tiers: "not-an-array",
+          fallback_tier: "",
+          default_model_id: "oops",
+        }),
+      },
+    ];
+    TARGETS = [{ ...TARGETS[0], tier: "legacy-tier" }];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const dialog = await openRouting();
+
+    expect(await within(dialog).findByTestId("tier-card-simple")).toBeTruthy();
+    expect(within(dialog).getByTestId("tier-card-medium")).toBeTruthy();
+    expect(within(dialog).getByTestId("tier-card-complex")).toBeTruthy();
+    expect((within(dialog).getByTestId("tier-fallback") as HTMLSelectElement).value).toBe("medium");
+    expect((within(dialog).getByTestId("tier-default-model") as HTMLSelectElement).value).toBe("0");
+    expect(within(dialog).getByTestId("tier-unassigned").textContent).toContain("#9");
+  });
+
+  it("submits tiers, fallback tier and default model when creating a decision service", async () => {
+    renderPage();
+    const dialog = await openNewDrawer("auto");
+    fireEvent.change(within(dialog).getByTestId("service-model-name"), {
+      target: { value: "svc-decision" },
+    });
+    await pickDecisionModel(within(dialog), String(DECISION_UPSTREAM.id));
+    expect(within(dialog).queryByTestId("strategy-field-max_candidates")).toBeNull();
+    expect(within(dialog).queryByTestId("strategy-field-tiers")).toBeNull();
+    expect(within(dialog).queryByTestId("strategy-field-fallback_tier")).toBeNull();
+
+    const providerSelect = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
+    await waitFor(() => expect(providerSelect.querySelector('option[value="9"]')).toBeTruthy());
+    fireEvent.change(providerSelect, { target: { value: "9" } });
+    fireEvent.click(within(dialog).getByTestId("new-target-add"));
+    const tierSelect = (await within(dialog).findByTestId("new-target-tier-0")) as HTMLSelectElement;
+    expect(tierSelect.value).toBe("medium");
+    fireEvent.change(tierSelect, { target: { value: "complex" } });
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+
+    await waitFor(() => {
+      const posts = callBodies("/admin/service-models", "POST");
+      expect(posts).toHaveLength(1);
+      const args = JSON.parse(String(posts[0].routing_strategy_args)) as Record<string, unknown>;
+      expect(args).toMatchObject({
+        decision_model_id: DECISION_UPSTREAM.id,
+        tiers: defaultTiers(),
+        fallback_tier: "medium",
+        default_model_id: 0,
+      });
+      expect(args).not.toHaveProperty("max_candidates");
+    });
+    await waitFor(() => {
+      expect(callBodies("/admin/service-models/77/targets", "POST")).toEqual([
+        { provider_model_id: 9, priority: 0, enabled: true, tier: "complex" },
+      ]);
+    });
+  });
+
+  it("edits tiers, fallback tier and default model and saves them in the routing drawer", async () => {
+    UPSTREAMS = [
+      UPSTREAM,
+      DECISION_UPSTREAM,
+      { ...UPSTREAM, id: 12, model_id: "gpt-4o-mini", model_name: "GPT-4o mini" },
+    ];
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "decision",
+        routing_strategy_args: JSON.stringify({
+          decision_model_id: DECISION_UPSTREAM.id,
+          tiers: [
+            { id: "simple", name: "SIMPLE", description: "Quick" },
+            { id: "custom", name: "CUSTOM", description: "" },
+          ],
+          fallback_tier: "custom",
+          default_model_id: 0,
+        }),
+      },
+    ];
+    TARGETS = [
+      { ...TARGETS[0], id: 21, provider_model_id: 9, tier: "simple" },
+      { ...TARGETS[0], id: 22, provider_model_id: 12, tier: "custom" },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const dialog = await openRouting();
+    await within(dialog).findByTestId("tier-card-simple");
+
+    fireEvent.click(within(dialog).getByTestId("tier-edit-simple"));
+    fireEvent.change(within(dialog).getByTestId("tier-name-simple"), { target: { value: "LOW" } });
+    fireEvent.change(within(dialog).getByTestId("tier-description-simple"), {
+      target: { value: "  Easy  " },
+    });
+    fireEvent.click(within(dialog).getByTestId("tier-add"));
+    fireEvent.change(await within(dialog).findByTestId("tier-name-t1"), {
+      target: { value: "HIGH" },
+    });
+    fireEvent.change(within(dialog).getByTestId("tier-description-t1"), {
+      target: { value: "Hard" },
+    });
+    fireEvent.click(within(dialog).getByTestId("tier-remove-custom"));
+    await waitFor(() => expect(callBodies("/admin/service-models/5/targets/22", "PUT")).toEqual([{ tier: "" }]));
+    await waitFor(() =>
+      expect((within(dialog).getByTestId("tier-fallback") as HTMLSelectElement).value).toBe("simple"),
+    );
+    fireEvent.change(within(dialog).getByTestId("tier-default-model"), {
+      target: { value: "12" },
+    });
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+
+    await waitFor(() => {
+      const puts = callBodies("/admin/service-models/5", "PUT");
+      expect(puts).toHaveLength(1);
+      expect(puts[0].routing_strategy).toBe("decision");
+      const args = JSON.parse(String(puts[0].routing_strategy_args)) as Record<string, unknown>;
+      expect(args).toMatchObject({
+        decision_model_id: DECISION_UPSTREAM.id,
+        tiers: [
+          { id: "simple", name: "LOW", description: "Easy" },
+          { id: "t1", name: "HIGH", description: "Hard" },
+        ],
+        fallback_tier: "simple",
+        default_model_id: 12,
+      });
+    });
+  });
+
+  it("assigns, moves and removes tier targets through the target APIs", async () => {
+    UPSTREAMS = [UPSTREAM, DECISION_UPSTREAM, { ...UPSTREAM, id: 10, model_name: "Local" }];
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "decision",
+        routing_strategy_args: JSON.stringify({
+          decision_model_id: DECISION_UPSTREAM.id,
+          tiers: defaultTiers(),
+          fallback_tier: "medium",
+          default_model_id: 0,
+        }),
+      },
+    ];
+    TARGETS = [{ ...TARGETS[0], id: 21, provider_model_id: 9, tier: "simple" }];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const dialog = await openRouting();
+    const addSelect = (await within(dialog).findByTestId("tier-add-model-medium")) as HTMLSelectElement;
+    await waitFor(() => expect(addSelect.querySelector('option[value="10"]')).toBeTruthy());
+    fireEvent.change(addSelect, { target: { value: "10" } });
+    await waitFor(() =>
+      expect(callBodies("/admin/service-models/5/targets", "POST")).toEqual([
+        { provider_model_id: 10, priority: 0, enabled: true, tier: "medium" },
+      ]),
+    );
+    await within(dialog).findByTestId("tier-target-22");
+    fireEvent.change(within(dialog).getByTestId("tier-target-tier-21"), {
+      target: { value: "complex" },
+    });
+    await waitFor(() =>
+      expect(callBodies("/admin/service-models/5/targets/21", "PUT")).toEqual([{ tier: "complex" }]),
+    );
+    fireEvent.click(within(dialog).getByTestId("tier-target-remove-22"));
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(api)
+          .mock.calls.some(
+            ([path, init]) =>
+              String(path) === "/admin/service-models/5/targets/22" && init?.method === "DELETE",
+          ),
+      ).toBe(true),
+    );
+  });
+
+  it("shows tier names and the fallback model in the decision preview diagram", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "decision",
+        routing_strategy_args: JSON.stringify({
+          decision_model_id: DECISION_UPSTREAM.id,
+          tiers: [
+            { id: "simple", name: "SIMPLE", description: "" },
+            { id: "medium", name: "MEDIUM", description: "" },
+          ],
+          fallback_tier: "medium",
+          default_model_id: 9,
+        }),
+      },
+    ];
+    TARGETS = [{ ...TARGETS[0], tier: "simple" }];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    fireEvent.click(await screen.findByTestId("service-model-preview-5"));
+    const dialog = await screen.findByRole("dialog", { name: "Preview routing" });
+    const diagram = await within(dialog).findByTestId("service-model-preview-diagram");
+    await waitFor(() => expect(diagram.textContent).toContain("SIMPLE"));
+    expect(diagram.textContent).toContain("Fallback tier");
+    expect(diagram.textContent).toContain("MEDIUM");
+    expect(diagram.textContent).toContain("Default model");
   });
 
   it("lists only decision-protocol rows in the decision model picker", async () => {
