@@ -102,6 +102,7 @@ make test-e2e-webui # 浏览器 e2e（Playwright chromium + 临时 SQLite + mock
 
 - SQLite：启动时 `store.AutoMigrate()` 自动建表（仅本地开发）。
 - MySQL：**不自动迁移**，生产与 MySQL e2e（`make test-e2e-mysql`）都导入 `sql/init.sql`；SQLite e2e 走 AutoMigrate。改 GORM 模型时必须同步改 `sql/init.sql`——它是全新安装的单一事实源。
+- 数据库 schema 更新时，必须同步更新 `docs/er-diagram.md`。
 
 ## 安全红线
 

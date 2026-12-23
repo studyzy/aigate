@@ -25,6 +25,7 @@ coverage.out
 /docs/superpowers/
 /docs/plans/
 /.codebuddy/
+/.dsh/
 /graphify-out/
 AGENTS.local.md
 
