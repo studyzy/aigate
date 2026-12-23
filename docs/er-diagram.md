@@ -172,6 +172,7 @@ erDiagram
         bigint router_id "下游路由节点ID"
         bigint upstream_id "上游候选节点ID"
         int priority "优先级"
+        varchar tier "层级标签(空串=未标注)"
         boolean enabled "是否启用"
         boolean auto_created "是否自动创建"
         datetime deleted_at "软删除时间(哨兵=未删除)"
