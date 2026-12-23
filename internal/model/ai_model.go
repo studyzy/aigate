@@ -106,6 +106,9 @@ type AIModel struct {
 	NameKey     string `gorm:"size:191;not null;default:''"`
 	DisplayName string `gorm:"size:191;not null;default:''"`
 	Description string `gorm:"size:512;not null;default:''"`
+	// Aliases 是下游模型的全局别名列表（JSON 字符串数组，空串或 "[]" 表示未配置）。
+	// 与 NameKey 共用同一归一化口径与命名空间；up 行为零值。
+	Aliases string `gorm:"type:text;not null"`
 	// RoutingStrategy 是策略名，RoutingStrategyArgs 是策略私有配置 JSON。
 	RoutingStrategy     string `gorm:"size:32;not null;default:''"`
 	RoutingStrategyArgs string `gorm:"type:text;not null"`

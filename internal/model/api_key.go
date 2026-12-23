@@ -420,7 +420,7 @@ func (s *Store) ResolveUpstreamByID(ctx context.Context, id uint, desiredProtoco
 	return s.resolvedFromProviderModel(ctx, *m, desiredProtocol)
 }
 
-// LookupServiceModel 按「归一化名 → name_key → 权限 → 候选集」取出下游模型与候选集。
+// LookupServiceModel 按「归一化名 → name_key（未命中再按别名）→ 权限 → 候选集」取出下游模型与候选集。
 // 持有 service_model_id = 0 通配绑定的密钥可解析任意已启用的下游名，跳过逐条绑定计数。
 //
 // 模型层只取数：策略选择与 Resolved 装配在 proxy 层完成（model 不 import proxy）。
@@ -434,6 +434,10 @@ func (s *Store) LookupServiceModel(
 		return nil, nil, ErrModelRequired
 	}
 	svc, err := s.GetServiceModelByNameKey(ctx, requested)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// 别名命中后完全复用规范名解析链路：停用、密钥绑定与候选集口径不变。
+		svc, err = s.GetServiceModelByAlias(ctx, requested)
+	}
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, ErrUnknownModel
