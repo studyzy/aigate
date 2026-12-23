@@ -280,11 +280,11 @@ func breakerEnabled(resolved *model.Resolved) bool {
 
 // resolveFallbacks 把本次解析出的候选集转成兜底目标（失败时返回 nil，绝不影响主流程）。
 //
-// 只取 primary.Candidates —— 候选集由解析链按下游名与作用域产出，fallback 不再读密钥绑定池：
+// 只取 primary.Candidates —— 候选集由解析链按下游名产出，fallback 不再读密钥绑定池：
 //   - 排除已选中的 provider_model_id（它已经在链首，重试它只是一次无意义的重复请求）；
 //   - up 候选经 ResolveUpstreamByID 实时解析凭据，失败（如凭据被禁用）跳过并 Warn；
-//   - down 候选按递归路由解析成最终 up 目标（同 resolveRouter 的环/深度守卫，只看 global
-//     作用域），解析失败（凭据不可用、无可解析候选、成环、超深）跳过并 Warn；
+//   - down 候选按递归路由解析成最终 up 目标（同 resolveRouter 的环/深度守卫），解析失败
+//     （凭据不可用、无可解析候选、成环、超深）跳过并 Warn；
 //   - 顺序沿用候选集的 (priority, provider_model_id)。
 func (h *Handler) resolveFallbacks(
 	ctx context.Context,

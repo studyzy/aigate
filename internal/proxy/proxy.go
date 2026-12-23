@@ -797,7 +797,7 @@ func candidateOrder(candidates []model.Candidate, chosen model.Candidate) []mode
 }
 
 // resolveCandidateOrder 沿顺延顺序装配目标：up 候选经 ResolveUpstreamByID；down 候选先查环与
-// 深度守卫，再以该 down 行为 router 递归解析（只看 global 作用域），返回最终 up 目标。
+// 深度守卫，再以该 down 行为 router 递归解析，返回最终 up 目标。
 // 凭据不可用或子路由无可解析目标时顺延下一候选；环、超深与加载失败直接返回错误。
 // innerCause 是递归层的判定原因（仅 down 候选命中时非空），不覆盖调用方本层策略的 cause。
 func (h *Handler) resolveCandidateOrder(
