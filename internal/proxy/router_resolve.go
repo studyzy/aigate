@@ -356,6 +356,7 @@ func (h *Handler) resolveJudgeModel(
 		if rerr != nil {
 			return nil, rerr
 		}
+		// 多协议 up 行在期望协议为空（决策判定）时可能选中非要求族的协议，这里再确认一次。
 		if provider.ProtocolFamily(res.ModelType) != family {
 			return nil, judgeProtocolError(family)
 		}
