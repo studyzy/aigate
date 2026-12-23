@@ -193,6 +193,33 @@ func TestDecisionTierSelectMatchesTierName(t *testing.T) {
 	}
 }
 
+// TestDecisionTierSelectMatchesTierIDCaseInsensitive 断言判定回答按层级 ID 大小写不敏感匹配（去首尾空白）。
+func TestDecisionTierSelectMatchesTierIDCaseInsensitive(t *testing.T) {
+	cfg := json.RawMessage(`{"decision_model_id":7,"tiers":[` +
+		`{"id":"rank-low","name":"Low"},{"id":"rank-high","name":"High"}],` +
+		`"fallback_tier":"rank-low"}`)
+	decider := &tierSelectDecider{choice: "  RANK-HIGH  "}
+	cands := []model.Candidate{
+		{ProviderModelID: 1, Tier: "rank-low"},
+		{ProviderModelID: 2, Tier: "rank-high"},
+	}
+	deps := StrategyDeps{
+		Decide: decider,
+		Prices: staticPrices{nanos: map[uint]int64{1: 1_000_000, 2: 9_000_000}},
+	}
+	got, err := decisionStrategy{}.Select(context.Background(), cfg,
+		RouteInput{Candidates: cands, Request: tierSelectRequest(), Now: costNow}, deps)
+	if err != nil {
+		t.Fatalf("Select err = %v", err)
+	}
+	if got.ProviderModelID != 2 || got.Cause != string(causeLLMClassifier) {
+		t.Fatalf("result = %+v, want id=2 cause=llm_classifier", got)
+	}
+	if got.Detail["tier"] != "rank-high" {
+		t.Fatalf("Detail.tier = %v, want rank-high", got.Detail["tier"])
+	}
+}
+
 // TestDecisionTierSelectDefaultModelFallback 断言回退层级无候选或判定调用失败时使用默认模型；
 // 默认模型不在候选池或未配置时返回 error。
 func TestDecisionTierSelectDefaultModelFallback(t *testing.T) {
@@ -398,9 +425,36 @@ func TestDecisionTierSelectUnassignedExcludedFromPools(t *testing.T) {
 			Decide: decider,
 			Prices: staticPrices{nanos: map[uint]int64{1: 100, 2: 2_000_000}},
 		}
-		if _, err := (decisionStrategy{}).Select(context.Background(), tierSelectTestConfig(0),
-			RouteInput{Candidates: cands, Request: tierSelectRequest(), Now: costNow}, deps); err == nil {
+		got, err := (decisionStrategy{}).Select(context.Background(), tierSelectTestConfig(0),
+			RouteInput{Candidates: cands, Request: tierSelectRequest(), Now: costNow}, deps)
+		if err == nil {
 			t.Fatal("Select error = nil, want error when no candidate belongs to any tier")
+		}
+		if got.ProviderModelID != 0 || got.Cause != "" {
+			t.Fatalf("result = %+v, want zero result when no candidate belongs to any tier", got)
+		}
+	})
+
+	t.Run("decision path ignores cheaper unassigned candidate", func(t *testing.T) {
+		decider := &tierSelectDecider{choice: "simple"}
+		cands := []model.Candidate{
+			{ProviderModelID: 1, Tier: ""},
+			{ProviderModelID: 2, Tier: "simple"},
+		}
+		deps := StrategyDeps{
+			Decide: decider,
+			Prices: staticPrices{nanos: map[uint]int64{1: 100, 2: 9_000_000}},
+		}
+		got, err := (decisionStrategy{}).Select(context.Background(), tierSelectTestConfig(0),
+			RouteInput{Candidates: cands, Request: tierSelectRequest(), Now: costNow}, deps)
+		if err != nil {
+			t.Fatalf("Select err = %v", err)
+		}
+		if got.ProviderModelID != 2 || got.Cause != string(causeLLMClassifier) {
+			t.Fatalf("result = %+v, want id=2 cause=llm_classifier", got)
+		}
+		if got.Detail["tier"] != "simple" {
+			t.Fatalf("Detail.tier = %v, want simple", got.Detail["tier"])
 		}
 	})
 
@@ -411,12 +465,39 @@ func TestDecisionTierSelectUnassignedExcludedFromPools(t *testing.T) {
 			{ProviderModelID: 2, Tier: "unknown-tier"},
 		}
 		deps := StrategyDeps{Decide: decider}
-		if _, err := (decisionStrategy{}).Select(context.Background(), tierSelectTestConfig(0),
-			RouteInput{Candidates: cands, Request: tierShortCircuitRequest(), Now: costNow}, deps); err == nil {
+		got, err := (decisionStrategy{}).Select(context.Background(), tierSelectTestConfig(0),
+			RouteInput{Candidates: cands, Request: tierShortCircuitRequest(), Now: costNow}, deps)
+		if err == nil {
 			t.Fatal("Select error = nil, want error when no candidate belongs to lowest or fallback tier")
+		}
+		if got.ProviderModelID != 0 || got.Cause != "" {
+			t.Fatalf("result = %+v, want zero result when no candidate belongs to lowest or fallback tier", got)
 		}
 		if decider.calls != 0 {
 			t.Fatalf("decider calls = %d, want 0", decider.calls)
+		}
+	})
+
+	t.Run("short-circuit path ignores cheaper unassigned candidate", func(t *testing.T) {
+		decider := &tierSelectDecider{}
+		cands := []model.Candidate{
+			{ProviderModelID: 1, Tier: ""},
+			{ProviderModelID: 2, Tier: "simple"},
+		}
+		deps := StrategyDeps{
+			Decide: decider,
+			Prices: staticPrices{nanos: map[uint]int64{1: 100, 2: 9_000_000}},
+		}
+		got, err := (decisionStrategy{}).Select(context.Background(), tierSelectTestConfig(0),
+			RouteInput{Candidates: cands, Request: tierShortCircuitRequest(), Now: costNow}, deps)
+		if err != nil {
+			t.Fatalf("Select err = %v", err)
+		}
+		if got.ProviderModelID != 2 || got.Cause != string(causeShortCircuit) {
+			t.Fatalf("result = %+v, want id=2 cause=short_circuit", got)
+		}
+		if got.Detail["tier"] != "simple" {
+			t.Fatalf("Detail.tier = %v, want simple", got.Detail["tier"])
 		}
 	})
 }

@@ -117,18 +117,18 @@ func (decisionStrategy) Describe() StrategyDescriptor {
 		Name:        strategyDecision,
 		Category:    StrategyCategoryAuto,
 		Title:       "Decision model routing",
-		Description: "Asks a decision model which candidate is the cheapest that can still handle the request.",
+		Description: "Asks a decision model which tier can handle the request, then uses the cheapest candidate in that tier's pool.",
 		Fields: []StrategyConfigField{
 			{Key: "decision_model_id", Type: "model", Title: "Decision model",
 				Description: "An ai_model row whose protocol_type is a decision protocol.", Required: true,
 				ModelMode: "decisions"},
 			{Key: "tiers", Type: "json", Title: "Tiers",
-				Description: "Ordered routing tiers from simplest to hardest; the decision model picks a tier and the cheapest candidate in that tier's pool is used.",
+				Description: "Ordered routing tiers from simplest to hardest; the decision model picks a tier by name and description, and the cheapest candidate in that tier's pool is used.",
 				Required:    true},
 			{Key: "fallback_tier", Type: "string", Title: "Fallback tier",
-				Description: "Tier whose candidate pool is used when the decision model fails or picks an undefined tier.", Required: true},
+				Description: "Tier whose candidate pool is used when the decision model picks an unknown tier or a tier with no available candidates.", Required: true},
 			{Key: "default_model_id", Type: "model", Title: "Default model",
-				Description: "Last-resort upstream model used when the fallback tier pool is empty.", ModelMode: "chat"},
+				Description: "Last-resort upstream model used when the decision call fails (including an empty answer) or the fallback tier pool is empty; otherwise selection falls back to the first candidate.", ModelMode: "chat"},
 			{Key: "short_circuit_enabled", Type: "bool", Title: "Short-circuit simple requests",
 				Description: "Skip the decision call for short single-turn requests that hit a simple-task signal.",
 				Default:     decisionDefaults.ShortCircuitEnabled},
@@ -139,10 +139,10 @@ func (decisionStrategy) Describe() StrategyDescriptor {
 			{Key: "max_chars", Type: "int", Title: "Prompt budget (chars)",
 				Description: "Longest conversation text sent to the decision model.", Default: decisionDefaults.MaxChars, Min: &min1},
 			{Key: "timeout_ms", Type: "int", Title: "Decision timeout (ms)",
-				Description: "Hard deadline for one decision call; on expiry the request falls back to the first candidate by (priority, provider_model_id).",
+				Description: "Hard deadline for one decision call; on expiry routing uses the default model when configured, otherwise the first candidate by (priority, provider_model_id).",
 				Default:     decisionDefaults.TimeoutMs, Min: &min1},
 			{Key: "cooldown_seconds", Type: "int", Title: "Circuit cooldown (s)",
-				Description: "After a failed decision call, routing falls back without calling it for this long.",
+				Description: "After a failed decision call, routing falls back to the default model (or first candidate) without calling the decision model for this long.",
 				Default:     decisionDefaults.CooldownSeconds, Min: &min1},
 		},
 	}
@@ -261,9 +261,10 @@ type pricedCandidate struct {
 	ok    bool
 }
 
-// Select 实现 Strategy：短路 → 决策模型 → 结论。
+// Select 实现 Strategy：单候选 → 短路（最低层/回退层）→ 非 chat 入口 → 判定模型选层级
+// → 回退层级 → 默认模型 → 首候选兜底。
 //
-// 返回 error 表示本策略无法给出结论（未配置决策模型、决策失败、未知选择等），
+// 返回 error 表示本策略无法给出结论（未配置决策模型、决策失败、空回答、层级不可用等），
 // 调用方按策略不变量兜底到候选集首个（见 strategy.go 的 selectCandidate）。
 func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in RouteInput, deps StrategyDeps) (RouteResult, error) {
 	c := parseDecisionConfig(cfg)
@@ -282,11 +283,11 @@ func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in Rout
 	//
 	// 例外（窄路径）：Responses 原生请求没有 messages，但 LatestAsk 非空时按 chat 处理，
 	// 用 LatestAsk 作题面里的用户文本；chat / Anthropic 入口已有 messages，走原逻辑不变。
-	nonChat := in.Request.LastUser == "" && in.Request.MessageCount == 0 && in.Request.LatestAsk == ""
 	userText := in.Request.LastUser
-	if userText == "" && in.Request.MessageCount == 0 && in.Request.LatestAsk != "" {
+	if userText == "" && in.Request.MessageCount == 0 {
 		userText = in.Request.LatestAsk
 	}
+	nonChat := in.Request.MessageCount == 0 && userText == ""
 	if nonChat {
 		priced, err := priceCandidates(ctx, in.Candidates, in.Now, deps)
 		if err != nil {
@@ -304,23 +305,17 @@ func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in Rout
 		return defaultModelOrError(c, in.Candidates, errors.New("decision model returned an empty tier"))
 	}
 	if tier, ok := resolveTierChoice(c.Tiers, choice); ok {
-		if pool := tierPool(in.Candidates, tier.ID); len(pool) > 0 {
-			chosen, err := chooseFromPool(ctx, pool, in.Now, deps)
-			if err != nil {
-				return RouteResult{}, err
-			}
-			return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(causeLLMClassifier),
-				Detail: map[string]any{"tier": tier.ID}}, nil
+		if result, picked, err := pickFromTier(ctx, in.Candidates, tier.ID, in.Now, deps, causeLLMClassifier); err != nil {
+			return RouteResult{}, err
+		} else if picked {
+			return result, nil
 		}
 	}
 	if c.FallbackTier != "" {
-		if pool := tierPool(in.Candidates, c.FallbackTier); len(pool) > 0 {
-			chosen, err := chooseFromPool(ctx, pool, in.Now, deps)
-			if err != nil {
-				return RouteResult{}, err
-			}
-			return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(causeTierFallback),
-				Detail: map[string]any{"tier": c.FallbackTier}}, nil
+		if result, picked, err := pickFromTier(ctx, in.Candidates, c.FallbackTier, in.Now, deps, causeTierFallback); err != nil {
+			return RouteResult{}, err
+		} else if picked {
+			return result, nil
 		}
 	}
 	return defaultModelOrError(c, in.Candidates,
@@ -340,14 +335,14 @@ func tierOptions(tiers []RouterTier) []DecisionOption {
 	return options
 }
 
-// resolveTierChoice 把判定回答解析回层级：去首尾空白后先按 id 精确匹配，再按 Name 忽略大小写匹配。
+// resolveTierChoice 把判定回答解析回层级：去首尾空白后先按 id、再按 Name 忽略大小写匹配。
 func resolveTierChoice(tiers []RouterTier, choice string) (RouterTier, bool) {
 	choice = strings.TrimSpace(choice)
 	if choice == "" {
 		return RouterTier{}, false
 	}
 	for _, tier := range tiers {
-		if tier.ID == choice {
+		if strings.EqualFold(tier.ID, choice) {
 			return tier, true
 		}
 	}
@@ -370,37 +365,36 @@ func tierPool(candidates []model.Candidate, tierID string) []model.Candidate {
 	return pool
 }
 
-// chooseFromPool 在单个层级模型池内复用现有比价规则选最便宜候选（未知价排后，同价保持原顺序）。
-func chooseFromPool(ctx context.Context, pool []model.Candidate, now time.Time, deps StrategyDeps) (model.Candidate, error) {
+// pickFromTier 在指定层级的模型池内复用现有比价规则选最便宜候选；层级无候选时返回 picked=false。
+func pickFromTier(ctx context.Context, candidates []model.Candidate, tierID string, now time.Time, deps StrategyDeps, cause autoCause) (RouteResult, bool, error) {
+	pool := tierPool(candidates, tierID)
+	if len(pool) == 0 {
+		return RouteResult{}, false, nil
+	}
 	priced, err := priceCandidates(ctx, pool, now, deps)
 	if err != nil {
-		return model.Candidate{}, err
+		return RouteResult{}, false, err
 	}
-	return pickCheapest(priced), nil
+	chosen := pickCheapest(priced)
+	return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(cause),
+		Detail: map[string]any{"tier": tierID}}, true, nil
 }
 
 // shortCircuitTier 处理短路命中：优先最低层（tiers 首项）模型池，空则取 fallback_tier 模型池；
 // 两级均空时按判定失败兜底（默认模型或 error）。
 func shortCircuitTier(ctx context.Context, cfg decisionConfig, in RouteInput, deps StrategyDeps) (RouteResult, error) {
 	if len(cfg.Tiers) > 0 {
-		tierID := cfg.Tiers[0].ID
-		if pool := tierPool(in.Candidates, tierID); len(pool) > 0 {
-			chosen, err := chooseFromPool(ctx, pool, in.Now, deps)
-			if err != nil {
-				return RouteResult{}, err
-			}
-			return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(causeShortCircuit),
-				Detail: map[string]any{"tier": tierID}}, nil
+		if result, picked, err := pickFromTier(ctx, in.Candidates, cfg.Tiers[0].ID, in.Now, deps, causeShortCircuit); err != nil {
+			return RouteResult{}, err
+		} else if picked {
+			return result, nil
 		}
 	}
 	if cfg.FallbackTier != "" {
-		if pool := tierPool(in.Candidates, cfg.FallbackTier); len(pool) > 0 {
-			chosen, err := chooseFromPool(ctx, pool, in.Now, deps)
-			if err != nil {
-				return RouteResult{}, err
-			}
-			return RouteResult{ProviderModelID: chosen.ProviderModelID, Cause: string(causeShortCircuit),
-				Detail: map[string]any{"tier": cfg.FallbackTier}}, nil
+		if result, picked, err := pickFromTier(ctx, in.Candidates, cfg.FallbackTier, in.Now, deps, causeShortCircuit); err != nil {
+			return RouteResult{}, err
+		} else if picked {
+			return result, nil
 		}
 	}
 	return defaultModelOrError(cfg, in.Candidates, errors.New("no candidate in lowest or fallback tier"))
