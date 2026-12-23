@@ -70,6 +70,8 @@ export const zhCN: Record<MessageKey, string> = {
   "serviceModels.displayName": "展示名",
   "serviceModels.displayNameHint": "只在控制台展示，调用方看不到。",
   "serviceModels.description": "描述",
+  "serviceModels.aliases": "别名",
+  "serviceModels.aliasesHint": "调用方可用的替代模型名，多个别名用逗号分隔。",
   "serviceModels.enabled": "启用",
   "serviceModels.strategy": "路由策略",
   "serviceModels.classificationFrequency": "路由决策频率",

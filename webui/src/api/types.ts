@@ -599,6 +599,8 @@ export interface ServiceModel {
   display_name: string;
   description: string;
   enabled: boolean;
+  /** 全局别名：客户端可用来替代对外名的其它模型名；未配置时为空数组。 */
+  aliases: string[];
   routing_strategy: string;
   /** 策略私有配置 JSON 原文，形状由策略的 Describe/ValidateConfig 决定。 */
   routing_strategy_args: string;
@@ -618,6 +620,8 @@ export interface ServiceModelInput {
   display_name?: string;
   description?: string;
   enabled?: boolean;
+  /** 逗号分隔文本解析出的别名数组；PUT 时传空数组表示清空（缺省表示不改）。 */
+  aliases?: string[];
   routing_strategy: string;
   routing_strategy_args: string;
   classification_frequency?: string;
