@@ -448,3 +448,63 @@ func TestRPCProxyUpstreamTimeout(t *testing.T) {
 		t.Errorf("审计 method = %q, want slow", rows[0].Method)
 	}
 }
+
+// cancelOnDoneBody 首次 Read 时通知测试，随后阻塞到请求 ctx 取消并返回其错误。
+type cancelOnDoneBody struct {
+	ctx     context.Context
+	started chan struct{}
+	once    sync.Once
+}
+
+func (b *cancelOnDoneBody) Read([]byte) (int, error) {
+	b.once.Do(func() { close(b.started) })
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func TestRPCProxyBodyReadClientCanceled(t *testing.T) {
+	gw, store, _, _, mux := newProxyTestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("上游不应在请求体读取失败时被调用")
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	body := &cancelOnDoneBody{ctx: ctx, started: make(chan struct{})}
+	req := httptest.NewRequest(http.MethodPost, "http://gateway.example.test/a2a/weather", body).WithContext(ctx)
+	req.Header.Set("x-api-key", proxyTestToken)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mux.ServeHTTP(rec, req)
+	}()
+	select {
+	case <-body.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler 未开始读取请求体")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler 未在客户端取消后返回")
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("客户端已断开时不应写响应体，实际 = %q", rec.Body.String())
+	}
+
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stopCancel()
+	if err := gw.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	var rows []model.AgentCall
+	if err := store.UnscopedDB().Order("id ASC").Find(&rows).Error; err != nil {
+		t.Fatalf("query agent_calls: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("审计行数 = %d, want 1", len(rows))
+	}
+	if rows[0].ErrorKind != "client_canceled" || rows[0].StatusCode != 0 || !rows[0].IsError {
+		t.Errorf("审计行 = %+v, want client_canceled/status_code=0", rows[0])
+	}
+}

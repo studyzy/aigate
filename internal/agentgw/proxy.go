@@ -95,6 +95,11 @@ func (g *Gateway) handleAgentRPC(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRPCBodyBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		if r.Context().Err() != nil {
+			audit.StatusCode = 0
+			audit.ErrorKind = ErrorKindClientCanceled
+			return
+		}
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			audit.StatusCode = http.StatusRequestEntityTooLarge
