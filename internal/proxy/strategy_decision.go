@@ -26,7 +26,9 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aigate/internal/billing"
 	"aigate/internal/model"
@@ -37,21 +39,37 @@ const strategyDecision = "decision"
 
 func init() { registerStrategy(decisionStrategy{}) }
 
+// RouterTier 是 decision 策略的一个层级定义：判定模型选层级，系统在其模型池内比价选模型。
+type RouterTier struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// 层级配置的边界：层级数量、id/name 与描述长度上限。
+const (
+	decisionMaxTiers         = 32
+	decisionMaxTierIDRunes   = 64
+	decisionMaxTierNameRunes = 64
+	decisionMaxTierDescRunes = 500
+)
+
 // decisionConfig 是 decision 策略的配置（落库为 JSON）。
 type decisionConfig struct {
-	DecisionModelID     uint `json:"decision_model_id"`
-	MaxCandidates       int  `json:"max_candidates"`
-	MaxShortTokens      int  `json:"max_short_tokens"`
-	MaxContextTokens    int  `json:"max_context_tokens"`
-	MaxChars            int  `json:"max_chars"`
-	TimeoutMs           int  `json:"timeout_ms"`
-	CooldownSeconds     int  `json:"cooldown_seconds"`
-	ShortCircuitEnabled bool `json:"short_circuit_enabled"`
+	DecisionModelID     uint         `json:"decision_model_id"`
+	Tiers               []RouterTier `json:"tiers"`
+	FallbackTier        string       `json:"fallback_tier"`
+	DefaultModelID      uint         `json:"default_model_id"`
+	MaxShortTokens      int          `json:"max_short_tokens"`
+	MaxContextTokens    int          `json:"max_context_tokens"`
+	MaxChars            int          `json:"max_chars"`
+	TimeoutMs           int          `json:"timeout_ms"`
+	CooldownSeconds     int          `json:"cooldown_seconds"`
+	ShortCircuitEnabled bool         `json:"short_circuit_enabled"`
 }
 
 // decisionDefaults 与配置字段的默认值保持一致。
 var decisionDefaults = decisionConfig{
-	MaxCandidates:       model.DefaultAutoRouterMaxCandidates,
 	MaxShortTokens:      model.DefaultAutoRouterMaxShortTokens,
 	MaxContextTokens:    model.DefaultAutoRouterMaxContextTokens,
 	MaxChars:            model.DefaultAutoRouterMaxChars,
@@ -67,9 +85,6 @@ func parseDecisionConfig(raw json.RawMessage) decisionConfig {
 		return cfg
 	}
 	_ = json.Unmarshal(raw, &cfg)
-	if cfg.MaxCandidates <= 0 {
-		cfg.MaxCandidates = decisionDefaults.MaxCandidates
-	}
 	if cfg.MaxShortTokens <= 0 {
 		cfg.MaxShortTokens = decisionDefaults.MaxShortTokens
 	}
@@ -106,8 +121,13 @@ func (decisionStrategy) Describe() StrategyDescriptor {
 			{Key: "decision_model_id", Type: "model", Title: "Decision model",
 				Description: "An ai_model row whose protocol_type is a decision protocol.", Required: true,
 				ModelMode: "decisions"},
-			{Key: "max_candidates", Type: "int", Title: "Max candidates",
-				Description: "Candidates beyond this are truncated by ascending price.", Default: decisionDefaults.MaxCandidates, Min: &min1},
+			{Key: "tiers", Type: "json", Title: "Tiers",
+				Description: "Ordered routing tiers from simplest to hardest; the decision model picks a tier and the cheapest candidate in that tier's pool is used.",
+				Required:    true},
+			{Key: "fallback_tier", Type: "string", Title: "Fallback tier",
+				Description: "Tier whose candidate pool is used when the decision model fails or picks an undefined tier.", Required: true},
+			{Key: "default_model_id", Type: "model", Title: "Default model",
+				Description: "Last-resort upstream model used when the fallback tier pool is empty.", ModelMode: "chat"},
 			{Key: "short_circuit_enabled", Type: "bool", Title: "Short-circuit simple requests",
 				Description: "Skip the decision call for short single-turn requests that hit a simple-task signal.",
 				Default:     decisionDefaults.ShortCircuitEnabled},
@@ -147,20 +167,61 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 	}
 	// 未知字段一律拒绝：拼错的键静默失效比报错更难查。
 	known := map[string]bool{
-		"decision_model_id": true, "max_candidates": true, "max_short_tokens": true,
-		"max_context_tokens": true, "max_chars": true, "timeout_ms": true,
-		"cooldown_seconds": true, "short_circuit_enabled": true,
+		"decision_model_id": true, "tiers": true, "fallback_tier": true, "default_model_id": true,
+		"max_short_tokens": true, "max_context_tokens": true, "max_chars": true,
+		"timeout_ms": true, "cooldown_seconds": true, "short_circuit_enabled": true,
 	}
 	for k := range in {
 		if !known[k] {
 			return nil, fmt.Errorf("invalid config: unknown field %q", k)
 		}
 	}
+	// 层级配置：数量 1–32；id/name 去空白后非空、限长且各自唯一（name 忽略大小写）；
+	// description 去空白后限长。规范化时裁剪首尾空白并保留原始层级顺序。
+	if len(cfg.Tiers) == 0 {
+		return nil, errors.New("invalid config: tiers is required")
+	}
+	if len(cfg.Tiers) > decisionMaxTiers {
+		return nil, fmt.Errorf("invalid config: tiers must not exceed %d", decisionMaxTiers)
+	}
+	tierIDs := make(map[string]bool, len(cfg.Tiers))
+	tierNames := make(map[string]bool, len(cfg.Tiers))
+	for i, tier := range cfg.Tiers {
+		id := strings.TrimSpace(tier.ID)
+		name := strings.TrimSpace(tier.Name)
+		desc := strings.TrimSpace(tier.Description)
+		switch {
+		case id == "":
+			return nil, fmt.Errorf("invalid config: tier %d id is required", i+1)
+		case utf8.RuneCountInString(id) > decisionMaxTierIDRunes:
+			return nil, fmt.Errorf("invalid config: tier %d id must not exceed %d characters", i+1, decisionMaxTierIDRunes)
+		case tierIDs[id]:
+			return nil, errors.New("invalid config: tier id duplicated")
+		case name == "":
+			return nil, fmt.Errorf("invalid config: tier %d name is required", i+1)
+		case utf8.RuneCountInString(name) > decisionMaxTierNameRunes:
+			return nil, fmt.Errorf("invalid config: tier %d name must not exceed %d characters", i+1, decisionMaxTierNameRunes)
+		case tierNames[strings.ToLower(name)]:
+			return nil, errors.New("invalid config: tier name duplicated")
+		case utf8.RuneCountInString(desc) > decisionMaxTierDescRunes:
+			return nil, fmt.Errorf("invalid config: tier %d description must not exceed %d characters", i+1, decisionMaxTierDescRunes)
+		}
+		tierIDs[id] = true
+		tierNames[strings.ToLower(name)] = true
+		cfg.Tiers[i] = RouterTier{ID: id, Name: name, Description: desc}
+	}
+	cfg.FallbackTier = strings.TrimSpace(cfg.FallbackTier)
+	if cfg.FallbackTier == "" {
+		return nil, errors.New("invalid config: fallback_tier is required")
+	}
+	if !tierIDs[cfg.FallbackTier] {
+		return nil, errors.New("invalid config: fallback_tier must name a defined tier")
+	}
 	for _, p := range []struct {
 		name string
 		v    int
 	}{
-		{"max_candidates", cfg.MaxCandidates}, {"max_short_tokens", cfg.MaxShortTokens},
+		{"max_short_tokens", cfg.MaxShortTokens},
 		{"max_context_tokens", cfg.MaxContextTokens}, {"max_chars", cfg.MaxChars},
 		{"timeout_ms", cfg.TimeoutMs}, {"cooldown_seconds", cfg.CooldownSeconds},
 	} {
@@ -169,9 +230,6 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 		}
 	}
 	// 补齐默认值，使落库配置自解释（读取侧仍做容错）。
-	if cfg.MaxCandidates == 0 {
-		cfg.MaxCandidates = decisionDefaults.MaxCandidates
-	}
 	if cfg.MaxShortTokens == 0 {
 		cfg.MaxShortTokens = decisionDefaults.MaxShortTokens
 	}
@@ -217,9 +275,6 @@ func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in Rout
 	priced, err := priceCandidates(ctx, in.Candidates, in.Now, deps)
 	if err != nil {
 		return RouteResult{}, err
-	}
-	if limit := c.MaxCandidates; limit > 0 && len(priced) > limit {
-		priced = priced[:limit]
 	}
 
 	if c.ShortCircuitEnabled && shouldShortCircuit(c, in.Request) {

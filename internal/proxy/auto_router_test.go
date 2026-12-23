@@ -59,11 +59,23 @@ func newAutoEnv(t *testing.T, decisionRespond func(http.ResponseWriter, *http.Re
 	return &autoEnv{env: e, decision: decSrv, decRec: decRec}
 }
 
+// decisionTierConfigJSON 是一份合法的 decision 策略层级配置（三级 + 回退到 medium）。
+const decisionTierConfigJSON = `"tiers":[` +
+	`{"id":"simple","name":"Simple"},` +
+	`{"id":"medium","name":"Medium"},` +
+	`{"id":"complex","name":"Complex"}],` +
+	`"fallback_tier":"medium"`
+
 // serviceConfig 是一份 decision 策略配置（阈值与旧 auto 路由默认值一致）。
 func serviceConfig(decisionModelID uint) map[string]any {
 	return map[string]any{
-		"decision_model_id":     decisionModelID,
-		"max_candidates":        8,
+		"decision_model_id": decisionModelID,
+		"tiers": []map[string]any{
+			{"id": "simple", "name": "Simple"},
+			{"id": "medium", "name": "Medium"},
+			{"id": "complex", "name": "Complex"},
+		},
+		"fallback_tier":         "medium",
 		"max_short_tokens":      200,
 		"max_context_tokens":    8000,
 		"max_chars":             8000,
@@ -96,27 +108,6 @@ func (a *autoEnv) mustCreateRoutedService(t *testing.T, name string, cfg map[str
 func (a *autoEnv) mustCreateService(t *testing.T, name string, decisionModelID uint) *model.AIModel {
 	t.Helper()
 	return a.mustCreateRoutedService(t, name, serviceConfig(decisionModelID))
-}
-
-// updateServiceConfig 改一份下游策略配置（合并到现有 JSON）。
-func (a *autoEnv) updateServiceConfig(t *testing.T, svc *model.AIModel, patch map[string]any) {
-	t.Helper()
-	var cfg map[string]any
-	if err := json.Unmarshal([]byte(svc.RoutingStrategyArgs), &cfg); err != nil {
-		t.Fatalf("parse service config: %v", err)
-	}
-	for k, v := range patch {
-		cfg[k] = v
-	}
-	b, err := json.Marshal(cfg)
-	if err != nil {
-		t.Fatalf("marshal service config: %v", err)
-	}
-	if _, err := a.store.UpdateServiceModel(ctx(), svc.ID,
-		map[string]any{"routing_strategy_args": string(b)}); err != nil {
-		t.Fatalf("update service config: %v", err)
-	}
-	svc.RoutingStrategyArgs = string(b)
 }
 
 // addTarget 给下游名追加一条 global 边。
@@ -433,37 +424,6 @@ func TestChain_PriceSourceWired(t *testing.T) {
 	}
 }
 
-// max_candidates 必须真的生效：候选过多时按价格升序截断。
-func TestChain_MaxCandidatesTruncates(t *testing.T) {
-	a := newAutoEnv(t, nil)
-	decider := a.mustCreateDecisionModel(t, "decider")
-	svc := a.mustCreateService(t, "svc", decider.ID)
-	a.updateServiceConfig(t, svc, map[string]any{"max_candidates": 2})
-
-	// 5 个候选，价格递增：越靠后越贵，截断后只剩最便宜的两个。
-	for i, id := range []string{"m1", "m2", "m3", "m4", "m5"} {
-		m := a.mustCreateChatModel(t, id)
-		a.addPrice(t, m.ID, int64(100*(i+1)))
-		a.addTarget(t, svc, m.ID, i)
-	}
-	_, token := a.bindKey(t, svc.ID)
-
-	resp := a.postChat(t, token, strings.Replace(multiTurnBody, "%s", "svc", 1), nil)
-	assertStatus(t, resp, http.StatusOK)
-	_ = readBody(t, resp)
-
-	choices := decisionChoices(t, a.decRec.RawBody())
-	if len(choices) != 2 {
-		t.Fatalf("decision choices = %d, want 2 (truncated by max_candidates)", len(choices))
-	}
-	if _, ok := choices["m1"]; !ok {
-		t.Fatalf("cheapest candidate m1 should survive truncation: %v", choices)
-	}
-	if _, ok := choices["m5"]; ok {
-		t.Fatalf("most expensive m5 should be truncated away: %v", choices)
-	}
-}
-
 // 非 chat 入口的系统提示必须进入决策题面：只看 messages 会让决策模型看不见角色设定。
 func TestChain_AnthropicSystemPromptIncluded(t *testing.T) {
 	a := newAutoEnv(t, nil)
@@ -496,7 +456,7 @@ func TestDecisionStrategyConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("strategy missing: %v", err)
 	}
-	got, err := s.ValidateConfig(ctx(), `{"decision_model_id":3}`)
+	got, err := s.ValidateConfig(ctx(), `{"decision_model_id":3,`+decisionTierConfigJSON+`}`)
 	if err != nil {
 		t.Fatalf("validate: %v", err)
 	}
@@ -507,11 +467,11 @@ func TestDecisionStrategyConfigDefaults(t *testing.T) {
 	if v, ok := cfg["short_circuit_enabled"].(bool); !ok || !v {
 		t.Fatalf("short_circuit_enabled = %v, want true by default", cfg["short_circuit_enabled"])
 	}
-	if v, _ := cfg["max_candidates"].(float64); v != 8 {
-		t.Fatalf("max_candidates = %v, want 8", cfg["max_candidates"])
+	if _, ok := cfg["max_candidates"]; ok {
+		t.Fatalf("normalized config should not carry max_candidates: %v", cfg)
 	}
 	// 显式 false 必须保留（不能被默认值覆盖）。
-	got, err = s.ValidateConfig(ctx(), `{"decision_model_id":3,"short_circuit_enabled":false}`)
+	got, err = s.ValidateConfig(ctx(), `{"decision_model_id":3,"short_circuit_enabled":false,`+decisionTierConfigJSON+`}`)
 	if err != nil {
 		t.Fatalf("validate explicit false: %v", err)
 	}
@@ -543,7 +503,7 @@ func TestDecisionStrategyDescribeReferencesAIModel(t *testing.T) {
 		t.Fatal("decision_model_id field is missing from the descriptor")
 	}
 	// 站点级配置：ID 不存在的模型也应通过语义校验（无表引用检查）。
-	if _, err := s.ValidateConfig(ctx(), `{"decision_model_id":999999}`); err != nil {
+	if _, err := s.ValidateConfig(ctx(), `{"decision_model_id":999999,`+decisionTierConfigJSON+`}`); err != nil {
 		t.Fatalf("ValidateConfig must not check table references: %v", err)
 	}
 }
