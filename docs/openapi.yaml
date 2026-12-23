@@ -2792,12 +2792,13 @@ paths:
   /admin/users:
     get:
       tags: [admin]
-      summary: 列出全部用户
+      summary: 列出全部普通用户
+      description: 只返回 `type='user'` 的普通用户，不含项目行；项目请使用 `GET /admin/projects`。
       security:
         - bearerAuth: []
       responses:
         '200':
-          description: 用户列表（不含明文 token）
+          description: 普通用户列表（不含明文 token）
           content:
             application/json:
               schema:
@@ -2811,7 +2812,8 @@ paths:
       summary: 创建用户
       description: |
         响应中的 `token` 为一次性明文访问 token（`gk-…`），仅此一次返回。
-        `type=project` 的用户不发放 token（响应不含 `token`，不可旋转），且不能拥有 `admin` 角色。
+        只创建普通用户：`type` 只能为空或 `user`，传 `project` 返回 `400 type must be user`；
+        项目请使用 `POST /admin/projects`。
       security:
         - bearerAuth: []
       requestBody:
@@ -2842,6 +2844,7 @@ paths:
     put:
       tags: [admin]
       summary: 局部更新用户
+      description: 仅操作普通用户；目标不存在或为项目行时返回 `404 user not found`。
       security:
         - bearerAuth: []
       requestBody:
@@ -2868,7 +2871,7 @@ paths:
     delete:
       tags: [admin]
       summary: 删除用户
-      description: 级联删除该用户的密钥与绑定；历史用量日志保留。
+      description: 仅操作普通用户；级联删除该用户的密钥与绑定，历史用量日志保留。目标不存在或为项目行时返回 `404 user not found`。
       security:
         - bearerAuth: []
       responses:
@@ -2893,7 +2896,7 @@ paths:
     post:
       tags: [admin]
       summary: 换发用户访问 token
-      description: 生成新的访问 token 并立即失效旧 token。`project` 类型用户不支持 token 旋转（返回 400）。
+      description: 生成新的访问 token 并立即失效旧 token。仅普通用户可换发；项目行返回 `404 user not found`。
       security:
         - bearerAuth: []
       responses:
@@ -2903,6 +2906,108 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/projects:
+    get:
+      tags: [admin]
+      summary: 列出全部项目
+      description: 只返回 `type='project'` 的行；普通用户不在其中（见 `GET /admin/users`）。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 项目列表（无项目时为空数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [admin]
+      summary: 创建项目
+      description: |
+        在 `users` 表中创建 `type='project'` 的一行（`role='user'`，不签发可用访问 token，
+        不可登录、不可 rotate）。`name` 去除首尾空白后必填。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectCreateRequest'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/projects/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    put:
+      tags: [admin]
+      summary: 局部更新项目
+      description: 只修改给出的字段；目标不存在或不是项目行时返回 `404 project not found`。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的项目
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [admin]
+      summary: 删除项目
+      description: |
+        删除项目并级联删除该项目名下 Key 及绑定；历史用量日志保留。
+        目标不存在或不是项目行时返回 `404 project not found`。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -6932,8 +7037,8 @@ components:
           type: string
         type:
           type: string
-          enum: [user, project]
-          description: 用户类型；`project` 作为配额/限流/并发的归属主体，不发放可用访问 token。
+          enum: [user]
+          description: 用户接口只返回普通用户（恒为 `user`）；项目对象请见 `Project`。
         role:
           type: string
           enum: [admin, user]
@@ -6989,11 +7094,11 @@ components:
           type: string
         type:
           type: string
-          enum: [user, project]
+          enum: [user]
           default: user
           description: |
-            `project` 类型的用户不发放明文访问 token（响应不含 `token`，不可 rotate），
-            且不能拥有 `admin` 角色。
+            只能为空或 `user`（默认 `user`）；传其它值（包括 `project`）返回
+            `400 type must be user`。项目请使用 `POST /admin/projects` 创建。
         role:
           type: string
           enum: [admin, user]
@@ -7026,7 +7131,7 @@ components:
 
     UserUpdateRequest:
       type: object
-      description: 局部更新；`type` 不可修改（请求中的 `type` 会被忽略）。
+      description: 局部更新；仅操作普通用户，`type` 不可修改（请求中的 `type` 会被忽略）。
       properties:
         username:
           type: string
@@ -7053,6 +7158,122 @@ components:
           type: integer
           minimum: 0
           description: 用户/项目最大并发请求数；`0` = 不限；负值返回 400。
+
+    Project:
+      type: object
+      description: |
+        项目对象（`users` 表中 `type='project'` 的行），不返回 `token`、`api_token_prefix`、
+        `role`、`type`。`name` 映射 `users.username`；该项目名下的数据面 Key 通过 `user_id`
+        引用 `id`。
+      properties:
+        id:
+          type: integer
+          format: uint
+          description: 项目 ID（即其名下 Key 的 `user_id`）。
+        name:
+          type: string
+          description: 项目名称。
+        group_id:
+          type: integer
+          format: uint
+          description: 所属分组；`0` 表示未指定。
+        enabled:
+          type: boolean
+          description: 是否启用。
+        token_quota_rules:
+          type: string
+          description: 项目级预算规则 JSON 文本；空串 = 未配置（回退组默认策略 → 站点默认规则）。
+        rpm_limit:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 项目整体每分钟请求数上限；`0` = 不限。
+        tpm_limit:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 项目整体每分钟 token 上限；`0` = 不限。
+        max_parallel_requests:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 项目最大并发请求数；`0` = 不限。
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, name, group_id, enabled, token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, created_at, updated_at]
+
+    ProjectList:
+      type: object
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/Project'
+      required: [projects]
+
+    ProjectCreateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          description: 必填；去除首尾空白后不得为空，否则 `400 name is required`。
+        group_id:
+          type: integer
+          format: uint
+          default: 0
+        enabled:
+          type: boolean
+          default: true
+        token_quota_rules:
+          type: string
+          description: 预算规则 JSON 数组；省略/空串 = 未配置，非法 JSON 或规则校验失败返回 400。
+        rpm_limit:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 负值返回 `400 rpm_limit must not be negative`。
+        tpm_limit:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 负值返回 `400 tpm_limit must not be negative`。
+        max_parallel_requests:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 负值返回 `400 max_parallel_requests must not be negative`。
+      required: [name]
+
+    ProjectUpdateRequest:
+      type: object
+      description: 局部更新，全部字段可选；`name` 传空串或纯空白返回 `400 name is required`。
+      properties:
+        name:
+          type: string
+        group_id:
+          type: integer
+          format: uint
+        enabled:
+          type: boolean
+        token_quota_rules:
+          type: string
+          description: '`""` 清除项目预算规则（回退组默认策略 → 站点默认）。'
+        rpm_limit:
+          type: integer
+          minimum: 0
+          description: 负值返回 `400 rpm_limit must not be negative`。
+        tpm_limit:
+          type: integer
+          minimum: 0
+          description: 负值返回 `400 tpm_limit must not be negative`。
+        max_parallel_requests:
+          type: integer
+          minimum: 0
+          description: 负值返回 `400 max_parallel_requests must not be negative`。
 
     Group:
       type: object
@@ -8170,7 +8391,12 @@ components:
             空输入规范化为 `{"weights":{},"default_weight":1}`）。
             `latency-based` 接受 `max_samples`（1..50，默认 10）与 `buffer_percent`（0..100，默认 0）。
             `least-busy` / `usage-based` / `cost-based` 只接受 `{}`。
-            `decision` 的字段见 API 文档 §3.11。
+            `decision` 接受 `decision_model_id`（必填）、`tiers`（必填，1..32 项
+            `{"id","name","description"}`，`id`/`name` 非空且 ≤64 字符、`id` 与 `name` 均忽略大小写唯一，
+            `description` ≤500 字符）、`fallback_tier`（必填，须等于某个层级 `id`）与
+            `default_model_id`（可选，须等于该服务模型某条边的上游 id），以及 `max_short_tokens`、
+            `max_context_tokens`、`max_chars`、`timeout_ms`、`cooldown_seconds`、`short_circuit_enabled`；
+            已移除 `max_candidates`（传入会因未知字段返回 400），其余见 API 文档 §3.11。
             `llm` 接受 `llm_model_id`（必填，启用的 chat 协议 `up` 行的 `ai_model.id`）、`max_candidates`
             （默认 8）、`max_chars`（默认 8000）、`timeout_ms`（默认 3000）、`cooldown_seconds`（默认 30）。
             `keyword` 接受 `rules`：`[{"keywords":["python","代码"],"provider_model_id":12}]`（至少一条规则，
@@ -8317,6 +8543,14 @@ components:
         priority:
           type: integer
           description: 排序提示；多个上游可同优先级（按 `(priority, provider_model_id)` 稳定排序）
+        tier:
+          type: string
+          maxLength: 64
+          description: |
+            可选层级标签（去首尾空白后落库，超长返回 400 `tier must not exceed 64 characters`），
+            空串表示未标注。所属服务模型的 `routing_strategy_args` 配置了 `tiers`（`decision` 策略）
+            时，每条启用边都必须标注已定义的层级 `id`、且非 0 的 `default_model_id` 必须等于某条边的
+            `provider_model_id`，否则保存服务模型返回 400；禁用边豁免层级校验。
         enabled:
           type: boolean
         auto_created:
@@ -8343,6 +8577,12 @@ components:
         priority:
           type: integer
           default: 0
+        tier:
+          type: string
+          maxLength: 64
+          description: |
+            可选层级标签；去首尾空白，超过 64 个字符返回 400 `tier must not exceed 64 characters`。
+            是否属于所属服务模型的已定义层级在保存服务模型时校验。
         enabled:
           type: boolean
           default: true
@@ -8358,6 +8598,12 @@ components:
           description: 须 > 0 且引用存在的 `ai_model` 行（`up` 行或另一条 `down` 行），且不能等于该边所属服务模型自身
         priority:
           type: integer
+        tier:
+          type: string
+          maxLength: 64
+          description: |
+            可选层级标签；去首尾空白，超过 64 个字符返回 400 `tier must not exceed 64 characters`；
+            空串表示清除标注。是否属于所属服务模型的已定义层级在保存服务模型时校验。
         enabled:
           type: boolean
 
@@ -8406,7 +8652,8 @@ components:
           type: string
           description: |
             判定原因：`single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` /
-            `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` /
+            `tier_fallback` / `default_model` / `keyword_match` / `keyword_no_match` /
+            `non-chat request` / `simple_shuffle` /
             `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate`
             （策略无法给出可用结论时按 `(priority, provider_model_id)` 回退到首个候选）。
             `decision` / `llm` / `keyword` 与 `cost-based` 在候选集仅一个候选时直接返回
@@ -8414,6 +8661,11 @@ components:
             只剩一个仍返回 `cost_based`；`simple-shuffle` / `least-busy` / `latency-based` /
             `usage-based` 仅在超限过滤后恰好剩一个有效候选时返回 `single_candidate`，唯一候选若
             超限则回退 `first_candidate`。
+            `decision` 按层级选候选时：命中层级池返回 `llm_classifier`，命中回退层级池返回
+            `tier_fallback`，跳过判定并命中最低层或回退层池返回 `short_circuit`（这三者的
+            `detail.tier` 给出命中层级 `id`），配置的默认模型兜底返回 `default_model`（无
+            `detail.tier`）；
+            策略无法给出结果时回退候选序首个 `first_candidate`。
             `llm` 成功判定返回 `llm_route`（判定失败/超时/非法回答回退 `first_candidate`）；
             `keyword` 命中某候选返回 `keyword_match`（`detail.keyword` 为命中的规则原始大小写关键字），
             无命中返回 `keyword_no_match` 并回退候选序首个。
@@ -8831,6 +9083,13 @@ components:
         priority:
           type: integer
           default: 0
+        tier:
+          type: string
+          maxLength: 64
+          description: |
+            可选层级标签；去首尾空白，超过 64 个字符时该条目记 error（`tier must not exceed 64 characters`）。
+            所属 `service_models` 条目配置了 `tiers` 时，按本次导入声明的目标集合校验层级引用与
+            `default_model_id`，不通过则记为该服务模型的 error 明细且不写库。
         enabled:
           type: boolean
           default: true

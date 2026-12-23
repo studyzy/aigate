@@ -64,9 +64,12 @@ test("guides an empty install to a working key", async ({ page, request }) => {
   // 候选上游：一条候选边，让这个对外名有实际可达的上游。
   await serviceRow.getByRole("button", { name: "Routing settings" }).click();
   const targetsDialog = page.getByRole("dialog", { name: /Routing settings/ });
-  await targetsDialog.getByTestId("new-target-provider").selectOption(String(upstreamID));
-  await targetsDialog.getByTestId("new-target-add").click();
-  await expect(targetsDialog.getByTestId(/^target-enabled-/).first()).toBeVisible();
+  await expect(targetsDialog.getByTestId("tier-card-simple")).toBeVisible();
+  await expect(
+    targetsDialog.getByTestId("tier-add-model-simple").locator(`option[value="${upstreamID}"]`),
+  ).toHaveCount(1);
+  await targetsDialog.getByTestId("tier-add-model-simple").selectOption(String(upstreamID));
+  await expect(targetsDialog.getByTestId(/^tier-target-\d+$/).first()).toBeVisible();
   // 抽屉的 × 与底部按钮都叫 Close，用 Escape 关闭避免 strict mode 冲突。
   await page.keyboard.press("Escape");
   await expect(targetsDialog).toHaveCount(0);

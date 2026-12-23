@@ -48,7 +48,7 @@ test("creates a model service from the strategy form, adds a target and previews
   const decisionSelect = dialog.getByTestId("strategy-field-decision_model_id");
   await expect(decisionSelect).toBeVisible();
   await decisionSelect.selectOption(String(decisionModelID));
-  await dialog.getByTestId("strategy-field-max_candidates").fill("3");
+  await expect(dialog.getByTestId("strategy-field-max_candidates")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toHaveCount(0);
 
@@ -68,10 +68,18 @@ test("creates a model service from the strategy form, adds a target and previews
   expect(svc).toBeTruthy();
   expect(svc!.name_key).toBe(serviceName.toLowerCase());
   expect(svc!.routing_strategy).toBe("decision");
-  expect(JSON.parse(svc!.routing_strategy_args)).toMatchObject({
+  const routingArgs = JSON.parse(svc!.routing_strategy_args);
+  expect(routingArgs).toMatchObject({
     decision_model_id: decisionModelID,
-    max_candidates: 3,
+    tiers: [
+      { name: "SIMPLE" },
+      { name: "MEDIUM" },
+      { name: "COMPLEX" },
+    ],
+    fallback_tier: "medium",
+    default_model_id: 0,
   });
+  expect(routingArgs).not.toHaveProperty("max_candidates");
   expect(svc!.context_window).toBe(128000);
   expect(svc!.supports_image).toBe(true);
   expect(svc!.effort_levels).toEqual(["high"]);
@@ -88,15 +96,39 @@ test("creates a model service from the strategy form, adds a target and previews
 
   await row.getByRole("button", { name: "Routing settings" }).click();
   const targets = page.getByRole("dialog", { name: /Routing settings/ });
-  await expect(targets.getByText("No candidate upstreams yet")).toBeVisible();
+  await expect(targets.getByTestId("tier-card-simple")).toBeVisible();
+  await expect(targets.getByTestId("tier-card-medium")).toBeVisible();
+  await expect(targets.getByTestId("tier-card-complex")).toBeVisible();
+  await expect(targets.getByTestId("new-target-provider")).toHaveCount(0);
 
-  await targets.getByTestId("new-target-provider").selectOption(String(upstreamID));
-  await targets.getByTestId("new-target-priority").fill("5");
-  await targets.getByTestId("new-target-add").click();
+  // 通过新层级 UI 给上游模型指定层级：先落在默认层级，再移到 complex。
+  const addTargetRequest = page.waitForRequest(
+    (req) =>
+      req.method() === "POST" &&
+      req.url().endsWith("/admin/service-models/" + svc!.id + "/targets"),
+  );
+  await targets.getByTestId("tier-add-model-medium").selectOption(String(upstreamID));
+  expect((await addTargetRequest).postDataJSON()).toMatchObject({
+    provider_model_id: upstreamID,
+    priority: 0,
+    enabled: true,
+    tier: "medium",
+  });
 
-  const enabled = targets.getByTestId(/^target-enabled-/).first();
-  await expect(enabled).toBeVisible();
-  await expect(enabled).toBeChecked();
+  const targetRow = targets.getByTestId(/^tier-target-\d+$/).first();
+  await expect(targetRow).toBeVisible();
+  const targetID = ((await targetRow.getAttribute("data-testid")) ?? "").replace("tier-target-", "");
+  const moveResponse = page.waitForResponse(
+    (res) =>
+      res.request().method() === "PUT" &&
+      res.url().endsWith("/admin/service-models/" + svc!.id + "/targets/" + targetID) &&
+      res.ok(),
+  );
+  await targets.getByTestId("tier-target-tier-" + targetID).selectOption("complex");
+  expect((await moveResponse).request().postDataJSON()).toEqual({ tier: "complex" });
+  await expect(
+    targets.getByTestId("tier-card-complex").getByTestId("tier-target-" + targetID),
+  ).toBeVisible();
   // 抽屉的 × 与底部按钮都叫 Close，用 Escape 关闭避免 strict mode 冲突。
   await page.keyboard.press("Escape");
   await expect(targets).toHaveCount(0);
@@ -105,9 +137,10 @@ test("creates a model service from the strategy form, adds a target and previews
   const rows = (await targetsResp.json()).targets as {
     provider_model_id: number;
     priority: number;
+    tier: string;
   }[];
   expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({ provider_model_id: upstreamID, priority: 5 });
+  expect(rows[0]).toMatchObject({ provider_model_id: upstreamID, priority: 0, tier: "complex" });
 
   // 预览：打开抽屉即显示按已保存配置画出的 SVG 路由定义图，不再填密钥/消息或点击运行。
   await row.getByRole("button", { name: "Preview" }).click();
@@ -116,6 +149,7 @@ test("creates a model service from the strategy form, adds a target and previews
   await expect(diagram).toBeVisible();
   await expect(diagram).toContainText("Decision model routing");
   await expect(diagram).toContainText("#" + upstreamID);
+  await expect(diagram).toContainText("COMPLEX");
 });
 
 test("deletes a model service and its edges", async ({ page, request }) => {

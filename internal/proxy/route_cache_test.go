@@ -78,8 +78,8 @@ func newRoutingCacheEnv(t *testing.T, frequency string, withSnapshots bool) *rou
 	a.addPrice(t, cheap.ID, 100)
 	a.addPrice(t, chosen.ID, 10_000)
 	svc := a.mustCreateService(t, "svc", decider.ID)
-	a.addTarget(t, svc, cheap.ID, 0)
-	a.addTarget(t, svc, chosen.ID, 1)
+	a.addTieredTarget(t, svc, cheap.ID, 0, "simple")
+	a.addTieredTarget(t, svc, chosen.ID, 1, "complex")
 	if frequency != "" {
 		updated, err := a.store.UpdateServiceModel(ctx(), svc.ID, map[string]any{
 			"classification_frequency": frequency,
@@ -381,8 +381,16 @@ func TestRouteCacheDownInnerDecisionHit(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("set inner frequency: %v", err)
 	}
-	mustAddTarget(t, a.store, inner.ID, cheap.ID, 0)
-	mustAddTarget(t, a.store, inner.ID, chosen.ID, 1)
+	if err := a.store.CreateAIModelTarget(ctx(), &model.AIModelTarget{
+		RouterID: inner.ID, UpstreamID: cheap.ID, Priority: 0, Tier: "simple", Enabled: true,
+	}); err != nil {
+		t.Fatalf("create inner cheap target: %v", err)
+	}
+	if err := a.store.CreateAIModelTarget(ctx(), &model.AIModelTarget{
+		RouterID: inner.ID, UpstreamID: chosen.ID, Priority: 1, Tier: "complex", Enabled: true,
+	}); err != nil {
+		t.Fatalf("create inner chosen target: %v", err)
+	}
 
 	svc := a.mustCreateService(t, "svc", decider.ID)
 	a.addTarget(t, svc, inner.ID, 0)

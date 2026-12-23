@@ -130,7 +130,7 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 		// 数据面请求的是下游名：CLI 建完上游后，再经 CLI 建下游名与关联边。
 		downstreamName = uniqueServiceModelName(cliModelID)
 		serviceModelID = createServiceModel(t, gw.baseURL, downstreamName, "decision",
-			map[string]any{"decision_model_id": modelRowID}, nil)
+			decisionTierArgs(modelRowID), nil)
 		createTarget(t, gw.baseURL, serviceModelID, modelRowID, 0)
 	})
 

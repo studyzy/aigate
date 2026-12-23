@@ -83,13 +83,15 @@ type Candidate struct {
 	// DownstreamID 是候选指向的 down 行 id（仅 IsDownstream=true 时有意义）。
 	DownstreamID uint
 	// IsDownstream 标记候选是否为 down 行（递归解析：该行自身还有候选边）。
-	IsDownstream  bool
-	ModelID       string
-	ModelName     string
-	Provider      string
-	Protocols     ProtocolList `gorm:"column:protocol_type"`
-	Currency      string
-	Priority      int
+	IsDownstream bool
+	ModelID      string
+	ModelName    string
+	Provider     string
+	Protocols    ProtocolList `gorm:"column:protocol_type"`
+	Currency     string
+	Priority     int
+	// Tier 是候选边上的层级标签（为空串表示未标注层级）。
+	Tier          string
 	ContextWindow int
 	RPMLimit      int
 	TPMLimit      int

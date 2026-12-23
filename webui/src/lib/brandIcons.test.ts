@@ -20,6 +20,17 @@ describe("resolveAgentIcon", () => {
     expect(resolveAgentIcon("github-copilot").key).toBe("github-copilot");
   });
 
+  it("maps Pi agent variants to the Pi icon", () => {
+    expect(resolveAgentIcon("pi").key).toBe("pi");
+    expect(resolveAgentIcon("PI").key).toBe("pi");
+    expect(resolveAgentIcon("pi-ai").key).toBe("pi");
+  });
+
+  it("maps omp agents to the Oh My Pi icon", () => {
+    expect(resolveAgentIcon("omp").key).toBe("omp");
+    expect(resolveAgentIcon("omp-18.1.6").key).toBe("omp");
+  });
+
   it("falls back to the generic agent icon", () => {
     expect(resolveAgentIcon("").key).toBe("generic-agent");
     expect(resolveAgentIcon(undefined).key).toBe("generic-agent");
@@ -35,6 +46,16 @@ describe("resolveModelIcon", () => {
     expect(resolveModelIcon({ modelId: "qwen-max" }).key).toBe("qwen");
     expect(resolveModelIcon({ modelId: "doubao-1.5-pro" }).key).toBe("doubao");
     expect(resolveModelIcon({ modelId: "yi-large" }).key).toBe("yi");
+  });
+
+  it("maps Tencent Hy series models to the Hunyuan icon", () => {
+    expect(resolveModelIcon({ modelId: "hy4", provider: "tokenhub" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "tokenlink/hy4" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "hy4-preview" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "hy4flash" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "hy4.5" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "hy5" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "shy5" }).key).toBe("generic-model");
   });
 
   it("falls back to the provider icon when the model family is unknown", () => {

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"aigate/internal/httpx"
 	"aigate/internal/model"
@@ -126,6 +127,7 @@ type importTarget struct {
 	Provider     string `json:"provider"`
 	ModelID      string `json:"model_id"`
 	Priority     int    `json:"priority"`
+	Tier         string `json:"tier"`
 	Enabled      *bool  `json:"enabled"`
 }
 
@@ -253,7 +255,7 @@ func handleImport(store *model.Store) http.HandlerFunc {
 		run.importUsers(req.Users)
 		run.importCredentials(req.Credentials)
 		run.importProviderModels(req.ProviderModels)
-		run.importServiceModels(req.ServiceModels)
+		run.importServiceModels(req.ServiceModels, req.Targets)
 		run.importTargets(req.Targets)
 		run.importAutoServiceModels()
 		run.importKeys(req.Keys)
@@ -760,7 +762,43 @@ func (r *importRun) recordAutoTarget(nameKey, providerKey, ref string) {
 	r.record(importKindTarget, ref, importActionCreated, "")
 }
 
-func (r *importRun) importServiceModels(items []importServiceModel) {
+// importPlannedTargets 按下游名归一化键索引本次导入请求声明的关联边，
+// 供保存路由时按「最终目标集合」校验层级引用与默认模型（dry-run 与真实执行共用）。
+func (r *importRun) importPlannedTargets(
+	items []importServiceModel, targets []importTarget,
+) map[string][]model.AIModelTarget {
+	names := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		names[model.NormalizeServiceModelName(strings.TrimSpace(item.Name))] = struct{}{}
+	}
+	out := make(map[string][]model.AIModelTarget)
+	for _, item := range targets {
+		nameKey := model.NormalizeServiceModelName(strings.TrimSpace(item.ServiceModel))
+		if _, ok := names[nameKey]; !ok {
+			continue
+		}
+		enabled := true
+		if item.Enabled != nil {
+			enabled = *item.Enabled
+		}
+		providerKey := importProviderModelKey(strings.TrimSpace(item.Provider), strings.TrimSpace(item.ModelID))
+		upstreamID, ok := r.providerModelIDs[providerKey]
+		if !ok {
+			// 上游引用缺失的边会在 target 条目上单独报错，不参与路由聚合校验。
+			continue
+		}
+		out[nameKey] = append(out[nameKey], model.AIModelTarget{
+			// 关联边尚未落库，ID 以 0 占位；校验文案里的 id 仅用于定位。
+			UpstreamID: upstreamID,
+			Tier:       strings.TrimSpace(item.Tier),
+			Enabled:    enabled,
+		})
+	}
+	return out
+}
+
+func (r *importRun) importServiceModels(items []importServiceModel, targets []importTarget) {
+	plannedTargets := r.importPlannedTargets(items, targets)
 	// dry-run 已计划的行：与库内既有命名空间同样参与本次 payload 的冲突校验。
 	var planned []importPlannedServiceModel
 	for _, item := range items {
@@ -809,6 +847,11 @@ func (r *importRun) importServiceModels(items []importServiceModel) {
 			r.record(importKindServiceModel, name, importActionError, msg)
 			continue
 		}
+		// 配置了 tiers 的决策路由：按最终目标集合校验层级引用与默认模型。
+		if msg := validateDecisionRouteTargetsList(m.RoutingStrategyArgs, plannedTargets[nameKey]); msg != "" {
+			r.record(importKindServiceModel, name, importActionError, msg)
+			continue
+		}
 		if r.dryRun {
 			aliases := model.ParseServiceModelAliases(m.Aliases)
 			if err := r.store.CheckServiceModelAliasConflicts(r.ctx, 0, nameKey, aliases); err != nil {
@@ -854,6 +897,11 @@ func (r *importRun) importTargets(items []importTarget) {
 			continue
 		}
 		ref := importTargetRef(serviceName, providerRef)
+		tier := strings.TrimSpace(item.Tier)
+		if utf8.RuneCountInString(tier) > maxTargetTierLength {
+			r.record(importKindTarget, ref, importActionError, targetTierTooLongMsg)
+			continue
+		}
 		key := importTargetKey(nameKey, providerKey)
 		if _, exists := r.targetKeys[key]; exists {
 			r.record(importKindTarget, ref, importActionSkipped, "target already exists")
@@ -868,6 +916,7 @@ func (r *importRun) importTargets(items []importTarget) {
 			RouterID:   serviceModelID,
 			UpstreamID: providerModelID,
 			Priority:   item.Priority,
+			Tier:       tier,
 			Enabled:    true,
 		}
 		if item.Enabled != nil {

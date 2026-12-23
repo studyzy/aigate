@@ -122,13 +122,13 @@ func m3bImportPayload(dryRun bool, upstreamURL string) map[string]any {
 				// 站点级决策模型引用：这里填一个不存在的 ID 也能通过（ValidateConfig 只做
 				// 必填/未知字段/取值校验，不做表引用检查）。真正转发不经过决策模型，因为
 				// 候选集只有一个边，selectCandidate 会直接选它。
-				"routing_strategy_args": `{"decision_model_id":1}`,
+				"routing_strategy_args": `{"decision_model_id":1,"tiers":[{"id":"simple","name":"SIMPLE"},{"id":"medium","name":"MEDIUM"},{"id":"complex","name":"COMPLEX"}],"fallback_tier":"medium"}`,
 			},
 		},
 		"targets": []map[string]any{
 			{
 				"service_model": "m3b-legacy", "provider": "mock", "model_id": "m3b-legacy",
-				"priority": 0, "enabled": true,
+				"priority": 0, "enabled": true, "tier": "medium",
 			},
 		},
 		"keys": []map[string]any{

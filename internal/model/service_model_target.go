@@ -36,6 +36,9 @@ type AIModelTarget struct {
 	RouterID   uint `gorm:"not null;uniqueIndex:uk_ai_model_targets,priority:1;index:idx_ai_model_targets_router_id"`
 	UpstreamID uint `gorm:"not null;uniqueIndex:uk_ai_model_targets,priority:2;index:idx_ai_model_targets_upstream_id"`
 	Priority   int  `gorm:"not null;default:0"`
+	// Tier 是该候选边的层级标签（如 simple/complex），由路由匹配阶段按标签分组；
+	// 空串表示未标注层级。
+	Tier string `gorm:"column:tier;size:64;not null;default:''"`
 	// 不带 default 标签：显式 false 必须原样落库（GORM 会跳过带默认值的零值字段）。
 	Enabled bool `gorm:"not null"`
 	// AutoCreated 标记该边由自动创建/维护流程产生；删除上游时只自动清理此类边。
@@ -279,6 +282,7 @@ func (s *Store) ServiceModelProtocols(ctx context.Context, serviceModelIDs []uin
 // matchTargetsSelect 是 MatchTargets 的候选字段投影：
 // down 行的 protocol_type 为空串，不能让候选 Protocols 变空；用 CASE 只在 up 行取协议值。
 const matchTargetsSelect = "ai_model_targets.priority AS priority," +
+	" ai_model_targets.tier AS tier," +
 	" ai_model.id AS provider_model_id," +
 	" CASE WHEN ai_model.model_type = 'down' THEN ai_model.id ELSE 0 END AS downstream_id," +
 	" ai_model.model_id AS model_id," +

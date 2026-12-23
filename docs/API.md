@@ -1001,7 +1001,7 @@ response body still carries the upstream usage verbatim. Setting
 
 ## 3. Admin plane
 
-All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin`. Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|webhook|service model|target> id`. A missing target yields `404 <model|credential|key|user|group|webhook|service model|target> not found`.
+All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin`. Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`. A missing target yields `404 <model|credential|key|user|group|project|webhook|service model|target> not found`.
 
 See "Authentication failures" in the appendix for `401` vs `403` semantics.
 
@@ -1848,7 +1848,7 @@ Response `200 OK` — the key object with a fresh one-time `token`.
 
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
 
-Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`) and the user plane. A user with `type=project` is a project identity used only for quota, rate and concurrency attribution: it is created without a usable access token (no `token` field, `api_token_prefix` stays empty) and cannot be rotated.
+Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`) and the user plane. Project principals (`type=project`) live in the same `users` table but are managed through the `/admin/projects` endpoints below; the endpoints in this section only list and write normal users.
 
 User objects returned by the API:
 
@@ -1856,7 +1856,7 @@ User objects returned by the API:
 |-------|------|-------|
 | `id` | integer | Server-assigned. |
 | `username` | string | |
-| `type` | string | `user` (default) or `project`. A `project` user cannot have the `admin` role. |
+| `type` | string | Always `user` on the user endpoints; project rows are served by `/admin/projects` (see Projects below). |
 | `role` | string | `admin` or `user`. |
 | `group_id` | integer | `0` when unset. |
 | `api_token_prefix` | string | Display prefix. |
@@ -1866,14 +1866,14 @@ User objects returned by the API:
 | `tpm_limit` | integer | User-wide tokens per minute (`0` = unlimited). |
 | `max_parallel_requests` | integer | User-wide maximum concurrent in-flight requests (`0` = unlimited). |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
-| `token` | string | **Only** present in the create and rotate responses. Omitted for `project` users. |
+| `token` | string | **Only** present in the create and rotate responses. |
 
 #### POST /admin/users
 
 | Field | Type | Required | Default | Notes |
 |-------|------|----------|---------|-------|
 | `username` | string | no | `""` | |
-| `type` | string | no | `user` | `user` or `project`. `project` with `role=admin` returns `400 project user cannot have admin role`. |
+| `type` | string | no | `user` | `user` only; any other value (including `project`) returns `400 type must be user`. Create projects with `POST /admin/projects`. |
 | `role` | string | no | `user` | Must be `admin` or `user`. |
 | `group_id` | integer | no | `0` | |
 | `enabled` | bool | no | `true` | |
@@ -1889,17 +1889,17 @@ curl -X POST http://127.0.0.1:8080/admin/users \
   -d '{"username": "alice", "role": "user", "group_id": 0}'
 ```
 
-Response `201 Created` — a user object whose `token` holds the one-time plaintext (`gk-…`); without `token` (and with an empty `api_token_prefix`) when `type=project`.
+Response `201 Created` — a user object whose `token` holds the one-time plaintext (`gk-…`).
 
 | Status | Condition |
 |--------|-----------|
 | 201 | Created. |
-| 400 | Invalid JSON; invalid `role`; invalid `type` (`type must be user or project`); `project` with `role=admin`; invalid `token_quota_rules`; negative limits. |
+| 400 | Invalid JSON; invalid `role`; `type` other than empty/`user` (`type must be user`); invalid `token_quota_rules`; negative limits. |
 | 500 | Database error. |
 
 #### GET /admin/users
 
-Response `200 OK`:
+Response `200 OK`; only normal users (`type=user`) are returned — project rows are excluded:
 
 ```json
 {"users": [ /* user objects, without token */ ]}
@@ -1922,14 +1922,17 @@ Partial update.
 | `tpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | `>= 0`; `0` = unlimited. Negative → `400 max_parallel_requests must not be negative`. |
 
-`type` is immutable on update: it cannot be changed, and a `project` user cannot be promoted to
-`admin` (`400 project user cannot have admin role`).
+`type` is immutable on update (a `type` field in the body is ignored). The endpoints in this
+section only operate on normal users: an id that names a project row returns `404 user not found`
+(and an id that names no row does too).
 
 Response `200 OK` — the updated user object (no `token`). `404 user not found` when absent.
 
 #### DELETE /admin/users/{id}
 
 Deletes the user and cascades to that user's keys and their bindings. Historical usage logs are retained.
+An id that names a project row returns `404 user not found`; delete projects through
+`DELETE /admin/projects/{id}`.
 
 Response `200 OK`:
 
@@ -1939,10 +1942,82 @@ Response `200 OK`:
 
 #### POST /admin/users/{id}/rotate
 
-Issues a new access token and invalidates the old one immediately. A `project` user cannot rotate
-tokens (`400 project does not support token rotation`).
+Issues a new access token and invalidates the old one immediately. Only normal users can rotate;
+an id that names a project row returns `404 user not found`.
 
 Response `200 OK` — the user object with a fresh one-time `token`.
+
+#### Projects
+
+Projects are quota, rate-limit and concurrency principals stored in the same `users` table as
+`type=project` rows (`role=user`, no usable access token, cannot be rotated). Data-plane keys belong
+to a project through `api_keys.user_id` = the project `id`, exactly as for a user. The endpoints
+below are the only management surface for them: `/admin/users` neither lists nor accepts projects.
+Deleting a project cascades to its keys and their bindings; historical usage logs are retained.
+
+Project objects returned by the API (they omit `token`, `api_token_prefix`, `role` and `type`):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | integer | Server-assigned; also the `user_id` of the project's keys. |
+| `name` | string | Maps to `users.username`. |
+| `group_id` | integer | `0` when unset. |
+| `enabled` | bool | Whether the project is enabled (stored on `users.enabled`). |
+| `token_quota_rules` | string | Per-project budget rule JSON; `""` means unconfigured (fall back to group member default rules, then `settings.default_token_quota_rules`). |
+| `rpm_limit` | integer | Project-wide requests per minute (`0` = unlimited). |
+| `tpm_limit` | integer | Project-wide tokens per minute (`0` = unlimited). |
+| `max_parallel_requests` | integer | Project-wide maximum concurrent in-flight requests (`0` = unlimited). |
+| `created_at` / `updated_at` | string | RFC 3339 timestamps. |
+
+##### GET /admin/projects
+
+Response `200 OK`; only `type=project` rows, ordered by ascending `id`:
+
+```json
+{"projects": [ /* project objects */ ]}
+```
+
+There is no single-project read endpoint.
+
+##### POST /admin/projects
+
+| Field | Type | Required | Default | Notes |
+|-------|------|----------|---------|-------|
+| `name` | string | yes | — | Trimmed; empty or whitespace-only → `400 name is required`. |
+| `group_id` | integer | no | `0` | |
+| `enabled` | bool | no | `true` | |
+| `token_quota_rules` | string | no | `""` | Omitted/empty = unconfigured. Otherwise a valid rule JSON array (validated and normalised). |
+| `rpm_limit` | integer | no | `0` | Negative → `400 rpm_limit must not be negative`. |
+| `tpm_limit` | integer | no | `0` | Negative → `400 tpm_limit must not be negative`. |
+| `max_parallel_requests` | integer | no | `0` | Negative → `400 max_parallel_requests must not be negative`. |
+
+`type` and `role` in the body are ignored: project rows are always `type=project`, `role=user`, and
+never receive a usable access token (no `token` is returned and `api_token_prefix` stays empty).
+
+Response `201 Created` — the created project object.
+
+##### PUT /admin/projects/{id}
+
+Partial update of `name`, `group_id`, `enabled`, `token_quota_rules` (`""` clears it), `rpm_limit`,
+`tpm_limit` and `max_parallel_requests`, with the same validation as create.
+
+Response `200 OK` — the updated project object. `400 invalid project id` for a non-numeric or zero id;
+`404 project not found` when the id is absent **or names a normal user** (the two APIs never cross
+over).
+
+##### DELETE /admin/projects/{id}
+
+Deletes the project, cascades to that project's keys and their bindings, and retains historical usage
+logs.
+
+Response `200 OK`:
+
+```json
+{"ok": true}
+```
+
+`400 invalid project id` for a non-numeric or zero id; `404 project not found` when the id is absent
+or names a normal user.
 
 ### 3.5 Groups
 
@@ -2445,6 +2520,7 @@ name-key clash records a `service_model` `skipped` warning with message
 | `targets[].provider` / `model_id` | string | Upstream model reference; required and must resolve to an existing/planned upstream row (`ai_model` with `model_type='up'`). |
 | `targets[].priority` | integer | Optional; default `0`. Lower is tried first. |
 | `targets[].enabled` | bool | Optional; default `true`. |
+| `targets[].tier` | string | Optional tier label; trimmed and at most 64 characters (`tier must not exceed 64 characters` as an entry error). When a `service_models` entry defines `tiers`, its tier references and `default_model_id` are validated against the targets declared in the same import payload; violations are recorded as that service model's `error` detail and the row is not written. `dry_run` runs the same checks. |
 | `keys[].token` | string | **Plaintext**; required. Hashed on import and never stored or echoed. |
 | `keys[].user` | string | Owner **name**; required and must resolve. |
 | `keys[].group` | string | Group name; empty = none. |
@@ -2499,8 +2575,8 @@ curl -X POST http://127.0.0.1:8080/admin/import \
     "provider_models": [{"provider": "zhipu", "model_id": "glm-5.1", "url": "https://open.bigmodel.cn/api/paas/v4",
                          "credential": "zhipu", "protocol_types": ["openai-completions"]}],
     "service_models": [{"name": "glm-5.1", "routing_strategy": "decision",
-                        "routing_strategy_args": "{\"decision_model_id\": 1}"}],
-    "targets": [{"service_model": "glm-5.1", "provider": "zhipu", "model_id": "glm-5.1"}],
+                        "routing_strategy_args": "{\"decision_model_id\": 1, \"tiers\": [{\"id\": \"simple\", \"name\": \"SIMPLE\"}, {\"id\": \"complex\", \"name\": \"COMPLEX\"}], \"fallback_tier\": \"complex\"}"}],
+    "targets": [{"service_model": "glm-5.1", "provider": "zhipu", "model_id": "glm-5.1", "tier": "simple"}],
     "keys": [{"name": "bob-default", "user": "bob", "group": "team-a", "token": "sk-legacy-…",
               "service_models": ["glm-5.1"]}]
   }'
@@ -2940,6 +3016,7 @@ rate-limit maps still refer to downstream models by their canonical `name`.
 | `service_model_id` | integer | Owning service model (`ai_model_targets.router_id`; must be a `down` row). |
 | `provider_model_id` | integer | Target `ai_model.id` (`ai_model_targets.upstream_id`); may be an `up` row or another `down` row (recursive routing); must not equal the owning service model's own id (`400 upstream model cannot be the router itself`). |
 | `priority` | integer | Ordering hint; several edges may share a priority. |
+| `tier` | string | Optional tier label, trimmed and limited to 64 characters (`400 tier must not exceed 64 characters`); empty means unassigned. When the owning service model's `routing_strategy_args` defines `tiers` (the `decision` strategy), every enabled edge must name a declared tier `id` (`400 invalid config: tier of target <edge id> (provider_model_id <upstream id>, tier <tier label>) is not defined`), and a non-zero `default_model_id` must equal one of its edges' `provider_model_id` (`400 invalid config: default_model_id must be a target of this route`). Disabled edges are exempt from the tier check. |
 | `enabled` | bool | Edge-level switch. |
 | `auto_created` | bool | Read-only. `true` when the edge was created/maintained by the auto-creation flow; `false` for manually created edges. Not accepted on create/update (unknown JSON fields are ignored). |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
@@ -2964,10 +3041,10 @@ auto-created instances look like ordinary service models in the response.
 | `PUT /admin/service-models/{id}` | Partial update; absent fields unchanged. Omitting `aliases` leaves them unchanged, `[]` clears them; invalid or conflicting alias → `400` (see "Global aliases" above). Strategy config is re-validated; normalised config is written back. |
 | `DELETE /admin/service-models/{id}` | Delete: `204`. In the same transaction clears its target edges, key bindings and `guardrail_bindings.scope=model` bindings. |
 | `GET /admin/service-models/strategies` | Available strategies and their config fields: `{"strategies": [...]}`. `503` when the data plane is not wired. |
-| `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
+| `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_classifier`: for `decision`, the answer matched a tier and a candidate in its pool was picked; `tier_fallback`: for `decision`, the answer named an unknown tier or its pool was empty, so the fallback tier's pool was used; `default_model`: for `decision`, the decision call failed or the fallback pool was empty, so the configured default model was used; `detail.tier` carries the picked tier `id` for `llm_classifier`, `tier_fallback`, and `short_circuit` (not set for `default_model`); `short_circuit`: for `decision`, the request skipped the decision call and picked from the lowest tier's pool, or from the fallback tier's pool when the lowest pool was empty; `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
 | `GET /admin/service-models/{id}/targets` | List edges: `{"targets": [...]}`. |
-| `POST /admin/service-models/{id}/targets` | Create an edge: `{"provider_model_id", "priority", "enabled"}` → `201`. `provider_model_id` may reference an `up` row or another `down` row (`ai_model.id`), but not `{id}` itself (`400 upstream model cannot be the router itself`). Duplicate → `409 this upstream model is already a target`; unknown `provider_model_id` → `400 upstream model N not found`. Legacy `scope` / `scope_id` request fields are ignored. |
-| `PUT /admin/service-models/{id}/targets/{target_id}` | Partial update of an edge owned by service model `{id}`; a target belonging to another service model yields `404 target not found`; changing `provider_model_id` to the owning model's own id yields `400 upstream model cannot be the router itself`. |
+| `POST /admin/service-models/{id}/targets` | Create an edge: `{"provider_model_id", "priority", "tier", "enabled"}` → `201`. `provider_model_id` may reference an `up` row or another `down` row (`ai_model.id`), but not `{id}` itself (`400 upstream model cannot be the router itself`). `tier` is trimmed and limited to 64 characters. Duplicate → `409 this upstream model is already a target`; unknown `provider_model_id` → `400 upstream model N not found`. Tier ownership is not checked here; it is checked when the owning service model is saved. Legacy `scope` / `scope_id` request fields are ignored. |
+| `PUT /admin/service-models/{id}/targets/{target_id}` | Partial update of an edge owned by service model `{id}`; a target belonging to another service model yields `404 target not found`; changing `provider_model_id` to the owning model's own id yields `400 upstream model cannot be the router itself`. `tier` is trimmed and limited to 64 characters; the empty string clears it. Declared-tier validation runs when the owning service model is saved. |
 | `DELETE /admin/service-models/{id}/targets/{target_id}` | Delete an edge: `204`. If the service model is auto-created (`auto_key` non-null) and removing this edge leaves it with zero targets and no other router targets it, the auto-created service model and its dependent rows are cascade-deleted in the same transaction. |
 
 **Strategies are pluggable.** `GET /admin/service-models/strategies` publishes each strategy's
@@ -2986,6 +3063,9 @@ validation/namespace conflicts (see "Global aliases" above) — plus the strateg
 (required, unknown and out-of-range fields) both run before
 writing, so a misconfigured service model is a `400` rather than a runtime surprise.
 `routing_strategy_args` is normalised by the strategy on write.
+`decision` configs additionally cross-check the model's target edges: every enabled edge must
+carry a declared tier `id`, and a non-zero `default_model_id` must match one of its target
+upstream IDs (see "Target edge object" above). The same checks run on import.
 
 **Routing decision frequency.** `classification_frequency` decides how often the routing
 strategy runs for one conversation. The data plane identifies the conversation from the
@@ -3020,15 +3100,39 @@ configuration is self-contained: there is no `ttl` or `ttft_percentile` paramete
 routing instance's `routing_strategy_args`. All strategies reject unknown fields with `400`
 and have their config normalised on write.
 
-- `decision` — asks a decision-protocol model which candidate is the cheapest that can still
-  handle the request. Config: `decision_model_id` (required, an `ai_model.id` that must be an
-  enabled `up` row whose `protocol_types` contains a decision protocol — `openai-decisions` or `systemone`;
-  pointing at any other row fails the decision call with
-  `decision model is not a decision-protocol model`; a disabled row fails with
+- `decision` — asks a decision-protocol model which tier a request belongs to, then picks the
+  cheapest candidate in that tier's model pool. Config: `decision_model_id` (required, an
+  `ai_model.id` that must be an enabled `up` row whose `protocol_types` contains a decision
+  protocol — `openai-decisions` or `systemone`; pointing at any other row fails the decision
+  call with `decision model is not a decision-protocol model`; a disabled row fails with
   `decision model is disabled`. It is a site-level ID that is not itself a candidate),
-  `max_candidates`, `max_short_tokens`, `max_context_tokens`, `max_chars`,
-  `timeout_ms`, `cooldown_seconds`, `short_circuit_enabled`. Causes: `single_candidate`,
-  `short_circuit`, `llm_classifier`, `non-chat request` (embedding, image or other non-chat request skips the decision model).
+  `tiers` (required, 1–32 entries of `{"id","name","description"}` ordered from simplest to
+  hardest: `id` and `name` are trimmed, must be non-empty and at most 64 runes; `id` and
+  `name` are each unique case-insensitively; `description` is trimmed, at most 500 runes
+  and omitted when empty), `fallback_tier` (required; must equal a declared tier `id`),
+  `default_model_id` (optional; `0` or omitted means unset; a non-zero value must match one
+  of this service model's target `provider_model_id`s), `max_short_tokens` (default `200`),
+  `max_context_tokens` (default `8000`), `max_chars` (default `8000`), `timeout_ms` (default
+  `2000`), `cooldown_seconds` (default `30`) and `short_circuit_enabled` (default `true`).
+  The retired `max_candidates` field is rejected as an unknown field (`400 invalid config:
+  unknown field "max_candidates"`), and missing `tiers` / `fallback_tier` return `invalid
+  config: tiers is required` / `invalid config: fallback_tier is required`. Selection: a
+  single candidate returns `single_candidate`; a short-circuit request selects the cheapest
+  candidate in the first tier's pool (`short_circuit`, `detail.tier = <first tier id>`), else
+  the fallback tier's pool (`short_circuit`, `detail.tier = <fallback tier id>`); if
+  both pools are empty it falls back to `default_model_id` (`default_model`) when configured,
+  otherwise the strategy errors and selection uses the candidate-first `first_candidate`
+  path. A non-chat request skips the decider and returns the cheapest priced candidate (`non-chat
+  request`); otherwise the decider receives one option per tier (`value` = tier `id`;
+  description = `name`, or `name — description` when set) and its answer is trimmed, then
+  matched case-insensitively by `id` first and by `name` second. A non-empty matched pool
+  selects its cheapest candidate with `cause = llm_classifier` and `detail.tier = <tier id>`;
+  an unknown answer or an empty matched pool falls back to the `fallback_tier` pool with
+  `cause = tier_fallback` and `detail.tier = <fallback tier id>`, without any extra model
+  call. If the decision call fails (including an empty answer) or the fallback pool is also
+  empty, the configured `default_model_id` is used with `cause = default_model` when it still
+  belongs to the candidate set; otherwise the strategy errors and the first candidate in
+  `(priority, upstream_id)` order is used with `cause = first_candidate`.
   The Responses ingress (native `instructions` + `input`, no `messages` but a non-empty
   `LatestAsk`) is no longer skipped as non-chat: it is treated as chat and calls the decision
   model, with `SystemPrompt + "\n\n" + LatestAsk` as the state; the embedding / image / rerank

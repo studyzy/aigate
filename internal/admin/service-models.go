@@ -34,6 +34,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aigate/internal/dto"
 	"aigate/internal/guardrail"
@@ -144,6 +145,7 @@ type serviceModelTargetResponse struct {
 	ServiceModelID  uint   `json:"service_model_id"`
 	ProviderModelID uint   `json:"provider_model_id"`
 	Priority        int    `json:"priority"`
+	Tier            string `json:"tier"`
 	Enabled         bool   `json:"enabled"`
 	AutoCreated     bool   `json:"auto_created"`
 	CreatedAt       string `json:"created_at"`
@@ -152,17 +154,25 @@ type serviceModelTargetResponse struct {
 
 // serviceModelTargetCreateRequest 是新建关联边的请求体；enabled 缺省 true。
 type serviceModelTargetCreateRequest struct {
-	ProviderModelID uint  `json:"provider_model_id"`
-	Priority        int   `json:"priority"`
-	Enabled         *bool `json:"enabled"`
+	ProviderModelID uint   `json:"provider_model_id"`
+	Priority        int    `json:"priority"`
+	Tier            string `json:"tier"`
+	Enabled         *bool  `json:"enabled"`
 }
 
 // serviceModelTargetUpdateRequest 是局部更新关联边的请求体；nil 字段表示不变。
 type serviceModelTargetUpdateRequest struct {
-	ProviderModelID *uint `json:"provider_model_id"`
-	Priority        *int  `json:"priority"`
-	Enabled         *bool `json:"enabled"`
+	ProviderModelID *uint   `json:"provider_model_id"`
+	Priority        *int    `json:"priority"`
+	Tier            *string `json:"tier"`
+	Enabled         *bool   `json:"enabled"`
 }
+
+// maxTargetTierLength 是候选边 tier 标签的字符数上限（与数据库列宽一致）。
+const maxTargetTierLength = 64
+
+// targetTierTooLongMsg 是 tier 超长的错误文案。
+const targetTierTooLongMsg = "tier must not exceed 64 characters"
 
 // normalizeClassificationFrequency 归一化读路径的分类频率：空串与未知值按 every_request 返回，
 // 与写路径（applyServiceModelValidation）和数据面 classifyFrequency 同一口径。
@@ -204,6 +214,7 @@ func toServiceModelTargetResponse(t *model.AIModelTarget) serviceModelTargetResp
 		ServiceModelID:  t.RouterID,
 		ProviderModelID: t.UpstreamID,
 		Priority:        t.Priority,
+		Tier:            t.Tier,
 		Enabled:         t.Enabled,
 		AutoCreated:     t.AutoCreated,
 		CreatedAt:       t.CreatedAt.UTC().Format(time.RFC3339),
@@ -299,6 +310,15 @@ func handleCreateServiceModel(store *model.Store) http.HandlerFunc {
 		if !validateServiceModelFields(w, r, m) {
 			return
 		}
+		msg, err := validateDecisionRouteTargets(r.Context(), store, 0, m.RoutingStrategyArgs)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		if msg != "" {
+			httpx.WriteError(w, http.StatusBadRequest, msg)
+			return
+		}
 		if err := store.CreateServiceModel(r.Context(), m); err != nil {
 			writeServiceModelError(w, err)
 			return
@@ -386,6 +406,15 @@ func handleUpdateServiceModel(store *model.Store) http.HandlerFunc {
 		// 校验已就地规范化别名：写库字段必须是编码后的存储值。
 		if req.Aliases != nil {
 			fields["aliases"] = merged.Aliases
+		}
+		msg, err := validateDecisionRouteTargets(r.Context(), store, id, merged.RoutingStrategyArgs)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		if msg != "" {
+			httpx.WriteError(w, http.StatusBadRequest, msg)
+			return
 		}
 		// 策略可能规范化了配置：任何更新都把校验后的配置写回（幂等）。
 		if len(fields) > 0 {
@@ -526,6 +555,11 @@ func handleCreateServiceModelTarget(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, "provider_model_id is required")
 			return
 		}
+		tier := strings.TrimSpace(req.Tier)
+		if utf8.RuneCountInString(tier) > maxTargetTierLength {
+			httpx.WriteError(w, http.StatusBadRequest, targetTierTooLongMsg)
+			return
+		}
 		if _, err := store.GetAIModelByID(r.Context(), req.ProviderModelID); err != nil {
 			if model.IsNotFound(err) {
 				httpx.WriteError(w, http.StatusBadRequest,
@@ -539,6 +573,7 @@ func handleCreateServiceModelTarget(store *model.Store) http.HandlerFunc {
 			RouterID:   serviceModelID,
 			UpstreamID: req.ProviderModelID,
 			Priority:   req.Priority,
+			Tier:       tier,
 			Enabled:    true,
 		}
 		if req.Enabled != nil {
@@ -600,6 +635,14 @@ func handleUpdateServiceModelTarget(store *model.Store) http.HandlerFunc {
 		}
 		if req.Priority != nil {
 			fields["priority"] = *req.Priority
+		}
+		if req.Tier != nil {
+			tier := strings.TrimSpace(*req.Tier)
+			if utf8.RuneCountInString(tier) > maxTargetTierLength {
+				httpx.WriteError(w, http.StatusBadRequest, targetTierTooLongMsg)
+				return
+			}
+			fields["tier"] = tier
 		}
 		if req.Enabled != nil {
 			fields["enabled"] = *req.Enabled
@@ -728,6 +771,7 @@ func serviceModelTargetCreateAuditChanges(t *model.AIModelTarget) []auditChange 
 	return []auditChange{
 		{Field: "provider_model_id", Before: nil, After: t.UpstreamID},
 		{Field: "priority", Before: nil, After: t.Priority},
+		{Field: "tier", Before: nil, After: t.Tier},
 		{Field: "enabled", Before: nil, After: t.Enabled},
 	}
 }
@@ -745,8 +789,96 @@ func serviceModelTargetUpdateAuditChanges(before, after *model.AIModelTarget) []
 	}
 	add("provider_model_id", before.UpstreamID, after.UpstreamID, before.UpstreamID != after.UpstreamID)
 	add("priority", before.Priority, after.Priority, before.Priority != after.Priority)
+	add("tier", before.Tier, after.Tier, before.Tier != after.Tier)
 	add("enabled", before.Enabled, after.Enabled, before.Enabled != after.Enabled)
 	return changes
+}
+
+// decisionRouteTierConfig 是 decision 路由配置中与候选边引用校验相关的字段。
+type decisionRouteTierConfig struct {
+	tiers          map[string]struct{}
+	defaultModelID uint
+}
+
+// parseDecisionRouteTierConfig 解析 decision 路由配置；配置不可解析或未含 tiers 时返回 false，
+// 此时层级引用校验不生效，保持旧配置与其他策略的写入行为不变。
+func parseDecisionRouteTierConfig(args string) (decisionRouteTierConfig, bool) {
+	var raw struct {
+		Tiers *[]struct {
+			ID string `json:"id"`
+		} `json:"tiers"`
+		DefaultModelID uint `json:"default_model_id"`
+	}
+	if err := json.Unmarshal([]byte(args), &raw); err != nil || raw.Tiers == nil {
+		return decisionRouteTierConfig{}, false
+	}
+	cfg := decisionRouteTierConfig{
+		tiers:          make(map[string]struct{}, len(*raw.Tiers)),
+		defaultModelID: raw.DefaultModelID,
+	}
+	for _, tier := range *raw.Tiers {
+		cfg.tiers[strings.TrimSpace(tier.ID)] = struct{}{}
+	}
+	return cfg, true
+}
+
+// validateDecisionRouteTargetsList 按给定候选边集合校验 decision 路由的层级引用完整性：
+// 启用中的边必须标注已定义层级，default_model_id 非 0 时必须指向该路由的某条边。
+// 空边集合法（新建路由尚无候选边）。
+func validateDecisionRouteTargetsList(args string, targets []model.AIModelTarget) string {
+	cfg, ok := parseDecisionRouteTierConfig(args)
+	if !ok {
+		return ""
+	}
+	for _, target := range targets {
+		if !target.Enabled {
+			continue
+		}
+		if msg := validateDecisionRouteTier(cfg, target.Tier, target.ID, target.UpstreamID); msg != "" {
+			return msg
+		}
+	}
+	if cfg.defaultModelID != 0 {
+		found := false
+		for _, target := range targets {
+			if target.UpstreamID == cfg.defaultModelID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "invalid config: default_model_id must be a target of this route"
+		}
+	}
+	return ""
+}
+
+// validateDecisionRouteTier 校验单条候选边的 tier 是否在路由配置的 tiers 中。
+// 错误文案同时带上候选边 id、上游 id 与 tier 标签，导入时边尚未落库（id 为 0）也能定位。
+func validateDecisionRouteTier(cfg decisionRouteTierConfig, tier string, targetID, upstreamID uint) string {
+	tier = strings.TrimSpace(tier)
+	if tier != "" {
+		if _, defined := cfg.tiers[tier]; defined {
+			return ""
+		}
+	}
+	return fmt.Sprintf("invalid config: tier of target %d (provider_model_id %d, tier %q) is not defined",
+		targetID, upstreamID, tier)
+}
+
+// validateDecisionRouteTargets 读取路由既有候选边并校验层级引用完整性。
+// 新建路由（routerID 为 0、尚无候选边）同样适用，因此 default_model_id 必须为 0。
+func validateDecisionRouteTargets(
+	ctx context.Context, store *model.Store, routerID uint, args string,
+) (string, error) {
+	if _, ok := parseDecisionRouteTierConfig(args); !ok {
+		return "", nil
+	}
+	targets, err := store.ListAIModelTargets(ctx, routerID)
+	if err != nil {
+		return "", fmt.Errorf("list service model targets: %w", err)
+	}
+	return validateDecisionRouteTargetsList(args, targets), nil
 }
 
 // validateServiceModelFields 做结构性校验并调用策略的语义校验；失败时已写出 400。

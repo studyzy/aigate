@@ -52,7 +52,10 @@ func (stubStrategies) ValidateConfig(ctx context.Context, strategy, raw string) 
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return nil, err
 	}
-	known := map[string]bool{"decision_model_id": true, "max_candidates": true, "short_circuit_enabled": true}
+	known := map[string]bool{
+		"decision_model_id": true, "max_candidates": true, "short_circuit_enabled": true,
+		"tiers": true, "fallback_tier": true, "default_model_id": true,
+	}
 	for k := range cfg {
 		if !known[k] {
 			return nil, errors.New("invalid config: unknown field " + k)
@@ -84,6 +87,7 @@ func (stubPreviewer) Preview(
 		ModelID:         "upstream-7",
 		ModelName:       "Upstream 7",
 		Cause:           "cheapest",
+		Detail:          map[string]any{"tier": "simple"},
 	}, nil
 }
 
@@ -138,7 +142,7 @@ func serviceModelBody(name string) map[string]any {
 	return map[string]any{
 		"name":                  name,
 		"routing_strategy":      "decision",
-		"routing_strategy_args": `{"decision_model_id":1}`,
+		"routing_strategy_args": `{"decision_model_id":1,"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}`,
 		"context_window":        128000,
 		"max_output_tokens":     4096,
 		"supports_image":        true,
@@ -612,6 +616,9 @@ func TestServiceModelsPreviewEndpoint(t *testing.T) {
 	}
 	if raw["service_model_id"] != float64(svc.ID) || raw["provider_model_id"] != float64(7) {
 		t.Fatalf("preview = %s, want service_model_id=%d provider_model_id=7", body, svc.ID)
+	}
+	if detail, ok := raw["detail"].(map[string]any); !ok || detail["tier"] != "simple" {
+		t.Fatalf("preview detail = %v, want tier simple", raw["detail"])
 	}
 	// 新契约没有 router_id / ai_model_id / fallback 这三个退役字段。 // renamed:asserts-absence
 	for _, gone := range []string{"router_id", "ai_model_id", "fallback", "fallback_of"} { // renamed:asserts-absence

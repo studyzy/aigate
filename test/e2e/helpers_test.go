@@ -254,6 +254,7 @@ func createTarget(t *testing.T, baseURL string, serviceModelID, providerModelID 
 	payload := map[string]any{
 		"provider_model_id": providerModelID,
 		"priority":          priority,
+		"tier":              "medium",
 		"enabled":           true,
 	}
 	status, body := doRequest(t, http.MethodPost,
@@ -303,7 +304,8 @@ func newDownstream(
 	providerModelID := createModel(t, baseURL, adminToken, payload)
 
 	name := uniqueServiceModelName(baseName)
-	// decision 是当前唯一注册的策略，decision_model_id 是它唯一的必填项。
+	// decision 是当前唯一注册的策略；除 decision_model_id 外 tiers 与 fallback_tier 也是必填项，
+	// 由 decisionTierArgs 统一补齐。
 	// 这里刻意指向候选里的某个 chat 上游：候选只有一个时 selectCandidate 直接短路、
 	// 根本不看配置；候选多于一个时决策调用会因「目标不是决策协议」立刻失败（无网络请求），
 	// 按策略不变量兜底到 (priority, provider_model_id) 最小的候选。两种情形都可预期。
@@ -311,9 +313,22 @@ func newDownstream(
 	// 能力声明（context_window 等）只影响对外的 /v1/models 与预览提示，这里不重复配置：
 	// 默认全为「未声明」，需要能力声明的用例自己建下游名。
 	serviceModelID := createServiceModel(t, baseURL, name, "decision",
-		map[string]any{"decision_model_id": providerModelID}, nil)
+		decisionTierArgs(providerModelID), nil)
 	createTarget(t, baseURL, serviceModelID, providerModelID, 0)
 	return providerModelID, serviceModelID, name
+}
+
+// decisionTierArgs 返回合法的层级化 decision 策略配置；关联边夹具默认落在 medium 层。
+func decisionTierArgs(decisionModelID int64) map[string]any {
+	return map[string]any{
+		"decision_model_id": decisionModelID,
+		"tiers": []map[string]any{
+			{"id": "simple", "name": "SIMPLE"},
+			{"id": "medium", "name": "MEDIUM"},
+			{"id": "complex", "name": "COMPLEX"},
+		},
+		"fallback_tier": "medium",
+	}
 }
 
 // serviceModelTarget 是关联边列表里本夹具需要的字段。

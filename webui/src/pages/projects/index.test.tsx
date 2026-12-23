@@ -1,0 +1,152 @@
+// 本环境 NODE_ENV=production 会加载 React 生产构建，@testing-library/react 的 act 不可用。
+// vi.hoisted 先于所有 import 执行，把 React 切到生产构建；用例结束后还原。
+const ORIGINAL_NODE_ENV = vi.hoisted(() => {
+  const original = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  return original;
+});
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { setLang } from "@/i18n";
+import { api } from "@/lib/api";
+
+import { ProjectsPage } from "./index";
+
+// 只替身网络边界：页面仍走真实的 useQuery / 抽屉 / i18n。
+const project = {
+  id: 7,
+  name: "proj-a",
+  group_id: 2,
+  enabled: true,
+  token_quota_rules: "",
+  rpm_limit: 5,
+  tpm_limit: 10,
+  max_parallel_requests: 2,
+  created_at: "",
+  updated_at: "",
+};
+
+const groups = [{ id: 2, name: "team-b", token_quota_rules: "", global_token_quota_rules: "", created_at: "", updated_at: "" }];
+
+const keys = [{ id: 11, name: "k1", user_id: 7 }, { id: 12, name: "k2", user_id: 7 }, { id: 13, name: "k3", user_id: 1 }];
+
+vi.mock("@/lib/api", () => ({
+  api: vi.fn((path: string) => {
+    if (path === "/admin/projects") return Promise.resolve({ projects: [project] });
+    if (path === "/admin/user-groups") return Promise.resolve({ user_groups: groups });
+    if (path === "/admin/keys") return Promise.resolve({ keys });
+    return Promise.resolve({});
+  }),
+}));
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <ProjectsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+async function findProjectRow() {
+  const row = (await screen.findByText("proj-a")).closest("tr");
+  expect(row).toBeTruthy();
+  return row as HTMLElement;
+}
+
+function projectCall(method: "POST" | "PUT" | "DELETE") {
+  return vi.mocked(api).mock.calls.find(([path, init]) => path.startsWith("/admin/projects") && init?.method === method);
+}
+
+describe("ProjectsPage", () => {
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+  });
+
+  beforeEach(() => {
+    setLang("en");
+    vi.mocked(api).mockClear();
+  });
+
+  it("renders project name, group, key count and limits", async () => {
+    renderPage();
+    const row = await findProjectRow();
+    const cells = within(row).getAllByRole("cell");
+    expect(cells[0].textContent).toBe("proj-a");
+    expect(cells[1].textContent).toBe("team-b");
+    expect(cells[2].textContent).toBe("—");
+    expect(cells[3].textContent).toBe("5");
+    expect(cells[4].textContent).toBe("10");
+    expect(cells[5].textContent).toBe("2");
+    expect(cells[6].textContent).toBe("2");
+    expect(cells[7].textContent).toBe("Enabled");
+  });
+
+  it("creates a project with the exact request body", async () => {
+    renderPage();
+    await findProjectRow();
+    fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    const drawer = await screen.findByRole("dialog", { name: "New project" });
+    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "proj-new" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(projectCall("POST")).toBeTruthy();
+    });
+    const body = JSON.parse(String(projectCall("POST")?.[1]?.body));
+    expect(Object.keys(body).sort()).toEqual([
+      "enabled",
+      "group_id",
+      "max_parallel_requests",
+      "name",
+      "rpm_limit",
+      "token_quota_rules",
+      "tpm_limit",
+    ]);
+    expect(body).toMatchObject({
+      name: "proj-new",
+      group_id: 0,
+      enabled: true,
+      token_quota_rules: "",
+      rpm_limit: 0,
+      tpm_limit: 0,
+      max_parallel_requests: 0,
+    });
+  });
+
+  it("updates an existing project", async () => {
+    renderPage();
+    const row = await findProjectRow();
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit project" });
+    const nameInput = within(drawer).getByLabelText("Name");
+    fireEvent.change(nameInput, { target: { value: "proj-b" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(projectCall("PUT")).toBeTruthy();
+    });
+    const call = projectCall("PUT");
+    expect(call?.[0]).toBe("/admin/projects/7");
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ name: "proj-b", group_id: 2, rpm_limit: 5 });
+  });
+
+  it("deletes a project after confirmation", async () => {
+    renderPage();
+    const row = await findProjectRow();
+    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
+
+    await waitFor(() => {
+      expect(projectCall("DELETE")).toBeTruthy();
+    });
+    expect(projectCall("DELETE")?.[0]).toBe("/admin/projects/7");
+  });
+});
