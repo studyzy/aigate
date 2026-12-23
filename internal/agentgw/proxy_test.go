@@ -1,0 +1,450 @@
+//
+//
+// Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
+//
+// Copyright (C) 2026 Tencent.
+// All rights reserved.
+//
+// If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
+// please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
+// A copy of the Apache 2.0 License is included in this file.
+//
+//
+
+package agentgw_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"aigate/internal/agentgw"
+	"aigate/internal/model"
+)
+
+const (
+	proxyTestToken   = "sk-proxy-test"
+	proxyTestMaxBody = 8 << 20
+)
+
+// flushRecorder 是可并发观察 Flush 次数与响应体的最小 ResponseWriter。
+type flushRecorder struct {
+	mu      sync.Mutex
+	header  http.Header
+	status  int
+	body    strings.Builder
+	flushes int
+	flushed chan struct{}
+}
+
+// newFlushRecorder 创建一个记录 Flush 的 writer，并预置首条 Flush 通知通道。
+func newFlushRecorder() *flushRecorder {
+	return &flushRecorder{
+		header:  make(http.Header),
+		flushed: make(chan struct{}, 1),
+	}
+}
+
+func (r *flushRecorder) Header() http.Header { return r.header }
+
+func (r *flushRecorder) WriteHeader(code int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.status == 0 {
+		r.status = code
+	}
+}
+
+func (r *flushRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	return r.body.Write(p)
+}
+
+func (r *flushRecorder) Flush() {
+	r.mu.Lock()
+	r.flushes++
+	r.mu.Unlock()
+	select {
+	case r.flushed <- struct{}{}:
+	default:
+	}
+}
+
+func (r *flushRecorder) flushCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.flushes
+}
+
+func (r *flushRecorder) statusCode() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.status
+}
+
+func (r *flushRecorder) bodyString() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.body.String()
+}
+
+// newProxyTestEnv 起一套隔离夹具：临时 SQLite、指向 handler 的 Agent、已授权密钥与注册了路由的 mux。
+func newProxyTestEnv(t *testing.T, handler http.Handler) (*agentgw.Gateway, *model.Store, *model.Agent, *model.APIKey, *http.ServeMux) {
+	t.Helper()
+	allowCardTestLoopback(t)
+	store := newCardTestStore(t)
+	upstream := httptest.NewServer(handler)
+	t.Cleanup(upstream.Close)
+	agent := &model.Agent{
+		Name:            "weather",
+		Description:     "proxy test agent",
+		CardURL:         upstream.URL,
+		CardJSON:        gatewayTestCard,
+		CardFetchedAt:   time.Now().UTC().Truncate(time.Millisecond),
+		JSONRPCURL:      upstream.URL + "/rpc",
+		ProtocolVersion: "1.0",
+		AuthMode:        model.AgentAuthModeNone,
+		TimeoutSeconds:  60,
+		Enabled:         true,
+	}
+	if err := store.CreateAgent(context.Background(), agent); err != nil {
+		t.Fatalf("CreateAgent: %v", err)
+	}
+	key := mustCreateGatewayTestKey(t, store, "proxy-key", proxyTestToken, nil)
+	mustGrantGatewayTestAgent(t, store, key.ID, agent.ID)
+	gw := agentgw.NewGateway(store)
+	if err := gw.ReloadRegistry(context.Background()); err != nil {
+		t.Fatalf("ReloadRegistry: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := gw.Stop(ctx); err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+	})
+	mux := http.NewServeMux()
+	gw.Register(mux)
+	return gw, store, agent, key, mux
+}
+
+// proxyRPCRequest 构造一次带网关密钥的 POST /a2a/{name} 请求。
+func proxyRPCRequest(body string, headers map[string]string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "http://gateway.example.test/a2a/weather", strings.NewReader(body))
+	r.Header.Set("x-api-key", proxyTestToken)
+	for k, v := range headers {
+		r.Header.Set(k, v)
+	}
+	return r
+}
+
+// serveProxyRPC 同步执行一次 RPC 请求并返回 recorder。
+func serveProxyRPC(mux http.Handler, body string, headers map[string]string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, proxyRPCRequest(body, headers))
+	return rec
+}
+
+// testRPCError 是网关 JSON-RPC 错误响应体。
+type testRPCError struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Error   struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// decodeTestRPCError 解析 JSON-RPC 错误响应。
+func decodeTestRPCError(t *testing.T, body []byte) testRPCError {
+	t.Helper()
+	var out testRPCError
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decode JSON-RPC error %q: %v", body, err)
+	}
+	return out
+}
+
+func TestRPCProxyForwardsBodyAndHeaders(t *testing.T) {
+	const reqBody = `{ "jsonrpc" : "2.0", "id": "abc", "method": "message/send", "params": {"text":"hi"} }`
+	const respBody = `{"jsonrpc":"2.0","id":"abc","result":{"ok":true}}`
+	var gotBody string
+	var gotHeader http.Header
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rpc" {
+			t.Errorf("upstream path = %q, want /rpc", r.URL.Path)
+		}
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		gotHeader = r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, respBody)
+	})
+	gw, store, agent, _, mux := newProxyTestEnv(t, upstream)
+	credID := mustCreateCardTestCredential(t, store, true,
+		model.SecretItem{Key: "X-Upstream-Token", Value: "upstream-secret", Location: model.SecretLocationHeader})
+	if _, err := store.UpdateAgent(context.Background(), agent.ID, map[string]any{
+		"auth_mode":     model.AgentAuthModeCredential,
+		"credential_id": credID,
+	}); err != nil {
+		t.Fatalf("UpdateAgent: %v", err)
+	}
+	if err := gw.ReloadRegistry(context.Background()); err != nil {
+		t.Fatalf("ReloadRegistry: %v", err)
+	}
+
+	rec := serveProxyRPC(mux, reqBody, map[string]string{
+		"Authorization": "Bearer caller-secret",
+		"Accept":        "application/json",
+		"A2A-Version":   "1.4",
+		"Cookie":        "session=secret",
+		"Content-Type":  "application/json",
+	})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if rec.Body.String() != respBody {
+		t.Errorf("响应体 = %q, want 原样 %q", rec.Body.String(), respBody)
+	}
+	if gotBody != reqBody {
+		t.Errorf("上游收到的 body = %q, want 原样 %q", gotBody, reqBody)
+	}
+	for header, want := range map[string]string{
+		"Content-Type":     "application/json",
+		"Accept":           "application/json",
+		"A2A-Version":      "1.4",
+		"X-Upstream-Token": "upstream-secret",
+	} {
+		if got := gotHeader.Get(header); got != want {
+			t.Errorf("上游收到的 %s = %q, want %q", header, got, want)
+		}
+	}
+	for _, header := range []string{"Authorization", "Cookie", "X-Api-Key"} {
+		if got := gotHeader.Get(header); got != "" {
+			t.Errorf("上游不应收到调用方头 %s，实得 %q", header, got)
+		}
+	}
+}
+
+func TestRPCProxyStreamsSSE(t *testing.T) {
+	release := make(chan struct{})
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: first\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		<-release
+		_, _ = io.WriteString(w, "data: second\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	})
+	_, _, _, _, mux := newProxyTestEnv(t, upstream)
+	rec := newFlushRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mux.ServeHTTP(rec, proxyRPCRequest(`{"jsonrpc":"2.0","id":1,"method":"stream"}`, nil))
+	}()
+	select {
+	case <-rec.flushed:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("首条 SSE 事件未在上游结束前 Flush")
+	}
+	if body := rec.bodyString(); !strings.Contains(body, "data: first") || strings.Contains(body, "data: second") {
+		close(release)
+		t.Fatalf("Flush 时响应体 = %q, 应只含首条事件", body)
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("请求未结束")
+	}
+	if rec.statusCode() != http.StatusOK {
+		t.Errorf("status = %d, want 200", rec.statusCode())
+	}
+	if got := rec.flushCount(); got < 2 {
+		t.Errorf("Flush 次数 = %d, want >= 2", got)
+	}
+	if body := rec.bodyString(); !strings.Contains(body, "data: first") || !strings.Contains(body, "data: second") {
+		t.Errorf("完整响应体 = %q, 缺少事件", body)
+	}
+	for header, want := range map[string]string{
+		"Content-Type":      "text/event-stream",
+		"Cache-Control":     "no-cache",
+		"X-Accel-Buffering": "no",
+	} {
+		if got := rec.header.Get(header); got != want {
+			t.Errorf("响应头 %s = %q, want %q", header, got, want)
+		}
+	}
+}
+
+func TestRPCProxyClientDisconnectCancelsUpstream(t *testing.T) {
+	started := make(chan struct{})
+	upstreamDone := make(chan struct{})
+	stopUpstream := make(chan struct{})
+	defer close(stopUpstream)
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(upstreamDone)
+		case <-stopUpstream:
+		}
+	})
+	_, _, _, _, mux := newProxyTestEnv(t, upstream)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := proxyRPCRequest(`{"jsonrpc":"2.0","id":1,"method":"slow"}`, nil).WithContext(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mux.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("上游未收到请求")
+	}
+	cancel()
+	select {
+	case <-upstreamDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("客户端断开未取消上游请求")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("网关请求未结束")
+	}
+}
+
+func TestRPCProxyRejectsInvalidEnvelope(t *testing.T) {
+	var calls atomic.Int32
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	})
+	_, _, _, _, mux := newProxyTestEnv(t, upstream)
+	cases := []struct {
+		name     string
+		body     string
+		wantCode int
+		wantID   string
+	}{
+		{name: "非法 JSON", body: `{"jsonrpc":"2.0","id":`, wantCode: -32700, wantID: "null"},
+		{name: "空 method", body: `{"jsonrpc":"2.0","id":"req-1","method":""}`, wantCode: -32600, wantID: `"req-1"`},
+		{name: "jsonrpc 版本错误", body: `{"jsonrpc":"1.0","id":7,"method":"m"}`, wantCode: -32600, wantID: "7"},
+		{name: "缺少 method", body: `{"jsonrpc":"2.0","id":2}`, wantCode: -32600, wantID: "2"},
+		{name: "非对象", body: `[1,2]`, wantCode: -32600, wantID: "null"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := serveProxyRPC(mux, tc.body, nil)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+			}
+			got := decodeTestRPCError(t, rec.Body.Bytes())
+			if got.Error.Code != tc.wantCode {
+				t.Errorf("error.code = %d, want %d", got.Error.Code, tc.wantCode)
+			}
+			if got.JSONRPC != "2.0" {
+				t.Errorf("jsonrpc = %q, want 2.0", got.JSONRPC)
+			}
+			if string(got.ID) != tc.wantID {
+				t.Errorf("id = %s, want %s", got.ID, tc.wantID)
+			}
+		})
+	}
+	if got := calls.Load(); got != 0 {
+		t.Errorf("上游被调用 %d 次，want 0", got)
+	}
+}
+
+func TestRPCProxyBodyTooLarge(t *testing.T) {
+	var calls atomic.Int32
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	})
+	_, _, _, _, mux := newProxyTestEnv(t, upstream)
+	body := `{"jsonrpc":"2.0","id":1,"method":"big","params":"` + strings.Repeat("a", proxyTestMaxBody) + `"}`
+	rec := serveProxyRPC(mux, body, nil)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if got := calls.Load(); got != 0 {
+		t.Errorf("上游被调用 %d 次，want 0", got)
+	}
+}
+
+func TestRPCProxyUpstreamTimeout(t *testing.T) {
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-time.After(2 * time.Second):
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	})
+	gw, store, agent, _, mux := newProxyTestEnv(t, upstream)
+	if _, err := store.UpdateAgent(context.Background(), agent.ID, map[string]any{"timeout_seconds": 1}); err != nil {
+		t.Fatalf("UpdateAgent: %v", err)
+	}
+	if err := gw.ReloadRegistry(context.Background()); err != nil {
+		t.Fatalf("ReloadRegistry: %v", err)
+	}
+	start := time.Now()
+	rec := serveProxyRPC(mux, `{"jsonrpc":"2.0","id":7,"method":"slow"}`, nil)
+	if rec.Code != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d, want 504 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
+		t.Errorf("耗时 %v，未体现 timeout_seconds=1 的等待", elapsed)
+	}
+	got := decodeTestRPCError(t, rec.Body.Bytes())
+	if got.Error.Code != -32603 {
+		t.Errorf("error.code = %d, want -32603", got.Error.Code)
+	}
+	if string(got.ID) != "7" {
+		t.Errorf("id = %s, want 7", got.ID)
+	}
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := gw.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	var rows []model.AgentCall
+	if err := store.UnscopedDB().Order("id ASC").Find(&rows).Error; err != nil {
+		t.Fatalf("query agent_calls: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("审计行数 = %d, want 1", len(rows))
+	}
+	if rows[0].ErrorKind != "upstream_timeout" || rows[0].StatusCode != http.StatusGatewayTimeout || !rows[0].IsError {
+		t.Errorf("审计行 = %+v, want upstream_timeout/504", rows[0])
+	}
+	if rows[0].Method != "slow" {
+		t.Errorf("审计 method = %q, want slow", rows[0].Method)
+	}
+}

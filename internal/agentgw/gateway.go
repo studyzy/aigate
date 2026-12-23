@@ -24,6 +24,7 @@ import (
 
 	"aigate/internal/httpx"
 	"aigate/internal/model"
+	"aigate/internal/provider"
 )
 
 // agentRegistry 持有启用 Agent 的只读快照；Reload 整体替换，读路径由 RWMutex 保护。
@@ -71,15 +72,36 @@ func (r *agentRegistry) ByName(name string) *model.Agent {
 	return r.byName[name]
 }
 
-// Gateway 持有数据层与启用 Agent 注册表，提供卡片端点与 JSON-RPC 转发。
+// Gateway 持有数据层、启用 Agent 注册表、审计写入器与上游转发客户端。
 type Gateway struct {
 	store    *model.Store
 	registry *agentRegistry
+	writer   *CallWriter
+	client   *http.Client
 }
 
 // NewGateway 创建网关骨架；注册表为空，需显式调用 ReloadRegistry 加载。
 func NewGateway(store *model.Store) *Gateway {
-	return &Gateway{store: store, registry: newAgentRegistry()}
+	return &Gateway{
+		store:    store,
+		registry: newAgentRegistry(),
+		writer:   NewCallWriter(store, defaultCallBuffer),
+		client:   provider.SSRFSafeHTTPClient(),
+	}
+}
+
+// Start 启动审计写入器与按小时清理循环（retentionDays <= 0 表示不清理）。
+func (g *Gateway) Start(retentionDays int) {
+	g.writer.Start()
+	g.writer.StartPruneLoop(context.Background(), retentionDays)
+}
+
+// Stop 关闭审计队列并等待排空；ctx 到期未排空时返回 ctx 错误。
+func (g *Gateway) Stop(ctx context.Context) error {
+	if g.writer == nil {
+		return nil
+	}
+	return g.writer.Stop(ctx)
 }
 
 // ReloadRegistry 同步重载注册表；管理面写操作后调用，失败回传给调用方。
@@ -90,10 +112,11 @@ func (g *Gateway) ReloadRegistry(ctx context.Context) error {
 	return nil
 }
 
-// Register 在 mux 上注册卡片端点；JSON-RPC 转发路由由转发任务另行注册。
+// Register 在 mux 上注册卡片端点与 JSON-RPC 转发端点。
 func (g *Gateway) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /a2a/{name}/.well-known/agent-card.json", g.handleAgentCard)
 	mux.HandleFunc("GET /a2a/{name}/.well-known/agent.json", g.handleAgentCard)
+	mux.HandleFunc("POST /a2a/{name}", g.handleAgentRPC)
 }
 
 // handleAgentCard 从路径取 Agent 名并交给 serveCard。
