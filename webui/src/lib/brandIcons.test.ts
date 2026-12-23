@@ -26,6 +26,11 @@ describe("resolveAgentIcon", () => {
     expect(resolveAgentIcon("pi-ai").key).toBe("pi");
   });
 
+  it("maps omp agents to the Oh My Pi icon", () => {
+    expect(resolveAgentIcon("omp").key).toBe("omp");
+    expect(resolveAgentIcon("omp-18.1.6").key).toBe("omp");
+  });
+
   it("falls back to the generic agent icon", () => {
     expect(resolveAgentIcon("").key).toBe("generic-agent");
     expect(resolveAgentIcon(undefined).key).toBe("generic-agent");

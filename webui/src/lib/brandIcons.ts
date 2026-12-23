@@ -9,6 +9,7 @@ import iconCursor from "@/assets/brands/cursor.svg";
 import iconOpencode from "@/assets/brands/opencode.svg";
 import iconGithubCopilot from "@/assets/brands/github-copilot.svg";
 import iconPi from "@/assets/brands/pi.svg";
+import iconOmp from "@/assets/brands/omp.svg";
 import iconOpenai from "@/assets/brands/openai.svg";
 import iconChatgpt from "@/assets/brands/chatgpt.svg";
 import iconAnthropic from "@/assets/brands/anthropic.svg";
@@ -74,6 +75,7 @@ const icons: Record<string, BrandIcon> = {
   "opencode": { key: "opencode", src: iconOpencode },
   "github-copilot": { key: "github-copilot", src: iconGithubCopilot },
   "pi": { key: "pi", src: iconPi },
+  "omp": { key: "omp", src: iconOmp },
   "openai": { key: "openai", src: iconOpenai },
   "chatgpt": { key: "chatgpt", src: iconChatgpt },
   "anthropic": { key: "anthropic", src: iconAnthropic },
@@ -133,6 +135,7 @@ const agentRules: Array<[RegExp, string]> = [
   [/^cursor\b/, "cursor"],
   [/^opencode\b/, "opencode"],
   [/^github-copilot\b/, "github-copilot"],
+  [/^omp\b/, "omp"],
   [/^pi\b/, "pi"],
 ];
 
