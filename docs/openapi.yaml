@@ -3050,7 +3050,7 @@ paths:
     put:
       tags: [admin]
       summary: 局部更新密钥
-      description: '`bindings` / `mcp_servers` 出现时各自整体替换（`[]` 清空）；`user_id` 与 `group_id` 不可更新。'
+      description: '`bindings` / `mcp_servers` / `agents` 出现时各自整体替换（`[]` 清空）；`user_id` 与 `group_id` 不可更新。'
       security:
         - bearerAuth: []
       requestBody:
@@ -4575,7 +4575,7 @@ paths:
     put:
       tags: [user]
       summary: 局部更新自助密钥
-      description: 仅出现的字段被修改；`bindings` / `mcp_servers` 出现时整体替换并重新做模型/MCP 范围校验。
+      description: 仅出现的字段被修改；`bindings` / `mcp_servers` / `agents` 出现时整体替换并重新做模型/MCP/Agent 范围校验。
       security:
         - bearerAuth: []
       parameters:

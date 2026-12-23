@@ -3486,7 +3486,8 @@ Agent 对象：
 
 发现规则：`card_url` 只有主机（无路径）时依次尝试 `/.well-known/agent-card.json` 与
 `/.well-known/agent.json`；带路径时按原地址请求一次。响应必须是携带 JSON-RPC 接口的
-JSON 对象。`auth_mode=credential` 时重定向与选定的 JSON-RPC 接口须与 `card_url` 同源。
+JSON 对象。所有鉴权方式下重定向都须与 `card_url` 同源；`auth_mode=credential` 时选定的
+JSON-RPC 接口还须与 `card_url` 同源。
 名称重复返回 `409 agent name already exists`；路径 id 非法返回 `400 invalid agent id`，
 不存在的 Agent 返回 `404 agent not found`；卡片发现失败返回 `502`。
 

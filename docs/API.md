@@ -3748,8 +3748,9 @@ Agent object:
 
 Discovery rules: a bare `card_url` (no path) tries `/.well-known/agent-card.json` and then
 `/.well-known/agent.json`; a `card_url` with a path is fetched once as given. The response must be a
-JSON object carrying a JSON-RPC interface. With `auth_mode=credential`, redirects and the selected
-JSON-RPC interface must stay same-origin with `card_url`. A duplicate name returns
+JSON object carrying a JSON-RPC interface. Redirects must stay same-origin with `card_url` for
+every auth mode; with `auth_mode=credential`, the selected JSON-RPC interface must also stay
+same-origin with `card_url`. A duplicate name returns
 `409 agent name already exists`; an invalid path id returns `400 invalid agent id`, a missing Agent
 returns `404 agent not found`, and card discovery failures return `502`.
 
@@ -3807,7 +3808,7 @@ included in this view.
 
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
 
-`/api/user/keys` lets a user mint and manage their own data-plane keys. Three guardrails apply:
+`/api/user/keys` lets a user mint and manage their own data-plane keys. Four guardrails apply:
 
 - **Count limit** — `settings.user_key_limit` (default `5`; `0` = unlimited). Exceeding it returns `400 key limit reached (limit N)`.
 - **Model scope** — a new or updated key may only bind downstream service models that already appear in **any** of the user's existing keys. Binding a service model outside that set returns `400 model not available for this user`; if the user has no bindable models at all, it returns `400 no available models, please contact an administrator`.
