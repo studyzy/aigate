@@ -2440,6 +2440,7 @@ name-key clash records a `service_model` `skipped` warning with message
 | `targets[].provider` / `model_id` | string | Upstream model reference; required and must resolve to an existing/planned upstream row (`ai_model` with `model_type='up'`). |
 | `targets[].priority` | integer | Optional; default `0`. Lower is tried first. |
 | `targets[].enabled` | bool | Optional; default `true`. |
+| `targets[].tier` | string | Optional tier label; trimmed and at most 64 characters (`tier must not exceed 64 characters` as an entry error). When a `service_models` entry defines `tiers`, its tier references and `default_model_id` are validated against the targets declared in the same import payload; violations are recorded as that service model's `error` detail and the row is not written. `dry_run` runs the same checks. |
 | `keys[].token` | string | **Plaintext**; required. Hashed on import and never stored or echoed. |
 | `keys[].user` | string | Owner **name**; required and must resolve. |
 | `keys[].group` | string | Group name; empty = none. |
@@ -2494,8 +2495,8 @@ curl -X POST http://127.0.0.1:8080/admin/import \
     "provider_models": [{"provider": "zhipu", "model_id": "glm-5.1", "url": "https://open.bigmodel.cn/api/paas/v4",
                          "credential": "zhipu", "protocol_types": ["openai-completions"]}],
     "service_models": [{"name": "glm-5.1", "routing_strategy": "decision",
-                        "routing_strategy_args": "{\"decision_model_id\": 1}"}],
-    "targets": [{"service_model": "glm-5.1", "provider": "zhipu", "model_id": "glm-5.1"}],
+                        "routing_strategy_args": "{\"decision_model_id\": 1, \"tiers\": [{\"id\": \"simple\", \"name\": \"SIMPLE\"}, {\"id\": \"complex\", \"name\": \"COMPLEX\"}], \"fallback_tier\": \"complex\"}"}],
+    "targets": [{"service_model": "glm-5.1", "provider": "zhipu", "model_id": "glm-5.1", "tier": "simple"}],
     "keys": [{"name": "bob-default", "user": "bob", "group": "team-a", "token": "sk-legacy-…",
               "service_models": ["glm-5.1"]}]
   }'
@@ -2917,6 +2918,7 @@ not enforce this.
 | `service_model_id` | integer | Owning service model (`ai_model_targets.router_id`; must be a `down` row). |
 | `provider_model_id` | integer | Target `ai_model.id` (`ai_model_targets.upstream_id`); may be an `up` row or another `down` row (recursive routing); must not equal the owning service model's own id (`400 upstream model cannot be the router itself`). |
 | `priority` | integer | Ordering hint; several edges may share a priority. |
+| `tier` | string | Optional tier label, trimmed and limited to 64 characters (`400 tier must not exceed 64 characters`); empty means unassigned. When the owning service model's `routing_strategy_args` defines `tiers` (the `decision` strategy), every enabled edge must name a declared tier `id` (`400 invalid config: tier of target <edge id> is not defined`), and a non-zero `default_model_id` must equal one of its edges' `provider_model_id` (`400 invalid config: default_model_id must be a target of this route`). Disabled edges are exempt from the tier check. |
 | `enabled` | bool | Edge-level switch. |
 | `auto_created` | bool | Read-only. `true` when the edge was created/maintained by the auto-creation flow; `false` for manually created edges. Not accepted on create/update (unknown JSON fields are ignored). |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
@@ -2941,10 +2943,10 @@ auto-created instances look like ordinary service models in the response.
 | `PUT /admin/service-models/{id}` | Partial update; absent fields unchanged. Strategy config is re-validated; normalised config is written back. |
 | `DELETE /admin/service-models/{id}` | Delete: `204`. In the same transaction clears its target edges, key bindings and `guardrail_bindings.scope=model` bindings. |
 | `GET /admin/service-models/strategies` | Available strategies and their config fields: `{"strategies": [...]}`. `503` when the data plane is not wired. |
-| `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
+| `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_classifier`: for `decision`, the answer matched a tier and a candidate in its pool was picked; `tier_fallback`: for `decision`, the answer named an unknown tier or its pool was empty, so the fallback tier's pool was used; `default_model`: for `decision`, the decision call failed or the fallback pool was empty, so the configured default model was used; `detail.tier` carries the tier `id` for tier-based causes; `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
 | `GET /admin/service-models/{id}/targets` | List edges: `{"targets": [...]}`. |
-| `POST /admin/service-models/{id}/targets` | Create an edge: `{"provider_model_id", "priority", "enabled"}` → `201`. `provider_model_id` may reference an `up` row or another `down` row (`ai_model.id`), but not `{id}` itself (`400 upstream model cannot be the router itself`). Duplicate → `409 this upstream model is already a target`; unknown `provider_model_id` → `400 upstream model N not found`. Legacy `scope` / `scope_id` request fields are ignored. |
-| `PUT /admin/service-models/{id}/targets/{target_id}` | Partial update of an edge owned by service model `{id}`; a target belonging to another service model yields `404 target not found`; changing `provider_model_id` to the owning model's own id yields `400 upstream model cannot be the router itself`. |
+| `POST /admin/service-models/{id}/targets` | Create an edge: `{"provider_model_id", "priority", "tier", "enabled"}` → `201`. `provider_model_id` may reference an `up` row or another `down` row (`ai_model.id`), but not `{id}` itself (`400 upstream model cannot be the router itself`). `tier` is trimmed and limited to 64 characters. Duplicate → `409 this upstream model is already a target`; unknown `provider_model_id` → `400 upstream model N not found`. Tier ownership is not checked here; it is checked when the owning service model is saved. Legacy `scope` / `scope_id` request fields are ignored. |
+| `PUT /admin/service-models/{id}/targets/{target_id}` | Partial update of an edge owned by service model `{id}`; a target belonging to another service model yields `404 target not found`; changing `provider_model_id` to the owning model's own id yields `400 upstream model cannot be the router itself`. `tier` is trimmed and limited to 64 characters; the empty string clears it. Declared-tier validation runs when the owning service model is saved. |
 | `DELETE /admin/service-models/{id}/targets/{target_id}` | Delete an edge: `204`. If the service model is auto-created (`auto_key` non-null) and removing this edge leaves it with zero targets and no other router targets it, the auto-created service model and its dependent rows are cascade-deleted in the same transaction. |
 
 **Strategies are pluggable.** `GET /admin/service-models/strategies` publishes each strategy's
@@ -2962,6 +2964,9 @@ every_request, per_message, per_session`), capability values non-negative — pl
 the strategy's own validator (required, unknown and out-of-range fields) both run before
 writing, so a misconfigured service model is a `400` rather than a runtime surprise.
 `routing_strategy_args` is normalised by the strategy on write.
+`decision` configs additionally cross-check the model's target edges: every enabled edge must
+carry a declared tier `id`, and a non-zero `default_model_id` must match one of its target
+upstream IDs (see "Target edge object" above). The same checks run on import.
 
 **Routing decision frequency.** `classification_frequency` decides how often the routing
 strategy runs for one conversation. The data plane identifies the conversation from the
@@ -2996,15 +3001,36 @@ configuration is self-contained: there is no `ttl` or `ttft_percentile` paramete
 routing instance's `routing_strategy_args`. All strategies reject unknown fields with `400`
 and have their config normalised on write.
 
-- `decision` — asks a decision-protocol model which candidate is the cheapest that can still
-  handle the request. Config: `decision_model_id` (required, an `ai_model.id` that must be an
-  enabled `up` row whose `protocol_types` contains a decision protocol — `openai-decisions` or `systemone`;
-  pointing at any other row fails the decision call with
-  `decision model is not a decision-protocol model`; a disabled row fails with
+- `decision` — asks a decision-protocol model which tier a request belongs to, then picks the
+  cheapest candidate in that tier's model pool. Config: `decision_model_id` (required, an
+  `ai_model.id` that must be an enabled `up` row whose `protocol_types` contains a decision
+  protocol — `openai-decisions` or `systemone`; pointing at any other row fails the decision
+  call with `decision model is not a decision-protocol model`; a disabled row fails with
   `decision model is disabled`. It is a site-level ID that is not itself a candidate),
-  `max_candidates`, `max_short_tokens`, `max_context_tokens`, `max_chars`,
-  `timeout_ms`, `cooldown_seconds`, `short_circuit_enabled`. Causes: `single_candidate`,
-  `short_circuit`, `llm_classifier`, `non-chat request` (embedding, image or other non-chat request skips the decision model).
+  `tiers` (required, 1–32 entries of `{"id","name","description"}` ordered from simplest to
+  hardest: `id` and `name` are trimmed, must be non-empty and at most 64 runes; `id` is
+  unique and `name` is unique case-insensitively; `description` is trimmed, at most 500 runes
+  and omitted when empty), `fallback_tier` (required; must equal a declared tier `id`),
+  `default_model_id` (optional; `0` or omitted means unset; a non-zero value must match one
+  of this service model's target `provider_model_id`s), `max_short_tokens` (default `200`),
+  `max_context_tokens` (default `8000`), `max_chars` (default `8000`), `timeout_ms` (default
+  `2000`), `cooldown_seconds` (default `30`) and `short_circuit_enabled` (default `true`).
+  The retired `max_candidates` field is rejected as an unknown field (`400 invalid config:
+  unknown field "max_candidates"`), and missing `tiers` / `fallback_tier` return `invalid
+  config: tiers is required` / `invalid config: fallback_tier is required`. Selection: a
+  single candidate returns `single_candidate`; a short-circuit request selects the cheapest
+  candidate in the first tier's pool, else the fallback tier's pool (`short_circuit`); a
+  non-chat request skips the decider and returns the cheapest priced candidate (`non-chat
+  request`); otherwise the decider receives one option per tier (`value` = tier `id`;
+  description = `name`, or `name — description` when set) and its answer is trimmed, matched
+  to a tier by `id` first and then by `name` case-insensitively. A non-empty matched pool
+  selects its cheapest candidate with `cause = llm_classifier` and `detail.tier = <tier id>`;
+  an unknown answer or an empty matched pool falls back to the `fallback_tier` pool with
+  `cause = tier_fallback` and `detail.tier = <fallback tier id>`, without any extra model
+  call. If the decision call fails (including an empty answer) or the fallback pool is also
+  empty, the configured `default_model_id` is used with `cause = default_model` when it still
+  belongs to the candidate set; otherwise the strategy errors and the first candidate in
+  `(priority, upstream_id)` order is used with `cause = first_candidate`.
   The Responses ingress (native `instructions` + `input`, no `messages` but a non-empty
   `LatestAsk`) is no longer skipped as non-chat: it is treated as chat and calls the decision
   model, with `SystemPrompt + "\n\n" + LatestAsk` as the state; the embedding / image / rerank

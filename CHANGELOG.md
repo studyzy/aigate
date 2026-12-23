@@ -89,6 +89,18 @@ payloads are ignored, so existing callers keep working), from the import contrac
   per rule + window) without rejecting the request. `User.type` (`user` / `project`) adds
   project principals that cannot hold `admin` role or rotate tokens. MySQL upgrades must run
   `sql/20261222-tenant-hierarchy-quota.sql` before upgrading the binary.
+- **Tiered `decision` routing.** The `decision` strategy config replaces `max_candidates` with
+  an ordered `tiers` list (1–32 entries of `{id, name, description}`), `fallback_tier` (a
+  declared tier `id`) and optional `default_model_id` (an upstream model id). Candidate edges
+  carry an optional `tier` label (target create/update/read and import `targets`); saving a
+  service model validates that every enabled edge names a declared tier and that
+  `default_model_id` is one of the route's edges. The decision model picks a tier (matched by
+  `id`, then case-insensitive `name`), the cheapest candidate in that tier's pool wins
+  (`llm_classifier`, `detail.tier`), an unknown tier or an empty pool falls back to
+  `fallback_tier` (`tier_fallback`), and a failed decision call or an empty fallback pool uses
+  `default_model` (`default_model`), otherwise `first_candidate`. Saving a legacy config without
+  `tiers` now returns `400` (`invalid config: tiers is required`). The WebUI service-model
+  routing drawer edits tiers, fallback tier, and default model in place of the flat edge table.
 
 ### Changed
 

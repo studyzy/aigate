@@ -8156,7 +8156,12 @@ components:
             空输入规范化为 `{"weights":{},"default_weight":1}`）。
             `latency-based` 接受 `max_samples`（1..50，默认 10）与 `buffer_percent`（0..100，默认 0）。
             `least-busy` / `usage-based` / `cost-based` 只接受 `{}`。
-            `decision` 的字段见 API 文档 §3.11。
+            `decision` 接受 `decision_model_id`（必填）、`tiers`（必填，1..32 项
+            `{"id","name","description"}`，`id`/`name` 非空且 ≤64 字符、`id` 与忽略大小写的 `name` 各自唯一，
+            `description` ≤500 字符）、`fallback_tier`（必填，须等于某个层级 `id`）与
+            `default_model_id`（可选，须等于该服务模型某条边的上游 id），以及 `max_short_tokens`、
+            `max_context_tokens`、`max_chars`、`timeout_ms`、`cooldown_seconds`、`short_circuit_enabled`；
+            已移除 `max_candidates`（传入会因未知字段返回 400），其余见 API 文档 §3.11。
             `llm` 接受 `llm_model_id`（必填，启用的 chat 协议 `up` 行的 `ai_model.id`）、`max_candidates`
             （默认 8）、`max_chars`（默认 8000）、`timeout_ms`（默认 3000）、`cooldown_seconds`（默认 30）。
             `keyword` 接受 `rules`：`[{"keywords":["python","代码"],"provider_model_id":12}]`（至少一条规则，
@@ -8293,6 +8298,14 @@ components:
         priority:
           type: integer
           description: 排序提示；多个上游可同优先级（按 `(priority, provider_model_id)` 稳定排序）
+        tier:
+          type: string
+          maxLength: 64
+          description: |
+            可选层级标签（去首尾空白后落库，超长返回 400 `tier must not exceed 64 characters`），
+            空串表示未标注。所属服务模型的 `routing_strategy_args` 配置了 `tiers`（`decision` 策略）
+            时，每条启用边都必须标注已定义的层级 `id`、且非 0 的 `default_model_id` 必须等于某条边的
+            `provider_model_id`，否则保存服务模型返回 400；禁用边豁免层级校验。
         enabled:
           type: boolean
         auto_created:
@@ -8319,6 +8332,12 @@ components:
         priority:
           type: integer
           default: 0
+        tier:
+          type: string
+          maxLength: 64
+          description: |
+            可选层级标签；去首尾空白，超过 64 个字符返回 400 `tier must not exceed 64 characters`。
+            是否属于所属服务模型的已定义层级在保存服务模型时校验。
         enabled:
           type: boolean
           default: true
@@ -8334,6 +8353,12 @@ components:
           description: 须 > 0 且引用存在的 `ai_model` 行（`up` 行或另一条 `down` 行），且不能等于该边所属服务模型自身
         priority:
           type: integer
+        tier:
+          type: string
+          maxLength: 64
+          description: |
+            可选层级标签；去首尾空白，超过 64 个字符返回 400 `tier must not exceed 64 characters`；
+            空串表示清除标注。是否属于所属服务模型的已定义层级在保存服务模型时校验。
         enabled:
           type: boolean
 
@@ -8382,7 +8407,8 @@ components:
           type: string
           description: |
             判定原因：`single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` /
-            `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` /
+            `tier_fallback` / `default_model` / `keyword_match` / `keyword_no_match` /
+            `non-chat request` / `simple_shuffle` /
             `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate`
             （策略无法给出可用结论时按 `(priority, provider_model_id)` 回退到首个候选）。
             `decision` / `llm` / `keyword` 与 `cost-based` 在候选集仅一个候选时直接返回
@@ -8390,6 +8416,9 @@ components:
             只剩一个仍返回 `cost_based`；`simple-shuffle` / `least-busy` / `latency-based` /
             `usage-based` 仅在超限过滤后恰好剩一个有效候选时返回 `single_candidate`，唯一候选若
             超限则回退 `first_candidate`。
+            `decision` 按层级选候选时：命中层级池返回 `llm_classifier`，命中回退层级池返回
+            `tier_fallback`，配置的默认模型兜底返回 `default_model`（`detail.tier` 给出层级 `id`）；
+            策略无法给出结果时回退候选序首个 `first_candidate`。
             `llm` 成功判定返回 `llm_route`（判定失败/超时/非法回答回退 `first_candidate`）；
             `keyword` 命中某候选返回 `keyword_match`（`detail.keyword` 为命中的规则原始大小写关键字），
             无命中返回 `keyword_no_match` 并回退候选序首个。
@@ -8802,6 +8831,13 @@ components:
         priority:
           type: integer
           default: 0
+        tier:
+          type: string
+          maxLength: 64
+          description: |
+            可选层级标签；去首尾空白，超过 64 个字符时该条目记 error（`tier must not exceed 64 characters`）。
+            所属 `service_models` 条目配置了 `tiers` 时，按本次导入声明的目标集合校验层级引用与
+            `default_model_id`，不通过则记为该服务模型的 error 明细且不写库。
         enabled:
           type: boolean
           default: true
