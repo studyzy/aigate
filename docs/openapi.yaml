@@ -1927,6 +1927,8 @@ paths:
         `routing_strategy` 必填且须为已注册策略（`decision` / `llm` / `keyword` / `simple-shuffle` /
         `least-busy` / `latency-based` / `usage-based` / `cost-based`），`routing_strategy_args`
         由策略校验并规范化。`aliases` 可选（全局别名），非法项或命名空间冲突返回 400。
+        `keyword` 策略按 `rules` 派生候选边（见 §3.11「派生候选边」）：目标须存在且非路由自身，保存时
+        按首次出现顺序去重写入并替换原有候选边。
       security:
         - bearerAuth: []
       requestBody:
@@ -2002,6 +2004,7 @@ paths:
       description: |
         仅更新请求中出现的字段；策略配置会被重新校验并写回规范化结果。
         `aliases` 省略表示不变，`[]` 清空；非法项或命名空间冲突返回 400。
+        `keyword` 策略保存时同样按 `rules` 重算并替换候选边。
       security:
         - bearerAuth: []
       requestBody:
@@ -8960,6 +8963,13 @@ components:
           description: 必填；须为已注册策略
         routing_strategy_args:
           type: string
+          description: |
+            策略私有配置 JSON 字符串，写入前由策略校验并规范化，未知字段返回 400。
+            `keyword` 策略的 `rules` 派生候选边：按 `provider_model_id` 首次出现顺序去重并替换该路由原有
+            候选边（`priority` 为首次出现下标、`enabled=true`、`tier` 为空、`auto_created=true`）；规则
+            目标必须存在（软删除视为不存在）且不能等于路由自身，否则返回 400
+            （`invalid config: rule target upstream model <id> not found` /
+            `invalid config: rule target cannot be the router itself`）。
         classification_frequency:
           type: string
           enum: [every_request, per_message, per_session]
@@ -9001,6 +9011,9 @@ components:
           type: string
         routing_strategy_args:
           type: string
+          description: |
+            策略私有配置 JSON；缺省不变，由策略校验并规范化。`keyword` 策略保存时按 `rules` 重算并替换
+            候选边（口径同 `ServiceModelCreateRequest.routing_strategy_args`）。
         classification_frequency:
           type: string
           enum: [every_request, per_message, per_session]
@@ -9058,7 +9071,7 @@ components:
         auto_created:
           type: boolean
           readOnly: true
-          description: 由自动创建/维护流程产生的候选边为 true；手工创建为 false。只读，创建/更新请求中的该字段会被忽略
+          description: 由自动创建/维护流程或派生策略（`keyword`）产生的候选边为 true；手工创建为 false。只读，创建/更新请求中的该字段会被忽略
         created_at:
           type: string
           format: date-time
@@ -9117,6 +9130,12 @@ components:
           type: string
           enum: [simple, auto]
           description: 策略分类；`simple` 为简单路由（不分析请求内容），`auto` 为自动路由（按请求内容选择候选）。
+        candidate_source:
+          type: string
+          enum: [manual, derived]
+          description: |
+            候选边来源：`manual`（默认，字段可省略）表示候选边由关联边接口人工维护；
+            `derived` 表示候选集由策略配置派生（当前仅 `keyword`，见 API 文档 §3.11「派生候选边」）。
         title: { type: string }
         description: { type: string }
         fields:
@@ -9558,7 +9577,10 @@ components:
           description: 必填；须为已注册策略（见 `GET /admin/service-models/strategies`）
         routing_strategy_args:
           type: string
-          description: 策略私有配置 JSON；与 `POST /admin/service-models` 同一校验口径
+          description: |
+            策略私有配置 JSON；与 `POST /admin/service-models` 同一校验口径。
+            `keyword` 策略的 `rules` 派生候选边（服务模型创建后按规则写入）；`targets` 分节中显式
+            指向该路由的条目会被跳过，`details` 记 `skipped`。
         classification_frequency:
           type: string
           enum: [every_request, per_message, per_session]
@@ -9610,6 +9632,8 @@ components:
         幂等键为 `(service_model name_key, (provider, model_id))`。没有 weight 与
         `auto_created` 字段；导入的手工边 `auto_created=false`，路由权重在所属服务模型的
         `routing_strategy_args` 中配置。条目中的旧版 `scope` / `scope_id` 字段会被忽略。
+        若目标服务模型为 `keyword` 策略（规则派生候选边），该条目会被跳过：`details` 记 `skipped`，
+        `message` 为 `candidate targets are derived from keyword rules`。
 
     ImportKey:
       type: object

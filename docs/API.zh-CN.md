@@ -2449,6 +2449,9 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 导入的关联边**没有 weight 字段**，也不能设置 `auto_created`；路由权重只存在于所属服务模型的
 `routing_strategy_args`（见 §3.11），导入的手工边一律落为 `auto_created=false`。
 导入条目中旧版的 `scope` / `scope_id` 字段会被忽略。
+`routing_strategy` 为 `keyword` 的服务模型由规则派生候选边（见 §3.11「派生候选边」）：新建时按
+规则写入，`targets` 中显式指向它的条目会被跳过（`details` 记 `skipped`，`message` 为
+`candidate targets are derived from keyword rules`）。
 
 **响应**
 
@@ -2880,7 +2883,7 @@ chat。管理面不做强制校验。
 | `priority` | integer | 排序提示；多个边可同优先级。 |
 | `tier` | string | 可选层级标签，去首尾空白且最多 64 个字符（`400 tier must not exceed 64 characters`）；空串表示未标注层级。所属服务模型的 `routing_strategy_args` 配置了 `tiers`（`decision` 策略）时，每条启用边都必须标注已定义的层级 `id`（否则保存返回 `400 invalid config: tier of target <边 id> (provider_model_id <upstream id>, tier <tier label>) is not defined`），且非 0 的 `default_model_id` 必须等于某条边的 `provider_model_id`（否则返回 `400 invalid config: default_model_id must be a target of this route`）。禁用边不参与层级校验。 |
 | `enabled` | bool | 边级开关。 |
-| `auto_created` | bool | 只读。由自动创建流程产生/维护的边为 `true`，手工创建的边为 `false`。创建/更新请求体不接受该字段（未知 JSON 字段会被忽略）。 |
+| `auto_created` | bool | 只读。由自动创建流程或派生策略（`keyword`）产生/维护的边为 `true`，手工创建的边为 `false`。创建/更新请求体不接受该字段（未知 JSON 字段会被忽略）。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
 
 关联边唯一约束为 `(service_model_id, provider_model_id)`（落在 `ai_model_targets(router_id, upstream_id, deleted_at)` 上，
@@ -2896,9 +2899,9 @@ chat。管理面不做强制校验。
 | 路由 | 说明 |
 |------|------|
 | `GET /admin/service-models` | 列出服务模型：`{"service_models": [...]}`。 |
-| `POST /admin/service-models` | 新建：`{"name", "display_name", "description", "enabled", "routing_strategy", "routing_strategy_args", "classification_frequency", "context_window", "max_output_tokens", "supports_image", "effort_levels", "aliases"}` → `201`。`aliases` 可选（`string[]`，缺省为空数组）；`enabled` 缺省为 `true`，`classification_frequency` 缺省为 `every_request`。`name_key` 重复 → `409 a service model with the same name already exists`；别名非法或冲突 → `400`（见上文「全局别名」）。 |
+| `POST /admin/service-models` | 新建：`{"name", "display_name", "description", "enabled", "routing_strategy", "routing_strategy_args", "classification_frequency", "context_window", "max_output_tokens", "supports_image", "effort_levels", "aliases"}` → `201`。`aliases` 可选（`string[]`，缺省为空数组）；`enabled` 缺省为 `true`，`classification_frequency` 缺省为 `every_request`。`name_key` 重复 → `409 a service model with the same name already exists`；别名非法或冲突 → `400`（见上文「全局别名」）。`keyword` 策略保存时按规则派生候选边（见下文「派生候选边」）。 |
 | `GET /admin/service-models/{id}` | 读取单个服务模型。 |
-| `PUT /admin/service-models/{id}` | 局部更新；未出现字段不变。`aliases` 省略不变、`[]` 清空，非法或冲突返回 `400`（见上文「全局别名」）。策略配置重新校验，规范化结果写回。 |
+| `PUT /admin/service-models/{id}` | 局部更新；未出现字段不变。`aliases` 省略不变、`[]` 清空，非法或冲突返回 `400`（见上文「全局别名」）。策略配置重新校验，规范化结果写回；派生策略（`keyword`）保存时重算并替换候选边（见下文「派生候选边」）。 |
 | `DELETE /admin/service-models/{id}` | 删除：`204`。同一事务内清掉它的关联边、密钥绑定与 `guardrail_bindings.scope=model` 绑定。 |
 | `GET /admin/service-models/strategies` | 可用策略及其配置字段：`{"strategies": [...]}`。数据面未装配时返回 `503`。 |
 | `POST /admin/service-models/{id}/preview` | 用一个真实密钥跑一次该服务模型的策略判断，不发出转发请求：`{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`。`cause` 为 `single_candidate` / `short_circuit` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` 之一（`first_candidate`：策略未给出可用结论时按 `(priority, upstream_id)` 取首个候选；`llm_classifier`：`decision` 判定命中某个层级并在该层级池中选出候选；`tier_fallback`：`decision` 判定命中未知层级或该层级池为空，改用回退层级池；`default_model`：`decision` 判定调用失败或回退层级池也为空，改用配置的默认模型；`short_circuit`：`decision` 跳过判定调用，在最低层模型池中选候选，最低层池为空时改取回退层级池；`detail.tier` 在 `llm_classifier`、`tier_fallback` 与 `short_circuit` 时给出所选层级 `id`（`default_model` 不带该字段）；`llm_route`：`llm` 策略的 chat 模型选出了候选；`keyword_match`：`keyword` 策略命中规则，`detail.keyword` 为规则原始大小写关键字；`keyword_no_match`：`keyword` 策略无命中，回退候选序首个；`non-chat request`：非 chat 且无 `LatestAsk` 的请求（如嵌入/生图/重排），`decision` / `llm` 策略跳过判定模型、直接返回首个已定价候选，`keyword` 走无命中路径）。`decision` / `llm` 策略会真实调用对应判定模型（`decision` 调决策模型，`llm` 调配置的 chat 模型）。注意：Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再因无 messages 被跳过，`decision` / `llm` / `keyword` 都按最新人类输入正常判定。 |
@@ -2913,6 +2916,8 @@ chat。管理面不做强制校验。
 `default`、`enum`、`min`、`max`、`required` 与 `model_mode`（仅 `type=model` 的字段有意义，取值
 `chat` / `decisions`）。策略级含 `name`、`category`（`simple` 简单路由 / `auto` 自动路由）、`title`、
 `description` 与 `fields`；`keyword_rules` 是「关键字 → 候选」规则数组字段（见下文 `keyword`）。
+策略级另含 `candidate_source`：`manual`（默认，字段可省略）表示候选边由人工维护，`derived` 表示
+候选集由策略配置派生（当前仅 `keyword`，见下文「派生候选边」）。
 
 **校验。** 管理面做结构性校验——名称必填、策略必填且已注册（`400 unknown routing strategy: <名>`）、
 `classification_frequency` 为 `every_request` / `per_message` / `per_session` 之一
@@ -2922,6 +2927,17 @@ chat。管理面不做强制校验。
 因此配错的服务模型是 `400`，而不是运行期意外。`routing_strategy_args` 由策略在写入时规范化。
 `decision` 配置还会交叉校验该服务模型的关联边：每条启用边都必须标注已定义层级 `id`，且非 0 的
 `default_model_id` 必须匹配某条边的上游 ID（见上文「关联边对象」）；导入路径执行同一套校验。
+
+**派生候选边。** 部分策略的候选集由策略配置直接派生，而不是由候选边接口维护。当前仅
+`keyword`：保存（`POST /admin/service-models` / `PUT /admin/service-models/{id}`）时按 `rules` 中
+`provider_model_id` 的首次出现顺序去重，写入该路由的候选边（`priority` 为首次出现下标、
+`enabled=true`、`tier` 为空、`auto_created=true`），并替换原有候选边（不再出现在规则中的旧边被删除）。
+规则中的目标必须存在（软删除视为不存在）且不能等于路由自身，否则保存返回 `400`
+（`invalid config: rule target upstream model <id> not found` /
+`invalid config: rule target cannot be the router itself`）。把策略从 `keyword` 切到其它策略不会删除
+已派生的候选边，它们此后作为普通候选边保留。`POST /admin/import` 新建的 `keyword` 路由同样按规则
+派生候选边；显式为 `keyword` 路由列出的 `targets` 条目会被跳过（`details` 记 `skipped`，
+`message` 为 `candidate targets are derived from keyword rules`）。
 
 **路由决策频率。** `classification_frequency` 决定同一会话内路由策略多久跑一次。数据面用
 `X-Conversation-ID` 头识别会话，缺失时退到 `x-deepseek-harness-session-id`；两个头都没有的
@@ -2990,7 +3006,8 @@ chat。管理面不做强制校验。
 - `keyword`：按「关键字 → 候选」规则匹配最新人类输入（`LatestAsk`），纯本地计算、不调用模型。
   配置项：`rules` 必填、至少一条规则；每条形如
   `{"keywords":["python","代码"],"provider_model_id":12}`，`keywords` 至少一个非空字符串，
-  `provider_model_id` 为候选目标 `ai_model.id`（可指 `up` 或 `down` 行）；关键字去首尾空白、
+  `provider_model_id` 为候选目标 `ai_model.id`（可指 `up` 或 `down` 行），该策略的候选边由规则派生
+  （见上文「派生候选边」）；关键字去首尾空白、
   丢弃空串、大小写不敏感去重（保留首见大小写）。匹配大小写不敏感：关键字含空白或含任何
   非 ASCII 字符时按子串匹配（覆盖中文、日文、韩文、俄文等），否则（纯 ASCII 且无空白）按
   Unicode 词边界匹配（避免 `api` 命中 `capital`、`error` 命中 `terrorism`；词字符按 Unicode

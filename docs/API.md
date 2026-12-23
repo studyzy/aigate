@@ -2574,6 +2574,10 @@ Imported target edges carry **no weight field** and cannot set `auto_created`; r
 belong only to the owning service model's `routing_strategy_args` (see §3.11), and imported
 manual edges are stored with `auto_created=false`.
 Legacy `scope` / `scope_id` fields in imported entries are ignored.
+When `routing_strategy` is `keyword`, the service model derives its target edges from its rules
+(see §3.11 "Derived candidate edges"): they are written on creation, and explicit `targets`
+entries naming it are skipped (`details` action `skipped`, `message`
+`candidate targets are derived from keyword rules`).
 
 **Response**
 
@@ -3058,7 +3062,7 @@ rate-limit maps still refer to downstream models by their canonical `name`.
 | `priority` | integer | Ordering hint; several edges may share a priority. |
 | `tier` | string | Optional tier label, trimmed and limited to 64 characters (`400 tier must not exceed 64 characters`); empty means unassigned. When the owning service model's `routing_strategy_args` defines `tiers` (the `decision` strategy), every enabled edge must name a declared tier `id` (`400 invalid config: tier of target <edge id> (provider_model_id <upstream id>, tier <tier label>) is not defined`), and a non-zero `default_model_id` must equal one of its edges' `provider_model_id` (`400 invalid config: default_model_id must be a target of this route`). Disabled edges are exempt from the tier check. |
 | `enabled` | bool | Edge-level switch. |
-| `auto_created` | bool | Read-only. `true` when the edge was created/maintained by the auto-creation flow; `false` for manually created edges. Not accepted on create/update (unknown JSON fields are ignored). |
+| `auto_created` | bool | Read-only. `true` when the edge was created/maintained by the auto-creation flow or derived by a derived strategy (`keyword`); `false` for manually created edges. Not accepted on create/update (unknown JSON fields are ignored). |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 
 The edge uniqueness constraint is `(service_model_id, provider_model_id)` on
@@ -3076,9 +3080,9 @@ auto-created instances look like ordinary service models in the response.
 | Route | Purpose |
 |-------|---------|
 | `GET /admin/service-models` | List service models: `{"service_models": [...]}`. |
-| `POST /admin/service-models` | Create: `{"name", "display_name", "description", "enabled", "routing_strategy", "routing_strategy_args", "classification_frequency", "context_window", "max_output_tokens", "supports_image", "effort_levels", "aliases"}` → `201`. `aliases` is optional (`string[]`, empty array when unset); `enabled` defaults to `true`; `classification_frequency` defaults to `every_request`. Duplicate `name_key` → `409 a service model with the same name already exists`; invalid or conflicting alias → `400` (see "Global aliases" above). |
+| `POST /admin/service-models` | Create: `{"name", "display_name", "description", "enabled", "routing_strategy", "routing_strategy_args", "classification_frequency", "context_window", "max_output_tokens", "supports_image", "effort_levels", "aliases"}` → `201`. `aliases` is optional (`string[]`, empty array when unset); `enabled` defaults to `true`; `classification_frequency` defaults to `every_request`. Duplicate `name_key` → `409 a service model with the same name already exists`; invalid or conflicting alias → `400` (see "Global aliases" above). A `keyword` strategy derives its target edges from the rules (see "Derived candidate edges" below). |
 | `GET /admin/service-models/{id}` | One service model. |
-| `PUT /admin/service-models/{id}` | Partial update; absent fields unchanged. Omitting `aliases` leaves them unchanged, `[]` clears them; invalid or conflicting alias → `400` (see "Global aliases" above). Strategy config is re-validated; normalised config is written back. |
+| `PUT /admin/service-models/{id}` | Partial update; absent fields unchanged. Omitting `aliases` leaves them unchanged, `[]` clears them; invalid or conflicting alias → `400` (see "Global aliases" above). Strategy config is re-validated; normalised config is written back; a derived strategy (`keyword`) recomputes and replaces the target edges on save. |
 | `DELETE /admin/service-models/{id}` | Delete: `204`. In the same transaction clears its target edges, key bindings and `guardrail_bindings.scope=model` bindings. |
 | `GET /admin/service-models/strategies` | Available strategies and their config fields: `{"strategies": [...]}`. `503` when the data plane is not wired. |
 | `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_classifier`: for `decision`, the answer matched a tier and a candidate in its pool was picked; `tier_fallback`: for `decision`, the answer named an unknown tier or its pool was empty, so the fallback tier's pool was used; `default_model`: for `decision`, the decision call failed or the fallback pool was empty, so the configured default model was used; `detail.tier` carries the picked tier `id` for `llm_classifier`, `tier_fallback`, and `short_circuit` (not set for `default_model`); `short_circuit`: for `decision`, the request skipped the decision call and picked from the lowest tier's pool, or from the fallback tier's pool when the lowest pool was empty; `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
@@ -3093,7 +3097,10 @@ config field list so a client can render a form without hardcoding any strategy.
 `description`, `default`, `enum`, `min`, `max`, `required` and `model_mode` (meaningful only for
 `type=model` fields; `chat` or `decisions`). A strategy carries `name`, `category` (`simple` or
 `auto`), `title`, `description` and `fields`; `keyword_rules` is the "keyword → candidate" rule
-array field (see `keyword` below).
+array field (see `keyword` below). A strategy also carries `candidate_source`: `manual` (the
+default; the field may be omitted) means target edges are maintained by hand, while `derived`
+means the candidate set comes from the strategy config (currently only `keyword`, see "Derived
+candidate edges" below).
 
 **Validation.** Structural checks in the admin plane — name required, strategy required and
 registered (`400 unknown routing strategy: <name>`), `classification_frequency` one of
@@ -3106,6 +3113,20 @@ writing, so a misconfigured service model is a `400` rather than a runtime surpr
 `decision` configs additionally cross-check the model's target edges: every enabled edge must
 carry a declared tier `id`, and a non-zero `default_model_id` must match one of its target
 upstream IDs (see "Target edge object" above). The same checks run on import.
+
+**Derived candidate edges.** For a derived strategy the candidate set is derived from the
+strategy config instead of the target-edge endpoints. Currently only `keyword`: saving
+(`POST /admin/service-models` / `PUT /admin/service-models/{id}`) takes each rule's
+`provider_model_id` deduplicated in first-appearance order, writes them as the route's target
+edges (`priority` = first-appearance index, `enabled=true`, empty `tier`, `auto_created=true`),
+and replaces the previously stored edges (edges no longer named by the rules are deleted).
+Rule targets must exist (soft-deleted rows count as missing) and must not be the route itself;
+otherwise the save returns `400` (`invalid config: rule target upstream model <id> not found` /
+`invalid config: rule target cannot be the router itself`). Switching a route away from
+`keyword` keeps the derived edges as ordinary target edges. `POST /admin/import` derives edges
+from the rules for newly created `keyword` routes as well; explicit `targets` entries naming a
+`keyword` route are skipped (`details` action `skipped`, `message`
+`candidate targets are derived from keyword rules`).
 
 **Routing decision frequency.** `classification_frequency` decides how often the routing
 strategy runs for one conversation. The data plane identifies the conversation from the
@@ -3197,7 +3218,8 @@ and have their config normalised on write.
   purely local, no model call. Config: `rules` (required, at least one rule), each shaped like
   `{"keywords":["python","代码"],"provider_model_id":12}`, where `keywords` has at least one
   non-empty string and `provider_model_id` is the target candidate `ai_model.id` (an `up` or
-  `down` row); keywords are trimmed, empty strings dropped and deduplicated case-insensitively
+  `down` row); this strategy's target edges are derived from the rules (see "Derived candidate
+  edges" above); keywords are trimmed, empty strings dropped and deduplicated case-insensitively
   (first-seen case kept). Matching is case-insensitive: a keyword containing whitespace or any
   non-ASCII character matches as a substring (covering Chinese, Japanese, Korean, Russian, etc.),
   otherwise (pure ASCII, no whitespace) it matches on Unicode word boundaries (so `api` does not
