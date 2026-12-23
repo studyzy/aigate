@@ -3,11 +3,22 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-import type { ApiKey, Project, ProviderModel, ServiceModel, UsageSummary, UsageSummaryRow, User } from "@/api/types";
+import type {
+  ApiKey,
+  Project,
+  ProviderModel,
+  ServiceModel,
+  UsageDashboardResponse,
+  UsageSummary,
+  UsageSummaryRow,
+  User,
+} from "@/api/types";
+import { EntityIcon } from "@/components/EntityIcon";
 import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { Card, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
 import { formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
 import { uniqueLabels } from "@/lib/labels";
 
@@ -35,6 +46,13 @@ export function DashboardPage() {
     queryKey: ["usage-summary", "user", start, end],
     queryFn: () =>
       api<{ rows: UsageSummaryRow[] }>("/admin/usage/summary?group_by=user&start=" + start + "&end=" + end),
+  });
+  const byAgent = useQuery({
+    queryKey: ["usage-dashboard", "agent-top", start, end],
+    queryFn: () =>
+      api<UsageDashboardResponse>(
+        "/admin/usage/dashboard?group_by=agent&sort=tokens&order=desc&limit=5&start=" + start + "&end=" + end,
+      ),
   });
   const models = useQuery({
     queryKey: ["provider-models"],
@@ -71,6 +89,13 @@ export function DashboardPage() {
   const providerModelNames = useMemo(() => {
     const map = new Map<number, string>();
     (models.data?.models ?? []).forEach((m) => map.set(m.id, m.model_name || m.model_id));
+    return map;
+  }, [models.data]);
+  const providerModelIcons = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof resolveModelIcon>>();
+    (models.data?.models ?? []).forEach((m) =>
+      map.set(m.id, resolveModelIcon({ provider: m.provider, modelId: m.model_id, modelName: m.model_name })),
+    );
     return map;
   }, [models.data]);
   const serviceModelNames = useMemo(() => {
@@ -117,6 +142,7 @@ export function DashboardPage() {
     .slice()
     .sort((a, b) => b.total_tokens - a.total_tokens)
     .slice(0, 5);
+  const topAgents = byAgent.data?.rows ?? [];
   const topModelLabels = uniqueLabels(
     topModels,
     modelLabel,
@@ -125,11 +151,20 @@ export function DashboardPage() {
   );
 
   const loading =
-    summary.isLoading || models.isLoading || serviceModels.isLoading || keys.isLoading || users.isLoading || projects.isLoading;
+    summary.isLoading ||
+    byModel.isLoading ||
+    byUser.isLoading ||
+    byAgent.isLoading ||
+    models.isLoading ||
+    serviceModels.isLoading ||
+    keys.isLoading ||
+    users.isLoading ||
+    projects.isLoading;
   const failed =
     summary.error ??
     byModel.error ??
     byUser.error ??
+    byAgent.error ??
     models.error ??
     serviceModels.error ??
     keys.error ??
@@ -196,7 +231,7 @@ export function DashboardPage() {
             </div>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <div className="rounded-xl border border-line bg-surface p-4">
               <h2 className="mb-3 text-sm font-medium text-slate-700">{t("dashboard.topModels")}</h2>
               {topModels.length === 0 ? (
@@ -208,7 +243,10 @@ export function DashboardPage() {
                       key={(row.service_model_id ?? 0) + ":" + (row.provider_model_id ?? 0)}
                       className="flex items-center justify-between py-2"
                     >
-                      <span>{topModelLabels[index]}</span>
+                      <span className="inline-flex min-w-0 items-center gap-2">
+                        <EntityIcon icon={providerModelIcons.get(row.provider_model_id ?? 0) ?? resolveModelIcon(null)} />
+                        <span>{topModelLabels[index]}</span>
+                      </span>
                       <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens)}</span>
                     </li>
                   ))}
@@ -246,6 +284,25 @@ export function DashboardPage() {
                         {projectNameByID.get(row.user_id ?? 0) ?? t("dashboard.unnamedProject", { id: row.user_id ?? 0 })}
                       </span>
                       <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-line bg-surface p-4">
+              <h2 className="mb-3 text-sm font-medium text-slate-700">{t("dashboard.topAgents")}</h2>
+              {topAgents.length === 0 ? (
+                <p className="text-sm text-slate-500">{t("common.empty")}</p>
+              ) : (
+                <ul className="divide-y divide-line text-sm">
+                  {topAgents.map((row) => (
+                    <li key={row.agent ?? ""} className="flex items-center justify-between py-2">
+                      <span className="inline-flex min-w-0 items-center gap-2">
+                        <EntityIcon icon={resolveAgentIcon(row.agent)} />
+                        <span>{row.agent || "—"}</span>
+                      </span>
+                      <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens ?? 0)}</span>
                     </li>
                   ))}
                 </ul>
