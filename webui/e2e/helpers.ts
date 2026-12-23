@@ -49,7 +49,7 @@ export async function createCredentialInDialog(page: Page, name: string) {
  * seed 用 API 准备基础资源，避免每个用例都走一遍 UI。
  *
  * 新的模型结构是两段式：上游 provider model（供应商 + 凭据 + 上游模型 ID）
- * 经一条 global 候选边连到下游 service model（调用方看到的对外名）。
+ * 经一条候选边连到下游 service model（调用方看到的对外名）。
  * 密钥只绑定下游名，`/v1/models` 与请求体里用的都是这个对外名。
  */
 export async function seed(request: APIRequestContext, suffix: string) {
@@ -93,7 +93,7 @@ export async function seed(request: APIRequestContext, suffix: string) {
 
   const target = await request.post("/admin/service-models/" + serviceModelID + "/targets", {
     headers,
-    data: { provider_model_id: modelID, scope: "global", priority: 0, enabled: true },
+    data: { provider_model_id: modelID, priority: 0, enabled: true },
   });
   expect(target.ok()).toBeTruthy();
 
@@ -135,7 +135,7 @@ export async function createCredential(request: APIRequestContext, name: string)
 }
 
 /**
- * createServiceModel 建一个下游对外名并连一条 global 候选边到给定上游模型。
+ * createServiceModel 建一个下游对外名并连一条候选边到给定上游模型。
  * 策略固定用 decision：它只要求 decision_model_id 非零，最适合 e2e 造数据。
  */
 export async function createServiceModel(
@@ -158,7 +158,7 @@ export async function createServiceModel(
 
   const target = await request.post("/admin/service-models/" + serviceModelID + "/targets", {
     headers,
-    data: { provider_model_id: input.providerModelID, scope: "global", priority: 0, enabled: true },
+    data: { provider_model_id: input.providerModelID, priority: 0, enabled: true },
   });
   expect(target.ok()).toBeTruthy();
   return serviceModelID;
