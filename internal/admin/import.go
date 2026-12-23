@@ -116,6 +116,7 @@ type importServiceModel struct {
 	MaxOutputTokens         *int      `json:"max_output_tokens"`
 	SupportsImage           *bool     `json:"supports_image"`
 	EffortLevels            *[]string `json:"effort_levels"`
+	Aliases                 []string  `json:"aliases"`
 }
 
 // importTarget 是待导入的关联边；三元组 (service_model, provider, model_id)
@@ -743,6 +744,7 @@ func (r *importRun) importServiceModels(items []importServiceModel) {
 			RoutingStrategy:         strings.TrimSpace(item.RoutingStrategy),
 			RoutingStrategyArgs:     item.RoutingStrategyArgs,
 			ClassificationFrequency: strings.TrimSpace(item.ClassificationFrequency),
+			Aliases:                 model.EncodeServiceModelAliases(item.Aliases),
 		}
 		if item.Enabled != nil {
 			m.Enabled = *item.Enabled
