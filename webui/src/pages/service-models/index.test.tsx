@@ -1178,13 +1178,13 @@ describe("service model page", () => {
 
     const select = (await within(dialog).findByTestId("strategy-field-decision_model_id")) as HTMLSelectElement;
     expect(select.tagName).toBe("SELECT");
-    // 只列 decisions 模式的行；普通 chat 与 responses 不出现。
+    // 只列 decisions 模式的供应商行，再列出全部服务模型；普通 chat 与 responses 不出现。
     await waitFor(() => {
       const values = Array.from(select.options)
         .map((o) => o.value)
         .filter((v) => v !== "");
-      expect(values).toEqual(expect.arrayContaining(["21", "22"]));
-      expect(values).toHaveLength(2);
+      expect(values).toEqual(expect.arrayContaining(["21", "22", "5"]));
+      expect(values).toHaveLength(3);
     });
     expect(select.querySelector('option[value="9"]')).toBeNull();
     expect(select.querySelector('option[value="23"]')).toBeNull();
@@ -1230,18 +1230,21 @@ describe("service model page", () => {
 
     const select = (await within(dialog).findByTestId("strategy-field-llm_model_id")) as HTMLSelectElement;
     expect(select.tagName).toBe("SELECT");
-    // llm_model_id 的 model_mode 是 chat：只列 chat 模式的行，决策行不出现。
+    // llm_model_id 的 model_mode 是 chat：供应商行只列 chat 模式，决策行不出现；
+    // 服务模型行排在供应商行之后，不受 mode 过滤。
     await waitFor(() => {
       const values = Array.from(select.options)
         .map((o) => o.value)
         .filter((v) => v !== "");
-      expect(values).toEqual(["9"]);
+      expect(values).toEqual(["9", "5"]);
     });
+    expect(select.querySelector('option[value="5"]')?.textContent).toContain("Service model");
     expect(select.querySelector('option[value="21"]')).toBeNull();
     expect(select.querySelector('option[value="22"]')).toBeNull();
   });
 
   it("explains an empty decision model list and keeps Save blocked", async () => {
+    SERVICE_MODELS = [];
     UPSTREAMS = [UPSTREAM];
     renderPage();
     const dialog = await openNewDrawer("auto");
@@ -1251,6 +1254,41 @@ describe("service model page", () => {
     const select = within(dialog).getByTestId("strategy-field-decision_model_id") as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.value)).toEqual([""]);
     expect((within(dialog).getByTestId("service-model-save") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("offers service models as decision judges but excludes the edited route itself", async () => {
+    SERVICE_MODELS = [
+      SERVICE_MODEL,
+      { ...SERVICE_MODEL, id: 6, name: "other", name_key: "other", display_name: "Other" },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-routing-5"));
+    const dialog = await screen.findByRole("dialog", { name: /Routing settings/ });
+    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
+    const select = (await within(dialog).findByTestId("strategy-field-decision_model_id")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.querySelector('option[value="6"]')).toBeTruthy();
+    });
+    expect(select.querySelector('option[value="5"]')).toBeNull();
+    expect(select.querySelector('option[value="6"]')?.textContent).toBe("Other · Service model (#6)");
+  });
+
+  it("saves a service model as the llm routing judge", async () => {
+    renderPage();
+    const dialog = await openNewDrawer("auto");
+    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-llm" } });
+    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "llm" } });
+    const select = (await within(dialog).findByTestId("strategy-field-llm_model_id")) as HTMLSelectElement;
+    await waitFor(() => expect(select.querySelector('option[value="5"]')).toBeTruthy());
+    fireEvent.change(select, { target: { value: "5" } });
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+    await waitFor(() => {
+      const body = callBodies("/admin/service-models", "POST")[0] as
+        | { routing_strategy: string; routing_strategy_args: string }
+        | undefined;
+      expect(body?.routing_strategy).toBe("llm");
+      expect(JSON.parse(body?.routing_strategy_args ?? "{}")).toMatchObject({ llm_model_id: 5 });
+    });
   });
 
   it("shows the credential name on upstream candidates and target rows", async () => {

@@ -1752,9 +1752,10 @@ function KeywordRulesEditor({
 }
 
 /**
- * ModelSelect 是 model 类型字段的下拉：按字段声明的 model_mode 过滤上游目录（缺省 decisions）。
+ * ModelSelect 是 model 类型字段的下拉：供应商 up 行按字段声明的 model_mode 过滤（缺省
+ * decisions），并追加全部服务模型 down 行（排除正在编辑的服务模型自身）。
  *
- * 选项值仍是 provider_model_id 的字符串（与其它字段的表单态一致：空串表示未选，
+ * 选项值是上游 provider_model_id 或服务模型 ID 的字符串（与其它字段的表单态一致：空串表示未选，
  * 必填判空与提交时 Number() 归一的既有口径都由上层处理）。目录外的已保存值不额外渲染
  * option，值仍留在表单态。没有符合要求的上游时给出空态提示，而不是让用户面对一个
  * 永远选不出来的必填项。
@@ -1764,17 +1765,25 @@ function ModelSelect({
   modelMode,
   value,
   onChange,
+  excludeServiceModelID,
 }: {
   fieldKey: string;
   modelMode?: "chat" | "decisions";
   value: unknown;
   onChange: (v: unknown) => void;
+  excludeServiceModelID?: number | null;
 }) {
   const { t } = useI18n();
   const catalog = useUpstreamCatalog();
+  const services = useQuery({
+    queryKey: ["service-models"],
+    queryFn: () => api<{ service_models: ServiceModel[] }>("/admin/service-models"),
+  });
   const models = catalog.models.filter((m) => m.kind !== "down" && m.mode === (modelMode ?? "decisions"));
+  const serviceModels = (services.data?.service_models ?? []).filter((s) => s.id !== excludeServiceModelID);
   const current = String(value ?? "");
   const hasCurrent = current !== "" && Number(current) > 0;
+  const isLoading = catalog.isLoading || services.isLoading;
 
   return (
     <>
@@ -1790,8 +1799,13 @@ function ModelSelect({
             {catalog.credentialLabel.get(m.id) ? " · " + catalog.credentialLabel.get(m.id) : ""}
           </option>
         ))}
+        {serviceModels.map((s) => (
+          <option key={"down-" + s.id} value={String(s.id)}>
+            {(s.display_name || s.name) + " · " + t("serviceModels.serviceModelTag") + " (#" + s.id + ")"}
+          </option>
+        ))}
       </Select>
-      {!catalog.isLoading && models.length === 0 ? (
+      {!isLoading && models.length === 0 && serviceModels.length === 0 ? (
         <p className="mt-1 text-xs text-amber-600" data-testid="model-select-empty">
           {t("serviceModels.modelSelect.empty")}
         </p>
@@ -1901,6 +1915,7 @@ function StrategyFieldInput({
           modelMode={field.model_mode}
           value={value}
           onChange={onChange}
+          excludeServiceModelID={excludeServiceModelID}
         />
       </Field>
     );
