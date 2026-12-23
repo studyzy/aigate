@@ -37,6 +37,16 @@ describe("resolveModelIcon", () => {
     expect(resolveModelIcon({ modelId: "yi-large" }).key).toBe("yi");
   });
 
+  it("maps Tencent Hy series models to the Hunyuan icon", () => {
+    expect(resolveModelIcon({ modelId: "hy4", provider: "tokenhub" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "tokenlink/hy4" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "hy4-preview" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "hy4flash" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "hy4.5" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "hy5" }).key).toBe("hunyuan");
+    expect(resolveModelIcon({ modelId: "shy5" }).key).toBe("generic-model");
+  });
+
   it("falls back to the provider icon when the model family is unknown", () => {
     expect(resolveModelIcon({ modelId: "custom-model", provider: "moonshot" }).key).toBe("moonshot");
     expect(resolveModelIcon({ modelId: "custom-model", provider: "anthropic" }).key).toBe("anthropic");

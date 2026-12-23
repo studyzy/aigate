@@ -147,7 +147,7 @@ const modelRules: Array<[RegExp, string]> = [
   [/seed/, "seed"],
   [/kimi/, "kimi"],
   [/glm|chatglm/, "chatglm"],
-  [/hunyuan/, "hunyuan"],
+  [/hunyuan|\bhy\d/, "hunyuan"],
   [/ernie|wenxin/, "wenxin"],
   [/minimax|abab/, "minimax"],
   [/mimo/, "xiaomi-mimo"],
