@@ -75,13 +75,10 @@ func serviceConfig(decisionModelID uint) map[string]any {
 			{"id": "medium", "name": "Medium"},
 			{"id": "complex", "name": "Complex"},
 		},
-		"fallback_tier":         "medium",
-		"max_short_tokens":      200,
-		"max_context_tokens":    8000,
-		"max_chars":             8000,
-		"timeout_ms":            2000,
-		"cooldown_seconds":      30,
-		"short_circuit_enabled": true,
+		"fallback_tier":    "medium",
+		"max_chars":        8000,
+		"timeout_ms":       2000,
+		"cooldown_seconds": 30,
 	}
 }
 
@@ -213,7 +210,7 @@ func TestChain_SingleCandidateSkipsDecision(t *testing.T) {
 	}
 }
 
-// 决策路径：不短路（无简单信号），问决策模型并按其选择转发。
+// 决策路径：问决策模型并按其选择转发。
 func TestChain_DecisionPicksModel(t *testing.T) {
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
@@ -275,33 +272,6 @@ func decisionChoices(t *testing.T, raw []byte) map[string]string {
 		out[c.Value] = c.Description
 	}
 	return out
-}
-
-// 短路路径：命中简单信号且是单轮短消息 → 不问决策模型，直接选最便宜的。
-func TestChain_ShortCircuitPicksCheapest(t *testing.T) {
-	a := newAutoEnv(t, nil)
-	decider := a.mustCreateDecisionModel(t, "decider")
-	cheap := a.mustCreateChatModel(t, "cheap-model")
-	pricey := a.mustCreateChatModel(t, "pricey-model")
-	a.addPrice(t, cheap.ID, 100)
-	a.addPrice(t, pricey.ID, 10_000)
-	svc := a.mustCreateService(t, "svc", decider.ID)
-	// priority 故意让贵的在前，验证短路按价格而不是候选顺序。
-	a.addTieredTarget(t, svc, pricey.ID, 0, "simple")
-	a.addTieredTarget(t, svc, cheap.ID, 1, "simple")
-	_, token := a.bindKey(t, svc.ID)
-
-	body := `{"model":"svc","messages":[{"role":"user","content":"把这句话翻译成英文"}]}`
-	resp := a.postChat(t, token, body, nil)
-	assertStatus(t, resp, http.StatusOK)
-	_ = readBody(t, resp)
-
-	if got := a.decRec.Calls(); got != 0 {
-		t.Fatalf("decision calls = %d, want 0 when short-circuiting", got)
-	}
-	if got := a.rec.Body()["model"]; got != "cheap-model" {
-		t.Fatalf("upstream model = %v, want cheap-model (cheapest)", got)
-	}
 }
 
 // 策略无法给出结论（决策模型不可用）→ 取 (priority, provider_model_id) 首个，请求照常成功。
@@ -404,7 +374,7 @@ func TestChain_ExcludesDecisionModelFromCandidates(t *testing.T) {
 	}
 }
 
-// 价格装配存在时，候选按价格排序参与短路选择。
+// 价格装配存在时，同一层级内候选按价格排序择优。
 func TestChain_PriceSourceWired(t *testing.T) {
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
@@ -426,8 +396,8 @@ func TestChain_PriceSourceWired(t *testing.T) {
 	a.client = srv.Client()
 
 	svc := a.mustCreateService(t, "svc", decider.ID)
-	a.addTieredTarget(t, svc, pricey.ID, 0, "simple")
-	a.addTieredTarget(t, svc, cheap.ID, 1, "simple")
+	a.addTieredTarget(t, svc, pricey.ID, 0, "complex")
+	a.addTieredTarget(t, svc, cheap.ID, 1, "complex")
 	_, token := a.bindKey(t, svc.ID)
 
 	body := `{"model":"svc","messages":[{"role":"user","content":"请翻译这段话"}]}`
@@ -464,8 +434,7 @@ func TestChain_AnthropicSystemPromptIncluded(t *testing.T) {
 	}
 }
 
-// 策略配置的默认值必须真正生效：未提供 short_circuit_enabled 时落库应为 true。
-// bool 字段无法用零值判断缺省，从零值反序列化会把它静默改成 false。
+// 策略配置规范化后不应携带已移除的 max_candidates 字段。
 func TestDecisionStrategyConfigDefaults(t *testing.T) {
 	s, err := proxy.StrategyByName("decision")
 	if err != nil {
@@ -479,22 +448,8 @@ func TestDecisionStrategyConfigDefaults(t *testing.T) {
 	if err := json.Unmarshal(got, &cfg); err != nil {
 		t.Fatalf("decode normalized config: %v", err)
 	}
-	if v, ok := cfg["short_circuit_enabled"].(bool); !ok || !v {
-		t.Fatalf("short_circuit_enabled = %v, want true by default", cfg["short_circuit_enabled"])
-	}
 	if _, ok := cfg["max_candidates"]; ok {
 		t.Fatalf("normalized config should not carry max_candidates: %v", cfg)
-	}
-	// 显式 false 必须保留（不能被默认值覆盖）。
-	got, err = s.ValidateConfig(ctx(), `{"decision_model_id":3,"short_circuit_enabled":false,`+decisionTierConfigJSON+`}`)
-	if err != nil {
-		t.Fatalf("validate explicit false: %v", err)
-	}
-	if err := json.Unmarshal(got, &cfg); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if v, ok := cfg["short_circuit_enabled"].(bool); !ok || v {
-		t.Fatalf("explicit false should be preserved, got %v", cfg["short_circuit_enabled"])
 	}
 }
 

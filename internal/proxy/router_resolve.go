@@ -92,7 +92,6 @@ type autoCause string
 
 const (
 	causeSingleCandidate autoCause = "single_candidate"
-	causeShortCircuit    autoCause = "short_circuit"
 	causeLLMClassifier   autoCause = "llm_classifier"
 	// causeTierFallback 是判定模型给出未知/空层级，或所选层级模型池为空时，
 	// 回退到配置的 fallback_tier 并在其模型池内比价选中的判定原因。

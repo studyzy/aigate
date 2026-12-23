@@ -70,12 +70,10 @@ const DefaultPlatformCurrency = "CNY"
 // 路由策略的默认值：由 decision 策略的配置默认值使用
 // （路由配置存于 ai_model.routing_strategy_args，不再来自 settings 列）。
 const (
-	DefaultAutoRouterMaxCandidates    = 8
-	DefaultAutoRouterMaxShortTokens   = 200
-	DefaultAutoRouterMaxContextTokens = 8000
-	DefaultAutoRouterMaxChars         = 8000
-	DefaultAutoRouterTimeoutMs        = 2000
-	DefaultAutoRouterCooldownSeconds  = 30
+	DefaultAutoRouterMaxCandidates   = 8
+	DefaultAutoRouterMaxChars        = 8000
+	DefaultAutoRouterTimeoutMs       = 2000
+	DefaultAutoRouterCooldownSeconds = 30
 )
 
 // GetSettings 读取全局设置（不存在时以默认值创建；并发首建冲突时回读）。

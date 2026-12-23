@@ -97,7 +97,6 @@ const STRATEGIES: RouterStrategy[] = [
       { key: "tiers", type: "json", title: "Tiers", required: true },
       { key: "fallback_tier", type: "string", title: "Fallback tier", required: true },
       { key: "default_model_id", type: "model", model_mode: "chat", title: "Default model" },
-      { key: "short_circuit_enabled", type: "bool", title: "Short circuit", default: true },
     ],
   },
   {
