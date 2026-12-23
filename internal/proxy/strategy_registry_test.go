@@ -98,7 +98,6 @@ func TestDecisionDescriptorFields(t *testing.T) {
 	}
 	wantKeys := []string{
 		"decision_model_id", "tiers", "fallback_tier", "default_model_id",
-		"short_circuit_enabled", "max_short_tokens", "max_context_tokens",
 		"max_chars", "timeout_ms", "cooldown_seconds",
 	}
 	for _, k := range wantKeys {

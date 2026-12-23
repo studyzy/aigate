@@ -37,18 +37,6 @@ const STRATEGY_MESSAGES: Record<string, StrategyMessages> = {
         title: "strategy.decision.field.default_model_id.title",
         description: "strategy.decision.field.default_model_id.description",
       },
-      short_circuit_enabled: {
-        title: "strategy.decision.field.short_circuit_enabled.title",
-        description: "strategy.decision.field.short_circuit_enabled.description",
-      },
-      max_short_tokens: {
-        title: "strategy.decision.field.max_short_tokens.title",
-        description: "strategy.decision.field.max_short_tokens.description",
-      },
-      max_context_tokens: {
-        title: "strategy.decision.field.max_context_tokens.title",
-        description: "strategy.decision.field.max_context_tokens.description",
-      },
       max_chars: {
         title: "strategy.decision.field.max_chars.title",
         description: "strategy.decision.field.max_chars.description",

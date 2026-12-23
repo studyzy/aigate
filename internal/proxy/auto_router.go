@@ -109,36 +109,24 @@ func ingressKindForProtocols(protocols []string) IngressKind {
 	}
 }
 
-// estimateTokens 是请求规模的粗略估算：按 UTF-8 字符数除以 4。
+// extractUserText 抽出用于题面的对话文本。
 //
-// 仓库没有 tokenizer，也不引入依赖；这个比例只用于「要不要短路」的阈值判断，
-// 不影响记账（记账一律采信上游返回的 usage）。集中在此处，日后替换只需改这一处。
-func estimateTokens(text string) int {
-	n := len([]rune(text))
-	return (n + 3) / 4
-}
-
-// extractUserText 抽出用于估算与题面的对话文本。
-//
-// 返回 state 是喂给决策模型的文本（系统提示 + 最近对话），lastUser 是最后一条用户消息，
-// total 是全部文本的字符数。
+// 返回 state 是喂给决策模型的文本（系统提示 + 最近对话），lastUser 是最后一条用户消息。
 //
 // 三条入口的任务背景位置不同，必须都覆盖：chat 在 messages 里（role=system/developer），
 // Anthropic 在顶层 system（字符串或 content 块数组），Responses 在顶层 instructions。
 // 只看 messages 会让非 chat 入口在「看不见角色设定」的情况下被迫路由——
 // 角色设定恰恰决定任务难度（例如「你是资深代码审查员」加一句「谢谢」）。
-func extractUserText(reqBody map[string]any) (state, lastUser string, total int) {
+func extractUserText(reqBody map[string]any) (state, lastUser string) {
 	var parts []string
 
 	// 顶层系统提示（Responses 的 instructions、Anthropic 的 system）。
 	if s, ok := reqBody["instructions"].(string); ok && s != "" {
 		parts = append(parts, s)
-		total += len([]rune(s))
 	}
 	if sys, ok := reqBody["system"]; ok {
 		if s := blockText(sys); s != "" {
 			parts = append(parts, s)
-			total += len([]rune(s))
 		}
 	}
 
@@ -149,7 +137,6 @@ func extractUserText(reqBody map[string]any) (state, lastUser string, total int)
 			continue
 		}
 		text := blockText(msg["content"])
-		total += len([]rune(text))
 		switch role, _ := msg["role"].(string); role {
 		case "system", "developer":
 			if text != "" {
@@ -163,7 +150,7 @@ func extractUserText(reqBody map[string]any) (state, lastUser string, total int)
 		}
 	}
 
-	return strings.Join(parts, "\n\n"), lastUser, total
+	return strings.Join(parts, "\n\n"), lastUser
 }
 
 // blockText 把 content / system 的两种形态（字符串、content 块数组）都抽成纯文本。
@@ -185,66 +172,6 @@ func blockText(v any) string {
 		return b.String()
 	}
 	return ""
-}
-
-// hasComplexShape 报告请求中是否存在「不适合短路」的形态：
-// 工具调用、图片等多模态输入、或结构化输出要求。
-func hasComplexShape(reqBody map[string]any) bool {
-	if _, ok := reqBody["tools"]; ok {
-		return true
-	}
-	if _, ok := reqBody["tool_choice"]; ok {
-		return true
-	}
-	if _, ok := reqBody["functions"]; ok {
-		return true
-	}
-	if tc, ok := reqBody["response_format"]; ok {
-		if m, isMap := tc.(map[string]any); isMap && len(m) > 0 {
-			return true
-		}
-	}
-	// 多模态 content：任何一条消息的 content 是数组即视为复杂。
-	msgs, ok := reqBody["messages"].([]any)
-	if !ok {
-		return false
-	}
-	for _, raw := range msgs {
-		msg, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		if _, isArr := msg["content"].([]any); isArr {
-			return true
-		}
-	}
-	return false
-}
-
-// simpleSignals 是「确实简单」的本地信号（中英双语）。
-//
-// 这是刻意保守的一组：命中才认为任务简单。什么都不命中的 prompt
-// 会被「默认」判为最简档而非「有证据地」判为最简档，约一半通用流量属此类，
-// 正是要靠决策模型兜住的那一半。所以这里要求「未见信号就不短路」。
-var simpleSignals = []string{
-	// 中文
-	"翻译", "润色", "改写", "总结", "摘要", "格式化", "提取", "抽取", "分类", "打标签",
-	"排序", "转成", "简称", "缩写", "纠错", "改错", "校对",
-	// English
-	"translate", "proofread", "rewrite", "summarize", "summarise", "format",
-	"extract", "classify", "categorize", "label", "sort", "convert", "fix grammar",
-	"shorten", "abbreviate", "spell check",
-}
-
-// hasSimpleSignal 报告文本是否命中任一条简单信号。
-func hasSimpleSignal(text string) bool {
-	lower := strings.ToLower(text)
-	for _, s := range simpleSignals {
-		if strings.Contains(lower, s) {
-			return true
-		}
-	}
-	return false
 }
 
 // buildChoices 把候选列表转成决策模型的 choice 选项（值 = 唯一候选键，描述 = 价格档与来源）。
@@ -342,7 +269,7 @@ func describeCandidate(p pricedCandidate, cheapest, priciest int64) string {
 
 // pickCheapest 返回已定价候选中比价标量（CostNanos）最小者；无已定价候选时退回第一个（按候选集顺序）。
 //
-// 这是短路的落点：本地已判定任务简单，选最便宜的即可，不需要问决策模型。
+// 这是层内比价的落点：在指定层级模型池内选最便宜的候选。
 func pickCheapest(priced []pricedCandidate) model.Candidate {
 	var best *pricedCandidate
 	for i := range priced {
@@ -410,7 +337,7 @@ var autoNow = time.Now
 // 三条入口的字段布局不同（chat 用 messages，Anthropic 用顶层 system，
 // Responses 用 instructions），这里一次性抹平，策略只面对 RequestShape。
 func requestShape(reqBody map[string]any) RequestShape {
-	_, lastUser, total := extractUserText(reqBody)
+	_, lastUser := extractUserText(reqBody)
 	msgCount := 0
 	if msgs, ok := reqBody["messages"].([]any); ok {
 		msgCount = len(msgs)
@@ -419,10 +346,7 @@ func requestShape(reqBody map[string]any) RequestShape {
 	return RequestShape{
 		SystemPrompt:     systemPromptText(reqBody),
 		LastUser:         lastUser,
-		TotalChars:       total,
 		MessageCount:     msgCount,
-		HasTools:         hasTools(reqBody),
-		HasComplexShape:  hasComplexShape(reqBody),
 		Streaming:        streaming,
 		TPMReserveTokens: int(reserveTokens(reqBody)),
 	}
@@ -525,14 +449,4 @@ func systemPromptText(reqBody map[string]any) string {
 		}
 	}
 	return strings.Join(parts, "\n\n")
-}
-
-// hasTools 报告请求是否携带工具定义。
-func hasTools(reqBody map[string]any) bool {
-	for _, k := range []string{"tools", "tool_choice", "functions", "function_call"} {
-		if _, ok := reqBody[k]; ok {
-			return true
-		}
-	}
-	return false
 }
