@@ -189,7 +189,7 @@ export const zhCN: Record<MessageKey, string> = {
   "strategy.keyword.title": "关键字路由",
   "strategy.keyword.description": "按最新用户消息命中的关键字规则选择候选；无命中时回退首个候选。",
   "strategy.keyword.field.rules.title": "关键字规则",
-  "strategy.keyword.field.rules.description": "每条规则把一组关键字（逗号分隔）映射到一个候选上游；多条命中时按规则顺序取首个目标。",
+  "strategy.keyword.field.rules.description": "每条规则把一组关键字（逗号分隔）映射到一个候选上游；多条规则命中时按候选顺序取目标首次在规则中出现的顺序。",
   "strategy.simple-shuffle.title": "加权随机",
   "strategy.simple-shuffle.description": "按本路由实例配置的权重随机选择候选（routing_strategy_args.weights）。",
   "strategy.simple-shuffle.field.weights.title": "权重",

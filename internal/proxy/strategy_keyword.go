@@ -15,9 +15,10 @@ package proxy
 
 // 本文件实现 keyword 策略（关键字路由）：按「关键字 → 候选」规则匹配最新人类输入，
 // 纯本地计算，不调用模型。匹配文本只取 RequestShape.LatestAsk（chat / Anthropic /
-// Responses 入口统一口径，嵌入/生图/重排入口为空）；多条规则命中不同候选时按候选顺序
-// (priority, provider_model_id) 取首个命中候选，规则顺序不参与胜者选择；无命中或
-// LatestAsk 为空则返回候选序首个候选（正常结果，不报错、不打日志）。
+// Responses 入口统一口径，嵌入/生图/重排入口为空）。候选顺序按 (priority, upstream_id)
+// 定序：管理面保存的 keyword 路由以目标首次在规则中出现的顺序生成 priority，遗留/手工边
+// 保留其手工 priority；Select 按候选顺序取首个有规则命中的候选，同 priority 时 upstream_id
+// 小者优先。无命中或 LatestAsk 为空则返回候选序首个候选（正常结果，不报错、不打日志）。
 
 import (
 	"context"

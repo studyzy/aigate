@@ -102,7 +102,9 @@ func ensureUpstreamExistsTx(tx *gorm.DB, upstreamID uint) error {
 }
 
 // SyncAIModelTargets 把路由（down 行）的活跃候选边对齐为 upstreamIDs 的有序集合：
-// priority 取下标、enabled=true、tier=""、auto_created=true。
+// priority 取 0 起始下标、enabled=true、tier=""、auto_created=false。
+// 派生边按手工边落库（auto_created=false），使上游删除/改名/协议变更保护流程
+// 将其视作管理员手工维护的边而快速失败，避免静默丢弃策略规则的目标。
 // 已存在同上游的活跃边原地更新（保留行 ID），缺失的新建，集合之外的活跃边软删。
 //
 // 存在性校验与写入在同一事务内（同 CreateAIModelTarget）；删除候选边直接软删，
@@ -148,7 +150,7 @@ func (s *Store) SyncAIModelTargets(ctx context.Context, routerID uint, upstreamI
 					"priority":     priority,
 					"enabled":      true,
 					"tier":         "",
-					"auto_created": true,
+					"auto_created": false,
 				}).Error; err != nil {
 					return fmt.Errorf("update ai model target: %w", err)
 				}
@@ -159,7 +161,7 @@ func (s *Store) SyncAIModelTargets(ctx context.Context, routerID uint, upstreamI
 				UpstreamID:  upstreamID,
 				Priority:    priority,
 				Enabled:     true,
-				AutoCreated: true,
+				AutoCreated: false,
 			}
 			if err := tx.Create(edge).Error; err != nil {
 				return fmt.Errorf("create ai model target: %w", err)

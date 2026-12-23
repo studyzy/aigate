@@ -3062,7 +3062,7 @@ rate-limit maps still refer to downstream models by their canonical `name`.
 | `priority` | integer | Ordering hint; several edges may share a priority. |
 | `tier` | string | Optional tier label, trimmed and limited to 64 characters (`400 tier must not exceed 64 characters`); empty means unassigned. When the owning service model's `routing_strategy_args` defines `tiers` (the `decision` strategy), every enabled edge must name a declared tier `id` (`400 invalid config: tier of target <edge id> (provider_model_id <upstream id>, tier <tier label>) is not defined`), and a non-zero `default_model_id` must equal one of its edges' `provider_model_id` (`400 invalid config: default_model_id must be a target of this route`). Disabled edges are exempt from the tier check. |
 | `enabled` | bool | Edge-level switch. |
-| `auto_created` | bool | Read-only. `true` when the edge was created/maintained by the auto-creation flow or derived by a derived strategy (`keyword`); `false` for manually created edges. Not accepted on create/update (unknown JSON fields are ignored). |
+| `auto_created` | bool | Read-only. `true` when the edge was created/maintained by the auto-creation flow; `false` for manually created edges and edges derived from a `keyword` route's rules (treated as manual edges). Not accepted on create/update (unknown JSON fields are ignored). |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 
 The edge uniqueness constraint is `(service_model_id, provider_model_id)` on
@@ -3118,7 +3118,7 @@ upstream IDs (see "Target edge object" above). The same checks run on import.
 strategy config instead of the target-edge endpoints. Currently only `keyword`: saving
 (`POST /admin/service-models` / `PUT /admin/service-models/{id}`) takes each rule's
 `provider_model_id` deduplicated in first-appearance order, writes them as the route's target
-edges (`priority` = first-appearance index, `enabled=true`, empty `tier`, `auto_created=true`),
+edges (`priority` = 0-based first-appearance index, `enabled=true`, empty `tier`, `auto_created=false`),
 and replaces the previously stored edges (edges no longer named by the rules are deleted).
 Rule targets must exist (soft-deleted rows count as missing) and must not be the route itself;
 otherwise the save returns `400` (`invalid config: rule target upstream model <id> not found` /
@@ -3225,9 +3225,13 @@ and have their config normalised on write.
   otherwise (pure ASCII, no whitespace) it matches on Unicode word boundaries (so `api` does not
   match `capital` and `error` does not match `terrorism`; word characters are Unicode letters,
   digits or `_`, and only a word-character start/end requires a boundary, so punctuation-edged
-  keywords such as `c++` and `.net` match too). When several rules hit different candidates, the
-  lowest candidate order `(priority, provider_model_id)` wins (rule order is not part of the
-  semantics); a rule whose candidate is not in the current candidate set is ignored. A single
+  keywords such as `c++` and `.net` match too). When several rules hit different candidates,
+  `Select` picks the first candidate in candidate order that has a matching rule; candidate order
+  is `(priority, upstream_id)`. For keyword routes saved through the management API, `priority`
+  is the target's 0-based first-appearance index in the rules (so the target appearing earliest
+  in the rules takes precedence); legacy/manual edges keep their manual `priority`, and equal
+  priorities break ties by `upstream_id`. A rule whose candidate is not in the current candidate
+  set is ignored. A single
   candidate returns `single_candidate`; a match returns `keyword_match` with
   `Detail = {"keyword": <the keyword as configured, original case>}`; no match (or an empty
   `LatestAsk`) returns the first candidate in candidate order with `cause = keyword_no_match`

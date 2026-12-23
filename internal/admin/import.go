@@ -42,6 +42,9 @@ const (
 	// autoServiceModelSkipMessage 是自动 ensure 遇到同名手工路由实例时的 details 文案
 	// （按 skipped 告警，不计入 errors）。
 	autoServiceModelSkipMessage = "auto service model skipped: name key already taken"
+
+	// derivedTargetSkipMessage 是导入的 targets 条目指向派生策略路由时的 skipped 文案。
+	derivedTargetSkipMessage = "candidate targets are derived from keyword rules"
 )
 
 // importRequest 是 `POST /admin/import` 的请求体（五段业务实体 + 分组 + 用户）。
@@ -372,6 +375,9 @@ func newImportRun(ctx context.Context, store *model.Store, dryRun bool) (*import
 	}
 	for i := range serviceModels {
 		run.serviceModelIDs[serviceModels[i].NameKey] = serviceModels[i].ID
+		if routeDerivesCandidates(ctx, serviceModels[i].RoutingStrategy, serviceModels[i].RoutingStrategyArgs) {
+			run.derivedServiceModels[serviceModels[i].NameKey] = struct{}{}
+		}
 		if serviceModels[i].AutoKey != nil {
 			run.autoServiceModels[*serviceModels[i].AutoKey] = serviceModels[i]
 		}
@@ -859,9 +865,6 @@ func (r *importRun) importServiceModels(items []importServiceModel, targets []im
 			r.record(importKindServiceModel, name, importActionError, deriveMsg)
 			continue
 		}
-		if derived {
-			r.derivedServiceModels[nameKey] = struct{}{}
-		}
 		// 配置了 tiers 的决策路由：按最终目标集合校验层级引用与默认模型。
 		if msg := validateDecisionRouteTargetsList(m.RoutingStrategyArgs, plannedTargets[nameKey]); msg != "" {
 			r.record(importKindServiceModel, name, importActionError, msg)
@@ -878,6 +881,9 @@ func (r *importRun) importServiceModels(items []importServiceModel, targets []im
 				continue
 			}
 			r.serviceModelIDs[nameKey] = 0
+			if derived {
+				r.derivedServiceModels[nameKey] = struct{}{}
+			}
 			planned = append(planned, importPlannedServiceModel{nameKey: nameKey, aliases: aliases})
 			r.record(importKindServiceModel, name, importActionCreated, "")
 			continue
@@ -891,35 +897,48 @@ func (r *importRun) importServiceModels(items []importServiceModel, targets []im
 				r.record(importKindServiceModel, name, importActionError, err.Error())
 				continue
 			}
+			r.derivedServiceModels[nameKey] = struct{}{}
 		}
 		r.serviceModelIDs[nameKey] = m.ID
 		r.record(importKindServiceModel, name, importActionCreated, "")
 	}
 }
 
+// routeDerivesCandidates 报告一个服务模型的策略配置是否属于派生策略（候选边由规则派生）。
+// 导入时据此识别既有的 keyword 路由，其显式 targets 条目一律记为 skipped。
+// 策略能力未装配（仅测试环境可能）或策略未知时视为非派生。
+func routeDerivesCandidates(ctx context.Context, strategy, args string) bool {
+	if routerStrategies == nil {
+		return false
+	}
+	_, derived, err := routerStrategies.DeriveTargets(ctx, strategy, args)
+	return err == nil && derived
+}
+
 func (r *importRun) importTargets(items []importTarget) {
 	for _, item := range items {
 		serviceName := strings.TrimSpace(item.ServiceModel)
 		nameKey := model.NormalizeServiceModelName(serviceName)
+		provider := strings.TrimSpace(item.Provider)
+		modelID := strings.TrimSpace(item.ModelID)
+		providerRef := importModelRef(provider, modelID)
+		ref := importTargetRef(serviceName, providerRef)
 		serviceModelID, ok := r.serviceModelIDs[nameKey]
 		if !ok {
 			r.record(importKindTarget, serviceName, importActionError,
 				"service model not found: "+serviceName)
 			continue
 		}
-		provider := strings.TrimSpace(item.Provider)
-		modelID := strings.TrimSpace(item.ModelID)
-		providerRef := importModelRef(provider, modelID)
+		// 派生策略路由的目标由规则决定：先于上游存在性校验跳过，即使该上游不存在也不报错。
+		if _, derived := r.derivedServiceModels[nameKey]; derived {
+			r.record(importKindTarget, ref, importActionSkipped, derivedTargetSkipMessage)
+			continue
+		}
 		providerKey := importProviderModelKey(provider, modelID)
 		providerModelID, ok := r.providerModelIDs[providerKey]
 		if !ok {
-			r.record(importKindTarget, serviceName+"→"+providerRef, importActionError,
+			r.record(importKindTarget, ref, importActionError,
 				"provider model not found: "+providerRef)
-			continue
-		}
-		ref := importTargetRef(serviceName, providerRef)
-		if _, derived := r.derivedServiceModels[nameKey]; derived {
-			r.record(importKindTarget, ref, importActionSkipped, "candidate targets are derived from keyword rules")
 			continue
 		}
 		tier := strings.TrimSpace(item.Tier)

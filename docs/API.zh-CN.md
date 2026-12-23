@@ -2883,7 +2883,7 @@ chat。管理面不做强制校验。
 | `priority` | integer | 排序提示；多个边可同优先级。 |
 | `tier` | string | 可选层级标签，去首尾空白且最多 64 个字符（`400 tier must not exceed 64 characters`）；空串表示未标注层级。所属服务模型的 `routing_strategy_args` 配置了 `tiers`（`decision` 策略）时，每条启用边都必须标注已定义的层级 `id`（否则保存返回 `400 invalid config: tier of target <边 id> (provider_model_id <upstream id>, tier <tier label>) is not defined`），且非 0 的 `default_model_id` 必须等于某条边的 `provider_model_id`（否则返回 `400 invalid config: default_model_id must be a target of this route`）。禁用边不参与层级校验。 |
 | `enabled` | bool | 边级开关。 |
-| `auto_created` | bool | 只读。由自动创建流程或派生策略（`keyword`）产生/维护的边为 `true`，手工创建的边为 `false`。创建/更新请求体不接受该字段（未知 JSON 字段会被忽略）。 |
+| `auto_created` | bool | 只读。由自动创建流程产生/维护的边为 `true`；手工创建的边与 `keyword` 路由由规则派生的边为 `false`（按手工边保护）。创建/更新请求体不接受该字段（未知 JSON 字段会被忽略）。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
 
 关联边唯一约束为 `(service_model_id, provider_model_id)`（落在 `ai_model_targets(router_id, upstream_id, deleted_at)` 上，
@@ -2930,8 +2930,8 @@ chat。管理面不做强制校验。
 
 **派生候选边。** 部分策略的候选集由策略配置直接派生，而不是由候选边接口维护。当前仅
 `keyword`：保存（`POST /admin/service-models` / `PUT /admin/service-models/{id}`）时按 `rules` 中
-`provider_model_id` 的首次出现顺序去重，写入该路由的候选边（`priority` 为首次出现下标、
-`enabled=true`、`tier` 为空、`auto_created=true`），并替换原有候选边（不再出现在规则中的旧边被删除）。
+`provider_model_id` 的首次出现顺序去重，写入该路由的候选边（`priority` 为 0 起始的首次出现下标、
+`enabled=true`、`tier` 为空、`auto_created=false`），并替换原有候选边（不再出现在规则中的旧边被删除）。
 规则中的目标必须存在（软删除视为不存在）且不能等于路由自身，否则保存返回 `400`
 （`invalid config: rule target upstream model <id> not found` /
 `invalid config: rule target cannot be the router itself`）。把策略从 `keyword` 切到其它策略不会删除
@@ -3012,8 +3012,10 @@ chat。管理面不做强制校验。
   非 ASCII 字符时按子串匹配（覆盖中文、日文、韩文、俄文等），否则（纯 ASCII 且无空白）按
   Unicode 词边界匹配（避免 `api` 命中 `capital`、`error` 命中 `terrorism`；词字符按 Unicode
   字母/数字/下划线判定；首/尾为词字符的一侧才要求边界，`c++`、`.net` 等标点起止关键字也能
-  匹配）。多条规则命中不同候选时按候选顺序 `(priority, provider_model_id)` 最小者胜（规则数组
-  顺序不参与判定）；命中的候选不在当前候选集时忽略该规则。候选仅一个返回 `single_candidate`；
+  匹配）。多条规则命中不同候选时，按候选顺序取首个有规则命中的候选；候选顺序为
+  `(priority, upstream_id)`。管理面保存的 keyword 路由中，`priority` 为目标在规则里首次出现的
+  0 起始下标（因此规则中越早出现的目标越优先）；遗留/手工边保留其手工 `priority`，同 priority
+  时按 `upstream_id` 排序；命中的候选不在当前候选集时忽略该规则。候选仅一个返回 `single_candidate`；
   命中返回 `keyword_match`，`Detail = {"keyword": <规则里配置的原始大小写关键字>}`；无命中
   （或 `LatestAsk` 为空）返回候选序首个、`cause = keyword_no_match`（正常结果，不报错、不打
   warning）。

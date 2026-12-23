@@ -8966,8 +8966,9 @@ components:
           description: |
             策略私有配置 JSON 字符串，写入前由策略校验并规范化，未知字段返回 400。
             `keyword` 策略的 `rules` 派生候选边：按 `provider_model_id` 首次出现顺序去重并替换该路由原有
-            候选边（`priority` 为首次出现下标、`enabled=true`、`tier` 为空、`auto_created=true`）；规则
-            目标必须存在（软删除视为不存在）且不能等于路由自身，否则返回 400
+            候选边（`priority` 为 0 起始的首次出现下标、`enabled=true`、`tier` 为空、`auto_created=false`）；
+            候选优先级即规则中目标首次出现的顺序，Select 取候选序首个命中规则的候选（同 priority 按
+            `upstream_id` 排序）；规则目标必须存在（软删除视为不存在）且不能等于路由自身，否则返回 400
             （`invalid config: rule target upstream model <id> not found` /
             `invalid config: rule target cannot be the router itself`）。
         classification_frequency:
@@ -9071,7 +9072,7 @@ components:
         auto_created:
           type: boolean
           readOnly: true
-          description: 由自动创建/维护流程或派生策略（`keyword`）产生的候选边为 true；手工创建为 false。只读，创建/更新请求中的该字段会被忽略
+          description: 由自动创建/维护流程产生的候选边为 true；手工创建与 `keyword` 路由由规则派生的候选边为 false（按手工边保护）。只读，创建/更新请求中的该字段会被忽略
         created_at:
           type: string
           format: date-time

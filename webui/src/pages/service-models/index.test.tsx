@@ -759,6 +759,38 @@ describe("service model page", () => {
     expect(callBodies(targetsPath, "POST")).toHaveLength(0);
   });
 
+  it("does not post drafted targets after switching a manual strategy to keyword", async () => {
+    UPSTREAMS = [UPSTREAM, { ...UPSTREAM, id: 12, model_id: "gpt-4o-mini", model_name: "GPT-4o mini" }];
+    renderPage();
+    const dialog = await openNewDrawer("auto");
+    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-switch" } });
+
+    // 先在手工策略（decision）下保留一条未保存的候选草稿。
+    const draftProvider = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
+    await waitFor(() => expect(draftProvider.querySelector('option[value="9"]')).toBeTruthy());
+    fireEvent.change(draftProvider, { target: { value: "9" } });
+    fireEvent.click(within(dialog).getByTestId("new-target-add"));
+    expect(within(dialog).getByTestId("new-target-row-0")).toBeTruthy();
+
+    // 切换到派生策略后草稿不再展示，保存时也不得发出候选边的 POST/PUT。
+    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "keyword" } });
+    expect(within(dialog).queryByTestId("new-target-row-0")).toBeNull();
+    fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
+    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-0"), {
+      target: { value: "refund" },
+    });
+    const ruleProvider = (await within(dialog).findByTestId("keyword-rule-provider-0")) as HTMLSelectElement;
+    await waitFor(() => expect(ruleProvider.querySelector('option[value="9"]')).toBeTruthy());
+    fireEvent.change(ruleProvider, { target: { value: "9" } });
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+
+    await waitFor(() => {
+      expect(callBodies("/admin/service-models", "POST")).toHaveLength(1);
+    });
+    expect(callBodies("/admin/service-models/77/targets", "POST")).toHaveLength(0);
+    expect(callBodies("/admin/service-models/77/targets/0", "PUT")).toHaveLength(0);
+  });
+
   it("blocks saving keyword routing until a valid rule exists", async () => {
     renderPage();
     const dialog = await openNewDrawer("auto");

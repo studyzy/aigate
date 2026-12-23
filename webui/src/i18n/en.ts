@@ -188,7 +188,7 @@ export const en = {
   "strategy.keyword.title": "Keyword routing",
   "strategy.keyword.description": "Routes by keyword rules matched in the latest user message; falls back to the first candidate when nothing matches.",
   "strategy.keyword.field.rules.title": "Keyword rules",
-  "strategy.keyword.field.rules.description": "Each rule maps comma-separated keywords to one candidate upstream; when several rules match, the first rule's target wins.",
+  "strategy.keyword.field.rules.description": "Each rule maps comma-separated keywords to one candidate upstream; when several rules hit different targets, the target that first appears in the rules wins (candidate priority follows target order).",
   "strategy.simple-shuffle.title": "Weighted shuffle",
   "strategy.simple-shuffle.description": "Picks a candidate by weight configured on this routing instance (routing_strategy_args.weights).",
   "strategy.simple-shuffle.field.weights.title": "Weights",

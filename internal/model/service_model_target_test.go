@@ -394,17 +394,91 @@ func TestSyncAIModelTargetsAlignsOrderAndDropsStale(t *testing.T) {
 	if len(rows) != 2 || rows[0].UpstreamID != b.ID || rows[1].UpstreamID != a.ID {
 		t.Fatalf("rows = %+v, want order [%d %d]", rows, b.ID, a.ID)
 	}
-	if rows[0].Priority != 0 || rows[1].Priority != 1 || !rows[0].Enabled || !rows[1].Enabled || !rows[0].AutoCreated || rows[0].Tier != "" {
-		t.Fatalf("edge fields = %+v", rows)
+	if rows[0].Priority != 0 || rows[1].Priority != 1 || !rows[0].Enabled || !rows[1].Enabled ||
+		rows[0].AutoCreated || rows[1].AutoCreated || rows[0].Tier != "" {
+		t.Fatalf("edge fields = %+v, want priority 0/1 enabled manual edges", rows)
 	}
 	keptID := rows[1].ID
+	removedID := rows[0].ID
 
 	if err := store.SyncAIModelTargets(testCtx(), svc.ID, []uint{c.ID, a.ID}); err != nil {
 		t.Fatalf("resync: %v", err)
 	}
-	rows, _ = store.ListAIModelTargets(testCtx(), svc.ID)
+	rows, err = store.ListAIModelTargets(testCtx(), svc.ID)
+	if err != nil {
+		t.Fatalf("list after resync: %v", err)
+	}
 	if len(rows) != 2 || rows[0].UpstreamID != c.ID || rows[1].UpstreamID != a.ID || rows[1].ID != keptID {
 		t.Fatalf("rows after resync = %+v, want [%d %d] keeping edge id %d", rows, c.ID, a.ID, keptID)
+	}
+
+	// 调换保留边的顺序：原地更新 priority，不新建行。
+	if err := store.SyncAIModelTargets(testCtx(), svc.ID, []uint{a.ID, c.ID}); err != nil {
+		t.Fatalf("reorder: %v", err)
+	}
+	rows, err = store.ListAIModelTargets(testCtx(), svc.ID)
+	if err != nil {
+		t.Fatalf("list after reorder: %v", err)
+	}
+	if len(rows) != 2 || rows[0].UpstreamID != a.ID || rows[0].Priority != 0 || rows[0].ID != keptID ||
+		rows[1].UpstreamID != c.ID || rows[1].Priority != 1 {
+		t.Fatalf("rows after reorder = %+v, want [%d(priority 0, id %d) %d(priority 1)]", rows, a.ID, keptID, c.ID)
+	}
+
+	// 被移除的边只做软删：普通查询不可见，Unscoped 仍能看到物理行。
+	var all []model.AIModelTarget
+	if err := store.UnscopedDB().Where("router_id = ?", svc.ID).Order("id ASC").Find(&all).Error; err != nil {
+		t.Fatalf("unscoped list targets: %v", err)
+	}
+	foundRemoved := false
+	for _, row := range all {
+		if row.ID == removedID {
+			foundRemoved = true
+			if !row.DeletedAt.Valid {
+				t.Fatalf("removed edge %d = %+v, want soft-deleted row", removedID, row)
+			}
+		}
+	}
+	if !foundRemoved {
+		t.Fatalf("removed edge %d not found in unscoped rows %+v", removedID, all)
+	}
+}
+
+func TestSyncAIModelTargetsDoesNotCascadeDeleteAutoServiceModel(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	rows := []model.AIModel{{
+		Provider: "syncp", ModelID: "syncm", ModelName: "Sync M", URL: "https://upstream.test/v1",
+		CredentialID: 1, Protocols: []string{model.ModelTypeOpenAI}, QuotaDay: -1, Enabled: true,
+	}}
+	if err := store.CreateProviderModelGroup(ctx, rows, nil); err != nil {
+		t.Fatalf("create provider model group: %v", err)
+	}
+	svc, err := store.GetServiceModelByNameKey(ctx, "syncp-syncm")
+	if err != nil {
+		t.Fatalf("get auto service model: %v", err)
+	}
+	before, err := store.ListAIModelTargets(ctx, svc.ID)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("auto edges = %+v err=%v, want 1", before, err)
+	}
+
+	if err := store.SyncAIModelTargets(ctx, svc.ID, []uint{}); err != nil {
+		t.Fatalf("sync empty: %v", err)
+	}
+	if after, err := store.ListAIModelTargets(ctx, svc.ID); err != nil || len(after) != 0 {
+		t.Fatalf("edges after sync = %+v err=%v, want none", after, err)
+	}
+	// 同步直接软删边，自动下游路由实例不应被级联删除。
+	if _, err := store.GetServiceModel(ctx, svc.ID); err != nil {
+		t.Fatalf("auto service model should remain: %v", err)
+	}
+	var all []model.AIModelTarget
+	if err := store.UnscopedDB().Where("router_id = ?", svc.ID).Find(&all).Error; err != nil {
+		t.Fatalf("unscoped edges: %v", err)
+	}
+	if len(all) != 1 || !all[0].DeletedAt.Valid {
+		t.Fatalf("unscoped edges = %+v, want one soft-deleted row", all)
 	}
 }
 

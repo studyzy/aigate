@@ -137,12 +137,12 @@ payloads are ignored, so existing callers keep working), from the import contrac
   `candidate_source` (`manual` / `derived`); `keyword` is `derived`. Saving a `keyword` route
   (`POST /admin/service-models`, `PUT /admin/service-models/{id}`) derives candidate edges from the
   rules' `provider_model_id` values, deduplicated in first-appearance order
-  (`priority` = index), and replaces the previous edges; switching the route to another strategy
+  (`priority` = 0-based first-appearance index), and replaces the previous edges; switching the route to another strategy
   keeps those edges as ordinary candidates. Rule targets must exist (soft-deleted rows count as
   missing) and must not be the route's own id, otherwise the save fails with `400`
   (`invalid config: rule target upstream model <id> not found` /
   `invalid config: rule target cannot be the router itself`). On `POST /admin/import`, explicit
-  `targets` entries naming a derived route are skipped (`details` action `skipped`, reason
+  `targets` entries naming a derived route are skipped (`details` action `skipped`, message
   `candidate targets are derived from keyword rules`). The WebUI routing and new-service drawers
   hide candidate-edge editors for derived strategies and only edit the rules; saving refreshes the
   target list. No schema change.

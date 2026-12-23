@@ -208,7 +208,7 @@ func TestKeywordSelectCandidatePriorityWins(t *testing.T) {
 		t.Fatalf("Select: %v", err)
 	}
 	if res.ProviderModelID != 1 || res.Cause != "keyword_match" {
-		t.Fatalf("result = %+v, want id=1 cause=keyword_match (candidate order wins, not rule order)", res)
+		t.Fatalf("result = %+v, want id=1 cause=keyword_match (first candidate in candidate order wins)", res)
 	}
 	if res.Detail["keyword"] != "refund" {
 		t.Fatalf("Detail[keyword] = %v, want refund", res.Detail["keyword"])
