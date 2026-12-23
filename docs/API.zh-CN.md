@@ -116,21 +116,20 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 | 命中一个**已绑定**且启用的下游服务模型，且其候选集非空 | 由该下游名的路由策略（`routing_strategy` / `routing_strategy_args`）选出候选上游并转发。实际选中的上游见 `X-AIGate-Routed-Model`。 |
 | 没有该 `name_key` 的下游服务模型（未知或已停用） | `400 unknown model`。 |
 | 下游名存在，但该密钥未绑定它 | `400 model not allowed for this key`。 |
-| 已绑定，但候选集为空（最具体作用域档命中却全部上游停用/不可用） | `400 no available upstream model for this model`。不降档到更宽作用域。 |
+| 已绑定，但候选集为空（全部上游停用/不可用） | `400 no available upstream model for this model`。 |
 
-下游服务模型从 `ai_model_targets` 关联边取**候选集**：按最具体匹配作用域档
-`key` > `user` > `group` > `global` 取该档全部边；由下游名的 `routing_strategy` /
+下游服务模型从 `ai_model_targets` 关联边取**候选集**：取该下游名的全部启用候选边；由下游名的 `routing_strategy` /
 `routing_strategy_args` 选出候选（内置策略：`decision`、`llm`、`keyword`、`simple-shuffle`、
 `least-busy`、`latency-based`、`usage-based`、`cost-based`，见 §3.11）。并列与策略出错时按
-`(priority, upstream_id)` 排序取首个候选。同一作用域档内优先级只是排序提示，
+`(priority, upstream_id)` 排序取首个候选。优先级只是排序提示，
 不是硬分档或唯一约束，多个上游可以同优先级。候选集同时就是 fallback 链：上游重试用尽失败且选中上游的
 `compat_options.fallback` 为 `on` 时，按 `(priority, upstream_id)` 尝试下一个候选。
 
 一条候选边可以指向 `up` 行（直接转发目标），**也可以指向另一条 `down` 行**（递归路由）：该
 `down` 候选按它自己的路由策略与候选边再解析一次。递归口径：当前路径上重复出现某个 router 时
 返回 `400 routing loop detected`；相对请求的下游名嵌套**超过 4 层**（more than 4 nested
-levels）时返回 `400 routing depth limit exceeded`。递归跳转只考虑 `global` 作用域边（`down` 候选的
-key / user / group 档不再重新评估，因为请求密钥并未绑定那个下游名）；密钥仍必须绑定**请求的**
+levels）时返回 `400 routing depth limit exceeded`。递归跳转同样使用该 `down` 候选的全部启用候选边；
+密钥仍必须绑定**请求的**
 服务模型（否则 `model not allowed for this key`）。fallback 链走到 `down` 候选时同样递归解析。
 响应体与 `Resolved` 身份字段保留**最外层**请求的下游名，`X-AIGate-Routed-Model` 报最终选中的
 `up` 行的 `model_id`。
@@ -219,7 +218,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 | 400 | `model is required` | 缺少 `model` 字段或为空。 |
 | 400 | `unknown model` | 没有该 `name_key` 的启用下游服务模型（未知或已停用）。 |
 | 400 | `model not allowed for this key` | 下游名存在且启用，但该密钥未绑定它。 |
-| 400 | `no available upstream model for this model` | 最具体作用域档内无可用候选（如该档上游全停用）。不降档到更宽作用域。 |
+| 400 | `no available upstream model for this model` | 无可用候选（如全部上游停用）。 |
 | 400 | `routing strategy is not available` | 下游名的 `routing_strategy` 未注册（配置错误）。 |
 | 400 | `routing loop detected` | `down` 候选重新进入当前解析路径上的 router。 |
 | 400 | `routing depth limit exceeded` | 相对请求的下游名递归嵌套超过 4 层。 |
@@ -626,7 +625,7 @@ response.created → response.in_progress
 | `repair_history` | bool | `openai-responses` 模型：直通前修复历史——去掉其他上游格式或前缀与类型不符的 item id（会话中途切换模型后严格上游会拒绝）、修复或丢弃非法工具参数、重命名重复 `call_id`、丢弃 `__unknown_tool__` 占位调用、展开被序列化为 `[{type=text, text=…}]` 的助手文本。`messages` 路线恒做这些修复，并额外丢弃未配对的调用/结果。 |
 | `max_retries` | integer | 全部数据面路线：**向客户端写出任何字节之前**，对连接失败、`429`、`5xx`、`529` 的重试次数（0–5，退避 1 秒、3 秒）。请求体可重放；被放弃的响应体会读空并关闭。`4xx` 永不重试。 |
 | `stream_idle_timeout_seconds` | integer | `messages` 路线：两次上游 SSE 事件之间允许的最长静默（0–3600，`0` 不限）；超时以 `response.failed` 结束。 |
-| `fallback` | string | `off`（默认）或 `on`。为 `on` 时，重试用尽仍失败的请求会在**同一下游服务模型的候选集内**按 `(priority, upstream_id)` 切到下一个候选（排除已试过的），候选集即最具体匹配作用域档的关联边。只在**首字节写出之前**生效；`4xx` 永不换模型；`context_window` 放不下同一份历史的目标会被跳过。实际使用的上游经 `X-AIGate-Fallback-Model` 响应头告知，`X-AIGate-Routed-Model` 同步更新为它。 |
+| `fallback` | string | `off`（默认）或 `on`。为 `on` 时，重试用尽仍失败的请求会在**同一下游服务模型的候选集内**按 `(priority, upstream_id)` 切到下一个候选（排除已试过的），候选集即该下游服务模型的启用关联边。只在**首字节写出之前**生效；`4xx` 永不换模型；`context_window` 放不下同一份历史的目标会被跳过。实际使用的上游经 `X-AIGate-Fallback-Model` 响应头告知，`X-AIGate-Routed-Model` 同步更新为它。 |
 | `breaker_threshold` | integer | **60 秒窗口内**连续多少次可用性失败后打开该模型的熔断（0–100，`0` 表示不熔断）。熔断打开期间该模型完全不参与转发（含 fallback 候选）。一次成功、距上次失败超过 60 秒的失败、以及冷却期结束都会清零计数（因此每天失败两次的模型不会被熔断，持续挂掉的上游在冷却后仍能得到探测）。 |
 | `breaker_cooldown_seconds` | integer | 熔断打开后的冷却时长（0–3600；配置了 `breaker_threshold` 时默认 30）。必须与 `breaker_threshold` 同时配置。 |
 
@@ -2277,7 +2276,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 | `credentials` | `name` |
 | `provider_models` | `(provider, model_id)`（up 行内） |
 | `service_models` | `name_key`（由 `name` 归一化生成，down 行内） |
-| `targets` | `(下游名 name_key, (provider, model_id), scope, scope_id)` —— 按上游**身份** `(provider, model_id)` 而不是数值 ID 做键，因此 `dry_run` 下新建行也能一致解析 |
+| `targets` | `(下游名 name_key, (provider, model_id))` —— 按上游**身份** `(provider, model_id)` 而不是数值 ID 做键，因此 `dry_run` 下新建行也能一致解析 |
 | `keys` | `token`（哈希后比较） |
 
 **同一份 payload 内**重复出现的条目按同一口径处理（第二条记为 `skipped`），因此 payload 里
@@ -2322,8 +2321,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 | `service_models[].context_window` / `max_output_tokens` / `supports_image` / `effort_levels` | integer / integer / bool / array | 可选能力声明；仅供 `/v1/models` 展示，不参与网关强制。 |
 | `targets[].service_model` | string | 下游**名**；必填且必须能解析。 |
 | `targets[].provider` / `model_id` | string | 上游模型引用；必填且必须解析到库中/本次计划的上游行（`model_type='up'` 的 `ai_model`）。 |
-| `targets[].scope` / `scope_id` | string / integer | 可选；默认 `global` / `0`。非 global 作用域必须给 `scope_id`。 |
-| `targets[].priority` | integer | 可选；默认 `0`。同一作用域档内越小越先尝试。 |
+| `targets[].priority` | integer | 可选；默认 `0`。越小越先尝试。 |
 | `targets[].enabled` | bool | 可选；默认 `true`。 |
 | `keys[].token` | string | **明文**，必填。导入时哈希，明文不落库、不回显。 |
 | `keys[].user` | string | 属主**名**，必填且必须可解析。 |
@@ -2336,6 +2334,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 
 导入的关联边**没有 weight 字段**，也不能设置 `auto_created`；路由权重只存在于所属服务模型的
 `routing_strategy_args`（见 §3.11），导入的手工边一律落为 `auto_created=false`。
+导入条目中旧版的 `scope` / `scope_id` 字段会被忽略。
 
 **响应**
 
@@ -2358,7 +2357,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
   自动创建同名冲突表现为 `service_model` 条目、`action=skipped`，并带 `message`
   （`auto service model skipped: name key already taken`）。
 - `details[].ref` 只承载非敏感标识——名字、`provider/model_id`、
-  `下游名→provider/model_id`（非 global 边追加 `@scope:scope_id` 后缀）、或 token 展示前缀，
+  `下游名→provider/model_id`、或 token 展示前缀，
   绝不含 token 明文，也绝不含密钥值。
 
 单条失败会被记录且不中断其余条目；请求本身返回 `200`。导入的用户**不返回**访问 token
@@ -2734,7 +2733,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 | `id` | integer | 服务端分配。 |
 | `kind` | string | 只读。本资源恒为 `"down"`（上游模型响应返回 `"up"`）。 |
 | `protocol_type` | string | `down` 行恒为空串（协议值只出现在 `up` 行）。 |
-| `mode` | string | 只读模型类型，由 `ai_model_targets` 中**直接指向 up 行**的候选协议族派生，取值与口径同 `GET /v1/models` 的 `mode`（优先级 image > embedding > rerank > decisions > chat；不递归 down、不过滤 disabled 与作用域）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
+| `mode` | string | 只读模型类型，由 `ai_model_targets` 中**直接指向 up 行**的候选协议族派生，取值与口径同 `GET /v1/models` 的 `mode`（优先级 image > embedding > rerank > decisions > chat；不递归 down、不过滤 disabled）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `name` | string | 公开名；回显给客户端。`name_key` 由它派生。 |
 | `name_key` | string | 只读归一化匹配键（`name` 小写、去空白、`/` `:` → `-`），全局唯一。数据面只按它匹配。 |
 | `display_name` / `description` | string | 可选。 |
@@ -2752,17 +2751,16 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 | `id` | integer | 服务端分配。 |
 | `service_model_id` | integer | 所属服务模型（`ai_model_targets.router_id`；必须是 `down` 行）。 |
 | `provider_model_id` | integer | 目标 `ai_model.id`（`ai_model_targets.upstream_id`）；可以是 `up` 行或另一条 `down` 行（递归路由）。 |
-| `scope` / `scope_id` | string / integer | `global`（默认，scope_id `0`）、`key`、`user` 或 `group`；未知作用域 → `400`。 |
-| `priority` | integer | 同一作用域档内的排序提示；多个边可同优先级。 |
+| `priority` | integer | 排序提示；多个边可同优先级。 |
 | `enabled` | bool | 边级开关。 |
 | `auto_created` | bool | 只读。由自动创建流程产生/维护的边为 `true`，手工创建的边为 `false`。创建/更新请求体不接受该字段（未知 JSON 字段会被忽略）。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
 
-关联边唯一约束为 `(service_model_id, provider_model_id, scope, scope_id)`，落在
-`ai_model_targets(router_id, upstream_id, scope, scope_id)` 上：同一上游不能在同一
-作用域档重复；跨档可以重复。
+关联边唯一约束为 `(service_model_id, provider_model_id)`（落在 `ai_model_targets(router_id, upstream_id, deleted_at)` 上，
+软删除行不参与）：同一上游不能对同一下游名重复。
 关联边**没有 weight 字段**；路由权重只存在于所属服务模型的 `routing_strategy_args`
 （见下文 `simple-shuffle`）。
+创建/更新请求中的旧版 `scope` / `scope_id` 字段会被忽略；响应也不再返回这两个字段。
 
 自动创建的服务模型内部归属键 `auto_key` **不对外暴露**；它在接口响应中与普通服务模型无差别。
 
@@ -2778,7 +2776,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 | `GET /admin/service-models/strategies` | 可用策略及其配置字段：`{"strategies": [...]}`。数据面未装配时返回 `503`。 |
 | `POST /admin/service-models/{id}/preview` | 用一个真实密钥跑一次该服务模型的策略判断，不发出转发请求：`{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`。`cause` 为 `single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` 之一（`first_candidate`：策略未给出可用结论时按 `(priority, upstream_id)` 取首个候选；`llm_route`：`llm` 策略的 chat 模型选出了候选；`keyword_match`：`keyword` 策略命中规则，`detail.keyword` 为命中的规则原始大小写关键字；`keyword_no_match`：`keyword` 策略无命中，回退候选序首个；`non-chat request`：非 chat 且无 `LatestAsk` 的请求（如嵌入/生图/重排），`decision` / `llm` 策略跳过判定模型、直接返回首个已定价候选，`keyword` 走无命中路径）。`decision` / `llm` 策略会真实调用对应判定模型（`decision` 调决策模型，`llm` 调配置的 chat 模型）。注意：Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再因无 messages 被跳过，`decision` / `llm` / `keyword` 都按最新人类输入正常判定。 |
 | `GET /admin/service-models/{id}/targets` | 列出关联边：`{"targets": [...]}`。 |
-| `POST /admin/service-models/{id}/targets` | 新建关联边：`{"provider_model_id", "scope", "scope_id", "priority", "enabled"}` → `201`。`provider_model_id` 可以是 `up` 行或另一条 `down` 行（`ai_model.id`）。四元组重复 → `409 this upstream model is already a target in the same scope`；`provider_model_id` 不存在 → `400 upstream model N not found`。 |
+| `POST /admin/service-models/{id}/targets` | 新建关联边：`{"provider_model_id", "priority", "enabled"}` → `201`。`provider_model_id` 可以是 `up` 行或另一条 `down` 行（`ai_model.id`）。重复 → `409 this upstream model is already a target`；`provider_model_id` 不存在 → `400 upstream model N not found`。旧请求中的 `scope` / `scope_id` 字段被忽略。 |
 | `PUT /admin/service-models/{id}/targets/{target_id}` | 局部更新属于服务模型 `{id}` 的边；属于别的服务模型的边返回 `404 target not found`。 |
 | `DELETE /admin/service-models/{id}/targets/{target_id}` | 删除关联边：`204`。若 `{id}` 是自动创建的服务模型（`auto_key` 非空）且删边后候选边归零、没有其他路由以其为候选目标，则在同一事务内级联删除该自动服务模型及其附属数据。 |
 
@@ -2792,7 +2790,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 **校验。** 管理面做结构性校验——名称必填、策略必填且已注册（`400 unknown routing strategy: <名>`）、
 `classification_frequency` 为 `every_request` / `per_message` / `per_session` 之一
 （`400 classification_frequency must be one of every_request, per_message, per_session`）、
-能力取值非负、作用域合法——再加上策略自身的校验器（必填、未知与越界字段）；两者都在写库前执行，
+能力取值非负——再加上策略自身的校验器（必填、未知与越界字段）；两者都在写库前执行，
 因此配错的服务模型是 `400`，而不是运行期意外。`routing_strategy_args` 由策略在写入时规范化。
 
 **路由决策频率。** `classification_frequency` 决定同一会话内路由策略多久跑一次。数据面用
@@ -2907,7 +2905,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 - **默认值。** `display_name` = `<provider>/<model_name>`（上游 `model_name` 为空则用 `model_id`，超过 191 rune 则截断）、`enabled=true`、
   `routing_strategy=simple-shuffle`、`routing_strategy_args="{}"`；能力字段
   （`context_window`、`max_output_tokens`、`supports_image`、`effort_levels`）复制自上游模型。
-  组内变体挂为 `global` / `scope_id=0` / `priority=0` / `enabled=true` /
+  组内变体挂为 `priority=0` / `enabled=true` /
   `auto_created=true` 的关联边。
 - **手工实例优先。** 若算出的 `name_key` 已被手工服务模型（或另一实例）占用，ensure 步骤
   **不会**接管、改名、修改或往它下面挂边：直接跳过并记录 warning。上游模型/模型组/变体的写

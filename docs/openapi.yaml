@@ -364,8 +364,7 @@ paths:
         - 未给出或空串 → 400 `model is required`
         - 未命中任何启用的下游名 → 400 `unknown model`
         - 命中但密钥未绑定 → 400 `model not allowed for this key`
-        - 命中且已绑定，但最具体作用域档的候选集为空 → 400 `no available upstream model for this model`
-          （不降档到更宽作用域）
+        - 命中且已绑定，但候选集为空 → 400 `no available upstream model for this model`
 
         选中的上游由该下游名的路由策略（`routing_strategy` / `routing_strategy_args`）决定；响应体回显
         请求的下游名，实际选中的上游 `model_id` 经 `X-AIGate-Routed-Model` 响应头告知（fallback
@@ -1776,7 +1775,7 @@ paths:
       summary: 列出全部下游服务模型
       description: |
         列表响应的每个 ServiceModel 额外带只读派生字段 `mode`（只由**直接指向 `up` 行**的候选协议族
-        推导；递归 `down` 目标不参与；disabled 标记与作用域**不作为过滤条件**，不会把候选排除在推导之外）。
+        推导；递归 `down` 目标不参与；disabled 标记**不作为过滤条件**，不会把候选排除在推导之外）。
         单资源响应省略 `mode`。
       security:
         - bearerAuth: []
@@ -1983,8 +1982,9 @@ paths:
       tags: [admin]
       summary: 新建下游服务模型的关联边
       description: |
-        四元组 `(service_model_id, provider_model_id, scope, scope_id)` 唯一；重复返回 409
-        `this upstream model is already a target in the same scope`。`provider_model_id` 可引用
+        `(service_model_id, provider_model_id)` 唯一；重复返回 409
+        `this upstream model is already a target`。旧请求中的 `scope` / `scope_id` 字段会被忽略。
+        `provider_model_id` 可引用
         `up` 行或另一条 `down` 行（递归路由候选）。请求体没有 weight 与
         `auto_created` 字段：权重配置在所属服务模型的 `routing_strategy_args`，手工创建的边
         `auto_created=false`。
@@ -3393,7 +3393,7 @@ paths:
 
         幂等键：`user_groups.name`、`users.name`、`credentials.name`、
         `provider_models.(provider,model_id)`、`service_models.name_key`、
-        `targets.(service_model name_key, (provider,model_id), scope, scope_id)`、`keys.token`（哈希后比较）；
+        `targets.(service_model name_key, (provider,model_id))`、`keys.token`（哈希后比较）；
         已存在记 `skipped`，重复导入不产生重复数据。
         这是唯一**批量**写入入口；每个实体另有各自的 `POST` 端点，`GET /admin/usage/export` 是用量导出。
 
@@ -4898,7 +4898,7 @@ components:
           description: |
             必填；下游服务模型名，按归一化 `name_key` 精确匹配（大小写、`/`、`:`、`-` 归一）。
             未给出/空串 → 400 `model is required`；未命中 → 400 `unknown model`；未绑定到该密钥 →
-            400 `model not allowed for this key`；命中档候选集为空 → 400
+            400 `model not allowed for this key`；候选集为空 → 400
             `no available upstream model for this model`。无 `provider/model_id` 前缀、无 primary 兜底。
         messages:
           type: array
@@ -8125,7 +8125,7 @@ components:
             任一生图候选（`openai-images`）→ `image`；否则任一嵌入候选 → `embedding`；否则任一重排候选（`cohere-rerank`）→ `rerank`；
             否则任一决策候选（含 chat+decision 混合）→ `decisions`；其余（含无候选、只有递归 down 候选）→ `chat`。
             递归 down 候选不参与，
-            disabled 标记与作用域**不作为过滤条件**（不排除候选）；混合候选按优先级只给单一值。
+            disabled 标记**不作为过滤条件**（不排除候选）；混合候选按优先级只给单一值。
             **仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略该字段。
         name:
           type: string
@@ -8274,8 +8274,8 @@ components:
     ServiceModelTarget:
       type: object
       description: |
-        下游服务模型到目标模型的关联边（`ai_model_targets(router_id, upstream_id, ...)`），承载作用域
-        与顺序元数据。`router_id` 必须是 `down` 行；`upstream_id` 可以是 `up` 行，也可以是另一条
+        下游服务模型到目标模型的关联边（`ai_model_targets(router_id, upstream_id, ...)`），承载顺序
+        与启停元数据。`router_id` 必须是 `down` 行；`upstream_id` 可以是 `up` 行，也可以是另一条
         `down` 行（递归路由，数据面按深度上限 4 递归解析，成环报 `routing loop detected`）。
         边上**没有 weight 字段**；路由权重配置在所属服务模型的 `routing_strategy_args`。
       properties:
@@ -8288,15 +8288,9 @@ components:
         provider_model_id:
           type: integer
           format: uint
-        scope:
-          type: string
-          enum: [global, group, user, key]
-        scope_id:
-          type: integer
-          description: 作用域实体 id；global 恒为 0
         priority:
           type: integer
-          description: 同档内有序；多个上游可同优先级（按 `(priority, provider_model_id)` 稳定排序）
+          description: 排序提示；多个上游可同优先级（按 `(priority, provider_model_id)` 稳定排序）
         enabled:
           type: boolean
         auto_created:
@@ -8312,20 +8306,14 @@ components:
 
     ServiceModelTargetCreateRequest:
       type: object
-      description: 手工新建关联边；没有 weight 与 `auto_created` 字段（`auto_created` 固定落为 false）。
+      description: |
+        手工新建关联边；没有 weight 与 `auto_created` 字段（`auto_created` 固定落为 false）。
+        请求体中的旧版 `scope` / `scope_id` 字段会被忽略。
       properties:
         provider_model_id:
           type: integer
           format: uint
           description: 必填；须引用存在的 `ai_model` 行（`up` 行或另一条 `down` 行，递归路由）
-        scope:
-          type: string
-          enum: [global, group, user, key]
-          default: global
-        scope_id:
-          type: integer
-          default: 0
-          description: 非 global 作用域必须 > 0；global 忽略按 0 落库
         priority:
           type: integer
           default: 0
@@ -8342,11 +8330,6 @@ components:
           type: integer
           format: uint
           description: 须 > 0 且引用存在的 `ai_model` 行（`up` 行或另一条 `down` 行）
-        scope:
-          type: string
-          enum: [global, group, user, key]
-        scope_id:
-          type: integer
         priority:
           type: integer
         enabled:
@@ -8814,11 +8797,6 @@ components:
         model_id:
           type: string
           description: 上游模型按 `(provider, model_id)` 身份引用
-        scope:
-          type: string
-          enum: [global, group, user, key]
-        scope_id:
-          type: integer
         priority:
           type: integer
           default: 0
@@ -8826,9 +8804,9 @@ components:
           type: boolean
           default: true
       description: |
-        幂等键为 `(service_model name_key, (provider, model_id), scope, scope_id)`。没有 weight 与
+        幂等键为 `(service_model name_key, (provider, model_id))`。没有 weight 与
         `auto_created` 字段；导入的手工边 `auto_created=false`，路由权重在所属服务模型的
-        `routing_strategy_args` 中配置。
+        `routing_strategy_args` 中配置。条目中的旧版 `scope` / `scope_id` 字段会被忽略。
 
     ImportKey:
       type: object

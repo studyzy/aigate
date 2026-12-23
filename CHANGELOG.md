@@ -23,6 +23,13 @@ any candidate set; rebuild the database from the updated `sql/init.sql` when upg
   chat protocols share one base URL, a trailing `/` is trimmed, and a trailing version segment
   (`/v1`, `/v4`, ...) is kept while bare hosts get `/v1` before the protocol path is appended.
 
+**Routing target scope removed.** Candidate edges no longer carry `scope` / `scope_id`; a
+downstream name resolves over all its enabled target edges, with `priority` only as an ordering
+hint. The fields are gone from admin target responses and requests (unknown fields in old
+payloads are ignored, so existing callers keep working), from the import contract, and from
+`sql/init.sql`. MySQL upgrades must stop the old binary, run
+`sql/20261223-remove-routing-scope.sql`, then start the new binary.
+
 ### Added
 
 - **Prometheus metrics and built-in threshold alerting.** New `GET /metrics` endpoint

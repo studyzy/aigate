@@ -113,14 +113,14 @@ and there is **no** `provider/model_id` prefix disambiguation.
 | matches a **bound** enabled service model, whose candidate set is non-empty | Forward to the candidate selected by the service model's routing strategy (`routing_strategy` / `routing_strategy_args`). The served upstream is reported in `X-AIGate-Routed-Model`. |
 | no service model with that `name_key` (unknown, or disabled) | `400 unknown model`. |
 | service model exists but the key is not bound to it | `400 model not allowed for this key`. |
-| bound service model, but its candidate set is empty (most specific scope tier matched yet all its upstreams are disabled / none usable) | `400 no available upstream model for this model`. The gateway never falls back to a wider scope tier. |
+| bound service model, but its candidate set is empty (all its upstreams are disabled / none usable) | `400 no available upstream model for this model`. |
 
-A service model resolves its **candidates** from `ai_model_targets` edges in the most
-specific matching scope tier, `key` > `user` > `group` > `global`; the selected candidate is
+A service model resolves its **candidates** from all enabled `ai_model_targets` edges of the
+service model; the selected candidate is
 chosen by the service model's `routing_strategy` / `routing_strategy_args` (built-ins:
 `decision`, `llm`, `keyword`, `simple-shuffle`, `least-busy`, `latency-based`, `usage-based` and `cost-based`;
 see §3.11). Ties and any strategy error fall back to the first candidate ordered by
-`(priority, upstream_id)`. Within one scope tier, priority is only an ordering hint,
+`(priority, upstream_id)`. Priority is only an ordering hint,
 not a hard tier or a uniqueness constraint, so several upstreams may share a priority. The
 candidate set is also the fallback chain: when an
 upstream fails after retries and the selected upstream's `compat_options.fallback` is `on`,
@@ -131,9 +131,8 @@ A candidate edge may point at an `up` row (a direct forwarding target) **or at a
 strategy and candidate edges before returning. Recursion is checked as follows: a path that
 revisits a router already on the current path fails the request with
 `400 routing loop detected`; more than 4 nested levels under the requested router fails with
-`400 routing depth limit exceeded`. Recursive hops only consider `global` scope edges (the
-key / user / group scope tiers of a down candidate are not re-evaluated, because the
-requested key did not bind that downstream name); the request's key must still be bound to
+`400 routing depth limit exceeded`. Recursive hops likewise use all enabled candidate edges
+of the down candidate; the request's key must still be bound to
 the **requested** service model (`model not allowed for this key` otherwise). A fallback
 chain that reaches a down candidate resolves it recursively too. The response body and
 `Resolved` identity fields keep the **outermost** requested downstream name, while
@@ -225,7 +224,7 @@ The response uses `Content-Type: text/event-stream` with `Cache-Control: no-cach
 | 400 | `model is required` | No `model` field, or it is empty. |
 | 400 | `unknown model` | No enabled service model has this `name_key` (unknown or disabled). |
 | 400 | `model not allowed for this key` | The service model exists and is enabled, but the key is not bound to it. |
-| 400 | `no available upstream model for this model` | No usable candidate in the most specific scope tier (e.g. all its upstreams are disabled). Never falls back to a wider tier. |
+| 400 | `no available upstream model for this model` | No usable candidate (e.g. all its upstreams are disabled). |
 | 400 | `routing strategy is not available` | The service model's `routing_strategy` names no registered strategy (configuration error). |
 | 400 | `routing loop detected` | A `down` candidate re-enters a router already on the current resolution path. |
 | 400 | `routing depth limit exceeded` | Recursive resolution exceeds 4 nested levels under the requested router. |
@@ -672,7 +671,7 @@ A model's `compat_options` (see §3.1 `POST /admin/provider-models`) adapts `/v1
 | `repair_history` | bool | `openai-responses` models: repair history before passthrough — drop item ids in foreign formats or with a prefix that does not match the item type (strict upstreams reject them after a mid-session model switch), repair or drop malformed tool arguments, rename duplicate `call_id`s, drop `__unknown_tool__` placeholder calls and unwrap serialized `[{type=text, text=…}]` assistant text. The `messages` route always applies these repairs and also drops unpaired calls/results. |
 | `max_retries` | integer | Every data-plane route: retries (0–5, backoff 1 s then 3 s) on connection errors, `429`, `5xx` and `529` **before any byte reaches the client**. Request bodies are replayed; abandoned response bodies are drained and closed. `4xx` is never retried. |
 | `stream_idle_timeout_seconds` | integer | `messages` route: longest silence between upstream SSE events (0–3600, `0` = unlimited); on timeout the stream ends with `response.failed`. |
-| `fallback` | string | `off` (default) or `on`. When `on`, a request that still fails after `max_retries` is retried against the next candidate in the **same downstream service model's candidate set** (ordered by `(priority, upstream_id)`, excluding the one already tried), the candidate set being the most specific matching scope tier's edges. Only happens **before the first byte is written**; `4xx` never falls back; a target whose `context_window` cannot hold the same history is skipped. The upstream actually used is in the `X-AIGate-Fallback-Model` response header, and `X-AIGate-Routed-Model` is updated to it. |
+| `fallback` | string | `off` (default) or `on`. When `on`, a request that still fails after `max_retries` is retried against the next candidate in the **same downstream service model's candidate set** (ordered by `(priority, upstream_id)`, excluding the one already tried), the candidate set being the downstream service model's enabled target edges. Only happens **before the first byte is written**; `4xx` never falls back; a target whose `context_window` cannot hold the same history is skipped. The upstream actually used is in the `X-AIGate-Fallback-Model` response header, and `X-AIGate-Routed-Model` is updated to it. |
 | `breaker_threshold` | integer | Open a per-model circuit breaker after this many consecutive availability failures **within a 60 s window** (0–100, `0` = disabled). While open, the model is skipped entirely — including as a fallback target. The counter is cleared by a success, by a failure more than 60 s after the previous one, and by the cooldown elapsing (so a model that fails twice a day is never tripped, and an upstream that stays down still gets a probe after its cooldown). |
 | `breaker_cooldown_seconds` | integer | How long the breaker stays open (0–3600, default 30 when `breaker_threshold` is set). Requires `breaker_threshold`. |
 
@@ -2390,7 +2389,7 @@ the same payload never duplicates data:
 | `credentials` | `name` |
 | `provider_models` | `(provider, model_id)` among up rows |
 | `service_models` | `name_key` (the normalized form of `name`) among down rows |
-| `targets` | `(service_model name_key, (provider, model_id), scope, scope_id)` — keyed on the upstream's **identity** `(provider, model_id)`, not on a numeric row id, so `dry_run` resolves new rows consistently |
+| `targets` | `(service_model name_key, (provider, model_id))` — keyed on the upstream's **identity** `(provider, model_id)`, not on a numeric row id, so `dry_run` resolves new rows consistently |
 | `keys` | `token` (compared after hashing) |
 
 A repeated entry **inside the same payload** is treated the same way (the second one is
@@ -2436,8 +2435,7 @@ name-key clash records a `service_model` `skipped` warning with message
 | `service_models[].context_window` / `max_output_tokens` / `supports_image` / `effort_levels` | integer / integer / bool / array | Optional capability declarations; only surfaced by `/v1/models`, never enforced. |
 | `targets[].service_model` | string | Downstream **name**; required and must resolve. |
 | `targets[].provider` / `model_id` | string | Upstream model reference; required and must resolve to an existing/planned upstream row (`ai_model` with `model_type='up'`). |
-| `targets[].scope` / `scope_id` | string / integer | Optional; default `global` / `0`. A non-global scope requires a `scope_id`. |
-| `targets[].priority` | integer | Optional; default `0`. Lower is tried first within the scope tier. |
+| `targets[].priority` | integer | Optional; default `0`. Lower is tried first. |
 | `targets[].enabled` | bool | Optional; default `true`. |
 | `keys[].token` | string | **Plaintext**; required. Hashed on import and never stored or echoed. |
 | `keys[].user` | string | Owner **name**; required and must resolve. |
@@ -2451,6 +2449,7 @@ reference that credential from `provider_models[].credential`.
 Imported target edges carry **no weight field** and cannot set `auto_created`; routing weights
 belong only to the owning service model's `routing_strategy_args` (see §3.11), and imported
 manual edges are stored with `auto_created=false`.
+Legacy `scope` / `scope_id` fields in imported entries are ignored.
 
 **Response**
 
@@ -2473,7 +2472,7 @@ manual edges are stored with `auto_created=false`.
   Auto-creation name clashes are `service_model` entries with `action=skipped` and a `message`
   (`auto service model skipped: name key already taken`).
 - `details[].ref` carries only non-sensitive identifiers — a name, `provider/model_id`,
-  `service_model→provider/model_id` (with an `@scope:scope_id` suffix for non-global edges), or
+  `service_model→provider/model_id`, or
   a token display prefix — never a token plaintext and never a secret value.
 
 A single failing entry is recorded and the rest continue; the request itself returns `200`.
@@ -2898,7 +2897,7 @@ existing decision / embedding mixed pools).
 | `id` | integer | Server-assigned. |
 | `kind` | string | Read-only. Always `"down"` on this resource (upstream model responses return `"up"`). |
 | `protocol_type` | string | Always the empty string for a `down` row (`protocol_type` carries the protocol value only on `up` rows). |
-| `mode` | string | Read-only model type derived from the protocol families of **direct `up` targets** in `ai_model_targets`; same value domain and rules as `GET /v1/models.mode` (priority image > embedding > rerank > decisions > chat; recursive `down` candidates are ignored; disabled flags and scope are **not applied as filters** — candidates are not excluded from derivation on those grounds). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
+| `mode` | string | Read-only model type derived from the protocol families of **direct `up` targets** in `ai_model_targets`; same value domain and rules as `GET /v1/models.mode` (priority image > embedding > rerank > decisions > chat; recursive `down` candidates are ignored; disabled flags are **not applied as filters** — candidates are not excluded from derivation on those grounds). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
 | `name` | string | Public name; echoed back to clients. `name_key` is derived from it. |
 | `name_key` | string | Read-only normalised match key (`name` lower-cased, trimmed, `/` and `:` → `-`), globally unique. The data plane matches only on it. |
 | `display_name` / `description` | string | Optional. |
@@ -2916,17 +2915,17 @@ existing decision / embedding mixed pools).
 | `id` | integer | Server-assigned. |
 | `service_model_id` | integer | Owning service model (`ai_model_targets.router_id`; must be a `down` row). |
 | `provider_model_id` | integer | Target `ai_model.id` (`ai_model_targets.upstream_id`); may be an `up` row or another `down` row (recursive routing). |
-| `scope` / `scope_id` | string / integer | `global` (default, scope_id `0`), `key`, `user` or `group`; unknown scope → `400`. |
-| `priority` | integer | Ordering hint within a scope tier; several edges may share a priority. |
+| `priority` | integer | Ordering hint; several edges may share a priority. |
 | `enabled` | bool | Edge-level switch. |
 | `auto_created` | bool | Read-only. `true` when the edge was created/maintained by the auto-creation flow; `false` for manually created edges. Not accepted on create/update (unknown JSON fields are ignored). |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 
-The edge uniqueness constraint is `(service_model_id, provider_model_id, scope, scope_id)` on
-`ai_model_targets(router_id, upstream_id, scope, scope_id)`: the
-same upstream cannot appear twice in the same scope tier. Across tiers it may.
+The edge uniqueness constraint is `(service_model_id, provider_model_id)` on
+`ai_model_targets(router_id, upstream_id, deleted_at)` (soft-deleted rows are excluded): the
+same upstream cannot appear twice for the same service model.
 Target edges carry **no weight**; routing weights live only in the owning service model's
 `routing_strategy_args` (see `simple-shuffle` below).
+Legacy `scope` / `scope_id` fields in create/update requests are ignored; responses no longer include them.
 
 The internal `auto_key` of an auto-created service model is **not** exposed by any endpoint;
 auto-created instances look like ordinary service models in the response.
@@ -2943,7 +2942,7 @@ auto-created instances look like ordinary service models in the response.
 | `GET /admin/service-models/strategies` | Available strategies and their config fields: `{"strategies": [...]}`. `503` when the data plane is not wired. |
 | `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
 | `GET /admin/service-models/{id}/targets` | List edges: `{"targets": [...]}`. |
-| `POST /admin/service-models/{id}/targets` | Create an edge: `{"provider_model_id", "scope", "scope_id", "priority", "enabled"}` → `201`. `provider_model_id` may reference an `up` row or another `down` row (`ai_model.id`). Duplicate four-tuple → `409 this upstream model is already a target in the same scope`; unknown `provider_model_id` → `400 upstream model N not found`. |
+| `POST /admin/service-models/{id}/targets` | Create an edge: `{"provider_model_id", "priority", "enabled"}` → `201`. `provider_model_id` may reference an `up` row or another `down` row (`ai_model.id`). Duplicate → `409 this upstream model is already a target`; unknown `provider_model_id` → `400 upstream model N not found`. Legacy `scope` / `scope_id` request fields are ignored. |
 | `PUT /admin/service-models/{id}/targets/{target_id}` | Partial update of an edge owned by service model `{id}`; a target belonging to another service model yields `404 target not found`. |
 | `DELETE /admin/service-models/{id}/targets/{target_id}` | Delete an edge: `204`. If the service model is auto-created (`auto_key` non-null) and removing this edge leaves it with zero targets and no other router targets it, the auto-created service model and its dependent rows are cascade-deleted in the same transaction. |
 
@@ -2958,7 +2957,7 @@ array field (see `keyword` below).
 **Validation.** Structural checks in the admin plane — name required, strategy required and
 registered (`400 unknown routing strategy: <name>`), `classification_frequency` one of
 `every_request` / `per_message` / `per_session` (`400 classification_frequency must be one of
-every_request, per_message, per_session`), capability values non-negative, scope legal — plus
+every_request, per_message, per_session`), capability values non-negative — plus
 the strategy's own validator (required, unknown and out-of-range fields) both run before
 writing, so a misconfigured service model is a `400` rather than a runtime surprise.
 `routing_strategy_args` is normalised by the strategy on write.
@@ -3115,8 +3114,8 @@ created service models have no `auto_key` and are never claimed by this flow.
 - **Defaults.** `display_name` = `<provider>/<model_name>` (upstream `model_id` when `model_name` is empty; truncated to 191 runes if longer),
   `enabled=true`, `routing_strategy=simple-shuffle`, `routing_strategy_args="{}"`; capability
   fields (`context_window`, `max_output_tokens`, `supports_image`, `effort_levels`) are copied
-  from the upstream model. The group's variants are attached as `global` / `scope_id=0` /
-  `priority=0` / `enabled=true` / `auto_created=true` target edges.
+  from the upstream model. The group's variants are attached as `priority=0` /
+  `enabled=true` / `auto_created=true` target edges.
 - **Manual instances win.** If the computed `name_key` already belongs to a manual service
   model (or another instance), the ensure step does **not** take over, rename, modify or attach
   edges to it: it is skipped and a warning is logged. The provider-model / group / variant
