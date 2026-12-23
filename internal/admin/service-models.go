@@ -99,6 +99,7 @@ type serviceModelResponse struct {
 	MaxOutputTokens         int      `json:"max_output_tokens"`
 	SupportsImage           bool     `json:"supports_image"`
 	EffortLevels            []string `json:"effort_levels"`
+	Aliases                 []string `json:"aliases"`
 	CreatedAt               string   `json:"created_at"`
 	UpdatedAt               string   `json:"updated_at"`
 }
@@ -116,6 +117,7 @@ type serviceModelCreateRequest struct {
 	MaxOutputTokens         *int      `json:"max_output_tokens"`
 	SupportsImage           *bool     `json:"supports_image"`
 	EffortLevels            *[]string `json:"effort_levels"`
+	Aliases                 []string  `json:"aliases"`
 }
 
 // serviceModelUpdateRequest 是局部更新请求；nil 字段表示不变。
@@ -131,6 +133,7 @@ type serviceModelUpdateRequest struct {
 	MaxOutputTokens         *int      `json:"max_output_tokens"`
 	SupportsImage           *bool     `json:"supports_image"`
 	EffortLevels            *[]string `json:"effort_levels"`
+	Aliases                 *[]string `json:"aliases"`
 }
 
 // serviceModelTargetResponse 是关联边的对外表示。
@@ -199,6 +202,7 @@ func toServiceModelResponse(m *model.AIModel) serviceModelResponse {
 		MaxOutputTokens:         m.MaxOutputTokens,
 		SupportsImage:           m.SupportsImage,
 		EffortLevels:            model.SplitEffortLevels(m.EffortLevels),
+		Aliases:                 model.ParseServiceModelAliases(m.Aliases),
 		CreatedAt:               m.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:               m.UpdatedAt.UTC().Format(time.RFC3339),
 	}
@@ -302,6 +306,7 @@ func handleCreateServiceModel(store *model.Store) http.HandlerFunc {
 			}
 			m.EffortLevels = model.JoinEffortLevels(*req.EffortLevels)
 		}
+		m.Aliases = model.EncodeServiceModelAliases(req.Aliases)
 		if !validateServiceModelFields(w, r, m) {
 			return
 		}
@@ -392,8 +397,15 @@ func handleUpdateServiceModel(store *model.Store) http.HandlerFunc {
 			merged.EffortLevels = model.JoinEffortLevels(*req.EffortLevels)
 			fields["effort_levels"] = merged.EffortLevels
 		}
+		if req.Aliases != nil {
+			merged.Aliases = model.EncodeServiceModelAliases(*req.Aliases)
+		}
 		if !validateServiceModelFields(w, r, &merged) {
 			return
+		}
+		// 校验已就地规范化别名：写库字段必须是编码后的存储值。
+		if req.Aliases != nil {
+			fields["aliases"] = merged.Aliases
 		}
 		msg, err := validateDecisionRouteTargets(r.Context(), store, id, merged.RoutingStrategyArgs)
 		if err != nil {
@@ -709,6 +721,7 @@ func serviceModelCreateAuditChanges(m *model.AIModel) []auditChange {
 		{Field: "max_output_tokens", Before: nil, After: m.MaxOutputTokens},
 		{Field: "supports_image", Before: nil, After: m.SupportsImage},
 		{Field: "effort_levels", Before: nil, After: model.SplitEffortLevels(m.EffortLevels)},
+		{Field: "aliases", Before: nil, After: model.ParseServiceModelAliases(m.Aliases)},
 	}
 }
 
@@ -717,7 +730,7 @@ func serviceModelUpdateAuditChanges(before, after *model.AIModel) []auditChange 
 	if before == nil || after == nil {
 		return nil
 	}
-	changes := make([]auditChange, 0, 11)
+	changes := make([]auditChange, 0, 12)
 	add := func(field string, b, a any, changed bool) {
 		if changed {
 			changes = append(changes, auditChange{Field: field, Before: b, After: a})
@@ -742,6 +755,9 @@ func serviceModelUpdateAuditChanges(before, after *model.AIModel) []auditChange 
 	beforeEffort := model.SplitEffortLevels(before.EffortLevels)
 	afterEffort := model.SplitEffortLevels(after.EffortLevels)
 	add("effort_levels", beforeEffort, afterEffort, !slices.Equal(beforeEffort, afterEffort))
+	beforeAliases := model.ParseServiceModelAliases(before.Aliases)
+	afterAliases := model.ParseServiceModelAliases(after.Aliases)
+	add("aliases", beforeAliases, afterAliases, !slices.Equal(beforeAliases, afterAliases))
 	return changes
 }
 
@@ -878,6 +894,12 @@ func validateServiceModelFields(w http.ResponseWriter, r *http.Request, m *model
 // 返回英文错误文案，空串表示通过。管理面端点与导入（POST /admin/import）共用本函数，
 // 避免两条写路径的校验口径漂移。
 func applyServiceModelValidation(ctx context.Context, m *model.AIModel) string {
+	// 别名统一在写路径入口规范化：管理面 POST/PUT 与导入共用本函数，避免口径漂移。
+	aliases, err := model.NormalizeServiceModelAliases(model.ParseServiceModelAliases(m.Aliases))
+	if err != nil {
+		return err.Error()
+	}
+	m.Aliases = model.EncodeServiceModelAliases(aliases)
 	if m.ClassificationFrequency == "" {
 		// 缺省按 every_request 落库（列默认值同口径）。
 		m.ClassificationFrequency = model.ClassificationFrequencyEveryRequest
@@ -937,11 +959,20 @@ func writeServiceModelError(w http.ResponseWriter, err error) {
 		httpx.WriteError(w, http.StatusConflict, "a service model with the same name already exists")
 	case model.IsNotFound(err):
 		httpx.WriteError(w, http.StatusNotFound, "service model not found")
+	case errors.Is(err, model.ErrServiceModelConflict):
+		// 冲突错误同时是 ValidationError；只回清洗后的英文冲突原因。
+		httpx.WriteError(w, http.StatusBadRequest, cleanServiceModelConflict(err))
 	case model.IsValidationError(err):
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 	default:
 		writeInternalError(w, err)
 	}
+}
+
+// cleanServiceModelConflict 去掉冲突错误冗余的内部哨兵后缀，只保留英文冲突原因。
+// 管理面错误响应与导入明细（真实导入与 dry-run）共用同一份文案口径。
+func cleanServiceModelConflict(err error) string {
+	return strings.TrimSuffix(err.Error(), ": "+model.ErrServiceModelConflict.Error())
 }
 
 // writeServiceModelTargetError 把关联边的 model 层错误映射成 HTTP 响应。

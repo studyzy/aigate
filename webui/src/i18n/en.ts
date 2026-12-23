@@ -69,6 +69,8 @@ export const en = {
   "serviceModels.displayName": "Display name",
   "serviceModels.displayNameHint": "Shown in the console only; callers never see it.",
   "serviceModels.description": "Description",
+  "serviceModels.aliases": "Aliases",
+  "serviceModels.aliasesHint": "Alternative model names callers can use instead of the public name; separate multiple aliases with commas.",
   "serviceModels.enabled": "Enabled",
   "serviceModels.strategy": "Routing strategy",
   "serviceModels.classificationFrequency": "Routing decision frequency",

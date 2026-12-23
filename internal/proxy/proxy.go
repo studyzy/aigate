@@ -1074,7 +1074,13 @@ func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
 		if m.Name == "" {
 			continue
 		}
-		data = append(data, modelEntry(m.Name, created, m, provider.ModeForProtocols(protocols[m.ID])))
+		mode := provider.ModeForProtocols(protocols[m.ID])
+		data = append(data, modelEntry(m.Name, created, m, mode))
+		// 别名作为独立模型项下发：id 取别名原文，其余字段与规范名条目一致。
+		// 追加在可见性/启用状态过滤后的同一循环里，避免另行引入可见性语义。
+		for _, alias := range model.ParseServiceModelAliases(m.Aliases) {
+			data = append(data, modelEntry(alias, created, m, mode))
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
 }

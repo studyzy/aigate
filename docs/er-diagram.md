@@ -158,6 +158,7 @@ erDiagram
         varchar name_key "下游模型归一化匹配键"
         varchar display_name "下游展示名"
         varchar description "描述"
+        text aliases "下游模型全局别名(JSON数组)"
         varchar routing_strategy "路由策略"
         text routing_strategy_args "路由策略参数(JSON)"
         varchar classification_frequency "路由判定频率(every_request/per_message/per_session)"

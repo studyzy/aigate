@@ -37,6 +37,7 @@ const SERVICE_MODEL: ServiceModel = {
   max_output_tokens: 0,
   supports_image: false,
   effort_levels: [],
+  aliases: [],
   created_at: "",
   updated_at: "",
 };
@@ -329,6 +330,41 @@ describe("service model page", () => {
       // 编辑抽屉只管模型自身信息与能力：不能携带策略字段覆盖路由配置。
       expect(body).not.toHaveProperty("routing_strategy");
       expect(body).not.toHaveProperty("routing_strategy_args");
+    });
+  });
+
+  it("submits comma-separated aliases when creating a model service", async () => {
+    renderPage();
+    const dialog = await openNewDrawer();
+    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-aliases" } });
+    fireEvent.change(within(dialog).getByTestId("service-model-aliases"), {
+      target: { value: "legacy, v1/x" },
+    });
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+
+    await waitFor(() => {
+      const body = callBodies("/admin/service-models", "POST")[0];
+      expect(body).toBeTruthy();
+      expect(body?.aliases).toEqual(["legacy", "v1/x"]);
+    });
+  });
+
+  it("prefills existing aliases in the edit drawer and PUTs the edited array", async () => {
+    SERVICE_MODELS = [{ ...SERVICE_MODEL, aliases: ["legacy", "v1/x"] }];
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit model service" });
+
+    const aliases = within(dialog).getByTestId("service-model-aliases") as HTMLInputElement;
+    expect(aliases.value).toBe("legacy, v1/x");
+    // 逗号与空格是草稿原文：解析时去空白、丢空项，顺序原样保留。
+    fireEvent.change(aliases, { target: { value: " v2 , , legacy " } });
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+
+    await waitFor(() => {
+      const puts = callBodies("/admin/service-models/5", "PUT");
+      expect(puts).toHaveLength(1);
+      expect(puts[0].aliases).toEqual(["v2", "legacy"]);
     });
   });
 

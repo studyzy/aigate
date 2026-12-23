@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS `ai_model` (
     `name_key`            VARCHAR(191)    NOT NULL DEFAULT '',
     `display_name`        VARCHAR(191)    NOT NULL DEFAULT '',
     `description`         VARCHAR(512)    NOT NULL DEFAULT '',
+    `aliases`             TEXT            NOT NULL,
     `routing_strategy`    VARCHAR(32)     NOT NULL DEFAULT '',
     -- routing_strategy_args: strategy-private JSON; capability columns are display-only
     `routing_strategy_args` TEXT          NOT NULL,

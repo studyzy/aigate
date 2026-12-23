@@ -88,7 +88,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `model` | string | **是** | 目标模型。必须非空，且解析到该密钥绑定的下游服务模型（`model_type='down'` 的 `ai_model.name_key`）（见解析规则）。 |
+| `model` | string | **是** | 目标模型。必须非空，且解析到该密钥绑定的下游服务模型（`model_type='down'` 行的 `ai_model.name_key` 或全局别名）（见解析规则）。 |
 | `stream` | bool | 否 | 为 `true` 时走 SSE 流式。 |
 | `max_tokens` | integer | 否 | 当密钥 `max_tokens` 上限 `> 0` 时被截断至该上限。 |
 | `max_completion_tokens` | integer | 否 | 同样受上限截断。 |
@@ -106,15 +106,16 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 
 **模型解析规则**
 
-请求给出的是**下游服务模型**名（`model_type='down'` 的 `ai_model` 行），不是上游行。下游名的 `name_key`
-（`name` 小写、去空白、`/` `:` 归一为 `-`）是唯一匹配键：大小写与 `/`/`:`/`-` 差异都被归一吸收，
-**没有** `provider/model_id` 前缀消歧。
+请求给出的是**下游服务模型**名（`model_type='down'` 的 `ai_model` 行），不是上游行。解析先按下游名的
+`name_key`（`name` 小写、去空白、`/` `:` 归一为 `-`）精确匹配；未命中时再按同一归一化口径匹配
+某条未软删下游模型的全局别名（`aliases`，见 §3.11）。大小写与 `/`/`:`/`-` 差异都被归一吸收，
+规范名优先，命中别名与直接使用规范名完全等价，**没有** `provider/model_id` 前缀消歧。
 
 | 客户端 `model` | 结果 |
 |----------------|------|
 | 缺失或空串 | `400 model is required`。没有默认（primary）模型。 |
 | 命中一个**已绑定**且启用的下游服务模型，且其候选集非空 | 由该下游名的路由策略（`routing_strategy` / `routing_strategy_args`）选出候选上游并转发。实际选中的上游见 `X-AIGate-Routed-Model`。 |
-| 没有该 `name_key` 的下游服务模型（未知或已停用） | `400 unknown model`。 |
+| 没有该 `name_key` 或归一化别名的下游服务模型（未知或已停用） | `400 unknown model`。 |
 | 下游名存在，但该密钥未绑定它 | `400 model not allowed for this key`。 |
 | 已绑定，但候选集为空（全部上游停用/不可用） | `400 no available upstream model for this model`。 |
 
@@ -151,8 +152,9 @@ levels）时返回 `400 routing depth limit exceeded`。递归跳转同样使用
 | `X-AIGate-Routed-Model` | 实际服务的上游 `model_id`。 |
 | `X-AIGate-Fallback-Model` | 仅在 fallback 到另一候选成功时出现，携带该候选的上游 `model_id`；`X-AIGate-Routed-Model` 同步更新为最终目标。 |
 
-响应体**回显客户端请求的下游名**（请求的 `down` 行的 `ai_model.name`），绝不携带上游 `model_id`。
-`response_states.request_model`、webhook 事件与 `GET /v1/models` 同一回显口径（见 §2 `/v1/models`）。
+响应体**回显解析到的下游服务模型规范名**（`down` 行的 `ai_model.name`）：用别名请求时仍回显规范名，
+绝不携带上游 `model_id`。`response_states.request_model`、用量/计费、密钥绑定、限流与 webhook 事件
+同样按规范名记账；`GET /v1/models` 列出规范名及其别名条目（见 §2 `/v1/models`）。
 
 **自定义请求头透传**
 
@@ -216,7 +218,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 | 413 | `request body too large` | 请求体超过数据面上限（默认 200 MiB，`-max-request-body-mb`）；直接拒绝，不截断。 |
 | 400 | `invalid json body` | 请求体不是 JSON 对象。 |
 | 400 | `model is required` | 缺少 `model` 字段或为空。 |
-| 400 | `unknown model` | 没有该 `name_key` 的启用下游服务模型（未知或已停用）。 |
+| 400 | `unknown model` | 没有该 `name_key` 或归一化别名的启用下游服务模型（未知或已停用）。 |
 | 400 | `model not allowed for this key` | 下游名存在且启用，但该密钥未绑定它。 |
 | 400 | `no available upstream model for this model` | 无可用候选（如全部上游停用）。 |
 | 400 | `routing strategy is not available` | 下游名的 `routing_strategy` 未注册（配置错误）。 |
@@ -402,7 +404,7 @@ curl http://127.0.0.1:8080/v1/messages \
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `object` | string | 恒为 `"list"`。 |
-| `data[].id` | string | **下游服务模型 `name`**（客户端传的 `model` 同名）。 |
+| `data[].id` | string | **下游服务模型规范名 `name`**，或该模型的一个全局别名（别名各自作为独立条目，`id` 为别名原文）。`id` 可直接作为请求 `model` 使用。 |
 | `data[].object` | string | 恒为 `"model"`。 |
 | `data[].created` | integer | 请求时刻的 Unix 秒（非存储时间戳）。 |
 | `data[].owned_by` | string | 恒为 `"aigate"`。 |
@@ -420,7 +422,8 @@ curl http://127.0.0.1:8080/v1/messages \
 | `data[].effort.supported_levels` | string[] | `effort_levels` 去掉 `none`；未配置、或只配了 `none`（过滤后无可下发档位）时省略。 |
 | `data[].supported_reasoning_levels` / `data[].reasoning.supported_efforts` | string[] | `effort_levels` 去掉 `minimal`（保留 `none` 作为关闭开关）；未配置或过滤后无档位时省略。 |
 
-只返回该密钥绑定的**启用**下游服务模型，每个以其 `name` 出现一次；不再注入合成的 `auto` 项。
+只返回该密钥绑定的**启用**下游服务模型，每个以其规范名 `name` 出现一次，并为其每个全局别名再追加一个
+独立条目（`id` 为别名，能力字段与 `mode` 和规范名条目一致）；不再注入合成的 `auto` 项。
 持有通配绑定（`service_model_id: 0`）的密钥列出全部已启用下游服务模型（含以后新增的）。
 
 **从 `max_input_tokens` 是真实输入上限的上游拉取时**，该数字会被当作上下文窗口，
@@ -2388,6 +2391,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 | `service_models[].routing_strategy` | string | 必填；必须是已注册策略（见 `GET /admin/service-models/strategies`）。 |
 | `service_models[].routing_strategy_args` | string | 策略私有配置 JSON；校验与规范化同 `POST /admin/service-models`。 |
 | `service_models[].classification_frequency` | string | 可选；`every_request`（默认）、`per_message` 或 `per_session`，校验同 `POST /admin/service-models`。 |
+| `service_models[].aliases` | array | 可选全局别名；校验同 `POST /admin/service-models`（见 §3.11）。导入引用键仍是规范名 `name`。 |
 | `service_models[].context_window` / `max_output_tokens` / `supports_image` / `effort_levels` | integer / integer / bool / array | 可选能力声明；仅供 `/v1/models` 展示，不参与网关强制。 |
 | `targets[].service_model` | string | 下游**名**；必填且必须能解析。 |
 | `targets[].provider` / `model_id` | string | 上游模型引用；必填且必须解析到库中/本次计划的上游行（`model_type='up'` 的 `ai_model`）。 |
@@ -2805,14 +2809,27 @@ chat。管理面不做强制校验。
 | `protocol_type` | string | `down` 行恒为空串（协议值只出现在 `up` 行）。 |
 | `mode` | string | 只读模型类型，由沿候选边递归收集到的叶子 `up` 行协议族派生，取值与口径同 `GET /v1/models` 的 `mode`（优先级 image > embedding > rerank > decisions > chat；不过滤 disabled）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `name` | string | 公开名；回显给客户端。`name_key` 由它派生。 |
-| `name_key` | string | 只读归一化匹配键（`name` 小写、去空白、`/` `:` → `-`），全局唯一。数据面只按它匹配。 |
+| `name_key` | string | 只读归一化匹配键（`name` 小写、去空白、`/` `:` → `-`），全局唯一。数据面先按它精确匹配，未命中再按归一化别名匹配（见下文「全局别名」）。 |
 | `display_name` / `description` | string | 可选。 |
+| `aliases` | string[] | 全局别名（`down` 行专用，库内为 JSON 字符串数组）；未配置时返回空数组。解析与校验见下文「全局别名」。 |
 | `enabled` | bool | 停用的服务模型解析为 `unknown model`。 |
 | `routing_strategy` | string | 已注册策略名：`decision`、`llm`、`keyword`、`simple-shuffle`、`least-busy`、`latency-based`、`usage-based` 或 `cost-based`。 |
 | `routing_strategy_args` | string | 策略私有配置 JSON 字符串。写入时由策略解析、校验并规范化；未知字段会被拒绝。各策略接受的字段见下文「策略」。 |
 | `classification_frequency` | string | 同一会话内策略的判定频率：`every_request`（默认）、`per_message` 或 `per_session`，见下文「路由决策频率」。空值/未知值按 `every_request`。 |
 | `context_window` / `max_output_tokens` / `supports_image` / `effort_levels` | int / int / bool / string[] | 能力声明，仅由 `/v1/models` 展示，不参与强制。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
+
+**全局别名。** `aliases` 是该下游模型的全局备用可调用名。数据面解析请求 `model` 时先按规范名
+`name_key` 精确匹配，未命中再按同一归一化口径（小写、trim、`/` `:` → `-`）匹配某条未软删下游模型的
+别名；命中后与直接使用规范名完全等价：路由候选、密钥绑定与密钥级模型限流、配额按规范名
+`name` 生效，用量/计费也按规范名 `name` 记账，响应体 `model` 回写规范名；请求日志 `model`
+记录客户端发送的原始名字（别名或规范名），故 `GET /admin/request-logs?model=<规范名>` 无法命中别名请求。
+停用的模型命中别名仍按 `unknown model` 处理。
+规范名与别名共用命名空间：空别名、超过 191 rune、归一化后重复，或与任何未软删下游模型
+（含停用模型）的规范名/别名冲突，均返回 `400`（英文错误文案）；`POST` / `PUT` / 导入同口径，
+`PUT` 省略 `aliases` 表示不变，`[]` 清空。`GET /v1/models` 除规范名外，为对密钥可见且已启用的模型
+把每个别名作为独立条目下发（`id` 为别名，能力字段与 `mode` 同规范名条目）。别名不作为引用键：
+导入关联边、密钥级模型限流映射仍按规范名 `name` 引用下游模型。
 
 **关联边对象**
 
@@ -2840,9 +2857,9 @@ chat。管理面不做强制校验。
 | 路由 | 说明 |
 |------|------|
 | `GET /admin/service-models` | 列出服务模型：`{"service_models": [...]}`。 |
-| `POST /admin/service-models` | 新建：`{"name", "display_name", "description", "enabled", "routing_strategy", "routing_strategy_args", "classification_frequency", "context_window", "max_output_tokens", "supports_image", "effort_levels"}` → `201`。`enabled` 缺省为 `true`，`classification_frequency` 缺省为 `every_request`。`name_key` 重复 → `409 a service model with the same name already exists`。 |
+| `POST /admin/service-models` | 新建：`{"name", "display_name", "description", "enabled", "routing_strategy", "routing_strategy_args", "classification_frequency", "context_window", "max_output_tokens", "supports_image", "effort_levels", "aliases"}` → `201`。`aliases` 可选（`string[]`，缺省为空数组）；`enabled` 缺省为 `true`，`classification_frequency` 缺省为 `every_request`。`name_key` 重复 → `409 a service model with the same name already exists`；别名非法或冲突 → `400`（见上文「全局别名」）。 |
 | `GET /admin/service-models/{id}` | 读取单个服务模型。 |
-| `PUT /admin/service-models/{id}` | 局部更新；未出现字段不变。策略配置重新校验，规范化结果写回。 |
+| `PUT /admin/service-models/{id}` | 局部更新；未出现字段不变。`aliases` 省略不变、`[]` 清空，非法或冲突返回 `400`（见上文「全局别名」）。策略配置重新校验，规范化结果写回。 |
 | `DELETE /admin/service-models/{id}` | 删除：`204`。同一事务内清掉它的关联边、密钥绑定与 `guardrail_bindings.scope=model` 绑定。 |
 | `GET /admin/service-models/strategies` | 可用策略及其配置字段：`{"strategies": [...]}`。数据面未装配时返回 `503`。 |
 | `POST /admin/service-models/{id}/preview` | 用一个真实密钥跑一次该服务模型的策略判断，不发出转发请求：`{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`。`cause` 为 `single_candidate` / `short_circuit` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` 之一（`first_candidate`：策略未给出可用结论时按 `(priority, upstream_id)` 取首个候选；`llm_classifier`：`decision` 判定命中某个层级并在该层级池中选出候选；`tier_fallback`：`decision` 判定命中未知层级或该层级池为空，改用回退层级池；`default_model`：`decision` 判定调用失败或回退层级池也为空，改用配置的默认模型；`short_circuit`：`decision` 跳过判定调用，在最低层模型池中选候选，最低层池为空时改取回退层级池；`detail.tier` 在 `llm_classifier`、`tier_fallback` 与 `short_circuit` 时给出所选层级 `id`（`default_model` 不带该字段）；`llm_route`：`llm` 策略的 chat 模型选出了候选；`keyword_match`：`keyword` 策略命中规则，`detail.keyword` 为规则原始大小写关键字；`keyword_no_match`：`keyword` 策略无命中，回退候选序首个；`non-chat request`：非 chat 且无 `LatestAsk` 的请求（如嵌入/生图/重排），`decision` / `llm` 策略跳过判定模型、直接返回首个已定价候选，`keyword` 走无命中路径）。`decision` / `llm` 策略会真实调用对应判定模型（`decision` 调决策模型，`llm` 调配置的 chat 模型）。注意：Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再因无 messages 被跳过，`decision` / `llm` / `keyword` 都按最新人类输入正常判定。 |
@@ -2861,7 +2878,8 @@ chat。管理面不做强制校验。
 **校验。** 管理面做结构性校验——名称必填、策略必填且已注册（`400 unknown routing strategy: <名>`）、
 `classification_frequency` 为 `every_request` / `per_message` / `per_session` 之一
 （`400 classification_frequency must be one of every_request, per_message, per_session`）、
-能力取值非负——再加上策略自身的校验器（必填、未知与越界字段）；两者都在写库前执行，
+能力取值非负，以及 `aliases` 的合法性与命名空间冲突（见上文「全局别名」）——再加上策略自身的校验器
+（必填、未知与越界字段）；两者都在写库前执行，
 因此配错的服务模型是 `400`，而不是运行期意外。`routing_strategy_args` 由策略在写入时规范化。
 `decision` 配置还会交叉校验该服务模型的关联边：每条启用边都必须标注已定义层级 `id`，且非 0 的
 `default_model_id` 必须匹配某条边的上游 ID（见上文「关联边对象」）；导入路径执行同一套校验。

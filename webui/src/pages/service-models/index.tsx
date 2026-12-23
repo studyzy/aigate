@@ -284,6 +284,14 @@ function parsePriority(raw: string): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
+/** parseAliases 把逗号分隔文本拆成别名数组：去空白、丢空项，保留顺序不去重（重复项由后端校验）。 */
+function parseAliases(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((alias) => alias.trim())
+    .filter((alias) => alias !== "");
+}
+
 function emptyForm(strategies: RouterStrategy[], category: StrategyCategory): ServiceModelInput {
   const strategy = defaultStrategy(strategies, category);
   return {
@@ -291,6 +299,7 @@ function emptyForm(strategies: RouterStrategy[], category: StrategyCategory): Se
     display_name: "",
     description: "",
     enabled: true,
+    aliases: [],
     routing_strategy: strategy?.name ?? "",
     routing_strategy_args: JSON.stringify(defaultConfig(strategy)),
     classification_frequency: "every_request",
@@ -307,6 +316,7 @@ function formFrom(model: ServiceModel): ServiceModelInput {
     display_name: model.display_name,
     description: model.description,
     enabled: model.enabled,
+    aliases: model.aliases ?? [],
     routing_strategy: model.routing_strategy,
     routing_strategy_args: model.routing_strategy_args,
     classification_frequency: model.classification_frequency,
@@ -784,6 +794,25 @@ function RequiredStrategyHint({
   );
 }
 
+/** AliasField 用本地草稿承接逗号分隔文本，变更时把解析后的别名数组同步回表单。 */
+function AliasField({ aliases, onChange }: { aliases: string[]; onChange: (next: string[]) => void }) {
+  const { t } = useI18n();
+  // 草稿保留用户键入的逗号与空格：受控值不能直接回写解析结果，否则敲不出分隔符。
+  const [draft, setDraft] = useState(() => aliases.join(", "));
+  return (
+    <Field label={t("serviceModels.aliases")} hint={t("serviceModels.aliasesHint")}>
+      <Input
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          onChange(parseAliases(e.target.value));
+        }}
+        data-testid="service-model-aliases"
+      />
+    </Field>
+  );
+}
+
 /**
  * EditDrawer 只渲染模型自身信息与能力声明。
  *
@@ -821,6 +850,7 @@ function EditDrawer({
         display_name: form.display_name,
         description: form.description,
         enabled: form.enabled,
+        aliases: form.aliases ?? [],
         context_window: form.context_window,
         max_output_tokens: form.max_output_tokens,
         supports_image: form.supports_image,
@@ -877,6 +907,8 @@ function EditDrawer({
         <Field label={t("serviceModels.description")}>
           <Input value={form.description ?? ""} onChange={(e) => set("description", e.target.value)} />
         </Field>
+
+        <AliasField aliases={form.aliases ?? []} onChange={(next) => set("aliases", next)} />
 
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input
@@ -1193,6 +1225,8 @@ function NewServiceDrawer({
         <Field label={t("serviceModels.description")}>
           <Input value={form.description ?? ""} onChange={(e) => set("description", e.target.value)} />
         </Field>
+
+        <AliasField aliases={form.aliases ?? []} onChange={(next) => set("aliases", next)} />
 
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input
