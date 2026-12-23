@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-import type { ApiKey, ProviderModel, ServiceModel, UsageSummary, UsageSummaryRow, User } from "@/api/types";
+import type { ApiKey, Project, ProviderModel, ServiceModel, UsageSummary, UsageSummaryRow, User } from "@/api/types";
 import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { Card, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
@@ -46,6 +46,7 @@ export function DashboardPage() {
   });
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => api<{ keys: ApiKey[] }>("/admin/keys") });
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<{ users: User[] }>("/admin/users") });
+  const projects = useQuery({ queryKey: ["projects"], queryFn: () => api<{ projects: Project[] }>("/admin/projects") });
 
   const rows = summary.data?.rows ?? [];
   const totals = useMemo(
@@ -94,6 +95,12 @@ export function DashboardPage() {
     (users.data?.users ?? []).forEach((u) => map.set(u.id, u.username));
     return map;
   }, [users.data]);
+  const projectNameByID = useMemo(() => {
+    const map = new Map<number, string>();
+    (projects.data?.projects ?? []).forEach((p) => map.set(p.id, p.name));
+    return map;
+  }, [projects.data]);
+  const projectIDs = useMemo(() => new Set(projectNameByID.keys()), [projectNameByID]);
 
   const topModels = (byModel.data?.rows ?? [])
     .slice()
@@ -101,6 +108,12 @@ export function DashboardPage() {
     .slice(0, 5);
 
   const topUsers = (byUser.data?.rows ?? [])
+    .filter((row) => !projectIDs.has(row.user_id ?? 0))
+    .slice()
+    .sort((a, b) => b.total_tokens - a.total_tokens)
+    .slice(0, 5);
+  const topProjects = (byUser.data?.rows ?? [])
+    .filter((row) => projectIDs.has(row.user_id ?? 0))
     .slice()
     .sort((a, b) => b.total_tokens - a.total_tokens)
     .slice(0, 5);
@@ -111,9 +124,17 @@ export function DashboardPage() {
     (row) => (row.provider_model_id ?? 0) + ":" + (row.service_model_id ?? 0),
   );
 
-  const loading = summary.isLoading || models.isLoading || serviceModels.isLoading || keys.isLoading || users.isLoading;
+  const loading =
+    summary.isLoading || models.isLoading || serviceModels.isLoading || keys.isLoading || users.isLoading || projects.isLoading;
   const failed =
-    summary.error ?? byModel.error ?? byUser.error ?? models.error ?? serviceModels.error ?? keys.error ?? users.error;
+    summary.error ??
+    byModel.error ??
+    byUser.error ??
+    models.error ??
+    serviceModels.error ??
+    keys.error ??
+    users.error ??
+    projects.error;
 
   return (
     <section>
@@ -144,11 +165,12 @@ export function DashboardPage() {
         />
       ) : (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             <Card title={t("dashboard.requests")} value={formatNumber(totals.requests)} />
             <Card title={t("dashboard.tokens")} value={formatNumber(totals.tokens)} />
             <Card title={t("dashboard.models")} value={formatNumber(serviceModels.data?.service_models.length ?? 0)} />
             <Card title={t("dashboard.keys")} value={formatNumber(keys.data?.keys.length ?? 0)} />
+            <Card title={t("dashboard.projects")} value={formatNumber(projects.data?.projects.length ?? 0)} />
             {/* 本期花费：结算币金额在记账时已统一，按日期维度聚合可直接求和。 */}
             <Card
               title={t("dashboard.cost")}
@@ -204,6 +226,24 @@ export function DashboardPage() {
                     <li key={row.user_id} className="flex items-center justify-between py-2">
                       <span>
                         {userNameByID.get(row.user_id ?? 0) ?? t("dashboard.unnamedUser", { id: row.user_id ?? 0 })}
+                      </span>
+                      <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-line bg-surface p-4">
+              <h2 className="mb-3 text-sm font-medium text-slate-700">{t("dashboard.topProjects")}</h2>
+              {topProjects.length === 0 ? (
+                <p className="text-sm text-slate-500">{t("common.empty")}</p>
+              ) : (
+                <ul className="divide-y divide-line text-sm">
+                  {topProjects.map((row) => (
+                    <li key={row.user_id} className="flex items-center justify-between py-2">
+                      <span>
+                        {projectNameByID.get(row.user_id ?? 0) ?? t("dashboard.unnamedProject", { id: row.user_id ?? 0 })}
                       </span>
                       <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens)}</span>
                     </li>

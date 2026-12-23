@@ -42,6 +42,9 @@ const mockApi = vi.hoisted(() => {
     if (path === "/admin/users") {
       return Promise.resolve({ users: [{ id: 41, username: "alice" }] });
     }
+    if (path === "/admin/projects") {
+      return Promise.resolve({ projects: [{ id: 42, name: "beta-project" }] });
+    }
     if (path === "/admin/user-groups") {
       return Promise.resolve({ user_groups: [{ id: 51, name: "team-a" }] });
     }
@@ -129,11 +132,12 @@ const mockApi = vi.hoisted(() => {
         return Promise.resolve({
           group_by: "user",
           platform_currency: "CNY",
-          row_count: 1,
+          row_count: 2,
           coverage_start: "2026-12-01",
           totals: { request_count: 2, success_count: 2, failure_count: 0, prompt_tokens: 100, prompt_cache_read_tokens: 20, total_tokens: 120, cost_platform_nanos: "100000000" },
           rows: [
             { user_id: 41, request_count: 2, success_count: 2, failure_count: 0, prompt_tokens: 100, prompt_cache_read_tokens: 20, prompt_cache_write_tokens: 5, completion_tokens: 20, total_tokens: 120, latency_sum_ms: 200, timed_requests: 2, cost_platform_nanos: "100000000" },
+            { user_id: 42, request_count: 1, success_count: 1, failure_count: 0, prompt_tokens: 50, prompt_cache_read_tokens: 10, prompt_cache_write_tokens: 0, completion_tokens: 10, total_tokens: 60, latency_sum_ms: 100, timed_requests: 1, cost_platform_nanos: "50000000" },
           ],
         });
       }
@@ -426,5 +430,12 @@ describe("UsagePage dashboard", () => {
     expect(items[0].textContent).toContain("2");
     expect(items[1].textContent).toContain("502");
     expect(items[1].textContent).toContain("1");
+  });
+
+  it("labels project usage rows with the project name", async () => {
+    renderPage("/usage?tab=users");
+
+    expect(await screen.findByText("beta-project")).toBeTruthy();
+    expect(await screen.findByText("alice")).toBeTruthy();
   });
 });
