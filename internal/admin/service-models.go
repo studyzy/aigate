@@ -49,6 +49,8 @@ type RouterStrategies interface {
 	List() []dto.RouterStrategy
 	// ValidateConfig 校验并规范化配置；策略不存在时返回 ErrUnknownStrategy。
 	ValidateConfig(ctx context.Context, strategy, raw string) (json.RawMessage, error)
+	// DeriveTargets 返回策略配置派生的有序候选上游 ID；第二个返回值表示策略是否为派生策略。
+	DeriveTargets(ctx context.Context, strategy, raw string) ([]uint, bool, error)
 }
 
 // ErrUnknownStrategy 是 dto.ErrUnknownStrategy 的别名（单一哨兵，见 dto/routers.go）。

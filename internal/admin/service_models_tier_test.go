@@ -34,6 +34,12 @@ type tierTestStrategies struct{}
 
 func (tierTestStrategies) List() []dto.RouterStrategy { return nil }
 
+func (tierTestStrategies) DeriveTargets(
+	_ context.Context, _, _ string,
+) ([]uint, bool, error) {
+	return nil, false, nil
+}
+
 func (tierTestStrategies) ValidateConfig(
 	ctx context.Context, strategy, raw string,
 ) (json.RawMessage, error) {

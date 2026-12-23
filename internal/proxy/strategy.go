@@ -126,11 +126,12 @@ const (
 
 // StrategyDescriptor 是对外描述一种策略（管理面 GET /admin/service-models/strategies）。
 type StrategyDescriptor struct {
-	Name        string                `json:"name"`
-	Category    string                `json:"category"` // simple | auto
-	Title       string                `json:"title"`
-	Description string                `json:"description,omitempty"`
-	Fields      []StrategyConfigField `json:"fields"`
+	Name            string                `json:"name"`
+	Category        string                `json:"category"` // simple | auto
+	Title           string                `json:"title"`
+	Description     string                `json:"description,omitempty"`
+	CandidateSource string                `json:"candidate_source,omitempty"`
+	Fields          []StrategyConfigField `json:"fields"`
 }
 
 // Strategy 是一种路由派发策略。
@@ -143,6 +144,11 @@ type Strategy interface {
 	ValidateConfig(ctx context.Context, raw string) (json.RawMessage, error)
 	// Select 选出目标模型；返回 error 表示本策略无法给出结论，调用方按策略不变量兜底。
 	Select(ctx context.Context, cfg json.RawMessage, in RouteInput, deps StrategyDeps) (RouteResult, error)
+}
+
+// TargetDeriver 是可选接口：候选边由策略配置派生的策略实现它。
+type TargetDeriver interface {
+	DeriveTargets(cfg json.RawMessage) []uint
 }
 
 // RuntimeAware 标记需要读取运行态快照的策略。

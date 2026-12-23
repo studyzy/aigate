@@ -43,6 +43,13 @@ func TestAllBuiltInStrategiesRegistered(t *testing.T) {
 		if d.Category != category {
 			t.Errorf("strategy %q category = %q, want %q", d.Name, d.Category, category)
 		}
+		if d.Name == "keyword" {
+			if d.CandidateSource != "derived" {
+				t.Errorf("keyword candidate_source = %q, want derived", d.CandidateSource)
+			}
+		} else if d.CandidateSource != "" && d.CandidateSource != "manual" {
+			t.Errorf("strategy %q candidate_source = %q, want empty or manual", d.Name, d.CandidateSource)
+		}
 		delete(want, d.Name)
 	}
 	if len(want) != 0 {

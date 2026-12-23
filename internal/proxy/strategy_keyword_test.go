@@ -314,3 +314,22 @@ func TestKeywordSelectIgnoresSystemPromptAndRequiresLatestAsk(t *testing.T) {
 		}
 	})
 }
+
+func TestKeywordStrategyDescribeCandidateSource(t *testing.T) {
+	d := keywordStrategy{}.Describe()
+	if d.CandidateSource != "derived" {
+		t.Fatalf("candidate_source = %q, want derived", d.CandidateSource)
+	}
+}
+
+func TestKeywordDeriveTargetsOrderAndDedupe(t *testing.T) {
+	cfg := json.RawMessage(`{"rules":[` +
+		`{"keywords":["a"],"provider_model_id":7},` +
+		`{"keywords":["b"],"provider_model_id":3},` +
+		`{"keywords":["c"],"provider_model_id":7},` +
+		`{"keywords":["d"],"provider_model_id":5}]}`)
+	got := keywordStrategy{}.DeriveTargets(cfg)
+	if len(got) != 3 || got[0] != 7 || got[1] != 3 || got[2] != 5 {
+		t.Fatalf("DeriveTargets = %v, want [7 3 5]", got)
+	}
+}

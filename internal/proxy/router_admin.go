@@ -41,11 +41,12 @@ func (h *Handler) List() []dto.RouterStrategy {
 			fields = append(fields, dto.RouterStrategyField(f))
 		}
 		out = append(out, dto.RouterStrategy{
-			Name:        d.Name,
-			Category:    d.Category,
-			Title:       d.Title,
-			Description: d.Description,
-			Fields:      fields,
+			Name:            d.Name,
+			Category:        d.Category,
+			Title:           d.Title,
+			Description:     d.Description,
+			CandidateSource: d.CandidateSource,
+			Fields:          fields,
 		})
 	}
 	return out
@@ -59,6 +60,20 @@ func (h *Handler) ValidateConfig(ctx context.Context, strategy, raw string) (jso
 		return nil, fmt.Errorf("%w: %s", dto.ErrUnknownStrategy, strategy)
 	}
 	return s.ValidateConfig(ctx, raw)
+}
+
+// DeriveTargets 实现 admin.RouterStrategies：返回策略配置派生的有序目标上游 ID。
+// 策略不存在时返回包装 dto.ErrUnknownStrategy 的错误；策略未实现 TargetDeriver 时返回 nil, false, nil。
+func (h *Handler) DeriveTargets(_ context.Context, strategy, raw string) ([]uint, bool, error) {
+	s, err := StrategyByName(strategy)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %s", dto.ErrUnknownStrategy, strategy)
+	}
+	d, ok := s.(TargetDeriver)
+	if !ok {
+		return nil, false, nil
+	}
+	return d.DeriveTargets(json.RawMessage(raw)), true, nil
 }
 
 // Preview 实现 admin.RouterPreviewer：对指定下游模型跑一次策略判断，不发出转发请求。

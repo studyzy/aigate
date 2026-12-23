@@ -93,6 +93,12 @@ func TestStrategyCatalogAndServiceModelValidationWithRealProxy(t *testing.T) {
 	if got := byName["simple-shuffle"].Category; got != "simple" {
 		t.Errorf("simple-shuffle.category = %q, want simple", got)
 	}
+	if got := byName["keyword"].CandidateSource; got != "derived" {
+		t.Errorf("keyword.candidate_source = %q, want derived", got)
+	}
+	if got := byName["simple-shuffle"].CandidateSource; got == "derived" {
+		t.Errorf("simple-shuffle.candidate_source = %q, want non-derived", got)
+	}
 
 	// llm 合法配置：201 且补齐默认值。
 	status, body = doRequest(t, srv, http.MethodPost, "/admin/service-models", token, map[string]any{

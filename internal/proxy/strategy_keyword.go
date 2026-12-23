@@ -29,6 +29,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"aigate/internal/dto"
 )
 
 // strategyKeyword 是关键字路由策略的名字。
@@ -56,9 +58,10 @@ func (keywordStrategy) Name() string { return strategyKeyword }
 // Describe 实现 Strategy：字段表驱动管理面与 WebUI 表单。
 func (keywordStrategy) Describe() StrategyDescriptor {
 	return StrategyDescriptor{
-		Name:     strategyKeyword,
-		Category: StrategyCategoryAuto,
-		Title:    "Keyword routing",
+		Name:            strategyKeyword,
+		Category:        StrategyCategoryAuto,
+		Title:           "Keyword routing",
+		CandidateSource: dto.CandidateSourceDerived,
 		Fields: []StrategyConfigField{
 			{Key: "rules", Type: "keyword_rules", Title: "Keyword rules",
 				Description: "Rules mapping keywords to candidate upstreams; evaluated against the latest human message.",
@@ -191,6 +194,24 @@ func (keywordStrategy) Select(_ context.Context, cfg json.RawMessage, in RouteIn
 		ProviderModelID: in.Candidates[0].ProviderModelID,
 		Cause:           "keyword_no_match",
 	}, nil
+}
+
+// DeriveTargets 按规则顺序返回去重后的目标上游 ID（首次出现为准）。
+func (keywordStrategy) DeriveTargets(cfg json.RawMessage) []uint {
+	c := parseKeywordConfig(cfg)
+	var out []uint
+	seen := make(map[uint]struct{}, len(c.Rules))
+	for _, r := range c.Rules {
+		if r.ProviderModelID == 0 {
+			continue
+		}
+		if _, dup := seen[r.ProviderModelID]; dup {
+			continue
+		}
+		seen[r.ProviderModelID] = struct{}{}
+		out = append(out, r.ProviderModelID)
+	}
+	return out
 }
 
 // matchKeywordForTarget 在规则里找指向 targetID 且命中的第一条规则的关键字（规则顺序靠前者优先）。

@@ -41,6 +41,12 @@ func (stubStrategies) List() []dto.RouterStrategy {
 	}}}
 }
 
+func (stubStrategies) DeriveTargets(
+	_ context.Context, _, _ string,
+) ([]uint, bool, error) {
+	return nil, false, nil
+}
+
 func (stubStrategies) ValidateConfig(ctx context.Context, strategy, raw string) (json.RawMessage, error) {
 	if strategy != "decision" {
 		return nil, errors.New("unknown routing strategy: " + strategy)
