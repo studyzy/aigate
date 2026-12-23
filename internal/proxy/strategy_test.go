@@ -113,22 +113,16 @@ func TestCandidatesForKindComplement(t *testing.T) {
 		}
 	}
 	decision := candidatesForKind(pool, KindDecision)
-	if len(decision) != 1 || decision[0].ProviderModelID != 2 {
-		t.Fatalf("decision candidates = %+v, want only the decision model", decision)
-	}
-	// down 候选在决策入口被丢弃（递归后内层候选集再按 kind 过滤）。
-	for _, c := range decision {
-		if c.IsDownstream {
-			t.Fatalf("down candidate leaked into decision candidates: %+v", decision)
-		}
+	if len(decision) != 2 || decision[0].ProviderModelID != 2 || !decision[1].IsDownstream {
+		t.Fatalf("decision candidates = %+v, want the decision model plus the down candidate", decision)
 	}
 	embedding := candidatesForKind(pool, KindEmbedding)
-	if len(embedding) != 1 || embedding[0].ProviderModelID != 5 {
-		t.Fatalf("embedding candidates = %+v, want only the embedding model", embedding)
+	if len(embedding) != 2 || embedding[0].ProviderModelID != 5 || !embedding[1].IsDownstream {
+		t.Fatalf("embedding candidates = %+v, want the embedding model plus the down candidate", embedding)
 	}
 	image := candidatesForKind(pool, KindImage)
-	if len(image) != 1 || image[0].ProviderModelID != 6 {
-		t.Fatalf("image candidates = %+v, want only the image model", image)
+	if len(image) != 2 || image[0].ProviderModelID != 6 || !image[1].IsDownstream {
+		t.Fatalf("image candidates = %+v, want the image model plus the down candidate", image)
 	}
 }
 

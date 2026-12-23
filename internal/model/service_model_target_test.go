@@ -198,6 +198,43 @@ func TestMatchTargetsStableOrder(t *testing.T) {
 	}
 }
 
+// TestAIModelTargetRejectsSelfReference 校验候选边不能指向自身：
+// 创建与更新都必须返回参数错误且不落库。
+func TestAIModelTargetRejectsSelfReference(t *testing.T) {
+	f := newMatchTargetsFixture(t)
+	self := &model.AIModelTarget{
+		RouterID: f.svc.ID, UpstreamID: f.svc.ID,
+		Enabled: true,
+	}
+	err := f.store.CreateAIModelTarget(testCtx(), self)
+	if err == nil {
+		t.Fatal("CreateAIModelTarget with self reference succeeded, want validation error")
+	}
+	if !model.IsValidationError(err) {
+		t.Fatalf("err = %v, want validation error", err)
+	}
+	if self.ID != 0 {
+		t.Errorf("self target ID = %d, want 0 (not persisted)", self.ID)
+	}
+
+	up := mustCreateRouteUpstream(t, f.store, "target-up", nil)
+	edge := mustCreateRouteTarget(t, f.store, f.svc.ID, up.ID, 0, true)
+	_, err = f.store.UpdateAIModelTarget(testCtx(), edge.ID, map[string]any{"upstream_id": f.svc.ID})
+	if err == nil {
+		t.Fatal("UpdateAIModelTarget to self succeeded, want validation error")
+	}
+	if !model.IsValidationError(err) {
+		t.Fatalf("update err = %v, want validation error", err)
+	}
+	got, lerr := f.store.GetAIModelTarget(testCtx(), edge.ID)
+	if lerr != nil {
+		t.Fatalf("GetAIModelTarget: %v", lerr)
+	}
+	if got.UpstreamID != up.ID {
+		t.Fatalf("upstream_id = %d, want unchanged %d", got.UpstreamID, up.ID)
+	}
+}
+
 // TestMatchTargetsJoinsUpstreamFields 候选必须带上游字段与边上的顺序元数据。
 func TestMatchTargetsJoinsUpstreamFields(t *testing.T) {
 	f := newMatchTargetsFixture(t)

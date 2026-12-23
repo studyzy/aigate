@@ -17,12 +17,54 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
 
 	"gorm.io/gorm"
 )
 
 // ErrNameKeyTaken 表示归一化后的下游名已被占用。
 var ErrNameKeyTaken = errors.New("service model name already taken")
+
+// fieldsUint 读取更新字段里的非负整数，兼容 JSON 解码常见的 float64/int 与数字字符串；
+// 非法类型、负数、非整数与越界值明确报错。
+func fieldsUint(v any, key string) (uint, error) {
+	var n uint64
+	switch x := v.(type) {
+	case uint:
+		n = uint64(x)
+	case uint64:
+		n = x
+	case int:
+		if x < 0 {
+			return 0, invalidInput("%s must be >= 0", key)
+		}
+		n = uint64(x)
+	case int64:
+		if x < 0 {
+			return 0, invalidInput("%s must be >= 0", key)
+		}
+		n = uint64(x)
+	case float64:
+		if x < 0 || x != math.Trunc(x) || x >= float64(^uint64(0)) {
+			return 0, invalidInput("invalid %s: expected a non-negative integer, got %v", key, x)
+		}
+		n = uint64(x)
+	case string:
+		u, err := strconv.ParseUint(strings.TrimSpace(x), 10, strconv.IntSize)
+		if err != nil {
+			return 0, invalidInput("invalid %s %q", key, x)
+		}
+		return uint(u), nil
+	default:
+		return 0, invalidInput("invalid %s: expected unsigned integer, got %T", key, v)
+	}
+	if uint64(uint(n)) != n {
+		return 0, invalidInput("%s is out of range", key)
+	}
+	return uint(n), nil
+}
 
 // NormalizeServiceModelName 归一化下游名：小写、trim、'/' 与 ':' 等价 '-'。
 // 与 name_key 的唯一性口径、数据面匹配口径完全一致。

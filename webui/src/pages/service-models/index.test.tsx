@@ -1506,4 +1506,84 @@ describe("service model page", () => {
     expect(within(modeCell).queryByText("Embedding")).toBeNull();
     expect(within(modeCell).queryByText("Decisions")).toBeNull();
   });
+  it("offers service models as upstream and excludes the current route", async () => {
+    SERVICE_MODELS = [
+      SERVICE_MODEL,
+      {
+        ...SERVICE_MODEL,
+        id: 8,
+        name: "child-route",
+        name_key: "child-route",
+        display_name: "Child Route",
+      },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-routing-5"));
+    const dialog = await screen.findByRole("dialog", { name: /Routing settings/ });
+    const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.querySelector('option[value="8"]')?.textContent).toBe("Child Route · Service model (#8)");
+    });
+    expect(select.querySelector('option[value="5"]')).toBeNull();
+  });
+
+  it("renders saved service-model targets with their display label", async () => {
+    SERVICE_MODELS = [
+      SERVICE_MODEL,
+      {
+        ...SERVICE_MODEL,
+        id: 8,
+        name: "child-route",
+        name_key: "child-route",
+        display_name: "Child Route",
+      },
+    ];
+    TARGETS = [{ ...TARGETS[0], id: 22, provider_model_id: 8 }];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-routing-5"));
+    const dialog = await screen.findByRole("dialog", { name: /Routing settings/ });
+    await waitFor(() => {
+      expect(within(dialog).getByTestId("target-provider-8").textContent).toContain(
+        "Child Route · Service model (#8)",
+      );
+    });
+  });
+
+  it("excludes the current route from weight targets", async () => {
+    SERVICE_MODELS = [
+      { ...SERVICE_MODEL, routing_strategy: "simple-shuffle" },
+      { ...SERVICE_MODEL, id: 8, name: "child-route", name_key: "child-route" },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-routing-5"));
+    const dialog = await screen.findByRole("dialog", { name: /Routing settings/ });
+    fireEvent.click(within(dialog).getByTestId("weights-add"));
+    const select = (await within(dialog).findByTestId("weights-provider-0")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.querySelector('option[value="8"]')).toBeTruthy();
+    });
+    expect(select.querySelector('option[value="5"]')).toBeNull();
+  });
+
+  it("offers service models as keyword-rule targets and excludes the current route", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "keyword",
+        routing_strategy_args:
+          '{"rules":[{"keywords":["alpha"],"provider_model_id":8}]}',
+      },
+      { ...SERVICE_MODEL, id: 8, name: "child-route", name_key: "child-route", display_name: "Child Route" },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    fireEvent.click(await screen.findByTestId("service-model-routing-5"));
+    const dialog = await screen.findByRole("dialog", { name: /Routing settings/ });
+    const select = (await within(dialog).findByTestId("keyword-rule-provider-0")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.querySelector('option[value="8"]')?.textContent).toBe("Child Route · Service model (#8)");
+    });
+    expect(select.querySelector('option[value="5"]')).toBeNull();
+  });
+
 });

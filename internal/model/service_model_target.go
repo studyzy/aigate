@@ -56,6 +56,9 @@ func (AIModelTarget) TableName() string { return "ai_model_targets" }
 // 存在性校验与插入在**同一事务**内：router 与 upstream 指向的行可能在并发删除，
 // 分开查会让插入绕过校验（同 CreateServiceModel 的写法）。
 func (s *Store) CreateAIModelTarget(ctx context.Context, t *AIModelTarget) error {
+	if t.RouterID == t.UpstreamID {
+		return invalidInput("upstream model cannot be the router itself")
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := ensureDownRouterExistsTx(tx, t.RouterID); err != nil {
 			return err
@@ -104,16 +107,27 @@ func (s *Store) GetAIModelTarget(ctx context.Context, id uint) (*AIModelTarget, 
 	return &t, nil
 }
 
-// UpdateAIModelTarget 按字段更新关联边。
+// UpdateAIModelTarget 按字段更新关联边；禁止把 upstream_id 改成路由自身。
 func (s *Store) UpdateAIModelTarget(
 	ctx context.Context,
 	id uint,
 	fields map[string]any,
 ) (*AIModelTarget, error) {
-	if _, err := s.GetAIModelTarget(ctx, id); err != nil {
+	existing, err := s.GetAIModelTarget(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	updates := copyUpdateFields(fields)
+	if v, ok := updates["upstream_id"]; ok {
+		upstreamID, err := fieldsUint(v, "upstream_id")
+		if err != nil {
+			return nil, err
+		}
+		if existing.RouterID == upstreamID {
+			return nil, invalidInput("upstream model cannot be the router itself")
+		}
+		updates["upstream_id"] = upstreamID
+	}
 	if len(updates) > 0 {
 		if err := s.db.WithContext(ctx).Model(&AIModelTarget{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 			return nil, fmt.Errorf("update ai model target: %w", err)
@@ -160,12 +174,12 @@ func (s *Store) ListAIModelTargets(ctx context.Context, routerID uint) ([]AIMode
 	return rows, nil
 }
 
-// ServiceModelProtocols 批量返回每个下游服务模型（down 行）候选上游的协议名集合
+// ServiceModelProtocols 批量返回每个下游服务模型（down 行）可见叶子上游的协议名集合
 // （展开多协议候选并去重，键为下游模型 ID，值为协议名）。
 //
-// 只沿 ai_model_targets 的一条边取 up 行的 protocol_type：down 候选（递归路由）不承载协议族，
-// 不计入；没有候选边或候选全部为 down 行的下游模型对应空切片（调用方按 chat 兜底）。
-// 一次查询完成，不按行 N+1。
+// 候选边可能指向另一条服务模型（down 行）：沿边逐层下钻直到 up 行，用叶子协议族决定
+// mode 与预览入口种类；环上的行只访问一次。没有叶子候选的下游模型不出现在结果中
+// （调用方按 chat 兜底）。
 // 软删过滤：手写 JOIN 不经过 GORM 的 deleted_at 注入，ON 子句里排除已软删的上游行。
 func (s *Store) ServiceModelProtocols(ctx context.Context, serviceModelIDs []uint) (map[uint][]string, error) {
 	out := make(map[uint][]string, len(serviceModelIDs))
@@ -174,29 +188,89 @@ func (s *Store) ServiceModelProtocols(ctx context.Context, serviceModelIDs []uin
 	}
 	type row struct {
 		RouterID     uint
+		UpstreamID   uint
+		ModelType    AIModelKind
 		ProtocolType ProtocolList
 	}
-	var rows []row
-	if err := s.db.WithContext(ctx).
-		Model(&AIModelTarget{}).
-		Joins("JOIN ai_model ON ai_model.id = ai_model_targets.upstream_id AND ai_model.deleted_at = '1970-01-01 00:00:00'").
-		Where("ai_model_targets.router_id IN ? AND ai_model.model_type = ?", serviceModelIDs, AIModelKindUp).
-		Select("ai_model_targets.router_id, ai_model.protocol_type").
-		Distinct().
-		Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("list service model protocols: %w", err)
-	}
-	seen := make(map[uint]map[string]bool, len(rows))
-	for _, r := range rows {
-		if seen[r.RouterID] == nil {
-			seen[r.RouterID] = make(map[string]bool)
+	adj := make(map[uint][]row)
+	expanded := make(map[uint]bool)
+	frontier := make([]uint, 0, len(serviceModelIDs))
+	for _, id := range serviceModelIDs {
+		if !expanded[id] {
+			frontier = append(frontier, id)
 		}
-		for _, p := range r.ProtocolType {
-			if p == "" || seen[r.RouterID][p] {
-				continue
+	}
+	for len(frontier) > 0 {
+		for _, id := range frontier {
+			expanded[id] = true
+		}
+		var rows []row
+		if err := s.db.WithContext(ctx).
+			Model(&AIModelTarget{}).
+			Joins("JOIN ai_model ON ai_model.id = ai_model_targets.upstream_id AND ai_model.deleted_at = '1970-01-01 00:00:00'").
+			Where("ai_model_targets.router_id IN ?", frontier).
+			Select("ai_model_targets.router_id, ai_model.id AS upstream_id, ai_model.model_type, ai_model.protocol_type").
+			Scan(&rows).Error; err != nil {
+			return nil, fmt.Errorf("list service model protocols: %w", err)
+		}
+		next := make([]uint, 0)
+		for _, r := range rows {
+			adj[r.RouterID] = append(adj[r.RouterID], r)
+			if r.ModelType == AIModelKindDown && !expanded[r.UpstreamID] {
+				next = append(next, r.UpstreamID)
 			}
-			seen[r.RouterID][p] = true
-			out[r.RouterID] = append(out[r.RouterID], p)
+		}
+		// dedupe next to avoid querying the same downstream twice
+		if len(next) > 1 {
+			uniq := next[:0]
+			seen := make(map[uint]bool, len(next))
+			for _, id := range next {
+				if !seen[id] {
+					seen[id] = true
+					uniq = append(uniq, id)
+				}
+			}
+			next = uniq
+		}
+		frontier = next
+	}
+	memo := make(map[uint][]string)
+	visiting := make(map[uint]bool)
+	var collect func(uint) []string
+	collect = func(id uint) []string {
+		if cached, ok := memo[id]; ok {
+			return cached
+		}
+		if visiting[id] {
+			return nil
+		}
+		visiting[id] = true
+		seen := make(map[string]bool)
+		var result []string
+		add := func(protocols []string) {
+			for _, p := range protocols {
+				if p == "" || seen[p] {
+					continue
+				}
+				seen[p] = true
+				result = append(result, p)
+			}
+		}
+		for _, r := range adj[id] {
+			switch r.ModelType {
+			case AIModelKindUp:
+				add(r.ProtocolType)
+			case AIModelKindDown:
+				add(collect(r.UpstreamID))
+			}
+		}
+		delete(visiting, id)
+		memo[id] = result
+		return result
+	}
+	for _, id := range serviceModelIDs {
+		if protocols := collect(id); len(protocols) > 0 {
+			out[id] = protocols
 		}
 	}
 	return out, nil

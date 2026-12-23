@@ -563,6 +563,7 @@ function StrategyEditor({
   onStrategyChange,
   onConfigChange,
   onFrequencyChange,
+  excludeServiceModelID,
 }: {
   strategies: RouterStrategy[];
   strategyName: string;
@@ -572,6 +573,7 @@ function StrategyEditor({
   onStrategyChange: (name: string) => void;
   onConfigChange: (next: Record<string, unknown>) => void;
   onFrequencyChange: (name: string) => void;
+  excludeServiceModelID?: number | null;
 }) {
   const { t } = useI18n();
   const activeStrategy = strategies.find((s) => s.name === strategyName);
@@ -643,6 +645,7 @@ function StrategyEditor({
               field={field}
               value={config[field.key]}
               onChange={(v) => onConfigChange({ ...config, [field.key]: v })}
+              excludeServiceModelID={excludeServiceModelID}
             />
           ))}
         </div>
@@ -860,39 +863,16 @@ function draftToTarget(row: TargetRowDraft, t: Translate): TargetDraft | string 
 function TargetDraftEditor({
   drafts,
   onChange,
+  excludeServiceModelID,
 }: {
   drafts: TargetDraft[];
   onChange: (next: TargetDraft[]) => void;
+  excludeServiceModelID?: number | null;
 }) {
   const { t } = useI18n();
   const [adding, setAdding] = useState<TargetRowDraft>(emptyTargetRow);
   const [error, setError] = useState("");
-
-  const providers = useQuery({
-    queryKey: ["provider-models"],
-    queryFn: () => api<{ models: ProviderModel[] }>("/admin/provider-models"),
-  });
-  const credentials = useQuery({
-    queryKey: ["credentials"],
-    queryFn: () => api<{ credentials: Credential[] }>("/admin/credentials"),
-  });
-  const credentialName = useMemo(() => {
-    const map = new Map<number, string>();
-    (credentials.data?.credentials ?? []).forEach((c) => map.set(c.id, c.name));
-    return map;
-  }, [credentials.data]);
-  const providerNames = useMemo(() => {
-    const map = new Map<number, string>();
-    (providers.data?.models ?? []).forEach((m) => map.set(m.id, m.model_name || m.model_id));
-    return map;
-  }, [providers.data]);
-  const providerCredentialName = useMemo(() => {
-    const map = new Map<number, string>();
-    (providers.data?.models ?? []).forEach((m) => {
-      map.set(m.id, m.credential_id > 0 ? credentialName.get(m.credential_id) ?? "" : t("provider.noCredential"));
-    });
-    return map;
-  }, [providers.data, credentialName, t]);
+  const catalog = useCandidateCatalog(excludeServiceModelID);
 
   function add() {
     const parsed = draftToTarget(adding, t);
@@ -919,10 +899,7 @@ function TargetDraftEditor({
               data-testid={"new-target-row-" + index}
             >
               <span className="min-w-0 truncate">
-                {(providerNames.get(draft.provider_model_id) ?? "—") +
-                  (providerCredentialName.get(draft.provider_model_id)
-                    ? " · " + providerCredentialName.get(draft.provider_model_id)
-                    : "") +
+                {(catalog.labelOf(draft.provider_model_id) ?? "—") +
                   " · " +
                   draft.priority}
               </span>
@@ -948,14 +925,11 @@ function TargetDraftEditor({
             onChange={(e) => setAdding({ ...adding, provider_model_id: Number(e.target.value) })}
           >
             <option value={0}>{t("common.select")}</option>
-            {(providers.data?.models ?? []).map((m) => {
-              const cred = providerCredentialName.get(m.id) ?? "";
-              return (
-                <option key={m.id} value={m.id}>
-                  {(m.model_name || m.model_id) + (cred ? " · " + cred : "") + " (#" + m.id + ")"}
-                </option>
-              );
-            })}
+            {catalog.choices.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
           </Select>
         </Field>
         <Field label={t("serviceModels.priority")}>
@@ -1125,11 +1099,12 @@ function NewServiceDrawer({
           onStrategyChange={switchStrategy}
           onConfigChange={setConfig}
           onFrequencyChange={(next) => set("classification_frequency", next)}
+          excludeServiceModelID={createdID}
         />
 
         <div className="border-t border-line pt-4">
           <div className="mb-2 text-sm font-medium text-slate-700">{t("serviceModels.candidates")}</div>
-          <TargetDraftEditor drafts={drafts} onChange={setDrafts} />
+          <TargetDraftEditor drafts={drafts} onChange={setDrafts} excludeServiceModelID={createdID} />
         </div>
 
         <div className="border-t border-line pt-4">
@@ -1265,6 +1240,60 @@ function useUpstreamCatalog() {
   return { models: providers.data?.models ?? [], credentialLabel, isLoading: providers.isLoading };
 }
 
+/** CandidateChoice 是「可作为上游」的统一下拉项：供应商 up 行与服务模型 down 行合并。 */
+interface CandidateChoice {
+  id: number;
+  label: string;
+}
+
+/**
+ * useCandidateCatalog 合并 /admin/provider-models 与 /admin/service-models 两个目录，
+ * 排除当前正在编辑的服务模型自身。up 行沿用「模型名 · 凭据 · (#id)」，down 行带「服务模型」标识。
+ */
+function useCandidateCatalog(excludeID?: number | null) {
+  const { t } = useI18n();
+  const providers = useQuery({
+    queryKey: ["provider-models"],
+    queryFn: () => api<{ models: ProviderModel[] }>("/admin/provider-models"),
+  });
+  const services = useQuery({
+    queryKey: ["service-models"],
+    queryFn: () => api<{ service_models: ServiceModel[] }>("/admin/service-models"),
+  });
+  const credentials = useQuery({
+    queryKey: ["credentials"],
+    queryFn: () => api<{ credentials: Credential[] }>("/admin/credentials"),
+  });
+  const all: CandidateChoice[] = useMemo(() => {
+    const credentialName = new Map<number, string>();
+    (credentials.data?.credentials ?? []).forEach((c) => credentialName.set(c.id, c.name));
+    const choices: CandidateChoice[] = [];
+    (providers.data?.models ?? []).forEach((m) => {
+      const credential =
+        m.credential_id > 0 ? (credentialName.get(m.credential_id) ?? "") : t("provider.noCredential");
+      choices.push({ id: m.id, label: upstreamLabel(m, credential) });
+    });
+    (services.data?.service_models ?? []).forEach((s) => {
+      choices.push({
+        id: s.id,
+        label: (s.display_name || s.name) + " · " + t("serviceModels.serviceModelTag") + " (#" + s.id + ")",
+      });
+    });
+    return choices;
+  }, [providers.data, services.data, credentials.data, t]);
+  const choices = useMemo(() => all.filter((c) => c.id !== excludeID), [all, excludeID]);
+  const labels = useMemo(() => {
+    const map = new Map<number, string>();
+    all.forEach((c) => map.set(c.id, c.label));
+    return map;
+  }, [all]);
+  return {
+    choices,
+    labelOf: (id: number) => labels.get(id),
+    isLoading: providers.isLoading || services.isLoading,
+  };
+}
+
 /** WeightRowDraft 是权重行草稿：weight 用字符串承接，清空输入框不会立刻塌成 0。 */
 type WeightRowDraft = { id: number; providerID: string; weight: string };
 
@@ -1312,12 +1341,14 @@ function rowsToWeights(rows: WeightRowDraft[]): Record<string, number> {
 function WeightsEditor({
   value,
   onChange,
+  excludeServiceModelID,
 }: {
   value: Record<string, number>;
   onChange: (next: Record<string, number>) => void;
+  excludeServiceModelID?: number | null;
 }) {
   const { t } = useI18n();
-  const catalog = useUpstreamCatalog();
+  const catalog = useCandidateCatalog(excludeServiceModelID);
   // 行草稿自身便是受控状态；只有 value 不是本组件最近一次提交的那份时（例如切换策略
   // 重置配置、抽屉重新打开）才按外部值重建行。不能按对象 keys 回显：JSON 对象的整数键
   // 会自动升序，"12" 在 "9" 前，按回显重建会把行顺序悄悄换掉。
@@ -1350,7 +1381,7 @@ function WeightsEditor({
       ) : (
         <div className="space-y-1">
           {rows.map((row, index) => {
-            const known = catalog.models.some((m) => String(m.id) === row.providerID);
+            const known = catalog.choices.some((m) => String(m.id) === row.providerID);
             return (
               <div
                 key={row.id}
@@ -1368,9 +1399,9 @@ function WeightsEditor({
                   {known || row.providerID === "" ? null : (
                     <option value={row.providerID}>#{row.providerID}</option>
                   )}
-                  {catalog.models.map((m) => (
+                  {catalog.choices.map((m) => (
                     <option key={m.id} value={String(m.id)}>
-                      {upstreamLabel(m, catalog.credentialLabel.get(m.id) ?? "")}
+                      {m.label}
                     </option>
                   ))}
                 </Select>
@@ -1472,12 +1503,14 @@ function rowsToKeywordRules(rows: KeywordRuleRow[]): KeywordRuleConfig[] {
 function KeywordRulesEditor({
   value,
   onChange,
+  excludeServiceModelID,
 }: {
   value: unknown;
   onChange: (next: unknown) => void;
+  excludeServiceModelID?: number | null;
 }) {
   const { t } = useI18n();
-  const catalog = useUpstreamCatalog();
+  const catalog = useCandidateCatalog(excludeServiceModelID);
   // 行草稿自身便是受控状态；只有 value 不是本组件最近一次提交的那份时（例如切换策略
   // 重置配置、抽屉重新打开）才按外部值重建行。不能按回显重建：输入 "refund, 退款" 时
   // 每敲一个字父组件都会回显，重写文本会吞掉逗号与空格。
@@ -1510,7 +1543,7 @@ function KeywordRulesEditor({
       ) : (
         <div className="space-y-1">
           {rows.map((row, index) => {
-            const known = catalog.models.some((m) => String(m.id) === row.providerID);
+            const known = catalog.choices.some((m) => String(m.id) === row.providerID);
             return (
               <div
                 key={row.id}
@@ -1536,9 +1569,9 @@ function KeywordRulesEditor({
                   {known || row.providerID === "" ? null : (
                     <option value={row.providerID}>#{row.providerID}</option>
                   )}
-                  {catalog.models.map((m) => (
+                  {catalog.choices.map((m) => (
                     <option key={m.id} value={String(m.id)}>
-                      {upstreamLabel(m, catalog.credentialLabel.get(m.id) ?? "")}
+                      {m.label}
                     </option>
                   ))}
                 </Select>
@@ -1620,11 +1653,13 @@ function StrategyFieldInput({
   field,
   value,
   onChange,
+  excludeServiceModelID,
 }: {
   strategyName: string;
   field: RouterStrategyField;
   value: unknown;
   onChange: (v: unknown) => void;
+  excludeServiceModelID?: number | null;
 }) {
   const { t } = useI18n();
   const title = strategyFieldTitle(t, strategyName, field);
@@ -1672,7 +1707,7 @@ function StrategyFieldInput({
     // keyword_rules 是规则数组：逐行填关键字 + 选目标上游，提交仍是配置数组。
     return (
       <Field label={title} hint={description}>
-        <KeywordRulesEditor value={value} onChange={onChange} />
+        <KeywordRulesEditor value={value} onChange={onChange} excludeServiceModelID={excludeServiceModelID} />
       </Field>
     );
   }
@@ -1685,6 +1720,7 @@ function StrategyFieldInput({
           <WeightsEditor
             value={weightObject(value)}
             onChange={(next) => onChange(next)}
+            excludeServiceModelID={excludeServiceModelID}
           />
         </Field>
       );
@@ -1775,32 +1811,8 @@ function RoutingDrawer({
     queryKey: ["service-model-targets", model.id],
     queryFn: () => api<{ targets: ServiceModelTarget[] }>("/admin/service-models/" + model.id + "/targets"),
   });
-  // 候选上游清单：关联边只引上游 ID，下拉里用展示名降低手抄错误。
-  const providers = useQuery({
-    queryKey: ["provider-models"],
-    queryFn: () => api<{ models: ProviderModel[] }>("/admin/provider-models"),
-  });
-  const credentials = useQuery({
-    queryKey: ["credentials"],
-    queryFn: () => api<{ credentials: Credential[] }>("/admin/credentials"),
-  });
-  const credentialName = useMemo(() => {
-    const map = new Map<number, string>();
-    (credentials.data?.credentials ?? []).forEach((c) => map.set(c.id, c.name));
-    return map;
-  }, [credentials.data]);
-  const providerNames = useMemo(() => {
-    const map = new Map<number, string>();
-    (providers.data?.models ?? []).forEach((m) => map.set(m.id, m.model_name || m.model_id));
-    return map;
-  }, [providers.data]);
-  const providerCredentialName = useMemo(() => {
-    const map = new Map<number, string>();
-    (providers.data?.models ?? []).forEach((m) => {
-      map.set(m.id, m.credential_id > 0 ? credentialName.get(m.credential_id) ?? "" : t("provider.noCredential"));
-    });
-    return map;
-  }, [providers.data, credentialName, t]);
+  // 候选上游清单：合并供应商与服务模型，排除当前路由自身。
+  const catalog = useCandidateCatalog(model.id);
 
   async function refresh() {
     await client.invalidateQueries({ queryKey: ["service-model-targets", model.id] });
@@ -1929,12 +1941,13 @@ function RoutingDrawer({
       key: "provider",
       header: t("serviceModels.target"),
       render: (row) => {
-        const credential = providerCredentialName.get(row.provider_model_id);
+        const label = catalog.labelOf(row.provider_model_id);
         return (
           <span className="text-sm" data-testid={"target-provider-" + row.provider_model_id}>
-            {providerNames.get(row.provider_model_id) ?? "—"}
-            {credential ? " · " + credential : ""}
-            <span className="ml-1 font-mono text-xs text-slate-500">#{row.provider_model_id}</span>
+            {label ?? "—"}
+            {!label ? (
+              <span className="ml-1 font-mono text-xs text-slate-500">#{row.provider_model_id}</span>
+            ) : null}
             {row.auto_created ? (
               <span className="ml-2 align-middle" data-testid={"target-auto-" + row.id}>
                 <Badge tone="amber">{t("serviceModels.autoCreated")}</Badge>
@@ -2018,6 +2031,7 @@ function RoutingDrawer({
           onStrategyChange={switchStrategy}
           onConfigChange={setConfig}
           onFrequencyChange={setFrequency}
+          excludeServiceModelID={model.id}
         />
 
         <div className="border-t border-line pt-4">
@@ -2046,14 +2060,11 @@ function RoutingDrawer({
               onChange={(e) => setAdding({ ...adding, provider_model_id: Number(e.target.value) })}
             >
               <option value={0}>{t("common.select")}</option>
-              {(providers.data?.models ?? []).map((m) => {
-                const cred = providerCredentialName.get(m.id) ?? "";
-                return (
-                  <option key={m.id} value={m.id}>
-                    {(m.model_name || m.model_id) + (cred ? " · " + cred : "") + " (#" + m.id + ")"}
-                  </option>
-                );
-              })}
+              {catalog.choices.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
             </Select>
           </Field>
           <Field label={t("serviceModels.priority")}>

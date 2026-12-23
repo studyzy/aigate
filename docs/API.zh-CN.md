@@ -123,10 +123,10 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 `least-busy`、`latency-based`、`usage-based`、`cost-based`，见 §3.11）。并列与策略出错时按
 `(priority, upstream_id)` 排序取首个候选。优先级只是排序提示，不是硬性分组，
 多个上游可以同优先级。候选集同时就是 fallback 链：上游重试用尽失败且选中上游的
-`compat_options.fallback` 为 `on` 时，按 `(priority, upstream_id)` 尝试下一个候选。
+`compat_options.fallback` 为 `on` 时，按 `(priority, upstream_id)` 尝试下一个候选；递归链上则先按最深一层的其余候选顺延，再逐层向外。
 
 一条候选边可以指向 `up` 行（直接转发目标），**也可以指向另一条 `down` 行**（递归路由）：该
-`down` 候选按它自己的路由策略与候选边再解析一次。递归口径：当前路径上重复出现某个 router 时
+`down` 候选按它自己的路由策略与候选边再解析一次；所有入口族（chat / decision / embedding / image / rerank）都允许 down 候选，仅叶子 `up` 行按入口协议族过滤。递归口径：当前路径上重复出现某个 router 时
 返回 `400 routing loop detected`；相对请求的下游名嵌套**超过 4 层**（more than 4 nested
 levels）时返回 `400 routing depth limit exceeded`。递归跳转同样使用该 `down` 候选的全部启用候选边；
 密钥仍必须绑定**请求的**
@@ -2720,11 +2720,10 @@ curl -X POST http://127.0.0.1:8080/admin/currency-rates \
 没有单独的路由规则表，也没有 `auto` 伪模型：每个请求都指名一个服务模型，每个服务模型与它的
 路由配置 1:1。候选边可以指向 `up` 行或另一条 `down` 行（递归路由，见 §2）。
 
-**配置建议：一个服务模型只挂同一协议族候选**（chat / embedding / rerank / decisions / image）。混合族
-候选（同一服务模型同时挂 image 与其它族候选，或含 `down` 行）本期不承诺：入口按协议族过滤
-候选（生图入口只看 image 族候选），`candidatesKind` 的「全部候选同族」口径会把混合池判为
-chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按写死优先级给出单一值。
-管理面不做强制校验（与现有 decision / embedding 混合池的处理一致）。
+**配置建议：一个服务模型仍以同一协议族候选为主**（chat / embedding / rerank / decisions / image）。
+允许挂 `down` 行：入口按协议族过滤候选（生图入口只保留可达的 image 族叶子候选），递归下钻后由
+叶子 `up` 行决定协议族；`/v1/models` 与预览的 `mode` 按递归后的可见叶子协议族推导，混合族回退
+chat。管理面不做强制校验。
 
 **服务模型对象**
 
@@ -2733,7 +2732,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 | `id` | integer | 服务端分配。 |
 | `kind` | string | 只读。本资源恒为 `"down"`（上游模型响应返回 `"up"`）。 |
 | `protocol_type` | string | `down` 行恒为空串（协议值只出现在 `up` 行）。 |
-| `mode` | string | 只读模型类型，由 `ai_model_targets` 中**直接指向 up 行**的候选协议族派生，取值与口径同 `GET /v1/models` 的 `mode`（优先级 image > embedding > rerank > decisions > chat；不递归 down、不过滤 disabled）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
+| `mode` | string | 只读模型类型，由沿候选边递归收集到的叶子 `up` 行协议族派生，取值与口径同 `GET /v1/models` 的 `mode`（优先级 image > embedding > rerank > decisions > chat；不过滤 disabled）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `name` | string | 公开名；回显给客户端。`name_key` 由它派生。 |
 | `name_key` | string | 只读归一化匹配键（`name` 小写、去空白、`/` `:` → `-`），全局唯一。数据面只按它匹配。 |
 | `display_name` / `description` | string | 可选。 |
@@ -2750,7 +2749,7 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 |------|------|------|
 | `id` | integer | 服务端分配。 |
 | `service_model_id` | integer | 所属服务模型（`ai_model_targets.router_id`；必须是 `down` 行）。 |
-| `provider_model_id` | integer | 目标 `ai_model.id`（`ai_model_targets.upstream_id`）；可以是 `up` 行或另一条 `down` 行（递归路由）。 |
+| `provider_model_id` | integer | 目标 `ai_model.id`（`ai_model_targets.upstream_id`）；可以是 `up` 行或另一条 `down` 行（递归路由）；不能等于本条边所属服务模型自身的 id（`400 upstream model cannot be the router itself`）。 |
 | `priority` | integer | 排序提示；多个边可同优先级。 |
 | `enabled` | bool | 边级开关。 |
 | `auto_created` | bool | 只读。由自动创建流程产生/维护的边为 `true`，手工创建的边为 `false`。创建/更新请求体不接受该字段（未知 JSON 字段会被忽略）。 |
@@ -2776,8 +2775,8 @@ chat 族，路由预览可能丢弃 image 候选，`/v1/models` 的 `mode` 按�
 | `GET /admin/service-models/strategies` | 可用策略及其配置字段：`{"strategies": [...]}`。数据面未装配时返回 `503`。 |
 | `POST /admin/service-models/{id}/preview` | 用一个真实密钥跑一次该服务模型的策略判断，不发出转发请求：`{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`。`cause` 为 `single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` 之一（`first_candidate`：策略未给出可用结论时按 `(priority, upstream_id)` 取首个候选；`llm_route`：`llm` 策略的 chat 模型选出了候选；`keyword_match`：`keyword` 策略命中规则，`detail.keyword` 为命中的规则原始大小写关键字；`keyword_no_match`：`keyword` 策略无命中，回退候选序首个；`non-chat request`：非 chat 且无 `LatestAsk` 的请求（如嵌入/生图/重排），`decision` / `llm` 策略跳过判定模型、直接返回首个已定价候选，`keyword` 走无命中路径）。`decision` / `llm` 策略会真实调用对应判定模型（`decision` 调决策模型，`llm` 调配置的 chat 模型）。注意：Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再因无 messages 被跳过，`decision` / `llm` / `keyword` 都按最新人类输入正常判定。 |
 | `GET /admin/service-models/{id}/targets` | 列出关联边：`{"targets": [...]}`。 |
-| `POST /admin/service-models/{id}/targets` | 新建关联边：`{"provider_model_id", "priority", "enabled"}` → `201`。`provider_model_id` 可以是 `up` 行或另一条 `down` 行（`ai_model.id`）。重复 → `409 this upstream model is already a target`；`provider_model_id` 不存在 → `400 upstream model N not found`。旧请求中的 `scope` / `scope_id` 字段被忽略。 |
-| `PUT /admin/service-models/{id}/targets/{target_id}` | 局部更新属于服务模型 `{id}` 的边；属于别的服务模型的边返回 `404 target not found`。 |
+| `POST /admin/service-models/{id}/targets` | 新建关联边：`{"provider_model_id", "priority", "enabled"}` → `201`。`provider_model_id` 可以是 `up` 行或另一条 `down` 行（`ai_model.id`），但不能等于 `{id}` 自身（`400 upstream model cannot be the router itself`）。重复 → `409 this upstream model is already a target`；`provider_model_id` 不存在 → `400 upstream model N not found`。旧请求中的 `scope` / `scope_id` 字段被忽略。 |
+| `PUT /admin/service-models/{id}/targets/{target_id}` | 局部更新属于服务模型 `{id}` 的边；属于别的服务模型的边返回 `404 target not found`；把 `provider_model_id` 改成自身同样返回 `400 upstream model cannot be the router itself`。 |
 | `DELETE /admin/service-models/{id}/targets/{target_id}` | 删除关联边：`204`。若 `{id}` 是自动创建的服务模型（`auto_key` 非空）且删边后候选边归零、没有其他路由以其为候选目标，则在同一事务内级联删除该自动服务模型及其附属数据。 |
 
 **策略是可插拔的。** `GET /admin/service-models/strategies` 下发每种策略的配置字段，

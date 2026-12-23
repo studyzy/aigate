@@ -96,6 +96,7 @@ export const zhCN: Record<MessageKey, string> = {
   "serviceModels.targets": "路由设置",
   "serviceModels.routingHint": "优先级数字越小越先尝试。",
   "serviceModels.targetsEmpty": "还没有候选上游",
+  "serviceModels.serviceModelTag": "服务模型",
   "serviceModels.target": "上游模型",
   "serviceModels.targetRequired": "请先选择上游模型",
   "serviceModels.priority": "优先级",

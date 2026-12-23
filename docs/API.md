@@ -124,11 +124,14 @@ see §3.11). Ties and any strategy error fall back to the first candidate ordere
 several upstreams may share a priority. The
 candidate set is also the fallback chain: when an
 upstream fails after retries and the selected upstream's `compat_options.fallback` is `on`,
-the next candidate is tried (see §3.11 and the `compat_options` table in §2).
+the next candidate is tried (see §3.11 and the `compat_options` table in §2). On a recursive
+chain the deepest level tries its remaining candidates first, then unwinds outward.
 
 A candidate edge may point at an `up` row (a direct forwarding target) **or at another
 `down` row** (recursive routing): the down candidate is resolved through its own routing
-strategy and candidate edges before returning. Recursion is checked as follows: a path that
+strategy and candidate edges before returning. All ingress families (chat / decision /
+embedding / image / rerank) accept down candidates; only leaf `up` rows are filtered by
+ingress protocol family. Recursion is checked as follows: a path that
 revisits a router already on the current path fails the request with
 `400 routing loop detected`; more than 4 nested levels under the requested router fails with
 `400 routing depth limit exceeded`. Recursive hops likewise use all enabled candidate edges
@@ -2881,14 +2884,12 @@ every request names a service model, and each service model is 1:1 with its rout
 configuration. A candidate edge may target an `up` row or another `down` row (recursive
 routing, §2).
 
-**Configuration advice: attach only candidates of one protocol family to a service model**
-(chat / embedding / rerank / decisions / image). Mixed-family candidates (a service model with both
-image and other-family candidates, or with a `down` row) are not committed in this release:
-each ingress filters candidates by protocol family (the image ingress keeps image-family
-candidates only), the "all candidates same family" rule of `candidatesKind` classifies a mixed
-pool as chat family, routing preview may drop image candidates, and `/v1/models`'s `mode` gives
-a single value by the fixed priority. The admin plane does not enforce this (same treatment as
-existing decision / embedding mixed pools).
+**Configuration advice: prefer candidates of one protocol family per service model**
+(chat / embedding / rerank / decisions / image). A `down` row is allowed: each ingress filters
+candidates by protocol family (the image ingress keeps image-family leaf candidates only), and
+recursion resolves the family at the leaf `up` row. `/v1/models` and preview `mode` follow the
+recursively collected leaf families; mixed-family pools fall back to chat. The admin plane does
+not enforce this.
 
 **Service model object**
 
@@ -2897,7 +2898,7 @@ existing decision / embedding mixed pools).
 | `id` | integer | Server-assigned. |
 | `kind` | string | Read-only. Always `"down"` on this resource (upstream model responses return `"up"`). |
 | `protocol_type` | string | Always the empty string for a `down` row (`protocol_type` carries the protocol value only on `up` rows). |
-| `mode` | string | Read-only model type derived from the protocol families of **direct `up` targets** in `ai_model_targets`; same value domain and rules as `GET /v1/models.mode` (priority image > embedding > rerank > decisions > chat; recursive `down` candidates are ignored; disabled flags are **not applied as filters** — candidates are not excluded from derivation on those grounds). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
+| `mode` | string | Read-only model type derived from the protocol families of leaf `up` targets reachable through `ai_model_targets` (recursive `down` candidates are followed); same value domain and rules as `GET /v1/models.mode` (priority image > embedding > rerank > decisions > chat; disabled flags are **not applied as filters** — candidates are not excluded from derivation on those grounds). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
 | `name` | string | Public name; echoed back to clients. `name_key` is derived from it. |
 | `name_key` | string | Read-only normalised match key (`name` lower-cased, trimmed, `/` and `:` → `-`), globally unique. The data plane matches only on it. |
 | `display_name` / `description` | string | Optional. |
@@ -2914,7 +2915,7 @@ existing decision / embedding mixed pools).
 |-------|------|-------|
 | `id` | integer | Server-assigned. |
 | `service_model_id` | integer | Owning service model (`ai_model_targets.router_id`; must be a `down` row). |
-| `provider_model_id` | integer | Target `ai_model.id` (`ai_model_targets.upstream_id`); may be an `up` row or another `down` row (recursive routing). |
+| `provider_model_id` | integer | Target `ai_model.id` (`ai_model_targets.upstream_id`); may be an `up` row or another `down` row (recursive routing); must not equal the owning service model's own id (`400 upstream model cannot be the router itself`). |
 | `priority` | integer | Ordering hint; several edges may share a priority. |
 | `enabled` | bool | Edge-level switch. |
 | `auto_created` | bool | Read-only. `true` when the edge was created/maintained by the auto-creation flow; `false` for manually created edges. Not accepted on create/update (unknown JSON fields are ignored). |
@@ -2942,8 +2943,8 @@ auto-created instances look like ordinary service models in the response.
 | `GET /admin/service-models/strategies` | Available strategies and their config fields: `{"strategies": [...]}`. `503` when the data plane is not wired. |
 | `POST /admin/service-models/{id}/preview` | Run this service model's strategy for a real key without sending a forwarding request: `{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`. `cause` is one of `single_candidate` / `short_circuit` / `llm_classifier` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` (`first_candidate`: the strategy produced no usable answer, so the first candidate by `(priority, upstream_id)` is used; `llm_route`: the `llm` strategy's chat model picked a candidate; `keyword_match`: the `keyword` strategy matched a rule, `detail.keyword` is the matched keyword in its configured original case; `keyword_no_match`: no `keyword` rule matched, so the first candidate in candidate order is used; `non-chat request`: a non-chat request with no `LatestAsk` (e.g. an embedding, image or rerank request), so `decision` / `llm` skip the decision/LLM model and return the first priced candidate, and `keyword` takes the no-match path). For the `decision` / `llm` strategies this really calls the corresponding model (`decision` calls the decision model, `llm` calls the configured chat model). Note: the Responses ingress (native `instructions` + `input`, no `messages` but a non-empty `LatestAsk`) is no longer skipped for having no messages, so `decision` / `llm` / `keyword` all evaluate it normally. |
 | `GET /admin/service-models/{id}/targets` | List edges: `{"targets": [...]}`. |
-| `POST /admin/service-models/{id}/targets` | Create an edge: `{"provider_model_id", "priority", "enabled"}` → `201`. `provider_model_id` may reference an `up` row or another `down` row (`ai_model.id`). Duplicate → `409 this upstream model is already a target`; unknown `provider_model_id` → `400 upstream model N not found`. Legacy `scope` / `scope_id` request fields are ignored. |
-| `PUT /admin/service-models/{id}/targets/{target_id}` | Partial update of an edge owned by service model `{id}`; a target belonging to another service model yields `404 target not found`. |
+| `POST /admin/service-models/{id}/targets` | Create an edge: `{"provider_model_id", "priority", "enabled"}` → `201`. `provider_model_id` may reference an `up` row or another `down` row (`ai_model.id`), but not `{id}` itself (`400 upstream model cannot be the router itself`). Duplicate → `409 this upstream model is already a target`; unknown `provider_model_id` → `400 upstream model N not found`. Legacy `scope` / `scope_id` request fields are ignored. |
+| `PUT /admin/service-models/{id}/targets/{target_id}` | Partial update of an edge owned by service model `{id}`; a target belonging to another service model yields `404 target not found`; changing `provider_model_id` to the owning model's own id yields `400 upstream model cannot be the router itself`. |
 | `DELETE /admin/service-models/{id}/targets/{target_id}` | Delete an edge: `204`. If the service model is auto-created (`auto_key` non-null) and removing this edge leaves it with zero targets and no other router targets it, the auto-created service model and its dependent rows are cascade-deleted in the same transaction. |
 
 **Strategies are pluggable.** `GET /admin/service-models/strategies` publishes each strategy's

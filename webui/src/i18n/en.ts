@@ -95,6 +95,7 @@ export const en = {
   "serviceModels.targets": "Routing settings",
   "serviceModels.routingHint": "Lower priority numbers are tried first.",
   "serviceModels.targetsEmpty": "No candidate upstreams yet",
+  "serviceModels.serviceModelTag": "Service model",
   "serviceModels.target": "Upstream model",
   "serviceModels.targetRequired": "Pick an upstream model first",
   "serviceModels.priority": "Priority",

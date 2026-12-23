@@ -88,8 +88,12 @@ func (h *Handler) Preview(
 	if err != nil {
 		return dto.RouterPreviewResult{}, fmt.Errorf("match targets: %w", err)
 	}
-	// 预览契约没有入口 kind：从候选集推断，避免决策型下游名被误判成配置错误。
-	kind := candidatesKind(pool)
+	// 预览契约没有入口 kind：从递归后的叶子协议推断，避免决策型下游名或 down 候选被误判。
+	protocols, err := h.store.ServiceModelProtocols(ctx, []uint{svc.ID})
+	if err != nil {
+		return dto.RouterPreviewResult{}, fmt.Errorf("service model protocols: %w", err)
+	}
+	kind := ingressKindForProtocols(protocols[svc.ID])
 	candidates := candidatesForKind(pool, kind)
 	if len(candidates) == 0 {
 		return dto.RouterPreviewResult{}, errors.New("this service model has no routable candidates")

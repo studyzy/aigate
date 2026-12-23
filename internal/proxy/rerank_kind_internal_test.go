@@ -38,10 +38,10 @@ func TestCandidatesForKind_RerankOnly(t *testing.T) {
 		want []uint
 	}{
 		{"chat", KindChat, []uint{1, 6}},
-		{"decision", KindDecision, []uint{2}},
-		{"embedding", KindEmbedding, []uint{3}},
-		{"image", KindImage, []uint{4}},
-		{"rerank", KindRerank, []uint{5}},
+		{"decision", KindDecision, []uint{2, 6}},
+		{"embedding", KindEmbedding, []uint{3, 6}},
+		{"image", KindImage, []uint{4, 6}},
+		{"rerank", KindRerank, []uint{5, 6}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

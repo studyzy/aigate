@@ -180,3 +180,30 @@ func TestEmbeddingsIngressNoUsageStillLogs(t *testing.T) {
 		t.Fatalf("usage = %+v, want prompt>0 and total=prompt", row)
 	}
 }
+
+// TestEmbeddingsIngressRecursesThroughServiceModels：embeddings 入口经两层服务模型
+// 递归到嵌入上游，验证 down 候选在所有入口都参与路由。
+func TestEmbeddingsIngressRecursesThroughServiceModels(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, embeddingUpstreamReply))
+	up := newProviderModel("leaf-embed", e.upstream.URL)
+	up.Protocols = []string{model.ModelTypeEmbeddings}
+	up.BillingMode = model.BillingModeInputOnly
+	leaf := mustCreateProviderModel(t, e.store, up)
+
+	downB := mustCreateServiceModel(t, e.store, "embed-b")
+	mustAddTarget(t, e.store, downB.ID, leaf.ID, 0)
+	downA := mustCreateServiceModel(t, e.store, "embed-a")
+	mustAddTarget(t, e.store, downA.ID, downB.ID, 0)
+	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
+	mustBindServiceModels(t, e.store, key.ID, downA.ID)
+
+	resp := postEmbeddings(t, e, token, `{"model":"embed-a","input":"hello"}`)
+	assertStatus(t, resp, http.StatusOK)
+	body := readBody(t, resp)
+	if !strings.Contains(body, `"model":"embed-a"`) {
+		t.Fatalf("response must echo outermost downstream name: %s", body)
+	}
+	if got := e.rec.Body()["model"]; got != "leaf-embed" {
+		t.Fatalf("upstream model = %v, want leaf-embed", got)
+	}
+}
