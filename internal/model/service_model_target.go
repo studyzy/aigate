@@ -101,6 +101,79 @@ func ensureUpstreamExistsTx(tx *gorm.DB, upstreamID uint) error {
 	return nil
 }
 
+// SyncAIModelTargets 把路由（down 行）的活跃候选边对齐为 upstreamIDs 的有序集合：
+// priority 取下标、enabled=true、tier=""、auto_created=true。
+// 已存在同上游的活跃边原地更新（保留行 ID），缺失的新建，集合之外的活跃边软删。
+//
+// 存在性校验与写入在同一事务内（同 CreateAIModelTarget）；删除候选边直接软删，
+// 不调用 DeleteAIModelTarget，避免触发自动下游模型的级联删除。
+func (s *Store) SyncAIModelTargets(ctx context.Context, routerID uint, upstreamIDs []uint) error {
+	ordered := make([]uint, 0, len(upstreamIDs))
+	seen := make(map[uint]bool, len(upstreamIDs))
+	for _, upstreamID := range upstreamIDs {
+		if upstreamID == 0 {
+			return invalidInput("upstream model id cannot be empty")
+		}
+		if upstreamID == routerID {
+			return invalidInput("upstream model cannot be the router itself")
+		}
+		if seen[upstreamID] {
+			continue
+		}
+		seen[upstreamID] = true
+		ordered = append(ordered, upstreamID)
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := ensureDownRouterExistsTx(tx, routerID); err != nil {
+			return err
+		}
+		for _, upstreamID := range ordered {
+			if err := ensureUpstreamExistsTx(tx, upstreamID); err != nil {
+				return err
+			}
+		}
+		var existing []AIModelTarget
+		if err := tx.Where("router_id = ?", routerID).Find(&existing).Error; err != nil {
+			return fmt.Errorf("list ai model targets: %w", err)
+		}
+		// 现有活跃边按上游建索引；按新顺序消费后剩下的即集合之外、需软删的行。
+		remaining := make(map[uint]*AIModelTarget, len(existing))
+		for i := range existing {
+			remaining[existing[i].UpstreamID] = &existing[i]
+		}
+		for priority, upstreamID := range ordered {
+			if edge, ok := remaining[upstreamID]; ok {
+				delete(remaining, upstreamID)
+				if err := tx.Model(&AIModelTarget{}).Where("id = ?", edge.ID).Updates(map[string]any{
+					"priority":     priority,
+					"enabled":      true,
+					"tier":         "",
+					"auto_created": true,
+				}).Error; err != nil {
+					return fmt.Errorf("update ai model target: %w", err)
+				}
+				continue
+			}
+			edge := &AIModelTarget{
+				RouterID:    routerID,
+				UpstreamID:  upstreamID,
+				Priority:    priority,
+				Enabled:     true,
+				AutoCreated: true,
+			}
+			if err := tx.Create(edge).Error; err != nil {
+				return fmt.Errorf("create ai model target: %w", err)
+			}
+		}
+		for _, edge := range remaining {
+			if err := tx.Where("id = ?", edge.ID).Delete(&AIModelTarget{}).Error; err != nil {
+				return fmt.Errorf("delete ai model target: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
 // GetAIModelTarget 按 ID 读取关联边。
 func (s *Store) GetAIModelTarget(ctx context.Context, id uint) (*AIModelTarget, error) {
 	var t AIModelTarget

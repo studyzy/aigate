@@ -376,3 +376,46 @@ func TestMatchTargetsJoinsAIModel(t *testing.T) {
 		t.Errorf("down candidate protocols = %v, want empty", downCand.Protocols)
 	}
 }
+
+func TestSyncAIModelTargetsAlignsOrderAndDropsStale(t *testing.T) {
+	store := newTestStore(t)
+	svc := mustCreateRouteServiceModel(t, store, "sync-route")
+	a := mustCreateRouteUpstream(t, store, "sync-a", nil)
+	b := mustCreateRouteUpstream(t, store, "sync-b", nil)
+	c := mustCreateRouteUpstream(t, store, "sync-c", nil)
+
+	if err := store.SyncAIModelTargets(testCtx(), svc.ID, []uint{b.ID, a.ID}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	rows, err := store.ListAIModelTargets(testCtx(), svc.ID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 2 || rows[0].UpstreamID != b.ID || rows[1].UpstreamID != a.ID {
+		t.Fatalf("rows = %+v, want order [%d %d]", rows, b.ID, a.ID)
+	}
+	if rows[0].Priority != 0 || rows[1].Priority != 1 || !rows[0].Enabled || !rows[1].Enabled || !rows[0].AutoCreated || rows[0].Tier != "" {
+		t.Fatalf("edge fields = %+v", rows)
+	}
+	keptID := rows[1].ID
+
+	if err := store.SyncAIModelTargets(testCtx(), svc.ID, []uint{c.ID, a.ID}); err != nil {
+		t.Fatalf("resync: %v", err)
+	}
+	rows, _ = store.ListAIModelTargets(testCtx(), svc.ID)
+	if len(rows) != 2 || rows[0].UpstreamID != c.ID || rows[1].UpstreamID != a.ID || rows[1].ID != keptID {
+		t.Fatalf("rows after resync = %+v, want [%d %d] keeping edge id %d", rows, c.ID, a.ID, keptID)
+	}
+}
+
+func TestSyncAIModelTargetsRejectsInvalidTargets(t *testing.T) {
+	store := newTestStore(t)
+	svc := mustCreateRouteServiceModel(t, store, "sync-bad")
+	// 未知上游、路由自身都应报错
+	if err := store.SyncAIModelTargets(testCtx(), svc.ID, []uint{999999}); err == nil {
+		t.Fatal("unknown upstream: want error")
+	}
+	if err := store.SyncAIModelTargets(testCtx(), svc.ID, []uint{svc.ID}); err == nil {
+		t.Fatal("self target: want error")
+	}
+}
