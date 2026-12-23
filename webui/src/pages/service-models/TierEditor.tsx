@@ -12,6 +12,7 @@ import {
   MAX_TIERS,
   defaultTiers,
   nextTierId,
+  tierNameError,
   type TierDraft,
 } from "./tierConfig";
 
@@ -46,21 +47,6 @@ const BUILTIN_TIER_IDS = new Set(DEFAULT_TIERS.map((tier) => tier.id));
 
 function tierLabel(tier: TierDraft): string {
   return tier.name.trim() || tier.id;
-}
-
-type TierNameError = "" | "serviceModels.tier.nameRequired" | "serviceModels.tier.nameDuplicate";
-
-/** tierNameError 校验单个层级的名称：去空白后非空，且忽略大小写唯一。 */
-function tierNameError(tiers: TierDraft[], id: string): TierNameError {
-  const tier = tiers.find((item) => item.id === id);
-  if (!tier) return "";
-  const name = tier.name.trim();
-  if (name === "") return "serviceModels.tier.nameRequired";
-  const lowered = name.toLowerCase();
-  const duplicated = tiers.some(
-    (item) => item.id !== id && item.name.trim().toLowerCase() === lowered,
-  );
-  return duplicated ? "serviceModels.tier.nameDuplicate" : "";
 }
 
 /**

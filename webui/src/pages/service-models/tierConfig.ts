@@ -37,6 +37,50 @@ export const MAX_TIER_NAME_LENGTH = 64;
 /** 与后端一致：层级说明上限 500 字符。 */
 export const MAX_TIER_DESCRIPTION_LENGTH = 500;
 
+/** TierValidationError 是层级草稿校验失败时的文案 key（空串表示通过）。 */
+export type TierValidationError =
+  | ""
+  | "serviceModels.tier.minOne"
+  | "serviceModels.tier.nameRequired"
+  | "serviceModels.tier.nameTooLong"
+  | "serviceModels.tier.nameDuplicate"
+  | "serviceModels.tier.descriptionTooLong"
+  | "serviceModels.tier.tooMany";
+
+/**
+ * tierNameError 校验单个层级的名称：去空白后非空、限长，且忽略大小写唯一。
+ * TierEditor 的字段提示与保存前整体校验共用这一份规则，避免两处口径漂移。
+ */
+export function tierNameError(tiers: TierDraft[], id: string): TierValidationError {
+  const tier = tiers.find((item) => item.id === id);
+  if (!tier) return "";
+  const name = tier.name.trim();
+  if (name === "") return "serviceModels.tier.nameRequired";
+  if (name.length > MAX_TIER_NAME_LENGTH) return "serviceModels.tier.nameTooLong";
+  const lowered = name.toLowerCase();
+  const duplicated = tiers.some(
+    (item) => item.id !== id && item.name.trim().toLowerCase() === lowered,
+  );
+  return duplicated ? "serviceModels.tier.nameDuplicate" : "";
+}
+
+/**
+ * validateTiers 在保存决策路由前校验层级草稿：1–32 层、名称非空且唯一、
+ * 名称与说明不超过后端上限。返回第一个错误文案 key，空串表示通过。
+ */
+export function validateTiers(tiers: TierDraft[]): TierValidationError {
+  if (tiers.length === 0) return "serviceModels.tier.minOne";
+  if (tiers.length > MAX_TIERS) return "serviceModels.tier.tooMany";
+  for (const tier of tiers) {
+    const nameError = tierNameError(tiers, tier.id);
+    if (nameError !== "") return nameError;
+    if (tier.description.trim().length > MAX_TIER_DESCRIPTION_LENGTH) {
+      return "serviceModels.tier.descriptionTooLong";
+    }
+  }
+  return "";
+}
+
 /** defaultTiers 返回默认层级的浅拷贝，避免调用方改动共享常量。 */
 export function defaultTiers(): TierDraft[] {
   return DEFAULT_TIERS.map((tier) => ({ ...tier }));

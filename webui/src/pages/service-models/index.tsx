@@ -30,7 +30,13 @@ import {
   strategyTitle,
 } from "./strategyI18n";
 import { TierEditor } from "./TierEditor";
-import { DEFAULT_FALLBACK_TIER_ID, defaultTiers, normalizeTiers, type TierDraft } from "./tierConfig";
+import {
+  DEFAULT_FALLBACK_TIER_ID,
+  defaultTiers,
+  normalizeTiers,
+  validateTiers,
+  type TierDraft,
+} from "./tierConfig";
 
 // EFFORT_OPTIONS 是 reasoning_effort 的可选等级（升序）；与后端 model.effortLevelLadder 同口径。
 const EFFORT_OPTIONS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -1125,17 +1131,17 @@ function NewServiceDrawer({
       }
       for (const [index, draft] of drafts.entries()) {
         if (postedDrafts.has(index)) continue;
-        const body: Record<string, unknown> = {
+        const targetBody: Record<string, unknown> = {
           provider_model_id: draft.provider_model_id,
           priority: draft.priority,
           enabled: true,
         };
         if (decisionState) {
-          body.tier = draft.tier ?? decisionState.fallbackTier;
+          targetBody.tier = draft.tier ?? decisionState.fallbackTier;
         }
         await api("/admin/service-models/" + id + "/targets", {
           method: "POST",
-          body: JSON.stringify(body),
+          body: JSON.stringify(targetBody),
         });
         setPostedDrafts((prev) => new Set(prev).add(index));
       }
@@ -1936,7 +1942,9 @@ function RoutingDrawer({
   const isDecision = strategyName === DECISION_STRATEGY;
   const decisionState = isDecision ? decisionTierState(config) : null;
   const missingRequired = missingStrategyFields(activeStrategy, config);
-  const canSaveStrategy = missingRequired.length === 0;
+  const tierValidationError =
+    isDecision && decisionState ? validateTiers(decisionState.tiers) : "";
+  const canSaveStrategy = missingRequired.length === 0 && tierValidationError === "";
 
   function switchStrategy(name: string) {
     setStrategyName(name);
@@ -1944,6 +1952,10 @@ function RoutingDrawer({
   }
 
   async function saveStrategy() {
+    if (isDecision && tierValidationError !== "") {
+      setStrategyError(t(tierValidationError));
+      return;
+    }
     let args: Record<string, unknown>;
     try {
       args = strategyArgs(activeStrategy, config);
@@ -1954,6 +1966,24 @@ function RoutingDrawer({
     setSaving(true);
     setStrategyError(null);
     try {
+      let patchedTargets = false;
+      if (isDecision && decisionState) {
+        const tierIDs = new Set(decisionState.tiers.map((tier) => tier.id));
+        const fallbackTier = decisionState.fallbackTier;
+        if (fallbackTier === "") {
+          setStrategyError(t("serviceModels.tier.minOne"));
+          return;
+        }
+        const rows = targets.data?.targets ?? (await targets.refetch()).data?.targets ?? [];
+        for (const target of rows) {
+          if (!target.enabled || tierIDs.has(target.tier)) continue;
+          await api("/admin/service-models/" + model.id + "/targets/" + target.id, {
+            method: "PUT",
+            body: JSON.stringify({ tier: fallbackTier }),
+          });
+          patchedTargets = true;
+        }
+      }
       await api("/admin/service-models/" + model.id, {
         method: "PUT",
         body: JSON.stringify({
@@ -1962,6 +1992,7 @@ function RoutingDrawer({
           classification_frequency: frequency,
         }),
       });
+      if (patchedTargets) await refresh();
       toast(t("common.saved"), "success");
       await onSaved();
     } catch (err) {
@@ -2082,6 +2113,13 @@ function RoutingDrawer({
   async function remove(target: ServiceModelTarget) {
     try {
       await api("/admin/service-models/" + model.id + "/targets/" + target.id, { method: "DELETE" });
+      if (
+        isDecision &&
+        decisionState &&
+        target.provider_model_id === decisionState.defaultModelID
+      ) {
+        setConfig((prev) => ({ ...prev, default_model_id: 0 }));
+      }
       await refresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err));
@@ -2161,7 +2199,7 @@ function RoutingDrawer({
           </Button>
           <Button
             onClick={() => void saveStrategy()}
-            disabled={saving || !canSaveStrategy}
+          disabled={saving || !canSaveStrategy}
             data-testid="service-model-save"
           >
             {t("common.save")}
@@ -2174,6 +2212,11 @@ function RoutingDrawer({
           <div className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{strategyError}</div>
         ) : null}
         <RequiredStrategyHint strategy={activeStrategy} missing={missingRequired} />
+        {tierValidationError ? (
+          <p className="text-xs text-amber-600" data-testid="service-model-tier-error">
+            {t(tierValidationError)}
+          </p>
+        ) : null}
 
         <StrategyEditor
           strategies={strategies}
