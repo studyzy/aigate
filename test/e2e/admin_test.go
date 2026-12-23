@@ -128,7 +128,7 @@ func m3bImportPayload(dryRun bool, upstreamURL string) map[string]any {
 		"targets": []map[string]any{
 			{
 				"service_model": "m3b-legacy", "provider": "mock", "model_id": "m3b-legacy",
-				"scope": "global", "scope_id": 0, "priority": 0, "enabled": true,
+				"priority": 0, "enabled": true,
 			},
 		},
 		"keys": []map[string]any{

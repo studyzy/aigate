@@ -140,8 +140,6 @@ type serviceModelTargetResponse struct {
 	ID              uint   `json:"id"`
 	ServiceModelID  uint   `json:"service_model_id"`
 	ProviderModelID uint   `json:"provider_model_id"`
-	Scope           string `json:"scope"`
-	ScopeID         uint   `json:"scope_id"`
 	Priority        int    `json:"priority"`
 	Enabled         bool   `json:"enabled"`
 	AutoCreated     bool   `json:"auto_created"`
@@ -149,22 +147,18 @@ type serviceModelTargetResponse struct {
 	UpdatedAt       string `json:"updated_at"`
 }
 
-// serviceModelTargetCreateRequest 是新建关联边的请求体；scope 缺省 global、enabled 缺省 true。
+// serviceModelTargetCreateRequest 是新建关联边的请求体；enabled 缺省 true。
 type serviceModelTargetCreateRequest struct {
-	ProviderModelID uint   `json:"provider_model_id"`
-	Scope           string `json:"scope"`
-	ScopeID         uint   `json:"scope_id"`
-	Priority        int    `json:"priority"`
-	Enabled         *bool  `json:"enabled"`
+	ProviderModelID uint  `json:"provider_model_id"`
+	Priority        int   `json:"priority"`
+	Enabled         *bool `json:"enabled"`
 }
 
 // serviceModelTargetUpdateRequest 是局部更新关联边的请求体；nil 字段表示不变。
 type serviceModelTargetUpdateRequest struct {
-	ProviderModelID *uint   `json:"provider_model_id"`
-	Scope           *string `json:"scope"`
-	ScopeID         *uint   `json:"scope_id"`
-	Priority        *int    `json:"priority"`
-	Enabled         *bool   `json:"enabled"`
+	ProviderModelID *uint `json:"provider_model_id"`
+	Priority        *int  `json:"priority"`
+	Enabled         *bool `json:"enabled"`
 }
 
 // normalizeClassificationFrequency 归一化读路径的分类频率：空串与未知值按 every_request 返回，
@@ -205,8 +199,6 @@ func toServiceModelTargetResponse(t *model.AIModelTarget) serviceModelTargetResp
 		ID:              t.ID,
 		ServiceModelID:  t.RouterID,
 		ProviderModelID: t.UpstreamID,
-		Scope:           t.Scope,
-		ScopeID:         t.ScopeID,
 		Priority:        t.Priority,
 		Enabled:         t.Enabled,
 		AutoCreated:     t.AutoCreated,
@@ -531,17 +523,9 @@ func handleCreateServiceModelTarget(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
-		// 作用域规范化（global 清空 scope_id，其余要求 > 0）在写库前先做一次，
-		// 让非法作用域得到 400 而不是 500。
-		if _, _, err := model.NormalizeRouterScope(req.Scope, req.ScopeID); err != nil {
-			httpx.WriteError(w, http.StatusBadRequest, err.Error())
-			return
-		}
 		target := &model.AIModelTarget{
 			RouterID:   serviceModelID,
 			UpstreamID: req.ProviderModelID,
-			Scope:      req.Scope,
-			ScopeID:    req.ScopeID,
 			Priority:   req.Priority,
 			Enabled:    true,
 		}
@@ -601,24 +585,6 @@ func handleUpdateServiceModelTarget(store *model.Store) http.HandlerFunc {
 				return
 			}
 			fields["upstream_id"] = *req.ProviderModelID
-		}
-		if req.Scope != nil || req.ScopeID != nil {
-			// 与创建路径同一口径：先规范化，非法作用域当场 400。
-			// 只在 model 层报错会让 writeServiceModelTargetError 落到 default → 500。
-			scope, scopeID := current.Scope, current.ScopeID
-			if req.Scope != nil {
-				scope = *req.Scope
-			}
-			if req.ScopeID != nil {
-				scopeID = *req.ScopeID
-			}
-			normalizedScope, normalizedID, err := model.NormalizeRouterScope(scope, scopeID)
-			if err != nil {
-				httpx.WriteError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			fields["scope"] = normalizedScope
-			fields["scope_id"] = normalizedID
 		}
 		if req.Priority != nil {
 			fields["priority"] = *req.Priority
@@ -745,8 +711,6 @@ func serviceModelTargetAuditName(serviceModelID, targetID uint) string {
 func serviceModelTargetCreateAuditChanges(t *model.AIModelTarget) []auditChange {
 	return []auditChange{
 		{Field: "provider_model_id", Before: nil, After: t.UpstreamID},
-		{Field: "scope", Before: nil, After: t.Scope},
-		{Field: "scope_id", Before: nil, After: t.ScopeID},
 		{Field: "priority", Before: nil, After: t.Priority},
 		{Field: "enabled", Before: nil, After: t.Enabled},
 	}
@@ -764,8 +728,6 @@ func serviceModelTargetUpdateAuditChanges(before, after *model.AIModelTarget) []
 		}
 	}
 	add("provider_model_id", before.UpstreamID, after.UpstreamID, before.UpstreamID != after.UpstreamID)
-	add("scope", before.Scope, after.Scope, before.Scope != after.Scope)
-	add("scope_id", before.ScopeID, after.ScopeID, before.ScopeID != after.ScopeID)
 	add("priority", before.Priority, after.Priority, before.Priority != after.Priority)
 	add("enabled", before.Enabled, after.Enabled, before.Enabled != after.Enabled)
 	return changes
@@ -852,13 +814,12 @@ func writeServiceModelError(w http.ResponseWriter, err error) {
 
 // writeServiceModelTargetError 把关联边的 model 层错误映射成 HTTP 响应。
 //
-// 四元组重复由唯一约束报出，按 409 处理：它是「资源已存在」而非参数非法，
-// 前端据此提示「该上游在该作用域下已存在」。
+// 重复边由唯一约束报出，按 409 处理：它是「资源已存在」而非参数非法。
 func writeServiceModelTargetError(w http.ResponseWriter, err error) {
 	switch {
 	case model.IsDuplicated(err):
 		httpx.WriteError(w, http.StatusConflict,
-			"this upstream model is already a target in the same scope")
+			"this upstream model is already a target")
 	case model.IsNotFound(err):
 		httpx.WriteError(w, http.StatusNotFound, "target not found")
 	case model.IsValidationError(err):

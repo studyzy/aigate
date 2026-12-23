@@ -118,14 +118,12 @@ type importServiceModel struct {
 	EffortLevels            *[]string `json:"effort_levels"`
 }
 
-// importTarget 是待导入的关联边；四元组 (service_model, provider, model_id, scope, scope_id)
+// importTarget 是待导入的关联边；三元组 (service_model, provider, model_id)
 // 为幂等键（service_model 按下游名引用、上游按 (provider, model_id) 引用）。
 type importTarget struct {
 	ServiceModel string `json:"service_model"`
 	Provider     string `json:"provider"`
 	ModelID      string `json:"model_id"`
-	Scope        string `json:"scope"`
-	ScopeID      uint   `json:"scope_id"`
 	Priority     int    `json:"priority"`
 	Enabled      *bool  `json:"enabled"`
 }
@@ -346,7 +344,7 @@ func newImportRun(ctx context.Context, store *model.Store, dryRun bool) (*import
 				providerKey = fmt.Sprintf("id:%d", edges[j].UpstreamID)
 			}
 			run.targetKeys[importTargetKey(
-				serviceModels[i].NameKey, providerKey, edges[j].Scope, edges[j].ScopeID,
+				serviceModels[i].NameKey, providerKey,
 			)] = struct{}{}
 		}
 	}
@@ -647,7 +645,7 @@ func (r *importRun) ensureAutoServiceModel(g importNewProviderGroup) {
 	if nameKey == "" {
 		nameKey = model.NormalizeServiceModelName(svc.Name)
 	}
-	targetRef := importTargetRef(svc.Name, importModelRef(g.provider, g.modelID), model.RouterScopeGlobal, 0)
+	targetRef := importTargetRef(svc.Name, importModelRef(g.provider, g.modelID))
 	for range res.CreatedTargets {
 		r.recordAutoTarget(nameKey, g.providerKey, targetRef)
 	}
@@ -696,7 +694,7 @@ func (r *importRun) previewAutoServiceModel(g importNewProviderGroup) {
 	if res.Created || res.ServiceModel != nil {
 		r.recordAutoTarget(
 			svcNameKey, g.providerKey,
-			importTargetRef(svcName, importModelRef(g.provider, g.modelID), model.RouterScopeGlobal, 0),
+			importTargetRef(svcName, importModelRef(g.provider, g.modelID)),
 		)
 	}
 }
@@ -713,10 +711,10 @@ func (r *importRun) recordAutoServiceModel(svc *model.AIModel, created bool) {
 	}
 }
 
-// recordAutoTarget 记录自动候选边（预演/真实均以 created 计入计划或结果），并更新四元组表。
+// recordAutoTarget 记录自动候选边（预演/真实均以 created 计入计划或结果），并更新幂等键表。
 // providerModelID 身份统一用模型组的 (provider, model_id)（组内变体共享同一身份）。
 func (r *importRun) recordAutoTarget(nameKey, providerKey, ref string) {
-	key := importTargetKey(nameKey, providerKey, model.RouterScopeGlobal, 0)
+	key := importTargetKey(nameKey, providerKey)
 	if _, exists := r.targetKeys[key]; exists {
 		return
 	}
@@ -804,13 +802,8 @@ func (r *importRun) importTargets(items []importTarget) {
 				"provider model not found: "+providerRef)
 			continue
 		}
-		scope, scopeID, err := model.NormalizeRouterScope(item.Scope, item.ScopeID)
-		if err != nil {
-			r.record(importKindTarget, serviceName+"→"+providerRef, importActionError, err.Error())
-			continue
-		}
-		ref := importTargetRef(serviceName, providerRef, scope, scopeID)
-		key := importTargetKey(nameKey, providerKey, scope, scopeID)
+		ref := importTargetRef(serviceName, providerRef)
+		key := importTargetKey(nameKey, providerKey)
 		if _, exists := r.targetKeys[key]; exists {
 			r.record(importKindTarget, ref, importActionSkipped, "target already exists")
 			continue
@@ -823,8 +816,6 @@ func (r *importRun) importTargets(items []importTarget) {
 		edge := &model.AIModelTarget{
 			RouterID:   serviceModelID,
 			UpstreamID: providerModelID,
-			Scope:      scope,
-			ScopeID:    scopeID,
 			Priority:   item.Priority,
 			Enabled:    true,
 		}
@@ -955,20 +946,17 @@ func importProviderModelKey(provider, modelID string) string {
 	return provider + "\x00" + modelID
 }
 
-// importTargetKey 是关联边四元组的幂等键（下游 name_key + 上游 (provider, model_id) + 作用域）。
+// importTargetKey 是关联边的幂等键（下游 name_key + 上游 (provider, model_id)）。
 //
 // 刻意用上游的**身份**而不是数值 ID：dry_run 下本次新建的上游行还没有 ID（占位 0），
 // 用 ID 会把「同一下游名指向两个不同上游」的两条边误判为同一条。
-func importTargetKey(nameKey, providerKey, scope string, scopeID uint) string {
-	return fmt.Sprintf("%s\x00%s\x00%s\x00%d", nameKey, providerKey, scope, scopeID)
+func importTargetKey(nameKey, providerKey string) string {
+	return fmt.Sprintf("%s\x00%s", nameKey, providerKey)
 }
 
 // importTargetRef 是人类可读的关联边标识（用于 details.ref）。
-func importTargetRef(serviceName, providerRef, scope string, scopeID uint) string {
-	if scope == model.RouterScopeGlobal {
-		return serviceName + "→" + providerRef
-	}
-	return fmt.Sprintf("%s→%s@%s:%d", serviceName, providerRef, scope, scopeID)
+func importTargetRef(serviceName, providerRef string) string {
+	return serviceName + "→" + providerRef
 }
 
 // importModelRef 是人类可读的上游模型标识（用于 details.ref）。

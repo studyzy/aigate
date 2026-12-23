@@ -285,8 +285,8 @@ func TestImportFiveSegments(t *testing.T) {
 		t.Fatalf("ListAIModelTargets: %v", err)
 	}
 	if len(targets) != 1 || targets[0].UpstreamID != m1.ID ||
-		targets[0].Scope != model.RouterScopeGlobal || targets[0].ScopeID != 0 || !targets[0].Enabled {
-		t.Fatalf("targets = %+v, want one global edge to m1(%d)", targets, m1.ID)
+		!targets[0].Enabled {
+		t.Fatalf("targets = %+v, want one edge to m1(%d)", targets, m1.ID)
 	}
 
 	// 5) 密钥：按 token 哈希可查，可见性绑定指向下游名。
@@ -376,8 +376,7 @@ func TestImportProviderModelCapabilitiesAndAutoServiceModel(t *testing.T) {
 	if err != nil || len(targets) != 1 {
 		t.Fatalf("targets = %+v, err = %v", targets, err)
 	}
-	if targets[0].UpstreamID != pm.ID || !targets[0].AutoCreated ||
-		targets[0].Scope != model.RouterScopeGlobal || targets[0].ScopeID != 0 {
+	if targets[0].UpstreamID != pm.ID || !targets[0].AutoCreated {
 		t.Fatalf("auto target = %+v", targets[0])
 	}
 }
@@ -796,15 +795,14 @@ func TestImportKeyBindingsByNameKey(t *testing.T) {
 	}
 }
 
-// TestImportTargetErrorsRecordAndContinue 验证关联边的三类非法引用（下游名/上游模型/
-// 作用域）逐条报错且不影响其余条目。
+// TestImportTargetErrorsRecordAndContinue 验证关联边的两类非法引用（下游名/上游模型）
+// 逐条报错且不影响其余条目。
 func TestImportTargetErrorsRecordAndContinue(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
 	payload := importFixture(false)
-	// 加第二个上游：作用域错误的行 ref 不含作用域，同一条上游无法在一个 payload 里
-	// 表达两个不同的作用域错误（details.ref 会重合）。
+	// 加第二个上游，让两条自动候选边都能被创建。
 	payload["provider_models"] = []map[string]any{ // renamed:asserts-absence
 		{"provider": "mock", "model_id": "m1", "url": "http://upstream.example/v1",
 			"credential": "cred-mock", "protocol_types": []string{"openai-completions"}},
@@ -814,27 +812,25 @@ func TestImportTargetErrorsRecordAndContinue(t *testing.T) {
 	payload["targets"] = []map[string]any{
 		{"service_model": "missing", "provider": "mock", "model_id": "m1"},
 		{"service_model": "chat-a", "provider": "mock", "model_id": "missing"},
-		{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "scope": "user"},
-		{"service_model": "chat-a", "provider": "mock", "model_id": "m2", "scope": "bogus"},
-		// 合法边：非 global 作用域，ref 带作用域后缀。
-		{"service_model": "chat-a", "provider": "mock", "model_id": "m1", "scope": "group", "scope_id": 7},
+		{"service_model": "chat-a", "provider": "mock", "model_id": "m1"},
 	}
 	resp, _ := runImport(t, srv, adminToken, payload)
 
-	// 显式创建 8 条（2 个上游 + 1 条合法边）+ 两个新建上游组各自动创建实例与候选边（4 条）。
-	if want := (importSummaryResp{Created: 12, Errors: 4}); resp.Summary != want {
+	// 显式创建 8 条（2 个上游 + 1 条合法边 + 其余夹具）+ 两个新建上游组各自动创建实例与候选边（4 条）。
+	if want := (importSummaryResp{Created: 12, Errors: 2}); resp.Summary != want {
 		t.Fatalf("summary = %+v, want %+v (details=%+v)", resp.Summary, want, resp.Details)
 	}
 	for _, tc := range []struct{ ref, message string }{
 		{"missing", "service model not found: missing"},
 		{"chat-a→mock/missing", "provider model not found: mock/missing"},
-		{"chat-a→mock/m1", "router scope \"user\" requires a scope id"},
-		{"chat-a→mock/m2", "invalid router scope \"bogus\""},
 	} {
 		d := findDetail(t, resp, "target", tc.ref)
 		if d.Action != "error" || d.Message != tc.message {
 			t.Fatalf("ref %q detail = %+v, want error %q", tc.ref, d, tc.message)
 		}
+	}
+	if got := countDetails(resp, "target", "error"); got != 2 {
+		t.Fatalf("target error details = %d, want 2 (details=%+v)", got, resp.Details)
 	}
 
 	services, err := store.ListServiceModels(ctx)
@@ -849,8 +845,16 @@ func TestImportTargetErrorsRecordAndContinue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAIModelTargets: %v", err)
 	}
-	if len(targets) != 1 || targets[0].Scope != model.RouterScopeGroup || targets[0].ScopeID != 7 {
-		t.Fatalf("targets = %+v, want the single group-scoped edge", targets)
+	providers, err := store.ListProviderModels(ctx)
+	if err != nil {
+		t.Fatalf("ListProviderModels: %v", err)
+	}
+	m1 := findProviderModel(providers, "m1")
+	if m1 == nil {
+		t.Fatalf("provider model m1 not found: %+v", providers)
+	}
+	if len(targets) != 1 || targets[0].UpstreamID != m1.ID || !targets[0].Enabled {
+		t.Fatalf("targets = %+v, want the single created m1 edge", targets)
 	}
 }
 
