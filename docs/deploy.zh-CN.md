@@ -40,20 +40,22 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` 会创建全部表（共 31 张：`users`、`ai_model`、`api_keys`、
+`sql/init.sql` 会创建全部表（共 36 张：`users`、`ai_model`、`api_keys`、
 `llm_usage_logs`、`daily_usage_summaries`、`daily_usage_models`、`daily_usage_keys`、
 `daily_usage_users`、`daily_usage_groups`、`daily_usage_agents`、`daily_usage_errors`、`user_groups`、`settings`、`credentials`、
 `webhooks`、`webhook_deliveries`、`response_states`、`ai_model_prices`、
 `ai_model_price_rates`、`ai_model_price_corrections`、`billing_calendar`、`currency_rates`、
 `ai_model_targets`、`api_key_service_models`、
 `api_key_model_rate_limits`、`mcp_servers`、`api_key_mcp_servers`、`mcp_tool_calls`、
-`guardrails`、`guardrail_bindings`、`guardrail_runs`），并写入单例 `settings` 行，作为全局默认值的承载。
+`guardrails`、`guardrail_bindings`、`guardrail_runs`、`agents`、`api_key_agents`、`agent_calls`、
+`admin_audit_logs`、`quota_soft_alerts`），并写入单例 `settings` 行，作为全局默认值的承载。
 `ai_model` 一张表同时承载上下游模型行，由 `model_type` 区分（`up` 上游部署、`down` 公开下游名），
 协议列为 `protocol_type`（`up` 行存 JSON 字符串数组，`down` 行为空串）；`ai_model_targets` 是路由关联边（`router_id` 必须是
 `down` 行，`upstream_id` 可以是 `up` 或 `down` 行），`api_key_service_models` 是密钥可见性（列
 `model_id`）；`api_key_model_rate_limits` 是密钥 × 下游模型的限流配置；
 `ai_model_price_rates` 是价目扩展费率行、`ai_model_price_corrections` 是价目纠错审计。三张 `mcp_*` 是 MCP 网关的服务器注册表、密钥级授权与
-工具调用审计（见 [docs/mcp.zh-CN.md](mcp.zh-CN.md)）；三张 `guardrail*` 是护栏引擎的配置、
+工具调用审计（见 [docs/mcp.zh-CN.md](mcp.zh-CN.md)）；三张 Agent 网关表（`agents`、`api_key_agents`、
+`agent_calls`）分别是其登记表、密钥级授权与调用审计；三张 `guardrail*` 是护栏引擎的配置、
 绑定与运行审计（见 [docs/guardrail.zh-CN.md](guardrail.zh-CN.md)）。
 
 然后用 DSN 启动网关。DSN 采用 `go-sql-driver/mysql` 格式，且必须保留
@@ -86,7 +88,7 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 **flag > 环境变量 > 默认值**。配置在启动阶段校验；非法取值（未知 `db-type`、非法
 `timezone`、`usage-buffer < 1`、`webhook-buffer < 1`、`webhook-delivery-retention-days` 为负、
 `response-retention-days` 为负或超过 36500、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
-429/403、`mcp-call-retention-days` 为负或超过 36500、`addr`/`db-dsn` 为空、主密钥格式错误）会让进程直接退出，而不是静默兜底。
+429/403、`mcp-call-retention-days` 或 `agent-call-retention-days` 为负或超过 36500、`addr`/`db-dsn` 为空、主密钥格式错误）会让进程直接退出，而不是静默兜底。
 
 | Flag | 环境变量 | 默认值 | 校验 / 说明 |
 |------|----------|--------|-------------|
@@ -114,6 +116,7 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | （空） | 内联 JSON 对象，原样交给回调插件；非空时必须是合法 JSON 对象。 |
 | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-callback-config`；**Langfuse 凭据请放这里**。 |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | `mcp_tool_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
+| `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | `agent_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | `guardrail_runs` 运行记录的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 
 请求日志插件**默认关闭**；核心存储 schema 未变，启用**不需要 SQL 迁移**。实现专属配置
@@ -503,3 +506,15 @@ mysql -u... -p dbname < sql/20261222-admin-audit-log.sql # admin_audit_logs 表
 
 该脚本仅包含 `CREATE TABLE IF NOT EXISTS`，可安全重复执行，不改写任何存量行。SQLite 由
 AutoMigrate 在启动时自动建表。
+
+### Agent 网关 schema 升级（仅 MySQL）
+
+A2A Agent 网关新增 `agents`、`api_key_agents` 与 `agent_calls` 三张表。
+**MySQL 升级前请先执行 `sql/20261223-agent-gateway.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261223-agent-gateway.sql # agents、api_key_agents、agent_calls 表
+```
+
+该脚本仅包含 `CREATE TABLE IF NOT EXISTS`，可安全重复执行，不改写任何存量行。SQLite 由
+AutoMigrate 在启动时自动建表，旧二进制不会读写这些表。

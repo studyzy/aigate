@@ -38,6 +38,8 @@ tags:
     description: 用户面（本人身份与用量）
   - name: mcp
     description: MCP 面（`sk-ag-` 数据面密钥；始终注册）
+  - name: a2a
+    description: A2A 面（`sk-ag-` 数据面密钥；按密钥授权访问已登记 Agent）
 
 servers:
   - url: http://127.0.0.1:8080
@@ -346,6 +348,132 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: MCP 面未启用
+
+  /a2a/{name}/.well-known/agent-card.json:
+    parameters:
+      - $ref: '#/components/parameters/AgentName'
+    get:
+      tags: [a2a]
+      summary: 读取改写后的 Agent 卡片（新发现路径）
+      description: |
+        以数据面密钥（`x-api-key` 优先，其次 `Authorization: Bearer`）鉴权。返回按本次请求网关
+        基地址改写后的卡片：`supportedInterfaces` / `url` 指向 `/a2a/{name}`，认证换成网关密钥；
+        仅启用的已登记 Agent 可见。`GET /a2a/{name}/.well-known/agent.json` 为旧版兼容别名。
+      security:
+        - apiKeyHeader: []
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 改写后的 Agent 卡片（JSON 对象，字段由上游卡片决定）
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 密钥未授权访问该 Agent（`agent is not available to this key`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Agent 不存在或已停用（`agent not found`）
+
+  /a2a/{name}/.well-known/agent.json:
+    parameters:
+      - $ref: '#/components/parameters/AgentName'
+    get:
+      tags: [a2a]
+      summary: 读取改写后的 Agent 卡片（旧版兼容路径）
+      description: 与 `GET /a2a/{name}/.well-known/agent-card.json` 等价，供旧版发现流程使用。
+      security:
+        - apiKeyHeader: []
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 改写后的 Agent 卡片
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 密钥未授权访问该 Agent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Agent 不存在或已停用
+
+  /a2a/{name}:
+    parameters:
+      - $ref: '#/components/parameters/AgentName'
+    post:
+      tags: [a2a]
+      summary: 转发 A2A JSON-RPC 请求到上游 Agent
+      description: |
+        以数据面密钥鉴权（`x-api-key` 优先，其次 `Authorization: Bearer`），请求体原样转发到登记时
+        选定的上游 JSON-RPC 地址。请求体上限 8 MiB；响应状态码与响应体原样透传（含 SSE 流）。
+        响应带 `X-AIGate-Request-Id`（32 位 hex），与 `agent_calls.request_id` 一致。
+        请求体不可读或不是合法 JSON-RPC 2.0 信封时由网关返回 JSON-RPC 错误体（HTTP 400），
+        而非统一错误结构。
+      security:
+        - apiKeyHeader: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A2A JSON-RPC 2.0 请求信封
+      responses:
+        '200':
+          description: 上游成功响应（原样透传；流式为 SSE）
+          content:
+            application/json:
+              schema:
+                type: object
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          description: 请求体不可读或不是合法 JSON-RPC 2.0 信封
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 密钥未授权访问该 Agent（`agent is not available to this key`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Agent 不存在或已停用（`agent not found`）
+        '413':
+          description: 请求体超过 8 MiB（`request body too large`）
+          content:
+            application/json:
+              schema:
+                type: object
+        '502':
+          description: 上游不可达或凭据注入失败（`upstream unavailable`）
+          content:
+            application/json:
+              schema:
+                type: object
+        '504':
+          description: 上游超时（`upstream timeout`）
+          content:
+            application/json:
+              schema:
+                type: object
 
   /v1/chat/completions:
     post:
@@ -2645,6 +2773,212 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/agents:
+    get:
+      tags: [admin]
+      summary: 列出已登记的 Agent（含停用）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: enabled
+          in: query
+          required: false
+          description: 按启用状态过滤；非 true/false 返回 400 `enabled must be true or false`
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Agent 列表（无记录时 `agents` 为 `[]`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [admin]
+      summary: 创建 Agent
+      description: |
+        先按 `card_url` 发现上游卡片，成功才落库；发现失败返回 502。`name` 必填且须匹配
+        `^[a-z0-9][a-z0-9-]{0,63}$`；`auth_mode=credential` 时 `credential_id` 必须指向已存在凭据，
+        其它模式必须为 0。响应只回 `credential_id`，绝不回显凭据明文。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentInput'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: '`agent name already exists`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /admin/agents/discover:
+    post:
+      tags: [admin]
+      summary: 保存前探测 Agent 卡片
+      description: 用表单参数探测上游卡片并返回上游原样快照与下游可用卡片；不落库、不写审计。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentDiscoverRequest'
+      responses:
+        '200':
+          description: 探测结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentDiscoverResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /admin/agents/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    get:
+      tags: [admin]
+      summary: 读取单个 Agent
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Agent 详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin]
+      summary: 局部更新 Agent
+      description: |
+        仅出现的字段被修改；`name` 不可更新（传不同值返回 400 `agent name cannot be changed`）。
+        上游相关字段（`card_url` / `auth_mode` / `credential_id` / `timeout_seconds`）变化时先重拉卡片，
+        失败返回 502 且不落库。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentInput'
+      responses:
+        '200':
+          description: 更新后的 Agent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags: [admin]
+      summary: 删除 Agent
+      description: 同事务清理引用它的 `api_key_agents` 授权行；删除后从注册表移除。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/agents/{id}/refresh:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    post:
+      tags: [admin]
+      summary: 用已存配置重拉 Agent 卡片
+      description: 发现失败保留旧快照并返回 502；成功即刻更新注册表。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 刷新后的 Agent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
   /admin/keys:
     get:
       tags: [admin]
@@ -4183,6 +4517,8 @@ paths:
         自助接口以 403 `model not available for this user` 拒绝）→ 模型范围（只能绑定该用户名下任意已有密钥出现过的模型，
         否则 400）→ MCP 授权范围（只能选该用户名下已有密钥已授予的服务器与工具并集，
         否则 403 `mcp server not available for this user` / `mcp tool not available for this user`）
+        → Agent 授权范围（`agents` 只能选该用户名下已有密钥已授予的 Agent 并集，越界 403
+        `agent not available for this user`）
         → 落库。返回 201 与一次性明文 `sk-ag-` token。
       security:
         - bearerAuth: []
@@ -4381,6 +4717,13 @@ components:
       in: path
       required: true
       description: 单服务器 MCP 端点的服务器名（`mcp_servers.name`）；未在该密钥授权集合内返回 403
+      schema:
+        type: string
+    AgentName:
+      name: name
+      in: path
+      required: true
+      description: 已登记的 Agent 名（`agents.name`）；未登记或已停用按不存在处理
       schema:
         type: string
     MCPServersFilter:
@@ -4768,6 +5111,7 @@ components:
       description: |
         数据面：无法连接上游。`message` 为 `failed to connect to LLM backend`（细节只记服务端日志，
         不回显），或 Responses 入口的 `invalid upstream response`（上游响应无法解析）。
+        Agent 管理面：上游卡片发现/刷新失败（`message` 为发现错误原因）。
       content:
         application/json:
           schema:
@@ -6200,13 +6544,17 @@ components:
           type: integer
           readOnly: true
           description: 只读；引用该凭据的 mcp_servers 行数
+        agent_refs:
+          type: integer
+          readOnly: true
+          description: 只读；引用该凭据的 agents 行数
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
-      required: [id, name, description, secrets, enabled, model_refs, mcp_refs, created_at, updated_at]
+      required: [id, name, description, secrets, enabled, model_refs, mcp_refs, agent_refs, created_at, updated_at]
 
     CredentialList:
       type: object
@@ -6508,10 +6856,15 @@ components:
           description: 密钥级 MCP 服务器授权（无授权时为 `[]`）
           items:
             $ref: '#/components/schemas/KeyMCPServerGrant'
+        agents:
+          type: array
+          description: 密钥级 Agent 授权（无授权时为 `[]`）
+          items:
+            $ref: '#/components/schemas/KeyAgentGrant'
         token:
           type: string
           description: 一次性明文，仅在创建与 rotate 响应中出现
-      required: [id, name, user_id, group_id, proxy_token_prefix, max_tokens, rpm_limit, tpm_limit, max_parallel_requests, model_rpm_limit, model_tpm_limit, token_quota_rules, enabled, created_at, updated_at, bindings, mcp_servers]
+      required: [id, name, user_id, group_id, proxy_token_prefix, max_tokens, rpm_limit, tpm_limit, max_parallel_requests, model_rpm_limit, model_tpm_limit, token_quota_rules, enabled, created_at, updated_at, bindings, mcp_servers, agents]
 
     KeyMCPServerGrant:
       type: object
@@ -6551,6 +6904,20 @@ components:
           items:
             type: string
       required: [server_id, allowed_tools]
+
+    KeyAgentGrant:
+      type: object
+      description: |
+        密钥级 Agent 授权的**响应视图**（`Key.agents`）与请求项共用：`name` 由 Agent 配置补出，
+        只读；请求侧只认 `agent_id`，传入的 `name` 会被忽略。未知 Agent 在写入时返回 400 `agent not found`。
+      properties:
+        agent_id:
+          type: integer
+          format: uint
+        name:
+          type: string
+          readOnly: true
+      required: [agent_id, name]
 
     KeyList:
       type: object
@@ -6729,6 +7096,11 @@ components:
           description: 出现时整体替换密钥的 MCP 服务器授权（`[]` 清空）；省略则不改动
           items:
             $ref: '#/components/schemas/KeyMCPServerGrantInput'
+        agents:
+          type: array
+          description: 出现时整体替换密钥的 Agent 授权（`[]` 清空）；省略则不改动。每项只认 `agent_id`，`name` 忽略；未知 Agent 返回 400 `agent not found`
+          items:
+            $ref: '#/components/schemas/KeyAgentGrant'
 
     # ------------------------------------------------------------------
     # MCP 面与管理面 MCP 服务器
@@ -6915,6 +7287,136 @@ components:
           items:
             $ref: '#/components/schemas/MCPTool'
       required: [tools]
+
+    # ------------------------------------------------------------------
+    # 管理面：A2A Agent 登记
+    # ------------------------------------------------------------------
+    Agent:
+      type: object
+      description: 一个上游 A2A Agent 的登记项；`card` 为上游卡片原始快照，绝不回显上游凭据明文。
+      properties:
+        id:
+          type: integer
+          format: uint
+        name:
+          type: string
+          description: 唯一名，同时是 `/a2a/{name}` 的路径段（`^[a-z0-9][a-z0-9-]{0,63}$`）
+        description:
+          type: string
+          description: 描述；为空串时回落到卡片快照内的 description
+        card_url:
+          type: string
+          description: 上游卡片地址（发现时以该地址为起点请求）
+        jsonrpc_url:
+          type: string
+          description: 从卡片选定的上游 JSON-RPC 接口地址，由最近一次发现/刷新算出
+        protocol_version:
+          type: string
+          description: 卡片声明的 A2A 协议版本（最近一次发现/刷新算出）
+        card:
+          type: object
+          description: 上游卡片原始快照（JSON 对象）
+        card_fetched_at:
+          type: string
+          format: date-time
+        auth_mode:
+          type: string
+          enum: [none, credential]
+          description: 一期只支持 `none` 与 `credential`；后者要求 `credential_id` 非零
+        credential_id:
+          type: integer
+          format: uint
+          description: 引用的凭据 ID；只回 ID，绝不回显凭据明文
+        timeout_seconds:
+          type: integer
+          description: 卡片发现与转发的超时（秒），1..3600
+        enabled:
+          type: boolean
+          description: 停用的 Agent 不注册到数据面（`/a2a/{name}` 返回 404），但仍出现在管理面列表
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, name, description, card_url, jsonrpc_url, protocol_version, card, card_fetched_at, auth_mode, credential_id, timeout_seconds, enabled, created_at, updated_at]
+
+    AgentList:
+      type: object
+      properties:
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/Agent'
+      required: [agents]
+
+    AgentInput:
+      type: object
+      description: |
+        创建与局部更新共用，schema 层面没有 `required`。创建（`POST /admin/agents`）要求
+        `name` 与 `card_url` 非空；`name` 创建后不可修改（传不同值返回 400）。
+        未传字段按列默认值补齐：`auth_mode=none`、`credential_id=0`、`timeout_seconds=60`、`enabled=true`。
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        card_url:
+          type: string
+        auth_mode:
+          type: string
+          enum: [none, credential]
+          default: none
+        credential_id:
+          type: integer
+          format: uint
+          default: 0
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 3600
+          default: 60
+        enabled:
+          type: boolean
+          default: true
+
+    AgentDiscoverRequest:
+      type: object
+      description: 保存前探测上游卡片；不落库、不写审计。
+      properties:
+        name:
+          type: string
+        card_url:
+          type: string
+        auth_mode:
+          type: string
+          enum: [none, credential]
+          default: none
+        credential_id:
+          type: integer
+          format: uint
+          default: 0
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 3600
+          default: 60
+      required: [name, card_url]
+
+    AgentDiscoverResponse:
+      type: object
+      properties:
+        card:
+          type: object
+          description: 上游原样卡片快照
+        public_card:
+          type: object
+          description: 按当前请求网关基地址替换接口后的下游可用卡片
+        jsonrpc_url:
+          type: string
+        protocol_version:
+          type: string
+      required: [card, public_card, jsonrpc_url, protocol_version]
 
     # ------------------------------------------------------------------
     # 管理面：用户 / 分组 / 设置
@@ -8500,6 +9002,7 @@ components:
         自助密钥创建。`bindings` 中的每个下游服务模型 (`service_model_id`) 都必须在
         「该用户名下任意已有密钥出现过的下游模型」集合内。`mcp_servers` 同样只能在
         「该用户名下已有密钥已授予的服务器与工具并集」内，超出即 403。
+        `agents` 同样只能在「该用户名下已有密钥已授予的 Agent 并集」内，超出即 403。
         通配绑定（`service_model_id: 0`）不扩大模型范围，自助接口也不接受它：
         返回 403 `model not available for this user`。仅持有通配密钥的用户无可绑定模型，
         返回 400 `no available models, please contact an administrator`。
@@ -8519,11 +9022,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/KeyMCPServerGrantInput'
+        agents:
+          type: array
+          description: '只能选择该用户名下已有密钥已授予的 Agent，超出即 403 `agent not available for this user`'
+          items:
+            $ref: '#/components/schemas/KeyAgentGrant'
 
     UserKeyUpdateRequest:
       type: object
       description: |
-        局部更新；`bindings` / `mcp_servers` 出现时整体替换并重新做模型/MCP 范围校验。
+        局部更新；`bindings` / `mcp_servers` / `agents` 出现时整体替换并重新做模型/MCP/Agent 范围校验。
         `bindings` 不接受通配 `service_model_id: 0`：返回 403 `model not available for this user`。
       properties:
         name:
@@ -8541,6 +9049,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/KeyMCPServerGrantInput'
+        agents:
+          type: array
+          description: '出现时整体替换；重新校验用户级 Agent 并集，`[]` 清空；越界返回 403 `agent not available for this user`'
+          items:
+            $ref: '#/components/schemas/KeyAgentGrant'
 
     Me:
       type: object

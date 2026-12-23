@@ -2,7 +2,7 @@
 
 [English](API.md) | [简体中文](API.zh-CN.md)
 
-Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面——数据面、管理面、用户面、MCP 面，以及一个免鉴权的健康检查；同一个二进制内还内置了 `/ui/` 管理控制台。
+Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面——数据面、管理面、用户面、MCP 面、A2A 面，以及一个免鉴权的健康检查；同一个二进制内还内置了 `/ui/` 管理控制台。
 
 下文所有示例使用基础地址 `http://127.0.0.1:8080`。
 
@@ -16,6 +16,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供五个层面�
 | 管理面 | `/admin/*` | `Authorization: Bearer <token>` | `role=admin` 用户的访问 token（`gk-…`） |
 | 用户面 | `/api/user/*` | `Authorization: Bearer <token>` | 任意启用用户的访问 token（`gk-…`） |
 | MCP 面 | `/mcp/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
+| A2A 面 | `/a2a/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | 健康检查 | `/healthz` | 无 | — |
 | 构建信息 | `/version` | 无 | — |
 | Prometheus 指标 | `/metrics` | 默认 `Authorization: Bearer <token>`；`-metrics-public=true` 时为无 | `role=admin` 用户的访问 token（`gk-…`） |
@@ -959,6 +960,34 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 `completion_tokens = 0`、`total_tokens = prompt_tokens`，响应体里的 `usage` 仍是上游原值。
 显式设成 `per_token` 时按上游返回值如实记账。
 
+### A2A Agent 数据面
+
+管理面登记的 Agent（见 §3.16）通过 `/a2a/{name}` 对外提供。路由始终注册；数据面只会
+访问已启用的 Agent。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/a2a/{name}/.well-known/agent-card.json` | 改写后的 Agent 卡片（新版发现路径） |
+| GET | `/a2a/{name}/.well-known/agent.json` | 同一张卡片，旧版发现别名 |
+| POST | `/a2a/{name}` | A2A JSON-RPC 2.0 转发；请求体上限 8 MiB |
+
+- 以数据面密钥（`sk-ag-…`）鉴权：`x-api-key` 优先，其次 `Authorization: Bearer`。
+  缺少 token 返回 `401 missing API key`；密钥不存在、已禁用或已过期返回 `401 invalid API key`
+  （过期时另发一次 `key.expired` 事件）。
+- 密钥必须通过 `api_key_agents` 被授予该 Agent（通过 §3.3 密钥的 `agents` 字段写入），
+  否则返回 `403 agent is not available to this key`。未登记或已停用的 Agent 返回
+  `404 agent not found`。
+- 卡片按每次请求改写：`supportedInterfaces`（旧版卡片为 `url` / `preferredTransport`）指向
+  `{scheme}://{host}/a2a/{name}`，安全方案换成 `AIGateApiKey` bearer
+  （`securitySchemes` + `security`），移除上游 `signatures`，
+  `supportsAuthenticatedExtendedCard` 强制为 `false`。网关以 `r.TLS`/`r.Host` 推导 scheme/host，
+  不信任 `X-Forwarded-*`。
+- `POST /a2a/{name}` 把 JSON-RPC 信封转发到发现时选定的上游 JSON-RPC 地址。上游状态码与响应体
+  （含 SSE）原样透传；响应带 `X-AIGate-Request-Id`，与 `agent_calls.request_id` 一致。
+  非法 JSON-RPC 信封或超限请求体由网关返回 JSON-RPC 错误体，而非统一错误结构。
+  调用异步写入 `agent_calls` 审计；保留期由 `-agent-call-retention-days` 控制
+  （默认 30，`0` = 永久保留）。
+
 ## 3. 管理面
 
 所有 `/admin/*` 路由都要求 `Authorization: Bearer <ADMIN_TOKEN>`，且该 token 属于
@@ -1470,6 +1499,7 @@ ensure；名称冲突只跳过并告警（见 §3.11）。
 | `enabled` | bool | 禁用后引用该凭据的候选在转发时不可用，网关会在候选间尝试下一个。 |
 | `model_refs` | integer | 只读。引用该凭据的上游 `ai_model` 行（`model_type='up'`）数。 |
 | `mcp_refs` | integer | 只读。引用该凭据的 `mcp_servers` 行数。 |
+| `agent_refs` | integer | 只读。引用该凭据的 `agents` 行数。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
 
 密钥项对象：
@@ -1533,7 +1563,7 @@ curl -X POST http://127.0.0.1:8080/admin/credentials \
 
 #### DELETE /admin/credentials/{id}
 
-删除凭据。若仍有模型或 MCP 服务器引用它，请求被拒绝并返回 `409`，message 含引用数量（`credential is referenced by N model(s); detach them before deleting` 或 `credential is referenced by N mcp server(s); detach them before deleting`）：
+删除凭据。若仍有模型、MCP 服务器或 Agent 引用它，请求被拒绝并返回 `409`，message 含引用数量（`credential is referenced by N model(s); detach them before deleting`、`credential is referenced by N mcp server(s); detach them before deleting` 或 `credential is referenced by N agent(s); detach them before deleting`）：
 
 ```json
 {
@@ -1545,13 +1575,13 @@ curl -X POST http://127.0.0.1:8080/admin/credentials \
 }
 ```
 
-请先解除引用（把模型的 `credential_id` 置 `0` 或改指其它凭据，并解除 MCP 服务器的引用）。
+请先解除引用（把模型的 `credential_id` 置 `0` 或改指其它凭据，并解除 MCP 服务器与 Agent 的引用）。
 
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已删除（`{"ok": true}`）。 |
 | 404 | 凭据不存在。 |
-| 409 | 仍被一个或多个模型或 MCP 服务器引用。 |
+| 409 | 仍被一个或多个模型、MCP 服务器或 Agent 引用。 |
 
 ### 3.3 密钥
 
@@ -1581,6 +1611,7 @@ curl -X POST http://127.0.0.1:8080/admin/credentials \
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
 | `bindings` | array | 绑定视图（无绑定时为 `[]`）。 |
 | `mcp_servers` | array | MCP 服务器授权视图（无授权时为 `[]`）；见下。 |
+| `agents` | array | Agent 授权视图（无授权时为 `[]`）；见下。 |
 | `token` | string | **仅**在创建与 rotate 响应中出现。 |
 
 绑定视图对象 —— 绑定只表达**可见性**（该密钥可调用哪些下游服务模型）；路由到哪个上游属于下游模型，
@@ -1610,6 +1641,13 @@ MCP 授权视图对象（`mcp_servers[]`）：
 | `name` | string | 服务器名；由服务器配置补出，请求侧只读。 |
 | `prefix` | string | 工具名前缀；由服务器配置补出，请求侧只读。 |
 | `allowed_tools` | array | 该服务器下允许的工具（上游原始名）；`[]` = 全部工具，仍受服务器级白/黑名单约束。 |
+
+Agent 授权视图对象（`agents[]`）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `agent_id` | integer | 引用的 Agent ID。 |
+| `name` | string | Agent 名；由 Agent 配置补出，请求侧只读。 |
 
 #### POST /admin/keys
 
@@ -1697,6 +1735,7 @@ curl -X POST http://127.0.0.1:8080/admin/keys \
 | `expires_at` | string / null | RFC 3339 值 = 设置新有效期（并清空 `expired_at`）；显式 `null` = 两者都清除；其余非法值为 `400`。 |
 | `bindings` | array | 出现时**整体替换**；`[]` 清空（不可调用任何模型）。`[{service_model_id: 0}]` 设为通配（所有已启用下游模型，含以后新增的），且 `0` 必须独占；重复或混用同样返回 `400`。不传则保持原绑定。 |
 | `mcp_servers` | array | 出现时**整体替换**该密钥的 MCP 服务器授权；`[]` 清空。不传则不改动。各项只需 `server_id` 与 `allowed_tools`，`name` / `prefix` 被忽略。引用不存在的服务器返回 `400 mcp server not found`。 |
+| `agents` | array | 出现时**整体替换**该密钥的 Agent 授权；`[]` 清空。不传则不改动。各项只需 `agent_id`，`name` 被忽略；引用不存在的 Agent 返回 `400 agent not found`。 |
 
 `user_id` 与 `group_id` 不可更新。
 
@@ -3137,7 +3176,8 @@ JSON 对象。凭据类头一律不入库。
 
 删除仍被 MCP 服务器引用的凭据时，`DELETE /admin/credentials/{id}` 返回
 `409 credential is referenced by %d mcp server(s); detach them before deleting`
-（模型引用则是 `... %d model(s) ...`，两者依次检查，MCP 引用优先）。
+（模型引用则是 `... %d model(s) ...`、Agent 引用则是 `... %d agent(s) ...`；
+三者依次检查，顺序为 MCP、模型、Agent）。
 
 ### 3.14 护栏 Guardrails
 
@@ -3410,6 +3450,46 @@ curl -X POST http://127.0.0.1:8080/admin/guardrails \
 错误码：`400`（参数或时间范围非法）、`401`（凭据缺失或无效）、`403`（非管理员）、
 `500`（存储错误）。
 
+### 3.16 Agent 登记
+
+> **软删除**：删除 Agent 为逻辑删除——行保留在数据库中并记录 `deleted_at`。
+
+管理面登记上游 A2A Agent、探测其 Agent 卡片并刷新已保存的卡片快照。数据面路由见
+§2「A2A Agent 数据面」。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/admin/agents` | 列表（含停用）；可选 `enabled=true|false` |
+| POST | `/admin/agents` | 先发现 Agent 卡片，成功后再创建（201） |
+| POST | `/admin/agents/discover` | 探测未保存的表单；不落库、不写审计 |
+| GET | `/admin/agents/{id}` | 详情 |
+| PUT | `/admin/agents/{id}` | 局部更新；`name` 不可修改 |
+| DELETE | `/admin/agents/{id}` | 删除；同事务清理引用它的密钥授权记录 |
+| POST | `/admin/agents/{id}/refresh` | 用已存配置重拉卡片；失败保留旧快照并返回 502 |
+
+Agent 对象：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | integer | 服务端分配。 |
+| `name` | string | 唯一名，同时是 `/a2a/{name}` 的路径段；须匹配 `^[a-z0-9][a-z0-9-]{0,63}$`。 |
+| `description` | string | 描述；为空串时回落到卡片内的 `description`。 |
+| `card_url` | string | 上游 Agent 卡片地址（绝对 `http(s)`，不允许 userinfo）。 |
+| `jsonrpc_url` | string | 最近一次发现/刷新从卡片选定的上游 JSON-RPC 地址。 |
+| `protocol_version` | string | 最近一次发现/刷新从卡片取得的协议版本。 |
+| `card` | object | 保存的上游原始卡片快照。 |
+| `auth_mode` | string | `none`（默认）或 `credential`；`credential` 要求 `credential_id > 0`，其它模式要求为 `0`。 |
+| `credential_id` | integer | 引用的凭据 ID；响应只返回 ID。 |
+| `enabled` | boolean | 默认 `true`；停用的 Agent 不注册到数据面（`/a2a/{name}` 返回 404），但仍出现在管理面列表。 |
+| `timeout_seconds` | integer | 发现与转发的超时秒数，`1..3600`（默认 60）。 |
+| `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
+
+发现规则：`card_url` 只有主机（无路径）时依次尝试 `/.well-known/agent-card.json` 与
+`/.well-known/agent.json`；带路径时按原地址请求一次。响应必须是携带 JSON-RPC 接口的
+JSON 对象。`auth_mode=credential` 时重定向与选定的 JSON-RPC 接口须与 `card_url` 同源。
+名称重复返回 `409 agent name already exists`；路径 id 非法返回 `400 invalid agent id`，
+不存在的 Agent 返回 `404 agent not found`；卡片发现失败返回 `502`。
+
 ## 4. 用户面
 
 前缀 `/api/user/*`。任意启用用户 token（`user` 或 `admin`）均可访问。`user` 角色 token
@@ -3467,7 +3547,7 @@ Org 档与组共享预算不在此视图内。
 
 > **软删除**：本节资源的删除接口均为逻辑删除——行保留在库中（`deleted_at` 记删除时间），不是物理删除，可由运维恢复。
 
-`/api/user/keys` 让用户自行签发与管理数据面密钥。三条护栏：
+`/api/user/keys` 让用户自行签发与管理数据面密钥。四条护栏：
 
 - **数量上限** —— `settings.user_key_limit`（默认 `5`；`0` = 不限）。超限返回
   `400 key limit reached (limit N)`。
@@ -3478,6 +3558,9 @@ Org 档与组共享预算不在此视图内。
 - **MCP 授权范围** —— 用户面可读 `mcp_servers`（§3.3），新建或更新时也只能选「该用户名下
   已有密钥已授予的服务器与工具并集」（用户级并集，不是全站级）。超出返回
   `403 mcp server not available for this user` 或 `403 mcp tool not available for this user`；
+  请求在落库前整体校验，不会留下半更新。
+- **Agent 授权范围** —— `agents`（§3.3）在新建或更新时也只能选「该用户名下已有密钥已授予的
+  Agent 并集」（用户级并集，不是全站级）。超出返回 `403 agent not available for this user`；
   请求在落库前整体校验，不会留下半更新。
 
 隔离：密钥不存在**或**不属于本人一律返回 `404 key not found`，避免通过 id 探测。
@@ -3496,6 +3579,7 @@ Org 档与组共享预算不在此视图内。
 | `max_tokens` | integer | 否 | `0` | `<= 0` 表示不封顶。 |
 | `bindings` | array | 否 | 无 | `[{service_model_id}]`；每一项都必须在用户范围内（该用户已有任一密钥绑定过的下游服务模型）。不接受通配 `service_model_id: 0`，返回 `403 model not available for this user`。 |
 | `mcp_servers` | array | 否 | 无 | `[{server_id, allowed_tools}]`；必须在已有密钥的授权并集内，`allowed_tools` 为空表示「该服务器全部工具」，但不得绕开已收窄的工具上限。 |
+| `agents` | array | 否 | 无 | `[{agent_id}]`；必须在已有密钥已授予的 Agent 并集内。 |
 
 `token_quota_rules`（密钥级配额）在用户面**只读**：接口会返回该字段，但用户面的写入会被忽略（仅管理员可配置密钥级配额）。
 
@@ -3513,7 +3597,7 @@ curl -X POST http://127.0.0.1:8080/api/user/keys \
 |--------|------|
 | 201 | 已创建。 |
 | 400 | JSON 非法；已达数量上限；模型超出允许范围；无可绑定模型；绑定集合非法。 |
-| 403 | `mcp_servers` 超出用户级授权并集；`bindings` 含 `service_model_id: 0`（`model not available for this user`）。 |
+| 403 | `mcp_servers` / `agents` 超出用户级授权并集；`bindings` 含 `service_model_id: 0`（`model not available for this user`）。 |
 | 404 | 目标用户不存在。 |
 
 #### GET /api/user/keys
@@ -3537,6 +3621,7 @@ curl -X POST http://127.0.0.1:8080/api/user/keys \
 | `enabled` | bool | |
 | `bindings` | array | 出现时整体替换绑定，并重新按模型范围校验；不接受通配 `service_model_id: 0`（`403 model not available for this user`）。 |
 | `mcp_servers` | array | 出现时整体替换 MCP 服务器授权，并重新按用户级并集校验；`[]` 清空。 |
+| `agents` | array | 出现时整体替换 Agent 授权，并重新按用户级并集校验；`[]` 清空。 |
 
 #### DELETE /api/user/keys/{id}
 
@@ -3748,17 +3833,17 @@ aigate_alert_state{rule="error_rate"} 0
 | 状态码 | 出现位置 | 含义 |
 |--------|----------|------|
 | 200 | 全部层面 | 成功；`DELETE` 返回 `{"ok": true}`。 |
-| 201 | 管理面写接口（models、credentials、keys、users、groups、webhooks、mcp servers）与用户面密钥创建 | 资源已创建。 |
+| 201 | 管理面写接口（models、credentials、keys、users、groups、webhooks、mcp servers、Agents）与用户面密钥创建 | 资源已创建。 |
 | 400 | 全部层面 | 请求体格式错误、路径 id 非法，或字段/业务校验失败。 |
 | 401 | 全部层面 | 凭据缺失、格式错误、不存在或已禁用。 |
-| 403 | 管理面 / 用户面 / MCP 面 | 管理面：凭据有效但角色不是 `admin`；用户面：`mcp_servers` 超出用户级授权并集；MCP 面：服务器未授权或会话不属于该密钥。 |
+| 403 | 管理面 / 用户面 / MCP 面 / A2A 面 | 管理面：凭据有效但角色不是 `admin`；用户面：`mcp_servers` / `agents` 超出用户级授权并集；MCP 面：服务器未授权或会话不属于该密钥；A2A 面：密钥未被授予该 Agent。 |
 | 404 | 管理面 / 用户面 | 目标资源不存在（或不属于本人）。 |
-| 409 | 管理面 | 凭据仍被模型或 MCP 服务器引用，无法删除；MCP 服务器名称/前缀重复；同一 `effective_at` 的价目或汇率已存在。 |
+| 409 | 管理面 | 凭据仍被模型、MCP 服务器或 Agent 引用，无法删除；MCP 服务器名称/前缀重复；Agent 名称重复；同一 `effective_at` 的价目或汇率已存在。 |
 | 429 / 403 | 数据面 | 配额超限；确切状态码由 `-quota-exceeded-status` 决定（默认 `429`），并带 `Retry-After` 头。响应体带 `unit`（`token` / `cost`），金额规则另带 `currency`（§3.10）。 |
 | 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 六个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。chat/responses 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
 | 500 | 全部层面 | 内部错误。 |
 | 503 | 数据面 / 护栏测试接口 | `fail_closed` 护栏失败（`guardrail_unavailable`），或护栏引擎不可用。 |
-| 502 | 数据面 | 上游连接失败，或上游响应无法转换。 |
+| 502 | 数据面 / 管理面 | 数据面：上游连接失败，或上游响应无法转换。管理面：Agent 卡片的发现或刷新失败。 |
 
 ### 鉴权失败语义：401 vs 403
 
@@ -3777,6 +3862,10 @@ MCP 面沿用 `401 missing API key` / `401 invalid API key`，并增加
 用户面越权自授 MCP 服务器/工具返回 `403 mcp server not available for this user` /
 `403 mcp tool not available for this user`。MCP 会话内发生的工具错误走 JSON-RPC 错误码
 （`-32602` / `-32603`），不是 HTTP 状态码。
+
+A2A 面沿用 `401 missing API key` / `401 invalid API key`；Agent 未登记或已停用返回
+`404 agent not found`，密钥未被授予该 Agent 返回 `403 agent is not available to this key`；
+用户面越权自授 Agent 返回 `403 agent not available for this user`。
 
 ### webhook 事件交付
 

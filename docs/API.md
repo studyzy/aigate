@@ -2,7 +2,7 @@
 
 [English](API.md) | [简体中文](API.zh-CN.md)
 
-Tencent Cloud AIGate is a self-hosted LLM API gateway. It answers five surfaces — the data plane, the admin plane, the user plane, the MCP plane, and an unauthenticated health check — and ships an embedded admin console at `/ui/` in the same binary.
+Tencent Cloud AIGate is a self-hosted LLM API gateway. It answers six surfaces — the data plane, the admin plane, the user plane, the MCP plane, the A2A plane, and an unauthenticated health check — and ships an embedded admin console at `/ui/` in the same binary.
 
 All examples below use the base URL `http://127.0.0.1:8080`.
 
@@ -16,6 +16,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | Admin plane | `/admin/*` | `Authorization: Bearer <token>` | Access token of a user with `role=admin` (`gk-…`) |
 | User plane | `/api/user/*` | `Authorization: Bearer <token>` | Access token of any enabled user (`gk-…`) |
 | MCP plane | `/mcp/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
+| A2A plane | `/a2a/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | Health check | `/healthz` | none | — |
 | Build info | `/version` | none | — |
 | Prometheus metrics | `/metrics` | `Authorization: Bearer <token>` by default; none when `-metrics-public=true` | Access token of a user with `role=admin` (`gk-…`) |
@@ -995,6 +996,35 @@ record `completion_tokens = 0` and `total_tokens = prompt_tokens`, while the
 response body still carries the upstream usage verbatim. Setting
 `billing_mode: per_token` records the upstream numbers as reported.
 
+### A2A Agent data plane
+
+Registered Agents (see §3.16) are exposed under `/a2a/{name}`. The routes are always registered;
+the data plane only ever reaches enabled Agents.
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/a2a/{name}/.well-known/agent-card.json` | Rewritten Agent card (modern discovery path) |
+| GET | `/a2a/{name}/.well-known/agent.json` | Same card, legacy discovery alias |
+| POST | `/a2a/{name}` | A2A JSON-RPC 2.0 forwarding; request body limit 8 MiB |
+
+- Authentication uses a data-plane key (`sk-ag-…`) via `x-api-key` (preferred) or
+  `Authorization: Bearer`. A missing token yields `401 missing API key`; an unknown, disabled or
+  expired key yields `401 invalid API key` (an expired key also emits one `key.expired` event).
+- The key must be granted the Agent via `api_key_agents` (written through the `agents` field of
+  keys in §3.3); otherwise `403 agent is not available to this key`. An unregistered or disabled
+  Agent is `404 agent not found`.
+- The card is rewritten per request: `supportedInterfaces` (or `url` / `preferredTransport` for
+  older cards) point at `{scheme}://{host}/a2a/{name}`, the security scheme becomes
+  `AIGateApiKey` bearer (`securitySchemes` + `security`), upstream `signatures` are removed and
+  `supportsAuthenticatedExtendedCard` is forced to `false`. The gateway derives the scheme/host from
+  `r.TLS`/`r.Host` and does not trust `X-Forwarded-*`.
+- `POST /a2a/{name}` forwards the JSON-RPC envelope to the upstream JSON-RPC URL chosen during
+  discovery. The upstream status and body pass through unchanged (including SSE). Invalid JSON-RPC
+  envelopes and bodies over the limit get JSON-RPC error bodies from the gateway instead of the
+  unified error structure. Every call carries `X-AIGate-Request-Id` matching
+  `agent_calls.request_id`. Calls are audited asynchronously (`agent_calls`), and retention is
+  controlled by `-agent-call-retention-days` (default 30, `0` = keep forever).
+
 ## 3. Admin plane
 
 All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin`. Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|webhook|service model|target> id`. A missing target yields `404 <model|credential|key|user|group|webhook|service model|target> not found`.
@@ -1573,6 +1603,7 @@ Credential objects returned by the API:
 | `enabled` | bool | A disabled credential makes the referencing candidate unavailable at forward time; the gateway routes around it within candidates. |
 | `model_refs` | integer | Read-only. Number of upstream `ai_model` rows (`model_type='up'`) that reference this credential. |
 | `mcp_refs` | integer | Read-only. Number of `mcp_servers` rows that reference this credential. |
+| `agent_refs` | integer | Read-only. Number of `agents` rows that reference this credential. |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 
 Secret item objects:
@@ -1636,7 +1667,7 @@ Response `200 OK` — the updated credential object.
 
 #### DELETE /admin/credentials/{id}
 
-Deletes the credential. If any model or MCP server still references it, the request is rejected with `409` and a message naming the reference count (`credential is referenced by N model(s); detach them before deleting` or `credential is referenced by N mcp server(s); detach them before deleting`):
+Deletes the credential. If any model, MCP server or Agent still references it, the request is rejected with `409` and a message naming the reference count (`credential is referenced by N model(s); detach them before deleting`, `credential is referenced by N mcp server(s); detach them before deleting`, or `credential is referenced by N agent(s); detach them before deleting`):
 
 ```json
 {
@@ -1648,13 +1679,13 @@ Deletes the credential. If any model or MCP server still references it, the requ
 }
 ```
 
-Detach the models (set their `credential_id` to `0` or another credential) and MCP servers first.
+Detach the models (set their `credential_id` to `0` or another credential), MCP servers and Agents first.
 
 | Status | Condition |
 |--------|-----------|
 | 200 | Deleted (`{"ok": true}`). |
 | 404 | Credential not found. |
-| 409 | Still referenced by one or more models or MCP servers. |
+| 409 | Still referenced by one or more models, MCP servers or Agents. |
 
 ### 3.3 Keys
 
@@ -1684,6 +1715,7 @@ Key objects returned by the API:
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 | `bindings` | array | Binding views (`[]` when none). |
 | `mcp_servers` | array | MCP server grants (`[]` when none); see below. |
+| `agents` | array | Agent grants (`[]` when none); see below. |
 | `token` | string | **Only** present in the create and rotate responses. |
 
 Binding view objects — a binding only expresses **visibility** (which downstream service models this
@@ -1714,6 +1746,13 @@ MCP grant view objects (`mcp_servers[]`):
 | `name` | string | Server name; filled in from server configuration, read-only on requests. |
 | `prefix` | string | Tool-name prefix; filled in from server configuration, read-only on requests. |
 | `allowed_tools` | array | Allowed upstream tool names for that server; `[]` = all tools, still bounded by the server-level allow/deny lists. |
+
+Agent grant view objects (`agents[]`):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `agent_id` | integer | Referenced Agent ID. |
+| `name` | string | Agent name; filled in from the Agent configuration, read-only on requests. |
 
 #### POST /admin/keys
 
@@ -1802,6 +1841,7 @@ Partial update.
 | `expires_at` | string / null | An RFC 3339 value sets a new expiry (and clears `expired_at`); an explicit `null` clears both; anything else is `400`. |
 | `bindings` | array | When present, **replaces** all bindings; `[]` clears them (can call nothing). `[{service_model_id: 0}]` sets the wildcard (all enabled downstream models, including future ones), and `0` must be exclusive; duplicates or mixes are rejected with `400` as above. Omit the field to leave bindings untouched. |
 | `mcp_servers` | array | When present, **replaces** all MCP server grants; `[]` clears them. Omit to leave them untouched. Each item needs only `server_id` and `allowed_tools`; `name` / `prefix` are ignored. An unknown server yields `400 mcp server not found`. |
+| `agents` | array | When present, **replaces** all Agent grants; `[]` clears them. Omit to leave them untouched. Each item needs only `agent_id`; `name` is ignored. An unknown agent yields `400 agent not found`. |
 
 `user_id` and `group_id` are not updatable.
 
@@ -3374,7 +3414,8 @@ server-level allow/deny lists:
 
 Deleting a credential still referenced by an MCP server makes `DELETE /admin/credentials/{id}`
 return `409 credential is referenced by %d mcp server(s); detach them before deleting`
-(model references use `... %d model(s) ...`; both are checked, MCP references first).
+(model references use `... %d model(s) ...` and Agent references use `... %d agent(s) ...`;
+all three are checked, MCP references first, then models, then Agents).
 
 ### 3.14 Guardrails
 
@@ -3671,6 +3712,47 @@ of the action.
 Errors: `400` (invalid parameter or time range), `401` (missing/invalid token), `403` (not
 an admin), `500` (storage error).
 
+### 3.16 Agent registry
+
+> **Soft delete:** deleting an Agent is logical — the row is retained with `deleted_at` set.
+
+The admin plane registers upstream A2A Agents, probes their Agent cards and refreshes the stored
+card snapshot. The data-plane routes are described in §2 "A2A Agent data plane".
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/admin/agents` | List (includes disabled); optional `enabled=true|false` |
+| POST | `/admin/agents` | Discover the Agent card, then create (201) |
+| POST | `/admin/agents/discover` | Probe an unsaved form; does not persist or write an audit entry |
+| GET | `/admin/agents/{id}` | Detail |
+| PUT | `/admin/agents/{id}` | Partial update; `name` is immutable |
+| DELETE | `/admin/agents/{id}` | Delete; also deletes the referencing key grants in one transaction |
+| POST | `/admin/agents/{id}/refresh` | Re-discover with the stored settings; a failure keeps the old snapshot and returns 502 |
+
+Agent object:
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | integer | Server-assigned. |
+| `name` | string | Unique name, also the `/a2a/{name}` path value; must match `^[a-z0-9][a-z0-9-]{0,63}$`. |
+| `description` | string | Description; falls back to the card's `description` when empty. |
+| `card_url` | string | Upstream Agent card URL (absolute `http(s)`, no userinfo). |
+| `jsonrpc_url` | string | Upstream JSON-RPC interface selected from the card by the latest discovery/refresh. |
+| `protocol_version` | string | Protocol version taken from the card by the latest discovery/refresh. |
+| `card` | object | Raw upstream card snapshot as stored. |
+| `auth_mode` | string | `none` (default) or `credential`; `credential` requires `credential_id > 0`, other modes require `0`. |
+| `credential_id` | integer | Referenced credential ID; only the ID is ever returned. |
+| `timeout_seconds` | integer | Discovery and forwarding timeout in seconds, `1..3600` (default 60). |
+| `enabled` | boolean | Defaults to `true`; disabled Agents are not registered on the data plane (`/a2a/{name}` returns 404) but still appear in the admin list. |
+| `created_at` / `updated_at` | string | RFC 3339 timestamps. |
+
+Discovery rules: a bare `card_url` (no path) tries `/.well-known/agent-card.json` and then
+`/.well-known/agent.json`; a `card_url` with a path is fetched once as given. The response must be a
+JSON object carrying a JSON-RPC interface. With `auth_mode=credential`, redirects and the selected
+JSON-RPC interface must stay same-origin with `card_url`. A duplicate name returns
+`409 agent name already exists`; an invalid path id returns `400 invalid agent id`, a missing Agent
+returns `404 agent not found`, and card discovery failures return `502`.
+
 ## 4. User plane
 
 Prefix `/api/user/*`. Any enabled user token (`user` or `admin`) may authenticate. A `user`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
@@ -3731,6 +3813,7 @@ included in this view.
 - **Model scope** — a new or updated key may only bind downstream service models that already appear in **any** of the user's existing keys. Binding a service model outside that set returns `400 model not available for this user`; if the user has no bindable models at all, it returns `400 no available models, please contact an administrator`.
   A wildcard binding (`service_model_id: 0`) does not widen that scope: a user whose only key is a wildcard key still has no bindable models.
 - **MCP grant scope** — `mcp_servers` (§3.3) is readable on the user plane; on create or update it may only select servers and tools already granted to the user's existing keys (a per-user union, not a site-wide one). Exceeding it returns `403 mcp server not available for this user` or `403 mcp tool not available for this user`. The whole request is validated before any write.
+- **Agent grant scope** — `agents` (§3.3) on create or update may only select Agents already granted to the user's existing keys (a per-user union, not a site-wide one). Exceeding it returns `403 agent not available for this user`. The whole request is validated before any write.
 
 Isolation: a key that is missing **or** owned by someone else returns `404 key not found`, so ids cannot be probed.
 
@@ -3746,6 +3829,7 @@ The key object is the same shape as the admin key object (§3.3). `token` is ret
 | `max_tokens` | integer | no | `0` | `<= 0` means no cap. |
 | `bindings` | array | no | none | `[{service_model_id}]`; every entry must be within the user's scope (a downstream service model already bound by one of the user's existing keys). The wildcard `service_model_id: 0` is not accepted here: `403 model not available for this user`. |
 | `mcp_servers` | array | no | none | `[{server_id, allowed_tools}]`; must stay within the union of the user's existing grants. Empty `allowed_tools` means "all tools of this server" but cannot widen a narrowed tool ceiling. |
+| `agents` | array | no | none | `[{agent_id}]`; must stay within the union of the Agents already granted to the user's existing keys. |
 
 `token_quota_rules` is **read-only** on the user plane: the field is returned by the key APIs but attempts to set it are ignored (only administrators can configure key-level quotas).
 
@@ -3763,7 +3847,7 @@ Response `201 Created` — the key object with a one-time `token`.
 |--------|-----------|
 | 201 | Created. |
 | 400 | Invalid JSON; key limit reached; a model outside the allowed scope; no available models; an invalid binding set. |
-| 403 | `mcp_servers` outside the user-level grant union; `bindings` containing `service_model_id: 0` (`model not available for this user`). |
+| 403 | `mcp_servers` / `agents` outside the user-level grant union; `bindings` containing `service_model_id: 0` (`model not available for this user`). |
 | 404 | The target user does not exist. |
 
 #### GET /api/user/keys
@@ -3787,6 +3871,7 @@ Partial update.
 | `enabled` | bool | |
 | `bindings` | array | When present, replaces all bindings; re-validated against the model scope. The wildcard `service_model_id: 0` is not accepted (`403 model not available for this user`). |
 | `mcp_servers` | array | When present, replaces all MCP server grants; re-validated against the user-level union; `[]` clears them. |
+| `agents` | array | When present, replaces all Agent grants; re-validated against the user-level union; `[]` clears them. |
 
 #### DELETE /api/user/keys/{id}
 
@@ -4014,17 +4099,17 @@ delivery semantics (§9 "Webhook event delivery") apply. Triggering also flips
 | Status | Where | Meaning |
 |--------|-------|---------|
 | 200 | all planes | Success; `DELETE` returns `{"ok": true}`. |
-| 201 | admin writes (models, credentials, keys, users, groups, webhooks, MCP servers); user-plane key creation | Resource created. |
+| 201 | admin writes (models, credentials, keys, users, groups, webhooks, MCP servers, Agents); user-plane key creation | Resource created. |
 | 400 | all planes | Malformed body, invalid path id, or a field/business validation failure. |
 | 401 | all planes | Credential missing, malformed, unknown, or disabled. |
-| 403 | admin / user / MCP planes | Admin: valid credential but not `admin` role; user plane: `mcp_servers` outside the user-level grant union; MCP plane: server not granted or session belongs to another key. |
+| 403 | admin / user / MCP / A2A planes | Admin: valid credential but not `admin` role; user plane: `mcp_servers` / `agents` outside the user-level grant union; MCP plane: server not granted or session belongs to another key; A2A plane: Agent not granted to the key. |
 | 404 | admin / user planes | Target resource does not exist (or is not owned). |
-| 409 | admin plane | Credential is still referenced by a model or MCP server and cannot be deleted; duplicate MCP server name/prefix; a price or currency rate already exists at that `effective_at`. |
+| 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`. |
 | 429 / 403 | data plane | Quota exceeded; the exact status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body carries `unit` (`token` / `cost`) and, for cost rules, `currency` (§3.10). |
 | 429 | data plane | Rate or concurrency limit exceeded (the six ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). OpenAI-style body on chat/responses, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
 | 500 | all planes | Internal error. |
 | 503 | data plane / guardrail admin test | A `fail_closed` guardrail failed (`guardrail_unavailable`), or the guardrail engine is unavailable. |
-| 502 | data plane | Upstream connection failure or an untranslatable upstream response. |
+| 502 | data plane / admin plane | Data plane: upstream connection failure or an untranslatable upstream response. Admin plane: Agent card discovery or refresh failure. |
 
 ### Authentication failures: 401 vs 403
 
@@ -4041,6 +4126,11 @@ The MCP plane uses the same `401 missing API key` / `401 invalid API key` and ad
 user-plane self-grants outside the MCP scope return `403 mcp server not available for this user`
 / `403 mcp tool not available for this user`. Tool errors inside an MCP session use JSON-RPC
 error codes (`-32602` / `-32603`), not HTTP statuses.
+
+The A2A plane uses the same `401 missing API key` / `401 invalid API key`, returns
+`404 agent not found` for an unregistered or disabled Agent, and `403 agent is not available to
+this key` when the key lacks the Agent grant. User-plane self-grants outside the Agent scope
+return `403 agent not available for this user`.
 
 ### Webhook event delivery
 
