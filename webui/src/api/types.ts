@@ -322,6 +322,10 @@ export interface User {
   group_id: ID;
   api_token_prefix: string;
   enabled: boolean;
+  token_quota_rules: string;
+  rpm_limit: number;
+  tpm_limit: number;
+  max_parallel_requests: number;
   created_at: string;
   updated_at: string;
   token?: string;
@@ -565,12 +569,32 @@ export interface ImportResult {
   details: ImportDetail[];
 }
 
+export type QuotaUnit = "token" | "cost";
+
 export interface QuotaRule {
   mode: "day" | "month" | "year" | "custom";
   limit: number;
+  soft_limit?: number;
+  unit?: QuotaUnit;
   start?: number;
   end?: number;
   refresh?: "daily" | "monthly" | "yearly" | "none";
+}
+
+export interface QuotaRuleUsage {
+  rule_index: number;
+  mode: "day" | "month" | "year" | "custom";
+  limit: number;
+  unit: QuotaUnit;
+  used: string;
+  active: boolean;
+  period_start: number | null;
+  period_end: number | null;
+}
+
+export interface QuotaUsageResponse {
+  user_id: ID;
+  usages: QuotaRuleUsage[];
 }
 
 /** 网关构建信息，对齐 GET /version（公开端点，无需鉴权）。 */
