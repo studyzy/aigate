@@ -77,13 +77,13 @@ export function CredentialsPage() {
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">
           <table className="w-full text-sm">
-            <thead className="bg-surface-muted text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+            <thead className="bg-surface-muted text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-2">{t("credential.name")}</th>
-                <th className="px-4 py-2">{t("credential.apiKey")}</th>
-                <th className="px-4 py-2">{t("credential.references")}</th>
-                <th className="px-4 py-2">{t("credential.status")}</th>
-                <th className="px-4 py-2 text-right">{t("common.actions")}</th>
+                <th className="px-4 py-2.5">{t("credential.name")}</th>
+                <th className="px-4 py-2.5">{t("credential.apiKey")}</th>
+                <th className="px-4 py-2.5">{t("credential.references")}</th>
+                <th className="px-4 py-2.5">{t("credential.status")}</th>
+                <th className="px-4 py-2.5 text-right">{t("common.actions")}</th>
               </tr>
             </thead>
             <tbody>

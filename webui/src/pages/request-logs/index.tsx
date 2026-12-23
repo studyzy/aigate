@@ -630,7 +630,7 @@ export function RequestLogsPage() {
     <section>
       <PageHeader title={t("nav.requestLogs")} />
 
-      <div className="mb-4 rounded-2xl border border-line bg-surface-muted/50 p-3 shadow-sm sm:p-4">
+      <div className="mb-4 rounded-xl border border-line bg-surface-muted/40 p-3 sm:p-4">
         <div className="flex flex-wrap items-end gap-2.5">
           <FilterField label={t("requestLogs.search")} className="min-w-[220px] flex-1">
             <div className="relative">
@@ -798,7 +798,7 @@ export function RequestLogsPage() {
               <thead className="bg-surface-muted text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 <tr>
                   {columns.map((c) => (
-                    <th key={c.key} className={"whitespace-nowrap px-3 py-2 " + (c.className ?? "")}>
+                    <th key={c.key} className={"whitespace-nowrap px-3 py-2.5 " + (c.className ?? "")}>
                       {c.header}
                     </th>
                   ))}
@@ -821,7 +821,7 @@ export function RequestLogsPage() {
                         }}
                         className={
                           "cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 " +
-                          (selected ? "bg-blue-50" : "hover:bg-surface-raised")
+                          (selected ? "bg-blue-50" : "hover:bg-surface-hover")
                         }
                       >
                         {columns.map((c) => (

@@ -315,7 +315,7 @@ function FragmentRow({
             type="button"
             aria-expanded={expanded}
             aria-label={expanded ? t("usage.collapse") : t("usage.expand")}
-            className="mr-1 rounded px-1 text-slate-500 hover:bg-surface-raised hover:text-slate-800"
+            className="mr-1 rounded px-1 text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-800"
             onClick={onToggle}
           >
             <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>

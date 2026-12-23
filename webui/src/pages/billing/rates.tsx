@@ -106,12 +106,12 @@ export function CurrencyRatePage() {
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">
           <table className="w-full text-sm">
-            <thead className="bg-surface-muted text-xs uppercase tracking-wide text-slate-500">
+            <thead className="bg-surface-muted text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-2 text-left">{t("rates.pair")}</th>
-                <th className="px-4 py-2 text-left">{t("rates.rate")}</th>
-                <th className="px-4 py-2 text-left">{t("rates.effectiveAt")}</th>
-                <th className="px-4 py-2 text-right">{t("common.actions")}</th>
+                <th className="px-4 py-2.5 text-left">{t("rates.pair")}</th>
+                <th className="px-4 py-2.5 text-left">{t("rates.rate")}</th>
+                <th className="px-4 py-2.5 text-left">{t("rates.effectiveAt")}</th>
+                <th className="px-4 py-2.5 text-right">{t("common.actions")}</th>
               </tr>
             </thead>
             <tbody data-testid="rate-list">

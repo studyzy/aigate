@@ -148,7 +148,7 @@ export function ProvidersPage() {
         />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">
-          <div className="grid min-w-[940px] grid-cols-[minmax(220px,1.2fr)_80px_minmax(160px,1fr)_minmax(200px,1fr)_200px] items-center gap-3 border-b border-line bg-surface-muted px-4 py-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+          <div className="grid min-w-[940px] grid-cols-[minmax(220px,1.2fr)_80px_minmax(160px,1fr)_minmax(200px,1fr)_200px] items-center gap-3 border-b border-line bg-surface-muted px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             <div>{t("provider.name")}</div>
             <div>{t("provider.models")}</div>
             <div>{t("provider.credential")}</div>
@@ -173,7 +173,7 @@ export function ProvidersPage() {
             return (
               <div key={group.key} className="border-b border-line last:border-b-0">
                 <div
-                  className="grid min-w-[940px] grid-cols-[minmax(220px,1.2fr)_80px_minmax(160px,1fr)_minmax(200px,1fr)_200px] items-center gap-3 px-4 py-2.5 hover:bg-surface-raised"
+                  className="grid min-w-[940px] grid-cols-[minmax(220px,1.2fr)_80px_minmax(160px,1fr)_minmax(200px,1fr)_200px] items-center gap-3 px-4 py-2.5 transition-colors hover:bg-surface-hover"
                   data-testid={"provider-row-" + group.key}
                 >
                   <button
@@ -201,7 +201,7 @@ export function ProvidersPage() {
                   <div className="flex items-center justify-end gap-1">
                     <button
                       type="button"
-                      className="rounded-md px-2 py-1 text-xs text-slate-600 hover:bg-surface-raised"
+                      className="rounded-md px-2 py-1 text-xs text-slate-600 transition-colors hover:bg-surface-hover"
                       onClick={() => void setEnabledAll(ids, !allEnabled)}
                     >
                       {allEnabled ? t("provider.disableAll") : t("provider.enableAll")}

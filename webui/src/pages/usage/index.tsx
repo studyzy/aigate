@@ -740,7 +740,7 @@ function TopPanel({
               <li key={[labels[index], row.provider_model_id ?? "", row.service_model_id ?? "", row.api_key_id ?? "", index].join(":")}>
                 <button
                   type="button"
-                  className="w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface-raised"
+                  className="w-full rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-surface-hover"
                   onClick={() => onSelect(row)}
                 >
                   <div className="flex items-center justify-between gap-2">
