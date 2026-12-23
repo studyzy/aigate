@@ -56,6 +56,17 @@ test("highlights an inactive sidebar nav link on hover in light mode", async ({ 
   await expect.poll(backgroundColor).toBe("rgb(241, 245, 249)");
 });
 
+test("keeps icon rail links clickable while the sidebar is collapsed", async ({ page }) => {
+  await login(page);
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect.poll(() => page.locator("aside").evaluate((el) => getComputedStyle(el).width)).toBe("56px");
+
+  const usage = page.getByRole("link", { name: "Usage", exact: true });
+  await expect(usage).toBeVisible();
+  await usage.click();
+  await expect(page.getByRole("heading", { name: "Usage", exact: true })).toBeVisible();
+});
+
 test("opens the navigation drawer on a narrow viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 });
   await login(page);

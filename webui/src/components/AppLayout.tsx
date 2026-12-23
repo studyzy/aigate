@@ -22,7 +22,7 @@ function readCollapsed(): boolean {
   return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
 }
 
-function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
+export function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
   const { t } = useI18n();
 
   // 窄栏只保留图标：链接为居中的 36×36 按钮，可访问名称仍为本地化菜单文字。
@@ -201,7 +201,7 @@ export function AppLayout() {
               type="button"
               aria-label={t("nav.menu")}
               aria-expanded={mobileOpen}
-              className="rounded-md p-2 text-slate-600 hover:bg-surface-raised md:hidden"
+              className="rounded-md p-2 text-slate-600 transition-colors hover:bg-surface-hover md:hidden"
               onClick={() => setMobileOpen(true)}
             >
               <HamburgerIcon />
@@ -209,7 +209,7 @@ export function AppLayout() {
             <button
               type="button"
               aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
-              className="hidden rounded-md p-2 text-slate-600 hover:bg-surface-raised md:inline-flex"
+              className="hidden rounded-md p-2 text-slate-600 transition-colors hover:bg-surface-hover md:inline-flex"
               onClick={() => setCollapsed((v) => !v)}
             >
               <PanelIcon />
@@ -220,7 +220,7 @@ export function AppLayout() {
             <ThemeSwitch />
             <button
               type="button"
-              className="rounded-md px-2 py-1 text-sm text-slate-600 hover:bg-surface-raised"
+              className="rounded-md px-2 py-1 text-sm text-slate-600 transition-colors hover:bg-surface-hover"
               onClick={() => {
                 clearToken();
                 navigate("/login", { replace: true });

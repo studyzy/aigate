@@ -7,8 +7,12 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 });
 
 import { render } from "@testing-library/react";
-import { afterAll, describe, expect, it } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 
+import { setLang, translate } from "@/i18n";
+
+import { SidebarNavLinks } from "./AppLayout";
 import { NavIcon, type NavIconName } from "./NavIcon";
 import { SIDEBAR_GROUPS } from "./sidebarNav";
 
@@ -89,4 +93,41 @@ describe("sidebarNav", () => {
       unmount();
     }
   });
+});
+
+describe("SidebarNavLinks", () => {
+  afterEach(() => {
+    setLang("system");
+  });
+
+  it.each(["en", "zh-CN"] as const)(
+    "keeps an svg and localized accessible name for every link when collapsed (%s)",
+    (lang) => {
+      setLang(lang);
+
+      const collapsed = render(
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <SidebarNavLinks collapsed />
+        </MemoryRouter>,
+      );
+      for (const item of ALL_ITEMS) {
+        const name = translate(lang, item.key);
+        const link = collapsed.getByRole("link", { name });
+        expect(link.querySelector("svg")).not.toBeNull();
+        expect(link.getAttribute("aria-label")).toBe(name);
+      }
+      collapsed.unmount();
+
+      const expanded = render(
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <SidebarNavLinks />
+        </MemoryRouter>,
+      );
+      for (const item of ALL_ITEMS) {
+        const link = expanded.getByRole("link", { name: translate(lang, item.key) });
+        expect(link.querySelector("svg")).not.toBeNull();
+      }
+      expanded.unmount();
+    },
+  );
 });

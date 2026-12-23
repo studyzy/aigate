@@ -231,7 +231,7 @@ function FragmentLogRow({
     <>
       <tr onClick={onToggle}>
         {columns.map((c, index) => (
-          <td key={c.key} className={"px-4 py-2 align-middle " + (c.className ?? "")}>
+          <td key={c.key} className={"px-4 py-2.5 align-middle " + (c.className ?? "")}>
             {index === 0 ? (
               <button
                 type="button"

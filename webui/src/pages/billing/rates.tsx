@@ -117,14 +117,14 @@ export function CurrencyRatePage() {
             <tbody data-testid="rate-list">
               {rates.map((rate) => (
                 <tr key={rate.id} className="border-t border-line">
-                  <td className="px-4 py-2 font-mono text-xs">
+                  <td className="px-4 py-2.5 font-mono text-xs">
                     {rate.from_currency} → {rate.to_currency}
                   </td>
-                  <td className="px-4 py-2 font-medium" data-testid="rate-value">
+                  <td className="px-4 py-2.5 font-medium" data-testid="rate-value">
                     {microsToInput(rate.rate_micros)}
                   </td>
-                  <td className="px-4 py-2 text-xs text-slate-600">{formatDateTime(rate.effective_at)}</td>
-                  <td className="px-4 py-2 text-right">
+                  <td className="px-4 py-2.5 text-xs text-slate-600">{formatDateTime(rate.effective_at)}</td>
+                  <td className="px-4 py-2.5 text-right">
                     <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(rate)} disabled={busy}>
                       {t("common.delete")}
                     </Button>

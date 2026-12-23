@@ -93,13 +93,13 @@ export function CredentialsPage() {
                 if (c.mcp_refs > 0) refs.push(t("credential.refMCP", { count: c.mcp_refs }));
                 return (
                   <tr key={c.id} className="border-t border-line" data-testid={"credential-row-" + c.name}>
-                    <td className="px-4 py-2 font-medium">{c.name}</td>
-                    <td className="px-4 py-2 font-mono text-xs text-slate-600">{maskOf(c)}</td>
-                    <td className="px-4 py-2 text-xs text-slate-600">{refs.join(" · ") || "—"}</td>
-                    <td className="px-4 py-2">
+                    <td className="px-4 py-2.5 font-medium">{c.name}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{maskOf(c)}</td>
+                    <td className="px-4 py-2.5 text-xs text-slate-600">{refs.join(" · ") || "—"}</td>
+                    <td className="px-4 py-2.5">
                       {c.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>}
                     </td>
-                    <td className="px-4 py-2">
+                    <td className="px-4 py-2.5">
                       <div className="flex justify-end gap-1">
                         <Button variant="ghost" onClick={() => setEditing(c)}>{t("common.edit")}</Button>
                         <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(c)}>
