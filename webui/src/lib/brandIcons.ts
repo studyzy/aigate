@@ -141,6 +141,7 @@ const modelRules: Array<[RegExp, string]> = [
   [/grok/, "grok"],
   [/deepseek/, "deepseek"],
   [/qwen|qwq/, "qwen"],
+  [/(?:^|[^a-z])yi(?:[-_\s]|$)/, "yi"],
   [/seedance/, "seedance"],
   [/doubao/, "doubao"],
   [/seed/, "seed"],

@@ -34,6 +34,7 @@ describe("resolveModelIcon", () => {
     expect(resolveModelIcon({ modelId: "deepseek-chat" }).key).toBe("deepseek");
     expect(resolveModelIcon({ modelId: "qwen-max" }).key).toBe("qwen");
     expect(resolveModelIcon({ modelId: "doubao-1.5-pro" }).key).toBe("doubao");
+    expect(resolveModelIcon({ modelId: "yi-large" }).key).toBe("yi");
   });
 
   it("falls back to the provider icon when the model family is unknown", () => {

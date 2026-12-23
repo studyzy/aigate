@@ -13,10 +13,13 @@ import type {
   UserGroup,
 } from "@/api/types";
 import { QueryError } from "@/components/ui/QueryError";
+import { EntityIcon } from "@/components/EntityIcon";
 import { Button, Card, EmptyState, Input, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
+import type { BrandIcon } from "@/lib/brandIcons";
+import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
 import { formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
 import { uniqueLabels } from "@/lib/labels";
 
@@ -199,6 +202,12 @@ export function UsagePage() {
   (models.data?.models ?? []).forEach((m) => modelCurrencies.set(m.id, m.currency));
   const modelNames = new Map<number, string>();
   (models.data?.models ?? []).forEach((m) => modelNames.set(m.id, m.model_name || m.model_id));
+  const modelIcons = new Map<number, BrandIcon>();
+  (models.data?.models ?? []).forEach((m) =>
+    modelIcons.set(m.id, resolveModelIcon({ provider: m.provider, modelId: m.model_id, modelName: m.model_name })),
+  );
+  const modelIconFor = (row: UsageDashboardRow): BrandIcon =>
+    modelIcons.get(row.provider_model_id ?? 0) ?? resolveModelIcon(null);
   const serviceModelNames = new Map<number, string>();
   (serviceModels.data?.service_models ?? []).forEach((s) =>
     serviceModelNames.set(s.id, s.display_name || s.name),
@@ -489,6 +498,7 @@ export function UsagePage() {
                 labelFor={modelLabel}
                 detailFor={modelDetail}
                 identifierFor={(row) => (row.provider_model_id ?? 0) + ":" + (row.service_model_id ?? 0)}
+                iconFor={(row) => modelIconFor(row)}
                 loading={modelTopQuery.isLoading}
                 error={modelTopQuery.isError ? modelTopQuery.error : null}
                 onRetry={() => void modelTopQuery.refetch()}
@@ -555,6 +565,11 @@ export function UsagePage() {
                   rowLabel={rankingRowLabel}
                   rowDetail={rankingRowDetail}
                   rowIdentifier={rankingRowIdentifier}
+                  rowIcon={(row) => {
+                    if (rankingGroupBy === "model") return modelIconFor(row);
+                    if (rankingGroupBy === "agent") return resolveAgentIcon(row.agent);
+                    return null;
+                  }}
                   onViewLogs={rankingGroupBy === "key" || rankingGroupBy === "user" || rankingGroupBy === "group" ? viewLogsForRow : undefined}
                 />
               )
@@ -684,6 +699,7 @@ function TopPanel({
   labelFor,
   detailFor,
   identifierFor,
+  iconFor,
   loading,
   error,
   onRetry,
@@ -696,6 +712,7 @@ function TopPanel({
   labelFor: (row: UsageDashboardRow) => string;
   detailFor?: (row: UsageDashboardRow) => string;
   identifierFor?: (row: UsageDashboardRow) => string;
+  iconFor?: (row: UsageDashboardRow) => BrandIcon | null;
   loading: boolean;
   error: unknown;
   onRetry: () => void;
@@ -724,7 +741,10 @@ function TopPanel({
                   onClick={() => onSelect(row)}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{labels[index]}</span>
+                    <span className="inline-flex min-w-0 items-center gap-2 font-medium">
+                      {iconFor ? <EntityIcon icon={iconFor(row) ?? resolveModelIcon(null)} /> : null}
+                      <span>{labels[index]}</span>
+                    </span>
                     <span className="tabular-nums text-slate-600">
                       {formatNanosCompact(row.cost_platform_nanos ?? "0", currency)}
                     </span>

@@ -2,10 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import type { DashboardGroupBy, UsageDashboardResponse, UsageDashboardRow } from "@/api/types";
+import { EntityIcon } from "@/components/EntityIcon";
 import { QueryError } from "@/components/ui/QueryError";
 import { Button, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import type { BrandIcon } from "@/lib/brandIcons";
 import { formatLatency, formatNanosCompact, formatNumber } from "@/lib/format";
 import { uniqueLabels } from "@/lib/labels";
 
@@ -143,6 +145,7 @@ interface RankingTableProps {
   rowLabel: (row: UsageDashboardRow) => string;
   rowDetail?: (row: UsageDashboardRow) => string;
   rowIdentifier?: (row: UsageDashboardRow) => string;
+  rowIcon?: (row: UsageDashboardRow) => BrandIcon | null;
   onViewLogs?: (row: UsageDashboardRow) => void;
 }
 
@@ -163,6 +166,7 @@ export function RankingTable({
   rowLabel,
   rowDetail,
   rowIdentifier,
+  rowIcon,
   onViewLogs,
 }: RankingTableProps) {
   const { t } = useI18n();
@@ -240,6 +244,7 @@ export function RankingTable({
                   start={start}
                   end={end}
                   colSpan={headerCount}
+                  icon={rowIcon?.(row) ?? null}
                   viewLogsLabel={t("usage.viewLogs")}
                 />
               );
@@ -282,6 +287,7 @@ function FragmentRow({
   end,
   colSpan,
   viewLogsLabel,
+  icon,
 }: {
   row: UsageDashboardRow;
   label: string;
@@ -298,6 +304,7 @@ function FragmentRow({
   end: string;
   colSpan: number;
   viewLogsLabel: string;
+  icon?: BrandIcon | null;
 }) {
   const { t } = useI18n();
   return (
@@ -313,7 +320,10 @@ function FragmentRow({
           >
             <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
           </button>
-          <span>{label}</span>
+          <span className="inline-flex items-center gap-2">
+            {icon ? <EntityIcon icon={icon} /> : null}
+            <span>{label}</span>
+          </span>
           {canViewLogs ? (
             <button
               type="button"
