@@ -963,8 +963,8 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 
 所有 `/admin/*` 路由都要求 `Authorization: Bearer <ADMIN_TOKEN>`，且该 token 属于
 `role=admin` 用户。路径 `{id}` 必须为正整数；非数字或 0 返回
-`400 invalid <model|credential|key|user|group|webhook|service model|target> id`。目标不存在返回
-`404 <model|credential|key|user|group|webhook|service model|target> not found`。
+`400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`。目标不存在返回
+`404 <model|credential|key|user|group|project|webhook|service model|target> not found`。
 
 `401` 与 `403` 的语义见附录「鉴权失败语义」。
 
@@ -1739,7 +1739,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 
 > **软删除**：本节资源的删除接口均为逻辑删除——行保留在库中（`deleted_at` 记删除时间），不是物理删除，可由运维恢复。
 
-用户持有访问 token（`gk-…`），用于管理面（`role=admin` 时）与用户面鉴权。`type=project` 的用户是项目主体，仅用于配额、限流与并发归属：创建时不签发可用访问 token（响应不含明文 `token`，`api_token_prefix` 为空），且不可 rotate。
+用户持有访问 token（`gk-…`），用于管理面（`role=admin` 时）与用户面鉴权。项目主体（`type=project`）与用户共用同一张 `users` 表，但只能通过下文的 `/admin/projects` 端点维护；本节的用户接口只列出和写入普通用户。
 
 用户对象的字段：
 
@@ -1747,7 +1747,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 |------|------|------|
 | `id` | integer | 服务端分配。 |
 | `username` | string | |
-| `type` | string | `user`（默认）或 `project`。`project` 用户不能拥有 `admin` 角色。 |
+| `type` | string | 用户接口恒为 `user`；项目行由 `/admin/projects` 返回（见下文「项目」）。 |
 | `role` | string | `admin` 或 `user`。 |
 | `group_id` | integer | 未设置时为 `0`。 |
 | `api_token_prefix` | string | 展示前缀。 |
@@ -1757,14 +1757,14 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | `tpm_limit` | integer | 用户整体每分钟 token 上限（`0` = 不限）。 |
 | `max_parallel_requests` | integer | 用户最大并发请求数（`0` = 不限）。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
-| `token` | string | **仅**在创建与 rotate 响应中出现；`project` 用户不返回。 |
+| `token` | string | **仅**在创建与 rotate 响应中出现。 |
 
 #### POST /admin/users
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
 | `username` | string | 否 | `""` | |
-| `type` | string | 否 | `user` | 必须为 `user` 或 `project`。`project` 不能设置 `role=admin`（`400 project user cannot have admin role`）。 |
+| `type` | string | 否 | `user` | 只能为 `user`；其它值（含 `project`）→ `400 type must be user`。项目请用 `POST /admin/projects` 创建。 |
 | `role` | string | 否 | `user` | 必须为 `admin` 或 `user`。 |
 | `group_id` | integer | 否 | `0` | |
 | `enabled` | bool | 否 | `true` | |
@@ -1780,17 +1780,17 @@ curl -X POST http://127.0.0.1:8080/admin/users \
   -d '{"username": "alice", "role": "user", "group_id": 0}'
 ```
 
-响应 `201 Created` —— 用户对象，其 `token` 为一次性明文（`gk-…`）；`type=project` 时不含 `token` 且 `api_token_prefix` 为空。
+响应 `201 Created` —— 用户对象，其 `token` 为一次性明文（`gk-…`）。
 
 | 状态码 | 条件 |
 |--------|------|
 | 201 | 已创建。 |
-| 400 | JSON 非法；`role` 非法；`type` 非法（`type must be user or project`）；`project` 配 `admin` 角色；`token_quota_rules` 非法；负值限额。 |
+| 400 | JSON 非法；`role` 非法；`type` 非空且不是 `user`（`type must be user`）；负值限额。 |
 | 500 | 数据库错误。 |
 
 #### GET /admin/users
 
-响应 `200 OK`：
+响应 `200 OK`；只返回普通用户（`type=user`），项目行不包含在内：
 
 ```json
 {"users": [ /* 用户对象，不含 token */ ]}
@@ -1813,14 +1813,15 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 | `tpm_limit` | integer | `>= 0`；`0` = 不限。负值 → `400 tpm_limit must not be negative`。 |
 | `max_parallel_requests` | integer | `>= 0`；`0` = 不限。负值 → `400 max_parallel_requests must not be negative`。 |
 
-`type` 在更新时不可修改（请求中的 `type` 被忽略），且 `project` 用户不能提升为 `admin`
-（`400 project user cannot have admin role`）。
+`type` 在更新时不可修改（请求中的 `type` 被忽略）。本节接口只操作普通用户：id 命中项目行时
+返回 `404 user not found`（id 不存在时同样）。
 
 响应 `200 OK` —— 更新后的用户对象（无 `token`）；不存在时 `404 user not found`。
 
 #### DELETE /admin/users/{id}
 
-删除用户，并级联删除其密钥及绑定。历史用量日志保留。
+删除用户，并级联删除其密钥及绑定。历史用量日志保留。id 命中项目行时返回
+`404 user not found`；项目请用 `DELETE /admin/projects/{id}` 删除。
 
 响应 `200 OK`：
 
@@ -1830,9 +1831,78 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 
 #### POST /admin/users/{id}/rotate
 
-换发新的访问 token，旧 token 立即失效。`project` 用户不支持 rotate（`400 project does not support token rotation`）。
+换发新的访问 token，旧 token 立即失效。只有普通用户可换发；id 命中项目行时返回
+`404 user not found`。
 
 响应 `200 OK` —— 带一次性 `token` 的用户对象。
+
+#### 项目
+
+项目是配额、限流与并发的归属主体，存放在同一张 `users` 表中：`type='project'`、`role='user'`，
+不签发可用 token，也不能 rotate。数据面密钥通过 `api_keys.user_id` = 项目 `id` 归属项目，行为与归属
+用户一致。以下端点才是项目的唯一管理入口：`/admin/users` 既不列出也不接受项目。删除项目会级联
+删除其名下密钥及绑定，历史用量日志保留。
+
+项目对象的字段（不返回 `token`、`api_token_prefix`、`role`、`type`）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | integer | 服务端分配；即其名下密钥的 `user_id`。 |
+| `name` | string | 对应 `users.username`。 |
+| `group_id` | integer | 未设置时为 `0`。 |
+| `enabled` | bool | 项目是否启用（存于 `users.enabled`）。 |
+| `token_quota_rules` | string | 项目级预算规则 JSON；`""` 表示未配置（回退组默认成员策略 → `settings.default_token_quota_rules`）。 |
+| `rpm_limit` | integer | 项目整体每分钟请求数上限（`0` = 不限）。 |
+| `tpm_limit` | integer | 项目整体每分钟 token 数上限（`0` = 不限）。 |
+| `max_parallel_requests` | integer | 项目最大并发请求数（`0` = 不限）。 |
+| `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
+
+##### GET /admin/projects
+
+响应 `200 OK`；只含 `type=project` 行，按 `id` 升序：
+
+```json
+{"projects": [ /* 项目对象 */ ]}
+```
+
+没有单项目读取端点。
+
+##### POST /admin/projects
+
+| 字段 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `name` | string | 是 | — | 去除首尾空白后不得为空，否则 `400 name is required`。 |
+| `group_id` | integer | 否 | `0` | |
+| `enabled` | bool | 否 | `true` | |
+| `token_quota_rules` | string | 否 | `""` | 省略/空串 = 未配置；否则必须是合法规则 JSON 数组（会做校验与规范化）。 |
+| `rpm_limit` | integer | 否 | `0` | 负值 → `400 rpm_limit must not be negative`。 |
+| `tpm_limit` | integer | 否 | `0` | 负值 → `400 tpm_limit must not be negative`。 |
+| `max_parallel_requests` | integer | 否 | `0` | 负值 → `400 max_parallel_requests must not be negative`。 |
+
+请求体中的 `type` / `role` 会被忽略：项目行恒为 `type='project'`、`role='user'`，且不签发可用
+token（不返回 `token`，`api_token_prefix` 保持为空）。
+
+响应 `201 Created` —— 创建出的项目对象。
+
+##### PUT /admin/projects/{id}
+
+局部更新，可修改 `name`、`group_id`、`enabled`、`token_quota_rules`（`""` 清空）、`rpm_limit`、
+`tpm_limit` 与 `max_parallel_requests`，校验规则同创建。
+
+响应 `200 OK` —— 更新后的项目对象。id 非数字或为 0 返回 `400 invalid project id`；id 不存在
+**或是普通用户**时返回 `404 project not found`（两个接口互不越界）。
+
+##### DELETE /admin/projects/{id}
+
+删除项目，级联删除其名下密钥及绑定，历史用量日志保留。
+
+响应 `200 OK`：
+
+```json
+{"ok": true}
+```
+
+id 非数字或为 0 返回 `400 invalid project id`；id 不存在或是普通用户时返回 `404 project not found`。
 
 ### 3.5 分组
 
