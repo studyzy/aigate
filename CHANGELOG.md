@@ -32,6 +32,18 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Added
 
+- **Group hierarchy.** `user_groups` gains `parent_group_id` (`0` = root group). The admin
+  group API returns the field; `POST` defaults it to `0` and `PUT` omits it to keep the current
+  parent or accepts `0` to root the group. A missing parent, self/descendant parent or deleting
+  a group that still has active children is rejected with `400`. Group quota rules now follow
+  the tree: each ancestor's `global_token_quota_rules` layer is checked root to leaf against
+  that ancestor's whole-subtree usage, and user rules fall back up the chain to the first
+  configured `token_quota_rules`. Group `rpm_limit`, `tpm_limit` and `max_parallel_requests`
+  are member default caps inherited along the active ancestor chain instead of independent
+  group-wide buckets. New `GET /admin/usage/group-tree?start=&end=` returns every active group
+  with its own `direct` usage and `subtree` usage, wrapped by `aigatectl usage group-tree
+  --start --end`. MySQL upgrades must run `sql/20261224-group-hierarchy.sql` before upgrading
+  the binary.
 - **Project summary page.** Clicking a project name in the Projects table opens a per-project
   summary showing range usage, quota balance and rule source, project-level RPM/TPM/concurrency
   limits, and a drawer to adjust the project-level quota policy; no API or database changes are

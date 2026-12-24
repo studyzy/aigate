@@ -20,8 +20,9 @@ erDiagram
     user_groups {
         bigint id "主键"
         varchar name "分组名称"
+        bigint parent_group_id "父分组ID(0=根分组，邻接表)"
         text token_quota_rules "分组配额规则(JSON)"
-        text global_token_quota_rules "分组全局配额覆盖(JSON)"
+        text global_token_quota_rules "分组共享配额规则(JSON，沿组树继承)"
         int rpm_limit "每分钟请求数限制"
         int tpm_limit "每分钟Token数限制"
         int max_parallel_requests "最大并发请求数"
