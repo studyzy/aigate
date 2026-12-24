@@ -760,7 +760,8 @@ func (h *Handler) reserveBackgroundUpstream(
 }
 
 // nextAttemptTarget 返回链上下一个可尝试的目标，并在放行前占用其上游桶。
-// 跳过理由（已试 / 熔断打开 / 限流满）并列；无限流器时与原 nextFallbackTarget 等价；
+// 跳过理由（熔断打开 / 限流满）在此处统一告警，熔断跳过的候选会被标记为已试，
+// 避免后续迭代重复检查与重复告警；无限流器时跳过候选后等价于 nextFallbackTarget；
 // Limit<=0 的上游桶仍会占一次计数；限流命令出错按放行处理（fail-open）。
 func (h *Handler) nextAttemptTarget(
 	ctx context.Context,
@@ -770,10 +771,15 @@ func (h *Handler) nextAttemptTarget(
 	reserved int64,
 ) *model.Resolved {
 	st := rateLimitStateFromContext(ctx)
-	for {
-		target := h.nextFallbackTarget(chain, tried)
-		if target == nil {
-			return nil
+	for _, target := range chain.targets {
+		if tried[target.ProviderModelID] {
+			continue
+		}
+		if !h.modelBreakers.Allow(target.ProviderModelID) {
+			tried[target.ProviderModelID] = true
+			slog.Warn("skipping fallback target with open breaker",
+				"provider_model_id", target.ProviderModelID, "model", target.ModelID)
+			continue
 		}
 		tried[target.ProviderModelID] = true
 		if st == nil || st.limiter == nil {
@@ -803,4 +809,5 @@ func (h *Handler) nextAttemptTarget(
 		})
 		return target
 	}
+	return nil
 }

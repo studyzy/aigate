@@ -614,6 +614,7 @@ export const en = {
   "webhook.name": "Name",
   "webhook.url": "URL",
   "webhook.secret": "Signing secret",
+  "webhook.secretEditHint": "Leave blank to keep the existing signing secret",
   "webhook.events": "Event types",
   "webhook.deliveries": "Deliveries",
   "webhook.emptyTitle": "No webhooks yet",

@@ -438,7 +438,8 @@ export interface Webhook {
 export interface WebhookInput {
   name: string;
   url: string;
-  secret: string;
+  /** 编辑时留空或省略表示保留原签名密钥；仅在需要轮换时传入新值。 */
+  secret?: string;
   event_types: string[];
   enabled?: boolean;
 }

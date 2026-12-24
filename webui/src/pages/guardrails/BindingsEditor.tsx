@@ -41,9 +41,10 @@ export function BindingsEditor({
 
   function patch(index: number, patch: Partial<GuardrailBindingInput>) {
     const next = value.map((binding, i) => (i === index ? { ...binding, ...patch } : binding));
-    // 切到 site 时强制 target_id=0，避免把上一个作用域的目标带过去。
-    if (patch.scope !== undefined) {
-      next[index].target_id = patch.scope === "site" ? 0 : next[index].target_id;
+    // 任何作用域切换都清空 target_id：site/model/key 各自一套 ID 空间，
+    // 沿用旧数值会在保存时误绑到同号的另一套实体（如 key 与 service model 同 ID）。
+    if (patch.scope !== undefined && patch.scope !== value[index].scope) {
+      next[index].target_id = 0;
     }
     onChange(next);
   }

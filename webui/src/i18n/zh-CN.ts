@@ -614,6 +614,7 @@ export const zhCN: Record<MessageKey, string> = {
   "webhook.name": "名称",
   "webhook.url": "URL",
   "webhook.secret": "签名密钥",
+  "webhook.secretEditHint": "留空保持原签名密钥",
   "webhook.events": "事件类型",
   "webhook.deliveries": "投递记录",
   "webhook.emptyTitle": "还没有 Webhook",
