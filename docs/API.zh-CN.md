@@ -27,7 +27,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 
 ### 错误响应格式
 
-各平面的所有错误响应形状一致，`code` 等于 HTTP 状态码：
+除 Responses 端点外，各平面的错误响应形状一致，`code` 等于 HTTP 状态码：
 
 ```json
 {
@@ -39,10 +39,29 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 }
 ```
 
-唯一例外是数据面的 `/v1/messages`，它使用 Anthropic 错误信封（见该端点）。
+数据面的 Responses 端点（`/v1/responses` 及其三个生命周期端点）使用官方 OpenAI Error
+结构：`message` 与 `type` 为字符串，`param` 与 `code` 恒存在且为 `string | null`
+（不会输出数字状态码）。网关自身产生的错误按状态码回退 `type`（401 为
+`authentication_error`、403 为 `permission_error`、429 为 `rate_limit_error`、5xx 为
+`server_error`，其余为 `invalid_request_error`）；`param` / `code` 缺省为 `null`
+（护栏错误保留自己的 `type` 与扩展元数据）：
 
-错误体可选的还会在必填三键之外带补充键：配额拒绝额外给出 `unit`（`token` 或 `cost`），
-金额口径再给出 `currency` —— 见 §3.10。
+```json
+{
+  "error": {
+    "message": "invalid input",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
+  }
+}
+```
+
+`/v1/messages` 使用 Anthropic 错误信封（见该端点）。
+
+错误体可选的还会在 `error` 内必填键之外带补充键：`/v1/responses` 的护栏拒绝额外给出
+`guardrail_name`、`guardrail_kind`、`stage`、`categories`；配额拒绝额外给出 `unit`
+（`token` 或 `cost`），金额口径再给出 `currency` —— 见 §3.10。
 
 ### 管理员 token 引导
 
@@ -248,7 +267,8 @@ RPM 每请求只记一次、不退桶；TPM 在准入时预留「输入估算 + 
 fail-open 处理并记 `slog.Warn`（**不**回退到进程内计数），见 `docs/deploy.zh-CN.md` 的「限流」。
 
 被限流的请求**恒返回** `429` 并带 `Retry-After`（秒，≥ 1），与 `-quota-exceeded-status` 无关
-（该 flag 只作用于用量配额拒绝）。本入口与 `/v1/responses` 使用 OpenAI 风格错误体；
+（该 flag 只作用于用量配额拒绝）。本入口使用 OpenAI 风格错误体；`/v1/responses` 使用官方
+Responses 错误体（见 §2）；
 `/v1/messages` 使用 Anthropic `rate_limit_error` 信封，同样带 `Retry-After`。文案为
 `Org rate limit exceeded (rpm|tpm)`、`Group rate limit exceeded (rpm|tpm)`、
 `User rate limit exceeded (rpm|tpm)`、`Key rate limit exceeded (rpm|tpm)`、
@@ -366,8 +386,9 @@ message_start → content_block_start → content_block_delta* → content_block
 与 `/v1/chat/completions` 使用同一套 60 秒固定窗口限流（见其「429 限流」）：多组互不混用的桶——
 Org → 分组 → 用户/项目 → 密钥四层层级桶，密钥 × 下游服务模型、选中的上游供应商模型——`0` = 不限，以及四层 `max_parallel_requests` 并发上限。限流与并发超限**恒为** `429` 并带
 `Retry-After`（秒，≥ 1；并发拒绝为 `1`），与 `-quota-exceeded-status` 无关；本入口错误体是 Anthropic
-`{"type": "error", "error": {"type": "rate_limit_error", "message": "…"}}` 信封，chat/responses
-则用 OpenAI 风格错误体。文案包含 `Org rate limit exceeded (rpm|tpm)`、
+`{"type": "error", "error": {"type": "rate_limit_error", "message": "…"}}` 信封，chat
+沿用 OpenAI 风格错误体，`/v1/responses` 使用官方 Responses 错误体。文案包含
+`Org rate limit exceeded (rpm|tpm)`、
 `Group rate limit exceeded (rpm|tpm)`、`User rate limit exceeded (rpm|tpm)`、
 `Key rate limit exceeded (rpm|tpm)`、`Key model rate limit exceeded (rpm|tpm)`、
 `Upstream model rate limit exceeded` 与 `Max parallel requests exceeded`。不回
@@ -483,8 +504,9 @@ OpenAI Responses API 入站。把 Responses 请求转发给密钥绑定命中的
 completions 转换。支持流式与非流式、文本、图片与函数工具调用，以及 `store` /
 `previous_response_id` / `conversation` / `background` 四项有状态能力。
 
-**认证：** `Authorization: Bearer sk-ag-…`。错误统一使用本文件的 `ErrorResponse` 信封
-（**不是** Anthropic 信封），`code` 等于 HTTP 状态码。
+**认证：** `Authorization: Bearer sk-ag-…`。网关自身产生的错误使用官方 OpenAI Error 结构
+（`message`、`type`、`param`、`code`，其中 `param` / `code` 为可为 null 的字符串）——**不是**
+Anthropic 信封。上游的非 2xx 错误体原样透传。
 
 > ⚠️ **隐私警示一：`store` 缺省为 `true`——不传 `store` 也会落库。**
 >
@@ -523,6 +545,8 @@ completions 转换。支持流式与非流式、文本、图片与函数工具�
 | `max_output_tokens` | integer | 否 | 当密钥 `max_tokens` 上限 `> 0` 时被截断至该上限。 |
 | `tools` | array | 否 | Responses 扁平工具数组；非数组返回 `400 invalid tools`。 |
 | `tool_choice` / `text` / 其他任意字段 | — | 否 | 直通路径原样转发；转换路径按可映射范围转发。 |
+| `reasoning` | object | 否 | 接受该字段；网关自身不实现推理摘要或加密推理。`reasoning.effort` 仍会被使用（`compat_options.default_reasoning_effort` 补值及 `messages` 路线的 thinking 映射），直通路径下原样转发。 |
+| `include` | array | 否 | 接受并忽略；直通路径下原样转发。 |
 | `store` | bool | 否 | **缺省 `true`**（即缺省落库，见上方警示一）。非布尔值返回 `400 invalid store`。 |
 | `previous_response_id` | string | 否 | 以前一轮为前缀续接（见上方警示二）。 |
 | `conversation` | string \| `{"id": "…"}` | 否 | 以会话中最新完成的一行为前缀续接（见上方警示二）。 |
@@ -558,8 +582,8 @@ completions 转换。支持流式与非流式、文本、图片与函数工具�
 
 | 上游 | 行为 |
 |------|------|
-| `openai-responses` | **直通。** 请求体原样转发（仅把 `model` 替换为上游 ID，并**强制** `store:false`）到 `<url>/responses`。上游响应与 SSE 流原样回传，只改写终态事件的 `id` / `model`。 |
-| `openai-completions` / `anthropic-messages` | **转换。** Responses 请求转换为 OpenAI chat 请求（`instructions`/system → system 消息、input items → messages、`max_output_tokens` → `max_tokens`、`text.format` → `response_format`、扁平 `tools` → 嵌套 `tools`），chat 响应或 SSE 增量再回译为 Responses 响应 / 事件序列。 |
+| `openai-responses` | **直通。** 请求体原样转发（仅把 `model` 替换为上游 ID，并**强制** `store:false`）到 `<url>/responses`。上游响应与每个官方 SSE 事件都会归一化为本网关视角（见下文「直通归一化」）；未知扩展事件帧逐字节透传。 |
+| `openai-completions` / `anthropic-messages` | **转换。** Responses 请求转换为 OpenAI chat 请求（`instructions`/system → system 消息、input items → messages、`max_output_tokens` → `max_tokens`、`text.format` → `response_format`（`json_schema` 格式包进 `response_format.json_schema`）、扁平 `tools` → 嵌套 `tools`），chat 响应或 SSE 事件再回译为 Responses 响应 / 事件序列。 |
 
 两条路径都**强制上游 `store: false`**——网关不会把数据同时写进上游厂商的存储。
 两条路径的上游超时一致：非流式 5 分钟，流式 30 分钟。
@@ -573,29 +597,52 @@ ID；上游 ID 既不记录也不对外暴露。
 {
   "id": "resp_0f3a6c1d8b2e4a7c9d5f1b3e6a8c0d2e",
   "object": "response",
+  "access_programs": null,
+  "created_at": 1766659200,
+  "error": null,
+  "incomplete_details": null,
+  "instructions": null,
   "model": "glm-5.1",
   "status": "completed",
+  "store": true,
   "output": [
     {
+      "id": "resp_0f3a6c1d8b2e4a7c9d5f1b3e6a8c0d2e_msg",
       "type": "message",
       "role": "assistant",
-      "content": [{"type": "output_text", "text": "hi", "annotations": []}]
+      "status": "completed",
+      "content": [{"type": "output_text", "text": "hi", "annotations": [], "logprobs": []}]
     }
   ],
+  "tools": [],
+  "tool_choice": "auto",
+  "temperature": 1,
+  "top_p": 1,
+  "parallel_tool_calls": true,
+  "previous_response_id": null,
   "usage": {
     "input_tokens": 5,
     "output_tokens": 2,
     "total_tokens": 7,
-    "input_tokens_details": {"cached_tokens": 0},
+    "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
     "output_tokens_details": {"reasoning_tokens": 0}
   }
 }
 ```
 
+响应始终携带 `Response` 的必填字段；`usage` 在终态之前为 `null`。请求回显字段
+（`instructions`、`tools`、`tool_choice`、`temperature`、`top_p`、`parallel_tool_calls`、
+`metadata`、`previous_response_id`）取自 HTTP 请求，缺省时采用官方默认值
+（`null`、`[]`、`"auto"`、`1`、`1`、`true`、`{}`、`null`）。`usage` 的 details 始终包含
+`cached_tokens`、`cache_write_tokens` 与 `reasoning_tokens`；缺失或无效的计数按 0 上报。
+message item 的 ID 由响应 ID 派生（`<response id>_msg`），文本 part 始终带 `annotations`
+与 `logprobs` 数组。
+
 `status` 取值：`queued`、`in_progress`、`completed`、`incomplete`、`failed`、`cancelled`。
-上游 `finish_reason=length` 时状态为 `incomplete`，并带
-`incomplete_details: {"reason": "max_output_tokens"}`——截断显式告知，不静默当作成功。
-`failed` 时带 `error: {"message": "…", "type": "background_error"}`，常见 `message` 有
+上游 `finish_reason=length`（或内容过滤 / 拒绝停止）时状态为 `incomplete`，并带
+`incomplete_details.reason`——截断显式告知，不静默当作成功。
+`failed` 时带 `error` 对象（`message`、`type`，以及可为 null 的 `code`、`param`）；
+后台任务失败时 `type` 为 `"background_error"`；常见 `message` 有
 `failed to connect to LLM backend`、`upstream returned status <code>`、`invalid upstream response`、
 `internal server error`。
 
@@ -606,11 +653,50 @@ ID；上游 ID 既不记录也不对外暴露。
 
 ```text
 response.created → response.in_progress
-  → response.output_item.added → response.output_text.delta*
+  → response.output_item.added → response.content_part.added
+  → response.output_text.delta* → response.output_text.done
+  → response.content_part.done → response.output_item.done
   → response.completed（或 response.incomplete / response.failed）
 ```
 
-直通路径原样转发上游自身的 Responses 事件流，仅改写终态事件里的 `id` / `model`。用量在流结束后记录。
+当 chat 上游流式返回工具调用时，每个调用成为独立的 `function_call` item：
+
+```text
+response.output_item.added
+  → response.function_call_arguments.delta* → response.function_call_arguments.done
+  → response.output_item.done
+```
+
+`message` 与 `function_call` item 不共用 `output_index`。上游中途失败时，网关先发出
+`event: error` 再发出终态事件——被截断的流永远不会报告为 `status: "completed"`。
+
+每个发出的官方 SSE 事件都带 `sequence_number`，从 0 开始每个事件递增 1；直通扩展帧按原字节
+透传（见下文）。`response.output_text.delta` 与 `response.output_text.done` 带 `logprobs`
+（数组；上游未提供时为空数组）。转换路径上的终态事件语义：
+
+- `response.completed`——流正常结束。
+- `response.incomplete`——上游提前停止：长度停止（`finish_reason=length`，或 `messages` 路线的
+  `max_tokens` / `model_context_window_exceeded`）对应 `incomplete_details.reason: "max_output_tokens"`；
+  内容过滤或 `messages` 路线的 `refusal` 对应 `"content_filter"`。
+- `response.failed`——上游返回 `error` 事件或流被中断。`error` 事件不是终态；网关随后发出
+  `response.failed`，其 `response.error` 携带失败原因（可用时含 `code`，例如 `messages` 路线
+  上游上下文超限 `400` 的 `context_length_exceeded`）。
+
+**直通归一化**
+
+在 `openai-responses` 路径上，同步 JSON 响应与 SSE 流中的每个官方事件（`type` 为 `error`
+或以 `response.` 开头的载荷）都会归一化：
+
+- 网关身份字段 `id`、`model`、`store`、`created_at` 始终取本次请求的值（`response.created` 亦然），
+  不暴露上游 ID。
+- 请求回显字段 `instructions`、`tools`、`tool_choice`、`temperature`、`top_p`、
+  `parallel_tool_calls`、`metadata` 与 `previous_response_id` 始终取网关收到的请求值；缺失字段
+  补默认值，上游冲突值被覆盖。
+- 上游业务结果（`status`、`usage`、`output` 等）保留；缺失的必填字段补齐，已有值不改写，
+  未知扩展字段保留。
+- `sequence_number` 由网关从 0 重新编号，上游序号被忽略。非 JSON 帧、注释帧和非官方扩展事件
+  （`type` 不是 `response.*` 也不是 `error`）逐字节透传，不占用网关序号。
+- 上游终态事件在归一化后原样转发；直通流中网关不会凭空合成终态事件。用量在流结束后记录。
 
 **模型兼容选项（`compat_options`）**
 
@@ -678,8 +764,9 @@ response.created → response.in_progress
 
 与 `/v1/chat/completions` 使用同一套 60 秒固定窗口限流（见其「429 限流」）：多组互不混用的桶——
 Org → 分组 → 用户/项目 → 密钥四层层级桶，密钥 × 下游服务模型、选中的上游供应商模型——`0` = 不限，以及四层 `max_parallel_requests` 并发上限。限流与并发超限**恒为** `429` 并带
-`Retry-After`（秒，≥ 1；并发拒绝为 `1`），与 `-quota-exceeded-status` 无关；本入口与 chat 使用 OpenAI 风格错误体，
-`/v1/messages` 则用 Anthropic `rate_limit_error` 信封。文案包含
+`Retry-After`（秒，≥ 1；并发拒绝为 `1`），与 `-quota-exceeded-status` 无关；本入口使用官方
+Responses 错误体，chat 沿用 OpenAI 风格错误体，`/v1/messages` 则用 Anthropic `rate_limit_error`
+信封。文案包含
 `Org rate limit exceeded (rpm|tpm)`、`Group rate limit exceeded (rpm|tpm)`、
 `User rate limit exceeded (rpm|tpm)`、`Key rate limit exceeded (rpm|tpm)`、
 `Key model rate limit exceeded (rpm|tpm)`、`Upstream model rate limit exceeded` 与
@@ -798,7 +885,9 @@ GET 就能拿到结果或失败原因：
 {
   "error": {
     "message": "response already finished and cannot be cancelled",
-    "type": "invalid_request_error"
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
   },
   "response": {
     "id": "resp_0f3a…",
@@ -3984,7 +4073,7 @@ aigate_alert_state{rule="error_rate"} 0
 | 404 | 管理面 / 用户面 | 目标资源不存在（或不属于本人）。 |
 | 409 | 管理面 | 凭据仍被模型、MCP 服务器或 Agent 引用，无法删除；MCP 服务器名称/前缀重复；Agent 名称重复；同一 `effective_at` 的价目或汇率已存在。 |
 | 429 / 403 | 数据面 | 配额超限；确切状态码由 `-quota-exceeded-status` 决定（默认 `429`），并带 `Retry-After` 头。响应体带 `unit`（`token` / `cost`），金额规则另带 `currency`（§3.10）。 |
-| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 六个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。chat/responses 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
+| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 六个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
 | 500 | 全部层面 | 内部错误。 |
 | 503 | 数据面 / 护栏测试接口 | `fail_closed` 护栏失败（`guardrail_unavailable`），或护栏引擎不可用。 |
 | 502 | 数据面 / 管理面 | 数据面：上游连接失败，或上游响应无法转换。管理面：Agent 卡片的发现或刷新失败。 |

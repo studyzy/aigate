@@ -174,6 +174,22 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Changed
 
+- **Responses API protocol field alignment.** `/v1/responses` output (sync, SSE, background, and
+  the `GET` / `DELETE` / `cancel` lifecycle endpoints) now follows the official OpenAI Responses
+  field shape so official SDK clients can parse it. Every SSE event carries a monotonically
+  increasing `sequence_number`; `response.output_text.delta` / `.done` carry `logprobs`; terminal
+  `usage` always includes `input_tokens_details.cached_tokens`,
+  `input_tokens_details.cache_write_tokens`, and `output_tokens_details.reasoning_tokens`; required
+  `Response` fields are populated and request echo fields (`instructions`, `tools`, `tool_choice`,
+  `temperature`, `top_p`, `parallel_tool_calls`, `metadata`, `previous_response_id`) are returned.
+  All three upstream paths agree on the gateway `id` / `model` / `store` (including
+  `response.created`); incomplete/refusal stops end as `response.incomplete` with the matching
+  `incomplete_details.reason`, and an `error` event is followed by a unique `response.failed`.
+  Passthrough normalizes official events while relaying unknown extension frames byte-for-byte,
+  and prioritizes gateway identity and request echo fields over conflicting upstream values.
+  Local Responses errors now use the official `{"error":{"message","type","param","code"}}` schema
+  with nullable `code` and `param` instead of a numeric `code`; other endpoints are unchanged.
+  `reasoning` and `include` are accepted without gateway-side semantics.
 - **The user API no longer exposes projects.** `GET /admin/users` lists only `type=user`
   rows; `POST /admin/users` rejects `type=project` with `400 type must be user`; and
   update/delete/rotate return `404 user not found` when the id names a project row.

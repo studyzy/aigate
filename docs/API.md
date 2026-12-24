@@ -27,7 +27,7 @@ On the user plane, a `user`-role token is forced to act on its own data; an `adm
 
 ### Error response format
 
-Every error response — on all planes — uses a single shape, with `code` equal to the HTTP status code:
+Every error response — on all planes except the Responses endpoints — uses a single shape, with `code` equal to the HTTP status code:
 
 ```json
 {
@@ -39,9 +39,29 @@ Every error response — on all planes — uses a single shape, with `code` equa
 }
 ```
 
-The one exception is the data plane's `/v1/messages`, which uses the Anthropic error envelope (see that endpoint).
+The data plane's Responses endpoints (`/v1/responses` and its three lifecycle endpoints) instead use
+the official OpenAI Error schema: `message` and `type` are strings, and `param` and `code` are always
+present as `string | null` (never a numeric status code). For errors raised by the gateway itself,
+`type` falls back by status (`authentication_error` for 401, `permission_error` for 403,
+`rate_limit_error` for 429, `server_error` for 5xx and `invalid_request_error` otherwise);
+`param` / `code` default to `null` (guardrail errors keep their own `type` and extra metadata):
 
-Optionally, an error body may carry extra keys next to the mandatory three. Quota rejections add `unit` (`token` or `cost`) and, for cost rules, `currency` — see §3.10.
+```json
+{
+  "error": {
+    "message": "invalid input",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
+  }
+}
+```
+
+`/v1/messages` uses the Anthropic error envelope (see that endpoint).
+
+Optionally, an error body may carry extra keys next to the mandatory ones inside `error`: guardrail
+rejections on `/v1/responses` add `guardrail_name`, `guardrail_kind`, `stage` and `categories`, and
+quota rejections add `unit` (`token` or `cost`) and, for cost rules, `currency` — see §3.10.
 
 ### Admin token bootstrap
 
@@ -262,10 +282,10 @@ fail open with a `slog.Warn` (no failover to in-process counting); see "Rate lim
 `docs/deploy.md`.
 
 A rate-limited request **always** returns `429` with `Retry-After` in seconds (≥ 1), regardless
-of `-quota-exceeded-status` (that flag only governs usage-quota rejections). Here and on
-`/v1/responses` the body is the OpenAI-style error envelope; `/v1/messages` uses the Anthropic
-`rate_limit_error` envelope, also with `Retry-After`. Messages are
-`Org rate limit exceeded (rpm|tpm)`, `Group rate limit exceeded (rpm|tpm)`,
+of `-quota-exceeded-status` (that flag only governs usage-quota rejections). Here the body is the
+OpenAI-style error envelope; `/v1/responses` uses the official Responses error envelope (see §2)
+and `/v1/messages` uses the Anthropic `rate_limit_error` envelope, all also with `Retry-After`.
+Messages are `Org rate limit exceeded (rpm|tpm)`, `Group rate limit exceeded (rpm|tpm)`,
 `User rate limit exceeded (rpm|tpm)`, `Key rate limit exceeded (rpm|tpm)`,
 `Key model rate limit exceeded (rpm|tpm)`, `Upstream model rate limit exceeded` and
 `Max parallel requests exceeded`. No `X-RateLimit-*` headers are returned and no new webhook
@@ -388,8 +408,9 @@ model, and the selected upstream provider model — with `0` = unlimited — plu
 Rate and concurrency limiting is **always** `429` with `Retry-After` (seconds, ≥ 1; `1` for
 concurrency rejections), unrelated to `-quota-exceeded-status`; on this ingress the body is the
 Anthropic `{"type": "error", "error": {"type": "rate_limit_error", "message": "…"}}` envelope,
-while chat/responses use the OpenAI-style error body. The messages include `Org rate limit
-exceeded (rpm|tpm)`, `Group rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`,
+while chat uses the OpenAI-style error body and `/v1/responses` the official Responses error
+envelope. The messages include `Org rate limit exceeded (rpm|tpm)`,
+`Group rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`,
 `Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)`,
 `Upstream model rate limit exceeded` and `Max parallel requests exceeded`. No `X-RateLimit-*`
 headers, no new webhook events.
@@ -513,8 +534,9 @@ completions for `openai-completions` / `anthropic-messages` upstreams. Streaming
 non-streaming, text, images and function tool calls are supported, along with the four stateful
 options `store`, `previous_response_id`, `conversation` and `background`.
 
-**Authentication:** `Authorization: Bearer sk-ag-…`. Errors use this document's `ErrorResponse`
-envelope (**not** the Anthropic envelope), with `code` equal to the HTTP status code.
+**Authentication:** `Authorization: Bearer sk-ag-…`. Gateway-raised errors use the official OpenAI
+Error schema (`message`, `type`, `param`, `code`; `param` and `code` are nullable strings) — **not**
+the Anthropic envelope. Upstream non-2xx bodies are passed through verbatim.
 
 > ⚠️ **Privacy warning 1: `store` defaults to `true` — omitting it still persists.**
 >
@@ -557,6 +579,8 @@ below; every other field is forwarded verbatim on the passthrough path.
 | `max_output_tokens` | integer | no | Capped by the key's `max_tokens` limit when that limit is `> 0`. |
 | `tools` | array | no | Responses flat tool array; a non-array yields `400 invalid tools`. |
 | `tool_choice` / `text` / any other field | — | no | Forwarded verbatim on the passthrough path; forwarded as far as it maps on the translation path. |
+| `reasoning` | object | no | Accepted; the gateway does not implement reasoning summaries or encrypted reasoning itself. `reasoning.effort` is still honoured (`compat_options.default_reasoning_effort` fill and the `messages` route's thinking mapping), and the object is forwarded unchanged on the passthrough path. |
+| `include` | array | no | Accepted and ignored by the gateway (forwarded unchanged on the passthrough path). |
 | `store` | bool | no | **Defaults to `true`** (i.e. persisted by default — see warning 1). A non-boolean yields `400 invalid store`. |
 | `previous_response_id` | string | no | Continue from the given turn (see warning 2). |
 | `conversation` | string \| `{"id": "…"}` | no | Continue from the newest completed row in the conversation (see warning 2). |
@@ -592,8 +616,8 @@ The gateway selects a forwarding protocol from the resolved upstream model's `pr
 
 | Upstream | Behaviour |
 |----------|-----------|
-| `openai-responses` | **Passthrough.** The request body is forwarded verbatim (only `model` is replaced with the upstream ID and `store:false` is **forced**) to `<url>/responses`. The upstream response and SSE stream are relayed as-is, rewriting only `id` / `model` in terminal events. |
-| `openai-completions` / `anthropic-messages` | **Translation.** The Responses request is converted to an OpenAI chat request (`instructions`/system → system message, input items → messages, `max_output_tokens` → `max_tokens`, `text.format` → `response_format`, flat `tools` → nested `tools`), and the chat response or SSE deltas are translated back into a Responses response / event sequence. |
+| `openai-responses` | **Passthrough.** The request body is forwarded verbatim (only `model` is replaced with the upstream ID and `store:false` is **forced**) to `<url>/responses`. The upstream response and every official SSE event are normalized to this gateway's view (see "Passthrough normalization" below); unknown extension event frames are relayed byte-for-byte. |
+| `openai-completions` / `anthropic-messages` | **Translation.** The Responses request is converted to an OpenAI chat request (`instructions`/system → system message, input items → messages, `max_output_tokens` → `max_tokens`, `text.format` → `response_format` with a `json_schema` format wrapped under `response_format.json_schema`, flat `tools` → nested `tools`), and the chat response or SSE deltas are translated back into a Responses response / event sequence. |
 
 Both paths **force the upstream `store: false`** — the gateway never duplicates your data into the
 upstream vendor's storage. Upstream timeouts are the same on both: 5 minutes non-streaming,
@@ -608,29 +632,53 @@ digits, never a passthrough of the upstream ID; the upstream ID is not recorded 
 {
   "id": "resp_0f3a6c1d8b2e4a7c9d5f1b3e6a8c0d2e",
   "object": "response",
+  "access_programs": null,
+  "created_at": 1766659200,
+  "error": null,
+  "incomplete_details": null,
+  "instructions": null,
   "model": "glm-5.1",
   "status": "completed",
+  "store": true,
   "output": [
     {
+      "id": "resp_0f3a6c1d8b2e4a7c9d5f1b3e6a8c0d2e_msg",
       "type": "message",
       "role": "assistant",
-      "content": [{"type": "output_text", "text": "hi", "annotations": []}]
+      "status": "completed",
+      "content": [{"type": "output_text", "text": "hi", "annotations": [], "logprobs": []}]
     }
   ],
+  "tools": [],
+  "tool_choice": "auto",
+  "temperature": 1,
+  "top_p": 1,
+  "parallel_tool_calls": true,
+  "metadata": {},
+  "previous_response_id": null,
   "usage": {
     "input_tokens": 5,
     "output_tokens": 2,
     "total_tokens": 7,
-    "input_tokens_details": {"cached_tokens": 0},
+    "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
     "output_tokens_details": {"reasoning_tokens": 0}
   }
 }
 ```
 
+The response always carries the required `Response` fields; `usage` is `null` until a terminal
+state. Request echo fields (`instructions`, `tools`, `tool_choice`, `temperature`, `top_p`,
+`parallel_tool_calls`, `metadata`, `previous_response_id`) come from the HTTP request, with official
+defaults when absent (`null`, `[]`, `"auto"`, `1`, `1`, `true`, `{}`, `null`). `usage` details always
+include `cached_tokens`, `cache_write_tokens` and `reasoning_tokens`; missing or invalid counts are
+reported as 0. Message item IDs are derived from the response ID (`<response id>_msg`), and text
+parts carry `annotations` and `logprobs` arrays.
+
 `status` values: `queued`, `in_progress`, `completed`, `incomplete`, `failed`, `cancelled`.
-An upstream `finish_reason=length` yields `incomplete` with
-`incomplete_details: {"reason": "max_output_tokens"}` — truncation is reported explicitly, never
-silently treated as success. `failed` carries `error: {"message": "…", "type": "background_error"}`;
+An upstream `finish_reason=length` (or a content filter / refusal stop) yields `incomplete` with
+`incomplete_details.reason` — truncation is reported explicitly, never silently treated as success.
+`failed` carries an `error` object (`message`, `type`, plus nullable `code` and `param`); a
+background failure uses `type: "background_error"`;
 common `message` values include `failed to connect to LLM backend`,
 `upstream returned status <code>`, `invalid upstream response` and `internal server error`.
 
@@ -644,7 +692,7 @@ response.created → response.in_progress
   → response.output_item.added → response.content_part.added
   → response.output_text.delta* → response.output_text.done
   → response.content_part.done → response.output_item.done
-  → response.completed（or response.incomplete / response.failed / error）
+  → response.completed (or response.incomplete / response.failed)
 ```
 
 When the chat upstream streams tool calls, each one becomes its own `function_call` item:
@@ -659,8 +707,39 @@ response.output_item.added
 the gateway emits `event: error` followed by a terminal event — a truncated stream is never reported
 as `status: "completed"`.
 
-The passthrough path relays the upstream's own Responses event stream as-is, rewriting only `id` /
-`model` in terminal events. Usage is recorded after the stream ends.
+Every emitted official SSE event carries a `sequence_number`, starting at 0 and increasing by 1
+per event; passthrough extension frames are relayed verbatim (see below).
+`response.output_text.delta` and `response.output_text.done` carry `logprobs` (an array; empty when
+the upstream provides none). On the conversion paths, terminal-event semantics are:
+
+- `response.completed` — normal end of the stream.
+- `response.incomplete` — the upstream stopped early: a length stop (`finish_reason=length`, or the
+  `messages` route's `max_tokens` / `model_context_window_exceeded`) maps to
+  `incomplete_details.reason: "max_output_tokens"`; a content filter or the `messages` route's
+  `refusal` maps to `"content_filter"`.
+- `response.failed` — the upstream returned an `error` event or the stream was cut off. An `error`
+  event is not terminal; the gateway follows it with `response.failed`, whose `response.error`
+  carries the failure (`code` included when available, e.g. `context_length_exceeded` for an
+  upstream context-length `400` on the `messages` route).
+
+**Passthrough normalization**
+
+On the `openai-responses` path, both the synchronous JSON response and every official event in the
+SSE stream (payloads whose `type` is `error` or starts with `response.`) are normalized:
+
+- Gateway identity fields `id`, `model`, `store` and `created_at` always take this request's values
+  (including in `response.created`), so the upstream ID is never exposed.
+- Request echo fields `instructions`, `tools`, `tool_choice`, `temperature`, `top_p`,
+  `parallel_tool_calls`, `metadata` and `previous_response_id` always take the values received by
+  the gateway; missing fields are filled with the defaults and conflicting upstream values are
+  overridden.
+- Upstream business results (`status`, `usage`, `output`, ...) are preserved; missing required
+  fields are filled, existing values are not rewritten, and unknown extension fields are kept.
+- The gateway assigns `sequence_number` itself from 0; upstream sequence numbers are ignored.
+  Non-JSON frames, comment frames and non-official extension events (any type other than `error`
+  or `response.*`) are relayed byte-for-byte and do not consume a sequence number.
+- Upstream terminal events are relayed as-is (after normalization); the gateway does not invent
+  terminal events for a passthrough stream. Usage is recorded after the stream ends.
 
 **Model compatibility options (`compat_options`)**
 
@@ -736,9 +815,9 @@ note): independent Org → Group → User/Project → Key RPM/TPM buckets, key �
 model, and the selected upstream provider model — with `0` = unlimited — plus
 `max_parallel_requests` concurrency caps at the Org, group, user/project, and key levels.
 Rate and concurrency limiting is **always** `429` with `Retry-After` (seconds, ≥ 1; `1` for
-concurrency rejections), unrelated to `-quota-exceeded-status`; here and on chat the body is
-the OpenAI-style error envelope, while `/v1/messages` uses the Anthropic `rate_limit_error`
-envelope. The messages include `Org rate limit exceeded (rpm|tpm)`,
+concurrency rejections), unrelated to `-quota-exceeded-status`; the body is the Responses error
+envelope (see §2), while chat keeps the OpenAI-style error envelope and `/v1/messages` uses the
+Anthropic `rate_limit_error` envelope. The messages include `Org rate limit exceeded (rpm|tpm)`,
 `Group rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`,
 `Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)`,
 `Upstream model rate limit exceeded` and `Max parallel requests exceeded`. No `X-RateLimit-*`
@@ -872,7 +951,9 @@ another GET:
 {
   "error": {
     "message": "response already finished and cannot be cancelled",
-    "type": "invalid_request_error"
+    "type": "invalid_request_error",
+    "param": null,
+    "code": null
   },
   "response": {
     "id": "resp_0f3a…",
@@ -4282,7 +4363,7 @@ delivery semantics (§9 "Webhook event delivery") apply. Triggering also flips
 | 404 | admin / user planes | Target resource does not exist (or is not owned). |
 | 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`. |
 | 429 / 403 | data plane | Quota exceeded; the exact status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body carries `unit` (`token` / `cost`) and, for cost rules, `currency` (§3.10). |
-| 429 | data plane | Rate or concurrency limit exceeded (the six ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). OpenAI-style body on chat/responses, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
+| 429 | data plane | Rate or concurrency limit exceeded (the six ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
 | 500 | all planes | Internal error. |
 | 503 | data plane / guardrail admin test | A `fail_closed` guardrail failed (`guardrail_unavailable`), or the guardrail engine is unavailable. |
 | 502 | data plane / admin plane | Data plane: upstream connection failure or an untranslatable upstream response. Admin plane: Agent card discovery or refresh failure. |
