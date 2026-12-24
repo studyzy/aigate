@@ -3755,7 +3755,7 @@ Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agen
 `server_label`；命中的工具定义与历史项一并移除。
 
 **`config.skills.disabled`**：要清理的 skill 名列表。只清理可安全定位的标记：
-`<available_skills>` 内的目录行（`- name: ...`）或 `<skill>...<name>name</name>...</skill>`
+`<available_skills>` 内的目录行（``- `name`: description``）或 `<skill>...<name>name</name>...</skill>`
 元素，以及完整的 `<skill_content name="name">...</skill_content>` 块；普通文字提及或格式不
 完整的标记原样保留。清理后变空的文本块、消息或工具结果连同配对调用一起移除。
 

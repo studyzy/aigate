@@ -10804,7 +10804,7 @@ components:
       type: object
       description: |
         `skills` 禁用名单。`disabled` 按 skill 名精确匹配，只清理两种可定位的标记：
-        `<available_skills>` 内的目录行 `- name: ...` 或 `<skill>...<name>name</name>...</skill>`
+        `<available_skills>` 内的目录行 ``- `name`: description`` 或 `<skill>...<name>name</name>...</skill>`
         元素，以及完整的 `<skill_content name="name">...</skill_content>` 块；普通文字提及或
         无法安全定位的标记原样保留。清理后变空的文本块、消息或工具结果连同配对调用一起移除。
       properties:

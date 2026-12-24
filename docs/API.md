@@ -4063,7 +4063,7 @@ Matching is exact against flat tool names `mcp__<server>__*`, Responses namespac
 entries are removed.
 
 **`config.skills.disabled`**: array of skill names. Only safely locatable markup is stripped:
-directory lines (`- name: ...`) or `<skill>...<name>name</name>...</skill>` elements inside
+directory lines (``- `name`: description``) or `<skill>...<name>name</name>...</skill>` elements inside
 `<available_skills>`, and complete `<skill_content name="name">...</skill_content>` blocks.
 Plain-text mentions or incomplete markup are kept. Text blocks, messages, or tool results that
 become empty after cleanup are removed together with their paired calls.
