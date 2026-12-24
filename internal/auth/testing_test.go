@@ -23,7 +23,9 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"aigate/internal/auth"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
 )
@@ -74,6 +76,26 @@ func seedAdmin(t *testing.T, store *model.Store) (uint, string) {
 	return seedUser(t, store, "root", model.RoleAdmin, true)
 }
 
+// seedSession 直接经 model 层为 userID 写入一条登录会话，返回会话 ID、明文 token 与 CSRF。
+func seedSession(t *testing.T, store *model.Store, userID uint, expiresAt time.Time) (uint, string, string) {
+	t.Helper()
+	token, tokenHash, csrf, err := auth.NewSessionCredentials()
+	if err != nil {
+		t.Fatalf("new session credentials: %v", err)
+	}
+	session := &model.UserSession{
+		UserID:    userID,
+		TokenHash: tokenHash,
+		CSRF:      csrf,
+		ExpiresAt: expiresAt,
+		CreatedAt: time.Now(),
+	}
+	if err := store.CreateUserSession(context.Background(), session); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	return session.ID, token, csrf
+}
+
 // doRequest 发送请求并以原文设置 Authorization 头（空串表示不带该头）。
 func doRequest(t *testing.T, srv *httptest.Server, method, path, authorization string, body any) (int, []byte) {
 	t.Helper()
@@ -91,6 +113,31 @@ func doRequest(t *testing.T, srv *httptest.Server, method, path, authorization s
 	}
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("request %s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s %s response: %v", method, path, err)
+	}
+	return resp.StatusCode, raw
+}
+
+// doCookieRequest 发送携带会话 Cookie 的请求；csrf 非空时附加 X-CSRF-Token 头。
+func doCookieRequest(t *testing.T, srv *httptest.Server, method, path, token, csrf string) (int, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(method, srv.URL+path, nil)
+	if err != nil {
+		t.Fatalf("build request %s %s: %v", method, path, err)
+	}
+	if token != "" {
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: token})
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
 	}
 	resp, err := srv.Client().Do(req)
 	if err != nil {
