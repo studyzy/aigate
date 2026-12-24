@@ -36,6 +36,7 @@ export function buildSidebarGroups({ requestLogs }: SidebarFeatures): SidebarGro
         { key: "nav.serviceModels", to: "/service-models", icon: "serviceModels" },
         { key: "nav.mcp", to: "/mcp", icon: "mcp" },
         { key: "nav.agents", to: "/agents", icon: "agents" },
+        { key: "nav.agentContext", to: "/agent-context", icon: "agents" },
       ],
     },
     {
