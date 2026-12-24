@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import type { User, UserGroup } from "@/api/types";
+import type { User, UserGroup, UserInput } from "@/api/types";
 import { TokenDialog } from "@/components/TokenDialog";
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
 import { Table, type Column } from "@/components/ui/Table";
@@ -51,9 +51,20 @@ export function UsersPage() {
         </Link>
       ),
     },
+    { key: "email", header: t("user.email"), render: (u) => u.email || "—" },
     { key: "role", header: t("user.role"), render: (u) => t(("user.role." + u.role) as "user.role.admin") },
     { key: "group", header: t("user.group"), render: (u) => groupName.get(u.group_id) ?? "—" },
     { key: "prefix", header: t("user.prefix"), render: (u) => <span className="font-mono text-xs">{u.api_token_prefix}…</span> },
+    {
+      key: "password",
+      header: t("user.password"),
+      render: (u) =>
+        u.has_password ? (
+          <Badge tone="green">{t("user.passwordSet")}</Badge>
+        ) : (
+          <Badge>{t("user.passwordNotSet")}</Badge>
+        ),
+    },
     {
       key: "status",
       header: t("common.enabled"),
@@ -157,12 +168,24 @@ function UserDrawer({
   const [role, setRole] = useState(user?.role ?? "user");
   const [groupId, setGroupId] = useState(user?.group_id ?? 0);
   const [enabled, setEnabled] = useState(user?.enabled ?? true);
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [password, setPassword] = useState("");
+  const trimmedEmail = email.trim();
+  const passwordTooShort = password !== "" && password.length < 8;
+  const canSave =
+    username.trim() !== "" &&
+    !passwordTooShort &&
+    (user ? password === "" || trimmedEmail !== "" : trimmedEmail !== "" && password !== "");
 
-  const save = useApiMutation([["users"]], () =>
-    api<User>(user ? "/admin/users/" + user.id : "/admin/users", {
+  const save = useApiMutation([["users"]], () => {
+    const payload: UserInput = { username, role, group_id: groupId, enabled };
+    if (trimmedEmail !== "") payload.email = trimmedEmail;
+    if (password !== "") payload.password = password;
+    return api<User>(user ? "/admin/users/" + user.id : "/admin/users", {
       method: user ? "PUT" : "POST",
-      body: JSON.stringify({ username, role, group_id: groupId, enabled }),
-    }), {
+      body: JSON.stringify(payload),
+    });
+  }, {
     onSuccess: (data) => {
       onClose();
       if (!user && data.token) onCreated(data.token);
@@ -179,7 +202,7 @@ function UserDrawer({
           <Button variant="secondary" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || username.trim() === ""}>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || !canSave}>
             {t("common.save")}
           </Button>
         </>
@@ -188,6 +211,17 @@ function UserDrawer({
       <div className="space-y-3">
         <Field label={t("user.username")}>
           <Input value={username} onChange={(e) => setUsername(e.target.value)} disabled={!!user} />
+        </Field>
+        <Field label={t("user.email")}>
+          <Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Field label={t("user.password")} hint={user ? t("user.passwordKeepHint") : t("user.passwordHint")}>
+          <Input
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
         </Field>
         <Field label={t("user.role")}>
           <Select value={role} onChange={(e) => setRole(e.target.value)}>

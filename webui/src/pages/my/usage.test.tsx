@@ -1,0 +1,108 @@
+// 本环境 NODE_ENV=production 会加载 React 生产构建，@testing-library/react 的 act 不可用。
+// vi.hoisted 先于所有 import 执行，把 React 切到 development 构建；用例结束后还原。
+const ORIGINAL_NODE_ENV = vi.hoisted(() => {
+  const original = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  return original;
+});
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { setLang } from "@/i18n";
+import { api } from "@/lib/api";
+
+import { MyUsagePage } from "./usage";
+
+const usageData = vi.hoisted(() => ({
+  summary: {
+    group_by: "date",
+    rows: [
+      {
+        date: "2026-12-24",
+        prompt_tokens: 100,
+        completion_tokens: 50,
+        total_tokens: 150,
+        prompt_cache_read_tokens: 0,
+        prompt_cache_write_tokens: 0,
+        request_count: 2,
+        cost_vendor_nanos: "0",
+        cost_platform_nanos: "1500000000",
+      },
+    ],
+    total_cost_platform_nanos: "1500000000",
+    platform_currency: "CNY",
+  },
+  logs: {
+    logs: [
+      {
+        id: 9,
+        api_key_id: 3,
+        user_id: 1,
+        group_id: 0,
+        provider_model_id: 1,
+        service_model_id: 1,
+        model: "gpt-5-mini",
+        provider: "openai",
+        prompt_tokens: 100,
+        completion_tokens: 50,
+        total_tokens: 150,
+        prompt_cache_read_tokens: 0,
+        prompt_cache_write_tokens: 0,
+        status_code: 200,
+        latency: 120,
+        currency: "CNY",
+        cost_vendor_nanos: "0",
+        cost_platform_nanos: "1500000000",
+        created_at: "2026-12-24T08:00:00Z",
+      },
+    ],
+    total: 1,
+    page: 1,
+    page_size: 20,
+  },
+}));
+
+vi.mock("@/lib/api", () => ({
+  api: vi.fn((path: string) => {
+    if (path === "/api/user/usage/summary?group_by=date") return Promise.resolve(usageData.summary);
+    if (path === "/api/user/usage/logs?page=1&page_size=20") return Promise.resolve(usageData.logs);
+    return Promise.resolve({});
+  }),
+}));
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MyUsagePage />
+    </QueryClientProvider>,
+  );
+}
+
+describe("MyUsagePage", () => {
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+  });
+
+  beforeEach(() => {
+    setLang("en");
+    vi.mocked(api).mockClear();
+  });
+
+  it("renders daily usage and request logs using only personal APIs", async () => {
+    renderPage();
+
+    expect(await screen.findByText("2026-12-24")).toBeTruthy();
+    expect(await screen.findByText("gpt-5-mini")).toBeTruthy();
+    expect(screen.getByText("2")).toBeTruthy();
+
+    const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));
+    expect(paths).toContain("/api/user/usage/summary?group_by=date");
+    expect(paths).toContain("/api/user/usage/logs?page=1&page_size=20");
+    for (const path of paths) {
+      expect(path.startsWith("/api/user/")).toBe(true);
+    }
+  });
+});

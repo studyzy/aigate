@@ -320,6 +320,8 @@ export interface KeyInput {
 export interface User {
   id: ID;
   username: string;
+  email: string;
+  has_password: boolean;
   role: string;
   group_id: ID;
   api_token_prefix: string;
@@ -338,6 +340,8 @@ export interface UserInput {
   role: string;
   group_id: ID;
   enabled?: boolean;
+  email?: string;
+  password?: string;
 }
 
 export interface UserGroup {

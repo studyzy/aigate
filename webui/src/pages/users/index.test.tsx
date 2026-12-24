@@ -5,11 +5,12 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
+import { api } from "@/lib/api";
 
 import { UsersPage } from "./index";
 
@@ -40,6 +41,8 @@ describe("UsersPage", () => {
       {
         id: 7,
         username: "alice",
+        email: "alice@example.com",
+        has_password: true,
         role: "user",
         group_id: 1,
         api_token_prefix: "sk-test",
@@ -54,6 +57,8 @@ describe("UsersPage", () => {
       {
         id: 8,
         username: "bob",
+        email: "bob@example.com",
+        has_password: false,
         role: "admin",
         group_id: 0,
         api_token_prefix: "sk-admin",
@@ -68,6 +73,8 @@ describe("UsersPage", () => {
       {
         id: 9,
         username: "carol",
+        email: "",
+        has_password: false,
         role: "admin",
         group_id: 0,
         api_token_prefix: "sk-off",
@@ -127,5 +134,72 @@ describe("UsersPage", () => {
       expect(button.disabled).toBe(false);
       expect(button.getAttribute("title")).toBeNull();
     }
+  });
+
+  it("shows the login email and whether a password is set", async () => {
+    renderPage();
+
+    const aliceRow = (await screen.findByRole("link", { name: "alice" })).closest("tr")!;
+    expect(within(aliceRow).getByText("alice@example.com")).toBeTruthy();
+    expect(within(aliceRow).getByText("Set")).toBeTruthy();
+
+    const bobRow = screen.getByRole("link", { name: "bob" }).closest("tr")!;
+    expect(within(bobRow).getByText("bob@example.com")).toBeTruthy();
+    expect(within(bobRow).getByText("Not set")).toBeTruthy();
+  });
+
+  it("requires an email and an 8-character password when creating a user", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "New user" }));
+    const drawer = await screen.findByRole("dialog", { name: "New user" });
+    const save = within(drawer).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+
+    fireEvent.change(within(drawer).getByLabelText("Username"), { target: { value: "dave" } });
+    fireEvent.change(within(drawer).getByLabelText("Login email"), { target: { value: "dave@example.com" } });
+    await waitFor(() => expect(save.disabled).toBe(true));
+    fireEvent.change(within(drawer).getByLabelText(/^Password/), { target: { value: "short" } });
+    await waitFor(() => expect(save.disabled).toBe(true));
+    fireEvent.change(within(drawer).getByLabelText(/^Password/), { target: { value: "secret123" } });
+    await waitFor(() => expect(save.disabled).toBe(false));
+  });
+
+  it("creates a user with email and password", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "New user" }));
+    const drawer = await screen.findByRole("dialog", { name: "New user" });
+    fireEvent.change(within(drawer).getByLabelText("Username"), { target: { value: "dave" } });
+    fireEvent.change(within(drawer).getByLabelText("Login email"), { target: { value: "dave@example.com" } });
+    fireEvent.change(within(drawer).getByLabelText(/^Password/), { target: { value: "secret123" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
+    });
+    const call = vi.mocked(api).mock.calls.find(([, init]) => init?.method === "POST")!;
+    const payload = JSON.parse(String(call[1]?.body)) as Record<string, unknown>;
+    expect(payload.username).toBe("dave");
+    expect(payload.email).toBe("dave@example.com");
+    expect(payload.password).toBe("secret123");
+  });
+
+  it("does not send a password when editing a user without changing it", async () => {
+    renderPage();
+
+    const aliceRow = (await screen.findByRole("link", { name: "alice" })).closest("tr")!;
+    fireEvent.click(within(aliceRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit user" });
+    expect((within(drawer).getByLabelText("Login email") as HTMLInputElement).value).toBe("alice@example.com");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true);
+    });
+    const call = vi.mocked(api).mock.calls.find(([, init]) => init?.method === "PUT")!;
+    const payload = JSON.parse(String(call[1]?.body)) as Record<string, unknown>;
+    expect(payload.email).toBe("alice@example.com");
+    expect(payload).not.toHaveProperty("password");
   });
 });

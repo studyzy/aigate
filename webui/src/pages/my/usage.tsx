@@ -1,11 +1,116 @@
-import { PageHeader } from "@/components/ui/primitives";
-import { useI18n } from "@/i18n";
+import { useQuery } from "@tanstack/react-query";
 
+import type { UsageLogRow, UsageSummary, UsageSummaryRow } from "@/api/types";
+import { QueryError } from "@/components/ui/QueryError";
+import { Table, type Column } from "@/components/ui/Table";
+import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
+import { useI18n } from "@/i18n";
+import { api } from "@/lib/api";
+import { formatDateTime, formatNanosCompact, formatNumber } from "@/lib/format";
+
+type UsageLogResponse = {
+  logs: UsageLogRow[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+/** MyUsagePage 是普通用户的自助用量页：只访问 /api/user/*。 */
 export function MyUsagePage() {
   const { t } = useI18n();
+  const summary = useQuery({
+    queryKey: ["my-usage", "summary"],
+    queryFn: () => api<UsageSummary>("/api/user/usage/summary?group_by=date"),
+  });
+  const logs = useQuery({
+    queryKey: ["my-usage", "logs"],
+    queryFn: () => api<UsageLogResponse>("/api/user/usage/logs?page=1&page_size=20"),
+  });
+
+  const currency = summary.data?.platform_currency ?? "";
+  const summaryColumns: Column<UsageSummaryRow>[] = [
+    {
+      key: "date",
+      header: t("user.summary.col.date"),
+      render: (row) => row.date?.slice(0, 10) ?? "—",
+    },
+    {
+      key: "requests",
+      header: t("user.summary.requests"),
+      render: (row) => formatNumber(row.request_count),
+      className: "tabular-nums",
+    },
+    {
+      key: "tokens",
+      header: t("user.summary.tokens"),
+      render: (row) => formatNumber(row.total_tokens),
+      className: "tabular-nums",
+    },
+    {
+      key: "cost",
+      header: t("user.summary.spend"),
+      render: (row) => formatNanosCompact(row.cost_platform_nanos ?? "0", currency),
+      className: "tabular-nums",
+    },
+  ];
+  const logColumns: Column<UsageLogRow>[] = [
+    { key: "time", header: t("usage.time"), render: (row) => formatDateTime(row.created_at) },
+    { key: "model", header: t("usage.model"), render: (row) => row.model || "—" },
+    {
+      key: "status",
+      header: t("usage.status"),
+      render: (row) => row.status_code,
+      className: "tabular-nums",
+    },
+    {
+      key: "tokens",
+      header: t("usage.total"),
+      render: (row) => formatNumber(row.total_tokens),
+      className: "tabular-nums",
+    },
+    {
+      key: "cost",
+      header: t("usage.costSettlement"),
+      render: (row) => formatNanosCompact(row.cost_platform_nanos ?? "0", row.currency || currency),
+      className: "tabular-nums",
+    },
+  ];
+
   return (
-    <section>
+    <section className="space-y-6">
       <PageHeader title={t("nav.myUsage")} />
+
+      <div>
+        <h2 className="mb-3 text-sm font-medium text-slate-700">{t("my.usage.daily")}</h2>
+        {summary.isError ? (
+          <QueryError error={summary.error} onRetry={() => void summary.refetch()} />
+        ) : summary.isLoading ? (
+          <Spinner label={t("common.loading")} />
+        ) : (
+          <Table
+            columns={summaryColumns}
+            rows={summary.data?.rows ?? []}
+            rowKey={(row) => row.date ?? `${row.user_id ?? ""}-${row.service_model_id ?? ""}`}
+            empty={<EmptyState title={t("my.usage.empty")} />}
+          />
+        )}
+      </div>
+
+      <div>
+        <h2 className="mb-3 text-sm font-medium text-slate-700">{t("my.usage.logs")}</h2>
+        {logs.isError ? (
+          <QueryError error={logs.error} onRetry={() => void logs.refetch()} />
+        ) : logs.isLoading ? (
+          <Spinner label={t("common.loading")} />
+        ) : (
+          <Table
+            columns={logColumns}
+            rows={logs.data?.logs ?? []}
+            rowKey={(row) => row.id}
+            empty={<EmptyState title={t("my.usage.logsEmpty")} />}
+          />
+        )}
+      </div>
     </section>
   );
 }
