@@ -274,6 +274,7 @@ func (h *Handler) runMessagesStream(
 ) *messagesStreamRun {
 	compat := resolved.Compat
 	cleanMessagesHistory(reqBody)
+	meta := newResponsesMeta(reqBody, respID, requestedModel, store)
 	opts := messagesConvertOptions{upstreamModel: resolved.ModelID, compat: compat}
 	// 首字节前的重试统一交给 provider 层（L1）：ctx 里的重试预算来自 compat_options.max_retries。
 	// 本层只保留两条**语义性**重试：思考签名失效（丢弃历史思考块再试一次）与
@@ -290,7 +291,7 @@ func (h *Handler) runMessagesStream(
 		if err != nil {
 			return &messagesStreamRun{convertErr: errResponsesInvalidBody}
 		}
-		conv := newMessagesStreamConverter(conversion.tools, requestedModel, respID, store)
+		conv := newMessagesStreamConverter(conversion.tools, meta)
 		am := h.beginAttemptMetrics(ctx, resolved, clientStreaming)
 		attemptSink := sink
 		if clientStreaming && am != nil {
@@ -340,7 +341,7 @@ func (h *Handler) runMessagesStream(
 		}
 		if retry {
 			// 重试耗尽：sink 尚未收到任何帧（被缓存的 created 已随断流丢弃），用新翻译器补发完整的失败终态。
-			conv = newMessagesStreamConverter(conversion.tools, requestedModel, respID, store)
+			conv = newMessagesStreamConverter(conversion.tools, meta)
 			sink(conv.interrupt("upstream stream ended before any content"))
 		}
 		if conversion.thinkingDropped > 0 || conversion.imagesMoved > 0 {

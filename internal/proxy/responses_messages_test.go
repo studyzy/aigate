@@ -14,6 +14,7 @@
 package proxy_test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -291,5 +292,115 @@ func TestResponsesPassthrough_RetryBeforeFirstByte(t *testing.T) {
 	_ = readBody(t, resp)
 	if calls.Load() != 2 {
 		t.Fatalf("upstream calls = %d, want 2", calls.Load())
+	}
+}
+
+// sseEventPayloads 按出现顺序返回 SSE 流中每个 data 帧的 JSON 对象。
+func sseEventPayloads(t *testing.T, stream string) []map[string]any {
+	t.Helper()
+	var events []map[string]any
+	for _, line := range strings.Split(stream, "\n") {
+		rest, ok := strings.CutPrefix(line, "data:")
+		if !ok {
+			continue
+		}
+		var ev map[string]any
+		if json.Unmarshal([]byte(strings.TrimSpace(rest)), &ev) != nil {
+			continue
+		}
+		events = append(events, ev)
+	}
+	return events
+}
+
+// TestResponsesMessagesRoute_EchoUsageAndSequence 校验 messages 路线回显请求标准字段、
+// 事件 sequence_number 连续，且 usage 归一化后包含 cache_write_tokens。
+func TestResponsesMessagesRoute_EchoUsageAndSequence(t *testing.T) {
+	stream := anthropicSSE(
+		`{"type":"message_start","message":{"usage":{"input_tokens":11,"cache_read_input_tokens":4,"cache_creation_input_tokens":2,"output_tokens":0}}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`,
+		`{"type":"content_block_stop","index":0}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}`,
+		`{"type":"message_stop"}`,
+	)
+	e := newEnv(t, respondSSE(stream))
+	m := mustCreateProviderModel(t, e.store, newMessagesRouteModel("claude-x", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postResponses(t, token, `{"model":"claude-x","stream":true,"instructions":"echo me",`+
+		`"temperature":0.3,"top_p":0.8,"parallel_tool_calls":false,"metadata":{"trace":"m1"},`+
+		`"input":"hello"}`)
+	assertStatus(t, resp, http.StatusOK)
+	events := sseEventPayloads(t, readStreamBody(t, resp))
+	if len(events) == 0 {
+		t.Fatal("no SSE events received")
+	}
+	for i, ev := range events {
+		if got, _ := ev["sequence_number"].(float64); got != float64(i) {
+			t.Fatalf("event %d sequence_number = %v, want %d", i, ev["sequence_number"], i)
+		}
+	}
+	if typ, _ := events[0]["type"].(string); typ != "response.created" {
+		t.Fatalf("first event type = %q, want response.created", typ)
+	}
+	created, _ := events[0]["response"].(map[string]any)
+	last := events[len(events)-1]
+	if typ, _ := last["type"].(string); typ != "response.completed" {
+		t.Fatalf("last event type = %q, want response.completed", typ)
+	}
+	terminal, _ := last["response"].(map[string]any)
+	for _, payload := range []map[string]any{created, terminal} {
+		if payload["instructions"] != "echo me" || payload["temperature"] != 0.3 ||
+			payload["top_p"] != 0.8 || payload["parallel_tool_calls"] != false {
+			t.Fatalf("echo fields not preserved: %v", payload)
+		}
+		meta, _ := payload["metadata"].(map[string]any)
+		if meta["trace"] != "m1" {
+			t.Fatalf("metadata = %v", payload["metadata"])
+		}
+	}
+	usage, _ := terminal["usage"].(map[string]any)
+	if usage["input_tokens"] != float64(17) || usage["output_tokens"] != float64(3) || usage["total_tokens"] != float64(20) {
+		t.Fatalf("usage = %v", usage)
+	}
+	details, _ := usage["input_tokens_details"].(map[string]any)
+	if details["cache_write_tokens"] != float64(2) || details["cached_tokens"] != float64(4) {
+		t.Fatalf("input_tokens_details = %v", details)
+	}
+}
+
+// TestResponsesMessagesRoute_BackgroundEchoMeta 校验后台 messages 路径同样用 reqBody 构建 meta，
+// 落库终态带请求回显字段与归一化 usage。
+func TestResponsesMessagesRoute_BackgroundEchoMeta(t *testing.T) {
+	e := newEnv(t, respondSSE(claudeTextStream))
+	m := mustCreateProviderModel(t, e.store, newMessagesRouteModel("claude-x", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postResponses(t, token, `{"model":"claude-x","background":true,"instructions":"bg-inst",`+
+		`"temperature":0.4,"top_p":0.7,"parallel_tool_calls":false,"metadata":{"trace":"bg"},`+
+		`"input":"hello"}`)
+	assertStatus(t, resp, http.StatusOK)
+	queued := decodeResponsesBody(t, readBody(t, resp))
+	id, _ := queued["id"].(string)
+	if !strings.HasPrefix(id, "resp_") {
+		t.Fatalf("queued response id = %q", id)
+	}
+	out := waitTerminal(t, e, token, id)
+	if out["status"] != "completed" {
+		t.Fatalf("terminal status = %v, want completed", out["status"])
+	}
+	meta, _ := out["metadata"].(map[string]any)
+	if out["instructions"] != "bg-inst" || out["temperature"] != 0.4 ||
+		out["top_p"] != 0.7 || out["parallel_tool_calls"] != false || meta["trace"] != "bg" {
+		t.Fatalf("background terminal meta = %v", out)
+	}
+	if out["id"] != id || out["model"] != "claude-x" {
+		t.Fatalf("background terminal identity = %v / %v, want %s / claude-x", out["id"], out["model"], id)
+	}
+	usage, _ := out["usage"].(map[string]any)
+	details, _ := usage["input_tokens_details"].(map[string]any)
+	if _, ok := details["cache_write_tokens"]; !ok {
+		t.Fatalf("background usage missing cache_write_tokens: %v", usage)
 	}
 }
