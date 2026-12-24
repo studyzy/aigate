@@ -18,12 +18,14 @@ vi.hoisted(() => {
 
 import "@testing-library/jest-dom/vitest";
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router-dom";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppLayout } from "@/components/AppLayout";
 import { setLang, translate } from "@/i18n";
+import { clearToken, setToken } from "@/lib/session";
 
 import { routes } from "../router";
 import { titleKeyForPath } from "./useDocumentTitle";
@@ -33,17 +35,20 @@ function expectedTitle(lang: "en" | "zh-CN", key: Parameters<typeof translate>[1
 }
 
 function renderAppLayout(path: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter
-      initialEntries={[path]}
-      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-    >
-      <Routes>
-        <Route element={<AppLayout />}>
-          <Route path="*" element={<div>content</div>} />
-        </Route>
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter
+        initialEntries={[path]}
+        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+      >
+        <Routes>
+          <Route element={<AppLayout />}>
+            <Route path="*" element={<div>content</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -85,12 +90,32 @@ describe("document title", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    setToken("test-token");
     setLang("en");
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/user/me") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              id: 1,
+              username: "tester",
+              role: "admin",
+              group_id: 0,
+              group_name: "",
+            }),
+          };
+        }
+        return { ok: false };
+      }),
+    );
   });
 
   afterEach(() => {
     cleanup();
+    clearToken();
     vi.unstubAllGlobals();
     setLang("system");
   });
@@ -103,6 +128,9 @@ describe("document title", () => {
     expect(document.title).toBe(expectedTitle("zh-CN", "nav.usage"));
 
     act(() => setLang("en"));
+    await waitFor(() => {
+      expect(view.getByRole("link", { name: translate("en", "nav.users") })).toBeTruthy();
+    });
     fireEvent.click(view.getByRole("link", { name: translate("en", "nav.users") }));
     await waitFor(() => {
       expect(document.title).toBe(expectedTitle("en", "nav.users"));

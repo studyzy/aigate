@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
+import type { Me } from "@/api/types";
 import { Brand } from "@/components/Brand";
 import { LangSwitch } from "@/components/LangSwitch";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
+import { consoleHome, isConsoleRole } from "@/components/sidebarNav";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { clearToken, setToken } from "@/lib/session";
@@ -22,8 +24,13 @@ export function LoginPage() {
     // 先用候选 token 打一次只读接口校验，失败即丢弃。
     setToken(token.trim());
     try {
-      await api("/admin/settings");
-      navigate("/", { replace: true });
+      const me = await api<Me>("/api/user/me");
+      if (!isConsoleRole(me.role)) {
+        clearToken();
+        setError(t("login.forbidden"));
+        return;
+      }
+      navigate(consoleHome(me.role), { replace: true });
     } catch (err) {
       clearToken();
       setError(err instanceof Error && err.message !== "unauthorized" ? err.message : t("login.invalid"));

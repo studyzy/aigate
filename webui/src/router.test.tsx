@@ -33,6 +33,7 @@ function jsonResponse(body: unknown) {
 interface GatewayState {
   ok: boolean;
   requestLogs: boolean;
+  role?: string;
 }
 
 function versionResponse(requestLogs: boolean) {
@@ -49,6 +50,15 @@ async function renderAt(path: string, version: GatewayState) {
   window.history.replaceState(null, "", "/ui/");
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url === "/api/user/me") {
+      return jsonResponse({
+        id: 1,
+        username: "tester",
+        role: version.role ?? "admin",
+        group_id: 0,
+        group_name: "",
+      });
+    }
     if (url === "/version") {
       if (!version.ok) {
         return { ok: false, status: 500, json: async () => ({}) } as Response;
@@ -73,7 +83,7 @@ async function renderAt(path: string, version: GatewayState) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { fetchMock, version };
+  return { fetchMock, version, router };
 }
 
 describe("request logs feature gate", () => {
@@ -142,5 +152,24 @@ describe("request logs feature gate", () => {
         fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/request-logs?")),
       ).toBe(true);
     });
+  });
+
+  it("keeps a group_admin on the four access routes", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock, router } = await renderAt("/settings", {
+      ok: true,
+      requestLogs: true,
+      role: "group_admin",
+    });
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/groups"));
+    const aside = document.querySelector("aside");
+    expect(aside).not.toBeNull();
+    await waitFor(() => {
+      expect(aside?.querySelectorAll("nav a")).toHaveLength(4);
+    });
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/admin/settings")).toBe(false);
   });
 });

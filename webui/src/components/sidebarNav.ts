@@ -1,3 +1,4 @@
+import type { ConsoleRole } from "@/api/types";
 import type { MessageKey } from "@/i18n/en";
 
 import type { NavIconName } from "./NavIcon";
@@ -11,11 +12,36 @@ export type SidebarGroup = { title: MessageKey; items: SidebarItem[] };
 /** SidebarFeatures 是控制可选功能入口是否显示的后端能力开关。 */
 export type SidebarFeatures = { requestLogs: boolean };
 
+/** GROUP_ADMIN_PATHS 是 group_admin 唯一可见/可访问的一级控制台路径。 */
+export const GROUP_ADMIN_PATHS = ["/groups", "/users", "/projects", "/keys"] as const;
+
 // 单独渲染侧栏且没有能力上下文（如组件测试）时展示全部入口；应用内由布局按 /version 结果注入。
 export const DEFAULT_SIDEBAR_FEATURES: SidebarFeatures = { requestLogs: true };
 
+/** isConsoleRole 判断角色是否允许登录控制台。 */
+export function isConsoleRole(role: string | undefined): role is ConsoleRole {
+  return role === "admin" || role === "group_admin";
+}
+
+/** consoleHome 给出角色登录后的首页；group_admin 只能进入访问管理下的四个页面。 */
+export function consoleHome(role: string | undefined): string {
+  return role === "group_admin" ? "/groups" : "/";
+}
+
+/** canAccessPath 判断角色能否访问某个控制台路径（允许其下的详情页）。 */
+export function canAccessPath(role: string | undefined, pathname: string): boolean {
+  if (!isConsoleRole(role)) return false;
+  if (role === "admin") return true;
+  const segment = pathname.split("/").filter(Boolean)[0];
+  return segment !== undefined && (GROUP_ADMIN_PATHS as readonly string[]).includes("/" + segment);
+}
+
 /** buildSidebarGroups 按能力开关生成菜单配置：可选功能未开启时不暴露入口。 */
-export function buildSidebarGroups({ requestLogs }: SidebarFeatures): SidebarGroup[] {
+export function buildSidebarGroups(
+  { requestLogs }: SidebarFeatures,
+  role: string | undefined = "admin",
+): SidebarGroup[] {
+  if (!isConsoleRole(role)) return [];
   const monitorItems: SidebarItem[] = [
     { key: "nav.dashboard", to: "/", icon: "dashboard" },
     { key: "nav.usage", to: "/usage", icon: "usage" },
@@ -23,7 +49,7 @@ export function buildSidebarGroups({ requestLogs }: SidebarFeatures): SidebarGro
   if (requestLogs) {
     monitorItems.push({ key: "nav.requestLogs", to: "/request-logs", icon: "requestLogs" });
   }
-  return [
+  const groups: SidebarGroup[] = [
     {
       title: "nav.monitor",
       items: monitorItems,
@@ -70,4 +96,11 @@ export function buildSidebarGroups({ requestLogs }: SidebarFeatures): SidebarGro
       ],
     },
   ];
+  if (role === "admin") return groups;
+  return groups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => canAccessPath(role, item.to)),
+    }))
+    .filter((group) => group.items.length > 0);
 }

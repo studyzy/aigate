@@ -1,0 +1,89 @@
+// 本环境 NODE_ENV=production 会加载 React 生产构建，@testing-library/react 的 act 不可用。
+// vi.hoisted 先于所有 import 执行，把 React 切到 development 构建；用例结束后还原。
+const ORIGINAL_NODE_ENV = vi.hoisted(() => {
+  const original = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  return original;
+});
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+
+import { setLang, translate } from "@/i18n";
+import { clearToken, getToken } from "@/lib/session";
+
+import { LoginPage } from "./index";
+
+function jsonResponse(body: unknown) {
+  return { ok: true, status: 200, json: async () => body } as Response;
+}
+
+function renderLogin(role: string) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === "/api/user/me") {
+      return jsonResponse({ id: 1, username: "tester", role, group_id: 0, group_name: "" });
+    }
+    return jsonResponse({});
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(
+    <MemoryRouter initialEntries={["/login"]}>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/" element={<div>home page</div>} />
+        <Route path="/groups" element={<div>groups page</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  return { fetchMock };
+}
+
+function submitToken() {
+  fireEvent.change(screen.getByLabelText("Admin token"), { target: { value: "test-token" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+}
+
+describe("LoginPage", () => {
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    clearToken();
+    setLang("system");
+  });
+
+  it("validates the token through /api/user/me and lets an admin in", async () => {
+    setLang("en");
+    const { fetchMock } = renderLogin("admin");
+    submitToken();
+
+    expect(await screen.findByText("home page")).toBeTruthy();
+    expect(getToken()).toBe("test-token");
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/user/me")).toBe(true);
+  });
+
+  it("lands a group_admin on the groups page", async () => {
+    setLang("en");
+    renderLogin("group_admin");
+    submitToken();
+
+    expect(await screen.findByText("groups page")).toBeTruthy();
+    expect(getToken()).toBe("test-token");
+  });
+
+  it("clears the credentials and reports no access for a plain user", async () => {
+    setLang("en");
+    renderLogin("user");
+    submitToken();
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toBe(translate("en", "login.forbidden"));
+    });
+    expect(getToken()).toBeNull();
+    expect(screen.queryByText("home page")).toBeNull();
+  });
+});

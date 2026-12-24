@@ -2,6 +2,18 @@
 
 export type ID = number;
 
+/** ConsoleRole 是允许登录 Web 控制台的角色。 */
+export type ConsoleRole = "admin" | "group_admin";
+
+/** Me 是 GET /api/user/me 返回的当前登录身份。 */
+export interface Me {
+  id: ID;
+  username: string;
+  role: ConsoleRole | "user";
+  group_id: ID;
+  group_name: string;
+}
+
 /**
  * ProviderModel 是 ai_model 表的上游行（kind=up）：一行 = 供应商 + 凭据 + 单上游模型。
  * kind 区分上下游，协议集合以 protocol_types 输出（请求体同样用 protocol_types）。
@@ -318,6 +330,7 @@ export interface KeyInput {
 export interface User {
   id: ID;
   username: string;
+  type?: string;
   role: string;
   group_id: ID;
   api_token_prefix: string;
@@ -326,6 +339,7 @@ export interface User {
   rpm_limit: number;
   tpm_limit: number;
   max_parallel_requests: number;
+  allowed_model_ids?: ID[];
   created_at: string;
   updated_at: string;
   token?: string;
@@ -347,6 +361,13 @@ export interface UserGroup {
   rpm_limit: number;
   tpm_limit: number;
   max_parallel_requests: number;
+  allowed_model_ids?: ID[];
+  allowed_model_ids_cap?: ID[];
+  member_token_quota_cap?: string;
+  shared_token_quota_cap?: string;
+  rpm_limit_cap?: number;
+  tpm_limit_cap?: number;
+  max_parallel_requests_cap?: number;
   created_at: string;
   updated_at: string;
 }
@@ -401,6 +422,7 @@ export interface Project {
   rpm_limit: number;
   tpm_limit: number;
   max_parallel_requests: number;
+  allowed_model_ids?: ID[];
   created_at: string;
   updated_at: string;
 }

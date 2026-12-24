@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
-
 import logoMark from "@/assets/logo-mark.svg";
+import { MeContext, useMe, useMeQuery } from "@/components/MeContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useI18n } from "@/i18n";
 import { loadGatewayFeatures } from "@/lib/api";
-
 import { Brand } from "./Brand";
 import { BuildInfoBadge } from "./BuildInfoBadge";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -20,39 +19,31 @@ import { useModalA11y } from "./ui/useModalA11y";
 import { LangSwitch } from "./LangSwitch";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { clearToken } from "@/lib/session";
-
 const SIDEBAR_KEY = "aigate.ui.sidebar";
-
 // 侧栏可滚动区：溢出时显示细滚动条，提示下方还有菜单项。
 const SIDEBAR_SCROLL_CLASS =
   "overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgb(var(--slate-300))_transparent] " +
   "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent " +
   "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300/70";
-
 // readCollapsed 读取侧栏折叠偏好，仅 "collapsed" 视为收起。
 function readCollapsed(): boolean {
   if (typeof localStorage === "undefined") return false;
   return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
 }
-
 type SidebarFeaturesState = {
   /** null 表示 /version 尚未返回，此时不渲染可选入口，避免先展示功能开关错误的菜单。 */
   features: SidebarFeatures | null;
   reload: () => void;
 };
-
 const DISABLED_FEATURES: SidebarFeatures = { requestLogs: false };
-
 export const SidebarFeaturesContext = createContext<SidebarFeaturesState>({
   features: DEFAULT_SIDEBAR_FEATURES,
   reload: () => {},
 });
-
 /** useSidebarFeatures 读取后端能力开关；无 Provider 的独立渲染默认展示全部入口。 */
 export function useSidebarFeatures() {
   return useContext(SidebarFeaturesContext);
 }
-
 /** GatewayFeaturesProvider 读取 /version 能力开关并以 React 状态提供给布局与路由。 */
 export function GatewayFeaturesProvider({ children }: { children: ReactNode }) {
   const { data, isPending, refetch } = useQuery({
@@ -70,12 +61,11 @@ export function GatewayFeaturesProvider({ children }: { children: ReactNode }) {
     <SidebarFeaturesContext.Provider value={value}>{children}</SidebarFeaturesContext.Provider>
   );
 }
-
 export function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
   const { t } = useI18n();
   const { features } = useSidebarFeatures();
-  const groups = features ? buildSidebarGroups(features) : null;
-
+  const me = useMe();
+  const groups = features && me ? buildSidebarGroups(features, me.role) : null;
   // 窄栏只保留图标：链接为居中的 36×36 按钮，可访问名称仍为本地化菜单文字。
   if (collapsed) {
     return (
@@ -115,7 +105,6 @@ export function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?
       </nav>
     );
   }
-
   return (
     <nav
       className={"min-h-0 flex-1 overflow-y-auto px-2 py-1.5 " + SIDEBAR_SCROLL_CLASS}
@@ -162,7 +151,6 @@ export function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?
     </nav>
   );
 }
-
 function PanelIcon() {
   return (
     <svg
@@ -180,7 +168,6 @@ function PanelIcon() {
     </svg>
   );
 }
-
 function HamburgerIcon() {
   return (
     <svg
@@ -196,117 +183,114 @@ function HamburgerIcon() {
     </svg>
   );
 }
-
 export function AppLayout() {
   const { t } = useI18n();
   useDocumentTitle();
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
-
+  const { data: me } = useMeQuery();
   useEffect(() => {
     localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "open");
   }, [collapsed]);
-
   const closeMobile = () => setMobileOpen(false);
   const mobileRef = useModalA11y<HTMLDivElement>(mobileOpen, closeMobile);
-
   return (
-    <div className="flex h-full">
-      <aside
-        className={
-          "hidden min-h-0 shrink-0 flex-col border-r border-line bg-surface md:flex " +
-          (collapsed ? "w-14" : "w-60")
-        }
-      >
-        {collapsed ? (
-          <>
-            <div className="flex h-14 shrink-0 items-center justify-center border-b border-line">
-              <img src={logoMark} alt="" aria-hidden="true" className="h-7 w-7" />
-            </div>
-            <SidebarNavLinks collapsed />
-          </>
-        ) : (
-          <>
-            <div className="flex h-14 shrink-0 items-center border-b border-line px-4">
-              <Brand name={t("app.name")} />
-            </div>
-            <SidebarNavLinks />
-            <div className="shrink-0">
-              <BuildInfoBadge />
-            </div>
-          </>
-        )}
-      </aside>
-
-      {mobileOpen ? (
-        <div className="fixed inset-0 z-40 flex md:hidden">
-          <aside
-            ref={mobileRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("nav.menu")}
-            tabIndex={-1}
-            className="flex min-h-0 w-60 shrink-0 flex-col border-r border-line bg-surface shadow-xl outline-none"
-          >
-            <div className="flex h-14 shrink-0 items-center border-b border-line px-4">
-              <Brand name={t("app.name")} />
-            </div>
-            <SidebarNavLinks onNavigate={closeMobile} />
-            <div className="shrink-0">
-              <BuildInfoBadge />
-            </div>
-          </aside>
-          <div
-            aria-hidden="true"
-            className="flex-1 bg-scrim/30"
-            onClick={closeMobile}
-          />
-        </div>
-      ) : null}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between gap-4 border-b border-line bg-surface px-4">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
+    <MeContext.Provider value={me ?? null}>
+      <div className="flex h-full">
+        <aside
+          className={
+            "hidden min-h-0 shrink-0 flex-col border-r border-line bg-surface md:flex " +
+            (collapsed ? "w-14" : "w-60")
+          }
+        >
+          {collapsed ? (
+            <>
+              <div className="flex h-14 shrink-0 items-center justify-center border-b border-line">
+                <img src={logoMark} alt="" aria-hidden="true" className="h-7 w-7" />
+              </div>
+              <SidebarNavLinks collapsed />
+            </>
+          ) : (
+            <>
+              <div className="flex h-14 shrink-0 items-center border-b border-line px-4">
+                <Brand name={t("app.name")} />
+              </div>
+              <SidebarNavLinks />
+              <div className="shrink-0">
+                <BuildInfoBadge />
+              </div>
+            </>
+          )}
+        </aside>
+        {mobileOpen ? (
+          <div className="fixed inset-0 z-40 flex md:hidden">
+            <aside
+              ref={mobileRef}
+              role="dialog"
+              aria-modal="true"
               aria-label={t("nav.menu")}
-              aria-expanded={mobileOpen}
-              className="rounded-md p-2 text-slate-600 transition-colors hover:bg-surface-hover md:hidden"
-              onClick={() => setMobileOpen(true)}
+              tabIndex={-1}
+              className="flex min-h-0 w-60 shrink-0 flex-col border-r border-line bg-surface shadow-xl outline-none"
             >
-              <HamburgerIcon />
-            </button>
-            <button
-              type="button"
-              aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
-              className="hidden rounded-md p-2 text-slate-600 transition-colors hover:bg-surface-hover md:inline-flex"
-              onClick={() => setCollapsed((v) => !v)}
-            >
-              <PanelIcon />
-            </button>
+              <div className="flex h-14 shrink-0 items-center border-b border-line px-4">
+                <Brand name={t("app.name")} />
+              </div>
+              <SidebarNavLinks onNavigate={closeMobile} />
+              <div className="shrink-0">
+                <BuildInfoBadge />
+              </div>
+            </aside>
+            <div
+              aria-hidden="true"
+              className="flex-1 bg-scrim/30"
+              onClick={closeMobile}
+            />
           </div>
-          <div className="flex items-center gap-4">
-            <LangSwitch />
-            <ThemeSwitch />
-            <button
-              type="button"
-              className="rounded-md px-2 py-1 text-sm text-slate-600 transition-colors hover:bg-surface-hover"
-              onClick={() => {
-                clearToken();
-                navigate("/login", { replace: true });
-              }}
-            >
-              {t("nav.logout")}
-            </button>
-          </div>
-        </header>
-        <main className="min-w-0 flex-1 overflow-y-auto p-6">
-          <ErrorBoundary>
-            <Outlet />
-          </ErrorBoundary>
-        </main>
+        ) : null}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-14 items-center justify-between gap-4 border-b border-line bg-surface px-4">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label={t("nav.menu")}
+                aria-expanded={mobileOpen}
+                className="rounded-md p-2 text-slate-600 transition-colors hover:bg-surface-hover md:hidden"
+                onClick={() => setMobileOpen(true)}
+              >
+                <HamburgerIcon />
+              </button>
+              <button
+                type="button"
+                aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
+                className="hidden rounded-md p-2 text-slate-600 transition-colors hover:bg-surface-hover md:inline-flex"
+                onClick={() => setCollapsed((v) => !v)}
+              >
+                <PanelIcon />
+              </button>
+            </div>
+            <div className="flex items-center gap-4">
+              <LangSwitch />
+              <ThemeSwitch />
+              <button
+                type="button"
+                className="rounded-md px-2 py-1 text-sm text-slate-600 transition-colors hover:bg-surface-hover"
+                onClick={() => {
+                  clearToken();
+                  navigate("/login", { replace: true });
+                }}
+              >
+                {t("nav.logout")}
+              </button>
+            </div>
+          </header>
+          <main className="min-w-0 flex-1 overflow-y-auto p-6">
+            <ErrorBoundary>
+              <Outlet />
+            </ErrorBoundary>
+          </main>
+        </div>
       </div>
-    </div>
+    </MeContext.Provider>
   );
 }
