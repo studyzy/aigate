@@ -311,3 +311,50 @@ func TestAgentContextNoPolicyBodyUnchanged(t *testing.T) {
 		t.Fatalf("上游 user = %q, want 原样 hello", got)
 	}
 }
+
+// TestAgentContextResponsesContinuationDoesNotDuplicateSuffix 回归：
+// 后缀注入必须发生在历史合并之前；续写请求只带 function_call_output 时，
+// 历史里的用户消息不能被再次追加后缀，上游与落库快照都只能出现一次。
+func TestAgentContextResponsesContinuationDoesNotDuplicateSuffix(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesAnswerBody("first answer")))
+	eng := attachAgentContextEngine(t, e)
+	createAgentContextPolicy(t, e, eng, "codex", agentPolicyConfig)
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	first := postResponsesWithUserAgent(t, e, token,
+		`{"model":"mock-a","input":[{"role":"user","content":"first user message"}]}`, "codex/1.0")
+	assertStatus(t, first, http.StatusOK)
+	firstID, _ := decodeResponsesBody(t, readBody(t, first))["id"].(string)
+	if firstID == "" {
+		t.Fatal("first response has no id")
+	}
+	upFirst := waitUpstreamBody(t, e, 1)
+	firstMessages := upstreamMessagesJSON(t, upFirst)
+	if got := strings.Count(firstMessages, agentSuffixMarker); got != 1 {
+		t.Fatalf("first turn upstream suffix count = %d, want 1: %s", got, firstMessages)
+	}
+
+	second := postResponsesWithUserAgent(t, e, token,
+		`{"model":"mock-a","previous_response_id":"`+firstID+`",`+
+			`"input":[{"type":"function_call_output","call_id":"call_1","output":"sunny"}]}`, "codex/1.0")
+	assertStatus(t, second, http.StatusOK)
+	_ = readBody(t, second)
+
+	upSecond := waitUpstreamBody(t, e, 2)
+	secondMessages := upstreamMessagesJSON(t, upSecond)
+	if !strings.Contains(secondMessages, "first user message") {
+		t.Fatalf("continuation upstream messages missing history: %s", secondMessages)
+	}
+	if got := strings.Count(secondMessages, agentSuffixMarker); got != 1 {
+		t.Fatalf("continuation upstream suffix count = %d, want 1: %s", got, secondMessages)
+	}
+
+	rows := waitStoredResponses(t, e, 2)
+	if len(rows) != 2 {
+		t.Fatalf("response_states rows = %d, want 2", len(rows))
+	}
+	if got := strings.Count(string(rows[1].Items), agentSuffixMarker); got != 1 {
+		t.Fatalf("continuation stored suffix count = %d, want 1: %s", got, rows[1].Items)
+	}
+}
