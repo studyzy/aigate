@@ -4001,7 +4001,7 @@ returns `404 agent not found`, and card discovery failures return `502`.
 
 Agent context policies rewrite the prompt context sent upstream according to the agent
 identity normalized from the request `User-Agent` (`agentua.Parse`, e.g. `codex`, `dsh`,
-`codex-cli`). A policy with `agent: ""` is the global default. Policies apply on the data
+`codebuddy-code`). A policy with `agent: ""` is the global default. Policies apply on the data
 plane to `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses`, once per
 request and before model routing, token budget estimation, TPM reservation and the guardrail
 `pre_call` stage — so injected text is visible to guardrails. All routes below require the

@@ -10735,7 +10735,7 @@ components:
           default: keep
         text:
           type: string
-          description: `append` / `replace` 时追加或替换使用的提示词文本
+          description: 用于 `append` / `replace` 的提示词文本
       additionalProperties: false
 
     AgentContextPrompt:
@@ -10764,7 +10764,7 @@ components:
       type: object
       description: |
         创建与局部更新共用。`agent` 是 `agentua.Parse(User-Agent)` 归一化后的标识
-        （如 `codex`、`dsh`、`codex-cli`），长度不超过 64 字节；省略或空串表示全局默认
+        （如 `codex`、`dsh`、`codebuddy-code`），长度不超过 64 字节；省略或空串表示全局默认
         策略。创建时 `config` 必填，`enabled` 省略按 `true` 处理；更新时省略字段保持不变。
       properties:
         agent:

@@ -3699,7 +3699,7 @@ JSON-RPC 接口还须与 `card_url` 同源。
 ### 3.17 Agent 上下文提示词策略
 
 Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agentua.Parse`，例如
-`codex`、`dsh`、`codex-cli`）改写发往上游的提示词上下文。`agent` 为空串的策略是全局
+`codex`、`dsh`、`codebuddy-code`）改写发往上游的提示词上下文。`agent` 为空串的策略是全局
 默认策略。策略在数据面对 `POST /v1/chat/completions`、`POST /v1/messages` 与
 `POST /v1/responses` 生效，每个请求只改写一次，且发生在模型路由、token 预算估算、TPM
 预留与护栏 `pre_call` 阶段之前——因此注入的文本对护栏可见。以下路由均要求管理面 token

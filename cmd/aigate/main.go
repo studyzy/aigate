@@ -347,7 +347,8 @@ func run() error {
 	admin.SetServiceModelPreviewer(proxyHandler)
 	// MCP 网关：在 proxy.NewHandler 之后装配，注册表、下游路由与审计写入器始终装配；
 	// 没有登记任何 MCP 服务器时只是空注册表，不影响既有数据面。
-	// admin.Register 由它统一调用，同时传入护栏引擎以注册 /admin/guardrails/* 与运行记录路由。
+	// admin.Register 由它统一调用，同时传入护栏引擎与 Agent 上下文引擎，
+	// 以注册 /admin/guardrails/*、运行记录与 /admin/agent-context/* 路由。
 	agw := agentgw.NewGateway(store)
 	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw)
 	if err != nil {

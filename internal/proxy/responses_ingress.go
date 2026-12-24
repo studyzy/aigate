@@ -136,8 +136,9 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Agent 上下文提示词改写：必须在状态快照建立之后、token 压制与转发之前，
-	// 保证 state 记录的是客户端原始请求，而上游收到的是已注入内容的 body。
+	// Agent 上下文提示词改写：在状态快照建立之后、token 压制与转发之前。
+	// 顶层 instructions 本就不进入快照；追加到 input 用户消息的后缀随 input 进入快照，
+	// 上游收到的是已注入内容的 body。
 	h.agentContext.Apply(agentFromContext(r.Context()), agentcontext.RouteResponses, reqBody)
 
 	// 4. 先对 Responses 形态的 body 施加密钥上限，压的是 max_output_tokens（§5.4.1 第 4 步）。
