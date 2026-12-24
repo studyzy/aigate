@@ -26,8 +26,17 @@ import (
 	"gorm.io/gorm"
 )
 
-// M1 唯一需要凭据的鉴权模式；其余模式（passthrough / oauth2_*）由后续里程碑接入。
-const mcpAuthModeCredential = "credential"
+// M1 仅支持这两种鉴权模式；其余模式（passthrough / oauth2_*）由后续里程碑接入。
+const (
+	mcpAuthModeNone       = "none"
+	mcpAuthModeCredential = "credential"
+)
+
+// MCP 上游传输类型白名单。
+const (
+	mcpTransportHTTP = "http"
+	mcpTransportSSE  = "sse"
+)
 
 // mcpPrefixRE 是工具名前缀的合法字符集：不允许 -，它是工具名分隔符。
 var mcpPrefixRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.]{0,63}$`)
@@ -126,12 +135,29 @@ func validateMCPServer(srv *MCPServer) error {
 			return err
 		}
 	}
-	if srv.AuthMode == mcpAuthModeCredential {
+	// auth_mode / transport 是封闭枚举：非法值不能静默按 none/http 处理。
+	if srv.AuthMode == "" {
+		srv.AuthMode = mcpAuthModeNone
+	}
+	switch srv.AuthMode {
+	case mcpAuthModeNone:
+		if srv.CredentialID != 0 {
+			return invalidInput("credential id must be 0 when auth mode is %q", srv.AuthMode)
+		}
+	case mcpAuthModeCredential:
 		if srv.CredentialID == 0 {
 			return invalidInput("credential id is required when auth mode is credential")
 		}
-	} else if srv.CredentialID != 0 {
-		return invalidInput("credential id must be 0 when auth mode is %q", srv.AuthMode)
+	default:
+		return invalidInput("auth mode must be %q or %q", mcpAuthModeNone, mcpAuthModeCredential)
+	}
+	if srv.Transport == "" {
+		srv.Transport = mcpTransportHTTP
+	}
+	switch srv.Transport {
+	case mcpTransportHTTP, mcpTransportSSE:
+	default:
+		return invalidInput("transport must be %q or %q", mcpTransportHTTP, mcpTransportSSE)
 	}
 	if strings.TrimSpace(srv.CustomHeaders) != "" {
 		// value 只允许字符串：注册表把该列解码成 map[string]string，
@@ -217,12 +243,19 @@ func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]
 	merged.Name = mcpStringField(fields, "name", merged.Name)
 	merged.Alias = mcpStringField(fields, "alias", merged.Alias)
 	merged.AuthMode = mcpStringField(fields, "auth_mode", merged.AuthMode)
+	merged.Transport = mcpStringField(fields, "transport", merged.Transport)
 	merged.CredentialID = mcpUintField(fields, "credential_id", merged.CredentialID)
 	merged.CustomHeaders = mcpStringField(fields, "custom_headers", merged.CustomHeaders)
 	if err := validateMCPServer(&merged); err != nil {
 		return nil, err
 	}
 	if len(fields) > 0 {
+		if _, ok := fields["auth_mode"]; ok {
+			fields["auth_mode"] = merged.AuthMode
+		}
+		if _, ok := fields["transport"]; ok {
+			fields["transport"] = merged.Transport
+		}
 		fields["prefix"] = effectivePrefix(merged.Alias, merged.Name)
 		if err := s.db.WithContext(ctx).Model(&MCPServer{}).Where("id = ?", id).Updates(fields).Error; err != nil {
 			return nil, fmt.Errorf("update mcp server: %w", err)

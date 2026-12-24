@@ -33,7 +33,8 @@ MCP 网关**始终启用**（不是插件链）。没有登记任何上游 MCP �
 3. **登记上游服务器**：`POST /admin/mcp/servers`，必要时先建凭据再用
    `auth_mode=credential`。可用 `POST /admin/mcp/servers/test` 在未保存前探测连通性，
    或 `POST /admin/mcp/servers/{id}/test` 探测已保存服务器；`GET /admin/mcp/servers/{id}/tools`
-   看完整工具目录（含被过滤掉的，逐项标 `allowed`）。写操作会立刻重载注册表并失效目录缓存。
+   看完整工具目录（含被过滤掉的，逐项标 `allowed`）。写操作会立刻重载注册表并失效目录缓存；
+   注册表还会每 30 秒从数据库收敛一次（内容未变化时不重建快照）。
 4. **给密钥授权**：`PUT /admin/keys/{id}` 的 `mcp_servers` 是**全量替换**字段，形如
    `[{"server_id": 1, "allowed_tools": ["echo"]}]`；`allowed_tools` 为 `[]` 表示该服务器
    全部工具（仍受服务器级白/黑名单约束）。省略该字段表示不改动。管理面 `POST /admin/keys`
@@ -94,6 +95,7 @@ handler ctx 派生自该 GET），之后每个请求只把该冻结集合与密�
 **会话绑定。** 建连时把会话 id 绑定到那把密钥，逐请求复核：旧版 SSE 用另一把密钥向同一
 `sessionid` POST 返回 401；Streamable HTTP 带别人的 `Mcp-Session-Id` 返回
 `403 session does not belong to this key`。两种传输都不允许复用别人的工具范围。
+会话绑定在 30 分钟无已鉴权请求后过期；绑定表上限 4096 条（超出时优先淘汰最早过期的条目）。
 
 ## 工具命名与目录
 

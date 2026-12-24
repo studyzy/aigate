@@ -231,6 +231,12 @@ active priorities per router before rebuilding the unique key), then start the n
   guardrail regex boundary scanning is iterative so long inputs cannot overflow the stack;
   billing price/currency/calendar caches expire after a finite TTL so multi-replica updates
   converge; switching a guardrail binding's scope clears its stale `target_id`.
+- **MCP/Agent registry convergence and session cleanup.** The in-process MCP server registry
+  and Agent registry now reload from the database every 30 seconds (unchanged snapshots are not
+  rebuilt, and a changed MCP snapshot invalidates the tool catalog cache). MCP session bindings
+  expire after 30 minutes without an authenticated request and are capped at 4096 entries;
+  invalid `auth_mode` / `transport` values on MCP server writes return HTTP 400 instead of
+  silently behaving as `none` / `http`.
 - **Active downstream service model names are unique at the database level.** `ai_model`
   gains a generated column `active_name_key` (equal to `name_key` only for active `down`
   rows, otherwise `NULL`) with unique index `uk_ai_model_active_name_key`, closing the

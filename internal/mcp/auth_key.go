@@ -75,7 +75,7 @@ func (g *Gateway) authKeyMCP(w http.ResponseWriter, r *http.Request) (*model.API
 	// SSE POST 的 401 由传输包装层在调用本函数之前给出（包装层明确知道自己属于哪种传输）。
 	// 未绑定的会话 id 不在此处凭空判定，交由包装层在建连时 bindSession 后逐请求 checkSession。
 	if id := sessionIDFromRequest(r); id != "" {
-		if _, bound := g.sessions.Load(id); bound && !g.checkSession(id, scope) {
+		if g.sessionBound(id) && !g.checkSession(id, scope) {
 			httpx.WriteError(w, http.StatusForbidden, msgMCPSessionForbidden)
 			return nil, nil, false
 		}

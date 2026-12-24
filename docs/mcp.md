@@ -43,7 +43,8 @@ and a single `tools/list` is capped at 2000 tools (truncated and marked in
    `POST /admin/mcp/servers/{id}/test` a saved server;
    `GET /admin/mcp/servers/{id}/tools` returns the full catalog (including filtered-out tools,
    each marked `allowed`). Every write reloads the registry and invalidates the catalog cache
-   immediately.
+   immediately; the registry also converges from the database every 30 seconds (unchanged
+   snapshots are not rebuilt).
 4. **Grant servers to keys**: `PUT /admin/keys/{id}` accepts `mcp_servers` as a **full
    replacement**, e.g. `[{"server_id": 1, "allowed_tools": ["echo"]}]`; `allowed_tools: []`
    means all tools of that server (still bounded by the server-level allow/deny lists). Omitting
@@ -115,7 +116,9 @@ and re-reads per-key `allowed_tools`. Message-return POSTs to `/mcp/sse` do **no
 **Session binding.** The session id is bound to the key that opened it and re-checked on every
 request: POSTing to someone else's legacy SSE `sessionid` returns 401, and reusing someone
 else's `Mcp-Session-Id` on Streamable HTTP returns `403 session does not belong to this key`.
-Neither transport may reuse another key's tool scope.
+Neither transport may reuse another key's tool scope. Session bindings expire after 30 minutes
+without an authenticated request, and the binding table is capped at 4096 entries
+(the earliest-expiring entry is evicted first).
 
 ## Tool names and catalogs
 

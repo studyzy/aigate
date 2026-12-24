@@ -20,17 +20,24 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"sync"
+	"time"
 
 	"aigate/internal/httpx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
 )
 
+// registryRefreshInterval 是回归注册表周期重载间隔：多副本下写操作只发生在写副本，
+// 其它副本依靠周期刷新收敛到数据库最新状态。
+const registryRefreshInterval = 30 * time.Second
+
 // agentRegistry 持有启用 Agent 的只读快照；Reload 整体替换，读路径由 RWMutex 保护。
 type agentRegistry struct {
-	mu     sync.RWMutex
-	byName map[string]*model.Agent
+	reloadMu sync.Mutex // 串行化重载，避免较早读取的旧快照覆盖并发写入后的新快照
+	mu       sync.RWMutex
+	byName   map[string]*model.Agent
 }
 
 // newAgentRegistry 返回一个空注册表。
@@ -41,9 +48,41 @@ func newAgentRegistry() *agentRegistry {
 // Reload 从数据层加载全部启用 Agent 并按 Name 建索引，整体替换快照；
 // 单次加载失败不影响旧快照。停用或已删除的 Agent 不在快照内。
 func (r *agentRegistry) Reload(ctx context.Context, store *model.Store) error {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	snapshot, err := loadAgentSnapshot(ctx, store)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.byName = snapshot
+	r.mu.Unlock()
+	return nil
+}
+
+// Refresh 从数据层重新加载全部启用 Agent，仅在内容变化时整体替换快照。
+// 返回快照是否发生了替换。
+func (r *agentRegistry) Refresh(ctx context.Context, store *model.Store) (bool, error) {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	snapshot, err := loadAgentSnapshot(ctx, store)
+	if err != nil {
+		return false, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if reflect.DeepEqual(r.byName, snapshot) {
+		return false, nil
+	}
+	r.byName = snapshot
+	return true, nil
+}
+
+// loadAgentSnapshot 从数据层加载全部启用 Agent 并按 Name 建索引。
+func loadAgentSnapshot(ctx context.Context, store *model.Store) (map[string]*model.Agent, error) {
 	rows, err := store.ListAgents(ctx, true)
 	if err != nil {
-		return fmt.Errorf("load enabled agents: %w", err)
+		return nil, fmt.Errorf("load enabled agents: %w", err)
 	}
 	byName := make(map[string]*model.Agent, len(rows))
 	for i := range rows {
@@ -59,10 +98,7 @@ func (r *agentRegistry) Reload(ctx context.Context, store *model.Store) error {
 		}
 		byName[row.Name] = &row
 	}
-	r.mu.Lock()
-	r.byName = byName
-	r.mu.Unlock()
-	return nil
+	return byName, nil
 }
 
 // ByName 按 Agent 名查找启用快照，未命中返回 nil。
@@ -78,6 +114,13 @@ type Gateway struct {
 	registry *agentRegistry
 	writer   *CallWriter
 	client   *http.Client
+
+	// 周期注册表重载的装配状态：Start 启动，Stop 取消并等待退出。
+	refreshInterval time.Duration
+	refreshStart    sync.Once
+	refreshMu       sync.Mutex
+	refreshCancel   context.CancelFunc
+	refreshDone     chan struct{}
 }
 
 // NewGateway 创建网关骨架；注册表为空，需显式调用 ReloadRegistry 加载。
@@ -90,14 +133,16 @@ func NewGateway(store *model.Store) *Gateway {
 	}
 }
 
-// Start 启动审计写入器与按小时清理循环（retentionDays <= 0 表示不清理）。
+// Start 启动审计写入器、按小时清理循环与注册表周期重载（retentionDays <= 0 表示不清理）。
 func (g *Gateway) Start(retentionDays int) {
 	g.writer.Start()
 	g.writer.StartPruneLoop(context.Background(), retentionDays)
+	g.startRegistryRefresh()
 }
 
-// Stop 关闭审计队列并等待排空；ctx 到期未排空时返回 ctx 错误。
+// Stop 停止注册表周期重载并关闭审计队列等待排空；ctx 到期未排空时返回 ctx 错误。
 func (g *Gateway) Stop(ctx context.Context) error {
+	g.stopRegistryRefresh(ctx)
 	if g.writer == nil {
 		return nil
 	}
@@ -110,6 +155,64 @@ func (g *Gateway) ReloadRegistry(ctx context.Context) error {
 		return fmt.Errorf("reload agent registry: %w", err)
 	}
 	return nil
+}
+
+// startRegistryRefresh 启动周期重载；重复调用为空操作。
+func (g *Gateway) startRegistryRefresh() {
+	g.refreshStart.Do(func() {
+		interval := g.refreshInterval
+		if interval <= 0 {
+			interval = registryRefreshInterval
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		g.refreshMu.Lock()
+		g.refreshCancel = cancel
+		g.refreshDone = done
+		g.refreshMu.Unlock()
+		go g.registryRefreshLoop(ctx, interval, done)
+	})
+}
+
+func (g *Gateway) registryRefreshLoop(ctx context.Context, interval time.Duration, done chan struct{}) {
+	defer close(done)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			if _, err := g.refreshRegistry(ctx); err != nil {
+				slog.Warn("Agent 注册表周期刷新失败", "error", err)
+			}
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// refreshRegistry 从数据层重载 Agent 注册表，仅在内容变化时替换快照。
+func (g *Gateway) refreshRegistry(ctx context.Context) (bool, error) {
+	changed, err := g.registry.Refresh(ctx, g.store)
+	if err != nil {
+		return false, fmt.Errorf("refresh agent registry: %w", err)
+	}
+	return changed, nil
+}
+
+// stopRegistryRefresh 通知周期重载退出并等待其结束；未启动时直接返回。
+func (g *Gateway) stopRegistryRefresh(ctx context.Context) {
+	g.refreshMu.Lock()
+	cancel := g.refreshCancel
+	done := g.refreshDone
+	g.refreshMu.Unlock()
+	if cancel == nil {
+		return
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // Register 在 mux 上注册卡片端点与 JSON-RPC 转发端点。

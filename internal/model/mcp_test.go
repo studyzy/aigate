@@ -389,3 +389,61 @@ func TestCountCredentialRefs(t *testing.T) {
 		t.Fatalf("CountCredentialRefs after detach = (%d, %v), want 0", n, err)
 	}
 }
+
+// TestMCPServerEnumValidation 断言 auth_mode / transport 只接受白名单值，非法值在创建与更新都被拒绝。
+func TestMCPServerEnumValidation(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	valid := mustCreateMCPServer(t, store, "valid")
+
+	cases := []struct {
+		name  string
+		field string
+		value string
+	}{
+		{"auth_mode passthrough", "auth_mode", "passthrough"},
+		{"auth_mode oauth2_user", "auth_mode", "oauth2_user"},
+		{"auth_mode empty-ish", "auth_mode", "none "},
+		{"transport stdio", "transport", "stdio"},
+		{"transport websocket", "transport", "websocket"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newMCPServer("invalid_" + tc.field)
+			if tc.field == "auth_mode" {
+				srv.AuthMode = tc.value
+			} else {
+				srv.Transport = tc.value
+			}
+			if err := store.CreateMCPServer(ctx, srv); !model.IsValidationError(err) {
+				t.Errorf("CreateMCPServer(%s=%q) = %v, want validation error", tc.field, tc.value, err)
+			}
+			if _, err := store.UpdateMCPServer(ctx, valid.ID, map[string]any{tc.field: tc.value}); !model.IsValidationError(err) {
+				t.Errorf("UpdateMCPServer(%s=%q) = %v, want validation error", tc.field, tc.value, err)
+			}
+		})
+	}
+
+	got, err := store.GetMCPServer(ctx, valid.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer: %v", err)
+	}
+	if got.AuthMode != "none" || got.Transport != "http" {
+		t.Fatalf("rejected updates changed stored values: auth_mode=%q transport=%q", got.AuthMode, got.Transport)
+	}
+
+	// 缺省零值按列默认值补齐，保证直接经 model 层创建仍可用。
+	defaults := newMCPServer("defaults")
+	defaults.AuthMode = ""
+	defaults.Transport = ""
+	if err := store.CreateMCPServer(ctx, defaults); err != nil {
+		t.Fatalf("CreateMCPServer(defaults): %v", err)
+	}
+	got, err = store.GetMCPServer(ctx, defaults.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer(defaults): %v", err)
+	}
+	if got.AuthMode != "none" || got.Transport != "http" {
+		t.Errorf("zero values were not defaulted: auth_mode=%q transport=%q", got.AuthMode, got.Transport)
+	}
+}

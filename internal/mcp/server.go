@@ -418,6 +418,7 @@ func internalRPCError(message string) error {
 
 // Close 在停机预算内关闭所有下游 SDK 会话，并清空会话绑定表。
 func (g *Gateway) Close(ctx context.Context) error {
+	g.stopRegistryRefresh(ctx)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("close mcp gateway: %w", err)
 	}
@@ -438,10 +439,7 @@ func (g *Gateway) Close(ctx context.Context) error {
 		closeErr = fmt.Errorf("close mcp gateway: %w", ctx.Err())
 	}
 	// 无论 SDK 会话是否在预算内关完，绑定表都要清掉，避免复用时残留旧身份。
-	g.sessions.Range(func(key, _ any) bool {
-		g.sessions.Delete(key)
-		return true
-	})
+	g.sessions.clear()
 	// 最后排空审计队列：与其余 Stop 共用同一停机预算，不延长停机。
 	g.writer.Stop(ctx)
 	return closeErr

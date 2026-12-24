@@ -3343,10 +3343,13 @@ JSON 对象。凭据类头一律不入库。
 `400 custom headers value for "<key>" must be a string`；凭据头冲突报
 `400 custom headers must not set credential header "<key>"`。名称或前缀重复报
 `409 mcp server name or prefix already exists`。路径 `id` 非法报 `400 invalid mcp server id`。
+非法 `transport` 或 `auth_mode` 报 `400 transport must be "http" or "sse"` 或
+`400 auth mode must be "none" or "credential"`。
 
 创建、局部更新与「未保存表单探测」共用一份入参对象（字段同上，除 `id` / `prefix` /
 `created_at` / `updated_at` 外全部可选）：创建时未传字段按列默认值补齐，更新时只改出现的字段，
 改 `name` / `alias` 会重算 `prefix`。写操作后立即重载进程内注册表并失效工具目录缓存。
+进程内注册表还会每 30 秒从数据库刷新一次；内容未变化时不重建快照，变化时失效工具目录缓存。
 
 `GET /admin/mcp/servers` 响应 `200 OK`：
 
@@ -3660,7 +3663,7 @@ curl -X POST http://127.0.0.1:8080/admin/guardrails \
 > **软删除**：删除 Agent 为逻辑删除——行保留在数据库中并记录 `deleted_at`。
 
 管理面登记上游 A2A Agent、探测其 Agent 卡片并刷新已保存的卡片快照。数据面路由见
-§2「A2A Agent 数据面」。
+§2「A2A Agent 数据面」。进程内 Agent 注册表每 30 秒从数据库刷新一次；内容未变化时不重建快照。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|

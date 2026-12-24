@@ -207,6 +207,16 @@ func TestMCPServerValidation(t *testing.T) {
 			body: map[string]any{"url": "http://127.0.0.1:1/mcp"},
 			want: "mcp server name is required",
 		},
+		{
+			name: "invalid auth mode",
+			body: map[string]any{"name": "git", "auth_mode": "oauth2_user", "url": "http://127.0.0.1:1/mcp"},
+			want: `auth mode must be "none" or "credential"`,
+		},
+		{
+			name: "invalid transport",
+			body: map[string]any{"name": "git", "transport": "stdio", "url": "http://127.0.0.1:1/mcp"},
+			want: `transport must be "http" or "sse"`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -222,6 +232,39 @@ func TestMCPServerValidation(t *testing.T) {
 	assertStatus(t, status, http.StatusBadRequest, raw)
 	if got := decodeError(t, raw).Error.Message; got != "invalid mcp server id" {
 		t.Errorf("error message = %q", got)
+	}
+}
+
+// TestMCPServerUpdateRejectsInvalidEnum 断言更新路径同样拒绝非法 auth_mode / transport，且不落库。
+func TestMCPServerUpdateRejectsInvalidEnum(t *testing.T) {
+	f := newMCPFixture(t)
+	created := createMCPServer(t, f, map[string]any{
+		"name": "git", "transport": "http", "auth_mode": "none", "url": "http://127.0.0.1:1/mcp",
+	})
+	path := "/admin/mcp/servers/" + itoa(created.ID)
+	cases := []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"invalid auth mode", map[string]any{"auth_mode": "oauth2_user"}, `auth mode must be "none" or "credential"`},
+		{"invalid transport", map[string]any{"transport": "stdio"}, `transport must be "http" or "sse"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := doRequest(t, f.srv, http.MethodPut, path, f.token, tc.body)
+			assertStatus(t, status, http.StatusBadRequest, raw)
+			if got := decodeError(t, raw).Error.Message; got != tc.want {
+				t.Errorf("error message = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	got, err := f.store.GetMCPServer(context.Background(), created.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer: %v", err)
+	}
+	if got.AuthMode != "none" || got.Transport != "http" {
+		t.Fatalf("rejected updates changed stored row: auth_mode=%q transport=%q", got.AuthMode, got.Transport)
 	}
 }
 
