@@ -70,6 +70,9 @@ const BillingCalendarPage = lazy(() =>
 const CurrencyRatePage = lazy(() =>
   import("./pages/billing/rates").then((m) => ({ default: m.CurrencyRatePage })),
 );
+const BudgetUsagePage = lazy(() =>
+  import("./pages/billing/budget").then((m) => ({ default: m.BudgetUsagePage })),
+);
 const ImportPage = lazy(() =>
   import("./pages/import").then((m) => ({ default: m.ImportPage })),
 );
@@ -139,6 +142,7 @@ export const routes: RouteObject[] = [
           { path: "service-models", element: page(ServiceModelPage) },
           { path: "billing-calendar", element: page(BillingCalendarPage) },
           { path: "currency-rates", element: page(CurrencyRatePage) },
+          { path: "budget-usage", element: page(BudgetUsagePage) },
           { path: "models", element: <Navigate to="/providers" replace /> },
           { path: "keys", element: page(KeysPage) },
           { path: "users", element: page(UsersPage) },

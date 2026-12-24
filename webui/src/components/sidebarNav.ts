@@ -59,6 +59,7 @@ export function buildSidebarGroups({ requestLogs }: SidebarFeatures): SidebarGro
       items: [
         { key: "nav.billingCalendar", to: "/billing-calendar", icon: "billingCalendar" },
         { key: "nav.currencyRates", to: "/currency-rates", icon: "currencyRates" },
+        { key: "nav.budgetUsage", to: "/budget-usage", icon: "budgetUsage" },
       ],
     },
     {

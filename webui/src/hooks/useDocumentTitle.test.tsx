@@ -67,6 +67,7 @@ describe("titleKeyForPath", () => {
     ["/guardrails", "nav.guardrails"],
     ["/billing-calendar", "nav.billingCalendar"],
     ["/currency-rates", "nav.currencyRates"],
+    ["/budget-usage", "nav.budgetUsage"],
     ["/settings", "nav.settings"],
     ["/webhooks", "nav.webhooks"],
     ["/import", "nav.import"],

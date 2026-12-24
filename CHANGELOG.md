@@ -34,6 +34,13 @@ active priorities per router before rebuilding the unique key), then start the n
 
 ### Added
 
+- **Budget and usage page.** New `GET /admin/usage/budgets` returns the live window and
+  consumed amount of every periodic budget rule across the site, group, user and key tiers in
+  one response; `aigatectl usage budgets` wraps it. The WebUI adds a Budget & usage page under
+  Billing (`/ui/budget-usage`) with four tabs, an editable site-level budget and
+  RPM/TPM/concurrency form, and per-group/user/key dialogs that update their budget rules,
+  rate limits and concurrency through the existing admin endpoints. Admin key list responses
+  now include `max_parallel_requests`.
 - **Agent context prompt policies.** New `agent_context_policies` table and `/admin/agent-context/policies`
   admin API (list/create plus detail/update/delete by id) store per-agent or global-default prompt
   rewrites: `config.prompt.system` (`keep` / `append` / `replace` / `clear`) and
