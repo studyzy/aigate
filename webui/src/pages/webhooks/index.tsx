@@ -98,15 +98,24 @@ function WebhookDrawer({ webhook, onClose }: { webhook: Webhook | null; onClose:
   const { t } = useI18n();
   const [name, setName] = useState(webhook?.name ?? "");
   const [url, setUrl] = useState(webhook?.url ?? "");
-  const [secret, setSecret] = useState(webhook?.secret ?? "");
+  // secret 只写不读回：GET 返回的是掩码，不能回填进输入框，否则保存时会覆盖真实密钥。
+  const [secret, setSecret] = useState("");
   const [events, setEvents] = useState<string[]>(webhook?.event_types ?? []);
   const [enabled, setEnabled] = useState(webhook?.enabled ?? true);
 
-  const save = useApiMutation([["webhooks"]], () =>
-    api(webhook ? "/admin/webhooks/" + webhook.id : "/admin/webhooks", {
-      method: webhook ? "PUT" : "POST",
-      body: JSON.stringify({ name, url, secret, event_types: events, enabled }),
-    }), { onSuccess: onClose });
+  const save = useApiMutation(
+    [["webhooks"]],
+    () => {
+      const body: Record<string, unknown> = { name, url, event_types: events, enabled };
+      // 留空表示保持原密钥（后端把空串/缺省视为保留），仅在显式输入时提交新值。
+      if (secret !== "") body.secret = secret;
+      return api(webhook ? "/admin/webhooks/" + webhook.id : "/admin/webhooks", {
+        method: webhook ? "PUT" : "POST",
+        body: JSON.stringify(body),
+      });
+    },
+    { onSuccess: onClose },
+  );
 
   return (
     <Drawer
@@ -131,8 +140,13 @@ function WebhookDrawer({ webhook, onClose }: { webhook: Webhook | null; onClose:
         <Field label={t("webhook.url")}>
           <Input value={url} onChange={(e) => setUrl(e.target.value)} />
         </Field>
-        <Field label={t("webhook.secret")}>
-          <Input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} />
+        <Field label={t("webhook.secret")} hint={webhook ? t("webhook.secretEditHint") : undefined}>
+          <Input
+            type="password"
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+            data-testid="webhook-secret"
+          />
         </Field>
         <div>
           <div className="mb-1 text-sm font-medium text-slate-700">{t("webhook.events")}</div>
