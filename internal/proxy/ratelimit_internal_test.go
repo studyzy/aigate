@@ -83,7 +83,7 @@ func TestKeyScopes_OrderAndClasses(t *testing.T) {
 		{Kind: ratelimit.RPM, Key: "key:3:model:7:rpm", Limit: 3, Class: "key-model"},
 		{Kind: ratelimit.TPM, Key: "key:3:model:7:tpm", Limit: 4, Class: "key-model"},
 	}
-	got := keyScopes(key, row, 7)
+	got := keyScopes(key, key.RPMLimit, key.TPMLimit, row, 7)
 	if len(got) != len(want) {
 		t.Fatalf("keyScopes len = %d, want %d: %+v", len(got), len(want), got)
 	}
@@ -93,10 +93,10 @@ func TestKeyScopes_OrderAndClasses(t *testing.T) {
 		}
 	}
 	// 只有 Limit>0 的桶参与；row 为 nil 时没有按模型桶。
-	if got := keyScopes(&model.APIKey{ID: 3, RPMLimit: 1}, nil, 7); len(got) != 1 || got[0].Key != "key:3:rpm" {
+	if got := keyScopes(&model.APIKey{ID: 3, RPMLimit: 1}, 1, 0, nil, 7); len(got) != 1 || got[0].Key != "key:3:rpm" {
 		t.Errorf("keyScopes(no row) = %+v, want one overall rpm scope", got)
 	}
-	if got := keyScopes(&model.APIKey{ID: 3}, nil, 7); len(got) != 0 {
+	if got := keyScopes(&model.APIKey{ID: 3}, 0, 0, nil, 7); len(got) != 0 {
 		t.Errorf("keyScopes(no limits) = %+v, want empty", got)
 	}
 }
