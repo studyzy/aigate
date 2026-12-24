@@ -14,6 +14,7 @@
 package quota_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -399,4 +400,46 @@ func sameUintSlice(got, want []uint) bool {
 		}
 	}
 	return true
+}
+
+func TestGroupRuleUsages(t *testing.T) {
+	store := newTestStore(t)
+	now := localTime(t, "2026-04-03 14:00:00")
+	future := localTime(t, "2026-04-05 00:00:00").Unix()
+	root := mustCreateGroupUnder(t, store, "root", "", "", 0)
+	child := mustCreateGroupUnder(t, store, "child", "", "", root.ID)
+	sibling := mustCreateGroupUnder(t, store, "sibling", "", "", 0)
+	mustInsertUsageFlag(t, store, root.ID, 10, 1_000_000_000, now, true)
+	mustInsertUsageFlag(t, store, child.ID, 20, 2_000_000_000, now, true)
+	mustInsertUsageFlag(t, store, sibling.ID, 30, 3_000_000_000, now, true)
+	mustInsertUsageFlag(t, store, root.ID, 5, 4_000_000_000, now, false)
+
+	rules := mustParseRules(t, fmt.Sprintf(`[
+		{"mode":"day","limit":100},
+		{"mode":"month","limit":5,"unit":"cost"},
+		{"mode":"custom","limit":10,"start":%d,"refresh":"daily"}
+	]`, future))
+
+	usages, err := quota.GroupRuleUsages(testCtx(), store, root.ID, rules, now)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(usages) != 3 {
+		t.Fatalf("usages len = %d, want 3", len(usages))
+	}
+	if !usages[0].Active || usages[0].Used != 30 || usages[0].Unit != quota.UnitToken {
+		t.Fatalf("token usage = %+v, want active=true used=30", usages[0])
+	}
+	if !usages[1].Active || usages[1].Used != 3_000_000_000 || usages[1].Unit != quota.UnitCost {
+		t.Fatalf("cost usage = %+v, want active=true used=3000000000", usages[1])
+	}
+	if usages[2].Active || usages[2].Used != 0 {
+		t.Fatalf("future rule = %+v, want inactive with 0 usage", usages[2])
+	}
+	if missing, err := quota.GroupRuleUsages(testCtx(), store, 999999, rules, now); err != nil || len(missing) != 0 {
+		t.Fatalf("missing group = (%v, %v), want empty/nil", missing, err)
+	}
+	if empty, err := quota.GroupRuleUsages(testCtx(), store, root.ID, nil, now); err != nil || len(empty) != 0 {
+		t.Fatalf("no rules = (%v, %v), want empty/nil", empty, err)
+	}
 }

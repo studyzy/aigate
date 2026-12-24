@@ -421,13 +421,61 @@ func UserRuleUsages(
 	rules []Rule,
 	now time.Time,
 ) ([]RuleUsage, error) {
-	out := make([]RuleUsage, 0, len(rules))
 	tokens := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
 		return store.SumUserTokensInWindow(ctx, userID, groupID, from, to)
 	}
 	cost := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
 		return store.SumUsageCostNanosInWindow(ctx, model.UsageFilter{UserID: userID, GroupID: groupID}, from, to)
 	}
+	return ruleUsages(ctx, rules, now, "user", tokens, cost)
+}
+
+// GroupRuleUsages 逐条计算分组共享配额规则的窗口与用量，用于分组 Summary 视图。
+//
+// 生效规则按该分组整棵子树（含自身与已软删除后代）的 llm_usage_logs 实时用量计算；
+// 计量口径与 UserRuleUsages 一致：token 规则累计 token 总量，cost 规则累计纳元金额。
+// groupID 为 0、分组不存在或 rules 为空时返回空切片（非 nil）与 nil error。
+func GroupRuleUsages(
+	ctx context.Context,
+	store *model.Store,
+	groupID uint,
+	rules []Rule,
+	now time.Time,
+) ([]RuleUsage, error) {
+	if groupID == 0 || len(rules) == 0 {
+		return []RuleUsage{}, nil
+	}
+	tree, err := store.LoadGroupTree(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load group tree: %w", err)
+	}
+	subtreeIDs := tree.SubtreeIDs(groupID)
+	if len(subtreeIDs) == 0 {
+		return []RuleUsage{}, nil
+	}
+	tokens := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+		return store.SumGroupIDsTokensInWindow(ctx, subtreeIDs, from, to)
+	}
+	cost := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+		return store.SumGroupIDsCostNanosInWindow(ctx, subtreeIDs, from, to)
+	}
+	return ruleUsages(ctx, rules, now, "group", tokens, cost)
+}
+
+// ruleUsages 逐条计算规则窗口与用量，供用户面与分组 Summary 视图复用。
+//
+// 生效规则给出窗口边界（Unix 秒，PeriodEnd 为空表示无终止）与窗口内用量；
+// 不生效规则 Used=0，周期字段回填规则配置的锚点（custom 的 start/end，若有）。
+// scope 仅用于错误文案（user / group）；读取失败时返回包装错误并保留首条失败顺序。
+func ruleUsages(
+	ctx context.Context,
+	rules []Rule,
+	now time.Time,
+	scope string,
+	tokens func(ctx context.Context, from time.Time, to *time.Time) (int64, error),
+	cost func(ctx context.Context, from time.Time, to *time.Time) (int64, error),
+) ([]RuleUsage, error) {
+	out := make([]RuleUsage, 0, len(rules))
 	for i, rule := range rules {
 		unit := rule.EffectiveUnit()
 		u := RuleUsage{Index: i, Mode: rule.Mode, Limit: rule.Limit, Unit: unit}
@@ -449,7 +497,7 @@ func UserRuleUsages(
 		}
 		used, err := ruleUsage(ctx, rule, from, to, tokens, cost)
 		if err != nil {
-			return nil, fmt.Errorf("sum user usage for rule %d: %w", i, err)
+			return nil, fmt.Errorf("sum %s usage for rule %d: %w", scope, i, err)
 		}
 		u.Used = used
 		out = append(out, u)
