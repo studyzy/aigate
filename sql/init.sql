@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS `users` (
     `rpm_limit`            INT         NOT NULL DEFAULT 0,
     `tpm_limit`            INT         NOT NULL DEFAULT 0,
     `max_parallel_requests` INT        NOT NULL DEFAULT 0,
+    -- allowed_model_ids: per-member allowed downstream service model IDs (JSON array; '' = no extra restriction)
+    `allowed_model_ids`    TEXT        NOT NULL DEFAULT '',
     `api_token_hash`   VARCHAR(64)     NOT NULL DEFAULT '',
     `api_token_prefix` VARCHAR(32)     NOT NULL DEFAULT '',
     `enabled`          TINYINT(1)      NOT NULL DEFAULT 1,
@@ -337,11 +339,35 @@ CREATE TABLE IF NOT EXISTS `user_groups` (
     `rpm_limit`            INT          NOT NULL DEFAULT 0,
     `tpm_limit`            INT          NOT NULL DEFAULT 0,
     `max_parallel_requests` INT         NOT NULL DEFAULT 0,
+    -- allowed_model_ids: allowed downstream service model IDs assigned to this group (JSON array; '' = no extra restriction)
+    `allowed_model_ids`     TEXT         NOT NULL DEFAULT '',
+    -- allowed_model_ids_cap: system-admin ceiling for allowed models (JSON array; '' = no ceiling)
+    `allowed_model_ids_cap` TEXT         NOT NULL DEFAULT '',
+    -- member_token_quota_cap / shared_token_quota_cap: hard ceiling rules for member and shared budgets (quota rules JSON; '' = no ceiling)
+    `member_token_quota_cap` TEXT        NOT NULL DEFAULT '',
+    `shared_token_quota_cap` TEXT        NOT NULL DEFAULT '',
+    -- rpm_limit_cap / tpm_limit_cap / max_parallel_requests_cap: system-admin ceilings; 0 = no ceiling
+    `rpm_limit_cap`         INT          NOT NULL DEFAULT 0,
+    `tpm_limit_cap`         INT          NOT NULL DEFAULT 0,
+    `max_parallel_requests_cap` INT      NOT NULL DEFAULT 0,
     `deleted_at`        DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
     `created_at`        DATETIME(3)     NOT NULL,
     `updated_at`        DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
     KEY `idx_user_groups_parent_group_id` (`parent_group_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Group admin bindings: many-to-many between admin users and the groups they manage.
+-- Model: internal/model/group_admin.go.
+CREATE TABLE IF NOT EXISTS `user_group_admins` (
+    `id`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id`    BIGINT UNSIGNED NOT NULL,
+    `group_id`   BIGINT UNSIGNED NOT NULL,
+    `created_at` DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_user_group_admins` (`user_id`, `group_id`),
+    KEY `idx_user_group_admins_user_id` (`user_id`),
+    KEY `idx_user_group_admins_group_id` (`group_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `settings` (

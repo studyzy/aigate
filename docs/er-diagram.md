@@ -1,6 +1,6 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（37 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（38 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
 > 软删除：16 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。`ai_model` 的活跃下游 `name_key` 另由生成列 `active_name_key` 的唯一索引约束（非活跃行与 up 行为 `NULL`）。
 
@@ -10,6 +10,8 @@
 erDiagram
     user_groups ||--o{ users : "分组归属"
     user_groups ||--o{ api_keys : "分组归属"
+    user_groups ||--o{ user_group_admins : "部门管理员绑定"
+    users ||--o{ user_group_admins : "部门管理员绑定"
     users ||--o{ api_keys : "创建"
     users ||--o{ response_states : "归属"
     api_keys ||--o{ response_states : "归属"
@@ -26,6 +28,13 @@ erDiagram
         int rpm_limit "每分钟请求数限制"
         int tpm_limit "每分钟Token数限制"
         int max_parallel_requests "最大并发请求数"
+        text allowed_model_ids "组允许模型ID列表(JSON，空=不额外限制)"
+        text allowed_model_ids_cap "系统管理员允许模型上限(JSON，空=无上限)"
+        text member_token_quota_cap "成员预算硬上限规则(JSON，空=无上限)"
+        text shared_token_quota_cap "组共享预算硬上限规则(JSON，空=无上限)"
+        int rpm_limit_cap "系统管理员RPM上限(0=无上限)"
+        int tpm_limit_cap "系统管理员TPM上限(0=无上限)"
+        int max_parallel_requests_cap "系统管理员并发上限(0=无上限)"
         datetime deleted_at "软删除时间(哨兵=未删除)"
         datetime created_at "创建时间"
         datetime updated_at "更新时间"
@@ -41,12 +50,20 @@ erDiagram
         int rpm_limit "每分钟请求数限制"
         int tpm_limit "每分钟Token数限制"
         int max_parallel_requests "最大并发请求数"
+        text allowed_model_ids "成员允许模型ID列表(JSON，空=不额外限制)"
         varchar api_token_hash "API令牌哈希"
         varchar api_token_prefix "API令牌前缀"
         boolean enabled "是否启用"
         datetime deleted_at "软删除时间(哨兵=未删除)"
         datetime created_at "创建时间"
         datetime updated_at "更新时间"
+    }
+
+    user_group_admins {
+        bigint id "主键"
+        bigint user_id "部门管理员用户ID"
+        bigint group_id "被管理分组ID"
+        datetime created_at "创建时间"
     }
 
     api_keys {

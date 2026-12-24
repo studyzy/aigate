@@ -45,6 +45,7 @@ type User struct {
 	RPMLimit            int            `gorm:"not null;default:0"` // 用户整体每分钟请求数上限；0 = 不限
 	TPMLimit            int            `gorm:"not null;default:0"` // 用户整体每分钟 token 上限；0 = 不限
 	MaxParallelRequests int            `gorm:"not null;default:0"` // 用户最大并发请求数；0 = 不限
+	AllowedModelIDs     ModelIDList    `gorm:"type:text;not null"` // 成员允许模型集合（下游 service model ID JSON）；空 = 不额外限制
 	APITokenHash        string         `gorm:"column:api_token_hash;size:64;not null;default:'';uniqueIndex:uk_users_api_token_hash,priority:1"`
 	APITokenPrefix      string         `gorm:"column:api_token_prefix;size:32;not null;default:''"`
 	Enabled             bool           `gorm:"not null;default:true"`

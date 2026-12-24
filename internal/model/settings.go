@@ -34,13 +34,25 @@ type Group struct {
 	//   - 空串/非法 JSON：未配置；
 	//   - "[]"：显式不限；
 	//   - 规则 JSON：该组共享预算，按该组及其全部后代子树的用量判定（后代请求同样受限）。
-	GlobalTokenQuotaRules string         `gorm:"type:text;not null"`
-	RPMLimit              int            `gorm:"not null;default:0"` // 成员默认每分钟请求数上限（沿活跃祖先链取非零最小值继承）；0 = 不限
-	TPMLimit              int            `gorm:"not null;default:0"` // 成员默认每分钟 token 上限（继承规则同上）；0 = 不限
-	MaxParallelRequests   int            `gorm:"not null;default:0"` // 成员默认最大并发请求数（继承规则同上）；0 = 不限
-	DeletedAt             gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00"`
-	CreatedAt             time.Time      `gorm:"not null"`
-	UpdatedAt             time.Time      `gorm:"not null"`
+	GlobalTokenQuotaRules string `gorm:"type:text;not null"`
+	RPMLimit              int    `gorm:"not null;default:0"` // 成员默认每分钟请求数上限（沿活跃祖先链取非零最小值继承）；0 = 不限
+	TPMLimit              int    `gorm:"not null;default:0"` // 成员默认每分钟 token 上限（继承规则同上）；0 = 不限
+	MaxParallelRequests   int    `gorm:"not null;default:0"` // 成员默认最大并发请求数（继承规则同上）；0 = 不限
+	// AllowedModelIDs 组可分配的允许模型集合（下游 service model ID JSON）；空 = 不额外限制。
+	AllowedModelIDs ModelIDList `gorm:"type:text;not null"`
+	// AllowedModelIDsCap 系统管理员设置的允许模型上限（与 AllowedModelIDs 逐层取交集）；空 = 无上限。
+	AllowedModelIDsCap ModelIDList `gorm:"type:text;not null"`
+	// MemberTokenQuotaCap 成员预算硬上限规则 JSON；空 = 无上限。
+	MemberTokenQuotaCap string `gorm:"type:text;not null"`
+	// SharedTokenQuotaCap 组共享预算硬上限规则 JSON；空 = 无上限。
+	SharedTokenQuotaCap string `gorm:"type:text;not null"`
+	// RPMLimitCap / TPMLimitCap / MaxParallelRequestsCap 系统管理员设定的上限；0 = 无上限。
+	RPMLimitCap            int            `gorm:"not null;default:0"`
+	TPMLimitCap            int            `gorm:"not null;default:0"`
+	MaxParallelRequestsCap int            `gorm:"not null;default:0"`
+	DeletedAt              gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00"`
+	CreatedAt              time.Time      `gorm:"not null"`
+	UpdatedAt              time.Time      `gorm:"not null"`
 }
 
 // TableName 对齐上游数据接入命名（上游平台 user_groups）。
@@ -288,6 +300,10 @@ func (s *Store) DeleteGroup(ctx context.Context, id uint) error {
 		}
 		if children > 0 {
 			return ErrGroupHasChildren
+		}
+		// 分组删掉后其部门管理员绑定不再有意义，随事务一并清理。
+		if err := tx.Where("group_id = ?", id).Delete(&GroupAdmin{}).Error; err != nil {
+			return fmt.Errorf("delete group admins: %w", err)
 		}
 		if err := tx.Delete(&Group{}, id).Error; err != nil {
 			return fmt.Errorf("delete group: %w", err)
