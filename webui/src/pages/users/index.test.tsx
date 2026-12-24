@@ -5,13 +5,17 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
+import { MeContext } from "@/components/MeContext";
+import { api } from "@/lib/api";
 
 import { UsersPage } from "./index";
+
+const ADMIN_ME = { id: 1, username: "admin", role: "admin" as const, group_id: 0, group_name: "" };
 
 const mockState = vi.hoisted(() => ({
   users: [] as Array<Record<string, unknown>>,
@@ -24,6 +28,9 @@ vi.mock("@/lib/api", () => ({
     }
     if (path === "/admin/user-groups") {
       return Promise.resolve({ user_groups: [] });
+    }
+    if (path === "/admin/service-models") {
+      return Promise.resolve({ service_models: [{ id: 2, name: "chat-a", display_name: "", enabled: true }] });
     }
     return Promise.resolve({});
   }),
@@ -82,13 +89,15 @@ describe("UsersPage", () => {
     ];
   });
 
-  function renderPage() {
+  function renderPage(role: "admin" | "group_admin" = "admin") {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-          <UsersPage />
-        </MemoryRouter>
+        <MeContext.Provider value={{ ...ADMIN_ME, role }}>
+          <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <UsersPage />
+          </MemoryRouter>
+        </MeContext.Provider>
       </QueryClientProvider>,
     );
   }
@@ -127,5 +136,36 @@ describe("UsersPage", () => {
       expect(button.disabled).toBe(false);
       expect(button.getAttribute("title")).toBeNull();
     }
+  });
+
+  it("hides user creation, deletion, role and group editing from group admins", async () => {
+    renderPage("group_admin");
+
+    const aliceRow = (await screen.findByRole("link", { name: "alice" })).closest("tr")!;
+    expect(screen.queryByRole("button", { name: "New user" })).toBeNull();
+    expect(screen.queryAllByRole("button", { name: "Delete" })).toHaveLength(0);
+
+    fireEvent.click(within(aliceRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit user" });
+    expect(within(drawer).queryByLabelText("Role")).toBeNull();
+    expect(within(drawer).queryByLabelText("Group")).toBeNull();
+  });
+
+  it("saves user quota and allowed models without sending role or group", async () => {
+    renderPage("group_admin");
+
+    const aliceRow = (await screen.findByRole("link", { name: "alice" })).closest("tr")!;
+    fireEvent.click(within(aliceRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit user" });
+    fireEvent.click(await within(drawer).findByTestId("model-scope-2"));
+    fireEvent.change(within(drawer).getByLabelText("RPM"), { target: { value: "12" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(vi.mocked(api).mock.calls.some(([path, init]) => path === "/admin/users/7" && init?.method === "PUT")).toBe(true));
+    const call = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/users/7" && init?.method === "PUT");
+    const body = JSON.parse(String(call?.[1]?.body));
+    expect(body).toMatchObject({ username: "alice", rpm_limit: 12, allowed_model_ids: [2] });
+    expect(body).not.toHaveProperty("role");
+    expect(body).not.toHaveProperty("group_id");
   });
 });

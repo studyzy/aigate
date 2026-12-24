@@ -1,8 +1,9 @@
-import { usePrefetchQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import type { QuotaUsageResponse, Settings, UserGroup } from "@/api/types";
+import { useMe } from "@/components/MeContext";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/format";
@@ -40,6 +41,8 @@ export function EntitySummary({
   backTo: string;
 }) {
   const { t } = useI18n();
+  const me = useMe();
+  const isAdmin = me?.role === "admin";
   const [quotaOpen, setQuotaOpen] = useState(false);
   const queryClient = useQueryClient();
 
@@ -47,11 +50,15 @@ export function EntitySummary({
   const quotaOptions = {
     queryKey: ["summary-quota", entity.id] as const,
     queryFn: () => api<QuotaUsageResponse>("/api/user/quota?user_id=" + entity.id),
+    enabled: isAdmin,
   };
-  usePrefetchQuery(quotaOptions);
 
   const groupsQuery = useQuery({ queryKey: ["groups"], queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups") });
-  const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/admin/settings") });
+  const settingsQuery = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api<Settings>("/admin/settings"),
+    enabled: isAdmin,
+  });
 
   const quotaQuery = useQuery(quotaOptions);
   const currency = settingsQuery.data?.platform_currency ?? "";
@@ -84,29 +91,35 @@ export function EntitySummary({
         <span>{t("user.summary.created")}: {entity.createdAt ? formatDate(entity.createdAt) : "—"}</span>
       </div>
 
-      {quotaQuery.isLoading ? (
-        <Spinner label={t("common.loading")} />
-      ) : quotaQuery.isError ? (
-        <QueryError error={quotaQuery.error} onRetry={() => void quotaQuery.refetch()} />
+      {isAdmin ? (
+        quotaQuery.isLoading ? (
+          <Spinner label={t("common.loading")} />
+        ) : quotaQuery.isError ? (
+          <QueryError error={quotaQuery.error} onRetry={() => void quotaQuery.refetch()} />
+        ) : (
+          <QuotaSummary
+            entity={entity}
+            rules={quotaSource.rules}
+            usages={quotaQuery.data?.usages ?? []}
+            source={quotaSource.source}
+            currency={currency}
+            copy={{ rateLimitsTitle: copy.rateLimitsTitle, rateHint: copy.rateHint, entityRuleSource: copy.entityRuleSource }}
+            onEdit={() => setQuotaOpen(true)}
+          />
+        )
       ) : (
-        <QuotaSummary
-          entity={entity}
-          rules={quotaSource.rules}
-          usages={quotaQuery.data?.usages ?? []}
-          source={quotaSource.source}
-          currency={currency}
-          copy={{ rateLimitsTitle: copy.rateLimitsTitle, rateHint: copy.rateHint, entityRuleSource: copy.entityRuleSource }}
-          onEdit={() => setQuotaOpen(true)}
-        />
+        <p className="text-sm text-slate-500">{t("summary.adminOnly")}</p>
       )}
 
-      <UsageSection
-        queryKey={["summary-usage", entity.id]}
-        buildPath={(tab, start, end) => usagePath(tab, entity.id, start, end)}
-        fallbackCurrency={currency}
-      />
+      {isAdmin ? (
+        <UsageSection
+          queryKey={["summary-usage", entity.id]}
+          buildPath={(tab, start, end) => usagePath(tab, entity.id, start, end)}
+          fallbackCurrency={currency}
+        />
+      ) : null}
 
-      {quotaOpen ? (
+      {quotaOpen && isAdmin ? (
         <QuotaDrawer
           entity={entity}
           inheritedRules={quotaSource.rules}

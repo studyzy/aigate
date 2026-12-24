@@ -2,7 +2,18 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import type { GroupTreeResponse, GroupUsageMetrics, Project, User, UserGroup } from "@/api/types";
+import type {
+  GroupAdmin,
+  GroupInput,
+  GroupTreeResponse,
+  GroupUsageMetrics,
+  Project,
+  ServiceModel,
+  User,
+  UserGroup,
+} from "@/api/types";
+import { useMe } from "@/components/MeContext";
+import { ModelScopeField } from "@/components/ModelScopeField";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
 import { QueryError } from "@/components/ui/QueryError";
@@ -73,8 +84,12 @@ function excludedGroupIds(groups: UserGroup[], selfId: number): Set<number> {
 
 export function GroupsPage() {
   const { t } = useI18n();
+  const me = useMe();
+  const isAdmin = me?.role === "admin";
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<UserGroup | null>(null);
+  const [adminsFor, setAdminsFor] = useState<UserGroup | null>(null);
+  const [membersFor, setMembersFor] = useState<UserGroup | null>(null);
   const [deleting, setDeleting] = useState<UserGroup | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
@@ -84,12 +99,18 @@ export function GroupsPage() {
   const usage = useQuery({
     queryKey: ["group-tree", start, end],
     queryFn: () => api<GroupTreeResponse>("/admin/usage/group-tree?start=" + start + "&end=" + end),
+    enabled: isAdmin,
   });
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<{ users: User[] }>("/admin/users") });
   const projects = useQuery({
     queryKey: ["projects"],
     queryFn: () => api<{ projects: Project[] }>("/admin/projects"),
   });
+  const serviceModels = useQuery({
+    queryKey: ["service-models"],
+    queryFn: () => api<{ service_models: ServiceModel[] }>("/admin/service-models"),
+  });
+  const models = serviceModels.data?.service_models ?? [];
   const remove = useApiMutation([["groups"], ["group-tree"]], (id: number) => api("/admin/user-groups/" + id, { method: "DELETE" }), {
     onSuccess: () => setDeleting(null),
   });
@@ -156,21 +177,35 @@ export function GroupsPage() {
           </td>
           <td className="px-4 py-2.5 align-middle">{g.token_quota_rules || "—"}</td>
           <td className="px-4 py-2.5 align-middle">{g.global_token_quota_rules || "—"}</td>
-          <td className="px-4 py-2.5 align-middle tabular-nums">
-            {subtree ? formatNumber(subtree.total_tokens) : "—"}
-          </td>
-          <td className="px-4 py-2.5 align-middle tabular-nums">
-            {subtree ? formatNanosCompact(subtree.cost_platform_nanos, currency) : "—"}
-          </td>
+          {isAdmin ? (
+            <>
+              <td className="px-4 py-2.5 align-middle tabular-nums">
+                {subtree ? formatNumber(subtree.total_tokens) : "—"}
+              </td>
+              <td className="px-4 py-2.5 align-middle tabular-nums">
+                {subtree ? formatNanosCompact(subtree.cost_platform_nanos, currency) : "—"}
+              </td>
+            </>
+          ) : null}
           <td className="px-4 py-2.5 align-middle tabular-nums">{limits || "—"}</td>
           <td className="px-4 py-2.5 align-middle">
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               <Button variant="ghost" onClick={() => setEditing(g)}>
                 {t("common.edit")}
               </Button>
-              <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(g)}>
-                {t("common.delete")}
+              <Button variant="ghost" onClick={() => setMembersFor(g)}>
+                {t("group.membersButton")}
               </Button>
+              {isAdmin ? (
+                <Button variant="ghost" onClick={() => setAdminsFor(g)}>
+                  {t("group.adminsButton")}
+                </Button>
+              ) : null}
+              {isAdmin ? (
+                <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(g)}>
+                  {t("common.delete")}
+                </Button>
+              ) : null}
             </div>
           </td>
         </tr>,
@@ -180,7 +215,7 @@ export function GroupsPage() {
         if (names.length > 0) {
           rows.push(
             <tr key={"members-" + g.id} className="bg-surface-muted/40">
-              <td colSpan={7} className="px-4 py-2 align-middle text-xs">
+              <td colSpan={isAdmin ? 7 : 5} className="px-4 py-2 align-middle text-xs">
                 <div className="flex flex-wrap items-center gap-2" style={{ paddingLeft: (node.depth + 1) * 16 }}>
                   <span className="font-medium text-slate-500">{t("group.members")}</span>
                   {names.map((name, index) => (
@@ -199,7 +234,10 @@ export function GroupsPage() {
 
   return (
     <section>
-      <PageHeader title={t("group.title")} actions={<Button onClick={() => setCreating(true)}>{t("group.new")}</Button>} />
+      <PageHeader
+        title={t("group.title")}
+        actions={isAdmin ? <Button onClick={() => setCreating(true)}>{t("group.new")}</Button> : undefined}
+      />
       {usage.isError ? (
         <div className="mb-3">
           <QueryError error={usage.error} onRetry={() => void usage.refetch()} />
@@ -224,8 +262,8 @@ export function GroupsPage() {
                 <th className="px-4 py-2.5">{t("group.name")}</th>
                 <th className="px-4 py-2.5">{t("group.quota")}</th>
                 <th className="px-4 py-2.5">{t("group.globalQuota")}</th>
-                <th className="px-4 py-2.5">{t("group.subtreeTokens")}</th>
-                <th className="px-4 py-2.5">{t("group.subtreeCost")}</th>
+                {isAdmin ? <th className="px-4 py-2.5">{t("group.subtreeTokens")}</th> : null}
+                {isAdmin ? <th className="px-4 py-2.5">{t("group.subtreeCost")}</th> : null}
                 <th className="px-4 py-2.5">{t("group.limits")}</th>
                 <th className="px-4 py-2.5">{t("common.actions")}</th>
               </tr>
@@ -239,11 +277,21 @@ export function GroupsPage() {
         <GroupDrawer
           group={editing}
           groups={groups}
+          models={models}
+          isAdmin={isAdmin}
           onClose={() => {
             setCreating(false);
             setEditing(null);
           }}
         />
+      ) : null}
+
+      {membersFor ? (
+        <GroupMembersDialog group={membersFor} users={users.data?.users ?? []} onClose={() => setMembersFor(null)} />
+      ) : null}
+
+      {adminsFor ? (
+        <GroupAdminsDialog group={adminsFor} users={users.data?.users ?? []} onClose={() => setAdminsFor(null)} />
       ) : null}
 
       <ConfirmDialog
@@ -262,10 +310,14 @@ export function GroupsPage() {
 function GroupDrawer({
   group,
   groups,
+  models,
+  isAdmin,
   onClose,
 }: {
   group: UserGroup | null;
   groups: UserGroup[];
+  models: ServiceModel[];
+  isAdmin: boolean;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -276,6 +328,13 @@ function GroupDrawer({
   const [rpm, setRpm] = useState(group?.rpm_limit ?? 0);
   const [tpm, setTpm] = useState(group?.tpm_limit ?? 0);
   const [maxParallel, setMaxParallel] = useState(group?.max_parallel_requests ?? 0);
+  const [allowedModels, setAllowedModels] = useState<number[]>(group?.allowed_model_ids ?? []);
+  const [modelCap, setModelCap] = useState<number[]>(group?.allowed_model_ids_cap ?? []);
+  const [rpmCap, setRpmCap] = useState(group?.rpm_limit_cap ?? 0);
+  const [tpmCap, setTpmCap] = useState(group?.tpm_limit_cap ?? 0);
+  const [maxParallelCap, setMaxParallelCap] = useState(group?.max_parallel_requests_cap ?? 0);
+  const [memberCap, setMemberCap] = useState(group?.member_token_quota_cap ?? "");
+  const [sharedCap, setSharedCap] = useState(group?.shared_token_quota_cap ?? "");
 
   const parentOptions = useMemo(() => {
     const blocked = group ? excludedGroupIds(groups, group.id) : new Set<number>();
@@ -290,19 +349,36 @@ function GroupDrawer({
     return options;
   }, [groups, group]);
 
-  const save = useApiMutation([["groups"], ["group-tree"]], () =>
-    api(group ? "/admin/user-groups/" + group.id : "/admin/user-groups", {
+  const save = useApiMutation([["groups"], ["group-tree"]], () => {
+    const payload: GroupInput = {
+      name,
+      token_quota_rules: quota,
+      global_token_quota_rules: globalQuota,
+      rpm_limit: rpm,
+      tpm_limit: tpm,
+      max_parallel_requests: maxParallel,
+      allowed_model_ids: allowedModels,
+    };
+    if (isAdmin) {
+      payload.parent_group_id = parentId;
+      payload.allowed_model_ids_cap = modelCap;
+      payload.rpm_limit_cap = rpmCap;
+      payload.tpm_limit_cap = tpmCap;
+      payload.max_parallel_requests_cap = maxParallelCap;
+      payload.member_token_quota_cap = memberCap;
+      payload.shared_token_quota_cap = sharedCap;
+    }
+    return api(group ? "/admin/user-groups/" + group.id : "/admin/user-groups", {
       method: group ? "PUT" : "POST",
-      body: JSON.stringify({
-        name,
-        parent_group_id: parentId,
-        token_quota_rules: quota,
-        global_token_quota_rules: globalQuota,
-        rpm_limit: rpm,
-        tpm_limit: tpm,
-        max_parallel_requests: maxParallel,
-      }),
-    }), { onSuccess: onClose });
+      body: JSON.stringify(payload),
+    });
+  }, { onSuccess: onClose });
+
+  const modelNames = new Map(models.map((model) => [model.id, model.display_name || model.name]));
+  const capModelText =
+    (group?.allowed_model_ids_cap ?? []).length === 0
+      ? t("user.summary.unlimited")
+      : (group?.allowed_model_ids_cap ?? []).map((id) => modelNames.get(id) ?? "#" + id).join(", ");
 
   return (
     <Drawer
@@ -324,16 +400,18 @@ function GroupDrawer({
         <Field label={t("group.name")}>
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label={t("group.parent")}>
-          <Select value={parentId} onChange={(e) => setParentId(Number(e.target.value))}>
-            <option value={0}>{t("group.parentNone")}</option>
-            {parentOptions.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        {isAdmin ? (
+          <Field label={t("group.parent")}>
+            <Select value={parentId} onChange={(e) => setParentId(Number(e.target.value))}>
+              <option value={0}>{t("group.parentNone")}</option>
+              {parentOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : null}
         <div>
           <div className="mb-1 text-sm font-medium text-slate-700">{t("group.limits")}</div>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -363,6 +441,224 @@ function GroupDrawer({
           <div className="mb-1 text-sm font-medium text-slate-700">{t("group.globalQuota")}</div>
           <QuotaRuleEditor value={globalQuota} onChange={setGlobalQuota} />
         </div>
+        <ModelScopeField value={allowedModels} onChange={setAllowedModels} models={models} />
+        {isAdmin ? (
+          <div>
+            <div className="mb-1 text-sm font-medium text-slate-700">{t("group.caps")}</div>
+            <p className="mb-2 text-xs text-slate-500">{t("group.capsHint")}</p>
+            <div className="space-y-3">
+              <ModelScopeField
+                value={modelCap}
+                onChange={setModelCap}
+                models={models}
+                label={t("group.allowedModelsCap")}
+                testIdPrefix="group-model-cap"
+              />
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field label={t("group.rpmCap")}>
+                  <Input type="number" min={0} step={1} value={rpmCap} onChange={(e) => setRpmCap(Number(e.target.value))} />
+                </Field>
+                <Field label={t("group.tpmCap")}>
+                  <Input type="number" min={0} step={1} value={tpmCap} onChange={(e) => setTpmCap(Number(e.target.value))} />
+                </Field>
+                <Field label={t("group.maxParallelCap")}>
+                  <Input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={maxParallelCap}
+                    onChange={(e) => setMaxParallelCap(Number(e.target.value))}
+                  />
+                </Field>
+              </div>
+              <div>
+                <div className="mb-1 text-sm font-medium text-slate-700">{t("group.memberQuotaCap")}</div>
+                <QuotaRuleEditor value={memberCap} onChange={setMemberCap} />
+              </div>
+              <div>
+                <div className="mb-1 text-sm font-medium text-slate-700">{t("group.sharedQuotaCap")}</div>
+                <QuotaRuleEditor value={sharedCap} onChange={setSharedCap} />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <div className="mb-1 text-sm font-medium text-slate-700">{t("group.caps")}</div>
+            <p className="mb-2 text-xs text-slate-500">{t("group.capsHint")}</p>
+            <ul className="space-y-1 text-sm text-slate-700">
+              <li>
+                {t("group.rpmCap")}: {group?.rpm_limit_cap ? group.rpm_limit_cap : t("user.summary.unlimited")}
+              </li>
+              <li>
+                {t("group.tpmCap")}: {group?.tpm_limit_cap ? group.tpm_limit_cap : t("user.summary.unlimited")}
+              </li>
+              <li>
+                {t("group.maxParallelCap")}:{" "}
+                {group?.max_parallel_requests_cap ? group.max_parallel_requests_cap : t("user.summary.unlimited")}
+              </li>
+              <li>{t("group.allowedModelsCap")}: {capModelText}</li>
+              <li>{t("group.memberQuotaCap")}: {group?.member_token_quota_cap || "—"}</li>
+              <li>{t("group.sharedQuotaCap")}: {group?.shared_token_quota_cap || "—"}</li>
+            </ul>
+          </div>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+function GroupMembersDialog({
+  group,
+  users,
+  onClose,
+}: {
+  group: UserGroup;
+  users: User[];
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [keyword, setKeyword] = useState("");
+  const candidatesQuery = useQuery({
+    queryKey: ["users", "unassigned", keyword],
+    queryFn: () => api<{ users: User[] }>("/admin/users?unassigned=1&q=" + encodeURIComponent(keyword)),
+  });
+  const members = users.filter((u) => u.role === "user" && u.group_id === group.id);
+  const needle = keyword.trim().toLowerCase();
+  const candidates = (candidatesQuery.data?.users ?? []).filter(
+    (u) =>
+      u.role === "user" &&
+      u.group_id === 0 &&
+      (needle === "" || u.username.toLowerCase().includes(needle)),
+  );
+  const add = useApiMutation([["users"]], (id: number) =>
+    api("/admin/user-groups/" + group.id + "/members", {
+      method: "POST",
+      body: JSON.stringify({ user_id: id }),
+    }),
+  );
+  const remove = useApiMutation([["users"]], (id: number) =>
+    api("/admin/user-groups/" + group.id + "/members/" + id, { method: "DELETE" }),
+  );
+
+  return (
+    <Drawer open title={t("group.membersButton") + " · " + group.name} onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-xs text-slate-500">{t("group.membersAdminHint")}</p>
+        <div>
+          <div className="mb-1 text-sm font-medium text-slate-700">{t("group.members")}</div>
+          {members.length === 0 ? (
+            <p className="text-xs text-slate-500">{t("group.membersEmpty")}</p>
+          ) : (
+            <ul className="space-y-1">
+              {members.map((u) => (
+                <li
+                  key={u.id}
+                  className="flex items-center justify-between gap-2 rounded-md border border-line px-2 py-1 text-sm"
+                >
+                  <span>{u.username}</span>
+                  <Button variant="secondary" onClick={() => remove.mutate(u.id)} disabled={remove.isPending}>
+                    {t("group.memberRemove")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <Field label={t("group.memberSearch")}>
+          <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+        </Field>
+        {candidatesQuery.isLoading ? (
+          <Spinner label={t("common.loading")} />
+        ) : candidates.length === 0 ? (
+          <p className="text-xs text-slate-500">{t("group.memberNoMatch")}</p>
+        ) : (
+          <ul className="space-y-1">
+            {candidates.map((u) => (
+              <li
+                key={u.id}
+                className="flex items-center justify-between gap-2 rounded-md border border-line px-2 py-1 text-sm"
+              >
+                <span>{u.username}</span>
+                <Button variant="secondary" onClick={() => add.mutate(u.id)} disabled={add.isPending}>
+                  {t("group.memberAdd")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+function GroupAdminsDialog({
+  group,
+  users,
+  onClose,
+}: {
+  group: UserGroup;
+  users: User[];
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const admins = useQuery({
+    queryKey: ["group-admins", group.id],
+    queryFn: () => api<{ admins: GroupAdmin[] }>("/admin/user-groups/" + group.id + "/admins"),
+  });
+  const [selection, setSelection] = useState<number[] | null>(null);
+  const candidates = users.filter((u) => u.role === "group_admin");
+  const selected = selection ?? (admins.data?.admins ?? []).map((a) => a.id);
+  const toggle = (id: number) =>
+    setSelection(selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id]);
+  const save = useApiMutation(
+    [["group-admins", group.id]],
+    () =>
+      api("/admin/user-groups/" + group.id + "/admins", {
+        method: "PUT",
+        body: JSON.stringify({ user_ids: selected }),
+      }),
+    { onSuccess: onClose },
+  );
+
+  return (
+    <Drawer
+      open
+      title={t("group.adminsTitle") + " · " + group.name}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button onClick={() => save.mutate()} disabled={admins.isLoading || admins.isError || save.isPending}>
+            {t("common.save")}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <p className="text-xs text-slate-500">{t("group.adminsHint")}</p>
+        {admins.isLoading ? (
+          <Spinner label={t("common.loading")} />
+        ) : admins.isError ? (
+          <p role="alert" className="text-sm text-red-600">
+            {admins.error.message}
+          </p>
+        ) : candidates.length === 0 ? (
+          <p className="text-xs text-slate-500">{t("group.adminsEmpty")}</p>
+        ) : (
+          candidates.map((u) => (
+            <label key={u.id} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                aria-label={u.username}
+                checked={selected.includes(u.id)}
+                onChange={() => toggle(u.id)}
+              />
+              <span>{u.username}</span>
+            </label>
+          ))
+        )}
       </div>
     </Drawer>
   );

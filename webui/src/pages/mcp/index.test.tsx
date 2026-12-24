@@ -13,6 +13,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { MeContext } from "@/components/MeContext";
 
 import { MCPPage } from "./index";
 import { KeysPage } from "@/pages/keys";
@@ -119,9 +120,11 @@ function renderPage(Component: () => JSX.Element) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <Component />
-      </MemoryRouter>
+      <MeContext.Provider value={{ id: 1, username: "admin", role: "admin", group_id: 0, group_name: "" }}>
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <Component />
+        </MemoryRouter>
+      </MeContext.Provider>
     </QueryClientProvider>,
   );
 }

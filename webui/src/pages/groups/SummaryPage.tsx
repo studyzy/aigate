@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import type { GroupQuotaUsageResponse, Settings, UserGroup } from "@/api/types";
+import { useMe } from "@/components/MeContext";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { Drawer } from "@/components/ui/Overlay";
 import { QueryError } from "@/components/ui/QueryError";
@@ -36,6 +37,8 @@ function groupUsagePath(
 
 export function GroupSummaryPage(): JSX.Element {
   const { t } = useI18n();
+  const me = useMe();
+  const isAdmin = me?.role === "admin";
   const { groupId } = useParams<{ groupId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const [quotaOpen, setQuotaOpen] = useState(false);
@@ -51,6 +54,7 @@ export function GroupSummaryPage(): JSX.Element {
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: () => api<Settings>("/admin/settings"),
+    enabled: isAdmin,
   });
   const group = groupsQuery.data?.user_groups.find((item) => item.id === id);
   const quotaQuery = useQuery({
@@ -120,37 +124,41 @@ export function GroupSummaryPage(): JSX.Element {
         </span>
       </div>
 
-      <UsageSection
-        queryKey={["group-usage", group.id, scope]}
-        buildPath={(tab, start, end) => groupUsagePath(group.id, scope, tab, start, end)}
-        fallbackCurrency={currency}
-        toolbar={
-          <div className="flex gap-1" role="group" aria-label={t("scope.label")}>
-            <button
-              type="button"
-              aria-pressed={scope === "direct"}
-              className={
-                "rounded-md px-2 py-1 text-xs font-medium " +
-                (scope === "direct" ? "bg-blue-600 text-white" : "bg-surface-raised text-slate-600")
-              }
-              onClick={() => changeScope("direct")}
-            >
-              {t("group.summary.scopeSelf")}
-            </button>
-            <button
-              type="button"
-              aria-pressed={scope === "subtree"}
-              className={
-                "rounded-md px-2 py-1 text-xs font-medium " +
-                (scope === "subtree" ? "bg-blue-600 text-white" : "bg-surface-raised text-slate-600")
-              }
-              onClick={() => changeScope("subtree")}
-            >
-              {t("group.summary.scopeSubtree")}
-            </button>
-          </div>
-        }
-      />
+      {isAdmin ? (
+        <UsageSection
+          queryKey={["group-usage", group.id, scope]}
+          buildPath={(tab, start, end) => groupUsagePath(group.id, scope, tab, start, end)}
+          fallbackCurrency={currency}
+          toolbar={
+            <div className="flex gap-1" role="group" aria-label={t("scope.label")}>
+              <button
+                type="button"
+                aria-pressed={scope === "direct"}
+                className={
+                  "rounded-md px-2 py-1 text-xs font-medium " +
+                  (scope === "direct" ? "bg-blue-600 text-white" : "bg-surface-raised text-slate-600")
+                }
+                onClick={() => changeScope("direct")}
+              >
+                {t("group.summary.scopeSelf")}
+              </button>
+              <button
+                type="button"
+                aria-pressed={scope === "subtree"}
+                className={
+                  "rounded-md px-2 py-1 text-xs font-medium " +
+                  (scope === "subtree" ? "bg-blue-600 text-white" : "bg-surface-raised text-slate-600")
+                }
+                onClick={() => changeScope("subtree")}
+              >
+                {t("group.summary.scopeSubtree")}
+              </button>
+            </div>
+          }
+        />
+      ) : (
+        <p className="text-sm text-slate-500">{t("group.summary.usageAdminOnly")}</p>
+      )}
 
       {quotaQuery.isLoading ? (
         <Spinner label={t("common.loading")} />

@@ -380,6 +380,20 @@ export interface GroupInput {
   rpm_limit?: number;
   tpm_limit?: number;
   max_parallel_requests?: number;
+  allowed_model_ids?: ID[];
+  allowed_model_ids_cap?: ID[];
+  member_token_quota_cap?: string;
+  shared_token_quota_cap?: string;
+  rpm_limit_cap?: number;
+  tpm_limit_cap?: number;
+  max_parallel_requests_cap?: number;
+}
+
+/** GroupAdmin 是分组管理员绑定视图。 */
+export interface GroupAdmin {
+  id: ID;
+  username: string;
+  role: string;
 }
 
 /** 分组树用量指标，口径与看板 totals 一致。 */
@@ -435,6 +449,7 @@ export interface ProjectInput {
   rpm_limit: number;
   tpm_limit: number;
   max_parallel_requests: number;
+  allowed_model_ids: ID[];
 }
 
 export interface Settings {

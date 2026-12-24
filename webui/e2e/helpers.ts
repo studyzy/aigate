@@ -4,7 +4,7 @@ export const ADMIN_TOKEN = "e2e-admin";
 
 export async function login(page: Page) {
   await page.goto("/ui/login");
-  await page.getByLabel("Admin token").fill(ADMIN_TOKEN);
+  await page.getByLabel("Access token").fill(ADMIN_TOKEN);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
 }

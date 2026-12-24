@@ -15,6 +15,7 @@ import type {
   User,
   UserGroup,
 } from "@/api/types";
+import { useMe } from "@/components/MeContext";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { TokenDialog } from "@/components/TokenDialog";
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
@@ -28,6 +29,8 @@ import { formatDateTime } from "@/lib/format";
 
 export function KeysPage() {
   const { t } = useI18n();
+  const me = useMe();
+  const isAdmin = me?.role === "admin";
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ApiKey | null>(null);
   const [deleting, setDeleting] = useState<ApiKey | null>(null);
@@ -120,6 +123,7 @@ export function KeysPage() {
           users={users.data?.users ?? []}
           projects={projects.data?.projects ?? []}
           groups={groups.data?.user_groups ?? []}
+          isAdmin={isAdmin}
           onClose={() => {
             setCreating(false);
             setEditing(null);
@@ -227,6 +231,7 @@ function KeyDrawer({
   users,
   projects,
   groups,
+  isAdmin,
   onClose,
   onCreated,
 }: {
@@ -234,6 +239,7 @@ function KeyDrawer({
   users: User[];
   projects: Project[];
   groups: UserGroup[];
+  isAdmin: boolean;
   onClose: () => void;
   onCreated: (token: string) => void;
 }) {
@@ -272,7 +278,7 @@ function KeyDrawer({
       ...limitsFromRows(modelRows),
     };
     // mcp_servers 是全量替换且只在编辑态接受：只提交 server_id 与 allowed_tools。
-    if (apiKey) {
+    if (apiKey && isAdmin) {
       payload.mcp_servers = (form.mcp_servers ?? []).map((g) => ({
         server_id: g.server_id,
         allowed_tools: g.allowed_tools,
@@ -294,6 +300,10 @@ function KeyDrawer({
   });
 
   const set = <K extends keyof KeyInput>(key: K, value: KeyInput[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const selectOwner = (value: number) => {
+    const project = projects.find((p) => p.id === value);
+    setForm((f) => ({ ...f, user_id: value, group_id: project ? project.group_id : f.group_id }));
+  };
   // service_model_id=0 是通配项，与正 ID 互斥：勾选它清空其余，勾选其余时移除它。
   const toggleBinding = (id: number) =>
     setForm((f) => {
@@ -334,13 +344,15 @@ function KeyDrawer({
           <Input value={form.name} onChange={(e) => set("name", e.target.value)} />
         </Field>
         <Field label={t("key.user")}>
-          <Select value={form.user_id} onChange={(e) => set("user_id", Number(e.target.value))}>
+          <Select value={form.user_id} onChange={(e) => selectOwner(Number(e.target.value))}>
             <option value={0}>{t("common.select")}</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.username}
-              </option>
-            ))}
+            {isAdmin
+              ? users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.username}
+                  </option>
+                ))
+              : null}
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name} ({t("project.tag")})
@@ -348,16 +360,18 @@ function KeyDrawer({
             ))}
           </Select>
         </Field>
-        <Field label={t("key.group")}>
-          <Select value={form.group_id} onChange={(e) => set("group_id", Number(e.target.value))}>
-            <option value={0}>{t("common.select")}</option>
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        {isAdmin ? (
+          <Field label={t("key.group")}>
+            <Select value={form.group_id} onChange={(e) => set("group_id", Number(e.target.value))}>
+              <option value={0}>{t("common.select")}</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : null}
         <Field label={t("key.maxTokens")}>
           <Input type="number" min={0} value={form.max_tokens} onChange={(e) => set("max_tokens", Number(e.target.value))} />
         </Field>
@@ -472,7 +486,7 @@ function KeyDrawer({
             {t("key.addModelLimit")}
           </Button>
         </div>
-        {apiKey ? (
+        {apiKey && isAdmin ? (
           <>
             <MCPGrantEditor
               value={form.mcp_servers ?? []}

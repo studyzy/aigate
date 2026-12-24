@@ -4,7 +4,7 @@ import { login } from "./helpers";
 
 test("rejects a bad token", async ({ page }) => {
   await page.goto("/ui/login");
-  await page.getByLabel("Admin token").fill("wrong-token");
+  await page.getByLabel("Access token").fill("wrong-token");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText(/token/i).first()).toBeVisible();
   await expect(page).toHaveURL(/\/ui\/login/);

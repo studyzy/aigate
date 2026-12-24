@@ -11,6 +11,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
+import { MeContext } from "@/components/MeContext";
 import { todayISO } from "@/lib/format";
 import { SummaryPage } from "./SummaryPage";
 
@@ -207,11 +208,13 @@ function renderPage(entry = "/users/7?start=2026-12-01&end=2026-12-07") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[entry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <Routes>
-          <Route path="/users/:userId" element={<SummaryPage />} />
-        </Routes>
-      </MemoryRouter>
+      <MeContext.Provider value={{ id: 1, username: "admin", role: "admin", group_id: 0, group_name: "" }}>
+        <MemoryRouter initialEntries={[entry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <Routes>
+            <Route path="/users/:userId" element={<SummaryPage />} />
+          </Routes>
+        </MemoryRouter>
+      </MeContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -269,7 +272,7 @@ describe("SummaryPage", () => {
     const { unmount } = renderPage("/users/8?start=2026-12-01&end=2026-12-07");
 
     expect(await screen.findByText("empty-user")).toBeTruthy();
-    expect(screen.getByTestId("summary-cost").textContent).toBe("¥0.00");
+    expect((await screen.findByTestId("summary-cost")).textContent).toBe("¥0.00");
     expect(screen.getByTestId("summary-requests").textContent).toBe("0");
     expect(screen.getByTestId("summary-cache").textContent).toBe("—");
     expect(await screen.findByText("No periodic quota configured")).toBeTruthy();

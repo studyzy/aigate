@@ -11,6 +11,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
+import { MeContext } from "@/components/MeContext";
 
 import { EntitySummary } from "./EntitySummary";
 import type { SummaryCopy, SummaryEntity } from "./types";
@@ -113,19 +114,21 @@ const copy: SummaryCopy = {
   unlimitedPolicyHint: "Unlimited",
 };
 
-function renderSummary() {
+function renderSummary(role: "admin" | "group_admin" = "admin") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <EntitySummary
-          entity={entity}
-          copy={copy}
-          saveQuota={() => Promise.resolve()}
-          invalidateKeys={[]}
-          backTo="/users"
-        />
-      </MemoryRouter>
+      <MeContext.Provider value={{ id: 1, username: "admin", role, group_id: 0, group_name: "" }}>
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <EntitySummary
+            entity={entity}
+            copy={copy}
+            saveQuota={() => Promise.resolve()}
+            invalidateKeys={[]}
+            backTo="/users"
+          />
+        </MemoryRouter>
+      </MeContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -158,5 +161,16 @@ describe("EntitySummary", () => {
       expect(axis.getAttribute("data-fill")).toBe("#64748b");
       expect(axis.getAttribute("data-style-fill")).toBe("rgb(var(--slate-500))");
     }
+  });
+
+  it("skips admin-only queries for group admins and shows an explanatory note", async () => {
+    renderSummary("group_admin");
+
+    expect(await screen.findByText("Quota and usage details are visible to admins only.")).toBeTruthy();
+    const paths = vi.mocked(apiMock.call).mock.calls.map(([path]) => String(path));
+    expect(paths).not.toContain("/admin/settings");
+    expect(paths.some((path) => path.startsWith("/api/user/quota"))).toBe(false);
+    expect(paths.some((path) => path.startsWith("/api/user/usage/summary"))).toBe(false);
+    expect(paths).not.toContain("/admin/provider-models");
   });
 });

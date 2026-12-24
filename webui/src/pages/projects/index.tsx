@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import type { ApiKey, Project, ProjectInput, UserGroup } from "@/api/types";
+import type { ApiKey, Project, ProjectInput, ServiceModel, UserGroup } from "@/api/types";
+import { ModelScopeField } from "@/components/ModelScopeField";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
 import { Table, type Column } from "@/components/ui/Table";
@@ -21,6 +22,11 @@ export function ProjectsPage() {
   const list = useQuery({ queryKey: ["projects"], queryFn: () => api<{ projects: Project[] }>("/admin/projects") });
   const groups = useQuery({ queryKey: ["groups"], queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups") });
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => api<{ keys: ApiKey[] }>("/admin/keys") });
+  const serviceModels = useQuery({
+    queryKey: ["service-models"],
+    queryFn: () => api<{ service_models: ServiceModel[] }>("/admin/service-models"),
+  });
+  const models = serviceModels.data?.service_models ?? [];
   // 删除项目会级联删除其 Key，故同时失效 ["keys"]。
   const remove = useApiMutation([["projects"], ["keys"]], (id: number) => api("/admin/projects/" + id, { method: "DELETE" }), {
     onSuccess: () => setDeleting(null),
@@ -93,6 +99,7 @@ export function ProjectsPage() {
         <ProjectDrawer
           project={editing}
           groups={groups.data?.user_groups ?? []}
+          models={models}
           onClose={() => {
             setCreating(false);
             setEditing(null);
@@ -116,10 +123,12 @@ export function ProjectsPage() {
 function ProjectDrawer({
   project,
   groups,
+  models,
   onClose,
 }: {
   project: Project | null;
   groups: UserGroup[];
+  models: ServiceModel[];
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -131,6 +140,7 @@ function ProjectDrawer({
     rpm_limit: project?.rpm_limit ?? 0,
     tpm_limit: project?.tpm_limit ?? 0,
     max_parallel_requests: project?.max_parallel_requests ?? 0,
+    allowed_model_ids: project?.allowed_model_ids ?? [],
   });
 
   const save = useApiMutation([["projects"]], () => {
@@ -143,6 +153,7 @@ function ProjectDrawer({
       rpm_limit: form.rpm_limit,
       tpm_limit: form.tpm_limit,
       max_parallel_requests: form.max_parallel_requests,
+      allowed_model_ids: form.allowed_model_ids,
     };
     return api<Project>(project ? "/admin/projects/" + project.id : "/admin/projects", {
       method: project ? "PUT" : "POST",
@@ -213,6 +224,7 @@ function ProjectDrawer({
             </Field>
           </div>
         </div>
+        <ModelScopeField value={form.allowed_model_ids} onChange={(next) => set("allowed_model_ids", next)} models={models} />
       </div>
     </Drawer>
   );

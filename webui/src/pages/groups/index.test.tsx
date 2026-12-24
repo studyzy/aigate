@@ -12,14 +12,18 @@ import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ToastProvider } from "@/components/ui/Toast";
+import { MeContext } from "@/components/MeContext";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 
 import { GroupsPage } from "./index";
 
+const ADMIN_ME = { id: 1, username: "admin", role: "admin" as const, group_id: 0, group_name: "" };
+
 const state = vi.hoisted(() => ({
   deleteError: null as Error | null,
   groups: null as Array<Record<string, unknown>> | null,
+  users: null as Array<Record<string, unknown>> | null,
   usageError: null as Error | null,
 }));
 
@@ -114,6 +118,25 @@ const users = [
     created_at: "",
     updated_at: "",
   },
+  {
+    id: 9,
+    username: "gina",
+    role: "group_admin",
+    group_id: 0,
+    api_token_prefix: "",
+    enabled: true,
+    token_quota_rules: "",
+    rpm_limit: 0,
+    tpm_limit: 0,
+    max_parallel_requests: 0,
+    created_at: "",
+    updated_at: "",
+  },
+];
+
+const serviceModels = [
+  { id: 2, name: "chat-a", display_name: "", enabled: true },
+  { id: 3, name: "chat-b", display_name: "", enabled: true },
 ];
 
 const projects = [
@@ -139,11 +162,17 @@ vi.mock("@/lib/api", () => ({
     if (path.startsWith("/admin/usage/group-tree?")) {
       return state.usageError ? Promise.reject(state.usageError) : Promise.resolve(groupTree);
     }
-    if (path === "/admin/users") {
-      return Promise.resolve({ users });
+    if (path.startsWith("/admin/users")) {
+      return Promise.resolve({ users: state.users ?? users });
     }
     if (path === "/admin/projects") {
       return Promise.resolve({ projects });
+    }
+    if (path === "/admin/service-models") {
+      return Promise.resolve({ service_models: serviceModels });
+    }
+    if (path.endsWith("/admins") && (!init?.method || init.method === "GET")) {
+      return Promise.resolve({ admins: [] });
     }
     if (path.startsWith("/admin/user-groups/") && init?.method === "DELETE") {
       return state.deleteError ? Promise.reject(state.deleteError) : Promise.resolve({ ok: true });
@@ -158,15 +187,17 @@ vi.mock("@/lib/api", () => ({
   }),
 }));
 
-function renderPage() {
+function renderPage(role: "admin" | "group_admin" = "admin") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ToastProvider>
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-          <GroupsPage />
-        </MemoryRouter>
-      </ToastProvider>
+      <MeContext.Provider value={{ ...ADMIN_ME, role }}>
+        <ToastProvider>
+          <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <GroupsPage />
+          </MemoryRouter>
+        </ToastProvider>
+      </MeContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -190,6 +221,7 @@ describe("GroupsPage", () => {
     setLang("en");
     state.deleteError = null;
     state.groups = null;
+    state.users = null;
     state.usageError = null;
     vi.mocked(api).mockClear();
   });
@@ -287,13 +319,20 @@ describe("GroupsPage", () => {
     expect(call?.[0]).toBe("/admin/user-groups/2");
     const body = JSON.parse(String(call?.[1]?.body));
     expect(Object.keys(body).sort()).toEqual([
+      "allowed_model_ids",
+      "allowed_model_ids_cap",
       "global_token_quota_rules",
       "max_parallel_requests",
+      "max_parallel_requests_cap",
+      "member_token_quota_cap",
       "name",
       "parent_group_id",
       "rpm_limit",
+      "rpm_limit_cap",
+      "shared_token_quota_cap",
       "token_quota_rules",
       "tpm_limit",
+      "tpm_limit_cap",
     ]);
     expect(body).toMatchObject({
       name: "team-a",
@@ -360,6 +399,89 @@ describe("GroupsPage", () => {
     expect(await screen.findByText("dangling")).toBeTruthy();
     fireEvent.click(within(rowOf("cycle-a")).getByRole("button", { name: "Expand" }));
     expect(screen.getByText("cycle-b")).toBeTruthy();
+  });
+
+  it("hides admin-only group actions and skips the group tree for group admins", async () => {
+    renderPage("group_admin");
+    await screen.findByText("platform");
+
+    expect(screen.queryByRole("button", { name: "New group" })).toBeNull();
+    expect(within(rowOf("platform")).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(rowOf("platform")).queryByRole("button", { name: "Admins" })).toBeNull();
+    expect(within(rowOf("platform")).getByRole("button", { name: "Members" })).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "Subtree tokens" })).toBeNull();
+    expect(
+      vi.mocked(api).mock.calls.some(([path]) => String(path).startsWith("/admin/usage/group-tree")),
+    ).toBe(false);
+  });
+
+  it("lets a group admin edit allowed models without sending admin-only fields", async () => {
+    renderPage("group_admin");
+    await screen.findByText("platform");
+    fireEvent.click(within(rowOf("platform")).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit group" });
+
+    expect(within(drawer).queryByLabelText("Parent group")).toBeNull();
+    fireEvent.click(await within(drawer).findByTestId("model-scope-2"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(groupCall("PUT")).toBeTruthy());
+    const call = groupCall("PUT");
+    expect(call?.[0]).toBe("/admin/user-groups/1");
+    const body = JSON.parse(String(call?.[1]?.body));
+    expect(Object.keys(body).sort()).toEqual([
+      "allowed_model_ids",
+      "global_token_quota_rules",
+      "max_parallel_requests",
+      "name",
+      "rpm_limit",
+      "token_quota_rules",
+      "tpm_limit",
+    ]);
+    expect(body.allowed_model_ids).toEqual([2]);
+  });
+
+  it("lets an admin assign group admins from the group row", async () => {
+    renderPage();
+    await screen.findByText("platform");
+    fireEvent.click(within(rowOf("platform")).getByRole("button", { name: "Admins" }));
+    const dialog = await screen.findByRole("dialog", { name: "Group admins · platform" });
+
+    fireEvent.click(await within(dialog).findByLabelText("gina"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(
+        vi.mocked(api).mock.calls.some(
+          ([path, init]) => path === "/admin/user-groups/1/admins" && init?.method === "PUT",
+        ),
+      ).toBe(true);
+    });
+    const call = vi
+      .mocked(api)
+      .mock.calls.find(([path, init]) => path === "/admin/user-groups/1/admins" && init?.method === "PUT");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ user_ids: [9] });
+  });
+
+  it("adds an unassigned regular user to a group from its members dialog", async () => {
+    state.users = [
+      ...users,
+      { id: 10, username: "zoe", role: "user", group_id: 0, enabled: true },
+    ];
+    renderPage();
+    await screen.findByText("platform");
+    fireEvent.click(within(rowOf("platform")).getByRole("button", { name: "Members" }));
+    const dialog = await screen.findByRole("dialog", { name: "Members · platform" });
+
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Add" }));
+
+    await waitFor(() => {
+      expect(
+        vi.mocked(api).mock.calls.some(
+          ([path, init]) => path === "/admin/user-groups/1/members" && init?.method === "POST",
+        ),
+      ).toBe(true);
+    });
   });
 
   it("keeps the header button as the only new-group entry in the empty state", async () => {

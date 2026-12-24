@@ -40,7 +40,7 @@ function renderLogin(role: string) {
 }
 
 function submitToken() {
-  fireEvent.change(screen.getByLabelText("Admin token"), { target: { value: "test-token" } });
+  fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "test-token" } });
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 }
 

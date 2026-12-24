@@ -13,8 +13,11 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { MeContext } from "@/components/MeContext";
 
 import { ProjectsPage } from "./index";
+
+const ADMIN_ME = { id: 1, username: "admin", role: "admin" as const, group_id: 0, group_name: "" };
 
 // 只替身网络边界：页面仍走真实的 useQuery / 抽屉 / i18n。
 const project = {
@@ -33,23 +36,27 @@ const project = {
 const groups = [{ id: 2, name: "team-b", token_quota_rules: "", global_token_quota_rules: "", created_at: "", updated_at: "" }];
 
 const keys = [{ id: 11, name: "k1", user_id: 7 }, { id: 12, name: "k2", user_id: 7 }, { id: 13, name: "k3", user_id: 1 }];
+const serviceModels = [{ id: 2, name: "chat-a", display_name: "", enabled: true }];
 
 vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string) => {
     if (path === "/admin/projects") return Promise.resolve({ projects: [project] });
     if (path === "/admin/user-groups") return Promise.resolve({ user_groups: groups });
     if (path === "/admin/keys") return Promise.resolve({ keys });
+    if (path === "/admin/service-models") return Promise.resolve({ service_models: serviceModels });
     return Promise.resolve({});
   }),
 }));
 
-function renderPage() {
+function renderPage(role: "admin" | "group_admin" = "admin") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <ProjectsPage />
-      </MemoryRouter>
+      <MeContext.Provider value={{ ...ADMIN_ME, role }}>
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <ProjectsPage />
+        </MemoryRouter>
+      </MeContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -101,6 +108,7 @@ describe("ProjectsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "New project" }));
     const drawer = await screen.findByRole("dialog", { name: "New project" });
     fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "proj-new" } });
+    fireEvent.click(await within(drawer).findByTestId("model-scope-" + serviceModels[0].id));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -108,6 +116,7 @@ describe("ProjectsPage", () => {
     });
     const body = JSON.parse(String(projectCall("POST")?.[1]?.body));
     expect(Object.keys(body).sort()).toEqual([
+      "allowed_model_ids",
       "enabled",
       "group_id",
       "max_parallel_requests",
@@ -124,7 +133,19 @@ describe("ProjectsPage", () => {
       rpm_limit: 0,
       tpm_limit: 0,
       max_parallel_requests: 0,
+      allowed_model_ids: [serviceModels[0].id],
     });
+  });
+
+  it("lets group admins manage scoped projects with only scoped group options", async () => {
+    renderPage("group_admin");
+    const row = await findProjectRow();
+    expect(within(row).getByRole("button", { name: "Delete" })).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit project" });
+    const groupSelect = within(drawer).getByLabelText("Group");
+    expect(within(groupSelect).getByRole("option", { name: "team-b" })).toBeTruthy();
+    expect(within(groupSelect).getAllByRole("option")).toHaveLength(2);
   });
 
   it("updates an existing project", async () => {

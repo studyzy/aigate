@@ -13,8 +13,11 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { MeContext } from "@/components/MeContext";
 
 import { KeysPage } from "./index";
+
+const ADMIN_ME = { id: 1, username: "admin", role: "admin" as const, group_id: 0, group_name: "" };
 
 // 只替身网络边界：页面仍走真实的 useQuery / 抽屉 / i18n。
 const serviceModels = [
@@ -74,7 +77,7 @@ vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string) => {
     if (path === "/admin/keys") return Promise.resolve({ keys });
     if (path === "/admin/users") return Promise.resolve({ users: [{ id: 1, username: "admin" }] });
-    if (path === "/admin/projects") return Promise.resolve({ projects: [{ id: 2, name: "Ops" }] });
+    if (path === "/admin/projects") return Promise.resolve({ projects: [{ id: 2, name: "Ops", group_id: 5 }] });
     if (path === "/admin/user-groups") return Promise.resolve({ user_groups: [] });
     if (path === "/admin/service-models") return Promise.resolve({ service_models: serviceModels });
     if (path === "/admin/mcp/servers") return Promise.resolve({ mcp_servers: [] });
@@ -90,13 +93,15 @@ vi.mock("@/lib/api", () => ({
   }),
 }));
 
-function renderPage() {
+function renderPage(role: "admin" | "group_admin" = "admin") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <KeysPage />
-      </MemoryRouter>
+      <MeContext.Provider value={{ ...ADMIN_ME, role }}>
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <KeysPage />
+        </MemoryRouter>
+      </MeContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -231,6 +236,49 @@ describe("KeysPage model bindings", () => {
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit key" });
     expect(within(drawer).getByRole("option", { name: "Ops (project)" })).toBeTruthy();
+  });
+
+  it("scopes group admin key editing to projects and skips MCP/agent admin queries", async () => {
+    renderPage("group_admin");
+    const drawer = await openEditor("project-key");
+
+    expect(within(drawer).queryByText("Agents")).toBeNull();
+    expect(within(drawer).queryByText("MCP servers")).toBeNull();
+    expect(within(drawer).queryByLabelText("Group")).toBeNull();
+    const ownerOptions = within(within(drawer).getByLabelText("User"))
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(ownerOptions).toContain("Ops (project)");
+    expect(ownerOptions).not.toContain("admin");
+    const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));
+    expect(paths).not.toContain("/admin/mcp/servers");
+    expect(paths).not.toContain("/admin/agents");
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(vi.mocked(api).mock.calls.some(([path, init]) => path === "/admin/keys/8" && init?.method === "PUT")).toBe(true);
+    });
+    const saveCall = vi.mocked(api).mock.calls.find(
+      ([path, init]) => String(path).startsWith("/admin/keys/") && init?.method === "PUT",
+    );
+    const body = JSON.parse(String(saveCall?.[1]?.body));
+    expect(body).not.toHaveProperty("agents");
+    expect(body).not.toHaveProperty("mcp_servers");
+  });
+
+  it("derives the key group from the selected project for group admins", async () => {
+    renderPage("group_admin");
+    fireEvent.click(await screen.findByRole("button", { name: "New key" }));
+    const drawer = await screen.findByRole("dialog", { name: "New key" });
+    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "scoped-key" } });
+    fireEvent.change(within(drawer).getByLabelText("User"), { target: { value: "2" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(vi.mocked(api).mock.calls.some(([path, init]) => path === "/admin/keys" && init?.method === "POST")).toBe(true);
+    });
+    const call = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/keys" && init?.method === "POST");
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ name: "scoped-key", group_id: 5 });
   });
 });
 

@@ -13,6 +13,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
+import { MeContext } from "@/components/MeContext";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
@@ -109,18 +110,20 @@ const apiMock = vi.hoisted(() => {
 
 vi.mock("@/lib/api", () => ({ api: apiMock.call }));
 
-function renderPage(entry = "/groups/7") {
+function renderPage(entry = "/groups/7", role: "admin" | "group_admin" = "admin") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter
-        initialEntries={[entry]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-      >
-        <Routes>
-          <Route path="/groups/:groupId" element={<GroupSummaryPage />} />
-        </Routes>
-      </MemoryRouter>
+      <MeContext.Provider value={{ id: 1, username: "admin", role, group_id: 0, group_name: "" }}>
+        <MemoryRouter
+          initialEntries={[entry]}
+          future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+        >
+          <Routes>
+            <Route path="/groups/:groupId" element={<GroupSummaryPage />} />
+          </Routes>
+        </MemoryRouter>
+      </MeContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -273,5 +276,16 @@ describe("GroupSummaryPage", () => {
     const missingLink = screen.getByRole("link", { name: /Back to groups/ });
     expect(missingLink.getAttribute("href")).toBe("/groups");
     expect(quotaCalls()).toHaveLength(0);
+  });
+
+  it("skips admin-only usage and settings queries for group admins", async () => {
+    renderPage("/groups/7", "group_admin");
+
+    expect(await screen.findByRole("heading", { name: "team-a" })).toBeTruthy();
+    expect(await screen.findByText("Usage statistics are visible to admins only.")).toBeTruthy();
+    const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));
+    expect(paths).not.toContain("/admin/settings");
+    expect(paths.some((path) => path.startsWith("/admin/usage/summary"))).toBe(false);
+    expect(quotaCalls().length).toBeGreaterThan(0);
   });
 });
