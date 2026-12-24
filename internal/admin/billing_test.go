@@ -1106,6 +1106,43 @@ func TestAdminBilling_CalendarWritesInvalidateCache(t *testing.T) {
 	}
 }
 
+// TestAdminBilling_CalendarNegativeOffsetTimezone 覆盖负偏移时区下登记、读取与删除使用同一日期标签。
+func TestAdminBilling_CalendarNegativeOffsetTimezone(t *testing.T) {
+	srv, store, _ := newTestBillingServer(t)
+	_, adminToken := seedAdmin(t, store)
+	prev := model.BusinessLocation()
+	model.SetLocation(time.FixedZone("UTC-4", -4*60*60))
+	t.Cleanup(func() { model.SetLocation(prev) })
+
+	body := map[string]any{"days": []map[string]any{
+		{"date": "2026-10-01", "is_workday": false, "note": "节假日"},
+		{"date": "2026-10-31", "is_workday": true},
+	}}
+	status, raw := doRequest(t, srv, http.MethodPut, "/admin/billing-calendar", adminToken, body)
+	assertStatus(t, status, http.StatusOK, raw)
+
+	// 日期标签若被二次按业务时区换算，年/月边界会整体前移一天。
+	for _, path := range []string{
+		"/admin/billing-calendar?year=2026",
+		"/admin/billing-calendar?year=2026&month=10",
+	} {
+		status, raw = doRequest(t, srv, http.MethodGet, path, adminToken, nil)
+		assertStatus(t, status, http.StatusOK, raw)
+		got := mustDecode[calendarResp](t, raw)
+		if len(got.Days) != 2 || got.Days[0].Date != "2026-10-01" || got.Days[1].Date != "2026-10-31" {
+			t.Fatalf("%s days = %+v, want 2026-10-01 and 2026-10-31", path, got.Days)
+		}
+	}
+
+	status, raw = doRequest(t, srv, http.MethodDelete, "/admin/billing-calendar/2026-10-01", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	status, raw = doRequest(t, srv, http.MethodGet, "/admin/billing-calendar?year=2026&month=10", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	if left := mustDecode[calendarResp](t, raw); len(left.Days) != 1 || left.Days[0].Date != "2026-10-31" {
+		t.Fatalf("days after delete = %+v, want only 2026-10-31", left.Days)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // 汇率
 // ---------------------------------------------------------------------------

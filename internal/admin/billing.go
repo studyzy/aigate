@@ -620,6 +620,7 @@ func handleListBillingCalendar(store *model.Store) http.HandlerFunc {
 			}
 			month = v
 		}
+		// 起止边界直接构造为日期标签（UTC 午夜），Store 按标签存取，不再按业务时区二次换算。
 		from := time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC)
 		to := time.Date(year, time.December, 31, 0, 0, 0, 0, time.UTC)
 		if month != 0 {
@@ -713,9 +714,10 @@ func handleDeleteBillingCalendarDay(store *model.Store, src *billing.StoreSource
 	}
 }
 
-// parseDateLabel 解析 YYYY-MM-DD 为业务时区的日期标签（当日 00:00 的 UTC 表示）。
+// parseDateLabel 解析 YYYY-MM-DD 为日期标签（该日历日对应的 UTC 午夜）。
+// 日历表按标签直接存取，不得再按业务时区换算（负偏移时区会整体前移一天）。
 func parseDateLabel(raw string) (time.Time, bool) {
-	d, err := time.Parse(dateLayout, strings.TrimSpace(raw))
+	d, err := model.ParseDateLabel(strings.TrimSpace(raw))
 	if err != nil {
 		return time.Time{}, false
 	}

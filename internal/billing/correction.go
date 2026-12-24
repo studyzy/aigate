@@ -348,7 +348,8 @@ func loadCorrectionCalendar(ctx context.Context, tx *model.Store, priceID uint) 
 	}
 	overrides := map[string]bool{}
 	if ok {
-		days, err := tx.ListBillingCalendarDays(ctx, minAt.Add(-48*time.Hour), maxAt)
+		// ListBillingCalendarDays 按日期标签存取：先把时刻按业务时区换算成标签。
+		days, err := tx.ListBillingCalendarDays(ctx, model.LocalDate(minAt.Add(-48*time.Hour)), model.LocalDate(maxAt))
 		if err != nil {
 			return nil, err
 		}

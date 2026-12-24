@@ -237,17 +237,19 @@ func (s *StoreSource) Rate(ctx context.Context, from, to string) ([]DatedRate, e
 // Calendar 返回覆盖 [from, to] 的日历。已缓存的日历完全包住请求区间时直接复用，
 // 否则按请求区间重新加载——引擎每笔只取记账时刻前 48 小时的窗口，
 // 包不住时重载即可，不必扩表也不必按年切分。
+// 入参是时刻；读取日历前先按业务时区换算成日期标签，Store 侧只认标签。
 func (s *StoreSource) Calendar(ctx context.Context, from, to time.Time) (Calendar, error) {
+	fromDay, toDay := model.LocalDate(from), model.LocalDate(to)
 	now := s.clock()
 	s.mu.RLock()
-	if fresh(s.cal, now) && !from.Before(s.calFrom) && !to.After(s.calTo) {
+	if fresh(s.cal, now) && !fromDay.Before(s.calFrom) && !toDay.After(s.calTo) {
 		cal := s.cal.value
 		s.mu.RUnlock()
 		return cal, nil
 	}
 	s.mu.RUnlock()
 
-	rows, err := s.store.ListBillingCalendarDays(ctx, from, to)
+	rows, err := s.store.ListBillingCalendarDays(ctx, fromDay, toDay)
 	if err != nil {
 		return nil, fmt.Errorf("list billing calendar: %w", err)
 	}
@@ -259,8 +261,8 @@ func (s *StoreSource) Calendar(ctx context.Context, from, to time.Time) (Calenda
 
 	s.mu.Lock()
 	s.cal = cacheEntry[Calendar]{value: cal, expiresAt: s.expiry()}
-	s.calFrom = from
-	s.calTo = to
+	s.calFrom = fromDay
+	s.calTo = toDay
 	s.mu.Unlock()
 	return cal, nil
 }

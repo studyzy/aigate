@@ -268,7 +268,7 @@ func (s *Store) UpdateAPIKey(ctx context.Context, id uint, fields map[string]any
 	return s.GetAPIKeyByID(ctx, id)
 }
 
-// DeleteAPIKey 删除密钥并清理其下游模型绑定、限流配置与护栏绑定。
+// DeleteAPIKey 删除密钥并清理其下游模型绑定、限流配置、护栏绑定与 MCP/Agent 授权。
 func (s *Store) DeleteAPIKey(ctx context.Context, id uint) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("api_key_id = ?", id).Delete(&APIKeyServiceModel{}).Error; err != nil {
@@ -280,6 +280,12 @@ func (s *Store) DeleteAPIKey(ctx context.Context, id uint) error {
 		if err := tx.Where("scope = ? AND target_id = ?", GuardrailScopeKey, id).
 			Delete(&GuardrailBinding{}).Error; err != nil {
 			return fmt.Errorf("delete guardrail bindings: %w", err)
+		}
+		if err := tx.Where("api_key_id = ?", id).Delete(&APIKeyMCPServer{}).Error; err != nil {
+			return fmt.Errorf("delete key mcp server grants: %w", err)
+		}
+		if err := tx.Where("api_key_id = ?", id).Delete(&APIKeyAgent{}).Error; err != nil {
+			return fmt.Errorf("delete key agent grants: %w", err)
 		}
 		if err := tx.Delete(&APIKey{}, id).Error; err != nil {
 			return fmt.Errorf("delete api key: %w", err)

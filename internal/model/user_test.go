@@ -177,6 +177,48 @@ func TestUser_DeleteCascadesKeysAndBindings(t *testing.T) {
 	}
 }
 
+// 删除用户清理其名下密钥的 MCP/Agent 授权行，其他用户的授权不受影响。
+func TestUser_DeleteCascadesMCPAndAgentGrants(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+
+	owner := mustCreateUser(t, store, "grant-owner")
+	keeper := mustCreateUser(t, store, "grant-keeper")
+	mcp := mustCreateMCPServer(t, store, "user_grant_mcp")
+	agent := mustCreateAgent(t, store, "user-grant-agent")
+	firstKey, _ := mustCreateAPIKey(t, store, owner.ID)
+	secondKey, _ := mustCreateAPIKey(t, store, owner.ID)
+	keeperKey, _ := mustCreateAPIKey(t, store, keeper.ID)
+	for _, keyID := range []uint{firstKey.ID, secondKey.ID, keeperKey.ID} {
+		if err := store.ReplaceKeyMCPServers(ctx, keyID, []model.APIKeyMCPServer{
+			{MCPServerID: mcp.ID, AllowedTools: "[]"},
+		}); err != nil {
+			t.Fatalf("ReplaceKeyMCPServers(%d): %v", keyID, err)
+		}
+		if err := store.ReplaceKeyAgents(ctx, keyID, []model.APIKeyAgent{{AgentID: agent.ID}}); err != nil {
+			t.Fatalf("ReplaceKeyAgents(%d): %v", keyID, err)
+		}
+	}
+
+	if err := store.DeleteUser(ctx, owner.ID); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+	for _, keyID := range []uint{firstKey.ID, secondKey.ID} {
+		if rows, err := store.ListKeyMCPServers(ctx, keyID); err != nil || len(rows) != 0 {
+			t.Fatalf("删除用户后密钥 %d 的 MCP 授权 = (%+v, %v), want none", keyID, rows, err)
+		}
+		if ok, err := store.HasKeyAgent(ctx, keyID, agent.ID); err != nil || ok {
+			t.Fatalf("删除用户后密钥 %d 的 Agent 授权 = (%v, %v), want false", keyID, ok, err)
+		}
+	}
+	if rows, err := store.ListKeyMCPServers(ctx, keeperKey.ID); err != nil || len(rows) != 1 {
+		t.Fatalf("其他用户密钥的 MCP 授权 = (%+v, %v), want 1 row", rows, err)
+	}
+	if ok, err := store.HasKeyAgent(ctx, keeperKey.ID, agent.ID); err != nil || !ok {
+		t.Fatalf("其他用户密钥的 Agent 授权 = (%v, %v), want true", ok, err)
+	}
+}
+
 // 换发用户 token 后旧哈希失效、新哈希可查。
 func TestUser_RotateTokenInvalidatesOldHash(t *testing.T) {
 	store := newTestStore(t)

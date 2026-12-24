@@ -172,6 +172,63 @@ func TestStoreSource_CalendarFromRows(t *testing.T) {
 	}
 }
 
+// 负偏移时区下计费日历按日期标签生效，峰谷工作日判断不因二次换算错位。
+func TestStoreSource_CalendarWorkdayNegativeOffsetTimezone(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	prev := model.BusinessLocation()
+	model.SetLocation(loc)
+	t.Cleanup(func() { model.SetLocation(prev) })
+
+	holiday, err := model.ParseDateLabel("2026-10-01") // 周四
+	if err != nil {
+		t.Fatalf("parse holiday: %v", err)
+	}
+	makeup, err := model.ParseDateLabel("2026-10-03") // 周六
+	if err != nil {
+		t.Fatalf("parse makeup: %v", err)
+	}
+	if err := store.UpsertBillingCalendarDays(ctx, []model.BillingCalendarDay{
+		{Date: holiday, IsWorkday: false},
+		{Date: makeup, IsWorkday: true},
+	}); err != nil {
+		t.Fatalf("upsert calendar: %v", err)
+	}
+
+	sched, err := billing.ParsePeakSchedule(`{"timezone":"America/New_York","windows":[{"workdays":true,"start":"09:00","end":"12:00"}]}`)
+	if err != nil {
+		t.Fatalf("ParsePeakSchedule: %v", err)
+	}
+	src := billing.NewStoreSource(store)
+	cases := []struct {
+		label    string
+		day      int
+		wantPeak bool
+	}{
+		{label: "周四登记为节假日", day: 1, wantPeak: false},
+		{label: "周五未登记工作日", day: 2, wantPeak: true},
+		{label: "周六登记为调休上班", day: 3, wantPeak: true},
+		{label: "周日未登记", day: 4, wantPeak: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			when := time.Date(2026, time.October, tc.day, 10, 0, 0, 0, loc)
+			cal, err := src.Calendar(ctx, when.Add(-48*time.Hour), when)
+			if err != nil {
+				t.Fatalf("Calendar: %v", err)
+			}
+			peak, evaluable := billing.IsPeak(when, sched, cal)
+			if !evaluable || peak != tc.wantPeak {
+				t.Fatalf("IsPeak(%s) = (%v, %v), want (%v, true)", when.Format(time.RFC3339), peak, evaluable, tc.wantPeak)
+			}
+		})
+	}
+}
+
 // 失效粒度：清模型行缓存必须同时清价目缓存，且互不牵连其他模型。
 func TestStoreSource_InvalidateModelClearsRowAndPrices(t *testing.T) {
 	store := newTestStore(t)
