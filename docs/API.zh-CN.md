@@ -4249,8 +4249,9 @@ curl -X POST http://127.0.0.1:8080/api/user/keys \
 
 ### 4.5 GET /api/user/models
 
-返回当前用户已有数据面密钥显式绑定过且已启用的下游服务模型；通配绑定（`service_model_id: 0`）
-不参与候选。始终以当前身份为准（没有 `user_id` 参数）。
+返回当前用户可绑定的已启用下游服务模型：所在分组的有效白名单与成员 `allowed_model_ids`
+的交集；两者均未配置白名单时返回全部已启用的下游服务模型。始终以当前身份为准（没有
+`user_id` 参数）。
 
 ```json
 {"service_models": [{"id": 1, "name": "gpt-4o"}]}

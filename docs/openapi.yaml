@@ -5079,9 +5079,9 @@ paths:
       tags: [user]
       summary: 本人可绑定的下游模型
       description: |
-        返回当前用户已有密钥显式绑定过且已启用的下游服务模型候选（供自助密钥绑定使用）；
-        通配绑定（`service_model_id: 0`）不扩大候选范围。始终以当前身份为准，无 `user_id`
-        参数；无候选时 `service_models` 为空数组。
+        返回当前用户可绑定的已启用下游服务模型候选（供自助密钥绑定使用）：所在分组的有效
+        白名单与成员 `allowed_model_ids` 的交集；两者均未配置白名单时返回全部已启用的下游
+        服务模型。始终以当前身份为准，无 `user_id` 参数；无候选时 `service_models` 为空数组。
       security:
         - bearerAuth: []
         - cookieAuth: []

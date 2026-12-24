@@ -4554,9 +4554,10 @@ Per-day usage trend of a single key (the same daily aggregation as `/api/user/us
 
 ### 4.5 GET /api/user/models
 
-Returns the enabled downstream service models that appear in at least one binding of the caller's
-own data-plane keys. A wildcard binding (`service_model_id: 0`) does not add candidates. The list is
-always scoped to the caller (there is no `user_id` parameter).
+Returns the enabled downstream service models the caller may bind: the intersection of the
+effective group allowlist and the member's `allowed_model_ids`. When neither layer configures an
+allowlist, all enabled downstream service models are returned. The list is always scoped to the
+caller (there is no `user_id` parameter).
 
 ```json
 {"service_models": [{"id": 1, "name": "gpt-4o"}]}
