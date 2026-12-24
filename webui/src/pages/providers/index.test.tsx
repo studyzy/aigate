@@ -7,7 +7,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1122,5 +1122,82 @@ describe("ProvidersPage", () => {
     await waitFor(() => {
       expect((within(drawer).getByTestId("provider-protocol-openai-responses") as HTMLInputElement).checked).toBe(true);
     });
+  });
+
+  it("debounces auto-probe on URL input and ignores stale responses", async () => {
+    const resolvers: Array<(value: ProbeProtocolsResult) => void> = [];
+    installApi(baseModels, [], {
+      probe: () =>
+        new Promise<ProbeProtocolsResult>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    });
+    const { unmount } = renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    await within(drawer).findByTestId("provider-credential-1");
+
+    vi.useFakeTimers();
+    try {
+      const endpoint = within(drawer).getByLabelText("Endpoint");
+      fireEvent.change(endpoint, { target: { value: "http://first/v1" } });
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      fireEvent.change(endpoint, { target: { value: "http://second/v1" } });
+      fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+      await act(async () => {
+        vi.advanceTimersByTime(399);
+      });
+      expect(apiCalls("/admin/provider-models/probe-protocols", "POST")).toHaveLength(0);
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(apiCalls("/admin/provider-models/probe-protocols", "POST")).toEqual([
+        { url: "http://second/v1", credential_id: 1 },
+      ]);
+
+      fireEvent.change(endpoint, { target: { value: "http://third/v1" } });
+      await act(async () => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(apiCalls("/admin/provider-models/probe-protocols", "POST")).toHaveLength(2);
+      // 先返回的新探测结果生效；后返回的过期响应不得覆盖它。
+      await act(async () => {
+        resolvers[1]({ protocols: ["anthropic-messages"], results: [] });
+      });
+      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(true);
+      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(false);
+      await act(async () => {
+        resolvers[0]({ protocols: ["openai-completions"], results: [] });
+      });
+      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(true);
+      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(false);
+
+      // 手动探测立即生效，并取消尚未触发的自动探测定时器。
+      fireEvent.change(endpoint, { target: { value: "http://manual/v1" } });
+      fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));
+      await act(async () => {});
+      expect(apiCalls("/admin/provider-models/probe-protocols", "POST")).toHaveLength(3);
+      expect(apiCalls("/admin/provider-models/probe-protocols", "POST")[2]).toEqual({
+        url: "http://manual/v1",
+        credential_id: 1,
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(apiCalls("/admin/provider-models/probe-protocols", "POST")).toHaveLength(3);
+
+      // 卸载后清理定时器，不再发出探测请求。
+      fireEvent.change(endpoint, { target: { value: "http://late/v1" } });
+      unmount();
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(apiCalls("/admin/provider-models/probe-protocols", "POST")).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

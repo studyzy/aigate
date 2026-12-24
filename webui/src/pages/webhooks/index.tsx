@@ -11,7 +11,19 @@ import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 
-const EVENT_TYPES = ["request.completed", "quota.exceeded", "key.disabled", "key.expired"];
+// 与后端 internal/event/event.go 定义的事件类型保持一致，供管理端按需订阅。
+const EVENT_TYPES = [
+  "request.completed",
+  "quota.exceeded",
+  "quota.soft_exceeded",
+  "key.disabled",
+  "key.expired",
+  "guardrail.blocked",
+  "guardrail.flagged",
+  "guardrail.error",
+  "alert.triggered",
+  "alert.resolved",
+];
 
 export function WebhooksPage() {
   const { t } = useI18n();

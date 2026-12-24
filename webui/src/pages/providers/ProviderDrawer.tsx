@@ -28,6 +28,9 @@ type PendingModel = {
 // MAX_AUTO_SELECT 是「拉取模型」后默认勾选的上限：超过就一个都不勾，避免一次点出上百个请求。
 const MAX_AUTO_SELECT = 20;
 
+// AUTO_PROBE_DEBOUNCE_MS 是新建供应商时 URL 或凭据变化后自动探测协议的防抖间隔。
+const AUTO_PROBE_DEBOUNCE_MS = 400;
+
 // DiscoveredModel 是上游模型列表解析后的能力真值形状，字段名与 POST /admin/provider-models 一致。
 // mode 是上游声明的模型类型：chat / embedding / decisions。
 type DiscoveredModel = {
@@ -168,6 +171,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
 
   const mountedRef = useRef(true);
   const probeSeqRef = useRef(0);
+  const autoProbeTimerRef = useRef<number | null>(null);
   const protocolsTouchedRef = useRef(false);
 
   useEffect(() => {
@@ -218,6 +222,10 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
   }
 
   async function runProbe(force = false) {
+    if (force && autoProbeTimerRef.current !== null) {
+      window.clearTimeout(autoProbeTimerRef.current);
+      autoProbeTimerRef.current = null;
+    }
     const credID = credentialForRequest();
     if (url.trim() === "" || credID === null) return;
     const seq = ++probeSeqRef.current;
@@ -248,6 +256,10 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
   }
 
   function toggleChatProtocol(protocol: string) {
+    if (autoProbeTimerRef.current !== null) {
+      window.clearTimeout(autoProbeTimerRef.current);
+      autoProbeTimerRef.current = null;
+    }
     probeSeqRef.current += 1;
     protocolsTouchedRef.current = true;
     setProbing(false);
@@ -263,6 +275,10 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
   }
 
   function chooseOtherProtocol(protocol: string) {
+    if (autoProbeTimerRef.current !== null) {
+      window.clearTimeout(autoProbeTimerRef.current);
+      autoProbeTimerRef.current = null;
+    }
     probeSeqRef.current += 1;
     protocolsTouchedRef.current = true;
     setProbing(false);
@@ -273,10 +289,24 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
   }
 
   useEffect(() => {
+    // 输入或凭据变化后，已发起的探测视为过期：递增序号丢弃旧响应，并清掉旧状态。
+    probeSeqRef.current += 1;
+    setProbing(false);
+    setProbeError("");
+    setProbeEmpty(false);
     // 编辑抽屉不自动探测：打开即探测会在用户不知情时改写已勾选协议，无关编辑保存时也会回写 protocol_types。
     if (isEdit) return;
     if (url.trim() === "" || credentialForRequest() === null) return;
-    void runProbe();
+    // 防抖：连续键入 URL 只在停顿后探测一次；依赖变化或卸载时清理定时器。
+    const timer = window.setTimeout(() => {
+      autoProbeTimerRef.current = null;
+      void runProbe();
+    }, AUTO_PROBE_DEBOUNCE_MS);
+    autoProbeTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (autoProbeTimerRef.current === timer) autoProbeTimerRef.current = null;
+    };
   }, [isEdit, url, credentialKey]);
 
   async function fetchModels() {

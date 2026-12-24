@@ -124,4 +124,43 @@ describe("WebhooksPage", () => {
       secret: "whsec_new",
     });
   });
+
+  it("renders every supported event type and preserves existing subscriptions", async () => {
+    listState.webhooks = [
+      { ...maskedWebhook, event_types: ["request.completed", "guardrail.error", "alert.triggered"] },
+    ];
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit webhook" });
+    const supported = [
+      "request.completed",
+      "quota.exceeded",
+      "quota.soft_exceeded",
+      "key.disabled",
+      "key.expired",
+      "guardrail.blocked",
+      "guardrail.flagged",
+      "guardrail.error",
+      "alert.triggered",
+      "alert.resolved",
+    ];
+    for (const type of supported) {
+      expect(within(dialog).getByRole("checkbox", { name: type })).toBeTruthy();
+    }
+    expect((within(dialog).getByRole("checkbox", { name: "guardrail.error" }) as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByRole("checkbox", { name: "alert.resolved" }) as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "alert.resolved" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(vi.mocked(api).mock.calls.some(([path, init]) => path === "/admin/webhooks/7" && init?.method === "PUT")).toBe(
+        true,
+      ),
+    );
+    const putCall = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/webhooks/7" && init?.method === "PUT");
+    const sent = JSON.parse(String(putCall?.[1]?.body ?? "{}")) as Record<string, unknown>;
+    expect(sent.event_types).toEqual(["request.completed", "guardrail.error", "alert.triggered", "alert.resolved"]);
+  });
 });
