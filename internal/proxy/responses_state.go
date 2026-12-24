@@ -38,6 +38,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"aigate/internal/httpx"
 	"aigate/internal/model"
@@ -331,6 +332,10 @@ func responsesUsageFields(resp map[string]any) (input, output, total, reasoning 
 	return input, output, total, reasoning
 }
 
+// responsesPersistTimeout 是终态会话状态落库的超时上限：落库发生在终态事件写出之后，
+// 不能依赖请求 ctx（客户端收到终态后立即断开时请求 ctx 会被取消）。
+const responsesPersistTimeout = 5 * time.Second
+
 // persistResponsesState 落一行已完成（或已完成但被截断）的会话状态。
 //
 // 失败只记 Error 日志、不回给调用方：此时响应的正文已经写出（甚至在流式路径上早已落盘），
@@ -369,7 +374,10 @@ func (h *Handler) persistResponsesState(
 		TotalTokens:        totalTokens,
 		ReasoningTokens:    reasoningTokens,
 	}
-	err = h.store.CreateResponseState(ctx, row)
+	// 脱离请求取消但保留 trace 等上下文值：客户端收到终态后立即断开不应丢掉本轮状态。
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), responsesPersistTimeout)
+	defer cancel()
+	err = h.store.CreateResponseState(persistCtx, row)
 	switch {
 	case err == nil:
 	case errors.Is(err, gorm.ErrDuplicatedKey):

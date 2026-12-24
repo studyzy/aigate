@@ -46,3 +46,7 @@ const (
 	msgInvalidDecisionInput  = "invalid decisions request: %s"
 	msgInvalidSystemOneInput = "invalid system one request: %s"
 )
+
+// msgUpstreamStreamReadError 是上游流读取中断时返回给客户端的固定文案。
+// 原始 err 可能包含上游地址等内部细节，只允许记录到服务端日志。
+const msgUpstreamStreamReadError = "upstream stream read error"

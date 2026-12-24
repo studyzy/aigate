@@ -665,7 +665,8 @@ func (h *Handler) forwardViaChatConversion(
 			// 上游中途失败：先丢弃 sink 已缓冲的半截 SSE，再让翻译器补收尾事件
 			// （两者都是内层既有语义，不改动 committed 判据）。
 			abortGuardrailSink(w, err)
-			tw.Abort("upstream stream read error: " + err.Error())
+			// 中断原因用固定英文文案：原始 err 可能含上游地址等内部细节，只保留上面的服务端日志。
+			tw.Abort(msgUpstreamStreamReadError)
 			return attemptOutcome{committed: true}
 		}
 		// 回退 502 的依据是「上游状态码异常」，不是 Wrote() 为假：

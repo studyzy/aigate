@@ -277,11 +277,12 @@ func (h *Handler) runMessagesStream(
 	cleanMessagesHistory(reqBody)
 	opts := messagesConvertOptions{upstreamModel: resolved.ModelID, compat: compat}
 	// 首字节前的重试统一交给 provider 层（L1）：ctx 里的重试预算来自 compat_options.max_retries。
-	// 本层只保留两条**语义性**重试：思考签名失效（丢弃历史思考块再试一次）与
-	// 「上游在产出内容前断流」（换一次连接），两者都不属于可用性问题。
+	// 本层另保留两条**语义性**重试：思考签名失效（丢弃历史思考块再试一次）与
+	// 「上游在产出内容前断流」（同样受 compat.max_retries 约束，耗尽后补发 response.failed）。
 	ctx = provider.WithRetryBudget(ctx, compat.MaxRetries)
 	clientStreaming, _ := reqBody["stream"].(bool)
 	signatureRetried := false
+	earlyEOFRetries := 0
 	for {
 		conversion, err := convertResponsesToMessages(reqBody, opts)
 		if err != nil {
@@ -335,8 +336,10 @@ func (h *Handler) runMessagesStream(
 			outcome = attemptHealthOutcome(http.StatusOK, nil, true, ctx)
 		}
 		am.finish(outcome)
-		if retry && ctx.Err() == nil && sleepCtx(ctx, time.Second) {
-			slog.Warn("messages upstream stream broke before content, retrying", "model", resolved.ModelID)
+		if retry && ctx.Err() == nil && earlyEOFRetries < compat.MaxRetries && sleepCtx(ctx, time.Second) {
+			earlyEOFRetries++
+			slog.Warn("messages upstream stream broke before content, retrying",
+				"model", resolved.ModelID, "attempt", earlyEOFRetries, "max_retries", compat.MaxRetries)
 			continue
 		}
 		if retry {
@@ -425,7 +428,9 @@ func (h *Handler) pumpMessagesStream(
 	case ctx.Err() != nil:
 		message = "request cancelled"
 	case scanner.Err() != nil:
-		message = "upstream stream read error: " + scanner.Err().Error()
+		// 原始读错误可能包含上游地址等内部细节，只写服务端日志，客户端只看到固定文案。
+		slog.Error("messages upstream stream read error", "error", scanner.Err(), "response_id", conv.responseID)
+		message = msgUpstreamStreamReadError
 	}
 	emit(conv.interrupt(message))
 	return false
