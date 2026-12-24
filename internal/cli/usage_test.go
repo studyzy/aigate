@@ -150,6 +150,12 @@ func TestQueryFlags(t *testing.T) {
 			wantQuery: "service_model_id=9",
 		},
 		{
+			name:      "usage summary includes descendants",
+			args:      []string{"usage", "summary", "--group-id", "3", "--include-descendants", "true"},
+			wantPath:  "/admin/usage/summary",
+			wantQuery: "group_id=3&include_descendants=true",
+		},
+		{
 			name:      "usage group-tree",
 			args:      []string{"usage", "group-tree", "--start", "2026-01-01", "--end", "2026-01-31"},
 			wantPath:  "/admin/usage/group-tree",

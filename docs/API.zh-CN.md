@@ -2016,6 +2016,24 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 
 响应 `200 OK` —— 单个分组对象；不存在时 `404 group not found`。
 
+#### GET /admin/user-groups/{id}/quota
+
+按该分组自身 `global_token_quota_rules` 逐条返回实时规则窗口：`usages[]` 的用量取自该分组
+整棵子树（含自身与全部子代分组）在 `llm_usage_logs` 中的实时聚合，字段口径与 §4.2 的规则视图
+一致。本视图只覆盖组共享预算，不含成员默认规则（`token_quota_rules`）及其它档位。未配置共享
+预算或规则为空数组时返回 `usages: []`。id 非法返回 `400 invalid group id`；分组不存在或已
+删除返回 `404 group not found`。
+
+```json
+{
+  "group_id": 1,
+  "usages": [
+    {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "30",
+     "active": true, "period_start": 1775088000, "period_end": 1775174400}
+  ]
+}
+```
+
 #### PUT /admin/user-groups/{id}
 
 局部更新。
@@ -2054,6 +2072,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 | `group_by` | string | `date`（默认）、`model`、`key`、`user` 或 `group`。 |
 | `start` / `end` | string | `YYYY-MM-DD`，按业务时区解释；`end` 含当日整天。 |
 | `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | integer | 可选过滤。`provider_model_id` 是实际转发到的上游模型；`service_model_id` 是请求命中的下游服务模型。 |
+| `include_descendants` | boolean | 仅对 `group_id` 有意义：为 `true` 时 `group_id` 匹配该分组的整棵子树（含自身与全部后代），缺省 `false` 维持仅匹配单个分组。为真却缺少 `group_id` 返回 `400 include_descendants requires group_id`；非布尔值返回 `400 invalid include_descendants`。 |
 
 ```json
 {

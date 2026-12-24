@@ -2131,6 +2131,27 @@ Response `201 Created` — a group object.
 
 Response `200 OK` — a single group object. `404 group not found` when absent.
 
+#### GET /admin/user-groups/{id}/quota
+
+Per-rule live view of the group's own `global_token_quota_rules`: usage is aggregated in real time
+from `llm_usage_logs` across the whole subtree rooted at the group (the group itself plus all its
+descendants). This view covers only the shared group budget; member default rules
+(`token_quota_rules`) and the other tiers are not included. An unconfigured shared budget or an
+empty rule list returns `usages: []`. A malformed id returns `400 invalid group id`; a missing or
+deleted group returns `404 group not found`.
+
+Each `usages[]` entry has the same `RuleUsage` shape as the per-rule view in §4.2:
+
+```json
+{
+  "group_id": 1,
+  "usages": [
+    {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "30",
+     "active": true, "period_start": 1775088000, "period_end": 1775174400}
+  ]
+}
+```
+
 #### PUT /admin/user-groups/{id}
 
 Partial update.
@@ -2170,6 +2191,7 @@ Aggregated token usage. Query parameters:
 | `group_by` | string | `date` (default), `model`, `key`, `user`, or `group`. |
 | `start` / `end` | string | `YYYY-MM-DD`, interpreted in the business timezone; `end` includes the whole day. |
 | `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | integer | Optional filters. `provider_model_id` is the upstream model that served the request; `service_model_id` is the downstream service model the request resolved to. |
+| `include_descendants` | boolean | Only meaningful with `group_id`: when `true`, `group_id` matches that group's whole subtree (the group itself plus all descendants) instead of the single group. Default `false`. `true` without `group_id` returns `400 include_descendants requires group_id`; a non-boolean value returns `400 invalid include_descendants`. |
 
 ```json
 {
