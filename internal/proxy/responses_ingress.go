@@ -113,15 +113,15 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	respBody, err := h.readRequestBody(r)
 	if err != nil {
 		if errors.Is(err, httpx.ErrBodyTooLarge) {
-			httpx.WriteError(w, http.StatusRequestEntityTooLarge, msgBodyTooLarge)
+			writeResponsesError(w, http.StatusRequestEntityTooLarge, msgBodyTooLarge)
 			return
 		}
-		httpx.WriteError(w, http.StatusBadRequest, msgReadRequestBody)
+		writeResponsesError(w, http.StatusBadRequest, msgReadRequestBody)
 		return
 	}
 	var reqBody map[string]any
 	if err := json.Unmarshal(respBody, &reqBody); err != nil || reqBody == nil {
-		httpx.WriteError(w, http.StatusBadRequest, msgInvalidJSON)
+		writeResponsesError(w, http.StatusBadRequest, msgInvalidJSON)
 		return
 	}
 	requestedModel := extractRequestedModel(reqBody)
@@ -216,6 +216,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 	sink := newGuardrailSink(w, h.guardrails, pre)
 	sink.ctx = r.Context()
+	sink.writeError = writeResponsesGuardrailError
 	sink.SetDetokenizer(h.guardrails.DetokenizerFor(r.Context(), pre, preProducedTokens))
 	h.forwardResponsesWithFallback(sink, r, key, resolved, reqBody, requestedModel, isStream, start, state, KindChat, model.ModelTypeResponses)
 	_ = sink.Commit(newResponsesResponseSurface)
@@ -278,7 +279,7 @@ func (h *Handler) runResponsesPreCall(
 		if writeOutcome {
 			setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
 		}
-		writeGuardrailError(w, status, guardrailErrorDetail{
+		writeResponsesGuardrailError(w, status, guardrailErrorDetail{
 			Type: typ, Message: message, Stage: string(guardrail.EventPreCall),
 		})
 		// 被 pre_call 拦截的请求不记主请求用量（§5.7）：未产生上游调用。
@@ -292,7 +293,7 @@ func (h *Handler) runResponsesPreCall(
 	}
 
 	if dec != nil && dec.Action == guardrail.ActionBlock {
-		writeGuardrailError(w, http.StatusBadRequest, guardrailErrorDetail{
+		writeResponsesGuardrailError(w, http.StatusBadRequest, guardrailErrorDetail{
 			Type:          guardrailViolationType,
 			Message:       guardrailBlockedMessage(dec),
 			GuardrailName: firstGuardrailName(dec),
@@ -317,7 +318,7 @@ func (h *Handler) runResponsesPreCall(
 			model:         meta.Model,
 			errorType:     errorTypeEvaluateFailed,
 		})
-		writeGuardrailError(w, http.StatusServiceUnavailable, guardrailErrorDetail{
+		writeResponsesGuardrailError(w, http.StatusServiceUnavailable, guardrailErrorDetail{
 			Type:          guardrailUnavailableType,
 			Message:       msgGuardrailUnavailable,
 			GuardrailName: firstGuardrailName(dec),
@@ -338,7 +339,7 @@ func (h *Handler) runResponsesPreCall(
 			if writeOutcome {
 				setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
 			}
-			writeGuardrailError(w, http.StatusInternalServerError, guardrailErrorDetail{
+			writeResponsesGuardrailError(w, http.StatusInternalServerError, guardrailErrorDetail{
 				Type: "error", Message: msgGuardrailRewriteError, Stage: string(guardrail.EventPreCall),
 			})
 			return guardrail.Meta{}, 0, false
@@ -385,7 +386,7 @@ func (h *Handler) forwardResponsesWithFallback(
 				h.writeRateLimitExceeded(w, r, msgUpstreamRateLimit, sel.effectiveRetryAfter())
 				return
 			}
-			httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+			writeResponsesError(w, http.StatusBadGateway, msgUpstreamConnect)
 			return
 		}
 		sel.attempted = true
@@ -434,7 +435,7 @@ func (h *Handler) forwardResponsesWithFallback(
 		if outcome.err != nil && !outcome.committed {
 			// 链已用尽且尚未写出任何字节：回写 502。细节只进日志，不回显内网地址/拓扑。
 			abortGuardrailSink(w, outcome.err)
-			httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+			writeResponsesError(w, http.StatusBadGateway, msgUpstreamConnect)
 		}
 		// 上游流中途失败（已写出字节）：缓冲由 sink 丢弃，内层照常按 committed 收尾。
 		if outcome.err != nil && outcome.committed {
@@ -479,7 +480,7 @@ func (h *Handler) startResponsesBackground(
 ) {
 	respID := newResponsesID()
 	if respID == "" {
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
 	if requestedModel == "" {
@@ -503,7 +504,7 @@ func (h *Handler) startResponsesBackground(
 	}
 	if err := h.startResponseBackground(bg); err != nil {
 		slog.Error("create background response state failed", "error", err, "model", resolved.ModelID)
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
 	// 后台任务使用脱离请求链的 ctx，请求日志行在 handler 返回时提交，
@@ -562,14 +563,14 @@ func (h *Handler) forwardViaChatConversion(
 ) attemptOutcome {
 	respID := newResponsesID()
 	if respID == "" {
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
 	// 每请求的归一化上下文：身份字段取自网关，回显字段取自客户端原始请求体。
 	meta := newResponsesMeta(reqBody, respID, requestedModel, state.store)
 	chatBody, tools, err := marshalResponsesChatBody(reqBody)
 	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, responsesConversionMessage(err))
+		writeResponsesError(w, http.StatusBadRequest, responsesConversionMessage(err))
 		return attemptOutcome{committed: true}
 	}
 	// 兜底压制（**不要当成冗余删掉**）：
@@ -584,7 +585,7 @@ func (h *Handler) forwardViaChatConversion(
 	chatBody["model"] = resolved.ModelID
 	body, err := json.Marshal(chatBody)
 	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, msgInvalidJSON)
+		writeResponsesError(w, http.StatusInternalServerError, msgInvalidJSON)
 		return attemptOutcome{committed: true}
 	}
 
@@ -594,7 +595,7 @@ func (h *Handler) forwardViaChatConversion(
 	if isStream {
 		flusher, ok := w.(http.Flusher)
 		if !ok {
-			httpx.WriteError(w, http.StatusInternalServerError, msgStreamNotSupported)
+			writeResponsesError(w, http.StatusInternalServerError, msgStreamNotSupported)
 			return attemptOutcome{committed: true}
 		}
 		tw := &responsesTranslationWriter{
@@ -666,7 +667,7 @@ func (h *Handler) forwardViaChatConversion(
 			// 调用方就永远看不到真实原因（配额耗尽 / max_tokens 超限 / 参数非法）。
 			// 已经落盘过 body 直接返回；上游没给 body 时才兜底合成一个 JSON 错误体。
 			if !tw.BaseWrote() {
-				httpx.WriteError(w, statusCode, upstreamStatusMessage(statusCode))
+				writeResponsesError(w, statusCode, upstreamStatusMessage(statusCode))
 			}
 			return attemptOutcome{committed: true}
 		}
@@ -709,7 +710,7 @@ func (h *Handler) forwardViaChatConversion(
 		upstreamBody := []byte(upstreamStatusMessage(statusCode))
 		if result != nil && len(result.Body) > 0 {
 			upstreamBody = result.Body
-		} else if encoded, encodeErr := json.Marshal(openAIErrorBody(upstreamStatusMessage(statusCode), statusCode)); encodeErr == nil {
+		} else if encoded, encodeErr := json.Marshal(responsesUpstreamErrorBody(statusCode)); encodeErr == nil {
 			upstreamBody = encoded
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -722,7 +723,7 @@ func (h *Handler) forwardViaChatConversion(
 	if err != nil {
 		h.logUsageDeferred(ctx, w, key, resolved, completionResultUsage(result), http.StatusBadGateway, start)
 		slog.Error("chat to responses conversion failed", "error", err, "model", resolved.ModelID)
-		httpx.WriteError(w, http.StatusBadGateway, msgResponsesInvalidUpstream)
+		writeResponsesError(w, http.StatusBadGateway, msgResponsesInvalidUpstream)
 		return attemptOutcome{committed: true}
 	}
 	// 回显 store 并落库（响应已完整构造，落库失败不影响本次回包）。
@@ -788,16 +789,10 @@ func (h *Handler) persistResponsesStream(
 	h.persistResponsesStreamState(r.Context(), key, respID, state, requestedModel, items, terminal)
 }
 
-// openAIErrorBody 构造 OpenAI 风格的错误体 {"error":{"message","type","code"}}，
-// 与 httpx.WriteError 的结构一致，用于需要自行控制状态码/落盘的场景。
-func openAIErrorBody(message string, statusCode int) map[string]any {
-	return map[string]any{
-		"error": map[string]any{
-			"message": message,
-			"type":    "upstream_error",
-			"code":    statusCode,
-		},
-	}
+// responsesUpstreamErrorBody 在无法采用上游原始错误体时兜底合成 Responses 错误信封：
+// type=upstream_error，param/code 为 null（不输出数字 code）。
+func responsesUpstreamErrorBody(statusCode int) map[string]any {
+	return responsesErrorBody("upstream_error", upstreamStatusMessage(statusCode), nil, nil, nil)
 }
 
 // marshalResponsesChatBody 把（已压制的）Responses 请求体转成 chat 请求体。
@@ -880,12 +875,12 @@ func (h *Handler) forwardResponsesPassthrough(
 	outBody, err := json.Marshal(buildResponsesPassthroughBody(reqBody, resolved.ModelID))
 	if err != nil {
 		slog.Error("responses passthrough body rewrite failed", "error", err, "model", resolved.ModelID)
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
 	respID := newResponsesID()
 	if respID == "" {
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
 	// 每请求的归一化上下文：身份字段（id/model/store/created_at）取网关口径，
@@ -923,7 +918,7 @@ func (h *Handler) forwardResponsesPassthrough(
 		outcome = attemptHealthOutcome(resp.StatusCode, readErr, readErr == nil, ctx)
 		if readErr != nil {
 			slog.Error("read responses upstream response failed", "error", readErr, "model", resolved.ModelID)
-			httpx.WriteError(w, http.StatusBadGateway, msgResponsesInvalidUpstream)
+			writeResponsesError(w, http.StatusBadGateway, msgResponsesInvalidUpstream)
 			return attemptOutcome{committed: true}
 		}
 		if resp.StatusCode < http.StatusBadRequest {
@@ -946,7 +941,7 @@ func (h *Handler) forwardResponsesPassthrough(
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		outcome = routemetrics.OutcomeNeutral
-		httpx.WriteError(w, http.StatusInternalServerError, msgStreamNotSupported)
+		writeResponsesError(w, http.StatusInternalServerError, msgStreamNotSupported)
 		return attemptOutcome{committed: true}
 	}
 	w.Header().Set("Content-Type", "text/event-stream")

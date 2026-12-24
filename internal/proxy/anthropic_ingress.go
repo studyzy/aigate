@@ -177,18 +177,23 @@ func isAnthropicIngressRoute(r *http.Request) bool {
 	return r.URL.Path == anthropicMessagesPath
 }
 
-// writeIngressError 按当前路由写出错误：/v1/messages 用 Anthropic 风格，其余沿用统一错误体。
-// 与 /v1/chat/completions 的既有行为保持一致（该路由走 httpx.WriteError 分支）。
+// writeIngressError 按当前路由写出错误：/v1/messages 用 Anthropic 风格，Responses 路由用
+// Responses 官方错误信封，其余沿用统一错误体（与 /v1/chat/completions 既有行为一致）。
 func (h *Handler) writeIngressError(w http.ResponseWriter, r *http.Request, status int, message string) {
 	if isAnthropicIngressRoute(r) {
 		writeAnthropicError(w, status, anthropicErrorKindForStatus(status), message)
+		return
+	}
+	if isResponsesIngressRoute(r) {
+		writeResponsesError(w, status, message)
 		return
 	}
 	httpx.WriteError(w, status, message)
 }
 
 // writeIngressQuotaExceeded 写出配额超限响应：/v1/messages 用 Anthropic 风格（rate_limit_error），
-// 其余沿用既有 OpenAI 风格错误体；两条分支都带 Retry-After 头与配置的状态码。
+// Responses 路由用 Responses 错误信封（保留 unit/currency 扩展），其余沿用既有 OpenAI 风格错误体；
+// 各分支都带 Retry-After 头与配置的状态码。
 // 响应后发出 quota.exceeded 事件（key/resolved 提供事件维度字段）。
 func (h *Handler) writeIngressQuotaExceeded(
 	w http.ResponseWriter,
@@ -197,6 +202,12 @@ func (h *Handler) writeIngressQuotaExceeded(
 	resolved *model.Resolved,
 	st quota.Status,
 ) {
+	if isResponsesIngressRoute(r) {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(st.RetryAfter)))
+		writeResponsesErrorDetail(w, h.quotaExceededStatus, "", quotaExceededMessage(st), responsesQuotaExtras(st))
+		emitQuotaExceeded(key, resolved, st)
+		return
+	}
 	if !isAnthropicIngressRoute(r) {
 		h.writeQuotaExceeded(w, key, resolved, st)
 		return

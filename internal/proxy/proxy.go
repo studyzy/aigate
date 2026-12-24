@@ -1113,17 +1113,7 @@ func (h *Handler) writeQuotaExceeded(
 	resolved *model.Resolved,
 	st quota.Status,
 ) {
-	msg := msgUserQuotaExceeded
-	switch st.Kind {
-	case "global":
-		msg = msgGlobalQuotaExceeded
-	case "group":
-		msg = msgGroupQuotaExceeded
-	case "model":
-		msg = msgModelQuotaExceeded
-	case "key":
-		msg = msgKeyQuotaExceeded
-	}
+	msg := quotaExceededMessage(st)
 	unit := st.Unit
 	if unit == "" {
 		unit = quota.UnitToken
@@ -1135,6 +1125,22 @@ func (h *Handler) writeQuotaExceeded(
 		Currency: st.Currency,
 	})
 	emitQuotaExceeded(key, resolved, st)
+}
+
+// quotaExceededMessage 按命中的配额维度给出对外英文文案。
+func quotaExceededMessage(st quota.Status) string {
+	switch st.Kind {
+	case "global":
+		return msgGlobalQuotaExceeded
+	case "group":
+		return msgGroupQuotaExceeded
+	case "model":
+		return msgModelQuotaExceeded
+	case "key":
+		return msgKeyQuotaExceeded
+	default:
+		return msgUserQuotaExceeded
+	}
 }
 
 // emitQuotaExceeded 发出 quota.exceeded 事件。
@@ -1173,16 +1179,16 @@ func retryAfterSeconds(d time.Duration) int {
 func (h *Handler) authKey(w http.ResponseWriter, r *http.Request) *model.APIKey {
 	token := extractBearerToken(r)
 	if token == "" {
-		httpx.WriteError(w, http.StatusUnauthorized, msgMissingAPIKey)
+		h.writeIngressError(w, r, http.StatusUnauthorized, msgMissingAPIKey)
 		return nil
 	}
 	key, err := h.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
 	if err != nil || !key.Enabled {
-		httpx.WriteError(w, http.StatusUnauthorized, msgInvalidAPIKey)
+		h.writeIngressError(w, r, http.StatusUnauthorized, msgInvalidAPIKey)
 		return nil
 	}
 	if rejectExpiredKey(r.Context(), h.store, key, time.Now()) {
-		httpx.WriteError(w, http.StatusUnauthorized, msgInvalidAPIKey)
+		h.writeIngressError(w, r, http.StatusUnauthorized, msgInvalidAPIKey)
 		return nil
 	}
 	return key

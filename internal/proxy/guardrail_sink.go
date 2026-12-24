@@ -87,8 +87,8 @@ type guardrailSink struct {
 	// acc 按写出路径累积 SSE 文本；off 与 eng=nil 时为 nil。
 	acc *guardrail.StreamAccumulator
 
-	// writeError 是可选的错误体写出通道（Anthropic 入口需要自己的错误形态）；
-	// nil 时用 writeGuardrailError（OpenAI 风格 httpx.ErrorBody）。
+	// writeError 是可选的错误体写出通道（Responses 入口写入自己的错误信封，
+	// chat 入口用 nil 走 writeGuardrailError）；nil 时用 writeGuardrailError（OpenAI 风格 httpx.ErrorBody）。
 	writeError func(http.ResponseWriter, int, guardrailErrorDetail)
 
 	statusCode  int  // 内层写出的状态码（WriteHeader 记录，未写时为 0）
@@ -663,7 +663,7 @@ func (s *guardrailSink) fail(status int, typ, message string) {
 	s.headerSent = true
 }
 
-// writeErrorResponse 走可选的错误体通道（Anthropic 入口要自己的错误形态）。
+// writeErrorResponse 走可选的错误体写出通道（Responses 入口写入自己的错误信封）。
 func (s *guardrailSink) writeErrorResponse(status int, d guardrailErrorDetail) {
 	if s.writeError != nil {
 		s.writeError(s.w, status, d)

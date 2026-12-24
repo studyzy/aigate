@@ -34,7 +34,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/httpx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
 	"aigate/internal/routemetrics"
@@ -89,14 +88,14 @@ func (h *Handler) forwardViaMessages(
 ) attemptOutcome {
 	respID := newResponsesID()
 	if respID == "" {
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
 	var flusher http.Flusher
 	if isStream {
 		f, ok := w.(http.Flusher)
 		if !ok {
-			httpx.WriteError(w, http.StatusInternalServerError, msgStreamNotSupported)
+			writeResponsesError(w, http.StatusInternalServerError, msgStreamNotSupported)
 			return attemptOutcome{committed: true}
 		}
 		flusher = f
@@ -122,7 +121,7 @@ func (h *Handler) forwardViaMessages(
 		upstreamHeaders(r, resolved), sink)
 	switch {
 	case run.convertErr != nil:
-		httpx.WriteError(w, http.StatusBadRequest, run.convertErr.Error())
+		writeResponsesError(w, http.StatusBadRequest, run.convertErr.Error())
 		return attemptOutcome{committed: true}
 	case run.connectErr != nil:
 		slog.Error("messages upstream connect error", "error", run.connectErr, "model", resolved.ModelID)
@@ -132,7 +131,7 @@ func (h *Handler) forwardViaMessages(
 			return attemptOutcome{failure: &failure, err: run.connectErr}
 		}
 		h.logUsage(ctx, key, resolved, nil, http.StatusBadGateway, start)
-		httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+		writeResponsesError(w, http.StatusBadGateway, msgUpstreamConnect)
 		return attemptOutcome{committed: true}
 	case run.upstreamErr != nil:
 		failure := upstreamFailure{
@@ -161,7 +160,7 @@ func (h *Handler) forwardViaMessages(
 	}
 	body, err := json.Marshal(conv.terminal)
 	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -182,7 +181,7 @@ func (h *Handler) writeMessagesUpstreamError(w http.ResponseWriter, run *message
 	}
 	body := upstream.body
 	if len(body) == 0 || !json.Valid(body) {
-		if encoded, err := json.Marshal(openAIErrorBody(upstreamStatusMessage(upstream.status), upstream.status)); err == nil {
+		if encoded, err := json.Marshal(responsesUpstreamErrorBody(upstream.status)); err == nil {
 			body = encoded
 		}
 	}

@@ -79,6 +79,55 @@ func decodeResponsesBody(t *testing.T, body string) map[string]any {
 	return out
 }
 
+// assertResponsesErrorEnvelope 断言 Responses 路由本地错误体符合官方 Error schema：
+// error.message 为指定文案，error.type 为非空字符串，error.param / error.code 必须存在
+// 且为 string 或 null（不接受数字 code）。返回 error 对象供扩展字段断言。
+func assertResponsesErrorEnvelope(t *testing.T, body string, wantMessage string) map[string]any {
+	t.Helper()
+	var payload struct {
+		Error map[string]any `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("decode error body %q: %v", body, err)
+	}
+	errObj := payload.Error
+	if errObj == nil {
+		t.Fatalf("error body missing error object: %q", body)
+	}
+	if wantMessage != "" {
+		if msg, _ := errObj["message"].(string); msg != wantMessage {
+			t.Fatalf("error.message = %v, want %q (body=%s)", errObj["message"], wantMessage, body)
+		}
+	} else if msg, _ := errObj["message"].(string); msg == "" {
+		t.Fatalf("error.message = %v, want non-empty string (body=%s)", errObj["message"], body)
+	}
+	if typ, _ := errObj["type"].(string); typ == "" {
+		t.Fatalf("error.type = %v, want non-empty string (body=%s)", errObj["type"], body)
+	}
+	for _, field := range []string{"param", "code"} {
+		v, ok := errObj[field]
+		if !ok {
+			t.Fatalf("error.%s missing (body=%s)", field, body)
+		}
+		if v == nil {
+			continue
+		}
+		if _, ok := v.(string); !ok {
+			t.Fatalf("error.%s = %v (%T), want string or null (body=%s)", field, v, v, body)
+		}
+	}
+	return errObj
+}
+
+// assertResponsesError 读取响应并断言状态码与 Responses 错误信封，返回 error 对象。
+func assertResponsesError(t *testing.T, resp *http.Response, wantStatus int, wantMessage string) map[string]any {
+	t.Helper()
+	if resp.StatusCode != wantStatus {
+		t.Fatalf("status = %d, want %d (body=%s)", resp.StatusCode, wantStatus, readBody(t, resp))
+	}
+	return assertResponsesErrorEnvelope(t, readBody(t, resp), wantMessage)
+}
+
 // responsesText 取出 output[0].content[0].text。
 func responsesText(t *testing.T, resp map[string]any) string {
 	t.Helper()
@@ -336,12 +385,15 @@ func TestResponsesIngress_MissingAPIKey(t *testing.T) {
 
 	t.Run("no Authorization header", func(t *testing.T) {
 		resp := e.postResponses(t, "", `{"model":"mock-a","input":"hi"}`)
-		assertErrorResponse(t, resp, http.StatusUnauthorized, "missing API key")
+		errObj := assertResponsesError(t, resp, http.StatusUnauthorized, "missing API key")
+		if errObj["type"] != "authentication_error" {
+			t.Fatalf("error.type = %v, want authentication_error", errObj["type"])
+		}
 	})
 
 	t.Run("unknown token", func(t *testing.T) {
 		resp := e.postResponses(t, "sk-does-not-exist", `{"model":"mock-a","input":"hi"}`)
-		assertErrorResponse(t, resp, http.StatusUnauthorized, "invalid API key")
+		assertResponsesError(t, resp, http.StatusUnauthorized, "invalid API key")
 	})
 
 	t.Run("valid token reaches upstream", func(t *testing.T) {
@@ -380,7 +432,13 @@ func TestResponsesIngress_QuotaExceeded(t *testing.T) {
 	}
 
 	resp := e.postResponses(t, token, `{"model":"quota-m","input":"hi"}`)
-	assertErrorResponse(t, resp, http.StatusTooManyRequests, "Key token quota exceeded")
+	errObj := assertResponsesError(t, resp, http.StatusTooManyRequests, "Key token quota exceeded")
+	if errObj["type"] != "rate_limit_error" {
+		t.Fatalf("error.type = %v, want rate_limit_error", errObj["type"])
+	}
+	if errObj["unit"] != "token" {
+		t.Fatalf("error.unit = %v, want token", errObj["unit"])
+	}
 	secs, err := strconv.Atoi(resp.Header.Get("Retry-After"))
 	if err != nil || secs <= 0 {
 		t.Fatalf("Retry-After = %q, want a positive integer number of seconds", resp.Header.Get("Retry-After"))
@@ -388,6 +446,73 @@ func TestResponsesIngress_QuotaExceeded(t *testing.T) {
 	if e.rec.Calls() != 0 {
 		t.Fatalf("quota-exceeded request must not reach upstream, got %d calls", e.rec.Calls())
 	}
+}
+
+// TestResponsesErrors_LocalEnvelopes 断言 Responses 路由各类本地错误统一为官方 Error schema
+// （message/type 为 string，param/code 为 string|null，不再出现数字 code）；同时确认
+// /v1/chat/completions 的旧信封不变（回归）。
+func TestResponsesErrors_LocalEnvelopes(t *testing.T) {
+	newFixture := func(t *testing.T) (*env, string) {
+		t.Helper()
+		e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
+		m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+		return e, token
+	}
+
+	t.Run("400 invalid JSON", func(t *testing.T) {
+		e, token := newFixture(t)
+		resp := e.postResponses(t, token, `{"model":`)
+		assertResponsesError(t, resp, http.StatusBadRequest, "invalid json body")
+	})
+
+	t.Run("400 unknown model", func(t *testing.T) {
+		e, token := newFixture(t)
+		resp := e.postResponses(t, token, `{"model":"no-such-model","input":"hi"}`)
+		errObj := assertResponsesError(t, resp, http.StatusBadRequest, "unknown model")
+		if errObj["type"] != "invalid_request_error" {
+			t.Fatalf("error.type = %v, want invalid_request_error", errObj["type"])
+		}
+	})
+
+	t.Run("413 request body too large", func(t *testing.T) {
+		e, token := newFixture(t)
+		e.handler.SetMaxRequestBodyBytes(8)
+		resp := e.postResponses(t, token, `{"model":"mock-a","input":"hi"}`)
+		errObj := assertResponsesError(t, resp, http.StatusRequestEntityTooLarge, "request body too large")
+		if errObj["type"] != "invalid_request_error" {
+			t.Fatalf("error.type = %v, want invalid_request_error", errObj["type"])
+		}
+	})
+
+	t.Run("404 lifecycle not found", func(t *testing.T) {
+		e, token := newFixture(t)
+		missing := "resp_" + strings.Repeat("0", 32)
+		resp := e.getResponse(t, token, missing)
+		assertResponsesError(t, resp, http.StatusNotFound, "previous response not found")
+	})
+
+	t.Run("chat completions keeps legacy envelope", func(t *testing.T) {
+		e, token := newFixture(t)
+		resp := e.postChat(t, token, reqWithModel("no-such-model"), nil)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400 (body=%s)", resp.StatusCode, readBody(t, resp))
+		}
+		var eb struct {
+			Error struct {
+				Message string `json:"message"`
+				Type    string `json:"type"`
+				Code    int    `json:"code"`
+				Param   any    `json:"param"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(readBody(t, resp)), &eb); err != nil {
+			t.Fatalf("decode chat error body: %v", err)
+		}
+		if eb.Error.Type != "error" || eb.Error.Code != http.StatusBadRequest || eb.Error.Param != nil {
+			t.Fatalf("chat error envelope changed: %+v", eb.Error)
+		}
+	})
 }
 
 // ---------------------------------------------------------------------------

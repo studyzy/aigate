@@ -626,7 +626,8 @@ func rateLimitMessage(class string, kind ratelimit.Kind) string {
 }
 
 // writeRateLimitExceeded 写恒为 429 的限流响应（不复用 quotaExceededStatus）；
-// /v1/messages 用 Anthropic 错误信封，其余用统一错误体，两者都带 Retry-After。
+// /v1/messages 用 Anthropic 错误信封，Responses 路由用 Responses 错误信封，其余用统一错误体，
+// 三者都带 Retry-After。
 func (h *Handler) writeRateLimitExceeded(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -640,6 +641,10 @@ func (h *Handler) writeRateLimitExceeded(
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	if isAnthropicIngressRoute(r) {
 		writeAnthropicError(w, http.StatusTooManyRequests, kindRateLimitError, message)
+		return
+	}
+	if isResponsesIngressRoute(r) {
+		writeResponsesError(w, http.StatusTooManyRequests, message)
 		return
 	}
 	httpx.WriteErrorDetail(w, http.StatusTooManyRequests, httpx.ErrorDetail{Message: message})

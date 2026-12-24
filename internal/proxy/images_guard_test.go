@@ -82,6 +82,9 @@ func TestImageFamilyGuards(t *testing.T) {
 				if msg := assertAnthropicError(t, resp, http.StatusBadRequest, "invalid_request_error"); msg != "no available upstream model for this model" {
 					t.Fatalf("error.message = %q, want %q", msg, "no available upstream model for this model")
 				}
+			} else if tc.path == "/v1/responses" {
+				assertResponsesError(t, resp, http.StatusBadRequest,
+					"no available upstream model for this model")
 			} else {
 				assertErrorResponse(t, resp, http.StatusBadRequest,
 					"no available upstream model for this model")

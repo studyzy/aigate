@@ -210,7 +210,7 @@ func TestResponseState_StorageDisabledByConfig(t *testing.T) {
 
 	t.Run("explicit store:true is rejected with 400", func(t *testing.T) {
 		resp := e.postResponses(t, token, `{"model":"mock-a","input":"hi","store":true}`)
-		assertErrorResponse(t, resp, http.StatusBadRequest, responsesStorageDisabledMessage)
+		assertResponsesError(t, resp, http.StatusBadRequest, responsesStorageDisabledMessage)
 	})
 
 	t.Run("stateful fields are rejected while disabled", func(t *testing.T) {
@@ -219,7 +219,7 @@ func TestResponseState_StorageDisabledByConfig(t *testing.T) {
 			`{"model":"mock-a","input":"hi","conversation":"conv_1"}`,
 		} {
 			resp := e.postResponses(t, token, body)
-			assertErrorResponse(t, resp, http.StatusBadRequest, responsesStatefulDisabledMessage)
+			assertResponsesError(t, resp, http.StatusBadRequest, responsesStatefulDisabledMessage)
 		}
 	})
 
@@ -251,7 +251,7 @@ func TestResponseState_InvalidStoreRejected(t *testing.T) {
 				`{"model":"mock-a","input":"hi","store":1}`,
 			} {
 				resp := e.postResponses(t, token, body)
-				assertErrorResponse(t, resp, http.StatusBadRequest, invalidStoreMessage)
+				assertResponsesError(t, resp, http.StatusBadRequest, invalidStoreMessage)
 			}
 			if calls := e.rec.Calls(); calls != 0 {
 				t.Fatalf("upstream calls = %d, want 0", calls)
@@ -398,7 +398,7 @@ func TestResponseState_BothIDAndConversationRejected(t *testing.T) {
 
 	resp := e.postResponses(t, token,
 		`{"model":"mock-a","input":"hi","previous_response_id":"resp_x","conversation":"conv_1"}`)
-	assertErrorResponse(t, resp, http.StatusBadRequest, responsesMutuallyExclusiveMessage)
+	assertResponsesError(t, resp, http.StatusBadRequest, responsesMutuallyExclusiveMessage)
 
 	if calls := e.rec.Calls(); calls != 0 {
 		t.Fatalf("upstream calls = %d, want 0 (rejected request must not be forwarded)", calls)
@@ -445,7 +445,7 @@ func TestResponseState_ExpiredIs404(t *testing.T) {
 
 	// previous_response_id 点查已清理的行 → 404。
 	resp := e.postResponses(t, token, `{"model":"mock-a","input":"hi","previous_response_id":"`+firstID+`"}`)
-	assertErrorResponse(t, resp, http.StatusNotFound, responsesNotFoundMessage)
+	assertResponsesError(t, resp, http.StatusNotFound, responsesNotFoundMessage)
 	// 会话没有可用行不等于错误：这是一段新会话，正常放行（本任务不提供建会话端点）。
 	fresh := e.postResponses(t, token, `{"model":"mock-a","input":"hi","conversation":"conv-never-existed"}`)
 	assertStatus(t, fresh, http.StatusOK)

@@ -39,7 +39,6 @@ import (
 	"net/http"
 	"strings"
 
-	"aigate/internal/httpx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
 
@@ -75,7 +74,7 @@ func (h *Handler) prepareResponsesState(
 	if v, exists := reqBody["background"]; exists && v != nil {
 		b, ok := v.(bool)
 		if !ok {
-			httpx.WriteError(w, http.StatusBadRequest, msgResponsesInvalidBackground)
+			writeResponsesError(w, http.StatusBadRequest, msgResponsesInvalidBackground)
 			return nil, false
 		}
 		background = b
@@ -85,7 +84,7 @@ func (h *Handler) prepareResponsesState(
 	if background {
 		if raw, exists := reqBody["store"]; exists && raw != nil {
 			if b, ok := raw.(bool); ok && !b {
-				httpx.WriteError(w, http.StatusBadRequest, msgResponsesBackgroundRequiresStore)
+				writeResponsesError(w, http.StatusBadRequest, msgResponsesBackgroundRequiresStore)
 				return nil, false
 			}
 		}
@@ -98,7 +97,7 @@ func (h *Handler) prepareResponsesState(
 	if hasStore && explicitStore != nil {
 		b, ok := explicitStore.(bool)
 		if !ok {
-			httpx.WriteError(w, http.StatusBadRequest, msgResponsesInvalidStore)
+			writeResponsesError(w, http.StatusBadRequest, msgResponsesInvalidStore)
 			return nil, false
 		}
 		store = b
@@ -114,24 +113,24 @@ func (h *Handler) prepareResponsesState(
 	if !h.allowResponseStorage {
 		if background {
 			// 无存储则结果无处存放，异步流程根本不成立（规格 §5.6 隐私兜底）。
-			httpx.WriteError(w, http.StatusBadRequest, msgResponsesBackgroundDisabled)
+			writeResponsesError(w, http.StatusBadRequest, msgResponsesBackgroundDisabled)
 			return nil, false
 		}
 		if stateful {
-			httpx.WriteError(w, http.StatusBadRequest, msgResponsesStatefulDisabled)
+			writeResponsesError(w, http.StatusBadRequest, msgResponsesStatefulDisabled)
 			return nil, false
 		}
 		// 只有**显式**要求存储才拒绝；缺省的 store 缺省值虽是 true，但那是站点默认，
 		// 不是客户端的显式诉求——这里恰恰是要把站点默认压成 false。
 		if requestedStore {
-			httpx.WriteError(w, http.StatusBadRequest, msgResponsesStorageDisabled)
+			writeResponsesError(w, http.StatusBadRequest, msgResponsesStorageDisabled)
 			return nil, false
 		}
 		return &responsesStatefulInput{store: false}, true
 	}
 	// 两者互斥（OpenAI 语义）；先于任何查库判定，避免把「参数冲突」伪装成 404。
 	if previousID != "" && conversationID != "" {
-		httpx.WriteError(w, http.StatusBadRequest, msgResponsesContinuationConflict)
+		writeResponsesError(w, http.StatusBadRequest, msgResponsesContinuationConflict)
 		return nil, false
 	}
 
@@ -212,14 +211,14 @@ func (h *Handler) loadResponsesParent(
 	case err == nil:
 	case errors.Is(err, model.ErrResponseStateNotFound):
 		if state.previousID != "" {
-			httpx.WriteError(w, http.StatusNotFound, msgResponsesNotFound)
+			writeResponsesError(w, http.StatusNotFound, msgResponsesNotFound)
 			return nil, false
 		}
 		return nil, true // 会话尚无可用行：按新会话处理
 	default:
 		slog.Error("load response state failed", "error", err, "previous_response_id", state.previousID,
 			"conversation", state.conversationID)
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return nil, false
 	}
 
@@ -227,7 +226,7 @@ func (h *Handler) loadResponsesParent(
 	// 日志里也不记录「该行属于谁」，避免运维侧出现可被社工的影子信息。
 	if row.OwnerUserID != key.UserID {
 		slog.Warn("response state owner mismatch", "response_id", row.ID, "api_key_id", key.ID)
-		httpx.WriteError(w, http.StatusNotFound, msgResponsesNotFound)
+		writeResponsesError(w, http.StatusNotFound, msgResponsesNotFound)
 		return nil, false
 	}
 	return row, true
