@@ -103,6 +103,7 @@ func sqliteDSNWithPragmas(dsn string) string {
 // 独立成变量是给 schema 一致性测试用的：它与 sql/init.sql 必须一一对应。
 var autoMigrateModels = []any{
 	&User{},
+	&UserSession{},
 	&AIModel{},
 	&APIKey{},
 	&LLMUsageLog{},
