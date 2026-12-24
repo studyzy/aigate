@@ -12,7 +12,8 @@
 //
 
 // Package agentcontext 按 Agent 身份改写发往上游的提示词上下文。
-// 包内只做请求体级别（map[string]any）的确定性纯函数变换，不访问存储、不依赖 HTTP 层。
+// 提示词变换是请求体级别（map[string]any）的确定性纯函数；Engine 通过只读快照加载策略，
+// 请求路径不访问存储、不依赖 HTTP 层。
 package agentcontext
 
 import (
