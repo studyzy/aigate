@@ -68,6 +68,7 @@ const (
 	auditResourceGuardrail               = "guardrail"
 	auditResourceGuardrailBinding        = "guardrail_binding"
 	auditResourceGuardrailTemplate       = "guardrail_template"
+	auditResourceAgentContextPolicy      = "agent_context_policy"
 	auditResourceImport                  = "import"
 )
 

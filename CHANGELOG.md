@@ -34,6 +34,23 @@ active priorities per router before rebuilding the unique key), then start the n
 
 ### Added
 
+- **Agent context prompt policies.** New `agent_context_policies` table and `/admin/agent-context/policies`
+  admin API (list/create plus detail/update/delete by id) store per-agent or global-default prompt
+  rewrites: `config.prompt.system` (`keep` / `append` / `replace` / `clear`) and
+  `config.prompt.user_message_suffix`. Policies apply in the data plane to
+  `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses` once per request,
+  before routing, token budget estimation, TPM reservation and the guardrail `pre_call` stage; an
+  agent-specific row takes precedence over the global default and `enabled: false` disables
+  rewriting for that agent. `aigatectl agent-context list/create/get/update/delete` wrap the API
+  and the WebUI gains an Agent context page. MySQL upgrades must run
+  `sql/20261224-agent-context-prompts.sql` before upgrading the binary.
+- **Agent context tool filtering.** Policy `config` gains optional `tools.disabled`,
+  `mcp.disabled_servers` and `skills.disabled` lists. Matching tool definitions, paired
+  historical calls/results, MCP server tools and skill catalog markup are trimmed from the
+  upstream request context before routing, token budget estimation, TPM reservation and the
+  guardrail `pre_call` stage; the admin API rejects unknown config sections or fields and blank
+  list entries (`400`), and stores lists deduplicated in first-seen order. Filtering only trims
+  the context sent upstream and never blocks or rejects model calls.
 - **Group hierarchy.** `user_groups` gains `parent_group_id` (`0` = root group). The admin
   group API returns the field; `POST` defaults it to `0` and `PUT` omits it to keep the current
   parent or accepts `0` to root the group. A missing parent, self/descendant parent or deleting

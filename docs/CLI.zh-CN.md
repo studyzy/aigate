@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **123 个端点** 变成 **123 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **128 个端点** 变成 **128 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -79,7 +79,7 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 `--help` 可写为 `-h`。`self` 的两个子组 `usage`、`keys` 需要再取一级动作，因此命令名是
 三个 token（如 `self usage summary`、`self keys list`）。
 
-## 3. 命令总表（123 条）
+## 3. 命令总表（128 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -210,11 +210,16 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 | 121 | `projects delete` | `DELETE /admin/projects/{id}` → DELETE `/admin/projects/{id}` | `aigatectl projects delete --id 1` |
 | 122 | `usage group-tree` | `GET /admin/usage/group-tree` → GET `/admin/usage/group-tree` | `aigatectl usage group-tree --start 2026-01-01 --end 2026-01-31` |
 | 123 | `groups quota` | `GET /admin/user-groups/{id}/quota` → GET `/admin/user-groups/{id}/quota` | `aigatectl groups quota --id 1` |
+| 124 | `agent-context list` | `GET /admin/agent-context/policies` → GET `/admin/agent-context/policies` | `aigatectl agent-context list` |
+| 125 | `agent-context create` | `POST /admin/agent-context/policies` → POST `/admin/agent-context/policies` | `aigatectl agent-context create --data @policy.json` |
+| 126 | `agent-context get` | `GET /admin/agent-context/policies/{id}` → GET `/admin/agent-context/policies/{id}` | `aigatectl agent-context get --id 1` |
+| 127 | `agent-context update` | `PUT /admin/agent-context/policies/{id}` → PUT `/admin/agent-context/policies/{id}` | `aigatectl agent-context update --id 1 --data @policy.json` |
+| 128 | `agent-context delete` | `DELETE /admin/agent-context/policies/{id}` → DELETE `/admin/agent-context/policies/{id}` | `aigatectl agent-context delete --id 1` |
 
 `health` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl metrics`）：
 `health` 不需要任何凭据，`metrics` 使用 admin token；其余命令为
 `<resource> <command>` 两级（`self` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 123 条 HTTP 命令。
+不计入这 128 条 HTTP 命令。
 
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>` 与 `request-logs get --id <id>` 是字符串路径段，`calendar
@@ -353,4 +358,8 @@ cat credential.json | aigatectl credentials create --data -     # 或从 stdin �
   其它命令给出 `--sub-id` 一律本地报错退出 2。
 - `rates list` 必须同时给出 `--from` 与 `--to`；CLI 原样转发，币种合法性由网关校验
   （缺失或格式错误返回 400）。
+- `agent-context create` / `agent-context update` 原样转发 `--data`。策略 `config` 除
+  `prompt` 外还可携带 `tools.disabled`、`mcp.disabled_servers` 与 `skills.disabled`
+  名单，用于从上游上下文裁剪工具定义、成对的历史调用/结果与 skill 标记，不会拦截或
+  拒绝模型调用。
 - 2xx 响应体原样写 stdout（不解析、不重排、不加装饰）；非 2xx 的诊断信息只写 stderr。

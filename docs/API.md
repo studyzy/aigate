@@ -4001,6 +4001,124 @@ same-origin with `card_url`. A duplicate name returns
 `409 agent name already exists`; an invalid path id returns `400 invalid agent id`, a missing Agent
 returns `404 agent not found`, and card discovery failures return `502`.
 
+### 3.17 Agent context prompt policies
+
+Agent context policies rewrite the prompt context sent upstream according to the agent
+identity normalized from the request `User-Agent` (`agentua.Parse`, e.g. `codex`, `dsh`,
+`codebuddy-code`). A policy with `agent: ""` is the global default. Policies apply on the data
+plane to `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses`, once per
+request and before model routing, token budget estimation, TPM reservation and the guardrail
+`pre_call` stage — so injected text is visible to guardrails. All routes below require the
+admin token (`auth.RequireAdmin`). Writes persist first and then synchronously reload the
+engine snapshot on the current instance; other instances converge within the 30 s snapshot
+TTL.
+
+Matching priority: when an agent-specific row exists for the normalized identity, only that
+row is used; `enabled=false` on it means no rewrite at all (there is no fallback to the
+global default). Otherwise the enabled global default row applies. A missing or
+unparseable `User-Agent` only matches the global default.
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/admin/agent-context/policies` | List, ordered by `id` ascending, wrapped as `{"items": [...]}` |
+| POST | `/admin/agent-context/policies` | Create (201) |
+| GET | `/admin/agent-context/policies/{id}` | Detail |
+| PUT | `/admin/agent-context/policies/{id}` | Partial update; omitted fields keep their values |
+| DELETE | `/admin/agent-context/policies/{id}` | Logical delete; returns `{"ok": true}` |
+
+**Policy object** (returned by list, detail, create and update):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | integer | Server-assigned. |
+| `agent` | string | Normalized agent identity; `""` is the global default policy. |
+| `enabled` | bool | Defaults to `true` on create. |
+| `config` | object | Normalized strategy configuration (below). Invalid stored config degrades to `{}` on read. |
+| `created_at` / `updated_at` | string | RFC 3339 timestamps. |
+
+**`config.prompt.system`**:
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `mode` | string | `keep` (default), `append`, `replace` or `clear`. |
+| `text` | string | Required and non-empty for `append` / `replace`; must be empty or omitted for `keep` / `clear`. |
+
+**`config.prompt.user_message_suffix`**: string appended to the last `role=user` message
+(string content is joined with `\n\n`; a content block array gets a text block appended).
+Omitted or empty means no suffix. Unknown config keys are rejected
+(`DisallowUnknownFields`); `{}` is accepted and normalized to `keep`.
+
+The three optional filter lists below are validated the same way: unknown sections and unknown
+keys inside a section return 400, and any empty or whitespace-only entry returns 400. Duplicates
+are removed while preserving first-seen order; an omitted section is omitted from responses.
+They only trim the context sent upstream — the gateway does not block, inspect, or audit model
+calls, so a model that emits a call to a disabled tool in its response is not rejected here.
+
+**`config.tools.disabled`**: array of canonical tool names to remove from the upstream context.
+Matching is exact: Chat `tools[].function.name` and legacy `functions[].name`, Anthropic
+`tools[].name`, and Responses `function` / `custom` tool names (a namespaced Responses tool is
+matched as `namespace + "__" + name`). Matching tool definitions and their paired historical
+calls/results are removed, and `tool_choice` / `function_call` targeting a disabled tool is
+dropped.
+
+**`config.mcp.disabled_servers`**: array of MCP server names to remove from the upstream context.
+Matching is exact against flat tool names `mcp__<server>__*`, Responses namespaces
+`mcp__<server>`, and `type: "mcp"` tools' `server_label`; matching tool definitions and history
+entries are removed.
+
+**`config.skills.disabled`**: array of skill names. Only safely locatable markup is stripped:
+directory lines (``- `name`: description``) or `<skill>...<name>name</name>...</skill>` elements inside
+`<available_skills>`, and complete `<skill_content name="name">...</skill_content>` blocks.
+Plain-text mentions or incomplete markup are kept. Text blocks, messages, or tool results that
+become empty after cleanup are removed together with their paired calls.
+
+#### GET /admin/agent-context/policies
+
+```json
+{"items": [ /* policy objects, ordered by id ascending */ ]}
+```
+
+`items` is `[]` (never `null`). Statuses: `401`, `403`, `500`.
+
+#### POST /admin/agent-context/policies
+
+| Field | Type | Required | Default | Notes |
+|-------|------|----------|---------|-------|
+| `agent` | string | no | `""` | Normalized agent identity (`agentua.Parse` of the `User-Agent`), at most 64 bytes; `""` is the global default. |
+| `enabled` | bool | no | `true` | |
+| `config` | object | **yes** | — | Validated and normalized before storage. |
+
+```bash
+curl -X POST http://127.0.0.1:8080/admin/agent-context/policies \
+  -H "Authorization: Bearer <ADMIN_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"agent":"codex","enabled":true,"config":{"prompt":{"system":{"mode":"append","text":"Follow the repository conventions."},"user_message_suffix":"Answer concisely."}}}'
+```
+
+Response `201 Created` — a policy object. Statuses: `400` (invalid JSON, unknown field,
+unsupported mode or mode/text mismatch, invalid/over-long agent, or a policy already exists
+for that agent: `agent context policy already exists for this agent`), `401`, `403`,
+`500` (storage error, or the policy was saved but this instance failed to reload:
+`agent context policy saved, but this instance failed to reload: …`).
+
+#### GET /admin/agent-context/policies/{id}
+
+Response `200 OK` — one policy object. `400` (invalid path id), `401`, `403`, `404`
+(`agent context policy not found`), `500`.
+
+#### PUT /admin/agent-context/policies/{id}
+
+Partial update; any field of the create body may appear. Omitted fields keep their current
+values and explicit zero values (`enabled: false`) are honoured. When `config` is present it
+replaces the whole configuration (passing `{}` normalizes back to `keep`); `agent` can be
+changed as long as it stays valid and unique. Response `200 OK` — the updated policy object.
+`400`, `401`, `403`, `404`, `500` as above.
+
+#### DELETE /admin/agent-context/policies/{id}
+
+Logical delete — the row is retained with `deleted_at` set, so the same `agent` can be
+recreated later. Returns `200 OK` `{"ok": true}`. `400`/`401`/`403`/`404`/`500` as above.
+
 ## 4. User plane
 
 Prefix `/api/user/*`. Any enabled user token (`user` or `admin`) may authenticate. A `user`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.

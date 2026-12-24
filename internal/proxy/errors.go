@@ -36,6 +36,9 @@ const (
 	msgUserQuotaExceeded   = "User token quota exceeded"
 	msgKeyQuotaExceeded    = "Key token quota exceeded"
 
+	// Agent 上下文裁剪相关（三个对话入口共用）。
+	msgAgentContextEmptyRequest = "no messages remain after filtering disabled context"
+
 	// 决策模型相关（/v1/decisions 与 /v1/systemone）。
 	msgDecisionStreaming     = "streaming is not supported on decision models"
 	msgNotDecisionModel      = "model type %s does not support decisions"

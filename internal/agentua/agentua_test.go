@@ -60,3 +60,16 @@ func TestParse(t *testing.T) {
 		})
 	}
 }
+
+func TestParseCanonicalFamilyIDsAreIdempotent(t *testing.T) {
+	for _, id := range []string{"codex", "dsh", "codebuddy-code", "codebuddy-ide", "workbuddy"} {
+		t.Run(id, func(t *testing.T) {
+			if got := agentua.Parse(id); got != id {
+				t.Fatalf("Parse(%q) = %q, want %q", id, got, id)
+			}
+		})
+	}
+	if got := agentua.Parse("codebuddy-code/1.0"); got != "codebuddy-code" {
+		t.Fatalf("Parse(%q) = %q, want %q", "codebuddy-code/1.0", got, "codebuddy-code")
+	}
+}

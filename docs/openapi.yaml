@@ -4524,6 +4524,163 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/agent-context/policies:
+    get:
+      tags: [admin]
+      summary: 列出 Agent 提示词策略
+      description: |
+        按 `id` 升序返回全部未软删策略，包裹键为 `items`。每项含存储态配置规范化后的
+        `config` 对象；`agent` 为空串表示全局默认策略。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 策略列表（无策略时 `items` 为空数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentContextPolicyList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [admin]
+      summary: 创建 Agent 提示词策略
+      description: |
+        `config` 必填，按 `DisallowUnknownFields` 严格校验并规范化后落库（缺省 `system.mode`
+        归一化为 `keep`）。`agent` 省略或空串表示全局默认策略；`enabled` 省略按 `true`
+        处理。同一 `agent` 的活动策略唯一，重复（含全局默认）返回 400。写成功后当前实例
+        同步 Reload 快照，失败返回 500（数据已落库），文案为
+        `agent context policy saved, but this instance failed to reload: …`。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentContextPolicyInput'
+      responses:
+        '201':
+          description: 已创建的策略
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentContextPolicy'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          description: |
+            存储错误；或策略已落库但当前实例同步 Reload 快照失败
+            （`agent context policy saved, but this instance failed to reload: …`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/agent-context/policies/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    get:
+      tags: [admin]
+      summary: 读取单条 Agent 提示词策略
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 策略详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentContextPolicy'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [admin]
+      summary: 局部更新 Agent 提示词策略
+      description: |
+        局部更新：省略字段保持不变，`enabled: false` 等显式零值会生效。`config` 出现时
+        整体替换配置（传 `{}` 会归一化为只含 `keep` 的配置），并按创建时的规则严格校验。
+        `agent` 改为已有活动策略的标识时返回 400。写成功后当前实例同步 Reload 快照，
+        失败返回 500（数据已落库），文案同创建接口。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentContextPolicyInput'
+      responses:
+        '200':
+          description: 更新后的策略
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentContextPolicy'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          description: |
+            存储错误；或策略已落库但当前实例同步 Reload 快照失败
+            （`agent context policy saved, but this instance failed to reload: …`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [admin]
+      summary: 删除 Agent 提示词策略
+      description: |
+        逻辑删除（行保留并设置 `deleted_at`）；删除后同一 `agent` 可重新创建。返回
+        `{"ok": true}`。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          description: |
+            存储错误；或策略已落库但当前实例同步 Reload 快照失败
+            （`agent context policy saved, but this instance failed to reload: …`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/user/me:
     get:
       tags: [user]
@@ -10565,3 +10722,145 @@ components:
         page_size:
           type: integer
       required: [runs, total, page, page_size]
+
+    AgentContextPromptSystem:
+      type: object
+      description: |
+        `prompt.system` 的改写规则。`mode` 缺省归一化为 `keep`；`append` / `replace`
+        要求 `text` 非空，`keep` / `clear` 要求 `text` 为空，否则返回 400。
+      properties:
+        mode:
+          type: string
+          enum: [keep, append, replace, clear]
+          default: keep
+        text:
+          type: string
+          description: 用于 `append` / `replace` 的提示词文本
+      additionalProperties: false
+
+    AgentContextPrompt:
+      type: object
+      description: |
+        `prompt` 下的改写规则。先执行 `system` 操作，再给最后一条 `role=user` 消息追加
+        `user_message_suffix`（字符串消息以 `\n\n` 拼接，内容分片数组追加 text 块）。
+      properties:
+        system:
+          $ref: '#/components/schemas/AgentContextPromptSystem'
+        user_message_suffix:
+          type: string
+          description: 追加到最后一条 user 消息的后缀；省略或空串表示不追加
+      additionalProperties: false
+
+    AgentContextPolicyConfig:
+      type: object
+      description: |
+        策略配置：提示词改写与工具/MCP/Skill 禁用名单。严格解析，未知段与未知字段一律拒绝，
+        名单中的空字符串也返回 400；三个名单落库前去重并保持首次出现顺序，省略的段不会
+        出现在响应中；存储态非法时读接口退化为 `{}`。禁用裁剪只作用于本次发往上游的请求
+        上下文，不拦截或审计模型调用本身——被禁用的工具定义、对应历史调用与 skill 内容
+        会被移除，模型若在上下文中伪造相关调用也不会被网关拒绝。
+      properties:
+        prompt:
+          $ref: '#/components/schemas/AgentContextPrompt'
+        tools:
+          $ref: '#/components/schemas/AgentContextTools'
+        mcp:
+          $ref: '#/components/schemas/AgentContextMCP'
+        skills:
+          $ref: '#/components/schemas/AgentContextSkills'
+      additionalProperties: false
+
+    AgentContextTools:
+      type: object
+      description: |
+        `tools` 禁用名单。`disabled` 按工具规范名精确匹配：Chat 命中
+        `tools[].function.name` 与旧式 `functions[].name`；Anthropic 命中 `tools[].name`；
+        Responses 命中 `function` / `custom` 工具的 `name`，带 `namespace` 的工具按
+        `namespace + "__" + name` 匹配。命中后从
+        上下文移除工具定义及历史中成对的调用与结果，并移除指向被禁用工具的 `tool_choice`
+        或 `function_call`；只裁剪上下文，不拦截调用。
+      properties:
+        disabled:
+          type: array
+          items:
+            type: string
+          description: 禁用的工具规范名列表；去重保序，空字符串或纯空白项返回 400
+      additionalProperties: false
+
+    AgentContextMCP:
+      type: object
+      description: |
+        `mcp` 禁用名单。`disabled_servers` 按 MCP 服务器名精确匹配：命中扁平工具名
+        `mcp__<server>__*`、Responses namespace `mcp__<server>`，以及 `type: "mcp"` 工具的
+        `server_label`；对应工具定义与历史项会从上下文中移除。只裁剪上下文，不拦截调用。
+      properties:
+        disabled_servers:
+          type: array
+          items:
+            type: string
+          description: 禁用的 MCP 服务器名列表；去重保序，空字符串或纯空白项返回 400
+      additionalProperties: false
+
+    AgentContextSkills:
+      type: object
+      description: |
+        `skills` 禁用名单。`disabled` 按 skill 名精确匹配，只清理两种可定位的标记：
+        `<available_skills>` 内的目录行 ``- `name`: description`` 或 `<skill>...<name>name</name>...</skill>`
+        元素，以及完整的 `<skill_content name="name">...</skill_content>` 块；普通文字提及或
+        无法安全定位的标记原样保留。清理后变空的文本块、消息或工具结果连同配对调用一起移除。
+      properties:
+        disabled:
+          type: array
+          items:
+            type: string
+          description: 禁用的 skill 名列表；去重保序，空字符串或纯空白项返回 400
+      additionalProperties: false
+
+    AgentContextPolicyInput:
+      type: object
+      description: |
+        创建与局部更新共用。`agent` 是 `agentua.Parse(User-Agent)` 归一化后的标识
+        （如 `codex`、`dsh`、`codebuddy-code`），长度不超过 64 字节；省略或空串表示全局默认
+        策略。创建时 `config` 必填，`enabled` 省略按 `true` 处理；更新时省略字段保持不变。
+      properties:
+        agent:
+          type: string
+          maxLength: 64
+        enabled:
+          type: boolean
+          default: true
+        config:
+          $ref: '#/components/schemas/AgentContextPolicyConfig'
+      additionalProperties: false
+
+    AgentContextPolicy:
+      type: object
+      description: 一条 Agent 提示词策略的对外表示；`agent` 为空串表示全局默认策略。
+      properties:
+        id:
+          type: integer
+          format: uint
+        agent:
+          type: string
+          description: 归一化 Agent 标识；空串表示全局默认策略
+        enabled:
+          type: boolean
+        config:
+          $ref: '#/components/schemas/AgentContextPolicyConfig'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, agent, enabled, config, created_at, updated_at]
+
+    AgentContextPolicyList:
+      type: object
+      description: 策略列表响应；按 `id` 升序排列。
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentContextPolicy'
+      required: [items]
