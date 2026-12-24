@@ -17,7 +17,7 @@ import type {
 import type { MessageKey } from "@/i18n/en";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
-import { formatDate, formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
+import { formatDate, formatNanosCompact, formatNumber, isValidDateLabel, todayISO } from "@/lib/format";
 import { uniqueLabels } from "@/lib/labels";
 import { resolveQuotaSource } from "@/lib/quotaRules";
 import { QueryError } from "@/components/ui/QueryError";
@@ -36,13 +36,6 @@ const TAB_KEYS: Record<Tab, MessageKey> = {
   key: "user.summary.tab.key",
   date: "user.summary.tab.date",
 };
-
-function isValidDateLabel(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-}
 
 function usagePath(groupBy: Tab, userId: number, start: string, end: string): string {
   const params = new URLSearchParams();
@@ -83,6 +76,19 @@ export function SummaryPage() {
     setDraftStart(appliedStart);
     setDraftEnd(appliedEnd);
   }, [appliedStart, appliedEnd]);
+
+  useEffect(() => {
+    if (!hasRangeParams || rangesValid) return;
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete("start");
+        next.delete("end");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [hasRangeParams, rangesValid, setSearchParams]);
 
   const usersQuery = useQuery({ queryKey: ["users"], queryFn: () => api<{ users: User[] }>("/admin/users") });
   const groupsQuery = useQuery({ queryKey: ["groups"], queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups") });
@@ -134,11 +140,7 @@ export function SummaryPage() {
   }
 
   const dateRows = dateQuery.data?.rows ?? [];
-  const rangeInvalid =
-    (hasRangeParams && !rangesValid) ||
-    !isValidDateLabel(draftStart) ||
-    !isValidDateLabel(draftEnd) ||
-    draftStart > draftEnd;
+  const rangeInvalid = !isValidDateLabel(draftStart) || !isValidDateLabel(draftEnd) || draftStart > draftEnd;
   const totals = dateRows.reduce(
     (acc, row) => ({
       requests: acc.requests + row.request_count,
@@ -234,13 +236,15 @@ export function SummaryPage() {
         ? `${row.api_key_id ?? 0}`
         : tab === "date"
           ? `${row.date ?? ""}`
-          : `model-${row.provider_model_id ?? 0}-${row.service_model_id ?? 0}`,
+      : `model-${row.provider_model_id ?? 0}-${row.service_model_id ?? 0}`,
   );
+  const labelByRow = new Map<UsageSummaryRow, string>();
+  breakdownRows.forEach((row, index) => labelByRow.set(row, labels[index] ?? ""));
   const columns: Column<UsageSummaryRow>[] = [
     {
       key: "name",
       header: tab === "date" ? t("user.summary.col.date") : t("user.summary.col.name"),
-      render: (row) => labels[breakdownRows.indexOf(row)],
+      render: (row) => labelByRow.get(row) ?? "",
     },
     { key: "requests", header: t("user.summary.requests"), render: (row) => formatNumber(row.request_count) },
     { key: "tokens", header: t("user.summary.tokens"), render: (row) => formatNumber(row.total_tokens) },

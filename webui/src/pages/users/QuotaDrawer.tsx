@@ -65,9 +65,9 @@ export function QuotaDrawer({
   });
 
   function changePolicy(next: QuotaPolicy) {
-    if (next === "custom") {
+    if (next === "custom" && policy !== "custom") {
       if (source === "unknown") return;
-      if (policy !== "custom") {
+      if (rules.length === 0) {
         setRules(policy === "inherit" && inheritedRules.length > 0 ? inheritedRules : [DEFAULT_RULE]);
       }
     }

@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { formatNanos, formatNanosCompact } from "./format";
+import { formatNanos, formatNanosCompact, isValidDateLabel } from "./format";
+
+describe("isValidDateLabel", () => {
+  it("accepts real calendar dates in YYYY-MM-DD", () => {
+    expect(isValidDateLabel("2026-12-24")).toBe(true);
+    expect(isValidDateLabel("2024-02-29")).toBe(true);
+  });
+
+  it("rejects malformed or impossible dates", () => {
+    expect(isValidDateLabel("2026-2-3")).toBe(false);
+    expect(isValidDateLabel("2026-02-30")).toBe(false);
+    expect(isValidDateLabel("2025-02-29")).toBe(false);
+    expect(isValidDateLabel("")).toBe(false);
+  });
+});
 
 describe("formatNanos", () => {
   it("renders nanos strings with at most nine decimals and at least two", () => {

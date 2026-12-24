@@ -78,4 +78,13 @@ describe("QuotaRuleEditor", () => {
 
     expect(screen.getByText("Add at least one rule")).toBeTruthy();
   });
+
+  it("starts a newly added rule as unlimited instead of a hard zero limit", () => {
+    const onChange = vi.fn();
+    render(<QuotaRuleEditor value="" onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+
+    expect(JSON.parse(onChange.mock.calls.at(-1)?.[0])).toEqual([{ mode: "day", limit: -1 }]);
+  });
 });

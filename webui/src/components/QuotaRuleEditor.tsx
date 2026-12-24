@@ -74,7 +74,7 @@ export function QuotaRuleEditor({
                 </Select>
               </Field>
             ) : null}
-            <Field label={t("quota.limit")}>
+            <Field label={t("quota.limit")} hint={detailed ? t("quota.limitHint") : undefined}>
               <Input
                 type="number"
                 min={detailed ? -1 : 0}
@@ -133,7 +133,7 @@ export function QuotaRuleEditor({
           ) : null}
         </div>
       ))}
-      <Button variant="secondary" onClick={() => commit([...rules, { mode: "day", limit: 0 }])}>
+      <Button variant="secondary" onClick={() => commit([...rules, { mode: "day", limit: -1 }])}>
         {t("quota.add")}
       </Button>
     </div>

@@ -11,6 +11,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
+import { todayISO } from "@/lib/format";
 import { SummaryPage } from "./SummaryPage";
 
 vi.mock("recharts", () => ({
@@ -271,6 +272,7 @@ describe("SummaryPage", () => {
     expect(screen.getByTestId("summary-cost").textContent).toBe("¥0.00");
     expect(screen.getByTestId("summary-requests").textContent).toBe("0");
     expect(screen.getByTestId("summary-cache").textContent).toBe("—");
+    expect(await screen.findByText("No periodic quota configured")).toBeTruthy();
     unmount();
 
     renderPage("/users/999?start=2026-12-01&end=2026-12-07");
@@ -288,6 +290,19 @@ describe("SummaryPage", () => {
 
     expect(screen.getByRole("alert").textContent).toContain("Start date must not be after the end date");
     expect(apiMock.call.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("falls back to the default range when the URL carries an invalid range", async () => {
+    renderPage("/users/7?start=2026-12-08&end=2026-12-01");
+
+    await screen.findByText("alice");
+    await screen.findByTestId("summary-cost");
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    const usageCall = apiMock.call.mock.calls.find(([path]) => String(path).startsWith("/api/user/usage/summary"));
+    const params = new URL(String(usageCall?.[0]), "http://localhost").searchParams;
+    expect(params.get("start")).toBe(todayISO(-6));
+    expect(params.get("end")).toBe(todayISO());
   });
 
   it("disables custom quota editing when the inherited source cannot be loaded", async () => {

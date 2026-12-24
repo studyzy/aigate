@@ -21,7 +21,7 @@ import { useI18n } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
 import type { BrandIcon } from "@/lib/brandIcons";
 import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
-import { formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
+import { formatNanosCompact, formatNumber, isValidDateLabel, todayISO } from "@/lib/format";
 import { uniqueLabels } from "@/lib/labels";
 
 import { cacheReadRatio, compareNanos, sharePercent, successRate } from "./aggregation";
@@ -68,13 +68,6 @@ const APPLICABLE_FILTERS: Record<Tab, readonly EntityFilter[]> = {
   logs: ["provider_model_id", "service_model_id", "api_key_id", "user_id", "group_id"],
 };
 const SORTS: readonly RankingSort[] = ["cost", "requests", "tokens", "success_rate", "dimension"];
-
-function isValidDateLabel(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-}
 
 function resolveTab(params: URLSearchParams): { tab: Tab; normalize: boolean } {
   const rawTab = params.get("tab");
