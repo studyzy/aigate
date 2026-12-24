@@ -19,7 +19,7 @@ export function GroupQuotaCard({
   const rules = parseQuotaRules(group.global_token_quota_rules);
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-4">
+    <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-medium text-slate-700">{t("group.summary.quotaTitle")}</h2>
         <button

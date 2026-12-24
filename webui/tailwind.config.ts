@@ -32,6 +32,11 @@ export default {
         code: v("code-bg"),
         "on-accent": v("c-on-accent"),
       },
+      boxShadow: {
+        card: "var(--shadow-card)",
+        "card-hover": "var(--shadow-card-hover)",
+        pop: "var(--shadow-pop)",
+      },
     },
   },
   plugins: [],

@@ -366,7 +366,7 @@ export function JsonViewer({ text, className = "h-80" }: { text: string; classNa
               onClick={() => setFullscreen(false)}
             >
               <div
-                className="flex h-full max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
+                className="flex h-full max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop"
                 onClick={(event) => event.stopPropagation()}
               >
                 <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3">

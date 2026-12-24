@@ -513,7 +513,11 @@ export function ServiceModelPage() {
         <Spinner label={t("common.loading")} />
       ) : (
         <>
-          <div role="tablist" aria-label={t("serviceModels.title")} className="mb-1 flex gap-1 border-b border-line">
+          <div
+            role="tablist"
+            aria-label={t("serviceModels.title")}
+            className="mb-2 flex w-fit gap-1 rounded-xl border border-line bg-surface p-1 shadow-sm"
+          >
             {TAB_ORDER.map((category) => (
               <button
                 key={category}
@@ -523,15 +527,17 @@ export function ServiceModelPage() {
                 onClick={() => setTab(category)}
                 data-testid={"service-model-tab-" + category}
                 className={
-                  "border-b-2 px-3 py-2 text-sm font-medium " +
+                  "rounded-lg px-3 py-1.5 text-sm font-medium transition-colors " +
                   (tab === category
-                    ? "border-blue-600 text-blue-700"
-                    : "border-transparent text-slate-500 hover:text-slate-700")
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-surface-hover hover:text-slate-900")
                 }
               >
                 {t(TAB_LABEL[category])}
                 {" "}
-                <span className="ml-1 text-xs text-slate-500">({tabCount(category)})</span>
+                <span className={"ml-1 text-xs " + (tab === category ? "text-blue-100" : "text-slate-500")}>
+                  ({tabCount(category)})
+                </span>
               </button>
             ))}
           </div>

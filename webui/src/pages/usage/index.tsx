@@ -15,6 +15,7 @@ import type {
 } from "@/api/types";
 import { QueryError } from "@/components/ui/QueryError";
 import { EntityIcon } from "@/components/EntityIcon";
+import { MetricIcon } from "@/components/ui/MetricIcon";
 import { Button, Card, EmptyState, Input, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n";
@@ -398,6 +399,7 @@ export function UsagePage() {
     <section>
       <PageHeader
         title={t("nav.usage")}
+        description={t("usage.readOnlyRange")}
         actions={
           <>
             <span className="w-36">
@@ -431,9 +433,12 @@ export function UsagePage() {
           </>
         }
       />
-      <p className="mb-3 text-xs text-slate-500">{t("usage.readOnlyRange")}</p>
 
-      <div role="tablist" aria-label={t("nav.usage")} className="mb-3 flex gap-2 overflow-x-auto border-b border-line">
+      <div
+        role="tablist"
+        aria-label={t("nav.usage")}
+        className="mb-4 flex w-full gap-1 overflow-x-auto rounded-xl border border-line bg-surface p-1 shadow-sm sm:w-fit"
+      >
         {TABS.map((key) => (
           <button
             key={key}
@@ -443,10 +448,10 @@ export function UsagePage() {
             aria-selected={tab === key}
             aria-controls={"usage-panel-" + key}
             className={
-              "whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium " +
+              "whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors " +
               (tab === key
-                ? "border-blue-600 text-blue-700"
-                : "border-transparent text-slate-500 hover:text-slate-700")
+                ? "bg-blue-600 text-white shadow-sm"
+                : "text-slate-600 hover:bg-surface-hover hover:text-slate-900")
             }
             onClick={() => selectTab(key)}
           >
@@ -469,13 +474,45 @@ export function UsagePage() {
                     title={t("usage.costTotal")}
                     value={formatNanosCompact(totalCost, currency)}
                     valueTestId="usage-total-cost"
+                    icon={<MetricIcon name="spend" />}
+                    tone="emerald"
                   />
-                  <Card title={t("usage.requests")} value={formatNumber(totalRequests)} />
-                  <Card title={t("usage.metric.successRate")} value={successRateText} />
-                  <Card title={t("usage.metric.totalTokens")} value={formatNumber(totals?.total_tokens ?? 0)} />
-                  <Card title={t("usage.metric.cacheReadRatio")} value={cacheRatioText} />
-                  <Card title={t("usage.activeModels")} value={formatNumber(modelTopQuery.data?.row_count ?? 0)} />
-                  <Card title={t("usage.activeKeys")} value={formatNumber(keyTopQuery.data?.row_count ?? 0)} />
+                  <Card
+                    title={t("usage.requests")}
+                    value={formatNumber(totalRequests)}
+                    icon={<MetricIcon name="requests" />}
+                    tone="blue"
+                  />
+                  <Card
+                    title={t("usage.metric.successRate")}
+                    value={successRateText}
+                    icon={<MetricIcon name="success" />}
+                    tone="emerald"
+                  />
+                  <Card
+                    title={t("usage.metric.totalTokens")}
+                    value={formatNumber(totals?.total_tokens ?? 0)}
+                    icon={<MetricIcon name="tokens" />}
+                    tone="violet"
+                  />
+                  <Card
+                    title={t("usage.metric.cacheReadRatio")}
+                    value={cacheRatioText}
+                    icon={<MetricIcon name="cache" />}
+                    tone="amber"
+                  />
+                  <Card
+                    title={t("usage.activeModels")}
+                    value={formatNumber(modelTopQuery.data?.row_count ?? 0)}
+                    icon={<MetricIcon name="models" />}
+                    tone="blue"
+                  />
+                  <Card
+                    title={t("usage.activeKeys")}
+                    value={formatNumber(keyTopQuery.data?.row_count ?? 0)}
+                    icon={<MetricIcon name="keys" />}
+                    tone="slate"
+                  />
                 </div>
                 {coverageStart !== null && coverageStart > start ? (
                   <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
@@ -634,9 +671,9 @@ function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: s
   };
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-4">
+    <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-medium text-slate-700">{t("usage.trend")}</h2>
+        <h2 className="text-base font-semibold tracking-tight text-slate-800">{t("usage.trend")}</h2>
         <div className="flex gap-1" role="group" aria-label={t("usage.trend")}>
           {TREND_OPTIONS.map((option) => (
             <button
@@ -644,8 +681,10 @@ function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: s
               type="button"
               aria-pressed={metric === option.key}
               className={
-                "rounded-md px-2 py-1 text-xs font-medium " +
-                (metric === option.key ? "bg-blue-600 text-white" : "bg-surface-raised text-slate-600 hover:text-slate-800")
+                "rounded-lg px-2.5 py-1 text-xs font-medium transition-colors " +
+                (metric === option.key
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "bg-surface-muted text-slate-600 hover:bg-surface-hover hover:text-slate-900")
               }
               onClick={() => setMetric(option.key)}
             >
@@ -671,8 +710,8 @@ function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: s
                   <td className="whitespace-nowrap py-1 pr-4">{value.date}</td>
                   <td className="py-1">
                     <div className="flex items-center gap-2">
-                      <div className="h-2 w-32 rounded bg-surface-muted">
-                        <div className="h-2 rounded bg-blue-500" style={{ width: widthFor(value) + "%" }} />
+                      <div className="h-2 w-32 overflow-hidden rounded-full bg-surface-muted">
+                        <div className="h-full rounded-full bg-blue-500/80" style={{ width: widthFor(value) + "%" }} />
                       </div>
                       <span className="tabular-nums">{labelFor(value)}</span>
                     </div>
@@ -717,8 +756,8 @@ function TopPanel({
   const { t } = useI18n();
   const labels = uniqueLabels(rows, labelFor, detailFor, identifierFor);
   return (
-    <div className="rounded-xl border border-line bg-surface p-4">
-      <h2 className="mb-3 text-sm font-medium text-slate-700">{title}</h2>
+    <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
+      <h2 className="mb-4 text-base font-semibold tracking-tight text-slate-800">{title}</h2>
       {error ? (
         <QueryError error={error} onRetry={onRetry} />
       ) : loading ? (
@@ -746,8 +785,8 @@ function TopPanel({
                     </span>
                   </div>
                   <div className="mt-1 flex items-center gap-2">
-                    <div className="h-1.5 flex-1 rounded bg-surface-muted">
-                      <div className="h-1.5 rounded bg-blue-500" style={{ width: share + "%" }} />
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-muted">
+                      <div className="h-full rounded-full bg-blue-500/80" style={{ width: share + "%" }} />
                     </div>
                     <span className="w-12 text-right text-xs tabular-nums text-slate-500">{share}%</span>
                   </div>

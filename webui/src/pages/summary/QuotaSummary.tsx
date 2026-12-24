@@ -36,7 +36,7 @@ export function QuotaSummary({
   const showSource = usages.length > 0 || source === "user" || source === "group" || source === "site";
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-4">
+    <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-medium text-slate-700">{t("user.summary.quotaTitle")}</h2>

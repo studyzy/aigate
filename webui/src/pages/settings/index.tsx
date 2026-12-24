@@ -40,14 +40,14 @@ export function SettingsPage() {
   return (
     <section className="max-w-6xl">
       <PageHeader title={t("settings.title")} />
-      <div className="rounded-xl border border-line bg-surface p-4">
+      <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
         <div className="mb-2 text-sm font-medium text-slate-700">{t("settings.scope")}</div>
         <Select value={form.global_quota_scope} onChange={(e) => set("global_quota_scope", e.target.value)}>
           <option value="site">{t("settings.scope.site")}</option>
           <option value="group">{t("settings.scope.group")}</option>
         </Select>
       </div>
-      <div className="mt-4 space-y-4 rounded-xl border border-line bg-surface p-4">
+      <div className="mt-4 space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
         <div>
           <div className="mb-1 text-sm font-medium text-slate-700">{t("settings.defaultQuota")}</div>
           <QuotaRuleEditor value={form.default_token_quota_rules} onChange={(next) => set("default_token_quota_rules", next)} />
@@ -83,7 +83,7 @@ export function SettingsPage() {
         </Field>
       </div>
       <div
-        className="sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-end gap-2 rounded-xl border border-line bg-surface p-3 shadow-lg"
+        className="sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-line bg-surface p-3 shadow-lg"
         data-testid="settings-actions"
       >
         <Button variant="secondary" onClick={() => setForm(query.data ?? form)} disabled={save.isPending}>

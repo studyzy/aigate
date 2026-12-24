@@ -120,6 +120,7 @@ export function ProvidersPage() {
     <section>
       <PageHeader
         title={t("provider.title")}
+        description={t("provider.subtitle")}
         actions={
           <>
             <span className="w-64">
@@ -147,8 +148,8 @@ export function ProvidersPage() {
           action={<Button onClick={() => setCreating(true)}>{t("provider.new")}</Button>}
         />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
-          <div className="grid min-w-[940px] grid-cols-[minmax(220px,1.2fr)_80px_minmax(160px,1fr)_minmax(200px,1fr)_200px] items-center gap-3 border-b border-line bg-surface-muted px-4 py-2.5 text-left text-[11px] font-semibold text-slate-500">
+        <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
+          <div className="grid min-w-[940px] grid-cols-[minmax(220px,1.2fr)_80px_minmax(160px,1fr)_minmax(200px,1fr)_200px] items-center gap-3 border-b border-line bg-surface-muted px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             <div>{t("provider.name")}</div>
             <div>{t("provider.models")}</div>
             <div>{t("provider.credential")}</div>
@@ -182,7 +183,7 @@ export function ProvidersPage() {
                     onClick={() => toggleExpanded(group.key)}
                     className="flex min-w-0 items-center gap-3 rounded-md text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400"
                   >
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-on-accent text-[11px] font-semibold text-[rgb(var(--slate-900))]">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-100 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-500/20">
                       {providerInitials(group.key || "?")}
                     </span>
                     <span className="min-w-0">
@@ -208,7 +209,7 @@ export function ProvidersPage() {
                   <div className="flex items-center justify-end gap-1">
                     <button
                       type="button"
-                      className="rounded-md px-2 py-1 text-xs text-slate-600 transition-colors hover:bg-surface-hover"
+                      className="whitespace-nowrap rounded-lg px-2 py-1 text-xs text-slate-600 transition-colors hover:bg-surface-hover"
                       onClick={() => void setEnabledAll(ids, !allEnabled)}
                     >
                       {allEnabled ? t("provider.disableAll") : t("provider.enableAll")}
