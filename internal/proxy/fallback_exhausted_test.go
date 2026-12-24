@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"aigate/internal/model"
+	"aigate/internal/proxy"
 )
 
 // TestFallbackExhausted_ReturnsUpstreamError 覆盖各入口在单候选 fallback=on 时
@@ -270,6 +271,14 @@ func TestFallbackEnabled_StreamingClientErrorPreserved(t *testing.T) {
 		resp := e.postChat(t, token,
 			`{"model":"mock-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`, nil)
 		assertPreserved(t, resp)
+		e.stopUsage()
+		read := openReadDB(t, e.dsn)
+		if n := countRows(t, read, &model.LLMUsageLog{}); n != 1 {
+			t.Fatalf("usage rows = %d, want 1 (deferred 4xx must still be billed/logged)", n)
+		}
+		if row := latestUsageLog(t, read); row.StatusCode != http.StatusBadRequest {
+			t.Fatalf("usage status_code = %d, want 400", row.StatusCode)
+		}
 	})
 
 	t.Run("chat_breaker", func(t *testing.T) {
@@ -298,6 +307,14 @@ func TestFallbackEnabled_StreamingClientErrorPreserved(t *testing.T) {
 			!strings.Contains(body, "upstream returned status 400") {
 			t.Fatalf("body = %q, want anthropic error envelope preserving upstream 400", body)
 		}
+		e.stopUsage()
+		read := openReadDB(t, e.dsn)
+		if n := countRows(t, read, &model.LLMUsageLog{}); n != 1 {
+			t.Fatalf("usage rows = %d, want 1 (deferred 4xx must still be billed/logged)", n)
+		}
+		if row := latestUsageLog(t, read); row.StatusCode != http.StatusBadRequest {
+			t.Fatalf("usage status_code = %d, want 400", row.StatusCode)
+		}
 	})
 
 	t.Run("responses_conversion", func(t *testing.T) {
@@ -309,5 +326,56 @@ func TestFallbackEnabled_StreamingClientErrorPreserved(t *testing.T) {
 
 		resp := e.postResponses(t, token, `{"model":"mock-a","input":"hi","stream":true}`)
 		assertPreserved(t, resp)
+		e.stopUsage()
+		read := openReadDB(t, e.dsn)
+		if n := countRows(t, read, &model.LLMUsageLog{}); n != 1 {
+			t.Fatalf("usage rows = %d, want 1 (deferred 4xx must still be billed/logged)", n)
+		}
+		if row := latestUsageLog(t, read); row.StatusCode != http.StatusBadRequest {
+			t.Fatalf("usage status_code = %d, want 400", row.StatusCode)
+		}
 	})
+}
+
+// TestDeferredClientErrorNotCopiedAsGuardrailResponse：deferred 4xx 写回前必须走 sink.Abort，
+// 否则流式 logging-only 护栏会把上游错误体当成普通响应副本投递。
+func TestDeferredClientErrorNotCopiedAsGuardrailResponse(t *testing.T) {
+	const upstreamErr = `{"error":{"message":"bad request detail","type":"invalid_request_error"}}`
+
+	for _, tc := range []struct {
+		name string
+		call func(*testing.T, *env, string) *http.Response
+	}{
+		{"chat", func(t *testing.T, e *env, token string) *http.Response {
+			return e.postChat(t, token,
+				`{"model":"mock-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`, nil)
+		}},
+		{"responses", func(t *testing.T, e *env, token string) *http.Response {
+			return e.postResponses(t, token, `{"model":"mock-a","input":"hi","stream":true}`)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusBadRequest, upstreamErr))
+			proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
+				Name:     "deferred-4xx-log",
+				Hooks:    `["logging_only"]`,
+				Config:   `{"words":[{"value":"bad request detail","action":"log"}]}`,
+				BindSite: true,
+			})
+			proxy.ReloadGuardrailEngineForTest(t, eng)
+			m := mustCreateProviderModel(t, e.store, withCompat(
+				newProviderModel("mock-a", e.upstream.URL),
+				compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
+			_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+			resp := tc.call(t, e, token)
+			assertStatus(t, resp, http.StatusBadRequest)
+			_ = readBody(t, resp)
+			for _, run := range drainLoggingOnlyRuns(t, e, eng) {
+				if strings.Contains(run.Detail, `"input_type":"response"`) {
+					t.Fatalf("deferred 4xx error was delivered as a guardrail response copy: %+v", run)
+				}
+			}
+		})
+	}
 }

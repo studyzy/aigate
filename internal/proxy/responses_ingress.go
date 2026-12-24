@@ -436,8 +436,12 @@ func (h *Handler) forwardResponsesWithFallback(
 		}
 		if outcome.err != nil && !outcome.committed {
 			// 链已用尽且尚未写出任何字节：回写 502。细节只进日志，不回显内网地址/拓扑。
-			if !writeDeferredUpstreamStatus(w, outcome.err) {
-				abortGuardrailSink(w, outcome.err)
+			abortGuardrailSink(w, outcome.err)
+			if statusErr := deferredClientStatusError(outcome.err); statusErr != nil {
+				// 非重试 4xx：保留上游状态码与错误体，并像未启用 fallback 的路径一样记账。
+				h.logUsageDeferred(ctx, w, key, target, nil, statusErr.StatusCode, start)
+				writeUpstreamStatusError(w, statusErr)
+			} else {
 				httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
 			}
 		} else if outcome.failure != nil && !outcome.committed {

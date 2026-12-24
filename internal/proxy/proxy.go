@@ -429,8 +429,12 @@ func (h *Handler) forwardChatWithFallback(
 			}
 			h.observeAttempt(target, outcome)
 			if outcome.err != nil && !wrote {
-				if !writeDeferredUpstreamStatus(w, outcome.err) {
-					abortGuardrailSink(w, outcome.err)
+				abortGuardrailSink(w, outcome.err)
+				if statusErr := deferredClientStatusError(outcome.err); statusErr != nil {
+					// 非重试 4xx：保留上游状态码与错误体，并像未启用 fallback 的路径一样记账。
+					h.logUsageDeferred(ctx, w, key, target, nil, statusErr.StatusCode, start)
+					writeUpstreamStatusError(w, statusErr)
+				} else {
 					httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
 				}
 			}

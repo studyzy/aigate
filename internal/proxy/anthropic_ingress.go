@@ -742,7 +742,7 @@ func (h *Handler) anthropicPassthroughAttempt(
 	outcome := routemetrics.OutcomeFailure
 	defer func() { am.finish(outcome) }()
 
-	resp, err := provider.DoSSRFProtectedRequest(req, timeout)
+	resp, err := provider.DoSSRFProtectedRequestWithRetry(req, timeout)
 	if err != nil {
 		outcome = attemptHealthOutcome(0, err, false, ctx)
 		// 错误细节只进日志，不回显给调用方（避免泄漏内网地址/拓扑）。
@@ -883,6 +883,7 @@ func (h *Handler) openAIConversionAttempt(
 			if statusErr := deferredClientStatusError(err); statusErr != nil {
 				// 不可重试的上游 4xx：与未启用 fallback/breaker 的路径一致，
 				// 保留上游状态码并回写 Anthropic 风格错误信封，而不是改写成 502。
+				abortGuardrailSink(w, err)
 				h.logUsageDeferred(ctx, w, key, target, nil, statusErr.StatusCode, start)
 				writeAnthropicError(w, statusErr.StatusCode, anthropicErrorKindForStatus(statusErr.StatusCode),
 					upstreamStatusMessage(statusErr.StatusCode))

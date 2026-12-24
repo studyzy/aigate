@@ -15,9 +15,11 @@ package proxy_test
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -808,5 +810,32 @@ func TestResponsesState_RequestModelIsDownstreamName(t *testing.T) {
 	assertStatus(t, getResp, http.StatusOK)
 	if got, _ := decodeResponsesBody(t, readBody(t, getResp))["model"].(string); got != "Public-Responses" {
 		t.Fatalf("GET model = %q, want the downstream name Public-Responses", got)
+	}
+}
+
+// TestResponsesPassthrough_RetryBudgetNotDoubled 回归「/v1/responses 直通路线与
+// provider 重试预算叠加成嵌套重试」：持续 503 时上游调用次数必须恰好为 max_retries+1。
+func TestResponsesPassthrough_RetryBudgetNotDoubled(t *testing.T) {
+	for _, maxRetries := range []int{1, 2} {
+		t.Run("max_retries_"+strconv.Itoa(maxRetries), func(t *testing.T) {
+			var calls atomic.Int32
+			e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"message":"down"}}`)
+			})
+			rm := newResponsesProviderModel("gpt-x", e.upstream.URL)
+			rm.CompatOptions = `{"max_retries":` + strconv.Itoa(maxRetries) + `}`
+			m := mustCreateProviderModel(t, e.store, rm)
+			_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+			resp := e.postResponses(t, token, `{"model":"gpt-x","input":"hi"}`)
+			assertStatus(t, resp, http.StatusServiceUnavailable)
+			_ = readBody(t, resp)
+			if got, want := calls.Load(), int32(maxRetries+1); got != want {
+				t.Fatalf("upstream calls = %d, want %d (retry budget must be consumed once)", got, want)
+			}
+		})
 	}
 }

@@ -121,17 +121,11 @@ func deferredClientStatusError(err error) *provider.UpstreamStatusError {
 	return statusErr
 }
 
-// writeDeferredUpstreamStatus 把延迟上报的不可重试上游错误按原状态码与错误体写回客户端。
-// 返回 true 表示已经写出响应；可重试状态与传输错误返回 false。
-func writeDeferredUpstreamStatus(w http.ResponseWriter, err error) bool {
-	statusErr := deferredClientStatusError(err)
-	if statusErr == nil {
-		return false
-	}
+// writeUpstreamStatusError 把上游非 2xx 的状态码与响应体原样写回客户端。
+func writeUpstreamStatusError(w http.ResponseWriter, statusErr *provider.UpstreamStatusError) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusErr.StatusCode)
 	_, _ = w.Write(statusErr.Body)
-	return true
 }
 
 // --- L2：按模型的进程内熔断器 ---
