@@ -260,15 +260,17 @@ func CheckKey(ctx context.Context, store *model.Store, apiKeyID uint, rules []Ru
 	return checkRules(ctx, rules, now, kindKey, sum, sumCost, warn)
 }
 
-// CheckRequest 按「Org → 模型日配额 → Group → 用户/项目 → Key」顺序检查一次请求，
+// CheckRequest 按「Org → 模型日配额 → Group 祖先链 → 用户/项目 → Key」顺序检查一次请求，
 // 返回首个超限项；全部硬检查通过后返回各层级的软预算告警（可能为空）。
 //
 // 模型日配额按本次实际路由到的上游模型计量（resolved.ProviderModelID / resolved.QuotaDay）；
 // resolved 为 nil 或 quotaDay<0 时跳过；配置读取失败按 fail-open 放行（记警告）。
 //
-// Org 规则来自 settings.global_token_quota_rules（全站口径）；Group 共享预算来自
-// user_groups.global_token_quota_rules，与 Org 规则叠加生效（不再覆盖站点规则）；
-// 用户规则按个人 → 组默认策略 → 站点默认规则 fallback，用量按用户全部 Key 汇总。
+// Org 规则来自 settings.global_token_quota_rules（全站口径）；Group 共享预算沿活跃祖先链
+// 从根到叶按整棵子树用量逐层判定，与 Org 规则叠加生效（不再覆盖站点规则）；
+// 某层用量读取失败只跳过该层剩余规则，不短路后续祖先；
+// 用户规则按个人 → 组默认策略（沿祖先链向上取第一个合法规则）→ 站点默认规则 fallback，
+// 用量按用户全部 Key 汇总。
 // 分组归属使用密钥的分组快照 key.GroupID；settings.global_quota_scope 已弃用。
 //
 // cost 规则的结算币种在出现超限结果时才解析（fillCurrency），一次请求至多读一次设置；
@@ -293,11 +295,16 @@ func CheckRequest(
 		}
 	}
 
-	groupRules, err := ResolveGroupRules(ctx, store, key.GroupID)
+	groupLayers, err := ResolveGroupRuleLayers(ctx, store, key.GroupID)
 	if err != nil {
 		slog.Warn("resolve group quota rules failed, allowing request", "error", err, "group_id", key.GroupID)
-	} else if st := checkGlobal(ctx, store, scopeGroup, key.GroupID, groupRules, now, kindGroup); st.Exceeded {
-		return fillCurrency(ctx, store, st), nil
+	} else {
+		// 根→叶逐层判定：首层超限即返回；每层独立查该组子树用量，失败只跳过本层。
+		for _, layer := range groupLayers {
+			if st := checkGroupLayer(ctx, store, layer, now); st.Exceeded {
+				return fillCurrency(ctx, store, st), nil
+			}
+		}
 	}
 
 	userRules, err := ResolveUserRules(ctx, store, key.UserID, key.GroupID)
@@ -312,8 +319,24 @@ func CheckRequest(
 	if st := CheckKey(ctx, store, key.ID, keyRules, now); st.Exceeded {
 		return fillCurrency(ctx, store, st), nil
 	}
-	alerts := collectRequestSoftAlerts(ctx, store, key, orgRules, groupRules, userRules, keyRules, now)
+	alerts := collectRequestSoftAlerts(ctx, store, key, orgRules, groupLayers, userRules, keyRules, now)
 	return allowed(), alerts
+}
+
+// checkGroupLayer 检查单个祖先组的共享预算规则：用量按该组整棵子树（SubtreeIDs）汇总。
+// 用量读取故障按 checkRules 的 fail-open 语义只跳过本层剩余规则，由调用方继续检查后续祖先。
+func checkGroupLayer(ctx context.Context, store *model.Store, layer GroupRuleLayer, now time.Time) Status {
+	sum := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+		return store.SumGroupIDsTokensInWindow(ctx, layer.SubtreeIDs, from, to)
+	}
+	sumCost := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+		return store.SumGroupIDsCostNanosInWindow(ctx, layer.SubtreeIDs, from, to)
+	}
+	warn := func(err error) {
+		slog.Warn("group quota usage read failed, allowing layer",
+			"error", err, "group_id", layer.GroupID)
+	}
+	return checkRules(ctx, layer.Rules, now, kindGroup, sum, sumCost, warn)
 }
 
 // fillCurrency 为 cost 规则的超限结果补上结算币种（Status.Currency）。
