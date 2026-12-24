@@ -32,6 +32,12 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Added
 
+- **Administrator user summary page.** Clicking a username in the Users table opens a per-user
+  summary showing periodic quota usage and rule source, user-level RPM/TPM/concurrency limits,
+  range spend, request and token totals, cache hit rate, a trend chart, and daily/model/key
+  breakdowns. The quota drawer edits the user's policy (inherit defaults, explicit unlimited, or
+  custom token/cost rules including soft thresholds) plus RPM, TPM and concurrency; no API or
+  database changes are required.
 - **Service models as auto-routing judges.** The `decision` strategy's `decision_model_id` and the
   `llm` strategy's `llm_model_id` may now point at an enabled `down` service model instead of only
   an enabled `up` row. The data plane resolves the judge through that service model's own routing

@@ -101,6 +101,14 @@ export function todayISO(offsetDays = 0): string {
   return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
 }
 
+/** isValidDateLabel 校验 YYYY-MM-DD 是真实日历日期（拒绝 2026-02-30 这类输入）。 */
+export function isValidDateLabel(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
 /** toLocalInput 把 Date 换成 <input type="datetime-local"> 认的本地时刻文本（不带秒与时区）。 */
 export function toLocalInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
