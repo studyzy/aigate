@@ -235,6 +235,9 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"guardrail_bindings": {
 		"uk_guardrail_binding": {"guardrail_id": true, "scope": true, "target_id": true, "deleted_at": true},
 	},
+	"agent_context_policies": {
+		"uk_agent_context_policies_agent": {"agent": true, "deleted_at": true},
+	},
 	"api_key_mcp_servers": {
 		"uk_api_key_mcp_server": {"api_key_id": true, "mcp_server_id": true, "deleted_at": true},
 	},

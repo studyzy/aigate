@@ -133,6 +133,7 @@ var autoMigrateModels = []any{
 	&Guardrail{},
 	&GuardrailBinding{},
 	&GuardrailRun{},
+	&AgentContextPolicy{},
 	&AIModelTarget{},
 	&APIKeyServiceModel{},
 	&APIKeyModelRateLimit{},

@@ -31,6 +31,9 @@ const MCPPage = lazy(() =>
 const AgentsPage = lazy(() =>
   import("./pages/agents").then((m) => ({ default: m.AgentsPage })),
 );
+const AgentContextPage = lazy(() =>
+  import("./pages/agent-context").then((m) => ({ default: m.AgentContextPage })),
+);
 const KeysPage = lazy(() =>
   import("./pages/keys").then((m) => ({ default: m.KeysPage })),
 );
@@ -132,6 +135,7 @@ export const routes: RouteObject[] = [
           { path: "credentials", element: page(CredentialsPage) },
           { path: "mcp", element: page(MCPPage) },
           { path: "agents", element: page(AgentsPage) },
+          { path: "agent-context", element: page(AgentContextPage) },
           { path: "service-models", element: page(ServiceModelPage) },
           { path: "billing-calendar", element: page(BillingCalendarPage) },
           { path: "currency-rates", element: page(CurrencyRatePage) },

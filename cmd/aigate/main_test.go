@@ -58,7 +58,7 @@ func newDeploymentMux(t *testing.T) *http.ServeMux {
 
 	agw := agentgw.NewGateway(store)
 	cfg := &config.Config{MCPCallRetentionDays: 30, AgentCallRetentionDays: 30}
-	gw, err := registerMCPGateway(context.Background(), mux, store, src, nil, cfg, nil, agw)
+	gw, err := registerMCPGateway(context.Background(), mux, store, src, nil, cfg, nil, nil, agw)
 	if err != nil {
 		t.Fatalf("registerMCPGateway: %v", err)
 	}

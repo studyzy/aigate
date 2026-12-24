@@ -51,6 +51,7 @@ import (
 	"strings"
 	"time"
 
+	"aigate/internal/agentcontext"
 	"aigate/internal/callback"
 	"aigate/internal/event"
 	"aigate/internal/guardrail"
@@ -126,6 +127,11 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 	requestedModel := extractRequestedModel(reqBody)
 	isStream, _ := reqBody["stream"].(bool)
+
+	// Agent 上下文提示词改写：必须在历史合并（prepareResponsesState）之前，
+	// 后缀只作用于本轮请求的 input 用户消息，不会命中和重复注入历史用户消息；
+	// instructions 位于顶层，不受历史合并影响。改写仍早于 token 压制与转发。
+	h.agentContext.Apply(agentFromContext(r.Context()), agentcontext.RouteResponses, reqBody)
 
 	// 3. 有状态前置：站点开关取舍 → 两者互斥 → 取父行/会话并校验归属 → 历史前置于 input。
 	//    必须早于第 4 步（见 responses_state.go 顶部注释）：拼接只动 input，不动

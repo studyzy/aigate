@@ -3785,6 +3785,94 @@ JSON-RPC 接口还须与 `card_url` 同源。
 名称重复返回 `409 agent name already exists`；路径 id 非法返回 `400 invalid agent id`，
 不存在的 Agent 返回 `404 agent not found`；卡片发现失败返回 `502`。
 
+### 3.17 Agent 上下文提示词策略
+
+Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agentua.Parse`，例如
+`codex`、`dsh`、`codebuddy-code`）改写发往上游的提示词上下文。`agent` 为空串的策略是全局
+默认策略。策略在数据面对 `POST /v1/chat/completions`、`POST /v1/messages` 与
+`POST /v1/responses` 生效，每个请求只改写一次，且发生在模型路由、token 预算估算、TPM
+预留与护栏 `pre_call` 阶段之前——因此注入的文本对护栏可见。以下路由均要求管理面 token
+（`auth.RequireAdmin`）。写操作先落库，再同步 Reload 当前实例的引擎快照；其它实例在 30 s
+快照 TTL 内收敛。
+
+匹配优先级：存在 Agent 专属行时只使用该行，其 `enabled=false` 表示完全不改写（不回落
+到全局默认）；否则使用已启用的全局默认行。缺失或无法解析的 `User-Agent` 只匹配全局
+默认。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/admin/agent-context/policies` | 列表，按 `id` 升序，包裹为 `{"items": [...]}` |
+| POST | `/admin/agent-context/policies` | 创建（201） |
+| GET | `/admin/agent-context/policies/{id}` | 详情 |
+| PUT | `/admin/agent-context/policies/{id}` | 局部更新；省略字段保持不变 |
+| DELETE | `/admin/agent-context/policies/{id}` | 逻辑删除；返回 `{"ok": true}` |
+
+**策略对象**（列表、详情、创建与更新响应共用）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | integer | 服务端分配。 |
+| `agent` | string | 归一化后的 Agent 身份；`""` 表示全局默认策略。 |
+| `enabled` | bool | 创建时默认 `true`。 |
+| `config` | object | 规范化后的提示词配置（见下）。存储态非法时读接口退化为 `{}`。 |
+| `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
+
+**`config.prompt.system`**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `mode` | string | `keep`（默认）、`append`、`replace` 或 `clear`。 |
+| `text` | string | `append` / `replace` 时必填且非空；`keep` / `clear` 时必须为空或省略。 |
+
+**`config.prompt.user_message_suffix`**：追加到最后一条 `role=user` 消息的后缀（字符串内容
+以 `\n\n` 拼接；内容分片数组追加一个 text 块）。省略或空串表示不追加。配置里的未知键一律
+拒绝（`DisallowUnknownFields`）；`{}` 可接受并归一化为 `keep`。
+
+#### GET /admin/agent-context/policies
+
+```json
+{"items": [ /* 策略对象，按 id 升序 */ ]}
+```
+
+`items` 为 `[]`（不会是 `null`）。错误码：`401`、`403`、`500`。
+
+#### POST /admin/agent-context/policies
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|------|------|------|------|------|
+| `agent` | string | 否 | `""` | 归一化后的 Agent 身份（`User-Agent` 的 `agentua.Parse` 结果），不超过 64 字节；`""` 为全局默认。 |
+| `enabled` | bool | 否 | `true` | |
+| `config` | object | 是 | — | 落库前校验并归一化。 |
+
+```bash
+curl -X POST http://127.0.0.1:8080/admin/agent-context/policies \
+  -H "Authorization: Bearer <ADMIN_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"agent":"codex","enabled":true,"config":{"prompt":{"system":{"mode":"append","text":"Follow the repository conventions."},"user_message_suffix":"Answer concisely."}}}'
+```
+
+响应 `201 Created`——策略对象。错误码：`400`（非法 JSON、未知字段、不支持的 mode 或
+mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
+`agent context policy already exists for this agent`）、`401`、`403`、`500`（存储错误，
+或策略已落库但当前实例 Reload 失败：
+`agent context policy saved, but this instance failed to reload: …`）。
+
+#### GET /admin/agent-context/policies/{id}
+
+响应 `200 OK`——单个策略对象。`400`（路径 id 非法）、`401`、`403`、`404`
+（`agent context policy not found`）、`500`。
+
+#### PUT /admin/agent-context/policies/{id}
+
+局部更新；创建请求体的任一字段都可出现。省略字段保持当前值，显式零值（`enabled: false`）
+照常生效。出现 `config` 时整体替换配置（传 `{}` 会归一化回 `keep`）；`agent` 也可修改，
+只要仍然合法且唯一。响应 `200 OK`——更新后的策略对象。错误码同上。
+
+#### DELETE /admin/agent-context/policies/{id}
+
+逻辑删除——行保留并设置 `deleted_at`，因此之后可重新创建同一 `agent`。返回 `200 OK`
+`{"ok": true}`。错误码同上。
+
 ## 4. 用户面
 
 前缀 `/api/user/*`。任意启用用户 token（`user` 或 `admin`）均可访问。`user` 角色 token

@@ -36,6 +36,7 @@ import (
 	"strings"
 	"time"
 
+	"aigate/internal/agentcontext"
 	"aigate/internal/callback"
 	"aigate/internal/event"
 	"aigate/internal/guardrail"
@@ -265,6 +266,17 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 	if n, ok := anthJSONInt(reqBody["max_tokens"]); !ok || n <= 0 {
 		writeAnthropicError(w, http.StatusBadRequest, kindInvalidRequestError, msgMaxTokensRequired)
 		return
+	}
+
+	// Agent 上下文提示词改写：必须在转换、模型解析与护栏 pre_call 之前完成。
+	// 改写后重新序列化 rawBody，让直通上游、转换结果与护栏重建共用同一份已注入内容。
+	if h.agentContext.Apply(agentFromContext(r.Context()), agentcontext.RouteAnthropic, reqBody) {
+		injected, err := json.Marshal(reqBody)
+		if err != nil {
+			writeAnthropicError(w, http.StatusInternalServerError, kindAPIError, msgInternalError)
+			return
+		}
+		rawBody = injected
 	}
 
 	// 5. 转换为 OpenAI 兼容请求体（错误文案沿用转换器）。
