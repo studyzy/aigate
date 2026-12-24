@@ -30,7 +30,7 @@ test("records a proxied request in the usage page", async ({ page, request }) =>
     .toMatchObject({ provider_model_id: modelID, service_model_id: serviceModelID });
 
   await login(page);
-  await page.getByRole("link", { name: "Usage" }).click();
+  await page.getByRole("link", { name: "Usage", exact: true }).click();
   await page.getByRole("tab", { name: "Models" }).click();
   await expect(page.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("table")).toBeVisible();
