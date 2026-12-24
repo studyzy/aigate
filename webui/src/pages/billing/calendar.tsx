@@ -208,7 +208,7 @@ function MonthGrid({
   const [resetting, setResetting] = useState<string | null>(null);
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-3">
+    <div className="rounded-2xl border border-line bg-surface p-4 shadow-card">
       <div className="mb-2 text-sm font-medium text-slate-700">
         {year}-{pad(month)}
       </div>

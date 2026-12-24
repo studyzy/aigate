@@ -21,15 +21,29 @@ const TITLE_KEYS: Record<string, MessageKey> = {
   guardrails: "nav.guardrails",
   "billing-calendar": "nav.billingCalendar",
   "currency-rates": "nav.currencyRates",
+  "budget-usage": "nav.budgetUsage",
   settings: "nav.settings",
   webhooks: "nav.webhooks",
   import: "nav.import",
 };
 
+// 个人工作区子路径到菜单文案 key；未匹配的子路径回落到分组标题。
+const MY_TITLE_KEYS: Record<string, MessageKey> = {
+  keys: "nav.myKeys",
+  usage: "nav.myUsage",
+  quota: "nav.myQuota",
+  profile: "nav.myProfile",
+};
+
 /** titleKeyForPath 将当前路径映射为页面标题的 i18n key；未知路径返回 null。 */
 export function titleKeyForPath(pathname: string): MessageKey | null {
-  const segment = pathname.replace(/^\/+|\/+$/g, "").split("/")[0];
+  const segments = pathname.replace(/^\/+|\/+$/g, "").split("/");
+  const segment = segments[0];
   if (!segment) return "nav.dashboard";
+  if (segment === "my") {
+    const sub = segments[1];
+    return sub && Object.hasOwn(MY_TITLE_KEYS, sub) ? MY_TITLE_KEYS[sub] : "nav.myGroup";
+  }
   return Object.hasOwn(TITLE_KEYS, segment) ? TITLE_KEYS[segment] : null;
 }
 

@@ -630,7 +630,7 @@ export function RequestLogsPage() {
     <section>
       <PageHeader title={t("nav.requestLogs")} />
 
-      <div className="mb-4 rounded-xl border border-line bg-surface-muted/40 p-3 sm:p-4">
+      <div className="mb-4 rounded-2xl border border-line bg-surface-muted/40 p-3 sm:p-4">
         <div className="flex flex-wrap items-end gap-2.5">
           <FilterField label={t("requestLogs.search")} className="min-w-[220px] flex-1">
             <div className="relative">
@@ -765,7 +765,7 @@ export function RequestLogsPage() {
       ) : rows.length === 0 ? (
         <EmptyState title={t("requestLogs.emptyTitle")} />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-sm">
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-muted px-4 py-2">
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <span className="font-medium text-slate-700">{t("requestLogs.listTitle")}</span>
@@ -860,7 +860,7 @@ export function RequestLogsPage() {
       )}
 
       {expanded && !selectedRow ? (
-        <div className="mt-3 overflow-hidden rounded-xl border border-line bg-surface shadow-sm">
+        <div className="mt-3 overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
           <LogDetail
             detail={detail.data}
             providerModelLabel={detail.data ? upstreamModelLabel(detail.data) : "—"}

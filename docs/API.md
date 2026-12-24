@@ -13,8 +13,9 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | Plane | Path prefix | Authentication | Credential |
 |-------|-------------|----------------|------------|
 | Data plane | `/v1/*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key` | Data-plane key (`sk-ag-…`) |
-| Admin plane | `/admin/*` | `Authorization: Bearer <token>` | Access token of a user with `role=admin` (all routes) or `role=group_admin` (department-scoped routes only) (`gk-…`) |
-| User plane | `/api/user/*` | `Authorization: Bearer <token>` | Access token of any enabled user (`gk-…`) |
+| Admin plane | `/admin/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of a user with `role=admin` (all routes) or `role=group_admin` (department-scoped routes only) (`gk-…`) |
+| User plane | `/api/user/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of any enabled user (`gk-…`) |
+| Web login | `/api/auth/*` | none for login; session cookie plus `X-CSRF-Token` for logout | User email and password |
 | MCP plane | `/mcp/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | A2A plane | `/a2a/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | Health check | `/healthz` | none | — |
@@ -24,6 +25,15 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 The `Authorization` header value must start with `Bearer ` (case-insensitive scheme match on the admin plane; the data plane requires the exact `Bearer ` prefix). The token is trimmed of surrounding whitespace. Tokens are never accepted from query strings or other headers. On `/v1/messages` and the MCP plane, an `x-api-key` header takes precedence over `Authorization` when both are present.
 
 On the user plane, a `user` or `group_admin` token is forced to act on its own data; an `admin` token may target another user with `?user_id=`.
+
+Control-plane routes (`/admin/*` and `/api/user/*`) also accept the `aigate_session` HttpOnly
+cookie issued by `POST /api/auth/login`. When an `Authorization` header is present, the request is
+authenticated by Bearer only and never falls back to the cookie. Cookie-authenticated
+`POST`/`PUT`/`PATCH`/`DELETE` requests must send the session's CSRF token in `X-CSRF-Token`; a
+missing or mismatched token returns `403 invalid csrf token`. Cookies are not accepted by the data
+plane, MCP, or A2A routes. Sessions expire after 24 hours; disabling or deleting a user, or
+resetting their password, invalidates their existing sessions (a self-service password change
+keeps the session that made it).
 
 ### Error response format
 
@@ -2009,6 +2019,8 @@ User objects returned by the API:
 | `role` | string | `admin`, `group_admin`, or `user`. |
 | `group_id` | integer | `0` when unset. |
 | `api_token_prefix` | string | Display prefix. |
+| `email` | string | Login email, trimmed and lowercased; `""` when unset. |
+| `has_password` | bool | Whether a login password is set. The password and its hash are never returned. |
 | `enabled` | bool | Disabled users fail authentication with `401`. |
 | `token_quota_rules` | string | Per-user personal budget rule JSON; `""` means unconfigured (fall back to group member default rules, then `settings.default_token_quota_rules`). |
 | `rpm_limit` | integer | User-wide requests per minute (`0` = unlimited). |
@@ -2032,6 +2044,8 @@ User objects returned by the API:
 | `tpm_limit` | integer | no | `0` | User-wide tokens per minute. Negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | no | `0` | User-wide maximum concurrent requests. Negative → `400 max_parallel_requests must not be negative`. |
 | `allowed_model_ids` | array of integer | no | none | Downstream service model allowlist; omitted/empty = not restricted, an unknown downstream model returns `400`. |
+| `email` | string | no | — | Login email (trimmed and lowercased, at most 254 bytes). Must be provided together with `password`, or both omitted for a legacy token-only account. Invalid → `400 invalid email`; duplicate → `409 email already exists`. |
+| `password` | string | no | — | Login password (8–128 bytes). Write-only; never echoed in responses or logs. |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/users \
@@ -2045,7 +2059,8 @@ Response `201 Created` — a user object whose `token` holds the one-time plaint
 | Status | Condition |
 |--------|-----------|
 | 201 | Created. |
-| 400 | Invalid JSON; invalid `role`; `type` other than empty/`user` (`type must be user`); invalid `token_quota_rules`; negative limits. |
+| 400 | Invalid JSON; invalid `role`; `type` other than empty/`user` (`type must be user`); invalid `token_quota_rules`; negative limits; invalid email; password shorter than 8 or longer than 128 bytes; only one of `email`/`password` supplied. |
+| 409 | The email is already used by another user. |
 | 500 | Database error. |
 
 #### GET /admin/users
@@ -2082,6 +2097,8 @@ Partial update.
 | `tpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | `>= 0`; `0` = unlimited. Negative → `400 max_parallel_requests must not be negative`. |
 | `allowed_model_ids` | array of integer | Downstream model allowlist; explicit `[]` clears it. |
+| `email` | string | Login email; omitted or empty leaves it unchanged. An account with no password yet must receive `email` and `password` together. Invalid → `400 invalid email`; duplicate → `409 email already exists`. |
+| `password` | string | New login password (8–128 bytes); setting it revokes all of that user's sessions. |
 
 `type` is immutable on update (a `type` field in the body is ignored). The endpoints in this
 section only operate on normal users: an id that names a project row returns `404 user not found`
@@ -2092,6 +2109,7 @@ inside the bound groups and their descendants; other targets return `403 insuffi
 A `group_admin` cannot change `role` (`403 group_admin cannot change role`) or move a member
 outside its scope (`403 group must be within your scope`). Creating and deleting users remain
 `admin`-only.
+Setting `enabled: false` also revokes all of the user's sessions.
 
 Response `200 OK` — the updated user object (no `token`). `404 user not found` when absent.
 
@@ -2591,6 +2609,58 @@ asynchronous `daily_usage_groups` rollup, with the same metrics as the usage das
 table within the filter range, `null` when there is no data.
 
 Errors: `400` for an invalid date; `500` on a database error.
+
+#### GET /admin/usage/budgets
+
+Bulk live view behind the admin budget page: returns the window and used amount of every rule
+across the four budget tiers in one response. Requires the admin bearer token
+(`Authorization: Bearer <ADMIN_TOKEN>`, see §3).
+
+| List | Rule source | Usage scope |
+|------|-------------|-------------|
+| `global` | `settings.global_token_quota_rules` | The whole site |
+| `groups[].usages` | `user_groups.global_token_quota_rules` | The group's whole subtree (the group itself plus all its descendants) |
+| `users[].usages` | a normal user's explicit `token_quota_rules` | All usage of that user |
+| `keys[].usages` | `api_keys.token_quota_rules` | That single key |
+
+`users` lists normal users only (project principals are excluded) and reports only their explicit
+personal rules — strategies inherited from the group member defaults or
+`settings.default_token_quota_rules` never appear here. An entity whose rules are empty,
+malformed or `[]` is still returned, with `usages: []`. The `groups`, `users` and `keys` arrays
+are ordered by entity id ascending.
+
+Response `200 OK`:
+
+```json
+{
+  "global": [
+    {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "13",
+     "active": true, "period_start": 1775088000, "period_end": 1775174400}
+  ],
+  "groups": [
+    {"group_id": 1, "usages": [
+      {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "10",
+       "active": true, "period_start": 1775088000, "period_end": 1775174400}
+    ]},
+    {"group_id": 2, "usages": []}
+  ],
+  "users": [
+    {"user_id": 2, "usages": [
+      {"rule_index": 0, "mode": "month", "limit": 500, "unit": "token", "used": "6",
+       "active": true, "period_start": 1775001600, "period_end": 1777676800}
+    ]}
+  ],
+  "keys": [
+    {"api_key_id": 3, "usages": [
+      {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "6",
+       "active": true, "period_start": 1775088000, "period_end": 1775174400}
+    ]}
+  ]
+}
+```
+
+Each `usages[]` entry has the same `RuleUsage` shape as the per-rule view in §4.2. Errors: `500`
+on a database error.
 
 ### 3.7 Settings
 
@@ -4327,14 +4397,14 @@ recreated later. Returns `200 OK` `{"ok": true}`. `400`/`401`/`403`/`404`/`500` 
 
 ## 4. User plane
 
-Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, or `admin`) may authenticate. A `user`- or `group_admin`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
+Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, or `admin`) may authenticate; these routes also accept the `aigate_session` cookie issued by `POST /api/auth/login` (§4.7). A `user`- or `group_admin`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
 
 ### 4.1 GET /api/user/me
 
-Returns the caller's identity, including the group name (empty when ungrouped or when the group has been deleted).
+Returns the caller's identity, including the group name (empty when ungrouped or when the group has been deleted) and email (`""` when unset). Cookie-authenticated calls also include `csrf_token` for subsequent write requests; Bearer calls omit the field.
 
 ```json
-{"id": 2, "username": "alice", "role": "user", "group_id": 1, "group_name": "team-a"}
+{"id": 2, "username": "alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a"}
 ```
 
 ### 4.2 GET /api/user/quota
@@ -4481,6 +4551,58 @@ Per-day usage trend of a single key (the same daily aggregation as `/api/user/us
   ]
 }
 ```
+
+### 4.5 GET /api/user/models
+
+Returns the enabled downstream service models that appear in at least one binding of the caller's
+own data-plane keys. A wildcard binding (`service_model_id: 0`) does not add candidates. The list is
+always scoped to the caller (there is no `user_id` parameter).
+
+```json
+{"service_models": [{"id": 1, "name": "gpt-4o"}]}
+```
+
+An empty array is returned when the caller has no bindable models. `401` when unauthenticated.
+
+### 4.6 PUT /api/user/password
+
+Changes the caller's password. Body: `{"current_password": "...", "new_password": "..."}`. The new
+password must be 8–128 bytes and differ from the current one. Response `200 {"ok": true}`.
+
+A cookie-authenticated call keeps the current session and revokes every other session for the user;
+a Bearer-authenticated call revokes all of the user's sessions. Passwords and hashes never appear in
+responses. Cookie-authenticated calls require `X-CSRF-Token`.
+
+| Status | Condition |
+|--------|-----------|
+| 400 | Current password missing or wrong (`invalid current password`); new password length invalid (`password must be 8-128 bytes`); new password equals the current one (`new password must differ from current password`). |
+| 401 | Not authenticated. |
+| 403 | Cookie-authenticated request without a matching `X-CSRF-Token` (`invalid csrf token`). |
+
+### 4.7 Web login and sessions
+
+Browser clients authenticate with a session cookie instead of a Bearer token.
+`POST /api/auth/login` is public; the resulting `aigate_session` cookie is HttpOnly, `Path=/`,
+`SameSite=Lax`, valid for 24 hours, and marked `Secure` when the request is TLS or carries
+`X-Forwarded-Proto: https`. The cookie is accepted by `/api/user/*` and `/admin/*` only; data-plane,
+MCP, and A2A routes keep requiring API keys. When a request carries an `Authorization` header, only
+Bearer authentication is attempted.
+
+#### POST /api/auth/login
+
+Body `{"email": "...", "password": "..."}`. Emails are trimmed and lowercased before lookup.
+Unknown accounts, accounts without a password, wrong passwords, and disabled accounts all return
+`401 invalid email or password`. Attempts are rate limited per IP (60/minute) and per IP+email
+(10/minute), returning `429 too many login attempts` with a `Retry-After` header. On success:
+
+- `200` body: `{"user": {"id": 2, "username": "alice", "email": "alice@example.com", "role": "user"}, "csrf_token": "..."}`.
+- Header: `Set-Cookie: aigate_session=…`.
+
+#### POST /api/auth/logout
+
+Revokes the session named by the `aigate_session` cookie and clears the cookie. The call is
+idempotent: a missing or already-invalid cookie still returns `200 {"ok": true}`. A valid session
+requires `X-CSRF-Token`; a missing or mismatched token returns `403 invalid csrf token`.
 
 ## 5. MCP plane
 

@@ -26,6 +26,9 @@ const baseSettings: Settings = {
   default_token_quota_rules: "",
   global_token_quota_rules: "",
   global_quota_scope: "site",
+  global_rpm_limit: 10,
+  global_tpm_limit: 20,
+  global_max_parallel_requests: 3,
   user_key_limit: 5,
   platform_currency: "CNY",
 };

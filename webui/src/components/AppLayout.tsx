@@ -1,16 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+
 import logoMark from "@/assets/logo-mark.svg";
-import { MeContext, useMe, useMeQuery } from "@/components/MeContext";
-import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { titleKeyForPath, useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useI18n } from "@/i18n";
-import { loadGatewayFeatures } from "@/lib/api";
+import { api, loadGatewayFeatures } from "@/lib/api";
+import { useOptionalAuth } from "@/lib/auth";
+
 import { Brand } from "./Brand";
 import { BuildInfoBadge } from "./BuildInfoBadge";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { NavIcon } from "./NavIcon";
 import {
+  buildPersonalNavGroups,
   buildSidebarGroups,
   DEFAULT_SIDEBAR_FEATURES,
   type SidebarFeatures,
@@ -18,7 +21,8 @@ import {
 import { useModalA11y } from "./ui/useModalA11y";
 import { LangSwitch } from "./LangSwitch";
 import { ThemeSwitch } from "./ThemeSwitch";
-import { clearToken } from "@/lib/session";
+import { clearCSRFToken, clearToken } from "@/lib/session";
+
 const SIDEBAR_KEY = "aigate.ui.sidebar";
 // 侧栏可滚动区：溢出时显示细滚动条，提示下方还有菜单项。
 const SIDEBAR_SCROLL_CLASS =
@@ -61,11 +65,20 @@ export function GatewayFeaturesProvider({ children }: { children: ReactNode }) {
     <SidebarFeaturesContext.Provider value={value}>{children}</SidebarFeaturesContext.Provider>
   );
 }
-export function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
+export function SidebarNavLinks({
+  onNavigate,
+  collapsed = false,
+  role,
+}: {
+  onNavigate?: () => void;
+  collapsed?: boolean;
+  role?: "admin" | "group_admin" | "user";
+}) {
   const { t } = useI18n();
   const { features } = useSidebarFeatures();
-  const me = useMe();
-  const groups = features && me ? buildSidebarGroups(features, me.role) : null;
+  const groups =
+    role === "user" ? buildPersonalNavGroups() : features ? buildSidebarGroups(features, role) : null;
+
   // 窄栏只保留图标：链接为居中的 36×36 按钮，可访问名称仍为本地化菜单文字。
   if (collapsed) {
     return (
@@ -87,10 +100,10 @@ export function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?
                     title={t(item.key)}
                     aria-label={t(item.key)}
                     className={({ isActive }) =>
-                      "relative flex h-9 w-9 items-center justify-center rounded-md " +
+                      "relative flex h-9 w-9 items-center justify-center rounded-lg " +
                       (isActive
-                        ? "bg-blue-50 font-medium text-blue-700"
-                        : "text-slate-700 transition-colors hover:bg-surface-hover")
+                        ? "bg-blue-50 font-medium text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
+                        : "text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900")
                     }
                   >
                     <NavIcon name={item.icon} />
@@ -113,7 +126,7 @@ export function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?
       {groups ? (
         groups.map((group) => (
           <div key={group.title} className="mb-1 last:mb-0">
-            <div className="px-2 pb-0.5 text-xs font-medium text-slate-500">
+            <div className="px-3 pb-1.5 pt-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400 first:pt-1">
               {t(group.title)}
             </div>
             {group.items.map((item) => (
@@ -123,10 +136,10 @@ export function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?
                 end={item.to === "/"}
                 onClick={onNavigate}
                 className={({ isActive }) =>
-                  "relative flex items-center gap-2.5 rounded-md px-2.5 py-[5px] text-sm " +
+                  "relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors " +
                   (isActive
-                    ? "bg-blue-50 font-medium text-blue-700"
-                    : "text-slate-700 transition-colors hover:bg-surface-hover")
+                    ? "bg-blue-50 font-medium text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
+                    : "text-slate-600 hover:bg-surface-hover hover:text-slate-900")
                 }
               >
                 {({ isActive }) => (
@@ -134,10 +147,10 @@ export function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?
                     {isActive ? (
                       <span
                         aria-hidden="true"
-                        className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-blue-600"
+                        className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-blue-600"
                       />
                     ) : null}
-                    <NavIcon name={item.icon} />
+                    <NavIcon name={item.icon} className={isActive ? "text-blue-600 dark:text-blue-300" : "text-slate-400"} />
                     <span className="truncate">{t(item.key)}</span>
                   </>
                 )}
@@ -185,112 +198,143 @@ function HamburgerIcon() {
 }
 export function AppLayout() {
   const { t } = useI18n();
+  const { pathname } = useLocation();
   useDocumentTitle();
   const navigate = useNavigate();
+  const role = useOptionalAuth()?.role;
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { data: me } = useMeQuery();
+  const titleKey = titleKeyForPath(pathname);
+  const pageLabel = titleKey ? t(titleKey) : t("app.name");
+
   useEffect(() => {
     localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "open");
   }, [collapsed]);
   const closeMobile = () => setMobileOpen(false);
   const mobileRef = useModalA11y<HTMLDivElement>(mobileOpen, closeMobile);
+
+  async function signOut() {
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+    } catch {
+      // 会话已失效或网络异常时也清理本地登录态，直接回到登录页。
+    }
+    clearToken();
+    clearCSRFToken();
+    navigate("/login", { replace: true });
+  }
+
   return (
-    <MeContext.Provider value={me ?? null}>
-      <div className="flex h-full">
-        <aside
-          className={
-            "hidden min-h-0 shrink-0 flex-col border-r border-line bg-surface md:flex " +
-            (collapsed ? "w-14" : "w-60")
-          }
-        >
-          {collapsed ? (
-            <>
-              <div className="flex h-14 shrink-0 items-center justify-center border-b border-line">
-                <img src={logoMark} alt="" aria-hidden="true" className="h-7 w-7" />
-              </div>
-              <SidebarNavLinks collapsed />
-            </>
-          ) : (
-            <>
-              <div className="flex h-14 shrink-0 items-center border-b border-line px-4">
-                <Brand name={t("app.name")} />
-              </div>
-              <SidebarNavLinks />
-              <div className="shrink-0">
-                <BuildInfoBadge />
-              </div>
-            </>
-          )}
-        </aside>
-        {mobileOpen ? (
-          <div className="fixed inset-0 z-40 flex md:hidden">
-            <aside
-              ref={mobileRef}
-              role="dialog"
-              aria-modal="true"
+    <div className="flex h-full">
+      <aside
+        className={
+          "hidden min-h-0 shrink-0 flex-col border-r border-line bg-surface md:flex " +
+          (collapsed ? "w-14" : "w-60")
+        }
+      >
+        {collapsed ? (
+          <>
+            <div className="flex h-16 shrink-0 items-center justify-center border-b border-line">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-line">
+                <img src={logoMark} alt="" aria-hidden="true" className="h-6 w-6" />
+              </span>
+            </div>
+            <SidebarNavLinks collapsed role={role} />
+          </>
+        ) : (
+          <>
+            <div className="flex h-16 shrink-0 items-center border-b border-line px-4">
+              <Brand name={t("app.name")} subtitle={t("app.subtitle")} />
+            </div>
+            <SidebarNavLinks role={role} />
+            <div className="shrink-0">
+              <BuildInfoBadge />
+            </div>
+          </>
+        )}
+      </aside>
+
+      {mobileOpen ? (
+        <div className="fixed inset-0 z-40 flex md:hidden">
+          <aside
+            ref={mobileRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("nav.menu")}
+            tabIndex={-1}
+            className="flex min-h-0 w-60 shrink-0 flex-col border-r border-line bg-surface shadow-pop outline-none"
+          >
+            <div className="flex h-16 shrink-0 items-center border-b border-line px-4">
+              <Brand name={t("app.name")} subtitle={t("app.subtitle")} />
+            </div>
+            <SidebarNavLinks onNavigate={closeMobile} role={role} />
+            <div className="shrink-0">
+              <BuildInfoBadge />
+            </div>
+          </aside>
+          <div
+            aria-hidden="true"
+            className="flex-1 bg-scrim/35 backdrop-blur-[2px]"
+            onClick={closeMobile}
+          />
+        </div>
+      ) : null}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-line bg-surface/90 px-4 backdrop-blur sm:px-6">
+          <div className="flex min-w-0 items-center gap-1">
+            <button
+              type="button"
               aria-label={t("nav.menu")}
-              tabIndex={-1}
-              className="flex min-h-0 w-60 shrink-0 flex-col border-r border-line bg-surface shadow-xl outline-none"
+              aria-expanded={mobileOpen}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 md:hidden"
+              onClick={() => setMobileOpen(true)}
             >
-              <div className="flex h-14 shrink-0 items-center border-b border-line px-4">
-                <Brand name={t("app.name")} />
-              </div>
-              <SidebarNavLinks onNavigate={closeMobile} />
-              <div className="shrink-0">
-                <BuildInfoBadge />
-              </div>
-            </aside>
-            <div
-              aria-hidden="true"
-              className="flex-1 bg-scrim/30"
-              onClick={closeMobile}
-            />
+              <HamburgerIcon />
+            </button>
+            <button
+              type="button"
+              aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
+              className="hidden h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 md:inline-flex"
+              onClick={() => setCollapsed((v) => !v)}
+            >
+              <PanelIcon />
+            </button>
+            <div className="ml-2 hidden min-w-0 items-center gap-2 sm:flex">
+              <span className="hidden text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400 lg:inline">
+                {t("app.name")}
+              </span>
+              <span className="hidden text-slate-300 lg:inline" aria-hidden="true">
+                /
+              </span>
+              <span className="truncate text-sm font-medium text-slate-700">{pageLabel}</span>
+            </div>
           </div>
-        ) : null}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-14 items-center justify-between gap-4 border-b border-line bg-surface px-4">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-label={t("nav.menu")}
-                aria-expanded={mobileOpen}
-                className="rounded-md p-2 text-slate-600 transition-colors hover:bg-surface-hover md:hidden"
-                onClick={() => setMobileOpen(true)}
-              >
-                <HamburgerIcon />
-              </button>
-              <button
-                type="button"
-                aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
-                className="hidden rounded-md p-2 text-slate-600 transition-colors hover:bg-surface-hover md:inline-flex"
-                onClick={() => setCollapsed((v) => !v)}
-              >
-                <PanelIcon />
-              </button>
-            </div>
-            <div className="flex items-center gap-4">
-              <LangSwitch />
-              <ThemeSwitch />
-              <button
-                type="button"
-                className="rounded-md px-2 py-1 text-sm text-slate-600 transition-colors hover:bg-surface-hover"
-                onClick={() => {
-                  clearToken();
-                  navigate("/login", { replace: true });
-                }}
-              >
-                {t("nav.logout")}
-              </button>
-            </div>
-          </header>
-          <main className="min-w-0 flex-1 overflow-y-auto p-6">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
+            <LangSwitch />
+            <span className="hidden h-5 w-px bg-line lg:block" aria-hidden="true" />
+            <ThemeSwitch />
+            <span className="hidden h-5 w-px bg-line lg:block" aria-hidden="true" />
+            <button
+              type="button"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900"
+              onClick={() => void signOut()}
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M8.2 16.5H5.8A1.5 1.5 0 0 1 4.3 15V5A1.5 1.5 0 0 1 5.8 3.5h2.4M12.8 6.8 16 10l-3.2 3.2M16 10H8.2" />
+              </svg>
+              <span className="hidden sm:inline">{t("nav.logout")}</span>
+            </button>
+          </div>
+        </header>
+        <main className="min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-[1680px] p-4 sm:p-6 lg:p-8">
             <ErrorBoundary>
               <Outlet />
             </ErrorBoundary>
-          </main>
-        </div>
+          </div>
+        </main>
       </div>
-    </MeContext.Provider>
+    </div>
   );
 }

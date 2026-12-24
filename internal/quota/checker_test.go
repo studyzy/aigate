@@ -763,3 +763,49 @@ func TestCheckUser_TokenUnitIgnoresCostRows(t *testing.T) {
 		t.Fatalf("token rule must ignore cost: %+v", st)
 	}
 }
+
+func TestGlobalRuleUsages(t *testing.T) {
+	store := newTestStore(t)
+	now := localTime(t, "2026-04-03 14:00:00")
+	u := mustCreateUser(t, store, "u-global-usage")
+	mustLogUsage(t, store, u.ID, 0, 0, 35, now)
+	costLog := &model.LLMUsageLog{TotalTokens: 5, CostPlatformNanos: 2_000_000_000, CreatedAt: now.UTC()}
+	if err := store.InsertUsageLog(testCtx(), costLog); err != nil {
+		t.Fatalf("insert cost usage: %v", err)
+	}
+	rules := mustParseRules(t, `[{"mode":"day","limit":100},{"mode":"month","limit":10,"unit":"cost"}]`)
+	usages, err := quota.GlobalRuleUsages(testCtx(), store, rules, now)
+	if err != nil {
+		t.Fatalf("GlobalRuleUsages err = %v", err)
+	}
+	if len(usages) != 2 {
+		t.Fatalf("usages len = %d, want 2", len(usages))
+	}
+	if usages[0].Unit != quota.UnitToken || usages[0].Used != 40 || !usages[0].Active {
+		t.Fatalf("token usage = %+v, want 40 active token", usages[0])
+	}
+	if usages[1].Unit != quota.UnitCost || usages[1].Used != 2_000_000_000 || !usages[1].Active {
+		t.Fatalf("cost usage = %+v, want 2000000000 active cost", usages[1])
+	}
+}
+
+func TestKeyRuleUsages(t *testing.T) {
+	store := newTestStore(t)
+	now := localTime(t, "2026-04-03 14:00:00")
+	logFor := func(keyID uint, total int, cost int64) {
+		entry := &model.LLMUsageLog{APIKeyID: keyID, TotalTokens: total, CostPlatformNanos: cost, CreatedAt: now.UTC()}
+		if err := store.InsertUsageLog(testCtx(), entry); err != nil {
+			t.Fatalf("insert usage: %v", err)
+		}
+	}
+	logFor(101, 20, 1_500_000_000)
+	logFor(102, 7, 3_000_000_000)
+	rules := mustParseRules(t, `[{"mode":"day","limit":100},{"mode":"month","limit":10,"unit":"cost"}]`)
+	usages, err := quota.KeyRuleUsages(testCtx(), store, 101, rules, now)
+	if err != nil {
+		t.Fatalf("KeyRuleUsages err = %v", err)
+	}
+	if len(usages) != 2 || usages[0].Used != 20 || usages[1].Used != 1_500_000_000 {
+		t.Fatalf("key usage = %+v, want 20 token / 1500000000 cost", usages)
+	}
+}

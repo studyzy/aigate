@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate, type RouteObject } from "react-router-do
 
 import { AppLayout, GatewayFeaturesProvider, useSidebarFeatures } from "./components/AppLayout";
 import { AuthGuard } from "./components/AuthGuard";
+import { RequireConsoleAccess, RequireRole } from "./components/RequireRole";
 import { RouteFallback } from "./components/RouteFallback";
 import { Button, EmptyState, PageHeader } from "./components/ui/primitives";
 import { useDocumentTitle } from "./hooks/useDocumentTitle";
@@ -70,11 +71,26 @@ const BillingCalendarPage = lazy(() =>
 const CurrencyRatePage = lazy(() =>
   import("./pages/billing/rates").then((m) => ({ default: m.CurrencyRatePage })),
 );
+const BudgetUsagePage = lazy(() =>
+  import("./pages/billing/budget").then((m) => ({ default: m.BudgetUsagePage })),
+);
 const ImportPage = lazy(() =>
   import("./pages/import").then((m) => ({ default: m.ImportPage })),
 );
 const GuardrailsPage = lazy(() =>
   import("./pages/guardrails").then((m) => ({ default: m.GuardrailsPage })),
+);
+const MyKeysPage = lazy(() =>
+  import("./pages/my/keys").then((m) => ({ default: m.MyKeysPage })),
+);
+const MyUsagePage = lazy(() =>
+  import("./pages/my/usage").then((m) => ({ default: m.MyUsagePage })),
+);
+const MyQuotaPage = lazy(() =>
+  import("./pages/my/quota").then((m) => ({ default: m.MyQuotaPage })),
+);
+const MyProfilePage = lazy(() =>
+  import("./pages/my/profile").then((m) => ({ default: m.MyProfilePage })),
 );
 
 // 用 Suspense 只包住页面内容，侧边栏等布局在切换时保持可见。
@@ -128,29 +144,46 @@ export const routes: RouteObject[] = [
           </GatewayFeaturesProvider>
         ),
         children: [
-          { index: true, element: page(DashboardPage) },
-          { path: "usage", element: page(UsagePage) },
-          { path: "request-logs", element: <RequestLogsRoute /> },
-          { path: "providers", element: page(ProvidersPage) },
-          { path: "credentials", element: page(CredentialsPage) },
-          { path: "mcp", element: page(MCPPage) },
-          { path: "agents", element: page(AgentsPage) },
-          { path: "agent-context", element: page(AgentContextPage) },
-          { path: "service-models", element: page(ServiceModelPage) },
-          { path: "billing-calendar", element: page(BillingCalendarPage) },
-          { path: "currency-rates", element: page(CurrencyRatePage) },
-          { path: "models", element: <Navigate to="/providers" replace /> },
-          { path: "keys", element: page(KeysPage) },
-          { path: "users", element: page(UsersPage) },
-          { path: "users/:userId", element: page(SummaryPage) },
-          { path: "groups", element: page(GroupsPage) },
-          { path: "groups/:groupId", element: page(GroupSummaryPage) },
-          { path: "projects", element: page(ProjectsPage) },
-          { path: "projects/:projectId", element: page(ProjectSummaryPage) },
-          { path: "settings", element: page(SettingsPage) },
-          { path: "webhooks", element: page(WebhooksPage) },
-          { path: "import", element: page(ImportPage) },
-          { path: "guardrails", element: page(GuardrailsPage) },
+          {
+            element: <RequireConsoleAccess />,
+            children: [
+              { index: true, element: page(DashboardPage) },
+              { path: "usage", element: page(UsagePage) },
+              { path: "request-logs", element: <RequestLogsRoute /> },
+              { path: "providers", element: page(ProvidersPage) },
+              { path: "credentials", element: page(CredentialsPage) },
+              { path: "mcp", element: page(MCPPage) },
+              { path: "agents", element: page(AgentsPage) },
+              { path: "agent-context", element: page(AgentContextPage) },
+              { path: "service-models", element: page(ServiceModelPage) },
+              { path: "billing-calendar", element: page(BillingCalendarPage) },
+              { path: "currency-rates", element: page(CurrencyRatePage) },
+              { path: "budget-usage", element: page(BudgetUsagePage) },
+              { path: "models", element: <Navigate to="/providers" replace /> },
+              { path: "keys", element: page(KeysPage) },
+              { path: "users", element: page(UsersPage) },
+              { path: "users/:userId", element: page(SummaryPage) },
+              { path: "groups", element: page(GroupsPage) },
+              { path: "groups/:groupId", element: page(GroupSummaryPage) },
+              { path: "projects", element: page(ProjectsPage) },
+              { path: "projects/:projectId", element: page(ProjectSummaryPage) },
+              { path: "settings", element: page(SettingsPage) },
+              { path: "webhooks", element: page(WebhooksPage) },
+              { path: "import", element: page(ImportPage) },
+              { path: "guardrails", element: page(GuardrailsPage) },
+            ],
+          },
+          {
+            path: "my",
+            element: <RequireRole role="user" />,
+            children: [
+              { index: true, element: <Navigate to="/my/keys" replace /> },
+              { path: "keys", element: page(MyKeysPage) },
+              { path: "usage", element: page(MyUsagePage) },
+              { path: "quota", element: page(MyQuotaPage) },
+              { path: "profile", element: page(MyProfilePage) },
+            ],
+          },
         ],
       },
     ],

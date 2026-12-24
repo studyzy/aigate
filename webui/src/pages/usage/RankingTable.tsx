@@ -192,9 +192,9 @@ export function RankingTable({
 
   return (
     <div>
-      <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
         <table className="min-w-full divide-y divide-line text-sm">
-          <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
+          <thead className="bg-surface-muted/70 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             <tr>
               <SortableHeader field="dimension" label={dimensionHeader} sort={sort} order={order} onSort={onSort} />
               <SortableHeader field="requests" label={t("usage.requests")} sort={sort} order={order} onSort={onSort} />

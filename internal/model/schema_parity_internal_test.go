@@ -220,6 +220,10 @@ func TestInitSQLMatchesModels(t *testing.T) {
 var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"users": {
 		"uk_users_api_token_hash": {"api_token_hash": true, "deleted_at": true},
+		"uk_users_email":          {"email": true, "deleted_at": true},
+	},
+	"user_sessions": {
+		"uk_user_sessions_token_hash": {"token_hash": true},
 	},
 	"api_keys": {
 		"uk_api_keys_proxy_token_hash": {"proxy_token_hash": true, "deleted_at": true},

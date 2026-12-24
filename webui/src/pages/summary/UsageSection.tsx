@@ -214,7 +214,7 @@ export function UsageSection({
 
   return (
     <>
-      <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
+      <div className="space-y-3 rounded-2xl border border-line bg-surface p-5 shadow-card">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-medium text-slate-700">{t("user.summary.consumption")}</h2>
@@ -300,8 +300,8 @@ export function UsageSection({
         )}
       </div>
 
-      <div className="rounded-xl border border-line bg-surface p-4">
-        <div className="mb-3 flex gap-2 overflow-x-auto border-b border-line" role="tablist">
+      <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
+        <div className="mb-3 flex w-fit gap-1 rounded-xl border border-line bg-surface-muted/60 p-1" role="tablist">
           {TABS.map((key) => (
             <button
               key={key}
@@ -311,8 +311,10 @@ export function UsageSection({
               aria-controls="summary-tabpanel"
               aria-selected={tab === key}
               className={
-                "whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium " +
-                (tab === key ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500")
+                "whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors " +
+                (tab === key
+                  ? "bg-surface text-blue-700 shadow-sm dark:text-blue-300"
+                  : "text-slate-500 hover:text-slate-900")
               }
               onClick={() => selectTab(key)}
             >

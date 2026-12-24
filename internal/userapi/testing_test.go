@@ -28,8 +28,10 @@ import (
 	"time"
 
 	"aigate/internal/admin"
+	"aigate/internal/auth"
 	"aigate/internal/billing"
 	"aigate/internal/model"
+	"aigate/internal/ratelimit"
 	"aigate/internal/userapi"
 )
 
@@ -56,10 +58,16 @@ func newTestStore(t *testing.T) *model.Store {
 // newTestServer 建库并装配管理员面 + 用户面的真实 HTTP 服务。
 func newTestServer(t *testing.T) (*httptest.Server, *model.Store) {
 	t.Helper()
+	return newTestServerWithLimiter(t, nil)
+}
+
+// newTestServerWithLimiter 与 newTestServer 相同，但注入指定的登录限流器（nil 表示不限流）。
+func newTestServerWithLimiter(t *testing.T, limiter ratelimit.Limiter) (*httptest.Server, *model.Store) {
+	t.Helper()
 	store := newTestStore(t)
 	mux := http.NewServeMux()
 	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil)
-	userapi.Register(mux, store)
+	userapi.Register(mux, store, limiter)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, store
@@ -90,6 +98,34 @@ func seedUser(t *testing.T, store *model.Store, name, role string, groupID uint,
 		}
 	}
 	return u.ID, plain
+}
+
+// seedLoginUser 写入带登录邮箱与可选密码的用户；password 为空串表示未设置密码。
+func seedLoginUser(t *testing.T, store *model.Store, name, role, email, password string, enabled bool) (uint, string) {
+	t.Helper()
+	id, token := seedUser(t, store, name, role, 0, true)
+	fields := map[string]any{}
+	if email != "" {
+		fields["email"] = email
+	}
+	if password != "" {
+		hash, err := auth.HashPassword(password)
+		if err != nil {
+			t.Fatalf("hash login password: %v", err)
+		}
+		fields["password_hash"] = hash
+	}
+	if len(fields) > 0 {
+		if _, err := store.UpdateUser(context.Background(), id, fields); err != nil {
+			t.Fatalf("set login credentials: %v", err)
+		}
+	}
+	if !enabled {
+		if _, err := store.UpdateUser(context.Background(), id, map[string]any{"enabled": false}); err != nil {
+			t.Fatalf("disable login user: %v", err)
+		}
+	}
+	return id, token
 }
 
 // seedGroup 写入一个分组（rules 为空串表示未配置策略）。
@@ -177,6 +213,45 @@ func doRequest(t *testing.T, srv *httptest.Server, method, path, bearer string, 
 	return resp.StatusCode, raw
 }
 
+// doSessionRequest 发送带 Cookie 与可选 CSRF 头的请求，返回响应与原始响应体（响应体已读取并关闭）。
+func doSessionRequest(
+	t *testing.T, srv *httptest.Server, method, path string,
+	cookie *http.Cookie, csrf string, body any,
+) (*http.Response, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal request body: %v", err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, srv.URL+path, reader)
+	if err != nil {
+		t.Fatalf("build request %s %s: %v", method, path, err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("request %s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s %s response: %v", method, path, err)
+	}
+	return resp, raw
+}
+
 // itoa 是路径拼接用的十进制 id 转换辅助。
 func itoa(id uint) string { return strconv.FormatUint(uint64(id), 10) }
 
@@ -205,9 +280,11 @@ func mustDecode[T any](t *testing.T, body []byte) T {
 type meResp struct {
 	ID        uint   `json:"id"`
 	Username  string `json:"username"`
+	Email     string `json:"email"`
 	Role      string `json:"role"`
 	GroupID   uint   `json:"group_id"`
 	GroupName string `json:"group_name"`
+	CSRFToken string `json:"csrf_token"`
 }
 
 type ruleUsageResp struct {

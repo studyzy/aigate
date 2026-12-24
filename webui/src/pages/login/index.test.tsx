@@ -6,11 +6,11 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
   return original;
 });
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
-import { setLang, translate } from "@/i18n";
+import { setLang } from "@/i18n";
 import { clearToken, getToken } from "@/lib/session";
 
 import { LoginPage } from "./index";
@@ -33,6 +33,7 @@ function renderLogin(role: string) {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/" element={<div>home page</div>} />
         <Route path="/groups" element={<div>groups page</div>} />
+        <Route path="/my/keys" element={<div>personal page</div>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -40,6 +41,7 @@ function renderLogin(role: string) {
 }
 
 function submitToken() {
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with admin token" }));
   fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "test-token" } });
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 }
@@ -75,15 +77,12 @@ describe("LoginPage", () => {
     expect(getToken()).toBe("test-token");
   });
 
-  it("clears the credentials and reports no access for a plain user", async () => {
+  it("sends a plain user to the personal workspace", async () => {
     setLang("en");
     renderLogin("user");
     submitToken();
 
-    await waitFor(() => {
-      expect(screen.getByRole("alert").textContent).toBe(translate("en", "login.forbidden"));
-    });
-    expect(getToken()).toBeNull();
-    expect(screen.queryByText("home page")).toBeNull();
+    expect(await screen.findByText("personal page")).toBeTruthy();
+    expect(getToken()).toBe("test-token");
   });
 });

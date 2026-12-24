@@ -61,9 +61,20 @@ export function UsersPage() {
         </Link>
       ),
     },
+    { key: "email", header: t("user.email"), render: (u) => u.email || "—" },
     { key: "role", header: t("user.role"), render: (u) => t(("user.role." + u.role) as "user.role.admin") },
     { key: "group", header: t("user.group"), render: (u) => groupName.get(u.group_id) ?? "—" },
     { key: "prefix", header: t("user.prefix"), render: (u) => <span className="font-mono text-xs">{u.api_token_prefix}…</span> },
+    {
+      key: "password",
+      header: t("user.password"),
+      render: (u) =>
+        u.has_password ? (
+          <Badge tone="green">{t("user.passwordSet")}</Badge>
+        ) : (
+          <Badge>{t("user.passwordNotSet")}</Badge>
+        ),
+    },
     {
       key: "status",
       header: t("common.enabled"),
@@ -178,11 +189,19 @@ function UserDrawer({
   const [role, setRole] = useState(user?.role ?? "user");
   const [groupId, setGroupId] = useState(user?.group_id ?? 0);
   const [enabled, setEnabled] = useState(user?.enabled ?? true);
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [password, setPassword] = useState("");
   const [quota, setQuota] = useState(user?.token_quota_rules ?? "");
   const [rpm, setRpm] = useState(user?.rpm_limit ?? 0);
   const [tpm, setTpm] = useState(user?.tpm_limit ?? 0);
   const [maxParallel, setMaxParallel] = useState(user?.max_parallel_requests ?? 0);
   const [allowedModels, setAllowedModels] = useState<number[]>(user?.allowed_model_ids ?? []);
+  const trimmedEmail = email.trim();
+  const passwordTooShort = password !== "" && password.length < 8;
+  const canSave =
+    username.trim() !== "" &&
+    !passwordTooShort &&
+    (user ? password === "" || trimmedEmail !== "" : trimmedEmail !== "" && password !== "");
 
   const save = useApiMutation([["users"]], () => {
     const payload: Record<string, unknown> = {
@@ -198,6 +217,8 @@ function UserDrawer({
       payload.role = role;
       payload.group_id = groupId;
     }
+    if (trimmedEmail !== "") payload.email = trimmedEmail;
+    if (password !== "") payload.password = password;
     return api<User>(user ? "/admin/users/" + user.id : "/admin/users", {
       method: user ? "PUT" : "POST",
       body: JSON.stringify(payload),
@@ -219,7 +240,7 @@ function UserDrawer({
           <Button variant="secondary" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || username.trim() === ""}>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || !canSave}>
             {t("common.save")}
           </Button>
         </>
@@ -228,6 +249,17 @@ function UserDrawer({
       <div className="space-y-3">
         <Field label={t("user.username")}>
           <Input value={username} onChange={(e) => setUsername(e.target.value)} disabled={!!user} />
+        </Field>
+        <Field label={t("user.email")}>
+          <Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Field label={t("user.password")} hint={user ? t("user.passwordKeepHint") : t("user.passwordHint")}>
+          <Input
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
         </Field>
         {isAdmin ? (
           <Field label={t("user.role")}>

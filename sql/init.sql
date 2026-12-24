@@ -21,13 +21,32 @@ CREATE TABLE IF NOT EXISTS `users` (
     `allowed_model_ids`    TEXT        NOT NULL,
     `api_token_hash`   VARCHAR(64)     NOT NULL DEFAULT '',
     `api_token_prefix` VARCHAR(32)     NOT NULL DEFAULT '',
+    -- email: login identifier (unique across active users; NULL = not configured)
+    `email`            VARCHAR(255)    NULL     DEFAULT NULL,
+    `password_hash`    VARCHAR(255)    NOT NULL DEFAULT '',
     `enabled`          TINYINT(1)      NOT NULL DEFAULT 1,
     `deleted_at`       DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
     `created_at`       DATETIME(3)     NOT NULL,
     `updated_at`       DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_users_api_token_hash` (`api_token_hash`, `deleted_at`),
+    UNIQUE KEY `uk_users_email` (`email`, `deleted_at`),
     KEY `idx_users_group_id` (`group_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Login sessions: only the SHA-256 hash of the session token is stored;
+-- csrf_token is echoed back to the browser for CSRF validation.
+CREATE TABLE IF NOT EXISTS `user_sessions` (
+    `id`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id`    BIGINT UNSIGNED NOT NULL,
+    `token_hash` CHAR(64)        NOT NULL,
+    `csrf_token` VARCHAR(64)     NOT NULL DEFAULT '',
+    `expires_at` DATETIME(3)     NOT NULL,
+    `created_at` DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_user_sessions_token_hash` (`token_hash`),
+    KEY `idx_user_sessions_user_id` (`user_id`),
+    KEY `idx_user_sessions_expires_at` (`expires_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- AI models: one table for upstream models (model_type = 'up') and downstream model

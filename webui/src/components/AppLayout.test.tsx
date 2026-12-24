@@ -85,10 +85,11 @@ describe("AppLayout", () => {
 
     const { container } = renderLayout();
     await waitFor(() => {
-      expect(container.querySelectorAll("aside nav a")).toHaveLength(19);
+      expect(container.querySelectorAll("aside nav a")).toHaveLength(20);
     });
     const nav = container.querySelector("aside nav");
     expectClasses(nav, ["min-h-0", "flex-1", "overflow-y-auto"]);
+    expect(nav?.querySelectorAll("a")).toHaveLength(20);
 
     await waitFor(() => {
       expect(container.querySelector('[data-testid="build-info"]')).not.toBeNull();
@@ -109,9 +110,7 @@ describe("AppLayout", () => {
     expectClasses(aside, ["w-14"]);
     const nav = aside?.querySelector("nav") ?? null;
     expectClasses(nav, ["min-h-0", "flex-1", "overflow-y-auto"]);
-    await waitFor(() => {
-      expect(nav?.querySelectorAll("a")).toHaveLength(19);
-    });
+    expect(nav?.querySelectorAll("a")).toHaveLength(20);
     expect(container.querySelector('[data-testid="build-info"]')).toBeNull();
   });
 });

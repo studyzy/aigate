@@ -85,6 +85,7 @@ export function buildSidebarGroups(
       items: [
         { key: "nav.billingCalendar", to: "/billing-calendar", icon: "billingCalendar" },
         { key: "nav.currencyRates", to: "/currency-rates", icon: "currencyRates" },
+        { key: "nav.budgetUsage", to: "/budget-usage", icon: "budgetUsage" },
       ],
     },
     {
@@ -103,4 +104,19 @@ export function buildSidebarGroups(
       items: group.items.filter((item) => canAccessPath(role, item.to)),
     }))
     .filter((group) => group.items.length > 0);
+}
+
+/** buildPersonalNavGroups 生成普通用户的个人工作区菜单。 */
+export function buildPersonalNavGroups(): SidebarGroup[] {
+  return [
+    {
+      title: "nav.myGroup",
+      items: [
+        { key: "nav.myKeys", to: "/my/keys", icon: "keys" },
+        { key: "nav.myUsage", to: "/my/usage", icon: "usage" },
+        { key: "nav.myQuota", to: "/my/quota", icon: "budgetUsage" },
+        { key: "nav.myProfile", to: "/my/profile", icon: "users" },
+      ],
+    },
+  ];
 }

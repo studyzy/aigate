@@ -75,12 +75,13 @@ func recvSelfRecorded(t *testing.T, ch <-chan selfRecorded) selfRecorded {
 	}
 }
 
-// TestSelfCommands 逐字覆盖 12 条 self 用户面命令：经 cli.Run + httptest 断言
+// TestSelfCommands 逐字覆盖 14 条 self 用户面命令：经 cli.Run + httptest 断言
 // 真实 method / path / query / body / Content-Type / Authorization，全部走
 // PlaneUser（Bearer usr-test-token），并校验退出码 0、stdout 原样、stderr 为空。
 func TestSelfCommands(t *testing.T) {
 	respBody := []byte(`{"ok":true,"n":1}`)
 	dataBody := []byte(`{"name":"k"}`)
+	passwordBody := []byte(`{"current_password":"old-password","new_password":"new-password"}`)
 	cases := []struct {
 		name       string
 		args       []string
@@ -102,6 +103,21 @@ func TestSelfCommands(t *testing.T) {
 			wantMethod: http.MethodGet,
 			wantPath:   "/api/user/quota",
 			wantQuery:  "user_id=2",
+		},
+		{
+			name:       "self models",
+			args:       []string{"self", "models"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/models",
+			wantQuery:  "",
+		},
+		{
+			name:       "self password",
+			args:       []string{"self", "password", "--data", string(passwordBody)},
+			wantMethod: http.MethodPut,
+			wantPath:   "/api/user/password",
+			wantQuery:  "",
+			wantBody:   passwordBody,
 		},
 		{
 			name:       "self usage summary",
@@ -295,13 +311,13 @@ func TestSelfHelpLadder(t *testing.T) {
 		t.Errorf("顶层 help 未列出 self 资源:\n%s", got0.stdout)
 	}
 
-	// 层级 1：aigatectl self --help 列出 me / quota / usage / keys。
+	// 层级 1：aigatectl self --help 列出 me / quota / models / password / usage / keys。
 	got1 := runCLI(t, "self", "--help")
 	assertExit0(t, got1)
 	if !strings.Contains(got1.stdout, "Commands:") {
 		t.Errorf("层级 1 help 未列出命令表头:\n%s", got1.stdout)
 	}
-	assertHelpLines(t, got1.stdout, "me", "quota", "usage", "keys")
+	assertHelpLines(t, got1.stdout, "me", "quota", "models", "password", "usage", "keys")
 
 	// 层级 2：aigatectl self usage --help 列出 summary / logs / by-model。
 	gotUsage := runCLI(t, "self", "usage", "--help")

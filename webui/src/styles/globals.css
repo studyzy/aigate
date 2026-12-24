@@ -10,8 +10,11 @@ body,
 
 html,
 body {
-  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui,
-    -apple-system, "Segoe UI", sans-serif;
+  font-family: Inter, "SF Pro Text", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans SC", sans-serif;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
 }
 
 :root {
@@ -90,13 +93,16 @@ body {
   --rose-700: 190 18 60;
   --rose-800: 159 18 57;
 
-  --page-bg: 248 250 252;
+  --page-bg: 243 246 251;
   --scrim: 15 23 42;
   --code-bg: 15 23 42;
   --code-fg: 241 245 249;
   --chart-grid: 226 232 240;
   --chart-requests: 37 99 235;
   --chart-tokens: 16 185 129;
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 10px 30px -18px rgb(15 23 42 / 0.22);
+  --shadow-card-hover: 0 1px 2px rgb(15 23 42 / 0.05), 0 18px 40px -20px rgb(15 23 42 / 0.28);
+  --shadow-pop: 0 28px 64px -24px rgb(15 23 42 / 0.4);
 }
 
 :root.dark {
@@ -118,14 +124,14 @@ body {
 
   --c-white: 30 30 33;
   --c-on-accent: 249 250 251;
-  --surface: 27 27 28;
-  --surface-raised: 35 35 36;
-  --surface-overlay: 44 44 46;
+  --surface: 27 27 30;
+  --surface-raised: 35 35 39;
+  --surface-overlay: 44 44 49;
   --surface-muted: 21 21 23;
-  --surface-hover: 42 42 46;
-  --border-subtle: 48 48 52;
-  --border: 56 56 60;
-  --border-strong: 90 90 96;
+  --surface-hover: 40 40 45;
+  --border-subtle: 45 45 51;
+  --border: 56 56 63;
+  --border-strong: 78 78 86;
 
   --blue-50: 30 39 52;
   --blue-100: 38 49 70;
@@ -184,6 +190,19 @@ body {
   --chart-grid: 56 56 61;
   --chart-requests: 96 165 250;
   --chart-tokens: 78 209 126;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3), 0 16px 36px -22px rgb(0 0 0 / 0.65);
+  --shadow-card-hover: 0 1px 2px rgb(0 0 0 / 0.35), 0 24px 48px -24px rgb(0 0 0 / 0.75);
+  --shadow-pop: 0 28px 64px -24px rgb(0 0 0 / 0.8);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--slate-300)) transparent;
+}
+
+::selection {
+  background-color: rgb(var(--blue-200) / 0.7);
+  color: rgb(var(--slate-900));
 }
 
 body {

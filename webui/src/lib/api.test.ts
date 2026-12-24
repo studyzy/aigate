@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "./api";
 import { ApiError, UnauthorizedError } from "./errors";
-import { getToken, setToken } from "./session";
+import { clearCSRFToken, getCSRFToken, getToken, setCSRFToken, setToken } from "./session";
 
 function mockFetch(res: Partial<Response>) {
   const fn = vi.fn().mockResolvedValue({
@@ -18,6 +18,7 @@ function mockFetch(res: Partial<Response>) {
 describe("api", () => {
   beforeEach(() => {
     sessionStorage.clear();
+    clearCSRFToken();
     vi.unstubAllGlobals();
   });
 
@@ -40,6 +41,24 @@ describe("api", () => {
     mockFetch({ status: 401, ok: false });
     await expect(api("/admin/settings")).rejects.toBeInstanceOf(UnauthorizedError);
     expect(getToken()).toBeNull();
+  });
+
+  it("injects X-CSRF-Token for unsafe methods and omits it for GET", async () => {
+    setCSRFToken("csrf-1");
+    const fn = mockFetch({ status: 200 });
+    await api("/api/user/keys/1", { method: "PUT", body: "{}" });
+    expect((fn.mock.calls[0][1] as RequestInit).headers).toMatchObject({
+      "X-CSRF-Token": "csrf-1",
+    });
+    await api("/api/user/quota");
+    expect((fn.mock.calls[1][1] as RequestInit).headers).not.toHaveProperty("X-CSRF-Token");
+  });
+
+  it("clears CSRF token on 401", async () => {
+    setCSRFToken("csrf-1");
+    mockFetch({ status: 401, ok: false });
+    await expect(api("/api/user/me")).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(getCSRFToken()).toBeNull();
   });
 
   it("uses the backend error message", async () => {

@@ -49,8 +49,10 @@ type User struct {
 	AllowedModelIDs     ModelIDList    `gorm:"type:text;not null"` // 成员允许模型集合（下游 service model ID JSON）；空 = 不额外限制
 	APITokenHash        string         `gorm:"column:api_token_hash;size:64;not null;default:'';uniqueIndex:uk_users_api_token_hash,priority:1"`
 	APITokenPrefix      string         `gorm:"column:api_token_prefix;size:32;not null;default:''"`
+	Email               *string        `gorm:"column:email;size:255;uniqueIndex:uk_users_email,priority:1"`
+	PasswordHash        string         `gorm:"column:password_hash;size:255;not null;default:''"`
 	Enabled             bool           `gorm:"not null;default:true"`
-	DeletedAt           gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_users_api_token_hash,priority:2"`
+	DeletedAt           gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_users_api_token_hash,priority:2;uniqueIndex:uk_users_email,priority:2"`
 	CreatedAt           time.Time      `gorm:"not null"`
 	UpdatedAt           time.Time      `gorm:"not null"`
 }
@@ -79,6 +81,18 @@ func (s *Store) GetUserByID(ctx context.Context, id uint) (*User, error) {
 func (s *Store) GetUserByTokenHash(ctx context.Context, hash string) (*User, error) {
 	var u User
 	if err := s.db.WithContext(ctx).Where("api_token_hash = ?", hash).First(&u).Error; err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// GetUserByEmail 按邮箱查询用户（邮箱唯一，空邮箱直接返回 not-found）。
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (*User, error) {
+	if email == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var u User
+	if err := s.db.WithContext(ctx).Where("email = ?", email).First(&u).Error; err != nil {
 		return nil, err
 	}
 	return &u, nil
@@ -132,8 +146,8 @@ func (s *Store) UpdateUser(ctx context.Context, id uint, fields map[string]any) 
 	return s.GetUserByID(ctx, id)
 }
 
-// DeleteUser 删除用户，并级联删除其名下的数据面密钥（含下游模型绑定、限流配置、护栏绑定与 MCP/Agent 授权）
-// 以及该用户的部门管理员绑定行。历史用量日志保留（api_key_id 作为历史引用）。
+// DeleteUser 删除用户，并级联删除其名下的登录会话、部门管理员绑定行与数据面密钥
+// （含下游模型绑定、限流配置、护栏绑定与 MCP/Agent 授权）。历史用量日志保留（api_key_id 作为历史引用）。
 //
 // 密钥用裸 SQL 批量删除、不经过 DeleteAPIKey，所以下游模型绑定、限流配置、护栏绑定与 MCP/Agent
 // 授权必须在这里单独清理，否则删用户会留下指向已不存在密钥的悬空绑定（见设计 §需要修改的现有文件）。
@@ -163,6 +177,9 @@ func (s *Store) DeleteUser(ctx context.Context, id uint) error {
 			if err := tx.Where("id IN ?", keyIDs).Delete(&APIKey{}).Error; err != nil {
 				return fmt.Errorf("delete keys: %w", err)
 			}
+		}
+		if err := tx.Where("user_id = ?", id).Delete(&UserSession{}).Error; err != nil {
+			return fmt.Errorf("delete user sessions: %w", err)
 		}
 		if err := tx.Where("user_id = ?", id).Delete(&GroupAdmin{}).Error; err != nil {
 			return fmt.Errorf("delete group admins: %w", err)

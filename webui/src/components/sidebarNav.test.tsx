@@ -11,14 +11,12 @@ import { MemoryRouter } from "react-router-dom";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { setLang, translate } from "@/i18n";
-import type { Me } from "@/api/types";
 
 import { SidebarFeaturesContext, SidebarNavLinks } from "./AppLayout";
 import { NavIcon, type NavIconName } from "./NavIcon";
-import { buildSidebarGroups } from "./sidebarNav";
-import { MeContext } from "@/components/MeContext";
+import { buildPersonalNavGroups, buildSidebarGroups } from "./sidebarNav";
 
-// 19 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
+// 20 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
 const EXPECTED_ROUTES = [
   "/",
   "/usage",
@@ -36,6 +34,7 @@ const EXPECTED_ROUTES = [
   "/agent-context",
   "/billing-calendar",
   "/currency-rates",
+  "/budget-usage",
   "/settings",
   "/webhooks",
   "/import",
@@ -59,6 +58,7 @@ const VALID_ICON_NAMES: NavIconName[] = [
   "guardrails",
   "billingCalendar",
   "currencyRates",
+  "budgetUsage",
   "settings",
   "webhooks",
   "import",
@@ -66,24 +66,15 @@ const VALID_ICON_NAMES: NavIconName[] = [
 
 const allItems = () => buildSidebarGroups({ requestLogs: true }).flatMap((group) => group.items);
 
-const ADMIN_ME: Me = { id: 1, username: "admin", role: "admin", group_id: 0, group_name: "" };
-const GROUP_ADMIN_ME: Me = {
-  id: 2,
-  username: "dept-admin",
-  role: "group_admin",
-  group_id: 1,
-  group_name: "team-a",
-};
-
 describe("sidebarNav", () => {
   afterAll(() => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
   });
 
-  it("defines six groups and nineteen unique routes matching the menu table", () => {
+  it("defines six groups and twenty unique routes matching the menu table", () => {
     expect(buildSidebarGroups({ requestLogs: true })).toHaveLength(6);
     const items = allItems();
-    expect(items).toHaveLength(19);
+    expect(items).toHaveLength(20);
 
     const routes = items.map((item) => item.to);
     expect(new Set(routes).size).toBe(routes.length);
@@ -120,6 +111,21 @@ describe("sidebarNav", () => {
     expect(buildSidebarGroups({ requestLogs: true }, "admin")).toHaveLength(6);
   });
 
+  it("defines the personal navigation routes", () => {
+    const groups = buildPersonalNavGroups();
+    expect(groups).toHaveLength(1);
+    expect(groups[0].title).toBe("nav.myGroup");
+    expect(groups[0].items.map((item) => item.to)).toEqual([
+      "/my/keys",
+      "/my/usage",
+      "/my/quota",
+      "/my/profile",
+    ]);
+    for (const item of groups[0].items) {
+      expect(VALID_ICON_NAMES).toContain(item.icon);
+    }
+  });
+
   it("renders a decorative inline svg for every icon name", () => {
     for (const name of VALID_ICON_NAMES) {
       const { container, unmount } = render(<NavIcon name={name} />);
@@ -146,9 +152,7 @@ describe("SidebarNavLinks", () => {
 
       const collapsed = render(
         <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-          <MeContext.Provider value={ADMIN_ME}>
-            <SidebarNavLinks collapsed />
-          </MeContext.Provider>
+          <SidebarNavLinks collapsed role="admin" />
         </MemoryRouter>,
       );
       for (const item of allItems()) {
@@ -161,9 +165,7 @@ describe("SidebarNavLinks", () => {
 
       const expanded = render(
         <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-          <MeContext.Provider value={ADMIN_ME}>
-            <SidebarNavLinks />
-          </MeContext.Provider>
+          <SidebarNavLinks role="admin" />
         </MemoryRouter>,
       );
       for (const item of allItems()) {
@@ -178,13 +180,11 @@ describe("SidebarNavLinks", () => {
     setLang("en");
     const view = render(
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <MeContext.Provider value={ADMIN_ME}>
-          <SidebarFeaturesContext.Provider
-            value={{ features: { requestLogs: false }, reload: () => {} }}
-          >
-            <SidebarNavLinks />
-          </SidebarFeaturesContext.Provider>
-        </MeContext.Provider>
+        <SidebarFeaturesContext.Provider
+          value={{ features: { requestLogs: false }, reload: () => {} }}
+        >
+          <SidebarNavLinks role="admin" />
+        </SidebarFeaturesContext.Provider>
       </MemoryRouter>,
     );
     expect(view.queryByRole("link", { name: translate("en", "nav.requestLogs") })).toBeNull();
@@ -196,11 +196,9 @@ describe("SidebarNavLinks", () => {
     setLang("en");
     const view = render(
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <MeContext.Provider value={ADMIN_ME}>
-          <SidebarFeaturesContext.Provider value={{ features: null, reload: () => {} }}>
-            <SidebarNavLinks />
-          </SidebarFeaturesContext.Provider>
-        </MeContext.Provider>
+        <SidebarFeaturesContext.Provider value={{ features: null, reload: () => {} }}>
+          <SidebarNavLinks role="admin" />
+        </SidebarFeaturesContext.Provider>
       </MemoryRouter>,
     );
     expect(view.queryByRole("link")).toBeNull();
@@ -212,9 +210,7 @@ describe("SidebarNavLinks", () => {
     setLang("en");
     const view = render(
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <MeContext.Provider value={GROUP_ADMIN_ME}>
-          <SidebarNavLinks />
-        </MeContext.Provider>
+        <SidebarNavLinks role="group_admin" />
       </MemoryRouter>,
     );
     const links = view.getAllByRole("link");

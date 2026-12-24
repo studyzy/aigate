@@ -462,6 +462,29 @@ func GroupRuleUsages(
 	return ruleUsages(ctx, rules, now, "group", tokens, cost)
 }
 
+// GlobalRuleUsages 逐条计算全站预算规则的窗口与用量（管理端预算视图用）。
+// 口径与用户/分组规则一致：token 规则累计 token 总量，cost 规则累计平台结算币种金额。
+func GlobalRuleUsages(ctx context.Context, store *model.Store, rules []Rule, now time.Time) ([]RuleUsage, error) {
+	tokens := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+		return store.SumGlobalTokensInWindow(ctx, from, to)
+	}
+	cost := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+		return store.SumUsageCostNanosInWindow(ctx, model.UsageFilter{}, from, to)
+	}
+	return ruleUsages(ctx, rules, now, "global", tokens, cost)
+}
+
+// KeyRuleUsages 逐条计算单个密钥预算规则的窗口与用量（管理端预算视图用）。
+func KeyRuleUsages(ctx context.Context, store *model.Store, apiKeyID uint, rules []Rule, now time.Time) ([]RuleUsage, error) {
+	tokens := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+		return store.SumKeyTokensInWindow(ctx, apiKeyID, from, to)
+	}
+	cost := func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+		return store.SumUsageCostNanosInWindow(ctx, model.UsageFilter{APIKeyID: apiKeyID}, from, to)
+	}
+	return ruleUsages(ctx, rules, now, "key", tokens, cost)
+}
+
 // ruleUsages 逐条计算规则窗口与用量，供用户面与分组 Summary 视图复用。
 //
 // 生效规则给出窗口边界（Unix 秒，PeriodEnd 为空表示无终止）与窗口内用量；

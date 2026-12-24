@@ -33,7 +33,6 @@ function jsonResponse(body: unknown) {
 interface GatewayState {
   ok: boolean;
   requestLogs: boolean;
-  role?: string;
 }
 
 function versionResponse(requestLogs: boolean) {
@@ -46,15 +45,21 @@ function versionResponse(requestLogs: boolean) {
   });
 }
 
-async function renderAt(path: string, version: GatewayState) {
+async function renderAt(
+  path: string,
+  version: GatewayState,
+  role: "admin" | "group_admin" | "user" = "admin",
+) {
   window.history.replaceState(null, "", "/ui/");
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url === "/api/user/me") {
       return jsonResponse({
         id: 1,
-        username: "tester",
-        role: version.role ?? "admin",
+        username: role,
+        email: `${role}@example.com`,
+        role,
+        csrf_token: "csrf-test",
         group_id: 0,
         group_name: "",
       });
@@ -71,6 +76,11 @@ async function renderAt(path: string, version: GatewayState) {
     if (url === "/admin/keys") return jsonResponse({ keys: [] });
     if (url === "/admin/settings") return jsonResponse({ platform_currency: "CNY" });
     if (url === "/admin/provider-models") return jsonResponse({ models: [] });
+    if (url === "/admin/service-models") return jsonResponse({ service_models: [] });
+    if (url === "/admin/users") return jsonResponse({ users: [] });
+    if (url === "/admin/projects") return jsonResponse({ projects: [] });
+    if (url.startsWith("/admin/usage/summary")) return jsonResponse({ rows: [] });
+    if (url.startsWith("/admin/usage/dashboard")) return jsonResponse({ rows: [] });
     return jsonResponse({});
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -157,11 +167,11 @@ describe("request logs feature gate", () => {
   it("keeps a group_admin on the four access routes", async () => {
     setLang("en");
     setToken("test-token");
-    const { fetchMock, router } = await renderAt("/settings", {
-      ok: true,
-      requestLogs: true,
-      role: "group_admin",
-    });
+    const { fetchMock, router } = await renderAt(
+      "/settings",
+      { ok: true, requestLogs: true },
+      "group_admin",
+    );
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/groups"));
     const aside = document.querySelector("aside");
@@ -171,5 +181,42 @@ describe("request logs feature gate", () => {
     });
     expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url) === "/admin/settings")).toBe(false);
+  });
+
+  it("renders admin pages for an admin identity", async () => {
+    setLang("en");
+    setToken("test-token");
+    await renderAt("/keys", { ok: true, requestLogs: false }, "admin");
+
+    expect(await screen.findByRole("heading", { name: "Keys" })).toBeTruthy();
+  });
+
+  it("sends personal users from the dashboard root to /my/keys with personal navigation", async () => {
+    setLang("en");
+    setToken("user-token");
+    const { router } = await renderAt("/", { ok: true, requestLogs: false }, "user");
+
+    expect(await screen.findByRole("heading", { name: "My keys" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my/keys");
+    expect(screen.getByRole("link", { name: "My keys" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+  });
+
+  it("redirects personal users away from admin routes to /my/keys", async () => {
+    setLang("en");
+    setToken("user-token");
+    const { router } = await renderAt("/keys", { ok: true, requestLogs: false }, "user");
+
+    expect(await screen.findByRole("heading", { name: "My keys" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my/keys");
+  });
+
+  it("redirects admins away from personal routes to the dashboard root", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { router } = await renderAt("/my/keys", { ok: true, requestLogs: false }, "admin");
+
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/");
   });
 });

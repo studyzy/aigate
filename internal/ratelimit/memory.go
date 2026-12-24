@@ -32,6 +32,10 @@ type memoryLimiter struct {
 	parallel map[string]map[string]time.Time // scope key → leaseID → 过期时间
 }
 
+// memoryBucketLimit 是进程内限流桶数量的硬上限。登录等未认证入口的 scope 键可由
+// 攻击者控制且基数无界；超过上限时优先回收过期桶，仍不足则淘汰最早过期的桶。
+const memoryBucketLimit = 16384
+
 // NewMemory 创建进程内固定窗口限流器。
 func NewMemory() Limiter {
 	return &memoryLimiter{
@@ -40,10 +44,49 @@ func NewMemory() Limiter {
 	}
 }
 
+// pruneExpiredLocked 删除当前时刻已过期的桶；调用方须持有 m.mu。
+func (m *memoryLimiter) pruneExpiredLocked(now time.Time) {
+	for key, b := range m.buckets {
+		if !now.Before(b.expiresAt) {
+			delete(m.buckets, key)
+		}
+	}
+}
+
+// evictForLocked 淘汰最早过期的桶，直到能给 needed 个新桶腾出空间。
+// protect 中的 key（本次请求的 scope）不参与淘汰，避免重置当前请求的计数窗口。
+// 调用方须持有 m.mu。
+func (m *memoryLimiter) evictForLocked(needed int, protect map[string]memBucket) {
+	for len(m.buckets)+needed > memoryBucketLimit {
+		var victim string
+		var victimExpires time.Time
+		found := false
+		for key, b := range m.buckets {
+			if _, ok := protect[key]; ok {
+				continue
+			}
+			if !found || b.expiresAt.Before(victimExpires) {
+				victim = key
+				victimExpires = b.expiresAt
+				found = true
+			}
+		}
+		if !found {
+			return
+		}
+		delete(m.buckets, victim)
+	}
+}
+
 // Reserve 先对局部快照检查全部 scope，通过后才写入真实桶。
 func (m *memoryLimiter) Reserve(ctx context.Context, scopes []Scope, tpmTokens int, now time.Time) (Decision, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	// 达到硬上限时先回收过期桶，避免过期桶挤占容量或为后续写入腾挪。
+	if len(m.buckets) >= memoryBucketLimit {
+		m.pruneExpiredLocked(now)
+	}
 
 	// 阶段一：只检查，不写任何桶（包括不提前提交新窗口）。
 	snapshot := make(map[string]memBucket, len(scopes))
@@ -74,6 +117,24 @@ func (m *memoryLimiter) Reserve(ctx context.Context, scopes []Scope, tpmTokens i
 		}
 		effective.count += inc
 		snapshot[s.Key] = effective
+	}
+
+	// 写入前按本次真正新增的桶数量腾出容量，确保桶总量不超过硬上限。
+	needed := 0
+	for key := range snapshot {
+		if _, ok := m.buckets[key]; !ok {
+			needed++
+		}
+	}
+	if len(m.buckets)+needed > memoryBucketLimit {
+		m.pruneExpiredLocked(now)
+		needed = 0
+		for key := range snapshot {
+			if _, ok := m.buckets[key]; !ok {
+				needed++
+			}
+		}
+		m.evictForLocked(needed, snapshot)
 	}
 
 	// 阶段二：全部通过后才应用新窗口与增量。

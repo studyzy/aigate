@@ -18,6 +18,7 @@ export type NavIconName =
   | "guardrails"
   | "billingCalendar"
   | "currencyRates"
+  | "budgetUsage"
   | "settings"
   | "webhooks"
   | "import";
@@ -147,6 +148,14 @@ const ICON_SHAPES: Record<NavIconName, ReactNode> = {
     <>
       <circle cx="10" cy="10" r="7.2" />
       <path d="M10 5.6v8.8M7.5 8h5M7.5 10.4h5" />
+    </>
+  ),
+  // 预算与用量：钱包 / 卡片
+  budgetUsage: (
+    <>
+      <rect x="2.8" y="4.8" width="14.4" height="10.4" rx="2" />
+      <path d="M2.8 8.2h14.4" />
+      <path d="M13.2 11.4h2.2" />
     </>
   ),
   // 设置：齿轮

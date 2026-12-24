@@ -104,7 +104,7 @@ export function CurrencyRatePage() {
       ) : rates.length === 0 ? (
         <EmptyState title={t("rates.empty")} description={t("rates.emptyHint")} />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+        <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
           <table className="w-full text-sm">
             <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
               <tr>

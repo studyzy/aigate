@@ -316,6 +316,13 @@ func run() error {
 	}
 	defer rl.Close()
 	proxyHandler.SetRateLimiter(rl)
+	// 登录限流使用独立实例：登录 scope 键可由未认证请求控制，不能与数据面共享内存桶表，
+	// 否则淘汰登录桶可能重置已认证的代理限流计数。Redis 模式下复用同一 client 跨副本共享。
+	loginLimiter := ratelimit.NewMemory()
+	if redisClient != nil {
+		loginLimiter = ratelimit.NewWithClient(redisClient)
+	}
+	defer loginLimiter.Close()
 	// 路由运行态指标借用同一个 client；nil 时返回内存实现，Close 不关闭借用 client。
 	routeMetrics := routemetrics.NewWithClient(redisClient)
 	if redisClient != nil {
@@ -354,7 +361,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	userapi.Register(mux, store)
+	userapi.Register(mux, store, loginLimiter)
 
 	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；其余未匹配路径保持 404。
 	mux.Handle("/ui/", webui.Handler())

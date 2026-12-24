@@ -40,12 +40,16 @@ export function BuildInfoBadge() {
 
   return (
     <div
-      className="border-t border-line px-4 py-2 text-xs text-slate-500"
+      className="flex items-center gap-2 border-t border-line px-4 py-3 text-slate-500"
       title={tooltip}
       data-testid="build-info"
     >
-      <span className="font-medium text-slate-500">{value(info.version)}</span>
-      {info.commit !== "unknown" ? <span className="ml-2">{shortCommit(info.commit)}</span> : null}
+      <span className="relative flex h-2 w-2 shrink-0">
+        <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-50" />
+        <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+      </span>
+      <span className="truncate text-xs font-medium text-slate-600">{value(info.version)}</span>
+      {info.commit !== "unknown" ? <span className="truncate text-xs text-slate-400">{shortCommit(info.commit)}</span> : null}
       {info.dirty ? <span className="ml-1 text-amber-600">*</span> : null}
     </div>
   );

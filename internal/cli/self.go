@@ -130,9 +130,9 @@ func selfKeysLeaves() map[string]selfLeaf {
 	}
 }
 
-// selfCommands 返回 self 资源的 4 条命令：me / quota 为叶子命令，usage / keys
-// 为子组命令（Run 内部再取一级动作）。全部走 client.PlaneUser；usage / keys
-// 的 Usage 逐行列出子动作，供递归帮助层级 2 展示。
+// selfCommands 返回 self 资源的 6 条命令：me / quota / models / password 为叶子命令，
+// usage / keys 为子组命令（Run 内部再取一级动作）。全部走 client.PlaneUser；
+// usage / keys 的 Usage 逐行列出子动作，供递归帮助层级 2 展示。
 func selfCommands() map[string]Command {
 	return map[string]Command{
 		"me": {
@@ -153,6 +153,27 @@ func selfCommands() map[string]Command {
 					Method: http.MethodGet,
 					Path:   "/api/user/quota",
 				}, "user-id")
+			},
+		},
+		"models": {
+			Usage: "self models",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneUser,
+					Method: http.MethodGet,
+					Path:   "/api/user/models",
+				})
+			},
+		},
+		"password": {
+			Usage: "self password",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneUser,
+					Method: http.MethodPut,
+					Path:   "/api/user/password",
+					Body:   ctx.Data,
+				})
 			},
 		},
 		"usage": {

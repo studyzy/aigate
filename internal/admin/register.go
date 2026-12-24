@@ -116,6 +116,7 @@ func Register(
 	m.HandleFunc("GET /admin/usage/summary", handleUsageSummary(store))
 	m.HandleFunc("GET /admin/usage/dashboard", handleUsageDashboard(store))
 	m.HandleFunc("GET /admin/usage/group-tree", handleUsageGroupTree(store))
+	m.HandleFunc("GET /admin/usage/budgets", handleUsageBudgets(store))
 	m.HandleFunc("GET /admin/usage/export", handleUsageExport(store))
 	m.HandleFunc("GET /admin/usage/logs", handleUsageLogs(store))
 

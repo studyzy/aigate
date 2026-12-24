@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
@@ -14,6 +14,7 @@ import type {
   User,
 } from "@/api/types";
 import { EntityIcon } from "@/components/EntityIcon";
+import { MetricIcon } from "@/components/ui/MetricIcon";
 import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { Card, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
@@ -199,6 +200,8 @@ export function DashboardPage() {
       value={formatNanosCompact(summary.data?.total_cost_platform_nanos ?? "0", summary.data?.platform_currency ?? "")}
       hint={costUnpriced ? t("dashboard.costUnpricedHint") : undefined}
       valueTestId="dashboard-cost"
+      icon={<MetricIcon name="spend" />}
+      tone="emerald"
     />
   );
 
@@ -206,6 +209,7 @@ export function DashboardPage() {
     <section>
       <PageHeader
         title={t("nav.dashboard")}
+        description={t("dashboard.subtitle")}
         actions={
           <span className="w-40">
           <Select value={range} onChange={(e) => setRange(e.target.value as Range)}>
@@ -230,18 +234,43 @@ export function DashboardPage() {
           }
         />
       ) : (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <Card title={t("dashboard.requests")} value={formatNumber(totals.requests)} />
-            <Card title={t("dashboard.tokens")} value={formatNumber(totals.tokens)} />
-            <Card title={t("dashboard.models")} value={formatNumber(serviceModels.data?.service_models.length ?? 0)} />
-            <Card title={t("dashboard.keys")} value={formatNumber(keys.data?.keys.length ?? 0)} />
-            <Card title={t("dashboard.projects")} value={formatNumber(projects.data?.projects.length ?? 0)} />
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+            <Card
+              title={t("dashboard.requests")}
+              value={formatNumber(totals.requests)}
+              icon={<MetricIcon name="requests" />}
+              tone="blue"
+            />
+            <Card
+              title={t("dashboard.tokens")}
+              value={formatNumber(totals.tokens)}
+              icon={<MetricIcon name="tokens" />}
+              tone="violet"
+            />
+            <Card
+              title={t("dashboard.models")}
+              value={formatNumber(serviceModels.data?.service_models.length ?? 0)}
+              icon={<MetricIcon name="models" />}
+              tone="amber"
+            />
+            <Card
+              title={t("dashboard.keys")}
+              value={formatNumber(keys.data?.keys.length ?? 0)}
+              icon={<MetricIcon name="keys" />}
+              tone="slate"
+            />
+            <Card
+              title={t("dashboard.projects")}
+              value={formatNumber(projects.data?.projects.length ?? 0)}
+              icon={<MetricIcon name="projects" />}
+              tone="rose"
+            />
             {/* 本期花费：结算币金额在记账时已统一，按日期维度聚合可直接求和。 */}
             {costUnpriced ? (
               <Link
                 to="/providers"
-                className="block rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                className="block rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
                 data-testid="dashboard-cost-config-link"
               >
                 {costCard}
@@ -251,19 +280,24 @@ export function DashboardPage() {
             )}
           </div>
 
-          <div className="rounded-xl border border-line bg-surface p-4">
-            <h2 className="mb-3 text-sm font-medium text-slate-700">{t("dashboard.trend")}</h2>
+          <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
+            <div className="mb-4">
+              <h2 className="text-base font-semibold tracking-tight text-slate-800">{t("dashboard.trend")}</h2>
+              <p className="mt-0.5 text-xs text-slate-500">{t("dashboard.trendHint")}</p>
+            </div>
             <div className="h-64" data-testid="dashboard-chart">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" {...CHART_GRID} />
-                  <XAxis dataKey="date" fontSize={12} tick={CHART_AXIS_TICK} />
+                <LineChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} {...CHART_GRID} />
+                  <XAxis dataKey="date" fontSize={12} tick={CHART_AXIS_TICK} tickLine={false} axisLine={false} />
                   <YAxis
                     yAxisId="left"
                     orientation="left"
                     width={56}
                     fontSize={12}
                     tick={CHART_AXIS_TICK}
+                    tickLine={false}
+                    axisLine={false}
                     tickFormatter={(value: number) => formatCompactNumber(value, lang)}
                   />
                   <YAxis
@@ -272,6 +306,8 @@ export function DashboardPage() {
                     width={56}
                     fontSize={12}
                     tick={CHART_AXIS_TICK}
+                    tickLine={false}
+                    axisLine={false}
                     tickFormatter={(value: number) => formatCompactNumber(value, lang)}
                   />
                   <Tooltip
@@ -279,13 +315,15 @@ export function DashboardPage() {
                     labelStyle={CHART_TOOLTIP_LABEL_STYLE}
                     formatter={(value: unknown) => formatNumber(Number(value))}
                   />
-                  <Legend />
+                  <Legend iconType="circle" wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
                   <Line
                     yAxisId="left"
                     type="monotone"
                     dataKey="requests"
                     name={t("dashboard.requests")}
                     dot={false}
+                    strokeWidth={2.5}
+                    activeDot={{ r: 4, strokeWidth: 0 }}
                     {...CHART_SERIES.requests}
                   />
                   <Line
@@ -294,6 +332,8 @@ export function DashboardPage() {
                     dataKey="tokens"
                     name={t("dashboard.tokens")}
                     dot={false}
+                    strokeWidth={2.5}
+                    activeDot={{ r: 4, strokeWidth: 0 }}
                     {...CHART_SERIES.tokens}
                   />
                 </LineChart>
@@ -302,85 +342,95 @@ export function DashboardPage() {
           </div>
 
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-xl border border-line bg-surface p-4">
-              <h2 className="mb-3 text-sm font-medium text-slate-700">{t("dashboard.topModels")}</h2>
-              {topModels.length === 0 ? (
-                <p className="text-sm text-slate-500">{t("common.empty")}</p>
-              ) : (
-                <ul className="divide-y divide-line text-sm">
-                  {topModels.map((row, index) => (
-                    <li
-                      key={(row.service_model_id ?? 0) + ":" + (row.provider_model_id ?? 0)}
-                      className="flex items-center justify-between py-2"
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-2">
-                        <EntityIcon icon={providerModelIcons.get(row.provider_model_id ?? 0) ?? resolveModelIcon(null)} />
-                        <span>{topModelLabels[index]}</span>
-                      </span>
-                      <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="rounded-xl border border-line bg-surface p-4">
-              <h2 className="mb-3 text-sm font-medium text-slate-700">{t("dashboard.topUsers")}</h2>
-              {topUsers.length === 0 ? (
-                <p className="text-sm text-slate-500">{t("common.empty")}</p>
-              ) : (
-                <ul className="divide-y divide-line text-sm">
-                  {topUsers.map((row) => (
-                    <li key={row.user_id} className="flex items-center justify-between py-2">
-                      <span>
-                        {userNameByID.get(row.user_id ?? 0) ?? t("dashboard.unnamedUser", { id: row.user_id ?? 0 })}
-                      </span>
-                      <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="rounded-xl border border-line bg-surface p-4">
-              <h2 className="mb-3 text-sm font-medium text-slate-700">{t("dashboard.topProjects")}</h2>
-              {topProjects.length === 0 ? (
-                <p className="text-sm text-slate-500">{t("common.empty")}</p>
-              ) : (
-                <ul className="divide-y divide-line text-sm">
-                  {topProjects.map((row) => (
-                    <li key={row.user_id} className="flex items-center justify-between py-2">
-                      <span>
-                        {projectNameByID.get(row.user_id ?? 0) ?? t("dashboard.unnamedProject", { id: row.user_id ?? 0 })}
-                      </span>
-                      <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="rounded-xl border border-line bg-surface p-4">
-              <h2 className="mb-3 text-sm font-medium text-slate-700">{t("dashboard.topAgents")}</h2>
-              {topAgents.length === 0 ? (
-                <p className="text-sm text-slate-500">{t("common.empty")}</p>
-              ) : (
-                <ul className="divide-y divide-line text-sm">
-                  {topAgents.map((row) => (
-                    <li key={row.agent ?? ""} className="flex items-center justify-between py-2">
-                      <span className="inline-flex min-w-0 items-center gap-2">
-                        <EntityIcon icon={resolveAgentIcon(row.agent)} />
-                        <span>{row.agent || "—"}</span>
-                      </span>
-                      <span className="tabular-nums text-slate-600">{formatNumber(row.total_tokens ?? 0)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            <RankingPanel
+              title={t("dashboard.topModels")}
+              items={topModels.map((row, index) => ({
+                key: (row.service_model_id ?? 0) + ":" + (row.provider_model_id ?? 0),
+                label: topModelLabels[index],
+                value: row.total_tokens,
+                icon: (
+                  <EntityIcon icon={providerModelIcons.get(row.provider_model_id ?? 0) ?? resolveModelIcon(null)} />
+                ),
+              }))}
+            />
+            <RankingPanel
+              title={t("dashboard.topUsers")}
+              items={topUsers.map((row) => ({
+                key: String(row.user_id ?? 0),
+                label: userNameByID.get(row.user_id ?? 0) ?? t("dashboard.unnamedUser", { id: row.user_id ?? 0 }),
+                value: row.total_tokens,
+              }))}
+            />
+            <RankingPanel
+              title={t("dashboard.topProjects")}
+              items={topProjects.map((row) => ({
+                key: String(row.user_id ?? 0),
+                label:
+                  projectNameByID.get(row.user_id ?? 0) ?? t("dashboard.unnamedProject", { id: row.user_id ?? 0 }),
+                value: row.total_tokens,
+              }))}
+            />
+            <RankingPanel
+              title={t("dashboard.topAgents")}
+              items={topAgents.map((row) => ({
+                key: row.agent ?? "",
+                label: row.agent || "—",
+                value: row.total_tokens ?? 0,
+                icon: <EntityIcon icon={resolveAgentIcon(row.agent)} />,
+              }))}
+            />
           </div>
         </div>
       )}
     </section>
+  );
+}
+
+interface RankingItem {
+  key: string;
+  label: string;
+  value: number;
+  icon?: ReactNode;
+}
+
+/** RankingPanel 渲染概览页的 Top 列表：名次、可选图标、数值与占比条。 */
+function RankingPanel({ title, items }: { title: string; items: RankingItem[] }) {
+  const { t } = useI18n();
+  const max = items.reduce((peak, item) => Math.max(peak, item.value), 0);
+  return (
+    <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
+      <h2 className="mb-4 text-sm font-semibold tracking-tight text-slate-800">{title}</h2>
+      {items.length === 0 ? (
+        <p className="text-sm text-slate-500">{t("common.empty")}</p>
+      ) : (
+        <ul className="space-y-3 text-sm">
+          {items.map((item, index) => {
+            const share = max > 0 ? Math.round((item.value / max) * 100) : 0;
+            return (
+              <li key={item.key} className="flex items-center gap-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-100 text-[11px] font-semibold text-slate-500">
+                  {index + 1}
+                </span>
+                {item.icon}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="truncate font-medium text-slate-700">{item.label}</span>
+                    <span className="shrink-0 text-xs tabular-nums text-slate-500">
+                      {formatNumber(item.value)}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-blue-500/80"
+                      style={{ width: `${Math.max(share, 4)}%` }}
+                    />
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 }

@@ -255,7 +255,7 @@ export function GroupsPage() {
       ) : groups.length === 0 ? (
         <EmptyState title={t("group.emptyTitle")} />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+        <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
           <table className="min-w-full divide-y divide-line text-sm">
             <thead className="bg-surface-muted text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               <tr>

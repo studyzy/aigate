@@ -45,7 +45,7 @@ test("highlights an inactive sidebar nav link on hover in light mode", async ({ 
   await login(page);
   await expect(page.locator("html")).not.toHaveClass(/dark/);
 
-  const usage = page.getByRole("link", { name: "Usage" });
+  const usage = page.getByRole("link", { name: "Usage", exact: true });
   await expect(usage).toBeVisible();
   await expect(usage).not.toHaveAttribute("aria-current", "page");
   const backgroundColor = () =>

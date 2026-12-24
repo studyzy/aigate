@@ -285,6 +285,8 @@ export interface ApiKey {
   rpm_limit: number;
   /** 每分钟 token 数上限；0 表示不限（60 秒窗口）。 */
   tpm_limit: number;
+  /** 最大并发请求数上限；0 表示不限。 */
+  max_parallel_requests: number;
   /** 按下游模型名的每分钟请求数上限；只含非零项，未配置时为 {}。 */
   model_rpm_limit: Record<string, number>;
   /** 按下游模型名的每分钟 token 数上限；只含非零项，未配置时为 {}。 */
@@ -331,6 +333,8 @@ export interface User {
   id: ID;
   username: string;
   type?: string;
+  email: string;
+  has_password: boolean;
   role: string;
   group_id: ID;
   api_token_prefix: string;
@@ -350,6 +354,8 @@ export interface UserInput {
   role: string;
   group_id: ID;
   enabled?: boolean;
+  email?: string;
+  password?: string;
 }
 
 export interface UserGroup {
@@ -456,6 +462,12 @@ export interface Settings {
   default_token_quota_rules: string;
   global_token_quota_rules: string;
   global_quota_scope: string;
+  /** 全站（Org）整体每分钟请求数上限；0 表示不限。 */
+  global_rpm_limit: number;
+  /** 全站（Org）整体每分钟 token 数上限；0 表示不限。 */
+  global_tpm_limit: number;
+  /** 全站（Org）最大并发请求数；0 表示不限。 */
+  global_max_parallel_requests: number;
   user_key_limit: number;
   /** 平台结算币种（ISO 4217 三位大写，全局唯一）。 */
   platform_currency: string;
@@ -677,6 +689,14 @@ export interface QuotaUsageResponse {
 export interface GroupQuotaUsageResponse {
   group_id: ID;
   usages: QuotaRuleUsage[];
+}
+
+/** 管理端预算页的四层预算规则窗口与已用量。 */
+export interface BudgetUsageOverview {
+  global: QuotaRuleUsage[];
+  groups: { group_id: ID; usages: QuotaRuleUsage[] }[];
+  users: { user_id: ID; usages: QuotaRuleUsage[] }[];
+  keys: { api_key_id: ID; usages: QuotaRuleUsage[] }[];
 }
 
 /** 网关构建信息，对齐 GET /version（公开端点，无需鉴权）。 */

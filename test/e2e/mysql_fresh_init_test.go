@@ -78,7 +78,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 
 	t.Run("1. init.sql creates every table of the GORM model set", func(t *testing.T) {
 		want := map[string]bool{
-			"users": true, "ai_model": true, "api_keys": true,
+			"users": true, "user_sessions": true, "ai_model": true, "api_keys": true,
 			"llm_usage_logs": true, "daily_usage_summaries": true, "user_groups": true,
 			"daily_usage_models": true, "daily_usage_keys": true, "daily_usage_users": true,
 			"daily_usage_groups": true, "daily_usage_agents": true, "daily_usage_errors": true,
@@ -179,7 +179,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 		// 逐表执行 SELECT * LIMIT 0，确认表存在且可读；SELECT * 不会暴露缺列或列名漂移，
 		// 关键列在下面的显式列清单里另行校验。这一步覆盖那些本次没被写到的表（如 webhook_deliveries）。
 		for _, table := range []string{
-			"users", "ai_model", "api_keys", "llm_usage_logs",
+			"users", "user_sessions", "ai_model", "api_keys", "llm_usage_logs",
 			"daily_usage_summaries", "user_groups", "settings", "credentials",
 			"webhooks", "webhook_deliveries", "response_states",
 			"ai_model_prices", "ai_model_price_rates", "ai_model_price_corrections",
