@@ -36,7 +36,6 @@ export function buildSidebarGroups({ requestLogs }: SidebarFeatures): SidebarGro
         { key: "nav.serviceModels", to: "/service-models", icon: "serviceModels" },
         { key: "nav.mcp", to: "/mcp", icon: "mcp" },
         { key: "nav.agents", to: "/agents", icon: "agents" },
-        { key: "nav.agentContext", to: "/agent-context", icon: "agents" },
       ],
     },
     {
@@ -50,7 +49,10 @@ export function buildSidebarGroups({ requestLogs }: SidebarFeatures): SidebarGro
     },
     {
       title: "nav.security",
-      items: [{ key: "nav.guardrails", to: "/guardrails", icon: "guardrails" }],
+      items: [
+        { key: "nav.guardrails", to: "/guardrails", icon: "guardrails" },
+        { key: "nav.agentContext", to: "/agent-context", icon: "context" },
+      ],
     },
     {
       title: "nav.billing",

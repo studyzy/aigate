@@ -85,7 +85,7 @@ describe("AgentContextPage", () => {
   it("renders global and agent rows and shows the global default label for an empty agent", async () => {
     renderPage();
 
-    expect(screen.getByRole("heading", { name: "Agent context" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Context management" })).toBeTruthy();
     expect(await screen.findByText("Global default")).toBeTruthy();
     expect(screen.getByText("weather")).toBeTruthy();
 
