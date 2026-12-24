@@ -35,7 +35,7 @@ func usersCommands() map[string]Command {
 					Method: http.MethodGet,
 					Path:   "/admin/users",
 					Body:   nil,
-				})
+				}, "q", "unassigned")
 			},
 		},
 		"create": {

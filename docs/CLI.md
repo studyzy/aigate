@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **128** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **132** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **128** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **132** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -86,7 +86,7 @@ aigatectl self keys --help             # subgroup: list/get/create/update/delete
 more action token, so those command names have three tokens (e.g. `self usage summary`,
 `self keys list`).
 
-## 3. Command reference (128 commands)
+## 3. Command reference (132 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -224,21 +224,26 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 126 | `agent-context get` | `GET /admin/agent-context/policies/{id}` → GET `/admin/agent-context/policies/{id}` | `aigatectl agent-context get --id 1` |
 | 127 | `agent-context update` | `PUT /admin/agent-context/policies/{id}` → PUT `/admin/agent-context/policies/{id}` | `aigatectl agent-context update --id 1 --data @policy.json` |
 | 128 | `agent-context delete` | `DELETE /admin/agent-context/policies/{id}` → DELETE `/admin/agent-context/policies/{id}` | `aigatectl agent-context delete --id 1` |
+| 129 | `group-members add` | `POST /admin/user-groups/{id}/members` → POST `/admin/user-groups/{id}/members` | `aigatectl group-members add --id 1 --data '{"user_id":2}'` |
+| 130 | `group-members remove` | `DELETE /admin/user-groups/{id}/members/{user_id}` → DELETE `/admin/user-groups/{id}/members/{user_id}` | `aigatectl group-members remove --id 1 --sub-id 2` |
+| 131 | `group-admins get` | `GET /admin/user-groups/{id}/admins` → GET `/admin/user-groups/{id}/admins` | `aigatectl group-admins get --id 1` |
+| 132 | `group-admins set` | `PUT /admin/user-groups/{id}/admins` → PUT `/admin/user-groups/{id}/admins` | `aigatectl group-admins set --id 1 --data '{"user_ids":[2,3]}'` |
 
 `health` and `metrics` are single-token commands (`aigatectl health`, `aigatectl metrics`);
 `health` needs no credentials while `metrics` uses the admin token. Every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 128 HTTP commands.
+local commands `version` and `--help` are not counted among these 132 HTTP commands.
 
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
 `request-logs get --id <id>` and `calendar delete --id <date>`, which are string path
 segments), and `--sub-id` is the trailing integer path parameter (e.g. `target_id` for
-`targets-update`, `price_id` for `prices-delete` / `prices-correct`).
+`targets-update`, `price_id` for `prices-delete` / `prices-correct`, and `user_id` for
+`group-members remove`).
 
 ## 4. Query flags
 
-Only the following 25 commands accept query flags; parameters not declared in the contract
+Only the following 26 commands accept query flags; parameters not declared in the contract
 are never exposed. Flag names use hyphens and are converted to underscores when sent
 (e.g. `--group-by` → `group_by`); values are passed through without business validation.
 
@@ -269,10 +274,13 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `agent list` | `GET /admin/agents` | `--enabled` |
 | `guardrail-runs list` | `GET /admin/guardrail-runs` | `--request-id`, `--guardrail-id`, `--action`, `--start`, `--end`, `--page`, `--page-size` |
 | `guardrails templates` | `GET /admin/guardrails/templates` | `--lang` |
+| `users list` | `GET /admin/users` | `--q`, `--unassigned` |
 
 Key points:
 
 - `--group-by` appears on `usage summary`, `usage dashboard`, and `self usage summary`.
+- `users list` accepts `--q` (name fragment) and `--unassigned 1` to discover ordinary
+  users outside any group; both filters apply only to `group_admin` tokens.
 - `--include-descendants` (converted to `include_descendants`) appears only on `usage summary`;
   it augments `--group-id` to aggregate over that group's whole subtree (the group itself plus
   all descendants) and is rejected by the gateway with 400 when given without `--group-id`.

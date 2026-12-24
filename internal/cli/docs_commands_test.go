@@ -86,8 +86,8 @@ func TestCLIPathsMatchDocs(t *testing.T) {
 	rows := parseDocsCommands(t)
 
 	// 总数与 docs/openapi.yaml 的控制面操作数一致（TestOpenAPICoverage 逐条断言覆盖）。
-	if len(rows) != 128 {
-		t.Fatalf("docs/CLI.md 命令总表 = %d 条, 期望 128", len(rows))
+	if len(rows) != 132 {
+		t.Fatalf("docs/CLI.md 命令总表 = %d 条, 期望 132", len(rows))
 	}
 
 	// 资源 → 文档声明的命令集合；同时拒绝退役命令名。
@@ -142,7 +142,8 @@ func TestCLIPathsMatchDocs(t *testing.T) {
 					args = append(args, "--id", "7")
 				}
 			}
-			if strings.Contains(row.path, "{target_id}") || strings.Contains(row.path, "{price_id}") {
+			if strings.Contains(row.path, "{target_id}") || strings.Contains(row.path, "{price_id}") ||
+				strings.Contains(row.path, "{user_id}") {
 				args = append(args, "--sub-id", "9")
 			}
 			if row.method == http.MethodPost || row.method == http.MethodPut {
@@ -172,11 +173,12 @@ func expandDocPath(path string) string {
 	}
 	path = strings.ReplaceAll(path, "{target_id}", "9")
 	path = strings.ReplaceAll(path, "{price_id}", "9")
+	path = strings.ReplaceAll(path, "{user_id}", "9")
 	return path
 }
 
 // TestCLIDocsDeclareFullCoverage 钉住文档的「命令与 openapi 控制面操作 1:1」口径：
-// 两份 CLI 文档都必须声称 128 条命令，不再出现旧的「端点未暴露 / 故意不在表内」
+// 两份 CLI 文档都必须声称 132 条命令，不再出现旧的「端点未暴露 / 故意不在表内」
 // 之类的排除说明，也不得保留退役路径/命令。
 func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 	for _, path := range []string{"../../docs/CLI.md", "../../docs/CLI.zh-CN.md"} {
@@ -193,8 +195,8 @@ func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 				t.Errorf("%s 仍含旧的排除说明 %q", path, banned)
 			}
 		}
-		if !strings.Contains(doc, "128") {
-			t.Errorf("%s 缺少 128 条命令计数", path)
+		if !strings.Contains(doc, "132") {
+			t.Errorf("%s 缺少 132 条命令计数", path)
 		}
 		for _, cmd := range []string{
 			"agent list", "agent create", "agent discover", "agent get",
@@ -203,6 +205,8 @@ func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 			"agent-context update", "agent-context delete",
 			"projects list", "projects create", "projects update", "projects delete",
 			"groups quota",
+			"group-members add", "group-members remove",
+			"group-admins get", "group-admins set",
 		} {
 			if !strings.Contains(doc, "`"+cmd+"`") {
 				t.Errorf("%s 缺少命令 %q", path, cmd)

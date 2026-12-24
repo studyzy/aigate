@@ -568,3 +568,19 @@ mysql -u... -p dbname < sql/20261223-tiered-auto-routing.sql  # ai_model_targets
 存量跨作用域重复边导致唯一键创建失败。数据清洗在事务内提交，schema 变更由单条
 `ALTER TABLE` 原子完成，因此重跑失败不会留下半迁移 schema。三个脚本均不可重复执行（第二次
 会因列/索引/键已缺失或已存在而失败，这是刻意的）。
+
+### 部门管理员 RBAC schema 升级（仅 MySQL）
+
+部门管理员 RBAC 新增 `user_group_admins` 表，并为 `users` 增加 `allowed_model_ids` 列，
+为 `user_groups` 增加 `allowed_model_ids`、`allowed_model_ids_cap`、`member_token_quota_cap`、
+`shared_token_quota_cap`、`rpm_limit_cap`、`tpm_limit_cap`、`max_parallel_requests_cap` 列。
+**MySQL 升级前请先执行 `sql/20261224-group-admin-rbac.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261224-group-admin-rbac.sql # user_group_admins 表 + 允许模型/上限列
+```
+
+`ALTER TABLE` 部分仅用于升级且不可重复执行（第二次执行会以 `Duplicate column name` 失败，
+这是刻意的）；`CREATE TABLE IF NOT EXISTS` 部分可安全重复执行。存量行的新增文本列按类型
+隐式默认值填充为空串，整型上限列填充为 `0`。SQLite 由 AutoMigrate 在启动时补齐列与表，
+旧二进制会忽略它们。

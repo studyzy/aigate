@@ -13,7 +13,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | Plane | Path prefix | Authentication | Credential |
 |-------|-------------|----------------|------------|
 | Data plane | `/v1/*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key` | Data-plane key (`sk-ag-…`) |
-| Admin plane | `/admin/*` | `Authorization: Bearer <token>` | Access token of a user with `role=admin` (`gk-…`) |
+| Admin plane | `/admin/*` | `Authorization: Bearer <token>` | Access token of a user with `role=admin` (all routes) or `role=group_admin` (department-scoped routes only) (`gk-…`) |
 | User plane | `/api/user/*` | `Authorization: Bearer <token>` | Access token of any enabled user (`gk-…`) |
 | MCP plane | `/mcp/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | A2A plane | `/a2a/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
@@ -23,7 +23,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 
 The `Authorization` header value must start with `Bearer ` (case-insensitive scheme match on the admin plane; the data plane requires the exact `Bearer ` prefix). The token is trimmed of surrounding whitespace. Tokens are never accepted from query strings or other headers. On `/v1/messages` and the MCP plane, an `x-api-key` header takes precedence over `Authorization` when both are present.
 
-On the user plane, a `user`-role token is forced to act on its own data; an `admin`-role token may target another user with `?user_id=`.
+On the user plane, a `user` or `group_admin` token is forced to act on its own data; an `admin` token may target another user with `?user_id=`.
 
 ### Error response format
 
@@ -137,6 +137,15 @@ wins, a request resolved through an alias is equivalent to using the canonical n
 | no service model with that `name_key` or a matching alias (unknown, or disabled) | `400 unknown model`. |
 | service model exists but the key is not bound to it | `400 model not allowed for this key`. |
 | bound service model, but its candidate set is empty (all its upstreams are disabled / none usable) | `400 no available upstream model for this model`. |
+
+Model binding is followed by the allowlist check: the service model must also belong to the
+key's effective member allowlist, which is the key owner's `users.allowed_model_ids`
+intersected with the effective group allowlist (`user_groups.allowed_model_ids_cap`
+intersected with `user_groups.allowed_model_ids` along every active ancestor from root to
+leaf). Any empty layer means "not restricted"; if all layers are empty every enabled service
+model is allowed. The owner and group are read from the key's `api_keys.user_id` and
+`api_keys.group_id` snapshots. A model outside the allowlist also returns
+`400 model not allowed for this key`; `GET /v1/models` omits models outside it.
 
 A service model resolves its **candidates** from all enabled `ai_model_targets` edges of the
 service model; the selected candidate is
@@ -316,11 +325,15 @@ default `429`, with `Retry-After`):
    ancestor chain of the key's group snapshot (`api_keys.group_id`), from root to leaf; each
    layer is counted against that ancestor's whole subtree (the group plus all descendants,
    including soft-deleted descendants). Unconfigured layers and `"[]"` are skipped. Group rules
-   are **added on top of** Org rules rather than replacing them.
+   are **added on top of** Org rules rather than replacing them. Each layer also applies the
+   admin-set `shared_token_quota_cap` rules; `rpm_limit_cap` / `tpm_limit_cap` /
+   `max_parallel_requests_cap` join the allocations in the non-zero minimum cap applied to the
+   user bucket.
 4. **User / Project** — `users.token_quota_rules` against usage summed over all keys owned by
    the user. Resolution falls back from personal rules to the first configured member default
    rule (`user_groups.token_quota_rules`) walking up the group ancestor chain, then to
-   `settings.default_token_quota_rules`; `"[]"` stops the fallback with no limit.
+   `settings.default_token_quota_rules`; `"[]"` stops the fallback with no limit. Rules parsed
+   from each active ancestor's `member_token_quota_cap` are appended after the base rules.
 5. **Key** — `api_keys.token_quota_rules`.
 
 Every rule supports an optional integer `soft_limit` (`>= 0`; when `limit >= 0` it must be
@@ -1119,7 +1132,9 @@ the data plane only ever reaches enabled Agents.
 
 ## 3. Admin plane
 
-All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin`. Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`. A missing target yields `404 <model|credential|key|user|group|project|webhook|service model|target> not found`.
+All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin` or `role=group_admin`. Global routes (settings, models, credentials, webhooks, guardrails, MCP servers, agents, global usage/audit, group create/delete, admin-binding management) are `admin`-only; a `group_admin` receives `403 insufficient role`. Department-scoped routes additionally accept `group_admin` and restrict the target to groups bound to that administrator and their descendants: `GET/PUT /admin/user-groups`, `GET /admin/user-groups/{id}`, `GET /admin/user-groups/{id}/quota`, group member add/remove, `GET /admin/users`, `PUT /admin/users/{id}`, `POST /admin/users/{id}/rotate`, `GET /admin/service-models` (read-only), `/admin/projects*`, and the key routes (only keys owned by in-scope projects). Out-of-scope targets respond as not found.
+
+Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`. A missing target yields `404 <model|credential|key|user|group|project|webhook|service model|target> not found`.
 
 See "Authentication failures" in the appendix for `401` vs `403` semantics.
 
@@ -1785,6 +1800,12 @@ Detach the models (set their `credential_id` to `0` or another credential), MCP 
 
 Data-plane keys (`sk-ag-…`) owned by a user and optionally bound to a set of downstream service models.
 
+For a `group_admin`, this section exposes only keys owned by projects inside its groups:
+list/get/update/delete/rotate return `404 key not found` for keys owned by normal users or
+out-of-scope projects. `POST /admin/keys` requires the owner to be an in-scope project and
+`group_id` to equal that project's `group_id` (`403 insufficient permission` /
+`400 group_id must match the project's group_id`).
+
 Key objects returned by the API:
 
 | Field | Type | Notes |
@@ -1976,7 +1997,7 @@ Response `200 OK` — the key object with a fresh one-time `token`.
 
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
 
-Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`) and the user plane. Project principals (`type=project`) live in the same `users` table but are managed through the `/admin/projects` endpoints below; the endpoints in this section only list and write normal users.
+Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`, or on department-scoped routes when `role=group_admin`) and the user plane. Project principals (`type=project`) live in the same `users` table but are managed through the `/admin/projects` endpoints below; the endpoints in this section only list and write normal users.
 
 User objects returned by the API:
 
@@ -1985,7 +2006,7 @@ User objects returned by the API:
 | `id` | integer | Server-assigned. |
 | `username` | string | |
 | `type` | string | Always `user` on the user endpoints; project rows are served by `/admin/projects` (see Projects below). |
-| `role` | string | `admin` or `user`. |
+| `role` | string | `admin`, `group_admin`, or `user`. |
 | `group_id` | integer | `0` when unset. |
 | `api_token_prefix` | string | Display prefix. |
 | `enabled` | bool | Disabled users fail authentication with `401`. |
@@ -1993,6 +2014,7 @@ User objects returned by the API:
 | `rpm_limit` | integer | User-wide requests per minute (`0` = unlimited). |
 | `tpm_limit` | integer | User-wide tokens per minute (`0` = unlimited). |
 | `max_parallel_requests` | integer | User-wide maximum concurrent in-flight requests (`0` = unlimited). |
+| `allowed_model_ids` | array of integer | Downstream service model IDs the member may use; `[]` = not restricted. The effective set is `allowed_model_ids` intersected with the effective group allowlist (`cap ∩ allocation` along the active ancestor chain). |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 | `token` | string | **Only** present in the create and rotate responses. |
 
@@ -2002,13 +2024,14 @@ User objects returned by the API:
 |-------|------|----------|---------|-------|
 | `username` | string | no | `""` | |
 | `type` | string | no | `user` | `user` only; any other value (including `project`) returns `400 type must be user`. Create projects with `POST /admin/projects`. |
-| `role` | string | no | `user` | Must be `admin` or `user`. |
+| `role` | string | no | `user` | Must be `admin`, `group_admin`, or `user`. |
 | `group_id` | integer | no | `0` | |
 | `enabled` | bool | no | `true` | |
 | `token_quota_rules` | string | no | `""` | Omitted/empty = unconfigured. Otherwise a valid rule JSON array (validated and normalised). |
 | `rpm_limit` | integer | no | `0` | User-wide requests per minute. Negative → `400 rpm_limit must not be negative`. |
 | `tpm_limit` | integer | no | `0` | User-wide tokens per minute. Negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | no | `0` | User-wide maximum concurrent requests. Negative → `400 max_parallel_requests must not be negative`. |
+| `allowed_model_ids` | array of integer | no | none | Downstream service model allowlist; omitted/empty = not restricted, an unknown downstream model returns `400`. |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/users \
@@ -2033,6 +2056,15 @@ Response `200 OK`; only normal users (`type=user`) are returned — project rows
 {"users": [ /* user objects, without token */ ]}
 ```
 
+`admin` receives all normal users. A `group_admin` receives only normal users
+(`role=user`) inside its bound groups and their descendants. Optional query parameters
+(effective for `group_admin` only):
+
+| Parameter | Type | Description |
+|---|---|---|
+| `q` | string | Case-insensitive username substring filter. |
+| `unassigned` | `1` | Return only users with `group_id=0`, filtered by `q` when present. |
+
 There is no single-user `GET /admin/users/{id}` endpoint.
 
 #### PUT /admin/users/{id}
@@ -2042,17 +2074,24 @@ Partial update.
 | Field | Type | Notes |
 |-------|------|-------|
 | `username` | string | |
-| `role` | string | Must be `admin` or `user`. |
+| `role` | string | Must be `admin`, `group_admin`, or `user`. |
 | `group_id` | integer | |
 | `enabled` | bool | |
 | `token_quota_rules` | string | `""` clears the personal rules (fall back to group default rules → site default). |
 | `rpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 rpm_limit must not be negative`. |
 | `tpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | `>= 0`; `0` = unlimited. Negative → `400 max_parallel_requests must not be negative`. |
+| `allowed_model_ids` | array of integer | Downstream model allowlist; explicit `[]` clears it. |
 
 `type` is immutable on update (a `type` field in the body is ignored). The endpoints in this
 section only operate on normal users: an id that names a project row returns `404 user not found`
 (and an id that names no row does too).
+
+For a `group_admin`, update and rotate are allowed only for normal members (`role=user`)
+inside the bound groups and their descendants; other targets return `403 insufficient permission`.
+A `group_admin` cannot change `role` (`403 group_admin cannot change role`) or move a member
+outside its scope (`403 group must be within your scope`). Creating and deleting users remain
+`admin`-only.
 
 Response `200 OK` — the updated user object (no `token`). `404 user not found` when absent.
 
@@ -2083,6 +2122,12 @@ to a project through `api_keys.user_id` = the project `id`, exactly as for a use
 below are the only management surface for them: `/admin/users` neither lists nor accepts projects.
 Deleting a project cascades to its keys and their bindings; historical usage logs are retained.
 
+A `group_admin` sees only projects whose `group_id` is inside its authorised groups and may
+create/update/delete within that scope. A `group_admin` create must set `group_id` to an
+in-scope group (`400 group_id is required` when omitted, `403 group must be within your scope`
+when out of scope); updates may not move a project out of scope. Out-of-scope projects respond
+as `404 project not found`.
+
 Project objects returned by the API (they omit `token`, `api_token_prefix`, `role` and `type`):
 
 | Field | Type | Notes |
@@ -2095,6 +2140,7 @@ Project objects returned by the API (they omit `token`, `api_token_prefix`, `rol
 | `rpm_limit` | integer | Project-wide requests per minute (`0` = unlimited). |
 | `tpm_limit` | integer | Project-wide tokens per minute (`0` = unlimited). |
 | `max_parallel_requests` | integer | Project-wide maximum concurrent in-flight requests (`0` = unlimited). |
+| `allowed_model_ids` | array of integer | Downstream service model allowlist for project-owned keys; `[]` = not restricted. |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 
 ##### GET /admin/projects
@@ -2118,6 +2164,7 @@ There is no single-project read endpoint.
 | `rpm_limit` | integer | no | `0` | Negative → `400 rpm_limit must not be negative`. |
 | `tpm_limit` | integer | no | `0` | Negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | no | `0` | Negative → `400 max_parallel_requests must not be negative`. |
+| `allowed_model_ids` | array of integer | no | none | Downstream model allowlist; omitted/empty = not restricted. |
 
 `type` and `role` in the body are ignored: project rows are always `type=project`, `role=user`, and
 never receive a usable access token (no `token` is returned and `api_token_prefix` stays empty).
@@ -2127,7 +2174,7 @@ Response `201 Created` — the created project object.
 ##### PUT /admin/projects/{id}
 
 Partial update of `name`, `group_id`, `enabled`, `token_quota_rules` (`""` clears it), `rpm_limit`,
-`tpm_limit` and `max_parallel_requests`, with the same validation as create.
+`tpm_limit`, `max_parallel_requests` and `allowed_model_ids`, with the same validation as create.
 
 Response `200 OK` — the updated project object. `400 invalid project id` for a non-numeric or zero id;
 `404 project not found` when the id is absent **or names a normal user** (the two APIs never cross
@@ -2162,6 +2209,18 @@ Groups can also set `rpm_limit` / `tpm_limit` / `max_parallel_requests`; these a
 caps inherited along the active ancestor chain (non-zero minimum), applied to keys created with
 this group id or any descendant group id.
 
+Groups also carry the department-admin (`group_admin`) RBAC fields: `allowed_model_ids` and
+system-admin caps (`allowed_model_ids_cap`, `member_token_quota_cap`, `shared_token_quota_cap`,
+`rpm_limit_cap`, `tpm_limit_cap`, `max_parallel_requests_cap`). Caps are writable only by an
+`admin`; a `group_admin` may edit allocations (`name`, `token_quota_rules`,
+`global_token_quota_rules`, `rpm_limit`, `tpm_limit`, `max_parallel_requests`,
+`allowed_model_ids`) of groups in scope. The effective values are computed at runtime:
+quota caps are appended as an extra rule layer, rate/concurrency caps take the non-zero minimum
+along the active ancestor chain, and the group model allowlist is
+`allowed_model_ids_cap ∩ allowed_model_ids` along that chain. A `group_admin` list/get/quota
+only sees bound groups and their descendants; group create/delete and administrator binding
+remain `admin`-only.
+
 Group objects returned by the API:
 
 | Field | Type | Notes |
@@ -2174,6 +2233,13 @@ Group objects returned by the API:
 | `rpm_limit` | integer | Member default requests per minute (non-zero minimum along the active ancestor chain); `0` = unlimited. |
 | `tpm_limit` | integer | Member default tokens per minute (same inheritance); `0` = unlimited. |
 | `max_parallel_requests` | integer | Member default maximum concurrent in-flight requests (same inheritance); `0` = unlimited. |
+| `allowed_model_ids` | integer[] | Downstream service model IDs allowed for group members; `[]` = no extra restriction. |
+| `allowed_model_ids_cap` | integer[] | Admin-only ceiling for the group allowlist; `[]` = no ceiling. |
+| `member_token_quota_cap` | string | Admin-only hard-ceiling rules JSON for member budgets; `""` = no ceiling. |
+| `shared_token_quota_cap` | string | Admin-only hard-ceiling rules JSON for the group shared budget; `""` = no ceiling. |
+| `rpm_limit_cap` | integer | Admin-only RPM ceiling; `0` = no ceiling. |
+| `tpm_limit_cap` | integer | Admin-only TPM ceiling; `0` = no ceiling. |
+| `max_parallel_requests_cap` | integer | Admin-only concurrency ceiling; `0` = no ceiling. |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 
 #### POST /admin/user-groups
@@ -2187,6 +2253,13 @@ Group objects returned by the API:
 | `rpm_limit` | integer | no | `0` | Member default requests per minute; negative → `400 rpm_limit must not be negative`. |
 | `tpm_limit` | integer | no | `0` | Member default tokens per minute; negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | no | `0` | Member default maximum concurrent requests; negative → `400 max_parallel_requests must not be negative`. |
+| `allowed_model_ids` | integer[] | no | none | Group model allowlist; unknown downstream models return `400`. |
+| `allowed_model_ids_cap` | integer[] | no | none | Admin-only allowlist ceiling. |
+| `member_token_quota_cap` | string | no | `""` | Admin-only member budget ceiling rules JSON. |
+| `shared_token_quota_cap` | string | no | `""` | Admin-only shared budget ceiling rules JSON. |
+| `rpm_limit_cap` | integer | no | `0` | Admin-only RPM ceiling. |
+| `tpm_limit_cap` | integer | no | `0` | Admin-only TPM ceiling. |
+| `max_parallel_requests_cap` | integer | no | `0` | Admin-only concurrency ceiling. |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/user-groups \
@@ -2200,7 +2273,7 @@ Response `201 Created` — a group object.
 | Status | Condition |
 |--------|-----------|
 | 201 | Created. |
-| 400 | Invalid JSON; `token_quota_rules` / `global_token_quota_rules` not a JSON array or failing rule validation; negative limits; `parent_group_id` naming a missing group. |
+| 400 | Invalid JSON; `token_quota_rules` / `global_token_quota_rules` not a JSON array or failing rule validation; negative limits/caps; unknown downstream model ids; `parent_group_id` naming a missing group. |
 | 500 | Database error. |
 
 #### GET /admin/user-groups
@@ -2209,9 +2282,12 @@ Response `201 Created` — a group object.
 {"user_groups": [ /* group objects */ ]}
 ```
 
+`admin` receives all groups; a `group_admin` receives its bound groups and their descendants.
+
 #### GET /admin/user-groups/{id}
 
-Response `200 OK` — a single group object. `404 group not found` when absent.
+Response `200 OK` — a single group object. `404 group not found` when absent or outside a
+`group_admin`'s scope.
 
 #### GET /admin/user-groups/{id}/quota
 
@@ -2220,7 +2296,7 @@ from `llm_usage_logs` across the whole subtree rooted at the group (the group it
 descendants). This view covers only the shared group budget; member default rules
 (`token_quota_rules`) and the other tiers are not included. An unconfigured shared budget or an
 empty rule list returns `usages: []`. A malformed id returns `400 invalid group id`; a missing or
-deleted group returns `404 group not found`.
+deleted group, or one outside a `group_admin`'s scope, returns `404 group not found`.
 
 Each `usages[]` entry has the same `RuleUsage` shape as the per-rule view in §4.2:
 
@@ -2247,8 +2323,56 @@ Partial update.
 | `rpm_limit` | integer | `>= 0`; `0` = unlimited; negative → `400 rpm_limit must not be negative`. |
 | `tpm_limit` | integer | `>= 0`; `0` = unlimited; negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | `>= 0`; `0` = unlimited; negative → `400 max_parallel_requests must not be negative`. |
+| `allowed_model_ids` | integer[] | Group model allowlist; explicit `[]` clears it. |
+| `allowed_model_ids_cap` | integer[] | Admin-only allowlist ceiling; explicit `[]` clears it. |
+| `member_token_quota_cap` | string | Admin-only member budget ceiling rules; `""` clears it. |
+| `shared_token_quota_cap` | string | Admin-only shared budget ceiling rules; `""` clears it. |
+| `rpm_limit_cap` | integer | Admin-only RPM ceiling. |
+| `tpm_limit_cap` | integer | Admin-only TPM ceiling. |
+| `max_parallel_requests_cap` | integer | Admin-only concurrency ceiling. |
 
 Response `200 OK` — the updated group object.
+
+For a `group_admin`, the list above is limited to `name`, `token_quota_rules`,
+`global_token_quota_rules`, `rpm_limit`, `tpm_limit`, `max_parallel_requests` and
+`allowed_model_ids`; submitting `parent_group_id` or any cap field returns `403 only admin can
+update parent_group_id or quota and rate caps`. Allocations above a cap are not rejected at
+write time; the cap is enforced at runtime.
+
+#### POST /admin/user-groups/{id}/members
+
+Adds an existing ordinary user to the group by setting `users.group_id` to `id`. Request body:
+`{"user_id": N}` (required). Both `admin` and `group_admin` may call it; a `group_admin` may
+only target in-scope groups and users that are unassigned or already inside its scope.
+
+| Status | Condition |
+|--------|-----------|
+| 200 | Updated user object. |
+| 400 | `invalid group id`, `user_id is required`, or the target is not an ordinary user (`type=user`, `role=user`). |
+| 403 | The target user belongs to a group outside the caller's scope. |
+| 404 | Group or user not found. |
+
+#### DELETE /admin/user-groups/{id}/members/{user_id}
+
+Removes an ordinary user from the group by setting `users.group_id` to `0`. Returns `{"ok": true}`.
+A target that is not an ordinary user, or is not currently a member of the group, returns `400`;
+an out-of-scope group returns `404`.
+
+#### GET /admin/user-groups/{id}/admins
+
+Admin-only. Returns the group's bound department administrators:
+
+```json
+{"admins": [{"id": 2, "username": "dept-admin", "role": "group_admin"}]}
+```
+
+`404 group not found` when the group does not exist.
+
+#### PUT /admin/user-groups/{id}/admins
+
+Admin-only full replacement. Request body: `{"user_ids": [2, 3]}` — `user_ids` is required and
+`[]` clears all bindings. Every user must exist and currently have role `group_admin`
+(otherwise `400`). Returns the replaced `admins` list in the same shape as the `GET` response.
 
 #### DELETE /admin/user-groups/{id}
 
@@ -2689,7 +2813,7 @@ name-key clash records a `service_model` `skipped` warning with message
 | `user_groups[].name` | string | Required. |
 | `user_groups[].token_quota_rules` | string | Optional; validated like `/admin/user-groups`. |
 | `users[].username` | string | Required. |
-| `users[].role` | string | `admin` or `user`; default `user`. |
+| `users[].role` | string | `admin`, `group_admin`, or `user`; default `user`. |
 | `users[].group` | string | Group **name**; empty = no group. Must resolve to an existing/planned group. |
 | `credentials[].name` | string | Required. |
 | `credentials[].description` | string | Optional. |
@@ -4203,7 +4327,7 @@ recreated later. Returns `200 OK` `{"ok": true}`. `400`/`401`/`403`/`404`/`500` 
 
 ## 4. User plane
 
-Prefix `/api/user/*`. Any enabled user token (`user` or `admin`) may authenticate. A `user`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
+Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, or `admin`) may authenticate. A `user`- or `group_admin`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
 
 ### 4.1 GET /api/user/me
 
@@ -4218,8 +4342,9 @@ Returns the caller's identity, including the group name (empty when ungrouped or
 Per-rule view of the target user's effective quota rules (resolved through the personal →
 group member default → global default chain; group member default rules inherit along the
 active ancestor group chain, taking the first configured group walking upward, and `"[]"`
-stops the fallback as explicitly unlimited). The Org tier and shared group budgets are not
-included in this view.
+stops the fallback as explicitly unlimited). Rules parsed from `member_token_quota_cap`
+are appended after the base rules. The Org tier and shared group budgets are not included
+in this view.
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -4245,7 +4370,7 @@ included in this view.
 
 ### 4.3 Usage queries
 
-`GET /api/user/usage/summary`, `GET /api/user/usage/logs`, and `GET /api/user/usage/by-model` mirror the admin endpoints but are row-level isolated: a `user`-role token always sees its own usage regardless of any `user_id` filter.
+`GET /api/user/usage/summary`, `GET /api/user/usage/logs`, and `GET /api/user/usage/by-model` mirror the admin endpoints but are row-level isolated: a `user`- or `group_admin`-role token always sees its own usage regardless of any `user_id` filter.
 
 | Endpoint | Notes |
 |----------|-------|
@@ -4260,8 +4385,8 @@ included in this view.
 `/api/user/keys` lets a user mint and manage their own data-plane keys. Four guardrails apply:
 
 - **Count limit** — `settings.user_key_limit` (default `5`; `0` = unlimited). Exceeding it returns `400 key limit reached (limit N)`.
-- **Model scope** — a new or updated key may only bind downstream service models that already appear in **any** of the user's existing keys. Binding a service model outside that set returns `400 model not available for this user`; if the user has no bindable models at all, it returns `400 no available models, please contact an administrator`.
-  A wildcard binding (`service_model_id: 0`) does not widen that scope: a user whose only key is a wildcard key still has no bindable models.
+- **Model scope** — a new or updated key may only bind downstream service models inside the member's effective allowlist: the owner's `users.allowed_model_ids` intersected with the effective group allowlist (`user_groups.allowed_model_ids_cap` ∩ `user_groups.allowed_model_ids` along the active ancestor chain). An empty layer means "not restricted"; when every layer is empty the user may bind any enabled downstream service model. Creating a key uses the user's current group; updating uses the key's `group_id` snapshot. Binding a service model outside the set returns `400 model not available for this user`; when an allowlist exists but the intersection has no models, it returns `400 no available models, please contact an administrator`.
+  A wildcard binding (`service_model_id: 0`) is rejected on this plane (`403 model not available for this user`) and does not affect the scope.
 - **MCP grant scope** — `mcp_servers` (§3.3) is readable on the user plane; on create or update it may only select servers and tools already granted to the user's existing keys (a per-user union, not a site-wide one). Exceeding it returns `403 mcp server not available for this user` or `403 mcp tool not available for this user`. The whole request is validated before any write.
 - **Agent grant scope** — `agents` (§3.3) on create or update may only select Agents already granted to the user's existing keys (a per-user union, not a site-wide one). Exceeding it returns `403 agent not available for this user`. The whole request is validated before any write.
 
@@ -4277,7 +4402,7 @@ The key object is the same shape as the admin key object (§3.3). `token` is ret
 |-------|------|----------|---------|-------|
 | `name` | string | no | `""` | |
 | `max_tokens` | integer | no | `0` | `<= 0` means no cap. |
-| `bindings` | array | no | none | `[{service_model_id}]`; every entry must be within the user's scope (a downstream service model already bound by one of the user's existing keys). The wildcard `service_model_id: 0` is not accepted here: `403 model not available for this user`. |
+| `bindings` | array | no | none | `[{service_model_id}]`; every entry must be inside the member's effective allowlist (member allowlist ∩ group allowlist). The wildcard `service_model_id: 0` is not accepted here: `403 model not available for this user`. |
 | `mcp_servers` | array | no | none | `[{server_id, allowed_tools}]`; must stay within the union of the user's existing grants. Empty `allowed_tools` means "all tools of this server" but cannot widen a narrowed tool ceiling. |
 | `agents` | array | no | none | `[{agent_id}]`; must stay within the union of the Agents already granted to the user's existing keys. |
 
@@ -4337,7 +4462,7 @@ Issues a new `sk-ag-` credential and invalidates the old one immediately. Respon
 
 #### GET /api/user/keys/{id}/usage
 
-Per-day usage trend of a single key (the same daily aggregation as `/api/user/usage/summary`). `user`-role tokens may only query their own keys (anything else is `404 key not found`); an `admin` token may query any key with `?user_id=`.
+Per-day usage trend of a single key (the same daily aggregation as `/api/user/usage/summary`). `user`- and `group_admin`-role tokens may only query their own keys (anything else is `404 key not found`); an `admin` token may query any key with `?user_id=`.
 
 | Parameter | Type | Notes |
 |-----------|------|-------|
@@ -4560,7 +4685,7 @@ delivery semantics (§9 "Webhook event delivery") apply. Triggering also flips
 | 201 | admin writes (models, credentials, keys, users, groups, webhooks, MCP servers, Agents); user-plane key creation | Resource created. |
 | 400 | all planes | Malformed body, invalid path id, or a field/business validation failure. |
 | 401 | all planes | Credential missing, malformed, unknown, or disabled. |
-| 403 | admin / user / MCP / A2A planes | Admin: valid credential but not `admin` role; user plane: `mcp_servers` / `agents` outside the user-level grant union; MCP plane: server not granted or session belongs to another key; A2A plane: Agent not granted to the key. |
+| 403 | admin / user / MCP / A2A planes | Admin: valid credential but role or department scope insufficient; user plane: `mcp_servers` / `agents` outside the user-level grant union; MCP plane: server not granted or session belongs to another key; A2A plane: Agent not granted to the key. |
 | 404 | admin / user planes | Target resource does not exist (or is not owned). |
 | 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`. |
 | 429 / 403 | data plane | Quota exceeded; the exact status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body carries `unit` (`token` / `cost`) and, for cost rules, `currency` (§3.10). |

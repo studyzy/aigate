@@ -8,8 +8,9 @@ info:
 
     - **数据面** `/v1/*`：以数据面密钥（`sk-ag-…`）经 `Authorization: Bearer` 鉴权；
       `/v1/messages` 额外接受 `x-api-key` 头（二者并存时 `x-api-key` 优先）。
-    - **管理面** `/admin/*`：以 `role=admin` 用户的访问 token（`gk-…`）经 `Authorization: Bearer` 鉴权。
-    - **用户面** `/api/user/*`：任意启用用户（`user` / `admin`）的访问 token 均可访问，`user` 角色强制行级隔离到本人。
+    - **管理面** `/admin/*`：以 `role=admin` 用户的访问 token（`gk-…`）经 `Authorization: Bearer` 鉴权；
+      标记为部门作用域的接口同时允许 `group_admin`（仅限其绑定分组及后代）访问。
+    - **用户面** `/api/user/*`：任意启用用户（`user` / `group_admin` / `admin`）的访问 token 均可访问，非 `admin` 角色强制行级隔离到本人。
     - **MCP 面** `/mcp/*`：以数据面密钥（`sk-ag-…`）经 `x-api-key`（优先）或 `Authorization: Bearer` 鉴权；
       始终注册；未登记任何上游服务器时服务器列表为空。工具目录由密钥级授权收窄。
     - **健康检查** `/healthz`：无需鉴权。
@@ -33,7 +34,7 @@ tags:
   - name: data-plane
     description: 数据面（`sk-ag-` 数据面密钥）
   - name: admin
-    description: 管理面（`admin` 角色访问 token）
+    description: 管理面（`admin` 角色访问 token；部分接口允许 `group_admin` 在部门作用域内访问）
   - name: user
     description: 用户面（本人身份与用量）
   - name: mcp
@@ -3138,9 +3139,27 @@ paths:
     get:
       tags: [admin]
       summary: 列出全部普通用户
-      description: 只返回 `type='user'` 的普通用户，不含项目行；项目请使用 `GET /admin/projects`。
+      description: |
+        只返回 `type='user'` 的普通用户，不含项目行；项目请使用 `GET /admin/projects`。
+        `admin` 返回全部普通用户；`group_admin` 默认只返回其绑定分组及全部子分组内的用户
+        （`type=user` 且 `role=user`），可用 `q` 过滤用户名片段、用 `unassigned=1` 只查看
+        未加入任何分组的用户。`q` 与 `unassigned` 仅对受限角色生效。
       security:
         - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 用户名片段，大小写不敏感；仅 `group_admin` 生效。
+          schema:
+            type: string
+        - name: unassigned
+          in: query
+          required: false
+          description: 仅 `group_admin` 生效；传 `1` 时只返回 `group_id=0` 的普通用户。
+          schema:
+            type: string
+            enum: ["1"]
       responses:
         '200':
           description: 普通用户列表（不含明文 token）
@@ -3468,6 +3487,130 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/user-groups/{id}/members:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    post:
+      tags: [admin]
+      summary: 把普通用户加入分组
+      description: |
+        仅系统管理员与部门管理员可调用；部门管理员的目标分组必须在其绑定分组及其全部子分组内
+        （否则按 `404 group not found` 处理）。目标必须是普通用户（`type=user` 且 `role=user`），
+        且当前未归属分组或归属分组也在操作者范围内（否则 `400` / `403`）。
+        成功时把目标用户的 `group_id` 设为该分组，并返回更新后的用户对象。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupMemberRequest'
+      responses:
+        '200':
+          description: 已加入分组的用户对象
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/user-groups/{id}/members/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+      - name: user_id
+        in: path
+        required: true
+        description: 要移出分组的普通用户 ID
+        schema:
+          type: integer
+          format: uint
+          minimum: 1
+    delete:
+      tags: [admin]
+      summary: 把普通用户移出分组
+      description: |
+        仅系统管理员与部门管理员可调用；仍受分组范围校验。目标必须属于该分组且为普通用户，
+        成功后将其 `group_id` 置为 `0`。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 已移出分组
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/user-groups/{id}/admins:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    get:
+      tags: [admin]
+      summary: 查询分组的部门管理员绑定
+      description: 仅系统管理员可用；返回该分组绑定的用户列表（按用户 ID 升序）。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 部门管理员列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupAdmins'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin]
+      summary: 全量替换分组的部门管理员绑定
+      description: |
+        仅系统管理员可用。`user_ids` 必须提供（`[]` 清除全部绑定）；每个用户必须存在且
+        当前角色为 `group_admin`，否则返回 `400`。成功时返回替换后的绑定列表。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupAdminsSetRequest'
+      responses:
+        '200':
+          description: 替换后的部门管理员列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupAdmins'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -5027,7 +5170,7 @@ components:
       description: |
         `Authorization: Bearer <token>`。数据面用数据面密钥 `sk-ag-…`；
         MCP 面同样用 `sk-ag-…`（`x-api-key` 优先）；
-        管理面/用户面用访问 token `gk-…`（管理面要求 `role=admin`）。
+        管理面全局接口用访问 token `gk-…`（要求 `role=admin`）；部门作用域接口也接受 `role=group_admin`。
     apiKeyHeader:
       type: apiKey
       in: header
@@ -5374,7 +5517,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     Forbidden:
-      description: 凭据有效但角色不足（管理面要求 `role=admin`）
+      description: 凭据有效但角色或部门作用域不足（管理面全局接口要求 `role=admin`）
       content:
         application/json:
           schema:
@@ -7800,7 +7943,8 @@ components:
           description: 用户接口只返回普通用户（恒为 `user`）；项目对象请见 `Project`。
         role:
           type: string
-          enum: [admin, user]
+          enum: [admin, group_admin, user]
+          description: 角色；`group_admin` 只能通过管理作用域内的用户面与部门管理路由操作。
         group_id:
           type: integer
           format: uint
@@ -7826,6 +7970,12 @@ components:
           minimum: 0
           default: 0
           description: 用户/项目最大并发请求数；`0` = 不限。
+        allowed_model_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 成员允许使用的下游服务模型 ID 列表；空数组表示不额外限制。与所在分组（cap ∩ 分配）的有效集合取交集后在数据面生效。
         created_at:
           type: string
           format: date-time
@@ -7835,7 +7985,7 @@ components:
         token:
           type: string
           description: 一次性明文访问 token，仅在创建与 rotate 响应中出现
-      required: [id, username, type, role, group_id, api_token_prefix, enabled, token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, created_at, updated_at]
+      required: [id, username, type, role, group_id, api_token_prefix, enabled, token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, allowed_model_ids, created_at, updated_at]
 
     UserList:
       type: object
@@ -7860,7 +8010,7 @@ components:
             `400 type must be user`。项目请使用 `POST /admin/projects` 创建。
         role:
           type: string
-          enum: [admin, user]
+          enum: [admin, group_admin, user]
           default: user
         group_id:
           type: integer
@@ -7887,6 +8037,12 @@ components:
           minimum: 0
           default: 0
           description: 用户/项目最大并发请求数；`0` = 不限；负值返回 400。
+        allowed_model_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 成员允许使用的下游服务模型 ID 列表；省略或空数组 = 不额外限制，不存在的下游模型返回 400。
 
     UserUpdateRequest:
       type: object
@@ -7896,7 +8052,7 @@ components:
           type: string
         role:
           type: string
-          enum: [admin, user]
+          enum: [admin, group_admin, user]
         group_id:
           type: integer
           format: uint
@@ -7917,6 +8073,12 @@ components:
           type: integer
           minimum: 0
           description: 用户/项目最大并发请求数；`0` = 不限；负值返回 400。
+        allowed_model_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 成员允许模型 ID 列表；显式 `[]` 清除限制。
 
     Project:
       type: object
@@ -7957,13 +8119,19 @@ components:
           minimum: 0
           default: 0
           description: 项目最大并发请求数；`0` = 不限。
+        allowed_model_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 成员允许使用的下游服务模型 ID 列表；空数组表示不额外限制。
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
-      required: [id, name, group_id, enabled, token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, created_at, updated_at]
+      required: [id, name, group_id, enabled, token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, allowed_model_ids, created_at, updated_at]
 
     ProjectList:
       type: object
@@ -8005,6 +8173,12 @@ components:
           minimum: 0
           default: 0
           description: 负值返回 `400 max_parallel_requests must not be negative`。
+        allowed_model_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 成员允许使用的下游服务模型 ID 列表；省略或空数组 = 不额外限制，不存在的下游模型返回 400。
       required: [name]
 
     ProjectUpdateRequest:
@@ -8033,6 +8207,12 @@ components:
           type: integer
           minimum: 0
           description: 负值返回 `400 max_parallel_requests must not be negative`。
+        allowed_model_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 成员允许模型 ID 列表；显式 `[]` 清除限制。
 
     Group:
       type: object
@@ -8092,13 +8272,46 @@ components:
           minimum: 0
           default: 0
           description: 组内成员默认最大并发请求数，继承规则同 `rpm_limit`；`0` = 不限。
+        allowed_model_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 组允许的下游服务模型 ID 列表（管理作用域内可编辑）；空数组表示不额外限制。与 `allowed_model_ids_cap` 沿活跃祖先链逐层取交集。
+        allowed_model_ids_cap:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 系统管理员为分组允许模型设置的上限；仅 admin 可写，空数组表示无上限。
+        member_token_quota_cap:
+          type: string
+          description: 成员预算的硬上限规则 JSON 文本；仅 admin 可写，空串表示无上限。作为独立规则层追加在成员分配规则之后判定。
+        shared_token_quota_cap:
+          type: string
+          description: 组共享预算的硬上限规则 JSON 文本；仅 admin 可写，空串表示无上限。
+        rpm_limit_cap:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 分组 RPM 的系统上限；仅 admin 可写，`0` = 无上限。有效值取祖先链（含自身）分配值与上限的非零最小值。
+        tpm_limit_cap:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 分组 TPM 的系统上限；仅 admin 可写，`0` = 无上限。
+        max_parallel_requests_cap:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 分组并发上限的系统上限；仅 admin 可写，`0` = 无上限。
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
-      required: [id, name, parent_group_id, token_quota_rules, global_token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, created_at, updated_at]
+      required: [id, name, parent_group_id, token_quota_rules, global_token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, allowed_model_ids, allowed_model_ids_cap, member_token_quota_cap, shared_token_quota_cap, rpm_limit_cap, tpm_limit_cap, max_parallel_requests_cap, created_at, updated_at]
 
     GroupList:
       type: object
@@ -8140,6 +8353,39 @@ components:
           minimum: 0
           default: 0
           description: 组内成员默认最大并发请求数；`0` = 不限；负值返回 400。
+        allowed_model_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 组允许使用的下游服务模型 ID 列表；省略或空数组 = 不额外限制，不存在的下游模型返回 400。
+        allowed_model_ids_cap:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 允许模型的系统上限（仅 admin 可写）；省略或空数组 = 无上限。
+        member_token_quota_cap:
+          type: string
+          description: 成员预算硬上限规则 JSON 文本（仅 admin 可写）；空串 = 无上限。
+        shared_token_quota_cap:
+          type: string
+          description: 组共享预算上限规则 JSON 文本（仅 admin 可写）；空串 = 无上限。
+        rpm_limit_cap:
+          type: integer
+          minimum: 0
+          default: 0
+          description: RPM 系统上限（仅 admin 可写）；`0` = 无上限；负值返回 400。
+        tpm_limit_cap:
+          type: integer
+          minimum: 0
+          default: 0
+          description: TPM 系统上限（仅 admin 可写）；`0` = 无上限；负值返回 400。
+        max_parallel_requests_cap:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 并发系统上限（仅 admin 可写）；`0` = 无上限；负值返回 400。
 
     GroupUpdateRequest:
       type: object
@@ -8167,6 +8413,81 @@ components:
           type: integer
           minimum: 0
           description: 组内成员默认最大并发请求数；`0` = 不限；负值返回 400。
+        allowed_model_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 组允许使用的下游服务模型 ID 列表；显式 `[]` 清除分配限制。
+        allowed_model_ids_cap:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 允许模型的系统上限（仅 admin 可写）；显式 `[]` 清除上限。
+        member_token_quota_cap:
+          type: string
+          description: 成员预算硬上限规则 JSON 文本（仅 admin 可写）；`""` 清除。
+        shared_token_quota_cap:
+          type: string
+          description: 组共享预算上限规则 JSON 文本（仅 admin 可写）；`""` 清除。
+        rpm_limit_cap:
+          type: integer
+          minimum: 0
+          description: RPM 系统上限（仅 admin 可写）。
+        tpm_limit_cap:
+          type: integer
+          minimum: 0
+          description: TPM 系统上限（仅 admin 可写）。
+        max_parallel_requests_cap:
+          type: integer
+          minimum: 0
+          description: 并发系统上限（仅 admin 可写）。
+
+    GroupMemberRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id:
+          type: integer
+          format: uint
+          minimum: 1
+          description: 要加入分组的普通用户 ID（`type=user` 且 `role=user`）。
+
+    GroupAdmins:
+      type: object
+      properties:
+        admins:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupAdmin'
+      required: [admins]
+
+    GroupAdmin:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: uint
+          description: 已绑定用户的 ID。
+        username:
+          type: string
+        role:
+          type: string
+          description: 用户当前角色；绑定写入时要求 `group_admin`。
+      required: [id, username, role]
+
+    GroupAdminsSetRequest:
+      type: object
+      required: [user_ids]
+      properties:
+        user_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+            minimum: 1
+          description: 全量替换该分组的绑定；空数组清除全部绑定。每个用户必须存在且 `role=group_admin`。
 
     Settings:
       type: object
@@ -9710,7 +10031,7 @@ components:
           type: string
         role:
           type: string
-          enum: [admin, user]
+          enum: [admin, group_admin, user]
         group_id:
           type: integer
           format: uint
@@ -9847,7 +10168,7 @@ components:
           description: 幂等键
         role:
           type: string
-          enum: [admin, user]
+          enum: [admin, group_admin, user]
           default: user
         group:
           type: string

@@ -13,7 +13,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 | 层面 | 路径前缀 | 认证方式 | 凭据 |
 |------|----------|----------|------|
 | 数据面 | `/v1/*` | `Authorization: Bearer <token>`；`/v1/messages` 另接受 `x-api-key` | 数据面密钥（`sk-ag-…`） |
-| 管理面 | `/admin/*` | `Authorization: Bearer <token>` | `role=admin` 用户的访问 token（`gk-…`） |
+| 管理面 | `/admin/*` | `Authorization: Bearer <token>` | `role=admin` 用户（全部路由）或 `role=group_admin` 用户（仅部门范围路由）的访问 token（`gk-…`） |
 | 用户面 | `/api/user/*` | `Authorization: Bearer <token>` | 任意启用用户的访问 token（`gk-…`） |
 | MCP 面 | `/mcp/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | A2A 面 | `/a2a/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
@@ -23,7 +23,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 
 `Authorization` 头的值必须以 `Bearer ` 开头（管理面对 scheme 大小写不敏感；数据面要求精确的 `Bearer ` 前缀）。token 两端的空白会被去除。不接受来自查询串或其他头的 token。`/v1/messages` 与 MCP 面上若同时携带 `x-api-key` 与 `Authorization`，以 `x-api-key` 为准。
 
-用户面上，`user` 角色 token 被强制作用于本人数据；`admin` 角色 token 可用 `?user_id=` 指定其他用户。
+用户面上，`user` 与 `group_admin` 角色 token 被强制作用于本人数据；`admin` 角色 token 可用 `?user_id=` 指定其他用户。
 
 ### 错误响应格式
 
@@ -138,6 +138,13 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 | 没有该 `name_key` 或归一化别名的下游服务模型（未知或已停用） | `400 unknown model`。 |
 | 下游名存在，但该密钥未绑定它 | `400 model not allowed for this key`。 |
 | 已绑定，但候选集为空（全部上游停用/不可用） | `400 no available upstream model for this model`。 |
+
+密钥绑定之后还有白名单校验：目标服务模型必须属于该密钥的有效成员白名单，即密钥属主的
+`users.allowed_model_ids` 与有效分组白名单（沿活跃祖先链从根到叶取
+`user_groups.allowed_model_ids_cap` ∩ `user_groups.allowed_model_ids`）的交集。任一层为空
+表示不限制；所有层都为空时允许全部启用的服务模型。属主与分组取自密钥的
+`api_keys.user_id` 与 `api_keys.group_id` 快照。白名单外的模型同样返回
+`400 model not allowed for this key`；`GET /v1/models` 也会省略白名单外的模型。
 
 下游服务模型从 `ai_model_targets` 关联边取**候选集**：取该下游名的全部启用候选边；由下游名的 `routing_strategy` /
 `routing_strategy_args` 选出候选（内置策略：`decision`、`llm`、`keyword`、`simple-shuffle`、
@@ -292,11 +299,14 @@ Responses 错误体（见 §2）；
 3. **分组祖先链** — `user_groups.global_token_quota_rules` 沿密钥所属分组
    （`api_keys.group_id` 快照）的活跃祖先链从根到叶逐层判定，每层按该分组的整棵子树
    （含自身与全部后代，含已软删除后代）的用量统计；未配置或 `"[]"` 的层跳过。分组规则与 Org
-   规则**叠加生效**，不再覆盖 Org 规则。
+   规则**叠加生效**，不再覆盖 Org 规则。每层还追加管理员设置的上限规则 `shared_token_quota_cap`；
+   `rpm_limit_cap` / `tpm_limit_cap` / `max_parallel_requests_cap` 与分配值一起参与
+   作用于用户桶的非零最小值上限。
 4. **用户/项目** — `users.token_quota_rules`，按该用户名下全部密钥汇总的用量统计。规则
    解析按个人规则 → 沿分组祖先链向上取第一个已配置的成员默认策略
    （`user_groups.token_quota_rules`）→ `settings.default_token_quota_rules` 依次回退；
-   `"[]"` 表示显式不限并终止回退。
+   `"[]"` 表示显式不限并终止回退。各活跃祖先 `member_token_quota_cap` 解析出的规则
+   追加在基础规则之后。
 5. **密钥** — `api_keys.token_quota_rules`。
 
 每条规则支持可选整数 `soft_limit`（`>= 0`；`limit >= 0` 时须严格小于 `limit`；`unit=cost`
@@ -1090,7 +1100,14 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 ## 3. 管理面
 
 所有 `/admin/*` 路由都要求 `Authorization: Bearer <ADMIN_TOKEN>`，且该 token 属于
-`role=admin` 用户。路径 `{id}` 必须为正整数；非数字或 0 返回
+`role=admin` 或 `role=group_admin` 用户。全局路由（设置、模型、凭据、webhook、护栏、
+MCP 服务器、Agent、全局用量/审计、分组的创建与删除、分组管理员任命）仅允许 `admin`，
+`group_admin` 访问会得到 `403 insufficient role`。部门范围路由还接受 `group_admin`，
+并把目标限制在其绑定的分组及其全部子分组内：`GET/PUT /admin/user-groups`、
+`GET /admin/user-groups/{id}`、`GET /admin/user-groups/{id}/quota`、分组成员增删、
+`GET /admin/users`、`PUT /admin/users/{id}`、`POST /admin/users/{id}/rotate`、
+`GET /admin/service-models`（只读）、`/admin/projects*` 以及密钥相关路由（仅属主为范围内的
+项目）。范围外目标按不存在响应。路径 `{id}` 必须为正整数；非数字或 0 返回
 `400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`。目标不存在返回
 `404 <model|credential|key|user|group|project|webhook|service model|target> not found`。
 
@@ -1688,6 +1705,11 @@ curl -X POST http://127.0.0.1:8080/admin/credentials \
 
 数据面密钥（`sk-ag-…`）归属于某个用户，并可绑定一组下游服务模型。
 
+`group_admin` 在本节只能访问属主位于其授权分组内的项目密钥：列表/查询/更新/删除/rotate
+遇到普通用户密钥或范围外项目密钥时返回 `404 key not found`。`POST /admin/keys` 要求属主
+是范围内的项目，且 `group_id` 必须等于该项目的 `group_id`（否则分别返回
+`403 insufficient permission` / `400 group_id must match the project's group_id`）。
+
 密钥对象的字段：
 
 | 字段 | 类型 | 说明 |
@@ -1877,7 +1899,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 
 > **软删除**：本节资源的删除接口均为逻辑删除——行保留在库中（`deleted_at` 记删除时间），不是物理删除，可由运维恢复。
 
-用户持有访问 token（`gk-…`），用于管理面（`role=admin` 时）与用户面鉴权。项目主体（`type=project`）与用户共用同一张 `users` 表，但只能通过下文的 `/admin/projects` 端点维护；本节的用户接口只列出和写入普通用户。
+用户持有访问 token（`gk-…`），用于管理面（`role=admin`，或在部门范围路由上 `role=group_admin`）与用户面鉴权。项目主体（`type=project`）与用户共用同一张 `users` 表，但只能通过下文的 `/admin/projects` 端点维护；本节的用户接口只列出和写入普通用户。
 
 用户对象的字段：
 
@@ -1886,7 +1908,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | `id` | integer | 服务端分配。 |
 | `username` | string | |
 | `type` | string | 用户接口恒为 `user`；项目行由 `/admin/projects` 返回（见下文「项目」）。 |
-| `role` | string | `admin` 或 `user`。 |
+| `role` | string | `admin`、`group_admin` 或 `user`。 |
 | `group_id` | integer | 未设置时为 `0`。 |
 | `api_token_prefix` | string | 展示前缀。 |
 | `enabled` | bool | 禁用后鉴权返回 `401`。 |
@@ -1894,6 +1916,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | `rpm_limit` | integer | 用户整体每分钟请求数上限（`0` = 不限）。 |
 | `tpm_limit` | integer | 用户整体每分钟 token 上限（`0` = 不限）。 |
 | `max_parallel_requests` | integer | 用户最大并发请求数（`0` = 不限）。 |
+| `allowed_model_ids` | integer[] | 成员可使用的下游服务模型 ID，`[]` = 不额外限制；有效集合为成员列表与分组白名单（祖先链上的 cap ∩ 分配）的交集。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
 | `token` | string | **仅**在创建与 rotate 响应中出现。 |
 
@@ -1903,13 +1926,14 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 |------|------|------|--------|------|
 | `username` | string | 否 | `""` | |
 | `type` | string | 否 | `user` | 只能为 `user`；其它值（含 `project`）→ `400 type must be user`。项目请用 `POST /admin/projects` 创建。 |
-| `role` | string | 否 | `user` | 必须为 `admin` 或 `user`。 |
+| `role` | string | 否 | `user` | 必须为 `admin`、`group_admin` 或 `user`。 |
 | `group_id` | integer | 否 | `0` | |
 | `enabled` | bool | 否 | `true` | |
 | `token_quota_rules` | string | 否 | `""` | 省略/空串 = 未配置；否则必须是合法规则 JSON 数组（会做校验与规范化）。 |
 | `rpm_limit` | integer | 否 | `0` | 用户整体每分钟请求数；负值 → `400 rpm_limit must not be negative`。 |
 | `tpm_limit` | integer | 否 | `0` | 用户整体每分钟 token 数；负值 → `400 tpm_limit must not be negative`。 |
 | `max_parallel_requests` | integer | 否 | `0` | 用户最大并发请求数；负值 → `400 max_parallel_requests must not be negative`。 |
+| `allowed_model_ids` | integer[] | 否 | 无 | 成员模型白名单；省略/空 = 不限制，不存在的下游模型返回 `400`。 |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/users \
@@ -1934,6 +1958,14 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 {"users": [ /* 用户对象，不含 token */ ]}
 ```
 
+`admin` 返回全部普通用户；`group_admin` 只返回其绑定分组及子分组内的普通用户（`role=user`）。
+可选查询参数（仅对 `group_admin` 生效）：
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `q` | string | 用户名片段，大小写不敏感。 |
+| `unassigned` | `1` | 只返回 `group_id=0` 的未分组用户；与 `q` 同时给出时叠加过滤。 |
+
 没有单用户 `GET /admin/users/{id}` 端点。
 
 #### PUT /admin/users/{id}
@@ -1943,16 +1975,21 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `username` | string | |
-| `role` | string | 必须为 `admin` 或 `user`。 |
+| `role` | string | 必须为 `admin`、`group_admin` 或 `user`。 |
 | `group_id` | integer | |
 | `enabled` | bool | |
 | `token_quota_rules` | string | `""` 清除个人规则（回退组默认成员策略 → 站点默认规则）。 |
 | `rpm_limit` | integer | `>= 0`；`0` = 不限。负值 → `400 rpm_limit must not be negative`。 |
 | `tpm_limit` | integer | `>= 0`；`0` = 不限。负值 → `400 tpm_limit must not be negative`。 |
 | `max_parallel_requests` | integer | `>= 0`；`0` = 不限。负值 → `400 max_parallel_requests must not be negative`。 |
+| `allowed_model_ids` | integer[] | 成员模型白名单；显式 `[]` 清除限制。 |
 
 `type` 在更新时不可修改（请求中的 `type` 被忽略）。本节接口只操作普通用户：id 命中项目行时
 返回 `404 user not found`（id 不存在时同样）。
+
+`group_admin` 只能对授权分组及子分组内的普通成员（`role=user`）执行更新与 rotate；其余目标返回
+`403 insufficient permission`。`group_admin` 不能改 `role`（`403 group_admin cannot change role`），
+也不能把成员移出授权范围（`403 group must be within your scope`）。新建与删除用户仍仅限 `admin`。
 
 响应 `200 OK` —— 更新后的用户对象（无 `token`）；不存在时 `404 user not found`。
 
@@ -1981,6 +2018,10 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 用户一致。以下端点才是项目的唯一管理入口：`/admin/users` 既不列出也不接受项目。删除项目会级联
 删除其名下密钥及绑定，历史用量日志保留。
 
+`group_admin` 只能看到并管理 `group_id` 位于其授权分组内的项目：创建时必须把 `group_id`
+设为范围内的分组（缺省返回 `400 group_id is required`，越界返回 `403 group must be within your scope`），
+更新时不能把项目移出范围；范围外项目按 `404 project not found` 响应。
+
 项目对象的字段（不返回 `token`、`api_token_prefix`、`role`、`type`）：
 
 | 字段 | 类型 | 说明 |
@@ -1993,6 +2034,7 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 | `rpm_limit` | integer | 项目整体每分钟请求数上限（`0` = 不限）。 |
 | `tpm_limit` | integer | 项目整体每分钟 token 数上限（`0` = 不限）。 |
 | `max_parallel_requests` | integer | 项目最大并发请求数（`0` = 不限）。 |
+| `allowed_model_ids` | integer[] | 项目名下密钥可使用的下游模型白名单；`[]` = 不额外限制。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
 
 ##### GET /admin/projects
@@ -2016,6 +2058,7 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 | `rpm_limit` | integer | 否 | `0` | 负值 → `400 rpm_limit must not be negative`。 |
 | `tpm_limit` | integer | 否 | `0` | 负值 → `400 tpm_limit must not be negative`。 |
 | `max_parallel_requests` | integer | 否 | `0` | 负值 → `400 max_parallel_requests must not be negative`。 |
+| `allowed_model_ids` | integer[] | 否 | 无 | 项目模型白名单；省略/空 = 不限制。 |
 
 请求体中的 `type` / `role` 会被忽略：项目行恒为 `type='project'`、`role='user'`，且不签发可用
 token（不返回 `token`，`api_token_prefix` 保持为空）。
@@ -2025,7 +2068,7 @@ token（不返回 `token`，`api_token_prefix` 保持为空）。
 ##### PUT /admin/projects/{id}
 
 局部更新，可修改 `name`、`group_id`、`enabled`、`token_quota_rules`（`""` 清空）、`rpm_limit`、
-`tpm_limit` 与 `max_parallel_requests`，校验规则同创建。
+`tpm_limit`、`max_parallel_requests` 与 `allowed_model_ids`，校验规则同创建。
 
 响应 `200 OK` —— 更新后的项目对象。id 非数字或为 0 返回 `400 invalid project id`；id 不存在
 **或是普通用户**时返回 `404 project not found`（两个接口互不越界）。
@@ -2054,6 +2097,16 @@ id 非数字或为 0 返回 `400 invalid project id`；id 不存在或是普通�
 `rpm_limit` / `tpm_limit` / `max_parallel_requests`，它们作为成员默认上限沿活跃祖先链继承
 （取非零最小值），作用于以该分组或其子孙分组 ID 创建的密钥。
 
+分组还承载部门管理员（`group_admin`）的权限字段：`allowed_model_ids` 与系统管理员上限
+（`allowed_model_ids_cap`、`member_token_quota_cap`、`shared_token_quota_cap`、
+`rpm_limit_cap`、`tpm_limit_cap`、`max_parallel_requests_cap`）。上限只有 `admin` 可写；
+`group_admin` 可编辑其作用域内分组的分配值（`name`、`token_quota_rules`、
+`global_token_quota_rules`、`rpm_limit`、`tpm_limit`、`max_parallel_requests`、
+`allowed_model_ids`）。有效值均在运行时计算：配额上限作为额外规则层追加，限流/并发上限取
+活跃祖先链上分配值与上限的非零最小值，分组白名单为沿该链的
+`allowed_model_ids_cap ∩ allowed_model_ids`。`group_admin` 的列表/查询/配额视图只含其绑定分组
+及子孙；分组创建/删除与管理员绑定仍仅限 `admin`。
+
 分组对象的字段：
 
 | 字段 | 类型 | 说明 |
@@ -2066,6 +2119,13 @@ id 非数字或为 0 返回 `400 invalid project id`；id 不存在或是普通�
 | `rpm_limit` | integer | 成员默认每分钟请求数上限（沿活跃祖先链取非零最小值）；`0` = 不限。 |
 | `tpm_limit` | integer | 成员默认每分钟 token 上限（继承规则同上）；`0` = 不限。 |
 | `max_parallel_requests` | integer | 成员默认最大并发请求数（继承规则同上）；`0` = 不限。 |
+| `allowed_model_ids` | integer[] | 组内成员允许使用的下游服务模型 ID，`[]` = 不额外限制。 |
+| `allowed_model_ids_cap` | integer[] | 仅 admin 可写的白名单上限，`[]` = 无上限。 |
+| `member_token_quota_cap` | string | 仅 admin 可写的成员预算硬上限规则 JSON，`""` = 无上限。 |
+| `shared_token_quota_cap` | string | 仅 admin 可写的组共享预算硬上限规则 JSON，`""` = 无上限。 |
+| `rpm_limit_cap` | integer | 仅 admin 可写的 RPM 上限，`0` = 无上限。 |
+| `tpm_limit_cap` | integer | 仅 admin 可写的 TPM 上限，`0` = 无上限。 |
+| `max_parallel_requests_cap` | integer | 仅 admin 可写的并发上限，`0` = 无上限。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
 
 #### POST /admin/user-groups
@@ -2079,6 +2139,13 @@ id 非数字或为 0 返回 `400 invalid project id`；id 不存在或是普通�
 | `rpm_limit` | integer | 否 | `0` | 成员默认每分钟请求数上限；`0` = 不限。负值 → `400 rpm_limit must not be negative`。 |
 | `tpm_limit` | integer | 否 | `0` | 成员默认每分钟 token 上限；`0` = 不限。负值 → `400 tpm_limit must not be negative`。 |
 | `max_parallel_requests` | integer | 否 | `0` | 成员默认最大并发请求数；`0` = 不限。负值 → `400 max_parallel_requests must not be negative`。 |
+| `allowed_model_ids` | integer[] | 否 | 无 | 分组模型白名单；不存在的下游模型返回 `400`。 |
+| `allowed_model_ids_cap` | integer[] | 否 | 无 | 仅 admin 可写的白名单上限。 |
+| `member_token_quota_cap` | string | 否 | `""` | 仅 admin 可写的成员预算上限规则 JSON。 |
+| `shared_token_quota_cap` | string | 否 | `""` | 仅 admin 可写的组共享预算上限规则 JSON。 |
+| `rpm_limit_cap` | integer | 否 | `0` | 仅 admin 可写的 RPM 上限。 |
+| `tpm_limit_cap` | integer | 否 | `0` | 仅 admin 可写的 TPM 上限。 |
+| `max_parallel_requests_cap` | integer | 否 | `0` | 仅 admin 可写的并发上限。 |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/user-groups \
@@ -2092,7 +2159,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 | 状态码 | 条件 |
 |--------|------|
 | 201 | 已创建。 |
-| 400 | JSON 非法；`token_quota_rules` / `global_token_quota_rules` 不是 JSON 数组或规则校验失败；负值限流/并发上限；`parent_group_id` 指向不存在的分组。 |
+| 400 | JSON 非法；`token_quota_rules` / `global_token_quota_rules` 不是 JSON 数组或规则校验失败；负值限流/并发/上限值；未知的下游模型 ID；`parent_group_id` 指向不存在的分组。 |
 | 500 | 数据库错误。 |
 
 #### GET /admin/user-groups
@@ -2101,17 +2168,19 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 {"user_groups": [ /* 分组对象 */ ]}
 ```
 
+`admin` 返回全部分组；`group_admin` 只返回其绑定分组及子分组。
+
 #### GET /admin/user-groups/{id}
 
-响应 `200 OK` —— 单个分组对象；不存在时 `404 group not found`。
+响应 `200 OK` —— 单个分组对象；不存在或超出 `group_admin` 作用域时 `404 group not found`。
 
 #### GET /admin/user-groups/{id}/quota
 
 按该分组自身 `global_token_quota_rules` 逐条返回实时规则窗口：`usages[]` 的用量取自该分组
 整棵子树（含自身与全部子代分组）在 `llm_usage_logs` 中的实时聚合，字段口径与 §4.2 的规则视图
 一致。本视图只覆盖组共享预算，不含成员默认规则（`token_quota_rules`）及其它档位。未配置共享
-预算或规则为空数组时返回 `usages: []`。id 非法返回 `400 invalid group id`；分组不存在或已
-删除返回 `404 group not found`。
+预算或规则为空数组时返回 `usages: []`。id 非法返回 `400 invalid group id`；分组不存在、已
+删除或超出 `group_admin` 作用域时返回 `404 group not found`。
 
 ```json
 {
@@ -2136,8 +2205,53 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 | `rpm_limit` | integer | `>= 0`；`0` = 不限；负值 → `400 rpm_limit must not be negative`。 |
 | `tpm_limit` | integer | `>= 0`；`0` = 不限；负值 → `400 tpm_limit must not be negative`。 |
 | `max_parallel_requests` | integer | `>= 0`；`0` = 不限；负值 → `400 max_parallel_requests must not be negative`。 |
+| `allowed_model_ids` | integer[] | 分组白名单；显式 `[]` 清空。 |
+| `allowed_model_ids_cap` | integer[] | 仅 admin 可写的白名单上限；显式 `[]` 清空。 |
+| `member_token_quota_cap` | string | 仅 admin 可写的成员预算上限规则；`""` 清空。 |
+| `shared_token_quota_cap` | string | 仅 admin 可写的组共享预算上限规则；`""` 清空。 |
+| `rpm_limit_cap` | integer | 仅 admin 可写的 RPM 上限。 |
+| `tpm_limit_cap` | integer | 仅 admin 可写的 TPM 上限。 |
+| `max_parallel_requests_cap` | integer | 仅 admin 可写的并发上限。 |
 
 响应 `200 OK` —— 更新后的分组对象。
+
+对 `group_admin`，上表仅允许提交 `name`、`token_quota_rules`、`global_token_quota_rules`、
+`rpm_limit`、`tpm_limit`、`max_parallel_requests` 与 `allowed_model_ids`；提交
+`parent_group_id` 或任一上限字段会返回 `403 only admin can update parent_group_id or quota and rate caps`。
+分配值超过上限不会在写入时被拒绝，而是在运行时按上限生效。
+
+#### POST /admin/user-groups/{id}/members
+
+把已有普通用户加入分组：将 `users.group_id` 设为 `id`。请求体：`{"user_id": N}`（必填）。
+`admin` 与 `group_admin` 均可调用；`group_admin` 的目标分组与用户必须在其作用域内。
+
+| 状态码 | 条件 |
+|--------|------|
+| 200 | 更新后的用户对象。 |
+| 400 | `invalid group id`、`user_id is required`，或目标不是普通用户（`type=user`、`role=user`）。 |
+| 403 | 目标用户当前分组在调用者作用域之外。 |
+| 404 | 分组或用户不存在。 |
+
+#### DELETE /admin/user-groups/{id}/members/{user_id}
+
+把普通用户移出分组：将 `users.group_id` 设为 `0`，返回 `{"ok": true}`。目标不是普通用户
+或当前不属于该分组返回 `400`；作用域外分组返回 `404`。
+
+#### GET /admin/user-groups/{id}/admins
+
+仅限 `admin`。返回分组绑定的部门管理员：
+
+```json
+{"admins": [{"id": 2, "username": "dept-admin", "role": "group_admin"}]}
+```
+
+分组不存在时返回 `404 group not found`。
+
+#### PUT /admin/user-groups/{id}/admins
+
+仅限 `admin`，全量替换。请求体：`{"user_ids": [2, 3]}` —— `user_ids` 必填，`[]` 清空全部绑定。
+每个用户必须存在且当前角色为 `group_admin`（否则 `400`）。响应为替换后的 `admins` 列表，
+结构同 `GET`。
 
 #### DELETE /admin/user-groups/{id}
 
@@ -2565,7 +2679,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 | `user_groups[].name` | string | 必填。 |
 | `user_groups[].token_quota_rules` | string | 可选；校验同 `/admin/user-groups`。 |
 | `users[].username` | string | 必填。 |
-| `users[].role` | string | `admin` 或 `user`；默认 `user`。 |
+| `users[].role` | string | `admin`、`group_admin` 或 `user`；默认 `user`。 |
 | `users[].group` | string | 分组**名**；空 = 不指定。必须能解析到库中/本次计划的分组。 |
 | `credentials[].name` | string | 必填。 |
 | `credentials[].description` | string | 可选。 |
@@ -3898,9 +4012,9 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 
 ## 4. 用户面
 
-前缀 `/api/user/*`。任意启用用户 token（`user` 或 `admin`）均可访问。`user` 角色 token
-被强制作用于本人数据（其中的 `user_id` 被忽略）；`admin` 角色 token 可用 `?user_id=`
-指定其他用户。
+前缀 `/api/user/*`。任意启用用户 token（`user`、`group_admin` 或 `admin`）均可访问。`user`
+与 `group_admin` 角色 token 被强制作用于本人数据（其中的 `user_id` 被忽略）；`admin`
+角色 token 可用 `?user_id=` 指定其他用户。
 
 ### 4.1 GET /api/user/me
 
@@ -3913,7 +4027,8 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 ### 4.2 GET /api/user/quota
 
 目标用户生效规则的逐条视图（经由个人规则 → 组默认成员规则 → 全局默认规则链解析；
-组默认成员规则沿活跃祖先组链向根方向取第一个已配置组，`"[]"` 表示显式不限并终止回退）。
+组默认成员规则沿活跃祖先组链向根方向取第一个已配置组，`"[]"` 表示显式不限并终止回退）；
+组/成员的配额上限（`member_token_quota_cap`）解析出的规则也追加在基础规则之后。
 Org 档与组共享预算不在此视图内。
 
 | 字段 | 类型 | 说明 |
@@ -3941,7 +4056,7 @@ Org 档与组共享预算不在此视图内。
 ### 4.3 用量查询
 
 `GET /api/user/usage/summary`、`GET /api/user/usage/logs` 与
-`GET /api/user/usage/by-model` 与管理面对应端点同源，但行级隔离：`user` 角色 token
+`GET /api/user/usage/by-model` 与管理面对应端点同源，但行级隔离：`user` / `group_admin` 角色 token
 无论带什么 `user_id` 过滤都只能看到自己的用量。
 
 | 端点 | 说明 |
@@ -3958,10 +4073,13 @@ Org 档与组共享预算不在此视图内。
 
 - **数量上限** —— `settings.user_key_limit`（默认 `5`；`0` = 不限）。超限返回
   `400 key limit reached (limit N)`。
-- **模型范围** —— 新建或更新的密钥只能绑定「该用户名下**任意**已有密钥出现过的模型」。
-  绑定集合外模型返回 `400 model not available for this user`；若用户完全没有可绑定模型，
-  返回 `400 no available models, please contact an administrator`。
-  通配绑定（`service_model_id: 0`）不扩大该范围：仅持有通配密钥的用户仍视为无可绑定模型。
+- **模型范围** —— 新建或更新的密钥只能绑定成员有效白名单内的下游服务模型：属主的
+  `users.allowed_model_ids` 与有效分组白名单（沿活跃祖先链取
+  `user_groups.allowed_model_ids_cap ∩ user_groups.allowed_model_ids`）的交集。任一层为空
+  表示不限制；所有层都为空时可绑定任意启用的下游服务模型。新建密钥使用用户当前分组，
+  更新密钥使用密钥自身的 `group_id` 快照。超出范围返回 `400 model not available for this user`；
+  白名单存在但交集为空时返回 `400 no available models, please contact an administrator`。
+  通配绑定（`service_model_id: 0`）在用户面被拒绝（`403 model not available for this user`），也不扩大范围。
 - **MCP 授权范围** —— 用户面可读 `mcp_servers`（§3.3），新建或更新时也只能选「该用户名下
   已有密钥已授予的服务器与工具并集」（用户级并集，不是全站级）。超出返回
   `403 mcp server not available for this user` 或 `403 mcp tool not available for this user`；
@@ -3984,7 +4102,7 @@ Org 档与组共享预算不在此视图内。
 |------|------|------|--------|------|
 | `name` | string | 否 | `""` | |
 | `max_tokens` | integer | 否 | `0` | `<= 0` 表示不封顶。 |
-| `bindings` | array | 否 | 无 | `[{service_model_id}]`；每一项都必须在用户范围内（该用户已有任一密钥绑定过的下游服务模型）。不接受通配 `service_model_id: 0`，返回 `403 model not available for this user`。 |
+| `bindings` | array | 否 | 无 | `[{service_model_id}]`；每一项都必须在成员有效白名单内（成员白名单 ∩ 分组白名单）。不接受通配 `service_model_id: 0`，返回 `403 model not available for this user`。 |
 | `mcp_servers` | array | 否 | 无 | `[{server_id, allowed_tools}]`；必须在已有密钥的授权并集内，`allowed_tools` 为空表示「该服务器全部工具」，但不得绕开已收窄的工具上限。 |
 | `agents` | array | 否 | 无 | `[{agent_id}]`；必须在已有密钥已授予的 Agent 并集内。 |
 

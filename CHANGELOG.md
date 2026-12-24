@@ -34,6 +34,17 @@ active priorities per router before rebuilding the unique key), then start the n
 
 ### Added
 
+- **Group admin RBAC.** A new `group_admin` role manages its bound groups and all descendant
+  groups. New endpoints: `GET/PUT /admin/user-groups/{id}/admins` (system admin only) and
+  `POST/DELETE /admin/user-groups/{id}/members`; `GET /admin/users` accepts `q` and
+  `unassigned=1` for scoped searches. Groups and users gain `allowed_model_ids`; groups gain
+  admin-controlled ceilings (`allowed_model_ids_cap`, `member_token_quota_cap`,
+  `shared_token_quota_cap`, `rpm_limit_cap`, `tpm_limit_cap`, `max_parallel_requests_cap`).
+  The data plane enforces `group allow list ∩ member allow list ∩ key binding`, and quota and
+  rate limits are additionally capped by the new group ceiling columns. `group_admin` tokens can
+  manage in-scope projects and project keys, while global routes stay admin-only. New CLI
+  commands `aigatectl group-members add/remove` and `aigatectl group-admins get/set`, plus the
+  MySQL upgrade script `sql/20261224-group-admin-rbac.sql`.
 - **Agent context prompt policies.** New `agent_context_policies` table and `/admin/agent-context/policies`
   admin API (list/create plus detail/update/delete by id) store per-agent or global-default prompt
   rewrites: `config.prompt.system` (`keep` / `append` / `replace` / `clear`) and

@@ -44,7 +44,7 @@ erDiagram
         bigint id "主键"
         varchar username "用户名"
         varchar type "用户类型(user/project)"
-        varchar role "角色(admin/user)"
+        varchar role "角色(admin/group_admin/user)"
         bigint group_id "所属分组ID"
         text token_quota_rules "用户级配额规则(JSON)"
         int rpm_limit "每分钟请求数限制"

@@ -153,7 +153,8 @@ func docsArgs(row docsCommandRow) []string {
 	case strings.Contains(row.path, "{id}"):
 		args = append(args, "--id", id)
 	}
-	if strings.Contains(row.path, "{target_id}") || strings.Contains(row.path, "{price_id}") {
+	if strings.Contains(row.path, "{target_id}") || strings.Contains(row.path, "{price_id}") ||
+		strings.Contains(row.path, "{user_id}") {
 		args = append(args, "--sub-id", sub)
 	}
 	if row.method == http.MethodPost || row.method == http.MethodPut {
