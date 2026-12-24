@@ -356,6 +356,7 @@ describe("GroupsPage", () => {
   });
 
   it("keeps the header button as the only new-group entry in the empty state", async () => {
+    state.groups = [];
     renderPage();
 
     expect(await screen.findByText("No groups yet")).toBeTruthy();
