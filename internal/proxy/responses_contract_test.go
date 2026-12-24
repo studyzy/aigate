@@ -19,6 +19,7 @@ package proxy
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -30,12 +31,14 @@ const responsesContractFixture = "testdata/responses_protocol_contract.json"
 
 // responsesContractSchema 是快照中校验所需的 required 字段集合。
 type responsesContractSchema struct {
-	ResponseRequired       []string            `json:"response_required"`
-	UsageRequired          []string            `json:"usage_required"`
-	UsageDetailsRequired   []string            `json:"usage_details_required"`
-	OutputTextPartRequired []string            `json:"output_text_part_required"`
-	ItemsRequired          map[string][]string `json:"items_required"`
-	EventsRequired         map[string][]string `json:"events_required"`
+	ResponseRequired       []string                     `json:"response_required"`
+	UsageRequired          []string                     `json:"usage_required"`
+	UsageDetailsRequired   []string                     `json:"usage_details_required"`
+	OutputTextPartRequired []string                     `json:"output_text_part_required"`
+	ItemsRequired          map[string][]string          `json:"items_required"`
+	EventsRequired         map[string][]string          `json:"events_required"`
+	Types                  map[string]map[string]string `json:"types"`
+	Enums                  map[string][]string          `json:"enums"`
 }
 
 var (
@@ -73,6 +76,93 @@ func responsesContractMissingError(scope string, obj map[string]any, required []
 	return nil
 }
 
+// responsesContractNumberValue 把 JSON 解码值或 Go 字面量统一识别为数值。
+func responsesContractNumberValue(value any) (float64, bool) {
+	switch n := value.(type) {
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case float32:
+		return float64(n), true
+	case float64:
+		return n, true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
+// responsesContractTypeError 按类型规则（如 "string|null"、"non_negative_integer"）校验字段值。
+func responsesContractTypeError(scope, field string, value any, rule string) error {
+	if rule == "any" {
+		return nil
+	}
+	for _, want := range strings.Split(rule, "|") {
+		switch want {
+		case "null":
+			if value == nil {
+				return nil
+			}
+		case "string":
+			if _, ok := value.(string); ok {
+				return nil
+			}
+		case "boolean":
+			if _, ok := value.(bool); ok {
+				return nil
+			}
+		case "object":
+			if _, ok := value.(map[string]any); ok {
+				return nil
+			}
+		case "array":
+			if _, ok := value.([]any); ok {
+				return nil
+			}
+		case "number":
+			if _, ok := responsesContractNumberValue(value); ok {
+				return nil
+			}
+		case "integer":
+			if n, ok := responsesContractNumberValue(value); ok && n == math.Trunc(n) {
+				return nil
+			}
+		case "non_negative_integer":
+			if n, ok := responsesContractNumberValue(value); ok && n == math.Trunc(n) && n >= 0 {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%s.%s: want type %s, got %T", scope, field, rule, value)
+}
+
+// responsesContractTypesError 逐字段校验快照中声明的类型规则；未在对象中出现的字段跳过。
+func responsesContractTypesError(scope string, obj map[string]any, rules map[string]string) error {
+	for field, rule := range rules {
+		value, ok := obj[field]
+		if !ok {
+			continue
+		}
+		if err := responsesContractTypeError(scope, field, value, rule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// responsesContractEnumError 校验字符串值是否落在快照枚举内。
+func responsesContractEnumError(scope, field, value string, allowed []string) error {
+	for _, want := range allowed {
+		if value == want {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s.%s = %q: not in contract enum", scope, field, value)
+}
+
 // responsesContractError 按 kind（response / usage / item / event）校验对象是否满足契约快照。
 func responsesContractError(kind string, obj map[string]any) error {
 	schema, err := loadResponsesContract()
@@ -100,6 +190,19 @@ func responsesContractError(kind string, obj map[string]any) error {
 func responsesContractResponseError(schema responsesContractSchema, obj map[string]any) error {
 	if err := responsesContractMissingError("response", obj, schema.ResponseRequired); err != nil {
 		return err
+	}
+	if err := responsesContractTypesError("response", obj, schema.Types["response"]); err != nil {
+		return err
+	}
+	if status, ok := obj["status"].(string); ok {
+		if err := responsesContractEnumError("response", "status", status, schema.Enums["response.status"]); err != nil {
+			return err
+		}
+	}
+	if errObj, ok := obj["error"].(map[string]any); ok {
+		if err := responsesContractTypesError("response.error", errObj, schema.Types["error"]); err != nil {
+			return err
+		}
 	}
 	if rawOutput, ok := obj["output"]; ok {
 		output, ok := rawOutput.([]any)
@@ -133,6 +236,9 @@ func responsesContractUsageError(schema responsesContractSchema, obj map[string]
 	if err := responsesContractMissingError("usage", obj, schema.UsageRequired); err != nil {
 		return err
 	}
+	if err := responsesContractTypesError("usage", obj, schema.Types["usage"]); err != nil {
+		return err
+	}
 	rawDetails, ok := obj["input_tokens_details"]
 	if !ok {
 		return nil
@@ -141,21 +247,33 @@ func responsesContractUsageError(schema responsesContractSchema, obj map[string]
 	if !ok {
 		return fmt.Errorf("usage.input_tokens_details: want object, got %T", rawDetails)
 	}
+	if err := responsesContractTypesError("usage.input_tokens_details", details, schema.Types["usage_details"]); err != nil {
+		return err
+	}
 	return responsesContractMissingError("usage.input_tokens_details", details, schema.UsageDetailsRequired)
 }
 
 // responsesContractItemError 按 item.type 校验必填字段；message 的 output_text part 逐个校验。
 func responsesContractItemError(schema responsesContractSchema, obj map[string]any) error {
-	itemType, ok := obj["type"].(string)
-	if !ok || itemType == "" {
+	rawType, ok := obj["type"]
+	if !ok {
 		return fmt.Errorf("item: missing required field(s): type")
+	}
+	itemType, ok := rawType.(string)
+	if !ok || itemType == "" {
+		return fmt.Errorf("item.type: want non-empty string, got %T", rawType)
+	}
+	if err := responsesContractEnumError("item", "type", itemType, schema.Enums["item.type"]); err != nil {
+		return err
 	}
 	required, ok := schema.ItemsRequired[itemType]
 	if !ok {
-		// 快照未登记的 item 类型（如直通扩展）不做深层校验。
-		return nil
+		return fmt.Errorf("item.type = %q: not registered in contract snapshot", itemType)
 	}
 	if err := responsesContractMissingError("item(type="+itemType+")", obj, required); err != nil {
+		return err
+	}
+	if err := responsesContractTypesError("item(type="+itemType+")", obj, schema.Types["item"]); err != nil {
 		return err
 	}
 	if itemType != "message" {
@@ -176,7 +294,7 @@ func responsesContractItemError(schema responsesContractSchema, obj map[string]a
 		}
 		if partType, _ := part["type"].(string); partType == "output_text" {
 			scope := fmt.Sprintf("item(type=message).content[%d](output_text)", i)
-			if err := responsesContractMissingError(scope, part, schema.OutputTextPartRequired); err != nil {
+			if err := responsesContractOutputTextPartError(schema, scope, part); err != nil {
 				return err
 			}
 		}
@@ -184,19 +302,40 @@ func responsesContractItemError(schema responsesContractSchema, obj map[string]a
 	return nil
 }
 
+// responsesContractOutputTextPartError 校验 output_text part 的 required 与类型。
+func responsesContractOutputTextPartError(schema responsesContractSchema, scope string, part map[string]any) error {
+	if err := responsesContractMissingError(scope, part, schema.OutputTextPartRequired); err != nil {
+		return err
+	}
+	return responsesContractTypesError(scope, part, schema.Types["output_text_part"])
+}
+
 // responsesContractEventError 按 event.type 校验必填字段，并递归校验内嵌 response、item 与 part。
 func responsesContractEventError(schema responsesContractSchema, obj map[string]any) error {
-	eventType, ok := obj["type"].(string)
-	if !ok || eventType == "" {
+	rawType, ok := obj["type"]
+	if !ok {
 		return fmt.Errorf("event: missing required field(s): type")
+	}
+	eventType, ok := rawType.(string)
+	if !ok || eventType == "" {
+		return fmt.Errorf("event.type: want non-empty string, got %T", rawType)
+	}
+	if err := responsesContractEnumError("event", "type", eventType, schema.Enums["event.type"]); err != nil {
+		return err
 	}
 	required, ok := schema.EventsRequired[eventType]
 	if !ok {
-		// 快照未登记的扩展事件不做深层校验。
-		return nil
+		return fmt.Errorf("event.type = %q: not registered in contract snapshot", eventType)
 	}
 	scope := "event(type=" + eventType + ")"
 	if err := responsesContractMissingError(scope, obj, required); err != nil {
+		return err
+	}
+	typeRules := schema.Types["event"]
+	if eventType == "error" {
+		typeRules = schema.Types["error"]
+	}
+	if err := responsesContractTypesError(scope, obj, typeRules); err != nil {
 		return err
 	}
 	if rawResponse, ok := obj["response"]; ok {
@@ -223,7 +362,7 @@ func responsesContractEventError(schema responsesContractSchema, obj map[string]
 			return fmt.Errorf("%s.part: want object, got %T", scope, rawPart)
 		}
 		if partType, _ := part["type"].(string); partType == "output_text" {
-			if err := responsesContractMissingError(scope+".part(output_text)", part, schema.OutputTextPartRequired); err != nil {
+			if err := responsesContractOutputTextPartError(schema, scope+".part(output_text)", part); err != nil {
 				return err
 			}
 		}
@@ -239,9 +378,21 @@ func assertResponsesContract(t *testing.T, kind string, obj map[string]any) {
 	}
 }
 
-// TestResponsesContractValidatorRejectsMissingRequiredFields 证明校验器能抓住各层缺失的必填字段。
-func TestResponsesContractValidatorRejectsMissingRequiredFields(t *testing.T) {
-	usage := map[string]any{
+// requireContractError 断言校验器返回错误，且错误文案包含指定字段名。
+func requireContractError(t *testing.T, kind string, obj map[string]any, want string) {
+	t.Helper()
+	err := responsesContractError(kind, obj)
+	if err == nil {
+		t.Fatalf("responsesContractError(%s) = nil, want error mentioning %q", kind, want)
+	}
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %q, want it to mention %q", err.Error(), want)
+	}
+}
+
+// contractTestUsage 返回满足快照的最小 usage。
+func contractTestUsage() map[string]any {
+	return map[string]any{
 		"input_tokens": 3,
 		"input_tokens_details": map[string]any{
 			"cached_tokens":      0,
@@ -253,20 +404,31 @@ func TestResponsesContractValidatorRejectsMissingRequiredFields(t *testing.T) {
 		},
 		"total_tokens": 5,
 	}
-	message := map[string]any{
-		"id":   "msg_1",
-		"type": "message",
-		"role": "assistant",
-		"content": []any{
-			map[string]any{
-				"type":        "output_text",
-				"text":        "hello",
-				"annotations": []any{},
-				"logprobs":    []any{},
-			},
-		},
+}
+
+// contractTestOutputTextPart 返回满足快照的最小 output_text part。
+func contractTestOutputTextPart() map[string]any {
+	return map[string]any{
+		"type":        "output_text",
+		"text":        "hello",
+		"annotations": []any{},
+		"logprobs":    []any{},
 	}
-	response := map[string]any{
+}
+
+// contractTestMessageItem 返回满足快照的最小 message item。
+func contractTestMessageItem() map[string]any {
+	return map[string]any{
+		"id":      "msg_1",
+		"type":    "message",
+		"role":    "assistant",
+		"content": []any{contractTestOutputTextPart()},
+	}
+}
+
+// contractTestResponse 返回满足快照的最小 response。
+func contractTestResponse() map[string]any {
+	return map[string]any{
 		"id":                  "resp_1",
 		"object":              "response",
 		"access_programs":     nil,
@@ -282,86 +444,172 @@ func TestResponsesContractValidatorRejectsMissingRequiredFields(t *testing.T) {
 		"temperature":         1.0,
 		"top_p":               1.0,
 		"status":              "completed",
-		"output":              []any{message},
-		"usage":               usage,
+		"output":              []any{contractTestMessageItem()},
+		"usage":               contractTestUsage(),
 	}
-	event := map[string]any{
+}
+
+// contractTestEvent 返回满足快照的最小 response.created 事件。
+func contractTestEvent() map[string]any {
+	return map[string]any{
 		"type":            "response.created",
-		"response":        response,
+		"response":        contractTestResponse(),
 		"sequence_number": 0,
 	}
+}
 
+// contractTestErrorEvent 返回满足快照的最小 error 事件（code/param 为 null）。
+func contractTestErrorEvent() map[string]any {
+	return map[string]any{
+		"type":            "error",
+		"code":            nil,
+		"message":         "upstream unavailable",
+		"param":           nil,
+		"sequence_number": 0,
+	}
+}
+
+// TestResponsesContractValidatorRejectsMissingRequiredFields 证明校验器能抓住各层缺失的必填字段。
+func TestResponsesContractValidatorRejectsMissingRequiredFields(t *testing.T) {
 	t.Run("event missing sequence_number", func(t *testing.T) {
-		broken := map[string]any{
-			"type":     "response.created",
-			"response": response,
-		}
-		err := responsesContractError("event", broken)
-		if err == nil {
-			t.Fatal("responsesContractError(event) = nil, want error for missing sequence_number")
-		}
-		if !strings.Contains(err.Error(), "sequence_number") {
-			t.Fatalf("error = %q, want it to mention sequence_number", err.Error())
-		}
+		broken := contractTestEvent()
+		delete(broken, "sequence_number")
+		requireContractError(t, "event", broken, "sequence_number")
 	})
 
 	t.Run("usage missing cache_write_tokens", func(t *testing.T) {
-		broken := map[string]any{
-			"input_tokens": 3,
-			"input_tokens_details": map[string]any{
-				"cached_tokens": 0,
-			},
-			"output_tokens": 2,
-			"output_tokens_details": map[string]any{
-				"reasoning_tokens": 0,
-			},
-			"total_tokens": 5,
-		}
-		err := responsesContractError("usage", broken)
-		if err == nil {
-			t.Fatal("responsesContractError(usage) = nil, want error for missing cache_write_tokens")
-		}
-		if !strings.Contains(err.Error(), "cache_write_tokens") {
-			t.Fatalf("error = %q, want it to mention cache_write_tokens", err.Error())
-		}
+		broken := contractTestUsage()
+		delete(broken["input_tokens_details"].(map[string]any), "cache_write_tokens")
+		requireContractError(t, "usage", broken, "cache_write_tokens")
 	})
 
 	t.Run("message item missing id", func(t *testing.T) {
-		broken := map[string]any{
-			"type": "message",
-			"role": "assistant",
-			"content": []any{
-				map[string]any{
-					"type":        "output_text",
-					"text":        "hello",
-					"annotations": []any{},
-					"logprobs":    []any{},
-				},
-			},
-		}
-		err := responsesContractError("item", broken)
-		if err == nil {
-			t.Fatal("responsesContractError(item) = nil, want error for missing id")
-		}
-		if !strings.Contains(err.Error(), "id") {
-			t.Fatalf("error = %q, want it to mention id", err.Error())
-		}
+		broken := contractTestMessageItem()
+		delete(broken, "id")
+		requireContractError(t, "item", broken, "id")
+	})
+
+	t.Run("nested output_text part missing logprobs", func(t *testing.T) {
+		broken := contractTestMessageItem()
+		part := broken["content"].([]any)[0].(map[string]any)
+		delete(part, "logprobs")
+		requireContractError(t, "item", broken, "logprobs")
 	})
 
 	for _, tc := range []struct {
-		kind string
-		obj  map[string]any
+		kind  string
+		build func() map[string]any
 	}{
-		{kind: "response", obj: response},
-		{kind: "event", obj: event},
-		{kind: "item", obj: message},
-		{kind: "usage", obj: usage},
+		{kind: "response", build: contractTestResponse},
+		{kind: "event", build: contractTestEvent},
+		{kind: "item", build: contractTestMessageItem},
+		{kind: "usage", build: contractTestUsage},
 	} {
 		t.Run("complete minimal "+tc.kind, func(t *testing.T) {
-			if err := responsesContractError(tc.kind, tc.obj); err != nil {
+			obj := tc.build()
+			if err := responsesContractError(tc.kind, obj); err != nil {
 				t.Fatalf("responsesContractError(%s) = %v, want nil", tc.kind, err)
 			}
-			assertResponsesContract(t, tc.kind, tc.obj)
+			assertResponsesContract(t, tc.kind, obj)
 		})
 	}
+
+	t.Run("complete minimal error event with null code and param", func(t *testing.T) {
+		ev := contractTestErrorEvent()
+		if err := responsesContractError("event", ev); err != nil {
+			t.Fatalf("responsesContractError(event) = %v, want nil", err)
+		}
+		assertResponsesContract(t, "event", ev)
+	})
+}
+
+// TestResponsesContractValidatorRejectsWrongTypesAndEnums 证明校验器能抓住类型与枚举错误（含嵌套路径）。
+func TestResponsesContractValidatorRejectsWrongTypesAndEnums(t *testing.T) {
+	t.Run("error event numeric code", func(t *testing.T) {
+		ev := contractTestErrorEvent()
+		ev["code"] = 400
+		requireContractError(t, "event", ev, "code")
+	})
+
+	t.Run("error event numeric param", func(t *testing.T) {
+		ev := contractTestErrorEvent()
+		ev["param"] = 1
+		requireContractError(t, "event", ev, "param")
+	})
+
+	t.Run("error event numeric message", func(t *testing.T) {
+		ev := contractTestErrorEvent()
+		ev["message"] = 123
+		requireContractError(t, "event", ev, "message")
+	})
+
+	t.Run("negative sequence_number", func(t *testing.T) {
+		ev := contractTestEvent()
+		ev["sequence_number"] = -1
+		requireContractError(t, "event", ev, "sequence_number")
+	})
+
+	t.Run("fractional sequence_number", func(t *testing.T) {
+		ev := contractTestEvent()
+		ev["sequence_number"] = 1.5
+		requireContractError(t, "event", ev, "sequence_number")
+	})
+
+	t.Run("output_text logprobs wrong type", func(t *testing.T) {
+		item := contractTestMessageItem()
+		part := item["content"].([]any)[0].(map[string]any)
+		part["logprobs"] = "not-an-array"
+		requireContractError(t, "item", item, "logprobs")
+	})
+
+	t.Run("output_text annotations wrong type", func(t *testing.T) {
+		item := contractTestMessageItem()
+		part := item["content"].([]any)[0].(map[string]any)
+		part["annotations"] = "not-an-array"
+		requireContractError(t, "item", item, "annotations")
+	})
+
+	t.Run("response id wrong type", func(t *testing.T) {
+		resp := contractTestResponse()
+		resp["id"] = 42
+		requireContractError(t, "response", resp, "id")
+	})
+
+	t.Run("response status outside enum", func(t *testing.T) {
+		resp := contractTestResponse()
+		resp["status"] = "made-up"
+		requireContractError(t, "response", resp, "status")
+	})
+
+	t.Run("nested event response missing model", func(t *testing.T) {
+		ev := contractTestEvent()
+		delete(ev["response"].(map[string]any), "model")
+		requireContractError(t, "event", ev, "model")
+	})
+
+	t.Run("nested event response output item wrong type", func(t *testing.T) {
+		ev := contractTestEvent()
+		resp := ev["response"].(map[string]any)
+		item := resp["output"].([]any)[0].(map[string]any)
+		item["content"] = "not-an-array"
+		requireContractError(t, "event", ev, "content")
+	})
+
+	t.Run("response output wrong type", func(t *testing.T) {
+		resp := contractTestResponse()
+		resp["output"] = "not-an-array"
+		requireContractError(t, "response", resp, "output")
+	})
+
+	t.Run("unknown event type", func(t *testing.T) {
+		ev := contractTestEvent()
+		ev["type"] = "response.made-up"
+		requireContractError(t, "event", ev, "response.made-up")
+	})
+
+	t.Run("unknown item type", func(t *testing.T) {
+		item := contractTestMessageItem()
+		item["type"] = "mystery"
+		requireContractError(t, "item", item, "mystery")
+	})
 }
