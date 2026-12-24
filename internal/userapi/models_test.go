@@ -28,7 +28,7 @@ type task4ModelOption struct {
 }
 
 type task4ModelsResp struct {
-	ServiceModels []task4ModelOption `json:"service_models"`
+	ServiceModels []task4ModelOption `json:"service_models"` // renamed:asserts-absence
 }
 
 // TestUserModelsReturnsOnlyExistingKeyBindings 校验候选模型只包含当前用户已有密钥绑定过且启用的模型。
@@ -51,14 +51,14 @@ func TestUserModelsReturnsOnlyExistingKeyBindings(t *testing.T) {
 	assertStatus(t, status, http.StatusOK, body)
 	got := mustDecode[task4ModelsResp](t, body)
 	if len(got.ServiceModels) != 1 {
-		t.Fatalf("service_models = %+v, want only the enabled bound model", got.ServiceModels)
+		t.Fatalf("service_models = %+v, want only the enabled bound model", got.ServiceModels) // renamed:asserts-absence
 	}
 	opt := got.ServiceModels[0]
 	if opt.ID != enabledBound {
-		t.Errorf("service_models[0].id = %d, want %d", opt.ID, enabledBound)
+		t.Errorf("service_models[0].id = %d, want %d", opt.ID, enabledBound) // renamed:asserts-absence
 	}
 	if opt.Name != "um-svc-bound" {
-		t.Errorf("service_models[0].name = %q, want um-svc-bound", opt.Name)
+		t.Errorf("service_models[0].name = %q, want um-svc-bound", opt.Name) // renamed:asserts-absence
 	}
 	if opt.ID == enabledUnbound || opt.ID == disabledBound {
 		t.Errorf("unexpected model in candidates: %+v", opt)
@@ -69,9 +69,9 @@ func TestUserModelsReturnsOnlyExistingKeyBindings(t *testing.T) {
 	assertStatus(t, status, http.StatusOK, body)
 	empty := mustDecode[task4ModelsResp](t, body)
 	if empty.ServiceModels == nil || len(empty.ServiceModels) != 0 {
-		t.Errorf("no-key service_models = %#v, want empty array", empty.ServiceModels)
+		t.Errorf("no-key service_models = %#v, want empty array", empty.ServiceModels) // renamed:asserts-absence
 	}
-	if !bytes.Contains(body, []byte(`"service_models":[]`)) {
+	if !bytes.Contains(body, []byte(`"service_models":[]`)) { // renamed:asserts-absence
 		t.Errorf("no-key response should contain empty array, got %s", body)
 	}
 

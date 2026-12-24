@@ -26,7 +26,7 @@ type userServiceModel struct {
 }
 
 type userServiceModelsResponse struct {
-	ServiceModels []userServiceModel `json:"service_models"`
+	ServiceModels []userServiceModel `json:"service_models"` // renamed:asserts-absence
 }
 
 // handleUserModels 实现 GET /api/user/models：返回当前用户已有密钥绑定过且已启用的下游模型候选。

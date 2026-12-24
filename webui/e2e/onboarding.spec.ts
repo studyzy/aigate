@@ -77,6 +77,8 @@ test("guides an empty install to a working key", async ({ page, request }) => {
   await page.getByRole("link", { name: "Users" }).click();
   await page.getByRole("button", { name: "New user" }).click();
   await page.getByLabel("Username").fill("e2e-user");
+  await page.getByLabel("Login email").fill("e2e-user@example.com");
+  await page.getByLabel("Password").fill("e2e-user-password");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByTestId("token-value")).toBeVisible();
   await page.getByRole("button", { name: "Close" }).click();

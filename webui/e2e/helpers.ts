@@ -4,9 +4,18 @@ export const ADMIN_TOKEN = "e2e-admin";
 
 export async function login(page: Page) {
   await page.goto("/ui/login");
+  await page.getByRole("button", { name: "Sign in with admin token", exact: true }).click();
   await page.getByLabel("Admin token").fill(ADMIN_TOKEN);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+}
+
+export async function loginAsUser(page: Page, email: string, password: string) {
+  await page.goto("/ui/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "My keys" })).toBeVisible();
 }
 
 /**
