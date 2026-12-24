@@ -359,7 +359,9 @@ type UsageFilter struct {
 	EndDate   *time.Time
 	UserID    uint
 	GroupID   uint
-	APIKeyID  uint
+	// GroupIDs 非空时按分组 ID 集合过滤（含子组场景），优先于 GroupID 的单组等值过滤。
+	GroupIDs []uint
+	APIKeyID uint
 	// ProviderModelID 按上游模型过滤；ServiceModelID 按下游对外模型过滤。
 	ProviderModelID uint
 	ServiceModelID  uint
@@ -506,7 +508,9 @@ func (s *Store) applyUsageFilter(q *gorm.DB, f UsageFilter, dateCol string) *gor
 	if f.UserID > 0 {
 		q = q.Where("user_id = ?", f.UserID)
 	}
-	if f.GroupID > 0 {
+	if len(f.GroupIDs) > 0 {
+		q = q.Where("group_id IN ?", f.GroupIDs)
+	} else if f.GroupID > 0 {
 		q = q.Where("group_id = ?", f.GroupID)
 	}
 	if f.APIKeyID > 0 {

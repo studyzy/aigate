@@ -636,3 +636,57 @@ func TestUsageLogsAndExportIncludeAgent(t *testing.T) {
 		}
 	})
 }
+
+func TestUsageSummary_IncludeDescendants(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	root := &model.Group{Name: "root"}
+	if err := store.CreateGroup(context.Background(), root); err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+	child := &model.Group{Name: "child", ParentGroupID: root.ID}
+	removed := &model.Group{Name: "removed", ParentGroupID: root.ID}
+	sibling := &model.Group{Name: "sibling"}
+	for _, g := range []*model.Group{child, removed, sibling} {
+		if err := store.CreateGroup(context.Background(), g); err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+	}
+	now := time.Now().UTC()
+	seedUsage(t, store, 1, 11, root.ID, 31, 10, now)
+	seedUsage(t, store, 1, 12, child.ID, 32, 20, now)
+	seedUsage(t, store, 1, 13, removed.ID, 33, 30, now)
+	seedUsage(t, store, 1, 14, sibling.ID, 34, 40, now)
+	if err := store.DeleteGroup(context.Background(), removed.ID); err != nil {
+		t.Fatalf("delete group: %v", err)
+	}
+
+	cases := []struct {
+		name  string
+		query string
+		want  int64
+	}{
+		{name: "direct", query: "group_id=" + itoa(root.ID), want: 10},
+		{name: "subtree includes soft-deleted descendant", query: "group_id=" + itoa(root.ID) + "&include_descendants=true", want: 60},
+		{name: "unknown group is empty", query: "group_id=999999&include_descendants=true", want: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/summary?"+tc.query, adminToken, nil)
+			assertStatus(t, status, http.StatusOK, body)
+			got := mustDecode[usageSummaryResp](t, body)
+			if sum := sumTotals(got.Rows); sum != tc.want {
+				t.Fatalf("total_tokens = %d, want %d (body: %s)", sum, tc.want, body)
+			}
+		})
+	}
+
+	for _, query := range []string{
+		"include_descendants=true",
+		"group_id=" + itoa(root.ID) + "&include_descendants=maybe",
+	} {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/summary?"+query, adminToken, nil)
+		if status != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400 (body: %s)", query, status, body)
+		}
+	}
+}
