@@ -83,4 +83,21 @@ describe("loadGatewayFeatures", () => {
     const { loadGatewayFeatures } = await import("./api");
     await expect(loadGatewayFeatures()).resolves.toEqual({ requestLogs: false });
   });
+
+  it("reads /version on every call so a failed check can be retried", async () => {
+    vi.resetModules();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ features: { request_logs: true } }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    const { loadGatewayFeatures } = await import("./api");
+    await expect(loadGatewayFeatures()).resolves.toEqual({ requestLogs: false });
+    await expect(loadGatewayFeatures()).resolves.toEqual({ requestLogs: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

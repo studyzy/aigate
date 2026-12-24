@@ -17,22 +17,12 @@ vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { clearToken, setToken } from "@/lib/session";
-
-const requestLogsEnabled = vi.hoisted(() => ({ value: false }));
-
-vi.mock("@/lib/api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/api")>();
-  return {
-    ...actual,
-    loadGatewayFeatures: async () => ({ requestLogs: requestLogsEnabled.value }),
-  };
-});
 
 import { routes } from "./router";
 
@@ -40,11 +30,31 @@ function jsonResponse(body: unknown) {
   return { ok: true, status: 200, json: async () => body } as Response;
 }
 
-async function renderAt(path: string, features: boolean) {
-  requestLogsEnabled.value = features;
+interface GatewayState {
+  ok: boolean;
+  requestLogs: boolean;
+}
+
+function versionResponse(requestLogs: boolean) {
+  return jsonResponse({
+    version: "v0.1.0",
+    commit: "unknown",
+    build_time: "unknown",
+    go_version: "go1.27",
+    features: { request_logs: requestLogs },
+  });
+}
+
+async function renderAt(path: string, version: GatewayState) {
   window.history.replaceState(null, "", "/ui/");
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url === "/version") {
+      if (!version.ok) {
+        return { ok: false, status: 500, json: async () => ({}) } as Response;
+      }
+      return versionResponse(version.requestLogs);
+    }
     if (url.startsWith("/admin/request-logs")) {
       return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
     }
@@ -63,7 +73,7 @@ async function renderAt(path: string, features: boolean) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return fetchMock;
+  return { fetchMock, version };
 }
 
 describe("request logs feature gate", () => {
@@ -81,7 +91,7 @@ describe("request logs feature gate", () => {
   it("shows a disabled notice and never calls the admin endpoint when the feature is off", async () => {
     setLang("en");
     setToken("test-token");
-    const fetchMock = await renderAt("/request-logs", false);
+    const { fetchMock } = await renderAt("/request-logs", { ok: true, requestLogs: false });
 
     expect(await screen.findByText("Request logs are not enabled")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "LLM request logs" })).toBeNull();
@@ -94,10 +104,39 @@ describe("request logs feature gate", () => {
   it("renders the request logs page and menu entry when the feature is on", async () => {
     setLang("en");
     setToken("test-token");
-    const fetchMock = await renderAt("/request-logs", true);
+    const { fetchMock } = await renderAt("/request-logs", { ok: true, requestLogs: true });
 
     expect(await screen.findByRole("heading", { name: "LLM request logs" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "LLM request logs" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "LLM request logs" })).toBeTruthy();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/request-logs?")),
+      ).toBe(true);
+    });
+  });
+
+  it("updates the menu and page after a failed version check is retried", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock, version } = await renderAt("/request-logs", {
+      ok: false,
+      requestLogs: false,
+    });
+
+    expect(await screen.findByText("Request logs are not enabled")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "LLM request logs" })).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/request-logs")),
+    ).toBe(false);
+
+    version.ok = true;
+    version.requestLogs = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("Request logs are not enabled")).toBeNull();
+    });
+    expect(await screen.findByRole("link", { name: "LLM request logs" })).toBeTruthy();
     await waitFor(() => {
       expect(
         fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/request-logs?")),

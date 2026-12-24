@@ -8,13 +8,13 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { setLang, translate } from "@/i18n";
 
-import { SidebarNavLinks } from "./AppLayout";
+import { SidebarFeaturesContext, SidebarNavLinks } from "./AppLayout";
 import { NavIcon, type NavIconName } from "./NavIcon";
-import { SIDEBAR_GROUPS, setSidebarFeatures } from "./sidebarNav";
+import { buildSidebarGroups } from "./sidebarNav";
 
 // 18 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
 const EXPECTED_ROUTES = [
@@ -60,23 +60,15 @@ const VALID_ICON_NAMES: NavIconName[] = [
   "import",
 ];
 
-const allItems = () => SIDEBAR_GROUPS.flatMap((group) => group.items);
+const allItems = () => buildSidebarGroups({ requestLogs: true }).flatMap((group) => group.items);
 
 describe("sidebarNav", () => {
   afterAll(() => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
   });
 
-  beforeEach(() => {
-    setSidebarFeatures({ requestLogs: true });
-  });
-
-  afterEach(() => {
-    setSidebarFeatures({ requestLogs: true });
-  });
-
   it("defines six groups and eighteen unique routes matching the menu table", () => {
-    expect(SIDEBAR_GROUPS).toHaveLength(6);
+    expect(buildSidebarGroups({ requestLogs: true })).toHaveLength(6);
     const items = allItems();
     expect(items).toHaveLength(18);
 
@@ -86,9 +78,9 @@ describe("sidebarNav", () => {
   });
 
   it("hides the request-logs entry when the backend disables the plugin", () => {
-    setSidebarFeatures({ requestLogs: false });
-    expect(SIDEBAR_GROUPS).toHaveLength(6);
-    const routes = allItems().map((item) => item.to);
+    const groups = buildSidebarGroups({ requestLogs: false });
+    expect(groups).toHaveLength(6);
+    const routes = groups.flatMap((group) => group.items).map((item) => item.to);
     expect(routes).not.toContain("/request-logs");
     expect(routes).toEqual(EXPECTED_ROUTES.filter((route) => route !== "/request-logs"));
   });
@@ -117,11 +109,6 @@ describe("sidebarNav", () => {
 describe("SidebarNavLinks", () => {
   afterEach(() => {
     setLang("system");
-    setSidebarFeatures({ requestLogs: true });
-  });
-
-  beforeEach(() => {
-    setSidebarFeatures({ requestLogs: true });
   });
 
   it.each(["en", "zh-CN"] as const)(
@@ -157,14 +144,31 @@ describe("SidebarNavLinks", () => {
 
   it("does not render the request-logs link when disabled", () => {
     setLang("en");
-    setSidebarFeatures({ requestLogs: false });
     const view = render(
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <SidebarNavLinks />
+        <SidebarFeaturesContext.Provider
+          value={{ features: { requestLogs: false }, reload: () => {} }}
+        >
+          <SidebarNavLinks />
+        </SidebarFeaturesContext.Provider>
       </MemoryRouter>,
     );
     expect(view.queryByRole("link", { name: translate("en", "nav.requestLogs") })).toBeNull();
     expect(view.getByRole("link", { name: translate("en", "nav.dashboard") })).not.toBeNull();
+    view.unmount();
+  });
+
+  it("waits for the feature context before rendering menu entries", () => {
+    setLang("en");
+    const view = render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <SidebarFeaturesContext.Provider value={{ features: null, reload: () => {} }}>
+          <SidebarNavLinks />
+        </SidebarFeaturesContext.Provider>
+      </MemoryRouter>,
+    );
+    expect(view.queryByRole("link")).toBeNull();
+    expect(view.getByText(translate("en", "common.loading"))).not.toBeNull();
     view.unmount();
   });
 });

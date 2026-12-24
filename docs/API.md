@@ -2178,7 +2178,7 @@ Aggregated token usage. Query parameters:
 }
 ```
 
-The `date` field is present only when `group_by=date`. `rows` is `[]` when there is no data.
+The `date` field is present only when `group_by=date`. When `group_by=date` with both `start` and `end` explicitly provided as a valid range (`start` <= `end`) spanning at most 366 days inclusive, missing dates in the range are returned as zero-valued rows in ascending date order; otherwise only dates with data are returned. `rows` is `[]` when there is no data.
 
 Money fields (details in §3.10; all amounts are decimal strings in nanos):
 
@@ -3967,7 +3967,7 @@ included in this view.
 
 | Endpoint | Notes |
 |----------|-------|
-| `GET /api/user/usage/summary` | Same parameters and response as `/admin/usage/summary` (`group_by`, `start`/`end`, id filters). |
+| `GET /api/user/usage/summary` | Same parameters, response, and `group_by=date` missing-date fill semantics as `/admin/usage/summary` (`group_by`, `start`/`end`, id filters). |
 | `GET /api/user/usage/logs` | Same as `/admin/usage/logs`, with `page` / `page_size` pagination (newest first). |
 | `GET /api/user/usage/by-model` | Same as `summary` but always grouped by `model`; a `group_by` parameter is ignored. |
 

@@ -267,6 +267,27 @@ func TestUsageSummary_DateFillMissingDays(t *testing.T) {
 		}
 	})
 
+	t.Run("negative offset timezone keeps UTC date labels", func(t *testing.T) {
+		model.SetLocation(time.FixedZone("UTC-8", -8*3600))
+		t.Cleanup(func() { model.SetLocation(time.UTC) })
+		status, body := doRequest(t, srv, http.MethodGet,
+			"/admin/usage/summary?group_by=date&start=2026-01-01&end=2026-01-03", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		rows := mustDecode[usageSummaryResp](t, body).Rows
+		wantDates := []string{"2026-01-01", "2026-01-02", "2026-01-03"}
+		if len(rows) != len(wantDates) {
+			t.Fatalf("row count want %d, got %d, body: %s", len(wantDates), len(rows), body)
+		}
+		for i, want := range wantDates {
+			if !strings.HasPrefix(rows[i].Date, want) {
+				t.Fatalf("row %d date want prefix %q, got %q", i, want, rows[i].Date)
+			}
+		}
+		if rows[0].TotalTokens != 100 || rows[1].TotalTokens != 0 || rows[2].TotalTokens != 300 {
+			t.Fatalf("rows tokens = %d/%d/%d, want 100/0/300", rows[0].TotalTokens, rows[1].TotalTokens, rows[2].TotalTokens)
+		}
+	})
+
 	t.Run("invalid range or excessive span keeps original behavior", func(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodGet,
 			"/admin/usage/summary?group_by=date&start=2026-01-03&end=2026-01-01", adminToken, nil)

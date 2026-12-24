@@ -533,3 +533,50 @@ func ParseDateLabel(s string) (time.Time, error) {
 	}
 	return localDate(t), nil
 }
+
+// usageSummaryMaxFillDays 是按日聚合补齐缺失日期的最大跨度（含首尾），
+// 避免超大区间（如 2020-2099）被展开成海量零值行。
+const usageSummaryMaxFillDays = 366
+
+// FillMissingUsageSummaryDates 在显式且合法的 start/end 区间内，为按日聚合结果补齐缺失日期：
+// 已有日期保留原值，缺失日期返回零值行，结果按日期升序；缺少任一端点、
+// 区间倒置或跨度超过 usageSummaryMaxFillDays 时保持原行为（只返回已有行）。
+//
+// start/end 与 rows[i].Date 都按 UTC 日期标签处理（取 UTC 日历日归一为 UTC 午夜），
+// 不再经业务时区二次换算，避免负偏移时区整体提前一天。
+func FillMissingUsageSummaryDates(rows []UsageSummaryRow, f UsageFilter) []UsageSummaryRow {
+	if f.StartDate == nil || f.EndDate == nil {
+		return rows
+	}
+	start := utcDateLabel(*f.StartDate)
+	end := utcDateLabel(*f.EndDate)
+	if start.After(end) {
+		return rows
+	}
+	days := int(end.Sub(start)/(24*time.Hour)) + 1
+	if days > usageSummaryMaxFillDays {
+		return rows
+	}
+	existing := make(map[time.Time]UsageSummaryRow, len(rows))
+	for i := range rows {
+		if rows[i].Date != nil {
+			existing[utcDateLabel(*rows[i].Date)] = rows[i]
+		}
+	}
+	filled := make([]UsageSummaryRow, 0, days)
+	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
+		if row, ok := existing[day]; ok {
+			filled = append(filled, row)
+			continue
+		}
+		d := day
+		filled = append(filled, UsageSummaryRow{Date: &d})
+	}
+	return filled
+}
+
+// utcDateLabel 把日期标签归一为 UTC 午夜（丢弃时分秒与原始时区偏移）。
+func utcDateLabel(t time.Time) time.Time {
+	u := t.UTC()
+	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+}

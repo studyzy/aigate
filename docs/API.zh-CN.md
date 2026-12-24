@@ -2064,7 +2064,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 }
 ```
 
-`date` 字段仅在 `group_by=date` 时出现。无数据时 `rows` 为 `[]`。
+`date` 字段仅在 `group_by=date` 时出现。当 `group_by=date`、显式提供合法 `start`/`end` 区间（`start` <= `end`）且跨度不超过 366 天（含首尾）时，区间内缺失日期以零值行补齐并按日期升序返回；其他情况只返回存在数据的日期。无数据时 `rows` 为 `[]`。
 
 金额字段（口径详见 §3.10；金额字段都是十进制字符串，单位为纳元）：
 
@@ -3676,7 +3676,7 @@ Org 档与组共享预算不在此视图内。
 
 | 端点 | 说明 |
 |------|------|
-| `GET /api/user/usage/summary` | 参数与响应同 `/admin/usage/summary`（`group_by`、`start`/`end`、id 过滤）。 |
+| `GET /api/user/usage/summary` | 参数、响应及 `group_by=date` 缺失日期补齐语义均同 `/admin/usage/summary`（`group_by`、`start`/`end`、id 过滤）。 |
 | `GET /api/user/usage/logs` | 同 `/admin/usage/logs`，带 `page` / `page_size` 分页（时间倒序）。 |
 | `GET /api/user/usage/by-model` | 同 `summary`，但固定按 `model` 聚合；`group_by` 参数被忽略。 |
 

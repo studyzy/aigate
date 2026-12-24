@@ -3474,6 +3474,9 @@ paths:
     get:
       tags: [admin]
       summary: 用量聚合查询
+      description: |
+        `group_by=date` 且显式提供合法 `start`/`end` 区间（`start <= end`）且跨度不超过 366 天（含首尾）时，
+        区间内缺失日期以零值行补齐并按日期升序返回；其他情况只返回存在数据的行。无数据时 `rows` 为空数组。
       security:
         - bearerAuth: []
       parameters:
@@ -3487,7 +3490,7 @@ paths:
         - $ref: '#/components/parameters/FilterServiceModelID'
       responses:
         '200':
-          description: 聚合结果（无数据时 `rows` 为空数组）
+          description: 聚合结果（`rows` 语义见接口说明）
           content:
             application/json:
               schema:
@@ -4509,7 +4512,10 @@ paths:
     get:
       tags: [user]
       summary: 本人用量聚合
-      description: 行级隔离：`user` 角色强制 `user_id` 为本人；`admin` 可用 `?user_id=` 指定，缺省为自己。
+      description: |
+        行级隔离：`user` 角色强制 `user_id` 为本人；`admin` 可用 `?user_id=` 指定，缺省为自己。
+        `group_by=date` 且显式提供合法 `start`/`end` 区间（`start <= end`）且跨度不超过 366 天（含首尾）时，
+        区间内缺失日期以零值行补齐并按日期升序返回；其他情况只返回存在数据的行。无数据时 `rows` 为空数组。
       security:
         - bearerAuth: []
       parameters:
@@ -4523,7 +4529,7 @@ paths:
         - $ref: '#/components/parameters/FilterServiceModelID'
       responses:
         '200':
-          description: 聚合结果（无数据时 `rows` 为空数组）
+          description: 聚合结果（`rows` 语义见接口说明）
           content:
             application/json:
               schema:
@@ -8062,6 +8068,9 @@ components:
           enum: [date, model, key, user, group]
         rows:
           type: array
+          description: |
+            `group_by=date` 且显式提供合法 `start`/`end` 区间（`start <= end`）且跨度不超过 366 天（含首尾）时，
+            区间内缺失日期以零值行补齐并按日期升序返回；其他情况只返回存在数据的行；无数据时为空数组。
           items:
             $ref: '#/components/schemas/UsageSummaryRow'
         total_cost_platform_nanos:

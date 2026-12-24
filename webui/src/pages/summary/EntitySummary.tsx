@@ -37,6 +37,11 @@ const TAB_KEYS: Record<Tab, MessageKey> = {
   date: "user.summary.tab.date",
 };
 
+// SVG presentation attribute 不解析 var()，通过内联 style 应用 CSS 变量；stroke/fill 保留合法 hex 供降级使用。
+const CHART_GRID = { stroke: "#e2e8f0", style: { stroke: "rgb(var(--chart-grid))" } };
+const CHART_AXIS_TICK = { fill: "#64748b", style: { fill: "rgb(var(--slate-500))" } };
+const CHART_LINE = { stroke: "#2563eb", style: { stroke: "rgb(var(--chart-requests))" } };
+
 function usagePath(groupBy: Tab, entityId: number, start: string, end: string): string {
   const params = new URLSearchParams();
   params.set("group_by", groupBy);
@@ -357,11 +362,11 @@ export function EntitySummary({
                 <div className="h-64" data-testid="summary-chart">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartRows}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid, #e2e8f0)" />
-                      <XAxis dataKey="date" fontSize={12} />
-                      <YAxis fontSize={12} />
+                      <CartesianGrid strokeDasharray="3 3" {...CHART_GRID} />
+                      <XAxis dataKey="date" fontSize={12} tick={CHART_AXIS_TICK} />
+                      <YAxis fontSize={12} tick={CHART_AXIS_TICK} />
                       <Tooltip />
-                      <Line type="monotone" dataKey={metric} dot={false} stroke="var(--chart-requests, #2563eb)" />
+                      <Line type="monotone" dataKey={metric} dot={false} {...CHART_LINE} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>

@@ -11,8 +11,8 @@ export type SidebarGroup = { title: MessageKey; items: SidebarItem[] };
 /** SidebarFeatures 是控制可选功能入口是否显示的后端能力开关。 */
 export type SidebarFeatures = { requestLogs: boolean };
 
-// 未读取到 /version 时保持原有菜单；路由 loader 会在页面渲染前按后端能力覆盖。
-const DEFAULT_FEATURES: SidebarFeatures = { requestLogs: true };
+// 单独渲染侧栏且没有能力上下文（如组件测试）时展示全部入口；应用内由布局按 /version 结果注入。
+export const DEFAULT_SIDEBAR_FEATURES: SidebarFeatures = { requestLogs: true };
 
 /** buildSidebarGroups 按能力开关生成菜单配置：可选功能未开启时不暴露入口。 */
 export function buildSidebarGroups({ requestLogs }: SidebarFeatures): SidebarGroup[] {
@@ -67,12 +67,4 @@ export function buildSidebarGroups({ requestLogs }: SidebarFeatures): SidebarGro
       ],
     },
   ];
-}
-
-/** SIDEBAR_GROUPS 是侧栏的唯一菜单配置源：6 组，请求日志关闭时 17 项、开启时 18 项，图标必填。 */
-export let SIDEBAR_GROUPS: SidebarGroup[] = buildSidebarGroups(DEFAULT_FEATURES);
-
-/** setSidebarFeatures 在路由读取 /version 后同步能力开关并重建侧栏菜单。 */
-export function setSidebarFeatures(features: SidebarFeatures) {
-  SIDEBAR_GROUPS = buildSidebarGroups(features);
 }
