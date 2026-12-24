@@ -80,7 +80,6 @@ func Register(
 	m.HandleFunc("POST /admin/provider-model-groups/{id}/variants", handleCreateModelGroupVariant(store, src))
 
 	// 下游模型（service models）：对外模型名 + 路由策略 + 关联边。
-	m.HandleFunc("GET /admin/service-models", handleListServiceModels(store))
 	m.HandleFunc("POST /admin/service-models", handleCreateServiceModel(store))
 	m.HandleFunc("GET /admin/service-models/strategies", handleListRouterStrategies())
 	m.HandleFunc("GET /admin/service-models/{id}", handleGetServiceModel(store))
@@ -106,20 +105,8 @@ func Register(
 	m.HandleFunc("PUT /admin/credentials/{id}", handleUpdateCredential(store))
 	m.HandleFunc("DELETE /admin/credentials/{id}", handleDeleteCredential(store))
 
-	m.HandleFunc("POST /admin/keys", handleCreateKey(store))
-	m.HandleFunc("GET /admin/keys", handleListKeys(store))
-	m.HandleFunc("GET /admin/keys/{id}", handleGetKey(store))
-	m.HandleFunc("PUT /admin/keys/{id}", handleUpdateKey(store))
-	m.HandleFunc("DELETE /admin/keys/{id}", handleDeleteKey(store))
-	m.HandleFunc("POST /admin/keys/{id}/rotate", handleRotateKey(store))
-
 	m.HandleFunc("POST /admin/users", handleCreateUser(store))
 	m.HandleFunc("DELETE /admin/users/{id}", handleDeleteUser(store))
-
-	m.HandleFunc("GET /admin/projects", handleListProjects(store))
-	m.HandleFunc("POST /admin/projects", handleCreateProject(store))
-	m.HandleFunc("PUT /admin/projects/{id}", handleUpdateProject(store))
-	m.HandleFunc("DELETE /admin/projects/{id}", handleDeleteProject(store))
 
 	m.HandleFunc("POST /admin/user-groups", handleCreateGroup(store))
 	m.HandleFunc("DELETE /admin/user-groups/{id}", handleDeleteGroup(store))
@@ -211,6 +198,17 @@ func Register(
 	registerScoped(mux, store, "GET /admin/user-groups/{id}/quota", handleGroupQuota(store))
 	registerScoped(mux, store, "POST /admin/user-groups/{id}/members", handleAddGroupMember(store))
 	registerScoped(mux, store, "DELETE /admin/user-groups/{id}/members/{user_id}", handleRemoveGroupMember(store))
+	registerScoped(mux, store, "GET /admin/service-models", handleListServiceModels(store))
+	registerScoped(mux, store, "POST /admin/keys", handleCreateKey(store))
+	registerScoped(mux, store, "GET /admin/keys", handleListKeys(store))
+	registerScoped(mux, store, "GET /admin/keys/{id}", handleGetKey(store))
+	registerScoped(mux, store, "PUT /admin/keys/{id}", handleUpdateKey(store))
+	registerScoped(mux, store, "DELETE /admin/keys/{id}", handleDeleteKey(store))
+	registerScoped(mux, store, "POST /admin/keys/{id}/rotate", handleRotateKey(store))
+	registerScoped(mux, store, "GET /admin/projects", handleListProjects(store))
+	registerScoped(mux, store, "POST /admin/projects", handleCreateProject(store))
+	registerScoped(mux, store, "PUT /admin/projects/{id}", handleUpdateProject(store))
+	registerScoped(mux, store, "DELETE /admin/projects/{id}", handleDeleteProject(store))
 
 	mux.Handle("/admin/", auth.RequireAdmin(store, withAudit(store, m)))
 }

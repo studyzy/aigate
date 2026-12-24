@@ -45,6 +45,7 @@ type projectCreateRequest struct {
 	RPMLimit            int     `json:"rpm_limit"`
 	TPMLimit            int     `json:"tpm_limit"`
 	MaxParallelRequests int     `json:"max_parallel_requests"`
+	AllowedModelIDs     []uint  `json:"allowed_model_ids"`
 }
 
 // projectUpdateRequest 是项目的局部更新请求：指针字段用于区分「未传」与「零值」。
@@ -56,10 +57,15 @@ type projectUpdateRequest struct {
 	RPMLimit            *int    `json:"rpm_limit"`
 	TPMLimit            *int    `json:"tpm_limit"`
 	MaxParallelRequests *int    `json:"max_parallel_requests"`
+	AllowedModelIDs     *[]uint `json:"allowed_model_ids"`
 }
 
 func handleCreateProject(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		var req projectCreateRequest
 		if err := httpx.DecodeJSON(r, &req); err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
@@ -91,6 +97,22 @@ func handleCreateProject(store *model.Store) http.HandlerFunc {
 			}
 			rules = normalized
 		}
+		allowedModelIDs, err := normalizeAllowedModelIDs(r.Context(), store, req.AllowedModelIDs)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		// 受限角色必须把项目建在授权子树内；系统管理员保持可 group_id=0 的旧行为。
+		if !scope.all {
+			if req.GroupID == 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "group_id is required")
+				return
+			}
+			if !scope.allowsGroup(req.GroupID) {
+				httpx.WriteError(w, http.StatusForbidden, "group must be within your scope")
+				return
+			}
+		}
 
 		// 项目不对外发放 token：哈希保留用于满足唯一索引，明文与前缀丢弃。
 		_, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
@@ -107,6 +129,7 @@ func handleCreateProject(store *model.Store) http.HandlerFunc {
 			RPMLimit:            req.RPMLimit,
 			TPMLimit:            req.TPMLimit,
 			MaxParallelRequests: req.MaxParallelRequests,
+			AllowedModelIDs:     allowedModelIDs,
 			APITokenHash:        hash,
 			Enabled:             true,
 		}
@@ -133,6 +156,10 @@ func handleCreateProject(store *model.Store) http.HandlerFunc {
 
 func handleListProjects(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		projects, err := store.ListUsersByType(r.Context(), model.UserTypeProject)
 		if err != nil {
 			writeInternalError(w, err)
@@ -140,6 +167,9 @@ func handleListProjects(store *model.Store) http.HandlerFunc {
 		}
 		out := make([]projectResponse, 0, len(projects))
 		for i := range projects {
+			if !scopeAllowsProject(scope, &projects[i]) {
+				continue
+			}
 			out = append(out, toProjectResponse(&projects[i]))
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"projects": out})
@@ -148,6 +178,10 @@ func handleListProjects(store *model.Store) http.HandlerFunc {
 
 func handleUpdateProject(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid project id")
@@ -202,6 +236,14 @@ func handleUpdateProject(store *model.Store) http.HandlerFunc {
 			}
 			fields["max_parallel_requests"] = *req.MaxParallelRequests
 		}
+		if req.AllowedModelIDs != nil {
+			ids, err := normalizeAllowedModelIDs(r.Context(), store, *req.AllowedModelIDs)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fields["allowed_model_ids"] = ids
+		}
 
 		before, err := store.GetUserByID(r.Context(), id)
 		if err != nil {
@@ -210,6 +252,14 @@ func handleUpdateProject(store *model.Store) http.HandlerFunc {
 		}
 		if before.Type != model.UserTypeProject {
 			httpx.WriteError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		if !scopeAllowsProject(scope, before) {
+			httpx.WriteError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		if !scope.all && req.GroupID != nil && (*req.GroupID == 0 || !scope.allowsGroup(*req.GroupID)) {
+			httpx.WriteError(w, http.StatusForbidden, "group must be within your scope")
 			return
 		}
 		u, err := store.UpdateUser(r.Context(), id, fields)
@@ -224,6 +274,10 @@ func handleUpdateProject(store *model.Store) http.HandlerFunc {
 
 func handleDeleteProject(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid project id")
@@ -235,6 +289,10 @@ func handleDeleteProject(store *model.Store) http.HandlerFunc {
 			return
 		}
 		if target.Type != model.UserTypeProject {
+			httpx.WriteError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		if !scopeAllowsProject(scope, target) {
 			httpx.WriteError(w, http.StatusNotFound, "project not found")
 			return
 		}

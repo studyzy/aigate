@@ -117,3 +117,21 @@ func scopeFromRequest(r *http.Request) (adminScope, bool) {
 	scope, ok := r.Context().Value(adminScopeKey{}).(adminScope)
 	return scope, ok
 }
+
+// scopeAllowsProject 报告管理作用域是否覆盖该项目：系统管理员不受限，
+// 受限角色仅覆盖位于绑定分组及其后代分组内的项目。
+func scopeAllowsProject(scope adminScope, project *model.User) bool {
+	if project == nil || project.Type != model.UserTypeProject {
+		return false
+	}
+	return scope.allowsGroup(project.GroupID)
+}
+
+// scopeAllowsKey 报告管理作用域是否覆盖该密钥：系统管理员不受限，
+// 受限角色仅覆盖属主为作用域内项目的密钥（普通用户密钥不可见）。
+func scopeAllowsKey(scope adminScope, key *model.APIKey, owner *model.User) bool {
+	if scope.all {
+		return true
+	}
+	return key != nil && scopeAllowsProject(scope, owner)
+}

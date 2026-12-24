@@ -32,6 +32,7 @@ type projectResp struct {
 	RPMLimit            int    `json:"rpm_limit"`
 	TPMLimit            int    `json:"tpm_limit"`
 	MaxParallelRequests int    `json:"max_parallel_requests"`
+	AllowedModelIDs     []uint `json:"allowed_model_ids"`
 	CreatedAt           string `json:"created_at"`
 	UpdatedAt           string `json:"updated_at"`
 }

@@ -79,6 +79,10 @@ type keyUpdateRequest struct {
 
 func handleCreateKey(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		var req keyCreateRequest
 		if err := httpx.DecodeJSON(r, &req); err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
@@ -130,12 +134,33 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 			}
 			rules = normalized
 		}
-		if _, err := store.GetUserByID(r.Context(), req.UserID); err != nil {
+		owner, err := store.GetUserByID(r.Context(), req.UserID)
+		if err != nil {
 			if model.IsNotFound(err) {
 				httpx.WriteError(w, http.StatusBadRequest, "user_id does not exist")
 				return
 			}
 			writeInternalError(w, err)
+			return
+		}
+		// 受限角色只能为授权子树内的项目建 Key，且 Key 的分组快照必须与项目一致。
+		if !scope.all {
+			if !scopeAllowsProject(scope, owner) {
+				httpx.WriteError(w, http.StatusForbidden, "insufficient permission")
+				return
+			}
+			if req.GroupID != owner.GroupID {
+				httpx.WriteError(w, http.StatusBadRequest, "group_id must match the project's group_id")
+				return
+			}
+		}
+		if msg, err := validateKeyBindingModelScope(
+			r.Context(), store, owner.ID, req.GroupID, dto.ToServiceModelIDs(req.Bindings),
+		); err != nil {
+			writeInternalError(w, err)
+			return
+		} else if msg != "" {
+			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return
 		}
 
@@ -191,10 +216,28 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 
 func handleListKeys(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		keys, err := store.ListAPIKeys(r.Context())
 		if err != nil {
 			writeInternalError(w, err)
 			return
+		}
+		if !scope.all {
+			ownerIDs, err := scopedKeyOwnerIDs(r.Context(), store, scope)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			filtered := make([]model.APIKey, 0, len(keys))
+			for i := range keys {
+				if _, ok := ownerIDs[keys[i].UserID]; ok {
+					filtered = append(filtered, keys[i])
+				}
+			}
+			keys = filtered
 		}
 		out, err := dto.ListKeyResponses(r.Context(), store, keys)
 		if err != nil {
@@ -207,6 +250,10 @@ func handleListKeys(store *model.Store) http.HandlerFunc {
 
 func handleGetKey(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid key id")
@@ -215,6 +262,9 @@ func handleGetKey(store *model.Store) http.HandlerFunc {
 		key, err := store.GetAPIKeyByID(r.Context(), id)
 		if err != nil {
 			writeLookupError(w, err, "key")
+			return
+		}
+		if !requireKeyAccess(w, r, store, scope, key) {
 			return
 		}
 		resp, err := dto.BuildKeyResponse(r.Context(), store, key)
@@ -228,6 +278,10 @@ func handleGetKey(store *model.Store) http.HandlerFunc {
 
 func handleUpdateKey(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid key id")
@@ -236,6 +290,9 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 		before, err := store.GetAPIKeyByID(r.Context(), id)
 		if err != nil {
 			writeLookupError(w, err, "key")
+			return
+		}
+		if !requireKeyAccess(w, r, store, scope, before) {
 			return
 		}
 		var req keyUpdateRequest
@@ -380,6 +437,19 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 		// 绑定、MCP 授权与限流行各自单事务，最后更新标量字段。
 		// 每次写入成功后立即落一次审计（后一次覆盖前一次），中途失败时此前已生效的写入仍有记录。
 		changes := make([]auditChange, 0, 4)
+		var bindingIDs []uint
+		if req.Bindings != nil {
+			bindingIDs = dto.ToServiceModelIDs(*req.Bindings)
+			if msg, err := validateKeyBindingModelScope(
+				r.Context(), store, before.UserID, before.GroupID, bindingIDs,
+			); err != nil {
+				writeInternalError(w, err)
+				return
+			} else if msg != "" {
+				httpx.WriteError(w, http.StatusBadRequest, msg)
+				return
+			}
+		}
 		var beforeBindings []uint
 		if req.Bindings != nil {
 			rows, err := store.ListKeyServiceModels(r.Context(), id, false)
@@ -407,12 +477,12 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 		}
 		if req.Bindings != nil {
 			if err := store.ReplaceKeyServiceModels(
-				r.Context(), id, dto.ToServiceModelIDs(*req.Bindings),
+				r.Context(), id, bindingIDs,
 			); err != nil {
 				writeMutationError(w, err)
 				return
 			}
-			afterBindings := dto.ToServiceModelIDs(*req.Bindings)
+			afterBindings := bindingIDs
 			if !reflect.DeepEqual(beforeBindings, afterBindings) {
 				changes = append(changes, auditChange{
 					Field: "bindings", Before: beforeBindings, After: afterBindings,
@@ -484,6 +554,10 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 
 func handleDeleteKey(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid key id")
@@ -492,6 +566,9 @@ func handleDeleteKey(store *model.Store) http.HandlerFunc {
 		key, err := store.GetAPIKeyByID(r.Context(), id)
 		if err != nil {
 			writeLookupError(w, err, "key")
+			return
+		}
+		if !requireKeyAccess(w, r, store, scope, key) {
 			return
 		}
 		if err := store.DeleteAPIKey(r.Context(), id); err != nil {
@@ -506,6 +583,10 @@ func handleDeleteKey(store *model.Store) http.HandlerFunc {
 
 func handleRotateKey(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid key id")
@@ -514,6 +595,9 @@ func handleRotateKey(store *model.Store) http.HandlerFunc {
 		key, err := store.GetAPIKeyByID(r.Context(), id)
 		if err != nil {
 			writeLookupError(w, err, "key")
+			return
+		}
+		if !requireKeyAccess(w, r, store, scope, key) {
 			return
 		}
 		plain, displayPrefix, err := store.RotateAPIKey(r.Context(), id)
@@ -543,6 +627,84 @@ func emitKeyDisabled(k *model.APIKey, reason string) {
 		"user_id": k.UserID,
 		"reason":  reason,
 	})
+}
+
+// keyAccessAllowed 判断当前角色能否管理目标密钥：系统管理员不受限，
+// 受限角色仅覆盖属主为授权作用域内项目的密钥。
+func keyAccessAllowed(ctx context.Context, store *model.Store, scope adminScope, key *model.APIKey) (bool, error) {
+	if scope.all {
+		return true, nil
+	}
+	owner, err := store.GetUserByID(ctx, key.UserID)
+	if err != nil {
+		if model.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return scopeAllowsKey(scope, key, owner), nil
+}
+
+// requireKeyAccess 校验目标密钥的管理权限；不在作用域内统一按 key not found 响应。
+func requireKeyAccess(
+	w http.ResponseWriter,
+	r *http.Request,
+	store *model.Store,
+	scope adminScope,
+	key *model.APIKey,
+) bool {
+	allowed, err := keyAccessAllowed(r.Context(), store, scope, key)
+	if err != nil {
+		writeInternalError(w, err)
+		return false
+	}
+	if !allowed {
+		httpx.WriteError(w, http.StatusNotFound, "key not found")
+		return false
+	}
+	return true
+}
+
+// scopedKeyOwnerIDs 返回作用域内可管理密钥的项目属主 ID 集合。
+func scopedKeyOwnerIDs(ctx context.Context, store *model.Store, scope adminScope) (map[uint]struct{}, error) {
+	projects, err := store.ListUsersByType(ctx, model.UserTypeProject)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[uint]struct{}, len(projects))
+	for i := range projects {
+		if scopeAllowsProject(scope, &projects[i]) {
+			ids[projects[i].ID] = struct{}{}
+		}
+	}
+	return ids, nil
+}
+
+// validateKeyBindingModelScope 校验密钥绑定不超出属主的有效允许模型集合：
+// 未配置任何白名单时不限制；wildcard 0 跳过校验（运行时仍按白名单过滤）。
+// 返回英文提示文案（空串 = 通过）与存储错误。
+func validateKeyBindingModelScope(
+	ctx context.Context,
+	store *model.Store,
+	ownerID, groupID uint,
+	bindings []uint,
+) (string, error) {
+	allowed, restricted, err := store.EffectiveAllowedModelIDs(ctx, ownerID, groupID)
+	if err != nil {
+		return "", err
+	}
+	if !restricted {
+		return "", nil
+	}
+	for _, id := range bindings {
+		if id == 0 {
+			continue
+		}
+		if _, ok := allowed[id]; !ok {
+			return fmt.Sprintf("model %d not available for this user", id), nil
+		}
+	}
+	return "", nil
 }
 
 // parseCreateExpiresAt 解析创建请求的 expires_at（可选，RFC3339；空串视为未设置）。
