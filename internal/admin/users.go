@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"time"
 
+	"aigate/internal/auth"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
 )
@@ -30,6 +31,8 @@ type userResponse struct {
 	Role                string    `json:"role"`
 	GroupID             uint      `json:"group_id"`
 	APITokenPrefix      string    `json:"api_token_prefix"`
+	Email               string    `json:"email"`
+	HasPassword         bool      `json:"has_password"`
 	Enabled             bool      `json:"enabled"`
 	TokenQuotaRules     string    `json:"token_quota_rules"`
 	RPMLimit            int       `json:"rpm_limit"`
@@ -50,6 +53,8 @@ type userCreateRequest struct {
 	RPMLimit            int     `json:"rpm_limit"`
 	TPMLimit            int     `json:"tpm_limit"`
 	MaxParallelRequests int     `json:"max_parallel_requests"`
+	Email               *string `json:"email"`
+	Password            *string `json:"password"`
 }
 
 // userUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
@@ -62,6 +67,8 @@ type userUpdateRequest struct {
 	RPMLimit            *int    `json:"rpm_limit"`
 	TPMLimit            *int    `json:"tpm_limit"`
 	MaxParallelRequests *int    `json:"max_parallel_requests"`
+	Email               *string `json:"email"`
+	Password            *string `json:"password"`
 }
 
 func handleCreateUser(store *model.Store) http.HandlerFunc {
@@ -104,6 +111,27 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			}
 			rules = normalized
 		}
+		// 邮箱与密码必须成对提供（存量账号创建时可不提供），空串视为未提供。
+		email := nonEmptyString(req.Email)
+		password := nonEmptyString(req.Password)
+		if (email == "") != (password == "") {
+			httpx.WriteError(w, http.StatusBadRequest, "email and password must be provided together")
+			return
+		}
+		var normalizedEmail, passwordHash string
+		if email != "" {
+			var err error
+			normalizedEmail, err = auth.NormalizeEmail(email)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, "invalid email")
+				return
+			}
+			passwordHash, err = auth.HashPassword(password)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, "password must be 8-128 bytes")
+				return
+			}
+		}
 
 		plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
 		if err != nil {
@@ -123,10 +151,18 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			APITokenPrefix:      prefix,
 			Enabled:             true,
 		}
+		if normalizedEmail != "" {
+			u.Email = &normalizedEmail
+			u.PasswordHash = passwordHash
+		}
 		if req.Enabled != nil {
 			u.Enabled = *req.Enabled
 		}
 		if err := store.CreateUser(r.Context(), u); err != nil {
+			if model.IsDuplicated(err) {
+				httpx.WriteError(w, http.StatusConflict, "email already exists")
+				return
+			}
 			writeInternalError(w, err)
 			return
 		}
@@ -236,10 +272,69 @@ func handleUpdateUser(store *model.Store) http.HandlerFunc {
 			}
 			fields["max_parallel_requests"] = *req.MaxParallelRequests
 		}
+		email := nonEmptyString(req.Email)
+		password := nonEmptyString(req.Password)
+		clearSessions := password != ""
+		if email != "" || password != "" {
+			currentEmail := userEmail(before)
+			finalEmail := currentEmail
+			if email != "" {
+				normalized, err := auth.NormalizeEmail(email)
+				if err != nil {
+					httpx.WriteError(w, http.StatusBadRequest, "invalid email")
+					return
+				}
+				finalEmail = normalized
+			}
+			// 尚无密码的账号首次设置密码时必须同时提供邮箱与密码。
+			if before.PasswordHash == "" && (email == "" || password == "") {
+				httpx.WriteError(w, http.StatusBadRequest, "email and password must be provided together")
+				return
+			}
+			if password != "" && finalEmail == "" {
+				httpx.WriteError(w, http.StatusBadRequest, "email and password must be provided together")
+				return
+			}
+			if email != "" && finalEmail != currentEmail {
+				existing, err := store.GetUserByEmail(r.Context(), finalEmail)
+				if err != nil && !model.IsNotFound(err) {
+					writeInternalError(w, err)
+					return
+				}
+				if err == nil && existing.ID != id {
+					httpx.WriteError(w, http.StatusConflict, "email already exists")
+					return
+				}
+			}
+			if email != "" {
+				fields["email"] = finalEmail
+			}
+			if password != "" {
+				hash, err := auth.HashPassword(password)
+				if err != nil {
+					httpx.WriteError(w, http.StatusBadRequest, "password must be 8-128 bytes")
+					return
+				}
+				fields["password_hash"] = hash
+			}
+		}
+		if req.Enabled != nil && !*req.Enabled {
+			clearSessions = true
+		}
 		u, err := store.UpdateUser(r.Context(), id, fields)
 		if err != nil {
+			if model.IsDuplicated(err) {
+				httpx.WriteError(w, http.StatusConflict, "email already exists")
+				return
+			}
 			writeLookupError(w, err, "user")
 			return
+		}
+		if clearSessions {
+			if err := store.DeleteUserSessionsByUserID(r.Context(), id); err != nil {
+				writeInternalError(w, err)
+				return
+			}
 		}
 		setAudit(r, auditActionUpdate, auditResourceUser, u.ID, u.Username, userUpdateAuditChanges(before, u)...)
 		httpx.WriteJSON(w, http.StatusOK, toUserResponse(u))
@@ -338,6 +433,8 @@ func toUserResponse(u *model.User) userResponse {
 		Role:                u.Role,
 		GroupID:             u.GroupID,
 		APITokenPrefix:      u.APITokenPrefix,
+		Email:               userEmail(u),
+		HasPassword:         u.PasswordHash != "",
 		Enabled:             u.Enabled,
 		TokenQuotaRules:     u.TokenQuotaRules,
 		RPMLimit:            u.RPMLimit,
@@ -348,6 +445,22 @@ func toUserResponse(u *model.User) userResponse {
 	}
 }
 
+// userEmail 返回用户邮箱，未设置时返回空串。
+func userEmail(u *model.User) string {
+	if u.Email == nil {
+		return ""
+	}
+	return *u.Email
+}
+
+// nonEmptyString 返回指针字符串的非空值；nil 或空串均视为未提供。
+func nonEmptyString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 // validRole 校验用户角色取值。
 func validRole(role string) bool {
 	return role == model.RoleAdmin || role == model.RoleUser
@@ -355,7 +468,7 @@ func validRole(role string) bool {
 
 // userCreateAuditChanges 描述新建用户的初始可配置字段（Before 恒为 nil）。
 func userCreateAuditChanges(u *model.User) []auditChange {
-	return []auditChange{
+	changes := []auditChange{
 		{Field: "username", Before: nil, After: u.Username},
 		{Field: "type", Before: nil, After: u.Type},
 		{Field: "role", Before: nil, After: u.Role},
@@ -366,6 +479,13 @@ func userCreateAuditChanges(u *model.User) []auditChange {
 		{Field: "tpm_limit", Before: nil, After: u.TPMLimit},
 		{Field: "max_parallel_requests", Before: nil, After: u.MaxParallelRequests},
 	}
+	if email := userEmail(u); email != "" {
+		changes = append(changes, auditChange{Field: "email", Before: nil, After: email})
+	}
+	if u.PasswordHash != "" {
+		changes = append(changes, auditChange{Field: "password_changed", Before: nil, After: true})
+	}
+	return changes
 }
 
 // userUpdateAuditChanges 只记录更新前后实际发生变化的字段。
@@ -394,6 +514,12 @@ func userUpdateAuditChanges(before, after *model.User) []auditChange {
 	}
 	if before.MaxParallelRequests != after.MaxParallelRequests {
 		changes = append(changes, auditChange{Field: "max_parallel_requests", Before: before.MaxParallelRequests, After: after.MaxParallelRequests})
+	}
+	if beforeEmail, afterEmail := userEmail(before), userEmail(after); beforeEmail != afterEmail {
+		changes = append(changes, auditChange{Field: "email", Before: beforeEmail, After: afterEmail})
+	}
+	if before.PasswordHash != after.PasswordHash {
+		changes = append(changes, auditChange{Field: "password_changed", Before: nil, After: true})
 	}
 	return changes
 }

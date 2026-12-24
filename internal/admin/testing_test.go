@@ -285,6 +285,8 @@ type userResp struct {
 	Role                string `json:"role"`
 	GroupID             uint   `json:"group_id"`
 	APITokenPrefix      string `json:"api_token_prefix"`
+	Email               string `json:"email"`
+	HasPassword         bool   `json:"has_password"`
 	Enabled             bool   `json:"enabled"`
 	TokenQuotaRules     string `json:"token_quota_rules"`
 	RPMLimit            int    `json:"rpm_limit"`
