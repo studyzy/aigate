@@ -335,7 +335,8 @@ func (h *Handler) runResponseBackgroundConversion(
 			nil, failedResponseBody(bg.respID, reason))
 		return
 	}
-	out, err := chatResponseToResponsesWithTools(result.Body, bg.requestedModel, bg.respID, tools)
+	meta := newResponsesMeta(bg.reqBody, bg.respID, bg.requestedModel, true)
+	out, err := chatResponseToResponsesWithTools(result.Body, meta, tools)
 	if err != nil {
 		slog.Error("background chat to responses conversion failed", "error", err,
 			"model", bg.resolved.ModelID, "response_id", bg.respID)
@@ -372,7 +373,7 @@ func (h *Handler) runResponseBackgroundStream(
 ) {
 	sink := &responsesBufferWriter{}
 	tw := &responsesTranslationWriter{
-		responsesStreamTranslator: newResponsesStreamTranslatorWithTools(sink, sink, bg.requestedModel, bg.respID, tools),
+		responsesStreamTranslator: newResponsesStreamTranslatorWithTools(sink, sink, newResponsesMeta(bg.reqBody, bg.respID, bg.requestedModel, true), tools),
 		w:                         sink,
 	}
 	am := h.beginAttemptMetrics(ctx, bg.resolved, true)

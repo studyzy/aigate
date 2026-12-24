@@ -198,6 +198,133 @@ func TestResponsesIngress_BasicCompletion(t *testing.T) {
 	}
 }
 
+// TestResponsesIngress_ContractEchoAndRequestFields 断言聊天转换路径的输出满足协议必填结构，
+// 回显请求中的 instructions/tools/temperature/metadata，并接受 reasoning/include 字段。
+func TestResponsesIngress_ContractEchoAndRequestFields(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	reqBody := `{"model":"mock-a","input":"hi",
+		"instructions":"be brief",
+		"temperature":0.4,
+		"top_p":0.8,
+		"parallel_tool_calls":false,
+		"metadata":{"tag":"x"},
+		"tools":[{"type":"function","name":"f","parameters":{"type":"object"}}],
+		"tool_choice":"auto",
+		"reasoning":{"effort":"low"},
+		"include":["reasoning.encrypted_content"]}`
+	resp := e.postResponses(t, token, reqBody)
+	assertStatus(t, resp, http.StatusOK)
+	body := readBody(t, resp)
+	out := decodeResponsesBody(t, body)
+
+	for _, field := range []string{
+		"id", "object", "access_programs", "created_at", "error", "incomplete_details",
+		"instructions", "model", "tools", "parallel_tool_calls", "metadata",
+		"tool_choice", "temperature", "top_p", "status", "store", "output",
+	} {
+		if _, ok := out[field]; !ok {
+			t.Fatalf("response missing required field %q: %s", field, body)
+		}
+	}
+	if out["instructions"] != "be brief" {
+		t.Fatalf("instructions = %#v, want echo", out["instructions"])
+	}
+	if out["temperature"] != 0.4 || out["top_p"] != 0.8 {
+		t.Fatalf("temperature/top_p = %#v/%#v, want 0.4/0.8", out["temperature"], out["top_p"])
+	}
+	if out["parallel_tool_calls"] != false {
+		t.Fatalf("parallel_tool_calls = %#v, want false", out["parallel_tool_calls"])
+	}
+	if out["tool_choice"] != "auto" {
+		t.Fatalf("tool_choice = %#v, want auto", out["tool_choice"])
+	}
+	if metaMap, ok := out["metadata"].(map[string]any); !ok || metaMap["tag"] != "x" {
+		t.Fatalf("metadata = %#v, want {tag:x}", out["metadata"])
+	}
+	if tools, ok := out["tools"].([]any); !ok || len(tools) != 1 {
+		t.Fatalf("tools = %#v, want the echoed single tool", out["tools"])
+	}
+
+	output, ok := out["output"].([]any)
+	if !ok || len(output) == 0 {
+		t.Fatalf("output = %#v, want a message item", out["output"])
+	}
+	item, ok := output[0].(map[string]any)
+	if !ok {
+		t.Fatalf("output[0] = %#v, want object", output[0])
+	}
+	respID, _ := out["id"].(string)
+	if item["id"] != respID+"_msg" {
+		t.Fatalf("output[0].id = %#v, want %q", item["id"], respID+"_msg")
+	}
+	parts, ok := item["content"].([]any)
+	if !ok || len(parts) == 0 {
+		t.Fatalf("item.content = %#v, want parts", item["content"])
+	}
+	part, ok := parts[0].(map[string]any)
+	if !ok {
+		t.Fatalf("item.content[0] = %#v, want object", parts[0])
+	}
+	if _, ok := part["logprobs"].([]any); !ok {
+		t.Fatalf("part.logprobs missing or wrong type: %#v", part)
+	}
+
+	usage, ok := out["usage"].(map[string]any)
+	if !ok {
+		t.Fatalf("usage = %#v, want object", out["usage"])
+	}
+	inDetails, ok := usage["input_tokens_details"].(map[string]any)
+	if !ok {
+		t.Fatalf("usage.input_tokens_details = %#v, want object", usage["input_tokens_details"])
+	}
+	if _, ok := inDetails["cache_write_tokens"]; !ok {
+		t.Fatalf("usage.input_tokens_details missing cache_write_tokens: %#v", inDetails)
+	}
+}
+
+// TestResponsesIngress_JSONSchemaResponseFormat 断言 text.format 的 json_schema 被转成
+// Chat Completions 的嵌套 response_format，非 json_schema 原样透传。
+func TestResponsesIngress_JSONSchemaResponseFormat(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	schResp := e.postResponses(t, token, `{"model":"mock-a","input":"hi",
+		"text":{"format":{"type":"json_schema","name":"out","schema":{"type":"object"},"strict":true}}}`)
+	assertStatus(t, schResp, http.StatusOK)
+	_ = readBody(t, schResp)
+	up := waitUpstreamBody(t, e, 1)
+	rf, ok := up["response_format"].(map[string]any)
+	if !ok || rf["type"] != "json_schema" {
+		t.Fatalf("upstream response_format = %#v, want nested json_schema", up["response_format"])
+	}
+	if _, exists := rf["name"]; exists {
+		t.Fatalf("upstream response_format kept flat name field: %#v", rf)
+	}
+	js, ok := rf["json_schema"].(map[string]any)
+	if !ok || js["name"] != "out" || js["strict"] != true {
+		t.Fatalf("upstream response_format.json_schema = %#v, want name/strict", rf["json_schema"])
+	}
+	if _, ok := js["schema"].(map[string]any); !ok {
+		t.Fatalf("upstream response_format.json_schema.schema = %#v, want schema object", js["schema"])
+	}
+
+	objResp := e.postResponses(t, token, `{"model":"mock-a","input":"hi","text":{"format":{"type":"json_object"}}}`)
+	assertStatus(t, objResp, http.StatusOK)
+	_ = readBody(t, objResp)
+	up2 := waitUpstreamBody(t, e, 2)
+	rf2, ok := up2["response_format"].(map[string]any)
+	if !ok || rf2["type"] != "json_object" {
+		t.Fatalf("upstream response_format = %#v, want unchanged json_object", up2["response_format"])
+	}
+	if _, exists := rf2["json_schema"]; exists {
+		t.Fatalf("json_object must not be wrapped into json_schema: %#v", rf2)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // 2. 鉴权
 // ---------------------------------------------------------------------------

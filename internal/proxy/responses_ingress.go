@@ -562,6 +562,8 @@ func (h *Handler) forwardViaChatConversion(
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
+	// 每请求的归一化上下文：身份字段取自网关，回显字段取自客户端原始请求体。
+	meta := newResponsesMeta(reqBody, respID, requestedModel, state.store)
 	chatBody, tools, err := marshalResponsesChatBody(reqBody)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, responsesConversionMessage(err))
@@ -593,7 +595,7 @@ func (h *Handler) forwardViaChatConversion(
 			return attemptOutcome{committed: true}
 		}
 		tw := &responsesTranslationWriter{
-			responsesStreamTranslator: newResponsesStreamTranslatorWithTools(w, flusher, requestedModel, respID, tools),
+			responsesStreamTranslator: newResponsesStreamTranslatorWithTools(w, flusher, meta, tools),
 			w:                         w,
 		}
 		am := h.beginAttemptMetrics(ctx, resolved, true)
@@ -713,7 +715,7 @@ func (h *Handler) forwardViaChatConversion(
 		h.logUsageDeferred(ctx, w, key, resolved, completionResultUsage(result), statusCode, start)
 		return attemptOutcome{committed: true}
 	}
-	out, err := chatResponseToResponsesWithTools(result.Body, requestedModel, respID, tools)
+	out, err := chatResponseToResponsesWithTools(result.Body, meta, tools)
 	if err != nil {
 		h.logUsageDeferred(ctx, w, key, resolved, completionResultUsage(result), http.StatusBadGateway, start)
 		slog.Error("chat to responses conversion failed", "error", err, "model", resolved.ModelID)
