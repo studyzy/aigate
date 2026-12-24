@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import type { ApiKey, Project, ProjectInput, UserGroup } from "@/api/types";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
@@ -31,7 +32,15 @@ export function ProjectsPage() {
   (keys.data?.keys ?? []).forEach((k) => keyCount.set(k.user_id, (keyCount.get(k.user_id) ?? 0) + 1));
 
   const columns: Column<Project>[] = [
-    { key: "name", header: t("project.name"), render: (p) => <span className="font-medium">{p.name}</span> },
+    {
+      key: "name",
+      header: t("project.name"),
+      render: (p) => (
+        <Link className="font-medium text-blue-600 hover:underline" to={"/projects/" + p.id}>
+          {p.name}
+        </Link>
+      ),
+    },
     { key: "group", header: t("project.group"), render: (p) => groupName.get(p.group_id) ?? "—" },
     { key: "quota", header: t("key.quota"), render: (p) => p.token_quota_rules || "—" },
     { key: "rpm", header: t("key.rpm"), render: (p) => p.rpm_limit },

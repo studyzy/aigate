@@ -32,6 +32,10 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Added
 
+- **Project summary page.** Clicking a project name in the Projects table opens a per-project
+  summary showing range usage, quota balance and rule source, project-level RPM/TPM/concurrency
+  limits, and a drawer to adjust the project-level quota policy; no API or database changes are
+  required.
 - **Administrator user summary page.** Clicking a username in the Users table opens a per-user
   summary showing periodic quota usage and rule source, user-level RPM/TPM/concurrency limits,
   range spend, request and token totals, cache hit rate, a trend chart, and daily/model/key

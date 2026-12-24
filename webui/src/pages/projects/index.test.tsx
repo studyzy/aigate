@@ -88,6 +88,13 @@ describe("ProjectsPage", () => {
     expect(cells[7].textContent).toBe("Enabled");
   });
 
+  it("links each project name to its summary page", async () => {
+    renderPage();
+    const row = await findProjectRow();
+    const link = within(row).getByRole("link", { name: "proj-a" });
+    expect(link.getAttribute("href")).toBe("/projects/7");
+  });
+
   it("creates a project with the exact request body", async () => {
     renderPage();
     await findProjectRow();
