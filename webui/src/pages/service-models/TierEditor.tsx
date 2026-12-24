@@ -51,7 +51,8 @@ function tierLabel(tier: TierDraft): string {
 
 /**
  * TierEditor 编辑决策路由的层级：每层一张卡片（名称/说明/模型池）、未分配区域、
- * 回退层级与默认模型。层级与回退/默认模型随外层保存提交，模型分配即时回调。
+ * 回退层级与默认模型。层级与回退/默认模型随外层保存提交，模型分配即时回调；
+ * 删除层级/恢复默认不立即写目标 tier，由外层保存时把失效归属迁移到回退层级。
  */
 export function TierEditor({
   tiers,
@@ -107,19 +108,13 @@ export function TierEditor({
       next.delete(id);
       return next;
     });
-    // 层级被移除后，原属该层的模型回到未分配，避免保存时残留未定义 tier。
-    for (const target of targets) {
-      if (target.tier === id) onMoveTarget(target.id, "");
-    }
+    // 原属被移除层级的模型先显示为未分配，保存时由外层迁移，取消则不落库。
     if (fallbackTier === id) onChangeFallback(remaining[0].id);
   }
 
   function restoreDefaults() {
     onChangeTiers(defaultTiers());
     if (!BUILTIN_TIER_IDS.has(fallbackTier)) onChangeFallback(DEFAULT_FALLBACK_TIER_ID);
-    for (const target of targets) {
-      if (target.tier !== "" && !BUILTIN_TIER_IDS.has(target.tier)) onMoveTarget(target.id, "");
-    }
     setRestored(true);
   }
 

@@ -234,7 +234,7 @@ describe("TierEditor", () => {
     expect(screen.queryByTestId("tier-name-simple")).toBeNull();
   });
 
-  it("removes a tier, moves its fallback and clears its target assignments", () => {
+  it("removes a tier and moves its fallback without writing target tiers", () => {
     const onChangeTiers = vi.fn();
     const onChangeFallback = vi.fn();
     const onMoveTarget = vi.fn();
@@ -253,7 +253,9 @@ describe("TierEditor", () => {
     expect(screen.queryByTestId("tier-card-medium")).toBeNull();
     expect(onChangeTiers).toHaveBeenLastCalledWith([DEFAULT_TIERS[0], DEFAULT_TIERS[2]]);
     expect(onChangeFallback).toHaveBeenCalledWith("simple");
-    expect(onMoveTarget).toHaveBeenCalledWith(2, "");
+    // 目标 tier 迁移留给外层保存，取消时不落库。
+    expect(onMoveTarget).not.toHaveBeenCalled();
+    expect(screen.getByTestId("tier-unassigned").textContent).toContain("#10 · Model 10");
   });
 
   it("keeps the last tier from being removed", () => {
@@ -262,7 +264,7 @@ describe("TierEditor", () => {
     expect(screen.getByText("At least one tier is required")).toBeInTheDocument();
   });
 
-  it("restores defaults while keeping matching assignments", () => {
+  it("restores defaults without writing invalid target tiers", () => {
     const onChangeTiers = vi.fn();
     const onChangeFallback = vi.fn();
     const onMoveTarget = vi.fn();
@@ -285,8 +287,7 @@ describe("TierEditor", () => {
     fireEvent.click(screen.getByTestId("tier-restore-defaults"));
     expect(onChangeTiers).toHaveBeenLastCalledWith(DEFAULT_TIERS);
     expect(onChangeFallback).toHaveBeenCalledWith(DEFAULT_FALLBACK_TIER_ID);
-    expect(onMoveTarget).toHaveBeenCalledTimes(1);
-    expect(onMoveTarget).toHaveBeenCalledWith(2, "");
+    expect(onMoveTarget).not.toHaveBeenCalled();
     expect(screen.getByTestId("tier-unassigned")).toBeInTheDocument();
     expect(screen.getByText(/clear the rest/)).toBeInTheDocument();
   });

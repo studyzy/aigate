@@ -1145,10 +1145,12 @@ describe("service model page", () => {
       target: { value: "Hard" },
     });
     fireEvent.click(within(dialog).getByTestId("tier-remove-custom"));
-    await waitFor(() => expect(callBodies("/admin/service-models/5/targets/22", "PUT")).toEqual([{ tier: "" }]));
     await waitFor(() =>
       expect((within(dialog).getByTestId("tier-fallback") as HTMLSelectElement).value).toBe("simple"),
     );
+    // 删除层级只改草稿：目标 tier 不在保存前写入，仍显示为未分配。
+    expect(callBodies("/admin/service-models/5/targets/22", "PUT")).toHaveLength(0);
+    expect(within(dialog).getByTestId("tier-unassigned")).toBeTruthy();
     fireEvent.change(within(dialog).getByTestId("tier-default-model"), {
       target: { value: "12" },
     });
@@ -1169,6 +1171,65 @@ describe("service model page", () => {
         default_model_id: 12,
       });
     });
+    // 保存时目标 tier 迁移随层级定义一起提交，且先于路由定义 PUT。
+    expect(callBodies("/admin/service-models/5/targets/22", "PUT")).toEqual([{ tier: "simple" }]);
+    const sequence = vi.mocked(api).mock.calls.map(([path, init]) => `${init?.method ?? "GET"} ${String(path)}`);
+    expect(sequence.indexOf("PUT /admin/service-models/5/targets/22")).toBeLessThan(
+      sequence.indexOf("PUT /admin/service-models/5"),
+    );
+  });
+
+  it("leaves removed-tier target tiers untouched when the routing drawer is cancelled", async () => {
+    UPSTREAMS = [
+      UPSTREAM,
+      DECISION_UPSTREAM,
+      { ...UPSTREAM, id: 12, model_id: "gpt-4o-mini", model_name: "GPT-4o mini" },
+    ];
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "decision",
+        routing_strategy_args: JSON.stringify({
+          decision_model_id: DECISION_UPSTREAM.id,
+          tiers: [
+            { id: "simple", name: "SIMPLE", description: "Quick" },
+            { id: "custom", name: "CUSTOM", description: "" },
+          ],
+          fallback_tier: "custom",
+          default_model_id: 0,
+        }),
+      },
+    ];
+    TARGETS = [
+      { ...TARGETS[0], id: 21, provider_model_id: 9, tier: "simple" },
+      { ...TARGETS[0], id: 22, provider_model_id: 12, tier: "custom" },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const dialog = await openRouting();
+    await within(dialog).findByTestId("tier-card-simple");
+
+    fireEvent.click(within(dialog).getByTestId("tier-restore-defaults"));
+    await waitFor(() =>
+      expect((within(dialog).getByTestId("tier-fallback") as HTMLSelectElement).value).toBe("medium"),
+    );
+    expect(within(dialog).getByTestId("tier-card-complex")).toBeTruthy();
+    expect(within(dialog).getByTestId("tier-unassigned")).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: /Routing settings/ })).toBeNull(),
+    );
+    expect(callBodies("/admin/service-models/5/targets/22", "PUT")).toHaveLength(0);
+    expect(callBodies("/admin/service-models/5", "PUT")).toHaveLength(0);
+
+    // 重新打开仍是原层级定义与目标 tier，没有留下未保存的迁移。
+    const reopened = await openRouting();
+    await within(reopened).findByTestId("tier-card-custom");
+    expect(within(reopened).getByTestId("tier-target-22")).toBeTruthy();
+    expect((within(reopened).getByTestId("tier-fallback") as HTMLSelectElement).value).toBe(
+      "custom",
+    );
   });
 
   it("assigns, moves and removes tier targets through the target APIs", async () => {
@@ -1586,6 +1647,56 @@ describe("service model page", () => {
       });
       // 服务只 POST 一次；第二次保存用 PUT 带上改动，不再 POST 服务。
       expect(callBodies("/admin/service-models", "POST")).toHaveLength(1);
+    } finally {
+      mocked.mockImplementation(original as never);
+    }
+  });
+
+  it("still creates an unsaved edge draft after an earlier draft is deleted before retry", async () => {
+    const mocked = vi.mocked(api);
+    const original = mocked.getMockImplementation();
+    let failing = true;
+    mocked.mockImplementation(((path: string, init?: { method?: string; body?: string }) => {
+      if (String(path) === "/admin/service-models/77/targets" && init?.method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { priority: number };
+        if (failing && body.priority === 1) return Promise.reject(new Error("target exploded"));
+      }
+      return original?.(path, init);
+    }) as never);
+    try {
+      renderPage();
+      const dialog = await openNewDrawer();
+      fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-delete" } });
+      const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
+      await waitFor(() => expect(select.querySelector('option[value="9"]')).toBeTruthy());
+      // 草稿 A：priority 5（成功）。草稿 B：priority 1（失败）。
+      fireEvent.change(select, { target: { value: "9" } });
+      fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "5" } });
+      fireEvent.click(within(dialog).getByTestId("new-target-add"));
+      await waitFor(() => expect(within(dialog).getByTestId("new-target-row-0")).toBeTruthy());
+      fireEvent.change(select, { target: { value: "9" } });
+      fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "1" } });
+      fireEvent.click(within(dialog).getByTestId("new-target-add"));
+      await waitFor(() => expect(within(dialog).getByTestId("new-target-row-1")).toBeTruthy());
+      fireEvent.click(within(dialog).getByTestId("service-model-save"));
+      await waitFor(() => expect(within(dialog).getByText("target exploded")).toBeTruthy());
+      expect(callBodies("/admin/service-models/77/targets", "POST")).toHaveLength(2);
+
+      // 删掉已成功的草稿 A，剩余草稿 B 下标变成 0：重试仍须把 B 补发出去。
+      fireEvent.click(within(dialog).getByTestId("new-target-remove-0"));
+      await waitFor(() => expect(within(dialog).queryByTestId("new-target-row-1")).toBeNull());
+      failing = false;
+      fireEvent.click(within(dialog).getByTestId("service-model-save"));
+
+      await waitFor(() => {
+        const posts = callBodies("/admin/service-models/77/targets", "POST");
+        expect(posts).toHaveLength(3);
+        expect(posts.filter((b) => b.priority === 5)).toHaveLength(1);
+        expect(posts.filter((b) => b.priority === 1)).toHaveLength(2);
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "New model service" })).toBeNull(),
+      );
     } finally {
       mocked.mockImplementation(original as never);
     }

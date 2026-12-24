@@ -953,15 +953,29 @@ type TargetRowDraft = {
 
 /** TargetDraft 是校验通过、待提交的候选边。 */
 type TargetDraft = {
+  /** id 是草稿的稳定客户端标识：增删/重排后重试仍能识别已成功提交的边。 */
+  id: string;
   provider_model_id: number;
   priority: number;
   tier?: string;
 };
 
+// draftIDSeq 跨草稿编辑区挂载单调递增，避免删空再新增时复用已提交的 ID。
+let draftIDSeq = 0;
+
+function nextDraftID(): string {
+  draftIDSeq += 1;
+  return "draft-" + draftIDSeq;
+}
+
 const emptyTargetRow: TargetRowDraft = { provider_model_id: 0, priority: "0" };
 
 /** draftToTarget 按路由设置抽屉的同一口径校验一行草稿；非法时返回错误文案。 */
-function draftToTarget(row: TargetRowDraft, t: Translate, tier?: string): TargetDraft | string {
+function draftToTarget(
+  row: TargetRowDraft,
+  t: Translate,
+  tier?: string,
+): Omit<TargetDraft, "id"> | string {
   if (row.provider_model_id <= 0) return t("serviceModels.targetRequired");
   const priority = parsePriority(row.priority);
   if (priority === null) return t("model.positiveIntegerRequired");
@@ -1003,7 +1017,7 @@ function TargetDraftEditor({
       return;
     }
     setError("");
-    onChange([...drafts, parsed]);
+    onChange([...drafts, { ...parsed, id: nextDraftID() }]);
     setAdding(emptyTargetRow);
   }
 
@@ -1120,9 +1134,9 @@ function NewServiceDrawer({
   const { tokenDraft, tokenError, setTokens } = useCapabilityInputs(null);
   // 建服务成功后记下 id：候选边重试时不再重复 POST 服务本身。
   const [createdID, setCreatedID] = useState<number | null>(null);
-  // 已成功 POST 的草稿下标：某条边失败后重试时只补发剩下的边，
+  // 已成功 POST 的草稿稳定 ID：某条边失败后重试时只补发剩下的边，
   // 否则已建成功的边会被重复 POST（候选边二元组唯一，后端会 409）。
-  const [postedDrafts, setPostedDrafts] = useState<Set<number>>(() => new Set());
+  const [postedDrafts, setPostedDrafts] = useState<Set<string>>(() => new Set());
 
   const activeStrategy = strategies.find((s) => s.name === form.routing_strategy);
   const derivedCandidates = activeStrategy?.candidate_source === "derived";
@@ -1165,8 +1179,8 @@ function NewServiceDrawer({
         await api("/admin/service-models/" + id, { method: "PUT", body: JSON.stringify(body) });
       }
       if (!derivedCandidates) {
-        for (const [index, draft] of drafts.entries()) {
-          if (postedDrafts.has(index)) continue;
+        for (const draft of drafts) {
+          if (postedDrafts.has(draft.id)) continue;
           const targetBody: Record<string, unknown> = {
             provider_model_id: draft.provider_model_id,
             priority: draft.priority,
@@ -1179,7 +1193,7 @@ function NewServiceDrawer({
             method: "POST",
             body: JSON.stringify(targetBody),
           });
-          setPostedDrafts((prev) => new Set(prev).add(index));
+          setPostedDrafts((prev) => new Set(prev).add(draft.id));
         }
       }
       toast(t("common.saved"), "success");
@@ -1944,7 +1958,8 @@ function StrategyFieldInput({
  * 候选上游关联边（优先级 / 启停）。
  *
  * 策略与参数由底部「保存」提交 PUT /admin/service-models/{id}；候选边仍是即时
- * 增删改（与之前 TargetsDrawer 行为一致）。
+ * 增删改（与之前 TargetsDrawer 行为一致）；删除层级/恢复默认引发的目标层级迁移
+ * 随底部保存提交。
  */
 function RoutingDrawer({
   model,
