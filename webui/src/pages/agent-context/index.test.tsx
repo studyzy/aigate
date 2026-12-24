@@ -119,6 +119,66 @@ describe("AgentContextPage", () => {
     });
   });
 
+  it("warns when replace/clear affects the Agent's own prompt and explains disable has no fallback", async () => {
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "New policy" }));
+    const drawer = await screen.findByRole("dialog", { name: "New policy" });
+    expect(
+      within(drawer).getByText(
+        "A disabled Agent-specific policy does no rewriting for that Agent and does NOT fall back to the global default policy.",
+      ),
+    ).toBeTruthy();
+
+    const mode = within(drawer).getByLabelText("System prompt mode");
+    fireEvent.change(mode, { target: { value: "replace" } });
+    expect(
+      within(drawer).getByText("Replace overrides the Agent's own system prompt with the text above."),
+    ).toBeTruthy();
+    expect(within(drawer).queryByText("Clear removes the Agent's own system prompt.")).toBeNull();
+
+    fireEvent.change(mode, { target: { value: "clear" } });
+    expect(within(drawer).getByText("Clear removes the Agent's own system prompt.")).toBeTruthy();
+    expect(
+      within(drawer).queryByText("Replace overrides the Agent's own system prompt with the text above."),
+    ).toBeNull();
+
+    fireEvent.change(mode, { target: { value: "keep" } });
+    expect(within(drawer).queryByText(/own system prompt/)).toBeNull();
+  });
+
+  it("submits the system prompt and suffix verbatim without trimming", async () => {
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "New policy" }));
+    const drawer = await screen.findByRole("dialog", { name: "New policy" });
+    fireEvent.change(within(drawer).getByLabelText("System prompt mode"), { target: { value: "append" } });
+    fireEvent.change(within(drawer).getByLabelText(/^System prompt text/), {
+      target: { value: "  Keep leading and trailing spaces.  " },
+    });
+    fireEvent.change(within(drawer).getByLabelText("User message suffix"), {
+      target: { value: "  suffix tail  " },
+    });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi
+        .mocked(api)
+        .mock.calls.find(([path, init]) => path === "/admin/agent-context/policies" && init?.method === "POST");
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+        agent: "",
+        enabled: true,
+        config: {
+          prompt: {
+            system: { mode: "append", text: "  Keep leading and trailing spaces.  " },
+            user_message_suffix: "  suffix tail  ",
+          },
+        },
+      });
+    });
+  });
+
   it("edits a policy with PUT", async () => {
     renderPage();
 

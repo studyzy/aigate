@@ -36,14 +36,13 @@ function initialForm(policy: AgentContextPolicy | null): Form {
   };
 }
 
-/** 入参：空 agent 表示全局默认；keep/clear 不提交 text，append/replace 提交去空白后的正文。 */
+/** 入参：空 agent 表示全局默认；keep/clear 不提交 text，append/replace 原样提交正文与后缀，不做 trim。 */
 function toInput(form: Form): AgentContextPolicyInput {
   const prompt: AgentContextPromptConfig = { system: { mode: form.mode } };
   if (form.mode === "append" || form.mode === "replace") {
-    prompt.system.text = form.systemText.trim();
+    prompt.system.text = form.systemText;
   }
-  const suffix = form.userMessageSuffix.trim();
-  if (suffix !== "") prompt.user_message_suffix = suffix;
+  if (form.userMessageSuffix !== "") prompt.user_message_suffix = form.userMessageSuffix;
   return { agent: form.agent.trim(), enabled: form.enabled, config: { prompt } };
 }
 
@@ -169,7 +168,7 @@ function AgentContextDrawer({ policy, onClose }: { policy: AgentContextPolicy | 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
 
   function submit() {
-    if ((form.mode === "append" || form.mode === "replace") && form.systemText.trim() === "") {
+    if ((form.mode === "append" || form.mode === "replace") && form.systemText === "") {
       setError(t("agentContext.systemTextRequired"));
       return;
     }
@@ -206,20 +205,28 @@ function AgentContextDrawer({ policy, onClose }: { policy: AgentContextPolicy | 
             ))}
           </Select>
         </Field>
+        {form.mode === "replace" || form.mode === "clear" ? (
+          <p role="note" className="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800">
+            {t(form.mode === "replace" ? "agentContext.replaceWarning" : "agentContext.clearWarning")}
+          </p>
+        ) : null}
         <Field label={t("agentContext.systemText")} hint={t("agentContext.systemTextHint")}>
           <Input value={form.systemText} onChange={(e) => set("systemText", e.target.value)} />
         </Field>
         <Field label={t("agentContext.userMessageSuffix")}>
           <Input value={form.userMessageSuffix} onChange={(e) => set("userMessageSuffix", e.target.value)} />
         </Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={form.enabled}
-            onChange={(e) => set("enabled", e.target.checked)}
-          />
-          {t("common.enabled")}
-        </label>
+        <div className="space-y-1">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              onChange={(e) => set("enabled", e.target.checked)}
+            />
+            {t("common.enabled")}
+          </label>
+          <p className="text-xs text-slate-500">{t("agentContext.enabledHint")}</p>
+        </div>
         {error ? <p className="text-sm text-red-600">{error}</p> : null}
       </div>
     </Drawer>
