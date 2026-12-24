@@ -388,5 +388,9 @@ cat credential.json | aigatectl credentials create --data -     # or read from s
   declare a second integer path parameter; any other command rejects it with exit 2.
 - `rates list` requires both `--from` and `--to`; the CLI forwards whatever is given and
   the gateway validates the currency codes (`400` on a missing or malformed pair).
+- `agent-context create` / `agent-context update` forward `--data` verbatim. The policy
+  `config` accepts optional `tools.disabled`, `mcp.disabled_servers` and `skills.disabled`
+  lists next to `prompt`; they trim tool definitions, paired history calls/results and skill
+  markup from the upstream context and never block or reject model calls.
 - 2xx response bodies are written to stdout verbatim (no parsing, reordering, or
   decoration); diagnostics for non-2xx go only to stderr.

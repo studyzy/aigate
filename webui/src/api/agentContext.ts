@@ -20,8 +20,26 @@ export interface AgentContextPromptConfig {
   user_message_suffix?: string;
 }
 
+/** 发往上游上下文中需要裁剪的工具名单。 */
+export interface AgentContextToolsConfig {
+  disabled?: string[];
+}
+
+/** 发往上游上下文中需要裁剪的 MCP 服务器名单，JSON 字段与后端 disabled_servers 一致。 */
+export interface AgentContextMCPConfig {
+  disabled_servers?: string[];
+}
+
+/** 发往上游上下文中需要裁剪的 skill 名单。 */
+export interface AgentContextSkillsConfig {
+  disabled?: string[];
+}
+
 export interface AgentContextConfig {
   prompt: AgentContextPromptConfig;
+  tools?: AgentContextToolsConfig;
+  mcp?: AgentContextMCPConfig;
+  skills?: AgentContextSkillsConfig;
 }
 
 /** DTO AgentContextPolicyResponse。 */

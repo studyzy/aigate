@@ -203,3 +203,71 @@ func TestEngineNilApplyAndIdempotentStop(t *testing.T) {
 		t.Fatal("Stop blocked or second Stop did not return")
 	}
 }
+
+// TestEngineApplyFiltersDisabledToolsAndSkills 覆盖：命中策略时 Engine.Apply
+// 会裁剪工具定义并清理 skill 内容，而不只是执行提示词改写。
+func TestEngineApplyFiltersDisabledToolsAndSkills(t *testing.T) {
+	store := newEngineTestStore(t)
+	seedEnginePolicy(t, store, "", true,
+		`{"tools":{"disabled":["exec"]},"skills":{"disabled":["alpha"]}}`)
+
+	engine := agentcontext.NewEngine(store)
+	if err := engine.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer engine.Stop()
+
+	body := map[string]any{
+		"tools": []any{
+			map[string]any{"type": "function", "function": map[string]any{"name": "exec"}},
+			map[string]any{"type": "function", "function": map[string]any{"name": "keep"}},
+		},
+		"messages": []any{
+			map[string]any{"role": "user", "content": "hello\n<available_skills>\n- `alpha`: desc\n- `beta`: desc\n</available_skills>"},
+		},
+	}
+	if !engine.Apply("codex/1.0", agentcontext.RouteChat, body) {
+		t.Fatal("Apply = false, want true")
+	}
+	got := marshalBody(t, body)
+	if strings.Contains(got, `"name":"exec"`) {
+		t.Fatalf("body = %s, disabled tool exec should be removed", got)
+	}
+	if !strings.Contains(got, `"name":"keep"`) {
+		t.Fatalf("body = %s, enabled tool keep should remain", got)
+	}
+	if strings.Contains(got, "- `alpha`") {
+		t.Fatalf("body = %s, disabled skill alpha should be removed", got)
+	}
+	if !strings.Contains(got, "- `beta`") {
+		t.Fatalf("body = %s, enabled skill beta should remain", got)
+	}
+}
+
+// TestEngineDisabledAgentPolicyBlocksToolFiltering 覆盖：专属策略 enabled=false
+// 时阻断全局策略，工具过滤不生效且 body 保持不变。
+func TestEngineDisabledAgentPolicyBlocksToolFiltering(t *testing.T) {
+	store := newEngineTestStore(t)
+	seedEnginePolicy(t, store, "", true, `{"tools":{"disabled":["exec"]}}`)
+	seedEnginePolicy(t, store, "blocked", false, `{"tools":{"disabled":["keep"]}}`)
+
+	engine := agentcontext.NewEngine(store)
+	if err := engine.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer engine.Stop()
+
+	body := map[string]any{
+		"tools": []any{
+			map[string]any{"type": "function", "function": map[string]any{"name": "exec"}},
+		},
+		"messages": engineChatBody()["messages"],
+	}
+	before := marshalBody(t, body)
+	if engine.Apply("blocked", agentcontext.RouteChat, body) {
+		t.Fatal("Apply(blocked) = true, want false")
+	}
+	if got := marshalBody(t, body); got != before {
+		t.Fatalf("body = %s, want unchanged %s", got, before)
+	}
+}

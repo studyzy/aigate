@@ -131,13 +131,22 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	// Agent 上下文提示词改写：必须在历史合并（prepareResponsesState）之前，
 	// 后缀只作用于本轮请求的 input 用户消息，不会命中和重复注入历史用户消息；
 	// instructions 位于顶层，不受历史合并影响。改写仍早于 token 压制与转发。
-	h.agentContext.Apply(agentFromContext(r.Context()), agentcontext.RouteResponses, reqBody)
+	agent := agentFromContext(r.Context())
+	h.agentContext.ApplyPrompt(agent, agentcontext.RouteResponses, reqBody)
 
 	// 3. 有状态前置：站点开关取舍 → 两者互斥 → 取父行/会话并校验归属 → 历史前置于 input。
 	//    必须早于第 4 步（见 responses_state.go 顶部注释）：拼接只动 input，不动
 	//    max_output_tokens / messages，因此不会让第 4 步的协议形态判定失效。
 	state, ok := h.prepareResponsesState(w, r, key, reqBody)
 	if !ok {
+		return
+	}
+
+	// Agent 上下文禁用裁剪：历史合并之后再裁剪，保证上一轮落库的历史里的禁用调用
+	// 也会从本次请求副本中移除；空请求保护只看裁剪结果，早于 token 压制、护栏与转发。
+	if h.agentContext.ApplyFilter(agent, agentcontext.RouteResponses, reqBody) &&
+		agentcontext.EmptyRequest(agentcontext.RouteResponses, reqBody) {
+		httpx.WriteError(w, http.StatusBadRequest, msgAgentContextEmptyRequest)
 		return
 	}
 

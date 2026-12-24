@@ -140,24 +140,49 @@ func (e *Engine) Reload(ctx context.Context) error {
 	return nil
 }
 
-// Apply 按优先级选择策略并原地改写 body；发生改写返回 true。
+// Apply 按优先级选择策略并依次执行一期提示词改写与二期禁用裁剪；任一发生改写返回 true。
 // 优先级：存在 Agent 专属行就使用它（enabled=false 即不改写，不回落）；
 // 否则使用启用的全局默认行。Agent 标识按 agentua.Parse 归一化，空串只匹配全局默认。
 //
-// 快照只读：RewritePrompt 只修改调用方本次请求的 body，快照内容保持不变。
+// 快照只读：改写只修改调用方本次请求的 body，快照内容保持不变。
 func (e *Engine) Apply(agent string, route Route, body map[string]any) bool {
-	if e == nil {
-		return false
-	}
-	snap := e.snapshot.Load()
-	if snap == nil {
-		return false
-	}
-	p := snap.policyFor(agentua.Parse(agent))
-	if p == nil || !p.enabled {
+	promptChanged := e.ApplyPrompt(agent, route, body)
+	filterChanged := e.ApplyFilter(agent, route, body)
+	return promptChanged || filterChanged
+}
+
+// ApplyPrompt 仅执行一期提示词改写（system prompt 与 user suffix）；规则同上。
+func (e *Engine) ApplyPrompt(agent string, route Route, body map[string]any) bool {
+	p := e.enabledPolicy(agent)
+	if p == nil {
 		return false
 	}
 	return RewritePrompt(route, body, p.config)
+}
+
+// ApplyFilter 仅执行二期禁用工具、MCP 服务器与 skill 的裁剪；规则同上。
+func (e *Engine) ApplyFilter(agent string, route Route, body map[string]any) bool {
+	p := e.enabledPolicy(agent)
+	if p == nil {
+		return false
+	}
+	return filterRequest(route, body, p.config)
+}
+
+// enabledPolicy 返回本次请求生效的启用策略；nil 表示不改写。
+func (e *Engine) enabledPolicy(agent string) *policy {
+	if e == nil {
+		return nil
+	}
+	snap := e.snapshot.Load()
+	if snap == nil {
+		return nil
+	}
+	p := snap.policyFor(agentua.Parse(agent))
+	if p == nil || !p.enabled {
+		return nil
+	}
+	return p
 }
 
 // policyFor 返回 Agent 应使用的策略；nil 表示不改写。

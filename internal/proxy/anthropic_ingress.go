@@ -268,9 +268,17 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Agent 上下文提示词改写：必须在转换、模型解析与护栏 pre_call 之前完成。
-	// 改写后重新序列化 rawBody，让直通上游、转换结果与护栏重建共用同一份已注入内容。
-	if h.agentContext.Apply(agentFromContext(r.Context()), agentcontext.RouteAnthropic, reqBody) {
+	// Agent 上下文改写：一期提示词注入与二期禁用裁剪必须在转换、模型解析与护栏 pre_call
+	// 之前完成；空请求保护只看裁剪结果。改写后重新序列化 rawBody，让直通上游、转换结果
+	// 与护栏重建共用同一份已处理内容。
+	agent := agentFromContext(r.Context())
+	promptChanged := h.agentContext.ApplyPrompt(agent, agentcontext.RouteAnthropic, reqBody)
+	filterChanged := h.agentContext.ApplyFilter(agent, agentcontext.RouteAnthropic, reqBody)
+	if filterChanged && agentcontext.EmptyRequest(agentcontext.RouteAnthropic, reqBody) {
+		writeAnthropicError(w, http.StatusBadRequest, kindInvalidRequestError, msgAgentContextEmptyRequest)
+		return
+	}
+	if promptChanged || filterChanged {
 		injected, err := json.Marshal(reqBody)
 		if err != nil {
 			writeAnthropicError(w, http.StatusInternalServerError, kindAPIError, msgInternalError)

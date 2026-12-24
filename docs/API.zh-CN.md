@@ -3814,7 +3814,7 @@ Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agen
 | `id` | integer | 服务端分配。 |
 | `agent` | string | 归一化后的 Agent 身份；`""` 表示全局默认策略。 |
 | `enabled` | bool | 创建时默认 `true`。 |
-| `config` | object | 规范化后的提示词配置（见下）。存储态非法时读接口退化为 `{}`。 |
+| `config` | object | 规范化后的策略配置（见下）。存储态非法时读接口退化为 `{}`。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
 
 **`config.prompt.system`**：
@@ -3827,6 +3827,26 @@ Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agen
 **`config.prompt.user_message_suffix`**：追加到最后一条 `role=user` 消息的后缀（字符串内容
 以 `\n\n` 拼接；内容分片数组追加一个 text 块）。省略或空串表示不追加。配置里的未知键一律
 拒绝（`DisallowUnknownFields`）；`{}` 可接受并归一化为 `keep`。
+
+以下三个可选名单同样严格校验：未知段与段内未知键返回 400，任一空字符串或纯空白项返回
+400；重复项在落库前去除并保持首次出现顺序，省略的段不会出现在响应中。它们只裁剪发往
+上游的上下文——网关不拦截、检查或审计模型调用，模型若在响应中伪造对已禁用工具的调用，
+网关不会拒绝。
+
+**`config.tools.disabled`**：要从上游上下文移除的工具规范名列表。精确匹配 Chat 的
+`tools[].function.name` 与旧式 `functions[].name`、Anthropic 的 `tools[].name`、Responses
+的 `function` / `custom` 工具名（带 `namespace` 的 Responses 工具按 `namespace + "__" + name`
+匹配）。命中的工具定义及历史中成对的调用/结果一并移除，指向被禁用工具的 `tool_choice` /
+`function_call` 也会被删除。
+
+**`config.mcp.disabled_servers`**：要从上游上下文移除的 MCP 服务器名列表。精确匹配扁平工具名
+`mcp__<server>__*`、Responses 的 namespace `mcp__<server>`，以及 `type: "mcp"` 工具的
+`server_label`；命中的工具定义与历史项一并移除。
+
+**`config.skills.disabled`**：要清理的 skill 名列表。只清理可安全定位的标记：
+`<available_skills>` 内的目录行（``- `name`: description``）或 `<skill>...<name>name</name>...</skill>`
+元素，以及完整的 `<skill_content name="name">...</skill_content>` 块；普通文字提及或格式不
+完整的标记原样保留。清理后变空的文本块、消息或工具结果连同配对调用一起移除。
 
 #### GET /admin/agent-context/policies
 

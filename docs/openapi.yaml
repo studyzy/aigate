@@ -10754,10 +10754,66 @@ components:
     AgentContextPolicyConfig:
       type: object
       description: |
-        提示词配置。严格解析，未知字段一律拒绝；存储态非法时读接口退化为 `{}`。
+        策略配置：提示词改写与工具/MCP/Skill 禁用名单。严格解析，未知段与未知字段一律拒绝，
+        名单中的空字符串也返回 400；三个名单落库前去重并保持首次出现顺序，省略的段不会
+        出现在响应中；存储态非法时读接口退化为 `{}`。禁用裁剪只作用于本次发往上游的请求
+        上下文，不拦截或审计模型调用本身——被禁用的工具定义、对应历史调用与 skill 内容
+        会被移除，模型若在上下文中伪造相关调用也不会被网关拒绝。
       properties:
         prompt:
           $ref: '#/components/schemas/AgentContextPrompt'
+        tools:
+          $ref: '#/components/schemas/AgentContextTools'
+        mcp:
+          $ref: '#/components/schemas/AgentContextMCP'
+        skills:
+          $ref: '#/components/schemas/AgentContextSkills'
+      additionalProperties: false
+
+    AgentContextTools:
+      type: object
+      description: |
+        `tools` 禁用名单。`disabled` 按工具规范名精确匹配：Chat 命中
+        `tools[].function.name` 与旧式 `functions[].name`；Anthropic 命中 `tools[].name`；
+        Responses 命中 `function` / `custom` 工具的 `name`，带 `namespace` 的工具按
+        `namespace + "__" + name` 匹配。命中后从
+        上下文移除工具定义及历史中成对的调用与结果，并移除指向被禁用工具的 `tool_choice`
+        或 `function_call`；只裁剪上下文，不拦截调用。
+      properties:
+        disabled:
+          type: array
+          items:
+            type: string
+          description: 禁用的工具规范名列表；去重保序，空字符串或纯空白项返回 400
+      additionalProperties: false
+
+    AgentContextMCP:
+      type: object
+      description: |
+        `mcp` 禁用名单。`disabled_servers` 按 MCP 服务器名精确匹配：命中扁平工具名
+        `mcp__<server>__*`、Responses namespace `mcp__<server>`，以及 `type: "mcp"` 工具的
+        `server_label`；对应工具定义与历史项会从上下文中移除。只裁剪上下文，不拦截调用。
+      properties:
+        disabled_servers:
+          type: array
+          items:
+            type: string
+          description: 禁用的 MCP 服务器名列表；去重保序，空字符串或纯空白项返回 400
+      additionalProperties: false
+
+    AgentContextSkills:
+      type: object
+      description: |
+        `skills` 禁用名单。`disabled` 按 skill 名精确匹配，只清理两种可定位的标记：
+        `<available_skills>` 内的目录行 ``- `name`: description`` 或 `<skill>...<name>name</name>...</skill>`
+        元素，以及完整的 `<skill_content name="name">...</skill_content>` 块；普通文字提及或
+        无法安全定位的标记原样保留。清理后变空的文本块、消息或工具结果连同配对调用一起移除。
+      properties:
+        disabled:
+          type: array
+          items:
+            type: string
+          description: 禁用的 skill 名列表；去重保序，空字符串或纯空白项返回 400
       additionalProperties: false
 
     AgentContextPolicyInput:
