@@ -343,7 +343,7 @@ func (h *Handler) runResponseBackgroundConversion(
 	}
 	// 归一化先于 items 快照：持久化的 output item id 与回包保持一致。
 	normalizeResponsesResponse(resp, bg.meta)
-	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.state.history, bg.reqBody, responsesOutputItems(resp)))
+	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, responsesOutputItems(resp)))
 	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(resp), "", items, marshalJSONOrEmpty(resp))
 }
 
@@ -428,7 +428,7 @@ func (h *Handler) runResponseBackgroundStream(
 		return
 	}
 	normalizeResponsesResponse(resp, bg.meta)
-	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.state.history, bg.reqBody, responsesOutputItems(resp)))
+	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, responsesOutputItems(resp)))
 	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(resp), "", items, marshalJSONOrEmpty(resp))
 }
 
@@ -508,7 +508,7 @@ func (h *Handler) runResponseBackgroundPassthrough(
 			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.meta, msgResponsesInvalidUpstream))
 		return
 	}
-	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.state.history, bg.reqBody, responsesOutputItems(parsed)))
+	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, responsesOutputItems(parsed)))
 	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(parsed), "", items, rewritten)
 }
 

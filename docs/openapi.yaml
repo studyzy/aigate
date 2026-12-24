@@ -531,12 +531,14 @@ paths:
           description: |
             Quota exceeded (status from `-quota-exceeded-status`, default 429) or rate limited
             (always 429, independent of `-quota-exceeded-status`). RPM/TPM buckets cover the
-            Org → Group → User/Project → Key hierarchy, key × downstream service model, and the
-            selected upstream model (fixed 60-second window); concurrency caps
-            (`max_parallel_requests` at Org/Group/User/Key) reject with `Max parallel requests
-            exceeded`. Messages are `Org rate limit exceeded (rpm|tpm)`,
-            `Group rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`,
-            `Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)`,
+            Org, effective User/Project and Key tiers (group RPM/TPM/concurrency caps are
+            member-default caps inherited along the active ancestor chain and become the
+            effective cap of the User bucket, or of the Key bucket when the key has no owner
+            user record), key × downstream service model, and the selected upstream model
+            (fixed 60-second window); concurrency caps (`max_parallel_requests`) reject with
+            `Max parallel requests exceeded`. Messages are `Org rate limit exceeded (rpm|tpm)`,
+            `User rate limit exceeded (rpm|tpm)`, `Key rate limit exceeded (rpm|tpm)`,
+            `Key model rate limit exceeded (rpm|tpm)`,
             `Upstream model rate limit exceeded` and `Max parallel requests exceeded`.
             Both cases set `Retry-After` (seconds, minimum 1); no `X-RateLimit-*` headers.
           headers:
@@ -572,8 +574,9 @@ paths:
         - 只接受 `openai-embeddings` 模型；chat/决策模型在该入口的候选集里被协议族过滤，返回
           `400 no available upstream model for this model`，不会到达上游。
         - 响应状态码透传；仅 2xx 响应体会把顶层 `model` 回显为下游名，非 2xx 的上游错误体逐字透传。
-        - 与 `/v1/chat/completions` 同一套限流桶（Org → Group → User/Project → Key 层级、密钥 ×
-          下游模型、选中的上游模型，以及各层并发上限）；
+        - 与 `/v1/chat/completions` 同一套限流桶（Org、有效用户/项目、密钥层级、密钥 ×
+          下游模型、选中的上游模型，以及各层并发上限；分组限流与并发上限是沿活跃组树继承的
+          成员默认上限）；
           嵌入请求没有输出 token，TPM 预留只按估算输入（不叠加默认输出预留）。
         - 支持 fallback（只保留嵌入协议族的候选）与熔断；不支持流式。
         - `billing_mode=input_only` 为嵌入模型默认；200 时用量记 `completion_tokens=0`、
@@ -618,8 +621,9 @@ paths:
         - **响应**：`Content-Type: application/json`，状态码透传，**响应体原样逐字节写回**
           （不回显 `model`、不重编码 `data[].b64_json`、不 `sanitizeUsage`）；非 2xx 的上游
           错误体原样透传。
-        - **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（Org → Group →
-          User/Project → Key 层级、密钥 × 下游模型、选中的上游模型，以及各层并发上限）；
+        - **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（Org、有效用户/项目、
+          密钥层级、密钥 × 下游模型、选中的上游模型，以及各层并发上限；分组限流与并发上限是沿
+          活跃组树继承的成员默认上限）；
           生图请求没有输出 token，TPM 预留只按 `prompt`
           估算输入（UTF-8 字符数 / 4，向上取整，至少 1），不叠加默认输出预留；fallback 候选
           只保留 `openai-images` 协议族。
@@ -678,8 +682,9 @@ paths:
           是否为空（空 `results` 的 2xx 也透传；该判定只属于连通性探测）。
         - **协议守卫**：只接受 `cohere-rerank` 模型；chat / 决策 / 嵌入 / 生图模型在该入口的候选集
           里被协议族过滤，返回 `400 no available upstream model for this model`，不会到达上游。
-        - **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（Org → Group →
-          User/Project → Key 层级、密钥 × 下游模型、选中的上游模型，以及各层并发上限）；
+        - **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（Org、有效用户/项目、
+          密钥层级、密钥 × 下游模型、选中的上游模型，以及各层并发上限；分组限流与并发上限是沿
+          活跃组树继承的成员默认上限）；
           重排请求没有输出 token，TPM 预留只按 `query` + `documents`
           文本估算（字符串文档取自身、对象文档只取 `text`，UTF-8 字符数 / 4，向上取整，至少 1；
           不叠加默认输出预留）；fallback 候选只保留 `cohere-rerank` 协议族。
@@ -841,7 +846,7 @@ paths:
           （`message_start` → `content_block_start` → `content_block_delta`* → `content_block_stop` → `message_delta` → `message_stop`）。
         - `anthropic-messages`：仅替换 `model` 与施加密钥 `max_tokens` 上限，其余字段与上游响应（含 SSE）原样直通。
 
-        复用四级配额（Org → 模型日配额 → Group → User/Project → Key），并接入层级限流与并发上限；
+        复用配额链（Org → 模型日配额 → Group 祖先链 → User/Project → Key），并接入层级限流与并发上限；
         超限返回 429 + `Retry-After`（配额拒绝的状态码由 `-quota-exceeded-status` 配置，限流恒为 429；
         错误信封为 `rate_limit_error`），且不访问上游。
       security:
@@ -874,11 +879,12 @@ paths:
           description: |
             Quota exceeded (status from `-quota-exceeded-status`, default 429) or rate limited
             (always 429, independent of `-quota-exceeded-status`). Both use the Anthropic
-            `rate_limit_error` envelope; rate limiting applies the same Org → Group →
-            User/Project → Key hierarchy, key × downstream service model, and selected upstream
-            model buckets plus concurrency caps (`max_parallel_requests` at Org/Group/User/Key).
+            `rate_limit_error` envelope; rate limiting applies the same Org, effective
+            User/Project and Key tiers (group caps inherited along the active group tree),
+            key × downstream service model, and selected upstream model buckets plus
+            concurrency caps (`max_parallel_requests`).
             Messages are `Org rate limit exceeded (rpm|tpm)`,
-            `Group rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`,
+            `User rate limit exceeded (rpm|tpm)`,
             `Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)`,
             `Upstream model rate limit exceeded` and `Max parallel requests exceeded`.
             `Retry-After` (seconds, minimum 1) is set; no `X-RateLimit-*` headers.
@@ -969,10 +975,11 @@ paths:
           description: |
             Quota exceeded (status from `-quota-exceeded-status`, default 429) or rate limited
             (always 429, independent of `-quota-exceeded-status`). Rate limiting uses a fixed
-            60-second window and covers the Org → Group → User/Project → Key hierarchy,
-            key × downstream service model, and the selected upstream model buckets plus
-            concurrency caps (`max_parallel_requests` at Org/Group/User/Key). Messages are
-            `Org rate limit exceeded (rpm|tpm)`, `Group rate limit exceeded (rpm|tpm)`,
+            60-second window and covers the Org, effective User/Project and Key tiers (group
+            caps inherited along the active group tree), key × downstream service model, and
+            the selected upstream model buckets plus concurrency caps
+            (`max_parallel_requests`). Messages are
+            `Org rate limit exceeded (rpm|tpm)`,
             `User rate limit exceeded (rpm|tpm)`, `Key rate limit exceeded (rpm|tpm)`,
             `Key model rate limit exceeded (rpm|tpm)`, `Upstream model rate limit exceeded`
             and `Max parallel requests exceeded`.
@@ -3451,7 +3458,7 @@ paths:
     delete:
       tags: [admin]
       summary: 删除分组
-      description: 仅删除分组本身，不级联用户/密钥；悬空引用按「分组不存在」回退站点默认规则。
+      description: 分组仍有活跃子分组时返回 400 `group has child groups`；仅删除分组本身，不级联用户/密钥；悬空引用按「分组不存在」回退站点默认规则。
       security:
         - bearerAuth: []
       responses:
@@ -3470,6 +3477,36 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /admin/user-groups/{id}/quota:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    get:
+      tags: [admin]
+      summary: 查询分组共享预算规则实时用量
+      description: |
+        按该分组自身 `global_token_quota_rules` 逐条返回规则窗口视图，用量取自该组整棵子树
+        （含自身与全部后代）的实时 `llm_usage_logs` 聚合。未配置共享预算或规则为空数组时
+        `usages` 返回空数组。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 分组配额规则用量
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupQuotaView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/usage/summary:
     get:
       tags: [admin]
@@ -3485,6 +3522,7 @@ paths:
         - $ref: '#/components/parameters/EndDate'
         - $ref: '#/components/parameters/FilterUserID'
         - $ref: '#/components/parameters/FilterGroupID'
+        - $ref: '#/components/parameters/IncludeDescendants'
         - $ref: '#/components/parameters/FilterAPIKeyID'
         - $ref: '#/components/parameters/FilterProviderModelID'
         - $ref: '#/components/parameters/FilterServiceModelID'
@@ -3664,6 +3702,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UsageDashboardResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/usage/group-tree:
+    get:
+      tags: [admin]
+      summary: 分组树用量报表
+      description: |
+        返回全部活跃分组（按 id 升序、零值补齐）及各自的自身用量（`direct`）与子树用量
+        （`subtree`，含自身与全部后代，包含已软删除后代的用量）。未分组（`group_id=0`）流量
+        不进入结果。数据取自 `daily_usage_groups` 异步日汇总，口径与用量看板一致；`start`/`end`
+        按业务时区解释，`end` 含当天，都不传则不限制日期区间。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+      responses:
+        '200':
+          description: 分组树用量（无数据时各组指标为零、`coverage_start` 为 `null`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupTreeUsageResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4914,6 +4982,17 @@ components:
       schema:
         type: integer
         format: uint
+    IncludeDescendants:
+      name: include_descendants
+      in: query
+      required: false
+      description: |
+        仅配合 `group_id` 使用：为 `true` 时按该分组整棵子树（含自身与全部后代）的用量过滤，
+        缺省 / `false` 保持仅按 `group_id` 单组过滤。为真却缺少 `group_id` 返回
+        400 `include_descendants requires group_id`；非布尔值返回 400 `invalid include_descendants`。
+      schema:
+        type: boolean
+        default: false
     FilterAPIKeyID:
       name: api_key_id
       in: query
@@ -7806,6 +7885,10 @@ components:
           format: uint
         name:
           type: string
+        parent_group_id:
+          type: integer
+          format: uint
+          description: 父分组 ID；`0` 表示根分组。分组树为邻接表，写入时保证无环。
         token_quota_rules:
           type: string
           description: |
@@ -7825,37 +7908,40 @@ components:
               `limit` 是结算币种的**整单位金额**，上限 `9,223,372,036`。
 
             写入时 `unit=token`（含空串）会被规范化为省略该键，故存量规则文本逐字节不变。
-            配额按「Org（`settings.global_token_quota_rules`）→ 模型日配额 → Group
-            （本对象的 `global_token_quota_rules` 组共享预算）→ User/Project（用户个人规则，
-            未配置时回退本字段 → 站点默认）→ Key」逐级 AND 检查。429 响应的 `unit` / `currency`
+            配额按「Org（`settings.global_token_quota_rules`）→ 模型日配额 → Group 活跃祖先链
+            （本对象的 `global_token_quota_rules` 组共享预算，逐层按子树用量判定）→ User/Project
+            （用户个人规则，未配置时沿分组祖先链向上取第一个已配置的本字段 → 站点默认）→ Key」
+            逐级 AND 检查。429 响应的 `unit` / `currency`
             告诉你本次拒绝的口径。
         global_token_quota_rules:
           type: string
           description: |
             组共享预算规则 JSON 文本：空串或非法 JSON 表示未配置，`"[]"` 表示显式不限，否则按
-            该组用量（密钥绑定的分组快照）计量。与 Org 规则叠加生效，不再覆盖或回退 Org 规则。
+            该组整棵子树（含自身与全部后代）的用量计量，并沿密钥所属分组的活跃祖先链从根到叶
+            逐层判定。与 Org 规则叠加生效，不再覆盖或回退 Org 规则。
         rpm_limit:
           type: integer
           minimum: 0
           default: 0
-          description: 组整体每分钟请求数上限；`0` = 不限。
+          description: 组内成员默认每分钟请求数上限：沿活跃祖先链（含自身）取非零最小值，
+            作为用户桶的有效上限；密钥没有所属用户时兜底为密钥桶的有效上限。`0` = 不限。
         tpm_limit:
           type: integer
           minimum: 0
           default: 0
-          description: 组整体每分钟 token 上限；`0` = 不限。
+          description: 组内成员默认每分钟 token 上限，继承规则同 `rpm_limit`；`0` = 不限。
         max_parallel_requests:
           type: integer
           minimum: 0
           default: 0
-          description: 组最大并发请求数；`0` = 不限。
+          description: 组内成员默认最大并发请求数，继承规则同 `rpm_limit`；`0` = 不限。
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
-      required: [id, name, token_quota_rules, global_token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, created_at, updated_at]
+      required: [id, name, parent_group_id, token_quota_rules, global_token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, created_at, updated_at]
 
     GroupList:
       type: object
@@ -7871,6 +7957,11 @@ components:
       properties:
         name:
           type: string
+        parent_group_id:
+          type: integer
+          minimum: 0
+          default: 0
+          description: 父分组 ID；缺省 `0` 表示根分组。父分组不存在或已软删除返回 400。
         token_quota_rules:
           type: string
           description: 组内成员默认预算规则；非空时必须是合法规则 JSON 数组
@@ -7881,23 +7972,27 @@ components:
           type: integer
           minimum: 0
           default: 0
-          description: 组整体每分钟请求数上限；`0` = 不限；负值返回 400。
+          description: 组内成员默认每分钟请求数上限（继承规则见 Group）；`0` = 不限；负值返回 400。
         tpm_limit:
           type: integer
           minimum: 0
           default: 0
-          description: 组整体每分钟 token 上限；`0` = 不限；负值返回 400。
+          description: 组内成员默认每分钟 token 上限；`0` = 不限；负值返回 400。
         max_parallel_requests:
           type: integer
           minimum: 0
           default: 0
-          description: 组最大并发请求数；`0` = 不限；负值返回 400。
+          description: 组内成员默认最大并发请求数；`0` = 不限；负值返回 400。
 
     GroupUpdateRequest:
       type: object
       properties:
         name:
           type: string
+        parent_group_id:
+          type: integer
+          minimum: 0
+          description: 父分组 ID；省略保持原值，显式 `0` 升为根分组。父分组不存在、为自身或为自身后代返回 400。
         token_quota_rules:
           type: string
         global_token_quota_rules:
@@ -7906,15 +8001,15 @@ components:
         rpm_limit:
           type: integer
           minimum: 0
-          description: 组整体每分钟请求数上限；`0` = 不限；负值返回 400。
+          description: 组内成员默认每分钟请求数上限；`0` = 不限；负值返回 400。
         tpm_limit:
           type: integer
           minimum: 0
-          description: 组整体每分钟 token 上限；`0` = 不限；负值返回 400。
+          description: 组内成员默认每分钟 token 上限；`0` = 不限；负值返回 400。
         max_parallel_requests:
           type: integer
           minimum: 0
-          description: 组最大并发请求数；`0` = 不限；负值返回 400。
+          description: 组内成员默认最大并发请求数；`0` = 不限；负值返回 400。
 
     Settings:
       type: object
@@ -8304,6 +8399,79 @@ components:
         totals:
           $ref: '#/components/schemas/UsageDashboardTotals'
       required: [group_by, platform_currency, row_count, coverage_start, rows, totals]
+
+    GroupTreeUsageMetrics:
+      type: object
+      description: 分组用量指标（请求与 token 计数；金额为平台结算币种纳元的十进制字符串）。
+      properties:
+        request_count:
+          type: integer
+          format: int64
+        success_count:
+          type: integer
+          format: int64
+        failure_count:
+          type: integer
+          format: int64
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        prompt_cache_read_tokens:
+          type: integer
+          format: int64
+        prompt_cache_write_tokens:
+          type: integer
+          format: int64
+        latency_sum_ms:
+          type: integer
+          format: int64
+        timed_requests:
+          type: integer
+          format: int64
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 平台结算币种金额（纳元，十进制字符串）
+
+    GroupTreeGroup:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: uint
+        name:
+          type: string
+        parent_group_id:
+          type: integer
+          format: uint
+          description: 父分组 ID；`0` 表示根分组
+        direct:
+          $ref: '#/components/schemas/GroupTreeUsageMetrics'
+        subtree:
+          $ref: '#/components/schemas/GroupTreeUsageMetrics'
+      required: [id, name, parent_group_id, direct, subtree]
+
+    GroupTreeUsageResponse:
+      type: object
+      properties:
+        platform_currency:
+          type: string
+          description: 结算币种（取自 `settings.platform_currency`）
+        coverage_start:
+          type: string
+          nullable: true
+          description: 过滤区间内日汇总表的最早日期（`YYYY-MM-DD`），无数据为 `null`
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupTreeGroup'
+      required: [platform_currency, coverage_start, groups]
 
     # ------------------------------------------------------------------
     # 管理面：请求日志
@@ -9444,6 +9612,18 @@ components:
           items:
             $ref: '#/components/schemas/RuleUsage'
       required: [user_id, usages]
+
+    GroupQuotaView:
+      type: object
+      properties:
+        group_id:
+          type: integer
+          format: uint
+        usages:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleUsage'
+      required: [group_id, usages]
 
     # ------------------------------------------------------------------
     # 存量导入

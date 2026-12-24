@@ -14,6 +14,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -27,10 +28,11 @@ import (
 type groupResponse struct {
 	ID              uint   `json:"id"`
 	Name            string `json:"name"`
+	ParentGroupID   uint   `json:"parent_group_id"`
 	TokenQuotaRules string `json:"token_quota_rules"`
-	// GlobalTokenQuotaRules 组级全局配额规则：空串 = 未配置（回退站点规则）；"[]" = 显式不限。
+	// GlobalTokenQuotaRules 组共享预算规则（按该组及其后代子树用量计量）：空串/非法 JSON = 未配置；"[]" = 显式不限。
 	GlobalTokenQuotaRules string `json:"global_token_quota_rules"`
-	// RPMLimit / TPMLimit / MaxParallelRequests 组整体限流与并发上限，0 = 不限。
+	// RPMLimit / TPMLimit / MaxParallelRequests 成员默认限流与并发上限，沿活跃祖先链取非零最小值继承；0 = 不限。
 	RPMLimit            int       `json:"rpm_limit"`
 	TPMLimit            int       `json:"tpm_limit"`
 	MaxParallelRequests int       `json:"max_parallel_requests"`
@@ -41,6 +43,7 @@ type groupResponse struct {
 // groupCreateRequest 是创建请求；token_quota_rules 省略或空串表示未配置。
 type groupCreateRequest struct {
 	Name                  string  `json:"name"`
+	ParentGroupID         uint    `json:"parent_group_id"`
 	TokenQuotaRules       *string `json:"token_quota_rules"`
 	GlobalTokenQuotaRules *string `json:"global_token_quota_rules"`
 	RPMLimit              int     `json:"rpm_limit"`
@@ -51,6 +54,7 @@ type groupCreateRequest struct {
 // groupUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
 type groupUpdateRequest struct {
 	Name                  *string `json:"name"`
+	ParentGroupID         *uint   `json:"parent_group_id"`
 	TokenQuotaRules       *string `json:"token_quota_rules"`
 	GlobalTokenQuotaRules *string `json:"global_token_quota_rules"`
 	RPMLimit              *int    `json:"rpm_limit"`
@@ -97,6 +101,7 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 		}
 		g := &model.Group{
 			Name:                  req.Name,
+			ParentGroupID:         req.ParentGroupID,
 			TokenQuotaRules:       rules,
 			GlobalTokenQuotaRules: globalRules,
 			RPMLimit:              req.RPMLimit,
@@ -104,11 +109,12 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 			MaxParallelRequests:   req.MaxParallelRequests,
 		}
 		if err := store.CreateGroup(r.Context(), g); err != nil {
-			writeInternalError(w, err)
+			writeGroupMutationError(w, err)
 			return
 		}
 		setAudit(r, auditActionCreate, auditResourceUserGroup, g.ID, g.Name,
 			auditChange{Field: "name", Before: nil, After: g.Name},
+			auditChange{Field: "parent_group_id", Before: nil, After: g.ParentGroupID},
 			auditChange{Field: "token_quota_rules", Before: nil, After: g.TokenQuotaRules},
 			auditChange{Field: "global_token_quota_rules", Before: nil, After: g.GlobalTokenQuotaRules},
 			auditChange{Field: "rpm_limit", Before: nil, After: g.RPMLimit},
@@ -171,6 +177,9 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 		if req.Name != nil {
 			fields["name"] = *req.Name
 		}
+		if req.ParentGroupID != nil {
+			fields["parent_group_id"] = *req.ParentGroupID
+		}
 		if req.TokenQuotaRules != nil {
 			normalized, err := normalizeGroupRules(*req.TokenQuotaRules)
 			if err != nil {
@@ -210,7 +219,11 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 		}
 		g, err := store.UpdateGroup(r.Context(), id, fields)
 		if err != nil {
-			writeLookupError(w, err, "group")
+			if isGroupWriteError(err) {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			} else {
+				writeLookupError(w, err, "group")
+			}
 			return
 		}
 		setAudit(r, auditActionUpdate, auditResourceUserGroup, g.ID, g.Name,
@@ -234,7 +247,7 @@ func handleDeleteGroup(store *model.Store) http.HandlerFunc {
 			return
 		}
 		if err := store.DeleteGroup(r.Context(), id); err != nil {
-			writeInternalError(w, err)
+			writeGroupMutationError(w, err)
 			return
 		}
 		setAudit(r, auditActionDelete, auditResourceUserGroup, target.ID, target.Name)
@@ -247,6 +260,7 @@ func toGroupResponse(g *model.Group) groupResponse {
 	return groupResponse{
 		ID:                    g.ID,
 		Name:                  g.Name,
+		ParentGroupID:         g.ParentGroupID,
 		TokenQuotaRules:       g.TokenQuotaRules,
 		GlobalTokenQuotaRules: g.GlobalTokenQuotaRules,
 		RPMLimit:              g.RPMLimit,
@@ -255,6 +269,23 @@ func toGroupResponse(g *model.Group) groupResponse {
 		CreatedAt:             g.CreatedAt,
 		UpdatedAt:             g.UpdatedAt,
 	}
+}
+
+// isGroupWriteError 判断是否为分组树写校验的哨兵错误（映射 400 + 英文原文）。
+func isGroupWriteError(err error) bool {
+	return errors.Is(err, model.ErrGroupParentNotFound) ||
+		errors.Is(err, model.ErrGroupParentSelf) ||
+		errors.Is(err, model.ErrGroupParentDescendant) ||
+		errors.Is(err, model.ErrGroupHasChildren)
+}
+
+// writeGroupMutationError 把分组写操作错误映射为响应：树校验哨兵 → 400 原文；其余 → 500 通用错误。
+func writeGroupMutationError(w http.ResponseWriter, err error) {
+	if isGroupWriteError(err) {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeInternalError(w, err)
 }
 
 // normalizeGroupRules 规范化分组策略文本：
@@ -272,6 +303,13 @@ func groupAuditChanges(before, after *model.Group, fields map[string]any) []audi
 	changes := make([]auditChange, 0, len(fields))
 	if _, ok := fields["name"]; ok && before.Name != after.Name {
 		changes = append(changes, auditChange{Field: "name", Before: before.Name, After: after.Name})
+	}
+	if _, ok := fields["parent_group_id"]; ok && before.ParentGroupID != after.ParentGroupID {
+		changes = append(changes, auditChange{
+			Field:  "parent_group_id",
+			Before: before.ParentGroupID,
+			After:  after.ParentGroupID,
+		})
 	}
 	if _, ok := fields["token_quota_rules"]; ok && before.TokenQuotaRules != after.TokenQuotaRules {
 		changes = append(changes, auditChange{

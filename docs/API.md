@@ -256,7 +256,7 @@ The response uses `Content-Type: text/event-stream` with `Cache-Control: no-cach
 | 400 | `routing loop detected` | A `down` candidate re-enters a router already on the current resolution path. |
 | 400 | `routing depth limit exceeded` | Recursive resolution exceeds 4 nested levels under the requested router. |
 | 429 / 403 | `Global token quota exceeded` / `Group token quota exceeded` / `Model daily token quota exceeded` / `User token quota exceeded` / `Key token quota exceeded` | A quota check rejected the request. The status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body also names the measurement: `unit` (`token` or `cost`) and, for cost rules, `currency` — see §3.10. |
-| 429 | `Org rate limit exceeded (rpm\|tpm)` / `Group rate limit exceeded (rpm\|tpm)` / `User rate limit exceeded (rpm\|tpm)` / `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` / `Max parallel requests exceeded` | A rate or concurrency bucket is full. Always `429` with `Retry-After` (seconds, ≥ 1; `1` for concurrency rejections), unrelated to `-quota-exceeded-status`; see "429 rate limiting" below. |
+| 429 | `Org rate limit exceeded (rpm\|tpm)` / `User rate limit exceeded (rpm\|tpm)` / `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` / `Max parallel requests exceeded` | A rate or concurrency bucket is full. Always `429` with `Retry-After` (seconds, ≥ 1; `1` for concurrency rejections), unrelated to `-quota-exceeded-status`; see "429 rate limiting" below. |
 | 500 | `internal server error` | Failed to resolve the model (database error), or every candidate's credential is missing/disabled/undecryptable. |
 | 500 | `streaming not supported by server` | `stream: true` but the server cannot flush the response. |
 | 502 | `failed to connect to LLM backend` | Non-streaming: DNS/connect/TLS/timeout failure reaching the upstream. Details (including upstream addresses) are logged server-side only. |
@@ -266,12 +266,15 @@ The response uses `Content-Type: text/event-stream` with `Cache-Control: no-cach
 This ingress (like `/v1/messages` and `/v1/responses`) is rate limited by independent fixed
 **60 s** RPM/TPM buckets (TTL-driven; Redis keys are prefixed `aigate:rl:`), so a burst at a
 window boundary is possible. The buckets cover the Org tier (`settings.global_rpm_limit` /
-`global_tpm_limit`), groups (`user_groups.rpm_limit` / `tpm_limit`), users/projects
-(`users.rpm_limit` / `tpm_limit`), keys (`api_keys.rpm_limit` / `tpm_limit`), the key ×
-downstream service model (`model_rpm_limit` / `model_tpm_limit` on the key), and the selected
-upstream provider model (`ai_model.rpm_limit` / `tpm_limit` on the selected `up` row).
-`0` = unlimited. Concurrency is capped separately by `max_parallel_requests` at the Org
-(`settings.global_max_parallel_requests`), group, user/project, and key levels: a slot is
+`global_tpm_limit`), the effective user/project tier (`users.rpm_limit` / `tpm_limit`), keys
+(`api_keys.rpm_limit` / `tpm_limit`), the key × downstream service model
+(`model_rpm_limit` / `model_tpm_limit` on the key), and the selected upstream provider model
+(`ai_model.rpm_limit` / `tpm_limit` on the selected `up` row). `0` = unlimited. Group
+`rpm_limit` / `tpm_limit` / `max_parallel_requests` are member default caps: the non-zero minimum
+along the key group's active ancestor chain (including the group itself) becomes the effective
+cap of the key's owner user bucket; when the key has no owner user record it falls back to the
+key bucket. Concurrency is capped separately by `max_parallel_requests` at the Org
+(`settings.global_max_parallel_requests`), effective user/project, and key levels: a slot is
 acquired at admission and held until the request finishes (including the end of a stream; a
 `/v1/responses` request with `background: true` holds its slot until the background job finishes
 and settles). Parallel leases have a 60 s TTL refreshed while the request is in flight.
@@ -285,8 +288,8 @@ A rate-limited request **always** returns `429` with `Retry-After` in seconds (�
 of `-quota-exceeded-status` (that flag only governs usage-quota rejections). Here the body is the
 OpenAI-style error envelope; `/v1/responses` uses the official Responses error envelope (see §2)
 and `/v1/messages` uses the Anthropic `rate_limit_error` envelope, all also with `Retry-After`.
-Messages are `Org rate limit exceeded (rpm|tpm)`, `Group rate limit exceeded (rpm|tpm)`,
-`User rate limit exceeded (rpm|tpm)`, `Key rate limit exceeded (rpm|tpm)`,
+Messages are `Org rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`,
+`Key rate limit exceeded (rpm|tpm)`,
 `Key model rate limit exceeded (rpm|tpm)`, `Upstream model rate limit exceeded` and
 `Max parallel requests exceeded`. No `X-RateLimit-*` headers are returned and no new webhook
 event types are emitted.
@@ -303,19 +306,21 @@ plane and `GET /v1/models` are **not** rate limited.
 
 #### Hierarchy budgets and rate limits
 
-Usage quotas are enforced as a four-level AND chain; the first exceeded level rejects the
-request (status from `-quota-exceeded-status`, default `429`, with `Retry-After`):
+Usage quotas are enforced as a chain (Org → model daily → group ancestor chain → user/project →
+key); the first exceeded level rejects the request (status from `-quota-exceeded-status`,
+default `429`, with `Retry-After`):
 
 1. **Org** — `settings.global_token_quota_rules` against site-wide usage.
 2. **Model daily** — `ai_model.quota_day` for the routed upstream model.
-3. **Group** — `user_groups.global_token_quota_rules` against that group's usage. The group is
-   the key's group snapshot (`api_keys.group_id`), so existing keys keep their group rules when
-   a user is moved. Group rules are **added on top of** Org rules rather than replacing them;
-   `"[]"` means explicitly unlimited, and empty or invalid rule JSON means no group rule.
+3. **Group ancestor chain** — `user_groups.global_token_quota_rules` is evaluated along the active
+   ancestor chain of the key's group snapshot (`api_keys.group_id`), from root to leaf; each
+   layer is counted against that ancestor's whole subtree (the group plus all descendants,
+   including soft-deleted descendants). Unconfigured layers and `"[]"` are skipped. Group rules
+   are **added on top of** Org rules rather than replacing them.
 4. **User / Project** — `users.token_quota_rules` against usage summed over all keys owned by
-   the user. Resolution falls back from personal rules to the group's member default rules
-   (`user_groups.token_quota_rules`) and then to `settings.default_token_quota_rules`; `"[]"`
-   stops the fallback with no limit.
+   the user. Resolution falls back from personal rules to the first configured member default
+   rule (`user_groups.token_quota_rules`) walking up the group ancestor chain, then to
+   `settings.default_token_quota_rules`; `"[]"` stops the fallback with no limit.
 5. **Key** — `api_keys.token_quota_rules`.
 
 Every rule supports an optional integer `soft_limit` (`>= 0`; when `limit >= 0` it must be
@@ -402,21 +407,22 @@ All errors use the Anthropic envelope:
 #### 429 rate limiting
 
 The same 60 s fixed-window limiter as `/v1/chat/completions` applies (see its "429 rate limiting"
-note): independent Org → Group → User/Project → Key RPM/TPM buckets, key × downstream service
-model, and the selected upstream provider model — with `0` = unlimited — plus
-`max_parallel_requests` concurrency caps at the Org, group, user/project, and key levels.
+note): independent Org, effective User/Project and Key RPM/TPM buckets (group caps are inherited
+along the active group tree as member default caps), key × downstream service model, and the
+selected upstream provider model — with `0` = unlimited — plus `max_parallel_requests`
+concurrency caps at the Org, effective user/project, and key levels.
 Rate and concurrency limiting is **always** `429` with `Retry-After` (seconds, ≥ 1; `1` for
 concurrency rejections), unrelated to `-quota-exceeded-status`; on this ingress the body is the
 Anthropic `{"type": "error", "error": {"type": "rate_limit_error", "message": "…"}}` envelope,
 while chat uses the OpenAI-style error body and `/v1/responses` the official Responses error
 envelope. The messages include `Org rate limit exceeded (rpm|tpm)`,
-`Group rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`,
+`User rate limit exceeded (rpm|tpm)`,
 `Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)`,
 `Upstream model rate limit exceeded` and `Max parallel requests exceeded`. No `X-RateLimit-*`
 headers, no new webhook events.
 
 An upstream whose bucket is full is skipped for the next candidate; all full with no attempt →
-`429` (breaker-only skips keep `502`). `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same buckets (the Org → Group → User/Project → Key hierarchy, key ×
+`429` (breaker-only skips keep `502`). `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same buckets (the Org, effective user/project and key tiers, key ×
 service model, upstream model, and the concurrency caps). `/v1/decisions`, `/v1/systemone`, internal routing calls made by
 the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not** rate limited.
 
@@ -804,21 +810,22 @@ database, so polling another instance still observes the correct status.
 | 400 | `response storage is disabled on this gateway, background is unavailable` | Storage disabled site-wide but `background:true` was requested. |
 | 400 | `model is required` / `unknown model` / `model not allowed for this key` / `no available upstream model for this model` | Model resolution failed (same rules as `/v1/chat/completions`). |
 | 429 / 403 | The same quota messages as `/v1/chat/completions` | Quota check rejected the request; the status comes from `-quota-exceeded-status`, with `Retry-After`. |
-| 429 | `Org rate limit exceeded (rpm\|tpm)` / `Group rate limit exceeded (rpm\|tpm)` / `User rate limit exceeded (rpm\|tpm)` / `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` / `Max parallel requests exceeded` | Rate or concurrency limit exceeded; **always** `429` (unrelated to `-quota-exceeded-status`) with `Retry-After` (seconds, ≥ 1). See "429 rate limiting" below. |
+| 429 | `Org rate limit exceeded (rpm\|tpm)` / `User rate limit exceeded (rpm\|tpm)` / `Key rate limit exceeded (rpm\|tpm)` / `Key model rate limit exceeded (rpm\|tpm)` / `Upstream model rate limit exceeded` / `Max parallel requests exceeded` | Rate or concurrency limit exceeded; **always** `429` (unrelated to `-quota-exceeded-status`) with `Retry-After` (seconds, ≥ 1). See "429 rate limiting" below. |
 | 500 | `internal server error` | Internal error (including entropy failure while generating a `resp_` ID). |
 | 502 | `failed to connect to LLM backend` / `invalid upstream response` | Cannot reach the upstream / the upstream response cannot be parsed. |
 
 #### 429 rate limiting
 
 The same 60 s fixed-window limiter as `/v1/chat/completions` applies (see its "429 rate limiting"
-note): independent Org → Group → User/Project → Key RPM/TPM buckets, key × downstream service
-model, and the selected upstream provider model — with `0` = unlimited — plus
-`max_parallel_requests` concurrency caps at the Org, group, user/project, and key levels.
+note): independent Org, effective User/Project and Key RPM/TPM buckets (group caps are inherited
+along the active group tree as member default caps), key × downstream service model, and the
+selected upstream provider model — with `0` = unlimited — plus `max_parallel_requests`
+concurrency caps at the Org, effective user/project, and key levels.
 Rate and concurrency limiting is **always** `429` with `Retry-After` (seconds, ≥ 1; `1` for
 concurrency rejections), unrelated to `-quota-exceeded-status`; the body is the Responses error
 envelope (see §2), while chat keeps the OpenAI-style error envelope and `/v1/messages` uses the
 Anthropic `rate_limit_error` envelope. The messages include `Org rate limit exceeded (rpm|tpm)`,
-`Group rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`,
+`User rate limit exceeded (rpm|tpm)`,
 `Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)`,
 `Upstream model rate limit exceeded` and `Max parallel requests exceeded`. No `X-RateLimit-*`
 headers, no new webhook events.
@@ -827,7 +834,7 @@ An upstream whose bucket is full is skipped for the next candidate; all full wit
 `429` (breaker-only skips keep `502`). `background: true` reserves the primary upstream before
 creating the queued row (full → `429`, no row), and its concurrency slot is released when the
 background job settles. `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same
-buckets (the Org → Group → User/Project → Key hierarchy, key × service model, upstream model,
+buckets (the Org, effective user/project and key tiers, key × service model, upstream model,
 and the concurrency caps). `/v1/decisions`, `/v1/systemone`, internal routing
 calls made by the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not**
 rate limited.
@@ -982,7 +989,7 @@ Forward an OpenAI-compatible embeddings request (`input` string or array, option
 
 - **Protocol guard**: only `openai-embeddings` models are accepted; a chat or decision model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the embedding ingress's candidates) and never reaches an upstream.
 - **Response**: `Content-Type: application/json`, upstream status code relayed. Only 2xx bodies have the top-level `model` field rewritten to the downstream service model name; non-2xx upstream error bodies are passed through byte-for-byte. Streaming is not supported.
-- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (the Org → Group → User/Project → Key hierarchy, key × service model, upstream model, and the concurrency caps) apply; an embedding request has no output tokens, so the TPM reservation is the estimated input size only (no default output reserve). Fallback candidates are limited to the embedding protocol family.
+- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (the Org, effective user/project and key tiers — group caps inherit along the group tree — key × service model, upstream model, and the concurrency caps) apply; an embedding request has no output tokens, so the TPM reservation is the estimated input size only (no default output reserve). Fallback candidates are limited to the embedding protocol family.
 - **Billing**: embedding models default to `billing_mode: input_only`; for a 200 response usage rows record `completion_tokens = 0` and `total_tokens = prompt_tokens`, while the response body keeps the upstream `usage` verbatim. If the upstream omits `usage`, the provider estimates it from the input text.
 
 ```bash
@@ -999,7 +1006,7 @@ Forward an OpenAI-compatible images request (`prompt` required; `size`, `quality
 - **Acceptance baseline**: this protocol only guarantees the `POST {base}/images/generations` path, the auth/custom headers and byte-for-byte response pass-through — it does not commit to any particular upstream shape (gpt-image family vs dall-e-2/3). There is no shape normalisation: `size` / `quality` / `output_format` / `response_format` are not validated and no `url` ↔ `b64_json` conversion is done; fill parameters according to the upstream's native semantics. The upstream `url` is registered **with `/v1`** (same convention as `openai-embeddings`, see §9 "Upstream URL joining").
 - **Protocol guard**: only `openai-images` models are accepted; a chat, decision or embedding model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the image ingress's candidates) and never reaches an upstream. The existing non-chat short-circuit in `strategy_decision.go` (a request with no messages) also applies to image requests, so no decision call is made.
 - **Response**: `Content-Type: application/json`, upstream status code relayed, **response body written back byte-for-byte** (no `model` echo, no `data[].b64_json` re-encoding, no `sanitizeUsage`); non-2xx upstream error bodies pass through as-is. Streaming is not supported; `/v1/images/edits` and `/v1/images/variations` are not exposed, and there is no unversioned alias.
-- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (the Org → Group → User/Project → Key hierarchy, key × service model, upstream model, and the concurrency caps) apply; an image request has no output tokens, so the TPM reservation is the estimated input size only (UTF-8 chars of `prompt` / 4, rounded up, at least 1; no default output reserve). Fallback candidates are limited to the `openai-images` protocol family.
+- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (the Org, effective user/project and key tiers — group caps inherit along the group tree — key × service model, upstream model, and the concurrency caps) apply; an image request has no output tokens, so the TPM reservation is the estimated input size only (UTF-8 chars of `prompt` / 4, rounded up, at least 1; no default output reserve). Fallback candidates are limited to the `openai-images` protocol family.
 - **Billing**: image models default to `billing_mode: input_only`; for a 200 response usage rows record `completion_tokens = 0` and `total_tokens = prompt_tokens`. Upstream `usage.input_tokens` maps to `prompt_tokens`; `output_tokens` / `total_tokens` are dropped; `usage.cost` keeps priority when present (upstream-reported cost). If the upstream omits `usage` (or returns only non-token fields), the provider estimates it from `prompt`.
 - **Large responses**: the upstream response goes through `ReadUpstreamBody` with a **64 MiB** cap; over the cap returns an explicit error rather than silent truncation (multi-image base64 can reach it). The `url` or `b64_json` carrier is decided by the upstream: the gateway performs no URL proxying, no persistence, no URL renewal and no format conversion. Signed URLs expire on the upstream's schedule, and a returned URL should be treated as a secret.
 - **Request body**: 200 MiB default (`-max-request-body-mb`); a larger body is rejected with `413 request body too large` (never truncated).
@@ -1018,7 +1025,7 @@ Forward a Cohere-compatible rerank request (`query` and `documents`, optional `t
 
 - **Protocol guard**: only `cohere-rerank` models are accepted; a chat, decision, embedding or image model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the rerank ingress's candidates) and never reaches an upstream. The existing non-chat short-circuit in `strategy_decision.go` (a request with no messages) also applies, so no decision call is made.
 - **Request and response**: the original request bytes are forwarded; only the top-level `model` string is replaced (range replacement), so query/documents/top_n and unknown fields — including large integers — stay intact. On 2xx the top-level `model` is echoed as the downstream service name while `results`, `usage`, `provider` and all other bytes pass through unchanged. A 2xx response with empty or missing `results` is still passed through (that check belongs only to connectivity probes). Non-2xx upstream error bodies pass through byte-for-byte. Streaming is not supported; `/v2/rerank` and unversioned aliases are not exposed; guardrails do not apply.
-- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (the Org → Group → User/Project → Key hierarchy, key × service model, upstream model, and the concurrency caps) apply; a rerank request has no output tokens, so the TPM reservation is the estimated input size only (`query` plus document texts: string documents as-is, object documents only their `text` field, `image` ignored; UTF-8 chars / 4, rounded up, at least 1; no default output reserve). Fallback candidates are limited to the `cohere-rerank` protocol family.
+- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (the Org, effective user/project and key tiers — group caps inherit along the active ancestor chain — key × service model, upstream model, and the concurrency caps) apply; a rerank request has no output tokens, so the TPM reservation is the estimated input size only (`query` plus document texts: string documents as-is, object documents only their `text` field, `image` ignored; UTF-8 chars / 4, rounded up, at least 1; no default output reserve). Fallback candidates are limited to the `cohere-rerank` protocol family.
 - **Billing**: rerank models default to `billing_mode: input_only`; for a 2xx response usage rows record `completion_tokens = 0` and `total_tokens = prompt_tokens`. Input tokens map from `usage.input_tokens` → `usage.prompt_tokens` → `usage.total_tokens` (first positive value); a positive `usage.cost` is used as upstream-reported cost; `search_units` is neither stored nor priced. If the upstream omits token fields, the provider estimates them from `query` and document texts. The response `usage` stays the upstream original.
 - **Large request / response**: request bodies default to 200 MiB (`-max-request-body-mb`) and larger ones return `413 request body too large` (never truncated); upstream responses go through `ReadUpstreamBody` with a **64 MiB** cap and an explicit error over it.
 - **Not captured**: request log and callback capture do not include `/v1/rerank` (same policy as `/v1/embeddings`).
@@ -2144,12 +2151,16 @@ or names a normal user.
 
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
 
-Groups carry an optional shared budget (`global_token_quota_rules`) and member default budget rules
-(`token_quota_rules`). A user is assigned to a group through `user.group_id`. During a data-plane
-quota check the group budget is evaluated on top of the Org budget (it no longer overrides the Org
-rules), while a user's own rules fall back personal → group member default → global default
-(see "Hierarchy budgets and rate limits" in §2). Groups can also set `rpm_limit` / `tpm_limit` /
-`max_parallel_requests`, which cap all keys that were created with this group id.
+Groups form a tree (`parent_group_id`; `0` means a root group). Groups carry an optional shared
+budget (`global_token_quota_rules`) and member default budget rules (`token_quota_rules`). A user
+is assigned to a group through `user.group_id`. During a data-plane quota check each group budget
+is evaluated along the key group's active ancestor chain from root to leaf, counted per ancestor
+subtree (the group plus all descendants), on top of the Org budget (it no longer overrides the Org
+rules), while a user's own rules fall back personal → the first configured group member default
+walking up the group chain → global default (see "Hierarchy budgets and rate limits" in §2).
+Groups can also set `rpm_limit` / `tpm_limit` / `max_parallel_requests`; these are member default
+caps inherited along the active ancestor chain (non-zero minimum), applied to keys created with
+this group id or any descendant group id.
 
 Group objects returned by the API:
 
@@ -2157,11 +2168,12 @@ Group objects returned by the API:
 |-------|------|-------|
 | `id` | integer | Server-assigned. |
 | `name` | string | |
+| `parent_group_id` | integer | Parent group id; `0` = root group. The tree is an adjacency list and writes are validated to stay acyclic. |
 | `token_quota_rules` | string | JSON **text** containing member default budget rules. `""` or invalid JSON means **unconfigured** (fall back to the global default); `"[]"` means explicitly unlimited and stops the fallback; otherwise the normalised rule JSON. |
-| `global_token_quota_rules` | string | Group shared budget rules: `""` or invalid JSON = unconfigured; `"[]"` = explicitly unlimited; otherwise the group's own rules, counted **per group** (using each key's group snapshot). Applies together with the Org rules. |
-| `rpm_limit` | integer | Group-wide requests per minute for keys with this group id; `0` = unlimited. |
-| `tpm_limit` | integer | Group-wide tokens per minute for keys with this group id; `0` = unlimited. |
-| `max_parallel_requests` | integer | Group-wide maximum concurrent in-flight requests for keys with this group id; `0` = unlimited. |
+| `global_token_quota_rules` | string | Group shared budget rules: `""` or invalid JSON = unconfigured; `"[]"` = explicitly unlimited; otherwise evaluated along the key group snapshot's active ancestor chain, counted per ancestor subtree. Applies together with the Org rules. |
+| `rpm_limit` | integer | Member default requests per minute (non-zero minimum along the active ancestor chain); `0` = unlimited. |
+| `tpm_limit` | integer | Member default tokens per minute (same inheritance); `0` = unlimited. |
+| `max_parallel_requests` | integer | Member default maximum concurrent in-flight requests (same inheritance); `0` = unlimited. |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 
 #### POST /admin/user-groups
@@ -2169,11 +2181,12 @@ Group objects returned by the API:
 | Field | Type | Required | Default | Notes |
 |-------|------|----------|---------|-------|
 | `name` | string | no | `""` | |
+| `parent_group_id` | integer | no | `0` | Parent group id; a missing or soft-deleted parent returns `400 parent group not found`. |
 | `token_quota_rules` | string | no | `""` | Omitted/empty = unconfigured. Otherwise must be a valid JSON array (rules are validated and normalised). |
-| `global_token_quota_rules` | string | no | `""` | Optional group shared budget; same validation. When set (including `"[]"`), the group is checked against its own rules with per-group usage. |
-| `rpm_limit` | integer | no | `0` | Group-wide requests per minute; negative → `400 rpm_limit must not be negative`. |
-| `tpm_limit` | integer | no | `0` | Group-wide tokens per minute; negative → `400 tpm_limit must not be negative`. |
-| `max_parallel_requests` | integer | no | `0` | Group-wide maximum concurrent requests; negative → `400 max_parallel_requests must not be negative`. |
+| `global_token_quota_rules` | string | no | `""` | Optional group shared budget; same validation. When set (including `"[]"`), each active ancestor layer from root to leaf is checked against that ancestor's subtree usage. |
+| `rpm_limit` | integer | no | `0` | Member default requests per minute; negative → `400 rpm_limit must not be negative`. |
+| `tpm_limit` | integer | no | `0` | Member default tokens per minute; negative → `400 tpm_limit must not be negative`. |
+| `max_parallel_requests` | integer | no | `0` | Member default maximum concurrent requests; negative → `400 max_parallel_requests must not be negative`. |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/user-groups \
@@ -2187,7 +2200,7 @@ Response `201 Created` — a group object.
 | Status | Condition |
 |--------|-----------|
 | 201 | Created. |
-| 400 | Invalid JSON; `token_quota_rules` / `global_token_quota_rules` not a JSON array or failing rule validation; negative limits. |
+| 400 | Invalid JSON; `token_quota_rules` / `global_token_quota_rules` not a JSON array or failing rule validation; negative limits; `parent_group_id` naming a missing group. |
 | 500 | Database error. |
 
 #### GET /admin/user-groups
@@ -2200,6 +2213,27 @@ Response `201 Created` — a group object.
 
 Response `200 OK` — a single group object. `404 group not found` when absent.
 
+#### GET /admin/user-groups/{id}/quota
+
+Per-rule live view of the group's own `global_token_quota_rules`: usage is aggregated in real time
+from `llm_usage_logs` across the whole subtree rooted at the group (the group itself plus all its
+descendants). This view covers only the shared group budget; member default rules
+(`token_quota_rules`) and the other tiers are not included. An unconfigured shared budget or an
+empty rule list returns `usages: []`. A malformed id returns `400 invalid group id`; a missing or
+deleted group returns `404 group not found`.
+
+Each `usages[]` entry has the same `RuleUsage` shape as the per-rule view in §4.2:
+
+```json
+{
+  "group_id": 1,
+  "usages": [
+    {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "30",
+     "active": true, "period_start": 1775088000, "period_end": 1775174400}
+  ]
+}
+```
+
 #### PUT /admin/user-groups/{id}
 
 Partial update.
@@ -2207,6 +2241,7 @@ Partial update.
 | Field | Type | Notes |
 |-------|------|-------|
 | `name` | string | |
+| `parent_group_id` | integer | Omitted keeps the current parent; explicit `0` promotes the group to a root; a missing, self, or descendant parent returns `400`. |
 | `token_quota_rules` | string | Same validation as create. |
 | `global_token_quota_rules` | string | Same validation as create; `""` clears the shared budget. |
 | `rpm_limit` | integer | `>= 0`; `0` = unlimited; negative → `400 rpm_limit must not be negative`. |
@@ -2217,7 +2252,9 @@ Response `200 OK` — the updated group object.
 
 #### DELETE /admin/user-groups/{id}
 
-Deletes the group itself; it does **not** cascade to users or keys. A user whose `group_id` now dangles falls back to the global default rules.
+Returns `400 group has child groups` while the group still has active child groups; otherwise
+deletes the group itself without cascading to users or keys. A user whose `group_id` now dangles
+falls back to the global default rules.
 
 Response `200 OK`:
 
@@ -2236,6 +2273,7 @@ Aggregated token usage. Query parameters:
 | `group_by` | string | `date` (default), `model`, `key`, `user`, or `group`. |
 | `start` / `end` | string | `YYYY-MM-DD`, interpreted in the business timezone; `end` includes the whole day. |
 | `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | integer | Optional filters. `provider_model_id` is the upstream model that served the request; `service_model_id` is the downstream service model the request resolved to. |
+| `include_descendants` | boolean | Only meaningful with `group_id`: when `true`, `group_id` matches that group's whole subtree (the group itself plus all descendants) instead of the single group. Default `false`. `true` without `group_id` returns `400 include_descendants requires group_id`; a non-boolean value returns `400 invalid include_descendants`. |
 
 ```json
 {
@@ -2394,6 +2432,41 @@ Table selection (one table answers each query; cross-class filters such as `grou
 Rows carry only the dimension field(s) selected by `group_by`: `date` for `date`; `provider_model_id` and `service_model_id` for `model`; `api_key_id` for `key`; `user_id` for `user`; `group_id` for `group`; `agent` for `agent`; `endpoint` for `endpoint`; and `date`, `endpoint`, `status_code` for `status_code`. Unselected dimension fields are omitted, and a selected dimension whose value is `0` or `""` is still serialized explicitly rather than omitted. `status_code` rows carry only `date`, `endpoint`, `status_code`, and `request_count`; their totals carry only `request_count`. `coverage_start` is the earliest date in the queried table, `null` when there is no data. `cost_platform_nanos` is a decimal string in settlement-currency nanos; the model currency is not returned here.
 
 `GET /admin/usage/dashboard?group_by=agent` returns rows shaped `{"agent": "dsh", …metrics}` (with `agent: ""` for unknown agents), and `GET /admin/usage/dashboard?group_by=date&agent=dsh` returns that agent's daily trend (the rows carry no `agent` field).
+
+#### GET /admin/usage/group-tree
+
+Group-tree usage report: returns every active group (id ascending, zero-filled) with its own usage
+(`direct`) and its subtree usage (`subtree`, i.e. the group plus all descendants, including
+soft-deleted descendants). Ungrouped traffic (`group_id=0`) is excluded. Data comes from the
+asynchronous `daily_usage_groups` rollup, with the same metrics as the usage dashboard.
+
+| Parameter | Type | Notes |
+|-----------|------|-------|
+| `start` / `end` | string | `YYYY-MM-DD`, interpreted in the business timezone; `end` includes the whole day; omitting both means no date bound; an invalid date or `start > end` returns `400`. |
+
+```json
+{
+  "platform_currency": "CNY",
+  "coverage_start": "2026-09-01",
+  "groups": [
+    {
+      "id": 1,
+      "name": "root",
+      "parent_group_id": 0,
+      "direct": { "request_count": 1, "total_tokens": 120 },
+      "subtree": { "request_count": 1, "total_tokens": 120 }
+    }
+  ]
+}
+```
+
+`direct` and `subtree` carry the same fields as `totals` of `/admin/usage/dashboard`:
+`request_count`, `success_count`, `failure_count`, `prompt_tokens`, `completion_tokens`,
+`total_tokens`, `prompt_cache_read_tokens`, `prompt_cache_write_tokens`, `latency_sum_ms`,
+`timed_requests`, `cost_platform_nanos`. `coverage_start` is the earliest date in the rollup
+table within the filter range, `null` when there is no data.
+
+Errors: `400` for an invalid date; `500` on a database error.
 
 ### 3.7 Settings
 
@@ -2581,6 +2654,10 @@ same name wins and the automatic ensure is skipped with a warning.
 The payload section names (`provider_models[]`, `service_models[]`, `targets[]`, `keys[]`) are
 the **import contract** and are unchanged; in the merged schema they create `ai_model` rows with
 `model_type='up'` / `model_type='down'` and `ai_model_targets` edges respectively.
+
+Group import stays flat: `user_groups[]` has no `parent_group_id` field and every imported group
+is a root node (`parent_group_id = 0`); an unknown `parent_group_id` in the payload is ignored.
+Set parents after import with `PUT /admin/user-groups/{id}`.
 
 **Idempotency keys** — an entity that already exists is reported as `skipped`, so re-running
 the same payload never duplicates data:
@@ -4017,7 +4094,9 @@ Returns the caller's identity, including the group name (empty when ungrouped or
 ### 4.2 GET /api/user/quota
 
 Per-rule view of the target user's effective quota rules (resolved through the personal →
-group member default → global default chain). The Org tier and shared group budgets are not
+group member default → global default chain; group member default rules inherit along the
+active ancestor group chain, taking the first configured group walking upward, and `"[]"`
+stops the fallback as explicitly unlimited). The Org tier and shared group budgets are not
 included in this view.
 
 | Field | Type | Notes |

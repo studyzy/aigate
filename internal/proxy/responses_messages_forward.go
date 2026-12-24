@@ -85,6 +85,7 @@ func (h *Handler) forwardViaMessages(
 	start time.Time,
 	state *responsesStatefulInput,
 	ctx context.Context,
+	canFallback bool,
 ) attemptOutcome {
 	respID := newResponsesID()
 	if respID == "" {
@@ -139,12 +140,12 @@ func (h *Handler) forwardViaMessages(
 			retryable: provider.IsRetryableStatus(run.upstreamErr.status),
 			status:    run.upstreamErr.status,
 		}
-		if failure.retryable && !committed && fallbackEnabled(resolved) {
+		if failure.retryable && !committed && canFallback {
 			return attemptOutcome{failure: &failure}
 		}
 		h.logUsage(ctx, key, resolved, nil, run.upstreamErr.status, start)
 		h.writeMessagesUpstreamError(w, run, isStream, sink)
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true, failure: &failure}
 	}
 
 	conv := run.conv
@@ -209,7 +210,7 @@ func (h *Handler) persistMessagesState(
 		slog.Error("marshal messages terminal response failed", "error", err, "response_id", respID)
 		return
 	}
-	items := buildResponsesItemsSnapshot(state.history, reqBody, conv.sortedOutput())
+	items := buildResponsesItemsSnapshot(reqBody, conv.sortedOutput())
 	h.persistResponsesState(ctx, key, respID, state, requestedModel, items, body)
 }
 
@@ -254,7 +255,7 @@ func (h *Handler) runResponseBackgroundMessages(
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, reason, nil, body)
 		return
 	}
-	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.state.history, bg.reqBody, conv.sortedOutput()))
+	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, conv.sortedOutput()))
 	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(conv.terminal), "", items, body)
 }
 

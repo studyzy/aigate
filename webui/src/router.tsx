@@ -43,6 +43,9 @@ const SummaryPage = lazy(() =>
 const GroupsPage = lazy(() =>
   import("./pages/groups").then((m) => ({ default: m.GroupsPage })),
 );
+const GroupSummaryPage = lazy(() =>
+  import("./pages/groups/SummaryPage").then((m) => ({ default: m.GroupSummaryPage })),
+);
 const ProjectsPage = lazy(() =>
   import("./pages/projects").then((m) => ({ default: m.ProjectsPage })),
 );
@@ -137,6 +140,7 @@ export const routes: RouteObject[] = [
           { path: "users", element: page(UsersPage) },
           { path: "users/:userId", element: page(SummaryPage) },
           { path: "groups", element: page(GroupsPage) },
+          { path: "groups/:groupId", element: page(GroupSummaryPage) },
           { path: "projects", element: page(ProjectsPage) },
           { path: "projects/:projectId", element: page(ProjectSummaryPage) },
           { path: "settings", element: page(SettingsPage) },

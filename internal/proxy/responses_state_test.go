@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -318,6 +319,68 @@ func TestResponseState_PreviousResponseIDContinues(t *testing.T) {
 	if !strings.Contains(string(rows[1].Items), "turn one question") ||
 		!strings.Contains(string(rows[1].Items), "turn two question") {
 		t.Fatalf("second row must snapshot the whole conversation, got %s", rows[1].Items)
+	}
+}
+
+// TestResponseState_MultiTurnSnapshotDoesNotDuplicateHistory：多轮 previous_response_id 续接后，
+// 每行的 items 快照只能保存一份历史（上一轮快照 + 本轮输入 + 本轮输出），必须线性增长。
+// 回归点：prepareResponsesState 已把历史拼进 reqBody["input"]，快照若再前置 history 就会重复两份，
+// 第 N 轮快照量约 2^N-2，逐轮指数膨胀。
+func TestResponseState_MultiTurnSnapshotDoesNotDuplicateHistory(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesAnswerBody("reply")))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	const turns = 5
+	markers := make([]string, 0, turns)
+	prevID := ""
+	for i := 1; i <= turns; i++ {
+		marker := fmt.Sprintf("turn-%d-marker", i)
+		markers = append(markers, marker)
+		body := fmt.Sprintf(`{"model":"mock-a","input":%q`, marker)
+		if prevID != "" {
+			body += fmt.Sprintf(`,"previous_response_id":%q`, prevID)
+		}
+		body += "}"
+
+		resp := e.postResponses(t, token, body)
+		assertStatus(t, resp, http.StatusOK)
+		id, _ := decodeResponsesBody(t, readBody(t, resp))["id"].(string)
+		if id == "" {
+			t.Fatalf("turn %d response missing id", i)
+		}
+		prevID = id
+
+		rows := waitStoredResponses(t, e, i)
+		var (
+			stored []byte
+			found  bool
+		)
+		for _, row := range rows {
+			if row.ID == id {
+				stored = row.Items
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("turn %d row %q not persisted", i, id)
+		}
+		var items []any
+		if err := json.Unmarshal(stored, &items); err != nil {
+			t.Fatalf("turn %d decode items snapshot: %v (raw=%s)", i, err, stored)
+		}
+		// 每轮净增一条本轮输入与一条本轮输出：第 i 轮应为 2*i 条，不能重复历史。
+		if want := 2 * i; len(items) != want {
+			t.Fatalf("turn %d snapshot has %d items, want %d (history duplicated? raw=%s)",
+				i, len(items), want, stored)
+		}
+		for _, marker := range markers {
+			if got := strings.Count(string(stored), marker); got != 1 {
+				t.Fatalf("turn %d snapshot contains %q %d times, want exactly once (raw=%s)",
+					i, marker, got, stored)
+			}
+		}
 	}
 }
 

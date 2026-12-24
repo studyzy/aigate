@@ -518,3 +518,17 @@ mysql -u... -p dbname < sql/20261223-agent-gateway.sql # agents、api_key_agents
 
 该脚本仅包含 `CREATE TABLE IF NOT EXISTS`，可安全重复执行，不改写任何存量行。SQLite 由
 AutoMigrate 在启动时自动建表，旧二进制不会读写这些表。
+
+### 分组层级 schema 升级（仅 MySQL）
+
+分组层级新增 `user_groups.parent_group_id`（`0` = 根分组）及该列的普通索引
+`idx_user_groups_parent_group_id`。**MySQL 升级前请先执行
+`sql/20261224-group-hierarchy.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261224-group-hierarchy.sql # parent_group_id 列 + idx_user_groups_parent_group_id 索引
+```
+
+该脚本仅包含 `ALTER TABLE ... ADD COLUMN` / `ADD KEY`，不可重复执行（第二次执行会报
+`Duplicate column name` / `Duplicate key name`，这是刻意的）。SQLite 由 AutoMigrate 在
+启动时补齐列与索引，旧二进制会忽略它们。

@@ -32,10 +32,28 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Added
 
+- **Group hierarchy.** `user_groups` gains `parent_group_id` (`0` = root group). The admin
+  group API returns the field; `POST` defaults it to `0` and `PUT` omits it to keep the current
+  parent or accepts `0` to root the group. A missing parent, self/descendant parent or deleting
+  a group that still has active children is rejected with `400`. Group quota rules now follow
+  the tree: each ancestor's `global_token_quota_rules` layer is checked root to leaf against
+  that ancestor's whole-subtree usage, and user rules fall back up the chain to the first
+  configured `token_quota_rules`. Group `rpm_limit`, `tpm_limit` and `max_parallel_requests`
+  are member default caps inherited along the active ancestor chain instead of independent
+  group-wide buckets. New `GET /admin/usage/group-tree?start=&end=` returns every active group
+  with its own `direct` usage and `subtree` usage, wrapped by `aigatectl usage group-tree
+  --start --end`. MySQL upgrades must run `sql/20261224-group-hierarchy.sql` before upgrading
+  the binary.
 - **Project summary page.** Clicking a project name in the Projects table opens a per-project
   summary showing range usage, quota balance and rule source, project-level RPM/TPM/concurrency
   limits, and a drawer to adjust the project-level quota policy; no API or database changes are
   required.
+- **Group summary page.** Clicking a group name in the Groups table opens a per-group summary at
+  route `/ui/groups/:groupId`, with range usage switchable between direct members and the whole
+  subtree (`GET /admin/usage/summary?group_id=N&include_descendants=true`), the group's shared
+  quota usage (`GET /admin/user-groups/{id}/quota`), member default policies, and a drawer that
+  updates `global_token_quota_rules`, `token_quota_rules`, `rpm_limit`, `tpm_limit` and
+  `max_parallel_requests` through `PUT /admin/user-groups/{id}`.
 - **Administrator user summary page.** Clicking a username in the Users table opens a per-user
   summary showing periodic quota usage and rule source, user-level RPM/TPM/concurrency limits,
   range spend, request and token totals, cache hit rate, a trend chart, and daily/model/key
@@ -215,6 +233,17 @@ payloads are ignored, so existing callers keep working), from the import contrac
   (`users.token_quota_rules`) before group member defaults and the site default. Rate-limit
   rejections name the limiting tier (`Org` / `Group` / `User` / `Key`), and concurrency
   rejections return `Max parallel requests exceeded`.
+
+### Fixed
+
+- **Exhausted fallback now returns the upstream error instead of an empty `200`.** With
+  `fallback` enabled but no further candidate available (single candidate, or every later
+  candidate has an open breaker), `/v1/chat/completions`, `/v1/messages` and `/v1/responses`
+  write the error status and body on both streaming and non-streaming paths. Also fixed:
+  editing a webhook without entering a new secret preserves the existing signing secret;
+  guardrail regex boundary scanning is iterative so long inputs cannot overflow the stack;
+  billing price/currency/calendar caches expire after a finite TTL so multi-replica updates
+  converge; switching a guardrail binding's scope clears its stale `target_id`.
 
 
 ## [0.3.0] - 2026-12-21

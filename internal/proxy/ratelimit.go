@@ -44,7 +44,6 @@ const (
 
 	// 各层 scope 的类别标识，由 Decision.Class 原样回传用于挑选 429 文案。
 	rateLimitClassOrg      = "org"
-	rateLimitClassGroup    = "group"
 	rateLimitClassUser     = "user"
 	rateLimitClassKey      = "key"
 	rateLimitClassKeyModel = "key-model"
@@ -304,7 +303,8 @@ func (s *fallbackSelection) effectiveRetryAfter() time.Duration {
 
 // keyScopes 构造密钥准入的 scope：固定顺序为密钥整体 rpm→tpm、密钥模型 rpm→tpm，
 // 只含 Limit>0 的桶；Key 不带 KeyPrefix（由限流引擎补齐）。
-func keyScopes(key *model.APIKey, row *model.APIKeyModelRateLimit, serviceModelID uint) []ratelimit.Scope {
+// rpmLimit / tpmLimit 是并入组链兜底值后的密钥级有效限额。
+func keyScopes(key *model.APIKey, rpmLimit, tpmLimit int, row *model.APIKeyModelRateLimit, serviceModelID uint) []ratelimit.Scope {
 	var scopes []ratelimit.Scope
 	add := func(kind ratelimit.Kind, bucket, class string, limit int) {
 		if limit > 0 {
@@ -312,8 +312,8 @@ func keyScopes(key *model.APIKey, row *model.APIKeyModelRateLimit, serviceModelI
 		}
 	}
 	base := "key:" + strconv.FormatUint(uint64(key.ID), 10)
-	add(ratelimit.RPM, base+":rpm", rateLimitClassKey, key.RPMLimit)
-	add(ratelimit.TPM, base+":tpm", rateLimitClassKey, key.TPMLimit)
+	add(ratelimit.RPM, base+":rpm", rateLimitClassKey, rpmLimit)
+	add(ratelimit.TPM, base+":tpm", rateLimitClassKey, tpmLimit)
 	if row != nil {
 		modelBase := base + ":model:" + strconv.FormatUint(uint64(serviceModelID), 10)
 		add(ratelimit.RPM, modelBase+":rpm", rateLimitClassKeyModel, row.RPMLimit)
@@ -322,16 +322,44 @@ func keyScopes(key *model.APIKey, row *model.APIKeyModelRateLimit, serviceModelI
 	return scopes
 }
 
-// rateLimitHierarchy 是一次请求从站点 / 分组 / 用户三层读取到的限流上限。
+// rateLimitHierarchy 是一次请求从站点 / 分组链 / 用户读取到的限流上限。
+// groupRPM 等是分组链的有效上限（沿活跃祖先链取非零最小值），用户层可用时并入
+// userRPM 等成为用户桶上限；用户层不可用时兜底并入 Key 桶。
 // 某层读取失败或无记录时保持零值，该层视为不限（跳过，不阻断请求）。
 type rateLimitHierarchy struct {
 	orgRPM, orgTPM, orgParallel       int
 	groupRPM, groupTPM, groupParallel int
 	userRPM, userTPM, userParallel    int
+	userOK                            bool
 }
 
-// loadRateLimitHierarchy 读取 Org（settings）、分组与用户三层的限流配置；
-// 读取失败或无记录仅告警并跳过该层级。
+// minNonZeroLimit 返回 a、b 中较小的非零值；两者都为 0 时返回 0（不限）。
+func minNonZeroLimit(a, b int) int {
+	if a <= 0 {
+		if b <= 0 {
+			return 0
+		}
+		return b
+	}
+	if b <= 0 || a < b {
+		return a
+	}
+	return b
+}
+
+// keyLimits 返回密钥桶的有效限额：用户层可用时组链上限已并入用户桶，密钥保持自身限额；
+// 用户层不可用（无用户 Key 或用户记录缺失/读取失败）时，组链有效值与密钥自身限额取非零最小值。
+func (h rateLimitHierarchy) keyLimits(key *model.APIKey) (rpm, tpm, parallel int) {
+	if h.userOK {
+		return key.RPMLimit, key.TPMLimit, key.MaxParallelRequests
+	}
+	return minNonZeroLimit(key.RPMLimit, h.groupRPM),
+		minNonZeroLimit(key.TPMLimit, h.groupTPM),
+		minNonZeroLimit(key.MaxParallelRequests, h.groupParallel)
+}
+
+// loadRateLimitHierarchy 读取 Org（settings）、分组链与用户三层的限流配置；
+// 分组链上限由 LoadGroupTree 解析（与配额共享请求级缓存），读取失败或无记录仅告警并跳过该层级。
 func (h *Handler) loadRateLimitHierarchy(ctx context.Context, key *model.APIKey) rateLimitHierarchy {
 	var hierarchy rateLimitHierarchy
 	settings, err := h.store.GetSettings(ctx)
@@ -343,13 +371,14 @@ func (h *Handler) loadRateLimitHierarchy(ctx context.Context, key *model.APIKey)
 		hierarchy.orgParallel = settings.GlobalMaxParallelRequests
 	}
 	if key.GroupID > 0 {
-		group, err := h.store.GetGroup(ctx, key.GroupID)
+		tree, err := h.store.LoadGroupTree(ctx)
 		if err != nil {
-			slog.Warn("load group rate limits failed", "error", err, "group_id", key.GroupID)
+			slog.Warn("load group tree for rate limits failed", "error", err, "group_id", key.GroupID)
 		} else {
-			hierarchy.groupRPM = group.RPMLimit
-			hierarchy.groupTPM = group.TPMLimit
-			hierarchy.groupParallel = group.MaxParallelRequests
+			limits := tree.EffectiveLimits(key.GroupID)
+			hierarchy.groupRPM = limits.RPM
+			hierarchy.groupTPM = limits.TPM
+			hierarchy.groupParallel = limits.MaxParallel
 		}
 	}
 	if key.UserID > 0 {
@@ -357,15 +386,17 @@ func (h *Handler) loadRateLimitHierarchy(ctx context.Context, key *model.APIKey)
 		if err != nil {
 			slog.Warn("load user rate limits failed", "error", err, "user_id", key.UserID)
 		} else {
-			hierarchy.userRPM = user.RPMLimit
-			hierarchy.userTPM = user.TPMLimit
-			hierarchy.userParallel = user.MaxParallelRequests
+			hierarchy.userOK = true
+			hierarchy.userRPM = minNonZeroLimit(user.RPMLimit, hierarchy.groupRPM)
+			hierarchy.userTPM = minNonZeroLimit(user.TPMLimit, hierarchy.groupTPM)
+			hierarchy.userParallel = minNonZeroLimit(user.MaxParallelRequests, hierarchy.groupParallel)
 		}
 	}
 	return hierarchy
 }
 
-// hierarchyScopes 构造 Org → 分组 → 用户三层的 RPM/TPM scope；Limit<=0 的桶不生成。
+// hierarchyScopes 构造 Org 与有效用户桶的 RPM/TPM scope；Limit<=0 的桶不生成。
+// 分组链上限已继承到用户桶（或兜底并入 Key 桶），不再作为独立 scope。
 func hierarchyScopes(key *model.APIKey, h rateLimitHierarchy) []ratelimit.Scope {
 	var scopes []ratelimit.Scope
 	add := func(kind ratelimit.Kind, bucket, class string, limit int) {
@@ -375,12 +406,7 @@ func hierarchyScopes(key *model.APIKey, h rateLimitHierarchy) []ratelimit.Scope 
 	}
 	add(ratelimit.RPM, "org:rpm", rateLimitClassOrg, h.orgRPM)
 	add(ratelimit.TPM, "org:tpm", rateLimitClassOrg, h.orgTPM)
-	if key.GroupID > 0 {
-		base := "group:" + strconv.FormatUint(uint64(key.GroupID), 10)
-		add(ratelimit.RPM, base+":rpm", rateLimitClassGroup, h.groupRPM)
-		add(ratelimit.TPM, base+":tpm", rateLimitClassGroup, h.groupTPM)
-	}
-	if key.UserID > 0 {
+	if h.userOK && key.UserID > 0 {
 		base := "user:" + strconv.FormatUint(uint64(key.UserID), 10)
 		add(ratelimit.RPM, base+":rpm", rateLimitClassUser, h.userRPM)
 		add(ratelimit.TPM, base+":tpm", rateLimitClassUser, h.userTPM)
@@ -388,7 +414,8 @@ func hierarchyScopes(key *model.APIKey, h rateLimitHierarchy) []ratelimit.Scope 
 	return scopes
 }
 
-// hierarchyParallelScopes 构造 Org → 分组 → 用户 → 密钥四层的并发 scope，仅含 Limit>0。
+// hierarchyParallelScopes 构造 Org → 有效用户 → 密钥三层的并发 scope，仅含 Limit>0。
+// 分组链并发上限已继承到用户桶（或兜底并入密钥桶），不再作为独立 scope。
 func hierarchyParallelScopes(key *model.APIKey, h rateLimitHierarchy) []ratelimit.ParallelScope {
 	var scopes []ratelimit.ParallelScope
 	add := func(bucket, class string, limit int) {
@@ -397,13 +424,11 @@ func hierarchyParallelScopes(key *model.APIKey, h rateLimitHierarchy) []ratelimi
 		}
 	}
 	add("org:parallel", rateLimitClassOrg, h.orgParallel)
-	if key.GroupID > 0 {
-		add("group:"+strconv.FormatUint(uint64(key.GroupID), 10)+":parallel", rateLimitClassGroup, h.groupParallel)
-	}
-	if key.UserID > 0 {
+	if h.userOK && key.UserID > 0 {
 		add("user:"+strconv.FormatUint(uint64(key.UserID), 10)+":parallel", rateLimitClassUser, h.userParallel)
 	}
-	add("key:"+strconv.FormatUint(uint64(key.ID), 10)+":parallel", rateLimitClassKey, key.MaxParallelRequests)
+	_, _, parallel := h.keyLimits(key)
+	add("key:"+strconv.FormatUint(uint64(key.ID), 10)+":parallel", rateLimitClassKey, parallel)
 	return scopes
 }
 
@@ -604,7 +629,8 @@ func (h *Handler) routingTPMReserve(
 ) int64 {
 	row := h.lookupKeyModelRateLimit(ctx, key.ID, serviceModelID)
 	hierarchy := h.loadRateLimitHierarchy(ctx, key)
-	return reserveTokensFor(kind, reqBody, reserveTokenLimits(key.TPMLimit, 0, hierarchy, row, candidates)...)
+	_, keyTPM, _ := hierarchy.keyLimits(key)
+	return reserveTokensFor(kind, reqBody, reserveTokenLimits(keyTPM, 0, hierarchy, row, candidates)...)
 }
 
 // rateLimitMessage 按命中的 scope 类别与维度生成对外英文文案。
@@ -612,8 +638,6 @@ func rateLimitMessage(class string, kind ratelimit.Kind) string {
 	switch class {
 	case rateLimitClassOrg:
 		return "Org rate limit exceeded (" + string(kind) + ")"
-	case rateLimitClassGroup:
-		return "Group rate limit exceeded (" + string(kind) + ")"
 	case rateLimitClassUser:
 		return "User rate limit exceeded (" + string(kind) + ")"
 	case rateLimitClassKey:
@@ -684,9 +708,10 @@ func (h *Handler) admitKeyRateLimit(
 	// 按模型配置读取失败视为「该模型未配置限流」，不阻断请求。
 	row := h.lookupKeyModelRateLimit(r.Context(), key.ID, resolved.ServiceModelID)
 	// 预留量取本次请求可触达的全部 TPM 上限最小值（层级、密钥、密钥模型、选中与候选上游）。
+	keyRPM, keyTPM, _ := hierarchy.keyLimits(key)
 	st.setReserved(reserveTokensFor(kind, reqBody,
-		reserveTokenLimits(key.TPMLimit, resolved.TPMLimit, hierarchy, row, resolved.Candidates)...))
-	scopes := append(hierarchyScopes(key, hierarchy), keyScopes(key, row, resolved.ServiceModelID)...)
+		reserveTokenLimits(keyTPM, resolved.TPMLimit, hierarchy, row, resolved.Candidates)...))
+	scopes := append(hierarchyScopes(key, hierarchy), keyScopes(key, keyRPM, keyTPM, row, resolved.ServiceModelID)...)
 	if len(scopes) == 0 {
 		st.setParallel(parallel)
 		return st, true
@@ -740,7 +765,8 @@ func (h *Handler) reserveBackgroundUpstream(
 }
 
 // nextAttemptTarget 返回链上下一个可尝试的目标，并在放行前占用其上游桶。
-// 跳过理由（已试 / 熔断打开 / 限流满）并列；无限流器时与原 nextFallbackTarget 等价；
+// 跳过理由（熔断打开 / 限流满）在此处统一告警，熔断跳过的候选会被标记为已试，
+// 避免后续迭代重复检查与重复告警；无限流器时跳过候选后等价于 nextFallbackTarget；
 // Limit<=0 的上游桶仍会占一次计数；限流命令出错按放行处理（fail-open）。
 func (h *Handler) nextAttemptTarget(
 	ctx context.Context,
@@ -750,10 +776,15 @@ func (h *Handler) nextAttemptTarget(
 	reserved int64,
 ) *model.Resolved {
 	st := rateLimitStateFromContext(ctx)
-	for {
-		target := h.nextFallbackTarget(chain, tried)
-		if target == nil {
-			return nil
+	for _, target := range chain.targets {
+		if tried[target.ProviderModelID] {
+			continue
+		}
+		if !h.modelBreakers.Allow(target.ProviderModelID) {
+			tried[target.ProviderModelID] = true
+			slog.Warn("skipping fallback target with open breaker",
+				"provider_model_id", target.ProviderModelID, "model", target.ModelID)
+			continue
 		}
 		tried[target.ProviderModelID] = true
 		if st == nil || st.limiter == nil {
@@ -783,4 +814,5 @@ func (h *Handler) nextAttemptTarget(
 		})
 		return target
 	}
+	return nil
 }

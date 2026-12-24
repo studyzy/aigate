@@ -47,6 +47,31 @@ func handleUsageSummary(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, "group_by must be one of date, model, key, user, group")
 			return
 		}
+		// include_descendants=true 时按分组子树过滤；缺省/空/false 保持单组等值语义。
+		includeDescendants := false
+		if raw := strings.TrimSpace(r.URL.Query().Get("include_descendants")); raw != "" {
+			v, err := strconv.ParseBool(raw)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, "invalid include_descendants")
+				return
+			}
+			includeDescendants = v
+		}
+		if includeDescendants {
+			if f.GroupID == 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "include_descendants requires group_id")
+				return
+			}
+			tree, err := store.LoadGroupTree(r.Context())
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			if ids := tree.SubtreeIDs(f.GroupID); len(ids) > 0 {
+				f.GroupIDs = ids
+				f.GroupID = 0
+			}
+		}
 		rows, err := store.QueryUsageSummary(r.Context(), f, groupBy)
 		if err != nil {
 			writeInternalError(w, err)

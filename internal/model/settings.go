@@ -22,20 +22,22 @@ import (
 	"gorm.io/gorm"
 )
 
-// Group 用户分组。TokenQuotaRules 为组内成员默认预算规则 JSON；
-// GlobalTokenQuotaRules 为组共享预算规则（不再覆盖站点规则）。
+// Group 用户分组。TokenQuotaRules 为组内成员默认预算规则 JSON（沿组树向子级继承）；
+// GlobalTokenQuotaRules 为组共享预算规则（按该组及其后代子树用量计量，不再覆盖站点规则）。
+// ParentGroupID 为父分组 ID（0 = 根分组）。
 type Group struct {
 	ID              uint   `gorm:"primaryKey"`
 	Name            string `gorm:"size:128;not null;default:''"`
-	TokenQuotaRules string `gorm:"type:text;not null"` // 组内成员默认预算规则 JSON
+	ParentGroupID   uint   `gorm:"not null;default:0;index"`
+	TokenQuotaRules string `gorm:"type:text;not null"` // 组内成员默认预算规则 JSON（沿组树继承）
 	// GlobalTokenQuotaRules 组共享预算规则（可空语义）：
 	//   - 空串/非法 JSON：未配置；
 	//   - "[]"：显式不限；
-	//   - 规则 JSON：命中时该组固定按组计量（组用量 vs 组规则）。
+	//   - 规则 JSON：该组共享预算，按该组及其全部后代子树的用量判定（后代请求同样受限）。
 	GlobalTokenQuotaRules string         `gorm:"type:text;not null"`
-	RPMLimit              int            `gorm:"not null;default:0"` // 组整体每分钟请求数上限；0 = 不限
-	TPMLimit              int            `gorm:"not null;default:0"` // 组整体每分钟 token 上限；0 = 不限
-	MaxParallelRequests   int            `gorm:"not null;default:0"` // 组最大并发请求数；0 = 不限
+	RPMLimit              int            `gorm:"not null;default:0"` // 成员默认每分钟请求数上限（沿活跃祖先链取非零最小值继承）；0 = 不限
+	TPMLimit              int            `gorm:"not null;default:0"` // 成员默认每分钟 token 上限（继承规则同上）；0 = 不限
+	MaxParallelRequests   int            `gorm:"not null;default:0"` // 成员默认最大并发请求数（继承规则同上）；0 = 不限
 	DeletedAt             gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00"`
 	CreatedAt             time.Time      `gorm:"not null"`
 	UpdatedAt             time.Time      `gorm:"not null"`
@@ -115,10 +117,89 @@ func (s *Store) UpdateSettings(ctx context.Context, fields map[string]any) (*Set
 	return s.GetSettings(ctx)
 }
 
+// 分组树写校验的哨兵错误（对外由 HTTP 层映射为英文错误文案）。
+var (
+	// ErrGroupParentNotFound 父分组不存在或已软删除。
+	ErrGroupParentNotFound = errors.New("parent group not found")
+	// ErrGroupParentSelf 父分组不能是分组自身。
+	ErrGroupParentSelf = errors.New("parent group must not be the group itself")
+	// ErrGroupParentDescendant 父分组不能是分组的后代节点（会形成环）。
+	ErrGroupParentDescendant = errors.New("parent group must not be a descendant of the group")
+	// ErrGroupHasChildren 分组仍有活跃子分组，不能删除。
+	ErrGroupHasChildren = errors.New("group has child groups")
+)
+
 // CreateGroup 创建分组。TokenQuotaRules 语义：空串 = 未配置（回退全局默认）；"[]" = 显式不限。
+// ParentGroupID 非 0 时要求父分组活跃存在，否则返回 ErrGroupParentNotFound。
 func (s *Store) CreateGroup(ctx context.Context, g *Group) error {
-	if err := s.db.WithContext(ctx).Create(g).Error; err != nil {
-		return fmt.Errorf("create group: %w", err)
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if g.ParentGroupID != 0 {
+			groups, err := lockActiveGroupsTx(tx)
+			if err != nil {
+				return err
+			}
+			if !groupExists(groups, g.ParentGroupID) {
+				return ErrGroupParentNotFound
+			}
+		}
+		if err := tx.Create(g).Error; err != nil {
+			return fmt.Errorf("create group: %w", err)
+		}
+		return nil
+	})
+}
+
+// lockActiveGroupsTx 以当前读锁定全部活跃分组行，串行化会改变父子关系的写操作，
+// 避免并发 reparent 成环或「建子组 + 删父组」产生悬空父节点。
+// SQLite 无行锁（_txlock=immediate 已串行写事务），保持普通读。
+func lockActiveGroupsTx(tx *gorm.DB) ([]Group, error) {
+	var groups []Group
+	if err := currentRead(tx.Model(&Group{})).Order("id ASC").Find(&groups).Error; err != nil {
+		return nil, fmt.Errorf("lock active groups: %w", err)
+	}
+	return groups, nil
+}
+
+// groupExists 判断 ID 是否在给定的活跃分组列表中。
+func groupExists(groups []Group, id uint) bool {
+	for i := range groups {
+		if groups[i].ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// validateGroupParentTx 校验 parentID 作为 id 的父分组是否合法：
+// 非 0 时父分组必须活跃存在，且不能是 id 自身或其后代。
+func validateGroupParentTx(groups []Group, id, parentID uint) error {
+	if parentID == 0 {
+		return nil
+	}
+	if parentID == id {
+		return ErrGroupParentSelf
+	}
+	parentOf := make(map[uint]uint, len(groups))
+	for i := range groups {
+		parentOf[groups[i].ID] = groups[i].ParentGroupID
+	}
+	if _, ok := parentOf[parentID]; !ok {
+		return ErrGroupParentNotFound
+	}
+	visited := make(map[uint]struct{}, len(groups))
+	for cur := parentID; cur != 0; {
+		if cur == id {
+			return ErrGroupParentDescendant
+		}
+		if _, seen := visited[cur]; seen {
+			break
+		}
+		visited[cur] = struct{}{}
+		next, ok := parentOf[cur]
+		if !ok {
+			break
+		}
+		cur = next
 	}
 	return nil
 }
@@ -141,19 +222,73 @@ func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 	return groups, nil
 }
 
-// UpdateGroup 按字段更新分组。
+// UpdateGroup 按字段更新分组。fields["parent_group_id"] 存在时，在同一事务内
+// 校验父分组（非自环、非后代、父分组活跃存在）后再更新。
 func (s *Store) UpdateGroup(ctx context.Context, id uint, fields map[string]any) (*Group, error) {
-	if len(fields) > 0 {
+	if len(fields) == 0 {
+		return s.GetGroup(ctx, id)
+	}
+	rawParent, hasParent := fields["parent_group_id"]
+	if !hasParent {
 		if err := s.db.WithContext(ctx).Model(&Group{}).Where("id = ?", id).Updates(fields).Error; err != nil {
 			return nil, fmt.Errorf("update group: %w", err)
 		}
+		return s.GetGroup(ctx, id)
 	}
-	return s.GetGroup(ctx, id)
+	parentID, err := fieldsUint(rawParent, "parent_group_id")
+	if err != nil {
+		return nil, err
+	}
+	fields = withNormalizedParent(fields, parentID)
+	var updated Group
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		groups, err := lockActiveGroupsTx(tx)
+		if err != nil {
+			return err
+		}
+		// 目标分组不存在时不做父校验，交由更新后的回读返回 ErrRecordNotFound。
+		if groupExists(groups, id) {
+			if err := validateGroupParentTx(groups, id, parentID); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&Group{}).Where("id = ?", id).Updates(fields).Error; err != nil {
+			return fmt.Errorf("update group: %w", err)
+		}
+		if err := tx.First(&updated, id).Error; err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
 }
 
-// DeleteGroup 删除分组。
+// withNormalizedParent 复制更新字段并把 parent_group_id 归一化为 uint（与校验值一致）。
+func withNormalizedParent(fields map[string]any, parentID uint) map[string]any {
+	out := make(map[string]any, len(fields))
+	for k, v := range fields {
+		out[k] = v
+	}
+	out["parent_group_id"] = parentID
+	return out
+}
+
+// DeleteGroup 删除分组。存在活跃子分组时在同一事务内返回 ErrGroupHasChildren。
 func (s *Store) DeleteGroup(ctx context.Context, id uint) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := lockActiveGroupsTx(tx); err != nil {
+			return err
+		}
+		var children int64
+		if err := tx.Model(&Group{}).Where("parent_group_id = ?", id).Count(&children).Error; err != nil {
+			return fmt.Errorf("check group children: %w", err)
+		}
+		if children > 0 {
+			return ErrGroupHasChildren
+		}
 		if err := tx.Delete(&Group{}, id).Error; err != nil {
 			return fmt.Errorf("delete group: %w", err)
 		}

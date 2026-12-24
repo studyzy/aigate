@@ -254,25 +254,33 @@ func NewHandler(store *model.Store, usage *UsageWriter, quotaExceededStatus int)
 // Responses 的四条路由：创建 + 三个生命周期端点（design §5.6）。生命周期端点必须带 {id}，
 // 与 POST /v1/responses 是不同模式，互不影响（Ruling 3：后加的路由只追加，不重写本函数）。
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/chat/completions", withRequestAgent(h.handleChatCompletions))
-	mux.HandleFunc("POST /v1/messages", withRequestAgent(h.handleAnthropicMessages))
-	mux.HandleFunc("POST /v1/responses", withRequestAgent(h.handleResponses))
-	mux.HandleFunc("GET /v1/responses/{id}", h.handleGetResponse)
-	mux.HandleFunc("DELETE /v1/responses/{id}", h.handleDeleteResponse)
-	mux.HandleFunc("POST /v1/responses/{id}/cancel", h.handleCancelResponse)
+	mux.HandleFunc("POST /v1/chat/completions", h.withGroupTreeCache(withRequestAgent(h.handleChatCompletions)))
+	mux.HandleFunc("POST /v1/messages", h.withGroupTreeCache(withRequestAgent(h.handleAnthropicMessages)))
+	mux.HandleFunc("POST /v1/responses", h.withGroupTreeCache(withRequestAgent(h.handleResponses)))
+	mux.HandleFunc("GET /v1/responses/{id}", h.withGroupTreeCache(h.handleGetResponse))
+	mux.HandleFunc("DELETE /v1/responses/{id}", h.withGroupTreeCache(h.handleDeleteResponse))
+	mux.HandleFunc("POST /v1/responses/{id}/cancel", h.withGroupTreeCache(h.handleCancelResponse))
 	// 决策模型入口（spec §7.2）：两个协议各一条，外加无版本别名以适配
 	// TypeSafe SDK（base_url 只写 origin）与 OpenAI SDK（base_url 含 /v1）两种配置习惯。
-	mux.HandleFunc("POST /v1/decisions", withRequestAgent(h.handleDecisions))
-	mux.HandleFunc("POST /decisions", withRequestAgent(h.handleDecisions))
-	mux.HandleFunc("POST /v1/systemone", withRequestAgent(h.handleSystemOne))
-	mux.HandleFunc("POST /systemone", withRequestAgent(h.handleSystemOne))
-	mux.HandleFunc("GET /v1/models", h.handleModels)
+	mux.HandleFunc("POST /v1/decisions", h.withGroupTreeCache(withRequestAgent(h.handleDecisions)))
+	mux.HandleFunc("POST /decisions", h.withGroupTreeCache(withRequestAgent(h.handleDecisions)))
+	mux.HandleFunc("POST /v1/systemone", h.withGroupTreeCache(withRequestAgent(h.handleSystemOne)))
+	mux.HandleFunc("POST /systemone", h.withGroupTreeCache(withRequestAgent(h.handleSystemOne)))
+	mux.HandleFunc("GET /v1/models", h.withGroupTreeCache(h.handleModels))
 	// 嵌入入口：只接受 openai-embeddings 协议模型。
-	mux.HandleFunc("POST /v1/embeddings", withRequestAgent(h.handleEmbeddings))
+	mux.HandleFunc("POST /v1/embeddings", h.withGroupTreeCache(withRequestAgent(h.handleEmbeddings)))
 	// 生图入口：只接受 openai-images 协议模型。
-	mux.HandleFunc("POST /v1/images/generations", withRequestAgent(h.handleImages))
+	mux.HandleFunc("POST /v1/images/generations", h.withGroupTreeCache(withRequestAgent(h.handleImages)))
 	// 重排入口：只接受 cohere-rerank 协议模型。
-	mux.HandleFunc("POST /v1/rerank", withRequestAgent(h.handleRerank))
+	mux.HandleFunc("POST /v1/rerank", h.withGroupTreeCache(withRequestAgent(h.handleRerank)))
+}
+
+// withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；
+// 加载失败由使用方告警并按无组继承继续，不阻断请求。
+func (h *Handler) withGroupTreeCache(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		next(w, r.WithContext(model.WithGroupTreeCache(r.Context(), h.store)))
+	}
 }
 
 func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) {

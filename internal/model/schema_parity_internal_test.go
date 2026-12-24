@@ -27,7 +27,10 @@ import (
 	"testing"
 )
 
-const initSQLPath = "../../sql/init.sql"
+const (
+	initSQLPath           = "../../sql/init.sql"
+	groupHierarchySQLPath = "../../sql/20261224-group-hierarchy.sql"
+)
 
 // TestInitSQLRenameIsComplete 断言 ai_model 合并后的表集合在 MySQL 建表脚本侧完成：
 // 合并表 ai_model、关联边表 ai_model_targets 必须存在，两张被合并的旧表与旧边表不得残留；
@@ -139,6 +142,7 @@ var (
 	createTableRe = regexp.MustCompile("(?s)CREATE TABLE IF NOT EXISTS `(\\w+)` \\((.*?)\\n\\) ENGINE")
 	columnLineRe  = regexp.MustCompile("^\\s+`(\\w+)`\\s+\\w")
 	uniqueKeyRe   = regexp.MustCompile("^\\s+UNIQUE KEY `(\\w+)` \\(([^)]+)\\)")
+	indexKeyRe    = regexp.MustCompile("^\\s+KEY `(\\w+)` \\(([^)]+)\\)")
 )
 
 // initSQLTables 解析 sql/init.sql 中每张表的列名。
@@ -423,4 +427,131 @@ func TestInitSQLUniqueKeys(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestInitSQLParentGroupIndex 断言分组树 parent_group_id 的普通索引在 MySQL 建表脚本、
+// SQLite AutoMigrate 与增量升级脚本三侧同名同列：idx_user_groups_parent_group_id(parent_group_id)。
+// TestInitSQLMatchesModels 只比对表/列、TestInitSQLUniqueKeys 只比对唯一键，普通索引在此钉住。
+func TestInitSQLParentGroupIndex(t *testing.T) {
+	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+
+	const (
+		table  = "user_groups"
+		index  = "idx_user_groups_parent_group_id"
+		column = "parent_group_id"
+	)
+	want := map[string]bool{column: true}
+	if got := initSQLIndexKeys(t, table)[index]; !sameCols(got, want) {
+		t.Errorf("sql/init.sql 表 %q 的普通索引 %q 列集合不符：got %v, want %v", table, index, got, want)
+	}
+	if got := sqliteIndexKeys(t, store, table)[index]; !sameCols(got, want) {
+		t.Errorf("GORM 模型（SQLite）表 %q 的普通索引 %q 列集合不符：got %v, want %v", table, index, got, want)
+	}
+
+	path, err := filepath.Abs(groupHierarchySQLPath)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", groupHierarchySQLPath, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	wantStmt := "ADD KEY `" + index + "` (`" + column + "`)"
+	if !strings.Contains(string(raw), wantStmt) {
+		t.Errorf("sql/20261224-group-hierarchy.sql 缺少 %q", wantStmt)
+	}
+}
+
+// initSQLIndexKeys 解析 sql/init.sql 指定表的普通 KEY 声明（不含 UNIQUE KEY）。
+func initSQLIndexKeys(t *testing.T, table string) map[string]map[string]bool {
+	t.Helper()
+
+	path, err := filepath.Abs(initSQLPath)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", initSQLPath, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+
+	out := map[string]map[string]bool{}
+	for _, m := range createTableRe.FindAllStringSubmatch(string(raw), -1) {
+		if m[1] != table {
+			continue
+		}
+		for _, line := range strings.Split(m[2], "\n") {
+			k := indexKeyRe.FindStringSubmatch(line)
+			if k == nil {
+				continue
+			}
+			cols := map[string]bool{}
+			for _, col := range strings.Split(k[2], ",") {
+				cols[strings.Trim(strings.TrimSpace(col), "`")] = true
+			}
+			out[k[1]] = cols
+		}
+	}
+	return out
+}
+
+// sqliteIndexKeys 读取 AutoMigrate 建出的指定表真实普通索引（索引名 → 列集合）。
+func sqliteIndexKeys(t *testing.T, store *Store, table string) map[string]map[string]bool {
+	t.Helper()
+
+	db, err := store.db.DB()
+	if err != nil {
+		t.Fatalf("get sql db: %v", err)
+	}
+	rows, err := db.Query("PRAGMA index_list(`" + table + "`)")
+	if err != nil {
+		t.Fatalf("pragma index_list(%s): %v", table, err)
+	}
+	var names []string
+	for rows.Next() {
+		var (
+			seq, unique, partial int
+			name, origin         string
+		)
+		if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
+			t.Fatalf("scan index of %s: %v", table, err)
+		}
+		if unique == 0 {
+			names = append(names, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate indexes of %s: %v", table, err)
+	}
+	_ = rows.Close()
+
+	out := map[string]map[string]bool{}
+	for _, name := range names {
+		colRows, err := db.Query("PRAGMA index_info(`" + name + "`)")
+		if err != nil {
+			t.Fatalf("pragma index_info(%s): %v", name, err)
+		}
+		cols := map[string]bool{}
+		for colRows.Next() {
+			var seqno, cid int
+			var col string
+			if err := colRows.Scan(&seqno, &cid, &col); err != nil {
+				t.Fatalf("scan index column of %s: %v", name, err)
+			}
+			cols[col] = true
+		}
+		if err := colRows.Err(); err != nil {
+			t.Fatalf("iterate index columns of %s: %v", name, err)
+		}
+		_ = colRows.Close()
+		out[name] = cols
+	}
+	return out
 }

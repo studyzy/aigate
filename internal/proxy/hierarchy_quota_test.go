@@ -65,12 +65,11 @@ func TestHierarchyScopesAndMessages(t *testing.T) {
 		orgRPM: 100, orgTPM: 1000, orgParallel: 8,
 		groupRPM: 50, groupTPM: 500, groupParallel: 4,
 		userRPM: 30, userTPM: 300, userParallel: 1,
+		userOK: true,
 	}
 	wantScopes := []ratelimit.Scope{
 		{Kind: ratelimit.RPM, Key: "org:rpm", Limit: 100, Class: rateLimitClassOrg},
 		{Kind: ratelimit.TPM, Key: "org:tpm", Limit: 1000, Class: rateLimitClassOrg},
-		{Kind: ratelimit.RPM, Key: "group:40:rpm", Limit: 50, Class: rateLimitClassGroup},
-		{Kind: ratelimit.TPM, Key: "group:40:tpm", Limit: 500, Class: rateLimitClassGroup},
 		{Kind: ratelimit.RPM, Key: "user:20:rpm", Limit: 30, Class: rateLimitClassUser},
 		{Kind: ratelimit.TPM, Key: "user:20:tpm", Limit: 300, Class: rateLimitClassUser},
 	}
@@ -80,7 +79,6 @@ func TestHierarchyScopesAndMessages(t *testing.T) {
 
 	wantParallel := []ratelimit.ParallelScope{
 		{Key: "org:parallel", Limit: 8, Class: rateLimitClassOrg},
-		{Key: "group:40:parallel", Limit: 4, Class: rateLimitClassGroup},
 		{Key: "user:20:parallel", Limit: 1, Class: rateLimitClassUser},
 		{Key: "key:3:parallel", Limit: 2, Class: rateLimitClassKey},
 	}
@@ -93,7 +91,7 @@ func TestHierarchyScopesAndMessages(t *testing.T) {
 		t.Errorf("empty hierarchy scopes = %+v, want none", got)
 	}
 	partial := hierarchyScopes(&model.APIKey{ID: 9, GroupID: 4, UserID: 5},
-		rateLimitHierarchy{userTPM: 15})
+		rateLimitHierarchy{userTPM: 15, userOK: true})
 	wantPartial := []ratelimit.Scope{
 		{Kind: ratelimit.TPM, Key: "user:5:tpm", Limit: 15, Class: rateLimitClassUser},
 	}
@@ -108,6 +106,34 @@ func TestHierarchyScopesAndMessages(t *testing.T) {
 		t.Errorf("org-only parallel scopes = %+v", got)
 	}
 
+	// 无有效用户层时，组链有效值并入 Key 桶（与 Key 自身限额取非零最小值）。
+	fallbackKey := &model.APIKey{ID: 9, GroupID: 4}
+	fallback := rateLimitHierarchy{groupRPM: 50, groupTPM: 500, groupParallel: 4}
+	if got := hierarchyScopes(fallbackKey, fallback); len(got) != 0 {
+		t.Errorf("fallback scopes = %+v, want no group scope", got)
+	}
+	wantFallbackParallel := []ratelimit.ParallelScope{
+		{Key: "key:9:parallel", Limit: 4, Class: rateLimitClassKey},
+	}
+	if got := hierarchyParallelScopes(fallbackKey, fallback); !reflect.DeepEqual(got, wantFallbackParallel) {
+		t.Fatalf("fallback parallel scopes = %+v, want %+v", got, wantFallbackParallel)
+	}
+	if rpm, tpm, parallel := fallback.keyLimits(fallbackKey); rpm != 50 || tpm != 500 || parallel != 4 {
+		t.Errorf("fallback keyLimits = (%d, %d, %d), want (50, 500, 4)", rpm, tpm, parallel)
+	}
+
+	// Key 自身更低的限额仍然收窄组链兜底值。
+	narrowKey := &model.APIKey{ID: 10, GroupID: 4, RPMLimit: 20, TPMLimit: 200, MaxParallelRequests: 2}
+	if rpm, tpm, parallel := fallback.keyLimits(narrowKey); rpm != 20 || tpm != 200 || parallel != 2 {
+		t.Errorf("narrow keyLimits = (%d, %d, %d), want (20, 200, 2)", rpm, tpm, parallel)
+	}
+	wantNarrowParallel := []ratelimit.ParallelScope{
+		{Key: "key:10:parallel", Limit: 2, Class: rateLimitClassKey},
+	}
+	if got := hierarchyParallelScopes(narrowKey, fallback); !reflect.DeepEqual(got, wantNarrowParallel) {
+		t.Fatalf("narrow parallel scopes = %+v, want %+v", got, wantNarrowParallel)
+	}
+
 	cases := []struct {
 		class string
 		kind  ratelimit.Kind
@@ -115,8 +141,6 @@ func TestHierarchyScopesAndMessages(t *testing.T) {
 	}{
 		{rateLimitClassOrg, ratelimit.RPM, "Org rate limit exceeded (rpm)"},
 		{rateLimitClassOrg, ratelimit.TPM, "Org rate limit exceeded (tpm)"},
-		{rateLimitClassGroup, ratelimit.RPM, "Group rate limit exceeded (rpm)"},
-		{rateLimitClassGroup, ratelimit.TPM, "Group rate limit exceeded (tpm)"},
 		{rateLimitClassUser, ratelimit.RPM, "User rate limit exceeded (rpm)"},
 		{rateLimitClassUser, ratelimit.TPM, "User rate limit exceeded (tpm)"},
 		{rateLimitClassKey, ratelimit.RPM, "Key rate limit exceeded (rpm)"},
@@ -130,6 +154,78 @@ func TestHierarchyScopesAndMessages(t *testing.T) {
 	}
 	if msgMaxParallelRequests != "Max parallel requests exceeded" {
 		t.Errorf("msgMaxParallelRequests = %q", msgMaxParallelRequests)
+	}
+}
+
+func TestLoadRateLimitHierarchyGroupInheritance(t *testing.T) {
+	ctx := context.Background()
+	store := newHierarchyStore(t)
+	root := &model.Group{Name: "root", RPMLimit: 100, TPMLimit: 1000, MaxParallelRequests: 10}
+	if err := store.CreateGroup(ctx, root); err != nil {
+		t.Fatalf("create root group: %v", err)
+	}
+	child := &model.Group{Name: "child", ParentGroupID: root.ID, RPMLimit: 200, TPMLimit: 500, MaxParallelRequests: 20}
+	if err := store.CreateGroup(ctx, child); err != nil {
+		t.Fatalf("create child group: %v", err)
+	}
+	lowChild := &model.Group{Name: "low-child", ParentGroupID: root.ID, RPMLimit: 50}
+	if err := store.CreateGroup(ctx, lowChild); err != nil {
+		t.Fatalf("create low child group: %v", err)
+	}
+	user := mustCreateHierarchyUser(t, store, &model.User{Username: "u"})
+	lowUser := mustCreateHierarchyUser(t, store, &model.User{Username: "low", RPMLimit: 30})
+	h := &Handler{store: store}
+
+	// 父 100、子 200 → 有效 100；用户自身未配置则继承组链有效值。
+	key := &model.APIKey{ID: 3, GroupID: child.ID, UserID: user.ID}
+	got := h.loadRateLimitHierarchy(ctx, key)
+	if !got.userOK {
+		t.Fatal("userOK = false, want true for existing user")
+	}
+	if got.userRPM != 100 || got.userTPM != 500 || got.userParallel != 10 {
+		t.Fatalf("user limits = (%d, %d, %d), want (100, 500, 10)", got.userRPM, got.userTPM, got.userParallel)
+	}
+
+	// 子分组 50 更严 → 有效 50；其他维度仍从父继承。
+	key.GroupID = lowChild.ID
+	got = h.loadRateLimitHierarchy(ctx, key)
+	if got.userRPM != 50 || got.userTPM != 1000 || got.userParallel != 10 {
+		t.Fatalf("low-child user limits = (%d, %d, %d), want (50, 1000, 10)", got.userRPM, got.userTPM, got.userParallel)
+	}
+
+	// 用户自身更低的限额不被组链放宽。
+	key.GroupID = child.ID
+	key.UserID = lowUser.ID
+	got = h.loadRateLimitHierarchy(ctx, key)
+	if got.userRPM != 30 || got.userTPM != 500 || got.userParallel != 10 {
+		t.Fatalf("narrow user limits = (%d, %d, %d), want (30, 500, 10)", got.userRPM, got.userTPM, got.userParallel)
+	}
+
+	// UserID 为 0：不生成 user 桶，组链有效值兜底并入 Key 桶。
+	noUserKey := &model.APIKey{ID: 4, GroupID: child.ID}
+	got = h.loadRateLimitHierarchy(ctx, noUserKey)
+	if got.userOK {
+		t.Fatal("userOK = true, want false when key has no user")
+	}
+	if scopes := hierarchyScopes(noUserKey, got); len(scopes) != 0 {
+		t.Fatalf("scopes = %+v, want none without org/user caps", scopes)
+	}
+	if rpm, tpm, parallel := got.keyLimits(noUserKey); rpm != 100 || tpm != 500 || parallel != 10 {
+		t.Fatalf("fallback keyLimits = (%d, %d, %d), want (100, 500, 10)", rpm, tpm, parallel)
+	}
+	wantParallel := []ratelimit.ParallelScope{{Key: "key:4:parallel", Limit: 10, Class: rateLimitClassKey}}
+	if scopes := hierarchyParallelScopes(noUserKey, got); !reflect.DeepEqual(scopes, wantParallel) {
+		t.Fatalf("fallback parallel scopes = %+v, want %+v", scopes, wantParallel)
+	}
+
+	// 用户记录缺失同样按 userOK=false 处理。
+	missingKey := &model.APIKey{ID: 5, GroupID: child.ID, UserID: 999999}
+	got = h.loadRateLimitHierarchy(ctx, missingKey)
+	if got.userOK {
+		t.Fatal("userOK = true, want false for missing user row")
+	}
+	if rpm, _, _ := got.keyLimits(missingKey); rpm != 100 {
+		t.Fatalf("missing-user fallback rpm = %d, want group fallback 100", rpm)
 	}
 }
 
@@ -153,9 +249,15 @@ func TestAdmitKeyRateLimit_HierarchyLayers(t *testing.T) {
 			wantMsg:  "Org rate limit exceeded (rpm)",
 		},
 		{
-			name:     "group rpm",
+			name:     "group rpm inherited by user",
 			groupRPM: 1,
-			wantMsg:  "Group rate limit exceeded (rpm)",
+			wantMsg:  "User rate limit exceeded (rpm)",
+		},
+		{
+			name:     "group rpm capped by lower user",
+			groupRPM: 100,
+			userRPM:  1,
+			wantMsg:  "User rate limit exceeded (rpm)",
 		},
 		{
 			name:    "user rpm",
@@ -278,6 +380,93 @@ func TestAdmitKeyRateLimit_HierarchyLayers(t *testing.T) {
 			t.Fatalf("admit after panic = (%+v, %v), want allowed", st2, ok)
 		}
 		st2.refundUnsettled()
+	})
+}
+
+func TestAdmitKeyRateLimit_GroupFallbackAndInheritance(t *testing.T) {
+	resolved := &model.Resolved{ProviderModelID: 9, ServiceModelID: 7}
+	body := map[string]any{}
+	newRequest := func() *http.Request {
+		return httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	}
+
+	t.Run("rpm group fallback narrows key bucket", func(t *testing.T) {
+		store := newHierarchyStore(t)
+		group := &model.Group{Name: "g", RPMLimit: 1}
+		if err := store.CreateGroup(context.Background(), group); err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		key := &model.APIKey{ID: 3, GroupID: group.ID}
+		h := &Handler{store: store, rateLimiter: ratelimit.NewMemory()}
+
+		st, ok := h.admitKeyRateLimit(httptest.NewRecorder(), newRequest(), key, resolved, body, KindChat)
+		if !ok || st == nil {
+			t.Fatalf("first admit = (%+v, %v), want allowed", st, ok)
+		}
+		w := httptest.NewRecorder()
+		st2, ok := h.admitKeyRateLimit(w, newRequest(), key, resolved, body, KindChat)
+		if ok || st2 != nil {
+			t.Fatalf("second admit = (%+v, %v), want (nil, false)", st2, ok)
+		}
+		if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "Key rate limit exceeded (rpm)") {
+			t.Fatalf("second admit status/body = %d/%s, want 429 with Key rpm message", w.Code, w.Body.String())
+		}
+		st.refundUnsettled()
+	})
+
+	t.Run("parallel group inherited by user bucket", func(t *testing.T) {
+		store := newHierarchyStore(t)
+		group := &model.Group{Name: "g", MaxParallelRequests: 1}
+		if err := store.CreateGroup(context.Background(), group); err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		user := mustCreateHierarchyUser(t, store, &model.User{Username: "u"})
+		key := &model.APIKey{ID: 3, GroupID: group.ID, UserID: user.ID}
+		h := &Handler{store: store, rateLimiter: ratelimit.NewMemory()}
+
+		st, ok := h.admitKeyRateLimit(httptest.NewRecorder(), newRequest(), key, resolved, body, KindChat)
+		if !ok || st == nil || st.parallel == nil {
+			t.Fatalf("first admit = (%+v, %v), want allowed with parallel lease", st, ok)
+		}
+		want := []ratelimit.ParallelScope{{
+			Key:   "user:" + strconv.FormatUint(uint64(user.ID), 10) + ":parallel",
+			Limit: 1, Class: rateLimitClassUser,
+		}}
+		if !reflect.DeepEqual(st.parallel.scopes, want) {
+			t.Fatalf("parallel scopes = %+v, want %+v", st.parallel.scopes, want)
+		}
+		w := httptest.NewRecorder()
+		st2, ok := h.admitKeyRateLimit(w, newRequest(), key, resolved, body, KindChat)
+		if ok || st2 != nil {
+			t.Fatalf("second admit = (%+v, %v), want (nil, false)", st2, ok)
+		}
+		if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), msgMaxParallelRequests) {
+			t.Fatalf("second admit status/body = %d/%s, want 429 with parallel message", w.Code, w.Body.String())
+		}
+		st.refundUnsettled()
+	})
+
+	t.Run("parallel group fallback narrows key bucket", func(t *testing.T) {
+		store := newHierarchyStore(t)
+		group := &model.Group{Name: "g", MaxParallelRequests: 4}
+		if err := store.CreateGroup(context.Background(), group); err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		key := &model.APIKey{ID: 3, GroupID: group.ID, MaxParallelRequests: 2}
+		h := &Handler{store: store, rateLimiter: ratelimit.NewMemory()}
+
+		st, ok := h.admitKeyRateLimit(httptest.NewRecorder(), newRequest(), key, resolved, body, KindChat)
+		if !ok || st == nil || st.parallel == nil {
+			t.Fatalf("first admit = (%+v, %v), want allowed with parallel lease", st, ok)
+		}
+		want := []ratelimit.ParallelScope{{
+			Key:   "key:" + strconv.FormatUint(uint64(key.ID), 10) + ":parallel",
+			Limit: 2, Class: rateLimitClassKey,
+		}}
+		if !reflect.DeepEqual(st.parallel.scopes, want) {
+			t.Fatalf("parallel scopes = %+v, want %+v", st.parallel.scopes, want)
+		}
+		st.refundUnsettled()
 	})
 }
 

@@ -41,6 +41,14 @@ type SoftAlert struct {
 	WindowEnd   *int64 `json:"window_end,omitempty"`
 }
 
+// GroupRuleLayer 描述活跃祖先链上单个分组的共享预算层。
+// 该层的规则按整棵子树（含自身与所有后代）的用量判定。
+type GroupRuleLayer struct {
+	GroupID    uint
+	SubtreeIDs []uint
+	Rules      []Rule
+}
+
 // ResolveOrgRules 读取 Org 级（站点）配额规则 settings.global_token_quota_rules。
 // 空串或非法 JSON 视为无规则；DB 读取失败返回 error，由调用方按 fail-open 处理。
 func ResolveOrgRules(ctx context.Context, store *model.Store) ([]Rule, error) {
@@ -55,6 +63,9 @@ func ResolveOrgRules(ctx context.Context, store *model.Store) ([]Rule, error) {
 // ResolveGroupRules 读取分组共享预算规则 user_groups.global_token_quota_rules。
 // groupID 为 0、分组不存在、未配置或非法 JSON 时返回无规则；
 // DB 读取失败返回 error，由调用方按 fail-open 处理。
+//
+// Deprecated: 仅为兼容与测试保留；它有意只检查单个分组、不沿祖先链解析。
+// 生产路径使用 ResolveGroupRuleLayers 沿活跃祖先链逐层解析子树预算。
 func ResolveGroupRules(ctx context.Context, store *model.Store, groupID uint) ([]Rule, error) {
 	if groupID == 0 {
 		return nil, nil
@@ -71,9 +82,42 @@ func ResolveGroupRules(ctx context.Context, store *model.Store, groupID uint) ([
 	}
 }
 
-// ResolveUserRules 解析用户/项目的生效规则：个人规则优先，未配置时回退所属分组默认策略，
-// 仍无配置时回退站点默认规则。每一层空串或非法 JSON 视为未配置继续回退；
-// "[]" 表示显式不限并终止回退。userID 或 groupID 为 0 时跳过对应层。
+// ResolveGroupRuleLayers 解析请求归属分组的共享预算层：沿目标分组的活跃祖先链从根到叶，
+// 每层读取 global_token_quota_rules 并附带该祖先的整棵子树 ID（含已软删除后代）。
+// 空串、非法 JSON 或 "[]" 均视为该层无限制并跳过；groupID 为 0、分组不存在或已删除时返回空。
+// DB 读取失败返回 error，由调用方按 fail-open 处理。
+func ResolveGroupRuleLayers(ctx context.Context, store *model.Store, groupID uint) ([]GroupRuleLayer, error) {
+	if groupID == 0 {
+		return nil, nil
+	}
+	tree, err := store.LoadGroupTree(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load group tree: %w", err)
+	}
+	chain := tree.ChainFromRoot(groupID)
+	if len(chain) == 0 {
+		return nil, nil
+	}
+	layers := make([]GroupRuleLayer, 0, len(chain))
+	for i := range chain {
+		g := &chain[i]
+		rules, ok := ParseRules(g.GlobalTokenQuotaRules)
+		if !ok || len(rules) == 0 {
+			continue
+		}
+		layers = append(layers, GroupRuleLayer{
+			GroupID:    g.ID,
+			SubtreeIDs: tree.SubtreeIDs(g.ID),
+			Rules:      rules,
+		})
+	}
+	return layers, nil
+}
+
+// ResolveUserRules 解析用户/项目的生效规则：个人规则优先，未配置时从 key 所属分组沿
+// 活跃祖先链（叶→根）取第一个合法规则，仍无配置时回退站点默认规则。
+// 每一层空串或非法 JSON 视为未配置继续回退；"[]" 表示显式不限并终止回退。
+// userID 或 groupID 为 0 时跳过对应层；分组已删除/缺失时跳过组链回退站点默认。
 // DB 读取失败返回 error，由调用方按 fail-open 处理。
 func ResolveUserRules(ctx context.Context, store *model.Store, userID, groupID uint) ([]Rule, error) {
 	if userID > 0 {
@@ -88,14 +132,15 @@ func ResolveUserRules(ctx context.Context, store *model.Store, userID, groupID u
 		}
 	}
 	if groupID > 0 {
-		g, err := store.GetGroup(ctx, groupID)
-		switch {
-		case err == nil:
-			if rules, ok := ParseRules(g.TokenQuotaRules); ok {
+		tree, err := store.LoadGroupTree(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("load group tree: %w", err)
+		}
+		chain := tree.ChainFromRoot(groupID)
+		for i := len(chain) - 1; i >= 0; i-- {
+			if rules, ok := ParseRules(chain[i].TokenQuotaRules); ok {
 				return rules, nil
 			}
-		case !model.IsNotFound(err):
-			return nil, fmt.Errorf("get group %d: %w", groupID, err)
 		}
 	}
 	return defaultUserRules(ctx, store)
@@ -133,14 +178,17 @@ func ruleUsage(
 	return tokens(ctx, from, to)
 }
 
-// collectRequestSoftAlerts 在所有硬检查通过后，按 Org → Group → User → Key 逐层
-// 检查生效规则的软预算阈值。仅在规则窗口生效、未达硬上限、用量达到阈值且
-// 去重记录首次插入成功时返回告警；读取/写入错误只记录警告，不影响请求。
+// collectRequestSoftAlerts 在所有硬检查通过后，按 Org → Group 祖先链 → User → Key 逐层
+// 检查生效规则的软预算阈值。祖先组每层按该组子树用量判定，告警归属对应祖先组。
+// 仅在规则窗口生效、未达硬上限、用量达到阈值且去重记录首次插入成功时返回告警；
+// 读取/写入错误只记录警告，不影响请求。
 func collectRequestSoftAlerts(
 	ctx context.Context,
 	store *model.Store,
 	key *model.APIKey,
-	orgRules, groupRules, userRules, keyRules []Rule,
+	orgRules []Rule,
+	groupLayers []GroupRuleLayer,
+	userRules, keyRules []Rule,
 	now time.Time,
 ) []SoftAlert {
 	var alerts []SoftAlert
@@ -149,14 +197,16 @@ func collectRequestSoftAlerts(
 		func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
 			return store.SumUsageCostNanosInWindow(ctx, model.UsageFilter{}, from, to)
 		})...)
-	groupID := key.GroupID
-	alerts = append(alerts, collectSoftAlerts(ctx, store, kindGroup, groupID, groupRules, now,
-		func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
-			return store.SumGroupTokensInWindow(ctx, groupID, from, to)
-		},
-		func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
-			return store.SumUsageCostNanosInWindow(ctx, model.UsageFilter{GroupID: groupID}, from, to)
-		})...)
+	// 祖先组共享预算逐层判定：每条软预算落到对应祖先组，按该组子树用量求和。
+	for _, layer := range groupLayers {
+		alerts = append(alerts, collectSoftAlerts(ctx, store, kindGroup, layer.GroupID, layer.Rules, now,
+			func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+				return store.SumGroupIDsTokensInWindow(ctx, layer.SubtreeIDs, from, to)
+			},
+			func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
+				return store.SumGroupIDsCostNanosInWindow(ctx, layer.SubtreeIDs, from, to)
+			})...)
+	}
 	userID := key.UserID
 	alerts = append(alerts, collectSoftAlerts(ctx, store, kindUser, userID, userRules, now,
 		func(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
