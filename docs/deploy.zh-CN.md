@@ -532,3 +532,22 @@ mysql -u... -p dbname < sql/20261224-group-hierarchy.sql # parent_group_id 列 +
 该脚本仅包含 `ALTER TABLE ... ADD COLUMN` / `ADD KEY`，不可重复执行（第二次执行会报
 `Duplicate column name` / `Duplicate key name`，这是刻意的）。SQLite 由 AutoMigrate 在
 启动时补齐列与索引，旧二进制会忽略它们。
+
+### 路由作用域、服务模型别名与分层路由 schema 升级（仅 MySQL）
+
+本版本移除 `ai_model_targets.scope` / `scope_id`（唯一键收窄为
+`router_id, upstream_id, deleted_at`），为下游模型全局别名新增 `ai_model.aliases`，并为分层
+`decision` 路由新增 `ai_model_targets.tier`。**MySQL 请先停旧版本二进制，按以下顺序执行三个
+脚本，再启动新版本**：
+
+```bash
+mysql -u... -p dbname < sql/20261223-remove-routing-scope.sql # 去重候选边、删 scope 列、重建唯一键
+mysql -u... -p dbname < sql/20261223-service-model-alias.sql  # ai_model.aliases
+mysql -u... -p dbname < sql/20261223-tiered-auto-routing.sql  # ai_model_targets.tier
+```
+
+`20261223-remove-routing-scope.sql` 会先按 `(router_id, upstream_id, deleted_at)` 分组去重
+（每组保留 `priority` 最小、同值保留 `id` 最小的行），再按路由重排活跃边的 `priority`，避免
+存量跨作用域重复边导致唯一键创建失败。数据清洗在事务内提交，schema 变更由单条
+`ALTER TABLE` 原子完成，因此重跑失败不会留下半迁移 schema。三个脚本均不可重复执行（第二次
+会因列/索引/键已缺失或已存在而失败，这是刻意的）。

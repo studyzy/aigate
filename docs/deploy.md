@@ -741,3 +741,23 @@ The script contains only `ALTER TABLE ... ADD COLUMN` / `ADD KEY` and is not saf
 (a second run fails with `Duplicate column name` / `Duplicate key name`, deliberately).
 SQLite picks up the column and index from AutoMigrate at startup, and the old binary ignores
 them.
+
+### Routing scope, service-model alias, and tiered routing schema upgrades (MySQL only)
+
+This release removes `ai_model_targets.scope` / `scope_id` (and narrows the unique key to
+`router_id, upstream_id, deleted_at`), adds `ai_model.aliases` for global downstream-model
+aliases, and adds `ai_model_targets.tier` for tiered `decision` routing. **On MySQL, stop the
+old binary and run these three scripts in order before starting the new binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261223-remove-routing-scope.sql # dedupe edges, drop scope columns, rebuild unique key
+mysql -u... -p dbname < sql/20261223-service-model-alias.sql  # ai_model.aliases
+mysql -u... -p dbname < sql/20261223-tiered-auto-routing.sql  # ai_model_targets.tier
+```
+
+`20261223-remove-routing-scope.sql` first keeps one row per `(router_id, upstream_id, deleted_at)`
+group (lowest `priority`, then lowest `id`) and renumbers active `priority` values per router, so
+existing duplicate scoped edges do not fail unique-key creation. The data cleanup commits in a
+transaction; the schema change is a single atomic `ALTER TABLE`, so a failed rerun cannot leave a
+half-migrated schema. None of the three scripts is safe to re-run (a second run fails on
+already-missing or already-existing columns/indexes, deliberately).

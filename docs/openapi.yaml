@@ -8930,7 +8930,7 @@ components:
             properties:
               days:
                 type: array
-                description: 窗口开始日的星期编号（0..6，未提供 `workdays` 时至少一个合法值）；与 `workdays: true` 互斥
+                description: '窗口开始日的星期编号（0..6，未提供 `workdays` 时至少一个合法值）；与 `workdays: true` 互斥'
                 items:
                   type: integer
                   minimum: 0

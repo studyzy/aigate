@@ -28,7 +28,9 @@ downstream name resolves over all its enabled target edges, with `priority` only
 hint. The fields are gone from admin target responses and requests (unknown fields in old
 payloads are ignored, so existing callers keep working), from the import contract, and from
 `sql/init.sql`. MySQL upgrades must stop the old binary, run
-`sql/20261223-remove-routing-scope.sql`, then start the new binary.
+`sql/20261223-remove-routing-scope.sql` (it first keeps one edge per
+`(router_id, upstream_id, deleted_at)` group: lowest `priority`, then lowest `id`, and renumbers
+active priorities per router before rebuilding the unique key), then start the new binary.
 
 ### Added
 
@@ -170,6 +172,7 @@ payloads are ignored, so existing callers keep working), from the import contrac
   carries `max_candidates` fails with `400` (`invalid config: unknown field "max_candidates"`),
   and a config without `tiers` fails with `invalid config: tiers is required`. The WebUI service-model
   routing drawer edits tiers, fallback tier, and default model in place of the flat edge table.
+  MySQL upgrades must run `sql/20261223-tiered-auto-routing.sql` before upgrading the binary.
 - **Derived candidate edges for `keyword` routes.** Strategy descriptors now expose
   `candidate_source` (`manual` / `derived`); `keyword` is `derived`. Saving a `keyword` route
   (`POST /admin/service-models`, `PUT /admin/service-models/{id}`) derives candidate edges from the
