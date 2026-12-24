@@ -13,8 +13,9 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 | 层面 | 路径前缀 | 认证方式 | 凭据 |
 |------|----------|----------|------|
 | 数据面 | `/v1/*` | `Authorization: Bearer <token>`；`/v1/messages` 另接受 `x-api-key` | 数据面密钥（`sk-ag-…`） |
-| 管理面 | `/admin/*` | `Authorization: Bearer <token>` | `role=admin` 用户的访问 token（`gk-…`） |
-| 用户面 | `/api/user/*` | `Authorization: Bearer <token>` | 任意启用用户的访问 token（`gk-…`） |
+| 管理面 | `/admin/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | `role=admin` 用户的访问 token（`gk-…`） |
+| 用户面 | `/api/user/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | 任意启用用户的访问 token（`gk-…`） |
+| 网页登录 | `/api/auth/*` | 登录无需鉴权；退出需会话 Cookie 与 `X-CSRF-Token` | 用户邮箱与密码 |
 | MCP 面 | `/mcp/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | A2A 面 | `/a2a/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | 健康检查 | `/healthz` | 无 | — |
@@ -24,6 +25,12 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 `Authorization` 头的值必须以 `Bearer ` 开头（管理面对 scheme 大小写不敏感；数据面要求精确的 `Bearer ` 前缀）。token 两端的空白会被去除。不接受来自查询串或其他头的 token。`/v1/messages` 与 MCP 面上若同时携带 `x-api-key` 与 `Authorization`，以 `x-api-key` 为准。
 
 用户面上，`user` 角色 token 被强制作用于本人数据；`admin` 角色 token 可用 `?user_id=` 指定其他用户。
+
+控制面路由（`/admin/*` 与 `/api/user/*`）同时接受 `POST /api/auth/login` 下发的 HttpOnly Cookie
+`aigate_session`。请求同时携带 `Authorization` 头时只按 Bearer 认证，绝不回落 Cookie。Cookie 认证下的
+`POST`/`PUT`/`PATCH`/`DELETE` 请求须在 `X-CSRF-Token` 头携带会话绑定的 token，缺失或不匹配返回
+`403 invalid csrf token`。数据面、MCP 与 A2A 路由不接受该 Cookie。会话 24 小时过期；禁用或删除用户、
+重置其密码会使已有会话失效（用户自助改密保留发起改密的那个会话）。
 
 ### 错误响应格式
 
@@ -1889,6 +1896,8 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | `role` | string | `admin` 或 `user`。 |
 | `group_id` | integer | 未设置时为 `0`。 |
 | `api_token_prefix` | string | 展示前缀。 |
+| `email` | string | 登录邮箱（trim 后小写）；未设置时为空串。 |
+| `has_password` | bool | 是否已设置登录密码；密码与哈希不会返回。 |
 | `enabled` | bool | 禁用后鉴权返回 `401`。 |
 | `token_quota_rules` | string | 个人预算规则 JSON；`""` 表示未配置（回退组默认成员策略 → `settings.default_token_quota_rules`）。 |
 | `rpm_limit` | integer | 用户整体每分钟请求数上限（`0` = 不限）。 |
@@ -1910,6 +1919,8 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | `rpm_limit` | integer | 否 | `0` | 用户整体每分钟请求数；负值 → `400 rpm_limit must not be negative`。 |
 | `tpm_limit` | integer | 否 | `0` | 用户整体每分钟 token 数；负值 → `400 tpm_limit must not be negative`。 |
 | `max_parallel_requests` | integer | 否 | `0` | 用户最大并发请求数；负值 → `400 max_parallel_requests must not be negative`。 |
+| `email` | string | 否 | — | 登录邮箱（trim 后小写，≤254 字节）。与 `password` 必须同时提供或同时省略；存量 token 账号创建时可都省略。非法 → `400 invalid email`；重复 → `409 email already exists`。 |
+| `password` | string | 否 | — | 登录密码（8–128 字节）；仅写入，响应与日志中不回显。 |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/users \
@@ -1923,7 +1934,8 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 | 状态码 | 条件 |
 |--------|------|
 | 201 | 已创建。 |
-| 400 | JSON 非法；`role` 非法；`type` 非空且不是 `user`（`type must be user`）；负值限额。 |
+| 400 | JSON 非法；`role` 非法；`type` 非空且不是 `user`（`type must be user`）；负值限额；非法邮箱；密码短于 8 或长于 128 字节；只提供了 `email`/`password` 之一。 |
+| 409 | 该邮箱已被其他用户占用。 |
 | 500 | 数据库错误。 |
 
 #### GET /admin/users
@@ -1950,9 +1962,13 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 | `rpm_limit` | integer | `>= 0`；`0` = 不限。负值 → `400 rpm_limit must not be negative`。 |
 | `tpm_limit` | integer | `>= 0`；`0` = 不限。负值 → `400 tpm_limit must not be negative`。 |
 | `max_parallel_requests` | integer | `>= 0`；`0` = 不限。负值 → `400 max_parallel_requests must not be negative`。 |
+| `email` | string | 登录邮箱；省略或空串视为不变。尚无密码的账号首次设置密码时必须与 `password` 同时提供。非法 → `400 invalid email`，重复 → `409 email already exists`。 |
+| `password` | string | 新登录密码（8–128 字节）；提供后吊销该用户的全部会话。 |
 
 `type` 在更新时不可修改（请求中的 `type` 被忽略）。本节接口只操作普通用户：id 命中项目行时
 返回 `404 user not found`（id 不存在时同样）。
+
+设置 `enabled: false` 同样会吊销该用户全部会话。
 
 响应 `200 OK` —— 更新后的用户对象（无 `token`）；不存在时 `404 user not found`。
 
@@ -3946,16 +3962,18 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 
 ## 4. 用户面
 
-前缀 `/api/user/*`。任意启用用户 token（`user` 或 `admin`）均可访问。`user` 角色 token
+前缀 `/api/user/*`。任意启用用户 token（`user` 或 `admin`）均可访问；这些路由也接受
+`POST /api/auth/login` 下发的 `aigate_session` Cookie（§4.7）。`user` 角色 token
 被强制作用于本人数据（其中的 `user_id` 被忽略）；`admin` 角色 token 可用 `?user_id=`
 指定其他用户。
 
 ### 4.1 GET /api/user/me
 
-返回调用者身份，含分组名（未分组或分组已删除时为空串）。
+返回调用者身份，含分组名（未分组或分组已删除时为空串）与邮箱（未设置时为空串）。
+Cookie 认证调用还会返回 `csrf_token` 供后续写请求使用；Bearer 调用省略该字段。
 
 ```json
-{"id": 2, "username": "alice", "role": "user", "group_id": 1, "group_name": "team-a"}
+{"id": 2, "username": "alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a"}
 ```
 
 ### 4.2 GET /api/user/quota
@@ -4111,6 +4129,54 @@ curl -X POST http://127.0.0.1:8080/api/user/keys \
   ]
 }
 ```
+
+### 4.5 GET /api/user/models
+
+返回当前用户已有数据面密钥显式绑定过且已启用的下游服务模型；通配绑定（`service_model_id: 0`）
+不参与候选。始终以当前身份为准（没有 `user_id` 参数）。
+
+```json
+{"service_models": [{"id": 1, "name": "gpt-4o"}]}
+```
+
+无可绑定模型时返回空数组；未认证返回 `401`。
+
+### 4.6 PUT /api/user/password
+
+修改当前用户密码。请求体：`{"current_password": "...", "new_password": "..."}`。新密码须为
+8–128 字节且与当前密码不同。响应 `200 {"ok": true}`。
+
+Cookie 认证调用保留当前会话并吊销该用户其它会话；Bearer 调用吊销该用户全部会话。密码与哈希
+不会出现在响应中。Cookie 认证调用须携带 `X-CSRF-Token`。
+
+| 状态码 | 条件 |
+|--------|------|
+| 400 | 当前密码缺失或不匹配（`invalid current password`）；新密码长度不合规（`password must be 8-128 bytes`）；新旧密码相同（`new password must differ from current password`）。 |
+| 401 | 未认证。 |
+| 403 | Cookie 认证请求缺少或不匹配 `X-CSRF-Token`（`invalid csrf token`）。 |
+
+### 4.7 网页登录与会话
+
+浏览器客户端使用会话 Cookie 而非 Bearer token 认证。`POST /api/auth/login` 为公开接口；
+下发的 `aigate_session` Cookie 为 HttpOnly，`Path=/`、`SameSite=Lax`，有效期 24 小时，请求为
+TLS 或携带 `X-Forwarded-Proto: https` 时附加 `Secure`。该 Cookie 仅被 `/api/user/*` 与
+`/admin/*` 接受；数据面、MCP 与 A2A 路由仍只接受 API key。请求携带 `Authorization` 头时只按
+Bearer 认证。
+
+#### POST /api/auth/login
+
+请求体 `{"email": "...", "password": "..."}`。邮箱先 trim 再小写后匹配。账号不存在、未设密码、
+密码错误、账号被禁用统一返回 `401 invalid email or password`。登录按 IP（60 次/分钟）与
+IP + 邮箱（10 次/分钟）限流，超限返回 `429 too many login attempts` 并带 `Retry-After` 头。
+成功后：
+
+- `200` 响应体：`{"user": {"id": 2, "username": "alice", "email": "alice@example.com", "role": "user"}, "csrf_token": "..."}`。
+- 响应头：`Set-Cookie: aigate_session=…`。
+
+#### POST /api/auth/logout
+
+吊销 `aigate_session` Cookie 对应的会话并清除 Cookie。该接口幂等：Cookie 缺失或已失效仍返回
+`200 {"ok": true}`。合法会话须携带匹配的 `X-CSRF-Token`，否则返回 `403 invalid csrf token`。
 
 ## 5. MCP 面
 

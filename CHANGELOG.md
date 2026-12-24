@@ -34,6 +34,21 @@ active priorities per router before rebuilding the unique key), then start the n
 
 ### Added
 
+- **User login and personal console.** `users` now carry an `email` (trimmed/lowercased,
+  unique across active rows) and a PBKDF2-HMAC-SHA256 `password_hash`; the new
+  `user_sessions` table stores SHA-256 session token hashes with a CSRF token and 24-hour
+  expiry. New endpoints: `POST /api/auth/login` (HttpOnly `aigate_session` cookie plus a
+  CSRF token in the body), `POST /api/auth/logout`, `PUT /api/user/password` (change the
+  password; a cookie-authenticated change keeps the current session, a Bearer change
+  revokes all sessions), and `GET /api/user/models` (enabled downstream models the
+  caller's keys can bind). Cookie sessions authenticate `/api/user/*` and `/admin/*`;
+  `POST`/`PUT`/`PATCH`/`DELETE` require `X-CSRF-Token`. Login failures share one
+  `401 invalid email or password` response and are rate limited per IP and per IP+email.
+  Admin user create/update accept `email`/`password` (write-only; non-clearable) and
+  user responses expose `email` and `has_password`; disabling a user or changing the
+  password revokes existing sessions. `aigatectl self models` and `aigatectl self password`
+  wrap the new self-service endpoints. MySQL upgrades must run
+  `sql/20261224-user-login.sql` before upgrading the binary.
 - **Budget and usage page.** New `GET /admin/usage/budgets` returns the live window and
   consumed amount of every periodic budget rule across the site, group, user and key tiers in
   one response; `aigatectl usage budgets` wraps it. The WebUI adds a Budget & usage page under

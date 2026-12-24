@@ -1,6 +1,6 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（37 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（38 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
 > 软删除：16 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。`ai_model` 的活跃下游 `name_key` 另由生成列 `active_name_key` 的唯一索引约束（非活跃行与 up 行为 `NULL`）。
 
@@ -11,6 +11,7 @@ erDiagram
     user_groups ||--o{ users : "分组归属"
     user_groups ||--o{ api_keys : "分组归属"
     users ||--o{ api_keys : "创建"
+    users ||--o{ user_sessions : "登录会话"
     users ||--o{ response_states : "归属"
     api_keys ||--o{ response_states : "归属"
     api_keys ||--o{ api_key_service_models : "授权下游模型"
@@ -43,10 +44,21 @@ erDiagram
         int max_parallel_requests "最大并发请求数"
         varchar api_token_hash "API令牌哈希"
         varchar api_token_prefix "API令牌前缀"
+        varchar email "登录邮箱(小写，可空)"
+        varchar password_hash "密码哈希(空=未设置)"
         boolean enabled "是否启用"
         datetime deleted_at "软删除时间(哨兵=未删除)"
         datetime created_at "创建时间"
         datetime updated_at "更新时间"
+    }
+
+    user_sessions {
+        bigint id "主键"
+        bigint user_id "所属用户ID"
+        char token_hash "会话令牌SHA-256哈希"
+        varchar csrf_token "CSRF校验令牌"
+        datetime expires_at "过期时间"
+        datetime created_at "创建时间"
     }
 
     api_keys {

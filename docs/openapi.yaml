@@ -8,8 +8,13 @@ info:
 
     - **数据面** `/v1/*`：以数据面密钥（`sk-ag-…`）经 `Authorization: Bearer` 鉴权；
       `/v1/messages` 额外接受 `x-api-key` 头（二者并存时 `x-api-key` 优先）。
-    - **管理面** `/admin/*`：以 `role=admin` 用户的访问 token（`gk-…`）经 `Authorization: Bearer` 鉴权。
-    - **用户面** `/api/user/*`：任意启用用户（`user` / `admin`）的访问 token 均可访问，`user` 角色强制行级隔离到本人。
+    - **管理面** `/admin/*`：以 `role=admin` 用户的访问 token（`gk-…`）经 `Authorization: Bearer` 鉴权，
+      或使用登录会话 Cookie `aigate_session`（写操作须带 `X-CSRF-Token`）。
+    - **用户面** `/api/user/*`：任意启用用户（`user` / `admin`）的访问 token 均可访问，`user` 角色强制行级隔离到本人；
+      同样接受登录会话 Cookie（写操作须带 `X-CSRF-Token`）。
+    - **网页登录** `/api/auth/*`：`POST /api/auth/login` 用邮箱 + 密码登录并下发 HttpOnly Cookie，
+      `POST /api/auth/logout` 退出；同时携带 `Authorization` 头时只按 Bearer 鉴权，不回落 Cookie。
+      数据面 `/v1/*`、MCP 与 A2A 路由不接受该 Cookie。
     - **MCP 面** `/mcp/*`：以数据面密钥（`sk-ag-…`）经 `x-api-key`（优先）或 `Authorization: Bearer` 鉴权；
       始终注册；未登记任何上游服务器时服务器列表为空。工具目录由密钥级授权收窄。
     - **健康检查** `/healthz`：无需鉴权。
@@ -1099,6 +1104,7 @@ paths:
       summary: 列出全部上游模型（ai_model，model_type='up'）
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 上游模型列表（无模型时为空数组；每个对象均填充 current_price）
@@ -1119,6 +1125,7 @@ paths:
         默认服务模型名与既有实例冲突时，创建仍成功，仅记录 warning 并跳过自动 ensure。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1149,6 +1156,7 @@ paths:
       summary: 查询上游模型
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 上游模型
@@ -1177,6 +1185,7 @@ paths:
         返回 400 `upstream model is a target of N service model(s); detach it before changing protocol_types family`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1213,6 +1222,7 @@ paths:
         仍保留 409 已计费用量保护。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -1265,6 +1275,7 @@ paths:
         仅路径 id 非法（400）与模型不存在（404）走统一错误体。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 探测结果（成功或失败）
@@ -1301,6 +1312,7 @@ paths:
         `-allow-private-upstreams=false` 收紧后才会被拦截并归类为 `network_unreachable`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1396,6 +1408,7 @@ paths:
         凭据来源与 discover 同口径：`api_key` 优先于 `credential_id`；两者均为空时匿名探测。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1430,6 +1443,7 @@ paths:
         改动历史不影响已落库的金额。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 价目列表（无价目时 `prices` 为空数组）
@@ -1487,6 +1501,7 @@ paths:
         等于系统性多收钱。写入成功后立即失效数据面的计价缓存，无需重启。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1530,6 +1545,7 @@ paths:
         或模型组会级联删除其价目快照/费率行（即使有用量引用），同时保留用量明细与纠错审计行。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: id
           in: path
@@ -1596,6 +1612,7 @@ paths:
         修正价目本身，计数为 0。响应 `200`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: id
           in: path
@@ -1640,6 +1657,7 @@ paths:
         `0` 表示无凭据，不能与正数凭据混用；正数凭据必须存在。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1677,6 +1695,7 @@ paths:
         引用时，跨协议族修改 `protocol_types` 返回 400；自动创建边不阻塞。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1714,6 +1733,7 @@ paths:
         事务内**级联删除**该自动服务模型及其附属数据。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -1746,6 +1766,7 @@ paths:
         每个变体追加同一条价目快照。任一变体在该 `effective_at` 已有价目时返回 409。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1798,6 +1819,7 @@ paths:
         引用），并保留用量明细与纠错审计行。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 整组已删除
@@ -1844,6 +1866,7 @@ paths:
         引用任一快照的历史自算用量（语义同单快照纠错）。成功返回整组模型与汇总统计。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1880,6 +1903,7 @@ paths:
         创建服务模型并挂上 `auto_created=true` 候选边（默认名冲突只告警）。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1916,6 +1940,7 @@ paths:
         单资源响应省略 `mode`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 下游服务模型列表（无数据时 `service_models` 为空数组）
@@ -1939,6 +1964,7 @@ paths:
         按首次出现顺序去重写入并替换原有候选边。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -1970,6 +1996,7 @@ paths:
         数据面未装配策略能力时返回 503。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 策略列表
@@ -1992,6 +2019,7 @@ paths:
       summary: 读取单个下游服务模型
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 下游服务模型
@@ -2015,6 +2043,7 @@ paths:
         `keyword` 策略保存时同样按 `rules` 重算并替换候选边。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2044,6 +2073,7 @@ paths:
         与 `guardrail_bindings.scope=model` 绑定，返回 204。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '204':
           description: 已删除
@@ -2068,6 +2098,7 @@ paths:
         必填；`request` 是一段请求体（通常含 messages 或 Responses 的 `input`），用于判断请求形态。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2099,6 +2130,7 @@ paths:
       summary: 列出下游服务模型的关联边
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 关联边列表
@@ -2132,6 +2164,7 @@ paths:
         `auto_created=false`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2171,6 +2204,7 @@ paths:
         `upstream model cannot be the router itself`）。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2199,6 +2233,7 @@ paths:
         （密钥绑定、密钥级模型限流、`scope=model` 护栏绑定）。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '204':
           description: 已删除
@@ -2224,6 +2259,7 @@ paths:
         与每日用量聚合同口径。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: year
           in: query
@@ -2264,6 +2300,7 @@ paths:
         数据面的日历缓存。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2293,6 +2330,7 @@ paths:
       description: 删除后该日期回到「按星期几推断」的默认口径。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: date
           in: path
@@ -2326,6 +2364,7 @@ paths:
         单位 `to`**（FX 报价惯例，折算直接相乘）。记账时取记账时刻生效的最新一条。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: from
           in: query
@@ -2365,6 +2404,7 @@ paths:
         写入成功后立即失效数据面的汇率缓存。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2402,6 +2442,7 @@ paths:
         （汇率行不存在不报错，删除本身幂等。）
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: id
           in: path
@@ -2434,6 +2475,7 @@ paths:
       description: 响应中的 `secrets[].value` 恒为掩码，绝不回显明文；`model_refs`/`mcp_refs` 为只读引用统计。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 凭据列表（无凭据时为空数组）
@@ -2456,6 +2498,7 @@ paths:
         名称去空白并忽略大小写后唯一，重名返回 400 `credential name already exists`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2486,6 +2529,7 @@ paths:
       summary: 读取单个凭据
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 凭据（secrets 掩码）
@@ -2507,6 +2551,7 @@ paths:
       description: 仅出现的字段被修改；`secrets` 出现时整体替换，不传则保持不变。`name` 去空白后与当前名称不同时才校验唯一性（忽略大小写并排除自身），重名返回 400 `credential name already exists`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2538,6 +2583,7 @@ paths:
         `credential is referenced by %d model(s); detach them before deleting`。需先解除引用。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -2562,6 +2608,7 @@ paths:
       summary: 列出 MCP 服务器（含停用）
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: enabled
           in: query
@@ -2599,6 +2646,7 @@ paths:
         创建后同步重载注册表与工具目录缓存。响应只回 `credential_id`，不回凭据明文。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2634,6 +2682,7 @@ paths:
       description: 连接上游、`initialize`、`tools/list`；成功/失败一律 200 + `ok`，只有凭据解析失败走 500 统一错误体。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2664,6 +2713,7 @@ paths:
       summary: 读取单个 MCP 服务器
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 服务器详情
@@ -2685,6 +2735,7 @@ paths:
       description: 仅出现的字段被修改；改 `name` / `alias` 时服务端重算 `prefix`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2718,6 +2769,7 @@ paths:
       description: 同事务清理引用它的 `api_key_mcp_servers` 授权行；删除后重载注册表。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -2742,6 +2794,7 @@ paths:
       summary: 对已保存的 MCP 服务器做连通性测试
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 探测结果
@@ -2769,6 +2822,7 @@ paths:
       description: 含被服务器级白/黑名单过滤掉的工具，逐项标注 `allowed`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 工具目录
@@ -2793,6 +2847,7 @@ paths:
       summary: 列出已登记的 Agent（含停用）
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: enabled
           in: query
@@ -2824,6 +2879,7 @@ paths:
         其它模式必须为 0。响应只回 `credential_id`，绝不回显凭据明文。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2861,6 +2917,7 @@ paths:
       description: 用表单参数探测上游卡片并返回上游原样快照与下游可用卡片；不落库、不写审计。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2893,6 +2950,7 @@ paths:
       summary: 读取单个 Agent
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: Agent 详情
@@ -2917,6 +2975,7 @@ paths:
         失败返回 502 且不落库。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -2948,6 +3007,7 @@ paths:
       description: 同事务清理引用它的 `api_key_agents` 授权行；删除后从注册表移除。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -2973,6 +3033,7 @@ paths:
       description: 发现失败保留旧快照并返回 502；成功即刻更新注册表。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 刷新后的 Agent
@@ -2999,6 +3060,7 @@ paths:
       summary: 列出全部密钥
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 密钥列表（不含明文 token）
@@ -3016,6 +3078,7 @@ paths:
       description: 响应中的 `token` 为一次性明文，仅此一次返回。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -3046,6 +3109,7 @@ paths:
       summary: 查询密钥
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 密钥（不含明文 token）
@@ -3067,6 +3131,7 @@ paths:
       description: '`bindings` / `mcp_servers` / `agents` 出现时各自整体替换（`[]` 清空）；`user_id` 与 `group_id` 不可更新。'
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -3093,6 +3158,7 @@ paths:
       summary: 删除密钥
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -3118,6 +3184,7 @@ paths:
       description: 生成新的 `sk-ag-` 凭据并立即失效旧凭据；绑定与设置保留。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 换发后的密钥（`token` 为一次性明文）
@@ -3141,6 +3208,7 @@ paths:
       description: 只返回 `type='user'` 的普通用户，不含项目行；项目请使用 `GET /admin/projects`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 普通用户列表（不含明文 token）
@@ -3161,6 +3229,7 @@ paths:
         项目请使用 `POST /admin/projects`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -3192,6 +3261,7 @@ paths:
       description: 仅操作普通用户；目标不存在或为项目行时返回 `404 user not found`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -3219,6 +3289,7 @@ paths:
       description: 仅操作普通用户；级联删除该用户的密钥与绑定，历史用量日志保留。目标不存在或为项目行时返回 `404 user not found`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -3244,6 +3315,7 @@ paths:
       description: 生成新的访问 token 并立即失效旧 token。仅普通用户可换发；项目行返回 `404 user not found`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 换发后的用户（`token` 为一次性明文）
@@ -3267,6 +3339,7 @@ paths:
       description: 只返回 `type='project'` 的行；普通用户不在其中（见 `GET /admin/users`）。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 项目列表（无项目时为空数组）
@@ -3286,6 +3359,7 @@ paths:
         不可登录、不可 rotate）。`name` 去除首尾空白后必填。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -3317,6 +3391,7 @@ paths:
       description: 只修改给出的字段；目标不存在或不是项目行时返回 `404 project not found`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -3346,6 +3421,7 @@ paths:
         目标不存在或不是项目行时返回 `404 project not found`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -3368,6 +3444,7 @@ paths:
       summary: 列出全部分组
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 分组列表
@@ -3384,6 +3461,7 @@ paths:
       summary: 创建分组
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -3414,6 +3492,7 @@ paths:
       summary: 查询分组
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 分组
@@ -3434,6 +3513,7 @@ paths:
       summary: 局部更新分组
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -3461,6 +3541,7 @@ paths:
       description: 分组仍有活跃子分组时返回 400 `group has child groups`；仅删除分组本身，不级联用户/密钥；悬空引用按「分组不存在」回退站点默认规则。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -3489,6 +3570,7 @@ paths:
         `usages` 返回空数组。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 分组配额规则用量
@@ -3519,6 +3601,7 @@ paths:
         `api_keys.token_quota_rules`。规则为空、非法或 `[]` 的实体仍返回条目，`usages` 为空数组。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 四组预算视图（无规则时各数组为空数组）
@@ -3542,6 +3625,7 @@ paths:
         区间内缺失日期以零值行补齐并按日期升序返回；其他情况只返回存在数据的行。无数据时 `rows` 为空数组。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/GroupBy'
         - $ref: '#/components/parameters/StartDate'
@@ -3574,6 +3658,7 @@ paths:
       summary: 用量明细查询
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
@@ -3609,6 +3694,7 @@ paths:
         按批流式写出，不会整表载入内存。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: format
           in: query
@@ -3655,6 +3741,7 @@ paths:
         `limit`/`offset` 只影响 `rows`；`totals` 与 `row_count` 始终针对完整过滤集合计算。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: Authorization
           in: header
@@ -3748,6 +3835,7 @@ paths:
         按业务时区解释，`end` 含当天，都不传则不限制日期区间。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
@@ -3778,6 +3866,7 @@ paths:
         `MaxResultWindow = 10000`（两种实现共用同一约束），否则 400 `page out of range`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/StartDateTime'
         - $ref: '#/components/parameters/EndDateTime'
@@ -3819,6 +3908,7 @@ paths:
       description: 返回完整 Entry（在列表行之上补出请求体、响应体与白名单头）。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/RequestLogID'
       responses:
@@ -3851,6 +3941,7 @@ paths:
         审计记录不含请求/响应正文与敏感明文。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/AuditActorID'
         - $ref: '#/components/parameters/AuditAction'
@@ -3883,6 +3974,7 @@ paths:
       description: 首次访问时创建默认行（`"[]"`、`"[]"`、`site`，限流字段默认 `0`）。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 全局设置
@@ -3901,6 +3993,7 @@ paths:
       summary: 局部更新全局设置
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -3958,6 +4051,7 @@ paths:
         `POST /admin/users/{id}/rotate` 换发。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -3987,6 +4081,7 @@ paths:
       description: 响应中的 `secret` 恒为掩码（只写不读回）。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 订阅列表（无订阅时为空数组）
@@ -4008,6 +4103,7 @@ paths:
         空数组（或省略）表示订阅全部；`secret` 用于 HMAC 签名且只写不读回。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -4038,6 +4134,7 @@ paths:
       summary: 读取单个 webhook 订阅
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 订阅（secret 掩码）
@@ -4061,6 +4158,7 @@ paths:
         `event_types` 出现时整体替换。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -4087,6 +4185,7 @@ paths:
       summary: 删除 webhook 订阅
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -4114,6 +4213,7 @@ paths:
         投递语义见文档附录（至多 3 次尝试、1s/5s 退避、HMAC 签名）。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -4148,6 +4248,7 @@ paths:
         多实例部署下每个实例各自一份，不是全集群事实。包裹键为 `items`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 护栏列表（无护栏时 `items` 为空数组）
@@ -4172,6 +4273,7 @@ paths:
         Reload 快照，失败返回 500 且 `type=guardrail_reload_failed`（数据已落库）。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -4204,6 +4306,7 @@ paths:
         v1 注册四类：`keyword` / `llm_judge` / `decision_model` / `http`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 类型能力表
@@ -4222,6 +4325,7 @@ paths:
       summary: 列出内嵌预置模式库
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 预置模式（名称、分类、描述、内嵌 / 上下文约束、默认动作）
@@ -4240,6 +4344,7 @@ paths:
       summary: 列出策略模板
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/GuardrailTemplateLang'
       responses:
@@ -4272,6 +4377,7 @@ paths:
         实例化回滚（502），不会留下空词表护栏。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: false
         content:
@@ -4316,6 +4422,7 @@ paths:
       summary: 读取单个护栏
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 护栏详情（含脱敏配置、绑定与运行态）
@@ -4344,6 +4451,7 @@ paths:
         读接口已脱敏，掩码不可原样回写，见 docs/API.md §3.13。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -4372,6 +4480,7 @@ paths:
       summary: 删除护栏及其绑定
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -4398,6 +4507,7 @@ paths:
       summary: 读取护栏绑定
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 绑定列表（无绑定时 `bindings` 为空数组）
@@ -4424,6 +4534,7 @@ paths:
         同一护栏内 `(scope,target_id)` 不可重复。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -4461,6 +4572,7 @@ paths:
         `ErrInvalidConfig` → 400，`ErrGuardrailUnavailable` → 503。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -4500,6 +4612,7 @@ paths:
         `X-AIGate-Request-Id` 及请求日志行 `id` 一致，用于关联排查。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/GuardrailRunRequestID'
         - $ref: '#/components/parameters/GuardrailRunGuardrailID'
@@ -4532,6 +4645,7 @@ paths:
       summary: 读取单条护栏运行记录
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 运行记录详情（含 `detail` JSON）
@@ -4559,6 +4673,7 @@ paths:
         `config` 对象；`agent` 为空串表示全局默认策略。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 策略列表（无策略时 `items` 为空数组）
@@ -4583,6 +4698,7 @@ paths:
         `agent context policy saved, but this instance failed to reload: …`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -4619,6 +4735,7 @@ paths:
       summary: 读取单条 Agent 提示词策略
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 策略详情
@@ -4646,6 +4763,7 @@ paths:
         失败返回 500（数据已落库），文案同创建接口。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
@@ -4683,6 +4801,7 @@ paths:
         `{"ok": true}`。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 已删除
@@ -4707,12 +4826,99 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/auth/login:
+    post:
+      tags: [user]
+      summary: 邮箱密码登录
+      description: |
+        用邮箱和密码换取登录会话：成功时下发 HttpOnly Cookie `aigate_session`（`Path=/`、
+        `SameSite=Lax`、`Max-Age=86400`；请求为 TLS 或带 `X-Forwarded-Proto: https` 时附加
+        `Secure`），并在响应体返回会话绑定的 `csrf_token`，后续 Cookie 会话的写请求须在
+        `X-CSRF-Token` 头携带该值。账号不存在、未设置密码、密码错误或账号被禁用统一返回
+        401 `invalid email or password`（未知账号同样执行一次等价耗时的密码校验）；同一 IP
+        每分钟 60 次、同一 IP + 邮箱每分钟 10 次限流，超限返回 429 `too many login attempts`
+        并带 `Retry-After`。Cookie 会话只适用于 `/api/user/*` 与 `/admin/*`，不适用于数据面、
+        MCP 与 A2A 路由。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 登录成功
+          headers:
+            Set-Cookie:
+              description: 会话 Cookie；令牌明文只出现在此响应头，不回显在响应体
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: 登录失败（统一文案 `invalid email or password`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 登录尝试过多（`too many login attempts`）
+          headers:
+            Retry-After:
+              description: 建议重试等待秒数（至少 1）
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/auth/logout:
+    post:
+      tags: [user]
+      summary: 退出登录
+      description: |
+        删除当前 `aigate_session` Cookie 对应的服务端会话并下发过期 Cookie。Cookie 缺失或会话
+        已失效时同样返回 200（幂等），仅清除 Cookie；合法会话缺少或携带错误的 `X-CSRF-Token`
+        返回 403 `invalid csrf token`。
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '200':
+          description: 已退出（幂等）
+          headers:
+            Set-Cookie:
+              description: 清除会话 Cookie（`Max-Age=0`）
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '403':
+          description: CSRF 校验失败（`invalid csrf token`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/user/me:
     get:
       tags: [user]
       summary: 当前身份
       security:
         - bearerAuth: []
+        - cookieAuth: []
       responses:
         '200':
           description: 当前用户（含分组名）
@@ -4722,6 +4928,70 @@ paths:
                 $ref: '#/components/schemas/Me'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/models:
+    get:
+      tags: [user]
+      summary: 本人可绑定的下游模型
+      description: |
+        返回当前用户已有密钥显式绑定过且已启用的下游服务模型候选（供自助密钥绑定使用）；
+        通配绑定（`service_model_id: 0`）不扩大候选范围。始终以当前身份为准，无 `user_id`
+        参数；无候选时 `service_models` 为空数组。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 可绑定模型列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserServiceModelList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/password:
+    put:
+      tags: [user]
+      summary: 修改登录密码
+      description: |
+        校验当前密码后写入新密码（8–128 字节，且必须与当前密码不同）。Cookie 会话下保留当前
+        会话并吊销该用户其它所有会话；Bearer 调用吊销该用户全部会话。密码与哈希不会出现在
+        响应中。当前身份没有密码或当前密码错误返回 400 `invalid current password`；长度不合规
+        返回 400 `password must be 8-128 bytes`；新旧相同返回 400 `new password must differ
+        from current password`。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserPasswordChangeRequest'
+      responses:
+        '200':
+          description: 密码已修改
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: CSRF 校验失败（`invalid csrf token`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -4735,6 +5005,7 @@ paths:
         成员策略 → 站点默认规则解析；Org 档与组共享预算不在此视图内。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: user_id
           in: query
@@ -4769,6 +5040,7 @@ paths:
         区间内缺失日期以零值行补齐并按日期升序返回；其他情况只返回存在数据的行。无数据时 `rows` 为空数组。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/GroupBy'
         - $ref: '#/components/parameters/StartDate'
@@ -4798,6 +5070,7 @@ paths:
       summary: 本人用量明细
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
@@ -4829,6 +5102,7 @@ paths:
       description: 与 `usage/summary` 同源，固定按 `model` 聚合（忽略 `group_by`）。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
@@ -4860,6 +5134,7 @@ paths:
         响应不含明文 token。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/FilterUserID'
       responses:
@@ -4891,6 +5166,7 @@ paths:
         → 落库。返回 201 与一次性明文 `sk-ag-` token。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/FilterUserID'
       requestBody:
@@ -4926,6 +5202,7 @@ paths:
       description: 密钥不存在或不属于目标用户时统一返回 404，避免通过 id 探测。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/FilterUserID'
       responses:
@@ -4947,6 +5224,7 @@ paths:
       description: 仅出现的字段被修改；`bindings` / `mcp_servers` / `agents` 出现时整体替换并重新做模型/MCP/Agent 范围校验。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/FilterUserID'
       requestBody:
@@ -4975,6 +5253,7 @@ paths:
       summary: 删除自助密钥
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/FilterUserID'
       responses:
@@ -5002,6 +5281,7 @@ paths:
         `admin` 可用 `?user_id=` 查询任意密钥；未提供 start/end 时默认最近 30 天。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
@@ -5029,6 +5309,7 @@ paths:
       description: 换发新的 `sk-ag-` 明文并立即使旧凭据失效；绑定与设置保留。
       security:
         - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: '#/components/parameters/FilterUserID'
       responses:
@@ -5061,8 +5342,28 @@ components:
       description: |
         `POST /v1/messages` 与 MCP 面支持：以 `sk-ag-…` 数据面密钥替代 `Authorization` 头；
         二者并存时 `x-api-key` 优先。
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: aigate_session
+      description: |
+        由 `POST /api/auth/login` 下发的 HttpOnly 会话 Cookie（`Path=/`、`SameSite=Lax`，
+        有效期 24 小时；TLS 或 `X-Forwarded-Proto: https` 时加 `Secure`）。
+        控制面路由（`/admin/*`、`/api/user/*`）接受该 Cookie；请求同时带 `Authorization`
+        头时只按 Bearer 鉴权，不回落 Cookie。Cookie 认证下的 `POST`/`PUT`/`PATCH`/`DELETE`
+        还须在 `X-CSRF-Token` 头携带与会话绑定的 token，否则返回 403 `invalid csrf token`。
+        数据面 `/v1/*`、MCP 与 A2A 路由不接受该 Cookie。
 
   parameters:
+    CSRFToken:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      description: |
+        Cookie 会话认证下写操作必须携带的 CSRF token（登录响应或会话态
+        `GET /api/user/me` 的 `csrf_token` 字段）；Bearer 认证请求不需要。
+      schema:
+        type: string
     ResponseID:
       name: id
       in: path
@@ -7832,6 +8133,12 @@ components:
           format: uint
         api_token_prefix:
           type: string
+        email:
+          type: string
+          description: 登录邮箱（trim 后小写）；未设置时为空串
+        has_password:
+          type: boolean
+          description: 是否已设置登录密码；不暴露密码或哈希
         enabled:
           type: boolean
         token_quota_rules:
@@ -7861,7 +8168,7 @@ components:
         token:
           type: string
           description: 一次性明文访问 token，仅在创建与 rotate 响应中出现
-      required: [id, username, type, role, group_id, api_token_prefix, enabled, token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, created_at, updated_at]
+      required: [id, username, type, role, group_id, api_token_prefix, email, has_password, enabled, token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, created_at, updated_at]
 
     UserList:
       type: object
@@ -7913,6 +8220,16 @@ components:
           minimum: 0
           default: 0
           description: 用户/项目最大并发请求数；`0` = 不限；负值返回 400。
+        email:
+          type: string
+          description: |
+            登录邮箱（trim 后小写，≤254 字节）。与 `password` 必须同时提供或同时省略；
+            只给其中一项返回 400 `email and password must be provided together`。
+            非法邮箱返回 400 `invalid email`；重复邮箱返回 409 `email already exists`。
+        password:
+          type: string
+          writeOnly: true
+          description: 登录密码（8–128 字节）；仅写入，响应与日志中不回显。
 
     UserUpdateRequest:
       type: object
@@ -7943,6 +8260,16 @@ components:
           type: integer
           minimum: 0
           description: 用户/项目最大并发请求数；`0` = 不限；负值返回 400。
+        email:
+          type: string
+          description: |
+            登录邮箱（trim 后小写）；省略或空串视为不变。尚无密码的账号首次设置密码时必须
+            同时提供 `email` 与 `password`；非法邮箱返回 400 `invalid email`，重复邮箱返回
+            409 `email already exists`。
+        password:
+          type: string
+          writeOnly: true
+          description: 新登录密码（8–128 字节）；提供后吊销该用户的全部会话。
 
     Project:
       type: object
@@ -9734,6 +10061,9 @@ components:
           format: uint
         username:
           type: string
+        email:
+          type: string
+          description: 登录邮箱；未设置时为空串
         role:
           type: string
           enum: [admin, user]
@@ -9743,7 +10073,81 @@ components:
         group_name:
           type: string
           description: 分组名；未分组或分组已删除时为空串
-      required: [id, username, role, group_id, group_name]
+        csrf_token:
+          type: string
+          description: |
+            仅当请求经 Cookie 会话认证时返回；Bearer 认证调用省略该字段。
+            后续写操作须放入 `X-CSRF-Token` 头。
+      required: [id, username, email, role, group_id, group_name]
+
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          description: 登录邮箱（trim + 小写后匹配）
+        password:
+          type: string
+          writeOnly: true
+          description: 登录密码
+      required: [email, password]
+
+    LoginUser:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: uint
+        username:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [admin, user]
+      required: [id, username, email, role]
+
+    LoginResponse:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/LoginUser'
+        csrf_token:
+          type: string
+          description: 本次会话绑定的 CSRF token，用于后续写操作的 `X-CSRF-Token` 头
+      required: [user, csrf_token]
+
+    UserPasswordChangeRequest:
+      type: object
+      properties:
+        current_password:
+          type: string
+          writeOnly: true
+          description: 当前登录密码
+        new_password:
+          type: string
+          writeOnly: true
+          description: 新登录密码（8–128 字节，且须与当前密码不同）
+      required: [current_password, new_password]
+
+    UserServiceModel:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: uint
+        name:
+          type: string
+      required: [id, name]
+
+    UserServiceModelList:
+      type: object
+      properties:
+        service_models:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserServiceModel'
+      required: [service_models]
 
     RuleUsage:
       type: object
