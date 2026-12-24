@@ -281,14 +281,17 @@ func applyResponsesHistory(reqBody map[string]any, history []any) {
 	reqBody["input"] = combined
 }
 
-// buildResponsesItemsSnapshot 生成本行的累积 items：原有历史 + 本轮 input（不含 instructions）
-// + 本轮 output items，供下一轮续接。
+// buildResponsesItemsSnapshot 生成本行的累积 items：本轮 input（不含 instructions）+ 本轮 output items，
+// 供下一轮续接。
+//
+// 注意：有状态请求的 reqBody["input"] 已在 prepareResponsesState 里前置了父行历史
+// （applyResponsesHistory），因此这里不能再拼一次 history，否则历史会重复两份、逐轮指数膨胀。
+// 从 reqBody["input"] 取也顺带保证快照与真正转发给上游（经过 compat 修补与护栏 mask）的输入一致。
 //
 // 不含 instructions 的理由：它在 Responses 协议里是「本请求的系统提示」，语义上不属于对话历史；
 // 转换器每轮都会把它作为首条 system 消息重新发出。若存进历史，续接时会重复注入上一轮的 system。
-func buildResponsesItemsSnapshot(history []any, reqBody map[string]any, output []any) []any {
-	snapshot := make([]any, 0, len(history)+len(output)+1)
-	snapshot = append(snapshot, history...)
+func buildResponsesItemsSnapshot(reqBody map[string]any, output []any) []any {
+	snapshot := make([]any, 0, len(output)+1)
 	switch input := reqBody["input"].(type) {
 	case string:
 		snapshot = append(snapshot, map[string]any{"role": "user", "content": input})

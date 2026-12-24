@@ -210,7 +210,7 @@ func (h *Handler) persistMessagesState(
 		slog.Error("marshal messages terminal response failed", "error", err, "response_id", respID)
 		return
 	}
-	items := buildResponsesItemsSnapshot(state.history, reqBody, conv.sortedOutput())
+	items := buildResponsesItemsSnapshot(reqBody, conv.sortedOutput())
 	h.persistResponsesState(ctx, key, respID, state, requestedModel, items, body)
 }
 
@@ -255,7 +255,7 @@ func (h *Handler) runResponseBackgroundMessages(
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, reason, nil, body)
 		return
 	}
-	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.state.history, bg.reqBody, conv.sortedOutput()))
+	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, conv.sortedOutput()))
 	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(conv.terminal), "", items, body)
 }
 

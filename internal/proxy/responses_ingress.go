@@ -737,7 +737,7 @@ func (h *Handler) forwardViaChatConversion(
 	if state.store {
 		var resp map[string]any
 		if json.Unmarshal(out, &resp) == nil {
-			items := buildResponsesItemsSnapshot(state.history, reqBody, responsesOutputItems(resp))
+			items := buildResponsesItemsSnapshot(reqBody, responsesOutputItems(resp))
 			h.persistResponsesState(r.Context(), key, respID, state, requestedModel, items, out)
 		}
 	}
@@ -791,7 +791,7 @@ func (h *Handler) persistResponsesStream(
 	if len(terminal) == 0 {
 		return
 	}
-	items := buildResponsesItemsSnapshot(state.history, reqBody, t.finalOutput())
+	items := buildResponsesItemsSnapshot(reqBody, t.finalOutput())
 	h.persistResponsesStreamState(r.Context(), key, respID, state, requestedModel, items, terminal)
 }
 
@@ -938,7 +938,7 @@ func (h *Handler) forwardResponsesPassthrough(
 			rewritten, parsed := buildResponsesBody(respBody, respID, requestedModel, state.store)
 			respBody = rewritten
 			if state.store && parsed != nil {
-				items := buildResponsesItemsSnapshot(state.history, reqBody, responsesOutputItems(parsed))
+				items := buildResponsesItemsSnapshot(reqBody, responsesOutputItems(parsed))
 				h.persistResponsesState(r.Context(), key, respID, state, requestedModel, items, respBody)
 			}
 		}
@@ -974,7 +974,7 @@ func (h *Handler) forwardResponsesPassthrough(
 	sink.close()
 	// takeTerminal 是「消费即清」：取走终态快照后 stream 不再持有引用。
 	if terminal := sink.takeTerminal(); terminal != nil {
-		items := buildResponsesItemsSnapshot(state.history, reqBody, responsesOutputItems(terminal))
+		items := buildResponsesItemsSnapshot(reqBody, responsesOutputItems(terminal))
 		h.persistResponsesState(r.Context(), key, respID, state, requestedModel, items,
 			marshalJSONOrEmpty(terminal))
 	}
