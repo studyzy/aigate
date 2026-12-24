@@ -15,6 +15,7 @@ package agentcontext_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -552,30 +553,80 @@ func TestParseConfig(t *testing.T) {
 	if cfg.Prompt.System.Mode != agentcontext.ModeKeep {
 		t.Fatalf("empty object mode = %q, want %q", cfg.Prompt.System.Mode, agentcontext.ModeKeep)
 	}
+	if cfg.Tools != nil || cfg.MCP != nil || cfg.Skills != nil {
+		t.Fatalf("empty object tool config = (%+v, %+v, %+v), want nil fields", cfg.Tools, cfg.MCP, cfg.Skills)
+	}
+
+	cfg, err = agentcontext.ParseConfig(`{"prompt":{"system":{}}}`)
+	if err != nil {
+		t.Fatalf("ParseConfig prompt-only returned error: %v", err)
+	}
+	if cfg.Tools != nil || cfg.MCP != nil || cfg.Skills != nil {
+		t.Fatalf("prompt-only tool config = (%+v, %+v, %+v), want nil fields", cfg.Tools, cfg.MCP, cfg.Skills)
+	}
+
+	cfg, err = agentcontext.ParseConfig(`{"tools":{"disabled":["exec","exec"]},"mcp":{"disabled_servers":["workchat"]},"skills":{"disabled":["alpha"]}}`)
+	if err != nil {
+		t.Fatalf("ParseConfig tool config returned error: %v", err)
+	}
+	if cfg.Tools == nil || !slices.Equal(cfg.Tools.Disabled, []string{"exec"}) {
+		t.Fatalf("tools.disabled = %+v, want [exec]", cfg.Tools)
+	}
+	if cfg.MCP == nil || !slices.Equal(cfg.MCP.DisabledServers, []string{"workchat"}) {
+		t.Fatalf("mcp.disabled_servers = %+v, want [workchat]", cfg.MCP)
+	}
+	if cfg.Skills == nil || !slices.Equal(cfg.Skills.Disabled, []string{"alpha"}) {
+		t.Fatalf("skills.disabled = %+v, want [alpha]", cfg.Skills)
+	}
+
+	cfg, err = agentcontext.ParseConfig(`{"tools":{"disabled":["exec","shell","exec","apply"]},"mcp":{"disabled_servers":["workchat","files","workchat"]},"skills":{"disabled":["alpha","beta","alpha"]}}`)
+	if err != nil {
+		t.Fatalf("ParseConfig duplicate lists returned error: %v", err)
+	}
+	if !slices.Equal(cfg.Tools.Disabled, []string{"exec", "shell", "apply"}) {
+		t.Fatalf("tools.disabled order = %v, want [exec shell apply]", cfg.Tools.Disabled)
+	}
+	if !slices.Equal(cfg.MCP.DisabledServers, []string{"workchat", "files"}) {
+		t.Fatalf("mcp.disabled_servers order = %v, want [workchat files]", cfg.MCP.DisabledServers)
+	}
+	if !slices.Equal(cfg.Skills.Disabled, []string{"alpha", "beta"}) {
+		t.Fatalf("skills.disabled order = %v, want [alpha beta]", cfg.Skills.Disabled)
+	}
 }
 
 func TestParseConfigErrors(t *testing.T) {
 	cases := []struct {
-		name string
-		raw  string
+		name    string
+		raw     string
+		wantErr string
 	}{
 		{name: "empty", raw: ``},
 		{name: "malformed", raw: `{"prompt":`},
 		{name: "null", raw: `null`},
-		{name: "unknown top-level field", raw: `{"prompt":{},"tools":{}}`},
+		{name: "unknown top-level field", raw: `{"prompt":{},"unknown":{}}`},
 		{name: "unknown prompt field", raw: `{"prompt":{"tools":{}}}`},
 		{name: "unknown system field", raw: `{"prompt":{"system":{"mode":"keep","extra":"x"}}}`},
+		{name: "unknown tools field", raw: `{"tools":{"disabled":[],"extra":true}}`},
+		{name: "unknown mcp field", raw: `{"mcp":{"disabled_servers":[],"extra":true}}`},
+		{name: "unknown skills field", raw: `{"skills":{"extra":true}}`},
 		{name: "invalid mode", raw: `{"prompt":{"system":{"mode":"prepend"}}}`},
 		{name: "append missing text", raw: `{"prompt":{"system":{"mode":"append"}}}`},
 		{name: "replace missing text", raw: `{"prompt":{"system":{"mode":"replace","text":""}}}`},
 		{name: "keep with text", raw: `{"prompt":{"system":{"mode":"keep","text":"x"}}}`},
 		{name: "clear with text", raw: `{"prompt":{"system":{"mode":"clear","text":"x"}}}`},
 		{name: "trailing data", raw: `{} {}`},
+		{name: "empty tools entry", raw: `{"tools":{"disabled":["exec","exec",""]}}`, wantErr: "empty"},
+		{name: "empty mcp server", raw: `{"mcp":{"disabled_servers":[""]}}`, wantErr: "empty"},
+		{name: "empty skill", raw: `{"skills":{"disabled":["alpha",""]}}`, wantErr: "empty"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := agentcontext.ParseConfig(tc.raw); err == nil {
+			_, err := agentcontext.ParseConfig(tc.raw)
+			if err == nil {
 				t.Fatalf("ParseConfig(%q) returned nil error", tc.raw)
+			}
+			if tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("ParseConfig(%q) error = %q, want mention of %q", tc.raw, err.Error(), tc.wantErr)
 			}
 		})
 	}

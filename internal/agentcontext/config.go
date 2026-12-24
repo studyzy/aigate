@@ -39,13 +39,31 @@ const (
 
 // Config 是单条策略的提示词配置。
 type Config struct {
-	Prompt PromptConfig `json:"prompt"`
+	Prompt PromptConfig  `json:"prompt"`
+	Tools  *ToolsConfig  `json:"tools,omitempty"`
+	MCP    *MCPConfig    `json:"mcp,omitempty"`
+	Skills *SkillsConfig `json:"skills,omitempty"`
 }
 
 // PromptConfig 描述 system prompt 与最后一条 user 消息后缀的操作。
 type PromptConfig struct {
 	System            SystemPromptConfig `json:"system"`
 	UserMessageSuffix string             `json:"user_message_suffix,omitempty"`
+}
+
+// ToolsConfig 描述需要从上下文中裁剪的工具名单。
+type ToolsConfig struct {
+	Disabled []string `json:"disabled,omitempty"`
+}
+
+// MCPConfig 描述需要从上下文中裁剪的 MCP 服务器名单。
+type MCPConfig struct {
+	DisabledServers []string `json:"disabled_servers,omitempty"`
+}
+
+// SkillsConfig 描述需要从上下文中裁剪的 skill 名单。
+type SkillsConfig struct {
+	Disabled []string `json:"disabled,omitempty"`
 }
 
 // SystemPromptConfig 描述 system prompt 的处理方式；Mode 缺省归一化为 keep。
@@ -66,7 +84,8 @@ const (
 const maxAgentIDLen = 64
 
 // ParseConfig 严格解析策略配置 JSON：拒绝未知字段与尾部多余内容，
-// 缺省 mode 归一化为 keep，并校验 mode 与 text 的组合。
+// 缺省 mode 归一化为 keep，并校验 mode 与 text 的组合；
+// 三个禁用名单去重并保持顺序，名单中的空字符串视为非法配置。
 func ParseConfig(raw string) (Config, error) {
 	trimmed := bytes.TrimSpace([]byte(raw))
 	if len(trimmed) == 0 {
@@ -100,7 +119,48 @@ func ParseConfig(raw string) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("agent context prompt.system.mode %q is not supported", system.Mode)
 	}
+	if cfg.Tools != nil {
+		disabled, err := normalizeStringList("tools.disabled", cfg.Tools.Disabled)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.Tools.Disabled = disabled
+	}
+	if cfg.MCP != nil {
+		disabled, err := normalizeStringList("mcp.disabled_servers", cfg.MCP.DisabledServers)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.MCP.DisabledServers = disabled
+	}
+	if cfg.Skills != nil {
+		disabled, err := normalizeStringList("skills.disabled", cfg.Skills.Disabled)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.Skills.Disabled = disabled
+	}
 	return cfg, nil
+}
+
+// normalizeStringList 去掉名单里的重复项并保持首次出现的顺序；空字符串视为非法配置。
+func normalizeStringList(field string, items []string) ([]string, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if strings.TrimSpace(item) == "" {
+			return nil, fmt.Errorf("agent context %s must not contain empty entries", field)
+		}
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	return out, nil
 }
 
 // ValidateAgentID 校验管理面写入的 Agent 标识：空串表示全局默认策略；
