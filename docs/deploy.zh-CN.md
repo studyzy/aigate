@@ -40,15 +40,15 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` 会创建全部表（共 36 张：`users`、`ai_model`、`api_keys`、
+`sql/init.sql` 会创建全部表（共 38 张：`users`、`ai_model`、`api_keys`、
 `llm_usage_logs`、`daily_usage_summaries`、`daily_usage_models`、`daily_usage_keys`、
-`daily_usage_users`、`daily_usage_groups`、`daily_usage_agents`、`daily_usage_errors`、`user_groups`、`settings`、`credentials`、
+`daily_usage_users`、`daily_usage_groups`、`daily_usage_agents`、`daily_usage_errors`、`user_groups`、`user_group_admins`、`settings`、`credentials`、
 `webhooks`、`webhook_deliveries`、`response_states`、`ai_model_prices`、
 `ai_model_price_rates`、`ai_model_price_corrections`、`billing_calendar`、`currency_rates`、
 `ai_model_targets`、`api_key_service_models`、
 `api_key_model_rate_limits`、`mcp_servers`、`api_key_mcp_servers`、`mcp_tool_calls`、
 `guardrails`、`guardrail_bindings`、`guardrail_runs`、`agents`、`api_key_agents`、`agent_calls`、
-`admin_audit_logs`、`quota_soft_alerts`），并写入单例 `settings` 行，作为全局默认值的承载。
+`admin_audit_logs`、`quota_soft_alerts`、`agent_context_policies`），并写入单例 `settings` 行，作为全局默认值的承载。
 `ai_model` 一张表同时承载上下游模型行，由 `model_type` 区分（`up` 上游部署、`down` 公开下游名），
 协议列为 `protocol_type`（`up` 行存 JSON 字符串数组，`down` 行为空串）；`ai_model_targets` 是路由关联边（`router_id` 必须是
 `down` 行，`upstream_id` 可以是 `up` 或 `down` 行），`api_key_service_models` 是密钥可见性（列
