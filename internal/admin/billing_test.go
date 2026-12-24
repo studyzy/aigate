@@ -16,7 +16,7 @@ package admin_test
 // 计费管理面：价目、日历、汇率与平台结算币种的 CRUD、校验与缓存失效。
 //
 // 「写入后立刻读到新值」的断言一律经 newTestBillingServer 返回的**同一个** StoreSource 实例
-// 完成：缓存没有自动失效钩子，漏调 Invalidate* 时新数据要等进程重启才对数据面可见，
+// 完成：缓存仅有有限 TTL 兜底，漏调 Invalidate* 时本副本要等 TTL 过期才对数据面可见，
 // 那类回归只有共享同一实例的读回能发现。
 
 import (

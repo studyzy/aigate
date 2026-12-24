@@ -302,6 +302,109 @@ func TestStoreSource_PlatformCurrencyCacheAndInvalidate(t *testing.T) {
 	}
 }
 
+// 多副本收敛：TTL 内命中本地缓存（其它副本的管理面写入不可见），过期后重新读取存储；
+// 本进程显式 Invalidate* 仍立即生效（由上面各用例覆盖）。
+func TestStoreSource_CacheExpiresAfterTTL(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	src := billing.NewStoreSource(store, billing.WithStoreSourceClock(clock))
+
+	m := &model.AIModel{ModelType: model.AIModelKindUp, ModelID: "m", URL: "https://x", Currency: "CNY",
+		EnablePeakPricing: false, UseUpstreamCost: true}
+	if err := store.CreateProviderModel(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateProviderModelPrice(ctx, &model.AIModelPrice{ProviderModelID: m.ID, Currency: "CNY",
+		EffectiveAt: now, BaseOutputNanos: 1_000_000}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateCurrencyRate(ctx, &model.CurrencyRate{FromCurrency: "USD", ToCurrency: "CNY",
+		EffectiveAt: now, RateMicros: 7_000_000}); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	if err := store.UpsertBillingCalendarDays(ctx, []model.BillingCalendarDay{{Date: day, IsWorkday: true}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 预热四个缓存。
+	mi, err := src.Model(ctx, m.ID)
+	if err != nil || mi.Currency != "CNY" || mi.EnablePeak || !mi.UseUpstreamCost {
+		t.Fatalf("initial model = %+v err=%v", mi, err)
+	}
+	if got, _ := src.Prices(ctx, m.ID); len(got) != 1 {
+		t.Fatalf("initial prices = %d", len(got))
+	}
+	if got, _ := src.Rate(ctx, "USD", "CNY"); len(got) != 1 {
+		t.Fatalf("initial rates = %d", len(got))
+	}
+	if got, err := src.Calendar(ctx, day.AddDate(0, 0, -1), day.AddDate(0, 0, 1)); err != nil || !got.IsWorkday(day) {
+		t.Fatalf("initial calendar workday=%v err=%v", got.IsWorkday(day), err)
+	}
+	if got, err := src.PlatformCurrency(ctx); err != nil || got != "CNY" {
+		t.Fatalf("initial platform = %q err=%v", got, err)
+	}
+
+	// 模拟另一副本直接写存储：本副本无 Invalidate* 调用。
+	if _, err := store.UpdateProviderModel(ctx, m.ID, map[string]any{
+		"currency": "USD", "enable_peak_pricing": true, "use_upstream_cost": false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateProviderModelPrice(ctx, &model.AIModelPrice{ProviderModelID: m.ID, Currency: "USD",
+		EffectiveAt: now.Add(time.Hour), BaseOutputNanos: 2_000_000}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateCurrencyRate(ctx, &model.CurrencyRate{FromCurrency: "USD", ToCurrency: "CNY",
+		EffectiveAt: now.Add(24 * time.Hour), RateMicros: 7_100_000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertBillingCalendarDays(ctx, []model.BillingCalendarDay{{Date: day, IsWorkday: false}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateSettings(ctx, map[string]any{"platform_currency": "USD"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 过期前：仍命中本地缓存。
+	now = now.Add(billing.DefaultStoreSourceTTL - time.Second)
+	if mi, _ := src.Model(ctx, m.ID); mi.Currency != "CNY" || mi.EnablePeak || !mi.UseUpstreamCost {
+		t.Fatalf("model must stay cached before TTL, got %+v", mi)
+	}
+	if got, _ := src.Prices(ctx, m.ID); len(got) != 1 {
+		t.Fatalf("prices must stay cached before TTL, got %d", len(got))
+	}
+	if got, _ := src.Rate(ctx, "USD", "CNY"); len(got) != 1 {
+		t.Fatalf("rates must stay cached before TTL, got %d", len(got))
+	}
+	if got, _ := src.Calendar(ctx, day.AddDate(0, 0, -1), day.AddDate(0, 0, 1)); !got.IsWorkday(day) {
+		t.Fatal("calendar must stay cached before TTL")
+	}
+	if got, _ := src.PlatformCurrency(ctx); got != "CNY" {
+		t.Fatalf("platform must stay cached before TTL, got %q", got)
+	}
+
+	// 过期后：重新读取存储，看到另一副本的写入。
+	now = now.Add(2 * time.Second)
+	if mi, _ := src.Model(ctx, m.ID); mi.Currency != "USD" || !mi.EnablePeak || mi.UseUpstreamCost {
+		t.Fatalf("model after expiry = %+v, want USD/peak/no-upstream", mi)
+	}
+	if got, _ := src.Prices(ctx, m.ID); len(got) != 2 {
+		t.Fatalf("prices after expiry = %d, want 2", len(got))
+	}
+	if got, _ := src.Rate(ctx, "USD", "CNY"); len(got) != 2 {
+		t.Fatalf("rates after expiry = %d, want 2", len(got))
+	}
+	if got, _ := src.Calendar(ctx, day.AddDate(0, 0, -1), day.AddDate(0, 0, 1)); got.IsWorkday(day) {
+		t.Fatal("calendar after expiry must see holiday override")
+	}
+	if got, _ := src.PlatformCurrency(ctx); got != "USD" {
+		t.Fatalf("platform after expiry = %q, want USD", got)
+	}
+}
+
 // 负例：模型不存在必须返回错误且不写缓存；`peak_hours` 非法时回落零值调度，
 // 运行期由 IsPeak 判为不可评估，引擎据此 fail-closed 取峰价。
 func TestStoreSource_MissingModelAndBrokenSchedule(t *testing.T) {
