@@ -354,7 +354,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	userapi.Register(mux, store)
+	userapi.Register(mux, store, rl)
 
 	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；其余未匹配路径保持 404。
 	mux.Handle("/ui/", webui.Handler())

@@ -256,7 +256,7 @@ func newSmokeServer(t *testing.T) (*httptest.Server, string) {
 
 	mux := http.NewServeMux()
 	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil)
-	userapi.Register(mux, store)
+	userapi.Register(mux, store, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, plain

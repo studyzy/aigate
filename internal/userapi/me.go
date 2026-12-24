@@ -16,6 +16,7 @@ package userapi
 import (
 	"net/http"
 
+	"aigate/internal/auth"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
 )
@@ -24,9 +25,12 @@ import (
 type meResponse struct {
 	ID        uint   `json:"id"`
 	Username  string `json:"username"`
+	Email     string `json:"email"`
 	Role      string `json:"role"`
 	GroupID   uint   `json:"group_id"`
 	GroupName string `json:"group_name"`
+	// CSRFToken 仅在 Cookie 会话认证时返回，Bearer 认证路径省略该字段。
+	CSRFToken string `json:"csrf_token,omitempty"`
 }
 
 func handleMe(store *model.Store) http.HandlerFunc {
@@ -35,7 +39,14 @@ func handleMe(store *model.Store) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		resp := meResponse{ID: u.ID, Username: u.Username, Role: u.Role, GroupID: u.GroupID}
+		email := ""
+		if u.Email != nil {
+			email = *u.Email
+		}
+		resp := meResponse{ID: u.ID, Username: u.Username, Email: email, Role: u.Role, GroupID: u.GroupID}
+		if session, ok := auth.SessionFromContext(r.Context()); ok {
+			resp.CSRFToken = session.CSRF
+		}
 		if u.GroupID > 0 {
 			g, err := store.GetGroup(r.Context(), u.GroupID)
 			switch {
