@@ -244,6 +244,43 @@ func TestConcurrentFindAll(t *testing.T) {
 	}
 }
 
+// TestFindFromLongInputNoStackOverflow 回归 P1：findFrom 曾按字节递归推进候选起点，
+// Go 没有尾调用优化，长数字串会让调用栈持续加深直至进程崩溃；改为循环后必须稳定返回。
+func TestFindFromLongInputNoStackOverflow(t *testing.T) {
+	// 16 MiB 连续数字：旧实现递归深度可达千万级，必然触发栈溢出致命错误。
+	text := strings.Repeat("1", 16<<20)
+	// au_abn 是纯数字边界模式，aws_secret_key 是连续单词字符模式；
+	// 两者都会在去掉 \b 后命中首个起点，又因边界不成立而逐位回退。
+	for _, name := range []string{"au_abn", "aws_secret_key"} {
+		m, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("预置 %q 不存在", name)
+		}
+		if got := m.FindAll(text); len(got) != 0 {
+			t.Errorf("%s: 连续数字长串不应命中，got %v", name, got[:min(len(got), 3)])
+		}
+	}
+}
+
+// TestFindFromLongInputBoundarySemantics 回归：长输入下边界成功/失败语义保持不变。
+func TestFindFromLongInputBoundarySemantics(t *testing.T) {
+	m, ok := Lookup("visa")
+	if !ok {
+		t.Fatal("预置 visa 不存在")
+	}
+	const card = "4111111111111111"
+	const prefix = 1 << 20
+	// 前缀数字与卡号紧邻，起点前缀边界不成立 → 不命中。
+	if got := m.FindAll(strings.Repeat("1", prefix) + card); len(got) != 0 {
+		t.Errorf("缺前缀边界不应命中，got %v", got)
+	}
+	// 长数字前缀后隔一个空格，边界成立 → 命中且偏移正确。
+	got := m.FindAll(strings.Repeat("1", prefix) + " " + card)
+	if len(got) != 1 || got[0] != (Span{Start: prefix + 1, End: prefix + 1 + len(card)}) {
+		t.Errorf("长数字前缀后应命中 [%d,%d)，got %v", prefix+1, prefix+1+len(card), got)
+	}
+}
+
 // TestProvenanceFiles 断言归属件齐全（LICENSE 全文、README 来源、NOTICE 段落）。
 func TestProvenanceFiles(t *testing.T) {
 	license, err := os.ReadFile("data/LICENSE.third-party-data")

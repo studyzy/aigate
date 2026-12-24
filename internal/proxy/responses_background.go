@@ -350,7 +350,7 @@ func (h *Handler) runResponseBackgroundConversion(
 			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.respID, msgResponsesInvalidUpstream))
 		return
 	}
-	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.state.history, bg.reqBody, responsesOutputItems(resp)))
+	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, responsesOutputItems(resp)))
 	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(resp), "", items, out)
 }
 
@@ -434,7 +434,7 @@ func (h *Handler) runResponseBackgroundStream(
 			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.respID, msgResponsesInvalidUpstream))
 		return
 	}
-	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.state.history, bg.reqBody, responsesOutputItems(resp)))
+	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, responsesOutputItems(resp)))
 	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(resp), "", items, terminal)
 }
 
@@ -514,7 +514,7 @@ func (h *Handler) runResponseBackgroundPassthrough(
 			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.respID, msgResponsesInvalidUpstream))
 		return
 	}
-	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.state.history, bg.reqBody, responsesOutputItems(parsed)))
+	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, responsesOutputItems(parsed)))
 	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(parsed), "", items, rewritten)
 }
 

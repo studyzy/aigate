@@ -628,6 +628,9 @@ func (h *Handler) forwardAnthropicWithFallback(
 		requestlog.RecordProviderModel(ctx, target.ProviderModelID)
 		// 响应头必须在首字节之前写：流式路线开始写 SSE 之后就没有机会再改了。
 		setFallbackHeader(w, primary, target)
+		// 以「链上确实还有下一个可尝试的候选」为准（而非本模型的 fallback 开关）：
+		// 单候选或后续候选都不可用时，失败必须当场回写，不能交给循环静默返回。
+		canFallback := h.nextFallbackWritable(chain, tried)
 
 		attemptCtx := provider.WithRetryBudget(ctx, target.Compat.MaxRetries)
 		if fallbackEnabled(target) || breakerEnabled(target) {
@@ -637,7 +640,7 @@ func (h *Handler) forwardAnthropicWithFallback(
 		var outcome attemptOutcome
 		if target.ModelType == model.ModelTypeAnthropic {
 			outcome = h.anthropicPassthroughAttempt(w, attemptCtx, key, target, rawBody,
-				primary.ServiceModelName, isStream, start, inboundHeaders)
+				primary.ServiceModelName, isStream, start, inboundHeaders, canFallback)
 		} else {
 			// 换模型时按目标模型重新收敛输出预算：不同模型的窗口与上限不同。
 			// 主模型被熔断跳过时第一次尝试就是兜底模型，所以判据是「是不是主模型」而不是循环次数。
@@ -656,11 +659,11 @@ func (h *Handler) forwardAnthropicWithFallback(
 			// 回显口径统一为下游名（设计 §7）：与直通路径和 chat 路径一致，
 			// 不再回显客户端请求里的原始拼写（大小写/别名差异会让同一入口两种口径）。
 			outcome = h.openAIConversionAttempt(w, attemptCtx, key, target, body,
-				primary.ServiceModelName, isStream, start)
+				primary.ServiceModelName, isStream, start, canFallback)
 		}
 
 		h.observeAttempt(target, outcome)
-		if outcome.shouldFallback() && h.nextFallbackTarget(chain, tried) != nil {
+		if outcome.shouldFallback() && canFallback {
 			slog.Warn("anthropic upstream unavailable, falling back",
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
@@ -674,6 +677,18 @@ func (h *Handler) forwardAnthropicWithFallback(
 			// 错误细节只进日志，不回显给调用方（避免泄漏内网地址/拓扑）。
 			abortGuardrailSink(w, outcome.err)
 			writeAnthropicError(w, http.StatusBadGateway, kindAPIError, msgUpstreamConnect)
+		} else if outcome.failure != nil && !outcome.committed {
+			// 防御路径：各尝试函数只在 retryable 且 canFallback 时返回未 committed 的
+			// failure（此时已在上面的 shouldFallback 分支 continue），其余失败都带 err
+			// 或已自行回写，所以本分支在现有实现下不可达。保留它兜底：将来若新增的
+			// 尝试函数漏写回错误，也要拒绝空 200，而不是把失败伪装成成功。
+			abortGuardrailSink(w, outcome.failure.err)
+			status := outcome.failure.status
+			if status == 0 {
+				status = http.StatusBadGateway
+			}
+			writeAnthropicError(w, status, anthropicErrorKindForStatus(status),
+				upstreamStatusMessageForFallback(outcome.failure.status))
 		}
 		// 上游流中途失败（已写出字节）：缓冲由 sink 丢弃，内层照常按 committed 收尾。
 		if outcome.err != nil && outcome.committed {
@@ -694,6 +709,7 @@ func (h *Handler) anthropicPassthroughAttempt(
 	isStream bool,
 	start time.Time,
 	inboundHeaders map[string]string,
+	canFallback bool,
 ) attemptOutcome {
 	outBody, err := buildAnthropicPassthroughBody(inboundBody, target.ModelID, key.MaxTokens)
 	if err != nil {
@@ -741,7 +757,7 @@ func (h *Handler) anthropicPassthroughAttempt(
 		body, readErr := provider.ReadUpstreamBody(resp.Body)
 		outcome = attemptHealthOutcome(resp.StatusCode, readErr, readErr == nil, ctx)
 		failure := upstreamFailure{retryable: true, status: resp.StatusCode}
-		if h.nextFallbackWritable(target) {
+		if canFallback {
 			return attemptOutcome{failure: &failure}
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -749,7 +765,7 @@ func (h *Handler) anthropicPassthroughAttempt(
 		_, _ = w.Write(body)
 		// 护栏启用时推迟到 sink.Commit：post_call block 会把最终状态码改成 400。
 		h.logUsageDeferred(ctx, w, key, target, anthropicUsageFromBody(body), resp.StatusCode, start)
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true, failure: &failure}
 	}
 
 	// 非流式（或流式请求遇到上游错误）：原样回传响应体与状态码。
@@ -823,11 +839,6 @@ func (h *Handler) anthropicPassthroughAttempt(
 	return attemptOutcome{committed: true}
 }
 
-// nextFallbackWritable 报告该模型是否可能换到下一个候选（用于决定错误是回写还是留给循环）。
-func (h *Handler) nextFallbackWritable(target *model.Resolved) bool {
-	return fallbackEnabled(target)
-}
-
 // openAIConversionAttempt 发起一次「Anthropic 入口 × OpenAI 兼容上游」的尝试。
 func (h *Handler) openAIConversionAttempt(
 	w http.ResponseWriter,
@@ -838,6 +849,7 @@ func (h *Handler) openAIConversionAttempt(
 	downstreamName string,
 	isStream bool,
 	start time.Time,
+	canFallback bool,
 ) attemptOutcome {
 	p := provider.GetProvider(target.ModelType)
 	customHeaders := target.Compat.UpstreamHeaders
@@ -874,13 +886,13 @@ func (h *Handler) openAIConversionAttempt(
 		}
 		if statusCode >= http.StatusBadRequest && !tw.Wrote() {
 			failure := upstreamFailure{retryable: provider.IsRetryableStatus(statusCode), status: statusCode}
-			if failure.retryable && fallbackEnabled(target) {
+			if failure.retryable && canFallback {
 				return attemptOutcome{failure: &failure}
 			}
 			h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), statusCode, start)
 			writeAnthropicError(w, statusCode, anthropicErrorKindForStatus(statusCode),
 				upstreamStatusMessage(statusCode))
-			return attemptOutcome{committed: true}
+			return attemptOutcome{committed: true, failure: &failure}
 		}
 		tw.Finish()
 		h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), statusCode, start)
@@ -902,13 +914,13 @@ func (h *Handler) openAIConversionAttempt(
 	}
 	if statusCode != http.StatusOK {
 		failure := upstreamFailure{retryable: provider.IsRetryableStatus(statusCode), status: statusCode}
-		if failure.retryable && fallbackEnabled(target) {
+		if failure.retryable && canFallback {
 			return attemptOutcome{failure: &failure}
 		}
 		h.logUsageDeferred(ctx, w, key, target, completionResultUsage(result), statusCode, start)
 		writeAnthropicError(w, statusCode, anthropicErrorKindForStatus(statusCode),
 			upstreamStatusMessage(statusCode))
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true, failure: &failure}
 	}
 	body, convErr := openAIResponseToAnthropic(result.Body, downstreamName)
 	if convErr != nil {
