@@ -35,6 +35,15 @@ const keyRow = {
   bindings: [{ service_model_id: 11, name: "chat-model" }],
 };
 
+const allModelsKeyRow = {
+  ...keyRow,
+  id: 5,
+  name: "admin-granted-key",
+  bindings: [{ service_model_id: 0, name: "" }],
+};
+
+let listedKeys: (typeof keyRow)[] = [keyRow];
+
 vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string, init?: RequestInit) => {
     if (path === "/api/user/keys" && init?.method === "POST") {
@@ -46,7 +55,7 @@ vi.mock("@/lib/api", () => ({
     if (path === "/api/user/keys/5/rotate" && init?.method === "POST") {
       return Promise.resolve({ ...keyRow, proxy_token_prefix: "sk-ag-new", token: "sk-ag-rotated" });
     }
-    if (path === "/api/user/keys") return Promise.resolve({ keys: [keyRow] });
+    if (path === "/api/user/keys") return Promise.resolve({ keys: listedKeys });
     if (path === "/api/user/models") return Promise.resolve({ service_models: models });
     return Promise.resolve({});
   }),
@@ -75,6 +84,7 @@ describe("MyKeysPage", () => {
   beforeEach(() => {
     setLang("en");
     vi.mocked(api).mockClear();
+    listedKeys = [keyRow];
   });
 
   it("lists the user's keys with their bindings and never calls admin APIs", async () => {
@@ -141,6 +151,34 @@ describe("MyKeysPage", () => {
       enabled: false,
       bindings: [{ service_model_id: 11 }],
     });
+  });
+
+  it("edits a key with an all-models binding without resubmitting bindings", async () => {
+    listedKeys = [allModelsKeyRow];
+    renderPage();
+
+    const row = (await screen.findByText("admin-granted-key")).closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit key" });
+    const allModels = within(drawer).getByLabelText("All models") as HTMLInputElement;
+    expect(allModels.checked).toBe(true);
+    expect(allModels.disabled).toBe(true);
+    expect((within(drawer).getByLabelText("chat-model") as HTMLInputElement).disabled).toBe(true);
+
+    fireEvent.click(within(drawer).getByLabelText("Enabled"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(apiCalls("/api/user/keys/5", "PUT")).toHaveLength(1);
+    });
+    const call = apiCalls("/api/user/keys/5", "PUT")[0];
+    const payload = JSON.parse(String(call[1]?.body)) as Record<string, unknown>;
+    expect(payload).toEqual({
+      name: "admin-granted-key",
+      max_tokens: 1000,
+      enabled: false,
+    });
+    expect(payload).not.toHaveProperty("bindings");
   });
 
   it("rotates a key and shows the new one-time token", async () => {

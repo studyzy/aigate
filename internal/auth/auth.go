@@ -119,7 +119,7 @@ func requiresCSRF(method string) bool {
 // 凭据缺失/非法/用户不存在/会话过期 → errUnauthenticated；查询故障 → 原样返回（调用方按 503 处理）。
 func authenticate(store *model.Store, r *http.Request) (*authenticateResult, error) {
 	if r.Header.Get("Authorization") != "" {
-		token, ok := bearerToken(r)
+		token, ok := BearerToken(r)
 		if !ok {
 			return nil, errUnauthenticated
 		}
@@ -162,8 +162,8 @@ func authenticate(store *model.Store, r *http.Request) (*authenticateResult, err
 	}, nil
 }
 
-// bearerToken 提取 `Authorization: Bearer <token>` 中的 token。
-func bearerToken(r *http.Request) (string, bool) {
+// BearerToken 提取 `Authorization: Bearer <token>` 中的 token。
+func BearerToken(r *http.Request) (string, bool) {
 	h := r.Header.Get("Authorization")
 	if len(h) <= len(bearerScheme) || !strings.EqualFold(h[:len(bearerScheme)], bearerScheme) {
 		return "", false

@@ -37,9 +37,13 @@ export function MyKeysPage() {
     queryFn: () => api<{ service_models: UserServiceModel[] }>("/api/user/models"),
   });
 
-  const remove = useApiMutation([["my-keys"]], (id: number) => api("/api/user/keys/" + id, { method: "DELETE" }), {
-    onSuccess: () => setDeleting(null),
-  });
+  const remove = useApiMutation(
+    [["my-keys"], ["my-models"]],
+    (id: number) => api("/api/user/keys/" + id, { method: "DELETE" }),
+    {
+      onSuccess: () => setDeleting(null),
+    },
+  );
   const rotate = useApiMutation([["my-keys"]], (id: number) =>
     api<ApiKey>("/api/user/keys/" + id + "/rotate", { method: "POST" }), {
     onSuccess: (data) => {
@@ -202,6 +206,8 @@ function KeyDrawer({
     enabled: apiKey?.enabled ?? true,
     bindings: (apiKey?.bindings ?? []).map((b) => ({ service_model_id: b.service_model_id })),
   });
+  // 管理员授予的全模型绑定（id 0）不可经用户端改写，编辑时只读并在 PUT 中省略 bindings。
+  const bindingsLocked = (apiKey?.bindings ?? []).some((b) => b.service_model_id === 0);
 
   // 已绑定但当前不可选的模型（如被停用）也要展示并保留，避免编辑时静默解绑。
   const options: UserServiceModel[] = [...models];
@@ -211,9 +217,14 @@ function KeyDrawer({
     }
   }
 
-  const save = useApiMutation([["my-keys"]], () => {
+  const save = useApiMutation([["my-keys"], ["my-models"]], () => {
     const payload = apiKey
-      ? { name: form.name, max_tokens: form.max_tokens, enabled: form.enabled, bindings: form.bindings }
+      ? {
+          name: form.name,
+          max_tokens: form.max_tokens,
+          enabled: form.enabled,
+          ...(bindingsLocked ? {} : { bindings: form.bindings }),
+        }
       : { name: form.name, max_tokens: form.max_tokens, bindings: form.bindings };
     return api<ApiKey>(apiKey ? "/api/user/keys/" + apiKey.id : "/api/user/keys", {
       method: apiKey ? "PUT" : "POST",
@@ -286,6 +297,7 @@ function KeyDrawer({
                     type="checkbox"
                     aria-label={m.name}
                     checked={form.bindings.some((b) => b.service_model_id === m.id)}
+                    disabled={bindingsLocked}
                     onChange={() => toggleBinding(m.id)}
                   />
                   <span>{m.name}</span>

@@ -182,11 +182,25 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// handleLogout 实现 POST /api/auth/logout：Bearer 流程（带 Authorization 头）不校验 CSRF，
-// 仍吊销 Cookie 会话；Cookie 流程校验 CSRF 后吊销会话。两种路径均幂等清 Cookie。
+// handleLogout 实现 POST /api/auth/logout：合法 Bearer 流程不校验 CSRF，仍吊销 Cookie 会话；
+// 无效 Authorization 头直接 401 且不动 Cookie 会话；Cookie 流程校验 CSRF 后吊销会话。
+// 两种成功路径均幂等清 Cookie。
 func handleLogout(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
+			token, ok := auth.BearerToken(r)
+			if !ok {
+				httpx.WriteError(w, http.StatusUnauthorized, "missing or invalid bearer token")
+				return
+			}
+			if _, err := store.GetUserByTokenHash(r.Context(), model.HashToken(token)); err != nil {
+				if model.IsNotFound(err) {
+					httpx.WriteError(w, http.StatusUnauthorized, "missing or invalid bearer token")
+					return
+				}
+				writeInternalError(w, err)
+				return
+			}
 			if cookie, err := r.Cookie(auth.SessionCookieName); err == nil && cookie.Value != "" {
 				session, err := store.GetUserSessionByTokenHash(r.Context(), auth.HashSessionToken(cookie.Value))
 				if err != nil {

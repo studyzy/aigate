@@ -337,6 +337,48 @@ func TestLogout_BearerHeaderSkipsCookieCSRF(t *testing.T) {
 	}
 }
 
+// TestLogout_InvalidAuthorizationDoesNotDeleteSession 校验无效 Authorization 头返回 401，
+// 且不会吊销仍有效的 Cookie 会话。
+func TestLogout_InvalidAuthorizationDoesNotDeleteSession(t *testing.T) {
+	srv, store := newTestServer(t)
+	seedLoginUser(t, store, "alice", model.RoleUser, "alice@example.com", "secret123", true)
+	cookie, _ := loginAndGetSession(t, srv, "alice@example.com", "secret123")
+
+	cases := []struct {
+		name   string
+		header string
+	}{
+		{name: "non-bearer scheme", header: "Basic dXNlcjpwYXNz"},
+		{name: "unknown bearer token", header: "Bearer no-such-token"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/auth/logout", nil)
+			if err != nil {
+				t.Fatalf("build logout request: %v", err)
+			}
+			req.AddCookie(cookie)
+			req.Header.Set("Authorization", tc.header)
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("logout request: %v", err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read logout response: %v", err)
+			}
+
+			assertStatus(t, resp.StatusCode, http.StatusUnauthorized, body)
+			if _, err := store.GetUserSessionByTokenHash(
+				context.Background(), auth.HashSessionToken(cookie.Value),
+			); err != nil {
+				t.Fatalf("invalid Authorization must not delete live session: %v", err)
+			}
+		})
+	}
+}
+
 // TestMe_SessionReturnsEmailAndCSRF 校验会话认证的 /me 返回 email 与 csrf_token，Bearer 调用不返回 csrf_token。
 func TestMe_SessionReturnsEmailAndCSRF(t *testing.T) {
 	srv, store := newTestServer(t)
