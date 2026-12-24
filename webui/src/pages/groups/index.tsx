@@ -197,6 +197,11 @@ export function GroupsPage() {
   return (
     <section>
       <PageHeader title={t("group.title")} actions={<Button onClick={() => setCreating(true)}>{t("group.new")}</Button>} />
+      {usage.isError ? (
+        <div className="mb-3">
+          <QueryError error={usage.error} onRetry={() => void usage.refetch()} />
+        </div>
+      ) : null}
       {remove.error ? (
         <p role="alert" data-testid="group-delete-error" className="mb-3 text-sm text-red-600">
           {remove.error.message}

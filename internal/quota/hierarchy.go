@@ -63,6 +63,9 @@ func ResolveOrgRules(ctx context.Context, store *model.Store) ([]Rule, error) {
 // ResolveGroupRules 读取分组共享预算规则 user_groups.global_token_quota_rules。
 // groupID 为 0、分组不存在、未配置或非法 JSON 时返回无规则；
 // DB 读取失败返回 error，由调用方按 fail-open 处理。
+//
+// Deprecated: 仅为兼容与测试保留；它有意只检查单个分组、不沿祖先链解析。
+// 生产路径使用 ResolveGroupRuleLayers 沿活跃祖先链逐层解析子树预算。
 func ResolveGroupRules(ctx context.Context, store *model.Store, groupID uint) ([]Rule, error) {
 	if groupID == 0 {
 		return nil, nil

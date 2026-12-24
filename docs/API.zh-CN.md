@@ -2425,6 +2425,10 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 保持不变；合并后的 schema 下它们分别创建 `model_type='up'` / `model_type='down'` 的 `ai_model`
 行与 `ai_model_targets` 边。
 
+分组导入保持扁平：`user_groups[]` 不接受 `parent_group_id` 字段，导入的分组一律为根节点
+（`parent_group_id = 0`）；payload 中未知的 `parent_group_id` 会被忽略。如需父子关系，
+请在导入后通过 `PUT /admin/user-groups/{id}` 设置。
+
 **幂等键** —— 已存在的实体记为 `skipped`，因此重跑同一份 payload 不会产生重复数据：
 
 | 种类 | 幂等键 |
@@ -3689,7 +3693,8 @@ JSON-RPC 接口还须与 `card_url` 同源。
 
 ### 4.2 GET /api/user/quota
 
-目标用户生效规则的逐条视图（经由个人规则 → 组默认成员规则 → 全局默认规则链解析）。
+目标用户生效规则的逐条视图（经由个人规则 → 组默认成员规则 → 全局默认规则链解析；
+组默认成员规则沿活跃祖先组链向根方向取第一个已配置组，`"[]"` 表示显式不限并终止回退）。
 Org 档与组共享预算不在此视图内。
 
 | 字段 | 类型 | 说明 |

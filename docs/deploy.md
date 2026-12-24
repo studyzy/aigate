@@ -724,3 +724,18 @@ mysql -u... -p dbname < sql/20261223-agent-gateway.sql # agents, api_key_agents,
 The script contains only `CREATE TABLE IF NOT EXISTS` and is safe to re-run; no existing
 rows are rewritten. SQLite picks the tables up from AutoMigrate at startup, and the old
 binary ignores them.
+
+### Group hierarchy schema upgrade (MySQL only)
+
+Group hierarchy adds `user_groups.parent_group_id` (`0` = root group) and the ordinary index
+`idx_user_groups_parent_group_id` on that column. **On MySQL, run
+`sql/20261224-group-hierarchy.sql` before upgrading the binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261224-group-hierarchy.sql # parent_group_id column + idx_user_groups_parent_group_id index
+```
+
+The script contains only `ALTER TABLE ... ADD COLUMN` / `ADD KEY` and is not safe to re-run
+(a second run fails with `Duplicate column name` / `Duplicate key name`, deliberately).
+SQLite picks up the column and index from AutoMigrate at startup, and the old binary ignores
+them.

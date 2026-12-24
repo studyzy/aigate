@@ -20,6 +20,7 @@ import { GroupsPage } from "./index";
 const state = vi.hoisted(() => ({
   deleteError: null as Error | null,
   groups: null as Array<Record<string, unknown>> | null,
+  usageError: null as Error | null,
 }));
 
 const metrics = (total_tokens: number, cost_platform_nanos: string) => ({
@@ -136,7 +137,7 @@ vi.mock("@/lib/api", () => ({
       return Promise.resolve({ user_groups: state.groups ?? groups });
     }
     if (path.startsWith("/admin/usage/group-tree?")) {
-      return Promise.resolve(groupTree);
+      return state.usageError ? Promise.reject(state.usageError) : Promise.resolve(groupTree);
     }
     if (path === "/admin/users") {
       return Promise.resolve({ users });
@@ -189,6 +190,7 @@ describe("GroupsPage", () => {
     setLang("en");
     state.deleteError = null;
     state.groups = null;
+    state.usageError = null;
     vi.mocked(api).mockClear();
   });
 
@@ -222,6 +224,17 @@ describe("GroupsPage", () => {
     expect(within(root).getByText("¥5.00")).toBeTruthy();
     expect(within(rowOf("solo")).getByText("50")).toBeTruthy();
     expect(within(rowOf("solo")).getByText("¥0.50")).toBeTruthy();
+  });
+
+  it("shows an error and retries when group usage fails", async () => {
+    state.usageError = new Error("usage unavailable");
+    renderPage();
+    await screen.findByText("platform");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("usage unavailable");
+    state.usageError = null;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(rowOf("platform")).getByText("600")).toBeTruthy());
   });
 
   it("excludes the edited group and its descendants from the parent selector", async () => {

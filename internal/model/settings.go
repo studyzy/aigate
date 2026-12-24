@@ -22,22 +22,22 @@ import (
 	"gorm.io/gorm"
 )
 
-// Group 用户分组。TokenQuotaRules 为组内成员默认预算规则 JSON；
-// GlobalTokenQuotaRules 为组共享预算规则（不再覆盖站点规则）。
+// Group 用户分组。TokenQuotaRules 为组内成员默认预算规则 JSON（沿组树向子级继承）；
+// GlobalTokenQuotaRules 为组共享预算规则（按该组及其后代子树用量计量，不再覆盖站点规则）。
 // ParentGroupID 为父分组 ID（0 = 根分组）。
 type Group struct {
 	ID              uint   `gorm:"primaryKey"`
 	Name            string `gorm:"size:128;not null;default:''"`
 	ParentGroupID   uint   `gorm:"not null;default:0;index"`
-	TokenQuotaRules string `gorm:"type:text;not null"` // 组内成员默认预算规则 JSON
+	TokenQuotaRules string `gorm:"type:text;not null"` // 组内成员默认预算规则 JSON（沿组树继承）
 	// GlobalTokenQuotaRules 组共享预算规则（可空语义）：
 	//   - 空串/非法 JSON：未配置；
 	//   - "[]"：显式不限；
-	//   - 规则 JSON：命中时该组固定按组计量（组用量 vs 组规则）。
+	//   - 规则 JSON：该组共享预算，按该组及其全部后代子树的用量判定（后代请求同样受限）。
 	GlobalTokenQuotaRules string         `gorm:"type:text;not null"`
-	RPMLimit              int            `gorm:"not null;default:0"` // 组整体每分钟请求数上限；0 = 不限
-	TPMLimit              int            `gorm:"not null;default:0"` // 组整体每分钟 token 上限；0 = 不限
-	MaxParallelRequests   int            `gorm:"not null;default:0"` // 组最大并发请求数；0 = 不限
+	RPMLimit              int            `gorm:"not null;default:0"` // 成员默认每分钟请求数上限（沿活跃祖先链取非零最小值继承）；0 = 不限
+	TPMLimit              int            `gorm:"not null;default:0"` // 成员默认每分钟 token 上限（继承规则同上）；0 = 不限
+	MaxParallelRequests   int            `gorm:"not null;default:0"` // 成员默认最大并发请求数（继承规则同上）；0 = 不限
 	DeletedAt             gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00"`
 	CreatedAt             time.Time      `gorm:"not null"`
 	UpdatedAt             time.Time      `gorm:"not null"`

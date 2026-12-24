@@ -30,9 +30,9 @@ type groupResponse struct {
 	Name            string `json:"name"`
 	ParentGroupID   uint   `json:"parent_group_id"`
 	TokenQuotaRules string `json:"token_quota_rules"`
-	// GlobalTokenQuotaRules 组级全局配额规则：空串 = 未配置（回退站点规则）；"[]" = 显式不限。
+	// GlobalTokenQuotaRules 组共享预算规则（按该组及其后代子树用量计量）：空串/非法 JSON = 未配置；"[]" = 显式不限。
 	GlobalTokenQuotaRules string `json:"global_token_quota_rules"`
-	// RPMLimit / TPMLimit / MaxParallelRequests 组整体限流与并发上限，0 = 不限。
+	// RPMLimit / TPMLimit / MaxParallelRequests 成员默认限流与并发上限，沿活跃祖先链取非零最小值继承；0 = 不限。
 	RPMLimit            int       `json:"rpm_limit"`
 	TPMLimit            int       `json:"tpm_limit"`
 	MaxParallelRequests int       `json:"max_parallel_requests"`

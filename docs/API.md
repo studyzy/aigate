@@ -2551,6 +2551,10 @@ The payload section names (`provider_models[]`, `service_models[]`, `targets[]`,
 the **import contract** and are unchanged; in the merged schema they create `ai_model` rows with
 `model_type='up'` / `model_type='down'` and `ai_model_targets` edges respectively.
 
+Group import stays flat: `user_groups[]` has no `parent_group_id` field and every imported group
+is a root node (`parent_group_id = 0`); an unknown `parent_group_id` in the payload is ignored.
+Set parents after import with `PUT /admin/user-groups/{id}`.
+
 **Idempotency keys** — an entity that already exists is reported as `skipped`, so re-running
 the same payload never duplicates data:
 
@@ -3986,7 +3990,9 @@ Returns the caller's identity, including the group name (empty when ungrouped or
 ### 4.2 GET /api/user/quota
 
 Per-rule view of the target user's effective quota rules (resolved through the personal →
-group member default → global default chain). The Org tier and shared group budgets are not
+group member default → global default chain; group member default rules inherit along the
+active ancestor group chain, taking the first configured group walking upward, and `"[]"`
+stops the fallback as explicitly unlimited). The Org tier and shared group budgets are not
 included in this view.
 
 | Field | Type | Notes |

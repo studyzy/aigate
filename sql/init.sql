@@ -326,9 +326,9 @@ CREATE TABLE IF NOT EXISTS `user_groups` (
     `parent_group_id`   BIGINT UNSIGNED NOT NULL DEFAULT 0,
     -- token_quota_rules: default budget rules for group members
     `token_quota_rules` TEXT            NOT NULL,
-    -- global_token_quota_rules: group shared budget rules ('' = not configured)
+    -- global_token_quota_rules: group shared budget rules for this group's subtree ('' = not configured)
     `global_token_quota_rules` TEXT     NOT NULL,
-    -- rpm_limit / tpm_limit / max_parallel_requests: per-group rate and concurrency caps; 0 = unlimited
+    -- rpm_limit / tpm_limit / max_parallel_requests: member default caps inherited along the group tree; 0 = unlimited
     `rpm_limit`            INT          NOT NULL DEFAULT 0,
     `tpm_limit`            INT          NOT NULL DEFAULT 0,
     `max_parallel_requests` INT         NOT NULL DEFAULT 0,
