@@ -341,16 +341,54 @@ export interface UserInput {
 export interface UserGroup {
   id: ID;
   name: string;
+  parent_group_id: ID;
   token_quota_rules: string;
   global_token_quota_rules: string;
+  rpm_limit: number;
+  tpm_limit: number;
+  max_parallel_requests: number;
   created_at: string;
   updated_at: string;
 }
 
 export interface GroupInput {
   name: string;
+  parent_group_id?: ID;
   token_quota_rules?: string;
   global_token_quota_rules?: string;
+  rpm_limit?: number;
+  tpm_limit?: number;
+  max_parallel_requests?: number;
+}
+
+/** 分组树用量指标，口径与看板 totals 一致。 */
+export interface GroupUsageMetrics {
+  request_count: number;
+  success_count: number;
+  failure_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  prompt_cache_read_tokens: number;
+  prompt_cache_write_tokens: number;
+  latency_sum_ms: number;
+  timed_requests: number;
+  /** 平台结算币种金额（纳元十进制字符串）。 */
+  cost_platform_nanos: string;
+}
+
+export interface GroupUsageNode {
+  id: ID;
+  name: string;
+  parent_group_id: ID;
+  direct: GroupUsageMetrics;
+  subtree: GroupUsageMetrics;
+}
+
+export interface GroupTreeResponse {
+  platform_currency: string;
+  coverage_start: string | null;
+  groups: GroupUsageNode[];
 }
 
 /** Project 复用 users 表 type=project 的行，Key 通过 user_id 归属项目。 */
