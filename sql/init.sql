@@ -322,6 +322,8 @@ CREATE TABLE IF NOT EXISTS `daily_usage_errors` (
 CREATE TABLE IF NOT EXISTS `user_groups` (
     `id`                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `name`              VARCHAR(128)    NOT NULL DEFAULT '',
+    -- parent_group_id: parent group ID for the group tree (0 = root group)
+    `parent_group_id`   BIGINT UNSIGNED NOT NULL DEFAULT 0,
     -- token_quota_rules: default budget rules for group members
     `token_quota_rules` TEXT            NOT NULL,
     -- global_token_quota_rules: group shared budget rules ('' = not configured)
@@ -333,7 +335,8 @@ CREATE TABLE IF NOT EXISTS `user_groups` (
     `deleted_at`        DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
     `created_at`        DATETIME(3)     NOT NULL,
     `updated_at`        DATETIME(3)     NOT NULL,
-    PRIMARY KEY (`id`)
+    PRIMARY KEY (`id`),
+    KEY `idx_user_groups_parent_group_id` (`parent_group_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `settings` (
