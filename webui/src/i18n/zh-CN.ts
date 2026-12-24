@@ -845,7 +845,7 @@ export const zhCN: Record<MessageKey, string> = {
   "agentContext.agentHint": "留空表示作为全局默认策略应用到所有 Agent。",
   "agentContext.globalDefault": "全局默认",
   "agentContext.systemMode": "System prompt 模式",
-  "agentContext.replaceWarning": "替换会用上方正文覆盖 Agent 自身的 system prompt。",
+  "agentContext.replaceWarning": "替换会用下方正文覆盖 Agent 自身的 system prompt。",
   "agentContext.clearWarning": "清空会移除 Agent 自身的 system prompt。",
   "agentContext.systemText": "System prompt 正文",
   "agentContext.systemTextHint": "append 或 replace 时必填；keep 或 clear 时忽略。",

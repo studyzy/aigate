@@ -845,7 +845,7 @@ export const en = {
   "agentContext.agentHint": "Leave blank to apply to all agents as the global default.",
   "agentContext.globalDefault": "Global default",
   "agentContext.systemMode": "System prompt mode",
-  "agentContext.replaceWarning": "Replace overrides the Agent's own system prompt with the text above.",
+  "agentContext.replaceWarning": "Replace overrides the Agent's own system prompt with the text below.",
   "agentContext.clearWarning": "Clear removes the Agent's own system prompt.",
   "agentContext.systemText": "System prompt text",
   "agentContext.systemTextHint": "Required for append or replace; ignored for keep or clear.",

@@ -133,14 +133,14 @@ describe("AgentContextPage", () => {
     const mode = within(drawer).getByLabelText("System prompt mode");
     fireEvent.change(mode, { target: { value: "replace" } });
     expect(
-      within(drawer).getByText("Replace overrides the Agent's own system prompt with the text above."),
+      within(drawer).getByText("Replace overrides the Agent's own system prompt with the text below."),
     ).toBeTruthy();
     expect(within(drawer).queryByText("Clear removes the Agent's own system prompt.")).toBeNull();
 
     fireEvent.change(mode, { target: { value: "clear" } });
     expect(within(drawer).getByText("Clear removes the Agent's own system prompt.")).toBeTruthy();
     expect(
-      within(drawer).queryByText("Replace overrides the Agent's own system prompt with the text above."),
+      within(drawer).queryByText("Replace overrides the Agent's own system prompt with the text below."),
     ).toBeNull();
 
     fireEvent.change(mode, { target: { value: "keep" } });
