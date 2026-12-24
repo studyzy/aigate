@@ -90,3 +90,30 @@ func TestReplaceGroupAdmins(t *testing.T) {
 		t.Errorf("ListAdminGroupIDs(5) after delete = %v, want empty", got)
 	}
 }
+
+// TestDeleteUserCleansGroupAdmins 回归：删除用户时同步清理其 user_group_admins 绑定行，
+// 不留下指向已不存在用户的悬空绑定。
+func TestDeleteUserCleansGroupAdmins(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+
+	g := mustCreateGroup(t, store, &model.Group{Name: "dept"})
+	u := mustCreateUser(t, store, "dept-admin")
+	other := mustCreateUser(t, store, "other-admin")
+	if err := store.ReplaceGroupAdmins(ctx, g.ID, []uint{u.ID, other.ID}); err != nil {
+		t.Fatalf("ReplaceGroupAdmins: %v", err)
+	}
+	if err := store.DeleteUser(ctx, u.ID); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+	if got, err := store.ListGroupAdminUserIDs(ctx, g.ID); err != nil {
+		t.Fatalf("ListGroupAdminUserIDs: %v", err)
+	} else if want := []uint{other.ID}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ListGroupAdminUserIDs after DeleteUser = %v, want %v", got, want)
+	}
+	if got, err := store.ListAdminGroupIDs(ctx, u.ID); err != nil {
+		t.Fatalf("ListAdminGroupIDs: %v", err)
+	} else if len(got) != 0 {
+		t.Errorf("ListAdminGroupIDs(deleted user) = %v, want empty", got)
+	}
+}
