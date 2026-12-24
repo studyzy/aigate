@@ -358,4 +358,8 @@ cat credential.json | aigatectl credentials create --data -     # 或从 stdin �
   其它命令给出 `--sub-id` 一律本地报错退出 2。
 - `rates list` 必须同时给出 `--from` 与 `--to`；CLI 原样转发，币种合法性由网关校验
   （缺失或格式错误返回 400）。
+- `agent-context create` / `agent-context update` 原样转发 `--data`。策略 `config` 除
+  `prompt` 外还可携带 `tools.disabled`、`mcp.disabled_servers` 与 `skills.disabled`
+  名单，用于从上游上下文裁剪工具定义、成对的历史调用/结果与 skill 标记，不会拦截或
+  拒绝模型调用。
 - 2xx 响应体原样写 stdout（不解析、不重排、不加装饰）；非 2xx 的诊断信息只写 stderr。

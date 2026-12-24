@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -346,5 +347,150 @@ func TestAgentContextPoliciesEngineReload(t *testing.T) {
 	assertStatus(t, status, http.StatusOK, body)
 	if eng.Apply("codex", agentcontext.RouteChat, newBody()) {
 		t.Fatal("deleted policy should not rewrite after delete")
+	}
+}
+
+// agentContextConfigView 只解码验收关心的字段：prompt.system.mode 与二期三个禁用名单。
+type agentContextConfigView struct {
+	Prompt struct {
+		System struct {
+			Mode string `json:"mode"`
+		} `json:"system"`
+	} `json:"prompt"`
+	Tools *struct {
+		Disabled []string `json:"disabled"`
+	} `json:"tools"`
+	MCP *struct {
+		DisabledServers []string `json:"disabled_servers"`
+	} `json:"mcp"`
+	Skills *struct {
+		Disabled []string `json:"disabled"`
+	} `json:"skills"`
+}
+
+// TestAgentContextPoliciesToolFilters 覆盖二期三个禁用名单在创建、详情与局部更新
+// 请求中的校验与规范化返回：重复项去重并保持首次出现顺序，未知段/字段返回 400。
+func TestAgentContextPoliciesToolFilters(t *testing.T) {
+	srv, _, token, _ := newAgentContextServer(t)
+
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/agent-context/policies", token, map[string]any{
+		"agent": "codex",
+		"config": map[string]any{
+			"prompt": map[string]any{},
+			"tools":  map[string]any{"disabled": []string{"exec", "search", "exec"}},
+			"mcp":    map[string]any{"disabled_servers": []string{"workchat", "calendar", "workchat"}},
+			"skills": map[string]any{"disabled": []string{"alpha", "beta", "alpha"}},
+		},
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[agentContextPolicyItem](t, body)
+	var cfg agentContextConfigView
+	if err := json.Unmarshal(created.Config, &cfg); err != nil {
+		t.Fatalf("decode created config: %v, raw: %s", err, created.Config)
+	}
+	if cfg.Prompt.System.Mode != "keep" {
+		t.Fatalf("prompt.system.mode want keep, got %q: %s", cfg.Prompt.System.Mode, created.Config)
+	}
+	if cfg.Tools == nil || !reflect.DeepEqual(cfg.Tools.Disabled, []string{"exec", "search"}) {
+		t.Fatalf("tools.disabled not normalized: %s", created.Config)
+	}
+	if cfg.MCP == nil || !reflect.DeepEqual(cfg.MCP.DisabledServers, []string{"workchat", "calendar"}) {
+		t.Fatalf("mcp.disabled_servers not normalized: %s", created.Config)
+	}
+	if cfg.Skills == nil || !reflect.DeepEqual(cfg.Skills.Disabled, []string{"alpha", "beta"}) {
+		t.Fatalf("skills.disabled not normalized: %s", created.Config)
+	}
+
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/agent-context/policies/"+itoa(created.ID), token, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	single := mustDecode[agentContextPolicyItem](t, body)
+	if string(single.Config) != string(created.Config) {
+		t.Fatalf("detail config mismatch: %s vs %s", single.Config, created.Config)
+	}
+
+	status, body = doRequest(t, srv, http.MethodPut, "/admin/agent-context/policies/"+itoa(created.ID), token, map[string]any{
+		"config": map[string]any{
+			"prompt": map[string]any{"system": map[string]any{"mode": "clear"}},
+			"tools":  map[string]any{"disabled": []string{"fetch"}},
+			"skills": map[string]any{"disabled": []string{"gamma"}},
+		},
+	})
+	assertStatus(t, status, http.StatusOK, body)
+	updated := mustDecode[agentContextPolicyItem](t, body)
+	if updated.Agent != "codex" {
+		t.Fatalf("config update changed agent: %s", body)
+	}
+	cfg = agentContextConfigView{}
+	if err := json.Unmarshal(updated.Config, &cfg); err != nil {
+		t.Fatalf("decode updated config: %v, raw: %s", err, updated.Config)
+	}
+	if cfg.Prompt.System.Mode != "clear" ||
+		cfg.Tools == nil || !reflect.DeepEqual(cfg.Tools.Disabled, []string{"fetch"}) ||
+		cfg.MCP != nil ||
+		cfg.Skills == nil || !reflect.DeepEqual(cfg.Skills.Disabled, []string{"gamma"}) {
+		t.Fatalf("updated config not normalized: %s", updated.Config)
+	}
+}
+
+// TestAgentContextPoliciesToolFiltersValidation 覆盖三个禁用名单的 400 校验：
+// 未知段（如 foo）、段内未知字段、名单空字符串与纯空白项，且失败写入不改变已有策略。
+func TestAgentContextPoliciesToolFiltersValidation(t *testing.T) {
+	srv, _, token, _ := newAgentContextServer(t)
+
+	invalid := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"unknown top-level section", `{"agent":"codex","config":{"prompt":{},"foo":{}}}`, `unknown field "foo"`},
+		{"unknown tools field", `{"agent":"codex","config":{"tools":{"blocked":[]}}}`, `unknown field "blocked"`},
+		{"unknown mcp field", `{"agent":"codex","config":{"mcp":{"disabled":[]}}}`, `unknown field "disabled"`},
+		{"unknown skills field", `{"agent":"codex","config":{"skills":{"blocked":[]}}}`, `unknown field "blocked"`},
+		{"empty tools entry", `{"agent":"codex","config":{"tools":{"disabled":["exec",""]}}}`, `agent context tools.disabled must not contain empty entries`},
+		{"whitespace tools entry", `{"agent":"codex","config":{"tools":{"disabled":[" "]}}}`, `agent context tools.disabled must not contain empty entries`},
+		{"empty mcp entry", `{"agent":"codex","config":{"mcp":{"disabled_servers":[""]}}}`, `agent context mcp.disabled_servers must not contain empty entries`},
+		{"empty skills entry", `{"agent":"codex","config":{"skills":{"disabled":["alpha",""]}}}`, `agent context skills.disabled must not contain empty entries`},
+	}
+	for _, tc := range invalid {
+		status, body := doRawRequest(t, srv, http.MethodPost, "/admin/agent-context/policies", token, tc.raw)
+		if status != http.StatusBadRequest {
+			t.Errorf("%s: want 400, got %d, body: %s", tc.name, status, body)
+			continue
+		}
+		if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, tc.want) {
+			t.Errorf("%s: error message %q does not contain %q", tc.name, msg, tc.want)
+		}
+	}
+
+	// 列表应为空：所有非法写入都未落库。
+	status, body := doRequest(t, srv, http.MethodGet, "/admin/agent-context/policies", token, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	if list := mustDecode[agentContextPolicyList](t, body); len(list.Items) != 0 {
+		t.Fatalf("invalid writes persisted rows: %s", body)
+	}
+
+	// 合法创建后，PUT 传入空名单项返回 400 且保留原配置。
+	status, body = doRequest(t, srv, http.MethodPost, "/admin/agent-context/policies", token, map[string]any{
+		"agent": "codex",
+		"config": map[string]any{
+			"tools": map[string]any{"disabled": []string{"exec"}},
+		},
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[agentContextPolicyItem](t, body)
+
+	status, body = doRawRequest(t, srv, http.MethodPut, "/admin/agent-context/policies/"+itoa(created.ID), token,
+		`{"config":{"skills":{"disabled":[""]}}}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("PUT empty skills entry: want 400, got %d body: %s", status, body)
+	}
+	if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, "agent context skills.disabled must not contain empty entries") {
+		t.Fatalf("PUT empty skills entry: unexpected message %q", msg)
+	}
+
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/agent-context/policies/"+itoa(created.ID), token, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	if got := mustDecode[agentContextPolicyItem](t, body); string(got.Config) != string(created.Config) {
+		t.Fatalf("failed update changed config: %s vs %s", got.Config, created.Config)
 	}
 }

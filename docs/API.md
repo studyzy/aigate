@@ -4029,7 +4029,7 @@ unparseable `User-Agent` only matches the global default.
 | `id` | integer | Server-assigned. |
 | `agent` | string | Normalized agent identity; `""` is the global default policy. |
 | `enabled` | bool | Defaults to `true` on create. |
-| `config` | object | Normalized prompt configuration (below). Invalid stored config degrades to `{}` on read. |
+| `config` | object | Normalized strategy configuration (below). Invalid stored config degrades to `{}` on read. |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
 
 **`config.prompt.system`**:
@@ -4043,6 +4043,30 @@ unparseable `User-Agent` only matches the global default.
 (string content is joined with `\n\n`; a content block array gets a text block appended).
 Omitted or empty means no suffix. Unknown config keys are rejected
 (`DisallowUnknownFields`); `{}` is accepted and normalized to `keep`.
+
+The three optional filter lists below are validated the same way: unknown sections and unknown
+keys inside a section return 400, and any empty or whitespace-only entry returns 400. Duplicates
+are removed while preserving first-seen order; an omitted section is omitted from responses.
+They only trim the context sent upstream — the gateway does not block, inspect, or audit model
+calls, so a model that emits a call to a disabled tool in its response is not rejected here.
+
+**`config.tools.disabled`**: array of canonical tool names to remove from the upstream context.
+Matching is exact: Chat `tools[].function.name` and legacy `functions[].name`, Anthropic
+`tools[].name`, and Responses `function` / `custom` tool names (a namespaced Responses tool is
+matched as `namespace + "__" + name`). Matching tool definitions and their paired historical
+calls/results are removed, and `tool_choice` / `function_call` targeting a disabled tool is
+dropped.
+
+**`config.mcp.disabled_servers`**: array of MCP server names to remove from the upstream context.
+Matching is exact against flat tool names `mcp__<server>__*`, Responses namespaces
+`mcp__<server>`, and `type: "mcp"` tools' `server_label`; matching tool definitions and history
+entries are removed.
+
+**`config.skills.disabled`**: array of skill names. Only safely locatable markup is stripped:
+directory lines (`- name: ...`) or `<skill>...<name>name</name>...</skill>` elements inside
+`<available_skills>`, and complete `<skill_content name="name">...</skill_content>` blocks.
+Plain-text mentions or incomplete markup are kept. Text blocks, messages, or tool results that
+become empty after cleanup are removed together with their paired calls.
 
 #### GET /admin/agent-context/policies
 
