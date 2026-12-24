@@ -216,6 +216,13 @@ describe("GroupsPage", () => {
     expect(screen.queryByText("proj-x")).toBeNull();
   });
 
+  it("links group names to the group summary page", async () => {
+    renderPage();
+    await screen.findByText("platform");
+
+    expect(screen.getByRole("link", { name: "platform" }).getAttribute("href")).toBe("/groups/1");
+  });
+
   it("shows subtree tokens and formatted cost for each group", async () => {
     renderPage();
     await screen.findByText("platform");

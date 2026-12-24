@@ -635,6 +635,12 @@ export interface QuotaUsageResponse {
   usages: QuotaRuleUsage[];
 }
 
+/** 分组共享配额的实时规则用量。 */
+export interface GroupQuotaUsageResponse {
+  group_id: ID;
+  usages: QuotaRuleUsage[];
+}
+
 /** 网关构建信息，对齐 GET /version（公开端点，无需鉴权）。 */
 export interface BuildInfo {
   version: string;

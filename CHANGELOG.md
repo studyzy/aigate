@@ -48,6 +48,12 @@ payloads are ignored, so existing callers keep working), from the import contrac
   summary showing range usage, quota balance and rule source, project-level RPM/TPM/concurrency
   limits, and a drawer to adjust the project-level quota policy; no API or database changes are
   required.
+- **Group summary page.** Clicking a group name in the Groups table opens a per-group summary at
+  route `/ui/groups/:groupId`, with range usage switchable between direct members and the whole
+  subtree (`GET /admin/usage/summary?group_id=N&include_descendants=true`), the group's shared
+  quota usage (`GET /admin/user-groups/{id}/quota`), member default policies, and a drawer that
+  updates `global_token_quota_rules`, `token_quota_rules`, `rpm_limit`, `tpm_limit` and
+  `max_parallel_requests` through `PUT /admin/user-groups/{id}`.
 - **Administrator user summary page.** Clicking a username in the Users table opens a per-user
   summary showing periodic quota usage and rule source, user-level RPM/TPM/concurrency limits,
   range spend, request and token totals, cache hit rate, a trend chart, and daily/model/key

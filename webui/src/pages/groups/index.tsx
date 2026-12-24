@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import type { GroupTreeResponse, GroupUsageMetrics, Project, User, UserGroup } from "@/api/types";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
@@ -148,7 +149,9 @@ export function GroupsPage() {
               ) : (
                 <span className="inline-block h-5 w-5" aria-hidden="true" />
               )}
-              <span className="font-medium">{g.name}</span>
+              <Link className="text-sm font-medium text-blue-600 hover:underline" to={`/groups/${g.id}`}>
+                {g.name}
+              </Link>
             </div>
           </td>
           <td className="px-4 py-2.5 align-middle">{g.token_quota_rules || "—"}</td>
