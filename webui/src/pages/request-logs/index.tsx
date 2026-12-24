@@ -306,7 +306,7 @@ function ResponsePane({ body, headers }: { body: string; headers: string }) {
 function MetaCell({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="min-w-0">
-      <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">{label}</div>
+      <div className="text-[11px] font-medium text-slate-500">{label}</div>
       <div
         className="mt-0.5 truncate font-mono text-xs font-medium text-slate-700"
         title={typeof value === "string" ? value : undefined}
@@ -795,7 +795,7 @@ export function RequestLogsPage() {
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
-              <thead className="bg-surface-muted text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
                 <tr>
                   {columns.map((c) => (
                     <th key={c.key} className={"whitespace-nowrap px-3 py-2.5 " + (c.className ?? "")}>

@@ -52,6 +52,9 @@ func handleUsageSummary(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
+		if groupBy == "date" {
+			rows = model.FillMissingUsageSummaryDates(rows, f)
+		}
 		if rows == nil {
 			rows = []model.UsageSummaryRow{}
 		}

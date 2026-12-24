@@ -12,9 +12,9 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { setLang, translate } from "@/i18n";
 
-import { SidebarNavLinks } from "./AppLayout";
+import { SidebarFeaturesContext, SidebarNavLinks } from "./AppLayout";
 import { NavIcon, type NavIconName } from "./NavIcon";
-import { SIDEBAR_GROUPS } from "./sidebarNav";
+import { buildSidebarGroups } from "./sidebarNav";
 
 // 18 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
 const EXPECTED_ROUTES = [
@@ -60,7 +60,7 @@ const VALID_ICON_NAMES: NavIconName[] = [
   "import",
 ];
 
-const ALL_ITEMS = SIDEBAR_GROUPS.flatMap((group) => group.items);
+const allItems = () => buildSidebarGroups({ requestLogs: true }).flatMap((group) => group.items);
 
 describe("sidebarNav", () => {
   afterAll(() => {
@@ -68,16 +68,25 @@ describe("sidebarNav", () => {
   });
 
   it("defines six groups and eighteen unique routes matching the menu table", () => {
-    expect(SIDEBAR_GROUPS).toHaveLength(6);
-    expect(ALL_ITEMS).toHaveLength(18);
+    expect(buildSidebarGroups({ requestLogs: true })).toHaveLength(6);
+    const items = allItems();
+    expect(items).toHaveLength(18);
 
-    const routes = ALL_ITEMS.map((item) => item.to);
+    const routes = items.map((item) => item.to);
     expect(new Set(routes).size).toBe(routes.length);
     expect([...routes].sort()).toEqual([...EXPECTED_ROUTES].sort());
   });
 
+  it("hides the request-logs entry when the backend disables the plugin", () => {
+    const groups = buildSidebarGroups({ requestLogs: false });
+    expect(groups).toHaveLength(6);
+    const routes = groups.flatMap((group) => group.items).map((item) => item.to);
+    expect(routes).not.toContain("/request-logs");
+    expect(routes).toEqual(EXPECTED_ROUTES.filter((route) => route !== "/request-logs"));
+  });
+
   it("assigns a non-empty valid icon name to every item", () => {
-    for (const item of ALL_ITEMS) {
+    for (const item of allItems()) {
       expect(item.icon).toBeTruthy();
       expect(VALID_ICON_NAMES).toContain(item.icon);
     }
@@ -112,7 +121,7 @@ describe("SidebarNavLinks", () => {
           <SidebarNavLinks collapsed />
         </MemoryRouter>,
       );
-      for (const item of ALL_ITEMS) {
+      for (const item of allItems()) {
         const name = translate(lang, item.key);
         const link = collapsed.getByRole("link", { name });
         expect(link.querySelector("svg")).not.toBeNull();
@@ -125,11 +134,41 @@ describe("SidebarNavLinks", () => {
           <SidebarNavLinks />
         </MemoryRouter>,
       );
-      for (const item of ALL_ITEMS) {
+      for (const item of allItems()) {
         const link = expanded.getByRole("link", { name: translate(lang, item.key) });
         expect(link.querySelector("svg")).not.toBeNull();
       }
       expanded.unmount();
     },
   );
+
+  it("does not render the request-logs link when disabled", () => {
+    setLang("en");
+    const view = render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <SidebarFeaturesContext.Provider
+          value={{ features: { requestLogs: false }, reload: () => {} }}
+        >
+          <SidebarNavLinks />
+        </SidebarFeaturesContext.Provider>
+      </MemoryRouter>,
+    );
+    expect(view.queryByRole("link", { name: translate("en", "nav.requestLogs") })).toBeNull();
+    expect(view.getByRole("link", { name: translate("en", "nav.dashboard") })).not.toBeNull();
+    view.unmount();
+  });
+
+  it("waits for the feature context before rendering menu entries", () => {
+    setLang("en");
+    const view = render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <SidebarFeaturesContext.Provider value={{ features: null, reload: () => {} }}>
+          <SidebarNavLinks />
+        </SidebarFeaturesContext.Provider>
+      </MemoryRouter>,
+    );
+    expect(view.queryByRole("link")).toBeNull();
+    expect(view.getByText(translate("en", "common.loading"))).not.toBeNull();
+    view.unmount();
+  });
 });

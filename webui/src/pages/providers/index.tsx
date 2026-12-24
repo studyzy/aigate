@@ -148,7 +148,7 @@ export function ProvidersPage() {
         />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">
-          <div className="grid min-w-[940px] grid-cols-[minmax(220px,1.2fr)_80px_minmax(160px,1fr)_minmax(200px,1fr)_200px] items-center gap-3 border-b border-line bg-surface-muted px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+          <div className="grid min-w-[940px] grid-cols-[minmax(220px,1.2fr)_80px_minmax(160px,1fr)_minmax(200px,1fr)_200px] items-center gap-3 border-b border-line bg-surface-muted px-4 py-2.5 text-left text-[11px] font-semibold text-slate-500">
             <div>{t("provider.name")}</div>
             <div>{t("provider.models")}</div>
             <div>{t("provider.credential")}</div>
@@ -186,14 +186,21 @@ export function ProvidersPage() {
                       {providerInitials(group.key || "?")}
                     </span>
                     <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium">{group.key || t("provider.unnamed")}</span>
+                      <span
+                        className="block truncate text-sm font-medium"
+                        title={group.key || t("provider.unnamed")}
+                      >
+                        {group.key || t("provider.unnamed")}
+                      </span>
                       <span className="block truncate text-xs text-slate-500">
                         {protocols.join(", ")}
                       </span>
                     </span>
                   </button>
                   <div><Badge>{modelGroups.length}</Badge></div>
-                  <div className="truncate text-xs text-slate-600">{credentialNames.join(", ") || "—"}</div>
+                  <div className="truncate text-xs text-slate-600" title={credentialNames.join(", ") || "—"}>
+                    {credentialNames.join(", ") || "—"}
+                  </div>
                   <div className="truncate font-mono text-xs text-slate-500" title={endpoints.join("\n")}>
                     {endpoints[0] ?? "—"}
                     {endpoints.length > 1 ? " +" + (endpoints.length - 1) : ""}
@@ -215,7 +222,7 @@ export function ProvidersPage() {
 
                 {isOpen ? (
                   <div className="border-t border-line bg-surface-muted/60 px-4 py-3">
-                    <div className="grid min-w-[1210px] grid-cols-[minmax(200px,1.2fr)_110px_150px_minmax(120px,0.7fr)_minmax(170px,1fr)_380px] items-center gap-3 px-3 pb-1 text-xs font-medium uppercase tracking-wide text-slate-500">
+                    <div className="grid min-w-[1210px] grid-cols-[minmax(200px,1.2fr)_110px_150px_minmax(120px,0.7fr)_minmax(170px,1fr)_380px] items-center gap-3 px-3 pb-1 text-xs font-medium text-slate-500">
                       <div />
                       <div>{t("model.mode")}</div>
                       <div />

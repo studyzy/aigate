@@ -32,6 +32,7 @@ export function KeysPage() {
   const [editing, setEditing] = useState<ApiKey | null>(null);
   const [deleting, setDeleting] = useState<ApiKey | null>(null);
   const [rotating, setRotating] = useState<ApiKey | null>(null);
+  const [viewingBindings, setViewingBindings] = useState<ApiKey | null>(null);
   const [plainToken, setPlainToken] = useState("");
 
   const list = useQuery({ queryKey: ["keys"], queryFn: () => api<{ keys: ApiKey[] }>("/admin/keys") });
@@ -64,7 +65,7 @@ export function KeysPage() {
     {
       key: "models",
       header: t("key.bindings"),
-      render: (k) => k.bindings.map((b) => (b.service_model_id === 0 ? t("key.allModels") : b.name)).join(", ") || "—",
+      render: (k) => <KeyBindingsCell bindings={k.bindings} onOpen={() => setViewingBindings(k)} />,
     },
     {
       key: "status",
@@ -129,6 +130,21 @@ export function KeysPage() {
 
       {plainToken ? <TokenDialog token={plainToken} onClose={() => setPlainToken("")} /> : null}
 
+      {viewingBindings ? (
+        <Drawer open title={t("key.bindings")} onClose={() => setViewingBindings(null)}>
+          <p className="mb-2 text-sm text-slate-600">
+            <span className="font-medium text-slate-800">{viewingBindings.name}</span>
+            {" · "}
+            {t("key.bindingsCount", { count: viewingBindings.bindings.length })}
+          </p>
+          <ul className="space-y-1 text-sm">
+            {viewingBindings.bindings.map((binding) => (
+              <li key={binding.service_model_id}>{bindingName(binding, t)}</li>
+            ))}
+          </ul>
+        </Drawer>
+      ) : null}
+
       <ConfirmDialog
         open={deleting !== null}
         title={t("common.deleteConfirm")}
@@ -148,6 +164,30 @@ export function KeysPage() {
         onConfirm={() => rotating && rotate.mutate(rotating.id)}
       />
     </section>
+  );
+}
+
+type Translate = ReturnType<typeof useI18n>["t"];
+
+function bindingName(binding: KeyServiceModelBinding, t: Translate): string {
+  return binding.service_model_id === 0 ? t("key.allModels") : binding.name;
+}
+
+/** KeyBindingsCell 把多个绑定折叠成数量，点击后在抽屉中展示全部名称。 */
+function KeyBindingsCell({
+  bindings,
+  onOpen,
+}: {
+  bindings: KeyServiceModelBinding[];
+  onOpen: () => void;
+}) {
+  const { t } = useI18n();
+  if (bindings.length === 0) return <>—</>;
+  if (bindings.length === 1) return <>{bindingName(bindings[0], t)}</>;
+  return (
+    <Button variant="ghost" className="px-0 py-0" aria-haspopup="dialog" onClick={onOpen}>
+      {t("key.bindingsCount", { count: bindings.length })}
+    </Button>
   );
 }
 

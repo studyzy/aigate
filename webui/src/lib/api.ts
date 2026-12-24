@@ -5,6 +5,27 @@ export const UNAUTHORIZED_EVENT = "aigate:unauthorized";
 
 type ErrorBody = { error?: { message?: string } };
 
+/** GatewayFeatures 对齐 GET /version 暴露的后端能力开关。 */
+export type GatewayFeatures = { requestLogs: boolean };
+
+type VersionPayload = { features?: { request_logs?: boolean } };
+
+/**
+ * loadGatewayFeatures 读取公开接口 GET /version 的能力开关。
+ * 缓存由调用方（React Query）负责，失败后可再次调用以重试。
+ * 请求失败或字段缺失按未开启处理，避免前端调用未注册的可选接口。
+ */
+export async function loadGatewayFeatures(): Promise<GatewayFeatures> {
+  try {
+    const res = await fetch("/version");
+    if (!res.ok) return { requestLogs: false };
+    const body = (await res.json()) as VersionPayload | null;
+    return { requestLogs: body?.features?.request_logs === true };
+  } catch {
+    return { requestLogs: false };
+  }
+}
+
 /** api 统一注入鉴权头、解析错误体；401 清 token 并广播，由路由层跳登录页。 */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();

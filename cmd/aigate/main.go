@@ -74,6 +74,28 @@ func hasVersionFlag(args []string) bool {
 	return false
 }
 
+// gatewayFeatures 是 GET /version 暴露的可选能力开关，供前端隐藏未启用的入口。
+type gatewayFeatures struct {
+	RequestLogs bool `json:"request_logs"`
+}
+
+// gatewayVersionInfo 在既有构建信息之外附带能力开关；内嵌 version.Info 让既有字段保持平铺。
+type gatewayVersionInfo struct {
+	version.Info
+	Features gatewayFeatures `json:"features"`
+}
+
+// versionHandler 构造 GET /version 处理器；logs 与请求日志读接口的注册条件同为非 nil，
+// 因而 features.request_logs 精确反映 /admin/request-logs 是否可用。
+func versionHandler(logs requestlog.Reader) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, http.StatusOK, gatewayVersionInfo{
+			Info:     version.Get(),
+			Features: gatewayFeatures{RequestLogs: logs != nil},
+		})
+	}
+}
+
 func run() error {
 	version.Start()
 
@@ -194,6 +216,12 @@ func run() error {
 	if cfg.RequestLog != "none" {
 		writer.Start()
 	}
+	// R31：none 时传 nil，两个请求日志读接口不注册（返回 404，语义诚实）；
+	// /version 的能力开关也由同一个 reader 判定，避免能力声明与路由注册不一致。
+	var reader requestlog.Reader
+	if cfg.RequestLog != "none" {
+		reader = plugin
+	}
 
 	// 日志回调：装载原始配置（可能含 Langfuse 凭据，绝不打印）、按名选择实现、启动异步投递器。
 	callbackRaw, err := callback.LoadRawConfig(cfg.CallbackConfig, cfg.CallbackConfigFile)
@@ -220,10 +248,9 @@ func run() error {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	// 构建信息：免鉴权公开，供运维脚本与镜像核对；不含配置、依赖或内部端点。
-	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, version.Get())
-	})
+	// 构建信息：免鉴权公开，供运维脚本与镜像核对；不含配置、依赖或内部端点，
+	// 仅附带可选能力开关（features）供前端隐藏未启用的入口。
+	mux.HandleFunc("GET /version", versionHandler(reader))
 
 	// Responses 有状态能力：站点级存储开关 + 保留期清理循环（保留期 0 = 永不清理）。
 	proxyHandler := proxy.NewHandler(store, usage, cfg.QuotaExceededStatus)
@@ -309,11 +336,6 @@ func run() error {
 	// 路由策略目录与预览由数据面实现、管理面暴露：在此桥接，避免管理面依赖数据面内部结构。
 	admin.SetServiceModelStrategies(proxyHandler)
 	admin.SetServiceModelPreviewer(proxyHandler)
-	// R31：none 时传 nil，两个请求日志读接口不注册（返回 404，语义诚实）。
-	var reader requestlog.Reader
-	if cfg.RequestLog != "none" {
-		reader = plugin
-	}
 	// MCP 网关：在 proxy.NewHandler 之后装配，注册表、下游路由与审计写入器始终装配；
 	// 没有登记任何 MCP 服务器时只是空注册表，不影响既有数据面。
 	// admin.Register 由它统一调用，同时传入护栏引擎以注册 /admin/guardrails/* 与运行记录路由。

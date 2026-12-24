@@ -142,7 +142,7 @@ export function LogsTab({
           ) : (
             <div className="overflow-x-auto rounded-xl border border-line bg-surface">
               <table className="min-w-full divide-y divide-line text-sm">
-                <thead className="bg-surface-muted text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
                   <tr>
                     {columns.map((c) => (
                       <th key={c.key} scope="col" className={"px-4 py-2.5 " + (c.className ?? "")}>

@@ -1,0 +1,146 @@
+// 本环境 NODE_ENV=production 会加载 React 生产构建，@testing-library/react 的 act 不可用。
+// vi.hoisted 先于所有 import 执行，把 React 切到 development 构建；用例结束后还原。
+const ORIGINAL_NODE_ENV = vi.hoisted(() => {
+  const original = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  return original;
+});
+
+// jsdom 的 AbortSignal 与 Node undici 的 Request 校验不兼容，测试里剥掉 signal。
+vi.hoisted(() => {
+  const NativeRequest = globalThis.Request;
+  globalThis.Request = class extends NativeRequest {
+    constructor(input: RequestInfo | URL, init?: RequestInit) {
+      super(input, init?.signal ? { ...init, signal: undefined } : init);
+    }
+  } as typeof Request;
+});
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+
+import { setLang } from "@/i18n";
+import { clearToken, setToken } from "@/lib/session";
+
+import { routes } from "./router";
+
+function jsonResponse(body: unknown) {
+  return { ok: true, status: 200, json: async () => body } as Response;
+}
+
+interface GatewayState {
+  ok: boolean;
+  requestLogs: boolean;
+}
+
+function versionResponse(requestLogs: boolean) {
+  return jsonResponse({
+    version: "v0.1.0",
+    commit: "unknown",
+    build_time: "unknown",
+    go_version: "go1.27",
+    features: { request_logs: requestLogs },
+  });
+}
+
+async function renderAt(path: string, version: GatewayState) {
+  window.history.replaceState(null, "", "/ui/");
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/version") {
+      if (!version.ok) {
+        return { ok: false, status: 500, json: async () => ({}) } as Response;
+      }
+      return versionResponse(version.requestLogs);
+    }
+    if (url.startsWith("/admin/request-logs")) {
+      return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
+    }
+    if (url === "/admin/keys") return jsonResponse({ keys: [] });
+    if (url === "/admin/settings") return jsonResponse({ platform_currency: "CNY" });
+    if (url === "/admin/provider-models") return jsonResponse({ models: [] });
+    return jsonResponse({});
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const router = createMemoryRouter(routes, {
+    initialEntries: [path],
+    future: { v7_relativeSplatPath: true },
+  });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { fetchMock, version };
+}
+
+describe("request logs feature gate", () => {
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    clearToken();
+    setLang("system");
+  });
+
+  it("shows a disabled notice and never calls the admin endpoint when the feature is off", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock } = await renderAt("/request-logs", { ok: true, requestLogs: false });
+
+    expect(await screen.findByText("Request logs are not enabled")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "LLM request logs" })).toBeNull();
+    expect(screen.queryByText("Not Found")).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/request-logs"))).toBe(
+      false,
+    );
+  });
+
+  it("renders the request logs page and menu entry when the feature is on", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock } = await renderAt("/request-logs", { ok: true, requestLogs: true });
+
+    expect(await screen.findByRole("heading", { name: "LLM request logs" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "LLM request logs" })).toBeTruthy();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/request-logs?")),
+      ).toBe(true);
+    });
+  });
+
+  it("updates the menu and page after a failed version check is retried", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock, version } = await renderAt("/request-logs", {
+      ok: false,
+      requestLogs: false,
+    });
+
+    expect(await screen.findByText("Request logs are not enabled")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "LLM request logs" })).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/request-logs")),
+    ).toBe(false);
+
+    version.ok = true;
+    version.requestLogs = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("Request logs are not enabled")).toBeNull();
+    });
+    expect(await screen.findByRole("link", { name: "LLM request logs" })).toBeTruthy();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/request-logs?")),
+      ).toBe(true);
+    });
+  });
+});

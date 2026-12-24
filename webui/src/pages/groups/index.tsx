@@ -212,10 +212,7 @@ export function GroupsPage() {
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
       ) : groups.length === 0 ? (
-        <EmptyState
-          title={t("group.emptyTitle")}
-          action={<Button onClick={() => setCreating(true)}>{t("group.new")}</Button>}
-        />
+        <EmptyState title={t("group.emptyTitle")} />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">
           <table className="min-w-full divide-y divide-line text-sm">

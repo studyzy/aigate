@@ -179,6 +179,131 @@ func TestUsageSummary_IncludesCacheTokens(t *testing.T) {
 	}
 }
 
+// TestUsageSummary_DateFillMissingDays 覆盖管理面按日聚合补齐缺失日期：
+// 中间缺日期补零且升序、已有日期不被覆盖、未传范围/非法范围保持原行为、其他维度不受影响。
+func TestUsageSummary_DateFillMissingDays(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	day1 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	day3 := time.Date(2026, 1, 3, 10, 0, 0, 0, time.UTC)
+	seedUsage(t, store, 1, 11, 21, 31, 100, day1)
+	seedUsage(t, store, 1, 11, 21, 31, 300, day3)
+
+	t.Run("fills missing middle date with zero row in ascending order", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet,
+			"/admin/usage/summary?group_by=date&start=2026-01-01&end=2026-01-03", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		rows := mustDecode[usageSummaryResp](t, body).Rows
+		wantDates := []string{"2026-01-01", "2026-01-02", "2026-01-03"}
+		if len(rows) != len(wantDates) {
+			t.Fatalf("row count want %d, got %d, body: %s", len(wantDates), len(rows), body)
+		}
+		for i, want := range wantDates {
+			if !strings.HasPrefix(rows[i].Date, want) {
+				t.Fatalf("row %d date want prefix %q, got %q", i, want, rows[i].Date)
+			}
+		}
+		if rows[0].TotalTokens != 100 || rows[0].PromptTokens != 100 || rows[0].RequestCount != 1 {
+			t.Errorf("existing day1 row overwritten: %+v", rows[0])
+		}
+		if rows[2].TotalTokens != 300 || rows[2].PromptTokens != 300 || rows[2].RequestCount != 1 {
+			t.Errorf("existing day3 row overwritten: %+v", rows[2])
+		}
+		zero := rows[1]
+		if zero.PromptTokens != 0 || zero.CompletionTokens != 0 || zero.TotalTokens != 0 ||
+			zero.PromptCacheReadTokens != 0 || zero.PromptCacheWriteTokens != 0 || zero.RequestCount != 0 ||
+			zero.UserID != 0 || zero.APIKeyID != 0 || zero.ProviderModelID != 0 ||
+			zero.ServiceModelID != 0 || zero.GroupID != 0 || zero.Currency != "" ||
+			zero.CostVendorNanos != "0" || zero.CostPlatformNanos != "0" || zero.MixedCurrency {
+			t.Errorf("missing day row not zero-valued: %+v", zero)
+		}
+	})
+
+	t.Run("single existing day stays unchanged", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet,
+			"/admin/usage/summary?group_by=date&start=2026-01-01&end=2026-01-01", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		rows := mustDecode[usageSummaryResp](t, body).Rows
+		if len(rows) != 1 || rows[0].TotalTokens != 100 || rows[0].RequestCount != 1 {
+			t.Fatalf("rows = %+v, want single unchanged day1 row", rows)
+		}
+	})
+
+	t.Run("range without data yields zero rows for each day", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet,
+			"/admin/usage/summary?group_by=date&start=2026-01-02&end=2026-01-02", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[usageSummaryResp](t, body)
+		if len(got.Rows) != 1 || !strings.HasPrefix(got.Rows[0].Date, "2026-01-02") ||
+			got.Rows[0].TotalTokens != 0 || got.Rows[0].RequestCount != 0 {
+			t.Fatalf("rows = %+v, want one zero row for 2026-01-02", got.Rows)
+		}
+		if got.TotalCostPlatformNanos != "0" {
+			t.Errorf("total_cost_platform_nanos want 0, got %q", got.TotalCostPlatformNanos)
+		}
+	})
+
+	t.Run("no explicit range keeps original behavior", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet,
+			"/admin/usage/summary?group_by=date", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		rows := mustDecode[usageSummaryResp](t, body).Rows
+		if len(rows) != 2 {
+			t.Fatalf("row count want 2 (data days only), got %d, body: %s", len(rows), body)
+		}
+		if !strings.HasPrefix(rows[0].Date, "2026-01-01") || !strings.HasPrefix(rows[1].Date, "2026-01-03") {
+			t.Fatalf("rows dates = %q/%q, want 01-01/01-03", rows[0].Date, rows[1].Date)
+		}
+	})
+
+	t.Run("other dimensions are not padded", func(t *testing.T) {
+		for _, groupBy := range []string{"model", "key", "user", "group"} {
+			status, body := doRequest(t, srv, http.MethodGet,
+				"/admin/usage/summary?group_by="+groupBy+"&start=2026-01-01&end=2026-01-03", adminToken, nil)
+			assertStatus(t, status, http.StatusOK, body)
+			rows := mustDecode[usageSummaryResp](t, body).Rows
+			if len(rows) != 1 || sumTotals(rows) != 400 {
+				t.Errorf("group_by=%s rows = %+v, want one row summing 400", groupBy, rows)
+			}
+		}
+	})
+
+	t.Run("negative offset timezone keeps UTC date labels", func(t *testing.T) {
+		model.SetLocation(time.FixedZone("UTC-8", -8*3600))
+		t.Cleanup(func() { model.SetLocation(time.UTC) })
+		status, body := doRequest(t, srv, http.MethodGet,
+			"/admin/usage/summary?group_by=date&start=2026-01-01&end=2026-01-03", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		rows := mustDecode[usageSummaryResp](t, body).Rows
+		wantDates := []string{"2026-01-01", "2026-01-02", "2026-01-03"}
+		if len(rows) != len(wantDates) {
+			t.Fatalf("row count want %d, got %d, body: %s", len(wantDates), len(rows), body)
+		}
+		for i, want := range wantDates {
+			if !strings.HasPrefix(rows[i].Date, want) {
+				t.Fatalf("row %d date want prefix %q, got %q", i, want, rows[i].Date)
+			}
+		}
+		if rows[0].TotalTokens != 100 || rows[1].TotalTokens != 0 || rows[2].TotalTokens != 300 {
+			t.Fatalf("rows tokens = %d/%d/%d, want 100/0/300", rows[0].TotalTokens, rows[1].TotalTokens, rows[2].TotalTokens)
+		}
+	})
+
+	t.Run("invalid range or excessive span keeps original behavior", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet,
+			"/admin/usage/summary?group_by=date&start=2026-01-03&end=2026-01-01", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		if rows := mustDecode[usageSummaryResp](t, body).Rows; len(rows) != 0 {
+			t.Errorf("reversed range rows = %+v, want empty", rows)
+		}
+		status, body = doRequest(t, srv, http.MethodGet,
+			"/admin/usage/summary?group_by=date&start=2020-01-01&end=2099-12-31", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		if rows := mustDecode[usageSummaryResp](t, body).Rows; len(rows) != 2 {
+			t.Errorf("excessive span row count want 2 (no expansion), got %d", len(rows))
+		}
+	})
+}
+
 // TestUsageLogs_PaginationAndOrder 覆盖明细查询的分页、倒序与过滤。
 func TestUsageLogs_PaginationAndOrder(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)

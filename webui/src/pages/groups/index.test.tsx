@@ -354,4 +354,15 @@ describe("GroupsPage", () => {
     fireEvent.click(within(rowOf("cycle-a")).getByRole("button", { name: "Expand" }));
     expect(screen.getByText("cycle-b")).toBeTruthy();
   });
+
+  it("keeps the header button as the only new-group entry in the empty state", async () => {
+    renderPage();
+
+    expect(await screen.findByText("No groups yet")).toBeTruthy();
+    const buttons = screen.getAllByRole("button", { name: "New group" });
+    expect(buttons).toHaveLength(1);
+
+    fireEvent.click(buttons[0]);
+    expect(await screen.findByRole("dialog", { name: "New group" })).toBeTruthy();
+  });
 });

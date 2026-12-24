@@ -2077,7 +2077,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 }
 ```
 
-`date` 字段仅在 `group_by=date` 时出现。无数据时 `rows` 为 `[]`。
+`date` 字段仅在 `group_by=date` 时出现。当 `group_by=date`、显式提供合法 `start`/`end` 区间（`start` <= `end`）且跨度不超过 366 天（含首尾）时，区间内缺失日期以零值行补齐并按日期升序返回；其他情况只返回存在数据的日期。无数据时 `rows` 为 `[]`。
 
 金额字段（口径详见 §3.10；金额字段都是十进制字符串，单位为纳元）：
 
@@ -3727,7 +3727,7 @@ Org 档与组共享预算不在此视图内。
 
 | 端点 | 说明 |
 |------|------|
-| `GET /api/user/usage/summary` | 参数与响应同 `/admin/usage/summary`（`group_by`、`start`/`end`、id 过滤）。 |
+| `GET /api/user/usage/summary` | 参数、响应及 `group_by=date` 缺失日期补齐语义均同 `/admin/usage/summary`（`group_by`、`start`/`end`、id 过滤）。 |
 | `GET /api/user/usage/logs` | 同 `/admin/usage/logs`，带 `page` / `page_size` 分页（时间倒序）。 |
 | `GET /api/user/usage/by-model` | 同 `summary`，但固定按 `model` 聚合；`group_by` 参数被忽略。 |
 
@@ -3916,8 +3916,8 @@ MCP 请求；保留期由 `-mcp-call-retention-days`（默认 30，`0` = 永久�
 
 ### GET /version
 
-无需鉴权。返回当前运行二进制的构建与启动身份，供运维核对一次部署实际服务的是哪份代码、哪个 commit。
-响应只含构建元数据，不含任何配置、依赖或内部端点信息。
+无需鉴权。返回当前运行二进制的构建与启动身份，以及本实例开启的可选功能开关，供运维核对一次部署实际服务的是哪份代码、哪个 commit，并供 WebUI 隐藏未启用的功能入口。
+响应不含任何配置值、依赖或内部端点清单信息。
 
 响应 `200 OK`：
 
@@ -3928,9 +3928,14 @@ MCP 请求；保留期由 `-mcp-call-retention-days`（默认 30，`0` = 永久�
   "build_time": "2026-11-23T03:49:23Z",
   "dirty": true,
   "go_version": "go1.27.5",
-  "started_at": "2026-11-23T05:56:29Z"
+  "started_at": "2026-11-23T05:56:29Z",
+  "features": {
+    "request_logs": true
+  }
 }
 ```
+
+未启用请求日志插件时，`features` 为 `{"request_logs": false}`。
 
 | 字段 | 含义 |
 |------|------|
@@ -3940,6 +3945,8 @@ MCP 请求；保留期由 `-mcp-call-retention-days`（默认 30，`0` = 永久�
 | `dirty` | 构建时工作区是否有未提交改动；为 `true` 说明该二进制不对应任何 git commit。只对直接在工作区构建出的二进制有意义：Docker 与 CI 构建复制的是干净树，恒为 `false`。 |
 | `go_version` | 编译所用的 Go 工具链版本。 |
 | `started_at` | 进程启动时间，RFC3339 UTC；未记录时为 `unknown`。 |
+| `features` | 本实例可选功能开关对象。 |
+| `features.request_logs` | 请求日志插件是否启用（`-request-log` 非 `none`、`/admin/request-logs` 路由已注册时为 `true`，否则为 `false`）。WebUI 据此隐藏请求日志入口，直接打开 `/ui/request-logs` 时显示未启用提示。 |
 
 ## 8. Prometheus 指标
 

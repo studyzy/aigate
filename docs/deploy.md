@@ -173,6 +173,8 @@ stored as a hash; the plaintext is never persisted.
 <version>`, `commit`, `dirty`, `build time`, `go version`) and exits before any
 configuration or database work; it takes no other flags. The same data is served
 at runtime by `GET /version` (see `API.md`), where `started_at` is also included.
+The response also carries `features` (for example `features.request_logs`) describing
+which optional capabilities are enabled.
 
 How the fields are filled:
 

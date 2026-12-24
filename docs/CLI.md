@@ -360,7 +360,7 @@ cat credential.json | aigatectl credentials create --data -     # or read from s
   that issues no request.
 - `build-info` maps to `GET /version` and needs no credentials. It prints the **gateway's**
   build info (`version`, `commit`, `build_time`, `dirty`, `go_version`,
-  `started_at`) verbatim, so `aigatectl build-info | jq .commit` works in scripts.
+  `started_at`, `features`) verbatim, so `aigatectl build-info | jq .commit` works in scripts.
   `version --remote` is an alias: same request and same JSON, preceded by one stdout line
   naming this local binary and the gateway URL, so the two binaries are never confused.
   That header is written only after a successful response — when the gateway is

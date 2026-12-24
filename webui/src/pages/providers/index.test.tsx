@@ -274,6 +274,18 @@ describe("ProvidersPage", () => {
     });
   });
 
+  it("shows full provider and credential names in hover titles", async () => {
+    const longProvider = "very-long-provider-name-that-overflows-the-column";
+    installApi([
+      row({ id: 10, provider: longProvider, credential_id: 1 }),
+      row({ id: 11, model_id: "gpt-mini", model_name: "GPT Mini", provider: longProvider, credential_id: 2 }),
+    ]);
+    renderPage();
+    const providerRow = await screen.findByTestId("provider-row-" + longProvider);
+    expect(within(providerRow).getByText(longProvider).getAttribute("title")).toBe(longProvider);
+    expect(within(providerRow).getByText("cred-one, cred-two").getAttribute("title")).toBe("cred-one, cred-two");
+  });
+
   it("shows the model type column with modes of every variant in the group", async () => {
     installApi([
       row({ id: 10, credential_id: 1, mode: "chat" }),

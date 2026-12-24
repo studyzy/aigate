@@ -231,6 +231,114 @@ func TestUpsertDailyUsage_DateUsesBusinessTimezone(t *testing.T) {
 	}
 }
 
+// 按日聚合补齐缺失日期按 UTC 日期标签处理：负偏移时区不二次换算，
+// 已有日期保留原值且不重复，缺失的中间日期补零值行。
+func TestFillMissingUsageSummaryDates_NegativeOffsetTimezones(t *testing.T) {
+	day1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day3 := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
+	rows := []model.UsageSummaryRow{
+		{Date: &day1, PromptTokens: 100, TotalTokens: 100, RequestCount: 1},
+		{Date: &day3, PromptTokens: 300, TotalTokens: 300, RequestCount: 1},
+	}
+	for _, tc := range []struct {
+		name   string
+		offset int
+	}{
+		{name: "UTC-4", offset: -4},
+		{name: "UTC-8", offset: -8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model.SetLocation(time.FixedZone(tc.name, tc.offset*3600))
+			t.Cleanup(func() { model.SetLocation(time.UTC) })
+			start, err := model.ParseDateLabel("2026-01-01")
+			if err != nil {
+				t.Fatalf("parse start: %v", err)
+			}
+			end, err := model.ParseDateLabel("2026-01-03")
+			if err != nil {
+				t.Fatalf("parse end: %v", err)
+			}
+			got := model.FillMissingUsageSummaryDates(rows, model.UsageFilter{StartDate: &start, EndDate: &end})
+			if len(got) != 3 {
+				t.Fatalf("row count want 3, got %d: %+v", len(got), got)
+			}
+			for i, day := range []int{1, 2, 3} {
+				if got[i].Date == nil {
+					t.Fatalf("row %d date is nil", i)
+				}
+				want := time.Date(2026, 1, day, 0, 0, 0, 0, time.UTC)
+				if !got[i].Date.Equal(want) {
+					t.Fatalf("row %d date want %s, got %s", i, want, got[i].Date)
+				}
+			}
+			if got[0].TotalTokens != 100 || got[0].RequestCount != 1 {
+				t.Errorf("existing day1 row overwritten: %+v", got[0])
+			}
+			if got[2].TotalTokens != 300 || got[2].RequestCount != 1 {
+				t.Errorf("existing day3 row overwritten: %+v", got[2])
+			}
+			if got[1].TotalTokens != 0 || got[1].PromptTokens != 0 || got[1].RequestCount != 0 {
+				t.Errorf("missing day2 row not zero-valued: %+v", got[1])
+			}
+		})
+	}
+}
+
+// 补齐仅作用于显式合法且跨度不超过 366 天的区间，其余情况保持原行。
+func TestFillMissingUsageSummaryDates_RangeBounds(t *testing.T) {
+	day1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day3 := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
+	rows := []model.UsageSummaryRow{
+		{Date: &day1, TotalTokens: 100},
+		{Date: &day3, TotalTokens: 300},
+	}
+
+	t.Run("missing endpoint keeps rows", func(t *testing.T) {
+		got := model.FillMissingUsageSummaryDates(rows, model.UsageFilter{StartDate: &day1})
+		if len(got) != len(rows) {
+			t.Fatalf("row count want %d, got %d", len(rows), len(got))
+		}
+	})
+
+	t.Run("reversed range keeps rows", func(t *testing.T) {
+		start, end := day3, day1
+		got := model.FillMissingUsageSummaryDates(rows, model.UsageFilter{StartDate: &start, EndDate: &end})
+		if len(got) != len(rows) {
+			t.Fatalf("row count want %d, got %d", len(rows), len(got))
+		}
+	})
+
+	t.Run("366 days fills", func(t *testing.T) {
+		start, err := model.ParseDateLabel("2024-01-01")
+		if err != nil {
+			t.Fatalf("parse start: %v", err)
+		}
+		end, err := model.ParseDateLabel("2024-12-31")
+		if err != nil {
+			t.Fatalf("parse end: %v", err)
+		}
+		got := model.FillMissingUsageSummaryDates(rows, model.UsageFilter{StartDate: &start, EndDate: &end})
+		if len(got) != 366 {
+			t.Fatalf("row count want 366, got %d", len(got))
+		}
+	})
+
+	t.Run("more than 366 days keeps rows", func(t *testing.T) {
+		start, err := model.ParseDateLabel("2025-01-01")
+		if err != nil {
+			t.Fatalf("parse start: %v", err)
+		}
+		end, err := model.ParseDateLabel("2026-01-02")
+		if err != nil {
+			t.Fatalf("parse end: %v", err)
+		}
+		got := model.FillMissingUsageSummaryDates(rows, model.UsageFilter{StartDate: &start, EndDate: &end})
+		if len(got) != len(rows) {
+			t.Fatalf("row count want %d, got %d", len(rows), len(got))
+		}
+	})
+}
+
 // TestDailyUsageKeepsServiceModelDimension 钉住本任务最重要的行为：
 // 同一上游（provider_model_id）经两个下游名（service_model_id）产生的用量必须落两行，
 // 不得合并——否则按下游名做配额与报表时会把两个下游的用量混在一起。

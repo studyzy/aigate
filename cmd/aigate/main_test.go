@@ -32,6 +32,7 @@ import (
 	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/proxy"
+	"aigate/internal/requestlog"
 )
 
 // newDeploymentMux 复刻 run() 的装配顺序：先注册数据面，再装配 MCP 与管理面，
@@ -87,6 +88,50 @@ func deploymentRequest(t *testing.T, mux *http.ServeMux, method, target string) 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
 	return rec
+}
+
+// TestVersionHandlerReportsRequestLogFeature 钉死 /version 的 features.request_logs：
+// 未装配 reader（请求日志路由不注册）为 false，装配后为 true；既有构建信息字段保持不变。
+func TestVersionHandlerReportsRequestLogFeature(t *testing.T) {
+	reader, err := requestlog.Open(context.Background(), "none", nil)
+	if err != nil {
+		t.Fatalf("open none request log: %v", err)
+	}
+	cases := []struct {
+		name   string
+		reader requestlog.Reader
+		want   bool
+	}{
+		{name: "disabled", reader: nil, want: false},
+		{name: "enabled", reader: reader, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			versionHandler(tc.reader).ServeHTTP(rec, httptest.NewRequest("GET", "/version", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+			}
+			var body struct {
+				Version  string          `json:"version"`
+				Commit   string          `json:"commit"`
+				Features json.RawMessage `json:"features"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode response: %v; body: %s", err, rec.Body.String())
+			}
+			if body.Version == "" || body.Commit == "" {
+				t.Fatalf("build info fields missing: %s", rec.Body.String())
+			}
+			var features map[string]bool
+			if err := json.Unmarshal(body.Features, &features); err != nil {
+				t.Fatalf("decode features: %v; body: %s", err, rec.Body.String())
+			}
+			if got, ok := features["request_logs"]; !ok || got != tc.want {
+				t.Fatalf("features.request_logs = %v (present=%t), want %t; body: %s", got, ok, tc.want, rec.Body.String())
+			}
+		})
+	}
 }
 
 // newMetricsStore 建临时库并写入一个启用的管理员，返回其明文 token 供 Bearer 鉴权断言。

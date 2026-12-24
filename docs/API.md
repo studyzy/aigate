@@ -2193,7 +2193,7 @@ Aggregated token usage. Query parameters:
 }
 ```
 
-The `date` field is present only when `group_by=date`. `rows` is `[]` when there is no data.
+The `date` field is present only when `group_by=date`. When `group_by=date` with both `start` and `end` explicitly provided as a valid range (`start` <= `end`) spanning at most 366 days inclusive, missing dates in the range are returned as zero-valued rows in ascending date order; otherwise only dates with data are returned. `rows` is `[]` when there is no data.
 
 Money fields (details in §3.10; all amounts are decimal strings in nanos):
 
@@ -4023,7 +4023,7 @@ included in this view.
 
 | Endpoint | Notes |
 |----------|-------|
-| `GET /api/user/usage/summary` | Same parameters and response as `/admin/usage/summary` (`group_by`, `start`/`end`, id filters). |
+| `GET /api/user/usage/summary` | Same parameters, response, and `group_by=date` missing-date fill semantics as `/admin/usage/summary` (`group_by`, `start`/`end`, id filters). |
 | `GET /api/user/usage/logs` | Same as `/admin/usage/logs`, with `page` / `page_size` pagination (newest first). |
 | `GET /api/user/usage/by-model` | Same as `summary` but always grouped by `model`; a `group_by` parameter is ignored. |
 
@@ -4211,9 +4211,10 @@ Response `200 OK`:
 
 ### GET /version
 
-No authentication. Returns the build and startup identity of the running binary, so an
-operator can confirm which code and commit a deployment actually serves. It carries no
-configuration, dependency or endpoint information.
+No authentication. Returns the build and startup identity of the running binary plus the
+optional feature switches enabled on this instance, so an operator can confirm which code and
+commit a deployment actually serves and the WebUI can hide disabled features. It carries no
+configuration values, dependency information or internal endpoint list.
 
 Response `200 OK`:
 
@@ -4224,9 +4225,14 @@ Response `200 OK`:
   "build_time": "2026-11-23T03:49:23Z",
   "dirty": true,
   "go_version": "go1.27.5",
-  "started_at": "2026-11-23T05:56:29Z"
+  "started_at": "2026-11-23T05:56:29Z",
+  "features": {
+    "request_logs": true
+  }
 }
 ```
+
+When the request-log plugin is off, `features` is `{"request_logs": false}`.
 
 | Field | Meaning |
 |-------|---------|
@@ -4236,6 +4242,8 @@ Response `200 OK`:
 | `dirty` | `true` when the tree had uncommitted changes at build time, i.e. the binary matches no commit exactly. Only meaningful for builds made directly from a working tree: Docker and CI builds copy a clean tree, so it is always `false` there. |
 | `go_version` | Go toolchain that compiled the binary. |
 | `started_at` | RFC3339 UTC process start time; `unknown` if the process did not record it. |
+| `features` | Object of optional feature switches for this instance. |
+| `features.request_logs` | `true` when the request-log plugin is enabled (`-request-log` other than `none`, so the `/admin/request-logs` routes are registered); `false` otherwise. The WebUI hides the request-log entry when it is `false` and shows an unavailable notice when `/ui/request-logs` is opened directly. |
 
 ## 8. Prometheus metrics
 

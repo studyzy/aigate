@@ -140,7 +140,7 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 `-version`（或 `--version`）会在任何配置/数据库动作之前打印多行构建信息
 （`Tencent Cloud AIGate <版本号>`、`commit`、`dirty`、`build time`、`go version`）并退出；
 它不接受其它 flag。同样的数据在运行时由 `GET /version` 提供（见 `API.zh-CN.md`），
-额外包含 `started_at`。
+额外包含 `started_at` 与 `features`（例如 `features.request_logs`，表示可选能力是否启用）。
 
 各字段的取值方式：
 

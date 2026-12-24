@@ -38,15 +38,8 @@ export function SettingsPage() {
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setForm((f) => (f ? { ...f, [key]: value } : f));
 
   return (
-    <section className="max-w-3xl">
-      <PageHeader
-        title={t("settings.title")}
-        actions={
-          <Button onClick={() => save.mutate(form)} disabled={save.isPending}>
-            {t("common.save")}
-          </Button>
-        }
-      />
+    <section className="max-w-6xl">
+      <PageHeader title={t("settings.title")} />
       <div className="rounded-xl border border-line bg-surface p-4">
         <div className="mb-2 text-sm font-medium text-slate-700">{t("settings.scope")}</div>
         <Select value={form.global_quota_scope} onChange={(e) => set("global_quota_scope", e.target.value)}>
@@ -88,6 +81,17 @@ export function SettingsPage() {
             onChange={(e) => set("user_key_limit", Number(e.target.value))}
           />
         </Field>
+      </div>
+      <div
+        className="sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-end gap-2 rounded-xl border border-line bg-surface p-3 shadow-lg"
+        data-testid="settings-actions"
+      >
+        <Button variant="secondary" onClick={() => setForm(query.data ?? form)} disabled={save.isPending}>
+          {t("common.cancel")}
+        </Button>
+        <Button onClick={() => save.mutate(form)} disabled={save.isPending}>
+          {t("common.save")}
+        </Button>
       </div>
     </section>
   );

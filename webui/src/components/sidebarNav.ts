@@ -8,52 +8,63 @@ export type SidebarItem = { key: MessageKey; to: string; icon: NavIconName };
 /** SidebarGroup 描述侧栏一个分组：分组标题键与导航项列表。 */
 export type SidebarGroup = { title: MessageKey; items: SidebarItem[] };
 
-/** SIDEBAR_GROUPS 是侧栏的唯一菜单配置源：6 组 18 项，图标必填。 */
-export const SIDEBAR_GROUPS: SidebarGroup[] = [
-  {
-    title: "nav.monitor",
-    items: [
-      { key: "nav.dashboard", to: "/", icon: "dashboard" },
-      { key: "nav.usage", to: "/usage", icon: "usage" },
-      { key: "nav.requestLogs", to: "/request-logs", icon: "requestLogs" },
-    ],
-  },
-  {
-    title: "nav.resources",
-    items: [
-      { key: "nav.providers", to: "/providers", icon: "providers" },
-      { key: "nav.credentials", to: "/credentials", icon: "credentials" },
-      { key: "nav.serviceModels", to: "/service-models", icon: "serviceModels" },
-      { key: "nav.mcp", to: "/mcp", icon: "mcp" },
-      { key: "nav.agents", to: "/agents", icon: "agents" },
-    ],
-  },
-  {
-    title: "nav.access",
-    items: [
-      { key: "nav.keys", to: "/keys", icon: "keys" },
-      { key: "nav.users", to: "/users", icon: "users" },
-      { key: "nav.projects", to: "/projects", icon: "projects" },
-      { key: "nav.groups", to: "/groups", icon: "groups" },
-    ],
-  },
-  {
-    title: "nav.security",
-    items: [{ key: "nav.guardrails", to: "/guardrails", icon: "guardrails" }],
-  },
-  {
-    title: "nav.billing",
-    items: [
-      { key: "nav.billingCalendar", to: "/billing-calendar", icon: "billingCalendar" },
-      { key: "nav.currencyRates", to: "/currency-rates", icon: "currencyRates" },
-    ],
-  },
-  {
-    title: "nav.system",
-    items: [
-      { key: "nav.settings", to: "/settings", icon: "settings" },
-      { key: "nav.webhooks", to: "/webhooks", icon: "webhooks" },
-      { key: "nav.import", to: "/import", icon: "import" },
-    ],
-  },
-];
+/** SidebarFeatures 是控制可选功能入口是否显示的后端能力开关。 */
+export type SidebarFeatures = { requestLogs: boolean };
+
+// 单独渲染侧栏且没有能力上下文（如组件测试）时展示全部入口；应用内由布局按 /version 结果注入。
+export const DEFAULT_SIDEBAR_FEATURES: SidebarFeatures = { requestLogs: true };
+
+/** buildSidebarGroups 按能力开关生成菜单配置：可选功能未开启时不暴露入口。 */
+export function buildSidebarGroups({ requestLogs }: SidebarFeatures): SidebarGroup[] {
+  const monitorItems: SidebarItem[] = [
+    { key: "nav.dashboard", to: "/", icon: "dashboard" },
+    { key: "nav.usage", to: "/usage", icon: "usage" },
+  ];
+  if (requestLogs) {
+    monitorItems.push({ key: "nav.requestLogs", to: "/request-logs", icon: "requestLogs" });
+  }
+  return [
+    {
+      title: "nav.monitor",
+      items: monitorItems,
+    },
+    {
+      title: "nav.resources",
+      items: [
+        { key: "nav.providers", to: "/providers", icon: "providers" },
+        { key: "nav.credentials", to: "/credentials", icon: "credentials" },
+        { key: "nav.serviceModels", to: "/service-models", icon: "serviceModels" },
+        { key: "nav.mcp", to: "/mcp", icon: "mcp" },
+        { key: "nav.agents", to: "/agents", icon: "agents" },
+      ],
+    },
+    {
+      title: "nav.access",
+      items: [
+        { key: "nav.keys", to: "/keys", icon: "keys" },
+        { key: "nav.users", to: "/users", icon: "users" },
+        { key: "nav.projects", to: "/projects", icon: "projects" },
+        { key: "nav.groups", to: "/groups", icon: "groups" },
+      ],
+    },
+    {
+      title: "nav.security",
+      items: [{ key: "nav.guardrails", to: "/guardrails", icon: "guardrails" }],
+    },
+    {
+      title: "nav.billing",
+      items: [
+        { key: "nav.billingCalendar", to: "/billing-calendar", icon: "billingCalendar" },
+        { key: "nav.currencyRates", to: "/currency-rates", icon: "currencyRates" },
+      ],
+    },
+    {
+      title: "nav.system",
+      items: [
+        { key: "nav.settings", to: "/settings", icon: "settings" },
+        { key: "nav.webhooks", to: "/webhooks", icon: "webhooks" },
+        { key: "nav.import", to: "/import", icon: "import" },
+      ],
+    },
+  ];
+}
