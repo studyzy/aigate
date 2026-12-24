@@ -8,50 +8,44 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { QuotaRule, User } from "@/api/types";
+import type { QuotaRule } from "@/api/types";
 import { setLang } from "@/i18n";
-import { api } from "@/lib/api";
 import type { QuotaSource } from "@/lib/quotaRules";
 
 import { QuotaDrawer } from "./QuotaDrawer";
+import type { SummaryEntity } from "./types";
 
-vi.mock("@/lib/api", () => ({ api: vi.fn() }));
+const saveQuota = vi.fn().mockResolvedValue({});
 
-function makeUser(tokenQuotaRules: string): User {
+function makeEntity(tokenQuotaRules: string): SummaryEntity {
   return {
     id: 7,
-    username: "alice",
-    role: "user",
-    group_id: 3,
-    api_token_prefix: "sk-test",
+    name: "alice",
     enabled: true,
-    token_quota_rules: tokenQuotaRules,
-    rpm_limit: 5,
-    tpm_limit: 10,
-    max_parallel_requests: 2,
-    created_at: "",
-    updated_at: "",
+    groupId: 3,
+    createdAt: "",
+    tokenQuotaRules,
+    rpmLimit: 5,
+    tpmLimit: 10,
+    maxParallelRequests: 2,
   };
 }
 
-function renderDrawer(user: User, inheritedRules: QuotaRule[] = [], source: QuotaSource = "group") {
+function renderDrawer(entity: SummaryEntity, inheritedRules: QuotaRule[] = [], source: QuotaSource = "group") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <QuotaDrawer
-        user={user}
+        entity={entity}
         inheritedRules={inheritedRules}
         source={source}
+        copy={{ unlimitedPolicyHint: "No periodic quota is applied at the entity level." }}
+        saveQuota={saveQuota}
         onClose={() => undefined}
         onSaved={() => undefined}
       />
     </QueryClientProvider>,
   );
-}
-
-function lastBody() {
-  const call = vi.mocked(api).mock.calls.at(-1);
-  return JSON.parse(String(call?.[1]?.body));
 }
 
 describe("QuotaDrawer", () => {
@@ -61,19 +55,16 @@ describe("QuotaDrawer", () => {
 
   beforeEach(() => {
     setLang("en");
-    vi.mocked(api).mockReset();
-    vi.mocked(api).mockResolvedValue({} as never);
+    saveQuota.mockClear();
   });
 
   it("saves inherited policy as an empty string", async () => {
-    renderDrawer(makeUser(""), [{ mode: "month", limit: 100 }]);
+    renderDrawer(makeEntity(""), [{ mode: "month", limit: 100 }]);
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(api).mock.calls[0]?.[0]).toBe("/admin/users/7");
-    expect(vi.mocked(api).mock.calls[0]?.[1]?.method).toBe("PUT");
-    expect(lastBody()).toEqual({
+    await waitFor(() => expect(saveQuota).toHaveBeenCalledTimes(1));
+    expect(saveQuota.mock.calls[0]?.[0]).toEqual({
       token_quota_rules: "",
       rpm_limit: 5,
       tpm_limit: 10,
@@ -82,18 +73,18 @@ describe("QuotaDrawer", () => {
   });
 
   it("saves explicitly unlimited policy as an empty array", async () => {
-    renderDrawer(makeUser(""));
+    renderDrawer(makeEntity(""));
 
     fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "unlimited" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
-    expect(lastBody().token_quota_rules).toBe("[]");
+    await waitFor(() => expect(saveQuota).toHaveBeenCalledTimes(1));
+    expect((saveQuota.mock.calls[0]?.[0] as { token_quota_rules: string }).token_quota_rules).toBe("[]");
   });
 
   it("prefills inherited rules when switching to custom", async () => {
     const inherited: QuotaRule[] = [{ mode: "month", limit: 100, unit: "cost", soft_limit: 80 }];
-    renderDrawer(makeUser(""), inherited);
+    renderDrawer(makeEntity(""), inherited);
 
     fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "custom" } });
 
@@ -103,24 +94,24 @@ describe("QuotaDrawer", () => {
   });
 
   it("blocks saving when the soft limit is not below the hard limit", async () => {
-    renderDrawer(makeUser('[{"mode":"day","limit":100,"soft_limit":50}]'));
+    renderDrawer(makeEntity('[{"mode":"day","limit":100,"soft_limit":50}]'));
 
     fireEvent.change(screen.getByLabelText(/Soft limit/), { target: { value: "100" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect((await screen.findByRole("alert")).textContent).toContain("Soft limit must be less than the limit");
-    expect(api).not.toHaveBeenCalled();
+    expect(saveQuota).not.toHaveBeenCalled();
   });
 
   it("disables custom rules while the inherited quota source is unavailable", () => {
-    renderDrawer(makeUser(""), [], "unknown");
+    renderDrawer(makeEntity(""), [], "unknown");
 
     expect(screen.getByText("The inherited quota source is unavailable; custom rules are disabled.")).toBeTruthy();
     expect(screen.getByRole("option", { name: "Custom rules" }).hasAttribute("disabled")).toBe(true);
   });
 
   it("starts a new custom rule from unlimited when no inherited rule exists", () => {
-    renderDrawer(makeUser(""), [], "none");
+    renderDrawer(makeEntity(""), [], "none");
 
     fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "custom" } });
 
@@ -128,7 +119,7 @@ describe("QuotaDrawer", () => {
   });
 
   it("keeps edited custom rules when toggling through unlimited", () => {
-    renderDrawer(makeUser('[{"mode":"day","limit":100}]'));
+    renderDrawer(makeEntity('[{"mode":"day","limit":100}]'));
 
     fireEvent.change(screen.getByLabelText(/^Limit/), { target: { value: "200" } });
     fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "unlimited" } });
@@ -138,15 +129,15 @@ describe("QuotaDrawer", () => {
   });
 
   it("saves edited rate limits", async () => {
-    renderDrawer(makeUser(""));
+    renderDrawer(makeEntity(""));
 
     fireEvent.change(screen.getByLabelText("RPM"), { target: { value: "60" } });
     fireEvent.change(screen.getByLabelText("TPM"), { target: { value: "6000" } });
     fireEvent.change(screen.getByLabelText("Concurrency"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
-    expect(lastBody()).toEqual({
+    await waitFor(() => expect(saveQuota).toHaveBeenCalledTimes(1));
+    expect(saveQuota.mock.calls[0]?.[0]).toEqual({
       token_quota_rules: "",
       rpm_limit: 60,
       tpm_limit: 6000,
@@ -155,11 +146,12 @@ describe("QuotaDrawer", () => {
   });
 
   it("shows the save error instead of closing the drawer", async () => {
-    vi.mocked(api).mockRejectedValueOnce(new Error("save failed"));
-    renderDrawer(makeUser(""));
+    saveQuota.mockRejectedValueOnce(new Error("save failed"));
+    renderDrawer(makeEntity(""));
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
+    expect(await screen.findByRole("alert")).toBeTruthy();
     expect((await screen.findByRole("alert")).textContent).toContain("save failed");
   });
 });

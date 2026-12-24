@@ -1,7 +1,9 @@
-import type { QuotaRule, QuotaRuleUsage, User } from "@/api/types";
+import type { QuotaRule, QuotaRuleUsage } from "@/api/types";
 import type { MessageKey } from "@/i18n/en";
 import { useI18n } from "@/i18n";
 import { formatQuotaAmount, quotaUsagePercent, type QuotaSource } from "@/lib/quotaRules";
+
+import type { SummaryCopy, SummaryEntity } from "./types";
 
 const SOURCE_KEYS: Record<QuotaSource, MessageKey> = {
   user: "user.summary.source.user",
@@ -12,22 +14,24 @@ const SOURCE_KEYS: Record<QuotaSource, MessageKey> = {
 };
 
 export function QuotaSummary({
-  user,
+  entity,
   rules,
   usages,
   source,
   currency,
+  copy,
   onEdit,
 }: {
-  user: User;
+  entity: SummaryEntity;
   rules: QuotaRule[];
   usages: QuotaRuleUsage[];
   source: QuotaSource;
   currency: string;
+  copy: Pick<SummaryCopy, "rateLimitsTitle" | "rateHint" | "entityRuleSource">;
   onEdit: () => void;
 }) {
   const { t, lang } = useI18n();
-  const sourceKey = SOURCE_KEYS[source];
+  const sourceLabel = source === "user" ? copy.entityRuleSource : t(SOURCE_KEYS[source]);
   const showSource = usages.length > 0 || source === "user" || source === "group" || source === "site";
 
   return (
@@ -37,7 +41,7 @@ export function QuotaSummary({
           <h2 className="text-sm font-medium text-slate-700">{t("user.summary.quotaTitle")}</h2>
           {showSource ? (
             <p className="mt-0.5 text-xs text-slate-500">
-              {t("user.summary.quotaSource")}: {t(sourceKey)}
+              {t("user.summary.quotaSource")}: {sourceLabel}
             </p>
           ) : null}
         </div>
@@ -113,14 +117,14 @@ export function QuotaSummary({
 
       <div className="mt-4 border-t border-line pt-3">
         <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-          {t("user.summary.userRateLimits")}
+          {copy.rateLimitsTitle}
         </div>
         <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-700">
-          <span>{t("user.summary.rpm")}: {rateText(user.rpm_limit, t)}</span>
-          <span>{t("user.summary.tpm")}: {rateText(user.tpm_limit, t)}</span>
-          <span>{t("user.summary.maxParallel")}: {rateText(user.max_parallel_requests, t)}</span>
+          <span>{t("user.summary.rpm")}: {rateText(entity.rpmLimit, t)}</span>
+          <span>{t("user.summary.tpm")}: {rateText(entity.tpmLimit, t)}</span>
+          <span>{t("user.summary.maxParallel")}: {rateText(entity.maxParallelRequests, t)}</span>
         </div>
-        <p className="mt-1 text-xs text-slate-500">{t("user.summary.rateHint")}</p>
+        <p className="mt-1 text-xs text-slate-500">{copy.rateHint}</p>
       </div>
     </div>
   );

@@ -7,24 +7,20 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 import { render, screen } from "@testing-library/react";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { QuotaRule, QuotaRuleUsage, User } from "@/api/types";
+import type { QuotaRule, QuotaRuleUsage } from "@/api/types";
 import { setLang } from "@/i18n";
 
 import { QuotaSummary } from "./QuotaSummary";
+import type { SummaryEntity } from "./types";
 
-const user: User = {
-  id: 7,
-  username: "alice",
-  role: "user",
-  group_id: 3,
-  api_token_prefix: "sk-test",
-  enabled: true,
-  token_quota_rules: "",
-  rpm_limit: 0,
-  tpm_limit: 0,
-  max_parallel_requests: 0,
-  created_at: "",
-  updated_at: "",
+const entity: SummaryEntity = {
+  id: 7, name: "alice", enabled: true, groupId: 3, createdAt: "",
+  tokenQuotaRules: "", rpmLimit: 0, tpmLimit: 0, maxParallelRequests: 0,
+};
+const copy = {
+  rateLimitsTitle: "Project rate limits",
+  rateHint: "Group and site limits also apply; this page edits only the project level.",
+  entityRuleSource: "Project rules",
 };
 
 function usage(overrides: Partial<QuotaRuleUsage> = {}): QuotaRuleUsage {
@@ -44,11 +40,12 @@ function usage(overrides: Partial<QuotaRuleUsage> = {}): QuotaRuleUsage {
 function renderSummary(rules: QuotaRule[], usages: QuotaRuleUsage[], source: "user" | "group" | "site" | "none" | "unknown") {
   return render(
     <QuotaSummary
-      user={user}
+      entity={entity}
       rules={rules}
       usages={usages}
       source={source}
       currency="CNY"
+      copy={copy}
       onEdit={() => undefined}
     />,
   );
@@ -68,6 +65,14 @@ describe("QuotaSummary", () => {
 
     expect(screen.getByText(/Group default/)).toBeTruthy();
     expect(screen.getByText(/¥2\.50 \/ ¥10\.00/)).toBeTruthy();
+  });
+
+  it("uses the entity-specific rule source label and limit copy", () => {
+    renderSummary([], [], "user");
+
+    expect(screen.getByText(/Project rules/)).toBeTruthy();
+    expect(screen.getByText("Project rate limits")).toBeTruthy();
+    expect(screen.getByText(/this page edits only the project level/)).toBeTruthy();
   });
 
   it("shows 100 percent for a zero limit and Unlimited for a negative limit", () => {
@@ -99,11 +104,12 @@ describe("QuotaSummary", () => {
 
     rerender(
       <QuotaSummary
-        user={user}
+        entity={entity}
         rules={[]}
         usages={[]}
         source="none"
         currency="CNY"
+        copy={copy}
         onEdit={() => undefined}
       />,
     );

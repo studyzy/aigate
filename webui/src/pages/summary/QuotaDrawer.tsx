@@ -1,13 +1,12 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 
-import type { QuotaRule, User } from "@/api/types";
+import type { QuotaRule } from "@/api/types";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { Drawer } from "@/components/ui/Overlay";
 import { Button, Field, Input, Select } from "@/components/ui/primitives";
 import type { MessageKey } from "@/i18n/en";
 import { useI18n } from "@/i18n";
-import { api } from "@/lib/api";
 import {
   parseQuotaRules,
   quotaPolicy,
@@ -17,6 +16,8 @@ import {
   type QuotaRuleError,
   type QuotaSource,
 } from "@/lib/quotaRules";
+
+import type { SaveSummaryQuota, SummaryCopy, SummaryEntity } from "./types";
 
 const DEFAULT_RULE: QuotaRule = { mode: "day", limit: -1 };
 
@@ -30,36 +31,37 @@ const RULE_ERROR_KEYS: Record<QuotaRuleError, MessageKey> = {
 };
 
 export function QuotaDrawer({
-  user,
+  entity,
   inheritedRules,
   source,
+  copy,
+  saveQuota,
   onClose,
   onSaved,
 }: {
-  user: User;
+  entity: SummaryEntity;
   inheritedRules: QuotaRule[];
   source: QuotaSource;
+  copy: Pick<SummaryCopy, "unlimitedPolicyHint">;
+  saveQuota: SaveSummaryQuota;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const { t } = useI18n();
-  const [policy, setPolicy] = useState<QuotaPolicy>(() => quotaPolicy(user.token_quota_rules));
-  const [rules, setRules] = useState<QuotaRule[]>(() => parseQuotaRules(user.token_quota_rules) ?? []);
-  const [rpm, setRpm] = useState(user.rpm_limit);
-  const [tpm, setTpm] = useState(user.tpm_limit);
-  const [maxParallel, setMaxParallel] = useState(user.max_parallel_requests);
+  const [policy, setPolicy] = useState<QuotaPolicy>(() => quotaPolicy(entity.tokenQuotaRules));
+  const [rules, setRules] = useState<QuotaRule[]>(() => parseQuotaRules(entity.tokenQuotaRules) ?? []);
+  const [rpm, setRpm] = useState(entity.rpmLimit);
+  const [tpm, setTpm] = useState(entity.tpmLimit);
+  const [maxParallel, setMaxParallel] = useState(entity.maxParallelRequests);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const save = useMutation({
     mutationFn: () =>
-      api<User>("/admin/users/" + user.id, {
-        method: "PUT",
-        body: JSON.stringify({
-          token_quota_rules: storedQuotaRules(policy, rules),
-          rpm_limit: rpm,
-          tpm_limit: tpm,
-          max_parallel_requests: maxParallel,
-        }),
+      saveQuota({
+        token_quota_rules: storedQuotaRules(policy, rules),
+        rpm_limit: rpm,
+        tpm_limit: tpm,
+        max_parallel_requests: maxParallel,
       }),
     onSuccess: onSaved,
   });
@@ -126,7 +128,7 @@ export function QuotaDrawer({
           <p className="text-xs text-slate-500">{t("user.summary.policy.inheritHint")}</p>
         ) : null}
         {policy === "unlimited" ? (
-          <p className="text-xs text-slate-500">{t("user.summary.policy.unlimitedHint")}</p>
+          <p className="text-xs text-slate-500">{copy.unlimitedPolicyHint}</p>
         ) : null}
         {policy === "custom" ? (
           <div>
