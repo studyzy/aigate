@@ -383,7 +383,7 @@ export function EntitySummary({
               aria-selected={tab === key}
               className={
                 "whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium " +
-                (tab === key ? "border-blue-600 text-slate-700" : "border-transparent text-slate-500")
+                (tab === key ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500")
               }
               onClick={() => selectTab(key)}
             >
