@@ -726,8 +726,7 @@ func (h *Handler) forwardViaChatConversion(
 		writeResponsesError(w, http.StatusBadGateway, msgResponsesInvalidUpstream)
 		return attemptOutcome{committed: true}
 	}
-	// 回显 store 并落库（响应已完整构造，落库失败不影响本次回包）。
-	out = normalizeResponsesStore(out, state.store)
+	// 响应已完整构造（含 store 回显），落库失败不影响本次回包。
 	if state.store {
 		var resp map[string]any
 		if json.Unmarshal(out, &resp) == nil {
@@ -937,7 +936,7 @@ func (h *Handler) forwardResponsesPassthrough(
 		return attemptOutcome{committed: true}
 	}
 
-	// 流式：SSE 头就绪后逐行透传，仅在终态事件上改写 id 并抓取 usage。
+	// 流式：SSE 头就绪后逐事件归一化并透传，未识别帧按原字节输出（见 responsesPassthroughStream）。
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		outcome = routemetrics.OutcomeNeutral

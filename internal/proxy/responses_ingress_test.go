@@ -922,6 +922,51 @@ func TestResponsesIngress_StreamingWithoutDeltas_stillCompletes(t *testing.T) {
 	}
 }
 
+// TestResponsesIngress_StreamingFailureNormalizesError：chat 转换路线的 response.failed
+// 错误对象必须归一化为协议 Error 形状（message/type 字符串，param/code 存在且为 string|null），
+// 覆盖上游原始 error 分片与网关合成兜底两种来源。
+func TestResponsesIngress_StreamingFailureNormalizesError(t *testing.T) {
+	t.Run("upstream error chunk", func(t *testing.T) {
+		e := newEnv(t, respondSSE([]string{
+			"data: {\"error\":{\"message\":\"upstream exploded\",\"code\":503}}\n\n",
+			"data: [DONE]\n\n",
+		}))
+		m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postResponses(t, token, `{"model":"mock-a","input":"hi","stream":true}`)
+		assertStatus(t, resp, http.StatusOK)
+		errObj := assertResponseFailedErrorShape(t, sseEventPayloads(t, readStreamBody(t, resp)))
+		if errObj["message"] != "upstream exploded" || errObj["type"] != "upstream_error" {
+			t.Fatalf("error = %v, want message=upstream exploded type=upstream_error", errObj)
+		}
+		if errObj["code"] != "503" || errObj["param"] != nil {
+			t.Fatalf("error code/param = %v/%v, want \"503\"/null", errObj["code"], errObj["param"])
+		}
+	})
+
+	t.Run("synthetic abort", func(t *testing.T) {
+		e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`data: {"id":"chatcmpl-x","choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]}` + "\n\n"))
+			w.(http.Flusher).Flush()
+			// 超长行触发读错误，走网关合成失败响应的兜底分支。
+			_, _ = w.Write([]byte("data: " + strings.Repeat("x", 2*1024*1024) + "\n\n"))
+			w.(http.Flusher).Flush()
+		})
+		m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postResponses(t, token, `{"model":"mock-a","input":"hi","stream":true}`)
+		assertStatus(t, resp, http.StatusOK)
+		errObj := assertResponseFailedErrorShape(t, sseEventPayloads(t, readStreamBody(t, resp)))
+		if errObj["type"] != "upstream_error" || errObj["code"] != nil || errObj["param"] != nil {
+			t.Fatalf("synthetic failure error = %v, want upstream_error with null code/param", errObj)
+		}
+	})
+}
+
 // ---------------------------------------------------------------------------
 // 7. 格 7 流式：openai-responses 上游直通 SSE + 终态 id 改写 + 用量记账
 // ---------------------------------------------------------------------------

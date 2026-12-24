@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"aigate/internal/model"
 	"aigate/internal/proxy"
@@ -213,6 +214,28 @@ func TestResponsesMessagesRoute_ContextLengthBecomesStreamFailure(t *testing.T) 
 	}
 }
 
+// TestResponsesMessagesRoute_FailureErrorShape 校验 messages 路线上游错误事件经归一化后，
+// response.failed 里的 error 同时具备 message/type 字符串与 param/code 字段。
+func TestResponsesMessagesRoute_FailureErrorShape(t *testing.T) {
+	stream := anthropicSSE(`{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`)
+	e := newEnv(t, respondSSE(stream))
+	m := mustCreateProviderModel(t, e.store, newMessagesRouteModel("claude-x", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postResponses(t, token, `{"model":"claude-x","stream":true,"input":"hello"}`)
+	assertStatus(t, resp, http.StatusOK)
+	errObj := assertResponseFailedErrorShape(t, sseEventPayloads(t, readStreamBody(t, resp)))
+	if errObj["message"] != "busy" || errObj["code"] != "overloaded_error" {
+		t.Fatalf("response.failed error = %v, want message=busy code=overloaded_error", errObj)
+	}
+	if errObj["type"] != "upstream_error" {
+		t.Fatalf("response.failed error.type = %v, want upstream_error fallback", errObj["type"])
+	}
+	if errObj["param"] != nil {
+		t.Fatalf("response.failed error.param = %v, want null", errObj["param"])
+	}
+}
+
 // TestResponsesMessagesRoute_DefaultRouteUnchanged 覆盖未配置 compat_options 的 Anthropic 模型
 // 仍走 chat 转换路线（行为不变）。
 func TestResponsesMessagesRoute_DefaultRouteUnchanged(t *testing.T) {
@@ -313,6 +336,45 @@ func sseEventPayloads(t *testing.T, stream string) []map[string]any {
 	return events
 }
 
+// assertResponseFailedErrorShape 在 SSE 事件里找 response.failed，并断言其 response.error
+// 满足协议 Error 形状：message/type 为非空字符串，param/code 字段存在且为 string 或 null。
+func assertResponseFailedErrorShape(t *testing.T, events []map[string]any) map[string]any {
+	t.Helper()
+	for _, ev := range events {
+		if typ, _ := ev["type"].(string); typ != "response.failed" {
+			continue
+		}
+		resp, _ := ev["response"].(map[string]any)
+		if resp == nil {
+			t.Fatalf("response.failed event missing response object: %v", ev)
+		}
+		errObj, ok := resp["error"].(map[string]any)
+		if !ok {
+			t.Fatalf("response.failed response.error = %v, want object", resp["error"])
+		}
+		if msg, _ := errObj["message"].(string); msg == "" {
+			t.Fatalf("response.failed error.message = %v, want non-empty string", errObj["message"])
+		}
+		if typ, _ := errObj["type"].(string); typ == "" {
+			t.Fatalf("response.failed error.type = %v, want non-empty string", errObj["type"])
+		}
+		for _, field := range []string{"param", "code"} {
+			v, exists := errObj[field]
+			if !exists {
+				t.Fatalf("response.failed error missing %q: %v", field, errObj)
+			}
+			if v != nil {
+				if _, ok := v.(string); !ok {
+					t.Fatalf("response.failed error.%s = %v (%T), want string or null", field, v, v)
+				}
+			}
+		}
+		return errObj
+	}
+	t.Fatalf("no response.failed event found in %v", events)
+	return nil
+}
+
 // TestResponsesMessagesRoute_EchoUsageAndSequence 校验 messages 路线回显请求标准字段、
 // 事件 sequence_number 连续，且 usage 归一化后包含 cache_write_tokens。
 func TestResponsesMessagesRoute_EchoUsageAndSequence(t *testing.T) {
@@ -373,7 +435,11 @@ func TestResponsesMessagesRoute_EchoUsageAndSequence(t *testing.T) {
 // TestResponsesMessagesRoute_BackgroundEchoMeta 校验后台 messages 路径同样用 reqBody 构建 meta，
 // 落库终态带请求回显字段与归一化 usage。
 func TestResponsesMessagesRoute_BackgroundEchoMeta(t *testing.T) {
-	e := newEnv(t, respondSSE(claudeTextStream))
+	release := make(chan struct{})
+	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		respondSSE(claudeTextStream)(w, r)
+	})
 	m := mustCreateProviderModel(t, e.store, newMessagesRouteModel("claude-x", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
 
@@ -386,9 +452,21 @@ func TestResponsesMessagesRoute_BackgroundEchoMeta(t *testing.T) {
 	if !strings.HasPrefix(id, "resp_") {
 		t.Fatalf("queued response id = %q", id)
 	}
+	queuedCreatedAt, ok := queued["created_at"].(float64)
+	if !ok {
+		t.Fatalf("queued response missing numeric created_at: %v", queued)
+	}
+	// 跨过秒边界再放行上游：终态若重新构造 meta，created_at 会漂移到下一拍。
+	for time.Now().Unix() <= int64(queuedCreatedAt) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(release)
 	out := waitTerminal(t, e, token, id)
 	if out["status"] != "completed" {
 		t.Fatalf("terminal status = %v, want completed", out["status"])
+	}
+	if out["created_at"] != queued["created_at"] {
+		t.Fatalf("created_at drifted: queued=%v terminal=%v", queued["created_at"], out["created_at"])
 	}
 	meta, _ := out["metadata"].(map[string]any)
 	if out["instructions"] != "bg-inst" || out["temperature"] != 0.4 ||

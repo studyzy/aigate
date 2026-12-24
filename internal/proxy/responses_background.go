@@ -587,6 +587,7 @@ func buildFailedResponseBody(meta responsesMeta, message string) map[string]any 
 	body := buildResponsesResponse(meta, model.ResponseStateStatusFailed, []any{}, nil)
 	errBody := responsesErrorBody("background_error", message, nil, nil, nil)
 	body["error"] = errBody["error"]
+	normalizeResponsesResponse(body, meta)
 	return body
 }
 

@@ -417,21 +417,6 @@ func (h *Handler) persistResponsesStreamState(
 	h.persistResponsesState(ctx, key, respID, state, requestedModel, items, body)
 }
 
-// normalizeResponsesStore 给转换路径的响应补上 store 回显（该路径的响应体由网关构造，
-// 不含 store 字段）。解析失败时原样返回。
-func normalizeResponsesStore(respBody []byte, store bool) []byte {
-	var resp map[string]any
-	if err := json.Unmarshal(respBody, &resp); err != nil || resp == nil {
-		return respBody
-	}
-	resp["store"] = store
-	out, err := json.Marshal(resp)
-	if err != nil {
-		return respBody
-	}
-	return out
-}
-
 // responsesUsageFromBody 解析响应体里的 usage，用于用量记账（直通路径写回 store 之后调用）。
 func responsesUsageFromBody(body []byte) *provider.Usage {
 	return providerUsageFromResponsesBody(body)

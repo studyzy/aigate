@@ -117,7 +117,8 @@ func (h *Handler) forwardViaMessages(
 		flusher.Flush()
 	}
 
-	run := h.runMessagesStream(ctx, resolved, reqBody, requestedModel, respID, state.store,
+	meta := newResponsesMeta(reqBody, respID, requestedModel, state.store)
+	run := h.runMessagesStream(ctx, resolved, reqBody, meta,
 		upstreamHeaders(r, resolved), sink)
 	switch {
 	case run.convertErr != nil:
@@ -219,7 +220,7 @@ func (h *Handler) runResponseBackgroundMessages(
 	bg *responsesBackgroundRequest,
 	start time.Time,
 ) {
-	run := h.runMessagesStream(ctx, bg.resolved, bg.reqBody, bg.requestedModel, bg.respID, true,
+	run := h.runMessagesStream(ctx, bg.resolved, bg.reqBody, bg.meta,
 		bg.customHeaders, func([][]byte) {})
 	fail := func(reason string) {
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, reason,
@@ -266,14 +267,12 @@ func (h *Handler) runMessagesStream(
 	ctx context.Context,
 	resolved *model.Resolved,
 	reqBody map[string]any,
-	requestedModel, respID string,
-	store bool,
+	meta responsesMeta,
 	headers map[string]string,
 	sink messagesFrameSink,
 ) *messagesStreamRun {
 	compat := resolved.Compat
 	cleanMessagesHistory(reqBody)
-	meta := newResponsesMeta(reqBody, respID, requestedModel, store)
 	opts := messagesConvertOptions{upstreamModel: resolved.ModelID, compat: compat}
 	// 首字节前的重试统一交给 provider 层（L1）：ctx 里的重试预算来自 compat_options.max_retries。
 	// 本层只保留两条**语义性**重试：思考签名失效（丢弃历史思考块再试一次）与

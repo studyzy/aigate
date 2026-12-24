@@ -15,14 +15,19 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"aigate/internal/model"
+	"aigate/internal/provider"
 )
 
 // mustJSONMap 把 JSON 文本解析为 map（测试辅助）。
@@ -584,5 +589,71 @@ func TestAnthropicImageBlock_WebPBecomesPNG(t *testing.T) {
 	data, _ := base64.StdEncoding.DecodeString(src["data"].(string))
 	if src["media_type"] != "image/png" || !bytes.HasPrefix(data, []byte("\x89PNG")) {
 		t.Fatalf("media_type = %v, want PNG bytes", src["media_type"])
+	}
+}
+
+// TestResponsesBackgroundMessagesReusesRequestMeta：后台 messages 路径必须复用请求开始时
+// 固定的 meta（created_at / 回显字段），而不是在终态落库时重新构造。
+func TestResponsesBackgroundMessagesReusesRequestMeta(t *testing.T) {
+	provider.SetAllowPrivateUpstreams(true)
+	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
+
+	stream := "" +
+		"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n" +
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n" +
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+		"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n" +
+		"data: {\"type\":\"message_stop\"}\n\n"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(stream))
+	}))
+	defer upstream.Close()
+
+	store := newFallbackKindStore(t)
+	ctx := context.Background()
+	const respID = "resp_bgmeta000000000000000000000000"
+	if err := store.CreateResponseState(ctx, &model.ResponseState{
+		ID: respID, OwnerUserID: 1, OwnerAPIKeyID: 1, Status: model.ResponseStateStatusQueued,
+	}); err != nil {
+		t.Fatalf("create response state: %v", err)
+	}
+
+	reqBody := map[string]any{"model": "claude-bg", "input": "hello", "stream": true, "instructions": "keep me"}
+	meta := newResponsesMeta(reqBody, respID, "claude-bg", true)
+	meta.CreatedAt = 1234567890
+	bg := &responsesBackgroundRequest{
+		key:            &model.APIKey{ID: 1, UserID: 1},
+		resolved:       &model.Resolved{ModelID: "claude-bg", URL: upstream.URL},
+		state:          &responsesStatefulInput{store: true},
+		respID:         respID,
+		requestedModel: "claude-bg",
+		meta:           meta,
+		reqBody:        reqBody,
+		customHeaders:  map[string]string{},
+	}
+	usage := NewUsageWriter(store, 1, nil)
+	usage.Start()
+	t.Cleanup(func() { usage.Stop(context.Background()) })
+	h := &Handler{store: store, usage: usage}
+	h.runResponseBackgroundMessages(ctx, ctx, bg, time.Now())
+
+	row, err := store.GetResponseState(ctx, respID)
+	if err != nil {
+		t.Fatalf("load response state: %v", err)
+	}
+	if row.Status != model.ResponseStateStatusCompleted {
+		t.Fatalf("status = %q, want completed", row.Status)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(row.ResponseBody, &resp); err != nil {
+		t.Fatalf("decode stored response %q: %v", row.ResponseBody, err)
+	}
+	if got, _ := resp["created_at"].(float64); int64(got) != meta.CreatedAt {
+		t.Fatalf("stored created_at = %v, want request meta created_at %d", resp["created_at"], meta.CreatedAt)
+	}
+	if resp["instructions"] != "keep me" {
+		t.Fatalf("stored instructions = %v, want request meta instructions", resp["instructions"])
 	}
 }

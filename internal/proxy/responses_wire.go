@@ -250,6 +250,52 @@ func normalizeResponsesResponse(resp map[string]any, meta responsesMeta) {
 	} else if _, ok := resp["usage"]; !ok {
 		resp["usage"] = nil
 	}
+	if raw, ok := resp["error"]; ok && raw != nil {
+		resp["error"] = normalizeResponsesError(raw)
+	}
+}
+
+// normalizeResponsesError 把 response.error（map 或裸字符串）收敛为协议 Error 对象：
+// message/type 恒为字符串，param/code 恒为 string 或 null，缺失字段按兜底值补齐，
+// 未知扩展字段保留；其它非 JSON 类型原样返回，保留既有编码失败路径。
+func normalizeResponsesError(raw any) any {
+	if raw == nil {
+		return nil
+	}
+	out := map[string]any{}
+	switch v := raw.(type) {
+	case map[string]any:
+		for k, val := range v {
+			out[k] = val
+		}
+	case string:
+		out["message"] = v
+	default:
+		return raw
+	}
+	message, _ := out["message"].(string)
+	if message == "" {
+		if rawMessage, ok := out["message"]; ok && rawMessage != nil {
+			message = fmt.Sprint(rawMessage)
+		}
+	}
+	if message == "" {
+		message = "upstream returned an error"
+	}
+	out["message"] = message
+	typ, _ := out["type"].(string)
+	if typ == "" {
+		if rawType, ok := out["type"]; ok && rawType != nil {
+			typ = fmt.Sprint(rawType)
+		}
+		if typ == "" {
+			typ = "upstream_error"
+		}
+		out["type"] = typ
+	}
+	out["param"] = responsesNullableString(out["param"])
+	out["code"] = responsesNullableString(out["code"])
+	return out
 }
 
 // normalizeResponsesUsage 补齐 usage 缺失的 details 与 token 计数，已有字段与扩展字段保留。
