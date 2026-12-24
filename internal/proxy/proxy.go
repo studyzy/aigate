@@ -1069,10 +1069,17 @@ func modelAliases(id string, m model.AIModel, mode string) map[string]any {
 	return aliases
 }
 
-// handleModels 列出该密钥绑定的下游模型，通配密钥列出全部已启用名称（不再注入 auto 伪模型）。
+// handleModels 列出该密钥可见的下游模型：绑定（通配密钥为全部已启用名称）再与分组 / 成员的
+// 有效允许模型集合取交集（不再注入 auto 伪模型）。
 func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
 	key := h.authKey(w, r)
 	if key == nil {
+		return
+	}
+	allowed, restricted, err := h.store.EffectiveAllowedModelIDs(r.Context(), key.UserID, key.GroupID)
+	if err != nil {
+		slog.Error("resolve allowed models failed", "error", err, "key_id", key.ID)
+		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
 	all, err := h.store.HasAllModelsBinding(r.Context(), key.ID)
@@ -1102,6 +1109,15 @@ func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 			return
 		}
+	}
+	if restricted {
+		visible := make([]model.AIModel, 0, len(infos))
+		for _, m := range infos {
+			if _, ok := allowed[m.ID]; ok {
+				visible = append(visible, m)
+			}
+		}
+		infos = visible
 	}
 	// 下游行不保存上游协议，mode 由候选上游（up 行）的协议族推导；一次批量查询避免 N+1。
 	ids := make([]uint, 0, len(infos))

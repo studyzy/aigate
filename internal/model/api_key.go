@@ -428,8 +428,9 @@ func (s *Store) ResolveUpstreamByID(ctx context.Context, id uint, desiredProtoco
 	return s.resolvedFromProviderModel(ctx, *m, desiredProtocol)
 }
 
-// LookupServiceModel 按「归一化名 → name_key（未命中再按别名）→ 权限 → 候选集」取出下游模型与候选集。
-// 持有 service_model_id = 0 通配绑定的密钥可解析任意已启用的下游名，跳过逐条绑定计数。
+// LookupServiceModel 按「归一化名 → name_key（未命中再按别名）→ 权限 → 有效模型集合 → 候选集」
+// 取出下游模型与候选集。持有 service_model_id = 0 通配绑定的密钥可解析任意已启用的下游名，
+// 跳过逐条绑定计数，但仍受分组 / 成员的有效允许模型集合约束。
 //
 // 模型层只取数：策略选择与 Resolved 装配在 proxy 层完成（model 不 import proxy）。
 func (s *Store) LookupServiceModel(
@@ -467,6 +468,16 @@ func (s *Store) LookupServiceModel(
 			return nil, nil, fmt.Errorf("check service model permission: %w", err)
 		}
 		if n == 0 {
+			return nil, nil, ErrModelNotAllowed
+		}
+	}
+	// 绑定只是最后一层收紧：Key 所在分组与成员的白名单同时生效，受限且不在集合内即拒绝。
+	allowed, restricted, err := s.EffectiveAllowedModelIDs(ctx, key.UserID, key.GroupID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve allowed models for key %d: %w", key.ID, err)
+	}
+	if restricted {
+		if _, ok := allowed[svc.ID]; !ok {
 			return nil, nil, ErrModelNotAllowed
 		}
 	}

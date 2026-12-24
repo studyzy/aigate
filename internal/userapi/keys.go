@@ -28,7 +28,7 @@ import (
 // 自助密钥的提示文案（与 spec/design 的措辞对齐）。
 const (
 	msgNoAvailableModels     = "no available models, please contact an administrator"
-	msgModelNotAvailable     = "model not available for this user"
+	msgModelNotAllowed       = "model not available for this user"
 	msgKeyNotFound           = "key not found"
 	msgMCPServerNotAvailable = "mcp server not available for this user"
 	msgMCPToolNotAvailable   = "mcp tool not available for this user"
@@ -87,10 +87,10 @@ func handleCreateUserKey(store *model.Store) http.HandlerFunc {
 		}
 		// 自助接口不接受通配绑定，范围校验之前先拒：0 不是该用户可自助选择的模型。
 		if containsAllModelsBinding(req.Bindings) {
-			httpx.WriteError(w, http.StatusForbidden, msgModelNotAvailable)
+			httpx.WriteError(w, http.StatusForbidden, msgModelNotAllowed)
 			return
 		}
-		if ok, msg, err := validateModelScope(r.Context(), store, target.ID, req.Bindings); err != nil {
+		if ok, msg, err := validateModelScope(r.Context(), store, target.ID, target.GroupID, req.Bindings); err != nil {
 			writeInternalError(w, err)
 			return
 		} else if !ok {
@@ -221,11 +221,12 @@ func handleUpdateUserKey(store *model.Store) http.HandlerFunc {
 		// 所有范围/参数校验先完成，再执行任何写操作：403/400 返回时不得留下半更新。
 		// 自助接口不接受通配绑定，范围校验之前先拒：0 不是该用户可自助选择的模型。
 		if req.Bindings != nil && containsAllModelsBinding(*req.Bindings) {
-			httpx.WriteError(w, http.StatusForbidden, msgModelNotAvailable)
+			httpx.WriteError(w, http.StatusForbidden, msgModelNotAllowed)
 			return
 		}
 		if req.Bindings != nil {
-			if ok, msg, err := validateModelScope(r.Context(), store, target.ID, *req.Bindings); err != nil {
+			// 已有 Key 以自身的 group_id 快照做分组归因，换组后不随用户当前分组变化。
+			if ok, msg, err := validateModelScope(r.Context(), store, target.ID, key.GroupID, *req.Bindings); err != nil {
 				writeInternalError(w, err)
 				return
 			} else if !ok {
@@ -420,24 +421,30 @@ func enforceKeyLimit(ctx context.Context, store *model.Store, ownerID uint) (int
 	return 0, "", nil
 }
 
-// validateModelScope 校验请求绑定均落在「该用户名下任意已有密钥绑定的下游模型集合」内。
+// validateModelScope 校验请求绑定均落在该成员的有效允许模型集合（所在分组 ∩ 成员）内。
+// 分组与成员都没有显式白名单（restricted=false）时放行任意存在的下游模型；
+// 有白名单但交集为空时返回 msgNoAvailableModels，绑定越界返回 msgModelNotAllowed。
 // 返回 (是否通过, 提示文案, error)。
 func validateModelScope(
 	ctx context.Context,
 	store *model.Store,
 	ownerID uint,
+	groupID uint,
 	bindings []userKeyBindingRequest,
 ) (bool, string, error) {
-	allowed, err := allowedModelIDs(ctx, store, ownerID)
+	allowed, restricted, err := store.EffectiveAllowedModelIDs(ctx, ownerID, groupID)
 	if err != nil {
 		return false, "", err
+	}
+	if !restricted {
+		return true, "", nil
 	}
 	if len(allowed) == 0 {
 		return false, msgNoAvailableModels, nil
 	}
 	for _, b := range bindings {
 		if _, ok := allowed[b.ServiceModelID]; !ok {
-			return false, msgModelNotAvailable, nil
+			return false, msgModelNotAllowed, nil
 		}
 	}
 	return true, "", nil
@@ -452,20 +459,6 @@ func containsAllModelsBinding(bindings []userKeyBindingRequest) bool {
 		}
 	}
 	return false
-}
-
-// allowedModelIDs 计算用户可绑定的下游模型集合：该用户名下所有已有密钥的绑定并集
-// （一次 JOIN 查询取回，避免按密钥逐条查询）。
-func allowedModelIDs(ctx context.Context, store *model.Store, ownerID uint) (map[uint]struct{}, error) {
-	ids, err := store.ListServiceModelIDsByOwner(ctx, ownerID)
-	if err != nil {
-		return nil, err
-	}
-	allowed := make(map[uint]struct{}, len(ids))
-	for _, id := range ids {
-		allowed[id] = struct{}{}
-	}
-	return allowed, nil
 }
 
 // mcpGrantCeiling 是单台服务器在该用户名下已有密钥的工具上限：
