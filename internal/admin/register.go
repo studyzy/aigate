@@ -22,6 +22,7 @@ package admin
 import (
 	"net/http"
 
+	"aigate/internal/agentcontext"
 	"aigate/internal/agentgw"
 	"aigate/internal/auth"
 	"aigate/internal/billing"
@@ -40,6 +41,7 @@ import (
 // gw 是 MCP 网关；为 nil 时 MCP 管理路由不注册（未启用该能力 → 404，语义诚实）。
 // agw 是 Agent 网关；为 nil 时 Agent 管理路由不注册（未启用该能力 → 404，语义诚实）。
 // guardrails 是护栏引擎；为 nil 时护栏读接口仍可用、测试面板按 503 明确拒绝。
+// agentCtx 是 Agent 上下文引擎；为 nil 时写操作照常落库、只是跳过 Reload。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -48,6 +50,7 @@ func Register(
 	gw *mcp.Gateway,
 	guardrails *guardrail.Engine,
 	agw *agentgw.Gateway,
+	agentCtx *agentcontext.Engine,
 ) {
 	m := http.NewServeMux()
 
@@ -194,6 +197,13 @@ func Register(
 	m.HandleFunc("POST /admin/guardrails/{id}/test", withoutAudit(handleGuardrailTest(guardrails)))
 	m.HandleFunc("GET /admin/guardrail-runs", handleGuardrailRuns(store))
 	m.HandleFunc("GET /admin/guardrail-runs/{id}", handleGuardrailRunDetail(store))
+
+	// Agent 上下文策略管理面：写操作成功后由 handler 同步 Reload 引擎快照。
+	m.HandleFunc("GET /admin/agent-context/policies", handleListAgentContextPolicies(store))
+	m.HandleFunc("POST /admin/agent-context/policies", handleCreateAgentContextPolicy(store, agentCtx))
+	m.HandleFunc("GET /admin/agent-context/policies/{id}", handleGetAgentContextPolicy(store))
+	m.HandleFunc("PUT /admin/agent-context/policies/{id}", handleUpdateAgentContextPolicy(store, agentCtx))
+	m.HandleFunc("DELETE /admin/agent-context/policies/{id}", handleDeleteAgentContextPolicy(store, agentCtx))
 
 	mux.Handle("/admin/", auth.RequireAdmin(store, withAudit(store, m)))
 }

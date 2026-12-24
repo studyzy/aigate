@@ -568,7 +568,7 @@ func registerMCPGateway(
 		agw.Register(mux)
 		agw.Start(cfg.AgentCallRetentionDays)
 	}
-	admin.Register(mux, store, src, logs, gw, guardrails, agw)
+	admin.Register(mux, store, src, logs, gw, guardrails, agw, nil)
 	return gw, nil
 }
 
