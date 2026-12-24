@@ -2350,6 +2350,54 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 
 错误：日期非法返回 `400`；数据库错误返回 `500`。
 
+#### GET /admin/usage/budgets
+
+管理端预算页的批量实时视图：一次返回全局、分组、普通用户、密钥四层预算规则的窗口与已用量。
+需管理面 token（`Authorization: Bearer <ADMIN_TOKEN>`，见 §3 管理面）。
+
+| 数组 | 规则来源 | 用量口径 |
+|------|----------|----------|
+| `global` | `settings.global_token_quota_rules` | 全站 |
+| `groups[].usages` | `user_groups.global_token_quota_rules` | 该分组整棵子树（含自身与全部后代） |
+| `users[].usages` | 普通用户的显式 `token_quota_rules` | 该用户本人的全部用量 |
+| `keys[].usages` | `api_keys.token_quota_rules` | 该单个密钥 |
+
+`users` 只列出普通用户（不含项目主体），且只反映本人显式配置的规则——从组默认成员规则或
+`settings.default_token_quota_rules` 继承的策略不会出现在这里。规则为空、非法或 `[]` 的实体
+仍会返回条目，其 `usages` 为 `[]`。`groups`、`users`、`keys` 三个数组均按实体 id 升序。
+
+响应 `200 OK`：
+
+```json
+{
+  "global": [
+    {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "13",
+     "active": true, "period_start": 1775088000, "period_end": 1775174400}
+  ],
+  "groups": [
+    {"group_id": 1, "usages": [
+      {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "10",
+       "active": true, "period_start": 1775088000, "period_end": 1775174400}
+    ]},
+    {"group_id": 2, "usages": []}
+  ],
+  "users": [
+    {"user_id": 2, "usages": [
+      {"rule_index": 0, "mode": "month", "limit": 500, "unit": "token", "used": "6",
+       "active": true, "period_start": 1775001600, "period_end": 1777676800}
+    ]}
+  ],
+  "keys": [
+    {"api_key_id": 3, "usages": [
+      {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "6",
+       "active": true, "period_start": 1775088000, "period_end": 1775174400}
+    ]}
+  ]
+}
+```
+
+每条 `usages[]` 与 §4.2 的规则视图同形（`RuleUsage`）。错误：数据库错误返回 `500`。
+
 ### 3.7 全局设置
 
 全局设置以单行存储。

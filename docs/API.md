@@ -2468,6 +2468,58 @@ table within the filter range, `null` when there is no data.
 
 Errors: `400` for an invalid date; `500` on a database error.
 
+#### GET /admin/usage/budgets
+
+Bulk live view behind the admin budget page: returns the window and used amount of every rule
+across the four budget tiers in one response. Requires the admin bearer token
+(`Authorization: Bearer <ADMIN_TOKEN>`, see §3).
+
+| List | Rule source | Usage scope |
+|------|-------------|-------------|
+| `global` | `settings.global_token_quota_rules` | The whole site |
+| `groups[].usages` | `user_groups.global_token_quota_rules` | The group's whole subtree (the group itself plus all its descendants) |
+| `users[].usages` | a normal user's explicit `token_quota_rules` | All usage of that user |
+| `keys[].usages` | `api_keys.token_quota_rules` | That single key |
+
+`users` lists normal users only (project principals are excluded) and reports only their explicit
+personal rules — strategies inherited from the group member defaults or
+`settings.default_token_quota_rules` never appear here. An entity whose rules are empty,
+malformed or `[]` is still returned, with `usages: []`. The `groups`, `users` and `keys` arrays
+are ordered by entity id ascending.
+
+Response `200 OK`:
+
+```json
+{
+  "global": [
+    {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "13",
+     "active": true, "period_start": 1775088000, "period_end": 1775174400}
+  ],
+  "groups": [
+    {"group_id": 1, "usages": [
+      {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "10",
+       "active": true, "period_start": 1775088000, "period_end": 1775174400}
+    ]},
+    {"group_id": 2, "usages": []}
+  ],
+  "users": [
+    {"user_id": 2, "usages": [
+      {"rule_index": 0, "mode": "month", "limit": 500, "unit": "token", "used": "6",
+       "active": true, "period_start": 1775001600, "period_end": 1777676800}
+    ]}
+  ],
+  "keys": [
+    {"api_key_id": 3, "usages": [
+      {"rule_index": 0, "mode": "day", "limit": 100, "unit": "token", "used": "6",
+       "active": true, "period_start": 1775088000, "period_end": 1775174400}
+    ]}
+  ]
+}
+```
+
+Each `usages[]` entry has the same `RuleUsage` shape as the per-rule view in §4.2. Errors: `500`
+on a database error.
+
 ### 3.7 Settings
 
 Global settings, stored as a single row.

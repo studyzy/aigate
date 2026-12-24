@@ -71,7 +71,7 @@ func recvQueryRecorded(t *testing.T, ch <-chan queryRecorded) queryRecorded {
 	}
 }
 
-// TestUsageCommands 逐字覆盖 §5 表格的 5 条 usage 命令（不带 query flag）。
+// TestUsageCommands 逐字覆盖 §5 表格的 6 条 usage 命令（不带 query flag）。
 func TestUsageCommands(t *testing.T) {
 	runCommandCases(t, []commandCase{
 		{
@@ -103,6 +103,12 @@ func TestUsageCommands(t *testing.T) {
 			args:       []string{"usage", "group-tree"},
 			wantMethod: http.MethodGet,
 			wantPath:   "/admin/usage/group-tree",
+		},
+		{
+			name:       "usage budgets",
+			args:       []string{"usage", "budgets"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/admin/usage/budgets",
 		},
 	})
 }

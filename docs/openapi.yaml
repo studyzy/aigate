@@ -3507,6 +3507,32 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/usage/budgets:
+    get:
+      tags: [admin]
+      summary: 预算窗口实时用量（管理端预算页）
+      description: |
+        一次返回全局、分组、普通用户、密钥四层预算规则的窗口与已用量。
+        全局规则取自 `settings.global_token_quota_rules`；分组规则取自
+        `user_groups.global_token_quota_rules`（按整棵子树统计）；用户规则取自普通用户
+        `token_quota_rules`（按本人全部用量统计，不含继承的默认策略）；密钥规则取自
+        `api_keys.token_quota_rules`。规则为空、非法或 `[]` 的实体仍返回条目，`usages` 为空数组。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 四组预算视图（无规则时各数组为空数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetUsageOverview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/usage/summary:
     get:
       tags: [admin]
@@ -9781,6 +9807,63 @@ components:
           items:
             $ref: '#/components/schemas/RuleUsage'
       required: [group_id, usages]
+
+    BudgetUsageOverview:
+      type: object
+      properties:
+        global:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleUsage'
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetUsageGroup'
+        users:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetUsageUser'
+        keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetUsageKey'
+      required: [global, groups, users, keys]
+
+    BudgetUsageGroup:
+      type: object
+      properties:
+        group_id:
+          type: integer
+          format: uint
+        usages:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleUsage'
+      required: [group_id, usages]
+
+    BudgetUsageUser:
+      type: object
+      properties:
+        user_id:
+          type: integer
+          format: uint
+        usages:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleUsage'
+      required: [user_id, usages]
+
+    BudgetUsageKey:
+      type: object
+      properties:
+        api_key_id:
+          type: integer
+          format: uint
+        usages:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleUsage'
+      required: [api_key_id, usages]
 
     # ------------------------------------------------------------------
     # 存量导入

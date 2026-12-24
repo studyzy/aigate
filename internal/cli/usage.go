@@ -19,12 +19,12 @@ import (
 	"aigate/internal/client"
 )
 
-// usageCommands 返回 usage 资源的 5 条子命令。五者的 query flag 集合逐字取自
+// usageCommands 返回 usage 资源的 6 条子命令。其中五条带 query flag 的命令，其 flag 集合逐字取自
 // docs/openapi.yaml（见 query-flags.md）：--group-by 在 summary 与 dashboard，--page/
 // --page-size 只在 logs，--format 只在 export，--endpoint/--sort/--order/--limit/
 // --offset 只在 dashboard，--start/--end 在 summary、logs、export、dashboard、group-tree，
-// --include-descendants 只在 summary（需配合 --group-id 查询含子组口径）；
-// 路径取自管理面契约，全部经 execRequest 统一解析 flag、编排退出码与输出
+// --include-descendants 只在 summary（需配合 --group-id 查询含子组口径）；budgets 不接受
+// query flag；路径取自管理面契约，全部经 execRequest 统一解析 flag、编排退出码与输出
 // （解析失败退出 2 不发出请求）。
 func usageCommands() map[string]Command {
 	return map[string]Command{
@@ -76,6 +76,16 @@ func usageCommands() map[string]Command {
 					Method: http.MethodGet,
 					Path:   "/admin/usage/group-tree",
 				}, "start", "end")
+			},
+		},
+		"budgets": {
+			Usage: "usage budgets",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneAdmin,
+					Method: http.MethodGet,
+					Path:   "/admin/usage/budgets",
+				})
 			},
 		},
 	}
