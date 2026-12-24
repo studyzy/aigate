@@ -1,0 +1,157 @@
+// 本环境 NODE_ENV=production 会加载 React 生产构建，@testing-library/react 的 act 不可用。
+// vi.hoisted 先于所有 import 执行，把 React 切到 development 构建；用例结束后还原。
+const ORIGINAL_NODE_ENV = vi.hoisted(() => {
+  const original = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  return original;
+});
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { setLang } from "@/i18n";
+import { api } from "@/lib/api";
+
+import { MyKeysPage } from "./keys";
+
+const models = [
+  { id: 11, name: "chat-model" },
+  { id: 12, name: "vision-model" },
+];
+
+const keyRow = {
+  id: 5,
+  name: "studio-key",
+  user_id: 3,
+  group_id: 1,
+  proxy_token_prefix: "sk-ag-abc",
+  max_tokens: 1000,
+  token_quota_rules: "",
+  enabled: true,
+  expires_at: null,
+  expired_at: null,
+  bindings: [{ service_model_id: 11, name: "chat-model" }],
+};
+
+vi.mock("@/lib/api", () => ({
+  api: vi.fn((path: string, init?: RequestInit) => {
+    if (path === "/api/user/keys" && init?.method === "POST") {
+      return Promise.resolve({ ...keyRow, id: 6, name: "fresh-key", token: "sk-ag-onetime" });
+    }
+    if (path === "/api/user/keys/5" && init?.method === "PUT") {
+      return Promise.resolve({ ...keyRow, enabled: false });
+    }
+    if (path === "/api/user/keys/5/rotate" && init?.method === "POST") {
+      return Promise.resolve({ ...keyRow, proxy_token_prefix: "sk-ag-new", token: "sk-ag-rotated" });
+    }
+    if (path === "/api/user/keys") return Promise.resolve({ keys: [keyRow] });
+    if (path === "/api/user/models") return Promise.resolve({ service_models: models });
+    return Promise.resolve({});
+  }),
+}));
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MyKeysPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function apiCalls(path: string, method: string) {
+  return vi.mocked(api).mock.calls.filter(([p, init]) => p === path && init?.method === method);
+}
+
+describe("MyKeysPage", () => {
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+  });
+
+  beforeEach(() => {
+    setLang("en");
+    vi.mocked(api).mockClear();
+  });
+
+  it("lists the user's keys with their bindings and never calls admin APIs", async () => {
+    renderPage();
+
+    const row = (await screen.findByText("studio-key")).closest("tr") as HTMLElement;
+    expect(within(row).getByText("chat-model")).toBeTruthy();
+    expect(await screen.findByText("sk-ag-abc…")).toBeTruthy();
+
+    for (const [path] of vi.mocked(api).mock.calls) {
+      expect(String(path).startsWith("/admin/")).toBe(false);
+    }
+  });
+
+  it("creates a key with the selected bindings and shows the one-time token", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "New key" }));
+    const drawer = await screen.findByRole("dialog", { name: "New key" });
+    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "fresh-key" } });
+    fireEvent.change(within(drawer).getByLabelText("Max tokens"), { target: { value: "2000" } });
+    fireEvent.click(await within(drawer).findByLabelText("chat-model"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(apiCalls("/api/user/keys", "POST")).toHaveLength(1);
+    });
+    const call = apiCalls("/api/user/keys", "POST")[0];
+    const payload = JSON.parse(String(call[1]?.body)) as Record<string, unknown>;
+    expect(payload).toEqual({
+      name: "fresh-key",
+      max_tokens: 2000,
+      bindings: [{ service_model_id: 11 }],
+    });
+    expect(payload).not.toHaveProperty("enabled");
+
+    const tokenDialog = await screen.findByRole("dialog", { name: "Copy the key now" });
+    expect(within(tokenDialog).getByTestId("token-value").textContent).toBe("sk-ag-onetime");
+
+    for (const [path] of vi.mocked(api).mock.calls) {
+      expect(String(path).startsWith("/admin/")).toBe(false);
+    }
+  });
+
+  it("sends enabled when updating a key", async () => {
+    renderPage();
+
+    const row = (await screen.findByText("studio-key")).closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit key" });
+    const enabled = within(drawer).getByLabelText("Enabled") as HTMLInputElement;
+    expect(enabled.checked).toBe(true);
+    fireEvent.click(enabled);
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(apiCalls("/api/user/keys/5", "PUT")).toHaveLength(1);
+    });
+    const call = apiCalls("/api/user/keys/5", "PUT")[0];
+    const payload = JSON.parse(String(call[1]?.body)) as Record<string, unknown>;
+    expect(payload).toEqual({
+      name: "studio-key",
+      max_tokens: 1000,
+      enabled: false,
+      bindings: [{ service_model_id: 11 }],
+    });
+  });
+
+  it("rotates a key and shows the new one-time token", async () => {
+    renderPage();
+
+    const row = (await screen.findByText("studio-key")).closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Rotate" }));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Rotate" }));
+
+    const tokenDialog = await screen.findByRole("dialog", { name: "Copy the key now" });
+    expect(within(tokenDialog).getByTestId("token-value").textContent).toBe("sk-ag-rotated");
+  });
+});

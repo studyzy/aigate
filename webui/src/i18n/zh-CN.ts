@@ -510,6 +510,7 @@ export const zhCN: Record<MessageKey, string> = {
   "key.prefix": "前缀",
   "key.emptyTitle": "还没有密钥",
   "key.emptyHint": "密钥是客户端访问网关的凭证。",
+  "key.noModels": "暂无可绑定的模型，请联系管理员开通模型权限。",
   "key.oneTimeTitle": "请立即复制密钥",
   "key.oneTimeHint": "完整 token 只展示一次。",
   "key.mcpServers": "MCP 服务器",

@@ -510,6 +510,7 @@ export const en = {
   "key.prefix": "Prefix",
   "key.emptyTitle": "No keys yet",
   "key.emptyHint": "A key is what your application sends to this gateway.",
+  "key.noModels": "No models can be bound yet. Contact an administrator to grant model access.",
   "key.oneTimeTitle": "Copy the key now",
   "key.oneTimeHint": "The full token is shown only once.",
   "key.mcpServers": "MCP servers",
