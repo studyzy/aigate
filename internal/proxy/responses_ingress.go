@@ -436,8 +436,10 @@ func (h *Handler) forwardResponsesWithFallback(
 		}
 		if outcome.err != nil && !outcome.committed {
 			// 链已用尽且尚未写出任何字节：回写 502。细节只进日志，不回显内网地址/拓扑。
-			abortGuardrailSink(w, outcome.err)
-			httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+			if !writeDeferredUpstreamStatus(w, outcome.err) {
+				abortGuardrailSink(w, outcome.err)
+				httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+			}
 		} else if outcome.failure != nil && !outcome.committed {
 			// 防御路径：各尝试函数只在 retryable 且 canFallback 时返回未 committed 的
 			// failure（此时已在上面的 shouldFallback 分支 continue），其余失败都带 err

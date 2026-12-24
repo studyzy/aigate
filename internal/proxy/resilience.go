@@ -105,6 +105,35 @@ func classifyUpstreamError(ctx context.Context, status int, err error) upstreamF
 	return upstreamFailure{retryable: true, status: status, err: err}
 }
 
+// deferredClientStatusError 从延迟上报的上游错误中取出不可重试的 4xx 状态错误。
+//
+// fallback / breaker 启用时，provider 层不直接写客户端，而是把上游非 2xx 响应
+// 包成 *provider.UpstreamStatusError 交回调用方；其中 4xx（429 除外）既不值得重试、
+// 也换不了模型，调用方应按非 deferred 路径的语义回写状态码，而不是改写成 502。
+func deferredClientStatusError(err error) *provider.UpstreamStatusError {
+	var statusErr *provider.UpstreamStatusError
+	if !errors.As(err, &statusErr) || statusErr == nil {
+		return nil
+	}
+	if statusErr.StatusCode < http.StatusBadRequest || provider.IsRetryableStatus(statusErr.StatusCode) {
+		return nil
+	}
+	return statusErr
+}
+
+// writeDeferredUpstreamStatus 把延迟上报的不可重试上游错误按原状态码与错误体写回客户端。
+// 返回 true 表示已经写出响应；可重试状态与传输错误返回 false。
+func writeDeferredUpstreamStatus(w http.ResponseWriter, err error) bool {
+	statusErr := deferredClientStatusError(err)
+	if statusErr == nil {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusErr.StatusCode)
+	_, _ = w.Write(statusErr.Body)
+	return true
+}
+
 // --- L2：按模型的进程内熔断器 ---
 
 // 熔断计数的窗口语义。

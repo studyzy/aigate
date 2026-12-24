@@ -20,8 +20,8 @@ package proxy_test
 //	| /v1/chat/completions | openai-completions  | 直通（格 1）                                           |
 //	| /v1/chat/completions | anthropic-messages  | GetProvider → AnthropicProvider 内部转换（格 2）        |
 //	| /v1/chat/completions | openai-responses    | GetProvider → OpenAIResponsesProvider 内部转换（格 3）  |
-//	| /v1/messages         | anthropic-messages  | forwardAnthropicPassthrough 直通（格 4）                |
-//	| /v1/messages         | openai-completions  | forwardViaOpenAIConversion（格 5）                      |
+//	| /v1/messages         | anthropic-messages  | anthropicPassthroughAttempt 直通（格 4）                |
+//	| /v1/messages         | openai-completions  | openAIConversionAttempt 转换（格 5）                    |
 //	| /v1/messages         | openai-responses    | 同格 5，GetProvider 自动落到新 provider（格 6）         |
 //	| /v1/responses        | openai-responses    | forwardResponsesPassthrough 直通（格 7）                |
 //	| /v1/responses        | openai-completions  | forwardViaChatConversion（格 8）                        |

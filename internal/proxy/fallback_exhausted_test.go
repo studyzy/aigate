@@ -245,3 +245,69 @@ func TestFallbackExhausted_StreamingReturnsUpstreamError(t *testing.T) {
 		assertErrorResponse(t, resp)
 	})
 }
+
+// TestFallbackEnabled_StreamingClientErrorPreserved 回归「开启 fallback/breaker 时，
+// 流式请求遇到不可重试的上游 4xx 不得被改写成 502」：状态码与错误体按各路线
+// 未启用 fallback 时的形态保留（chat/responses 透传上游 JSON，Anthropic 转换路线回 Anthropic 信封）。
+func TestFallbackEnabled_StreamingClientErrorPreserved(t *testing.T) {
+	const upstreamErr = `{"error":{"message":"bad request detail","type":"invalid_request_error"}}`
+
+	assertPreserved := func(t *testing.T, resp *http.Response) {
+		t.Helper()
+		assertStatus(t, resp, http.StatusBadRequest)
+		if body := readBody(t, resp); body != upstreamErr {
+			t.Fatalf("body = %q, want upstream 4xx body %q", body, upstreamErr)
+		}
+	}
+
+	t.Run("chat_fallback", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusBadRequest, upstreamErr))
+		m := mustCreateProviderModel(t, e.store, withCompat(
+			newProviderModel("mock-a", e.upstream.URL),
+			compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postChat(t, token,
+			`{"model":"mock-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`, nil)
+		assertPreserved(t, resp)
+	})
+
+	t.Run("chat_breaker", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusBadRequest, upstreamErr))
+		m := mustCreateProviderModel(t, e.store, withCompat(
+			newProviderModel("mock-a", e.upstream.URL),
+			compatJSON(t, model.CompatOptions{BreakerThreshold: 1})))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postChat(t, token,
+			`{"model":"mock-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`, nil)
+		assertPreserved(t, resp)
+	})
+
+	t.Run("messages_conversion", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusBadRequest, upstreamErr))
+		m := mustCreateProviderModel(t, e.store, withCompat(
+			newProviderModel("mock-gpt", e.upstream.URL),
+			compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postMessagesBearer(t, token,
+			`{"model":"mock-gpt","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		assertStatus(t, resp, http.StatusBadRequest)
+		if body := readBody(t, resp); !strings.Contains(body, `"type":"error"`) ||
+			!strings.Contains(body, "upstream returned status 400") {
+			t.Fatalf("body = %q, want anthropic error envelope preserving upstream 400", body)
+		}
+	})
+
+	t.Run("responses_conversion", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusBadRequest, upstreamErr))
+		m := mustCreateProviderModel(t, e.store, withCompat(
+			newProviderModel("mock-a", e.upstream.URL),
+			compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postResponses(t, token, `{"model":"mock-a","input":"hi","stream":true}`)
+		assertPreserved(t, resp)
+	})
+}

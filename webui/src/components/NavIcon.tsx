@@ -10,6 +10,7 @@ export type NavIconName =
   | "serviceModels"
   | "mcp"
   | "agents"
+  | "context"
   | "keys"
   | "users"
   | "projects"
@@ -90,6 +91,13 @@ const ICON_SHAPES: Record<NavIconName, ReactNode> = {
       <circle cx="7.6" cy="10.6" r="1" />
       <circle cx="12.4" cy="10.6" r="1" />
       <path d="M7.6 13.6h4.8" />
+    </>
+  ),
+  // 上下文：带文本行的对话气泡
+  context: (
+    <>
+      <path d="M4 4.2h12a1.8 1.8 0 011.8 1.8v6.2a1.8 1.8 0 01-1.8 1.8H8.6L5 16.8V14H4a1.8 1.8 0 01-1.8-1.8V6A1.8 1.8 0 014 4.2z" />
+      <path d="M6.2 7.7h7.6M6.2 10.3h4.8" />
     </>
   ),
   // 密钥：斜向钥匙

@@ -328,11 +328,14 @@ func httpClientForTimeout(timeout time.Duration) *http.Client {
 
 // DoSSRFProtectedRequest sends an outbound HTTP request using the provider
 // package's existing URL, DNS, dial, and redirect SSRF protections.
+//
+// 请求 ctx 带重试预算（WithRetryBudget）时，连接失败与 429/5xx/529 会在
+// 读取响应体之前重发；未带预算时保持单次请求行为不变。
 func DoSSRFProtectedRequest(req *http.Request, timeout time.Duration) (*http.Response, error) {
 	if err := validateOutboundURL(req.Context(), req.URL.String()); err != nil {
 		return nil, err
 	}
-	return httpClientForTimeout(timeout).Do(req)
+	return sendWithRetry(req, httpClientForTimeout(timeout).Do)
 }
 
 // SSRFSafeTransport 返回拨号层 SSRF 防护的 http.RoundTripper：

@@ -429,8 +429,10 @@ func (h *Handler) forwardChatWithFallback(
 			}
 			h.observeAttempt(target, outcome)
 			if outcome.err != nil && !wrote {
-				abortGuardrailSink(w, outcome.err)
-				httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+				if !writeDeferredUpstreamStatus(w, outcome.err) {
+					abortGuardrailSink(w, outcome.err)
+					httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+				}
 			}
 			// 上游流中途失败且已写出字节：内层按 committed 语义收尾，缓冲内容
 			// 必须丢弃，Commit 不再跑 After（§5.4）。
