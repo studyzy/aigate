@@ -142,7 +142,10 @@ var autoMigrateModels = []any{
 
 // AutoMigrate 建表（仅用于 SQLite 本地开发；MySQL 生产使用 sql/init.sql）。
 func (s *Store) AutoMigrate() error {
-	return s.db.AutoMigrate(autoMigrateModels...)
+	if err := s.db.AutoMigrate(autoMigrateModels...); err != nil {
+		return err
+	}
+	return ensureActiveNameKeyConstraint(s.db)
 }
 
 // UnscopedDB 返回带 Unscoped 的会话（仅恢复工具与测试使用；生产查询不要用）。

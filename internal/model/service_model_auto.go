@@ -128,9 +128,8 @@ func ensureAutoServiceModelsTx(tx *gorm.DB, rows []AIModel) (AutoEnsureResult, e
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		name := autoServiceModelName(provider, modelID, key)
 		nameKey := NormalizeServiceModelName(name)
-		// name_key 的唯一性只由 Store 层兜底（无库级唯一索引，见 AIModel.NameKey 注释）：
-		// 自动实例的写入路径同样必须经过 checkNameKeyUniqueTx，否则并发 ensure 或
-		// 手工 CreateServiceModel 与 ensure 竞争时双方都能通过检查并写进同名 down 行。
+		// 自动实例的写入路径同样先经过 checkNameKeyUniqueTx，以便在已有同名 down 行时
+		// 直接跳过；并发插入的最终裁决由 uk_ai_model_active_name_key 完成（见 AIModel.NameKey 注释）。
 		if err := checkNameKeyUniqueTx(tx, 0, nameKey); err != nil {
 			if errors.Is(err, ErrNameKeyTaken) {
 				out.Skipped = true
@@ -171,10 +170,10 @@ func ensureAutoServiceModelsTx(tx *gorm.DB, rows []AIModel) (AutoEnsureResult, e
 		if svc.ID == 0 || res.RowsAffected == 0 {
 			// 并发下可能被别的请求创建；回读 auto_key。MySQL REPEATABLE READ 下普通 First
 			// 可能仍使用事务快照而看不到已提交的竞争行，因此非 SQLite 用锁定当前读回读。
-			// 唯一的最终仲裁是 auto_key 唯一索引（name_key 已无库级唯一约束，见
-			// AIModel.NameKey 注释）：ON CONFLICT DO NOTHING 只会在同一 auto_key 已被
-			// 并发插入时跳过本次插入，此时回读必能读到竞争行；回读不到说明竞争行已回滚，
-			// 异常按跳过处理。也可能被一条「不可见但仍占键」的自动实例占住（见
+			// 最终仲裁是 auto_key 与 uk_ai_model_active_name_key 两个唯一索引：ON CONFLICT
+			// DO NOTHING 会在同一 auto_key 已被并发插入时跳过本次插入，此时回读必能读到竞争行；
+			// 回读不到说明竞争行已回滚，也可能只是同名手工实例抢占了 name_key，按跳过处理。
+			// 也可能被一条「不可见但仍占键」的自动实例占住（见
 			// reviveHiddenRowsTx）：恢复该行为活跃哨兵文本后回读，避免直接跳过而组无可用路由实例。
 			var reloaded AIModel
 			rerr := currentRead(tx.Where("auto_key = ?", key)).First(&reloaded).Error

@@ -231,6 +231,14 @@ active priorities per router before rebuilding the unique key), then start the n
   guardrail regex boundary scanning is iterative so long inputs cannot overflow the stack;
   billing price/currency/calendar caches expire after a finite TTL so multi-replica updates
   converge; switching a guardrail binding's scope clears its stale `target_id`.
+- **Active downstream service model names are unique at the database level.** `ai_model`
+  gains a generated column `active_name_key` (equal to `name_key` only for active `down`
+  rows, otherwise `NULL`) with unique index `uk_ai_model_active_name_key`, closing the
+  unlocked check-then-insert race. `up` rows and soft-deleted rows are `NULL`, so they never
+  collide and a deleted name can be reused. MySQL upgrades must run
+  `sql/20261224-service-model-name-key.sql` before upgrading the binary; pre-existing active
+  duplicate `name_key` rows must be resolved first (the preflight query in the script reports
+  their ids).
 
 
 ## [0.3.0] - 2026-12-21

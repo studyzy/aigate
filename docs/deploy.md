@@ -742,6 +742,26 @@ The script contains only `ALTER TABLE ... ADD COLUMN` / `ADD KEY` and is not saf
 SQLite picks up the column and index from AutoMigrate at startup, and the old binary ignores
 them.
 
+### Active service-model name uniqueness schema upgrade (MySQL only)
+
+Active downstream service models (`model_type='down'` and not soft-deleted) gain a
+database-level unique constraint on `name_key`: `ai_model` adds a generated column
+`active_name_key` (equal to `name_key` for active `down` rows, `NULL` for `up` and
+soft-deleted rows) plus unique index `uk_ai_model_active_name_key`. **On MySQL, run
+`sql/20261224-service-model-name-key.sql` before upgrading the binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261224-service-model-name-key.sql # active_name_key generated column + unique index
+```
+
+Before running it, execute the preflight query in the script header to confirm there are no
+active duplicate `down` rows with the same `name_key`. If any exist, keep one, rename or
+soft-delete the rest, and migrate their target edges, key bindings, per-key rate limits and
+`scope=model` guardrail bindings first. A duplicate makes the single `ALTER TABLE` fail and
+roll back as a whole, leaving no half-migrated schema. The script is not safe to re-run (a
+second run fails with `Duplicate column name` / `Duplicate key name`, deliberately). SQLite
+picks up the generated column and index from AutoMigrate at startup.
+
 ### Routing scope, service-model alias, and tiered routing schema upgrades (MySQL only)
 
 This release removes `ai_model_targets.scope` / `scope_id` (and narrows the unique key to

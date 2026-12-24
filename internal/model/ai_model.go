@@ -15,6 +15,7 @@ package model
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -99,9 +100,10 @@ type AIModel struct {
 	// 下游专属列。
 	// Name 只作展示；NameKey 由 Name 归一化生成，是数据面唯一匹配键与唯一性口径。
 	//
-	// NameKey 刻意**不做**库级唯一索引：合并后 up 行的 name_key 恒为空串，
-	// 普通唯一索引会挡住第二条 up 行；MySQL 又没有部分唯一索引（只约束 down 行）。
-	// 唯一性由 Store.checkNameKeyUnique 在事务内按 model_type='down' 校验兜底。
+	// NameKey 的唯一性由库级生成列 active_name_key + 唯一索引 uk_ai_model_active_name_key 兜底：
+	// 只有活跃的 down 行（model_type='down' 且未软删）取 name_key，up 行与软删行取 NULL，
+	// 因此 up 行的空串不会互相冲突，软删后同名行也能重建。
+	// Store.checkNameKeyUniqueTx 仍在写入前做友好校验，并发竞争最终由该唯一索引裁决。
 	Name        string `gorm:"size:191;not null;default:''"`
 	NameKey     string `gorm:"size:191;not null;default:''"`
 	DisplayName string `gorm:"size:191;not null;default:''"`
@@ -127,6 +129,42 @@ type AIModel struct {
 //
 // 不能依赖 GORM 默认复数化：显式声明把这条契约钉在类型上（改类型名不会静默改表名）。
 func (AIModel) TableName() string { return "ai_model" }
+
+// activeNameKeyIndex 是活跃下游服务模型 name_key 的唯一索引名（MySQL 与 SQLite 同名）。
+const activeNameKeyIndex = "uk_ai_model_active_name_key"
+
+// ensureActiveNameKeyConstraint 为 SQLite 补齐 ai_model.active_name_key 生成列及其唯一索引。
+//
+// MySQL 生产不跑 AutoMigrate，等价结构写在 sql/init.sql 与升级脚本里；SQLite 本地开发库
+// 在这里补齐，保证测试与生产同口径。生成列只对活跃 down 行取 name_key，其余为 NULL 不参与
+// 唯一冲突，所以 up 行的空 name_key 与软删行都不会阻塞同名重建。
+func ensureActiveNameKeyConstraint(db *gorm.DB) error {
+	if db.Dialector.Name() != "sqlite" {
+		return nil
+	}
+	var n int64
+	if err := db.Raw(
+		"SELECT count(*) FROM pragma_table_xinfo('ai_model') WHERE name = 'active_name_key'",
+	).Scan(&n).Error; err != nil {
+		return fmt.Errorf("check ai_model.active_name_key: %w", err)
+	}
+	if n == 0 {
+		if err := db.Exec(
+			"ALTER TABLE `ai_model` ADD COLUMN `active_name_key` TEXT GENERATED ALWAYS AS (" +
+				"CASE WHEN `model_type` = 'down' AND datetime(`deleted_at`) = '1970-01-01 00:00:00' " +
+				"THEN `name_key` ELSE NULL END) VIRTUAL",
+		).Error; err != nil {
+			return fmt.Errorf("add ai_model.active_name_key: %w", err)
+		}
+	}
+	if err := db.Exec(
+		"CREATE UNIQUE INDEX IF NOT EXISTS `" + activeNameKeyIndex + "` ON `ai_model` (`active_name_key`)",
+	).Error; err != nil {
+		return fmt.Errorf("create %s (resolve duplicate active down ai_model.name_key rows first): %w",
+			activeNameKeyIndex, err)
+	}
+	return nil
+}
 
 // defaultUpstreamProtocols 补齐 up 行的协议默认集合：空集合按 [openai-completions] 落库
 // （协议集合在 up 行必须非空）。

@@ -533,6 +533,23 @@ mysql -u... -p dbname < sql/20261224-group-hierarchy.sql # parent_group_id 列 +
 `Duplicate column name` / `Duplicate key name`，这是刻意的）。SQLite 由 AutoMigrate 在
 启动时补齐列与索引，旧二进制会忽略它们。
 
+### 活跃下游服务模型 name_key 唯一约束 schema 升级（仅 MySQL）
+
+活跃下游服务模型（`model_type='down'` 且未软删）的 `name_key` 新增数据库级唯一约束：
+`ai_model` 增加生成列 `active_name_key`（仅活跃 down 行取 `name_key`，其余与已软删行为 `NULL`）
+及唯一索引 `uk_ai_model_active_name_key`。**MySQL 升级前请先执行
+`sql/20261224-service-model-name-key.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261224-service-model-name-key.sql # active_name_key 生成列 + 唯一索引
+```
+
+执行前建议先跑脚本头部注释中的预检 SQL，确认不存在同名活跃 down 行；若存在重复，需先人工保留
+一条并改名/软删其余行（同时迁移其路由边、密钥绑定、密钥级限流与 scope=model 护栏绑定），再执行
+脚本。存在重复时单条 `ALTER TABLE` 会整体失败回滚，不会留下半迁移 schema。该脚本不可重复执行
+（第二次会报 `Duplicate column name` / `Duplicate key name`，这是刻意的）。SQLite 由 AutoMigrate
+在启动时补齐生成列与索引。
+
 ### 路由作用域、服务模型别名与分层路由 schema 升级（仅 MySQL）
 
 本版本移除 `ai_model_targets.scope` / `scope_id`（唯一键收窄为

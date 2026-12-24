@@ -2,7 +2,7 @@
 
 > 事实源：`sql/init.sql`（36 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
-> 软删除：15 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。
+> 软删除：15 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。`ai_model` 的活跃下游 `name_key` 另由生成列 `active_name_key` 的唯一索引约束（非活跃行与 up 行为 `NULL`）。
 
 ## 用户与密钥
 
@@ -157,6 +157,7 @@ erDiagram
         text compat_options "上游兼容选项(JSON)"
         varchar name "下游模型名"
         varchar name_key "下游模型归一化匹配键"
+        varchar active_name_key "生成列:活跃down行的name_key,否则NULL(唯一)"
         varchar display_name "下游展示名"
         varchar description "描述"
         text aliases "下游模型全局别名(JSON数组)"

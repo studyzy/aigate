@@ -114,13 +114,9 @@ func TestEnsureSkipsExistingManualSameNameServiceModel(t *testing.T) {
 	}
 }
 
-// TestEnsureAutoServiceModelUsesStoreNameKeyGuard 钉住 name_key 唯一性只由 Store 层
-// checkNameKeyUnique 兜底（无库级唯一索引）后的不变量：自动 ensure 在「已有 down 行占用
-// 同一 name_key」时必须以 Skipped 返回且不再插入第二条同名 down 行。
-//
-// 回归的是修复前的洞：自动路径做裸 Count 而不调用 Store 守卫，一旦 name_key 唯一索引
-// 被移除（合并后 up 行 name_key 全为空串，不能建普通唯一索引），并发 ensure 或手工
-// CreateServiceModel 与 ensure 竞争时双方都能通过检查并写出同名 down 行。
+// TestEnsureAutoServiceModelUsesStoreNameKeyGuard 钉住自动 ensure 在「已有 down 行占用
+// 同一 name_key」时必须先经 checkNameKeyUnique 返回 Skipped，且不再插入第二条同名 down 行；
+// 并发插入最终由库级 uk_ai_model_active_name_key 唯一索引裁决。
 // 这里用一个不经 auto_key 归属的同名手工实例（auto_key 为空）占住 name_key，
 // 再触发 ensure：修复后返回 Skipped，修复前会插入第二条同名 down 行。
 func TestEnsureAutoServiceModelUsesStoreNameKeyGuard(t *testing.T) {

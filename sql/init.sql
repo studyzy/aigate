@@ -69,10 +69,14 @@ CREATE TABLE IF NOT EXISTS `ai_model` (
     `compat_options`      TEXT            NOT NULL,
     -- downstream-only columns (zero on up rows)
     -- name_key is the normalized match key; name is display only.
-    -- NOTE: no UNIQUE key on name_key -- up rows all carry '' and MySQL has no partial
-    -- unique index; uniqueness is enforced in the store layer (model_type = 'down' filter).
+    -- Uniqueness for active down rows is enforced by the generated active_name_key column
+    -- and its unique index; up rows and soft-deleted rows are NULL and never collide.
     `name`                VARCHAR(191)    NOT NULL DEFAULT '',
     `name_key`            VARCHAR(191)    NOT NULL DEFAULT '',
+    -- active_name_key: active down rows carry name_key, all other rows NULL; unique below.
+    -- Enforces one active service model per normalized name without a partial index.
+    `active_name_key`     VARCHAR(191)
+        GENERATED ALWAYS AS (CASE WHEN `model_type` = 'down' AND `deleted_at` = '1970-01-01 00:00:00.000' THEN `name_key` ELSE NULL END) STORED,
     `display_name`        VARCHAR(191)    NOT NULL DEFAULT '',
     `description`         VARCHAR(512)    NOT NULL DEFAULT '',
     `aliases`             TEXT            NOT NULL,
@@ -88,6 +92,7 @@ CREATE TABLE IF NOT EXISTS `ai_model` (
     `updated_at`          DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_ai_model_auto_key` (`auto_key`, `deleted_at`),
+    UNIQUE KEY `uk_ai_model_active_name_key` (`active_name_key`),
     KEY `idx_ai_model_credential_id` (`credential_id`),
     KEY `idx_ai_model_model_type` (`model_type`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;

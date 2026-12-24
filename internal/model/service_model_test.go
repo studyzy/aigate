@@ -361,3 +361,48 @@ func TestDeleteServiceModelReferencedAsTarget(t *testing.T) {
 		t.Fatalf("downB after delete = %v, want not found", err)
 	}
 }
+
+// TestServiceModelNameKeyDBConstraint 钉住活跃 down 行 name_key 的库级唯一约束：
+// 直接写入同名活跃 down 行会被数据库拒绝；up 行的空 name_key 不参与冲突；软删后同名可重建。
+func TestServiceModelNameKeyDBConstraint(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+
+	// up 行 name_key 均为空串，生成列取 NULL，多条 up 行不互相冲突。
+	for _, modelID := range []string{"db-uniq-up-1", "db-uniq-up-2"} {
+		if err := store.CreateProviderModel(ctx, newTestProviderModel(modelID)); err != nil {
+			t.Fatalf("create up row %q: %v", modelID, err)
+		}
+	}
+
+	first := mustCreateServiceModel(t, store, "DB-Unique-Name")
+	// 绕过 Store 校验直接插入第二条活跃同名 down 行，必须由数据库唯一索引拒绝。
+	duplicate := &model.AIModel{
+		ModelType:           model.AIModelKindDown,
+		Name:                "db-unique-name",
+		NameKey:             "db-unique-name",
+		Enabled:             true,
+		RoutingStrategy:     "simple-shuffle",
+		RoutingStrategyArgs: "{}",
+	}
+	if err := store.UnscopedDB().Create(duplicate).Error; !model.IsDuplicated(err) {
+		t.Fatalf("direct insert duplicate active down row: err = %v, want unique violation", err)
+	}
+	if err := store.CreateServiceModel(ctx, &model.AIModel{Name: "db-unique-name", Enabled: true}); !errors.Is(err, model.ErrNameKeyTaken) {
+		t.Fatalf("CreateServiceModel duplicate: err = %v, want ErrNameKeyTaken", err)
+	}
+
+	second := mustCreateServiceModel(t, store, "DB-Other-Name")
+	if _, err := store.UpdateServiceModel(ctx, second.ID, map[string]any{"name": "DB/Unique:Name"}); !errors.Is(err, model.ErrNameKeyTaken) {
+		t.Fatalf("UpdateServiceModel rename onto occupied name: err = %v, want ErrNameKeyTaken", err)
+	}
+
+	// 软删后 name_key 唯一性释放，同名可重新创建。
+	if err := store.DeleteServiceModel(ctx, first.ID); err != nil {
+		t.Fatalf("DeleteServiceModel: %v", err)
+	}
+	rebuilt := mustCreateServiceModel(t, store, "db-unique-name")
+	if rebuilt.ID == first.ID {
+		t.Fatalf("rebuilt service model reused deleted id %d", first.ID)
+	}
+}

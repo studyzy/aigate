@@ -190,8 +190,8 @@ func (s *Store) CreateServiceModel(ctx context.Context, m *AIModel) error {
 // checkNameKeyUnique 校验 name_key 未被其他下游模型占用（自身除外）。
 //
 // 只比较 down 行：合并后 up 行的 name_key 恒为空串，不加 model_type 过滤会把所有 up 行
-// 算成「同名占用」，任何创建都会撞名。库级唯一索引已移除（见 AIModel.NameKey 注释），
-// 这条检查是 name_key 唯一性的唯一守卫，所有写 down 行的路径都必须经过它。
+// 算成「同名占用」，任何创建都会撞名。库级唯一索引 uk_ai_model_active_name_key 已兜底并发
+// 竞争；这条检查用于在写入前返回友好的 ErrNameKeyTaken，所有写 down 行的路径都应保留它。
 func (s *Store) checkNameKeyUnique(ctx context.Context, selfID uint, nameKey string) error {
 	return checkNameKeyUniqueTx(s.db.WithContext(ctx), selfID, nameKey)
 }

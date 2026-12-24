@@ -112,9 +112,10 @@ func modelTables(t *testing.T, store *Store) map[string]map[string]bool {
 
 	out := map[string]map[string]bool{}
 	for _, table := range names {
-		colRows, err := db.Query("PRAGMA table_info(`" + table + "`)")
+		// 使用 table_xinfo 以便把生成列（active_name_key）也纳入模型侧比对。
+		colRows, err := db.Query("PRAGMA table_xinfo(`" + table + "`)")
 		if err != nil {
-			t.Fatalf("pragma table_info(%s): %v", table, err)
+			t.Fatalf("pragma table_xinfo(%s): %v", table, err)
 		}
 		out[table] = map[string]bool{}
 		for colRows.Next() {
@@ -124,8 +125,9 @@ func modelTables(t *testing.T, store *Store) map[string]map[string]bool {
 				notNull   int
 				dflt      any
 				pk        int
+				hidden    int
 			)
-			if err := colRows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			if err := colRows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk, &hidden); err != nil {
 				t.Fatalf("scan column of %s: %v", table, err)
 			}
 			out[table][name] = true
@@ -223,7 +225,8 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 		"uk_api_keys_proxy_token_hash": {"proxy_token_hash": true, "deleted_at": true},
 	},
 	"ai_model": {
-		"uk_ai_model_auto_key": {"auto_key": true, "deleted_at": true},
+		"uk_ai_model_auto_key":        {"auto_key": true, "deleted_at": true},
+		"uk_ai_model_active_name_key": {"active_name_key": true},
 	},
 	"guardrails": {
 		"uk_guardrails_name": {"name": true, "deleted_at": true},
