@@ -125,6 +125,7 @@ func Register(
 	m.HandleFunc("GET /admin/user-groups/{id}", handleGetGroup(store))
 	m.HandleFunc("PUT /admin/user-groups/{id}", handleUpdateGroup(store))
 	m.HandleFunc("DELETE /admin/user-groups/{id}", handleDeleteGroup(store))
+	m.HandleFunc("GET /admin/user-groups/{id}/quota", handleGroupQuota(store))
 
 	m.HandleFunc("GET /admin/usage/summary", handleUsageSummary(store))
 	m.HandleFunc("GET /admin/usage/dashboard", handleUsageDashboard(store))
