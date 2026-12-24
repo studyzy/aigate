@@ -699,6 +699,22 @@ CREATE TABLE IF NOT EXISTS `guardrail_runs` (
     KEY `idx_guardrail_runs_guardrail` (`guardrail_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
+-- Agent system-prompt policies: one row per normalized agent name ('' = global default).
+-- `config` is a JSON document interpreted by the caller. Rows are soft-deleted, and the unique
+-- key includes the sentinel deleted_at so a policy can be recreated for the same agent.
+-- Model: internal/model/agentcontext.go.
+CREATE TABLE IF NOT EXISTS `agent_context_policies` (
+    `id`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `agent`      VARCHAR(64)     NOT NULL DEFAULT '',
+    `enabled`    TINYINT(1)      NOT NULL DEFAULT 1,
+    `config`     TEXT            NOT NULL,
+    `deleted_at` DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
+    `created_at` DATETIME(3)     NOT NULL,
+    `updated_at` DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_agent_context_policies_agent` (`agent`, `deleted_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
 -- ai_model self edges: router_id (a model_type='down' row) to upstream_id (an up or down row),
 -- carrying ordering. The pair is unique among active rows; ordering is (priority, upstream_id).
 CREATE TABLE IF NOT EXISTS `ai_model_targets` (
