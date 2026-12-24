@@ -29,6 +29,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"aigate/internal/admin"
+	"aigate/internal/agentcontext"
 	"aigate/internal/agentgw"
 	"aigate/internal/auth"
 	"aigate/internal/billing"
@@ -179,6 +180,13 @@ func run() error {
 	if err := eng.Start(context.Background()); err != nil {
 		return fmt.Errorf("start guardrail engine: %w", err)
 	}
+	// Agent 上下文策略引擎：全进程唯一实例。首次加载失败必须拒绝启动，
+	// 否则策略快照长期为空且后台 TTL 刷新不会运行。
+	agentContextEng := agentcontext.NewEngine(store)
+	if err := agentContextEng.Start(context.Background()); err != nil {
+		return fmt.Errorf("start agent context engine: %w", err)
+	}
+	defer agentContextEng.Stop()
 	// 运行记录保留期（0 = 不清理）；保留期 > 0 时启动即清一次，此后每小时一次。
 	// stop 由 defer 调用，保证任何返回路径都不留下操作已关闭 store 的 goroutine。
 	stopGuardrailRunRetention := startGuardrailRunRetention(
@@ -321,6 +329,7 @@ func run() error {
 	defer routeCache.Close()
 	proxyHandler.SetRouteCache(routeCache)
 	proxyHandler.SetGuardrailEngine(eng)
+	proxyHandler.SetAgentContextEngine(agentContextEng)
 	// auto 伪模型路由取价目：与记账共用同一个 billingSource，复用其缓存与失效机制。
 	proxyHandler.SetAutoPriceSource(billingSource)
 	proxyHandler.SetMaxRequestBodyBytes(int64(cfg.MaxRequestBodyMB) << 20)
@@ -340,7 +349,7 @@ func run() error {
 	// 没有登记任何 MCP 服务器时只是空注册表，不影响既有数据面。
 	// admin.Register 由它统一调用，同时传入护栏引擎以注册 /admin/guardrails/* 与运行记录路由。
 	agw := agentgw.NewGateway(store)
-	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agw)
+	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw)
 	if err != nil {
 		return err
 	}
@@ -543,7 +552,7 @@ func pruneGuardrailRuns(ctx context.Context, store *model.Store, retention time.
 
 // registerMCPGateway 装配 MCP/Agent 网关与管理面路由，返回 MCP Gateway 供停机排空。
 //
-// guardrails 一并传给 admin.Register 以注册护栏管理路由。
+// guardrails 与 agentContext 一并传给 admin.Register 以注册护栏与 Agent 上下文管理路由。
 // MCP 网关始终装配，初始化失败时拒绝启动。
 func registerMCPGateway(
 	ctx context.Context,
@@ -553,6 +562,7 @@ func registerMCPGateway(
 	logs requestlog.Reader,
 	cfg *config.Config,
 	guardrails *guardrail.Engine,
+	agentContext *agentcontext.Engine,
 	agw *agentgw.Gateway,
 ) (*mcp.Gateway, error) {
 	gw := mcp.NewGateway(store)
@@ -568,7 +578,7 @@ func registerMCPGateway(
 		agw.Register(mux)
 		agw.Start(cfg.AgentCallRetentionDays)
 	}
-	admin.Register(mux, store, src, logs, gw, guardrails, agw, nil)
+	admin.Register(mux, store, src, logs, gw, guardrails, agw, agentContext)
 	return gw, nil
 }
 

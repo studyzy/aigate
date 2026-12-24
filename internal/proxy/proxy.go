@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"aigate/internal/agentcontext"
 	"aigate/internal/callback"
 	"aigate/internal/event"
 	"aigate/internal/guardrail"
@@ -112,6 +113,10 @@ type Handler struct {
 	// 装配阶段由 SetGuardrailEngine 设置，运行期只读（引擎自身并发安全），故不需要加锁。
 	guardrails *guardrail.Engine
 
+	// agentContext 按 Agent 身份改写提示词上下文；nil 表示未装配，入口跳过改写。
+	// 装配阶段由 SetAgentContextEngine 设置，运行期只读（引擎自身并发安全），故不需要加锁。
+	agentContext *agentcontext.Engine
+
 	// rateLimiter 是限流引擎；nil 表示本次部署未启用限流，入口的准入与预留步骤全部跳过。
 	// 装配阶段由 SetRateLimiter 设置，运行期只读（引擎自身并发安全），故不需要加锁。
 	rateLimiter ratelimit.Limiter
@@ -144,6 +149,11 @@ func (h *Handler) SetGuardrailEngine(eng *guardrail.Engine) {
 	h.guardrails = eng
 	// 预热只为触发加载与数据校验，返回值不用。
 	_ = preset.Names()
+}
+
+// SetAgentContextEngine 装配 Agent 上下文策略引擎；传入 nil 表示关闭提示词改写。
+func (h *Handler) SetAgentContextEngine(eng *agentcontext.Engine) {
+	h.agentContext = eng
 }
 
 // SetMaxRequestBodyBytes 设置数据面请求体上限（字节）；n <= 0 时恢复默认 httpx.MaxBodyBytes。
@@ -308,6 +318,9 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusBadRequest, msgInvalidJSON)
 		return
 	}
+	// Agent 上下文提示词改写必须在模型解析、配额与护栏 pre_call 之前完成，
+	// 保证转发内容与护栏检查看到的是同一份已注入 body。
+	h.agentContext.Apply(agentFromContext(r.Context()), agentcontext.RouteChat, reqBody)
 
 	// 3. 模型解析 → 配额检查 → max_tokens 强制 → body 重写（与 /v1/messages 共用）。
 	resolved, modifiedBody, ok := h.prepareForward(w, r, key, reqBody, KindChat, model.ModelTypeOpenAI)
