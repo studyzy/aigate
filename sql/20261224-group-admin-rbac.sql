@@ -13,13 +13,13 @@
 -- ---------------------------------------------------------------------------
 
 ALTER TABLE `users`
-    ADD COLUMN `allowed_model_ids` TEXT NOT NULL DEFAULT '' AFTER `max_parallel_requests`;
+    ADD COLUMN `allowed_model_ids` TEXT NOT NULL AFTER `max_parallel_requests`;
 
 ALTER TABLE `user_groups`
-    ADD COLUMN `allowed_model_ids` TEXT NOT NULL DEFAULT '' AFTER `max_parallel_requests`,
-    ADD COLUMN `allowed_model_ids_cap` TEXT NOT NULL DEFAULT '' AFTER `allowed_model_ids`,
-    ADD COLUMN `member_token_quota_cap` TEXT NOT NULL DEFAULT '' AFTER `allowed_model_ids_cap`,
-    ADD COLUMN `shared_token_quota_cap` TEXT NOT NULL DEFAULT '' AFTER `member_token_quota_cap`,
+    ADD COLUMN `allowed_model_ids` TEXT NOT NULL AFTER `max_parallel_requests`,
+    ADD COLUMN `allowed_model_ids_cap` TEXT NOT NULL AFTER `allowed_model_ids`,
+    ADD COLUMN `member_token_quota_cap` TEXT NOT NULL AFTER `allowed_model_ids_cap`,
+    ADD COLUMN `shared_token_quota_cap` TEXT NOT NULL AFTER `member_token_quota_cap`,
     ADD COLUMN `rpm_limit_cap` INT NOT NULL DEFAULT 0 AFTER `shared_token_quota_cap`,
     ADD COLUMN `tpm_limit_cap` INT NOT NULL DEFAULT 0 AFTER `rpm_limit_cap`,
     ADD COLUMN `max_parallel_requests_cap` INT NOT NULL DEFAULT 0 AFTER `tpm_limit_cap`;
