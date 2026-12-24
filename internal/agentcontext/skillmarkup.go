@@ -103,18 +103,24 @@ func scanSkillMarkup(text string, disabled map[string]struct{}) skillMarkupScan 
 		}
 		if hasSkillContentOpenPrefix(rest) {
 			attrs := rest[len(skillContentOpenTag):]
-			tagEnd := strings.IndexByte(attrs, '>')
 			nextOpen := strings.IndexByte(attrs, '<')
-			if tagEnd < 0 || (nextOpen >= 0 && nextOpen < tagEnd) {
-				malformed++
-				if nextOpen >= 0 {
+			tagEnd := -1
+			if nextOpen >= 0 {
+				tagEnd = strings.IndexByte(attrs[:nextOpen], '>')
+				if tagEnd < 0 {
+					malformed++
 					next := tagStart + len(skillContentOpenTag) + nextOpen
 					out.WriteString(text[i:next])
 					i = next
 					continue
 				}
-				out.WriteString(text[i:])
-				break
+			} else {
+				tagEnd = strings.IndexByte(attrs, '>')
+				if tagEnd < 0 {
+					malformed++
+					out.WriteString(text[i:])
+					break
+				}
 			}
 			name, ok := attrValue(attrs[:tagEnd], "name")
 			if !ok || name == "" {
@@ -189,15 +195,21 @@ func scanAvailableSkillEntries(content string, disabled map[string]struct{}) (st
 			i = start + len("<skill")
 			continue
 		}
-		tagEnd := strings.IndexByte(afterName, '>')
 		nextOpen := strings.IndexByte(afterName, '<')
-		if tagEnd < 0 || (nextOpen >= 0 && nextOpen < tagEnd) {
-			malformed++
-			if nextOpen >= 0 {
+		tagEnd := -1
+		if nextOpen >= 0 {
+			tagEnd = strings.IndexByte(afterName[:nextOpen], '>')
+			if tagEnd < 0 {
+				malformed++
 				i = start + len("<skill") + nextOpen
 				continue
 			}
-			break
+		} else {
+			tagEnd = strings.IndexByte(afterName, '>')
+			if tagEnd < 0 {
+				malformed++
+				break
+			}
 		}
 		innerStart := start + len("<skill") + tagEnd + 1
 		closeRel := strings.Index(content[innerStart:], "</skill>")

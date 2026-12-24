@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStripSkillMarkup(t *testing.T) {
@@ -112,16 +113,20 @@ func TestStripSkillMarkupMalformedRepetition(t *testing.T) {
 	}{
 		{
 			name: "repeated malformed skill_content openings",
-			text: strings.Repeat("<skill_content x", 20000),
+			text: strings.Repeat("<skill_content x", 500000),
 		},
 		{
 			name: "repeated malformed skill elements in directory",
-			text: "<available_skills>" + strings.Repeat("<skill x", 20000) + "</available_skills>",
+			text: "<available_skills>" + strings.Repeat("<skill x", 500000) + "</available_skills>",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
 			got, changed := stripSkillMarkup(tc.text, disabled)
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Fatalf("stripSkillMarkup took %s, want under 1s", elapsed)
+			}
 			if changed {
 				t.Fatal("stripSkillMarkup changed malformed markup")
 			}
