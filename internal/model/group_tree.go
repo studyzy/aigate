@@ -126,14 +126,19 @@ func (t *GroupTree) SubtreeIDs(groupID uint) []uint {
 	return ids
 }
 
-// EffectiveLimits 返回目标分组沿活跃祖先链（含自身）各维度非零最小值。
+// EffectiveLimits 返回目标分组沿活跃祖先链（含自身）各维度的非零最小值：
+// 同时纳入分配值（RPMLimit/TPMLimit/MaxParallelRequests）与系统上限
+// （RPMLimitCap/TPMLimitCap/MaxParallelRequestsCap），上限为 0 表示不限制。
 // 维度全为 0 时返回 0（不限）；目标缺失或已删除时返回全 0。
 func (t *GroupTree) EffectiveLimits(groupID uint) GroupLimits {
 	var out GroupLimits
 	for _, g := range t.ChainFromRoot(groupID) {
 		out.RPM = minNonZero(out.RPM, g.RPMLimit)
+		out.RPM = minNonZero(out.RPM, g.RPMLimitCap)
 		out.TPM = minNonZero(out.TPM, g.TPMLimit)
+		out.TPM = minNonZero(out.TPM, g.TPMLimitCap)
 		out.MaxParallel = minNonZero(out.MaxParallel, g.MaxParallelRequests)
+		out.MaxParallel = minNonZero(out.MaxParallel, g.MaxParallelRequestsCap)
 	}
 	return out
 }

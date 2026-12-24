@@ -380,3 +380,41 @@ func TestGroup_CRUDUnknownParentStillAllowedForRoot(t *testing.T) {
 		t.Errorf("DeleteGroup(unknown) = %v, want nil", err)
 	}
 }
+
+// TestEffectiveLimitsWithCaps 覆盖有效限额同时纳入分配值与系统上限：
+// 沿活跃祖先链各维度取所有非零值（含 cap）的最小值，cap 为 0 时不生效。
+func TestEffectiveLimitsWithCaps(t *testing.T) {
+	store := newTestStore(t)
+	root := mustCreateGroup(t, store, &model.Group{
+		Name:                   "root",
+		RPMLimit:               100,
+		RPMLimitCap:            80,
+		TPMLimit:               0,
+		TPMLimitCap:            2000,
+		MaxParallelRequests:    0,
+		MaxParallelRequestsCap: 0,
+	})
+	child := mustCreateGroup(t, store, &model.Group{
+		Name:                   "child",
+		ParentGroupID:          root.ID,
+		RPMLimit:               50,
+		RPMLimitCap:            0,
+		TPMLimit:               500,
+		TPMLimitCap:            300,
+		MaxParallelRequests:    10,
+		MaxParallelRequestsCap: 5,
+	})
+	tree, err := store.LoadGroupTree(testCtx())
+	if err != nil {
+		t.Fatalf("LoadGroupTree: %v", err)
+	}
+
+	assertLimits := func(name string, got, want model.GroupLimits) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s = %+v, want %+v", name, got, want)
+		}
+	}
+	assertLimits("root", tree.EffectiveLimits(root.ID), model.GroupLimits{RPM: 80, TPM: 2000, MaxParallel: 0})
+	assertLimits("child", tree.EffectiveLimits(child.ID), model.GroupLimits{RPM: 50, TPM: 300, MaxParallel: 5})
+}

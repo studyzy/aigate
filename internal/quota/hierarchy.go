@@ -83,9 +83,10 @@ func ResolveGroupRules(ctx context.Context, store *model.Store, groupID uint) ([
 }
 
 // ResolveGroupRuleLayers 解析请求归属分组的共享预算层：沿目标分组的活跃祖先链从根到叶，
-// 每层读取 global_token_quota_rules 并附带该祖先的整棵子树 ID（含已软删除后代）。
-// 空串、非法 JSON 或 "[]" 均视为该层无限制并跳过；groupID 为 0、分组不存在或已删除时返回空。
-// DB 读取失败返回 error，由调用方按 fail-open 处理。
+// 每层合并 global_token_quota_rules 与 shared_token_quota_cap 解析出的规则
+// （分配规则在前、上限规则在后），并附带该祖先的整棵子树 ID（含已软删除后代）。
+// 两列均为空串、非法 JSON 或 "[]" 时该层无限制并跳过；
+// groupID 为 0、分组不存在或已删除时返回空。DB 读取失败返回 error，由调用方按 fail-open 处理。
 func ResolveGroupRuleLayers(ctx context.Context, store *model.Store, groupID uint) ([]GroupRuleLayer, error) {
 	if groupID == 0 {
 		return nil, nil
@@ -101,10 +102,14 @@ func ResolveGroupRuleLayers(ctx context.Context, store *model.Store, groupID uin
 	layers := make([]GroupRuleLayer, 0, len(chain))
 	for i := range chain {
 		g := &chain[i]
-		rules, ok := ParseRules(g.GlobalTokenQuotaRules)
-		if !ok || len(rules) == 0 {
+		allocRules, _ := ParseRules(g.GlobalTokenQuotaRules)
+		capRules, _ := ParseRules(g.SharedTokenQuotaCap)
+		if len(allocRules) == 0 && len(capRules) == 0 {
 			continue
 		}
+		rules := make([]Rule, 0, len(allocRules)+len(capRules))
+		rules = append(rules, allocRules...)
+		rules = append(rules, capRules...)
 		layers = append(layers, GroupRuleLayer{
 			GroupID:    g.ID,
 			SubtreeIDs: tree.SubtreeIDs(g.ID),
@@ -117,33 +122,59 @@ func ResolveGroupRuleLayers(ctx context.Context, store *model.Store, groupID uin
 // ResolveUserRules 解析用户/项目的生效规则：个人规则优先，未配置时从 key 所属分组沿
 // 活跃祖先链（叶→根）取第一个合法规则，仍无配置时回退站点默认规则。
 // 每一层空串或非法 JSON 视为未配置继续回退；"[]" 表示显式不限并终止回退。
-// userID 或 groupID 为 0 时跳过对应层；分组已删除/缺失时跳过组链回退站点默认。
-// DB 读取失败返回 error，由调用方按 fail-open 处理。
+// 随后把每个活跃祖先的 member_token_quota_cap 解析出的规则按根→叶顺序追加到结果尾部
+// （基础规则为 "[]" 时同样追加）。userID 或 groupID 为 0 时跳过对应层；
+// 分组已删除/缺失时跳过组链回退站点默认。DB 读取失败返回 error，由调用方按 fail-open 处理。
 func ResolveUserRules(ctx context.Context, store *model.Store, userID, groupID uint) ([]Rule, error) {
+	var base []Rule
+	resolved := false
 	if userID > 0 {
 		u, err := store.GetUserByID(ctx, userID)
 		switch {
 		case err == nil:
 			if rules, ok := ParseRules(u.TokenQuotaRules); ok {
-				return rules, nil
+				base, resolved = rules, true
 			}
 		case !model.IsNotFound(err):
 			return nil, fmt.Errorf("get user %d: %w", userID, err)
 		}
 	}
+	var chain []model.Group
 	if groupID > 0 {
 		tree, err := store.LoadGroupTree(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("load group tree: %w", err)
 		}
-		chain := tree.ChainFromRoot(groupID)
-		for i := len(chain) - 1; i >= 0; i-- {
-			if rules, ok := ParseRules(chain[i].TokenQuotaRules); ok {
-				return rules, nil
+		chain = tree.ChainFromRoot(groupID)
+		if !resolved {
+			for i := len(chain) - 1; i >= 0; i-- {
+				if rules, ok := ParseRules(chain[i].TokenQuotaRules); ok {
+					base, resolved = rules, true
+					break
+				}
 			}
 		}
 	}
-	return defaultUserRules(ctx, store)
+	if !resolved {
+		rules, err := defaultUserRules(ctx, store)
+		if err != nil {
+			return nil, err
+		}
+		base = rules
+	}
+	var capRules []Rule
+	for i := range chain {
+		if rules, ok := ParseRules(chain[i].MemberTokenQuotaCap); ok {
+			capRules = append(capRules, rules...)
+		}
+	}
+	if len(capRules) == 0 {
+		return base, nil
+	}
+	out := make([]Rule, 0, len(base)+len(capRules))
+	out = append(out, base...)
+	out = append(out, capRules...)
+	return out, nil
 }
 
 // defaultUserRules 返回站点默认用户规则（空串/非法 JSON → 无规则）。
