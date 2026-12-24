@@ -182,9 +182,15 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// handleLogout 实现 POST /api/auth/logout：校验 CSRF 后删除当前会话并清 Cookie（幂等）。
+// handleLogout 实现 POST /api/auth/logout：Bearer 流程（带 Authorization 头）直接清 Cookie；
+// 否则校验 CSRF 后删除当前会话并清 Cookie（幂等）。
 func handleLogout(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			auth.ClearSessionCookie(w, r)
+			httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+			return
+		}
 		cookie, err := r.Cookie(auth.SessionCookieName)
 		if err != nil || cookie.Value == "" {
 			auth.ClearSessionCookie(w, r)

@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -299,6 +300,38 @@ func TestLogout_RequiresCSRFAndDeletesSession(t *testing.T) {
 			t.Fatalf("session still present after logout: err=%v", err)
 		}
 	})
+}
+
+// TestLogout_BearerHeaderSkipsCookieCSRF 校验带 Authorization 头的退出走 Bearer 流程，
+// 不要求 Cookie 会话的 CSRF 头，只清 Cookie 返回成功。
+func TestLogout_BearerHeaderSkipsCookieCSRF(t *testing.T) {
+	srv, store := newTestServer(t)
+	_, bearer := seedLoginUser(t, store, "admin", model.RoleAdmin, "admin@example.com", "secret123", true)
+	cookie, _ := loginAndGetSession(t, srv, "admin@example.com", "secret123")
+
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/auth/logout", nil)
+	if err != nil {
+		t.Fatalf("build logout request: %v", err)
+	}
+	req.AddCookie(cookie)
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("logout request: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read logout response: %v", err)
+	}
+
+	assertStatus(t, resp.StatusCode, http.StatusOK, body)
+	if got := mustDecode[okBodyResp](t, body); !got.OK {
+		t.Errorf("logout ok = false, response: %s", body)
+	}
+	if cleared := sessionCookieOf(t, resp); cleared.Value != "" || cleared.MaxAge > 0 {
+		t.Errorf("logout cookie = %+v, want cleared", cleared)
+	}
 }
 
 // TestMe_SessionReturnsEmailAndCSRF 校验会话认证的 /me 返回 email 与 csrf_token，Bearer 调用不返回 csrf_token。
