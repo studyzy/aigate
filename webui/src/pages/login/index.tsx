@@ -6,31 +6,88 @@ import { LangSwitch } from "@/components/LangSwitch";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
-import { clearToken, setToken } from "@/lib/session";
+import { homePathForRole, type AuthUser } from "@/lib/auth";
+import { clearCSRFToken, clearToken, setCSRFToken, setToken } from "@/lib/session";
+
+type Mode = "password" | "token";
+
+type LoginResponse = {
+  user: AuthUser;
+  csrf_token: string;
+};
+
+type MeResponse = AuthUser & { csrf_token?: string };
 
 export function LoginPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const [mode, setMode] = useState<Mode>("password");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [token, setValue] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function onSubmit(e: FormEvent) {
+  function switchMode(next: Mode) {
+    setMode(next);
+    setError("");
+  }
+
+  async function onPasswordSubmit(e: FormEvent) {
     e.preventDefault();
     setError("");
     setBusy(true);
-    // 先用候选 token 打一次只读接口校验，失败即丢弃。
-    setToken(token.trim());
+    // 邮箱登录走 Cookie 会话；清掉旧 token，避免 Authorization 覆盖 Cookie。
+    clearToken();
+    clearCSRFToken();
     try {
-      await api("/admin/settings");
-      navigate("/", { replace: true });
+      const res = await api<LoginResponse>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+      setCSRFToken(res.csrf_token);
+      navigate(homePathForRole(res.user.role), { replace: true });
     } catch (err) {
-      clearToken();
-      setError(err instanceof Error && err.message !== "unauthorized" ? err.message : t("login.invalid"));
+      setError(
+        err instanceof Error && err.message !== "unauthorized"
+          ? err.message
+          : t("login.invalidCredentials"),
+      );
     } finally {
       setBusy(false);
     }
   }
+
+  async function onTokenSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    // 先用候选 token 打一次 /api/user/me 校验身份与角色，失败即丢弃。
+    setToken(token.trim());
+    try {
+      const me = await api<MeResponse>("/api/user/me");
+      if (me.role !== "admin") {
+        clearToken();
+        clearCSRFToken();
+        setError(t("login.adminOnly"));
+        return;
+      }
+      clearCSRFToken();
+      navigate("/", { replace: true });
+    } catch (err) {
+      clearToken();
+      setError(
+        err instanceof Error && err.message !== "unauthorized" ? err.message : t("login.invalid"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const isToken = mode === "token";
+  const canSubmit = isToken
+    ? token.trim() !== ""
+    : email.trim() !== "" && password !== "";
 
   return (
     <div className="flex min-h-full flex-col lg:flex-row">
@@ -86,25 +143,59 @@ export function LoginPage() {
       <section className="relative flex flex-1 items-center justify-center p-6 sm:p-10">
         <form
           className="w-full max-w-sm rounded-2xl border border-line bg-surface p-7 shadow-card"
-          onSubmit={onSubmit}
+          onSubmit={isToken ? onTokenSubmit : onPasswordSubmit}
         >
           <div className="mb-6 lg:hidden">
             <Brand name={t("app.name")} subtitle={t("app.subtitle")} size="lg" />
           </div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900">{t("login.title")}</h1>
-          <p className="mt-1.5 text-sm leading-relaxed text-slate-500">{t("login.hint")}</p>
-          <label className="mt-6 block text-[13px] font-medium text-slate-700" htmlFor="token">
-            {t("login.token")}
-          </label>
-          <input
-            id="token"
-            type="password"
-            autoComplete="off"
-            autoFocus
-            className="mt-1.5 h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
-            value={token}
-            onChange={(e) => setValue(e.target.value)}
-          />
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
+            {isToken ? t("login.tokenHint") : t("login.hint")}
+          </p>
+
+          {isToken ? (
+            <>
+              <label className="mt-6 block text-[13px] font-medium text-slate-700" htmlFor="token">
+                {t("login.token")}
+              </label>
+              <input
+                id="token"
+                type="password"
+                autoComplete="off"
+                autoFocus
+                className="mt-1.5 h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
+                value={token}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            </>
+          ) : (
+            <>
+              <label className="mt-6 block text-[13px] font-medium text-slate-700" htmlFor="email">
+                {t("login.email")}
+              </label>
+              <input
+                id="email"
+                type="email"
+                autoComplete="username"
+                autoFocus
+                className="mt-1.5 h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <label className="mt-4 block text-[13px] font-medium text-slate-700" htmlFor="password">
+                {t("login.password")}
+              </label>
+              <input
+                id="password"
+                type="password"
+                autoComplete="current-password"
+                className="mt-1.5 h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </>
+          )}
+
           {error ? (
             <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">
               {error}
@@ -112,10 +203,17 @@ export function LoginPage() {
           ) : null}
           <button
             type="submit"
-            disabled={busy || token.trim() === ""}
+            disabled={busy || !canSubmit}
             className="mt-6 w-full rounded-lg bg-blue-600 px-3 py-2.5 text-sm font-medium text-[rgb(var(--c-on-accent))] shadow-sm transition-colors hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t("login.submit")}
+          </button>
+          <button
+            type="button"
+            className="mt-4 w-full rounded-lg px-2 py-1 text-center text-[13px] font-medium text-blue-600 transition-colors hover:text-blue-700"
+            onClick={() => switchMode(isToken ? "password" : "token")}
+          >
+            {isToken ? t("login.useEmail") : t("login.useToken")}
           </button>
         </form>
       </section>

@@ -5,13 +5,15 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import logoMark from "@/assets/logo-mark.svg";
 import { titleKeyForPath, useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useI18n } from "@/i18n";
-import { loadGatewayFeatures } from "@/lib/api";
+import { api, loadGatewayFeatures } from "@/lib/api";
+import { useOptionalAuth } from "@/lib/auth";
 
 import { Brand } from "./Brand";
 import { BuildInfoBadge } from "./BuildInfoBadge";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { NavIcon } from "./NavIcon";
 import {
+  buildPersonalNavGroups,
   buildSidebarGroups,
   DEFAULT_SIDEBAR_FEATURES,
   type SidebarFeatures,
@@ -19,7 +21,7 @@ import {
 import { useModalA11y } from "./ui/useModalA11y";
 import { LangSwitch } from "./LangSwitch";
 import { ThemeSwitch } from "./ThemeSwitch";
-import { clearToken } from "@/lib/session";
+import { clearCSRFToken, clearToken } from "@/lib/session";
 
 const SIDEBAR_KEY = "aigate.ui.sidebar";
 
@@ -71,10 +73,19 @@ export function GatewayFeaturesProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function SidebarNavLinks({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
+export function SidebarNavLinks({
+  onNavigate,
+  collapsed = false,
+  role,
+}: {
+  onNavigate?: () => void;
+  collapsed?: boolean;
+  role?: "admin" | "user";
+}) {
   const { t } = useI18n();
   const { features } = useSidebarFeatures();
-  const groups = features ? buildSidebarGroups(features) : null;
+  const groups =
+    role === "user" ? buildPersonalNavGroups() : features ? buildSidebarGroups(features) : null;
 
   // 窄栏只保留图标：链接为居中的 36×36 按钮，可访问名称仍为本地化菜单文字。
   if (collapsed) {
@@ -202,6 +213,7 @@ export function AppLayout() {
   const { pathname } = useLocation();
   useDocumentTitle();
   const navigate = useNavigate();
+  const role = useOptionalAuth()?.role;
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
   const titleKey = titleKeyForPath(pathname);
@@ -213,6 +225,17 @@ export function AppLayout() {
 
   const closeMobile = () => setMobileOpen(false);
   const mobileRef = useModalA11y<HTMLDivElement>(mobileOpen, closeMobile);
+
+  async function signOut() {
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+    } catch {
+      // 会话已失效或网络异常时也清理本地登录态，直接回到登录页。
+    }
+    clearToken();
+    clearCSRFToken();
+    navigate("/login", { replace: true });
+  }
 
   return (
     <div className="flex h-full">
@@ -229,14 +252,14 @@ export function AppLayout() {
                 <img src={logoMark} alt="" aria-hidden="true" className="h-6 w-6" />
               </span>
             </div>
-            <SidebarNavLinks collapsed />
+            <SidebarNavLinks collapsed role={role} />
           </>
         ) : (
           <>
             <div className="flex h-16 shrink-0 items-center border-b border-line px-4">
               <Brand name={t("app.name")} subtitle={t("app.subtitle")} />
             </div>
-            <SidebarNavLinks />
+            <SidebarNavLinks role={role} />
             <div className="shrink-0">
               <BuildInfoBadge />
             </div>
@@ -257,7 +280,7 @@ export function AppLayout() {
             <div className="flex h-16 shrink-0 items-center border-b border-line px-4">
               <Brand name={t("app.name")} subtitle={t("app.subtitle")} />
             </div>
-            <SidebarNavLinks onNavigate={closeMobile} />
+            <SidebarNavLinks onNavigate={closeMobile} role={role} />
             <div className="shrink-0">
               <BuildInfoBadge />
             </div>
@@ -308,10 +331,7 @@ export function AppLayout() {
             <button
               type="button"
               className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900"
-              onClick={() => {
-                clearToken();
-                navigate("/login", { replace: true });
-              }}
+              onClick={() => void signOut()}
             >
               <svg viewBox="0 0 20 20" aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M8.2 16.5H5.8A1.5 1.5 0 0 1 4.3 15V5A1.5 1.5 0 0 1 5.8 3.5h2.4M12.8 6.8 16 10l-3.2 3.2M16 10H8.2" />

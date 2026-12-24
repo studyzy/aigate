@@ -45,7 +45,7 @@ function versionResponse(requestLogs: boolean) {
   });
 }
 
-async function renderAt(path: string, version: GatewayState) {
+async function renderAt(path: string, version: GatewayState, role: "admin" | "user" = "admin") {
   window.history.replaceState(null, "", "/ui/");
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -55,12 +55,26 @@ async function renderAt(path: string, version: GatewayState) {
       }
       return versionResponse(version.requestLogs);
     }
+    if (url === "/api/user/me") {
+      return jsonResponse({
+        id: 1,
+        username: role,
+        email: `${role}@example.com`,
+        role,
+        csrf_token: "csrf-test",
+      });
+    }
     if (url.startsWith("/admin/request-logs")) {
       return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
     }
     if (url === "/admin/keys") return jsonResponse({ keys: [] });
     if (url === "/admin/settings") return jsonResponse({ platform_currency: "CNY" });
     if (url === "/admin/provider-models") return jsonResponse({ models: [] });
+    if (url === "/admin/service-models") return jsonResponse({ service_models: [] });
+    if (url === "/admin/users") return jsonResponse({ users: [] });
+    if (url === "/admin/projects") return jsonResponse({ projects: [] });
+    if (url.startsWith("/admin/usage/summary")) return jsonResponse({ rows: [] });
+    if (url.startsWith("/admin/usage/dashboard")) return jsonResponse({ rows: [] });
     return jsonResponse({});
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -73,7 +87,7 @@ async function renderAt(path: string, version: GatewayState) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { fetchMock, version };
+  return { fetchMock, version, router };
 }
 
 describe("request logs feature gate", () => {
@@ -142,5 +156,42 @@ describe("request logs feature gate", () => {
         fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/request-logs?")),
       ).toBe(true);
     });
+  });
+
+  it("renders admin pages for an admin identity", async () => {
+    setLang("en");
+    setToken("test-token");
+    await renderAt("/keys", { ok: true, requestLogs: false }, "admin");
+
+    expect(await screen.findByRole("heading", { name: "Keys" })).toBeTruthy();
+  });
+
+  it("sends personal users from the dashboard root to /my/keys with personal navigation", async () => {
+    setLang("en");
+    setToken("user-token");
+    const { router } = await renderAt("/", { ok: true, requestLogs: false }, "user");
+
+    expect(await screen.findByRole("heading", { name: "My keys" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my/keys");
+    expect(screen.getByRole("link", { name: "My keys" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+  });
+
+  it("redirects personal users away from admin routes to /my/keys", async () => {
+    setLang("en");
+    setToken("user-token");
+    const { router } = await renderAt("/keys", { ok: true, requestLogs: false }, "user");
+
+    expect(await screen.findByRole("heading", { name: "My keys" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my/keys");
+  });
+
+  it("redirects admins away from personal routes to the dashboard root", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { router } = await renderAt("/my/keys", { ok: true, requestLogs: false }, "admin");
+
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/");
   });
 });

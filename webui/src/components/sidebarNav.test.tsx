@@ -14,7 +14,7 @@ import { setLang, translate } from "@/i18n";
 
 import { SidebarFeaturesContext, SidebarNavLinks } from "./AppLayout";
 import { NavIcon, type NavIconName } from "./NavIcon";
-import { buildSidebarGroups } from "./sidebarNav";
+import { buildPersonalNavGroups, buildSidebarGroups } from "./sidebarNav";
 
 // 20 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
 const EXPECTED_ROUTES = [
@@ -92,6 +92,21 @@ describe("sidebarNav", () => {
   it("assigns a non-empty valid icon name to every item", () => {
     for (const item of allItems()) {
       expect(item.icon).toBeTruthy();
+      expect(VALID_ICON_NAMES).toContain(item.icon);
+    }
+  });
+
+  it("defines the personal navigation routes", () => {
+    const groups = buildPersonalNavGroups();
+    expect(groups).toHaveLength(1);
+    expect(groups[0].title).toBe("nav.myGroup");
+    expect(groups[0].items.map((item) => item.to)).toEqual([
+      "/my/keys",
+      "/my/usage",
+      "/my/quota",
+      "/my/profile",
+    ]);
+    for (const item of groups[0].items) {
       expect(VALID_ICON_NAMES).toContain(item.icon);
     }
   });

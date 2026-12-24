@@ -1,5 +1,5 @@
 import { ApiError, UnauthorizedError } from "./errors";
-import { clearToken, getToken } from "./session";
+import { clearCSRFToken, clearToken, getCSRFToken, getToken } from "./session";
 
 export const UNAUTHORIZED_EVENT = "aigate:unauthorized";
 
@@ -26,9 +26,20 @@ export async function loadGatewayFeatures(): Promise<GatewayFeatures> {
   }
 }
 
-/** api 统一注入鉴权头、解析错误体；401 清 token 并广播，由路由层跳登录页。 */
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** csrfHeaders 对非安全方法带上 Cookie 会话的 CSRF token（仅内存）。 */
+function csrfHeaders(method: string | undefined): Record<string, string> {
+  const normalized = (method ?? "GET").toUpperCase();
+  if (SAFE_METHODS.has(normalized)) return {};
+  const csrf = getCSRFToken();
+  return csrf ? { "X-CSRF-Token": csrf } : {};
+}
+
+/** api 统一注入鉴权头、解析错误体；401 清 token 与 CSRF 并广播，由路由层跳登录页。 */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
+  const csrf = csrfHeaders(init.method);
   let res: Response;
   try {
     res = await fetch(path, {
@@ -36,6 +47,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: "Bearer " + token } : {}),
+        ...csrf,
         ...init.headers,
       },
     });
@@ -45,6 +57,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (res.status === 401) {
     clearToken();
+    clearCSRFToken();
     window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     throw new UnauthorizedError();
   }
@@ -64,6 +77,7 @@ export async function downloadFile(path: string, filename: string) {
   });
   if (res.status === 401) {
     clearToken();
+    clearCSRFToken();
     window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     throw new UnauthorizedError();
   }
