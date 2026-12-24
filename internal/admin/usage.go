@@ -31,6 +31,10 @@ import (
 // usageLogRow 是用量明细的对外表示（与用户面共用同一结构）。
 type usageLogRow = queryparams.UsageLogRow
 
+// usageSummaryMaxFillDays 是管理面按日聚合补齐缺失日期的最大跨度（含首尾），
+// 避免超大区间（如 2020-2099）被展开成海量零值行。
+const usageSummaryMaxFillDays = 366
+
 // handleUsageSummary 聚合查询：按 group_by（date 默认 | model | key | user | group）细分。
 func handleUsageSummary(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +55,9 @@ func handleUsageSummary(store *model.Store) http.HandlerFunc {
 		if err != nil {
 			writeInternalError(w, err)
 			return
+		}
+		if groupBy == "date" {
+			rows = fillMissingUsageSummaryDates(rows, f)
 		}
 		if rows == nil {
 			rows = []model.UsageSummaryRow{}
@@ -73,6 +80,40 @@ func handleUsageSummary(store *model.Store) http.HandlerFunc {
 			"platform_currency":         settings.PlatformCurrency,
 		})
 	}
+}
+
+// fillMissingUsageSummaryDates 在显式且合法的 start/end 区间内，为按日聚合结果补齐缺失日期：
+// 已有日期保留原值，缺失日期返回零值行，结果按日期升序；缺少任一端点、
+// 区间倒置或跨度超过 usageSummaryMaxFillDays 时保持原行为。
+func fillMissingUsageSummaryDates(rows []model.UsageSummaryRow, f model.UsageFilter) []model.UsageSummaryRow {
+	if f.StartDate == nil || f.EndDate == nil {
+		return rows
+	}
+	start := model.LocalDate(*f.StartDate)
+	end := model.LocalDate(*f.EndDate)
+	if start.After(end) {
+		return rows
+	}
+	days := int(end.Sub(start)/(24*time.Hour)) + 1
+	if days > usageSummaryMaxFillDays {
+		return rows
+	}
+	existing := make(map[time.Time]model.UsageSummaryRow, len(rows))
+	for i := range rows {
+		if rows[i].Date != nil {
+			existing[model.LocalDate(*rows[i].Date)] = rows[i]
+		}
+	}
+	filled := make([]model.UsageSummaryRow, 0, days)
+	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
+		if row, ok := existing[day]; ok {
+			filled = append(filled, row)
+			continue
+		}
+		d := day
+		filled = append(filled, model.UsageSummaryRow{Date: &d})
+	}
+	return filled
 }
 
 // handleUsageLogs 明细查询：按时间倒序分页。

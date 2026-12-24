@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "./api";
 import { ApiError, UnauthorizedError } from "./errors";
@@ -46,5 +46,41 @@ describe("api", () => {
     mockFetch({ status: 400, ok: false, json: async () => ({ error: { message: "bad model" } }) });
     await expect(api("/admin/provider-models")).rejects.toMatchObject({ message: "bad model", status: 400 });
     await expect(api("/admin/provider-models")).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("loadGatewayFeatures", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  async function loadFeatures(response: Partial<Response>) {
+    vi.resetModules();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const { loadGatewayFeatures } = await import("./api");
+    return loadGatewayFeatures();
+  }
+
+  it("reads features.request_logs from /version", async () => {
+    await expect(
+      loadFeatures({ ok: true, json: async () => ({ features: { request_logs: true } }) }),
+    ).resolves.toEqual({ requestLogs: true });
+    await expect(
+      loadFeatures({ ok: true, json: async () => ({ features: { request_logs: false } }) }),
+    ).resolves.toEqual({ requestLogs: false });
+  });
+
+  it("treats missing or failed responses as disabled", async () => {
+    await expect(loadFeatures({ ok: true, json: async () => ({}) })).resolves.toEqual({
+      requestLogs: false,
+    });
+    await expect(loadFeatures({ ok: false, json: async () => ({}) })).resolves.toEqual({
+      requestLogs: false,
+    });
+    vi.resetModules();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    const { loadGatewayFeatures } = await import("./api");
+    await expect(loadGatewayFeatures()).resolves.toEqual({ requestLogs: false });
   });
 });

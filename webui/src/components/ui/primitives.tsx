@@ -73,7 +73,7 @@ export function Field({
 export function Card({ title, value, hint, valueTestId }: { title: string; value: string; hint?: string; valueTestId?: string }) {
   return (
     <div className="min-w-0 rounded-xl border border-line bg-surface p-4">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{title}</div>
+      <div className="text-xs font-medium text-slate-500">{title}</div>
       <div className="mt-2 break-words text-2xl font-semibold tabular-nums tracking-tight text-slate-900" data-testid={valueTestId}>
         {value}
       </div>
@@ -95,7 +95,7 @@ export function Badge({ tone = "slate", children }: { tone?: "slate" | "green" |
 export function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       <div className="flex flex-wrap items-center gap-2">{actions}</div>
     </div>
   );

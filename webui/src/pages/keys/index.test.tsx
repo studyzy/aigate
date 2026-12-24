@@ -63,6 +63,11 @@ const keys = [
   // 后端把通配绑定回显成 service_model_id=0、name="*" 的一项。
   key(7, "all-key", [binding(0, "*")]),
   key(8, "project-key", [binding(2, "e2e-chat")], [], 2),
+  key(
+    9,
+    "multi-key",
+    Array.from({ length: 25 }, (_, i) => binding(100 + i, "model-" + (i + 1))),
+  ),
 ];
 
 vi.mock("@/lib/api", () => ({
@@ -192,6 +197,29 @@ describe("KeysPage model bindings", () => {
 
     const row = (await screen.findByText("all-key")).closest("tr");
     expect(within(row as HTMLElement).getByText("All models")).toBeTruthy();
+  });
+
+  it("shows a compact binding count and lists every name in a drawer", async () => {
+    renderPage();
+
+    const singleRow = (await screen.findByText("plain-key")).closest("tr");
+    expect(within(singleRow as HTMLElement).getByText("e2e-chat")).toBeTruthy();
+
+    const row = (await screen.findByText("multi-key")).closest("tr");
+    const rowEl = row as HTMLElement;
+    expect(within(rowEl).queryByText("model-1")).toBeNull();
+    const trigger = within(rowEl).getByRole("button", { name: "25 models" });
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+
+    fireEvent.click(trigger);
+    const drawer = await screen.findByRole("dialog", { name: "Model bindings" });
+    expect(within(drawer).getByText(/25 models/)).toBeTruthy();
+    for (const model of ["model-1", "model-13", "model-25"]) {
+      expect(within(drawer).getByText(model)).toBeTruthy();
+    }
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Model bindings" })).toBeNull());
   });
 
   it("shows projects as key owners and offers them in the owner select", async () => {

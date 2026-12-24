@@ -24,6 +24,12 @@ export function UsersPage() {
   const groups = useQuery({ queryKey: ["groups"], queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups") });
   const groupName = new Map<number, string>();
   (groups.data?.user_groups ?? []).forEach((g) => groupName.set(g.id, g.name));
+  const users = list.data?.users ?? [];
+  // 后端对「最后一个启用中的管理员」的删除返回 409，前端同步禁用删除按钮。
+  const lastEnabledAdminId =
+    users.filter((u) => u.role === "admin" && u.enabled).length === 1
+      ? users.find((u) => u.role === "admin" && u.enabled)?.id
+      : undefined;
 
   const remove = useApiMutation([["users"]], (id: number) => api("/admin/users/" + id, { method: "DELETE" }), {
     onSuccess: () => setDeleting(null),
@@ -64,7 +70,13 @@ export function UsersPage() {
           <Button variant="ghost" onClick={() => setRotating(u)}>
             {t("user.rotate")}
           </Button>
-          <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(u)}>
+          <Button
+            variant="ghost"
+            className="text-red-600"
+            onClick={() => setDeleting(u)}
+            disabled={u.id === lastEnabledAdminId}
+            title={u.id === lastEnabledAdminId ? t("user.lastAdminHint") : undefined}
+          >
             {t("common.delete")}
           </Button>
         </div>
@@ -82,7 +94,7 @@ export function UsersPage() {
       ) : (
         <Table
           columns={columns}
-          rows={list.data?.users ?? []}
+          rows={users}
           rowKey={(u) => u.id}
           empty={
             <EmptyState

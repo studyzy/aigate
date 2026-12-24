@@ -165,6 +165,12 @@ payloads are ignored, so existing callers keep working), from the import contrac
   `candidate targets are derived from keyword rules`). The WebUI routing and new-service drawers
   hide candidate-edge editors for derived strategies and only edit the rules; saving refreshes the
   target list. No schema change.
+- **Version feature switches and request-log UI gating.** `GET /version` now returns a
+  `features` object alongside the existing build fields; `features.request_logs` is `true` when
+  the request-log plugin is enabled (`-request-log` other than `none`) and `false` otherwise.
+  The WebUI hides the request-log entry when it is `false` and shows an unavailable notice when
+  `/ui/request-logs` is opened directly; the theme anti-flash script now loads from the external
+  `/ui/theme-init.js` file so the page CSP stays `script-src 'self'`.
 
 ### Changed
 

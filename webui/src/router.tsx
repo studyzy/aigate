@@ -1,9 +1,14 @@
 import { lazy, Suspense, type ComponentType, type ReactElement } from "react";
-import { createBrowserRouter, Navigate } from "react-router-dom";
+import { createBrowserRouter, Navigate, useLoaderData, type RouteObject } from "react-router-dom";
 
 import { AppLayout } from "./components/AppLayout";
 import { AuthGuard } from "./components/AuthGuard";
 import { RouteFallback } from "./components/RouteFallback";
+import { setSidebarFeatures } from "./components/sidebarNav";
+import { EmptyState, PageHeader } from "./components/ui/primitives";
+import { useDocumentTitle } from "./hooks/useDocumentTitle";
+import { useI18n } from "./i18n";
+import { loadGatewayFeatures, type GatewayFeatures } from "./lib/api";
 import { LoginPage } from "./pages/login";
 
 // 除登录页外，页面按路由懒加载，避免首屏把全部管理页与图表库打进主 chunk。
@@ -77,42 +82,72 @@ function page(Component: ComponentType): ReactElement {
   );
 }
 
-// 路由挂在 /ui 下，basename 让链接与刷新后的直接访问都落在同一前缀内。
-export const router = createBrowserRouter(
-  [
-    { path: "/login", element: <LoginPage /> },
-    {
-      element: <AuthGuard />,
-      children: [
-        {
-          element: <AppLayout />,
-          children: [
-            { index: true, element: page(DashboardPage) },
-            { path: "usage", element: page(UsagePage) },
-            { path: "request-logs", element: page(RequestLogsPage) },
-            { path: "providers", element: page(ProvidersPage) },
-            { path: "credentials", element: page(CredentialsPage) },
-            { path: "mcp", element: page(MCPPage) },
-            { path: "agents", element: page(AgentsPage) },
-            { path: "service-models", element: page(ServiceModelPage) },
-            { path: "billing-calendar", element: page(BillingCalendarPage) },
-            { path: "currency-rates", element: page(CurrencyRatePage) },
-            { path: "models", element: <Navigate to="/providers" replace /> },
-            { path: "keys", element: page(KeysPage) },
-            { path: "users", element: page(UsersPage) },
-            { path: "users/:userId", element: page(SummaryPage) },
-            { path: "groups", element: page(GroupsPage) },
-            { path: "projects", element: page(ProjectsPage) },
-            { path: "projects/:projectId", element: page(ProjectSummaryPage) },
-            { path: "settings", element: page(SettingsPage) },
-            { path: "webhooks", element: page(WebhooksPage) },
-            { path: "import", element: page(ImportPage) },
-            { path: "guardrails", element: page(GuardrailsPage) },
-          ],
-        },
-      ],
-    },
-    { path: "*", element: <Navigate to="/" replace /> },
-  ],
-  { basename: "/ui" },
-);
+// loadFeatures 在受保护布局渲染前读取 /version，使侧栏入口与后端能力一致。
+async function loadFeatures(): Promise<GatewayFeatures> {
+  const features = await loadGatewayFeatures();
+  setSidebarFeatures(features);
+  return features;
+}
+
+function RequestLogsUnavailable() {
+  const { t } = useI18n();
+  return (
+    <section>
+      <PageHeader title={t("nav.requestLogs")} />
+      <EmptyState
+        title={t("requestLogs.disabledTitle")}
+        description={t("requestLogs.disabledHint")}
+      />
+    </section>
+  );
+}
+
+function RequestLogsRoute() {
+  const features = useLoaderData() as GatewayFeatures;
+  return features.requestLogs ? page(RequestLogsPage) : <RequestLogsUnavailable />;
+}
+
+function LoginRoute() {
+  useDocumentTitle();
+  return <LoginPage />;
+}
+
+// 导出路由表便于测试；应用侧统一挂 /ui basename。
+export const routes: RouteObject[] = [
+  { path: "/login", element: <LoginRoute /> },
+  {
+    element: <AuthGuard />,
+    loader: loadFeatures,
+    children: [
+      {
+        element: <AppLayout />,
+        children: [
+          { index: true, element: page(DashboardPage) },
+          { path: "usage", element: page(UsagePage) },
+          { path: "request-logs", loader: loadFeatures, element: <RequestLogsRoute /> },
+          { path: "providers", element: page(ProvidersPage) },
+          { path: "credentials", element: page(CredentialsPage) },
+          { path: "mcp", element: page(MCPPage) },
+          { path: "agents", element: page(AgentsPage) },
+          { path: "service-models", element: page(ServiceModelPage) },
+          { path: "billing-calendar", element: page(BillingCalendarPage) },
+          { path: "currency-rates", element: page(CurrencyRatePage) },
+          { path: "models", element: <Navigate to="/providers" replace /> },
+          { path: "keys", element: page(KeysPage) },
+          { path: "users", element: page(UsersPage) },
+          { path: "users/:userId", element: page(SummaryPage) },
+          { path: "groups", element: page(GroupsPage) },
+          { path: "projects", element: page(ProjectsPage) },
+          { path: "projects/:projectId", element: page(ProjectSummaryPage) },
+          { path: "settings", element: page(SettingsPage) },
+          { path: "webhooks", element: page(WebhooksPage) },
+          { path: "import", element: page(ImportPage) },
+          { path: "guardrails", element: page(GuardrailsPage) },
+        ],
+      },
+    ],
+  },
+  { path: "*", element: <Navigate to="/" replace /> },
+];
+
+export const router = createBrowserRouter(routes, { basename: "/ui" });

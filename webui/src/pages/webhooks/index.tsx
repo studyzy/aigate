@@ -65,12 +65,7 @@ export function WebhooksPage() {
           columns={columns}
           rows={list.data?.webhooks ?? []}
           rowKey={(w) => w.id}
-          empty={
-            <EmptyState
-              title={t("webhook.emptyTitle")}
-              action={<Button onClick={() => setCreating(true)}>{t("webhook.new")}</Button>}
-            />
-          }
+          empty={<EmptyState title={t("webhook.emptyTitle")} />}
         />
       )}
 

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
@@ -24,8 +24,27 @@ import { uniqueLabels } from "@/lib/labels";
 
 type Range = "today" | "7d" | "30d";
 
+// SVG presentation attribute 不解析 var()，通过内联 style 应用 CSS 变量；stroke 保留合法 hex 供图例与降级使用。
+const CHART_GRID = { stroke: "#e2e8f0", style: { stroke: "rgb(var(--chart-grid))" } };
+const CHART_AXIS_TICK = { fill: "#64748b", style: { fill: "rgb(var(--slate-500))" } };
+const CHART_SERIES: Record<"requests" | "tokens", { stroke: string; style: CSSProperties }> = {
+  requests: { stroke: "#2563eb", style: { stroke: "rgb(var(--chart-requests))" } },
+  tokens: { stroke: "#10b981", style: { stroke: "rgb(var(--chart-tokens))" } },
+};
+const CHART_TOOLTIP_STYLE: CSSProperties = {
+  backgroundColor: "rgb(var(--surface-overlay))",
+  borderColor: "rgb(var(--border))",
+  color: "rgb(var(--slate-700))",
+};
+const CHART_TOOLTIP_LABEL_STYLE: CSSProperties = { color: "rgb(var(--slate-500))" };
+
+/** formatCompactNumber 把坐标轴刻度按当前语言缩写（en: 26M，zh-CN: 2.6亿）。 */
+export function formatCompactNumber(value: number, locale: string): string {
+  return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+}
+
 export function DashboardPage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [range, setRange] = useState<Range>("7d");
 
   const days = range === "today" ? 1 : range === "7d" ? 7 : 30;
@@ -171,6 +190,18 @@ export function DashboardPage() {
     users.error ??
     projects.error;
 
+  const providerModels = models.data?.models ?? [];
+  // 只有已加载模型且全部缺少生效价目时才提示；任一模型已配价目（即使本期用量为 0）不提示。
+  const costUnpriced = providerModels.length > 0 && providerModels.every((m) => !m.current_price);
+  const costCard = (
+    <Card
+      title={t("dashboard.cost")}
+      value={formatNanosCompact(summary.data?.total_cost_platform_nanos ?? "0", summary.data?.platform_currency ?? "")}
+      hint={costUnpriced ? t("dashboard.costUnpricedHint") : undefined}
+      valueTestId="dashboard-cost"
+    />
+  );
+
   return (
     <section>
       <PageHeader
@@ -207,11 +238,17 @@ export function DashboardPage() {
             <Card title={t("dashboard.keys")} value={formatNumber(keys.data?.keys.length ?? 0)} />
             <Card title={t("dashboard.projects")} value={formatNumber(projects.data?.projects.length ?? 0)} />
             {/* 本期花费：结算币金额在记账时已统一，按日期维度聚合可直接求和。 */}
-            <Card
-              title={t("dashboard.cost")}
-              value={formatNanosCompact(summary.data?.total_cost_platform_nanos ?? "0", summary.data?.platform_currency ?? "")}
-              valueTestId="dashboard-cost"
-            />
+            {costUnpriced ? (
+              <Link
+                to="/providers"
+                className="block rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                data-testid="dashboard-cost-config-link"
+              >
+                {costCard}
+              </Link>
+            ) : (
+              costCard
+            )}
           </div>
 
           <div className="rounded-xl border border-line bg-surface p-4">
@@ -219,13 +256,46 @@ export function DashboardPage() {
             <div className="h-64" data-testid="dashboard-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid, #e2e8f0)" />
-                  <XAxis dataKey="date" fontSize={12} tick={{ fill: "var(--slate-500)" }} />
-                  <YAxis fontSize={12} tick={{ fill: "var(--slate-500)" }} />
-                  <Tooltip />
+                  <CartesianGrid strokeDasharray="3 3" {...CHART_GRID} />
+                  <XAxis dataKey="date" fontSize={12} tick={CHART_AXIS_TICK} />
+                  <YAxis
+                    yAxisId="left"
+                    orientation="left"
+                    width={56}
+                    fontSize={12}
+                    tick={CHART_AXIS_TICK}
+                    tickFormatter={(value: number) => formatCompactNumber(value, lang)}
+                  />
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    width={56}
+                    fontSize={12}
+                    tick={CHART_AXIS_TICK}
+                    tickFormatter={(value: number) => formatCompactNumber(value, lang)}
+                  />
+                  <Tooltip
+                    contentStyle={CHART_TOOLTIP_STYLE}
+                    labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                    formatter={(value: unknown) => formatNumber(Number(value))}
+                  />
                   <Legend />
-                  <Line type="monotone" dataKey="requests" name={t("dashboard.requests")} stroke="var(--chart-requests, #2563eb)" dot={false} />
-                  <Line type="monotone" dataKey="tokens" name={t("dashboard.tokens")} stroke="var(--chart-tokens, #10b981)" dot={false} />
+                  <Line
+                    yAxisId="left"
+                    type="monotone"
+                    dataKey="requests"
+                    name={t("dashboard.requests")}
+                    dot={false}
+                    {...CHART_SERIES.requests}
+                  />
+                  <Line
+                    yAxisId="right"
+                    type="monotone"
+                    dataKey="tokens"
+                    name={t("dashboard.tokens")}
+                    dot={false}
+                    {...CHART_SERIES.tokens}
+                  />
                 </LineChart>
               </ResponsiveContainer>
             </div>

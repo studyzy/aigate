@@ -410,6 +410,7 @@ export function ServiceModelPage() {
     {
       key: "mode",
       header: t("model.mode"),
+      className: "whitespace-nowrap",
       render: (m) => {
         const key = modeLabelKey(m.mode);
         return (
@@ -422,6 +423,7 @@ export function ServiceModelPage() {
     {
       key: "strategy",
       header: t("serviceModels.strategy"),
+      className: "whitespace-nowrap",
       render: (m) => (
         <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
           {strategyTitle(t, m.routing_strategy)}
@@ -461,7 +463,7 @@ export function ServiceModelPage() {
     {
       key: "actions",
       header: "",
-      className: "text-right",
+      className: "whitespace-nowrap text-right",
       render: (m) => (
         <div className="flex justify-end gap-1">
           <Button variant="ghost" onClick={() => setRouting(m)} data-testid={"service-model-routing-" + m.id}>

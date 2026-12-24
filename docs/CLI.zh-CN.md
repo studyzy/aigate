@@ -330,7 +330,7 @@ cat credential.json | aigatectl credentials create --data -     # 或从 stdin �
 - `health` 对应 `GET /healthz`，不需要任何凭据；`version` 是本地命令，报告的是
   **aigatectl 二进制自身**，不发请求。
 - `build-info` 对应 `GET /version`，不需要凭据，原样打印**网关**的构建信息
-  （`version`、`commit`、`build_time`、`dirty`、`go_version`、`started_at`），
+  （`version`、`commit`、`build_time`、`dirty`、`go_version`、`started_at`、`features`），
   可直接 `aigatectl build-info | jq .commit`。`version --remote` 是它的别名：
   请求与 JSON 输出完全相同，只是先加一行标明本地二进制版本与所查询的网关地址，
   避免把两个二进制的版本混为一谈。这一行只在请求成功后写 stdout；网关不可达或返回

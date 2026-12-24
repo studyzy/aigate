@@ -54,12 +54,7 @@ export function GroupsPage() {
           columns={columns}
           rows={list.data?.user_groups ?? []}
           rowKey={(g) => g.id}
-          empty={
-            <EmptyState
-              title={t("group.emptyTitle")}
-              action={<Button onClick={() => setCreating(true)}>{t("group.new")}</Button>}
-            />
-          }
+          empty={<EmptyState title={t("group.emptyTitle")} />}
         />
       )}
 

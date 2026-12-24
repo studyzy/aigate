@@ -116,7 +116,7 @@ export function QuotaSummary({
       )}
 
       <div className="mt-4 border-t border-line pt-3">
-        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <div className="text-xs font-medium text-slate-500">
           {copy.rateLimitsTitle}
         </div>
         <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-700">

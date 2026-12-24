@@ -67,7 +67,7 @@ function SortableHeader({
       <button
         type="button"
         className={
-          "inline-flex items-center gap-1 font-medium uppercase tracking-wide " +
+          "inline-flex items-center gap-1 font-medium " +
           (active ? "text-slate-800" : "text-slate-500")
         }
         onClick={() => onSort(field)}
@@ -194,7 +194,7 @@ export function RankingTable({
     <div>
       <div className="overflow-x-auto rounded-xl border border-line bg-surface">
         <table className="min-w-full divide-y divide-line text-sm">
-          <thead className="bg-surface-muted text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+          <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
             <tr>
               <SortableHeader field="dimension" label={dimensionHeader} sort={sort} order={order} onSort={onSort} />
               <SortableHeader field="requests" label={t("usage.requests")} sort={sort} order={order} onSort={onSort} />
@@ -410,7 +410,7 @@ function RankingRowDetail({
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <div>
-        <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">{t("usage.dailyTrend")}</h3>
+        <h3 className="mb-2 text-xs font-medium text-slate-500">{t("usage.dailyTrend")}</h3>
         {detail.isError ? (
           <QueryError error={detail.error} onRetry={() => void detail.refetch()} />
         ) : detail.isLoading ? (
@@ -441,7 +441,7 @@ function RankingRowDetail({
         )}
       </div>
       <div>
-        <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">{t("usage.tokenComposition")}</h3>
+        <h3 className="mb-2 text-xs font-medium text-slate-500">{t("usage.tokenComposition")}</h3>
         <ul className="space-y-1 text-sm">
           {tokenParts.map((part) => (
             <li key={part.key} className="flex items-center justify-between gap-2">
@@ -454,7 +454,7 @@ function RankingRowDetail({
         </ul>
         {dimension === "endpoint" ? (
           <div className="mt-4">
-            <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+            <h3 className="mb-2 text-xs font-medium text-slate-500">
               {t("usage.statusComposition")}
             </h3>
             {status.isError ? (

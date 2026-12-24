@@ -8,6 +8,12 @@ body,
   height: 100%;
 }
 
+html,
+body {
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui,
+    -apple-system, "Segoe UI", sans-serif;
+}
+
 :root {
   color-scheme: light;
 

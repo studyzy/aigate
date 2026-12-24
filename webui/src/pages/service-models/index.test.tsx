@@ -2061,6 +2061,18 @@ describe("service model page", () => {
     expect(screen.getByTestId("service-model-mode-5").textContent).toBe("Embedding");
   });
 
+  it("keeps the model type and routing strategy headers and cells on one line", async () => {
+    renderPage();
+    await screen.findByText("GPT-4o");
+    expect(screen.getByRole("columnheader", { name: "Model type" }).className).toContain("whitespace-nowrap");
+    expect(screen.getByRole("columnheader", { name: "Routing strategy" }).className).toContain(
+      "whitespace-nowrap",
+    );
+    expect(screen.getByTestId("service-model-mode-5").closest("td")?.className).toContain("whitespace-nowrap");
+    expect(screen.getByText("Weighted shuffle").closest("td")?.className).toContain("whitespace-nowrap");
+    expect(screen.getByTestId("service-model-delete-5").closest("td")?.className).toContain("whitespace-nowrap");
+  });
+
   it("renders a dash and no fabricated mode when the API omits mode", async () => {
     renderPage();
     await screen.findByText("GPT-4o");
