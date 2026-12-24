@@ -156,3 +156,92 @@ func TestFallbackExhausted_AllFallbackCandidatesOpen(t *testing.T) {
 		t.Fatalf("primary calls = %d, want 2", got)
 	}
 }
+
+// TestFallbackExhausted_StreamingReturnsUpstreamError 覆盖各流式入口在单候选
+// fallback=on 时，上游 429/5xx 必须回写错误状态与非空错误体，不能变成空 200。
+func TestFallbackExhausted_StreamingReturnsUpstreamError(t *testing.T) {
+	const upstreamErr = `{"error":{"message":"primary down"}}`
+	const anthropicErr = `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`
+
+	assertErrorResponse := func(t *testing.T, resp *http.Response) {
+		t.Helper()
+		if resp.StatusCode < http.StatusBadRequest {
+			t.Fatalf("status = %d, want error status (body=%s)", resp.StatusCode, readBody(t, resp))
+		}
+		if body := strings.TrimSpace(readBody(t, resp)); body == "" {
+			t.Fatalf("status = %d returned empty body", resp.StatusCode)
+		}
+	}
+
+	t.Run("chat_openai", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusTooManyRequests, upstreamErr))
+		m := mustCreateProviderModel(t, e.store, withCompat(
+			newProviderModel("mock-a", e.upstream.URL),
+			compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postChat(t, token,
+			`{"model":"mock-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`, nil)
+		assertErrorResponse(t, resp)
+	})
+
+	t.Run("messages_chat_conversion", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusServiceUnavailable, upstreamErr))
+		m := mustCreateProviderModel(t, e.store, withCompat(
+			newProviderModel("mock-a", e.upstream.URL),
+			compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postMessagesBearer(t, token,
+			`{"model":"mock-a","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		assertErrorResponse(t, resp)
+	})
+
+	t.Run("messages_anthropic_passthrough", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusTooManyRequests, anthropicErr))
+		m := mustCreateProviderModel(t, e.store, withCompat(
+			newAnthropicProviderModel("mock-claude", e.upstream.URL),
+			compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postMessagesBearer(t, token,
+			`{"model":"mock-claude","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		assertErrorResponse(t, resp)
+	})
+
+	t.Run("responses_chat_conversion", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusServiceUnavailable, upstreamErr))
+		m := mustCreateProviderModel(t, e.store, withCompat(
+			newProviderModel("mock-a", e.upstream.URL),
+			compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postResponses(t, token, `{"model":"mock-a","input":"hi","stream":true}`)
+		assertErrorResponse(t, resp)
+	})
+
+	t.Run("responses_messages_route", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusServiceUnavailable, anthropicErr))
+		m := mustCreateProviderModel(t, e.store, withCompat(
+			newAnthropicProviderModel("mock-claude", e.upstream.URL),
+			compatJSON(t, model.CompatOptions{
+				Fallback:       model.FallbackOn,
+				ResponsesRoute: model.ResponsesRouteMessages,
+			})))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postResponses(t, token, `{"model":"mock-claude","input":"hi","stream":true}`)
+		assertErrorResponse(t, resp)
+	})
+
+	t.Run("responses_passthrough", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusServiceUnavailable, upstreamErr))
+		m := mustCreateProviderModel(t, e.store, withCompat(
+			newResponsesProviderModel("mock-responses", e.upstream.URL),
+			compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+		resp := e.postResponses(t, token, `{"model":"mock-responses","input":"hi","stream":true}`)
+		assertErrorResponse(t, resp)
+	})
+}

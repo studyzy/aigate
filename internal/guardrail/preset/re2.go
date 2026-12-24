@@ -612,8 +612,12 @@ func isWordRuneAfter(text string, pos int) bool {
 }
 
 // isWordRune 对应 Python 的 \w：Unicode 字母、数字、下划线。
+// ASCII 分支直接复用 isASCIIWordByte，与 nextWordBoundary 的快路径共用同一份判定。
 func isWordRune(r rune) bool {
-	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+	if r < utf8.RuneSelf {
+		return isASCIIWordByte(byte(r))
+	}
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 // mergeSpans 按起点排序并合并重叠或相接的区间，返回新切片。

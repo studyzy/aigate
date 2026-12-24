@@ -238,8 +238,9 @@ func (s *StoreSource) Rate(ctx context.Context, from, to string) ([]DatedRate, e
 // 否则按请求区间重新加载——引擎每笔只取记账时刻前 48 小时的窗口，
 // 包不住时重载即可，不必扩表也不必按年切分。
 func (s *StoreSource) Calendar(ctx context.Context, from, to time.Time) (Calendar, error) {
+	now := s.clock()
 	s.mu.RLock()
-	if fresh(s.cal, s.clock()) && !from.Before(s.calFrom) && !to.After(s.calTo) {
+	if fresh(s.cal, now) && !from.Before(s.calFrom) && !to.After(s.calTo) {
 		cal := s.cal.value
 		s.mu.RUnlock()
 		return cal, nil

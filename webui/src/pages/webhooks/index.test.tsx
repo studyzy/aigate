@@ -83,15 +83,20 @@ describe("WebhooksPage", () => {
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "renamed" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(api).toHaveBeenCalledWith("/admin/webhooks/7", {
-        method: "PUT",
-        body: JSON.stringify({ name: "renamed", url: maskedWebhook.url, event_types: ["request.completed"], enabled: true }),
-      });
-    });
+    await waitFor(() =>
+      expect(vi.mocked(api).mock.calls.some(([path, init]) => path === "/admin/webhooks/7" && init?.method === "PUT")).toBe(
+        true,
+      ),
+    );
     const putCall = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/webhooks/7" && init?.method === "PUT");
     expect(putCall).toBeTruthy();
-    const sent = JSON.parse(String(putCall![1]!.body)) as Record<string, unknown>;
+    const sent = JSON.parse(String(putCall?.[1]?.body ?? "{}")) as Record<string, unknown>;
+    expect(sent).toMatchObject({
+      name: "renamed",
+      url: maskedWebhook.url,
+      event_types: ["request.completed"],
+      enabled: true,
+    });
     expect("secret" in sent).toBe(false);
   });
 
@@ -104,17 +109,19 @@ describe("WebhooksPage", () => {
     fireEvent.change(within(dialog).getByTestId("webhook-secret"), { target: { value: "whsec_new" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(api).toHaveBeenCalledWith("/admin/webhooks/7", {
-        method: "PUT",
-        body: JSON.stringify({
-          name: maskedWebhook.name,
-          url: maskedWebhook.url,
-          event_types: ["request.completed"],
-          enabled: true,
-          secret: "whsec_new",
-        }),
-      });
+    await waitFor(() =>
+      expect(vi.mocked(api).mock.calls.some(([path, init]) => path === "/admin/webhooks/7" && init?.method === "PUT")).toBe(
+        true,
+      ),
+    );
+    const putCall = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/webhooks/7" && init?.method === "PUT");
+    const sent = JSON.parse(String(putCall?.[1]?.body ?? "{}")) as Record<string, unknown>;
+    expect(sent).toMatchObject({
+      name: maskedWebhook.name,
+      url: maskedWebhook.url,
+      event_types: ["request.completed"],
+      enabled: true,
+      secret: "whsec_new",
     });
   });
 });

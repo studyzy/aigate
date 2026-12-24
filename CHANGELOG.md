@@ -200,6 +200,17 @@ payloads are ignored, so existing callers keep working), from the import contrac
   rejections name the limiting tier (`Org` / `Group` / `User` / `Key`), and concurrency
   rejections return `Max parallel requests exceeded`.
 
+### Fixed
+
+- **Exhausted fallback now returns the upstream error instead of an empty `200`.** With
+  `fallback` enabled but no further candidate available (single candidate, or every later
+  candidate has an open breaker), `/v1/chat/completions`, `/v1/messages` and `/v1/responses`
+  write the error status and body on both streaming and non-streaming paths. Also fixed:
+  editing a webhook without entering a new secret preserves the existing signing secret;
+  guardrail regex boundary scanning is iterative so long inputs cannot overflow the stack;
+  billing price/currency/calendar caches expire after a finite TTL so multi-replica updates
+  converge; switching a guardrail binding's scope clears its stale `target_id`.
+
 
 ## [0.3.0] - 2026-12-21
 

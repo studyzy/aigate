@@ -405,6 +405,48 @@ func TestStoreSource_CacheExpiresAfterTTL(t *testing.T) {
 	}
 }
 
+// 短 TTL 与 ttl<=0 的收敛语义：TTL 内命中本地缓存，过期后重读；非正 TTL 写入即过期，
+// 等价于不缓存，每次读取都能看到其它进程刚写入的值。
+func TestStoreSource_ShortTTLAndNonPositiveTTL(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	m := &model.AIModel{ModelType: model.AIModelKindUp, ModelID: "m", URL: "https://x", Currency: "CNY"}
+	if err := store.CreateProviderModel(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	setCurrency := func(cur string) {
+		t.Helper()
+		if _, err := store.UpdateProviderModel(ctx, m.ID, map[string]any{"currency": cur}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	short := billing.NewStoreSource(store, billing.WithStoreSourceClock(clock), billing.WithStoreSourceTTL(time.Second))
+	if mi, err := short.Model(ctx, m.ID); err != nil || mi.Currency != "CNY" {
+		t.Fatalf("short TTL initial model = %+v err=%v", mi, err)
+	}
+	setCurrency("USD")
+	now = now.Add(500 * time.Millisecond)
+	if mi, err := short.Model(ctx, m.ID); err != nil || mi.Currency != "CNY" {
+		t.Fatalf("short TTL within cache model = %+v err=%v, want CNY", mi, err)
+	}
+	now = now.Add(time.Second)
+	if mi, err := short.Model(ctx, m.ID); err != nil || mi.Currency != "USD" {
+		t.Fatalf("short TTL after expiry model = %+v err=%v, want USD", mi, err)
+	}
+
+	zero := billing.NewStoreSource(store, billing.WithStoreSourceClock(clock), billing.WithStoreSourceTTL(0))
+	if mi, err := zero.Model(ctx, m.ID); err != nil || mi.Currency != "USD" {
+		t.Fatalf("zero TTL initial model = %v err=%v", mi, err)
+	}
+	setCurrency("CNY")
+	if mi, err := zero.Model(ctx, m.ID); err != nil || mi.Currency != "CNY" {
+		t.Fatalf("zero TTL after write model = %+v err=%v, want CNY (must not cache)", mi, err)
+	}
+}
+
 // 负例：模型不存在必须返回错误且不写缓存；`peak_hours` 非法时回落零值调度，
 // 运行期由 IsPeak 判为不可评估，引擎据此 fail-closed 取峰价。
 func TestStoreSource_MissingModelAndBrokenSchedule(t *testing.T) {

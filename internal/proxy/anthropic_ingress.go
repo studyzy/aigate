@@ -678,8 +678,11 @@ func (h *Handler) forwardAnthropicWithFallback(
 			abortGuardrailSink(w, outcome.err)
 			writeAnthropicError(w, http.StatusBadGateway, kindAPIError, msgUpstreamConnect)
 		} else if outcome.failure != nil && !outcome.committed {
-			// 防御路径：尝试函数理论上已在无法 fallback 时自行回写；
-			// 若仍走到这里，也必须把上游失败回写客户端，绝不静默返回空 200。
+			// 防御路径：各尝试函数只在 retryable 且 canFallback 时返回未 committed 的
+			// failure（此时已在上面的 shouldFallback 分支 continue），其余失败都带 err
+			// 或已自行回写，所以本分支在现有实现下不可达。保留它兜底：将来若新增的
+			// 尝试函数漏写回错误，也要拒绝空 200，而不是把失败伪装成成功。
+			abortGuardrailSink(w, outcome.failure.err)
 			status := outcome.failure.status
 			if status == 0 {
 				status = http.StatusBadGateway

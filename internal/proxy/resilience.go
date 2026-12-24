@@ -379,7 +379,9 @@ func (h *Handler) resolveFallbacks(
 type attemptOutcome struct {
 	// committed 表示已经向客户端写出过字节（此后**绝不能**换模型）。
 	committed bool
-	// failure 非 nil 表示这次尝试失败（可 fallback）。
+	// failure 非 nil 表示这次尝试记为失败，用于熔断计数；是否可 fallback 由
+	// shouldFallback 结合 committed 与 failure.retryable 判定（已写出字节或
+	// 不可重试的失败只计数，不换模型）。
 	failure *upstreamFailure
 	// err 是要回写给调用方的错误（已经确认不可 fallback 时）。
 	err error
@@ -392,6 +394,9 @@ func (o attemptOutcome) shouldFallback() bool {
 
 // nextFallbackTarget 返回链上下一个放行的目标（跳过熔断打开的模型）。
 //
+// 纯查询：不写日志、不标记 tried，供「是否还有可尝试目标」的判断复用；
+// 真正选中/跳过候选时的告警由 nextAttemptTarget 负责，避免同一次检查重复告警。
+//
 // 返回 nil 表示链已用尽：调用方应把最后一次失败原样回写给客户端。
 func (h *Handler) nextFallbackTarget(chain fallbackChain, tried map[uint]bool) *model.Resolved {
 	for _, target := range chain.targets {
@@ -399,8 +404,6 @@ func (h *Handler) nextFallbackTarget(chain fallbackChain, tried map[uint]bool) *
 			continue
 		}
 		if !h.modelBreakers.Allow(target.ProviderModelID) {
-			slog.Warn("skipping fallback target with open breaker",
-				"provider_model_id", target.ProviderModelID, "model", target.ModelID)
 			continue
 		}
 		return target

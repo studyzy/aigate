@@ -140,12 +140,17 @@ function WebhookDrawer({ webhook, onClose }: { webhook: Webhook | null; onClose:
         <Field label={t("webhook.url")}>
           <Input value={url} onChange={(e) => setUrl(e.target.value)} />
         </Field>
-        <Field label={t("webhook.secret")} hint={webhook ? t("webhook.secretEditHint") : undefined}>
+        <Field
+          label={t("webhook.secret")}
+          hint={webhook ? t("webhook.secretEditHint") : undefined}
+          hintId={webhook ? "webhook-secret-hint" : undefined}
+        >
           <Input
             type="password"
             value={secret}
             onChange={(e) => setSecret(e.target.value)}
             data-testid="webhook-secret"
+            aria-describedby={webhook ? "webhook-secret-hint" : undefined}
           />
         </Field>
         <div>

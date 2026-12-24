@@ -292,6 +292,23 @@ describe("guardrail form helpers", () => {
     expect(config.header_secrets).toEqual({ Authorization: "api_key" }); // 真实凭据键名，非掩码
   });
 
+  it("disables Save after switching binding scope clears its target", async () => {
+    const guardrail: Guardrail = {
+      ...HTTP_GUARDRAIL,
+      bindings: [{ id: 1, guardrail_id: 7, scope: "key", target_id: 5, enabled: true, created_at: "" }],
+    };
+    renderPage(<GuardrailForm guardrail={guardrail} onClose={() => {}} />);
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/admin/guardrails/kinds"));
+
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(screen.getByTestId("binding-scope-0"), { target: { value: "model" } });
+
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true),
+    );
+    expect(screen.getAllByText("Pick a target for model/key bindings.").length).toBeGreaterThan(0);
+  });
+
   it("uses each Kind's Validate action set for rules, not capability.actions", async () => {
     expect(KEYWORD_RULE_ACTIONS).toEqual(["block", "mask", "log", "tokenize"]);
     expect(DECISION_CHECK_ACTIONS).toEqual(["block", "log"]);
