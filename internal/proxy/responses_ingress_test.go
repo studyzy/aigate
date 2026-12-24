@@ -907,7 +907,8 @@ func TestResponsesIngress_StreamingWithoutDeltas_stillCompletes(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	stream := readBody(t, resp)
 
-	if strings.Contains(stream, "502") || strings.Contains(stream, "failed to connect") {
+	// 不能直接匹配 "502"：随机 response id 与 created_at 都可能恰好包含这三个数字。
+	if strings.Contains(stream, "failed to connect") {
 		t.Fatalf("upstream 2xx must not fall back to 502, got:\n%s", stream)
 	}
 	types := sseEventTypes(t, stream)
