@@ -469,7 +469,7 @@ func (r *importRun) importUsers(items []importUser) {
 			role = model.RoleUser
 		}
 		if !validRole(role) {
-			r.record(importKindUser, name, importActionError, "role must be admin or user")
+			r.record(importKindUser, name, importActionError, invalidRoleMessage)
 			continue
 		}
 		groupID, ok := r.resolveGroup(item.Group)

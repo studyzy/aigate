@@ -13,7 +13,8 @@
 
 // Package admin 实现网关管理面 API（`/admin/*`）：模型、密钥、用户、分组、用量与全局设置的读写。
 //
-// 全部管理面路由统一经 auth.RequireAdmin 鉴权（仅 role=admin 的访问 token 可通过）；
+// 管理面全局路由统一经 auth.RequireAdmin 鉴权（仅 role=admin 的访问 token 可通过）；
+// 部门作用域路由经 registerScoped 装配（admin 与 group_admin 可进入，handler 入口再按部门作用域校验目标）；
 // 用户面（internal/userapi）复用 auth.RequireUser + auth.UserFromContext。
 // handler 只做协议编解码、鉴权编排与参数校验，业务与持久化下沉到 model 包
 // （本包不直接访问数据库/不 import gorm）。
@@ -206,4 +207,11 @@ func Register(
 	m.HandleFunc("DELETE /admin/agent-context/policies/{id}", handleDeleteAgentContextPolicy(store, agentCtx))
 
 	mux.Handle("/admin/", auth.RequireAdmin(store, withAudit(store, m)))
+}
+
+// registerScoped 注册受部门作用域约束的管理面路由：
+// 外层允许 admin 与 group_admin，内层把解析后的作用域注入请求 context，
+// 供 handler 经 scopeFromRequest 读取并校验目标是否在作用域内。
+func registerScoped(mux *http.ServeMux, store *model.Store, pattern string, next http.HandlerFunc) {
+	mux.Handle(pattern, auth.RequireAdminOrGroupAdmin(store, withAudit(store, scopedHandler(store, next))))
 }

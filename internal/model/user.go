@@ -23,8 +23,9 @@ import (
 
 // 用户角色。
 const (
-	RoleAdmin = "admin"
-	RoleUser  = "user"
+	RoleAdmin      = "admin"
+	RoleGroupAdmin = "group_admin"
+	RoleUser       = "user"
 )
 
 // 用户类型：普通用户与项目。
@@ -33,7 +34,7 @@ const (
 	UserTypeProject = "project"
 )
 
-// User 网关用户：管理员（role=admin）与普通用户（role=user）。
+// User 网关用户：系统管理员（role=admin）、部门管理员（role=group_admin）与普通用户（role=user）。
 // 认证长期为 Bearer token（纯 API 服务，无登录页）：token 只存哈希。
 type User struct {
 	ID                  uint           `gorm:"primaryKey"`

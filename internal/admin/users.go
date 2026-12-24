@@ -76,7 +76,7 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			role = model.RoleUser
 		}
 		if !validRole(role) {
-			httpx.WriteError(w, http.StatusBadRequest, "role must be admin or user")
+			httpx.WriteError(w, http.StatusBadRequest, invalidRoleMessage)
 			return
 		}
 		if req.Type != "" && req.Type != model.UserTypeUser {
@@ -175,7 +175,7 @@ func handleUpdateUser(store *model.Store) http.HandlerFunc {
 			return
 		}
 		if req.Role != nil && !validRole(*req.Role) {
-			httpx.WriteError(w, http.StatusBadRequest, "role must be admin or user")
+			httpx.WriteError(w, http.StatusBadRequest, invalidRoleMessage)
 			return
 		}
 		before, err := store.GetUserByID(r.Context(), id)
@@ -348,9 +348,12 @@ func toUserResponse(u *model.User) userResponse {
 	}
 }
 
+// invalidRoleMessage 是角色取值校验失败的统一对外文案（新建、更新与导入共用）。
+const invalidRoleMessage = "role must be admin, group_admin or user"
+
 // validRole 校验用户角色取值。
 func validRole(role string) bool {
-	return role == model.RoleAdmin || role == model.RoleUser
+	return role == model.RoleAdmin || role == model.RoleGroupAdmin || role == model.RoleUser
 }
 
 // userCreateAuditChanges 描述新建用户的初始可配置字段（Before 恒为 nil）。

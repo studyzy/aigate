@@ -17,7 +17,9 @@
 // 鉴权语义：
 //   - token 缺失/非法/用户不存在/用户被禁用 → 401；
 //   - 角色不在允许集合内 → 403；
-//   - admin 与 user 角色的用户面访问均放行（RequireUser），管理面仅 admin（RequireAdmin）。
+//   - admin、group_admin 与 user 角色的用户面访问均放行（RequireUser）；
+//   - 管理面全局路由仅 admin（RequireAdmin），部门作用域路由允许 admin 与 group_admin
+//     （RequireAdminOrGroupAdmin，由 handler 入口再校验部门作用域）。
 package auth
 
 import (
@@ -45,9 +47,15 @@ func RequireAdmin(store *model.Store, next http.Handler) http.Handler {
 	return requireRole(store, next, model.RoleAdmin)
 }
 
-// RequireUser 校验用户面访问：token 缺失/非法/用户不存在/用户被禁用 → 401；admin 与 user 角色均可通过。
+// RequireAdminOrGroupAdmin 校验部门作用域管理接口的访问：鉴权失败 → 401，角色非 admin/group_admin → 403。
+func RequireAdminOrGroupAdmin(store *model.Store, next http.Handler) http.Handler {
+	return requireRole(store, next, model.RoleAdmin, model.RoleGroupAdmin)
+}
+
+// RequireUser 校验用户面访问：token 缺失/非法/用户不存在/用户被禁用 → 401；
+// admin、group_admin 与 user 角色均可通过。
 func RequireUser(store *model.Store, next http.Handler) http.Handler {
-	return requireRole(store, next, model.RoleAdmin, model.RoleUser)
+	return requireRole(store, next, model.RoleAdmin, model.RoleGroupAdmin, model.RoleUser)
 }
 
 // UserFromContext 取出经鉴权中间件注入的当前用户。
