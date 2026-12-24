@@ -40,6 +40,11 @@ func assertJSONEqual(t *testing.T, body map[string]any, want string) {
 	}
 }
 
+func assertJSONString(t *testing.T, body map[string]any, want string) {
+	t.Helper()
+	assertJSONEqual(t, body, want)
+}
+
 func TestFilterChatDisabledToolsAndHistory(t *testing.T) {
 	body := map[string]any{
 		"tools": []any{
@@ -61,7 +66,7 @@ func TestFilterChatDisabledToolsAndHistory(t *testing.T) {
 				map[string]any{"id": "c2", "type": "function", "function": map[string]any{"name": "keep"}},
 			}},
 			map[string]any{"role": "tool", "tool_call_id": "c1", "content": "drop result"},
-			map[string]any{"role": "tool", "tool_call_id": "c2", "content": "result <skill_content name=\"alpha\">secret</skill_content>"},
+			map[string]any{"role": "tool", "tool_call_id": "c2", "content": "result keep"},
 			map[string]any{"role": "assistant", "content": "", "tool_calls": []any{
 				map[string]any{"id": "c3", "type": "function", "function": map[string]any{"name": "keep"}},
 			}},
@@ -85,7 +90,7 @@ func TestFilterChatDisabledToolsAndHistory(t *testing.T) {
 			{"role": "system", "content": "sys  keep"},
 			{"role": "user", "content": "hello\n<available_skills>\n- `+"`beta`"+`: desc\n</available_skills>"},
 			{"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "keep"}}]},
-			{"role": "tool", "tool_call_id": "c2", "content": "result "}
+			{"role": "tool", "tool_call_id": "c2", "content": "result keep"}
 		]
 	}`)
 }
@@ -264,7 +269,7 @@ func TestFilterResponsesToolsAndHistory(t *testing.T) {
 			map[string]any{"type": "function_call", "call_id": "c1", "namespace": "mcp__workchat", "name": "thread_list", "arguments": "{}"},
 			map[string]any{"type": "function_call_output", "call_id": "c1", "output": "out1"},
 			map[string]any{"type": "function_call", "call_id": "c2", "name": "plain", "arguments": "{}"},
-			map[string]any{"type": "function_call_output", "call_id": "c2", "output": "only <skill_content name=\"alpha\">secret</skill_content>"},
+			map[string]any{"type": "function_call_output", "call_id": "c2", "output": "only keep"},
 			map[string]any{"type": "function_call", "call_id": "c4", "name": "plain", "arguments": "{}"},
 			map[string]any{"type": "function_call_output", "call_id": "c4", "output": "<skill_content name=\"alpha\">secret</skill_content>"},
 			map[string]any{"type": "function_call", "call_id": "c5", "name": "exec", "arguments": "{}"},
@@ -306,7 +311,7 @@ func TestFilterResponsesToolsAndHistory(t *testing.T) {
 				{"type": "input_image", "image_url": "x"}
 			]},
 			{"type": "function_call", "call_id": "c2", "name": "plain", "arguments": "{}"},
-			{"type": "function_call_output", "call_id": "c2", "output": "only "},
+			{"type": "function_call_output", "call_id": "c2", "output": "only keep"},
 			{"type": "custom_tool_call", "call_id": "c6", "name": "plain", "input": "patch"},
 			{"type": "custom_tool_call_output", "call_id": "c6", "output": "ok"},
 			{"type": "function_call", "call_id": "c8", "namespace": "mcp__keep", "name": "x", "arguments": "{}"},
@@ -415,4 +420,95 @@ func TestRewriteRequestAppliesPromptThenFilters(t *testing.T) {
 	if got := marshalBody(t, unchanged); got != before {
 		t.Fatalf("body = %s, want unchanged %s", got, before)
 	}
+}
+
+func TestFilterSkillBlockInToolOutputRemovesPair(t *testing.T) {
+	t.Run("chat tool", func(t *testing.T) {
+		body := map[string]any{"messages": []any{
+			map[string]any{"role": "assistant", "content": "", "tool_calls": []any{
+				map[string]any{"id": "c_skill", "type": "function", "function": map[string]any{"name": "read_file"}},
+				map[string]any{"id": "c_keep", "type": "function", "function": map[string]any{"name": "keep"}},
+			}},
+			map[string]any{"role": "tool", "tool_call_id": "c_skill", "content": "before <skill_content name=\"alpha\">SECRET</skill_content> after"},
+			map[string]any{"role": "tool", "tool_call_id": "c_keep", "content": "keep"},
+		}}
+		cfg := agentcontext.Config{Skills: &agentcontext.SkillsConfig{Disabled: []string{"alpha"}}}
+		if !agentcontext.RewriteRequest(agentcontext.RouteChat, body, cfg) {
+			t.Fatal("RewriteRequest = false, want true")
+		}
+		assertJSONString(t, body, `{
+			"messages": [
+				{"role":"assistant","content":"","tool_calls":[{"id":"c_keep","type":"function","function":{"name":"keep"}}]},
+				{"role":"tool","tool_call_id":"c_keep","content":"keep"}
+			]
+		}`)
+	})
+
+	t.Run("chat legacy function", func(t *testing.T) {
+		body := map[string]any{"messages": []any{
+			map[string]any{"role": "assistant", "function_call": map[string]any{"name": "read_file", "arguments": "{}"}},
+			map[string]any{"role": "function", "name": "read_file", "content": "before <skill_content name=\"alpha\">SECRET</skill_content> after"},
+		}}
+		cfg := agentcontext.Config{Skills: &agentcontext.SkillsConfig{Disabled: []string{"alpha"}}}
+		if !agentcontext.RewriteRequest(agentcontext.RouteChat, body, cfg) {
+			t.Fatal("RewriteRequest = false, want true")
+		}
+		assertJSONString(t, body, `{"messages":[]}`)
+	})
+
+	t.Run("anthropic tool_result", func(t *testing.T) {
+		body := map[string]any{"messages": []any{
+			map[string]any{"role": "assistant", "content": []any{
+				map[string]any{"type": "text", "text": "thinking"},
+				map[string]any{"type": "tool_use", "id": "u_skill", "name": "read_file", "input": map[string]any{}},
+				map[string]any{"type": "tool_use", "id": "u_keep", "name": "keep", "input": map[string]any{}},
+			}},
+			map[string]any{"role": "user", "content": []any{
+				map[string]any{"type": "tool_result", "tool_use_id": "u_skill", "content": "before <skill_content name=\"alpha\">SECRET</skill_content> after"},
+				map[string]any{"type": "tool_result", "tool_use_id": "u_keep", "content": "keep"},
+			}},
+		}}
+		cfg := agentcontext.Config{Skills: &agentcontext.SkillsConfig{Disabled: []string{"alpha"}}}
+		if !agentcontext.RewriteRequest(agentcontext.RouteAnthropic, body, cfg) {
+			t.Fatal("RewriteRequest = false, want true")
+		}
+		assertJSONString(t, body, `{
+			"messages": [
+				{"role":"assistant","content":[
+					{"type":"text","text":"thinking"},
+					{"type":"tool_use","id":"u_keep","name":"keep","input":{}}
+				]},
+				{"role":"user","content":[
+					{"type":"tool_result","tool_use_id":"u_keep","content":"keep"}
+				]}
+			]
+		}`)
+	})
+
+	t.Run("responses function and custom output", func(t *testing.T) {
+		body := map[string]any{
+			"instructions": "be helpful",
+			"input": []any{
+				map[string]any{"type": "message", "role": "user", "content": "hello"},
+				map[string]any{"type": "function_call", "call_id": "call_skill", "name": "read_file", "arguments": "{}"},
+				map[string]any{"type": "function_call_output", "call_id": "call_skill", "output": "before <skill_content name=\"alpha\">SECRET</skill_content> after"},
+				map[string]any{"type": "custom_tool_call", "call_id": "call_custom", "name": "patch", "input": "x"},
+				map[string]any{"type": "custom_tool_call_output", "call_id": "call_custom", "output": "before <skill_content name=\"alpha\">SECRET</skill_content> after"},
+				map[string]any{"type": "function_call", "call_id": "call_keep", "name": "keep", "arguments": "{}"},
+				map[string]any{"type": "function_call_output", "call_id": "call_keep", "output": "keep"},
+			},
+		}
+		cfg := agentcontext.Config{Skills: &agentcontext.SkillsConfig{Disabled: []string{"alpha"}}}
+		if !agentcontext.RewriteRequest(agentcontext.RouteResponses, body, cfg) {
+			t.Fatal("RewriteRequest = false, want true")
+		}
+		assertJSONString(t, body, `{
+			"instructions":"be helpful",
+			"input":[
+				{"type":"message","role":"user","content":"hello"},
+				{"type":"function_call","call_id":"call_keep","name":"keep","arguments":"{}"},
+				{"type":"function_call_output","call_id":"call_keep","output":"keep"}
+			]
+		}`)
+	})
 }

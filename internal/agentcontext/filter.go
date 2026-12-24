@@ -156,36 +156,44 @@ func stringField(m map[string]any, key string) string {
 	return v
 }
 
-// stripSkillContent 清理字符串或内容块数组中的 skill 标记；返回新值与是否发生变化。
-func stripSkillContent(content any, skills map[string]struct{}) (any, bool) {
+// stripSkillContent 清理字符串或内容块数组中的 skill 标记；返回新值、是否变化
+// 以及是否删除了禁用的 <skill_content> 内容块。
+func stripSkillContent(content any, skills map[string]struct{}) (any, bool, bool) {
 	if len(skills) == 0 {
-		return content, false
+		return content, false, false
 	}
 	switch v := content.(type) {
 	case string:
-		next, changed := stripSkillMarkup(v, skills)
-		if !changed {
-			return content, false
+		scan := scanSkillMarkup(v, skills)
+		warnMalformedSkillMarkup(scan.malformed)
+		if !scan.changed {
+			return content, false, false
 		}
-		return next, true
+		return scan.text, true, scan.removedSkillContent
 	case []any:
-		next, changed := stripSkillBlocks(v, skills)
+		next, changed, removedSkillContent, malformed := scanSkillBlocks(v, skills)
+		warnMalformedSkillMarkup(malformed)
 		if !changed {
-			return content, false
+			return content, false, false
 		}
-		return next, true
+		return next, true, removedSkillContent
 	default:
-		return content, false
+		return content, false, false
 	}
 }
 
 // stripSkillBlocks 清理内容块数组中带 text 字段的文本块，并移除清理后为空的块。
 func stripSkillBlocks(blocks []any, skills map[string]struct{}) ([]any, bool) {
+	kept, changed, _, malformed := scanSkillBlocks(blocks, skills)
+	warnMalformedSkillMarkup(malformed)
+	return kept, changed
+}
+
+func scanSkillBlocks(blocks []any, skills map[string]struct{}) (kept []any, changed, removedSkillContent bool, malformed int) {
 	if len(skills) == 0 {
-		return blocks, false
+		return blocks, false, false, 0
 	}
-	kept := make([]any, 0, len(blocks))
-	changed := false
+	kept = make([]any, 0, len(blocks))
 	for _, raw := range blocks {
 		block, ok := raw.(map[string]any)
 		if !ok {
@@ -197,22 +205,26 @@ func stripSkillBlocks(blocks []any, skills map[string]struct{}) ([]any, bool) {
 			kept = append(kept, raw)
 			continue
 		}
-		next, blockChanged := stripSkillMarkup(text, skills)
-		if !blockChanged {
+		scan := scanSkillMarkup(text, skills)
+		malformed += scan.malformed
+		if !scan.changed {
 			kept = append(kept, raw)
 			continue
 		}
 		changed = true
-		if strings.TrimSpace(next) == "" {
+		if scan.removedSkillContent {
+			removedSkillContent = true
+		}
+		if strings.TrimSpace(scan.text) == "" {
 			continue
 		}
-		block["text"] = next
+		block["text"] = scan.text
 		kept = append(kept, raw)
 	}
 	if !changed {
-		return blocks, false
+		return blocks, false, false, malformed
 	}
-	return kept, true
+	return kept, true, removedSkillContent, malformed
 }
 
 func contentValueEmpty(content any) bool {
@@ -331,6 +343,7 @@ func chatToolCallName(call map[string]any) string {
 func filterChatMessages(messages []any, f disabledFilter) ([]any, bool) {
 	changed := false
 	contentEmptied := make([]bool, len(messages))
+	dropContent := make([]bool, len(messages))
 	callDropped := make([]bool, len(messages))
 	emptiedIDs := make(map[string]struct{})
 	emptiedFunctions := make(map[string]struct{})
@@ -344,17 +357,25 @@ func filterChatMessages(messages []any, f disabledFilter) ([]any, bool) {
 		if !exists {
 			continue
 		}
-		next, contentChanged := stripSkillContent(content, f.skills)
+		next, contentChanged, removedSkillBlock := stripSkillContent(content, f.skills)
 		if !contentChanged {
 			continue
 		}
 		msg["content"] = next
 		changed = true
-		if !contentValueEmpty(next) {
+		empty := contentValueEmpty(next)
+		if empty {
+			contentEmptied[i] = true
+		}
+		role := stringField(msg, "role")
+		if role != "tool" && role != "function" {
 			continue
 		}
-		contentEmptied[i] = true
-		switch stringField(msg, "role") {
+		if !removedSkillBlock && !empty {
+			continue
+		}
+		dropContent[i] = true
+		switch role {
 		case "tool":
 			if id := stringField(msg, "tool_call_id"); id != "" {
 				emptiedIDs[id] = struct{}{}
@@ -430,6 +451,10 @@ func filterChatMessages(messages []any, f disabledFilter) ([]any, bool) {
 			continue
 		}
 		role := stringField(msg, "role")
+		if (role == "tool" || role == "function") && dropContent[i] {
+			changed = true
+			continue
+		}
 		if role == "tool" {
 			if id := stringField(msg, "tool_call_id"); id != "" {
 				if _, drop := emptiedIDs[id]; drop {
@@ -655,9 +680,9 @@ func filterAnthropicMessages(messages []any, f disabledFilter, disabledUseIDs, e
 					}
 				}
 				if rawContent, exists := block["content"]; exists {
-					if next, ch := stripSkillContent(rawContent, f.skills); ch {
+					if next, ch, removedSkillBlock := stripSkillContent(rawContent, f.skills); ch {
 						msgChanged = true
-						if contentValueEmpty(next) {
+						if removedSkillBlock || contentValueEmpty(next) {
 							if id := stringField(block, "tool_use_id"); id != "" {
 								emptiedUseIDs[id] = struct{}{}
 							}
@@ -837,7 +862,7 @@ func filterResponsesInput(items []any, f disabledFilter) ([]any, bool) {
 			if !exists {
 				continue
 			}
-			next, contentChanged := stripSkillContent(content, f.skills)
+			next, contentChanged, _ := stripSkillContent(content, f.skills)
 			if !contentChanged {
 				continue
 			}
@@ -861,12 +886,12 @@ func filterResponsesInput(items []any, f disabledFilter) ([]any, bool) {
 			if !exists {
 				continue
 			}
-			next, outputChanged := stripSkillContent(output, f.skills)
+			next, outputChanged, removedSkillBlock := stripSkillContent(output, f.skills)
 			if !outputChanged {
 				continue
 			}
 			changed = true
-			if contentValueEmpty(next) {
+			if removedSkillBlock || contentValueEmpty(next) {
 				drop[i] = true
 				if id := stringField(item, "call_id"); id != "" {
 					droppedCalls[id] = struct{}{}

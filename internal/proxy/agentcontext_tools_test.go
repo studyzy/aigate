@@ -119,8 +119,8 @@ func TestAgentContextToolsChatFiltersDisabledContext(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 
 	body := string(e.rec.RawBody())
-	assertAgentToolsContains(t, body, "keep_tool", "call_keep", "keep output", "beta-skill", "base ")
-	assertAgentToolsNotContains(t, body, "exec_tool", "workchat", "alpha-skill", "ALPHA_SECRET", "SECRET2", "call_exec", "call_mcp", "mcp output")
+	assertAgentToolsContains(t, body, "keep_tool", "beta-skill", "base ")
+	assertAgentToolsNotContains(t, body, "exec_tool", "workchat", "alpha-skill", "ALPHA_SECRET", "SECRET2", "call_exec", "call_keep", "keep output", "call_mcp", "mcp output")
 }
 
 // TestAgentContextToolsAnthropicFiltersDisabledContext 断言 Anthropic 入口裁剪
@@ -148,8 +148,8 @@ func TestAgentContextToolsAnthropicFiltersDisabledContext(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 
 	body := string(e.rec.RawBody())
-	assertAgentToolsContains(t, body, "keep_tool", "use_keep", "keep output", "beta-skill", "base ")
-	assertAgentToolsNotContains(t, body, "exec_tool", "workchat", "alpha-skill", "ALPHA_SECRET", "SECRET2", "use_exec")
+	assertAgentToolsContains(t, body, "keep_tool", "beta-skill", "base ")
+	assertAgentToolsNotContains(t, body, "exec_tool", "workchat", "alpha-skill", "ALPHA_SECRET", "SECRET2", "use_exec", "use_keep", "keep output")
 }
 
 // TestAgentContextToolsResponsesFiltersDisabledContext 断言 Responses 入口裁剪
@@ -418,8 +418,8 @@ func TestAgentContextToolsResponsesSnapshotNoMatchingPolicy(t *testing.T) {
 			const inputJSON = `[{"role":"user","content":"hello"},` +
 				`{"type":"function_call","call_id":"call_exec","name":"exec_tool","arguments":"{}"},` +
 				`{"type":"function_call_output","call_id":"call_exec","output":"exec output"}]`
-			resp := postResponsesWithUserAgent(t, e, token,
-				`{"model":"mock-responses","store":true,"input":`+inputJSON+`}`, "codex/1.0")
+			const requestBody = `{"model":"mock-responses","store":true,"input":` + inputJSON + `}`
+			resp := postResponsesWithUserAgent(t, e, token, requestBody, "codex/1.0")
 			defer resp.Body.Close()
 			assertStatus(t, resp, http.StatusOK)
 
@@ -430,6 +430,15 @@ func TestAgentContextToolsResponsesSnapshotNoMatchingPolicy(t *testing.T) {
 			}
 			if !reflect.DeepEqual(up["input"], wantInput) {
 				t.Fatalf("上游 input = %#v, want %#v", up["input"], wantInput)
+			}
+			wantBody, ok := decodeAgentContextJSON(t, requestBody).(map[string]any)
+			if !ok {
+				t.Fatalf("decode request body failed: %s", requestBody)
+			}
+			// Responses 直通路径按安全口径把上游 store 强制为 false，其余字段应保持原样。
+			wantBody["store"] = false
+			if !reflect.DeepEqual(up, wantBody) {
+				t.Fatalf("上游 body = %#v, want entire request body %#v", up, wantBody)
 			}
 
 			rows := waitStoredResponses(t, e, 1)
@@ -469,6 +478,42 @@ func TestAgentContextToolsChatNoPolicyRegression(t *testing.T) {
 			_, _, token := bindMockModel(t, e, "mock-a")
 
 			resp := e.postChat(t, token, requestBody, map[string]string{"User-Agent": "codex/1.0"})
+			defer resp.Body.Close()
+			assertStatus(t, resp, http.StatusOK)
+
+			got := decodeAgentContextJSON(t, string(e.rec.RawBody()))
+			want := decodeAgentContextJSON(t, requestBody)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("上游 body = %#v, want %#v", got, want)
+			}
+		})
+	}
+}
+
+// TestAgentContextToolsAnthropicNoPolicyRegression 断言 Anthropic 入口在无策略/空名单时
+// 上游 body 与客户端请求 JSON 语义一致。
+func TestAgentContextToolsAnthropicNoPolicyRegression(t *testing.T) {
+	const requestBody = `{"model":"mock-claude","max_tokens":64,"system":"base system",` +
+		`"messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"hi"}],` +
+		`"tools":[{"name":"exec_tool"}]}`
+	cases := []struct {
+		name   string
+		config string
+	}{
+		{name: "no policy", config: ""},
+		{name: "empty lists", config: agentToolsEmptyListsConfig},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
+			eng := attachAgentContextEngine(t, e)
+			if tc.config != "" {
+				createAgentContextPolicy(t, e, eng, "codex", tc.config)
+			}
+			m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
+			_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+			resp := e.postMessages(t, requestBody, map[string]string{"x-api-key": token, "User-Agent": "codex/1.0"})
 			defer resp.Body.Close()
 			assertStatus(t, resp, http.StatusOK)
 

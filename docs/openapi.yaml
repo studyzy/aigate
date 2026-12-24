@@ -10773,9 +10773,10 @@ components:
     AgentContextTools:
       type: object
       description: |
-        `tools` 禁用名单。`disabled` 按工具规范名精确匹配：Chat/Anthropic 命中
-        `tools[].name` 与 Chat 旧式 `functions[].name`；Responses 命中 `function` / `custom`
-        工具的 `name`，带 `namespace` 的工具按 `namespace + "__" + name` 匹配。命中后从
+        `tools` 禁用名单。`disabled` 按工具规范名精确匹配：Chat 命中
+        `tools[].function.name` 与旧式 `functions[].name`；Anthropic 命中 `tools[].name`；
+        Responses 命中 `function` / `custom` 工具的 `name`，带 `namespace` 的工具按
+        `namespace + "__" + name` 匹配。命中后从
         上下文移除工具定义及历史中成对的调用与结果，并移除指向被禁用工具的 `tool_choice`
         或 `function_call`；只裁剪上下文，不拦截调用。
       properties:

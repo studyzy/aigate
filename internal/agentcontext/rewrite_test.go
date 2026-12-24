@@ -592,6 +592,20 @@ func TestParseConfig(t *testing.T) {
 	if !slices.Equal(cfg.Skills.Disabled, []string{"alpha", "beta"}) {
 		t.Fatalf("skills.disabled order = %v, want [alpha beta]", cfg.Skills.Disabled)
 	}
+
+	cfg, err = agentcontext.ParseConfig(`{"tools":{"disabled":[" exec ","exec","  shell "]},"mcp":{"disabled_servers":[" workchat "]},"skills":{"disabled":[" alpha "]}}`)
+	if err != nil {
+		t.Fatalf("ParseConfig padded lists returned error: %v", err)
+	}
+	if !slices.Equal(cfg.Tools.Disabled, []string{"exec", "shell"}) {
+		t.Fatalf("padded tools.disabled = %v, want [exec shell]", cfg.Tools.Disabled)
+	}
+	if !slices.Equal(cfg.MCP.DisabledServers, []string{"workchat"}) {
+		t.Fatalf("padded mcp.disabled_servers = %v, want [workchat]", cfg.MCP.DisabledServers)
+	}
+	if !slices.Equal(cfg.Skills.Disabled, []string{"alpha"}) {
+		t.Fatalf("padded skills.disabled = %v, want [alpha]", cfg.Skills.Disabled)
+	}
 }
 
 func TestParseConfigErrors(t *testing.T) {

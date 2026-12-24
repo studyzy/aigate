@@ -14,6 +14,7 @@
 package agentcontext
 
 import (
+	"log/slog"
 	"sort"
 	"strings"
 )
@@ -25,16 +26,52 @@ const (
 	skillContentClose    = "</skill_content>"
 )
 
+// skillMarkupScan 记录一次 skill 标记扫描的结果：
+// changed 表示是否发生删除；removedSkillContent 表示是否删除了完整的
+// <skill_content> 块；malformed 表示遇到且原样保留的无法解析标记数量。
+type skillMarkupScan struct {
+	text                string
+	changed             bool
+	removedSkillContent bool
+	malformed           int
+}
+
 // stripSkillMarkup 删除文本中指向禁用 skill 的目录条目与 <skill_content> 块。
 // 只识别 <available_skills> 目录块中的 `- \`name\`: 描述` 行、<skill>...<name>name</name>...</skill>
-// 元素，以及完整的 <skill_content name="name">...</skill_content> 块；未闭合或不完整的标记原样保留。
+// 元素，以及完整的 <skill_content name="name">...</skill_content> 块；未闭合或不完整的标记原样保留，
+// 并在扫描结束时记录一条告警。
 func stripSkillMarkup(text string, disabled map[string]struct{}) (string, bool) {
+	scan := scanSkillMarkup(text, disabled)
+	warnMalformedSkillMarkup(scan.malformed)
+	return scan.text, scan.changed
+}
+
+// stripSkillMarkupDetailed 与 stripSkillMarkup 相同，额外报告是否删除了禁用的
+// <skill_content> 内容块；工具结果据此整体裁剪调用与结果。
+func stripSkillMarkupDetailed(text string, disabled map[string]struct{}) (string, bool, bool) {
+	scan := scanSkillMarkup(text, disabled)
+	warnMalformedSkillMarkup(scan.malformed)
+	return scan.text, scan.changed, scan.removedSkillContent
+}
+
+// warnMalformedSkillMarkup 每次扫描最多记录一条告警，避免大量畸形标记刷屏。
+func warnMalformedSkillMarkup(count int) {
+	if count > 0 {
+		slog.Warn("无法解析的 skill 标记保持原样", "count", count)
+	}
+}
+
+// scanSkillMarkup 单趟扫描文本；对每个未闭合的开启标记只向前检查到下一个 '<'，
+// 避免重复畸形标记输入下的二次方扫描。
+func scanSkillMarkup(text string, disabled map[string]struct{}) skillMarkupScan {
 	if text == "" || len(disabled) == 0 || !strings.Contains(text, "<") {
-		return text, false
+		return skillMarkupScan{text: text}
 	}
 	var out strings.Builder
 	out.Grow(len(text))
 	changed := false
+	removedSkillContent := false
+	malformed := 0
 	for i := 0; i < len(text); {
 		rel := strings.IndexByte(text[i:], '<')
 		if rel < 0 {
@@ -46,12 +83,14 @@ func stripSkillMarkup(text string, disabled map[string]struct{}) (string, bool) 
 		if strings.HasPrefix(rest, availableSkillsOpen) {
 			endRel := strings.Index(rest[len(availableSkillsOpen):], availableSkillsClose)
 			if endRel < 0 {
+				malformed++
 				out.WriteString(text[i:])
 				break
 			}
 			innerStart := len(availableSkillsOpen)
 			innerEnd := innerStart + endRel
-			stripped, entryChanged := stripAvailableSkillEntries(rest[innerStart:innerEnd], disabled)
+			stripped, entryChanged, entryMalformed := scanAvailableSkillEntries(rest[innerStart:innerEnd], disabled)
+			malformed += entryMalformed
 			if entryChanged {
 				changed = true
 			}
@@ -62,11 +101,32 @@ func stripSkillMarkup(text string, disabled map[string]struct{}) (string, bool) 
 			i = tagStart + innerEnd + len(availableSkillsClose)
 			continue
 		}
-		if name, tagLen, ok := skillContentOpen(rest); ok {
-			afterOpen := tagStart + tagLen
+		if hasSkillContentOpenPrefix(rest) {
+			attrs := rest[len(skillContentOpenTag):]
+			tagEnd := strings.IndexByte(attrs, '>')
+			nextOpen := strings.IndexByte(attrs, '<')
+			if tagEnd < 0 || (nextOpen >= 0 && nextOpen < tagEnd) {
+				malformed++
+				if nextOpen >= 0 {
+					next := tagStart + len(skillContentOpenTag) + nextOpen
+					out.WriteString(text[i:next])
+					i = next
+					continue
+				}
+				out.WriteString(text[i:])
+				break
+			}
+			name, ok := attrValue(attrs[:tagEnd], "name")
+			if !ok || name == "" {
+				malformed++
+				out.WriteString(text[i : tagStart+1])
+				i = tagStart + 1
+				continue
+			}
+			afterOpen := tagStart + len(skillContentOpenTag) + tagEnd + 1
 			closeRel := strings.Index(text[afterOpen:], skillContentClose)
 			if closeRel < 0 {
-				// 未闭合的 <skill_content> 块原样保留，不猜测边界。
+				malformed++
 				out.WriteString(text[i:])
 				break
 			}
@@ -79,6 +139,7 @@ func stripSkillMarkup(text string, disabled map[string]struct{}) (string, bool) 
 				out.WriteString(text[i:lineStart])
 				i = lineEnd
 				changed = true
+				removedSkillContent = true
 				continue
 			}
 			out.WriteString(text[i:blockEnd])
@@ -88,16 +149,35 @@ func stripSkillMarkup(text string, disabled map[string]struct{}) (string, bool) 
 		out.WriteString(text[i : tagStart+1])
 		i = tagStart + 1
 	}
-	return out.String(), changed
+	return skillMarkupScan{text: out.String(), changed: changed, removedSkillContent: removedSkillContent, malformed: malformed}
 }
 
-// stripAvailableSkillEntries 删除 <available_skills> 目录块中命中禁用名的条目。
-func stripAvailableSkillEntries(content string, disabled map[string]struct{}) (string, bool) {
+// hasSkillContentOpenPrefix 判断 rest 是否以 <skill_content 开头且后接标签边界字符。
+func hasSkillContentOpenPrefix(rest string) bool {
+	if !strings.HasPrefix(rest, skillContentOpenTag) || len(rest) == len(skillContentOpenTag) {
+		return false
+	}
+	return skillTagBoundary(rest[len(skillContentOpenTag)])
+}
+
+// skillTagBoundary 报告字节是否可作为 <skill> / <skill_content> 标签名后的边界。
+func skillTagBoundary(b byte) bool {
+	switch b {
+	case '>', ' ', '\t', '\n', '\r':
+		return true
+	}
+	return false
+}
+
+// scanAvailableSkillEntries 删除 <available_skills> 目录块中命中禁用名的条目。
+// 无法闭合的 <skill> 开启标记只扫描到下一个 '<' 或块结尾，保持线性复杂度。
+func scanAvailableSkillEntries(content string, disabled map[string]struct{}) (string, bool, int) {
 	if content == "" || len(disabled) == 0 {
-		return content, false
+		return content, false, 0
 	}
 	type removal struct{ start, end int }
 	var removals []removal
+	malformed := 0
 	for i := 0; i < len(content); {
 		rel := strings.Index(content[i:], "<skill")
 		if rel < 0 {
@@ -105,23 +185,34 @@ func stripAvailableSkillEntries(content string, disabled map[string]struct{}) (s
 		}
 		start := i + rel
 		afterName := content[start+len("<skill"):]
-		if len(afterName) > 0 && (afterName[0] == '>' || afterName[0] == ' ' || afterName[0] == '\t' || afterName[0] == '\n' || afterName[0] == '\r') {
-			if tagEnd := strings.IndexByte(afterName, '>'); tagEnd >= 0 {
-				innerStart := start + len("<skill") + tagEnd + 1
-				if closeRel := strings.Index(content[innerStart:], "</skill>"); closeRel >= 0 {
-					end := innerStart + closeRel + len("</skill>")
-					if name, ok := skillElementName(content[innerStart : innerStart+closeRel]); ok {
-						if _, drop := disabled[name]; drop {
-							lineStart, lineEnd := expandLineRange(content, start, end)
-							removals = append(removals, removal{lineStart, lineEnd})
-						}
-					}
-					i = end
-					continue
-				}
+		if len(afterName) == 0 || !skillTagBoundary(afterName[0]) {
+			i = start + len("<skill")
+			continue
+		}
+		tagEnd := strings.IndexByte(afterName, '>')
+		nextOpen := strings.IndexByte(afterName, '<')
+		if tagEnd < 0 || (nextOpen >= 0 && nextOpen < tagEnd) {
+			malformed++
+			if nextOpen >= 0 {
+				i = start + len("<skill") + nextOpen
+				continue
+			}
+			break
+		}
+		innerStart := start + len("<skill") + tagEnd + 1
+		closeRel := strings.Index(content[innerStart:], "</skill>")
+		if closeRel < 0 {
+			malformed++
+			break
+		}
+		end := innerStart + closeRel + len("</skill>")
+		if name, ok := skillElementName(content[innerStart : innerStart+closeRel]); ok {
+			if _, drop := disabled[name]; drop {
+				lineStart, lineEnd := expandLineRange(content, start, end)
+				removals = append(removals, removal{lineStart, lineEnd})
 			}
 		}
-		i = start + len("<skill")
+		i = end
 	}
 	for lineStart := 0; lineStart <= len(content); {
 		lineEndRel := strings.IndexByte(content[lineStart:], '\n')
@@ -144,7 +235,7 @@ func stripAvailableSkillEntries(content string, disabled map[string]struct{}) (s
 		lineStart = lineEnd + 1
 	}
 	if len(removals) == 0 {
-		return content, false
+		return content, false, malformed
 	}
 	sort.Slice(removals, func(i, j int) bool { return removals[i].start < removals[j].start })
 	var out strings.Builder
@@ -161,32 +252,7 @@ func stripAvailableSkillEntries(content string, disabled map[string]struct{}) (s
 		last = r.end
 	}
 	out.WriteString(content[last:])
-	return out.String(), true
-}
-
-// skillContentOpen 判断 rest 是否以 <skill_content ...> 开始，返回 name 属性与开始标签长度。
-func skillContentOpen(rest string) (string, int, bool) {
-	if !strings.HasPrefix(rest, skillContentOpenTag) {
-		return "", 0, false
-	}
-	afterName := rest[len(skillContentOpenTag):]
-	if len(afterName) == 0 {
-		return "", 0, false
-	}
-	switch afterName[0] {
-	case '>', ' ', '\t', '\n', '\r':
-	default:
-		return "", 0, false
-	}
-	tagEnd := strings.IndexByte(afterName, '>')
-	if tagEnd < 0 {
-		return "", 0, false
-	}
-	name, ok := attrValue(afterName[:tagEnd], "name")
-	if !ok || name == "" {
-		return "", 0, false
-	}
-	return name, len(skillContentOpenTag) + tagEnd + 1, true
+	return out.String(), true, malformed
 }
 
 // attrValue 从标签属性串中提取指定属性的值，支持单双引号与无引号写法。
@@ -244,20 +310,40 @@ func skillListEntryName(line string) (string, bool) {
 }
 
 // expandLineRange 在条目独占整行时把删除范围扩展到整行，避免留下空白行。
+// 前后扫描都在遇到非空白字符时停止，保证多条标记连续出现时仍是线性复杂度。
 func expandLineRange(content string, start, end int) (int, int) {
-	lineStart := strings.LastIndexByte(content[:start], '\n') + 1
-	if strings.TrimSpace(content[lineStart:start]) == "" {
-		start = lineStart
-	}
-	lineEndRel := strings.IndexByte(content[end:], '\n')
-	if lineEndRel < 0 {
-		if strings.TrimSpace(content[end:]) == "" {
-			end = len(content)
+	lineStart := start
+	i := start - 1
+	for ; i >= 0; i-- {
+		if content[i] == '\n' {
+			lineStart = i + 1
+			break
 		}
-		return start, end
+		if !isLineSpace(content[i]) {
+			break
+		}
 	}
-	if strings.TrimSpace(content[end:end+lineEndRel]) == "" {
-		end += lineEndRel + 1
+	if i < 0 {
+		lineStart = 0
 	}
-	return start, end
+
+	lineEnd := end
+	i = end
+	for ; i < len(content); i++ {
+		if content[i] == '\n' {
+			lineEnd = i + 1
+			break
+		}
+		if !isLineSpace(content[i]) {
+			break
+		}
+	}
+	if i >= len(content) {
+		lineEnd = len(content)
+	}
+	return lineStart, lineEnd
+}
+
+func isLineSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r'
 }

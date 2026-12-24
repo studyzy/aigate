@@ -143,15 +143,16 @@ func ParseConfig(raw string) (Config, error) {
 	return cfg, nil
 }
 
-// normalizeStringList 去掉名单里的重复项并保持首次出现的顺序；空字符串视为非法配置。
+// normalizeStringList 去掉名单首尾空白与重复项并保持首次出现的顺序；空字符串视为非法配置。
 func normalizeStringList(field string, items []string) ([]string, error) {
 	if len(items) == 0 {
 		return nil, nil
 	}
 	seen := make(map[string]struct{}, len(items))
 	out := make([]string, 0, len(items))
-	for _, item := range items {
-		if strings.TrimSpace(item) == "" {
+	for _, raw := range items {
+		item := strings.TrimSpace(raw)
+		if item == "" {
 			return nil, fmt.Errorf("agent context %s must not contain empty entries", field)
 		}
 		if _, ok := seen[item]; ok {

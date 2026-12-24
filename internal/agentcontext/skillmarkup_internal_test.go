@@ -13,7 +13,13 @@
 
 package agentcontext
 
-import "testing"
+import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"testing"
+)
 
 func TestStripSkillMarkup(t *testing.T) {
 	disabled := map[string]struct{}{"alpha": {}}
@@ -95,5 +101,61 @@ func TestStripSkillMarkup(t *testing.T) {
 				t.Fatalf("stripSkillMarkup() = (%q, %v), want (%q, %v)", got, changed, tc.want, tc.changed)
 			}
 		})
+	}
+}
+
+func TestStripSkillMarkupMalformedRepetition(t *testing.T) {
+	disabled := map[string]struct{}{"alpha": {}}
+	cases := []struct {
+		name string
+		text string
+	}{
+		{
+			name: "repeated malformed skill_content openings",
+			text: strings.Repeat("<skill_content x", 20000),
+		},
+		{
+			name: "repeated malformed skill elements in directory",
+			text: "<available_skills>" + strings.Repeat("<skill x", 20000) + "</available_skills>",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, changed := stripSkillMarkup(tc.text, disabled)
+			if changed {
+				t.Fatal("stripSkillMarkup changed malformed markup")
+			}
+			if got != tc.text {
+				t.Fatal("stripSkillMarkup returned different malformed markup")
+			}
+		})
+	}
+}
+
+func TestStripSkillMarkupLogsMalformedWarningOnce(t *testing.T) {
+	prev := slog.Default()
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	defer slog.SetDefault(prev)
+
+	text := strings.Repeat("<skill_content x", 50)
+	got, changed := stripSkillMarkup(text, map[string]struct{}{"alpha": {}})
+	if changed || got != text {
+		t.Fatal("stripSkillMarkup should leave malformed markup unchanged")
+	}
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("warning lines = %d, want 1: %s", len(lines), buf.String())
+	}
+	var record struct {
+		Level string `json:"level"`
+		Msg   string `json:"msg"`
+		Count int    `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &record); err != nil {
+		t.Fatalf("decode warning: %v", err)
+	}
+	if record.Level != "WARN" || !strings.Contains(record.Msg, "skill 标记") || record.Count <= 0 {
+		t.Fatalf("warning record = %+v, want WARN with skill marker message and count", record)
 	}
 }
