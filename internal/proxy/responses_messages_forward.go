@@ -86,6 +86,7 @@ func (h *Handler) forwardViaMessages(
 	start time.Time,
 	state *responsesStatefulInput,
 	ctx context.Context,
+	canFallback bool,
 ) attemptOutcome {
 	respID := newResponsesID()
 	if respID == "" {
@@ -139,12 +140,12 @@ func (h *Handler) forwardViaMessages(
 			retryable: provider.IsRetryableStatus(run.upstreamErr.status),
 			status:    run.upstreamErr.status,
 		}
-		if failure.retryable && !committed && fallbackEnabled(resolved) {
+		if failure.retryable && !committed && canFallback {
 			return attemptOutcome{failure: &failure}
 		}
 		h.logUsage(ctx, key, resolved, nil, run.upstreamErr.status, start)
 		h.writeMessagesUpstreamError(w, run, isStream, sink)
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true, failure: &failure}
 	}
 
 	conv := run.conv

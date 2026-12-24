@@ -408,6 +408,14 @@ func (h *Handler) nextFallbackTarget(chain fallbackChain, tried map[uint]bool) *
 	return nil
 }
 
+// nextFallbackWritable 报告候选链上是否确实还有下一个可尝试的目标。
+//
+// 与 nextFallbackTarget 同口径（尚未试过且熔断未打开）：尝试函数据此决定
+// 上游失败是回写给客户端，还是留给外层循环继续 fallback。
+func (h *Handler) nextFallbackWritable(chain fallbackChain, tried map[uint]bool) bool {
+	return h.nextFallbackTarget(chain, tried) != nil
+}
+
 // observeAttempt 把一次尝试的结果记进熔断器。
 func (h *Handler) observeAttempt(resolved *model.Resolved, outcome attemptOutcome) {
 	if !breakerEnabled(resolved) {

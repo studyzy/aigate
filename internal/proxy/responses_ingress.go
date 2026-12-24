@@ -395,6 +395,9 @@ func (h *Handler) forwardResponsesWithFallback(
 		requestlog.RecordProviderModel(ctx, target.ProviderModelID)
 		// 响应头必须在首字节之前写：流式路线开始写 SSE 之后就没有机会再改了。
 		setFallbackHeader(w, primary, target)
+		// 以「链上确实还有下一个可尝试的候选」为准（而非本模型的 fallback 开关）：
+		// 单候选或后续候选都不可用时，失败必须当场回写，不能交给循环静默返回。
+		canFallback := h.nextFallbackWritable(chain, tried)
 
 		if isFallbackTarget(primary, target) {
 			// 换模型必须按新目标重新施加它自己的兼容选项与输出预算：
@@ -412,17 +415,17 @@ func (h *Handler) forwardResponsesWithFallback(
 		switch {
 		case target.ModelType == model.ModelTypeResponses:
 			outcome = h.forwardResponsesPassthrough(w, r, key, target, reqBody, requestedModel,
-				isStream, start, state, attemptCtx)
+				isStream, start, state, attemptCtx, canFallback)
 		case usesMessagesRoute(target):
 			outcome = h.forwardViaMessages(w, r, key, target, reqBody, requestedModel,
-				isStream, start, state, attemptCtx)
+				isStream, start, state, attemptCtx, canFallback)
 		default:
 			outcome = h.forwardViaChatConversion(w, r, key, target, reqBody, requestedModel,
-				isStream, start, state, attemptCtx)
+				isStream, start, state, attemptCtx, canFallback)
 		}
 
 		h.observeAttempt(target, outcome)
-		if outcome.shouldFallback() && h.nextFallbackTarget(chain, tried) != nil {
+		if outcome.shouldFallback() && canFallback {
 			slog.Warn("responses upstream unavailable, falling back",
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
@@ -435,6 +438,14 @@ func (h *Handler) forwardResponsesWithFallback(
 			// 链已用尽且尚未写出任何字节：回写 502。细节只进日志，不回显内网地址/拓扑。
 			abortGuardrailSink(w, outcome.err)
 			httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+		} else if outcome.failure != nil && !outcome.committed {
+			// 防御路径：尝试函数理论上已在无法 fallback 时自行回写；
+			// 若仍走到这里，也必须把上游失败回写客户端，绝不静默返回空 200。
+			status := outcome.failure.status
+			if status == 0 {
+				status = http.StatusBadGateway
+			}
+			httpx.WriteError(w, status, upstreamStatusMessageForFallback(outcome.failure.status))
 		}
 		// 上游流中途失败（已写出字节）：缓冲由 sink 丢弃，内层照常按 committed 收尾。
 		if outcome.err != nil && outcome.committed {
@@ -556,6 +567,7 @@ func (h *Handler) forwardViaChatConversion(
 	start time.Time,
 	state *responsesStatefulInput,
 	ctx context.Context,
+	canFallback bool,
 ) attemptOutcome {
 	respID := newResponsesID()
 	if respID == "" {
@@ -650,9 +662,9 @@ func (h *Handler) forwardViaChatConversion(
 		// 回退 502 的依据是「上游状态码异常」，不是 Wrote() 为假：
 		// 2xx 但零增量时 Finish() 仍会写出 created/in_progress/completed。
 		if statusCode >= http.StatusBadRequest && !tw.Wrote() {
-			if !tw.BaseWrote() && provider.IsRetryableStatus(statusCode) && fallbackEnabled(resolved) {
+			failure := upstreamFailure{retryable: provider.IsRetryableStatus(statusCode), status: statusCode}
+			if !tw.BaseWrote() && failure.retryable && canFallback {
 				// 尚未写出任何字节且属于可用性问题：交给调用方决定是否换模型。
-				failure := upstreamFailure{retryable: true, status: statusCode}
 				return attemptOutcome{failure: &failure}
 			}
 			h.logUsageDeferred(ctx, w, key, resolved, streamResultUsage(result), statusCode, start)
@@ -663,7 +675,7 @@ func (h *Handler) forwardViaChatConversion(
 			if !tw.BaseWrote() {
 				httpx.WriteError(w, statusCode, upstreamStatusMessage(statusCode))
 			}
-			return attemptOutcome{committed: true}
+			return attemptOutcome{committed: true, failure: &failure}
 		}
 		tw.Finish()
 		h.persistResponsesStream(r, key, state, respID, requestedModel, reqBody,
@@ -690,9 +702,9 @@ func (h *Handler) forwardViaChatConversion(
 		return attemptOutcome{failure: &failure, err: err}
 	}
 	if statusCode != http.StatusOK {
-		if provider.IsRetryableStatus(statusCode) && fallbackEnabled(resolved) {
+		failure := upstreamFailure{retryable: provider.IsRetryableStatus(statusCode), status: statusCode}
+		if failure.retryable && canFallback {
 			// 非流式没有「首字节」约束：任何可用性错误都还能换模型。
-			failure := upstreamFailure{retryable: true, status: statusCode}
 			return attemptOutcome{failure: &failure}
 		}
 		// 与流式路径、直通路径一致：原样回写上游状态码与响应体。
@@ -711,7 +723,7 @@ func (h *Handler) forwardViaChatConversion(
 		w.WriteHeader(statusCode)
 		_, _ = w.Write(upstreamBody)
 		h.logUsageDeferred(ctx, w, key, resolved, completionResultUsage(result), statusCode, start)
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true, failure: &failure}
 	}
 	out, err := chatResponseToResponsesWithTools(result.Body, requestedModel, respID, tools)
 	if err != nil {
@@ -871,6 +883,7 @@ func (h *Handler) forwardResponsesPassthrough(
 	start time.Time,
 	state *responsesStatefulInput,
 	ctx context.Context,
+	canFallback bool,
 ) attemptOutcome {
 	outBody, err := json.Marshal(buildResponsesPassthroughBody(reqBody, resolved.ModelID))
 	if err != nil {
@@ -901,12 +914,14 @@ func (h *Handler) forwardResponsesPassthrough(
 	defer resp.Body.Close()
 
 	// 首字节之前的可用性错误（429/5xx）：交给调用方决定是否换模型。
+	var failure *upstreamFailure
 	if resp.StatusCode >= http.StatusBadRequest && provider.IsRetryableStatus(resp.StatusCode) {
-		failure := upstreamFailure{retryable: true, status: resp.StatusCode}
-		if fallbackEnabled(resolved) {
+		f := upstreamFailure{retryable: true, status: resp.StatusCode}
+		if canFallback {
 			outcome = attemptHealthOutcome(resp.StatusCode, nil, false, ctx)
-			return attemptOutcome{failure: &failure}
+			return attemptOutcome{failure: &f}
 		}
+		failure = &f
 	}
 
 	// 非流式（或流式请求遇到上游错误）：JSON 原样回传（仅改写 id）。
@@ -916,7 +931,7 @@ func (h *Handler) forwardResponsesPassthrough(
 		if readErr != nil {
 			slog.Error("read responses upstream response failed", "error", readErr, "model", resolved.ModelID)
 			httpx.WriteError(w, http.StatusBadGateway, msgResponsesInvalidUpstream)
-			return attemptOutcome{committed: true}
+			return attemptOutcome{committed: true, failure: failure}
 		}
 		if resp.StatusCode < http.StatusBadRequest {
 			// 改写 id 之后，响应体的 id 与 store 已经是网关口径；落库与回包使用同一份字节。
@@ -931,7 +946,7 @@ func (h *Handler) forwardResponsesPassthrough(
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(respBody)
 		h.logUsageDeferred(ctx, w, key, resolved, providerUsageFromResponsesBody(respBody), resp.StatusCode, start)
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true, failure: failure}
 	}
 
 	// 流式：SSE 头就绪后逐行透传，仅在终态事件上改写 id 并抓取 usage。
