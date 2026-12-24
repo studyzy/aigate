@@ -1,8 +1,8 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（36 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（37 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
-> 软删除：15 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。
+> 软删除：16 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。
 
 ## 用户与密钥
 
@@ -509,6 +509,16 @@ erDiagram
         varchar error_kind "错误类型"
         int latency_ms "耗时(毫秒)"
         datetime created_at "创建时间"
+    }
+
+    agent_context_policies {
+        bigint id "主键"
+        varchar agent "Agent名称(User-Agent归一化后，空串=全局默认策略)"
+        boolean enabled "是否启用(false=不重写提示词)"
+        text config "提示词策略配置(JSON)"
+        datetime deleted_at "软删除时间(哨兵=未删除)"
+        datetime created_at "创建时间"
+        datetime updated_at "更新时间"
     }
 ```
 

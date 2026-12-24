@@ -45,7 +45,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` creates every table (36 tables: `users`, `ai_model`,
+`sql/init.sql` creates every table (37 tables: `users`, `ai_model`,
 `api_keys`, `llm_usage_logs`, `daily_usage_summaries`, `daily_usage_models`,
 `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
 `daily_usage_agents`, `daily_usage_errors`, `user_groups`,
@@ -55,7 +55,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `api_key_service_models`, `api_key_model_rate_limits`, `mcp_servers`,
 `api_key_mcp_servers`, `mcp_tool_calls`, `guardrails`, `guardrail_bindings`,
 `guardrail_runs`, `agents`, `api_key_agents`, `agent_calls`, `admin_audit_logs`,
-`quota_soft_alerts`) and seeds the
+`quota_soft_alerts`, `agent_context_policies`) and seeds the
 singleton `settings` row used for global defaults.
 `ai_model` holds both kinds of model row, distinguished by `model_type` (`up`
 for upstream deployments, `down` for public downstream names); the protocol
@@ -741,3 +741,17 @@ The script contains only `ALTER TABLE ... ADD COLUMN` / `ADD KEY` and is not saf
 (a second run fails with `Duplicate column name` / `Duplicate key name`, deliberately).
 SQLite picks up the column and index from AutoMigrate at startup, and the old binary ignores
 them.
+
+### Agent context prompt policies schema upgrade (MySQL only)
+
+The agent context prompt policy feature adds the `agent_context_policies` table (one row per
+normalized agent name, `''` = global default). **On MySQL, run
+`sql/20261224-agent-context-prompts.sql` before upgrading the binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261224-agent-context-prompts.sql # agent_context_policies table
+```
+
+The script contains only `CREATE TABLE IF NOT EXISTS` and is safe to re-run; no existing
+rows are rewritten. SQLite picks the table up from AutoMigrate at startup, and the old binary
+ignores it.

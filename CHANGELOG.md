@@ -32,6 +32,16 @@ payloads are ignored, so existing callers keep working), from the import contrac
 
 ### Added
 
+- **Agent context prompt policies.** New `agent_context_policies` table and `/admin/agent-context/policies`
+  admin API (list/create plus detail/update/delete by id) store per-agent or global-default prompt
+  rewrites: `config.prompt.system` (`keep` / `append` / `replace` / `clear`) and
+  `config.prompt.user_message_suffix`. Policies apply in the data plane to
+  `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses` once per request,
+  before routing, token budget estimation, TPM reservation and the guardrail `pre_call` stage; an
+  agent-specific row takes precedence over the global default and `enabled: false` disables
+  rewriting for that agent. `aigatectl agent-context list/create/get/update/delete` wrap the API
+  and the WebUI gains an Agent context page. MySQL upgrades must run
+  `sql/20261224-agent-context-prompts.sql` before upgrading the binary.
 - **Group hierarchy.** `user_groups` gains `parent_group_id` (`0` = root group). The admin
   group API returns the field; `POST` defaults it to `0` and `PUT` omits it to keep the current
   parent or accepts `0` to root the group. A missing parent, self/descendant parent or deleting
