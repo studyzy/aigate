@@ -31,13 +31,18 @@ var (
 )
 
 // Parse 从 User-Agent 解析小写归一化的 Agent 标识。
-// 先按完整 UA 识别 CodeBuddy CLI/IDE 与 WorkBuddy 家族；其余取首个 '/'、'('、';'
-// 或空白之前的子串，只保留 RFC 9110 产品 token 字符，空串或无法解析时返回 ""，
+// 先检查产品 token 是否已是规范家族标识，命中则原样返回；否则按完整 UA 识别
+// CodeBuddy CLI/IDE 与 WorkBuddy 家族；其余取首个 '/'、'('、';' 或空白之前的
+// 子串，只保留 RFC 9110 产品 token 字符，空串或无法解析时返回 ""，
 // 结果超过 64 字节时截断。
 func Parse(userAgent string) string {
 	s := strings.TrimSpace(userAgent)
 	if s == "" {
 		return ""
+	}
+	token := productToken(s)
+	if family := canonicalFamilyID(token); family != "" {
+		return family
 	}
 	switch {
 	case codebuddyCodeRe.MatchString(s):
@@ -47,6 +52,22 @@ func Parse(userAgent string) string {
 	case workbuddyRe.MatchString(s):
 		return "workbuddy"
 	}
+	if token == "" {
+		return ""
+	}
+	switch {
+	case hasFamilyPrefix(token, "codex"):
+		return "codex"
+	case hasFamilyPrefix(token, "deepseek-harness"), hasFamilyPrefix(token, "dsh"):
+		return "dsh"
+	default:
+		return token
+	}
+}
+
+// productToken 取首个 '/'、'('、';' 或空白之前的子串，转为小写并只保留
+// RFC 9110 产品 token 字符，超过 64 字节时截断。
+func productToken(s string) string {
 	end := len(s)
 	for i, r := range s {
 		if r == '/' || r == '(' || r == ';' || unicode.IsSpace(r) {
@@ -70,16 +91,16 @@ func Parse(userAgent string) string {
 	if len(s) > maxAgentLen {
 		s = s[:maxAgentLen]
 	}
-	if s == "" {
-		return ""
-	}
-	switch {
-	case hasFamilyPrefix(s, "codex"):
-		return "codex"
-	case hasFamilyPrefix(s, "deepseek-harness"), hasFamilyPrefix(s, "dsh"):
-		return "dsh"
+	return s
+}
+
+// canonicalFamilyID 返回规范家族标识本身，用于保证 Parse 幂等。
+func canonicalFamilyID(token string) string {
+	switch token {
+	case "codex", "dsh", "codebuddy-code", "codebuddy-ide", "workbuddy":
+		return token
 	default:
-		return s
+		return ""
 	}
 }
 
