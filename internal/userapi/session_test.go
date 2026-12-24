@@ -332,6 +332,9 @@ func TestLogout_BearerHeaderSkipsCookieCSRF(t *testing.T) {
 	if cleared := sessionCookieOf(t, resp); cleared.Value != "" || cleared.MaxAge > 0 {
 		t.Errorf("logout cookie = %+v, want cleared", cleared)
 	}
+	if _, err := store.GetUserSessionByTokenHash(context.Background(), auth.HashSessionToken(cookie.Value)); !model.IsNotFound(err) {
+		t.Fatalf("session still present after Bearer logout: err=%v", err)
+	}
 }
 
 // TestMe_SessionReturnsEmailAndCSRF 校验会话认证的 /me 返回 email 与 csrf_token，Bearer 调用不返回 csrf_token。
