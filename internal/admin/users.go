@@ -15,6 +15,8 @@ package admin
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"aigate/internal/httpx"
@@ -35,6 +37,7 @@ type userResponse struct {
 	RPMLimit            int       `json:"rpm_limit"`
 	TPMLimit            int       `json:"tpm_limit"`
 	MaxParallelRequests int       `json:"max_parallel_requests"`
+	AllowedModelIDs     []uint    `json:"allowed_model_ids"`
 	CreatedAt           time.Time `json:"created_at"`
 	UpdatedAt           time.Time `json:"updated_at"`
 	Token               string    `json:"token,omitempty"`
@@ -50,6 +53,7 @@ type userCreateRequest struct {
 	RPMLimit            int     `json:"rpm_limit"`
 	TPMLimit            int     `json:"tpm_limit"`
 	MaxParallelRequests int     `json:"max_parallel_requests"`
+	AllowedModelIDs     []uint  `json:"allowed_model_ids"`
 }
 
 // userUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
@@ -62,6 +66,7 @@ type userUpdateRequest struct {
 	RPMLimit            *int    `json:"rpm_limit"`
 	TPMLimit            *int    `json:"tpm_limit"`
 	MaxParallelRequests *int    `json:"max_parallel_requests"`
+	AllowedModelIDs     *[]uint `json:"allowed_model_ids"`
 }
 
 func handleCreateUser(store *model.Store) http.HandlerFunc {
@@ -104,6 +109,11 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			}
 			rules = normalized
 		}
+		allowedModelIDs, err := normalizeAllowedModelIDs(r.Context(), store, req.AllowedModelIDs)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 
 		plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
 		if err != nil {
@@ -119,6 +129,7 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			RPMLimit:            req.RPMLimit,
 			TPMLimit:            req.TPMLimit,
 			MaxParallelRequests: req.MaxParallelRequests,
+			AllowedModelIDs:     allowedModelIDs,
 			APITokenHash:        hash,
 			APITokenPrefix:      prefix,
 			Enabled:             true,
@@ -149,14 +160,37 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 
 func handleListUsers(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		users, err := store.ListUsersByType(r.Context(), model.UserTypeUser)
 		if err != nil {
 			writeInternalError(w, err)
 			return
 		}
+		query := r.URL.Query()
+		keyword := strings.ToLower(strings.TrimSpace(query.Get("q")))
+		unassigned := query.Get("unassigned") == "1"
 		out := make([]userResponse, 0, len(users))
 		for i := range users {
-			out = append(out, toUserResponse(&users[i]))
+			u := &users[i]
+			if !scope.all {
+				if u.Role != model.RoleUser {
+					continue
+				}
+				if unassigned {
+					if u.GroupID != 0 {
+						continue
+					}
+				} else if !scope.allowsGroup(u.GroupID) {
+					continue
+				}
+				if keyword != "" && !strings.Contains(strings.ToLower(u.Username), keyword) {
+					continue
+				}
+			}
+			out = append(out, toUserResponse(u))
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"users": out})
 	}
@@ -164,6 +198,10 @@ func handleListUsers(store *model.Store) http.HandlerFunc {
 
 func handleUpdateUser(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid user id")
@@ -182,6 +220,21 @@ func handleUpdateUser(store *model.Store) http.HandlerFunc {
 		if err != nil {
 			writeLookupError(w, err, "user")
 			return
+		}
+		if !scope.all {
+			if before.Type != model.UserTypeUser || before.Role != model.RoleUser ||
+				!scope.allowsGroup(before.GroupID) {
+				httpx.WriteError(w, http.StatusForbidden, "insufficient permission")
+				return
+			}
+			if req.Role != nil {
+				httpx.WriteError(w, http.StatusForbidden, "group_admin cannot change role")
+				return
+			}
+			if req.GroupID != nil && !scope.allowsGroup(*req.GroupID) {
+				httpx.WriteError(w, http.StatusForbidden, "group must be within your scope")
+				return
+			}
 		}
 		if before.Type != model.UserTypeUser {
 			httpx.WriteError(w, http.StatusNotFound, "user not found")
@@ -235,6 +288,14 @@ func handleUpdateUser(store *model.Store) http.HandlerFunc {
 				return
 			}
 			fields["max_parallel_requests"] = *req.MaxParallelRequests
+		}
+		if req.AllowedModelIDs != nil {
+			ids, err := normalizeAllowedModelIDs(r.Context(), store, *req.AllowedModelIDs)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fields["allowed_model_ids"] = ids
 		}
 		u, err := store.UpdateUser(r.Context(), id, fields)
 		if err != nil {
@@ -302,6 +363,10 @@ func guardLastEnabledAdmin(
 
 func handleRotateUser(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid user id")
@@ -311,6 +376,13 @@ func handleRotateUser(store *model.Store) http.HandlerFunc {
 		if err != nil {
 			writeLookupError(w, err, "user")
 			return
+		}
+		if !scope.all {
+			if u.Type != model.UserTypeUser || u.Role != model.RoleUser ||
+				!scope.allowsGroup(u.GroupID) {
+				httpx.WriteError(w, http.StatusForbidden, "insufficient permission")
+				return
+			}
 		}
 		if u.Type != model.UserTypeUser {
 			httpx.WriteError(w, http.StatusNotFound, "user not found")
@@ -343,6 +415,7 @@ func toUserResponse(u *model.User) userResponse {
 		RPMLimit:            u.RPMLimit,
 		TPMLimit:            u.TPMLimit,
 		MaxParallelRequests: u.MaxParallelRequests,
+		AllowedModelIDs:     allowedModelIDsResponse(u.AllowedModelIDs),
 		CreatedAt:           u.CreatedAt,
 		UpdatedAt:           u.UpdatedAt,
 	}
@@ -368,6 +441,7 @@ func userCreateAuditChanges(u *model.User) []auditChange {
 		{Field: "rpm_limit", Before: nil, After: u.RPMLimit},
 		{Field: "tpm_limit", Before: nil, After: u.TPMLimit},
 		{Field: "max_parallel_requests", Before: nil, After: u.MaxParallelRequests},
+		{Field: "allowed_model_ids", Before: nil, After: allowedModelIDsResponse(u.AllowedModelIDs)},
 	}
 }
 
@@ -397,6 +471,13 @@ func userUpdateAuditChanges(before, after *model.User) []auditChange {
 	}
 	if before.MaxParallelRequests != after.MaxParallelRequests {
 		changes = append(changes, auditChange{Field: "max_parallel_requests", Before: before.MaxParallelRequests, After: after.MaxParallelRequests})
+	}
+	if !slices.Equal(before.AllowedModelIDs, after.AllowedModelIDs) {
+		changes = append(changes, auditChange{
+			Field:  "allowed_model_ids",
+			Before: allowedModelIDsResponse(before.AllowedModelIDs),
+			After:  allowedModelIDsResponse(after.AllowedModelIDs),
+		})
 	}
 	return changes
 }

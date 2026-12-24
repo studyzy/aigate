@@ -14,8 +14,11 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -33,33 +36,54 @@ type groupResponse struct {
 	// GlobalTokenQuotaRules 组共享预算规则（按该组及其后代子树用量计量）：空串/非法 JSON = 未配置；"[]" = 显式不限。
 	GlobalTokenQuotaRules string `json:"global_token_quota_rules"`
 	// RPMLimit / TPMLimit / MaxParallelRequests 成员默认限流与并发上限，沿活跃祖先链取非零最小值继承；0 = 不限。
-	RPMLimit            int       `json:"rpm_limit"`
-	TPMLimit            int       `json:"tpm_limit"`
-	MaxParallelRequests int       `json:"max_parallel_requests"`
-	CreatedAt           time.Time `json:"created_at"`
-	UpdatedAt           time.Time `json:"updated_at"`
+	RPMLimit               int       `json:"rpm_limit"`
+	TPMLimit               int       `json:"tpm_limit"`
+	MaxParallelRequests    int       `json:"max_parallel_requests"`
+	AllowedModelIDs        []uint    `json:"allowed_model_ids"`
+	AllowedModelIDsCap     []uint    `json:"allowed_model_ids_cap"`
+	MemberTokenQuotaCap    string    `json:"member_token_quota_cap"`
+	SharedTokenQuotaCap    string    `json:"shared_token_quota_cap"`
+	RPMLimitCap            int       `json:"rpm_limit_cap"`
+	TPMLimitCap            int       `json:"tpm_limit_cap"`
+	MaxParallelRequestsCap int       `json:"max_parallel_requests_cap"`
+	CreatedAt              time.Time `json:"created_at"`
+	UpdatedAt              time.Time `json:"updated_at"`
 }
 
 // groupCreateRequest 是创建请求；token_quota_rules 省略或空串表示未配置。
 type groupCreateRequest struct {
-	Name                  string  `json:"name"`
-	ParentGroupID         uint    `json:"parent_group_id"`
-	TokenQuotaRules       *string `json:"token_quota_rules"`
-	GlobalTokenQuotaRules *string `json:"global_token_quota_rules"`
-	RPMLimit              int     `json:"rpm_limit"`
-	TPMLimit              int     `json:"tpm_limit"`
-	MaxParallelRequests   int     `json:"max_parallel_requests"`
+	Name                   string  `json:"name"`
+	ParentGroupID          uint    `json:"parent_group_id"`
+	TokenQuotaRules        *string `json:"token_quota_rules"`
+	GlobalTokenQuotaRules  *string `json:"global_token_quota_rules"`
+	RPMLimit               int     `json:"rpm_limit"`
+	TPMLimit               int     `json:"tpm_limit"`
+	MaxParallelRequests    int     `json:"max_parallel_requests"`
+	AllowedModelIDs        []uint  `json:"allowed_model_ids"`
+	AllowedModelIDsCap     []uint  `json:"allowed_model_ids_cap"`
+	MemberTokenQuotaCap    *string `json:"member_token_quota_cap"`
+	SharedTokenQuotaCap    *string `json:"shared_token_quota_cap"`
+	RPMLimitCap            int     `json:"rpm_limit_cap"`
+	TPMLimitCap            int     `json:"tpm_limit_cap"`
+	MaxParallelRequestsCap int     `json:"max_parallel_requests_cap"`
 }
 
 // groupUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
 type groupUpdateRequest struct {
-	Name                  *string `json:"name"`
-	ParentGroupID         *uint   `json:"parent_group_id"`
-	TokenQuotaRules       *string `json:"token_quota_rules"`
-	GlobalTokenQuotaRules *string `json:"global_token_quota_rules"`
-	RPMLimit              *int    `json:"rpm_limit"`
-	TPMLimit              *int    `json:"tpm_limit"`
-	MaxParallelRequests   *int    `json:"max_parallel_requests"`
+	Name                   *string `json:"name"`
+	ParentGroupID          *uint   `json:"parent_group_id"`
+	TokenQuotaRules        *string `json:"token_quota_rules"`
+	GlobalTokenQuotaRules  *string `json:"global_token_quota_rules"`
+	RPMLimit               *int    `json:"rpm_limit"`
+	TPMLimit               *int    `json:"tpm_limit"`
+	MaxParallelRequests    *int    `json:"max_parallel_requests"`
+	AllowedModelIDs        *[]uint `json:"allowed_model_ids"`
+	AllowedModelIDsCap     *[]uint `json:"allowed_model_ids_cap"`
+	MemberTokenQuotaCap    *string `json:"member_token_quota_cap"`
+	SharedTokenQuotaCap    *string `json:"shared_token_quota_cap"`
+	RPMLimitCap            *int    `json:"rpm_limit_cap"`
+	TPMLimitCap            *int    `json:"tpm_limit_cap"`
+	MaxParallelRequestsCap *int    `json:"max_parallel_requests_cap"`
 }
 
 func handleCreateGroup(store *model.Store) http.HandlerFunc {
@@ -99,14 +123,61 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, "max_parallel_requests must not be negative")
 			return
 		}
+		if req.RPMLimitCap < 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "rpm_limit_cap must not be negative")
+			return
+		}
+		if req.TPMLimitCap < 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "tpm_limit_cap must not be negative")
+			return
+		}
+		if req.MaxParallelRequestsCap < 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "max_parallel_requests_cap must not be negative")
+			return
+		}
+		allowedModelIDs, err := normalizeAllowedModelIDs(r.Context(), store, req.AllowedModelIDs)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		allowedModelIDsCap, err := normalizeAllowedModelIDs(r.Context(), store, req.AllowedModelIDsCap)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		memberCap := ""
+		if req.MemberTokenQuotaCap != nil {
+			normalized, err := normalizeCapRules("member_token_quota_cap", *req.MemberTokenQuotaCap)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			memberCap = normalized
+		}
+		sharedCap := ""
+		if req.SharedTokenQuotaCap != nil {
+			normalized, err := normalizeCapRules("shared_token_quota_cap", *req.SharedTokenQuotaCap)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			sharedCap = normalized
+		}
 		g := &model.Group{
-			Name:                  req.Name,
-			ParentGroupID:         req.ParentGroupID,
-			TokenQuotaRules:       rules,
-			GlobalTokenQuotaRules: globalRules,
-			RPMLimit:              req.RPMLimit,
-			TPMLimit:              req.TPMLimit,
-			MaxParallelRequests:   req.MaxParallelRequests,
+			Name:                   req.Name,
+			ParentGroupID:          req.ParentGroupID,
+			TokenQuotaRules:        rules,
+			GlobalTokenQuotaRules:  globalRules,
+			RPMLimit:               req.RPMLimit,
+			TPMLimit:               req.TPMLimit,
+			MaxParallelRequests:    req.MaxParallelRequests,
+			AllowedModelIDs:        allowedModelIDs,
+			AllowedModelIDsCap:     allowedModelIDsCap,
+			MemberTokenQuotaCap:    memberCap,
+			SharedTokenQuotaCap:    sharedCap,
+			RPMLimitCap:            req.RPMLimitCap,
+			TPMLimitCap:            req.TPMLimitCap,
+			MaxParallelRequestsCap: req.MaxParallelRequestsCap,
 		}
 		if err := store.CreateGroup(r.Context(), g); err != nil {
 			writeGroupMutationError(w, err)
@@ -120,6 +191,13 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 			auditChange{Field: "rpm_limit", Before: nil, After: g.RPMLimit},
 			auditChange{Field: "tpm_limit", Before: nil, After: g.TPMLimit},
 			auditChange{Field: "max_parallel_requests", Before: nil, After: g.MaxParallelRequests},
+			auditChange{Field: "allowed_model_ids", Before: nil, After: allowedModelIDs},
+			auditChange{Field: "allowed_model_ids_cap", Before: nil, After: allowedModelIDsCap},
+			auditChange{Field: "member_token_quota_cap", Before: nil, After: g.MemberTokenQuotaCap},
+			auditChange{Field: "shared_token_quota_cap", Before: nil, After: g.SharedTokenQuotaCap},
+			auditChange{Field: "rpm_limit_cap", Before: nil, After: g.RPMLimitCap},
+			auditChange{Field: "tpm_limit_cap", Before: nil, After: g.TPMLimitCap},
+			auditChange{Field: "max_parallel_requests_cap", Before: nil, After: g.MaxParallelRequestsCap},
 		)
 		httpx.WriteJSON(w, http.StatusCreated, toGroupResponse(g))
 	}
@@ -127,6 +205,10 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 
 func handleListGroups(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		groups, err := store.ListGroups(r.Context())
 		if err != nil {
 			writeInternalError(w, err)
@@ -134,6 +216,9 @@ func handleListGroups(store *model.Store) http.HandlerFunc {
 		}
 		out := make([]groupResponse, 0, len(groups))
 		for i := range groups {
+			if !scope.allowsGroup(groups[i].ID) {
+				continue
+			}
 			out = append(out, toGroupResponse(&groups[i]))
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"user_groups": out})
@@ -142,6 +227,10 @@ func handleListGroups(store *model.Store) http.HandlerFunc {
 
 func handleGetGroup(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid group id")
@@ -152,12 +241,20 @@ func handleGetGroup(store *model.Store) http.HandlerFunc {
 			writeLookupError(w, err, "group")
 			return
 		}
+		if !scope.allowsGroup(g.ID) {
+			httpx.WriteError(w, http.StatusNotFound, "group not found")
+			return
+		}
 		httpx.WriteJSON(w, http.StatusOK, toGroupResponse(g))
 	}
 }
 
 func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid group id")
@@ -168,9 +265,17 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 			writeLookupError(w, err, "group")
 			return
 		}
+		if !scope.allowsGroup(before.ID) {
+			httpx.WriteError(w, http.StatusNotFound, "group not found")
+			return
+		}
 		var req groupUpdateRequest
 		if err := httpx.DecodeJSON(r, &req); err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if !scope.all && hasGroupCapsUpdate(&req) {
+			httpx.WriteError(w, http.StatusForbidden, "only admin can update parent_group_id or quota and rate caps")
 			return
 		}
 		fields := make(map[string]any)
@@ -217,6 +322,59 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 			}
 			fields["max_parallel_requests"] = *req.MaxParallelRequests
 		}
+		if req.AllowedModelIDs != nil {
+			ids, err := normalizeAllowedModelIDs(r.Context(), store, *req.AllowedModelIDs)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fields["allowed_model_ids"] = ids
+		}
+		if req.AllowedModelIDsCap != nil {
+			ids, err := normalizeAllowedModelIDs(r.Context(), store, *req.AllowedModelIDsCap)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fields["allowed_model_ids_cap"] = ids
+		}
+		if req.MemberTokenQuotaCap != nil {
+			normalized, err := normalizeCapRules("member_token_quota_cap", *req.MemberTokenQuotaCap)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fields["member_token_quota_cap"] = normalized
+		}
+		if req.SharedTokenQuotaCap != nil {
+			normalized, err := normalizeCapRules("shared_token_quota_cap", *req.SharedTokenQuotaCap)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fields["shared_token_quota_cap"] = normalized
+		}
+		if req.RPMLimitCap != nil {
+			if *req.RPMLimitCap < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "rpm_limit_cap must not be negative")
+				return
+			}
+			fields["rpm_limit_cap"] = *req.RPMLimitCap
+		}
+		if req.TPMLimitCap != nil {
+			if *req.TPMLimitCap < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "tpm_limit_cap must not be negative")
+				return
+			}
+			fields["tpm_limit_cap"] = *req.TPMLimitCap
+		}
+		if req.MaxParallelRequestsCap != nil {
+			if *req.MaxParallelRequestsCap < 0 {
+				httpx.WriteError(w, http.StatusBadRequest, "max_parallel_requests_cap must not be negative")
+				return
+			}
+			fields["max_parallel_requests_cap"] = *req.MaxParallelRequestsCap
+		}
 		g, err := store.UpdateGroup(r.Context(), id, fields)
 		if err != nil {
 			if isGroupWriteError(err) {
@@ -255,19 +413,91 @@ func handleDeleteGroup(store *model.Store) http.HandlerFunc {
 	}
 }
 
+// requestScope 取出 scopedHandler 注入的部门作用域；缺失时按无权限处理（防御性分支）。
+func requestScope(w http.ResponseWriter, r *http.Request) (adminScope, bool) {
+	scope, ok := scopeFromRequest(r)
+	if !ok {
+		httpx.WriteError(w, http.StatusForbidden, "insufficient role")
+		return adminScope{}, false
+	}
+	return scope, true
+}
+
+// hasGroupCapsUpdate 报告更新请求是否包含仅系统管理员可改的父分组或上限字段。
+func hasGroupCapsUpdate(req *groupUpdateRequest) bool {
+	return req.ParentGroupID != nil ||
+		req.AllowedModelIDsCap != nil ||
+		req.MemberTokenQuotaCap != nil ||
+		req.SharedTokenQuotaCap != nil ||
+		req.RPMLimitCap != nil ||
+		req.TPMLimitCap != nil ||
+		req.MaxParallelRequestsCap != nil
+}
+
+// normalizeAllowedModelIDs 校验允许模型 ID 列表：正 ID 必须为现存下游模型，
+// 去重后按升序返回（0 无通配语义，直接拒绝）。
+func normalizeAllowedModelIDs(
+	ctx context.Context,
+	store *model.Store,
+	ids []uint,
+) (model.ModelIDList, error) {
+	for _, id := range ids {
+		if id == 0 {
+			return nil, errors.New("model id must be positive")
+		}
+	}
+	if err := store.ValidateDownstreamModelIDs(ctx, ids); err != nil {
+		return nil, err
+	}
+	seen := make(map[uint]struct{}, len(ids))
+	out := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return model.ModelIDList(out), nil
+}
+
+// normalizeCapRules 规范化上限规则文本：空白 = 未配置；其余须为合法规则 JSON 数组。
+func normalizeCapRules(name, raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", nil
+	}
+	return normalizeRulesJSON(name, raw)
+}
+
+// allowedModelIDsResponse 将模型 ID 列表转为响应切片（空列表输出 [] 而非 null）。
+func allowedModelIDsResponse(ids model.ModelIDList) []uint {
+	if len(ids) == 0 {
+		return []uint{}
+	}
+	return []uint(ids)
+}
+
 // toGroupResponse 将分组实体转为对外表示。
 func toGroupResponse(g *model.Group) groupResponse {
 	return groupResponse{
-		ID:                    g.ID,
-		Name:                  g.Name,
-		ParentGroupID:         g.ParentGroupID,
-		TokenQuotaRules:       g.TokenQuotaRules,
-		GlobalTokenQuotaRules: g.GlobalTokenQuotaRules,
-		RPMLimit:              g.RPMLimit,
-		TPMLimit:              g.TPMLimit,
-		MaxParallelRequests:   g.MaxParallelRequests,
-		CreatedAt:             g.CreatedAt,
-		UpdatedAt:             g.UpdatedAt,
+		ID:                     g.ID,
+		Name:                   g.Name,
+		ParentGroupID:          g.ParentGroupID,
+		TokenQuotaRules:        g.TokenQuotaRules,
+		GlobalTokenQuotaRules:  g.GlobalTokenQuotaRules,
+		RPMLimit:               g.RPMLimit,
+		TPMLimit:               g.TPMLimit,
+		MaxParallelRequests:    g.MaxParallelRequests,
+		AllowedModelIDs:        allowedModelIDsResponse(g.AllowedModelIDs),
+		AllowedModelIDsCap:     allowedModelIDsResponse(g.AllowedModelIDsCap),
+		MemberTokenQuotaCap:    g.MemberTokenQuotaCap,
+		SharedTokenQuotaCap:    g.SharedTokenQuotaCap,
+		RPMLimitCap:            g.RPMLimitCap,
+		TPMLimitCap:            g.TPMLimitCap,
+		MaxParallelRequestsCap: g.MaxParallelRequestsCap,
+		CreatedAt:              g.CreatedAt,
+		UpdatedAt:              g.UpdatedAt,
 	}
 }
 
@@ -332,6 +562,47 @@ func groupAuditChanges(before, after *model.Group, fields map[string]any) []audi
 	}
 	if _, ok := fields["max_parallel_requests"]; ok && before.MaxParallelRequests != after.MaxParallelRequests {
 		changes = append(changes, auditChange{Field: "max_parallel_requests", Before: before.MaxParallelRequests, After: after.MaxParallelRequests})
+	}
+	if _, ok := fields["allowed_model_ids"]; ok &&
+		!slices.Equal(before.AllowedModelIDs, after.AllowedModelIDs) {
+		changes = append(changes, auditChange{
+			Field:  "allowed_model_ids",
+			Before: allowedModelIDsResponse(before.AllowedModelIDs),
+			After:  allowedModelIDsResponse(after.AllowedModelIDs),
+		})
+	}
+	if _, ok := fields["allowed_model_ids_cap"]; ok &&
+		!slices.Equal(before.AllowedModelIDsCap, after.AllowedModelIDsCap) {
+		changes = append(changes, auditChange{
+			Field:  "allowed_model_ids_cap",
+			Before: allowedModelIDsResponse(before.AllowedModelIDsCap),
+			After:  allowedModelIDsResponse(after.AllowedModelIDsCap),
+		})
+	}
+	if _, ok := fields["member_token_quota_cap"]; ok &&
+		before.MemberTokenQuotaCap != after.MemberTokenQuotaCap {
+		changes = append(changes, auditChange{
+			Field:  "member_token_quota_cap",
+			Before: before.MemberTokenQuotaCap,
+			After:  after.MemberTokenQuotaCap,
+		})
+	}
+	if _, ok := fields["shared_token_quota_cap"]; ok &&
+		before.SharedTokenQuotaCap != after.SharedTokenQuotaCap {
+		changes = append(changes, auditChange{
+			Field:  "shared_token_quota_cap",
+			Before: before.SharedTokenQuotaCap,
+			After:  after.SharedTokenQuotaCap,
+		})
+	}
+	if _, ok := fields["rpm_limit_cap"]; ok && before.RPMLimitCap != after.RPMLimitCap {
+		changes = append(changes, auditChange{Field: "rpm_limit_cap", Before: before.RPMLimitCap, After: after.RPMLimitCap})
+	}
+	if _, ok := fields["tpm_limit_cap"]; ok && before.TPMLimitCap != after.TPMLimitCap {
+		changes = append(changes, auditChange{Field: "tpm_limit_cap", Before: before.TPMLimitCap, After: after.TPMLimitCap})
+	}
+	if _, ok := fields["max_parallel_requests_cap"]; ok && before.MaxParallelRequestsCap != after.MaxParallelRequestsCap {
+		changes = append(changes, auditChange{Field: "max_parallel_requests_cap", Before: before.MaxParallelRequestsCap, After: after.MaxParallelRequestsCap})
 	}
 	return changes
 }

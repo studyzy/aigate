@@ -32,6 +32,7 @@ type projectResponse struct {
 	RPMLimit            int       `json:"rpm_limit"`
 	TPMLimit            int       `json:"tpm_limit"`
 	MaxParallelRequests int       `json:"max_parallel_requests"`
+	AllowedModelIDs     []uint    `json:"allowed_model_ids"`
 	CreatedAt           time.Time `json:"created_at"`
 	UpdatedAt           time.Time `json:"updated_at"`
 }
@@ -257,6 +258,7 @@ func toProjectResponse(u *model.User) projectResponse {
 		RPMLimit:            u.RPMLimit,
 		TPMLimit:            u.TPMLimit,
 		MaxParallelRequests: u.MaxParallelRequests,
+		AllowedModelIDs:     allowedModelIDsResponse(u.AllowedModelIDs),
 		CreatedAt:           u.CreatedAt,
 		UpdatedAt:           u.UpdatedAt,
 	}

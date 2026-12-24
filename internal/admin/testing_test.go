@@ -290,6 +290,7 @@ type userResp struct {
 	RPMLimit            int    `json:"rpm_limit"`
 	TPMLimit            int    `json:"tpm_limit"`
 	MaxParallelRequests int    `json:"max_parallel_requests"`
+	AllowedModelIDs     []uint `json:"allowed_model_ids"`
 	CreatedAt           string `json:"created_at"`
 	UpdatedAt           string `json:"updated_at"`
 	Token               string `json:"token"`
@@ -309,16 +310,23 @@ type settingsResp struct {
 }
 
 type groupResp struct {
-	ID                    uint   `json:"id"`
-	Name                  string `json:"name"`
-	ParentGroupID         uint   `json:"parent_group_id"`
-	TokenQuotaRules       string `json:"token_quota_rules"`
-	GlobalTokenQuotaRules string `json:"global_token_quota_rules"`
-	RPMLimit              int    `json:"rpm_limit"`
-	TPMLimit              int    `json:"tpm_limit"`
-	MaxParallelRequests   int    `json:"max_parallel_requests"`
-	CreatedAt             string `json:"created_at"`
-	UpdatedAt             string `json:"updated_at"`
+	ID                     uint   `json:"id"`
+	Name                   string `json:"name"`
+	ParentGroupID          uint   `json:"parent_group_id"`
+	TokenQuotaRules        string `json:"token_quota_rules"`
+	GlobalTokenQuotaRules  string `json:"global_token_quota_rules"`
+	RPMLimit               int    `json:"rpm_limit"`
+	TPMLimit               int    `json:"tpm_limit"`
+	MaxParallelRequests    int    `json:"max_parallel_requests"`
+	AllowedModelIDs        []uint `json:"allowed_model_ids"`
+	AllowedModelIDsCap     []uint `json:"allowed_model_ids_cap"`
+	MemberTokenQuotaCap    string `json:"member_token_quota_cap"`
+	SharedTokenQuotaCap    string `json:"shared_token_quota_cap"`
+	RPMLimitCap            int    `json:"rpm_limit_cap"`
+	TPMLimitCap            int    `json:"tpm_limit_cap"`
+	MaxParallelRequestsCap int    `json:"max_parallel_requests_cap"`
+	CreatedAt              string `json:"created_at"`
+	UpdatedAt              string `json:"updated_at"`
 }
 
 type groupListResp struct {

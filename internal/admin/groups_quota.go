@@ -32,6 +32,10 @@ type groupQuotaResponse struct {
 // 规则来自 user_groups.global_token_quota_rules，用量按该分组子树实时统计。
 func handleGroupQuota(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		id, ok := httpx.ParseUintID(r, "id")
 		if !ok {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid group id")
@@ -40,6 +44,10 @@ func handleGroupQuota(store *model.Store) http.HandlerFunc {
 		g, err := store.GetGroup(r.Context(), id)
 		if err != nil {
 			writeLookupError(w, err, "group")
+			return
+		}
+		if !scope.allowsGroup(g.ID) {
+			httpx.WriteError(w, http.StatusNotFound, "group not found")
 			return
 		}
 		// 未配置或非法规则文本按「无规则」处理，返回空用量列表。

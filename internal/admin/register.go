@@ -114,10 +114,7 @@ func Register(
 	m.HandleFunc("POST /admin/keys/{id}/rotate", handleRotateKey(store))
 
 	m.HandleFunc("POST /admin/users", handleCreateUser(store))
-	m.HandleFunc("GET /admin/users", handleListUsers(store))
-	m.HandleFunc("PUT /admin/users/{id}", handleUpdateUser(store))
 	m.HandleFunc("DELETE /admin/users/{id}", handleDeleteUser(store))
-	m.HandleFunc("POST /admin/users/{id}/rotate", handleRotateUser(store))
 
 	m.HandleFunc("GET /admin/projects", handleListProjects(store))
 	m.HandleFunc("POST /admin/projects", handleCreateProject(store))
@@ -125,11 +122,9 @@ func Register(
 	m.HandleFunc("DELETE /admin/projects/{id}", handleDeleteProject(store))
 
 	m.HandleFunc("POST /admin/user-groups", handleCreateGroup(store))
-	m.HandleFunc("GET /admin/user-groups", handleListGroups(store))
-	m.HandleFunc("GET /admin/user-groups/{id}", handleGetGroup(store))
-	m.HandleFunc("PUT /admin/user-groups/{id}", handleUpdateGroup(store))
 	m.HandleFunc("DELETE /admin/user-groups/{id}", handleDeleteGroup(store))
-	m.HandleFunc("GET /admin/user-groups/{id}/quota", handleGroupQuota(store))
+	m.HandleFunc("GET /admin/user-groups/{id}/admins", handleListGroupAdmins(store))
+	m.HandleFunc("PUT /admin/user-groups/{id}/admins", handleReplaceGroupAdmins(store))
 
 	m.HandleFunc("GET /admin/usage/summary", handleUsageSummary(store))
 	m.HandleFunc("GET /admin/usage/dashboard", handleUsageDashboard(store))
@@ -205,6 +200,17 @@ func Register(
 	m.HandleFunc("GET /admin/agent-context/policies/{id}", handleGetAgentContextPolicy(store))
 	m.HandleFunc("PUT /admin/agent-context/policies/{id}", handleUpdateAgentContextPolicy(store, agentCtx))
 	m.HandleFunc("DELETE /admin/agent-context/policies/{id}", handleDeleteAgentContextPolicy(store, agentCtx))
+
+	// 部门作用域路由：admin 与 group_admin 均可进入，handler 按作用域过滤目标与字段。
+	registerScoped(mux, store, "GET /admin/users", handleListUsers(store))
+	registerScoped(mux, store, "PUT /admin/users/{id}", handleUpdateUser(store))
+	registerScoped(mux, store, "POST /admin/users/{id}/rotate", handleRotateUser(store))
+	registerScoped(mux, store, "GET /admin/user-groups", handleListGroups(store))
+	registerScoped(mux, store, "GET /admin/user-groups/{id}", handleGetGroup(store))
+	registerScoped(mux, store, "PUT /admin/user-groups/{id}", handleUpdateGroup(store))
+	registerScoped(mux, store, "GET /admin/user-groups/{id}/quota", handleGroupQuota(store))
+	registerScoped(mux, store, "POST /admin/user-groups/{id}/members", handleAddGroupMember(store))
+	registerScoped(mux, store, "DELETE /admin/user-groups/{id}/members/{user_id}", handleRemoveGroupMember(store))
 
 	mux.Handle("/admin/", auth.RequireAdmin(store, withAudit(store, m)))
 }
