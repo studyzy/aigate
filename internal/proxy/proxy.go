@@ -318,9 +318,15 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusBadRequest, msgInvalidJSON)
 		return
 	}
-	// Agent 上下文提示词改写必须在模型解析、配额与护栏 pre_call 之前完成，
-	// 保证转发内容与护栏检查看到的是同一份已注入 body。
-	h.agentContext.Apply(agentFromContext(r.Context()), agentcontext.RouteChat, reqBody)
+	// Agent 上下文改写：一期提示词注入与二期禁用裁剪都在模型解析、配额与护栏 pre_call
+	// 之前完成，保证转发内容与护栏检查看到的是同一份已处理 body；空请求保护只看裁剪结果。
+	agent := agentFromContext(r.Context())
+	h.agentContext.ApplyPrompt(agent, agentcontext.RouteChat, reqBody)
+	if h.agentContext.ApplyFilter(agent, agentcontext.RouteChat, reqBody) &&
+		agentcontext.EmptyRequest(agentcontext.RouteChat, reqBody) {
+		httpx.WriteError(w, http.StatusBadRequest, msgAgentContextEmptyRequest)
+		return
+	}
 
 	// 3. 模型解析 → 配额检查 → max_tokens 强制 → body 重写（与 /v1/messages 共用）。
 	resolved, modifiedBody, ok := h.prepareForward(w, r, key, reqBody, KindChat, model.ModelTypeOpenAI)

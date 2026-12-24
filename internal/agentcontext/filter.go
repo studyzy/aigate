@@ -22,17 +22,26 @@ func RewriteRequest(route Route, body map[string]any, cfg Config) bool {
 		return false
 	}
 	promptChanged := RewritePrompt(route, body, cfg)
+	filterChanged := filterRequest(route, body, cfg)
+	return promptChanged || filterChanged
+}
+
+// filterRequest 按协议裁剪禁用工具、MCP 服务器与 skill 内容；发生改写返回 true。
+func filterRequest(route Route, body map[string]any, cfg Config) bool {
+	if body == nil {
+		return false
+	}
 	filter := newDisabledFilter(cfg)
-	filterChanged := false
 	switch route {
 	case RouteChat:
-		filterChanged = filterChatRequest(body, filter)
+		return filterChatRequest(body, filter)
 	case RouteAnthropic:
-		filterChanged = filterAnthropicRequest(body, filter)
+		return filterAnthropicRequest(body, filter)
 	case RouteResponses:
-		filterChanged = filterResponsesRequest(body, filter)
+		return filterResponsesRequest(body, filter)
+	default:
+		return false
 	}
-	return promptChanged || filterChanged
 }
 
 // EmptyRequest 报告裁剪后请求是否已没有任何消息；仅三条对话路由有定义。
