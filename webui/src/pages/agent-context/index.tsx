@@ -5,6 +5,7 @@ import {
   agentContextApi,
   agentContextKeys,
   useAgentContextPolicies,
+  type AgentContextConfig,
   type AgentContextPolicy,
   type AgentContextPolicyInput,
   type AgentContextPromptConfig,
@@ -24,6 +25,9 @@ interface Form {
   mode: AgentContextSystemMode;
   systemText: string;
   userMessageSuffix: string;
+  toolsDisabled: string;
+  mcpDisabledServers: string;
+  skillsDisabled: string;
 }
 
 function initialForm(policy: AgentContextPolicy | null): Form {
@@ -33,17 +37,35 @@ function initialForm(policy: AgentContextPolicy | null): Form {
     mode: policy?.config?.prompt?.system?.mode ?? "keep",
     systemText: policy?.config?.prompt?.system?.text ?? "",
     userMessageSuffix: policy?.config?.prompt?.user_message_suffix ?? "",
+    toolsDisabled: policy?.config?.tools?.disabled?.join("\n") ?? "",
+    mcpDisabledServers: policy?.config?.mcp?.disabled_servers?.join("\n") ?? "",
+    skillsDisabled: policy?.config?.skills?.disabled?.join("\n") ?? "",
   };
 }
 
-/** 入参：空 agent 表示全局默认；keep/clear 不提交 text，append/replace 原样提交正文与后缀，不做 trim。 */
+/** 每行一个名称：拆行、去首尾空白并丢弃空行。 */
+function splitNames(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+}
+
+/** 入参：空 agent 表示全局默认；keep/clear 不提交 text，append/replace 原样提交正文与后缀，不做 trim；空名单不提交对应字段。 */
 function toInput(form: Form): AgentContextPolicyInput {
   const prompt: AgentContextPromptConfig = { system: { mode: form.mode } };
   if (form.mode === "append" || form.mode === "replace") {
     prompt.system.text = form.systemText;
   }
   if (form.userMessageSuffix !== "") prompt.user_message_suffix = form.userMessageSuffix;
-  return { agent: form.agent.trim(), enabled: form.enabled, config: { prompt } };
+  const config: AgentContextConfig = { prompt };
+  const tools = splitNames(form.toolsDisabled);
+  if (tools.length > 0) config.tools = { disabled: tools };
+  const mcp = splitNames(form.mcpDisabledServers);
+  if (mcp.length > 0) config.mcp = { disabled_servers: mcp };
+  const skills = splitNames(form.skillsDisabled);
+  if (skills.length > 0) config.skills = { disabled: skills };
+  return { agent: form.agent.trim(), enabled: form.enabled, config };
 }
 
 export function AgentContextPage() {
@@ -226,6 +248,30 @@ function AgentContextDrawer({ policy, onClose }: { policy: AgentContextPolicy | 
             {t("common.enabled")}
           </label>
           <p className="text-xs text-slate-500">{t("agentContext.enabledHint")}</p>
+        </div>
+        <div className="space-y-3 border-t border-line pt-3">
+          <p className="text-xs text-slate-500">{t("agentContext.filterHint")}</p>
+          <Field label={t("agentContext.toolsDisabled")}>
+            <textarea
+              className="h-24 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
+              value={form.toolsDisabled}
+              onChange={(e) => set("toolsDisabled", e.target.value)}
+            />
+          </Field>
+          <Field label={t("agentContext.mcpDisabledServers")}>
+            <textarea
+              className="h-24 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
+              value={form.mcpDisabledServers}
+              onChange={(e) => set("mcpDisabledServers", e.target.value)}
+            />
+          </Field>
+          <Field label={t("agentContext.skillsDisabled")}>
+            <textarea
+              className="h-24 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
+              value={form.skillsDisabled}
+              onChange={(e) => set("skillsDisabled", e.target.value)}
+            />
+          </Field>
         </div>
         {error ? <p className="text-sm text-red-600">{error}</p> : null}
       </div>

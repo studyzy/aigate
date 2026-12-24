@@ -33,6 +33,19 @@ const policyRows = [
     created_at: "2026-12-24T00:00:00Z",
     updated_at: "2026-12-24T00:00:00Z",
   },
+  {
+    id: 3,
+    agent: "filters",
+    enabled: true,
+    config: {
+      prompt: { system: { mode: "keep" } },
+      tools: { disabled: ["exec", "docsearch"] },
+      mcp: { disabled_servers: ["workchart", "billing"] },
+      skills: { disabled: ["alpha", "beta"] },
+    },
+    created_at: "2026-12-24T00:00:00Z",
+    updated_at: "2026-12-24T00:00:00Z",
+  },
 ];
 
 vi.mock("@/lib/api", () => ({
@@ -202,6 +215,79 @@ describe("AgentContextPage", () => {
         enabled: false,
         config: { prompt: { system: { mode: "append", text: "Updated prompt." } } },
       });
+    });
+  });
+
+  it("hydrates disabled tool, MCP server and skill lists into textareas", async () => {
+    renderPage();
+
+    const filtersRow = await rowOf("filters");
+    fireEvent.click(within(filtersRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit policy" });
+
+    expect((within(drawer).getByLabelText("Disabled tools") as HTMLTextAreaElement).value).toBe(
+      "exec\ndocsearch",
+    );
+    expect((within(drawer).getByLabelText("Disabled MCP servers") as HTMLTextAreaElement).value).toBe(
+      "workchart\nbilling",
+    );
+    expect((within(drawer).getByLabelText("Disabled skills") as HTMLTextAreaElement).value).toBe(
+      "alpha\nbeta",
+    );
+  });
+
+  it("creates a policy with trimmed, empty-line-free disabled lists", async () => {
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "New policy" }));
+    const drawer = await screen.findByRole("dialog", { name: "New policy" });
+    fireEvent.change(within(drawer).getByLabelText("Disabled tools"), {
+      target: { value: "exec\n\n  docsearch  \n" },
+    });
+    fireEvent.change(within(drawer).getByLabelText("Disabled MCP servers"), {
+      target: { value: "workchart\n" },
+    });
+    fireEvent.change(within(drawer).getByLabelText("Disabled skills"), {
+      target: { value: "\n alpha \n\n beta " },
+    });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi
+        .mocked(api)
+        .mock.calls.find(([path, init]) => path === "/admin/agent-context/policies" && init?.method === "POST");
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+        agent: "",
+        enabled: true,
+        config: {
+          prompt: { system: { mode: "keep" } },
+          tools: { disabled: ["exec", "docsearch"] },
+          mcp: { disabled_servers: ["workchart"] },
+          skills: { disabled: ["alpha", "beta"] },
+        },
+      });
+    });
+  });
+
+  it("omits empty disabled lists when a policy is saved after clearing them", async () => {
+    renderPage();
+
+    const filtersRow = await rowOf("filters");
+    fireEvent.click(within(filtersRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit policy" });
+    fireEvent.change(within(drawer).getByLabelText("Disabled tools"), { target: { value: "" } });
+    fireEvent.change(within(drawer).getByLabelText("Disabled MCP servers"), { target: { value: " \n " } });
+    fireEvent.change(within(drawer).getByLabelText("Disabled skills"), { target: { value: "" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi
+        .mocked(api)
+        .mock.calls.find(([path, init]) => path === "/admin/agent-context/policies/3" && init?.method === "PUT");
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String(call?.[1]?.body));
+      expect(body.config).toEqual({ prompt: { system: { mode: "keep" } } });
     });
   });
 
