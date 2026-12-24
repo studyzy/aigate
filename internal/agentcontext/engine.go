@@ -144,7 +144,7 @@ func (e *Engine) Reload(ctx context.Context) error {
 // 优先级：存在 Agent 专属行就使用它（enabled=false 即不改写，不回落）；
 // 否则使用启用的全局默认行。Agent 标识按 agentua.Parse 归一化，空串只匹配全局默认。
 //
-// 快照只读：RewritePrompt 只修改调用方本次请求的 body，快照内容保持不变。
+// 快照只读：RewriteRequest 只修改调用方本次请求的 body，快照内容保持不变。
 func (e *Engine) Apply(agent string, route Route, body map[string]any) bool {
 	if e == nil {
 		return false
@@ -157,7 +157,7 @@ func (e *Engine) Apply(agent string, route Route, body map[string]any) bool {
 	if p == nil || !p.enabled {
 		return false
 	}
-	return RewritePrompt(route, body, p.config)
+	return RewriteRequest(route, body, p.config)
 }
 
 // policyFor 返回 Agent 应使用的策略；nil 表示不改写。
