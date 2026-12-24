@@ -482,12 +482,18 @@ func (h *Handler) startResponsesBackground(
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
+	if requestedModel == "" {
+		requestedModel = resolved.ModelID
+	}
+	// 每请求的归一化上下文（background 强制 store=true），queued 回包与后台终态共用。
+	meta := newResponsesMeta(reqBody, respID, requestedModel, true)
 	bg := &responsesBackgroundRequest{
 		key:            key,
 		resolved:       resolved,
 		state:          state,
 		respID:         respID,
 		requestedModel: requestedModel,
+		meta:           meta,
 		reqBody:        reqBody,
 		passthrough:    resolved.ModelType == model.ModelTypeResponses,
 		customHeaders:  upstreamHeaders(r, resolved),
@@ -507,12 +513,9 @@ func (h *Handler) startResponsesBackground(
 	if bg.rateLimit != nil {
 		bg.rateLimit.transfer()
 	}
-	if requestedModel == "" {
-		requestedModel = resolved.ModelID
-	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(marshalJSONOrEmpty(buildQueuedResponseBody(respID, requestedModel)))
+	_, _ = w.Write(marshalJSONOrEmpty(buildQueuedResponseBody(meta)))
 }
 
 // prepareResponsesTokens 对 Responses 形态的 body 施加密钥 max_output_tokens 上限。

@@ -418,25 +418,6 @@ func (h *Handler) persistResponsesStreamState(
 	h.persistResponsesState(ctx, key, respID, state, requestedModel, items, body)
 }
 
-// buildResponsesBody 是直通路径的响应改写：把上游 id 换成网关 id、回显客户端请求名与 store，
-// 并返回解析结果供落库（id 与 store 已写回 body，两者保持一致）。
-func buildResponsesBody(respBody []byte, respID, requestedModel string, store bool) ([]byte, map[string]any) {
-	var resp map[string]any
-	if err := json.Unmarshal(respBody, &resp); err != nil || resp == nil {
-		return respBody, nil
-	}
-	resp["id"] = respID
-	if _, exists := resp["model"]; exists && requestedModel != "" {
-		resp["model"] = requestedModel
-	}
-	resp["store"] = store
-	out, err := json.Marshal(resp)
-	if err != nil {
-		return respBody, nil
-	}
-	return out, resp
-}
-
 // normalizeResponsesStore 给转换路径的响应补上 store 回显（该路径的响应体由网关构造，
 // 不含 store 字段）。解析失败时原样返回。
 func normalizeResponsesStore(respBody []byte, store bool) []byte {

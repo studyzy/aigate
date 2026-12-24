@@ -224,7 +224,7 @@ func (h *Handler) runResponseBackgroundMessages(
 		bg.customHeaders, func([][]byte) {})
 	fail := func(reason string) {
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, reason,
-			nil, failedResponseBody(bg.respID, reason))
+			nil, failedResponseBody(bg.meta, reason))
 	}
 	switch {
 	case run.convertErr != nil:

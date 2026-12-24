@@ -58,12 +58,19 @@ func (h *Handler) handleGetResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := row.ResponseBody
-	if len(body) == 0 {
-		body = []byte("{}")
+	var resp map[string]any
+	if len(body) == 0 || json.Unmarshal(body, &resp) != nil || resp == nil {
+		resp = map[string]any{}
+	}
+	// 兼容历史存储体：只补缺失的 required 字段，不回写数据库。
+	ensureResponsesResponseShape(resp)
+	out, err := json.Marshal(resp)
+	if err != nil {
+		out = body
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	_, _ = w.Write(out)
 }
 
 // handleDeleteResponse 处理 DELETE /v1/responses/{id}：只允许删已终态的行。
@@ -260,6 +267,7 @@ func cancelResponseObject(current, fallback *model.ResponseState) map[string]any
 	if row.RequestModel != "" {
 		out["model"] = row.RequestModel
 	}
+	ensureResponsesResponseShape(out)
 	return out
 }
 
@@ -285,6 +293,7 @@ func cancelConflictBody(row *model.ResponseState, message string) map[string]any
 	if _, exists := current["status"]; !exists {
 		current["status"] = row.Status
 	}
+	ensureResponsesResponseShape(current)
 	body["response"] = current
 	return body
 }
