@@ -1030,7 +1030,7 @@ function TargetDraftEditor({
         <div className="space-y-1">
           {drafts.map((draft, index) => (
             <div
-              key={index}
+              key={draft.id}
               className="flex items-center justify-between gap-2 rounded border border-line px-2 py-1 text-sm"
               data-testid={"new-target-row-" + index}
             >
@@ -2037,8 +2037,10 @@ function RoutingDrawer({
     }
     setSaving(true);
     setStrategyError(null);
+    // 已迁移到回退层级的目标及其原 tier：迁移或路由定义保存失败时需要回滚。
+    const migrated: { targetID: number; originalTier: string }[] = [];
+    let routeSaved = false;
     try {
-      let patchedTargets = false;
       if (isDecision && decisionState) {
         const tierIDs = new Set(decisionState.tiers.map((tier) => tier.id));
         const fallbackTier = decisionState.fallbackTier;
@@ -2053,7 +2055,7 @@ function RoutingDrawer({
             method: "PUT",
             body: JSON.stringify({ tier: fallbackTier }),
           });
-          patchedTargets = true;
+          migrated.push({ targetID: target.id, originalTier: target.tier });
         }
       }
       await api("/admin/service-models/" + model.id, {
@@ -2064,10 +2066,25 @@ function RoutingDrawer({
           classification_frequency: frequency,
         }),
       });
-      if (patchedTargets || derivedCandidates) await refresh();
+      routeSaved = true;
+      if (migrated.length > 0 || derivedCandidates) await refresh();
       toast(t("common.saved"), "success");
       await onSaved();
     } catch (err) {
+      if (!routeSaved) {
+        // 路由定义未落库：尽力把已迁移的目标恢复原 tier，避免 tiers 与目标归属不一致。
+        for (const move of migrated.reverse()) {
+          try {
+            await api("/admin/service-models/" + model.id + "/targets/" + move.targetID, {
+              method: "PUT",
+              body: JSON.stringify({ tier: move.originalTier }),
+            });
+          } catch {
+            // 回滚失败不掩盖原始错误；下面的 invalidate 会让界面重新拉取服务端真值。
+          }
+        }
+      }
+      await client.invalidateQueries({ queryKey: ["service-model-targets", model.id] });
       setStrategyError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);

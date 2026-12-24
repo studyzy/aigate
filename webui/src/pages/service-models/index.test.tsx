@@ -1011,6 +1011,97 @@ describe("service model page", () => {
     expect(sequence.indexOf("PUT /admin/service-models/5/targets/22")).toBeLessThan(routePut);
   });
 
+  it("rolls back migrated target tiers when saving the route definition fails", async () => {
+    const mocked = vi.mocked(api);
+    const original = mocked.getMockImplementation();
+    mocked.mockImplementation(((path: string, init?: { method?: string; body?: string }) => {
+      if (String(path) === "/admin/service-models/5" && init?.method === "PUT") {
+        return Promise.reject(new Error("route definition exploded"));
+      }
+      return original?.(path, init);
+    }) as never);
+    try {
+      SERVICE_MODELS = [
+        {
+          ...SERVICE_MODEL,
+          routing_strategy: "decision",
+          routing_strategy_args: JSON.stringify({
+            decision_model_id: DECISION_UPSTREAM.id,
+            tiers: defaultTiers(),
+            fallback_tier: "medium",
+            default_model_id: 0,
+          }),
+        },
+      ];
+      TARGETS = [{ ...TARGETS[0], id: 21, provider_model_id: 9, tier: "" }];
+      renderPage();
+      fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+      const dialog = await openRouting();
+      await within(dialog).findByTestId("tier-unassigned");
+      const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
+      await waitFor(() => expect(save.disabled).toBe(false));
+
+      fireEvent.click(save);
+
+      await waitFor(() =>
+        expect(within(dialog).getByText("route definition exploded")).toBeTruthy(),
+      );
+      expect(callBodies("/admin/service-models/5", "PUT")).toHaveLength(1);
+      expect(putCalls(21)).toEqual([{ tier: "medium" }, { tier: "" }]);
+      expect(TARGETS.find((target) => target.id === 21)?.tier).toBe("");
+    } finally {
+      mocked.mockImplementation(original as never);
+    }
+  });
+
+  it("rolls back earlier target migrations when a later migration fails", async () => {
+    const mocked = vi.mocked(api);
+    const original = mocked.getMockImplementation();
+    mocked.mockImplementation(((path: string, init?: { method?: string; body?: string }) => {
+      if (String(path) === "/admin/service-models/5/targets/22" && init?.method === "PUT") {
+        return Promise.reject(new Error("migration exploded"));
+      }
+      return original?.(path, init);
+    }) as never);
+    try {
+      SERVICE_MODELS = [
+        {
+          ...SERVICE_MODEL,
+          routing_strategy: "decision",
+          routing_strategy_args: JSON.stringify({
+            decision_model_id: DECISION_UPSTREAM.id,
+            tiers: defaultTiers(),
+            fallback_tier: "medium",
+            default_model_id: 0,
+          }),
+        },
+      ];
+      TARGETS = [
+        { ...TARGETS[0], id: 21, provider_model_id: 9, tier: "" },
+        { ...TARGETS[0], id: 22, provider_model_id: 12, tier: "legacy" },
+      ];
+      renderPage();
+      fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+      const dialog = await openRouting();
+      await within(dialog).findByTestId("tier-unassigned");
+      const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
+      await waitFor(() => expect(save.disabled).toBe(false));
+
+      fireEvent.click(save);
+
+      await waitFor(() =>
+        expect(within(dialog).getByText("migration exploded")).toBeTruthy(),
+      );
+      expect(callBodies("/admin/service-models/5", "PUT")).toHaveLength(0);
+      expect(putCalls(21)).toEqual([{ tier: "medium" }, { tier: "" }]);
+      expect(putCalls(22)).toEqual([{ tier: "medium" }]);
+      expect(TARGETS.find((target) => target.id === 21)?.tier).toBe("");
+      expect(TARGETS.find((target) => target.id === 22)?.tier).toBe("legacy");
+    } finally {
+      mocked.mockImplementation(original as never);
+    }
+  });
+
   it("clears the selected default model when its target is removed", async () => {
     SERVICE_MODELS = [
       {
