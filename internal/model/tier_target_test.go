@@ -7,7 +7,7 @@
 //
 // If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
 // please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
-// a copy of the Apache 2.0 License is included in this file.
+// A copy of the Apache 2.0 License is included in this file.
 //
 //
 
