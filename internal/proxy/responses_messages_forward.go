@@ -34,7 +34,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/httpx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
 	"aigate/internal/routemetrics"
@@ -90,14 +89,14 @@ func (h *Handler) forwardViaMessages(
 ) attemptOutcome {
 	respID := newResponsesID()
 	if respID == "" {
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
 	var flusher http.Flusher
 	if isStream {
 		f, ok := w.(http.Flusher)
 		if !ok {
-			httpx.WriteError(w, http.StatusInternalServerError, msgStreamNotSupported)
+			writeResponsesError(w, http.StatusInternalServerError, msgStreamNotSupported)
 			return attemptOutcome{committed: true}
 		}
 		flusher = f
@@ -119,11 +118,12 @@ func (h *Handler) forwardViaMessages(
 		flusher.Flush()
 	}
 
-	run := h.runMessagesStream(ctx, resolved, reqBody, requestedModel, respID, state.store,
+	meta := newResponsesMeta(reqBody, respID, requestedModel, state.store)
+	run := h.runMessagesStream(ctx, resolved, reqBody, meta,
 		upstreamHeaders(r, resolved), sink)
 	switch {
 	case run.convertErr != nil:
-		httpx.WriteError(w, http.StatusBadRequest, run.convertErr.Error())
+		writeResponsesError(w, http.StatusBadRequest, run.convertErr.Error())
 		return attemptOutcome{committed: true}
 	case run.connectErr != nil:
 		slog.Error("messages upstream connect error", "error", run.connectErr, "model", resolved.ModelID)
@@ -133,7 +133,7 @@ func (h *Handler) forwardViaMessages(
 			return attemptOutcome{failure: &failure, err: run.connectErr}
 		}
 		h.logUsage(ctx, key, resolved, nil, http.StatusBadGateway, start)
-		httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
+		writeResponsesError(w, http.StatusBadGateway, msgUpstreamConnect)
 		return attemptOutcome{committed: true}
 	case run.upstreamErr != nil:
 		failure := upstreamFailure{
@@ -162,7 +162,7 @@ func (h *Handler) forwardViaMessages(
 	}
 	body, err := json.Marshal(conv.terminal)
 	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -183,7 +183,7 @@ func (h *Handler) writeMessagesUpstreamError(w http.ResponseWriter, run *message
 	}
 	body := upstream.body
 	if len(body) == 0 || !json.Valid(body) {
-		if encoded, err := json.Marshal(openAIErrorBody(upstreamStatusMessage(upstream.status), upstream.status)); err == nil {
+		if encoded, err := json.Marshal(responsesUpstreamErrorBody(upstream.status)); err == nil {
 			body = encoded
 		}
 	}
@@ -221,11 +221,11 @@ func (h *Handler) runResponseBackgroundMessages(
 	bg *responsesBackgroundRequest,
 	start time.Time,
 ) {
-	run := h.runMessagesStream(ctx, bg.resolved, bg.reqBody, bg.requestedModel, bg.respID, true,
+	run := h.runMessagesStream(ctx, bg.resolved, bg.reqBody, bg.meta,
 		bg.customHeaders, func([][]byte) {})
 	fail := func(reason string) {
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, reason,
-			nil, failedResponseBody(bg.respID, reason))
+			nil, failedResponseBody(bg.meta, reason))
 	}
 	switch {
 	case run.convertErr != nil:
@@ -268,8 +268,7 @@ func (h *Handler) runMessagesStream(
 	ctx context.Context,
 	resolved *model.Resolved,
 	reqBody map[string]any,
-	requestedModel, respID string,
-	store bool,
+	meta responsesMeta,
 	headers map[string]string,
 	sink messagesFrameSink,
 ) *messagesStreamRun {
@@ -292,7 +291,7 @@ func (h *Handler) runMessagesStream(
 		if err != nil {
 			return &messagesStreamRun{convertErr: errResponsesInvalidBody}
 		}
-		conv := newMessagesStreamConverter(conversion.tools, requestedModel, respID, store)
+		conv := newMessagesStreamConverter(conversion.tools, meta)
 		am := h.beginAttemptMetrics(ctx, resolved, clientStreaming)
 		attemptSink := sink
 		if clientStreaming && am != nil {
@@ -344,7 +343,7 @@ func (h *Handler) runMessagesStream(
 		}
 		if retry {
 			// 重试耗尽：sink 尚未收到任何帧（被缓存的 created 已随断流丢弃），用新翻译器补发完整的失败终态。
-			conv = newMessagesStreamConverter(conversion.tools, requestedModel, respID, store)
+			conv = newMessagesStreamConverter(conversion.tools, meta)
 			sink(conv.interrupt("upstream stream ended before any content"))
 		}
 		if conversion.thinkingDropped > 0 || conversion.imagesMoved > 0 {
@@ -429,7 +428,7 @@ func (h *Handler) pumpMessagesStream(
 		message = "request cancelled"
 	case scanner.Err() != nil:
 		// 原始读错误可能包含上游地址等内部细节，只写服务端日志，客户端只看到固定文案。
-		slog.Error("messages upstream stream read error", "error", scanner.Err(), "response_id", conv.responseID)
+		slog.Error("messages upstream stream read error", "error", scanner.Err(), "response_id", conv.meta.ID)
 		message = msgUpstreamStreamReadError
 	}
 	emit(conv.interrupt(message))

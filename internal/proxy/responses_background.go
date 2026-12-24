@@ -77,6 +77,9 @@ type responsesBackgroundRequest struct {
 	state          *responsesStatefulInput
 	respID         string
 	requestedModel string
+	// meta 是单次后台请求的身份与回显字段（请求开始时固定），
+	// queued/failed 回包与终态归一化都复用它，避免各构造点出现漂移。
+	meta responsesMeta
 	// reqBody 是已拼入历史、已施加密钥上限的 Responses 形态请求体（不含 model 替换）。
 	reqBody map[string]any
 	// passthrough 为 true 表示上游是 openai-responses（格 7），否则走 chat 转换（格 8/9）。
@@ -138,7 +141,7 @@ func (h *Handler) startResponseBackground(bg *responsesBackgroundRequest) error 
 		RequestModel:       bg.requestedModel,
 		PreviousResponseID: bg.state.previousID,
 		Status:             model.ResponseStateStatusQueued,
-		ResponseBody:       marshalJSONOrEmpty(buildQueuedResponseBody(bg.respID, bg.requestedModel)),
+		ResponseBody:       marshalJSONOrEmpty(buildQueuedResponseBody(bg.meta)),
 	}
 	if err := h.store.CreateResponseState(context.Background(), row); err != nil {
 		return err
@@ -148,20 +151,9 @@ func (h *Handler) startResponseBackground(bg *responsesBackgroundRequest) error 
 }
 
 // buildQueuedResponseBody 构造 queued 响应体：POST 的回包与「后台尚未写回时」的 GET 同一份。
-func buildQueuedResponseBody(respID, requestedModel string) map[string]any {
-	body := map[string]any{
-		"id":      respID,
-		"object":  respObjectResponse,
-		"status":  model.ResponseStateStatusQueued,
-		"output":  []any{},
-		"store":   true,
-		"usage":   nil,
-		"created": time.Now().Unix(),
-	}
-	if requestedModel != "" {
-		body["model"] = requestedModel
-	}
-	return body
+// 由 meta 构造，required 字段（含 created_at）与请求回显字段一次性齐全。
+func buildQueuedResponseBody(meta responsesMeta) map[string]any {
+	return buildResponsesResponse(meta, model.ResponseStateStatusQueued, []any{}, nil)
 }
 
 // --- 在途后台任务的注册表（取消传播的载体） ---
@@ -251,7 +243,7 @@ func (h *Handler) runResponseBackground(bg *responsesBackgroundRequest) {
 	case err != nil:
 		slog.Error("load background response row failed", "error", err, "response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgInternalError,
-			nil, failedResponseBody(bg.respID, msgInternalError))
+			nil, failedResponseBody(bg.meta, msgInternalError))
 		return
 	case row.Status == model.ResponseStateStatusCancelled:
 		slog.Info("background response cancelled before start", "response_id", bg.respID)
@@ -294,7 +286,7 @@ func (h *Handler) runResponseBackgroundConversion(
 	if err != nil {
 		reason := responsesConversionMessage(err)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, reason,
-			nil, failedResponseBody(bg.respID, reason))
+			nil, failedResponseBody(bg.meta, reason))
 		return
 	}
 	// 与同步路径完全相同的兜底压制（理由见 forwardViaChatConversion 内的长注释）。
@@ -303,7 +295,7 @@ func (h *Handler) runResponseBackgroundConversion(
 	body, err := json.Marshal(chatBody)
 	if err != nil {
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgInternalError,
-			nil, failedResponseBody(bg.respID, msgInternalError))
+			nil, failedResponseBody(bg.meta, msgInternalError))
 		return
 	}
 
@@ -323,7 +315,7 @@ func (h *Handler) runResponseBackgroundConversion(
 		slog.Error("background upstream request error", "error", err, "model", bg.resolved.ModelID,
 			"response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgUpstreamConnect,
-			nil, failedResponseBody(bg.respID, msgUpstreamConnect))
+			nil, failedResponseBody(bg.meta, msgUpstreamConnect))
 		return
 	}
 	if statusCode == http.StatusOK {
@@ -332,26 +324,27 @@ func (h *Handler) runResponseBackgroundConversion(
 	if statusCode != http.StatusOK {
 		reason := upstreamStatusMessage(statusCode)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, reason,
-			nil, failedResponseBody(bg.respID, reason))
+			nil, failedResponseBody(bg.meta, reason))
 		return
 	}
-	out, err := chatResponseToResponsesWithTools(result.Body, bg.requestedModel, bg.respID, tools)
+	out, err := chatResponseToResponsesWithTools(result.Body, bg.meta, tools)
 	if err != nil {
 		slog.Error("background chat to responses conversion failed", "error", err,
 			"model", bg.resolved.ModelID, "response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed,
-			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.respID, msgResponsesInvalidUpstream))
+			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.meta, msgResponsesInvalidUpstream))
 		return
 	}
-	out = normalizeResponsesStore(out, true)
 	var resp map[string]any
-	if json.Unmarshal(out, &resp) != nil {
+	if json.Unmarshal(out, &resp) != nil || resp == nil {
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed,
-			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.respID, msgResponsesInvalidUpstream))
+			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.meta, msgResponsesInvalidUpstream))
 		return
 	}
+	// 归一化先于 items 快照：持久化的 output item id 与回包保持一致。
+	normalizeResponsesResponse(resp, bg.meta)
 	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, responsesOutputItems(resp)))
-	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(resp), "", items, out)
+	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(resp), "", items, marshalJSONOrEmpty(resp))
 }
 
 // runResponseBackgroundStream 是流式上游的后台执行。
@@ -372,7 +365,7 @@ func (h *Handler) runResponseBackgroundStream(
 ) {
 	sink := &responsesBufferWriter{}
 	tw := &responsesTranslationWriter{
-		responsesStreamTranslator: newResponsesStreamTranslatorWithTools(sink, sink, bg.requestedModel, bg.respID, tools),
+		responsesStreamTranslator: newResponsesStreamTranslatorWithTools(sink, sink, bg.meta, tools),
 		w:                         sink,
 	}
 	am := h.beginAttemptMetrics(ctx, bg.resolved, true)
@@ -387,7 +380,7 @@ func (h *Handler) runResponseBackgroundStream(
 			"model", bg.resolved.ModelID, "response_id", bg.respID)
 		h.logUsage(ctx, bg.key, bg.resolved, streamResultUsage(result), statusCode, start)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgUpstreamConnect,
-			nil, failedResponseBody(bg.respID, msgUpstreamConnect))
+			nil, failedResponseBody(bg.meta, msgUpstreamConnect))
 		return
 	}
 	if statusCode < http.StatusBadRequest {
@@ -396,7 +389,7 @@ func (h *Handler) runResponseBackgroundStream(
 	if statusCode >= http.StatusBadRequest {
 		reason := upstreamStatusMessage(statusCode)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, reason,
-			nil, failedResponseBody(bg.respID, reason))
+			nil, failedResponseBody(bg.meta, reason))
 		return
 	}
 	// 契约：先读 Wrote() 再 Finish()（顺序颠倒会让已落盘的 body 吃到错误的收尾，见 Finish 注释）。
@@ -408,7 +401,7 @@ func (h *Handler) runResponseBackgroundStream(
 		outcome = routemetrics.OutcomeFailure
 		reason := "upstream stream interrupted"
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, reason,
-			nil, failedResponseBody(bg.respID, reason))
+			nil, failedResponseBody(bg.meta, reason))
 		return
 	}
 	var ev map[string]any
@@ -417,7 +410,7 @@ func (h *Handler) runResponseBackgroundStream(
 		outcome = routemetrics.OutcomeFailure
 		slog.Warn("decode background terminal event failed", "error", err, "response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed,
-			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.respID, msgResponsesInvalidUpstream))
+			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.meta, msgResponsesInvalidUpstream))
 		return
 	}
 	raw, exists := ev["response"]
@@ -431,11 +424,12 @@ func (h *Handler) runResponseBackgroundStream(
 		// 终态形状不可用（非对象）同样记失败。
 		outcome = routemetrics.OutcomeFailure
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed,
-			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.respID, msgResponsesInvalidUpstream))
+			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.meta, msgResponsesInvalidUpstream))
 		return
 	}
+	normalizeResponsesResponse(resp, bg.meta)
 	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, responsesOutputItems(resp)))
-	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(resp), "", items, terminal)
+	h.finishResponseBackground(persist, bg.respID, responsesStatusOf(resp), "", items, marshalJSONOrEmpty(resp))
 }
 
 // runResponseBackgroundPassthrough 是格 7（responses 入口 × openai-responses 上游）的后台执行。
@@ -454,19 +448,19 @@ func (h *Handler) runResponseBackgroundPassthrough(
 	outBody, err := json.Marshal(upstreamBody)
 	if err != nil {
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgInternalError,
-			nil, failedResponseBody(bg.respID, msgInternalError))
+			nil, failedResponseBody(bg.meta, msgInternalError))
 		return
 	}
 	url := provider.ChatEndpoint(bg.resolved.URL, bg.resolved.ModelType)
 	if url == "" {
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgInternalError,
-			nil, failedResponseBody(bg.respID, msgInternalError))
+			nil, failedResponseBody(bg.meta, msgInternalError))
 		return
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(outBody))
 	if err != nil {
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgInternalError,
-			nil, failedResponseBody(bg.respID, msgInternalError))
+			nil, failedResponseBody(bg.meta, msgInternalError))
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -485,7 +479,7 @@ func (h *Handler) runResponseBackgroundPassthrough(
 		slog.Error("background responses upstream request error", "error", err,
 			"model", bg.resolved.ModelID, "response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgUpstreamConnect,
-			nil, failedResponseBody(bg.respID, msgUpstreamConnect))
+			nil, failedResponseBody(bg.meta, msgUpstreamConnect))
 		return
 	}
 	defer resp.Body.Close()
@@ -496,7 +490,7 @@ func (h *Handler) runResponseBackgroundPassthrough(
 		slog.Error("read background responses upstream body failed", "error", readErr,
 			"model", bg.resolved.ModelID, "response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed,
-			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.respID, msgResponsesInvalidUpstream))
+			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.meta, msgResponsesInvalidUpstream))
 		return
 	}
 	if resp.StatusCode < http.StatusBadRequest {
@@ -505,13 +499,13 @@ func (h *Handler) runResponseBackgroundPassthrough(
 	if resp.StatusCode >= http.StatusBadRequest {
 		reason := upstreamStatusMessage(resp.StatusCode)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, reason,
-			nil, failedResponseBody(bg.respID, reason))
+			nil, failedResponseBody(bg.meta, reason))
 		return
 	}
-	rewritten, parsed := buildResponsesBody(respBody, bg.respID, bg.requestedModel, true)
+	rewritten, parsed := buildResponsesPassthroughResponse(respBody, bg.meta)
 	if parsed == nil {
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed,
-			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.respID, msgResponsesInvalidUpstream))
+			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.meta, msgResponsesInvalidUpstream))
 		return
 	}
 	items := marshalResponseItems(buildResponsesItemsSnapshot(bg.reqBody, responsesOutputItems(parsed)))
@@ -577,25 +571,24 @@ func marshalResponseItems(items []any) []byte {
 }
 
 // failedResponseBody 把失败响应体序列化（编码失败返回 nil：此时只会丢失响应体，状态仍然正确）。
-func failedResponseBody(respID, message string) []byte {
-	return marshalJSONOrEmpty(buildFailedResponseBody(respID, message))
+func failedResponseBody(meta responsesMeta, message string) []byte {
+	return marshalJSONOrEmpty(buildFailedResponseBody(meta, message))
 }
 
-// buildFailedResponseBody 构造失败响应的响应体：id / object / status=failed / error.message。
+// buildFailedResponseBody 由 meta 构造失败响应体：required 字段与请求回显一次齐全，
+// error 对象补齐 message / type / code / param（code、param 为 string 或 null）。
 //
 // 为什么失败也要写这个体：GET 的契约是「返回该 response 的 response_body」，行里若留着
 // 建行时的 "{}"，客户端拿到的就是一个既没有 status 也没有错误原因的空对象。
-func buildFailedResponseBody(respID, message string) map[string]any {
+func buildFailedResponseBody(meta responsesMeta, message string) map[string]any {
 	if message == "" {
 		message = "background task failed"
 	}
-	return map[string]any{
-		"id":     respID,
-		"object": respObjectResponse,
-		"status": model.ResponseStateStatusFailed,
-		"output": []any{},
-		"error":  map[string]any{"message": message, "type": "background_error"},
-	}
+	body := buildResponsesResponse(meta, model.ResponseStateStatusFailed, []any{}, nil)
+	errBody := responsesErrorBody("background_error", message, nil, nil, nil)
+	body["error"] = errBody["error"]
+	normalizeResponsesResponse(body, meta)
+	return body
 }
 
 // cancelResponseState 把仍在途（queued / in_progress）的行置为 cancelled；

@@ -424,7 +424,9 @@ func TestMatrix_AllNineCells(t *testing.T) {
 				if err := json.Unmarshal([]byte(respBody), &out); err != nil {
 					t.Fatalf("%s: decode %s response %q: %v", cell, ing.name, respBody, err)
 				}
-				if _, isErr := out["error"]; isErr {
+				// Responses 协议要求顶层 error 字段存在且为 null（非错误响应）；
+				// 只有非空 error 才代表错误体。
+				if errBody, isErr := out["error"]; isErr && errBody != nil {
 					t.Fatalf("%s: 200 must not carry an error body: %v", cell, out)
 				}
 				ing.assertShape(t, cell, out)

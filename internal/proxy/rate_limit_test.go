@@ -151,7 +151,7 @@ func TestRateLimit_KeyRPM_Responses(t *testing.T) {
 
 	resp := e.postResponses(t, token, `{"model":"mock-a","input":"hi"}`)
 	assertRetryAfterSeconds(t, resp)
-	assertErrorResponse(t, resp, http.StatusTooManyRequests, "Key rate limit exceeded (rpm)")
+	assertResponsesError(t, resp, http.StatusTooManyRequests, "Key rate limit exceeded (rpm)")
 	if got := e.rec.Calls(); got != 1 {
 		t.Fatalf("upstream calls = %d, want 1 (rate-limited request must not reach upstream)", got)
 	}
