@@ -937,3 +937,239 @@ func TestResponsesState_RequestModelIsDownstreamName(t *testing.T) {
 		t.Fatalf("GET model = %q, want the downstream name Public-Responses", got)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// 8. 直通路径归一化：同步 JSON 与 SSE 事件
+// ---------------------------------------------------------------------------
+
+// passthroughNormalizeSSEStream 是 mock Responses 上游的 SSE：事件字段故意不全
+// （缺 sequence_number / logprobs），且 id/model/store 均为上游值。
+const passthroughNormalizeSSEStream = `event: response.created
+data: {"type":"response.created","sequence_number":90,"response":{"id":"resp_up_1","object":"response","status":"in_progress","model":"upstream-model","store":false,"output":[]}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":91,"item_id":"msg_up","output_index":0,"content_index":0,"delta":"nat"}
+
+event: response.output_text.done
+data: {"type":"response.output_text.done","sequence_number":92,"item_id":"msg_up","output_index":0,"content_index":0,"text":"nat"}
+
+event: response.completed
+data: {"type":"response.completed","sequence_number":93,"response":{"id":"resp_up_1","object":"response","status":"completed","model":"upstream-model","store":false,"output":[{"id":"msg_up","type":"message","content":[{"type":"output_text","text":"nat"}]}],"usage":{"input_tokens":11,"output_tokens":13,"total_tokens":24}}}
+
+`
+
+// waitPassthroughRow 轮询表侧行，直到直通请求的终态落库完成。
+func waitPassthroughRow(t *testing.T, e *env, id string) model.ResponseState {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if row, ok := storedResponse(t, e, id); ok {
+			return row
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("response_states row %q was not persisted", id)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestResponsesPassthroughStream_NormalizesEvents 校验直通 SSE 的每个 response.* 事件都被
+// 归一化：id/model/store 取网关口径、sequence_number 从 0 连续编号、delta/done 补 logprobs，
+// 且落库终态使用归一化后的 response。
+func TestResponsesPassthroughStream_NormalizesEvents(t *testing.T) {
+	e := newEnv(t, respondSSE([]string{passthroughNormalizeSSEStream}))
+	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postResponses(t, token, `{"model":"mock-responses","input":"hi","stream":true,"store":true,`+
+		`"instructions":"echo me","temperature":0.3,"top_p":0.8,"parallel_tool_calls":false,"metadata":{"trace":"m1"}}`)
+	assertStatus(t, resp, http.StatusOK)
+	stream := readStreamBody(t, resp)
+
+	events := sseEventPayloads(t, stream)
+	wantTypes := []string{"response.created", "response.output_text.delta", "response.output_text.done", "response.completed"}
+	if len(events) != len(wantTypes) {
+		t.Fatalf("event count = %d, want %d; stream:\n%s", len(events), len(wantTypes), stream)
+	}
+	for i, ev := range events {
+		if got, _ := ev["type"].(string); got != wantTypes[i] {
+			t.Fatalf("event %d type = %q, want %q", i, got, wantTypes[i])
+		}
+		if got, _ := ev["sequence_number"].(float64); got != float64(i) {
+			t.Fatalf("event %d sequence_number = %v, want %d", i, ev["sequence_number"], i)
+		}
+	}
+
+	created, _ := events[0]["response"].(map[string]any)
+	terminal, _ := events[3]["response"].(map[string]any)
+	if created == nil || terminal == nil {
+		t.Fatalf("missing response snapshot in stream:\n%s", stream)
+	}
+	createdID, _ := created["id"].(string)
+	if !strings.HasPrefix(createdID, "resp_") || createdID == "resp_up_1" {
+		t.Fatalf("created response.id = %q, want a gateway-generated id", createdID)
+	}
+	if terminal["id"] != createdID {
+		t.Fatalf("terminal response.id = %v, want %q (same as created)", terminal["id"], createdID)
+	}
+	for _, payload := range []map[string]any{created, terminal} {
+		if payload["model"] != "mock-responses" {
+			t.Fatalf("response.model = %v, want mock-responses", payload["model"])
+		}
+		if payload["store"] != true {
+			t.Fatalf("response.store = %v, want true (gateway state)", payload["store"])
+		}
+		if payload["instructions"] != "echo me" || payload["temperature"] != 0.3 ||
+			payload["top_p"] != 0.8 || payload["parallel_tool_calls"] != false {
+			t.Fatalf("echo fields not preserved: %v", payload)
+		}
+		meta, _ := payload["metadata"].(map[string]any)
+		if meta["trace"] != "m1" {
+			t.Fatalf("metadata = %v", payload["metadata"])
+		}
+		for _, field := range []string{"access_programs", "error", "incomplete_details", "tools"} {
+			if _, ok := payload[field]; !ok {
+				t.Fatalf("response missing required field %q: %v", field, payload)
+			}
+		}
+	}
+	for _, idx := range []int{1, 2} {
+		if _, ok := events[idx]["logprobs"].([]any); !ok {
+			t.Fatalf("event %d logprobs = %v, want array", idx, events[idx]["logprobs"])
+		}
+	}
+
+	row := waitPassthroughRow(t, e, createdID)
+	stored := decodeResponsesBody(t, string(row.ResponseBody))
+	if stored["id"] != createdID || stored["model"] != "mock-responses" || stored["store"] != true {
+		t.Fatalf("stored terminal identity = %v/%v/%v, want %q/mock-responses/true",
+			stored["id"], stored["model"], stored["store"], createdID)
+	}
+	if stored["instructions"] != "echo me" {
+		t.Fatalf("stored terminal instructions = %v, want echo me", stored["instructions"])
+	}
+	if stored["status"] != "completed" {
+		t.Fatalf("stored terminal status = %v, want completed", stored["status"])
+	}
+
+	up := waitUpstreamBody(t, e, 1)
+	if store, ok := up["store"]; !ok || store != false {
+		t.Fatalf("upstream body.store = %v (present=%v), want forced false", store, ok)
+	}
+}
+
+// TestResponsesPassthroughStream_ForwardsUnrecognizedFrames 校验上游扩展事件帧、注释帧与
+// 非 JSON 帧按原字节转发，且不占用网关的 sequence_number。
+func TestResponsesPassthroughStream_ForwardsUnrecognizedFrames(t *testing.T) {
+	const pingFrame = "event: custom.ping\ndata: {\"type\":\"custom.ping\",\"ping\":\"pong\"}\n\n"
+	const commentFrame = ": keep-alive\n\n"
+	const nonJSONFrame = "data: not-json-at-all\n\n"
+	const deltaFrame = "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":50,\"item_id\":\"msg_1\",\"delta\":\"hi\"}\n\n"
+	const doneFrame = "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":51,\"response\":{\"id\":\"resp_up\",\"output\":[]}}\n\n"
+	stream := pingFrame + commentFrame + nonJSONFrame + deltaFrame + doneFrame
+
+	e := newEnv(t, respondSSE([]string{stream}))
+	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postResponses(t, token, `{"model":"mock-responses","input":"hi","stream":true}`)
+	assertStatus(t, resp, http.StatusOK)
+	out := readStreamBody(t, resp)
+
+	for _, frame := range []string{pingFrame, commentFrame, nonJSONFrame} {
+		if !strings.Contains(out, frame) {
+			t.Fatalf("unrecognized frame was not forwarded verbatim:\nwant %q\nin:\n%s", frame, out)
+		}
+	}
+	events := sseEventPayloads(t, out)
+	var official []map[string]any
+	for _, ev := range events {
+		if typ, _ := ev["type"].(string); strings.HasPrefix(typ, "response.") || typ == "error" {
+			official = append(official, ev)
+		}
+	}
+	if len(official) != 2 {
+		t.Fatalf("official event count = %d, want 2; stream:\n%s", len(official), out)
+	}
+	if got, _ := official[0]["sequence_number"].(float64); got != 0 {
+		t.Fatalf("first official event sequence_number = %v, want 0 (unknown frames must not count)", official[0]["sequence_number"])
+	}
+	if got, _ := official[1]["sequence_number"].(float64); got != 1 {
+		t.Fatalf("second official event sequence_number = %v, want 1", official[1]["sequence_number"])
+	}
+}
+
+// TestResponsesIngress_PassthroughNormalizesJSON 校验直通同步响应补齐 required 字段、
+// 网关字段覆盖上游、请求回显字段取原始请求，并保留未知扩展字段。
+func TestResponsesIngress_PassthroughNormalizesJSON(t *testing.T) {
+	const body = `{"id":"resp_upstream_1","object":"response","status":"completed","model":"upstream-model",` +
+		`"instructions":"upstream-instructions","output":[{"type":"message","role":"assistant",` +
+		`"content":[{"type":"output_text","text":"native answer"}]}],` +
+		`"usage":{"input_tokens":4,"output_tokens":6,"total_tokens":10},"x_vendor_meta":{"keep":true}}`
+	e := newEnv(t, respondConstantJSON(http.StatusOK, body))
+	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postResponses(t, token, `{"model":"mock-responses","input":"hi","store":true,`+
+		`"instructions":"gateway-instructions","temperature":0.2,"top_p":0.7,`+
+		`"parallel_tool_calls":false,"metadata":{"trace":"sync"}}`)
+	assertStatus(t, resp, http.StatusOK)
+	out := decodeResponsesBody(t, readBody(t, resp))
+
+	id, _ := out["id"].(string)
+	if !strings.HasPrefix(id, "resp_") || id == "resp_upstream_1" {
+		t.Fatalf("response.id = %q, want a gateway-generated id", id)
+	}
+	if out["model"] != "mock-responses" {
+		t.Fatalf("response.model = %v, want mock-responses", out["model"])
+	}
+	if out["store"] != true {
+		t.Fatalf("response.store = %v, want true (gateway state)", out["store"])
+	}
+	if out["instructions"] != "gateway-instructions" {
+		t.Fatalf("response.instructions = %v, want gateway echo", out["instructions"])
+	}
+	meta, _ := out["metadata"].(map[string]any)
+	if meta["trace"] != "sync" {
+		t.Fatalf("metadata = %v", out["metadata"])
+	}
+	for _, field := range []string{"access_programs", "error", "incomplete_details", "tools", "tool_choice", "parallel_tool_calls", "temperature", "top_p", "created_at", "usage"} {
+		if _, ok := out[field]; !ok {
+			t.Fatalf("response missing required field %q: %v", field, out)
+		}
+	}
+	vendor, _ := out["x_vendor_meta"].(map[string]any)
+	if vendor["keep"] != true {
+		t.Fatalf("unknown extension field was not preserved: %v", out["x_vendor_meta"])
+	}
+	// 输出 item 与文本 part 的 required 字段补齐（message item 补 id，part 补 annotations/logprobs）。
+	output, _ := out["output"].([]any)
+	if len(output) != 1 {
+		t.Fatalf("output length = %d, want 1: %v", len(output), out["output"])
+	}
+	item, _ := output[0].(map[string]any)
+	if itemID, _ := item["id"].(string); !strings.HasPrefix(itemID, id) {
+		t.Fatalf("output item id = %v, want gateway-derived id", item["id"])
+	}
+	content, _ := item["content"].([]any)
+	part, _ := content[0].(map[string]any)
+	if _, ok := part["annotations"].([]any); !ok {
+		t.Fatalf("text part annotations = %v, want array", part["annotations"])
+	}
+	if _, ok := part["logprobs"].([]any); !ok {
+		t.Fatalf("text part logprobs = %v, want array", part["logprobs"])
+	}
+	usage, _ := out["usage"].(map[string]any)
+	details, _ := usage["input_tokens_details"].(map[string]any)
+	if _, ok := details["cached_tokens"]; !ok {
+		t.Fatalf("usage missing cached_tokens: %v", usage)
+	}
+	if _, ok := details["cache_write_tokens"]; !ok {
+		t.Fatalf("usage missing cache_write_tokens: %v", usage)
+	}
+
+	up := waitUpstreamBody(t, e, 1)
+	if store, ok := up["store"]; !ok || store != false {
+		t.Fatalf("upstream body.store = %v (present=%v), want forced false", store, ok)
+	}
+}

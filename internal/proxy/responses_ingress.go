@@ -62,8 +62,8 @@ import (
 )
 
 const (
-	// responsesSSEMaxLineBytes 是直通 SSE 单行上限：终态事件可能携带完整 output 与 usage。
-	responsesSSEMaxLineBytes = 8 * 1024 * 1024
+	// responsesSSEMaxFrameBytes 是直通 SSE 单帧缓冲上限：终态事件可能携带完整 output 与 usage。
+	responsesSSEMaxFrameBytes = 8 * 1024 * 1024
 
 	// responsesIDPrefix 是网关生成的响应 ID 前缀；随机部分为 32 位十六进制。
 	responsesIDPrefix = "resp_"
@@ -885,6 +885,9 @@ func (h *Handler) forwardResponsesPassthrough(
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
+	// 每请求的归一化上下文：身份字段（id/model/store/created_at）取网关口径，
+	// 请求回显字段取网关收到的原始请求；同步与流式响应共用同一份 meta。
+	meta := newResponsesMeta(reqBody, respID, requestedModel, state.store)
 
 	timeout := responsesIngressTimeout
 	if isStream {
@@ -921,8 +924,8 @@ func (h *Handler) forwardResponsesPassthrough(
 			return attemptOutcome{committed: true}
 		}
 		if resp.StatusCode < http.StatusBadRequest {
-			// 改写 id 之后，响应体的 id 与 store 已经是网关口径；落库与回包使用同一份字节。
-			rewritten, parsed := buildResponsesBody(respBody, respID, requestedModel, state.store)
+			// 归一化之后，响应体的身份、回显与 required 字段都是网关口径；落库与回包使用同一份字节。
+			rewritten, parsed := buildResponsesPassthroughResponse(respBody, meta)
 			respBody = rewritten
 			if state.store && parsed != nil {
 				items := buildResponsesItemsSnapshot(state.history, reqBody, responsesOutputItems(parsed))
@@ -950,11 +953,9 @@ func (h *Handler) forwardResponsesPassthrough(
 	w.WriteHeader(resp.StatusCode)
 
 	sink := &responsesPassthroughStream{
-		w:             observeFirstWrite(w, am),
-		flusher:       flusher,
-		gatewayID:     respID,
-		requestedName: requestedModel,
-		store:         state.store,
+		w:       observeFirstWrite(w, am),
+		flusher: flusher,
+		meta:    meta,
 	}
 	_, copyErr := io.Copy(sink, resp.Body)
 	outcome = attemptHealthOutcome(resp.StatusCode, copyErr, copyErr == nil, ctx)
@@ -1047,23 +1048,106 @@ const (
 	responsesIngressStreamTimeout = 30 * time.Minute
 )
 
-// responsesPassthroughStream 是直通路径的 SSE 写出器：逐行扫描上游，只解析终态事件
-// （response.completed / incomplete / failed）的 data 行，改写 id / model 并抽取 usage；
-// 其余行原样写出（design §5.4.3：流式扫描，不重编码大响应）。
+// buildResponsesPassthroughResponse 归一化直通上游的同步响应：身份与存储字段
+// （id/model/store/created_at）取网关 meta，请求回显字段取网关收到的原始请求，
+// status/usage/output 等上游业务结果保留，并补齐 required 结构；未知扩展字段不删除。
+func buildResponsesPassthroughResponse(respBody []byte, meta responsesMeta) ([]byte, map[string]any) {
+	var resp map[string]any
+	if err := json.Unmarshal(respBody, &resp); err != nil || resp == nil {
+		return respBody, nil
+	}
+	normalizeResponsesResponse(resp, meta)
+	out, err := json.Marshal(resp)
+	if err != nil {
+		return respBody, nil
+	}
+	return out, resp
+}
+
+// sseFrame 是一个完整 SSE 事件帧（以空行结束）的解析结果。
+// recognized 仅当 data 是 JSON 对象且 type 属于官方 Responses 事件集合（response.* 或 error）时为真；
+// 未识别的帧必须原样写出 raw 字节，且不参与网关序号。
+type sseFrame struct {
+	event      string
+	data       string
+	raw        string
+	recognized bool
+}
+
+// parseSSEFrame 解析单个 SSE 帧：event 取 event: 行，多行 data 以换行拼接。
+func parseSSEFrame(raw string) sseFrame {
+	frame := sseFrame{raw: raw}
+	var dataLines []string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" || strings.HasPrefix(line, ":") {
+			continue
+		}
+		field, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		value = strings.TrimPrefix(value, " ")
+		switch field {
+		case "event":
+			frame.event = value
+		case "data":
+			dataLines = append(dataLines, value)
+		}
+	}
+	frame.data = strings.Join(dataLines, "\n")
+	frame.recognized = isResponsesEventData(frame.data)
+	return frame
+}
+
+// isResponsesEventData 判断 data 是否为官方 Responses 事件载荷（response.* 或 error）。
+func isResponsesEventData(data string) bool {
+	if data == "" || data == "[DONE]" {
+		return false
+	}
+	var ev struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal([]byte(data), &ev) != nil {
+		return false
+	}
+	return ev.Type == "error" || strings.HasPrefix(ev.Type, "response.")
+}
+
+// cutSSEFrame 从 buf 头部切出一个以空行结束的完整 SSE 帧；尚无空行时返回 ok=false。
+func cutSSEFrame(buf []byte) (frame, rest []byte, ok bool) {
+	lineStart := 0
+	for i := 0; i < len(buf); i++ {
+		if buf[i] != '\n' {
+			continue
+		}
+		lineEnd := i
+		if lineEnd > lineStart && buf[lineEnd-1] == '\r' {
+			lineEnd--
+		}
+		if lineEnd == lineStart {
+			return buf[:i+1], buf[i+1:], true
+		}
+		lineStart = i + 1
+	}
+	return nil, buf, false
+}
+
+// responsesPassthroughStream 是直通路径的 SSE 写出器：按完整事件帧解析上游，
+// 官方 response.* / error 事件走共享归一化并重编码（网关本地连续 sequence_number），
+// 非 JSON 帧、注释帧、扩展事件帧按原字节透传且不占序号。
 type responsesPassthroughStream struct {
-	w             http.ResponseWriter
-	flusher       http.Flusher
-	gatewayID     string
-	requestedName string
-	// pending 缓存尚未遇到换行的行片段。
+	w       http.ResponseWriter
+	flusher http.Flusher
+	// meta 保存本请求的身份字段与回显字段（与同步响应共用同一份）。
+	meta responsesMeta
+	// pending 缓存尚未遇到空行的当前帧字节。
 	pending []byte
-	// event 是当前事件块的 event: 行取值（为空的块按 data.type 判定）。
-	event string
+	// seq 是网关本地事件序号：每识别一个官方事件帧递增，从 0 开始。
+	seq   int
 	usage *provider.Usage
-	// store 是回显给客户端的 store 值（上游一律被改写为 false，客户端看到的必须是网关口径）。
-	store bool
-	// terminal 是**首个**终态事件里 response 对象的快照，供有状态路径落库；
-	// 落库后由 takeTerminal 取走并置 nil。只有 store 为真时才保留（不落库的请求不占内存）。
+	// terminal 是**首个**终态事件里归一化后的 response 对象快照，供有状态路径落库；
+	// 落库后由 takeTerminal 消费即清。不落库的请求不占内存。
 	terminal map[string]any
 }
 
@@ -1074,118 +1158,86 @@ func (s *responsesPassthroughStream) takeTerminal() map[string]any {
 	return terminal
 }
 
-// Write 实现 io.Writer：按行切分后逐行处理。
+// Write 实现 io.Writer：按空行切出完整 SSE 帧后处理。
 func (s *responsesPassthroughStream) Write(p []byte) (int, error) {
-	n := len(p)
-	for len(p) > 0 {
-		if idx := bytes.IndexByte(p, '\n'); idx >= 0 {
-			line := append(s.pending, p[:idx+1]...)
-			s.pending = nil
-			if _, err := s.writeLine(line); err != nil {
-				return n - len(p), err
-			}
-			p = p[idx+1:]
-			continue
+	s.pending = append(s.pending, p...)
+	for {
+		frame, rest, ok := cutSSEFrame(s.pending)
+		if !ok {
+			break
 		}
-		if len(s.pending) < responsesSSEMaxLineBytes {
-			s.pending = append(s.pending, p...)
+		if err := s.writeFrame(string(frame)); err != nil {
+			return 0, err
 		}
-		break
+		s.pending = append(s.pending[:0], rest...)
+	}
+	if len(s.pending) > responsesSSEMaxFrameBytes {
+		// 异常巨大的未闭合帧：原样写出并丢弃缓冲，避免无界内存占用。
+		if _, err := s.rawWrite(string(s.pending)); err != nil {
+			return 0, err
+		}
+		s.pending = nil
 	}
 	s.flusher.Flush()
-	return n, nil
+	return len(p), nil
 }
 
-// close 写出残留的最后一行片段（上游末行不带换行时）。
+// close 写出残留的最后帧片段（上游末帧未以空行结束时）。
 func (s *responsesPassthroughStream) close() {
 	if len(s.pending) == 0 {
 		return
 	}
-	line := s.pending
+	frame := s.pending
 	s.pending = nil
-	_, _ = s.writeLine(line)
+	_ = s.writeFrame(string(frame))
 	s.flusher.Flush()
 }
 
-// writeLine 处理单行：普通行原样写出；终态事件的 data 行改写后再写出。
-func (s *responsesPassthroughStream) writeLine(line []byte) (int, error) {
-	text := string(line)
-	body := strings.TrimSuffix(text, "\n")
-	body = strings.TrimSuffix(body, "\r")
-	if body == "" {
-		// 空行是事件分隔符：本块结束，清空 event 记忆。
-		s.event = ""
-		return s.raw(line)
-	}
-	if rest, ok := strings.CutPrefix(body, "event:"); ok {
-		s.event = strings.TrimSpace(rest)
-		return s.raw(line)
-	}
-	payload, ok := strings.CutPrefix(body, "data:")
-	if !ok {
-		return s.raw(line)
-	}
-	out, changed := s.rewriteEvent(strings.TrimSpace(payload))
-	if !changed {
-		return s.raw(line)
-	}
-	// 保留原行的换行符，只替换 data 负载。
-	return s.raw([]byte("data: " + out + text[len(body):]))
-}
-
-// raw 把一行原样写出。
-func (s *responsesPassthroughStream) raw(line []byte) (int, error) {
-	n, err := s.w.Write(line)
+// rawWrite 把一段 SSE 原始字节原样写出。
+func (s *responsesPassthroughStream) rawWrite(text string) (int, error) {
+	n, err := s.w.Write([]byte(text))
 	s.flusher.Flush()
 	return n, err
 }
 
-// rewriteEvent 解析终态事件并改写 id / model；返回改写后的 data 与是否发生了改写。
-func (s *responsesPassthroughStream) rewriteEvent(payload string) (string, bool) {
-	if payload == "" || payload == "[DONE]" {
-		return payload, false
+// writeFrame 归一化并写出一帧：未识别帧原样透传；识别帧归一化后重编码为
+// event: <type> 与 data: <json> 两行加空行。
+func (s *responsesPassthroughStream) writeFrame(raw string) error {
+	frame := parseSSEFrame(raw)
+	if !frame.recognized {
+		_, err := s.rawWrite(raw)
+		return err
 	}
 	var ev map[string]any
-	if json.Unmarshal([]byte(payload), &ev) != nil {
-		return payload, false
+	if err := json.Unmarshal([]byte(frame.data), &ev); err != nil || ev == nil {
+		_, err := s.rawWrite(raw)
+		return err
 	}
 	eventType, _ := ev["type"].(string)
-	if eventType == "" {
-		eventType = s.event
-	}
-	switch eventType {
-	case "response.completed", "response.incomplete", "response.failed":
-	default:
-		return payload, false
-	}
-	if u := providerUsageFromResponsesData(payload); u != nil {
+	normalizeResponsesEvent(ev, s.seq, s.meta)
+	if u := providerUsageFromResponsesData(frame.data); u != nil {
 		s.usage = u
 	}
-	target, ok := ev["response"].(map[string]any)
-	if !ok {
-		// 扁平形状（极少见）：顶层就是 response 对象。
-		target = ev
-	}
-	target["id"] = s.gatewayID
-	if s.requestedName != "" {
-		if _, exists := target["model"]; exists {
-			target["model"] = s.requestedName
+	// 不变式：**落库内容必须等于客户端所见**。
+	//   · 只保留**首个**终态事件：客户端收到的是它，后续终态事件（异常上游多发的
+	//     response.completed）不得改写落库内容；
+	//   · usage 仍取各事件里最后一个非空值。
+	switch eventType {
+	case "response.completed", "response.incomplete", "response.failed":
+		if s.meta.Store && s.terminal == nil {
+			if resp, ok := ev["response"].(map[string]any); ok {
+				s.terminal = resp
+			}
 		}
 	}
-	target["store"] = s.store
-	// 不变式：**落库内容必须等于客户端所见**。
-	//   · 只保留**首个**终态事件：客户端收到的是它，后续终态事件（上游异常多发的
-	//     response.completed，或同一块内的多个 data: 行）不得改写落库内容——否则异常上游
-	//     可以用后一个终态决定下一轮续接时重放什么；
-	//   · usage 仍取各终态事件里最后一个非空值（usage 的注释见上），与这里互不影响。
-	if s.store && s.terminal == nil {
-		s.terminal = target
-	}
+	s.seq++
 	out, err := json.Marshal(ev)
 	if err != nil {
-		return payload, false
+		_, werr := s.rawWrite(raw)
+		return werr
 	}
-	return string(out), true
+	_, err = s.rawWrite("event: " + eventType + "\ndata: " + string(out) + "\n\n")
+	return err
 }
 
 // providerUsageFromResponsesBody 从 Responses 响应体解析用量；无 usage 时返回 nil。
