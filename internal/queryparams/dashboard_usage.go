@@ -19,9 +19,34 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"aigate/internal/model"
 )
+
+// ParseUsageDateRange 解析用量查询的 start/end 日期参数（YYYY-MM-DD，均可选）。
+// 非法值或 start>end 返回英文错误；口径与看板一致（业务时区、end 含全天）。
+func ParseUsageDateRange(r *http.Request) (start, end *time.Time, err error) {
+	q := r.URL.Query()
+	if v := strings.TrimSpace(q.Get("start")); v != "" {
+		d, err := model.ParseDateLabel(v)
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid start date, want YYYY-MM-DD")
+		}
+		start = &d
+	}
+	if v := strings.TrimSpace(q.Get("end")); v != "" {
+		d, err := model.ParseDateLabel(v)
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid end date, want YYYY-MM-DD")
+		}
+		end = &d
+	}
+	if start != nil && end != nil && start.After(*end) {
+		return nil, nil, fmt.Errorf("invalid date range: start is after end")
+	}
+	return start, end, nil
+}
 
 // ParseUsageDashboardFilter 解析用量看板查询参数。
 // 实体过滤与 endpoint 用参数是否出现来区分「未传」与显式 0/空串；非法值返回英文错误。
@@ -33,6 +58,7 @@ func ParseUsageDashboardFilter(r *http.Request) (model.UsageDashboardFilter, err
 		Order:   "desc",
 		Limit:   DefaultPageSize,
 	}
+	var err error
 	if v := strings.TrimSpace(q.Get("group_by")); v != "" {
 		switch v {
 		case "date", "model", "key", "user", "group", "endpoint", "agent", "status_code":
@@ -41,22 +67,8 @@ func ParseUsageDashboardFilter(r *http.Request) (model.UsageDashboardFilter, err
 			return f, fmt.Errorf("invalid group_by")
 		}
 	}
-	if v := strings.TrimSpace(q.Get("start")); v != "" {
-		d, err := model.ParseDateLabel(v)
-		if err != nil {
-			return f, fmt.Errorf("invalid start date, want YYYY-MM-DD")
-		}
-		f.StartDate = &d
-	}
-	if v := strings.TrimSpace(q.Get("end")); v != "" {
-		d, err := model.ParseDateLabel(v)
-		if err != nil {
-			return f, fmt.Errorf("invalid end date, want YYYY-MM-DD")
-		}
-		f.EndDate = &d
-	}
-	if f.StartDate != nil && f.EndDate != nil && f.StartDate.After(*f.EndDate) {
-		return f, fmt.Errorf("invalid date range: start is after end")
+	if f.StartDate, f.EndDate, err = ParseUsageDateRange(r); err != nil {
+		return f, err
 	}
 	if v := strings.TrimSpace(q.Get("sort")); v != "" {
 		switch v {
@@ -91,7 +103,6 @@ func ParseUsageDashboardFilter(r *http.Request) (model.UsageDashboardFilter, err
 		}
 		f.Offset = n
 	}
-	var err error
 	if f.ProviderModelID, err = parseDashboardUintQuery(q, "provider_model_id"); err != nil {
 		return f, err
 	}

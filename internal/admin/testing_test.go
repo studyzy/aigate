@@ -311,6 +311,7 @@ type settingsResp struct {
 type groupResp struct {
 	ID                    uint   `json:"id"`
 	Name                  string `json:"name"`
+	ParentGroupID         uint   `json:"parent_group_id"`
 	TokenQuotaRules       string `json:"token_quota_rules"`
 	GlobalTokenQuotaRules string `json:"global_token_quota_rules"`
 	RPMLimit              int    `json:"rpm_limit"`
