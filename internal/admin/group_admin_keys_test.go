@@ -293,3 +293,94 @@ func TestGroupAdminKeys(t *testing.T) {
 		assertStatus(t, status, http.StatusForbidden, body)
 	})
 }
+
+// TestGroupAdminKeyGrantsLocked 断言 GroupAdmin 不能借 Key 更新接口改动全局 MCP/Agent 授权。
+func TestGroupAdminKeyGrantsLocked(t *testing.T) {
+	seedScopedKey := func(t *testing.T, srv *httptest.Server, store *model.Store, adminToken, name string) (string, uint) {
+		t.Helper()
+		root := createGroup(t, srv, adminToken, name+"-group", nil)
+		gaID, gaToken := seedUser(t, store, name+"-ga", model.RoleGroupAdmin, true)
+		if status, body := doRequest(t, srv, http.MethodPut,
+			"/admin/user-groups/"+itoa(root.ID)+"/admins", adminToken,
+			map[string]any{"user_ids": []uint{gaID}}); status != http.StatusOK {
+			t.Fatalf("bind group admin: %d %s", status, body)
+		}
+		proj := createProjectInGroup(t, srv, adminToken, name+"-project", root.ID)
+		key := createKeyWithGroup(t, srv, adminToken, name+"-key", proj.ID, root.ID, nil)
+		return gaToken, key.ID
+	}
+
+	t.Run("mcp_servers", func(t *testing.T) {
+		f := newMCPFixture(t)
+		github := createMCPServer(t, f, map[string]any{
+			"name": "github", "url": "http://127.0.0.1:1/mcp",
+		})
+		jira := createMCPServer(t, f, map[string]any{
+			"name": "jira", "url": "http://127.0.0.1:2/mcp",
+		})
+		gaToken, keyID := seedScopedKey(t, f.srv, f.store, f.token, "mcp")
+		path := "/admin/keys/" + itoa(keyID)
+
+		status, body := doRequest(t, f.srv, http.MethodPut, path, f.token, map[string]any{
+			"mcp_servers": []map[string]any{{"server_id": github.ID}},
+		})
+		assertStatus(t, status, http.StatusOK, body)
+
+		status, body = doRequest(t, f.srv, http.MethodPut, path, gaToken, map[string]any{
+			"mcp_servers": []map[string]any{{"server_id": jira.ID}},
+		})
+		if status != http.StatusForbidden {
+			t.Fatalf("group_admin update mcp_servers: status = %d, want 403, body: %s", status, body)
+		}
+
+		status, body = doRequest(t, f.srv, http.MethodGet, path, f.token, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[keyMCPResp](t, body)
+		if len(got.MCPServers) != 1 || got.MCPServers[0].ServerID != github.ID {
+			t.Fatalf("mcp_servers after rejected update = %+v, want [%d]", got.MCPServers, github.ID)
+		}
+
+		status, body = doRequest(t, f.srv, http.MethodPut, path, f.token, map[string]any{
+			"mcp_servers": []map[string]any{{"server_id": jira.ID}},
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		if got := mustDecode[keyMCPResp](t, body); len(got.MCPServers) != 1 || got.MCPServers[0].ServerID != jira.ID {
+			t.Fatalf("mcp_servers after admin update = %+v, want [%d]", got.MCPServers, jira.ID)
+		}
+	})
+
+	t.Run("agents", func(t *testing.T) {
+		srv, store, adminToken := newAgentAdminServer(t)
+		alpha := seedKeyAgent(t, store, "alpha")
+		beta := seedKeyAgent(t, store, "beta")
+		gaToken, keyID := seedScopedKey(t, srv, store, adminToken, "agent")
+		path := "/admin/keys/" + itoa(keyID)
+
+		status, body := doRequest(t, srv, http.MethodPut, path, adminToken, map[string]any{
+			"agents": []map[string]any{{"agent_id": alpha.ID}},
+		})
+		assertStatus(t, status, http.StatusOK, body)
+
+		status, body = doRequest(t, srv, http.MethodPut, path, gaToken, map[string]any{
+			"agents": []map[string]any{{"agent_id": beta.ID}},
+		})
+		if status != http.StatusForbidden {
+			t.Fatalf("group_admin update agents: status = %d, want 403, body: %s", status, body)
+		}
+
+		status, body = doRequest(t, srv, http.MethodGet, path, adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[keyAgentsResp](t, body)
+		if len(got.Agents) != 1 || got.Agents[0].AgentID != alpha.ID {
+			t.Fatalf("agents after rejected update = %+v, want [%d]", got.Agents, alpha.ID)
+		}
+
+		status, body = doRequest(t, srv, http.MethodPut, path, adminToken, map[string]any{
+			"agents": []map[string]any{{"agent_id": beta.ID}},
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		if got := mustDecode[keyAgentsResp](t, body); len(got.Agents) != 1 || got.Agents[0].AgentID != beta.ID {
+			t.Fatalf("agents after admin update = %+v, want [%d]", got.Agents, beta.ID)
+		}
+	})
+}

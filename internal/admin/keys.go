@@ -300,6 +300,12 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		// 全局 MCP 服务器与 Agent 授权只由系统管理员维护：部门管理员即使能管理
+		// 目标 Key，也不能借 Key 更新接口自行扩权。
+		if !scope.all && (req.MCPServers != nil || req.Agents != nil) {
+			httpx.WriteError(w, http.StatusForbidden, "group_admin cannot update mcp_servers or agents")
+			return
+		}
 		// 所有校验/解析先完成，再执行任何写操作：参数错误返回时不得留下半更新。
 		fields := make(map[string]any)
 		if req.Name != nil {
