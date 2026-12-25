@@ -291,8 +291,9 @@ func TestMailHeadersAndBody(t *testing.T) {
 	if !strings.Contains(string(data), "Subject: =?UTF-8?") {
 		t.Fatalf("raw message does not RFC2047-encode Subject:\n%s", data)
 	}
-	if got := msg.Header.Get("From"); got != cfg.From {
-		t.Fatalf("From header = %q, want %q", got, cfg.From)
+	wantFrom := (&mail.Address{Name: "AIGate", Address: "no-reply@example.com"}).String()
+	if got := msg.Header.Get("From"); got != wantFrom {
+		t.Fatalf("From header = %q, want %q", got, wantFrom)
 	}
 	if got := msg.Header.Get("To"); got != "user@example.com" {
 		t.Fatalf("To header = %q, want user@example.com", got)
@@ -366,6 +367,39 @@ func TestMailHeadersAndBody(t *testing.T) {
 	badFrom.From = "AIGate <no-reply@example.com>\r\nBcc: evil@example.com"
 	if _, _, _, err := buildEmail(&badFrom, "user@example.com", "标题", "正文", "", now); err == nil {
 		t.Fatal("buildEmail accepted from address with CRLF")
+	}
+}
+
+// TestMailFromHeaderRFC2047EncodesDisplayName 校验非 ASCII 显示名的 From 头按 RFC 2047 编码，
+// 解码后还原为配置的发件人地址。
+func TestMailFromHeaderRFC2047EncodesDisplayName(t *testing.T) {
+	cfg := &model.SMTPSettings{
+		Host:     "smtp.example.com",
+		Port:     587,
+		From:     "告警机器人 <no-reply@example.com>",
+		Security: "starttls",
+	}
+	now := time.Date(2026, 12, 25, 10, 20, 30, 0, time.UTC)
+	data, fromAddr, _, err := buildEmail(cfg, "user@example.com", "标题", "正文", "", now)
+	if err != nil {
+		t.Fatalf("buildEmail: %v", err)
+	}
+	if fromAddr != "no-reply@example.com" {
+		t.Fatalf("envelope from = %q, want no-reply@example.com", fromAddr)
+	}
+	if !strings.Contains(strings.ToLower(string(data)), "from: =?utf-8?") {
+		t.Fatalf("raw message does not RFC2047-encode non-ASCII From display name:\n%s", data)
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("read message: %v", err)
+	}
+	decoded, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("From"))
+	if err != nil {
+		t.Fatalf("decode From header: %v", err)
+	}
+	if decoded != cfg.From {
+		t.Fatalf("decoded From header = %q, want %q", decoded, cfg.From)
 	}
 }
 

@@ -125,7 +125,7 @@ func (s *Service) deliver(notificationID uint) {
 	}
 	toAddr, reason := recipientEmailAddress(*u)
 	if reason != "" {
-		s.markSkipped(n.ID, skipInvalidRecipient)
+		s.markSkipped(n.ID, reason)
 		return
 	}
 	cfg, err := s.store.GetSMTPSettings(ctx)

@@ -79,6 +79,69 @@ func TestQueueFullMarksEmailFailed(t *testing.T) {
 	}
 }
 
+// TestDeliverSkipReasons 校验 worker 跳过时原样写入 recipientEmailAddress 返回的原因，
+// 区分「无邮箱」与「非法邮箱」。
+func TestDeliverSkipReasons(t *testing.T) {
+	store := newNotifStore(t)
+	noEmailUser := seedNotifUser(t, store, "", model.RoleAdmin, true)
+	invalidUser := seedNotifUser(t, store, "not-an-address", model.RoleAdmin, true)
+	now := time.Now()
+	rows := []model.Notification{
+		{UserID: noEmailUser, Type: "t", Title: "a", Body: "b", EmailStatus: model.NotificationEmailPending, CreatedAt: now, UpdatedAt: now},
+		{UserID: invalidUser, Type: "t", Title: "a", Body: "b", EmailStatus: model.NotificationEmailPending, CreatedAt: now, UpdatedAt: now},
+	}
+	if err := store.CreateNotifications(context.Background(), rows); err != nil {
+		t.Fatalf("CreateNotifications: %v", err)
+	}
+	svc := NewService(store, 0)
+	svc.deliver(rows[0].ID)
+	svc.deliver(rows[1].ID)
+
+	gotNoEmail, err := store.GetNotificationByID(context.Background(), rows[0].ID)
+	if err != nil {
+		t.Fatalf("GetNotificationByID(no email): %v", err)
+	}
+	if gotNoEmail.EmailStatus != model.NotificationEmailSkipped || gotNoEmail.EmailError != skipNoRecipientEmail {
+		t.Errorf("no-email row email = (%q, %q), want (skipped, %q)",
+			gotNoEmail.EmailStatus, gotNoEmail.EmailError, skipNoRecipientEmail)
+	}
+	gotInvalid, err := store.GetNotificationByID(context.Background(), rows[1].ID)
+	if err != nil {
+		t.Fatalf("GetNotificationByID(invalid email): %v", err)
+	}
+	if gotInvalid.EmailStatus != model.NotificationEmailSkipped || gotInvalid.EmailError != skipInvalidRecipient {
+		t.Errorf("invalid-email row email = (%q, %q), want (skipped, %q)",
+			gotInvalid.EmailStatus, gotInvalid.EmailError, skipInvalidRecipient)
+	}
+}
+
+// TestEnqueueQueueFullIgnoresCanceledContext 校验调用方 ctx 已取消时，队列满仍能把 pending 行标为 failed。
+func TestEnqueueQueueFullIgnoresCanceledContext(t *testing.T) {
+	store := newNotifStore(t)
+	userID := seedNotifUser(t, store, "a@example.com", model.RoleAdmin, true)
+	now := time.Now()
+	rows := []model.Notification{
+		{UserID: userID, Type: "t", Title: "a", Body: "b", EmailStatus: model.NotificationEmailPending, CreatedAt: now, UpdatedAt: now},
+	}
+	if err := store.CreateNotifications(context.Background(), rows); err != nil {
+		t.Fatalf("CreateNotifications: %v", err)
+	}
+	svc := NewService(store, 0)
+	svc.ch = make(chan uint, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	svc.enqueue(ctx, rows[0].ID, userID)
+
+	got, err := store.GetNotificationByID(context.Background(), rows[0].ID)
+	if err != nil {
+		t.Fatalf("GetNotificationByID: %v", err)
+	}
+	if got.EmailStatus != model.NotificationEmailFailed || got.EmailError != emailQueueFullReason {
+		t.Errorf("row email = (%q, %q), want (failed, %q)",
+			got.EmailStatus, got.EmailError, emailQueueFullReason)
+	}
+}
+
 // TestPruneLoop 校验启动即清理一次、此后按 pruneInterval 周期清理、保留期内行不被删，
 // 以及 retention <= 0 时不启动清理。
 func TestPruneLoop(t *testing.T) {

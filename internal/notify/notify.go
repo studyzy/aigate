@@ -183,7 +183,8 @@ func (s *Service) enqueue(ctx context.Context, notificationID, userID uint) {
 	select {
 	case s.ch <- notificationID:
 	default:
-		if err := s.store.UpdateNotificationEmail(ctx, notificationID, model.NotificationEmailFailed, emailQueueFullReason, 0); err != nil {
+		// 队列满时的状态回写不能因调用方取消而丢失，否则该行会停在 pending 且不在队列中。
+		if err := s.store.UpdateNotificationEmail(context.WithoutCancel(ctx), notificationID, model.NotificationEmailFailed, emailQueueFullReason, 0); err != nil {
 			slog.Warn("mark notification email failed after queue full failed",
 				"notification_id", notificationID, "user_id", userID, "error", err)
 		}

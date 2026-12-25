@@ -45,6 +45,21 @@ func ValidateSMTPSettings(cfg *model.SMTPSettings) error {
 	if cfg == nil {
 		cfg = &model.SMTPSettings{}
 	}
+	return validateSMTPSettings(cfg, cfg.Password != "")
+}
+
+// ValidateSMTPSettingsCandidate 校验管理端「已保存配置 + 本次提交字段」合并后的候选配置：
+// cfg.Password 只放本次提交的新明文密码（空表示未提交），storedPasswordSet 表示已保存行是否已有密码。
+// 已保存密码只按「是否存在」参与校验、不解密，避免主密钥不匹配或密文损坏阻断设置更新。
+func ValidateSMTPSettingsCandidate(cfg *model.SMTPSettings, storedPasswordSet bool) error {
+	if cfg == nil {
+		cfg = &model.SMTPSettings{}
+	}
+	return validateSMTPSettings(cfg, storedPasswordSet || cfg.Password != "")
+}
+
+// validateSMTPSettings 是 SMTP 配置校验的共用实现；passwordSet 表示生效配置是否已有密码。
+func validateSMTPSettings(cfg *model.SMTPSettings, passwordSet bool) error {
 	switch cfg.Security {
 	case "none", "starttls", "tls":
 	default:
@@ -80,7 +95,7 @@ func ValidateSMTPSettings(cfg *model.SMTPSettings) error {
 	if err != nil || from.Address == "" {
 		return errors.New("smtp_from must be a valid email address")
 	}
-	if cfg.Username != "" && cfg.Password == "" {
+	if cfg.Username != "" && !passwordSet {
 		return errors.New("smtp password is required when smtp_username is set")
 	}
 	return nil
@@ -165,7 +180,7 @@ func buildEmailWithText(
 		return nil, "", "", fmt.Errorf("generate message id: %w", err)
 	}
 	headers := []struct{ name, value string }{
-		{"From", cfg.From},
+		{"From", from.String()},
 		{"To", toParsed.Address},
 		{"Subject", mime.QEncoding.Encode("UTF-8", "[AIGate] "+subjectTitle)},
 		{"Date", now.Format(time.RFC1123Z)},
@@ -249,6 +264,7 @@ func deliverMail(
 	if err != nil {
 		return err
 	}
+	defer func() { _ = conn.Close() }()
 	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopClose()
 	if deadline, ok := ctx.Deadline(); ok {
