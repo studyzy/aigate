@@ -41,6 +41,9 @@ func TestGetSettings_AutoCreatesDefaultsOnce(t *testing.T) {
 	if st.GlobalQuotaScope != "site" {
 		t.Fatalf("GlobalQuotaScope = %q, want %q", st.GlobalQuotaScope, "site")
 	}
+	if st.QuotaUnit != model.QuotaUnitToken {
+		t.Fatalf("QuotaUnit = %q, want %q", st.QuotaUnit, model.QuotaUnitToken)
+	}
 
 	// 再次读取不应新建第二行。
 	again, err := store.GetSettings(ctx)

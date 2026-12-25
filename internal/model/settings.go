@@ -62,8 +62,9 @@ func (Group) TableName() string { return "user_groups" }
 // 禁止加 gorm.DeletedAt：保留期清理循环依赖物理删（软删会让清理永远扫不到旧行）。
 type Setting struct {
 	ID                        uint   `gorm:"primaryKey"`
-	DefaultTokenQuotaRules    string `gorm:"type:text;not null"` // 全局默认用户配额规则（M2）
-	GlobalTokenQuotaRules     string `gorm:"type:text;not null"` // 全站/按组全局配额规则（M2）
+	DefaultTokenQuotaRules    string `gorm:"type:text;not null"`         // 全局默认用户配额规则（M2）
+	GlobalTokenQuotaRules     string `gorm:"type:text;not null"`         // 全站/按组全局配额规则（M2）
+	QuotaUnit                 string `gorm:"size:8;not null;default:''"` // 全局预算计量单位（token | cost）；空串仅升级后首次启动前未解析
 	GlobalQuotaScope          string `gorm:"size:16;not null;default:'site'"`
 	GlobalRPMLimit            int    `gorm:"not null;default:0"`            // 全站每分钟请求数上限；0 = 不限
 	GlobalTPMLimit            int    `gorm:"not null;default:0"`            // 全站每分钟 token 上限；0 = 不限
@@ -104,6 +105,7 @@ func (s *Store) GetSettings(ctx context.Context) (*Setting, error) {
 		ID:                     1,
 		DefaultTokenQuotaRules: "[]",
 		GlobalTokenQuotaRules:  "[]",
+		QuotaUnit:              QuotaUnitToken,
 		GlobalQuotaScope:       "site",
 		UserKeyLimit:           DefaultUserKeyLimit,
 		PlatformCurrency:       DefaultPlatformCurrency,

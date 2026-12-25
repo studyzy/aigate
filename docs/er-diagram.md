@@ -675,6 +675,7 @@ erDiagram
         bigint id "主键"
         text default_token_quota_rules "默认配额规则(JSON)"
         text global_token_quota_rules "全局配额规则(JSON)"
+        varchar quota_unit "全局预算计量单位(token/cost)"
         varchar global_quota_scope "全局配额作用域"
         int global_rpm_limit "全站每分钟请求数限制"
         int global_tpm_limit "全站每分钟Token数限制"

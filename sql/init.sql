@@ -411,6 +411,8 @@ CREATE TABLE IF NOT EXISTS `settings` (
     `id`                             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `default_token_quota_rules`      TEXT            NOT NULL,
     `global_token_quota_rules`       TEXT            NOT NULL,
+    -- quota_unit: global budget unit (token | cost); '' only before the first startup after upgrade
+    `quota_unit`                     VARCHAR(8)      NOT NULL DEFAULT '',
     `global_quota_scope`             VARCHAR(16)     NOT NULL DEFAULT 'site',
     -- global_rpm_limit / global_tpm_limit / global_max_parallel_requests: site-wide caps; 0 = unlimited
     `global_rpm_limit`               INT             NOT NULL DEFAULT 0,

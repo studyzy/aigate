@@ -163,6 +163,14 @@ func run() error {
 		return nil
 	}
 
+	// 解析全局预算计量单位：必须早于任何可能写入默认设置行或触发自动回填的逻辑，
+	// 避免存量 settings.quota_unit 的未解析空值被默认值覆盖；规则单位冲突时拒绝启动。
+	unit, err := store.ResolveQuotaUnit(context.Background())
+	if err != nil {
+		return fmt.Errorf("resolve quota unit: %w", err)
+	}
+	slog.Info("quota unit ready", "quota_unit", unit)
+
 	// 存量上游模型组一次性回填自动路由实例；失败仅告警，下次启动重试。
 	if created, err := store.BackfillAutoServiceModels(context.Background()); err != nil {
 		slog.Warn("auto service model backfill failed; will retry next start", "error", err)
