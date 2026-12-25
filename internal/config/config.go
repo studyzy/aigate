@@ -31,7 +31,8 @@ import (
 
 // maxRetentionDays 是「按天计的保留期」配置项的统一上界（100 年）：
 // -webhook-delivery-retention-days、-response-retention-days 与
-// -mcp-call-retention-days、-agent-call-retention-days、-guardrail-run-retention-days 共用。
+// -mcp-call-retention-days、-agent-call-retention-days、-guardrail-run-retention-days 与
+// -notification-retention-days 共用。
 //
 // 取它的理由不是业务上限，而是挡住 time.Duration 溢出：装配层统一用
 // time.Duration(days) * 24 * time.Hour 换算，超过 ~106751 天就溢出成负数，
@@ -65,6 +66,7 @@ type Config struct {
 	AgentCallRetentionDays       int           // Agent 调用记录保留天数（默认 30；0 = 不清理）
 	ResponseBackgroundTimeout    time.Duration // Responses background:true 的后台执行超时（默认 30 分钟）
 	GuardrailRunRetentionDays    int           // 护栏运行记录保留天数（0 = 不清理）
+	NotificationRetentionDays    int           // 通知保留天数（默认 90；0 = 不清理）
 	MaxRequestBodyMB             int           // 数据面请求体上限（MiB，默认 200；Codex 等带完整历史与截图的客户端需调大）
 	QuotaExceededStatus          int           // 配额超限状态码（M2 使用；默认 429）
 	InitAdminToken               string        // 初始管理员 token（为空时首次启动自动生成并打印一次）
@@ -124,6 +126,10 @@ func Load(args []string) (*Config, error) {
 		return nil, err
 	}
 	guardrailRunRetentionDefault, err := envInt("AIGATE_GUARDRAIL_RUN_RETENTION_DAYS", 0)
+	if err != nil {
+		return nil, err
+	}
+	notifyRetentionDefault, err := envInt("AIGATE_NOTIFICATION_RETENTION_DAYS", 90)
 	if err != nil {
 		return nil, err
 	}
@@ -190,6 +196,12 @@ func Load(args []string) (*Config, error) {
 		"guardrail-run-retention-days",
 		guardrailRunRetentionDefault,
 		"days to retain guardrail run records (0 = keep forever)",
+	)
+	fs.IntVar(
+		&cfg.NotificationRetentionDays,
+		"notification-retention-days",
+		notifyRetentionDefault,
+		"days to retain notifications (0 = keep forever)",
 	)
 	fs.DurationVar(
 		&cfg.ResponseBackgroundTimeout,
@@ -317,7 +329,10 @@ func (c *Config) validate() error {
 	if c.GuardrailRunRetentionDays < 0 {
 		return fmt.Errorf("guardrail-run-retention-days must be >= 0")
 	}
-	// 上界校验（四个按天计的保留期共用，理由见 maxRetentionDays 的注释）：
+	if c.NotificationRetentionDays < 0 {
+		return fmt.Errorf("notification-retention-days must be >= 0")
+	}
+	// 上界校验（按天计的保留期共用，理由见 maxRetentionDays 的注释）：
 	// 把 time.Duration 溢出挡在启动期，而不是让它静默退化成「永不清理」。
 	if c.WebhookDeliveryRetentionDays > maxRetentionDays {
 		return fmt.Errorf("webhook-delivery-retention-days must be <= %d", maxRetentionDays)
@@ -333,6 +348,9 @@ func (c *Config) validate() error {
 	}
 	if c.GuardrailRunRetentionDays > maxRetentionDays {
 		return fmt.Errorf("guardrail-run-retention-days must be <= %d", maxRetentionDays)
+	}
+	if c.NotificationRetentionDays > maxRetentionDays {
+		return fmt.Errorf("notification-retention-days must be <= %d", maxRetentionDays)
 	}
 	// 后台超时必须为正：0 会让每个 background 任务一启动即超时，
 	// 这类配置错误应当在启动期暴露，而不是变成一片 failed 行。
