@@ -265,3 +265,193 @@ func TestRecordTurnInfo_FirstWriteWins(t *testing.T) {
 		t.Fatalf("non-chat resolve-time record = %+v, want header turn-emb", got)
 	}
 }
+
+const dshTestUA = "deepseek-harness/0.4.0-alpha.1 (+https://github.com/deepseek-harness) dsh-profile/web"
+
+// dshRespUser 构造 Responses 形态的 user input item。
+func dshRespUser(text string) map[string]any {
+	return map[string]any{"role": "user", "content": []any{
+		map[string]any{"type": "input_text", "text": text},
+	}}
+}
+
+// dshRespAssistant 构造 Responses 形态的 assistant message item。
+func dshRespAssistant(text string) map[string]any {
+	return map[string]any{"role": "assistant", "content": []any{
+		map[string]any{"type": "output_text", "text": text},
+	}}
+}
+
+// dshRespBody 构造带 prompt_cache_key 与 input items 的 DSH Responses 请求体。
+func dshRespBody(promptCacheKey string, items ...any) map[string]any {
+	return map[string]any{"prompt_cache_key": promptCacheKey, "input": items}
+}
+
+// TestComputeTurnInfo_DSHOpenersAndInjectedMessages：DSH 按开轮消息识别轮次：会话从
+// prompt_cache_key 取得；提醒、技能注入、代理通知不改变当前轮次，模型最终回复之后的通知
+// 开启新一轮；工具续跑与新的真人提问按 DSH 语义分组。
+func TestComputeTurnInfo_DSHOpenersAndInjectedMessages(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	r.Header.Set("User-Agent", dshTestUA)
+	items := []any{
+		dshRespUser("hello"),
+		dshRespUser("<system-reminder>ctx</system-reminder>"),
+		dshRespUser("<skill_content name=\"skill\">body</skill_content>"),
+		dshRespAssistant("working"),
+		map[string]any{"type": "function_call", "call_id": "c1", "name": "tool"},
+		map[string]any{"type": "function_call_output", "call_id": "c1"},
+		dshRespUser("Background subagent child finished and will do no further work unless you send it more."),
+		dshRespUser("Agent review sent a message: done"),
+	}
+	got := computeTurnInfo(r, 7, KindChat, dshRespBody("session-abc", items...))
+	if got.Source != "inferred" || got.TurnID != "" || len(got.Key) != 64 {
+		t.Fatalf("got %+v, want inferred with 64-char key", got)
+	}
+	if again := computeTurnInfo(r, 7, KindChat, dshRespBody("session-abc", items...)); again.Key != got.Key {
+		t.Fatalf("same DSH conversation changed key: %q vs %q", again.Key, got.Key)
+	}
+
+	opened := append(append([]any{}, items...),
+		dshRespAssistant("final answer"),
+		dshRespUser("Background subagent child2 finished and will do no further work unless you send it more."),
+	)
+	if next := computeTurnInfo(r, 7, KindChat, dshRespBody("session-abc", opened...)); next.Key == got.Key {
+		t.Fatal("a notice after the model's final reply must open a new turn")
+	}
+
+	human := append(append([]any{}, items...),
+		dshRespAssistant("final answer"),
+		dshRespUser("second question"),
+	)
+	if next := computeTurnInfo(r, 7, KindChat, dshRespBody("session-abc", human...)); next.Key == got.Key {
+		t.Fatal("a second human ask must change the turn key")
+	}
+}
+
+// TestComputeTurnInfo_DSHSessionSources：DSH 会话键可从 prompt_cache_key、pi-ai 会话头或既有
+// 会话头取得并得到同一个轮次键；非 DSH 请求不读取 prompt_cache_key。
+func TestComputeTurnInfo_DSHSessionSources(t *testing.T) {
+	body := dshRespBody("session-abc", dshRespUser("hello"))
+	sources := []struct {
+		name string
+		set  func(*http.Request)
+	}{
+		{"prompt_cache_key", func(*http.Request) {}},
+		{"x-client-request-id", func(r *http.Request) { r.Header.Set("x-client-request-id", "session-abc") }},
+		{"session-id", func(r *http.Request) { r.Header.Set("session-id", "session-abc") }},
+		{"session_id", func(r *http.Request) { r.Header.Set("session_id", "session-abc") }},
+		{"x-deepseek-harness-session-id", func(r *http.Request) {
+			r.Header.Set("x-deepseek-harness-session-id", "session-abc")
+		}},
+	}
+	var wantKey string
+	for i, src := range sources {
+		r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		r.Header.Set("User-Agent", dshTestUA)
+		src.set(r)
+		got := computeTurnInfo(r, 7, KindChat, body)
+		if got.Source != "inferred" || len(got.Key) != 64 {
+			t.Fatalf("%s: got %+v, want inferred", src.name, got)
+		}
+		if i == 0 {
+			wantKey = got.Key
+		} else if got.Key != wantKey {
+			t.Fatalf("%s: key = %q, want %q", src.name, got.Key, wantKey)
+		}
+	}
+
+	other := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	other.Header.Set("User-Agent", dshTestUA)
+	if switched := computeTurnInfo(other, 7, KindChat, dshRespBody("session-other", dshRespUser("hello"))); switched.Key == wantKey {
+		t.Fatal("a different DSH session must change the turn key")
+	}
+
+	plain := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	if got := computeTurnInfo(plain, 7, KindChat, dshRespBody("session-abc", dshRespUser("hello"))); got.Source != "" {
+		t.Fatalf("non-DSH request must not read prompt_cache_key: %+v", got)
+	}
+}
+
+// TestComputeTurnInfo_DSHSubagentAndAuxiliaryRequests：子代理会话以代理消息开轮；会话标题、
+// 修复摘要与压缩摘要等辅助请求不产生推断轮次；时间线报告沿用对话历史中的开轮消息。
+func TestComputeTurnInfo_DSHSubagentAndAuxiliaryRequests(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	r.Header.Set("User-Agent", dshTestUA)
+
+	subItems := []any{
+		dshRespUser("Agent lead sent a message: task"),
+		dshRespAssistant("working"),
+		map[string]any{"type": "function_call", "call_id": "c1", "name": "tool"},
+		map[string]any{"type": "function_call_output", "call_id": "c1"},
+		dshRespUser("Background subagent child finished and will do no further work unless you send it more."),
+	}
+	sub := computeTurnInfo(r, 7, KindChat, dshRespBody("session-sub", subItems...))
+	if sub.Source != "inferred" || len(sub.Key) != 64 {
+		t.Fatalf("subagent request = %+v, want inferred", sub)
+	}
+	if again := computeTurnInfo(r, 7, KindChat, dshRespBody("session-sub", subItems...)); again.Key != sub.Key {
+		t.Fatal("subagent tool loop must keep its turn key")
+	}
+
+	base := []any{dshRespUser("hello")}
+	baseKey := computeTurnInfo(r, 7, KindChat, dshRespBody("session-abc", base...)).Key
+	timeline := append(append([]any{}, base...),
+		dshRespUser("Write a Timeline report for 2026-12-26T00:00:00.000Z to 2026-12-26T01:00:00.000Z."))
+	if got := computeTurnInfo(r, 7, KindChat, dshRespBody("session-abc", timeline...)); got.Key != baseKey {
+		t.Fatal("a timeline report must keep the conversation's turn")
+	}
+
+	auxOnly := []string{
+		"Generate the session title from this JSON array of human messages: [{\"seq\":1,\"text\":\"hello\"}]",
+		"Repair the draft to meet the format and writing rules. Preserve its specific results.",
+	}
+	for _, text := range auxOnly {
+		aux := dshRespBody("session-abc", dshRespUser(text))
+		first := computeTurnInfo(r, 7, KindChat, aux)
+		second := computeTurnInfo(r, 7, KindChat, aux)
+		if first.Source != "" || len(first.Key) != 64 || first.Key == second.Key {
+			t.Fatalf("auxiliary request %q = %+v / %+v, want independent single keys", text, first, second)
+		}
+	}
+
+	compaction := dshRespBody("session-abc",
+		dshRespUser("hello"),
+		dshRespUser("You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM."))
+	if got := computeTurnInfo(r, 7, KindChat, compaction); got.Source != "" {
+		t.Fatalf("compaction request = %+v, want single", got)
+	}
+}
+
+// TestComputeTurnInfo_DSHChatMessages：DSH 的 messages 形态也按开轮消息识别：工具续跑中的
+// 代理通知保持同一轮，新的真人提问开启新轮。
+func TestComputeTurnInfo_DSHChatMessages(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	r.Header.Set("User-Agent", dshTestUA)
+	msgs := []any{
+		map[string]any{"role": "user", "content": "hello"},
+	}
+	body := map[string]any{"prompt_cache_key": "session-chat", "messages": msgs}
+	got := computeTurnInfo(r, 7, KindChat, body)
+	if got.Source != "inferred" || len(got.Key) != 64 {
+		t.Fatalf("got %+v, want inferred", got)
+	}
+	msgs = append(msgs,
+		map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{
+			map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": "tool"}},
+		}},
+		map[string]any{"role": "tool", "tool_call_id": "c1", "content": "ok"},
+		map[string]any{"role": "user", "content": "Background subagent child finished and will do nothing more."},
+	)
+	body = map[string]any{"prompt_cache_key": "session-chat", "messages": msgs}
+	if tool := computeTurnInfo(r, 7, KindChat, body); tool.Key != got.Key {
+		t.Fatalf("tool loop notice changed the key: %+v, want %q", tool, got.Key)
+	}
+	msgs = append(msgs,
+		map[string]any{"role": "assistant", "content": "done"},
+		map[string]any{"role": "user", "content": "second question"},
+	)
+	body = map[string]any{"prompt_cache_key": "session-chat", "messages": msgs}
+	if second := computeTurnInfo(r, 7, KindChat, body); second.Key == got.Key {
+		t.Fatal("a second human ask must change the turn key")
+	}
+}

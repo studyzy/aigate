@@ -14,7 +14,8 @@
 package proxy
 
 // 本文件是轮次判定的纯函数与每请求上下文持有者：请求头优先分组，其次会话标识 + 最新真人
-// 提问（含提问序号）推断，否则生成随机的单条请求轮次键。只被用量记账消费，不影响路由行为。
+// 提问（含提问序号）推断（dsh 请求按 DSH 的轮次语义识别会话与开轮消息），否则生成随机的
+// 单条请求轮次键。只被用量记账消费，不影响路由行为。
 
 import (
 	"context"
@@ -25,6 +26,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -60,8 +62,9 @@ type turnInfoContextKey struct{}
 
 // computeTurnInfo 按优先级判定一次请求的轮次：
 //  1. X-Conversation-Request-ID 去空白后非空且不超长 → header 精确分组；
-//  2. 仅 chat 形态入口、非 Responses 有状态续接、会话标识非空且能抽到非空最新真人提问
-//     → inferred 推断分组（ident = sha256(最新真人提问文本) + ":" + 提问序号）；
+//  2. 仅 chat 形态入口、非 Responses 有状态续接、会话标识非空：DSH 请求按会话与开轮消息
+//     推断（忽略 DSH 注入消息，辅助请求按单条），其余请求按最新真人提问推断
+//     → inferred 推断分组（ident = sha256(开轮消息/最新真人提问文本) + ":" + 序号）；
 //  3. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键。
 func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
 	if id := turnHeaderID(r); id != "" {
@@ -72,6 +75,21 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 		}
 	}
 	if kind == KindChat && !isStatefulResponsesRequest(r, reqBody) {
+		if isDSHRequest(r) {
+			session := routeSessionKey(r)
+			if session == "" {
+				session = dshSessionKey(r, reqBody)
+			}
+			if session != "" {
+				if ident, ok := dshTurnIdentity(reqBody, kind); ok {
+					return turnInfo{
+						Key:    turnGroupKey(apiKeyID, session, turnSourceInferred, ident),
+						Source: turnSourceInferred,
+					}
+				}
+			}
+			return turnInfo{Key: newSingleTurnKey()}
+		}
 		if session := routeSessionKey(r); session != "" {
 			if text, ordinal := latestHumanAskWithOrdinal(reqBody, kind); text != "" {
 				sum := sha256.Sum256([]byte(text))
@@ -84,6 +102,238 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 		}
 	}
 	return turnInfo{Key: newSingleTurnKey()}
+}
+
+// isDSHRequest 报告请求是否来自 DSH（User-Agent 产品 token 为 deepseek-harness 或 dsh，
+// 与 agentua 默认规则的判定一致）。
+func isDSHRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	ua := strings.ToLower(strings.TrimSpace(r.UserAgent()))
+	return hasProductToken(ua, "deepseek-harness") || hasProductToken(ua, "dsh")
+}
+
+// hasProductToken 判断小写 User-Agent 是否以指定产品 token 开头且后接分隔符或结尾。
+func hasProductToken(ua, product string) bool {
+	if !strings.HasPrefix(ua, product) {
+		return false
+	}
+	if len(ua) == len(product) {
+		return true
+	}
+	switch ua[len(product)] {
+	case '-', '_', '/', ';', '(', ' ':
+		return true
+	}
+	return false
+}
+
+// dshSessionKey 从 DSH 实际发送会话标识的位置解析会话键：优先既有会话头（X-Conversation-ID、
+// x-deepseek-harness-session-id），其次 pi-ai 会话亲和头（session-id / session_id /
+// x-client-request-id / x-session-id），最后请求体 prompt_cache_key。
+func dshSessionKey(r *http.Request, reqBody map[string]any) string {
+	if r == nil {
+		return ""
+	}
+	for _, header := range []string{"session-id", "session_id", "x-client-request-id", "x-session-id"} {
+		id := strings.TrimSpace(r.Header.Get(header))
+		if id == "" {
+			continue
+		}
+		if len(id) > maxSessionIDLen {
+			return ""
+		}
+		return id
+	}
+	if key, ok := reqBody["prompt_cache_key"].(string); ok {
+		id := strings.TrimSpace(key)
+		if id != "" && len(id) <= maxSessionIDLen {
+			return id
+		}
+	}
+	return ""
+}
+
+// dshTurnIdentity 按 DSH 的轮次语义从请求体提取轮次标识：忽略 DSH 注入的上下文与辅助请求，
+// 以「开轮消息」（真人消息，或出现在模型最终回复之后、未被工具调用接续的 DSH 通知/代理消息）
+// 为轮次起点；标识为最新开轮消息文本哈希 + 开轮序号。返回 false 表示该请求无法归入轮次
+// （如会话标题、修复摘要、压缩摘要等辅助请求）。
+func dshTurnIdentity(reqBody map[string]any, kind IngressKind) (string, bool) {
+	openerText := ""
+	openerCount := 0
+	sawCompaction := false
+	seenAssistant := false
+	pendingTool := false
+	consider := func(content any) {
+		text := humanText(content)
+		if text == "" {
+			return
+		}
+		if strings.HasPrefix(text, dshCompactionInstructionPrefix) {
+			sawCompaction = true
+			return
+		}
+		switch dshUserTextKind(text) {
+		case dshUserContext, dshUserAuxiliary:
+			return
+		case dshUserNotice:
+			if seenAssistant && pendingTool {
+				return
+			}
+		}
+		openerText = text
+		openerCount++
+	}
+	if msgs, ok := reqBody["messages"].([]any); ok {
+		for _, raw := range msgs {
+			msg, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			role, _ := msg["role"].(string)
+			switch role {
+			case "assistant":
+				seenAssistant = true
+				pendingTool = messageHasToolCall(msg)
+			case "user":
+				consider(msg["content"])
+			}
+		}
+	} else if kind == KindChat {
+		if input, ok := reqBody["input"]; ok {
+			switch t := input.(type) {
+			case string:
+				consider(t)
+			case []any:
+				for _, raw := range t {
+					item, ok := raw.(map[string]any)
+					if !ok {
+						continue
+					}
+					typ, _ := item["type"].(string)
+					switch typ {
+					case "function_call":
+						seenAssistant = true
+						pendingTool = true
+						continue
+					case "function_call_output":
+						continue
+					}
+					role, _ := item["role"].(string)
+					switch role {
+					case "assistant":
+						seenAssistant = true
+						pendingTool = false
+					case "user":
+						consider(item["content"])
+					}
+				}
+			}
+		}
+	}
+	if sawCompaction || openerCount == 0 {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(openerText))
+	return hex.EncodeToString(sum[:]) + ":" + strconv.Itoa(openerCount), true
+}
+
+// messageHasToolCall 报告 messages 形态的 assistant 消息是否包含工具调用（OpenAI tool_calls
+// 或 Anthropic tool_use 块）。
+func messageHasToolCall(msg map[string]any) bool {
+	if calls, ok := msg["tool_calls"].([]any); ok && len(calls) > 0 {
+		return true
+	}
+	blocks, ok := msg["content"].([]any)
+	if !ok {
+		return false
+	}
+	for _, raw := range blocks {
+		block, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if typ, _ := block["type"].(string); typ == "tool_use" {
+			return true
+		}
+	}
+	return false
+}
+
+// DSH 注入消息的分类：上下文、通知/代理消息、辅助请求与真人消息。
+const (
+	dshUserHuman = iota
+	dshUserContext
+	dshUserNotice
+	dshUserAuxiliary
+)
+
+// DSH 注入的上下文消息前缀（system-reminder 块外的其余形态）。
+var dshUserContextPrefixes = []string{
+	"<skill_content",
+	"<hindsight_",
+	"<wenyuan_",
+	"Current runtime context. This snapshot supersedes earlier runtime-context snapshots.",
+	"Time sampled while preparing turn ",
+}
+
+// DSH 注入的通知/代理消息前缀：非真人来源，但在模型最终回复之后出现时可以开启新轮。
+var dshUserNoticePrefixes = []string{
+	"Background subagent ",
+	"background job ",
+	"The working directory changed from ",
+	"This is an automatically generated checkpoint condensing an earlier span of the conversation",
+	"[model changed: ",
+	"The user changed the approval policy from ",
+	"The approval policy changed from ",
+	"You are repeating the exact same tool call with identical arguments.",
+	"The Harness was restarted while you were working in this session. The user wants you to continue ",
+	"<goal_round>",
+	"Team message from ",
+}
+
+// DSH 辅助模型请求的指令前缀：不属用户提问；会话标题、修复摘要等无对话历史的请求不归轮。
+var dshUserAuxiliaryPrefixes = []string{
+	"Write a Timeline report for ",
+	"Repair the draft to meet the format and writing rules.",
+	"Generate the session title from this JSON array of human messages:",
+}
+
+// dshCompactionInstructionPrefix 是 DSH 压缩摘要请求的最后一条用户指令；压缩请求按单条处理。
+const dshCompactionInstructionPrefix = "You are performing a CONTEXT CHECKPOINT COMPACTION."
+
+// dshUserTextKind 按 DSH 注入消息形态对一条用户消息文本分类（HTTP 请求体不含 message source，
+// 只能按 DSH 渲染出的消息前缀识别）；未匹配任何注入形态的视为真人消息。
+func dshUserTextKind(text string) int {
+	for _, prefix := range dshUserContextPrefixes {
+		if strings.HasPrefix(text, prefix) {
+			return dshUserContext
+		}
+	}
+	for _, prefix := range dshUserAuxiliaryPrefixes {
+		if strings.HasPrefix(text, prefix) {
+			return dshUserAuxiliary
+		}
+	}
+	for _, prefix := range dshUserNoticePrefixes {
+		if strings.HasPrefix(text, prefix) {
+			return dshUserNotice
+		}
+	}
+	if strings.HasPrefix(text, "The working directory ") && strings.Contains(text, " is unavailable. The working directory is now ") {
+		return dshUserNotice
+	}
+	for _, prefix := range []string{"Agent ", "Session "} {
+		if !strings.HasPrefix(text, prefix) {
+			continue
+		}
+		rest := text[len(prefix):]
+		if i := strings.Index(rest, " sent a message: "); i >= 0 && i <= 128 {
+			return dshUserNotice
+		}
+	}
+	return dshUserHuman
 }
 
 // isStatefulResponsesRequest 报告请求是否为 Responses 仅凭 previous_response_id /

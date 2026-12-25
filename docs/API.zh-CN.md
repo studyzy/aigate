@@ -2512,6 +2512,11 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 `inferred`（无轮次请求头，由 dsh 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
 为空的历史行，接口把空的存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、
 `turn_id` 为空串。`currency` 取 `settings.platform_currency`，轮与调用金额均以该币种计。
+DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-id`，其次
+`session-id` / `session_id` / `x-client-request-id` / `x-session-id`，最后请求体
+`prompt_cache_key`；推断时忽略 DSH 注入的上下文与通知消息，以会话内最新开轮消息（真人提问，
+或模型最终回复之后的 DSH 通知 / 代理消息）分组；DSH 的会话标题、摘要修复、压缩摘要等辅助请求
+按 `single` 处理。
 
 每条调用另带 `endpoint`（命中的数据面端点，无法归类或内部调用时为空串）与 `request_id`
 （对应请求日志行 ID / `X-AIGate-Request-Id`，可用于在 `/admin/request-logs` 中定位该次调用；

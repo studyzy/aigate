@@ -2656,6 +2656,12 @@ header value), `inferred` (no turn header; inferred from the dsh session and the
 `single` (single-call turn; legacy rows with an empty `turn_key` also map here even though their
 stored `source` is empty). Legacy rows use `key` `r:<usage row id>` and an empty `turn_id`.
 `currency` comes from `settings.platform_currency`; turn and call amounts use that currency.
+DSH requests resolve the session from `X-Conversation-ID` /
+`x-deepseek-harness-session-id`, then `session-id` / `session_id` / `x-client-request-id` /
+`x-session-id`, then the request body `prompt_cache_key`. Inference ignores DSH-injected context
+and notice messages and groups by the session's latest turn opener (a human ask, or a DSH notice /
+agent message after the model's final reply); DSH auxiliary requests such as session titles,
+summary repairs and compaction summaries are treated as `single`.
 
 Each call additionally carries `endpoint` (the matched data-plane endpoint, empty when unclassified
 or for internal calls) and `request_id` (the corresponding request-log row ID /

@@ -253,3 +253,67 @@ func TestUsageTurns_ResponsesStatefulHeaderWins(t *testing.T) {
 		t.Fatalf("same header on stateful requests changed TurnKey: %q vs %q", rows[0].TurnKey, rows[1].TurnKey)
 	}
 }
+
+// TestUsageTurns_DSHResponsesGrouping：DSH Responses 请求以 prompt_cache_key 作为会话，
+// 忽略 DSH 注入的提醒与代理通知；工具续跑保持同一轮，新的真人提问开启新轮。
+func TestUsageTurns_DSHResponsesGrouping(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+	headers := map[string]string{
+		"User-Agent": "deepseek-harness/0.4.0-alpha.1 (+https://github.com/deepseek-harness) dsh-profile/web",
+	}
+	bodyFor := func(items ...any) string {
+		b, err := json.Marshal(map[string]any{"model": "mock-a", "prompt_cache_key": "session-dsh", "input": items})
+		if err != nil {
+			t.Fatalf("marshal DSH body: %v", err)
+		}
+		return string(b)
+	}
+	user := func(text string) map[string]any {
+		return map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "input_text", "text": text},
+		}}
+	}
+
+	items := []any{user("hello")}
+	resp := postResponsesWithHeaders(t, e, token, bodyFor(items...), headers)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+
+	items = append(items,
+		map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": "working"}}},
+		map[string]any{"type": "function_call", "call_id": "c1", "name": "tool"},
+		map[string]any{"type": "function_call_output", "call_id": "c1"},
+		user("<system-reminder>ctx</system-reminder>"),
+		user("Agent review sent a message: done"),
+	)
+	resp = postResponsesWithHeaders(t, e, token, bodyFor(items...), headers)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+
+	items = append(items,
+		map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": "done"}}},
+		user("second question"),
+	)
+	resp = postResponsesWithHeaders(t, e, token, bodyFor(items...), headers)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	e.stopUsage()
+
+	rows := usageRowsByID(t, e)
+	if len(rows) != 3 {
+		t.Fatalf("usage rows = %d, want 3", len(rows))
+	}
+	for i, row := range rows {
+		if row.TurnSource != "inferred" || len(row.TurnKey) != 64 || row.TurnID != "" {
+			t.Fatalf("rows[%d] = %+v, want inferred with 64-char key", i, row)
+		}
+	}
+	if rows[0].TurnKey != rows[1].TurnKey {
+		t.Fatalf("DSH tool loop changed TurnKey: %q -> %q", rows[0].TurnKey, rows[1].TurnKey)
+	}
+	if rows[1].TurnKey == rows[2].TurnKey {
+		t.Fatalf("second DSH human ask kept TurnKey %q", rows[1].TurnKey)
+	}
+}

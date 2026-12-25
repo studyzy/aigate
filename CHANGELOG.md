@@ -478,6 +478,13 @@ must switch to the service-model fields.
 
 ### Fixed
 
+- **DSH 请求的轮次识别。** DSH 的 `/v1/responses` 与 `/v1/chat/completions` 请求不再全部落成
+  `single`：会话键从 DSH 实际发送的 `session-id` / `session_id` / `x-client-request-id` /
+  `x-session-id` 及请求体 `prompt_cache_key` 取得，推断时忽略 DSH 注入的 `<system-reminder>`、
+  skill / 记忆上下文、子代理通知、代理消息、模型切换、压缩检查点等非提问消息，以会话内最新
+  开轮消息分组（模型最终回复之后的通知或代理消息开启新一轮，工具续跑保持同一轮）；会话标题、
+  修复摘要与压缩摘要等辅助请求按单条处理。AIGate 自行维护的 `X-Conversation-ID`、
+  会话头与其他客户端的推断行为不变。
 - **WebUI 亮/暗主题与可访问性修复。** 登录页英雄区在暗色主题下恢复可读；暗色链接、活动
   Tab、进度条、图表图例与亮色弱化文本、占位符、状态提示的对比度达到阈值；表格行内危险
   操作按钮恢复红色文案与正确悬停态；移动端顶栏语言/主题选择器不再被截断并保留图标，顶部

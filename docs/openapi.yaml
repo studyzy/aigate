@@ -10468,7 +10468,7 @@ components:
         source:
           type: string
           enum: [header, inferred, single]
-          description: 轮次来源；历史行与无轮次信息的调用映射为 `single`
+          description: 轮次来源；`inferred` 由会话（DSH 支持既有会话头、`session-id` / `x-client-request-id` 与请求体 `prompt_cache_key`）和最新开轮消息（DSH 忽略注入的上下文/通知消息）推断；历史行、无轮次信息的调用与 DSH 辅助请求映射为 `single`
         turn_id:
           type: string
           description: 请求头 `X-Conversation-Request-ID` 的原始标识（仅 header 来源有值）
