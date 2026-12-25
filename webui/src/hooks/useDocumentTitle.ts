@@ -18,6 +18,7 @@ const TITLE_KEYS: Record<string, MessageKey> = {
   users: "nav.users",
   projects: "nav.projects",
   groups: "nav.groups",
+  "quota-requests": "nav.quotaRequests",
   guardrails: "nav.guardrails",
   "billing-calendar": "nav.billingCalendar",
   "currency-rates": "nav.currencyRates",

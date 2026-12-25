@@ -69,6 +69,7 @@ describe("titleKeyForPath", () => {
     ["/projects", "nav.projects"],
     ["/projects/p-1", "nav.projects"],
     ["/groups", "nav.groups"],
+    ["/quota-requests", "nav.quotaRequests"],
     ["/guardrails", "nav.guardrails"],
     ["/billing-calendar", "nav.billingCalendar"],
     ["/currency-rates", "nav.currencyRates"],

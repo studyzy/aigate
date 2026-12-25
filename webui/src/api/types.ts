@@ -791,6 +791,12 @@ export interface QuotaRequestListResponse {
   platform_currency: string;
 }
 
+/** AdminQuotaRequestListResponse 对齐 GET /admin/quota-requests。 */
+export interface AdminQuotaRequestListResponse {
+  requests: QuotaRequest[];
+  platform_currency: string;
+}
+
 /** 分组共享配额的实时规则用量。 */
 export interface GroupQuotaUsageResponse {
   group_id: ID;

@@ -196,7 +196,7 @@ describe("request logs feature gate", () => {
     });
   });
 
-  it("keeps a group_admin on the four access routes", async () => {
+  it("keeps a group_admin on the access routes", async () => {
     setLang("en");
     setToken("test-token");
     const { fetchMock, router } = await renderAt(
@@ -209,10 +209,22 @@ describe("request logs feature gate", () => {
     const aside = document.querySelector("aside");
     expect(aside).not.toBeNull();
     await waitFor(() => {
-      expect(aside?.querySelectorAll("nav a")).toHaveLength(4);
+      expect(aside?.querySelectorAll("nav a")).toHaveLength(5);
     });
+    expect(screen.getByRole("link", { name: "Quota requests" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url) === "/admin/settings")).toBe(false);
+  });
+
+  it("renders the quota requests page for an admin identity", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock } = await renderAt("/quota-requests", { ok: true, requestLogs: false }, "admin");
+
+    expect(await screen.findByRole("heading", { name: "Quota requests" })).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url) === "/admin/quota-requests"),
+    ).toBe(true);
   });
 
   it("renders admin pages for an admin identity", async () => {
