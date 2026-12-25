@@ -29,7 +29,7 @@ import argparse
 import json
 import urllib.request
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -178,6 +178,9 @@ PRICE_FIELDS = (
     ("cache_write_per_million", "cache_creation_input_token_cost"),
 )
 
+# 参考价输出精度：纳元（每百万 token 的 USD 价格保留 9 位小数）。
+PRICE_QUANTUM = Decimal("0.000000001")
+
 
 def normalize_model_id(raw: str, provider_key: str) -> str:
     """去掉清单中来自供应商限定的 `<provider>/` 前缀（只去一层），其余保留。"""
@@ -188,8 +191,13 @@ def normalize_model_id(raw: str, provider_key: str) -> str:
 
 
 def per_million_string(value: float) -> str:
-    """把「每 token」成本折算为「每百万 token」的普通十进制字符串（非科学计数法）。"""
-    d = Decimal(str(value)) * Decimal("1000000")
+    """把「每 token」成本折算为「每百万 token」的普通十进制字符串（非科学计数法）。
+
+    价格量化到 9 位小数（纳元精度，四舍五入），避免快照中出现超出前端纳元精度的长小数。
+    """
+    d = (Decimal(str(value)) * Decimal("1000000")).quantize(
+        PRICE_QUANTUM, rounding=ROUND_HALF_UP
+    )
     return format(d.normalize(), "f")
 
 

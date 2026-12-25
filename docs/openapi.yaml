@@ -7413,7 +7413,7 @@ components:
           type: array
           items:
             type: string
-          description: 供应商支持的对话协议列表
+          description: 供应商默认协议列表（用于预填）
         models:
           type: array
           items:
@@ -7455,6 +7455,7 @@ components:
     CatalogPricing:
       type: object
       description: 每百万 token 的参考价格（USD 十进制字符串，缺失字段为空串）；模型没有参考价格时省略整个 `pricing` 对象。
+      required: [currency, input_per_million, output_per_million, cache_read_per_million, cache_write_per_million]
       properties:
         currency:
           type: string

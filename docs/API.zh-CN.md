@@ -1463,7 +1463,7 @@ OpenAI / Anthropic / Gemini 的老形状，把各路别名归一到这一套字�
 | `providers[].key` | string | 供应商唯一键（小写标识，如 `openai`）。 |
 | `providers[].name` | string | 供应商展示名。 |
 | `providers[].default_url` | string | 默认上游 BaseUrl。 |
-| `providers[].protocols` | string[] | 供应商支持的对话协议。 |
+| `providers[].protocols` | string[] | 供应商默认协议列表（用于预填）。 |
 | `providers[].models` | object[] | 该供应商的内置模型清单。 |
 | `models[].id` | string | 发往上游的模型 id。 |
 | `models[].name` | string | 模型展示名。 |

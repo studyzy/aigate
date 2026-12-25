@@ -12676,7 +12676,7 @@
             "input_per_million": "1.5",
             "output_per_million": "7.5",
             "cache_read_per_million": "0.075",
-            "cache_write_per_million": "0.0833333333333333"
+            "cache_write_per_million": "0.083333333"
           }
         },
         {

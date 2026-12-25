@@ -33,6 +33,12 @@ class TestNormalize(unittest.TestCase):
         self.assertEqual(mod.per_million_string(2.5e-06), "2.5")
         self.assertEqual(mod.per_million_string(0.0), "0")
 
+    def test_per_million_quantizes_long_decimals(self):
+        # 每 token 成本 8.33333333333333e-08 折算成每百万 0.0833333333333333，按 9 位小数舍入
+        self.assertEqual(mod.per_million_string(8.33333333333333e-08), "0.083333333")
+        self.assertEqual(mod.per_million_string(1.2345678909e-06), "1.234567891")
+        self.assertEqual(mod.per_million_string(1.0000000005e-06), "1.000000001")
+
 
 if __name__ == "__main__":
     unittest.main()

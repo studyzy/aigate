@@ -40,6 +40,7 @@ make test-e2e-webui # 浏览器 e2e（Playwright chromium + 临时 SQLite + mock
 | `internal/proxy` | 数据面管道：鉴权 → 模型解析 → 参数强制 → 上游转发（含流式）→ 用量记账；Anthropic 入口转换与 SSE 事件映射 |
 | `internal/mcp` | MCP 网关：上游注册表与连接、工具目录与前缀、下游服务端与会话绑定、凭据注入、审计写入器与保留期清理；不 import `internal/proxy` / `internal/admin` |
 | `internal/provider` | 上游协议适配（openai-completions / anthropic-messages）、出站 HTTP、SSRF 防护 |
+| `internal/providercatalog` | 内置供应商与模型目录：嵌入只读目录快照，提供供应商元数据、默认协议与模型参考价；不访问数据库、不发起外部请求 |
 | `internal/quota` | 多窗口配额引擎：规则解析/校验/规范化、窗口计算、四维检查（global/model/user/key） |
 | `internal/model` | 唯一的数据访问层：GORM 模型与 Store 方法、AutoMigrate（仅 SQLite） |
 | `internal/admin` `internal/userapi` | HTTP 层：仅做协议编解码、鉴权编排、参数校验；生产代码**不直接访问数据库、不 import gorm** |

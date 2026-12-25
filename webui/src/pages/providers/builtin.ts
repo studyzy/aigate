@@ -1,5 +1,5 @@
 import type { ProviderCatalogModel, ProviderCatalogProvider } from "@/api/types";
-import { inputToNanos } from "@/lib/nanos";
+import { inputToNanos, NANOS_PER_UNIT, nanosToInput } from "@/lib/nanos";
 
 /** CatalogPriceBase 是价目快照的基础费率（纳元/百万 token 的十进制字符串）。 */
 export interface CatalogPriceBase {
@@ -15,15 +15,28 @@ export function catalogProviderByKey(providers: ProviderCatalogProvider[], key: 
   return providers.find((p) => p.key === key);
 }
 
+const DECIMAL_PRICE_PATTERN = /^\d+(?:\.\d+)?$/;
+
+/** catalogPriceNanos 把目录参考价转成纳元串；空串或非法值按 0，超过 9 位小数按 half-up 舍入到 9 位。 */
+function catalogPriceNanos(raw: string): string {
+  const text = raw.trim();
+  if (!DECIMAL_PRICE_PATTERN.test(text)) return "0";
+  const [whole, fraction = ""] = text.split(".");
+  if (fraction.length <= 9) return inputToNanos(text) ?? "0";
+  let nanos = BigInt(whole) * NANOS_PER_UNIT + BigInt(fraction.slice(0, 9));
+  if (fraction.charAt(9) >= "5") nanos += 1n;
+  return inputToNanos(nanosToInput(nanos.toString())) ?? "0";
+}
+
 /** catalogPriceBase 把目录里每百万美元价目转成纳元基础费率；无价目返回 null，空串或非法值按 0 计。 */
 export function catalogPriceBase(model: ProviderCatalogModel): CatalogPriceBase | null {
   const pricing = model.pricing;
   if (!pricing) return null;
   return {
-    input_nanos: inputToNanos(pricing.input_per_million) ?? "0",
-    output_nanos: inputToNanos(pricing.output_per_million) ?? "0",
-    cache_read_nanos: inputToNanos(pricing.cache_read_per_million) ?? "0",
-    cache_write_nanos: inputToNanos(pricing.cache_write_per_million) ?? "0",
+    input_nanos: catalogPriceNanos(pricing.input_per_million),
+    output_nanos: catalogPriceNanos(pricing.output_per_million),
+    cache_read_nanos: catalogPriceNanos(pricing.cache_read_per_million),
+    cache_write_nanos: catalogPriceNanos(pricing.cache_write_per_million),
   };
 }
 

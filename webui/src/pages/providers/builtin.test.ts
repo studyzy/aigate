@@ -24,6 +24,21 @@ describe("builtin catalog helpers", () => {
     });
     expect(catalogPriceBase({ ...model, pricing: undefined })).toBeNull();
   });
+  it("rounds long-decimal prices half-up to nanos precision instead of zeroing", () => {
+    const long = {
+      ...model,
+      pricing: {
+        currency: "USD",
+        input_per_million: "0.0833333333333333",
+        output_per_million: "1.2345678905",
+        cache_read_per_million: "0.9999999999",
+        cache_write_per_million: "abc",
+      },
+    };
+    expect(catalogPriceBase(long)).toEqual({
+      input_nanos: "83333333", output_nanos: "1234567891", cache_read_nanos: "1000000000", cache_write_nanos: "0",
+    });
+  });
   it("builds create fields and price body with currency", () => {
     const now = new Date("2026-12-25T00:00:00.000Z");
     const { fields, price } = catalogModelFields("deepseek", "https://api.deepseek.com/v1", model, true, now);

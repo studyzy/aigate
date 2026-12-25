@@ -1512,7 +1512,7 @@ Response fields:
 | `providers[].key` | string | Provider key (lowercase identifier such as `openai`). |
 | `providers[].name` | string | Provider display name. |
 | `providers[].default_url` | string | Default upstream BaseUrl. |
-| `providers[].protocols` | string[] | Chat protocols the provider supports. |
+| `providers[].protocols` | string[] | Provider default protocol list (used to prefill the protocol selection). |
 | `providers[].models` | object[] | Built-in models for this provider. |
 | `models[].id` | string | Model ID sent upstream. |
 | `models[].name` | string | Model display name. |

@@ -28,7 +28,7 @@ func TestEmbeddedCatalogIsStructurallyValid(t *testing.T) {
 		t.Fatalf("catalog has no version or providers: %+v", c)
 	}
 	keys := map[string]bool{}
-	priceRe := regexp.MustCompile(`^\d+(\.\d+)?$`)
+	priceRe := regexp.MustCompile(`^\d+(\.\d{1,9})?$`)
 	for _, p := range c.Providers {
 		if p.Key == "" || p.Name == "" || !strings.HasPrefix(p.DefaultURL, "https://") {
 			t.Errorf("provider %+v has empty key/name or non-https url", p)
