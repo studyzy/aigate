@@ -3520,6 +3520,180 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /admin/quota-requests:
+    get:
+      tags: [admin]
+      summary: 列出可见范围内的提额申请单
+      description: |
+        部门作用域接口：`admin` 可见全部申请单；`group_admin` 仅可见 `routed_group_id` 精确
+        等于其当前绑定分组的申请单（不展开子树）；其他角色 403 `insufficient role`。
+        支持按派生的业务状态过滤：`status` 取 `pending` / `approved` / `rejected` /
+        `withdrawn` / `expired`（跨月 pending 在过滤前派生为 `expired`），缺省返回全部；
+        非法值 400 `invalid status`。`platform_currency` 用于解释 `unit=cost` 的额度。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: 按派生状态过滤；缺省返回全部
+          schema:
+            type: string
+            enum: [pending, approved, rejected, withdrawn, expired]
+      responses:
+        '200':
+          description: 提额申请单列表（无申请时 `requests` 为空数组）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requests:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/QuotaRequest'
+                  platform_currency:
+                    type: string
+                    description: 平台结算币种
+                required: [requests, platform_currency]
+        '400':
+          description: 非法 `status`（`invalid status`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/quota-requests/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    post:
+      tags: [admin]
+      summary: 全额同意提额申请
+      description: |
+        部门作用域审批：`admin` 可审批任意申请，`group_admin` 仅可审批路由到其当前绑定分组的
+        申请（不在可见范围与不存在统一 404 `quota request not found`）。本人提交的申请不可
+        自审（403 `cannot decide own quota request`）。仅本月仍为 `pending` 的申请可决定：
+        状态非 pending 409 `quota request is no longer pending`；跨月 pending 409
+        `quota request expired`。请求体可选（空 body 等价无备注）：`{"note": string}`，去首尾
+        空白后 ≤ 500 rune（超长 400 `note is too long`）。同意前校验目标当前月度规则仍适用
+        且可追加该额度：目标用户不存在、规则失效或单位变化 409 `monthly quota rule changed`；
+        超出上限 409 `amount exceeds maximum allowed limit`。成功后写入审批人/备注/决定时间并
+        记一条 `update` 审计（字段 `status`、`approver_note`）；并发下已非 pending 同样 409
+        `quota request is no longer pending`。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuotaRequestNote'
+      responses:
+        '200':
+          description: 同意后的申请单（状态 `approved`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaRequest'
+        '400':
+          description: 申请 ID 非法（`invalid quota request id`）、请求体非法或备注超长（`note is too long`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 角色不足（`insufficient role`）或本人自审（`cannot decide own quota request`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 申请不存在或不在可见范围（`quota request not found`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            申请已不可决定（`quota request is no longer pending` / `quota request expired`），
+            或月度规则已变化（`monthly quota rule changed`），或超出上限
+            （`amount exceeds maximum allowed limit`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/quota-requests/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    post:
+      tags: [admin]
+      summary: 拒绝提额申请
+      description: |
+        与 `POST /admin/quota-requests/{id}/approve` 共用可见性、自审、状态/月份与备注校验，
+        但不做月度规则适用性与上限校验。成功写入审批人/备注/决定时间与 `rejected` 状态，并
+        记一条 `update` 审计；错误文案同审批接口。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuotaRequestNote'
+      responses:
+        '200':
+          description: 拒绝后的申请单（状态 `rejected`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaRequest'
+        '400':
+          description: 申请 ID 非法（`invalid quota request id`）、请求体非法或备注超长（`note is too long`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 角色不足（`insufficient role`）或本人自审（`cannot decide own quota request`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 申请不存在或不在可见范围（`quota request not found`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 申请已不可决定（`quota request is no longer pending` / `quota request expired`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/user-groups:
     get:
       tags: [admin]
@@ -5288,6 +5462,136 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/quota-requests:
+    get:
+      tags: [user]
+      summary: 列出目标的提额申请与本月可提额额度
+      description: |
+        列出目标全部提额申请单，并返回目标当前业务月的可提额资格与平台结算币种。目标解析
+        沿用 `GET /api/user/quota`：`project_admin` 用 `?project_id=` 指向已绑定项目，`admin`
+        用 `?user_id=` 指向任意用户，缺省为调用者自己。`monthly_increase.limit` 为当前月度
+        规则上限加上本月已通过提额额度（`approved_amount`）；`requests[].status` 为读取时按
+        当前业务月派生的状态（跨月 pending 报告 `expired`）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectID'
+        - $ref: '#/components/parameters/FilterUserID'
+      responses:
+        '200':
+          description: 提额申请列表与当月可提额资格（无申请时 `requests` 为空数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaRequestList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [user]
+      summary: 提交本月提额申请
+      description: |
+        为调用者本人或 `project_admin` 已绑定项目（`?project_id=`）提交本月提额申请；目标只
+        接受 `project_id`（忽略 `user_id`，不能代他人提交）。校验顺序：目标 → 请求体 → 月度
+        规则可追加（无月度规则 400 `target has no monthly quota rule`；不限 400
+        `monthly quota is unlimited`）→ `amount`（非正 400 `amount must be positive`；超上限
+        400 `amount exceeds maximum allowed limit`）→ `reason`（去首尾空白后为空 400
+        `reason is required`；超过 500 rune 400 `reason is too long`）→ 同目标同月唯一 pending
+        （重复 409 `a pending quota request already exists for this target this month`）。
+        成功返回 201 与状态 `pending` 的申请单。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectID'
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuotaRequestCreate'
+      responses:
+        '201':
+          description: 已创建的申请单（状态 `pending`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 同目标同月已有 pending 申请（`a pending quota request already exists for this target this month`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/quota-requests/{id}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    post:
+      tags: [user]
+      summary: 撤回本人的提额申请
+      description: |
+        仅原申请人可撤回本人本月仍为 `pending` 的申请单。申请不存在或非本人提交统一 404
+        `quota request not found`；状态非 pending 409 `quota request is no longer pending`；
+        跨月 pending 409 `quota request expired`；并发下已非 pending 同样 409
+        `quota request is no longer pending`。撤回不要求调用者当前仍可访问目标（项目管理员
+        失绑后仍可撤回），成功后返回状态 `withdrawn` 的申请单。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '200':
+          description: 撤回后的申请单（状态 `withdrawn`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaRequest'
+        '400':
+          description: 申请 ID 非法（`invalid quota request id`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 申请不存在或非本人提交（`quota request not found`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 申请已不可撤回（`quota request is no longer pending` / `quota request expired`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -10991,6 +11295,131 @@ components:
           items:
             $ref: '#/components/schemas/RuleUsage'
       required: [group_id, usages]
+
+    QuotaRequest:
+      type: object
+      description: |
+        提额申请单的对外表示（管理面审批与用户面申请共用）。`target_type` 取目标行的 `type`
+        （`user` / `project`）；被引用的用户或分组已删除时名称回退为空串、ID 保留；
+        `status` 为读取时按当前业务月派生的状态：跨月且仍为 `pending` 时报告 `expired`。
+      properties:
+        id:
+          type: integer
+          format: uint
+        target_user_id:
+          type: integer
+          format: uint
+          description: 目标用户或项目行的 ID
+        target_type:
+          type: string
+          description: 目标类型（`user` / `project`）
+          example: user
+        target_name:
+          type: string
+          description: 目标名称（项目时取项目名称）
+        requester_user_id:
+          type: integer
+          format: uint
+        requester_name:
+          type: string
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          description: 申请所属业务月
+          example: "2026-12"
+        unit:
+          type: string
+          enum: [token, cost]
+          description: 与当前月度规则一致的计量单位
+        amount:
+          type: integer
+          format: int64
+          description: 追加额度（`unit=cost` 时为结算币种整单位）
+        reason:
+          type: string
+          description: 申请原因（最多 500 rune）
+        status:
+          type: string
+          enum: [pending, approved, rejected, withdrawn, expired]
+        routed_group_id:
+          type: integer
+          format: uint
+          description: 路由到的审批分组（`0` 表示站点管理员）
+        routed_group_name:
+          type: string
+        approver_user_id:
+          type: integer
+          format: uint
+          description: 审批人；未决定时为 0
+        approver_name:
+          type: string
+        approver_note:
+          type: string
+          description: 审批备注（最多 500 rune）；未决定或未填写时为空串
+        created_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 审批/拒绝时间；未决定时为 null
+      required: [id, target_user_id, target_type, target_name, requester_user_id, requester_name, month, unit, amount, reason, status, routed_group_id, routed_group_name, approver_user_id, approver_name, approver_note, created_at, decided_at]
+
+    MonthlyIncrease:
+      type: object
+      description: 目标当前业务月的可提额资格。
+      properties:
+        eligible:
+          type: boolean
+          description: 当前月度规则是否存在且可追加（无月度规则或不限时为 false）
+        unit:
+          type: string
+          enum: [token, cost]
+        limit:
+          type: integer
+          description: 当前月度上限（基础规则上限 + 本月已通过提额额度）；`eligible=false` 时为 0
+        approved_amount:
+          type: integer
+          format: int64
+          description: 本月已通过的提额额度合计
+      required: [eligible, unit, limit, approved_amount]
+
+    QuotaRequestList:
+      type: object
+      description: 用户面提额申请列表响应。
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuotaRequest'
+        monthly_increase:
+          $ref: '#/components/schemas/MonthlyIncrease'
+        platform_currency:
+          type: string
+          description: 平台结算币种
+      required: [requests, monthly_increase, platform_currency]
+
+    QuotaRequestCreate:
+      type: object
+      description: 提交提额申请的请求体；`amount` 只接受 JSON 整数。
+      properties:
+        amount:
+          type: integer
+          format: int64
+          description: 本月追加额度，必须为正整数且不超过当前可追加上限
+        reason:
+          type: string
+          description: 申请原因；去首尾空白后必填且 ≤ 500 rune
+      required: [amount, reason]
+
+    QuotaRequestNote:
+      type: object
+      description: 审批（approve/reject）的可选请求体；空 body 等价无备注。
+      properties:
+        note:
+          type: string
+          description: 审批备注；去首尾空白后 ≤ 500 rune
 
     BudgetUsageOverview:
       type: object

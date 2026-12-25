@@ -1113,10 +1113,10 @@ MCP 服务器、Agent、全局用量/审计、分组的创建与删除、分组�
 并把目标限制在其绑定的分组及其全部子分组内：`GET/PUT /admin/user-groups`、
 `GET /admin/user-groups/{id}`、`GET /admin/user-groups/{id}/quota`、分组成员增删、
 `GET /admin/users`、`PUT /admin/users/{id}`、
-`GET /admin/service-models`（只读）、`/admin/projects*` 以及密钥相关路由（仅属主为范围内的
-项目）。范围外目标按不存在响应。`project_admin` token 不具备任何管理面访问权限，访问任意
+`GET /admin/service-models`（只读）、`/admin/projects*`、`/admin/quota-requests*`（仅按路由分组精确匹配，见 §3.18）
+以及密钥相关路由（仅属主为范围内的项目）。范围外目标按不存在响应。`project_admin` token 不具备任何管理面访问权限，访问任意
 `/admin/*` 路由都返回 `403 insufficient role`。路径 `{id}` 必须为正整数；非数字或 0 返回
-`400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`。目标不存在返回
+`400 invalid <model|credential|key|user|group|project|webhook|service model|target|quota request> id`。目标不存在返回
 `404 <model|credential|key|user|group|project|webhook|service model|target> not found`。
 
 `401` 与 `403` 的语义见附录「鉴权失败语义」。
@@ -4190,6 +4190,65 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 逻辑删除——行保留并设置 `deleted_at`，因此之后可重新创建同一 `agent`。返回 `200 OK`
 `{"ok": true}`。错误码同上。
 
+### 3.18 提额申请
+
+成员可申请追加当月额度，由管理员或申请路由到的分组管理员审批。申请单以用户行或项目行为目标，
+记录提交时月度规则的 `unit`，并归属提交时所在的业务月（`YYYY-MM`）；上个月仍为 `pending` 的
+申请单在读取时报告为 `expired`，不重写库内状态。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/admin/quota-requests` | 列出当前账号可见范围内的申请单；可选 `status` 过滤 |
+| POST | `/admin/quota-requests/{id}/approve` | 全额同意；请求体可选，携带审批备注 |
+| POST | `/admin/quota-requests/{id}/reject` | 拒绝；请求体可选，携带审批备注 |
+
+可见性：`admin` 可见全部申请单；`group_admin` 仅可见 `routed_group_id` 精确等于其当前绑定分组的
+申请单（不展开子树）；范围外申请单与不存在同样响应。列表返回
+`{"requests": [...], "platform_currency": "CNY"}`，`requests` 恒为数组。`status` 按派生状态过滤，
+合法值为 `pending`、`approved`、`rejected`、`withdrawn`、`expired`；其他非空取值返回
+`400 invalid status`。
+
+`QuotaRequest` 对象（与用户面 §4.10 共用）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | integer | 申请单 ID。 |
+| `target_user_id` / `target_type` / `target_name` | integer / string / string | 目标用户行或项目行（`user` \| `project`）及其名称（项目取项目名称）；引用已删除时保留 ID、名称回退为空串。 |
+| `requester_user_id` / `requester_name` | integer / string | 提交申请的成员。 |
+| `month` | string | 所属业务月（`YYYY-MM`）。 |
+| `unit` | string | `token` 或 `cost`，取提交时的月度规则。 |
+| `amount` | integer | 申请追加的额度（`unit=cost` 时为结算币种整单位）。 |
+| `reason` | string | 申请原因（去首尾空白后最多 500 rune）。 |
+| `status` | string | 派生状态：`pending`、`approved`、`rejected`、`withdrawn` 或 `expired`。 |
+| `routed_group_id` / `routed_group_name` | integer / string | 路由到的审批分组（`0` 表示没有可用的分组管理员绑定，由站点管理员审批）。 |
+| `approver_user_id` / `approver_name` | integer / string | 审批人；未决定时为 `0` / `""`。 |
+| `approver_note` | string | 去首尾空白后的审批备注（最多 500 rune）；未决定或未填写时为空串。 |
+| `created_at` | string | RFC 3339 时间戳。 |
+| `decided_at` | string \| null | RFC 3339 决定时间；未决定时为 `null`。 |
+
+approve 与 reject 接受可选 JSON 请求体 `{"note": "string"}`：空请求体或全空白等价无备注，备注
+先去掉首尾空白再判长度。只有本月仍为 `pending` 的申请单可决定。approve 额外重查目标当前月度
+规则：规则必须仍存在、有限额且 `unit` 与申请单一致，且 `limit + approved_amount + amount` 不超过
+该单位上限。成功后写入 `approved` 或 `rejected`、审批人、去空白后的备注与决定时间，并写一条审计
+（`action=update`、`resource_type=quota_request`，字段 `status` 与 `approver_note`）。已通过额度
+此后由配额引擎计入该业务月（见 §2 的配额层级说明），不改写存储的规则本身。
+
+错误：
+
+| 状态码 | 文案 | 触发条件 |
+|--------|------|----------|
+| 400 | `invalid quota request id` | 路径 `id` 不是正整数。 |
+| 400 | `invalid status` | 列表 `status` 不是上述五种派生状态之一。 |
+| 400 | `invalid json body: ...` | 审批请求体不是合法 JSON。 |
+| 400 | `note is too long` | 去首尾空白后的备注超过 500 rune。 |
+| 403 | `insufficient role` | 调用者既不是 `admin` 也不是 `group_admin`。 |
+| 403 | `cannot decide own quota request` | 审批人就是申请人本人。 |
+| 404 | `quota request not found` | 申请单不存在或不在可见范围内。 |
+| 409 | `quota request is no longer pending` | 库内状态已非 pending，或并发下已被他人决定。 |
+| 409 | `quota request expired` | 申请单属于上一个月。 |
+| 409 | `monthly quota rule changed` | 仅 approve：目标用户不存在，或月度规则被删除、改为不限或单位变化。 |
+| 409 | `amount exceeds maximum allowed limit` | 仅 approve：申请额度已超出当前限额。 |
+
 ## 4. 用户面
 
 前缀 `/api/user/*`。任意启用用户 token（`user`、`group_admin`、`project_admin` 或 `admin`）均可访问；这些路由也接受
@@ -4199,7 +4258,7 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 
 **项目工作区**：`project_admin` token 可在接受该参数的端点上附加 `?project_id=<id>`——`GET /api/user/quota`、
 三个 `/api/user/usage/*` 端点、`GET/POST /api/user/keys`、`/api/user/keys/{id}` 的全部方法（含 `/rotate` 与
-`/usage`）以及 `GET /api/user/models`——把目标属主从调用者切换为已绑定的项目。非数字或 0 返回
+`/usage`）、`GET/POST /api/user/quota-requests` 以及 `GET /api/user/models`——把目标属主从调用者切换为已绑定的项目。非数字或 0 返回
 `400 invalid project_id`（空值视作未提供）；调用者角色不是 `project_admin` 返回 `403 insufficient role`；
 未绑定、不存在或非项目目标返回 `404 project not found`。`?project_id=` 优先于 `?user_id=`；缺省时行为不变。
 `GET /api/user/me` 与 `PUT /api/user/password` 不接受该参数，始终作用于调用者。`GET /api/user/projects`（§4.9）
@@ -4484,6 +4543,77 @@ IP（60 次/分钟）与 IP + 登录标识（10 次/分钟）限流，超限返�
   "token_quota_rules": "", "rpm_limit": 0, "tpm_limit": 0, "max_parallel_requests": 0,
   "allowed_model_ids": [1], "created_at": "2026-12-25T00:00:00Z", "updated_at": "2026-12-25T00:00:00Z"}]}
 ```
+
+### 4.10 提额申请
+
+成员可为自己或已绑定 `?project_id=` 的项目（`project_admin`）申请追加当月配额、查看申请列表，
+并撤回本人仍为 pending 的申请。申请按月生效：只有所属业务月为当前月且仍为 pending 的申请可被同意、拒绝或撤回；
+跨月仍为 pending 的申请报告为 `expired`（对象与审批规则见 §3.18）。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/user/quota-requests` | 列出目标全部申请单及当月可提额资格 |
+| POST | `/api/user/quota-requests` | 提交本月提额申请（201） |
+| POST | `/api/user/quota-requests/{id}/withdraw` | 撤回本人的 pending 申请 |
+
+GET 的目标解析同 §4.2（`admin` 可传 `?user_id=`，`project_admin` 可传已绑定的 `?project_id=`，
+其他角色作用于本人）。创建只接受 `?project_id=` 并忽略 `user_id`：成员不能代他人提交。
+
+GET 响应示例：
+
+```json
+{"requests": [{"id": 1, "target_user_id": 2, "target_type": "user", "target_name": "alice",
+  "requester_user_id": 2, "requester_name": "alice", "month": "2026-12", "unit": "cost",
+  "amount": 50, "reason": "Launch week traffic", "status": "pending",
+  "routed_group_id": 3, "routed_group_name": "dept-a", "approver_user_id": 0,
+  "approver_name": "", "approver_note": "", "created_at": "2026-12-25T00:00:00Z",
+  "decided_at": null}],
+ "monthly_increase": {"eligible": true, "unit": "cost", "limit": 150, "approved_amount": 50},
+ "platform_currency": "CNY"}
+```
+
+`requests` 恒为数组。`monthly_increase` 描述目标当前业务月的资格：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `eligible` | bool | 月度规则是否存在且不为不限（无月度规则或规则为 `-1` 时为 `false`）。 |
+| `unit` | string | 月度规则的 `token` 或 `cost`。 |
+| `limit` | integer | 基础月度上限加上 `approved_amount`（当前有效上限）；不可提额时为 `0`。 |
+| `approved_amount` | integer | 该目标本月同单位已通过的提额额度合计。 |
+
+创建请求体：`{"amount": 50, "reason": "Launch week traffic"}`。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `amount` | integer（仅接受 JSON 整数） | 必填；正整数，且不超过当前可追加上限。 |
+| `reason` | string | 去首尾空白后必填；最多 500 rune。 |
+
+创建校验顺序：目标 → 请求体 → 月度规则（`target has no monthly quota rule` /
+`monthly quota is unlimited`）→ `amount`（`amount must be positive` /
+`amount exceeds maximum allowed limit`）→ `reason`（`reason is required` /
+`reason is too long`）→ 同目标同月唯一 pending。成功返回 `201` 与新建的 `QuotaRequest`；其
+`routed_group_id` 取目标分组链上最近的、绑定了申请人以外可用分组管理员的分组（没有则为 `0`）。
+
+撤回仅允许申请人本人：申请不存在或非本人提交都返回 `404 quota request not found`；调用者当前
+不再能访问目标（例如项目管理员已失绑）仍可撤回。只有本月 pending 的申请可撤回；成功返回 `200`
+与状态为 `withdrawn` 的 `QuotaRequest`。
+
+错误：
+
+| 状态码 | 文案 | 触发条件 |
+|--------|------|----------|
+| 400 | `invalid project_id` / `403 insufficient role` / `404 project not found` | 项目选择器错误（见上文「项目工作区」）。 |
+| 400 | `invalid json body: ...` | 创建请求体非法 JSON，或 `amount` 不是整数。 |
+| 400 | `target has no monthly quota rule` | 创建：目标基础规则链没有月度规则。 |
+| 400 | `monthly quota is unlimited` | 创建：月度规则限额为 `-1`。 |
+| 400 | `amount must be positive` | 创建：`amount <= 0`。 |
+| 400 | `amount exceeds maximum allowed limit` | 创建：`amount` 不满足当前限额与单位上限。 |
+| 400 | `reason is required` / `reason is too long` | 创建：去空白后的原因为空或超过 500 rune。 |
+| 409 | `a pending quota request already exists for this target this month` | 创建：该目标本月已有 pending 申请。 |
+| 400 | `invalid quota request id` | 撤回：路径 `id` 不是正整数。 |
+| 404 | `quota request not found` | 撤回：不存在或由他人提交。 |
+| 409 | `quota request is no longer pending` | 撤回：库内状态已非 pending（或并发下已被决定）。 |
+| 409 | `quota request expired` | 撤回：pending 申请属于上一个月。 |
 
 ## 5. MCP 面
 
