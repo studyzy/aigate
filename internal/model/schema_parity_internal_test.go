@@ -220,7 +220,8 @@ func TestInitSQLMatchesModels(t *testing.T) {
 // TestInitSQLMatchesModels 只比对表与列、不解析 UNIQUE KEY，故在此单独钉住。
 var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"users": {
-		"uk_users_email": {"email": true, "deleted_at": true},
+		"uk_users_email":           {"email": true, "deleted_at": true},
+		"uk_users_active_username": {"active_username_key": true},
 	},
 	"user_sessions": {
 		"uk_user_sessions_token_hash": {"token_hash": true},

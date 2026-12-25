@@ -68,6 +68,40 @@ describe("LoginPage", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/user/me")).toBe(true);
   });
 
+  it("signs in with a username or email identifier", async () => {
+    setLang("en");
+    let loginBody: Record<string, string> | undefined;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/auth/login") {
+        loginBody = JSON.parse(String(init?.body)) as Record<string, string>;
+        return jsonResponse({
+          user: { id: 2, username: "alice", display_name: "Alice", email: "alice@example.com", role: "user" },
+          csrf_token: "csrf-token",
+        });
+      }
+      if (String(input) === "/api/user/me") {
+        return jsonResponse({ id: 2, username: "alice", display_name: "Alice", email: "alice@example.com", role: "user", group_id: 0, group_name: "" });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/my/keys" element={<div>personal page</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: " alice " } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByText("personal page")).toBeTruthy();
+    expect(loginBody).toEqual({ identifier: "alice", password: "secret123" });
+  });
+
   it("lands a group_admin on the groups page", async () => {
     setLang("en");
     renderLogin("group_admin");

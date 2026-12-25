@@ -9,6 +9,7 @@ export type ConsoleRole = "admin" | "group_admin";
 export interface Me {
   id: ID;
   username: string;
+  display_name?: string;
   role: ConsoleRole | "user";
   group_id: ID;
   group_name: string;
@@ -332,6 +333,7 @@ export interface KeyInput {
 export interface User {
   id: ID;
   username: string;
+  display_name: string;
   type?: string;
   email: string;
   has_password: boolean;
@@ -349,6 +351,7 @@ export interface User {
 
 export interface UserInput {
   username: string;
+  display_name?: string;
   role: string;
   group_id: ID;
   enabled?: boolean;

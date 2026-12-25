@@ -22,7 +22,7 @@ export function LoginPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [mode, setMode] = useState<Mode>("password");
-  const [email, setEmail] = useState("");
+  const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
   const [token, setValue] = useState("");
   const [error, setError] = useState("");
@@ -43,7 +43,7 @@ export function LoginPage() {
     try {
       const res = await api<LoginResponse>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({ identifier: account.trim(), password }),
       });
       setCSRFToken(res.csrf_token);
       navigate(homePathForRole(res.user.role), { replace: true });
@@ -81,7 +81,7 @@ export function LoginPage() {
   const isToken = mode === "token";
   const canSubmit = isToken
     ? token.trim() !== ""
-    : email.trim() !== "" && password !== "";
+    : account.trim() !== "" && password !== "";
 
   return (
     <div className="flex min-h-full flex-col lg:flex-row">
@@ -164,17 +164,17 @@ export function LoginPage() {
             </>
           ) : (
             <>
-              <label className="mt-6 block text-[13px] font-medium text-slate-700" htmlFor="email">
-                {t("login.email")}
+              <label className="mt-6 block text-[13px] font-medium text-slate-700" htmlFor="account">
+                {t("login.account")}
               </label>
               <input
-                id="email"
-                type="email"
+                id="account"
+                type="text"
                 autoComplete="username"
                 autoFocus
                 className="mt-1.5 h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                value={account}
+                onChange={(e) => setAccount(e.target.value)}
               />
               <label className="mt-4 block text-[13px] font-medium text-slate-700" htmlFor="password">
                 {t("login.password")}
@@ -207,7 +207,7 @@ export function LoginPage() {
             className="mt-4 w-full rounded-lg px-2 py-1 text-center text-[13px] font-medium text-blue-600 transition-colors hover:text-blue-700"
             onClick={() => switchMode(isToken ? "password" : "token")}
           >
-            {isToken ? t("login.useEmail") : t("login.useToken")}
+            {isToken ? t("login.usePassword") : t("login.useToken")}
           </button>
         </form>
       </section>

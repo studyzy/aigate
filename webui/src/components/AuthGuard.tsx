@@ -32,6 +32,7 @@ export function AuthGuard() {
         setUser({
           id: me.id,
           username: me.username,
+          display_name: me.display_name,
           email: me.email,
           role: me.role,
           group_id: me.group_id,

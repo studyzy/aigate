@@ -70,6 +70,10 @@ export function MyProfilePage() {
             <dd className="font-medium text-slate-900">{user.username}</dd>
           </div>
           <div>
+            <dt className="text-slate-500">{t("profile.displayName")}</dt>
+            <dd className="font-medium text-slate-900">{user.display_name || "—"}</dd>
+          </div>
+          <div>
             <dt className="text-slate-500">{t("profile.email")}</dt>
             <dd className="font-medium text-slate-900">{user.email || "—"}</dd>
           </div>

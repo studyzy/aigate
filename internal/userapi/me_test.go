@@ -15,6 +15,7 @@ package userapi_test
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"testing"
 
@@ -50,6 +51,9 @@ func TestMe_ReturnsIdentityWithoutSecrets(t *testing.T) {
 	srv, store := newTestServer(t)
 	gid := seedGroup(t, store, "team-a", "[]")
 	uid, token := seedUser(t, store, "alice", model.RoleUser, gid, true)
+	if _, err := store.UpdateUser(context.Background(), uid, map[string]any{"display_name": "Alice Wang"}); err != nil {
+		t.Fatalf("set display name: %v", err)
+	}
 
 	status, body := doRequest(t, srv, http.MethodGet, "/api/user/me", token, nil)
 	assertStatus(t, status, http.StatusOK, body)
@@ -58,7 +62,7 @@ func TestMe_ReturnsIdentityWithoutSecrets(t *testing.T) {
 	if got.ID != uid {
 		t.Errorf("id: want %d, got %d", uid, got.ID)
 	}
-	if got.Username != "alice" || got.Role != model.RoleUser {
+	if got.Username != "alice" || got.DisplayName != "Alice Wang" || got.Role != model.RoleUser {
 		t.Errorf("name/role mismatch, got %+v", got)
 	}
 	if got.GroupID != gid || got.GroupName != "team-a" {

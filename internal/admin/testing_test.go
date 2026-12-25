@@ -281,6 +281,7 @@ type keyListResp struct {
 type userResp struct {
 	ID                  uint   `json:"id"`
 	Username            string `json:"username"`
+	DisplayName         string `json:"display_name"`
 	Type                string `json:"type"`
 	Role                string `json:"role"`
 	GroupID             uint   `json:"group_id"`

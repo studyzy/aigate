@@ -73,9 +73,10 @@ type importGroup struct {
 // 导入的用户不设置邮箱与密码（也不生成访问 token）；管理员需先通过
 // PUT /admin/users/{id} 设置登录凭据，之后本人才能登录并自助创建 token。
 type importUser struct {
-	Username string `json:"username"`
-	Role     string `json:"role"`
-	Group    string `json:"group"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Role        string `json:"role"`
+	Group       string `json:"group"`
 }
 
 // importCredential 是待导入的上游凭据；name 为幂等键。
@@ -484,10 +485,11 @@ func (r *importRun) importUsers(items []importUser) {
 			continue
 		}
 		u := &model.User{
-			Username: name,
-			Role:     role,
-			GroupID:  groupID,
-			Enabled:  true,
+			Username:    name,
+			DisplayName: strings.TrimSpace(item.DisplayName),
+			Role:        role,
+			GroupID:     groupID,
+			Enabled:     true,
 		}
 		if err := r.store.CreateUser(r.ctx, u); err != nil {
 			r.record(importKindUser, name, importActionError, err.Error())

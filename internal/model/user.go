@@ -16,6 +16,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -39,6 +40,7 @@ const (
 type User struct {
 	ID                  uint           `gorm:"primaryKey"`
 	Username            string         `gorm:"size:128;not null;default:''"`
+	DisplayName         string         `gorm:"column:display_name;size:128;not null;default:''"`
 	Type                string         `gorm:"size:16;not null;default:'user'"` // user | project
 	Role                string         `gorm:"size:16;not null;default:'user'"`
 	GroupID             uint           `gorm:"not null;default:0;index"`
@@ -92,6 +94,21 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (*User, error)
 	}
 	var u User
 	if err := s.db.WithContext(ctx).Where("email = ?", email).First(&u).Error; err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// GetUserByUsername 按用户名查询普通用户（用户名唯一且大小写不敏感，空用户名直接返回 not-found）。
+func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var u User
+	if err := s.db.WithContext(ctx).
+		Where("type = ? AND LOWER(username) = ?", UserTypeUser, strings.ToLower(username)).
+		First(&u).Error; err != nil {
 		return nil, err
 	}
 	return &u, nil
@@ -226,6 +243,41 @@ func ensureUserTokenHashIndex(db *gorm.DB) error {
 	}
 	if err := db.Exec("CREATE INDEX IF NOT EXISTS `idx_users_api_token_hash` ON `users` (`api_token_hash`)").Error; err != nil {
 		return fmt.Errorf("create idx_users_api_token_hash: %w", err)
+	}
+	return nil
+}
+
+// activeUsernameKeyIndex 是活跃普通用户用户名的唯一索引名（MySQL 与 SQLite 同名）。
+const activeUsernameKeyIndex = "uk_users_active_username"
+
+// ensureActiveUsernameKeyConstraint 为 SQLite 补齐 users.active_username_key 生成列及其唯一索引。
+//
+// MySQL 生产不跑 AutoMigrate，等价结构写在 sql/init.sql 与升级脚本里；SQLite 本地开发库
+// 在这里补齐，保证测试与生产同口径。生成列只对活跃（未软删）的普通用户取小写用户名，
+// 项目行、空用户名与软删行取 NULL，不参与唯一冲突，兼容历史数据与已有用户。
+func ensureActiveUsernameKeyConstraint(db *gorm.DB) error {
+	if db.Dialector.Name() != "sqlite" {
+		return nil
+	}
+	var n int64
+	if err := db.Raw(
+		"SELECT count(*) FROM pragma_table_xinfo('users') WHERE name = 'active_username_key'",
+	).Scan(&n).Error; err != nil {
+		return fmt.Errorf("check users.active_username_key: %w", err)
+	}
+	if n == 0 {
+		if err := db.Exec(
+			"ALTER TABLE `users` ADD COLUMN `active_username_key` TEXT GENERATED ALWAYS AS (" +
+				"CASE WHEN `type` = 'user' AND datetime(`deleted_at`) = '1970-01-01 00:00:00' AND `username` <> '' " +
+				"THEN lower(`username`) ELSE NULL END) VIRTUAL",
+		).Error; err != nil {
+			return fmt.Errorf("add users.active_username_key: %w", err)
+		}
+	}
+	if err := db.Exec(
+		"CREATE UNIQUE INDEX IF NOT EXISTS `" + activeUsernameKeyIndex + "` ON `users` (`active_username_key`)",
+	).Error; err != nil {
+		return fmt.Errorf("create %s (resolve duplicate active usernames first): %w", activeUsernameKeyIndex, err)
 	}
 	return nil
 }

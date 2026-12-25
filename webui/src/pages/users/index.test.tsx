@@ -47,6 +47,7 @@ describe("UsersPage", () => {
       {
         id: 7,
         username: "alice",
+        display_name: "Alice Wang",
         email: "alice@example.com",
         has_password: true,
         role: "user",
@@ -184,6 +185,7 @@ describe("UsersPage", () => {
     renderPage();
 
     const aliceRow = (await screen.findByRole("link", { name: "alice" })).closest("tr")!;
+    expect(within(aliceRow).getByText("Alice Wang")).toBeTruthy();
     expect(within(aliceRow).getByText("alice@example.com")).toBeTruthy();
     expect(within(aliceRow).getByText("Set")).toBeTruthy();
 

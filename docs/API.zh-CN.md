@@ -15,7 +15,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 | 数据面 | `/v1/*` | `Authorization: Bearer <token>`；`/v1/messages` 另接受 `x-api-key` | 数据面密钥（`sk-ag-…`） |
 | 管理面 | `/admin/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | `role=admin` 用户（全部路由）或 `role=group_admin` 用户（仅部门范围路由）的访问 token（`gk-…`） |
 | 用户面 | `/api/user/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | 任意启用用户的访问 token（`gk-…`） |
-| 网页登录 | `/api/auth/*` | 登录无需鉴权；退出需会话 Cookie 与 `X-CSRF-Token` | 用户邮箱与密码 |
+| 网页登录 | `/api/auth/*` | 登录无需鉴权；退出需会话 Cookie 与 `X-CSRF-Token` | 用户名或邮箱与密码 |
 | MCP 面 | `/mcp/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | A2A 面 | `/a2a/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | 健康检查 | `/healthz` | 无 | — |
@@ -1913,7 +1913,8 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `id` | integer | 服务端分配。 |
-| `username` | string | |
+| `username` | string | 登录用户名（活跃普通用户范围内唯一，不区分大小写）。 |
+| `display_name` | string | 显示名；未设置时为空串。 |
 | `type` | string | 用户接口恒为 `user`；项目行由 `/admin/projects` 返回（见下文「项目」）。 |
 | `role` | string | `admin`、`group_admin` 或 `user`。 |
 | `group_id` | integer | 未设置时为 `0`。 |
@@ -1931,7 +1932,8 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
-| `username` | string | 否 | `""` | |
+| `username` | string | 否 | `""` | 登录用户名；活跃普通用户范围内唯一（不区分大小写），重复 → `409 username already exists`。 |
+| `display_name` | string | 否 | `""` | 显示名。 |
 | `type` | string | 否 | `user` | 只能为 `user`；其它值（含 `project`）→ `400 type must be user`。项目请用 `POST /admin/projects` 创建。 |
 | `role` | string | 否 | `user` | 必须为 `admin`、`group_admin` 或 `user`。 |
 | `group_id` | integer | 否 | `0` | |
@@ -1957,7 +1959,7 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 |--------|------|
 | 201 | 已创建。 |
 | 400 | JSON 非法；`role` 非法；`type` 非空且不是 `user`（`type must be user`）；负值限额；缺失或非法邮箱；缺失密码或密码长度不在 8–128 字节。 |
-| 409 | 该邮箱已被其他用户占用。 |
+| 409 | 该邮箱或用户名已被其他用户占用。 |
 | 500 | 数据库错误。 |
 
 #### GET /admin/users
@@ -1984,7 +1986,8 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `username` | string | |
+| `username` | string | 登录用户名；活跃普通用户范围内唯一（不区分大小写）。省略视为不变；重复 → `409 username already exists`。 |
+| `display_name` | string | 显示名；省略视为不变。 |
 | `role` | string | 必须为 `admin`、`group_admin` 或 `user`。 |
 | `group_id` | integer | |
 | `enabled` | bool | |
@@ -2732,6 +2735,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 | `user_groups[].name` | string | 必填。 |
 | `user_groups[].token_quota_rules` | string | 可选；校验同 `/admin/user-groups`。 |
 | `users[].username` | string | 必填。导入的用户不设置邮箱、密码与访问 token；需管理员通过 `PUT /admin/users/{id}` 设置凭据。 |
+| `users[].display_name` | string | 可选，显示名。 |
 | `users[].role` | string | `admin`、`group_admin` 或 `user`；默认 `user`。 |
 | `users[].group` | string | 分组**名**；空 = 不指定。必须能解析到库中/本次计划的分组。 |
 | `credentials[].name` | string | 必填。 |
@@ -4071,11 +4075,11 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 
 ### 4.1 GET /api/user/me
 
-返回调用者身份，含分组名（未分组或分组已删除时为空串）与邮箱（未设置时为空串）。
+返回调用者身份，含显示名、分组名（未分组或分组已删除时为空串）与邮箱（未设置时为空串）。
 Cookie 认证调用还会返回 `csrf_token` 供后续写请求使用；Bearer 调用省略该字段。
 
 ```json
-{"id": 2, "username": "alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a"}
+{"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a"}
 ```
 
 ### 4.2 GET /api/user/quota
@@ -4298,12 +4302,13 @@ Bearer 认证。
 
 #### POST /api/auth/login
 
-请求体 `{"email": "...", "password": "..."}`。邮箱先 trim 再小写后匹配。账号不存在、未设密码、
-密码错误、账号被禁用统一返回 `401 invalid email or password`。登录按 IP（60 次/分钟）与
-IP + 邮箱（10 次/分钟）限流，超限返回 `429 too many login attempts` 并带 `Retry-After` 头。
-成功后：
+请求体 `{"identifier": "alice", "password": "..."}`，`identifier` 可为用户名或邮箱；兼容字段
+`username`、`email` 在 `identifier` 为空时依次生效。邮箱先 trim 再小写后匹配，用户名不区分大小写。
+账号不存在、未设密码、密码错误、账号被禁用统一返回 `401 invalid username or password`。登录按
+IP（60 次/分钟）与 IP + 登录标识（10 次/分钟）限流，超限返回 `429 too many login attempts` 并带
+`Retry-After` 头。成功后：
 
-- `200` 响应体：`{"user": {"id": 2, "username": "alice", "email": "alice@example.com", "role": "user"}, "csrf_token": "..."}`。
+- `200` 响应体：`{"user": {"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user"}, "csrf_token": "..."}`。
 - 响应头：`Set-Cookie: aigate_session=…`。
 
 #### POST /api/auth/logout

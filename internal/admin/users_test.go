@@ -533,6 +533,101 @@ func userSessionExists(t *testing.T, store *model.Store, tokenHash string) bool 
 	return true
 }
 
+// TestCreateUser_DuplicateUsername 校验活跃普通用户用户名（大小写不敏感）不可重复。
+func TestCreateUser_DuplicateUsername(t *testing.T) {
+	srv, _, adminToken := newAdminServer(t)
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+		"username": "alice",
+		"email":    "alice@example.com",
+		"password": "secret123",
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+
+	for _, username := range []string{"alice", "Alice", " alice "} {
+		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+			"username": username,
+			"email":    "new@example.com",
+			"password": "secret123",
+		})
+		assertStatus(t, status, http.StatusConflict, body)
+		if msg := decodeError(t, body).Error.Message; msg != "username already exists" {
+			t.Errorf("error message = %q, want username already exists", msg)
+		}
+	}
+
+	// 项目与普通用户分属不同命名空间，允许同名。
+	status, body = doRequest(t, srv, http.MethodPost, "/admin/projects", adminToken, map[string]string{"name": "alice"})
+	assertStatus(t, status, http.StatusCreated, body)
+}
+
+// TestUpdateUser_DuplicateUsername 校验改名时同样拒绝与其它活跃普通用户重名。
+func TestUpdateUser_DuplicateUsername(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	aliceID, _ := seedUser(t, store, "alice", model.RoleUser, true)
+	bobID, _ := seedUser(t, store, "bob", model.RoleUser, true)
+
+	status, body := doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(bobID), adminToken, map[string]any{
+		"username": "ALICE",
+	})
+	assertStatus(t, status, http.StatusConflict, body)
+	if msg := decodeError(t, body).Error.Message; msg != "username already exists" {
+		t.Errorf("error message = %q, want username already exists", msg)
+	}
+
+	// 改成自己的用户名（大小写变化）允许通过。
+	status, body = doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(aliceID), adminToken, map[string]any{
+		"username": "ALICE",
+	})
+	assertStatus(t, status, http.StatusOK, body)
+}
+
+// TestUserDisplayName 校验显示名在创建、列表、更新与清空中的往返。
+func TestUserDisplayName(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+		"username":     "alice",
+		"display_name": " Alice Wang ",
+		"email":        "alice@example.com",
+		"password":     "secret123",
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[userResp](t, body)
+	if created.ID == 0 || created.DisplayName != "Alice Wang" {
+		t.Fatalf("create response = %+v, want trimmed display_name", created)
+	}
+
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/users", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	list := mustDecode[userListResp](t, body)
+	found := false
+	for _, u := range list.Users {
+		if u.ID == created.ID {
+			found = true
+			if u.DisplayName != "Alice Wang" {
+				t.Errorf("list display_name = %q, want Alice Wang", u.DisplayName)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("created user %d missing from list", created.ID)
+	}
+
+	status, body = doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(created.ID), adminToken, map[string]any{
+		"display_name": "  ",
+	})
+	assertStatus(t, status, http.StatusOK, body)
+	if got := mustDecode[userResp](t, body); got.DisplayName != "" {
+		t.Errorf("cleared display_name = %q, want empty", got.DisplayName)
+	}
+	u, err := store.GetUserByID(t.Context(), created.ID)
+	if err != nil {
+		t.Fatalf("get user: %v", err)
+	}
+	if u.DisplayName != "" {
+		t.Errorf("stored display_name = %q, want empty", u.DisplayName)
+	}
+}
+
 // TestCreateUser_Credentials 覆盖创建用户时的邮箱/密码组合校验、规范化、哈希入库与响应脱敏。
 func TestCreateUser_Credentials(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)
