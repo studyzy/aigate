@@ -63,23 +63,33 @@ export function ActivityHeatmap({ start, end, rows, currency }: ActivityHeatmapP
   const weekCount = diffDaysUtc(startOfWeekUtc(endUtc), gridStart) / 7 + 1;
 
   // 月份标签：对 [start, end] 覆盖到的每个自然月取锚点 max(该月 1 日, start)，
-  // 放到包含锚点的周列；同一周列内的多月用 " / " 连接。
+  // 放到包含锚点的周列。11px 窄列下相邻列的标签会重叠，因此锚点落在同列或相邻周列时
+  // 合并为一个标签（如 "Nov / Dec"），落在较早列；相隔多周的月份仍各自独立成标签。
   const monthFormatter = new Intl.DateTimeFormat(lang, { month: "short", timeZone: "UTC" });
-  const labelsByWeek = new Map<number, string[]>();
+  const monthAnchors: { weekIndex: number; text: string }[] = [];
   let cursor = new Date(Date.UTC(startUtc.getUTCFullYear(), startUtc.getUTCMonth(), 1));
   const lastMonthStart = new Date(Date.UTC(endUtc.getUTCFullYear(), endUtc.getUTCMonth(), 1));
   while (cursor.getTime() <= lastMonthStart.getTime()) {
     const anchor = cursor.getTime() < startUtc.getTime() ? startUtc : cursor;
     if (anchor.getTime() <= endUtc.getTime()) {
-      const weekIndex = diffDaysUtc(startOfWeekUtc(anchor), gridStart) / 7;
-      const text = monthFormatter.format(anchor);
-      const existing = labelsByWeek.get(weekIndex);
-      if (existing) existing.push(text);
-      else labelsByWeek.set(weekIndex, [text]);
+      monthAnchors.push({
+        weekIndex: diffDaysUtc(startOfWeekUtc(anchor), gridStart) / 7,
+        text: monthFormatter.format(anchor),
+      });
     }
     cursor = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 1));
   }
-  const monthLabels = [...labelsByWeek.entries()].sort(([a], [b]) => a - b);
+  const monthLabels: { weekIndex: number; text: string }[] = [];
+  let lastAnchorWeek = Number.NaN;
+  for (const anchor of monthAnchors) {
+    const group = monthLabels[monthLabels.length - 1];
+    if (group && anchor.weekIndex - lastAnchorWeek <= 1) {
+      group.text += " / " + anchor.text;
+    } else {
+      monthLabels.push({ weekIndex: anchor.weekIndex, text: anchor.text });
+    }
+    lastAnchorWeek = anchor.weekIndex;
+  }
 
   // 星期标签只用固定日期取缩写，与网格行一一对应。
   const weekdayFormatter = new Intl.DateTimeFormat(lang, { weekday: "short", timeZone: "UTC" });
@@ -164,13 +174,14 @@ export function ActivityHeatmap({ start, end, rows, currency }: ActivityHeatmapP
               gap: "3px",
             }}
           >
-            {monthLabels.map(([weekIndex, labels]) => (
+            {monthLabels.map((label) => (
               <span
-                key={weekIndex}
+                key={label.weekIndex}
+                data-month-label="true"
                 className="whitespace-nowrap text-[10px] leading-4 text-slate-500"
-                style={{ gridColumn: weekIndex + 1, gridRow: 1 }}
+                style={{ gridColumn: label.weekIndex + 1, gridRow: 1 }}
               >
-                {labels.join(" / ")}
+                {label.text}
               </span>
             ))}
             {cells}

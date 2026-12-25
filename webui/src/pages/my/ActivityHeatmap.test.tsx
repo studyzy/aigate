@@ -32,6 +32,10 @@ function cellLevel(container: HTMLElement, date: string): string | null {
   return container.querySelector('[data-date="' + date + '"]')?.getAttribute("data-level") ?? null;
 }
 
+function monthLabelColumn(label: HTMLElement): string {
+  return label.style.gridColumn;
+}
+
 describe("ActivityHeatmap", () => {
   afterAll(() => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
@@ -88,16 +92,57 @@ describe("ActivityHeatmap", () => {
     expect(cellLevel(container, "2026-12-24")).toBe("0");
   });
 
-  it("跨月范围按周列显示月份标签", () => {
-    render(<ActivityHeatmap start="2026-12-21" end="2027-01-03" rows={[]} currency="USD" />);
-    expect(screen.getAllByText("Dec").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Jan")).toBeTruthy();
+  it("单月范围只显示一个月份标签并落在首列", () => {
+    render(<ActivityHeatmap start="2026-12-21" end="2026-12-25" rows={[]} currency="USD" />);
+    expect(monthLabelColumn(screen.getByText("Dec"))).toBe("1");
+    expect(screen.queryByText("Jan")).toBeNull();
   });
 
-  it("单月范围只显示当前月份标签", () => {
-    render(<ActivityHeatmap start="2026-12-21" end="2026-12-25" rows={[]} currency="USD" />);
-    expect(screen.getAllByText("Dec")).toHaveLength(1);
+  it("相邻周列的月份锚点合并为一个标签并落在较早列", () => {
+    // Dec 锚 12-21 在 12-21 周列、Jan 锚 01-01 在 12-28 周列：相邻列合并，避免窄列重叠。
+    render(<ActivityHeatmap start="2026-12-21" end="2027-01-03" rows={[]} currency="USD" />);
+    expect(monthLabelColumn(screen.getByText("Dec / Jan"))).toBe("1");
+    expect(screen.queryByText("Dec")).toBeNull();
     expect(screen.queryByText("Jan")).toBeNull();
+  });
+
+  it("默认 30d 范围的 Nov/Dec 锚点相邻，合并为一个标签", () => {
+    // 2026-12-25 的 30d 预设：2026-11-26..2026-12-25；
+    // Nov 锚 11-26 在 11-23 周列、Dec 锚 12-01 在 11-30 周列。
+    render(<ActivityHeatmap start="2026-11-26" end="2026-12-25" rows={[]} currency="USD" />);
+    expect(monthLabelColumn(screen.getByText("Nov / Dec"))).toBe("1");
+    expect(screen.queryByText("Nov")).toBeNull();
+    expect(screen.queryByText("Dec")).toBeNull();
+  });
+
+  it("同一周列内的月份锚点合并为一个标签", () => {
+    // Nov 锚 11-30 与 Dec 锚 12-01 都落在 11-30 周列。
+    render(<ActivityHeatmap start="2026-11-30" end="2026-12-10" rows={[]} currency="USD" />);
+    expect(monthLabelColumn(screen.getByText("Nov / Dec"))).toBe("1");
+    expect(screen.queryByText("Nov")).toBeNull();
+    expect(screen.queryByText("Dec")).toBeNull();
+  });
+
+  it("相隔多周的月份仍各自独立成标签并落在正确列", () => {
+    render(<ActivityHeatmap start="2026-12-01" end="2027-02-28" rows={[]} currency="USD" />);
+    expect(monthLabelColumn(screen.getByText("Dec"))).toBe("1");
+    expect(monthLabelColumn(screen.getByText("Jan"))).toBe("5");
+    expect(monthLabelColumn(screen.getByText("Feb"))).toBe("10");
+    expect(screen.queryByText("Dec / Jan")).toBeNull();
+    expect(screen.queryByText("Jan / Feb")).toBeNull();
+  });
+
+  it("任何月份标签都不会落在相邻周列（避免窄列重叠）", () => {
+    const { container } = render(
+      <ActivityHeatmap start="2026-01-01" end="2026-12-31" rows={[]} currency="USD" />,
+    );
+    const columns = Array.from(container.querySelectorAll("[data-month-label]")).map((label) =>
+      Number((label as HTMLElement).style.gridColumn),
+    );
+    expect(columns).toHaveLength(12);
+    for (let i = 1; i < columns.length; i += 1) {
+      expect(columns[i] - columns[i - 1]).toBeGreaterThanOrEqual(2);
+    }
   });
 
   it("左侧只显示周一、周三、周五标签", () => {
@@ -143,6 +188,36 @@ describe("ActivityHeatmap", () => {
       />,
     );
     expect(screen.queryByText("No usage in this range")).toBeNull();
+  });
+
+  it("范围外行不参与最大值分档，也不触发空态", () => {
+    const { container } = render(
+      <ActivityHeatmap
+        start="2026-12-21"
+        end="2026-12-25"
+        rows={[usageRow("2026-12-20", 1000), usageRow("2026-12-22", 10)]}
+        currency="USD"
+      />,
+    );
+    // 12-20 的 1000 不在范围内，范围内非零最大值只取 12-22 的 10。
+    expect(cellLevel(container, "2026-12-22")).toBe("4");
+    expect(screen.queryByText("No usage in this range")).toBeNull();
+    expect(container.querySelectorAll("[data-date]")).toHaveLength(5);
+  });
+
+  it("只有范围外行时仍渲染网格并提示空态", () => {
+    const { container } = render(
+      <ActivityHeatmap
+        start="2026-12-21"
+        end="2026-12-25"
+        rows={[usageRow("2026-12-20", 1000), usageRow("2026-12-26", 1000)]}
+        currency="USD"
+      />,
+    );
+    expect(screen.getByText("No usage in this range")).toBeTruthy();
+    expect(container.querySelectorAll("[data-date]")).toHaveLength(5);
+    expect(container.querySelector('[data-date="2026-12-20"]')).toBeNull();
+    expect(container.querySelector('[data-date="2026-12-26"]')).toBeNull();
   });
 
   it("每格 title 与 aria-label 含日期、总 Token 与费用且文本一致", () => {
