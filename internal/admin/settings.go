@@ -16,9 +16,11 @@ package admin
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
+	"aigate/internal/agentua"
 	"aigate/internal/billing"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
@@ -42,6 +44,8 @@ type settingsResponse struct {
 	UserKeyLimit              int `json:"user_key_limit"`
 	// PlatformCurrency 平台结算币种（ISO 4217 三位大写，全局唯一）。
 	PlatformCurrency string `json:"platform_currency"`
+	// AgentUARules User-Agent 规范化规则；未初始化时以空数组返回，不返回 null。
+	AgentUARules []agentua.Rule `json:"agent_ua_rules"`
 }
 
 // settingsUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
@@ -54,6 +58,8 @@ type settingsUpdateRequest struct {
 	GlobalMaxParallelRequests *int    `json:"global_max_parallel_requests"`
 	UserKeyLimit              *int    `json:"user_key_limit"`
 	PlatformCurrency          *string `json:"platform_currency"`
+	// AgentUARules 必须是 JSON 数组；RawMessage 用于区分「未传」（nil）与显式 null（"null"）。
+	AgentUARules json.RawMessage `json:"agent_ua_rules"`
 }
 
 func handleGetSettings(store *model.Store) http.HandlerFunc {
@@ -63,12 +69,18 @@ func handleGetSettings(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, toSettingsResponse(st))
+		resp, err := toSettingsResponse(st)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, resp)
 	}
 }
 
-// handleUpdateSettings 局部更新全局设置；改动平台结算币种后失效数据面的结算币种缓存。
-func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.HandlerFunc {
+// handleUpdateSettings 局部更新全局设置；改动平台结算币种后失效数据面的结算币种缓存，
+// 改动 User-Agent 规则后同步刷新规则引擎快照。
+func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA *agentua.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req settingsUpdateRequest
 		if err := httpx.DecodeJSON(r, &req); err != nil {
@@ -137,6 +149,14 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			}
 			fields["platform_currency"] = currency
 		}
+		if req.AgentUARules != nil {
+			rules, err := agentua.DecodeRules(req.AgentUARules)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fields["agent_ua_rules"] = agentua.MarshalRules(rules)
+		}
 
 		// 先确保单例设置行存在（model 层的更新不做 upsert，否则首次 PUT 会静默丢弃）。
 		before, err := store.GetSettings(r.Context())
@@ -155,11 +175,33 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 		if req.PlatformCurrency != nil {
 			invalidatePlatformCurrency(src)
 		}
-		httpx.WriteJSON(w, http.StatusOK, toSettingsResponse(st))
+		if req.AgentUARules != nil && agentUA != nil {
+			if err := agentUA.Reload(r.Context()); err != nil {
+				slog.Error("user-agent rules reload failed after admin write", "error", err)
+				httpx.WriteError(w, http.StatusInternalServerError,
+					"settings saved, but this instance failed to reload user-agent rules: "+err.Error())
+				return
+			}
+		}
+		resp, err := toSettingsResponse(st)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, resp)
 	}
 }
 
-func toSettingsResponse(st *model.Setting) settingsResponse {
+// toSettingsResponse 组装响应；未初始化的规则字段返回空数组（非 nil，JSON 编码为 []）。
+func toSettingsResponse(st *model.Setting) (settingsResponse, error) {
+	rules := []agentua.Rule{}
+	if st.AgentUARules != "" {
+		var err error
+		rules, err = agentua.DecodeRules([]byte(st.AgentUARules))
+		if err != nil {
+			return settingsResponse{}, err
+		}
+	}
 	return settingsResponse{
 		DefaultTokenQuotaRules:    st.DefaultTokenQuotaRules,
 		GlobalTokenQuotaRules:     st.GlobalTokenQuotaRules,
@@ -169,7 +211,8 @@ func toSettingsResponse(st *model.Setting) settingsResponse {
 		GlobalMaxParallelRequests: st.GlobalMaxParallelRequests,
 		UserKeyLimit:              st.UserKeyLimit,
 		PlatformCurrency:          st.PlatformCurrency,
-	}
+		AgentUARules:              rules,
+	}, nil
 }
 
 // normalizeRulesJSON 校验并规范化配额规则文本。
@@ -249,6 +292,13 @@ func settingsAuditChanges(before, after *model.Setting) []auditChange {
 			Field:  "platform_currency",
 			Before: before.PlatformCurrency,
 			After:  after.PlatformCurrency,
+		})
+	}
+	if before.AgentUARules != after.AgentUARules {
+		changes = append(changes, auditChange{
+			Field:  "agent_ua_rules",
+			Before: before.AgentUARules,
+			After:  after.AgentUARules,
 		})
 	}
 	return changes

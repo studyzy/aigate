@@ -28,6 +28,7 @@ import (
 
 	"aigate/internal/admin"
 	"aigate/internal/agentgw"
+	"aigate/internal/agentua"
 	"aigate/internal/billing"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
@@ -67,7 +68,7 @@ func newTestBillingServer(t *testing.T) (*httptest.Server, *model.Store, *billin
 	store := newTestStore(t)
 	src := billing.NewStoreSource(store)
 	mux := http.NewServeMux()
-	admin.Register(mux, store, src, nil, nil, nil, nil, nil)
+	admin.Register(mux, store, src, nil, nil, nil, nil, nil, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, store, src
@@ -88,7 +89,7 @@ func newAgentAdminServer(t *testing.T) (*httptest.Server, *model.Store, string) 
 	store := newTestStore(t)
 	src := billing.NewStoreSource(store)
 	mux := http.NewServeMux()
-	admin.Register(mux, store, src, nil, nil, nil, agentgw.NewGateway(store), nil)
+	admin.Register(mux, store, src, nil, nil, nil, agentgw.NewGateway(store), nil, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(func() { srv.Close() })
 	_, token := seedAdmin(t, store)
@@ -302,12 +303,13 @@ type userListResp struct {
 }
 
 type settingsResp struct {
-	DefaultTokenQuotaRules    string `json:"default_token_quota_rules"`
-	GlobalTokenQuotaRules     string `json:"global_token_quota_rules"`
-	GlobalQuotaScope          string `json:"global_quota_scope"`
-	GlobalRPMLimit            int    `json:"global_rpm_limit"`
-	GlobalTPMLimit            int    `json:"global_tpm_limit"`
-	GlobalMaxParallelRequests int    `json:"global_max_parallel_requests"`
+	DefaultTokenQuotaRules    string         `json:"default_token_quota_rules"`
+	GlobalTokenQuotaRules     string         `json:"global_token_quota_rules"`
+	GlobalQuotaScope          string         `json:"global_quota_scope"`
+	GlobalRPMLimit            int            `json:"global_rpm_limit"`
+	GlobalTPMLimit            int            `json:"global_tpm_limit"`
+	GlobalMaxParallelRequests int            `json:"global_max_parallel_requests"`
+	AgentUARules              []agentua.Rule `json:"agent_ua_rules"`
 }
 
 type groupResp struct {

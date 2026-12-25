@@ -56,7 +56,7 @@ func TestUnknownRoutingStrategyWithRealProxyWiring(t *testing.T) {
 
 	// 真实 HTTP：POST /admin/service-models 用未知策略必须 400 且文案固定。
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	_, token := seedAdmin(t, store)

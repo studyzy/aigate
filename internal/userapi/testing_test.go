@@ -66,7 +66,7 @@ func newTestServerWithLimiter(t *testing.T, limiter ratelimit.Limiter) (*httptes
 	t.Helper()
 	store := newTestStore(t)
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil)
 	userapi.Register(mux, store, limiter)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

@@ -39,7 +39,7 @@ func newAgentContextServer(t *testing.T) (*httptest.Server, *model.Store, string
 		t.Fatalf("initial agent context reload: %v", err)
 	}
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, eng)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, eng, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	_, token := seedAdmin(t, store)
