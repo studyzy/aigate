@@ -131,6 +131,17 @@ func seedApprovedQuotaRequest(
 	return req
 }
 
+// setQuotaRequestUnitCost 将站点预算计量单位设为 cost，供本文件以 cost 规则建组的用例使用。
+func setQuotaRequestUnitCost(t *testing.T, store *model.Store) {
+	t.Helper()
+	if _, err := store.GetSettings(context.Background()); err != nil {
+		t.Fatalf("ensure settings row: %v", err)
+	}
+	if _, err := store.UpdateSettings(context.Background(), map[string]any{"quota_unit": "cost"}); err != nil {
+		t.Fatalf("set quota_unit to cost: %v", err)
+	}
+}
+
 // bindQuotaRequestGroupAdmin 为分组绑定一个 group_admin。
 func bindQuotaRequestGroupAdmin(t *testing.T, store *model.Store, groupID, adminID uint) {
 	t.Helper()
@@ -221,6 +232,7 @@ func assertQuotaRequestPending(t *testing.T, store *model.Store, id uint) {
 // 以及派生状态过滤与非法 status 400。
 func TestQuotaRequestAdminListVisibility(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)
+	setQuotaRequestUnitCost(t, store)
 	parent := createGroup(t, srv, adminToken, "parent", `[{"mode":"month","limit":100,"unit":"cost"}]`)
 	child := createGroupUnder(t, srv, adminToken, "child", parent.ID)
 	other := createGroup(t, srv, adminToken, "other", `[{"mode":"month","limit":100,"unit":"cost"}]`)
@@ -329,6 +341,7 @@ func TestQuotaRequestAdminListVisibility(t *testing.T) {
 // 审批自身 403、重复决定 409、备注校验、空 body、跨月 expired。
 func TestQuotaRequestApproveReject(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)
+	setQuotaRequestUnitCost(t, store)
 	adminID := quotaRequestRootID(t, store)
 	g := createGroup(t, srv, adminToken, "group-g", `[{"mode":"month","limit":100,"unit":"cost"}]`)
 	parent := createGroup(t, srv, adminToken, "parent", `[{"mode":"month","limit":100,"unit":"cost"}]`)
@@ -515,6 +528,7 @@ func TestQuotaRequestApproveRuleChangedAndLimit(t *testing.T) {
 	newPending := func(t *testing.T, initialRules, unit string, amount int64) (*stepServer, *model.QuotaRequest) {
 		t.Helper()
 		srv, store, adminToken := newAdminServer(t)
+		setQuotaRequestUnitCost(t, store)
 		g := createGroup(t, srv, adminToken, "group-rule", initialRules)
 		requesterID, _ := seedUser(t, store, "requester", model.RoleUser, true)
 		target := seedUserInGroup(t, store, "target", g.ID)
@@ -551,6 +565,7 @@ func TestQuotaRequestApproveRuleChangedAndLimit(t *testing.T) {
 
 	t.Run("target user missing", func(t *testing.T) {
 		srv, store, adminToken := newAdminServer(t)
+		setQuotaRequestUnitCost(t, store)
 		g := createGroup(t, srv, adminToken, "group-missing", `[{"mode":"month","limit":100,"unit":"cost"}]`)
 		requesterID, _ := seedUser(t, store, "requester", model.RoleUser, true)
 		req := seedQuotaRequest(t, store, 999999, requesterID, quotaRequestMonthKey(), quota.UnitCost, 10, g.ID)
@@ -582,6 +597,7 @@ func TestQuotaRequestApproveRuleChangedAndLimit(t *testing.T) {
 // 以及列表读接口不写审计。
 func TestQuotaRequestAudit(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)
+	setQuotaRequestUnitCost(t, store)
 	g := createGroup(t, srv, adminToken, "group-audit", `[{"mode":"month","limit":100,"unit":"cost"}]`)
 	requesterID, _ := seedUser(t, store, "requester", model.RoleUser, true)
 	targetID := seedUserInGroup(t, store, "target", g.ID)
