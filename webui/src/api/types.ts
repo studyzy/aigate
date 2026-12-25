@@ -84,6 +84,42 @@ export interface ProviderModelInput {
   effort_levels?: string[];
 }
 
+/** ProviderCatalogPricing 是内置供应商目录中单个模型的每百万 token 美元价目（十进制字符串）。 */
+export interface ProviderCatalogPricing {
+  currency: string;
+  input_per_million: string;
+  output_per_million: string;
+  cache_read_per_million: string;
+  cache_write_per_million: string;
+}
+
+/** ProviderCatalogModel 是内置供应商目录中的一个模型条目。 */
+export interface ProviderCatalogModel {
+  id: string;
+  name: string;
+  protocols: string[];
+  context_window: number;
+  max_output_tokens: number;
+  supports_image: boolean;
+  effort_levels: string[];
+  pricing?: ProviderCatalogPricing;
+}
+
+/** ProviderCatalogProvider 是内置供应商目录中的一个供应商条目。 */
+export interface ProviderCatalogProvider {
+  key: string;
+  name: string;
+  default_url: string;
+  protocols: string[];
+  models: ProviderCatalogModel[];
+}
+
+/** ProviderCatalogResponse 是 GET /admin/provider-catalog 的响应。 */
+export interface ProviderCatalogResponse {
+  version: string;
+  providers: ProviderCatalogProvider[];
+}
+
 export interface ProviderModelGroupInput extends Omit<ProviderModelInput, "credential_id"> {
   credential_ids: ID[];
 }
