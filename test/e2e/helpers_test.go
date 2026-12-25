@@ -77,6 +77,8 @@ const (
 	// 每次都从池里随机取一个空闲端口，绝不使用 8080 等默认端口，避免与本机常驻服务冲突。
 	gatewayPortMin = 20000
 	gatewayPortMax = 60999
+	// e2eUserPassword 是 e2e 用例创建用户时统一使用的登录口令。
+	e2eUserPassword = "e2e-user-password"
 )
 
 // e2eHTTPClient 是全部网关请求复用的客户端；超时覆盖连接 + 读取整个响应体。
@@ -623,15 +625,91 @@ func createGroupWith(t *testing.T, baseURL, name string, extra map[string]any) i
 }
 
 // createUser 经 aigatectl 创建用户并返回 id 与一次性访问 token（gk-…）。
+// issueUserToken 以邮箱密码登录后调用 POST /api/user/token，返回一次性访问 token。
+// 新建用户不再由管理员签发 token，用户 token 只能由本人登录后自助生成。
+func issueUserToken(t *testing.T, baseURL, email, password string) string {
+	t.Helper()
+	loginBody := mustJSON(t, map[string]string{"email": email, "password": password})
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/api/auth/login", bytes.NewReader(loginBody))
+	if err != nil {
+		t.Fatalf("build login request for %q: %v", email, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := e2eHTTPClient.Do(req)
+	if err != nil {
+		t.Fatalf("login %q: %v", email, err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read login response for %q: %v", email, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login %q expected 200, got %d, response: %s", email, resp.StatusCode, body)
+	}
+	var login struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	if err := json.Unmarshal(body, &login); err != nil || login.CSRFToken == "" {
+		t.Fatalf("login response for %q missing csrf_token: %s (err=%v)", email, body, err)
+	}
+	var session *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "aigate_session" {
+			session = c
+			break
+		}
+	}
+	if session == nil {
+		t.Fatalf("login response for %q missing aigate_session cookie", email)
+	}
+
+	tokReq, err := http.NewRequest(http.MethodPost, baseURL+"/api/user/token", nil)
+	if err != nil {
+		t.Fatalf("build user token request for %q: %v", email, err)
+	}
+	tokReq.AddCookie(session)
+	tokReq.Header.Set("X-CSRF-Token", login.CSRFToken)
+	tokResp, err := e2eHTTPClient.Do(tokReq)
+	if err != nil {
+		t.Fatalf("issue user token for %q: %v", email, err)
+	}
+	tokBody, err := io.ReadAll(tokResp.Body)
+	tokResp.Body.Close()
+	if err != nil {
+		t.Fatalf("read user token response for %q: %v", email, err)
+	}
+	if tokResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/user/token for %q expected 200, got %d, response: %s", email, tokResp.StatusCode, tokBody)
+	}
+	var out struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(tokBody, &out); err != nil || !strings.HasPrefix(out.Token, "gk-") {
+		t.Fatalf("POST /api/user/token for %q expected gk- token, got %s (err=%v)", email, tokBody, err)
+	}
+	return out.Token
+}
+
+// createUserEmail 返回 createUser 为用户分配的登录邮箱。
+func createUserEmail(username string) string { return username + "@e2e.test" }
+
 func createUser(t *testing.T, baseURL, username string, groupID int64) m2UserResponse {
 	t.Helper()
-	payload := map[string]any{"username": username, "role": "user", "group_id": groupID}
+	payload := map[string]any{
+		"username": username, "role": "user", "group_id": groupID,
+		"email": createUserEmail(username), "password": e2eUserPassword,
+	}
 	var u m2UserResponse
 	adminCLI(t, requireEnv(t, envCLIBinKey), baseURL, &u,
 		"users", "create", "--data", "@"+cliDataFile(t, "user.json", payload))
-	if u.ID == 0 || u.Token == "" {
-		t.Fatalf("users create response is missing id/token for %q", username)
+	if u.ID == 0 {
+		t.Fatalf("users create response is missing id for %q", username)
 	}
+	if u.Token != "" {
+		t.Fatalf("users create response must not include a token for %q", username)
+	}
+	u.Token = issueUserToken(t, baseURL, createUserEmail(username), e2eUserPassword)
 	return u
 }
 

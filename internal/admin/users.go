@@ -24,15 +24,13 @@ import (
 	"aigate/internal/model"
 )
 
-// userResponse 是用户的对外表示：绝不含 token 哈希。
-// Token 仅在创建/rotate 响应中填充一次（其余场景为空串，经 omitempty 省略）。
+// userResponse 是用户的对外表示：绝不含 token 哈希、明文或前缀。
 type userResponse struct {
 	ID                  uint      `json:"id"`
 	Username            string    `json:"username"`
 	Type                string    `json:"type"`
 	Role                string    `json:"role"`
 	GroupID             uint      `json:"group_id"`
-	APITokenPrefix      string    `json:"api_token_prefix"`
 	Email               string    `json:"email"`
 	HasPassword         bool      `json:"has_password"`
 	Enabled             bool      `json:"enabled"`
@@ -43,7 +41,6 @@ type userResponse struct {
 	AllowedModelIDs     []uint    `json:"allowed_model_ids"`
 	CreatedAt           time.Time `json:"created_at"`
 	UpdatedAt           time.Time `json:"updated_at"`
-	Token               string    `json:"token,omitempty"`
 }
 
 type userCreateRequest struct {
@@ -121,33 +118,24 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		// 邮箱与密码必须成对提供（存量账号创建时可不提供），空串视为未提供。
+		// 新建用户必须同时提供邮箱与密码，空串视为未提供。
 		email := nonEmptyString(req.Email)
 		password := nonEmptyString(req.Password)
-		if (email == "") != (password == "") {
+		if email == "" || password == "" {
 			httpx.WriteError(w, http.StatusBadRequest, "email and password must be provided together")
 			return
 		}
-		var normalizedEmail, passwordHash string
-		if email != "" {
-			var err error
-			normalizedEmail, err = auth.NormalizeEmail(email)
-			if err != nil {
-				httpx.WriteError(w, http.StatusBadRequest, "invalid email")
-				return
-			}
-			passwordHash, err = auth.HashPassword(password)
-			if err != nil {
-				httpx.WriteError(w, http.StatusBadRequest, "password must be 8-128 bytes")
-				return
-			}
-		}
-
-		plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+		normalizedEmail, err := auth.NormalizeEmail(email)
 		if err != nil {
-			writeInternalError(w, err)
+			httpx.WriteError(w, http.StatusBadRequest, "invalid email")
 			return
 		}
+		passwordHash, err := auth.HashPassword(password)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, "password must be 8-128 bytes")
+			return
+		}
+
 		u := &model.User{
 			Username:            req.Username,
 			Type:                model.UserTypeUser,
@@ -158,13 +146,9 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			TPMLimit:            req.TPMLimit,
 			MaxParallelRequests: req.MaxParallelRequests,
 			AllowedModelIDs:     allowedModelIDs,
-			APITokenHash:        hash,
-			APITokenPrefix:      prefix,
+			Email:               &normalizedEmail,
+			PasswordHash:        passwordHash,
 			Enabled:             true,
-		}
-		if normalizedEmail != "" {
-			u.Email = &normalizedEmail
-			u.PasswordHash = passwordHash
 		}
 		if req.Enabled != nil {
 			u.Enabled = *req.Enabled
@@ -188,9 +172,7 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			u = updated
 			setAudit(r, auditActionCreate, auditResourceUser, u.ID, u.Username, userCreateAuditChanges(u)...)
 		}
-		resp := toUserResponse(u)
-		resp.Token = plain
-		httpx.WriteJSON(w, http.StatusCreated, resp)
+		httpx.WriteJSON(w, http.StatusCreated, toUserResponse(u))
 	}
 }
 
@@ -456,46 +438,6 @@ func guardLastEnabledAdmin(
 	return true
 }
 
-func handleRotateUser(store *model.Store) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		scope, ok := requestScope(w, r)
-		if !ok {
-			return
-		}
-		id, ok := httpx.ParseUintID(r, "id")
-		if !ok {
-			httpx.WriteError(w, http.StatusBadRequest, "invalid user id")
-			return
-		}
-		u, err := store.GetUserByID(r.Context(), id)
-		if err != nil {
-			writeLookupError(w, err, "user")
-			return
-		}
-		if !scope.all {
-			if u.Type != model.UserTypeUser || u.Role != model.RoleUser ||
-				!scope.allowsGroup(u.GroupID) {
-				httpx.WriteError(w, http.StatusForbidden, "insufficient permission")
-				return
-			}
-		}
-		if u.Type != model.UserTypeUser {
-			httpx.WriteError(w, http.StatusNotFound, "user not found")
-			return
-		}
-		plain, displayPrefix, err := store.RotateUserToken(r.Context(), id)
-		if err != nil {
-			writeInternalError(w, err)
-			return
-		}
-		setAudit(r, auditActionRotate, auditResourceUser, u.ID, u.Username)
-		u.APITokenPrefix = displayPrefix
-		resp := toUserResponse(u)
-		resp.Token = plain
-		httpx.WriteJSON(w, http.StatusOK, resp)
-	}
-}
-
 // toUserResponse 将用户实体转为对外表示（丢弃 token 哈希）。
 func toUserResponse(u *model.User) userResponse {
 	return userResponse{
@@ -504,7 +446,6 @@ func toUserResponse(u *model.User) userResponse {
 		Type:                u.Type,
 		Role:                u.Role,
 		GroupID:             u.GroupID,
-		APITokenPrefix:      u.APITokenPrefix,
 		Email:               userEmail(u),
 		HasPassword:         u.PasswordHash != "",
 		Enabled:             u.Enabled,

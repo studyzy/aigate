@@ -109,11 +109,11 @@ func countRows(t *testing.T, db *gorm.DB, dest any) int64 {
 // mustCreateUser 入库一个默认角色（user）的用户。
 func mustCreateUser(t *testing.T, store *model.Store, name string) *model.User {
 	t.Helper()
-	_, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	_, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
 	if err != nil {
 		t.Fatalf("generate user token: %v", err)
 	}
-	u := &model.User{Username: name, APITokenHash: hash, APITokenPrefix: prefix}
+	u := &model.User{Username: name, APITokenHash: hash}
 	if err := store.CreateUser(ctx(), u); err != nil {
 		t.Fatalf("create user %q: %v", name, err)
 	}

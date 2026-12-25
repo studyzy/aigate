@@ -616,11 +616,10 @@ func bootstrapAdmin(ctx context.Context, store *model.Store, initToken string) e
 		generated = true
 	}
 	admin := &model.User{
-		Username:       "admin",
-		Role:           model.RoleAdmin,
-		Enabled:        true,
-		APITokenHash:   model.HashToken(token),
-		APITokenPrefix: model.DisplayTokenPrefix(token),
+		Username:     "admin",
+		Role:         model.RoleAdmin,
+		Enabled:      true,
+		APITokenHash: model.HashToken(token),
 	}
 	if err := store.CreateUser(ctx, admin); err != nil {
 		return fmt.Errorf("create bootstrap admin: %w", err)

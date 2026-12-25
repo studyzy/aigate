@@ -148,6 +148,9 @@ func (s *Store) AutoMigrate() error {
 	if err := s.db.AutoMigrate(autoMigrateModels...); err != nil {
 		return err
 	}
+	if err := ensureUserTokenHashIndex(s.db); err != nil {
+		return err
+	}
 	return ensureActiveNameKeyConstraint(s.db)
 }
 

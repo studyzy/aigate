@@ -151,7 +151,7 @@ func mustCreateUser(t *testing.T, store *model.Store, name string) *model.User {
 // mustCreateUserWithRules 入库一个带用户级配额规则（token_quota_rules）的普通用户。
 func mustCreateUserWithRules(t *testing.T, store *model.Store, name, rules string) *model.User {
 	t.Helper()
-	_, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	_, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
 	if err != nil {
 		t.Fatalf("generate user token: %v", err)
 	}
@@ -159,7 +159,6 @@ func mustCreateUserWithRules(t *testing.T, store *model.Store, name, rules strin
 		Username:        name,
 		TokenQuotaRules: rules,
 		APITokenHash:    hash,
-		APITokenPrefix:  prefix,
 		Enabled:         true,
 	}
 	if err := store.CreateUser(testCtx(), u); err != nil {

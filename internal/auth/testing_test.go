@@ -53,11 +53,11 @@ func newTestStore(t *testing.T) *model.Store {
 // seedUser 直接经 model 层写入用户并返回其 ID 与明文 token。
 func seedUser(t *testing.T, store *model.Store, name, role string, enabled bool) (uint, string) {
 	t.Helper()
-	plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	plain, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
 	if err != nil {
 		t.Fatalf("generate user token: %v", err)
 	}
-	u := &model.User{Username: name, Role: role, APITokenHash: hash, APITokenPrefix: prefix, Enabled: true}
+	u := &model.User{Username: name, Role: role, APITokenHash: hash, Enabled: true}
 	if err := store.CreateUser(context.Background(), u); err != nil {
 		t.Fatalf("create user: %v", err)
 	}

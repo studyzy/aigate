@@ -114,12 +114,6 @@ func handleCreateProject(store *model.Store) http.HandlerFunc {
 			}
 		}
 
-		// 项目不对外发放 token：哈希保留用于满足唯一索引，明文与前缀丢弃。
-		_, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
-		if err != nil {
-			writeInternalError(w, err)
-			return
-		}
 		u := &model.User{
 			Username:            name,
 			Type:                model.UserTypeProject,
@@ -130,7 +124,6 @@ func handleCreateProject(store *model.Store) http.HandlerFunc {
 			TPMLimit:            req.TPMLimit,
 			MaxParallelRequests: req.MaxParallelRequests,
 			AllowedModelIDs:     allowedModelIDs,
-			APITokenHash:        hash,
 			Enabled:             true,
 		}
 		if req.Enabled != nil {

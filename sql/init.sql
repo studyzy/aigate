@@ -20,7 +20,6 @@ CREATE TABLE IF NOT EXISTS `users` (
     -- allowed_model_ids: per-member allowed downstream service model IDs (JSON array; '' = no extra restriction)
     `allowed_model_ids`    TEXT        NOT NULL DEFAULT '',
     `api_token_hash`   VARCHAR(64)     NOT NULL DEFAULT '',
-    `api_token_prefix` VARCHAR(32)     NOT NULL DEFAULT '',
     -- email: login identifier (unique across active users; NULL = not configured)
     `email`            VARCHAR(255)    NULL     DEFAULT NULL,
     `password_hash`    VARCHAR(255)    NOT NULL DEFAULT '',
@@ -29,7 +28,7 @@ CREATE TABLE IF NOT EXISTS `users` (
     `created_at`       DATETIME(3)     NOT NULL,
     `updated_at`       DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_users_api_token_hash` (`api_token_hash`, `deleted_at`),
+    KEY `idx_users_api_token_hash` (`api_token_hash`),
     UNIQUE KEY `uk_users_email` (`email`, `deleted_at`),
     KEY `idx_users_group_id` (`group_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;

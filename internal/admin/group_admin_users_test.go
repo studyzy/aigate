@@ -21,7 +21,7 @@ import (
 )
 
 // TestGroupAdminUsers 覆盖用户 API 的部门作用域：列表过滤、未分组用户发现、
-// 成员预算与模型范围编辑、越权目标与角色修改拒绝、rotate 限制。
+// 成员预算与模型范围编辑、越权目标与角色修改拒绝、已移除的 rotate 路由。
 func TestGroupAdminUsers(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)
 	root := createGroup(t, srv, adminToken, "root", nil)
@@ -176,16 +176,13 @@ func TestGroupAdminUsers(t *testing.T) {
 		}
 	})
 
-	t.Run("rotate limited to scoped users", func(t *testing.T) {
+	t.Run("rotate route is gone", func(t *testing.T) {
+		// 部门管理员不再有用户 token 轮换入口：回落到管理面全局鉴权（403）。
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/users/"+itoa(aliceID)+"/rotate", gaToken, nil)
-		assertStatus(t, status, http.StatusOK, body)
-		if got := mustDecode[userResp](t, body); got.Token == "" {
-			t.Error("rotate response missing token")
-		}
-		for _, id := range []uint{adminID, bobID, carolID} {
-			status, body = doRequest(t, srv, http.MethodPost, "/admin/users/"+itoa(id)+"/rotate", gaToken, nil)
-			assertStatus(t, status, http.StatusForbidden, body)
-		}
+		assertStatus(t, status, http.StatusForbidden, body)
+		// 系统管理员匹配不到已删除的路由（404）。
+		status, body = doRequest(t, srv, http.MethodPost, "/admin/users/"+itoa(aliceID)+"/rotate", adminToken, nil)
+		assertStatus(t, status, http.StatusNotFound, body)
 	})
 
 	t.Run("plain user remains blocked", func(t *testing.T) {
