@@ -40,10 +40,11 @@ func runSelfSubgroup(ctx *Context, argv []string, group string, leaves map[strin
 	return leaf(ctx, argv[1:])
 }
 
-// selfUsageLeaves 返回 self usage 子组的 3 条动作。路径逐字取自 /api/user/*；
-// query flag 集合取自 query-flags.md：summary 独有 --group-by，logs 独有
-// --page/--page-size，by-model 只有过滤项，三者互不越界；三条均接受 --project-id
-// 以项目工作区为目标。全部经 execRequest 统一解析 flag（解析失败退出 2 不发请求）。
+// selfUsageLeaves 返回 self usage 子组的 4 条动作。路径逐字取自 /api/user/*；
+// query flag 集合按各接口契约：summary/dashboard 有 --group-by，logs 独有
+// --page/--page-size，by-model 只有过滤项；dashboard 不暴露 --provider-model-id。
+// 四条均接受 --project-id 以项目工作区为目标，全部经 execRequest 统一解析
+// flag（解析失败退出 2 不发请求）。
 func selfUsageLeaves() map[string]selfLeaf {
 	return map[string]selfLeaf{
 		"summary": func(ctx *Context, argv []string) int {
@@ -52,6 +53,13 @@ func selfUsageLeaves() map[string]selfLeaf {
 				Method: http.MethodGet,
 				Path:   "/api/user/usage/summary",
 			}, "group-by", "start", "end", "user-id", "project-id", "group-id", "api-key-id", "provider-model-id", "service-model-id")
+		},
+		"dashboard": func(ctx *Context, argv []string) int {
+			return execRequest(ctx, argv, client.Request{
+				Plane:  client.PlaneUser,
+				Method: http.MethodGet,
+				Path:   "/api/user/usage/dashboard",
+			}, "group-by", "start", "end", "user-id", "project-id", "group-id", "api-key-id", "service-model-id")
 		},
 		"logs": func(ctx *Context, argv []string) int {
 			return execRequest(ctx, argv, client.Request{
@@ -271,7 +279,7 @@ func selfCommands() map[string]Command {
 			},
 		},
 		"usage": {
-			Usage: "aigatectl self usage <command>\n\nCommands:\n  summary\n  logs\n  by-model",
+			Usage: "aigatectl self usage <command>\n\nCommands:\n  summary\n  dashboard\n  logs\n  by-model",
 			Run: func(ctx *Context, argv []string) int {
 				return runSelfSubgroup(ctx, argv, "self usage", selfUsageLeaves())
 			},

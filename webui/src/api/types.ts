@@ -683,6 +683,107 @@ export interface UsageLogRow {
   created_at: string;
 }
 
+export type UserUsageBreakdownGroupBy = "agent" | "key" | "service_model";
+
+export interface UserUsageDashboardRow {
+  agent?: string;
+  api_key_id?: ID;
+  service_model_id?: ID;
+  service_model_name?: string;
+  request_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_platform_nanos: string;
+}
+
+export interface UserUsageDashboardTotals {
+  request_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_platform_nanos: string;
+}
+
+export interface UserUsageDashboardResponse {
+  group_by: UserUsageBreakdownGroupBy;
+  platform_currency: string;
+  rows: UserUsageDashboardRow[];
+  totals: UserUsageDashboardTotals;
+}
+
+/** 个人用量明细行：只含用户可见字段，不含供应商侧模型、供应商或模型币种金额。 */
+export interface UserUsageLogRow {
+  id: ID;
+  user_id: ID;
+  group_id: ID;
+  api_key_id: ID;
+  service_model_id: ID;
+  service_model_name: string;
+  agent: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  prompt_cache_read_tokens: number;
+  prompt_cache_write_tokens: number;
+  status_code: number;
+  latency: number;
+  currency: string;
+  cost_platform_nanos: string;
+  created_at: string;
+}
+
+export interface UserUsageLogsResponse {
+  logs: UserUsageLogRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+/** UsageTurnCall 是轮次内单条调用：复用明细行字段并补端点、请求日志关联 id 与配额标记。 */
+export interface UsageTurnCall extends UsageLogRow {
+  /** 该调用命中的数据面端点。 */
+  endpoint: string;
+  /** 为 false 表示网关内部开销（如自动路由的决策调用），不消耗配额。 */
+  count_toward_quota: boolean;
+  /** 请求日志行 id，仅启用请求日志采集时有值；为空时前端不渲染跳转链接。 */
+  request_id: string;
+}
+
+/** UsageTurn 是 /admin/usage/turns 的一行轮次聚合；key 是轮次键（历史空键行为 r:<行 id>）。 */
+export interface UsageTurn {
+  key: string;
+  source: "header" | "inferred" | "single";
+  turn_id: string;
+  started_at: string;
+  ended_at: string;
+  duration_ms: number;
+  api_key_id: ID;
+  user_id: ID;
+  group_id: ID;
+  call_count: number;
+  success_count: number;
+  failure_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  prompt_cache_read_tokens: number;
+  prompt_cache_write_tokens: number;
+  /** 轮次内结算币种金额合计（纳元十进制字符串）。 */
+  cost_platform_nanos: string;
+  calls: UsageTurnCall[];
+}
+
+/** UsageTurnsResponse 是 /admin/usage/turns 的响应体；model 币种金额只在 calls 中逐条给出。 */
+export interface UsageTurnsResponse {
+  turns: UsageTurn[];
+  total: number;
+  page: number;
+  page_size: number;
+  /** 结算币种，轮次金额合计与调用行结算费用都用它。 */
+  currency: string;
+}
+
 export type GroupBy = "date" | "model" | "key" | "user" | "group";
 
 export type DashboardGroupBy = "date" | "model" | "key" | "user" | "group" | "agent" | "endpoint" | "status_code";

@@ -2489,6 +2489,121 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 
 两者的错误：日期 / `group_by` / id 过滤非法返回 `400`；数据库错误返回 `500`。
 
+#### GET /admin/usage/turns
+
+按轮聚合的用量查询：一轮 = 一次用户提问触发的全部 LLM 调用。按轮内最新调用时间倒序分页，
+每轮的 `calls` 按时间升序。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | 参数名与含义同 `/admin/usage/logs`。`user_id` / `group_id` / `api_key_id` 是轮级归属：命中轮次后返回该轮全部调用（含内部路由调用，其归属字段为 0、`count_toward_quota=false`）；`provider_model_id` / `service_model_id` 与 `start` / `end` 作用在调用上，只返回匹配调用并据此重算轮次汇总。 |
+| `page` / `page_size` | integer | `page` 默认 1；`page_size` 默认 50（上限 500）。非法值返回 `400`（`invalid page` / `invalid page_size`）。 |
+
+排序与分页：轮次按 `MAX(created_at)` 倒序（同一时间按轮次键倒序），先分页取当前页轮次再取调用；
+`calls` 按 `created_at` 升序，同一时间按行 id 升序。
+
+汇总口径：`call_count = len(calls)`；`success_count` 为 2xx 调用数，`failure_count` 为其余调用数；
+五个 token 字段与 `cost_platform_nanos` 为组内调用求和（`cost_platform_nanos` 为十进制字符串）；
+`started_at` 取最早调用的 `created_at - latency`，`ended_at` 取最晚 `created_at`，
+`duration_ms = ended_at - started_at`（毫秒，非负）；轮级 `api_key_id` / `user_id` / `group_id`
+取最早一条 `api_key_id != 0` 的调用，全部为 0 时回到最早调用。
+
+`source` 取值：`header`（请求头 `X-Conversation-Request-ID` 显式指定，`turn_id` 为该头原始值）、
+`inferred`（无轮次请求头，由 dsh 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
+为空的历史行，接口把空的存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、
+`turn_id` 为空串。`currency` 取 `settings.platform_currency`，轮与调用金额均以该币种计。
+
+每条调用另带 `endpoint`（命中的数据面端点，无法归类或内部调用时为空串）与 `request_id`
+（对应请求日志行 ID / `X-AIGate-Request-Id`，可用于在 `/admin/request-logs` 中定位该次调用；
+未启用 requestlog 或历史行为空串）。调用内其余字段与 `/admin/usage/logs` 的行对象一致。
+
+```json
+{
+  "turns": [
+    {
+      "key": "8f3c2a0b9d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4",
+      "source": "header",
+      "turn_id": "conv-123",
+      "started_at": "2026-09-01T15:59:59.488Z",
+      "ended_at": "2026-09-01T16:00:00.512Z",
+      "duration_ms": 1024,
+      "api_key_id": 3,
+      "user_id": 2,
+      "group_id": 1,
+      "call_count": 2,
+      "success_count": 2,
+      "failure_count": 0,
+      "prompt_tokens": 240,
+      "completion_tokens": 80,
+      "total_tokens": 320,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "cost_platform_nanos": "1000000000",
+      "calls": [
+        {
+          "id": 10,
+          "api_key_id": 3,
+          "user_id": 2,
+          "group_id": 1,
+          "provider_model_id": 1,
+          "service_model_id": 2,
+          "model": "glm-5.1",
+          "provider": "zhipu",
+          "agent": "dsh",
+          "endpoint": "/v1/chat/completions",
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "prompt_cache_read_tokens": 0,
+          "prompt_cache_write_tokens": 0,
+          "status_code": 200,
+          "latency": 512,
+          "currency": "CNY",
+          "cost_vendor_nanos": "500000000",
+          "cost_platform_nanos": "500000000",
+          "count_toward_quota": true,
+          "created_at": "2026-09-01T16:00:00Z",
+          "request_id": "req-abc"
+        },
+        {
+          "id": 11,
+          "api_key_id": 3,
+          "user_id": 2,
+          "group_id": 1,
+          "provider_model_id": 1,
+          "service_model_id": 2,
+          "model": "glm-5.1",
+          "provider": "zhipu",
+          "agent": "dsh",
+          "endpoint": "/v1/messages",
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "prompt_cache_read_tokens": 0,
+          "prompt_cache_write_tokens": 0,
+          "status_code": 200,
+          "latency": 256,
+          "currency": "CNY",
+          "cost_vendor_nanos": "500000000",
+          "cost_platform_nanos": "500000000",
+          "count_toward_quota": true,
+          "created_at": "2026-09-01T16:00:00.512Z",
+          "request_id": "req-def"
+        }
+      ]
+    }
+  ],
+  "total": 12,
+  "page": 1,
+  "page_size": 50,
+  "currency": "CNY"
+}
+```
+
+错误：日期 / id 过滤 / 分页非法返回 `400`；数据库错误返回 `500`。旧的
+`/admin/usage/logs` 与 `/admin/usage/export` 的字段与语义保持不变；`/api/user/usage/logs`
+保留其分页与隔离语义，字段改为 §4.3 所述的服务端模型安全字段。
+
 #### GET /admin/usage/export
 
 以文件流导出用量明细（字段与 `/admin/usage/logs` 一致）；过滤参数与 `logs` 同源；导出按批流式写出（不会整表载入内存）。
@@ -4409,7 +4524,7 @@ approve 与 reject 接受可选 JSON 请求体 `{"note": "string"}`：空请求�
 `?user_id=` 指定其他用户。
 
 **项目工作区**：`project_admin` token 可在接受该参数的端点上附加 `?project_id=<id>`——`GET /api/user/quota`、
-三个 `/api/user/usage/*` 端点、`GET/POST /api/user/keys`、`/api/user/keys/{id}` 的全部方法（含 `/rotate` 与
+四个 `/api/user/usage/*` 端点（`summary`、`dashboard`、`logs`、`by-model`）、`GET/POST /api/user/keys`、`/api/user/keys/{id}` 的全部方法（含 `/rotate` 与
 `/usage`）、`GET/POST /api/user/quota-requests` 以及 `GET /api/user/models`——把目标属主从调用者切换为已绑定的项目。非数字或 0 返回
 `400 invalid project_id`（空值视作未提供）；调用者角色不是 `project_admin` 返回 `403 insufficient role`；
 未绑定、不存在或非项目目标返回 `404 project not found`。`?project_id=` 优先于 `?user_id=`；缺省时行为不变。
@@ -4461,18 +4576,57 @@ Org 档与组共享预算不在此视图内。
 
 ### 4.3 用量查询
 
-`GET /api/user/usage/summary`、`GET /api/user/usage/logs` 与
+`GET /api/user/usage/summary` 与
 `GET /api/user/usage/by-model` 与管理面对应端点同源，但行级隔离：`user` / `group_admin` / `project_admin` 角色 token
-无论带什么 `user_id` 过滤都只能看到自己的用量。
+无论带什么 `user_id` 过滤都只能看到自己的用量。`GET /api/user/usage/logs` 保留分页与同样的行级隔离，
+但返回下方所述的服务端模型安全视图。`GET /api/user/usage/dashboard` 提供个人看板维度聚合，
+采用相同的行级隔离。`admin` token 可用 `?user_id=` 指定其他用户（缺省为本人）。
 
-`project_admin` token 可在上述三个端点附加 `?project_id=`，把用量限定到已绑定的项目（请求中的
+`project_admin` token 可在上述四个端点附加 `?project_id=`，把用量限定到已绑定的项目（请求中的
 `user_id` 被忽略）；其他角色按 §4 的 `project_id` 错误处理。
 
 | 端点 | 说明 |
 |------|------|
 | `GET /api/user/usage/summary` | 参数、响应及 `group_by=date` 缺失日期补齐语义均同 `/admin/usage/summary`（`group_by`、`start`/`end`、id 过滤）。 |
-| `GET /api/user/usage/logs` | 同 `/admin/usage/logs`，带 `page` / `page_size` 分页（时间倒序）。 |
+| `GET /api/user/usage/dashboard` | 个人看板维度聚合，按 `agent`（缺省）/ `key` / `service_model` 分组；详见下文。 |
+| `GET /api/user/usage/logs` | 只含计入配额记录的服务端模型安全视图，带 `page` / `page_size` 分页（时间倒序）；详见下文。 |
 | `GET /api/user/usage/by-model` | 同 `summary`，但固定按 `model` 聚合；`group_by` 参数被忽略。 |
+
+**个人看板（`GET /api/user/usage/dashboard`）** `group_by` 缺省 `agent`，只接受 `agent`、`key`、
+`service_model`，其他值返回 `400`。过滤参数为 `start` / `end`、`user_id`、`project_id`、
+`group_id`、`api_key_id` 与 `service_model_id`。`provider_model_id` 不属于本端点契约，不参与看板
+过滤（非法值仍由公共用量查询解析器返回 `400`）。只统计 `count_toward_quota = true` 的明细，口径与
+额度合计及用量明细一致。响应含 `group_by`、`platform_currency`、`rows` 与 `totals`；金额均为平台结算
+币种纳元，以十进制字符串（`cost_platform_nanos`）序列化。每行只携带选中的维度（`agent`，或
+`api_key_id`，或 `service_model_id` 与 `service_model_name`；选中的维度即使为空串或 0 也显式序列化），
+以及 `request_count`、`prompt_tokens`、`completion_tokens`、`total_tokens`、`cost_platform_nanos`。
+`service_model_name` 按服务端模型表解析，查不到为空串。行按 `cost_platform_nanos` 降序、同费用按
+维度值升序。无匹配数据时 `rows` 为 `[]`、`totals` 全为 0。响应中绝不出现供应商模型 ID、供应商名称
+或模型币种金额。
+
+```json
+{
+  "group_by": "service_model",
+  "platform_currency": "CNY",
+  "rows": [
+    {"service_model_id": 12, "service_model_name": "gpt-5", "request_count": 3,
+     "prompt_tokens": 1200, "completion_tokens": 350, "total_tokens": 1550,
+     "cost_platform_nanos": "1250000000"}
+  ],
+  "totals": {"request_count": 3, "prompt_tokens": 1200, "completion_tokens": 350,
+             "total_tokens": 1550, "cost_platform_nanos": "1250000000"}
+}
+```
+
+**个人用量明细（`GET /api/user/usage/logs`）** 只返回 `count_toward_quota = true` 的记录，每行恰为
+17 个用户安全字段 `id`、`user_id`、`group_id`、`api_key_id`、`service_model_id`、
+`service_model_name`、`agent`、`prompt_tokens`、`completion_tokens`、`total_tokens`、
+`prompt_cache_read_tokens`、`prompt_cache_write_tokens`、`status_code`、`latency`、`currency`、
+`cost_platform_nanos` 与 `created_at`。不再包含供应商侧字段 `provider_model_id`、`provider`、`model`、
+`cost_vendor_nanos` 与 `count_toward_quota`。`service_model_name` 由 `service_model_id` 经服务端模型表
+解析（查不到为空串），`agent` 按已配置的 `agent_ua_rules` 规则解析，`currency` 为当前平台结算币种。
+既有过滤参数（含作为过滤参数的 `provider_model_id`）、`page` / `page_size` 分页、时间倒序与行级隔离
+保持不变。`/admin/usage/logs`、`summary` 与 `by-model` 契约不变。
 
 ### 4.4 自助密钥
 

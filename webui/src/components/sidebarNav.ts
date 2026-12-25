@@ -116,6 +116,7 @@ export function buildSidebarGroups(
 /** buildPersonalNavGroups 生成个人工作区菜单；项目管理员额外看到「我管理的项目」入口。 */
 export function buildPersonalNavGroups(role?: string): SidebarGroup[] {
   const items: SidebarItem[] = [
+    { key: "nav.myDashboard", to: "/my", icon: "dashboard" },
     { key: "nav.myKeys", to: "/my/keys", icon: "keys" },
     { key: "nav.myUsage", to: "/my/usage", icon: "usage" },
     { key: "nav.myQuota", to: "/my/quota", icon: "budgetUsage" },

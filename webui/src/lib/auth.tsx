@@ -33,5 +33,5 @@ export function useOptionalAuth(): AuthUser | null {
 export function homePathForRole(role: AuthUser["role"]): string {
   if (role === "admin") return "/";
   if (role === "group_admin") return "/groups";
-  return "/my/keys";
+  return "/my";
 }

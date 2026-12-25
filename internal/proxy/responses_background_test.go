@@ -1556,3 +1556,43 @@ func TestResponseBackgroundRecordsRawUserAgent(t *testing.T) {
 		t.Fatalf("agent_ua_samples[0] = %+v, want user_agent=%q request_count=1", rows[0], ua)
 	}
 }
+
+// TestResponseBackground_CopiesTurnAndRequestID：后台任务脱离请求链后，用量行仍须带上
+// 后台提交时的轮次归属（header 来源与原始轮次 ID）以及请求日志行 ID。
+func TestResponseBackground_CopiesTurnAndRequestID(t *testing.T) {
+	logs := &logEntries{}
+	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody), requestLogMiddleware(logs))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	req, err := http.NewRequest(http.MethodPost, e.server.URL+responsesPath,
+		strings.NewReader(`{"model":"mock-a","input":"hi","background":true}`))
+	if err != nil {
+		t.Fatalf("build background responses request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Conversation-Request-ID", "bg-turn-1")
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatalf("do background responses request: %v", err)
+	}
+	assertStatus(t, resp, http.StatusOK)
+	out := decodeResponsesBody(t, readBody(t, resp))
+	id, _ := out["id"].(string)
+	waitResponseStatus(t, e, token, id, model.ResponseStateStatusCompleted)
+
+	row := responsesLatestUsage(t, e)
+	if row.TurnSource != "header" {
+		t.Fatalf("TurnSource = %q, want header", row.TurnSource)
+	}
+	if row.TurnID != "bg-turn-1" {
+		t.Fatalf("TurnID = %q, want bg-turn-1", row.TurnID)
+	}
+	if len(row.TurnKey) == 0 {
+		t.Fatal("TurnKey is empty, want a non-empty turn key")
+	}
+	if row.RequestID == "" || row.RequestID != logs.last(t).ID {
+		t.Fatalf("RequestID = %q, want request log entry id %q", row.RequestID, logs.last(t).ID)
+	}
+}

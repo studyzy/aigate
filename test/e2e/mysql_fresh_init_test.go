@@ -98,6 +98,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"user_group_admins":         true,
 			"user_project_admins":       true,
 			"notifications":             true,
+			"agent_ua_samples":          true,
 		}
 		rows, err := freshDBHandle.Query("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
 		if err != nil {

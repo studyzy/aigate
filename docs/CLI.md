@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **151** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **153** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **151** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **153** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -90,7 +90,7 @@ aigatectl self notifications --help    # subgroup: list/read/read-all
 three tokens (e.g. `self usage summary`, `self keys list`, `self token get`,
 `self quota-requests list`, `self notifications list`).
 
-## 3. Command reference (151 commands)
+## 3. Command reference (153 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -197,65 +197,67 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 95 | `self me` | `GET /api/user/me` → GET `/api/user/me` | `aigatectl self me` |
 | 96 | `self quota` | `GET /api/user/quota` → GET `/api/user/quota` | `aigatectl self quota` |
 | 97 | `self usage summary` | `GET /api/user/usage/summary` → GET `/api/user/usage/summary` | `aigatectl self usage summary` |
-| 98 | `self usage logs` | `GET /api/user/usage/logs` → GET `/api/user/usage/logs` | `aigatectl self usage logs` |
-| 99 | `self usage by-model` | `GET /api/user/usage/by-model` → GET `/api/user/usage/by-model` | `aigatectl self usage by-model` |
-| 100 | `self keys list` | `GET /api/user/keys` → GET `/api/user/keys` | `aigatectl self keys list` |
-| 101 | `self keys create` | `POST /api/user/keys` → POST `/api/user/keys` | `aigatectl self keys create --data @payload.json` |
-| 102 | `self keys get` | `GET /api/user/keys/{id}` → GET `/api/user/keys/{id}` | `aigatectl self keys get --id 1` |
-| 103 | `self keys update` | `PUT /api/user/keys/{id}` → PUT `/api/user/keys/{id}` | `aigatectl self keys update --id 1 --data @payload.json` |
-| 104 | `self keys delete` | `DELETE /api/user/keys/{id}` → DELETE `/api/user/keys/{id}` | `aigatectl self keys delete --id 1` |
-| 105 | `self keys usage` | `GET /api/user/keys/{id}/usage` → GET `/api/user/keys/{id}/usage` | `aigatectl self keys usage --id 1` |
-| 106 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
-| 107 | `self models` | `GET /api/user/models` → GET `/api/user/models` | `aigatectl self models` |
-| 108 | `self password` | `PUT /api/user/password` → PUT `/api/user/password` | `aigatectl self password --data @password.json` |
-| 109 | `self token get` | `GET /api/user/token` → GET `/api/user/token` | `aigatectl self token get` |
-| 110 | `self token rotate` | `POST /api/user/token` → POST `/api/user/token` | `aigatectl self token rotate` |
-| 111 | `usage dashboard` | `GET /admin/usage/dashboard` → GET `/admin/usage/dashboard` | `aigatectl usage dashboard --group-by model` |
-| 112 | `metrics` | `GET /metrics` → GET `/metrics` | `aigatectl metrics` |
-| 113 | `audit-logs list` | `GET /admin/audit-logs` → GET `/admin/audit-logs` | `aigatectl audit-logs list` |
-| 114 | `agent list` | `GET /admin/agents` → GET `/admin/agents` | `aigatectl agent list` |
-| 115 | `agent create` | `POST /admin/agents` → POST `/admin/agents` | `aigatectl agent create --data @payload.json` |
-| 116 | `agent discover` | `POST /admin/agents/discover` → POST `/admin/agents/discover` | `aigatectl agent discover --data @payload.json` |
-| 117 | `agent get` | `GET /admin/agents/{id}` → GET `/admin/agents/{id}` | `aigatectl agent get --id 1` |
-| 118 | `agent update` | `PUT /admin/agents/{id}` → PUT `/admin/agents/{id}` | `aigatectl agent update --id 1 --data @payload.json` |
-| 119 | `agent delete` | `DELETE /admin/agents/{id}` → DELETE `/admin/agents/{id}` | `aigatectl agent delete --id 1` |
-| 120 | `agent refresh` | `POST /admin/agents/{id}/refresh` → POST `/admin/agents/{id}/refresh` | `aigatectl agent refresh --id 1` |
-| 121 | `projects list` | `GET /admin/projects` → GET `/admin/projects` | `aigatectl projects list` |
-| 122 | `projects create` | `POST /admin/projects` → POST `/admin/projects` | `aigatectl projects create --data @payload.json` |
-| 123 | `projects update` | `PUT /admin/projects/{id}` → PUT `/admin/projects/{id}` | `aigatectl projects update --id 1 --data @payload.json` |
-| 124 | `projects delete` | `DELETE /admin/projects/{id}` → DELETE `/admin/projects/{id}` | `aigatectl projects delete --id 1` |
-| 125 | `usage group-tree` | `GET /admin/usage/group-tree` → GET `/admin/usage/group-tree` | `aigatectl usage group-tree --start 2026-01-01 --end 2026-01-31` |
-| 126 | `groups quota` | `GET /admin/user-groups/{id}/quota` → GET `/admin/user-groups/{id}/quota` | `aigatectl groups quota --id 1` |
-| 127 | `agent-context list` | `GET /admin/agent-context/policies` → GET `/admin/agent-context/policies` | `aigatectl agent-context list` |
-| 128 | `agent-context create` | `POST /admin/agent-context/policies` → POST `/admin/agent-context/policies` | `aigatectl agent-context create --data @policy.json` |
-| 129 | `agent-context get` | `GET /admin/agent-context/policies/{id}` → GET `/admin/agent-context/policies/{id}` | `aigatectl agent-context get --id 1` |
-| 130 | `agent-context update` | `PUT /admin/agent-context/policies/{id}` → PUT `/admin/agent-context/policies/{id}` | `aigatectl agent-context update --id 1 --data @policy.json` |
-| 131 | `agent-context delete` | `DELETE /admin/agent-context/policies/{id}` → DELETE `/admin/agent-context/policies/{id}` | `aigatectl agent-context delete --id 1` |
-| 132 | `group-members add` | `POST /admin/user-groups/{id}/members` → POST `/admin/user-groups/{id}/members` | `aigatectl group-members add --id 1 --data '{"user_id":2}'` |
-| 133 | `group-members remove` | `DELETE /admin/user-groups/{id}/members/{user_id}` → DELETE `/admin/user-groups/{id}/members/{user_id}` | `aigatectl group-members remove --id 1 --sub-id 2` |
-| 134 | `group-admins get` | `GET /admin/user-groups/{id}/admins` → GET `/admin/user-groups/{id}/admins` | `aigatectl group-admins get --id 1` |
-| 135 | `group-admins set` | `PUT /admin/user-groups/{id}/admins` → PUT `/admin/user-groups/{id}/admins` | `aigatectl group-admins set --id 1 --data '{"user_ids":[2,3]}'` |
-| 136 | `usage budgets` | `GET /admin/usage/budgets` → GET `/admin/usage/budgets` | `aigatectl usage budgets` |
-| 137 | `project-admins get` | `GET /admin/projects/{id}/admins` → GET `/admin/projects/{id}/admins` | `aigatectl project-admins get --id 1` |
-| 138 | `project-admins set` | `PUT /admin/projects/{id}/admins` → PUT `/admin/projects/{id}/admins` | `aigatectl project-admins set --id 1 --data '{"user_ids":[2,3]}'` |
-| 139 | `self projects` | `GET /api/user/projects` → GET `/api/user/projects` | `aigatectl self projects` |
-| 140 | `provider-catalog list` | `GET /admin/provider-catalog` → GET `/admin/provider-catalog` | `aigatectl provider-catalog list` |
-| 141 | `quota-requests list` | `GET /admin/quota-requests` → GET `/admin/quota-requests` | `aigatectl quota-requests list --status pending` |
-| 142 | `quota-requests approve` | `POST /admin/quota-requests/{id}/approve` → POST `/admin/quota-requests/{id}/approve` | `aigatectl quota-requests approve --id 1 --data '{"note":"ok"}'` |
-| 143 | `quota-requests reject` | `POST /admin/quota-requests/{id}/reject` → POST `/admin/quota-requests/{id}/reject` | `aigatectl quota-requests reject --id 1 --data '{"note":"no"}'` |
-| 144 | `self quota-requests list` | `GET /api/user/quota-requests` → GET `/api/user/quota-requests` | `aigatectl self quota-requests list` |
-| 145 | `self quota-requests create` | `POST /api/user/quota-requests` → POST `/api/user/quota-requests` | `aigatectl self quota-requests create --data @payload.json` |
-| 146 | `self quota-requests withdraw` | `POST /api/user/quota-requests/{id}/withdraw` → POST `/api/user/quota-requests/{id}/withdraw` | `aigatectl self quota-requests withdraw --id 1` |
-| 147 | `self notifications list` | `GET /api/user/notifications` → GET `/api/user/notifications` | `aigatectl self notifications list` |
-| 148 | `self notifications read` | `POST /api/user/notifications/{id}/read` → POST `/api/user/notifications/{id}/read` | `aigatectl self notifications read --id 1` |
-| 149 | `self notifications read-all` | `POST /api/user/notifications/read-all` → POST `/api/user/notifications/read-all` | `aigatectl self notifications read-all` |
-| 150 | `settings test-email` | `POST /admin/settings/test-email` → POST `/admin/settings/test-email` | `aigatectl settings test-email --data '{"to":"ops@example.com"}'` |
-| 151 | `settings agent-ua-samples` | `GET /admin/settings/agent-ua-samples` → GET `/admin/settings/agent-ua-samples` | `aigatectl settings agent-ua-samples` |
+| 98 | `self usage dashboard` | `GET /api/user/usage/dashboard` → GET `/api/user/usage/dashboard` | `aigatectl self usage dashboard` |
+| 99 | `self usage logs` | `GET /api/user/usage/logs` → GET `/api/user/usage/logs` | `aigatectl self usage logs` |
+| 100 | `self usage by-model` | `GET /api/user/usage/by-model` → GET `/api/user/usage/by-model` | `aigatectl self usage by-model` |
+| 101 | `self keys list` | `GET /api/user/keys` → GET `/api/user/keys` | `aigatectl self keys list` |
+| 102 | `self keys create` | `POST /api/user/keys` → POST `/api/user/keys` | `aigatectl self keys create --data @payload.json` |
+| 103 | `self keys get` | `GET /api/user/keys/{id}` → GET `/api/user/keys/{id}` | `aigatectl self keys get --id 1` |
+| 104 | `self keys update` | `PUT /api/user/keys/{id}` → PUT `/api/user/keys/{id}` | `aigatectl self keys update --id 1 --data @payload.json` |
+| 105 | `self keys delete` | `DELETE /api/user/keys/{id}` → DELETE `/api/user/keys/{id}` | `aigatectl self keys delete --id 1` |
+| 106 | `self keys usage` | `GET /api/user/keys/{id}/usage` → GET `/api/user/keys/{id}/usage` | `aigatectl self keys usage --id 1` |
+| 107 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
+| 108 | `self models` | `GET /api/user/models` → GET `/api/user/models` | `aigatectl self models` |
+| 109 | `self password` | `PUT /api/user/password` → PUT `/api/user/password` | `aigatectl self password --data @password.json` |
+| 110 | `self token get` | `GET /api/user/token` → GET `/api/user/token` | `aigatectl self token get` |
+| 111 | `self token rotate` | `POST /api/user/token` → POST `/api/user/token` | `aigatectl self token rotate` |
+| 112 | `usage dashboard` | `GET /admin/usage/dashboard` → GET `/admin/usage/dashboard` | `aigatectl usage dashboard --group-by model` |
+| 113 | `metrics` | `GET /metrics` → GET `/metrics` | `aigatectl metrics` |
+| 114 | `audit-logs list` | `GET /admin/audit-logs` → GET `/admin/audit-logs` | `aigatectl audit-logs list` |
+| 115 | `agent list` | `GET /admin/agents` → GET `/admin/agents` | `aigatectl agent list` |
+| 116 | `agent create` | `POST /admin/agents` → POST `/admin/agents` | `aigatectl agent create --data @payload.json` |
+| 117 | `agent discover` | `POST /admin/agents/discover` → POST `/admin/agents/discover` | `aigatectl agent discover --data @payload.json` |
+| 118 | `agent get` | `GET /admin/agents/{id}` → GET `/admin/agents/{id}` | `aigatectl agent get --id 1` |
+| 119 | `agent update` | `PUT /admin/agents/{id}` → PUT `/admin/agents/{id}` | `aigatectl agent update --id 1 --data @payload.json` |
+| 120 | `agent delete` | `DELETE /admin/agents/{id}` → DELETE `/admin/agents/{id}` | `aigatectl agent delete --id 1` |
+| 121 | `agent refresh` | `POST /admin/agents/{id}/refresh` → POST `/admin/agents/{id}/refresh` | `aigatectl agent refresh --id 1` |
+| 122 | `projects list` | `GET /admin/projects` → GET `/admin/projects` | `aigatectl projects list` |
+| 123 | `projects create` | `POST /admin/projects` → POST `/admin/projects` | `aigatectl projects create --data @payload.json` |
+| 124 | `projects update` | `PUT /admin/projects/{id}` → PUT `/admin/projects/{id}` | `aigatectl projects update --id 1 --data @payload.json` |
+| 125 | `projects delete` | `DELETE /admin/projects/{id}` → DELETE `/admin/projects/{id}` | `aigatectl projects delete --id 1` |
+| 126 | `usage group-tree` | `GET /admin/usage/group-tree` → GET `/admin/usage/group-tree` | `aigatectl usage group-tree --start 2026-01-01 --end 2026-01-31` |
+| 127 | `groups quota` | `GET /admin/user-groups/{id}/quota` → GET `/admin/user-groups/{id}/quota` | `aigatectl groups quota --id 1` |
+| 128 | `agent-context list` | `GET /admin/agent-context/policies` → GET `/admin/agent-context/policies` | `aigatectl agent-context list` |
+| 129 | `agent-context create` | `POST /admin/agent-context/policies` → POST `/admin/agent-context/policies` | `aigatectl agent-context create --data @policy.json` |
+| 130 | `agent-context get` | `GET /admin/agent-context/policies/{id}` → GET `/admin/agent-context/policies/{id}` | `aigatectl agent-context get --id 1` |
+| 131 | `agent-context update` | `PUT /admin/agent-context/policies/{id}` → PUT `/admin/agent-context/policies/{id}` | `aigatectl agent-context update --id 1 --data @policy.json` |
+| 132 | `agent-context delete` | `DELETE /admin/agent-context/policies/{id}` → DELETE `/admin/agent-context/policies/{id}` | `aigatectl agent-context delete --id 1` |
+| 133 | `group-members add` | `POST /admin/user-groups/{id}/members` → POST `/admin/user-groups/{id}/members` | `aigatectl group-members add --id 1 --data '{"user_id":2}'` |
+| 134 | `group-members remove` | `DELETE /admin/user-groups/{id}/members/{user_id}` → DELETE `/admin/user-groups/{id}/members/{user_id}` | `aigatectl group-members remove --id 1 --sub-id 2` |
+| 135 | `group-admins get` | `GET /admin/user-groups/{id}/admins` → GET `/admin/user-groups/{id}/admins` | `aigatectl group-admins get --id 1` |
+| 136 | `group-admins set` | `PUT /admin/user-groups/{id}/admins` → PUT `/admin/user-groups/{id}/admins` | `aigatectl group-admins set --id 1 --data '{"user_ids":[2,3]}'` |
+| 137 | `usage budgets` | `GET /admin/usage/budgets` → GET `/admin/usage/budgets` | `aigatectl usage budgets` |
+| 138 | `project-admins get` | `GET /admin/projects/{id}/admins` → GET `/admin/projects/{id}/admins` | `aigatectl project-admins get --id 1` |
+| 139 | `project-admins set` | `PUT /admin/projects/{id}/admins` → PUT `/admin/projects/{id}/admins` | `aigatectl project-admins set --id 1 --data '{"user_ids":[2,3]}'` |
+| 140 | `self projects` | `GET /api/user/projects` → GET `/api/user/projects` | `aigatectl self projects` |
+| 141 | `provider-catalog list` | `GET /admin/provider-catalog` → GET `/admin/provider-catalog` | `aigatectl provider-catalog list` |
+| 142 | `usage turns` | `GET /admin/usage/turns` → GET `/admin/usage/turns` | `aigatectl usage turns` |
+| 143 | `quota-requests list` | `GET /admin/quota-requests` → GET `/admin/quota-requests` | `aigatectl quota-requests list --status pending` |
+| 144 | `quota-requests approve` | `POST /admin/quota-requests/{id}/approve` → POST `/admin/quota-requests/{id}/approve` | `aigatectl quota-requests approve --id 1 --data '{"note":"ok"}'` |
+| 145 | `quota-requests reject` | `POST /admin/quota-requests/{id}/reject` → POST `/admin/quota-requests/{id}/reject` | `aigatectl quota-requests reject --id 1 --data '{"note":"no"}'` |
+| 146 | `self quota-requests list` | `GET /api/user/quota-requests` → GET `/api/user/quota-requests` | `aigatectl self quota-requests list` |
+| 147 | `self quota-requests create` | `POST /api/user/quota-requests` → POST `/api/user/quota-requests` | `aigatectl self quota-requests create --data @payload.json` |
+| 148 | `self quota-requests withdraw` | `POST /api/user/quota-requests/{id}/withdraw` → POST `/api/user/quota-requests/{id}/withdraw` | `aigatectl self quota-requests withdraw --id 1` |
+| 149 | `self notifications list` | `GET /api/user/notifications` → GET `/api/user/notifications` | `aigatectl self notifications list` |
+| 150 | `self notifications read` | `POST /api/user/notifications/{id}/read` → POST `/api/user/notifications/{id}/read` | `aigatectl self notifications read --id 1` |
+| 151 | `self notifications read-all` | `POST /api/user/notifications/read-all` → POST `/api/user/notifications/read-all` | `aigatectl self notifications read-all` |
+| 152 | `settings test-email` | `POST /admin/settings/test-email` → POST `/admin/settings/test-email` | `aigatectl settings test-email --data '{"to":"ops@example.com"}'` |
+| 153 | `settings agent-ua-samples` | `GET /admin/settings/agent-ua-samples` → GET `/admin/settings/agent-ua-samples` | `aigatectl settings agent-ua-samples` |
 
 `health` and `metrics` are single-token commands (`aigatectl health`, `aigatectl metrics`);
 `health` needs no credentials while `metrics` uses the admin token. Every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 151 HTTP commands.
+local commands `version` and `--help` are not counted among these 153 HTTP commands.
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
 `request-logs get --id <id>` and `calendar delete --id <date>`, which are string path
@@ -265,7 +267,7 @@ segments), and `--sub-id` is the trailing integer path parameter (e.g. `target_i
 
 ## 4. Query flags
 
-Only the following 31 commands accept query flags; parameters not declared in the contract
+Only the following 33 commands accept query flags; parameters not declared in the contract
 are never exposed. Flag names use hyphens and are converted to underscores when sent
 (e.g. `--group-by` → `group_by`); values are passed through without business validation.
 
@@ -276,6 +278,7 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `usage summary` | `GET /admin/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--group-id`, `--include-descendants`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
 | `usage dashboard` | `GET /admin/usage/dashboard` | `--group-by`, `--start`, `--end`, `--provider-model-id`, `--service-model-id`, `--api-key-id`, `--user-id`, `--group-id`, `--endpoint`, `--agent`, `--sort`, `--order`, `--limit`, `--offset` |
 | `usage group-tree` | `GET /admin/usage/group-tree` | `--start`, `--end` |
+| `usage turns` | `GET /admin/usage/turns` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` | `--page`, `--page-size` |
 | `calendar list` | `GET /admin/billing-calendar` | `--year` |
 | `rates list` | `GET /admin/currency-rates` | `--from`, `--to` |
@@ -285,6 +288,7 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `self usage by-model` | `GET /api/user/usage/by-model` | `--start`, `--end`, `--user-id`, `--project-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
 | `self usage logs` | `GET /api/user/usage/logs` | `--start`, `--end`, `--user-id`, `--project-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
 | `self usage summary` | `GET /api/user/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--project-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
+| `self usage dashboard` | `GET /api/user/usage/dashboard` | `--group-by`, `--start`, `--end`, `--user-id`, `--project-id`, `--group-id`, `--api-key-id`, `--service-model-id` |
 | `self keys list` | `GET /api/user/keys` | `--user-id`, `--project-id` |
 | `self keys get` | `GET /api/user/keys/{id}` | `--user-id`, `--project-id` |
 | `self keys create` | `POST /api/user/keys` | `--user-id`, `--project-id` |
@@ -305,27 +309,29 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 
 Key points:
 
-- `--group-by` appears on `usage summary`, `usage dashboard`, and `self usage summary`.
+- `--group-by` appears on `usage summary`, `usage dashboard`, `self usage summary`, and `self usage dashboard`.
 - `users list` accepts `--q` (name fragment) and `--unassigned 1` to discover ordinary
   users outside any group; both filters apply only to `group_admin` tokens.
 - `--include-descendants` (converted to `include_descendants`) appears only on `usage summary`;
   it augments `--group-id` to aggregate over that group's whole subtree (the group itself plus
   all descendants) and is rejected by the gateway with 400 when given without `--group-id`.
-- `--page` / `--page-size` appear on `usage logs`, `self usage logs`, `self notifications list`,
+- `--page` / `--page-size` appear on `usage logs`, `usage turns`, `self usage logs`, `self notifications list`,
   `webhooks deliveries`, `request-logs list`, `audit-logs list` and `guardrail-runs list`.
 - `--status` appears on `self notifications list` (accepts `all` (default) or `unread`) and
   `quota-requests list` (accepts `pending` / `approved` / `rejected` / `withdrawn` / `expired`);
   any other value is rejected by the gateway with 400.
 - `--format` appears only on `usage export`.
 - `--start` / `--end` appear on all admin usage commands (`usage summary`, `usage logs`,
-  `usage export`, `usage dashboard`, `usage group-tree`); `usage group-tree` accepts only
+  `usage turns`, `usage export`, `usage dashboard`, `usage group-tree`); `usage group-tree` accepts only
   those two flags.
 - `--endpoint` / `--sort` / `--order` / `--limit` / `--offset` appear only on `usage dashboard`; `--limit` defaults to 50 (max 500) and `--offset` to 0.
 - `--agent` appears only on `usage dashboard`; it filters by the agent normalized from the request `User-Agent` (e.g. `codex`, `dsh`) and is accepted only with `--group-by agent` or `--group-by date` (either may also take `--endpoint`); other combinations return 400. `--agent ""` matches unknown agents.
 - `--provider-model-id` and `--service-model-id` are the two model dimensions that replaced
   the retired `--ai-model-id` filter: the former selects by the upstream deployment
   (`ai_model` row with `model_type='up'`), the latter by the downstream name a caller requested
-  (`ai_model` row with `model_type='down'`). They can be combined, and both are offered on every usage command; `--provider-model-id` is also offered on `request-logs list`.
+  (`ai_model` row with `model_type='down'`). They can be combined; both are offered on every
+  usage command except `self usage dashboard`, which does not expose `--provider-model-id`.
+  `--provider-model-id` is also offered on `request-logs list`.
 - `--year` (a 4-digit year; omitted means the current business year) appears only on
   `calendar list`; `--from` / `--to` (ISO 4217 codes) appear only on `rates list` and are
   required by the server — omitting one is reported by the gateway as a 400.

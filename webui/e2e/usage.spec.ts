@@ -38,18 +38,20 @@ test("records a proxied request in the usage page", async ({ page, request }) =>
   await expect(page.getByText(modelName).first()).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Cost (settlement)" })).toBeVisible();
 
-  // 明细表的两列金额：模型币种金额与结算币种金额。
-  await page.getByRole("tab", { name: "Request logs" }).click();
-  await expect(page.getByRole("columnheader", { name: "Cost (model currency)" })).toBeVisible();
+  // 轮次表一行一轮：来源、调用次数等列齐全，结算金额用于轮次合计。
+  await page.getByRole("tab", { name: "Turns" }).click();
+  await expect(page.getByRole("columnheader", { name: "Source" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Calls" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Cost (settlement)" })).toBeVisible();
 
-  // 请求明细列多时可横向滚动，但行高不能随单元格内容变化：当前都把行固定为单行高度。
-  const logRows = page.locator("table tbody tr:not(:has(td[colspan]))");
-  await expect(logRows.first()).toBeVisible();
-  const heights = () => logRows.evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)));
+  // 轮次列多时可横向滚动，但行高不能随单元格内容变化：当前都把行固定为单行高度。
+  const turnRows = page.locator("table tbody tr:not(:has(td[colspan]))");
+  await expect(turnRows.first()).toBeVisible();
+  const heights = () =>
+    turnRows.evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)));
   const before = await heights();
   expect(new Set(before).size).toBe(1);
-  await logRows.first().evaluate((row) => {
+  await turnRows.first().evaluate((row) => {
     row.querySelectorAll("td").forEach((td) => {
       const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
       let last = walker.nextNode();
@@ -58,6 +60,10 @@ test("records a proxied request in the usage page", async ({ page, request }) =>
     });
   });
   expect(await heights()).toEqual(before);
+
+  // 展开轮次看调用明细：模型币种金额与结算币种金额两列都在。
+  await turnRows.first().getByRole("button", { name: "Expand" }).click();
+  await expect(page.getByRole("columnheader", { name: "Cost (model currency)" })).toBeVisible();
 });
 
 test("shows spend and request metrics on the usage overview", async ({ page }) => {
@@ -75,13 +81,13 @@ test("maps legacy group_by links to the Models tab", async ({ page }) => {
   await expect(page.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
 });
 
-test("exposes users, groups, endpoints, and request-log guidance", async ({ page }) => {
+test("exposes users, groups, endpoints, and turn guidance", async ({ page }) => {
   await login(page);
   await page.goto("/ui/usage");
   for (const name of ["Users", "Groups", "Endpoints"]) {
     await page.getByRole("tab", { name }).click();
     await expect(page.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
   }
-  await page.getByRole("tab", { name: "Request logs" }).click();
-  await expect(page.getByText(/Request logs include/)).toBeVisible();
+  await page.getByRole("tab", { name: "Turns" }).click();
+  await expect(page.getByText(/Each row is one turn/)).toBeVisible();
 });

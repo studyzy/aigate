@@ -83,6 +83,9 @@ const GuardrailsPage = lazy(() =>
 const MyKeysPage = lazy(() =>
   import("./pages/my/keys").then((m) => ({ default: m.MyKeysPage })),
 );
+const MyDashboardPage = lazy(() =>
+  import("./pages/my/dashboard").then((m) => ({ default: m.MyDashboardPage })),
+);
 const MyNotificationsPage = lazy(() =>
   import("./pages/my/notifications").then((m) => ({ default: m.MyNotificationsPage })),
 );
@@ -190,7 +193,7 @@ export const routes: RouteObject[] = [
             path: "my",
             element: <RequirePersonalAccess />,
             children: [
-              { index: true, element: <Navigate to="/my/keys" replace /> },
+              { index: true, element: page(MyDashboardPage) },
               { path: "keys", element: page(MyKeysPage) },
               { path: "usage", element: page(MyUsagePage) },
               { path: "quota", element: page(MyQuotaPage) },

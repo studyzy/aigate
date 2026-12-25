@@ -2630,6 +2630,126 @@ historical rows; rows written before this field existed also carry `""`.
 
 Errors on both: `400` for an invalid date, `group_by`, or id filter; `500` on a database error.
 
+#### GET /admin/usage/turns
+
+Usage aggregated by turn: a turn is all LLM calls triggered by one user ask. Turns are paginated
+by the latest call time inside the turn, newest first; each turn's `calls` are ascending by time.
+
+| Parameter | Type | Notes |
+|-----------|------|-------|
+| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | Same names and semantics as `/admin/usage/logs`. `user_id` / `group_id` / `api_key_id` are turn-level ownership: a matched turn returns all of its calls (including internal routing calls, whose ownership fields are 0 and whose `count_toward_quota` is `false`); `provider_model_id` / `service_model_id` and `start` / `end` apply to calls, so only matching calls are returned and the turn summary is recomputed from them. |
+| `page` / `page_size` | integer | `page` defaults to 1; `page_size` defaults to 50 (capped at 500). Invalid values return `400` (`invalid page` / `invalid page_size`). |
+
+Ordering and pagination: turns are ordered by `MAX(created_at)` descending (ties broken by turn key
+descending); the page of turns is selected first and their calls fetched afterwards. `calls` are
+ordered by `created_at` ascending, ties broken by row id ascending.
+
+Summary semantics: `call_count = len(calls)`; `success_count` counts 2xx calls and `failure_count`
+the rest; the five token fields and `cost_platform_nanos` are sums over the turn's calls
+(`cost_platform_nanos` is a decimal string); `started_at` is the earliest call's
+`created_at - latency`, `ended_at` the latest `created_at`, and `duration_ms = ended_at - started_at`
+(milliseconds, non-negative); the turn-level `api_key_id` / `user_id` / `group_id` come from the
+earliest call with `api_key_id != 0`, falling back to the earliest call when all are 0.
+
+`source` values: `header` (explicit `X-Conversation-Request-ID` request header; `turn_id` is the raw
+header value), `inferred` (no turn header; inferred from the dsh session and the latest user ask),
+`single` (single-call turn; legacy rows with an empty `turn_key` also map here even though their
+stored `source` is empty). Legacy rows use `key` `r:<usage row id>` and an empty `turn_id`.
+`currency` comes from `settings.platform_currency`; turn and call amounts use that currency.
+
+Each call additionally carries `endpoint` (the matched data-plane endpoint, empty when unclassified
+or for internal calls) and `request_id` (the corresponding request-log row ID /
+`X-AIGate-Request-Id`, usable to locate the call in `/admin/request-logs`; empty when requestlog was
+not enabled or for legacy rows). All other call fields match the `/admin/usage/logs` row object.
+
+```json
+{
+  "turns": [
+    {
+      "key": "8f3c2a0b9d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4",
+      "source": "header",
+      "turn_id": "conv-123",
+      "started_at": "2026-09-01T15:59:59.488Z",
+      "ended_at": "2026-09-01T16:00:00.512Z",
+      "duration_ms": 1024,
+      "api_key_id": 3,
+      "user_id": 2,
+      "group_id": 1,
+      "call_count": 2,
+      "success_count": 2,
+      "failure_count": 0,
+      "prompt_tokens": 240,
+      "completion_tokens": 80,
+      "total_tokens": 320,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "cost_platform_nanos": "1000000000",
+      "calls": [
+        {
+          "id": 10,
+          "api_key_id": 3,
+          "user_id": 2,
+          "group_id": 1,
+          "provider_model_id": 1,
+          "service_model_id": 2,
+          "model": "glm-5.1",
+          "provider": "zhipu",
+          "agent": "dsh",
+          "endpoint": "/v1/chat/completions",
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "prompt_cache_read_tokens": 0,
+          "prompt_cache_write_tokens": 0,
+          "status_code": 200,
+          "latency": 512,
+          "currency": "CNY",
+          "cost_vendor_nanos": "500000000",
+          "cost_platform_nanos": "500000000",
+          "count_toward_quota": true,
+          "created_at": "2026-09-01T16:00:00Z",
+          "request_id": "req-abc"
+        },
+        {
+          "id": 11,
+          "api_key_id": 3,
+          "user_id": 2,
+          "group_id": 1,
+          "provider_model_id": 1,
+          "service_model_id": 2,
+          "model": "glm-5.1",
+          "provider": "zhipu",
+          "agent": "dsh",
+          "endpoint": "/v1/messages",
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "prompt_cache_read_tokens": 0,
+          "prompt_cache_write_tokens": 0,
+          "status_code": 200,
+          "latency": 256,
+          "currency": "CNY",
+          "cost_vendor_nanos": "500000000",
+          "cost_platform_nanos": "500000000",
+          "count_toward_quota": true,
+          "created_at": "2026-09-01T16:00:00.512Z",
+          "request_id": "req-def"
+        }
+      ]
+    }
+  ],
+  "total": 12,
+  "page": 1,
+  "page_size": 50,
+  "currency": "CNY"
+}
+```
+
+Errors: `400` for an invalid date, id filter, or pagination value; `500` on a database error. The
+legacy `/admin/usage/logs` and `/admin/usage/export` endpoints keep their fields and semantics;
+`/api/user/usage/logs` keeps its pagination and isolation semantics with the service-model-safe
+fields described in §4.3.
+
 #### GET /admin/usage/export
 
 Streams usage details (the same fields as `/admin/usage/logs`) as a downloadable file. Accepts the same time-range and id filters as `logs`; the export is streamed in batches (never loading the whole table into memory).
@@ -4765,7 +4885,7 @@ Errors:
 
 Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, `project_admin`, or `admin`) may authenticate; these routes also accept the `aigate_session` cookie issued by `POST /api/auth/login` (§4.8). A `user`-, `group_admin`-, or `project_admin`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
 
-**Project workspaces.** A `project_admin` token may add `?project_id=<id>` to the endpoints that accept it — `GET /api/user/quota`, the three `/api/user/usage/*` endpoints, `GET/POST /api/user/keys`, every method on `/api/user/keys/{id}` including `/rotate` and `/usage`, `GET /api/user/quota-requests` and `POST /api/user/quota-requests`, and `GET /api/user/models` — to switch the target owner from the caller to a project bound to that caller. A non-numeric or zero value returns `400 invalid project_id` (an empty value is treated as absent); a caller whose role is not `project_admin` returns `403 insufficient role`; an unbound, missing, or non-project target returns `404 project not found`. `?project_id=` takes precedence over `?user_id=`; without it the existing behaviour is unchanged. `GET /api/user/me` and `PUT /api/user/password` do not accept the selector and always act on the caller. `GET /api/user/projects` (§4.9) lists the bound projects.
+**Project workspaces.** A `project_admin` token may add `?project_id=<id>` to the endpoints that accept it — `GET /api/user/quota`, the four `/api/user/usage/*` endpoints (`summary`, `dashboard`, `logs`, `by-model`), `GET/POST /api/user/keys`, every method on `/api/user/keys/{id}` including `/rotate` and `/usage`, `GET /api/user/quota-requests` and `POST /api/user/quota-requests`, and `GET /api/user/models` — to switch the target owner from the caller to a project bound to that caller. A non-numeric or zero value returns `400 invalid project_id` (an empty value is treated as absent); a caller whose role is not `project_admin` returns `403 insufficient role`; an unbound, missing, or non-project target returns `404 project not found`. `?project_id=` takes precedence over `?user_id=`; without it the existing behaviour is unchanged. `GET /api/user/me` and `PUT /api/user/password` do not accept the selector and always act on the caller. `GET /api/user/projects` (§4.9) lists the bound projects.
 
 ### 4.1 GET /api/user/me
 
@@ -4812,17 +4932,61 @@ resolved owner (the project id for a project workspace).
 
 ### 4.3 Usage queries
 
-`GET /api/user/usage/summary`, `GET /api/user/usage/logs`, and `GET /api/user/usage/by-model` mirror the admin endpoints but are row-level isolated: a `user`-, `group_admin`-, or `project_admin`-role token always sees its own usage regardless of any `user_id` filter.
+`GET /api/user/usage/summary` and `GET /api/user/usage/by-model` mirror the admin endpoints but are row-level isolated: a `user`-, `group_admin`-, or `project_admin`-role token always sees its own usage regardless of any `user_id` filter. `GET /api/user/usage/logs` keeps pagination and the same row-level isolation, but returns the service-model-safe view described below. `GET /api/user/usage/dashboard` provides the personal dashboard breakdown with the same row-level isolation. An `admin` token may use `?user_id=` to select another user (it defaults to the caller).
 
-`project_admin` tokens may add `?project_id=` to any of the three endpoints to see usage filtered
+`project_admin` tokens may add `?project_id=` to any of the four endpoints to see usage filtered
 to the bound project (any `user_id` filter is ignored); the other roles receive the
 `project_id` errors described in §4.
 
 | Endpoint | Notes |
 |----------|-------|
 | `GET /api/user/usage/summary` | Same parameters, response, and `group_by=date` missing-date fill semantics as `/admin/usage/summary` (`group_by`, `start`/`end`, id filters). |
-| `GET /api/user/usage/logs` | Same as `/admin/usage/logs`, with `page` / `page_size` pagination (newest first). |
+| `GET /api/user/usage/dashboard` | Personal dashboard breakdown by `agent` (default), `key`, or `service_model`; see below. |
+| `GET /api/user/usage/logs` | Quota-counted rows in the service-model-safe view, with `page` / `page_size` pagination (newest first); see below. |
 | `GET /api/user/usage/by-model` | Same as `summary` but always grouped by `model`; a `group_by` parameter is ignored. |
+
+**Personal dashboard (`GET /api/user/usage/dashboard`).** `group_by` defaults to `agent` and accepts
+`agent`, `key`, or `service_model`; any other value returns `400`. Filters are `start` / `end`,
+`user_id`, `project_id`, `group_id`, `api_key_id`, and `service_model_id`. `provider_model_id` is
+not part of this endpoint's contract and never filters dashboard rows (a malformed value is still
+rejected by the shared usage-query parser). Only rows with `count_toward_quota = true` are counted,
+matching the quota totals and the usage-log detail. The response contains `group_by`,
+`platform_currency`, `rows`, and `totals`; all amounts are platform-settlement currency nanos
+serialized as decimal strings (`cost_platform_nanos`). Each row carries only the selected
+dimension (`agent`, `api_key_id`, or `service_model_id` with `service_model_name`; a selected
+empty/0 dimension is still explicitly serialized) plus `request_count`, `prompt_tokens`,
+`completion_tokens`, `total_tokens`, and `cost_platform_nanos`. `service_model_name` is resolved
+from the service-model table and is an empty string when not found. Rows are ordered by
+`cost_platform_nanos` descending, then by the dimension value ascending. With no matching data,
+`rows` is `[]` and `totals` is all zeros. The response never contains provider model IDs, provider
+names, or model-currency costs.
+
+```json
+{
+  "group_by": "service_model",
+  "platform_currency": "CNY",
+  "rows": [
+    {"service_model_id": 12, "service_model_name": "gpt-5", "request_count": 3,
+     "prompt_tokens": 1200, "completion_tokens": 350, "total_tokens": 1550,
+     "cost_platform_nanos": "1250000000"}
+  ],
+  "totals": {"request_count": 3, "prompt_tokens": 1200, "completion_tokens": 350,
+             "total_tokens": 1550, "cost_platform_nanos": "1250000000"}
+}
+```
+
+**Personal usage logs (`GET /api/user/usage/logs`).** Only `count_toward_quota = true` rows are
+returned, and each row exposes exactly the 17 user-safe fields `id`, `user_id`, `group_id`,
+`api_key_id`, `service_model_id`, `service_model_name`, `agent`, `prompt_tokens`,
+`completion_tokens`, `total_tokens`, `prompt_cache_read_tokens`, `prompt_cache_write_tokens`,
+`status_code`, `latency`, `currency`, `cost_platform_nanos`, and `created_at`. The provider-side
+fields `provider_model_id`, `provider`, `model`, `cost_vendor_nanos`, and `count_toward_quota` are
+no longer present. `service_model_name` is resolved from `service_model_id` through the service
+model table (empty string when not found), `agent` uses the configured `agent_ua_rules` UA rule
+resolution, and `currency` is the current platform settlement currency. The existing filters
+(including `provider_model_id` as a filter parameter), `page` / `page_size` pagination,
+newest-first ordering, and row-level isolation are unchanged. `/admin/usage/logs`, `summary`, and
+`by-model` keep their existing contracts.
 
 ### 4.4 Self-service keys
 

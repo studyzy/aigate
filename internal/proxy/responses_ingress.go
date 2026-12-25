@@ -128,6 +128,11 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	requestedModel := extractRequestedModel(reqBody)
 	isStream, _ := reqBody["stream"].(bool)
 
+	// 轮次判定：在 Agent 提示词改写与 prepareResponsesState 合并服务端历史之前，基于刚解析的
+	// 原始 Responses body；仅凭 previous_response_id / conversation 续接的请求由 computeTurnInfo
+	// 归为单条。后续阶段不会覆盖结果。
+	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
+
 	// Agent 上下文提示词改写：必须在历史合并（prepareResponsesState）之前，
 	// 后缀只作用于本轮请求的 input 用户消息，不会命中和重复注入历史用户消息；
 	// instructions 位于顶层，不受历史合并影响。改写仍早于 token 压制与转发。
@@ -523,6 +528,7 @@ func (h *Handler) startResponsesBackground(
 	}
 	// 每请求的归一化上下文（background 强制 store=true），queued 回包与后台终态共用。
 	meta := newResponsesMeta(reqBody, respID, requestedModel, true)
+	ti := turnInfoFromContext(r.Context())
 	bg := &responsesBackgroundRequest{
 		key:            key,
 		resolved:       resolved,
@@ -537,6 +543,10 @@ func (h *Handler) startResponsesBackground(
 		endpoint:       endpointFromContext(r.Context()),
 		agent:          agentFromContext(r.Context()),
 		rawUserAgent:   rawUserAgentFromContext(r.Context()),
+		turnKey:        ti.Key,
+		turnSource:     ti.Source,
+		turnID:         ti.TurnID,
+		requestID:      requestlog.RequestIDFromContext(r.Context()),
 	}
 	if err := h.startResponseBackground(bg); err != nil {
 		slog.Error("create background response state failed", "error", err, "model", resolved.ModelID)

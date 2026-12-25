@@ -24,9 +24,6 @@ import (
 	"aigate/internal/queryparams"
 )
 
-// usageLogRow 是用量明细的对外表示（与管理面共用同一结构）。
-type usageLogRow = queryparams.UsageLogRow
-
 // handleUsageSummary 聚合查询：按 group_by（date 默认 | model | key | user | group）细分。
 func handleUsageSummary(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +61,8 @@ func handleUsageLogs(store *model.Store) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		// 个人明细只返回计入配额的请求，口径与额度/看板一致。
+		f.QuotaCounted = true
 		page, pageSize, err := queryparams.ParsePagination(r)
 		if err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
@@ -79,9 +78,33 @@ func handleUsageLogs(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
-		rows := make([]usageLogRow, 0, len(logs))
+		names, err := serviceModelNames(r.Context(), store)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		rows := make([]userUsageLogRow, 0, len(logs))
 		for i := range logs {
-			rows = append(rows, queryparams.ToUsageLogRow(&logs[i], settings.PlatformCurrency))
+			log := logs[i]
+			rows = append(rows, userUsageLogRow{
+				ID:                     log.ID,
+				UserID:                 log.UserID,
+				GroupID:                log.GroupID,
+				APIKeyID:               log.APIKeyID,
+				ServiceModelID:         log.ServiceModelID,
+				ServiceModelName:       names[log.ServiceModelID],
+				Agent:                  log.Agent,
+				PromptTokens:           log.PromptTokens,
+				CompletionTokens:       log.CompletionTokens,
+				TotalTokens:            log.TotalTokens,
+				PromptCacheReadTokens:  log.PromptCacheReadTokens,
+				PromptCacheWriteTokens: log.PromptCacheWriteTokens,
+				StatusCode:             log.StatusCode,
+				Latency:                log.Latency,
+				Currency:               settings.PlatformCurrency,
+				CostPlatformNanos:      log.CostPlatformNanos,
+				CreatedAt:              log.CreatedAt,
+			})
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"logs":      rows,

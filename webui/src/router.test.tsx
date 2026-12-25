@@ -18,6 +18,7 @@ vi.hoisted(() => {
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +26,17 @@ import { setLang } from "@/i18n";
 import { clearToken, setToken } from "@/lib/session";
 
 import { routes } from "./router";
+
+// 路由入口测试只关心落点与标题，图表库在 jsdom 下没有尺寸信息，换成最小替身。
+vi.mock("recharts", () => ({
+  ResponsiveContainer: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  BarChart: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Bar: () => null,
+  CartesianGrid: () => null,
+  XAxis: () => null,
+  YAxis: () => null,
+  Tooltip: () => null,
+}));
 
 // 懒加载路由在并发跑全量用例时首次渲染可能超过 1 秒，放宽异步断言等待避免偶发超时。
 configure({ asyncUtilTimeout: 3000 });
@@ -106,6 +118,20 @@ async function renderAt(
     if (url.startsWith("/api/user/models")) return jsonResponse({ service_models: [] });
     if (url.startsWith("/api/user/usage/summary")) {
       return jsonResponse({ group_by: "date", rows: [], total_cost_platform_nanos: "0", platform_currency: "CNY" });
+    }
+    if (url.startsWith("/api/user/usage/dashboard")) {
+      return jsonResponse({
+        group_by: "agent",
+        rows: [],
+        totals: {
+          request_count: 0,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+          cost_platform_nanos: "0",
+        },
+        platform_currency: "CNY",
+      });
     }
     if (url.startsWith("/api/user/usage/logs")) {
       return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
@@ -244,15 +270,21 @@ describe("request logs feature gate", () => {
     expect(await screen.findByRole("heading", { name: "Keys" })).toBeTruthy();
   });
 
-  it("sends personal users from the dashboard root to /my/keys with personal navigation", async () => {
+  it("sends personal users from the dashboard root to /my with personal navigation", async () => {
     setLang("en");
     setToken("user-token");
     const { router } = await renderAt("/", { ok: true, requestLogs: false }, "user");
 
-    expect(await screen.findByRole("heading", { name: "My keys" })).toBeTruthy();
-    expect(router.state.location.pathname).toBe("/my/keys");
+    expect(await screen.findByRole("heading", { name: "My dashboard" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my");
+    const overview = screen.getByRole("link", { name: "Overview" });
+    expect(overview.getAttribute("href")).toBe("/my");
     expect(screen.getByRole("link", { name: "My keys" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("link", { name: "My keys" }));
+    expect(await screen.findByRole("heading", { name: "My keys" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my/keys");
   });
 
   it("lets a project_admin enter the personal keys workspace with managed projects navigation", async () => {
@@ -280,28 +312,28 @@ describe("request logs feature gate", () => {
     expect(await screen.findByRole("link", { name: "proj-a" })).toBeTruthy();
   });
 
-  it("redirects a project_admin away from admin routes to /my/keys", async () => {
+  it("redirects a project_admin away from admin routes to /my", async () => {
     setLang("en");
     setToken("project-token");
     const { router } = await renderAt("/keys", { ok: true, requestLogs: false }, "project_admin");
 
-    expect(await screen.findByRole("heading", { name: "My keys" })).toBeTruthy();
-    expect(router.state.location.pathname).toBe("/my/keys");
+    expect(await screen.findByRole("heading", { name: "My dashboard" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my");
   });
 
-  it("redirects personal users away from admin routes to /my/keys", async () => {
+  it("redirects personal users away from admin routes to /my", async () => {
     setLang("en");
     setToken("user-token");
     const { router } = await renderAt("/keys", { ok: true, requestLogs: false }, "user");
 
-    expect(await screen.findByRole("heading", { name: "My keys" })).toBeTruthy();
-    expect(router.state.location.pathname).toBe("/my/keys");
+    expect(await screen.findByRole("heading", { name: "My dashboard" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my");
   });
 
-  it("redirects admins away from personal routes to the dashboard root", async () => {
+  it.each(["/my", "/my/keys"])("redirects admins away from %s to the dashboard root", async (path) => {
     setLang("en");
     setToken("test-token");
-    const { router } = await renderAt("/my/keys", { ok: true, requestLogs: false }, "admin");
+    const { router } = await renderAt(path, { ok: true, requestLogs: false }, "admin");
 
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
     expect(router.state.location.pathname).toBe("/");
