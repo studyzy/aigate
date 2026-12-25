@@ -20,9 +20,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"aigate/internal/agentua"
+	"aigate/internal/model"
 )
 
 func TestAgentContext(t *testing.T) {
@@ -36,25 +38,53 @@ func TestAgentContext(t *testing.T) {
 }
 
 func TestWithRequestAgent(t *testing.T) {
-	ua := "dsh/1.0"
+	// 未装配引擎时 Agent 恒为空串。
+	h := &Handler{}
+	var got string
+	handle := h.withRequestAgent(func(w http.ResponseWriter, r *http.Request) {
+		got = agentFromContext(r.Context())
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req.Header.Set("User-Agent", "codex_cli_rs/1.0")
+	handle(httptest.NewRecorder(), req)
+	if got != "" {
+		t.Fatalf("agentFromContext without engine = %q, want empty", got)
+	}
+
+	// 装配引擎后按默认规则归一化。
+	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "agent-ua.db"))
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	eng := agentua.NewEngine(store)
+	if err := eng.Start(context.Background()); err != nil {
+		t.Fatalf("start agent ua engine: %v", err)
+	}
+	t.Cleanup(eng.Stop)
+	h.agentUA = eng
+
 	cases := []struct {
 		name string
 		ua   string
 		want string
 	}{
-		{name: "dsh", ua: ua, want: agentua.Parse(ua)},
-		{name: "unknown", ua: "codex_cli_rs/0.55.0 (Linux; x86_64)", want: agentua.Parse("codex_cli_rs/0.55.0 (Linux; x86_64)")},
+		{name: "dsh", ua: "dsh/1.0", want: "dsh"},
+		{name: "codex", ua: "codex_cli_rs/1.0", want: "codex"},
 		{name: "empty", ua: "", want: ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var got string
-			h := withRequestAgent(func(w http.ResponseWriter, r *http.Request) {
+			handle := h.withRequestAgent(func(w http.ResponseWriter, r *http.Request) {
 				got = agentFromContext(r.Context())
 			})
 			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 			req.Header.Set("User-Agent", tc.ua)
-			h(httptest.NewRecorder(), req)
+			handle(httptest.NewRecorder(), req)
 			if got != tc.want {
 				t.Fatalf("agentFromContext = %q, want %q", got, tc.want)
 			}

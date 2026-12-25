@@ -345,6 +345,7 @@ func run() error {
 	proxyHandler.SetRouteCache(routeCache)
 	proxyHandler.SetGuardrailEngine(eng)
 	proxyHandler.SetAgentContextEngine(agentContextEng)
+	proxyHandler.SetAgentUAEngine(agentUAEng)
 	// auto 伪模型路由取价目：与记账共用同一个 billingSource，复用其缓存与失效机制。
 	proxyHandler.SetAutoPriceSource(billingSource)
 	proxyHandler.SetMaxRequestBodyBytes(int64(cfg.MaxRequestBodyMB) << 20)

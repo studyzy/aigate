@@ -29,7 +29,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/agentua"
 	"aigate/internal/model"
 )
 
@@ -142,7 +141,7 @@ func (e *Engine) Reload(ctx context.Context) error {
 
 // Apply 按优先级选择策略并依次执行一期提示词改写与二期禁用裁剪；任一发生改写返回 true。
 // 优先级：存在 Agent 专属行就使用它（enabled=false 即不改写，不回落）；
-// 否则使用启用的全局默认行。Agent 标识按 agentua.Parse 归一化，空串只匹配全局默认。
+// 否则使用启用的全局默认行。Agent 标识已由入口按配置规则解析，空串只匹配全局默认。
 //
 // 快照只读：改写只修改调用方本次请求的 body，快照内容保持不变。
 func (e *Engine) Apply(agent string, route Route, body map[string]any) bool {
@@ -178,7 +177,7 @@ func (e *Engine) enabledPolicy(agent string) *policy {
 	if snap == nil {
 		return nil
 	}
-	p := snap.policyFor(agentua.Parse(agent))
+	p := snap.policyFor(agent)
 	if p == nil || !p.enabled {
 		return nil
 	}
