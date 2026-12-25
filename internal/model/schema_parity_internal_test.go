@@ -28,8 +28,9 @@ import (
 )
 
 const (
-	initSQLPath           = "../../sql/init.sql"
-	groupHierarchySQLPath = "../../sql/20261224-group-hierarchy.sql"
+	initSQLPath            = "../../sql/init.sql"
+	groupHierarchySQLPath  = "../../sql/20261224-group-hierarchy.sql"
+	userAccessTokenSQLPath = "../../sql/20261225-user-access-token.sql"
 )
 
 // TestInitSQLRenameIsComplete 断言 ai_model 合并后的表集合在 MySQL 建表脚本侧完成：
@@ -219,7 +220,6 @@ func TestInitSQLMatchesModels(t *testing.T) {
 // TestInitSQLMatchesModels 只比对表与列、不解析 UNIQUE KEY，故在此单独钉住。
 var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"users": {
-		"uk_users_api_token_hash":  {"api_token_hash": true, "deleted_at": true},
 		"uk_users_email":           {"email": true, "deleted_at": true},
 		"uk_users_active_username": {"active_username_key": true},
 	},
@@ -483,6 +483,51 @@ func TestInitSQLParentGroupIndex(t *testing.T) {
 	wantStmt := "ADD KEY `" + index + "` (`" + column + "`)"
 	if !strings.Contains(string(raw), wantStmt) {
 		t.Errorf("sql/20261224-group-hierarchy.sql 缺少 %q", wantStmt)
+	}
+}
+
+// TestInitSQLUserTokenIndex 断言 users.api_token_hash 的普通索引在 MySQL 建表脚本、
+// SQLite AutoMigrate 与增量升级脚本三侧同名同列：idx_users_api_token_hash(api_token_hash)，
+// 且历史唯一索引 uk_users_api_token_hash 与 api_token_prefix 列已在升级脚本中移除。
+func TestInitSQLUserTokenIndex(t *testing.T) {
+	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+
+	const (
+		table  = "users"
+		index  = "idx_users_api_token_hash"
+		column = "api_token_hash"
+	)
+	want := map[string]bool{column: true}
+	if got := initSQLIndexKeys(t, table)[index]; !sameCols(got, want) {
+		t.Errorf("sql/init.sql 表 %q 的普通索引 %q 列集合不符：got %v, want %v", table, index, got, want)
+	}
+	if got := sqliteIndexKeys(t, store, table)[index]; !sameCols(got, want) {
+		t.Errorf("GORM 模型（SQLite）表 %q 的普通索引 %q 列集合不符：got %v, want %v", table, index, got, want)
+	}
+
+	path, err := filepath.Abs(userAccessTokenSQLPath)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", userAccessTokenSQLPath, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	for _, stmt := range []string{
+		"DROP INDEX `uk_users_api_token_hash`",
+		"ADD KEY `idx_users_api_token_hash` (`api_token_hash`)",
+		"DROP COLUMN `api_token_prefix`",
+	} {
+		if !strings.Contains(string(raw), stmt) {
+			t.Errorf("sql/20261225-user-access-token.sql 缺少 %q", stmt)
+		}
 	}
 }
 

@@ -189,7 +189,7 @@ func mustCreateUserWithAllowedModels(
 	ids model.ModelIDList,
 ) *model.User {
 	t.Helper()
-	_, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	_, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
 	if err != nil {
 		t.Fatalf("generate user token: %v", err)
 	}
@@ -197,7 +197,6 @@ func mustCreateUserWithAllowedModels(
 		Username:        name,
 		AllowedModelIDs: ids,
 		APITokenHash:    hash,
-		APITokenPrefix:  prefix,
 		Enabled:         true,
 	}
 	if err := store.CreateUser(testCtx(), u); err != nil {

@@ -339,7 +339,6 @@ export interface User {
   has_password: boolean;
   role: string;
   group_id: ID;
-  api_token_prefix: string;
   enabled: boolean;
   token_quota_rules: string;
   rpm_limit: number;
@@ -348,7 +347,6 @@ export interface User {
   allowed_model_ids?: ID[];
   created_at: string;
   updated_at: string;
-  token?: string;
 }
 
 export interface UserInput {

@@ -50,17 +50,16 @@ type User struct {
 	TPMLimit            int            `gorm:"not null;default:0"`            // 用户整体每分钟 token 上限；0 = 不限
 	MaxParallelRequests int            `gorm:"not null;default:0"`            // 用户最大并发请求数；0 = 不限
 	AllowedModelIDs     ModelIDList    `gorm:"type:text;not null;default:''"` // 成员允许模型集合（下游 service model ID JSON）；空 = 不额外限制
-	APITokenHash        string         `gorm:"column:api_token_hash;size:64;not null;default:'';uniqueIndex:uk_users_api_token_hash,priority:1"`
-	APITokenPrefix      string         `gorm:"column:api_token_prefix;size:32;not null;default:''"`
+	APITokenHash        string         `gorm:"column:api_token_hash;size:64;not null;default:'';index:idx_users_api_token_hash"`
 	Email               *string        `gorm:"column:email;size:255;uniqueIndex:uk_users_email,priority:1"`
 	PasswordHash        string         `gorm:"column:password_hash;size:255;not null;default:''"`
 	Enabled             bool           `gorm:"not null;default:true"`
-	DeletedAt           gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_users_api_token_hash,priority:2;uniqueIndex:uk_users_email,priority:2"`
+	DeletedAt           gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_users_email,priority:2"`
 	CreatedAt           time.Time      `gorm:"not null"`
 	UpdatedAt           time.Time      `gorm:"not null"`
 }
 
-// CreateUser 创建用户（调用方负责生成 token 哈希与前缀）。
+// CreateUser 创建用户（调用方可选写入 token 哈希；未生成 token 的用户哈希为空串）。
 func (s *Store) CreateUser(ctx context.Context, u *User) error {
 	if u.Role == "" {
 		u.Role = RoleUser
@@ -212,17 +211,44 @@ func (s *Store) DeleteUser(ctx context.Context, id uint) error {
 	})
 }
 
-// RotateUserToken 换发用户访问 token，返回新明文与展示前缀（旧 token 立即失效）。
-func (s *Store) RotateUserToken(ctx context.Context, id uint) (plain, displayPrefix string, err error) {
-	plain, hash, display, err := GenerateToken(TokenPrefixAccess)
+// RotateUserToken 换发用户访问 token，仅更新哈希并返回一次性明文（旧 token 立即失效）。
+func (s *Store) RotateUserToken(ctx context.Context, id uint) (plain string, err error) {
+	plain, hash, _, err := GenerateToken(TokenPrefixAccess)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	if err := s.db.WithContext(ctx).Model(&User{}).Where("id = ?", id).
-		Updates(map[string]any{"api_token_hash": hash, "api_token_prefix": display}).Error; err != nil {
-		return "", "", fmt.Errorf("rotate user token: %w", err)
+	res := s.db.WithContext(ctx).Model(&User{}).Where("id = ?", id).
+		Updates(map[string]any{"api_token_hash": hash})
+	if res.Error != nil {
+		return "", fmt.Errorf("rotate user token: %w", res.Error)
 	}
-	return plain, display, nil
+	if res.RowsAffected == 0 {
+		return "", gorm.ErrRecordNotFound
+	}
+	return plain, nil
+}
+
+// ensureUserTokenHashIndex 兼容历史 SQLite 库：把 api_token_hash 唯一索引改为普通索引，
+// 使未生成 token、哈希为空串的多个用户可以共存。仅 SQLite 执行（MySQL 走迁移脚本）。
+func ensureUserTokenHashIndex(db *gorm.DB) error {
+	if db.Dialector.Name() != "sqlite" {
+		return nil
+	}
+	var n int64
+	if err := db.Raw(
+		"SELECT count(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'users' AND name = 'uk_users_api_token_hash'",
+	).Scan(&n).Error; err != nil {
+		return fmt.Errorf("check uk_users_api_token_hash: %w", err)
+	}
+	if n > 0 {
+		if err := db.Exec("DROP INDEX IF EXISTS `uk_users_api_token_hash`").Error; err != nil {
+			return fmt.Errorf("drop uk_users_api_token_hash: %w", err)
+		}
+	}
+	if err := db.Exec("CREATE INDEX IF NOT EXISTS `idx_users_api_token_hash` ON `users` (`api_token_hash`)").Error; err != nil {
+		return fmt.Errorf("create idx_users_api_token_hash: %w", err)
+	}
+	return nil
 }
 
 // activeUsernameKeyIndex 是活跃普通用户用户名的唯一索引名（MySQL 与 SQLite 同名）。

@@ -6,7 +6,6 @@ import type { ServiceModel, User, UserGroup } from "@/api/types";
 import { useMe } from "@/components/MeContext";
 import { ModelScopeField } from "@/components/ModelScopeField";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
-import { TokenDialog } from "@/components/TokenDialog";
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
 import { Table, type Column } from "@/components/ui/Table";
 import { QueryError } from "@/components/ui/QueryError";
@@ -22,8 +21,6 @@ export function UsersPage() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
   const [deleting, setDeleting] = useState<User | null>(null);
-  const [rotating, setRotating] = useState<User | null>(null);
-  const [plainToken, setPlainToken] = useState("");
 
   const list = useQuery({ queryKey: ["users"], queryFn: () => api<{ users: User[] }>("/admin/users") });
   const groups = useQuery({ queryKey: ["groups"], queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups") });
@@ -44,12 +41,6 @@ export function UsersPage() {
   const remove = useApiMutation([["users"]], (id: number) => api("/admin/users/" + id, { method: "DELETE" }), {
     onSuccess: () => setDeleting(null),
   });
-  const rotate = useApiMutation([["users"]], (id: number) => api<User>("/admin/users/" + id + "/rotate", { method: "POST" }), {
-    onSuccess: (data) => {
-      setRotating(null);
-      if (data.token) setPlainToken(data.token);
-    },
-  });
 
   const columns: Column<User>[] = [
     {
@@ -65,7 +56,6 @@ export function UsersPage() {
     { key: "email", header: t("user.email"), render: (u) => u.email || "—" },
     { key: "role", header: t("user.role"), render: (u) => t(("user.role." + u.role) as "user.role.admin") },
     { key: "group", header: t("user.group"), render: (u) => groupName.get(u.group_id) ?? "—" },
-    { key: "prefix", header: t("user.prefix"), render: (u) => <span className="font-mono text-xs">{u.api_token_prefix}…</span> },
     {
       key: "password",
       header: t("user.password"),
@@ -88,9 +78,6 @@ export function UsersPage() {
         <div className="flex gap-1">
           <Button variant="ghost" onClick={() => setEditing(u)}>
             {t("common.edit")}
-          </Button>
-          <Button variant="ghost" onClick={() => setRotating(u)}>
-            {t("user.rotate")}
           </Button>
           {isAdmin ? (
             <Button
@@ -142,11 +129,8 @@ export function UsersPage() {
             setCreating(false);
             setEditing(null);
           }}
-          onCreated={setPlainToken}
         />
       ) : null}
-
-      {plainToken ? <TokenDialog token={plainToken} onClose={() => setPlainToken("")} /> : null}
 
       <ConfirmDialog
         open={deleting !== null}
@@ -156,15 +140,6 @@ export function UsersPage() {
         busy={remove.isPending}
         onCancel={() => setDeleting(null)}
         onConfirm={() => deleting && remove.mutate(deleting.id)}
-      />
-      <ConfirmDialog
-        open={rotating !== null}
-        title={t("user.rotateConfirm")}
-        description={rotating?.username}
-        confirmLabel={t("user.rotate")}
-        busy={rotate.isPending}
-        onCancel={() => setRotating(null)}
-        onConfirm={() => rotating && rotate.mutate(rotating.id)}
       />
     </section>
   );
@@ -176,14 +151,12 @@ function UserDrawer({
   models,
   isAdmin,
   onClose,
-  onCreated,
 }: {
   user: User | null;
   groups: UserGroup[];
   models: ServiceModel[];
   isAdmin: boolean;
   onClose: () => void;
-  onCreated: (token: string) => void;
 }) {
   const { t } = useI18n();
   const [username, setUsername] = useState(user?.username ?? "");
@@ -227,10 +200,7 @@ function UserDrawer({
       body: JSON.stringify(payload),
     });
   }, {
-    onSuccess: (data) => {
-      onClose();
-      if (!user && data.token) onCreated(data.token);
-    },
+    onSuccess: () => onClose(),
   });
 
   return (

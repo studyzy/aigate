@@ -47,12 +47,11 @@ func newHierarchyStore(t *testing.T) *model.Store {
 
 func mustCreateHierarchyUser(t *testing.T, store *model.Store, user *model.User) *model.User {
 	t.Helper()
-	_, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	_, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
 	if err != nil {
 		t.Fatalf("generate user token: %v", err)
 	}
 	user.APITokenHash = hash
-	user.APITokenPrefix = prefix
 	if err := store.CreateUser(context.Background(), user); err != nil {
 		t.Fatalf("create user: %v", err)
 	}

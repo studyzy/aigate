@@ -26,13 +26,15 @@ import (
 	"aigate/internal/model"
 )
 
-// TestCreateUser_RolesAndToken 覆盖创建返回一次性明文（gk- 前缀）、角色默认与显式取值、非法角色 400。
-func TestCreateUser_RolesAndToken(t *testing.T) {
+// TestCreateUser_Roles 覆盖创建不返回 token、角色默认与显式取值、非法角色 400。
+func TestCreateUser_Roles(t *testing.T) {
 	srv, _, adminToken := newAdminServer(t)
 
-	t.Run("default role is user and token is one-time", func(t *testing.T) {
+	t.Run("default role is user and no token is returned", func(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 			"username": "alice",
+			"email":    "alice@example.com",
+			"password": "secret123",
 		})
 		assertStatus(t, status, http.StatusCreated, body)
 		got := mustDecode[userResp](t, body)
@@ -45,11 +47,8 @@ func TestCreateUser_RolesAndToken(t *testing.T) {
 		if !got.Enabled {
 			t.Error("enabled default want true")
 		}
-		if !strings.HasPrefix(got.Token, model.TokenPrefixAccess) {
-			t.Errorf("token should start with %q, got %q", model.TokenPrefixAccess, got.Token)
-		}
-		if got.APITokenPrefix == "" {
-			t.Error("create response missing api_token_prefix")
+		if bytes.Contains(body, []byte(`"token"`)) || bytes.Contains(body, []byte("api_token_prefix")) {
+			t.Errorf("create response must not contain token fields, body: %s", body)
 		}
 	})
 
@@ -57,6 +56,8 @@ func TestCreateUser_RolesAndToken(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 			"username": "carol",
 			"role":     model.RoleAdmin,
+			"email":    "carol@example.com",
+			"password": "secret123",
 		})
 		assertStatus(t, status, http.StatusCreated, body)
 		if got := mustDecode[userResp](t, body); got.Role != model.RoleAdmin {
@@ -69,6 +70,8 @@ func TestCreateUser_RolesAndToken(t *testing.T) {
 			"username": "dave",
 			"role":     model.RoleUser,
 			"enabled":  false,
+			"email":    "dave@example.com",
+			"password": "secret123",
 		})
 		assertStatus(t, status, http.StatusCreated, body)
 		if got := mustDecode[userResp](t, body); got.Enabled {
@@ -96,6 +99,9 @@ func TestListUsers_NoTokenHash(t *testing.T) {
 	if bytes.Contains(body, []byte("api_token_hash")) {
 		t.Errorf("user list should not contain api_token_hash field, body: %s", body)
 	}
+	if bytes.Contains(body, []byte("api_token_prefix")) {
+		t.Errorf("user list should not contain api_token_prefix field, body: %s", body)
+	}
 	list := mustDecode[userListResp](t, body)
 	if len(list.Users) != 2 {
 		t.Fatalf("user list want 2 entries (including admin), got %d", len(list.Users))
@@ -114,6 +120,8 @@ func TestUpdateUser_PartialAndRoleValidation(t *testing.T) {
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 		"username": "alice",
 		"role":     model.RoleUser,
+		"email":    "alice-update@example.com",
+		"password": "secret123",
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	id := mustDecode[userResp](t, body).ID
@@ -160,31 +168,17 @@ func TestUpdateUser_PartialAndRoleValidation(t *testing.T) {
 	})
 }
 
-// TestRotateUser_InvalidatesOldToken 覆盖 rotate 换取新 token 且旧 token 立即失效。
-func TestRotateUser_InvalidatesOldToken(t *testing.T) {
+// TestUserRotateRouteRemoved 断言管理端不再提供用户 token 轮换接口，原 token 保持不变。
+func TestUserRotateRouteRemoved(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)
 	targetID, oldToken := seedUser(t, store, "alice", model.RoleUser, true)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users/"+itoa(targetID)+"/rotate", adminToken, nil)
-	assertStatus(t, status, http.StatusOK, body)
-	rotated := mustDecode[userResp](t, body)
-
-	if !strings.HasPrefix(rotated.Token, model.TokenPrefixAccess) {
-		t.Fatalf("rotated token should start with %q, got %q", model.TokenPrefixAccess, rotated.Token)
+	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+		t.Fatalf("rotate route should be gone (404/405), got %d, body: %s", status, body)
 	}
-	if rotated.Token == oldToken {
-		t.Fatal("plaintext after rotate should differ from old plaintext")
-	}
-
-	if _, err := store.GetUserByTokenHash(context.Background(), model.HashToken(oldToken)); !model.IsNotFound(err) {
-		t.Errorf("old token should be invalidated (want not found), got err=%v", err)
-	}
-	u, err := store.GetUserByTokenHash(context.Background(), model.HashToken(rotated.Token))
-	if err != nil {
-		t.Fatalf("new token should resolve, got err=%v", err)
-	}
-	if u.ID != targetID {
-		t.Errorf("new token should resolve to user %d, got %d", targetID, u.ID)
+	if _, err := store.GetUserByTokenHash(context.Background(), model.HashToken(oldToken)); err != nil {
+		t.Errorf("existing token should remain valid, got err=%v", err)
 	}
 }
 
@@ -263,6 +257,8 @@ func TestCreateUser_TypeAndHierarchyBudgets(t *testing.T) {
 	t.Run("default type is user", func(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 			"username": "alice",
+			"email":    "alice-type@example.com",
+			"password": "secret123",
 		})
 		assertStatus(t, status, http.StatusCreated, body)
 		got := mustDecode[userResp](t, body)
@@ -304,6 +300,8 @@ func TestCreateUser_TypeAndHierarchyBudgets(t *testing.T) {
 			"rpm_limit":             5,
 			"tpm_limit":             500,
 			"max_parallel_requests": 2,
+			"email":                 "carol-type@example.com",
+			"password":              "secret123",
 		})
 		assertStatus(t, status, http.StatusCreated, body)
 		got := mustDecode[userResp](t, body)
@@ -320,6 +318,8 @@ func TestCreateUser_TypeAndHierarchyBudgets(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 			"username":          "dave",
 			"token_quota_rules": "",
+			"email":             "dave-empty@example.com",
+			"password":          "secret123",
 		})
 		assertStatus(t, status, http.StatusCreated, body)
 		if got := mustDecode[userResp](t, body); got.TokenQuotaRules != "" {
@@ -363,6 +363,8 @@ func TestUpdateUser_HierarchyBudgetsAndTypeImmutable(t *testing.T) {
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 		"username": "alice",
+		"email":    "alice-budget@example.com",
+		"password": "secret123",
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	id := mustDecode[userResp](t, body).ID
@@ -462,18 +464,6 @@ func TestUpdateUser_HierarchyBudgetsAndTypeImmutable(t *testing.T) {
 	})
 }
 
-// TestRotateUser_ProjectRejected 断言 project 行在用户接口 rotate 上按 404 user not found 处理。
-func TestRotateUser_ProjectRejected(t *testing.T) {
-	srv, _, adminToken := newAdminServer(t)
-	proj := createProjectAPI(t, srv, adminToken, "proj-rotate")
-
-	status, body := doRequest(t, srv, http.MethodPost, "/admin/users/"+itoa(proj.ID)+"/rotate", adminToken, nil)
-	assertStatus(t, status, http.StatusNotFound, body)
-	if got := decodeError(t, body).Error.Message; got != "user not found" {
-		t.Errorf("error message = %q, want %q", got, "user not found")
-	}
-}
-
 // TestUser_ProjectCannotBeAdmin 断言用户接口不能创建 project 行，普通用户仍可提升为 admin。
 func TestUser_ProjectCannotBeAdmin(t *testing.T) {
 	srv, _, adminToken := newAdminServer(t)
@@ -501,6 +491,8 @@ func TestUser_ProjectCannotBeAdmin(t *testing.T) {
 	t.Run("regular user can be promoted to admin", func(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 			"username": "promote-me",
+			"email":    "promote-me@example.com",
+			"password": "secret123",
 		})
 		assertStatus(t, status, http.StatusCreated, body)
 		id := mustDecode[userResp](t, body).ID
@@ -546,6 +538,8 @@ func TestCreateUser_DuplicateUsername(t *testing.T) {
 	srv, _, adminToken := newAdminServer(t)
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 		"username": "alice",
+		"email":    "alice@example.com",
+		"password": "secret123",
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 
@@ -651,8 +645,8 @@ func TestCreateUser_Credentials(t *testing.T) {
 	if !got.HasPassword {
 		t.Error("has_password want true")
 	}
-	if got.Token == "" || got.APITokenPrefix == "" {
-		t.Errorf("one-time token and prefix should be kept, got token=%q prefix=%q", got.Token, got.APITokenPrefix)
+	if bytes.Contains(body, []byte(`"token"`)) || bytes.Contains(body, []byte("api_token_prefix")) {
+		t.Errorf("create response must not contain token fields, body: %s", body)
 	}
 	if bytes.Contains(body, []byte("secret123")) {
 		t.Errorf("response must not contain plaintext password, body: %s", body)
@@ -711,6 +705,16 @@ func TestCreateUser_Credentials(t *testing.T) {
 			payload: map[string]any{"username": "bob", "password": "secret123"},
 			msg:     "email and password must be provided together",
 		},
+		{
+			name:    "no email and no password",
+			payload: map[string]any{"username": "bob"},
+			msg:     "email and password must be provided together",
+		},
+		{
+			name:    "empty email and password",
+			payload: map[string]any{"username": "bob", "email": "", "password": ""},
+			msg:     "email and password must be provided together",
+		},
 	}
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
@@ -723,33 +727,12 @@ func TestCreateUser_Credentials(t *testing.T) {
 	}
 }
 
-// TestCreateUser_LegacyWithoutCredentials 断言不带邮箱/密码的存量创建方式仍然可用。
-func TestCreateUser_LegacyWithoutCredentials(t *testing.T) {
-	srv, _, adminToken := newAdminServer(t)
-
-	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
-		"username": "legacy",
-	})
-	assertStatus(t, status, http.StatusCreated, body)
-	got := mustDecode[userResp](t, body)
-	if got.Email != "" {
-		t.Errorf("email want empty, got %q", got.Email)
-	}
-	if got.HasPassword {
-		t.Error("has_password want false")
-	}
-}
-
 // TestUpdateUser_Credentials 覆盖设置/修改邮箱密码、会话失效与局部更新组合规则。
 func TestUpdateUser_Credentials(t *testing.T) {
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
-	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
-		"username": "legacy",
-	})
-	assertStatus(t, status, http.StatusCreated, body)
-	id := mustDecode[userResp](t, body).ID
+	id, _ := seedUser(t, store, "legacy", model.RoleUser, true)
 
 	t.Run("legacy account requires email and password together", func(t *testing.T) {
 		for _, payload := range []map[string]any{
@@ -870,6 +853,8 @@ func TestUserCredentialAuditRedaction(t *testing.T) {
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 		"username": "audit",
+		"email":    "audit-legacy@example.com",
+		"password": "old-password",
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	id := mustDecode[userResp](t, body).ID

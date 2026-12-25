@@ -71,17 +71,6 @@ func usersCommands() map[string]Command {
 				})
 			},
 		},
-		"rotate": {
-			Usage: "users rotate",
-			Run: func(ctx *Context, argv []string) int {
-				return execIDRequest(ctx, argv, client.Request{
-					Plane:  client.PlaneAdmin,
-					Method: http.MethodPost,
-					Path:   "/admin/users/" + strconv.FormatUint(ctx.ID, 10) + "/rotate",
-					Body:   nil,
-				})
-			},
-		},
 	}
 }
 

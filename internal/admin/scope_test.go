@@ -47,11 +47,11 @@ func newScopeTestStore(t *testing.T) *model.Store {
 // seedScopeUser 写入一个用户并返回 ID 与明文 token。
 func seedScopeUser(t *testing.T, store *model.Store, name, role string, enabled bool) (uint, string) {
 	t.Helper()
-	plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	plain, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
 	if err != nil {
 		t.Fatalf("generate user token: %v", err)
 	}
-	u := &model.User{Username: name, Role: role, APITokenHash: hash, APITokenPrefix: prefix, Enabled: true}
+	u := &model.User{Username: name, Role: role, APITokenHash: hash, Enabled: true}
 	if err := store.CreateUser(context.Background(), u); err != nil {
 		t.Fatalf("create user: %v", err)
 	}

@@ -192,7 +192,6 @@ func Register(
 	// 部门作用域路由：admin 与 group_admin 均可进入，handler 按作用域过滤目标与字段。
 	registerScoped(mux, store, "GET /admin/users", handleListUsers(store))
 	registerScoped(mux, store, "PUT /admin/users/{id}", handleUpdateUser(store))
-	registerScoped(mux, store, "POST /admin/users/{id}/rotate", handleRotateUser(store))
 	registerScoped(mux, store, "GET /admin/user-groups", handleListGroups(store))
 	registerScoped(mux, store, "GET /admin/user-groups/{id}", handleGetGroup(store))
 	registerScoped(mux, store, "PUT /admin/user-groups/{id}", handleUpdateGroup(store))

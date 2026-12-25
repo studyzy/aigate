@@ -154,11 +154,14 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 		}
 	})
 
-	// 4. users create 返回一次性 gk- 访问 token（服务端没有 users get）。
-	t.Run("4. users create returns a one-time gk- token", func(t *testing.T) {
+	// 4. users create 不再返回 token；用户本人登录后经 POST /api/user/token 生成 gk- token。
+	t.Run("4. users create returns no token and the user self-issues one", func(t *testing.T) {
+		const email = "cli-closedloop-user@e2e.test"
 		file := cliDataFile(t, "user.json", map[string]any{
 			"username": "cli-closedloop-user",
 			"role":     "user",
+			"email":    email,
+			"password": e2eUserPassword,
 		})
 		code, out, errOut := runCLI(t, cliBin, gw.baseURL, creds, "users", "create", "--data", "@"+file)
 		var created struct {
@@ -166,10 +169,17 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 			Token string `json:"token"`
 		}
 		cliOK(t, "users create", code, out, errOut, &created)
-		if created.ID == 0 || !strings.HasPrefix(created.Token, "gk-") {
-			t.Fatalf("users create should return id and a gk- token, got %+v (stdout=%q)", created, out)
+		if created.ID == 0 {
+			t.Fatalf("users create should return an id, got %+v (stdout=%q)", created, out)
 		}
-		userRowID, userTok = created.ID, created.Token
+		if created.Token != "" {
+			t.Fatalf("users create must not return a token, got %+v (stdout=%q)", created, out)
+		}
+		userRowID = created.ID
+		userTok = issueUserToken(t, gw.baseURL, email, e2eUserPassword)
+		if !strings.HasPrefix(userTok, "gk-") {
+			t.Fatalf("issued user token should start with gk-, got %q", userTok)
+		}
 		creds.secrets = append(creds.secrets, userTok)
 	})
 

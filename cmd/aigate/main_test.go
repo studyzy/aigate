@@ -146,13 +146,13 @@ func newMetricsStore(t *testing.T) (*model.Store, string) {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	plain, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
 	if err != nil {
 		t.Fatalf("generate admin token: %v", err)
 	}
 	if err := store.CreateUser(context.Background(), &model.User{
 		Username: "root", Role: model.RoleAdmin, Enabled: true,
-		APITokenHash: hash, APITokenPrefix: prefix,
+		APITokenHash: hash,
 	}); err != nil {
 		t.Fatalf("create admin: %v", err)
 	}

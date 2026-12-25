@@ -3245,7 +3245,8 @@ paths:
       tags: [admin]
       summary: 创建用户
       description: |
-        响应中的 `token` 为一次性明文访问 token（`gk-…`），仅此一次返回。
+        新建用户不生成、不返回访问 token；必须提供 `email` 与 `password`，由本人登录后
+        通过 `POST /api/user/token` 生成或重新生成访问 token。
         只创建普通用户：`type` 只能为空或 `user`，传 `project` 返回 `400 type must be user`；
         项目请使用 `POST /admin/projects`。
       security:
@@ -3259,7 +3260,7 @@ paths:
               $ref: '#/components/schemas/UserCreateRequest'
       responses:
         '201':
-          description: 已创建（`token` 为一次性明文）
+          description: 已创建（用户对象，不含访问 token）
           content:
             application/json:
               schema:
@@ -3327,32 +3328,6 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /admin/users/{id}/rotate:
-    parameters:
-      - $ref: '#/components/parameters/PathID'
-    post:
-      tags: [admin]
-      summary: 换发用户访问 token
-      description: 生成新的访问 token 并立即失效旧 token。仅普通用户可换发；项目行返回 `404 user not found`。
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      responses:
-        '200':
-          description: 换发后的用户（`token` 为一次性明文）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/User'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
   /admin/projects:
     get:
       tags: [admin]
@@ -3377,7 +3352,7 @@ paths:
       summary: 创建项目
       description: |
         在 `users` 表中创建 `type='project'` 的一行（`role='user'`，不签发可用访问 token，
-        不可登录、不可 rotate）。`name` 去除首尾空白后必填。
+        不可登录）。`name` 去除首尾空白后必填。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4254,8 +4229,9 @@ paths:
         `keys[].token` 为明文，导入时立即转为哈希与前缀存储；**明文不落库、不出现在响应或日志中**
         （`details[].ref` 仅为展示前缀）。
 
-        导入的用户**不返回**访问 token（内部生成随机 token 后丢弃明文），需要时用
-        `POST /admin/users/{id}/rotate` 换发。
+        导入的用户**不返回**访问 token，且创建时不设置邮箱或登录密码，因此无法直接登录或生成
+        token；管理员需先通过 `PUT /admin/users/{id}` 设置凭据，之后用户才能登录并通过
+        `POST /api/user/token` 自行生成或重新生成 token。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -5194,6 +5170,55 @@ paths:
                 $ref: '#/components/schemas/Ok'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: CSRF 校验失败（`invalid csrf token`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/token:
+    get:
+      tags: [user]
+      summary: 查询本人访问 token 状态
+      description: |
+        只反映当前用户是否已生成访问 token（`gk-…`），不返回明文或前缀。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 访问 token 状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserTokenStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [user]
+      summary: 生成或重新生成本人访问 token
+      description: |
+        为当前用户生成新的访问 token 并立即失效旧 token；重复调用等价于轮换。
+        明文只在本次响应中出现一次，只操作当前用户，不影响其他用户。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '200':
+          description: 新生成的访问 token（明文仅此一次返回）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserTokenResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -8404,8 +8429,6 @@ components:
         group_id:
           type: integer
           format: uint
-        api_token_prefix:
-          type: string
         email:
           type: string
           description: 登录邮箱（trim 后小写）；未设置时为空串
@@ -8444,10 +8467,7 @@ components:
         updated_at:
           type: string
           format: date-time
-        token:
-          type: string
-          description: 一次性明文访问 token，仅在创建与 rotate 响应中出现
-      required: [id, username, display_name, type, role, group_id, api_token_prefix, email, has_password, enabled, token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, allowed_model_ids, created_at, updated_at]
+      required: [id, username, display_name, type, role, group_id, email, has_password, enabled, token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, allowed_model_ids, created_at, updated_at]
 
     UserList:
       type: object
@@ -8512,13 +8532,13 @@ components:
         email:
           type: string
           description: |
-            登录邮箱（trim 后小写，≤254 字节）。与 `password` 必须同时提供或同时省略；
-            只给其中一项返回 400 `email and password must be provided together`。
+            登录邮箱（trim 后小写，≤254 字节），必填。
             非法邮箱返回 400 `invalid email`；重复邮箱返回 409 `email already exists`。
         password:
           type: string
           writeOnly: true
-          description: 登录密码（8–128 字节）；仅写入，响应与日志中不回显。
+          description: 登录密码（8–128 字节），必填；仅写入，响应与日志中不回显。
+      required: [email, password]
 
     UserUpdateRequest:
       type: object
@@ -8573,8 +8593,8 @@ components:
     Project:
       type: object
       description: |
-        项目对象（`users` 表中 `type='project'` 的行），不返回 `token`、`api_token_prefix`、
-        `role`、`type`。`name` 映射 `users.username`；该项目名下的数据面 Key 通过 `user_id`
+        项目对象（`users` 表中 `type='project'` 的行），不返回 `token`、`role`、`type`。
+        `name` 映射 `users.username`；该项目名下的数据面 Key 通过 `user_id`
         引用 `id`。
       properties:
         id:
@@ -10636,6 +10656,22 @@ components:
           writeOnly: true
           description: 新登录密码（8–128 字节，且须与当前密码不同）
       required: [current_password, new_password]
+
+    UserTokenStatus:
+      type: object
+      properties:
+        has_token:
+          type: boolean
+          description: 当前用户是否已生成访问 token
+      required: [has_token]
+
+    UserTokenResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          description: 一次性明文访问 token（`gk-…`），仅在生成响应中出现
+      required: [token]
 
     UserServiceModel:
       type: object

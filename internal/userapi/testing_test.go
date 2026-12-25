@@ -76,17 +76,16 @@ func newTestServerWithLimiter(t *testing.T, limiter ratelimit.Limiter) (*httptes
 // seedUser 直接经 model 层写入用户并返回其 ID 与明文 token。
 func seedUser(t *testing.T, store *model.Store, name, role string, groupID uint, enabled bool) (uint, string) {
 	t.Helper()
-	plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	plain, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
 	if err != nil {
 		t.Fatalf("generate user token: %v", err)
 	}
 	u := &model.User{
-		Username:       name,
-		Role:           role,
-		GroupID:        groupID,
-		APITokenHash:   hash,
-		APITokenPrefix: prefix,
-		Enabled:        true,
+		Username:     name,
+		Role:         role,
+		GroupID:      groupID,
+		APITokenHash: hash,
+		Enabled:      true,
 	}
 	if err := store.CreateUser(context.Background(), u); err != nil {
 		t.Fatalf("create user: %v", err)
@@ -126,6 +125,27 @@ func seedLoginUser(t *testing.T, store *model.Store, name, role, email, password
 		}
 	}
 	return id, token
+}
+
+// seedTokenlessLoginUser 写入一个未生成访问 Token、带登录邮箱与密码的用户。
+func seedTokenlessLoginUser(t *testing.T, store *model.Store, name string) (uint, string, string) {
+	t.Helper()
+	const password = "secret123"
+	email := name + "@example.com"
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("hash login password: %v", err)
+	}
+	u := &model.User{
+		Username:     name,
+		Email:        &email,
+		PasswordHash: hash,
+		Enabled:      true,
+	}
+	if err := store.CreateUser(context.Background(), u); err != nil {
+		t.Fatalf("create login user: %v", err)
+	}
+	return u.ID, email, password
 }
 
 // seedGroup 写入一个分组（rules 为空串表示未配置策略）。

@@ -70,7 +70,8 @@ type importGroup struct {
 }
 
 // importUser 是待导入的用户；group 按名字引用（可指向库中已有分组）。
-// 导入不返回用户访问 token：api_token 哈希随机生成且明文丢弃，需要时用 rotate 换发。
+// 导入的用户不设置邮箱与密码（也不生成访问 token）；管理员需先通过
+// PUT /admin/users/{id} 设置登录凭据，之后本人才能登录并自助创建 token。
 type importUser struct {
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
@@ -483,20 +484,12 @@ func (r *importRun) importUsers(items []importUser) {
 			r.record(importKindUser, name, importActionCreated, "")
 			continue
 		}
-		// 明文 token 生成后立即丢弃：既保证 token 哈希唯一索引不冲突，也不对外泄露。
-		_, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
-		if err != nil {
-			r.record(importKindUser, name, importActionError, err.Error())
-			continue
-		}
 		u := &model.User{
-			Username:       name,
-			DisplayName:    strings.TrimSpace(item.DisplayName),
-			Role:           role,
-			GroupID:        groupID,
-			APITokenHash:   hash,
-			APITokenPrefix: prefix,
-			Enabled:        true,
+			Username:    name,
+			DisplayName: strings.TrimSpace(item.DisplayName),
+			Role:        role,
+			GroupID:     groupID,
+			Enabled:     true,
 		}
 		if err := r.store.CreateUser(r.ctx, u); err != nil {
 			r.record(importKindUser, name, importActionError, err.Error())

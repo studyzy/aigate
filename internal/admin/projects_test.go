@@ -237,6 +237,8 @@ func TestProjectsRejectNonProjectIDs(t *testing.T) {
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 		"username": "plain-user",
+		"email":    "plain-user@example.com",
+		"password": "secret123",
 	})
 	assertStatus(t, status, http.StatusCreated, body)
 	userID := mustDecode[userResp](t, body).ID

@@ -434,7 +434,9 @@ func TestDeleteGroup_DoesNotCascadeUsers(t *testing.T) {
 	g := createGroup(t, srv, adminToken, "team-a", `[{"mode":"day","limit":1000}]`)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
-		"name":     "alice",
+		"username": "alice",
+		"email":    "alice@example.com",
+		"password": "secret123",
 		"group_id": g.ID,
 	})
 	assertStatus(t, status, http.StatusCreated, body)

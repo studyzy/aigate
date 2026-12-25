@@ -123,7 +123,14 @@ export async function seed(request: APIRequestContext, suffix: string) {
   });
   expect(target.ok()).toBeTruthy();
 
-  const user = await request.post("/admin/users", { headers, data: { username: "user-" + suffix } });
+  const user = await request.post("/admin/users", {
+    headers,
+    data: {
+      username: "user-" + suffix,
+      email: `user-${suffix}@example.com`,
+      password: "e2e-password",
+    },
+  });
   expect(user.ok()).toBeTruthy();
   const userID = (await user.json()).id as number;
 

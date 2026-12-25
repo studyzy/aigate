@@ -53,7 +53,6 @@ describe("UsersPage", () => {
         has_password: true,
         role: "user",
         group_id: 1,
-        api_token_prefix: "sk-test",
         enabled: true,
         token_quota_rules: "",
         rpm_limit: 0,
@@ -69,7 +68,6 @@ describe("UsersPage", () => {
         has_password: false,
         role: "admin",
         group_id: 0,
-        api_token_prefix: "sk-admin",
         enabled: true,
         token_quota_rules: "",
         rpm_limit: 0,
@@ -85,7 +83,6 @@ describe("UsersPage", () => {
         has_password: false,
         role: "admin",
         group_id: 0,
-        api_token_prefix: "sk-off",
         enabled: false,
         token_quota_rules: "",
         rpm_limit: 0,
@@ -115,6 +112,14 @@ describe("UsersPage", () => {
 
     const link = await screen.findByRole("link", { name: "alice" });
     expect(link.getAttribute("href")).toBe("/users/7");
+  });
+
+  it("does not expose token prefixes or rotate controls", async () => {
+    renderPage();
+
+    await screen.findByRole("link", { name: "alice" });
+    expect(screen.queryByRole("columnheader", { name: "Token prefix" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rotate" })).toBeNull();
   });
 
   it("disables delete for the last enabled admin only", async () => {

@@ -47,11 +47,11 @@ func newAuditTestStore(t *testing.T) *model.Store {
 // seedAuditAdmin 写入一个启用的管理员用户，返回其 ID 与明文 token。
 func seedAuditAdmin(t *testing.T, store *model.Store) (uint, string) {
 	t.Helper()
-	plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	plain, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
 	if err != nil {
 		t.Fatalf("generate admin token: %v", err)
 	}
-	u := &model.User{Username: "root", Role: model.RoleAdmin, APITokenHash: hash, APITokenPrefix: prefix, Enabled: true}
+	u := &model.User{Username: "root", Role: model.RoleAdmin, APITokenHash: hash, Enabled: true}
 	if err := store.CreateUser(context.Background(), u); err != nil {
 		t.Fatalf("create admin user: %v", err)
 	}

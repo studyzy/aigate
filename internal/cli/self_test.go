@@ -75,7 +75,7 @@ func recvSelfRecorded(t *testing.T, ch <-chan selfRecorded) selfRecorded {
 	}
 }
 
-// TestSelfCommands 逐字覆盖 15 条 self 用户面命令：经 cli.Run + httptest 断言
+// TestSelfCommands 逐字覆盖 17 条 self 用户面命令：经 cli.Run + httptest 断言
 // 真实 method / path / query / body / Content-Type / Authorization，全部走
 // PlaneUser（Bearer usr-test-token），并校验退出码 0、stdout 原样、stderr 为空。
 func TestSelfCommands(t *testing.T) {
@@ -125,6 +125,20 @@ func TestSelfCommands(t *testing.T) {
 			wantPath:   "/api/user/password",
 			wantQuery:  "",
 			wantBody:   passwordBody,
+		},
+		{
+			name:       "self token get",
+			args:       []string{"self", "token", "get"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/token",
+			wantQuery:  "",
+		},
+		{
+			name:       "self token rotate",
+			args:       []string{"self", "token", "rotate"},
+			wantMethod: http.MethodPost,
+			wantPath:   "/api/user/token",
+			wantQuery:  "",
 		},
 		{
 			name:       "self usage summary",
@@ -445,13 +459,13 @@ func TestSelfHelpLadder(t *testing.T) {
 		t.Errorf("顶层 help 未列出 self 资源:\n%s", got0.stdout)
 	}
 
-	// 层级 1：aigatectl self --help 列出 me / quota / models / projects / password / usage / keys。
+	// 层级 1：aigatectl self --help 列出 me / quota / models / password / projects / usage / keys / token。
 	got1 := runCLI(t, "self", "--help")
 	assertExit0(t, got1)
 	if !strings.Contains(got1.stdout, "Commands:") {
 		t.Errorf("层级 1 help 未列出命令表头:\n%s", got1.stdout)
 	}
-	assertHelpLines(t, got1.stdout, "me", "quota", "models", "projects", "password", "usage", "keys")
+	assertHelpLines(t, got1.stdout, "me", "quota", "models", "projects", "password", "usage", "keys", "token")
 
 	// 层级 2：aigatectl self usage --help 列出 summary / logs / by-model。
 	gotUsage := runCLI(t, "self", "usage", "--help")
@@ -462,4 +476,9 @@ func TestSelfHelpLadder(t *testing.T) {
 	gotKeys := runCLI(t, "self", "keys", "--help")
 	assertExit0(t, gotKeys)
 	assertHelpLines(t, gotKeys.stdout, "list", "get", "create", "update", "delete", "rotate", "usage")
+
+	// 层级 2：aigatectl self token --help 列出 2 个子动作。
+	gotToken := runCLI(t, "self", "token", "--help")
+	assertExit0(t, gotToken)
+	assertHelpLines(t, gotToken.stdout, "get", "rotate")
 }

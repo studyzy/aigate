@@ -92,8 +92,7 @@ func TestSoftDeleteJoin_KeyBindingsExcludeDeletedRows(t *testing.T) {
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 
-	owner := &User{Username: "soft-del-join-owner", APITokenHash: "h-soft-del-join",
-		APITokenPrefix: "p"}
+	owner := &User{Username: "soft-del-join-owner", APITokenHash: "h-soft-del-join"}
 	if err := store.CreateUser(ctx, owner); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}

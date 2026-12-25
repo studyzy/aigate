@@ -596,3 +596,18 @@ mysql -u... -p dbname < sql/20261225-project-admin-rbac.sql # user_project_admin
 
 脚本仅包含 `CREATE TABLE IF NOT EXISTS`，可安全重复执行；不会改写存量行。SQLite 由
 AutoMigrate 在启动时补齐该表，旧二进制会忽略它。
+### 用户访问 token 自助管理 schema 升级（仅 MySQL）
+
+访问 token 自助管理移除 `users.api_token_prefix` 列，并把 `api_token_hash` 上的唯一索引
+`uk_users_api_token_hash` 替换为普通索引 `idx_users_api_token_hash`（未生成 token 的用户
+哈希为空串，唯一索引会让多个这样的用户冲突）。**MySQL 请先停旧版本二进制，执行
+`sql/20261225-user-access-token.sql`，再启动新版本**：
+
+```bash
+mysql -u... -p dbname < sql/20261225-user-access-token.sql # 删除 api_token_prefix 列，唯一索引改为普通索引
+```
+
+`ALTER TABLE` 仅用于升级且不可重复执行（第二次执行会以 `Can't DROP ... check that
+column/key exists` 失败，这是刻意的）。存量 `api_token_hash` 保留，已签发的 token 继续有效。
+旧二进制依赖被删除的列与唯一索引，不能运行在迁移后的 schema 上。SQLite 由 AutoMigrate 在
+启动时补齐；用更新后的 `sql/init.sql` 全新安装的实例已包含新 schema，不得执行该脚本。

@@ -80,8 +80,8 @@ test("guides an empty install to a working key", async ({ page, request }) => {
   await page.getByLabel("Login email").fill("e2e-user@example.com");
   await page.getByLabel("Password").fill("e2e-user-password");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByTestId("token-value")).toBeVisible();
-  await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("dialog", { name: "New user" })).toHaveCount(0);
+  await expect(page.getByRole("row").filter({ hasText: "e2e-user" })).toBeVisible();
 
   // 密钥只绑定下游名（可见性）：没有 primary/fallback 角色，也没有绑定级密钥。
   await page.getByRole("link", { name: "Keys" }).click();

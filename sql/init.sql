@@ -19,9 +19,8 @@ CREATE TABLE IF NOT EXISTS `users` (
     `tpm_limit`            INT         NOT NULL DEFAULT 0,
     `max_parallel_requests` INT        NOT NULL DEFAULT 0,
     -- allowed_model_ids: per-member allowed downstream service model IDs (JSON array; '' = no extra restriction)
-    `allowed_model_ids`    TEXT        NOT NULL DEFAULT '',
+    `allowed_model_ids`    TEXT        NOT NULL,
     `api_token_hash`   VARCHAR(64)     NOT NULL DEFAULT '',
-    `api_token_prefix` VARCHAR(32)     NOT NULL DEFAULT '',
     -- email: login identifier (unique across active users; NULL = not configured)
     `email`            VARCHAR(255)    NULL     DEFAULT NULL,
     `password_hash`    VARCHAR(255)    NOT NULL DEFAULT '',
@@ -34,7 +33,7 @@ CREATE TABLE IF NOT EXISTS `users` (
     `created_at`       DATETIME(3)     NOT NULL,
     `updated_at`       DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_users_api_token_hash` (`api_token_hash`, `deleted_at`),
+    KEY `idx_users_api_token_hash` (`api_token_hash`),
     UNIQUE KEY `uk_users_email` (`email`, `deleted_at`),
     UNIQUE KEY `uk_users_active_username` (`active_username_key`),
     KEY `idx_users_group_id` (`group_id`)
@@ -365,12 +364,12 @@ CREATE TABLE IF NOT EXISTS `user_groups` (
     `tpm_limit`            INT          NOT NULL DEFAULT 0,
     `max_parallel_requests` INT         NOT NULL DEFAULT 0,
     -- allowed_model_ids: allowed downstream service model IDs assigned to this group (JSON array; '' = no extra restriction)
-    `allowed_model_ids`     TEXT         NOT NULL DEFAULT '',
+    `allowed_model_ids`     TEXT         NOT NULL,
     -- allowed_model_ids_cap: system-admin ceiling for allowed models (JSON array; '' = no ceiling)
-    `allowed_model_ids_cap` TEXT         NOT NULL DEFAULT '',
+    `allowed_model_ids_cap` TEXT         NOT NULL,
     -- member_token_quota_cap / shared_token_quota_cap: hard ceiling rules for member and shared budgets (quota rules JSON; '' = no ceiling)
-    `member_token_quota_cap` TEXT        NOT NULL DEFAULT '',
-    `shared_token_quota_cap` TEXT        NOT NULL DEFAULT '',
+    `member_token_quota_cap` TEXT        NOT NULL,
+    `shared_token_quota_cap` TEXT        NOT NULL,
     -- rpm_limit_cap / tpm_limit_cap / max_parallel_requests_cap: system-admin ceilings; 0 = no ceiling
     `rpm_limit_cap`         INT          NOT NULL DEFAULT 0,
     `tpm_limit_cap`         INT          NOT NULL DEFAULT 0,
