@@ -365,9 +365,10 @@ type UsageFilter struct {
 	// ProviderModelID 按上游模型过滤；ServiceModelID 按下游对外模型过滤。
 	ProviderModelID uint
 	ServiceModelID  uint
-	// QuotaCounted 为 true 时只返回计入配额（count_toward_quota = true）的明细。
-	// 仅 ListUsageLogs 与 QueryUserUsageBreakdown 读取；不要放进公共 applyUsageFilter，
-	// 因为 daily_usage_summaries 没有该列，且既有聚合口径不应被改变。
+	// QuotaCounted 为 true 时 ListUsageLogs 只返回计入配额（count_toward_quota = true）的明细。
+	// 该字段只由 ListUsageLogs 读取，不要放进公共 applyUsageFilter：
+	// daily_usage_summaries 没有该列，且既有聚合口径不应被改变。
+	// QueryUserUsageBreakdown 固定只统计计入配额的明细，不依赖本字段取值（显式追加条件）。
 	QuotaCounted bool
 }
 
@@ -513,7 +514,8 @@ func (s *Store) QueryUserUsageBreakdown(ctx context.Context, f UsageFilter, grou
 	default:
 		return UserUsageBreakdown{}, fmt.Errorf("invalid usage breakdown group_by %q", groupBy)
 	}
-	// 个人看板口径固定只统计计入配额的明细。
+	// 个人看板口径固定只统计计入配额的明细：显式追加过滤条件，同时置位本字段保持语义一致
+	// （applyUsageFilter 不读取 QuotaCounted，不会因此重复过滤）。
 	f.QuotaCounted = true
 	const sumSelect = "COUNT(*) AS request_count, " +
 		"COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, " +

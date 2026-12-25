@@ -36,7 +36,7 @@ func seedLog(t *testing.T, store *model.Store, e model.LLMUsageLog) uint {
 }
 
 // breakdownSeed 是个人看板聚合查询测试的共享夹具：
-// L1/L2/L3 为命中行，另含三类应被排除的行（他人 / 显式不计配额 / 区间前一日）。
+// L1/L2/L3 为命中行，另含四类应被排除的行（他人 / 显式不计配额 / 区间前一日 / 区间后一日）。
 type breakdownSeed struct {
 	store      *model.Store
 	day1       time.Time
@@ -87,6 +87,11 @@ func newBreakdownSeed(t *testing.T) *breakdownSeed {
 	seedLog(t, store, model.LLMUsageLog{
 		UserID: 7, APIKeyID: 1, ServiceModelID: 10, Agent: "codex",
 		CostPlatformNanos: 999, CreatedAt: day1.AddDate(0, 0, -1).Add(12 * time.Hour),
+	})
+	// 排除项 4：区间后一日（EndDate 含当日的上界哨兵）。
+	seedLog(t, store, model.LLMUsageLog{
+		UserID: 7, APIKeyID: 1, ServiceModelID: 10, Agent: "codex",
+		CostPlatformNanos: 999, CreatedAt: day2.AddDate(0, 0, 1).Add(12 * time.Hour),
 	})
 	return seed
 }
@@ -192,6 +197,121 @@ func TestQueryUserUsageBreakdown(t *testing.T) {
 			{ServiceModelID: 20, RequestCount: 1, PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30, CostPlatformNanos: 100},
 		}
 		assertBreakdown(t, got, wantRows, baseTotals)
+	})
+
+	t.Run("equal cost sorts by dimension ascending", func(t *testing.T) {
+		store := newTestStore(t)
+		day1, err := model.ParseDateLabel("2026-01-01")
+		if err != nil {
+			t.Fatalf("parse date: %v", err)
+		}
+		day2 := day1.AddDate(0, 0, 1)
+		created := day1.Add(12 * time.Hour)
+
+		// 一条更高费用的主序行 + 三条费用并列行（维度值彼此不同）；
+		// 主序行的维度值取最大，若费用 DESC 丢失、仅按维度升序排序，其位置会不同。
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 7, APIKeyID: 50, ServiceModelID: 60, Agent: "zeta-prime",
+			TotalTokens: 4, CostPlatformNanos: 500, CreatedAt: created,
+		})
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 7, APIKeyID: 20, ServiceModelID: 30, Agent: "zeta",
+			TotalTokens: 1, CostPlatformNanos: 100, CreatedAt: created,
+		})
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 7, APIKeyID: 10, ServiceModelID: 20, Agent: "alpha",
+			TotalTokens: 2, CostPlatformNanos: 100, CreatedAt: created,
+		})
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 7, APIKeyID: 15, ServiceModelID: 25, Agent: "mid",
+			TotalTokens: 3, CostPlatformNanos: 100, CreatedAt: created,
+		})
+
+		filter := model.UsageFilter{UserID: 7, StartDate: &day1, EndDate: &day2}
+		totals := model.UserUsageBreakdownTotals{
+			RequestCount: 4, PromptTokens: 0, CompletionTokens: 0, TotalTokens: 10, CostPlatformNanos: 800,
+		}
+		for _, tc := range []struct {
+			groupBy  string
+			wantRows []model.UserUsageBreakdownRow
+		}{
+			{
+				groupBy: "agent",
+				wantRows: []model.UserUsageBreakdownRow{
+					{Agent: "zeta-prime", RequestCount: 1, TotalTokens: 4, CostPlatformNanos: 500},
+					{Agent: "alpha", RequestCount: 1, TotalTokens: 2, CostPlatformNanos: 100},
+					{Agent: "mid", RequestCount: 1, TotalTokens: 3, CostPlatformNanos: 100},
+					{Agent: "zeta", RequestCount: 1, TotalTokens: 1, CostPlatformNanos: 100},
+				},
+			},
+			{
+				groupBy: "key",
+				wantRows: []model.UserUsageBreakdownRow{
+					{APIKeyID: 50, RequestCount: 1, TotalTokens: 4, CostPlatformNanos: 500},
+					{APIKeyID: 10, RequestCount: 1, TotalTokens: 2, CostPlatformNanos: 100},
+					{APIKeyID: 15, RequestCount: 1, TotalTokens: 3, CostPlatformNanos: 100},
+					{APIKeyID: 20, RequestCount: 1, TotalTokens: 1, CostPlatformNanos: 100},
+				},
+			},
+			{
+				groupBy: "service_model",
+				wantRows: []model.UserUsageBreakdownRow{
+					{ServiceModelID: 60, RequestCount: 1, TotalTokens: 4, CostPlatformNanos: 500},
+					{ServiceModelID: 20, RequestCount: 1, TotalTokens: 2, CostPlatformNanos: 100},
+					{ServiceModelID: 25, RequestCount: 1, TotalTokens: 3, CostPlatformNanos: 100},
+					{ServiceModelID: 30, RequestCount: 1, TotalTokens: 1, CostPlatformNanos: 100},
+				},
+			},
+		} {
+			t.Run(tc.groupBy, func(t *testing.T) {
+				got, err := store.QueryUserUsageBreakdown(testCtx(), filter, tc.groupBy)
+				if err != nil {
+					t.Fatalf("QueryUserUsageBreakdown(%s): %v", tc.groupBy, err)
+				}
+				assertBreakdown(t, got, tc.wantRows, totals)
+			})
+		}
+	})
+
+	t.Run("date range includes both endpoint days", func(t *testing.T) {
+		store := newTestStore(t)
+		day1, err := model.ParseDateLabel("2026-01-01")
+		if err != nil {
+			t.Fatalf("parse date: %v", err)
+		}
+		day2 := day1.AddDate(0, 0, 1)
+
+		// 区间内：起始日 00:00 整点、结束日 23:59:59（含首含尾）。
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 7, Agent: "start-day", TotalTokens: 1, CostPlatformNanos: 10, CreatedAt: day1,
+		})
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 7, Agent: "end-day", TotalTokens: 2, CostPlatformNanos: 20,
+			CreatedAt: day2.Add(23*time.Hour + 59*time.Minute + 59*time.Second),
+		})
+		// 区间外：起始日前一秒、结束日次日 00:00 整点。
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 7, Agent: "before-start", TotalTokens: 4, CostPlatformNanos: 40,
+			CreatedAt: day1.Add(-time.Second),
+		})
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 7, Agent: "after-end", TotalTokens: 8, CostPlatformNanos: 80,
+			CreatedAt: day2.AddDate(0, 0, 1),
+		})
+
+		filter := model.UsageFilter{UserID: 7, StartDate: &day1, EndDate: &day2}
+		got, err := store.QueryUserUsageBreakdown(testCtx(), filter, "agent")
+		if err != nil {
+			t.Fatalf("QueryUserUsageBreakdown(agent): %v", err)
+		}
+		wantRows := []model.UserUsageBreakdownRow{
+			{Agent: "end-day", RequestCount: 1, PromptTokens: 0, CompletionTokens: 0, TotalTokens: 2, CostPlatformNanos: 20},
+			{Agent: "start-day", RequestCount: 1, PromptTokens: 0, CompletionTokens: 0, TotalTokens: 1, CostPlatformNanos: 10},
+		}
+		wantTotals := model.UserUsageBreakdownTotals{
+			RequestCount: 2, PromptTokens: 0, CompletionTokens: 0, TotalTokens: 3, CostPlatformNanos: 30,
+		}
+		assertBreakdown(t, got, wantRows, wantTotals)
 	})
 
 	t.Run("no data returns empty rows", func(t *testing.T) {
