@@ -365,6 +365,10 @@ type UsageFilter struct {
 	// ProviderModelID 按上游模型过滤；ServiceModelID 按下游对外模型过滤。
 	ProviderModelID uint
 	ServiceModelID  uint
+	// QuotaCounted 为 true 时只返回计入配额（count_toward_quota = true）的明细。
+	// 仅 ListUsageLogs 与 QueryUserUsageBreakdown 读取；不要放进公共 applyUsageFilter，
+	// 因为 daily_usage_summaries 没有该列，且既有聚合口径不应被改变。
+	QuotaCounted bool
 }
 
 // UsageSummaryRow 聚合行（按 groupBy 填充对应维度字段）。
@@ -439,6 +443,9 @@ func (s *Store) QueryUsageSummary(ctx context.Context, f UsageFilter, groupBy st
 // ListUsageLogs 分页查询用量明细（按时间倒序）。
 func (s *Store) ListUsageLogs(ctx context.Context, f UsageFilter, page, pageSize int) ([]LLMUsageLog, int64, error) {
 	base := s.applyUsageFilter(s.db.WithContext(ctx).Model(&LLMUsageLog{}), f, "created_at")
+	if f.QuotaCounted {
+		base = base.Where("count_toward_quota = ?", true)
+	}
 	var total int64
 	if err := base.Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("count usage logs: %w", err)
@@ -455,6 +462,84 @@ func (s *Store) ListUsageLogs(ctx context.Context, f UsageFilter, page, pageSize
 		return nil, 0, fmt.Errorf("list usage logs: %w", err)
 	}
 	return logs, total, nil
+}
+
+// 个人看板维度常量（不是查询参数解析器的既有 GroupBy 集合）。
+const (
+	UsageBreakdownAgent        = "agent"
+	UsageBreakdownKey          = "key"
+	UsageBreakdownServiceModel = "service_model"
+)
+
+// UserUsageBreakdownRow 是按个人看板维度聚合的一行；只填充所选维度字段。
+type UserUsageBreakdownRow struct {
+	Agent             string
+	APIKeyID          uint
+	ServiceModelID    uint
+	RequestCount      int64
+	PromptTokens      int64
+	CompletionTokens  int64
+	TotalTokens       int64
+	CostPlatformNanos int64
+}
+
+// UserUsageBreakdownTotals 是个人看板聚合的合计。
+type UserUsageBreakdownTotals struct {
+	RequestCount      int64
+	PromptTokens      int64
+	CompletionTokens  int64
+	TotalTokens       int64
+	CostPlatformNanos int64
+}
+
+// UserUsageBreakdown 是个人看板维度聚合结果：Rows 无数据时为空切片。
+type UserUsageBreakdown struct {
+	Rows   []UserUsageBreakdownRow
+	Totals UserUsageBreakdownTotals
+}
+
+// QueryUserUsageBreakdown 聚合 llm_usage_logs 中计入配额的明细：
+// 强制 count_toward_quota = true；groupBy 只接受 agent/key/service_model。
+// 排序：SUM(cost_platform_nanos) DESC, <维度列> ASC；Rows 无数据时为空切片。
+func (s *Store) QueryUserUsageBreakdown(ctx context.Context, f UsageFilter, groupBy string) (UserUsageBreakdown, error) {
+	var dimCol string
+	switch groupBy {
+	case UsageBreakdownAgent:
+		dimCol = "agent"
+	case UsageBreakdownKey:
+		dimCol = "api_key_id"
+	case UsageBreakdownServiceModel:
+		dimCol = "service_model_id"
+	default:
+		return UserUsageBreakdown{}, fmt.Errorf("invalid usage breakdown group_by %q", groupBy)
+	}
+	// 个人看板口径固定只统计计入配额的明细。
+	f.QuotaCounted = true
+	const sumSelect = "COUNT(*) AS request_count, " +
+		"COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, " +
+		"COALESCE(SUM(completion_tokens), 0) AS completion_tokens, " +
+		"COALESCE(SUM(total_tokens), 0) AS total_tokens, " +
+		"COALESCE(SUM(cost_platform_nanos), 0) AS cost_platform_nanos"
+
+	var result UserUsageBreakdown
+	rowsQuery := s.applyUsageFilter(s.db.WithContext(ctx).Model(&LLMUsageLog{}), f, "created_at").
+		Where("count_toward_quota = ?", true)
+	err := rowsQuery.Select(sumSelect + ", " + dimCol + " AS " + dimCol).
+		Group(dimCol).
+		Order("SUM(cost_platform_nanos) DESC, " + dimCol + " ASC").
+		Scan(&result.Rows).Error
+	if err != nil {
+		return UserUsageBreakdown{}, fmt.Errorf("query user usage breakdown by %s: %w", groupBy, err)
+	}
+	totalQuery := s.applyUsageFilter(s.db.WithContext(ctx).Model(&LLMUsageLog{}), f, "created_at").
+		Where("count_toward_quota = ?", true)
+	if err := totalQuery.Select(sumSelect).Scan(&result.Totals).Error; err != nil {
+		return UserUsageBreakdown{}, fmt.Errorf("query user usage breakdown by %s: %w", groupBy, err)
+	}
+	if result.Rows == nil {
+		result.Rows = []UserUsageBreakdownRow{}
+	}
+	return result, nil
 }
 
 // ListUsageLogsInWindow 查询时间窗口内的用量明细，供请求日志列表按时间补齐 token、费用与服务商。
