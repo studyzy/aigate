@@ -176,6 +176,9 @@ type importRun struct {
 	ctx    context.Context
 	store  *model.Store
 	dryRun bool
+	// quotaUnit 是本次导入开始时的全局预算计量单位（已按缺省回退 token），
+	// 导入的分组规则统一按该单位校验。
+	quotaUnit string
 
 	summary importSummary
 	details []importDetail
@@ -321,10 +324,15 @@ func importAuditCreatedRefs(details []importDetail) ([]string, bool) {
 // newImportRun 预载既有实体的幂等键（分组名 / 用户名 / 凭据名 / provider+model_id /
 // name_key / 关联边幂等键 / token 哈希）。
 func newImportRun(ctx context.Context, store *model.Store, dryRun bool) (*importRun, error) {
+	quotaUnit, err := currentQuotaUnit(ctx, store)
+	if err != nil {
+		return nil, err
+	}
 	run := &importRun{
 		ctx:                  ctx,
 		store:                store,
 		dryRun:               dryRun,
+		quotaUnit:            quotaUnit,
 		groupIDs:             map[string]uint{},
 		userIDs:              map[string]uint{},
 		credentialIDs:        map[string]uint{},
@@ -435,7 +443,7 @@ func (r *importRun) importGroups(items []importGroup) {
 			r.record(importKindGroup, name, importActionSkipped, "group already exists")
 			continue
 		}
-		rules, err := normalizeGroupRules(item.TokenQuotaRules)
+		rules, err := normalizeGroupRules(item.TokenQuotaRules, r.quotaUnit)
 		if err != nil {
 			r.record(importKindGroup, name, importActionError, err.Error())
 			continue

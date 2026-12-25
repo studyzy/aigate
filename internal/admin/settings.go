@@ -14,6 +14,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -76,8 +77,18 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			return
 		}
 		fields := make(map[string]any)
+		// 规则字段按当前全局预算单位校验；仅在请求携带规则字段时读取当前单位。
+		var unit string
+		if req.DefaultTokenQuotaRules != nil || req.GlobalTokenQuotaRules != nil {
+			currentUnit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			unit = currentUnit
+		}
 		if req.DefaultTokenQuotaRules != nil {
-			normalized, err := normalizeRulesJSON("default_token_quota_rules", *req.DefaultTokenQuotaRules)
+			normalized, err := normalizeRulesJSON("default_token_quota_rules", *req.DefaultTokenQuotaRules, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -85,7 +96,7 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			fields["default_token_quota_rules"] = normalized
 		}
 		if req.GlobalTokenQuotaRules != nil {
-			normalized, err := normalizeRulesJSON("global_token_quota_rules", *req.GlobalTokenQuotaRules)
+			normalized, err := normalizeRulesJSON("global_token_quota_rules", *req.GlobalTokenQuotaRules, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -175,8 +186,9 @@ func toSettingsResponse(st *model.Setting) settingsResponse {
 // normalizeRulesJSON 校验并规范化配额规则文本。
 //
 // 入参必须是非空的 JSON 数组文本（拒绝空串、null 与非数组），并通过 quota.NormalizeRules
-// 完成规则级校验（重复 mode、limit<-1、end<=start、custom start 自动填充）与规范化序列化。
-func normalizeRulesJSON(name, raw string) (string, error) {
+// 完成规则级校验（重复 mode、limit<-1、end<=start、custom start 自动填充）与规范化序列化；
+// 同时要求每条规则的有效计量单位与全局预算单位 unit 一致。
+func normalizeRulesJSON(name, raw, unit string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", fmt.Errorf("%s must not be empty (use [] for explicit unlimited)", name)
@@ -185,11 +197,23 @@ func normalizeRulesJSON(name, raw string) (string, error) {
 	if err := json.Unmarshal([]byte(trimmed), &arr); err != nil || arr == nil {
 		return "", fmt.Errorf("%s must be a valid JSON array", name)
 	}
-	normalized, err := quota.NormalizeRules(trimmed)
+	normalized, err := quota.NormalizeRulesForUnit(trimmed, unit)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	return normalized, nil
+}
+
+// currentQuotaUnit 读取当前全局预算计量单位；存量空值按缺省 token 处理。
+func currentQuotaUnit(ctx context.Context, store *model.Store) (string, error) {
+	st, err := store.GetSettings(ctx)
+	if err != nil {
+		return "", err
+	}
+	if st.QuotaUnit == "" {
+		return model.QuotaUnitToken, nil
+	}
+	return st.QuotaUnit, nil
 }
 
 // settingsAuditChanges 逐字段比较更新前后的全局设置，只记录实际变化项。

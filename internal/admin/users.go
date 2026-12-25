@@ -109,7 +109,12 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 		}
 		rules := ""
 		if req.TokenQuotaRules != nil {
-			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -311,7 +316,12 @@ func handleUpdateUser(store *model.Store) http.HandlerFunc {
 			fields["enabled"] = *req.Enabled
 		}
 		if req.TokenQuotaRules != nil {
-			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
