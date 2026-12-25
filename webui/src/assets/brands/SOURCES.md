@@ -58,7 +58,13 @@
 | longcat | longcat.svg | longcat | https://asvg.app/assets/svg/longcat/longcat-symbol-color.svg |
 | xiaomi | xiaomi.svg | xiaomi | https://asvg.app/assets/svg/xiaomi/xiaomi-symbol-color.svg |
 | xiaomi-mimo | xiaomi-mimo.svg | xiaomi-mimo | https://asvg.app/assets/svg/xiaomi-mimo/xiaomi-mimo-symbol-monochrome.svg |
+| groq | groq.svg | Groq | https://groq.com/ （品牌官方 Logo） |
+| togetherai | togetherai.svg | Together AI | https://www.together.ai/ （品牌官方 Logo） |
+| fireworks | fireworks.svg | Fireworks AI | https://fireworks.ai/ （品牌官方 Logo） |
+| openrouter | openrouter.svg | OpenRouter | https://openrouter.ai/ （品牌官方 Logo） |
 
 `generic-agent.svg` 与 `generic-model.svg` 为本项目自绘的通用占位图标，不是品牌素材。
 
 `omp.svg` 取自 omp 官方站点 favicon，与 [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi) 仓库 `packages/collab-web/public/favicon.svg` 内容完全一致（MIT 许可），文件原样入仓。
+
+`groq.svg`、`togetherai.svg`、`fireworks.svg`、`openrouter.svg` 取自各品牌官网公开的官方 Logo SVG，原样入仓、未修改文件内容；品牌名称与图形归各权利人所有。

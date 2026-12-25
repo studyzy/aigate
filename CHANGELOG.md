@@ -44,6 +44,10 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
 
 ### Added
 
+- **Provider logos in the WebUI.** Provider rows on `/ui/providers` show the brand logo of
+  recognized vendors instead of the two-letter initials tile; unrecognized names keep the
+  initials fallback. Four official brand SVGs (Groq, Together AI, Fireworks AI, OpenRouter)
+  join the brand icon set so every built-in catalog provider resolves to an icon.
 - **Notification center and email notifications.** A new `notifications` table stores in-site
   notifications per recipient; users read only their own through `GET /api/user/notifications`
   (`status=all|unread`, `page`, `page_size`), mark one as read with

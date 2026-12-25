@@ -49,6 +49,10 @@ import iconKling from "@/assets/brands/kling.svg";
 import iconLongcat from "@/assets/brands/longcat.svg";
 import iconXiaomi from "@/assets/brands/xiaomi.svg";
 import iconXiaomiMimo from "@/assets/brands/xiaomi-mimo.svg";
+import iconGroq from "@/assets/brands/groq.svg";
+import iconTogetherai from "@/assets/brands/togetherai.svg";
+import iconFireworks from "@/assets/brands/fireworks.svg";
+import iconOpenrouter from "@/assets/brands/openrouter.svg";
 import iconGenericAgent from "@/assets/brands/generic-agent.svg";
 import iconGenericModel from "@/assets/brands/generic-model.svg";
 
@@ -115,6 +119,10 @@ const icons: Record<string, BrandIcon> = {
   "longcat": { key: "longcat", src: iconLongcat },
   "xiaomi": { key: "xiaomi", src: iconXiaomi },
   "xiaomi-mimo": { key: "xiaomi-mimo", src: iconXiaomiMimo },
+  "groq": { key: "groq", src: iconGroq },
+  "togetherai": { key: "togetherai", src: iconTogetherai },
+  "fireworks": { key: "fireworks", src: iconFireworks },
+  "openrouter": { key: "openrouter", src: iconOpenrouter },
   "generic-agent": { key: "generic-agent", src: iconGenericAgent },
   "generic-model": { key: "generic-model", src: iconGenericModel },
 };
@@ -202,6 +210,10 @@ const providerRules: Array<[RegExp, string]> = [
   [/xiaomi/, "xiaomi"],
   [/microsoft|azure/, "microsoft-copilot"],
   [/perplexity/, "perplexity"],
+  [/groq/, "groq"],
+  [/together/, "togetherai"],
+  [/fireworks/, "fireworks"],
+  [/openrouter/, "openrouter"],
 ];
 
 function iconOr(key: string, fallback: BrandIcon): BrandIcon {
@@ -234,4 +246,14 @@ export function resolveModelIcon(identity: ModelIconIdentity | null | undefined)
     }
   }
   return fallback;
+}
+
+/** resolveProviderIcon 按供应商名匹配品牌图标；未识别的供应商返回 null，由调用方回退文字底片。 */
+export function resolveProviderIcon(provider: string | null | undefined): BrandIcon | null {
+  const text = lower(provider);
+  if (!text) return null;
+  for (const [pattern, key] of providerRules) {
+    if (pattern.test(text)) return icons[key] ?? null;
+  }
+  return null;
 }
