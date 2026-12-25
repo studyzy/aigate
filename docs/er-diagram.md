@@ -1,6 +1,6 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（40 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（41 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
 > 软删除：16 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。`ai_model` 的活跃下游 `name_key` 另由生成列 `active_name_key` 的唯一索引约束（非活跃行与 up 行为 `NULL`）。
 
@@ -17,6 +17,7 @@ erDiagram
     users ||--o{ api_keys : "创建"
     users ||--o{ user_sessions : "登录会话"
     users ||--o{ response_states : "归属"
+    users ||--o{ notifications : "站内通知"
     api_keys ||--o{ response_states : "归属"
     api_keys ||--o{ api_key_service_models : "授权下游模型"
     api_keys ||--o{ api_key_mcp_servers : "授权MCP服务器"
@@ -86,6 +87,21 @@ erDiagram
         varchar csrf_token "CSRF校验令牌"
         datetime expires_at "过期时间"
         datetime created_at "创建时间"
+    }
+
+    notifications {
+        bigint id "主键"
+        bigint user_id "收件用户ID"
+        varchar type "通知类型"
+        varchar title "标题"
+        text body "正文(纯文本，≤32KiB)"
+        varchar link "站内跳转链接"
+        datetime read_at "已读时间(空=未读)"
+        varchar email_status "邮件状态(pending/sent/failed/skipped)"
+        varchar email_error "最近邮件错误(≤500字符)"
+        int email_attempts "邮件尝试次数"
+        datetime created_at "创建时间"
+        datetime updated_at "更新时间"
     }
 
     api_keys {
@@ -682,6 +698,13 @@ erDiagram
         int user_key_limit "单用户密钥数上限"
         varchar platform_currency "平台结算币种"
         boolean auto_service_model_backfill_v1 "服务模型回填开关"
+        varchar smtp_host "SMTP主机(空=未配置)"
+        int smtp_port "SMTP端口"
+        varchar smtp_username "SMTP用户名"
+        varchar smtp_password "SMTP密码(密文，只写)"
+        varchar smtp_from "发件人地址"
+        varchar smtp_security "SMTP加密方式(none/starttls/tls)"
+        varchar public_base_url "站点访问地址(邮件链接前缀)"
         datetime updated_at "更新时间"
     }
 ```
