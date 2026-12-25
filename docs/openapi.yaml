@@ -3975,7 +3975,8 @@ paths:
           in: query
           required: false
           description: |
-            智能体精确过滤（来自请求 User-Agent 的归一化标识，如 `codex`、`dsh`）。
+            智能体精确过滤（按当前 `settings.agent_ua_rules` 规则解析请求完整 User-Agent
+            得到的规范名，如 `codex`、`dsh`）。
             仅允许与 `group_by=agent` 或 `group_by=date` 组合（均可再带 `endpoint`），
             且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用；其他组合返回 400。
             参数出现即过滤：`agent=` 匹配无法识别（空串）的流量。
@@ -4177,7 +4178,10 @@ paths:
     get:
       tags: [admin]
       summary: 读取全局设置
-      description: 首次访问时创建默认行（`"[]"`、`"[]"`、`site`，限流字段默认 `0`）。
+      description: |
+        服务启动时写入 `agent_ua_rules` 的初始规则（旧内置识别规则，9 条）；首次访问时创建
+        默认行（`"[]"`、`"[]"`、`site`，限流字段默认 `0`）。尚未初始化时 `agent_ua_rules`
+        以 `[]` 返回。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4197,6 +4201,11 @@ paths:
     put:
       tags: [admin]
       summary: 局部更新全局设置
+      description: |
+        省略字段保持不变。`agent_ua_rules` 省略不变、`[]` 清空、数组整体替换并保留顺序；
+        规则非法返回 400 且不落库。保存成功后当前实例立即生效，其他实例在 30 秒内收敛
+        （若设置已保存但当前实例重载规则失败则返回 500，文案为
+        `settings saved, but this instance failed to reload user-agent rules: …`）。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4899,9 +4908,10 @@ paths:
       summary: 创建 Agent 提示词策略
       description: |
         `config` 必填，按 `DisallowUnknownFields` 严格校验并规范化后落库（缺省 `system.mode`
-        归一化为 `keep`）。`agent` 省略或空串表示全局默认策略；`enabled` 省略按 `true`
-        处理。同一 `agent` 的活动策略唯一，重复（含全局默认）返回 400。写成功后当前实例
-        同步 Reload 快照，失败返回 500（数据已落库），文案为
+        归一化为 `keep`）。`agent` 省略或空串表示全局默认策略；非空时须为规范名（小写、
+        仅 RFC 9110 产品 token 字符、不超过 64 字节），不要求能被某条规则解析；`enabled`
+        省略按 `true` 处理。同一 `agent` 的活动策略唯一，重复（含全局默认）返回 400。
+        写成功后当前实例同步 Reload 快照，失败返回 500（数据已落库），文案为
         `agent context policy saved, but this instance failed to reload: …`。
       security:
         - bearerAuth: []
@@ -4966,8 +4976,8 @@ paths:
       description: |
         局部更新：省略字段保持不变，`enabled: false` 等显式零值会生效。`config` 出现时
         整体替换配置（传 `{}` 会归一化为只含 `keep` 的配置），并按创建时的规则严格校验。
-        `agent` 改为已有活动策略的标识时返回 400。写成功后当前实例同步 Reload 快照，
-        失败返回 500（数据已落库），文案同创建接口。
+        非空 `agent` 须为规范名；改为已有活动策略的标识时返回 400。写成功后当前实例同步
+        Reload 快照，失败返回 500（数据已落库），文案同创建接口。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -5733,9 +5743,9 @@ components:
       required: false
       description: |
         聚合维度，缺省 `date`。与 `usage/summary` 的 `GroupBy` 独立，额外支持
-        `endpoint`、`agent` 与 `status_code`。`agent` 按请求 User-Agent 归一化出的
-        客户端智能体聚合；`group_by=date` 可与 `agent` 过滤组合，得到单个智能体的
-        按日走势。
+        `endpoint`、`agent` 与 `status_code`。`agent` 按当前 `settings.agent_ua_rules`
+        规则解析出的客户端智能体聚合；`group_by=date` 可与 `agent` 过滤组合，得到单个
+        智能体的按日走势。
       schema:
         type: string
         enum: [date, model, key, user, group, endpoint, agent, status_code]
@@ -9212,6 +9222,25 @@ components:
             minimum: 1
           description: 全量替换该分组的绑定；空数组清除全部绑定。每个用户必须存在且 `role=group_admin`。
 
+    AgentUARule:
+      type: object
+      description: |
+        User-Agent 规范化规则。按数组顺序匹配完整 `User-Agent`，首条产生非空名字的规则生效。
+        `name` 省略或为空时为捕获模式：`pattern` 必须恰好包含一个捕获组，捕获文本经规范名口径
+        （ASCII 小写、仅 RFC 9110 产品 token 字符、最多 64 字节）处理后生效；`name` 非空时为
+        固定名模式：`pattern` 不得包含捕获组，`pattern` 命中后直接使用该名称。
+      additionalProperties: false
+      required: [pattern]
+      properties:
+        pattern:
+          type: string
+          pattern: '\S'
+          description: 必填；Go RE2 正则，默认区分大小写（需要时在规则内写 `(?i)`）；首尾空白不裁剪
+        name:
+          type: string
+          maxLength: 64
+          description: 可选固定名；非空时必须是规范名且 `pattern` 不得有捕获组。响应中为空时省略该字段
+
     Settings:
       type: object
       properties:
@@ -9253,7 +9282,15 @@ components:
             平台结算币种（ISO 4217 三位大写，全局唯一，默认 `CNY`）。
             每笔请求的 `cost_platform_nanos` 按记账时刻的汇率折算到该币种并定死；
             改动它只影响之后的新请求，不重算历史行。
-      required: [default_token_quota_rules, global_token_quota_rules, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency]
+        agent_ua_rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentUARule'
+          description: |
+            有序 User-Agent 规范化规则（数组顺序即匹配优先级）。服务启动时若尚未初始化会写入
+            9 条初始规则（旧内置识别规则）；`[]` 表示显式清空（重启不会重新写入），
+            尚未初始化时返回 `[]`。
+      required: [default_token_quota_rules, global_token_quota_rules, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules]
 
     SettingsUpdateRequest:
       type: object
@@ -9288,6 +9325,14 @@ components:
           description: |
             平台结算币种（ISO 4217 三位，大小写不敏感，服务端归一为大写）；非法值返回 400。
             非空即必须合法，不支持用空串清除（清除会静默丢掉全部折算口径）。
+        agent_ua_rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentUARule'
+          description: |
+            可选。省略保持不变；`[]` 清空；数组整体替换并保留顺序。未知字段、非法正则、
+            空 `pattern`、捕获组数量不符、非规范固定名均返回 400 且不落库。保存成功后当前
+            实例立即生效，其他实例在 30 秒内收敛。
 
     # ------------------------------------------------------------------
     # 用量
@@ -9409,11 +9454,11 @@ components:
         agent:
           type: string
           description: |
-            从请求 User-Agent 首个产品 token 归一化出的客户端智能体标识（转小写、最多 64 字节）：
-            `codex*` 归一为 `codex`，`deepseek-harness`/`dsh` 归一为 `dsh`，
-            `CLI/… CodeBuddy/…`（顺序不限）归一为 `codebuddy-code`，`CodeBuddy`/`CodeBuddyIDE` 归一为 `codebuddy-ide`，
-            `WorkBuddy`/`CLI/… WorkBuddy/…` 归一为 `workbuddy`，其余标识原样保留；
-            User-Agent 缺失或无法解析时以及该字段出现前的历史行为空串。
+            按当前 `settings.agent_ua_rules` 规则解析请求完整 User-Agent 得到的规范名：
+            规则按配置顺序匹配，首条产生非空名字的规则生效；捕获模式取唯一捕获组的捕获文本
+            （按规范名口径：ASCII 小写、仅 RFC 9110 产品 token 字符、最多 64 字节），固定名模式
+            取固定名（保存时已校验为规范名）。全部未命中、User-Agent 缺失或规则为空时为 `""`；
+            规则变更不回溯改写历史行，该字段出现前的历史行也为 `""`。
         prompt_tokens:
           type: integer
         completion_tokens:
@@ -9497,7 +9542,7 @@ components:
           description: 仅 `group_by=endpoint` 或 `group_by=status_code` 时出现；空串表示无法归类的流量
         agent:
           type: string
-          description: 仅 `group_by=agent` 时出现；空串表示 User-Agent 缺失或无法解析（含历史行）
+          description: 仅 `group_by=agent` 时出现；空串表示 User-Agent 缺失、未命中任何规则或规则为空（含历史行）
         status_code:
           type: integer
           description: 仅 `group_by=status_code` 时出现，为失败请求的 HTTP 状态码
@@ -12089,9 +12134,9 @@ components:
     AgentContextPolicyInput:
       type: object
       description: |
-        创建与局部更新共用。`agent` 是 `agentua.Parse(User-Agent)` 归一化后的标识
-        （如 `codex`、`dsh`、`codebuddy-code`），长度不超过 64 字节；省略或空串表示全局默认
-        策略。创建时 `config` 必填，`enabled` 省略按 `true` 处理；更新时省略字段保持不变。
+        创建与局部更新共用。`agent` 是规范名（小写、仅 RFC 9110 产品 token 字符、不超过
+        64 字节，如 `codex`、`dsh`、`codebuddy-code`），不要求能被某条规则解析；省略或空串表示
+        全局默认策略。创建时 `config` 必填，`enabled` 省略按 `true` 处理；更新时省略字段保持不变。
       properties:
         agent:
           type: string
@@ -12112,7 +12157,7 @@ components:
           format: uint
         agent:
           type: string
-          description: 归一化 Agent 标识；空串表示全局默认策略
+          description: 规范名（小写、仅 RFC 9110 产品 token 字符、不超过 64 字节）；空串表示全局默认策略
         enabled:
           type: boolean
         config:

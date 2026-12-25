@@ -2479,7 +2479,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 }
 ```
 
-`agent` 是从请求 `User-Agent` 归一化出的智能体标识（例如 `codex`、`dsh`，或 `curl` 这类产品 token）：取 User-Agent 首个产品 token，转小写并截断到 64 字节；已知家族会折叠归一：`codex*` 变体归一为 `codex`，`deepseek-harness`/`dsh` 归一为 `dsh`，`CLI/… CodeBuddy/…`（两个 token 顺序不限）归一为 `codebuddy-code`，`CodeBuddy`/`CodeBuddyIDE` 归一为 `codebuddy-ide`，`WorkBuddy`/`CLI/… WorkBuddy/…` 归一为 `workbuddy`，其余标识原样保留。该字段出现前的历史行，以及 `User-Agent` 缺失或没有可解析产品 token 的请求，取值为空串 `""`。
+`agent` 是按当前 `settings.agent_ua_rules` 规则解析请求完整 `User-Agent` 得到的规范名（例如 `codex`、`dsh`，或 `curl` 这类产品 token）：规则按配置顺序匹配，首条产生非空名字的规则生效；捕获模式取唯一捕获组的捕获文本（按规范名口径：ASCII 小写、仅保留 RFC 9110 产品 token 字符、最多 64 字节），固定名模式取固定名（保存时已校验为规范名）。全部未命中、`User-Agent` 缺失或规则为空时取空串 `""`。规则变更不回溯改写历史行；该字段出现前的历史行取值为空串 `""`。
 
 两者的错误：日期 / `group_by` / id 过滤非法返回 `400`；数据库错误返回 `500`。
 
@@ -2512,7 +2512,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `start` / `end` | string | `YYYY-MM-DD`，按业务时区解释；`end` 含当日整天；都不传则不限日期；非法日期或 `start > end` 返回 `400`。 |
 | `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | 可选精确过滤；参数出现即过滤，所以显式 `0` 也生效（`group_id=0` 表示未分组，`service_model_id=0` 表示未解析下游模型的流量）；出现但非合法非负整数返回 `400`。 |
 | `endpoint` | string | 可选精确过滤；参数出现即过滤，`endpoint=` 匹配空串（无法归类的流量）。 |
-| `agent` | string | 可选精确过滤，值为按 `/admin/usage/logs` 同样规则从请求 `User-Agent` 归一化出的智能体。仅允许与 `group_by=agent` 或 `group_by=date` 组合（两者均可再带 `endpoint`），且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用，其他组合返回 `400`。参数出现即过滤，`agent=` 匹配未知智能体（空串）；与 `group_by=date` 组合时得到该智能体的按日走势。 |
+| `agent` | string | 可选精确过滤，值为按当前 `settings.agent_ua_rules` 规则解析请求完整 `User-Agent` 得到的规范名（与 `/admin/usage/logs` 的 `agent` 字段同一口径）。仅允许与 `group_by=agent` 或 `group_by=date` 组合（两者均可再带 `endpoint`），且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用，其他组合返回 `400`。参数出现即过滤，`agent=` 匹配未知智能体（空串）；与 `group_by=date` 组合时得到该智能体的按日走势。 |
 | `sort` | string | `cost`（默认）、`requests`、`tokens`、`success_rate` 或 `dimension`；`date` 与 `status_code` 固定升序。 |
 | `order` | string | `asc` 或 `desc`（默认）。 |
 | `limit` / `offset` | integer | `limit` 默认 50（上限 500），`offset` 默认 0；两者只影响 `rows`。 |
@@ -2657,10 +2657,11 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `global_max_parallel_requests` | integer | 全站（Org）最大并发请求数；默认 `0` = 不限。 |
 | `user_key_limit` | integer | 每用户自助密钥数量上限，默认 `5`；`0` = 不限（见 §4.4）。 |
 | `platform_currency` | string | 平台结算币种（ISO 4217 大写），默认 `CNY`。每笔请求的 `cost_platform_nanos` 按记账时刻汇率折算到该币种并定死。 |
+| `agent_ua_rules` | array | User-Agent 规范化规则数组，元素为 `{pattern, name?}`：`pattern` 为正则；`name` 省略或为空时须恰好包含一个捕获组，用其捕获文本作为规范名；`name` 非空时为固定名，且 `pattern` 不得含捕获组；规范名须为 ASCII 小写、仅 RFC 9110 产品 token 字符、不超过 64 字节。数组顺序即匹配优先级。服务启动时若尚未初始化会写入 9 条初始规则（旧内置识别规则），默认行为与旧内置规则一致；`[]` 表示显式清空（重启不会重新写入初始规则）。 |
 
 #### GET /admin/settings
 
-返回当前设置，首次访问时创建默认行。默认为 `"[]"`、`"[]"`、`site`、`0`、`0`、`0`、`5`、`CNY`。
+返回当前设置，首次访问时创建默认行。除 `agent_ua_rules` 外默认为 `"[]"`、`"[]"`、`site`、`0`、`0`、`0`、`5`、`CNY`；`agent_ua_rules` 在服务启动时写入初始规则（9 条，旧内置识别规则），尚未初始化时返回 `[]`。
 
 ```json
 {
@@ -2671,7 +2672,11 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
   "global_tpm_limit": 0,
   "global_max_parallel_requests": 0,
   "user_key_limit": 5,
-  "platform_currency": "CNY"
+  "platform_currency": "CNY",
+  "agent_ua_rules": [
+    {"pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
+    {"pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"}
+  ]
 }
 ```
 
@@ -2689,6 +2694,9 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `global_max_parallel_requests` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_max_parallel_requests must be >= 0`。 |
 | `user_key_limit` | integer | 必须 `>= 0`；`0` 表示不限。 |
 | `platform_currency` | string | 必须是 ISO 4217 三位字母；空串被拒绝（结算币种没有「未配置」态）。大小写不敏感，落库为大写。改动只影响此后记账的请求。 |
+| `agent_ua_rules` | array | 可选。省略保持不变；`[]` 清空；数组整体替换并保留顺序。元素校验同 `GET` 的字段说明：非数组、未知字段、空/非法正则、捕获组数量不符、固定名不合法均返回 `400` 且不落库。保存后本实例立即生效，其他实例在 30 秒内收敛。 |
+
+`agent_ua_rules` 校验失败返回 `400`，文案以 `agent_ua_rules` 开头；元素错误带规则下标（如 `agent_ua_rules[0].pattern is not a valid regular expression: …`）。
 
 ```bash
 curl -X PUT http://127.0.0.1:8080/admin/settings \
@@ -2702,8 +2710,8 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法。 |
-| 500 | 数据库错误。 |
+| 400 | JSON 非法；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_ua_rules` 非数组、含未知字段、正则非法、捕获组数量不符或固定名不合法。 |
+| 500 | 数据库错误；或设置已保存但当前实例重载 User-Agent 规则失败（`settings saved, but this instance failed to reload user-agent rules: …`）。 |
 
 ### 3.8 webhook
 
@@ -4084,17 +4092,18 @@ JSON-RPC 接口还须与 `card_url` 同源。
 
 ### 3.17 Agent 上下文提示词策略
 
-Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agentua.Parse`，例如
-`codex`、`dsh`、`codebuddy-code`）改写发往上游的提示词上下文。`agent` 为空串的策略是全局
-默认策略。策略在数据面对 `POST /v1/chat/completions`、`POST /v1/messages` 与
+Agent 上下文策略按入口用当前 `settings.agent_ua_rules` 规则从请求 `User-Agent` 解析出的规范名
+（例如 `codex`、`dsh`、`codebuddy-code`）改写发往上游的提示词上下文。`agent` 须为空串（全局
+默认策略）或规范名（小写、仅 RFC 9110 产品 token 字符、不超过 64 字节），不要求能被某条规则
+解析。策略在数据面对 `POST /v1/chat/completions`、`POST /v1/messages` 与
 `POST /v1/responses` 生效，每个请求只改写一次，且发生在模型路由、token 预算估算、TPM
 预留与护栏 `pre_call` 阶段之前——因此注入的文本对护栏可见。以下路由均要求管理面 token
 （`auth.RequireAdmin`）。写操作先落库，再同步 Reload 当前实例的引擎快照；其它实例在 30 s
 快照 TTL 内收敛。
 
 匹配优先级：存在 Agent 专属行时只使用该行，其 `enabled=false` 表示完全不改写（不回落
-到全局默认）；否则使用已启用的全局默认行。缺失或无法解析的 `User-Agent` 只匹配全局
-默认。
+到全局默认）；否则使用已启用的全局默认行。未命中任何规则、缺失或规则为空的 `User-Agent`
+解析为空串，只匹配全局默认。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -4109,7 +4118,7 @@ Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agen
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `id` | integer | 服务端分配。 |
-| `agent` | string | 归一化后的 Agent 身份；`""` 表示全局默认策略。 |
+| `agent` | string | 规范名（小写、仅 RFC 9110 产品 token 字符、不超过 64 字节）；`""` 表示全局默认策略。 |
 | `enabled` | bool | 创建时默认 `true`。 |
 | `config` | object | 规范化后的策略配置（见下）。存储态非法时读接口退化为 `{}`。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
@@ -4157,7 +4166,7 @@ Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agen
 
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |------|------|------|------|------|
-| `agent` | string | 否 | `""` | 归一化后的 Agent 身份（`User-Agent` 的 `agentua.Parse` 结果），不超过 64 字节；`""` 为全局默认。 |
+| `agent` | string | 否 | `""` | 规范名（ASCII 小写、仅 RFC 9110 产品 token 字符、不超过 64 字节），不要求能被某条规则解析；`""` 为全局默认。不合规返回 400。 |
 | `enabled` | bool | 否 | `true` | |
 | `config` | object | 是 | — | 落库前校验并归一化。 |
 

@@ -843,3 +843,21 @@ so issued tokens stay valid. The old binary expects the dropped column and uniqu
 must not run against the migrated schema. SQLite picks up the change through AutoMigrate at
 startup. Fresh installs from the updated `sql/init.sql` already contain the new schema and
 must not run the script.
+
+### User-Agent normalization rules schema upgrade (MySQL only)
+
+User-Agent normalization becomes configurable through `settings.agent_ua_rules`, a
+`TEXT NOT NULL DEFAULT ('')` column on `settings` (the empty string means "not yet initialized";
+`[]` means an administrator explicitly cleared the rules). **On MySQL, run
+`sql/20261225-agent-ua-rules.sql` before starting the new binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261225-agent-ua-rules.sql # settings.agent_ua_rules column
+```
+
+The `ALTER TABLE` is upgrade-only and not safe to re-run (a second run fails with
+`Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` already
+contain the column and must not run the script. On the first start after the upgrade the engine
+writes the nine initial rules (the old built-in recognition rules) into the empty column; a row
+holding `[]` is never re-seeded. SQLite picks up the column from AutoMigrate at startup, and the
+old binary ignores it.

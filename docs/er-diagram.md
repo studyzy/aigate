@@ -681,6 +681,7 @@ erDiagram
         int global_max_parallel_requests "全站最大并发请求数"
         int user_key_limit "单用户密钥数上限"
         varchar platform_currency "平台结算币种"
+        text agent_ua_rules "User-Agent 规范化规则(JSON；空串=未初始化，[]=显式清空)"
         boolean auto_service_model_backfill_v1 "服务模型回填开关"
         datetime updated_at "更新时间"
     }
