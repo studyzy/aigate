@@ -2,8 +2,17 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import type { ApiKey, Project, ProjectInput, ServiceModel, UserGroup } from "@/api/types";
+import type {
+  ApiKey,
+  GroupAdmin,
+  Project,
+  ProjectInput,
+  ServiceModel,
+  User,
+  UserGroup,
+} from "@/api/types";
 import { ModelScopeField } from "@/components/ModelScopeField";
+import { useMe } from "@/components/MeContext";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
 import { Table, type Column } from "@/components/ui/Table";
@@ -15,8 +24,11 @@ import { api } from "@/lib/api";
 
 export function ProjectsPage() {
   const { t } = useI18n();
+  const me = useMe();
+  const isAdmin = me?.role === "admin";
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
+  const [adminsFor, setAdminsFor] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
 
   const list = useQuery({ queryKey: ["projects"], queryFn: () => api<{ projects: Project[] }>("/admin/projects") });
@@ -25,6 +37,11 @@ export function ProjectsPage() {
   const serviceModels = useQuery({
     queryKey: ["service-models"],
     queryFn: () => api<{ service_models: ServiceModel[] }>("/admin/service-models"),
+  });
+  const users = useQuery({
+    queryKey: ["users"],
+    queryFn: () => api<{ users: User[] }>("/admin/users"),
+    enabled: isAdmin,
   });
   const models = serviceModels.data?.service_models ?? [];
   // 删除项目会级联删除其 Key，故同时失效 ["keys"]。
@@ -66,6 +83,11 @@ export function ProjectsPage() {
           <Button variant="ghost" onClick={() => setEditing(p)}>
             {t("common.edit")}
           </Button>
+          {isAdmin ? (
+            <Button variant="ghost" onClick={() => setAdminsFor(p)}>
+              {t("project.adminsButton")}
+            </Button>
+          ) : null}
           <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(p)}>
             {t("common.delete")}
           </Button>
@@ -107,6 +129,14 @@ export function ProjectsPage() {
         />
       ) : null}
 
+      {adminsFor ? (
+        <ProjectAdminsDialog
+          project={adminsFor}
+          users={users.data?.users ?? []}
+          onClose={() => setAdminsFor(null)}
+        />
+      ) : null}
+
       <ConfirmDialog
         open={deleting !== null}
         title={t("common.deleteConfirm")}
@@ -117,6 +147,79 @@ export function ProjectsPage() {
         onConfirm={() => deleting && remove.mutate(deleting.id)}
       />
     </section>
+  );
+}
+
+function ProjectAdminsDialog({
+  project,
+  users,
+  onClose,
+}: {
+  project: Project;
+  users: User[];
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const admins = useQuery({
+    queryKey: ["project-admins", project.id],
+    queryFn: () => api<{ admins: GroupAdmin[] }>("/admin/projects/" + project.id + "/admins"),
+  });
+  const [selection, setSelection] = useState<number[] | null>(null);
+  const candidates = users.filter((u) => u.role === "project_admin");
+  const selected = selection ?? (admins.data?.admins ?? []).map((a) => a.id);
+  const toggle = (id: number) =>
+    setSelection(selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id]);
+  const save = useApiMutation(
+    [["project-admins", project.id]],
+    () =>
+      api("/admin/projects/" + project.id + "/admins", {
+        method: "PUT",
+        body: JSON.stringify({ user_ids: selected }),
+      }),
+    { onSuccess: onClose },
+  );
+
+  return (
+    <Drawer
+      open
+      title={t("project.adminsTitle") + " · " + project.name}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button onClick={() => save.mutate()} disabled={admins.isLoading || admins.isError || save.isPending}>
+            {t("common.save")}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <p className="text-xs text-slate-500">{t("project.adminsHint")}</p>
+        {admins.isLoading ? (
+          <Spinner label={t("common.loading")} />
+        ) : admins.isError ? (
+          <p role="alert" className="text-sm text-red-600">
+            {admins.error.message}
+          </p>
+        ) : candidates.length === 0 ? (
+          <p className="text-xs text-slate-500">{t("project.adminsEmpty")}</p>
+        ) : (
+          candidates.map((u) => (
+            <label key={u.id} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                aria-label={u.username}
+                checked={selected.includes(u.id)}
+                onChange={() => toggle(u.id)}
+              />
+              <span>{u.username}</span>
+            </label>
+          ))
+        )}
+      </div>
+    </Drawer>
   );
 }
 

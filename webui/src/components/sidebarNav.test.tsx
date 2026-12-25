@@ -126,6 +126,28 @@ describe("sidebarNav", () => {
     }
   });
 
+  it("adds the managed projects entry only for a project_admin", () => {
+    expect(buildPersonalNavGroups("user")[0].items.map((item) => item.to)).toEqual([
+      "/my/keys",
+      "/my/usage",
+      "/my/quota",
+      "/my/profile",
+    ]);
+
+    const groups = buildPersonalNavGroups("project_admin");
+    expect(groups).toHaveLength(1);
+    expect(groups[0].items.map((item) => item.to)).toEqual([
+      "/my/keys",
+      "/my/usage",
+      "/my/quota",
+      "/my/projects",
+      "/my/profile",
+    ]);
+    const projectItem = groups[0].items.find((item) => item.to === "/my/projects");
+    expect(projectItem?.key).toBe("nav.myProjects");
+    expect(projectItem?.icon).toBe("projects");
+  });
+
   it("renders a decorative inline svg for every icon name", () => {
     for (const name of VALID_ICON_NAMES) {
       const { container, unmount } = render(<NavIcon name={name} />);
@@ -221,6 +243,25 @@ describe("SidebarNavLinks", () => {
       "/projects",
       "/users",
     ]);
+    view.unmount();
+  });
+
+  it("renders the personal links plus managed projects for a project_admin", () => {
+    setLang("en");
+    const view = render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <SidebarNavLinks role="project_admin" />
+      </MemoryRouter>,
+    );
+    const links = view.getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/my/keys",
+      "/my/usage",
+      "/my/quota",
+      "/my/projects",
+      "/my/profile",
+    ]);
+    expect(view.getByRole("link", { name: translate("en", "nav.myProjects") })).toBeTruthy();
     view.unmount();
   });
 });

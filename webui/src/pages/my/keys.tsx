@@ -12,7 +12,7 @@ import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 
-type UserServiceModel = { id: number; name: string };
+export type UserServiceModel = { id: number; name: string };
 
 type UserKeyInput = {
   name: string;
@@ -21,8 +21,8 @@ type UserKeyInput = {
   bindings: BindingRequest[];
 };
 
-/** MyKeysPage 是普通用户的自助密钥页：只访问 /api/user/*，不涉及管理端接口。 */
-export function MyKeysPage() {
+/** MyKeysPage 是普通用户的自助密钥页：只访问 /api/user/*，不涉及管理端接口；项目管理员传 projectId 管理项目密钥。 */
+export function MyKeysPage({ projectId }: { projectId?: number }) {
   const { t } = useI18n();
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ApiKey | null>(null);
@@ -30,22 +30,26 @@ export function MyKeysPage() {
   const [rotating, setRotating] = useState<ApiKey | null>(null);
   const [viewingBindings, setViewingBindings] = useState<ApiKey | null>(null);
   const [plainToken, setPlainToken] = useState("");
+  const projectQuery = projectId === undefined ? "" : "?project_id=" + projectId;
 
-  const list = useQuery({ queryKey: ["my-keys"], queryFn: () => api<{ keys: ApiKey[] }>("/api/user/keys") });
+  const list = useQuery({
+    queryKey: projectId === undefined ? ["my-keys"] : ["my-keys", projectId],
+    queryFn: () => api<{ keys: ApiKey[] }>("/api/user/keys" + projectQuery),
+  });
   const models = useQuery({
-    queryKey: ["my-models"],
-    queryFn: () => api<{ service_models: UserServiceModel[] }>("/api/user/models"),
+    queryKey: projectId === undefined ? ["my-models"] : ["my-models", projectId],
+    queryFn: () => api<{ service_models: UserServiceModel[] }>("/api/user/models" + projectQuery),
   });
 
   const remove = useApiMutation(
     [["my-keys"], ["my-models"]],
-    (id: number) => api("/api/user/keys/" + id, { method: "DELETE" }),
+    (id: number) => api("/api/user/keys/" + id + projectQuery, { method: "DELETE" }),
     {
       onSuccess: () => setDeleting(null),
     },
   );
   const rotate = useApiMutation([["my-keys"]], (id: number) =>
-    api<ApiKey>("/api/user/keys/" + id + "/rotate", { method: "POST" }), {
+    api<ApiKey>("/api/user/keys/" + id + "/rotate" + projectQuery, { method: "POST" }), {
     onSuccess: (data) => {
       setRotating(null);
       if (data.token) setPlainToken(data.token);
@@ -117,6 +121,7 @@ export function MyKeysPage() {
           apiKey={editing}
           models={availableModels}
           modelsLoaded={models.isSuccess}
+          projectId={projectId}
           onClose={() => {
             setCreating(false);
             setEditing(null);
@@ -190,16 +195,19 @@ function KeyDrawer({
   apiKey,
   models,
   modelsLoaded,
+  projectId,
   onClose,
   onCreated,
 }: {
   apiKey: ApiKey | null;
   models: UserServiceModel[];
   modelsLoaded: boolean;
+  projectId?: number;
   onClose: () => void;
   onCreated: (token: string) => void;
 }) {
   const { t } = useI18n();
+  const projectQuery = projectId === undefined ? "" : "?project_id=" + projectId;
   const [form, setForm] = useState<UserKeyInput>({
     name: apiKey?.name ?? "",
     max_tokens: apiKey?.max_tokens ?? 0,
@@ -226,10 +234,13 @@ function KeyDrawer({
           ...(bindingsLocked ? {} : { bindings: form.bindings }),
         }
       : { name: form.name, max_tokens: form.max_tokens, bindings: form.bindings };
-    return api<ApiKey>(apiKey ? "/api/user/keys/" + apiKey.id : "/api/user/keys", {
-      method: apiKey ? "PUT" : "POST",
-      body: JSON.stringify(payload),
-    });
+    return api<ApiKey>(
+      apiKey ? "/api/user/keys/" + apiKey.id + projectQuery : "/api/user/keys" + projectQuery,
+      {
+        method: apiKey ? "PUT" : "POST",
+        body: JSON.stringify(payload),
+      },
+    );
   }, {
     onSuccess: (data: ApiKey) => {
       onClose();

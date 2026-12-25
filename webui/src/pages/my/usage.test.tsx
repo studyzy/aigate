@@ -66,17 +66,18 @@ const usageData = vi.hoisted(() => ({
 
 vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string) => {
-    if (path === "/api/user/usage/summary?group_by=date") return Promise.resolve(usageData.summary);
-    if (path === "/api/user/usage/logs?page=1&page_size=20") return Promise.resolve(usageData.logs);
+    const { pathname } = new URL(path, "http://localhost");
+    if (pathname === "/api/user/usage/summary") return Promise.resolve(usageData.summary);
+    if (pathname === "/api/user/usage/logs") return Promise.resolve(usageData.logs);
     return Promise.resolve({});
   }),
 }));
 
-function renderPage() {
+function renderPage(projectId?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MyUsagePage />
+      <MyUsagePage projectId={projectId} />
     </QueryClientProvider>,
   );
 }
@@ -104,5 +105,15 @@ describe("MyUsagePage", () => {
     for (const path of paths) {
       expect(path.startsWith("/api/user/")).toBe(true);
     }
+  });
+
+  it("adds project_id to usage requests when projectId is set", async () => {
+    renderPage(7);
+
+    expect(await screen.findByText("2026-12-24")).toBeTruthy();
+    expect(await screen.findByText("gpt-5-mini")).toBeTruthy();
+    const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));
+    expect(paths).toContain("/api/user/usage/summary?group_by=date&project_id=7");
+    expect(paths).toContain("/api/user/usage/logs?page=1&page_size=20&project_id=7");
   });
 });

@@ -46,6 +46,26 @@ describe("i18n", () => {
     expect(translate("zh-CN", "nav.dashboard")).toBe("总览");
   });
 
+  it("exposes project admin labels in both languages", () => {
+    for (const key of [
+      "nav.myProjects",
+      "user.role.project_admin",
+      "project.adminsButton",
+      "project.adminsTitle",
+      "project.adminsHint",
+      "project.adminsEmpty",
+      "myProjects.emptyTitle",
+      "myProject.notFound",
+      "myProject.notFoundHint",
+      "myProject.back",
+      "myProject.readonlyHint",
+      "myProject.infoTitle",
+    ]) {
+      expect(en[key as keyof typeof en]).toBeTruthy();
+      expect(zhCN[key as keyof typeof zhCN]).toBeTruthy();
+    }
+  });
+
   it("interpolates named placeholders", () => {
     expect(translate("en", "app.name", { name: "x" })).toBe("AIGate Console");
   });

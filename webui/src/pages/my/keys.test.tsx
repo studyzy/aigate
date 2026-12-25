@@ -46,27 +46,29 @@ let listedKeys: (typeof keyRow)[] = [keyRow];
 
 vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string, init?: RequestInit) => {
-    if (path === "/api/user/keys" && init?.method === "POST") {
+    const endpoint = new URL(path, "http://localhost").pathname;
+    if (endpoint === "/api/user/keys" && init?.method === "POST") {
       return Promise.resolve({ ...keyRow, id: 6, name: "fresh-key", token: "sk-ag-onetime" });
     }
-    if (path === "/api/user/keys/5" && init?.method === "PUT") {
+    if (endpoint === "/api/user/keys/5" && init?.method === "PUT") {
       return Promise.resolve({ ...keyRow, enabled: false });
     }
-    if (path === "/api/user/keys/5/rotate" && init?.method === "POST") {
+    if (endpoint === "/api/user/keys/5/rotate" && init?.method === "POST") {
       return Promise.resolve({ ...keyRow, proxy_token_prefix: "sk-ag-new", token: "sk-ag-rotated" });
     }
-    if (path === "/api/user/keys") return Promise.resolve({ keys: listedKeys });
-    if (path === "/api/user/models") return Promise.resolve({ service_models: models });
+    if (endpoint === "/api/user/keys/5" && init?.method === "DELETE") return Promise.resolve({});
+    if (endpoint === "/api/user/keys") return Promise.resolve({ keys: listedKeys });
+    if (endpoint === "/api/user/models") return Promise.resolve({ service_models: models });
     return Promise.resolve({});
   }),
 }));
 
-function renderPage() {
+function renderPage(projectId?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <MyKeysPage />
+        <MyKeysPage projectId={projectId} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -74,6 +76,10 @@ function renderPage() {
 
 function apiCalls(path: string, method: string) {
   return vi.mocked(api).mock.calls.filter(([p, init]) => p === path && init?.method === method);
+}
+
+function requestPaths() {
+  return vi.mocked(api).mock.calls.map(([path]) => String(path));
 }
 
 describe("MyKeysPage", () => {
@@ -191,5 +197,66 @@ describe("MyKeysPage", () => {
 
     const tokenDialog = await screen.findByRole("dialog", { name: "Copy the key now" });
     expect(within(tokenDialog).getByTestId("token-value").textContent).toBe("sk-ag-rotated");
+  });
+
+  it("keeps requests unscoped when no projectId is given", async () => {
+    renderPage();
+
+    await screen.findByText("studio-key");
+    const paths = requestPaths();
+    expect(paths).toContain("/api/user/keys");
+    expect(paths).toContain("/api/user/models");
+    expect(paths.some((path) => path.includes("project_id"))).toBe(false);
+  });
+
+  it("scopes list, models, create and update requests to the project", async () => {
+    renderPage(7);
+
+    await screen.findByText("studio-key");
+    expect(requestPaths()).toContain("/api/user/keys?project_id=7");
+    expect(requestPaths()).toContain("/api/user/models?project_id=7");
+
+    fireEvent.click(screen.getByRole("button", { name: "New key" }));
+    const drawer = await screen.findByRole("dialog", { name: "New key" });
+    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "fresh-key" } });
+    fireEvent.click(await within(drawer).findByLabelText("chat-model"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(apiCalls("/api/user/keys?project_id=7", "POST")).toHaveLength(1);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+
+    const row = (await screen.findByText("studio-key")).closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const editDrawer = await screen.findByRole("dialog", { name: "Edit key" });
+    fireEvent.click(within(editDrawer).getByLabelText("Enabled"));
+    fireEvent.click(within(editDrawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(apiCalls("/api/user/keys/5?project_id=7", "PUT")).toHaveLength(1);
+    });
+  });
+
+  it("scopes rotate and delete requests to the project", async () => {
+    renderPage(7);
+
+    const row = (await screen.findByText("studio-key")).closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Rotate" }));
+    const rotateConfirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(rotateConfirm).getByRole("button", { name: "Rotate" }));
+
+    await waitFor(() => {
+      expect(apiCalls("/api/user/keys/5/rotate?project_id=7", "POST")).toHaveLength(1);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+
+    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    const deleteConfirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(deleteConfirm).getByRole("button", { name: "Confirm" }));
+
+    await waitFor(() => {
+      expect(apiCalls("/api/user/keys/5?project_id=7", "DELETE")).toHaveLength(1);
+    });
   });
 });

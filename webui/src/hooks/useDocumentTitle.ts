@@ -32,6 +32,7 @@ const MY_TITLE_KEYS: Record<string, MessageKey> = {
   keys: "nav.myKeys",
   usage: "nav.myUsage",
   quota: "nav.myQuota",
+  projects: "nav.myProjects",
   profile: "nav.myProfile",
 };
 

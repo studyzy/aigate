@@ -80,6 +80,8 @@ describe("titleKeyForPath", () => {
     ["/my/usage", "nav.myUsage"],
     ["/my/quota", "nav.myQuota"],
     ["/my/profile", "nav.myProfile"],
+    ["/my/projects", "nav.myProjects"],
+    ["/my/projects/p-1", "nav.myProjects"],
     ["/my", "nav.myGroup"],
     ["/usage/", "nav.usage"],
     ["/unknown", null],

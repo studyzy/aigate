@@ -10,7 +10,7 @@ export interface Me {
   id: ID;
   username: string;
   display_name?: string;
-  role: ConsoleRole | "user";
+  role: ConsoleRole | "project_admin" | "user";
   group_id: ID;
   group_name: string;
 }
@@ -459,6 +459,22 @@ export interface ProjectInput {
   tpm_limit: number;
   max_parallel_requests: number;
   allowed_model_ids: ID[];
+}
+
+/** ManagedProject 是 GET /api/user/projects 返回的项目管理员可见项目（只读）。 */
+export interface ManagedProject {
+  id: ID;
+  name: string;
+  group_id: ID;
+  group_name: string;
+  enabled: boolean;
+  token_quota_rules: string;
+  rpm_limit: number;
+  tpm_limit: number;
+  max_parallel_requests: number;
+  allowed_model_ids: ID[];
+  created_at: string;
+  updated_at: string;
 }
 
 export interface Settings {

@@ -272,6 +272,7 @@ function UserDrawer({
             <Select value={role} onChange={(e) => setRole(e.target.value)}>
               <option value="user">{t("user.role.user")}</option>
               <option value="group_admin">{t("user.role.group_admin")}</option>
+              <option value="project_admin">{t("user.role.project_admin")}</option>
               <option value="admin">{t("user.role.admin")}</option>
             </Select>
           </Field>
