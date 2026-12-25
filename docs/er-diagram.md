@@ -44,6 +44,7 @@ erDiagram
     users {
         bigint id "主键"
         varchar username "用户名"
+        varchar display_name "显示名"
         varchar type "用户类型(user/project)"
         varchar role "角色(admin/group_admin/user)"
         bigint group_id "所属分组ID"
@@ -56,6 +57,7 @@ erDiagram
         varchar api_token_prefix "API令牌前缀"
         varchar email "登录邮箱(小写，可空)"
         varchar password_hash "密码哈希(空=未设置)"
+        varchar active_username_key "活跃用户名唯一键(小写生成列)"
         boolean enabled "是否启用"
         datetime deleted_at "软删除时间(哨兵=未删除)"
         datetime created_at "创建时间"

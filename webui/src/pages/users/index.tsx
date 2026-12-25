@@ -61,6 +61,7 @@ export function UsersPage() {
         </Link>
       ),
     },
+    { key: "display_name", header: t("user.displayName"), render: (u) => u.display_name || "—" },
     { key: "email", header: t("user.email"), render: (u) => u.email || "—" },
     { key: "role", header: t("user.role"), render: (u) => t(("user.role." + u.role) as "user.role.admin") },
     { key: "group", header: t("user.group"), render: (u) => groupName.get(u.group_id) ?? "—" },
@@ -186,6 +187,7 @@ function UserDrawer({
 }) {
   const { t } = useI18n();
   const [username, setUsername] = useState(user?.username ?? "");
+  const [displayName, setDisplayName] = useState(user?.display_name ?? "");
   const [role, setRole] = useState(user?.role ?? "user");
   const [groupId, setGroupId] = useState(user?.group_id ?? 0);
   const [enabled, setEnabled] = useState(user?.enabled ?? true);
@@ -206,6 +208,7 @@ function UserDrawer({
   const save = useApiMutation([["users"]], () => {
     const payload: Record<string, unknown> = {
       username,
+      display_name: displayName,
       enabled,
       token_quota_rules: quota,
       rpm_limit: rpm,
@@ -249,6 +252,9 @@ function UserDrawer({
       <div className="space-y-3">
         <Field label={t("user.username")}>
           <Input value={username} onChange={(e) => setUsername(e.target.value)} disabled={!!user} />
+        </Field>
+        <Field label={t("user.displayName")}>
+          <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
         </Field>
         <Field label={t("user.email")}>
           <Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />

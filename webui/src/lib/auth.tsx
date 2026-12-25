@@ -4,6 +4,7 @@ import { createContext, useContext } from "react";
 export type AuthUser = {
   id: number;
   username: string;
+  display_name?: string;
   email: string;
   role: "admin" | "group_admin" | "user";
   group_id: number;

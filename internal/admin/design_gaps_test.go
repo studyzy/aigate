@@ -191,8 +191,8 @@ func TestUserKeyModel_API(t *testing.T) {
 
 func TestUsageExport_API(t *testing.T) {
 	srv, store, admin := newAdminServer(t)
-	ownerA := seedOwner(t, store)
-	ownerB := seedOwner(t, store)
+	ownerA, _ := seedUser(t, store, "owner-a", model.RoleUser, true)
+	ownerB, _ := seedUser(t, store, "owner-b", model.RoleUser, true)
 
 	seed := func(userID uint, tokens int) {
 		if err := store.InsertUsageLog(context.Background(), &model.LLMUsageLog{

@@ -29,6 +29,7 @@ import (
 type userResponse struct {
 	ID                  uint      `json:"id"`
 	Username            string    `json:"username"`
+	DisplayName         string    `json:"display_name"`
 	Type                string    `json:"type"`
 	Role                string    `json:"role"`
 	GroupID             uint      `json:"group_id"`
@@ -48,6 +49,7 @@ type userResponse struct {
 
 type userCreateRequest struct {
 	Username            string  `json:"username"`
+	DisplayName         string  `json:"display_name"`
 	Type                string  `json:"type"` // user（默认）；项目请走 /admin/projects
 	Role                string  `json:"role"`
 	GroupID             uint    `json:"group_id"`
@@ -64,6 +66,7 @@ type userCreateRequest struct {
 // userUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
 type userUpdateRequest struct {
 	Username            *string `json:"username"`
+	DisplayName         *string `json:"display_name"`
 	Role                *string `json:"role"`
 	GroupID             *uint   `json:"group_id"`
 	Enabled             *bool   `json:"enabled"`
@@ -143,13 +146,27 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			}
 		}
 
+		username := strings.TrimSpace(req.Username)
+		if username != "" {
+			_, err := store.GetUserByUsername(r.Context(), username)
+			if err != nil && !model.IsNotFound(err) {
+				writeInternalError(w, err)
+				return
+			}
+			if err == nil {
+				httpx.WriteError(w, http.StatusConflict, "username already exists")
+				return
+			}
+		}
+
 		plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
 		if err != nil {
 			writeInternalError(w, err)
 			return
 		}
 		u := &model.User{
-			Username:            req.Username,
+			Username:            username,
+			DisplayName:         strings.TrimSpace(req.DisplayName),
 			Type:                model.UserTypeUser,
 			Role:                role,
 			GroupID:             req.GroupID,
@@ -285,7 +302,22 @@ func handleUpdateUser(store *model.Store) http.HandlerFunc {
 
 		fields := make(map[string]any)
 		if req.Username != nil {
-			fields["username"] = *req.Username
+			username := strings.TrimSpace(*req.Username)
+			if username != "" {
+				existing, err := store.GetUserByUsername(r.Context(), username)
+				if err != nil && !model.IsNotFound(err) {
+					writeInternalError(w, err)
+					return
+				}
+				if err == nil && existing.ID != id {
+					httpx.WriteError(w, http.StatusConflict, "username already exists")
+					return
+				}
+			}
+			fields["username"] = username
+		}
+		if req.DisplayName != nil {
+			fields["display_name"] = strings.TrimSpace(*req.DisplayName)
 		}
 		if req.Role != nil {
 			fields["role"] = *req.Role
@@ -501,6 +533,7 @@ func toUserResponse(u *model.User) userResponse {
 	return userResponse{
 		ID:                  u.ID,
 		Username:            u.Username,
+		DisplayName:         u.DisplayName,
 		Type:                u.Type,
 		Role:                u.Role,
 		GroupID:             u.GroupID,
@@ -556,6 +589,9 @@ func userCreateAuditChanges(u *model.User) []auditChange {
 		{Field: "max_parallel_requests", Before: nil, After: u.MaxParallelRequests},
 		{Field: "allowed_model_ids", Before: nil, After: allowedModelIDsResponse(u.AllowedModelIDs)},
 	}
+	if u.DisplayName != "" {
+		changes = append(changes, auditChange{Field: "display_name", Before: nil, After: u.DisplayName})
+	}
 	if email := userEmail(u); email != "" {
 		changes = append(changes, auditChange{Field: "email", Before: nil, After: email})
 	}
@@ -570,6 +606,9 @@ func userUpdateAuditChanges(before, after *model.User) []auditChange {
 	changes := make([]auditChange, 0, 8)
 	if before.Username != after.Username {
 		changes = append(changes, auditChange{Field: "username", Before: before.Username, After: after.Username})
+	}
+	if before.DisplayName != after.DisplayName {
+		changes = append(changes, auditChange{Field: "display_name", Before: before.DisplayName, After: after.DisplayName})
 	}
 	if before.Role != after.Role {
 		changes = append(changes, auditChange{Field: "role", Before: before.Role, After: after.Role})

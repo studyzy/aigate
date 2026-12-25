@@ -278,13 +278,14 @@ func mustDecode[T any](t *testing.T, body []byte) T {
 // ---------------------------------------------------------------------------
 
 type meResp struct {
-	ID        uint   `json:"id"`
-	Username  string `json:"username"`
-	Email     string `json:"email"`
-	Role      string `json:"role"`
-	GroupID   uint   `json:"group_id"`
-	GroupName string `json:"group_name"`
-	CSRFToken string `json:"csrf_token"`
+	ID          uint   `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Email       string `json:"email"`
+	Role        string `json:"role"`
+	GroupID     uint   `json:"group_id"`
+	GroupName   string `json:"group_name"`
+	CSRFToken   string `json:"csrf_token"`
 }
 
 type ruleUsageResp struct {

@@ -7,6 +7,7 @@
 CREATE TABLE IF NOT EXISTS `users` (
     `id`           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `username`         VARCHAR(128)    NOT NULL DEFAULT '',
+    `display_name`     VARCHAR(128)    NOT NULL DEFAULT '',
     -- type: user | project (tenant hierarchy)
     `type`             VARCHAR(16)     NOT NULL DEFAULT 'user',
     `role`             VARCHAR(16)     NOT NULL DEFAULT 'user',
@@ -26,11 +27,16 @@ CREATE TABLE IF NOT EXISTS `users` (
     `password_hash`    VARCHAR(255)    NOT NULL DEFAULT '',
     `enabled`          TINYINT(1)      NOT NULL DEFAULT 1,
     `deleted_at`       DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
+    -- active_username_key: active non-project users carry the lowercased username, all other rows NULL;
+    -- uniqueness of username is enforced by its unique index below.
+    `active_username_key` VARCHAR(128)
+        GENERATED ALWAYS AS (CASE WHEN `type` = 'user' AND `deleted_at` = '1970-01-01 00:00:00.000' AND `username` <> '' THEN LOWER(`username`) ELSE NULL END) STORED,
     `created_at`       DATETIME(3)     NOT NULL,
     `updated_at`       DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_users_api_token_hash` (`api_token_hash`, `deleted_at`),
     UNIQUE KEY `uk_users_email` (`email`, `deleted_at`),
+    UNIQUE KEY `uk_users_active_username` (`active_username_key`),
     KEY `idx_users_group_id` (`group_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 

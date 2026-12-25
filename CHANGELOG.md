@@ -53,8 +53,11 @@ active priorities per router before rebuilding the unique key), then start the n
   password; a cookie-authenticated change keeps the current session, a Bearer change
   revokes all sessions), and `GET /api/user/models` (enabled downstream models the
   caller's keys can bind). Cookie sessions authenticate `/api/user/*` and `/admin/*`;
-  `POST`/`PUT`/`PATCH`/`DELETE` require `X-CSRF-Token`. Login failures share one
-  `401 invalid email or password` response and are rate limited per IP and per IP+email.
+  `POST`/`PUT`/`PATCH`/`DELETE` require `X-CSRF-Token`. Login accepts a username or email identifier and failures share one
+  `401 invalid username or password` response, rate limited per IP and per IP+identifier.
+  Active regular-user usernames are unique case-insensitively; users also carry an optional
+  `display_name` exposed through admin, `/api/user/me` and login responses
+  (MySQL upgrade: `sql/20261225-user-profile.sql`).
   Admin user create/update accept `email`/`password` (write-only; non-clearable) and
   user responses expose `email` and `has_password`; disabling a user or changing the
   password revokes existing sessions. `aigatectl self models` and `aigatectl self password`

@@ -31,10 +31,11 @@ import (
 // task4LoginResp 是登录响应中本文件用到的字段。
 type task4LoginResp struct {
 	User struct {
-		ID       uint   `json:"id"`
-		Username string `json:"username"`
-		Email    string `json:"email"`
-		Role     string `json:"role"`
+		ID          uint   `json:"id"`
+		Username    string `json:"username"`
+		DisplayName string `json:"display_name"`
+		Email       string `json:"email"`
+		Role        string `json:"role"`
 	} `json:"user"`
 	CSRFToken string `json:"csrf_token"`
 }
@@ -168,6 +169,37 @@ func TestLogin_SetsSessionAndReturnsCSRF(t *testing.T) {
 	}
 }
 
+// TestLogin_ByUsername 校验用户名登录（含首尾空白与大小写规范化），并保留 email 字段兼容。
+func TestLogin_ByUsername(t *testing.T) {
+	srv, store := newTestServer(t)
+	id, _ := seedLoginUser(t, store, "Alice", model.RoleUser, "alice@example.com", "secret123", true)
+	if _, err := store.UpdateUser(context.Background(), id, map[string]any{"display_name": "Alice Wang"}); err != nil {
+		t.Fatalf("set display name: %v", err)
+	}
+
+	for _, payload := range []map[string]string{
+		{"identifier": " Alice ", "password": "secret123"},
+		{"username": "alice", "password": "secret123"},
+		{"email": "alice@example.com", "password": "secret123"},
+	} {
+		resp, body := doSessionRequest(t, srv, http.MethodPost, "/api/auth/login", nil, "", payload)
+		assertStatus(t, resp.StatusCode, http.StatusOK, body)
+		got := mustDecode[task4LoginResp](t, body)
+		if got.User.ID != id || got.User.Username != "Alice" || got.User.DisplayName != "Alice Wang" {
+			t.Errorf("login via %v user = %v, want id=%d username=Alice display_name=Alice Wang", payload, got.User, id)
+		}
+	}
+
+	// 未知用户名与缺失标识统一按 401 处理。
+	for _, payload := range []map[string]string{
+		{"identifier": "ghost", "password": "secret123"},
+		{"password": "secret123"},
+	} {
+		resp, body := doSessionRequest(t, srv, http.MethodPost, "/api/auth/login", nil, "", payload)
+		assertStatus(t, resp.StatusCode, http.StatusUnauthorized, body)
+	}
+}
+
 // TestLogin_GenericFailure 校验未知邮箱、未设密码、密码错误、禁用账号统一返回 401 同一错误且不建 session。
 func TestLogin_GenericFailure(t *testing.T) {
 	srv, store := newTestServer(t)
@@ -176,23 +208,27 @@ func TestLogin_GenericFailure(t *testing.T) {
 	seedLoginUser(t, store, "alice", model.RoleUser, "alice@example.com", "secret123", true)
 
 	cases := []struct {
-		name     string
-		email    string
-		password string
+		name       string
+		identifier string
+		password   string
 	}{
-		{name: "unknown email", email: "ghost@example.com", password: "secret123"},
-		{name: "no password", email: "nopass@example.com", password: "secret123"},
-		{name: "wrong password", email: "alice@example.com", password: "wrong123"},
-		{name: "disabled account", email: "disabled@example.com", password: "secret123"},
+		{name: "unknown email", identifier: "ghost@example.com", password: "secret123"},
+		{name: "unknown username", identifier: "ghost", password: "secret123"},
+		{name: "no password", identifier: "nopass@example.com", password: "secret123"},
+		{name: "no password by username", identifier: "nopass", password: "secret123"},
+		{name: "wrong password", identifier: "alice@example.com", password: "wrong123"},
+		{name: "wrong password by username", identifier: "alice", password: "wrong123"},
+		{name: "disabled account", identifier: "disabled@example.com", password: "secret123"},
+		{name: "disabled account by username", identifier: "disabled", password: "secret123"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, body := doSessionRequest(t, srv, http.MethodPost, "/api/auth/login", nil, "",
-				map[string]string{"email": tc.email, "password": tc.password})
+				map[string]string{"identifier": tc.identifier, "password": tc.password})
 			assertStatus(t, resp.StatusCode, http.StatusUnauthorized, body)
 			got := mustDecode[errBodyResp](t, body)
-			if got.Error.Message != "invalid email or password" {
-				t.Errorf("error message = %q, want invalid email or password", got.Error.Message)
+			if got.Error.Message != "invalid username or password" {
+				t.Errorf("error message = %q, want invalid username or password", got.Error.Message)
 			}
 			if len(resp.Cookies()) != 0 {
 				t.Errorf("failed login must not set cookies, got %v", resp.Cookies())

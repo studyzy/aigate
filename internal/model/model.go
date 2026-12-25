@@ -148,7 +148,10 @@ func (s *Store) AutoMigrate() error {
 	if err := s.db.AutoMigrate(autoMigrateModels...); err != nil {
 		return err
 	}
-	return ensureActiveNameKeyConstraint(s.db)
+	if err := ensureActiveNameKeyConstraint(s.db); err != nil {
+		return err
+	}
+	return ensureActiveUsernameKeyConstraint(s.db)
 }
 
 // UnscopedDB 返回带 Unscoped 的会话（仅恢复工具与测试使用；生产查询不要用）。

@@ -65,6 +65,35 @@ func TestUserEmailAndSessions(t *testing.T) {
 	}
 }
 
+// TestUserUsernameUnique 覆盖普通用户名大小写不敏感唯一约束与按用户名查询。
+func TestUserUsernameUnique(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+
+	alice, _ := newTestUser(t, "Alice")
+	if err := store.CreateUser(ctx, alice); err != nil {
+		t.Fatalf("CreateUser(Alice): %v", err)
+	}
+	got, err := store.GetUserByUsername(ctx, " alice ")
+	if err != nil || got.ID != alice.ID {
+		t.Fatalf("GetUserByUsername( alice ) = %+v, %v; want id=%d", got, err, alice.ID)
+	}
+	if _, err := store.GetUserByUsername(ctx, ""); !model.IsNotFound(err) {
+		t.Fatalf("GetUserByUsername(empty) err = %v, want not found", err)
+	}
+	dup, _ := newTestUser(t, "ALICE")
+	if err := store.CreateUser(ctx, dup); !model.IsDuplicated(err) {
+		t.Fatalf("重复用户名应返回 IsDuplicated，实得 %v", err)
+	}
+
+	// 项目行与普通用户名不共享唯一约束。
+	proj, _ := newTestUser(t, "alice")
+	proj.Type = model.UserTypeProject
+	if err := store.CreateUser(ctx, proj); err != nil {
+		t.Fatalf("CreateUser(project): %v", err)
+	}
+}
+
 // TestUserSessionLifecycle 覆盖会话创建、按哈希查询、过期清理、保留指定会话、按用户清空与用户级联删除。
 func TestUserSessionLifecycle(t *testing.T) {
 	store := newTestStore(t)

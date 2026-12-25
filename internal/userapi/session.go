@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"aigate/internal/auth"
@@ -27,7 +28,7 @@ import (
 	"aigate/internal/ratelimit"
 )
 
-// 登录限流阈值：同一 IP 与同一 IP+邮箱的每分钟尝试次数。
+// 登录限流阈值：同一 IP 与同一 IP+登录标识（用户名或邮箱）的每分钟尝试次数。
 const (
 	loginIPLimit      = 60
 	loginIPEmailLimit = 10
@@ -35,7 +36,7 @@ const (
 
 // 登录/改密对外错误文案（英文，避免暴露账号是否存在或密码细节）。
 const (
-	msgInvalidCredentials     = "invalid email or password"
+	msgInvalidCredentials     = "invalid username or password"
 	msgTooManyLoginAttempts   = "too many login attempts"
 	msgInvalidCurrentPassword = "invalid current password"
 	msgPasswordLength         = "password must be 8-128 bytes"
@@ -47,16 +48,30 @@ const (
 const dummyPasswordHash = "pbkdf2-sha256$600000$AAECAwQFBgcICQoLDA0ODw$L2waUS7iwt3OmeAprfURUCTbZNfJ+DzvlCJw0PaKNDI"
 
 type loginRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Identifier string `json:"identifier"`
+	Username   string `json:"username"`
+	Email      string `json:"email"`
+	Password   string `json:"password"`
+}
+
+// loginIdentifier 返回本次登录使用的标识（用户名或邮箱）；identifier 为推荐字段，
+// username/email 为兼容旧客户端保留的别名。
+func (r loginRequest) loginIdentifier() string {
+	for _, raw := range []string{r.Identifier, r.Username, r.Email} {
+		if v := strings.TrimSpace(raw); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // loginUserResponse 是登录响应中的用户信息：绝不包含密码哈希等敏感字段。
 type loginUserResponse struct {
-	ID       uint   `json:"id"`
-	Username string `json:"username"`
-	Email    string `json:"email"`
-	Role     string `json:"role"`
+	ID          uint   `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Email       string `json:"email"`
+	Role        string `json:"role"`
 }
 
 type loginResponse struct {
@@ -64,7 +79,7 @@ type loginResponse struct {
 	CSRFToken string            `json:"csrf_token"`
 }
 
-// handleLogin 实现 POST /api/auth/login：邮箱密码登录并下发会话 Cookie。
+// handleLogin 实现 POST /api/auth/login：用户名或邮箱密码登录并下发会话 Cookie。
 func handleLogin(store *model.Store, limiter ratelimit.Limiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req loginRequest
@@ -72,18 +87,18 @@ func handleLogin(store *model.Store, limiter ratelimit.Limiter) http.HandlerFunc
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		email, err := auth.NormalizeEmail(req.Email)
-		if err != nil {
+		identifier := req.loginIdentifier()
+		if identifier == "" {
 			httpx.WriteError(w, http.StatusUnauthorized, msgInvalidCredentials)
 			return
 		}
-		if allowed, retryAfter := allowLogin(r.Context(), limiter, clientIP(r), email); !allowed {
+		if allowed, retryAfter := allowLogin(r.Context(), limiter, clientIP(r), strings.ToLower(identifier)); !allowed {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 			httpx.WriteError(w, http.StatusTooManyRequests, msgTooManyLoginAttempts)
 			return
 		}
 
-		user, err := store.GetUserByEmail(r.Context(), email)
+		user, err := lookupLoginUser(r.Context(), store, identifier)
 		if err != nil {
 			if model.IsNotFound(err) {
 				// 未知账号也执行一次假哈希校验，避免通过响应时间枚举账号。
@@ -133,25 +148,37 @@ func handleLogin(store *model.Store, limiter ratelimit.Limiter) http.HandlerFunc
 		auth.SetSessionCookie(w, r, token)
 		httpx.WriteJSON(w, http.StatusOK, loginResponse{
 			User: loginUserResponse{
-				ID:       user.ID,
-				Username: user.Username,
-				Email:    emailValue,
-				Role:     user.Role,
+				ID:          user.ID,
+				Username:    user.Username,
+				DisplayName: user.DisplayName,
+				Email:       emailValue,
+				Role:        user.Role,
 			},
 			CSRFToken: csrf,
 		})
 	}
 }
 
+// lookupLoginUser 按登录标识查找用户：合法邮箱先按规范化邮箱匹配，未命中再按用户名匹配。
+func lookupLoginUser(ctx context.Context, store *model.Store, identifier string) (*model.User, error) {
+	if email, err := auth.NormalizeEmail(identifier); err == nil {
+		user, err := store.GetUserByEmail(ctx, email)
+		if err == nil || !model.IsNotFound(err) {
+			return user, err
+		}
+	}
+	return store.GetUserByUsername(ctx, identifier)
+}
+
 // allowLogin 检查登录限流；limiter 为 nil 或后端出错时放行（fail-open）。
 // 返回是否放行，以及拒绝时建议的 Retry-After 秒数（至少 1 秒）。
-func allowLogin(ctx context.Context, limiter ratelimit.Limiter, ip, email string) (bool, int) {
+func allowLogin(ctx context.Context, limiter ratelimit.Limiter, ip, account string) (bool, int) {
 	if limiter == nil {
 		return true, 0
 	}
 	scopes := []ratelimit.Scope{
 		{Kind: ratelimit.RPM, Key: "login:ip:" + ip, Limit: loginIPLimit, Class: "login_ip"},
-		{Kind: ratelimit.RPM, Key: "login:ip_email:" + ip + ":" + email, Limit: loginIPEmailLimit, Class: "login_account"},
+		{Kind: ratelimit.RPM, Key: "login:ip_account:" + ip + ":" + account, Limit: loginIPEmailLimit, Class: "login_account"},
 	}
 	decision, err := limiter.Reserve(ctx, scopes, 0, time.Now())
 	if err != nil {

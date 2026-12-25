@@ -72,9 +72,10 @@ type importGroup struct {
 // importUser 是待导入的用户；group 按名字引用（可指向库中已有分组）。
 // 导入不返回用户访问 token：api_token 哈希随机生成且明文丢弃，需要时用 rotate 换发。
 type importUser struct {
-	Username string `json:"username"`
-	Role     string `json:"role"`
-	Group    string `json:"group"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Role        string `json:"role"`
+	Group       string `json:"group"`
 }
 
 // importCredential 是待导入的上游凭据；name 为幂等键。
@@ -490,6 +491,7 @@ func (r *importRun) importUsers(items []importUser) {
 		}
 		u := &model.User{
 			Username:       name,
+			DisplayName:    strings.TrimSpace(item.DisplayName),
 			Role:           role,
 			GroupID:        groupID,
 			APITokenHash:   hash,

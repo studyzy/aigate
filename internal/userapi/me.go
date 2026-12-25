@@ -23,12 +23,13 @@ import (
 
 // meResponse 是当前身份的对外表示：绝不包含 token 哈希等敏感字段。
 type meResponse struct {
-	ID        uint   `json:"id"`
-	Username  string `json:"username"`
-	Email     string `json:"email"`
-	Role      string `json:"role"`
-	GroupID   uint   `json:"group_id"`
-	GroupName string `json:"group_name"`
+	ID          uint   `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Email       string `json:"email"`
+	Role        string `json:"role"`
+	GroupID     uint   `json:"group_id"`
+	GroupName   string `json:"group_name"`
 	// CSRFToken 仅在 Cookie 会话认证时返回，Bearer 认证路径省略该字段。
 	CSRFToken string `json:"csrf_token,omitempty"`
 }
@@ -43,7 +44,14 @@ func handleMe(store *model.Store) http.HandlerFunc {
 		if u.Email != nil {
 			email = *u.Email
 		}
-		resp := meResponse{ID: u.ID, Username: u.Username, Email: email, Role: u.Role, GroupID: u.GroupID}
+		resp := meResponse{
+			ID:          u.ID,
+			Username:    u.Username,
+			DisplayName: u.DisplayName,
+			Email:       email,
+			Role:        u.Role,
+			GroupID:     u.GroupID,
+		}
 		if session, ok := auth.SessionFromContext(r.Context()); ok {
 			resp.CSRFToken = session.CSRF
 		}

@@ -15,7 +15,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | Data plane | `/v1/*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key` | Data-plane key (`sk-ag-…`) |
 | Admin plane | `/admin/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of a user with `role=admin` (all routes) or `role=group_admin` (department-scoped routes only) (`gk-…`) |
 | User plane | `/api/user/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of any enabled user (`gk-…`) |
-| Web login | `/api/auth/*` | none for login; session cookie plus `X-CSRF-Token` for logout | User email and password |
+| Web login | `/api/auth/*` | none for login; session cookie plus `X-CSRF-Token` for logout | Username or email and password |
 | MCP plane | `/mcp/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | A2A plane | `/a2a/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | Health check | `/healthz` | none | — |
@@ -2014,7 +2014,8 @@ User objects returned by the API:
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | integer | Server-assigned. |
-| `username` | string | |
+| `username` | string | Login username (unique case-insensitively among active regular users). |
+| `display_name` | string | Display name; `""` when unset. |
 | `type` | string | Always `user` on the user endpoints; project rows are served by `/admin/projects` (see Projects below). |
 | `role` | string | `admin`, `group_admin`, or `user`. |
 | `group_id` | integer | `0` when unset. |
@@ -2034,7 +2035,8 @@ User objects returned by the API:
 
 | Field | Type | Required | Default | Notes |
 |-------|------|----------|---------|-------|
-| `username` | string | no | `""` | |
+| `username` | string | no | `""` | Login username; unique (case-insensitively) among active regular users. Duplicate → `409 username already exists`. |
+| `display_name` | string | no | `""` | Display name. |
 | `type` | string | no | `user` | `user` only; any other value (including `project`) returns `400 type must be user`. Create projects with `POST /admin/projects`. |
 | `role` | string | no | `user` | Must be `admin`, `group_admin`, or `user`. |
 | `group_id` | integer | no | `0` | |
@@ -2060,7 +2062,7 @@ Response `201 Created` — a user object whose `token` holds the one-time plaint
 |--------|-----------|
 | 201 | Created. |
 | 400 | Invalid JSON; invalid `role`; `type` other than empty/`user` (`type must be user`); invalid `token_quota_rules`; negative limits; invalid email; password shorter than 8 or longer than 128 bytes; only one of `email`/`password` supplied. |
-| 409 | The email is already used by another user. |
+| 409 | The email or username is already used by another user. |
 | 500 | Database error. |
 
 #### GET /admin/users
@@ -2088,7 +2090,8 @@ Partial update.
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `username` | string | |
+| `username` | string | Login username; unique case-insensitively among active regular users. Duplicate → `409 username already exists`. |
+| `display_name` | string | Display name; omitted leaves it unchanged. |
 | `role` | string | Must be `admin`, `group_admin`, or `user`. |
 | `group_id` | integer | |
 | `enabled` | bool | |
@@ -2883,6 +2886,7 @@ name-key clash records a `service_model` `skipped` warning with message
 | `user_groups[].name` | string | Required. |
 | `user_groups[].token_quota_rules` | string | Optional; validated like `/admin/user-groups`. |
 | `users[].username` | string | Required. |
+| `users[].display_name` | string | Optional display name. |
 | `users[].role` | string | `admin`, `group_admin`, or `user`; default `user`. |
 | `users[].group` | string | Group **name**; empty = no group. Must resolve to an existing/planned group. |
 | `credentials[].name` | string | Required. |
@@ -4401,10 +4405,10 @@ Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, or `admin`)
 
 ### 4.1 GET /api/user/me
 
-Returns the caller's identity, including the group name (empty when ungrouped or when the group has been deleted) and email (`""` when unset). Cookie-authenticated calls also include `csrf_token` for subsequent write requests; Bearer calls omit the field.
+Returns the caller's identity, including the display name, group name (empty when ungrouped or when the group has been deleted), and email (`""` when unset). Cookie-authenticated calls also include `csrf_token` for subsequent write requests; Bearer calls omit the field.
 
 ```json
-{"id": 2, "username": "alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a"}
+{"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a"}
 ```
 
 ### 4.2 GET /api/user/quota
@@ -4591,12 +4595,14 @@ Bearer authentication is attempted.
 
 #### POST /api/auth/login
 
-Body `{"email": "...", "password": "..."}`. Emails are trimmed and lowercased before lookup.
+Body `{"identifier": "alice", "password": "..."}` where `identifier` is a username or an email;
+the legacy fields `username` and `email` are used in that order when `identifier` is empty.
+Emails are trimmed and lowercased before lookup; usernames are matched case-insensitively.
 Unknown accounts, accounts without a password, wrong passwords, and disabled accounts all return
-`401 invalid email or password`. Attempts are rate limited per IP (60/minute) and per IP+email
+`401 invalid username or password`. Attempts are rate limited per IP (60/minute) and per IP+identifier
 (10/minute), returning `429 too many login attempts` with a `Retry-After` header. On success:
 
-- `200` body: `{"user": {"id": 2, "username": "alice", "email": "alice@example.com", "role": "user"}, "csrf_token": "..."}`.
+- `200` body: `{"user": {"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user"}, "csrf_token": "..."}`.
 - Header: `Set-Cookie: aigate_session=…`.
 
 #### POST /api/auth/logout
