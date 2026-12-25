@@ -46,11 +46,14 @@ describe("AgentUARulesEditor", () => {
     render(<Controlled initial={initialRules} onChange={onChange} />);
 
     expect(screen.getAllByTestId("agent-ua-rule-row")).toHaveLength(2);
+    expect(screen.getAllByTestId("agent-ua-index").map((el) => el.textContent)).toEqual(["1", "2"]);
     fireEvent.click(screen.getByTestId("agent-ua-add"));
 
     expect(screen.getAllByTestId("agent-ua-rule-row")).toHaveLength(3);
+    expect(screen.getAllByTestId("agent-ua-index").map((el) => el.textContent)).toEqual(["1", "2", "3"]);
     const patterns = screen.getAllByTestId("agent-ua-pattern") as HTMLInputElement[];
     expect(patterns[2].value).toBe("");
+    expect(patterns[0]).toHaveClass("font-mono");
     expect(onChange).toHaveBeenLastCalledWith([...initialRules, { pattern: "" }]);
   });
 
@@ -73,6 +76,9 @@ describe("AgentUARulesEditor", () => {
     fireEvent.click(screen.getAllByTestId("agent-ua-up")[1]);
 
     expect(onChange).toHaveBeenLastCalledWith([{ pattern: "^b", name: "bee" }, { pattern: "^a" }]);
+    expect(screen.getAllByTestId("agent-ua-index").map((el) => el.textContent)).toEqual(["1", "2"]);
+    const patterns = screen.getAllByTestId("agent-ua-pattern") as HTMLInputElement[];
+    expect(patterns.map((input) => input.value)).toEqual(["^b", "^a"]);
   });
 
   it("removes the clicked rule", () => {

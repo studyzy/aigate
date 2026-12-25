@@ -44,11 +44,15 @@ export function AgentUARulesEditor({
           className="flex flex-wrap items-end gap-2 rounded-lg border border-line p-3"
           data-testid="agent-ua-rule-row"
         >
+          <span className="pb-2 text-xs font-medium text-slate-500" data-testid="agent-ua-index">
+            {index + 1}
+          </span>
           <div className="min-w-[16rem] flex-1">
             <Field label={t("settings.agentUAPattern")}>
               <Input
                 value={rule.pattern}
                 onChange={(e) => setPattern(index, e.target.value)}
+                className="font-mono"
                 data-testid="agent-ua-pattern"
               />
             </Field>
