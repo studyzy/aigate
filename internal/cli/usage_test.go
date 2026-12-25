@@ -71,7 +71,7 @@ func recvQueryRecorded(t *testing.T, ch <-chan queryRecorded) queryRecorded {
 	}
 }
 
-// TestUsageCommands 逐字覆盖 §5 表格的 6 条 usage 命令（不带 query flag）。
+// TestUsageCommands 逐字覆盖 §5 表格的 7 条 usage 命令（不带 query flag）。
 func TestUsageCommands(t *testing.T) {
 	runCommandCases(t, []commandCase{
 		{
@@ -85,6 +85,12 @@ func TestUsageCommands(t *testing.T) {
 			args:       []string{"usage", "logs"},
 			wantMethod: http.MethodGet,
 			wantPath:   "/admin/usage/logs",
+		},
+		{
+			name:       "usage turns",
+			args:       []string{"usage", "turns"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/admin/usage/turns",
 		},
 		{
 			name:       "usage export",
@@ -135,6 +141,12 @@ func TestQueryFlags(t *testing.T) {
 			args:      []string{"usage", "logs", "--page", "3", "--page-size", "10", "--start", "2026-01-01"},
 			wantPath:  "/admin/usage/logs",
 			wantQuery: "page=3&page_size=10&start=2026-01-01",
+		},
+		{
+			name:      "usage turns",
+			args:      []string{"usage", "turns", "--page", "3", "--page-size", "10", "--start", "2026-01-01", "--api-key-id", "7", "--provider-model-id", "4", "--service-model-id", "9"},
+			wantPath:  "/admin/usage/turns",
+			wantQuery: "api_key_id=7&page=3&page_size=10&provider_model_id=4&service_model_id=9&start=2026-01-01",
 		},
 		{
 			name:      "usage export",

@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **140** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **141** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **140** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **141** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -87,7 +87,7 @@ aigatectl self token --help            # subgroup: get/rotate
 more action token, so those command names have three tokens (e.g. `self usage summary`,
 `self keys list`, `self token get`).
 
-## 3. Command reference (140 commands)
+## 3. Command reference (141 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -237,11 +237,12 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 138 | `project-admins set` | `PUT /admin/projects/{id}/admins` → PUT `/admin/projects/{id}/admins` | `aigatectl project-admins set --id 1 --data '{"user_ids":[2,3]}'` |
 | 139 | `self projects` | `GET /api/user/projects` → GET `/api/user/projects` | `aigatectl self projects` |
 | 140 | `provider-catalog list` | `GET /admin/provider-catalog` → GET `/admin/provider-catalog` | `aigatectl provider-catalog list` |
+| 141 | `usage turns` | `GET /admin/usage/turns` → GET `/admin/usage/turns` | `aigatectl usage turns` |
 
 `health` and `metrics` are single-token commands (`aigatectl health`, `aigatectl metrics`);
 `health` needs no credentials while `metrics` uses the admin token. Every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 140 HTTP commands.
+local commands `version` and `--help` are not counted among these 141 HTTP commands.
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
 `request-logs get --id <id>` and `calendar delete --id <date>`, which are string path
@@ -251,7 +252,7 @@ segments), and `--sub-id` is the trailing integer path parameter (e.g. `target_i
 
 ## 4. Query flags
 
-Only the following 27 commands accept query flags; parameters not declared in the contract
+Only the following 28 commands accept query flags; parameters not declared in the contract
 are never exposed. Flag names use hyphens and are converted to underscores when sent
 (e.g. `--group-by` → `group_by`); values are passed through without business validation.
 
@@ -262,6 +263,7 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `usage summary` | `GET /admin/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--group-id`, `--include-descendants`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
 | `usage dashboard` | `GET /admin/usage/dashboard` | `--group-by`, `--start`, `--end`, `--provider-model-id`, `--service-model-id`, `--api-key-id`, `--user-id`, `--group-id`, `--endpoint`, `--agent`, `--sort`, `--order`, `--limit`, `--offset` |
 | `usage group-tree` | `GET /admin/usage/group-tree` | `--start`, `--end` |
+| `usage turns` | `GET /admin/usage/turns` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` | `--page`, `--page-size` |
 | `calendar list` | `GET /admin/billing-calendar` | `--year` |
 | `rates list` | `GET /admin/currency-rates` | `--from`, `--to` |
@@ -293,11 +295,11 @@ Key points:
 - `--include-descendants` (converted to `include_descendants`) appears only on `usage summary`;
   it augments `--group-id` to aggregate over that group's whole subtree (the group itself plus
   all descendants) and is rejected by the gateway with 400 when given without `--group-id`.
-- `--page` / `--page-size` appear on `usage logs`, `self usage logs`, `webhooks deliveries`,
+- `--page` / `--page-size` appear on `usage logs`, `usage turns`, `self usage logs`, `webhooks deliveries`,
   `request-logs list`, `audit-logs list` and `guardrail-runs list`.
 - `--format` appears only on `usage export`.
 - `--start` / `--end` appear on all admin usage commands (`usage summary`, `usage logs`,
-  `usage export`, `usage dashboard`, `usage group-tree`); `usage group-tree` accepts only
+  `usage turns`, `usage export`, `usage dashboard`, `usage group-tree`); `usage group-tree` accepts only
   those two flags.
 - `--endpoint` / `--sort` / `--order` / `--limit` / `--offset` appear only on `usage dashboard`; `--limit` defaults to 50 (max 500) and `--offset` to 0.
 - `--agent` appears only on `usage dashboard`; it filters by the agent normalized from the request `User-Agent` (e.g. `codex`, `dsh`) and is accepted only with `--group-by agent` or `--group-by date` (either may also take `--endpoint`); other combinations return 400. `--agent ""` matches unknown agents.
