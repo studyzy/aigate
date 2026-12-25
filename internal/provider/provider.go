@@ -593,6 +593,13 @@ func validateOutboundURL(ctx context.Context, raw string) error {
 	return nil
 }
 
+// SSRFSafeDialContext 对 TCP 拨号做 DNS 重解析与 IP 校验（永久拒绝集 + 允许私网开关）。
+// 供非 HTTP 出站（如 SMTP）复用与 HTTP 出站一致的 SSRF 策略。
+func SSRFSafeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	return ssrfSafeDialContext(dialer, true)(ctx, network, addr)
+}
+
 func ssrfSafeDialContext(
 	base *net.Dialer,
 	enableSSRF bool,
