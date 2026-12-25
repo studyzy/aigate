@@ -132,6 +132,15 @@ func setPlatformCurrency(t *testing.T, baseURL, currency string) {
 		}))
 }
 
+// setQuotaUnit 经 aigatectl 设置全局预算计量单位。
+func setQuotaUnit(t *testing.T, baseURL, unit string) {
+	t.Helper()
+	adminCLI(t, requireEnv(t, envCLIBinKey), baseURL, nil,
+		"settings", "update", "--data", "@"+cliDataFile(t, "quota-unit-settings.json", map[string]any{
+			"quota_unit": unit,
+		}))
+}
+
 // TestE2E_BillingCostLoop 覆盖一条完整链路：CNY 计价模型 + 基础价目 + CNY→USD 汇率，
 // 一次请求的金额要同时出现在明细表、日聚合表、报表合计，并驱动金额配额。
 func TestE2E_BillingCostLoop(t *testing.T) {
@@ -406,6 +415,10 @@ func TestE2E_BillingCostLoop(t *testing.T) {
 	})
 
 	t.Run("7. a key-level month cost quota of 1 USD rejects with unit=cost", func(t *testing.T) {
+		// 该密钥的预算规则以金额（unit=cost）计量，先切换全局预算计量单位；
+		// 前面步骤没有写入任何预算规则，因此切换守卫允许。
+		setQuotaUnit(t, gw.baseURL, "cost")
+
 		// 第 2 步那个模型单笔只记 280_000 纳元，攒满 1 USD 要上千次请求；
 		// 这里专门建一个高价模型，让十几次请求就跨过 1 USD（汇率复用第 1 步的 CNY→USD）。
 		quotaModelID, quotaServiceModelID, quotaDownstreamName := newBillingDownstream(

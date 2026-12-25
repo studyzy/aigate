@@ -42,8 +42,32 @@ owner regenerates them. MySQL upgrades must run `sql/20261225-user-access-token.
 non-unique `idx_users_api_token_hash` index) before starting the new binary. The CLI subcommand
 `users rotate` is removed; use `self token get` / `self token rotate` for your own token.
 
+**Global budget metering unit.** `settings` gains a `quota_unit` column
+(`token` | `cost`, effective default `token`). MySQL upgrades must stop the old binary, run
+`sql/20261225-quota-unit.sql`, then start the new binary (fresh installs use `sql/init.sql`;
+SQLite auto-migrates). On startup the program scans every budget rule scope and resolves the
+unit: no rules → `token`, all rules sharing one unit → that unit; rules in both units, or rules
+conflicting with an already-set value, fail startup with an error listing the conflicting
+fields as `field(unit)` — limits are never silently rewritten. Switching the unit while any
+budget rule still exists outside the settings rule fields supplied in the same request returns
+`400 quota_unit cannot be changed while quota rules exist in <field list>` (a `limit=-1` rule
+counts; `[]` and empty strings do not): clear the existing budget rules first, or replace the
+settings rules in the same request. Token and amount limits are never converted. The model
+daily quota `quota_day` is unchanged and remains a token count.
+
 ### Added
 
+- **Global budget metering unit.** New `settings.quota_unit` (`token` | `cost`, effective
+  default `token`) fixes the metering unit of every budget rule; all rule write paths
+  (settings, groups including member/shared caps, users, projects, keys and import) validate
+  rules against it and reject other units with 400 (`token` rules store no `unit`, `cost` rules
+  keep `"unit":"cost"`). `GET /admin/settings` returns `quota_unit`; `PUT /admin/settings`
+  accepts it (`400 quota_unit must be token or cost` for other values), enforces the switching
+  guard, accepts replacement settings rules in the same request, and records `quota_unit` in
+  the settings audit entry (`aigatectl settings update` passes it through the request body).
+  New `GET /api/user/me` field `quota_unit` (read-only, `token` fallback) lets the settings
+  page choose the global unit and the rule editor (`QuotaRuleEditor`) follow it without a
+  per-rule unit choice.
 - **Project admin RBAC.** A new `project_admin` role (accepted by admin user create/update and
   import role validation) lets an ordinary account manage the API keys and read the quota, usage
   and allowed models of projects it is bound to. New admin-only endpoints

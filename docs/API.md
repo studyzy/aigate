@@ -346,6 +346,13 @@ default `429`, with `Retry-After`):
    from each active ancestor's `member_token_quota_cap` are appended after the base rules.
 5. **Key** — `api_keys.token_quota_rules`.
 
+All budget rules use the site-wide metering unit `settings.quota_unit` (`token` = token
+count, the effective default; `cost` = platform settlement-currency amount). Every rule write
+(settings, groups including caps, users, projects, keys and import) must match the current
+unit and is rejected with 400 otherwise — token rules are stored without `unit`, cost rules
+with `"unit":"cost"`. The model daily quota `ai_model.quota_day` is not part of this setting
+and stays a token count. See §3.7 for startup resolution and the switching guard.
+
 Every rule supports an optional integer `soft_limit` (`>= 0`; when `limit >= 0` it must be
 strictly below `limit`; for `unit=cost` it is also capped at `9,223,372,036`). When an active
 rule's window usage reaches `soft_limit` and the request otherwise passes every hard quota
@@ -2761,6 +2768,7 @@ Global settings, stored as a single row.
 |-------|------|-------|
 | `default_token_quota_rules` | string | JSON text containing a rule array. Applied to a user with no personal rules and no group member default rules. |
 | `global_token_quota_rules` | string | JSON text containing a rule array. The Org tier; always checked, no longer overridden by group rules. |
+| `quota_unit` | string | Global budget metering unit: `token` = token counts, `cost` = platform settlement-currency amount (`platform_currency`); effective default `token`. Every budget rule must use this unit. See "Global quota unit" below. |
 | `global_quota_scope` | string | Compatibility field (`site` or `group`). Stored and validated, but no longer affects quota checks. |
 | `global_rpm_limit` | integer | Org-wide requests per minute across all requests; default `0` = unlimited. |
 | `global_tpm_limit` | integer | Org-wide tokens per minute across all requests; default `0` = unlimited. |
@@ -2770,12 +2778,13 @@ Global settings, stored as a single row.
 
 #### GET /admin/settings
 
-Returns the current settings, creating the default row on first access. Defaults are `"[]"`, `"[]"`, `site`, `0`, `0`, `0`, `5`, `CNY`.
+Returns the current settings, creating the default row on first access. Defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `0`, `0`, `5`, `CNY`.
 
 ```json
 {
   "default_token_quota_rules": "[]",
   "global_token_quota_rules": "[]",
+  "quota_unit": "token",
   "global_quota_scope": "site",
   "global_rpm_limit": 0,
   "global_tpm_limit": 0,
@@ -2793,6 +2802,7 @@ Partial update.
 |-------|------|-------|
 | `default_token_quota_rules` | string | Must be a valid JSON **array** (an empty string or `null` is rejected). |
 | `global_token_quota_rules` | string | Must be a valid JSON array. |
+| `quota_unit` | string | Optional. Must be `token` or `cost`; anything else returns `400 quota_unit must be token or cost`. Switching is guarded (see "Global quota unit" below); token and amount limits are never converted. |
 | `global_quota_scope` | string | Must be `site` or `group`; accepted for compatibility but no longer affects quota checks. |
 | `global_rpm_limit` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_rpm_limit must be >= 0`. |
 | `global_tpm_limit` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_tpm_limit must be >= 0`. |
@@ -2812,8 +2822,45 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`. |
+| 400 | Invalid JSON; rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; invalid `quota_unit` or rules blocked by the switching guard (see below). |
 | 500 | Database error. |
+
+##### Global quota unit
+
+`quota_unit` fixes the metering unit for every budget rule in the site. `token` measures
+`SUM(total_tokens)`; `cost` measures `SUM(cost_platform_nanos)` against a whole-unit amount of
+the settlement currency. No token↔amount conversion exists, so switching never rewrites a
+limit.
+
+- **Rule writes.** Settings (`default_token_quota_rules`, `global_token_quota_rules`), groups
+  (`token_quota_rules`, `global_token_quota_rules`, `member_token_quota_cap`,
+  `shared_token_quota_cap`), users, projects, keys and the import path all validate every rule
+  against the current unit. A mismatching rule returns 400 (for example
+  `token_quota_rules: rule unit "cost" does not match quota_unit "token"`) and is not
+  rewritten. With `token`, rules are stored without `unit`; with `cost`, they keep
+  `"unit":"cost"`. `""` and `[]` contain no rules and are always allowed.
+- **Switching guard.** When `PUT` requests a `quota_unit` different from the current value,
+  any budget rule outside the two `settings` rule fields supplied in that same request blocks
+  the switch: `400 quota_unit cannot be changed while quota rules exist in <field list>`. A
+  rule with `limit=-1` counts; empty/`[]` rules do not. Fields are named as
+  `users.token_quota_rules`, `user_groups.member_token_quota_cap`,
+  `api_keys.token_quota_rules`, and so on.
+- **Same-request settings rules.** The request may switch and replace the two `settings` rule
+  fields together; those fields are validated against the new unit. Re-submitting old-unit
+  settings rules is rejected by that validation rather than silently rewritten — send `"[]"`
+  or rewrite them to the new unit first. Omitting a settings rule field while it still holds
+  rules counts as existing rules and blocks the switch.
+- **Startup resolution.** `settings.quota_unit` is a new column (MySQL upgrade script
+  `sql/20261225-quota-unit.sql`; fresh installs use `sql/init.sql`). An upgraded row starts
+  with an empty string; before serving, startup scans all budget scopes: no rules → `token`;
+  one single unit → that unit; mixed units, or rules conflicting with an already-set value,
+  fail startup with an error listing the conflicting fields as `field(unit)` (for example
+  `quota rules use mixed units: api_keys.token_quota_rules(cost), users.token_quota_rules(token)`).
+  Startup never rewrites a limit.
+- **Model daily quota.** `ai_model.quota_day` has no `unit` field and is not included: it
+  always counts tokens.
+- **Audit.** Settings updates are recorded on the `settings` resource; a changed `quota_unit`
+  adds a `quota_unit` before/after entry.
 
 ### 3.8 Webhooks
 
@@ -3405,16 +3452,22 @@ curl -X POST http://127.0.0.1:8080/admin/currency-rates \
 
 #### Quota rules in money
 
-Quota rules gained an optional `unit`:
+Each rule carries an optional `unit`, but the site-wide `settings.quota_unit` (§3.7)
+decides the unit every rule must use: a write whose rule unit does not match the current
+setting is rejected with 400 (for example
+`token_quota_rules: rule unit "cost" does not match quota_unit "token"`) and no limit
+is rewritten. Per-rule `unit` semantics:
 
 | `unit` | Window usage compared with `limit` |
 |--------|------------------------------------|
 | `""` / `"token"` (default) | `SUM(total_tokens)` — unchanged behaviour of every pre-existing rule. |
 | `"cost"` | `SUM(cost_platform_nanos)` against `limit × 1_000_000_000`; `limit` is a **whole-unit** amount of the settlement currency, capped at `9,223,372,036` (`MaxCostLimit`; exceeding it returns `400 cost limit must be <= 9223372036`). |
 
-Anything else in `unit` is rejected on write. `unit=token` (and the empty string) is
-normalised away, so stored rule JSON for existing rules stays byte-identical. See
-`/api/user/quota` (§4.2) for how the unit surfaces in the per-rule view: `used` is a
+Anything else in `unit` is rejected on write. On write the rule is normalised to the global
+unit: with `quota_unit=token`, `unit=token` (and the empty string) is normalised away so
+stored rule JSON for existing rules stays byte-identical; with `quota_unit=cost`, every
+rule keeps `"unit":"cost"`. See `/api/user/quota` (§4.2) for how the unit surfaces in the
+per-rule view: `used` is a
 decimal string, and for cost rules it is the platform-settlement-currency amount in nanos.
 The `quota.exceeded` webhook's `used` field is likewise nanos for cost rules and a token
 count for token rules (`limit` remains the configured rule value).
@@ -4498,10 +4551,10 @@ Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, `project_ad
 
 ### 4.1 GET /api/user/me
 
-Returns the caller's identity, including the display name, group name (empty when ungrouped or when the group has been deleted), and email (`""` when unset). Cookie-authenticated calls also include `csrf_token` for subsequent write requests; Bearer calls omit the field.
+Returns the caller's identity, including the display name, group name (empty when ungrouped or when the group has been deleted), and email (`""` when unset). Cookie-authenticated calls also include `csrf_token` for subsequent write requests; Bearer calls omit the field. The read-only `quota_unit` reports the global budget metering unit (`token` or `cost`; a stored empty value is reported as `token`) so front-end rule editors can follow `settings.quota_unit`.
 
 ```json
-{"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a"}
+{"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a", "quota_unit": "token"}
 ```
 
 ### 4.2 GET /api/user/quota

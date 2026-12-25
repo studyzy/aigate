@@ -316,6 +316,11 @@ Responses 错误体（见 §2）；
    追加在基础规则之后。
 5. **密钥** — `api_keys.token_quota_rules`。
 
+所有预算规则统一使用站点级计量单位 `settings.quota_unit`（`token` = Token 数量，实际缺省；
+`cost` = 平台结算币种金额）。所有规则写入口（设置、分组含上限、用户、项目、密钥与导入）都必须
+与当前单位一致，否则返回 400 —— token 规则保存时不写 `unit`，cost 规则写 `"unit":"cost"`。
+模型日配额 `ai_model.quota_day` 不纳入该设置，始终按 Token 数量。启动解析与切换守卫见 §3.7。
+
 每条规则支持可选整数 `soft_limit`（`>= 0`；`limit >= 0` 时须严格小于 `limit`；`unit=cost`
 时同样上限为 `9,223,372,036`）。当生效规则的窗口用量达到 `soft_limit` 且请求通过所有硬配额
 检查时，网关发送 `quota.soft_exceeded` webhook 事件（按 `scope` + `scope_id` + `rule_index` +
@@ -2620,6 +2625,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 |------|------|------|
 | `default_token_quota_rules` | string | 规则数组的 JSON 文本，作用于既无个人规则也无组默认成员规则的用户。 |
 | `global_token_quota_rules` | string | Org 档规则数组的 JSON 文本；始终生效，不再被组规则覆盖。 |
+| `quota_unit` | string | 全局预算计量单位：`token` = Token 数量，`cost` = 平台结算币种金额（`platform_currency`）；实际缺省 `token`。所有预算规则必须使用该单位，详见下文「全局预算计量单位」。 |
 | `global_quota_scope` | string | 兼容字段（`site` 或 `group`）：仍校验与存储，但不再影响配额判定。 |
 | `global_rpm_limit` | integer | 全站（Org）整体每分钟请求数上限；默认 `0` = 不限。 |
 | `global_tpm_limit` | integer | 全站（Org）整体每分钟 token 数上限；默认 `0` = 不限。 |
@@ -2629,12 +2635,13 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 
 #### GET /admin/settings
 
-返回当前设置，首次访问时创建默认行。默认为 `"[]"`、`"[]"`、`site`、`0`、`0`、`0`、`5`、`CNY`。
+返回当前设置，首次访问时创建默认行。默认为 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`。
 
 ```json
 {
   "default_token_quota_rules": "[]",
   "global_token_quota_rules": "[]",
+  "quota_unit": "token",
   "global_quota_scope": "site",
   "global_rpm_limit": 0,
   "global_tpm_limit": 0,
@@ -2652,6 +2659,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 |------|------|------|
 | `default_token_quota_rules` | string | 必须是合法 JSON **数组**（空串或 `null` 被拒绝）。 |
 | `global_token_quota_rules` | string | 必须是合法 JSON 数组。 |
+| `quota_unit` | string | 可选。只能是 `token` 或 `cost`，否则返回 `400 quota_unit must be token or cost`。切换受守卫约束（见下文「全局预算计量单位」）；不会做 Token 与金额的换算。 |
 | `global_quota_scope` | string | 必须为 `site` 或 `group`；仅为兼容接受，不再影响配额判定。 |
 | `global_rpm_limit` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_rpm_limit must be >= 0`。 |
 | `global_tpm_limit` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_tpm_limit must be >= 0`。 |
@@ -2671,8 +2679,38 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法。 |
+| 400 | JSON 非法；规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`quota_unit` 非法或被切换守卫阻止。 |
 | 500 | 数据库错误。 |
+
+##### 全局预算计量单位
+
+`quota_unit` 固定全站所有预算规则的计量单位：`token` 比较 `SUM(total_tokens)`；`cost` 以
+`limit × 1_000_000_000` 纳元比较 `SUM(cost_platform_nanos)`（`limit` 为结算币种整单位金额）。
+不存在 Token 与金额的换算，切换不会改写任何限额。
+
+- **规则写入**：设置（`default_token_quota_rules`、`global_token_quota_rules`）、分组
+  （`token_quota_rules`、`global_token_quota_rules`、`member_token_quota_cap`、
+  `shared_token_quota_cap`）、用户、项目、密钥与导入路径都按当前单位校验每条规则；单位不一致
+  返回 400（如 `token_quota_rules: rule unit "cost" does not match quota_unit "token"`），
+  不会被改写。`token` 单位下规则不写 `unit`，`cost` 单位下规则保留 `"unit":"cost"`。
+  `""` 与 `[]` 不含规则，始终允许。
+- **切换守卫**：`PUT` 请求的 `quota_unit` 与当前值不同时，除同一请求中显式提供的两条 settings
+  规则字段外，任何预算作用域仍有规则都会阻止切换，返回
+  `400 quota_unit cannot be changed while quota rules exist in <字段列表>`。`limit=-1` 的规则也算；
+  空串或 `[]` 不算。字段名形如 `users.token_quota_rules`、`user_groups.member_token_quota_cap`、
+  `api_keys.token_quota_rules` 等。
+- **同请求替换 settings 规则**：请求可以同时切换单位并替换两条 settings 规则字段，它们按新单位
+  校验；原样回提交旧单位规则会因校验失败被 400 拒绝，而不是被静默改写——请提交 `"[]"` 或先改成
+  新单位规则。未提供 settings 规则字段且库里已有规则时，按已有规则阻止切换。
+- **启动解析**：`settings.quota_unit` 是新增列（MySQL 升级脚本
+  `sql/20261225-quota-unit.sql`；全新安装使用 `sql/init.sql`）。升级后的存量行初始为空串；
+  服务对外前启动会扫描全部预算作用域：无规则 → `token`；全部规则单位唯一 → 该单位；混合单位，
+  或规则与已设值冲突，则拒绝启动并列出冲突字段（形如 `字段(单位)`，例如
+  `quota rules use mixed units: api_keys.token_quota_rules(cost), users.token_quota_rules(token)`）。
+  启动不会改写任何限额。
+- **模型日配额**：`ai_model.quota_day` 没有 `unit` 字段，不纳入本设置，始终按 Token 数量。
+- **审计**：设置更新记录在 `settings` 资源上；`quota_unit` 变化会产生 `quota_unit` 的
+  before/after 审计项。
 
 ### 3.8 webhook
 
@@ -3214,14 +3252,18 @@ curl -X POST http://127.0.0.1:8080/admin/currency-rates \
 
 #### 按金额限额的配额规则
 
-配额规则新增可选的 `unit`：
+每条规则带可选的 `unit`，但站点级 `settings.quota_unit`（§3.7）决定所有规则必须使用的单位：
+提交与当前单位不一致的规则返回 400（如
+`token_quota_rules: rule unit "cost" does not match quota_unit "token"`），不改写限额。
+逐条规则的 `unit` 语义：
 
 | `unit` | 窗口用量与 `limit` 的比较 |
 |--------|---------------------------|
 | `""` / `"token"`（缺省） | `SUM(total_tokens)` —— 存量规则行为完全不变。 |
 | `"cost"` | `SUM(cost_platform_nanos)` 与 `limit × 1_000_000_000` 比较；`limit` 是结算币种的**整单位**金额，上限 `9,223,372,036`（`MaxCostLimit`；超过返回 `400 cost limit must be <= 9223372036`）。 |
 
-其余取值写入时被拒绝。`unit=token`（含空串）会被规范化掉，故存量规则文本逐字节不变。
+其余取值写入时被拒绝。写入时按全局单位规范化：`quota_unit=token` 时 `unit=token`（含空串）
+会被规范化掉，故存量规则文本逐字节不变；`quota_unit=cost` 时每条规则保留 `"unit":"cost"`。
 逐条规则的视图里怎么体现见 `/api/user/quota`（§4.2）。`/api/user/quota` 的 `used` 是
 十进制字符串；cost 规则下为平台结算币种纳元。配额拒绝触发的 `quota.exceeded` webhook 中，
 `used` 同样在 cost 规则下为纳元、token 规则下为 token 数（`limit` 仍为规则配置值）。
@@ -4178,9 +4220,11 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 
 返回调用者身份，含显示名、分组名（未分组或分组已删除时为空串）与邮箱（未设置时为空串）。
 Cookie 认证调用还会返回 `csrf_token` 供后续写请求使用；Bearer 调用省略该字段。
+只读字段 `quota_unit` 返回全局预算计量单位（`token` 或 `cost`；存量空值按 `token` 返回），
+供前端规则编辑器跟随 `settings.quota_unit`。
 
 ```json
-{"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a"}
+{"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a", "quota_unit": "token"}
 ```
 
 ### 4.2 GET /api/user/quota

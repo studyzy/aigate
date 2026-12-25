@@ -4176,7 +4176,10 @@ paths:
     get:
       tags: [admin]
       summary: 读取全局设置
-      description: 首次访问时创建默认行（`"[]"`、`"[]"`、`site`，限流字段默认 `0`）。
+      description: |
+        首次访问时创建默认行（`"[]"`、`"[]"`、`quota_unit=token`、`site`，限流字段默认 `0`）。
+        升级实例在启动时会先扫描全部预算规则字段并解析 `quota_unit`（无规则 → `token`；规则单位唯一 →
+        该单位；混合单位或与已设单位冲突 → 启动失败并列出冲突字段）；存量空值对外按 `token` 返回。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4196,6 +4199,23 @@ paths:
     put:
       tags: [admin]
       summary: 局部更新全局设置
+      description: |
+        局部更新；未传字段保持原值。
+
+        预算计量单位 `quota_unit`（`token` | `cost`）决定所有预算规则的单位：
+
+        - 本次提交的 `default_token_quota_rules` / `global_token_quota_rules` 按目标单位校验，任一规则的
+          有效单位与目标单位不一致返回 400（`token_quota_rules: rule unit "cost" does not match quota_unit "token"`），
+          不做隐式改写；`token` 单位下规则保存为不带 `unit`，`cost` 单位下必须带 `"unit":"cost"`。
+        - 切换单位时，除本请求显式提供的两条 settings 规则字段外，其它作用域（用户、分组及其
+          成员与共享上限、项目、密钥）只要已有规则（含 `limit=-1`）即返回 400
+          `quota_unit cannot be changed while quota rules exist in <字段列表>`；空串或 `"[]"` 不算规则。
+        - 允许同一请求切换单位并替换 settings 规则（按新单位校验），也可先把 settings 规则清空为
+          `"[]"` 再切换；旧单位规则的限额不会被改写。
+        - 未切换单位时，规则更新按当前 `quota_unit` 校验。
+        - 存量升级首次启动前 `settings.quota_unit` 为空串，启动时由程序扫描存量规则解析并写回
+          （升级脚本 `sql/20261225-quota-unit.sql`，全新安装见 `sql/init.sql`）；解析失败则拒绝启动。
+        - 实际变化的字段写入审计日志（`resource_type=settings`），含 `quota_unit` 的 before/after。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -6936,7 +6956,7 @@ components:
           $ref: '#/components/schemas/ModelCompatOptions'
         quota_day:
           type: integer
-          description: 模型日配额上限；`-1` 表示不限
+          description: 模型日配额上限（按 Token 数量计量）；`-1` 表示不限。不受 `settings.quota_unit` 影响
         rpm_limit:
           type: integer
           minimum: 0
@@ -7926,6 +7946,7 @@ components:
           description: |
             密钥级周期配额（规范化规则 JSON）；空串 = 无密钥级限制。用户面只读。
             规则对象字段见 `Group.token_quota_rules`（含可选 `soft_limit` 软告警阈值）。
+            规则单位由 `settings.quota_unit` 决定（`token` 不写 `unit`，`cost` 带 `"unit":"cost"`）。
         enabled:
           type: boolean
         expires_at:
@@ -8106,7 +8127,7 @@ components:
 
             规则对象的完整字段：`mode`（`day` / `month` / `year` / `custom`）、`limit`
             （`-1` = 参与窗口计算但不限用量）、`soft_limit`（可选软告警阈值）、`unit`
-            （**`token` 缺省 | `cost`**，见
+            （取值由全局 `settings.quota_unit` 决定，写入时必须一致，见
             `Group.token_quota_rules` 的说明）、`start` / `end` / `refresh`（仅 `custom` 有效）。
             `unit=cost` 时 `limit` 为结算币种的整单位金额，上限 `9,223,372,036`。
         expires_at:
@@ -8174,7 +8195,8 @@ components:
           type: string
           description: |
             空串清除密钥级配额；否则必须是合法规则数组（校验 + 规范化）。规则对象字段见
-            `Group.token_quota_rules`（含可选 `soft_limit` 软告警阈值）。
+            `Group.token_quota_rules`（含可选 `soft_limit` 软告警阈值）。规则单位由
+            `settings.quota_unit` 决定，提交不匹配单位返回 400。
         enabled:
           type: boolean
         expires_at:
@@ -8552,7 +8574,7 @@ components:
           type: boolean
         token_quota_rules:
           type: string
-          description: 用户级个人预算规则 JSON 文本；空串 = 未配置（回退组默认策略 → 站点默认规则）。
+          description: 用户级个人预算规则 JSON 文本；空串 = 未配置（回退组默认策略 → 站点默认规则）。规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400。
         rpm_limit:
           type: integer
           minimum: 0
@@ -8620,7 +8642,7 @@ components:
           default: true
         token_quota_rules:
           type: string
-          description: 个人预算规则 JSON 数组；省略/空串 = 未配置，非法 JSON 或规则校验失败返回 400。
+          description: 个人预算规则 JSON 数组；省略/空串 = 未配置，非法 JSON 或规则校验失败返回 400。规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400。
         rpm_limit:
           type: integer
           minimum: 0
@@ -8673,7 +8695,7 @@ components:
           type: boolean
         token_quota_rules:
           type: string
-          description: 个人预算规则 JSON 数组；`""` 清除（回退组默认策略 → 站点默认）。
+          description: 个人预算规则 JSON 数组；`""` 清除（回退组默认策略 → 站点默认）。规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400。
         rpm_limit:
           type: integer
           minimum: 0
@@ -8726,7 +8748,7 @@ components:
           description: 是否启用。
         token_quota_rules:
           type: string
-          description: 项目级预算规则 JSON 文本；空串 = 未配置（回退组默认策略 → 站点默认规则）。
+          description: 项目级预算规则 JSON 文本；空串 = 未配置（回退组默认策略 → 站点默认规则）。规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400。
         rpm_limit:
           type: integer
           minimum: 0
@@ -8780,7 +8802,7 @@ components:
           default: true
         token_quota_rules:
           type: string
-          description: 预算规则 JSON 数组；省略/空串 = 未配置，非法 JSON 或规则校验失败返回 400。
+          description: 预算规则 JSON 数组；省略/空串 = 未配置，非法 JSON 或规则校验失败返回 400。规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400。
         rpm_limit:
           type: integer
           minimum: 0
@@ -8852,7 +8874,7 @@ components:
           type: boolean
         token_quota_rules:
           type: string
-          description: '`""` 清除项目预算规则（回退组默认策略 → 站点默认）。'
+          description: '`""` 清除项目预算规则（回退组默认策略 → 站点默认）；规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400。'
         rpm_limit:
           type: integer
           minimum: 0
@@ -8896,13 +8918,18 @@ components:
             `limit >= 0` 时须严格小于 `limit`；窗口用量达到阈值时发送 `quota.soft_exceeded`
             webhook 且不拒绝请求）、`unit`、`start` / `end` / `refresh`（仅 `custom` 有效）。
 
-            `unit` 取 `token`（缺省）或 `cost`，决定该规则按 token 还是按金额限额：
+            `unit` 取 `token`（缺省）或 `cost`，但**所有预算规则的 `unit` 由全局设置
+            `settings.quota_unit` 决定**，写入时必须与当前全局单位一致：
 
             - `""` / `"token"`：窗口内 `SUM(total_tokens)` 与 `limit` 比较——旧规则的原有语义；
             - `"cost"`：窗口内 `SUM(cost_platform_nanos)` 与 `limit × 1_000_000_000` 比较，
               `limit` 是结算币种的**整单位金额**，上限 `9,223,372,036`。
 
-            写入时 `unit=token`（含空串）会被规范化为省略该键，故存量规则文本逐字节不变。
+            全局单位为 `token` 时规则保存为不写 `unit`（`unit=token` 与空串会被规范化掉，故存量
+            规则文本逐字节不变）；全局单位为 `cost` 时每条规则必须带 `"unit":"cost"` 并保持。
+            提交与全局单位不一致的规则返回 400（如
+            `token_quota_rules: rule unit "cost" does not match quota_unit "token"`），不会隐式改写；
+            空串与 `"[]"` 不算规则。模型日配额 `quota_day` 不在此约束内，始终按 Token 数量。
             配额按「Org（`settings.global_token_quota_rules`）→ 模型日配额 → Group 活跃祖先链
             （本对象的 `global_token_quota_rules` 组共享预算，逐层按子树用量判定）→ User/Project
             （用户个人规则，未配置时沿分组祖先链向上取第一个已配置的本字段 → 站点默认）→ Key」
@@ -8913,7 +8940,8 @@ components:
           description: |
             组共享预算规则 JSON 文本：空串或非法 JSON 表示未配置，`"[]"` 表示显式不限，否则按
             该组整棵子树（含自身与全部后代）的用量计量，并沿密钥所属分组的活跃祖先链从根到叶
-            逐层判定。与 Org 规则叠加生效，不再覆盖或回退 Org 规则。
+            逐层判定。与 Org 规则叠加生效，不再覆盖或回退 Org 规则。规则单位由
+            `settings.quota_unit` 决定，提交不匹配单位返回 400。
         rpm_limit:
           type: integer
           minimum: 0
@@ -8944,10 +8972,10 @@ components:
           description: 系统管理员为分组允许模型设置的上限；仅 admin 可写，空数组表示无上限。
         member_token_quota_cap:
           type: string
-          description: 成员预算的硬上限规则 JSON 文本；仅 admin 可写，空串表示无上限。作为独立规则层追加在成员分配规则之后判定。
+          description: 成员预算的硬上限规则 JSON 文本；仅 admin 可写，空串表示无上限。作为独立规则层追加在成员分配规则之后判定。规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400。
         shared_token_quota_cap:
           type: string
-          description: 组共享预算的硬上限规则 JSON 文本；仅 admin 可写，空串表示无上限。
+          description: 组共享预算的硬上限规则 JSON 文本；仅 admin 可写，空串表示无上限。规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400。
         rpm_limit_cap:
           type: integer
           minimum: 0
@@ -8992,10 +9020,10 @@ components:
           description: 父分组 ID；缺省 `0` 表示根分组。父分组不存在或已软删除返回 400。
         token_quota_rules:
           type: string
-          description: 组内成员默认预算规则；非空时必须是合法规则 JSON 数组
+          description: 组内成员默认预算规则；非空时必须是合法规则 JSON 数组，规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400
         global_token_quota_rules:
           type: string
-          description: 组共享预算规则；非空时必须是合法规则 JSON 数组
+          description: 组共享预算规则；非空时必须是合法规则 JSON 数组，规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400
         rpm_limit:
           type: integer
           minimum: 0
@@ -9025,10 +9053,10 @@ components:
           description: 允许模型的系统上限（仅 admin 可写）；省略或空数组 = 无上限。
         member_token_quota_cap:
           type: string
-          description: 成员预算硬上限规则 JSON 文本（仅 admin 可写）；空串 = 无上限。
+          description: 成员预算硬上限规则 JSON 文本（仅 admin 可写）；空串 = 无上限。规则单位由 `settings.quota_unit` 决定。
         shared_token_quota_cap:
           type: string
-          description: 组共享预算上限规则 JSON 文本（仅 admin 可写）；空串 = 无上限。
+          description: 组共享预算上限规则 JSON 文本（仅 admin 可写）；空串 = 无上限。规则单位由 `settings.quota_unit` 决定。
         rpm_limit_cap:
           type: integer
           minimum: 0
@@ -9056,9 +9084,10 @@ components:
           description: 父分组 ID；省略保持原值，显式 `0` 升为根分组。父分组不存在、为自身或为自身后代返回 400。
         token_quota_rules:
           type: string
+          description: 组内成员默认预算规则；规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400；`""` 清除。
         global_token_quota_rules:
           type: string
-          description: 空串清除组共享预算
+          description: 空串清除组共享预算；规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400。
         rpm_limit:
           type: integer
           minimum: 0
@@ -9085,10 +9114,10 @@ components:
           description: 允许模型的系统上限（仅 admin 可写）；显式 `[]` 清除上限。
         member_token_quota_cap:
           type: string
-          description: 成员预算硬上限规则 JSON 文本（仅 admin 可写）；`""` 清除。
+          description: 成员预算硬上限规则 JSON 文本（仅 admin 可写）；`""` 清除。规则单位由 `settings.quota_unit` 决定。
         shared_token_quota_cap:
           type: string
-          description: 组共享预算上限规则 JSON 文本（仅 admin 可写）；`""` 清除。
+          description: 组共享预算上限规则 JSON 文本（仅 admin 可写）；`""` 清除。规则单位由 `settings.quota_unit` 决定。
         rpm_limit_cap:
           type: integer
           minimum: 0
@@ -9152,10 +9181,21 @@ components:
       properties:
         default_token_quota_rules:
           type: string
-          description: 全局默认用户配额规则 JSON 文本（默认 `"[]"`）；用户无个人规则且无组默认策略时回退到该档
+          description: 全局默认用户配额规则 JSON 文本（默认 `"[]"`）；用户无个人规则且无组默认策略时回退到该档。规则单位由 `quota_unit` 决定：`token` 时规则不写 `unit`，`cost` 时每条规则必须带 `"unit":"cost"`
         global_token_quota_rules:
           type: string
-          description: Org 档配额规则 JSON 文本（默认 `"[]"`）；始终生效，不再被组规则覆盖
+          description: Org 档配额规则 JSON 文本（默认 `"[]"`）；始终生效，不再被组规则覆盖。规则单位由 `quota_unit` 决定
+        quota_unit:
+          type: string
+          enum: [token, cost]
+          default: token
+          description: |
+            全局预算计量单位：`token` = 按 Token 数量、`cost` = 按平台结算币种金额（`platform_currency`）。
+            实际缺省为 `token`（存量未解析空值对外按 `token` 返回）；所有预算规则必须使用该单位。
+            启动时按存量预算规则自动解析：无规则或全 token → `token`，全部 cost → `cost`，
+            混合单位或与已设单位冲突 → 启动失败并列出冲突字段，不静默改写任何限额。
+            除 `settings` 的两条规则字段外，任何作用域仍有预算规则时不得切换（需先清空所有预算规则）。
+            模型日配额 `quota_day` 不受该设置影响，始终按 Token 数量。
         global_quota_scope:
           type: string
           enum: [site, group]
@@ -9188,16 +9228,29 @@ components:
             平台结算币种（ISO 4217 三位大写，全局唯一，默认 `CNY`）。
             每笔请求的 `cost_platform_nanos` 按记账时刻的汇率折算到该币种并定死；
             改动它只影响之后的新请求，不重算历史行。
-      required: [default_token_quota_rules, global_token_quota_rules, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency]
+      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency]
 
     SettingsUpdateRequest:
       type: object
       properties:
         default_token_quota_rules:
           type: string
-          description: 必须是合法 JSON 数组文本（拒绝空串与 `null`）
+          description: |
+            必须是合法 JSON 数组文本（拒绝空串与 `null`）。按本次请求的目标 `quota_unit` 校验，
+            规则单位不一致返回 400，不隐式改写。
         global_token_quota_rules:
           type: string
+          description: 同上：合法 JSON 数组文本，规则单位必须等于目标 `quota_unit`
+        quota_unit:
+          type: string
+          enum: [token, cost]
+          description: |
+            全局预算计量单位（可选）：`token` = 按 Token 数量、`cost` = 按平台结算币种金额。
+            非法值返回 400 `quota_unit must be token or cost`。除本请求显式提供的两条 settings 规则字段外，
+            其它作用域（用户、分组及上限、项目、密钥）仍有预算规则时禁止切换（含 `limit=-1`；`[]` 不算），
+            返回 400 `quota_unit cannot be changed while quota rules exist in <字段列表>`。
+            允许同一请求切换并替换 settings 规则（按新单位校验）；规则单位不匹配返回 400，不改写限额。
+            切换后不自动换算 Token 与金额。
         global_quota_scope:
           type: string
           enum: [site, group]
@@ -10702,12 +10755,18 @@ components:
         group_name:
           type: string
           description: 分组名；未分组或分组已删除时为空串
+        quota_unit:
+          type: string
+          enum: [token, cost]
+          description: |
+            全局预算计量单位（只读，供前端规则编辑器使用）：`token` 或 `cost`；
+            存量空值按缺省 `token` 返回。
         csrf_token:
           type: string
           description: |
             仅当请求经 Cookie 会话认证时返回；Bearer 认证调用省略该字段。
             后续写操作须放入 `X-CSRF-Token` 头。
-      required: [id, username, display_name, email, role, group_id, group_name]
+      required: [id, username, display_name, email, role, group_id, group_name, quota_unit]
 
     LoginRequest:
       type: object
@@ -10828,7 +10887,7 @@ components:
           description: 是否启用。
         token_quota_rules:
           type: string
-          description: 项目级预算规则 JSON 文本；空串 = 未配置。
+          description: 项目级预算规则 JSON 文本；空串 = 未配置。规则单位由 `settings.quota_unit` 决定。
         rpm_limit:
           type: integer
           minimum: 0
@@ -11039,7 +11098,7 @@ components:
           description: 幂等键
         token_quota_rules:
           type: string
-          description: 非空时必须是合法规则 JSON 数组
+          description: 非空时必须是合法规则 JSON 数组；规则单位由 `settings.quota_unit` 决定，提交不匹配单位返回 400
 
     ImportUser:
       type: object
