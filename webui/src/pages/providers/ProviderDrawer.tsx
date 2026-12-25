@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { Credential, ProbeProtocolsResult } from "@/api/types";
+import type { Credential, ProbeProtocolsResult, ProviderCatalogResponse } from "@/api/types";
 import { Drawer } from "@/components/ui/Overlay";
 import { useToast } from "@/components/ui/Toast";
 import { Button, ErrorText, Field, Input, Select } from "@/components/ui/primitives";
@@ -11,7 +11,9 @@ import { modeLabelKey } from "@/lib/modelMode";
 import { parseTokenCount } from "@/lib/tokens";
 import { CredentialFormDialog } from "@/pages/credentials/CredentialFormDialog";
 
+import { BuiltinModels } from "./BuiltinModels";
 import { runBatch } from "./batch";
+import { catalogModelFields, catalogPriceBase, catalogProviderByKey } from "./builtin";
 import { CapabilityFields, EMPTY_CAPABILITIES, type CapabilityValues } from "./capabilities";
 import { groupProviderModels, uniqueCredentialIds, type ProviderGroup } from "./groups";
 
@@ -81,7 +83,10 @@ type DiscoverResult = {
 
 // createModelGroup 创建模型组：后端拒绝同一组混用无凭据 0 与真实凭据，
 // 混合选择时先按正数凭据建组，再给新建模型组补一条 credential_id=0 的变体。
-async function createModelGroup(fields: Record<string, unknown>, credentialIDs: number[]): Promise<void> {
+async function createModelGroup(
+  fields: Record<string, unknown>,
+  credentialIDs: number[],
+): Promise<number | undefined> {
   const positiveIDs = credentialIDs.filter((id) => id > 0);
   const mixed = credentialIDs.includes(0) && positiveIDs.length > 0;
   const res = await api<{ models?: Array<{ id: number }> }>("/admin/provider-model-groups", {
@@ -91,8 +96,8 @@ async function createModelGroup(fields: Record<string, unknown>, credentialIDs: 
       credential_ids: mixed ? positiveIDs : credentialIDs,
     }),
   });
-  if (!mixed) return;
   const repID = res.models?.[0]?.id;
+  if (!mixed) return repID;
   if (repID === undefined) throw new Error("created model group returned no models");
   try {
     await api("/admin/provider-model-groups/" + repID + "/variants", {
@@ -108,6 +113,7 @@ async function createModelGroup(fields: Record<string, unknown>, credentialIDs: 
     }
     throw err;
   }
+  return repID;
 }
 
 export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null; onClose: () => void }) {
@@ -126,6 +132,11 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
     queryFn: () => api<{ credentials: Credential[] }>("/admin/credentials"),
   });
   const credList = credentials.data?.credentials ?? [];
+  const catalog = useQuery({
+    queryKey: ["provider-catalog"],
+    queryFn: () => api<ProviderCatalogResponse>("/admin/provider-catalog"),
+  });
+  const catalogProviders = catalog.data?.providers ?? [];
 
   const [name, setName] = useState(group?.key ?? "");
   const [url, setUrl] = useState(first?.url ?? "");
@@ -154,6 +165,9 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
   const [manualCaps, setManualCaps] = useState<CapabilityValues>(EMPTY_CAPABILITIES);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [catalogKey, setCatalogKey] = useState("");
+  const [builtinSelected, setBuiltinSelected] = useState<Set<string>>(() => new Set());
+  const [importBuiltinPrices, setImportBuiltinPrices] = useState(true);
 
   const modelGroups = useMemo(() => (group ? groupProviderModels(group) : []), [group]);
   const existingIDs = new Set((group?.models ?? []).map((m) => m.model_id));
@@ -168,6 +182,17 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
     otherProtocol !== "" ? [otherProtocol] : CHAT_PROTOCOLS.filter((protocol) => chatProtocols.has(protocol));
   const protocolsDirty = Boolean(first) && !sameProtocolSet(selectedProtocols, initialProtocols);
   const credentialKey = [...selectedCreds].sort((a, b) => a - b).join(",");
+  // 新建按所选内置供应商取清单；编辑只认名称精确等于内置 key，避免误判同名前缀。
+  const catalogProvider = isEdit
+    ? catalogProviderByKey(catalogProviders, name.trim())
+    : catalogProviderByKey(catalogProviders, catalogKey);
+  const builtinModels = catalogProvider?.models ?? [];
+  const builtinDisabledIDs = new Set<string>([...existingIDs, ...pending.map((p) => p.modelId)]);
+  const builtinSelectedModels = builtinModels.filter(
+    (m) => builtinSelected.has(m.id) && !builtinDisabledIDs.has(m.id),
+  );
+  const builtinIds = new Set(builtinSelectedModels.map((m) => m.id));
+  const builtinPriceAvailable = builtinSelectedModels.some((m) => catalogPriceBase(m) !== null);
 
   const mountedRef = useRef(true);
   const probeSeqRef = useRef(0);
@@ -288,6 +313,28 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
     if (protocol !== "") setChatProtocols(new Set());
   }
 
+  function selectCatalogProvider(key: string) {
+    setCatalogKey(key);
+    setBuiltinSelected(new Set());
+    const provider = catalogProviderByKey(catalogProviders, key);
+    if (!provider) return;
+    // 按目录预填名称、默认端点与协议；同时作废正在进行的探测，避免覆盖目录协议。
+    if (autoProbeTimerRef.current !== null) {
+      window.clearTimeout(autoProbeTimerRef.current);
+      autoProbeTimerRef.current = null;
+    }
+    probeSeqRef.current += 1;
+    protocolsTouchedRef.current = true;
+    setProbing(false);
+    setProbeError("");
+    setProbeEmpty(false);
+    setName(provider.key);
+    setUrl(provider.default_url);
+    setUrlDirty(true);
+    setChatProtocols(new Set(provider.protocols.filter(isChatProtocol)));
+    setOtherProtocol(provider.protocols.find((protocol) => !isChatProtocol(protocol)) ?? "");
+  }
+
   useEffect(() => {
     // 输入或凭据变化后，已发起的探测视为过期：递增序号丢弃旧响应，并清掉旧状态。
     probeSeqRef.current += 1;
@@ -392,7 +439,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
       // 撞车时手动优先：拉取那份被 takenIDs 过滤掉，落库的是带能力参数的手动那份。
       const newModels: Array<Record<string, unknown>> = [
         ...(fetched ?? [])
-          .filter((id) => selected.has(id) && !takenIDs.has(id))
+          .filter((id) => selected.has(id) && !takenIDs.has(id) && !builtinIds.has(id))
           .map((id) => {
             const meta = fetchedMeta.get(id);
             return {
@@ -479,18 +526,41 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
         }
       }
 
+      // 内置模型按目录自带协议保存；价目请求与建组串在同一个任务里，价目失败计为一次失败。
+      const builtinCreates: Array<() => Promise<unknown>> = builtinSelectedModels.map((model) => async () => {
+        const { fields, price } = catalogModelFields(
+          name.trim(),
+          url,
+          model,
+          importBuiltinPrices,
+          new Date(),
+        );
+        const repID = await createModelGroup(fields, credIDs);
+        if (price) {
+          if (repID === undefined) throw new Error("created model group returned no models");
+          await api("/admin/provider-model-groups/" + repID + "/prices", {
+            method: "POST",
+            body: JSON.stringify(price),
+          });
+        }
+      });
+
       const opsResult = await runBatch(ops, (op) => op());
       const createsResult = await runBatch(newModels, (fields) => createModelGroup(fields, credIDs));
+      const builtinResult = await runBatch(builtinCreates, (op) => op());
 
       await client.invalidateQueries({ queryKey: ["provider-models"] });
       await client.invalidateQueries({ queryKey: ["credentials"] });
       // 上游模型变动手工建的下游候选边（候选上游清单）会变，模型服务页缓存一并失效。
       await client.invalidateQueries({ queryKey: ["service-models"] });
 
-      const failed = opsResult.failed + createsResult.failed;
-      const total = ops.length + newModels.length;
+      const builtinPriceCount = importBuiltinPrices
+        ? builtinSelectedModels.filter((model) => catalogPriceBase(model) !== null).length
+        : 0;
+      const failed = opsResult.failed + createsResult.failed + builtinResult.failed;
+      const total = ops.length + newModels.length + builtinCreates.length + builtinPriceCount;
       if (failed > 0) {
-        const firstError = opsResult.firstError ?? createsResult.firstError;
+        const firstError = opsResult.firstError ?? createsResult.firstError ?? builtinResult.firstError;
         const message =
           t("provider.batchFailed", { failed, total }) + (firstError ? `: ${firstError}` : "");
         toast(message);
@@ -513,6 +583,14 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
       return next;
     });
 
+  const toggleBuiltin = (id: string) =>
+    setBuiltinSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
   return (
     <>
       <Drawer
@@ -527,6 +605,22 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
         }
       >
         <div className="space-y-3">
+          {!isEdit && catalogProviders.length > 0 ? (
+            <Field label={t("provider.builtinProvider")}>
+              <Select
+                value={catalogKey}
+                onChange={(e) => selectCatalogProvider(e.target.value)}
+                data-testid="provider-catalog-select"
+              >
+                <option value="">{t("provider.builtinProviderCustom")}</option>
+                {catalogProviders.map((provider) => (
+                  <option key={provider.key} value={provider.key}>
+                    {provider.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
           <Field label={t("provider.name")}>
             <Input value={name} onChange={(e) => setName(e.target.value)} data-testid="provider-input" />
           </Field>
@@ -542,6 +636,11 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
           </Field>
           {group && distinctURLCount > 1 && !urlDirty ? (
             <p className="-mt-1 text-xs text-amber-600">{t("provider.multiEndpoint", { count: distinctURLCount })}</p>
+          ) : null}
+          {catalog.isError ? (
+            <p className="text-xs text-red-600" data-testid="provider-catalog-error">
+              {t("provider.builtinLoadFailed")}
+            </p>
           ) : null}
           <div>
             <span className="mb-1 block text-sm font-medium text-slate-700">{t("provider.protocols")}</span>
@@ -630,6 +729,18 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
               <p className="mt-2 text-xs text-amber-600">{t("provider.selectCredentialRequired")}</p>
             ) : null}
           </div>
+
+          {builtinModels.length > 0 ? (
+            <BuiltinModels
+              models={builtinModels}
+              selected={builtinSelected}
+              disabledIDs={builtinDisabledIDs}
+              onToggle={toggleBuiltin}
+              importPrices={importBuiltinPrices}
+              onImportPricesChange={setImportBuiltinPrices}
+              priceImportAvailable={builtinPriceAvailable}
+            />
+          ) : null}
 
           {group ? (
             <div className="rounded-lg border border-line p-3">

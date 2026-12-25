@@ -12,7 +12,12 @@ import { StrictMode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Credential, ProbeProtocolsResult, ProviderModel } from "@/api/types";
+import type {
+  Credential,
+  ProbeProtocolsResult,
+  ProviderCatalogResponse,
+  ProviderModel,
+} from "@/api/types";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
@@ -63,13 +68,55 @@ const baseModels: ProviderModel[] = [
   row({ id: 12, model_id: "gpt-mini", model_name: "GPT Mini", credential_id: 1 }),
 ];
 
+const defaultCatalog: ProviderCatalogResponse = {
+  version: "test",
+  providers: [
+    {
+      key: "deepseek",
+      name: "DeepSeek",
+      default_url: "https://api.deepseek.com/v1",
+      protocols: ["openai-completions"],
+      models: [
+        {
+          id: "deepseek-chat",
+          name: "deepseek-chat",
+          protocols: ["openai-completions"],
+          context_window: 131072,
+          max_output_tokens: 8192,
+          supports_image: false,
+          effort_levels: [],
+          pricing: {
+            currency: "USD",
+            input_per_million: "0.28",
+            output_per_million: "1.1",
+            cache_read_per_million: "0.028",
+            cache_write_per_million: "",
+          },
+        },
+        {
+          id: "deepseek-embed",
+          name: "deepseek-embed",
+          protocols: ["openai-embeddings"],
+          context_window: 8192,
+          max_output_tokens: 0,
+          supports_image: false,
+          effort_levels: [],
+        },
+      ],
+    },
+  ],
+};
+
 type InstallApiOptions = {
   failCreateGroup?: string;
+  failGroupPrice?: string;
   failModelPut?: Record<number, string>;
   failVariantPost?: Record<number, string>;
   applyVariantPosts?: boolean;
   discover?: { ok: boolean; models?: string[]; model_info?: Array<Record<string, unknown>> };
   probe?: () => Promise<ProbeProtocolsResult>;
+  catalog?: ProviderCatalogResponse;
+  catalogError?: string;
 };
 
 function installApi(
@@ -89,6 +136,10 @@ function installApi(
     if (path === "/admin/credentials" && method === "GET") return Promise.resolve({ credentials });
     if (path === "/admin/service-models" && method === "GET") {
       return Promise.resolve({ service_models: [] });
+    }
+    if (path === "/admin/provider-catalog" && method === "GET") {
+      if (options.catalogError) return Promise.reject(new Error(options.catalogError));
+      return Promise.resolve(options.catalog ?? defaultCatalog);
     }
     if (path === "/admin/provider-models/discover" && method === "POST") {
       return Promise.resolve(options.discover ?? { ok: true, models: ["discovered-model"] });
@@ -147,6 +198,7 @@ function installApi(
       return Promise.resolve({});
     }
     if (/^\/admin\/provider-model-groups\/\d+\/prices$/.test(path) && method === "POST") {
+      if (options.failGroupPrice) return Promise.reject(new Error(options.failGroupPrice));
       return Promise.resolve({ models: [] });
     }
     const priceCorrectMatch = path.match(/^\/admin\/provider-model-groups\/(\d+)\/prices\/(\d+)\/correct$/);
@@ -1199,5 +1251,200 @@ describe("ProvidersPage", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("selecting a built-in provider prefills the form and creating a model also posts its price", async () => {
+    renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    await within(drawer).findByTestId("provider-catalog-select");
+
+    fireEvent.change(within(drawer).getByTestId("provider-catalog-select"), { target: { value: "deepseek" } });
+    expect((within(drawer).getByTestId("provider-input") as HTMLInputElement).value).toBe("deepseek");
+    expect((within(drawer).getByLabelText("Endpoint") as HTMLInputElement).value).toBe(
+      "https://api.deepseek.com/v1",
+    );
+    expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true);
+
+    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-chat"));
+    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-embed"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const calls = apiCalls("/admin/provider-model-groups", "POST");
+      expect(calls).toHaveLength(2);
+      const byModel = new Map(calls.map((call) => [call.model_id as string, call]));
+      expect(byModel.get("deepseek-chat")).toMatchObject({
+        provider: "deepseek",
+        model_name: "deepseek-chat",
+        url: "https://api.deepseek.com/v1",
+        protocol_types: ["openai-completions"],
+        enabled: true,
+        rpm_limit: 0,
+        tpm_limit: 0,
+        context_window: 131072,
+        max_output_tokens: 8192,
+        supports_image: false,
+        effort_levels: [],
+        currency: "USD",
+        credential_ids: [1],
+      });
+      const embed = byModel.get("deepseek-embed");
+      expect(embed).toMatchObject({
+        provider: "deepseek",
+        model_name: "deepseek-embed",
+        url: "https://api.deepseek.com/v1",
+        protocol_types: ["openai-embeddings"],
+        context_window: 8192,
+        max_output_tokens: 0,
+        supports_image: false,
+        effort_levels: [],
+        credential_ids: [1],
+      });
+      expect(embed).not.toHaveProperty("currency");
+    });
+    await waitFor(() => {
+      const priceCalls = vi
+        .mocked(api)
+        .mock.calls.filter(
+          ([path, init]) =>
+            /^\/admin\/provider-model-groups\/\d+\/prices$/.test(String(path)) &&
+            (init?.method ?? "GET") === "POST",
+        )
+        .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+      expect(priceCalls).toHaveLength(1);
+      expect(priceCalls[0]).toMatchObject({
+        currency: "USD",
+        peak_hours: "{}",
+        base: {
+          input_nanos: "280000000",
+          output_nanos: "1100000000",
+          cache_read_nanos: "28000000",
+          cache_write_nanos: "0",
+        },
+        rates: [],
+      });
+      expect(typeof priceCalls[0].effective_at).toBe("string");
+      expect(new Date(priceCalls[0].effective_at as string).toISOString()).toBe(priceCalls[0].effective_at);
+    });
+  });
+
+  it("unchecking reference price import omits currency and price request", async () => {
+    renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    await within(drawer).findByTestId("provider-catalog-select");
+
+    fireEvent.change(within(drawer).getByTestId("provider-catalog-select"), { target: { value: "deepseek" } });
+    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-chat"));
+    fireEvent.click(await within(drawer).findByTestId("builtin-price-import"));
+    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-embed"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const calls = apiCalls("/admin/provider-model-groups", "POST");
+      expect(calls).toHaveLength(2);
+      for (const call of calls) expect(call).not.toHaveProperty("currency");
+    });
+    expect(
+      vi.mocked(api).mock.calls.filter(
+        ([path, init]) =>
+          /^\/admin\/provider-model-groups\/\d+\/prices$/.test(String(path)) &&
+          (init?.method ?? "GET") === "POST",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("existing built-in models are disabled in the edit drawer", async () => {
+    installApi([
+      row({
+        id: 20,
+        credential_id: 1,
+        provider: "deepseek",
+        model_id: "deepseek-chat",
+        model_name: "deepseek-chat",
+        url: "https://api.deepseek.com/v1",
+      }),
+    ]);
+    renderPage();
+    const providerRow = await screen.findByTestId("provider-row-deepseek");
+    fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
+
+    const existing = (await within(drawer).findByTestId("builtin-model-deepseek-chat")) as HTMLInputElement;
+    expect(existing.disabled).toBe(true);
+    expect(existing.checked).toBe(true);
+    const embed = within(drawer).getByTestId("builtin-model-deepseek-embed") as HTMLInputElement;
+    expect(embed.disabled).toBe(false);
+    fireEvent.click(embed);
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const calls = apiCalls("/admin/provider-model-groups", "POST");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({
+        provider: "deepseek",
+        model_id: "deepseek-embed",
+        url: "https://api.deepseek.com/v1",
+        protocol_types: ["openai-embeddings"],
+      });
+    });
+  });
+
+  it("catalog load failure leaves the manual flow usable", async () => {
+    installApi(baseModels, [], { catalogError: "boom" });
+    renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+
+    expect((await within(drawer).findByTestId("provider-catalog-error")).textContent).toBe(
+      "Failed to load the built-in catalog",
+    );
+    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "manual-prov" } });
+    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://manual/v1" } });
+    expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
+    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "manual-model" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
+    await within(drawer).findByTestId("provider-credential-1");
+    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const calls = apiCalls("/admin/provider-model-groups", "POST");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({
+        provider: "manual-prov",
+        model_id: "manual-model",
+        url: "http://manual/v1",
+      });
+    });
+  });
+
+  it("price creation failure is reported as a failed batch item", async () => {
+    installApi(baseModels, [], { failGroupPrice: "pricing down" });
+    renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    await within(drawer).findByTestId("provider-catalog-select");
+
+    fireEvent.change(within(drawer).getByTestId("provider-catalog-select"), { target: { value: "deepseek" } });
+    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-chat"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/1 of \d+ operations failed: pricing down/)).toBeTruthy();
+    });
+    expect(apiCalls("/admin/provider-model-groups", "POST")).toHaveLength(1);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "New provider" })).toBeNull();
+    });
   });
 });
