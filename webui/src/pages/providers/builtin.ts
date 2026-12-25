@@ -1,4 +1,9 @@
-import type { ProviderCatalogModel, ProviderCatalogProvider } from "@/api/types";
+import type {
+  PriceRate,
+  ProviderCatalogModel,
+  ProviderCatalogProvider,
+  ProviderModelPrice,
+} from "@/api/types";
 import { inputToNanos, NANOS_PER_UNIT, nanosToInput } from "@/lib/nanos";
 
 /** CatalogPriceBase 是价目快照的基础费率（纳元/百万 token 的十进制字符串）。 */
@@ -28,7 +33,7 @@ function catalogPriceNanos(raw: string): string {
   return inputToNanos(nanosToInput(nanos.toString())) ?? "0";
 }
 
-/** catalogPriceBase 把目录里每百万美元价目转成纳元基础费率；无价目返回 null，空串或非法值按 0 计。 */
+/** catalogPriceBase 把目录价目转成纳元基础费率；无价目返回 null，空串或非法值按 0 计。 */
 export function catalogPriceBase(model: ProviderCatalogModel): CatalogPriceBase | null {
   const pricing = model.pricing;
   if (!pricing) return null;
@@ -37,6 +42,39 @@ export function catalogPriceBase(model: ProviderCatalogModel): CatalogPriceBase 
     output_nanos: catalogPriceNanos(pricing.output_per_million),
     cache_read_nanos: catalogPriceNanos(pricing.cache_read_per_million),
     cache_write_nanos: catalogPriceNanos(pricing.cache_write_per_million),
+  };
+}
+
+/** catalogPriceRates 把目录价目中的峰值价与上下文档位转成纳元费率行。 */
+export function catalogPriceRates(model: ProviderCatalogModel): PriceRate[] {
+  const pricing = model.pricing;
+  if (!pricing?.rates) return [];
+  return pricing.rates.map((rate) => ({
+    component: rate.component,
+    period: rate.period,
+    context_min_tokens: rate.context_min_tokens,
+    amount_nanos: catalogPriceNanos(rate.amount_per_million),
+  }));
+}
+
+/**
+ * catalogPriceSnapshot 把目录价目转成只读价目快照形状，供预览复用价格档位解析。
+ * 无价目返回 null；目录条目不参与记账，id 等快照元数据用零值占位。
+ */
+export function catalogPriceSnapshot(model: ProviderCatalogModel): ProviderModelPrice | null {
+  const pricing = model.pricing;
+  const base = catalogPriceBase(model);
+  if (!pricing || !base) return null;
+  return {
+    id: 0,
+    provider_model_id: 0,
+    currency: pricing.currency,
+    effective_at: "",
+    peak_hours: pricing.peak_hours ? JSON.stringify(pricing.peak_hours) : "{}",
+    base,
+    rates: catalogPriceRates(model),
+    usage_count: 0,
+    created_at: "",
   };
 }
 
@@ -49,7 +87,7 @@ export function catalogModelFields(
   now: Date,
 ): {
   fields: Record<string, unknown>;
-  price: { currency: string; effective_at: string; peak_hours: string; base: CatalogPriceBase; rates: never[] } | null;
+  price: { currency: string; effective_at: string; peak_hours: string; base: CatalogPriceBase; rates: PriceRate[] } | null;
 } {
   const fields: Record<string, unknown> = {
     provider,
@@ -65,11 +103,18 @@ export function catalogModelFields(
     supports_image: model.supports_image,
     effort_levels: model.effort_levels,
   };
-  const base = importPrices ? catalogPriceBase(model) : null;
-  if (base === null) return { fields, price: null };
-  fields.currency = "USD";
+  const snapshot = importPrices ? catalogPriceSnapshot(model) : null;
+  if (snapshot === null) return { fields, price: null };
+  fields.currency = snapshot.currency;
+  if (model.pricing?.peak_hours) fields.enable_peak_pricing = true;
   return {
     fields,
-    price: { currency: "USD", effective_at: now.toISOString(), peak_hours: "{}", base, rates: [] },
+    price: {
+      currency: snapshot.currency,
+      effective_at: now.toISOString(),
+      peak_hours: snapshot.peak_hours,
+      base: snapshot.base,
+      rates: snapshot.rates,
+    },
   };
 }

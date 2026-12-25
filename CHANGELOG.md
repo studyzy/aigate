@@ -57,11 +57,15 @@ daily quota `quota_day` is unchanged and remains a token count.
 
 ### Added
 
+- **Provider logos in the WebUI.** Provider rows on `/ui/providers` show the brand logo of
+  recognized vendors instead of the two-letter initials tile; unrecognized names keep the
+  initials fallback. Four official brand SVGs (Groq, Together AI, Fireworks AI, OpenRouter)
+  join the brand icon set so every built-in catalog provider resolves to an icon.
 - **Global budget metering unit.** New `settings.quota_unit` (`token` | `cost`, effective
   default `token`) fixes the metering unit of every budget rule; all rule write paths
-  (settings, groups including member/shared caps, users, projects, keys and import) validate
-  rules against it and reject other units with 400 (`token` rules store no `unit`, `cost` rules
-  must explicitly carry `"unit":"cost"`). `GET /admin/settings` returns `quota_unit`; `PUT /admin/settings`
+  (settings, groups including member/shared caps, users, projects, keys and import) reject
+  rules of another unit with 400 (`token` rules store no `unit`, `cost` rules must explicitly
+  carry `"unit":"cost"`). `GET /admin/settings` returns `quota_unit`; `PUT /admin/settings`
   accepts it (`400 quota_unit must be token or cost` for other values), enforces the switching
   guard, accepts replacement settings rules in the same request, and records `quota_unit` in
   the settings audit entry (`aigatectl settings update` passes it through the request body).
@@ -300,14 +304,19 @@ daily quota `quota_day` is unchanged and remains a token count.
 - **Built-in provider and model catalog.** New `GET /admin/provider-catalog` returns the read-only
   provider and model catalog compiled into the binary: a snapshot version plus providers with their
   default BaseUrl, protocols, models, context window, maximum output tokens, image support, effort
-  levels and optional reference pricing. The endpoint neither reads the database nor makes outbound
+  levels and optional reference pricing (official CNY prices for seven mainland-China providers;
+  USD with context tiers elsewhere). The endpoint neither reads the database nor makes outbound
   requests and uses the same admin authentication as the other `/admin/provider-*` routes;
   `aigatectl provider-catalog list` wraps it, bringing the CLI to 137 commands. The WebUI provider
   drawer surfaces the catalog: when creating a provider it can pick a built-in provider to prefill
   the name, default endpoint and protocols, and built-in models can be ticked alongside manual and
-  pulled models, saving each with its own catalog protocols. Ticking a priced model reveals a
-  switch to also import reference prices as USD snapshots; a model creation and its price request
-  count separately in the batch result, and a price failure does not roll back the created model.
+  pulled models, saving each with its own catalog protocols. Selecting a built-in model previews its
+  currency, base/off-peak price, peak price, context tiers and peak hours; when the import switch
+  is enabled, creating the model writes its currency and peak-pricing flag and posts the full price
+  snapshot (base, rates and peak_hours). A model creation and its price request count separately in
+  the batch result, and a price failure does not roll back the created model. The snapshot keeps
+  future-deprecated models and prefers priced duplicates; mainland-China models without official
+  CNY pricing carry no reference price rather than falling back to USD.
   Models that already exist or are pending manual creation are disabled and never submitted twice.
   A failed catalog load shows a notice above the protocol fields without blocking the manual or
   upstream-pull flows. No schema change.

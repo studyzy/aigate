@@ -35,13 +35,29 @@ func TestGetProviderCatalog(t *testing.T) {
 		t.Fatalf("empty catalog returned: %+v", got)
 	}
 	found := false
+	foundPeakPricing := false
 	for _, p := range got.Providers {
 		if p.Key == "openai" && len(p.Models) > 0 {
 			found = true
 		}
+		if p.Key != "deepseek" {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.ID != "deepseek-flash" {
+				continue
+			}
+			if m.Pricing == nil || m.Pricing.Currency != "CNY" || m.Pricing.PeakHours == nil || len(m.Pricing.Rates) == 0 {
+				t.Fatalf("deepseek-flash pricing over HTTP = %+v", m.Pricing)
+			}
+			foundPeakPricing = true
+		}
 	}
 	if !found {
 		t.Fatalf("catalog response missing openai provider with models")
+	}
+	if !foundPeakPricing {
+		t.Fatalf("catalog response missing deepseek-flash with CNY peak pricing")
 	}
 }
 

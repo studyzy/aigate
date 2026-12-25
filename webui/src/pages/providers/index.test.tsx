@@ -338,6 +338,22 @@ describe("ProvidersPage", () => {
     expect(within(providerRow).getByText("cred-one, cred-two").getAttribute("title")).toBe("cred-one, cred-two");
   });
 
+  it("shows brand logos for known providers and initials for unknown ones", async () => {
+    installApi([
+      row({ id: 10, provider: "openai", credential_id: 1 }),
+      row({ id: 11, provider: "groq", model_id: "llama-3", credential_id: 1 }),
+      row({ id: 12, provider: "my-upstream", model_id: "custom", credential_id: 1 }),
+    ]);
+    renderPage();
+    const openaiRow = await screen.findByTestId("provider-row-openai");
+    expect(openaiRow.querySelector('[data-provider-logo="openai"]')).not.toBeNull();
+    const groqRow = screen.getByTestId("provider-row-groq");
+    expect(groqRow.querySelector('[data-provider-logo="groq"]')).not.toBeNull();
+    const customRow = screen.getByTestId("provider-row-my-upstream");
+    expect(customRow.querySelector("[data-provider-logo]")).toBeNull();
+    expect(within(customRow).getByText("MY")).toBeTruthy();
+  });
+
   it("shows the model type column with modes of every variant in the group", async () => {
     installApi([
       row({ id: 10, credential_id: 1, mode: "chat" }),
@@ -1357,6 +1373,134 @@ describe("ProvidersPage", () => {
           (init?.method ?? "GET") === "POST",
       ),
     ).toHaveLength(0);
+  });
+
+  it("shows the latest selected model's CNY price preview and imports peak and tier settings", async () => {
+    const peakHours = {
+      timezone: "Asia/Shanghai",
+      windows: [
+        { workdays: true, start: "09:00", end: "12:00" },
+        { workdays: true, start: "14:00", end: "18:00" },
+      ],
+    };
+    const cnyCatalog: ProviderCatalogResponse = {
+      version: "test",
+      providers: [
+        {
+          key: "deepseek",
+          name: "DeepSeek",
+          default_url: "https://api.deepseek.com/v1",
+          protocols: ["openai-completions"],
+          models: [
+            {
+              id: "deepseek-v4-pro",
+              name: "deepseek-v4-pro",
+              protocols: ["openai-completions"],
+              context_window: 131072,
+              max_output_tokens: 8192,
+              supports_image: false,
+              effort_levels: [],
+              pricing: {
+                currency: "CNY",
+                input_per_million: "4.5",
+                output_per_million: "13.5",
+                cache_read_per_million: "0.15",
+                cache_write_per_million: "",
+                peak_hours: peakHours,
+                rates: [
+                  { component: "input", period: "peak", context_min_tokens: 0, amount_per_million: "9" },
+                  { component: "output", period: "peak", context_min_tokens: 0, amount_per_million: "27" },
+                  { component: "cache_read", period: "peak", context_min_tokens: 0, amount_per_million: "0.3" },
+                  { component: "input", period: "", context_min_tokens: 128000, amount_per_million: "10" },
+                ],
+              },
+            },
+            {
+              id: "deepseek-embed",
+              name: "deepseek-embed",
+              protocols: ["openai-embeddings"],
+              context_window: 8192,
+              max_output_tokens: 0,
+              supports_image: false,
+              effort_levels: [],
+            },
+          ],
+        },
+      ],
+    };
+    installApi(baseModels, [], { catalog: cnyCatalog });
+    renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    await within(drawer).findByTestId("provider-catalog-select");
+
+    fireEvent.change(within(drawer).getByTestId("provider-catalog-select"), { target: { value: "deepseek" } });
+    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-v4-pro"));
+
+    const importCheckbox = await within(drawer).findByTestId("builtin-price-import");
+    expect(importCheckbox.closest("label")?.textContent).toContain("Also import pricing configuration (CNY)");
+    const preview = within(drawer).getByTestId("builtin-price-preview");
+    const previewText = preview.textContent ?? "";
+    expect(previewText).toContain("Pricing preview (CNY per 1M tokens)");
+    expect(previewText).toContain("Base price");
+    expect(previewText).toContain("Peak price");
+    expect(previewText).toContain("Input 4.5");
+    expect(previewText).toContain("Input 9");
+    expect(previewText).toContain("Context ≥ 128000 tokens");
+    expect(previewText).toContain("Input 10");
+    expect(previewText).toContain("Peak hours: Asia/Shanghai");
+    expect(previewText).toContain("Workdays 09:00–12:00");
+
+    // 最近勾选的模型变为无价模型时，预览切换为无官方价提示，已选中的 CNY 模型仍然导入。
+    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-embed"));
+    const latestPreview = within(drawer).getByTestId("builtin-price-preview");
+    const latestPreviewText = latestPreview.textContent ?? "";
+    expect(latestPreviewText).toContain("Pricing preview");
+    expect(latestPreviewText).toContain("No official reference pricing for this model");
+    expect(within(drawer).getByTestId("builtin-price-import").closest("label")?.textContent).toContain("CNY");
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      const calls = apiCalls("/admin/provider-model-groups", "POST");
+      expect(calls).toHaveLength(2);
+      const byModel = new Map(calls.map((call) => [call.model_id as string, call]));
+      expect(byModel.get("deepseek-v4-pro")).toMatchObject({
+        currency: "CNY",
+        enable_peak_pricing: true,
+        credential_ids: [1],
+      });
+      expect(byModel.get("deepseek-embed")).not.toHaveProperty("currency");
+      expect(byModel.get("deepseek-embed")).not.toHaveProperty("enable_peak_pricing");
+    });
+    await waitFor(() => {
+      const priceCalls = vi
+        .mocked(api)
+        .mock.calls.filter(
+          ([path, init]) =>
+            /^\/admin\/provider-model-groups\/\d+\/prices$/.test(String(path)) &&
+            (init?.method ?? "GET") === "POST",
+        )
+        .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+      expect(priceCalls).toHaveLength(1);
+      expect(priceCalls[0]).toMatchObject({
+        currency: "CNY",
+        peak_hours: JSON.stringify(peakHours),
+        base: {
+          input_nanos: "4500000000",
+          output_nanos: "13500000000",
+          cache_read_nanos: "150000000",
+          cache_write_nanos: "0",
+        },
+        rates: [
+          { component: "input", period: "peak", context_min_tokens: 0, amount_nanos: "9000000000" },
+          { component: "output", period: "peak", context_min_tokens: 0, amount_nanos: "27000000000" },
+          { component: "cache_read", period: "peak", context_min_tokens: 0, amount_nanos: "300000000" },
+          { component: "input", period: "", context_min_tokens: 128000, amount_nanos: "10000000000" },
+        ],
+      });
+    });
   });
 
   it("existing built-in models are disabled in the edit drawer", async () => {

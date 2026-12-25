@@ -51,13 +51,43 @@ type Model struct {
 	Pricing         *Pricing `json:"pricing,omitempty"`
 }
 
-// Pricing 是每百万 token 的参考价格（USD 十进制字符串，缺失字段为空串）。
+// Pricing 是每百万 token 的参考价格（USD 或 CNY 十进制字符串，缺失字段为空串）。
+//
+// 四个基础字段表示平时价（无峰谷时为常规价，有峰谷时为波谷/空闲价，有上下文分档时为首档价）。
+// Rates 保存峰时价与上下文分档覆盖，其中 period 为 "peak" 的费率对应 PeakHours 描述的高峰时段；
+// period 为空串的费率表示按 context_min_tokens 生效的普通分档。缺失字段为空串表示没有参考价。
+// 有 peak 费率时必须同时存在 PeakHours，反之亦然。
 type Pricing struct {
-	Currency             string `json:"currency"`
-	InputPerMillion      string `json:"input_per_million"`
-	OutputPerMillion     string `json:"output_per_million"`
-	CacheReadPerMillion  string `json:"cache_read_per_million"`
-	CacheWritePerMillion string `json:"cache_write_per_million"`
+	Currency             string        `json:"currency"`
+	InputPerMillion      string        `json:"input_per_million"`
+	OutputPerMillion     string        `json:"output_per_million"`
+	CacheReadPerMillion  string        `json:"cache_read_per_million"`
+	CacheWritePerMillion string        `json:"cache_write_per_million"`
+	PeakHours            *PeakHours    `json:"peak_hours,omitempty"`
+	Rates                []PricingRate `json:"rates,omitempty"`
+}
+
+// PeakHours 是参考价中的峰谷时段配置，结构与价目快照的 peak_hours 一致。
+type PeakHours struct {
+	Timezone string       `json:"timezone"`
+	Windows  []PeakWindow `json:"windows"`
+}
+
+// PeakWindow 是一个高峰时段窗口：workdays=true 时按工作日判定，否则按 days 中的星期（0=周日）。
+type PeakWindow struct {
+	Days     []int  `json:"days,omitempty"`
+	Workdays bool   `json:"workdays,omitempty"`
+	Start    string `json:"start"`
+	End      string `json:"end"`
+}
+
+// PricingRate 是一行扩展参考费率：按组件、时段与上下文最小 token 档位覆盖基础价。
+// Component 为 input/output/cache_read/cache_write，period 为 "" 或 "peak"。
+type PricingRate struct {
+	Component        string `json:"component"`
+	Period           string `json:"period"`
+	ContextMinTokens int64  `json:"context_min_tokens"`
+	AmountPerMillion string `json:"amount_per_million"`
 }
 
 //go:embed data/providers.json
