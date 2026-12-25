@@ -24,7 +24,7 @@ import (
 
 // requestLogMiddleware 用真实的 requestlog.Middleware 采集请求日志行。
 func requestLogMiddleware(logs *logEntries) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler { return requestlog.Middleware(next, logs) }
+	return func(next http.Handler) http.Handler { return requestlog.Middleware(next, logs, 1<<20) }
 }
 
 // TestRequestLog_RecordsProviderModelID 验证同步 chat 请求日志行记录最终上游模型 ID 与请求模型名。

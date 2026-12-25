@@ -377,7 +377,7 @@ func run() error {
 	// 回调必须在 requestlog 外层：先由它设置请求 ID，内层 requestlog 复用同一个 ID。
 	var handler http.Handler = mux
 	if cfg.RequestLog != "none" {
-		handler = requestlog.Middleware(handler, writer)
+		handler = requestlog.Middleware(handler, writer, int64(cfg.MaxRequestBodyMB)<<20)
 	}
 	if cfg.Callback != "none" {
 		handler = callback.Middleware(handler, callbackDispatcher)

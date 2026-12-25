@@ -3884,7 +3884,8 @@ last attempted for the request; it is `0` when no upstream was attempted, includ
 requests rejected before forwarding. Both implementations return the same
 field set and the same filter/pagination semantics. `created_at` is UTC; `error` is a
 status classification only when `status_code >= 400`; `truncated` marks a body cut at the
-1 MiB capture limit. `username` / `key_name` are resolved by the admin plane from
+capture limit: the request body follows `-max-request-body-mb` (default 200 MiB) and the
+response body is capped at 1 MiB. `username` / `key_name` are resolved by the admin plane from
 `api_key_hash` against the current key and user; `prompt_tokens` / `completion_tokens` /
 `prompt_cache_read_tokens` / `cost_platform_nanos` / `provider` are enriched from the
 matching usage log by completion time and latency (empty or `0` when unmatched);

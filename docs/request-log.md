@@ -315,9 +315,11 @@ keys.
   inside that config, so **prefer `-request-log-config-file`** (a file with restricted
   permissions) over the inline `-request-log-config` flag, which would expose secrets in
   the process command line.
-- Bodies are the raw bytes the client saw, capped at 1 MiB per side (`truncated` marks a
-  cut). They may contain prompts and other user data — set retention to match your
-  compliance requirements. Do not put untrusted addresses in `endpoints`.
+- Bodies are the raw bytes the client saw: the request body is capped by the data-plane
+  request body limit (`-max-request-body-mb`, default 200 MiB), and the response body at
+  1 MiB (`truncated` marks a cut). They may contain prompts and other user data — set
+  retention to match your compliance requirements. Do not put untrusted addresses in
+  `endpoints`.
 
 ## Retention
 
@@ -347,10 +349,11 @@ pagination so the admin UI and API contract stay identical.
   match; es uses a tokenized `multi_match` (split by the analyser). The same `q` can
   therefore match different rows in the two backends — a matching-semantics difference,
   beyond the lack of consistent scoring noted above.
-- **Bodies over 1 MiB lose best-effort metadata.** `model` and `stream` are parsed only
-  from the truncated request-body prefix (the 1 MiB capture cap). For a request body over
-  1 MiB the incomplete prefix usually fails to parse, so both fields are left empty in
-  the log.
+- **Bodies over the request-body limit lose best-effort metadata.** `model` and `stream`
+  are parsed only from the captured request-body prefix (capped by
+  `-max-request-body-mb`). A request body over that limit is rejected by the data plane
+  with 413, and its incomplete prefix usually fails to parse, so both fields are left
+  empty in the log.
 - **Mixed `x-api-key` and `Authorization: Bearer`.** When a client sends both, the log
   records `sha256(x-api-key)` (x-api-key takes priority), but `/v1/chat/completions`
   authenticates the Bearer key. Filtering by that Bearer key's `api_key_id` may therefore

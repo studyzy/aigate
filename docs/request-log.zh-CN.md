@@ -278,7 +278,8 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
   `password` / `api_key`、CLS 的 `secret_key` 就在这份配置里，因此**优先用
   `-request-log-config-file`**（权限受限的文件），不要用内联的 `-request-log-config`——
   后者会让凭据出现在进程命令行。
-- 正文是客户端看到的原始字节，每侧上限 1 MiB（超限置 `truncated`）。其中可能含
+- 正文是客户端看到的原始字节：请求体上限跟随数据面请求体上限（`-max-request-body-mb`，
+  默认 200 MiB），响应体上限 1 MiB（超限置 `truncated`）。其中可能含
   prompt 等用户数据，请按合规要求设置保留期；不要把不可信地址写进 `endpoints`。
 
 ## 保留期
@@ -310,9 +311,9 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 - **`q` 的匹配语义不同，不只是打分不同。** sqlite 用字面 `LIKE` 子串匹配，es 用分词的
   `multi_match`（按分析器切词）。同一 `q` 在两种后端可能命中不同的行——这是匹配语义差异，
   不只是上文提到的打分不一致。
-- **超过 1 MiB 的正文会丢失尽力解析的元数据。** `model` / `stream` 只从截断后的请求体前缀
-  （1 MiB 采集上限）解析；请求体超过 1 MiB 时，不完整的前缀通常解析失败，日志里这两个字段
-  会留空。
+- **超过请求体上限的正文会丢失尽力解析的元数据。** `model` / `stream` 只从采集到的请求体
+  前缀（上限跟随 `-max-request-body-mb`）解析；请求体超过该上限时会被数据面以 413 拒绝，
+  不完整的前缀通常解析失败，日志里这两个字段会留空。
 - **同时带 `x-api-key` 与 `Authorization: Bearer`。** 客户端同时给两者时，日志记录
   `sha256(x-api-key)`（`x-api-key` 优先），但 `/v1/chat/completions` 用 Bearer 密钥鉴权。
   因此按该 Bearer 密钥的 `api_key_id` 过滤可能查不到这一行；应改用实际生效的 `x-api-key`

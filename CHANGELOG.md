@@ -334,6 +334,10 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
 
 ### Fixed
 
+- **Request-log request bodies are no longer truncated at 1 MiB.** The capture limit now
+  follows the data-plane request body limit (`-max-request-body-mb`, default 200 MiB), so
+  requests the gateway accepts are stored in full; `truncated` also stays set when PII
+  masking shortens an oversized body. The response body keeps its 1 MiB capture cap.
 - **Exhausted fallback now returns the upstream error instead of an empty `200`.** With
   `fallback` enabled but no further candidate available (single candidate, or every later
   candidate has an open breaker), `/v1/chat/completions`, `/v1/messages` and `/v1/responses`

@@ -3599,7 +3599,8 @@ chat。管理面不做强制校验。
 `provider_model_id` 是请求实际使用或最后尝试的上游 `ai_model.id`；未发起任何上游尝试时为 `0`，
 包括在转发前被拒绝的请求。两种实现返回同一套字段、同一套筛选与分页
 语义。`created_at` 为 UTC；`error` 仅在 `status_code >= 400` 时填状态归类；
-`truncated` 表示正文在 1 MiB 采集上限处被截断。`username` / `key_name` 由管理面按
+`truncated` 表示正文被采集上限截断：请求体上限跟随 `-max-request-body-mb`
+（默认 200 MiB），响应体上限 1 MiB。`username` / `key_name` 由管理面按
 `api_key_hash` 关联当前密钥与用户补齐；`prompt_tokens` / `completion_tokens` /
 `prompt_cache_read_tokens` / `cost_platform_nanos` / `provider` 由管理面按完成时间与耗时
 关联对应的用量日志补齐，无法匹配时为空串或 0；`ttft_ms` 是流式请求的首字耗时（毫秒），

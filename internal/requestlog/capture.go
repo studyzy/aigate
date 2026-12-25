@@ -34,8 +34,9 @@ import (
 	"aigate/internal/piimask"
 )
 
-// MaxCapturedBodyBytes 是单侧（请求或响应）正文的采集上限，与 httpx.MaxBodyBytes 一致。
-const MaxCapturedBodyBytes = 1 << 20
+// MaxCapturedResponseBytes 是响应正文的采集上限；请求正文上限跟随数据面请求体上限
+// （-max-request-body-mb），由调用方通过 Middleware 传入，保证被接受的请求体完整入库。
+const MaxCapturedResponseBytes = 1 << 20
 
 // RequestIDHeader 是回给客户端、并与日志行 id 对齐的响应头。
 const RequestIDHeader = "X-AIGate-Request-Id"
@@ -84,7 +85,11 @@ var capturedPaths = map[string]struct{}{
 }
 
 // Middleware 包装 next：命中推理入口时采集一次请求/响应并投递给 sink，否则原样直通。
-func Middleware(next http.Handler, sink Sink) http.Handler {
+// maxRequestBodyBytes 是请求正文采集上限，应与数据面请求体上限一致；<= 0 时退回 1 MiB。
+func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Handler {
+	if maxRequestBodyBytes <= 0 {
+		maxRequestBodyBytes = MaxCapturedResponseBytes
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !shouldCapture(r) {
 			next.ServeHTTP(w, r)
@@ -108,7 +113,7 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 		// 读请求体前缀后必须还原完整 body：prefix + 未读的 r.Body 拼回原始字节流，
 		// 这样超过上限的请求仍会被数据面的请求体读取判为 413，语义不变。
 		original := r.Body
-		prefix, err := io.ReadAll(io.LimitReader(original, MaxCapturedBodyBytes+1))
+		prefix, err := io.ReadAll(io.LimitReader(original, maxRequestBodyBytes+1))
 		if err != nil {
 			slog.Warn("request log: read request body prefix failed", "error", err)
 		}
@@ -135,6 +140,7 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 		pmRec.mu.Unlock()
 
 		// 先掩码再截断：截断边界若切在 PII 中间，先掩码能救回完全落在 prefix 内的片段。
+		// 是否截断按掩码前的采集长度判定，避免掩码缩短正文后把已丢弃的尾部误标为完整。
 		rec := piimask.RecorderFrom(r.Context())
 		requestBody := prefix
 		if rec != nil {
@@ -144,9 +150,9 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 		if rec != nil {
 			responseBody = rec.Apply(responseBody)
 		}
-		truncated := cw.truncated
-		if len(requestBody) > MaxCapturedBodyBytes {
-			requestBody = requestBody[:MaxCapturedBodyBytes]
+		truncated := cw.truncated || int64(len(prefix)) > maxRequestBodyBytes
+		if int64(len(requestBody)) > maxRequestBodyBytes {
+			requestBody = requestBody[:maxRequestBodyBytes]
 			truncated = true
 		}
 
@@ -321,7 +327,7 @@ func (cw *captureWriter) accumulate(p []byte) {
 	if cw.truncated || len(p) == 0 {
 		return
 	}
-	remaining := MaxCapturedBodyBytes - cw.buf.Len()
+	remaining := MaxCapturedResponseBytes - cw.buf.Len()
 	if len(p) > remaining {
 		cw.buf.Write(p[:remaining])
 		cw.truncated = true

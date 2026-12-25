@@ -9679,7 +9679,7 @@ components:
           description: 仅 `status_code >= 400` 时的状态归类；成功为空串
         truncated:
           type: boolean
-          description: 任一侧正文超过 1 MiB 采集上限被截断
+          description: 正文被采集上限截断（请求体上限跟随 `-max-request-body-mb`，响应体上限 1 MiB）
       required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated]
 
     RequestLogDetail:

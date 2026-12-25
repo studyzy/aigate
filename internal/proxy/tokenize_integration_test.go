@@ -146,7 +146,7 @@ func TestTokenizeNonStreamingRoundTripAndLogMask(t *testing.T) {
 	}
 
 	logs := &logEntries{}
-	mw := func(next http.Handler) http.Handler { return requestlog.Middleware(next, logs) }
+	mw := func(next http.Handler) http.Handler { return requestlog.Middleware(next, logs, 1<<20) }
 	e, _ := tokenizeFixture(t, respond, mw)
 	_, _, key := bindMockModel(t, e, "mock-a")
 
@@ -297,7 +297,7 @@ func TestTokenizeSessionRestoreOnPIIFreeTurnAndLogMask(t *testing.T) {
 		_, _ = io.WriteString(w, chatReply("echo "+tok))
 	}
 	logs := &logEntries{}
-	mw := func(next http.Handler) http.Handler { return requestlog.Middleware(next, logs) }
+	mw := func(next http.Handler) http.Handler { return requestlog.Middleware(next, logs, 1<<20) }
 	e, _ := tokenizeFixture(t, respond, mw)
 	_, _, key := bindMockModel(t, e, "mock-a")
 

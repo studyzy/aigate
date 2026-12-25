@@ -567,7 +567,7 @@ var hex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // 未装配中间件时由护栏自己生成 32 位 hex。
 func TestRequestIDNotOverwritten(t *testing.T) {
 	collector := &requestIDCollector{}
-	mw := func(next http.Handler) http.Handler { return requestlog.Middleware(next, collector) }
+	mw := func(next http.Handler) http.Handler { return requestlog.Middleware(next, collector, 1<<20) }
 
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello), mw)
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
