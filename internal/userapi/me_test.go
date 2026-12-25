@@ -92,3 +92,24 @@ func TestMe_ReturnsIdentityWithoutSecrets(t *testing.T) {
 		}
 	})
 }
+
+// TestMe_ReturnsQuotaUnit 覆盖 /api/user/me 返回全局预算计量单位：缺省 token，切换后 cost。
+func TestMe_ReturnsQuotaUnit(t *testing.T) {
+	srv, store := newTestServer(t)
+	_, token := seedUser(t, store, "alice", model.RoleUser, 0, true)
+
+	status, body := doRequest(t, srv, http.MethodGet, "/api/user/me", token, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	if got := mustDecode[meResp](t, body).QuotaUnit; got != "token" {
+		t.Errorf("quota_unit default: want token, got %q", got)
+	}
+
+	if _, err := store.UpdateSettings(context.Background(), map[string]any{"quota_unit": "cost"}); err != nil {
+		t.Fatalf("update quota_unit: %v", err)
+	}
+	status, body = doRequest(t, srv, http.MethodGet, "/api/user/me", token, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	if got := mustDecode[meResp](t, body).QuotaUnit; got != "cost" {
+		t.Errorf("quota_unit after switch: want cost, got %q", got)
+	}
+}

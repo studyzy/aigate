@@ -305,6 +305,7 @@ type meResp struct {
 	Role        string `json:"role"`
 	GroupID     uint   `json:"group_id"`
 	GroupName   string `json:"group_name"`
+	QuotaUnit   string `json:"quota_unit"`
 	CSRFToken   string `json:"csrf_token"`
 }
 

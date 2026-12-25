@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import type { Settings } from "@/api/types";
+import type { QuotaUnit, Settings } from "@/api/types";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { QueryError } from "@/components/ui/QueryError";
 import { useToast } from "@/components/ui/Toast";
@@ -48,13 +48,31 @@ export function SettingsPage() {
         </Select>
       </div>
       <div className="mt-4 space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
+        <Field label={t("settings.quotaUnit")} hint={t("settings.quotaUnitHint")}>
+          <Select
+            value={form.quota_unit}
+            onChange={(e) => set("quota_unit", e.target.value as QuotaUnit)}
+            data-testid="settings-quota-unit"
+          >
+            <option value="token">{t("quota.unit.token")}</option>
+            <option value="cost">{t("quota.unit.cost")}</option>
+          </Select>
+        </Field>
         <div>
           <div className="mb-1 text-sm font-medium text-slate-700">{t("settings.defaultQuota")}</div>
-          <QuotaRuleEditor value={form.default_token_quota_rules} onChange={(next) => set("default_token_quota_rules", next)} />
+          <QuotaRuleEditor
+            value={form.default_token_quota_rules}
+            unit={form.quota_unit}
+            onChange={(next) => set("default_token_quota_rules", next)}
+          />
         </div>
         <div>
           <div className="mb-1 text-sm font-medium text-slate-700">{t("settings.globalQuota")}</div>
-          <QuotaRuleEditor value={form.global_token_quota_rules} onChange={(next) => set("global_token_quota_rules", next)} />
+          <QuotaRuleEditor
+            value={form.global_token_quota_rules}
+            unit={form.quota_unit}
+            onChange={(next) => set("global_token_quota_rules", next)}
+          />
         </div>
         <Field label={t("settings.platformCurrency")} hint={t("settings.platformCurrencyHint")}>
           <Select

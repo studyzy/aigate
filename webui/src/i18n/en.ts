@@ -711,6 +711,8 @@ export const en = {
   "settings.scope": "Global quota scope",
   "settings.scope.site": "Whole site",
   "settings.scope.group": "Per group",
+  "settings.quotaUnit": "Quota unit",
+  "settings.quotaUnitHint": "All budget rules must use this unit; clear all budget rules before switching",
   "settings.userKeyLimit": "User key limit",
   "webhook.title": "Webhooks",
   "webhook.new": "New webhook",

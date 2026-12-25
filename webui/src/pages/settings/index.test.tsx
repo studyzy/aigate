@@ -26,6 +26,7 @@ const baseSettings: Settings = {
   default_token_quota_rules: "",
   global_token_quota_rules: "",
   global_quota_scope: "site",
+  quota_unit: "token",
   global_rpm_limit: 10,
   global_tpm_limit: 20,
   global_max_parallel_requests: 3,
@@ -92,6 +93,25 @@ describe("SettingsPage", () => {
       });
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+  });
+
+  it("saves a changed quota unit with the hint and keeps the GET fixture value", async () => {
+    renderPage();
+    const unit = (await screen.findByTestId("settings-quota-unit")) as HTMLSelectElement;
+    expect(unit.value).toBe("token");
+    expect(
+      screen.getByText("All budget rules must use this unit; clear all budget rules before switching"),
+    ).toBeTruthy();
+
+    fireEvent.change(unit, { target: { value: "cost" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ ...baseSettings, quota_unit: "cost" }),
+      });
+    });
   });
 
   it("discards unsaved edits when cancel is clicked", async () => {

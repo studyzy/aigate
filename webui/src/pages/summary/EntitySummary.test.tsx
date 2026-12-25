@@ -80,6 +80,7 @@ const apiMock = vi.hoisted(() => {
         default_token_quota_rules: "",
         global_token_quota_rules: "",
         global_quota_scope: "site",
+        quota_unit: "token",
         platform_currency: "CNY",
         user_key_limit: 0,
       });

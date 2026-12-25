@@ -27,6 +27,7 @@ const settings = {
   default_token_quota_rules: "[]",
   global_token_quota_rules: '[{"mode":"day","limit":100}]',
   global_quota_scope: "site",
+  quota_unit: "token",
   global_rpm_limit: 10,
   global_tpm_limit: 20,
   global_max_parallel_requests: 3,

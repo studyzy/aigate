@@ -77,7 +77,7 @@ async function renderAt(
       return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
     }
     if (url === "/admin/keys") return jsonResponse({ keys: [] });
-    if (url === "/admin/settings") return jsonResponse({ platform_currency: "CNY" });
+    if (url === "/admin/settings") return jsonResponse({ platform_currency: "CNY", quota_unit: "token" });
     if (url === "/admin/provider-models") return jsonResponse({ models: [] });
     if (url === "/admin/service-models") return jsonResponse({ service_models: [] });
     if (url === "/admin/users") return jsonResponse({ users: [] });

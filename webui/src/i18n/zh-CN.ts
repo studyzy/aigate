@@ -711,6 +711,8 @@ export const zhCN: Record<MessageKey, string> = {
   "settings.scope": "全局配额作用域",
   "settings.scope.site": "全站",
   "settings.scope.group": "按分组",
+  "settings.quotaUnit": "预算计量单位",
+  "settings.quotaUnitHint": "所有预算规则只能使用此单位；已有预算规则时需先清空才能切换",
   "settings.userKeyLimit": "用户密钥上限",
   "webhook.title": "Webhook",
   "webhook.new": "新建 Webhook",

@@ -13,6 +13,8 @@ export interface Me {
   role: ConsoleRole | "project_admin" | "user";
   group_id: ID;
   group_name: string;
+  /** 全局预算计量单位；缺失时前端按 token 处理。 */
+  quota_unit?: QuotaUnit;
 }
 
 /**
@@ -515,6 +517,8 @@ export interface Settings {
   default_token_quota_rules: string;
   global_token_quota_rules: string;
   global_quota_scope: string;
+  /** 全局预算计量单位，所有预算规则共用。 */
+  quota_unit: QuotaUnit;
   /** 全站（Org）整体每分钟请求数上限；0 表示不限。 */
   global_rpm_limit: number;
   /** 全站（Org）整体每分钟 token 数上限；0 表示不限。 */
