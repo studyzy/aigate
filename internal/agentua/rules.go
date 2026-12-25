@@ -31,10 +31,23 @@ type Rule struct {
 	Name    string `json:"name,omitempty"`
 }
 
-// compiledRule 是编译后的规则：已编译正则与可选固定名称。
+// DefaultCatchAllPattern 是兜底规则：捕获 User-Agent 的首个产品 token。
+const DefaultCatchAllPattern = "^([^/;(\\s]+)"
+
+// MatchResult 是一次 User-Agent 匹配的分类结果。
+// RuleIndex 为命中的规则下标，Pattern 为该规则的原始正则；
+// 未命中时 RuleIndex 为 -1，其余字段为空串。
+type MatchResult struct {
+	Name      string
+	RuleIndex int
+	Pattern   string
+}
+
+// compiledRule 是编译后的规则：已编译正则、原始正则与可选固定名称。
 type compiledRule struct {
-	re   *regexp.Regexp
-	name string
+	re      *regexp.Regexp
+	pattern string
+	name    string
 }
 
 // Rules 是按配置顺序匹配的已编译规则集合。
@@ -128,31 +141,36 @@ func compileRule(idx int, rule Rule) (compiledRule, error) {
 			return compiledRule{}, fmt.Errorf("agent_ua_rules[%d].name must be a canonical agent name", idx)
 		}
 	}
-	return compiledRule{re: re, name: rule.Name}, nil
+	return compiledRule{re: re, pattern: rule.Pattern, name: rule.Name}, nil
 }
 
-// Parse 从 User-Agent 解析规范化的 Agent 标识。
-// 规则按配置顺序匹配，捕获规则的捕获文本为空时继续匹配后续规则；
-// 未命中或无法解析时返回空串。
-func (r *Rules) Parse(userAgent string) string {
+// Match 按配置顺序匹配 User-Agent，返回分类结果与命中的规则信息。
+// 捕获规则的捕获文本为空时继续匹配后续规则；未命中或无法解析时
+// RuleIndex 为 -1，其余字段为空串。
+func (r *Rules) Match(userAgent string) MatchResult {
 	if r == nil {
-		return ""
+		return MatchResult{RuleIndex: -1}
 	}
 	s := strings.TrimSpace(userAgent)
 	if s == "" {
-		return ""
+		return MatchResult{RuleIndex: -1}
 	}
-	for _, rule := range r.rules {
+	for idx, rule := range r.rules {
 		m := rule.re.FindStringSubmatch(s)
 		if m == nil {
 			continue
 		}
 		if rule.name != "" {
-			return rule.name
+			return MatchResult{Name: rule.name, RuleIndex: idx, Pattern: rule.pattern}
 		}
 		if name := CanonicalName(m[1]); name != "" {
-			return name
+			return MatchResult{Name: name, RuleIndex: idx, Pattern: rule.pattern}
 		}
 	}
-	return ""
+	return MatchResult{RuleIndex: -1}
+}
+
+// Parse 从 User-Agent 解析规范化的 Agent 标识，等价于 Match 结果的 Name。
+func (r *Rules) Parse(userAgent string) string {
+	return r.Match(userAgent).Name
 }

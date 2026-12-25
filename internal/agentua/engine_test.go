@@ -186,3 +186,31 @@ func TestEngineNilAndBeforeStartParseEmpty(t *testing.T) {
 		t.Fatalf("Parse before Start = %q, want empty", got)
 	}
 }
+
+// TestEngineClassify 覆盖：分类结果带命中规则信息，第二个返回值为快照规则条数。
+func TestEngineClassify(t *testing.T) {
+	var nilEngine *agentua.Engine
+	wantMiss := agentua.MatchResult{RuleIndex: -1}
+	if got, n := nilEngine.Classify("codex"); got != wantMiss || n != 0 {
+		t.Fatalf("nil Classify(codex) = %+v, %d, want %+v, 0", got, n, wantMiss)
+	}
+
+	store := newEngineStore(t)
+	engine := agentua.NewEngine(store)
+	if got, n := engine.Classify("codex"); got != wantMiss || n != 0 {
+		t.Fatalf("Classify before Start = %+v, %d, want %+v, 0", got, n, wantMiss)
+	}
+	if err := engine.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer engine.Stop()
+
+	got, n := engine.Classify("codex_cli_rs/0.55.0")
+	want := agentua.MatchResult{Name: "codex", RuleIndex: 0, Pattern: "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"}
+	if got != want || n != 9 {
+		t.Fatalf("Classify(codex_cli_rs/0.55.0) = %+v, %d, want %+v, 9", got, n, want)
+	}
+	if got, n = engine.Classify(""); got != wantMiss || n != 9 {
+		t.Fatalf("Classify(\"\") = %+v, %d, want %+v, 9", got, n, wantMiss)
+	}
+}

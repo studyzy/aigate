@@ -16,7 +16,7 @@ package agentua
 // 本文件实现 User-Agent 规范化规则的快照引擎：全量加载、原子替换与后台 TTL 刷新。
 //
 // 并发模型：
-//   - 请求路径 Parse 只做一次 atomic.Pointer 读，无锁、不访问存储；
+//   - 请求路径 Parse / Classify 只做一次 atomic.Pointer 读，无锁、不访问存储；
 //   - Reload 用 reloadMu 串行化，加载完成后整体替换快照，失败保留旧快照；
 //   - Start 首次加载成功后写入初始规则（仅在尚未初始化时）并启动周期性刷新，
 //     Stop 取消刷新且不等待，可重复调用。
@@ -118,6 +118,19 @@ func (e *Engine) Parse(userAgent string) string {
 		return ""
 	}
 	return snap.Parse(userAgent)
+}
+
+// Classify 返回 User-Agent 的分类结果与当前快照的规则条数；
+// nil 引擎或未初始化快照时返回未命中结果（RuleIndex 为 -1）与 0。
+func (e *Engine) Classify(userAgent string) (MatchResult, int) {
+	if e == nil {
+		return MatchResult{RuleIndex: -1}, 0
+	}
+	snap := e.snapshot.Load()
+	if snap == nil {
+		return MatchResult{RuleIndex: -1}, 0
+	}
+	return snap.Match(userAgent), len(snap.rules)
 }
 
 // load 读取设置并替换快照；调用方必须持有 reloadMu。
