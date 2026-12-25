@@ -372,50 +372,11 @@ func requestShapeForKind(reqBody map[string]any, kind IngressKind) RequestShape 
 //     同样按 humanText 取文本；item 数组从后往前找 role=user 且 type 为空或 "message" 的 item，
 //     content 同样按 humanText 取文本，其余 item（function_call / function_call_output / 推理等）跳过。
 //  3. 其余（含嵌入/生图/重排入口的 input）返回 ""。
+//
+// 实现委托 latestHumanAskWithOrdinal（复用抽取与提问序号），行为与旧实现逐字一致。
 func latestHumanAsk(reqBody map[string]any, kind IngressKind) string {
-	if msgs, ok := reqBody["messages"].([]any); ok {
-		for i := len(msgs) - 1; i >= 0; i-- {
-			msg, ok := msgs[i].(map[string]any)
-			if !ok {
-				continue
-			}
-			if role, _ := msg["role"].(string); role != "user" {
-				continue
-			}
-			if text := humanText(msg["content"]); text != "" {
-				return text
-			}
-		}
-		return ""
-	}
-	if kind != KindChat {
-		return ""
-	}
-	input, ok := reqBody["input"]
-	if !ok {
-		return ""
-	}
-	switch t := input.(type) {
-	case string:
-		return humanText(t)
-	case []any:
-		for i := len(t) - 1; i >= 0; i-- {
-			item, ok := t[i].(map[string]any)
-			if !ok {
-				continue
-			}
-			if typ, _ := item["type"].(string); typ != "" && typ != "message" {
-				continue
-			}
-			if role, _ := item["role"].(string); role != "user" {
-				continue
-			}
-			if text := humanText(item["content"]); text != "" {
-				return text
-			}
-		}
-	}
-	return ""
+	text, _ := latestHumanAskWithOrdinal(reqBody, kind)
+	return text
 }
 
 // systemPromptText 抽取系统提示。
