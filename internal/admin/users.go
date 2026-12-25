@@ -552,7 +552,7 @@ func toUserResponse(u *model.User) userResponse {
 }
 
 // invalidRoleMessage 是角色取值校验失败的统一对外文案（新建、更新与导入共用）。
-const invalidRoleMessage = "role must be admin, group_admin or user"
+const invalidRoleMessage = "role must be admin, group_admin, project_admin or user"
 
 // userEmail 返回用户邮箱，未设置时返回空串。
 func userEmail(u *model.User) string {
@@ -572,7 +572,8 @@ func nonEmptyString(s *string) string {
 
 // validRole 校验用户角色取值。
 func validRole(role string) bool {
-	return role == model.RoleAdmin || role == model.RoleGroupAdmin || role == model.RoleUser
+	return role == model.RoleAdmin || role == model.RoleGroupAdmin ||
+		role == model.RoleProjectAdmin || role == model.RoleUser
 }
 
 // userCreateAuditChanges 描述新建用户的初始可配置字段（Before 恒为 nil）。
