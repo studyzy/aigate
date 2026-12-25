@@ -17,7 +17,7 @@ vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +25,9 @@ import { setLang } from "@/i18n";
 import { clearToken, setToken } from "@/lib/session";
 
 import { routes } from "./router";
+
+// 懒加载路由在并发跑全量用例时首次渲染可能超过 1 秒，放宽异步断言等待避免偶发超时。
+configure({ asyncUtilTimeout: 3000 });
 
 function jsonResponse(body: unknown) {
   return { ok: true, status: 200, json: async () => body } as Response;
@@ -48,7 +51,7 @@ function versionResponse(requestLogs: boolean) {
 async function renderAt(
   path: string,
   version: GatewayState,
-  role: "admin" | "group_admin" | "user" = "admin",
+  role: "admin" | "group_admin" | "project_admin" | "user" = "admin",
 ) {
   window.history.replaceState(null, "", "/ui/");
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -79,6 +82,35 @@ async function renderAt(
     if (url === "/admin/service-models") return jsonResponse({ service_models: [] });
     if (url === "/admin/users") return jsonResponse({ users: [] });
     if (url === "/admin/projects") return jsonResponse({ projects: [] });
+    if (url === "/api/user/projects") {
+      return jsonResponse({
+        projects: [
+          {
+            id: 7,
+            name: "proj-a",
+            group_id: 2,
+            group_name: "team-b",
+            enabled: true,
+            token_quota_rules: "",
+            rpm_limit: 0,
+            tpm_limit: 0,
+            max_parallel_requests: 0,
+            allowed_model_ids: [],
+            created_at: "",
+            updated_at: "",
+          },
+        ],
+      });
+    }
+    if (url.startsWith("/api/user/keys")) return jsonResponse({ keys: [] });
+    if (url.startsWith("/api/user/models")) return jsonResponse({ service_models: [] });
+    if (url.startsWith("/api/user/usage/summary")) {
+      return jsonResponse({ group_by: "date", rows: [], total_cost_platform_nanos: "0", platform_currency: "CNY" });
+    }
+    if (url.startsWith("/api/user/usage/logs")) {
+      return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
+    }
+    if (url.startsWith("/api/user/quota")) return jsonResponse({ user_id: 1, usages: [] });
     if (url.startsWith("/admin/usage/summary")) return jsonResponse({ rows: [] });
     if (url.startsWith("/admin/usage/dashboard")) return jsonResponse({ rows: [] });
     return jsonResponse({});
@@ -200,6 +232,40 @@ describe("request logs feature gate", () => {
     expect(router.state.location.pathname).toBe("/my/keys");
     expect(screen.getByRole("link", { name: "My keys" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+  });
+
+  it("lets a project_admin enter the personal keys workspace with managed projects navigation", async () => {
+    setLang("en");
+    setToken("project-token");
+    const { router } = await renderAt("/my/keys", { ok: true, requestLogs: false }, "project_admin");
+
+    expect(await screen.findByRole("heading", { name: "My keys" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my/keys");
+    expect(await screen.findByRole("link", { name: "My projects" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+  });
+
+  it("lets a project_admin open the managed projects page", async () => {
+    setLang("en");
+    setToken("project-token");
+    const { router } = await renderAt(
+      "/my/projects",
+      { ok: true, requestLogs: false },
+      "project_admin",
+    );
+
+    expect(await screen.findByRole("heading", { name: "My projects" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my/projects");
+    expect(await screen.findByRole("link", { name: "proj-a" })).toBeTruthy();
+  });
+
+  it("redirects a project_admin away from admin routes to /my/keys", async () => {
+    setLang("en");
+    setToken("project-token");
+    const { router } = await renderAt("/keys", { ok: true, requestLogs: false }, "project_admin");
+
+    expect(await screen.findByRole("heading", { name: "My keys" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my/keys");
   });
 
   it("redirects personal users away from admin routes to /my/keys", async () => {

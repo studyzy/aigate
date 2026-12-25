@@ -116,6 +116,7 @@ var autoMigrateModels = []any{
 	&DailyUsageError{},
 	&Group{},
 	&GroupAdmin{},
+	&ProjectAdmin{},
 	&Setting{},
 	&Credential{},
 	&Webhook{},

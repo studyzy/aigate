@@ -106,17 +106,21 @@ export function buildSidebarGroups(
     .filter((group) => group.items.length > 0);
 }
 
-/** buildPersonalNavGroups 生成普通用户的个人工作区菜单。 */
-export function buildPersonalNavGroups(): SidebarGroup[] {
+/** buildPersonalNavGroups 生成个人工作区菜单；项目管理员额外看到「我管理的项目」入口。 */
+export function buildPersonalNavGroups(role?: string): SidebarGroup[] {
+  const items: SidebarItem[] = [
+    { key: "nav.myKeys", to: "/my/keys", icon: "keys" },
+    { key: "nav.myUsage", to: "/my/usage", icon: "usage" },
+    { key: "nav.myQuota", to: "/my/quota", icon: "budgetUsage" },
+  ];
+  if (role === "project_admin") {
+    items.push({ key: "nav.myProjects", to: "/my/projects", icon: "projects" });
+  }
+  items.push({ key: "nav.myProfile", to: "/my/profile", icon: "users" });
   return [
     {
       title: "nav.myGroup",
-      items: [
-        { key: "nav.myKeys", to: "/my/keys", icon: "keys" },
-        { key: "nav.myUsage", to: "/my/usage", icon: "usage" },
-        { key: "nav.myQuota", to: "/my/quota", icon: "budgetUsage" },
-        { key: "nav.myProfile", to: "/my/profile", icon: "users" },
-      ],
+      items,
     },
   ];
 }

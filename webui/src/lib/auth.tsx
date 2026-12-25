@@ -6,7 +6,7 @@ export type AuthUser = {
   username: string;
   display_name?: string;
   email: string;
-  role: "admin" | "group_admin" | "user";
+  role: "admin" | "group_admin" | "project_admin" | "user";
   group_id: number;
   group_name: string;
 };

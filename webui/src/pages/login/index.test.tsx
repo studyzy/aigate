@@ -119,4 +119,13 @@ describe("LoginPage", () => {
     expect(await screen.findByText("personal page")).toBeTruthy();
     expect(getToken()).toBe("test-token");
   });
+
+  it("lands a project_admin on the personal workspace", async () => {
+    setLang("en");
+    renderLogin("project_admin");
+    submitToken();
+
+    expect(await screen.findByText("personal page")).toBeTruthy();
+    expect(getToken()).toBe("test-token");
+  });
 });

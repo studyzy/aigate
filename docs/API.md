@@ -24,7 +24,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 
 The `Authorization` header value must start with `Bearer ` (case-insensitive scheme match on the admin plane; the data plane requires the exact `Bearer ` prefix). The token is trimmed of surrounding whitespace. Tokens are never accepted from query strings or other headers. On `/v1/messages` and the MCP plane, an `x-api-key` header takes precedence over `Authorization` when both are present.
 
-On the user plane, a `user` or `group_admin` token is forced to act on its own data; an `admin` token may target another user with `?user_id=`.
+On the user plane, a `user`, `group_admin`, or `project_admin` token is forced to act on its own data; an `admin` token may target another user with `?user_id=`. A `project_admin` token may also select a project it is bound to with `?project_id=` (§4.9).
 
 Control-plane routes (`/admin/*` and `/api/user/*`) also accept the `aigate_session` HttpOnly
 cookie issued by `POST /api/auth/login`. When an `Authorization` header is present, the request is
@@ -1142,7 +1142,7 @@ the data plane only ever reaches enabled Agents.
 
 ## 3. Admin plane
 
-All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin` or `role=group_admin`. Global routes (settings, models, credentials, webhooks, guardrails, MCP servers, agents, global usage/audit, group create/delete, admin-binding management) are `admin`-only; a `group_admin` receives `403 insufficient role`. Department-scoped routes additionally accept `group_admin` and restrict the target to groups bound to that administrator and their descendants: `GET/PUT /admin/user-groups`, `GET /admin/user-groups/{id}`, `GET /admin/user-groups/{id}/quota`, group member add/remove, `GET /admin/users`, `PUT /admin/users/{id}`, `GET /admin/service-models` (read-only), `/admin/projects*`, and the key routes (only keys owned by in-scope projects). Out-of-scope targets respond as not found.
+All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin` or `role=group_admin`. Global routes (settings, models, credentials, webhooks, guardrails, MCP servers, agents, global usage/audit, group create/delete, group/project administrator binding management) are `admin`-only; a `group_admin` receives `403 insufficient role`. Department-scoped routes additionally accept `group_admin` and restrict the target to groups bound to that administrator and their descendants: `GET/PUT /admin/user-groups`, `GET /admin/user-groups/{id}`, `GET /admin/user-groups/{id}/quota`, group member add/remove, `GET /admin/users`, `PUT /admin/users/{id}`, `GET /admin/service-models` (read-only), `/admin/projects*`, and the key routes (only keys owned by in-scope projects). Out-of-scope targets respond as not found. A `project_admin` token has no admin-plane access and receives `403 insufficient role` on every `/admin/*` route.
 
 Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`. A missing target yields `404 <model|credential|key|user|group|project|webhook|service model|target> not found`.
 
@@ -2076,6 +2076,7 @@ Response `200 OK` — the key object with a fresh one-time `token`.
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
 
 Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`, or on department-scoped routes when `role=group_admin`) and the user plane. A user's access token is generated and rotated only by that user through `POST /api/user/token` (§4.7); creating a user never issues one. Project principals (`type=project`) live in the same `users` table but are managed through the `/admin/projects` endpoints below; the endpoints in this section only list and write normal users.
+ Accounts with `role=project_admin` are ordinary users (`type=user`) that a system administrator binds to projects through `/admin/projects/{id}/admins` (see Projects below); they access only the user plane and cannot access `/admin/*`.
 
 User objects returned by the API:
 
@@ -2085,7 +2086,7 @@ User objects returned by the API:
 | `username` | string | Login username (unique case-insensitively among active regular users). |
 | `display_name` | string | Display name; `""` when unset. |
 | `type` | string | Always `user` on the user endpoints; project rows are served by `/admin/projects` (see Projects below). |
-| `role` | string | `admin`, `group_admin`, or `user`. |
+| `role` | string | `admin`, `group_admin`, `project_admin`, or `user`. |
 | `group_id` | integer | `0` when unset. |
 | `email` | string | Login email, trimmed and lowercased; `""` when unset. |
 | `has_password` | bool | Whether a login password is set. The password and its hash are never returned. |
@@ -2104,7 +2105,7 @@ User objects returned by the API:
 | `username` | string | no | `""` | Login username; unique (case-insensitively) among active regular users. Duplicate → `409 username already exists`. |
 | `display_name` | string | no | `""` | Display name. |
 | `type` | string | no | `user` | `user` only; any other value (including `project`) returns `400 type must be user`. Create projects with `POST /admin/projects`. |
-| `role` | string | no | `user` | Must be `admin`, `group_admin`, or `user`. |
+| `role` | string | no | `user` | Must be `admin`, `group_admin`, `project_admin`, or `user`. |
 | `group_id` | integer | no | `0` | |
 | `enabled` | bool | no | `true` | |
 | `token_quota_rules` | string | no | `""` | Omitted/empty = unconfigured. Otherwise a valid rule JSON array (validated and normalised). |
@@ -2158,7 +2159,7 @@ Partial update.
 |-------|------|-------|
 | `username` | string | Login username; unique case-insensitively among active regular users. Duplicate → `409 username already exists`. |
 | `display_name` | string | Display name; omitted leaves it unchanged. |
-| `role` | string | Must be `admin`, `group_admin`, or `user`. |
+| `role` | string | Must be `admin`, `group_admin`, `project_admin`, or `user`. |
 | `group_id` | integer | |
 | `enabled` | bool | |
 | `token_quota_rules` | string | `""` clears the personal rules (fall back to group default rules → site default). |
@@ -2207,6 +2208,13 @@ create/update/delete within that scope. A `group_admin` create must set `group_i
 in-scope group (`400 group_id is required` when omitted, `403 group must be within your scope`
 when out of scope); updates may not move a project out of scope. Out-of-scope projects respond
 as `404 project not found`.
+
+An account with `role=project_admin` can be bound to one or more projects through the
+administrator endpoints below; it may then target those projects from the user plane with
+`?project_id=` (§4.9) to read the project's information, quota and usage and to manage the
+project's keys. Project configuration and the binding itself remain system-admin only, and a
+`group_admin` cannot access this configuration. Bindings are removed automatically when the
+project or the bound account is deleted.
 
 Project objects returned by the API (they omit `token`, `role` and `type`):
 
@@ -2273,6 +2281,27 @@ Response `200 OK`:
 
 `400 invalid project id` for a non-numeric or zero id; `404 project not found` when the id is absent
 or names a normal user.
+
+##### GET /admin/projects/{id}/admins
+
+Admin-only. Returns the project's bound project administrators, ordered by user id ascending.
+Bindings whose user no longer exists are skipped:
+
+```json
+{"admins": [{"id": 5, "username": "proj-admin", "role": "project_admin"}]}
+```
+
+`400 invalid project id` for a non-numeric or zero id; `404 project not found` when the row is
+absent or is not a `type=project` row.
+
+##### PUT /admin/projects/{id}/admins
+
+Admin-only full replacement. Request body: `{"user_ids": [5, 6]}` — `user_ids` is required
+(missing or `null` returns `400 user_ids is required`) and `[]` clears all bindings. Every user
+must exist (`400 user N not found`), be an ordinary user (`type=user`), and currently have role
+`project_admin` (otherwise `400 user N must have role project_admin`). The replacement runs in
+one transaction and is audited on the `project` resource (`admins` before/after values).
+Returns the replaced `admins` list in the same shape as the `GET` response.
 
 ### 3.5 Groups
 
@@ -2946,7 +2975,7 @@ name-key clash records a `service_model` `skipped` warning with message
 | `user_groups[].token_quota_rules` | string | Optional; validated like `/admin/user-groups`. |
 | `users[].username` | string | Required. Imported users have no email, password, or access token; an administrator sets credentials with `PUT /admin/users/{id}`. |
 | `users[].display_name` | string | Optional display name. |
-| `users[].role` | string | `admin`, `group_admin`, or `user`; default `user`. |
+| `users[].role` | string | `admin`, `group_admin`, `project_admin`, or `user`; default `user`. |
 | `users[].group` | string | Group **name**; empty = no group. Must resolve to an existing/planned group. |
 | `credentials[].name` | string | Required. |
 | `credentials[].description` | string | Optional. |
@@ -4462,7 +4491,9 @@ recreated later. Returns `200 OK` `{"ok": true}`. `400`/`401`/`403`/`404`/`500` 
 
 ## 4. User plane
 
-Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, or `admin`) may authenticate; these routes also accept the `aigate_session` cookie issued by `POST /api/auth/login` (§4.8). A `user`- or `group_admin`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
+Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, `project_admin`, or `admin`) may authenticate; these routes also accept the `aigate_session` cookie issued by `POST /api/auth/login` (§4.8). A `user`-, `group_admin`-, or `project_admin`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
+
+**Project workspaces.** A `project_admin` token may add `?project_id=<id>` to the endpoints that accept it — `GET /api/user/quota`, the three `/api/user/usage/*` endpoints, `GET/POST /api/user/keys`, every method on `/api/user/keys/{id}` including `/rotate` and `/usage`, and `GET /api/user/models` — to switch the target owner from the caller to a project bound to that caller. A non-numeric or zero value returns `400 invalid project_id` (an empty value is treated as absent); a caller whose role is not `project_admin` returns `403 insufficient role`; an unbound, missing, or non-project target returns `404 project not found`. `?project_id=` takes precedence over `?user_id=`; without it the existing behaviour is unchanged. `GET /api/user/me` and `PUT /api/user/password` do not accept the selector and always act on the caller. `GET /api/user/projects` (§4.9) lists the bound projects.
 
 ### 4.1 GET /api/user/me
 
@@ -4480,6 +4511,10 @@ active ancestor group chain, taking the first configured group walking upward, a
 stops the fallback as explicitly unlimited). Rules parsed from `member_token_quota_cap`
 are appended after the base rules. The Org tier and shared group budgets are not included
 in this view.
+
+The target owner is the caller unless an `admin` supplies `?user_id=` or a `project_admin`
+supplies a bound `?project_id=` (§4, "Project workspaces"); the response's `user_id` is the
+resolved owner (the project id for a project workspace).
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -4505,7 +4540,11 @@ in this view.
 
 ### 4.3 Usage queries
 
-`GET /api/user/usage/summary`, `GET /api/user/usage/logs`, and `GET /api/user/usage/by-model` mirror the admin endpoints but are row-level isolated: a `user`- or `group_admin`-role token always sees its own usage regardless of any `user_id` filter.
+`GET /api/user/usage/summary`, `GET /api/user/usage/logs`, and `GET /api/user/usage/by-model` mirror the admin endpoints but are row-level isolated: a `user`-, `group_admin`-, or `project_admin`-role token always sees its own usage regardless of any `user_id` filter.
+
+`project_admin` tokens may add `?project_id=` to any of the three endpoints to see usage filtered
+to the bound project (any `user_id` filter is ignored); the other roles receive the
+`project_id` errors described in §4.
 
 | Endpoint | Notes |
 |----------|-------|
@@ -4524,6 +4563,12 @@ in this view.
   A wildcard binding (`service_model_id: 0`) is rejected on this plane (`403 model not available for this user`) and does not affect the scope.
 - **MCP grant scope** — `mcp_servers` (§3.3) is readable on the user plane; on create or update it may only select servers and tools already granted to the user's existing keys (a per-user union, not a site-wide one). Exceeding it returns `403 mcp server not available for this user` or `403 mcp tool not available for this user`. The whole request is validated before any write.
 - **Agent grant scope** — `agents` (§3.3) on create or update may only select Agents already granted to the user's existing keys (a per-user union, not a site-wide one). Exceeding it returns `403 agent not available for this user`. The whole request is validated before any write.
+
+A `project_admin` may add `?project_id=` to every key endpoint to act on keys owned by the bound
+project. Every rule above then applies with the project as the owner: the count limit counts the
+project's keys, the model allowlist is evaluated from the project's group and `allowed_model_ids`,
+and new keys are stamped with the project's `user_id` / `group_id`; keys of any other owner still
+return `404 key not found`. The project's `enabled` flag does not restrict this access.
 
 Isolation: a key that is missing **or** owned by someone else returns `404 key not found`, so ids cannot be probed.
 
@@ -4597,7 +4642,7 @@ Issues a new `sk-ag-` credential and invalidates the old one immediately. Respon
 
 #### GET /api/user/keys/{id}/usage
 
-Per-day usage trend of a single key (the same daily aggregation as `/api/user/usage/summary`). `user`- and `group_admin`-role tokens may only query their own keys (anything else is `404 key not found`); an `admin` token may query any key with `?user_id=`.
+Per-day usage trend of a single key (the same daily aggregation as `/api/user/usage/summary`). `user`-, `group_admin`-, and `project_admin`-role tokens may only query their own keys (anything else is `404 key not found`); a `project_admin` with `?project_id=` may query keys owned by that bound project; an `admin` token may query any key with `?user_id=`.
 
 | Parameter | Type | Notes |
 |-----------|------|-------|
@@ -4621,8 +4666,10 @@ Per-day usage trend of a single key (the same daily aggregation as `/api/user/us
 
 Returns the enabled downstream service models the caller may bind: the intersection of the
 effective group allowlist and the member's `allowed_model_ids`. When neither layer configures an
-allowlist, all enabled downstream service models are returned. The list is always scoped to the
-caller (there is no `user_id` parameter).
+allowlist, all enabled downstream service models are returned. A `project_admin` token may add
+`?project_id=` to compute the candidates for a bound project (its group and `allowed_model_ids`)
+instead; other callers receive the `project_id` errors described in §4. The list is otherwise
+scoped to the caller (there is no `user_id` parameter).
 
 ```json
 {"service_models": [{"id": 1, "name": "gpt-4o"}]}
@@ -4702,6 +4749,33 @@ Unknown accounts, accounts without a password, wrong passwords, and disabled acc
 Revokes the session named by the `aigate_session` cookie and clears the cookie. The call is
 idempotent: a missing or already-invalid cookie still returns `200 {"ok": true}`. A valid session
 requires `X-CSRF-Token`; a missing or mismatched token returns `403 invalid csrf token`.
+
+### 4.9 GET /api/user/projects
+
+Lists the projects bound to the caller when its role is `project_admin`, ordered by ascending
+project id. Any other role receives an empty list. Only the caller's own bindings are visible, and
+bindings whose project row is gone or is not a `type=project` row are skipped. There are no query
+parameters. Each element carries the project's read-only fields (field meanings as in §3.4's
+project object, plus `group_name`):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | integer | Project id (also the `user_id` of the project's keys). |
+| `name` | string | Project name. |
+| `group_id` | integer | `0` when ungrouped. |
+| `group_name` | string | Group name; `""` when ungrouped or when the group has been deleted. |
+| `enabled` | bool | Whether the project is enabled. |
+| `token_quota_rules` | string | Per-project budget rule JSON; `""` = unconfigured. |
+| `rpm_limit` / `tpm_limit` | integer | Project-wide rate limits (`0` = unlimited). |
+| `max_parallel_requests` | integer | Project-wide concurrency limit (`0` = unlimited). |
+| `allowed_model_ids` | array of integer | Downstream service model allowlist; `[]` = not restricted. |
+| `created_at` / `updated_at` | string | RFC 3339 timestamps. |
+
+```json
+{"projects": [{"id": 7, "name": "team-a", "group_id": 2, "group_name": "dept-a", "enabled": true,
+  "token_quota_rules": "", "rpm_limit": 0, "tpm_limit": 0, "max_parallel_requests": 0,
+  "allowed_model_ids": [1], "created_at": "2026-12-25T00:00:00Z", "updated_at": "2026-12-25T00:00:00Z"}]}
+```
 
 ## 5. MCP plane
 

@@ -15,16 +15,17 @@ type UsageLogResponse = {
   page_size: number;
 };
 
-/** MyUsagePage 是普通用户的自助用量页：只访问 /api/user/*。 */
-export function MyUsagePage() {
+/** MyUsagePage 是普通用户的自助用量页：只访问 /api/user/*；项目管理员传 projectId 查看项目用量。 */
+export function MyUsagePage({ projectId }: { projectId?: number }) {
   const { t } = useI18n();
+  const projectQuery = projectId === undefined ? "" : "&project_id=" + projectId;
   const summary = useQuery({
-    queryKey: ["my-usage", "summary"],
-    queryFn: () => api<UsageSummary>("/api/user/usage/summary?group_by=date"),
+    queryKey: projectId === undefined ? ["my-usage", "summary"] : ["my-usage", "summary", projectId],
+    queryFn: () => api<UsageSummary>("/api/user/usage/summary?group_by=date" + projectQuery),
   });
   const logs = useQuery({
-    queryKey: ["my-usage", "logs"],
-    queryFn: () => api<UsageLogResponse>("/api/user/usage/logs?page=1&page_size=20"),
+    queryKey: projectId === undefined ? ["my-usage", "logs"] : ["my-usage", "logs", projectId],
+    queryFn: () => api<UsageLogResponse>("/api/user/usage/logs?page=1&page_size=20" + projectQuery),
   });
 
   const currency = summary.data?.platform_currency ?? "";

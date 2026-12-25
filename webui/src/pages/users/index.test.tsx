@@ -43,6 +43,7 @@ describe("UsersPage", () => {
 
   beforeEach(() => {
     setLang("en");
+    vi.mocked(api).mockClear();
     mockState.users = [
       {
         id: 7,
@@ -247,5 +248,29 @@ describe("UsersPage", () => {
     const payload = JSON.parse(String(call[1]?.body)) as Record<string, unknown>;
     expect(payload.email).toBe("alice@example.com");
     expect(payload).not.toHaveProperty("password");
+  });
+
+  it("offers the project_admin role in the admin role selector", async () => {
+    renderPage();
+
+    const aliceRow = (await screen.findByRole("link", { name: "alice" })).closest("tr")!;
+    fireEvent.click(within(aliceRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit user" });
+    expect(within(drawer).getByRole("option", { name: "Project admin" })).toBeTruthy();
+
+    fireEvent.change(within(drawer).getByLabelText("Role"), { target: { value: "project_admin" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(
+        vi.mocked(api).mock.calls.some(
+          ([path, init]) => path === "/admin/users/7" && init?.method === "PUT",
+        ),
+      ).toBe(true);
+    });
+    const call = vi
+      .mocked(api)
+      .mock.calls.find(([path, init]) => path === "/admin/users/7" && init?.method === "PUT");
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ role: "project_admin" });
   });
 });

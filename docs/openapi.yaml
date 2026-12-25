@@ -10,8 +10,10 @@ info:
       `/v1/messages` 额外接受 `x-api-key` 头（二者并存时 `x-api-key` 优先）。
     - **管理面** `/admin/*`：以 `role=admin` 用户的访问 token（`gk-…`）经 `Authorization: Bearer` 鉴权，
       或使用登录会话 Cookie `aigate_session`（写操作须带 `X-CSRF-Token`）；
-      标记为部门作用域的接口同时允许 `group_admin`（仅限其绑定分组及后代）访问。
-    - **用户面** `/api/user/*`：任意启用用户（`user` / `group_admin` / `admin`）的访问 token 均可访问，非 `admin` 角色强制行级隔离到本人；
+      标记为部门作用域的接口同时允许 `group_admin`（仅限其绑定分组及后代）访问；
+      `project_admin` 无权访问任何 `/admin/*` 路径（`403 insufficient role`）。
+    - **用户面** `/api/user/*`：任意启用用户（`user` / `group_admin` / `project_admin` / `admin`）的访问 token 均可访问，非 `admin` 角色强制行级隔离到本人；
+      `project_admin` 可用 `?project_id=` 把目标切换为已绑定的项目（`GET /api/user/projects` 列出绑定），未携带时只操作自己；
       同样接受登录会话 Cookie（写操作须带 `X-CSRF-Token`）。
     - **网页登录** `/api/auth/*`：`POST /api/auth/login` 用用户名或邮箱 + 密码登录并下发 HttpOnly Cookie，
       `POST /api/auth/logout` 退出；同时携带 `Authorization` 头时只按 Bearer 鉴权，不回落 Cookie。
@@ -3455,6 +3457,68 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /admin/projects/{id}/admins:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    get:
+      tags: [admin]
+      summary: 查询项目的项目管理员绑定
+      description: |
+        仅系统管理员可用（部门管理员、项目管理员与普通用户均为 `403`）；返回该项目的
+        `project_admin` 绑定列表（按用户 ID 升序），已绑定用户不存在的脏数据会跳过。
+        `id` 非正整数返回 `400 invalid project id`；项目不存在或不是项目行返回
+        `404 project not found`。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 项目管理员列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAdmins'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin]
+      summary: 全量替换项目的项目管理员绑定
+      description: |
+        仅系统管理员可用。`user_ids` 必须提供（`[]` 清除全部绑定；缺失/`null` 返回
+        `400 user_ids is required`）；每个用户必须存在（`400 user N not found`）、为普通用户
+        且当前角色为 `project_admin`（否则 `400 user N must have role project_admin`）。
+        事务内全量替换并审计 `project` 资源的 `admins` 变更，响应返回替换后的绑定列表。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectAdminsSetRequest'
+      responses:
+        '200':
+          description: 替换后的项目管理员列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAdmins'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /admin/user-groups:
     get:
       tags: [admin]
@@ -5076,14 +5140,17 @@ paths:
   /api/user/models:
     get:
       tags: [user]
-      summary: 本人可绑定的下游模型
+      summary: 当前目标可绑定的下游模型
       description: |
         返回当前用户可绑定的已启用下游服务模型候选（供自助密钥绑定使用）：所在分组的有效
         白名单与成员 `allowed_model_ids` 的交集；两者均未配置白名单时返回全部已启用的下游
-        服务模型。始终以当前身份为准，无 `user_id` 参数；无候选时 `service_models` 为空数组。
+        服务模型。`project_admin` 带 `?project_id=` 时以已绑定的项目（及其分组、白名单）为
+        所有者；否则始终以当前身份为准。无 `user_id` 参数；无候选时 `service_models` 为空数组。
       security:
         - bearerAuth: []
         - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectID'
       responses:
         '200':
           description: 可绑定模型列表
@@ -5192,12 +5259,14 @@ paths:
       summary: 配额逐条视图
       description: |
         返回目标用户生效规则的窗口与用量。`user` 角色强制查询本人（请求中的 `user_id` 一律忽略）；
-        `admin` 角色可用 `?user_id=` 指定任意用户，缺省为自己。规则按用户个人规则 → 组默认
-        成员策略 → 站点默认规则解析；Org 档与组共享预算不在此视图内。
+        `admin` 角色可用 `?user_id=` 指定任意用户，缺省为自己；`project_admin` 带
+        `?project_id=` 时以已绑定项目为目标（请求中的 `user_id` 同样忽略）。规则按用户个人
+        规则 → 组默认成员策略 → 站点默认规则解析；Org 档与组共享预算不在此视图内。
       security:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - name: user_id
           in: query
           required: false
@@ -5227,12 +5296,14 @@ paths:
       summary: 本人用量聚合
       description: |
         行级隔离：`user` 角色强制 `user_id` 为本人；`admin` 可用 `?user_id=` 指定，缺省为自己。
+        `project_admin` 带 `?project_id=` 时强制按已绑定项目过滤（忽略请求中的 `user_id`）。
         `group_by=date` 且显式提供合法 `start`/`end` 区间（`start <= end`）且跨度不超过 366 天（含首尾）时，
         区间内缺失日期以零值行补齐并按日期升序返回；其他情况只返回存在数据的行。无数据时 `rows` 为空数组。
       security:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/components/parameters/GroupBy'
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
@@ -5259,10 +5330,13 @@ paths:
     get:
       tags: [user]
       summary: 本人用量明细
+      description: |
+        行级隔离与 `usage/summary` 相同；`project_admin` 带 `?project_id=` 时限定到已绑定项目。
       security:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
         - $ref: '#/components/parameters/FilterUserID'
@@ -5290,11 +5364,14 @@ paths:
     get:
       tags: [user]
       summary: 本人按模型聚合的用量
-      description: 与 `usage/summary` 同源，固定按 `model` 聚合（忽略 `group_by`）。
+      description: |
+        与 `usage/summary` 同源，固定按 `model` 聚合（忽略 `group_by`）；
+        `project_admin` 带 `?project_id=` 时限定到已绑定项目。
       security:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
         - $ref: '#/components/parameters/FilterUserID'
@@ -5321,12 +5398,14 @@ paths:
       tags: [user]
       summary: 列出目标用户名下的自助密钥
       description: |
-        `user` 角色强制作用于本人；`admin` 角色可用 `?user_id=` 指定用户，缺省为自己。
+        `user` 角色强制作用于本人；`admin` 角色可用 `?user_id=` 指定用户，缺省为自己；
+        `project_admin` 带 `?project_id=` 时作用于已绑定的项目，缺省仍作用于本人。
         响应不含明文 token。
       security:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/components/parameters/FilterUserID'
       responses:
         '200':
@@ -5347,6 +5426,8 @@ paths:
       tags: [user]
       summary: 创建自助密钥
       description: |
+        `project_admin` 带 `?project_id=` 时以已绑定项目为所有者，Key 的 `user_id` / `group_id`
+        使用项目行；其余校验与个人密钥相同。
         校验顺序：数量上限（`settings.user_key_limit`，默认 5；`0` = 不限，超限 400
         `key limit reached (limit N)`）→ 通配绑定（`service_model_id: 0` 只允许管理面设置，
         自助接口以 403 `model not available for this user` 拒绝）→ 模型范围（只能绑定该用户名下任意已有密钥出现过的模型，
@@ -5359,6 +5440,7 @@ paths:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/components/parameters/FilterUserID'
       requestBody:
         required: true
@@ -5395,6 +5477,7 @@ paths:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/components/parameters/FilterUserID'
       responses:
         '200':
@@ -5417,6 +5500,7 @@ paths:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/components/parameters/FilterUserID'
       requestBody:
         required: true
@@ -5446,6 +5530,7 @@ paths:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/components/parameters/FilterUserID'
       responses:
         '200':
@@ -5469,11 +5554,13 @@ paths:
       summary: 单密钥用量趋势（按日）
       description: |
         单个密钥的按日用量聚合；`user` 角色只能查询自己名下的密钥（其余 404），
-        `admin` 可用 `?user_id=` 查询任意密钥；未提供 start/end 时默认最近 30 天。
+        `admin` 可用 `?user_id=` 查询任意密钥；`project_admin` 带 `?project_id=` 时只能查询
+        已绑定项目名下的密钥；未提供 start/end 时默认最近 30 天。
       security:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
         - $ref: '#/components/parameters/FilterUserID'
@@ -5502,6 +5589,7 @@ paths:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
+        - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/components/parameters/FilterUserID'
       responses:
         '200':
@@ -5517,6 +5605,29 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/user/projects:
+    get:
+      tags: [user]
+      summary: 列出调用者被绑定管理的项目
+      description: |
+        返回调用者被绑定且当前角色为 `project_admin` 的项目列表（按项目 id 升序），只暴露项目
+        自身的只读字段，用于项目工作区的目标选择。非 `project_admin` 角色返回空列表；已删除或
+        非项目行的悬空绑定会被跳过；调用者只能看到自己的绑定。没有查询参数。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 已绑定项目列表（无绑定时为空数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProjectList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -5525,7 +5636,8 @@ components:
       description: |
         `Authorization: Bearer <token>`。数据面用数据面密钥 `sk-ag-…`；
         MCP 面同样用 `sk-ag-…`（`x-api-key` 优先）；
-        管理面全局接口用访问 token `gk-…`（要求 `role=admin`）；部门作用域接口也接受 `role=group_admin`。
+        管理面全局接口用访问 token `gk-…`（要求 `role=admin`）；部门作用域接口也接受 `role=group_admin`；
+        `project_admin` 不授予任何管理面访问。
     apiKeyHeader:
       type: apiKey
       in: header
@@ -5650,6 +5762,19 @@ components:
       schema:
         type: integer
         format: uint
+    ProjectID:
+      name: project_id
+      in: query
+      required: false
+      description: |
+        项目工作区目标 ID。仅 `role=project_admin` 且调用者已绑定该项目时有效：非数字或 0 返回
+        `400 invalid project_id`（空值视作未提供），其他角色返回 `403 insufficient role`，
+        未绑定或项目不存在返回 `404 project not found`。缺省时沿用个人工作区口径（`admin` 仍
+        可用 `user_id` 指定任意用户）；与 `user_id` 同时提供时以 `project_id` 为准。
+      schema:
+        type: integer
+        format: uint
+        minimum: 1
     FilterGroupID:
       name: group_id
       in: query
@@ -8412,8 +8537,8 @@ components:
           description: 用户接口只返回普通用户（恒为 `user`）；项目对象请见 `Project`。
         role:
           type: string
-          enum: [admin, group_admin, user]
-          description: 角色；`group_admin` 只能通过管理作用域内的用户面与部门管理路由操作。
+          enum: [admin, group_admin, project_admin, user]
+          description: 角色；`group_admin` 只能通过管理作用域内的用户面与部门管理路由操作；`project_admin` 只能通过用户面 `project_id` 切换操作已绑定的项目，不能访问管理面。
         group_id:
           type: integer
           format: uint
@@ -8484,7 +8609,7 @@ components:
             `400 type must be user`。项目请使用 `POST /admin/projects` 创建。
         role:
           type: string
-          enum: [admin, group_admin, user]
+          enum: [admin, group_admin, project_admin, user]
           default: user
         group_id:
           type: integer
@@ -8540,7 +8665,7 @@ components:
           description: 显示名；省略视为不变
         role:
           type: string
-          enum: [admin, group_admin, user]
+          enum: [admin, group_admin, project_admin, user]
         group_id:
           type: integer
           format: uint
@@ -8678,6 +8803,41 @@ components:
             format: uint
           description: 成员允许使用的下游服务模型 ID 列表；省略或空数组 = 不额外限制，不存在的下游模型返回 400。
       required: [name]
+
+    ProjectAdmins:
+      type: object
+      properties:
+        admins:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectAdmin'
+      required: [admins]
+
+    ProjectAdmin:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: uint
+          description: 已绑定用户的 ID。
+        username:
+          type: string
+        role:
+          type: string
+          description: 用户当前角色；绑定写入时要求 `project_admin`。
+      required: [id, username, role]
+
+    ProjectAdminsSetRequest:
+      type: object
+      required: [user_ids]
+      properties:
+        user_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+            minimum: 1
+          description: 全量替换该项目的绑定；空数组清除全部绑定。每个用户必须存在、为普通用户且 `role=project_admin`。
 
     ProjectUpdateRequest:
       type: object
@@ -10535,7 +10695,7 @@ components:
           description: 登录邮箱；未设置时为空串
         role:
           type: string
-          enum: [admin, group_admin, user]
+          enum: [admin, group_admin, project_admin, user]
         group_id:
           type: integer
           format: uint
@@ -10584,7 +10744,7 @@ components:
           type: string
         role:
           type: string
-          enum: [admin, user]
+          enum: [admin, group_admin, project_admin, user]
       required: [id, username, display_name, email, role]
 
     LoginResponse:
@@ -10644,6 +10804,65 @@ components:
           items:
             $ref: '#/components/schemas/UserServiceModel'
       required: [service_models]
+
+    UserProject:
+      type: object
+      description: 项目管理员视角的只读项目对象；只暴露项目自身字段，不含 token、角色或类型。
+      properties:
+        id:
+          type: integer
+          format: uint
+          description: 项目 ID（即其名下 Key 的 `user_id`）。
+        name:
+          type: string
+          description: 项目名称。
+        group_id:
+          type: integer
+          format: uint
+          description: 所属分组；`0` 表示未指定。
+        group_name:
+          type: string
+          description: 分组名；未分组或分组已删除时为空串。
+        enabled:
+          type: boolean
+          description: 是否启用。
+        token_quota_rules:
+          type: string
+          description: 项目级预算规则 JSON 文本；空串 = 未配置。
+        rpm_limit:
+          type: integer
+          minimum: 0
+          description: 项目整体每分钟请求数上限；`0` = 不限。
+        tpm_limit:
+          type: integer
+          minimum: 0
+          description: 项目整体每分钟 token 上限；`0` = 不限。
+        max_parallel_requests:
+          type: integer
+          minimum: 0
+          description: 项目最大并发请求数；`0` = 不限。
+        allowed_model_ids:
+          type: array
+          items:
+            type: integer
+            format: uint
+          description: 项目允许使用的下游服务模型 ID 列表；空数组表示不额外限制。
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, name, group_id, group_name, enabled, token_quota_rules, rpm_limit, tpm_limit, max_parallel_requests, allowed_model_ids, created_at, updated_at]
+
+    UserProjectList:
+      type: object
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserProject'
+      required: [projects]
 
     RuleUsage:
       type: object
@@ -10833,7 +11052,7 @@ components:
           description: 显示名
         role:
           type: string
-          enum: [admin, group_admin, user]
+          enum: [admin, group_admin, project_admin, user]
           default: user
         group:
           type: string

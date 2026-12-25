@@ -72,12 +72,16 @@ export function SidebarNavLinks({
 }: {
   onNavigate?: () => void;
   collapsed?: boolean;
-  role?: "admin" | "group_admin" | "user";
+  role?: "admin" | "group_admin" | "project_admin" | "user";
 }) {
   const { t } = useI18n();
   const { features } = useSidebarFeatures();
-  const groups =
-    role === "user" ? buildPersonalNavGroups() : features ? buildSidebarGroups(features, role) : null;
+  const isPersonal = role === "user" || role === "project_admin";
+  const groups = isPersonal
+    ? buildPersonalNavGroups(role)
+    : features
+      ? buildSidebarGroups(features, role)
+      : null;
 
   // 窄栏只保留图标：链接为居中的 36×36 按钮，可访问名称仍为本地化菜单文字。
   if (collapsed) {

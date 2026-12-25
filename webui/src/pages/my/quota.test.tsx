@@ -18,14 +18,19 @@ const quotaState = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api", () => ({
-  api: vi.fn(() => Promise.resolve({ user_id: 1, usages: quotaState.usages })),
+  api: vi.fn((path: string) =>
+    Promise.resolve({
+      user_id: new URL(path, "http://localhost").searchParams.get("project_id") === "7" ? 7 : 1,
+      usages: quotaState.usages,
+    }),
+  ),
 }));
 
-function renderPage() {
+function renderPage(projectId?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MyQuotaPage />
+      <MyQuotaPage projectId={projectId} />
     </QueryClientProvider>,
   );
 }
@@ -65,5 +70,14 @@ describe("MyQuotaPage", () => {
     renderPage();
 
     expect(await screen.findByText("No periodic quota configured")).toBeTruthy();
+  });
+
+  it("adds project_id to the quota request when projectId is set", async () => {
+    renderPage(7);
+
+    expect(await screen.findByText("250 / 1,000")).toBeTruthy();
+    expect(vi.mocked(api).mock.calls.map(([path]) => String(path))).toContain(
+      "/api/user/quota?project_id=7",
+    );
   });
 });

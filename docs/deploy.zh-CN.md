@@ -585,6 +585,17 @@ mysql -u... -p dbname < sql/20261224-group-admin-rbac.sql # user_group_admins �
 隐式默认值填充为空串，整型上限列填充为 `0`。SQLite 由 AutoMigrate 在启动时补齐列与表，
 旧二进制会忽略它们。
 
+### 项目管理员 RBAC schema 升级（仅 MySQL）
+
+项目管理员 RBAC 新增 `user_project_admins` 表（每行一条项目管理员绑定）。**MySQL 升级前
+请先执行 `sql/20261225-project-admin-rbac.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261225-project-admin-rbac.sql # user_project_admins 表
+```
+
+脚本仅包含 `CREATE TABLE IF NOT EXISTS`，可安全重复执行；不会改写存量行。SQLite 由
+AutoMigrate 在启动时补齐该表，旧二进制会忽略它。
 ### 用户访问 token 自助管理 schema 升级（仅 MySQL）
 
 访问 token 自助管理移除 `users.api_token_prefix` 列，并把 `api_token_hash` 上的唯一索引

@@ -394,6 +394,19 @@ CREATE TABLE IF NOT EXISTS `user_group_admins` (
     KEY `idx_user_group_admins_group_id` (`group_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
+-- Project admin bindings: many-to-many between admin users and the projects they manage.
+-- Model: internal/model/project_admin.go.
+CREATE TABLE IF NOT EXISTS `user_project_admins` (
+    `id`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id`    BIGINT UNSIGNED NOT NULL,
+    `project_id` BIGINT UNSIGNED NOT NULL,
+    `created_at` DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_user_project_admins` (`user_id`, `project_id`),
+    KEY `idx_user_project_admins_user_id` (`user_id`),
+    KEY `idx_user_project_admins_project_id` (`project_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `settings` (
     `id`                             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `default_token_quota_rules`      TEXT            NOT NULL,

@@ -75,7 +75,7 @@ func recvSelfRecorded(t *testing.T, ch <-chan selfRecorded) selfRecorded {
 	}
 }
 
-// TestSelfCommands 逐字覆盖 16 条 self 用户面命令：经 cli.Run + httptest 断言
+// TestSelfCommands 逐字覆盖 17 条 self 用户面命令：经 cli.Run + httptest 断言
 // 真实 method / path / query / body / Content-Type / Authorization，全部走
 // PlaneUser（Bearer usr-test-token），并校验退出码 0、stdout 原样、stderr 为空。
 func TestSelfCommands(t *testing.T) {
@@ -109,6 +109,13 @@ func TestSelfCommands(t *testing.T) {
 			args:       []string{"self", "models"},
 			wantMethod: http.MethodGet,
 			wantPath:   "/api/user/models",
+			wantQuery:  "",
+		},
+		{
+			name:       "self projects",
+			args:       []string{"self", "projects"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/projects",
 			wantQuery:  "",
 		},
 		{
@@ -254,6 +261,133 @@ func TestSelfCommands(t *testing.T) {
 	}
 }
 
+// TestSelfProjectIDQuery 覆盖 self 用户面 12 条接受 --project-id 的命令：
+// flag 名转换为 project_id 查询参数（与其它查询参数共存时按键排序），
+// 其余 method / path / 用户面令牌保持不变。
+func TestSelfProjectIDQuery(t *testing.T) {
+	respBody := []byte(`{"ok":true}`)
+	cases := []struct {
+		name       string
+		args       []string
+		wantMethod string
+		wantPath   string
+		wantQuery  string
+	}{
+		{
+			name:       "self quota --project-id",
+			args:       []string{"self", "quota", "--project-id", "5"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/quota",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self models --project-id",
+			args:       []string{"self", "models", "--project-id", "5"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/models",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self usage summary --project-id",
+			args:       []string{"self", "usage", "summary", "--project-id", "5"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/usage/summary",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self usage logs --project-id",
+			args:       []string{"self", "usage", "logs", "--project-id", "5"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/usage/logs",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self usage by-model --project-id",
+			args:       []string{"self", "usage", "by-model", "--project-id", "5"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/usage/by-model",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self keys list --project-id",
+			args:       []string{"self", "keys", "list", "--project-id", "5"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/keys",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self keys get --project-id",
+			args:       []string{"self", "keys", "get", "--id", "6", "--project-id", "5"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/keys/6",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self keys create --project-id",
+			args:       []string{"self", "keys", "create", "--data", `{"name":"k"}`, "--project-id", "5"},
+			wantMethod: http.MethodPost,
+			wantPath:   "/api/user/keys",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self keys update --project-id",
+			args:       []string{"self", "keys", "update", "--id", "6", "--data", `{"name":"k"}`, "--project-id", "5"},
+			wantMethod: http.MethodPut,
+			wantPath:   "/api/user/keys/6",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self keys delete --project-id",
+			args:       []string{"self", "keys", "delete", "--id", "6", "--project-id", "5"},
+			wantMethod: http.MethodDelete,
+			wantPath:   "/api/user/keys/6",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self keys rotate --project-id",
+			args:       []string{"self", "keys", "rotate", "--id", "6", "--project-id", "5"},
+			wantMethod: http.MethodPost,
+			wantPath:   "/api/user/keys/6/rotate",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self keys usage --project-id with date range",
+			args:       []string{"self", "keys", "usage", "--id", "6", "--start", "2026-01-01", "--end", "2026-02-01", "--project-id", "5"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/keys/6/usage",
+			wantQuery:  "end=2026-02-01&project_id=5&start=2026-01-01",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, ch := newSelfRecordingServer(t, http.StatusOK, respBody)
+			got := runCLI(t, append([]string{"--url", srv.URL}, tc.args...)...)
+			if got.code != 0 {
+				t.Fatalf("code = %d, 期望 0 (stdout=%q stderr=%q)", got.code, got.stdout, got.stderr)
+			}
+			if got.stdout != string(respBody) {
+				t.Fatalf("stdout = %q, 期望原样 %q", got.stdout, respBody)
+			}
+			if got.stderr != "" {
+				t.Fatalf("2xx stderr 应为空，实际 %q", got.stderr)
+			}
+			rec := recvSelfRecorded(t, ch)
+			if rec.method != tc.wantMethod {
+				t.Errorf("method = %q, 期望 %q", rec.method, tc.wantMethod)
+			}
+			if rec.path != tc.wantPath {
+				t.Errorf("path = %q, 期望 %q", rec.path, tc.wantPath)
+			}
+			if rec.rawQuery != tc.wantQuery {
+				t.Errorf("query = %q, 期望 %q", rec.rawQuery, tc.wantQuery)
+			}
+			if rec.auth != userAuth {
+				t.Errorf("Authorization = %q, 期望用户面令牌 %q", rec.auth, userAuth)
+			}
+		})
+	}
+}
+
 // TestSelfFallsBackToAdminToken 覆盖 Ruling #1：只设置 AIGATE_ADMIN_TOKEN、
 // 不设置 AIGATE_USER_TOKEN 时，self 命令经 PlaneUser 回退到 admin token，
 // 携带 Bearer adm-test-token 成功返回。
@@ -325,13 +459,13 @@ func TestSelfHelpLadder(t *testing.T) {
 		t.Errorf("顶层 help 未列出 self 资源:\n%s", got0.stdout)
 	}
 
-	// 层级 1：aigatectl self --help 列出 me / quota / models / password / usage / keys / token。
+	// 层级 1：aigatectl self --help 列出 me / quota / models / password / projects / usage / keys / token。
 	got1 := runCLI(t, "self", "--help")
 	assertExit0(t, got1)
 	if !strings.Contains(got1.stdout, "Commands:") {
 		t.Errorf("层级 1 help 未列出命令表头:\n%s", got1.stdout)
 	}
-	assertHelpLines(t, got1.stdout, "me", "quota", "models", "password", "usage", "keys", "token")
+	assertHelpLines(t, got1.stdout, "me", "quota", "models", "projects", "password", "usage", "keys", "token")
 
 	// 层级 2：aigatectl self usage --help 列出 summary / logs / by-model。
 	gotUsage := runCLI(t, "self", "usage", "--help")

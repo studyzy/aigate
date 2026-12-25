@@ -3,7 +3,7 @@ import { createBrowserRouter, Navigate, type RouteObject } from "react-router-do
 
 import { AppLayout, GatewayFeaturesProvider, useSidebarFeatures } from "./components/AppLayout";
 import { AuthGuard } from "./components/AuthGuard";
-import { RequireConsoleAccess, RequireRole } from "./components/RequireRole";
+import { RequireConsoleAccess, RequirePersonalAccess } from "./components/RequireRole";
 import { RouteFallback } from "./components/RouteFallback";
 import { Button, EmptyState, PageHeader } from "./components/ui/primitives";
 import { useDocumentTitle } from "./hooks/useDocumentTitle";
@@ -92,6 +92,12 @@ const MyQuotaPage = lazy(() =>
 const MyProfilePage = lazy(() =>
   import("./pages/my/profile").then((m) => ({ default: m.MyProfilePage })),
 );
+const MyProjectsPage = lazy(() =>
+  import("./pages/my/projects").then((m) => ({ default: m.MyProjectsPage })),
+);
+const MyProjectPage = lazy(() =>
+  import("./pages/my/project").then((m) => ({ default: m.MyProjectPage })),
+);
 
 // 用 Suspense 只包住页面内容，侧边栏等布局在切换时保持可见。
 function page(Component: ComponentType): ReactElement {
@@ -175,13 +181,15 @@ export const routes: RouteObject[] = [
           },
           {
             path: "my",
-            element: <RequireRole role="user" />,
+            element: <RequirePersonalAccess />,
             children: [
               { index: true, element: <Navigate to="/my/keys" replace /> },
               { path: "keys", element: page(MyKeysPage) },
               { path: "usage", element: page(MyUsagePage) },
               { path: "quota", element: page(MyQuotaPage) },
               { path: "profile", element: page(MyProfilePage) },
+              { path: "projects", element: page(MyProjectsPage) },
+              { path: "projects/:projectId", element: page(MyProjectPage) },
             ],
           },
         ],
