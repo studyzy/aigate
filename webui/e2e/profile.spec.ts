@@ -29,7 +29,7 @@ test("lets a user generate and regenerate an access token from the profile page"
   });
   expect(me.ok()).toBeTruthy();
 
-  await page.getByRole("dialog", { name: "Copy the key now" }).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("dialog", { name: "Access token" }).getByRole("button", { name: "Close" }).click();
   await expect(page.getByText("Generated", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Regenerate token", exact: true }).click();

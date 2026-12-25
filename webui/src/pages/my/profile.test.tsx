@@ -16,7 +16,11 @@ import { api } from "@/lib/api";
 
 import { MyProfilePage } from "./profile";
 
-const tokenState = vi.hoisted(() => ({ hasToken: false, passwordError: null as string | null }));
+const tokenState = vi.hoisted(() => ({
+  hasToken: false,
+  tokenReadError: null as string | null,
+  passwordError: null as string | null,
+}));
 
 vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string, init?: RequestInit) => {
@@ -25,6 +29,7 @@ vi.mock("@/lib/api", () => ({
       return Promise.resolve({ token: "gk-fresh-token" });
     }
     if (path === "/api/user/token") {
+      if (tokenState.tokenReadError) return Promise.reject(new Error(tokenState.tokenReadError));
       return Promise.resolve({ has_token: tokenState.hasToken });
     }
     if (path === "/api/user/password" && tokenState.passwordError) {
@@ -61,6 +66,7 @@ describe("MyProfilePage", () => {
   beforeEach(() => {
     setLang("en");
     tokenState.hasToken = false;
+    tokenState.tokenReadError = null;
     tokenState.passwordError = null;
     vi.mocked(api).mockClear();
   });
@@ -104,7 +110,7 @@ describe("MyProfilePage", () => {
     await waitFor(() => expect(generateButton.disabled).toBe(false));
     fireEvent.click(generateButton);
 
-    const dialog = await screen.findByRole("dialog", { name: "Copy the key now" });
+    const dialog = await screen.findByRole("dialog", { name: "Access token" });
     expect(within(dialog).getByTestId("token-value").textContent).toBe("gk-fresh-token");
     // 生成成功后查询失效重取，状态变为已生成。
     await waitFor(() => expect(apiCalls("/api/user/token")).toHaveLength(2));
@@ -124,8 +130,28 @@ describe("MyProfilePage", () => {
     expect(apiCalls("/api/user/token", "POST")).toHaveLength(0);
     fireEvent.click(within(confirm).getByRole("button", { name: "Regenerate token" }));
 
-    const dialog = await screen.findByRole("dialog", { name: "Copy the key now" });
+    const dialog = await screen.findByRole("dialog", { name: "Access token" });
     expect(within(dialog).getByTestId("token-value").textContent).toBe("gk-fresh-token");
     expect(apiCalls("/api/user/token", "POST")).toHaveLength(1);
+  });
+
+  it("blocks generation when the token status query fails and recovers on retry", async () => {
+    tokenState.tokenReadError = "gateway unavailable";
+    renderPage();
+
+    expect(await screen.findByText("Could not load data")).toBeTruthy();
+    expect(screen.getByText("gateway unavailable")).toBeTruthy();
+    const generateButton = screen.getByRole("button", { name: "Generate token" }) as HTMLButtonElement;
+    expect(generateButton.disabled).toBe(true);
+    fireEvent.click(generateButton);
+    expect(apiCalls("/api/user/token", "POST")).toHaveLength(0);
+
+    tokenState.tokenReadError = null;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(apiCalls("/api/user/token")).toHaveLength(2));
+    expect(await screen.findByText("Not generated")).toBeTruthy();
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Generate token" }) as HTMLButtonElement).disabled).toBe(false),
+    );
   });
 });

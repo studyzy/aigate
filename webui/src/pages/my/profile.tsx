@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 
 import { TokenDialog } from "@/components/TokenDialog";
 import { ConfirmDialog } from "@/components/ui/Overlay";
+import { QueryError } from "@/components/ui/QueryError";
 import { Button, Field, Input, PageHeader } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { useApiMutation } from "@/hooks/useApiMutation";
@@ -78,21 +79,31 @@ export function MyProfilePage() {
       <div className="max-w-md space-y-3 rounded-2xl border border-line bg-surface p-5 shadow-card">
         <h2 className="text-sm font-medium text-slate-700">{t("profile.tokenTitle")}</h2>
         <p className="text-sm text-slate-500">{t("profile.tokenHint")}</p>
-        <div className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500">{t("profile.tokenStatus")}</span>
-          <span className="font-medium text-slate-900">
-            {hasToken ? t("profile.tokenGenerated") : t("profile.tokenNotGenerated")}
-          </span>
-        </div>
+        {tokenQuery.isError ? (
+          <QueryError error={tokenQuery.error} onRetry={() => void tokenQuery.refetch()} />
+        ) : (
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-slate-500">{t("profile.tokenStatus")}</span>
+            <span className="font-medium text-slate-900">
+              {tokenQuery.isSuccess
+                ? hasToken
+                  ? t("profile.tokenGenerated")
+                  : t("profile.tokenNotGenerated")
+                : t("common.loading")}
+            </span>
+          </div>
+        )}
         <Button
           onClick={() => (hasToken ? setRegenerating(true) : generate.mutate())}
-          disabled={tokenQuery.isLoading || generate.isPending}
+          disabled={!tokenQuery.isSuccess || generate.isPending}
         >
           {hasToken ? t("profile.regenerateToken") : t("profile.generateToken")}
         </Button>
       </div>
 
-      {plainToken ? <TokenDialog token={plainToken} onClose={() => setPlainToken("")} /> : null}
+      {plainToken ? (
+        <TokenDialog token={plainToken} title={t("profile.tokenTitle")} onClose={() => setPlainToken("")} />
+      ) : null}
 
       <ConfirmDialog
         open={regenerating}
