@@ -13,7 +13,9 @@ test("configures model currency, peak pricing, prices, adjustments and correctio
 
   await page.goto("/ui/providers");
   // 模型行在供应商分组里，分组默认折叠，先展开。
-  const group = page.getByRole("button", { name: /^OA openai/ });
+  // 已知供应商展示品牌 Logo 后，分组按钮的可访问名称不再以缩写 "OA" 开头，
+  // 按 provider-row 的 data-testid 定位展开按钮（对 Logo/缩写两种展示都稳定）。
+  const group = page.getByTestId("provider-row-openai").locator("button[aria-expanded]");
   await expect(group).toBeVisible();
   if ((await group.getAttribute("aria-expanded")) === "false") await group.click();
 
