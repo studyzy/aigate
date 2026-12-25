@@ -35,6 +35,7 @@ const (
 type settingsResponse struct {
 	DefaultTokenQuotaRules string `json:"default_token_quota_rules"`
 	GlobalTokenQuotaRules  string `json:"global_token_quota_rules"`
+	QuotaUnit              string `json:"quota_unit"`
 	GlobalQuotaScope       string `json:"global_quota_scope"`
 	// GlobalRPMLimit / GlobalTPMLimit / GlobalMaxParallelRequests 全站限流与并发上限（0 = 不限）。
 	GlobalRPMLimit            int `json:"global_rpm_limit"`
@@ -49,6 +50,7 @@ type settingsResponse struct {
 type settingsUpdateRequest struct {
 	DefaultTokenQuotaRules    *string `json:"default_token_quota_rules"`
 	GlobalTokenQuotaRules     *string `json:"global_token_quota_rules"`
+	QuotaUnit                 *string `json:"quota_unit"`
 	GlobalQuotaScope          *string `json:"global_quota_scope"`
 	GlobalRPMLimit            *int    `json:"global_rpm_limit"`
 	GlobalTPMLimit            *int    `json:"global_tpm_limit"`
@@ -76,19 +78,60 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		before, err := store.GetSettings(r.Context())
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		// 存量空值按缺省 token 处理，作为「是否切换单位」的比较基准。
+		effectiveUnit := before.QuotaUnit
+		if effectiveUnit == "" {
+			effectiveUnit = model.QuotaUnitToken
+		}
+		targetUnit := effectiveUnit
 		fields := make(map[string]any)
-		// 规则字段按当前全局预算单位校验；仅在请求携带规则字段时读取当前单位。
-		var unit string
-		if req.DefaultTokenQuotaRules != nil || req.GlobalTokenQuotaRules != nil {
-			currentUnit, err := currentQuotaUnit(r.Context(), store)
+		if req.QuotaUnit != nil {
+			unit := *req.QuotaUnit
+			if unit != model.QuotaUnitToken && unit != model.QuotaUnitCost {
+				httpx.WriteError(w, http.StatusBadRequest, "quota_unit must be token or cost")
+				return
+			}
+			targetUnit = unit
+			fields["quota_unit"] = unit
+		}
+		// 切换单位前确认其它预算作用域没有任何规则：只忽略本请求显式提供了的
+		// settings 规则字段（随后按新单位重校验），避免旧单位规则被静默改写。
+		if targetUnit != effectiveUnit {
+			scopes, err := store.ListQuotaRuleScopes(r.Context())
 			if err != nil {
 				writeInternalError(w, err)
 				return
 			}
-			unit = currentUnit
+			ignored := make(map[string]struct{}, 2)
+			if req.DefaultTokenQuotaRules != nil {
+				ignored[model.QuotaRuleFieldSettingsDefault] = struct{}{}
+			}
+			if req.GlobalTokenQuotaRules != nil {
+				ignored[model.QuotaRuleFieldSettingsGlobal] = struct{}{}
+			}
+			blocking := make([]string, 0)
+			for _, scope := range scopes {
+				if scope.Rules <= 0 {
+					continue
+				}
+				if _, ok := ignored[scope.Field]; ok {
+					continue
+				}
+				blocking = append(blocking, scope.Field)
+			}
+			if len(blocking) > 0 {
+				httpx.WriteError(w, http.StatusBadRequest,
+					"quota_unit cannot be changed while quota rules exist in "+strings.Join(blocking, ", "))
+				return
+			}
 		}
 		if req.DefaultTokenQuotaRules != nil {
-			normalized, err := normalizeRulesJSON("default_token_quota_rules", *req.DefaultTokenQuotaRules, unit)
+			normalized, err := normalizeRulesJSON("default_token_quota_rules", *req.DefaultTokenQuotaRules, targetUnit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -96,7 +139,7 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			fields["default_token_quota_rules"] = normalized
 		}
 		if req.GlobalTokenQuotaRules != nil {
-			normalized, err := normalizeRulesJSON("global_token_quota_rules", *req.GlobalTokenQuotaRules, unit)
+			normalized, err := normalizeRulesJSON("global_token_quota_rules", *req.GlobalTokenQuotaRules, targetUnit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -149,12 +192,6 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			fields["platform_currency"] = currency
 		}
 
-		// 先确保单例设置行存在（model 层的更新不做 upsert，否则首次 PUT 会静默丢弃）。
-		before, err := store.GetSettings(r.Context())
-		if err != nil {
-			writeInternalError(w, err)
-			return
-		}
 		st, err := store.UpdateSettings(r.Context(), fields)
 		if err != nil {
 			writeInternalError(w, err)
@@ -174,6 +211,7 @@ func toSettingsResponse(st *model.Setting) settingsResponse {
 	return settingsResponse{
 		DefaultTokenQuotaRules:    st.DefaultTokenQuotaRules,
 		GlobalTokenQuotaRules:     st.GlobalTokenQuotaRules,
+		QuotaUnit:                 quotaUnitOrDefault(st.QuotaUnit),
 		GlobalQuotaScope:          st.GlobalQuotaScope,
 		GlobalRPMLimit:            st.GlobalRPMLimit,
 		GlobalTPMLimit:            st.GlobalTPMLimit,
@@ -181,6 +219,14 @@ func toSettingsResponse(st *model.Setting) settingsResponse {
 		UserKeyLimit:              st.UserKeyLimit,
 		PlatformCurrency:          st.PlatformCurrency,
 	}
+}
+
+// quotaUnitOrDefault 把存量空值回退为缺省 token，避免对外暴露空单位。
+func quotaUnitOrDefault(unit string) string {
+	if unit == "" {
+		return model.QuotaUnitToken
+	}
+	return unit
 }
 
 // normalizeRulesJSON 校验并规范化配额规则文本。
@@ -231,6 +277,13 @@ func settingsAuditChanges(before, after *model.Setting) []auditChange {
 			Field:  "global_token_quota_rules",
 			Before: before.GlobalTokenQuotaRules,
 			After:  after.GlobalTokenQuotaRules,
+		})
+	}
+	if before.QuotaUnit != after.QuotaUnit {
+		changes = append(changes, auditChange{
+			Field:  "quota_unit",
+			Before: before.QuotaUnit,
+			After:  after.QuotaUnit,
 		})
 	}
 	if before.GlobalQuotaScope != after.GlobalQuotaScope {
