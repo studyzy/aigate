@@ -39,13 +39,13 @@ type Group struct {
 	TPMLimit              int    `gorm:"not null;default:0"` // 成员默认每分钟 token 上限（继承规则同上）；0 = 不限
 	MaxParallelRequests   int    `gorm:"not null;default:0"` // 成员默认最大并发请求数（继承规则同上）；0 = 不限
 	// AllowedModelIDs 组可分配的允许模型集合（下游 service model ID JSON）；空 = 不额外限制。
-	AllowedModelIDs ModelIDList `gorm:"type:text;not null"`
+	AllowedModelIDs ModelIDList `gorm:"type:text;not null;default:''"`
 	// AllowedModelIDsCap 系统管理员设置的允许模型上限（与 AllowedModelIDs 逐层取交集）；空 = 无上限。
-	AllowedModelIDsCap ModelIDList `gorm:"type:text;not null"`
+	AllowedModelIDsCap ModelIDList `gorm:"type:text;not null;default:''"`
 	// MemberTokenQuotaCap 成员预算硬上限规则 JSON；空 = 无上限。
-	MemberTokenQuotaCap string `gorm:"type:text;not null"`
+	MemberTokenQuotaCap string `gorm:"type:text;not null;default:''"`
 	// SharedTokenQuotaCap 组共享预算硬上限规则 JSON；空 = 无上限。
-	SharedTokenQuotaCap string `gorm:"type:text;not null"`
+	SharedTokenQuotaCap string `gorm:"type:text;not null;default:''"`
 	// RPMLimitCap / TPMLimitCap / MaxParallelRequestsCap 系统管理员设定的上限；0 = 无上限。
 	RPMLimitCap            int            `gorm:"not null;default:0"`
 	TPMLimitCap            int            `gorm:"not null;default:0"`
