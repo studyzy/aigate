@@ -1307,6 +1307,7 @@ func (h *Handler) logUsage(
 		Provider:         resolved.Provider,
 		Endpoint:         endpointFromContext(ctx),
 		Agent:            agentFromContext(ctx),
+		RawUserAgent:     rawUserAgentFromContext(ctx),
 		StatusCode:       statusCode,
 		Latency:          int(time.Since(start).Milliseconds()),
 		CreatedAt:        time.Now().UTC(),

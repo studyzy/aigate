@@ -868,3 +868,66 @@ func TestEndpointIngressRecordsEndpoint(t *testing.T) {
 		assertLatestUsageEndpoint(t, e, "/v1/rerank")
 	})
 }
+
+// ---------------------------------------------------------------------------
+// 原始 User-Agent 观察列表：消费侧写入与失败隔离
+// ---------------------------------------------------------------------------
+
+// TestUsageWriterContinuesWhenSampleFails 覆盖观察列表写入失败时的隔离：
+// 只告警、不回滚已落明细、不跳过派生日表，也不 panic。
+func TestUsageWriterContinuesWhenSampleFails(t *testing.T) {
+	t.Run("sample recorded", func(t *testing.T) {
+		store, _ := newTestStore(t)
+		w := proxy.NewUsageWriter(store, 8, nil)
+		w.Start()
+		w.Submit(model.LLMUsageLog{
+			UserID: 11, ProviderModelID: 42, TotalTokens: 15,
+			RawUserAgent: "Writer/2.0",
+			CreatedAt:    time.Now().UTC(),
+		})
+		w.Stop(context.Background())
+
+		rows, err := store.ListAgentUASamples(context.Background())
+		if err != nil {
+			t.Fatalf("list agent ua samples: %v", err)
+		}
+		if len(rows) != 1 || rows[0].UserAgent != "Writer/2.0" || rows[0].RequestCount != 1 {
+			t.Fatalf("agent_ua_samples = %+v, want one Writer/2.0 row with request_count=1", rows)
+		}
+	})
+
+	t.Run("sample failure keeps usage log and derived stats", func(t *testing.T) {
+		store, dsn := newTestStore(t)
+		read := openReadDB(t, dsn)
+		// 删掉观察列表：RecordAgentUASample 必然报错，且不影响其它表。
+		if err := read.Migrator().DropTable(&model.AgentUASample{}); err != nil {
+			t.Fatalf("drop agent_ua_samples: %v", err)
+		}
+		if err := store.RecordAgentUASample(context.Background(), "Broken/1.0", time.Now().UTC()); err == nil {
+			t.Fatal("RecordAgentUASample 必须失败，否则本场景没有注入失败")
+		}
+
+		w := proxy.NewUsageWriter(store, 8, nil)
+		w.Start()
+		w.Submit(model.LLMUsageLog{
+			APIKeyID: 7, UserID: 11, GroupID: 3,
+			ProviderModelID: 42, ServiceModelID: 43,
+			Endpoint:     "/v1/chat/completions",
+			TotalTokens:  15,
+			StatusCode:   http.StatusOK,
+			RawUserAgent: "Broken/1.0",
+			CreatedAt:    time.Now().UTC(),
+		})
+		w.Stop(context.Background())
+
+		if n := countRows(t, read, &model.LLMUsageLog{}); n != 1 {
+			t.Fatalf("llm_usage_logs rows = %d, want 1（明细不回滚）", n)
+		}
+		if n := countRows(t, read, &model.DailyUsageModel{}); n != 1 {
+			t.Fatalf("daily_usage_models rows = %d, want 1（派生日表照常写）", n)
+		}
+		if n := countRows(t, read, &model.DailyUsageSummary{}); n != 1 {
+			t.Fatalf("daily_usage_summaries rows = %d, want 1（旧日汇总照常写）", n)
+		}
+	})
+}

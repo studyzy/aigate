@@ -91,3 +91,56 @@ func TestWithRequestAgent(t *testing.T) {
 		})
 	}
 }
+
+// TestWithRawUserAgent 钉住原始 User-Agent 的 context 辅助函数与请求入口中间件：
+// 读写一致、未挂载返回空串；中间件同时挂载归一化 Agent 与去空白后的原始 UA。
+func TestWithRawUserAgent(t *testing.T) {
+	if got := rawUserAgentFromContext(context.Background()); got != "" {
+		t.Fatalf("rawUserAgentFromContext(background) = %q, want empty", got)
+	}
+	ctx := withRawUserAgent(context.Background(), " X/1 ")
+	if got := rawUserAgentFromContext(ctx); got != " X/1 " {
+		t.Fatalf("rawUserAgentFromContext(withRawUserAgent) = %q, want %q", got, " X/1 ")
+	}
+
+	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "raw-ua.db"))
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	eng := agentua.NewEngine(store)
+	if err := eng.Start(context.Background()); err != nil {
+		t.Fatalf("start agent ua engine: %v", err)
+	}
+	t.Cleanup(eng.Stop)
+	h := &Handler{agentUA: eng}
+
+	cases := []struct {
+		name string
+		ua   string
+	}{
+		{name: "plain", ua: "Codex/1.0"},
+		{name: "surrounding spaces", ua: "  Codex/1.0  "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotAgent, gotRaw string
+			handle := h.withRequestAgent(func(w http.ResponseWriter, r *http.Request) {
+				gotAgent = agentFromContext(r.Context())
+				gotRaw = rawUserAgentFromContext(r.Context())
+			})
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			req.Header.Set("User-Agent", tc.ua)
+			handle(httptest.NewRecorder(), req)
+			if gotAgent != "codex" {
+				t.Fatalf("agentFromContext = %q, want codex", gotAgent)
+			}
+			if gotRaw != "Codex/1.0" {
+				t.Fatalf("rawUserAgentFromContext = %q, want %q", gotRaw, "Codex/1.0")
+			}
+		})
+	}
+}

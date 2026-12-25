@@ -83,6 +83,11 @@ func (w *UsageWriter) Start() {
 				} else {
 					detailInserted = true
 				}
+				// 原始 User-Agent 观察列表只在异步消费侧落库，失败仅告警、不影响记账：
+				// 请求路径不访问数据库，空 UA 由存储层直接忽略（auto 决策调用即如此）。
+				if err := w.store.RecordAgentUASample(ctx, entry.RawUserAgent, entry.CreatedAt); err != nil {
+					slog.Warn("record agent ua sample failed", "error", err)
+				}
 				// 不计配额的用量（auto 路由的决策调用）只留明细、不累加日聚合：
 				// 模型日配额（quota_day）读的正是日聚合表，跳过它即不占模型配额；
 				// 用户/密钥/全局四类 token 规则与 cost 规则读明细表，由查询侧按

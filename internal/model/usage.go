@@ -89,6 +89,9 @@ type LLMUsageLog struct {
 	// ServiceModelName 是本次请求命中的下游对外服务模型名，非持久化：
 	// logUsage 用它把指标标签带到 UsageWriter 消费侧，与 request.completed 事件的回显口径一致。
 	ServiceModelName string `gorm:"-"`
+	// RawUserAgent 是请求的原始 User-Agent，非持久化：
+	// 仅由 UsageWriter 消费侧写入观察列表，请求路径不访问数据库。
+	RawUserAgent string `gorm:"-"`
 }
 
 // CountsTowardQuota 报告该用量是否计入配额；未显式设置时按 true（与列默认值一致）。

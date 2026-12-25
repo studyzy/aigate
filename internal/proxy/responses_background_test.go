@@ -1527,3 +1527,32 @@ func TestResponsesIngress_StreamingErrorStillLogsUsage(t *testing.T) {
 		t.Fatalf("usage row must be attributed to the calling key, got %+v", row)
 	}
 }
+
+// TestResponseBackgroundRecordsRawUserAgent 覆盖后台任务脱离请求链后仍能恢复原始 User-Agent：
+// 快照里的 UA 经 runResponseBackground 挂回后台 ctx，最终由 UsageWriter 落进观察列表。
+func TestResponseBackgroundRecordsRawUserAgent(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
+	token, _ := setupBackground(t, e)
+	const ua = "BgClient/7.3 (raw)"
+
+	resp := postResponsesWithUserAgent(t, e, token,
+		`{"model":"mock-a","input":"hi background","background":true}`, ua)
+	assertStatus(t, resp, http.StatusOK)
+	id, _ := decodeResponsesBody(t, readBody(t, resp))["id"].(string)
+	if id == "" {
+		t.Fatal("background response has no id")
+	}
+	waitResponseStatus(t, e, token, id, model.ResponseStateStatusCompleted)
+	e.stopUsage()
+
+	rows, err := e.store.ListAgentUASamples(ctx())
+	if err != nil {
+		t.Fatalf("list agent ua samples: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("agent_ua_samples 行数 = %d, want 1: %+v", len(rows), rows)
+	}
+	if rows[0].UserAgent != ua || rows[0].RequestCount != 1 {
+		t.Fatalf("agent_ua_samples[0] = %+v, want user_agent=%q request_count=1", rows[0], ua)
+	}
+}

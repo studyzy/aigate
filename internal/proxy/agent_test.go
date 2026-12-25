@@ -117,3 +117,35 @@ func TestUsageLogAgentFollowsConfiguredRules(t *testing.T) {
 		t.Fatalf("llm_usage_logs[1].agent = %q, want empty", logs[1].Agent)
 	}
 }
+
+// TestUsageLogRecordsRawUserAgent 覆盖异步写入器消费侧落观察列表：
+// 真实请求的原始 UA 记为一条 request_count=1 的样本；空 UA 请求不新增样本行。
+func TestUsageLogRecordsRawUserAgent(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	pm := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, pm.ID)
+
+	resp := e.postChat(t, token, reqWithModel("mock-a"), map[string]string{
+		"User-Agent": "Fancy_cli/1.0",
+	})
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	// 显式置空会抑制 net/http 的默认 User-Agent 头（Go-http-client/1.1）。
+	resp = e.postChat(t, token, reqWithModel("mock-a"), map[string]string{
+		"User-Agent": "",
+	})
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	e.stopUsage()
+
+	rows, err := e.store.ListAgentUASamples(context.Background())
+	if err != nil {
+		t.Fatalf("list agent ua samples: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("agent_ua_samples 行数 = %d, want 1: %+v", len(rows), rows)
+	}
+	if rows[0].UserAgent != "Fancy_cli/1.0" || rows[0].RequestCount != 1 {
+		t.Fatalf("agent_ua_samples[0] = %+v, want user_agent=Fancy_cli/1.0 request_count=1", rows[0])
+	}
+}
