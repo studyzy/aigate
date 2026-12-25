@@ -75,5 +75,7 @@ describe("i18n", () => {
       expect(translate("en", key as keyof typeof en)).toBeTruthy();
       expect(translate("zh-CN", key as keyof typeof zhCN)).toBeTruthy();
     }
+    expect(translate("en", "nav.myDashboard")).toBe("Overview");
+    expect(translate("zh-CN", "nav.myDashboard")).toBe("概览");
   });
 });
