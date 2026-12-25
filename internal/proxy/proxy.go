@@ -699,6 +699,7 @@ func (h *Handler) resolveAndCheckQuota(
 	desiredProtocol string,
 ) (*model.Resolved, bool) {
 	ctx := r.Context()
+	recordTurnInfo(ctx, r, key.ID, kind, reqBody)
 	svc, _, err := h.store.LookupServiceModel(ctx, key, extractRequestedModel(reqBody))
 	if err != nil {
 		switch {
@@ -1301,6 +1302,9 @@ func (h *Handler) logUsage(
 		Latency:          int(time.Since(start).Milliseconds()),
 		CreatedAt:        time.Now().UTC(),
 	}
+	ti := turnInfoFromContext(ctx)
+	entry.TurnKey, entry.TurnSource, entry.TurnID = ti.Key, ti.Source, ti.TurnID
+	entry.RequestID = requestlog.RequestIDFromContext(ctx)
 	if usage != nil {
 		entry.PromptTokens = usage.PromptTokens
 		entry.CompletionTokens = usage.CompletionTokens

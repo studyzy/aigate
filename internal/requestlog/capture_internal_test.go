@@ -387,6 +387,43 @@ func TestCapture_RequestIDHeader(t *testing.T) {
 	}
 }
 
+// TestCapture_RequestIDInjectedIntoContext：采集路径下请求 ID 必须注入请求上下文，
+// 且与 Entry.ID、响应头一致，供数据面用量行关联。
+func TestCapture_RequestIDInjectedIntoContext(t *testing.T) {
+	var got string
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = RequestIDFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+	sink := &recordingSink{}
+	rec := httptest.NewRecorder()
+	Middleware(next, sink, testMaxRequestBodyBytes).ServeHTTP(rec, newCaptureRequest("/v1/chat/completions", []byte(`{}`)))
+	e := singleEntry(t, sink)
+	if got == "" || got != e.ID || got != rec.Header().Get(RequestIDHeader) {
+		t.Fatalf("context id = %q, entry = %q, header = %q", got, e.ID, rec.Header().Get(RequestIDHeader))
+	}
+	if RequestIDFromContext(context.Background()) != "" {
+		t.Fatal("missing context id must be empty")
+	}
+}
+
+// TestCapture_RequestIDNotInjectedOnUncapturedPath：非采集路径直通，上下文不注入请求 ID。
+func TestCapture_RequestIDNotInjectedOnUncapturedPath(t *testing.T) {
+	got := "unset"
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = RequestIDFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+	sink := &recordingSink{}
+	Middleware(next, sink, testMaxRequestBodyBytes).ServeHTTP(httptest.NewRecorder(), newCaptureRequest("/v1/rerank", []byte(`{}`)))
+	if got != "" {
+		t.Fatalf("uncaptured path context id = %q, want empty", got)
+	}
+	if len(sink.entries) != 0 {
+		t.Fatalf("uncaptured path submitted %d entries, want 0", len(sink.entries))
+	}
+}
+
 // TestRequestIDHeaderValue：头名是与 callback 共用的协议常量，改名会让两侧请求 ID 漂移。
 func TestRequestIDHeaderValue(t *testing.T) {
 	if RequestIDHeader != "X-AIGate-Request-Id" {

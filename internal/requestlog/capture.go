@@ -41,6 +41,20 @@ const MaxCapturedResponseBytes = 1 << 20
 // RequestIDHeader 是回给客户端、并与日志行 id 对齐的响应头。
 const RequestIDHeader = "X-AIGate-Request-Id"
 
+// requestIDContextKey 是采集到的请求日志行 ID 的 context 键（空结构体避免跨包冲突）。
+type requestIDContextKey struct{}
+
+// WithRequestID 把请求日志行 ID 注入请求上下文，供数据面记账关联。
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDContextKey{}, id)
+}
+
+// RequestIDFromContext 读取请求日志采集到的行 ID；未采集时返回空串。
+func RequestIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDContextKey{}).(string)
+	return id
+}
+
 // Sink 是采集结果的下游出口（由异步 Writer 实现），Submit 必须非阻塞。
 type Sink interface {
 	Submit(e Entry)
@@ -128,6 +142,7 @@ func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Ha
 		ctx := piimask.WithRecorder(r.Context(), piimask.NewRecorder())
 		pmRec := &providerModelRecorder{}
 		ctx = withProviderModelRecorder(ctx, pmRec)
+		ctx = WithRequestID(ctx, id)
 		r = r.WithContext(ctx)
 
 		cw := &captureWriter{w: w, statusCode: http.StatusOK}

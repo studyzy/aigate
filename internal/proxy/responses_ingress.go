@@ -523,6 +523,7 @@ func (h *Handler) startResponsesBackground(
 	}
 	// 每请求的归一化上下文（background 强制 store=true），queued 回包与后台终态共用。
 	meta := newResponsesMeta(reqBody, respID, requestedModel, true)
+	ti := turnInfoFromContext(r.Context())
 	bg := &responsesBackgroundRequest{
 		key:            key,
 		resolved:       resolved,
@@ -536,6 +537,10 @@ func (h *Handler) startResponsesBackground(
 		rateLimit:      rateLimitStateFromContext(r.Context()),
 		endpoint:       endpointFromContext(r.Context()),
 		agent:          agentFromContext(r.Context()),
+		turnKey:        ti.Key,
+		turnSource:     ti.Source,
+		turnID:         ti.TurnID,
+		requestID:      requestlog.RequestIDFromContext(r.Context()),
 	}
 	if err := h.startResponseBackground(bg); err != nil {
 		slog.Error("create background response state failed", "error", err, "model", resolved.ModelID)

@@ -44,6 +44,7 @@ import (
 
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/requestlog"
 	"aigate/internal/routemetrics"
 )
 
@@ -92,6 +93,12 @@ type responsesBackgroundRequest struct {
 	endpoint string
 	// agent 是请求 User-Agent 解析出的客户端 Agent；与 endpoint 同理，需跨 ctx 携带记账。
 	agent string
+	// turnKey / turnSource / turnID 是提交时的轮次归属；后台 ctx 脱离请求链后仍需携带记账。
+	turnKey    string
+	turnSource string
+	turnID     string
+	// requestID 是请求日志采集到的行 ID；仅在请求日志实际采集时非空。
+	requestID string
 }
 
 // SetResponseBackgroundTimeout 配置 background:true 的后台执行超时（-response-background-timeout）。
@@ -209,6 +216,10 @@ func (h *Handler) runResponseBackground(bg *responsesBackgroundRequest) {
 	}
 	if bg.agent != "" {
 		ctx = withAgent(ctx, bg.agent)
+	}
+	ctx = withTurnInfo(ctx, turnInfo{Key: bg.turnKey, Source: bg.turnSource, TurnID: bg.turnID})
+	if bg.requestID != "" {
+		ctx = requestlog.WithRequestID(ctx, bg.requestID)
 	}
 	// 结算点靠 ctx 找到租约状态（logUsage 有约 30 处调用点，不改签名）；
 	// 中途提前返回（行没了 / 已取消 / 读行失败）时由兜底全额退回未结算租约。
