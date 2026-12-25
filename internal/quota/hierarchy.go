@@ -178,8 +178,9 @@ func resolveBaseUserRules(
 // 分组已删除/缺失时跳过组链回退站点默认。DB 读取失败返回 error，由调用方按 fail-open 处理。
 //
 // 基础规则含月度规则且 limit >= 0 时，把该单位在 now 业务月已通过的提额申请追加金额
-// 叠加到该条基础规则的 Limit 上（饱和到单位上界）；祖先 member_token_quota_cap 硬上限
-// 不叠加。加成只改本次解析出的内存规则副本，不写回 store 中的规则 JSON。
+// 叠加到该条基础规则的 Limit 上（饱和到 math.MaxInt，不把高于上界的既有基础限额夹低）；
+// 祖先 member_token_quota_cap 硬上限不叠加。加成只改本次解析出的内存规则副本，
+// 不写回 store 中的规则 JSON。
 func ResolveUserRules(
 	ctx context.Context,
 	store *model.Store,
@@ -191,12 +192,11 @@ func ResolveUserRules(
 		return nil, err
 	}
 	if idx := monthlyRuleIndex(base); idx >= 0 && base[idx].Limit >= 0 {
-		unit := base[idx].EffectiveUnit()
-		approved, err := approvedIncreaseAmount(ctx, store, userID, now, unit)
+		approved, err := approvedIncreaseAmount(ctx, store, userID, now, base[idx].EffectiveUnit())
 		if err != nil {
 			return nil, err
 		}
-		base[idx].Limit = increaseLimitSaturating(base[idx].Limit, approved, unit)
+		base[idx].Limit = addLimitSaturating(base[idx].Limit, approved)
 	}
 	var capRules []Rule
 	for i := range chain {

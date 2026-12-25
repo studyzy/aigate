@@ -14,6 +14,7 @@
 package quota_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -225,6 +226,31 @@ func TestResolveUserRulesAppliesApprovedIncrease(t *testing.T) {
 	if want := `[{"mode":"month","limit":100,"unit":"cost"}]`; reloaded.TokenQuotaRules != want {
 		t.Fatalf("TokenQuotaRules = %q, want %q", reloaded.TokenQuotaRules, want)
 	}
+}
+
+// TestResolveUserRulesKeepsBaseAboveTokenIncreaseCap 回归：管理员配置的 token 基础限额本身
+// 高于 MaxTokenIncreaseLimit 时，叠加本月已通过追加额度后不得被夹低到上界以下。
+func TestResolveUserRulesKeepsBaseAboveTokenIncreaseCap(t *testing.T) {
+	store := newTestStore(t)
+	now := localTime(t, "2026-12-15 12:00:00")
+	mustSetSettings(t, store, "[]", "[]", "site")
+	baseLimit := int(quota.MaxTokenIncreaseLimit) + 1000
+	u := mustCreateUserWithRules(
+		t,
+		store,
+		"u-above-cap",
+		fmt.Sprintf(`[{"mode":"month","limit":%d}]`, baseLimit),
+	)
+	mustApproveQuotaRequest(t, store, u.ID, "2026-12", quota.UnitToken, 40)
+
+	rules, err := quota.ResolveUserRules(testCtx(), store, u.ID, 0, now)
+	if err != nil {
+		t.Fatalf("ResolveUserRules: %v", err)
+	}
+	if len(rules) != 1 {
+		t.Fatalf("rules len = %d, want 1 (%+v)", len(rules), rules)
+	}
+	assertRuleModeLimitUnit(t, rules[0], quota.ModeMonth, baseLimit+40, quota.UnitToken)
 }
 
 // TestIncreaseLimitFits 覆盖追加额度上界判断：边界可取/不可取、溢出安全与非法入参。

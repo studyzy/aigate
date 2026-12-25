@@ -107,7 +107,7 @@ func MonthlyIncreaseEligibility(
 	return MonthlyIncrease{
 		Eligible:       true,
 		Unit:           unit,
-		Limit:          addLimitSaturating(rule.Limit, approved, int64(math.MaxInt)),
+		Limit:          addLimitSaturating(rule.Limit, approved),
 		ApprovedAmount: approved,
 	}, nil
 }
@@ -137,28 +137,19 @@ func monthlyRuleIndex(rules []Rule) int {
 	return -1
 }
 
-// addLimitSaturating 返回 base + amount 不超过 maxLimit 的饱和结果（base 必须 >= 0）。
+// addLimitSaturating 返回 base + amount 饱和到 math.MaxInt 的结果（base 必须 >= 0）。
 // amount <= 0 时原样返回 base；加法使用 int64 且先做上界判定，避免溢出回绕。
-func addLimitSaturating(base int, amount int64, maxLimit int64) int {
+func addLimitSaturating(base int, amount int64) int {
 	if amount <= 0 {
 		return base
 	}
 	limit := int64(base)
-	if limit > maxLimit {
-		return int(maxLimit)
+	maxLimit := int64(math.MaxInt)
+	if limit >= maxLimit {
+		return math.MaxInt
 	}
 	if amount > maxLimit-limit {
-		return int(maxLimit)
+		return math.MaxInt
 	}
 	return int(limit + amount)
-}
-
-// increaseLimitSaturating 把基础限额 base 叠加本月已通过追加额 approved，
-// 饱和到该单位的上界（IncreaseLimitCap）与平台 int 上界，保证结果仍是合法规则值。
-func increaseLimitSaturating(base int, approved int64, unit string) int {
-	maxLimit := IncreaseLimitCap(unit)
-	if maxInt := int64(math.MaxInt); maxLimit > maxInt {
-		maxLimit = maxInt
-	}
-	return addLimitSaturating(base, approved, maxLimit)
 }
