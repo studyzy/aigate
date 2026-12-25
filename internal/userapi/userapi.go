@@ -57,6 +57,10 @@ func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter)
 	m.HandleFunc("GET /api/user/token", handleTokenStatus())
 	m.HandleFunc("POST /api/user/token", handleRotateToken(store))
 
+	m.HandleFunc("GET /api/user/notifications", handleListNotifications(store))
+	m.HandleFunc("POST /api/user/notifications/read-all", handleMarkAllNotificationsRead(store))
+	m.HandleFunc("POST /api/user/notifications/{id}/read", handleMarkNotificationRead(store))
+
 	// 登录/退出不进 RequireUser：退出时由 handler 自行校验会话与 CSRF。
 	mux.HandleFunc("POST /api/auth/login", handleLogin(store, limiter))
 	mux.HandleFunc("POST /api/auth/logout", handleLogout(store))

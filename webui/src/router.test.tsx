@@ -111,6 +111,15 @@ async function renderAt(
       return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
     }
     if (url.startsWith("/api/user/quota")) return jsonResponse({ user_id: 1, usages: [] });
+    if (url.startsWith("/api/user/notifications")) {
+      return jsonResponse({
+        notifications: [],
+        total: 0,
+        unread_count: 0,
+        page: 1,
+        page_size: 20,
+      });
+    }
     if (url.startsWith("/admin/usage/summary")) return jsonResponse({ rows: [] });
     if (url.startsWith("/admin/usage/dashboard")) return jsonResponse({ rows: [] });
     return jsonResponse({});
@@ -297,4 +306,43 @@ describe("request logs feature gate", () => {
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
     expect(router.state.location.pathname).toBe("/");
   });
+
+  it("lets an admin open the notifications page directly", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { router } = await renderAt("/my/notifications", { ok: true, requestLogs: false }, "admin");
+
+    expect(await screen.findByRole("heading", { name: "My notifications" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my/notifications");
+    expect(screen.queryByRole("link", { name: "My notifications" })).toBeNull();
+  });
+
+  it("keeps a group_admin on the notifications page instead of redirecting to the console home", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { router } = await renderAt(
+      "/my/notifications",
+      { ok: true, requestLogs: false },
+      "group_admin",
+    );
+
+    expect(await screen.findByRole("heading", { name: "My notifications" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/my/notifications");
+  });
+
+  it.each(["user", "project_admin"] as const)(
+    "lets a %s reach the notifications page",
+    async (role) => {
+      setLang("en");
+      setToken("test-token");
+      const { router } = await renderAt(
+        "/my/notifications",
+        { ok: true, requestLogs: false },
+        role,
+      );
+
+      expect(await screen.findByRole("heading", { name: "My notifications" })).toBeTruthy();
+      expect(router.state.location.pathname).toBe("/my/notifications");
+    },
+  );
 });

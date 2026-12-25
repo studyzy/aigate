@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **146** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **150** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **146** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **150** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -78,17 +78,19 @@ aigatectl --help                       # top level: global flags and resource li
 aigatectl provider-models --help        # resource level: upstream deployments
 aigatectl provider-models create --help # command level: that command's Usage / parameters
 aigatectl service-models --help         # resource level: downstream models (was `routers`)
-aigatectl self --help                  # commands under self (including subgroups usage / keys / token / quota-requests)
+aigatectl self --help                  # commands under self (including subgroups usage / keys / token / quota-requests / notifications)
 aigatectl self keys --help             # subgroup: list/get/create/update/delete/rotate/usage
 aigatectl self token --help            # subgroup: get/rotate
 aigatectl self quota-requests --help   # subgroup: list/create/withdraw
+aigatectl self notifications --help    # subgroup: list/read/read-all
 ```
 
-`--help` may also be written `-h`. The four `self` subgroups `usage`, `keys`, `token` and
-`quota-requests` take one more action token, so those command names have three tokens (e.g.
-`self usage summary`, `self keys list`, `self token get`, `self quota-requests list`).
+`--help` may also be written `-h`. The five `self` subgroups `usage`, `keys`, `token`,
+`quota-requests` and `notifications` take one more action token, so those command names have
+three tokens (e.g. `self usage summary`, `self keys list`, `self token get`,
+`self quota-requests list`, `self notifications list`).
 
-## 3. Command reference (146 commands)
+## 3. Command reference (150 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -244,11 +246,15 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 144 | `self quota-requests list` | `GET /api/user/quota-requests` → GET `/api/user/quota-requests` | `aigatectl self quota-requests list` |
 | 145 | `self quota-requests create` | `POST /api/user/quota-requests` → POST `/api/user/quota-requests` | `aigatectl self quota-requests create --data @payload.json` |
 | 146 | `self quota-requests withdraw` | `POST /api/user/quota-requests/{id}/withdraw` → POST `/api/user/quota-requests/{id}/withdraw` | `aigatectl self quota-requests withdraw --id 1` |
+| 147 | `self notifications list` | `GET /api/user/notifications` → GET `/api/user/notifications` | `aigatectl self notifications list` |
+| 148 | `self notifications read` | `POST /api/user/notifications/{id}/read` → POST `/api/user/notifications/{id}/read` | `aigatectl self notifications read --id 1` |
+| 149 | `self notifications read-all` | `POST /api/user/notifications/read-all` → POST `/api/user/notifications/read-all` | `aigatectl self notifications read-all` |
+| 150 | `settings test-email` | `POST /admin/settings/test-email` → POST `/admin/settings/test-email` | `aigatectl settings test-email --data '{"to":"ops@example.com"}'` |
 
 `health` and `metrics` are single-token commands (`aigatectl health`, `aigatectl metrics`);
 `health` needs no credentials while `metrics` uses the admin token. Every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 146 HTTP commands.
+local commands `version` and `--help` are not counted among these 150 HTTP commands.
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
 `request-logs get --id <id>` and `calendar delete --id <date>`, which are string path
@@ -258,7 +264,7 @@ segments), and `--sub-id` is the trailing integer path parameter (e.g. `target_i
 
 ## 4. Query flags
 
-Only the following 30 commands accept query flags; parameters not declared in the contract
+Only the following 31 commands accept query flags; parameters not declared in the contract
 are never exposed. Flag names use hyphens and are converted to underscores when sent
 (e.g. `--group-by` → `group_by`); values are passed through without business validation.
 
@@ -274,6 +280,7 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `rates list` | `GET /admin/currency-rates` | `--from`, `--to` |
 | `self quota` | `GET /api/user/quota` | `--user-id`, `--project-id` |
 | `self models` | `GET /api/user/models` | `--project-id` |
+| `self notifications list` | `GET /api/user/notifications` | `--status`, `--page`, `--page-size` |
 | `self usage by-model` | `GET /api/user/usage/by-model` | `--start`, `--end`, `--user-id`, `--project-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
 | `self usage logs` | `GET /api/user/usage/logs` | `--start`, `--end`, `--user-id`, `--project-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
 | `self usage summary` | `GET /api/user/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--project-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
@@ -303,11 +310,12 @@ Key points:
 - `--include-descendants` (converted to `include_descendants`) appears only on `usage summary`;
   it augments `--group-id` to aggregate over that group's whole subtree (the group itself plus
   all descendants) and is rejected by the gateway with 400 when given without `--group-id`.
-- `--page` / `--page-size` appear on `usage logs`, `self usage logs`, `webhooks deliveries`,
-  `request-logs list`, `audit-logs list` and `guardrail-runs list`.
+- `--page` / `--page-size` appear on `usage logs`, `self usage logs`, `self notifications list`,
+  `webhooks deliveries`, `request-logs list`, `audit-logs list` and `guardrail-runs list`.
+- `--status` appears on `self notifications list` (accepts `all` (default) or `unread`) and
+  `quota-requests list` (accepts `pending` / `approved` / `rejected` / `withdrawn` / `expired`);
+  any other value is rejected by the gateway with 400.
 - `--format` appears only on `usage export`.
-- `--status` appears only on `quota-requests list` and accepts `pending` / `approved` /
-  `rejected` / `withdrawn` / `expired`; other values are rejected by the gateway with 400.
 - `--start` / `--end` appear on all admin usage commands (`usage summary`, `usage logs`,
   `usage export`, `usage dashboard`, `usage group-tree`); `usage group-tree` accepts only
   those two flags.

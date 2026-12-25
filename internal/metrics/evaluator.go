@@ -37,6 +37,11 @@ type AlertAggregator interface {
 	Acquire(ctx context.Context, rule string, ttl time.Duration) (bool, error)
 }
 
+// AlertNotifier 把告警事件转成站内通知/邮件；可为 nil（默认不通知）。
+type AlertNotifier interface {
+	NotifyAlert(ctx context.Context, eventType string, data map[string]any) error
+}
+
 // ruleState 是单条规则的状态机：active 表示已触发，cooldownUntil 之后才允许
 // 重复触发或由 ticker 判定恢复，triggeredAt 用于恢复事件的 triggered_at 字段。
 type ruleState struct {
@@ -63,6 +68,7 @@ type Evaluator struct {
 	now       func() time.Time
 	emit      func(string, map[string]any)
 	newTicker func(time.Duration) (<-chan time.Time, func())
+	notifier  AlertNotifier
 
 	mu     sync.Mutex
 	states map[string]*ruleState
@@ -109,6 +115,11 @@ func NewEvaluator(c *Collector, rules []Rule, agg AlertAggregator, instance stri
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
+}
+
+// SetAlertNotifier 装配告警通知订阅方；必须在 Start 前调用，传 nil 表示不通知。
+func (e *Evaluator) SetAlertNotifier(n AlertNotifier) {
+	e.notifier = n
 }
 
 // Start 启动 10s 评估循环；重复调用无效果。
@@ -366,7 +377,14 @@ func (e *Evaluator) fire(r Rule, typ string, value float64, at time.Time) {
 			at = last
 		}
 	}
-	e.emit(typ, e.payload(r, value, at))
+	payload := e.payload(r, value, at)
+	e.emit(typ, payload)
+	// 通知失败只记 warn，不影响指标更新、事件投递或后续评估。
+	if e.notifier != nil {
+		if err := e.notifier.NotifyAlert(e.ctx, typ, payload); err != nil {
+			slog.Warn("alert notification failed", "rule", r.Name, "error", err)
+		}
+	}
 }
 
 // payload 只含结构化字段，不含请求内容、密钥与用户标识。

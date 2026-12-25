@@ -7,10 +7,11 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
+import { setLang, translate } from "@/i18n";
 import { clearToken, setToken } from "@/lib/session";
 
 import { AppLayout } from "./AppLayout";
@@ -22,9 +23,10 @@ function expectClasses(el: Element | null, classes: string[]) {
   }
 }
 
-function mockFetch(role = "admin") {
+function mockFetch(role = "admin", unreadCount = 0) {
   return vi.fn(async (input: RequestInfo | URL) => {
-    if (String(input) === "/api/user/me") {
+    const url = String(input);
+    if (url === "/api/user/me") {
       return {
         ok: true,
         json: async () => ({
@@ -33,6 +35,18 @@ function mockFetch(role = "admin") {
           role,
           group_id: 0,
           group_name: "",
+        }),
+      };
+    }
+    if (url === "/api/user/notifications?status=unread&page_size=1") {
+      return {
+        ok: true,
+        json: async () => ({
+          notifications: [],
+          total: 0,
+          unread_count: unreadCount,
+          page: 1,
+          page_size: 1,
         }),
       };
     }
@@ -61,6 +75,7 @@ function renderLayout() {
         <Routes>
           <Route element={<AppLayout />}>
             <Route index element={<div>content</div>} />
+            <Route path="my/notifications" element={<div>notifications page</div>} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -76,6 +91,7 @@ describe("AppLayout", () => {
   afterEach(() => {
     localStorage.clear();
     clearToken();
+    setLang("system");
     vi.unstubAllGlobals();
   });
 
@@ -112,5 +128,53 @@ describe("AppLayout", () => {
     expectClasses(nav, ["min-h-0", "flex-1", "overflow-y-auto"]);
     expect(nav?.querySelectorAll("a")).toHaveLength(21);
     expect(container.querySelector('[data-testid="build-info"]')).toBeNull();
+  });
+
+  it("shows the unread badge and opens the notifications page from the bell", async () => {
+    setLang("en");
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch("admin", 3));
+
+    renderLayout();
+    const bell = await screen.findByRole("button", {
+      name: translate("en", "notification.bell"),
+    });
+    await waitFor(() => {
+      expect(within(bell).getByText("3")).toBeTruthy();
+    });
+
+    fireEvent.click(bell);
+    expect(await screen.findByText("notifications page")).toBeTruthy();
+  });
+
+  it("caps the unread badge at 99+", async () => {
+    setLang("en");
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch("admin", 150));
+
+    renderLayout();
+    const bell = await screen.findByRole("button", {
+      name: translate("en", "notification.bell"),
+    });
+    await waitFor(() => {
+      expect(within(bell).getByText("99+")).toBeTruthy();
+    });
+  });
+
+  it("keeps the bell usable without a badge when nothing is unread", async () => {
+    setLang("en");
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch("admin", 0));
+
+    renderLayout();
+    const bell = await screen.findByRole("button", {
+      name: translate("en", "notification.bell"),
+    });
+    await waitFor(() => {
+      expect(within(bell).queryByText("0")).toBeNull();
+    });
+
+    fireEvent.click(bell);
+    expect(await screen.findByText("notifications page")).toBeTruthy();
   });
 });

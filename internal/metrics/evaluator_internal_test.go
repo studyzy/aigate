@@ -834,3 +834,107 @@ func TestEvaluatorRulesWithNoHitsIssueNoEvents(t *testing.T) {
 
 // 编译期确认白盒替身满足接口。
 var _ AlertAggregator = (*fakeAggregator)(nil)
+
+// recordingNotifier 记录评估器发出的告警通知调用，并可注入返回错误。
+type recordingNotifier struct {
+	mu    sync.Mutex
+	calls []alertEvent
+	err   error
+}
+
+func (n *recordingNotifier) NotifyAlert(ctx context.Context, typ string, data map[string]any) error {
+	copied := make(map[string]any, len(data))
+	for k, v := range data {
+		copied[k] = v
+	}
+	n.mu.Lock()
+	n.calls = append(n.calls, alertEvent{typ: typ, data: copied})
+	err := n.err
+	n.mu.Unlock()
+	return err
+}
+
+func (n *recordingNotifier) of(typ string) []map[string]any {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var got []map[string]any
+	for _, call := range n.calls {
+		if call.typ == typ {
+			got = append(got, call.data)
+		}
+	}
+	return got
+}
+
+func (n *recordingNotifier) setErr(err error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.err = err
+}
+
+// TestEvaluatorNotifiesAlertSubscriber 断言触发/恢复事件都会通知订阅方，通知错误被吞掉且不影响评估，
+// 未设置订阅方时不 panic、事件行为不变。
+func TestEvaluatorNotifiesAlertSubscriber(t *testing.T) {
+	fx := newEvaluatorFixture(t, DefaultRules(), nil)
+	rec := &recordingNotifier{}
+	fx.e.SetAlertNotifier(rec)
+
+	fx.seedRequests(2)
+	fx.e.evaluate()
+	triggered := rec.of(event.TypeAlertTriggered)
+	if len(triggered) != 1 {
+		t.Fatalf("触发通知条数 = %d, want 1", len(triggered))
+	}
+	if triggered[0]["rule"] != KindErrorRate {
+		t.Errorf("触发通知 rule = %v, want %s", triggered[0]["rule"], KindErrorRate)
+	}
+
+	// 窗口数据过期后恢复，通知类型为 alert.resolved。
+	fx.clock.advance(windowSpan + time.Second)
+	fx.e.evaluate()
+	resolved := rec.of(event.TypeAlertResolved)
+	if len(resolved) != 1 {
+		t.Fatalf("恢复通知条数 = %d, want 1", len(resolved))
+	}
+	if resolved[0]["rule"] != KindErrorRate {
+		t.Errorf("恢复通知 rule = %v, want %s", resolved[0]["rule"], KindErrorRate)
+	}
+
+	// 通知返回错误时评估照常完成：指标更新、事件投递、后续仍可再触发。
+	rec.setErr(errors.New("notify down"))
+	fx.seedRequests(2)
+	fx.e.evaluate()
+	if got := metricValue(t, fx.c, metricAlertState, KindErrorRate); got != "1" {
+		t.Errorf("通知失败后 aigate_alert_state = %q, want 1", got)
+	}
+	if got := metricValue(t, fx.c, metricAlertsTriggeredTotal, KindErrorRate); got != "2" {
+		t.Errorf("通知失败后 aigate_alerts_triggered_total = %q, want 2", got)
+	}
+	if n := len(fx.emitter.of(event.TypeAlertTriggered)); n != 2 {
+		t.Errorf("通知失败后事件条数 = %d, want 2", n)
+	}
+	if n := len(rec.of(event.TypeAlertTriggered)); n != 2 {
+		t.Errorf("通知失败时仍应调用订阅方: 触发通知条数 = %d, want 2", n)
+	}
+
+	// 错误仍存在时恢复，随后清除错误再次命中：状态机与通知都继续工作。
+	fx.clock.advance(windowSpan + time.Second)
+	fx.e.evaluate()
+	if n := len(rec.of(event.TypeAlertResolved)); n != 2 {
+		t.Fatalf("再次恢复通知条数 = %d, want 2", n)
+	}
+	rec.setErr(nil)
+	fx.seedRequests(2)
+	fx.e.evaluate()
+	if n := len(rec.of(event.TypeAlertTriggered)); n != 3 {
+		t.Errorf("恢复后重新触发的通知条数 = %d, want 3", n)
+	}
+
+	// 未设置订阅方：不 panic，事件投递不变。
+	plain := newEvaluatorFixture(t, DefaultRules(), nil)
+	plain.seedRequests(2)
+	plain.e.evaluate()
+	if n := len(plain.emitter.of(event.TypeAlertTriggered)); n != 1 {
+		t.Errorf("未设置订阅方时触发事件条数 = %d, want 1", n)
+	}
+}

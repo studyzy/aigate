@@ -9,27 +9,61 @@ import { Button, Field, Input, PageHeader, Select, Spinner } from "@/components/
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import { useOptionalAuth } from "@/lib/auth";
 
 // CURRENCY_OPTIONS 是常见 ISO 4217 结算币种选项。
 const CURRENCY_OPTIONS = ["CNY", "USD", "HKD", "EUR", "GBP", "JPY", "SGD", "AUD", "CAD", "KRW"];
 
+// settingsUpdatePayload 对齐 PUT /admin/settings：不回传只读的 smtp_password_set。
+type SettingsUpdatePayload = Omit<Settings, "smtp_password_set"> & { smtp_password?: string };
+
+// settingsPayload 仅在输入了新密码时带上 smtp_password，留空表示保持原密码不变。
+function settingsPayload(form: Settings, smtpPassword: string): SettingsUpdatePayload {
+  const payload: SettingsUpdatePayload = { ...form };
+  delete (payload as Partial<Settings>).smtp_password_set;
+  if (smtpPassword !== "") payload.smtp_password = smtpPassword;
+  return payload;
+}
+
 export function SettingsPage() {
   const { t } = useI18n();
   const toast = useToast();
+  const me = useOptionalAuth();
   const query = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/admin/settings") });
   const [form, setForm] = useState<Settings | null>(null);
+  const [smtpPassword, setSmtpPassword] = useState("");
+  const [testEmailTo, setTestEmailTo] = useState("");
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
   useEffect(() => {
     if (query.data) setForm(query.data);
   }, [query.data]);
 
-  const save = useApiMutation([["settings"]], (next: Settings) =>
+  const save = useApiMutation([["settings"]], (next: SettingsUpdatePayload) =>
     api<Settings>("/admin/settings", { method: "PUT", body: JSON.stringify(next) }), {
     onSuccess: (data) => {
       setForm(data);
+      setSmtpPassword("");
       toast(t("common.saved"), "success");
     },
   });
+
+  async function sendTestEmail() {
+    if (sendingTestEmail) return;
+    setSendingTestEmail(true);
+    try {
+      await api("/admin/settings/test-email", {
+        method: "POST",
+        body: JSON.stringify({ to: testEmailTo }),
+      });
+      toast(t("settings.testEmailSent"), "success");
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : "";
+      toast(message ? `${t("settings.testEmailFailed")}: ${message}` : t("settings.testEmailFailed"));
+    } finally {
+      setSendingTestEmail(false);
+    }
+  }
 
   // 失败必须先于 loading 判断，否则 form 永远为 null，页面会一直转圈。
   if (query.isError) return <QueryError error={query.error} onRetry={() => void query.refetch()} />;
@@ -82,14 +116,111 @@ export function SettingsPage() {
           />
         </Field>
       </div>
+      <div className="mt-4 space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
+        <div className="text-sm font-medium text-slate-700">{t("settings.emailSection")}</div>
+        <Field label={t("settings.smtpHost")}>
+          <Input
+            value={form.smtp_host}
+            onChange={(e) => set("smtp_host", e.target.value)}
+            data-testid="settings-smtp-host"
+          />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t("settings.smtpPort")}>
+            <Input
+              type="number"
+              min={0}
+              value={form.smtp_port}
+              onChange={(e) => set("smtp_port", Number(e.target.value))}
+              data-testid="settings-smtp-port"
+            />
+          </Field>
+          <Field label={t("settings.smtpSecurity")}>
+            <Select
+              value={form.smtp_security}
+              onChange={(e) => set("smtp_security", e.target.value)}
+              data-testid="settings-smtp-security"
+            >
+              <option value="starttls">starttls</option>
+              <option value="tls">tls</option>
+              <option value="none">none</option>
+            </Select>
+          </Field>
+        </div>
+        <Field label={t("settings.smtpUsername")}>
+          <Input
+            value={form.smtp_username}
+            onChange={(e) => set("smtp_username", e.target.value)}
+            data-testid="settings-smtp-username"
+          />
+        </Field>
+        <Field
+          label={t("settings.smtpPassword")}
+          hint={form.smtp_password_set ? t("settings.smtpPasswordHint") : undefined}
+        >
+          <Input
+            type="password"
+            value={smtpPassword}
+            placeholder={t("settings.smtpPasswordHint")}
+            onChange={(e) => setSmtpPassword(e.target.value)}
+            data-testid="settings-smtp-password"
+          />
+        </Field>
+        <Field label={t("settings.smtpFrom")}>
+          <Input
+            type="email"
+            value={form.smtp_from}
+            onChange={(e) => set("smtp_from", e.target.value)}
+            data-testid="settings-smtp-from"
+          />
+        </Field>
+        <Field label={t("settings.publicBaseUrl")} hint={t("settings.publicBaseUrlHint")}>
+          <Input
+            value={form.public_base_url}
+            onChange={(e) => set("public_base_url", e.target.value)}
+            data-testid="settings-public-base-url"
+          />
+        </Field>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-[220px] flex-1">
+            <Field label={t("settings.testEmailTo")}>
+              <Input
+                type="email"
+                value={testEmailTo}
+                placeholder={me?.email ?? ""}
+                onChange={(e) => setTestEmailTo(e.target.value)}
+                data-testid="settings-test-email-to"
+              />
+            </Field>
+          </div>
+          <Button
+            variant="secondary"
+            onClick={() => void sendTestEmail()}
+            disabled={sendingTestEmail}
+            data-testid="settings-send-test-email"
+          >
+            {t("settings.sendTestEmail")}
+          </Button>
+        </div>
+      </div>
       <div
         className="sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-line bg-surface p-3 shadow-lg"
         data-testid="settings-actions"
       >
-        <Button variant="secondary" onClick={() => setForm(query.data ?? form)} disabled={save.isPending}>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setForm(query.data ?? form);
+            setSmtpPassword("");
+          }}
+          disabled={save.isPending}
+        >
           {t("common.cancel")}
         </Button>
-        <Button onClick={() => save.mutate(form)} disabled={save.isPending}>
+        <Button
+          onClick={() => save.mutate(settingsPayload(form, smtpPassword))}
+          disabled={save.isPending}
+        >
           {t("common.save")}
         </Button>
       </div>

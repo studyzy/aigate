@@ -60,6 +60,7 @@ const VALID_ICON_NAMES: NavIconName[] = [
   "billingCalendar",
   "currencyRates",
   "budgetUsage",
+  "notifications",
   "settings",
   "webhooks",
   "import",
@@ -124,8 +125,12 @@ describe("sidebarNav", () => {
       "/my/keys",
       "/my/usage",
       "/my/quota",
+      "/my/notifications",
       "/my/profile",
     ]);
+    const notificationsItem = groups[0].items.find((item) => item.to === "/my/notifications");
+    expect(notificationsItem?.key).toBe("nav.myNotifications");
+    expect(notificationsItem?.icon).toBe("notifications");
     for (const item of groups[0].items) {
       expect(VALID_ICON_NAMES).toContain(item.icon);
     }
@@ -136,6 +141,7 @@ describe("sidebarNav", () => {
       "/my/keys",
       "/my/usage",
       "/my/quota",
+      "/my/notifications",
       "/my/profile",
     ]);
 
@@ -145,6 +151,7 @@ describe("sidebarNav", () => {
       "/my/keys",
       "/my/usage",
       "/my/quota",
+      "/my/notifications",
       "/my/projects",
       "/my/profile",
     ]);
@@ -277,10 +284,12 @@ describe("SidebarNavLinks", () => {
       "/my/keys",
       "/my/usage",
       "/my/quota",
+      "/my/notifications",
       "/my/projects",
       "/my/profile",
     ]);
     expect(view.getByRole("link", { name: translate("en", "nav.myProjects") })).toBeTruthy();
+    expect(view.getByRole("link", { name: translate("en", "nav.myNotifications") })).toBeTruthy();
     view.unmount();
   });
 });
