@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveAgentIcon, resolveModelIcon } from "./brandIcons";
+import { resolveAgentIcon, resolveModelIcon, resolveProviderIcon } from "./brandIcons";
 
 describe("resolveAgentIcon", () => {
   it("maps CodeBuddy agent variants to the CodeBuddy icon", () => {
@@ -67,5 +67,38 @@ describe("resolveModelIcon", () => {
     expect(resolveModelIcon({}).key).toBe("generic-model");
     expect(resolveModelIcon(undefined).key).toBe("generic-model");
     expect(resolveModelIcon({ modelId: "unknown-model", provider: "unknown-vendor" }).key).toBe("generic-model");
+  });
+});
+
+describe("resolveProviderIcon", () => {
+  it("maps every built-in catalog provider to a brand icon", () => {
+    const expected: Record<string, string> = {
+      openai: "openai",
+      anthropic: "anthropic",
+      gemini: "google",
+      deepseek: "deepseek",
+      moonshot: "moonshot",
+      dashscope: "alibaba",
+      zai: "zai",
+      volcengine: "bytedance",
+      tencent: "tencent",
+      minimax: "minimax",
+      xai: "xai",
+      mistral: "mistral",
+      cohere: "cohere",
+      groq: "groq",
+      together_ai: "togetherai",
+      fireworks_ai: "fireworks",
+      openrouter: "openrouter",
+    };
+    for (const [provider, key] of Object.entries(expected)) {
+      expect(resolveProviderIcon(provider)?.key).toBe(key);
+    }
+  });
+
+  it("returns null for unknown providers", () => {
+    expect(resolveProviderIcon("")).toBeNull();
+    expect(resolveProviderIcon(undefined)).toBeNull();
+    expect(resolveProviderIcon("my-upstream")).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import { useToast } from "@/components/ui/Toast";
 import { Badge, Button, EmptyState, Input, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import { resolveProviderIcon } from "@/lib/brandIcons";
 import { modeLabelKey } from "@/lib/modelMode";
 
 import { runBatch } from "./batch";
@@ -23,6 +24,29 @@ function providerInitials(name: string): string {
     deepseek: "DS", moonshot: "MS", qwen: "QW", zhipu: "ZP", baidu: "BD",
   };
   return known[name.toLowerCase()] ?? (name.slice(0, 2).toUpperCase() || "??");
+}
+
+// ProviderAvatar 对已知供应商展示品牌 Logo，未识别的供应商沿用缩写底片。
+function ProviderAvatar({ name }: { name: string }) {
+  const icon = resolveProviderIcon(name);
+  if (!icon) {
+    return (
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-100 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-500/20">
+        {providerInitials(name || "?")}
+      </span>
+    );
+  }
+  return (
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 ring-1 ring-black/10">
+      <img
+        src={icon.src}
+        alt=""
+        aria-hidden="true"
+        data-provider-logo={icon.key}
+        className="h-full w-full object-contain"
+      />
+    </span>
+  );
 }
 
 export function ProvidersPage() {
@@ -183,9 +207,7 @@ export function ProvidersPage() {
                     onClick={() => toggleExpanded(group.key)}
                     className="flex min-w-0 items-center gap-3 rounded-md text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400"
                   >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-100 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-500/20">
-                      {providerInitials(group.key || "?")}
-                    </span>
+                    <ProviderAvatar name={group.key || "?"} />
                     <span className="min-w-0">
                       <span
                         className="block truncate text-sm font-medium"
