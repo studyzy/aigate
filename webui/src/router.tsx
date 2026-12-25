@@ -83,6 +83,9 @@ const GuardrailsPage = lazy(() =>
 const MyKeysPage = lazy(() =>
   import("./pages/my/keys").then((m) => ({ default: m.MyKeysPage })),
 );
+const MyNotificationsPage = lazy(() =>
+  import("./pages/my/notifications").then((m) => ({ default: m.MyNotificationsPage })),
+);
 const MyUsagePage = lazy(() =>
   import("./pages/my/usage").then((m) => ({ default: m.MyUsagePage })),
 );
@@ -192,6 +195,7 @@ export const routes: RouteObject[] = [
               { path: "projects/:projectId", element: page(MyProjectPage) },
             ],
           },
+          { path: "my/notifications", element: page(MyNotificationsPage) },
         ],
       },
     ],

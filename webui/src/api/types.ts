@@ -537,6 +537,14 @@ export interface Settings {
   user_key_limit: number;
   /** 平台结算币种（ISO 4217 三位大写，全局唯一）。 */
   platform_currency: string;
+  /** SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。 */
+  smtp_host: string;
+  smtp_port: number;
+  smtp_username: string;
+  smtp_password_set: boolean;
+  smtp_from: string;
+  smtp_security: string;
+  public_base_url: string;
 }
 
 export interface Webhook {
@@ -1089,4 +1097,24 @@ export interface AgentDiscoverResponse {
   public_card: AgentCard;
   jsonrpc_url: string;
   protocol_version: string;
+}
+
+/** 站内通知列表项：read_at 为空表示未读；邮件通道状态不对外返回。 */
+export interface NotificationItem {
+  id: number;
+  type: string;
+  title: string;
+  body: string;
+  link: string;
+  read_at: string | null;
+  created_at: string;
+}
+
+/** 通知列表响应：total 按 status 过滤，unread_count 为本人未读总数。 */
+export interface NotificationList {
+  notifications: NotificationItem[];
+  total: number;
+  unread_count: number;
+  page: number;
+  page_size: number;
 }

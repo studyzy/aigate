@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
+import type { NotificationList } from "@/api/types";
 import logoMark from "@/assets/logo-mark.svg";
 import { titleKeyForPath, useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useI18n } from "@/i18n";
@@ -200,6 +201,35 @@ function HamburgerIcon() {
     </svg>
   );
 }
+// NotificationBell 轮询未读通知数，作为进入个人通知页的入口。
+function NotificationBell() {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const { data } = useQuery({
+    queryKey: ["notifications-unread"],
+    queryFn: () => api<NotificationList>("/api/user/notifications?status=unread&page_size=1"),
+    refetchInterval: 60_000,
+  });
+  const unread = data?.unread_count ?? 0;
+  return (
+    <button
+      type="button"
+      aria-label={t("notification.bell")}
+      className="relative inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 sm:h-8 sm:w-8"
+      onClick={() => navigate("/my/notifications")}
+    >
+      <NavIcon name="notifications" />
+      {unread > 0 ? (
+        <span
+          data-testid="notification-badge"
+          className="absolute right-0 top-0 min-w-[16px] rounded-full bg-red-600 px-1 text-center text-[10px] font-semibold leading-4 text-white"
+        >
+          {unread > 99 ? "99+" : unread}
+        </span>
+      ) : null}
+    </button>
+  );
+}
 export function AppLayout() {
   const { t } = useI18n();
   const { pathname } = useLocation();
@@ -313,6 +343,7 @@ export function AppLayout() {
             <span className="hidden h-5 w-px bg-line lg:block" aria-hidden="true" />
             <ThemeSwitch />
             <span className="hidden h-5 w-px bg-line lg:block" aria-hidden="true" />
+            <NotificationBell />
             <button
               type="button"
               className="inline-flex h-10 items-center gap-1.5 rounded-lg px-2 text-sm text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 sm:h-8 sm:px-2.5"
