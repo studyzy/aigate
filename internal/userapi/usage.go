@@ -29,7 +29,7 @@ type usageLogRow = queryparams.UsageLogRow
 // handleUsageSummary 聚合查询：按 group_by（date 默认 | model | key | user | group）细分。
 func handleUsageSummary(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f, ok := currentUsageFilter(w, r)
+		f, ok := currentUsageFilter(w, r, store)
 		if !ok {
 			return
 		}
@@ -48,7 +48,7 @@ func handleUsageSummary(store *model.Store) http.HandlerFunc {
 // handleUsageByModel 与 summary 同源，固定按模型聚合（忽略请求中的 group_by）。
 func handleUsageByModel(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f, ok := currentUsageFilter(w, r)
+		f, ok := currentUsageFilter(w, r, store)
 		if !ok {
 			return
 		}
@@ -59,7 +59,7 @@ func handleUsageByModel(store *model.Store) http.HandlerFunc {
 // handleUsageLogs 明细查询：按时间倒序分页。
 func handleUsageLogs(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f, ok := currentUsageFilter(w, r)
+		f, ok := currentUsageFilter(w, r, store)
 		if !ok {
 			return
 		}
@@ -92,13 +92,16 @@ func handleUsageLogs(store *model.Store) http.HandlerFunc {
 }
 
 // currentUsageFilter 取当前用户并构造带行级隔离的用量过滤；失败时已写响应，返回 ok=false。
-func currentUsageFilter(w http.ResponseWriter, r *http.Request) (model.UsageFilter, bool) {
+func currentUsageFilter(w http.ResponseWriter, r *http.Request, store *model.Store) (model.UsageFilter, bool) {
 	self, ok := currentUser(w, r)
 	if !ok {
 		return model.UsageFilter{}, false
 	}
-	f, err := usageFilterForRequest(r, self)
+	f, err := usageFilterForRequest(r, store, self)
 	if err != nil {
+		if writeResolveError(w, err) {
+			return model.UsageFilter{}, false
+		}
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return model.UsageFilter{}, false
 	}
@@ -143,9 +146,21 @@ func writeUsageSummary(
 }
 
 // usageFilterForRequest 解析用量查询过滤并施加行级隔离：
+//   - project_admin 带 project_id：按项目 id 过滤（忽略请求中的 user_id）；
 //   - user 角色：强制 user_id = self，请求中的 user_id 一律忽略；
 //   - admin 角色：`?user_id=` 可指定任意用户，缺省为自己。
-func usageFilterForRequest(r *http.Request, self *model.User) (model.UsageFilter, error) {
+func usageFilterForRequest(r *http.Request, store *model.Store, self *model.User) (model.UsageFilter, error) {
+	target, err := resolveProjectTarget(r, store, self)
+	if err != nil {
+		return model.UsageFilter{}, err
+	}
+	if target != nil {
+		f, err := queryparams.ParseUsageFilter(r, target.ID)
+		if err != nil {
+			return model.UsageFilter{}, err
+		}
+		return f, nil
+	}
 	if self.Role == model.RoleAdmin {
 		f, err := queryparams.ParseUsageFilter(r, 0)
 		if err != nil {

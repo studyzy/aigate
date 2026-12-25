@@ -31,13 +31,25 @@ type userServiceModelsResponse struct {
 
 // handleUserModels 实现 GET /api/user/models：返回当前用户可绑定的已启用下游模型候选，
 // 即所在分组有效白名单 ∩ 成员 allowed_model_ids；未配置任何白名单时返回全部已启用下游模型。
+// project_admin 带 project_id 时以项目（及其分组、白名单）为所有者。
 func handleUserModels(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user, ok := currentUser(w, r)
 		if !ok {
 			return
 		}
-		allowed, restricted, err := store.EffectiveAllowedModelIDs(r.Context(), user.ID, user.GroupID)
+		target, err := resolveProjectTarget(r, store, user)
+		if err != nil {
+			if writeResolveError(w, err) {
+				return
+			}
+			writeInternalError(w, err)
+			return
+		}
+		if target == nil {
+			target = user
+		}
+		allowed, restricted, err := store.EffectiveAllowedModelIDs(r.Context(), target.ID, target.GroupID)
 		if err != nil {
 			writeInternalError(w, err)
 			return

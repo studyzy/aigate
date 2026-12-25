@@ -16,7 +16,6 @@ package userapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 
@@ -348,8 +347,8 @@ func handleRotateUserKey(store *model.Store) http.HandlerFunc {
 	}
 }
 
-// resolveUserTarget 解析目标用户并统一处理错误：user 角色强制 self（quota.go 的既有口径），
-// admin 可用 `?user_id=` 指定任意用户。
+// resolveUserTarget 解析目标所有者并统一处理错误：project_admin 带 project_id 时以项目为目标，
+// 否则沿用既有口径（user 角色强制 self，admin 可用 `?user_id=` 指定任意用户）。
 func resolveUserTarget(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -358,8 +357,7 @@ func resolveUserTarget(
 ) (*model.User, bool) {
 	target, err := resolveTargetUser(r, store, self)
 	if err != nil {
-		if errors.Is(err, errInvalidUserID) {
-			httpx.WriteError(w, http.StatusBadRequest, "invalid user_id")
+		if writeResolveError(w, err) {
 			return nil, false
 		}
 		writeLookupError(w, err, "user")

@@ -48,6 +48,7 @@ func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter)
 	m.HandleFunc("POST /api/user/keys/{id}/rotate", handleRotateUserKey(store))
 	m.HandleFunc("GET /api/user/keys/{id}/usage", handleUserKeyUsage(store))
 	m.HandleFunc("GET /api/user/models", handleUserModels(store))
+	m.HandleFunc("GET /api/user/projects", handleUserProjects(store))
 	m.HandleFunc("PUT /api/user/password", handleChangePassword(store))
 
 	// 登录/退出不进 RequireUser：退出时由 handler 自行校验会话与 CSRF。

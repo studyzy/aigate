@@ -42,8 +42,7 @@ func handleQuota(store *model.Store) http.HandlerFunc {
 		}
 		target, err := resolveTargetUser(r, store, self)
 		if err != nil {
-			if errors.Is(err, errInvalidUserID) {
-				httpx.WriteError(w, http.StatusBadRequest, "invalid user_id")
+			if writeResolveError(w, err) {
 				return
 			}
 			writeLookupError(w, err, "user")
@@ -67,10 +66,18 @@ func handleQuota(store *model.Store) http.HandlerFunc {
 	}
 }
 
-// resolveTargetUser 解析配额查询的目标用户：
+// resolveTargetUser 解析查询的目标所有者：
+//   - 请求带 `?project_id=`：project_admin 可解析为已绑定项目，其余角色拒绝；
 //   - user 角色：强制为自己（忽略请求中的 user_id，防止越权查看他人配额）；
 //   - admin 角色：可用 `?user_id=` 指定任意用户，缺省为自己。
 func resolveTargetUser(r *http.Request, store *model.Store, self *model.User) (*model.User, error) {
+	target, err := resolveProjectTarget(r, store, self)
+	if err != nil {
+		return nil, err
+	}
+	if target != nil {
+		return target, nil
+	}
 	if self.Role != model.RoleAdmin {
 		return self, nil
 	}
