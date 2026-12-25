@@ -41,10 +41,9 @@ const usageData = vi.hoisted(() => ({
         api_key_id: 3,
         user_id: 1,
         group_id: 0,
-        provider_model_id: 1,
         service_model_id: 1,
-        model: "gpt-5-mini",
-        provider: "openai",
+        service_model_name: "gpt-5-mini",
+        agent: "codex",
         prompt_tokens: 100,
         completion_tokens: 50,
         total_tokens: 150,
@@ -53,7 +52,6 @@ const usageData = vi.hoisted(() => ({
         status_code: 200,
         latency: 120,
         currency: "CNY",
-        cost_vendor_nanos: "0",
         cost_platform_nanos: "1500000000",
         created_at: "2026-12-24T08:00:00Z",
       },
@@ -97,7 +95,10 @@ describe("MyUsagePage", () => {
 
     expect(await screen.findByText("2026-12-24")).toBeTruthy();
     expect(await screen.findByText("gpt-5-mini")).toBeTruthy();
+    expect(await screen.findByText("codex")).toBeTruthy();
     expect(screen.getByText("2")).toBeTruthy();
+    expect(screen.queryByText(/openai/i)).toBeNull();
+    expect(screen.queryByText(/provider/i)).toBeNull();
 
     const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));
     expect(paths).toContain("/api/user/usage/summary?group_by=date");
@@ -112,6 +113,7 @@ describe("MyUsagePage", () => {
 
     expect(await screen.findByText("2026-12-24")).toBeTruthy();
     expect(await screen.findByText("gpt-5-mini")).toBeTruthy();
+    expect(await screen.findByText("codex")).toBeTruthy();
     const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));
     expect(paths).toContain("/api/user/usage/summary?group_by=date&project_id=7");
     expect(paths).toContain("/api/user/usage/logs?page=1&page_size=20&project_id=7");

@@ -1,19 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 
-import type { UsageLogRow, UsageSummary, UsageSummaryRow } from "@/api/types";
+import type {
+  UsageSummary,
+  UsageSummaryRow,
+  UserUsageLogRow,
+  UserUsageLogsResponse,
+} from "@/api/types";
 import { QueryError } from "@/components/ui/QueryError";
 import { Table, type Column } from "@/components/ui/Table";
 import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDateTime, formatNanosCompact, formatNumber } from "@/lib/format";
-
-type UsageLogResponse = {
-  logs: UsageLogRow[];
-  total: number;
-  page: number;
-  page_size: number;
-};
 
 /** MyUsagePage 是普通用户的自助用量页：只访问 /api/user/*；项目管理员传 projectId 查看项目用量。 */
 export function MyUsagePage({ projectId }: { projectId?: number }) {
@@ -25,7 +23,7 @@ export function MyUsagePage({ projectId }: { projectId?: number }) {
   });
   const logs = useQuery({
     queryKey: projectId === undefined ? ["my-usage", "logs"] : ["my-usage", "logs", projectId],
-    queryFn: () => api<UsageLogResponse>("/api/user/usage/logs?page=1&page_size=20" + projectQuery),
+    queryFn: () => api<UserUsageLogsResponse>("/api/user/usage/logs?page=1&page_size=20" + projectQuery),
   });
 
   const currency = summary.data?.platform_currency ?? "";
@@ -54,9 +52,10 @@ export function MyUsagePage({ projectId }: { projectId?: number }) {
       className: "tabular-nums",
     },
   ];
-  const logColumns: Column<UsageLogRow>[] = [
+  const logColumns: Column<UserUsageLogRow>[] = [
     { key: "time", header: t("usage.time"), render: (row) => formatDateTime(row.created_at) },
-    { key: "model", header: t("usage.model"), render: (row) => row.model || "—" },
+    { key: "agent", header: t("usage.agent"), render: (row) => row.agent || "—" },
+    { key: "model", header: t("usage.model"), render: (row) => row.service_model_name || "—" },
     {
       key: "status",
       header: t("usage.status"),

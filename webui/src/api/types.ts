@@ -658,6 +658,63 @@ export interface UsageLogRow {
   created_at: string;
 }
 
+export type UserUsageBreakdownGroupBy = "agent" | "key" | "service_model";
+
+export interface UserUsageDashboardRow {
+  agent?: string;
+  api_key_id?: ID;
+  service_model_id?: ID;
+  service_model_name?: string;
+  request_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_platform_nanos: string;
+}
+
+export interface UserUsageDashboardTotals {
+  request_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_platform_nanos: string;
+}
+
+export interface UserUsageDashboardResponse {
+  group_by: UserUsageBreakdownGroupBy;
+  platform_currency: string;
+  rows: UserUsageDashboardRow[];
+  totals: UserUsageDashboardTotals;
+}
+
+/** 个人用量明细行：只含用户可见字段，不含供应商侧模型、供应商或模型币种金额。 */
+export interface UserUsageLogRow {
+  id: ID;
+  user_id: ID;
+  group_id: ID;
+  api_key_id: ID;
+  service_model_id: ID;
+  service_model_name: string;
+  agent: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  prompt_cache_read_tokens: number;
+  prompt_cache_write_tokens: number;
+  status_code: number;
+  latency: number;
+  currency: string;
+  cost_platform_nanos: string;
+  created_at: string;
+}
+
+export interface UserUsageLogsResponse {
+  logs: UserUsageLogRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 export type GroupBy = "date" | "model" | "key" | "user" | "group";
 
 export type DashboardGroupBy = "date" | "model" | "key" | "user" | "group" | "agent" | "endpoint" | "status_code";
