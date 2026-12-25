@@ -891,6 +891,22 @@ writes the nine initial rules (the old built-in recognition rules) into the empt
 holding `[]` is never re-seeded. SQLite picks up the column from AutoMigrate at startup, and the
 old binary ignores it.
 
+### Observed User-Agent samples schema upgrade (MySQL only)
+
+The observed User-Agent list adds the `agent_ua_samples` table (raw `User-Agent` text, request
+count, first/last seen time), capped at 2000 distinct strings. **On MySQL, run
+`sql/20261225-agent-ua-samples.sql` before starting the new binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261225-agent-ua-samples.sql # agent_ua_samples table
+```
+
+The script only contains `CREATE TABLE IF NOT EXISTS`, so it is safe to re-run and never rewrites
+existing rows. `user_agent` uses the `utf8mb4_bin` collation for byte-exact, case-sensitive
+deduplication. Fresh installs from the updated `sql/init.sql` already contain the table and must
+not run the script; SQLite picks it up through AutoMigrate at startup. Samples are collected
+from requests made after the new binary starts — historical requests are not backfilled.
+
 ### Notifications and SMTP schema upgrade (MySQL only)
 
 Notifications and SMTP settings add the `notifications` table and seven `settings` columns

@@ -108,7 +108,7 @@ daily quota `quota_day` is unchanged and remains a token count.
   strict mode (`-allow-private-upstreams=false`) rejects private relays.
   `-notification-retention-days` / `AIGATE_NOTIFICATION_RETENTION_DAYS` (default 90, `0` = keep
   forever) prunes old rows. MySQL upgrades must run `sql/20261225-notifications.sql`. CLI adds
-  `aigatectl self notifications list/read/read-all` and `aigatectl settings test-email` (150
+  `aigatectl self notifications list/read/read-all` and `aigatectl settings test-email` (151
   commands in total); the WebUI adds the personal notification page, the header bell with an unread
   badge, and the email-notification settings section with test email.
 - **Project admin RBAC.** A new `project_admin` role (accepted by admin user create/update and
@@ -127,7 +127,7 @@ daily quota `quota_day` is unchanged and remains a token count.
 - **Self-service user access token.** New user-plane endpoints `GET /api/user/token` (returns
   `{"has_token": bool}`) and `POST /api/user/token` (issues a fresh `gk-…` token and invalidates
   the previous one, returning plaintext once) let each user manage their own access token.
-  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 150
+  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 151
   commands.
 - **Group admin RBAC.** A new `group_admin` role manages its bound groups and all descendant
   groups. New endpoints: `GET/PUT /admin/user-groups/{id}/admins` (system admin only) and
@@ -196,6 +196,19 @@ daily quota `quota_day` is unchanged and remains a token count.
   `400` without storing anything; a save takes effect immediately on the writing instance and
   other instances converge within 30 seconds. The WebUI Settings page gains a rule editor.
   MySQL upgrades must run `sql/20261225-agent-ua-rules.sql` before upgrading the binary.
+- **Observed User-Agent samples.** The data plane now records raw `User-Agent` strings in the new
+  `agent_ua_samples` table (deduplicated byte-exactly, up to 2000 distinct values, with request
+  count and first/last seen timestamps); requests predating the upgrade are not backfilled. New
+  admin endpoint `GET /admin/settings/agent-ua-samples` returns
+  `{"samples": [...], "rule_count": N, "limit": 2000}`, classifying every row live against the
+  current `agent_ua_rules` snapshot: `match_kind` is `rule` (ordinary rule), `prefix` (the default
+  catch-all rule `^([^/;(\s]+)`, i.e. the first product token) or `none`, and
+  `matched_rule_index` is 0-based (`-1` for `none`). `samples` is always an array; classification
+  is never stored, so saving new rules changes the next read immediately without rewriting
+  history. CLI adds `aigatectl settings agent-ua-samples` (151 commands in total). MySQL upgrades
+  must run `sql/20261225-agent-ua-samples.sql` before upgrading the binary; the script uses
+  `CREATE TABLE IF NOT EXISTS` and is repeatable, while fresh installs from the updated
+  `sql/init.sql` must not run it (SQLite auto-migrates at startup).
 - **Group hierarchy.** `user_groups` gains `parent_group_id` (`0` = root group). The admin
   group API returns the field; `POST` defaults it to `0` and `PUT` omits it to keep the current
   parent or accepts `0` to root the group. A missing parent, self/descendant parent or deleting

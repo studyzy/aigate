@@ -4430,6 +4430,33 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/settings/agent-ua-samples:
+    get:
+      tags: [admin]
+      summary: 读取原始 User-Agent 观察列表
+      description: |
+        返回数据面累计的原始 `User-Agent` 观察样本（按原文去重），并按**当前**
+        `agent_ua_rules` 规则快照逐行实时分类。分类结果不落库：规则保存后立即体现在下一次
+        读取中，既不回溯改写历史样本，也不回填升级前的请求；`rule_count` 为本次快照的规则条数。
+        `samples` 恒为数组（空列表为 `[]`，不为 `null`），按 `request_count` 降序、
+        `last_seen_at` 降序、`id` 升序排列；`limit` 是观察列表的容量上限（2000）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 观察列表与当前规则快照信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentUASamplesResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/settings/test-email:
     post:
       tags: [admin]
@@ -9710,6 +9737,56 @@ components:
           type: string
           maxLength: 64
           description: 可选固定名；非空时必须是规范名且 `pattern` 不得有捕获组。响应中为空时省略该字段
+
+    AgentUASample:
+      type: object
+      description: |
+        一条原始 User-Agent 观察样本，附读取时按当前规则快照计算的分类结果（分类不落库）。
+      properties:
+        user_agent:
+          type: string
+          description: 原始 `User-Agent` 全文，按字节精确、大小写敏感去重
+        request_count:
+          type: integer
+          format: int64
+          description: 该原文累计出现的请求次数
+        first_seen_at:
+          type: string
+          format: date-time
+          description: 首次观察到该原文的时间
+        last_seen_at:
+          type: string
+          format: date-time
+          description: 最近一次观察到该原文的时间
+        agent:
+          type: string
+          description: 当前规则快照给出的规范名；未命中规则时为空串
+        matched_rule_index:
+          type: integer
+          description: 命中的规则下标，从 0 开始；未命中任何规则时为 -1
+        match_kind:
+          type: string
+          enum: [rule, prefix, none]
+          description: |
+            `rule` = 命中普通规则；`prefix` = 命中默认兜底规则 `^([^/;(\s]+)`，取首个产品 token
+            作为规范名；`none` = 未命中任何规则（`agent` 为空串、`matched_rule_index` 为 -1）。
+      required: [user_agent, request_count, first_seen_at, last_seen_at, agent, matched_rule_index, match_kind]
+
+    AgentUASamplesResponse:
+      type: object
+      properties:
+        samples:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentUASample'
+          description: 恒为数组；空列表为 `[]`。按请求数降序、末见时间降序、ID 升序排列
+        rule_count:
+          type: integer
+          description: 本次分类所用的当前规则快照条数；规则未初始化时为 0
+        limit:
+          type: integer
+          description: 观察列表容量上限（2000），达到上限后不再接纳新 UA
+      required: [samples, rule_count, limit]
 
     Settings:
       type: object

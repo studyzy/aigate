@@ -635,6 +635,36 @@ column/key exists` 失败，这是刻意的）。存量 `api_token_hash` 保留�
 旧二进制依赖被删除的列与唯一索引，不能运行在迁移后的 schema 上。SQLite 由 AutoMigrate 在
 启动时补齐；用更新后的 `sql/init.sql` 全新安装的实例已包含新 schema，不得执行该脚本。
 
+### User-Agent 规范化规则 schema 升级（仅 MySQL）
+
+User-Agent 规范化改为可配置：`settings` 新增 `agent_ua_rules` 列（`TEXT NOT NULL DEFAULT ('')`；
+空串表示「尚未初始化」，`[]` 表示管理员显式清空规则）。**MySQL 启动新版本二进制前请先执行
+`sql/20261225-agent-ua-rules.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261225-agent-ua-rules.sql # settings.agent_ua_rules 列
+```
+
+`ALTER TABLE` 仅用于升级且不可重复执行（第二次会以 `Duplicate column name` 失败，这是刻意的）。
+用更新后的 `sql/init.sql` 全新安装的实例已包含该列，不得执行该脚本。升级后首次启动时，引擎向
+空列写入 9 条初始规则（旧内置识别规则）；存 `[]` 的行不会被重新写入。SQLite 由 AutoMigrate
+在启动时补齐该列，旧二进制会忽略它。
+
+### User-Agent 观察列表 schema 升级（仅 MySQL）
+
+原始 User-Agent 观察列表新增 `agent_ua_samples` 表（原始 `User-Agent` 文本、请求次数、首次与
+最近观察时间），最多保留 2000 个不同原文。**MySQL 启动新版本二进制前请先执行
+`sql/20261225-agent-ua-samples.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261225-agent-ua-samples.sql # agent_ua_samples 表
+```
+
+脚本仅包含 `CREATE TABLE IF NOT EXISTS`，可安全重复执行，不会改写存量行；`user_agent` 使用
+`utf8mb4_bin` 排序规则，保证按字节精确、大小写敏感去重。用更新后的 `sql/init.sql` 全新安装的
+实例已包含该表，不得执行该脚本；SQLite 由 AutoMigrate 在启动时补齐。样本只从新版本二进制启动
+后的请求开始采集，历史请求不回填。
+
 ### 通知与 SMTP schema 升级（仅 MySQL）
 
 通知与 SMTP 设置新增 `notifications` 表，并为 `settings` 增加 7 列（`smtp_host`、`smtp_port`、

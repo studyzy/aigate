@@ -2804,6 +2804,53 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 500 | 数据库错误。 |
 | 502 | 发送失败：`failed to send test email`（详细错误只记服务端日志）。 |
 
+#### GET /admin/settings/agent-ua-samples
+
+返回数据面累计观察到的原始 `User-Agent` 字符串（按字节精确、大小写敏感去重），并按**当前**
+`agent_ua_rules` 规则快照逐行实时分类。仅系统管理员可用（权限同其他全局设置路由）；无请求体、
+无 query 参数。
+
+```json
+{
+  "samples": [
+    {
+      "user_agent": "codex/1.0",
+      "request_count": 12,
+      "first_seen_at": "2026-12-25T10:00:00Z",
+      "last_seen_at": "2026-12-25T12:30:00Z",
+      "agent": "codex",
+      "matched_rule_index": 0,
+      "match_kind": "rule"
+    }
+  ],
+  "rule_count": 9,
+  "limit": 2000
+}
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `samples` | array | **恒为数组**；空列表为 `[]`，不会是 `null`。按 `request_count` 降序、`last_seen_at` 降序、`id` 升序排列。 |
+| `samples[].user_agent` | string | 未经改写的原始 `User-Agent` 头。 |
+| `samples[].request_count` | integer | 携带该原文的请求次数。 |
+| `samples[].first_seen_at` / `last_seen_at` | string | 首次与最近一次观察到的时间，RFC 3339。 |
+| `samples[].agent` | string | 当前规则给出的规范名；未命中规则时为空串。 |
+| `samples[].matched_rule_index` | integer | 命中的 `agent_ua_rules` 下标，**从 0 开始**；未命中任何规则时为 `-1`。 |
+| `samples[].match_kind` | string | `rule` = 命中普通规则；`prefix` = 命中默认兜底规则 `^([^/;(\s]+)`，`agent` 取首个产品 token；`none` = 未命中任何规则（`agent` 为空串、`matched_rule_index` 为 `-1`）。 |
+| `rule_count` | integer | 本次响应所用规则快照的条数；规则未初始化时为 `0`。 |
+| `limit` | integer | 观察列表容量上限（`2000`），达到上限后不再接纳新的 `User-Agent`。 |
+
+分类在每次读取时按当前规则快照现场计算、不落库：保存新规则后下一次读取立即变化，既不会改写已存
+样本，也不回溯重算历史；启用该功能之前的请求不做回填。空列表也会返回 `samples`、`rule_count`
+与 `limit`。
+
+| 状态码 | 条件 |
+|--------|------|
+| 200 | 返回列表。 |
+| 401 | 未认证。 |
+| 403 | 角色不足，或 Cookie 会话认证调用缺少 `X-CSRF-Token`（`invalid csrf token`）。 |
+| 500 | 数据库错误。 |
+
 ### 3.8 webhook
 
 > **软删除**：本节资源的删除接口均为逻辑删除——行保留在库中（`deleted_at` 记删除时间），不是物理删除，可由运维恢复。

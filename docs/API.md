@@ -2962,6 +2962,55 @@ Request body:
 | 500 | Database error. |
 | 502 | Delivery failed: `failed to send test email` (details go to the server log only). |
 
+#### GET /admin/settings/agent-ua-samples
+
+Returns the raw `User-Agent` strings observed on the data plane (deduplicated by exact bytes,
+case-sensitive), together with a classification computed live from the current `agent_ua_rules`
+snapshot. System admin only, with the same permission as the other global settings routes; no
+request body and no query parameters.
+
+```json
+{
+  "samples": [
+    {
+      "user_agent": "codex/1.0",
+      "request_count": 12,
+      "first_seen_at": "2026-12-25T10:00:00Z",
+      "last_seen_at": "2026-12-25T12:30:00Z",
+      "agent": "codex",
+      "matched_rule_index": 0,
+      "match_kind": "rule"
+    }
+  ],
+  "rule_count": 9,
+  "limit": 2000
+}
+```
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `samples` | array | **Always an array**; an empty list is `[]`, never `null`. Ordered by `request_count` descending, then `last_seen_at` descending, then `id` ascending. |
+| `samples[].user_agent` | string | The original, unmodified `User-Agent` header. |
+| `samples[].request_count` | integer | Number of requests carrying that exact string. |
+| `samples[].first_seen_at` / `last_seen_at` | string | RFC 3339 timestamps of the first and most recent observation. |
+| `samples[].agent` | string | Canonical agent name produced by the current rules; `""` when no rule matches. |
+| `samples[].matched_rule_index` | integer | Index into the current `agent_ua_rules` array, **0-based**; `-1` when no rule matches. |
+| `samples[].match_kind` | string | `rule` = a normal rule matched; `prefix` = the default catch-all rule `^([^/;(\s]+)` matched, so `agent` is the first product token; `none` = no rule matched (`agent` is `""` and `matched_rule_index` is `-1`). |
+| `rule_count` | integer | Number of rules in the snapshot used for this response; `0` when the rules are not initialized. |
+| `limit` | integer | Capacity of the observation list (`2000`); once full, new `User-Agent` strings are not admitted. |
+
+Classification is recomputed on every read against the current rule snapshot and is never stored:
+saving new rules changes the next response immediately, no stored sample is rewritten, and requests
+from before the feature was enabled are not backfilled. `samples`, `rule_count` and `limit` are
+returned even for an empty list.
+
+| Status | Condition |
+|--------|-----------|
+| 200 | List returned. |
+| 401 | Not authenticated. |
+| 403 | Insufficient role, or cookie-authenticated call without `X-CSRF-Token` (`invalid csrf token`). |
+| 500 | Database error. |
+
 ### 3.8 Webhooks
 
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
