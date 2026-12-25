@@ -2802,7 +2802,7 @@ Global settings, stored as a single row.
 | `platform_currency` | string | Platform settlement currency (ISO 4217, upper case); default `CNY`. Every request's `cost_platform_nanos` is converted to this currency at accounting time and frozen there. |
 | `smtp_host` | string | SMTP host; `""` = the email channel is off (in-site notifications keep working). |
 | `smtp_port` | integer | SMTP port; required and in 1..65535 when `smtp_host` is set. |
-| `smtp_username` | string | SMTP username; `""` = no AUTH. Non-empty requires a saved password. |
+| `smtp_username` | string | SMTP username; `""` = no AUTH. When `smtp_host` is set and this is non-empty, a saved password must exist. |
 | `smtp_password_set` | bool | **Read-only output**: whether an SMTP password is saved. The password, its ciphertext and any mask are never returned. |
 | `smtp_from` | string | Sender address (`a@b` or `Display Name <a@b>`); required when `smtp_host` is set. |
 | `smtp_security` | string | Connection security: `none`, `starttls` (default) or `tls`; certificates are always verified. |
@@ -2850,7 +2850,7 @@ Partial update.
 | `platform_currency` | string | Must be a 3-letter ISO 4217 code; an empty string is rejected (there is no "unset" settlement currency). Case-insensitive, stored upper case. Changing it only affects requests accounted afterwards. |
 | `smtp_host` | string | `""` disables email. Must not contain whitespace or control characters. |
 | `smtp_port` | integer | Required and in 1..65535 when `smtp_host` is non-empty. |
-| `smtp_username` | string | Non-empty requires a saved or submitted password; otherwise `400 smtp password is required when smtp_username is set`. |
+| `smtp_username` | string | When `smtp_host` is non-empty and this is non-empty, a saved or submitted password is required; otherwise `400 smtp password is required when smtp_username is set`. With an empty `smtp_host` the username is stored without that check. |
 | `smtp_password` | string | **Write-only**: when present and non-empty it replaces the saved password (encrypted at rest); omitted or empty keeps the current one (there is no way to clear it with an empty value). Plaintext max 256 bytes (`400 smtp_password must be at most 256 bytes`). |
 | `smtp_from` | string | Required when `smtp_host` is non-empty and must parse with `net/mail.ParseAddress` to a non-empty address. |
 | `smtp_security` | string | Must be `none`, `starttls` or `tls`; validated even when `smtp_host` is empty. |
@@ -2858,6 +2858,9 @@ Partial update.
 
 SMTP fields are validated as one effective configuration (the current saved values merged with the
 submitted fields); if any check fails the whole request returns `400` and nothing is written.
+Host-dependent checks (port, sender, and the username-requires-password rule) apply only when
+`smtp_host` is non-empty; with an empty `smtp_host` only `smtp_security`, the `smtp_password`
+length limit and `public_base_url` are validated.
 `smtp_password_set` is read-only — if present in the request it is ignored. Audit records log field
 changes, with `smtp_password` always recorded as `***`/`***`.
 
@@ -2873,7 +2876,7 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; invalid SMTP configuration (security value, host/port, sender, password length/requirement, `public_base_url`). |
+| 400 | Invalid JSON; rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`). |
 | 500 | Database error. |
 
 #### POST /admin/settings/test-email

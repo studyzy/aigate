@@ -2659,7 +2659,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `platform_currency` | string | 平台结算币种（ISO 4217 大写），默认 `CNY`。每笔请求的 `cost_platform_nanos` 按记账时刻汇率折算到该币种并定死。 |
 | `smtp_host` | string | SMTP 主机；`""` = 邮件通道关闭（站内通知照常工作）。 |
 | `smtp_port` | integer | SMTP 端口；配置 `smtp_host` 时必填且在 1..65535。 |
-| `smtp_username` | string | SMTP 用户名；`""` = 不认证；非空时必须有已保存密码。 |
+| `smtp_username` | string | SMTP 用户名；`""` = 不认证；`smtp_host` 非空且用户名非空时必须有已保存密码。 |
 | `smtp_password_set` | bool | **只读输出**：是否已保存 SMTP 密码；密码、密文与掩码永不返回。 |
 | `smtp_from` | string | 发件人地址（`a@b` 或 `显示名 <a@b>`）；配置 `smtp_host` 时必填。 |
 | `smtp_security` | string | 连接加密方式：`none`、`starttls`（默认）或 `tls`；始终校验证书，不提供跳过证书校验的开关。 |
@@ -2706,7 +2706,7 @@ SMTP 字段默认 `smtp_security = "starttls"`，其余为空/`0`（因此 `smtp
 | `platform_currency` | string | 必须是 ISO 4217 三位字母；空串被拒绝（结算币种没有「未配置」态）。大小写不敏感，落库为大写。改动只影响此后记账的请求。 |
 | `smtp_host` | string | `""` 表示停用邮件通道；不得含空白或控制字符。 |
 | `smtp_port` | integer | `smtp_host` 非空时必填且在 1..65535。 |
-| `smtp_username` | string | 非空时必须有已保存或本次设置的密码，否则 `400 smtp password is required when smtp_username is set`。 |
+| `smtp_username` | string | `smtp_host` 非空时，非空用户名必须有已保存或本次设置的密码，否则 `400 smtp password is required when smtp_username is set`；`smtp_host` 为空时不校验该项。 |
 | `smtp_password` | string | **只写**：出现且非空时更新密码（落库加密）；省略或空串保持原密码（不能用空值清除）。明文最长 256 字节（`400 smtp_password must be at most 256 bytes`）。 |
 | `smtp_from` | string | `smtp_host` 非空时必填，且必须能被 `net/mail.ParseAddress` 解析出非空地址。 |
 | `smtp_security` | string | 必须为 `none`、`starttls` 或 `tls`；`smtp_host` 为空时也校验。 |
@@ -2715,6 +2715,9 @@ SMTP 字段默认 `smtp_security = "starttls"`，其余为空/`0`（因此 `smtp
 SMTP 字段按「当前已保存配置 + 本次提交字段」合并后的生效配置整体校验；任一项非法则整个请求
 返回 `400` 且不写库。`smtp_password_set` 只读，请求中出现会被忽略。审计逐字段记录变更，
 `smtp_password` 只记 `***`/`***`。
+
+依赖 `smtp_host` 的校验（端口、发件人、用户名必须有密码）只在 `smtp_host` 非空时生效；
+`smtp_host` 为空时只校验 `smtp_security`、`smtp_password` 长度上限与 `public_base_url`。
 
 ```bash
 curl -X PUT http://127.0.0.1:8080/admin/settings \
@@ -2728,7 +2731,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；SMTP 配置非法（security 取值、host/port、发件人、密码长度/缺失、`public_base_url`）。 |
+| 400 | JSON 非法；规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）。 |
 | 500 | 数据库错误。 |
 
 #### POST /admin/settings/test-email

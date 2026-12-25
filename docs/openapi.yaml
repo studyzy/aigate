@@ -9401,7 +9401,7 @@ components:
         smtp_username:
           type: string
           default: ''
-          description: SMTP 用户名；空串 = 不认证；非空时必须有已保存密码
+          description: SMTP 用户名；空串 = 不认证；`smtp_host` 非空且用户名非空时必须有已保存密码
         smtp_password_set:
           type: boolean
           readOnly: true
@@ -9464,7 +9464,7 @@ components:
           description: '`smtp_host` 非空时必须在 1..65535'
         smtp_username:
           type: string
-          description: 非空时必须已保存或本次设置 `smtp_password`，否则 400 `smtp password is required when smtp_username is set`
+          description: '`smtp_host` 非空时，非空用户名必须已保存或本次设置 `smtp_password`，否则 400 `smtp password is required when smtp_username is set`；`smtp_host` 为空时不校验该项'
         smtp_password:
           type: string
           description: |
