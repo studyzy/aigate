@@ -88,7 +88,7 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 **flag > 环境变量 > 默认值**。配置在启动阶段校验；非法取值（未知 `db-type`、非法
 `timezone`、`usage-buffer < 1`、`webhook-buffer < 1`、`webhook-delivery-retention-days` 为负、
 `response-retention-days` 为负或超过 36500、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
-429/403、`mcp-call-retention-days` 或 `agent-call-retention-days` 为负或超过 36500、`addr`/`db-dsn` 为空、主密钥格式错误）会让进程直接退出，而不是静默兜底。
+429/403、`mcp-call-retention-days` 或 `agent-call-retention-days` 或 `notification-retention-days` 为负或超过 36500、`addr`/`db-dsn` 为空、主密钥格式错误）会让进程直接退出，而不是静默兜底。
 
 | Flag | 环境变量 | 默认值 | 校验 / 说明 |
 |------|----------|--------|-------------|
@@ -118,6 +118,7 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | `mcp_tool_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | `agent_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | `guardrail_runs` 运行记录的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
+| `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | `90` | `notifications` 记录的保留天数（`0` = 永久保留）；通知服务启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 
 请求日志插件**默认关闭**；核心存储 schema 未变，启用**不需要 SQL 迁移**。实现专属配置
 （含 ES 凭据）放在 `-request-log-config-file` 指向的 JSON 里，避免凭据出现在进程命令行，
@@ -210,10 +211,32 @@ Ping 失败只产生告警。运行期 Redis 命令出错按 fail-open 处理：
 Redis（错误告警限频为每 10 秒一次）。`-redis-url` 为空时，在途、延迟与健康状态只在单实例内
 生效，与进程内限流器一致。
 
+## 邮件通知（SMTP）
+
+通知（阈值告警触发/恢复事件，以及后续接入的产生方）按收件人逐行存入 `notifications` 表。
+配置了 SMTP 时，同一条通知还会镜像发到收件人的账号邮箱；邮件投递异步且带重试，发送失败
+不影响站内通知。未配置 SMTP 时站内通知照常工作，只是不发邮件。
+
+SMTP 在管理后台 **设置 → 邮件通知** 中配置（或通过 `PUT /admin/settings`，见
+`docs/API.zh-CN.md` §3.7）。配置存于数据库 settings 行，所以修改**无需重启**即对后续邮件
+生效——每次发送都会读取最新配置。`POST /admin/settings/test-email` 会用当前已保存配置立即
+发送一封测试邮件。
+
+- 字段：`smtp_host`、`smtp_port`、`smtp_username`、`smtp_password`（只写，落库加密）、
+  `smtp_from`、`smtp_security`（`none` / `starttls` / `tls`，默认 `starttls`，始终校验证书）、
+  `public_base_url`（邮件里拼绝对链接的站点地址前缀）。
+- 保存时对「当前配置 + 本次字段」合并后的生效配置整体校验；非法值返回 `400` 且不写库。
+  `smtp_host` 为空表示停用邮件通道。
+- **SMTP 同样受 SSRF 策略约束。** SMTP 连接与其他出站请求一致走 SSRF 防护拨号。默认
+  `-allow-private-upstreams=true` 放行私网/回环 SMTP 中继；严格模式
+  （`-allow-private-upstreams=false`）下私网/回环 SMTP 主机在拨号时被拒绝：邮件记录为失败，
+  站内通知不受影响。请使用可达的公网 SMTP 中继，或对内网中继保持非严格模式。
+
 ## 密钥加密
 
-有两列存放密钥：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
-`credential_id` 引用一个）与 `webhooks.secret`。模型行本身不带密钥。两列适用同一策略。
+有三列存放密钥：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
+`credential_id` 引用一个）、`webhooks.secret` 与 `settings.smtp_password`（SMTP 密码，只写，
+接口永不回显）。模型行本身不带密钥。三列适用同一策略。
 
 | 状态 | 行为 |
 |------|------|
@@ -611,3 +634,18 @@ mysql -u... -p dbname < sql/20261225-user-access-token.sql # 删除 api_token_pr
 column/key exists` 失败，这是刻意的）。存量 `api_token_hash` 保留，已签发的 token 继续有效。
 旧二进制依赖被删除的列与唯一索引，不能运行在迁移后的 schema 上。SQLite 由 AutoMigrate 在
 启动时补齐；用更新后的 `sql/init.sql` 全新安装的实例已包含新 schema，不得执行该脚本。
+
+### 通知与 SMTP schema 升级（仅 MySQL）
+
+通知与 SMTP 设置新增 `notifications` 表，并为 `settings` 增加 7 列（`smtp_host`、`smtp_port`、
+`smtp_username`、`smtp_password`、`smtp_from`、`smtp_security`、`public_base_url`）。
+**MySQL 升级前请先执行 `sql/20261225-notifications.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + settings SMTP 列
+```
+
+脚本的 `CREATE TABLE IF NOT EXISTS` 可安全重复执行，但 `ALTER TABLE ... ADD COLUMN` 不可重复
+执行（第二次会以 `Duplicate column name` 失败，这是刻意的）。SQLite 由 AutoMigrate 在启动时
+补齐表与列；用更新后的 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本。通过管理后台
+配置的 SMTP 设置无需重启即生效（见「邮件通知（SMTP）」）。

@@ -83,6 +83,9 @@ const GuardrailsPage = lazy(() =>
 const MyKeysPage = lazy(() =>
   import("./pages/my/keys").then((m) => ({ default: m.MyKeysPage })),
 );
+const MyNotificationsPage = lazy(() =>
+  import("./pages/my/notifications").then((m) => ({ default: m.MyNotificationsPage })),
+);
 const MyUsagePage = lazy(() =>
   import("./pages/my/usage").then((m) => ({ default: m.MyUsagePage })),
 );
@@ -97,6 +100,9 @@ const MyProjectsPage = lazy(() =>
 );
 const MyProjectPage = lazy(() =>
   import("./pages/my/project").then((m) => ({ default: m.MyProjectPage })),
+);
+const QuotaRequestsPage = lazy(() =>
+  import("./pages/quota-requests").then((m) => ({ default: m.QuotaRequestsPage })),
 );
 
 // 用 Suspense 只包住页面内容，侧边栏等布局在切换时保持可见。
@@ -173,6 +179,7 @@ export const routes: RouteObject[] = [
               { path: "groups/:groupId", element: page(GroupSummaryPage) },
               { path: "projects", element: page(ProjectsPage) },
               { path: "projects/:projectId", element: page(ProjectSummaryPage) },
+              { path: "quota-requests", element: page(QuotaRequestsPage) },
               { path: "settings", element: page(SettingsPage) },
               { path: "webhooks", element: page(WebhooksPage) },
               { path: "import", element: page(ImportPage) },
@@ -192,6 +199,7 @@ export const routes: RouteObject[] = [
               { path: "projects/:projectId", element: page(MyProjectPage) },
             ],
           },
+          { path: "my/notifications", element: page(MyNotificationsPage) },
         ],
       },
     ],

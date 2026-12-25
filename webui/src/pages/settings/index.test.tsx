@@ -32,9 +32,24 @@ const baseSettings: Settings = {
   user_key_limit: 5,
   platform_currency: "CNY",
   agent_ua_rules: [],
+  smtp_host: "",
+  smtp_port: 587,
+  smtp_username: "",
+  smtp_password_set: false,
+  smtp_from: "",
+  smtp_security: "starttls",
+  public_base_url: "",
 };
 
 let storedSettings: Settings;
+let testEmailFailure: string | null = null;
+
+// expectedBody 对齐保存 payload：写接口不接受也不应回传 smtp_password_set。
+function expectedBody(overrides: Record<string, unknown> = {}) {
+  const body: Record<string, unknown> = { ...baseSettings };
+  delete body.smtp_password_set;
+  return { ...body, ...overrides };
+}
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -57,10 +72,22 @@ describe("SettingsPage", () => {
   beforeEach(() => {
     setLang("en");
     storedSettings = { ...baseSettings };
+    testEmailFailure = null;
     vi.mocked(api).mockReset();
     vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
       if (path === "/admin/settings" && init?.method === "PUT") {
-        storedSettings = JSON.parse(String(init.body)) as Settings;
+        const body = JSON.parse(String(init.body)) as Partial<Settings> & { smtp_password?: string };
+        const next: Settings & { smtp_password?: string } = {
+          ...storedSettings,
+          ...body,
+          smtp_password_set: body.smtp_password ? true : storedSettings.smtp_password_set,
+        };
+        delete next.smtp_password;
+        storedSettings = next;
+      }
+      if (path === "/admin/settings/test-email" && init?.method === "POST") {
+        if (testEmailFailure) return Promise.reject(new Error(testEmailFailure));
+        return Promise.resolve({ ok: true });
       }
       return Promise.resolve({ ...storedSettings });
     });
@@ -89,10 +116,109 @@ describe("SettingsPage", () => {
     await waitFor(() => {
       expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
         method: "PUT",
-        body: JSON.stringify({ ...baseSettings, platform_currency: "USD" }),
+        body: JSON.stringify(expectedBody({ platform_currency: "USD" })),
       });
     });
+    const put = vi.mocked(api).mock.calls.find(
+      ([path, init]) => path === "/admin/settings" && init?.method === "PUT",
+    );
+    const sent = JSON.parse(String(put?.[1]?.body)) as Record<string, unknown>;
+    expect(sent).not.toHaveProperty("smtp_password_set");
+    expect(sent).not.toHaveProperty("smtp_password");
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+  });
+
+  it("renders the email settings section and the stored-password hint", async () => {
+    storedSettings = { ...baseSettings, smtp_password_set: true };
+    renderPage();
+
+    expect(await screen.findByTestId("settings-smtp-host")).toBeTruthy();
+    expect(screen.getByTestId("settings-smtp-username")).toBeTruthy();
+    expect(screen.getByTestId("settings-smtp-from")).toBeTruthy();
+    expect(screen.getByTestId("settings-public-base-url")).toBeTruthy();
+    expect(screen.getByTestId("settings-smtp-password")).toHaveAttribute(
+      "placeholder",
+      "Leave blank to keep the current password",
+    );
+    expect(screen.getByTestId("settings-smtp-password")).toHaveValue("");
+    expect((screen.getByTestId("settings-smtp-port") as HTMLInputElement).value).toBe("587");
+    const security = screen.getByTestId("settings-smtp-security") as HTMLSelectElement;
+    expect(security.value).toBe("starttls");
+    expect([...security.options].map((option) => option.value)).toEqual(["starttls", "tls", "none"]);
+    expect(screen.getByText("Leave blank to keep the current password")).toBeTruthy();
+  });
+
+  it("does not show the stored-password hint when no password is configured", async () => {
+    renderPage();
+    await screen.findByTestId("settings-smtp-password");
+
+    expect(screen.queryByText("Leave blank to keep the current password")).toBeNull();
+  });
+
+  it("sends a typed smtp password without smtp_password_set and clears the field afterwards", async () => {
+    renderPage();
+    const password = (await screen.findByTestId("settings-smtp-password")) as HTMLInputElement;
+    const host = screen.getByTestId("settings-smtp-host") as HTMLInputElement;
+    fireEvent.change(host, { target: { value: "smtp.example.com" } });
+    fireEvent.change(password, { target: { value: "s3cret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify(
+          expectedBody({ smtp_host: "smtp.example.com", smtp_password: "s3cret" }),
+        ),
+      });
+    });
+    await waitFor(() => expect(password.value).toBe(""));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+  });
+
+  it("omits smtp_password when the password input is left blank", async () => {
+    renderPage();
+    await screen.findByTestId("settings-smtp-password");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify(expectedBody()),
+      });
+    });
+    const put = vi.mocked(api).mock.calls.find(
+      ([path, init]) => path === "/admin/settings" && init?.method === "PUT",
+    );
+    const sent = JSON.parse(String(put?.[1]?.body)) as Record<string, unknown>;
+    expect(sent).not.toHaveProperty("smtp_password");
+    expect(sent).not.toHaveProperty("smtp_password_set");
+  });
+
+  it("sends a test email to the given address and reports success", async () => {
+    renderPage();
+    const to = (await screen.findByTestId("settings-test-email-to")) as HTMLInputElement;
+    fireEvent.change(to, { target: { value: "admin@example.com" } });
+    fireEvent.click(screen.getByTestId("settings-send-test-email"));
+
+    await waitFor(() => {
+      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings/test-email", {
+        method: "POST",
+        body: JSON.stringify({ to: "admin@example.com" }),
+      });
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("Test email sent");
+  });
+
+  it("reports a failed test email", async () => {
+    testEmailFailure = "smtp is not configured";
+    renderPage();
+    const to = (await screen.findByTestId("settings-test-email-to")) as HTMLInputElement;
+    fireEvent.change(to, { target: { value: "admin@example.com" } });
+    fireEvent.click(screen.getByTestId("settings-send-test-email"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Test email failed");
+    expect(alert).toHaveTextContent("smtp is not configured");
   });
 
   it("saves user-agent rules in order", async () => {
@@ -109,10 +235,11 @@ describe("SettingsPage", () => {
     await waitFor(() => {
       expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
         method: "PUT",
-        body: JSON.stringify({
-          ...baseSettings,
-          agent_ua_rules: [{ pattern: "^a" }, { pattern: "^b", name: "bee" }],
-        }),
+        body: JSON.stringify(
+          expectedBody({
+            agent_ua_rules: [{ pattern: "^a" }, { pattern: "^b", name: "bee" }],
+          }),
+        ),
       });
     });
   });

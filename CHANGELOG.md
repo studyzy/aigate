@@ -44,10 +44,49 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
 
 ### Added
 
+- **Monthly quota increase requests.** Users and project administrators can request an extra
+  amount for the current month's monthly quota; the new `quota_requests` table stores requests
+  targeting a user or project row with the submitted unit, amount, reason, business month and
+  routed approval group. User-plane endpoints `GET/POST /api/user/quota-requests` list requests
+  together with the current-month `monthly_increase` eligibility (`eligible`, `unit`, `limit`,
+  `approved_amount`) and create a request, and `POST /api/user/quota-requests/{id}/withdraw`
+  withdraws the caller's still-pending request; `project_admin` targets a bound project with
+  `?project_id=` and `admin` may read another user's requests with `?user_id=`, while creation
+  targets the caller or that project. Admin endpoints `GET /admin/quota-requests` and
+  `POST /admin/quota-requests/{id}/approve|reject` list requests and approve or reject them with
+  an optional `note`; `admin` sees every request while `group_admin` sees only
+  requests routed to a group it currently administers (exact match, no subtree), and a request can
+  never be decided by its own requester. Approving makes the requested amount count toward the
+  target's current-month monthly quota without rewriting the stored rules, and records an audit
+  entry; previous-month pending requests report as `expired`. CLI adds
+  `aigatectl quota-requests list/approve/reject` and
+  `aigatectl self quota-requests list/create/withdraw`. WebUI adds the request/withdraw section to
+  My quota (also reused on the project detail page) and an admin "Quota requests" review page at
+  `/ui/quota-requests`, exposed to `group_admin` as well. MySQL upgrades must run
+  `sql/20261225-quota-increase-request.sql` before upgrading the binary; fresh installs from the
+  updated `sql/init.sql` already contain the new table and must not run it (SQLite picks it up at
+  startup through AutoMigrate).
 - **Provider logos in the WebUI.** Provider rows on `/ui/providers` show the brand logo of
   recognized vendors instead of the two-letter initials tile; unrecognized names keep the
   initials fallback. Four official brand SVGs (Groq, Together AI, Fireworks AI, OpenRouter)
   join the brand icon set so every built-in catalog provider resolves to an icon.
+- **Notification center and email notifications.** A new `notifications` table stores in-site
+  notifications per recipient; users read only their own through `GET /api/user/notifications`
+  (`status=all|unread`, `page`, `page_size`), mark one as read with
+  `POST /api/user/notifications/{id}/read`, and mark all as read with
+  `POST /api/user/notifications/read-all`. Threshold alert trigger/resolve events notify admins
+  through this channel. Email is an asynchronous mirror sent over SMTP: `GET/PUT /admin/settings`
+  gain `smtp_host`, `smtp_port`, `smtp_username`, `smtp_password_set` (read-only), `smtp_from`,
+  `smtp_security` (`none`/`starttls`/`tls`) and `public_base_url`, while `smtp_password` is
+  write-only and encrypted at rest. Configure SMTP in the admin console under Settings → Email
+  notifications with no restart, and verify with `POST /admin/settings/test-email`; in-site
+  notifications keep working without SMTP. SMTP connections use the outbound SSRF protection, so
+  strict mode (`-allow-private-upstreams=false`) rejects private relays.
+  `-notification-retention-days` / `AIGATE_NOTIFICATION_RETENTION_DAYS` (default 90, `0` = keep
+  forever) prunes old rows. MySQL upgrades must run `sql/20261225-notifications.sql`. CLI adds
+  `aigatectl self notifications list/read/read-all` and `aigatectl settings test-email` (150
+  commands in total); the WebUI adds the personal notification page, the header bell with an unread
+  badge, and the email-notification settings section with test email.
 - **Project admin RBAC.** A new `project_admin` role (accepted by admin user create/update and
   import role validation) lets an ordinary account manage the API keys and read the quota, usage
   and allowed models of projects it is bound to. New admin-only endpoints
@@ -64,7 +103,7 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
 - **Self-service user access token.** New user-plane endpoints `GET /api/user/token` (returns
   `{"has_token": bool}`) and `POST /api/user/token` (issues a fresh `gk-…` token and invalidates
   the previous one, returning plaintext once) let each user manage their own access token.
-  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 140
+  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 150
   commands.
 - **Group admin RBAC.** A new `group_admin` role manages its bound groups and all descendant
   groups. New endpoints: `GET/PUT /admin/user-groups/{id}/admins` (system admin only) and

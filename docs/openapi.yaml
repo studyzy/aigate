@@ -3520,6 +3520,180 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /admin/quota-requests:
+    get:
+      tags: [admin]
+      summary: 列出可见范围内的提额申请单
+      description: |
+        部门作用域接口：`admin` 可见全部申请单；`group_admin` 仅可见 `routed_group_id` 精确
+        等于其当前绑定分组的申请单（不展开子树）；其他角色 403 `insufficient role`。
+        支持按派生的业务状态过滤：`status` 取 `pending` / `approved` / `rejected` /
+        `withdrawn` / `expired`（跨月 pending 在过滤前派生为 `expired`），缺省返回全部；
+        非法值 400 `invalid status`。`platform_currency` 用于解释 `unit=cost` 的额度。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: 按派生状态过滤；缺省返回全部
+          schema:
+            type: string
+            enum: [pending, approved, rejected, withdrawn, expired]
+      responses:
+        '200':
+          description: 提额申请单列表（无申请时 `requests` 为空数组）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requests:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/QuotaRequest'
+                  platform_currency:
+                    type: string
+                    description: 平台结算币种
+                required: [requests, platform_currency]
+        '400':
+          description: 非法 `status`（`invalid status`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/quota-requests/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    post:
+      tags: [admin]
+      summary: 全额同意提额申请
+      description: |
+        部门作用域审批：`admin` 可审批任意申请，`group_admin` 仅可审批路由到其当前绑定分组的
+        申请（不在可见范围与不存在统一 404 `quota request not found`）。本人提交的申请不可
+        自审（403 `cannot decide own quota request`）。仅本月仍为 `pending` 的申请可决定：
+        状态非 pending 409 `quota request is no longer pending`；跨月 pending 409
+        `quota request expired`。请求体可选（空 body 等价无备注）：`{"note": string}`，去首尾
+        空白后 ≤ 500 rune（超长 400 `note is too long`）。同意前校验目标当前月度规则仍适用
+        且可追加该额度：目标用户不存在、规则失效或单位变化 409 `monthly quota rule changed`；
+        超出上限 409 `amount exceeds maximum allowed limit`。成功后写入审批人/备注/决定时间并
+        记一条 `update` 审计（字段 `status`、`approver_note`）；并发下已非 pending 同样 409
+        `quota request is no longer pending`。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuotaRequestNote'
+      responses:
+        '200':
+          description: 同意后的申请单（状态 `approved`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaRequest'
+        '400':
+          description: "申请 ID 非法（`invalid quota request id`）、请求体非法（`invalid json body: ...`）或备注超长（`note is too long`）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 角色不足（`insufficient role`）或本人自审（`cannot decide own quota request`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 申请不存在或不在可见范围（`quota request not found`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            申请已不可决定（`quota request is no longer pending` / `quota request expired`），
+            或月度规则已变化（`monthly quota rule changed`），或超出上限
+            （`amount exceeds maximum allowed limit`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/quota-requests/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    post:
+      tags: [admin]
+      summary: 拒绝提额申请
+      description: |
+        与 `POST /admin/quota-requests/{id}/approve` 共用可见性、自审、状态/月份与备注校验，
+        但不做月度规则适用性与上限校验。成功写入审批人/备注/决定时间与 `rejected` 状态，并
+        记一条 `update` 审计；错误文案同审批接口。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuotaRequestNote'
+      responses:
+        '200':
+          description: 拒绝后的申请单（状态 `rejected`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaRequest'
+        '400':
+          description: "申请 ID 非法（`invalid quota request id`）、请求体非法（`invalid json body: ...`）或备注超长（`note is too long`）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 角色不足（`insufficient role`）或本人自审（`cannot decide own quota request`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 申请不存在或不在可见范围（`quota request not found`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 申请已不可决定（`quota request is no longer pending` / `quota request expired`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/user-groups:
     get:
       tags: [admin]
@@ -4182,6 +4356,8 @@ paths:
         默认行（`"[]"`、`"[]"`、`site`，限流字段默认 `0`）在服务启动时创建；若
         `agent_ua_rules` 尚未初始化，此时写入 9 条初始规则（旧内置识别规则）。因此响应总是
         返回已存储的规则；`agent_ua_rules` 仅在管理员显式清空后为 `[]`。
+        SMTP 字段默认 `smtp_security = "starttls"`、其余为空/0；`smtp_password` 只写不读，
+        响应只返回 `smtp_password_set`。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4206,6 +4382,9 @@ paths:
         规则非法返回 400 且不落库。保存成功后当前实例立即生效，其他实例在 30 秒内收敛
         （若设置已保存但当前实例重载规则失败则返回 500，文案为
         `settings saved, but this instance failed to reload user-agent rules: …`）。
+        局部更新；SMTP 相关字段按「当前配置 + 本次字段」合并后的生效配置整体校验，
+        非法则 400 且不改库。`smtp_password` 只在出现且非空时更新，省略或空串保持原密码；
+        `smtp_password_set` 是只读输出，请求中出现会被忽略。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4230,6 +4409,43 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+
+  /admin/settings/test-email:
+    post:
+      tags: [admin]
+      summary: 发送测试邮件
+      description: |
+        用当前已保存的 SMTP 配置同步发送一封测试邮件（标题 `[AIGate] 测试邮件`，超时 10 秒），
+        不写 `notifications` 表、不发 webhook、不改库。请求体 JSON 非法 → 400 `invalid json body: ...`；
+        `to` 必须可被 `net/mail.ParseAddress`
+        解析，否则 400 `invalid email address`；SMTP 未配置或不完整 → 400 `smtp is not configured`；
+        发送失败 → 502 `failed to send test email`（详细错误只记服务端日志）。系统 admin 可用。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TestEmailRequest'
+      responses:
+        '200':
+          description: 已发送
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestEmailResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
 
   /admin/import:
     post:
@@ -5301,6 +5517,137 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/user/quota-requests:
+    get:
+      tags: [user]
+      summary: 列出目标的提额申请与本月可提额额度
+      description: |
+        列出目标全部提额申请单，并返回目标当前业务月的可提额资格与平台结算币种。目标解析
+        沿用 `GET /api/user/quota`：`project_admin` 用 `?project_id=` 指向已绑定项目，`admin`
+        用 `?user_id=` 指向任意用户，缺省为调用者自己。`monthly_increase.limit` 为当前月度
+        规则上限加上本月已通过提额额度（`approved_amount`）；无月度规则或规则不限时
+        `eligible=false`，此时 `unit` 为空串、`limit` 与 `approved_amount` 为 0。`requests[].status`
+        为读取时按当前业务月派生的状态（跨月 pending 报告 `expired`）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectID'
+        - $ref: '#/components/parameters/FilterUserID'
+      responses:
+        '200':
+          description: 提额申请列表与当月可提额资格（无申请时 `requests` 为空数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaRequestList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [user]
+      summary: 提交本月提额申请
+      description: |
+        为调用者本人或 `project_admin` 已绑定项目（`?project_id=`）提交本月提额申请；目标只
+        接受 `project_id`（忽略 `user_id`，不能代他人提交）。校验顺序：目标 → 请求体 → 月度
+        规则可追加（无月度规则 400 `target has no monthly quota rule`；不限 400
+        `monthly quota is unlimited`）→ `amount`（非正 400 `amount must be positive`；超上限
+        400 `amount exceeds maximum allowed limit`）→ `reason`（去首尾空白后为空 400
+        `reason is required`；超过 500 rune 400 `reason is too long`）→ 同目标同月唯一 pending
+        （重复 409 `a pending quota request already exists for this target this month`）。
+        成功返回 201 与状态 `pending` 的申请单。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectID'
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuotaRequestCreate'
+      responses:
+        '201':
+          description: 已创建的申请单（状态 `pending`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 同目标同月已有 pending 申请（`a pending quota request already exists for this target this month`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/quota-requests/{id}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    post:
+      tags: [user]
+      summary: 撤回本人的提额申请
+      description: |
+        仅原申请人可撤回本人本月仍为 `pending` 的申请单。申请不存在或非本人提交统一 404
+        `quota request not found`；状态非 pending 409 `quota request is no longer pending`；
+        跨月 pending 409 `quota request expired`；并发下已非 pending 同样 409
+        `quota request is no longer pending`。撤回不要求调用者当前仍可访问目标（项目管理员
+        失绑后仍可撤回），成功后返回状态 `withdrawn` 的申请单。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '200':
+          description: 撤回后的申请单（状态 `withdrawn`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaRequest'
+        '400':
+          description: 申请 ID 非法（`invalid quota request id`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 申请不存在或非本人提交（`quota request not found`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 申请已不可撤回（`quota request is no longer pending` / `quota request expired`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/user/usage/summary:
     get:
       tags: [user]
@@ -5636,6 +5983,99 @@ paths:
                 $ref: '#/components/schemas/UserProjectList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/notifications:
+    get:
+      tags: [user]
+      summary: 列出本人通知
+      description: |
+        只返回当前用户的通知（按 `created_at` 倒序，再按 `id` 倒序，新在前）。`status` 缺省 `all`，仅接受 `all`/`unread`，
+        其他值 400 `invalid status`；`total` 按 `status` 过滤，`unread_count` 始终为本人未读总数。
+        分页沿用 `page` / `page_size`（缺省 1 / 50，`page_size` 上限 500；非法值 400）。
+        调用者始终以认证身份生效，不接受 `user_id` / `project_id` 查询参数；响应不回显 `email_status` /
+        `email_error` 或 `user_id`。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: 过滤状态；缺省 `all`
+          schema:
+            type: string
+            enum: [all, unread]
+            default: all
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 通知分页（无通知时 `notifications` 为空数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/notifications/read-all:
+    post:
+      tags: [user]
+      summary: 标记本人全部通知为已读
+      description: |
+        把当前用户全部未读通知置为已读并返回受影响行数；无未读时 `updated` 为 `0`。
+        不写审计。Cookie 会话认证调用须携带 `X-CSRF-Token`。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 已读数量
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationReadAllResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/notifications/{id}/read:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    post:
+      tags: [user]
+      summary: 标记单条通知为已读
+      description: |
+        把本人的一条通知标记为已读；重复调用幂等，返回已读的原通知。非本人或不存在统一
+        404 `notification not found`，不泄露存在性；路径 id 非法 400 `invalid notification id`。
+        不写审计。Cookie 会话认证调用须携带 `X-CSRF-Token`。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 已读的通知
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notification'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -6120,6 +6560,7 @@ components:
         数据面：无法连接上游。`message` 为 `failed to connect to LLM backend`（细节只记服务端日志，
         不回显），或 Responses 入口的 `invalid upstream response`（上游响应无法解析）。
         Agent 管理面：上游卡片发现/刷新失败（`message` 为发现错误原因）。
+        管理面测试邮件：发送失败（`message` 为 `failed to send test email`，细节只记服务端日志）。
       content:
         application/json:
           schema:
@@ -9289,7 +9730,38 @@ components:
           description: |
             有序 User-Agent 规范化规则（数组顺序即匹配优先级）。服务启动时若列尚未初始化会写入
             9 条初始规则（旧内置识别规则）；`[]` 表示显式清空，重启不会重新写入。
-      required: [default_token_quota_rules, global_token_quota_rules, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules]
+        smtp_host:
+          type: string
+          default: ''
+          description: SMTP 主机；空串 = 邮件通道关闭（站内通知照常工作）
+        smtp_port:
+          type: integer
+          default: 0
+          description: SMTP 端口；配置 `smtp_host` 时必填且须在 1..65535
+        smtp_username:
+          type: string
+          default: ''
+          description: SMTP 用户名；空串 = 不认证；`smtp_host` 非空且用户名非空时必须有已保存密码
+        smtp_password_set:
+          type: boolean
+          readOnly: true
+          description: 是否已设置 SMTP 密码（只读输出；密码/密文/掩码永不返回）
+        smtp_from:
+          type: string
+          default: ''
+          description: 发件人地址（`a@b` 或 `显示名 <a@b>`）；配置 `smtp_host` 时必填
+        smtp_security:
+          type: string
+          enum: [none, starttls, tls]
+          default: starttls
+          description: 连接加密方式；`starttls` 为默认并校验证书，不提供跳过证书校验的开关
+        public_base_url:
+          type: string
+          default: ''
+          description: |
+            站点访问地址前缀（邮件里拼绝对链接用），如 `https://aigate.example.com/ui`。
+            空串允许；非空须为绝对 http(s) URL 且不带查询/片段，尾部 `/` 保存时去掉
+      required: [default_token_quota_rules, global_token_quota_rules, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url]
 
     SettingsUpdateRequest:
       type: object
@@ -9332,6 +9804,45 @@ components:
             可选。省略保持不变；`[]` 清空；数组整体替换并保留顺序。未知字段、非法正则、
             空 `pattern`、捕获组数量不符、非规范固定名均返回 400 且不落库。保存成功后当前
             实例立即生效，其他实例在 30 秒内收敛。
+        smtp_host:
+          type: string
+          description: 空串表示停用邮件通道；保存时先去首尾空白，内部含空白/控制字符则拒绝
+        smtp_port:
+          type: integer
+          description: '`smtp_host` 非空时必须在 1..65535'
+        smtp_username:
+          type: string
+          description: '`smtp_host` 非空时，非空用户名必须已保存或本次设置 `smtp_password`，否则 400 `smtp password is required when smtp_username is set`；`smtp_host` 为空时不校验该项'
+        smtp_password:
+          type: string
+          description: |
+            只写：出现且非空时更新（写时用 `crypto.Seal` 加密），省略或空串保持原密码（不能用空值清除）。
+            明文长度最长 256 字节
+        smtp_from:
+          type: string
+          description: '`smtp_host` 非空时必须能被 `net/mail.ParseAddress` 解析且地址非空'
+        smtp_security:
+          type: string
+          enum: [none, starttls, tls]
+          description: 必须为 `none` / `starttls` / `tls`
+        public_base_url:
+          type: string
+          description: 空串允许；非空须为绝对 http(s) URL 且带主机名、不含查询/片段
+
+    TestEmailRequest:
+      type: object
+      properties:
+        to:
+          type: string
+          description: 收件人地址，必须可被 `net/mail.ParseAddress` 解析
+      required: [to]
+
+    TestEmailResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+      required: [ok]
 
     # ------------------------------------------------------------------
     # 用量
@@ -10973,6 +11484,63 @@ components:
             $ref: '#/components/schemas/UserProject'
       required: [projects]
 
+    Notification:
+      type: object
+      description: 站内通知的对外表示；不回显邮件状态（`email_status`/`email_error`）与归属用户。
+      properties:
+        id:
+          type: integer
+          format: uint
+        type:
+          type: string
+          description: 通知类型，与事件类型同形（如 `alert.triggered`、`alert.resolved`、`quota_request.submitted`）
+        title:
+          type: string
+        body:
+          type: string
+        link:
+          type: string
+          description: 站内相对路径；`""` 表示无跳转
+        read_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 已读时间；未读为 `null`
+        created_at:
+          type: string
+          format: date-time
+      required: [id, type, title, body, link, read_at, created_at]
+
+    NotificationList:
+      type: object
+      properties:
+        notifications:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+        total:
+          type: integer
+          format: int64
+          description: 按 `status` 过滤后的总数
+        unread_count:
+          type: integer
+          format: int64
+          description: 本人未读总数，与 `status` 过滤无关
+        page:
+          type: integer
+        page_size:
+          type: integer
+      required: [notifications, total, unread_count, page, page_size]
+
+    NotificationReadAllResult:
+      type: object
+      properties:
+        updated:
+          type: integer
+          format: int64
+          description: 本次置为已读的通知数量
+      required: [updated]
+
     RuleUsage:
       type: object
       properties:
@@ -11035,6 +11603,135 @@ components:
           items:
             $ref: '#/components/schemas/RuleUsage'
       required: [group_id, usages]
+
+    QuotaRequest:
+      type: object
+      description: |
+        提额申请单的对外表示（管理面审批与用户面申请共用）。`target_type` 取目标行的 `type`
+        （`user` / `project`）；目标行已删除时 `target_type` 与 `target_name` 均为空串，
+        其它被引用的用户或分组已删除时名称回退为空串、ID 保留；
+        `status` 为读取时按当前业务月派生的状态：跨月且仍为 `pending` 时报告 `expired`。
+      properties:
+        id:
+          type: integer
+          format: uint
+        target_user_id:
+          type: integer
+          format: uint
+          description: 目标用户或项目行的 ID
+        target_type:
+          type: string
+          description: 目标类型（`user` / `project`）；目标行已删除时为空串
+          example: user
+        target_name:
+          type: string
+          description: 目标名称（项目时取项目名称）；目标行已删除时为空串
+        requester_user_id:
+          type: integer
+          format: uint
+        requester_name:
+          type: string
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          description: 申请所属业务月
+          example: "2026-12"
+        unit:
+          type: string
+          enum: [token, cost]
+          description: 与当前月度规则一致的计量单位
+        amount:
+          type: integer
+          format: int64
+          description: 追加额度（`unit=cost` 时为结算币种整单位）
+        reason:
+          type: string
+          description: 申请原因（最多 500 rune）
+        status:
+          type: string
+          enum: [pending, approved, rejected, withdrawn, expired]
+        routed_group_id:
+          type: integer
+          format: uint
+          description: 路由到的审批分组（`0` 表示站点管理员）
+        routed_group_name:
+          type: string
+        approver_user_id:
+          type: integer
+          format: uint
+          description: 审批人；未决定时为 0
+        approver_name:
+          type: string
+        approver_note:
+          type: string
+          description: 审批备注（最多 500 rune）；未决定或未填写时为空串
+        created_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 审批/拒绝时间；未决定时为 null
+      required: [id, target_user_id, target_type, target_name, requester_user_id, requester_name, month, unit, amount, reason, status, routed_group_id, routed_group_name, approver_user_id, approver_name, approver_note, created_at, decided_at]
+
+    MonthlyIncrease:
+      type: object
+      description: |
+        目标当前业务月的可提额资格；`eligible=false` 时 `unit` 为空串、`limit` 与
+        `approved_amount` 为 0。
+      properties:
+        eligible:
+          type: boolean
+          description: 当前月度规则是否存在且可追加（无月度规则或不限时为 false）
+        unit:
+          type: string
+          enum: ["", token, cost]
+          description: 月度规则的计量单位；`eligible=false` 时为空串
+        limit:
+          type: integer
+          description: 当前月度上限（基础规则上限 + 本月已通过提额额度）；`eligible=false` 时为 0
+        approved_amount:
+          type: integer
+          format: int64
+          description: 本月已通过的提额额度合计；`eligible=false` 时为 0
+      required: [eligible, unit, limit, approved_amount]
+
+    QuotaRequestList:
+      type: object
+      description: 用户面提额申请列表响应。
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuotaRequest'
+        monthly_increase:
+          $ref: '#/components/schemas/MonthlyIncrease'
+        platform_currency:
+          type: string
+          description: 平台结算币种
+      required: [requests, monthly_increase, platform_currency]
+
+    QuotaRequestCreate:
+      type: object
+      description: 提交提额申请的请求体；`amount` 只接受 JSON 整数。
+      properties:
+        amount:
+          type: integer
+          format: int64
+          description: 本月追加额度，必须为正整数且不超过当前可追加上限
+        reason:
+          type: string
+          description: 申请原因；去首尾空白后必填且 ≤ 500 rune
+      required: [amount, reason]
+
+    QuotaRequestNote:
+      type: object
+      description: 审批（approve/reject）的可选请求体；空 body 等价无备注。
+      properties:
+        note:
+          type: string
+          description: 审批备注；去首尾空白后 ≤ 500 rune
 
     BudgetUsageOverview:
       type: object

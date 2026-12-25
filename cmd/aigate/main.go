@@ -47,6 +47,7 @@ import (
 	"aigate/internal/mcp"
 	"aigate/internal/metrics"
 	"aigate/internal/model"
+	"aigate/internal/notify"
 	"aigate/internal/provider"
 	"aigate/internal/proxy"
 	"aigate/internal/ratelimit"
@@ -216,6 +217,19 @@ func run() error {
 	dispatcher.Start()
 	event.SetDefault(dispatcher)
 
+	// 通知服务：站内通知落库与邮件异步投递（保留期 <= 0 表示不清理历史通知）。
+	// 须在告警评估器启动前装配为默认实例，否则启动首轮告警不会产生通知。
+	notifySvc := notify.NewService(store, time.Duration(cfg.NotificationRetentionDays)*24*time.Hour)
+	notifySvc.Start()
+	notify.SetDefault(notifySvc)
+	// 启动日志只报告邮件是否可用；读取失败按未配置处理，绝不打印 SMTP 密码。
+	smtpCfg, err := store.GetSMTPSettings(context.Background())
+	if err != nil {
+		slog.Warn("notification smtp settings unavailable; treating email as unconfigured", "error", err)
+		smtpCfg = nil
+	}
+	slog.Info("notification email state", "smtp_configured", notify.SMTPConfigured(smtpCfg))
+
 	// 请求日志插件：装载原始配置（可能含 ES 凭据，绝不打印）、按名选择实现、启动异步写入器。
 	// none 与其它实现走同一条 Open 路径；未知实现名由 Open 附上可用实现清单后拒绝启动。
 	raw, err := requestlog.LoadRawConfig(cfg.RequestLogConfig, cfg.RequestLogConfigFile)
@@ -296,6 +310,8 @@ func run() error {
 		agg = metrics.NewAggregator(redisClient, instance)
 	}
 	eval := metrics.NewEvaluator(metricsCollector, rules, agg, instance)
+	// 告警事件转成站内通知与邮件：必须在 Start 前装配。
+	eval.SetAlertNotifier(notifySvc)
 	metricsCollector.SetRequestHook(eval.OnRequest)
 	usage.SetObserver(metricsCollector)
 	proxyHandler.SetMetricsObserver(metricsCollector)
@@ -449,7 +465,8 @@ func run() error {
 	}
 
 	// 优雅停机：停新请求 → 关闭 MCP 下游会话并排空审计队列 → 排空请求日志与回调事件 →
-	// 停告警评估循环 → 卸载事件投递器 → 排空护栏运行记录、用量与事件队列（共用同一 10s 停机预算）→ 退出。
+	// 停告警评估循环 → 卸载事件投递器 → 卸载通知服务并等待邮件 worker 退出 →
+	// 排空护栏运行记录、用量与事件队列（共用同一 10s 停机预算）→ 退出。
 	slog.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -473,6 +490,9 @@ func run() error {
 	// 评估循环停止后才能卸载事件投递器，否则最后一轮 alert 事件会落到 no-op 出口。
 	eval.Stop(shutdownCtx)
 	event.SetDefault(nil)
+	// 卸载通知默认实例并等待邮件 worker 退出（共用同一 10s 停机预算，先于 store 关闭）。
+	notify.SetDefault(nil)
+	notifySvc.Stop(shutdownCtx)
 	// 共用同一 10s 预算，且排在 srv.Shutdown 排空数据面 handler 之后：
 	// 先排空 logging_only 队列，再停引擎运行记录写入器（顺序见 stopGuardrail）。
 	stopGuardrail(shutdownCtx, eng)

@@ -69,6 +69,7 @@ describe("titleKeyForPath", () => {
     ["/projects", "nav.projects"],
     ["/projects/p-1", "nav.projects"],
     ["/groups", "nav.groups"],
+    ["/quota-requests", "nav.quotaRequests"],
     ["/guardrails", "nav.guardrails"],
     ["/billing-calendar", "nav.billingCalendar"],
     ["/currency-rates", "nav.currencyRates"],
@@ -79,6 +80,7 @@ describe("titleKeyForPath", () => {
     ["/my/keys", "nav.myKeys"],
     ["/my/usage", "nav.myUsage"],
     ["/my/quota", "nav.myQuota"],
+    ["/my/notifications", "nav.myNotifications"],
     ["/my/profile", "nav.myProfile"],
     ["/my/projects", "nav.myProjects"],
     ["/my/projects/p-1", "nav.myProjects"],
@@ -155,6 +157,12 @@ describe("document title", () => {
     act(() => setLang("zh-CN"));
     expect(document.title).toBe(translate("zh-CN", "app.name"));
     unknown.unmount();
+  });
+
+  it("uses the notifications title for the notifications page", () => {
+    const view = renderAppLayout("/my/notifications");
+    expect(document.title).toBe(expectedTitle("en", "nav.myNotifications"));
+    view.unmount();
   });
 
   it("resets to the app name when leaving the layout and on the login route", () => {

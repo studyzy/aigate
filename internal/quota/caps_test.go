@@ -40,7 +40,7 @@ func TestResolveUserRulesIncludesMemberCap(t *testing.T) {
 		g := mustCreateGroupUnder(t, store, "g", "[]", "", 0)
 		mustSetGroupCaps(t, store, g, `[{"mode":"day","limit":10}]`, "")
 
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, g.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, g.ID, localTime(t, "2026-04-03 14:00:00"))
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -59,7 +59,7 @@ func TestResolveUserRulesIncludesMemberCap(t *testing.T) {
 		child := mustCreateGroupUnder(t, store, "child", "", "", root.ID)
 		mustSetGroupCaps(t, store, child, `[{"mode":"month","limit":9}]`, "")
 
-		rules, err := quota.ResolveUserRules(testCtx(), store, u.ID, child.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, u.ID, child.ID, localTime(t, "2026-04-03 14:00:00"))
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -73,7 +73,7 @@ func TestResolveUserRulesIncludesMemberCap(t *testing.T) {
 		g := mustCreateGroupUnder(t, store, "g", `[{"mode":"day","limit":20}]`, "", 0)
 		mustSetGroupCaps(t, store, g, "not-json", "")
 
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, g.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, g.ID, localTime(t, "2026-04-03 14:00:00"))
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -86,7 +86,7 @@ func TestResolveUserRulesIncludesMemberCap(t *testing.T) {
 		g := mustCreateGroupUnder(t, store, "g", "[]", "", 0)
 		mustSetGroupCaps(t, store, g, `{"bad"`, "")
 
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, g.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, g.ID, localTime(t, "2026-04-03 14:00:00"))
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -105,7 +105,7 @@ func TestResolveUserRulesIncludesMemberCap(t *testing.T) {
 			t.Fatalf("delete group: %v", err)
 		}
 
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, g.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, g.ID, localTime(t, "2026-04-03 14:00:00"))
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}

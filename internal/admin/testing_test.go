@@ -310,6 +310,13 @@ type settingsResp struct {
 	GlobalTPMLimit            int            `json:"global_tpm_limit"`
 	GlobalMaxParallelRequests int            `json:"global_max_parallel_requests"`
 	AgentUARules              []agentua.Rule `json:"agent_ua_rules"`
+	SMTPHost                  string         `json:"smtp_host"`
+	SMTPPort                  int            `json:"smtp_port"`
+	SMTPUsername              string         `json:"smtp_username"`
+	SMTPPasswordSet           bool           `json:"smtp_password_set"`
+	SMTPFrom                  string         `json:"smtp_from"`
+	SMTPSecurity              string         `json:"smtp_security"`
+	PublicBaseURL             string         `json:"public_base_url"`
 }
 
 type groupResp struct {

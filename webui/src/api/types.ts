@@ -548,6 +548,14 @@ export interface Settings {
   platform_currency: string;
   /** User-Agent 规范化规则，顺序即优先级。 */
   agent_ua_rules: AgentUARule[];
+  /** SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。 */
+  smtp_host: string;
+  smtp_port: number;
+  smtp_username: string;
+  smtp_password_set: boolean;
+  smtp_from: string;
+  smtp_security: string;
+  public_base_url: string;
 }
 
 export interface Webhook {
@@ -760,6 +768,52 @@ export interface QuotaRuleUsage {
 export interface QuotaUsageResponse {
   user_id: ID;
   usages: QuotaRuleUsage[];
+}
+
+/** QuotaRequestStatus 是提额申请单的派生状态：跨月未审批的 pending 会呈现为 expired。 */
+export type QuotaRequestStatus = "pending" | "approved" | "rejected" | "withdrawn" | "expired";
+
+/** QuotaRequest 是一个月内为某个用户或项目追加月度配额的申请单。 */
+export interface QuotaRequest {
+  id: ID;
+  target_user_id: ID;
+  target_type: string;
+  target_name: string;
+  requester_user_id: ID;
+  requester_name: string;
+  month: string;
+  unit: QuotaUnit;
+  amount: number;
+  reason: string;
+  status: QuotaRequestStatus;
+  routed_group_id: ID;
+  routed_group_name: string;
+  approver_user_id: ID;
+  approver_name: string;
+  approver_note: string;
+  created_at: string;
+  decided_at: string | null;
+}
+
+/** MonthlyIncrease 是目标当前业务月可追加月度配额的资格与已批准金额。 */
+export interface MonthlyIncrease {
+  eligible: boolean;
+  unit: QuotaUnit;
+  limit: number;
+  approved_amount: number;
+}
+
+/** QuotaRequestListResponse 对齐 GET /api/user/quota-requests。 */
+export interface QuotaRequestListResponse {
+  requests: QuotaRequest[];
+  monthly_increase: MonthlyIncrease;
+  platform_currency: string;
+}
+
+/** AdminQuotaRequestListResponse 对齐 GET /admin/quota-requests。 */
+export interface AdminQuotaRequestListResponse {
+  requests: QuotaRequest[];
+  platform_currency: string;
 }
 
 /** 分组共享配额的实时规则用量。 */
@@ -1100,4 +1154,24 @@ export interface AgentDiscoverResponse {
   public_card: AgentCard;
   jsonrpc_url: string;
   protocol_version: string;
+}
+
+/** 站内通知列表项：read_at 为空表示未读；邮件通道状态不对外返回。 */
+export interface NotificationItem {
+  id: number;
+  type: string;
+  title: string;
+  body: string;
+  link: string;
+  read_at: string | null;
+  created_at: string;
+}
+
+/** 通知列表响应：total 按 status 过滤，unread_count 为本人未读总数。 */
+export interface NotificationList {
+  notifications: NotificationItem[];
+  total: number;
+  unread_count: number;
+  page: number;
+  page_size: number;
 }
