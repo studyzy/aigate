@@ -160,20 +160,19 @@ export function PeakHoursEditor({ value, onChange }: { value: string; onChange: 
             </Field>
             <div className="flex items-end">
               <Button
-                variant="ghost"
-                className="text-red-600"
+                variant="danger-ghost"
                 onClick={() => commit({ ...schedule, windows: schedule.windows.filter((_, i) => i !== index) })}
               >
                 {t("common.delete")}
               </Button>
             </div>
           </div>
-          {wrapsMidnight(window) ? <p className="text-xs text-amber-600">{t("peak.crossMidnight")}</p> : null}
+          {wrapsMidnight(window) ? <p className="text-xs text-amber-700">{t("peak.crossMidnight")}</p> : null}
         </div>
       ))}
 
-      {needsTimezone ? <p className="text-xs text-red-600">{t("peak.timezoneRequired")}</p> : null}
-      {emptyWindow ? <p className="text-xs text-red-600">{t("peak.daysRequired")}</p> : null}
+      {needsTimezone ? <p className="text-xs text-red-600 dark:text-red-400">{t("peak.timezoneRequired")}</p> : null}
+      {emptyWindow ? <p className="text-xs text-red-600 dark:text-red-400">{t("peak.daysRequired")}</p> : null}
 
       <Button variant="secondary" onClick={addWindow}>
         {t("peak.addWindow")}

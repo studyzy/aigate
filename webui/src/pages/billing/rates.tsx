@@ -96,7 +96,7 @@ export function CurrencyRatePage() {
       </div>
 
       {sameCurrency ? (
-        <p className="text-sm text-amber-600">{t("rates.sameCurrency")}</p>
+        <p className="text-sm text-amber-700">{t("rates.sameCurrency")}</p>
       ) : query.isError ? (
         <QueryError error={query.error} onRetry={() => void query.refetch()} />
       ) : query.isLoading ? (
@@ -108,10 +108,10 @@ export function CurrencyRatePage() {
           <table className="w-full text-sm">
             <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
               <tr>
-                <th className="px-4 py-2.5 text-left">{t("rates.pair")}</th>
-                <th className="px-4 py-2.5 text-left">{t("rates.rate")}</th>
-                <th className="px-4 py-2.5 text-left">{t("rates.effectiveAt")}</th>
-                <th className="px-4 py-2.5 text-right">{t("common.actions")}</th>
+                <th scope="col" className="px-4 py-2.5 text-left">{t("rates.pair")}</th>
+                <th scope="col" className="px-4 py-2.5 text-left">{t("rates.rate")}</th>
+                <th scope="col" className="px-4 py-2.5 text-left">{t("rates.effectiveAt")}</th>
+                <th scope="col" className="px-4 py-2.5 text-right">{t("common.actions")}</th>
               </tr>
             </thead>
             <tbody data-testid="rate-list">
@@ -125,7 +125,7 @@ export function CurrencyRatePage() {
                   </td>
                   <td className="px-4 py-2.5 text-xs text-slate-600">{formatDateTime(rate.effective_at)}</td>
                   <td className="px-4 py-2.5 text-right">
-                    <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(rate)} disabled={busy}>
+                    <Button variant="danger-ghost" onClick={() => setDeleting(rate)} disabled={busy}>
                       {t("common.delete")}
                     </Button>
                   </td>

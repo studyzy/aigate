@@ -130,7 +130,7 @@ export function SidebarNavLinks({
       {groups ? (
         groups.map((group) => (
           <div key={group.title} className="mb-1 last:mb-0">
-            <div className="px-3 pb-1.5 pt-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400 first:pt-1">
+            <div className="px-3 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 first:pt-1">
               {t(group.title)}
             </div>
             {group.items.map((item) => (
@@ -285,13 +285,13 @@ export function AppLayout() {
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-line bg-surface/90 px-4 backdrop-blur sm:px-6">
+        <header className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/90 px-2 backdrop-blur sm:gap-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-1">
             <button
               type="button"
               aria-label={t("nav.menu")}
               aria-expanded={mobileOpen}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 md:hidden"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 sm:h-9 sm:w-9 md:hidden"
               onClick={() => setMobileOpen(true)}
             >
               <HamburgerIcon />
@@ -304,24 +304,18 @@ export function AppLayout() {
             >
               <PanelIcon />
             </button>
-            <div className="ml-2 hidden min-w-0 items-center gap-2 sm:flex">
-              <span className="hidden text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400 lg:inline">
-                {t("app.name")}
-              </span>
-              <span className="hidden text-slate-300 lg:inline" aria-hidden="true">
-                /
-              </span>
+            <div className="ml-2 hidden min-w-0 items-center sm:flex">
               <span className="truncate text-sm font-medium text-slate-700">{pageLabel}</span>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-3">
             <LangSwitch />
             <span className="hidden h-5 w-px bg-line lg:block" aria-hidden="true" />
             <ThemeSwitch />
             <span className="hidden h-5 w-px bg-line lg:block" aria-hidden="true" />
             <button
               type="button"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg px-2 text-sm text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 sm:h-8 sm:px-2.5"
               onClick={() => void signOut()}
             >
               <svg viewBox="0 0 20 20" aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">

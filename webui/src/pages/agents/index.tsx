@@ -65,7 +65,7 @@ export function AgentsPage() {
           <Button variant="ghost" onClick={() => refresh.mutate(a.id)} disabled={refresh.isPending}>
             {t("agent.refreshCard")}
           </Button>
-          <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(a)}>
+          <Button variant="danger-ghost" onClick={() => setDeleting(a)}>
             {t("common.delete")}
           </Button>
         </div>

@@ -47,7 +47,7 @@ export function UsersPage() {
       key: "username",
       header: t("user.username"),
       render: (u) => (
-        <Link className="font-medium text-blue-600 hover:underline" to={"/users/" + u.id}>
+        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/users/" + u.id}>
           {u.username}
         </Link>
       ),
@@ -81,8 +81,7 @@ export function UsersPage() {
           </Button>
           {isAdmin ? (
             <Button
-              variant="ghost"
-              className="text-red-600"
+              variant="danger-ghost"
               onClick={() => setDeleting(u)}
               disabled={u.id === lastEnabledAdminId}
               title={u.id === lastEnabledAdminId ? t("user.lastAdminHint") : undefined}

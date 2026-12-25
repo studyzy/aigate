@@ -1,5 +1,5 @@
 import { usePrefetchQuery, useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useSearchParams } from "react-router-dom";
 
@@ -28,6 +28,12 @@ const TAB_KEYS: Record<UsageTab, MessageKey> = {
 const CHART_GRID = { stroke: "#e2e8f0", style: { stroke: "rgb(var(--chart-grid))" } };
 const CHART_AXIS_TICK = { fill: "#64748b", style: { fill: "rgb(var(--slate-500))" } };
 const CHART_LINE = { stroke: "#2563eb", style: { stroke: "rgb(var(--chart-requests))" } };
+const CHART_TOOLTIP_STYLE: CSSProperties = {
+  backgroundColor: "rgb(var(--surface))",
+  borderColor: "rgb(var(--line))",
+  color: "rgb(var(--slate-700))",
+};
+const CHART_TOOLTIP_LABEL_STYLE: CSSProperties = { color: "rgb(var(--slate-500))" };
 
 function rateText(rate: number | null): string {
   if (rate === null) return "—";
@@ -230,7 +236,7 @@ export function UsageSection({
           </div>
         </div>
         {rangeInvalid ? (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {t("user.summary.rangeInvalid")}
           </p>
         ) : null}
@@ -265,7 +271,7 @@ export function UsageSection({
                       aria-pressed={metric === key}
                       className={
                         "rounded-md px-2 py-1 text-xs font-medium " +
-                        (metric === key ? "bg-blue-600 text-white" : "bg-surface-raised text-slate-600")
+                        (metric === key ? "bg-blue-600 text-[rgb(var(--c-on-accent))]" : "bg-surface-raised text-slate-600")
                       }
                       onClick={() => setMetric(key)}
                     >
@@ -283,13 +289,18 @@ export function UsageSection({
               {chartRows.length === 0 ? (
                 <p className="text-sm text-slate-500">{t("user.summary.empty")}</p>
               ) : (
-                <div className="h-64" data-testid="summary-chart">
+                <div
+                  className="h-64"
+                  data-testid="summary-chart"
+                  role="img"
+                  aria-label={t("user.summary.trend")}
+                >
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartRows}>
                       <CartesianGrid strokeDasharray="3 3" {...CHART_GRID} />
                       <XAxis dataKey="date" fontSize={12} tick={CHART_AXIS_TICK} />
                       <YAxis fontSize={12} tick={CHART_AXIS_TICK} />
-                      <Tooltip />
+                      <Tooltip contentStyle={CHART_TOOLTIP_STYLE} labelStyle={CHART_TOOLTIP_LABEL_STYLE} />
                       <Line type="monotone" dataKey={metric} dot={false} {...CHART_LINE} />
                     </LineChart>
                   </ResponsiveContainer>

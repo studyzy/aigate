@@ -106,7 +106,7 @@ function ProjectNotFound() {
     <section className="space-y-4">
       <PageHeader title={t("myProject.notFound")} />
       <p className="text-sm text-slate-600">{t("myProject.notFoundHint")}</p>
-      <Link className="text-sm font-medium text-blue-600 hover:underline" to="/my/projects">
+      <Link className="text-sm font-medium text-blue-600 dark:text-blue-300 hover:underline" to="/my/projects">
         ← {t("myProject.back")}
       </Link>
     </section>

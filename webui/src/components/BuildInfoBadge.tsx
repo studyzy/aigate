@@ -4,9 +4,6 @@ import type { BuildInfo } from "@/api/types";
 import { useI18n } from "@/i18n";
 
 /** 构建信息展示在侧栏底部：版本号常显，commit/构建时间等细节走 title 悬浮提示。 */
-function shortCommit(commit: string): string {
-  return /^[0-9a-f]{7,}$/i.test(commit) ? commit.slice(0, 7) : commit;
-}
 
 export function BuildInfoBadge() {
   const { t } = useI18n();
@@ -49,8 +46,12 @@ export function BuildInfoBadge() {
         <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
       </span>
       <span className="truncate text-xs font-medium text-slate-600">{value(info.version)}</span>
-      {info.commit !== "unknown" ? <span className="truncate text-xs text-slate-400">{shortCommit(info.commit)}</span> : null}
-      {info.dirty ? <span className="ml-1 text-amber-600">*</span> : null}
+      {info.dirty ? (
+        <>
+          <span className="ml-1 shrink-0 text-amber-700" aria-hidden="true">*</span>
+          <span className="sr-only">{t("version.dirty")}</span>
+        </>
+      ) : null}
     </div>
   );
 }

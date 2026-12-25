@@ -141,11 +141,12 @@ export function LogsTab({
             <EmptyLogs />
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
+              {/* 列多时横向滚动是预期行为；单元格不换行，数据行固定为单行高度。 */}
               <table className="min-w-full divide-y divide-line text-sm">
                 <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
                   <tr>
                     {columns.map((c) => (
-                      <th key={c.key} scope="col" className={"px-4 py-2.5 " + (c.className ?? "")}>
+                      <th key={c.key} scope="col" className={"whitespace-nowrap px-4 py-2.5 " + (c.className ?? "")}>
                         {c.header}
                       </th>
                     ))}
@@ -231,7 +232,7 @@ function FragmentLogRow({
     <>
       <tr onClick={onToggle}>
         {columns.map((c, index) => (
-          <td key={c.key} className={"px-4 py-2.5 align-middle " + (c.className ?? "")}>
+          <td key={c.key} className={"h-10 whitespace-nowrap px-4 py-2.5 align-middle " + (c.className ?? "")}>
             {index === 0 ? (
               <button
                 type="button"

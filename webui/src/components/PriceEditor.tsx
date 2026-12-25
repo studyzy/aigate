@@ -373,7 +373,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
             </label>
             <p className="text-xs text-slate-500">{t("price.enablePeakPricingHint")}</p>
             {peakEnabled ? null : (
-              <p className="text-xs text-amber-600" data-testid="price-peak-disabled-hint">
+              <p className="text-xs text-amber-700" data-testid="price-peak-disabled-hint">
                 {t("price.peakDisabledRatesHint")}
               </p>
             )}
@@ -428,8 +428,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                             {t("price.correct")}
                           </Button>
                           <Button
-                            variant="ghost"
-                            className="text-red-600"
+                            variant="danger-ghost"
                             onClick={() => setDeleting(price)}
                             disabled={busy || blocked || editingPrice !== null}
                             title={blocked ? t("price.deleteBlocked") : undefined}

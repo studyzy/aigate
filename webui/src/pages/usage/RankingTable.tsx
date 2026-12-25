@@ -327,7 +327,7 @@ function FragmentRow({
           {canViewLogs ? (
             <button
               type="button"
-              className="ml-2 text-xs font-medium text-blue-600 underline hover:text-blue-700"
+              className="ml-2 text-xs font-medium text-blue-600 dark:text-blue-300 underline hover:text-blue-700"
               onClick={onViewLogs}
             >
               {viewLogsLabel}

@@ -83,7 +83,7 @@ export function QuotaRuleEditor({
               />
             </Field>
             <div className="flex items-end">
-              <Button variant="ghost" className="text-red-600" onClick={() => commit(rules.filter((_, i) => i !== index))}>
+              <Button variant="danger-ghost" onClick={() => commit(rules.filter((_, i) => i !== index))}>
                 {t("common.delete")}
               </Button>
             </div>

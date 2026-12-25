@@ -233,8 +233,7 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
                 }
               />
               <Button
-                variant="ghost"
-                className="text-red-600"
+                variant="danger-ghost"
                 onClick={() => setForm((f) => ({ ...f, headers: f.headers.filter((_, i) => i !== index) }))}
               >
                 ×

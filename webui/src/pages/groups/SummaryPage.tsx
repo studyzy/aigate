@@ -105,7 +105,7 @@ export function GroupSummaryPage(): JSX.Element {
       <PageHeader
         title={group.name}
         actions={
-          <Link className="text-sm font-medium text-blue-600 hover:underline" to="/groups">
+          <Link className="text-sm font-medium text-blue-600 dark:text-blue-300 hover:underline" to="/groups">
             ← {t("group.summary.back")}
           </Link>
         }
@@ -114,7 +114,7 @@ export function GroupSummaryPage(): JSX.Element {
         {parent ? (
           <span>
             {t("group.parent")}:{" "}
-            <Link className="text-blue-600 hover:underline" to={`/groups/${parent.id}`}>
+            <Link className="text-blue-600 dark:text-blue-300 hover:underline" to={`/groups/${parent.id}`}>
               {parent.name}
             </Link>
           </span>
@@ -136,7 +136,7 @@ export function GroupSummaryPage(): JSX.Element {
                 aria-pressed={scope === "direct"}
                 className={
                   "rounded-md px-2 py-1 text-xs font-medium " +
-                  (scope === "direct" ? "bg-blue-600 text-white" : "bg-surface-raised text-slate-600")
+                  (scope === "direct" ? "bg-blue-600 text-[rgb(var(--c-on-accent))]" : "bg-surface-raised text-slate-600")
                 }
                 onClick={() => changeScope("direct")}
               >
@@ -147,7 +147,7 @@ export function GroupSummaryPage(): JSX.Element {
                 aria-pressed={scope === "subtree"}
                 className={
                   "rounded-md px-2 py-1 text-xs font-medium " +
-                  (scope === "subtree" ? "bg-blue-600 text-white" : "bg-surface-raised text-slate-600")
+                  (scope === "subtree" ? "bg-blue-600 text-[rgb(var(--c-on-accent))]" : "bg-surface-raised text-slate-600")
                 }
                 onClick={() => changeScope("subtree")}
               >
@@ -251,7 +251,7 @@ function GroupQuotaDrawer({ group, onClose }: { group: UserGroup; onClose: () =>
           </Field>
         </div>
         {save.error ? (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {save.error.message}
           </p>
         ) : null}

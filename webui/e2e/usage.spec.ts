@@ -42,6 +42,22 @@ test("records a proxied request in the usage page", async ({ page, request }) =>
   await page.getByRole("tab", { name: "Request logs" }).click();
   await expect(page.getByRole("columnheader", { name: "Cost (model currency)" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Cost (settlement)" })).toBeVisible();
+
+  // 请求明细列多时可横向滚动，但行高不能随单元格内容变化：当前都把行固定为单行高度。
+  const logRows = page.locator("table tbody tr:not(:has(td[colspan]))");
+  await expect(logRows.first()).toBeVisible();
+  const heights = () => logRows.evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)));
+  const before = await heights();
+  expect(new Set(before).size).toBe(1);
+  await logRows.first().evaluate((row) => {
+    row.querySelectorAll("td").forEach((td) => {
+      const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+      let last = walker.nextNode();
+      for (let current = last; current; current = walker.nextNode()) last = current;
+      if (last) (last as Text).appendData(" very-long-cell-value".repeat(60));
+    });
+  });
+  expect(await heights()).toEqual(before);
 });
 
 test("shows spend and request metrics on the usage overview", async ({ page }) => {

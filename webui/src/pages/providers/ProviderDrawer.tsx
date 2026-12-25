@@ -635,10 +635,10 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
             />
           </Field>
           {group && distinctURLCount > 1 && !urlDirty ? (
-            <p className="-mt-1 text-xs text-amber-600">{t("provider.multiEndpoint", { count: distinctURLCount })}</p>
+            <p className="-mt-1 text-xs text-amber-700">{t("provider.multiEndpoint", { count: distinctURLCount })}</p>
           ) : null}
           {catalog.isError ? (
-            <p className="text-xs text-red-600" data-testid="provider-catalog-error">
+            <p className="text-xs text-red-600 dark:text-red-400" data-testid="provider-catalog-error">
               {t("provider.builtinLoadFailed")}
             </p>
           ) : null}
@@ -668,12 +668,12 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
                 </Button>
               </div>
               {probeError ? (
-                <p className="text-xs text-red-600" data-testid="provider-probe-error">
+                <p className="text-xs text-red-600 dark:text-red-400" data-testid="provider-probe-error">
                   {t("provider.probeFailed", { message: probeError })}
                 </p>
               ) : null}
               {probeEmpty ? (
-                <p className="text-xs text-amber-600" data-testid="provider-probe-empty">
+                <p className="text-xs text-amber-700" data-testid="provider-probe-empty">
                   {t("provider.probeEmpty")}
                 </p>
               ) : null}
@@ -726,7 +726,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
               </label>
             </div>
             {selectedCreds.size === 0 ? (
-              <p className="mt-2 text-xs text-amber-600">{t("provider.selectCredentialRequired")}</p>
+              <p className="mt-2 text-xs text-amber-700">{t("provider.selectCredentialRequired")}</p>
             ) : null}
           </div>
 
@@ -817,8 +817,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
                       </div>
                     </div>
                     <Button
-                      variant="ghost"
-                      className="text-red-600"
+                      variant="danger-ghost"
                       onClick={() => setPending(pending.filter((p) => p.modelId !== item.modelId))}
                     >
                       {t("common.delete")}
@@ -833,7 +832,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
             <div className="rounded-lg border border-line p-3">
               <div className="mb-2 text-xs font-medium text-slate-500">{t("provider.modelsToAdd")}</div>
               {candidateIDs.length > MAX_AUTO_SELECT ? (
-                <p className="mb-2 text-xs text-amber-600">{t("provider.tooManyHint", { count: candidateIDs.length })}</p>
+                <p className="mb-2 text-xs text-amber-700">{t("provider.tooManyHint", { count: candidateIDs.length })}</p>
               ) : null}
               <div className="max-h-56 space-y-1 overflow-y-auto">
                 {fetched.map((id) => {

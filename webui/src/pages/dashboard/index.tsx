@@ -22,15 +22,25 @@ import { api } from "@/lib/api";
 import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
 import { formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
 import { uniqueLabels } from "@/lib/labels";
+import { useTheme } from "@/theme";
 
 type Range = "today" | "7d" | "30d";
 
 // SVG presentation attribute 不解析 var()，通过内联 style 应用 CSS 变量；stroke 保留合法 hex 供图例与降级使用。
 const CHART_GRID = { stroke: "#e2e8f0", style: { stroke: "rgb(var(--chart-grid))" } };
 const CHART_AXIS_TICK = { fill: "#64748b", style: { fill: "rgb(var(--slate-500))" } };
-const CHART_SERIES: Record<"requests" | "tokens", { stroke: string; style: CSSProperties }> = {
-  requests: { stroke: "#2563eb", style: { stroke: "rgb(var(--chart-requests))" } },
-  tokens: { stroke: "#10b981", style: { stroke: "rgb(var(--chart-tokens))" } },
+const CHART_SERIES: Record<
+  "light" | "dark",
+  Record<"requests" | "tokens", { stroke: string; style: CSSProperties }>
+> = {
+  light: {
+    requests: { stroke: "#2563eb", style: { stroke: "rgb(var(--chart-requests))" } },
+    tokens: { stroke: "#059669", style: { stroke: "rgb(var(--chart-tokens))" } },
+  },
+  dark: {
+    requests: { stroke: "#60a5fa", style: { stroke: "rgb(var(--chart-requests))" } },
+    tokens: { stroke: "#4ed17e", style: { stroke: "rgb(var(--chart-tokens))" } },
+  },
 };
 const CHART_TOOLTIP_STYLE: CSSProperties = {
   backgroundColor: "rgb(var(--surface-overlay))",
@@ -46,7 +56,10 @@ export function formatCompactNumber(value: number, locale: string): string {
 
 export function DashboardPage() {
   const { t, lang } = useI18n();
+  const { resolved } = useTheme();
   const [range, setRange] = useState<Range>("7d");
+  // 图例图标取序列自身的 stroke，亮/暗两套图例都需与背景保持足够对比度。
+  const chartSeries = CHART_SERIES[resolved];
 
   const days = range === "today" ? 1 : range === "7d" ? 7 : 30;
   const start = todayISO(1 - days);
@@ -220,7 +233,7 @@ export function DashboardPage() {
           </span>
         }
       />
-      {failed ? <p className="text-sm text-red-600">{failed.message}</p> : null}
+      {failed ? <p className="text-sm text-red-600 dark:text-red-400">{failed.message}</p> : null}
       {loading ? (
         <Spinner label={t("common.loading")} />
       ) : (serviceModels.data?.service_models.length ?? 0) === 0 ? (
@@ -228,7 +241,7 @@ export function DashboardPage() {
           title={t("dashboard.emptyTitle")}
           description={t("dashboard.emptyHint")}
           action={
-            <Link className="text-sm font-medium text-blue-600 hover:underline" to="/service-models">
+            <Link className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-300" to="/service-models">
               {t("serviceModels.new")}
             </Link>
           }
@@ -285,7 +298,12 @@ export function DashboardPage() {
               <h2 className="text-base font-semibold tracking-tight text-slate-800">{t("dashboard.trend")}</h2>
               <p className="mt-0.5 text-xs text-slate-500">{t("dashboard.trendHint")}</p>
             </div>
-            <div className="h-64" data-testid="dashboard-chart">
+            <div
+              className="h-64"
+              data-testid="dashboard-chart"
+              role="img"
+              aria-label={t("dashboard.trend")}
+            >
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} {...CHART_GRID} />
@@ -324,7 +342,7 @@ export function DashboardPage() {
                     dot={false}
                     strokeWidth={2.5}
                     activeDot={{ r: 4, strokeWidth: 0 }}
-                    {...CHART_SERIES.requests}
+                    {...chartSeries.requests}
                   />
                   <Line
                     yAxisId="right"
@@ -334,7 +352,7 @@ export function DashboardPage() {
                     dot={false}
                     strokeWidth={2.5}
                     activeDot={{ r: 4, strokeWidth: 0 }}
-                    {...CHART_SERIES.tokens}
+                    {...chartSeries.tokens}
                   />
                 </LineChart>
               </ResponsiveContainer>
@@ -414,14 +432,16 @@ function RankingPanel({ title, items }: { title: string; items: RankingItem[] })
                 {item.icon}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline justify-between gap-3">
-                    <span className="truncate font-medium text-slate-700">{item.label}</span>
+                    <span className="truncate font-medium text-slate-700" title={item.label}>
+                      {item.label}
+                    </span>
                     <span className="shrink-0 text-xs tabular-nums text-slate-500">
                       {formatNumber(item.value)}
                     </span>
                   </div>
                   <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
                     <div
-                      className="h-full rounded-full bg-blue-500/80"
+                      className="h-full rounded-full bg-blue-600 dark:bg-blue-400"
                       style={{ width: `${Math.max(share, 4)}%` }}
                     />
                   </div>

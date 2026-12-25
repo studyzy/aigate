@@ -59,7 +59,7 @@ export function ProjectsPage() {
       key: "name",
       header: t("project.name"),
       render: (p) => (
-        <Link className="font-medium text-blue-600 hover:underline" to={"/projects/" + p.id}>
+        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/projects/" + p.id}>
           {p.name}
         </Link>
       ),
@@ -88,7 +88,7 @@ export function ProjectsPage() {
               {t("project.adminsButton")}
             </Button>
           ) : null}
-          <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(p)}>
+          <Button variant="danger-ghost" onClick={() => setDeleting(p)}>
             {t("common.delete")}
           </Button>
         </div>
@@ -207,7 +207,7 @@ function ProjectAdminsDialog({
         {admins.isLoading ? (
           <Spinner label={t("common.loading")} />
         ) : admins.isError ? (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {admins.error.message}
           </p>
         ) : rows.length === 0 ? (

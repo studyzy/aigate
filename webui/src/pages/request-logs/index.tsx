@@ -130,7 +130,7 @@ function CopyButton({
 }
 
 const filterControlClass =
-  "h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20";
+  "h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm outline-none transition placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20";
 
 function FilterField({
   label,
@@ -369,7 +369,7 @@ function LogDetail({
               text={typeof window !== "undefined" ? window.location.href : ""}
             />
           ) : null}
-          <Button variant="ghost" className="px-2 py-1 text-xs" onClick={onClose}>
+          <Button variant="ghost" size="xs" onClick={onClose}>
             {t("common.close")}
           </Button>
         </div>
@@ -537,7 +537,7 @@ export function RequestLogsPage() {
       header: t("requestLogs.time"),
       render: (r) => (
         <span className="flex items-center gap-1.5 font-mono text-xs text-slate-600">
-          <span className="text-slate-400">{expanded === r.id ? "▾" : "▸"}</span>
+          <span className="text-slate-500">{expanded === r.id ? "▾" : "▸"}</span>
           {formatDateTime(r.created_at)}
         </span>
       ),
@@ -548,7 +548,7 @@ export function RequestLogsPage() {
       render: (r) => (
         <div className="flex min-w-0 flex-col">
           <span className="max-w-[200px] truncate font-medium">{r.model || "—"}</span>
-          {r.provider ? <span className="text-xs text-slate-400">{r.provider}</span> : null}
+          {r.provider ? <span className="text-xs text-slate-500">{r.provider}</span> : null}
         </div>
       ),
     },
@@ -563,7 +563,7 @@ export function RequestLogsPage() {
       render: (r) => (
         <div className="flex min-w-0 flex-col">
           <span className="truncate">{r.username || "—"}</span>
-          {r.key_name ? <span className="text-xs text-slate-400">{r.key_name}</span> : null}
+          {r.key_name ? <span className="text-xs text-slate-500">{r.key_name}</span> : null}
         </div>
       ),
     },
@@ -576,7 +576,7 @@ export function RequestLogsPage() {
           <div className="flex items-center gap-2 text-xs">
             <span title={t("requestLogs.promptTokens")}>↑{formatNumber(r.prompt_tokens)}</span>
             <span title={t("requestLogs.completionTokens")}>↓{formatNumber(r.completion_tokens)}</span>
-            <span className="text-slate-400" title={t("requestLogs.cacheReadTokens")}>
+            <span className="text-slate-500" title={t("requestLogs.cacheReadTokens")}>
               ↺{formatNumber(r.prompt_cache_read_tokens)}
             </span>
           </div>
@@ -592,7 +592,7 @@ export function RequestLogsPage() {
         <div className="flex flex-col text-xs">
           <span>{formatLatency(r.latency_ms)}</span>
           {r.stream && r.ttft_ms > 0 ? (
-            <span className="text-slate-400">TTFT {formatLatency(r.ttft_ms)}</span>
+            <span className="text-slate-500">TTFT {formatLatency(r.ttft_ms)}</span>
           ) : null}
         </div>
       ),
@@ -646,7 +646,8 @@ export function RequestLogsPage() {
           <div className="flex items-center gap-1.5 pb-0.5">
             <Button
               variant="ghost"
-              className="h-9 px-3 text-xs"
+              size="sm"
+              className="h-9"
               aria-expanded={showAdvanced}
               onClick={() => setShowAdvanced((v) => !v)}
             >
@@ -654,14 +655,14 @@ export function RequestLogsPage() {
               {advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ""}
             </Button>
             {hasFilters ? (
-              <Button variant="ghost" className="h-9 px-3 text-xs" onClick={resetFilters}>
+              <Button variant="ghost" size="sm" className="h-9" onClick={resetFilters}>
                 {t("requestLogs.resetFilters")}
               </Button>
             ) : null}
           </div>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-5">
-          <FilterField label={t("requestLogs.start")}>
+          <FilterField label={t("requestLogs.start")} className="col-span-2 sm:col-span-1">
             <input
               type="datetime-local"
               className={filterControlClass}
@@ -669,7 +670,7 @@ export function RequestLogsPage() {
               onChange={(e) => setFilter("start", e.target.value)}
             />
           </FilterField>
-          <FilterField label={t("requestLogs.end")}>
+          <FilterField label={t("requestLogs.end")} className="col-span-2 sm:col-span-1">
             <input
               type="datetime-local"
               className={filterControlClass}
@@ -774,7 +775,7 @@ export function RequestLogsPage() {
             <div className="flex items-center gap-1.5 text-xs text-slate-500">
               <Button
                 variant="secondary"
-                className="px-2.5 py-1 text-xs"
+                size="xs"
                 disabled={page <= 1}
                 onClick={() => patch({ page: String(page - 1) })}
               >
@@ -785,7 +786,7 @@ export function RequestLogsPage() {
               </span>
               <Button
                 variant="secondary"
-                className="px-2.5 py-1 text-xs"
+                size="xs"
                 disabled={page * PAGE_SIZE >= total}
                 onClick={() => patch({ page: String(page + 1) })}
               >
@@ -798,7 +799,7 @@ export function RequestLogsPage() {
               <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
                 <tr>
                   {columns.map((c) => (
-                    <th key={c.key} className={"whitespace-nowrap px-3 py-2.5 " + (c.className ?? "")}>
+                    <th scope="col" key={c.key} className={"whitespace-nowrap px-3 py-2.5 " + (c.className ?? "")}>
                       {c.header}
                     </th>
                   ))}

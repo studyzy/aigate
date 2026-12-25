@@ -163,12 +163,12 @@ export function QuotaDrawer({
           </Field>
         </div>
         {validationError ? (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {validationError}
           </p>
         ) : null}
         {save.error ? (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {save.error.message}
           </p>
         ) : null}

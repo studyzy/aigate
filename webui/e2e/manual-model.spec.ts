@@ -120,7 +120,7 @@ test("requires a credential before saving", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText(credRequired, { exact: true })).toHaveCount(2);
-  await expect(page.locator("p.text-amber-600", { hasText: credRequired })).toHaveCount(1);
+  await expect(page.locator("p.text-amber-700", { hasText: credRequired })).toHaveCount(1);
   await expect(page.locator("p.text-red-600", { hasText: credRequired })).toHaveCount(1);
   await expect(page.getByRole("dialog")).toBeVisible();
   expect(posts).toHaveLength(0);

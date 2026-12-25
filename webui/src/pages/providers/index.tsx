@@ -207,15 +207,11 @@ export function ProvidersPage() {
                     {endpoints.length > 1 ? " +" + (endpoints.length - 1) : ""}
                   </div>
                   <div className="flex items-center justify-end gap-1">
-                    <button
-                      type="button"
-                      className="whitespace-nowrap rounded-lg px-2 py-1 text-xs text-slate-600 transition-colors hover:bg-surface-hover"
-                      onClick={() => void setEnabledAll(ids, !allEnabled)}
-                    >
+                    <Button variant="ghost" onClick={() => void setEnabledAll(ids, !allEnabled)}>
                       {allEnabled ? t("provider.disableAll") : t("provider.enableAll")}
-                    </button>
+                    </Button>
                     <Button variant="ghost" onClick={() => setEditingProviderKey(group.key)}>{t("common.edit")}</Button>
-                    <Button variant="ghost" className="text-red-600" onClick={() => setDeletingProviderKey(group.key)}>
+                    <Button variant="danger-ghost" onClick={() => setDeletingProviderKey(group.key)}>
                       {t("common.delete")}
                     </Button>
                   </div>
@@ -246,7 +242,7 @@ export function ProvidersPage() {
                             >
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">
-                                  <span className="truncate font-medium">{rep.model_name}</span>
+                                  <span className="truncate font-medium" title={rep.model_name}>{rep.model_name}</span>
                                   {modelConfigInconsistent(mg.rows) ? (
                                     <Badge tone="amber">{t("model.inconsistent")}</Badge>
                                   ) : null}
@@ -278,7 +274,7 @@ export function ProvidersPage() {
                                 {price.kind === "ok" ? (
                                   <Badge tone="green">{price.currency}</Badge>
                                 ) : price.kind === "missing" ? (
-                                  <span className="text-amber-600">{t("model.priceStatus.missing")}</span>
+                                  <span className="text-amber-700">{t("model.priceStatus.missing")}</span>
                                 ) : (
                                   <Badge tone="amber">{t("model.priceInconsistent")}</Badge>
                                 )}
@@ -307,8 +303,7 @@ export function ProvidersPage() {
                                   {t("price.title")}
                                 </Button>
                                 <Button
-                                  variant="ghost"
-                                  className="text-red-600"
+                                  variant="danger-ghost"
                                   onClick={() => setDeletingGroupKey(mg.key)}
                                 >
                                   {t("common.delete")}

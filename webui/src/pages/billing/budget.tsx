@@ -255,7 +255,7 @@ function BudgetContent({
                 </Field>
               </div>
               {globalSave.error ? (
-                <p role="alert" className="mt-3 text-sm text-red-600">
+                <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
                   {globalSave.error.message}
                 </p>
               ) : null}
@@ -526,7 +526,7 @@ function EditBudgetDrawer({
         </div>
         {group ? <p className="text-xs text-slate-500">{t("budget.groupHint")}</p> : null}
         {save.error ? (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {save.error.message}
           </p>
         ) : null}

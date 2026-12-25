@@ -9,7 +9,7 @@ export function QueryError({ error, onRetry }: { error: unknown; onRetry?: () =>
   return (
     <div className="rounded-lg border border-red-200 bg-red-50 p-4" role="alert">
       <p className="text-sm font-medium text-red-700">{t("common.loadFailed")}</p>
-      <p className="mt-1 break-words text-sm text-red-600">{message}</p>
+      <p className="mt-1 break-words text-sm text-red-700 dark:text-red-400">{message}</p>
       {onRetry ? (
         <Button variant="secondary" className="mt-3" onClick={onRetry}>
           {t("common.retry")}

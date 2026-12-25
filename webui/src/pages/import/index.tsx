@@ -74,7 +74,7 @@ export function ImportPage() {
           </label>
           {fileName ? <span className="text-sm text-slate-600">{fileName}</span> : null}
         </div>
-        {error ? <p className="mt-2 text-sm text-red-600">{error}</p> : null}
+        {error ? <p className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p> : null}
 
         {/* 五段 payload：处理顺序 groups → users → credentials → provider_models → service_models → targets → keys。 */}
         {file ? (

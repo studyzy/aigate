@@ -21,7 +21,7 @@ export function MyProjectsPage() {
       key: "name",
       header: t("project.name"),
       render: (p) => (
-        <Link className="font-medium text-blue-600 hover:underline" to={"/my/projects/" + p.id}>
+        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/my/projects/" + p.id}>
           {p.name}
         </Link>
       ),

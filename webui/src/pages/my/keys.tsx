@@ -81,7 +81,7 @@ export function MyKeysPage({ projectId }: { projectId?: number }) {
           <Button variant="ghost" onClick={() => setRotating(k)}>
             {t("key.rotate")}
           </Button>
-          <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(k)}>
+          <Button variant="danger-ghost" onClick={() => setDeleting(k)}>
             {t("common.delete")}
           </Button>
         </div>
@@ -181,7 +181,7 @@ function BindingsCell({
   if (bindings.length === 0) return <>—</>;
   if (bindings.length === 1) return <>{bindingName(bindings[0], t)}</>;
   return (
-    <Button variant="ghost" className="px-0 py-0" aria-haspopup="dialog" onClick={onOpen}>
+    <Button variant="ghost" size="none" aria-haspopup="dialog" onClick={onOpen}>
       {t("key.bindingsCount", { count: bindings.length })}
     </Button>
   );

@@ -11,7 +11,7 @@ export const zhCN: Record<MessageKey, string> = {
   "nav.providers": "供应商",
   "nav.mcp": "MCP 服务器",
   "nav.agents": "Agent",
-  "nav.agentContext": "上下文",
+  "nav.agentContext": "Agent 上下文",
   "provider.title": "供应商",
   "provider.subtitle": "管理上游供应商、凭据以及它们提供的模型。",
   "provider.credential": "凭据",

@@ -5,7 +5,7 @@ function GlobeIcon() {
     <svg
       viewBox="0 0 20 20"
       aria-hidden="true"
-      className="hidden h-3.5 w-3.5 shrink-0 sm:block sm:h-4 sm:w-4"
+      className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.6"
@@ -26,7 +26,7 @@ export function LangSwitch() {
       <span className="hidden font-medium sm:inline">{t("lang.label")}</span>
       <select
         aria-label={t("lang.label")}
-        className="h-8 max-w-[104px] rounded-lg border border-line bg-surface px-2 text-[13px] text-slate-700 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 sm:max-w-none"
+        className="h-9 max-w-[104px] rounded-lg border border-line bg-surface px-2 text-[13px] text-slate-700 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 sm:max-w-none"
         value={pref}
         onChange={(e) => setLang(e.target.value as Lang)}
       >

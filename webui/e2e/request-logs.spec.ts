@@ -79,4 +79,18 @@ test("filters request logs by api key and time, then shows request body", async 
   await expect(page.getByText("Request", { exact: true })).toBeVisible();
   await expect(page.getByText(markerA)).toBeVisible();
   await expect(page.getByText(markerB)).toHaveCount(0);
+
+  // 行高固定为两行设计：单元格内容再长也不能撑高数据行。
+  const dataRow = page.getByRole("table").locator("tbody tr:not(:has(td[colspan]))");
+  const height = () => dataRow.evaluate((row) => Math.round(row.getBoundingClientRect().height));
+  const before = await height();
+  await dataRow.evaluate((row) => {
+    row.querySelectorAll("td").forEach((td) => {
+      const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+      let last = walker.nextNode();
+      for (let current = last; current; current = walker.nextNode()) last = current;
+      if (last) (last as Text).appendData(" very-long-cell-value".repeat(60));
+    });
+  });
+  expect(await height()).toBe(before);
 });

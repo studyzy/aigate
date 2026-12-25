@@ -87,7 +87,7 @@ export function KeysPage() {
           <Button variant="ghost" onClick={() => setRotating(k)}>
             {t("key.rotate")}
           </Button>
-          <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(k)}>
+          <Button variant="danger-ghost" onClick={() => setDeleting(k)}>
             {t("common.delete")}
           </Button>
         </div>
@@ -189,7 +189,7 @@ function KeyBindingsCell({
   if (bindings.length === 0) return <>—</>;
   if (bindings.length === 1) return <>{bindingName(bindings[0], t)}</>;
   return (
-    <Button variant="ghost" className="px-0 py-0" aria-haspopup="dialog" onClick={onOpen}>
+    <Button variant="ghost" size="none" aria-haspopup="dialog" onClick={onOpen}>
       {t("key.bindingsCount", { count: bindings.length })}
     </Button>
   );
@@ -471,8 +471,7 @@ function KeyDrawer({
                 onChange={(e) => setModelRow(index, { tpm: Number(e.target.value) })}
               />
               <Button
-                variant="ghost"
-                className="text-red-600"
+                variant="danger-ghost"
                 onClick={() => setModelRows((rows) => rows.filter((_, i) => i !== index))}
               >
                 ×
@@ -545,7 +544,7 @@ function MCPGrantEditor({ value, onChange }: { value: KeyMCPServerGrant[]; onCha
   return (
     <div className="space-y-2">
       <div className="text-sm font-medium text-slate-700">{t("key.mcpServers")}</div>
-      {servers.isError ? <p className="text-xs text-red-600">{t("key.mcpToolsFailed")}</p> : null}
+      {servers.isError ? <p className="text-xs text-red-600 dark:text-red-400">{t("key.mcpToolsFailed")}</p> : null}
       {servers.isSuccess && (servers.data?.mcp_servers ?? []).length === 0 ? (
         <p className="text-xs text-slate-500">{t("key.mcpNoServers")}</p>
       ) : null}
@@ -564,7 +563,7 @@ function MCPGrantEditor({ value, onChange }: { value: KeyMCPServerGrant[]; onCha
             {grant ? (
               <div className="mt-2 pl-6">
                 <div className="mb-1 text-xs text-slate-500">{t("key.mcpToolsHint")}</div>
-                {catalog?.isError ? <p className="text-xs text-red-600">{t("key.mcpToolsFailed")}</p> : null}
+                {catalog?.isError ? <p className="text-xs text-red-600 dark:text-red-400">{t("key.mcpToolsFailed")}</p> : null}
                 {catalog?.isLoading ? <p className="text-xs text-slate-500">{t("key.mcpToolsLoading")}</p> : null}
                 {catalog?.isSuccess && tools.length === 0 ? (
                   <p className="text-xs text-slate-500">{t("mcp.noTools")}</p>
@@ -609,7 +608,7 @@ function AgentGrantEditor({ value, onChange }: { value: KeyAgentGrant[]; onChang
   return (
     <div className="space-y-2">
       <div className="text-sm font-medium text-slate-700">{t("key.agents")}</div>
-      {agents.isError ? <p className="text-xs text-red-600">{t("key.agentGrantsFailed")}</p> : null}
+      {agents.isError ? <p className="text-xs text-red-600 dark:text-red-400">{t("key.agentGrantsFailed")}</p> : null}
       {agents.isSuccess && (agents.data?.agents ?? []).length === 0 ? (
         <p className="text-xs text-slate-500">{t("key.noAgents")}</p>
       ) : null}

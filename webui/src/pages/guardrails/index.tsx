@@ -42,7 +42,7 @@ export function GuardrailsPage() {
             className={
               "rounded-lg px-3 py-1.5 text-sm transition-colors " +
               (tab === item.key
-                ? "bg-blue-600 font-medium text-white shadow-sm"
+                ? "bg-blue-600 font-medium text-[rgb(var(--c-on-accent))] shadow-sm"
                 : "text-slate-600 hover:bg-surface-hover hover:text-slate-900")
             }
             onClick={() => setTab(item.key)}

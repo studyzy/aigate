@@ -89,7 +89,7 @@ export function LoginPage() {
         <LangSwitch />
         <ThemeSwitch />
       </div>
-      <section className="relative hidden overflow-hidden bg-slate-950 p-10 text-white lg:flex lg:w-[46%] lg:flex-col lg:justify-between">
+      <section className="relative hidden overflow-hidden bg-[#0b1220] p-10 lg:flex lg:w-[46%] lg:flex-col lg:justify-between">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
@@ -116,12 +116,12 @@ export function LoginPage() {
           <Brand name={t("app.name")} subtitle={t("app.subtitle")} size="lg" inverted />
         </div>
         <div className="relative max-w-md">
-          <h1 className="text-3xl font-semibold leading-tight tracking-tight">{t("login.heroTitle")}</h1>
-          <p className="mt-4 text-[15px] leading-relaxed text-blue-100/80">{t("login.heroSubtitle")}</p>
-          <ul className="mt-8 space-y-3 text-sm text-blue-50/90">
+          <h1 className="text-3xl font-semibold leading-tight tracking-tight text-[#f8fafc]">{t("login.heroTitle")}</h1>
+          <p className="mt-4 text-[15px] leading-relaxed text-sky-100/80">{t("login.heroSubtitle")}</p>
+          <ul className="mt-8 space-y-3 text-sm text-sky-50/90">
             {[t("login.featureRouting"), t("login.featureQuota"), t("login.featureObservability")].map((item) => (
               <li key={item} className="flex items-center gap-3">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-500/25 text-blue-200 ring-1 ring-blue-400/30">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/30">
                   <svg viewBox="0 0 16 16" aria-hidden="true" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M3.4 8.4 6.4 11.4 12.6 4.8" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
@@ -131,7 +131,7 @@ export function LoginPage() {
             ))}
           </ul>
         </div>
-        <p className="relative text-xs text-blue-200/80">{t("login.selfHosted")}</p>
+        <p className="relative text-xs text-sky-200/80">{t("login.selfHosted")}</p>
       </section>
 
       <section className="relative flex flex-1 items-center justify-center p-6 sm:p-10">
@@ -191,7 +191,7 @@ export function LoginPage() {
           )}
 
           {error ? (
-            <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">
+            <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400" role="alert">
               {error}
             </p>
           ) : null}
@@ -204,7 +204,7 @@ export function LoginPage() {
           </button>
           <button
             type="button"
-            className="mt-4 w-full rounded-lg px-2 py-1 text-center text-[13px] font-medium text-blue-600 transition-colors hover:text-blue-700"
+            className="mt-4 w-full rounded-lg px-2 py-1 text-center text-[13px] font-medium text-blue-600 transition-colors hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200"
             onClick={() => switchMode(isToken ? "password" : "token")}
           >
             {isToken ? t("login.usePassword") : t("login.useToken")}

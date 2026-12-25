@@ -170,7 +170,7 @@ export function GroupsPage() {
               ) : (
                 <span className="inline-block h-5 w-5" aria-hidden="true" />
               )}
-              <Link className="text-sm font-medium text-blue-600 hover:underline" to={`/groups/${g.id}`}>
+              <Link className="text-sm font-medium text-blue-600 dark:text-blue-300 hover:underline" to={`/groups/${g.id}`}>
                 {g.name}
               </Link>
             </div>
@@ -202,7 +202,7 @@ export function GroupsPage() {
                 </Button>
               ) : null}
               {isAdmin ? (
-                <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(g)}>
+                <Button variant="danger-ghost" onClick={() => setDeleting(g)}>
                   {t("common.delete")}
                 </Button>
               ) : null}
@@ -244,7 +244,7 @@ export function GroupsPage() {
         </div>
       ) : null}
       {remove.error ? (
-        <p role="alert" data-testid="group-delete-error" className="mb-3 text-sm text-red-600">
+        <p role="alert" data-testid="group-delete-error" className="mb-3 text-sm text-red-600 dark:text-red-400">
           {remove.error.message}
         </p>
       ) : null}
@@ -259,13 +259,13 @@ export function GroupsPage() {
           <table className="min-w-full divide-y divide-line text-sm">
             <thead className="bg-surface-muted text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-2.5">{t("group.name")}</th>
-                <th className="px-4 py-2.5">{t("group.quota")}</th>
-                <th className="px-4 py-2.5">{t("group.globalQuota")}</th>
-                {isAdmin ? <th className="px-4 py-2.5">{t("group.subtreeTokens")}</th> : null}
-                {isAdmin ? <th className="px-4 py-2.5">{t("group.subtreeCost")}</th> : null}
-                <th className="px-4 py-2.5">{t("group.limits")}</th>
-                <th className="px-4 py-2.5">{t("common.actions")}</th>
+                <th scope="col" className="px-4 py-2.5">{t("group.name")}</th>
+                <th scope="col" className="px-4 py-2.5">{t("group.quota")}</th>
+                <th scope="col" className="px-4 py-2.5">{t("group.globalQuota")}</th>
+                {isAdmin ? <th scope="col" className="px-4 py-2.5">{t("group.subtreeTokens")}</th> : null}
+                {isAdmin ? <th scope="col" className="px-4 py-2.5">{t("group.subtreeCost")}</th> : null}
+                <th scope="col" className="px-4 py-2.5">{t("group.limits")}</th>
+                <th scope="col" className="px-4 py-2.5">{t("common.actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">{renderRows(tree)}</tbody>
@@ -641,7 +641,7 @@ function GroupAdminsDialog({
         {admins.isLoading ? (
           <Spinner label={t("common.loading")} />
         ) : admins.isError ? (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {admins.error.message}
           </p>
         ) : candidates.length === 0 ? (

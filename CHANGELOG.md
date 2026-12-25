@@ -334,6 +334,14 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
 
 ### Fixed
 
+- **WebUI 亮/暗主题与可访问性修复。** 登录页英雄区在暗色主题下恢复可读；暗色链接、活动
+  Tab、进度条、图表图例与亮色弱化文本、占位符、状态提示的对比度达到阈值；表格行内危险
+  操作按钮恢复红色文案与正确悬停态；移动端顶栏语言/主题选择器不再被截断并保留图标，顶部
+  面包屑去重，侧栏底部版本信息不再重复截断；用量页 KPI 网格在各断点铺满，请求日志移动端
+  起止时间完整显示；补充统一焦点环、表头 `scope`、图表可访问名称与减少动态效果支持。
+- **WebUI 请求日志行高不再被长单元格撑开。** 用量页 Request logs 标签的表头与数据单元格
+  不再换行，数据行固定为单行高度，列超出屏幕时保持横向滚动；独立请求日志页继续为等高的
+  两行设计并补回归测试。
 - **Request-log request bodies are no longer truncated at 1 MiB.** The capture limit now
   follows the data-plane request body limit (`-max-request-body-mb`, default 200 MiB), so
   requests the gateway accepts are stored in full; `truncated` also stays set when PII

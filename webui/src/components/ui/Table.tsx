@@ -29,7 +29,7 @@ export function Table<T>({
           <thead className="bg-surface-muted/70 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             <tr>
               {columns.map((c) => (
-                <th key={c.key} className={"px-4 py-3 " + (c.className ?? "")}>
+                <th scope="col" key={c.key} className={"px-4 py-3 " + (c.className ?? "")}>
                   {c.header}
                 </th>
               ))}

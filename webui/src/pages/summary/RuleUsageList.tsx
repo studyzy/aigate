@@ -38,7 +38,7 @@ export function RuleUsageList({
             {percent !== null ? (
               <div className="mt-2 flex items-center gap-2">
                 <div className="h-1.5 flex-1 overflow-hidden rounded bg-surface-muted">
-                  <div className="h-1.5 rounded bg-blue-500" style={{ width: `${Math.min(100, percent)}%` }} />
+                  <div className="h-1.5 rounded bg-blue-600 dark:bg-blue-400" style={{ width: `${Math.min(100, percent)}%` }} />
                 </div>
                 <span className="text-xs tabular-nums text-slate-500">{percent}%</span>
               </div>

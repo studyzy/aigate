@@ -114,8 +114,7 @@ export function PriceTierEditor({ tiers, onChange, peakEnabled, currency }: Pric
               </div>
             ))}
             <Button
-              variant="ghost"
-              className="text-red-600"
+              variant="danger-ghost"
               onClick={() => onChange(current.filter((_, i) => i !== tierIndex))}
               data-testid={id + "-remove"}
             >

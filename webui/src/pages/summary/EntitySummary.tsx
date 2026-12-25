@@ -79,7 +79,7 @@ export function EntitySummary({
       <PageHeader
         title={entity.name}
         actions={
-          <Link className="text-sm font-medium text-blue-600 hover:underline" to={backTo}>
+          <Link className="text-sm font-medium text-blue-600 dark:text-blue-300 hover:underline" to={backTo}>
             ← {copy.backLabel}
           </Link>
         }
@@ -151,7 +151,7 @@ export function SummaryNotFound({
     <section className="space-y-4">
       <PageHeader title={copy.notFoundTitle} />
       <p className="text-sm text-slate-600">{copy.notFoundHint}</p>
-      <Link className="text-sm font-medium text-blue-600 hover:underline" to={backTo}>
+      <Link className="text-sm font-medium text-blue-600 dark:text-blue-300 hover:underline" to={backTo}>
         ← {copy.backLabel}
       </Link>
     </section>

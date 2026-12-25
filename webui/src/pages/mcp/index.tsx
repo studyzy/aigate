@@ -90,7 +90,7 @@ export function MCPPage() {
           <Button variant="ghost" onClick={() => setEditing(s)}>
             {t("common.edit")}
           </Button>
-          <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(s)}>
+          <Button variant="danger-ghost" onClick={() => setDeleting(s)}>
             {t("common.delete")}
           </Button>
         </div>

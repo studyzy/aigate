@@ -26,7 +26,8 @@ body {
   --slate-200: 226 232 240;
   --slate-300: 203 213 225;
   --slate-400: 148 163 184;
-  --slate-500: 100 116 139;
+  /* 略深于 Tailwind 默认色：在 --page-bg 上仍保持正文文字 4.5:1 对比度。 */
+  --slate-500: 92 108 132;
   --slate-600: 71 85 105;
   --slate-700: 51 65 85;
   --slate-800: 30 41 59;
@@ -99,7 +100,7 @@ body {
   --code-fg: 241 245 249;
   --chart-grid: 226 232 240;
   --chart-requests: 37 99 235;
-  --chart-tokens: 16 185 129;
+  --chart-tokens: 5 150 105;
   --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 10px 30px -18px rgb(15 23 42 / 0.22);
   --shadow-card-hover: 0 1px 2px rgb(15 23 42 / 0.05), 0 18px 40px -20px rgb(15 23 42 / 0.28);
   --shadow-pop: 0 28px 64px -24px rgb(15 23 42 / 0.4);
@@ -210,6 +211,30 @@ body {
   @apply text-slate-900 antialiased;
 }
 
+@layer base {
+  /* 未被组件显式覆盖的交互元素统一提供可见的键盘焦点环。 */
+  :where(a, button, summary, select, [role="button"], [role="tab"]):focus-visible {
+    outline: 2px solid rgb(var(--blue-500));
+    outline-offset: 2px;
+  }
+}
+
+/* Recharts 图例文字默认跟随序列色，使用中性文本色保证亮色主题下的对比度。 */
+.recharts-legend-item-text {
+  color: rgb(var(--slate-600)) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* 请求日志详情里的 Markdown 渲染样式（Tailwind preflight 清掉了默认排版） */
 .md-body {
   @apply text-sm leading-6 text-slate-700;
@@ -261,7 +286,7 @@ body {
 }
 
 .md-body a {
-  @apply break-all text-blue-600 hover:underline;
+  @apply break-all text-blue-600 hover:underline dark:text-blue-300;
 }
 
 .md-body blockquote {

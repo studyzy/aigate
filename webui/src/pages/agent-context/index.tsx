@@ -126,7 +126,7 @@ export function AgentContextPage() {
           <Button variant="ghost" onClick={() => setEditing(p)}>
             {t("common.edit")}
           </Button>
-          <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(p)}>
+          <Button variant="danger-ghost" onClick={() => setDeleting(p)}>
             {t("common.delete")}
           </Button>
         </div>
@@ -273,7 +273,7 @@ function AgentContextDrawer({ policy, onClose }: { policy: AgentContextPolicy | 
             />
           </Field>
         </div>
-        {error ? <p className="text-sm text-red-600">{error}</p> : null}
+        {error ? <p className="text-sm text-red-600 dark:text-red-400">{error}</p> : null}
       </div>
     </Drawer>
   );

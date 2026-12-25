@@ -450,7 +450,7 @@ export function UsagePage() {
             className={
               "whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors " +
               (tab === key
-                ? "bg-blue-600 text-white shadow-sm"
+                ? "bg-blue-600 text-[rgb(var(--c-on-accent))] shadow-sm"
                 : "text-slate-600 hover:bg-surface-hover hover:text-slate-900")
             }
             onClick={() => selectTab(key)}
@@ -512,6 +512,7 @@ export function UsagePage() {
                     value={formatNumber(keyTopQuery.data?.row_count ?? 0)}
                     icon={<MetricIcon name="keys" />}
                     tone="slate"
+                    className="col-span-2 md:col-span-3 xl:col-span-2 2xl:col-span-1"
                   />
                 </div>
                 {coverageStart !== null && coverageStart > start ? (
@@ -683,7 +684,7 @@ function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: s
               className={
                 "rounded-lg px-2.5 py-1 text-xs font-medium transition-colors " +
                 (metric === option.key
-                  ? "bg-blue-600 text-white shadow-sm"
+                  ? "bg-blue-600 text-[rgb(var(--c-on-accent))] shadow-sm"
                   : "bg-surface-muted text-slate-600 hover:bg-surface-hover hover:text-slate-900")
               }
               onClick={() => setMetric(option.key)}
@@ -711,7 +712,7 @@ function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: s
                   <td className="py-1">
                     <div className="flex items-center gap-2">
                       <div className="h-2 w-32 overflow-hidden rounded-full bg-surface-muted">
-                        <div className="h-full rounded-full bg-blue-500/80" style={{ width: widthFor(value) + "%" }} />
+                        <div className="h-full rounded-full bg-blue-600 dark:bg-blue-400" style={{ width: widthFor(value) + "%" }} />
                       </div>
                       <span className="tabular-nums">{labelFor(value)}</span>
                     </div>
@@ -786,7 +787,7 @@ function TopPanel({
                   </div>
                   <div className="mt-1 flex items-center gap-2">
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-muted">
-                      <div className="h-full rounded-full bg-blue-500/80" style={{ width: share + "%" }} />
+                      <div className="h-full rounded-full bg-blue-600 dark:bg-blue-400" style={{ width: share + "%" }} />
                     </div>
                     <span className="w-12 text-right text-xs tabular-nums text-slate-500">{share}%</span>
                   </div>

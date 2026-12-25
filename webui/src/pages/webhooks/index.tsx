@@ -57,7 +57,7 @@ export function WebhooksPage() {
           <Button variant="ghost" onClick={() => setEditing(w)}>
             {t("common.edit")}
           </Button>
-          <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(w)}>
+          <Button variant="danger-ghost" onClick={() => setDeleting(w)}>
             {t("common.delete")}
           </Button>
         </div>

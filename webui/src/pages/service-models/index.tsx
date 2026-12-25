@@ -415,7 +415,7 @@ export function ServiceModelPage() {
         const key = modeLabelKey(m.mode);
         return (
           <span data-testid={"service-model-mode-" + m.id}>
-            {key ? <Badge>{t(key)}</Badge> : <span className="text-xs text-slate-400">—</span>}
+            {key ? <Badge>{t(key)}</Badge> : <span className="text-xs text-slate-500">—</span>}
           </span>
         );
       },
@@ -454,7 +454,7 @@ export function ServiceModelPage() {
             onChange={(e) => void toggle(m, e.target.checked)}
             data-testid={"service-model-enabled-" + m.id}
           />
-          <span className={m.enabled ? "text-emerald-600" : "text-slate-500"}>
+          <span className={m.enabled ? "text-emerald-700" : "text-slate-500"}>
             {m.enabled ? t("common.on") : t("common.off")}
           </span>
         </label>
@@ -476,8 +476,7 @@ export function ServiceModelPage() {
             {t("common.edit")}
           </Button>
           <Button
-            variant="ghost"
-            className="text-red-600"
+            variant="danger-ghost"
             onClick={() => setDeleting(m)}
             data-testid={"service-model-delete-" + m.id}
           >
@@ -529,7 +528,7 @@ export function ServiceModelPage() {
                 className={
                   "rounded-lg px-3 py-1.5 text-sm font-medium transition-colors " +
                   (tab === category
-                    ? "bg-blue-600 text-white shadow-sm"
+                    ? "bg-blue-600 text-[rgb(var(--c-on-accent))] shadow-sm"
                     : "text-slate-600 hover:bg-surface-hover hover:text-slate-900")
                 }
               >
@@ -794,7 +793,7 @@ function RequiredStrategyHint({
   const { t } = useI18n();
   if (missing.length === 0) return null;
   return (
-    <p className="text-xs text-amber-600" data-testid="service-model-required-hint">
+    <p className="text-xs text-amber-700" data-testid="service-model-required-hint">
       {t("serviceModels.requiredFields", {
         fields: missing.map((field) => strategyFieldTitle(t, strategy?.name ?? "", field)).join(", "),
       })}
@@ -1065,8 +1064,7 @@ function TargetDraftEditor({
                 </Select>
               ) : null}
               <Button
-                variant="ghost"
-                className="text-red-600"
+                variant="danger-ghost"
                 onClick={() => onChange(drafts.filter((_, i) => i !== index))}
                 data-testid={"new-target-remove-" + index}
               >
@@ -1596,8 +1594,7 @@ function WeightsEditor({
                   onChange={(e) => setRow(row.id, { weight: e.target.value })}
                 />
                 <Button
-                  variant="ghost"
-                  className="text-red-600"
+                  variant="danger-ghost"
                   onClick={() => update(rows.filter((item) => item.id !== row.id))}
                   data-testid={"weights-remove-" + index}
                 >
@@ -1756,8 +1753,7 @@ function KeywordRulesEditor({
                   ))}
                 </Select>
                 <Button
-                  variant="ghost"
-                  className="text-red-600"
+                  variant="danger-ghost"
                   onClick={() => update(rows.filter((item) => item.id !== row.id))}
                   data-testid={"keyword-rule-remove-" + index}
                 >
@@ -1833,7 +1829,7 @@ function ModelSelect({
         ))}
       </Select>
       {!isLoading && models.length === 0 && serviceModels.length === 0 ? (
-        <p className="mt-1 text-xs text-amber-600" data-testid="model-select-empty">
+        <p className="mt-1 text-xs text-amber-700" data-testid="model-select-empty">
           {t("serviceModels.modelSelect.empty")}
         </p>
       ) : null}
@@ -2275,7 +2271,7 @@ function RoutingDrawer({
       header: "",
       className: "text-right",
       render: (row) => (
-        <Button variant="ghost" className="text-red-600" onClick={() => void remove(row)}>
+        <Button variant="danger-ghost" onClick={() => void remove(row)}>
           {t("common.delete")}
         </Button>
       ),
@@ -2308,7 +2304,7 @@ function RoutingDrawer({
         ) : null}
         <RequiredStrategyHint strategy={activeStrategy} missing={missingRequired} />
         {tierValidationError ? (
-          <p className="text-xs text-amber-600" data-testid="service-model-tier-error">
+          <p className="text-xs text-amber-700" data-testid="service-model-tier-error">
             {t(tierValidationError)}
           </p>
         ) : null}

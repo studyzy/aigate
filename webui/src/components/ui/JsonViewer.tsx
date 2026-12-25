@@ -15,7 +15,7 @@ function literalClass(value: unknown): string {
   if (typeof value === "string") return "text-emerald-700";
   if (typeof value === "number") return "text-amber-700";
   if (typeof value === "boolean") return "text-blue-700";
-  return "text-slate-400";
+  return "text-slate-500";
 }
 
 function childPath(parent: string, key: string): string {
@@ -199,11 +199,11 @@ function JsonNode({
         {name !== undefined ? (
           <>
             <span className="text-blue-700">&quot;{name}&quot;</span>
-            <span className="text-slate-400">: </span>
+            <span className="text-slate-500">: </span>
           </>
         ) : null}
         <span className={literalClass(value)}>{literal}</span>
-        {comma ? <span className="text-slate-400">,</span> : null}
+        {comma ? <span className="text-slate-500">,</span> : null}
       </div>
     );
   }
@@ -219,7 +219,7 @@ function JsonNode({
           type="button"
           aria-expanded={open}
           aria-label={open ? labels.collapse : labels.expand}
-          className="inline-block w-4 shrink-0 cursor-pointer select-none text-left text-slate-400 hover:text-slate-700"
+          className="inline-block w-4 shrink-0 cursor-pointer select-none text-left text-slate-500 hover:text-slate-700"
           onClick={() => onToggle(path)}
         >
           {open ? "▾" : "▸"}
@@ -227,15 +227,15 @@ function JsonNode({
         {name !== undefined ? (
           <>
             <span className="text-blue-700">&quot;{name}&quot;</span>
-            <span className="text-slate-400">: </span>
+            <span className="text-slate-500">: </span>
           </>
         ) : null}
-        <span className="text-slate-400">{openBracket}</span>
+        <span className="text-slate-500">{openBracket}</span>
         {open ? null : (
           <>
-            <span className="text-slate-400"> {summary} </span>
-            <span className="text-slate-400">{closeBracket}</span>
-            {comma ? <span className="text-slate-400">,</span> : null}
+            <span className="text-slate-500"> {summary} </span>
+            <span className="text-slate-500">{closeBracket}</span>
+            {comma ? <span className="text-slate-500">,</span> : null}
           </>
         )}
       </div>
@@ -254,10 +254,10 @@ function JsonNode({
               onToggle={onToggle}
             />
           ))}
-          <div style={padding} className="whitespace-pre text-slate-400">
+          <div style={padding} className="whitespace-pre text-slate-500">
             <span className="inline-block w-4 shrink-0" />
             {closeBracket}
-            {comma ? <span className="text-slate-400">,</span> : null}
+            {comma ? <span className="text-slate-500">,</span> : null}
           </div>
         </>
       ) : null}

@@ -107,8 +107,7 @@ export function BindingsEditor({
               {t("common.enabled")}
             </label>
             <Button
-              variant="ghost"
-              className="text-red-600"
+              variant="danger-ghost"
               onClick={() => onChange(value.filter((_, i) => i !== index))}
             >
               {t("guardrail.binding.remove")}
@@ -116,7 +115,7 @@ export function BindingsEditor({
           </div>
         </div>
       ))}
-      {error ? <p className="mb-2 text-xs text-red-600">{t(error)}</p> : null}
+      {error ? <p className="mb-2 text-xs text-red-600 dark:text-red-400">{t(error)}</p> : null}
       <Button
         variant="secondary"
         onClick={() => onChange([...value, { scope: "site", target_id: 0, enabled: true }])}

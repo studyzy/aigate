@@ -151,8 +151,7 @@ export function TierEditor({
                   {t(isEditing ? "serviceModels.tier.done" : "serviceModels.tier.edit")}
                 </Button>
                 <Button
-                  variant="ghost"
-                  className="text-red-600"
+                  variant="danger-ghost"
                   disabled={busy || tiers.length <= 1}
                   onClick={() => removeTier(tier.id)}
                   data-testid={"tier-remove-" + tier.id}
@@ -216,8 +215,7 @@ export function TierEditor({
                     ))}
                   </Select>
                   <Button
-                    variant="ghost"
-                    className="text-red-600"
+                    variant="danger-ghost"
                     disabled={busy}
                     onClick={() => onRemoveTarget(target.id)}
                     data-testid={"tier-target-remove-" + target.id}
@@ -279,8 +277,7 @@ export function TierEditor({
                 ))}
               </Select>
               <Button
-                variant="ghost"
-                className="text-red-600"
+                variant="danger-ghost"
                 disabled={busy}
                 onClick={() => onRemoveTarget(target.id)}
                 data-testid={"tier-target-remove-" + target.id}
@@ -306,10 +303,10 @@ export function TierEditor({
         </Button>
       </div>
       {tiers.length <= 1 ? (
-        <p className="text-xs text-amber-600">{t("serviceModels.tier.minOne")}</p>
+        <p className="text-xs text-amber-700">{t("serviceModels.tier.minOne")}</p>
       ) : null}
       <p className="text-xs text-slate-500">{t("serviceModels.tier.autoAssignHint")}</p>
-      {restored ? <p className="text-xs text-amber-600">{t("serviceModels.tier.restoreHint")}</p> : null}
+      {restored ? <p className="text-xs text-amber-700">{t("serviceModels.tier.restoreHint")}</p> : null}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t("serviceModels.tier.fallback")} hint={t("serviceModels.tier.fallbackHint")}>
