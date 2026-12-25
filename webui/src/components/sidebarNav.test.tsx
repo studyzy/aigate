@@ -16,7 +16,7 @@ import { SidebarFeaturesContext, SidebarNavLinks } from "./AppLayout";
 import { NavIcon, type NavIconName } from "./NavIcon";
 import { buildPersonalNavGroups, buildSidebarGroups } from "./sidebarNav";
 
-// 20 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
+// 21 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
 const EXPECTED_ROUTES = [
   "/",
   "/usage",
@@ -30,6 +30,7 @@ const EXPECTED_ROUTES = [
   "/users",
   "/projects",
   "/groups",
+  "/quota-requests",
   "/guardrails",
   "/agent-context",
   "/billing-calendar",
@@ -72,14 +73,17 @@ describe("sidebarNav", () => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
   });
 
-  it("defines six groups and twenty unique routes matching the menu table", () => {
+  it("defines six groups and twenty-one unique routes matching the menu table", () => {
     expect(buildSidebarGroups({ requestLogs: true })).toHaveLength(6);
     const items = allItems();
-    expect(items).toHaveLength(20);
+    expect(items).toHaveLength(21);
 
     const routes = items.map((item) => item.to);
     expect(new Set(routes).size).toBe(routes.length);
     expect([...routes].sort()).toEqual([...EXPECTED_ROUTES].sort());
+    const quotaItem = items.find((item) => item.to === "/quota-requests");
+    expect(quotaItem?.key).toBe("nav.quotaRequests");
+    expect(quotaItem?.icon).toBe("budgetUsage");
   });
 
   it("hides the request-logs entry when the backend disables the plugin", () => {
@@ -97,13 +101,14 @@ describe("sidebarNav", () => {
     }
   });
 
-  it("keeps only the four access routes for a group_admin", () => {
+  it("keeps only the access routes for a group_admin", () => {
     const groups = buildSidebarGroups({ requestLogs: true }, "group_admin");
     expect(groups.map((group) => group.title)).toEqual(["nav.access"]);
     expect(groups.flatMap((group) => group.items).map((item) => item.to).sort()).toEqual([
       "/groups",
       "/keys",
       "/projects",
+      "/quota-requests",
       "/users",
     ]);
   });
@@ -235,7 +240,20 @@ describe("SidebarNavLinks", () => {
     view.unmount();
   });
 
-  it("renders only four links for a group_admin", () => {
+  it("renders the quota requests link for an admin", () => {
+    setLang("en");
+    const view = render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <SidebarNavLinks role="admin" />
+      </MemoryRouter>,
+    );
+    const link = view.getByRole("link", { name: translate("en", "nav.quotaRequests") });
+    expect(link.getAttribute("href")).toBe("/quota-requests");
+    expect(translate("en", "nav.quotaRequests")).toBe("Quota requests");
+    view.unmount();
+  });
+
+  it("renders only the access links for a group_admin", () => {
     setLang("en");
     const view = render(
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
@@ -243,11 +261,12 @@ describe("SidebarNavLinks", () => {
       </MemoryRouter>,
     );
     const links = view.getAllByRole("link");
-    expect(links).toHaveLength(4);
+    expect(links).toHaveLength(5);
     expect(links.map((link) => link.getAttribute("href")).sort()).toEqual([
       "/groups",
       "/keys",
       "/projects",
+      "/quota-requests",
       "/users",
     ]);
     view.unmount();

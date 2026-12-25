@@ -52,7 +52,7 @@ func handleQuota(store *model.Store) http.HandlerFunc {
 		// 统计其「全部」用量（groupID=0）。
 		// 注意与数据面的差异：数据面判定按「密钥的分组快照」（key.GroupID）执行——
 		// 用户换组后存量密钥仍按原组规则，视图与判定可能短暂不一致，重签/新建密钥后收敛。
-		rules, err := quota.ResolveUserRules(r.Context(), store, target.ID, target.GroupID)
+		rules, err := quota.ResolveUserRules(r.Context(), store, target.ID, target.GroupID, time.Now())
 		if err != nil {
 			writeInternalError(w, err)
 			return

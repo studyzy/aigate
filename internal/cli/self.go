@@ -152,6 +152,38 @@ func selfTokenLeaves() map[string]selfLeaf {
 	}
 }
 
+// selfQuotaRequestsLeaves 返回 self quota-requests 子组的 3 条动作：list 接受
+// --user-id/--project-id 选择目标，create 接受 --project-id 并以 ctx.Data 为请求体，
+// withdraw 经 execIDRequest 校验 --id 后拼进路径；三条均走 client.PlaneUser。
+func selfQuotaRequestsLeaves() map[string]selfLeaf {
+	return map[string]selfLeaf{
+		"list": func(ctx *Context, argv []string) int {
+			return execRequest(ctx, argv, client.Request{
+				Plane:  client.PlaneUser,
+				Method: http.MethodGet,
+				Path:   "/api/user/quota-requests",
+				Body:   nil,
+			}, "user-id", "project-id")
+		},
+		"create": func(ctx *Context, argv []string) int {
+			return execRequest(ctx, argv, client.Request{
+				Plane:  client.PlaneUser,
+				Method: http.MethodPost,
+				Path:   "/api/user/quota-requests",
+				Body:   ctx.Data,
+			}, "project-id")
+		},
+		"withdraw": func(ctx *Context, argv []string) int {
+			return execIDRequest(ctx, argv, client.Request{
+				Plane:  client.PlaneUser,
+				Method: http.MethodPost,
+				Path:   "/api/user/quota-requests/" + strconv.FormatUint(ctx.ID, 10) + "/withdraw",
+				Body:   nil,
+			})
+		},
+	}
+}
+
 // selfNotificationsLeaves 返回 self notifications 子组的 3 条动作：list 列出本人
 // 通知（仅接受 status/page/page-size 三个 query flag），read 经 execIDRequest 校验
 // --id 后标记单条已读，read-all 标记全部已读（后两者不接受 query flag）。路径逐字
@@ -182,9 +214,9 @@ func selfNotificationsLeaves() map[string]selfLeaf {
 	}
 }
 
-// selfCommands 返回 self 资源的 9 条命令：me / quota / models / password / projects 为叶子命令，
-// usage / keys / token / notifications 为子组命令（Run 内部再取一级动作）。全部走 client.PlaneUser；
-// usage / keys / token / notifications 的 Usage 逐行列出子动作，供递归帮助层级 2 展示。
+// selfCommands 返回 self 资源的 10 条命令：me / quota / models / password / projects 为叶子命令，
+// usage / keys / token / quota-requests / notifications 为子组命令（Run 内部再取一级动作）。全部走 client.PlaneUser；
+// usage / keys / token / quota-requests / notifications 的 Usage 逐行列出子动作，供递归帮助层级 2 展示。
 func selfCommands() map[string]Command {
 	return map[string]Command{
 		"me": {
@@ -254,6 +286,12 @@ func selfCommands() map[string]Command {
 			Usage: "aigatectl self token <command>\n\nCommands:\n  get\n  rotate",
 			Run: func(ctx *Context, argv []string) int {
 				return runSelfSubgroup(ctx, argv, "self token", selfTokenLeaves())
+			},
+		},
+		"quota-requests": {
+			Usage: "aigatectl self quota-requests <command>\n\nCommands:\n  list\n  create\n  withdraw",
+			Run: func(ctx *Context, argv []string) int {
+				return runSelfSubgroup(ctx, argv, "self quota-requests", selfQuotaRequestsLeaves())
 			},
 		},
 		"notifications": {

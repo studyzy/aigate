@@ -879,6 +879,32 @@ CREATE TABLE IF NOT EXISTS `quota_soft_alerts` (
     UNIQUE KEY `uk_quota_soft_alerts` (`scope`, `scope_id`, `rule_index`, `window_start`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
+-- Monthly quota increase requests: temporary increase of a target's monthly quota for one
+-- business month. `pending_key` holds `month` while the row is pending and is cleared on
+-- decision, so the unique key allows at most one pending request per target per month.
+-- Model: internal/model/quota_request.go.
+CREATE TABLE IF NOT EXISTS `quota_requests` (
+    `id`                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `target_user_id`    BIGINT UNSIGNED NOT NULL,
+    `requester_user_id` BIGINT UNSIGNED NOT NULL,
+    `month`             VARCHAR(7)      NOT NULL,
+    `unit`              VARCHAR(16)     NOT NULL,
+    `amount`            BIGINT          NOT NULL,
+    `reason`            VARCHAR(500)    NOT NULL,
+    `status`            VARCHAR(16)     NOT NULL DEFAULT 'pending',
+    `pending_key`       VARCHAR(7)      NULL DEFAULT NULL,
+    `routed_group_id`   BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `approver_user_id`  BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `approver_note`     VARCHAR(500)    NOT NULL DEFAULT '',
+    `created_at`        DATETIME(3)     NOT NULL,
+    `updated_at`        DATETIME(3)     NOT NULL,
+    `decided_at`        DATETIME(3)     NULL DEFAULT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_quota_requests_pending` (`target_user_id`, `pending_key`),
+    KEY `idx_quota_requests_target_month` (`target_user_id`, `month`),
+    KEY `idx_quota_requests_routed_group` (`routed_group_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
 -- Per-user in-app notifications: one row per recipient; email delivery state lives on the same row
 -- (status pending/sent/failed/skipped, error summary and attempt count). Rows are physically pruned by created_at.
 CREATE TABLE IF NOT EXISTS `notifications` (

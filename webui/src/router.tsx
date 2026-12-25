@@ -101,6 +101,9 @@ const MyProjectsPage = lazy(() =>
 const MyProjectPage = lazy(() =>
   import("./pages/my/project").then((m) => ({ default: m.MyProjectPage })),
 );
+const QuotaRequestsPage = lazy(() =>
+  import("./pages/quota-requests").then((m) => ({ default: m.QuotaRequestsPage })),
+);
 
 // 用 Suspense 只包住页面内容，侧边栏等布局在切换时保持可见。
 function page(Component: ComponentType): ReactElement {
@@ -176,6 +179,7 @@ export const routes: RouteObject[] = [
               { path: "groups/:groupId", element: page(GroupSummaryPage) },
               { path: "projects", element: page(ProjectsPage) },
               { path: "projects/:projectId", element: page(ProjectSummaryPage) },
+              { path: "quota-requests", element: page(QuotaRequestsPage) },
               { path: "settings", element: page(SettingsPage) },
               { path: "webhooks", element: page(WebhooksPage) },
               { path: "import", element: page(ImportPage) },

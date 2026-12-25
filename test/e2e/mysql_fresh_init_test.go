@@ -93,6 +93,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"api_key_model_rate_limits": true,
 			"admin_audit_logs":          true,
 			"quota_soft_alerts":         true,
+			"quota_requests":            true,
 			"agent_context_policies":    true,
 			"user_group_admins":         true,
 			"user_project_admins":       true,
@@ -192,6 +193,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"ai_model_targets", "api_key_service_models",
 			"api_key_model_rate_limits",
 			"admin_audit_logs", "agent_context_policies",
+			"quota_requests",
 			"user_group_admins",
 			"user_project_admins", "notifications",
 		} {

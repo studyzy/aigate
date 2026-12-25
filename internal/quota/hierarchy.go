@@ -119,13 +119,18 @@ func ResolveGroupRuleLayers(ctx context.Context, store *model.Store, groupID uin
 	return layers, nil
 }
 
-// ResolveUserRules 解析用户/项目的生效规则：个人规则优先，未配置时从 key 所属分组沿
-// 活跃祖先链（叶→根）取第一个合法规则，仍无配置时回退站点默认规则。
-// 每一层空串或非法 JSON 视为未配置继续回退；"[]" 表示显式不限并终止回退。
-// 随后把每个活跃祖先的 member_token_quota_cap 解析出的规则按根→叶顺序追加到结果尾部
-// （基础规则为 "[]" 时同样追加）。userID 或 groupID 为 0 时跳过对应层；
-// 分组已删除/缺失时跳过组链回退站点默认。DB 读取失败返回 error，由调用方按 fail-open 处理。
-func ResolveUserRules(ctx context.Context, store *model.Store, userID, groupID uint) ([]Rule, error) {
+// resolveBaseUserRules 解析基础规则链（不含祖先 member_token_quota_cap）：
+// 个人规则优先，未配置时从 key 所属分组沿活跃祖先链（叶→根）取第一个合法规则，
+// 仍无配置时回退站点默认规则。每一层空串或非法 JSON 视为未配置继续回退；
+// "[]" 表示显式不限并终止回退。userID 或 groupID 为 0 时跳过对应层；
+// 分组已删除/缺失时跳过组链回退站点默认。
+// 返回基础规则与已加载的分组祖先链（根→叶，供成员上限规则按根到叶顺序追加）。
+// DB 读取失败返回 error，由调用方按 fail-open 处理。
+func resolveBaseUserRules(
+	ctx context.Context,
+	store *model.Store,
+	userID, groupID uint,
+) ([]Rule, []model.Group, error) {
 	var base []Rule
 	resolved := false
 	if userID > 0 {
@@ -136,14 +141,14 @@ func ResolveUserRules(ctx context.Context, store *model.Store, userID, groupID u
 				base, resolved = rules, true
 			}
 		case !model.IsNotFound(err):
-			return nil, fmt.Errorf("get user %d: %w", userID, err)
+			return nil, nil, fmt.Errorf("get user %d: %w", userID, err)
 		}
 	}
 	var chain []model.Group
 	if groupID > 0 {
 		tree, err := store.LoadGroupTree(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("load group tree: %w", err)
+			return nil, nil, fmt.Errorf("load group tree: %w", err)
 		}
 		chain = tree.ChainFromRoot(groupID)
 		if !resolved {
@@ -158,9 +163,40 @@ func ResolveUserRules(ctx context.Context, store *model.Store, userID, groupID u
 	if !resolved {
 		rules, err := defaultUserRules(ctx, store)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		base = rules
+	}
+	return base, chain, nil
+}
+
+// ResolveUserRules 解析用户/项目的生效规则：个人规则优先，未配置时从 key 所属分组沿
+// 活跃祖先链（叶→根）取第一个合法规则，仍无配置时回退站点默认规则。
+// 每一层空串或非法 JSON 视为未配置继续回退；"[]" 表示显式不限并终止回退。
+// 随后把每个活跃祖先的 member_token_quota_cap 解析出的规则按根→叶顺序追加到结果尾部
+// （基础规则为 "[]" 时同样追加）。userID 或 groupID 为 0 时跳过对应层；
+// 分组已删除/缺失时跳过组链回退站点默认。DB 读取失败返回 error，由调用方按 fail-open 处理。
+//
+// 基础规则含月度规则且 limit >= 0 时，把该单位在 now 业务月已通过的提额申请追加金额
+// 叠加到该条基础规则的 Limit 上（饱和到 math.MaxInt，不把高于上界的既有基础限额夹低）；
+// 祖先 member_token_quota_cap 硬上限不叠加。加成只改本次解析出的内存规则副本，
+// 不写回 store 中的规则 JSON。
+func ResolveUserRules(
+	ctx context.Context,
+	store *model.Store,
+	userID, groupID uint,
+	now time.Time,
+) ([]Rule, error) {
+	base, chain, err := resolveBaseUserRules(ctx, store, userID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if idx := monthlyRuleIndex(base); idx >= 0 && base[idx].Limit >= 0 {
+		approved, err := approvedIncreaseAmount(ctx, store, userID, now, base[idx].EffectiveUnit())
+		if err != nil {
+			return nil, err
+		}
+		base[idx].Limit = addLimitSaturating(base[idx].Limit, approved)
 	}
 	var capRules []Rule
 	for i := range chain {
