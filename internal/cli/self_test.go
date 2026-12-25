@@ -75,7 +75,7 @@ func recvSelfRecorded(t *testing.T, ch <-chan selfRecorded) selfRecorded {
 	}
 }
 
-// TestSelfCommands 逐字覆盖 17 条 self 用户面命令：经 cli.Run + httptest 断言
+// TestSelfCommands 逐字覆盖 18 条 self 用户面命令：经 cli.Run + httptest 断言
 // 真实 method / path / query / body / Content-Type / Authorization，全部走
 // PlaneUser（Bearer usr-test-token），并校验退出码 0、stdout 原样、stderr 为空。
 func TestSelfCommands(t *testing.T) {
@@ -146,6 +146,13 @@ func TestSelfCommands(t *testing.T) {
 			wantMethod: http.MethodGet,
 			wantPath:   "/api/user/usage/summary",
 			wantQuery:  "group_by=model&start=2026-01-01&user_id=2",
+		},
+		{
+			name:       "self usage dashboard",
+			args:       []string{"self", "usage", "dashboard", "--group-by", "agent", "--start", "2026-01-01", "--end", "2026-01-02", "--service-model-id", "9"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/usage/dashboard",
+			wantQuery:  "end=2026-01-02&group_by=agent&service_model_id=9&start=2026-01-01",
 		},
 		{
 			name:       "self usage logs",
@@ -261,7 +268,7 @@ func TestSelfCommands(t *testing.T) {
 	}
 }
 
-// TestSelfProjectIDQuery 覆盖 self 用户面 12 条接受 --project-id 的命令：
+// TestSelfProjectIDQuery 覆盖 self 用户面 13 条接受 --project-id 的命令：
 // flag 名转换为 project_id 查询参数（与其它查询参数共存时按键排序），
 // 其余 method / path / 用户面令牌保持不变。
 func TestSelfProjectIDQuery(t *testing.T) {
@@ -292,6 +299,13 @@ func TestSelfProjectIDQuery(t *testing.T) {
 			args:       []string{"self", "usage", "summary", "--project-id", "5"},
 			wantMethod: http.MethodGet,
 			wantPath:   "/api/user/usage/summary",
+			wantQuery:  "project_id=5",
+		},
+		{
+			name:       "self usage dashboard --project-id",
+			args:       []string{"self", "usage", "dashboard", "--project-id", "5"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/user/usage/dashboard",
 			wantQuery:  "project_id=5",
 		},
 		{
@@ -467,10 +481,10 @@ func TestSelfHelpLadder(t *testing.T) {
 	}
 	assertHelpLines(t, got1.stdout, "me", "quota", "models", "projects", "password", "usage", "keys", "token")
 
-	// 层级 2：aigatectl self usage --help 列出 summary / logs / by-model。
+	// 层级 2：aigatectl self usage --help 列出 summary / dashboard / logs / by-model。
 	gotUsage := runCLI(t, "self", "usage", "--help")
 	assertExit0(t, gotUsage)
-	assertHelpLines(t, gotUsage.stdout, "summary", "logs", "by-model")
+	assertHelpLines(t, gotUsage.stdout, "summary", "dashboard", "logs", "by-model")
 
 	// 层级 2：aigatectl self keys --help 列出 7 个子动作。
 	gotKeys := runCLI(t, "self", "keys", "--help")

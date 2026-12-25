@@ -41,6 +41,7 @@ func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter)
 	m.HandleFunc("POST /api/user/quota-requests", handleCreateQuotaRequest(store))
 	m.HandleFunc("POST /api/user/quota-requests/{id}/withdraw", handleWithdrawQuotaRequest(store))
 	m.HandleFunc("GET /api/user/usage/summary", handleUsageSummary(store))
+	m.HandleFunc("GET /api/user/usage/dashboard", handleUsageDashboard(store))
 	m.HandleFunc("GET /api/user/usage/logs", handleUsageLogs(store))
 	m.HandleFunc("GET /api/user/usage/by-model", handleUsageByModel(store))
 

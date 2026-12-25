@@ -182,6 +182,21 @@ func seedUsage(t *testing.T, store *model.Store, userID, keyID, groupID, modelID
 	}
 }
 
+// seedUsageLog 写入一条可精确控制字段的用量日志（不写日聚合，供看板/明细测试使用）。
+func seedUsageLog(t *testing.T, store *model.Store, e model.LLMUsageLog) uint {
+	t.Helper()
+	if e.StatusCode == 0 {
+		e.StatusCode = http.StatusOK
+	}
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = time.Now().UTC()
+	}
+	if err := store.InsertUsageLog(context.Background(), &e); err != nil {
+		t.Fatalf("insert usage log: %v", err)
+	}
+	return e.ID
+}
+
 // seedTwoUsersUsage 造两个普通用户与各自用量：
 //
 //	A: model31=100、model32=50；B: model31=30
@@ -349,13 +364,12 @@ type usageSummaryResp struct {
 
 type usageLogResp struct {
 	ID                     uint   `json:"id"`
-	APIKeyID               uint   `json:"api_key_id"`
 	UserID                 uint   `json:"user_id"`
 	GroupID                uint   `json:"group_id"`
-	ProviderModelID        uint   `json:"provider_model_id"`
+	APIKeyID               uint   `json:"api_key_id"`
 	ServiceModelID         uint   `json:"service_model_id"`
-	Model                  string `json:"model"`
-	Provider               string `json:"provider"`
+	ServiceModelName       string `json:"service_model_name"`
+	Agent                  string `json:"agent"`
 	PromptTokens           int    `json:"prompt_tokens"`
 	CompletionTokens       int    `json:"completion_tokens"`
 	TotalTokens            int    `json:"total_tokens"`
@@ -363,6 +377,8 @@ type usageLogResp struct {
 	PromptCacheWriteTokens int    `json:"prompt_cache_write_tokens"`
 	StatusCode             int    `json:"status_code"`
 	Latency                int    `json:"latency"`
+	Currency               string `json:"currency"`
+	CostPlatformNanos      string `json:"cost_platform_nanos"`
 	CreatedAt              string `json:"created_at"`
 }
 

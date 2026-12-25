@@ -5704,12 +5704,60 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/user/usage/dashboard:
+    get:
+      tags: [user]
+      summary: 个人看板维度聚合
+      description: |
+        固定只统计 `llm_usage_logs` 中 `count_toward_quota = true` 的明细（口径与额度一致），
+        按 `group_by` 聚合：`agent`（缺省）| `key` | `service_model`；其他值返回 400。
+        行级隔离与 `usage/summary` 相同：`user` 强制本人；`admin` 可用 `?user_id=` 指定；
+        `project_admin` 带 `?project_id=` 时按已绑定项目过滤。
+        不接收 `provider_model_id`（不参与供应商侧筛选）；响应只暴露服务端模型字段，
+        不包含供应商模型、供应商名称、模型币种金额。行按 `cost_platform_nanos` 降序、
+        同费用按维度值升序；无数据时 `rows` 为空数组、`totals` 为 0，仍返回 200。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: group_by
+          in: query
+          required: false
+          description: 聚合维度，缺省 `agent`
+          schema:
+            type: string
+            enum: [agent, key, service_model]
+            default: agent
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/ProjectID'
+        - $ref: '#/components/parameters/FilterUserID'
+        - $ref: '#/components/parameters/FilterGroupID'
+        - $ref: '#/components/parameters/FilterAPIKeyID'
+        - $ref: '#/components/parameters/FilterServiceModelID'
+      responses:
+        '200':
+          description: 个人看板维度聚合结果（只统计计入配额的服务端模型视图）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserUsageDashboard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/user/usage/logs:
     get:
       tags: [user]
       summary: 本人用量明细
       description: |
         行级隔离与 `usage/summary` 相同；`project_admin` 带 `?project_id=` 时限定到已绑定项目。
+        只返回 `count_toward_quota = true` 的明细；响应字段为服务端模型视图：
+        `service_model_name` 由 `service_model_id` 解析，不暴露供应商模型、供应商字段、
+        `cost_vendor_nanos` 与 `count_toward_quota`。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -5726,11 +5774,11 @@ paths:
         - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
-          description: 明细分页（按时间倒序）
+          description: 明细分页（按时间倒序，只含计入配额的服务端模型明细）
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UsageLogs'
+                $ref: '#/components/schemas/UserUsageLogs'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -10072,6 +10120,153 @@ components:
         page_size:
           type: integer
       required: [logs, total, page, page_size]
+
+    UserUsageLog:
+      type: object
+      description: |
+        用户面用量明细行（服务端模型视图）。只暴露用户可理解字段，不含 `provider_model_id`、
+        `provider`、供应商模型名、`cost_vendor_nanos` 与 `count_toward_quota`。
+      properties:
+        id:
+          type: integer
+          format: uint
+        user_id:
+          type: integer
+          format: uint
+        group_id:
+          type: integer
+          format: uint
+        api_key_id:
+          type: integer
+          format: uint
+        service_model_id:
+          type: integer
+          format: uint
+          description: 请求命中的下游服务模型 ID
+        service_model_name:
+          type: string
+          description: 按 `service_model_id` 从服务端模型表解析的名称（含停用未删除模型）；查不到为空串
+        agent:
+          type: string
+          description: 按 `settings.agent_ua_rules` 解析出的客户端智能体；未识别为空串
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        total_tokens:
+          type: integer
+        prompt_cache_read_tokens:
+          type: integer
+        prompt_cache_write_tokens:
+          type: integer
+        status_code:
+          type: integer
+        latency:
+          type: integer
+          description: 请求耗时（毫秒）
+        currency:
+          type: string
+          description: '`cost_platform_nanos` 的币种，取当前平台结算币种'
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 记账时刻的平台结算币种金额（纳元，十进制字符串）
+        created_at:
+          type: string
+          format: date-time
+      required: [id, user_id, group_id, api_key_id, service_model_id, service_model_name, agent, prompt_tokens, completion_tokens, total_tokens, prompt_cache_read_tokens, prompt_cache_write_tokens, status_code, latency, currency, cost_platform_nanos, created_at]
+
+    UserUsageLogs:
+      type: object
+      properties:
+        logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserUsageLog'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        page_size:
+          type: integer
+      required: [logs, total, page, page_size]
+
+    UserUsageDashboardRow:
+      type: object
+      description: |
+        个人看板聚合行。维度字段只出现 `group_by` 选中的维度：`agent` / `api_key_id` /
+        `service_model_id`（同时给出 `service_model_name`）；选中维度即使为空串或 0 也显式序列化，
+        未选维度不出现。指标字段始终出现。
+      properties:
+        agent:
+          type: string
+          description: 仅 `group_by=agent` 时出现；空串表示未识别 Agent
+        api_key_id:
+          type: integer
+          format: uint
+          description: 仅 `group_by=key` 时出现
+        service_model_id:
+          type: integer
+          format: uint
+          description: 仅 `group_by=service_model` 时出现
+        service_model_name:
+          type: string
+          description: 仅 `group_by=service_model` 时出现；按 `service_model_id` 解析，查不到为空串
+        request_count:
+          type: integer
+          format: int64
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 平台结算币种金额（纳元，十进制字符串）
+      required: [request_count, prompt_tokens, completion_tokens, total_tokens, cost_platform_nanos]
+
+    UserUsageDashboardTotals:
+      type: object
+      properties:
+        request_count:
+          type: integer
+          format: int64
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+      required: [request_count, prompt_tokens, completion_tokens, total_tokens, cost_platform_nanos]
+
+    UserUsageDashboard:
+      type: object
+      properties:
+        group_by:
+          type: string
+          enum: [agent, key, service_model]
+        platform_currency:
+          type: string
+          description: 平台结算币种，取自 `settings.platform_currency`（缺省 `CNY`）
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserUsageDashboardRow'
+        totals:
+          $ref: '#/components/schemas/UserUsageDashboardTotals'
+      required: [group_by, platform_currency, rows, totals]
 
     UsageDashboardRow:
       type: object
