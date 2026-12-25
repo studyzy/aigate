@@ -101,6 +101,12 @@ body {
   --chart-grid: 226 232 240;
   --chart-requests: 37 99 235;
   --chart-tokens: 5 150 105;
+  /* 活动图 5 级色阶：0 级中性灰，1→4 级由浅到深。 */
+  --heat-0: 226 232 240;
+  --heat-1: 209 250 229;
+  --heat-2: 110 231 183;
+  --heat-3: 52 211 153;
+  --heat-4: 5 150 93;
   --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 10px 30px -18px rgb(15 23 42 / 0.22);
   --shadow-card-hover: 0 1px 2px rgb(15 23 42 / 0.05), 0 18px 40px -20px rgb(15 23 42 / 0.28);
   --shadow-pop: 0 28px 64px -24px rgb(15 23 42 / 0.4);
@@ -191,6 +197,12 @@ body {
   --chart-grid: 56 56 61;
   --chart-requests: 96 165 250;
   --chart-tokens: 78 209 126;
+  /* 活动图 5 级色阶：1→4 级由暗到亮。 */
+  --heat-0: 63 63 70;
+  --heat-1: 6 78 59;
+  --heat-2: 4 120 87;
+  --heat-3: 16 185 129;
+  --heat-4: 52 211 153;
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3), 0 16px 36px -22px rgb(0 0 0 / 0.65);
   --shadow-card-hover: 0 1px 2px rgb(0 0 0 / 0.35), 0 24px 48px -24px rgb(0 0 0 / 0.75);
   --shadow-pop: 0 28px 64px -24px rgb(0 0 0 / 0.8);
