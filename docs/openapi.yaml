@@ -4065,6 +4065,47 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/usage/turns:
+    get:
+      tags: [admin]
+      summary: 用量轮次聚合查询
+      description: |
+        一轮 = 一次用户提问触发的全部 LLM 调用。按轮分页（按轮内最新调用时间倒序），
+        每轮返回汇总与升序 `calls`。筛选口径与 `/admin/usage/logs` 同源：
+        `user_id`/`group_id`/`api_key_id` 为轮级归属，命中轮次后返回该轮全部调用
+        （含内部路由调用，其归属字段为 0、`count_toward_quota=false`）；
+        `provider_model_id`/`service_model_id` 与 `start`/`end` 作用在调用上，
+        只返回匹配的调用并据此重算轮次汇总。历史空 `turn_key` 行按单条轮展示：
+        `key` 为 `r:<用量行 id>`、`source` 为 `single`。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/FilterUserID'
+        - $ref: '#/components/parameters/FilterGroupID'
+        - $ref: '#/components/parameters/FilterAPIKeyID'
+        - $ref: '#/components/parameters/FilterProviderModelID'
+        - $ref: '#/components/parameters/FilterServiceModelID'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 轮次分页（按轮内最新调用时间倒序）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageTurns'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/usage/export:
     get:
       tags: [admin]
@@ -10267,6 +10308,161 @@ components:
         totals:
           $ref: '#/components/schemas/UserUsageDashboardTotals'
       required: [group_by, platform_currency, rows, totals]
+
+    UsageTurnCall:
+      type: object
+      description: 轮次内的单条调用（字段在用量明细节基础上补端点、请求日志关联 id 与配额计数标记）。
+      properties:
+        id:
+          type: integer
+          format: uint
+        api_key_id:
+          type: integer
+          format: uint
+        user_id:
+          type: integer
+          format: uint
+        group_id:
+          type: integer
+          format: uint
+        provider_model_id:
+          type: integer
+          format: uint
+          description: 实际转发到的上游模型 ID（成本按它计）
+        service_model_id:
+          type: integer
+          format: uint
+          description: 请求命中的下游服务模型 ID
+        model:
+          type: string
+          description: 解析命中的上游模型 ID
+        provider:
+          type: string
+        agent:
+          type: string
+          description: 从请求 User-Agent 归一化出的客户端智能体标识；缺失或无法解析时为空串
+        endpoint:
+          type: string
+          description: 本次请求命中的数据面端点（如 `/v1/chat/completions`）；无法归类或内部路由调用时为空串
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        total_tokens:
+          type: integer
+        prompt_cache_read_tokens:
+          type: integer
+        prompt_cache_write_tokens:
+          type: integer
+        status_code:
+          type: integer
+        latency:
+          type: integer
+          description: 请求耗时（毫秒）
+        currency:
+          type: string
+          description: 本行结算金额（`cost_platform_nanos`）的币种，取当前平台结算币种
+        cost_vendor_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 记账时刻的模型币种金额（纳元，十进制字符串，币种见 `ai_model.currency`）
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 记账时刻的平台结算币种金额（纳元，十进制字符串，币种见 `currency` 与 `settings.platform_currency`）
+        count_toward_quota:
+          type: boolean
+          description: 为 false 表示网关内部开销（如 auto 路由的决策调用）：金额照记但不消耗配额
+        created_at:
+          type: string
+          format: date-time
+        request_id:
+          type: string
+          description: 对应请求日志行 ID（`X-AIGate-Request-Id`）；未启用 requestlog 或历史行为空串
+      required: [id, api_key_id, user_id, group_id, provider_model_id, service_model_id, model, provider, agent, endpoint, prompt_tokens, completion_tokens, total_tokens, prompt_cache_read_tokens, prompt_cache_write_tokens, status_code, latency, currency, cost_vendor_nanos, cost_platform_nanos, count_toward_quota, created_at, request_id]
+
+    UsageTurn:
+      type: object
+      description: 轮次聚合行；`calls` 为组内调用，按时间升序。
+      properties:
+        key:
+          type: string
+          description: 轮次键（新行取 `turn_key`，历史空 `turn_key` 行回退为 `r:<用量行 id>`）
+        source:
+          type: string
+          enum: [header, inferred, single]
+          description: 轮次来源；历史行与无轮次信息的调用映射为 `single`
+        turn_id:
+          type: string
+          description: 请求头 `X-Conversation-Request-ID` 的原始标识（仅 header 来源有值）
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        duration_ms:
+          type: integer
+          description: 轮次耗时（`ended_at - started_at`，毫秒，非负）
+        api_key_id:
+          type: integer
+          format: uint
+        user_id:
+          type: integer
+          format: uint
+        group_id:
+          type: integer
+          format: uint
+        call_count:
+          type: integer
+        success_count:
+          type: integer
+          description: 2xx 调用数
+        failure_count:
+          type: integer
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        prompt_cache_read_tokens:
+          type: integer
+          format: int64
+        prompt_cache_write_tokens:
+          type: integer
+          format: int64
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 轮内各调用 `cost_platform_nanos` 之和（结算币种纳元，十进制字符串）
+        calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageTurnCall'
+      required: [key, source, turn_id, started_at, ended_at, duration_ms, api_key_id, user_id, group_id, call_count, success_count, failure_count, prompt_tokens, completion_tokens, total_tokens, prompt_cache_read_tokens, prompt_cache_write_tokens, cost_platform_nanos, calls]
+
+    UsageTurns:
+      type: object
+      properties:
+        turns:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageTurn'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        page_size:
+          type: integer
+        currency:
+          type: string
+          description: 轮次与调用金额的币种，取 `settings.platform_currency`
+      required: [turns, total, page, page_size, currency]
 
     UsageDashboardRow:
       type: object

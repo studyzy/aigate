@@ -26,8 +26,8 @@ import { formatNanosCompact, formatNumber, isValidDateLabel, todayISO } from "@/
 import { uniqueLabels } from "@/lib/labels";
 
 import { cacheReadRatio, compareNanos, sharePercent, successRate } from "./aggregation";
-import { LogsTab } from "./LogsTab";
 import { RankingTable, dashboardPath, type RankingOrder, type RankingSort } from "./RankingTable";
+import { TurnsTab } from "./TurnsTab";
 
 const RANKING_PAGE_SIZE = 50;
 
@@ -553,7 +553,7 @@ export function UsagePage() {
             </div>
           </div>
         ) : tab === "logs" ? (
-          <LogsTab
+          <TurnsTab
             start={start}
             end={end}
             page={page}

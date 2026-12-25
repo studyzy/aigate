@@ -205,14 +205,14 @@ func (h *Handler) Decide(
 	}
 	outcome = attemptHealthOutcome(status, derr, derr == nil, cctx)
 	if derr != nil || result == nil || result.StatusCode != 200 {
-		h.logRoutingCall(res, nil, status, start, serviceModelID)
+		h.logRoutingCall(cctx, res, nil, status, start, serviceModelID)
 		if derr != nil {
 			return "", derr
 		}
 		return "", errDecisionFailed
 	}
 
-	h.logRoutingCall(res, usageOf(result.Resp), result.StatusCode, start, serviceModelID)
+	h.logRoutingCall(cctx, res, usageOf(result.Resp), result.StatusCode, start, serviceModelID)
 	choice := firstChoice(result.Resp)
 	if choice == "" {
 		return "", errDecisionFailed
@@ -308,7 +308,7 @@ func (h *Handler) RouteChat(
 	if cerr != nil || result == nil || status != 200 {
 		// 非 200 / 传输错误 / 无结果：记 usage=nil 的一行，再按健康口径归类结果。
 		outcome = attemptHealthOutcome(status, cerr, cerr == nil, cctx)
-		h.logRoutingCall(res, nil, status, start, serviceModelID)
+		h.logRoutingCall(cctx, res, nil, status, start, serviceModelID)
 		if cerr != nil {
 			return "", cerr
 		}
@@ -320,7 +320,7 @@ func (h *Handler) RouteChat(
 	}
 
 	// 先记账再解析：200 且带 usage 的响应即使没有可用 choices 也要计费。
-	h.logRoutingCall(res, result.Usage, status, start, serviceModelID)
+	h.logRoutingCall(cctx, res, result.Usage, status, start, serviceModelID)
 	content, contentErr := routeChatContent(result.Body)
 	// 200 但无可用内容（无 choices / 空 content / 非 JSON）不算一次健康成功：
 	// 以 contentErr == nil 作为「响应完整且可用」的完成判据，避免把坏响应记成 Success。
@@ -438,6 +438,7 @@ func routeChatContent(body []byte) (string, error) {
 
 // logRoutingCall 记一笔路由内部调用（决策模型 / 大模型判定）：记账但不占用户配额。
 func (h *Handler) logRoutingCall(
+	ctx context.Context,
 	deciderModel *model.Resolved,
 	usage *provider.Usage,
 	statusCode int,
@@ -458,6 +459,9 @@ func (h *Handler) logRoutingCall(
 		Latency:         int(time.Since(start).Milliseconds()),
 		CreatedAt:       time.Now().UTC(),
 	}
+	// 继承当前请求的轮次归属；内部调用没有对应请求日志，不写 RequestID。
+	ti := turnInfoFromContext(ctx)
+	entry.TurnKey, entry.TurnSource, entry.TurnID = ti.Key, ti.Source, ti.TurnID
 	if usage != nil {
 		entry.PromptTokens = usage.PromptTokens
 		entry.CompletionTokens = usage.CompletionTokens

@@ -373,6 +373,21 @@ daily quota `quota_day` is unchanged and remains a token count.
   Models that already exist or are pending manual creation are disabled and never submitted twice.
   A failed catalog load shows a notice above the protocol fields without blocking the manual or
   upstream-pull flows. No schema change.
+- **Usage turns and request-log drill-down.** `/ui/usage?tab=logs` (`Turns` / `轮次`) now lists
+  turns instead of individual calls: one row per user prompt with the call count, aggregated
+  tokens, cost and duration, the agent and models involved, and a `header` / `inferred` /
+  `single` source badge; expanding a row shows each call and links it to
+  `/ui/request-logs?request_log_id=<request_id>` when a request-log id was captured. New
+  `GET /admin/usage/turns` returns turns ordered by latest call (paged) with the same filters as
+  `/admin/usage/logs`: `user_id` / `group_id` / `api_key_id` select whole turns (including their
+  internal routing calls), while `start` / `end` / `provider_model_id` / `service_model_id`
+  select calls and recompute the turn summary; `aigatectl usage turns` wraps it (CLI now 141
+  commands). Usage rows now store `turn_key`, `turn_source`, `turn_id` and `request_id`: a turn
+  is keyed by the `X-Conversation-Request-ID` request header when present, otherwise inferred
+  from the dsh session and the latest human question, otherwise a fresh single turn per request.
+  Legacy rows without a `turn_key` come back as `single` turns keyed `r:<usage row id>` and are
+  not backfilled. MySQL upgrades must run `sql/20261225-usage-turns.sql` before upgrading the
+  binary; the new columns default to empty, so an old binary stays compatible with them.
 
 ### Changed
 
@@ -417,6 +432,9 @@ daily quota `quota_day` is unchanged and remains a token count.
   (`users.token_quota_rules`) before group member defaults and the site default. Rate-limit
   rejections name the limiting tier (`Org` / `Group` / `User` / `Key`), and concurrency
   rejections return `Max parallel requests exceeded`.
+- **Usage logs read API and export semantics are unchanged.** Only `/ui/usage?tab=logs` switched
+  to turns; `/admin/usage/logs`, `/admin/usage/export` and `/api/user/usage/logs` keep their
+  rows, fields, filters and export behavior, and legacy usage rows keep their history.
 
 ### Fixed
 

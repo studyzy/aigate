@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **151 个端点** 变成 **151 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **152 个端点** 变成 **152 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -83,7 +83,7 @@ aigatectl self notifications --help    # 子组：list/read/read-all
 需要再取一级动作，因此命令名是三个 token（如 `self usage summary`、`self keys list`、`self token get`、
 `self quota-requests list`、`self notifications list`）。
 
-## 3. 命令总表（151 条）
+## 3. 命令总表（152 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -232,21 +232,22 @@ aigatectl self notifications --help    # 子组：list/read/read-all
 | 139 | `project-admins set` | `PUT /admin/projects/{id}/admins` → PUT `/admin/projects/{id}/admins` | `aigatectl project-admins set --id 1 --data '{"user_ids":[2,3]}'` |
 | 140 | `self projects` | `GET /api/user/projects` → GET `/api/user/projects` | `aigatectl self projects` |
 | 141 | `provider-catalog list` | `GET /admin/provider-catalog` → GET `/admin/provider-catalog` | `aigatectl provider-catalog list` |
-| 142 | `quota-requests list` | `GET /admin/quota-requests` → GET `/admin/quota-requests` | `aigatectl quota-requests list --status pending` |
-| 143 | `quota-requests approve` | `POST /admin/quota-requests/{id}/approve` → POST `/admin/quota-requests/{id}/approve` | `aigatectl quota-requests approve --id 1 --data '{"note":"ok"}'` |
-| 144 | `quota-requests reject` | `POST /admin/quota-requests/{id}/reject` → POST `/admin/quota-requests/{id}/reject` | `aigatectl quota-requests reject --id 1 --data '{"note":"no"}'` |
-| 145 | `self quota-requests list` | `GET /api/user/quota-requests` → GET `/api/user/quota-requests` | `aigatectl self quota-requests list` |
-| 146 | `self quota-requests create` | `POST /api/user/quota-requests` → POST `/api/user/quota-requests` | `aigatectl self quota-requests create --data @payload.json` |
-| 147 | `self quota-requests withdraw` | `POST /api/user/quota-requests/{id}/withdraw` → POST `/api/user/quota-requests/{id}/withdraw` | `aigatectl self quota-requests withdraw --id 1` |
-| 148 | `self notifications list` | `GET /api/user/notifications` → GET `/api/user/notifications` | `aigatectl self notifications list` |
-| 149 | `self notifications read` | `POST /api/user/notifications/{id}/read` → POST `/api/user/notifications/{id}/read` | `aigatectl self notifications read --id 1` |
-| 150 | `self notifications read-all` | `POST /api/user/notifications/read-all` → POST `/api/user/notifications/read-all` | `aigatectl self notifications read-all` |
-| 151 | `settings test-email` | `POST /admin/settings/test-email` → POST `/admin/settings/test-email` | `aigatectl settings test-email --data '{"to":"ops@example.com"}'` |
+| 142 | `usage turns` | `GET /admin/usage/turns` → GET `/admin/usage/turns` | `aigatectl usage turns` |
+| 143 | `quota-requests list` | `GET /admin/quota-requests` → GET `/admin/quota-requests` | `aigatectl quota-requests list --status pending` |
+| 144 | `quota-requests approve` | `POST /admin/quota-requests/{id}/approve` → POST `/admin/quota-requests/{id}/approve` | `aigatectl quota-requests approve --id 1 --data '{"note":"ok"}'` |
+| 145 | `quota-requests reject` | `POST /admin/quota-requests/{id}/reject` → POST `/admin/quota-requests/{id}/reject` | `aigatectl quota-requests reject --id 1 --data '{"note":"no"}'` |
+| 146 | `self quota-requests list` | `GET /api/user/quota-requests` → GET `/api/user/quota-requests` | `aigatectl self quota-requests list` |
+| 147 | `self quota-requests create` | `POST /api/user/quota-requests` → POST `/api/user/quota-requests` | `aigatectl self quota-requests create --data @payload.json` |
+| 148 | `self quota-requests withdraw` | `POST /api/user/quota-requests/{id}/withdraw` → POST `/api/user/quota-requests/{id}/withdraw` | `aigatectl self quota-requests withdraw --id 1` |
+| 149 | `self notifications list` | `GET /api/user/notifications` → GET `/api/user/notifications` | `aigatectl self notifications list` |
+| 150 | `self notifications read` | `POST /api/user/notifications/{id}/read` → POST `/api/user/notifications/{id}/read` | `aigatectl self notifications read --id 1` |
+| 151 | `self notifications read-all` | `POST /api/user/notifications/read-all` → POST `/api/user/notifications/read-all` | `aigatectl self notifications read-all` |
+| 152 | `settings test-email` | `POST /admin/settings/test-email` → POST `/admin/settings/test-email` | `aigatectl settings test-email --data '{"to":"ops@example.com"}'` |
 
 `health` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl metrics`）：
 `health` 不需要任何凭据，`metrics` 使用 admin token；其余命令为
 `<resource> <command>` 两级（`self` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 151 条 HTTP 命令。
+不计入这 152 条 HTTP 命令。
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>` 与 `request-logs get --id <id>` 是字符串路径段，`calendar
 delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `targets-update` 的
@@ -255,7 +256,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 
 ## 4. 查询参数（query flag）
 
-只有下列 32 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
+只有下列 33 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
 发送时转换为下划线形式（如 `--group-by` → `group_by`）；值不做业务校验，交给服务端。
 
 | CLI 命令 | 方法 · 路径 | 允许的 query flag |
@@ -265,6 +266,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 | `usage summary` | `GET /admin/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--group-id`, `--include-descendants`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
 | `usage dashboard` | `GET /admin/usage/dashboard` | `--group-by`, `--start`, `--end`, `--provider-model-id`, `--service-model-id`, `--api-key-id`, `--user-id`, `--group-id`, `--endpoint`, `--agent`, `--sort`, `--order`, `--limit`, `--offset` |
 | `usage group-tree` | `GET /admin/usage/group-tree` | `--start`, `--end` |
+| `usage turns` | `GET /admin/usage/turns` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` | `--page`, `--page-size` |
 | `calendar list` | `GET /admin/billing-calendar` | `--year` |
 | `rates list` | `GET /admin/currency-rates` | `--from`, `--to` |
@@ -301,13 +303,13 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 - `--include-descendants`（发送时转为 `include_descendants`）只出现在 `usage summary` 上，
   需配合 `--group-id` 使用，表示按该分组整棵子树（含自身与全部后代）汇总口径；缺少
   `--group-id` 时由网关返回 400。
-- `--page` / `--page-size` 出现在 `usage logs`、`self usage logs`、`self notifications list`、
+- `--page` / `--page-size` 出现在 `usage logs`、`usage turns`、`self usage logs`、`self notifications list`、
   `webhooks deliveries`、`request-logs list`、`audit-logs list` 与 `guardrail-runs list` 上。
 - `--status` 出现在 `self notifications list` 上（仅接受 `all`（缺省）或 `unread`）以及
   `quota-requests list` 上（合法值为 `pending` / `approved` / `rejected` / `withdrawn` /
   `expired`）；其他值由网关返回 400。
 - `--format` 只出现在 `usage export` 上。
-- `--start` / `--end` 出现在全部管理面用量命令（`usage summary`、`usage logs`、`usage export`、
+- `--start` / `--end` 出现在全部管理面用量命令（`usage summary`、`usage logs`、`usage turns`、`usage export`、
   `usage dashboard`、`usage group-tree`）上；`usage group-tree` 只接受这两个 flag。
 - `--endpoint` / `--sort` / `--order` / `--limit` / `--offset` 只出现在 `usage dashboard` 上；`--limit` 缺省 50（上限 500），`--offset` 缺省 0。
 - `--agent` 只出现在 `usage dashboard` 上；按请求 `User-Agent` 归一化出的智能体（如 `codex`、`dsh`）过滤，仅与 `--group-by agent` 或 `--group-by date` 组合时有效（两者均可再带 `--endpoint`），其他组合返回 400。`--agent ""` 匹配未知智能体。

@@ -2630,6 +2630,125 @@ historical rows; rows written before this field existed also carry `""`.
 
 Errors on both: `400` for an invalid date, `group_by`, or id filter; `500` on a database error.
 
+#### GET /admin/usage/turns
+
+Usage aggregated by turn: a turn is all LLM calls triggered by one user ask. Turns are paginated
+by the latest call time inside the turn, newest first; each turn's `calls` are ascending by time.
+
+| Parameter | Type | Notes |
+|-----------|------|-------|
+| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | Same names and semantics as `/admin/usage/logs`. `user_id` / `group_id` / `api_key_id` are turn-level ownership: a matched turn returns all of its calls (including internal routing calls, whose ownership fields are 0 and whose `count_toward_quota` is `false`); `provider_model_id` / `service_model_id` and `start` / `end` apply to calls, so only matching calls are returned and the turn summary is recomputed from them. |
+| `page` / `page_size` | integer | `page` defaults to 1; `page_size` defaults to 50 (capped at 500). Invalid values return `400` (`invalid page` / `invalid page_size`). |
+
+Ordering and pagination: turns are ordered by `MAX(created_at)` descending (ties broken by turn key
+descending); the page of turns is selected first and their calls fetched afterwards. `calls` are
+ordered by `created_at` ascending, ties broken by row id ascending.
+
+Summary semantics: `call_count = len(calls)`; `success_count` counts 2xx calls and `failure_count`
+the rest; the five token fields and `cost_platform_nanos` are sums over the turn's calls
+(`cost_platform_nanos` is a decimal string); `started_at` is the earliest call's
+`created_at - latency`, `ended_at` the latest `created_at`, and `duration_ms = ended_at - started_at`
+(milliseconds, non-negative); the turn-level `api_key_id` / `user_id` / `group_id` come from the
+earliest call with `api_key_id != 0`, falling back to the earliest call when all are 0.
+
+`source` values: `header` (explicit `X-Conversation-Request-ID` request header; `turn_id` is the raw
+header value), `inferred` (no turn header; inferred from the dsh session and the latest user ask),
+`single` (single-call turn; legacy rows with an empty `turn_key` also map here even though their
+stored `source` is empty). Legacy rows use `key` `r:<usage row id>` and an empty `turn_id`.
+`currency` comes from `settings.platform_currency`; turn and call amounts use that currency.
+
+Each call additionally carries `endpoint` (the matched data-plane endpoint, empty when unclassified
+or for internal calls) and `request_id` (the corresponding request-log row ID /
+`X-AIGate-Request-Id`, usable to locate the call in `/admin/request-logs`; empty when requestlog was
+not enabled or for legacy rows). All other call fields match the `/admin/usage/logs` row object.
+
+```json
+{
+  "turns": [
+    {
+      "key": "8f3c2a0b9d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4",
+      "source": "header",
+      "turn_id": "conv-123",
+      "started_at": "2026-09-01T15:59:59.488Z",
+      "ended_at": "2026-09-01T16:00:00.512Z",
+      "duration_ms": 1024,
+      "api_key_id": 3,
+      "user_id": 2,
+      "group_id": 1,
+      "call_count": 2,
+      "success_count": 2,
+      "failure_count": 0,
+      "prompt_tokens": 240,
+      "completion_tokens": 80,
+      "total_tokens": 320,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "cost_platform_nanos": "1000000000",
+      "calls": [
+        {
+          "id": 10,
+          "api_key_id": 3,
+          "user_id": 2,
+          "group_id": 1,
+          "provider_model_id": 1,
+          "service_model_id": 2,
+          "model": "glm-5.1",
+          "provider": "zhipu",
+          "agent": "dsh",
+          "endpoint": "/v1/chat/completions",
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "prompt_cache_read_tokens": 0,
+          "prompt_cache_write_tokens": 0,
+          "status_code": 200,
+          "latency": 512,
+          "currency": "CNY",
+          "cost_vendor_nanos": "500000000",
+          "cost_platform_nanos": "500000000",
+          "count_toward_quota": true,
+          "created_at": "2026-09-01T16:00:00Z",
+          "request_id": "req-abc"
+        },
+        {
+          "id": 11,
+          "api_key_id": 3,
+          "user_id": 2,
+          "group_id": 1,
+          "provider_model_id": 1,
+          "service_model_id": 2,
+          "model": "glm-5.1",
+          "provider": "zhipu",
+          "agent": "dsh",
+          "endpoint": "/v1/messages",
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "prompt_cache_read_tokens": 0,
+          "prompt_cache_write_tokens": 0,
+          "status_code": 200,
+          "latency": 256,
+          "currency": "CNY",
+          "cost_vendor_nanos": "500000000",
+          "cost_platform_nanos": "500000000",
+          "count_toward_quota": true,
+          "created_at": "2026-09-01T16:00:00.512Z",
+          "request_id": "req-def"
+        }
+      ]
+    }
+  ],
+  "total": 12,
+  "page": 1,
+  "page_size": 50,
+  "currency": "CNY"
+}
+```
+
+Errors: `400` for an invalid date, id filter, or pagination value; `500` on a database error. The
+legacy `/admin/usage/logs`, `/admin/usage/export`, and `/api/user/usage/logs` endpoints keep their
+fields and semantics.
+
 #### GET /admin/usage/export
 
 Streams usage details (the same fields as `/admin/usage/logs`) as a downloadable file. Accepts the same time-range and id filters as `logs`; the export is streamed in batches (never loading the whole table into memory).

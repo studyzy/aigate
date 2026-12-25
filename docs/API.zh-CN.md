@@ -2489,6 +2489,120 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 
 两者的错误：日期 / `group_by` / id 过滤非法返回 `400`；数据库错误返回 `500`。
 
+#### GET /admin/usage/turns
+
+按轮聚合的用量查询：一轮 = 一次用户提问触发的全部 LLM 调用。按轮内最新调用时间倒序分页，
+每轮的 `calls` 按时间升序。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | 参数名与含义同 `/admin/usage/logs`。`user_id` / `group_id` / `api_key_id` 是轮级归属：命中轮次后返回该轮全部调用（含内部路由调用，其归属字段为 0、`count_toward_quota=false`）；`provider_model_id` / `service_model_id` 与 `start` / `end` 作用在调用上，只返回匹配调用并据此重算轮次汇总。 |
+| `page` / `page_size` | integer | `page` 默认 1；`page_size` 默认 50（上限 500）。非法值返回 `400`（`invalid page` / `invalid page_size`）。 |
+
+排序与分页：轮次按 `MAX(created_at)` 倒序（同一时间按轮次键倒序），先分页取当前页轮次再取调用；
+`calls` 按 `created_at` 升序，同一时间按行 id 升序。
+
+汇总口径：`call_count = len(calls)`；`success_count` 为 2xx 调用数，`failure_count` 为其余调用数；
+五个 token 字段与 `cost_platform_nanos` 为组内调用求和（`cost_platform_nanos` 为十进制字符串）；
+`started_at` 取最早调用的 `created_at - latency`，`ended_at` 取最晚 `created_at`，
+`duration_ms = ended_at - started_at`（毫秒，非负）；轮级 `api_key_id` / `user_id` / `group_id`
+取最早一条 `api_key_id != 0` 的调用，全部为 0 时回到最早调用。
+
+`source` 取值：`header`（请求头 `X-Conversation-Request-ID` 显式指定，`turn_id` 为该头原始值）、
+`inferred`（无轮次请求头，由 dsh 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
+为空的历史行，接口把空的存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、
+`turn_id` 为空串。`currency` 取 `settings.platform_currency`，轮与调用金额均以该币种计。
+
+每条调用另带 `endpoint`（命中的数据面端点，无法归类或内部调用时为空串）与 `request_id`
+（对应请求日志行 ID / `X-AIGate-Request-Id`，可用于在 `/admin/request-logs` 中定位该次调用；
+未启用 requestlog 或历史行为空串）。调用内其余字段与 `/admin/usage/logs` 的行对象一致。
+
+```json
+{
+  "turns": [
+    {
+      "key": "8f3c2a0b9d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4",
+      "source": "header",
+      "turn_id": "conv-123",
+      "started_at": "2026-09-01T15:59:59.488Z",
+      "ended_at": "2026-09-01T16:00:00.512Z",
+      "duration_ms": 1024,
+      "api_key_id": 3,
+      "user_id": 2,
+      "group_id": 1,
+      "call_count": 2,
+      "success_count": 2,
+      "failure_count": 0,
+      "prompt_tokens": 240,
+      "completion_tokens": 80,
+      "total_tokens": 320,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "cost_platform_nanos": "1000000000",
+      "calls": [
+        {
+          "id": 10,
+          "api_key_id": 3,
+          "user_id": 2,
+          "group_id": 1,
+          "provider_model_id": 1,
+          "service_model_id": 2,
+          "model": "glm-5.1",
+          "provider": "zhipu",
+          "agent": "dsh",
+          "endpoint": "/v1/chat/completions",
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "prompt_cache_read_tokens": 0,
+          "prompt_cache_write_tokens": 0,
+          "status_code": 200,
+          "latency": 512,
+          "currency": "CNY",
+          "cost_vendor_nanos": "500000000",
+          "cost_platform_nanos": "500000000",
+          "count_toward_quota": true,
+          "created_at": "2026-09-01T16:00:00Z",
+          "request_id": "req-abc"
+        },
+        {
+          "id": 11,
+          "api_key_id": 3,
+          "user_id": 2,
+          "group_id": 1,
+          "provider_model_id": 1,
+          "service_model_id": 2,
+          "model": "glm-5.1",
+          "provider": "zhipu",
+          "agent": "dsh",
+          "endpoint": "/v1/messages",
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "prompt_cache_read_tokens": 0,
+          "prompt_cache_write_tokens": 0,
+          "status_code": 200,
+          "latency": 256,
+          "currency": "CNY",
+          "cost_vendor_nanos": "500000000",
+          "cost_platform_nanos": "500000000",
+          "count_toward_quota": true,
+          "created_at": "2026-09-01T16:00:00.512Z",
+          "request_id": "req-def"
+        }
+      ]
+    }
+  ],
+  "total": 12,
+  "page": 1,
+  "page_size": 50,
+  "currency": "CNY"
+}
+```
+
+错误：日期 / id 过滤 / 分页非法返回 `400`；数据库错误返回 `500`。旧的
+`/admin/usage/logs`、`/admin/usage/export` 与 `/api/user/usage/logs` 的字段与语义保持不变。
+
 #### GET /admin/usage/export
 
 以文件流导出用量明细（字段与 `/admin/usage/logs` 一致）；过滤参数与 `logs` 同源；导出按批流式写出（不会整表载入内存）。

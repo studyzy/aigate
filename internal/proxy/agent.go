@@ -38,6 +38,7 @@ func agentFromContext(ctx context.Context) string {
 func (h *Handler) withRequestAgent(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		agent := h.agentUA.Parse(r.Header.Get("User-Agent"))
-		next(w, r.WithContext(withAgent(r.Context(), agent)))
+		ctx := withTurnRecorder(withAgent(r.Context(), agent), &turnRecorder{})
+		next(w, r.WithContext(ctx))
 	}
 }
