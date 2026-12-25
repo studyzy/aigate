@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"aigate/internal/crypto"
 )
 
 // Group 用户分组。TokenQuotaRules 为组内成员默认预算规则 JSON（沿组树向子级继承）；
@@ -62,17 +64,42 @@ func (Group) TableName() string { return "user_groups" }
 // 禁止加 gorm.DeletedAt：保留期清理循环依赖物理删（软删会让清理永远扫不到旧行）。
 type Setting struct {
 	ID                        uint   `gorm:"primaryKey"`
-	DefaultTokenQuotaRules    string `gorm:"type:text;not null"` // 全局默认用户配额规则（M2）
-	GlobalTokenQuotaRules     string `gorm:"type:text;not null"` // 全站/按组全局配额规则（M2）
+	DefaultTokenQuotaRules    string `gorm:"type:text;not null"`         // 全局默认用户配额规则（M2）
+	GlobalTokenQuotaRules     string `gorm:"type:text;not null"`         // 全站/按组全局配额规则（M2）
+	QuotaUnit                 string `gorm:"size:8;not null;default:''"` // 全局预算计量单位（token | cost）；空串仅升级后首次启动前未解析
 	GlobalQuotaScope          string `gorm:"size:16;not null;default:'site'"`
 	GlobalRPMLimit            int    `gorm:"not null;default:0"`            // 全站每分钟请求数上限；0 = 不限
 	GlobalTPMLimit            int    `gorm:"not null;default:0"`            // 全站每分钟 token 上限；0 = 不限
 	GlobalMaxParallelRequests int    `gorm:"not null;default:0"`            // 全站最大并发请求数；0 = 不限
 	UserKeyLimit              int    `gorm:"not null;default:5"`            // 普通用户可创建的密钥数上限；0 = 不限
 	PlatformCurrency          string `gorm:"size:3;not null;default:'CNY'"` // 平台结算币种（ISO 4217），全局唯一
+	// AgentUARules 是 User-Agent 规范化规则 JSON 文本；空串表示尚未初始化（引擎首次启动写入初始规则），
+	// "[]" 表示管理员显式清空规则。
+	AgentUARules string `gorm:"type:text;not null;default:''"`
 	// AutoServiceModelBackfillV1 是一次性回填标记；内部字段，不进入对外 DTO。
-	AutoServiceModelBackfillV1 bool      `gorm:"not null;default:false"`
-	UpdatedAt                  time.Time `gorm:"not null"`
+	AutoServiceModelBackfillV1 bool `gorm:"not null;default:false"`
+	// 邮件通知通道（SMTP）：由系统管理员在管理后台配置。
+	// SMTPPassword 落库为 enc:v1: 密文（未配置主密钥时明文），只写不读回；
+	// 读取明文统一走 GetSMTPSettings。
+	SMTPHost      string    `gorm:"column:smtp_host;size:255;not null;default:''"`
+	SMTPPort      int       `gorm:"column:smtp_port;not null;default:0"`
+	SMTPUsername  string    `gorm:"column:smtp_username;size:255;not null;default:''"`
+	SMTPPassword  string    `gorm:"column:smtp_password;size:512;not null;default:''"`
+	SMTPFrom      string    `gorm:"column:smtp_from;size:255;not null;default:''"`
+	SMTPSecurity  string    `gorm:"column:smtp_security;size:16;not null;default:'starttls'"`
+	PublicBaseURL string    `gorm:"column:public_base_url;size:255;not null;default:''"`
+	UpdatedAt     time.Time `gorm:"not null"`
+}
+
+// SMTPSettings 是解密后的 SMTP 发送配置（明文密码仅在此结构内存在，不进日志与响应）。
+type SMTPSettings struct {
+	Host          string
+	Port          int
+	Username      string
+	Password      string
+	From          string
+	Security      string
+	PublicBaseURL string
 }
 
 // 用户密钥数上限默认值（0 表示不限）。
@@ -104,9 +131,11 @@ func (s *Store) GetSettings(ctx context.Context) (*Setting, error) {
 		ID:                     1,
 		DefaultTokenQuotaRules: "[]",
 		GlobalTokenQuotaRules:  "[]",
+		QuotaUnit:              QuotaUnitToken,
 		GlobalQuotaScope:       "site",
 		UserKeyLimit:           DefaultUserKeyLimit,
 		PlatformCurrency:       DefaultPlatformCurrency,
+		SMTPSecurity:           "starttls",
 	}
 	if err := s.db.WithContext(ctx).Create(&st).Error; err != nil {
 		// 两个请求同时未命中时会并发首建，其中一个撞主键冲突：回读一次即成功。
@@ -119,6 +148,28 @@ func (s *Store) GetSettings(ctx context.Context) (*Setting, error) {
 	return &st, nil
 }
 
+// GetSMTPSettings 读取 SMTP 发送配置，返回解密后的明文密码（仅内部发送与测试使用）。
+// 解密失败时包装错误返回；首次读取会创建默认设置行。
+func (s *Store) GetSMTPSettings(ctx context.Context) (*SMTPSettings, error) {
+	st, err := s.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	password, err := crypto.Open(st.SMTPPassword)
+	if err != nil {
+		return nil, fmt.Errorf("open smtp password: %w", err)
+	}
+	return &SMTPSettings{
+		Host:          st.SMTPHost,
+		Port:          st.SMTPPort,
+		Username:      st.SMTPUsername,
+		Password:      password,
+		From:          st.SMTPFrom,
+		Security:      st.SMTPSecurity,
+		PublicBaseURL: st.PublicBaseURL,
+	}, nil
+}
+
 // UpdateSettings 更新全局设置。
 func (s *Store) UpdateSettings(ctx context.Context, fields map[string]any) (*Setting, error) {
 	if len(fields) > 0 {
@@ -127,6 +178,19 @@ func (s *Store) UpdateSettings(ctx context.Context, fields map[string]any) (*Set
 		}
 	}
 	return s.GetSettings(ctx)
+}
+
+// SeedAgentUARules 仅在 agent_ua_rules 为空串（尚未初始化）时写入初始规则；
+// 返回是否真的写入（已有值或管理员显式写入 "[]" 时返回 false）。
+func (s *Store) SeedAgentUARules(ctx context.Context, raw string) (bool, error) {
+	if _, err := s.GetSettings(ctx); err != nil {
+		return false, err
+	}
+	res := s.db.WithContext(ctx).Model(&Setting{}).Where("id = ? AND agent_ua_rules = ?", 1, "").Updates(map[string]any{"agent_ua_rules": raw})
+	if res.Error != nil {
+		return false, fmt.Errorf("seed agent_ua_rules: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // 分组树写校验的哨兵错误（对外由 HTTP 层映射为英文错误文案）。

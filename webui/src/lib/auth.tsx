@@ -1,5 +1,7 @@
 import { createContext, useContext } from "react";
 
+import type { QuotaUnit } from "@/api/types";
+
 /** AuthUser 是 GET /api/user/me 返回的当前登录身份。 */
 export type AuthUser = {
   id: number;
@@ -9,6 +11,7 @@ export type AuthUser = {
   role: "admin" | "group_admin" | "project_admin" | "user";
   group_id: number;
   group_name: string;
+  quota_unit?: QuotaUnit;
 };
 
 /** AuthContext 由 AuthGuard 填充；未登录时为 null。 */

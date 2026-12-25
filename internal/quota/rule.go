@@ -211,6 +211,24 @@ func NormalizeRules(raw string) (string, error) {
 	return MarshalRules(rules), nil
 }
 
+// NormalizeRulesForUnit 在 NormalizeRules 基础上要求每条规则的有效计量单位都等于 expectedUnit。
+func NormalizeRulesForUnit(raw, expectedUnit string) (string, error) {
+	if expectedUnit != UnitToken && expectedUnit != UnitCost {
+		return "", fmt.Errorf("invalid quota_unit %q", expectedUnit)
+	}
+	normalized, err := NormalizeRules(raw)
+	if err != nil {
+		return "", err
+	}
+	rules, _ := ParseRules(normalized)
+	for _, rule := range rules {
+		if unit := rule.EffectiveUnit(); unit != expectedUnit {
+			return "", fmt.Errorf("rule unit %q does not match quota_unit %q", unit, expectedUnit)
+		}
+	}
+	return normalized, nil
+}
+
 // fillCustomStart 为 start 为空的 custom 规则填充锚点（当前时间）。
 func fillCustomStart(rules []Rule) {
 	sec := time.Now().Unix()

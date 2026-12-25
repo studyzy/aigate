@@ -20,7 +20,33 @@ import (
 	"aigate/internal/agentua"
 )
 
-func TestParse(t *testing.T) {
+func compileDefaultRules(t *testing.T) *agentua.Rules {
+	t.Helper()
+	rules, err := agentua.DecodeRules(agentua.DefaultRulesJSON())
+	if err != nil {
+		t.Fatalf("DecodeRules(DefaultRulesJSON()) error = %v", err)
+	}
+	compiled, err := agentua.CompileRules(rules)
+	if err != nil {
+		t.Fatalf("CompileRules(DefaultRulesJSON()) error = %v", err)
+	}
+	return compiled
+}
+
+func TestDefaultRulesLoad(t *testing.T) {
+	rules, err := agentua.DecodeRules(agentua.DefaultRulesJSON())
+	if err != nil {
+		t.Fatalf("DecodeRules(DefaultRulesJSON()) error = %v", err)
+	}
+	if len(rules) == 0 {
+		t.Fatalf("DefaultRulesJSON() decoded to no rules")
+	}
+	if _, err := agentua.CompileRules(rules); err != nil {
+		t.Fatalf("CompileRules(DefaultRulesJSON()) error = %v", err)
+	}
+}
+
+func TestDefaultRulesMatchLegacyCases(t *testing.T) {
 	cases := []struct {
 		name string
 		ua   string
@@ -51,25 +77,34 @@ func TestParse(t *testing.T) {
 		{name: "spaces only", ua: "   ", want: ""},
 		{name: "no product", ua: "/1.0", want: ""},
 		{name: "comment only", ua: "(X11)", want: ""},
+		{name: "codebuddy ide with cli", ua: "codebuddy-ide/1.0 CLI/2.0", want: "codebuddy-ide"},
 	}
+	rules := compileDefaultRules(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := agentua.Parse(tc.ua); got != tc.want {
+			if got := rules.Parse(tc.ua); got != tc.want {
 				t.Errorf("Parse(%q) = %q, want %q", tc.ua, got, tc.want)
 			}
 		})
 	}
 }
 
-func TestParseCanonicalFamilyIDsAreIdempotent(t *testing.T) {
-	for _, id := range []string{"codex", "dsh", "codebuddy-code", "codebuddy-ide", "workbuddy"} {
-		t.Run(id, func(t *testing.T) {
-			if got := agentua.Parse(id); got != id {
-				t.Fatalf("Parse(%q) = %q, want %q", id, got, id)
+func TestDefaultRulesCanonicalIDs(t *testing.T) {
+	cases := []struct{ ua, want string }{
+		{"codex", "codex"},
+		{"dsh", "dsh"},
+		{"codebuddy-code", "codebuddy-code"},
+		{"codebuddy-ide", "codebuddy-ide"},
+		{"workbuddy", "workbuddy"},
+		{"codebuddy-code/1.0", "codebuddy-code"},
+		{"codebuddy-ide/1.0 CLI/2.0", "codebuddy-ide"},
+	}
+	rules := compileDefaultRules(t)
+	for _, tc := range cases {
+		t.Run(tc.ua, func(t *testing.T) {
+			if got := rules.Parse(tc.ua); got != tc.want {
+				t.Errorf("Parse(%q) = %q, want %q", tc.ua, got, tc.want)
 			}
 		})
-	}
-	if got := agentua.Parse("codebuddy-code/1.0"); got != "codebuddy-code" {
-		t.Fatalf("Parse(%q) = %q, want %q", "codebuddy-code/1.0", got, "codebuddy-code")
 	}
 }

@@ -80,7 +80,7 @@ const (
 	ModeClear   = "clear"
 )
 
-// maxAgentIDLen 是归一化 Agent 标识的最大字节数，与 agentua.Parse 的截断长度一致。
+// maxAgentIDLen 是归一化 Agent 标识的最大字节数，与 agentua.CanonicalName 的截断长度一致。
 const maxAgentIDLen = 64
 
 // ParseConfig 严格解析策略配置 JSON：拒绝未知字段与尾部多余内容，
@@ -165,7 +165,7 @@ func normalizeStringList(field string, items []string) ([]string, error) {
 }
 
 // ValidateAgentID 校验管理面写入的 Agent 标识：空串表示全局默认策略；
-// 非空时必须是 agentua.Parse 的归一化结果且不超过 64 字节。
+// 非空时必须是 agentua.CanonicalName 的规范名且不超过 64 字节。
 func ValidateAgentID(agent string) error {
 	if agent == "" {
 		return nil
@@ -173,7 +173,7 @@ func ValidateAgentID(agent string) error {
 	if len(agent) > maxAgentIDLen {
 		return fmt.Errorf("agent must be at most %d bytes", maxAgentIDLen)
 	}
-	if agentua.Parse(agent) != agent {
+	if agentua.CanonicalName(agent) != agent {
 		return fmt.Errorf("agent %q is not a normalized agent identifier", agent)
 	}
 	return nil

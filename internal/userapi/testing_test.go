@@ -66,7 +66,7 @@ func newTestServerWithLimiter(t *testing.T, limiter ratelimit.Limiter) (*httptes
 	t.Helper()
 	store := newTestStore(t)
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil)
 	userapi.Register(mux, store, limiter)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -305,6 +305,7 @@ type meResp struct {
 	Role        string `json:"role"`
 	GroupID     uint   `json:"group_id"`
 	GroupName   string `json:"group_name"`
+	QuotaUnit   string `json:"quota_unit"`
 	CSRFToken   string `json:"csrf_token"`
 }
 

@@ -42,12 +42,75 @@ owner regenerates them. MySQL upgrades must run `sql/20261225-user-access-token.
 non-unique `idx_users_api_token_hash` index) before starting the new binary. The CLI subcommand
 `users rotate` is removed; use `self token get` / `self token rotate` for your own token.
 
+**Global budget metering unit.** `settings` gains a `quota_unit` column
+(`token` | `cost`, effective default `token`). MySQL upgrades must stop the old binary, run
+`sql/20261225-quota-unit.sql`, then start the new binary (fresh installs use `sql/init.sql`;
+SQLite auto-migrates). On startup the program scans every budget rule scope and resolves the
+unit: no rules → `token`, all rules sharing one unit → that unit; rules in both units, or rules
+conflicting with an already-set value, fail startup with an error listing the conflicting
+fields as `field(unit)` — limits are never silently rewritten. Switching the unit while any
+budget rule still exists outside the settings rule fields supplied in the same request returns
+`400 quota_unit cannot be changed while quota rules exist in <field list>` (a `limit=-1` rule
+counts; `[]` and empty strings do not): clear the existing budget rules first, or replace the
+settings rules in the same request. Token and amount limits are never converted. The model
+daily quota `quota_day` is unchanged and remains a token count.
+
 ### Added
 
+- **Monthly quota increase requests.** Users and project administrators can request an extra
+  amount for the current month's monthly quota; the new `quota_requests` table stores requests
+  targeting a user or project row with the submitted unit, amount, reason, business month and
+  routed approval group. User-plane endpoints `GET/POST /api/user/quota-requests` list requests
+  together with the current-month `monthly_increase` eligibility (`eligible`, `unit`, `limit`,
+  `approved_amount`) and create a request, and `POST /api/user/quota-requests/{id}/withdraw`
+  withdraws the caller's still-pending request; `project_admin` targets a bound project with
+  `?project_id=` and `admin` may read another user's requests with `?user_id=`, while creation
+  targets the caller or that project. Admin endpoints `GET /admin/quota-requests` and
+  `POST /admin/quota-requests/{id}/approve|reject` list requests and approve or reject them with
+  an optional `note`; `admin` sees every request while `group_admin` sees only
+  requests routed to a group it currently administers (exact match, no subtree), and a request can
+  never be decided by its own requester. Approving makes the requested amount count toward the
+  target's current-month monthly quota without rewriting the stored rules, and records an audit
+  entry; previous-month pending requests report as `expired`. CLI adds
+  `aigatectl quota-requests list/approve/reject` and
+  `aigatectl self quota-requests list/create/withdraw`. WebUI adds the request/withdraw section to
+  My quota (also reused on the project detail page) and an admin "Quota requests" review page at
+  `/ui/quota-requests`, exposed to `group_admin` as well. MySQL upgrades must run
+  `sql/20261225-quota-increase-request.sql` before upgrading the binary; fresh installs from the
+  updated `sql/init.sql` already contain the new table and must not run it (SQLite picks it up at
+  startup through AutoMigrate).
 - **Provider logos in the WebUI.** Provider rows on `/ui/providers` show the brand logo of
   recognized vendors instead of the two-letter initials tile; unrecognized names keep the
   initials fallback. Four official brand SVGs (Groq, Together AI, Fireworks AI, OpenRouter)
   join the brand icon set so every built-in catalog provider resolves to an icon.
+- **Global budget metering unit.** New `settings.quota_unit` (`token` | `cost`, effective
+  default `token`) fixes the metering unit of every budget rule; all rule write paths
+  (settings, groups including member/shared caps, users, projects, keys and import) reject
+  rules of another unit with 400 (`token` rules store no `unit`, `cost` rules must explicitly
+  carry `"unit":"cost"`). `GET /admin/settings` returns `quota_unit`; `PUT /admin/settings`
+  accepts it (`400 quota_unit must be token or cost` for other values), enforces the switching
+  guard, accepts replacement settings rules in the same request, and records `quota_unit` in
+  the settings audit entry (`aigatectl settings update` passes it through the request body).
+  New `GET /api/user/me` field `quota_unit` (read-only, `token` fallback) lets the settings
+  page choose the global unit and the rule editor (`QuotaRuleEditor`) follow it without a
+  per-rule unit choice.
+- **Notification center and email notifications.** A new `notifications` table stores in-site
+  notifications per recipient; users read only their own through `GET /api/user/notifications`
+  (`status=all|unread`, `page`, `page_size`), mark one as read with
+  `POST /api/user/notifications/{id}/read`, and mark all as read with
+  `POST /api/user/notifications/read-all`. Threshold alert trigger/resolve events notify admins
+  through this channel. Email is an asynchronous mirror sent over SMTP: `GET/PUT /admin/settings`
+  gain `smtp_host`, `smtp_port`, `smtp_username`, `smtp_password_set` (read-only), `smtp_from`,
+  `smtp_security` (`none`/`starttls`/`tls`) and `public_base_url`, while `smtp_password` is
+  write-only and encrypted at rest. Configure SMTP in the admin console under Settings → Email
+  notifications with no restart, and verify with `POST /admin/settings/test-email`; in-site
+  notifications keep working without SMTP. SMTP connections use the outbound SSRF protection, so
+  strict mode (`-allow-private-upstreams=false`) rejects private relays.
+  `-notification-retention-days` / `AIGATE_NOTIFICATION_RETENTION_DAYS` (default 90, `0` = keep
+  forever) prunes old rows. MySQL upgrades must run `sql/20261225-notifications.sql`. CLI adds
+  `aigatectl self notifications list/read/read-all` and `aigatectl settings test-email` (150
+  commands in total); the WebUI adds the personal notification page, the header bell with an unread
+  badge, and the email-notification settings section with test email.
 - **Project admin RBAC.** A new `project_admin` role (accepted by admin user create/update and
   import role validation) lets an ordinary account manage the API keys and read the quota, usage
   and allowed models of projects it is bound to. New admin-only endpoints
@@ -64,7 +127,7 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
 - **Self-service user access token.** New user-plane endpoints `GET /api/user/token` (returns
   `{"has_token": bool}`) and `POST /api/user/token` (issues a fresh `gk-…` token and invalidates
   the previous one, returning plaintext once) let each user manage their own access token.
-  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 140
+  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 150
   commands.
 - **Group admin RBAC.** A new `group_admin` role manages its bound groups and all descendant
   groups. New endpoints: `GET/PUT /admin/user-groups/{id}/admins` (system admin only) and
@@ -119,6 +182,20 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
   guardrail `pre_call` stage; the admin API rejects unknown config sections or fields and blank
   list entries (`400`), and stores lists deduplicated in first-seen order. Filtering only trims
   the context sent upstream and never blocks or rejects model calls.
+- **Configurable User-Agent normalization rules.** User-Agent normalization now reads the ordered
+  `settings.agent_ua_rules` array (returned by `GET /admin/settings`, accepted by
+  `PUT /admin/settings`) instead of hard-coded families. Each rule is `{pattern, name?}`: with no
+  `name` the pattern's single capture group provides the agent canonical name; a non-empty `name`
+  is a fixed name and the pattern must contain no capture groups. Rules match the full
+  `User-Agent` in array order and the first rule that yields a non-empty name wins, so the
+  mapping can be changed without a release. The previous built-in recognition rules ship as the
+  nine initial rules seeded on the
+  first startup (the column's empty string means "not yet initialized"; `[]` marks an explicit
+  clear and is never re-seeded), keeping default behaviour unchanged. Invalid arrays, unknown
+  fields, invalid regexes, capture-group count mismatches and non-canonical fixed names return
+  `400` without storing anything; a save takes effect immediately on the writing instance and
+  other instances converge within 30 seconds. The WebUI Settings page gains a rule editor.
+  MySQL upgrades must run `sql/20261225-agent-ua-rules.sql` before upgrading the binary.
 - **Group hierarchy.** `user_groups` gains `parent_group_id` (`0` = root group). The admin
   group API returns the field; `POST` defaults it to `0` and `PUT` omits it to keep the current
   parent or accepts `0` to root the group. A missing parent, self/descendant parent or deleting

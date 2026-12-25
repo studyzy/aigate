@@ -9,6 +9,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { QuotaRule } from "@/api/types";
+import { MeContext } from "@/components/MeContext";
 import { setLang } from "@/i18n";
 import type { QuotaSource } from "@/lib/quotaRules";
 
@@ -35,15 +36,19 @@ function renderDrawer(entity: SummaryEntity, inheritedRules: QuotaRule[] = [], s
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <QuotaDrawer
-        entity={entity}
-        inheritedRules={inheritedRules}
-        source={source}
-        copy={{ unlimitedPolicyHint: "No periodic quota is applied at the entity level." }}
-        saveQuota={saveQuota}
-        onClose={() => undefined}
-        onSaved={() => undefined}
-      />
+      <MeContext.Provider
+        value={{ id: 1, username: "admin", role: "admin", group_id: 0, group_name: "", quota_unit: "cost" }}
+      >
+        <QuotaDrawer
+          entity={entity}
+          inheritedRules={inheritedRules}
+          source={source}
+          copy={{ unlimitedPolicyHint: "No periodic quota is applied at the entity level." }}
+          saveQuota={saveQuota}
+          onClose={() => undefined}
+          onSaved={() => undefined}
+        />
+      </MeContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -89,7 +94,7 @@ describe("QuotaDrawer", () => {
     fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "custom" } });
 
     expect((screen.getByLabelText(/^Limit/) as HTMLInputElement).value).toBe("100");
-    expect((screen.getByLabelText("Unit") as HTMLSelectElement).value).toBe("cost");
+    expect(screen.getByTestId("quota-rule-unit").textContent).toBe("Amount");
     expect((screen.getByLabelText(/Soft limit/) as HTMLInputElement).value).toBe("80");
   });
 

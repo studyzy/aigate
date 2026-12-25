@@ -623,3 +623,58 @@ func TestLoadRejectsInvalidAlertConfig(t *testing.T) {
 		t.Fatalf("非法 env 内联配置应拒绝，实得 %v", err)
 	}
 }
+
+// 通知保留期：默认 90 天，合法范围 0..maxRetentionDays（0 = 不清理）；
+// flag > env > 默认，与其它按天计的保留期同口径。
+func TestNotificationRetentionConfig(t *testing.T) {
+	// 显式清空环境变量，避免外部 env 干扰默认值断言。
+	t.Setenv("AIGATE_NOTIFICATION_RETENTION_DAYS", "")
+	cfg, err := config.Load(nil)
+	if err != nil {
+		t.Fatalf("Load(nil) err = %v", err)
+	}
+	if cfg.NotificationRetentionDays != 90 {
+		t.Fatalf("default NotificationRetentionDays = %d, want 90", cfg.NotificationRetentionDays)
+	}
+
+	cases := []struct {
+		name    string
+		args    []string
+		wantSub string
+	}{
+		{
+			"negative retention",
+			[]string{"-notification-retention-days", "-1"},
+			"notification-retention-days must be >= 0",
+		},
+		{
+			"retention just above the bound",
+			[]string{"-notification-retention-days", "36501"},
+			"notification-retention-days must be <= 36500",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.args)
+			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("Load(%v) err = %v, want substring %q", tc.args, err, tc.wantSub)
+			}
+		})
+	}
+	t.Run("zero passes", func(t *testing.T) {
+		cfg, err := config.Load([]string{"-notification-retention-days", "0"})
+		if err != nil || cfg.NotificationRetentionDays != 0 {
+			t.Fatalf("0 应通过且不清理：retention=%v err=%v", cfg, err)
+		}
+	})
+
+	t.Setenv("AIGATE_NOTIFICATION_RETENTION_DAYS", "30")
+	cfg, err = config.Load(nil)
+	if err != nil || cfg.NotificationRetentionDays != 30 {
+		t.Fatalf("env 未生效：retention=%v err=%v", cfg, err)
+	}
+	cfg, err = config.Load([]string{"-notification-retention-days", "7"})
+	if err != nil || cfg.NotificationRetentionDays != 7 {
+		t.Fatalf("flag 应覆盖 env：retention=%v err=%v", cfg, err)
+	}
+}

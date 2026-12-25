@@ -30,6 +30,8 @@ type meResponse struct {
 	Role        string `json:"role"`
 	GroupID     uint   `json:"group_id"`
 	GroupName   string `json:"group_name"`
+	// QuotaUnit 是全局预算计量单位（token/cost），存量空值按缺省 token 返回。
+	QuotaUnit string `json:"quota_unit"`
 	// CSRFToken 仅在 Cookie 会话认证时返回，Bearer 认证路径省略该字段。
 	CSRFToken string `json:"csrf_token,omitempty"`
 }
@@ -66,6 +68,15 @@ func handleMe(store *model.Store) http.HandlerFunc {
 				writeInternalError(w, err)
 				return
 			}
+		}
+		settings, err := store.GetSettings(r.Context())
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		resp.QuotaUnit = settings.QuotaUnit
+		if resp.QuotaUnit == "" {
+			resp.QuotaUnit = model.QuotaUnitToken
 		}
 		httpx.WriteJSON(w, http.StatusOK, resp)
 	}

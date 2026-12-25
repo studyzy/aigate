@@ -110,7 +110,7 @@ bad `timezone`, `usage-buffer < 1`, `webhook-buffer < 1`, a negative
 `webhook-delivery-retention-days`, a negative `response-retention-days` or one
 above 36500, a non-positive `response-background-timeout`, a
 `quota-exceeded-status` other than 429 or 403, an invalid `redis-url`, a negative
-`mcp-call-retention-days` or `agent-call-retention-days` or one above 36500, empty `addr`/`db-dsn`, a
+`mcp-call-retention-days` or `agent-call-retention-days` or `notification-retention-days` or one above 36500, empty `addr`/`db-dsn`, a
 malformed master key, a non-JSON-object `-alert-config` or an invalid alert rule)
 makes the process exit rather than fall back silently.
 
@@ -142,6 +142,7 @@ makes the process exit rather than fall back silently.
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | Days to retain `mcp_tool_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | Days to retain `agent_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | Days to retain `guardrail_runs` rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
+| `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | `90` | Days to retain `notifications` rows (`0` = keep forever). The notification service prunes at startup and then hourly; must be >= 0 and <= 36500. |
 | `-metrics-public` | `AIGATE_METRICS_PUBLIC` | `false` | Allow unauthenticated access to `GET /metrics`. By default the endpoint requires an admin access token; enabling this must be paired with a private listener or ingress source restriction. See "Metrics and alerting". |
 | `-alert-config` | `AIGATE_ALERT_CONFIG` | (empty) | Inline JSON object with built-in threshold rules; a non-empty value must be a valid JSON object. |
 | `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | (empty) | Path to an alert-rules JSON file; takes precedence over `-alert-config`. Rule fields out of range reject startup. |
@@ -361,11 +362,39 @@ lags by at most one tick; in cluster mode, if the rule's leader lock is still
 held, the hit is kept locally and emitted on the first tick after the lock is
 released — never lost, but the delay can be longer.
 
+## Email notifications (SMTP)
+
+Notifications (threshold alert trigger/resolve events, and future producers) are stored in the
+`notifications` table, one row per recipient. When SMTP is configured, the same notification is
+also mirrored to the recipient's account email; email delivery is asynchronous and retried, and a
+failure never affects the in-site notification. With no SMTP configuration, in-site notifications
+still work and no email is sent.
+
+SMTP is configured in the admin console under **Settings → Email notifications** (or via
+`PUT /admin/settings`; see `docs/API.md` §3.7). The configuration lives in the database settings
+row, so changes apply to subsequent emails **without restarting** the gateway — each send reads
+the latest settings. `POST /admin/settings/test-email` sends a test email immediately using the
+saved configuration.
+
+- Fields: `smtp_host`, `smtp_port`, `smtp_username`, `smtp_password` (write-only, encrypted at
+  rest), `smtp_from`, `smtp_security` (`none` / `starttls` / `tls`; default `starttls`,
+  certificates always verified), and `public_base_url` (prefix for absolute links in emails).
+- Saving validates the merged effective configuration (current saved values + submitted fields);
+  invalid values return `400` and nothing is stored. An empty `smtp_host` disables the email
+  channel.
+- **The SSRF policy applies to SMTP too.** SMTP connections are dialed through the same outbound
+  SSRF protection as upstream requests. With the default `-allow-private-upstreams=true`, private
+  and loopback SMTP relays are allowed. In strict mode (`-allow-private-upstreams=false`),
+  private/loopback SMTP hosts are rejected at dial time: delivery is recorded as failed while
+  in-site notifications are unaffected. Use a reachable public SMTP relay, or keep strict mode off
+  for an internal relay.
+
 ## Secret encryption
 
-Two columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
-upstream `ai_model` row references one by `credential_id`) and `webhooks.secret`.
-Model rows carry no key of their own. Both columns are covered by the same policy.
+Three columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
+upstream `ai_model` row references one by `credential_id`), `webhooks.secret`, and
+`settings.smtp_password` (the SMTP password, write-only and never returned by the API).
+Model rows carry no key of their own. The three columns are covered by the same policy.
 
 | State | Behaviour |
 |-------|-----------|
@@ -843,3 +872,38 @@ so issued tokens stay valid. The old binary expects the dropped column and uniqu
 must not run against the migrated schema. SQLite picks up the change through AutoMigrate at
 startup. Fresh installs from the updated `sql/init.sql` already contain the new schema and
 must not run the script.
+
+### User-Agent normalization rules schema upgrade (MySQL only)
+
+User-Agent normalization becomes configurable through `settings.agent_ua_rules`, a
+`TEXT NOT NULL DEFAULT ('')` column on `settings` (the empty string means "not yet initialized";
+`[]` means an administrator explicitly cleared the rules). **On MySQL, run
+`sql/20261225-agent-ua-rules.sql` before starting the new binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261225-agent-ua-rules.sql # settings.agent_ua_rules column
+```
+
+The `ALTER TABLE` is upgrade-only and not safe to re-run (a second run fails with
+`Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` already
+contain the column and must not run the script. On the first start after the upgrade the engine
+writes the nine initial rules (the old built-in recognition rules) into the empty column; a row
+holding `[]` is never re-seeded. SQLite picks up the column from AutoMigrate at startup, and the
+old binary ignores it.
+
+### Notifications and SMTP schema upgrade (MySQL only)
+
+Notifications and SMTP settings add the `notifications` table and seven `settings` columns
+(`smtp_host`, `smtp_port`, `smtp_username`, `smtp_password`, `smtp_from`, `smtp_security`,
+`public_base_url`). **On MySQL, run `sql/20261225-notifications.sql` before upgrading the
+binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261225-notifications.sql # notifications table + settings SMTP columns
+```
+
+`CREATE TABLE IF NOT EXISTS` is safe to re-run, but the `ALTER TABLE ... ADD COLUMN` statement
+is not (a second run fails with `Duplicate column name`, deliberately). SQLite picks up the table
+and columns through AutoMigrate at startup. Fresh installs from the updated `sql/init.sql` already
+include them and must not run the script. SMTP settings configured through the admin console take
+effect without a restart (see "Email notifications (SMTP)").

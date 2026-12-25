@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -72,12 +73,19 @@ func freePort(t *testing.T) int {
 // 且绝不使用 8080 等默认端口，避免与本机常驻的 AIGate 服务冲突。
 func gatewayPort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", gatewayPortMin))
-	if err != nil {
-		t.Fatalf("failed to allocate a free port from the e2e port pool: %v", err)
+	span := gatewayPortMax - gatewayPortMin + 1
+	start := rand.IntN(span)
+	for i := 0; i < span; i++ {
+		port := gatewayPortMin + (start+i)%span
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			continue
+		}
+		_ = l.Close()
+		return port
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatalf("failed to allocate a free port from the e2e port pool [%d, %d]", gatewayPortMin, gatewayPortMax)
+	return 0
 }
 
 func startGateway(t *testing.T, bin, dsn string) *gatewayProcess {

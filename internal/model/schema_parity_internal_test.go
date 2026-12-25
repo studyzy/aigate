@@ -278,6 +278,9 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"quota_soft_alerts": {
 		"uk_quota_soft_alerts": {"scope": true, "scope_id": true, "rule_index": true, "window_start": true},
 	},
+	"quota_requests": {
+		"uk_quota_requests_pending": {"target_user_id": true, "pending_key": true},
+	},
 	"user_group_admins": {
 		"uk_user_group_admins": {"user_id": true, "group_id": true},
 	},

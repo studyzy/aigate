@@ -95,7 +95,12 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 		}
 		rules := ""
 		if req.TokenQuotaRules != nil {
-			normalized, err := normalizeGroupRules(*req.TokenQuotaRules)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeGroupRules(*req.TokenQuotaRules, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -104,7 +109,12 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 		}
 		globalRules := ""
 		if req.GlobalTokenQuotaRules != nil {
-			normalized, err := normalizeGroupRules(*req.GlobalTokenQuotaRules)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeGroupRules(*req.GlobalTokenQuotaRules, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -147,7 +157,12 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 		}
 		memberCap := ""
 		if req.MemberTokenQuotaCap != nil {
-			normalized, err := normalizeCapRules("member_token_quota_cap", *req.MemberTokenQuotaCap)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeCapRules("member_token_quota_cap", *req.MemberTokenQuotaCap, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -156,7 +171,12 @@ func handleCreateGroup(store *model.Store) http.HandlerFunc {
 		}
 		sharedCap := ""
 		if req.SharedTokenQuotaCap != nil {
-			normalized, err := normalizeCapRules("shared_token_quota_cap", *req.SharedTokenQuotaCap)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeCapRules("shared_token_quota_cap", *req.SharedTokenQuotaCap, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -286,7 +306,12 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 			fields["parent_group_id"] = *req.ParentGroupID
 		}
 		if req.TokenQuotaRules != nil {
-			normalized, err := normalizeGroupRules(*req.TokenQuotaRules)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeGroupRules(*req.TokenQuotaRules, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -294,7 +319,12 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 			fields["token_quota_rules"] = normalized
 		}
 		if req.GlobalTokenQuotaRules != nil {
-			normalized, err := normalizeGroupRules(*req.GlobalTokenQuotaRules)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeGroupRules(*req.GlobalTokenQuotaRules, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -339,7 +369,12 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 			fields["allowed_model_ids_cap"] = ids
 		}
 		if req.MemberTokenQuotaCap != nil {
-			normalized, err := normalizeCapRules("member_token_quota_cap", *req.MemberTokenQuotaCap)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeCapRules("member_token_quota_cap", *req.MemberTokenQuotaCap, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -347,7 +382,12 @@ func handleUpdateGroup(store *model.Store) http.HandlerFunc {
 			fields["member_token_quota_cap"] = normalized
 		}
 		if req.SharedTokenQuotaCap != nil {
-			normalized, err := normalizeCapRules("shared_token_quota_cap", *req.SharedTokenQuotaCap)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeCapRules("shared_token_quota_cap", *req.SharedTokenQuotaCap, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -463,11 +503,11 @@ func normalizeAllowedModelIDs(
 }
 
 // normalizeCapRules 规范化上限规则文本：空白 = 未配置；其余须为合法规则 JSON 数组。
-func normalizeCapRules(name, raw string) (string, error) {
+func normalizeCapRules(name, raw, unit string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", nil
 	}
-	return normalizeRulesJSON(name, raw)
+	return normalizeRulesJSON(name, raw, unit)
 }
 
 // allowedModelIDsResponse 将模型 ID 列表转为响应切片（空列表输出 [] 而非 null）。
@@ -520,12 +560,12 @@ func writeGroupMutationError(w http.ResponseWriter, err error) {
 
 // normalizeGroupRules 规范化分组策略文本：
 //   - 空串（或仅空白）= 未配置，原样返回空串（读侧回退全局默认）；
-//   - 其余非空值必须是合法 JSON 数组，并经配额规则校验与规范化后返回。
-func normalizeGroupRules(raw string) (string, error) {
+//   - 其余非空值必须是合法 JSON 数组，并经配额规则校验与规范化后返回（单位须与全局预算单位一致）。
+func normalizeGroupRules(raw, unit string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", nil
 	}
-	return normalizeRulesJSON("token_quota_rules", raw)
+	return normalizeRulesJSON("token_quota_rules", raw, unit)
 }
 
 // groupAuditChanges 只记录本次请求实际传入（且规范化后）的字段；未传入的字段不在此处比较。

@@ -307,7 +307,7 @@ func CheckRequest(
 		}
 	}
 
-	userRules, err := ResolveUserRules(ctx, store, key.UserID, key.GroupID)
+	userRules, err := ResolveUserRules(ctx, store, key.UserID, key.GroupID, now)
 	if err != nil {
 		slog.Warn("resolve user quota rules failed, allowing request", "error", err, "group_id", key.GroupID)
 	} else if st := CheckUser(ctx, store, key.UserID, 0, userRules, now); st.Exceeded {

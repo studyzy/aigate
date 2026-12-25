@@ -12,8 +12,8 @@
 //
 
 // Package userapi 实现网关用户面 API（`/api/user/*`）与网页登录/退出（`/api/auth/*`）：
-// 个人信息、本人配额与本人用量查询、改密、本人自助密钥与访问 token 管理，以及登录会话的
-// 签发与撤销。
+// 个人信息、本人配额与本人用量查询、本月提额申请、改密、本人自助密钥与访问 token 管理，
+// 以及登录会话的签发与撤销。
 //
 // 除登录/退出外，全部用户面路由统一经 auth.RequireUser 鉴权（user 与 admin 角色均可通过）。
 // 行级隔离：user 角色的用量查询强制 user_id = 自己（请求中的 user_id 一律忽略）；
@@ -37,6 +37,9 @@ func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter)
 
 	m.HandleFunc("GET /api/user/me", handleMe(store))
 	m.HandleFunc("GET /api/user/quota", handleQuota(store))
+	m.HandleFunc("GET /api/user/quota-requests", handleListQuotaRequests(store))
+	m.HandleFunc("POST /api/user/quota-requests", handleCreateQuotaRequest(store))
+	m.HandleFunc("POST /api/user/quota-requests/{id}/withdraw", handleWithdrawQuotaRequest(store))
 	m.HandleFunc("GET /api/user/usage/summary", handleUsageSummary(store))
 	m.HandleFunc("GET /api/user/usage/logs", handleUsageLogs(store))
 	m.HandleFunc("GET /api/user/usage/by-model", handleUsageByModel(store))
@@ -53,6 +56,10 @@ func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter)
 	m.HandleFunc("PUT /api/user/password", handleChangePassword(store))
 	m.HandleFunc("GET /api/user/token", handleTokenStatus())
 	m.HandleFunc("POST /api/user/token", handleRotateToken(store))
+
+	m.HandleFunc("GET /api/user/notifications", handleListNotifications(store))
+	m.HandleFunc("POST /api/user/notifications/read-all", handleMarkAllNotificationsRead(store))
+	m.HandleFunc("POST /api/user/notifications/{id}/read", handleMarkNotificationRead(store))
 
 	// 登录/退出不进 RequireUser：退出时由 handler 自行校验会话与 CSRF。
 	mux.HandleFunc("POST /api/auth/login", handleLogin(store, limiter))

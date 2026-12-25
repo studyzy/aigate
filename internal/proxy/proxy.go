@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"aigate/internal/agentcontext"
+	"aigate/internal/agentua"
 	"aigate/internal/callback"
 	"aigate/internal/event"
 	"aigate/internal/guardrail"
@@ -117,6 +118,10 @@ type Handler struct {
 	// 装配阶段由 SetAgentContextEngine 设置，运行期只读（引擎自身并发安全），故不需要加锁。
 	agentContext *agentcontext.Engine
 
+	// agentUA 按配置规则解析 User-Agent 得到 Agent 标识；nil 表示不解析，Agent 恒为空。
+	// 装配阶段由 SetAgentUAEngine 设置，运行期只读（引擎自身并发安全），故不需要加锁。
+	agentUA *agentua.Engine
+
 	// rateLimiter 是限流引擎；nil 表示本次部署未启用限流，入口的准入与预留步骤全部跳过。
 	// 装配阶段由 SetRateLimiter 设置，运行期只读（引擎自身并发安全），故不需要加锁。
 	rateLimiter ratelimit.Limiter
@@ -154,6 +159,11 @@ func (h *Handler) SetGuardrailEngine(eng *guardrail.Engine) {
 // SetAgentContextEngine 装配 Agent 上下文策略引擎；传入 nil 表示关闭提示词改写。
 func (h *Handler) SetAgentContextEngine(eng *agentcontext.Engine) {
 	h.agentContext = eng
+}
+
+// SetAgentUAEngine 装配 User-Agent 规范化规则引擎；传入 nil 表示不解析，Agent 恒为空。
+func (h *Handler) SetAgentUAEngine(eng *agentua.Engine) {
+	h.agentUA = eng
 }
 
 // SetMaxRequestBodyBytes 设置数据面请求体上限（字节）；n <= 0 时恢复默认 httpx.MaxBodyBytes。
@@ -264,25 +274,25 @@ func NewHandler(store *model.Store, usage *UsageWriter, quotaExceededStatus int)
 // Responses 的四条路由：创建 + 三个生命周期端点（design §5.6）。生命周期端点必须带 {id}，
 // 与 POST /v1/responses 是不同模式，互不影响（Ruling 3：后加的路由只追加，不重写本函数）。
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/chat/completions", h.withGroupTreeCache(withRequestAgent(h.handleChatCompletions)))
-	mux.HandleFunc("POST /v1/messages", h.withGroupTreeCache(withRequestAgent(h.handleAnthropicMessages)))
-	mux.HandleFunc("POST /v1/responses", h.withGroupTreeCache(withRequestAgent(h.handleResponses)))
+	mux.HandleFunc("POST /v1/chat/completions", h.withGroupTreeCache(h.withRequestAgent(h.handleChatCompletions)))
+	mux.HandleFunc("POST /v1/messages", h.withGroupTreeCache(h.withRequestAgent(h.handleAnthropicMessages)))
+	mux.HandleFunc("POST /v1/responses", h.withGroupTreeCache(h.withRequestAgent(h.handleResponses)))
 	mux.HandleFunc("GET /v1/responses/{id}", h.withGroupTreeCache(h.handleGetResponse))
 	mux.HandleFunc("DELETE /v1/responses/{id}", h.withGroupTreeCache(h.handleDeleteResponse))
 	mux.HandleFunc("POST /v1/responses/{id}/cancel", h.withGroupTreeCache(h.handleCancelResponse))
 	// 决策模型入口（spec §7.2）：两个协议各一条，外加无版本别名以适配
 	// TypeSafe SDK（base_url 只写 origin）与 OpenAI SDK（base_url 含 /v1）两种配置习惯。
-	mux.HandleFunc("POST /v1/decisions", h.withGroupTreeCache(withRequestAgent(h.handleDecisions)))
-	mux.HandleFunc("POST /decisions", h.withGroupTreeCache(withRequestAgent(h.handleDecisions)))
-	mux.HandleFunc("POST /v1/systemone", h.withGroupTreeCache(withRequestAgent(h.handleSystemOne)))
-	mux.HandleFunc("POST /systemone", h.withGroupTreeCache(withRequestAgent(h.handleSystemOne)))
+	mux.HandleFunc("POST /v1/decisions", h.withGroupTreeCache(h.withRequestAgent(h.handleDecisions)))
+	mux.HandleFunc("POST /decisions", h.withGroupTreeCache(h.withRequestAgent(h.handleDecisions)))
+	mux.HandleFunc("POST /v1/systemone", h.withGroupTreeCache(h.withRequestAgent(h.handleSystemOne)))
+	mux.HandleFunc("POST /systemone", h.withGroupTreeCache(h.withRequestAgent(h.handleSystemOne)))
 	mux.HandleFunc("GET /v1/models", h.withGroupTreeCache(h.handleModels))
 	// 嵌入入口：只接受 openai-embeddings 协议模型。
-	mux.HandleFunc("POST /v1/embeddings", h.withGroupTreeCache(withRequestAgent(h.handleEmbeddings)))
+	mux.HandleFunc("POST /v1/embeddings", h.withGroupTreeCache(h.withRequestAgent(h.handleEmbeddings)))
 	// 生图入口：只接受 openai-images 协议模型。
-	mux.HandleFunc("POST /v1/images/generations", h.withGroupTreeCache(withRequestAgent(h.handleImages)))
+	mux.HandleFunc("POST /v1/images/generations", h.withGroupTreeCache(h.withRequestAgent(h.handleImages)))
 	// 重排入口：只接受 cohere-rerank 协议模型。
-	mux.HandleFunc("POST /v1/rerank", h.withGroupTreeCache(withRequestAgent(h.handleRerank)))
+	mux.HandleFunc("POST /v1/rerank", h.withGroupTreeCache(h.withRequestAgent(h.handleRerank)))
 }
 
 // withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；

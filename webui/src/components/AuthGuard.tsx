@@ -37,6 +37,7 @@ export function AuthGuard() {
           role: me.role,
           group_id: me.group_id,
           group_name: me.group_name,
+          quota_unit: me.quota_unit,
         });
       })
       .catch(() => {

@@ -16,8 +16,6 @@ package proxy
 import (
 	"context"
 	"net/http"
-
-	"aigate/internal/agentua"
 )
 
 // agentContextKey 是客户端 Agent 标识的 context 键（空结构体避免跨包冲突）。
@@ -35,10 +33,11 @@ func agentFromContext(ctx context.Context) string {
 	return agent
 }
 
-// withRequestAgent 包装会记账的数据面入口，把 User-Agent 归一化后的 Agent 注入 context。
-func withRequestAgent(next http.HandlerFunc) http.HandlerFunc {
+// withRequestAgent 包装会记账的数据面入口，按引擎中已配置的规则把 User-Agent 归一化后的
+// Agent 注入 context；未装配引擎时 Agent 恒为空串。
+func (h *Handler) withRequestAgent(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		agent := agentua.Parse(r.Header.Get("User-Agent"))
+		agent := h.agentUA.Parse(r.Header.Get("User-Agent"))
 		ctx := withTurnRecorder(withAgent(r.Context(), agent), &turnRecorder{})
 		next(w, r.WithContext(ctx))
 	}

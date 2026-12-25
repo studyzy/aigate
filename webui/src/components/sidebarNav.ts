@@ -13,7 +13,13 @@ export type SidebarGroup = { title: MessageKey; items: SidebarItem[] };
 export type SidebarFeatures = { requestLogs: boolean };
 
 /** GROUP_ADMIN_PATHS 是 group_admin 唯一可见/可访问的一级控制台路径。 */
-export const GROUP_ADMIN_PATHS = ["/groups", "/users", "/projects", "/keys"] as const;
+export const GROUP_ADMIN_PATHS = [
+  "/groups",
+  "/users",
+  "/projects",
+  "/keys",
+  "/quota-requests",
+] as const;
 
 // 单独渲染侧栏且没有能力上下文（如组件测试）时展示全部入口；应用内由布局按 /version 结果注入。
 export const DEFAULT_SIDEBAR_FEATURES: SidebarFeatures = { requestLogs: true };
@@ -23,7 +29,7 @@ export function isConsoleRole(role: string | undefined): role is ConsoleRole {
   return role === "admin" || role === "group_admin";
 }
 
-/** consoleHome 给出角色登录后的首页；group_admin 只能进入访问管理下的四个页面。 */
+/** consoleHome 给出角色登录后的首页；group_admin 只能进入访问管理下的页面。 */
 export function consoleHome(role: string | undefined): string {
   return role === "group_admin" ? "/groups" : "/";
 }
@@ -71,6 +77,7 @@ export function buildSidebarGroups(
         { key: "nav.users", to: "/users", icon: "users" },
         { key: "nav.projects", to: "/projects", icon: "projects" },
         { key: "nav.groups", to: "/groups", icon: "groups" },
+        { key: "nav.quotaRequests", to: "/quota-requests", icon: "budgetUsage" },
       ],
     },
     {
@@ -112,6 +119,7 @@ export function buildPersonalNavGroups(role?: string): SidebarGroup[] {
     { key: "nav.myKeys", to: "/my/keys", icon: "keys" },
     { key: "nav.myUsage", to: "/my/usage", icon: "usage" },
     { key: "nav.myQuota", to: "/my/quota", icon: "budgetUsage" },
+    { key: "nav.myNotifications", to: "/my/notifications", icon: "notifications" },
   ];
   if (role === "project_admin") {
     items.push({ key: "nav.myProjects", to: "/my/projects", icon: "projects" });

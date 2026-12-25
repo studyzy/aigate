@@ -1,6 +1,6 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（40 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（41 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
 > 软删除：16 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。`ai_model` 的活跃下游 `name_key` 另由生成列 `active_name_key` 的唯一索引约束（非活跃行与 up 行为 `NULL`）。
 
@@ -17,6 +17,7 @@ erDiagram
     users ||--o{ api_keys : "创建"
     users ||--o{ user_sessions : "登录会话"
     users ||--o{ response_states : "归属"
+    users ||--o{ notifications : "站内通知"
     api_keys ||--o{ response_states : "归属"
     api_keys ||--o{ api_key_service_models : "授权下游模型"
     api_keys ||--o{ api_key_mcp_servers : "授权MCP服务器"
@@ -86,6 +87,21 @@ erDiagram
         varchar csrf_token "CSRF校验令牌"
         datetime expires_at "过期时间"
         datetime created_at "创建时间"
+    }
+
+    notifications {
+        bigint id "主键"
+        bigint user_id "收件用户ID"
+        varchar type "通知类型"
+        varchar title "标题"
+        text body "正文(纯文本，≤32KiB)"
+        varchar link "站内跳转链接"
+        datetime read_at "已读时间(空=未读)"
+        varchar email_status "邮件状态(pending/sent/failed/skipped)"
+        varchar email_error "最近邮件错误(≤500字符)"
+        int email_attempts "邮件尝试次数"
+        datetime created_at "创建时间"
+        datetime updated_at "更新时间"
     }
 
     api_keys {
@@ -571,6 +587,8 @@ erDiagram
 ```mermaid
 erDiagram
     users ||--o{ admin_audit_logs : "操作者"
+    users ||--o{ quota_requests : "目标用户"
+    users ||--o{ quota_requests : "申请人"
 
     admin_audit_logs {
         bigint id "主键"
@@ -595,6 +613,24 @@ erDiagram
         int rule_index "规则下标"
         bigint window_start "窗口起点(Unix秒)"
         datetime created_at "记录时间"
+    }
+
+    quota_requests {
+        bigint id "主键"
+        bigint target_user_id "目标用户/项目ID"
+        bigint requester_user_id "申请人用户ID"
+        varchar month "业务月(YYYY-MM)"
+        varchar unit "追加单位(token/cost)"
+        bigint amount "追加额度"
+        varchar reason "申请原因"
+        varchar status "状态(pending/approved/rejected/withdrawn；expired为读取派生)"
+        varchar pending_key "待审批键(pending时为month，否则NULL)"
+        bigint routed_group_id "路由审批分组ID(0=仅系统管理员)"
+        bigint approver_user_id "审批人用户ID(0=未审批)"
+        varchar approver_note "审批备注"
+        datetime created_at "创建时间"
+        datetime updated_at "更新时间"
+        datetime decided_at "决定时间(撤回不填)"
     }
 ```
 
@@ -679,13 +715,22 @@ erDiagram
         bigint id "主键"
         text default_token_quota_rules "默认配额规则(JSON)"
         text global_token_quota_rules "全局配额规则(JSON)"
+        varchar quota_unit "全局预算计量单位(token/cost)"
         varchar global_quota_scope "全局配额作用域"
         int global_rpm_limit "全站每分钟请求数限制"
         int global_tpm_limit "全站每分钟Token数限制"
         int global_max_parallel_requests "全站最大并发请求数"
         int user_key_limit "单用户密钥数上限"
         varchar platform_currency "平台结算币种"
+        text agent_ua_rules "User-Agent 规范化规则(JSON；空串=未初始化，[]=显式清空)"
         boolean auto_service_model_backfill_v1 "服务模型回填开关"
+        varchar smtp_host "SMTP主机(空=未配置)"
+        int smtp_port "SMTP端口"
+        varchar smtp_username "SMTP用户名"
+        varchar smtp_password "SMTP密码(密文，只写)"
+        varchar smtp_from "发件人地址"
+        varchar smtp_security "SMTP加密方式(none/starttls/tls)"
+        varchar public_base_url "站点访问地址(邮件链接前缀)"
         datetime updated_at "更新时间"
     }
 ```

@@ -656,7 +656,7 @@ func TestParseConfigErrors(t *testing.T) {
 }
 
 func TestValidateAgentID(t *testing.T) {
-	valid := []string{"", "codex", "codebuddy-code", "codebuddy-ide", "dsh", "workbuddy", "cursor", "my-agent", strings.Repeat("a", 64)}
+	valid := []string{"", "codex", "codebuddy-code", "codebuddy-ide", "dsh", "deepseek-harness", "workbuddy", "cursor", "my-agent", strings.Repeat("a", 64)}
 	for _, agent := range valid {
 		if err := agentcontext.ValidateAgentID(agent); err != nil {
 			t.Errorf("ValidateAgentID(%q) returned error: %v", agent, err)

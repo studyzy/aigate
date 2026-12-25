@@ -127,7 +127,12 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 		}
 		rules := ""
 		if req.TokenQuotaRules != nil {
-			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -336,7 +341,12 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 			fields["max_parallel_requests"] = *req.MaxParallelRequests
 		}
 		if req.TokenQuotaRules != nil {
-			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules)
+			unit, err := currentQuotaUnit(r.Context(), store)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			normalized, err := normalizeOptionalRules(*req.TokenQuotaRules, unit)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
@@ -788,11 +798,11 @@ func keyAgentsExist(ctx context.Context, store *model.Store, grants []model.APIK
 // normalizeOptionalRules 规范化可选的周期配额文本（密钥级 / 用户级）：
 //   - 空串（或仅空白）= 清除/未配置，原样返回空串（检查时不限制）；
 //   - 其余非空值必须是合法 JSON 数组，并经配额规则校验与规范化后返回。
-func normalizeOptionalRules(raw string) (string, error) {
+func normalizeOptionalRules(raw, unit string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", nil
 	}
-	return normalizeRulesJSON("token_quota_rules", raw)
+	return normalizeRulesJSON("token_quota_rules", raw, unit)
 }
 
 // resolveModelRateLimitMaps 把「下游名 → 上限」解析成「service_model_id → 上限」：

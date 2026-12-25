@@ -421,6 +421,8 @@ CREATE TABLE IF NOT EXISTS `settings` (
     `id`                             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `default_token_quota_rules`      TEXT            NOT NULL,
     `global_token_quota_rules`       TEXT            NOT NULL,
+    -- quota_unit: global budget unit (token | cost); '' only before the first startup after upgrade
+    `quota_unit`                     VARCHAR(8)      NOT NULL DEFAULT '',
     `global_quota_scope`             VARCHAR(16)     NOT NULL DEFAULT 'site',
     -- global_rpm_limit / global_tpm_limit / global_max_parallel_requests: site-wide caps; 0 = unlimited
     `global_rpm_limit`               INT             NOT NULL DEFAULT 0,
@@ -429,7 +431,18 @@ CREATE TABLE IF NOT EXISTS `settings` (
     `user_key_limit`                 INT             NOT NULL DEFAULT 5,
     -- platform_currency: single settlement currency for monetary quotas and reports
     `platform_currency`              VARCHAR(3)      NOT NULL DEFAULT 'CNY',
+    -- agent_ua_rules: ordered User-Agent normalization rules JSON ('' = not yet initialized; engine seeds defaults on first start)
+    `agent_ua_rules`                 TEXT            NOT NULL DEFAULT (''),
     `auto_service_model_backfill_v1` TINYINT(1)      NOT NULL DEFAULT 0,
+    -- SMTP email channel for notifications; smtp_password is write-only and encrypted (enc:v1:)
+    `smtp_host`                      VARCHAR(255)    NOT NULL DEFAULT '',
+    `smtp_port`                      INT             NOT NULL DEFAULT 0,
+    `smtp_username`                  VARCHAR(255)    NOT NULL DEFAULT '',
+    `smtp_password`                  VARCHAR(512)    NOT NULL DEFAULT '',
+    `smtp_from`                      VARCHAR(255)    NOT NULL DEFAULT '',
+    `smtp_security`                  VARCHAR(16)     NOT NULL DEFAULT 'starttls',
+    -- public_base_url: site base URL used to build links in notification emails
+    `public_base_url`                VARCHAR(255)    NOT NULL DEFAULT '',
     `updated_at`                     DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
@@ -876,4 +889,50 @@ CREATE TABLE IF NOT EXISTS `quota_soft_alerts` (
     `created_at`   DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_quota_soft_alerts` (`scope`, `scope_id`, `rule_index`, `window_start`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Monthly quota increase requests: temporary increase of a target's monthly quota for one
+-- business month. `pending_key` holds `month` while the row is pending and is cleared on
+-- decision, so the unique key allows at most one pending request per target per month.
+-- Model: internal/model/quota_request.go.
+CREATE TABLE IF NOT EXISTS `quota_requests` (
+    `id`                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `target_user_id`    BIGINT UNSIGNED NOT NULL,
+    `requester_user_id` BIGINT UNSIGNED NOT NULL,
+    `month`             VARCHAR(7)      NOT NULL,
+    `unit`              VARCHAR(16)     NOT NULL,
+    `amount`            BIGINT          NOT NULL,
+    `reason`            VARCHAR(500)    NOT NULL,
+    `status`            VARCHAR(16)     NOT NULL DEFAULT 'pending',
+    `pending_key`       VARCHAR(7)      NULL DEFAULT NULL,
+    `routed_group_id`   BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `approver_user_id`  BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `approver_note`     VARCHAR(500)    NOT NULL DEFAULT '',
+    `created_at`        DATETIME(3)     NOT NULL,
+    `updated_at`        DATETIME(3)     NOT NULL,
+    `decided_at`        DATETIME(3)     NULL DEFAULT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_quota_requests_pending` (`target_user_id`, `pending_key`),
+    KEY `idx_quota_requests_target_month` (`target_user_id`, `month`),
+    KEY `idx_quota_requests_routed_group` (`routed_group_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Per-user in-app notifications: one row per recipient; email delivery state lives on the same row
+-- (status pending/sent/failed/skipped, error summary and attempt count). Rows are physically pruned by created_at.
+CREATE TABLE IF NOT EXISTS `notifications` (
+    `id`             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id`        BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `type`           VARCHAR(64)     NOT NULL DEFAULT '',
+    `title`          VARCHAR(255)    NOT NULL DEFAULT '',
+    `body`           TEXT            NOT NULL,
+    `link`           VARCHAR(512)    NOT NULL DEFAULT '',
+    `read_at`        DATETIME(3)     NULL,
+    `email_status`   VARCHAR(16)     NOT NULL DEFAULT 'pending',
+    `email_error`    VARCHAR(512)    NOT NULL DEFAULT '',
+    `email_attempts` INT             NOT NULL DEFAULT 0,
+    `created_at`     DATETIME(3)     NOT NULL,
+    `updated_at`     DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    KEY `idx_notifications_user` (`user_id`, `created_at`),
+    KEY `idx_notifications_created_at` (`created_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;

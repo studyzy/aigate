@@ -1,6 +1,7 @@
+import type { QuotaRule, QuotaUnit } from "@/api/types";
+import { useMe } from "@/components/MeContext";
 import { Button, Field, Input, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
-import type { QuotaRule } from "@/api/types";
 import { parseQuotaRules } from "@/lib/quotaRules";
 
 function toISO(seconds?: number): string {
@@ -19,29 +20,35 @@ export function QuotaRuleEditor({
   onChange,
   detailed = false,
   emptyHint,
+  unit: unitProp,
 }: {
   value: string;
   onChange: (next: string) => void;
   detailed?: boolean;
   emptyHint?: string;
+  unit?: QuotaUnit;
 }) {
   const { t } = useI18n();
+  const me = useMe();
+  const unit: QuotaUnit = unitProp ?? me?.quota_unit ?? "token";
   const rules = parseQuotaRules(value) ?? [];
 
+  function normalize(next: QuotaRule[]): QuotaRule[] {
+    return next.map((rule) => {
+      const normalized: QuotaRule = { ...rule };
+      if (unit === "cost") normalized.unit = "cost";
+      else delete normalized.unit;
+      if (normalized.soft_limit === undefined) delete normalized.soft_limit;
+      return normalized;
+    });
+  }
+
   function commit(next: QuotaRule[]) {
-    onChange(next.length === 0 ? "" : JSON.stringify(next));
+    onChange(next.length === 0 ? "" : JSON.stringify(normalize(next)));
   }
 
   function update(index: number, patch: Partial<QuotaRule>) {
-    commit(
-      rules.map((rule, i) => {
-        if (i !== index) return rule;
-        const merged = { ...rule, ...patch };
-        if (!merged.unit || merged.unit === "token") delete merged.unit;
-        if (merged.soft_limit === undefined) delete merged.soft_limit;
-        return merged;
-      }),
-    );
+    commit(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
   }
 
   return (
@@ -61,26 +68,18 @@ export function QuotaRuleEditor({
                 <option value="custom">{t("quota.mode.custom")}</option>
               </Select>
             </Field>
-            {detailed ? (
-              <Field label={t("quota.unit")}>
-                <Select
-                  value={rule.unit ?? "token"}
-                  onChange={(e) =>
-                    update(index, { unit: e.target.value === "cost" ? "cost" : undefined })
-                  }
-                >
-                  <option value="token">{t("quota.unit.token")}</option>
-                  <option value="cost">{t("quota.unit.cost")}</option>
-                </Select>
-              </Field>
-            ) : null}
             <Field label={t("quota.limit")} hint={detailed ? t("quota.limitHint") : undefined}>
-              <Input
-                type="number"
-                min={detailed ? -1 : 0}
-                value={rule.limit}
-                onChange={(e) => update(index, { limit: Number(e.target.value) })}
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  min={detailed ? -1 : 0}
+                  value={rule.limit}
+                  onChange={(e) => update(index, { limit: Number(e.target.value) })}
+                />
+                <span data-testid="quota-rule-unit" className="shrink-0 text-xs text-slate-500">
+                  {t(unit === "cost" ? "quota.unit.cost" : "quota.unit.token")}
+                </span>
+              </div>
             </Field>
             <div className="flex items-end">
               <Button variant="danger-ghost" onClick={() => commit(rules.filter((_, i) => i !== index))}>

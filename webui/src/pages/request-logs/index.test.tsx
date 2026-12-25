@@ -26,7 +26,7 @@ const apiState = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string) => {
     if (path.startsWith("/admin/keys")) return Promise.resolve({ keys: [] });
-    if (path === "/admin/settings") return Promise.resolve({ platform_currency: "CNY" });
+    if (path === "/admin/settings") return Promise.resolve({ platform_currency: "CNY", quota_unit: "token" });
     if (path === "/admin/provider-models") {
       return Promise.resolve({
         models: [{ id: 42, model_id: "gpt-4", model_name: "GPT-4" }],

@@ -11,7 +11,7 @@ test("aggregates 2 credentials × 2 models as 2 model rows and syncs one price",
   const credBId = await createCredential(request, credB);
 
   await login(page);
-  await page.getByRole("link", { name: "Providers" }).click();
+  await page.getByRole("link", { name: "Providers", exact: true }).click();
   await page.getByRole("button", { name: "New provider" }).click();
   const provider = "multi-cred-" + suffix;
   await page.getByLabel("Provider", { exact: true }).fill(provider);

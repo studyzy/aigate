@@ -386,3 +386,36 @@ func TestMarshalRules_OmitsTokenUnit(t *testing.T) {
 		t.Fatalf("MarshalRules = %q, want %q", got, want)
 	}
 }
+
+func TestNormalizeRulesForUnit(t *testing.T) {
+	t.Run("cost rules keep unit", func(t *testing.T) {
+		got, err := quota.NormalizeRulesForUnit(`[{"mode":"month","limit":10,"unit":"cost"}]`, quota.UnitCost)
+		if err != nil || got != `[{"mode":"month","limit":10,"unit":"cost"}]` {
+			t.Fatalf("got (%q, %v), want cost rules unchanged", got, err)
+		}
+	})
+	t.Run("token rules drop explicit unit", func(t *testing.T) {
+		got, err := quota.NormalizeRulesForUnit(`[{"mode":"month","limit":10,"unit":"token"}]`, quota.UnitToken)
+		if err != nil || got != `[{"mode":"month","limit":10}]` {
+			t.Fatalf("got (%q, %v), want unit omitted", got, err)
+		}
+	})
+	t.Run("mismatch rejected", func(t *testing.T) {
+		_, err := quota.NormalizeRulesForUnit(`[{"mode":"month","limit":10,"unit":"cost"}]`, quota.UnitToken)
+		if err == nil || err.Error() != `rule unit "cost" does not match quota_unit "token"` {
+			t.Fatalf("err = %v, want rule unit mismatch", err)
+		}
+		_, err = quota.NormalizeRulesForUnit(`[{"mode":"month","limit":10}]`, quota.UnitCost)
+		if err == nil || err.Error() != `rule unit "token" does not match quota_unit "cost"` {
+			t.Fatalf("err = %v, want omitted unit rejected for cost", err)
+		}
+	})
+	t.Run("empty rules accepted for both units", func(t *testing.T) {
+		for _, unit := range []string{quota.UnitToken, quota.UnitCost} {
+			got, err := quota.NormalizeRulesForUnit(`[]`, unit)
+			if err != nil || got != `[]` {
+				t.Fatalf("unit %s: got (%q, %v), want []", unit, got, err)
+			}
+		}
+	})
+}

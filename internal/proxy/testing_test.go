@@ -41,6 +41,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"aigate/internal/agentua"
 	"aigate/internal/billing"
 	"aigate/internal/model"
 	"aigate/internal/provider"
@@ -415,6 +416,8 @@ type env struct {
 	dsn   string
 	usage *proxy.UsageWriter
 	user  *model.User
+	// agentUA 是本次夹具装配的 User-Agent 规则引擎，供用例修改规则后 Reload。
+	agentUA *agentua.Engine
 	// handler 是本次夹具装配的数据面处理器，供用例追加装配（护栏引擎等）。
 	handler *proxy.Handler
 
@@ -463,6 +466,11 @@ func newEnvWithOptions(
 	allowPrivateUpstreams(t)
 
 	store, dsn := newTestStore(t)
+	agentUA := agentua.NewEngine(store)
+	if err := agentUA.Start(context.Background()); err != nil {
+		t.Fatalf("start agent ua engine: %v", err)
+	}
+	t.Cleanup(agentUA.Stop)
 	upstream, rec := startUpstream(t, respond)
 
 	usage := proxy.NewUsageWriter(store, 0, nil)
@@ -471,6 +479,7 @@ func newEnvWithOptions(
 	mux := http.NewServeMux()
 	// 与生产装配一致：auto 路由与记账共用同一个价目来源。
 	handler := proxy.NewHandler(store, usage, 429)
+	handler.SetAgentUAEngine(agentUA)
 	if configure != nil {
 		configure(handler)
 	}
@@ -488,6 +497,7 @@ func newEnvWithOptions(
 		dsn:      dsn,
 		usage:    usage,
 		user:     mustCreateUser(t, store, "tester"),
+		agentUA:  agentUA,
 		handler:  handler,
 		upstream: upstream,
 		rec:      rec,

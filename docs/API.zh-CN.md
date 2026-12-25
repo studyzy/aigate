@@ -316,6 +316,12 @@ Responses 错误体（见 §2）；
    追加在基础规则之后。
 5. **密钥** — `api_keys.token_quota_rules`。
 
+所有预算规则统一使用站点级计量单位 `settings.quota_unit`（`token` = Token 数量，实际缺省；
+`cost` = 平台结算币种金额）。所有规则写入口（设置、分组含上限、用户、项目、密钥与导入）都必须
+与当前单位一致，否则返回 400 —— token 规则保存时不写 `unit`，cost 规则写 `"unit":"cost"`。
+（cost 规则必须显式携带 `"unit":"cost"`，省略按 token 处理并返回 400。）
+模型日配额 `ai_model.quota_day` 不纳入该设置，始终按 Token 数量。启动解析与切换守卫见 §3.7。
+
 每条规则支持可选整数 `soft_limit`（`>= 0`；`limit >= 0` 时须严格小于 `limit`；`unit=cost`
 时同样上限为 `9,223,372,036`）。当生效规则的窗口用量达到 `soft_limit` 且请求通过所有硬配额
 检查时，网关发送 `quota.soft_exceeded` webhook 事件（按 `scope` + `scope_id` + `rule_index` +
@@ -1113,10 +1119,10 @@ MCP 服务器、Agent、全局用量/审计、分组的创建与删除、分组�
 并把目标限制在其绑定的分组及其全部子分组内：`GET/PUT /admin/user-groups`、
 `GET /admin/user-groups/{id}`、`GET /admin/user-groups/{id}/quota`、分组成员增删、
 `GET /admin/users`、`PUT /admin/users/{id}`、
-`GET /admin/service-models`（只读）、`/admin/projects*` 以及密钥相关路由（仅属主为范围内的
-项目）。范围外目标按不存在响应。`project_admin` token 不具备任何管理面访问权限，访问任意
+`GET /admin/service-models`（只读）、`/admin/projects*`、`/admin/quota-requests*`（仅按路由分组精确匹配，见 §3.18）
+以及密钥相关路由（仅属主为范围内的项目）。范围外目标按不存在响应。`project_admin` token 不具备任何管理面访问权限，访问任意
 `/admin/*` 路由都返回 `403 insufficient role`。路径 `{id}` 必须为正整数；非数字或 0 返回
-`400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`。目标不存在返回
+`400 invalid <model|credential|key|user|group|project|webhook|service model|target|quota request> id`。目标不存在返回
 `404 <model|credential|key|user|group|project|webhook|service model|target> not found`。
 
 `401` 与 `403` 的语义见附录「鉴权失败语义」。
@@ -2479,7 +2485,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 }
 ```
 
-`agent` 是从请求 `User-Agent` 归一化出的智能体标识（例如 `codex`、`dsh`，或 `curl` 这类产品 token）：取 User-Agent 首个产品 token，转小写并截断到 64 字节；已知家族会折叠归一：`codex*` 变体归一为 `codex`，`deepseek-harness`/`dsh` 归一为 `dsh`，`CLI/… CodeBuddy/…`（两个 token 顺序不限）归一为 `codebuddy-code`，`CodeBuddy`/`CodeBuddyIDE` 归一为 `codebuddy-ide`，`WorkBuddy`/`CLI/… WorkBuddy/…` 归一为 `workbuddy`，其余标识原样保留。该字段出现前的历史行，以及 `User-Agent` 缺失或没有可解析产品 token 的请求，取值为空串 `""`。
+`agent` 是按当前 `settings.agent_ua_rules` 规则解析请求完整 `User-Agent` 得到的规范名（例如 `codex`、`dsh`，或 `curl` 这类产品 token）：规则按配置顺序匹配，首条产生非空名字的规则生效；捕获模式取唯一捕获组的捕获文本（按规范名口径：ASCII 小写、仅保留 RFC 9110 产品 token 字符、最多 64 字节），固定名模式取固定名（保存时已校验为规范名）。全部未命中、`User-Agent` 缺失或规则为空时取空串 `""`。规则变更不回溯改写历史行；该字段出现前的历史行取值为空串 `""`。
 
 两者的错误：日期 / `group_by` / id 过滤非法返回 `400`；数据库错误返回 `500`。
 
@@ -2626,7 +2632,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `start` / `end` | string | `YYYY-MM-DD`，按业务时区解释；`end` 含当日整天；都不传则不限日期；非法日期或 `start > end` 返回 `400`。 |
 | `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | 可选精确过滤；参数出现即过滤，所以显式 `0` 也生效（`group_id=0` 表示未分组，`service_model_id=0` 表示未解析下游模型的流量）；出现但非合法非负整数返回 `400`。 |
 | `endpoint` | string | 可选精确过滤；参数出现即过滤，`endpoint=` 匹配空串（无法归类的流量）。 |
-| `agent` | string | 可选精确过滤，值为按 `/admin/usage/logs` 同样规则从请求 `User-Agent` 归一化出的智能体。仅允许与 `group_by=agent` 或 `group_by=date` 组合（两者均可再带 `endpoint`），且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用，其他组合返回 `400`。参数出现即过滤，`agent=` 匹配未知智能体（空串）；与 `group_by=date` 组合时得到该智能体的按日走势。 |
+| `agent` | string | 可选精确过滤，值为按当前 `settings.agent_ua_rules` 规则解析请求完整 `User-Agent` 得到的规范名（与 `/admin/usage/logs` 的 `agent` 字段同一口径）。仅允许与 `group_by=agent` 或 `group_by=date` 组合（两者均可再带 `endpoint`），且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用，其他组合返回 `400`。参数出现即过滤，`agent=` 匹配未知智能体（空串）；与 `group_by=date` 组合时得到该智能体的按日走势。 |
 | `sort` | string | `cost`（默认）、`requests`、`tokens`、`success_rate` 或 `dimension`；`date` 与 `status_code` 固定升序。 |
 | `order` | string | `asc` 或 `desc`（默认）。 |
 | `limit` / `offset` | integer | `limit` 默认 50（上限 500），`offset` 默认 0；两者只影响 `rows`。 |
@@ -2765,27 +2771,51 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 |------|------|------|
 | `default_token_quota_rules` | string | 规则数组的 JSON 文本，作用于既无个人规则也无组默认成员规则的用户。 |
 | `global_token_quota_rules` | string | Org 档规则数组的 JSON 文本；始终生效，不再被组规则覆盖。 |
+| `quota_unit` | string | 全局预算计量单位：`token` = Token 数量，`cost` = 平台结算币种金额（`platform_currency`）；实际缺省 `token`。所有预算规则必须使用该单位，详见下文「全局预算计量单位」。 |
 | `global_quota_scope` | string | 兼容字段（`site` 或 `group`）：仍校验与存储，但不再影响配额判定。 |
 | `global_rpm_limit` | integer | 全站（Org）整体每分钟请求数上限；默认 `0` = 不限。 |
 | `global_tpm_limit` | integer | 全站（Org）整体每分钟 token 数上限；默认 `0` = 不限。 |
 | `global_max_parallel_requests` | integer | 全站（Org）最大并发请求数；默认 `0` = 不限。 |
 | `user_key_limit` | integer | 每用户自助密钥数量上限，默认 `5`；`0` = 不限（见 §4.4）。 |
 | `platform_currency` | string | 平台结算币种（ISO 4217 大写），默认 `CNY`。每笔请求的 `cost_platform_nanos` 按记账时刻汇率折算到该币种并定死。 |
+| `agent_ua_rules` | array | User-Agent 规范化规则数组，元素为 `{pattern, name?}`：`pattern` 为正则；`name` 省略或为空时须恰好包含一个捕获组，用其捕获文本作为规范名；`name` 非空时为固定名，且 `pattern` 不得含捕获组；规范名须为 ASCII 小写、仅 RFC 9110 产品 token 字符、不超过 64 字节。数组顺序即匹配优先级。服务启动时若尚未初始化会写入 9 条初始规则（旧内置识别规则），默认行为与旧内置规则一致；`[]` 表示显式清空（重启不会重新写入初始规则）。 |
+| `smtp_host` | string | SMTP 主机；`""` = 邮件通道关闭（站内通知照常工作）。 |
+| `smtp_port` | integer | SMTP 端口；配置 `smtp_host` 时必填且在 1..65535。 |
+| `smtp_username` | string | SMTP 用户名；`""` = 不认证；`smtp_host` 非空且用户名非空时必须有已保存密码。 |
+| `smtp_password_set` | bool | **只读输出**：是否已保存 SMTP 密码；密码、密文与掩码永不返回。 |
+| `smtp_from` | string | 发件人地址（`a@b` 或 `显示名 <a@b>`）；配置 `smtp_host` 时必填。 |
+| `smtp_security` | string | 连接加密方式：`none`、`starttls`（默认）或 `tls`；始终校验证书，不提供跳过证书校验的开关。 |
+| `public_base_url` | string | 站点访问地址前缀（邮件里拼绝对链接用，如 `https://aigate.example.com/ui`）；可为 `""`。 |
 
 #### GET /admin/settings
 
-返回当前设置，首次访问时创建默认行。默认为 `"[]"`、`"[]"`、`site`、`0`、`0`、`0`、`5`、`CNY`。
+服务启动时创建默认行；若 `agent_ua_rules` 尚未初始化，此时写入 9 条初始规则（旧内置识别规则）。
+除 `agent_ua_rules` 外默认为 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；SMTP 字段默认
+`smtp_security = "starttls"`，其余为空/`0`（因此 `smtp_password_set` 为 `false`）。因此 `GET` 总是
+返回已存储的 `agent_ua_rules`；仅当管理员显式清空后才是 `[]`。
 
 ```json
 {
   "default_token_quota_rules": "[]",
   "global_token_quota_rules": "[]",
+  "quota_unit": "token",
   "global_quota_scope": "site",
   "global_rpm_limit": 0,
   "global_tpm_limit": 0,
   "global_max_parallel_requests": 0,
   "user_key_limit": 5,
-  "platform_currency": "CNY"
+  "platform_currency": "CNY",
+  "agent_ua_rules": [
+    {"pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
+    {"pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"}
+  ],
+  "smtp_host": "",
+  "smtp_port": 0,
+  "smtp_username": "",
+  "smtp_password_set": false,
+  "smtp_from": "",
+  "smtp_security": "starttls",
+  "public_base_url": ""
 }
 ```
 
@@ -2797,12 +2827,30 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 |------|------|------|
 | `default_token_quota_rules` | string | 必须是合法 JSON **数组**（空串或 `null` 被拒绝）。 |
 | `global_token_quota_rules` | string | 必须是合法 JSON 数组。 |
+| `quota_unit` | string | 可选。只能是 `token` 或 `cost`，否则返回 `400 quota_unit must be token or cost`。切换受守卫约束（见下文「全局预算计量单位」）；不会做 Token 与金额的换算。 |
 | `global_quota_scope` | string | 必须为 `site` 或 `group`；仅为兼容接受，不再影响配额判定。 |
 | `global_rpm_limit` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_rpm_limit must be >= 0`。 |
 | `global_tpm_limit` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_tpm_limit must be >= 0`。 |
 | `global_max_parallel_requests` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_max_parallel_requests must be >= 0`。 |
 | `user_key_limit` | integer | 必须 `>= 0`；`0` 表示不限。 |
 | `platform_currency` | string | 必须是 ISO 4217 三位字母；空串被拒绝（结算币种没有「未配置」态）。大小写不敏感，落库为大写。改动只影响此后记账的请求。 |
+| `agent_ua_rules` | array | 可选。省略保持不变；`[]` 清空；数组整体替换并保留顺序。元素校验同 `GET` 的字段说明：非数组、未知字段、空/非法正则、捕获组数量不符、固定名不合法均返回 `400` 且不落库。保存后本实例立即生效，其他实例在 30 秒内收敛。 |
+| `smtp_host` | string | `""` 表示停用邮件通道；保存时先去首尾空白，内部含空白或控制字符则拒绝。 |
+| `smtp_port` | integer | `smtp_host` 非空时必填且在 1..65535。 |
+| `smtp_username` | string | `smtp_host` 非空时，非空用户名必须有已保存或本次设置的密码，否则 `400 smtp password is required when smtp_username is set`；`smtp_host` 为空时不校验该项。 |
+| `smtp_password` | string | **只写**：出现且非空时更新密码（落库加密）；省略或空串保持原密码（不能用空值清除）。明文最长 256 字节（`400 smtp_password must be at most 256 bytes`）。 |
+| `smtp_from` | string | `smtp_host` 非空时必填，且必须能被 `net/mail.ParseAddress` 解析出非空地址。 |
+| `smtp_security` | string | 必须为 `none`、`starttls` 或 `tls`；`smtp_host` 为空时也校验。 |
+| `public_base_url` | string | `""` 允许；非空必须是带主机名的绝对 `http`/`https` URL，不含查询/片段，尾部 `/` 保存时去掉。 |
+
+`agent_ua_rules` 校验失败返回 `400`，文案以 `agent_ua_rules` 开头；元素错误带规则下标（如 `agent_ua_rules[0].pattern is not a valid regular expression: …`）。
+
+SMTP 字段按「当前已保存配置 + 本次提交字段」合并后的生效配置整体校验；任一项非法则整个请求
+返回 `400` 且不写库。`smtp_password_set` 只读，请求中出现会被忽略。审计逐字段记录变更，
+`smtp_password` 只记 `***`/`***`。
+
+依赖 `smtp_host` 的校验（端口、发件人、用户名必须有密码）只在 `smtp_host` 非空时生效；
+`smtp_host` 为空时只校验 `smtp_security`、`smtp_password` 长度上限与 `public_base_url`。
 
 ```bash
 curl -X PUT http://127.0.0.1:8080/admin/settings \
@@ -2816,8 +2864,59 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法。 |
+| 400 | JSON 非法；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_ua_rules` 非数组、含未知字段、正则非法、捕获组数量不符或固定名不合法；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；`quota_unit` 非法或被切换守卫阻止。 |
+| 500 | 数据库错误；或设置已保存但当前实例重载 User-Agent 规则失败（`settings saved, but this instance failed to reload user-agent rules: …`）。 |
+
+##### 全局预算计量单位
+
+`quota_unit` 固定全站所有预算规则的计量单位：`token` 比较 `SUM(total_tokens)`；`cost` 以
+`limit × 1_000_000_000` 纳元比较 `SUM(cost_platform_nanos)`（`limit` 为结算币种整单位金额）。
+不存在 Token 与金额的换算，切换不会改写任何限额。
+
+- **规则写入**：设置（`default_token_quota_rules`、`global_token_quota_rules`）、分组
+  （`token_quota_rules`、`global_token_quota_rules`、`member_token_quota_cap`、
+  `shared_token_quota_cap`）、用户、项目、密钥与导入路径都按当前单位校验每条规则；单位不一致
+  返回 400（错误前缀为被校验的字段名，如设置的
+  `default_token_quota_rules: rule unit "cost" does not match quota_unit "token"`、
+  分组/用户/项目/密钥写入的 `token_quota_rules: rule unit "cost" does not match quota_unit "token"`），
+  不会被改写。`token` 单位下规则不写 `unit`，`cost` 单位下规则必须显式携带 `"unit":"cost"`
+  （省略按 token 处理并返回 400）。`""` 与 `[]` 不含规则，始终允许。
+- **切换守卫**：`PUT` 请求的 `quota_unit` 与当前值不同时，除同一请求中显式提供的两条 settings
+  规则字段外，任何预算作用域仍有规则都会阻止切换，返回
+  `400 quota_unit cannot be changed while quota rules exist in <字段列表>`。`limit=-1` 的规则也算；
+  空串或 `[]` 不算。字段名形如 `users.token_quota_rules`、`user_groups.member_token_quota_cap`、
+  `api_keys.token_quota_rules` 等。
+- **同请求替换 settings 规则**：请求可以同时切换单位并替换两条 settings 规则字段，它们按新单位
+  校验；原样回提交旧单位规则会因校验失败被 400 拒绝，而不是被静默改写——请提交 `"[]"` 或先改成
+  新单位规则。未提供 settings 规则字段且库里已有规则时，按已有规则阻止切换。
+- **启动解析**：`settings.quota_unit` 是新增列（MySQL 升级脚本
+  `sql/20261225-quota-unit.sql`；全新安装使用 `sql/init.sql`）。升级后的存量行初始为空串；
+  服务对外前启动会扫描全部预算作用域：无规则 → `token`；全部规则单位唯一 → 该单位；混合单位，
+  或规则与已设值冲突，则拒绝启动并列出冲突字段（形如 `字段(单位)`，例如
+  `quota rules use mixed units: api_keys.token_quota_rules(cost), users.token_quota_rules(token)`）。
+  启动不会改写任何限额。
+- **模型日配额**：`ai_model.quota_day` 没有 `unit` 字段，不纳入本设置，始终按 Token 数量。
+- **审计**：设置更新记录在 `settings` 资源上；`quota_unit` 变化会产生 `quota_unit` 的
+  before/after 审计项。
+#### POST /admin/settings/test-email
+
+用**当前已保存**的 SMTP 配置同步发送一封测试邮件（标题 `[AIGate] 测试邮件`，超时 10 秒）。
+不写 `notifications` 行、不发 webhook、不改设置。仅系统管理员可用（权限同其他全局设置路由）。
+
+请求体：
+
+```json
+{"to": "ops@example.com"}
+```
+
+| 状态码 | 条件 |
+|--------|------|
+| 200 | 已发送：`{"ok": true}`。 |
+| 400 | JSON 非法（`invalid json body: ...`）；`to` 无法解析（`invalid email address`）；SMTP 未配置或不完整（`smtp is not configured`）。 |
+| 401 | 未认证。 |
+| 403 | 角色不足，或 Cookie 会话认证调用缺少 `X-CSRF-Token`（`invalid csrf token`）。 |
 | 500 | 数据库错误。 |
+| 502 | 发送失败：`failed to send test email`（详细错误只记服务端日志）。 |
 
 ### 3.8 webhook
 
@@ -3359,15 +3458,20 @@ curl -X POST http://127.0.0.1:8080/admin/currency-rates \
 
 #### 按金额限额的配额规则
 
-配额规则新增可选的 `unit`：
+每条规则带可选的 `unit`，但站点级 `settings.quota_unit`（§3.7）决定所有规则必须使用的单位：
+提交与当前单位不一致的规则返回 400（错误前缀为被校验的字段名，如
+`token_quota_rules: rule unit "cost" does not match quota_unit "token"`），不改写限额。
+逐条规则的 `unit` 语义：
 
 | `unit` | 窗口用量与 `limit` 的比较 |
 |--------|---------------------------|
 | `""` / `"token"`（缺省） | `SUM(total_tokens)` —— 存量规则行为完全不变。 |
 | `"cost"` | `SUM(cost_platform_nanos)` 与 `limit × 1_000_000_000` 比较；`limit` 是结算币种的**整单位**金额，上限 `9,223,372,036`（`MaxCostLimit`；超过返回 `400 cost limit must be <= 9223372036`）。 |
 
-其余取值写入时被拒绝。`unit=token`（含空串）会被规范化掉，故存量规则文本逐字节不变。
-逐条规则的视图里怎么体现见 `/api/user/quota`（§4.2）。`/api/user/quota` 的 `used` 是
+其余取值写入时被拒绝。写入时按全局单位规范化：`quota_unit=token` 时 `unit=token`（含空串）
+会被规范化掉，故存量规则文本逐字节不变；`quota_unit=cost` 时每条规则必须显式携带
+`"unit":"cost"` 并原样保存。逐条规则的视图里怎么体现见 `/api/user/quota`（§4.2）。
+`/api/user/quota` 的 `used` 是
 十进制字符串；cost 规则下为平台结算币种纳元。配额拒绝触发的 `quota.exceeded` webhook 中，
 `used` 同样在 cost 规则下为纳元、token 规则下为 token 数（`limit` 仍为规则配置值）。
 
@@ -4198,17 +4302,18 @@ JSON-RPC 接口还须与 `card_url` 同源。
 
 ### 3.17 Agent 上下文提示词策略
 
-Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agentua.Parse`，例如
-`codex`、`dsh`、`codebuddy-code`）改写发往上游的提示词上下文。`agent` 为空串的策略是全局
-默认策略。策略在数据面对 `POST /v1/chat/completions`、`POST /v1/messages` 与
+Agent 上下文策略按入口用当前 `settings.agent_ua_rules` 规则从请求 `User-Agent` 解析出的规范名
+（例如 `codex`、`dsh`、`codebuddy-code`）改写发往上游的提示词上下文。`agent` 须为空串（全局
+默认策略）或规范名（小写、仅 RFC 9110 产品 token 字符、不超过 64 字节），不要求能被某条规则
+解析。策略在数据面对 `POST /v1/chat/completions`、`POST /v1/messages` 与
 `POST /v1/responses` 生效，每个请求只改写一次，且发生在模型路由、token 预算估算、TPM
 预留与护栏 `pre_call` 阶段之前——因此注入的文本对护栏可见。以下路由均要求管理面 token
 （`auth.RequireAdmin`）。写操作先落库，再同步 Reload 当前实例的引擎快照；其它实例在 30 s
 快照 TTL 内收敛。
 
 匹配优先级：存在 Agent 专属行时只使用该行，其 `enabled=false` 表示完全不改写（不回落
-到全局默认）；否则使用已启用的全局默认行。缺失或无法解析的 `User-Agent` 只匹配全局
-默认。
+到全局默认）；否则使用已启用的全局默认行。未命中任何规则、缺失或规则为空的 `User-Agent`
+解析为空串，只匹配全局默认。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -4223,7 +4328,7 @@ Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agen
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `id` | integer | 服务端分配。 |
-| `agent` | string | 归一化后的 Agent 身份；`""` 表示全局默认策略。 |
+| `agent` | string | 规范名（小写、仅 RFC 9110 产品 token 字符、不超过 64 字节）；`""` 表示全局默认策略。 |
 | `enabled` | bool | 创建时默认 `true`。 |
 | `config` | object | 规范化后的策略配置（见下）。存储态非法时读接口退化为 `{}`。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
@@ -4271,7 +4376,7 @@ Agent 上下文策略按请求 `User-Agent` 归一化出的 Agent 身份（`agen
 
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |------|------|------|------|------|
-| `agent` | string | 否 | `""` | 归一化后的 Agent 身份（`User-Agent` 的 `agentua.Parse` 结果），不超过 64 字节；`""` 为全局默认。 |
+| `agent` | string | 否 | `""` | 规范名（ASCII 小写、仅 RFC 9110 产品 token 字符、不超过 64 字节），不要求能被某条规则解析；`""` 为全局默认。不合规返回 400。 |
 | `enabled` | bool | 否 | `true` | |
 | `config` | object | 是 | — | 落库前校验并归一化。 |
 
@@ -4304,6 +4409,65 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 逻辑删除——行保留并设置 `deleted_at`，因此之后可重新创建同一 `agent`。返回 `200 OK`
 `{"ok": true}`。错误码同上。
 
+### 3.18 提额申请
+
+成员可申请追加当月额度，由管理员或申请路由到的分组管理员审批。申请单以用户行或项目行为目标，
+记录提交时月度规则的 `unit`，并归属提交时所在的业务月（`YYYY-MM`）；上个月仍为 `pending` 的
+申请单在读取时报告为 `expired`，不重写库内状态。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/admin/quota-requests` | 列出当前账号可见范围内的申请单；可选 `status` 过滤 |
+| POST | `/admin/quota-requests/{id}/approve` | 全额同意；请求体可选，携带审批备注 |
+| POST | `/admin/quota-requests/{id}/reject` | 拒绝；请求体可选，携带审批备注 |
+
+可见性：`admin` 可见全部申请单；`group_admin` 仅可见 `routed_group_id` 精确等于其当前绑定分组的
+申请单（不展开子树）；范围外申请单与不存在同样响应。列表返回
+`{"requests": [...], "platform_currency": "CNY"}`，`requests` 恒为数组。`status` 按派生状态过滤，
+合法值为 `pending`、`approved`、`rejected`、`withdrawn`、`expired`；其他非空取值返回
+`400 invalid status`。
+
+`QuotaRequest` 对象（与用户面 §4.10 共用）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | integer | 申请单 ID。 |
+| `target_user_id` / `target_type` / `target_name` | integer / string / string | 目标用户行或项目行（`user` \| `project`）及其名称（项目取项目名称）；目标行已删除时 `target_type` 与 `target_name` 均为空串（ID 保留），其他被引用对象已删除时名称回退为空串并保留 ID。 |
+| `requester_user_id` / `requester_name` | integer / string | 提交申请的成员。 |
+| `month` | string | 所属业务月（`YYYY-MM`）。 |
+| `unit` | string | `token` 或 `cost`，取提交时的月度规则。 |
+| `amount` | integer | 申请追加的额度（`unit=cost` 时为结算币种整单位）。 |
+| `reason` | string | 申请原因（去首尾空白后最多 500 rune）。 |
+| `status` | string | 派生状态：`pending`、`approved`、`rejected`、`withdrawn` 或 `expired`。 |
+| `routed_group_id` / `routed_group_name` | integer / string | 路由到的审批分组（`0` 表示没有可用的分组管理员绑定，由站点管理员审批）。 |
+| `approver_user_id` / `approver_name` | integer / string | 审批人；未决定时为 `0` / `""`。 |
+| `approver_note` | string | 去首尾空白后的审批备注（最多 500 rune）；未决定或未填写时为空串。 |
+| `created_at` | string | RFC 3339 时间戳。 |
+| `decided_at` | string \| null | RFC 3339 决定时间；未决定时为 `null`。 |
+
+approve 与 reject 接受可选 JSON 请求体 `{"note": "string"}`：空请求体或全空白等价无备注，备注
+先去掉首尾空白再判长度。只有本月仍为 `pending` 的申请单可决定。approve 额外重查目标当前月度
+规则：规则必须仍存在、有限额且 `unit` 与申请单一致，且 `limit + approved_amount + amount` 不超过
+该单位上限。成功后写入 `approved` 或 `rejected`、审批人、去空白后的备注与决定时间，并写一条审计
+（`action=update`、`resource_type=quota_request`，字段 `status` 与 `approver_note`）。已通过额度
+此后由配额引擎计入该业务月（见 §2 的配额层级说明），不改写存储的规则本身。
+
+错误：
+
+| 状态码 | 文案 | 触发条件 |
+|--------|------|----------|
+| 400 | `invalid quota request id` | 路径 `id` 不是正整数。 |
+| 400 | `invalid status` | 列表 `status` 不是上述五种派生状态之一。 |
+| 400 | `invalid json body: ...` | 审批请求体不是合法 JSON。 |
+| 400 | `note is too long` | 去首尾空白后的备注超过 500 rune。 |
+| 403 | `insufficient role` | 调用者既不是 `admin` 也不是 `group_admin`。 |
+| 403 | `cannot decide own quota request` | 审批人就是申请人本人。 |
+| 404 | `quota request not found` | 申请单不存在或不在可见范围内。 |
+| 409 | `quota request is no longer pending` | 库内状态已非 pending，或并发下已被他人决定。 |
+| 409 | `quota request expired` | 申请单属于上一个月。 |
+| 409 | `monthly quota rule changed` | 仅 approve：目标用户不存在，或月度规则被删除、改为不限或单位变化。 |
+| 409 | `amount exceeds maximum allowed limit` | 仅 approve：申请额度已超出当前限额。 |
+
 ## 4. 用户面
 
 前缀 `/api/user/*`。任意启用用户 token（`user`、`group_admin`、`project_admin` 或 `admin`）均可访问；这些路由也接受
@@ -4313,7 +4477,7 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 
 **项目工作区**：`project_admin` token 可在接受该参数的端点上附加 `?project_id=<id>`——`GET /api/user/quota`、
 三个 `/api/user/usage/*` 端点、`GET/POST /api/user/keys`、`/api/user/keys/{id}` 的全部方法（含 `/rotate` 与
-`/usage`）以及 `GET /api/user/models`——把目标属主从调用者切换为已绑定的项目。非数字或 0 返回
+`/usage`）、`GET/POST /api/user/quota-requests` 以及 `GET /api/user/models`——把目标属主从调用者切换为已绑定的项目。非数字或 0 返回
 `400 invalid project_id`（空值视作未提供）；调用者角色不是 `project_admin` 返回 `403 insufficient role`；
 未绑定、不存在或非项目目标返回 `404 project not found`。`?project_id=` 优先于 `?user_id=`；缺省时行为不变。
 `GET /api/user/me` 与 `PUT /api/user/password` 不接受该参数，始终作用于调用者。`GET /api/user/projects`（§4.9）
@@ -4323,9 +4487,11 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 
 返回调用者身份，含显示名、分组名（未分组或分组已删除时为空串）与邮箱（未设置时为空串）。
 Cookie 认证调用还会返回 `csrf_token` 供后续写请求使用；Bearer 调用省略该字段。
+只读字段 `quota_unit` 返回全局预算计量单位（`token` 或 `cost`；存量空值按 `token` 返回），
+供前端规则编辑器跟随 `settings.quota_unit`。
 
 ```json
-{"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a"}
+{"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a", "quota_unit": "token"}
 ```
 
 ### 4.2 GET /api/user/quota
@@ -4598,6 +4764,146 @@ IP（60 次/分钟）与 IP + 登录标识（10 次/分钟）限流，超限返�
   "token_quota_rules": "", "rpm_limit": 0, "tpm_limit": 0, "max_parallel_requests": 0,
   "allowed_model_ids": [1], "created_at": "2026-12-25T00:00:00Z", "updated_at": "2026-12-25T00:00:00Z"}]}
 ```
+
+### 4.10 提额申请
+
+成员可为自己或已绑定 `?project_id=` 的项目（`project_admin`）申请追加当月配额、查看申请列表，
+并撤回本人仍为 pending 的申请。申请按月生效：只有所属业务月为当前月且仍为 pending 的申请可被同意、拒绝或撤回；
+跨月仍为 pending 的申请报告为 `expired`（对象与审批规则见 §3.18）。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/user/quota-requests` | 列出目标全部申请单及当月可提额资格 |
+| POST | `/api/user/quota-requests` | 提交本月提额申请（201） |
+| POST | `/api/user/quota-requests/{id}/withdraw` | 撤回本人的 pending 申请 |
+
+GET 的目标解析同 §4.2（`admin` 可传 `?user_id=`，`project_admin` 可传已绑定的 `?project_id=`，
+其他角色作用于本人）。创建只接受 `?project_id=` 并忽略 `user_id`：成员不能代他人提交。
+
+GET 响应示例：
+
+```json
+{"requests": [{"id": 1, "target_user_id": 2, "target_type": "user", "target_name": "alice",
+  "requester_user_id": 2, "requester_name": "alice", "month": "2026-12", "unit": "cost",
+  "amount": 50, "reason": "Launch week traffic", "status": "pending",
+  "routed_group_id": 3, "routed_group_name": "dept-a", "approver_user_id": 0,
+  "approver_name": "", "approver_note": "", "created_at": "2026-12-25T00:00:00Z",
+  "decided_at": null}],
+ "monthly_increase": {"eligible": true, "unit": "cost", "limit": 150, "approved_amount": 50},
+ "platform_currency": "CNY"}
+```
+
+`requests` 恒为数组。`monthly_increase` 描述目标当前业务月的资格且始终存在；`eligible` 为 `false`
+时返回 `unit: ""`、`limit: 0`、`approved_amount: 0`：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `eligible` | bool | 月度规则是否存在且不为不限（无月度规则或规则为 `-1` 时为 `false`）。 |
+| `unit` | string | 月度规则的 `token` 或 `cost`；`eligible=false` 时为空串。 |
+| `limit` | integer | 基础月度上限加上 `approved_amount`（当前有效上限）；不可提额时为 `0`。 |
+| `approved_amount` | integer | 该目标本月同单位已通过的提额额度合计；不可提额时为 `0`。 |
+
+创建请求体：`{"amount": 50, "reason": "Launch week traffic"}`。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `amount` | integer（仅接受 JSON 整数） | 必填；正整数，且不超过当前可追加上限。 |
+| `reason` | string | 去首尾空白后必填；最多 500 rune。 |
+
+创建校验顺序：目标 → 请求体 → 月度规则（`target has no monthly quota rule` /
+`monthly quota is unlimited`）→ `amount`（`amount must be positive` /
+`amount exceeds maximum allowed limit`）→ `reason`（`reason is required` /
+`reason is too long`）→ 同目标同月唯一 pending。成功返回 `201` 与新建的 `QuotaRequest`；其
+`routed_group_id` 取目标分组链上最近的、绑定了申请人以外可用分组管理员的分组（没有则为 `0`）。
+
+撤回仅允许申请人本人：申请不存在或非本人提交都返回 `404 quota request not found`；调用者当前
+不再能访问目标（例如项目管理员已失绑）仍可撤回。只有本月 pending 的申请可撤回；成功返回 `200`
+与状态为 `withdrawn` 的 `QuotaRequest`。
+
+错误：
+
+| 状态码 | 文案 | 触发条件 |
+|--------|------|----------|
+| 400 | `invalid project_id` / `403 insufficient role` / `404 project not found` | 项目选择器错误（见上文「项目工作区」）。 |
+| 400 | `invalid json body: ...` | 创建请求体非法 JSON，或 `amount` 不是整数。 |
+| 400 | `target has no monthly quota rule` | 创建：目标基础规则链没有月度规则。 |
+| 400 | `monthly quota is unlimited` | 创建：月度规则限额为 `-1`。 |
+| 400 | `amount must be positive` | 创建：`amount <= 0`。 |
+| 400 | `amount exceeds maximum allowed limit` | 创建：`amount` 不满足当前限额与单位上限。 |
+| 400 | `reason is required` / `reason is too long` | 创建：去空白后的原因为空或超过 500 rune。 |
+| 409 | `a pending quota request already exists for this target this month` | 创建：该目标本月已有 pending 申请。 |
+| 400 | `invalid quota request id` | 撤回：路径 `id` 不是正整数。 |
+| 404 | `quota request not found` | 撤回：不存在或由他人提交。 |
+| 409 | `quota request is no longer pending` | 撤回：库内状态已非 pending（或并发下已被决定）。 |
+| 409 | `quota request expired` | 撤回：pending 申请属于上一个月。 |
+
+### 4.11 通知
+
+每个用户只能读取自己的通知；不提供管理员读取或管理他人通知的接口。调用者身份始终生效——
+任何通知端点都不接受 `user_id` 或 `project_id` 选择器；标记已读以 `(id, user_id)` 联合约束：他人的通知与
+不存在的通知统一返回 `404 notification not found`，不泄露存在性。Cookie 会话认证的写操作需要
+`X-CSRF-Token`。
+
+通知行独立于邮件存在。配置了 SMTP（见 §3.7）且收件人有有效账号邮箱时，同一条通知会同时镜像
+发邮件：投递异步且带重试，发送失败不会删除或阻塞站内通知。未配置完整 SMTP，或收件人无有效
+邮箱时，站内通知照常创建与使用，只是不发邮件。邮件状态仅内部记录，不经这些端点暴露。
+
+通知对象：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | integer | 通知 ID。 |
+| `type` | string | 与事件类型同形的类型，如 `alert.triggered`、`alert.resolved`、`quota_request.submitted`。 |
+| `title` | string | 标题。 |
+| `body` | string | 纯文本正文（服务端生成的文案按原样展示）。 |
+| `link` | string | 站内相对跳转路径（以单个 `/` 开头，不允许 `//`）；`""` 表示无链接。 |
+| `read_at` | string 或 `null` | 已读时间（RFC 3339）；未读为 `null`。 |
+| `created_at` | string | 创建时间（RFC 3339，UTC）。 |
+
+#### GET /api/user/notifications
+
+查询参数：`status` —— `all`（默认）或 `unread`；其他值返回 `400 invalid status`。分页沿用
+统一约定：`page`（默认 1）与 `page_size`（默认 50，上限 500），非法值返回 `400`。结果按
+`created_at` 倒序、`id` 倒序（新在前）。`total` 按 `status` 过滤后计数，`unread_count` 始终为本人未读总数
+（与 `status` 无关，供页面与角标使用）。空列表时 `notifications` 为 `[]`（非 `null`）。
+`400`、`401`、`500`。
+
+```json
+{
+  "notifications": [
+    {
+      "id": 12,
+      "type": "alert.triggered",
+      "title": "告警触发：5xx 错误率",
+      "body": "规则 5xx 错误率（error_rate）命中：当前值 3.50%，阈值 2.00%，窗口 5m，模型：全部模型",
+      "link": "",
+      "read_at": null,
+      "created_at": "2026-12-25T02:00:00Z"
+    }
+  ],
+  "total": 23,
+  "unread_count": 3,
+  "page": 1,
+  "page_size": 50
+}
+```
+
+#### POST /api/user/notifications/{id}/read
+
+把本人的一条通知标记为已读并返回该通知；对已读通知重复调用幂等，返回同一对象。路径 id 非法
+→ `400 invalid notification id`；不存在或非本人 → `404 notification not found`。Cookie 会话
+认证调用需要 `X-CSRF-Token`（`403 invalid csrf token`）。
+
+#### POST /api/user/notifications/read-all
+
+把本人全部未读通知标记为已读并返回受影响数量：
+
+```json
+{"updated": 3}
+```
+
+没有未读时返回 `{"updated": 0}`。不写审计。Cookie 会话认证调用需要 `X-CSRF-Token`
+（`403 invalid csrf token`）。
 
 ## 5. MCP 面
 

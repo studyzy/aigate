@@ -346,6 +346,14 @@ default `429`, with `Retry-After`):
    from each active ancestor's `member_token_quota_cap` are appended after the base rules.
 5. **Key** — `api_keys.token_quota_rules`.
 
+All budget rules use the site-wide metering unit `settings.quota_unit` (`token` = token
+count, the effective default; `cost` = platform settlement-currency amount). Every rule write
+(settings, groups including caps, users, projects, keys and import) must match the current
+unit and is rejected with 400 otherwise — token rules are stored without `unit`, cost rules
+must explicitly carry `"unit":"cost"` (omitting it counts as token and is rejected). The model
+daily quota `ai_model.quota_day` is not part of this setting
+and stays a token count. See §3.7 for startup resolution and the switching guard.
+
 Every rule supports an optional integer `soft_limit` (`>= 0`; when `limit >= 0` it must be
 strictly below `limit`; for `unit=cost` it is also capped at `9,223,372,036`). When an active
 rule's window usage reaches `soft_limit` and the request otherwise passes every hard quota
@@ -1142,9 +1150,9 @@ the data plane only ever reaches enabled Agents.
 
 ## 3. Admin plane
 
-All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin` or `role=group_admin`. Global routes (settings, models, credentials, webhooks, guardrails, MCP servers, agents, global usage/audit, group create/delete, group/project administrator binding management) are `admin`-only; a `group_admin` receives `403 insufficient role`. Department-scoped routes additionally accept `group_admin` and restrict the target to groups bound to that administrator and their descendants: `GET/PUT /admin/user-groups`, `GET /admin/user-groups/{id}`, `GET /admin/user-groups/{id}/quota`, group member add/remove, `GET /admin/users`, `PUT /admin/users/{id}`, `GET /admin/service-models` (read-only), `/admin/projects*`, and the key routes (only keys owned by in-scope projects). Out-of-scope targets respond as not found. A `project_admin` token has no admin-plane access and receives `403 insufficient role` on every `/admin/*` route.
+All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin` or `role=group_admin`. Global routes (settings, models, credentials, webhooks, guardrails, MCP servers, agents, global usage/audit, group create/delete, group/project administrator binding management) are `admin`-only; a `group_admin` receives `403 insufficient role`. Department-scoped routes additionally accept `group_admin` and restrict the target to groups bound to that administrator and their descendants: `GET/PUT /admin/user-groups`, `GET /admin/user-groups/{id}`, `GET /admin/user-groups/{id}/quota`, group member add/remove, `GET /admin/users`, `PUT /admin/users/{id}`, `GET /admin/service-models` (read-only), `/admin/projects*`, `/admin/quota-requests*` (exact routed-group match; see §3.18), and the key routes (only keys owned by in-scope projects). Out-of-scope targets respond as not found. A `project_admin` token has no admin-plane access and receives `403 insufficient role` on every `/admin/*` route.
 
-Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`. A missing target yields `404 <model|credential|key|user|group|project|webhook|service model|target> not found`.
+Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|project|webhook|service model|target|quota request> id`. A missing target yields `404 <model|credential|key|user|group|project|webhook|service model|target> not found`.
 
 See "Authentication failures" in the appendix for `401` vs `403` semantics.
 
@@ -2611,13 +2619,14 @@ Per-request usage details, newest first. Accepts the same time-range and id filt
 }
 ```
 
-`agent` is the client agent normalized from the request `User-Agent` (for example
-`codex`, `dsh`, or a plain product token such as `curl`): the leading product token,
-lowercased and truncated to 64 bytes, with known families collapsed: `codex*` variants
-to `codex`, `deepseek-harness`/`dsh` to `dsh`, `CLI/… CodeBuddy/…` (either token order)
-to `codebuddy-code`, `CodeBuddy`/`CodeBuddyIDE` to `codebuddy-ide`, and
-`WorkBuddy`/`CLI/… WorkBuddy/…` to `workbuddy`. Rows written before this field existed,
-and requests whose `User-Agent` is missing or has no parseable product token, carry `""`.
+`agent` is the canonical name resolved from the full request `User-Agent` by the current
+`settings.agent_ua_rules` rules (for example `codex`, `dsh`, or a plain product token such as
+`curl`): rules are tried in configuration order and the first one that yields a non-empty name
+wins; a capture-mode rule uses the text of its single capture group (normalized to ASCII
+lowercase, RFC 9110 product token characters only, at most 64 bytes), and a fixed-name rule uses
+its name (already validated as a canonical name when saved). When no rule matches, the
+`User-Agent` is missing or the rule list is empty, the value is `""`. Rule changes never rewrite
+historical rows; rows written before this field existed also carry `""`.
 
 Errors on both: `400` for an invalid date, `group_by`, or id filter; `500` on a database error.
 
@@ -2768,7 +2777,7 @@ Per-dimension usage dashboard query. Only counted, quota-eligible requests (incl
 | `start` / `end` | string | `YYYY-MM-DD`, interpreted in the business timezone; `end` includes the whole day; omitting both means no date bound; an invalid date or `start > end` returns `400`. |
 | `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | Optional exact filters; presence matters, so explicit `0` is a filter too (`group_id=0` = ungrouped, `service_model_id=0` = traffic without a resolved downstream model). A non-negative-integer value is required (`400` otherwise). |
 | `endpoint` | string | Optional exact filter; presence matters, so `endpoint=` matches the empty endpoint (unclassified traffic). |
-| `agent` | string | Optional exact filter for the agent normalized from the request `User-Agent` (same normalization as `/admin/usage/logs`). Accepted only with `group_by=agent` or `group_by=date` (either may also carry `endpoint`) and cannot be combined with the model/key/user/group id filters; other combinations return `400`. Presence matters, so `agent=` matches unknown agents (empty string). With `group_by=date` it yields that agent's daily trend. |
+| `agent` | string | Optional exact filter for the canonical name resolved from the full request `User-Agent` by the current `settings.agent_ua_rules` rules (same semantics as the `agent` field of `/admin/usage/logs`). Accepted only with `group_by=agent` or `group_by=date` (either may also carry `endpoint`) and cannot be combined with the model/key/user/group id filters; other combinations return `400`. Presence matters, so `agent=` matches unknown agents (empty string). With `group_by=date` it yields that agent's daily trend. |
 | `sort` | string | `cost` (default), `requests`, `tokens`, `success_rate`, or `dimension`. `date` and `status_code` are always ascending. |
 | `order` | string | `asc` or `desc` (default). |
 | `limit` / `offset` | integer | `limit` defaults to 50 (max 500), `offset` defaults to 0; both affect `rows` only. |
@@ -2913,27 +2922,53 @@ Global settings, stored as a single row.
 |-------|------|-------|
 | `default_token_quota_rules` | string | JSON text containing a rule array. Applied to a user with no personal rules and no group member default rules. |
 | `global_token_quota_rules` | string | JSON text containing a rule array. The Org tier; always checked, no longer overridden by group rules. |
+| `quota_unit` | string | Global budget metering unit: `token` = token counts, `cost` = platform settlement-currency amount (`platform_currency`); effective default `token`. Every budget rule must use this unit. See "Global quota unit" below. |
 | `global_quota_scope` | string | Compatibility field (`site` or `group`). Stored and validated, but no longer affects quota checks. |
 | `global_rpm_limit` | integer | Org-wide requests per minute across all requests; default `0` = unlimited. |
 | `global_tpm_limit` | integer | Org-wide tokens per minute across all requests; default `0` = unlimited. |
 | `global_max_parallel_requests` | integer | Org-wide maximum concurrent in-flight requests; default `0` = unlimited. |
 | `user_key_limit` | integer | Maximum self-service keys per user; default `5`; `0` = unlimited (see §4.4). |
 | `platform_currency` | string | Platform settlement currency (ISO 4217, upper case); default `CNY`. Every request's `cost_platform_nanos` is converted to this currency at accounting time and frozen there. |
+| `agent_ua_rules` | array | User-Agent normalization rules, each `{pattern, name?}`: `pattern` is a regular expression; when `name` is omitted or empty the pattern must contain exactly one capture group, whose captured text becomes the canonical name; a non-empty `name` is used as a fixed name and the pattern must contain no capture groups. A canonical name is ASCII lowercase, RFC 9110 product token characters only, at most 64 bytes. Array order is match priority. On startup, if not yet initialized, the service seeds 9 initial rules (the previous built-in recognition rules), so the default behaviour is unchanged; `[]` means explicitly cleared and is never re-seeded on restart. |
+| `smtp_host` | string | SMTP host; `""` = the email channel is off (in-site notifications keep working). |
+| `smtp_port` | integer | SMTP port; required and in 1..65535 when `smtp_host` is set. |
+| `smtp_username` | string | SMTP username; `""` = no AUTH. When `smtp_host` is set and this is non-empty, a saved password must exist. |
+| `smtp_password_set` | bool | **Read-only output**: whether an SMTP password is saved. The password, its ciphertext and any mask are never returned. |
+| `smtp_from` | string | Sender address (`a@b` or `Display Name <a@b>`); required when `smtp_host` is set. |
+| `smtp_security` | string | Connection security: `none`, `starttls` (default) or `tls`; certificates are always verified. |
+| `public_base_url` | string | Site access URL prefix used to build absolute links in emails (for example `https://aigate.example.com/ui`); may be `""`. |
 
 #### GET /admin/settings
 
-Returns the current settings, creating the default row on first access. Defaults are `"[]"`, `"[]"`, `site`, `0`, `0`, `0`, `5`, `CNY`.
+When the service starts, the default row is created and, if `agent_ua_rules` is not yet initialized,
+the 9 initial rules (the previous built-in recognition rules) are seeded at that point. Aside from
+`agent_ua_rules`, defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `0`, `0`, `5`, `CNY`; SMTP fields
+default to `smtp_security = "starttls"` and empty/`0` otherwise (so `smtp_password_set` is `false`).
+`GET` therefore always returns the stored `agent_ua_rules`; it is `[]` only after an administrator
+explicitly clears it.
 
 ```json
 {
   "default_token_quota_rules": "[]",
   "global_token_quota_rules": "[]",
+  "quota_unit": "token",
   "global_quota_scope": "site",
   "global_rpm_limit": 0,
   "global_tpm_limit": 0,
   "global_max_parallel_requests": 0,
   "user_key_limit": 5,
-  "platform_currency": "CNY"
+  "platform_currency": "CNY",
+  "agent_ua_rules": [
+    {"pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
+    {"pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"}
+  ],
+  "smtp_host": "",
+  "smtp_port": 0,
+  "smtp_username": "",
+  "smtp_password_set": false,
+  "smtp_from": "",
+  "smtp_security": "starttls",
+  "public_base_url": ""
 }
 ```
 
@@ -2945,12 +2980,31 @@ Partial update.
 |-------|------|-------|
 | `default_token_quota_rules` | string | Must be a valid JSON **array** (an empty string or `null` is rejected). |
 | `global_token_quota_rules` | string | Must be a valid JSON array. |
+| `quota_unit` | string | Optional. Must be `token` or `cost`; anything else returns `400 quota_unit must be token or cost`. Switching is guarded (see "Global quota unit" below); token and amount limits are never converted. |
 | `global_quota_scope` | string | Must be `site` or `group`; accepted for compatibility but no longer affects quota checks. |
 | `global_rpm_limit` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_rpm_limit must be >= 0`. |
 | `global_tpm_limit` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_tpm_limit must be >= 0`. |
 | `global_max_parallel_requests` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_max_parallel_requests must be >= 0`. |
 | `user_key_limit` | integer | Must be `>= 0`; `0` means unlimited. |
 | `platform_currency` | string | Must be a 3-letter ISO 4217 code; an empty string is rejected (there is no "unset" settlement currency). Case-insensitive, stored upper case. Changing it only affects requests accounted afterwards. |
+| `agent_ua_rules` | array | Optional. Omitted keeps the current rules; `[]` clears them; an array replaces them as a whole and preserves order. Element validation is the same as the `GET` field: a non-array, unknown fields, an empty/invalid regular expression, a wrong capture-group count or a non-canonical fixed name all return `400` and nothing is stored. After a successful save the writing instance takes effect immediately and other instances converge within 30 seconds. |
+| `smtp_host` | string | `""` disables email. Surrounding whitespace is trimmed before validation; internal whitespace or control characters are rejected. |
+| `smtp_port` | integer | Required and in 1..65535 when `smtp_host` is non-empty. |
+| `smtp_username` | string | When `smtp_host` is non-empty and this is non-empty, a saved or submitted password is required; otherwise `400 smtp password is required when smtp_username is set`. With an empty `smtp_host` the username is stored without that check. |
+| `smtp_password` | string | **Write-only**: when present and non-empty it replaces the saved password (encrypted at rest); omitted or empty keeps the current one (there is no way to clear it with an empty value). Plaintext max 256 bytes (`400 smtp_password must be at most 256 bytes`). |
+| `smtp_from` | string | Required when `smtp_host` is non-empty and must parse with `net/mail.ParseAddress` to a non-empty address. |
+| `smtp_security` | string | Must be `none`, `starttls` or `tls`; validated even when `smtp_host` is empty. |
+| `public_base_url` | string | `""` is allowed. Non-empty must be an absolute `http`/`https` URL with a host name and no query or fragment; a trailing `/` is trimmed on save. |
+
+`agent_ua_rules` validation failures return `400` with a message starting with `agent_ua_rules`; element errors include the rule index (for example `agent_ua_rules[0].pattern is not a valid regular expression: …`).
+
+SMTP fields are validated as one effective configuration (the current saved values merged with the
+submitted fields); if any check fails the whole request returns `400` and nothing is written.
+Host-dependent checks (port, sender, and the username-requires-password rule) apply only when
+`smtp_host` is non-empty; with an empty `smtp_host` only `smtp_security`, the `smtp_password`
+length limit and `public_base_url` are validated.
+`smtp_password_set` is read-only — if present in the request it is ignored. Audit records log field
+changes, with `smtp_password` always recorded as `***`/`***`.
 
 ```bash
 curl -X PUT http://127.0.0.1:8080/admin/settings \
@@ -2964,8 +3018,68 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`. |
+| 400 | Invalid JSON; quota rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; `agent_ua_rules` not an array, unknown fields, invalid regular expression, wrong capture-group count or invalid fixed name; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
+| 500 | Database error; or the settings were saved but this instance failed to reload the User-Agent rules (`settings saved, but this instance failed to reload user-agent rules: …`). |
+
+##### Global quota unit
+
+`quota_unit` fixes the metering unit for every budget rule in the site. `token` measures
+`SUM(total_tokens)`; `cost` measures `SUM(cost_platform_nanos)` against a whole-unit amount of
+the settlement currency. No token↔amount conversion exists, so switching never rewrites a
+limit.
+
+- **Rule writes.** Settings (`default_token_quota_rules`, `global_token_quota_rules`), groups
+  (`token_quota_rules`, `global_token_quota_rules`, `member_token_quota_cap`,
+  `shared_token_quota_cap`), users, projects, keys and the import path all validate every rule
+  against the current unit. A mismatching rule returns 400 with the validated field name as the
+  prefix (for example `default_token_quota_rules: rule unit "cost" does not match
+  quota_unit "token"` for settings, or `token_quota_rules: ...` for group/user/project/key
+  writes) and is not rewritten. With `token`, rules are stored without `unit`; with `cost`,
+  every rule must explicitly carry `"unit":"cost"` (omitting it counts as token and is
+  rejected). `""` and `[]` contain no rules and are always allowed.
+- **Switching guard.** When `PUT` requests a `quota_unit` different from the current value,
+  any budget rule outside the two `settings` rule fields supplied in that same request blocks
+  the switch: `400 quota_unit cannot be changed while quota rules exist in <field list>`. A
+  rule with `limit=-1` counts; empty/`[]` rules do not. Fields are named as
+  `users.token_quota_rules`, `user_groups.member_token_quota_cap`,
+  `api_keys.token_quota_rules`, and so on.
+- **Same-request settings rules.** The request may switch and replace the two `settings` rule
+  fields together; those fields are validated against the new unit. Re-submitting old-unit
+  settings rules is rejected by that validation rather than silently rewritten — send `"[]"`
+  or rewrite them to the new unit first. Omitting a settings rule field while it still holds
+  rules counts as existing rules and blocks the switch.
+- **Startup resolution.** `settings.quota_unit` is a new column (MySQL upgrade script
+  `sql/20261225-quota-unit.sql`; fresh installs use `sql/init.sql`). An upgraded row starts
+  with an empty string; before serving, startup scans all budget scopes: no rules → `token`;
+  one single unit → that unit; mixed units, or rules conflicting with an already-set value,
+  fail startup with an error listing the conflicting fields as `field(unit)` (for example
+  `quota rules use mixed units: api_keys.token_quota_rules(cost), users.token_quota_rules(token)`).
+  Startup never rewrites a limit.
+- **Model daily quota.** `ai_model.quota_day` has no `unit` field and is not included: it
+  always counts tokens.
+- **Audit.** Settings updates are recorded on the `settings` resource; a changed `quota_unit`
+  adds a `quota_unit` before/after entry.
+#### POST /admin/settings/test-email
+
+Sends a test email synchronously with the **currently saved** SMTP configuration (subject
+`[AIGate] 测试邮件`, 10-second timeout). It does not write a `notifications` row, does not emit
+webhooks and does not change settings. System admin only (same permission as the other global
+settings routes).
+
+Request body:
+
+```json
+{"to": "ops@example.com"}
+```
+
+| Status | Condition |
+|--------|-----------|
+| 200 | Sent: `{"ok": true}`. |
+| 400 | Malformed JSON (`invalid json body: ...`); `to` cannot be parsed (`invalid email address`); SMTP is unconfigured or incomplete (`smtp is not configured`). |
+| 401 | Not authenticated. |
+| 403 | Insufficient role, or cookie-authenticated call without `X-CSRF-Token` (`invalid csrf token`). |
 | 500 | Database error. |
+| 502 | Delivery failed: `failed to send test email` (details go to the server log only). |
 
 ### 3.8 Webhooks
 
@@ -3557,16 +3671,23 @@ curl -X POST http://127.0.0.1:8080/admin/currency-rates \
 
 #### Quota rules in money
 
-Quota rules gained an optional `unit`:
+Each rule carries an optional `unit`, but the site-wide `settings.quota_unit` (§3.7)
+decides the unit every rule must use: a write whose rule unit does not match the current
+setting is rejected with 400 (the message is prefixed by the validated field name, for
+example `token_quota_rules: rule unit "cost" does not match quota_unit "token"`) and no
+limit is rewritten. Per-rule `unit` semantics:
 
 | `unit` | Window usage compared with `limit` |
 |--------|------------------------------------|
 | `""` / `"token"` (default) | `SUM(total_tokens)` — unchanged behaviour of every pre-existing rule. |
 | `"cost"` | `SUM(cost_platform_nanos)` against `limit × 1_000_000_000`; `limit` is a **whole-unit** amount of the settlement currency, capped at `9,223,372,036` (`MaxCostLimit`; exceeding it returns `400 cost limit must be <= 9223372036`). |
 
-Anything else in `unit` is rejected on write. `unit=token` (and the empty string) is
-normalised away, so stored rule JSON for existing rules stays byte-identical. See
-`/api/user/quota` (§4.2) for how the unit surfaces in the per-rule view: `used` is a
+Anything else in `unit` is rejected on write. On write the rule is normalised to the global
+unit: with `quota_unit=token`, `unit=token` (and the empty string) is normalised away so
+stored rule JSON for existing rules stays byte-identical; with `quota_unit=cost`, every
+rule must explicitly carry `"unit":"cost"` and is stored as submitted. See `/api/user/quota`
+(§4.2) for how the unit surfaces in the
+per-rule view: `used` is a
 decimal string, and for cost rules it is the platform-settlement-currency amount in nanos.
 The `quota.exceeded` webhook's `used` field is likewise nanos for cost rules and a token
 count for token rules (`limit` remains the configured rule value).
@@ -4526,20 +4647,22 @@ returns `404 agent not found`, and card discovery failures return `502`.
 
 ### 3.17 Agent context prompt policies
 
-Agent context policies rewrite the prompt context sent upstream according to the agent
-identity normalized from the request `User-Agent` (`agentua.Parse`, e.g. `codex`, `dsh`,
-`codebuddy-code`). A policy with `agent: ""` is the global default. Policies apply on the data
-plane to `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses`, once per
-request and before model routing, token budget estimation, TPM reservation and the guardrail
-`pre_call` stage — so injected text is visible to guardrails. All routes below require the
-admin token (`auth.RequireAdmin`). Writes persist first and then synchronously reload the
-engine snapshot on the current instance; other instances converge within the 30 s snapshot
-TTL.
+Agent context policies rewrite the prompt context sent upstream according to the canonical name
+resolved at ingress from the request `User-Agent` by the current `settings.agent_ua_rules` rules
+(e.g. `codex`, `dsh`, `codebuddy-code`). A policy's `agent` must be empty (the global default) or
+a canonical name (lowercase, RFC 9110 product token characters only, at most 64 bytes); it does
+not need to be resolvable by any rule. Policies apply on the data plane to
+`POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses`, once per request and
+before model routing, token budget estimation, TPM reservation and the guardrail `pre_call`
+stage — so injected text is visible to guardrails. All routes below require the admin token
+(`auth.RequireAdmin`). Writes persist first and then synchronously reload the engine snapshot on
+the current instance; other instances converge within the 30 s snapshot TTL.
 
-Matching priority: when an agent-specific row exists for the normalized identity, only that
-row is used; `enabled=false` on it means no rewrite at all (there is no fallback to the
-global default). Otherwise the enabled global default row applies. A missing or
-unparseable `User-Agent` only matches the global default.
+Matching priority: when an agent-specific row exists for that canonical name, only that row is
+used; `enabled=false` on it means no rewrite at all (there is no fallback to the global
+default). Otherwise the enabled global default row applies. A `User-Agent` that matches no
+rule (including a missing one or an empty rule list) resolves to `""` and only matches the
+global default.
 
 | Method | Path | Notes |
 |--------|------|-------|
@@ -4554,7 +4677,7 @@ unparseable `User-Agent` only matches the global default.
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | integer | Server-assigned. |
-| `agent` | string | Normalized agent identity; `""` is the global default policy. |
+| `agent` | string | Canonical name (lowercase, RFC 9110 product token characters only, at most 64 bytes); `""` is the global default policy. |
 | `enabled` | bool | Defaults to `true` on create. |
 | `config` | object | Normalized strategy configuration (below). Invalid stored config degrades to `{}` on read. |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
@@ -4607,7 +4730,7 @@ become empty after cleanup are removed together with their paired calls.
 
 | Field | Type | Required | Default | Notes |
 |-------|------|----------|---------|-------|
-| `agent` | string | no | `""` | Normalized agent identity (`agentua.Parse` of the `User-Agent`), at most 64 bytes; `""` is the global default. |
+| `agent` | string | no | `""` | Canonical name (ASCII lowercase, RFC 9110 product token characters only, at most 64 bytes); does not need to be resolvable by any rule; `""` is the global default. Invalid names return 400. |
 | `enabled` | bool | no | `true` | |
 | `config` | object | **yes** | — | Validated and normalized before storage. |
 
@@ -4642,18 +4765,84 @@ changed as long as it stays valid and unique. Response `200 OK` — the updated 
 Logical delete — the row is retained with `deleted_at` set, so the same `agent` can be
 recreated later. Returns `200 OK` `{"ok": true}`. `400`/`401`/`403`/`404`/`500` as above.
 
+### 3.18 Quota increase requests
+
+Members ask for an increase to their monthly quota; administrators — or the group administrator
+the request is routed to — approve or reject it. A request targets a user or project row,
+records the current monthly rule's `unit`, and belongs to the business month (`YYYY-MM`) in
+which it was submitted. A `pending` request from an earlier month is reported as `expired`
+when read; the stored status is not rewritten.
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/admin/quota-requests` | List the requests visible to the caller; optional `status` filter |
+| POST | `/admin/quota-requests/{id}/approve` | Approve the full requested amount; optional note body |
+| POST | `/admin/quota-requests/{id}/reject` | Reject the request; optional note body |
+
+Scope: `admin` sees every request. `group_admin` sees only requests whose `routed_group_id`
+equals a group currently bound to that administrator (exact match, no subtree expansion);
+a request outside the caller's scope answers exactly like a missing one. The list responds
+with `{"requests": [...], "platform_currency": "CNY"}`; `requests` is always an array.
+`status` filters on the derived status and accepts `pending`, `approved`, `rejected`,
+`withdrawn` or `expired`; any other non-empty value returns `400 invalid status`.
+
+`QuotaRequest` object (shared with the user plane, §4.10):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | integer | Request id. |
+| `target_user_id` / `target_type` / `target_name` | integer / string / string | Target user or project row (`user` \| `project`); its name (the project name for projects). When the target row has been deleted, both `target_type` and `target_name` are `""` while the ID is kept; other deleted references report an empty name and keep their ID. |
+| `requester_user_id` / `requester_name` | integer / string | The member who submitted the request. |
+| `month` | string | Business month the request belongs to (`YYYY-MM`). |
+| `unit` | string | `token` or `cost`, recorded from the monthly rule at submission. |
+| `amount` | integer | Requested additional quota (whole settlement-currency units when `unit=cost`). |
+| `reason` | string | Member-supplied reason (trimmed, at most 500 runes). |
+| `status` | string | Derived status: `pending`, `approved`, `rejected`, `withdrawn` or `expired`. |
+| `routed_group_id` / `routed_group_name` | integer / string | Group the request was routed to for approval (`0` = no bound group administrator; site administrators). |
+| `approver_user_id` / `approver_name` | integer / string | Approver, or `0` / `""` before a decision. |
+| `approver_note` | string | Trimmed approval note (at most 500 runes); `""` when undecided or empty. |
+| `created_at` | string | RFC 3339 timestamp. |
+| `decided_at` | string \| null | RFC 3339 decision time; `null` while undecided. |
+
+Approve and reject accept an optional JSON body `{"note": "string"}`; an empty or
+whitespace-only body is the same as no note, and the note is trimmed before length
+checking. Only a request that is still `pending` in the current business month can be
+decided. Approve additionally re-checks the target's current monthly rule: the rule must
+still exist, must have a limit, and must use the same `unit`; `limit + approved_amount +
+amount` must stay within the unit cap. On success the request stores `approved` or
+`rejected`, the approver, the trimmed note and the decision time, and writes one audit
+entry (`action=update`, `resource_type=quota_request`, changes `status` and `approver_note`).
+The approved amount is then counted by the quota engine for that month (see the quota
+hierarchy in §2); the stored rule itself is unchanged.
+
+Errors:
+
+| Status | Message | When |
+|--------|---------|------|
+| 400 | `invalid quota request id` | Path `id` is not a positive integer. |
+| 400 | `invalid status` | List `status` is not one of the five derived values. |
+| 400 | `invalid json body: ...` | Decision body is not valid JSON. |
+| 400 | `note is too long` | Trimmed note is longer than 500 runes. |
+| 403 | `insufficient role` | Caller is neither `admin` nor `group_admin`. |
+| 403 | `cannot decide own quota request` | The approver submitted the request. |
+| 404 | `quota request not found` | Request is missing or outside the caller's scope. |
+| 409 | `quota request is no longer pending` | Stored status is not pending, or a concurrent decision won. |
+| 409 | `quota request expired` | Pending request belongs to an earlier business month. |
+| 409 | `monthly quota rule changed` | Approve only: target user gone, or the monthly rule was removed, unlimited, or changed unit. |
+| 409 | `amount exceeds maximum allowed limit` | Approve only: the requested amount no longer fits the current limit. |
+
 ## 4. User plane
 
 Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, `project_admin`, or `admin`) may authenticate; these routes also accept the `aigate_session` cookie issued by `POST /api/auth/login` (§4.8). A `user`-, `group_admin`-, or `project_admin`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
 
-**Project workspaces.** A `project_admin` token may add `?project_id=<id>` to the endpoints that accept it — `GET /api/user/quota`, the three `/api/user/usage/*` endpoints, `GET/POST /api/user/keys`, every method on `/api/user/keys/{id}` including `/rotate` and `/usage`, and `GET /api/user/models` — to switch the target owner from the caller to a project bound to that caller. A non-numeric or zero value returns `400 invalid project_id` (an empty value is treated as absent); a caller whose role is not `project_admin` returns `403 insufficient role`; an unbound, missing, or non-project target returns `404 project not found`. `?project_id=` takes precedence over `?user_id=`; without it the existing behaviour is unchanged. `GET /api/user/me` and `PUT /api/user/password` do not accept the selector and always act on the caller. `GET /api/user/projects` (§4.9) lists the bound projects.
+**Project workspaces.** A `project_admin` token may add `?project_id=<id>` to the endpoints that accept it — `GET /api/user/quota`, the three `/api/user/usage/*` endpoints, `GET/POST /api/user/keys`, every method on `/api/user/keys/{id}` including `/rotate` and `/usage`, `GET /api/user/quota-requests` and `POST /api/user/quota-requests`, and `GET /api/user/models` — to switch the target owner from the caller to a project bound to that caller. A non-numeric or zero value returns `400 invalid project_id` (an empty value is treated as absent); a caller whose role is not `project_admin` returns `403 insufficient role`; an unbound, missing, or non-project target returns `404 project not found`. `?project_id=` takes precedence over `?user_id=`; without it the existing behaviour is unchanged. `GET /api/user/me` and `PUT /api/user/password` do not accept the selector and always act on the caller. `GET /api/user/projects` (§4.9) lists the bound projects.
 
 ### 4.1 GET /api/user/me
 
-Returns the caller's identity, including the display name, group name (empty when ungrouped or when the group has been deleted), and email (`""` when unset). Cookie-authenticated calls also include `csrf_token` for subsequent write requests; Bearer calls omit the field.
+Returns the caller's identity, including the display name, group name (empty when ungrouped or when the group has been deleted), and email (`""` when unset). Cookie-authenticated calls also include `csrf_token` for subsequent write requests; Bearer calls omit the field. The read-only `quota_unit` reports the global budget metering unit (`token` or `cost`; a stored empty value is reported as `token`) so front-end rule editors can follow `settings.quota_unit`.
 
 ```json
-{"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a"}
+{"id": 2, "username": "alice", "display_name": "Alice", "email": "alice@example.com", "role": "user", "group_id": 1, "group_name": "team-a", "quota_unit": "token"}
 ```
 
 ### 4.2 GET /api/user/quota
@@ -4929,6 +5118,158 @@ project object, plus `group_name`):
   "token_quota_rules": "", "rpm_limit": 0, "tpm_limit": 0, "max_parallel_requests": 0,
   "allowed_model_ids": [1], "created_at": "2026-12-25T00:00:00Z", "updated_at": "2026-12-25T00:00:00Z"}]}
 ```
+
+### 4.10 Quota increase requests
+
+Members can request a monthly quota increase for themselves or — as a `project_admin` with a
+bound `?project_id=` — for their project, list their requests, and withdraw their own pending
+requests. Requests are monthly: only a request whose `month` is the current business month and that is
+still `pending` can be approved, rejected or withdrawn, and a pending request that crosses
+into a new month is reported as `expired` (see §3.18 for the object and approval rules).
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/api/user/quota-requests` | List all requests for the target plus current-month eligibility |
+| POST | `/api/user/quota-requests` | Submit a request for this month (201) |
+| POST | `/api/user/quota-requests/{id}/withdraw` | Withdraw the caller's own pending request |
+
+The GET target is resolved like §4.2 (`admin` may pass `?user_id=`, a `project_admin` may pass
+a bound `?project_id=`, everyone else acts on themselves). Creation accepts only
+`?project_id=` and ignores `user_id`: a member cannot submit on behalf of another user.
+
+GET responds with:
+
+```json
+{"requests": [{"id": 1, "target_user_id": 2, "target_type": "user", "target_name": "alice",
+  "requester_user_id": 2, "requester_name": "alice", "month": "2026-12", "unit": "cost",
+  "amount": 50, "reason": "Launch week traffic", "status": "pending",
+  "routed_group_id": 3, "routed_group_name": "dept-a", "approver_user_id": 0,
+  "approver_name": "", "approver_note": "", "created_at": "2026-12-25T00:00:00Z",
+  "decided_at": null}],
+ "monthly_increase": {"eligible": true, "unit": "cost", "limit": 150, "approved_amount": 50},
+ "platform_currency": "CNY"}
+```
+
+`requests` is always an array. `monthly_increase` describes the target's current business month
+and is always present; when `eligible` is `false` it reports `unit: ""`, `limit: 0` and
+`approved_amount: 0`:
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `eligible` | bool | Whether a monthly rule exists and is not unlimited (`false` when the target has no monthly rule or the rule limit is `-1`). |
+| `unit` | string | `token` or `cost` of the monthly rule; `""` when `eligible=false`. |
+| `limit` | integer | Base monthly limit plus `approved_amount` (the current effective limit); `0` when not eligible. |
+| `approved_amount` | integer | Sum of the target's approved increases for this month and unit; `0` when not eligible. |
+
+Creation body: `{"amount": 50, "reason": "Launch week traffic"}`.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `amount` | integer (JSON integer only) | Required. Must be positive and fit within the current allowed headroom. |
+| `reason` | string | Required after trimming; at most 500 runes. |
+
+Creation validation order: target → request body → monthly rule (`target has no monthly quota
+rule` / `monthly quota is unlimited`) → `amount` (`amount must be positive` / `amount exceeds
+maximum allowed limit`) → `reason` (`reason is required` / `reason is too long`) → one pending
+request per target per month. A success returns `201` and the created `QuotaRequest`; its
+`routed_group_id` is the nearest group on the target's group chain that binds an available
+group administrator other than the requester (`0` when none).
+
+Withdraw is requester-only: a request that does not exist or was not submitted by the caller
+answers `404 quota request not found`; the caller does not need to still be able to access the
+target (for example after losing a project binding). Only a pending request of the current
+month can be withdrawn. A success returns `200` and the `QuotaRequest` with status `withdrawn`.
+
+Errors:
+
+| Status | Message | When |
+|--------|---------|------|
+| 400 | `invalid project_id` / `403 insufficient role` / `404 project not found` | Project selector errors (see **Project workspaces** above). |
+| 400 | `invalid json body: ...` | Creation body is invalid JSON or `amount` is not an integer. |
+| 400 | `target has no monthly quota rule` | Creation: the target's base rule chain has no monthly rule. |
+| 400 | `monthly quota is unlimited` | Creation: the monthly rule limit is `-1`. |
+| 400 | `amount must be positive` | Creation: `amount <= 0`. |
+| 400 | `amount exceeds maximum allowed limit` | Creation: `amount` does not fit the current limit and unit cap. |
+| 400 | `reason is required` / `reason is too long` | Creation: trimmed reason is empty or longer than 500 runes. |
+| 409 | `a pending quota request already exists for this target this month` | Creation: the target already has a pending request this month. |
+| 400 | `invalid quota request id` | Withdraw: path `id` is not a positive integer. |
+| 404 | `quota request not found` | Withdraw: missing, or submitted by someone else. |
+| 409 | `quota request is no longer pending` | Withdraw: the stored status is not pending (or a concurrent decision won). |
+| 409 | `quota request expired` | Withdraw: the pending request belongs to an earlier business month. |
+
+### 4.11 Notifications
+
+Each user can read only their own notifications; there is no admin endpoint to read or manage
+another user's notifications. The caller's identity is always used — no notification endpoint
+accepts a `user_id` or `project_id` selector, and marking a notification read is constrained by `(id, user_id)`:
+a notification owned by someone else and a missing one both return `404 notification not found`,
+never revealing existence. Cookie-authenticated writes require `X-CSRF-Token`.
+
+Notification rows exist independently of email. When SMTP is configured (see §3.7) and the
+recipient has a valid account email, the same notification is also mirrored by email: delivery is
+asynchronous and retried, and a delivery failure never removes or blocks the in-site notification.
+Without a complete SMTP configuration — or when the recipient has no valid email — the in-site
+notification is still created and usable; no email is sent. Email state is internal and is not
+exposed by these endpoints.
+
+Notification object:
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | integer | Notification id. |
+| `type` | string | Event-shaped type, for example `alert.resolved`, `alert.triggered`, `quota_request.submitted`. |
+| `title` | string | Short title. |
+| `body` | string | Plain-text body (server-generated text is shown as-is). |
+| `link` | string | In-site relative path for opening the target (a single leading `/`, never `//`); `""` means no link. |
+| `read_at` | string or `null` | RFC 3339 read time; `null` while unread. |
+| `created_at` | string | RFC 3339 creation time (UTC). |
+
+#### GET /api/user/notifications
+
+Query parameters: `status` — `all` (default) or `unread`; any other value returns
+`400 invalid status`. Pagination follows the shared contract: `page` (default 1) and `page_size`
+(default 50, capped at 500); invalid values return `400`. Results are ordered newest first
+(`created_at` descending, then `id` descending). `total` counts the rows matching `status`, while `unread_count` is always the
+caller's total unread count regardless of `status` (used for the page and the header badge).
+`notifications` is `[]` (never `null`) when empty. `400`, `401`, `500`.
+
+```json
+{
+  "notifications": [
+    {
+      "id": 12,
+      "type": "alert.triggered",
+      "title": "告警触发：5xx 错误率",
+      "body": "规则 5xx 错误率（error_rate）命中：当前值 3.50%，阈值 2.00%，窗口 5m，模型：全部模型",
+      "link": "",
+      "read_at": null,
+      "created_at": "2026-12-25T02:00:00Z"
+    }
+  ],
+  "total": 23,
+  "unread_count": 3,
+  "page": 1,
+  "page_size": 50
+}
+```
+
+#### POST /api/user/notifications/{id}/read
+
+Marks one of the caller's notifications read and returns it. Calling it again for an already read
+notification is idempotent and returns the same object. Invalid path id → `400 invalid notification
+id`; missing or not owned → `404 notification not found`. Cookie-authenticated calls require
+`X-CSRF-Token` (`403 invalid csrf token`).
+
+#### POST /api/user/notifications/read-all
+
+Marks all of the caller's unread notifications read and returns the affected count:
+
+```json
+{"updated": 3}
+```
+
+With no unread rows the response is `{"updated": 0}`. No audit is written. Cookie-authenticated
+calls require `X-CSRF-Token` (`403 invalid csrf token`).
 
 ## 5. MCP plane
 
