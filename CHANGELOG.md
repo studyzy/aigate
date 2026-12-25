@@ -55,6 +55,18 @@ counts; `[]` and empty strings do not): clear the existing budget rules first, o
 settings rules in the same request. Token and amount limits are never converted. The model
 daily quota `quota_day` is unchanged and remains a token count.
 
+**Personal usage logs expose only the service-model-safe view.** `GET /api/user/usage/logs` now
+returns only `count_toward_quota=true` rows and exactly the 17 user-safe fields `id`, `user_id`,
+`group_id`, `api_key_id`, `service_model_id`, `service_model_name`, `agent`, `prompt_tokens`,
+`completion_tokens`, `total_tokens`, `prompt_cache_read_tokens`, `prompt_cache_write_tokens`,
+`status_code`, `latency`, `currency`, `cost_platform_nanos`, and `created_at`. The
+provider-side fields `provider_model_id`, `provider`, `model`, `cost_vendor_nanos`, and
+`count_toward_quota` are removed and `service_model_name` is added (resolved from the service
+model table, empty when not found). The `provider_model_id` query filter, `page`/`page_size`
+pagination, newest-first ordering, and row-level isolation are unchanged. `/admin/usage/logs`,
+`summary`, and `by-model` keep their existing contracts; clients that read the removed fields
+must switch to the service-model fields.
+
 ### Added
 
 - **Monthly quota increase requests.** Users and project administrators can request an extra
@@ -388,6 +400,21 @@ daily quota `quota_day` is unchanged and remains a token count.
   Legacy rows without a `turn_key` come back as `single` turns keyed `r:<usage row id>` and are
   not backfilled. MySQL upgrades must run `sql/20261225-usage-turns.sql` before upgrading the
   binary; the new columns default to empty, so an old binary stays compatible with them.
+
+- **Personal dashboard and user-safe usage logs.** Regular users and project administrators now
+  land on the personal dashboard at `/ui/my` after login; `/ui/my/keys`, `/ui/my/usage`, and the
+  other personal pages stay available, and the personal sidebar starts with the "Overview" entry
+  for `/ui/my`. The dashboard defaults to the current month and offers today, yesterday, this
+  week, this month, last 30 days, and custom ranges; it shows the current month's quota, an
+  activity heatmap, and Agent / API key / service model / cost trend tabs with quota-counted
+  request details paged 25 at a time. New `GET /api/user/usage/dashboard` returns quota-counted
+  breakdowns (`group_by=agent` default, or `key` / `service_model`) with `group_by`,
+  `platform_currency`, `rows`, and `totals`, resolving `service_model_name` from the service model
+  table and never exposing provider-side fields; row-level isolation and `project_id` selection
+  match the other user usage endpoints, and `provider_model_id` does not filter the dashboard.
+  `GET /api/user/usage/logs` returns only quota-counted rows in the 17-field user-safe view with
+  `service_model_name` and `agent` (see Breaking). `aigatectl self usage dashboard` wraps the new
+  endpoint.
 
 ### Changed
 

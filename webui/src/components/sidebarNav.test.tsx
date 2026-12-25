@@ -122,12 +122,16 @@ describe("sidebarNav", () => {
     expect(groups).toHaveLength(1);
     expect(groups[0].title).toBe("nav.myGroup");
     expect(groups[0].items.map((item) => item.to)).toEqual([
+      "/my",
       "/my/keys",
       "/my/usage",
       "/my/quota",
       "/my/notifications",
       "/my/profile",
     ]);
+    const dashboardItem = groups[0].items[0];
+    expect(dashboardItem.key).toBe("nav.myDashboard");
+    expect(dashboardItem.icon).toBe("dashboard");
     const notificationsItem = groups[0].items.find((item) => item.to === "/my/notifications");
     expect(notificationsItem?.key).toBe("nav.myNotifications");
     expect(notificationsItem?.icon).toBe("notifications");
@@ -138,6 +142,7 @@ describe("sidebarNav", () => {
 
   it("adds the managed projects entry only for a project_admin", () => {
     expect(buildPersonalNavGroups("user")[0].items.map((item) => item.to)).toEqual([
+      "/my",
       "/my/keys",
       "/my/usage",
       "/my/quota",
@@ -148,6 +153,7 @@ describe("sidebarNav", () => {
     const groups = buildPersonalNavGroups("project_admin");
     expect(groups).toHaveLength(1);
     expect(groups[0].items.map((item) => item.to)).toEqual([
+      "/my",
       "/my/keys",
       "/my/usage",
       "/my/quota",
@@ -281,6 +287,7 @@ describe("SidebarNavLinks", () => {
     );
     const links = view.getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/my",
       "/my/keys",
       "/my/usage",
       "/my/quota",

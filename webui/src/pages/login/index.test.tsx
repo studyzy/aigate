@@ -33,7 +33,7 @@ function renderLogin(role: string) {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/" element={<div>home page</div>} />
         <Route path="/groups" element={<div>groups page</div>} />
-        <Route path="/my/keys" element={<div>personal page</div>} />
+        <Route path="/my" element={<div>personal page</div>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -89,7 +89,7 @@ describe("LoginPage", () => {
       <MemoryRouter initialEntries={["/login"]}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/my/keys" element={<div>personal page</div>} />
+          <Route path="/my" element={<div>personal page</div>} />
         </Routes>
       </MemoryRouter>,
     );

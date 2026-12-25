@@ -15,7 +15,7 @@ export async function loginAsUser(page: Page, email: string, password: string) {
   await page.getByLabel("Username or email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "My keys" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My dashboard" })).toBeVisible();
 }
 
 /**

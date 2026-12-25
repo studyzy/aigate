@@ -34,10 +34,11 @@ test("signs in a regular user and keeps them out of admin pages", async ({ page,
   expect(created.ok()).toBeTruthy();
 
   await loginAsUser(page, email, password);
-  await expect(page).toHaveURL(/\/ui\/my\/keys$/);
-  await expect(page.getByRole("heading", { name: "My keys" })).toBeVisible();
+  await expect(page).toHaveURL(/\/ui\/my$/);
+  await expect(page.getByRole("heading", { name: "My dashboard" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Users", exact: true })).toHaveCount(0);
 
   await page.goto("/ui/users");
-  await expect(page).toHaveURL(/\/ui\/my\/keys$/);
+  await expect(page).toHaveURL(/\/ui\/my$/);
+  await expect(page.getByRole("heading", { name: "My dashboard" })).toBeVisible();
 });

@@ -45,6 +45,7 @@ export function titleKeyForPath(pathname: string): MessageKey | null {
   if (!segment) return "nav.dashboard";
   if (segment === "my") {
     const sub = segments[1];
+    if (!sub) return "nav.myDashboard";
     return sub && Object.hasOwn(MY_TITLE_KEYS, sub) ? MY_TITLE_KEYS[sub] : "nav.myGroup";
   }
   return Object.hasOwn(TITLE_KEYS, segment) ? TITLE_KEYS[segment] : null;

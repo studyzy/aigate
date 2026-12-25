@@ -69,4 +69,11 @@ describe("i18n", () => {
   it("interpolates named placeholders", () => {
     expect(translate("en", "app.name", { name: "x" })).toBe("AIGate Console");
   });
+
+  it("exposes the personal dashboard navigation labels in both languages", () => {
+    for (const key of ["nav.myDashboard", "nav.myGroup"]) {
+      expect(translate("en", key as keyof typeof en)).toBeTruthy();
+      expect(translate("zh-CN", key as keyof typeof zhCN)).toBeTruthy();
+    }
+  });
 });
