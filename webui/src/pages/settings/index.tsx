@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import type { Settings } from "@/api/types";
+import { AgentUARulesEditor } from "@/components/AgentUARulesEditor";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { QueryError } from "@/components/ui/QueryError";
 import { useToast } from "@/components/ui/Toast";
@@ -81,6 +82,14 @@ export function SettingsPage() {
             onChange={(e) => set("user_key_limit", Number(e.target.value))}
           />
         </Field>
+      </div>
+      <div className="mt-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
+        <div className="mb-1 text-sm font-medium text-slate-700">{t("settings.agentUARules")}</div>
+        <p className="mb-3 text-xs leading-relaxed text-slate-500">{t("settings.agentUARulesHint")}</p>
+        <AgentUARulesEditor
+          value={form.agent_ua_rules}
+          onChange={(next) => set("agent_ua_rules", next)}
+        />
       </div>
       <div
         className="sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-line bg-surface p-3 shadow-lg"
