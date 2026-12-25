@@ -1473,7 +1473,11 @@ OpenAI / Anthropic / Gemini 的老形状，把各路别名归一到这一套字�
 | `models[].max_output_tokens` | integer | 最大输出 token 数（未知为 `0`）。 |
 | `models[].supports_image` | boolean | 是否支持图片输入。 |
 | `models[].effort_levels` | string[] | 支持的推理强度档位。 |
-| `models[].pricing` | object，可选 | 每百万 token 的 USD 十进制字符串参考价：`currency`、`input_per_million`、`output_per_million`、`cache_read_per_million`、`cache_write_per_million`（缺失字段为空串）；模型没有参考价时省略整个对象。 |
+| `models[].pricing` | object，可选 | 每百万 token 的参考价，基础字段是 `pricing.currency` 币种的十进制字符串（缺失字段为空串）；模型没有参考价时省略整个对象。 |
+| `models[].pricing.currency` | string | 币种代码：`USD`，7 家国产供应商为 `CNY`。 |
+| `models[].pricing.{input,output,cache_read,cache_write}_per_million` | string | 平时价（无峰谷时的常规价、有峰谷时的波谷价）与首档价；有 `rates` 时作为上下文分档的兜底。 |
+| `models[].pricing.peak_hours` | object，可选 | 高峰时段配置（`timezone` 与 `windows[]`，窗口含 `workdays` 或 `days` 及 `start`/`end`）；有 `period="peak"` 费率时出现。 |
+| `models[].pricing.rates` | object[]，可选 | 扩展费率：`component`（`input`/`output`/`cache_read`/`cache_write`）、`period`（空串为上下文分档，`peak` 为峰值价）、`context_min_tokens`、`amount_per_million`。 |
 
 响应示例：
 
@@ -1508,6 +1512,33 @@ OpenAI / Anthropic / Gemini 的老形状，把各路别名归一到这一套字�
   ]
 }
 ```
+
+模型带峰值价或上下文分档时，`pricing` 还会携带如下可选字段（示意）：
+
+```json
+{
+  "currency": "CNY",
+  "input_per_million": "4.5",
+  "output_per_million": "13.5",
+  "cache_read_per_million": "0.15",
+  "cache_write_per_million": "",
+  "peak_hours": {
+    "timezone": "Asia/Shanghai",
+    "windows": [
+      { "workdays": true, "start": "09:00", "end": "12:00" },
+      { "workdays": true, "start": "14:00", "end": "18:00" }
+    ]
+  },
+  "rates": [
+    { "component": "input", "period": "peak", "context_min_tokens": 0, "amount_per_million": "9" },
+    { "component": "output", "period": "peak", "context_min_tokens": 0, "amount_per_million": "27" },
+    { "component": "input", "period": "", "context_min_tokens": 128000, "amount_per_million": "10" }
+  ]
+}
+```
+
+`peak_hours` 与 `period="peak"` 费率总是同时出现。四个基础字段是平时价（或波谷价）与首档价；
+`period=""` 的费率在达到 `context_min_tokens` 后覆盖基础字段。
 
 | 状态码 | 条件 |
 |--------|------|

@@ -1441,13 +1441,14 @@ paths:
       description: |
         返回编译进二进制的只读供应商与模型目录快照（`{version, providers[]}`），
         供控制台与 `aigatectl provider-catalog list` 读取；不访问数据库、不发起外部请求。
+        `pricing` 可选携带峰谷时段（`peak_hours`）与上下文/峰时分档费率（`rates`）。
         鉴权与管理面其它接口一致（admin token 或带管理员会话的 cookie）。
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         '200':
-          description: 内置目录只读快照（`providers`、`protocols`、`models`、`effort_levels` 均为数组）
+          description: 内置目录只读快照（`providers`、`protocols`、`models`、`effort_levels`、`pricing.rates` 均为数组）
           content:
             application/json:
               schema:
@@ -7579,24 +7580,88 @@ components:
 
     CatalogPricing:
       type: object
-      description: 每百万 token 的参考价格（USD 十进制字符串，缺失字段为空串）；模型没有参考价格时省略整个 `pricing` 对象。
+      description: |
+        每百万 token 的参考价格。四个基础字段是平时价（无峰谷时为常规价、有峰谷时为波谷价）与上下文首档价，
+        金额为 `currency` 币种的十进制字符串（缺失字段为空串）；`peak_hours` 与 `period="peak"` 的
+        `rates` 同时出现。模型没有参考价格时省略整个 `pricing` 对象。
       required: [currency, input_per_million, output_per_million, cache_read_per_million, cache_write_per_million]
       properties:
         currency:
           type: string
-          description: 币种（如 `USD`）
+          description: 币种（`USD` 或国产供应商的 `CNY`）
         input_per_million:
           type: string
-          description: 每百万输入 token 的参考价格
+          description: 每百万输入 token 的平时价/首档价
         output_per_million:
           type: string
-          description: 每百万输出 token 的参考价格
+          description: 每百万输出 token 的平时价/首档价
         cache_read_per_million:
           type: string
-          description: 每百万缓存读取 token 的参考价格
+          description: 每百万缓存读取 token 的平时价/首档价
         cache_write_per_million:
           type: string
-          description: 每百万缓存写入 token 的参考价格
+          description: 每百万缓存写入 token 的平时价/首档价
+        peak_hours:
+          $ref: '#/components/schemas/CatalogPeakSchedule'
+        rates:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogPricingRate'
+          description: 按组件、时段与上下文分档覆盖基础价的扩展费率
+
+    CatalogPeakSchedule:
+      type: object
+      description: 参考价的峰谷时段配置，结构与价目快照的 `peak_hours` 一致
+      required: [timezone, windows]
+      properties:
+        timezone:
+          type: string
+          description: IANA 时区名（如 `Asia/Shanghai`）
+        windows:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogPeakWindow'
+          description: 高峰时段窗口
+
+    CatalogPeakWindow:
+      type: object
+      required: [start, end]
+      properties:
+        days:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+          description: 生效星期（0=周日，1=周一，…，6=周六）；`workdays=true` 时省略
+        workdays:
+          type: boolean
+          description: 是否按工作日判定（按计费日历，未登记日期按周一至周五推断）
+        start:
+          type: string
+          description: 开始时刻 HH:MM
+        end:
+          type: string
+          description: 结束时刻 HH:MM（允许 24:00）
+
+    CatalogPricingRate:
+      type: object
+      required: [component, period, context_min_tokens, amount_per_million]
+      properties:
+        component:
+          type: string
+          enum: [input, output, cache_read, cache_write]
+          description: 计费项
+        period:
+          type: string
+          enum: ["", peak]
+          description: 空串为上下文分档；`peak` 为高峰时段的峰值价
+        context_min_tokens:
+          type: integer
+          description: 生效的最小上下文 token 数（含）
+        amount_per_million:
+          type: string
+          description: 每百万 token 的金额（币种同 `pricing.currency`）
 
     # ------------------------------------------------------------------
     # 管理面：凭据

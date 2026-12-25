@@ -276,14 +276,19 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
 - **Built-in provider and model catalog.** New `GET /admin/provider-catalog` returns the read-only
   provider and model catalog compiled into the binary: a snapshot version plus providers with their
   default BaseUrl, protocols, models, context window, maximum output tokens, image support, effort
-  levels and optional reference pricing. The endpoint neither reads the database nor makes outbound
+  levels and optional reference pricing (official CNY prices for seven mainland-China providers;
+  USD with context tiers elsewhere). The endpoint neither reads the database nor makes outbound
   requests and uses the same admin authentication as the other `/admin/provider-*` routes;
   `aigatectl provider-catalog list` wraps it, bringing the CLI to 137 commands. The WebUI provider
   drawer surfaces the catalog: when creating a provider it can pick a built-in provider to prefill
   the name, default endpoint and protocols, and built-in models can be ticked alongside manual and
-  pulled models, saving each with its own catalog protocols. Ticking a priced model reveals a
-  switch to also import reference prices as USD snapshots; a model creation and its price request
-  count separately in the batch result, and a price failure does not roll back the created model.
+  pulled models, saving each with its own catalog protocols. Selecting a built-in model previews its
+  currency, base/off-peak price, peak price, context tiers and peak hours; when the import switch
+  is enabled, creating the model writes its currency and peak-pricing flag and posts the full price
+  snapshot (base, rates and peak_hours). A model creation and its price request count separately in
+  the batch result, and a price failure does not roll back the created model. The snapshot keeps
+  future-deprecated models and prefers priced duplicates; mainland-China models without official
+  CNY pricing carry no reference price rather than falling back to USD.
   Models that already exist or are pending manual creation are disabled and never submitted twice.
   A failed catalog load shows a notice above the protocol fields without blocking the manual or
   upstream-pull flows. No schema change.

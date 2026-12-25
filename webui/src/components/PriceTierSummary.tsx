@@ -37,17 +37,31 @@ function Values({
 
 /**
  * PriceTierSummary 展示价目快照解析出的档位生效价；tiers 由调用方用
- * draftFromPrice 解析，showPeak 只控制是否展示高峰价列。
+ * draftFromPrice 解析，showPeak 只控制是否展示峰值价行；labels 可选，用于只读预览标注平时价/峰值价。
  */
-export function PriceTierSummary({ tiers, showPeak }: { tiers: TierDraft[]; showPeak: boolean }) {
+export function PriceTierSummary({
+  tiers,
+  showPeak,
+  labels,
+}: {
+  tiers: TierDraft[];
+  showPeak: boolean;
+  labels?: { base: string; peak: string };
+}) {
   const { t } = useI18n();
   if (tiers.length === 0) return null;
   const preview = previewTiers(tiers);
   return (
     <div className="space-y-2">
       <div className="space-y-1">
+        {labels ? <div className="text-xs font-medium text-slate-500">{labels.base}</div> : null}
         <Values values={preview[0].base} t={t} testId="price-row-base" />
-        {showPeak ? <Values values={preview[0].peak} t={t} testId="price-row-peak" /> : null}
+        {showPeak ? (
+          <>
+            {labels ? <div className="text-xs font-medium text-slate-500">{labels.peak}</div> : null}
+            <Values values={preview[0].peak} t={t} testId="price-row-peak" />
+          </>
+        ) : null}
       </div>
       {tiers.slice(1).map((tier, offset) => {
         const resolved = preview[offset + 1];
@@ -56,8 +70,14 @@ export function PriceTierSummary({ tiers, showPeak }: { tiers: TierDraft[]; show
             <div className="text-xs font-medium text-slate-500">
               {t("price.tier.atLeast", { tokens: tier.threshold })}
             </div>
+            {labels ? <div className="text-xs font-medium text-slate-500">{labels.base}</div> : null}
             <Values values={resolved.base} t={t} />
-            {showPeak ? <Values values={resolved.peak} t={t} /> : null}
+            {showPeak ? (
+              <>
+                {labels ? <div className="text-xs font-medium text-slate-500">{labels.peak}</div> : null}
+                <Values values={resolved.peak} t={t} />
+              </>
+            ) : null}
           </div>
         );
       })}

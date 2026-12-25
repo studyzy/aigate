@@ -1521,7 +1521,11 @@ Response fields:
 | `models[].max_output_tokens` | integer | Maximum output tokens (`0` when unknown). |
 | `models[].supports_image` | boolean | Whether the model accepts image input. |
 | `models[].effort_levels` | string[] | Supported reasoning effort levels. |
-| `models[].pricing` | object, optional | Reference price per million tokens as USD decimal strings: `currency`, `input_per_million`, `output_per_million`, `cache_read_per_million` and `cache_write_per_million` (an empty string means the field is unavailable). Omitted when the model has no reference price. |
+| `models[].pricing` | object, optional | Optional reference pricing. Base amounts are decimal strings per million tokens in `pricing.currency`; an empty string means the field is unavailable. Omitted when the model has no reference price. |
+| `models[].pricing.currency` | string | Currency code: `USD`, or `CNY` for the seven mainland-China providers. |
+| `models[].pricing.{input,output,cache_read,cache_write}_per_million` | string | Base (regular/off-peak) per-million price, and the first context tier when `rates` is present. |
+| `models[].pricing.peak_hours` | object, optional | Peak-hour schedule (`timezone` plus `windows[]`, each with `workdays` or `days`, and `start`/`end`). Present when `period="peak"` rates exist. |
+| `models[].pricing.rates` | object[], optional | Extended rates: `component` (`input`/`output`/`cache_read`/`cache_write`), `period` (`""` for a context tier or `"peak"` for a peak price), `context_min_tokens` and `amount_per_million`. |
 
 Example response:
 
@@ -1556,6 +1560,35 @@ Example response:
   ]
 }
 ```
+
+When a model has peak or context-tier pricing, its `pricing` also carries optional fields like these
+(illustrative shape):
+
+```json
+{
+  "currency": "CNY",
+  "input_per_million": "4.5",
+  "output_per_million": "13.5",
+  "cache_read_per_million": "0.15",
+  "cache_write_per_million": "",
+  "peak_hours": {
+    "timezone": "Asia/Shanghai",
+    "windows": [
+      { "workdays": true, "start": "09:00", "end": "12:00" },
+      { "workdays": true, "start": "14:00", "end": "18:00" }
+    ]
+  },
+  "rates": [
+    { "component": "input", "period": "peak", "context_min_tokens": 0, "amount_per_million": "9" },
+    { "component": "output", "period": "peak", "context_min_tokens": 0, "amount_per_million": "27" },
+    { "component": "input", "period": "", "context_min_tokens": 128000, "amount_per_million": "10" }
+  ]
+}
+```
+
+`peak_hours` and `period="peak"` rates always appear together. The four base fields are the regular
+(or off-peak) price and the first context tier; `period=""` rates override the base field at and
+above `context_min_tokens`.
 
 | Status | Condition |
 |--------|-----------|

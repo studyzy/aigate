@@ -84,13 +84,26 @@ export interface ProviderModelInput {
   effort_levels?: string[];
 }
 
-/** ProviderCatalogPricing 是内置供应商目录中单个模型的每百万 token 美元价目（十进制字符串）。 */
+/** ProviderCatalogPricingRate 是目录价目中的峰时或上下文档位费率。 */
+export interface ProviderCatalogPricingRate {
+  component: PriceComponent;
+  period: "" | "peak";
+  context_min_tokens: number;
+  amount_per_million: string;
+}
+
+/**
+ * ProviderCatalogPricing 是内置供应商目录中单个模型的每百万 token 参考价（十进制字符串）。
+ * 四个基础字段表示平时价/首档价；peak_hours 与 period="peak" 的 rates 表示峰值价及高峰时段。
+ */
 export interface ProviderCatalogPricing {
   currency: string;
   input_per_million: string;
   output_per_million: string;
   cache_read_per_million: string;
   cache_write_per_million: string;
+  peak_hours?: PeakSchedule;
+  rates?: ProviderCatalogPricingRate[];
 }
 
 /** ProviderCatalogModel 是内置供应商目录中的一个模型条目。 */
