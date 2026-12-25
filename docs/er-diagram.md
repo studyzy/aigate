@@ -1,6 +1,6 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（40 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（41 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
 > 软删除：16 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；这些表的唯一键均包含 `deleted_at`，使软删后可同名重建。`ai_model` 的活跃下游 `name_key` 另由生成列 `active_name_key` 的唯一索引约束（非活跃行与 up 行为 `NULL`）。
 
@@ -567,6 +567,8 @@ erDiagram
 ```mermaid
 erDiagram
     users ||--o{ admin_audit_logs : "操作者"
+    users ||--o{ quota_requests : "目标用户"
+    users ||--o{ quota_requests : "申请人"
 
     admin_audit_logs {
         bigint id "主键"
@@ -591,6 +593,24 @@ erDiagram
         int rule_index "规则下标"
         bigint window_start "窗口起点(Unix秒)"
         datetime created_at "记录时间"
+    }
+
+    quota_requests {
+        bigint id "主键"
+        bigint target_user_id "目标用户/项目ID"
+        bigint requester_user_id "申请人用户ID"
+        varchar month "业务月(YYYY-MM)"
+        varchar unit "追加单位(token/cost)"
+        bigint amount "追加额度"
+        varchar reason "申请原因"
+        varchar status "状态(pending/approved/rejected/withdrawn；expired为读取派生)"
+        varchar pending_key "待审批键(pending时为month，否则NULL)"
+        bigint routed_group_id "路由审批分组ID(0=仅系统管理员)"
+        bigint approver_user_id "审批人用户ID(0=未审批)"
+        varchar approver_note "审批备注"
+        datetime created_at "创建时间"
+        datetime updated_at "更新时间"
+        datetime decided_at "决定时间(撤回不填)"
     }
 ```
 
