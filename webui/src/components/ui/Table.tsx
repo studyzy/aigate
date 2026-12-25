@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 
 export interface Column<T> {
   key: string;
-  header: string;
+  /** header 可以是纯文本，也可以是带排序按钮等交互的表头节点。 */
+  header: ReactNode;
   render: (row: T) => ReactNode;
   className?: string;
 }

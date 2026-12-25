@@ -54,8 +54,17 @@ export function MyUsagePage({ projectId }: { projectId?: number }) {
   ];
   const logColumns: Column<UserUsageLogRow>[] = [
     { key: "time", header: t("usage.time"), render: (row) => formatDateTime(row.created_at) },
-    { key: "agent", header: t("usage.agent"), render: (row) => row.agent || "—" },
-    { key: "model", header: t("usage.model"), render: (row) => row.service_model_name || "—" },
+    {
+      key: "agent",
+      header: t("usage.agent"),
+      render: (row) => row.agent || t("my.dashboard.unknownAgent"),
+    },
+    {
+      key: "model",
+      header: t("my.dashboard.col.model"),
+      render: (row) =>
+        row.service_model_name || (row.service_model_id > 0 ? "#" + row.service_model_id : "—"),
+    },
     {
       key: "status",
       header: t("usage.status"),

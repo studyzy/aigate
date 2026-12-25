@@ -1,4 +1,4 @@
-import type { QuotaRule, QuotaUnit } from "@/api/types";
+import type { QuotaRule, QuotaRuleUsage, QuotaUnit } from "@/api/types";
 
 import { formatNanos, formatNumber } from "./format";
 
@@ -105,4 +105,22 @@ export function quotaUsagePercent(used: string, limit: number, unit: QuotaUnit):
 
 export function formatQuotaAmount(value: string, unit: QuotaUnit, currency: string): string {
   return unit === "cost" ? formatNanos(value, currency) : formatNumber(Number(value));
+}
+
+/**
+ * pickMonthQuota 返回额度卡要展示的唯一月规则：只看 active && mode==="month"；
+ * 有有限上限时取最小 limit（-1 不限让位给有限值）；全为不限时取第一条；没有则 null。
+ */
+export function pickMonthQuota(usages: QuotaRuleUsage[]): QuotaRuleUsage | null {
+  let firstUnlimited: QuotaRuleUsage | null = null;
+  let strictest: QuotaRuleUsage | null = null;
+  for (const usage of usages) {
+    if (!usage.active || usage.mode !== "month") continue;
+    if (usage.limit < 0) {
+      if (firstUnlimited === null) firstUnlimited = usage;
+      continue;
+    }
+    if (strictest === null || usage.limit < strictest.limit) strictest = usage;
+  }
+  return strictest ?? firstUnlimited;
 }

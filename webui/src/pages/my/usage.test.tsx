@@ -55,6 +55,25 @@ const usageData = vi.hoisted(() => ({
         cost_platform_nanos: "1500000000",
         created_at: "2026-12-24T08:00:00Z",
       },
+      {
+        id: 10,
+        api_key_id: 3,
+        user_id: 1,
+        group_id: 0,
+        service_model_id: 2,
+        service_model_name: "",
+        agent: "",
+        prompt_tokens: 10,
+        completion_tokens: 5,
+        total_tokens: 15,
+        prompt_cache_read_tokens: 0,
+        prompt_cache_write_tokens: 0,
+        status_code: 500,
+        latency: 50,
+        currency: "CNY",
+        cost_platform_nanos: "500000000",
+        created_at: "2026-12-25T08:00:00Z",
+      },
     ],
     total: 1,
     page: 1,
@@ -96,6 +115,8 @@ describe("MyUsagePage", () => {
     expect(await screen.findByText("2026-12-24")).toBeTruthy();
     expect(await screen.findByText("gpt-5-mini")).toBeTruthy();
     expect(await screen.findByText("codex")).toBeTruthy();
+    expect(await screen.findByText("Unrecognized agent")).toBeTruthy();
+    expect(await screen.findByText("#2")).toBeTruthy();
     expect(screen.getByText("2")).toBeTruthy();
     expect(screen.queryByText(/openai/i)).toBeNull();
     expect(screen.queryByText(/provider/i)).toBeNull();

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import type { QuotaRuleUsage } from "@/api/types";
+
 import {
   formatQuotaAmount,
   parseQuotaRules,
+  pickMonthQuota,
   quotaPolicy,
   quotaUsagePercent,
   resolveQuotaSource,
@@ -81,5 +84,79 @@ describe("quotaRules", () => {
   it("formats cost nanos and token counts", () => {
     expect(formatQuotaAmount("2500000000", "cost", "CNY")).toBe("¥2.50");
     expect(formatQuotaAmount("1234", "token", "CNY")).toBe("1,234");
+  });
+});
+
+function ruleUsage(overrides: Partial<QuotaRuleUsage>): QuotaRuleUsage {
+  return {
+    rule_index: 0,
+    mode: "month",
+    limit: 1000,
+    unit: "token",
+    used: "0",
+    active: true,
+    period_start: null,
+    period_end: null,
+    ...overrides,
+  };
+}
+
+describe("pickMonthQuota", () => {
+  it("returns null when there is no active month rule", () => {
+    expect(pickMonthQuota([])).toBeNull();
+    expect(
+      pickMonthQuota([
+        ruleUsage({ mode: "month", active: false, limit: 5000 }),
+        ruleUsage({ mode: "month", active: false, limit: 20000 }),
+      ]),
+    ).toBeNull();
+    expect(
+      pickMonthQuota([
+        ruleUsage({ mode: "day", limit: 100 }),
+        ruleUsage({ mode: "year", limit: 100000 }),
+      ]),
+    ).toBeNull();
+  });
+
+  it("picks the strictest finite active month limit", () => {
+    const strictest = ruleUsage({ rule_index: 0, limit: 5000 });
+    const usages = [
+      ruleUsage({ rule_index: 1, limit: 20000 }),
+      strictest,
+      ruleUsage({ rule_index: 2, limit: -1 }),
+    ];
+    expect(pickMonthQuota(usages)).toBe(strictest);
+  });
+
+  it("prefers a finite active month limit over unlimited rules", () => {
+    const unlimited = ruleUsage({ rule_index: 0, limit: -1 });
+    const finite = ruleUsage({ rule_index: 1, limit: 8000 });
+    expect(pickMonthQuota([unlimited, finite])).toBe(finite);
+  });
+
+  it("returns the first active month rule when all are unlimited", () => {
+    const first = ruleUsage({ rule_index: 0, limit: -1 });
+    const second = ruleUsage({ rule_index: 1, limit: -1 });
+    expect(pickMonthQuota([first, second])).toBe(first);
+  });
+
+  it("ignores inactive month rules when choosing the strictest limit", () => {
+    const active = ruleUsage({ rule_index: 1, limit: 20000 });
+    const usages = [
+      ruleUsage({ rule_index: 0, limit: 5000, active: false }),
+      active,
+    ];
+    expect(pickMonthQuota(usages)).toBe(active);
+  });
+
+  it("does not mutate the input array", () => {
+    const usages = [
+      ruleUsage({ rule_index: 0, limit: 20000 }),
+      ruleUsage({ rule_index: 1, limit: 5000 }),
+      ruleUsage({ rule_index: 2, limit: -1 }),
+    ];
+    const snapshot = usages.map((usage) => ({ ...usage }));
+    pickMonthQuota(usages);
+    expect(usages).toEqual(snapshot);
   });
 });
