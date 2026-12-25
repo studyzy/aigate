@@ -2809,10 +2809,19 @@ Global settings, stored as a single row.
 | `global_max_parallel_requests` | integer | Org-wide maximum concurrent in-flight requests; default `0` = unlimited. |
 | `user_key_limit` | integer | Maximum self-service keys per user; default `5`; `0` = unlimited (see §4.4). |
 | `platform_currency` | string | Platform settlement currency (ISO 4217, upper case); default `CNY`. Every request's `cost_platform_nanos` is converted to this currency at accounting time and frozen there. |
+| `smtp_host` | string | SMTP host; `""` = the email channel is off (in-site notifications keep working). |
+| `smtp_port` | integer | SMTP port; required and in 1..65535 when `smtp_host` is set. |
+| `smtp_username` | string | SMTP username; `""` = no AUTH. When `smtp_host` is set and this is non-empty, a saved password must exist. |
+| `smtp_password_set` | bool | **Read-only output**: whether an SMTP password is saved. The password, its ciphertext and any mask are never returned. |
+| `smtp_from` | string | Sender address (`a@b` or `Display Name <a@b>`); required when `smtp_host` is set. |
+| `smtp_security` | string | Connection security: `none`, `starttls` (default) or `tls`; certificates are always verified. |
+| `public_base_url` | string | Site access URL prefix used to build absolute links in emails (for example `https://aigate.example.com/ui`); may be `""`. |
 
 #### GET /admin/settings
 
-Returns the current settings, creating the default row on first access. Defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `0`, `0`, `5`, `CNY`.
+Returns the current settings, creating the default row on first access. Defaults are `"[]"`, `"[]"`,
+`token`, `site`, `0`, `0`, `0`, `5`, `CNY`; SMTP fields default to `smtp_security = "starttls"` and
+empty/`0` otherwise (so `smtp_password_set` is `false`).
 
 ```json
 {
@@ -2824,7 +2833,14 @@ Returns the current settings, creating the default row on first access. Defaults
   "global_tpm_limit": 0,
   "global_max_parallel_requests": 0,
   "user_key_limit": 5,
-  "platform_currency": "CNY"
+  "platform_currency": "CNY",
+  "smtp_host": "",
+  "smtp_port": 0,
+  "smtp_username": "",
+  "smtp_password_set": false,
+  "smtp_from": "",
+  "smtp_security": "starttls",
+  "public_base_url": ""
 }
 ```
 
@@ -2843,6 +2859,21 @@ Partial update.
 | `global_max_parallel_requests` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_max_parallel_requests must be >= 0`. |
 | `user_key_limit` | integer | Must be `>= 0`; `0` means unlimited. |
 | `platform_currency` | string | Must be a 3-letter ISO 4217 code; an empty string is rejected (there is no "unset" settlement currency). Case-insensitive, stored upper case. Changing it only affects requests accounted afterwards. |
+| `smtp_host` | string | `""` disables email. Surrounding whitespace is trimmed before validation; internal whitespace or control characters are rejected. |
+| `smtp_port` | integer | Required and in 1..65535 when `smtp_host` is non-empty. |
+| `smtp_username` | string | When `smtp_host` is non-empty and this is non-empty, a saved or submitted password is required; otherwise `400 smtp password is required when smtp_username is set`. With an empty `smtp_host` the username is stored without that check. |
+| `smtp_password` | string | **Write-only**: when present and non-empty it replaces the saved password (encrypted at rest); omitted or empty keeps the current one (there is no way to clear it with an empty value). Plaintext max 256 bytes (`400 smtp_password must be at most 256 bytes`). |
+| `smtp_from` | string | Required when `smtp_host` is non-empty and must parse with `net/mail.ParseAddress` to a non-empty address. |
+| `smtp_security` | string | Must be `none`, `starttls` or `tls`; validated even when `smtp_host` is empty. |
+| `public_base_url` | string | `""` is allowed. Non-empty must be an absolute `http`/`https` URL with a host name and no query or fragment; a trailing `/` is trimmed on save. |
+
+SMTP fields are validated as one effective configuration (the current saved values merged with the
+submitted fields); if any check fails the whole request returns `400` and nothing is written.
+Host-dependent checks (port, sender, and the username-requires-password rule) apply only when
+`smtp_host` is non-empty; with an empty `smtp_host` only `smtp_security`, the `smtp_password`
+length limit and `public_base_url` are validated.
+`smtp_password_set` is read-only — if present in the request it is ignored. Audit records log field
+changes, with `smtp_password` always recorded as `***`/`***`.
 
 ```bash
 curl -X PUT http://127.0.0.1:8080/admin/settings \
@@ -2856,7 +2887,7 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; invalid `quota_unit` or rules blocked by the switching guard (see below). |
+| 400 | Invalid JSON; rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
 | 500 | Database error. |
 
 ##### Global quota unit
@@ -2897,6 +2928,27 @@ limit.
   always counts tokens.
 - **Audit.** Settings updates are recorded on the `settings` resource; a changed `quota_unit`
   adds a `quota_unit` before/after entry.
+#### POST /admin/settings/test-email
+
+Sends a test email synchronously with the **currently saved** SMTP configuration (subject
+`[AIGate] 测试邮件`, 10-second timeout). It does not write a `notifications` row, does not emit
+webhooks and does not change settings. System admin only (same permission as the other global
+settings routes).
+
+Request body:
+
+```json
+{"to": "ops@example.com"}
+```
+
+| Status | Condition |
+|--------|-----------|
+| 200 | Sent: `{"ok": true}`. |
+| 400 | Malformed JSON (`invalid json body: ...`); `to` cannot be parsed (`invalid email address`); SMTP is unconfigured or incomplete (`smtp is not configured`). |
+| 401 | Not authenticated. |
+| 403 | Insufficient role, or cookie-authenticated call without `X-CSRF-Token` (`invalid csrf token`). |
+| 500 | Database error. |
+| 502 | Delivery failed: `failed to send test email` (details go to the server log only). |
 
 ### 3.8 Webhooks
 
@@ -4867,6 +4919,80 @@ project object, plus `group_name`):
   "token_quota_rules": "", "rpm_limit": 0, "tpm_limit": 0, "max_parallel_requests": 0,
   "allowed_model_ids": [1], "created_at": "2026-12-25T00:00:00Z", "updated_at": "2026-12-25T00:00:00Z"}]}
 ```
+
+### 4.10 Notifications
+
+Each user can read only their own notifications; there is no admin endpoint to read or manage
+another user's notifications. The caller's identity is always used — no notification endpoint
+accepts a `user_id` or `project_id` selector, and marking a notification read is constrained by `(id, user_id)`:
+a notification owned by someone else and a missing one both return `404 notification not found`,
+never revealing existence. Cookie-authenticated writes require `X-CSRF-Token`.
+
+Notification rows exist independently of email. When SMTP is configured (see §3.7) and the
+recipient has a valid account email, the same notification is also mirrored by email: delivery is
+asynchronous and retried, and a delivery failure never removes or blocks the in-site notification.
+Without a complete SMTP configuration — or when the recipient has no valid email — the in-site
+notification is still created and usable; no email is sent. Email state is internal and is not
+exposed by these endpoints.
+
+Notification object:
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | integer | Notification id. |
+| `type` | string | Event-shaped type, for example `alert.resolved`, `alert.triggered`, `quota_request.submitted`. |
+| `title` | string | Short title. |
+| `body` | string | Plain-text body (server-generated text is shown as-is). |
+| `link` | string | In-site relative path for opening the target (a single leading `/`, never `//`); `""` means no link. |
+| `read_at` | string or `null` | RFC 3339 read time; `null` while unread. |
+| `created_at` | string | RFC 3339 creation time (UTC). |
+
+#### GET /api/user/notifications
+
+Query parameters: `status` — `all` (default) or `unread`; any other value returns
+`400 invalid status`. Pagination follows the shared contract: `page` (default 1) and `page_size`
+(default 50, capped at 500); invalid values return `400`. Results are ordered newest first
+(`created_at` descending, then `id` descending). `total` counts the rows matching `status`, while `unread_count` is always the
+caller's total unread count regardless of `status` (used for the page and the header badge).
+`notifications` is `[]` (never `null`) when empty. `400`, `401`, `500`.
+
+```json
+{
+  "notifications": [
+    {
+      "id": 12,
+      "type": "alert.triggered",
+      "title": "告警触发：5xx 错误率",
+      "body": "规则 5xx 错误率（error_rate）命中：当前值 3.50%，阈值 2.00%，窗口 5m，模型：全部模型",
+      "link": "",
+      "read_at": null,
+      "created_at": "2026-12-25T02:00:00Z"
+    }
+  ],
+  "total": 23,
+  "unread_count": 3,
+  "page": 1,
+  "page_size": 50
+}
+```
+
+#### POST /api/user/notifications/{id}/read
+
+Marks one of the caller's notifications read and returns it. Calling it again for an already read
+notification is idempotent and returns the same object. Invalid path id → `400 invalid notification
+id`; missing or not owned → `404 notification not found`. Cookie-authenticated calls require
+`X-CSRF-Token` (`403 invalid csrf token`).
+
+#### POST /api/user/notifications/read-all
+
+Marks all of the caller's unread notifications read and returns the affected count:
+
+```json
+{"updated": 3}
+```
+
+With no unread rows the response is `{"updated": 0}`. No audit is written. Cookie-authenticated
+calls require `X-CSRF-Token` (`403 invalid csrf token`).
 
 ## 5. MCP plane
 

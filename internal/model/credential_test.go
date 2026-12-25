@@ -586,8 +586,9 @@ func TestResolveAPIKeyForModelNoFallback(t *testing.T) {
 	})
 }
 
-// TestReencryptKeepsCredentialAndWebhookSecrets 覆盖迁移只扫 credentials.secrets_json 与
-// webhooks.secret 两个目标（模型与绑定行已无密钥列），重跑幂等。
+// TestReencryptKeepsCredentialAndWebhookSecrets 覆盖迁移对 credentials.secrets_json 与
+// webhooks.secret 的加密（settings.smtp_password 见 TestSMTPSettingsAndReencrypt；模型与
+// 绑定行已无密钥列），重跑幂等。
 func TestReencryptKeepsCredentialAndWebhookSecrets(t *testing.T) {
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()

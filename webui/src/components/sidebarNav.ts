@@ -112,6 +112,7 @@ export function buildPersonalNavGroups(role?: string): SidebarGroup[] {
     { key: "nav.myKeys", to: "/my/keys", icon: "keys" },
     { key: "nav.myUsage", to: "/my/usage", icon: "usage" },
     { key: "nav.myQuota", to: "/my/quota", icon: "budgetUsage" },
+    { key: "nav.myNotifications", to: "/my/notifications", icon: "notifications" },
   ];
   if (role === "project_admin") {
     items.push({ key: "nav.myProjects", to: "/my/projects", icon: "projects" });

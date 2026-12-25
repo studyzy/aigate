@@ -19,6 +19,7 @@ export type NavIconName =
   | "billingCalendar"
   | "currencyRates"
   | "budgetUsage"
+  | "notifications"
   | "settings"
   | "webhooks"
   | "import";
@@ -156,6 +157,13 @@ const ICON_SHAPES: Record<NavIconName, ReactNode> = {
       <rect x="2.8" y="4.8" width="14.4" height="10.4" rx="2" />
       <path d="M2.8 8.2h14.4" />
       <path d="M13.2 11.4h2.2" />
+    </>
+  ),
+  // 通知：铃铛
+  notifications: (
+    <>
+      <path d="M10 3.2a4.6 4.6 0 014.6 4.6c0 3.2 1 4.6 1.8 5.4H3.6c.8-.8 1.8-2.2 1.8-5.4A4.6 4.6 0 0110 3.2z" />
+      <path d="M8 16.2a2.2 2.2 0 004 0" />
     </>
   ),
   // 设置：齿轮

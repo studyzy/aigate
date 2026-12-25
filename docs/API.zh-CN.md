@@ -2664,10 +2664,18 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `global_max_parallel_requests` | integer | 全站（Org）最大并发请求数；默认 `0` = 不限。 |
 | `user_key_limit` | integer | 每用户自助密钥数量上限，默认 `5`；`0` = 不限（见 §4.4）。 |
 | `platform_currency` | string | 平台结算币种（ISO 4217 大写），默认 `CNY`。每笔请求的 `cost_platform_nanos` 按记账时刻汇率折算到该币种并定死。 |
+| `smtp_host` | string | SMTP 主机；`""` = 邮件通道关闭（站内通知照常工作）。 |
+| `smtp_port` | integer | SMTP 端口；配置 `smtp_host` 时必填且在 1..65535。 |
+| `smtp_username` | string | SMTP 用户名；`""` = 不认证；`smtp_host` 非空且用户名非空时必须有已保存密码。 |
+| `smtp_password_set` | bool | **只读输出**：是否已保存 SMTP 密码；密码、密文与掩码永不返回。 |
+| `smtp_from` | string | 发件人地址（`a@b` 或 `显示名 <a@b>`）；配置 `smtp_host` 时必填。 |
+| `smtp_security` | string | 连接加密方式：`none`、`starttls`（默认）或 `tls`；始终校验证书，不提供跳过证书校验的开关。 |
+| `public_base_url` | string | 站点访问地址前缀（邮件里拼绝对链接用，如 `https://aigate.example.com/ui`）；可为 `""`。 |
 
 #### GET /admin/settings
 
-返回当前设置，首次访问时创建默认行。默认为 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`。
+返回当前设置，首次访问时创建默认行。默认为 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；
+SMTP 字段默认 `smtp_security = "starttls"`，其余为空/`0`（因此 `smtp_password_set` 为 `false`）。
 
 ```json
 {
@@ -2679,7 +2687,14 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
   "global_tpm_limit": 0,
   "global_max_parallel_requests": 0,
   "user_key_limit": 5,
-  "platform_currency": "CNY"
+  "platform_currency": "CNY",
+  "smtp_host": "",
+  "smtp_port": 0,
+  "smtp_username": "",
+  "smtp_password_set": false,
+  "smtp_from": "",
+  "smtp_security": "starttls",
+  "public_base_url": ""
 }
 ```
 
@@ -2698,6 +2713,20 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `global_max_parallel_requests` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_max_parallel_requests must be >= 0`。 |
 | `user_key_limit` | integer | 必须 `>= 0`；`0` 表示不限。 |
 | `platform_currency` | string | 必须是 ISO 4217 三位字母；空串被拒绝（结算币种没有「未配置」态）。大小写不敏感，落库为大写。改动只影响此后记账的请求。 |
+| `smtp_host` | string | `""` 表示停用邮件通道；保存时先去首尾空白，内部含空白或控制字符则拒绝。 |
+| `smtp_port` | integer | `smtp_host` 非空时必填且在 1..65535。 |
+| `smtp_username` | string | `smtp_host` 非空时，非空用户名必须有已保存或本次设置的密码，否则 `400 smtp password is required when smtp_username is set`；`smtp_host` 为空时不校验该项。 |
+| `smtp_password` | string | **只写**：出现且非空时更新密码（落库加密）；省略或空串保持原密码（不能用空值清除）。明文最长 256 字节（`400 smtp_password must be at most 256 bytes`）。 |
+| `smtp_from` | string | `smtp_host` 非空时必填，且必须能被 `net/mail.ParseAddress` 解析出非空地址。 |
+| `smtp_security` | string | 必须为 `none`、`starttls` 或 `tls`；`smtp_host` 为空时也校验。 |
+| `public_base_url` | string | `""` 允许；非空必须是带主机名的绝对 `http`/`https` URL，不含查询/片段，尾部 `/` 保存时去掉。 |
+
+SMTP 字段按「当前已保存配置 + 本次提交字段」合并后的生效配置整体校验；任一项非法则整个请求
+返回 `400` 且不写库。`smtp_password_set` 只读，请求中出现会被忽略。审计逐字段记录变更，
+`smtp_password` 只记 `***`/`***`。
+
+依赖 `smtp_host` 的校验（端口、发件人、用户名必须有密码）只在 `smtp_host` 非空时生效；
+`smtp_host` 为空时只校验 `smtp_security`、`smtp_password` 长度上限与 `public_base_url`。
 
 ```bash
 curl -X PUT http://127.0.0.1:8080/admin/settings \
@@ -2711,7 +2740,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`quota_unit` 非法或被切换守卫阻止。 |
+| 400 | JSON 非法；规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；`quota_unit` 非法或被切换守卫阻止。 |
 | 500 | 数据库错误。 |
 
 ##### 全局预算计量单位
@@ -2745,6 +2774,25 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 - **模型日配额**：`ai_model.quota_day` 没有 `unit` 字段，不纳入本设置，始终按 Token 数量。
 - **审计**：设置更新记录在 `settings` 资源上；`quota_unit` 变化会产生 `quota_unit` 的
   before/after 审计项。
+#### POST /admin/settings/test-email
+
+用**当前已保存**的 SMTP 配置同步发送一封测试邮件（标题 `[AIGate] 测试邮件`，超时 10 秒）。
+不写 `notifications` 行、不发 webhook、不改设置。仅系统管理员可用（权限同其他全局设置路由）。
+
+请求体：
+
+```json
+{"to": "ops@example.com"}
+```
+
+| 状态码 | 条件 |
+|--------|------|
+| 200 | 已发送：`{"ok": true}`。 |
+| 400 | JSON 非法（`invalid json body: ...`）；`to` 无法解析（`invalid email address`）；SMTP 未配置或不完整（`smtp is not configured`）。 |
+| 401 | 未认证。 |
+| 403 | 角色不足，或 Cookie 会话认证调用缺少 `X-CSRF-Token`（`invalid csrf token`）。 |
+| 500 | 数据库错误。 |
+| 502 | 发送失败：`failed to send test email`（详细错误只记服务端日志）。 |
 
 ### 3.8 webhook
 
@@ -4532,6 +4580,74 @@ IP（60 次/分钟）与 IP + 登录标识（10 次/分钟）限流，超限返�
   "token_quota_rules": "", "rpm_limit": 0, "tpm_limit": 0, "max_parallel_requests": 0,
   "allowed_model_ids": [1], "created_at": "2026-12-25T00:00:00Z", "updated_at": "2026-12-25T00:00:00Z"}]}
 ```
+
+### 4.10 通知
+
+每个用户只能读取自己的通知；不提供管理员读取或管理他人通知的接口。调用者身份始终生效——
+任何通知端点都不接受 `user_id` 或 `project_id` 选择器；标记已读以 `(id, user_id)` 联合约束：他人的通知与
+不存在的通知统一返回 `404 notification not found`，不泄露存在性。Cookie 会话认证的写操作需要
+`X-CSRF-Token`。
+
+通知行独立于邮件存在。配置了 SMTP（见 §3.7）且收件人有有效账号邮箱时，同一条通知会同时镜像
+发邮件：投递异步且带重试，发送失败不会删除或阻塞站内通知。未配置完整 SMTP，或收件人无有效
+邮箱时，站内通知照常创建与使用，只是不发邮件。邮件状态仅内部记录，不经这些端点暴露。
+
+通知对象：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | integer | 通知 ID。 |
+| `type` | string | 与事件类型同形的类型，如 `alert.triggered`、`alert.resolved`、`quota_request.submitted`。 |
+| `title` | string | 标题。 |
+| `body` | string | 纯文本正文（服务端生成的文案按原样展示）。 |
+| `link` | string | 站内相对跳转路径（以单个 `/` 开头，不允许 `//`）；`""` 表示无链接。 |
+| `read_at` | string 或 `null` | 已读时间（RFC 3339）；未读为 `null`。 |
+| `created_at` | string | 创建时间（RFC 3339，UTC）。 |
+
+#### GET /api/user/notifications
+
+查询参数：`status` —— `all`（默认）或 `unread`；其他值返回 `400 invalid status`。分页沿用
+统一约定：`page`（默认 1）与 `page_size`（默认 50，上限 500），非法值返回 `400`。结果按
+`created_at` 倒序、`id` 倒序（新在前）。`total` 按 `status` 过滤后计数，`unread_count` 始终为本人未读总数
+（与 `status` 无关，供页面与角标使用）。空列表时 `notifications` 为 `[]`（非 `null`）。
+`400`、`401`、`500`。
+
+```json
+{
+  "notifications": [
+    {
+      "id": 12,
+      "type": "alert.triggered",
+      "title": "告警触发：5xx 错误率",
+      "body": "规则 5xx 错误率（error_rate）命中：当前值 3.50%，阈值 2.00%，窗口 5m，模型：全部模型",
+      "link": "",
+      "read_at": null,
+      "created_at": "2026-12-25T02:00:00Z"
+    }
+  ],
+  "total": 23,
+  "unread_count": 3,
+  "page": 1,
+  "page_size": 50
+}
+```
+
+#### POST /api/user/notifications/{id}/read
+
+把本人的一条通知标记为已读并返回该通知；对已读通知重复调用幂等，返回同一对象。路径 id 非法
+→ `400 invalid notification id`；不存在或非本人 → `404 notification not found`。Cookie 会话
+认证调用需要 `X-CSRF-Token`（`403 invalid csrf token`）。
+
+#### POST /api/user/notifications/read-all
+
+把本人全部未读通知标记为已读并返回受影响数量：
+
+```json
+{"updated": 3}
+```
+
+没有未读时返回 `{"updated": 0}`。不写审计。Cookie 会话认证调用需要 `X-CSRF-Token`
+（`403 invalid csrf token`）。
 
 ## 5. MCP 面
 

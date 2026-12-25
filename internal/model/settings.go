@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"aigate/internal/crypto"
 )
 
 // Group 用户分组。TokenQuotaRules 为组内成员默认预算规则 JSON（沿组树向子级继承）；
@@ -72,8 +74,29 @@ type Setting struct {
 	UserKeyLimit              int    `gorm:"not null;default:5"`            // 普通用户可创建的密钥数上限；0 = 不限
 	PlatformCurrency          string `gorm:"size:3;not null;default:'CNY'"` // 平台结算币种（ISO 4217），全局唯一
 	// AutoServiceModelBackfillV1 是一次性回填标记；内部字段，不进入对外 DTO。
-	AutoServiceModelBackfillV1 bool      `gorm:"not null;default:false"`
-	UpdatedAt                  time.Time `gorm:"not null"`
+	AutoServiceModelBackfillV1 bool `gorm:"not null;default:false"`
+	// 邮件通知通道（SMTP）：由系统管理员在管理后台配置。
+	// SMTPPassword 落库为 enc:v1: 密文（未配置主密钥时明文），只写不读回；
+	// 读取明文统一走 GetSMTPSettings。
+	SMTPHost      string    `gorm:"column:smtp_host;size:255;not null;default:''"`
+	SMTPPort      int       `gorm:"column:smtp_port;not null;default:0"`
+	SMTPUsername  string    `gorm:"column:smtp_username;size:255;not null;default:''"`
+	SMTPPassword  string    `gorm:"column:smtp_password;size:512;not null;default:''"`
+	SMTPFrom      string    `gorm:"column:smtp_from;size:255;not null;default:''"`
+	SMTPSecurity  string    `gorm:"column:smtp_security;size:16;not null;default:'starttls'"`
+	PublicBaseURL string    `gorm:"column:public_base_url;size:255;not null;default:''"`
+	UpdatedAt     time.Time `gorm:"not null"`
+}
+
+// SMTPSettings 是解密后的 SMTP 发送配置（明文密码仅在此结构内存在，不进日志与响应）。
+type SMTPSettings struct {
+	Host          string
+	Port          int
+	Username      string
+	Password      string
+	From          string
+	Security      string
+	PublicBaseURL string
 }
 
 // 用户密钥数上限默认值（0 表示不限）。
@@ -109,6 +132,7 @@ func (s *Store) GetSettings(ctx context.Context) (*Setting, error) {
 		GlobalQuotaScope:       "site",
 		UserKeyLimit:           DefaultUserKeyLimit,
 		PlatformCurrency:       DefaultPlatformCurrency,
+		SMTPSecurity:           "starttls",
 	}
 	if err := s.db.WithContext(ctx).Create(&st).Error; err != nil {
 		// 两个请求同时未命中时会并发首建，其中一个撞主键冲突：回读一次即成功。
@@ -119,6 +143,28 @@ func (s *Store) GetSettings(ctx context.Context) (*Setting, error) {
 		return nil, fmt.Errorf("create settings: %w", err)
 	}
 	return &st, nil
+}
+
+// GetSMTPSettings 读取 SMTP 发送配置，返回解密后的明文密码（仅内部发送与测试使用）。
+// 解密失败时包装错误返回；首次读取会创建默认设置行。
+func (s *Store) GetSMTPSettings(ctx context.Context) (*SMTPSettings, error) {
+	st, err := s.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	password, err := crypto.Open(st.SMTPPassword)
+	if err != nil {
+		return nil, fmt.Errorf("open smtp password: %w", err)
+	}
+	return &SMTPSettings{
+		Host:          st.SMTPHost,
+		Port:          st.SMTPPort,
+		Username:      st.SMTPUsername,
+		Password:      password,
+		From:          st.SMTPFrom,
+		Security:      st.SMTPSecurity,
+		PublicBaseURL: st.PublicBaseURL,
+	}, nil
 }
 
 // UpdateSettings 更新全局设置。

@@ -121,6 +121,7 @@ var autoMigrateModels = []any{
 	&Credential{},
 	&Webhook{},
 	&WebhookDelivery{},
+	&Notification{},
 	&ResponseState{},
 	&AIModelPrice{},
 	&AIModelPriceRate{},

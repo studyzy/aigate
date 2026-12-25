@@ -19,9 +19,9 @@ import (
 	"aigate/internal/client"
 )
 
-// settingsCommands 返回 settings 资源的 2 条子命令。get 无请求体，
-// update 以 ctx.Data 作为请求体；二者都不带 query flag，全部经 execRequest
-// 统一解析 flag、编排退出码与输出（多余参数退出 2 不发请求）。
+// settingsCommands 返回 settings 资源的 3 条子命令。get 无请求体，
+// update 与 test-email 以 ctx.Data 作为请求体；三者都不带 query flag，全部经
+// execRequest 统一解析 flag、编排退出码与输出（多余参数退出 2 不发请求）。
 func settingsCommands() map[string]Command {
 	return map[string]Command{
 		"get": {
@@ -42,6 +42,17 @@ func settingsCommands() map[string]Command {
 					Plane:  client.PlaneAdmin,
 					Method: http.MethodPut,
 					Path:   "/admin/settings",
+					Body:   ctx.Data,
+				})
+			},
+		},
+		"test-email": {
+			Usage: "settings test-email",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneAdmin,
+					Method: http.MethodPost,
+					Path:   "/admin/settings/test-email",
 					Body:   ctx.Data,
 				})
 			},

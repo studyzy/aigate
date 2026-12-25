@@ -72,6 +72,23 @@ daily quota `quota_day` is unchanged and remains a token count.
   New `GET /api/user/me` field `quota_unit` (read-only, `token` fallback) lets the settings
   page choose the global unit and the rule editor (`QuotaRuleEditor`) follow it without a
   per-rule unit choice.
+- **Notification center and email notifications.** A new `notifications` table stores in-site
+  notifications per recipient; users read only their own through `GET /api/user/notifications`
+  (`status=all|unread`, `page`, `page_size`), mark one as read with
+  `POST /api/user/notifications/{id}/read`, and mark all as read with
+  `POST /api/user/notifications/read-all`. Threshold alert trigger/resolve events notify admins
+  through this channel. Email is an asynchronous mirror sent over SMTP: `GET/PUT /admin/settings`
+  gain `smtp_host`, `smtp_port`, `smtp_username`, `smtp_password_set` (read-only), `smtp_from`,
+  `smtp_security` (`none`/`starttls`/`tls`) and `public_base_url`, while `smtp_password` is
+  write-only and encrypted at rest. Configure SMTP in the admin console under Settings → Email
+  notifications with no restart, and verify with `POST /admin/settings/test-email`; in-site
+  notifications keep working without SMTP. SMTP connections use the outbound SSRF protection, so
+  strict mode (`-allow-private-upstreams=false`) rejects private relays.
+  `-notification-retention-days` / `AIGATE_NOTIFICATION_RETENTION_DAYS` (default 90, `0` = keep
+  forever) prunes old rows. MySQL upgrades must run `sql/20261225-notifications.sql`. CLI adds
+  `aigatectl self notifications list/read/read-all` and `aigatectl settings test-email` (144
+  commands in total); the WebUI adds the personal notification page, the header bell with an unread
+  badge, and the email-notification settings section with test email.
 - **Project admin RBAC.** A new `project_admin` role (accepted by admin user create/update and
   import role validation) lets an ordinary account manage the API keys and read the quota, usage
   and allowed models of projects it is bound to. New admin-only endpoints
@@ -88,7 +105,7 @@ daily quota `quota_day` is unchanged and remains a token count.
 - **Self-service user access token.** New user-plane endpoints `GET /api/user/token` (returns
   `{"has_token": bool}`) and `POST /api/user/token` (issues a fresh `gk-…` token and invalidates
   the previous one, returning plaintext once) let each user manage their own access token.
-  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 140
+  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 144
   commands.
 - **Group admin RBAC.** A new `group_admin` role manages its bound groups and all descendant
   groups. New endpoints: `GET/PUT /admin/user-groups/{id}/admins` (system admin only) and
