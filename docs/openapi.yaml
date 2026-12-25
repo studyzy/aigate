@@ -3606,7 +3606,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/QuotaRequest'
         '400':
-          description: 申请 ID 非法（`invalid quota request id`）、请求体非法或备注超长（`note is too long`）
+          description: "申请 ID 非法（`invalid quota request id`）、请求体非法（`invalid json body: ...`）或备注超长（`note is too long`）"
           content:
             application/json:
               schema:
@@ -3666,7 +3666,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/QuotaRequest'
         '400':
-          description: 申请 ID 非法（`invalid quota request id`）、请求体非法或备注超长（`note is too long`）
+          description: "申请 ID 非法（`invalid quota request id`）、请求体非法（`invalid json body: ...`）或备注超长（`note is too long`）"
           content:
             application/json:
               schema:
@@ -5473,8 +5473,9 @@ paths:
         列出目标全部提额申请单，并返回目标当前业务月的可提额资格与平台结算币种。目标解析
         沿用 `GET /api/user/quota`：`project_admin` 用 `?project_id=` 指向已绑定项目，`admin`
         用 `?user_id=` 指向任意用户，缺省为调用者自己。`monthly_increase.limit` 为当前月度
-        规则上限加上本月已通过提额额度（`approved_amount`）；`requests[].status` 为读取时按
-        当前业务月派生的状态（跨月 pending 报告 `expired`）。
+        规则上限加上本月已通过提额额度（`approved_amount`）；无月度规则或规则不限时
+        `eligible=false`，此时 `unit` 为空串、`limit` 与 `approved_amount` 为 0。`requests[].status`
+        为读取时按当前业务月派生的状态（跨月 pending 报告 `expired`）。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -11300,7 +11301,8 @@ components:
       type: object
       description: |
         提额申请单的对外表示（管理面审批与用户面申请共用）。`target_type` 取目标行的 `type`
-        （`user` / `project`）；被引用的用户或分组已删除时名称回退为空串、ID 保留；
+        （`user` / `project`）；目标行已删除时 `target_type` 与 `target_name` 均为空串，
+        其它被引用的用户或分组已删除时名称回退为空串、ID 保留；
         `status` 为读取时按当前业务月派生的状态：跨月且仍为 `pending` 时报告 `expired`。
       properties:
         id:
@@ -11312,11 +11314,11 @@ components:
           description: 目标用户或项目行的 ID
         target_type:
           type: string
-          description: 目标类型（`user` / `project`）
+          description: 目标类型（`user` / `project`）；目标行已删除时为空串
           example: user
         target_name:
           type: string
-          description: 目标名称（项目时取项目名称）
+          description: 目标名称（项目时取项目名称）；目标行已删除时为空串
         requester_user_id:
           type: integer
           format: uint
@@ -11368,21 +11370,24 @@ components:
 
     MonthlyIncrease:
       type: object
-      description: 目标当前业务月的可提额资格。
+      description: |
+        目标当前业务月的可提额资格；`eligible=false` 时 `unit` 为空串、`limit` 与
+        `approved_amount` 为 0。
       properties:
         eligible:
           type: boolean
           description: 当前月度规则是否存在且可追加（无月度规则或不限时为 false）
         unit:
           type: string
-          enum: [token, cost]
+          enum: ["", token, cost]
+          description: 月度规则的计量单位；`eligible=false` 时为空串
         limit:
           type: integer
           description: 当前月度上限（基础规则上限 + 本月已通过提额额度）；`eligible=false` 时为 0
         approved_amount:
           type: integer
           format: int64
-          description: 本月已通过的提额额度合计
+          description: 本月已通过的提额额度合计；`eligible=false` 时为 0
       required: [eligible, unit, limit, approved_amount]
 
     QuotaRequestList:

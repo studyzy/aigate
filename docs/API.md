@@ -4549,7 +4549,7 @@ with `{"requests": [...], "platform_currency": "CNY"}`; `requests` is always an 
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | integer | Request id. |
-| `target_user_id` / `target_type` / `target_name` | integer / string / string | Target user or project row (`user` \| `project`); its name (the project name for projects). Deleted references keep their ID and report an empty name. |
+| `target_user_id` / `target_type` / `target_name` | integer / string / string | Target user or project row (`user` \| `project`); its name (the project name for projects). When the target row has been deleted, both `target_type` and `target_name` are `""` while the ID is kept; other deleted references report an empty name and keep their ID. |
 | `requester_user_id` / `requester_name` | integer / string | The member who submitted the request. |
 | `month` | string | Business month the request belongs to (`YYYY-MM`). |
 | `unit` | string | `token` or `cost`, recorded from the monthly rule at submission. |
@@ -4908,14 +4908,16 @@ GET responds with:
  "platform_currency": "CNY"}
 ```
 
-`requests` is always an array. `monthly_increase` describes the target's current business month:
+`requests` is always an array. `monthly_increase` describes the target's current business month
+and is always present; when `eligible` is `false` it reports `unit: ""`, `limit: 0` and
+`approved_amount: 0`:
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `eligible` | bool | Whether a monthly rule exists and is not unlimited (`false` when the target has no monthly rule or the rule limit is `-1`). |
-| `unit` | string | `token` or `cost` of the monthly rule. |
+| `unit` | string | `token` or `cost` of the monthly rule; `""` when `eligible=false`. |
 | `limit` | integer | Base monthly limit plus `approved_amount` (the current effective limit); `0` when not eligible. |
-| `approved_amount` | integer | Sum of the target's approved increases for this month and unit. |
+| `approved_amount` | integer | Sum of the target's approved increases for this month and unit; `0` when not eligible. |
 
 Creation body: `{"amount": 50, "reason": "Launch week traffic"}`.
 

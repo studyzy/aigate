@@ -4213,7 +4213,7 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `id` | integer | 申请单 ID。 |
-| `target_user_id` / `target_type` / `target_name` | integer / string / string | 目标用户行或项目行（`user` \| `project`）及其名称（项目取项目名称）；引用已删除时保留 ID、名称回退为空串。 |
+| `target_user_id` / `target_type` / `target_name` | integer / string / string | 目标用户行或项目行（`user` \| `project`）及其名称（项目取项目名称）；目标行已删除时 `target_type` 与 `target_name` 均为空串（ID 保留），其他被引用对象已删除时名称回退为空串并保留 ID。 |
 | `requester_user_id` / `requester_name` | integer / string | 提交申请的成员。 |
 | `month` | string | 所属业务月（`YYYY-MM`）。 |
 | `unit` | string | `token` 或 `cost`，取提交时的月度规则。 |
@@ -4572,14 +4572,15 @@ GET 响应示例：
  "platform_currency": "CNY"}
 ```
 
-`requests` 恒为数组。`monthly_increase` 描述目标当前业务月的资格：
+`requests` 恒为数组。`monthly_increase` 描述目标当前业务月的资格且始终存在；`eligible` 为 `false`
+时返回 `unit: ""`、`limit: 0`、`approved_amount: 0`：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `eligible` | bool | 月度规则是否存在且不为不限（无月度规则或规则为 `-1` 时为 `false`）。 |
-| `unit` | string | 月度规则的 `token` 或 `cost`。 |
+| `unit` | string | 月度规则的 `token` 或 `cost`；`eligible=false` 时为空串。 |
 | `limit` | integer | 基础月度上限加上 `approved_amount`（当前有效上限）；不可提额时为 `0`。 |
-| `approved_amount` | integer | 该目标本月同单位已通过的提额额度合计。 |
+| `approved_amount` | integer | 该目标本月同单位已通过的提额额度合计；不可提额时为 `0`。 |
 
 创建请求体：`{"amount": 50, "reason": "Launch week traffic"}`。
 
