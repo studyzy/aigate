@@ -4883,7 +4883,7 @@ resolved owner (the project id for a project workspace).
 
 ### 4.3 Usage queries
 
-`GET /api/user/usage/summary`, `GET /api/user/usage/logs`, and `GET /api/user/usage/by-model` mirror the admin endpoints but are row-level isolated: a `user`-, `group_admin`-, or `project_admin`-role token always sees its own usage regardless of any `user_id` filter. `GET /api/user/usage/dashboard` provides the personal dashboard breakdown with the same row-level isolation. An `admin` token may use `?user_id=` to select another user (it defaults to the caller).
+`GET /api/user/usage/summary` and `GET /api/user/usage/by-model` mirror the admin endpoints but are row-level isolated: a `user`-, `group_admin`-, or `project_admin`-role token always sees its own usage regardless of any `user_id` filter. `GET /api/user/usage/logs` keeps pagination and the same row-level isolation, but returns the service-model-safe view described below. `GET /api/user/usage/dashboard` provides the personal dashboard breakdown with the same row-level isolation. An `admin` token may use `?user_id=` to select another user (it defaults to the caller).
 
 `project_admin` tokens may add `?project_id=` to any of the four endpoints to see usage filtered
 to the bound project (any `user_id` filter is ignored); the other roles receive the

@@ -4529,9 +4529,10 @@ Org 档与组共享预算不在此视图内。
 
 ### 4.3 用量查询
 
-`GET /api/user/usage/summary`、`GET /api/user/usage/logs` 与
+`GET /api/user/usage/summary` 与
 `GET /api/user/usage/by-model` 与管理面对应端点同源，但行级隔离：`user` / `group_admin` / `project_admin` 角色 token
-无论带什么 `user_id` 过滤都只能看到自己的用量。`GET /api/user/usage/dashboard` 提供个人看板维度聚合，
+无论带什么 `user_id` 过滤都只能看到自己的用量。`GET /api/user/usage/logs` 保留分页与同样的行级隔离，
+但返回下方所述的服务端模型安全视图。`GET /api/user/usage/dashboard` 提供个人看板维度聚合，
 采用相同的行级隔离。`admin` token 可用 `?user_id=` 指定其他用户（缺省为本人）。
 
 `project_admin` token 可在上述四个端点附加 `?project_id=`，把用量限定到已绑定的项目（请求中的
