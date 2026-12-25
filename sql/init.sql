@@ -926,3 +926,17 @@ CREATE TABLE IF NOT EXISTS `notifications` (
     KEY `idx_notifications_user` (`user_id`, `created_at`),
     KEY `idx_notifications_created_at` (`created_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Observed raw User-Agent samples: one row per exact UA (byte-exact, case-sensitive).
+-- utf8mb4_bin on user_agent keeps dedup case-sensitive on MySQL; SQLite's unique index is BINARY.
+-- Model: internal/model/agent_ua_samples.go.
+CREATE TABLE IF NOT EXISTS `agent_ua_samples` (
+    `id`             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_agent`     VARCHAR(512) COLLATE utf8mb4_bin NOT NULL,
+    `request_count`  BIGINT          NOT NULL DEFAULT 0,
+    `first_seen_at`  DATETIME(3)     NOT NULL,
+    `last_seen_at`   DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_agent_ua_samples_user_agent` (`user_agent`),
+    KEY `idx_agent_ua_samples_last_seen_at` (`last_seen_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
