@@ -247,6 +247,20 @@ func TestE2E_BillingCostLoop(t *testing.T) {
 
 	t.Run("3. daily_usage_summaries agrees for the same dimension", func(t *testing.T) {
 		// 日聚合是 UpsertDailyUsage 的累加结果；密钥是本次新建的，所以它的行只有上面这一笔。
+		// 明细先于日聚合异步落库，这里等日聚合行出现后再断言金额。
+		waitFor(t, "daily_usage_summaries row for the billed request", usagePollTimeout, func() error {
+			var rowsCount int
+			if err := db.QueryRow(
+				`SELECT COUNT(*) FROM daily_usage_summaries WHERE api_key_id = ? AND provider_model_id = ?`,
+				costQuotaKeyID, costModelID,
+			).Scan(&rowsCount); err != nil {
+				return err
+			}
+			if rowsCount != 1 {
+				return fmt.Errorf("currently %d rows for this key/model, want 1", rowsCount)
+			}
+			return nil
+		})
 		var (
 			vendor    int64
 			platform  int64
