@@ -2848,7 +2848,7 @@ Partial update.
 | `global_max_parallel_requests` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_max_parallel_requests must be >= 0`. |
 | `user_key_limit` | integer | Must be `>= 0`; `0` means unlimited. |
 | `platform_currency` | string | Must be a 3-letter ISO 4217 code; an empty string is rejected (there is no "unset" settlement currency). Case-insensitive, stored upper case. Changing it only affects requests accounted afterwards. |
-| `smtp_host` | string | `""` disables email. Must not contain whitespace or control characters. |
+| `smtp_host` | string | `""` disables email. Surrounding whitespace is trimmed before validation; internal whitespace or control characters are rejected. |
 | `smtp_port` | integer | Required and in 1..65535 when `smtp_host` is non-empty. |
 | `smtp_username` | string | When `smtp_host` is non-empty and this is non-empty, a saved or submitted password is required; otherwise `400 smtp password is required when smtp_username is set`. With an empty `smtp_host` the username is stored without that check. |
 | `smtp_password` | string | **Write-only**: when present and non-empty it replaces the saved password (encrypted at rest); omitted or empty keeps the current one (there is no way to clear it with an empty value). Plaintext max 256 bytes (`400 smtp_password must be at most 256 bytes`). |
@@ -2895,7 +2895,7 @@ Request body:
 | Status | Condition |
 |--------|-----------|
 | 200 | Sent: `{"ok": true}`. |
-| 400 | `to` cannot be parsed (`invalid email address`); SMTP is unconfigured or incomplete (`smtp is not configured`). |
+| 400 | Malformed JSON (`invalid json body: ...`); `to` cannot be parsed (`invalid email address`); SMTP is unconfigured or incomplete (`smtp is not configured`). |
 | 401 | Not authenticated. |
 | 403 | Insufficient role, or cookie-authenticated call without `X-CSRF-Token` (`invalid csrf token`). |
 | 500 | Database error. |
@@ -4896,7 +4896,7 @@ Notification object:
 Query parameters: `status` — `all` (default) or `unread`; any other value returns
 `400 invalid status`. Pagination follows the shared contract: `page` (default 1) and `page_size`
 (default 50, capped at 500); invalid values return `400`. Results are ordered newest first
-(`id` descending). `total` counts the rows matching `status`, while `unread_count` is always the
+(`created_at` descending, then `id` descending). `total` counts the rows matching `status`, while `unread_count` is always the
 caller's total unread count regardless of `status` (used for the page and the header badge).
 `notifications` is `[]` (never `null`) when empty. `400`, `401`, `500`.
 

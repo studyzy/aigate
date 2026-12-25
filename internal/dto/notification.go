@@ -44,13 +44,18 @@ type NotificationListResponse struct {
 
 // ToNotificationResponse 把通知行组装成对外表示。
 func ToNotificationResponse(n model.Notification) NotificationResponse {
+	var readAt *time.Time
+	if n.ReadAt != nil {
+		t := n.ReadAt.UTC()
+		readAt = &t
+	}
 	return NotificationResponse{
 		ID:        n.ID,
 		Type:      n.Type,
 		Title:     n.Title,
 		Body:      n.Body,
 		Link:      n.Link,
-		ReadAt:    n.ReadAt,
-		CreatedAt: n.CreatedAt,
+		ReadAt:    readAt,
+		CreatedAt: n.CreatedAt.UTC(),
 	}
 }

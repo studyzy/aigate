@@ -129,8 +129,12 @@ func (s *Store) MarkNotificationRead(ctx context.Context, userID, id uint, now t
 		Update("read_at", now).Error; err != nil {
 		return nil, fmt.Errorf("mark notification read: %w", err)
 	}
-	n.ReadAt = &now
-	return &n, nil
+	// 并发标记时条件更新可能影响 0 行：始终回读最新行，保证返回的 read_at/updated_at 与库一致。
+	var fresh Notification
+	if err := s.db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).First(&fresh).Error; err != nil {
+		return nil, err
+	}
+	return &fresh, nil
 }
 
 // MarkAllNotificationsRead 把某用户的全部未读通知标记为已读，返回受影响行数。

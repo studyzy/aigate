@@ -2704,7 +2704,7 @@ SMTP 字段默认 `smtp_security = "starttls"`，其余为空/`0`（因此 `smtp
 | `global_max_parallel_requests` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_max_parallel_requests must be >= 0`。 |
 | `user_key_limit` | integer | 必须 `>= 0`；`0` 表示不限。 |
 | `platform_currency` | string | 必须是 ISO 4217 三位字母；空串被拒绝（结算币种没有「未配置」态）。大小写不敏感，落库为大写。改动只影响此后记账的请求。 |
-| `smtp_host` | string | `""` 表示停用邮件通道；不得含空白或控制字符。 |
+| `smtp_host` | string | `""` 表示停用邮件通道；保存时先去首尾空白，内部含空白或控制字符则拒绝。 |
 | `smtp_port` | integer | `smtp_host` 非空时必填且在 1..65535。 |
 | `smtp_username` | string | `smtp_host` 非空时，非空用户名必须有已保存或本次设置的密码，否则 `400 smtp password is required when smtp_username is set`；`smtp_host` 为空时不校验该项。 |
 | `smtp_password` | string | **只写**：出现且非空时更新密码（落库加密）；省略或空串保持原密码（不能用空值清除）。明文最长 256 字节（`400 smtp_password must be at most 256 bytes`）。 |
@@ -2748,7 +2748,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已发送：`{"ok": true}`。 |
-| 400 | `to` 无法解析（`invalid email address`）；SMTP 未配置或不完整（`smtp is not configured`）。 |
+| 400 | JSON 非法（`invalid json body: ...`）；`to` 无法解析（`invalid email address`）；SMTP 未配置或不完整（`smtp is not configured`）。 |
 | 401 | 未认证。 |
 | 403 | 角色不足，或 Cookie 会话认证调用缺少 `X-CSRF-Token`（`invalid csrf token`）。 |
 | 500 | 数据库错误。 |
@@ -4561,7 +4561,7 @@ IP（60 次/分钟）与 IP + 登录标识（10 次/分钟）限流，超限返�
 
 查询参数：`status` —— `all`（默认）或 `unread`；其他值返回 `400 invalid status`。分页沿用
 统一约定：`page`（默认 1）与 `page_size`（默认 50，上限 500），非法值返回 `400`。结果按
-`id` 倒序（新在前）。`total` 按 `status` 过滤后计数，`unread_count` 始终为本人未读总数
+`created_at` 倒序、`id` 倒序（新在前）。`total` 按 `status` 过滤后计数，`unread_count` 始终为本人未读总数
 （与 `status` 无关，供页面与角标使用）。空列表时 `notifications` 为 `[]`（非 `null`）。
 `400`、`401`、`500`。
 

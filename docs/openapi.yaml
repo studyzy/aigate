@@ -4235,7 +4235,8 @@ paths:
       summary: 发送测试邮件
       description: |
         用当前已保存的 SMTP 配置同步发送一封测试邮件（标题 `[AIGate] 测试邮件`，超时 10 秒），
-        不写 `notifications` 表、不发 webhook、不改库。`to` 必须可被 `net/mail.ParseAddress`
+        不写 `notifications` 表、不发 webhook、不改库。请求体 JSON 非法 → 400 `invalid json body: ...`；
+        `to` 必须可被 `net/mail.ParseAddress`
         解析，否则 400 `invalid email address`；SMTP 未配置或不完整 → 400 `smtp is not configured`；
         发送失败 → 502 `failed to send test email`（详细错误只记服务端日志）。系统 admin 可用。
       security:
@@ -5677,7 +5678,7 @@ paths:
       tags: [user]
       summary: 列出本人通知
       description: |
-        只返回当前用户的通知（按 `id` 倒序，新在前）。`status` 缺省 `all`，仅接受 `all`/`unread`，
+        只返回当前用户的通知（按 `created_at` 倒序，再按 `id` 倒序，新在前）。`status` 缺省 `all`，仅接受 `all`/`unread`，
         其他值 400 `invalid status`；`total` 按 `status` 过滤，`unread_count` 始终为本人未读总数。
         分页沿用 `page` / `page_size`（缺省 1 / 50，`page_size` 上限 500；非法值 400）。
         调用者始终以认证身份生效，不接受 `user_id` / `project_id` 查询参数；响应不回显 `email_status` /
@@ -9458,7 +9459,7 @@ components:
             非空即必须合法，不支持用空串清除（清除会静默丢掉全部折算口径）。
         smtp_host:
           type: string
-          description: 空串表示停用邮件通道；不得含空白/控制字符
+          description: 空串表示停用邮件通道；保存时先去首尾空白，内部含空白/控制字符则拒绝
         smtp_port:
           type: integer
           description: '`smtp_host` 非空时必须在 1..65535'

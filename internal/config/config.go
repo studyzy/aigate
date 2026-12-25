@@ -30,14 +30,13 @@ import (
 )
 
 // maxRetentionDays 是「按天计的保留期」配置项的统一上界（100 年）：
-// -webhook-delivery-retention-days、-response-retention-days 与
-// -mcp-call-retention-days、-agent-call-retention-days、-guardrail-run-retention-days 与
-// -notification-retention-days 共用。
+// -webhook-delivery-retention-days、-response-retention-days、-mcp-call-retention-days、
+// -agent-call-retention-days、-guardrail-run-retention-days 与 -notification-retention-days 共用。
 //
 // 取它的理由不是业务上限，而是挡住 time.Duration 溢出：装配层统一用
 // time.Duration(days) * 24 * time.Hour 换算，超过 ~106751 天就溢出成负数，
 // 而负的保留期会被清理循环当成「≤0 = 永不清理」——一次写错的配置就静默关掉了数据清理，
-// 且没有任何报错。三个配置项是同一类缺陷，共用同一个上界与同一条校验。
+// 且没有任何报错。各保留期配置项是同一类缺陷，共用同一个上界与同一条校验。
 const maxRetentionDays = 36500
 
 // maxRequestBodyMB 是 -max-request-body-mb 的上界（MiB）。
