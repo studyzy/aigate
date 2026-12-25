@@ -338,6 +338,22 @@ describe("ProvidersPage", () => {
     expect(within(providerRow).getByText("cred-one, cred-two").getAttribute("title")).toBe("cred-one, cred-two");
   });
 
+  it("shows brand logos for known providers and initials for unknown ones", async () => {
+    installApi([
+      row({ id: 10, provider: "openai", credential_id: 1 }),
+      row({ id: 11, provider: "groq", model_id: "llama-3", credential_id: 1 }),
+      row({ id: 12, provider: "my-upstream", model_id: "custom", credential_id: 1 }),
+    ]);
+    renderPage();
+    const openaiRow = await screen.findByTestId("provider-row-openai");
+    expect(openaiRow.querySelector('[data-provider-logo="openai"]')).not.toBeNull();
+    const groqRow = screen.getByTestId("provider-row-groq");
+    expect(groqRow.querySelector('[data-provider-logo="groq"]')).not.toBeNull();
+    const customRow = screen.getByTestId("provider-row-my-upstream");
+    expect(customRow.querySelector("[data-provider-logo]")).toBeNull();
+    expect(within(customRow).getByText("MY")).toBeTruthy();
+  });
+
   it("shows the model type column with modes of every variant in the group", async () => {
     installApi([
       row({ id: 10, credential_id: 1, mode: "chat" }),
