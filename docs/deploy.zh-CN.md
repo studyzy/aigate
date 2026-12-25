@@ -584,3 +584,15 @@ mysql -u... -p dbname < sql/20261224-group-admin-rbac.sql # user_group_admins �
 这是刻意的）；`CREATE TABLE IF NOT EXISTS` 部分可安全重复执行。存量行的新增文本列按类型
 隐式默认值填充为空串，整型上限列填充为 `0`。SQLite 由 AutoMigrate 在启动时补齐列与表，
 旧二进制会忽略它们。
+
+### 项目管理员 RBAC schema 升级（仅 MySQL）
+
+项目管理员 RBAC 新增 `user_project_admins` 表（每行一条项目管理员绑定）。**MySQL 升级前
+请先执行 `sql/20261225-project-admin-rbac.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261225-project-admin-rbac.sql # user_project_admins 表
+```
+
+脚本仅包含 `CREATE TABLE IF NOT EXISTS`，可安全重复执行；不会改写存量行。SQLite 由
+AutoMigrate 在启动时补齐该表，旧二进制会忽略它。

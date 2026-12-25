@@ -165,8 +165,15 @@ function ProjectAdminsDialog({
     queryFn: () => api<{ admins: GroupAdmin[] }>("/admin/projects/" + project.id + "/admins"),
   });
   const [selection, setSelection] = useState<number[] | null>(null);
-  const candidates = users.filter((u) => u.role === "project_admin");
-  const selected = selection ?? (admins.data?.admins ?? []).map((a) => a.id);
+  const boundAdmins = admins.data?.admins ?? [];
+  // 候选（当前角色为 project_admin）+ 已绑定但角色已变更的账号：
+  // 后者仍渲染为可取消勾选的行并显示当前角色，否则其 id 会留在 selected 中却没有复选框可移除，
+  // 导致 PUT 始终被后端（要求 role=project_admin）拒绝。
+  const candidates: GroupAdmin[] = users
+    .filter((u) => u.role === "project_admin")
+    .map((u) => ({ id: u.id, username: u.username, role: u.role }));
+  const rows = [...candidates, ...boundAdmins.filter((a) => !candidates.some((u) => u.id === a.id))];
+  const selected = selection ?? boundAdmins.map((a) => a.id);
   const toggle = (id: number) =>
     setSelection(selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id]);
   const save = useApiMutation(
@@ -203,10 +210,10 @@ function ProjectAdminsDialog({
           <p role="alert" className="text-sm text-red-600">
             {admins.error.message}
           </p>
-        ) : candidates.length === 0 ? (
+        ) : rows.length === 0 ? (
           <p className="text-xs text-slate-500">{t("project.adminsEmpty")}</p>
         ) : (
-          candidates.map((u) => (
+          rows.map((u) => (
             <label key={u.id} className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -215,6 +222,7 @@ function ProjectAdminsDialog({
                 onChange={() => toggle(u.id)}
               />
               <span>{u.username}</span>
+              {u.role !== "project_admin" ? <Badge>{u.role}</Badge> : null}
             </label>
           ))
         )}

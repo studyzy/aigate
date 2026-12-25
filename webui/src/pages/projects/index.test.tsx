@@ -43,6 +43,10 @@ const users = [
   { id: 13, username: "regular", role: "user", group_id: 0, enabled: true },
 ];
 const projectAdmins = [{ id: 11, username: "pat", role: "project_admin" }];
+// 可在单个用例中替换，用于覆盖已绑定但角色已变更的账号。
+const apiState = vi.hoisted(() => ({
+  projectAdmins: [{ id: 11, username: "pat", role: "project_admin" }],
+}));
 
 vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string, init?: RequestInit) => {
@@ -52,8 +56,8 @@ vi.mock("@/lib/api", () => ({
     if (path === "/admin/service-models") return Promise.resolve({ service_models: serviceModels });
     if (path === "/admin/users") return Promise.resolve({ users });
     if (path === "/admin/projects/7/admins") {
-      if (init?.method === "PUT") return Promise.resolve({ admins: projectAdmins });
-      return Promise.resolve({ admins: projectAdmins });
+      if (init?.method === "PUT") return Promise.resolve({ admins: apiState.projectAdmins });
+      return Promise.resolve({ admins: apiState.projectAdmins });
     }
     return Promise.resolve({});
   }),
@@ -90,6 +94,7 @@ describe("ProjectsPage", () => {
   beforeEach(() => {
     setLang("en");
     vi.mocked(api).mockClear();
+    apiState.projectAdmins = projectAdmins;
   });
 
   it("renders project name, group, key count and limits", async () => {
@@ -221,5 +226,36 @@ describe("ProjectsPage", () => {
     const row = await findProjectRow();
     expect(within(row).queryByRole("button", { name: "Admins" })).toBeNull();
     expect(vi.mocked(api).mock.calls.some(([path]) => path === "/admin/users")).toBe(false);
+  });
+
+  it("lets admins remove a bound admin demoted out of role project_admin", async () => {
+    apiState.projectAdmins = [
+      { id: 11, username: "pat", role: "project_admin" },
+      { id: 13, username: "regular", role: "user" },
+    ];
+    renderPage();
+    const row = await findProjectRow();
+    fireEvent.click(within(row).getByRole("button", { name: "Admins" }));
+    const dialog = await screen.findByRole("dialog", { name: "Project admins · proj-a" });
+
+    const regular = await within(dialog).findByLabelText("regular");
+    expect((regular as HTMLInputElement).checked).toBe(true);
+    expect(within(dialog).getByText("user")).toBeTruthy();
+    fireEvent.click(regular);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(
+        vi.mocked(api).mock.calls.some(
+          ([path, init]) => path === "/admin/projects/7/admins" && init?.method === "PUT",
+        ),
+      ).toBe(true);
+    });
+    const call = vi
+      .mocked(api)
+      .mock.calls.find(
+        ([path, init]) => path === "/admin/projects/7/admins" && init?.method === "PUT",
+      );
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ user_ids: [11] });
   });
 });

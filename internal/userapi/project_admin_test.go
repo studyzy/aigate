@@ -56,7 +56,7 @@ type projectListResp struct {
 }
 
 type projectModelsResp struct {
-	ServiceModels []task4ModelOption `json:"service_models"`
+	ServiceModels []task4ModelOption `json:"service_models"` // renamed:asserts-absence
 }
 
 // ---------------------------------------------------------------------------
@@ -518,4 +518,86 @@ func TestProjectTarget_ResolutionStoreFailureIs500(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestProjectAdmin_AuthorizationBoundaries 覆盖项目管理员的安全边界：
+// 绑定项目 A 的管理员访问项目 B 或他人的 Key 一律 404；admin/group_admin 带 project_id 一律 403；
+// 非 project_admin 的 GET /api/user/projects 一律返回空数组。
+func TestProjectAdmin_AuthorizationBoundaries(t *testing.T) {
+	srv, store := newTestServer(t)
+	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
+	_, groupAdminToken := seedUser(t, store, "lead", model.RoleGroupAdmin, 0, true)
+	pmID, pmToken := seedUser(t, store, "pm", model.RoleProjectAdmin, 0, true)
+	m1 := seedServiceModelViaAPI(t, srv, adminToken, "boundary-m1")
+	projectA := seedProject(t, store, "proj-a", 0, m1)
+	projectB := seedProject(t, store, "proj-b", 0, m1)
+	otherID, _ := seedUser(t, store, "other", model.RoleUser, 0, true)
+	bindProjectAdmins(t, store, projectA, pmID)
+
+	keyB := seedAdminKeyForUser(t, srv, adminToken, projectB, m1)
+	keyOther := seedAdminKeyForUser(t, srv, adminToken, otherID, m1)
+
+	t.Run("bound admin gets 404 for foreign keys", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			keyID uint
+		}{
+			{name: "project B key", keyID: keyB.ID},
+			{name: "other user key", keyID: keyOther.ID},
+		} {
+			base := "/api/user/keys/" + itoa(tc.keyID)
+			for _, req := range []struct {
+				method string
+				path   string
+				body   any
+			}{
+				{http.MethodGet, base + "?project_id=" + itoa(projectA), nil},
+				{http.MethodPut, base + "?project_id=" + itoa(projectA), map[string]any{"name": "stolen"}},
+				{http.MethodPost, base + "/rotate?project_id=" + itoa(projectA), nil},
+				{http.MethodGet, base + "/usage?project_id=" + itoa(projectA), nil},
+			} {
+				status, body := doRequest(t, srv, req.method, req.path, pmToken, req.body)
+				if status != http.StatusNotFound {
+					t.Errorf("%s %s %s: want 404, got %d, response: %s", tc.name, req.method, req.path, status, body)
+				}
+			}
+		}
+	})
+
+	t.Run("admin and group admin with project_id are 403", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			token string
+		}{
+			{name: "admin", token: adminToken},
+			{name: "group_admin", token: groupAdminToken},
+		} {
+			for _, path := range []string{
+				"/api/user/keys?project_id=" + itoa(projectA),
+				"/api/user/quota?project_id=" + itoa(projectA),
+				"/api/user/models?project_id=" + itoa(projectA),
+			} {
+				status, body := doRequest(t, srv, http.MethodGet, path, tc.token, nil)
+				if status != http.StatusForbidden {
+					t.Fatalf("%s %s: want 403, got %d, response: %s", tc.name, path, status, body)
+				}
+			}
+		}
+	})
+
+	t.Run("non project_admin gets empty projects array", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			token string
+		}{
+			{name: "admin", token: adminToken},
+			{name: "group_admin", token: groupAdminToken},
+		} {
+			status, body := doRequest(t, srv, http.MethodGet, "/api/user/projects", tc.token, nil)
+			assertStatus(t, status, http.StatusOK, body)
+			if !strings.Contains(string(body), `"projects":[]`) {
+				t.Fatalf("%s: body = %s, want empty projects array", tc.name, body)
+			}
+		}
+	})
 }
