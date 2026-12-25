@@ -164,50 +164,59 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			return
 		}
 		// SMTP 配置按「当前配置 + 本次字段」构造候选态整体校验，校验失败不落库。
-		curCfg, err := store.GetSMTPSettings(r.Context())
-		if err != nil {
-			writeInternalError(w, err)
-			return
-		}
-		candidate := *curCfg
-		if req.SMTPHost != nil {
-			host := strings.TrimSpace(*req.SMTPHost)
-			candidate.Host = host
-			fields["smtp_host"] = host
-		}
-		if req.SMTPPort != nil {
-			candidate.Port = *req.SMTPPort
-			fields["smtp_port"] = *req.SMTPPort
-		}
-		if req.SMTPUsername != nil {
-			username := strings.TrimSpace(*req.SMTPUsername)
-			candidate.Username = username
-			fields["smtp_username"] = username
-		}
-		if req.SMTPFrom != nil {
-			from := strings.TrimSpace(*req.SMTPFrom)
-			candidate.From = from
-			fields["smtp_from"] = from
-		}
-		if req.SMTPSecurity != nil {
-			security := strings.TrimSpace(*req.SMTPSecurity)
-			candidate.Security = security
-			fields["smtp_security"] = security
-		}
-		if req.PublicBaseURL != nil {
-			baseURL := strings.TrimRight(strings.TrimSpace(*req.PublicBaseURL), "/")
-			candidate.PublicBaseURL = baseURL
-			fields["public_base_url"] = baseURL
-		}
+		// 仅在本次请求涉及 SMTP 字段时才校验：无关字段更新不得读取或解密已保存密码，
+		// 否则主密钥不匹配/旧密码密文损坏会让设置更新都失败。
+		// 候选态从原始设置行构造，已保存密码只按「是否存在」参与校验、不解密。
+		smtpSubmitted := req.SMTPHost != nil || req.SMTPPort != nil || req.SMTPUsername != nil ||
+			req.SMTPPassword != nil || req.SMTPFrom != nil || req.SMTPSecurity != nil || req.PublicBaseURL != nil
 		// 密码只在非空时更新；空串/省略保持原明文，避免误清空。
 		newPassword := ""
 		if req.SMTPPassword != nil && *req.SMTPPassword != "" {
 			newPassword = *req.SMTPPassword
-			candidate.Password = newPassword
 		}
-		if err := notify.ValidateSMTPSettings(&candidate); err != nil {
-			httpx.WriteError(w, http.StatusBadRequest, err.Error())
-			return
+		if smtpSubmitted {
+			candidate := model.SMTPSettings{
+				Host:          before.SMTPHost,
+				Port:          before.SMTPPort,
+				Username:      before.SMTPUsername,
+				Password:      newPassword,
+				From:          before.SMTPFrom,
+				Security:      before.SMTPSecurity,
+				PublicBaseURL: before.PublicBaseURL,
+			}
+			if req.SMTPHost != nil {
+				host := strings.TrimSpace(*req.SMTPHost)
+				candidate.Host = host
+				fields["smtp_host"] = host
+			}
+			if req.SMTPPort != nil {
+				candidate.Port = *req.SMTPPort
+				fields["smtp_port"] = *req.SMTPPort
+			}
+			if req.SMTPUsername != nil {
+				username := strings.TrimSpace(*req.SMTPUsername)
+				candidate.Username = username
+				fields["smtp_username"] = username
+			}
+			if req.SMTPFrom != nil {
+				from := strings.TrimSpace(*req.SMTPFrom)
+				candidate.From = from
+				fields["smtp_from"] = from
+			}
+			if req.SMTPSecurity != nil {
+				security := strings.TrimSpace(*req.SMTPSecurity)
+				candidate.Security = security
+				fields["smtp_security"] = security
+			}
+			if req.PublicBaseURL != nil {
+				baseURL := strings.TrimRight(strings.TrimSpace(*req.PublicBaseURL), "/")
+				candidate.PublicBaseURL = baseURL
+				fields["public_base_url"] = baseURL
+			}
+			if err := notify.ValidateSMTPSettingsCandidate(&candidate, newPassword != "" || before.SMTPPassword != ""); err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 		}
 		if newPassword != "" {
 			sealed, err := crypto.Seal(newPassword)

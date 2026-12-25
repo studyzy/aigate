@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -443,5 +444,131 @@ func TestTestEmailEndpoint(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/settings/test-email", groupToken,
 			map[string]any{"to": "x@example.com"})
 		assertStatus(t, status, http.StatusForbidden, body)
+	})
+}
+
+// setupSMTPWithCorruptPassword 写入一套合法 SMTP 配置，再把已存密码密文替换为无法解密的值，
+// 模拟主密钥不匹配或备份恢复到错误密钥的场景。
+func setupSMTPWithCorruptPassword(t *testing.T, srv *httptest.Server, store *model.Store, token string) {
+	t.Helper()
+	status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+		"smtp_host":     "localhost",
+		"smtp_port":     2525,
+		"smtp_username": "u",
+		"smtp_password": "p",
+		"smtp_from":     "a@example.com",
+		"smtp_security": "none",
+	})
+	assertStatus(t, status, http.StatusOK, body)
+	if _, err := store.UpdateSettings(context.Background(), map[string]any{"smtp_password": "enc:v1:corrupted"}); err != nil {
+		t.Fatalf("corrupt smtp_password: %v", err)
+	}
+}
+
+// TestSettingsUpdateDecoupledFromSMTPState 校验 SMTP 密码无法解密或已存 SMTP 配置非法时，
+// 无关设置字段仍可更新；只有提交 SMTP 字段才校验配置，且无需解密旧密码即可写入新密码。
+func TestSettingsUpdateDecoupledFromSMTPState(t *testing.T) {
+	withTestMasterKey(t, testMasterKey)
+	ctx := context.Background()
+
+	t.Run("unrelated update ignores corrupt saved password", func(t *testing.T) {
+		srv, store, token := newAdminServer(t)
+		setupSMTPWithCorruptPassword(t, srv, store, token)
+
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+			"user_key_limit": 5,
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[settingsUserKeyResp](t, body)
+		if got.UserKeyLimit != 5 {
+			t.Errorf("user_key_limit = %d, want 5", got.UserKeyLimit)
+		}
+		if !got.SMTPPasswordSet || got.SMTPHost != "localhost" {
+			t.Errorf("SMTP fields must be preserved, got %+v", got.settingsResp)
+		}
+
+		status, body = doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+			"global_rpm_limit": 10,
+		})
+		assertStatus(t, status, http.StatusOK, body)
+
+		st, err := store.GetSettings(ctx)
+		if err != nil {
+			t.Fatalf("GetSettings: %v", err)
+		}
+		if st.SMTPPassword != "enc:v1:corrupted" {
+			t.Errorf("unrelated update must not rewrite smtp_password, got %q", st.SMTPPassword)
+		}
+	})
+
+	t.Run("unrelated update ignores invalid saved smtp config", func(t *testing.T) {
+		srv, store, token := newAdminServer(t)
+		if _, err := store.GetSettings(ctx); err != nil {
+			t.Fatalf("GetSettings: %v", err)
+		}
+		if _, err := store.UpdateSettings(ctx, map[string]any{
+			"smtp_host":     "bad host",
+			"smtp_port":     0,
+			"smtp_security": "starttls",
+		}); err != nil {
+			t.Fatalf("seed invalid smtp config: %v", err)
+		}
+
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+			"user_key_limit": 7,
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[settingsUserKeyResp](t, body)
+		if got.UserKeyLimit != 7 {
+			t.Errorf("user_key_limit = %d, want 7", got.UserKeyLimit)
+		}
+	})
+
+	t.Run("new password overrides corrupt saved password", func(t *testing.T) {
+		srv, store, token := newAdminServer(t)
+		setupSMTPWithCorruptPassword(t, srv, store, token)
+		if _, err := store.GetSMTPSettings(ctx); err == nil {
+			t.Fatal("GetSMTPSettings with corrupt password succeeded, want decrypt error")
+		}
+
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+			"smtp_password": "new",
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		cfg, err := store.GetSMTPSettings(ctx)
+		if err != nil {
+			t.Fatalf("GetSMTPSettings after password update: %v", err)
+		}
+		if cfg.Password != "new" {
+			t.Errorf("password after update = %q, want new", cfg.Password)
+		}
+		st, err := store.GetSettings(ctx)
+		if err != nil {
+			t.Fatalf("GetSettings: %v", err)
+		}
+		if !strings.HasPrefix(st.SMTPPassword, "enc:v1:") {
+			t.Errorf("stored smtp_password want enc:v1: ciphertext, got %q", st.SMTPPassword)
+		}
+	})
+
+	t.Run("smtp field update treats corrupt saved password as present", func(t *testing.T) {
+		srv, store, token := newAdminServer(t)
+		setupSMTPWithCorruptPassword(t, srv, store, token)
+
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+			"smtp_host": "localhost",
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[settingsResp](t, body)
+		if !got.SMTPPasswordSet {
+			t.Errorf("smtp_password_set want true, got false")
+		}
+		st, err := store.GetSettings(ctx)
+		if err != nil {
+			t.Fatalf("GetSettings: %v", err)
+		}
+		if st.SMTPPassword != "enc:v1:corrupted" {
+			t.Errorf("smtp_host update must keep stored password, got %q", st.SMTPPassword)
+		}
 	})
 }
