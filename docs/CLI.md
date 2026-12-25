@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **135** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **138** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **135** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **138** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -86,7 +86,7 @@ aigatectl self keys --help             # subgroup: list/get/create/update/delete
 more action token, so those command names have three tokens (e.g. `self usage summary`,
 `self keys list`).
 
-## 3. Command reference (135 commands)
+## 3. Command reference (138 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -231,11 +231,14 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 133 | `group-admins get` | `GET /admin/user-groups/{id}/admins` → GET `/admin/user-groups/{id}/admins` | `aigatectl group-admins get --id 1` |
 | 134 | `group-admins set` | `PUT /admin/user-groups/{id}/admins` → PUT `/admin/user-groups/{id}/admins` | `aigatectl group-admins set --id 1 --data '{"user_ids":[2,3]}'` |
 | 135 | `usage budgets` | `GET /admin/usage/budgets` → GET `/admin/usage/budgets` | `aigatectl usage budgets` |
+| 136 | `project-admins get` | `GET /admin/projects/{id}/admins` → GET `/admin/projects/{id}/admins` | `aigatectl project-admins get --id 1` |
+| 137 | `project-admins set` | `PUT /admin/projects/{id}/admins` → PUT `/admin/projects/{id}/admins` | `aigatectl project-admins set --id 1 --data '{"user_ids":[2,3]}'` |
+| 138 | `self projects` | `GET /api/user/projects` → GET `/api/user/projects` | `aigatectl self projects` |
 
 `health` and `metrics` are single-token commands (`aigatectl health`, `aigatectl metrics`);
 `health` needs no credentials while `metrics` uses the admin token. Every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 135 HTTP commands.
+local commands `version` and `--help` are not counted among these 138 HTTP commands.
 
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
@@ -246,7 +249,7 @@ segments), and `--sub-id` is the trailing integer path parameter (e.g. `target_i
 
 ## 4. Query flags
 
-Only the following 26 commands accept query flags; parameters not declared in the contract
+Only the following 27 commands accept query flags; parameters not declared in the contract
 are never exposed. Flag names use hyphens and are converted to underscores when sent
 (e.g. `--group-by` → `group_by`); values are passed through without business validation.
 
@@ -260,17 +263,18 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` | `--page`, `--page-size` |
 | `calendar list` | `GET /admin/billing-calendar` | `--year` |
 | `rates list` | `GET /admin/currency-rates` | `--from`, `--to` |
-| `self quota` | `GET /api/user/quota` | `--user-id` |
-| `self usage by-model` | `GET /api/user/usage/by-model` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
-| `self usage logs` | `GET /api/user/usage/logs` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
-| `self usage summary` | `GET /api/user/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
-| `self keys list` | `GET /api/user/keys` | `--user-id` |
-| `self keys get` | `GET /api/user/keys/{id}` | `--user-id` |
-| `self keys create` | `POST /api/user/keys` | `--user-id` |
-| `self keys update` | `PUT /api/user/keys/{id}` | `--user-id` |
-| `self keys delete` | `DELETE /api/user/keys/{id}` | `--user-id` |
-| `self keys rotate` | `POST /api/user/keys/{id}/rotate` | `--user-id` |
-| `self keys usage` | `GET /api/user/keys/{id}/usage` | `--start`, `--end`, `--user-id` |
+| `self quota` | `GET /api/user/quota` | `--user-id`, `--project-id` |
+| `self models` | `GET /api/user/models` | `--project-id` |
+| `self usage by-model` | `GET /api/user/usage/by-model` | `--start`, `--end`, `--user-id`, `--project-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
+| `self usage logs` | `GET /api/user/usage/logs` | `--start`, `--end`, `--user-id`, `--project-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
+| `self usage summary` | `GET /api/user/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--project-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
+| `self keys list` | `GET /api/user/keys` | `--user-id`, `--project-id` |
+| `self keys get` | `GET /api/user/keys/{id}` | `--user-id`, `--project-id` |
+| `self keys create` | `POST /api/user/keys` | `--user-id`, `--project-id` |
+| `self keys update` | `PUT /api/user/keys/{id}` | `--user-id`, `--project-id` |
+| `self keys delete` | `DELETE /api/user/keys/{id}` | `--user-id`, `--project-id` |
+| `self keys rotate` | `POST /api/user/keys/{id}/rotate` | `--user-id`, `--project-id` |
+| `self keys usage` | `GET /api/user/keys/{id}/usage` | `--start`, `--end`, `--user-id`, `--project-id` |
 | `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--provider-model-id`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
 | `audit-logs list` | `GET /admin/audit-logs` | `--actor-id`, `--action`, `--resource-type`, `--resource-id`, `--start`, `--end`, `--page`, `--page-size` |
 | `mcp list` | `GET /admin/mcp/servers` | `--enabled`, `--keyword` |
@@ -302,9 +306,13 @@ Key points:
 - `--year` (a 4-digit year; omitted means the current business year) appears only on
   `calendar list`; `--from` / `--to` (ISO 4217 codes) appear only on `rates list` and are
   required by the server — omitting one is reported by the gateway as a 400.
-- Every `self keys *` command accepts `--user-id`; `self keys usage` accepts only
-  `--start` / `--end` / `--user-id` in addition, and does not expose `--group-id`,
-  `--api-key-id`, `--provider-model-id`, or `--service-model-id`.
+- Every `self keys *` command accepts `--user-id` and `--project-id`; `self keys usage`
+  accepts only `--start` / `--end` / `--user-id` / `--project-id` in addition, and does not
+  expose `--group-id`, `--api-key-id`, `--provider-model-id`, or `--service-model-id`.
+- `--project-id` (converted to `project_id`) appears on `self quota`, `self models`, every
+  `self usage *` command and every `self keys *` command; it selects a project workspace and
+  is honoured only for `project_admin` tokens bound to that project. `self projects` lists
+  those bindings and returns an empty list for every other token.
 - All other commands accept no query flags; their argv may be empty or hold only the
   command's own arguments.
 
@@ -376,6 +384,9 @@ cat credential.json | aigatectl credentials create --data -     # or read from s
   detail endpoint ever echoes it again.
 - There is no `GET /admin/users/{id}`, so no `users get` command is provided, and no
   `GET /admin/projects/{id}`, so no `projects get` command is provided either.
+- `project-admins get` / `project-admins set` map `/admin/projects/{id}/admins` (admin-only;
+  `--id` is the project id, `set` replaces `user_ids` via `--data`); `self projects` maps
+  `GET /api/user/projects`.
 - `health` maps to `GET /healthz` and needs no credentials; `version` is a local command
   that issues no request.
 - `build-info` maps to `GET /version` and needs no credentials. It prints the **gateway's**

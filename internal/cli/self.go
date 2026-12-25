@@ -42,8 +42,8 @@ func runSelfSubgroup(ctx *Context, argv []string, group string, leaves map[strin
 
 // selfUsageLeaves 返回 self usage 子组的 3 条动作。路径逐字取自 /api/user/*；
 // query flag 集合取自 query-flags.md：summary 独有 --group-by，logs 独有
-// --page/--page-size，by-model 只有过滤项，三者互不越界。全部经 execRequest
-// 统一解析 flag（解析失败退出 2 不发请求）。
+// --page/--page-size，by-model 只有过滤项，三者互不越界；三条均接受 --project-id
+// 以项目工作区为目标。全部经 execRequest 统一解析 flag（解析失败退出 2 不发请求）。
 func selfUsageLeaves() map[string]selfLeaf {
 	return map[string]selfLeaf{
 		"summary": func(ctx *Context, argv []string) int {
@@ -51,28 +51,28 @@ func selfUsageLeaves() map[string]selfLeaf {
 				Plane:  client.PlaneUser,
 				Method: http.MethodGet,
 				Path:   "/api/user/usage/summary",
-			}, "group-by", "start", "end", "user-id", "group-id", "api-key-id", "provider-model-id", "service-model-id")
+			}, "group-by", "start", "end", "user-id", "project-id", "group-id", "api-key-id", "provider-model-id", "service-model-id")
 		},
 		"logs": func(ctx *Context, argv []string) int {
 			return execRequest(ctx, argv, client.Request{
 				Plane:  client.PlaneUser,
 				Method: http.MethodGet,
 				Path:   "/api/user/usage/logs",
-			}, "start", "end", "user-id", "group-id", "api-key-id", "provider-model-id", "service-model-id", "page", "page-size")
+			}, "start", "end", "user-id", "project-id", "group-id", "api-key-id", "provider-model-id", "service-model-id", "page", "page-size")
 		},
 		"by-model": func(ctx *Context, argv []string) int {
 			return execRequest(ctx, argv, client.Request{
 				Plane:  client.PlaneUser,
 				Method: http.MethodGet,
 				Path:   "/api/user/usage/by-model",
-			}, "start", "end", "user-id", "group-id", "api-key-id", "provider-model-id", "service-model-id")
+			}, "start", "end", "user-id", "project-id", "group-id", "api-key-id", "provider-model-id", "service-model-id")
 		},
 	}
 }
 
 // selfKeysLeaves 返回 self keys 子组的 7 条动作。带 id 的动作经 execIDRequest
 // 校验 --id 后把 ctx.ID 格式化进路径；create/update 以 ctx.Data 为请求体；
-// 7 条均接受 --user-id，其中 usage 只额外接受 --start/--end（不暴露
+// 7 条均接受 --user-id 与 --project-id，其中 usage 只额外接受 --start/--end（不暴露
 // group-id / api-key-id / provider-model-id / service-model-id）。list/create 不带 id，走 execRequest。
 func selfKeysLeaves() map[string]selfLeaf {
 	return map[string]selfLeaf{
@@ -81,14 +81,14 @@ func selfKeysLeaves() map[string]selfLeaf {
 				Plane:  client.PlaneUser,
 				Method: http.MethodGet,
 				Path:   "/api/user/keys",
-			}, "user-id")
+			}, "user-id", "project-id")
 		},
 		"get": func(ctx *Context, argv []string) int {
 			return execIDRequest(ctx, argv, client.Request{
 				Plane:  client.PlaneUser,
 				Method: http.MethodGet,
 				Path:   "/api/user/keys/" + strconv.FormatUint(ctx.ID, 10),
-			}, "user-id")
+			}, "user-id", "project-id")
 		},
 		"create": func(ctx *Context, argv []string) int {
 			return execRequest(ctx, argv, client.Request{
@@ -96,7 +96,7 @@ func selfKeysLeaves() map[string]selfLeaf {
 				Method: http.MethodPost,
 				Path:   "/api/user/keys",
 				Body:   ctx.Data,
-			}, "user-id")
+			}, "user-id", "project-id")
 		},
 		"update": func(ctx *Context, argv []string) int {
 			return execIDRequest(ctx, argv, client.Request{
@@ -104,33 +104,33 @@ func selfKeysLeaves() map[string]selfLeaf {
 				Method: http.MethodPut,
 				Path:   "/api/user/keys/" + strconv.FormatUint(ctx.ID, 10),
 				Body:   ctx.Data,
-			}, "user-id")
+			}, "user-id", "project-id")
 		},
 		"delete": func(ctx *Context, argv []string) int {
 			return execIDRequest(ctx, argv, client.Request{
 				Plane:  client.PlaneUser,
 				Method: http.MethodDelete,
 				Path:   "/api/user/keys/" + strconv.FormatUint(ctx.ID, 10),
-			}, "user-id")
+			}, "user-id", "project-id")
 		},
 		"rotate": func(ctx *Context, argv []string) int {
 			return execIDRequest(ctx, argv, client.Request{
 				Plane:  client.PlaneUser,
 				Method: http.MethodPost,
 				Path:   "/api/user/keys/" + strconv.FormatUint(ctx.ID, 10) + "/rotate",
-			}, "user-id")
+			}, "user-id", "project-id")
 		},
 		"usage": func(ctx *Context, argv []string) int {
 			return execIDRequest(ctx, argv, client.Request{
 				Plane:  client.PlaneUser,
 				Method: http.MethodGet,
 				Path:   "/api/user/keys/" + strconv.FormatUint(ctx.ID, 10) + "/usage",
-			}, "start", "end", "user-id")
+			}, "start", "end", "user-id", "project-id")
 		},
 	}
 }
 
-// selfCommands 返回 self 资源的 6 条命令：me / quota / models / password 为叶子命令，
+// selfCommands 返回 self 资源的 7 条命令：me / quota / models / projects / password 为叶子命令，
 // usage / keys 为子组命令（Run 内部再取一级动作）。全部走 client.PlaneUser；
 // usage / keys 的 Usage 逐行列出子动作，供递归帮助层级 2 展示。
 func selfCommands() map[string]Command {
@@ -152,7 +152,7 @@ func selfCommands() map[string]Command {
 					Plane:  client.PlaneUser,
 					Method: http.MethodGet,
 					Path:   "/api/user/quota",
-				}, "user-id")
+				}, "user-id", "project-id")
 			},
 		},
 		"models": {
@@ -162,6 +162,16 @@ func selfCommands() map[string]Command {
 					Plane:  client.PlaneUser,
 					Method: http.MethodGet,
 					Path:   "/api/user/models",
+				}, "project-id")
+			},
+		},
+		"projects": {
+			Usage: "self projects",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneUser,
+					Method: http.MethodGet,
+					Path:   "/api/user/projects",
 				})
 			},
 		},

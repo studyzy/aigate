@@ -34,6 +34,19 @@ active priorities per router before rebuilding the unique key), then start the n
 
 ### Added
 
+- **Project admin RBAC.** A new `project_admin` role (accepted by admin user create/update and
+  import role validation) lets an ordinary account manage the API keys and read the quota, usage
+  and allowed models of projects it is bound to. New admin-only endpoints
+  `GET/PUT /admin/projects/{id}/admins` query and replace (`{"user_ids": [...]}`) the binding list;
+  bindings live in the new `user_project_admins` table (MySQL upgrade:
+  `sql/20261225-project-admin-rbac.sql`). New `GET /api/user/projects` lists the caller's bound
+  projects, and the user-plane quota, usage, key and model endpoints accept an optional
+  `project_id` selector so a `project_admin` acts on a bound project with the same validation and
+  key ownership rules as the personal workspace; `project_admin` tokens cannot access any
+  `/admin/*` path. CLI adds `aigatectl project-admins get/set`, `aigatectl self projects`, and
+  `--project-id` on the `self quota`, `self models`, `self usage *` and `self keys *` commands.
+  The WebUI adds the `project_admin` role option, the personal "My Projects" list/detail pages,
+  and the admin project-administrator drawer.
 - **Group admin RBAC.** A new `group_admin` role manages its bound groups and all descendant
   groups. New endpoints: `GET/PUT /admin/user-groups/{id}/admins` (system admin only) and
   `POST/DELETE /admin/user-groups/{id}/members`; `GET /admin/users` accepts `q` and

@@ -24,7 +24,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 
 `Authorization` 头的值必须以 `Bearer ` 开头（管理面对 scheme 大小写不敏感；数据面要求精确的 `Bearer ` 前缀）。token 两端的空白会被去除。不接受来自查询串或其他头的 token。`/v1/messages` 与 MCP 面上若同时携带 `x-api-key` 与 `Authorization`，以 `x-api-key` 为准。
 
-用户面上，`user` 与 `group_admin` 角色 token 被强制作用于本人数据；`admin` 角色 token 可用 `?user_id=` 指定其他用户。
+用户面上，`user`、`group_admin` 与 `project_admin` 角色 token 被强制作用于本人数据；`admin` 角色 token 可用 `?user_id=` 指定其他用户。`project_admin` token 还可通过 `?project_id=` 选择其已绑定的项目（见 §4.8）。
 
 控制面路由（`/admin/*` 与 `/api/user/*`）同时接受 `POST /api/auth/login` 下发的 HttpOnly Cookie
 `aigate_session`。请求同时携带 `Authorization` 头时只按 Bearer 认证，绝不回落 Cookie。Cookie 认证下的
@@ -1108,13 +1108,14 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 
 所有 `/admin/*` 路由都要求 `Authorization: Bearer <ADMIN_TOKEN>`，且该 token 属于
 `role=admin` 或 `role=group_admin` 用户。全局路由（设置、模型、凭据、webhook、护栏、
-MCP 服务器、Agent、全局用量/审计、分组的创建与删除、分组管理员任命）仅允许 `admin`，
+MCP 服务器、Agent、全局用量/审计、分组的创建与删除、分组与项目管理员任命）仅允许 `admin`，
 `group_admin` 访问会得到 `403 insufficient role`。部门范围路由还接受 `group_admin`，
 并把目标限制在其绑定的分组及其全部子分组内：`GET/PUT /admin/user-groups`、
 `GET /admin/user-groups/{id}`、`GET /admin/user-groups/{id}/quota`、分组成员增删、
 `GET /admin/users`、`PUT /admin/users/{id}`、`POST /admin/users/{id}/rotate`、
 `GET /admin/service-models`（只读）、`/admin/projects*` 以及密钥相关路由（仅属主为范围内的
-项目）。范围外目标按不存在响应。路径 `{id}` 必须为正整数；非数字或 0 返回
+项目）。范围外目标按不存在响应。`project_admin` token 不具备任何管理面访问权限，访问任意
+`/admin/*` 路由都返回 `403 insufficient role`。路径 `{id}` 必须为正整数；非数字或 0 返回
 `400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`。目标不存在返回
 `404 <model|credential|key|user|group|project|webhook|service model|target> not found`。
 
@@ -1906,7 +1907,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 
 > **软删除**：本节资源的删除接口均为逻辑删除——行保留在库中（`deleted_at` 记删除时间），不是物理删除，可由运维恢复。
 
-用户持有访问 token（`gk-…`），用于管理面（`role=admin`，或在部门范围路由上 `role=group_admin`）与用户面鉴权。项目主体（`type=project`）与用户共用同一张 `users` 表，但只能通过下文的 `/admin/projects` 端点维护；本节的用户接口只列出和写入普通用户。
+用户持有访问 token（`gk-…`），用于管理面（`role=admin`，或在部门范围路由上 `role=group_admin`）与用户面鉴权。项目主体（`type=project`）与用户共用同一张 `users` 表，但只能通过下文的 `/admin/projects` 端点维护；本节的用户接口只列出和写入普通用户。`role=project_admin` 的账号是普通用户（`type=user`），由系统管理员通过 `/admin/projects/{id}/admins` 绑定到项目（见下文「项目」）；它只能访问用户面，不能访问 `/admin/*`。
 
 用户对象的字段：
 
@@ -1916,7 +1917,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | `username` | string | 登录用户名（活跃普通用户范围内唯一，不区分大小写）。 |
 | `display_name` | string | 显示名；未设置时为空串。 |
 | `type` | string | 用户接口恒为 `user`；项目行由 `/admin/projects` 返回（见下文「项目」）。 |
-| `role` | string | `admin`、`group_admin` 或 `user`。 |
+| `role` | string | `admin`、`group_admin`、`project_admin` 或 `user`。 |
 | `group_id` | integer | 未设置时为 `0`。 |
 | `api_token_prefix` | string | 展示前缀。 |
 | `email` | string | 登录邮箱（trim 后小写）；未设置时为空串。 |
@@ -1937,7 +1938,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | `username` | string | 否 | `""` | 登录用户名；活跃普通用户范围内唯一（不区分大小写），重复 → `409 username already exists`。 |
 | `display_name` | string | 否 | `""` | 显示名。 |
 | `type` | string | 否 | `user` | 只能为 `user`；其它值（含 `project`）→ `400 type must be user`。项目请用 `POST /admin/projects` 创建。 |
-| `role` | string | 否 | `user` | 必须为 `admin`、`group_admin` 或 `user`。 |
+| `role` | string | 否 | `user` | 必须为 `admin`、`group_admin`、`project_admin` 或 `user`。 |
 | `group_id` | integer | 否 | `0` | |
 | `enabled` | bool | 否 | `true` | |
 | `token_quota_rules` | string | 否 | `""` | 省略/空串 = 未配置；否则必须是合法规则 JSON 数组（会做校验与规范化）。 |
@@ -1990,7 +1991,7 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 |------|------|------|
 | `username` | string | 登录用户名；活跃普通用户范围内唯一（不区分大小写）。省略视为不变；重复 → `409 username already exists`。 |
 | `display_name` | string | 显示名；省略视为不变。 |
-| `role` | string | 必须为 `admin`、`group_admin` 或 `user`。 |
+| `role` | string | 必须为 `admin`、`group_admin`、`project_admin` 或 `user`。 |
 | `group_id` | integer | |
 | `enabled` | bool | |
 | `token_quota_rules` | string | `""` 清除个人规则（回退组默认成员策略 → 站点默认规则）。 |
@@ -2039,6 +2040,11 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 `group_admin` 只能看到并管理 `group_id` 位于其授权分组内的项目：创建时必须把 `group_id`
 设为范围内的分组（缺省返回 `400 group_id is required`，越界返回 `403 group must be within your scope`），
 更新时不能把项目移出范围；范围外项目按 `404 project not found` 响应。
+
+`role=project_admin` 的账号可以由系统管理员通过下列端点绑定到一个或多个项目，之后可在用户面
+携带 `?project_id=`（§4.8）读取已绑定项目的信息、配额与用量，并管理项目名下的密钥。项目自身
+配置与绑定关系仍只有系统管理员可修改，`group_admin` 无权访问该配置。项目或绑定账号删除时
+绑定会自动清理。
 
 项目对象的字段（不返回 `token`、`api_token_prefix`、`role`、`type`）：
 
@@ -2102,6 +2108,25 @@ token（不返回 `token`，`api_token_prefix` 保持为空）。
 ```
 
 id 非数字或为 0 返回 `400 invalid project id`；id 不存在或是普通用户时返回 `404 project not found`。
+
+##### GET /admin/projects/{id}/admins
+
+仅限 `admin`。返回项目的项目管理员绑定列表（按用户 id 升序），账号已不存在的脏绑定会被跳过：
+
+```json
+{"admins": [{"id": 5, "username": "proj-admin", "role": "project_admin"}]}
+```
+
+id 非数字或为 0 返回 `400 invalid project id`；id 不存在或不是 `type=project` 行时返回
+`404 project not found`。
+
+##### PUT /admin/projects/{id}/admins
+
+仅限 `admin`，全量替换。请求体：`{"user_ids": [5, 6]}` —— `user_ids` 必填（缺失或 `null`
+返回 `400 user_ids is required`），`[]` 清空全部绑定。每个用户必须存在（`400 user N not found`）、
+为普通用户（`type=user`）且当前角色为 `project_admin`（否则 `400 user N must have role project_admin`）。
+替换在事务内完成，并审计 `project` 资源的 `admins` 前后值；响应为替换后的 `admins` 列表，
+结构同 `GET`。
 
 ### 3.5 分组
 
@@ -2746,7 +2771,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 | `user_groups[].token_quota_rules` | string | 可选；校验同 `/admin/user-groups`。 |
 | `users[].username` | string | 必填。 |
 | `users[].display_name` | string | 可选，显示名。 |
-| `users[].role` | string | `admin`、`group_admin` 或 `user`；默认 `user`。 |
+| `users[].role` | string | `admin`、`group_admin`、`project_admin` 或 `user`；默认 `user`。 |
 | `users[].group` | string | 分组**名**；空 = 不指定。必须能解析到库中/本次计划的分组。 |
 | `credentials[].name` | string | 必填。 |
 | `credentials[].description` | string | 可选。 |
@@ -4079,10 +4104,18 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 
 ## 4. 用户面
 
-前缀 `/api/user/*`。任意启用用户 token（`user`、`group_admin` 或 `admin`）均可访问；这些路由也接受
-`POST /api/auth/login` 下发的 `aigate_session` Cookie（§4.7）。`user` 与 `group_admin`
+前缀 `/api/user/*`。任意启用用户 token（`user`、`group_admin`、`project_admin` 或 `admin`）均可访问；这些路由也接受
+`POST /api/auth/login` 下发的 `aigate_session` Cookie（§4.7）。`user`、`group_admin` 与 `project_admin`
 角色 token 被强制作用于本人数据（其中的 `user_id` 被忽略）；`admin` 角色 token 可用
 `?user_id=` 指定其他用户。
+
+**项目工作区**：`project_admin` token 可在接受该参数的端点上附加 `?project_id=<id>`——`GET /api/user/quota`、
+三个 `/api/user/usage/*` 端点、`GET/POST /api/user/keys`、`/api/user/keys/{id}` 的全部方法（含 `/rotate` 与
+`/usage`）以及 `GET /api/user/models`——把目标属主从调用者切换为已绑定的项目。非数字或 0 返回
+`400 invalid project_id`（空值视作未提供）；调用者角色不是 `project_admin` 返回 `403 insufficient role`；
+未绑定、不存在或非项目目标返回 `404 project not found`。`?project_id=` 优先于 `?user_id=`；缺省时行为不变。
+`GET /api/user/me` 与 `PUT /api/user/password` 不接受该参数，始终作用于调用者。`GET /api/user/projects`（§4.8）
+列出已绑定项目。
 
 ### 4.1 GET /api/user/me
 
@@ -4099,6 +4132,9 @@ Cookie 认证调用还会返回 `csrf_token` 供后续写请求使用；Bearer �
 组默认成员规则沿活跃祖先组链向根方向取第一个已配置组，`"[]"` 表示显式不限并终止回退）；
 组/成员的配额上限（`member_token_quota_cap`）解析出的规则也追加在基础规则之后。
 Org 档与组共享预算不在此视图内。
+
+目标属主默认是调用者；`admin` 可用 `?user_id=` 指定其他用户，`project_admin` 可用带绑定校验的
+`?project_id=` 指定项目（§4「项目工作区」）。响应的 `user_id` 是解析后的属主（项目工作区即项目 id）。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -4125,8 +4161,11 @@ Org 档与组共享预算不在此视图内。
 ### 4.3 用量查询
 
 `GET /api/user/usage/summary`、`GET /api/user/usage/logs` 与
-`GET /api/user/usage/by-model` 与管理面对应端点同源，但行级隔离：`user` / `group_admin` 角色 token
+`GET /api/user/usage/by-model` 与管理面对应端点同源，但行级隔离：`user` / `group_admin` / `project_admin` 角色 token
 无论带什么 `user_id` 过滤都只能看到自己的用量。
+
+`project_admin` token 可在上述三个端点附加 `?project_id=`，把用量限定到已绑定的项目（请求中的
+`user_id` 被忽略）；其他角色按 §4 的 `project_id` 错误处理。
 
 | 端点 | 说明 |
 |------|------|
@@ -4156,6 +4195,11 @@ Org 档与组共享预算不在此视图内。
 - **Agent 授权范围** —— `agents`（§3.3）在新建或更新时也只能选「该用户名下已有密钥已授予的
   Agent 并集」（用户级并集，不是全站级）。超出返回 `403 agent not available for this user`；
   请求在落库前整体校验，不会留下半更新。
+
+`project_admin` 可在全部密钥端点附加 `?project_id=`，操作已绑定项目名下的密钥。此时上述每条规则都以
+项目为属主：数量上限按项目名下密钥计数，模型白名单按项目所在分组与 `allowed_model_ids` 计算，新建密钥
+写入项目的 `user_id` / `group_id`；其他属主的密钥仍返回 `404 key not found`。项目的 `enabled` 标志
+不影响该访问。
 
 隔离：密钥不存在**或**不属于本人一律返回 `404 key not found`，避免通过 id 探测。
 
@@ -4231,7 +4275,7 @@ curl -X POST http://127.0.0.1:8080/api/user/keys \
 
 #### GET /api/user/keys/{id}/usage
 
-单个密钥的按日用量趋势（与 `/api/user/usage/summary` 同一套日聚合）。`user` 角色只能查询自己名下的密钥（其余返回 `404 key not found`）；`admin` 可用 `?user_id=` 查询任意密钥。
+单个密钥的按日用量趋势（与 `/api/user/usage/summary` 同一套日聚合）。`user` / `group_admin` / `project_admin` 角色 token 只能查询自己名下的密钥（其余返回 `404 key not found`）；`project_admin` 携带 `?project_id=` 时可查询已绑定项目名下的密钥；`admin` 可用 `?user_id=` 查询任意密钥。
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
@@ -4254,8 +4298,9 @@ curl -X POST http://127.0.0.1:8080/api/user/keys \
 ### 4.5 GET /api/user/models
 
 返回当前用户可绑定的已启用下游服务模型：所在分组的有效白名单与成员 `allowed_model_ids`
-的交集；两者均未配置白名单时返回全部已启用的下游服务模型。始终以当前身份为准（没有
-`user_id` 参数）。
+的交集；两者均未配置白名单时返回全部已启用的下游服务模型。`project_admin` token 可附加
+`?project_id=`，改为按已绑定项目（其分组与 `allowed_model_ids`）计算候选；其他角色按 §4 的
+`project_id` 错误处理。除该参数外始终以当前身份为准（没有 `user_id` 参数）。
 
 ```json
 {"service_models": [{"id": 1, "name": "gpt-4o"}]}
@@ -4300,6 +4345,31 @@ IP（60 次/分钟）与 IP + 登录标识（10 次/分钟）限流，超限返�
 
 吊销 `aigate_session` Cookie 对应的会话并清除 Cookie。该接口幂等：Cookie 缺失或已失效仍返回
 `200 {"ok": true}`。合法会话须携带匹配的 `X-CSRF-Token`，否则返回 `403 invalid csrf token`。
+
+### 4.8 GET /api/user/projects
+
+调用者角色为 `project_admin` 时返回其被绑定的项目列表（按项目 id 升序），其他角色返回空列表。
+调用者只能看到自己的绑定；项目行已删除或不是 `type=project` 行的悬空绑定会被跳过。没有查询参数。
+每个元素是项目的只读字段（字段含义同 §3.4 的项目对象，另有 `group_name`）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | integer | 项目 id（即项目名下密钥的 `user_id`）。 |
+| `name` | string | 项目名称。 |
+| `group_id` | integer | 未分组时为 `0`。 |
+| `group_name` | string | 分组名；未分组或分组已删除时为空串。 |
+| `enabled` | bool | 项目是否启用。 |
+| `token_quota_rules` | string | 项目级预算规则 JSON；`""` 表示未配置。 |
+| `rpm_limit` / `tpm_limit` | integer | 项目整体速率上限（`0` = 不限）。 |
+| `max_parallel_requests` | integer | 项目整体并发上限（`0` = 不限）。 |
+| `allowed_model_ids` | integer[] | 下游服务模型白名单；`[]` = 不额外限制。 |
+| `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
+
+```json
+{"projects": [{"id": 7, "name": "team-a", "group_id": 2, "group_name": "dept-a", "enabled": true,
+  "token_quota_rules": "", "rpm_limit": 0, "tpm_limit": 0, "max_parallel_requests": 0,
+  "allowed_model_ids": [1], "created_at": "2026-12-25T00:00:00Z", "updated_at": "2026-12-25T00:00:00Z"}]}
+```
 
 ## 5. MCP 面
 
