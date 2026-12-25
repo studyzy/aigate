@@ -245,10 +245,6 @@ func TestE2E_Admin_QuotaAndUsage(t *testing.T) {
 			return nil
 		})
 
-		st, b := doRequest(t, http.MethodGet, gw.baseURL+"/admin/usage/summary?group_by=model", adminAuth, nil)
-		if st != http.StatusOK {
-			t.Fatalf("GET /admin/usage/summary expected 200, got %d, response: %s", st, b)
-		}
 		var resp struct {
 			GroupBy string `json:"group_by"`
 			Rows    []struct {
@@ -257,12 +253,19 @@ func TestE2E_Admin_QuotaAndUsage(t *testing.T) {
 				RequestCount    int64 `json:"request_count"`
 			} `json:"rows"`
 		}
-		if err := json.Unmarshal(b, &resp); err != nil {
-			t.Fatalf("failed to parse summary response: %v, response: %s", err, b)
-		}
-		if resp.GroupBy != "model" || len(resp.Rows) == 0 {
-			t.Fatalf("summary should be grouped by model and contain rows, got: %+v", resp)
-		}
+		waitFor(t, "admin usage summary is persisted", usagePollTimeout, func() error {
+			st, b := doRequest(t, http.MethodGet, gw.baseURL+"/admin/usage/summary?group_by=model", adminAuth, nil)
+			if st != http.StatusOK {
+				return fmt.Errorf("GET /admin/usage/summary returned %d: %s", st, b)
+			}
+			if err := json.Unmarshal(b, &resp); err != nil {
+				return err
+			}
+			if resp.GroupBy != "model" || len(resp.Rows) == 0 {
+				return fmt.Errorf("summary not persisted yet: %+v", resp)
+			}
+			return nil
+		})
 		if resp.Rows[0].TotalTokens <= 0 || resp.Rows[0].RequestCount <= 0 {
 			t.Errorf("summary rows should contain a positive token count and request count, got: %+v", resp.Rows[0])
 		}
@@ -371,20 +374,25 @@ func TestE2E_Admin_QuotaAndUsage(t *testing.T) {
 		})
 
 		// by-model 固定按模型聚合。
-		st, b = doRequest(t, http.MethodGet, gw.baseURL+"/api/user/usage/by-model", userTok, nil)
-		if st != http.StatusOK {
-			t.Fatalf("GET /api/user/usage/by-model expected 200, got %d, response: %s", st, b)
-		}
 		var byModel struct {
 			GroupBy string `json:"group_by"`
 			Rows    []struct {
 				TotalTokens int64 `json:"total_tokens"`
 			} `json:"rows"`
 		}
-		if err := json.Unmarshal(b, &byModel); err != nil || byModel.GroupBy != "model" || len(byModel.Rows) == 0 ||
-			byModel.Rows[0].TotalTokens <= 0 {
-			t.Fatalf("unexpected by-model response: %+v (err=%v), response: %s", byModel, err, b)
-		}
+		waitFor(t, "user usage by-model is persisted", usagePollTimeout, func() error {
+			st, b := doRequest(t, http.MethodGet, gw.baseURL+"/api/user/usage/by-model", userTok, nil)
+			if st != http.StatusOK {
+				return fmt.Errorf("GET /api/user/usage/by-model returned %d: %s", st, b)
+			}
+			if err := json.Unmarshal(b, &byModel); err != nil {
+				return err
+			}
+			if byModel.GroupBy != "model" || len(byModel.Rows) == 0 || byModel.Rows[0].TotalTokens <= 0 {
+				return fmt.Errorf("by-model not persisted yet: %+v", byModel)
+			}
+			return nil
+		})
 	})
 }
 
@@ -775,25 +783,31 @@ func TestE2E_Admin_CredentialAndImport(t *testing.T) {
 			}
 			return nil
 		})
-		status, body = doRequest(
-			t,
-			http.MethodGet,
-			fmt.Sprintf("%s/api/user/keys/%d/usage", gw.baseURL, trendKeyID),
-			u.Token,
-			nil,
-		)
-		if status != http.StatusOK {
-			t.Fatalf("GET /api/user/keys/{id}/usage expected 200, got %d, response: %s", status, body)
-		}
 		var trend struct {
 			KeyID uint `json:"key_id"`
 			Rows  []struct {
 				TotalTokens int64 `json:"total_tokens"`
 			} `json:"rows"`
 		}
-		if err := json.Unmarshal(body, &trend); err != nil || len(trend.Rows) == 0 || trend.Rows[0].TotalTokens <= 0 {
-			t.Fatalf("unexpected trend response: %+v (err=%v), response: %s", trend, err, body)
-		}
+		waitFor(t, "the key trend usage is persisted", usagePollTimeout, func() error {
+			st, b := doRequest(
+				t,
+				http.MethodGet,
+				fmt.Sprintf("%s/api/user/keys/%d/usage", gw.baseURL, trendKeyID),
+				u.Token,
+				nil,
+			)
+			if st != http.StatusOK {
+				return fmt.Errorf("GET /api/user/keys/{id}/usage returned %d: %s", st, b)
+			}
+			if err := json.Unmarshal(b, &trend); err != nil {
+				return err
+			}
+			if len(trend.Rows) == 0 || trend.Rows[0].TotalTokens <= 0 {
+				return fmt.Errorf("trend not persisted yet: %+v", trend)
+			}
+			return nil
+		})
 	})
 }
 
