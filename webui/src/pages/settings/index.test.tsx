@@ -86,6 +86,9 @@ describe("SettingsPage", () => {
         delete next.smtp_password;
         storedSettings = next;
       }
+      if (path === "/admin/settings/agent-ua-samples") {
+        return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
       if (path === "/admin/settings/test-email" && init?.method === "POST") {
         if (testEmailFailure) return Promise.reject(new Error(testEmailFailure));
         return Promise.resolve({ ok: true });
@@ -262,6 +265,18 @@ describe("SettingsPage", () => {
         ),
       });
     });
+  });
+
+  it("invalidates the observed samples query after saving rules", async () => {
+    renderPage();
+    await screen.findByTestId("agent-ua-samples-refresh");
+    const sampleCalls = () =>
+      vi.mocked(api).mock.calls.filter(([path]) => path === "/admin/settings/agent-ua-samples");
+    await waitFor(() => expect(sampleCalls().length).toBe(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(sampleCalls().length).toBeGreaterThan(1));
   });
 
   it("discards added user-agent rules when cancel is clicked", async () => {

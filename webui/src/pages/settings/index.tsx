@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import type { QuotaUnit, Settings } from "@/api/types";
+import { AgentUASamplesTable } from "@/components/AgentUASamplesTable";
 import { AgentUARulesEditor } from "@/components/AgentUARulesEditor";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { QueryError } from "@/components/ui/QueryError";
@@ -40,7 +41,8 @@ export function SettingsPage() {
     if (query.data) setForm(query.data);
   }, [query.data]);
 
-  const save = useApiMutation([["settings"]], (next: SettingsUpdatePayload) =>
+  // 保存规则后同时失效观察列表查询，让实时分类结果随新规则刷新。
+  const save = useApiMutation([["settings"], ["agent-ua-samples"]], (next: SettingsUpdatePayload) =>
     api<Settings>("/admin/settings", { method: "PUT", body: JSON.stringify(next) }), {
     onSuccess: (data) => {
       setForm(data);
@@ -143,6 +145,7 @@ export function SettingsPage() {
           onChange={(next) => set("agent_ua_rules", next)}
         />
       </div>
+      <AgentUASamplesTable />
       <div className="mt-4 space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
         <div className="text-sm font-medium text-slate-700">{t("settings.emailSection")}</div>
         <Field label={t("settings.smtpHost")}>

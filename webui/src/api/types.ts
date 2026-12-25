@@ -535,6 +535,31 @@ export interface AgentUARule {
   name?: string;
 }
 
+/**
+ * AgentUASample 是 GET /admin/settings/agent-ua-samples 的一行原始 User-Agent 观察记录，
+ * 分类结果按当前规则快照实时计算，不落库。
+ */
+export interface AgentUASample {
+  user_agent: string;
+  request_count: number;
+  /** RFC3339 时间戳。 */
+  first_seen_at: string;
+  last_seen_at: string;
+  /** 当前规则下的 Agent 名；未匹配时为空串。 */
+  agent: string;
+  /** 命中的规则下标（0-based）；-1 表示未命中规则。 */
+  matched_rule_index: number;
+  /** rule=显式规则命中 / prefix=默认前缀回退 / none=未匹配。 */
+  match_kind: "rule" | "prefix" | "none";
+}
+
+/** AgentUASamplesResponse 对齐 GET /admin/settings/agent-ua-samples；samples 恒为数组。 */
+export interface AgentUASamplesResponse {
+  samples: AgentUASample[];
+  rule_count: number;
+  limit: number;
+}
+
 export interface Settings {
   default_token_quota_rules: string;
   global_token_quota_rules: string;
