@@ -210,6 +210,9 @@ func Register(
 	registerScoped(mux, store, "POST /admin/projects", handleCreateProject(store))
 	registerScoped(mux, store, "PUT /admin/projects/{id}", handleUpdateProject(store))
 	registerScoped(mux, store, "DELETE /admin/projects/{id}", handleDeleteProject(store))
+	registerScoped(mux, store, "GET /admin/quota-requests", handleListQuotaRequests(store))
+	registerScoped(mux, store, "POST /admin/quota-requests/{id}/approve", handleApproveQuotaRequest(store))
+	registerScoped(mux, store, "POST /admin/quota-requests/{id}/reject", handleRejectQuotaRequest(store))
 	// 项目管理员绑定仅系统管理员可用：挂在 admin mux 上（不经过 registerScoped）。
 	m.HandleFunc("GET /admin/projects/{id}/admins", handleListProjectAdmins(store))
 	m.HandleFunc("PUT /admin/projects/{id}/admins", handleReplaceProjectAdmins(store))

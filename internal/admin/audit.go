@@ -70,6 +70,7 @@ const (
 	auditResourceGuardrailTemplate       = "guardrail_template"
 	auditResourceAgentContextPolicy      = "agent_context_policy"
 	auditResourceImport                  = "import"
+	auditResourceQuotaRequest            = "quota_request"
 )
 
 // auditChange 是一条字段级差异；Before/After 保留 JSON 原生类型。
