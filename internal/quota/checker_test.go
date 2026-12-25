@@ -225,6 +225,7 @@ func TestCheckModelDaily(t *testing.T) {
 // ResolveUserRules：组策略优先、五种分支与回退全局默认。
 func TestResolveUserRules_Branches(t *testing.T) {
 	store := newTestStore(t)
+	now := localTime(t, "2026-04-03 14:00:00")
 	defaultRules := `[{"mode":"day","limit":1000}]`
 	mustSetSettings(t, store, defaultRules, "[]", "site")
 
@@ -237,7 +238,7 @@ func TestResolveUserRules_Branches(t *testing.T) {
 	uBad := mustCreateUserWithRules(t, store, "u-bad", `{"mode":"day"}`)
 
 	t.Run("no group falls back to default", func(t *testing.T) {
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, 0)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, 0, now)
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -245,7 +246,7 @@ func TestResolveUserRules_Branches(t *testing.T) {
 	})
 
 	t.Run("missing group falls back to default", func(t *testing.T) {
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, 999999)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, 999999, now)
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -253,7 +254,7 @@ func TestResolveUserRules_Branches(t *testing.T) {
 	})
 
 	t.Run("unconfigured group falls back to default", func(t *testing.T) {
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, gEmpty.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, gEmpty.ID, now)
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -261,7 +262,7 @@ func TestResolveUserRules_Branches(t *testing.T) {
 	})
 
 	t.Run("invalid group rules json falls back to default", func(t *testing.T) {
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, gBad.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, gBad.ID, now)
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -269,7 +270,7 @@ func TestResolveUserRules_Branches(t *testing.T) {
 	})
 
 	t.Run("empty group rules mean explicitly unlimited", func(t *testing.T) {
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, gNone.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, gNone.ID, now)
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -282,7 +283,7 @@ func TestResolveUserRules_Branches(t *testing.T) {
 	})
 
 	t.Run("group rules take precedence over global default", func(t *testing.T) {
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, gValid.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, gValid.ID, now)
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -290,7 +291,7 @@ func TestResolveUserRules_Branches(t *testing.T) {
 	})
 
 	t.Run("personal rules take precedence over group policy", func(t *testing.T) {
-		rules, err := quota.ResolveUserRules(testCtx(), store, uValid.ID, gValid.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, uValid.ID, gValid.ID, now)
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -298,7 +299,7 @@ func TestResolveUserRules_Branches(t *testing.T) {
 	})
 
 	t.Run("unconfigured personal rules fall back to group policy", func(t *testing.T) {
-		rules, err := quota.ResolveUserRules(testCtx(), store, uEmpty.ID, gValid.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, uEmpty.ID, gValid.ID, now)
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -306,7 +307,7 @@ func TestResolveUserRules_Branches(t *testing.T) {
 	})
 
 	t.Run("invalid personal rules json falls back to group policy", func(t *testing.T) {
-		rules, err := quota.ResolveUserRules(testCtx(), store, uBad.ID, gValid.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, uBad.ID, gValid.ID, now)
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -729,6 +730,30 @@ func TestCheckRequest_GroupBudgetApplies(t *testing.T) {
 	keyB, _ = store.GetAPIKeyByID(testCtx(), keyB.ID)
 	if st, _ := quota.CheckRequest(testCtx(), store, keyB, resolved, now); st.Exceeded {
 		t.Fatalf("group B = %+v, want not exceeded", st)
+	}
+}
+
+// CheckRequest：本月已通过的月度提额申请叠加到基础月度规则后，原本超限的请求被放行。
+func TestCheckRequestIncludesApprovedMonthlyIncrease(t *testing.T) {
+	store := newTestStore(t)
+	now := localTime(t, "2026-12-15 12:00:00")
+	mustSetSettings(t, store, "[]", "[]", "site")
+	u := mustCreateUserWithRules(t, store, "u-increase", `[{"mode":"month","limit":100,"unit":"cost"}]`)
+	key := mustCreateKey(t, store, u.ID, 0)
+	// 本月已用 100 个整单位（100 × 1e9 纳元），恰达 cost 限额。
+	mustLogKeyUsageCost(t, store, key.ID, u.ID, 0, 0, 100_000_000_000, now)
+
+	st, _ := quota.CheckRequest(testCtx(), store, key, nil, now)
+	if !st.Exceeded || st.Kind != kindUser || st.Limit != 100 ||
+		st.Used != 100_000_000_000 || st.Unit != quota.UnitCost {
+		t.Fatalf("status before increase = %+v, want user cost exceeded", st)
+	}
+
+	// 审批通过本月 cost 20 的追加申请 → 限额提升到 120，同一请求放行。
+	mustApproveQuotaRequest(t, store, u.ID, "2026-12", quota.UnitCost, 20)
+
+	if st, _ := quota.CheckRequest(testCtx(), store, key, nil, now); st.Exceeded {
+		t.Fatalf("status after increase = %+v, want not exceeded", st)
 	}
 }
 

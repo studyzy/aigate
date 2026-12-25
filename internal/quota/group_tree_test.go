@@ -194,7 +194,7 @@ func TestResolveUserRules_AncestorInheritance(t *testing.T) {
 			mid := mustCreateGroupUnder(t, store, "mid", tc.midRules, "", root.ID)
 			leaf := mustCreateGroupUnder(t, store, "leaf", tc.leafRules, "", mid.ID)
 
-			rules, err := quota.ResolveUserRules(testCtx(), store, 0, leaf.ID)
+			rules, err := quota.ResolveUserRules(testCtx(), store, 0, leaf.ID, localTime(t, "2026-04-03 14:00:00"))
 			if err != nil {
 				t.Fatalf("err = %v", err)
 			}
@@ -213,7 +213,7 @@ func TestResolveUserRules_AncestorInheritance(t *testing.T) {
 		if err := store.DeleteGroup(testCtx(), leaf.ID); err != nil {
 			t.Fatalf("delete group: %v", err)
 		}
-		rules, err := quota.ResolveUserRules(testCtx(), store, 0, leaf.ID)
+		rules, err := quota.ResolveUserRules(testCtx(), store, 0, leaf.ID, localTime(t, "2026-04-03 14:00:00"))
 		if err != nil {
 			t.Fatalf("err = %v", err)
 		}
