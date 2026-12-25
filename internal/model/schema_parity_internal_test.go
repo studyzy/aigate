@@ -280,6 +280,9 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"user_group_admins": {
 		"uk_user_group_admins": {"user_id": true, "group_id": true},
 	},
+	"user_project_admins": {
+		"uk_user_project_admins": {"user_id": true, "project_id": true},
+	},
 	"daily_usage_models": {
 		"uk_daily_usage_models": {"date": true, "provider_model_id": true, "service_model_id": true, "endpoint": true},
 	},

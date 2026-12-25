@@ -95,6 +95,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"quota_soft_alerts":         true,
 			"agent_context_policies":    true,
 			"user_group_admins":         true,
+			"user_project_admins":       true,
 		}
 		rows, err := freshDBHandle.Query("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
 		if err != nil {
@@ -191,6 +192,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"api_key_model_rate_limits",
 			"admin_audit_logs", "agent_context_policies",
 			"user_group_admins",
+			"user_project_admins",
 		} {
 			rows, err := freshDBHandle.Query("SELECT * FROM `" + table + "` LIMIT 0")
 			if err != nil {

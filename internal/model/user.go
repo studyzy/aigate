@@ -24,9 +24,10 @@ import (
 
 // 用户角色。
 const (
-	RoleAdmin      = "admin"
-	RoleGroupAdmin = "group_admin"
-	RoleUser       = "user"
+	RoleAdmin        = "admin"
+	RoleGroupAdmin   = "group_admin"
+	RoleProjectAdmin = "project_admin"
+	RoleUser         = "user"
 )
 
 // 用户类型：普通用户与项目。
@@ -163,7 +164,7 @@ func (s *Store) UpdateUser(ctx context.Context, id uint, fields map[string]any) 
 	return s.GetUserByID(ctx, id)
 }
 
-// DeleteUser 删除用户，并级联删除其名下的登录会话、部门管理员绑定行与数据面密钥
+// DeleteUser 删除用户，并级联删除其名下的登录会话、部门/项目管理员绑定行与数据面密钥
 // （含下游模型绑定、限流配置、护栏绑定与 MCP/Agent 授权）。历史用量日志保留（api_key_id 作为历史引用）。
 //
 // 密钥用裸 SQL 批量删除、不经过 DeleteAPIKey，所以下游模型绑定、限流配置、护栏绑定与 MCP/Agent
@@ -200,6 +201,9 @@ func (s *Store) DeleteUser(ctx context.Context, id uint) error {
 		}
 		if err := tx.Where("user_id = ?", id).Delete(&GroupAdmin{}).Error; err != nil {
 			return fmt.Errorf("delete group admins: %w", err)
+		}
+		if err := tx.Where("user_id = ? OR project_id = ?", id, id).Delete(&ProjectAdmin{}).Error; err != nil {
+			return fmt.Errorf("delete project admins: %w", err)
 		}
 		if err := tx.Delete(&User{}, id).Error; err != nil {
 			return fmt.Errorf("delete user: %w", err)
