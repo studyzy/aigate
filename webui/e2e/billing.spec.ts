@@ -13,7 +13,7 @@ test("configures model currency, peak pricing, prices, adjustments and correctio
 
   await page.goto("/ui/providers");
   // 模型行在供应商分组里，分组默认折叠，先展开。
-  const group = page.getByRole("button", { name: /^OA openai/ });
+  const group = page.getByTestId("provider-row-openai").locator('button[aria-expanded]');
   await expect(group).toBeVisible();
   if ((await group.getAttribute("aria-expanded")) === "false") await group.click();
 
