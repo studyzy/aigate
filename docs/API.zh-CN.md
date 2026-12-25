@@ -2661,7 +2661,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 
 #### GET /admin/settings
 
-返回当前设置，首次访问时创建默认行。除 `agent_ua_rules` 外默认为 `"[]"`、`"[]"`、`site`、`0`、`0`、`0`、`5`、`CNY`；`agent_ua_rules` 在服务启动时写入初始规则（9 条，旧内置识别规则），尚未初始化时返回 `[]`。
+返回当前设置。默认行（除 `agent_ua_rules` 外默认为 `"[]"`、`"[]"`、`site`、`0`、`0`、`0`、`5`、`CNY`）在服务启动时创建；若 `agent_ua_rules` 尚未初始化，此时写入 9 条初始规则（旧内置识别规则）。因此 `GET` 总是返回已存储的 `agent_ua_rules`；仅当管理员显式清空后才是 `[]`。
 
 ```json
 {

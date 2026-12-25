@@ -4179,9 +4179,9 @@ paths:
       tags: [admin]
       summary: 读取全局设置
       description: |
-        服务启动时写入 `agent_ua_rules` 的初始规则（旧内置识别规则，9 条）；首次访问时创建
-        默认行（`"[]"`、`"[]"`、`site`，限流字段默认 `0`）。尚未初始化时 `agent_ua_rules`
-        以 `[]` 返回。
+        默认行（`"[]"`、`"[]"`、`site`，限流字段默认 `0`）在服务启动时创建；若
+        `agent_ua_rules` 尚未初始化，此时写入 9 条初始规则（旧内置识别规则）。因此响应总是
+        返回已存储的规则；`agent_ua_rules` 仅在管理员显式清空后为 `[]`。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -9287,9 +9287,8 @@ components:
           items:
             $ref: '#/components/schemas/AgentUARule'
           description: |
-            有序 User-Agent 规范化规则（数组顺序即匹配优先级）。服务启动时若尚未初始化会写入
-            9 条初始规则（旧内置识别规则）；`[]` 表示显式清空（重启不会重新写入），
-            尚未初始化时返回 `[]`。
+            有序 User-Agent 规范化规则（数组顺序即匹配优先级）。服务启动时若列尚未初始化会写入
+            9 条初始规则（旧内置识别规则）；`[]` 表示显式清空，重启不会重新写入。
       required: [default_token_quota_rules, global_token_quota_rules, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules]
 
     SettingsUpdateRequest:

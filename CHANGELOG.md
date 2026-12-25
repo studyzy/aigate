@@ -124,8 +124,9 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
   `PUT /admin/settings`) instead of hard-coded families. Each rule is `{pattern, name?}`: with no
   `name` the pattern's single capture group provides the agent canonical name; a non-empty `name`
   is a fixed name and the pattern must contain no capture groups. Rules match the full
-  `User-Agent` in array order and the first match wins, so the mapping can be changed without a
-  release. The previous built-in recognition rules ship as the nine initial rules seeded on the
+  `User-Agent` in array order and the first rule that yields a non-empty name wins, so the
+  mapping can be changed without a release. The previous built-in recognition rules ship as the
+  nine initial rules seeded on the
   first startup (the column's empty string means "not yet initialized"; `[]` marks an explicit
   clear and is never re-seeded), keeping default behaviour unchanged. Invalid arrays, unknown
   fields, invalid regexes, capture-group count mismatches and non-canonical fixed names return

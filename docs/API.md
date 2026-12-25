@@ -2805,7 +2805,7 @@ Global settings, stored as a single row.
 
 #### GET /admin/settings
 
-Returns the current settings, creating the default row on first access. Aside from `agent_ua_rules`, defaults are `"[]"`, `"[]"`, `site`, `0`, `0`, `0`, `5`, `CNY`; `agent_ua_rules` holds the 9 initial rules seeded at service startup (the previous built-in recognition rules) and is `[]` before initialization.
+Returns the current settings. The default row (aside from `agent_ua_rules`, defaults are `"[]"`, `"[]"`, `site`, `0`, `0`, `0`, `5`, `CNY`) is created when the service starts; if `agent_ua_rules` is not yet initialized, the 9 initial rules (the previous built-in recognition rules) are seeded at that point. `GET` therefore always returns the stored `agent_ua_rules`; it is `[]` only after an administrator explicitly clears it.
 
 ```json
 {
