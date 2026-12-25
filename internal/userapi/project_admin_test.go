@@ -18,12 +18,18 @@ package userapi_test
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"aigate/internal/admin"
+	"aigate/internal/billing"
 	"aigate/internal/model"
+	"aigate/internal/userapi"
 )
 
 // ---------------------------------------------------------------------------
@@ -85,6 +91,27 @@ func bindProjectAdmins(t *testing.T, store *model.Store, projectID uint, userIDs
 	if err := store.ReplaceProjectAdmins(context.Background(), projectID, userIDs); err != nil {
 		t.Fatalf("replace project admins: %v", err)
 	}
+}
+
+// newTestServerAt 与 newTestServer 相同，但额外返回 SQLite 文件路径，供故障注入测试打开原始连接。
+func newTestServerAt(t *testing.T) (*httptest.Server, *model.Store, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "t.db")
+	store, err := model.Open(model.DBTypeSQLite, path)
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	if err := store.AutoMigrate(); err != nil {
+		_ = store.Close()
+		t.Fatalf("migrate test store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	mux := http.NewServeMux()
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil)
+	userapi.Register(mux, store, nil)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, store, path
 }
 
 // ---------------------------------------------------------------------------
@@ -452,5 +479,43 @@ func TestProjectAdmin_PersonalWorkspaceUnchanged(t *testing.T) {
 	logs := mustDecode[usageLogsResp](t, body)
 	if logs.Total != 1 || len(logs.Logs) != 1 || logs.Logs[0].UserID != pmID {
 		t.Fatalf("personal logs mismatch: %+v", logs)
+	}
+}
+
+// TestProjectTarget_ResolutionStoreFailureIs500 回归：项目目标解析期间的存储故障必须返回
+// 500 通用文案，而不是被误判成 400 客户端错误并泄漏内部错误信息。
+func TestProjectTarget_ResolutionStoreFailureIs500(t *testing.T) {
+	srv, store, dbPath := newTestServerAt(t)
+	pmID, pmToken := seedUser(t, store, "pm", model.RoleProjectAdmin, 0, true)
+	pid := seedProject(t, store, "proj-a", 0)
+	bindProjectAdmins(t, store, pid, pmID)
+
+	// 只删除绑定表：鉴权（users）仍正常，解析项目绑定时查询失败。
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec("DROP TABLE user_project_admins"); err != nil {
+		t.Fatalf("drop binding table: %v", err)
+	}
+
+	for _, path := range []string{
+		"/api/user/usage/logs?project_id=" + itoa(pid),
+		"/api/user/usage/summary?project_id=" + itoa(pid),
+		"/api/user/usage/by-model?project_id=" + itoa(pid),
+	} {
+		status, body := doRequest(t, srv, http.MethodGet, path, pmToken, nil)
+		if status != http.StatusInternalServerError {
+			t.Fatalf("%s: want 500, got %d, response: %s", path, status, body)
+		}
+		if !strings.Contains(string(body), "internal server error") {
+			t.Fatalf("%s: want generic internal error body, got %s", path, body)
+		}
+		for _, leak := range []string{"user_project_admins", "list admin projects", "no such table", "sql:"} {
+			if strings.Contains(string(body), leak) {
+				t.Fatalf("%s: response leaked internal detail %q: %s", path, leak, body)
+			}
+		}
 	}
 }

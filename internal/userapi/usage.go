@@ -14,6 +14,7 @@
 package userapi
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -102,7 +103,13 @@ func currentUsageFilter(w http.ResponseWriter, r *http.Request, store *model.Sto
 		if writeResolveError(w, err) {
 			return model.UsageFilter{}, false
 		}
-		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		var queryErr invalidUsageQueryError
+		if errors.As(err, &queryErr) {
+			httpx.WriteError(w, http.StatusBadRequest, queryErr.Error())
+			return model.UsageFilter{}, false
+		}
+		// 目标解析的存储故障等内部错误：记日志并返回通用 500 文案，不按客户端参数错误处理。
+		writeInternalError(w, err)
 		return model.UsageFilter{}, false
 	}
 	return f, true
@@ -145,6 +152,23 @@ func writeUsageSummary(
 	})
 }
 
+// invalidUsageQueryError 标记用量查询参数的客户端错误（400），Error 保留 queryparams 的英文提示；
+// 项目目标解析失败（含存储故障）不包装，由调用方映射为 4xx 或 500。
+type invalidUsageQueryError struct{ err error }
+
+func (e invalidUsageQueryError) Error() string { return e.err.Error() }
+
+func (e invalidUsageQueryError) Unwrap() error { return e.err }
+
+// parseUsageQuery 解析用量过滤参数，把参数校验错误包装为客户端错误。
+func parseUsageQuery(r *http.Request, forcedUserID uint) (model.UsageFilter, error) {
+	f, err := queryparams.ParseUsageFilter(r, forcedUserID)
+	if err != nil {
+		return model.UsageFilter{}, invalidUsageQueryError{err: err}
+	}
+	return f, nil
+}
+
 // usageFilterForRequest 解析用量查询过滤并施加行级隔离：
 //   - project_admin 带 project_id：按项目 id 过滤（忽略请求中的 user_id）；
 //   - user 角色：强制 user_id = self，请求中的 user_id 一律忽略；
@@ -155,14 +179,10 @@ func usageFilterForRequest(r *http.Request, store *model.Store, self *model.User
 		return model.UsageFilter{}, err
 	}
 	if target != nil {
-		f, err := queryparams.ParseUsageFilter(r, target.ID)
-		if err != nil {
-			return model.UsageFilter{}, err
-		}
-		return f, nil
+		return parseUsageQuery(r, target.ID)
 	}
 	if self.Role == model.RoleAdmin {
-		f, err := queryparams.ParseUsageFilter(r, 0)
+		f, err := parseUsageQuery(r, 0)
 		if err != nil {
 			return f, err
 		}
@@ -171,5 +191,5 @@ func usageFilterForRequest(r *http.Request, store *model.Store, self *model.User
 		}
 		return f, nil
 	}
-	return queryparams.ParseUsageFilter(r, self.ID)
+	return parseUsageQuery(r, self.ID)
 }
