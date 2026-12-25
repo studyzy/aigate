@@ -255,7 +255,7 @@ export function MyDashboardPage() {
 
   const trends = (daily.data?.rows ?? []).map((row) => ({
     date: row.date?.slice(0, 10) ?? "",
-    cost: Number(row.cost_platform_nanos ?? "0"),
+    cost: Number(row.cost_platform_nanos ?? "0") / 1e9,
     tokens: row.total_tokens,
   }));
   const totals =

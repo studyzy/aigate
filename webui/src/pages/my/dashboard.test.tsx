@@ -452,7 +452,7 @@ describe("MyDashboardPage", () => {
     expect(chartData).toHaveLength(25);
     expect(chartData.find((point) => point.date === "2026-12-24")).toEqual({
       date: "2026-12-24",
-      cost: 1000000000,
+      cost: 1,
       tokens: 2400,
     });
 
