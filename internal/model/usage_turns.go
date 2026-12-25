@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // legacyUsageTurnPrefix 是历史空 turn_key 行回退轮次键（r:<用量行 id>）的前缀。
@@ -43,26 +45,78 @@ type UsageTurnRow struct {
 // usageTurnPageRow 是选轮次页的内部扫描目标。
 type usageTurnPageRow struct {
 	RoundKey string `gorm:"column:round_key"`
-	LastAt   string `gorm:"column:last_at"`
 }
 
-// usageTurnKeyExpr 返回轮次分组键的方言表达式：新行取 turn_key，历史空 turn_key 行回退为 r:<id>。
-func (s *Store) usageTurnKeyExpr() string {
-	if s.db.Dialector.Name() == "mysql" {
-		return "CASE WHEN turn_key <> '' THEN turn_key ELSE CONCAT('r:', id) END"
+// usageTurnKeyExprFor 返回带可选表别名（如 "o."）的轮次分组键方言表达式：新行取 turn_key，
+// 历史空 turn_key 行回退为 r:<id>。
+func (s *Store) usageTurnKeyExprFor(alias string) string {
+	prefix := ""
+	if alias != "" {
+		prefix = alias + "."
 	}
-	return "CASE WHEN turn_key <> '' THEN turn_key ELSE 'r:' || id END"
+	if s.db.Dialector.Name() == "mysql" {
+		return "CASE WHEN " + prefix + "turn_key <> '' THEN " + prefix + "turn_key ELSE CONCAT('r:', " + prefix + "id) END"
+	}
+	return "CASE WHEN " + prefix + "turn_key <> '' THEN " + prefix + "turn_key ELSE 'r:' || " + prefix + "id END"
 }
+
+// usageTurnKeyExpr 是 usageTurnKeyExprFor 的无别名形式。
+func (s *Store) usageTurnKeyExpr() string { return s.usageTurnKeyExprFor("") }
 
 // legacyUsageTurnKey 构造历史空 turn_key 行的回退轮次键。
 func legacyUsageTurnKey(id uint) string {
 	return legacyUsageTurnPrefix + strconv.FormatUint(uint64(id), 10)
 }
 
+// usageTurnCallFilter 返回只含调用级条件的筛选（模型、时间段）：轮级归属条件
+// （key/user/group）不参与调用筛选，由 usageTurnOwnerKeys 在轮级判定。
+func usageTurnCallFilter(f UsageFilter) UsageFilter {
+	f.UserID = 0
+	f.GroupID = 0
+	f.GroupIDs = nil
+	f.APIKeyID = 0
+	return f
+}
+
+// hasUsageTurnOwnershipFilter 报告筛选是否包含轮级归属条件。
+func hasUsageTurnOwnershipFilter(f UsageFilter) bool {
+	return f.APIKeyID > 0 || f.UserID > 0 || f.GroupID > 0 || len(f.GroupIDs) > 0
+}
+
+// usageTurnOwnerKeys 返回按轮级归属筛选命中的轮次键子查询。
+//
+// 轮次归属调用是「轮内最早一条 api_key_id != 0 的调用；全为 0 时取最早调用」
+// （同时间按用量 id 升序）。查询先用归属字段筛候选行，再只保留其中恰为所属轮次归属调用的
+// 行：相关子查询按（api_key_id 非零优先，created_at，id）取该轮最早一条。该子查询只看整轮
+// 调用，不套用调用级筛选，两类条件互不干扰。
+func (s *Store) usageTurnOwnerKeys(ctx context.Context, f UsageFilter) *gorm.DB {
+	ownerTurnExpr := s.usageTurnKeyExprFor("o")
+	q := s.db.WithContext(ctx).
+		Table("llm_usage_logs AS o").
+		Select(ownerTurnExpr + " AS round_key").
+		Where("o.id = (SELECT o2.id FROM llm_usage_logs AS o2 WHERE " + s.usageTurnKeyExprFor("o2") + " = " +
+			ownerTurnExpr + " ORDER BY CASE WHEN o2.api_key_id <> 0 THEN 0 ELSE 1 END, o2.created_at ASC, o2.id ASC LIMIT 1)")
+	if f.UserID > 0 {
+		q = q.Where("o.user_id = ?", f.UserID)
+	}
+	if len(f.GroupIDs) > 0 {
+		q = q.Where("o.group_id IN ?", f.GroupIDs)
+	} else if f.GroupID > 0 {
+		q = q.Where("o.group_id = ?", f.GroupID)
+	}
+	if f.APIKeyID > 0 {
+		q = q.Where("o.api_key_id = ?", f.APIKeyID)
+	}
+	return q
+}
+
 // ListUsageTurns 按轮聚合分页查询用量：先按轮次键分页取当前页轮次，再取这些轮次的调用。
 //
-// 筛选语义：key/user/group 是轮级归属，命中轮次后返回该轮全部调用（含内部路由调用，
-// 其归属字段为 0）；模型与日期作用在调用上，轮次汇总与 Calls 只含匹配调用。
+// 筛选语义（两类条件独立组合）：
+//   - key/user/group 是轮级归属：按轮次归属调用命中轮次，命中后调用不再按归属过滤，
+//     因此归属筛选单独使用时会返回该轮全部调用（含归属字段为 0 的内部路由调用）；
+//   - 模型与日期是调用级条件：轮内至少有一条匹配调用才入选，轮次汇总与 Calls 只含匹配调用，
+//     排序用的最大 created_at 也取匹配调用；归属判定不受调用级条件影响。
 func (s *Store) ListUsageTurns(ctx context.Context, f UsageFilter, page, pageSize int) ([]UsageTurnRow, int64, error) {
 	if page < 1 {
 		page = 1
@@ -71,9 +125,19 @@ func (s *Store) ListUsageTurns(ctx context.Context, f UsageFilter, page, pageSiz
 		pageSize = 50
 	}
 	turnExpr := s.usageTurnKeyExpr()
+	callFilter := usageTurnCallFilter(f)
+	// 轮次入选范围 = 调用级条件（轮内至少一条匹配调用）∩ 归属条件（按整轮归属调用）：
+	// 两个条件分别求值后组合，互不嵌套。
+	turnScope := func() *gorm.DB {
+		q := s.applyUsageFilter(s.db.WithContext(ctx).Model(&LLMUsageLog{}), callFilter, "created_at")
+		if hasUsageTurnOwnershipFilter(f) {
+			q = q.Where(turnExpr+" IN (?)", s.usageTurnOwnerKeys(ctx, f))
+		}
+		return q
+	}
 
 	var total int64
-	if err := s.applyUsageFilter(s.db.WithContext(ctx).Model(&LLMUsageLog{}), f, "created_at").
+	if err := turnScope().
 		Select("COUNT(DISTINCT " + turnExpr + ")").
 		Scan(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("count usage turns: %w", err)
@@ -83,8 +147,8 @@ func (s *Store) ListUsageTurns(ctx context.Context, f UsageFilter, page, pageSiz
 	}
 
 	var pageRows []usageTurnPageRow
-	if err := s.applyUsageFilter(s.db.WithContext(ctx).Model(&LLMUsageLog{}), f, "created_at").
-		Select(turnExpr + " AS round_key, MAX(created_at) AS last_at").
+	if err := turnScope().
+		Select(turnExpr + " AS round_key").
 		Group(turnExpr).
 		Order("MAX(created_at) DESC, round_key DESC").
 		Offset((page - 1) * pageSize).
@@ -112,12 +176,7 @@ func (s *Store) ListUsageTurns(ctx context.Context, f UsageFilter, page, pageSiz
 		legacyIDs = append(legacyIDs, uint(id))
 	}
 
-	// 取调用时清空 key/user/group：它们已在轮级筛选命中，调用级只保留日期与模型过滤。
-	callFilter := f
-	callFilter.UserID = 0
-	callFilter.GroupID = 0
-	callFilter.GroupIDs = nil
-	callFilter.APIKeyID = 0
+	// 取调用时只保留调用级条件：归属条件已在轮级命中，命中轮的调用（含内部调用）要完整取出。
 	callsQuery := s.applyUsageFilter(s.db.WithContext(ctx).Model(&LLMUsageLog{}), callFilter, "created_at")
 	switch {
 	case len(turnKeys) > 0 && len(legacyIDs) > 0:

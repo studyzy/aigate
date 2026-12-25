@@ -60,8 +60,8 @@ type turnInfoContextKey struct{}
 
 // computeTurnInfo 按优先级判定一次请求的轮次：
 //  1. X-Conversation-Request-ID 去空白后非空且不超长 → header 精确分组；
-//  2. 仅 chat 形态入口、会话标识非空且能抽到非空最新真人提问 → inferred 推断分组
-//     （ident = sha256(最新真人提问文本) + ":" + 提问序号）；
+//  2. 仅 chat 形态入口、非 Responses 有状态续接、会话标识非空且能抽到非空最新真人提问
+//     → inferred 推断分组（ident = sha256(最新真人提问文本) + ":" + 提问序号）；
 //  3. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键。
 func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
 	if id := turnHeaderID(r); id != "" {
@@ -71,7 +71,7 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 			TurnID: id,
 		}
 	}
-	if kind == KindChat {
+	if kind == KindChat && !isStatefulResponsesRequest(r, reqBody) {
 		if session := routeSessionKey(r); session != "" {
 			if text, ordinal := latestHumanAskWithOrdinal(reqBody, kind); text != "" {
 				sum := sha256.Sum256([]byte(text))
@@ -84,6 +84,17 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 		}
 	}
 	return turnInfo{Key: newSingleTurnKey()}
+}
+
+// isStatefulResponsesRequest 报告请求是否为 Responses 仅凭 previous_response_id /
+// conversation 续接的形态。规格 §3 把这类请求列为非目标：无轮次头时按单条，
+// 既不从原始请求体推断，也不使用服务端合并后的历史。
+func isStatefulResponsesRequest(r *http.Request, reqBody map[string]any) bool {
+	if r == nil || ingressFormat(r) != ingressResponses {
+		return false
+	}
+	previousID, conversationID := responsesContinuationFields(reqBody)
+	return previousID != "" || conversationID != ""
 }
 
 // latestHumanAskWithOrdinal 抽取最新人类输入文本及其提问序号（到该消息为止含自身的
@@ -192,7 +203,9 @@ func withTurnInfo(ctx context.Context, info turnInfo) context.Context {
 	return context.WithValue(ctx, turnInfoContextKey{}, info)
 }
 
-// recordTurnInfo 判定并写入当前请求的轮次结果。未挂载持有者时为空操作。
+// recordTurnInfo 判定并写入当前请求的轮次结果。未挂载持有者或已有结果时为空操作：
+// chat 系入口在刚解析完原始请求体时先记录；resolve 阶段只用于非 chat 入口补记录，
+// 不得用改写/转换/历史合并后的 body 覆盖已有结果。
 func recordTurnInfo(ctx context.Context, r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) {
 	if ctx == nil {
 		return
@@ -201,9 +214,17 @@ func recordTurnInfo(ctx context.Context, r *http.Request, apiKeyID uint, kind In
 	if !ok || rec == nil {
 		return
 	}
+	rec.mu.Lock()
+	if rec.info.Key != "" {
+		rec.mu.Unlock()
+		return
+	}
+	rec.mu.Unlock()
 	info := computeTurnInfo(r, apiKeyID, kind, reqBody)
 	rec.mu.Lock()
-	rec.info = info
+	if rec.info.Key == "" {
+		rec.info = info
+	}
 	rec.mu.Unlock()
 }
 

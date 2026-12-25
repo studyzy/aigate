@@ -318,6 +318,9 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusBadRequest, msgInvalidJSON)
 		return
 	}
+	// 轮次判定：基于刚解析的原始请求体，早于 Agent 改写与转发 body 重写；resolve 阶段
+	// 不再覆盖，避免轮次键哈希到网关注入或改写后的内容。
+	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
 	// Agent 上下文改写：一期提示词注入与二期禁用裁剪都在模型解析、配额与护栏 pre_call
 	// 之前完成，保证转发内容与护栏检查看到的是同一份已处理 body；空请求保护只看裁剪结果。
 	agent := agentFromContext(r.Context())
@@ -699,6 +702,7 @@ func (h *Handler) resolveAndCheckQuota(
 	desiredProtocol string,
 ) (*model.Resolved, bool) {
 	ctx := r.Context()
+	// chat 系入口已在原始请求体阶段记录；此处只对非 chat 入口补记录（先到先得，不覆盖）。
 	recordTurnInfo(ctx, r, key.ID, kind, reqBody)
 	svc, _, err := h.store.LookupServiceModel(ctx, key, extractRequestedModel(reqBody))
 	if err != nil {

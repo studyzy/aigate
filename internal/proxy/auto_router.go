@@ -365,15 +365,15 @@ func requestShapeForKind(reqBody map[string]any, kind IngressKind) RequestShape 
 // latestHumanAsk 抽取最新人类输入文本（用于 keyword / llm 策略与 Responses 决策题面）。
 //
 // 口径（设计 §3.3）：
-//  1. 有 messages（chat / Anthropic 转 OpenAI 后、以及预览的 chat 形状）时，从后往前找
-//     role=user 的消息，用 humanText 取文本（只取 text / input_text 块、跳过 tool_result、
-//     剥离完整的 reminder 块），第一条非空即返回；找不到返回 ""（不回退到 input）。
+//  1. 有 messages（chat / Anthropic 转 OpenAI 后、以及预览的 chat 形状）时，取最后一条
+//     humanText 非空的 role=user 消息文本（只取 text / input_text 块、跳过 tool_result、
+//     剥离完整 reminder 块）；找不到返回 ""（不回退到 input）。
 //  2. 没有 messages、且 kind == KindChat、且有 input（Responses 原生形状）时：字符串 input
-//     同样按 humanText 取文本；item 数组从后往前找 role=user 且 type 为空或 "message" 的 item，
-//     content 同样按 humanText 取文本，其余 item（function_call / function_call_output / 推理等）跳过。
+//     同样按 humanText 取文本；item 数组取最后一条 type 为空或 "message" 且 role=user、
+//     humanText 非空的 item 的 content，其余 item（function_call / function_call_output / 推理等）跳过。
 //  3. 其余（含嵌入/生图/重排入口的 input）返回 ""。
 //
-// 实现委托 latestHumanAskWithOrdinal（复用抽取与提问序号），行为与旧实现逐字一致。
+// 实现委托 latestHumanAskWithOrdinal（正向遍历时记录最新一条并统计提问序号），结果与旧实现一致。
 func latestHumanAsk(reqBody map[string]any, kind IngressKind) string {
 	text, _ := latestHumanAskWithOrdinal(reqBody, kind)
 	return text

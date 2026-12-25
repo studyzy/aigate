@@ -2558,6 +2558,31 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
           "count_toward_quota": true,
           "created_at": "2026-09-01T16:00:00Z",
           "request_id": "req-abc"
+        },
+        {
+          "id": 11,
+          "api_key_id": 3,
+          "user_id": 2,
+          "group_id": 1,
+          "provider_model_id": 1,
+          "service_model_id": 2,
+          "model": "glm-5.1",
+          "provider": "zhipu",
+          "agent": "dsh",
+          "endpoint": "/v1/messages",
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "prompt_cache_read_tokens": 0,
+          "prompt_cache_write_tokens": 0,
+          "status_code": 200,
+          "latency": 256,
+          "currency": "CNY",
+          "cost_vendor_nanos": "500000000",
+          "cost_platform_nanos": "500000000",
+          "count_toward_quota": true,
+          "created_at": "2026-09-01T16:00:00.512Z",
+          "request_id": "req-def"
         }
       ]
     }

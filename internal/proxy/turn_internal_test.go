@@ -205,3 +205,63 @@ func TestTurnInfoContext(t *testing.T) {
 		t.Fatalf("background turn info = %+v, want zero value", got)
 	}
 }
+
+// TestComputeTurnInfo_StatefulResponsesSingle：仅凭 previous_response_id / conversation 续接的
+// Responses 请求无轮次头时一律单条（每次随机），不从请求体或服务端合并历史推断；轮次头仍优先。
+func TestComputeTurnInfo_StatefulResponsesSingle(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	r.Header.Set("x-deepseek-harness-session-id", "sess-1")
+	bodies := []map[string]any{
+		{"input": "hi", "previous_response_id": "resp_1"},
+		{"input": "hi", "conversation": "conv_1"},
+		{"input": []any{map[string]any{"role": "user", "content": "hi"}},
+			"conversation": map[string]any{"id": "conv_1"}},
+	}
+	for i, body := range bodies {
+		first := computeTurnInfo(r, 7, KindChat, body)
+		second := computeTurnInfo(r, 7, KindChat, body)
+		if first.Source != "" || first.TurnID != "" || len(first.Key) != 64 {
+			t.Fatalf("body[%d]: got %+v, want single", i, first)
+		}
+		if first.Key == second.Key {
+			t.Fatalf("body[%d]: stateful request must be single, got stable key %q", i, first.Key)
+		}
+	}
+	r.Header.Set("X-Conversation-Request-ID", "turn-1")
+	got := computeTurnInfo(r, 7, KindChat, bodies[0])
+	if got.Source != "header" || got.TurnID != "turn-1" {
+		t.Fatalf("header with stateful body: got %+v, want header turn-1", got)
+	}
+}
+
+// TestRecordTurnInfo_FirstWriteWins：原始请求体阶段先记录的结果不会被 resolve 阶段用改写后的
+// body 覆盖；非 chat 入口未提前记录时仍由 resolve 阶段记录。
+func TestRecordTurnInfo_FirstWriteWins(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	r.Header.Set("x-deepseek-harness-session-id", "sess-1")
+	original := map[string]any{"messages": []any{
+		map[string]any{"role": "user", "content": "first"},
+	}}
+	rewritten := map[string]any{"messages": []any{
+		map[string]any{"role": "user", "content": "first"},
+		map[string]any{"role": "user", "content": "synthetic suffix"},
+	}}
+	ctx := withTurnRecorder(context.Background(), &turnRecorder{})
+	recordTurnInfo(ctx, r, 7, KindChat, original)
+	first := turnInfoFromContext(ctx)
+	if first.Source != "inferred" || len(first.Key) != 64 {
+		t.Fatalf("first record = %+v, want inferred", first)
+	}
+	recordTurnInfo(ctx, r, 7, KindChat, rewritten)
+	if got := turnInfoFromContext(ctx); got != first {
+		t.Fatalf("later record overwrote turn info: %+v -> %+v", first, got)
+	}
+
+	emb := httptest.NewRequest(http.MethodPost, "/v1/embeddings", nil)
+	emb.Header.Set("X-Conversation-Request-ID", "turn-emb")
+	ctx2 := withTurnRecorder(context.Background(), &turnRecorder{})
+	recordTurnInfo(ctx2, emb, 7, KindEmbedding, map[string]any{"input": "x"})
+	if got := turnInfoFromContext(ctx2); got.Source != "header" || got.TurnID != "turn-emb" {
+		t.Fatalf("non-chat resolve-time record = %+v, want header turn-emb", got)
+	}
+}

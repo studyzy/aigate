@@ -31,6 +31,7 @@ const (
 	initSQLPath            = "../../sql/init.sql"
 	groupHierarchySQLPath  = "../../sql/20261224-group-hierarchy.sql"
 	userAccessTokenSQLPath = "../../sql/20261225-user-access-token.sql"
+	usageTurnsSQLPath      = "../../sql/20261225-usage-turns.sql"
 )
 
 // TestInitSQLRenameIsComplete 断言 ai_model 合并后的表集合在 MySQL 建表脚本侧完成：
@@ -527,6 +528,52 @@ func TestInitSQLUserTokenIndex(t *testing.T) {
 	} {
 		if !strings.Contains(string(raw), stmt) {
 			t.Errorf("sql/20261225-user-access-token.sql 缺少 %q", stmt)
+		}
+	}
+}
+
+// TestInitSQLUsageTurnIndexes 断言用量明细的轮次键与请求日志关联索引在 MySQL 建表脚本、
+// SQLite AutoMigrate 与增量升级脚本三侧同名同列：idx_llm_usage_logs_turn_key(turn_key)、
+// idx_llm_usage_logs_request_id(request_id)。
+func TestInitSQLUsageTurnIndexes(t *testing.T) {
+	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+
+	const table = "llm_usage_logs"
+	indexes := []struct{ name, column string }{
+		{"idx_llm_usage_logs_turn_key", "turn_key"},
+		{"idx_llm_usage_logs_request_id", "request_id"},
+	}
+	fromSQL := initSQLIndexKeys(t, table)
+	fromSQLite := sqliteIndexKeys(t, store, table)
+	for _, idx := range indexes {
+		want := map[string]bool{idx.column: true}
+		if got := fromSQL[idx.name]; !sameCols(got, want) {
+			t.Errorf("sql/init.sql 表 %q 的普通索引 %q 列集合不符：got %v, want %v", table, idx.name, got, want)
+		}
+		if got := fromSQLite[idx.name]; !sameCols(got, want) {
+			t.Errorf("GORM 模型（SQLite）表 %q 的普通索引 %q 列集合不符：got %v, want %v", table, idx.name, got, want)
+		}
+	}
+
+	path, err := filepath.Abs(usageTurnsSQLPath)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", usageTurnsSQLPath, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	for _, idx := range indexes {
+		wantStmt := "ADD KEY `" + idx.name + "` (`" + idx.column + "`)"
+		if !strings.Contains(string(raw), wantStmt) {
+			t.Errorf("sql/20261225-usage-turns.sql 缺少 %q", wantStmt)
 		}
 	}
 }
