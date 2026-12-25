@@ -73,7 +73,6 @@ const users = [
     username: "alice",
     role: "user",
     group_id: 7,
-    api_token_prefix: "",
     enabled: true,
     token_quota_rules: '[{"mode":"day","limit":10}]',
     rpm_limit: 8,

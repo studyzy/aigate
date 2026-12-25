@@ -36,7 +36,7 @@ export function SummaryPage() {
       entity={{ id: user.id, name: user.username, enabled: user.enabled, groupId: user.group_id,
         createdAt: user.created_at, tokenQuotaRules: user.token_quota_rules,
         rpmLimit: user.rpm_limit, tpmLimit: user.tpm_limit, maxParallelRequests: user.max_parallel_requests }}
-      meta={<><Badge>{t(("user.role." + user.role) as MessageKey)}</Badge><span>{t("user.prefix")}: <span className="font-mono text-xs">{user.api_token_prefix || "—"}…</span></span></>}
+      meta={<Badge>{t(("user.role." + user.role) as MessageKey)}</Badge>}
       copy={{ backLabel: t("user.summary.back"), notFoundTitle: t("user.summary.notFound"),
         notFoundHint: t("user.summary.notFoundHint"), rateLimitsTitle: t("user.summary.userRateLimits"),
         rateHint: t("user.summary.rateHint"), entityRuleSource: t("user.summary.source.user"),

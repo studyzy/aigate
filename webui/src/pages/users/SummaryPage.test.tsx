@@ -34,7 +34,6 @@ const apiMock = vi.hoisted(() => {
       username: "alice",
       role: "user",
       group_id: 3,
-      api_token_prefix: "sk-ag-test",
       enabled: true,
       token_quota_rules: "",
       rpm_limit: 0,
@@ -234,7 +233,7 @@ describe("SummaryPage", () => {
     renderPage();
 
     expect(await screen.findByText("alice")).toBeTruthy();
-    expect(screen.getByText(/sk-ag-test/)).toBeTruthy();
+    expect(screen.queryByText("Token prefix")).toBeNull();
     expect(await screen.findByText(/Group default/)).toBeTruthy();
     expect(await screen.findByText("¥2.50 / ¥10.00")).toBeTruthy();
     expect(screen.getByTestId("summary-cost").textContent).toBe("¥2.50");

@@ -6,7 +6,8 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
   return original;
 });
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ToastProvider } from "@/components/ui/Toast";
@@ -15,8 +16,22 @@ import { api } from "@/lib/api";
 
 import { MyProfilePage } from "./profile";
 
+const tokenState = vi.hoisted(() => ({ hasToken: false, passwordError: null as string | null }));
+
 vi.mock("@/lib/api", () => ({
-  api: vi.fn(() => Promise.resolve({})),
+  api: vi.fn((path: string, init?: RequestInit) => {
+    if (path === "/api/user/token" && init?.method === "POST") {
+      tokenState.hasToken = true;
+      return Promise.resolve({ token: "gk-fresh-token" });
+    }
+    if (path === "/api/user/token") {
+      return Promise.resolve({ has_token: tokenState.hasToken });
+    }
+    if (path === "/api/user/password" && tokenState.passwordError) {
+      return Promise.reject(new Error(tokenState.passwordError));
+    }
+    return Promise.resolve({});
+  }),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -24,11 +39,18 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <ToastProvider>
-      <MyProfilePage />
-    </ToastProvider>,
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <MyProfilePage />
+      </ToastProvider>
+    </QueryClientProvider>,
   );
+}
+
+function apiCalls(path: string, method?: string) {
+  return vi.mocked(api).mock.calls.filter(([p, init]) => p === path && init?.method === method);
 }
 
 describe("MyProfilePage", () => {
@@ -38,6 +60,8 @@ describe("MyProfilePage", () => {
 
   beforeEach(() => {
     setLang("en");
+    tokenState.hasToken = false;
+    tokenState.passwordError = null;
     vi.mocked(api).mockClear();
   });
 
@@ -49,9 +73,9 @@ describe("MyProfilePage", () => {
     fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: "new-password" } });
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
 
-    await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
-    expect(api).toHaveBeenCalledWith("/api/user/password", expect.objectContaining({ method: "PUT" }));
-    const body = JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body)) as Record<string, string>;
+    await waitFor(() => expect(apiCalls("/api/user/password", "PUT")).toHaveLength(1));
+    const call = apiCalls("/api/user/password", "PUT")[0];
+    const body = JSON.parse(String(call[1]?.body)) as Record<string, string>;
     expect(body).toEqual({ current_password: "old-password", new_password: "new-password" });
 
     expect(await screen.findByText("Password changed")).toBeTruthy();
@@ -60,7 +84,7 @@ describe("MyProfilePage", () => {
   });
 
   it("shows the gateway error message when the change is rejected", async () => {
-    vi.mocked(api).mockRejectedValueOnce(new Error("invalid current password"));
+    tokenState.passwordError = "invalid current password";
     renderPage();
 
     fireEvent.change(await screen.findByLabelText("Current password"), { target: { value: "wrong-password" } });
@@ -68,5 +92,40 @@ describe("MyProfilePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
 
     expect(await screen.findByText("invalid current password")).toBeTruthy();
+  });
+
+  it("shows that no token exists and generates one-time plaintext", async () => {
+    renderPage();
+
+    expect(await screen.findByText("Not generated")).toBeTruthy();
+    expect(apiCalls("/api/user/token")).toHaveLength(1);
+
+    const generateButton = screen.getByRole("button", { name: "Generate token" }) as HTMLButtonElement;
+    await waitFor(() => expect(generateButton.disabled).toBe(false));
+    fireEvent.click(generateButton);
+
+    const dialog = await screen.findByRole("dialog", { name: "Copy the key now" });
+    expect(within(dialog).getByTestId("token-value").textContent).toBe("gk-fresh-token");
+    // 生成成功后查询失效重取，状态变为已生成。
+    await waitFor(() => expect(apiCalls("/api/user/token")).toHaveLength(2));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(await screen.findByText("Generated")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Regenerate token" })).toBeTruthy();
+  });
+
+  it("asks for confirmation before regenerating an existing token", async () => {
+    tokenState.hasToken = true;
+    renderPage();
+
+    const regenerate = await screen.findByRole("button", { name: "Regenerate token" });
+    fireEvent.click(regenerate);
+
+    const confirm = await screen.findByRole("alertdialog");
+    expect(apiCalls("/api/user/token", "POST")).toHaveLength(0);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Regenerate token" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Copy the key now" });
+    expect(within(dialog).getByTestId("token-value").textContent).toBe("gk-fresh-token");
+    expect(apiCalls("/api/user/token", "POST")).toHaveLength(1);
   });
 });
