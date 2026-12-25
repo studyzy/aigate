@@ -416,7 +416,8 @@ func TestE2E_BillingCostLoop(t *testing.T) {
 
 	t.Run("7. a key-level month cost quota of 1 USD rejects with unit=cost", func(t *testing.T) {
 		// 该密钥的预算规则以金额（unit=cost）计量，先切换全局预算计量单位；
-		// 前面步骤没有写入任何预算规则，因此切换守卫允许。
+		// 前面步骤没有写入任何预算规则，因此切换守卫允许。全局 quota_unit 是库级设置，
+		// test/e2e/run.sh 会把本用例放到独立数据库轮次运行，不与其它用例的 token 规则共用同一个库。
 		setQuotaUnit(t, gw.baseURL, "cost")
 
 		// 第 2 步那个模型单笔只记 280_000 纳元，攒满 1 USD 要上千次请求；
