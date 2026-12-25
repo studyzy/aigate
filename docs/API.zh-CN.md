@@ -2731,7 +2731,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 | `dry_run` | bool | 只做计划，不写库。 |
 | `user_groups[].name` | string | 必填。 |
 | `user_groups[].token_quota_rules` | string | 可选；校验同 `/admin/user-groups`。 |
-| `users[].username` | string | 必填。 |
+| `users[].username` | string | 必填。导入的用户不设置邮箱、密码与访问 token；需管理员通过 `PUT /admin/users/{id}` 设置凭据。 |
 | `users[].role` | string | `admin`、`group_admin` 或 `user`；默认 `user`。 |
 | `users[].group` | string | 分组**名**；空 = 不指定。必须能解析到库中/本次计划的分组。 |
 | `credentials[].name` | string | 必填。 |
@@ -2802,7 +2802,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
   `下游名→provider/model_id`、或 token 展示前缀，
   绝不含 token 明文，也绝不含密钥值。
 
-单条失败会被记录且不中断其余条目；请求本身返回 `200`。导入的用户**不返回**访问 token；用户登录后可通过 `POST /api/user/token` 自行生成或 rotate。
+单条失败会被记录且不中断其余条目；请求本身返回 `200`。导入的用户**不返回**访问 token，且创建时不设置邮箱与登录密码，因此管理员需先通过 `PUT /admin/users/{id}` 设置凭据，之后用户才能登录并通过 `POST /api/user/token` 自行生成或 rotate token。
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/import \
@@ -4276,7 +4276,7 @@ Cookie 认证调用保留当前会话并吊销该用户其它会话；Bearer 调
 {"has_token": true}
 ```
 
-始终不返回明文或前缀。未认证返回 `401`。
+始终不返回明文或前缀。未认证返回 `401`；内部错误返回 `500`（`internal server error`）。
 
 #### POST /api/user/token
 
@@ -4286,7 +4286,7 @@ Cookie 认证调用保留当前会话并吊销该用户其它会话；Bearer 调
 {"token": "gk-…"}
 ```
 
-Cookie 认证调用须携带 `X-CSRF-Token`。未认证返回 `401`；CSRF token 缺失或错误返回 `403`（`invalid csrf token`）。
+Cookie 认证调用须携带 `X-CSRF-Token`。未认证返回 `401`；CSRF token 缺失或错误返回 `403`（`invalid csrf token`）；rotate 时数据库出错返回 `500`（`internal server error`）。
 
 ### 4.8 网页登录与会话
 

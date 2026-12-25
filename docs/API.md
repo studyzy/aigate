@@ -2873,7 +2873,7 @@ name-key clash records a `service_model` `skipped` warning with message
 | `dry_run` | bool | Plan only, no writes. |
 | `user_groups[].name` | string | Required. |
 | `user_groups[].token_quota_rules` | string | Optional; validated like `/admin/user-groups`. |
-| `users[].username` | string | Required. |
+| `users[].username` | string | Required. Imported users have no email, password, or access token; an administrator sets credentials with `PUT /admin/users/{id}`. |
 | `users[].role` | string | `admin`, `group_admin`, or `user`; default `user`. |
 | `users[].group` | string | Group **name**; empty = no group. Must resolve to an existing/planned group. |
 | `credentials[].name` | string | Required. |
@@ -2947,8 +2947,10 @@ entries naming it are skipped (`details` action `skipped`, `message`
   a token display prefix — never a token plaintext and never a secret value.
 
 A single failing entry is recorded and the rest continue; the request itself returns `200`.
-Imported users do **not** return an access token; after login each user can generate and rotate
-their own token through `POST /api/user/token`.
+Imported users do **not** return an access token and are created without an email or login
+password, so they cannot log in or generate a token until an administrator sets credentials with
+`PUT /admin/users/{id}`; after that the user can log in and generate or rotate their own token
+through `POST /api/user/token`.
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/import \
@@ -4586,7 +4588,8 @@ Reports whether the caller currently has an access token. Response `200 OK`:
 {"has_token": true}
 ```
 
-No plaintext or prefix is ever returned. `401` when unauthenticated.
+No plaintext or prefix is ever returned. `401` when unauthenticated; `500` on an internal error
+(`internal server error`).
 
 #### POST /api/user/token
 
@@ -4598,7 +4601,8 @@ again is equivalent to rotation. The plaintext appears only in this response:
 ```
 
 Cookie-authenticated calls require `X-CSRF-Token`. `401` when unauthenticated; `403` when the CSRF
-token is missing or wrong (`invalid csrf token`).
+token is missing or wrong (`invalid csrf token`); `500` on a database error while rotating the
+token (`internal server error`).
 
 ### 4.8 Web login and sessions
 

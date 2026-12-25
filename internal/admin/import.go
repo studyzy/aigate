@@ -70,7 +70,8 @@ type importGroup struct {
 }
 
 // importUser 是待导入的用户；group 按名字引用（可指向库中已有分组）。
-// 导入的用户不生成访问 token（哈希为空串）；需要时由本人登录后自助创建。
+// 导入的用户不设置邮箱与密码（也不生成访问 token）；管理员需先通过
+// PUT /admin/users/{id} 设置登录凭据，之后本人才能登录并自助创建 token。
 type importUser struct {
 	Username string `json:"username"`
 	Role     string `json:"role"`

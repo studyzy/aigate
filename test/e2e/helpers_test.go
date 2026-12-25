@@ -624,8 +624,8 @@ func createGroupWith(t *testing.T, baseURL, name string, extra map[string]any) i
 	return out.ID
 }
 
-// createUser 经 aigatectl 创建用户并返回 id 与一次性访问 token（gk-…）。
-// issueUserToken 以邮箱密码登录后调用 POST /api/user/token，返回一次性访问 token。
+// issueUserToken 以邮箱密码直接走 HTTP 登录，再调用 POST /api/user/token 返回访问
+// token（gk-…）；这两个接口没有对应的 aigatectl 命令，所以不经 CLI 夹具。
 // 新建用户不再由管理员签发 token，用户 token 只能由本人登录后自助生成。
 func issueUserToken(t *testing.T, baseURL, email, password string) string {
 	t.Helper()
@@ -694,6 +694,7 @@ func issueUserToken(t *testing.T, baseURL, email, password string) string {
 // createUserEmail 返回 createUser 为用户分配的登录邮箱。
 func createUserEmail(username string) string { return username + "@e2e.test" }
 
+// createUser 经 aigatectl 创建用户，再经 issueUserToken 登录并生成一次性访问 token。
 func createUser(t *testing.T, baseURL, username string, groupID int64) m2UserResponse {
 	t.Helper()
 	payload := map[string]any{

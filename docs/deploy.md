@@ -813,3 +813,21 @@ The `ALTER TABLE` parts are upgrade-only and not safe to re-run (a second run fa
 re-run. Existing rows receive implicit type defaults (empty strings for text columns, `0`
 for the integer cap columns). SQLite picks up the columns and table from AutoMigrate at
 startup, and the old binary ignores them.
+
+### Self-service user access token schema upgrade (MySQL only)
+
+Self-service access tokens drop `users.api_token_prefix` and replace the unique
+`uk_users_api_token_hash` index with the non-unique `idx_users_api_token_hash` index (users
+without a token store an empty hash, which the unique index rejects). **On MySQL, stop the old
+binary, run `sql/20261225-user-access-token.sql`, then start the new binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261225-user-access-token.sql # drop api_token_prefix, replace uk_users_api_token_hash with idx_users_api_token_hash
+```
+
+The `ALTER TABLE` is upgrade-only and not safe to re-run (a second run fails with `Can't DROP
+... check that column/key exists`, deliberately). Existing `api_token_hash` values are kept,
+so issued tokens stay valid. The old binary expects the dropped column and unique index, so it
+must not run against the migrated schema. SQLite picks up the change through AutoMigrate at
+startup. Fresh installs from the updated `sql/init.sql` already contain the new schema and
+must not run the script.

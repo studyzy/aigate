@@ -39,7 +39,8 @@ regenerate their own `gk-…` token through `GET /api/user/token` and `POST /api
 (CLI: `aigatectl self token get` / `self token rotate`); existing tokens stay valid until their
 owner regenerates them. MySQL upgrades must run `sql/20261225-user-access-token.sql` (drops
 `users.api_token_prefix` and replaces the unique `uk_users_api_token_hash` index with the
-non-unique `idx_users_api_token_hash` index) before starting the new binary.
+non-unique `idx_users_api_token_hash` index) before starting the new binary. The CLI subcommand
+`users rotate` is removed; use `self token get` / `self token rotate` for your own token.
 
 ### Added
 

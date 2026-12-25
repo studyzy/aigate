@@ -4165,8 +4165,9 @@ paths:
         `keys[].token` 为明文，导入时立即转为哈希与前缀存储；**明文不落库、不出现在响应或日志中**
         （`details[].ref` 仅为展示前缀）。
 
-        导入的用户**不返回**访问 token；用户可在登录后通过 `POST /api/user/token`
-        自行生成或重新生成。
+        导入的用户**不返回**访问 token，且创建时不设置邮箱或登录密码，因此无法直接登录或生成
+        token；管理员需先通过 `PUT /admin/users/{id}` 设置凭据，之后用户才能登录并通过
+        `POST /api/user/token` 自行生成或重新生成 token。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -5131,6 +5132,8 @@ paths:
                 $ref: '#/components/schemas/UserTokenStatus'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
     post:
       tags: [user]
       summary: 生成或重新生成本人访问 token
@@ -5157,6 +5160,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /api/user/quota:
     get:
