@@ -299,4 +299,29 @@ describe("SidebarNavLinks", () => {
     expect(view.getByRole("link", { name: translate("en", "nav.myNotifications") })).toBeTruthy();
     view.unmount();
   });
+
+  it.each([
+    ["/my", "page", null],
+    ["/my/keys", null, "page"],
+  ] as const)(
+    "marks the personal overview active only at /my (%s)",
+    (path, overviewCurrent, keysCurrent) => {
+      setLang("en");
+      const view = render(
+        <MemoryRouter
+          initialEntries={[path]}
+          future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+        >
+          <SidebarNavLinks role="user" />
+        </MemoryRouter>,
+      );
+      expect(
+        view.getByRole("link", { name: translate("en", "nav.myDashboard") }).getAttribute("aria-current"),
+      ).toBe(overviewCurrent);
+      expect(
+        view.getByRole("link", { name: translate("en", "nav.myKeys") }).getAttribute("aria-current"),
+      ).toBe(keysCurrent);
+      view.unmount();
+    },
+  );
 });

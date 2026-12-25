@@ -100,7 +100,7 @@ export function SidebarNavLinks({
                   <NavLink
                     key={item.to}
                     to={item.to}
-                    end={item.to === "/"}
+                    end={item.to === "/" || item.to === "/my"}
                     onClick={onNavigate}
                     title={t(item.key)}
                     aria-label={t(item.key)}
@@ -138,7 +138,7 @@ export function SidebarNavLinks({
               <NavLink
                 key={item.to}
                 to={item.to}
-                end={item.to === "/"}
+                end={item.to === "/" || item.to === "/my"}
                 onClick={onNavigate}
                 className={({ isActive }) =>
                   "relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors " +
