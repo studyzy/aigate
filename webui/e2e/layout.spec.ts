@@ -73,16 +73,16 @@ test("opens the navigation drawer on a narrow viewport", async ({ page }) => {
   await expect(page.locator("aside")).toBeHidden();
 
   await page.getByRole("button", { name: "Menu" }).click();
-  await expect(page.getByRole("link", { name: "Providers" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Providers", exact: true })).toBeVisible();
 
-  await page.getByRole("link", { name: "Providers" }).click();
+  await page.getByRole("link", { name: "Providers", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Providers" })).toBeVisible();
   await expect(page.locator("aside")).toBeHidden();
 });
 
 test("opens a drawer as a dialog and closes it with Escape", async ({ page }) => {
   await login(page);
-  await page.getByRole("link", { name: "Providers" }).click();
+  await page.getByRole("link", { name: "Providers", exact: true }).click();
   // 供应商页空态与页头各有一个 New provider，strict mode 下要点第一个。
   await page.getByRole("button", { name: "New provider" }).first().click();
 

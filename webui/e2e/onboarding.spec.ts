@@ -14,7 +14,7 @@ test("guides an empty install to a working key", async ({ page, request }) => {
   await login(page);
 
   // 供应商 = 凭据 + 上游地址 + 模型列表；凭据在同一个表单里内联创建。
-  await page.getByRole("link", { name: "Providers" }).click();
+  await page.getByRole("link", { name: "Providers", exact: true }).click();
   // 不假定库是空的：同一轮里其他 spec 可能已经建过供应商，这里只等页面就绪。
   // 供应商页空态与页头各有一个 New provider，strict mode 下要点第一个。
   await expect(page.getByRole("button", { name: "New provider" }).first()).toBeVisible();
