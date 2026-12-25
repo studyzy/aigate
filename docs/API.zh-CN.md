@@ -319,6 +319,7 @@ Responses 错误体（见 §2）；
 所有预算规则统一使用站点级计量单位 `settings.quota_unit`（`token` = Token 数量，实际缺省；
 `cost` = 平台结算币种金额）。所有规则写入口（设置、分组含上限、用户、项目、密钥与导入）都必须
 与当前单位一致，否则返回 400 —— token 规则保存时不写 `unit`，cost 规则写 `"unit":"cost"`。
+（cost 规则必须显式携带 `"unit":"cost"`，省略按 token 处理并返回 400。）
 模型日配额 `ai_model.quota_day` 不纳入该设置，始终按 Token 数量。启动解析与切换守卫见 §3.7。
 
 每条规则支持可选整数 `soft_limit`（`>= 0`；`limit >= 0` 时须严格小于 `limit`；`unit=cost`
@@ -2691,9 +2692,11 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 - **规则写入**：设置（`default_token_quota_rules`、`global_token_quota_rules`）、分组
   （`token_quota_rules`、`global_token_quota_rules`、`member_token_quota_cap`、
   `shared_token_quota_cap`）、用户、项目、密钥与导入路径都按当前单位校验每条规则；单位不一致
-  返回 400（如 `token_quota_rules: rule unit "cost" does not match quota_unit "token"`），
-  不会被改写。`token` 单位下规则不写 `unit`，`cost` 单位下规则保留 `"unit":"cost"`。
-  `""` 与 `[]` 不含规则，始终允许。
+  返回 400（错误前缀为被校验的字段名，如设置的
+  `default_token_quota_rules: rule unit "cost" does not match quota_unit "token"`、
+  分组/用户/项目/密钥写入的 `token_quota_rules: rule unit "cost" does not match quota_unit "token"`），
+  不会被改写。`token` 单位下规则不写 `unit`，`cost` 单位下规则必须显式携带 `"unit":"cost"`
+  （省略按 token 处理并返回 400）。`""` 与 `[]` 不含规则，始终允许。
 - **切换守卫**：`PUT` 请求的 `quota_unit` 与当前值不同时，除同一请求中显式提供的两条 settings
   规则字段外，任何预算作用域仍有规则都会阻止切换，返回
   `400 quota_unit cannot be changed while quota rules exist in <字段列表>`。`limit=-1` 的规则也算；
@@ -3253,7 +3256,7 @@ curl -X POST http://127.0.0.1:8080/admin/currency-rates \
 #### 按金额限额的配额规则
 
 每条规则带可选的 `unit`，但站点级 `settings.quota_unit`（§3.7）决定所有规则必须使用的单位：
-提交与当前单位不一致的规则返回 400（如
+提交与当前单位不一致的规则返回 400（错误前缀为被校验的字段名，如
 `token_quota_rules: rule unit "cost" does not match quota_unit "token"`），不改写限额。
 逐条规则的 `unit` 语义：
 
@@ -3263,8 +3266,9 @@ curl -X POST http://127.0.0.1:8080/admin/currency-rates \
 | `"cost"` | `SUM(cost_platform_nanos)` 与 `limit × 1_000_000_000` 比较；`limit` 是结算币种的**整单位**金额，上限 `9,223,372,036`（`MaxCostLimit`；超过返回 `400 cost limit must be <= 9223372036`）。 |
 
 其余取值写入时被拒绝。写入时按全局单位规范化：`quota_unit=token` 时 `unit=token`（含空串）
-会被规范化掉，故存量规则文本逐字节不变；`quota_unit=cost` 时每条规则保留 `"unit":"cost"`。
-逐条规则的视图里怎么体现见 `/api/user/quota`（§4.2）。`/api/user/quota` 的 `used` 是
+会被规范化掉，故存量规则文本逐字节不变；`quota_unit=cost` 时每条规则必须显式携带
+`"unit":"cost"` 并原样保存。逐条规则的视图里怎么体现见 `/api/user/quota`（§4.2）。
+`/api/user/quota` 的 `used` 是
 十进制字符串；cost 规则下为平台结算币种纳元。配额拒绝触发的 `quota.exceeded` webhook 中，
 `used` 同样在 cost 规则下为纳元、token 规则下为 token 数（`limit` 仍为规则配置值）。
 

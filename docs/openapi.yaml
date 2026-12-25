@@ -4205,10 +4205,12 @@ paths:
         预算计量单位 `quota_unit`（`token` | `cost`）决定所有预算规则的单位：
 
         - 本次提交的 `default_token_quota_rules` / `global_token_quota_rules` 按目标单位校验，任一规则的
-          有效单位与目标单位不一致返回 400（`token_quota_rules: rule unit "cost" does not match quota_unit "token"`），
-          不做隐式改写；`token` 单位下规则保存为不带 `unit`，`cost` 单位下必须带 `"unit":"cost"`。
-        - 切换单位时，除本请求显式提供的两条 settings 规则字段外，其它作用域（用户、分组及其
-          成员与共享上限、项目、密钥）只要已有规则（含 `limit=-1`）即返回 400
+          有效单位与目标单位不一致返回 400（错误前缀为被校验的字段名，如
+          `default_token_quota_rules: rule unit "cost" does not match quota_unit "token"`），不做隐式改写；
+          `token` 单位下规则保存为不带 `unit`，`cost` 单位下规则必须显式携带 `"unit":"cost"`。
+        - 切换单位时，除本请求显式提供的两条 settings 规则字段外，任何作用域（含本请求未提供的
+          settings 规则字段、用户、分组及其成员与共享上限、项目、密钥）只要已有规则（含 `limit=-1`）
+          即返回 400
           `quota_unit cannot be changed while quota rules exist in <字段列表>`；空串或 `"[]"` 不算规则。
         - 允许同一请求切换单位并替换 settings 规则（按新单位校验），也可先把 settings 规则清空为
           `"[]"` 再切换；旧单位规则的限额不会被改写。
@@ -9194,7 +9196,9 @@ components:
             实际缺省为 `token`（存量未解析空值对外按 `token` 返回）；所有预算规则必须使用该单位。
             启动时按存量预算规则自动解析：无规则或全 token → `token`，全部 cost → `cost`，
             混合单位或与已设单位冲突 → 启动失败并列出冲突字段，不静默改写任何限额。
-            除 `settings` 的两条规则字段外，任何作用域仍有预算规则时不得切换（需先清空所有预算规则）。
+            切换守卫：除同一请求显式提供的两条 settings 规则字段外，任何作用域（含本请求未提供的
+            settings 规则字段）仍有预算规则时不得切换（含 `limit=-1`；空串/`[]` 不算）；可在同一请求
+            替换 settings 规则，或先清空它们，不能保留旧规则直接切换。
             模型日配额 `quota_day` 不受该设置影响，始终按 Token 数量。
         global_quota_scope:
           type: string
@@ -9247,7 +9251,7 @@ components:
           description: |
             全局预算计量单位（可选）：`token` = 按 Token 数量、`cost` = 按平台结算币种金额。
             非法值返回 400 `quota_unit must be token or cost`。除本请求显式提供的两条 settings 规则字段外，
-            其它作用域（用户、分组及上限、项目、密钥）仍有预算规则时禁止切换（含 `limit=-1`；`[]` 不算），
+            任何作用域（含本请求未提供的 settings 规则字段）仍有预算规则时禁止切换（含 `limit=-1`；`[]` 不算），
             返回 400 `quota_unit cannot be changed while quota rules exist in <字段列表>`。
             允许同一请求切换并替换 settings 规则（按新单位校验）；规则单位不匹配返回 400，不改写限额。
             切换后不自动换算 Token 与金额。

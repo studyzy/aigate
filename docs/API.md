@@ -350,7 +350,8 @@ All budget rules use the site-wide metering unit `settings.quota_unit` (`token` 
 count, the effective default; `cost` = platform settlement-currency amount). Every rule write
 (settings, groups including caps, users, projects, keys and import) must match the current
 unit and is rejected with 400 otherwise — token rules are stored without `unit`, cost rules
-with `"unit":"cost"`. The model daily quota `ai_model.quota_day` is not part of this setting
+must explicitly carry `"unit":"cost"` (omitting it counts as token and is rejected). The model
+daily quota `ai_model.quota_day` is not part of this setting
 and stays a token count. See §3.7 for startup resolution and the switching guard.
 
 Every rule supports an optional integer `soft_limit` (`>= 0`; when `limit >= 0` it must be
@@ -2835,10 +2836,12 @@ limit.
 - **Rule writes.** Settings (`default_token_quota_rules`, `global_token_quota_rules`), groups
   (`token_quota_rules`, `global_token_quota_rules`, `member_token_quota_cap`,
   `shared_token_quota_cap`), users, projects, keys and the import path all validate every rule
-  against the current unit. A mismatching rule returns 400 (for example
-  `token_quota_rules: rule unit "cost" does not match quota_unit "token"`) and is not
-  rewritten. With `token`, rules are stored without `unit`; with `cost`, they keep
-  `"unit":"cost"`. `""` and `[]` contain no rules and are always allowed.
+  against the current unit. A mismatching rule returns 400 with the validated field name as the
+  prefix (for example `default_token_quota_rules: rule unit "cost" does not match
+  quota_unit "token"` for settings, or `token_quota_rules: ...` for group/user/project/key
+  writes) and is not rewritten. With `token`, rules are stored without `unit`; with `cost`,
+  every rule must explicitly carry `"unit":"cost"` (omitting it counts as token and is
+  rejected). `""` and `[]` contain no rules and are always allowed.
 - **Switching guard.** When `PUT` requests a `quota_unit` different from the current value,
   any budget rule outside the two `settings` rule fields supplied in that same request blocks
   the switch: `400 quota_unit cannot be changed while quota rules exist in <field list>`. A
@@ -3454,9 +3457,9 @@ curl -X POST http://127.0.0.1:8080/admin/currency-rates \
 
 Each rule carries an optional `unit`, but the site-wide `settings.quota_unit` (§3.7)
 decides the unit every rule must use: a write whose rule unit does not match the current
-setting is rejected with 400 (for example
-`token_quota_rules: rule unit "cost" does not match quota_unit "token"`) and no limit
-is rewritten. Per-rule `unit` semantics:
+setting is rejected with 400 (the message is prefixed by the validated field name, for
+example `token_quota_rules: rule unit "cost" does not match quota_unit "token"`) and no
+limit is rewritten. Per-rule `unit` semantics:
 
 | `unit` | Window usage compared with `limit` |
 |--------|------------------------------------|
@@ -3466,7 +3469,8 @@ is rewritten. Per-rule `unit` semantics:
 Anything else in `unit` is rejected on write. On write the rule is normalised to the global
 unit: with `quota_unit=token`, `unit=token` (and the empty string) is normalised away so
 stored rule JSON for existing rules stays byte-identical; with `quota_unit=cost`, every
-rule keeps `"unit":"cost"`. See `/api/user/quota` (§4.2) for how the unit surfaces in the
+rule must explicitly carry `"unit":"cost"` and is stored as submitted. See `/api/user/quota`
+(§4.2) for how the unit surfaces in the
 per-rule view: `used` is a
 decimal string, and for cost rules it is the platform-settlement-currency amount in nanos.
 The `quota.exceeded` webhook's `used` field is likewise nanos for cost rules and a token

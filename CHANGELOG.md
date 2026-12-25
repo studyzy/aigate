@@ -61,7 +61,7 @@ daily quota `quota_day` is unchanged and remains a token count.
   default `token`) fixes the metering unit of every budget rule; all rule write paths
   (settings, groups including member/shared caps, users, projects, keys and import) validate
   rules against it and reject other units with 400 (`token` rules store no `unit`, `cost` rules
-  keep `"unit":"cost"`). `GET /admin/settings` returns `quota_unit`; `PUT /admin/settings`
+  must explicitly carry `"unit":"cost"`). `GET /admin/settings` returns `quota_unit`; `PUT /admin/settings`
   accepts it (`400 quota_unit must be token or cost` for other values), enforces the switching
   guard, accepts replacement settings rules in the same request, and records `quota_unit` in
   the settings audit entry (`aigatectl settings update` passes it through the request body).
