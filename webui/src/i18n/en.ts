@@ -958,6 +958,8 @@ export const en = {
   "settings.agentUASamples": "Observed raw User-Agent samples",
   "settings.agentUASamplesHint": "Raw User-Agent values observed from requests, classified live with the currently saved rules; saving rules refreshes this list. Rule numbers shown here are 1-based (#1 is the first rule), while the API's matched_rule_index is 0-based (-1 means no rule matched).",
   "settings.agentUASamplesEmpty": "No raw User-Agent samples observed yet.",
+  "settings.agentUASamplesNoMatch": "No samples match your search.",
+  "settings.agentUASamplesFirstSeen": "First seen: {date}",
   "settings.agentUASamplesSearch": "Search User-Agent or agent",
   "settings.agentUASamplesRefresh": "Refresh",
   "settings.agentUASamplesColumnUA": "Raw User-Agent",

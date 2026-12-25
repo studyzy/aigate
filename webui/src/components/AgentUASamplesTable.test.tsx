@@ -14,7 +14,9 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentUASample, AgentUASamplesResponse } from "@/api/types";
 import { setLang } from "@/i18n";
 import { en } from "@/i18n/en";
+import { zhCN } from "@/i18n/zh-CN";
 import { api } from "@/lib/api";
+import { setLocale } from "@/lib/format";
 
 import { AgentUASamplesTable } from "./AgentUASamplesTable";
 
@@ -36,7 +38,8 @@ const samples: AgentUASample[] = [
     first_seen_at: "2026-12-21T04:05:06Z",
     last_seen_at: "2026-12-24T07:08:09Z",
     agent: "codex",
-    matched_rule_index: -1,
+    // 前缀回退行携带默认 9 条规则中回退规则的索引（0-based 8），而非 -1。
+    matched_rule_index: 8,
     match_kind: "prefix",
   },
   {
@@ -65,6 +68,10 @@ function sampleCalls() {
   return vi.mocked(api).mock.calls.filter(([path]) => path === "/admin/settings/agent-ua-samples");
 }
 
+function expectedDate(value: string, lang: "en" | "zh-CN" = "en") {
+  return new Intl.DateTimeFormat(lang, { dateStyle: "short", timeStyle: "short" }).format(new Date(value));
+}
+
 describe("AgentUASamplesTable", () => {
   afterAll(() => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
@@ -72,6 +79,7 @@ describe("AgentUASamplesTable", () => {
 
   beforeEach(() => {
     setLang("en");
+    setLocale("en");
     vi.mocked(api).mockReset();
     vi.mocked(api).mockResolvedValue(response);
   });
@@ -106,13 +114,26 @@ describe("AgentUASamplesTable", () => {
 
     const ua = screen.getAllByTestId("agent-ua-samples-ua");
     expect(ua[0]).toHaveClass("font-mono");
-    expect(ua[0].getAttribute("title")).toContain("2026-12-20T01:02:03Z");
+    expect(ua[0].getAttribute("title")).toContain(
+      en["settings.agentUASamplesFirstSeen"].replace("{date}", expectedDate(samples[0].first_seen_at)),
+    );
+    expect(ua[0].getAttribute("title")).not.toContain(samples[0].first_seen_at);
     expect(screen.getAllByTestId("agent-ua-samples-count")[0]).toHaveTextContent("1,234");
     expect(screen.getAllByTestId("agent-ua-samples-agent")[0]).toHaveTextContent("claude-code");
     expect(screen.getAllByTestId("agent-ua-samples-last-seen")[0]).toHaveTextContent(
-      new Intl.DateTimeFormat("en", { dateStyle: "short", timeStyle: "short" }).format(
-        new Date(samples[0].last_seen_at),
-      ),
+      expectedDate(samples[0].last_seen_at),
+    );
+  });
+
+  it("localizes the first-seen detail in the title", async () => {
+    setLang("zh-CN");
+    setLocale("zh-CN");
+    renderTable();
+
+    await screen.findAllByTestId("agent-ua-samples-row");
+    const title = screen.getAllByTestId("agent-ua-samples-ua")[0].getAttribute("title") ?? "";
+    expect(title).toContain(
+      zhCN["settings.agentUASamplesFirstSeen"].replace("{date}", expectedDate(samples[0].first_seen_at, "zh-CN")),
     );
   });
 
@@ -130,6 +151,9 @@ describe("AgentUASamplesTable", () => {
 
     fireEvent.change(search, { target: { value: "nothing-matches" } });
     expect(screen.getByTestId("agent-ua-samples-empty")).toHaveTextContent(
+      en["settings.agentUASamplesNoMatch"],
+    );
+    expect(screen.getByTestId("agent-ua-samples-empty")).not.toHaveTextContent(
       en["settings.agentUASamplesEmpty"],
     );
   });

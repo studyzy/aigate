@@ -14,7 +14,9 @@
 package model_test
 
 import (
+	"crypto/sha256"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -183,6 +185,51 @@ func TestRecordAgentUASample_Cap(t *testing.T) {
 	}
 	if found.RequestCount != 2 || !found.LastSeenAt.Equal(later) {
 		t.Errorf("已有行累加结果 request_count=%d last_seen_at=%v, want 2 / %v", found.RequestCount, found.LastSeenAt, later)
+	}
+}
+
+// TestRecordAgentUASample_CapWarnSummary 断言上限告警只写被丢弃 UA 的有界摘要：
+// 既不输出完整 UA，也不把客户端可控的控制字符带进日志。
+func TestRecordAgentUASample_CapWarnSummary(t *testing.T) {
+	store := newTestStore(t)
+	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+
+	for i := 0; i < model.MaxAgentUASamples; i++ {
+		if err := store.RecordAgentUASample(testCtx(), fmt.Sprintf("ua-%04d", i), at); err != nil {
+			t.Fatalf("record ua-%04d: %v", i, err)
+		}
+	}
+
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	// 带换行伪造行与超长尾部的客户端 UA，验证告警不会放大或污染日志。
+	ua := "dropped-ua\nFORGED LOG LINE " + strings.Repeat("X", 400)
+	if err := store.RecordAgentUASample(testCtx(), ua, at); err != nil {
+		t.Fatalf("record over cap: %v", err)
+	}
+	out := logs.String()
+	digest := sha256.Sum256([]byte(ua))
+	want := fmt.Sprintf("%x", digest)[:16]
+	if !strings.Contains(out, "agent ua sample dropped: capacity reached") {
+		t.Errorf("上限告警未输出：%q", out)
+	}
+	if !strings.Contains(out, fmt.Sprintf("cap=%d", model.MaxAgentUASamples)) {
+		t.Errorf("上限告警缺少 cap=%d：%q", model.MaxAgentUASamples, out)
+	}
+	if !strings.Contains(out, "ua_digest="+want) {
+		t.Errorf("上限告警缺少有界摘要 ua_digest=%s：%q", want, out)
+	}
+	if strings.Contains(out, ua) || strings.Contains(out, "FORGED LOG LINE") {
+		t.Errorf("上限告警泄漏了完整 UA 或客户端控制字符：%q", out)
+	}
+	if strings.Count(out, "\n") != 1 {
+		t.Errorf("告警日志出现额外换行（伪造日志行）：%q", out)
+	}
+	if rows := listAgentUASamples(t, store); len(rows) != model.MaxAgentUASamples {
+		t.Fatalf("超上限后 got %d rows, want %d", len(rows), model.MaxAgentUASamples)
 	}
 }
 

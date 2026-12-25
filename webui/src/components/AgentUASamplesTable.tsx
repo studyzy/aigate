@@ -32,7 +32,8 @@ export function AgentUASamplesTable() {
     queryFn: () => api<AgentUASamplesResponse>("/admin/settings/agent-ua-samples"),
   });
 
-  const rows = (query.data?.samples ?? []).filter((sample) => matches(sample, search));
+  const samples = query.data?.samples ?? [];
+  const rows = samples.filter((sample) => matches(sample, search));
   const message = query.error instanceof Error ? query.error.message : String(query.error ?? "");
 
   return (
@@ -68,7 +69,7 @@ export function AgentUASamplesTable() {
         <Spinner label={t("common.loading")} />
       ) : rows.length === 0 ? (
         <div data-testid="agent-ua-samples-empty">
-          <EmptyState title={t("settings.agentUASamplesEmpty")} />
+          <EmptyState title={t(samples.length > 0 ? "settings.agentUASamplesNoMatch" : "settings.agentUASamplesEmpty")} />
         </div>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line">
@@ -89,7 +90,7 @@ export function AgentUASamplesTable() {
                   <td className="max-w-[320px] px-4 py-3 align-middle">
                     <span
                       className="block truncate font-mono text-xs"
-                      title={`${sample.user_agent}\nFirst seen: ${sample.first_seen_at}`}
+                      title={`${sample.user_agent}\n${t("settings.agentUASamplesFirstSeen", { date: formatDateTime(sample.first_seen_at) })}`}
                       data-testid="agent-ua-samples-ua"
                     >
                       {sample.user_agent}

@@ -958,6 +958,8 @@ export const zhCN: Record<MessageKey, string> = {
   "settings.agentUASamples": "原始 User-Agent 观察列表",
   "settings.agentUASamplesHint": "列出请求中观察到的原始 User-Agent，按当前已保存的规则实时分类；保存规则后本列表会刷新。表中规则序号为 1-based（#1 表示第一条规则），而接口的 matched_rule_index 为 0-based（-1 表示未命中规则）。",
   "settings.agentUASamplesEmpty": "暂无原始 User-Agent 观察样本。",
+  "settings.agentUASamplesNoMatch": "没有匹配的观察样本。",
+  "settings.agentUASamplesFirstSeen": "首次出现：{date}",
   "settings.agentUASamplesSearch": "搜索 User-Agent 或 Agent",
   "settings.agentUASamplesRefresh": "刷新",
   "settings.agentUASamplesColumnUA": "原始 User-Agent",
