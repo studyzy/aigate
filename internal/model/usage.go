@@ -50,7 +50,15 @@ type LLMUsageLog struct {
 	Endpoint string `gorm:"size:64;not null;default:''"`
 	// Agent 从请求 User-Agent 解析出的客户端 Agent（如 codex / dsh）；无法识别时为空串。
 	// 仅供派生日表按 Agent 聚合，不在旧的明细/导出接口中透出。
-	Agent                  string `gorm:"size:64;not null;default:''"`
+	Agent string `gorm:"size:64;not null;default:''"`
+	// TurnKey 是轮次分组键（64 位十六进制）；空表示历史行，查询时按单条轮回退。
+	TurnKey string `gorm:"size:64;not null;default:'';index"`
+	// TurnSource 是轮次来源：header / inferred；空表示单条。
+	TurnSource string `gorm:"size:16;not null;default:''"`
+	// TurnID 是请求头 X-Conversation-Request-ID 的原始标识（仅 header 来源有值）。
+	TurnID string `gorm:"size:191;not null;default:''"`
+	// RequestID 是请求日志行 ID（X-AIGate-Request-Id），仅 requestlog 实际采集时写入。
+	RequestID              string `gorm:"size:64;not null;default:'';index"`
 	PromptTokens           int    `gorm:"not null;default:0"`
 	CompletionTokens       int    `gorm:"not null;default:0"`
 	TotalTokens            int    `gorm:"not null;default:0"`

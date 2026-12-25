@@ -42,6 +42,10 @@ func TestInsertUsageLog_PersistsAllFields(t *testing.T) {
 		PromptCacheWriteTokens: 2,
 		StatusCode:             200,
 		Latency:                123,
+		TurnKey:                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		TurnSource:             "inferred",
+		TurnID:                 "",
+		RequestID:              "req-log-1",
 		CreatedAt:              created,
 	}
 	if err := store.InsertUsageLog(ctx, entry); err != nil {
@@ -75,6 +79,12 @@ func TestInsertUsageLog_PersistsAllFields(t *testing.T) {
 	}
 	if got.StatusCode != 200 || got.Latency != 123 {
 		t.Fatalf("status/latency = %d/%d, want 200/123", got.StatusCode, got.Latency)
+	}
+	if got.TurnKey != entry.TurnKey || got.TurnSource != entry.TurnSource ||
+		got.TurnID != entry.TurnID || got.RequestID != entry.RequestID {
+		t.Fatalf("turn fields = (%q,%q,%q,%q), want (%q,%q,%q,%q)",
+			got.TurnKey, got.TurnSource, got.TurnID, got.RequestID,
+			entry.TurnKey, entry.TurnSource, entry.TurnID, entry.RequestID)
 	}
 	if !got.CreatedAt.Equal(created) {
 		t.Fatalf("CreatedAt = %s, want %s", got.CreatedAt, created)

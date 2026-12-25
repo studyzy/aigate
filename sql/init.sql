@@ -167,6 +167,14 @@ CREATE TABLE IF NOT EXISTS `llm_usage_logs` (
     -- agent: client agent parsed from the request User-Agent (e.g. codex / dsh);
     -- '' when it cannot be recognized. Stored for dashboards only, not exposed by legacy APIs.
     `agent`                     VARCHAR(64)     NOT NULL DEFAULT '',
+    -- turn_key: turn grouping key (64-hex); '' for legacy rows, queries fall back to single-turn.
+    `turn_key`                  VARCHAR(64)     NOT NULL DEFAULT '',
+    -- turn_source: turn source, header / inferred; '' means single.
+    `turn_source`               VARCHAR(16)     NOT NULL DEFAULT '',
+    -- turn_id: raw X-Conversation-Request-ID (only set for header source).
+    `turn_id`                   VARCHAR(191)    NOT NULL DEFAULT '',
+    -- request_id: request log row ID (X-AIGate-Request-Id); only set when requestlog captures.
+    `request_id`                VARCHAR(64)     NOT NULL DEFAULT '',
     `prompt_tokens`             BIGINT          NOT NULL DEFAULT 0,
     `completion_tokens`         BIGINT          NOT NULL DEFAULT 0,
     `total_tokens`              BIGINT          NOT NULL DEFAULT 0,
@@ -196,6 +204,8 @@ CREATE TABLE IF NOT EXISTS `llm_usage_logs` (
     KEY `idx_llm_usage_logs_user_id` (`user_id`),
     KEY `idx_llm_usage_logs_group_id` (`group_id`),
     KEY `idx_llm_usage_logs_price_id` (`price_id`),
+    KEY `idx_llm_usage_logs_turn_key` (`turn_key`),
+    KEY `idx_llm_usage_logs_request_id` (`request_id`),
     KEY `idx_llm_usage_logs_created_at` (`created_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
