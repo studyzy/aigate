@@ -130,9 +130,31 @@ func selfKeysLeaves() map[string]selfLeaf {
 	}
 }
 
-// selfCommands 返回 self 资源的 6 条命令：me / quota / models / password 为叶子命令，
-// usage / keys 为子组命令（Run 内部再取一级动作）。全部走 client.PlaneUser；
-// usage / keys 的 Usage 逐行列出子动作，供递归帮助层级 2 展示。
+// selfTokenLeaves 返回 self token 子组的 2 条动作：get 查询本人访问 Token 状态，
+// rotate 生成或重新生成并立即失效旧 Token。两条路径逐字取自 /api/user/token，
+// 均不接受 query flag。
+func selfTokenLeaves() map[string]selfLeaf {
+	return map[string]selfLeaf{
+		"get": func(ctx *Context, argv []string) int {
+			return execRequest(ctx, argv, client.Request{
+				Plane:  client.PlaneUser,
+				Method: http.MethodGet,
+				Path:   "/api/user/token",
+			})
+		},
+		"rotate": func(ctx *Context, argv []string) int {
+			return execRequest(ctx, argv, client.Request{
+				Plane:  client.PlaneUser,
+				Method: http.MethodPost,
+				Path:   "/api/user/token",
+			})
+		},
+	}
+}
+
+// selfCommands 返回 self 资源的 7 条命令：me / quota / models / password 为叶子命令，
+// usage / keys / token 为子组命令（Run 内部再取一级动作）。全部走 client.PlaneUser；
+// usage / keys / token 的 Usage 逐行列出子动作，供递归帮助层级 2 展示。
 func selfCommands() map[string]Command {
 	return map[string]Command{
 		"me": {
@@ -186,6 +208,12 @@ func selfCommands() map[string]Command {
 			Usage: "aigatectl self keys <command>\n\nCommands:\n  list\n  get\n  create\n  update\n  delete\n  rotate\n  usage",
 			Run: func(ctx *Context, argv []string) int {
 				return runSelfSubgroup(ctx, argv, "self keys", selfKeysLeaves())
+			},
+		},
+		"token": {
+			Usage: "aigatectl self token <command>\n\nCommands:\n  get\n  rotate",
+			Run: func(ctx *Context, argv []string) int {
+				return runSelfSubgroup(ctx, argv, "self token", selfTokenLeaves())
 			},
 		},
 	}

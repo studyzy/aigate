@@ -32,8 +32,22 @@ payloads are ignored, so existing callers keep working), from the import contrac
 `(router_id, upstream_id, deleted_at)` group: lowest `priority`, then lowest `id`, and renumbers
 active priorities per router before rebuilding the unique key), then start the new binary.
 
+**User access tokens are self-service.** `POST /admin/users` now requires both `email` and
+`password` and no longer issues or returns an access token; `POST /admin/users/{id}/rotate` and
+`api_token_prefix` are removed from the API, user responses and the schema. Users query and
+regenerate their own `gk-…` token through `GET /api/user/token` and `POST /api/user/token`
+(CLI: `aigatectl self token get` / `self token rotate`); existing tokens stay valid until their
+owner regenerates them. MySQL upgrades must run `sql/20261225-user-access-token.sql` (drops
+`users.api_token_prefix` and replaces the unique `uk_users_api_token_hash` index with the
+non-unique `idx_users_api_token_hash` index) before starting the new binary.
+
 ### Added
 
+- **Self-service user access token.** New user-plane endpoints `GET /api/user/token` (returns
+  `{"has_token": bool}`) and `POST /api/user/token` (issues a fresh `gk-…` token and invalidates
+  the previous one, returning plaintext once) let each user manage their own access token.
+  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 136
+  commands.
 - **Group admin RBAC.** A new `group_admin` role manages its bound groups and all descendant
   groups. New endpoints: `GET/PUT /admin/user-groups/{id}/admins` (system admin only) and
   `POST/DELETE /admin/user-groups/{id}/members`; `GET /admin/users` accepts `q` and

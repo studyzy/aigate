@@ -239,16 +239,15 @@ func newSmokeServer(t *testing.T) (*httptest.Server, string) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	plain, hash, prefix, err := model.GenerateToken(model.TokenPrefixAccess)
+	plain, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
 	if err != nil {
 		t.Fatalf("generate token: %v", err)
 	}
 	u := &model.User{
-		Username:       "root",
-		Role:           model.RoleAdmin,
-		APITokenHash:   hash,
-		APITokenPrefix: prefix,
-		Enabled:        true,
+		Username:     "root",
+		Role:         model.RoleAdmin,
+		APITokenHash: hash,
+		Enabled:      true,
 	}
 	if err := store.CreateUser(context.Background(), u); err != nil {
 		t.Fatalf("create admin: %v", err)

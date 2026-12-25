@@ -87,13 +87,13 @@ On startup the gateway ensures that at least one `role=admin` user exists:
 
 | Rule | Detail |
 |------|--------|
-| Storage | Only the SHA-256 hash and a display prefix (`sk-ag-abcd1234…wxyz`) are persisted. Plaintext is never stored. |
-| One-time disclosure | The plaintext is returned exactly once — at creation and at rotation. No list or detail endpoint ever echoes it. |
+| Storage | Plaintext is never stored: user access tokens persist only the SHA-256 hash; data-plane keys additionally keep a display prefix. |
+| One-time disclosure | A user access token is disclosed only by `POST /api/user/token`; a data-plane key only by key creation and rotation. No list or detail endpoint ever echoes either plaintext. |
 | Upstream credentials | Stored only in `credentials.secrets_json` and referenced by `ai_model.credential_id` (upstream rows, `model_type='up'`); plaintext is never returned by any response (see §3.2). Model rows carry no key of their own. |
 | Credential secrets | Credential values are returned masked on every read (see §3.2); the plaintext is never echoed back. |
 | Webhook secrets | Webhook secrets are write-only: the read side always returns a mask (see §3.8). |
-| Rotation | `rotate` replaces the stored token hash and prefix; the previous credential stops working immediately. |
-| Presentation | `token` is omitted from responses outside creation/rotation (`omitempty`). |
+| Rotation | `POST /api/user/token` replaces the stored access-token hash, and key `rotate` replaces the key hash and display prefix; the previous credential stops working immediately. |
+| Presentation | `token` is omitted from responses outside creation/regeneration (`omitempty`). |
 
 ### Request body limits
 
@@ -1142,7 +1142,7 @@ the data plane only ever reaches enabled Agents.
 
 ## 3. Admin plane
 
-All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin` or `role=group_admin`. Global routes (settings, models, credentials, webhooks, guardrails, MCP servers, agents, global usage/audit, group create/delete, admin-binding management) are `admin`-only; a `group_admin` receives `403 insufficient role`. Department-scoped routes additionally accept `group_admin` and restrict the target to groups bound to that administrator and their descendants: `GET/PUT /admin/user-groups`, `GET /admin/user-groups/{id}`, `GET /admin/user-groups/{id}/quota`, group member add/remove, `GET /admin/users`, `PUT /admin/users/{id}`, `POST /admin/users/{id}/rotate`, `GET /admin/service-models` (read-only), `/admin/projects*`, and the key routes (only keys owned by in-scope projects). Out-of-scope targets respond as not found.
+All `/admin/*` routes require `Authorization: Bearer <ADMIN_TOKEN>` where the token belongs to a user with `role=admin` or `role=group_admin`. Global routes (settings, models, credentials, webhooks, guardrails, MCP servers, agents, global usage/audit, group create/delete, admin-binding management) are `admin`-only; a `group_admin` receives `403 insufficient role`. Department-scoped routes additionally accept `group_admin` and restrict the target to groups bound to that administrator and their descendants: `GET/PUT /admin/user-groups`, `GET /admin/user-groups/{id}`, `GET /admin/user-groups/{id}/quota`, group member add/remove, `GET /admin/users`, `PUT /admin/users/{id}`, `GET /admin/service-models` (read-only), `/admin/projects*`, and the key routes (only keys owned by in-scope projects). Out-of-scope targets respond as not found.
 
 Path `{id}` values must be positive integers; a non-numeric or zero value yields `400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`. A missing target yields `404 <model|credential|key|user|group|project|webhook|service model|target> not found`.
 
@@ -2007,7 +2007,7 @@ Response `200 OK` — the key object with a fresh one-time `token`.
 
 > **Soft delete:** the delete endpoints for this section's resources are logical deletes — the row is retained in the database with `deleted_at` set (not physically removed) and can be recovered by ops.
 
-Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`, or on department-scoped routes when `role=group_admin`) and the user plane. Project principals (`type=project`) live in the same `users` table but are managed through the `/admin/projects` endpoints below; the endpoints in this section only list and write normal users.
+Users hold access tokens (`gk-…`) used to authenticate on the admin plane (when `role=admin`, or on department-scoped routes when `role=group_admin`) and the user plane. A user's access token is generated and rotated only by that user through `POST /api/user/token` (§4.7); creating a user never issues one. Project principals (`type=project`) live in the same `users` table but are managed through the `/admin/projects` endpoints below; the endpoints in this section only list and write normal users.
 
 User objects returned by the API:
 
@@ -2018,7 +2018,6 @@ User objects returned by the API:
 | `type` | string | Always `user` on the user endpoints; project rows are served by `/admin/projects` (see Projects below). |
 | `role` | string | `admin`, `group_admin`, or `user`. |
 | `group_id` | integer | `0` when unset. |
-| `api_token_prefix` | string | Display prefix. |
 | `email` | string | Login email, trimmed and lowercased; `""` when unset. |
 | `has_password` | bool | Whether a login password is set. The password and its hash are never returned. |
 | `enabled` | bool | Disabled users fail authentication with `401`. |
@@ -2028,7 +2027,6 @@ User objects returned by the API:
 | `max_parallel_requests` | integer | User-wide maximum concurrent in-flight requests (`0` = unlimited). |
 | `allowed_model_ids` | array of integer | Downstream service model IDs the member may use; `[]` = not restricted. The effective set is `allowed_model_ids` intersected with the effective group allowlist (`cap ∩ allocation` along the active ancestor chain). |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
-| `token` | string | **Only** present in the create and rotate responses. |
 
 #### POST /admin/users
 
@@ -2044,22 +2042,22 @@ User objects returned by the API:
 | `tpm_limit` | integer | no | `0` | User-wide tokens per minute. Negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | no | `0` | User-wide maximum concurrent requests. Negative → `400 max_parallel_requests must not be negative`. |
 | `allowed_model_ids` | array of integer | no | none | Downstream service model allowlist; omitted/empty = not restricted, an unknown downstream model returns `400`. |
-| `email` | string | no | — | Login email (trimmed and lowercased, at most 254 bytes). Must be provided together with `password`, or both omitted for a legacy token-only account. Invalid → `400 invalid email`; duplicate → `409 email already exists`. |
-| `password` | string | no | — | Login password (8–128 bytes). Write-only; never echoed in responses or logs. |
+| `email` | string | yes | — | Login email (trimmed and lowercased, at most 254 bytes); required. Invalid → `400 invalid email`; duplicate → `409 email already exists`. |
+| `password` | string | yes | — | Login password (8–128 bytes); write-only, never echoed in responses or logs. |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/users \
   -H "Authorization: Bearer <ADMIN_TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"username": "alice", "role": "user", "group_id": 0}'
+  -d '{"username": "alice", "role": "user", "email": "alice@example.com", "password": "your-password"}'
 ```
 
-Response `201 Created` — a user object whose `token` holds the one-time plaintext (`gk-…`).
+Response `201 Created` — the created user object; no access token is issued (the user generates one through `POST /api/user/token`).
 
 | Status | Condition |
 |--------|-----------|
 | 201 | Created. |
-| 400 | Invalid JSON; invalid `role`; `type` other than empty/`user` (`type must be user`); invalid `token_quota_rules`; negative limits; invalid email; password shorter than 8 or longer than 128 bytes; only one of `email`/`password` supplied. |
+| 400 | Invalid JSON; invalid `role`; `type` other than empty/`user` (`type must be user`); invalid `token_quota_rules`; negative limits; missing or invalid email; missing password or length outside 8–128 bytes. |
 | 409 | The email is already used by another user. |
 | 500 | Database error. |
 
@@ -2104,7 +2102,7 @@ Partial update.
 section only operate on normal users: an id that names a project row returns `404 user not found`
 (and an id that names no row does too).
 
-For a `group_admin`, update and rotate are allowed only for normal members (`role=user`)
+For a `group_admin`, update is allowed only for normal members (`role=user`)
 inside the bound groups and their descendants; other targets return `403 insufficient permission`.
 A `group_admin` cannot change `role` (`403 group_admin cannot change role`) or move a member
 outside its scope (`403 group must be within your scope`). Creating and deleting users remain
@@ -2125,17 +2123,10 @@ Response `200 OK`:
 {"ok": true}
 ```
 
-#### POST /admin/users/{id}/rotate
-
-Issues a new access token and invalidates the old one immediately. Only normal users can rotate;
-an id that names a project row returns `404 user not found`.
-
-Response `200 OK` — the user object with a fresh one-time `token`.
-
 #### Projects
 
 Projects are quota, rate-limit and concurrency principals stored in the same `users` table as
-`type=project` rows (`role=user`, no usable access token, cannot be rotated). Data-plane keys belong
+`type=project` rows (`role=user`, no usable access token). Data-plane keys belong
 to a project through `api_keys.user_id` = the project `id`, exactly as for a user. The endpoints
 below are the only management surface for them: `/admin/users` neither lists nor accepts projects.
 Deleting a project cascades to its keys and their bindings; historical usage logs are retained.
@@ -2146,7 +2137,7 @@ in-scope group (`400 group_id is required` when omitted, `403 group must be with
 when out of scope); updates may not move a project out of scope. Out-of-scope projects respond
 as `404 project not found`.
 
-Project objects returned by the API (they omit `token`, `api_token_prefix`, `role` and `type`):
+Project objects returned by the API (they omit `token`, `role` and `type`):
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -2185,7 +2176,7 @@ There is no single-project read endpoint.
 | `allowed_model_ids` | array of integer | no | none | Downstream model allowlist; omitted/empty = not restricted. |
 
 `type` and `role` in the body are ignored: project rows are always `type=project`, `role=user`, and
-never receive a usable access token (no `token` is returned and `api_token_prefix` stays empty).
+never receive a usable access token (no `token` is returned).
 
 Response `201 Created` — the created project object.
 
@@ -2956,8 +2947,8 @@ entries naming it are skipped (`details` action `skipped`, `message`
   a token display prefix — never a token plaintext and never a secret value.
 
 A single failing entry is recorded and the rest continue; the request itself returns `200`.
-Imported users do **not** return an access token (one is generated and its plaintext
-discarded); issue one later with `POST /admin/users/{id}/rotate`.
+Imported users do **not** return an access token; after login each user can generate and rotate
+their own token through `POST /api/user/token`.
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/import \
@@ -4397,7 +4388,7 @@ recreated later. Returns `200 OK` `{"ok": true}`. `400`/`401`/`403`/`404`/`500` 
 
 ## 4. User plane
 
-Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, or `admin`) may authenticate; these routes also accept the `aigate_session` cookie issued by `POST /api/auth/login` (§4.7). A `user`- or `group_admin`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
+Prefix `/api/user/*`. Any enabled user token (`user`, `group_admin`, or `admin`) may authenticate; these routes also accept the `aigate_session` cookie issued by `POST /api/auth/login` (§4.8). A `user`- or `group_admin`-role token is forced to act on its own data (its `user_id` is ignored); an `admin`-role token may target another user with `?user_id=`.
 
 ### 4.1 GET /api/user/me
 
@@ -4580,7 +4571,36 @@ responses. Cookie-authenticated calls require `X-CSRF-Token`.
 | 401 | Not authenticated. |
 | 403 | Cookie-authenticated request without a matching `X-CSRF-Token` (`invalid csrf token`). |
 
-### 4.7 Web login and sessions
+### 4.7 Access token
+
+User access tokens (`gk-…`) authenticate the admin and user planes (§1). They belong to their
+owner, who manages them on the user plane; administrators cannot read or rotate another user's token.
+
+Methods: `GET /api/user/token`, `POST /api/user/token`.
+
+#### GET /api/user/token
+
+Reports whether the caller currently has an access token. Response `200 OK`:
+
+```json
+{"has_token": true}
+```
+
+No plaintext or prefix is ever returned. `401` when unauthenticated.
+
+#### POST /api/user/token
+
+Generates a new access token for the caller and invalidates the previous one immediately; calling it
+again is equivalent to rotation. The plaintext appears only in this response:
+
+```json
+{"token": "gk-…"}
+```
+
+Cookie-authenticated calls require `X-CSRF-Token`. `401` when unauthenticated; `403` when the CSRF
+token is missing or wrong (`invalid csrf token`).
+
+### 4.8 Web login and sessions
 
 Browser clients authenticate with a session cookie instead of a Bearer token.
 `POST /api/auth/login` is public; the resulting `aigate_session` cookie is HttpOnly, `Path=/`,

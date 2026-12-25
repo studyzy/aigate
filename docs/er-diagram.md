@@ -53,7 +53,6 @@ erDiagram
         int max_parallel_requests "最大并发请求数"
         text allowed_model_ids "成员允许模型ID列表(JSON，空=不额外限制)"
         varchar api_token_hash "API令牌哈希"
-        varchar api_token_prefix "API令牌前缀"
         varchar email "登录邮箱(小写，可空)"
         varchar password_hash "密码哈希(空=未设置)"
         boolean enabled "是否启用"

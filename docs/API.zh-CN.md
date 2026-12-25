@@ -84,13 +84,13 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 
 | 规则 | 说明 |
 |------|------|
-| 存储 | 只持久化 SHA-256 哈希与展示前缀（形如 `sk-ag-abcd1234…wxyz`），明文永不落库。 |
-| 一次性展示 | 明文仅在创建与 rotate 两个时机返回一次，任何列表/详情接口都不会回显。 |
+| 存储 | 明文永不落库：用户访问 token 只持久化 SHA-256 哈希；数据面密钥另保留展示前缀。 |
+| 一次性展示 | 用户访问 token 仅由 `POST /api/user/token` 返回一次；数据面密钥仅在创建与 rotate 时返回一次。任何列表/详情接口都不会回显。 |
 | 上游凭据 | 只存于 `credentials.secrets_json`，`ai_model.credential_id`（上游行，`model_type='up'`）引用它；明文在任何响应中都不出现（见 §3.2）。模型行本身不带密钥。 |
 | 凭据密钥 | 凭据中的密钥值在每次读取时都以掩码返回（见 §3.2），明文绝不回显。 |
 | webhook secret | webhook 的 secret 只写不读回：读侧恒返回掩码（见 §3.8）。 |
-| rotate | rotate 会替换存储的 token 哈希与前缀，旧凭据立即失效。 |
-| 回显控制 | 除创建/rotate 外，响应中的 `token` 字段经 `omitempty` 省略。 |
+| rotate | `POST /api/user/token` 替换用户访问 token 的哈希；密钥 rotate 替换密钥哈希与展示前缀。旧凭据立即失效。 |
+| 回显控制 | 除创建/重新生成响应外，`token` 字段经 `omitempty` 省略。 |
 
 ### 请求体限制
 
@@ -1112,7 +1112,7 @@ MCP 服务器、Agent、全局用量/审计、分组的创建与删除、分组�
 `group_admin` 访问会得到 `403 insufficient role`。部门范围路由还接受 `group_admin`，
 并把目标限制在其绑定的分组及其全部子分组内：`GET/PUT /admin/user-groups`、
 `GET /admin/user-groups/{id}`、`GET /admin/user-groups/{id}/quota`、分组成员增删、
-`GET /admin/users`、`PUT /admin/users/{id}`、`POST /admin/users/{id}/rotate`、
+`GET /admin/users`、`PUT /admin/users/{id}`、
 `GET /admin/service-models`（只读）、`/admin/projects*` 以及密钥相关路由（仅属主为范围内的
 项目）。范围外目标按不存在响应。路径 `{id}` 必须为正整数；非数字或 0 返回
 `400 invalid <model|credential|key|user|group|project|webhook|service model|target> id`。目标不存在返回
@@ -1906,7 +1906,7 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 
 > **软删除**：本节资源的删除接口均为逻辑删除——行保留在库中（`deleted_at` 记删除时间），不是物理删除，可由运维恢复。
 
-用户持有访问 token（`gk-…`），用于管理面（`role=admin`，或在部门范围路由上 `role=group_admin`）与用户面鉴权。项目主体（`type=project`）与用户共用同一张 `users` 表，但只能通过下文的 `/admin/projects` 端点维护；本节的用户接口只列出和写入普通用户。
+用户持有访问 token（`gk-…`），用于管理面（`role=admin`，或在部门范围路由上 `role=group_admin`）与用户面鉴权。访问 token 由本人在用户面通过 `POST /api/user/token` 生成与 rotate（§4.7），创建用户不会签发 token。项目主体（`type=project`）与用户共用同一张 `users` 表，但只能通过下文的 `/admin/projects` 端点维护；本节的用户接口只列出和写入普通用户。
 
 用户对象的字段：
 
@@ -1917,7 +1917,6 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | `type` | string | 用户接口恒为 `user`；项目行由 `/admin/projects` 返回（见下文「项目」）。 |
 | `role` | string | `admin`、`group_admin` 或 `user`。 |
 | `group_id` | integer | 未设置时为 `0`。 |
-| `api_token_prefix` | string | 展示前缀。 |
 | `email` | string | 登录邮箱（trim 后小写）；未设置时为空串。 |
 | `has_password` | bool | 是否已设置登录密码；密码与哈希不会返回。 |
 | `enabled` | bool | 禁用后鉴权返回 `401`。 |
@@ -1927,7 +1926,6 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | `max_parallel_requests` | integer | 用户最大并发请求数（`0` = 不限）。 |
 | `allowed_model_ids` | integer[] | 成员可使用的下游服务模型 ID，`[]` = 不额外限制；有效集合为成员列表与分组白名单（祖先链上的 cap ∩ 分配）的交集。 |
 | `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
-| `token` | string | **仅**在创建与 rotate 响应中出现。 |
 
 #### POST /admin/users
 
@@ -1943,22 +1941,22 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/1 \
 | `tpm_limit` | integer | 否 | `0` | 用户整体每分钟 token 数；负值 → `400 tpm_limit must not be negative`。 |
 | `max_parallel_requests` | integer | 否 | `0` | 用户最大并发请求数；负值 → `400 max_parallel_requests must not be negative`。 |
 | `allowed_model_ids` | integer[] | 否 | 无 | 成员模型白名单；省略/空 = 不限制，不存在的下游模型返回 `400`。 |
-| `email` | string | 否 | — | 登录邮箱（trim 后小写，≤254 字节）。与 `password` 必须同时提供或同时省略；存量 token 账号创建时可都省略。非法 → `400 invalid email`；重复 → `409 email already exists`。 |
-| `password` | string | 否 | — | 登录密码（8–128 字节）；仅写入，响应与日志中不回显。 |
+| `email` | string | 是 | — | 登录邮箱（trim 后小写，≤254 字节），必填。非法 → `400 invalid email`；重复 → `409 email already exists`。 |
+| `password` | string | 是 | — | 登录密码（8–128 字节），必填；仅写入，响应与日志中不回显。 |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/users \
   -H "Authorization: Bearer <ADMIN_TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"username": "alice", "role": "user", "group_id": 0}'
+  -d '{"username": "alice", "role": "user", "email": "alice@example.com", "password": "your-password"}'
 ```
 
-响应 `201 Created` —— 用户对象，其 `token` 为一次性明文（`gk-…`）。
+响应 `201 Created` —— 创建出的用户对象；不签发访问 token（本人通过 `POST /api/user/token` 自行生成）。
 
 | 状态码 | 条件 |
 |--------|------|
 | 201 | 已创建。 |
-| 400 | JSON 非法；`role` 非法；`type` 非空且不是 `user`（`type must be user`）；负值限额；非法邮箱；密码短于 8 或长于 128 字节；只提供了 `email`/`password` 之一。 |
+| 400 | JSON 非法；`role` 非法；`type` 非空且不是 `user`（`type must be user`）；负值限额；缺失或非法邮箱；缺失密码或密码长度不在 8–128 字节。 |
 | 409 | 该邮箱已被其他用户占用。 |
 | 500 | 数据库错误。 |
 
@@ -2001,7 +1999,7 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 `type` 在更新时不可修改（请求中的 `type` 被忽略）。本节接口只操作普通用户：id 命中项目行时
 返回 `404 user not found`（id 不存在时同样）。
 
-`group_admin` 只能对授权分组及子分组内的普通成员（`role=user`）执行更新与 rotate；其余目标返回
+`group_admin` 只能对授权分组及子分组内的普通成员（`role=user`）执行更新；其余目标返回
 `403 insufficient permission`。`group_admin` 不能改 `role`（`403 group_admin cannot change role`），
 也不能把成员移出授权范围（`403 group must be within your scope`）。新建与删除用户仍仅限 `admin`。
 设置 `enabled: false` 同样会吊销该用户全部会话。
@@ -2019,17 +2017,10 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 {"ok": true}
 ```
 
-#### POST /admin/users/{id}/rotate
-
-换发新的访问 token，旧 token 立即失效。只有普通用户可换发；id 命中项目行时返回
-`404 user not found`。
-
-响应 `200 OK` —— 带一次性 `token` 的用户对象。
-
 #### 项目
 
 项目是配额、限流与并发的归属主体，存放在同一张 `users` 表中：`type='project'`、`role='user'`，
-不签发可用 token，也不能 rotate。数据面密钥通过 `api_keys.user_id` = 项目 `id` 归属项目，行为与归属
+不签发可用 token。数据面密钥通过 `api_keys.user_id` = 项目 `id` 归属项目，行为与归属
 用户一致。以下端点才是项目的唯一管理入口：`/admin/users` 既不列出也不接受项目。删除项目会级联
 删除其名下密钥及绑定，历史用量日志保留。
 
@@ -2037,7 +2028,7 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 设为范围内的分组（缺省返回 `400 group_id is required`，越界返回 `403 group must be within your scope`），
 更新时不能把项目移出范围；范围外项目按 `404 project not found` 响应。
 
-项目对象的字段（不返回 `token`、`api_token_prefix`、`role`、`type`）：
+项目对象的字段（不返回 `token`、`role`、`type`）：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -2075,8 +2066,7 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 | `max_parallel_requests` | integer | 否 | `0` | 负值 → `400 max_parallel_requests must not be negative`。 |
 | `allowed_model_ids` | integer[] | 否 | 无 | 项目模型白名单；省略/空 = 不限制。 |
 
-请求体中的 `type` / `role` 会被忽略：项目行恒为 `type='project'`、`role='user'`，且不签发可用
-token（不返回 `token`，`api_token_prefix` 保持为空）。
+请求体中的 `type` / `role` 会被忽略：项目行恒为 `type='project'`、`role='user'`，且不签发可用 token。
 
 响应 `201 Created` —— 创建出的项目对象。
 
@@ -2812,8 +2802,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
   `下游名→provider/model_id`、或 token 展示前缀，
   绝不含 token 明文，也绝不含密钥值。
 
-单条失败会被记录且不中断其余条目；请求本身返回 `200`。导入的用户**不返回**访问 token
-（内部生成随机 token 并丢弃明文）；需要时用 `POST /admin/users/{id}/rotate` 换发。
+单条失败会被记录且不中断其余条目；请求本身返回 `200`。导入的用户**不返回**访问 token；用户登录后可通过 `POST /api/user/token` 自行生成或 rotate。
 
 ```bash
 curl -X POST http://127.0.0.1:8080/admin/import \
@@ -4076,7 +4065,7 @@ mode/text 不匹配、非法或过长的 agent，或该 agent 已存在策略：
 ## 4. 用户面
 
 前缀 `/api/user/*`。任意启用用户 token（`user`、`group_admin` 或 `admin`）均可访问；这些路由也接受
-`POST /api/auth/login` 下发的 `aigate_session` Cookie（§4.7）。`user` 与 `group_admin`
+`POST /api/auth/login` 下发的 `aigate_session` Cookie（§4.8）。`user` 与 `group_admin`
 角色 token 被强制作用于本人数据（其中的 `user_id` 被忽略）；`admin` 角色 token 可用
 `?user_id=` 指定其他用户。
 
@@ -4273,7 +4262,33 @@ Cookie 认证调用保留当前会话并吊销该用户其它会话；Bearer 调
 | 401 | 未认证。 |
 | 403 | Cookie 认证请求缺少或不匹配 `X-CSRF-Token`（`invalid csrf token`）。 |
 
-### 4.7 网页登录与会话
+### 4.7 访问 token
+
+用户访问 token（`gk-…`）用于管理面与用户面鉴权（§1）。token 属于本人，由本人在用户面管理；管理员无法读取或 rotate 其他用户的 token。
+
+方法：`GET /api/user/token`、`POST /api/user/token`。
+
+#### GET /api/user/token
+
+返回当前用户是否已生成访问 token，响应 `200 OK`：
+
+```json
+{"has_token": true}
+```
+
+始终不返回明文或前缀。未认证返回 `401`。
+
+#### POST /api/user/token
+
+为当前用户生成新的访问 token 并立即失效旧 token；重复调用等价于 rotate。明文只在本次响应中出现：
+
+```json
+{"token": "gk-…"}
+```
+
+Cookie 认证调用须携带 `X-CSRF-Token`。未认证返回 `401`；CSRF token 缺失或错误返回 `403`（`invalid csrf token`）。
+
+### 4.8 网页登录与会话
 
 浏览器客户端使用会话 Cookie 而非 Bearer token 认证。`POST /api/auth/login` 为公开接口；
 下发的 `aigate_session` Cookie 为 HttpOnly，`Path=/`、`SameSite=Lax`，有效期 24 小时，请求为
