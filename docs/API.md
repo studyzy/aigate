@@ -2619,13 +2619,14 @@ Per-request usage details, newest first. Accepts the same time-range and id filt
 }
 ```
 
-`agent` is the client agent normalized from the request `User-Agent` (for example
-`codex`, `dsh`, or a plain product token such as `curl`): the leading product token,
-lowercased and truncated to 64 bytes, with known families collapsed: `codex*` variants
-to `codex`, `deepseek-harness`/`dsh` to `dsh`, `CLI/… CodeBuddy/…` (either token order)
-to `codebuddy-code`, `CodeBuddy`/`CodeBuddyIDE` to `codebuddy-ide`, and
-`WorkBuddy`/`CLI/… WorkBuddy/…` to `workbuddy`. Rows written before this field existed,
-and requests whose `User-Agent` is missing or has no parseable product token, carry `""`.
+`agent` is the canonical name resolved from the full request `User-Agent` by the current
+`settings.agent_ua_rules` rules (for example `codex`, `dsh`, or a plain product token such as
+`curl`): rules are tried in configuration order and the first one that yields a non-empty name
+wins; a capture-mode rule uses the text of its single capture group (normalized to ASCII
+lowercase, RFC 9110 product token characters only, at most 64 bytes), and a fixed-name rule uses
+its name (already validated as a canonical name when saved). When no rule matches, the
+`User-Agent` is missing or the rule list is empty, the value is `""`. Rule changes never rewrite
+historical rows; rows written before this field existed also carry `""`.
 
 Errors on both: `400` for an invalid date, `group_by`, or id filter; `500` on a database error.
 
@@ -2657,7 +2658,7 @@ Per-dimension usage dashboard query. Only counted, quota-eligible requests (incl
 | `start` / `end` | string | `YYYY-MM-DD`, interpreted in the business timezone; `end` includes the whole day; omitting both means no date bound; an invalid date or `start > end` returns `400`. |
 | `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | Optional exact filters; presence matters, so explicit `0` is a filter too (`group_id=0` = ungrouped, `service_model_id=0` = traffic without a resolved downstream model). A non-negative-integer value is required (`400` otherwise). |
 | `endpoint` | string | Optional exact filter; presence matters, so `endpoint=` matches the empty endpoint (unclassified traffic). |
-| `agent` | string | Optional exact filter for the agent normalized from the request `User-Agent` (same normalization as `/admin/usage/logs`). Accepted only with `group_by=agent` or `group_by=date` (either may also carry `endpoint`) and cannot be combined with the model/key/user/group id filters; other combinations return `400`. Presence matters, so `agent=` matches unknown agents (empty string). With `group_by=date` it yields that agent's daily trend. |
+| `agent` | string | Optional exact filter for the canonical name resolved from the full request `User-Agent` by the current `settings.agent_ua_rules` rules (same semantics as the `agent` field of `/admin/usage/logs`). Accepted only with `group_by=agent` or `group_by=date` (either may also carry `endpoint`) and cannot be combined with the model/key/user/group id filters; other combinations return `400`. Presence matters, so `agent=` matches unknown agents (empty string). With `group_by=date` it yields that agent's daily trend. |
 | `sort` | string | `cost` (default), `requests`, `tokens`, `success_rate`, or `dimension`. `date` and `status_code` are always ascending. |
 | `order` | string | `asc` or `desc` (default). |
 | `limit` / `offset` | integer | `limit` defaults to 50 (max 500), `offset` defaults to 0; both affect `rows` only. |
@@ -2809,6 +2810,7 @@ Global settings, stored as a single row.
 | `global_max_parallel_requests` | integer | Org-wide maximum concurrent in-flight requests; default `0` = unlimited. |
 | `user_key_limit` | integer | Maximum self-service keys per user; default `5`; `0` = unlimited (see §4.4). |
 | `platform_currency` | string | Platform settlement currency (ISO 4217, upper case); default `CNY`. Every request's `cost_platform_nanos` is converted to this currency at accounting time and frozen there. |
+| `agent_ua_rules` | array | User-Agent normalization rules, each `{pattern, name?}`: `pattern` is a regular expression; when `name` is omitted or empty the pattern must contain exactly one capture group, whose captured text becomes the canonical name; a non-empty `name` is used as a fixed name and the pattern must contain no capture groups. A canonical name is ASCII lowercase, RFC 9110 product token characters only, at most 64 bytes. Array order is match priority. On startup, if not yet initialized, the service seeds 9 initial rules (the previous built-in recognition rules), so the default behaviour is unchanged; `[]` means explicitly cleared and is never re-seeded on restart. |
 | `smtp_host` | string | SMTP host; `""` = the email channel is off (in-site notifications keep working). |
 | `smtp_port` | integer | SMTP port; required and in 1..65535 when `smtp_host` is set. |
 | `smtp_username` | string | SMTP username; `""` = no AUTH. When `smtp_host` is set and this is non-empty, a saved password must exist. |
@@ -2819,9 +2821,12 @@ Global settings, stored as a single row.
 
 #### GET /admin/settings
 
-Returns the current settings, creating the default row on first access. Defaults are `"[]"`, `"[]"`,
-`token`, `site`, `0`, `0`, `0`, `5`, `CNY`; SMTP fields default to `smtp_security = "starttls"` and
-empty/`0` otherwise (so `smtp_password_set` is `false`).
+When the service starts, the default row is created and, if `agent_ua_rules` is not yet initialized,
+the 9 initial rules (the previous built-in recognition rules) are seeded at that point. Aside from
+`agent_ua_rules`, defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `0`, `0`, `5`, `CNY`; SMTP fields
+default to `smtp_security = "starttls"` and empty/`0` otherwise (so `smtp_password_set` is `false`).
+`GET` therefore always returns the stored `agent_ua_rules`; it is `[]` only after an administrator
+explicitly clears it.
 
 ```json
 {
@@ -2834,6 +2839,10 @@ empty/`0` otherwise (so `smtp_password_set` is `false`).
   "global_max_parallel_requests": 0,
   "user_key_limit": 5,
   "platform_currency": "CNY",
+  "agent_ua_rules": [
+    {"pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
+    {"pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"}
+  ],
   "smtp_host": "",
   "smtp_port": 0,
   "smtp_username": "",
@@ -2859,6 +2868,7 @@ Partial update.
 | `global_max_parallel_requests` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_max_parallel_requests must be >= 0`. |
 | `user_key_limit` | integer | Must be `>= 0`; `0` means unlimited. |
 | `platform_currency` | string | Must be a 3-letter ISO 4217 code; an empty string is rejected (there is no "unset" settlement currency). Case-insensitive, stored upper case. Changing it only affects requests accounted afterwards. |
+| `agent_ua_rules` | array | Optional. Omitted keeps the current rules; `[]` clears them; an array replaces them as a whole and preserves order. Element validation is the same as the `GET` field: a non-array, unknown fields, an empty/invalid regular expression, a wrong capture-group count or a non-canonical fixed name all return `400` and nothing is stored. After a successful save the writing instance takes effect immediately and other instances converge within 30 seconds. |
 | `smtp_host` | string | `""` disables email. Surrounding whitespace is trimmed before validation; internal whitespace or control characters are rejected. |
 | `smtp_port` | integer | Required and in 1..65535 when `smtp_host` is non-empty. |
 | `smtp_username` | string | When `smtp_host` is non-empty and this is non-empty, a saved or submitted password is required; otherwise `400 smtp password is required when smtp_username is set`. With an empty `smtp_host` the username is stored without that check. |
@@ -2866,6 +2876,8 @@ Partial update.
 | `smtp_from` | string | Required when `smtp_host` is non-empty and must parse with `net/mail.ParseAddress` to a non-empty address. |
 | `smtp_security` | string | Must be `none`, `starttls` or `tls`; validated even when `smtp_host` is empty. |
 | `public_base_url` | string | `""` is allowed. Non-empty must be an absolute `http`/`https` URL with a host name and no query or fragment; a trailing `/` is trimmed on save. |
+
+`agent_ua_rules` validation failures return `400` with a message starting with `agent_ua_rules`; element errors include the rule index (for example `agent_ua_rules[0].pattern is not a valid regular expression: …`).
 
 SMTP fields are validated as one effective configuration (the current saved values merged with the
 submitted fields); if any check fails the whole request returns `400` and nothing is written.
@@ -2887,8 +2899,8 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
-| 500 | Database error. |
+| 400 | Invalid JSON; quota rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; `agent_ua_rules` not an array, unknown fields, invalid regular expression, wrong capture-group count or invalid fixed name; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
+| 500 | Database error; or the settings were saved but this instance failed to reload the User-Agent rules (`settings saved, but this instance failed to reload user-agent rules: …`). |
 
 ##### Global quota unit
 
@@ -4516,20 +4528,22 @@ returns `404 agent not found`, and card discovery failures return `502`.
 
 ### 3.17 Agent context prompt policies
 
-Agent context policies rewrite the prompt context sent upstream according to the agent
-identity normalized from the request `User-Agent` (`agentua.Parse`, e.g. `codex`, `dsh`,
-`codebuddy-code`). A policy with `agent: ""` is the global default. Policies apply on the data
-plane to `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses`, once per
-request and before model routing, token budget estimation, TPM reservation and the guardrail
-`pre_call` stage — so injected text is visible to guardrails. All routes below require the
-admin token (`auth.RequireAdmin`). Writes persist first and then synchronously reload the
-engine snapshot on the current instance; other instances converge within the 30 s snapshot
-TTL.
+Agent context policies rewrite the prompt context sent upstream according to the canonical name
+resolved at ingress from the request `User-Agent` by the current `settings.agent_ua_rules` rules
+(e.g. `codex`, `dsh`, `codebuddy-code`). A policy's `agent` must be empty (the global default) or
+a canonical name (lowercase, RFC 9110 product token characters only, at most 64 bytes); it does
+not need to be resolvable by any rule. Policies apply on the data plane to
+`POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses`, once per request and
+before model routing, token budget estimation, TPM reservation and the guardrail `pre_call`
+stage — so injected text is visible to guardrails. All routes below require the admin token
+(`auth.RequireAdmin`). Writes persist first and then synchronously reload the engine snapshot on
+the current instance; other instances converge within the 30 s snapshot TTL.
 
-Matching priority: when an agent-specific row exists for the normalized identity, only that
-row is used; `enabled=false` on it means no rewrite at all (there is no fallback to the
-global default). Otherwise the enabled global default row applies. A missing or
-unparseable `User-Agent` only matches the global default.
+Matching priority: when an agent-specific row exists for that canonical name, only that row is
+used; `enabled=false` on it means no rewrite at all (there is no fallback to the global
+default). Otherwise the enabled global default row applies. A `User-Agent` that matches no
+rule (including a missing one or an empty rule list) resolves to `""` and only matches the
+global default.
 
 | Method | Path | Notes |
 |--------|------|-------|
@@ -4544,7 +4558,7 @@ unparseable `User-Agent` only matches the global default.
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | integer | Server-assigned. |
-| `agent` | string | Normalized agent identity; `""` is the global default policy. |
+| `agent` | string | Canonical name (lowercase, RFC 9110 product token characters only, at most 64 bytes); `""` is the global default policy. |
 | `enabled` | bool | Defaults to `true` on create. |
 | `config` | object | Normalized strategy configuration (below). Invalid stored config degrades to `{}` on read. |
 | `created_at` / `updated_at` | string | RFC 3339 timestamps. |
@@ -4597,7 +4611,7 @@ become empty after cleanup are removed together with their paired calls.
 
 | Field | Type | Required | Default | Notes |
 |-------|------|----------|---------|-------|
-| `agent` | string | no | `""` | Normalized agent identity (`agentua.Parse` of the `User-Agent`), at most 64 bytes; `""` is the global default. |
+| `agent` | string | no | `""` | Canonical name (ASCII lowercase, RFC 9110 product token characters only, at most 64 bytes); does not need to be resolvable by any rule; `""` is the global default. Invalid names return 400. |
 | `enabled` | bool | no | `true` | |
 | `config` | object | **yes** | — | Validated and normalized before storage. |
 

@@ -182,6 +182,20 @@ daily quota `quota_day` is unchanged and remains a token count.
   guardrail `pre_call` stage; the admin API rejects unknown config sections or fields and blank
   list entries (`400`), and stores lists deduplicated in first-seen order. Filtering only trims
   the context sent upstream and never blocks or rejects model calls.
+- **Configurable User-Agent normalization rules.** User-Agent normalization now reads the ordered
+  `settings.agent_ua_rules` array (returned by `GET /admin/settings`, accepted by
+  `PUT /admin/settings`) instead of hard-coded families. Each rule is `{pattern, name?}`: with no
+  `name` the pattern's single capture group provides the agent canonical name; a non-empty `name`
+  is a fixed name and the pattern must contain no capture groups. Rules match the full
+  `User-Agent` in array order and the first rule that yields a non-empty name wins, so the
+  mapping can be changed without a release. The previous built-in recognition rules ship as the
+  nine initial rules seeded on the
+  first startup (the column's empty string means "not yet initialized"; `[]` marks an explicit
+  clear and is never re-seeded), keeping default behaviour unchanged. Invalid arrays, unknown
+  fields, invalid regexes, capture-group count mismatches and non-canonical fixed names return
+  `400` without storing anything; a save takes effect immediately on the writing instance and
+  other instances converge within 30 seconds. The WebUI Settings page gains a rule editor.
+  MySQL upgrades must run `sql/20261225-agent-ua-rules.sql` before upgrading the binary.
 - **Group hierarchy.** `user_groups` gains `parent_group_id` (`0` = root group). The admin
   group API returns the field; `POST` defaults it to `0` and `PUT` omits it to keep the current
   parent or accepts `0` to root the group. A missing parent, self/descendant parent or deleting

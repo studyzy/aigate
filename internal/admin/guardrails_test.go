@@ -63,7 +63,7 @@ func newGuardrailServer(t *testing.T) (*httptest.Server, *model.Store, string, *
 		t.Fatalf("initial guardrail reload: %v", err)
 	}
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, eng, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, eng, nil, nil, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	_, token := seedAdmin(t, store)
@@ -769,7 +769,7 @@ func TestGuardrailRunsQuery(t *testing.T) {
 func TestGuardrailEndpointsWithoutEngine(t *testing.T) {
 	store := newTestStore(t)
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	_, token := seedAdmin(t, store)

@@ -421,6 +421,8 @@ CREATE TABLE IF NOT EXISTS `settings` (
     `user_key_limit`                 INT             NOT NULL DEFAULT 5,
     -- platform_currency: single settlement currency for monetary quotas and reports
     `platform_currency`              VARCHAR(3)      NOT NULL DEFAULT 'CNY',
+    -- agent_ua_rules: ordered User-Agent normalization rules JSON ('' = not yet initialized; engine seeds defaults on first start)
+    `agent_ua_rules`                 TEXT            NOT NULL DEFAULT (''),
     `auto_service_model_backfill_v1` TINYINT(1)      NOT NULL DEFAULT 0,
     -- SMTP email channel for notifications; smtp_password is write-only and encrypted (enc:v1:)
     `smtp_host`                      VARCHAR(255)    NOT NULL DEFAULT '',

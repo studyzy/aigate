@@ -31,6 +31,7 @@ import (
 	"aigate/internal/admin"
 	"aigate/internal/agentcontext"
 	"aigate/internal/agentgw"
+	"aigate/internal/agentua"
 	"aigate/internal/auth"
 	"aigate/internal/billing"
 	"aigate/internal/callback"
@@ -196,6 +197,13 @@ func run() error {
 		return fmt.Errorf("start agent context engine: %w", err)
 	}
 	defer agentContextEng.Stop()
+	// User-Agent 规范化规则引擎：全进程唯一实例。首次加载失败必须拒绝启动，
+	// 否则规则快照长期为空且后台 TTL 刷新不会运行。
+	agentUAEng := agentua.NewEngine(store)
+	if err := agentUAEng.Start(context.Background()); err != nil {
+		return fmt.Errorf("start agent ua engine: %w", err)
+	}
+	defer agentUAEng.Stop()
 	// 运行记录保留期（0 = 不清理）；保留期 > 0 时启动即清一次，此后每小时一次。
 	// stop 由 defer 调用，保证任何返回路径都不留下操作已关闭 store 的 goroutine。
 	stopGuardrailRunRetention := startGuardrailRunRetention(
@@ -361,6 +369,7 @@ func run() error {
 	proxyHandler.SetRouteCache(routeCache)
 	proxyHandler.SetGuardrailEngine(eng)
 	proxyHandler.SetAgentContextEngine(agentContextEng)
+	proxyHandler.SetAgentUAEngine(agentUAEng)
 	// auto 伪模型路由取价目：与记账共用同一个 billingSource，复用其缓存与失效机制。
 	proxyHandler.SetAutoPriceSource(billingSource)
 	proxyHandler.SetMaxRequestBodyBytes(int64(cfg.MaxRequestBodyMB) << 20)
@@ -378,10 +387,10 @@ func run() error {
 	admin.SetServiceModelPreviewer(proxyHandler)
 	// MCP 网关：在 proxy.NewHandler 之后装配，注册表、下游路由与审计写入器始终装配；
 	// 没有登记任何 MCP 服务器时只是空注册表，不影响既有数据面。
-	// admin.Register 由它统一调用，同时传入护栏引擎与 Agent 上下文引擎，
-	// 以注册 /admin/guardrails/*、运行记录与 /admin/agent-context/* 路由。
+	// admin.Register 由它统一调用，同时传入护栏引擎、Agent 上下文引擎与 User-Agent 规则引擎，
+	// 以注册 /admin/guardrails/*、运行记录、/admin/agent-context/* 路由并支持设置里的规则热更新。
 	agw := agentgw.NewGateway(store)
-	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw)
+	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw, agentUAEng)
 	if err != nil {
 		return err
 	}
@@ -588,7 +597,8 @@ func pruneGuardrailRuns(ctx context.Context, store *model.Store, retention time.
 
 // registerMCPGateway 装配 MCP/Agent 网关与管理面路由，返回 MCP Gateway 供停机排空。
 //
-// guardrails 与 agentContext 一并传给 admin.Register 以注册护栏与 Agent 上下文管理路由。
+// guardrails、agentContext 与 agentUA 一并传给 admin.Register 以注册护栏、Agent 上下文管理路由
+// 并在设置更新后同步刷新 User-Agent 规则引擎。
 // MCP 网关始终装配，初始化失败时拒绝启动。
 func registerMCPGateway(
 	ctx context.Context,
@@ -600,6 +610,7 @@ func registerMCPGateway(
 	guardrails *guardrail.Engine,
 	agentContext *agentcontext.Engine,
 	agw *agentgw.Gateway,
+	agentUA *agentua.Engine,
 ) (*mcp.Gateway, error) {
 	gw := mcp.NewGateway(store)
 	if err := gw.ReloadRegistry(ctx); err != nil {
@@ -614,7 +625,7 @@ func registerMCPGateway(
 		agw.Register(mux)
 		agw.Start(cfg.AgentCallRetentionDays)
 	}
-	admin.Register(mux, store, src, logs, gw, guardrails, agw, agentContext)
+	admin.Register(mux, store, src, logs, gw, guardrails, agw, agentContext, agentUA)
 	return gw, nil
 }
 

@@ -25,6 +25,7 @@ import (
 
 	"aigate/internal/agentcontext"
 	"aigate/internal/agentgw"
+	"aigate/internal/agentua"
 	"aigate/internal/auth"
 	"aigate/internal/billing"
 	"aigate/internal/guardrail"
@@ -43,6 +44,7 @@ import (
 // agw 是 Agent 网关；为 nil 时 Agent 管理路由不注册（未启用该能力 → 404，语义诚实）。
 // guardrails 是护栏引擎；为 nil 时护栏读接口仍可用、测试面板按 503 明确拒绝。
 // agentCtx 是 Agent 上下文引擎；为 nil 时写操作照常落库、只是跳过 Reload。
+// agentUA 是 User-Agent 规则引擎；为 nil 时设置写操作照常落库、只是跳过 Reload。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -52,6 +54,7 @@ func Register(
 	guardrails *guardrail.Engine,
 	agw *agentgw.Gateway,
 	agentCtx *agentcontext.Engine,
+	agentUA *agentua.Engine,
 ) {
 	m := http.NewServeMux()
 
@@ -133,7 +136,7 @@ func Register(
 	m.HandleFunc("GET /admin/audit-logs", handleListAuditLogs(store))
 
 	m.HandleFunc("GET /admin/settings", handleGetSettings(store))
-	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src))
+	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src, agentUA))
 	m.HandleFunc("POST /admin/settings/test-email", withoutAudit(handleTestEmail(store)))
 
 	m.HandleFunc("POST /admin/webhooks", handleCreateWebhook(store))

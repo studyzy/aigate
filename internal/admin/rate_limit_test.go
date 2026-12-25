@@ -45,7 +45,7 @@ func newRateLimitServer(t *testing.T) (*httptest.Server, *model.Store, string, u
 	_, adminToken := seedAdmin(t, store)
 	ownerID, userToken := seedUser(t, store, "owner", model.RoleUser, true)
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil)
 	userapi.Register(mux, store, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

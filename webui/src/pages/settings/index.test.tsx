@@ -32,6 +32,7 @@ const baseSettings: Settings = {
   global_max_parallel_requests: 3,
   user_key_limit: 5,
   platform_currency: "CNY",
+  agent_ua_rules: [],
   smtp_host: "",
   smtp_port: 587,
   smtp_username: "",
@@ -238,6 +239,45 @@ describe("SettingsPage", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Test email failed");
     expect(alert).toHaveTextContent("smtp is not configured");
+  });
+
+  it("saves user-agent rules in order", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByTestId("agent-ua-add"));
+    fireEvent.click(screen.getByTestId("agent-ua-add"));
+    const patterns = screen.getAllByTestId("agent-ua-pattern");
+    const names = screen.getAllByTestId("agent-ua-name");
+    fireEvent.change(patterns[0], { target: { value: "^a" } });
+    fireEvent.change(patterns[1], { target: { value: "^b" } });
+    fireEvent.change(names[1], { target: { value: "bee" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify(
+          expectedBody({
+            agent_ua_rules: [{ pattern: "^a" }, { pattern: "^b", name: "bee" }],
+          }),
+        ),
+      });
+    });
+  });
+
+  it("discards added user-agent rules when cancel is clicked", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByTestId("agent-ua-add"));
+    expect(screen.getAllByTestId("agent-ua-rule-row")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => {
+      expect(screen.queryAllByTestId("agent-ua-rule-row")).toHaveLength(0);
+    });
+    expect(vi.mocked(api)).not.toHaveBeenCalledWith(
+      "/admin/settings",
+      expect.objectContaining({ method: "PUT" }),
+    );
   });
 
   it("discards unsaved edits when cancel is clicked", async () => {

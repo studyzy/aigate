@@ -526,6 +526,15 @@ export interface ManagedProject {
   updated_at: string;
 }
 
+/**
+ * AgentUARule 是一条 User-Agent 规范化规则：按顺序匹配 pattern（正则），命中后归为 agent 名。
+ * name 缺省时取 pattern 唯一的捕获组；name 固定时 pattern 不得含捕获组。
+ */
+export interface AgentUARule {
+  pattern: string;
+  name?: string;
+}
+
 export interface Settings {
   default_token_quota_rules: string;
   global_token_quota_rules: string;
@@ -541,6 +550,8 @@ export interface Settings {
   user_key_limit: number;
   /** 平台结算币种（ISO 4217 三位大写，全局唯一）。 */
   platform_currency: string;
+  /** User-Agent 规范化规则，顺序即优先级。 */
+  agent_ua_rules: AgentUARule[];
   /** SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。 */
   smtp_host: string;
   smtp_port: number;

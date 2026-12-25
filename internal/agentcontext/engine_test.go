@@ -98,8 +98,9 @@ func TestEngineAgentPolicyOverridesGlobalAndDisabledBlocksFallback(t *testing.T)
 	}
 	defer engine.Stop()
 
+	// Agent 已由入口按配置规则解析为规范名，这里直接传规范名。
 	codexBody := engineChatBody()
-	if !engine.Apply("codex/1.0", agentcontext.RouteChat, codexBody) {
+	if !engine.Apply("codex", agentcontext.RouteChat, codexBody) {
 		t.Fatal("Apply(codex) = false, want true")
 	}
 	got := marshalBody(t, codexBody)
