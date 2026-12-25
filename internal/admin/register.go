@@ -134,6 +134,7 @@ func Register(
 
 	m.HandleFunc("GET /admin/settings", handleGetSettings(store))
 	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src))
+	m.HandleFunc("POST /admin/settings/test-email", withoutAudit(handleTestEmail(store)))
 
 	m.HandleFunc("POST /admin/webhooks", handleCreateWebhook(store))
 	m.HandleFunc("GET /admin/webhooks", handleListWebhooks(store))

@@ -16,12 +16,16 @@ package admin
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/mail"
 	"strings"
 
 	"aigate/internal/billing"
+	"aigate/internal/crypto"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
+	"aigate/internal/notify"
 	"aigate/internal/quota"
 )
 
@@ -42,6 +46,14 @@ type settingsResponse struct {
 	UserKeyLimit              int `json:"user_key_limit"`
 	// PlatformCurrency 平台结算币种（ISO 4217 三位大写，全局唯一）。
 	PlatformCurrency string `json:"platform_currency"`
+	// SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。
+	SMTPHost        string `json:"smtp_host"`
+	SMTPPort        int    `json:"smtp_port"`
+	SMTPUsername    string `json:"smtp_username"`
+	SMTPPasswordSet bool   `json:"smtp_password_set"`
+	SMTPFrom        string `json:"smtp_from"`
+	SMTPSecurity    string `json:"smtp_security"`
+	PublicBaseURL   string `json:"public_base_url"`
 }
 
 // settingsUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
@@ -54,6 +66,13 @@ type settingsUpdateRequest struct {
 	GlobalMaxParallelRequests *int    `json:"global_max_parallel_requests"`
 	UserKeyLimit              *int    `json:"user_key_limit"`
 	PlatformCurrency          *string `json:"platform_currency"`
+	SMTPHost                  *string `json:"smtp_host"`
+	SMTPPort                  *int    `json:"smtp_port"`
+	SMTPUsername              *string `json:"smtp_username"`
+	SMTPPassword              *string `json:"smtp_password"`
+	SMTPFrom                  *string `json:"smtp_from"`
+	SMTPSecurity              *string `json:"smtp_security"`
+	PublicBaseURL             *string `json:"public_base_url"`
 }
 
 func handleGetSettings(store *model.Store) http.HandlerFunc {
@@ -144,6 +163,60 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource) http.Han
 			writeInternalError(w, err)
 			return
 		}
+		// SMTP 配置按「当前配置 + 本次字段」构造候选态整体校验，校验失败不落库。
+		curCfg, err := store.GetSMTPSettings(r.Context())
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		candidate := *curCfg
+		if req.SMTPHost != nil {
+			host := strings.TrimSpace(*req.SMTPHost)
+			candidate.Host = host
+			fields["smtp_host"] = host
+		}
+		if req.SMTPPort != nil {
+			candidate.Port = *req.SMTPPort
+			fields["smtp_port"] = *req.SMTPPort
+		}
+		if req.SMTPUsername != nil {
+			username := strings.TrimSpace(*req.SMTPUsername)
+			candidate.Username = username
+			fields["smtp_username"] = username
+		}
+		if req.SMTPFrom != nil {
+			from := strings.TrimSpace(*req.SMTPFrom)
+			candidate.From = from
+			fields["smtp_from"] = from
+		}
+		if req.SMTPSecurity != nil {
+			security := strings.TrimSpace(*req.SMTPSecurity)
+			candidate.Security = security
+			fields["smtp_security"] = security
+		}
+		if req.PublicBaseURL != nil {
+			baseURL := strings.TrimRight(strings.TrimSpace(*req.PublicBaseURL), "/")
+			candidate.PublicBaseURL = baseURL
+			fields["public_base_url"] = baseURL
+		}
+		// 密码只在非空时更新；空串/省略保持原明文，避免误清空。
+		newPassword := ""
+		if req.SMTPPassword != nil && *req.SMTPPassword != "" {
+			newPassword = *req.SMTPPassword
+			candidate.Password = newPassword
+		}
+		if err := notify.ValidateSMTPSettings(&candidate); err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if newPassword != "" {
+			sealed, err := crypto.Seal(newPassword)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			fields["smtp_password"] = sealed
+		}
 		st, err := store.UpdateSettings(r.Context(), fields)
 		if err != nil {
 			writeInternalError(w, err)
@@ -169,6 +242,13 @@ func toSettingsResponse(st *model.Setting) settingsResponse {
 		GlobalMaxParallelRequests: st.GlobalMaxParallelRequests,
 		UserKeyLimit:              st.UserKeyLimit,
 		PlatformCurrency:          st.PlatformCurrency,
+		SMTPHost:                  st.SMTPHost,
+		SMTPPort:                  st.SMTPPort,
+		SMTPUsername:              st.SMTPUsername,
+		SMTPPasswordSet:           st.SMTPPassword != "",
+		SMTPFrom:                  st.SMTPFrom,
+		SMTPSecurity:              st.SMTPSecurity,
+		PublicBaseURL:             st.PublicBaseURL,
 	}
 }
 
@@ -194,7 +274,7 @@ func normalizeRulesJSON(name, raw string) (string, error) {
 
 // settingsAuditChanges 逐字段比较更新前后的全局设置，只记录实际变化项。
 func settingsAuditChanges(before, after *model.Setting) []auditChange {
-	changes := make([]auditChange, 0, 8)
+	changes := make([]auditChange, 0, 16)
 	if before.DefaultTokenQuotaRules != after.DefaultTokenQuotaRules {
 		changes = append(changes, auditChange{
 			Field:  "default_token_quota_rules",
@@ -251,5 +331,91 @@ func settingsAuditChanges(before, after *model.Setting) []auditChange {
 			After:  after.PlatformCurrency,
 		})
 	}
+	if before.SMTPHost != after.SMTPHost {
+		changes = append(changes, auditChange{
+			Field:  "smtp_host",
+			Before: before.SMTPHost,
+			After:  after.SMTPHost,
+		})
+	}
+	if before.SMTPPort != after.SMTPPort {
+		changes = append(changes, auditChange{
+			Field:  "smtp_port",
+			Before: before.SMTPPort,
+			After:  after.SMTPPort,
+		})
+	}
+	if before.SMTPUsername != after.SMTPUsername {
+		changes = append(changes, auditChange{
+			Field:  "smtp_username",
+			Before: before.SMTPUsername,
+			After:  after.SMTPUsername,
+		})
+	}
+	// 密码永不以明文/密文形式进入审计，只记录发生过变更。
+	if before.SMTPPassword != after.SMTPPassword {
+		changes = append(changes, auditChange{
+			Field:  "smtp_password",
+			Before: "***",
+			After:  "***",
+		})
+	}
+	if before.SMTPFrom != after.SMTPFrom {
+		changes = append(changes, auditChange{
+			Field:  "smtp_from",
+			Before: before.SMTPFrom,
+			After:  after.SMTPFrom,
+		})
+	}
+	if before.SMTPSecurity != after.SMTPSecurity {
+		changes = append(changes, auditChange{
+			Field:  "smtp_security",
+			Before: before.SMTPSecurity,
+			After:  after.SMTPSecurity,
+		})
+	}
+	if before.PublicBaseURL != after.PublicBaseURL {
+		changes = append(changes, auditChange{
+			Field:  "public_base_url",
+			Before: before.PublicBaseURL,
+			After:  after.PublicBaseURL,
+		})
+	}
 	return changes
+}
+
+// testEmailRequest 是测试邮件请求体。
+type testEmailRequest struct {
+	To string `json:"to"`
+}
+
+// handleTestEmail 用当前已保存的 SMTP 配置同步发送一封测试邮件（不写 notifications 表）。
+func handleTestEmail(store *model.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req testEmailRequest
+		if err := httpx.DecodeJSON(r, &req); err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		addr, err := mail.ParseAddress(req.To)
+		if err != nil || addr.Address == "" {
+			httpx.WriteError(w, http.StatusBadRequest, "invalid email address")
+			return
+		}
+		cfg, err := store.GetSMTPSettings(r.Context())
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		if !notify.SMTPConfigured(cfg) {
+			httpx.WriteError(w, http.StatusBadRequest, "smtp is not configured")
+			return
+		}
+		if err := notify.SendTestEmail(r.Context(), cfg, addr.Address); err != nil {
+			slog.Warn("send test email failed", "error", err)
+			httpx.WriteError(w, http.StatusBadGateway, "failed to send test email")
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
 }
