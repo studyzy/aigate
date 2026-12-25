@@ -1495,6 +1495,74 @@ Outbound requests use the data-plane SSRF protection: private/loopback targets a
 | 400 | Invalid JSON, missing `url`, or a positive `credential_id` whose credential has no header secret. |
 | 404 | Positive `credential_id` not found. |
 
+#### GET /admin/provider-catalog
+
+Returns the built-in provider and model catalog compiled into the binary: a read-only snapshot
+loaded from embedded data. It neither reads the database nor makes outbound requests. The console
+and `aigatectl provider-catalog list` use it to prefill provider and model forms. Authentication
+and permissions match the other `/admin/provider-*` routes (admin token or an administrator cookie
+session).
+
+Response fields:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `version` | string | Catalog snapshot version. |
+| `providers` | object[] | Built-in providers. |
+| `providers[].key` | string | Provider key (lowercase identifier such as `openai`). |
+| `providers[].name` | string | Provider display name. |
+| `providers[].default_url` | string | Default upstream BaseUrl. |
+| `providers[].protocols` | string[] | Chat protocols the provider supports. |
+| `providers[].models` | object[] | Built-in models for this provider. |
+| `models[].id` | string | Model ID sent upstream. |
+| `models[].name` | string | Model display name. |
+| `models[].protocols` | string[] | Protocols this model supports. |
+| `models[].context_window` | integer | Context window in tokens (`0` when unknown). |
+| `models[].max_output_tokens` | integer | Maximum output tokens (`0` when unknown). |
+| `models[].supports_image` | boolean | Whether the model accepts image input. |
+| `models[].effort_levels` | string[] | Supported reasoning effort levels. |
+| `models[].pricing` | object, optional | Reference price per million tokens as USD decimal strings: `currency`, `input_per_million`, `output_per_million`, `cache_read_per_million` and `cache_write_per_million` (an empty string means the field is unavailable). Omitted when the model has no reference price. |
+
+Example response:
+
+```json
+{
+  "version": "2026-12-25",
+  "providers": [
+    {
+      "key": "openai",
+      "name": "OpenAI",
+      "default_url": "https://api.openai.com/v1",
+      "protocols": ["openai-completions"],
+      "models": [
+        {
+          "id": "chat-latest",
+          "name": "chat-latest",
+          "protocols": ["openai-completions"],
+          "context_window": 272000,
+          "max_output_tokens": 128000,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "5",
+            "output_per_million": "30",
+            "cache_read_per_million": "0.5",
+            "cache_write_per_million": ""
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+| Status | Condition |
+|--------|-----------|
+| 200 | Returns the catalog snapshot. |
+| 401 | Missing or invalid credentials. |
+| 403 | Authenticated but not an administrator. |
+
 #### Model groups
 
 A **model group** is the set of upstream `ai_model` rows (`model_type='up'`) sharing `(provider, model_id)`: one

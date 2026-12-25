@@ -1432,6 +1432,29 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /admin/provider-catalog:
+    get:
+      tags: [admin]
+      summary: 获取内置供应商与模型目录
+      description: |
+        返回编译进二进制的只读供应商与模型目录快照（`{version, providers[]}`），
+        供控制台与 `aigatectl provider-catalog list` 读取；不访问数据库、不发起外部请求。
+        鉴权与管理面其它接口一致（admin token 或带管理员会话的 cookie）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 内置目录只读快照（`providers`、`protocols`、`models`、`effort_levels` 均为数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Catalog'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /admin/provider-models/{id}/prices:
     parameters:
       - $ref: '#/components/parameters/PathID'
@@ -7359,6 +7382,95 @@ components:
           items:
             $ref: '#/components/schemas/ProtocolProbe'
           description: 三个端点的逐条探测明细，顺序固定
+
+    Catalog:
+      type: object
+      required: [version, providers]
+      properties:
+        version:
+          type: string
+          description: 内置目录快照版本号
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogProvider'
+          description: 内置供应商列表
+
+    CatalogProvider:
+      type: object
+      required: [key, name, default_url, protocols, models]
+      properties:
+        key:
+          type: string
+          description: 供应商唯一键（小写标识，如 `openai`）
+        name:
+          type: string
+          description: 供应商展示名
+        default_url:
+          type: string
+          description: 默认上游 BaseUrl
+        protocols:
+          type: array
+          items:
+            type: string
+          description: 供应商支持的对话协议列表
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogModel'
+          description: 该供应商的内置模型清单
+
+    CatalogModel:
+      type: object
+      required: [id, name, protocols, context_window, max_output_tokens, supports_image, effort_levels]
+      properties:
+        id:
+          type: string
+          description: 模型 id（发往上游的模型名）
+        name:
+          type: string
+          description: 模型展示名
+        protocols:
+          type: array
+          items:
+            type: string
+          description: 该模型支持的协议列表
+        context_window:
+          type: integer
+          description: 上下文窗口（token 数；未知为 0）
+        max_output_tokens:
+          type: integer
+          description: 最大输出 token 数（未知为 0）
+        supports_image:
+          type: boolean
+          description: 是否支持图片输入
+        effort_levels:
+          type: array
+          items:
+            type: string
+          description: 支持的推理强度档位
+        pricing:
+          $ref: '#/components/schemas/CatalogPricing'
+
+    CatalogPricing:
+      type: object
+      description: 每百万 token 的参考价格（USD 十进制字符串，缺失字段为空串）；模型没有参考价格时省略整个 `pricing` 对象。
+      properties:
+        currency:
+          type: string
+          description: 币种（如 `USD`）
+        input_per_million:
+          type: string
+          description: 每百万输入 token 的参考价格
+        output_per_million:
+          type: string
+          description: 每百万输出 token 的参考价格
+        cache_read_per_million:
+          type: string
+          description: 每百万缓存读取 token 的参考价格
+        cache_write_per_million:
+          type: string
+          description: 每百万缓存写入 token 的参考价格
 
     # ------------------------------------------------------------------
     # 管理面：凭据

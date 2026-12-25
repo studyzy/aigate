@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **136** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **137** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **136** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **137** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -87,7 +87,7 @@ aigatectl self token --help            # subgroup: get/rotate
 more action token, so those command names have three tokens (e.g. `self usage summary`,
 `self keys list`, `self token get`).
 
-## 3. Command reference (136 commands)
+## 3. Command reference (137 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -233,11 +233,12 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 134 | `group-admins get` | `GET /admin/user-groups/{id}/admins` → GET `/admin/user-groups/{id}/admins` | `aigatectl group-admins get --id 1` |
 | 135 | `group-admins set` | `PUT /admin/user-groups/{id}/admins` → PUT `/admin/user-groups/{id}/admins` | `aigatectl group-admins set --id 1 --data '{"user_ids":[2,3]}'` |
 | 136 | `usage budgets` | `GET /admin/usage/budgets` → GET `/admin/usage/budgets` | `aigatectl usage budgets` |
+| 137 | `provider-catalog list` | `GET /admin/provider-catalog` → GET `/admin/provider-catalog` | `aigatectl provider-catalog list` |
 
 `health` and `metrics` are single-token commands (`aigatectl health`, `aigatectl metrics`);
 `health` needs no credentials while `metrics` uses the admin token. Every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 136 HTTP commands.
+local commands `version` and `--help` are not counted among these 137 HTTP commands.
 
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,

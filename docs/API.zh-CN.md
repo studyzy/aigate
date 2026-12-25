@@ -1448,6 +1448,72 @@ OpenAI / Anthropic / Gemini 的老形状，把各路别名归一到这一套字�
 | 400 | JSON 非法、缺少 `url`，或正数 `credential_id` 对应的凭据没有 header 密钥。 |
 | 404 | 正数 `credential_id` 不存在。 |
 
+#### GET /admin/provider-catalog
+
+返回编译进二进制的内置供应商与模型目录：从嵌入数据加载的只读快照，不访问数据库、
+不发起外部请求。控制台与 `aigatectl provider-catalog list` 用它预填供应商与模型表单。
+鉴权与权限口径与其它 `/admin/provider-*` 接口一致（admin token 或管理员会话 cookie）。
+
+响应字段：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `version` | string | 目录快照版本号。 |
+| `providers` | object[] | 内置供应商列表。 |
+| `providers[].key` | string | 供应商唯一键（小写标识，如 `openai`）。 |
+| `providers[].name` | string | 供应商展示名。 |
+| `providers[].default_url` | string | 默认上游 BaseUrl。 |
+| `providers[].protocols` | string[] | 供应商支持的对话协议。 |
+| `providers[].models` | object[] | 该供应商的内置模型清单。 |
+| `models[].id` | string | 发往上游的模型 id。 |
+| `models[].name` | string | 模型展示名。 |
+| `models[].protocols` | string[] | 该模型支持的协议。 |
+| `models[].context_window` | integer | 上下文窗口（token 数；未知为 `0`）。 |
+| `models[].max_output_tokens` | integer | 最大输出 token 数（未知为 `0`）。 |
+| `models[].supports_image` | boolean | 是否支持图片输入。 |
+| `models[].effort_levels` | string[] | 支持的推理强度档位。 |
+| `models[].pricing` | object，可选 | 每百万 token 的 USD 十进制字符串参考价：`currency`、`input_per_million`、`output_per_million`、`cache_read_per_million`、`cache_write_per_million`（缺失字段为空串）；模型没有参考价时省略整个对象。 |
+
+响应示例：
+
+```json
+{
+  "version": "2026-12-25",
+  "providers": [
+    {
+      "key": "openai",
+      "name": "OpenAI",
+      "default_url": "https://api.openai.com/v1",
+      "protocols": ["openai-completions"],
+      "models": [
+        {
+          "id": "chat-latest",
+          "name": "chat-latest",
+          "protocols": ["openai-completions"],
+          "context_window": 272000,
+          "max_output_tokens": 128000,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "5",
+            "output_per_million": "30",
+            "cache_read_per_million": "0.5",
+            "cache_write_per_million": ""
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+| 状态码 | 条件 |
+|--------|------|
+| 200 | 返回目录快照。 |
+| 401 | 缺少或无效凭据。 |
+| 403 | 已鉴权但不是管理员。 |
+
 #### 模型组
 
 **模型组**是共享 `(provider, model_id)` 的一组上游 `ai_model` 行（`model_type='up'`）：一个逻辑上游模型可带一个或多个凭据/URL 变体。每个变体仍是一行普通的上游模型；下文 `{id}` 可以是组内任意一行的 ID，服务端按该行的 `(provider, model_id)` 解析整组。

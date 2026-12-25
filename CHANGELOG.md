@@ -47,7 +47,7 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
 - **Self-service user access token.** New user-plane endpoints `GET /api/user/token` (returns
   `{"has_token": bool}`) and `POST /api/user/token` (issues a fresh `gk-…` token and invalidates
   the previous one, returning plaintext once) let each user manage their own access token.
-  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 136
+  `aigatectl self token get` and `aigatectl self token rotate` wrap them; the CLI now has 137
   commands.
 - **Group admin RBAC.** A new `group_admin` role manages its bound groups and all descendant
   groups. New endpoints: `GET/PUT /admin/user-groups/{id}/admins` (system admin only) and
@@ -260,6 +260,12 @@ non-unique `idx_users_api_token_hash` index) before starting the new binary. The
   The WebUI hides the request-log entry when it is `false` and shows an unavailable notice when
   `/ui/request-logs` is opened directly; the theme anti-flash script now loads from the external
   `/ui/theme-init.js` file so the page CSP stays `script-src 'self'`.
+- **Built-in provider and model catalog.** New `GET /admin/provider-catalog` returns the read-only
+  provider and model catalog compiled into the binary: a snapshot version plus providers with their
+  default BaseUrl, protocols, models, context window, maximum output tokens, image support, effort
+  levels and optional reference pricing. The endpoint neither reads the database nor makes outbound
+  requests and uses the same admin authentication as the other `/admin/provider-*` routes;
+  `aigatectl provider-catalog list` wraps it, bringing the CLI to 137 commands. No schema change.
 
 ### Changed
 

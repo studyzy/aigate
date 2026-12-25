@@ -64,6 +64,7 @@ func Register(
 	m.HandleFunc("POST /admin/provider-models/{id}/connectivity", withoutAudit(handleModelConnectivity(store)))
 	m.HandleFunc("POST /admin/provider-models/discover", withoutAudit(handleDiscoverModels(store)))
 	m.HandleFunc("POST /admin/provider-models/probe-protocols", withoutAudit(handleProbeProtocols(store)))
+	m.HandleFunc("GET /admin/provider-catalog", handleGetProviderCatalog())
 
 	m.HandleFunc("GET /admin/provider-models/{id}/prices", handleListModelPrices(store))
 	m.HandleFunc("POST /admin/provider-models/{id}/prices", handleCreateModelPrice(store, src))
