@@ -9686,7 +9686,7 @@ components:
         request_id:
           type: string
           description: 该次调用的 32 位十六进制请求 ID（与 `X-AIGate-Request-Id` 一致）
-      required: [created_at, method, error_kind, api_key_id, api_key_name, user_id, user_name, user_type, latency_ms, request_id]
+      required: [created_at, method, error_kind, status_code, api_key_id, api_key_name, user_id, user_name, user_type, latency_ms, request_id]
 
     AgentKeyAuthorization:
       type: object
