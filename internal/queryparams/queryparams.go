@@ -229,6 +229,25 @@ func parseTimeBound(raw, name string, isEnd bool) (*time.Time, error) {
 	return &tu, nil
 }
 
+// ParseTimeRange 解析可选的时间区间查询参数 start/end，归一为半开 UTC 区间 [start, end)。
+// 语义复用 parseTimeBound：空串返回 nil（该侧不限制）；含 T 的按 RFC3339 原样转 UTC；
+// 否则按 YYYY-MM-DD 在业务时区解释，end 日期形式含当日（后移一天作为 UTC 排他上界）。
+// 非法边界返回 invalid start/invalid end；start 不早于 end（半开区间为空）返回 invalid time range，
+// 包含日期倒置经「end 含当日」归一后两者相等的情况。
+func ParseTimeRange(r *http.Request) (start, end *time.Time, err error) {
+	q := r.URL.Query()
+	if start, err = parseTimeBound(q.Get("start"), "start", false); err != nil {
+		return nil, nil, err
+	}
+	if end, err = parseTimeBound(q.Get("end"), "end", true); err != nil {
+		return nil, nil, err
+	}
+	if start != nil && end != nil && !start.Before(*end) {
+		return nil, nil, fmt.Errorf("invalid time range")
+	}
+	return start, end, nil
+}
+
 // ParseRequestLogFilter 解析请求日志列表的全部查询参数，归一为半开 UTC 区间与统一口径的过滤条件。
 // 复用 ParsePagination 取 page/page_size；非法参数返回英文错误文案（调用方据此回 400），
 // 结果窗口校验放在最后。

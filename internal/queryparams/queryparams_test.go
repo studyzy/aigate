@@ -464,3 +464,50 @@ func TestParseRequestLogFilter_DefaultsAndGuards(t *testing.T) {
 		}
 	})
 }
+
+// TestParseTimeRange 覆盖可复用时间区间解析：空串不限制、日期按业务时区且 end 含当日、
+// RFC3339 原样转 UTC、非法边界与倒序区间返回对应英文错误。
+func TestParseTimeRange(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	prev := model.BusinessLocation()
+	model.SetLocation(loc)
+	t.Cleanup(func() { model.SetLocation(prev) })
+	req := func(query string) *http.Request {
+		return httptest.NewRequest(http.MethodGet, "/?x=1&"+query, nil)
+	}
+
+	start, end, err := queryparams.ParseTimeRange(req(""))
+	if err != nil || start != nil || end != nil {
+		t.Fatalf("empty = (%v, %v, %v)", start, end, err)
+	}
+
+	start, end, err = queryparams.ParseTimeRange(req("start=2026-11-25&end=2026-11-25"))
+	if err != nil || start == nil || end == nil {
+		t.Fatalf("date range = (%v, %v, %v)", start, end, err)
+	}
+	if want := time.Date(2026, 11, 24, 16, 0, 0, 0, time.UTC); !start.Equal(want) {
+		t.Errorf("start = %v, want %v", start, want)
+	}
+	if want := time.Date(2026, 11, 25, 16, 0, 0, 0, time.UTC); !end.Equal(want) {
+		t.Errorf("end = %v, want %v", end, want)
+	}
+
+	start, end, err = queryparams.ParseTimeRange(req("start=2026-11-25T10:00:00Z&end=2026-11-25T11:00:00Z"))
+	if err != nil || !start.Equal(time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)) ||
+		!end.Equal(time.Date(2026, 11, 25, 11, 0, 0, 0, time.UTC)) {
+		t.Fatalf("rfc3339 = (%v, %v, %v)", start, end, err)
+	}
+
+	for query, want := range map[string]string{
+		"start=bad": "invalid start", "end=bad": "invalid end",
+		"start=2026-11-26&end=2026-11-25":                     "invalid time range",
+		"start=2026-11-25T10:00:00Z&end=2026-11-25T09:00:00Z": "invalid time range",
+	} {
+		if _, _, err := queryparams.ParseTimeRange(req(query)); err == nil || err.Error() != want {
+			t.Errorf("%s: err = %v, want %q", query, err, want)
+		}
+	}
+}
