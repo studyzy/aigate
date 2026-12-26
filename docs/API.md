@@ -1133,19 +1133,36 @@ the data plane only ever reaches enabled Agents.
 - Authentication uses a data-plane key (`sk-ag-…`) via `x-api-key` (preferred) or
   `Authorization: Bearer`. A missing token yields `401 missing API key`; an unknown, disabled or
   expired key yields `401 invalid API key` (an expired key also emits one `key.expired` event).
+  A 401 carries a `WWW-Authenticate: Bearer` challenge.
 - The key must be granted the Agent via `api_key_agents` (written through the `agents` field of
   keys in §3.3); otherwise `403 agent is not available to this key`. An unregistered or disabled
-  Agent is `404 agent not found`.
-- The card is rewritten per request: `supportedInterfaces` (or `url` / `preferredTransport` for
-  older cards) point at `{scheme}://{host}/a2a/{name}`, the security scheme becomes
-  `AIGateApiKey` bearer (`securitySchemes` + `security`), upstream `signatures` are removed and
-  `supportsAuthenticatedExtendedCard` is forced to `false`. The gateway derives the scheme/host from
-  `r.TLS`/`r.Host` and does not trust `X-Forwarded-*`.
+  Agent is `404 agent not found`. On `POST /a2a/{name}`, 401 / 403 / 404 and 500 use a JSON-RPC 2.0
+  error object (`error.code = -32010`, `id = null`); the card discovery endpoint keeps the unified
+  error structure. `-32010` lies in the `-32000`..`-32099` range reserved for implementation-defined
+  codes (A2A 0.3 §8.2 / 1.0 §9.5) and means "rejected by the gateway before forwarding".
+- The card is rewritten per request, with a shape chosen from the declared protocol version
+  (major ≥ 1 → A2A 1.0, otherwise 0.3): the interface always points at
+  `{scheme}://{host}/a2a/{name}`, the security scheme becomes `AIGateApiKey` bearer, and upstream
+  `signatures` are removed. A 0.3 card emits `url` / `preferredTransport` / `protocolVersion` /
+  `security` and OpenAPI 3.0-shaped `securitySchemes`, and drops `supportedInterfaces`; a 1.0 card
+  emits `supportedInterfaces` / `securityRequirements` and discriminated-union-shaped
+  `securitySchemes`, and drops 0.3-only fields. `protocolVersion` and interface versions are
+  normalized to `Major.Minor` (no patch segment); `supportsAuthenticatedExtendedCard` is forced to
+  `false` on 0.3 cards. The gateway derives the scheme/host from `r.TLS`/`r.Host` and does not trust
+  `X-Forwarded-*`.
+- The card endpoint returns an `ETag` (hash of the card content) and
+  `Cache-Control: private, max-age=300`; a matching `If-None-Match` yields `304 Not Modified`.
 - `POST /a2a/{name}` forwards the JSON-RPC envelope to the upstream JSON-RPC URL chosen during
   discovery. The upstream status and body pass through unchanged (including SSE). Invalid JSON-RPC
   envelopes and bodies over the limit get JSON-RPC error bodies from the gateway instead of the
   unified error structure. Every call carries `X-AIGate-Request-Id` matching
-  `agent_calls.request_id`. Calls are audited asynchronously (`agent_calls`), and retention is
+  `agent_calls.request_id`.
+- Version negotiation: an empty `A2A-Version` is interpreted as `0.3`; a version that does not
+  match the interface's declared `Major.Minor` produces `400 Bad Request` with
+  `error.code = -32009` (`VersionNotSupportedError`) and is not forwarded. Patch segments do not
+  affect negotiation. All `A2A-*` service parameter headers (e.g. `A2A-Extensions`) are forwarded;
+  `A2A-Version` is normalized to `Major.Minor` before forwarding.
+  Calls are audited asynchronously (`agent_calls`), and retention is
   controlled by `-agent-call-retention-days` (default 30, `0` = keep forever).
 
 ## 3. Admin plane
@@ -4594,7 +4611,7 @@ allowed `failure_modes`, `default_failure_mode` and whether the kind may run wit
 
 The embedded preset pattern library; `embedded` marks an in-gateway implementation,
 `contextual` a pattern with a nearby-keyword constraint, and `default_action` a preset's
-built-in action (none of the 14 retained presets carries one).
+built-in action (none of the 15 retained presets carries one).
 
 #### GET /admin/guardrails/templates
 
@@ -4780,7 +4797,7 @@ Agent object:
 | `description` | string | Description; falls back to the card's `description` when empty. |
 | `card_url` | string | Upstream Agent card URL (absolute `http(s)`, no userinfo). |
 | `jsonrpc_url` | string | Upstream JSON-RPC interface selected from the card by the latest discovery/refresh. |
-| `protocol_version` | string | Protocol version taken from the card by the latest discovery/refresh. |
+| `protocol_version` | string | Declared A2A protocol version computed by the latest discovery/refresh, normalized to `Major.Minor` (from the top-level declaration for 0.3 cards, from the selected interface for 1.0 cards); determines the downstream card shape and version negotiation. |
 | `card` | object | Raw upstream card snapshot as stored. |
 | `auth_mode` | string | `none` (default) or `credential`; `credential` requires `credential_id > 0`, other modes require `0`. |
 | `credential_id` | integer | Referenced credential ID; only the ID is ever returned. |
@@ -5694,10 +5711,14 @@ user-plane self-grants outside the MCP scope return `403 mcp server not availabl
 / `403 mcp tool not available for this user`. Tool errors inside an MCP session use JSON-RPC
 error codes (`-32602` / `-32603`), not HTTP statuses.
 
-The A2A plane uses the same `401 missing API key` / `401 invalid API key`, returns
-`404 agent not found` for an unregistered or disabled Agent, and `403 agent is not available to
-this key` when the key lacks the Agent grant. User-plane self-grants outside the Agent scope
-return `403 agent not available for this user`.
+The A2A plane uses the same `401 missing API key` / `401 invalid API key` (with a
+`WWW-Authenticate: Bearer` challenge on 401), returns `404 agent not found` for an unregistered
+or disabled Agent, and `403 agent is not available to this key` when the key lacks the Agent
+grant. User-plane self-grants outside the Agent scope return
+`403 agent not available for this user`. On `POST /a2a/{name}` these errors are carried by a
+JSON-RPC error object (`error.code = -32010`); the card discovery endpoint keeps the unified
+error structure. An `A2A-Version` that does not match the declared interface returns `400` with
+`error.code = -32009` (`VersionNotSupportedError`).
 
 ### Webhook event delivery
 

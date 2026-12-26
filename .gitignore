@@ -28,6 +28,7 @@ __pycache__/
 /.codebuddy/
 /.dsh/
 /.agents/
+/.mcp.json
 /graphify-out/
 AGENTS.local.md
 

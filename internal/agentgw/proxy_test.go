@@ -143,6 +143,8 @@ func newProxyTestEnv(t *testing.T, handler http.Handler) (*agentgw.Gateway, *mod
 func proxyRPCRequest(body string, headers map[string]string) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, "http://gateway.example.test/a2a/weather", strings.NewReader(body))
 	r.Header.Set("x-api-key", proxyTestToken)
+	// 夹具卡片声明 1.0，A2A 1.0 §3.6.1 要求客户端每次请求都带 A2A-Version。
+	r.Header.Set("A2A-Version", "1.0")
 	for k, v := range headers {
 		r.Header.Set(k, v)
 	}
@@ -208,7 +210,7 @@ func TestRPCProxyForwardsBodyAndHeaders(t *testing.T) {
 	rec := serveProxyRPC(mux, reqBody, map[string]string{
 		"Authorization": "Bearer caller-secret",
 		"Accept":        "application/json",
-		"A2A-Version":   "1.4",
+		"A2A-Version":   "1.0",
 		"Cookie":        "session=secret",
 		"Content-Type":  "application/json",
 	})
@@ -224,7 +226,7 @@ func TestRPCProxyForwardsBodyAndHeaders(t *testing.T) {
 	for header, want := range map[string]string{
 		"Content-Type":     "application/json",
 		"Accept":           "application/json",
-		"A2A-Version":      "1.4",
+		"A2A-Version":      "1.0",
 		"X-Upstream-Token": "upstream-secret",
 	} {
 		if got := gotHeader.Get(header); got != want {
@@ -604,5 +606,140 @@ func TestRPCProxyUpstreamUnreachable(t *testing.T) {
 	}
 	if rows[0].ErrorKind != "upstream_unreachable" || rows[0].StatusCode != http.StatusBadGateway || !rows[0].IsError {
 		t.Errorf("审计行 = %+v, want upstream_unreachable/502", rows[0])
+	}
+}
+
+// TestRPCProxyVersionNegotiation 覆盖 A2A 1.0 §3.6.2 的服务端版本协商：
+// 空值按 0.3 解释，不匹配接口声明时返回 VersionNotSupportedError(-32009)，
+// patch 段不参与协商。
+func TestRPCProxyVersionNegotiation(t *testing.T) {
+	var calls atomic.Int64
+	var gotVersion string
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		gotVersion = r.Header.Get("A2A-Version")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	})
+	_, _, _, _, mux := newProxyTestEnv(t, upstream)
+	const body = `{"jsonrpc":"2.0","id":1,"method":"message/send"}`
+
+	cases := []struct {
+		name        string
+		version     string
+		wantStatus  int
+		wantErrCode int
+	}{
+		{name: "空头按 0.3 解释并拒绝 1.0 接口", version: "", wantStatus: http.StatusBadRequest, wantErrCode: -32009},
+		{name: "显式 0.3 被拒绝", version: "0.3", wantStatus: http.StatusBadRequest, wantErrCode: -32009},
+		{name: "其它次版本被拒绝", version: "1.4", wantStatus: http.StatusBadRequest, wantErrCode: -32009},
+		{name: "patch 段忽略后放行", version: "1.0.7", wantStatus: http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls.Store(0)
+			gotVersion = ""
+			r := proxyRPCRequest(body, nil)
+			if tc.version == "" {
+				r.Header.Del("A2A-Version")
+			} else {
+				r.Header.Set("A2A-Version", tc.version)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, r)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if tc.wantErrCode != 0 {
+				got := decodeTestRPCError(t, rec.Body.Bytes())
+				if got.JSONRPC != "2.0" || got.Error.Code != tc.wantErrCode {
+					t.Errorf("错误体 = %+v, want jsonrpc 2.0 / code %d", got, tc.wantErrCode)
+				}
+				if calls.Load() != 0 {
+					t.Error("版本不匹配时不应转发到上游")
+				}
+				return
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("上游调用次数 = %d, want 1", calls.Load())
+			}
+			if gotVersion != "1.0" {
+				t.Errorf("上游收到 A2A-Version = %q, want 规范化后的 1.0", gotVersion)
+			}
+		})
+	}
+}
+
+// TestRPCProxyForwardsA2AServiceParameters 覆盖 A2A 1.0 §9.2：
+// 全部 A2A-* service parameters 必须以 HTTP 头透传给上游。
+func TestRPCProxyForwardsA2AServiceParameters(t *testing.T) {
+	var gotHeader http.Header
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHeader = r.Header.Clone()
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	})
+	_, _, _, _, mux := newProxyTestEnv(t, upstream)
+	rec := serveProxyRPC(mux, `{"jsonrpc":"2.0","id":1,"method":"message/send"}`, map[string]string{
+		"A2A-Extensions": "https://example.test/ext/v1,https://example.test/ext/v2",
+		"X-Custom":       "must-not-leak",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if got := gotHeader.Get("A2A-Extensions"); got != "https://example.test/ext/v1,https://example.test/ext/v2" {
+		t.Errorf("上游收到 A2A-Extensions = %q", got)
+	}
+	if got := gotHeader.Get("A2A-Version"); got != "1.0" {
+		t.Errorf("上游收到 A2A-Version = %q, want 1.0", got)
+	}
+	if got := gotHeader.Get("X-Custom"); got != "" {
+		t.Errorf("非 A2A 头不应透传: %q", got)
+	}
+}
+
+// TestRPCProxyAuthErrorsUseJSONRPC 覆盖 A2A 0.3 §8 / 1.0 §9.5 与 §7.4：
+// RPC 端点的鉴权错误必须是 JSON-RPC 错误对象，401 附 Bearer 认证挑战。
+func TestRPCProxyAuthErrorsUseJSONRPC(t *testing.T) {
+	_, store, _, _, mux := newProxyTestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("鉴权失败不应转发到上游")
+	}))
+	_ = mustCreateGatewayTestKey(t, store, "rpc-ungranted", "sk-rpc-ungranted", nil)
+
+	const body = `{"jsonrpc":"2.0","id":42,"method":"message/send"}`
+	cases := []struct {
+		name       string
+		headers    map[string]string
+		wantStatus int
+		wantMsg    string
+	}{
+		{name: "缺少密钥", headers: map[string]string{"x-api-key": ""}, wantStatus: http.StatusUnauthorized, wantMsg: "missing API key"},
+		{name: "密钥未授权", headers: map[string]string{"x-api-key": "sk-rpc-ungranted"}, wantStatus: http.StatusForbidden, wantMsg: "agent is not available to this key"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := proxyRPCRequest(body, nil)
+			for k, v := range tc.headers {
+				if v == "" {
+					r.Header.Del(k)
+				} else {
+					r.Header.Set(k, v)
+				}
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, r)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			got := decodeTestRPCError(t, rec.Body.Bytes())
+			if got.JSONRPC != "2.0" || string(got.ID) != "null" || got.Error.Code != -32010 {
+				t.Errorf("错误体 = %+v, want JSON-RPC 2.0 / id null / code -32010", got)
+			}
+			if got.Error.Message != tc.wantMsg {
+				t.Errorf("error.message = %q, want %q", got.Error.Message, tc.wantMsg)
+			}
+			if tc.wantStatus == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != "Bearer" {
+				t.Errorf("401 缺少 Bearer 认证挑战: %q", rec.Header().Get("WWW-Authenticate"))
+			}
+		})
 	}
 }

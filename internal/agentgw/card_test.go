@@ -113,8 +113,9 @@ func TestDiscoverCardSelectsJSONRPCAndFallsBack(t *testing.T) {
 		if got.JSONRPCURL != "https://agent.example.test/rpc-first" {
 			t.Errorf("JSONRPCURL = %q, want first JSONRPC interface", got.JSONRPCURL)
 		}
-		if got.ProtocolVersion != "1.0.0" {
-			t.Errorf("ProtocolVersion = %q, want interface version 1.0.0", got.ProtocolVersion)
+		// 混血卡片顶层声明 0.3，对外版本以卡片声明为准且规范化为 Major.Minor。
+		if got.ProtocolVersion != "0.3" {
+			t.Errorf("ProtocolVersion = %q, want card version 0.3", got.ProtocolVersion)
 		}
 		if !reflect.DeepEqual(decodeCardTestJSON(t, got.Card), decodeCardTestJSON(t, []byte(card))) {
 			t.Errorf("Card snapshot changed: %s", got.Card)
@@ -149,8 +150,8 @@ func TestDiscoverCardSelectsJSONRPCAndFallsBack(t *testing.T) {
 		if got.JSONRPCURL != "https://legacy.example.test/rpc" {
 			t.Errorf("JSONRPCURL = %q", got.JSONRPCURL)
 		}
-		if got.ProtocolVersion != "0.3.0" {
-			t.Errorf("ProtocolVersion = %q, want 0.3.0", got.ProtocolVersion)
+		if got.ProtocolVersion != "0.3" {
+			t.Errorf("ProtocolVersion = %q, want 0.3", got.ProtocolVersion)
 		}
 	})
 
@@ -169,7 +170,7 @@ func TestDiscoverCardSelectsJSONRPCAndFallsBack(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DiscoverCard: %v", err)
 		}
-		if got.JSONRPCURL != "https://v03.example.test/rpc" || got.ProtocolVersion != "0.3.0" {
+		if got.JSONRPCURL != "https://v03.example.test/rpc" || got.ProtocolVersion != "0.3" {
 			t.Errorf("got url=%q version=%q", got.JSONRPCURL, got.ProtocolVersion)
 		}
 	})
@@ -200,8 +201,8 @@ func TestDiscoverCardSelectsJSONRPCAndFallsBack(t *testing.T) {
 		if got.JSONRPCURL != "https://jsonrpc.example.test/rpc" {
 			t.Errorf("JSONRPCURL = %q, want additionalInterfaces JSONRPC entry", got.JSONRPCURL)
 		}
-		if got.ProtocolVersion != "0.3.0" {
-			t.Errorf("ProtocolVersion = %q, want top-level fallback 0.3.0", got.ProtocolVersion)
+		if got.ProtocolVersion != "0.3" {
+			t.Errorf("ProtocolVersion = %q, want top-level fallback 0.3", got.ProtocolVersion)
 		}
 	})
 
@@ -390,16 +391,19 @@ func TestRewriteCardV1(t *testing.T) {
 	if got["description"] != "Gateway description" {
 		t.Errorf("description = %#v, want override", got["description"])
 	}
-	if got["supportsAuthenticatedExtendedCard"] != false {
-		t.Errorf("supportsAuthenticatedExtendedCard = %#v, want false", got["supportsAuthenticatedExtendedCard"])
+	// 1.0 卡片不得混入 0.3 专属字段。
+	for _, removed := range []string{"protocolVersion", "supportsAuthenticatedExtendedCard", "security"} {
+		if _, ok := got[removed]; ok {
+			t.Errorf("%q is a v0.3 field and must not appear in a v1 card", removed)
+		}
 	}
-	if want := map[string]any{"AIGateApiKey": map[string]any{"type": "http", "scheme": "bearer"}}; !reflect.DeepEqual(got["securitySchemes"], want) {
+	if want := map[string]any{"AIGateApiKey": map[string]any{"httpAuthSecurityScheme": map[string]any{"scheme": "Bearer"}}}; !reflect.DeepEqual(got["securitySchemes"], want) {
 		t.Errorf("securitySchemes = %#v, want %#v", got["securitySchemes"], want)
 	}
-	if want := []any{map[string]any{"AIGateApiKey": []any{}}}; !reflect.DeepEqual(got["security"], want) {
-		t.Errorf("security = %#v, want %#v", got["security"], want)
+	if want := []any{map[string]any{"schemes": map[string]any{"AIGateApiKey": map[string]any{"list": []any{}}}}}; !reflect.DeepEqual(got["securityRequirements"], want) {
+		t.Errorf("securityRequirements = %#v, want %#v", got["securityRequirements"], want)
 	}
-	for _, key := range []string{"name", "version", "protocolVersion", "skills", "provider", "documentationUrl"} {
+	for _, key := range []string{"name", "version", "skills", "provider", "documentationUrl"} {
 		if !reflect.DeepEqual(got[key], in[key]) {
 			t.Errorf("%s changed: got %#v, want %#v", key, got[key], in[key])
 		}
@@ -465,10 +469,18 @@ func TestRewriteCardV03(t *testing.T) {
 	if got["supportsAuthenticatedExtendedCard"] != false {
 		t.Errorf("supportsAuthenticatedExtendedCard = %#v, want false", got["supportsAuthenticatedExtendedCard"])
 	}
+	if got["protocolVersion"] != "0.3" {
+		t.Errorf("protocolVersion = %#v, want normalized 0.3", got["protocolVersion"])
+	}
 	if got["description"] != "upstream description" {
 		t.Errorf("description = %#v, want preserved", got["description"])
 	}
-	if want := map[string]any{"AIGateApiKey": map[string]any{"type": "http", "scheme": "bearer"}}; !reflect.DeepEqual(got["securitySchemes"], want) {
+	for _, removed := range []string{"supportedInterfaces", "securityRequirements"} {
+		if _, ok := got[removed]; ok {
+			t.Errorf("%q is a v1 field and must not appear in a v0.3 card", removed)
+		}
+	}
+	if want := map[string]any{"AIGateApiKey": map[string]any{"type": "http", "scheme": "Bearer"}}; !reflect.DeepEqual(got["securitySchemes"], want) {
 		t.Errorf("securitySchemes = %#v, want %#v", got["securitySchemes"], want)
 	}
 	if want := []any{map[string]any{"AIGateApiKey": []any{}}}; !reflect.DeepEqual(got["security"], want) {
@@ -566,5 +578,51 @@ func TestDiscoverCardRejectsOversizedBody(t *testing.T) {
 		model.AgentAuthModeNone, 0, 2*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("err = %v, want body exceeds size limit", err)
+	}
+}
+
+// TestRewriteCardMixedInterfacesFollowsDeclaredVersion 覆盖把 1.0 的
+// supportedInterfaces 混写进 0.3 卡片的上游：对外形状必须按声明版本生成，
+// 不得输出 0.3/1.0 字段混血的卡片。
+func TestRewriteCardMixedInterfacesFollowsDeclaredVersion(t *testing.T) {
+	const card = `{
+		"name": "dsh-a2a-agent",
+		"description": "DeepSeek Harness agent over A2A",
+		"version": "0.1.0",
+		"url": "http://upstream.example.test:41241/a2a/",
+		"preferredTransport": "JSONRPC",
+		"protocolVersion": "0.3",
+		"capabilities": {"streaming": true, "pushNotifications": false},
+		"supportedInterfaces": [
+			{"url": "http://upstream.example.test:41241/a2a/", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"},
+			{"url": "http://upstream.example.test:41241/a2a/", "protocolBinding": "JSONRPC", "protocolVersion": "0.3"}
+		],
+		"securitySchemes": {},
+		"security": []
+	}`
+	out, err := agentgw.RewriteCard(json.RawMessage(card), "http://gateway.example.test:8080", "dsh", "", "0.3")
+	if err != nil {
+		t.Fatalf("RewriteCard: %v", err)
+	}
+	got := decodeCardTestJSON(t, out)
+	if got["url"] != "http://gateway.example.test:8080/a2a/dsh" {
+		t.Errorf("url = %#v, want gateway url", got["url"])
+	}
+	if got["preferredTransport"] != "JSONRPC" {
+		t.Errorf("preferredTransport = %#v, want JSONRPC", got["preferredTransport"])
+	}
+	if got["protocolVersion"] != "0.3" {
+		t.Errorf("protocolVersion = %#v, want 0.3", got["protocolVersion"])
+	}
+	for _, removed := range []string{"supportedInterfaces", "securityRequirements"} {
+		if _, ok := got[removed]; ok {
+			t.Errorf("%q must not appear in a v0.3 card", removed)
+		}
+	}
+	if _, ok := got["security"]; !ok {
+		t.Error("v0.3 card must declare security")
+	}
+	if s := string(out); strings.Contains(s, "upstream.example.test") {
+		t.Errorf("rewritten card leaks upstream URL: %s", s)
 	}
 }
