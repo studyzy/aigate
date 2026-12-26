@@ -19,8 +19,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -71,6 +73,66 @@ type mcpToolResp struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Allowed     bool   `json:"allowed"`
+}
+
+type mcpProbeHealthResp struct {
+	ProbedAt  string `json:"probed_at"`
+	OK        bool   `json:"ok"`
+	LatencyMS int64  `json:"latency_ms"`
+	ToolCount int    `json:"tool_count"`
+	ErrorKind string `json:"error_kind"`
+}
+
+type mcpToolStatResp struct {
+	ToolName     string `json:"tool_name"`
+	Calls        int64  `json:"calls"`
+	Errors       int64  `json:"errors"`
+	AvgLatencyMS int64  `json:"avg_latency_ms"`
+}
+
+type mcpErrorKindStatResp struct {
+	ErrorKind string `json:"error_kind"`
+	Calls     int64  `json:"calls"`
+}
+
+type mcpRecentFailureResp struct {
+	CreatedAt          string `json:"created_at"`
+	ToolName           string `json:"tool_name"`
+	NamespacedToolName string `json:"namespaced_tool_name"`
+	ErrorKind          string `json:"error_kind"`
+	APIKeyID           uint   `json:"api_key_id"`
+	APIKeyName         string `json:"api_key_name"`
+	UserID             uint   `json:"user_id"`
+	UserName           string `json:"user_name"`
+	UserType           string `json:"user_type"`
+	LatencyMS          int    `json:"latency_ms"`
+	RequestID          string `json:"request_id"`
+}
+
+type mcpCallSummaryResp struct {
+	TotalCalls     int64                  `json:"total_calls"`
+	ErrorCalls     int64                  `json:"error_calls"`
+	AvgLatencyMS   int64                  `json:"avg_latency_ms"`
+	ByTool         []mcpToolStatResp      `json:"by_tool"`
+	ByErrorKind    []mcpErrorKindStatResp `json:"by_error_kind"`
+	RecentFailures []mcpRecentFailureResp `json:"recent_failures"`
+}
+
+type mcpKeyAuthorizationResp struct {
+	APIKeyID      uint     `json:"api_key_id"`
+	APIKeyName    string   `json:"api_key_name"`
+	APIKeyPrefix  string   `json:"api_key_prefix"`
+	APIKeyEnabled bool     `json:"api_key_enabled"`
+	UserID        uint     `json:"user_id"`
+	UserName      string   `json:"user_name"`
+	UserType      string   `json:"user_type"`
+	AllowedTools  []string `json:"allowed_tools"`
+}
+
+type mcpServerSummaryResp struct {
+	Health         *mcpProbeHealthResp       `json:"health"`
+	Calls          mcpCallSummaryResp        `json:"calls"`
+	Authorizations []mcpKeyAuthorizationResp `json:"authorizations"`
 }
 
 // mcpFixture 是装配了 MCP 网关的管理面夹具（未装配网关时 MCP 管理路由保持 404）。
@@ -546,5 +608,189 @@ func assertMCPLogsRedacted(t *testing.T, logs *bytes.Buffer) {
 		if strings.Contains(out, leak) {
 			t.Errorf("log leaked %q: %s", leak, out)
 		}
+	}
+}
+
+// TestMCPServerSummary 覆盖 Summary 接口：health=null、调用汇总与失败口径、授权字段、
+// 空结果数组非 null、校验顺序、日期参数校验与健康探针字段映射。
+func TestMCPServerSummary(t *testing.T) {
+	f := newMCPFixture(t)
+	ctx := context.Background()
+	github := createMCPServer(t, f, map[string]any{
+		"name": "github", "url": "http://127.0.0.1:1/mcp",
+	})
+	owner := seedOwner(t, f.store)
+	key := &model.APIKey{Name: "ci", UserID: owner, ProxyTokenHash: "hash-ci", ProxyTokenPrefix: "sk-ci"}
+	if err := f.store.CreateAPIKeyWithServiceModels(ctx, key, nil); err != nil {
+		t.Fatalf("CreateAPIKeyWithServiceModels: %v", err)
+	}
+	if err := f.store.ReplaceKeyMCPServers(ctx, key.ID, []model.APIKeyMCPServer{
+		{MCPServerID: github.ID},
+	}); err != nil {
+		t.Fatalf("ReplaceKeyMCPServers: %v", err)
+	}
+
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, call := range []*model.MCPToolCall{
+		{MCPServerID: github.ID, APIKeyID: key.ID, UserID: owner, ToolName: "create_issue",
+			NamespacedToolName: "github-create_issue", IsError: true, ErrorKind: "forbidden",
+			LatencyMS: 300, RequestID: "req-gateway", CreatedAt: at.Add(3 * time.Hour)},
+		{MCPServerID: github.ID, APIKeyID: key.ID, UserID: owner, ToolName: "create_issue",
+			NamespacedToolName: "github-create_issue", IsError: true, ErrorKind: "",
+			LatencyMS: 100, RequestID: "req-tool", CreatedAt: at.Add(2 * time.Hour)},
+		{MCPServerID: github.ID, APIKeyID: key.ID, UserID: owner, ToolName: "list_issues",
+			LatencyMS: 200, RequestID: "req-ok", CreatedAt: at.Add(time.Hour)},
+	} {
+		if err := f.store.InsertMCPToolCall(ctx, call); err != nil {
+			t.Fatalf("InsertMCPToolCall: %v", err)
+		}
+	}
+
+	basePath := "/admin/mcp/servers/" + itoa(github.ID) + "/summary"
+	status, raw := doRequest(t, f.srv, http.MethodGet, basePath+"?start=2026-12-01&end=2026-12-01", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	summary := mustDecode[mcpServerSummaryResp](t, raw)
+	if summary.Health != nil {
+		t.Errorf("health = %+v, want JSON null before any probe", summary.Health)
+	}
+	if summary.Calls.TotalCalls != 3 || summary.Calls.ErrorCalls != 2 || summary.Calls.AvgLatencyMS != 200 {
+		t.Errorf("calls totals = %+v, want total=3 error=2 avg=200", summary.Calls)
+	}
+	wantByTool := []mcpToolStatResp{
+		{ToolName: "create_issue", Calls: 2, Errors: 2, AvgLatencyMS: 200},
+		{ToolName: "list_issues", Calls: 1, Errors: 0, AvgLatencyMS: 200},
+	}
+	if !reflect.DeepEqual(summary.Calls.ByTool, wantByTool) {
+		t.Errorf("by_tool = %+v, want %+v", summary.Calls.ByTool, wantByTool)
+	}
+	wantByErrorKind := []mcpErrorKindStatResp{
+		{ErrorKind: "", Calls: 1},
+		{ErrorKind: "forbidden", Calls: 1},
+	}
+	if !reflect.DeepEqual(summary.Calls.ByErrorKind, wantByErrorKind) {
+		t.Errorf("by_error_kind = %+v, want %+v", summary.Calls.ByErrorKind, wantByErrorKind)
+	}
+	if len(summary.Calls.RecentFailures) != 2 {
+		t.Fatalf("recent_failures = %+v, want 2", summary.Calls.RecentFailures)
+	}
+	failure := summary.Calls.RecentFailures[0]
+	if failure.CreatedAt == "" || failure.ToolName != "create_issue" ||
+		failure.NamespacedToolName != "github-create_issue" || failure.ErrorKind != "forbidden" ||
+		failure.APIKeyID != key.ID || failure.APIKeyName != "ci" ||
+		failure.UserID != owner || failure.UserName != "owner" || failure.UserType != "user" ||
+		failure.LatencyMS != 300 || failure.RequestID != "req-gateway" {
+		t.Errorf("recent failure = %+v", failure)
+	}
+	if second := summary.Calls.RecentFailures[1]; second.RequestID != "req-tool" || second.ErrorKind != "" {
+		t.Errorf("recent failure[1] = %+v, want tool error with empty error_kind", second)
+	}
+	if len(summary.Authorizations) != 1 {
+		t.Fatalf("authorizations = %+v, want 1", summary.Authorizations)
+	}
+	auth := summary.Authorizations[0]
+	if auth.APIKeyID != key.ID || auth.APIKeyName != "ci" || auth.APIKeyPrefix != "sk-ci" ||
+		!auth.APIKeyEnabled || auth.UserID != owner || auth.UserName != "owner" || auth.UserType != "user" {
+		t.Errorf("authorization = %+v", auth)
+	}
+	if auth.AllowedTools == nil || len(auth.AllowedTools) != 0 {
+		t.Errorf("allowed_tools = %#v, want non-nil empty array", auth.AllowedTools)
+	}
+
+	// 缺省日期不设时间边界：三条调用全部计入。
+	status, raw = doRequest(t, f.srv, http.MethodGet, basePath, f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpServerSummaryResp](t, raw); got.Calls.TotalCalls != 3 {
+		t.Errorf("unbounded total_calls = %d, want 3", got.Calls.TotalCalls)
+	}
+	// 区间外的日期过滤掉全部调用，空数组仍然不是 null。
+	status, raw = doRequest(t, f.srv, http.MethodGet, basePath+"?start=2026-12-02&end=2026-12-02", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	filtered := mustDecode[mcpServerSummaryResp](t, raw)
+	if filtered.Calls.TotalCalls != 0 || filtered.Calls.ByTool == nil || filtered.Calls.ByErrorKind == nil ||
+		filtered.Calls.RecentFailures == nil || filtered.Authorizations == nil {
+		t.Errorf("filtered summary = %+v, want zero totals and non-nil arrays", filtered)
+	}
+
+	// 无调用无授权的服务器：零值 + 全部数组为 []（非 null）。
+	empty := createMCPServer(t, f, map[string]any{"name": "empty", "url": "http://127.0.0.1:1/mcp"})
+	status, raw = doRequest(t, f.srv, http.MethodGet, "/admin/mcp/servers/"+itoa(empty.ID)+"/summary", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	emptySummary := mustDecode[mcpServerSummaryResp](t, raw)
+	if emptySummary.Health != nil {
+		t.Errorf("empty server health = %+v, want null", emptySummary.Health)
+	}
+	if emptySummary.Calls.TotalCalls != 0 || emptySummary.Calls.ErrorCalls != 0 || emptySummary.Calls.AvgLatencyMS != 0 {
+		t.Errorf("empty calls totals = %+v, want zeros", emptySummary.Calls)
+	}
+	if emptySummary.Calls.ByTool == nil || emptySummary.Calls.ByErrorKind == nil || emptySummary.Calls.RecentFailures == nil {
+		t.Errorf("empty calls arrays = %+v, want non-nil empty slices", emptySummary.Calls)
+	} else if len(emptySummary.Calls.ByTool) != 0 || len(emptySummary.Calls.ByErrorKind) != 0 || len(emptySummary.Calls.RecentFailures) != 0 {
+		t.Errorf("empty calls arrays = %+v, want empty", emptySummary.Calls)
+	}
+	if emptySummary.Authorizations == nil || len(emptySummary.Authorizations) != 0 {
+		t.Errorf("empty authorizations = %#v, want non-nil empty slice", emptySummary.Authorizations)
+	}
+
+	// 校验顺序：非法 id 先于日期，日期先于服务器存在性。
+	status, raw = doRequest(t, f.srv, http.MethodGet, "/admin/mcp/servers/nope/summary?start=bad", f.token, nil)
+	assertStatus(t, status, http.StatusBadRequest, raw)
+	if got := decodeError(t, raw).Error.Message; got != "invalid mcp server id" {
+		t.Errorf("invalid id message = %q", got)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodGet, "/admin/mcp/servers/9999/summary?start=bad", f.token, nil)
+	assertStatus(t, status, http.StatusBadRequest, raw)
+	if got := decodeError(t, raw).Error.Message; got != "invalid start" {
+		t.Errorf("bad start message = %q", got)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodGet, "/admin/mcp/servers/9999/summary", f.token, nil)
+	assertStatus(t, status, http.StatusNotFound, raw)
+	if got := decodeError(t, raw).Error.Message; got != "mcp server not found" {
+		t.Errorf("not found message = %q", got)
+	}
+
+	// 日期参数错误文案原文透传。
+	for _, tc := range []struct{ query, want string }{
+		{"?start=bad", "invalid start"},
+		{"?end=bad", "invalid end"},
+		{"?start=2026-12-02&end=2026-12-01", "invalid time range"},
+	} {
+		status, raw = doRequest(t, f.srv, http.MethodGet, basePath+tc.query, f.token, nil)
+		assertStatus(t, status, http.StatusBadRequest, raw)
+		if got := decodeError(t, raw).Error.Message; got != tc.want {
+			t.Errorf("%s message = %q, want %q", tc.query, got, tc.want)
+		}
+	}
+
+	// 已探测的健康缓存映射到 health 五字段（成功与失败各一次）。
+	row, err := f.store.GetMCPServer(ctx, github.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer: %v", err)
+	}
+	probedAt := time.Date(2026, 12, 26, 10, 20, 0, 0, time.UTC)
+	updated, err := f.store.UpdateMCPServerProbe(ctx, github.ID, row, model.MCPProbeStatus{
+		ProbedAt: probedAt, OK: true, LatencyMS: 120, ToolCount: 48,
+	})
+	if err != nil || !updated {
+		t.Fatalf("UpdateMCPServerProbe(ok) = %v, %v", updated, err)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodGet, basePath, f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	health := mustDecode[mcpServerSummaryResp](t, raw).Health
+	if health == nil || health.ProbedAt != "2026-12-26T10:20:00Z" || !health.OK ||
+		health.LatencyMS != 120 || health.ToolCount != 48 || health.ErrorKind != "" {
+		t.Errorf("health = %+v, want probed ok with latency/tools", health)
+	}
+	updated, err = f.store.UpdateMCPServerProbe(ctx, github.ID, row, model.MCPProbeStatus{
+		ProbedAt: probedAt.Add(time.Minute), OK: false, ErrorKind: "timeout",
+	})
+	if err != nil || !updated {
+		t.Fatalf("UpdateMCPServerProbe(fail) = %v, %v", updated, err)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodGet, basePath, f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	health = mustDecode[mcpServerSummaryResp](t, raw).Health
+	if health == nil || health.ProbedAt != "2026-12-26T10:21:00Z" || health.OK ||
+		health.LatencyMS != 0 || health.ToolCount != 0 || health.ErrorKind != "timeout" {
+		t.Errorf("failed health = %+v, want ok=false error_kind=timeout", health)
 	}
 }

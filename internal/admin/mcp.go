@@ -31,6 +31,7 @@ import (
 	"aigate/internal/httpx"
 	"aigate/internal/mcp"
 	"aigate/internal/model"
+	"aigate/internal/queryparams"
 )
 
 // 创建时的缺省值与列默认值一致。
@@ -313,6 +314,43 @@ func handleMCPServerTools(store *model.Store, gw *mcp.Gateway) http.HandlerFunc 
 			})
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"tools": out})
+	}
+}
+
+// handleGetMCPServerSummary 实现 `GET /admin/mcp/servers/{id}/summary`：
+// 最近一次探测健康缓存、区间调用汇总与当前有效密钥授权；只读，不触发上游探测。
+func handleGetMCPServerSummary(store *model.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := httpx.ParseUintID(r, "id")
+		if !ok {
+			httpx.WriteError(w, http.StatusBadRequest, "invalid mcp server id")
+			return
+		}
+		start, end, err := queryparams.ParseTimeRange(r)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		row, err := store.GetMCPServer(r.Context(), id)
+		if err != nil {
+			writeLookupError(w, err, "mcp server")
+			return
+		}
+		calls, err := store.SummarizeMCPToolCalls(r.Context(), model.MCPCallSummaryFilter{
+			ServerID: id,
+			Start:    start,
+			End:      end,
+		})
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		auths, err := store.ListMCPKeyAuthorizations(r.Context(), id)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, dto.NewMCPServerSummaryResponse(row, calls, auths))
 	}
 }
 

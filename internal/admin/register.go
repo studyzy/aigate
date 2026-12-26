@@ -160,6 +160,7 @@ func Register(
 		m.HandleFunc("DELETE /admin/mcp/servers/{id}", handleDeleteMCPServer(store, gw))
 		m.HandleFunc("POST /admin/mcp/servers/{id}/test", withoutAudit(handleTestMCPServer(store, gw)))
 		m.HandleFunc("GET /admin/mcp/servers/{id}/tools", handleMCPServerTools(store, gw))
+		m.HandleFunc("GET /admin/mcp/servers/{id}/summary", handleGetMCPServerSummary(store))
 	}
 
 	// Agent 登记管理：只在装配了 agw 时注册（子树继承 auth.RequireAdmin）。
