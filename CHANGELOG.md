@@ -69,6 +69,24 @@ must switch to the service-model fields.
 
 ### Added
 
+- **MCP server summary page.** Clicking an MCP server name in `/ui/mcp` opens a read-only summary
+  at `/ui/mcp/:serverId`: basic info, the latest probe health, the full tool catalog, current key
+  authorizations (empty `allowed_tools` = all tools), and interval call totals (default last 7
+  days; tabs by tool, by error kind, and recent 50 failures; a failure row is
+  `is_error = true OR error_kind <> ''`). Sections load and fail independently, and
+  `custom_headers` and credential values are never shown. It is backed by the new read-only
+  `GET /admin/mcp/servers/{id}/summary` endpoint (optional `start` / `end`, `YYYY-MM-DD` in the
+  business time zone or RFC 3339; both omitted means no time bound; date-form `end` includes that
+  day, so the range is half-open `[start, end)`), wrapped by the new `aigatectl mcp summary`
+  command. Saved-server probes (`POST /admin/mcp/servers/{id}/test`) now persist the latest probe
+  health (`last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` / `last_probe_tool_count` /
+  `last_probe_error_kind`); the cache write is best-effort and never changes the probe response,
+  unsaved-form probes and tool catalog fetches do not write it, and changing a connection field
+  clears it back to "never probed". MySQL upgrades must run `sql/20261226-mcp-summary.sql` (adds
+  the five `mcp_servers` columns and the `mcp_tool_calls (mcp_server_id, created_at)` index); the
+  script is not idempotent — re-running it fails on the already-existing column or index. Fresh
+  installs use the updated `sql/init.sql`, and SQLite picks the changes up at startup through
+  AutoMigrate.
 - **MCP tool catalog shortcuts.** The MCP server drawer adds "Allow all" and "Deny all"
   buttons that write every fetched tool into `tool_allowlist` or `tool_denylist` and clear the
   other list.
