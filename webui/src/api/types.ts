@@ -1152,6 +1152,49 @@ export interface RequestLogFilter {
   page_size?: string;
 }
 
+/** 审计记录的字段级差异；before/after 保留 JSON 原生类型。 */
+export interface AuditLogChange {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+/** 审计记录列表行：对齐 GET /admin/audit-logs 的响应行结构。 */
+export interface AuditLogRow {
+  id: number;
+  created_at: string;
+  actor_id: number;
+  actor_username: string;
+  action: string;
+  resource_type: string;
+  resource_id: number;
+  resource_name: string;
+  changes: AuditLogChange[];
+  method: string;
+  path: string;
+  status_code: number;
+  client_ip: string;
+}
+
+export interface AuditLogsResponse {
+  logs: AuditLogRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+/** 审计记录列表与导出的 6 个筛选参数，以及列表分页参数；页面把它们放在 URL search params 里。 */
+export interface AuditLogFilter {
+  actor_id?: string;
+  action?: string;
+  resource_type?: string;
+  resource_id?: string;
+  start?: string;
+  end?: string;
+  page?: string;
+  page_size?: string;
+}
+
 /** MCP 服务器的管理面响应；凭据只回 credential_id，绝不回明文。 */
 export interface MCPServer {
   id: ID;
