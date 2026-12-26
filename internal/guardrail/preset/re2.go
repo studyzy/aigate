@@ -36,7 +36,7 @@ package preset
 //     再在扫描期用 Unicode 语义在每个命中的起止位置重放边界判定；结尾边界不成立时
 //     按 Python 的回溯语义枚举更短的结尾（见 boundaryPattern.FindAll）。
 //
-//     该做法的前提是「模式里所有 `\b` 都只出现在最外层分支的首/尾」——这正是保留的 14 条
+//     该做法的前提是「模式里所有 `\b` 都只出现在最外层分支的首/尾」——这正是保留的 15 条
 //     数据的形状（credit_card 的分支都位于交替分支
 //     两端）。newBoundaryPattern 在加载期逐分支校验这个不变式，不满足就 panic，
 //     因此上游数据变化时不会静默退化。
@@ -128,7 +128,7 @@ func unwrapOuterGroup(pattern string) string {
 			return pattern
 		}
 		// 去掉 "(?:)" 或 "()" 包装；开括号内部若带 (?i) 这类全局标志则不能剥，
-		// 这 14 条数据里没有出现，直接保留（保守处理：只有 `(?:` 或 `(` 开头才剥）。
+		// 这 15 条数据里没有出现，保守处理：只有 `(?:` 或 `(` 开头才剥。
 		inner := pattern[1:end]
 		switch {
 		case strings.HasPrefix(inner, "?:"):
@@ -240,7 +240,7 @@ func translatePythonClasses(pattern string) string {
 			}
 			if inClass {
 				// 字符类内部要用不含方括号的形式；反义写在类里没有意义，
-				// 这 14 条数据里也没有出现，遇到时保持原样交给 RE2 报错。
+				// 这 15 条数据里也没有出现，遇到时保持原样交给 RE2 报错。
 				switch esc {
 				case 'd':
 					out.WriteString(`\p{Nd}`)
@@ -475,7 +475,7 @@ func (b *boundaryPattern) FindAll(text string) []Span {
 // 循环每轮 start 至少递增 1，最多 len(text)-pos 轮，内存占用恒定。每个分支缓存
 // 「当前 pos 之后的最左命中起点」：pos 未越过该起点时复用，避免每轮重复扫描整段
 // 剩余文本；pos 越过它或首次扫描时才重算，且已无命中的分支之后也不会再有命中。
-// 若全部分支都要求前导 `\b`（保留的 14 条数据均如此），失败后可跳到下一个边界位置，
+// 若全部分支都要求前导 `\b`（15 条预置数据均如此），失败后可跳到下一个边界位置，
 // 跳过不可能成为有效起点的中间位置。
 func (b *boundaryPattern) findFrom(text string, pos int) (start, end int, ok bool) {
 	// 每个分支的缓存：start<0 表示从已扫描位置起再无命中。

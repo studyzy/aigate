@@ -4520,7 +4520,7 @@ allowed `failure_modes`, `default_failure_mode` and whether the kind may run wit
 
 The embedded preset pattern library; `embedded` marks an in-gateway implementation,
 `contextual` a pattern with a nearby-keyword constraint, and `default_action` a preset's
-built-in action (none of the 14 retained presets carries one).
+built-in action (none of the 15 retained presets carries one).
 
 #### GET /admin/guardrails/templates
 

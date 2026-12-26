@@ -494,6 +494,11 @@ must switch to the service-model fields.
 
 ### Fixed
 
+- **Baseline PII protection now covers bare `sk-` API keys.** The embedded preset library gains
+  `sk_api_key` (`\bsk-[A-Za-z0-9_\-]{16,}\b`, Credential Patterns), and the
+  `baseline-pii-protection` template's `credentials-api-keys` guardrail references it (action
+  `BLOCK`). Keyword guardrails and templates that already referenced `generic_api_key` alone no
+  longer miss `sk-`-prefixed keys. `GET /admin/guardrails/presets` now lists 15 presets.
 - **A2A 协议标准兼容性。** 下游 Agent 卡片不再混用两代字段：由登记时算出的声明版本决定形状
   （0.3 输出 `url` / `preferredTransport` / `security` 与 OpenAPI 3.0 的 `securitySchemes`；
   1.0 输出 `supportedInterfaces` / `securityRequirements` 与判别联合形状的 `securitySchemes`），
