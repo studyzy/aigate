@@ -232,17 +232,28 @@ func parseTimeBound(raw, name string, isEnd bool) (*time.Time, error) {
 // ParseTimeRange 解析可选的时间区间查询参数 start/end，归一为半开 UTC 区间 [start, end)。
 // 语义复用 parseTimeBound：空串返回 nil（该侧不限制）；含 T 的按 RFC3339 原样转 UTC；
 // 否则按 YYYY-MM-DD 在业务时区解释，end 日期形式含当日（后移一天作为 UTC 排他上界）。
-// 非法边界返回 invalid start/invalid end；start 不早于 end（半开区间为空）返回 invalid time range，
-// 包含日期倒置经「end 含当日」归一后两者相等的情况。
+// 非法边界返回 invalid start/invalid end；区间顺序非法返回 invalid time range：
+// 两侧均为日期形式时按日期标签比较倒序（end 含当日归一后，倒置的相邻日期会得到相等的 UTC 边界）；
+// 其余（RFC3339 或混合）沿用既有 parser 口径，仅归一后的 start 晚于 end 才非法（相等允许）。
 func ParseTimeRange(r *http.Request) (start, end *time.Time, err error) {
 	q := r.URL.Query()
-	if start, err = parseTimeBound(q.Get("start"), "start", false); err != nil {
+	rawStart, rawEnd := q.Get("start"), q.Get("end")
+	if start, err = parseTimeBound(rawStart, "start", false); err != nil {
 		return nil, nil, err
 	}
-	if end, err = parseTimeBound(q.Get("end"), "end", true); err != nil {
+	if end, err = parseTimeBound(rawEnd, "end", true); err != nil {
 		return nil, nil, err
 	}
-	if start != nil && end != nil && !start.Before(*end) {
+	if start == nil || end == nil {
+		return start, end, nil
+	}
+	trimmedStart, trimmedEnd := strings.TrimSpace(rawStart), strings.TrimSpace(rawEnd)
+	if !strings.Contains(trimmedStart, "T") && !strings.Contains(trimmedEnd, "T") {
+		// 日期形式均已由 parseTimeBound 按 YYYY-MM-DD 校验，字符串序即日期先后。
+		if trimmedStart > trimmedEnd {
+			return nil, nil, fmt.Errorf("invalid time range")
+		}
+	} else if start.After(*end) {
 		return nil, nil, fmt.Errorf("invalid time range")
 	}
 	return start, end, nil

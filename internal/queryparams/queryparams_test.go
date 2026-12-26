@@ -501,6 +501,12 @@ func TestParseTimeRange(t *testing.T) {
 		t.Fatalf("rfc3339 = (%v, %v, %v)", start, end, err)
 	}
 
+	// RFC3339 相等边界表示空半开区间，按既有 parser 口径允许（仅 start 晚于 end 才非法）。
+	start, end, err = queryparams.ParseTimeRange(req("start=2026-11-25T10:00:00Z&end=2026-11-25T10:00:00Z"))
+	if err != nil || start == nil || end == nil || !start.Equal(*end) {
+		t.Fatalf("equal RFC3339 range = (%v, %v, %v)", start, end, err)
+	}
+
 	for query, want := range map[string]string{
 		"start=bad": "invalid start", "end=bad": "invalid end",
 		"start=2026-11-26&end=2026-11-25":                     "invalid time range",
