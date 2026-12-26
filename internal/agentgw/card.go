@@ -140,7 +140,7 @@ func majorMinor(version string) string {
 func DiscoverCard(ctx context.Context, store *model.Store, cardURL, authMode string, credentialID uint, timeout time.Duration) (*DiscoveredCard, error) {
 	base, err := parseCardBaseURL(cardURL)
 	if err != nil {
-		return nil, err
+		return nil, classifiedCardError(ProbeErrorInvalidConfig, err)
 	}
 
 	var headers map[string]string
@@ -149,14 +149,14 @@ func DiscoverCard(ctx context.Context, store *model.Store, cardURL, authMode str
 		// 无鉴权：忽略 credentialID，允许接口跨源。
 	case model.AgentAuthModeCredential:
 		if credentialID == 0 {
-			return nil, errors.New("credential id is required when auth mode is credential")
+			return nil, classifiedCardError(ProbeErrorInvalidConfig, errors.New("credential id is required when auth mode is credential"))
 		}
 		headers, err = credentialHeaders(ctx, store, credentialID)
 		if err != nil {
-			return nil, err
+			return nil, classifiedCardError(ProbeErrorUnauthorized, err)
 		}
 	default:
-		return nil, fmt.Errorf("unsupported auth mode %q", authMode)
+		return nil, classifiedCardError(ProbeErrorInvalidConfig, fmt.Errorf("unsupported auth mode %q", authMode))
 	}
 
 	if timeout <= 0 {
@@ -182,24 +182,26 @@ func DiscoverCard(ctx context.Context, store *model.Store, cardURL, authMode str
 
 	candidates := cardCandidates(base)
 	var lastErr error
+	candidateKinds := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
 		body, err := fetchCardBody(ctx, client, candidate, headers)
 		if err != nil {
+			candidateKinds = append(candidateKinds, ClassifyCardProbeError(err))
 			lastErr = err
 			continue
 		}
 		doc, err := decodeCardDocument(body)
 		if err != nil {
-			return nil, err
+			return nil, classifiedCardError(ProbeErrorInvalidCard, err)
 		}
 		rpcURL, version, err := selectJSONRPCInterface(doc)
 		if err != nil {
-			return nil, err
+			return nil, classifiedCardError(ProbeErrorInvalidCard, err)
 		}
 		if authMode == model.AgentAuthModeCredential {
 			parsed, parseErr := url.Parse(rpcURL)
 			if parseErr != nil || !sameOrigin(base, parsed) {
-				return nil, fmt.Errorf("agent JSON-RPC interface %q has different origin than card_url", rpcURL)
+				return nil, classifiedCardError(ProbeErrorInvalidCard, fmt.Errorf("agent JSON-RPC interface %q has different origin than card_url", rpcURL))
 			}
 		}
 		return &DiscoveredCard{Card: body, JSONRPCURL: rpcURL, ProtocolVersion: version}, nil
@@ -207,7 +209,7 @@ func DiscoverCard(ctx context.Context, store *model.Store, cardURL, authMode str
 	if lastErr == nil {
 		lastErr = errors.New("agent card discovery failed")
 	}
-	return nil, lastErr
+	return nil, &cardError{kinds: candidateKinds, err: lastErr}
 }
 
 // parseCardBaseURL 校验 card_url：必须是绝对 http/https 且不含 userinfo。
@@ -245,7 +247,7 @@ func cardCandidates(base *url.URL) []*url.URL {
 func fetchCardBody(ctx context.Context, client *http.Client, target *url.URL, headers map[string]string) (json.RawMessage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("build agent card request: %w", err)
+		return nil, classifiedCardError(ProbeErrorInvalidCard, fmt.Errorf("build agent card request: %w", err))
 	}
 	req.Header.Set("Accept", "application/json")
 	for key, value := range headers {
@@ -253,18 +255,25 @@ func fetchCardBody(ctx context.Context, client *http.Client, target *url.URL, he
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch agent card %s: %w", target, err)
+		return nil, classifiedCardError(transportErrorKind(err), fmt.Errorf("fetch agent card %s: %w", target, err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("fetch agent card %s: unexpected status %d", target, resp.StatusCode)
+		kind := ProbeErrorInvalidCard
+		switch {
+		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+			kind = ProbeErrorUnauthorized
+		case resp.StatusCode >= http.StatusInternalServerError:
+			kind = ProbeErrorUnreachable
+		}
+		return nil, classifiedCardError(kind, fmt.Errorf("fetch agent card %s: unexpected status %d", target, resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCardBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read agent card %s: %w", target, err)
+		return nil, classifiedCardError(transportErrorKind(err), fmt.Errorf("read agent card %s: %w", target, err))
 	}
 	if len(body) > maxCardBytes {
-		return nil, fmt.Errorf("fetch agent card %s: body exceeds %d bytes", target, maxCardBytes)
+		return nil, classifiedCardError(ProbeErrorInvalidCard, fmt.Errorf("fetch agent card %s: body exceeds %d bytes", target, maxCardBytes))
 	}
 	return json.RawMessage(body), nil
 }
