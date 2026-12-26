@@ -47,6 +47,7 @@ func newAuditFixture(t *testing.T, upstream string) *auditFixture {
 	t.Helper()
 	allowToolsLoopback(t)
 	store, dsn := newTestStore(t)
+	mustEnsureTestOwner(t, store, 7)
 	f := &auditFixture{store: store, readDB: openReadDB(t, dsn), mux: newAssemblyMux()}
 	row := newMCPServer("alpha")
 	row.URL = upstream

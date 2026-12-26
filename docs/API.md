@@ -2220,7 +2220,8 @@ inside the bound groups and their descendants; other targets return `403 insuffi
 A `group_admin` cannot change `role` (`403 group_admin cannot change role`) or move a member
 outside its scope (`403 group must be within your scope`). Creating and deleting users remain
 `admin`-only.
-Setting `enabled: false` also revokes all of the user's sessions.
+Setting `enabled: false` also revokes all of the user's sessions and makes every data-plane key
+owned by that user return `401 invalid API key` until the user is re-enabled.
 
 Response `200 OK` — the updated user object (no `token`). `404 user not found` when absent.
 
@@ -2264,7 +2265,7 @@ Project objects returned by the API (they omit `token`, `role` and `type`):
 | `id` | integer | Server-assigned; also the `user_id` of the project's keys. |
 | `name` | string | Maps to `users.username`. |
 | `group_id` | integer | `0` when unset. |
-| `enabled` | bool | Whether the project is enabled (stored on `users.enabled`). |
+| `enabled` | bool | Whether the project is enabled (stored on `users.enabled`); while disabled, its data-plane keys return `401 invalid API key`. |
 | `token_quota_rules` | string | Per-project budget rule JSON; `""` means unconfigured (fall back to group member default rules, then `settings.default_token_quota_rules`). |
 | `rpm_limit` | integer | Project-wide requests per minute (`0` = unlimited). |
 | `tpm_limit` | integer | Project-wide tokens per minute (`0` = unlimited). |
@@ -5591,7 +5592,7 @@ delivery semantics (§9 "Webhook event delivery") apply. Triggering also flips
 | Token valid but the user is disabled | 401 | `user is disabled` |
 | Token valid, user enabled, role not permitted | 403 | `insufficient role` |
 
-On the data plane, an absent credential yields `401 missing API key`; an unknown key and a disabled key are indistinguishable and both yield `401 invalid API key`. On `/v1/messages`, the same conditions yield `401` with `error.type = authentication_error`.
+On the data plane, an absent credential yields `401 missing API key`; an unknown key, a disabled key, and a key whose owner user is disabled or missing are indistinguishable and all yield `401 invalid API key`. On `/v1/messages`, the same conditions yield `401` with `error.type = authentication_error`.
 
 The MCP plane uses the same `401 missing API key` / `401 invalid API key` and adds
 `403 MCP server is not available to this key` and `403 session does not belong to this key`;

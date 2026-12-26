@@ -2110,7 +2110,7 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 `group_admin` 只能对授权分组及子分组内的普通成员（`role=user`）执行更新；其余目标返回
 `403 insufficient permission`。`group_admin` 不能改 `role`（`403 group_admin cannot change role`），
 也不能把成员移出授权范围（`403 group must be within your scope`）。新建与删除用户仍仅限 `admin`。
-设置 `enabled: false` 同样会吊销该用户全部会话。
+设置 `enabled: false` 同样会吊销该用户全部会话，并使该用户名下全部数据面密钥在用户重新启用前返回 `401 invalid API key`。
 
 响应 `200 OK` —— 更新后的用户对象（无 `token`）；不存在时 `404 user not found`。
 
@@ -2148,7 +2148,7 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 | `id` | integer | 服务端分配；即其名下密钥的 `user_id`。 |
 | `name` | string | 对应 `users.username`。 |
 | `group_id` | integer | 未设置时为 `0`。 |
-| `enabled` | bool | 项目是否启用（存于 `users.enabled`）。 |
+| `enabled` | bool | 项目是否启用（存于 `users.enabled`）；禁用期间其名下数据面密钥返回 `401 invalid API key`。 |
 | `token_quota_rules` | string | 项目级预算规则 JSON；`""` 表示未配置（回退组默认成员策略 → `settings.default_token_quota_rules`）。 |
 | `rpm_limit` | integer | 项目整体每分钟请求数上限（`0` = 不限）。 |
 | `tpm_limit` | integer | 项目整体每分钟 token 数上限（`0` = 不限）。 |
@@ -5200,9 +5200,9 @@ aigate_alert_state{rule="error_rate"} 0
 | token 有效但用户被禁用 | 401 | `user is disabled` |
 | token 有效、用户启用，但角色不允许 | 403 | `insufficient role` |
 
-数据面上，未携带凭据返回 `401 missing API key`；「密钥不存在」与「密钥被禁用」不可区分，
-均返回 `401 invalid API key`。在 `/v1/messages` 上，同类情形返回 `401` 且
-`error.type = authentication_error`。
+数据面上，未携带凭据返回 `401 missing API key`；「密钥不存在」「密钥被禁用」与
+「密钥所属用户被禁用或不存在」不可区分，均返回 `401 invalid API key`。在 `/v1/messages`
+上，同类情形返回 `401` 且 `error.type = authentication_error`。
 
 MCP 面沿用 `401 missing API key` / `401 invalid API key`，并增加
 `403 MCP server is not available to this key` 与 `403 session does not belong to this key`；

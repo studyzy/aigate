@@ -210,10 +210,18 @@ func (s *Store) GetAPIKeyByID(ctx context.Context, id uint) (*APIKey, error) {
 }
 
 // GetAPIKeyByTokenHash 按 token 哈希查询密钥（数据面鉴权入口）。
+// 仅返回属主用户存在且启用的密钥；属主被禁用、删除或不存在的密钥按不存在处理。
 func (s *Store) GetAPIKeyByTokenHash(ctx context.Context, hash string) (*APIKey, error) {
 	var k APIKey
 	if err := s.db.WithContext(ctx).Where("proxy_token_hash = ?", hash).First(&k).Error; err != nil {
 		return nil, err
+	}
+	owner, err := s.GetUserByID(ctx, k.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if !owner.Enabled {
+		return nil, gorm.ErrRecordNotFound
 	}
 	return &k, nil
 }

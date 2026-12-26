@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,7 @@ func mustCreateGatewayTestAgent(t *testing.T, store *model.Store, name string, e
 // mustCreateGatewayTestKey 入库一把带明文 token 哈希的密钥并返回实体。
 func mustCreateGatewayTestKey(t *testing.T, store *model.Store, name, token string, expiresAt *time.Time) *model.APIKey {
 	t.Helper()
+	mustEnsureGatewayTestOwner(t, store, 7)
 	key := &model.APIKey{
 		Name:             name,
 		UserID:           7,
@@ -98,6 +100,20 @@ func mustCreateGatewayTestKey(t *testing.T, store *model.Store, name, token stri
 		t.Fatalf("CreateAPIKey(%q): %v", name, err)
 	}
 	return key
+}
+
+// mustEnsureGatewayTestOwner 保证固定 ID 的测试密钥属主用户存在且启用。
+func mustEnsureGatewayTestOwner(t *testing.T, store *model.Store, id uint) {
+	t.Helper()
+	if _, err := store.GetUserByID(context.Background(), id); err == nil {
+		return
+	} else if !model.IsNotFound(err) {
+		t.Fatalf("GetUserByID(%d): %v", id, err)
+	}
+	u := &model.User{ID: id, Username: "owner-" + strconv.Itoa(int(id))}
+	if err := store.CreateUser(context.Background(), u); err != nil {
+		t.Fatalf("CreateUser(%d): %v", id, err)
+	}
 }
 
 // mustGrantGatewayTestAgent 给密钥授一个 Agent。
@@ -179,6 +195,34 @@ func TestAgentCardRequiresKey(t *testing.T) {
 	}
 	if stored.ExpiredAt == nil {
 		t.Error("过期密钥应记录 ExpiredAt 首次观测时间")
+	}
+}
+
+// TestAgentCardRejectsDisabledUserKey 覆盖属主用户被禁用时密钥鉴权返回 401，重新启用后恢复。
+func TestAgentCardRejectsDisabledUserKey(t *testing.T) {
+	g, store, enabled, _ := newGatewayTestEnv(t)
+	key := mustCreateGatewayTestKey(t, store, "disabled-owner", "sk-disabled-owner", nil)
+	mustGrantGatewayTestAgent(t, store, key.ID, enabled.ID)
+	if _, err := store.UpdateUser(context.Background(), key.UserID, map[string]any{"enabled": false}); err != nil {
+		t.Fatalf("disable owner user: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	g.Register(mux)
+	const target = "http://gateway.example.test/a2a/weather/.well-known/agent-card.json"
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, gatewayTestRequest(http.MethodGet, target,
+		map[string]string{"x-api-key": "sk-disabled-owner"}))
+	assertGatewayError(t, rec, http.StatusUnauthorized, "invalid API key")
+
+	if _, err := store.UpdateUser(context.Background(), key.UserID, map[string]any{"enabled": true}); err != nil {
+		t.Fatalf("enable owner user: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, gatewayTestRequest(http.MethodGet, target,
+		map[string]string{"x-api-key": "sk-disabled-owner"}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("重新启用后应放行: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
