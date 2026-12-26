@@ -173,6 +173,7 @@ func Register(
 		m.HandleFunc("PUT /admin/agents/{id}", handleUpdateAgent(store, agw))
 		m.HandleFunc("DELETE /admin/agents/{id}", handleDeleteAgent(store, agw))
 		m.HandleFunc("POST /admin/agents/{id}/refresh", handleRefreshAgent(store, agw))
+		m.HandleFunc("GET /admin/agents/{id}/summary", handleGetAgentSummary(store))
 	}
 
 	// 护栏管理面（设计 §6.3）：写操作成功后由 handler 同步 Reload 引擎快照。

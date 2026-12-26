@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,6 +51,66 @@ type agentListResp struct {
 	Agents []agentResp `json:"agents"`
 }
 
+// agentSummaryResp 是 Agent Summary 接口响应的黑盒契约（不依赖 dto 的 Go 类型）。
+type agentProbeHealthResp struct {
+	ProbedAt   string `json:"probed_at"`
+	OK         bool   `json:"ok"`
+	LatencyMS  int64  `json:"latency_ms"`
+	SkillCount int    `json:"skill_count"`
+	ErrorKind  string `json:"error_kind"`
+}
+
+type agentMethodStatResp struct {
+	Method       string `json:"method"`
+	Calls        int64  `json:"calls"`
+	Errors       int64  `json:"errors"`
+	AvgLatencyMS int64  `json:"avg_latency_ms"`
+}
+
+type agentErrorKindStatResp struct {
+	ErrorKind string `json:"error_kind"`
+	Calls     int64  `json:"calls"`
+}
+
+type agentRecentFailureResp struct {
+	CreatedAt  string `json:"created_at"`
+	Method     string `json:"method"`
+	ErrorKind  string `json:"error_kind"`
+	StatusCode int    `json:"status_code"`
+	APIKeyID   uint   `json:"api_key_id"`
+	APIKeyName string `json:"api_key_name"`
+	UserID     uint   `json:"user_id"`
+	UserName   string `json:"user_name"`
+	UserType   string `json:"user_type"`
+	LatencyMS  int    `json:"latency_ms"`
+	RequestID  string `json:"request_id"`
+}
+
+type agentCallSummaryResp struct {
+	TotalCalls     int64                    `json:"total_calls"`
+	ErrorCalls     int64                    `json:"error_calls"`
+	AvgLatencyMS   int64                    `json:"avg_latency_ms"`
+	ByMethod       []agentMethodStatResp    `json:"by_method"`
+	ByErrorKind    []agentErrorKindStatResp `json:"by_error_kind"`
+	RecentFailures []agentRecentFailureResp `json:"recent_failures"`
+}
+
+type agentKeyAuthorizationResp struct {
+	APIKeyID      uint   `json:"api_key_id"`
+	APIKeyName    string `json:"api_key_name"`
+	APIKeyPrefix  string `json:"api_key_prefix"`
+	APIKeyEnabled bool   `json:"api_key_enabled"`
+	UserID        uint   `json:"user_id"`
+	UserName      string `json:"user_name"`
+	UserType      string `json:"user_type"`
+}
+
+type agentSummaryResp struct {
+	Health         *agentProbeHealthResp       `json:"health"`
+	Calls          agentCallSummaryResp        `json:"calls"`
+	Authorizations []agentKeyAuthorizationResp `json:"authorizations"`
+}
+
 // newAgentCardUpstream 起一个返回 v0.3 形状卡片的上游；接口地址与卡片同源。
 func newAgentCardUpstream(t *testing.T) *httptest.Server {
 	t.Helper()
@@ -77,6 +138,79 @@ func assertNoProbeFields(t *testing.T, body []byte) {
 	for _, key := range []string{"last_probe_at", "last_probe_ok", "last_probe_error_kind", "health"} {
 		if _, ok := doc[key]; ok {
 			t.Fatalf("agent response must not expose probe field %q: %s", key, body)
+		}
+	}
+}
+
+// decodeJSONObject 把响应体解析为通用 JSON 对象，保留字段存在性与 null 的差异。
+func decodeJSONObject(t *testing.T, body []byte) map[string]any {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("decode json object: %v, body: %s", err, body)
+	}
+	return doc
+}
+
+// requireJSONObject 断言字段存在且为 JSON 对象（不是 null），返回该对象。
+func requireJSONObject(t *testing.T, parent map[string]any, key string) map[string]any {
+	t.Helper()
+	value, ok := parent[key]
+	if !ok {
+		t.Fatalf("missing json field %q", key)
+	}
+	obj, ok := value.(map[string]any)
+	if !ok {
+		t.Fatalf("json field %q = %#v, want object", key, value)
+	}
+	return obj
+}
+
+// requireJSONArray 断言字段存在且为 JSON 数组（不是 null），返回该数组。
+func requireJSONArray(t *testing.T, parent map[string]any, key string) []any {
+	t.Helper()
+	value, ok := parent[key]
+	if !ok {
+		t.Fatalf("missing json field %q", key)
+	}
+	arr, ok := value.([]any)
+	if !ok {
+		t.Fatalf("json field %q = %#v, want array", key, value)
+	}
+	return arr
+}
+
+// assertJSONFields 断言对象字段集合恰好等于 required，且不含 forbidden。
+func assertJSONFields(t *testing.T, label string, doc map[string]any, required []string, forbidden ...string) {
+	t.Helper()
+	for _, key := range required {
+		if _, ok := doc[key]; !ok {
+			t.Errorf("%s missing field %q", label, key)
+		}
+	}
+	for _, key := range forbidden {
+		if _, ok := doc[key]; ok {
+			t.Errorf("%s must not contain field %q", label, key)
+		}
+	}
+	if len(doc) != len(required) {
+		t.Errorf("%s has %d fields, want exactly %d: %v", label, len(doc), len(required), doc)
+	}
+}
+
+// assertNoProbeFieldsInList 断言 Agent 列表中的每一项都未新增探测健康字段。
+func assertNoProbeFieldsInList(t *testing.T, body []byte) {
+	t.Helper()
+	agents := requireJSONArray(t, decodeJSONObject(t, body), "agents")
+	for i, item := range agents {
+		agent, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("agents[%d] = %#v, want object", i, item)
+		}
+		for _, key := range []string{"last_probe_at", "last_probe_ok", "last_probe_error_kind", "health"} {
+			if _, exists := agent[key]; exists {
+				t.Errorf("agents[%d] must not expose probe field %q", i, key)
+			}
 		}
 	}
 }
@@ -312,6 +446,10 @@ func TestAdminAgentsAuthRequired(t *testing.T) {
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/agents", "", nil)
 	assertStatus(t, status, http.StatusUnauthorized, body)
 	status, body = doRequest(t, srv, http.MethodGet, "/admin/agents", userToken, nil)
+	assertStatus(t, status, http.StatusForbidden, body)
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/agents/1/summary", "", nil)
+	assertStatus(t, status, http.StatusUnauthorized, body)
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/agents/1/summary", userToken, nil)
 	assertStatus(t, status, http.StatusForbidden, body)
 	status, body = doRequest(t, srv, http.MethodGet, "/admin/agents", adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
@@ -659,4 +797,292 @@ func TestAdminAgentRefreshCanceledSkipsProbe(t *testing.T) {
 		!after.CardFetchedAt.Equal(before.CardFetchedAt) {
 		t.Fatalf("canceled refresh changed probe health = %+v (before=%+v)", after, before)
 	}
+}
+
+// TestAdminAgentSummary 覆盖 GET /admin/agents/{id}/summary：health=null 与非 null、
+// 调用汇总/失败口径/排序、授权字段（无 allowed_tools）、空结果数组非 null、
+// 日期过滤与错误文案、校验顺序，以及既有 Agent 响应不新增探测字段。
+func TestAdminAgentSummary(t *testing.T) {
+	allowPrivateUpstreamsForTest(t)
+	upstream := newAgentCardUpstream(t)
+	srv, store, adminToken := newAgentAdminServer(t)
+	ctx := context.Background()
+
+	// 直接经 model 建一台未探测的 Agent、一把已授权密钥与三条调用。
+	agent := model.Agent{
+		Name:           "alpha",
+		CardJSON:       "{}",
+		CardFetchedAt:  time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC),
+		AuthMode:       model.AgentAuthModeNone,
+		TimeoutSeconds: 60,
+		Enabled:        true,
+	}
+	if err := store.CreateAgent(ctx, &agent); err != nil {
+		t.Fatalf("CreateAgent(alpha): %v", err)
+	}
+	ownerID, _ := seedUser(t, store, "alice", model.RoleUser, true)
+	key := &model.APIKey{
+		Name: "ci", UserID: ownerID, ProxyTokenHash: "hash-agent-summary", ProxyTokenPrefix: "sk-a1",
+	}
+	if err := store.CreateAPIKeyWithServiceModels(ctx, key, nil); err != nil {
+		t.Fatalf("CreateAPIKeyWithServiceModels: %v", err)
+	}
+	if err := store.ReplaceKeyAgents(ctx, key.ID, []model.APIKeyAgent{{AgentID: agent.ID}}); err != nil {
+		t.Fatalf("ReplaceKeyAgents: %v", err)
+	}
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, call := range []*model.AgentCall{
+		{AgentID: agent.ID, APIKeyID: key.ID, UserID: ownerID, Method: "message/send",
+			StatusCode: 200, LatencyMS: 100, RequestID: "req-ok", CreatedAt: base.Add(time.Hour)},
+		{AgentID: agent.ID, APIKeyID: key.ID, UserID: ownerID, Method: "message/send",
+			IsError: true, ErrorKind: "", StatusCode: 502, LatencyMS: 50,
+			RequestID: "req-empty-err", CreatedAt: base.Add(2 * time.Hour)},
+		{AgentID: agent.ID, APIKeyID: key.ID, UserID: ownerID, Method: "tasks/get",
+			IsError: false, ErrorKind: "upstream_error", StatusCode: 500, LatencyMS: 300,
+			RequestID: "req-gateway-err", CreatedAt: base.Add(26 * time.Hour)},
+	} {
+		if err := store.InsertAgentCall(ctx, call); err != nil {
+			t.Fatalf("InsertAgentCall(%s): %v", call.RequestID, err)
+		}
+	}
+
+	basePath := "/admin/agents/" + itoa(agent.ID) + "/summary"
+	status, raw := doRequest(t, srv, http.MethodGet, basePath, adminToken, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	summary := mustDecode[agentSummaryResp](t, raw)
+	if summary.Health != nil {
+		t.Errorf("health = %+v, want JSON null before any probe", summary.Health)
+	}
+	if summary.Calls.TotalCalls != 3 || summary.Calls.ErrorCalls != 2 || summary.Calls.AvgLatencyMS != 150 {
+		t.Errorf("calls totals = %+v, want total=3 error=2 avg=150", summary.Calls)
+	}
+	wantByMethod := []agentMethodStatResp{
+		{Method: "message/send", Calls: 2, Errors: 1, AvgLatencyMS: 75},
+		{Method: "tasks/get", Calls: 1, Errors: 1, AvgLatencyMS: 300},
+	}
+	if !reflect.DeepEqual(summary.Calls.ByMethod, wantByMethod) {
+		t.Errorf("by_method = %+v, want %+v", summary.Calls.ByMethod, wantByMethod)
+	}
+	wantByErrorKind := []agentErrorKindStatResp{
+		{ErrorKind: "", Calls: 1},
+		{ErrorKind: "upstream_error", Calls: 1},
+	}
+	if !reflect.DeepEqual(summary.Calls.ByErrorKind, wantByErrorKind) {
+		t.Errorf("by_error_kind = %+v, want %+v", summary.Calls.ByErrorKind, wantByErrorKind)
+	}
+	if len(summary.Calls.RecentFailures) != 2 {
+		t.Fatalf("recent_failures = %+v, want 2", summary.Calls.RecentFailures)
+	}
+	failure := summary.Calls.RecentFailures[0]
+	if failure.CreatedAt == "" || failure.Method != "tasks/get" || failure.ErrorKind != "upstream_error" ||
+		failure.StatusCode != 500 || failure.APIKeyID != key.ID || failure.APIKeyName != "ci" ||
+		failure.UserID != ownerID || failure.UserName != "alice" || failure.UserType != "user" ||
+		failure.LatencyMS != 300 || failure.RequestID != "req-gateway-err" {
+		t.Errorf("recent failure = %+v", failure)
+	}
+	if second := summary.Calls.RecentFailures[1]; second.Method != "message/send" ||
+		second.ErrorKind != "" || second.StatusCode != 502 || second.LatencyMS != 50 ||
+		second.RequestID != "req-empty-err" {
+		t.Errorf("recent failure[1] = %+v, want tool error with empty error_kind", second)
+	}
+	if len(summary.Authorizations) != 1 {
+		t.Fatalf("authorizations = %+v, want 1", summary.Authorizations)
+	}
+	auth := summary.Authorizations[0]
+	if auth.APIKeyID != key.ID || auth.APIKeyName != "ci" || auth.APIKeyPrefix != "sk-a1" ||
+		!auth.APIKeyEnabled || auth.UserID != ownerID || auth.UserName != "alice" || auth.UserType != "user" {
+		t.Errorf("authorization = %+v", auth)
+	}
+
+	// 原始 JSON：health 键存在且为 null，各对象字段集合严格，授权不含 allowed_tools。
+	doc := decodeJSONObject(t, raw)
+	assertJSONFields(t, "summary", doc, []string{"health", "calls", "authorizations"})
+	if value, ok := doc["health"]; !ok || value != nil {
+		t.Errorf("raw health = %#v (present=%v), want null", value, ok)
+	}
+	callsRaw := requireJSONObject(t, doc, "calls")
+	assertJSONFields(t, "calls", callsRaw,
+		[]string{"total_calls", "error_calls", "avg_latency_ms", "by_method", "by_error_kind", "recent_failures"})
+	byMethodRaw := requireJSONArray(t, callsRaw, "by_method")
+	if len(byMethodRaw) != 2 {
+		t.Fatalf("raw by_method = %#v, want 2", byMethodRaw)
+	}
+	for i, item := range byMethodRaw {
+		stat, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("raw by_method[%d] = %#v, want object", i, item)
+		}
+		assertJSONFields(t, "by_method item", stat, []string{"method", "calls", "errors", "avg_latency_ms"})
+	}
+	byErrorKindRaw := requireJSONArray(t, callsRaw, "by_error_kind")
+	if len(byErrorKindRaw) != 2 {
+		t.Fatalf("raw by_error_kind = %#v, want 2", byErrorKindRaw)
+	}
+	for i, item := range byErrorKindRaw {
+		stat, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("raw by_error_kind[%d] = %#v, want object", i, item)
+		}
+		assertJSONFields(t, "by_error_kind item", stat, []string{"error_kind", "calls"})
+	}
+	failuresRaw := requireJSONArray(t, callsRaw, "recent_failures")
+	if len(failuresRaw) != 2 {
+		t.Fatalf("raw recent_failures = %#v, want 2", failuresRaw)
+	}
+	for i, item := range failuresRaw {
+		f, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("raw recent_failures[%d] = %#v, want object", i, item)
+		}
+		assertJSONFields(t, "recent_failures item", f, []string{
+			"created_at", "method", "error_kind", "status_code", "api_key_id", "api_key_name",
+			"user_id", "user_name", "user_type", "latency_ms", "request_id",
+		})
+	}
+	if got := failuresRaw[0].(map[string]any)["status_code"]; got != float64(500) {
+		t.Errorf("recent_failures[0].status_code = %#v, want 500", got)
+	}
+	authsRaw := requireJSONArray(t, doc, "authorizations")
+	if len(authsRaw) != 1 {
+		t.Fatalf("raw authorizations = %#v, want 1", authsRaw)
+	}
+	authRaw, ok := authsRaw[0].(map[string]any)
+	if !ok {
+		t.Fatalf("raw authorization = %#v, want object", authsRaw[0])
+	}
+	assertJSONFields(t, "authorization", authRaw, []string{
+		"api_key_id", "api_key_name", "api_key_prefix", "api_key_enabled",
+		"user_id", "user_name", "user_type",
+	}, "allowed_tools")
+
+	// 无调用无授权的 Agent：零值 + 全部数组为 []（原始 JSON 不出现 null）。
+	empty := model.Agent{
+		Name:           "empty",
+		CardJSON:       "{}",
+		CardFetchedAt:  time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC),
+		AuthMode:       model.AgentAuthModeNone,
+		TimeoutSeconds: 60,
+		Enabled:        true,
+	}
+	if err := store.CreateAgent(ctx, &empty); err != nil {
+		t.Fatalf("CreateAgent(empty): %v", err)
+	}
+	status, raw = doRequest(t, srv, http.MethodGet, "/admin/agents/"+itoa(empty.ID)+"/summary", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	emptySummary := mustDecode[agentSummaryResp](t, raw)
+	if emptySummary.Health != nil {
+		t.Errorf("empty agent health = %+v, want null", emptySummary.Health)
+	}
+	if emptySummary.Calls.TotalCalls != 0 || emptySummary.Calls.ErrorCalls != 0 || emptySummary.Calls.AvgLatencyMS != 0 {
+		t.Errorf("empty calls totals = %+v, want zeros", emptySummary.Calls)
+	}
+	if emptySummary.Calls.ByMethod == nil || emptySummary.Calls.ByErrorKind == nil ||
+		emptySummary.Calls.RecentFailures == nil || emptySummary.Authorizations == nil {
+		t.Errorf("empty summary arrays = %+v / %#v, want non-nil slices", emptySummary.Calls, emptySummary.Authorizations)
+	}
+	if len(emptySummary.Calls.ByMethod) != 0 || len(emptySummary.Calls.ByErrorKind) != 0 ||
+		len(emptySummary.Calls.RecentFailures) != 0 || len(emptySummary.Authorizations) != 0 {
+		t.Errorf("empty summary = %+v, want empty arrays", emptySummary)
+	}
+	emptyDoc := decodeJSONObject(t, raw)
+	assertJSONFields(t, "empty summary", emptyDoc, []string{"health", "calls", "authorizations"})
+	if value, ok := emptyDoc["health"]; !ok || value != nil {
+		t.Errorf("raw empty health = %#v (present=%v), want null", value, ok)
+	}
+	emptyCalls := requireJSONObject(t, emptyDoc, "calls")
+	assertJSONFields(t, "empty calls", emptyCalls,
+		[]string{"total_calls", "error_calls", "avg_latency_ms", "by_method", "by_error_kind", "recent_failures"})
+	for _, key := range []string{"by_method", "by_error_kind", "recent_failures"} {
+		if arr := requireJSONArray(t, emptyCalls, key); len(arr) != 0 {
+			t.Errorf("raw empty calls.%s = %#v, want []", key, arr)
+		}
+	}
+	if arr := requireJSONArray(t, emptyDoc, "authorizations"); len(arr) != 0 {
+		t.Errorf("raw empty authorizations = %#v, want []", arr)
+	}
+
+	// 日期：确定性 UTC RFC3339 区间只统计区间内调用；日期形式倒置 400。
+	status, raw = doRequest(t, srv, http.MethodGet,
+		basePath+"?start=2026-12-01T00:00:00Z&end=2026-12-02T00:00:00Z", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	filtered := mustDecode[agentSummaryResp](t, raw)
+	if filtered.Calls.TotalCalls != 2 || filtered.Calls.ErrorCalls != 1 || filtered.Calls.AvgLatencyMS != 75 {
+		t.Errorf("filtered totals = %+v, want total=2 error=1 avg=75", filtered.Calls)
+	}
+	if len(filtered.Calls.ByMethod) != 1 ||
+		filtered.Calls.ByMethod[0] != (agentMethodStatResp{Method: "message/send", Calls: 2, Errors: 1, AvgLatencyMS: 75}) {
+		t.Errorf("filtered by_method = %+v, want message/send 2/1/75", filtered.Calls.ByMethod)
+	}
+	if len(filtered.Calls.ByErrorKind) != 1 ||
+		filtered.Calls.ByErrorKind[0] != (agentErrorKindStatResp{ErrorKind: "", Calls: 1}) {
+		t.Errorf("filtered by_error_kind = %+v, want empty-kind 1", filtered.Calls.ByErrorKind)
+	}
+	if len(filtered.Calls.RecentFailures) != 1 || filtered.Calls.RecentFailures[0].RequestID != "req-empty-err" {
+		t.Errorf("filtered recent_failures = %+v, want only req-empty-err", filtered.Calls.RecentFailures)
+	}
+
+	for _, tc := range []struct{ query, want string }{
+		{"?start=bad", "invalid start"},
+		{"?end=bad", "invalid end"},
+		{"?start=2026-12-02&end=2026-12-01", "invalid time range"},
+	} {
+		status, raw = doRequest(t, srv, http.MethodGet, basePath+tc.query, adminToken, nil)
+		assertStatus(t, status, http.StatusBadRequest, raw)
+		if got := decodeError(t, raw).Error.Message; got != tc.want {
+			t.Errorf("%s message = %q, want %q", tc.query, got, tc.want)
+		}
+	}
+
+	// 校验顺序：非法 id 先于日期，日期先于查库（不存在 id + 非法日期回日期错误）。
+	status, raw = doRequest(t, srv, http.MethodGet, "/admin/agents/nope/summary?start=bad", adminToken, nil)
+	assertStatus(t, status, http.StatusBadRequest, raw)
+	if got := decodeError(t, raw).Error.Message; got != "invalid agent id" {
+		t.Errorf("invalid id message = %q", got)
+	}
+	status, raw = doRequest(t, srv, http.MethodGet, "/admin/agents/999999/summary?start=bad", adminToken, nil)
+	assertStatus(t, status, http.StatusBadRequest, raw)
+	if got := decodeError(t, raw).Error.Message; got != "invalid start" {
+		t.Errorf("bad date before lookup message = %q", got)
+	}
+	status, raw = doRequest(t, srv, http.MethodGet, "/admin/agents/999999/summary", adminToken, nil)
+	assertStatus(t, status, http.StatusNotFound, raw)
+	if got := decodeError(t, raw).Error.Message; got != "agent not found" {
+		t.Errorf("not found message = %q", got)
+	}
+
+	// 经创建路径探测成功的 Agent：health 五字段来自创建时的探测结果。
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/agents", adminToken, map[string]any{
+		"name":     "weather",
+		"card_url": upstream.URL,
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[agentResp](t, body)
+	status, raw = doRequest(t, srv, http.MethodGet, "/admin/agents/"+itoa(created.ID)+"/summary", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	probed := mustDecode[agentSummaryResp](t, raw)
+	if probed.Health == nil || !probed.Health.OK || probed.Health.SkillCount != 1 ||
+		probed.Health.ErrorKind != "" || probed.Health.ProbedAt != created.CardFetchedAt ||
+		probed.Health.LatencyMS < 0 {
+		t.Fatalf("probed health = %+v, want ok=true skill_count=1 probed_at=%s", probed.Health, created.CardFetchedAt)
+	}
+	if probed.Calls.ByMethod == nil || probed.Calls.ByErrorKind == nil ||
+		probed.Calls.RecentFailures == nil || probed.Authorizations == nil {
+		t.Errorf("probed summary arrays = %+v / %#v, want non-nil slices", probed.Calls, probed.Authorizations)
+	}
+	probedDoc := decodeJSONObject(t, raw)
+	healthRaw := requireJSONObject(t, probedDoc, "health")
+	assertJSONFields(t, "health", healthRaw,
+		[]string{"probed_at", "ok", "latency_ms", "skill_count", "error_kind"})
+	if healthRaw["ok"] != true || healthRaw["skill_count"] != float64(1) ||
+		healthRaw["probed_at"] != created.CardFetchedAt {
+		t.Errorf("raw health = %#v, want ok=true skill_count=1 probed_at=%s", healthRaw, created.CardFetchedAt)
+	}
+
+	// 既有响应结构不变：详情与列表都不含探测健康字段。
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/agents/"+itoa(created.ID), adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	assertNoProbeFields(t, body)
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/agents", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	assertNoProbeFieldsInList(t, body)
 }

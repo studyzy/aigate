@@ -31,6 +31,7 @@ import (
 	"aigate/internal/dto"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
+	"aigate/internal/queryparams"
 )
 
 // agentDefaultTimeoutSeconds 是卡片发现整请求超时的缺省值（与实体零值补齐一致）。
@@ -189,6 +190,43 @@ func handleGetAgent(store *model.Store) http.HandlerFunc {
 			return
 		}
 		writeAgentResponse(w, http.StatusOK, agent)
+	}
+}
+
+// handleGetAgentSummary 实现 `GET /admin/agents/{id}/summary`：最近一次探测健康缓存、
+// 区间调用汇总与当前有效密钥授权；只读，不触发上游探测、不修改缓存。
+func handleGetAgentSummary(store *model.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := httpx.ParseUintID(r, "id")
+		if !ok {
+			httpx.WriteError(w, http.StatusBadRequest, "invalid agent id")
+			return
+		}
+		start, end, err := queryparams.ParseTimeRange(r)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		row, err := store.GetAgent(r.Context(), id)
+		if err != nil {
+			writeLookupError(w, err, "agent")
+			return
+		}
+		calls, err := store.SummarizeAgentCalls(r.Context(), model.AgentCallSummaryFilter{
+			AgentID: id,
+			Start:   start,
+			End:     end,
+		})
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		auths, err := store.ListAgentKeyAuthorizations(r.Context(), id)
+		if err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, dto.NewAgentSummaryResponse(row, calls, auths))
 	}
 }
 
