@@ -192,16 +192,16 @@ func DiscoverCard(ctx context.Context, store *model.Store, cardURL, authMode str
 		}
 		doc, err := decodeCardDocument(body)
 		if err != nil {
-			return nil, classifiedCardError(ProbeErrorInvalidCard, err)
+			return nil, candidateInvalidCardError(candidateKinds, err)
 		}
 		rpcURL, version, err := selectJSONRPCInterface(doc)
 		if err != nil {
-			return nil, classifiedCardError(ProbeErrorInvalidCard, err)
+			return nil, candidateInvalidCardError(candidateKinds, err)
 		}
 		if authMode == model.AgentAuthModeCredential {
 			parsed, parseErr := url.Parse(rpcURL)
 			if parseErr != nil || !sameOrigin(base, parsed) {
-				return nil, classifiedCardError(ProbeErrorInvalidCard, fmt.Errorf("agent JSON-RPC interface %q has different origin than card_url", rpcURL))
+				return nil, candidateInvalidCardError(candidateKinds, fmt.Errorf("agent JSON-RPC interface %q has different origin than card_url", rpcURL))
 			}
 		}
 		return &DiscoveredCard{Card: body, JSONRPCURL: rpcURL, ProtocolVersion: version}, nil
@@ -210,6 +210,16 @@ func DiscoverCard(ctx context.Context, store *model.Store, cardURL, authMode str
 		lastErr = errors.New("agent card discovery failed")
 	}
 	return nil, &cardError{kinds: candidateKinds, err: lastErr}
+}
+
+// candidateInvalidCardError 为候选成功返回 2xx 但卡片内容非法时构造错误：携带此前已尝试
+// 候选的分类并追加当前 invalid_card，供 ClassifyCardProbeError 按优先级汇总；
+// Error() 仍为当前候选的错误文本，保持对外文案不变。
+func candidateInvalidCardError(priorKinds []string, err error) error {
+	kinds := make([]string, 0, len(priorKinds)+1)
+	kinds = append(kinds, priorKinds...)
+	kinds = append(kinds, ProbeErrorInvalidCard)
+	return &cardError{kinds: kinds, err: err}
 }
 
 // parseCardBaseURL 校验 card_url：必须是绝对 http/https 且不含 userinfo。

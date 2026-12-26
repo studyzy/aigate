@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,20 +172,46 @@ func TestClassifyCardProbeError(t *testing.T) {
 		for _, tc := range []struct {
 			name       string
 			modern     int
+			modernBody string
 			legacy     int
+			legacyBody string
 			want       string
 			wantErrSub string
 		}{
 			{name: "401 then 404", modern: http.StatusUnauthorized, legacy: http.StatusNotFound, want: agentgw.ProbeErrorUnauthorized, wantErrSub: "unexpected status 404"},
 			{name: "500 then 404", modern: http.StatusInternalServerError, legacy: http.StatusNotFound, want: agentgw.ProbeErrorUnreachable, wantErrSub: "unexpected status 404"},
 			{name: "404 then 500", modern: http.StatusNotFound, legacy: http.StatusInternalServerError, want: agentgw.ProbeErrorUnreachable, wantErrSub: "unexpected status 500"},
+			{
+				name:       "401 then 200 invalid card",
+				modern:     http.StatusUnauthorized,
+				legacy:     http.StatusOK,
+				legacyBody: `[]`,
+				want:       agentgw.ProbeErrorUnauthorized,
+				wantErrSub: "agent card is not a JSON object",
+			},
+			{
+				name:       "500 then 200 missing JSON-RPC interface",
+				modern:     http.StatusInternalServerError,
+				legacy:     http.StatusOK,
+				legacyBody: `{"name":"nope","url":"https://x.example.test/rpc","preferredTransport":"GRPC"}`,
+				want:       agentgw.ProbeErrorUnreachable,
+				wantErrSub: "agent has no JSON-RPC interface",
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/.well-known/agent-card.json":
+						if tc.modern == http.StatusOK {
+							_, _ = io.WriteString(w, tc.modernBody)
+							return
+						}
 						w.WriteHeader(tc.modern)
 					case "/.well-known/agent.json":
+						if tc.legacy == http.StatusOK {
+							_, _ = io.WriteString(w, tc.legacyBody)
+							return
+						}
 						w.WriteHeader(tc.legacy)
 					default:
 						http.NotFound(w, r)
@@ -199,6 +226,29 @@ func TestClassifyCardProbeError(t *testing.T) {
 					t.Fatalf("err = %v, want last candidate error containing %q", err, tc.wantErrSub)
 				}
 			})
+		}
+	})
+
+	t.Run("first candidate 2xx invalid card does not fall back", func(t *testing.T) {
+		var legacyHits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/.well-known/agent-card.json":
+				_, _ = io.WriteString(w, `[]`)
+			case "/.well-known/agent.json":
+				legacyHits.Add(1)
+				_, _ = io.WriteString(w, `{"url":"https://agent.example.test/rpc"}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		err, got := discover(context.Background(), srv.URL, model.AgentAuthModeNone, 0, 2*time.Second)
+		if got != agentgw.ProbeErrorInvalidCard {
+			t.Fatalf("ClassifyCardProbeError(%v) = %q, want %q", err, got, agentgw.ProbeErrorInvalidCard)
+		}
+		if legacyHits.Load() != 0 {
+			t.Fatalf("legacy candidate requested %d times, want 0", legacyHits.Load())
 		}
 	})
 
