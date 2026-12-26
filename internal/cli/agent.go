@@ -20,8 +20,8 @@ import (
 	"aigate/internal/client"
 )
 
-// agentCommands 返回 agent 资源（上游 A2A Agent 登记项、卡片发现、详情、刷新与删除）的
-// 7 条命令，对应 /admin/agents* 管理面端点。
+// agentCommands 返回 agent 资源（上游 A2A Agent 登记项、卡片发现、详情、汇总、刷新与删除）的
+// 8 条命令，对应 /admin/agents* 管理面端点。
 func agentCommands() map[string]Command {
 	return map[string]Command{
 		"list": {
@@ -95,6 +95,16 @@ func agentCommands() map[string]Command {
 					Method: http.MethodPost,
 					Path:   agentPath(ctx) + "/refresh",
 				})
+			},
+		},
+		"summary": {
+			Usage: "agent summary --id <id> [--start <start>] [--end <end>]",
+			Run: func(ctx *Context, argv []string) int {
+				return execIDRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneAdmin,
+					Method: http.MethodGet,
+					Path:   agentPath(ctx) + "/summary",
+				}, "start", "end")
 			},
 		},
 	}

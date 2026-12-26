@@ -4438,6 +4438,7 @@ status_code, client_ip`；`created_at` 为 RFC 3339 UTC，`changes` 为紧凑 JS
 | PUT | `/admin/agents/{id}` | 局部更新；`name` 不可修改 |
 | DELETE | `/admin/agents/{id}` | 删除；同事务清理引用它的密钥授权记录 |
 | POST | `/admin/agents/{id}/refresh` | 用已存配置重拉卡片；失败保留旧快照并返回 502 |
+| GET | `/admin/agents/{id}/summary` | 只读汇总：最近一次探测健康、区间调用汇总与当前密钥授权；可选 `start` / `end`（`YYYY-MM-DD` 业务时区日期或 RFC 3339） |
 
 Agent 对象：
 
@@ -4462,6 +4463,95 @@ JSON 对象。所有鉴权方式下重定向都须与 `card_url` 同源；`auth_
 JSON-RPC 接口还须与 `card_url` 同源。
 名称重复返回 `409 agent name already exists`；路径 id 非法返回 `400 invalid agent id`，
 不存在的 Agent 返回 `404 agent not found`；卡片发现失败返回 `502`。
+
+**最近探测健康缓存**：创建 Agent（`POST /admin/agents`）时把本次成功发现结果作为最近一次探测健康
+（`agents` 的 `last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` / `last_probe_skill_count` /
+`last_probe_error_kind`）与登记同一次 INSERT 落库；创建失败不落库、不写缓存。
+`PUT /admin/agents/{id}` 在连接字段（`card_url` / `auth_mode` / `credential_id` / `timeout_seconds`）
+**实际发生变化**时，在同一更新里把缓存清回「未探测」；重拉卡片失败返回 502、不落库且保留旧健康。
+连接字段更新成功后再按更新后的连接字段条件写回本次成功探测；并发局部更新导致合并配置未被任一探测
+完整覆盖时，条件写回被丢弃、健康保持「未探测」。仅 `description` / `enabled` 变化时保留缓存。
+`POST /admin/agents/{id}/refresh` 成功时随卡片快照更新写入成功健康（`probed_at` 与 `card_fetched_at`
+取同一时间戳）；失败（请求未取消时）先写入失败健康再照旧返回 502 并保留旧快照。健康写入本身不改变
+`updated_at`、不写管理审计（刷新成功时 `updated_at` 仍由既有快照更新改变）；条件写回在探测期间连接
+字段被改或 Agent 被删除时丢弃，写库失败只记日志、不改变响应与状态码；刷新失败且请求已取消/断开
+（`r.Context().Err() != nil`）视为探测未完成、不写健康。
+本功能上线前已存在的旧行（迁移）`last_probe_at` 为 `NULL`，直到下次写入前其汇总 `health` 为 `null`。
+
+`GET /admin/agents/{id}/summary` 只读：不触发上游探测、不修改缓存。`start` 与 `end` 都可选
+（`YYYY-MM-DD` 按业务时区解释，或 RFC 3339）；同时缺省表示不设时间边界（仍受调用记录保留期影响），
+日期形式的 `end` 含当日，区间为半开 `[start, end)`。处理顺序：解析路径 `id`（非法 400
+`invalid agent id`）→ 解析日期（非法 400 `invalid start` / `invalid end`，倒序 400
+`invalid time range`）→ 读取 Agent（不存在或已删除 404 `agent not found`）→ 查询汇总；数据库错误
+统一 500 通用错误体。
+
+响应 `200 OK`：
+
+```json
+{
+  "health": {
+    "probed_at": "2026-12-26T10:20:00Z",
+    "ok": true,
+    "latency_ms": 120,
+    "skill_count": 3,
+    "error_kind": ""
+  },
+  "calls": {
+    "total_calls": 1203,
+    "error_calls": 4,
+    "avg_latency_ms": 210,
+    "by_method": [
+      { "method": "message/send", "calls": 1000, "errors": 3, "avg_latency_ms": 190 }
+    ],
+    "by_error_kind": [
+      { "error_kind": "upstream_timeout", "calls": 2 },
+      { "error_kind": "client_canceled", "calls": 1 }
+    ],
+    "recent_failures": [
+      {
+        "created_at": "2026-12-26T10:19:00Z",
+        "method": "message/send",
+        "error_kind": "upstream_timeout",
+        "status_code": 504,
+        "api_key_id": 5,
+        "api_key_name": "ci",
+        "user_id": 3,
+        "user_name": "alice",
+        "user_type": "user",
+        "latency_ms": 1200,
+        "request_id": "00000000000000000000000000000001"
+      }
+    ]
+  },
+  "authorizations": [
+    {
+      "api_key_id": 5,
+      "api_key_name": "ci",
+      "api_key_prefix": "sk-a1",
+      "api_key_enabled": true,
+      "user_id": 3,
+      "user_name": "alice",
+      "user_type": "user"
+    }
+  ]
+}
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `health` | object \| null | 从未探测（`last_probe_at IS NULL`）时为 `null`；否则 `{probed_at, ok, latency_ms, skill_count, error_kind}`。`ok=false` 时 `error_kind` 为封闭集合 `timeout` / `unauthorized` / `unreachable` / `invalid_card` / `invalid_config` 之一且 `skill_count` 为 `0`；成功时 `error_kind` 为 `""`、`skill_count` 为探测到的卡片技能数。健康错误类型与调用错误类型是两套独立封闭集合。 |
+| `calls.total_calls` | integer | 区间内该 Agent 的调用总数。 |
+| `calls.error_calls` | integer | 区间内失败调用数；失败行口径为 `is_error = true OR error_kind <> ''`。 |
+| `calls.avg_latency_ms` | integer | 区间内全部调用的平均耗时，四舍五入到整数毫秒；无调用为 `0`。 |
+| `calls.by_method` | array | 按 `method` 分组（早期失败可能为空串）；每项 `{method, calls, errors, avg_latency_ms}`，排序 `calls DESC, method ASC`。 |
+| `calls.by_error_kind` | array | 只统计失败行，按 `error_kind` 分组（空串分组只作兼容）；每项 `{error_kind, calls}`，排序 `calls DESC, error_kind ASC`。调用错误类型沿用既有枚举 `upstream_timeout` / `upstream_unreachable` / `upstream_error` / `invalid_request` / `client_canceled`。 |
+| `calls.recent_failures` | array | 区间内失败行按 `created_at DESC, id DESC` 取前 50 条：`{created_at, method, error_kind, status_code, api_key_id, api_key_name, user_id, user_name, user_type, latency_ms, request_id}`。 |
+| `authorizations` | array | 该 Agent 当前有效（未软删除）的密钥授权，不受 `start` / `end` 过滤，按 `api_key_id` 升序：`{api_key_id, api_key_name, api_key_prefix, api_key_enabled, user_id, user_name, user_type}`。授权粒度为整台 Agent（没有 `allowed_tools`）；被禁用的密钥仍出现并标 `api_key_enabled=false`。 |
+
+所有数组在空结果时返回 `[]`（不是 `null`）。失败率不由服务端返回，由调用方用 `error_calls / total_calls`
+计算。`recent_failures` 不返回请求/响应正文或错误正文；`api_key_name` / `user_name` 的名称关联**不施加**
+`deleted_at` 过滤——已软删除的密钥/用户仍显示最后的名称，只有物理行确实缺失时才为空串。`authorizations`
+的所有者名称关联同样遵循该规则。
 
 ### 3.17 Agent 上下文提示词策略
 

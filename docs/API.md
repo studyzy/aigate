@@ -4800,6 +4800,7 @@ unchanged snapshots are not rebuilt. The data-plane routes are described in §2 
 | PUT | `/admin/agents/{id}` | Partial update; `name` is immutable |
 | DELETE | `/admin/agents/{id}` | Delete; also deletes the referencing key grants in one transaction |
 | POST | `/admin/agents/{id}/refresh` | Re-discover with the stored settings; a failure keeps the old snapshot and returns 502 |
+| GET | `/admin/agents/{id}/summary` | Read-only summary: latest probe health, interval call summary and current key grants; optional `start` / `end` (`YYYY-MM-DD` in the business time zone or RFC 3339) |
 
 Agent object:
 
@@ -4825,6 +4826,103 @@ every auth mode; with `auth_mode=credential`, the selected JSON-RPC interface mu
 same-origin with `card_url`. A duplicate name returns
 `409 agent name already exists`; an invalid path id returns `400 invalid agent id`, a missing Agent
 returns `404 agent not found`, and card discovery failures return `502`.
+
+**Probe health cache.** Creating an Agent (`POST /admin/agents`) stores the successful discovery as the
+latest probe health (`last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` /
+`last_probe_skill_count` / `last_probe_error_kind` on `agents`) in the same INSERT; creation failure
+writes nothing. `PUT /admin/agents/{id}` resets the cache to "never probed" in the same update whenever
+a connection field (`card_url` / `auth_mode` / `credential_id` / `timeout_seconds`) actually changes; a
+failed rediscovery returns 502 without persisting anything and keeps the old health. A successful
+connection-field update then conditionally writes the fresh successful probe back using the updated
+connection fields; if concurrent partial updates leave a connection configuration no probe covered, the
+conditional write is discarded and health stays "never probed". Changing only `description` or `enabled`
+keeps the cache. `POST /admin/agents/{id}/refresh` writes success health together with the refreshed card
+snapshot (same `probed_at` / `card_fetched_at` timestamp); a failed refresh writes failure health (when
+the request was not cancelled) before still returning 502 with the old snapshot kept. The health write
+itself leaves `updated_at` untouched and writes no admin audit row (on a successful refresh `updated_at`
+still changes through the existing card snapshot update); a conditional write is discarded when
+connection fields changed or the Agent was deleted in the meantime, and its database failure only logs
+without changing the response or status code. When a refresh fails and the request was cancelled or
+disconnected (`r.Context().Err() != nil`), it is treated as an incomplete probe and writes no health. Rows that existed
+before this feature (migration) have `last_probe_at = NULL` until the next write, so their summary
+`health` is `null`.
+
+`GET /admin/agents/{id}/summary` is read-only: it runs no upstream probe and never writes the cache.
+`start` and `end` are optional (`YYYY-MM-DD` in the business time zone, or RFC 3339); omitting both
+leaves the interval unbounded (call-record retention still applies), a date-form `end` includes that day,
+and the interval is half-open `[start, end)`. Processing order: parse the path `id`, parse the dates,
+load the Agent, then aggregate. An invalid `id` yields `400 invalid agent id`; invalid bounds yield
+`400 invalid start` / `400 invalid end` and an inverted interval `400 invalid time range`; a missing or
+deleted Agent yields `404 agent not found`; database failures use the unified 500 envelope.
+
+Response `200 OK`:
+
+```json
+{
+  "health": {
+    "probed_at": "2026-12-26T10:20:00Z",
+    "ok": true,
+    "latency_ms": 120,
+    "skill_count": 3,
+    "error_kind": ""
+  },
+  "calls": {
+    "total_calls": 1203,
+    "error_calls": 4,
+    "avg_latency_ms": 210,
+    "by_method": [
+      { "method": "message/send", "calls": 1000, "errors": 3, "avg_latency_ms": 190 }
+    ],
+    "by_error_kind": [
+      { "error_kind": "upstream_timeout", "calls": 2 },
+      { "error_kind": "client_canceled", "calls": 1 }
+    ],
+    "recent_failures": [
+      {
+        "created_at": "2026-12-26T10:19:00Z",
+        "method": "message/send",
+        "error_kind": "upstream_timeout",
+        "status_code": 504,
+        "api_key_id": 5,
+        "api_key_name": "ci",
+        "user_id": 3,
+        "user_name": "alice",
+        "user_type": "user",
+        "latency_ms": 1200,
+        "request_id": "00000000000000000000000000000001"
+      }
+    ]
+  },
+  "authorizations": [
+    {
+      "api_key_id": 5,
+      "api_key_name": "ci",
+      "api_key_prefix": "sk-a1",
+      "api_key_enabled": true,
+      "user_id": 3,
+      "user_name": "alice",
+      "user_type": "user"
+    }
+  ]
+}
+```
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `health` | object \| null | `null` when the Agent was never probed; otherwise `{probed_at, ok, latency_ms, skill_count, error_kind}`. When `ok=false`, `error_kind` is one of the closed set `timeout` / `unauthorized` / `unreachable` / `invalid_card` / `invalid_config` and `skill_count` is `0`; on success `error_kind` is `""` and `skill_count` is the number of skills in the probed card. Health error kinds are a separate closed set from call error kinds. |
+| `calls.total_calls` | integer | Total calls by this Agent in the interval. |
+| `calls.error_calls` | integer | Failing calls in the interval; a row is failing when `is_error = true OR error_kind <> ''`. |
+| `calls.avg_latency_ms` | integer | Average latency over all calls in the interval, rounded to whole milliseconds; `0` when there are no calls. |
+| `calls.by_method` | array | Grouped by `method` (early failures may be `""`); each `{method, calls, errors, avg_latency_ms}`, sorted by `calls DESC, method ASC`. |
+| `calls.by_error_kind` | array | Failing rows only, grouped by `error_kind` (the empty-string group exists only for compatibility); each `{error_kind, calls}`, sorted by `calls DESC, error_kind ASC`. Call error kinds reuse the existing enum `upstream_timeout` / `upstream_unreachable` / `upstream_error` / `invalid_request` / `client_canceled`. |
+| `calls.recent_failures` | array | Up to 50 failing rows in the interval ordered by `created_at DESC, id DESC`: `{created_at, method, error_kind, status_code, api_key_id, api_key_name, user_id, user_name, user_type, latency_ms, request_id}`. |
+| `authorizations` | array | Current valid (non-deleted) key grants for the Agent, unaffected by `start` / `end`, sorted by `api_key_id ASC`: `{api_key_id, api_key_name, api_key_prefix, api_key_enabled, user_id, user_name, user_type}`. Grants are whole-Agent (there is no `allowed_tools`). Disabled keys are still listed with `api_key_enabled=false`. |
+
+Every array is `[]` (never `null`) on empty results. The failure rate is not returned; compute
+`error_calls / total_calls`. `recent_failures` never includes request/response bodies or error messages,
+and its name joins deliberately ignore `deleted_at`: a soft-deleted key or user still shows its last name,
+and only a physically missing row yields `""`. The same rule applies to the owner names in
+`authorizations`.
 
 ### 3.17 Agent context prompt policies
 
