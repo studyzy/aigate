@@ -79,24 +79,7 @@ func (s *Store) ListAdminAuditLogs(ctx context.Context, f AdminAuditLogFilter) (
 	}
 
 	base := s.db.WithContext(ctx).Model(&AdminAuditLog{})
-	if f.ActorID != 0 {
-		base = base.Where("actor_id = ?", f.ActorID)
-	}
-	if f.Action != "" {
-		base = base.Where("action = ?", f.Action)
-	}
-	if f.ResourceType != "" {
-		base = base.Where("resource_type = ?", f.ResourceType)
-	}
-	if f.ResourceID != 0 {
-		base = base.Where("resource_id = ?", f.ResourceID)
-	}
-	if f.Start != nil {
-		base = base.Where("created_at >= ?", f.Start.UTC())
-	}
-	if f.End != nil {
-		base = base.Where("created_at < ?", f.End.UTC())
-	}
+	base = s.applyAdminAuditLogFilter(base, f)
 
 	// Count 用 clone，避免改写随后 Find 所用的查询。
 	var total int64
@@ -110,4 +93,56 @@ func (s *Store) ListAdminAuditLogs(ctx context.Context, f AdminAuditLogFilter) (
 		return nil, 0, fmt.Errorf("list admin audit logs: %w", err)
 	}
 	return rows, total, nil
+}
+
+// ExportAdminAuditLogs 以 id 游标分批（正序）遍历符合条件的审计记录，每批回调一次；
+// 用于导出流式写出，避免整表载入内存。忽略 Page/PageSize，无行数上限；
+// batch <= 0 时默认 1000。回调返回的错误原样返回，查询错误包裹 "export admin audit logs"。
+func (s *Store) ExportAdminAuditLogs(ctx context.Context, f AdminAuditLogFilter, batch int, fn func([]AdminAuditLog) error) error {
+	if batch <= 0 {
+		batch = 1000
+	}
+	var lastID uint
+	for {
+		var rows []AdminAuditLog
+		q := s.applyAdminAuditLogFilter(s.db.WithContext(ctx).Model(&AdminAuditLog{}), f).
+			Where("id > ?", lastID).Order("id ASC").Limit(batch)
+		if err := q.Find(&rows).Error; err != nil {
+			return fmt.Errorf("export admin audit logs: %w", err)
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		if err := fn(rows); err != nil {
+			return err
+		}
+		lastID = rows[len(rows)-1].ID
+		if len(rows) < batch {
+			return nil
+		}
+	}
+}
+
+// applyAdminAuditLogFilter 应用列表与导出共用的筛选条件（ActorID/Action/ResourceType/ResourceID/Start/End）；
+// Start/End 为半开区间 [Start, End)，End 不含。忽略 Page/PageSize。
+func (s *Store) applyAdminAuditLogFilter(q *gorm.DB, f AdminAuditLogFilter) *gorm.DB {
+	if f.ActorID != 0 {
+		q = q.Where("actor_id = ?", f.ActorID)
+	}
+	if f.Action != "" {
+		q = q.Where("action = ?", f.Action)
+	}
+	if f.ResourceType != "" {
+		q = q.Where("resource_type = ?", f.ResourceType)
+	}
+	if f.ResourceID != 0 {
+		q = q.Where("resource_id = ?", f.ResourceID)
+	}
+	if f.Start != nil {
+		q = q.Where("created_at >= ?", f.Start.UTC())
+	}
+	if f.End != nil {
+		q = q.Where("created_at < ?", f.End.UTC())
+	}
+	return q
 }
