@@ -4770,6 +4770,19 @@ of the action.
 Errors: `400` (invalid parameter or time range), `401` (missing/invalid token), `403` (not
 an admin), `500` (storage error).
 
+#### GET /admin/audit-logs/export
+
+Streams every audit row matching the filters as a CSV attachment (`Content-Type: text/csv;
+charset=utf-8`, `Content-Disposition: attachment; filename="audit-logs.csv"`). Query parameters
+are the same filters as `GET /admin/audit-logs` (`actor_id`, `action`, `resource_type`,
+`resource_id`, `start`, `end`) with identical validation and `400` messages; pagination
+parameters are not accepted (`page` / `page_size` are ignored). Rows are written in ascending
+`id` order with no row cap. The header is `id, created_at, actor_id, actor_username, action,
+resource_type, resource_id, resource_name, changes, method, path, status_code, client_ip`;
+`created_at` is RFC 3339 UTC and `changes` is compact JSON array text (`[]` when empty or
+undecodable). Errors: `400` (invalid parameter or time range), `401`, `403`, `500`. A failure
+after streaming starts only aborts the response.
+
 ### 3.16 Agent registry
 
 > **Soft delete:** deleting an Agent is logical — the row is retained with `deleted_at` set.

@@ -8,6 +8,7 @@ import type { MessageKey } from "@/i18n/en";
 const TITLE_KEYS: Record<string, MessageKey> = {
   usage: "nav.usage",
   "request-logs": "nav.requestLogs",
+  "audit-logs": "nav.auditLogs",
   providers: "nav.providers",
   credentials: "nav.credentials",
   "service-models": "nav.serviceModels",

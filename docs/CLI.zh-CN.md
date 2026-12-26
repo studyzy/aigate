@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **154 个端点** 变成 **154 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **155 个端点** 变成 **155 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -83,7 +83,7 @@ aigatectl self notifications --help    # 子组：list/read/read-all
 需要再取一级动作，因此命令名是三个 token（如 `self usage summary`、`self keys list`、`self token get`、
 `self quota-requests list`、`self notifications list`）。
 
-## 3. 命令总表（154 条）
+## 3. 命令总表（155 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -245,11 +245,12 @@ aigatectl self notifications --help    # 子组：list/read/read-all
 | 152 | `self notifications read-all` | `POST /api/user/notifications/read-all` → POST `/api/user/notifications/read-all` | `aigatectl self notifications read-all` |
 | 153 | `settings test-email` | `POST /admin/settings/test-email` → POST `/admin/settings/test-email` | `aigatectl settings test-email --data '{"to":"ops@example.com"}'` |
 | 154 | `settings agent-ua-samples` | `GET /admin/settings/agent-ua-samples` → GET `/admin/settings/agent-ua-samples` | `aigatectl settings agent-ua-samples` |
+| 155 | `audit-logs export` | `GET /admin/audit-logs/export` → GET `/admin/audit-logs/export` | `aigatectl audit-logs export` |
 
 `health` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl metrics`）：
 `health` 不需要任何凭据，`metrics` 使用 admin token；其余命令为
 `<resource> <command>` 两级（`self` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 154 条 HTTP 命令。
+不计入这 155 条 HTTP 命令。
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>` 与 `request-logs get --id <id>` 是字符串路径段，`calendar
 delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `targets-update` 的
@@ -290,6 +291,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 | `self quota-requests create` | `POST /api/user/quota-requests` | `--project-id` |
 | `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--provider-model-id`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
 | `audit-logs list` | `GET /admin/audit-logs` | `--actor-id`, `--action`, `--resource-type`, `--resource-id`, `--start`, `--end`, `--page`, `--page-size` |
+| `audit-logs export` | `GET /admin/audit-logs/export` | `--actor-id`, `--action`, `--resource-type`, `--resource-id`, `--start`, `--end` |
 | `mcp list` | `GET /admin/mcp/servers` | `--enabled`, `--keyword` |
 | `mcp summary` | `GET /admin/mcp/servers/{id}/summary` | `--start`, `--end` |
 | `agent list` | `GET /admin/agents` | `--enabled` |

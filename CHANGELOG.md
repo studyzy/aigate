@@ -88,6 +88,9 @@ must switch to the service-model fields.
   script is not idempotent — re-running it fails on the already-existing column or index. Fresh
   installs use the updated `sql/init.sql`, and SQLite picks the changes up at startup through
   AutoMigrate.
+- **Audit log CSV export and WebUI viewer.** Admin write-operation audit logs can be streamed as
+  a CSV attachment through `GET /admin/audit-logs/export` and `aigatectl audit-logs export`, and
+  viewed in the WebUI audit log page at `/ui/audit-logs`.
 - **MCP tool catalog shortcuts.** The MCP server drawer adds "Allow all" and "Deny all"
   buttons that write every fetched tool into `tool_allowlist` or `tool_denylist` and clear the
   other list.

@@ -5,6 +5,7 @@ export type NavIconName =
   | "dashboard"
   | "usage"
   | "requestLogs"
+  | "auditLogs"
   | "providers"
   | "credentials"
   | "serviceModels"
@@ -47,6 +48,13 @@ const ICON_SHAPES: Record<NavIconName, ReactNode> = {
     <>
       <rect x="4.5" y="3" width="11" height="14" rx="2" />
       <path d="M7.5 7.2h5M7.5 10h5M7.5 12.8h3" />
+    </>
+  ),
+  // 审计日志：带对勾的文档
+  auditLogs: (
+    <>
+      <rect x="4.5" y="3" width="11" height="14" rx="2" />
+      <path d="M7.2 10.2l1.9 1.9 3.8-4" />
     </>
   ),
   // 上游服务器

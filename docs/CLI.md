@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **154** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **155** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **154** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **155** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -90,7 +90,7 @@ aigatectl self notifications --help    # subgroup: list/read/read-all
 three tokens (e.g. `self usage summary`, `self keys list`, `self token get`,
 `self quota-requests list`, `self notifications list`).
 
-## 3. Command reference (154 commands)
+## 3. Command reference (155 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -254,11 +254,12 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 152 | `self notifications read-all` | `POST /api/user/notifications/read-all` → POST `/api/user/notifications/read-all` | `aigatectl self notifications read-all` |
 | 153 | `settings test-email` | `POST /admin/settings/test-email` → POST `/admin/settings/test-email` | `aigatectl settings test-email --data '{"to":"ops@example.com"}'` |
 | 154 | `settings agent-ua-samples` | `GET /admin/settings/agent-ua-samples` → GET `/admin/settings/agent-ua-samples` | `aigatectl settings agent-ua-samples` |
+| 155 | `audit-logs export` | `GET /admin/audit-logs/export` → GET `/admin/audit-logs/export` | `aigatectl audit-logs export` |
 
 `health` and `metrics` are single-token commands (`aigatectl health`, `aigatectl metrics`);
 `health` needs no credentials while `metrics` uses the admin token. Every
 other command uses two tokens `<resource> <command>` (three for `self` subgroups). The
-local commands `version` and `--help` are not counted among these 154 HTTP commands.
+local commands `version` and `--help` are not counted among these 155 HTTP commands.
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
 `request-logs get --id <id>` and `calendar delete --id <date>`, which are string path
@@ -301,6 +302,7 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `self quota-requests create` | `POST /api/user/quota-requests` | `--project-id` |
 | `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--provider-model-id`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
 | `audit-logs list` | `GET /admin/audit-logs` | `--actor-id`, `--action`, `--resource-type`, `--resource-id`, `--start`, `--end`, `--page`, `--page-size` |
+| `audit-logs export` | `GET /admin/audit-logs/export` | `--actor-id`, `--action`, `--resource-type`, `--resource-id`, `--start`, `--end` |
 | `mcp list` | `GET /admin/mcp/servers` | `--enabled`, `--keyword` |
 | `mcp summary` | `GET /admin/mcp/servers/{id}/summary` | `--start`, `--end` |
 | `agent list` | `GET /admin/agents` | `--enabled` |

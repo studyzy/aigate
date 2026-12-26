@@ -57,6 +57,7 @@ describe("titleKeyForPath", () => {
     ["/", "nav.dashboard"],
     ["/usage", "nav.usage"],
     ["/request-logs", "nav.requestLogs"],
+    ["/audit-logs", "nav.auditLogs"],
     ["/providers", "nav.providers"],
     ["/credentials", "nav.credentials"],
     ["/service-models", "nav.serviceModels"],

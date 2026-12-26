@@ -88,6 +88,9 @@ async function renderAt(
     if (url.startsWith("/admin/request-logs")) {
       return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
     }
+    if (url.startsWith("/admin/audit-logs")) {
+      return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
+    }
     if (url === "/admin/keys") return jsonResponse({ keys: [] });
     if (url === "/admin/settings") return jsonResponse({ platform_currency: "CNY", quota_unit: "token" });
     if (url === "/admin/provider-models") return jsonResponse({ models: [] });
@@ -260,6 +263,36 @@ describe("request logs feature gate", () => {
     expect(
       fetchMock.mock.calls.some(([url]) => String(url) === "/admin/quota-requests"),
     ).toBe(true);
+  });
+
+  it("lets an admin open the audit logs page while request logs are disabled", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock } = await renderAt("/audit-logs", { ok: true, requestLogs: false });
+
+    expect(await screen.findByRole("heading", { name: "Audit logs" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Audit logs" })).toBeTruthy();
+    await waitFor(() => {
+      expect(document.title).toBe("Audit logs · AIGate Console");
+    });
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/audit-logs?")),
+      ).toBe(true);
+    });
+  });
+
+  it("redirects a group_admin away from audit logs without exposing the link", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { router } = await renderAt(
+      "/audit-logs",
+      { ok: true, requestLogs: true },
+      "group_admin",
+    );
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/groups"));
+    expect(screen.queryByRole("link", { name: "Audit logs" })).toBeNull();
   });
 
   it("renders admin pages for an admin identity", async () => {
