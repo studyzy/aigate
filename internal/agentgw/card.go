@@ -77,6 +77,61 @@ type rewrittenAdditionalInterface struct {
 	Transport string `json:"transport"`
 }
 
+const (
+	// defaultProtocolVersion 是上游卡片未声明版本时的兜底，与 A2A 0.3 默认值一致。
+	defaultProtocolVersion = "0.3"
+	// v03SecuritySchemes 是 OpenAPI 3.0 Security Scheme Object 形状（A2A 0.3 §5.5.3）。
+	v03SecuritySchemes = `{"AIGateApiKey":{"type":"http","scheme":"Bearer"}}`
+	// v03Security 是 OpenAPI 3.0 Security Requirement Object 形状（A2A 0.3 AgentCard.security）。
+	v03Security = `[{"AIGateApiKey":[]}]`
+	// v1SecuritySchemes 是 OpenAPI 3.2 判别联合形状（A2A 1.0 §4.5.1）。
+	v1SecuritySchemes = `{"AIGateApiKey":{"httpAuthSecurityScheme":{"scheme":"Bearer"}}}`
+	// v1SecurityRequirements 是 A2A 1.0 AgentCard.securityRequirements 形状。
+	v1SecurityRequirements = `[{"schemes":{"AIGateApiKey":{"list":[]}}}]`
+)
+
+// majorVersion 取版本号的主版本；无法解析时返回 0。
+func majorVersion(version string) int {
+	major := strings.TrimSpace(strings.SplitN(version, ".", 2)[0])
+	if major == "" {
+		return 0
+	}
+	n := 0
+	for _, c := range major {
+		if c < '0' || c > '9' {
+			return 0
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
+// majorMinor 把版本号规范化为 Major.Minor；规范要求卡片、请求与响应都不带 patch 段。
+// 例如 "0.3.0" → "0.3"、"1.0.0" → "1.0"、"1" → "1.0"，无法解析时返回空串。
+func majorMinor(version string) string {
+	parts := strings.Split(strings.TrimSpace(version), ".")
+	if parts[0] == "" {
+		return ""
+	}
+	major := majorVersion(parts[0])
+	if len(strings.TrimSpace(parts[0])) != len(fmt.Sprint(major)) {
+		return ""
+	}
+	minor := "0"
+	if len(parts) > 1 {
+		minor = strings.TrimSpace(parts[1])
+		if minor == "" {
+			minor = "0"
+		}
+		for _, c := range minor {
+			if c < '0' || c > '9' {
+				return ""
+			}
+		}
+	}
+	return fmt.Sprintf("%d.%s", major, minor)
+}
+
 // DiscoverCard 拉取上游卡片并选出 JSON-RPC 接口。
 //
 // authMode=credential 时要求 credentialID 非零且凭据可用，发现请求与重定向都只向
@@ -227,9 +282,24 @@ func decodeCardDocument(body json.RawMessage) (*cardDocument, error) {
 	return &doc, nil
 }
 
-// selectJSONRPCInterface 按 v1 优先、v0.3 回退的规则选出 JSON-RPC 接口与协议版本。
+// isV1Card 按卡片自身声明判定形状：supportedInterfaces 是 A2A 1.0 才有的顶层字段，
+// 且 1.0 卡片不带顶层 protocolVersion；上游若两者混写，以顶层版本为准。
+func isV1Card(doc *cardDocument) bool {
+	if doc.SupportedInterfaces == nil {
+		return false
+	}
+	declared := strings.TrimSpace(doc.ProtocolVersion)
+	if declared == "" {
+		return true
+	}
+	return majorVersion(declared) >= 1
+}
+
+// selectJSONRPCInterface 按卡片形状选出 JSON-RPC 接口与该卡片对外声明的协议版本。
+// v1 形状从 supportedInterfaces 选条目，版本取条目的 protocolVersion；
+// v0.3 形状从 url / additionalInterfaces 选，版本取卡片顶层 protocolVersion。
 func selectJSONRPCInterface(doc *cardDocument) (string, string, error) {
-	if doc.SupportedInterfaces != nil {
+	if isV1Card(doc) {
 		for _, item := range *doc.SupportedInterfaces {
 			if !strings.EqualFold(strings.TrimSpace(item.ProtocolBinding), "JSONRPC") {
 				continue
@@ -241,9 +311,13 @@ func selectJSONRPCInterface(doc *cardDocument) (string, string, error) {
 		return "", "", errors.New("agent has no JSON-RPC interface")
 	}
 
+	version := majorMinor(doc.ProtocolVersion)
+	if version == "" {
+		version = defaultProtocolVersion
+	}
 	if u, ok := absoluteHTTPURL(doc.URL); ok {
 		if transport := strings.TrimSpace(doc.PreferredTransport); transport == "" || strings.EqualFold(transport, "JSONRPC") {
-			return u, strings.TrimSpace(doc.ProtocolVersion), nil
+			return u, version, nil
 		}
 	}
 	for _, item := range doc.AdditionalInterfaces {
@@ -251,18 +325,33 @@ func selectJSONRPCInterface(doc *cardDocument) (string, string, error) {
 			continue
 		}
 		if u, ok := absoluteHTTPURL(item.URL); ok {
-			return u, versionOrFallback(item.ProtocolVersion, doc.ProtocolVersion), nil
+			return u, version, nil
+		}
+	}
+	// 兼容把 1.0 的 supportedInterfaces 混写进 0.3 卡片的上游：仍按 0.3 形状对外，
+	// 版本以卡片顶层声明为准，不采用条目里可能矛盾的 protocolVersion。
+	if doc.SupportedInterfaces != nil {
+		for _, item := range *doc.SupportedInterfaces {
+			if !strings.EqualFold(strings.TrimSpace(item.ProtocolBinding), "JSONRPC") {
+				continue
+			}
+			if u, ok := absoluteHTTPURL(item.URL); ok {
+				return u, version, nil
+			}
 		}
 	}
 	return "", "", errors.New("agent has no JSON-RPC interface")
 }
 
-// versionOrFallback 在接口未声明协议版本时回落到卡片顶层版本。
+// versionOrFallback 在接口未声明协议版本时回落到卡片顶层版本，并规范化为 Major.Minor。
 func versionOrFallback(version, fallback string) string {
-	if v := strings.TrimSpace(version); v != "" {
+	if v := majorMinor(version); v != "" {
 		return v
 	}
-	return strings.TrimSpace(fallback)
+	if v := majorMinor(fallback); v != "" {
+		return v
+	}
+	return defaultProtocolVersion
 }
 
 // absoluteHTTPURL 校验并返回绝对 http(s) URL；不合法时返回 false。
@@ -296,6 +385,8 @@ func sameOrigin(a, b *url.URL) bool {
 
 // RewriteCard 把上游卡片改写为面向下游的卡片：接口指向网关、认证换成网关密钥，
 // 同时保留上游业务元数据并移除上游发现/签名信息。
+// 形状由 protocolVersion 决定：主版本 >= 1 生成 A2A 1.0 卡片，否则生成 0.3 卡片，
+// 避免把两代字段混在同一张卡片里。
 func RewriteCard(card json.RawMessage, gatewayBase, name, description, protocolVersion string) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(card, &fields); err != nil {
@@ -306,37 +397,24 @@ func RewriteCard(card json.RawMessage, gatewayBase, name, description, protocolV
 	}
 
 	gatewayURL := strings.TrimRight(gatewayBase, "/") + "/a2a/" + name
+	version := majorMinor(protocolVersion)
+	if version == "" {
+		version = defaultProtocolVersion
+	}
+	v1 := majorVersion(protocolVersion) >= 1
+	if strings.TrimSpace(protocolVersion) == "" {
+		// 无版本入参时保持旧启发式，仅用于管理面预览等兜底场景。
+		v1 = hasJSONValue(fields["supportedInterfaces"])
+	}
 
-	if hasJSONValue(fields["supportedInterfaces"]) {
-		ifaces, err := json.Marshal([]rewrittenInterface{{
-			URL:             gatewayURL,
-			ProtocolBinding: "JSONRPC",
-			ProtocolVersion: protocolVersion,
-		}})
-		if err != nil {
-			return nil, fmt.Errorf("encode agent card interfaces: %w", err)
-		}
-		fields["supportedInterfaces"] = ifaces
-		delete(fields, "url")
-		delete(fields, "preferredTransport")
-		delete(fields, "additionalInterfaces")
+	var err error
+	if v1 {
+		err = rewriteV1CardFields(fields, gatewayURL, version)
 	} else {
-		urlRaw, err := json.Marshal(gatewayURL)
-		if err != nil {
-			return nil, fmt.Errorf("encode agent card url: %w", err)
-		}
-		fields["url"] = urlRaw
-		fields["preferredTransport"] = json.RawMessage(`"JSONRPC"`)
-		if _, ok := fields["additionalInterfaces"]; ok {
-			ifaces, err := json.Marshal([]rewrittenAdditionalInterface{{
-				URL:       gatewayURL,
-				Transport: "JSONRPC",
-			}})
-			if err != nil {
-				return nil, fmt.Errorf("encode agent card additional interfaces: %w", err)
-			}
-			fields["additionalInterfaces"] = ifaces
-		}
+		err = rewriteV03CardFields(fields, gatewayURL, version)
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	if strings.TrimSpace(description) != "" {
@@ -347,17 +425,68 @@ func RewriteCard(card json.RawMessage, gatewayBase, name, description, protocolV
 		fields["description"] = descRaw
 	}
 	delete(fields, "signatures")
-	if _, ok := fields["supportsAuthenticatedExtendedCard"]; ok {
-		fields["supportsAuthenticatedExtendedCard"] = json.RawMessage("false")
-	}
-	fields["securitySchemes"] = json.RawMessage(`{"AIGateApiKey":{"type":"http","scheme":"bearer"}}`)
-	fields["security"] = json.RawMessage(`[{"AIGateApiKey":[]}]`)
 
 	out, err := json.Marshal(fields)
 	if err != nil {
 		return nil, fmt.Errorf("encode agent card: %w", err)
 	}
 	return out, nil
+}
+
+// rewriteV1CardFields 生成 A2A 1.0 卡片字段（§4.4.1、§8.3）：
+// supportedInterfaces 为唯一必填接口声明，安全要求用 securityRequirements，
+// SecurityScheme 用 OpenAPI 3.2 判别联合形状，并移除 0.3 专属字段。
+func rewriteV1CardFields(fields map[string]json.RawMessage, gatewayURL, version string) error {
+	ifaces, err := json.Marshal([]rewrittenInterface{{
+		URL:             gatewayURL,
+		ProtocolBinding: "JSONRPC",
+		ProtocolVersion: version,
+	}})
+	if err != nil {
+		return fmt.Errorf("encode agent card interfaces: %w", err)
+	}
+	fields["supportedInterfaces"] = ifaces
+	for _, key := range []string{"url", "preferredTransport", "additionalInterfaces", "protocolVersion", "supportsAuthenticatedExtendedCard", "security"} {
+		delete(fields, key)
+	}
+	fields["securitySchemes"] = json.RawMessage(v1SecuritySchemes)
+	fields["securityRequirements"] = json.RawMessage(v1SecurityRequirements)
+	return nil
+}
+
+// rewriteV03CardFields 生成 A2A 0.3 卡片字段（§5.5、§5.6）：
+// url 与 preferredTransport 均为必填，安全要求用 OpenAPI 3.0 的 security，
+// 并移除 1.0 专属字段。
+func rewriteV03CardFields(fields map[string]json.RawMessage, gatewayURL, version string) error {
+	urlRaw, err := json.Marshal(gatewayURL)
+	if err != nil {
+		return fmt.Errorf("encode agent card url: %w", err)
+	}
+	versionRaw, err := json.Marshal(version)
+	if err != nil {
+		return fmt.Errorf("encode agent card protocol version: %w", err)
+	}
+	fields["url"] = urlRaw
+	fields["preferredTransport"] = json.RawMessage(`"JSONRPC"`)
+	fields["protocolVersion"] = versionRaw
+	delete(fields, "supportedInterfaces")
+	delete(fields, "securityRequirements")
+	if hasJSONValue(fields["additionalInterfaces"]) {
+		ifaces, err := json.Marshal([]rewrittenAdditionalInterface{{
+			URL:       gatewayURL,
+			Transport: "JSONRPC",
+		}})
+		if err != nil {
+			return fmt.Errorf("encode agent card additional interfaces: %w", err)
+		}
+		fields["additionalInterfaces"] = ifaces
+	}
+	if _, ok := fields["supportsAuthenticatedExtendedCard"]; ok {
+		fields["supportsAuthenticatedExtendedCard"] = json.RawMessage("false")
+	}
+	fields["securitySchemes"] = json.RawMessage(v03SecuritySchemes)
+	fields["security"] = json.RawMessage(v03Security)
+	return nil
 }
 
 // hasJSONValue 判断 raw 是否存在且不为 JSON null。

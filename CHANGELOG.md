@@ -491,6 +491,16 @@ must switch to the service-model fields.
 
 ### Fixed
 
+- **A2A 协议标准兼容性。** 下游 Agent 卡片不再混用两代字段：由登记时算出的声明版本决定形状
+  （0.3 输出 `url` / `preferredTransport` / `security` 与 OpenAPI 3.0 的 `securitySchemes`；
+  1.0 输出 `supportedInterfaces` / `securityRequirements` 与判别联合形状的 `securitySchemes`），
+  版本号统一规范化为 `Major.Minor`；此前把 1.0 的 `supportedInterfaces` 混写进 0.3 卡片的上游
+  会被误判为 1.0，且版本取自接口条目而非卡片声明，导致对 0.3 Agent 宣称 1.0。
+  `POST /a2a/{name}` 的鉴权/授权/未找到错误改为 JSON-RPC 2.0 错误对象
+  （自定义码 `-32010`，`id: null`），401 附 `WWW-Authenticate: Bearer`；空 `A2A-Version` 按
+  `0.3` 解释，与接口声明不符返回 `400` / `-32009` `VersionNotSupportedError`，patch 段不参与协商；
+  全部 `A2A-*` service parameter 头（含 `A2A-Extensions`）透传，`A2A-Version` 规范化后转发；
+  卡片端点补 `ETag` / `Cache-Control` 并支持 `If-None-Match` 返回 304。
 - **MCP 工具目录被当前放行规则过滤。** 编辑 MCP 服务器并重新拉取工具目录时，抽屉改为展示上游返回的全部工具（不再只保留 `allowed=true` 的项）；此前一旦保存过白名单，后续重新拉取只显示已白名单工具，无法勾选其他工具。
 - **禁用用户的数据面密钥不再可用。** 数据面密钥鉴权现在同时校验属主用户存在且启用；
   用户（或项目）被禁用后，其名下 `sk-…` 密钥访问 `/v1/*`、`/mcp` 与 `/a2a/*` 均返回

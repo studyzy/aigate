@@ -36,10 +36,12 @@ const (
 	msgInternalError  = "internal server error"
 )
 
-// authorize 校验 sk-ag- 凭据与 Agent 授权。失败时已写出 JSON 错误响应，
+// authorize 校验 sk-ag- 凭据与 Agent 授权。失败时已写出错误响应，
 // 第三个返回值为 false 时调用方必须立即返回。
 // 判定顺序：token 缺失 401 → 密钥不存在/停用/过期 401 → Agent 不在启用注册表 404 → 无授权 403。
-func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request, name string) (*model.Agent, *model.APIKey, bool) {
+// rpc 为 true 时错误体按 JSON-RPC 2.0 输出（A2A 0.3 §8 / 1.0 §9.5），
+// 卡片发现端点仍走统一 HTTP 错误结构，两者在 401 都带 WWW-Authenticate 挑战。
+func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request, name string, rpc bool) (*model.Agent, *model.APIKey, bool) {
 	// 与 requestlog.Middleware 同为 generate-if-empty，外层已写则沿用，保证客户端与审计行对账。
 	if w.Header().Get(requestlog.RequestIDHeader) == "" {
 		w.Header().Set(requestlog.RequestIDHeader, requestlog.NewRequestID())
@@ -47,35 +49,48 @@ func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request, name string)
 
 	token := extractToken(r)
 	if token == "" {
-		httpx.WriteError(w, http.StatusUnauthorized, msgMissingAPIKey)
+		writeAuthError(w, http.StatusUnauthorized, msgMissingAPIKey, rpc)
 		return nil, nil, false
 	}
 	key, err := g.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
 	if err != nil || !key.Enabled {
-		httpx.WriteError(w, http.StatusUnauthorized, msgInvalidAPIKey)
+		writeAuthError(w, http.StatusUnauthorized, msgInvalidAPIKey, rpc)
 		return nil, nil, false
 	}
 	if rejectExpiredKey(r.Context(), g.store, key, time.Now()) {
-		httpx.WriteError(w, http.StatusUnauthorized, msgInvalidAPIKey)
+		writeAuthError(w, http.StatusUnauthorized, msgInvalidAPIKey, rpc)
 		return nil, nil, false
 	}
 
 	agent := g.registry.ByName(name)
 	if agent == nil {
-		httpx.WriteError(w, http.StatusNotFound, msgAgentNotFound)
+		writeAuthError(w, http.StatusNotFound, msgAgentNotFound, rpc)
 		return nil, nil, false
 	}
 	granted, err := g.store.HasKeyAgent(r.Context(), key.ID, agent.ID)
 	if err != nil {
 		slog.Error("读取 Agent 密钥授权失败", "key_id", key.ID, "agent", name, "error", err)
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		writeAuthError(w, http.StatusInternalServerError, msgInternalError, rpc)
 		return nil, nil, false
 	}
 	if !granted {
-		httpx.WriteError(w, http.StatusForbidden, msgAgentForbidden)
+		writeAuthError(w, http.StatusForbidden, msgAgentForbidden, rpc)
 		return nil, nil, false
 	}
 	return agent, key, true
+}
+
+// writeAuthError 写出网关在转发前产生的错误：401 附 Bearer 认证挑战，
+// RPC 端点用 JSON-RPC 错误对象，卡片端点用统一 HTTP 错误结构。
+func writeAuthError(w http.ResponseWriter, status int, message string, rpc bool) {
+	if status == http.StatusUnauthorized {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	}
+	if rpc {
+		writeRPCError(w, status, nil, rpcErrGatewayRejected, message)
+		return
+	}
+	httpx.WriteError(w, status, message)
 }
 
 // extractToken 取 x-api-key 优先、回落 Authorization: Bearer，与 MCP 面一致。

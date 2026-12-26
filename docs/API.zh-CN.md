@@ -1095,18 +1095,30 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 
 - 以数据面密钥（`sk-ag-…`）鉴权：`x-api-key` 优先，其次 `Authorization: Bearer`。
   缺少 token 返回 `401 missing API key`；密钥不存在、已禁用或已过期返回 `401 invalid API key`
-  （过期时另发一次 `key.expired` 事件）。
+  （过期时另发一次 `key.expired` 事件）。401 响应带 `WWW-Authenticate: Bearer` 认证挑战。
 - 密钥必须通过 `api_key_agents` 被授予该 Agent（通过 §3.3 密钥的 `agents` 字段写入），
   否则返回 `403 agent is not available to this key`。未登记或已停用的 Agent 返回
-  `404 agent not found`。
-- 卡片按每次请求改写：`supportedInterfaces`（旧版卡片为 `url` / `preferredTransport`）指向
-  `{scheme}://{host}/a2a/{name}`，安全方案换成 `AIGateApiKey` bearer
-  （`securitySchemes` + `security`），移除上游 `signatures`，
-  `supportsAuthenticatedExtendedCard` 强制为 `false`。网关以 `r.TLS`/`r.Host` 推导 scheme/host，
-  不信任 `X-Forwarded-*`。
+  `404 agent not found`。`POST /a2a/{name}` 的 401 / 403 / 404 与 500 使用 JSON-RPC 2.0
+  错误对象（`error.code = -32010`，`id = null`），卡片发现端点仍用统一错误结构。
+  `-32010` 位于 A2A 0.3 §8.2 / 1.0 §9.5 为实现自定义保留的 `-32000`~`-32099` 区段，
+  表示「网关在转发前拒绝请求」。
+- 卡片按每次请求改写，形状由登记时得到的协议版本决定（主版本 ≥ 1 为 A2A 1.0，否则为 0.3）：
+  接口一律指向 `{scheme}://{host}/a2a/{name}`，安全方案换成 `AIGateApiKey` bearer，移除上游
+  `signatures`。0.3 卡片输出 `url` / `preferredTransport` / `protocolVersion` / `security` 与
+  OpenAPI 3.0 形状的 `securitySchemes`，并移除 `supportedInterfaces`；1.0 卡片输出
+  `supportedInterfaces` / `securityRequirements` 与判别联合形状的 `securitySchemes`，并移除
+  0.3 专属字段。`protocolVersion` 与接口版本统一规范化为 `Major.Minor`（不带 patch 段），
+  `supportsAuthenticatedExtendedCard` 在 0.3 卡片中强制为 `false`。网关以 `r.TLS`/`r.Host`
+  推导 scheme/host，不信任 `X-Forwarded-*`。
+- 卡片端点返回 `ETag`（卡片内容哈希）与 `Cache-Control: private, max-age=300`；用
+  `If-None-Match` 命中时返回 `304 Not Modified`。
 - `POST /a2a/{name}` 把 JSON-RPC 信封转发到发现时选定的上游 JSON-RPC 地址。上游状态码与响应体
   （含 SSE）原样透传；响应带 `X-AIGate-Request-Id`，与 `agent_calls.request_id` 一致。
   非法 JSON-RPC 信封或超限请求体由网关返回 JSON-RPC 错误体，而非统一错误结构。
+- 版本协商：空的 `A2A-Version` 按 `0.3` 解释；与接口声明版本（`Major.Minor`）不匹配时返回
+  `400 Bad Request` 与 `error.code = -32009`（`VersionNotSupportedError`），不转发到上游。
+  patch 段不参与协商。全部 `A2A-*` service parameter 头（如 `A2A-Extensions`）原样透传，
+  `A2A-Version` 规范化为 `Major.Minor` 后转发。
   调用异步写入 `agent_calls` 审计；保留期由 `-agent-call-retention-days` 控制
   （默认 30，`0` = 永久保留）。
 
@@ -4340,7 +4352,7 @@ Agent 对象：
 | `description` | string | 描述；为空串时回落到卡片内的 `description`。 |
 | `card_url` | string | 上游 Agent 卡片地址（绝对 `http(s)`，不允许 userinfo）。 |
 | `jsonrpc_url` | string | 最近一次发现/刷新从卡片选定的上游 JSON-RPC 地址。 |
-| `protocol_version` | string | 最近一次发现/刷新从卡片取得的协议版本。 |
+| `protocol_version` | string | 最近一次发现/刷新算出的对外声明 A2A 协议版本，规范化为 `Major.Minor`（0.3 取卡片顶层声明，1.0 取选定接口条目的版本）；决定下游卡片形状与版本协商。 |
 | `card` | object | 保存的上游原始卡片快照。 |
 | `auth_mode` | string | `none`（默认）或 `credential`；`credential` 要求 `credential_id > 0`，其它模式要求为 `0`。 |
 | `credential_id` | integer | 引用的凭据 ID；响应只返回 ID。 |
@@ -5212,9 +5224,12 @@ MCP 面沿用 `401 missing API key` / `401 invalid API key`，并增加
 `403 mcp tool not available for this user`。MCP 会话内发生的工具错误走 JSON-RPC 错误码
 （`-32602` / `-32603`），不是 HTTP 状态码。
 
-A2A 面沿用 `401 missing API key` / `401 invalid API key`；Agent 未登记或已停用返回
-`404 agent not found`，密钥未被授予该 Agent 返回 `403 agent is not available to this key`；
-用户面越权自授 Agent 返回 `403 agent not available for this user`。
+A2A 面沿用 `401 missing API key` / `401 invalid API key`（401 带 `WWW-Authenticate: Bearer`）；
+Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 Agent 返回
+`403 agent is not available to this key`；用户面越权自授 Agent 返回
+`403 agent not available for this user`。`POST /a2a/{name}` 的这些错误用 JSON-RPC 错误对象
+承载（`error.code = -32010`），卡片发现端点仍用统一错误结构；`A2A-Version` 与接口声明不符
+返回 `400` 与 `error.code = -32009`（`VersionNotSupportedError`）。
 
 ### webhook 事件交付
 

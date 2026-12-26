@@ -80,7 +80,7 @@ func TestAdminAgentsCRUD(t *testing.T) {
 	created := mustDecode[agentResp](t, body)
 	if created.ID == 0 || created.Name != "weather" || created.Description != "my weather agent" ||
 		created.CardURL != upstream.URL || created.JSONRPCURL != upstream.URL+"/rpc" ||
-		created.ProtocolVersion != "0.3.0" || created.AuthMode != model.AgentAuthModeNone ||
+		created.ProtocolVersion != "0.3" || created.AuthMode != model.AgentAuthModeNone ||
 		created.CredentialID != 0 || created.TimeoutSeconds != 45 || !created.Enabled ||
 		created.CardFetchedAt == "" {
 		t.Fatalf("create response = %+v", created)
@@ -202,7 +202,7 @@ func TestAdminAgentsDiscoverPreview(t *testing.T) {
 		JSONRPCURL      string          `json:"jsonrpc_url"`
 		ProtocolVersion string          `json:"protocol_version"`
 	}](t, body)
-	if preview.JSONRPCURL != upstream.URL+"/rpc" || preview.ProtocolVersion != "0.3.0" {
+	if preview.JSONRPCURL != upstream.URL+"/rpc" || preview.ProtocolVersion != "0.3" {
 		t.Fatalf("preview = %+v", preview)
 	}
 	var publicCard struct {
@@ -317,7 +317,7 @@ func TestAdminAgentsRefresh(t *testing.T) {
 	status, body = doRequest(t, srv, http.MethodPost, "/admin/agents/"+itoa(created.ID)+"/refresh", adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
 	refreshed := mustDecode[agentResp](t, body)
-	if refreshed.JSONRPCURL != upstream.URL+"/rpc-v2" || refreshed.ProtocolVersion != "1.2.0" ||
+	if refreshed.JSONRPCURL != upstream.URL+"/rpc-v2" || refreshed.ProtocolVersion != "1.2" ||
 		!strings.Contains(string(refreshed.Card), "rpc-v2") || refreshed.Description != "upstream weather agent" {
 		t.Fatalf("refresh response = %+v card=%s", refreshed, refreshed.Card)
 	}
@@ -329,7 +329,7 @@ func TestAdminAgentsRefresh(t *testing.T) {
 	status, body = doRequest(t, srv, http.MethodGet, "/admin/agents/"+itoa(created.ID), adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
 	got := mustDecode[agentResp](t, body)
-	if got.JSONRPCURL != upstream.URL+"/rpc-v2" || got.ProtocolVersion != "1.2.0" ||
+	if got.JSONRPCURL != upstream.URL+"/rpc-v2" || got.ProtocolVersion != "1.2" ||
 		!strings.Contains(string(got.Card), "rpc-v2") {
 		t.Fatalf("failed refresh changed snapshot: %+v card=%s", got, got.Card)
 	}

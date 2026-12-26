@@ -307,3 +307,48 @@ func TestAgentCardGrantAndRewrite(t *testing.T) {
 		assertGatewayError(t, rec, http.StatusNotFound, "agent not found")
 	})
 }
+
+// TestAgentCardCachingAndAuthChallenge 覆盖 A2A 1.0 §8.6.1 的缓存头与 §7.4 的认证挑战。
+func TestAgentCardCachingAndAuthChallenge(t *testing.T) {
+	g, store, enabled, _ := newGatewayTestEnv(t)
+	good := mustCreateGatewayTestKey(t, store, "cache-granted", "sk-cache-granted", nil)
+	mustGrantGatewayTestAgent(t, store, good.ID, enabled.ID)
+
+	mux := http.NewServeMux()
+	g.Register(mux)
+	const target = "http://gateway.example.test/a2a/weather/.well-known/agent-card.json"
+	headers := map[string]string{"x-api-key": "sk-cache-granted"}
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, gatewayTestRequest(http.MethodGet, target, headers))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" || !strings.HasPrefix(etag, `"`) {
+		t.Fatalf("ETag = %q, want quoted hash", etag)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, max-age=300" {
+		t.Errorf("Cache-Control = %q", got)
+	}
+
+	conditional := httptest.NewRecorder()
+	r := gatewayTestRequest(http.MethodGet, target, headers)
+	r.Header.Set("If-None-Match", etag)
+	mux.ServeHTTP(conditional, r)
+	if conditional.Code != http.StatusNotModified {
+		t.Errorf("条件请求 status = %d, want 304", conditional.Code)
+	}
+	if conditional.Body.Len() != 0 {
+		t.Errorf("304 不应带响应体: %s", conditional.Body.String())
+	}
+
+	unauthorized := httptest.NewRecorder()
+	mux.ServeHTTP(unauthorized, gatewayTestRequest(http.MethodGet, target, nil))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", unauthorized.Code)
+	}
+	if got := unauthorized.Header().Get("WWW-Authenticate"); got != "Bearer" {
+		t.Errorf("401 缺少 Bearer 认证挑战: %q", got)
+	}
+}
