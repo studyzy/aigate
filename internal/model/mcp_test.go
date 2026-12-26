@@ -138,6 +138,17 @@ func TestMCPServerCRUDAndPrefix(t *testing.T) {
 	if err := store.CreateMCPServer(ctx, credless); !model.IsValidationError(err) {
 		t.Errorf("CreateMCPServer(credential without id) = %v, want validation error", err)
 	}
+	bearerless := newMCPServer("bearerless")
+	bearerless.AuthMode = "bearer"
+	if err := store.CreateMCPServer(ctx, bearerless); !model.IsValidationError(err) {
+		t.Errorf("CreateMCPServer(bearer without id) = %v, want validation error", err)
+	}
+	bearerWithCred := newMCPServer("bearercred")
+	bearerWithCred.AuthMode = "bearer"
+	bearerWithCred.CredentialID = 7
+	if err := store.CreateMCPServer(ctx, bearerWithCred); err != nil {
+		t.Errorf("CreateMCPServer(bearer with credential id) = %v, want nil", err)
+	}
 	withCred := newMCPServer("withcred")
 	withCred.CredentialID = 7
 	if err := store.CreateMCPServer(ctx, withCred); !model.IsValidationError(err) {

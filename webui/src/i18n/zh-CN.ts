@@ -1066,6 +1066,7 @@ export const zhCN: Record<MessageKey, string> = {
   "mcp.authMode": "鉴权方式",
   "mcp.credential": "凭据",
   "mcp.authNone": "无",
+  "mcp.authBearer": "Bearer 令牌",
   "mcp.selectCredential": "选择凭据",
   "mcp.customHeaders": "自定义请求头",
   "mcp.headerKey": "请求头名",

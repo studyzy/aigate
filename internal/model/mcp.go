@@ -26,10 +26,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// M1 仅支持这两种鉴权模式；其余模式（passthrough / oauth2_*）由后续里程碑接入。
+// 当前支持这三种鉴权模式；其余模式（passthrough / oauth2_*）由后续里程碑接入。
 const (
 	mcpAuthModeNone       = "none"
 	mcpAuthModeCredential = "credential"
+	mcpAuthModeBearer     = "bearer"
 )
 
 // MCP 上游传输类型白名单。
@@ -61,7 +62,7 @@ type MCPServer struct {
 	Description    string         `gorm:"size:1024;not null;default:''"`
 	Transport      string         `gorm:"size:16;not null;default:'http'"` // http | sse
 	URL            string         `gorm:"size:512;not null;default:''"`
-	AuthMode       string         `gorm:"size:32;not null;default:'none'"` // none | credential | passthrough | oauth2_m2m | oauth2_user
+	AuthMode       string         `gorm:"size:32;not null;default:'none'"` // none | credential | bearer | passthrough | oauth2_m2m | oauth2_user
 	CredentialID   uint           `gorm:"not null;default:0;index"`
 	CustomHeaders  string         `gorm:"type:text;not null"` // JSON 对象；不含密钥
 	ToolAllowlist  string         `gorm:"type:text;not null"` // JSON 数组；空 = 不启用白名单
@@ -144,12 +145,12 @@ func validateMCPServer(srv *MCPServer) error {
 		if srv.CredentialID != 0 {
 			return invalidInput("credential id must be 0 when auth mode is %q", srv.AuthMode)
 		}
-	case mcpAuthModeCredential:
+	case mcpAuthModeCredential, mcpAuthModeBearer:
 		if srv.CredentialID == 0 {
-			return invalidInput("credential id is required when auth mode is credential")
+			return invalidInput("credential id is required when auth mode is %s", srv.AuthMode)
 		}
 	default:
-		return invalidInput("auth mode must be %q or %q", mcpAuthModeNone, mcpAuthModeCredential)
+		return invalidInput("auth mode must be %q, %q or %q", mcpAuthModeNone, mcpAuthModeCredential, mcpAuthModeBearer)
 	}
 	if srv.Transport == "" {
 		srv.Transport = mcpTransportHTTP

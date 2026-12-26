@@ -8890,8 +8890,11 @@ components:
           description: 上游 MCP 服务器地址
         auth_mode:
           type: string
-          enum: [none, credential]
-          description: M1 只实现 `none` 与 `credential`；后者必须带 `credential_id`
+          enum: [none, credential, bearer]
+          description: |
+            `none` 不注入；`credential` 按凭据项的 `key` 注入请求头；`bearer` 取凭据首条
+            header 密钥值发 `Authorization: Bearer <值>`（已带前缀不重复）。`credential` / `bearer`
+            必须带 `credential_id`
         credential_id:
           type: integer
           format: uint
@@ -8950,7 +8953,7 @@ components:
           type: string
         auth_mode:
           type: string
-          enum: [none, credential]
+          enum: [none, credential, bearer]
           default: none
         credential_id:
           type: integer
@@ -9013,7 +9016,7 @@ components:
             $ref: '#/components/schemas/MCPToolPreview'
         error_kind:
           type: string
-          description: 失败归类（如 `timeout` / `unauthorized` / `unreachable`）；成功为空串
+          description: 失败归类（如 `timeout` / `unauthorized` / `unreachable`）；上游 HTTP 401/403 归为 `unauthorized`，成功为空串
         message:
           type: string
           description: 不回显原始上游错误链（可能含 URL 与凭据明文）

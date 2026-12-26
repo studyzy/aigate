@@ -3982,8 +3982,8 @@ JSON 对象。凭据类头一律不入库。
 | `description` | string | 描述。 |
 | `transport` | string | `http`（Streamable HTTP）或 `sse`；默认 `http`。 |
 | `url` | string | 上游 MCP 服务器地址。 |
-| `auth_mode` | string | `none`（默认）或 `credential`；M1 只支持这两种。 |
-| `credential_id` | integer | `auth_mode=credential` 时必填且 `> 0`，其它模式必须为 `0`。响应只回 ID，绝不回显凭据明文。 |
+| `auth_mode` | string | `none`（默认）、`credential` 或 `bearer`。`credential` 按凭据项的 `key` 注入请求头；`bearer` 取凭据首条 header 密钥值发 `Authorization: Bearer <值>`（已带 `Bearer ` 前缀时不重复）。 |
+| `credential_id` | integer | `auth_mode=credential` 或 `bearer` 时必填且 `> 0`，其它模式必须为 `0`。响应只回 ID，绝不回显凭据明文。 |
 | `custom_headers` | object | 自定义头的 JSON 对象；value 必须是字符串，且禁止设置 `Authorization` / `x-api-key`；空对象为 `{}`。 |
 | `tool_allowlist` / `tool_denylist` | array | 服务器级工具白/黑名单，黑名单优先；空数组 = 不启用该名单。 |
 | `timeout_seconds` | integer | 单次 RPC 的 context 超时（秒，默认 60）；不设 client 级超时，SSE 长连接不会被截断。 |
@@ -3998,7 +3998,7 @@ JSON 对象。凭据类头一律不入库。
 `400 custom headers must not set credential header "<key>"`。名称或前缀重复报
 `409 mcp server name or prefix already exists`。路径 `id` 非法报 `400 invalid mcp server id`。
 非法 `transport` 或 `auth_mode` 报 `400 transport must be "http" or "sse"` 或
-`400 auth mode must be "none" or "credential"`。
+`400 auth mode must be "none", "credential" or "bearer"`。
 
 创建、局部更新与「未保存表单探测」共用一份入参对象（字段同上，除 `id` / `prefix` /
 `created_at` / `updated_at` 外全部可选）：创建时未传字段按列默认值补齐，更新时只改出现的字段，
@@ -4027,6 +4027,8 @@ JSON 对象。凭据类头一律不入库。
 | `tools_preview` | array | `[{name, description}]`，最多 10 项；失败时为 `[]`。 |
 | `error_kind` | string | 失败归类（如 `timeout` / `unauthorized` / `unreachable`）；成功为 `""`。 |
 | `message` | string | 失败提示；不回显原始上游错误链（可能含 URL 与凭据明文）。 |
+
+上游返回 HTTP 401/403 时 `error_kind` 为 `unauthorized`，`message` 为 `upstream rejected credential`。
 
 `GET /admin/mcp/servers/{id}/tools` 响应 `200 OK`，含被服务器级白/黑名单过滤掉的工具：
 

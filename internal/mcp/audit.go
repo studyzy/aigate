@@ -190,7 +190,7 @@ func connectErrorKind(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return ErrorKindUpstreamTimeout
-	case errors.Is(err, errUpstreamCredential):
+	case errors.Is(err, errUpstreamCredential), errors.Is(err, errUpstreamUnauthorized):
 		return ErrorKindUpstreamError
 	default:
 		return ErrorKindUpstreamUnreachable

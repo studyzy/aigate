@@ -4299,8 +4299,8 @@ Server object:
 | `description` | string | Description. |
 | `transport` | string | `http` (Streamable HTTP) or `sse`; defaults to `http`. |
 | `url` | string | Upstream MCP server URL. |
-| `auth_mode` | string | `none` (default) or `credential`; M1 supports only these two. |
-| `credential_id` | integer | Required and `> 0` with `auth_mode=credential`, otherwise must be `0`. Responses return only the ID, never the credential plaintext. |
+| `auth_mode` | string | `none` (default), `credential` or `bearer`. `credential` injects each secret item's `key` as the header name; `bearer` takes the credential's first header secret value and sends `Authorization: Bearer <value>` (an existing `Bearer ` prefix is not duplicated). |
+| `credential_id` | integer | Required and `> 0` with `auth_mode=credential` or `bearer`, otherwise must be `0`. Responses return only the ID, never the credential plaintext. |
 | `custom_headers` | object | JSON object of custom headers; values must be strings and `Authorization` / `x-api-key` are forbidden; empty object as `{}`. |
 | `tool_allowlist` / `tool_denylist` | array | Server-level allow/deny lists; the deny list wins. An empty array disables that list. |
 | `timeout_seconds` | integer | Per-RPC context timeout in seconds (default 60); no client-level timeout, so SSE long-lived connections are not cut short. |
@@ -4316,7 +4316,7 @@ or `400 prefix "<name>" is a reserved route word`. A non-string `custom_headers`
 `400 custom headers must not set credential header "<key>"`. Duplicate name/prefix yields
 `409 mcp server name or prefix already exists`. An invalid path id yields
 `400 invalid mcp server id`. An invalid `transport` or `auth_mode` yields
-`400 transport must be "http" or "sse"` or `400 auth mode must be "none" or "credential"`.
+`400 transport must be "http" or "sse"` or `400 auth mode must be "none", "credential" or "bearer"`.
 
 Create, partial update and "probe an unsaved form" share one input object (all fields above
 except `id` / `prefix` / `created_at` / `updated_at` are optional): creation fills omitted
@@ -4349,6 +4349,9 @@ connectivity probe: **always 200**, with success/failure in `ok`; only "server n
 | `tools_preview` | array | `[{name, description}]`, at most 10 entries; `[]` on failure. |
 | `error_kind` | string | Failure classification (e.g. `timeout` / `unauthorized` / `unreachable`); `""` on success. |
 | `message` | string | Failure hint; the raw upstream error chain (which may contain URLs and credential plaintext) is never echoed. |
+
+HTTP 401/403 from the upstream yields `error_kind=unauthorized` with
+`message=upstream rejected credential`.
 
 `GET /admin/mcp/servers/{id}/tools` responds `200 OK`, including tools filtered out by the
 server-level allow/deny lists:

@@ -1066,6 +1066,7 @@ export const en = {
   "mcp.authMode": "Auth mode",
   "mcp.credential": "Credential",
   "mcp.authNone": "None",
+  "mcp.authBearer": "Bearer token",
   "mcp.selectCredential": "Select a credential",
   "mcp.customHeaders": "Custom headers",
   "mcp.headerKey": "Header",

@@ -57,7 +57,7 @@ function parseToolList(raw: string): string[] {
   return raw.split(/[,\n]/).map((v) => v.trim()).filter(Boolean);
 }
 
-/** 表单转管理面入参：凭据只在 credential 模式下提交，避免服务端拒绝残留的 credential_id。 */
+/** 表单转管理面入参：凭据只在需要鉴权的模式下提交，避免服务端拒绝残留的 credential_id。 */
 function toInput(form: Form, drafts: ToolDrafts): MCPServerInput {
   const custom_headers: Record<string, string> = {};
   form.headers.forEach((row) => {
@@ -71,7 +71,7 @@ function toInput(form: Form, drafts: ToolDrafts): MCPServerInput {
     transport: form.transport,
     url: form.url.trim(),
     auth_mode: form.auth_mode,
-    credential_id: form.auth_mode === "credential" ? form.credential_id : 0,
+    credential_id: form.auth_mode === "none" ? 0 : form.credential_id,
     custom_headers,
     tool_allowlist: parseToolList(drafts.tool_allowlist),
     tool_denylist: parseToolList(drafts.tool_denylist),
@@ -199,10 +199,11 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
             onChange={(e) => set("auth_mode", e.target.value)}
           >
             <option value="none">{t("mcp.authNone")}</option>
+            <option value="bearer">{t("mcp.authBearer")}</option>
             <option value="credential">{t("mcp.credential")}</option>
           </Select>
         </Field>
-        {form.auth_mode === "credential" ? (
+        {form.auth_mode !== "none" ? (
           <Field label={t("mcp.credential")}>
             <Select value={form.credential_id} onChange={(e) => set("credential_id", Number(e.target.value))}>
               <option value={0}>{t("mcp.selectCredential")}</option>

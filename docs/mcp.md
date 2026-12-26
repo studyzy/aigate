@@ -39,7 +39,7 @@ and a single `tools/list` is capped at 2000 tools (truncated and marked in
    `{"enabled": true}` without authentication — a boolean only, never a catalog or grant
    information.
 3. **Register upstream servers**: `POST /admin/mcp/servers`, creating a credential first if
-   `auth_mode=credential` is needed. `POST /admin/mcp/servers/test` probes an unsaved form and
+   `auth_mode=credential` or `auth_mode=bearer` is needed. `POST /admin/mcp/servers/test` probes an unsaved form and
    `POST /admin/mcp/servers/{id}/test` a saved server;
    `GET /admin/mcp/servers/{id}/tools` returns the full catalog (including filtered-out tools,
    each marked `allowed`). Every write reloads the registry and invalidates the catalog cache
@@ -104,9 +104,14 @@ and re-reads per-key `allowed_tools`. Message-return POSTs to `/mcp/sse` do **no
   server-level `tool_allowlist` → per-key `allowed_tools`. No lower layer can bypass a higher
   one. `tools/list` shows only the final visible tools; `tools/call` with an ungranted tool name
   returns JSON-RPC `-32602`.
-- Upstream credentials are injected by `auth_mode`: `none` injects nothing, `credential`
-  references the credential vault and resolves it at call time (a disabled credential makes the
-  call return `-32603` with no fallback to other credentials). `custom_headers` accepts string
+- Upstream credentials are injected by `auth_mode`: `none` injects nothing; `credential`
+  references the credential vault and injects each secret item's `key` as the header name;
+  `bearer` also references the credential vault, but takes the first non-empty header secret
+  value and sends `Authorization: Bearer <value>` (an existing `Bearer ` prefix is kept as is and
+  the secret item's `key` name is ignored). Credentials resolve at call time (a disabled
+  credential makes the call return `-32603` with no fallback to other credentials). An upstream
+  HTTP 401/403 is classified as `unauthorized` for probes, returns `-32603 upstream rejected credential`
+  for tool calls, and records `upstream_error` for connection-time audit failures. `custom_headers` accepts string
   values only and forbids `Authorization` / `x-api-key`; cross-host redirects strip credential
   headers, and outbound traffic uses the SSRF policy in [deploy.md](deploy.md) (the always-denied
   set, including cloud metadata addresses, is blocked in every configuration).
@@ -239,10 +244,12 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/7 \
 `POST /admin/mcp/servers/test` and `POST /admin/mcp/servers/{id}/test` always return 200 with
 `ok` (`{ok, latency_ms, server_name, server_version, tool_count, tools_preview, error_kind,
 message}`); failures never echo the raw upstream error chain.
+HTTP 401/403 from the upstream yields `error_kind=unauthorized` and
+`message=upstream rejected credential`.
 
 ## Known limits (later milestones)
 
-- M1 only has `auth_mode=none` / `credential`; upstream OAuth (including RFC 9728 downstream
+- Supported modes are `auth_mode=none` / `credential` / `bearer`; upstream OAuth (including RFC 9728 downstream
   discovery) and `passthrough` belong to M3, and `/.well-known/oauth-protected-resource` is not
   registered yet.
 - Toolsets, `/mcp-rest/*`, virtual tools, per-call pricing and request-log plugin coverage of

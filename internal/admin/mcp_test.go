@@ -113,6 +113,28 @@ func startMCPUpstream(t *testing.T, names ...string) string {
 	return srv.URL
 }
 
+// startAuthorizedMCPUpstream 起一台要求固定 Authorization 头的真实 MCP 上游。
+func startAuthorizedMCPUpstream(t *testing.T, wantAuthorization string) string {
+	t.Helper()
+	provider.SetAllowPrivateUpstreams(true)
+	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
+	s := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "bearer-mock-upstream", Version: "v1.2.3"}, nil)
+	mcpsdk.AddTool(s, &mcpsdk.Tool{Name: "echo", Description: "desc-echo"},
+		func(_ context.Context, _ *mcpsdk.CallToolRequest, _ struct{}) (*mcpsdk.CallToolResult, any, error) {
+			return &mcpsdk.CallToolResult{}, nil, nil
+		})
+	handler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return s }, nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != wantAuthorization {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
 // createMCPServer 经管理面创建 MCP 服务器并断言 201。
 func createMCPServer(t *testing.T, f mcpFixture, body map[string]any) mcpServerResp {
 	t.Helper()
@@ -203,6 +225,11 @@ func TestMCPServerValidation(t *testing.T) {
 			want: "credential id is required when auth mode is credential",
 		},
 		{
+			name: "bearer mode without id",
+			body: map[string]any{"name": "git", "auth_mode": "bearer", "url": "http://127.0.0.1:1/mcp"},
+			want: "credential id is required when auth mode is bearer",
+		},
+		{
 			name: "empty name",
 			body: map[string]any{"url": "http://127.0.0.1:1/mcp"},
 			want: "mcp server name is required",
@@ -210,7 +237,7 @@ func TestMCPServerValidation(t *testing.T) {
 		{
 			name: "invalid auth mode",
 			body: map[string]any{"name": "git", "auth_mode": "oauth2_user", "url": "http://127.0.0.1:1/mcp"},
-			want: `auth mode must be "none" or "credential"`,
+			want: `auth mode must be "none", "credential" or "bearer"`,
 		},
 		{
 			name: "invalid transport",
@@ -247,7 +274,7 @@ func TestMCPServerUpdateRejectsInvalidEnum(t *testing.T) {
 		body map[string]any
 		want string
 	}{
-		{"invalid auth mode", map[string]any{"auth_mode": "oauth2_user"}, `auth mode must be "none" or "credential"`},
+		{"invalid auth mode", map[string]any{"auth_mode": "oauth2_user"}, `auth mode must be "none", "credential" or "bearer"`},
 		{"invalid transport", map[string]any{"transport": "stdio"}, `transport must be "http" or "sse"`},
 	}
 	for _, tc := range cases {
@@ -312,6 +339,47 @@ func TestMCPServerTestConnection(t *testing.T) {
 	assertStatus(t, status, http.StatusNotFound, raw)
 	status, raw = doRequest(t, f.srv, http.MethodPost, "/admin/mcp/servers/nope/test", f.token, nil)
 	assertStatus(t, status, http.StatusBadRequest, raw)
+}
+
+// TestMCPServerBearerModeProbe 断言 bearer 模式从现有凭据的普通 API Key 值补上 Bearer 前缀，
+// 用凭据项的 key 名不参与请求头的规则完成探测。
+func TestMCPServerBearerModeProbe(t *testing.T) {
+	url := startAuthorizedMCPUpstream(t, "Bearer ghp_token")
+	f := newMCPFixture(t)
+	cred := createCredential(t, f.srv, f.token, "github-studyzy",
+		[]map[string]any{headerSecret("api_key", "ghp_token")}, nil)
+	created := createMCPServer(t, f, map[string]any{
+		"name": "github", "url": url, "auth_mode": "bearer", "credential_id": cred.ID,
+	})
+	if created.AuthMode != "bearer" || created.CredentialID != cred.ID {
+		t.Fatalf("created = %+v, want bearer with credential %d", created, cred.ID)
+	}
+	status, raw := doRequest(t, f.srv, http.MethodPost,
+		"/admin/mcp/servers/"+itoa(created.ID)+"/test", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	probe := mustDecode[mcpConnectionTestResp](t, raw)
+	if !probe.OK || probe.ToolCount != 1 {
+		t.Fatalf("bearer probe = %+v, want ok=true tool_count=1", probe)
+	}
+}
+
+// TestMCPServerProbeUnauthorizedClassification 断言上游 401 显示为明确鉴权失败，不显示 unreachable。
+func TestMCPServerProbeUnauthorizedClassification(t *testing.T) {
+	provider.SetAllowPrivateUpstreams(true)
+	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "missing required Authorization header", http.StatusUnauthorized)
+	}))
+	defer up.Close()
+	f := newMCPFixture(t)
+	status, raw := doRequest(t, f.srv, http.MethodPost, "/admin/mcp/servers/test", f.token, map[string]any{
+		"name": "needs-auth", "transport": "http", "url": up.URL,
+	})
+	assertStatus(t, status, http.StatusOK, raw)
+	probe := mustDecode[mcpConnectionTestResp](t, raw)
+	if probe.OK || probe.ErrorKind != "unauthorized" || probe.Message != "upstream rejected credential" {
+		t.Fatalf("unauthorized probe = %+v, want ok=false error_kind=unauthorized message=upstream rejected credential", probe)
+	}
 }
 
 // TestMCPServerToolsCatalog 断言完整目录（含被过滤掉的）并标 allowed。

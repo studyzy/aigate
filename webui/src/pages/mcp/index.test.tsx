@@ -203,6 +203,26 @@ describe("MCPPage", () => {
     expect(await screen.findByText(/Connected in 12 ms/)).toBeTruthy();
   });
 
+  it("submits auth_mode bearer with a credential from the vault", async () => {
+    renderPage(MCPPage);
+
+    fireEvent.click(screen.getByRole("button", { name: "New MCP server" }));
+    const drawer = await screen.findByRole("dialog", { name: "New MCP server" });
+    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "github" } });
+    fireEvent.change(within(drawer).getByLabelText("URL"), { target: { value: "https://api.githubcopilot.com/mcp/" } });
+    fireEvent.change(within(drawer).getByLabelText("Auth mode"), { target: { value: "bearer" } });
+    const credential = await within(drawer).findByLabelText("Credential");
+    fireEvent.change(credential, { target: { value: "7" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/mcp/servers" && init?.method === "POST");
+      const body = JSON.parse(String(call?.[1]?.body)) as { auth_mode: string; credential_id: number };
+      expect(body.auth_mode).toBe("bearer");
+      expect(body.credential_id).toBe(7);
+    });
+  });
+
   it("tests a saved server through /admin/mcp/servers/{id}/test", async () => {
     renderPage(MCPPage);
 

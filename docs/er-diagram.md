@@ -478,7 +478,7 @@ erDiagram
         varchar description "描述"
         varchar transport "传输方式(http/sse)"
         varchar url "服务地址"
-        varchar auth_mode "鉴权方式"
+        varchar auth_mode "鉴权方式(none/credential/bearer)"
         bigint credential_id "凭据ID"
         text custom_headers "自定义请求头(JSON)"
         text tool_allowlist "工具白名单(JSON)"

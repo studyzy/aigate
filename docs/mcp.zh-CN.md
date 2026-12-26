@@ -31,7 +31,7 @@ MCP 网关**始终启用**（不是插件链）。没有登记任何上游 MCP �
 2. **核对路由**：网关启动后 `GET /mcp/enabled` 免鉴权返回 `{"enabled": true}`，只回布尔开关、
    不含目录或授权信息。
 3. **登记上游服务器**：`POST /admin/mcp/servers`，必要时先建凭据再用
-   `auth_mode=credential`。可用 `POST /admin/mcp/servers/test` 在未保存前探测连通性，
+   `auth_mode=credential` 或 `auth_mode=bearer`。可用 `POST /admin/mcp/servers/test` 在未保存前探测连通性，
    或 `POST /admin/mcp/servers/{id}/test` 探测已保存服务器；`GET /admin/mcp/servers/{id}/tools`
    看完整工具目录（含被过滤掉的，逐项标 `allowed`）。写操作会立刻重载注册表并失效目录缓存；
    注册表还会每 30 秒从数据库收敛一次（内容未变化时不重建快照）。
@@ -85,8 +85,12 @@ handler ctx 派生自该 GET），之后每个请求只把该冻结集合与密�
 - 三层工具收窄依次生效：服务器级 `tool_denylist`（优先）→ 服务器级 `tool_allowlist` →
   密钥级 `allowed_tools`。任何一层都不能被下层绕过；`tools/list` 只列最终可见的工具，
   `tools/call` 传未授权工具名返回 JSON-RPC `-32602`。
-- 上游凭据由 `auth_mode` 注入：`none` 不注入，`credential` 引用凭据保险柜里的凭据，
-  按调用实时解析（停用后调用返回 `-32603` 且不回落到其它凭据）。`custom_headers` 只接受
+- 上游凭据由 `auth_mode` 注入：`none` 不注入；`credential` 引用凭据保险柜里的凭据，
+  按凭据项的 `key` 注入请求头；`bearer` 同样引用凭据保险柜，但取首条 header 位置的非空
+  密钥值发 `Authorization: Bearer <值>`（已带 `Bearer ` 前缀则原样使用，不依赖凭据项的
+  `key` 名）。凭据按调用实时解析（停用后调用返回 `-32603` 且不回落到其它凭据）。上游返回
+  HTTP 401/403 时，探测归为 `unauthorized`，工具调用返回 `-32603 upstream rejected credential`，
+  审计连接期错误记 `upstream_error`。`custom_headers` 只接受
   字符串 value，禁止设置 `Authorization` / `x-api-key`；跨主机重定向会剥掉凭据头，
   出站链路沿用 [deploy.zh-CN.md](deploy.zh-CN.md) 的 SSRF 策略（云元数据地址等永久拒绝集
   在任何配置下都拦截）。
@@ -209,10 +213,11 @@ curl -X PUT http://127.0.0.1:8080/admin/keys/7 \
 `POST /admin/mcp/servers/test` 与 `POST /admin/mcp/servers/{id}/test` 一律 200 + `ok`
 响应（`{ok, latency_ms, server_name, server_version, tool_count, tools_preview,
 error_kind, message}`），失败不回显原始上游错误链。
+上游返回 HTTP 401/403 时 `error_kind=unauthorized`、`message=upstream rejected credential`。
 
 ## 已知限制（后续里程碑）
 
-- M1 只有 `auth_mode=none` / `credential`；上游 OAuth（含 RFC 9728 下游发现）、
+- 目前支持 `auth_mode=none` / `credential` / `bearer`；上游 OAuth（含 RFC 9728 下游发现）、
   `passthrough` 属 M3，`/.well-known/oauth-protected-resource` 尚未注册。
 - toolset、`/mcp-rest/*`、虚拟工具、按次计价与请求日志插件覆盖 MCP 路径属 M2；
   `/v1/responses` / `/v1/chat/completions` 的内嵌工具循环与护栏属 M4。

@@ -69,6 +69,13 @@ must switch to the service-model fields.
 
 ### Added
 
+- **MCP upstream Bearer authentication.** MCP servers accept `auth_mode=bearer`: it resolves the
+  first header secret from the referenced credential and sends `Authorization: Bearer <value>`
+  (an existing `Bearer ` prefix is kept, and the secret item's `key` name is ignored), so a
+  credential created from the WebUI API Key form works directly with GitHub Copilot and other
+  Bearer-only upstreams. `credential` remains for custom header names. The WebUI MCP server form
+  adds the "Bearer token" auth mode. Upstream HTTP 401/403 responses are now classified as
+  `unauthorized` with the message `upstream rejected credential` instead of `unreachable`.
 - **Monthly quota increase requests.** Users and project administrators can request an extra
   amount for the current month's monthly quota; the new `quota_requests` table stores requests
   targeting a user or project row with the submitted unit, amount, reason, business month and
