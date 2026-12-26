@@ -16,6 +16,8 @@ package agentgw
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -32,6 +34,10 @@ import (
 // registryRefreshInterval 是回归注册表周期重载间隔：多副本下写操作只发生在写副本，
 // 其它副本依靠周期刷新收敛到数据库最新状态。
 const registryRefreshInterval = 30 * time.Second
+
+// cardCacheControl 是卡片端点的缓存策略：卡片需鉴权，故用 private 禁止共享缓存，
+// max-age 与手动刷新卡片快照的节奏相称（A2A 1.0 §8.6.1）。
+const cardCacheControl = "private, max-age=300"
 
 // agentRegistry 持有启用 Agent 的只读快照；Reload 整体替换，读路径由 RWMutex 保护。
 type agentRegistry struct {
@@ -229,7 +235,7 @@ func (g *Gateway) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 
 // serveCard 鉴权后返回改写后的 Agent 卡片：接口指向网关、认证换成网关密钥。
 func (g *Gateway) serveCard(w http.ResponseWriter, r *http.Request, name string) {
-	agent, _, ok := g.authorize(w, r, name)
+	agent, _, ok := g.authorize(w, r, name, false)
 	if !ok {
 		return
 	}
@@ -237,6 +243,14 @@ func (g *Gateway) serveCard(w http.ResponseWriter, r *http.Request, name string)
 	if err != nil {
 		slog.Error("改写 Agent 卡片失败", "agent", agent.Name, "error", err)
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
+		return
+	}
+	sum := sha256.Sum256(card)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", cardCacheControl)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

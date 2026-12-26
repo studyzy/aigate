@@ -9103,7 +9103,7 @@ components:
           description: 从卡片选定的上游 JSON-RPC 接口地址，由最近一次发现/刷新算出
         protocol_version:
           type: string
-          description: 卡片声明的 A2A 协议版本（最近一次发现/刷新算出）
+          description: 对外声明的 A2A 协议版本（最近一次发现/刷新算出，规范化为 Major.Minor），决定下游卡片形状与版本协商
         card:
           type: object
           description: 上游卡片原始快照（JSON 对象）

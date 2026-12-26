@@ -46,6 +46,12 @@ const (
 	rpcErrParse          = -32700
 	rpcErrInvalidRequest = -32600
 	rpcErrInternal       = -32603
+	// rpcErrGatewayRejected 是网关在转发前拒绝请求时使用的自定义码。
+	// A2A 0.3 §8.2 / 1.0 §9.5 把 -32000~-32099 留给实现自定义并要求文档化；
+	// 1.0 §5.4 已占用到 -32009，故取 -32010，含义见 docs/API*.md 的 A2A 章节。
+	rpcErrGatewayRejected = -32010
+	// rpcErrVersionNotSupported 对应 A2A 1.0 §5.4 的 VersionNotSupportedError。
+	rpcErrVersionNotSupported = -32009
 )
 
 // rpcErrorResponse 是网关自行生成的 JSON-RPC 错误响应。
@@ -63,7 +69,7 @@ type rpcErrorDetail struct {
 
 // handleAgentRPC 处理 POST /a2a/{name}：鉴权后原样转发 JSON-RPC 请求到上游。
 func (g *Gateway) handleAgentRPC(w http.ResponseWriter, r *http.Request) {
-	agent, key, ok := g.authorize(w, r, r.PathValue("name"))
+	agent, key, ok := g.authorize(w, r, r.PathValue("name"), true)
 	if !ok {
 		return
 	}
@@ -122,6 +128,23 @@ func (g *Gateway) handleAgentRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A2A 1.0 §3.6.2：空 A2A-Version 按 0.3 解释；接口不支持的版本
+	// MUST 返回 VersionNotSupportedError（§5.4 映射为 HTTP 400 / -32009）。
+	declaredVersion := majorMinor(agent.ProtocolVersion)
+	if declaredVersion == "" {
+		declaredVersion = defaultProtocolVersion
+	}
+	requestedVersion := r.Header.Get("A2A-Version")
+	if requestedVersion == "" {
+		requestedVersion = defaultProtocolVersion
+	}
+	if majorMinor(requestedVersion) != declaredVersion {
+		audit.StatusCode = http.StatusBadRequest
+		audit.ErrorKind = ErrorKindInvalidRequest
+		writeRPCError(w, http.StatusBadRequest, id, rpcErrVersionNotSupported, "version not supported")
+		return
+	}
+
 	timeout := time.Duration(agent.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = defaultRPCTimeout
@@ -155,9 +178,17 @@ func (g *Gateway) handleAgentRPC(w http.ResponseWriter, r *http.Request) {
 	if accept := r.Header.Get("Accept"); accept != "" {
 		upReq.Header.Set("Accept", accept)
 	}
-	if version := r.Header.Get("A2A-Version"); version != "" {
-		upReq.Header.Set("A2A-Version", version)
+	// A2A 1.0 §9.2：service parameters MUST 以 HTTP 头传输，整组透传而不只透传版本。
+	for key, values := range r.Header {
+		if !strings.HasPrefix(strings.ToLower(key), "a2a-") {
+			continue
+		}
+		for _, value := range values {
+			upReq.Header.Add(key, value)
+		}
 	}
+	// 规范化为 Major.Minor 后显式转发，空头按 0.3 补齐，patch 段不参与协商。
+	upReq.Header.Set("A2A-Version", declaredVersion)
 	if err := g.applyAgentCredential(upReq, agent); err != nil {
 		slog.Error("Agent 上游凭据注入失败", "agent", agent.Name, "error", err)
 		audit.StatusCode = http.StatusBadGateway
