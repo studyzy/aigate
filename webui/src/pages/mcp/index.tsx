@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import type { MCPConnectionTest, MCPServer, MCPTool } from "@/api/types";
 import { useToast } from "@/components/ui/Toast";
@@ -59,7 +60,15 @@ export function MCPPage() {
   });
 
   const columns: Column<MCPServer>[] = [
-    { key: "name", header: t("mcp.name"), render: (s) => <span className="font-medium">{s.name}</span> },
+    {
+      key: "name",
+      header: t("mcp.name"),
+      render: (s) => (
+        <Link className="font-medium text-blue-600 hover:underline dark:text-blue-300" to={`/mcp/${s.id}`}>
+          {s.name}
+        </Link>
+      ),
+    },
     { key: "alias", header: t("mcp.alias"), render: (s) => s.alias || "—" },
     { key: "transport", header: t("mcp.transport"), render: (s) => <Badge>{s.transport}</Badge> },
     { key: "url", header: t("mcp.url"), render: (s) => <span className="font-mono text-xs">{s.url}</span> },

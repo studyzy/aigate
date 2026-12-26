@@ -157,6 +157,12 @@ describe("MCPPage", () => {
     expect(catalogPaths.every((path) => vi.mocked(api).mock.calls.some(([called]) => called === path))).toBe(true);
   });
 
+  it("links each MCP server name to its summary page", async () => {
+    renderPage(MCPPage);
+    const link = await screen.findByRole("link", { name: "github" });
+    expect(link.getAttribute("href")).toBe("/mcp/1");
+  });
+
   it("shows the downstream MCP endpoint URL agents should connect to", async () => {
     renderPage(MCPPage);
 

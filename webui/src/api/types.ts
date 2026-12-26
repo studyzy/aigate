@@ -1214,6 +1214,73 @@ export interface MCPConnectionTest {
   message: string;
 }
 
+/** MCP 服务器 Summary 页的完整响应；只有 health 可能为 null（从未探测）。 */
+export interface MCPServerSummary {
+  health: MCPProbeHealth | null;
+  calls: MCPCallSummary;
+  authorizations: MCPKeyAuthorization[];
+}
+
+/** 最近一次探测的健康缓存结果；失败时 error_kind 非空且 tool_count 为 0。 */
+export interface MCPProbeHealth {
+  probed_at: string;
+  ok: boolean;
+  latency_ms: number;
+  tool_count: number;
+  error_kind: string;
+}
+
+/** 区间内的调用汇总；失败率由前端按 error_calls / total_calls 计算。 */
+export interface MCPCallSummary {
+  total_calls: number;
+  error_calls: number;
+  avg_latency_ms: number;
+  by_tool: MCPToolCallStat[];
+  by_error_kind: MCPErrorKindStat[];
+  recent_failures: MCPRecentFailure[];
+}
+
+/** 按工具分组的调用统计；早期失败可能没有工具名（空串）。 */
+export interface MCPToolCallStat {
+  tool_name: string;
+  calls: number;
+  errors: number;
+  avg_latency_ms: number;
+}
+
+/** 按错误类型分组的失败统计；error_kind 为空串表示上游工具返回错误。 */
+export interface MCPErrorKindStat {
+  error_kind: string;
+  calls: number;
+}
+
+/** 最近失败明细；密钥/所有者名称缺失时为空串，由前端回退显示 #id。 */
+export interface MCPRecentFailure {
+  created_at: string;
+  tool_name: string;
+  namespaced_tool_name: string;
+  error_kind: string;
+  api_key_id: ID;
+  api_key_name: string;
+  user_id: ID;
+  user_name: string;
+  user_type: string;
+  latency_ms: number;
+  request_id: string;
+}
+
+/** 当前有效的一条密钥授权及其所有者。 */
+export interface MCPKeyAuthorization {
+  api_key_id: ID;
+  api_key_name: string;
+  api_key_prefix: string;
+  api_key_enabled: boolean;
+  user_id: ID;
+  user_name: string;
+  user_type: string;
+  allowed_tools: string[];
+}
+
 /** 密钥级 MCP 授权；allowed_tools 为空数组表示该服务器的全部工具。 */
 export interface KeyMCPServerGrant {
   server_id: ID;
