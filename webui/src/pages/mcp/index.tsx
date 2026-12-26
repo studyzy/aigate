@@ -22,6 +22,7 @@ export function MCPPage() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<MCPServer | null>(null);
   const [deleting, setDeleting] = useState<MCPServer | null>(null);
+  const mcpClientURL = window.location.origin + "/mcp";
 
   const list = useQuery({
     queryKey: ["mcp-servers"],
@@ -101,6 +102,13 @@ export function MCPPage() {
   return (
     <section>
       <PageHeader title={t("mcp.title")} actions={<Button onClick={() => setCreating(true)}>{t("mcp.new")}</Button>} />
+      <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-line bg-surface-muted/40 px-3 py-2 text-xs text-slate-600">
+        <span className="font-medium text-slate-700">{t("mcp.clientEndpoint")}</span>
+        <code data-testid="mcp-client-url" className="rounded bg-surface px-1.5 py-0.5 font-mono text-slate-900">
+          {mcpClientURL}
+        </code>
+        <span>{t("mcp.clientEndpointHint")}</span>
+      </div>
       {list.isError ? (
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (

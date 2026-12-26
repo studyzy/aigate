@@ -1053,6 +1053,8 @@ export const zhCN: Record<MessageKey, string> = {
   "settings.testEmailSent": "测试邮件已发送",
   "settings.testEmailFailed": "测试邮件发送失败",
   "mcp.title": "MCP 服务器",
+  "mcp.clientEndpoint": "Agent 接入地址",
+  "mcp.clientEndpointHint": "使用已授权的 sk-ag- 密钥（x-api-key 或 Authorization: Bearer）；单服务器地址在 /mcp/ 后加服务器名",
   "mcp.new": "新建 MCP 服务器",
   "mcp.edit": "编辑 MCP 服务器",
   "mcp.emptyTitle": "还没有 MCP 服务器",

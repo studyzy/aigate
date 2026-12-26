@@ -1053,6 +1053,8 @@ export const en = {
   "settings.testEmailSent": "Test email sent",
   "settings.testEmailFailed": "Test email failed",
   "mcp.title": "MCP servers",
+  "mcp.clientEndpoint": "Agent MCP URL",
+  "mcp.clientEndpointHint": "Use a granted sk-ag- key via x-api-key or Authorization: Bearer; single server: /mcp/<name>",
   "mcp.new": "New MCP server",
   "mcp.edit": "Edit MCP server",
   "mcp.emptyTitle": "No MCP servers yet",

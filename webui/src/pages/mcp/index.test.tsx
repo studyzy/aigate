@@ -157,6 +157,14 @@ describe("MCPPage", () => {
     expect(catalogPaths.every((path) => vi.mocked(api).mock.calls.some(([called]) => called === path))).toBe(true);
   });
 
+  it("shows the downstream MCP endpoint URL agents should connect to", async () => {
+    renderPage(MCPPage);
+
+    expect(await screen.findByText("Agent MCP URL")).toBeTruthy();
+    const endpoint = screen.getByTestId("mcp-client-url");
+    expect(endpoint.textContent).toBe(`${window.location.origin}/mcp`);
+  });
+
   it("toggles the enabled state with a PUT", async () => {
     renderPage(MCPPage);
 

@@ -69,6 +69,9 @@ must switch to the service-model fields.
 
 ### Added
 
+- **MCP page shows the downstream endpoint.** The MCP servers page displays the Agent connection
+  URL (`<current origin>/mcp`) together with the `x-api-key` / Bearer key hint and the
+  `/mcp/<name>` single-server form.
 - **MCP upstream Bearer authentication.** MCP servers accept `auth_mode=bearer`: it resolves the
   first header secret from the referenced credential and sends `Authorization: Bearer <value>`
   (an existing `Bearer ` prefix is kept, and the secret item's `key` name is ignored), so a
