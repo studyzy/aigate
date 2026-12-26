@@ -791,7 +791,7 @@ export const en = {
   "project.summary.source.entity": "Project rules",
   "project.summary.policyUnlimitedHint": "No periodic quota is applied at the project level.",
   "settings.title": "Settings",
-  "settings.defaultQuota": "Default key quota rules",
+  "settings.defaultQuota": "Default user budget",
   "settings.globalQuota": "Global quota rules",
   "settings.scope": "Global quota scope",
   "settings.scope.site": "Whole site",
