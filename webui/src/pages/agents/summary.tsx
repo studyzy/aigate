@@ -176,7 +176,8 @@ export function AgentSummaryPage(): JSX.Element {
   const summaryQuery = useQuery({
     queryKey: ["agent-summary", id, appliedStart, appliedEnd],
     queryFn: () => api<AgentSummary>(basePath + "/summary?" + summaryParams.toString()),
-    enabled: id !== null,
+    // 详情加载成功后才请求汇总：详情 404 表示 Agent 不存在，不请求汇总。
+    enabled: Boolean(detailQuery.data),
   });
 
   const probe = useApiMutation<AgentResponse, number>(

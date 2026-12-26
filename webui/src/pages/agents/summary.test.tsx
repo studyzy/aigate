@@ -663,6 +663,7 @@ describe("AgentSummaryPage", () => {
     expect(screen.queryByTestId("agent-health-section")).toBeNull();
     expect(screen.queryByTestId("agent-calls-section")).toBeNull();
     expect(screen.queryByTestId("agent-auth-section")).toBeNull();
+    expect(summaryPaths()).toHaveLength(0);
   });
 
   it.each(["/agents/abc", "/agents/0"])(
