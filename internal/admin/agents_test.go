@@ -135,7 +135,7 @@ func assertNoProbeFields(t *testing.T, body []byte) {
 	if err := json.Unmarshal(body, &doc); err != nil {
 		t.Fatalf("decode agent response: %v, body: %s", err, body)
 	}
-	for _, key := range []string{"last_probe_at", "last_probe_ok", "last_probe_error_kind", "health"} {
+	for _, key := range []string{"last_probe_at", "last_probe_ok", "last_probe_latency_ms", "last_probe_skill_count", "last_probe_error_kind", "health"} {
 		if _, ok := doc[key]; ok {
 			t.Fatalf("agent response must not expose probe field %q: %s", key, body)
 		}
@@ -207,7 +207,7 @@ func assertNoProbeFieldsInList(t *testing.T, body []byte) {
 		if !ok {
 			t.Fatalf("agents[%d] = %#v, want object", i, item)
 		}
-		for _, key := range []string{"last_probe_at", "last_probe_ok", "last_probe_error_kind", "health"} {
+		for _, key := range []string{"last_probe_at", "last_probe_ok", "last_probe_latency_ms", "last_probe_skill_count", "last_probe_error_kind", "health"} {
 			if _, exists := agent[key]; exists {
 				t.Errorf("agents[%d] must not expose probe field %q", i, key)
 			}

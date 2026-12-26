@@ -54,7 +54,7 @@ type AgentErrorKindStat struct {
 	Calls     int64  `json:"calls"`
 }
 
-// AgentRecentFailure 是一条最近失败明细；error_kind 为空串表示上游返回错误。
+// AgentRecentFailure 是一条最近失败明细；error_kind 为调用错误封闭枚举之一，空串仅作兼容（历史数据）。
 type AgentRecentFailure struct {
 	CreatedAt  time.Time `json:"created_at"`
 	Method     string    `json:"method"`

@@ -75,16 +75,21 @@ must switch to the service-model fields.
   7 days; tabs by method, by error kind, and the recent 50 failures; a failure row is
   `is_error = true OR error_kind <> ''`). The small refresh icon on the health card re-runs
   `POST /admin/agents/{id}/refresh`; a failed refresh keeps the old card snapshot while recording
-  the failed health. Summary blocks fail independently, and the raw card JSON and credential
-  values are never shown. Backed by the new read-only `GET /admin/agents/{id}/summary` endpoint
+  the failed health. The Agent detail and the summary are fetched separately so either reports
+  its own error and can be retried independently, while the health, call totals, and key
+  authorizations in the summary response come from the same request and fail together; the raw
+  card JSON and credential values are never shown. Backed by the new read-only
+  `GET /admin/agents/{id}/summary` endpoint
   (optional `start` / `end`, `YYYY-MM-DD` in the business time zone or RFC 3339; both omitted
   means no time bound; `health` is `null` until the first probe), wrapped by the new
   `aigatectl agent summary` command. `agents` gains the five `last_probe_*` columns
   (`last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` / `last_probe_skill_count` /
   `last_probe_error_kind`) plus the `agent_calls (agent_id, created_at)` index; health is written
-  on create, on a connection-field change, and on refresh, refresh failures record failed health
-  unless the request was cancelled, and the cache write is best-effort so it never changes the
-  create/update/refresh response or status code. MySQL upgrades must run
+  in the same INSERT on create (a failed health write fails the whole create) and cleared in the
+  same UPDATE when a connection field changes (so a failed write fails that update too); the
+  conditional health write-back after the update and the success/failure health writes on refresh
+  are best-effort — a failed write only logs and never changes the response or status code — and
+  refresh failures record failed health unless the request was cancelled. MySQL upgrades must run
   `sql/20261226-agent-summary.sql` (adds the five `agents` columns and the `agent_calls` index);
   the script is not idempotent — re-running it fails on the already-existing column or index.
   Fresh installs use the updated `sql/init.sql`, and SQLite picks the changes up at startup

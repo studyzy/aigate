@@ -242,6 +242,8 @@ type AgentProbeStatus struct {
 
 // UpdateAgentProbe 仅在 Agent 未被软删除且快照中的四个连接字段仍与库里一致时，
 // 写入最近一次探测结果并返回是否写入；不触碰 updated_at。条件不满足返回 (false, nil)。
+// MySQL 驱动默认 clientFoundRows=false 时，写入值与库中完全一致也会使 RowsAffected 为 0，
+// 故 false 可能表示条件不满足或值未变化，调用方不可仅凭 false 判定快照已失效。
 func (s *Store) UpdateAgentProbe(ctx context.Context, id uint, snapshot *Agent, probe AgentProbeStatus) (bool, error) {
 	if snapshot == nil {
 		return false, nil
