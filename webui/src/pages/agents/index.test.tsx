@@ -108,6 +108,12 @@ describe("AgentsPage", () => {
     expect(screen.getByRole("button", { name: "Enable" })).toBeTruthy();
   });
 
+  it("links each agent name to its summary page", async () => {
+    renderPage();
+    const link = await screen.findByRole("link", { name: "weather" });
+    expect(link.getAttribute("href")).toBe("/agents/1");
+  });
+
   it("creates an agent with the expected request body", async () => {
     renderPage();
 

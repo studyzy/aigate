@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import type { AgentResponse } from "@/api/types";
 import { ConfirmDialog } from "@/components/ui/Overlay";
@@ -33,7 +34,15 @@ export function AgentsPage() {
     api("/admin/agents/" + id + "/refresh", { method: "POST" }));
 
   const columns: Column<AgentResponse>[] = [
-    { key: "name", header: t("agent.name"), render: (a) => <span className="font-medium">{a.name}</span> },
+    {
+      key: "name",
+      header: t("agent.name"),
+      render: (a) => (
+        <Link to={"/agents/" + a.id} className="font-medium hover:underline">
+          {a.name}
+        </Link>
+      ),
+    },
     { key: "description", header: t("agent.description"), render: (a) => a.description || "—" },
     { key: "cardUrl", header: t("agent.cardUrl"), render: (a) => <span className="font-mono text-xs">{a.card_url}</span> },
     {

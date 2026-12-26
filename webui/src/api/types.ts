@@ -1396,6 +1396,73 @@ export interface AgentDiscoverResponse {
   protocol_version: string;
 }
 
+/** Agent 最近一次探测的健康缓存；从未探测时 summary.health 为 null。 */
+export interface AgentProbeHealth {
+  probed_at: string;
+  ok: boolean;
+  latency_ms: number;
+  skill_count: number;
+  /** 探测成功时空串；失败时属于健康错误封闭集合。 */
+  error_kind: string;
+}
+
+/** 按方法分组的调用统计。 */
+export interface AgentMethodStat {
+  method: string;
+  calls: number;
+  errors: number;
+  avg_latency_ms: number;
+}
+
+/** 失败调用按错误类型分组的计数。 */
+export interface AgentErrorKindStat {
+  error_kind: string;
+  calls: number;
+}
+
+/** 最近失败明细（不含请求/响应正文）。 */
+export interface AgentRecentFailure {
+  created_at: string;
+  method: string;
+  error_kind: string;
+  status_code: number;
+  api_key_id: ID;
+  api_key_name: string;
+  user_id: ID;
+  user_name: string;
+  user_type: string;
+  latency_ms: number;
+  request_id: string;
+}
+
+/** Agent 调用汇总；失败率由前端用 error_calls / total_calls 计算。 */
+export interface AgentCallSummary {
+  total_calls: number;
+  error_calls: number;
+  avg_latency_ms: number;
+  by_method: AgentMethodStat[];
+  by_error_kind: AgentErrorKindStat[];
+  recent_failures: AgentRecentFailure[];
+}
+
+/** 密钥级 Agent 授权视图；授权为整台 Agent 粒度。 */
+export interface AgentKeyAuthorization {
+  api_key_id: ID;
+  api_key_name: string;
+  api_key_prefix: string;
+  api_key_enabled: boolean;
+  user_id: ID;
+  user_name: string;
+  user_type: string;
+}
+
+/** GET /admin/agents/{id}/summary 响应。 */
+export interface AgentSummary {
+  health: AgentProbeHealth | null;
+  calls: AgentCallSummary;
+  authorizations: AgentKeyAuthorization[];
+}
+
 /** 站内通知列表项：read_at 为空表示未读；邮件通道状态不对外返回。 */
 export interface NotificationItem {
   id: number;
