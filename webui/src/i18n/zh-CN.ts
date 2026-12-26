@@ -791,7 +791,7 @@ export const zhCN: Record<MessageKey, string> = {
   "project.summary.source.entity": "项目规则",
   "project.summary.policyUnlimitedHint": "项目层不施加周期配额。",
   "settings.title": "设置",
-  "settings.defaultQuota": "默认密钥配额规则",
+  "settings.defaultQuota": "默认用户预算",
   "settings.globalQuota": "全局配额规则",
   "settings.scope": "全局配额作用域",
   "settings.scope.site": "全站",
