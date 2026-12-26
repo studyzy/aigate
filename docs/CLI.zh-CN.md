@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **153 个端点** 变成 **153 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **154 个端点** 变成 **154 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -83,7 +83,7 @@ aigatectl self notifications --help    # 子组：list/read/read-all
 需要再取一级动作，因此命令名是三个 token（如 `self usage summary`、`self keys list`、`self token get`、
 `self quota-requests list`、`self notifications list`）。
 
-## 3. 命令总表（153 条）
+## 3. 命令总表（154 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -142,113 +142,114 @@ aigatectl self notifications --help    # 子组：list/read/read-all
 | 49 | `mcp delete` | `DELETE /admin/mcp/servers/{id}` → DELETE `/admin/mcp/servers/{id}` | `aigatectl mcp delete --id 1` |
 | 50 | `mcp test` | `POST /admin/mcp/servers/{id}/test` → POST `/admin/mcp/servers/{id}/test` | `aigatectl mcp test --id 1` |
 | 51 | `mcp tools` | `GET /admin/mcp/servers/{id}/tools` → GET `/admin/mcp/servers/{id}/tools` | `aigatectl mcp tools --id 1` |
-| 52 | `keys list` | `GET /admin/keys` → GET `/admin/keys` | `aigatectl keys list` |
-| 53 | `keys create` | `POST /admin/keys` → POST `/admin/keys` | `aigatectl keys create --data @payload.json` |
-| 54 | `keys get` | `GET /admin/keys/{id}` → GET `/admin/keys/{id}` | `aigatectl keys get --id 1` |
-| 55 | `keys update` | `PUT /admin/keys/{id}` → PUT `/admin/keys/{id}` | `aigatectl keys update --id 1 --data @payload.json` |
-| 56 | `keys delete` | `DELETE /admin/keys/{id}` → DELETE `/admin/keys/{id}` | `aigatectl keys delete --id 1` |
-| 57 | `keys rotate` | `POST /admin/keys/{id}/rotate` → POST `/admin/keys/{id}/rotate` | `aigatectl keys rotate --id 1` |
-| 58 | `users list` | `GET /admin/users` → GET `/admin/users` | `aigatectl users list` |
-| 59 | `users create` | `POST /admin/users` → POST `/admin/users` | `aigatectl users create --data @payload.json` |
-| 60 | `users update` | `PUT /admin/users/{id}` → PUT `/admin/users/{id}` | `aigatectl users update --id 1 --data @payload.json` |
-| 61 | `users delete` | `DELETE /admin/users/{id}` → DELETE `/admin/users/{id}` | `aigatectl users delete --id 1` |
-| 62 | `groups list` | `GET /admin/user-groups` → GET `/admin/user-groups` | `aigatectl groups list` |
-| 63 | `groups create` | `POST /admin/user-groups` → POST `/admin/user-groups` | `aigatectl groups create --data @payload.json` |
-| 64 | `groups get` | `GET /admin/user-groups/{id}` → GET `/admin/user-groups/{id}` | `aigatectl groups get --id 1` |
-| 65 | `groups update` | `PUT /admin/user-groups/{id}` → PUT `/admin/user-groups/{id}` | `aigatectl groups update --id 1 --data @payload.json` |
-| 66 | `groups delete` | `DELETE /admin/user-groups/{id}` → DELETE `/admin/user-groups/{id}` | `aigatectl groups delete --id 1` |
-| 67 | `usage summary` | `GET /admin/usage/summary` → GET `/admin/usage/summary` | `aigatectl usage summary` |
-| 68 | `usage logs` | `GET /admin/usage/logs` → GET `/admin/usage/logs` | `aigatectl usage logs` |
-| 69 | `usage export` | `GET /admin/usage/export` → GET `/admin/usage/export` | `aigatectl usage export` |
-| 70 | `request-logs list` | `GET /admin/request-logs` → GET `/admin/request-logs` | `aigatectl request-logs list` |
-| 71 | `request-logs get` | `GET /admin/request-logs/{id}` → GET `/admin/request-logs/{id}` | `aigatectl request-logs get --id 0123456789abcdef0123456789abcdef` |
-| 72 | `settings get` | `GET /admin/settings` → GET `/admin/settings` | `aigatectl settings get` |
-| 73 | `settings update` | `PUT /admin/settings` → PUT `/admin/settings` | `aigatectl settings update --data @payload.json` |
-| 74 | `import run` | `POST /admin/import` → POST `/admin/import` | `aigatectl import run --data @payload.json` |
-| 75 | `webhooks list` | `GET /admin/webhooks` → GET `/admin/webhooks` | `aigatectl webhooks list` |
-| 76 | `webhooks create` | `POST /admin/webhooks` → POST `/admin/webhooks` | `aigatectl webhooks create --data @payload.json` |
-| 77 | `webhooks get` | `GET /admin/webhooks/{id}` → GET `/admin/webhooks/{id}` | `aigatectl webhooks get --id 1` |
-| 78 | `webhooks update` | `PUT /admin/webhooks/{id}` → PUT `/admin/webhooks/{id}` | `aigatectl webhooks update --id 1 --data @payload.json` |
-| 79 | `webhooks delete` | `DELETE /admin/webhooks/{id}` → DELETE `/admin/webhooks/{id}` | `aigatectl webhooks delete --id 1` |
-| 80 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` → GET `/admin/webhooks/{id}/deliveries` | `aigatectl webhooks deliveries --id 1` |
-| 81 | `guardrails list` | `GET /admin/guardrails` → GET `/admin/guardrails` | `aigatectl guardrails list` |
-| 82 | `guardrails create` | `POST /admin/guardrails` → POST `/admin/guardrails` | `aigatectl guardrails create --data @payload.json` |
-| 83 | `guardrails kinds` | `GET /admin/guardrails/kinds` → GET `/admin/guardrails/kinds` | `aigatectl guardrails kinds` |
-| 84 | `guardrails presets` | `GET /admin/guardrails/presets` → GET `/admin/guardrails/presets` | `aigatectl guardrails presets` |
-| 85 | `guardrails templates` | `GET /admin/guardrails/templates` → GET `/admin/guardrails/templates` | `aigatectl guardrails templates` |
-| 86 | `guardrails instantiate` | `POST /admin/guardrails/templates/{id}/instantiate` → POST `/admin/guardrails/templates/{id}/instantiate` | `aigatectl guardrails instantiate --id baseline-pii-protection --data @payload.json` |
-| 87 | `guardrails get` | `GET /admin/guardrails/{id}` → GET `/admin/guardrails/{id}` | `aigatectl guardrails get --id 1` |
-| 88 | `guardrails update` | `PUT /admin/guardrails/{id}` → PUT `/admin/guardrails/{id}` | `aigatectl guardrails update --id 1 --data @payload.json` |
-| 89 | `guardrails delete` | `DELETE /admin/guardrails/{id}` → DELETE `/admin/guardrails/{id}` | `aigatectl guardrails delete --id 1` |
-| 90 | `guardrails bindings` | `GET /admin/guardrails/{id}/bindings` → GET `/admin/guardrails/{id}/bindings` | `aigatectl guardrails bindings --id 1` |
-| 91 | `guardrails bindings-set` | `PUT /admin/guardrails/{id}/bindings` → PUT `/admin/guardrails/{id}/bindings` | `aigatectl guardrails bindings-set --id 1 --data @payload.json` |
-| 92 | `guardrails test` | `POST /admin/guardrails/{id}/test` → POST `/admin/guardrails/{id}/test` | `aigatectl guardrails test --id 1 --data @payload.json` |
-| 93 | `guardrail-runs list` | `GET /admin/guardrail-runs` → GET `/admin/guardrail-runs` | `aigatectl guardrail-runs list` |
-| 94 | `guardrail-runs get` | `GET /admin/guardrail-runs/{id}` → GET `/admin/guardrail-runs/{id}` | `aigatectl guardrail-runs get --id 1` |
-| 95 | `self me` | `GET /api/user/me` → GET `/api/user/me` | `aigatectl self me` |
-| 96 | `self quota` | `GET /api/user/quota` → GET `/api/user/quota` | `aigatectl self quota` |
-| 97 | `self usage summary` | `GET /api/user/usage/summary` → GET `/api/user/usage/summary` | `aigatectl self usage summary` |
-| 98 | `self usage dashboard` | `GET /api/user/usage/dashboard` → GET `/api/user/usage/dashboard` | `aigatectl self usage dashboard` |
-| 99 | `self usage logs` | `GET /api/user/usage/logs` → GET `/api/user/usage/logs` | `aigatectl self usage logs` |
-| 100 | `self usage by-model` | `GET /api/user/usage/by-model` → GET `/api/user/usage/by-model` | `aigatectl self usage by-model` |
-| 101 | `self keys list` | `GET /api/user/keys` → GET `/api/user/keys` | `aigatectl self keys list` |
-| 102 | `self keys create` | `POST /api/user/keys` → POST `/api/user/keys` | `aigatectl self keys create --data @payload.json` |
-| 103 | `self keys get` | `GET /api/user/keys/{id}` → GET `/api/user/keys/{id}` | `aigatectl self keys get --id 1` |
-| 104 | `self keys update` | `PUT /api/user/keys/{id}` → PUT `/api/user/keys/{id}` | `aigatectl self keys update --id 1 --data @payload.json` |
-| 105 | `self keys delete` | `DELETE /api/user/keys/{id}` → DELETE `/api/user/keys/{id}` | `aigatectl self keys delete --id 1` |
-| 106 | `self keys usage` | `GET /api/user/keys/{id}/usage` → GET `/api/user/keys/{id}/usage` | `aigatectl self keys usage --id 1` |
-| 107 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
-| 108 | `self models` | `GET /api/user/models` → GET `/api/user/models` | `aigatectl self models` |
-| 109 | `self password` | `PUT /api/user/password` → PUT `/api/user/password` | `aigatectl self password --data @password.json` |
-| 110 | `self token get` | `GET /api/user/token` → GET `/api/user/token` | `aigatectl self token get` |
-| 111 | `self token rotate` | `POST /api/user/token` → POST `/api/user/token` | `aigatectl self token rotate` |
-| 112 | `usage dashboard` | `GET /admin/usage/dashboard` → GET `/admin/usage/dashboard` | `aigatectl usage dashboard --group-by model` |
-| 113 | `metrics` | `GET /metrics` → GET `/metrics` | `aigatectl metrics` |
-| 114 | `audit-logs list` | `GET /admin/audit-logs` → GET `/admin/audit-logs` | `aigatectl audit-logs list` |
-| 115 | `agent list` | `GET /admin/agents` → GET `/admin/agents` | `aigatectl agent list` |
-| 116 | `agent create` | `POST /admin/agents` → POST `/admin/agents` | `aigatectl agent create --data @payload.json` |
-| 117 | `agent discover` | `POST /admin/agents/discover` → POST `/admin/agents/discover` | `aigatectl agent discover --data @payload.json` |
-| 118 | `agent get` | `GET /admin/agents/{id}` → GET `/admin/agents/{id}` | `aigatectl agent get --id 1` |
-| 119 | `agent update` | `PUT /admin/agents/{id}` → PUT `/admin/agents/{id}` | `aigatectl agent update --id 1 --data @payload.json` |
-| 120 | `agent delete` | `DELETE /admin/agents/{id}` → DELETE `/admin/agents/{id}` | `aigatectl agent delete --id 1` |
-| 121 | `agent refresh` | `POST /admin/agents/{id}/refresh` → POST `/admin/agents/{id}/refresh` | `aigatectl agent refresh --id 1` |
-| 122 | `projects list` | `GET /admin/projects` → GET `/admin/projects` | `aigatectl projects list` |
-| 123 | `projects create` | `POST /admin/projects` → POST `/admin/projects` | `aigatectl projects create --data @payload.json` |
-| 124 | `projects update` | `PUT /admin/projects/{id}` → PUT `/admin/projects/{id}` | `aigatectl projects update --id 1 --data @payload.json` |
-| 125 | `projects delete` | `DELETE /admin/projects/{id}` → DELETE `/admin/projects/{id}` | `aigatectl projects delete --id 1` |
-| 126 | `usage group-tree` | `GET /admin/usage/group-tree` → GET `/admin/usage/group-tree` | `aigatectl usage group-tree --start 2026-01-01 --end 2026-01-31` |
-| 127 | `groups quota` | `GET /admin/user-groups/{id}/quota` → GET `/admin/user-groups/{id}/quota` | `aigatectl groups quota --id 1` |
-| 128 | `agent-context list` | `GET /admin/agent-context/policies` → GET `/admin/agent-context/policies` | `aigatectl agent-context list` |
-| 129 | `agent-context create` | `POST /admin/agent-context/policies` → POST `/admin/agent-context/policies` | `aigatectl agent-context create --data @policy.json` |
-| 130 | `agent-context get` | `GET /admin/agent-context/policies/{id}` → GET `/admin/agent-context/policies/{id}` | `aigatectl agent-context get --id 1` |
-| 131 | `agent-context update` | `PUT /admin/agent-context/policies/{id}` → PUT `/admin/agent-context/policies/{id}` | `aigatectl agent-context update --id 1 --data @policy.json` |
-| 132 | `agent-context delete` | `DELETE /admin/agent-context/policies/{id}` → DELETE `/admin/agent-context/policies/{id}` | `aigatectl agent-context delete --id 1` |
-| 133 | `group-members add` | `POST /admin/user-groups/{id}/members` → POST `/admin/user-groups/{id}/members` | `aigatectl group-members add --id 1 --data '{"user_id":2}'` |
-| 134 | `group-members remove` | `DELETE /admin/user-groups/{id}/members/{user_id}` → DELETE `/admin/user-groups/{id}/members/{user_id}` | `aigatectl group-members remove --id 1 --sub-id 2` |
-| 135 | `group-admins get` | `GET /admin/user-groups/{id}/admins` → GET `/admin/user-groups/{id}/admins` | `aigatectl group-admins get --id 1` |
-| 136 | `group-admins set` | `PUT /admin/user-groups/{id}/admins` → PUT `/admin/user-groups/{id}/admins` | `aigatectl group-admins set --id 1 --data '{"user_ids":[2,3]}'` |
-| 137 | `usage budgets` | `GET /admin/usage/budgets` → GET `/admin/usage/budgets` | `aigatectl usage budgets` |
-| 138 | `project-admins get` | `GET /admin/projects/{id}/admins` → GET `/admin/projects/{id}/admins` | `aigatectl project-admins get --id 1` |
-| 139 | `project-admins set` | `PUT /admin/projects/{id}/admins` → PUT `/admin/projects/{id}/admins` | `aigatectl project-admins set --id 1 --data '{"user_ids":[2,3]}'` |
-| 140 | `self projects` | `GET /api/user/projects` → GET `/api/user/projects` | `aigatectl self projects` |
-| 141 | `provider-catalog list` | `GET /admin/provider-catalog` → GET `/admin/provider-catalog` | `aigatectl provider-catalog list` |
-| 142 | `usage turns` | `GET /admin/usage/turns` → GET `/admin/usage/turns` | `aigatectl usage turns` |
-| 143 | `quota-requests list` | `GET /admin/quota-requests` → GET `/admin/quota-requests` | `aigatectl quota-requests list --status pending` |
-| 144 | `quota-requests approve` | `POST /admin/quota-requests/{id}/approve` → POST `/admin/quota-requests/{id}/approve` | `aigatectl quota-requests approve --id 1 --data '{"note":"ok"}'` |
-| 145 | `quota-requests reject` | `POST /admin/quota-requests/{id}/reject` → POST `/admin/quota-requests/{id}/reject` | `aigatectl quota-requests reject --id 1 --data '{"note":"no"}'` |
-| 146 | `self quota-requests list` | `GET /api/user/quota-requests` → GET `/api/user/quota-requests` | `aigatectl self quota-requests list` |
-| 147 | `self quota-requests create` | `POST /api/user/quota-requests` → POST `/api/user/quota-requests` | `aigatectl self quota-requests create --data @payload.json` |
-| 148 | `self quota-requests withdraw` | `POST /api/user/quota-requests/{id}/withdraw` → POST `/api/user/quota-requests/{id}/withdraw` | `aigatectl self quota-requests withdraw --id 1` |
-| 149 | `self notifications list` | `GET /api/user/notifications` → GET `/api/user/notifications` | `aigatectl self notifications list` |
-| 150 | `self notifications read` | `POST /api/user/notifications/{id}/read` → POST `/api/user/notifications/{id}/read` | `aigatectl self notifications read --id 1` |
-| 151 | `self notifications read-all` | `POST /api/user/notifications/read-all` → POST `/api/user/notifications/read-all` | `aigatectl self notifications read-all` |
-| 152 | `settings test-email` | `POST /admin/settings/test-email` → POST `/admin/settings/test-email` | `aigatectl settings test-email --data '{"to":"ops@example.com"}'` |
-| 153 | `settings agent-ua-samples` | `GET /admin/settings/agent-ua-samples` → GET `/admin/settings/agent-ua-samples` | `aigatectl settings agent-ua-samples` |
+| 52 | `mcp summary` | `GET /admin/mcp/servers/{id}/summary` → GET `/admin/mcp/servers/{id}/summary` | `aigatectl mcp summary --id 1 --start 2026-12-01 --end 2026-12-07` |
+| 53 | `keys list` | `GET /admin/keys` → GET `/admin/keys` | `aigatectl keys list` |
+| 54 | `keys create` | `POST /admin/keys` → POST `/admin/keys` | `aigatectl keys create --data @payload.json` |
+| 55 | `keys get` | `GET /admin/keys/{id}` → GET `/admin/keys/{id}` | `aigatectl keys get --id 1` |
+| 56 | `keys update` | `PUT /admin/keys/{id}` → PUT `/admin/keys/{id}` | `aigatectl keys update --id 1 --data @payload.json` |
+| 57 | `keys delete` | `DELETE /admin/keys/{id}` → DELETE `/admin/keys/{id}` | `aigatectl keys delete --id 1` |
+| 58 | `keys rotate` | `POST /admin/keys/{id}/rotate` → POST `/admin/keys/{id}/rotate` | `aigatectl keys rotate --id 1` |
+| 59 | `users list` | `GET /admin/users` → GET `/admin/users` | `aigatectl users list` |
+| 60 | `users create` | `POST /admin/users` → POST `/admin/users` | `aigatectl users create --data @payload.json` |
+| 61 | `users update` | `PUT /admin/users/{id}` → PUT `/admin/users/{id}` | `aigatectl users update --id 1 --data @payload.json` |
+| 62 | `users delete` | `DELETE /admin/users/{id}` → DELETE `/admin/users/{id}` | `aigatectl users delete --id 1` |
+| 63 | `groups list` | `GET /admin/user-groups` → GET `/admin/user-groups` | `aigatectl groups list` |
+| 64 | `groups create` | `POST /admin/user-groups` → POST `/admin/user-groups` | `aigatectl groups create --data @payload.json` |
+| 65 | `groups get` | `GET /admin/user-groups/{id}` → GET `/admin/user-groups/{id}` | `aigatectl groups get --id 1` |
+| 66 | `groups update` | `PUT /admin/user-groups/{id}` → PUT `/admin/user-groups/{id}` | `aigatectl groups update --id 1 --data @payload.json` |
+| 67 | `groups delete` | `DELETE /admin/user-groups/{id}` → DELETE `/admin/user-groups/{id}` | `aigatectl groups delete --id 1` |
+| 68 | `usage summary` | `GET /admin/usage/summary` → GET `/admin/usage/summary` | `aigatectl usage summary` |
+| 69 | `usage logs` | `GET /admin/usage/logs` → GET `/admin/usage/logs` | `aigatectl usage logs` |
+| 70 | `usage export` | `GET /admin/usage/export` → GET `/admin/usage/export` | `aigatectl usage export` |
+| 71 | `request-logs list` | `GET /admin/request-logs` → GET `/admin/request-logs` | `aigatectl request-logs list` |
+| 72 | `request-logs get` | `GET /admin/request-logs/{id}` → GET `/admin/request-logs/{id}` | `aigatectl request-logs get --id 0123456789abcdef0123456789abcdef` |
+| 73 | `settings get` | `GET /admin/settings` → GET `/admin/settings` | `aigatectl settings get` |
+| 74 | `settings update` | `PUT /admin/settings` → PUT `/admin/settings` | `aigatectl settings update --data @payload.json` |
+| 75 | `import run` | `POST /admin/import` → POST `/admin/import` | `aigatectl import run --data @payload.json` |
+| 76 | `webhooks list` | `GET /admin/webhooks` → GET `/admin/webhooks` | `aigatectl webhooks list` |
+| 77 | `webhooks create` | `POST /admin/webhooks` → POST `/admin/webhooks` | `aigatectl webhooks create --data @payload.json` |
+| 78 | `webhooks get` | `GET /admin/webhooks/{id}` → GET `/admin/webhooks/{id}` | `aigatectl webhooks get --id 1` |
+| 79 | `webhooks update` | `PUT /admin/webhooks/{id}` → PUT `/admin/webhooks/{id}` | `aigatectl webhooks update --id 1 --data @payload.json` |
+| 80 | `webhooks delete` | `DELETE /admin/webhooks/{id}` → DELETE `/admin/webhooks/{id}` | `aigatectl webhooks delete --id 1` |
+| 81 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` → GET `/admin/webhooks/{id}/deliveries` | `aigatectl webhooks deliveries --id 1` |
+| 82 | `guardrails list` | `GET /admin/guardrails` → GET `/admin/guardrails` | `aigatectl guardrails list` |
+| 83 | `guardrails create` | `POST /admin/guardrails` → POST `/admin/guardrails` | `aigatectl guardrails create --data @payload.json` |
+| 84 | `guardrails kinds` | `GET /admin/guardrails/kinds` → GET `/admin/guardrails/kinds` | `aigatectl guardrails kinds` |
+| 85 | `guardrails presets` | `GET /admin/guardrails/presets` → GET `/admin/guardrails/presets` | `aigatectl guardrails presets` |
+| 86 | `guardrails templates` | `GET /admin/guardrails/templates` → GET `/admin/guardrails/templates` | `aigatectl guardrails templates` |
+| 87 | `guardrails instantiate` | `POST /admin/guardrails/templates/{id}/instantiate` → POST `/admin/guardrails/templates/{id}/instantiate` | `aigatectl guardrails instantiate --id baseline-pii-protection --data @payload.json` |
+| 88 | `guardrails get` | `GET /admin/guardrails/{id}` → GET `/admin/guardrails/{id}` | `aigatectl guardrails get --id 1` |
+| 89 | `guardrails update` | `PUT /admin/guardrails/{id}` → PUT `/admin/guardrails/{id}` | `aigatectl guardrails update --id 1 --data @payload.json` |
+| 90 | `guardrails delete` | `DELETE /admin/guardrails/{id}` → DELETE `/admin/guardrails/{id}` | `aigatectl guardrails delete --id 1` |
+| 91 | `guardrails bindings` | `GET /admin/guardrails/{id}/bindings` → GET `/admin/guardrails/{id}/bindings` | `aigatectl guardrails bindings --id 1` |
+| 92 | `guardrails bindings-set` | `PUT /admin/guardrails/{id}/bindings` → PUT `/admin/guardrails/{id}/bindings` | `aigatectl guardrails bindings-set --id 1 --data @payload.json` |
+| 93 | `guardrails test` | `POST /admin/guardrails/{id}/test` → POST `/admin/guardrails/{id}/test` | `aigatectl guardrails test --id 1 --data @payload.json` |
+| 94 | `guardrail-runs list` | `GET /admin/guardrail-runs` → GET `/admin/guardrail-runs` | `aigatectl guardrail-runs list` |
+| 95 | `guardrail-runs get` | `GET /admin/guardrail-runs/{id}` → GET `/admin/guardrail-runs/{id}` | `aigatectl guardrail-runs get --id 1` |
+| 96 | `self me` | `GET /api/user/me` → GET `/api/user/me` | `aigatectl self me` |
+| 97 | `self quota` | `GET /api/user/quota` → GET `/api/user/quota` | `aigatectl self quota` |
+| 98 | `self usage summary` | `GET /api/user/usage/summary` → GET `/api/user/usage/summary` | `aigatectl self usage summary` |
+| 99 | `self usage dashboard` | `GET /api/user/usage/dashboard` → GET `/api/user/usage/dashboard` | `aigatectl self usage dashboard` |
+| 100 | `self usage logs` | `GET /api/user/usage/logs` → GET `/api/user/usage/logs` | `aigatectl self usage logs` |
+| 101 | `self usage by-model` | `GET /api/user/usage/by-model` → GET `/api/user/usage/by-model` | `aigatectl self usage by-model` |
+| 102 | `self keys list` | `GET /api/user/keys` → GET `/api/user/keys` | `aigatectl self keys list` |
+| 103 | `self keys create` | `POST /api/user/keys` → POST `/api/user/keys` | `aigatectl self keys create --data @payload.json` |
+| 104 | `self keys get` | `GET /api/user/keys/{id}` → GET `/api/user/keys/{id}` | `aigatectl self keys get --id 1` |
+| 105 | `self keys update` | `PUT /api/user/keys/{id}` → PUT `/api/user/keys/{id}` | `aigatectl self keys update --id 1 --data @payload.json` |
+| 106 | `self keys delete` | `DELETE /api/user/keys/{id}` → DELETE `/api/user/keys/{id}` | `aigatectl self keys delete --id 1` |
+| 107 | `self keys usage` | `GET /api/user/keys/{id}/usage` → GET `/api/user/keys/{id}/usage` | `aigatectl self keys usage --id 1` |
+| 108 | `self keys rotate` | `POST /api/user/keys/{id}/rotate` → POST `/api/user/keys/{id}/rotate` | `aigatectl self keys rotate --id 1` |
+| 109 | `self models` | `GET /api/user/models` → GET `/api/user/models` | `aigatectl self models` |
+| 110 | `self password` | `PUT /api/user/password` → PUT `/api/user/password` | `aigatectl self password --data @password.json` |
+| 111 | `self token get` | `GET /api/user/token` → GET `/api/user/token` | `aigatectl self token get` |
+| 112 | `self token rotate` | `POST /api/user/token` → POST `/api/user/token` | `aigatectl self token rotate` |
+| 113 | `usage dashboard` | `GET /admin/usage/dashboard` → GET `/admin/usage/dashboard` | `aigatectl usage dashboard --group-by model` |
+| 114 | `metrics` | `GET /metrics` → GET `/metrics` | `aigatectl metrics` |
+| 115 | `audit-logs list` | `GET /admin/audit-logs` → GET `/admin/audit-logs` | `aigatectl audit-logs list` |
+| 116 | `agent list` | `GET /admin/agents` → GET `/admin/agents` | `aigatectl agent list` |
+| 117 | `agent create` | `POST /admin/agents` → POST `/admin/agents` | `aigatectl agent create --data @payload.json` |
+| 118 | `agent discover` | `POST /admin/agents/discover` → POST `/admin/agents/discover` | `aigatectl agent discover --data @payload.json` |
+| 119 | `agent get` | `GET /admin/agents/{id}` → GET `/admin/agents/{id}` | `aigatectl agent get --id 1` |
+| 120 | `agent update` | `PUT /admin/agents/{id}` → PUT `/admin/agents/{id}` | `aigatectl agent update --id 1 --data @payload.json` |
+| 121 | `agent delete` | `DELETE /admin/agents/{id}` → DELETE `/admin/agents/{id}` | `aigatectl agent delete --id 1` |
+| 122 | `agent refresh` | `POST /admin/agents/{id}/refresh` → POST `/admin/agents/{id}/refresh` | `aigatectl agent refresh --id 1` |
+| 123 | `projects list` | `GET /admin/projects` → GET `/admin/projects` | `aigatectl projects list` |
+| 124 | `projects create` | `POST /admin/projects` → POST `/admin/projects` | `aigatectl projects create --data @payload.json` |
+| 125 | `projects update` | `PUT /admin/projects/{id}` → PUT `/admin/projects/{id}` | `aigatectl projects update --id 1 --data @payload.json` |
+| 126 | `projects delete` | `DELETE /admin/projects/{id}` → DELETE `/admin/projects/{id}` | `aigatectl projects delete --id 1` |
+| 127 | `usage group-tree` | `GET /admin/usage/group-tree` → GET `/admin/usage/group-tree` | `aigatectl usage group-tree --start 2026-01-01 --end 2026-01-31` |
+| 128 | `groups quota` | `GET /admin/user-groups/{id}/quota` → GET `/admin/user-groups/{id}/quota` | `aigatectl groups quota --id 1` |
+| 129 | `agent-context list` | `GET /admin/agent-context/policies` → GET `/admin/agent-context/policies` | `aigatectl agent-context list` |
+| 130 | `agent-context create` | `POST /admin/agent-context/policies` → POST `/admin/agent-context/policies` | `aigatectl agent-context create --data @policy.json` |
+| 131 | `agent-context get` | `GET /admin/agent-context/policies/{id}` → GET `/admin/agent-context/policies/{id}` | `aigatectl agent-context get --id 1` |
+| 132 | `agent-context update` | `PUT /admin/agent-context/policies/{id}` → PUT `/admin/agent-context/policies/{id}` | `aigatectl agent-context update --id 1 --data @policy.json` |
+| 133 | `agent-context delete` | `DELETE /admin/agent-context/policies/{id}` → DELETE `/admin/agent-context/policies/{id}` | `aigatectl agent-context delete --id 1` |
+| 134 | `group-members add` | `POST /admin/user-groups/{id}/members` → POST `/admin/user-groups/{id}/members` | `aigatectl group-members add --id 1 --data '{"user_id":2}'` |
+| 135 | `group-members remove` | `DELETE /admin/user-groups/{id}/members/{user_id}` → DELETE `/admin/user-groups/{id}/members/{user_id}` | `aigatectl group-members remove --id 1 --sub-id 2` |
+| 136 | `group-admins get` | `GET /admin/user-groups/{id}/admins` → GET `/admin/user-groups/{id}/admins` | `aigatectl group-admins get --id 1` |
+| 137 | `group-admins set` | `PUT /admin/user-groups/{id}/admins` → PUT `/admin/user-groups/{id}/admins` | `aigatectl group-admins set --id 1 --data '{"user_ids":[2,3]}'` |
+| 138 | `usage budgets` | `GET /admin/usage/budgets` → GET `/admin/usage/budgets` | `aigatectl usage budgets` |
+| 139 | `project-admins get` | `GET /admin/projects/{id}/admins` → GET `/admin/projects/{id}/admins` | `aigatectl project-admins get --id 1` |
+| 140 | `project-admins set` | `PUT /admin/projects/{id}/admins` → PUT `/admin/projects/{id}/admins` | `aigatectl project-admins set --id 1 --data '{"user_ids":[2,3]}'` |
+| 141 | `self projects` | `GET /api/user/projects` → GET `/api/user/projects` | `aigatectl self projects` |
+| 142 | `provider-catalog list` | `GET /admin/provider-catalog` → GET `/admin/provider-catalog` | `aigatectl provider-catalog list` |
+| 143 | `usage turns` | `GET /admin/usage/turns` → GET `/admin/usage/turns` | `aigatectl usage turns` |
+| 144 | `quota-requests list` | `GET /admin/quota-requests` → GET `/admin/quota-requests` | `aigatectl quota-requests list --status pending` |
+| 145 | `quota-requests approve` | `POST /admin/quota-requests/{id}/approve` → POST `/admin/quota-requests/{id}/approve` | `aigatectl quota-requests approve --id 1 --data '{"note":"ok"}'` |
+| 146 | `quota-requests reject` | `POST /admin/quota-requests/{id}/reject` → POST `/admin/quota-requests/{id}/reject` | `aigatectl quota-requests reject --id 1 --data '{"note":"no"}'` |
+| 147 | `self quota-requests list` | `GET /api/user/quota-requests` → GET `/api/user/quota-requests` | `aigatectl self quota-requests list` |
+| 148 | `self quota-requests create` | `POST /api/user/quota-requests` → POST `/api/user/quota-requests` | `aigatectl self quota-requests create --data @payload.json` |
+| 149 | `self quota-requests withdraw` | `POST /api/user/quota-requests/{id}/withdraw` → POST `/api/user/quota-requests/{id}/withdraw` | `aigatectl self quota-requests withdraw --id 1` |
+| 150 | `self notifications list` | `GET /api/user/notifications` → GET `/api/user/notifications` | `aigatectl self notifications list` |
+| 151 | `self notifications read` | `POST /api/user/notifications/{id}/read` → POST `/api/user/notifications/{id}/read` | `aigatectl self notifications read --id 1` |
+| 152 | `self notifications read-all` | `POST /api/user/notifications/read-all` → POST `/api/user/notifications/read-all` | `aigatectl self notifications read-all` |
+| 153 | `settings test-email` | `POST /admin/settings/test-email` → POST `/admin/settings/test-email` | `aigatectl settings test-email --data '{"to":"ops@example.com"}'` |
+| 154 | `settings agent-ua-samples` | `GET /admin/settings/agent-ua-samples` → GET `/admin/settings/agent-ua-samples` | `aigatectl settings agent-ua-samples` |
 
 `health` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl metrics`）：
 `health` 不需要任何凭据，`metrics` 使用 admin token；其余命令为
 `<resource> <command>` 两级（`self` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 153 条 HTTP 命令。
+不计入这 154 条 HTTP 命令。
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>` 与 `request-logs get --id <id>` 是字符串路径段，`calendar
 delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `targets-update` 的
@@ -257,7 +258,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 
 ## 4. 查询参数（query flag）
 
-只有下列 33 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
+只有下列 34 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
 发送时转换为下划线形式（如 `--group-by` → `group_by`）；值不做业务校验，交给服务端。
 
 | CLI 命令 | 方法 · 路径 | 允许的 query flag |
@@ -290,6 +291,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 | `request-logs list` | `GET /admin/request-logs` | `--start`, `--end`, `--api-key-id`, `--api-key-hash`, `--model`, `--provider-model-id`, `--path`, `--status-code`, `--stream`, `--min-latency-ms`, `--max-latency-ms`, `--q`, `--page`, `--page-size` |
 | `audit-logs list` | `GET /admin/audit-logs` | `--actor-id`, `--action`, `--resource-type`, `--resource-id`, `--start`, `--end`, `--page`, `--page-size` |
 | `mcp list` | `GET /admin/mcp/servers` | `--enabled`, `--keyword` |
+| `mcp summary` | `GET /admin/mcp/servers/{id}/summary` | `--start`, `--end` |
 | `agent list` | `GET /admin/agents` | `--enabled` |
 | `guardrail-runs list` | `GET /admin/guardrail-runs` | `--request-id`, `--guardrail-id`, `--action`, `--start`, `--end`, `--page`, `--page-size` |
 | `guardrails templates` | `GET /admin/guardrails/templates` | `--lang` |
@@ -311,7 +313,9 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
   `expired`）；其他值由网关返回 400。
 - `--format` 只出现在 `usage export` 上。
 - `--start` / `--end` 出现在全部管理面用量命令（`usage summary`、`usage logs`、`usage turns`、`usage export`、
-  `usage dashboard`、`usage group-tree`）上；`usage group-tree` 只接受这两个 flag。
+  `usage dashboard`、`usage group-tree`）与 `mcp summary` 上；`usage group-tree` 只接受这两个 flag。
+  `mcp summary` 的两个 flag 都可选（`YYYY-MM-DD` 按业务时区解释，或 RFC 3339）；同时缺省则区间不设时间边界
+  （仍受调用记录保留期影响），区间为半开 `[start, end)`。
 - `--endpoint` / `--sort` / `--order` / `--limit` / `--offset` 只出现在 `usage dashboard` 上；`--limit` 缺省 50（上限 500），`--offset` 缺省 0。
 - `--agent` 只出现在 `usage dashboard` 上；按请求 `User-Agent` 归一化出的智能体（如 `codex`、`dsh`）过滤，仅与 `--group-by agent` 或 `--group-by date` 组合时有效（两者均可再带 `--endpoint`），其他组合返回 400。`--agent ""` 匹配未知智能体。
 - `--provider-model-id` 与 `--service-model-id` 是取代已退役 `--ai-model-id` 的两个模型维度：

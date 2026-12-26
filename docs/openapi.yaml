@@ -2759,7 +2759,12 @@ paths:
     put:
       tags: [admin]
       summary: 局部更新 MCP 服务器
-      description: 仅出现的字段被修改；改 `name` / `alias` 时服务端重算 `prefix`。
+      description: |
+        仅出现的字段被修改；改 `name` / `alias` 时服务端重算 `prefix`。
+        连接相关字段（`transport` / `credential_id` / `custom_headers` / `timeout_seconds` /
+        `url` / `auth_mode`）**实际发生变化**时，在同一更新里清空最近探测健康缓存
+        （`last_probe_at = NULL`，其余回到默认值）；仅 `name` / `alias` / `description` /
+        `enabled` / `tool_allowlist` / `tool_denylist` 变化时保留缓存。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -2819,6 +2824,10 @@ paths:
     post:
       tags: [admin]
       summary: 对已保存的 MCP 服务器做连通性测试
+      description: |
+        写出响应前，把这次探测结果（成功或失败的结果）写入/更新该服务器的最近探测健康缓存
+        （尽力而为：写库失败只记日志，不改变本接口的响应与状态码）。健康缓存只由本接口写入；
+        未保存表单探测（`POST /admin/mcp/servers/test`）、拉取工具目录与数据面工具调用都不写缓存。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -2865,6 +2874,65 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/mcp/servers/{id}/summary:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+      - name: start
+        in: query
+        required: false
+        description: |
+          查询区间起点（可选）：`YYYY-MM-DD`（按业务时区当日 00:00 解释）或 RFC3339；
+          格式非法返回 400 `invalid start`
+        schema:
+          type: string
+      - name: end
+        in: query
+        required: false
+        description: |
+          查询区间终点（可选）：`YYYY-MM-DD`（业务时区，含当日）或 RFC3339（排他上界）；
+          格式非法返回 400 `invalid end`。归一后 `start` 晚于 `end` 返回 400 `invalid time range`
+        schema:
+          type: string
+    get:
+      tags: [admin]
+      summary: 读取 MCP 服务器的健康、区间调用汇总与密钥授权
+      description: |
+        返回最近一次探测健康缓存、区间调用汇总与当前有效密钥授权；**只读**，不触发上游探测、
+        不修改缓存。`start` / `end` 都可选：同时缺省表示不设时间边界（仍受调用记录保留期影响），
+        区间为半开 `[start, end)`。`calls` 只统计该服务器在区间内的 `mcp_tool_calls` 行，失败口径为
+        `is_error = true OR error_kind <> ''`；`authorizations` 返回该服务器当前有效（未软删除）的
+        密钥授权，**不受** `start` / `end` 过滤。处理顺序：解析 `id`（非法 400）→ 解析日期（非法 400）
+        → 读取服务器（不存在或已删除 404）→ 查询汇总。数据库错误统一 500 通用错误体。
+        `health` 在从未探测时为 `null`；所有数组在空结果时返回 `[]`。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 汇总结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MCPServerSummary'
+        '400':
+          description: '`invalid mcp server id` / `invalid start` / `invalid end` / `invalid time range`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: '`mcp server not found`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -9042,6 +9110,191 @@ components:
           items:
             $ref: '#/components/schemas/MCPTool'
       required: [tools]
+
+    MCPServerSummary:
+      type: object
+      description: |
+        `GET /admin/mcp/servers/{id}/summary` 的响应：最近一次探测健康缓存、区间调用汇总与当前有效密钥授权。
+        只读，不触发上游探测、不修改缓存；数组在空结果时返回 `[]`（不是 `null`）。
+      properties:
+        health:
+          allOf:
+            - $ref: '#/components/schemas/MCPProbeHealth'
+          nullable: true
+          description: 最近一次探测结果；从未探测（`last_probe_at IS NULL`）时为 `null`
+        calls:
+          $ref: '#/components/schemas/MCPServerCallSummary'
+        authorizations:
+          type: array
+          description: 该服务器当前有效（未软删除）的密钥授权，不受 `start` / `end` 过滤；按 `api_key_id` 升序
+          items:
+            $ref: '#/components/schemas/MCPKeyAuthorization'
+      required: [health, calls, authorizations]
+
+    MCPProbeHealth:
+      type: object
+      description: |
+        最近一次探测的健康缓存（只保留最后一次）。从未探测时整个 `health` 为 `null`；
+        `ok=false` 时 `error_kind` 非空且 `tool_count` 为 0；成功时 `error_kind` 为 `''`。
+      properties:
+        probed_at:
+          type: string
+          format: date-time
+          description: 最近一次探测完成时间（UTC）
+        ok:
+          type: boolean
+        latency_ms:
+          type: integer
+          format: int64
+        tool_count:
+          type: integer
+        error_kind:
+          type: string
+          description: 失败归类（封闭集合：`timeout` / `unauthorized` / `unreachable` / `invalid_config`）；成功为空串
+      required: [probed_at, ok, latency_ms, tool_count, error_kind]
+
+    MCPServerCallSummary:
+      type: object
+      description: |
+        区间内的调用汇总。区间为半开 `[start, end)`，仅统计该服务器在区间内的 `mcp_tool_calls` 行；
+        未给 `start` / `end` 时不设时间边界（仍受调用记录保留期影响）。失败行口径为
+        `is_error = true OR error_kind <> ''`。失败率不由服务端返回，由调用方用
+        `error_calls / total_calls` 计算。
+      properties:
+        total_calls:
+          type: integer
+          format: int64
+          description: 区间内调用总数
+        error_calls:
+          type: integer
+          format: int64
+          description: 区间内失败调用数（失败口径同上）
+        avg_latency_ms:
+          type: integer
+          format: int64
+          description: 区间内全部调用的平均耗时，四舍五入到整数毫秒；无调用为 `0`
+        by_tool:
+          type: array
+          description: 按 `tool_name` 分组（早期失败可能为空串）；排序 `calls DESC, tool_name ASC`；空结果 `[]`
+          items:
+            $ref: '#/components/schemas/MCPToolStat'
+        by_error_kind:
+          type: array
+          description: 只统计失败行，按 `error_kind` 分组（空串 = 上游工具返回错误）；排序 `calls DESC, error_kind ASC`；空结果 `[]`
+          items:
+            $ref: '#/components/schemas/MCPErrorKindStat'
+        recent_failures:
+          type: array
+          description: 区间内失败行按 `created_at DESC, id DESC` 取前 50 条；不返回参数/结果原文或错误正文；空结果 `[]`
+          items:
+            $ref: '#/components/schemas/MCPRecentFailure'
+      required: [total_calls, error_calls, avg_latency_ms, by_tool, by_error_kind, recent_failures]
+
+    MCPToolStat:
+      type: object
+      description: 按工具分组的调用统计
+      properties:
+        tool_name:
+          type: string
+          description: 上游原始工具名；早期失败可能为空串
+        calls:
+          type: integer
+          format: int64
+        errors:
+          type: integer
+          format: int64
+          description: 该工具的失败调用数（`is_error = true OR error_kind <> ''`）
+        avg_latency_ms:
+          type: integer
+          format: int64
+          description: 该工具调用的平均耗时，四舍五入到整数毫秒；无调用为 `0`
+      required: [tool_name, calls, errors, avg_latency_ms]
+
+    MCPErrorKindStat:
+      type: object
+      description: 按错误类型分组的失败统计
+      properties:
+        error_kind:
+          type: string
+          description: 失败归类；空串表示上游工具返回错误
+        calls:
+          type: integer
+          format: int64
+          description: 该错误类型的失败次数
+      required: [error_kind, calls]
+
+    MCPRecentFailure:
+      type: object
+      description: |
+        一条最近失败明细；`api_key_name` / `user_name` 的名称关联**不施加** `deleted_at` 过滤——
+        已软删除的密钥/用户仍显示最后的名称，只有物理行确实缺失时才为空串。
+      properties:
+        created_at:
+          type: string
+          format: date-time
+        tool_name:
+          type: string
+          description: 上游原始工具名；早期失败可能为空串
+        namespaced_tool_name:
+          type: string
+          description: 带服务器前缀的工具名（`{prefix}-{tool}`）
+        error_kind:
+          type: string
+          description: 失败归类；空串表示上游工具返回错误
+        api_key_id:
+          type: integer
+          format: uint
+        api_key_name:
+          type: string
+          description: 取 `api_keys.name`；物理行缺失时为空串
+        user_id:
+          type: integer
+          format: uint
+        user_name:
+          type: string
+          description: 取 `users.username`（项目即项目名）；物理行缺失时为空串
+        user_type:
+          type: string
+          description: 取 `users.type`（`user` 或 `project`）
+        latency_ms:
+          type: integer
+        request_id:
+          type: string
+          description: 该次调用的 32 位十六进制请求 ID（与 `X-AIGate-Request-Id` 一致）
+      required: [created_at, tool_name, namespaced_tool_name, error_kind, api_key_id, api_key_name, user_id, user_name, user_type, latency_ms, request_id]
+
+    MCPKeyAuthorization:
+      type: object
+      description: |
+        当前有效（未软删除）的一条密钥授权及其所有者信息；被禁用（`api_key_enabled=false`）的密钥
+        仍会出现并标出启停状态。
+      properties:
+        api_key_id:
+          type: integer
+          format: uint
+        api_key_name:
+          type: string
+        api_key_prefix:
+          type: string
+          description: 密钥前缀（`api_keys.proxy_token_prefix`）
+        api_key_enabled:
+          type: boolean
+        user_id:
+          type: integer
+          format: uint
+          description: 密钥所有者 ID
+        user_name:
+          type: string
+          description: 所有者名称（用户为用户名，项目为项目名）
+        user_type:
+          type: string
+          description: 所有者类型（`user` 或 `project`）
+        allowed_tools:
+          type: array
+          description: 密钥级工具白名单；空数组表示该服务器全部工具（仍受服务器级白/黑名单约束）
+          items:
+            type: string
+      required: [api_key_id, api_key_name, api_key_prefix, api_key_enabled, user_id, user_name, user_type, allowed_tools]
 
     # ------------------------------------------------------------------
     # 管理面：A2A Agent 登记

@@ -25,16 +25,21 @@ MCP 网关**始终启用**（不是插件链）。没有登记任何上游 MCP �
 
 ## 接入步骤
 
-1. **建表**：全新安装导入 `sql/init.sql` 即可（已含全部表）；已部署的 MySQL 实例执行
+1. **建表**：全新安装导入 `sql/init.sql` 即可（已含全部表与索引）；已部署的 MySQL 实例执行
    `sql/20261214-mcp-gateway.sql`。该脚本只含 `CREATE TABLE IF NOT EXISTS`，**可以重复执行**，
-   与另外四个不可重跑的增量脚本不同。SQLite 由 AutoMigrate 在启动时补齐。
+   与另外四个不可重跑的增量脚本不同。已部署的 MySQL 实例还需要执行 `sql/20261226-mcp-summary.sql`：
+   为 `mcp_servers` 增加最近探测缓存五列、为 `mcp_tool_calls` 增加 `(mcp_server_id, created_at)` 索引；
+   该脚本**非幂等**——重复执行会因列或索引已存在而报错。SQLite 由 AutoMigrate 在启动时补齐。
 2. **核对路由**：网关启动后 `GET /mcp/enabled` 免鉴权返回 `{"enabled": true}`，只回布尔开关、
    不含目录或授权信息。
 3. **登记上游服务器**：`POST /admin/mcp/servers`，必要时先建凭据再用
    `auth_mode=credential` 或 `auth_mode=bearer`。可用 `POST /admin/mcp/servers/test` 在未保存前探测连通性，
-   或 `POST /admin/mcp/servers/{id}/test` 探测已保存服务器；`GET /admin/mcp/servers/{id}/tools`
-   看完整工具目录（含被过滤掉的，逐项标 `allowed`）。写操作会立刻重载注册表并失效目录缓存；
-   注册表还会每 30 秒从数据库收敛一次（内容未变化时不重建快照）。
+   或 `POST /admin/mcp/servers/{id}/test` 探测已保存服务器——**只有已保存服务器的探测**会写入或更新
+   最近探测健康缓存（尽力而为；未保存表单探测不写缓存）；`GET /admin/mcp/servers/{id}/summary?start=…&end=…`
+   返回该健康状态、区间调用汇总与当前密钥授权，连接字段（`transport` / `url` / `auth_mode` /
+   `credential_id` / `custom_headers` / `timeout_seconds`）变化会清空缓存；
+   `GET /admin/mcp/servers/{id}/tools` 看完整工具目录（含被过滤掉的，逐项标 `allowed`）。
+   写操作会立刻重载注册表并失效目录缓存；注册表还会在每 30 秒从数据库收敛一次（内容未变化时不重建快照）。
 4. **给密钥授权**：`PUT /admin/keys/{id}` 的 `mcp_servers` 是**全量替换**字段，形如
    `[{"server_id": 1, "allowed_tools": ["echo"]}]`；`allowed_tools` 为 `[]` 表示该服务器
    全部工具（仍受服务器级白/黑名单约束）。省略该字段表示不改动。管理面 `POST /admin/keys`

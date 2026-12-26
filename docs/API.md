@@ -4287,6 +4287,7 @@ the downstream MCP plane.
 | DELETE | `/admin/mcp/servers/{id}` | Delete; also deletes the referencing key grants in one transaction |
 | POST | `/admin/mcp/servers/{id}/test` | Probe a saved server |
 | GET | `/admin/mcp/servers/{id}/tools` | Full tool catalog (including filtered-out tools, each marked `allowed`) |
+| GET | `/admin/mcp/servers/{id}/summary` | Read-only summary: latest probe health, interval call summary and current key grants; optional `start` / `end` (`YYYY-MM-DD` in the business time zone or RFC 3339) |
 
 Server object:
 
@@ -4359,6 +4360,96 @@ server-level allow/deny lists:
 ```json
 {"tools": [{"name": "echo", "description": "Echo the input", "allowed": true}]}
 ```
+
+**Probe health cache.** Only a probe of a saved server (`POST /admin/mcp/servers/{id}/test`)
+records the latest probe result (`last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` /
+`last_probe_tool_count` / `last_probe_error_kind` on `mcp_servers`) before the response is
+written. The write is best-effort (a database failure only logs, leaving the probe response and
+status code unchanged), leaves `updated_at` untouched and writes no admin audit row. The
+unsaved-form probe (`POST /admin/mcp/servers/test`), catalog fetches and data-plane tool calls
+never write the cache. An in-flight probe is discarded if the server's connection fields changed
+(or the row was deleted) in the meantime. `PUT /admin/mcp/servers/{id}` resets the cache to
+"never probed" in the same update whenever a connection field (`transport` / `url` / `auth_mode` /
+`credential_id` / `custom_headers` / `timeout_seconds`) actually changes; changing only `name` /
+`alias` / `description` / `enabled` / `tool_allowlist` / `tool_denylist` keeps it.
+
+`GET /admin/mcp/servers/{id}/summary` is read-only: it runs no upstream probe and never writes
+the cache. `start` and `end` are optional (`YYYY-MM-DD` in the business time zone, or RFC 3339);
+omitting both leaves the interval unbounded (call-record retention still applies), a date-form
+`end` includes that day, and the interval is half-open `[start, end)`. Processing order: parse the
+path `id`, parse the dates, load the server, then aggregate. An invalid `id` yields
+`400 invalid mcp server id`; invalid bounds yield `400 invalid start` / `400 invalid end` and an
+inverted interval `400 invalid time range`; a missing or deleted server yields
+`404 mcp server not found`; database failures use the unified 500 envelope.
+
+Response `200 OK`:
+
+```json
+{
+  "health": {
+    "probed_at": "2026-12-26T10:20:00Z",
+    "ok": true,
+    "latency_ms": 120,
+    "tool_count": 48,
+    "error_kind": ""
+  },
+  "calls": {
+    "total_calls": 1203,
+    "error_calls": 4,
+    "avg_latency_ms": 210,
+    "by_tool": [
+      { "tool_name": "create_issue", "calls": 1000, "errors": 3, "avg_latency_ms": 190 }
+    ],
+    "by_error_kind": [
+      { "error_kind": "upstream_timeout", "calls": 2 },
+      { "error_kind": "", "calls": 1 }
+    ],
+    "recent_failures": [
+      {
+        "created_at": "2026-12-26T10:19:00Z",
+        "tool_name": "create_issue",
+        "namespaced_tool_name": "GitHub-create_issue",
+        "error_kind": "upstream_timeout",
+        "api_key_id": 5,
+        "api_key_name": "ci",
+        "user_id": 3,
+        "user_name": "alice",
+        "user_type": "user",
+        "latency_ms": 1200,
+        "request_id": "0123456789abcdef0123456789abcdef"
+      }
+    ]
+  },
+  "authorizations": [
+    {
+      "api_key_id": 5,
+      "api_key_name": "ci",
+      "api_key_prefix": "sk-a1",
+      "api_key_enabled": true,
+      "user_id": 3,
+      "user_name": "alice",
+      "user_type": "user",
+      "allowed_tools": []
+    }
+  ]
+}
+```
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `health` | object \| null | `null` when the server was never probed; otherwise `{probed_at, ok, latency_ms, tool_count, error_kind}`. When `ok=false`, `error_kind` is one of the closed set `timeout` / `unauthorized` / `unreachable` / `invalid_config` and `tool_count` is `0`; on success `error_kind` is `""`. |
+| `calls.total_calls` | integer | Total calls by this server in the interval. |
+| `calls.error_calls` | integer | Failing calls in the interval; a row is failing when `is_error = true OR error_kind <> ''`. |
+| `calls.avg_latency_ms` | integer | Average latency over all calls in the interval, rounded to whole milliseconds; `0` when there are no calls. |
+| `calls.by_tool` | array | Grouped by `tool_name` (early failures may be `""`); each `{tool_name, calls, errors, avg_latency_ms}`, sorted by `calls DESC, tool_name ASC`. |
+| `calls.by_error_kind` | array | Failing rows only, grouped by `error_kind` (`""` means the upstream tool returned an error); each `{error_kind, calls}`, sorted by `calls DESC, error_kind ASC`. |
+| `calls.recent_failures` | array | Up to 50 failing rows in the interval ordered by `created_at DESC, id DESC`: `{created_at, tool_name, namespaced_tool_name, error_kind, api_key_id, api_key_name, user_id, user_name, user_type, latency_ms, request_id}`. |
+| `authorizations` | array | Current valid (non-deleted) key grants for the server, unaffected by `start` / `end`, sorted by `api_key_id ASC`: `{api_key_id, api_key_name, api_key_prefix, api_key_enabled, user_id, user_name, user_type, allowed_tools}`. Disabled keys are still listed with `api_key_enabled=false`; `allowed_tools: []` means all tools of the server (still bounded by the server-level allow/deny lists). |
+
+Every array is `[]` (never `null`) on empty results. The failure rate is not returned; compute
+`error_calls / total_calls`. `recent_failures` never includes argument/result bodies or error
+messages, and its name joins deliberately ignore `deleted_at`: a soft-deleted key or user still
+shows its last name, and only a physically missing row yields `""`.
 
 `DELETE /admin/mcp/servers/{id}` returns the usual `200 OK` `{"ok": true}`.
 

@@ -32,15 +32,22 @@ and a single `tools/list` is capped at 2000 tools (truncated and marked in
 ## Getting started
 
 1. **Create the tables**: a fresh install only needs `sql/init.sql` (it already contains every
-   table); an existing MySQL instance runs `sql/20261214-mcp-gateway.sql`. That script contains
-   only `CREATE TABLE IF NOT EXISTS` and **can be re-run**, unlike the other four incremental
-   scripts. SQLite gets them from AutoMigrate at startup.
+   table and index); an existing MySQL instance runs `sql/20261214-mcp-gateway.sql`. That script
+   contains only `CREATE TABLE IF NOT EXISTS` and **can be re-run**, unlike the other incremental
+   scripts. An already-deployed MySQL instance also needs `sql/20261226-mcp-summary.sql`, which
+   adds the latest-probe cache columns to `mcp_servers` and the `(mcp_server_id, created_at)`
+   index on `mcp_tool_calls`; it is **not idempotent** — re-running fails because the columns and
+   index already exist. SQLite gets everything from AutoMigrate at startup.
 2. **Check the routes**: once the gateway is running, `GET /mcp/enabled` returns
    `{"enabled": true}` without authentication — a boolean only, never a catalog or grant
    information.
 3. **Register upstream servers**: `POST /admin/mcp/servers`, creating a credential first if
    `auth_mode=credential` or `auth_mode=bearer` is needed. `POST /admin/mcp/servers/test` probes an unsaved form and
-   `POST /admin/mcp/servers/{id}/test` a saved server;
+   `POST /admin/mcp/servers/{id}/test` a saved server — only the saved-server probe records or
+   updates the latest-probe health cache (best-effort; the unsaved-form probe never writes it);
+   `GET /admin/mcp/servers/{id}/summary?start=…&end=…` returns that health, the interval call
+   summary and the current key grants, and changing a connection field (`transport` / `url` /
+   `auth_mode` / `credential_id` / `custom_headers` / `timeout_seconds`) clears the cache;
    `GET /admin/mcp/servers/{id}/tools` returns the full catalog (including filtered-out tools,
    each marked `allowed`). Every write reloads the registry and invalidates the catalog cache
    immediately; the registry also converges from the database every 30 seconds (unchanged

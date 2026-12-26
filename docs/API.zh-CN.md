@@ -3970,6 +3970,7 @@ JSON 对象。凭据类头一律不入库。
 | DELETE | `/admin/mcp/servers/{id}` | 删除，同事务清理引用它的密钥授权行 |
 | POST | `/admin/mcp/servers/{id}/test` | 对已保存服务器做连通性测试 |
 | GET | `/admin/mcp/servers/{id}/tools` | 完整工具目录（含被过滤掉的，逐项标 `allowed`） |
+| GET | `/admin/mcp/servers/{id}/summary` | 只读汇总：最近一次探测健康、区间调用汇总与当前密钥授权；可选 `start` / `end`（`YYYY-MM-DD` 业务时区日期或 RFC 3339） |
 
 服务器对象：
 
@@ -4035,6 +4036,89 @@ JSON 对象。凭据类头一律不入库。
 ```json
 {"tools": [{"name": "echo", "description": "Echo the input", "allowed": true}]}
 ```
+
+**最近探测健康缓存**：只有已保存服务器的连通性探测（`POST /admin/mcp/servers/{id}/test`）会在写出响应前
+记录最近一次探测结果（`mcp_servers` 的 `last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` /
+`last_probe_tool_count` / `last_probe_error_kind`）。写入是尽力而为：写库失败只记日志，不改变探测接口的
+响应与状态码；不修改 `updated_at`，不写管理审计；探测期间连接字段被改或行被删除时丢弃本次写缓存。
+未保存表单探测（`POST /admin/mcp/servers/test`）、拉取工具目录与数据面工具调用都不写缓存。
+`PUT /admin/mcp/servers/{id}` 在连接相关字段（`transport` / `url` / `auth_mode` / `credential_id` /
+`custom_headers` / `timeout_seconds`）**实际发生变化**时，在同一更新里把缓存清回「未探测」；仅
+`name` / `alias` / `description` / `enabled` / `tool_allowlist` / `tool_denylist` 变化时保留缓存。
+
+`GET /admin/mcp/servers/{id}/summary` 只读：不触发上游探测、不修改缓存。`start` 与 `end` 都可选
+（`YYYY-MM-DD` 按业务时区解释，或 RFC 3339）；同时缺省表示不设时间边界（仍受调用记录保留期影响），
+日期形式的 `end` 含当日，区间为半开 `[start, end)`。处理顺序：解析路径 `id`（非法 400 `invalid mcp server id`）
+→ 解析日期（格式非法 400 `invalid start` / `invalid end`，倒序 400 `invalid time range`）→ 读取服务器
+（不存在或已删除 404 `mcp server not found`）→ 查询汇总；数据库错误统一 500 通用错误体。
+
+响应 `200 OK`：
+
+```json
+{
+  "health": {
+    "probed_at": "2026-12-26T10:20:00Z",
+    "ok": true,
+    "latency_ms": 120,
+    "tool_count": 48,
+    "error_kind": ""
+  },
+  "calls": {
+    "total_calls": 1203,
+    "error_calls": 4,
+    "avg_latency_ms": 210,
+    "by_tool": [
+      { "tool_name": "create_issue", "calls": 1000, "errors": 3, "avg_latency_ms": 190 }
+    ],
+    "by_error_kind": [
+      { "error_kind": "upstream_timeout", "calls": 2 },
+      { "error_kind": "", "calls": 1 }
+    ],
+    "recent_failures": [
+      {
+        "created_at": "2026-12-26T10:19:00Z",
+        "tool_name": "create_issue",
+        "namespaced_tool_name": "GitHub-create_issue",
+        "error_kind": "upstream_timeout",
+        "api_key_id": 5,
+        "api_key_name": "ci",
+        "user_id": 3,
+        "user_name": "alice",
+        "user_type": "user",
+        "latency_ms": 1200,
+        "request_id": "0123456789abcdef0123456789abcdef"
+      }
+    ]
+  },
+  "authorizations": [
+    {
+      "api_key_id": 5,
+      "api_key_name": "ci",
+      "api_key_prefix": "sk-a1",
+      "api_key_enabled": true,
+      "user_id": 3,
+      "user_name": "alice",
+      "user_type": "user",
+      "allowed_tools": []
+    }
+  ]
+}
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `health` | object \| null | 从未探测（`last_probe_at IS NULL`）时为 `null`；否则 `{probed_at, ok, latency_ms, tool_count, error_kind}`。`ok=false` 时 `error_kind` 为封闭集合 `timeout` / `unauthorized` / `unreachable` / `invalid_config` 之一且 `tool_count` 为 `0`；成功时 `error_kind` 为 `""`。 |
+| `calls.total_calls` | integer | 区间内该服务器的调用总数。 |
+| `calls.error_calls` | integer | 区间内失败调用数；失败行口径为 `is_error = true OR error_kind <> ''`。 |
+| `calls.avg_latency_ms` | integer | 区间内全部调用的平均耗时，四舍五入到整数毫秒；无调用为 `0`。 |
+| `calls.by_tool` | array | 按 `tool_name` 分组（早期失败可能为空串）；每项 `{tool_name, calls, errors, avg_latency_ms}`，排序 `calls DESC, tool_name ASC`。 |
+| `calls.by_error_kind` | array | 只统计失败行，按 `error_kind` 分组（空串 = 上游工具返回错误）；每项 `{error_kind, calls}`，排序 `calls DESC, error_kind ASC`。 |
+| `calls.recent_failures` | array | 区间内失败行按 `created_at DESC, id DESC` 取前 50 条：`{created_at, tool_name, namespaced_tool_name, error_kind, api_key_id, api_key_name, user_id, user_name, user_type, latency_ms, request_id}`。 |
+| `authorizations` | array | 该服务器当前有效（未软删除）的密钥授权，不受 `start` / `end` 过滤，按 `api_key_id` 升序：`{api_key_id, api_key_name, api_key_prefix, api_key_enabled, user_id, user_name, user_type, allowed_tools}`。被禁用的密钥仍出现并标 `api_key_enabled=false`；`allowed_tools: []` 表示该服务器全部工具（仍受服务器级白/黑名单约束）。 |
+
+所有数组在空结果时返回 `[]`（不是 `null`）。失败率不由服务端返回，由调用方用 `error_calls / total_calls` 计算。
+`recent_failures` 不返回参数/结果原文或错误正文；`api_key_name` / `user_name` 的名称关联**不施加**
+`deleted_at` 过滤——已软删除的密钥/用户仍显示最后的名称，只有物理行确实缺失时才为空串。
 
 `DELETE /admin/mcp/servers/{id}` 与其余 `DELETE` 一样返回 `200 OK` 的 `{"ok": true}`。
 
