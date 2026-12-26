@@ -20,6 +20,9 @@ const UsagePage = lazy(() =>
 const RequestLogsPage = lazy(() =>
   import("./pages/request-logs").then((m) => ({ default: m.RequestLogsPage })),
 );
+const AuditLogsPage = lazy(() =>
+  import("./pages/audit-logs").then((m) => ({ default: m.AuditLogsPage })),
+);
 const ProvidersPage = lazy(() =>
   import("./pages/providers").then((m) => ({ default: m.ProvidersPage })),
 );
@@ -165,6 +168,7 @@ export const routes: RouteObject[] = [
               { index: true, element: page(DashboardPage) },
               { path: "usage", element: page(UsagePage) },
               { path: "request-logs", element: <RequestLogsRoute /> },
+              { path: "audit-logs", element: page(AuditLogsPage) },
               { path: "providers", element: page(ProvidersPage) },
               { path: "credentials", element: page(CredentialsPage) },
               { path: "mcp", element: page(MCPPage) },

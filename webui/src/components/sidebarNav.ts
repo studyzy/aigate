@@ -55,6 +55,7 @@ export function buildSidebarGroups(
   if (requestLogs) {
     monitorItems.push({ key: "nav.requestLogs", to: "/request-logs", icon: "requestLogs" });
   }
+  monitorItems.push({ key: "nav.auditLogs", to: "/audit-logs", icon: "auditLogs" });
   const groups: SidebarGroup[] = [
     {
       title: "nav.monitor",
