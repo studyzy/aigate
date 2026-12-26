@@ -674,21 +674,26 @@ CREATE TABLE IF NOT EXISTS `mcp_tool_calls` (
 -- Agent 网关：上游 A2A Agent 登记项（软删除）。card_json 保存上游卡片原始快照，
 -- jsonrpc_url/protocol_version 为登记或刷新时算出的运行时视图。
 CREATE TABLE IF NOT EXISTS `agents` (
-    `id`               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    `name`             VARCHAR(64)     NOT NULL DEFAULT '',
-    `description`      VARCHAR(1024)   NOT NULL DEFAULT '',
-    `card_url`         VARCHAR(512)    NOT NULL DEFAULT '',
-    `card_json`        MEDIUMTEXT      NOT NULL,
-    `card_fetched_at`  DATETIME(3)     NOT NULL,
-    `jsonrpc_url`      VARCHAR(512)    NOT NULL DEFAULT '',
-    `protocol_version` VARCHAR(64)     NOT NULL DEFAULT '',
-    `auth_mode`        VARCHAR(32)     NOT NULL DEFAULT 'none',
-    `credential_id`    BIGINT UNSIGNED NOT NULL DEFAULT 0,
-    `timeout_seconds`  INT             NOT NULL DEFAULT 60,
-    `enabled`          TINYINT(1)      NOT NULL DEFAULT 1,
-    `deleted_at`       DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
-    `created_at`       DATETIME(3)     NOT NULL,
-    `updated_at`       DATETIME(3)     NOT NULL,
+    `id`                      BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `name`                    VARCHAR(64)     NOT NULL DEFAULT '',
+    `description`             VARCHAR(1024)   NOT NULL DEFAULT '',
+    `card_url`                VARCHAR(512)    NOT NULL DEFAULT '',
+    `card_json`               MEDIUMTEXT      NOT NULL,
+    `card_fetched_at`         DATETIME(3)     NOT NULL,
+    `jsonrpc_url`             VARCHAR(512)    NOT NULL DEFAULT '',
+    `protocol_version`        VARCHAR(64)     NOT NULL DEFAULT '',
+    `auth_mode`               VARCHAR(32)     NOT NULL DEFAULT 'none',
+    `credential_id`           BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `timeout_seconds`         INT             NOT NULL DEFAULT 60,
+    `enabled`                 TINYINT(1)      NOT NULL DEFAULT 1,
+    `last_probe_at`           DATETIME(3)     NULL DEFAULT NULL,
+    `last_probe_ok`           TINYINT(1)      NOT NULL DEFAULT 0,
+    `last_probe_latency_ms`   BIGINT          NOT NULL DEFAULT 0,
+    `last_probe_skill_count`  INT             NOT NULL DEFAULT 0,
+    `last_probe_error_kind`   VARCHAR(32)     NOT NULL DEFAULT '',
+    `deleted_at`              DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
+    `created_at`              DATETIME(3)     NOT NULL,
+    `updated_at`              DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_agents_name` (`name`, `deleted_at`),
     KEY `idx_agents_credential_id` (`credential_id`)
@@ -727,7 +732,8 @@ CREATE TABLE IF NOT EXISTS `agent_calls` (
     KEY `idx_agent_calls_user_id` (`user_id`),
     KEY `idx_agent_calls_group_id` (`group_id`),
     KEY `idx_agent_calls_agent_id` (`agent_id`),
-    KEY `idx_agent_calls_created_at` (`created_at`)
+    KEY `idx_agent_calls_created_at` (`created_at`),
+    KEY `idx_agent_calls_agent_created_at` (`agent_id`, `created_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- Guardrails: one row per guardrail policy. `kind` selects the implementation and the shape of

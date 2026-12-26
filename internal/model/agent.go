@@ -49,21 +49,26 @@ func ValidateAgentName(name string) error {
 // CardJSON 保存上游卡片原始快照，JSONRPCURL 与 ProtocolVersion 是登记/刷新时算出的运行时视图；
 // AuthMode 的 CredentialID 约束与 MCP server 一致：credential 模式必须非零，其它模式必须为 0。
 type Agent struct {
-	ID              uint           `gorm:"primaryKey"`
-	Name            string         `gorm:"size:64;not null;default:'';uniqueIndex:uk_agents_name,priority:1"`
-	Description     string         `gorm:"size:1024;not null;default:''"`
-	CardURL         string         `gorm:"column:card_url;size:512;not null;default:''"`
-	CardJSON        string         `gorm:"column:card_json;type:mediumtext;not null"`
-	CardFetchedAt   time.Time      `gorm:"not null"`
-	JSONRPCURL      string         `gorm:"column:jsonrpc_url;size:512;not null;default:''"`
-	ProtocolVersion string         `gorm:"size:64;not null;default:''"`
-	AuthMode        string         `gorm:"size:32;not null;default:'none'"`
-	CredentialID    uint           `gorm:"not null;default:0;index"`
-	TimeoutSeconds  int            `gorm:"not null;default:60"`
-	Enabled         bool           `gorm:"not null;default:true"`
-	DeletedAt       gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_agents_name,priority:2"`
-	CreatedAt       time.Time      `gorm:"not null"`
-	UpdatedAt       time.Time      `gorm:"not null"`
+	ID                  uint           `gorm:"primaryKey"`
+	Name                string         `gorm:"size:64;not null;default:'';uniqueIndex:uk_agents_name,priority:1"`
+	Description         string         `gorm:"size:1024;not null;default:''"`
+	CardURL             string         `gorm:"column:card_url;size:512;not null;default:''"`
+	CardJSON            string         `gorm:"column:card_json;type:mediumtext;not null"`
+	CardFetchedAt       time.Time      `gorm:"not null"`
+	JSONRPCURL          string         `gorm:"column:jsonrpc_url;size:512;not null;default:''"`
+	ProtocolVersion     string         `gorm:"size:64;not null;default:''"`
+	AuthMode            string         `gorm:"size:32;not null;default:'none'"`
+	CredentialID        uint           `gorm:"not null;default:0;index"`
+	TimeoutSeconds      int            `gorm:"not null;default:60"`
+	Enabled             bool           `gorm:"not null;default:true"`
+	LastProbeAt         *time.Time     `gorm:"column:last_probe_at"` // 最近一次探测完成时间（UTC）；NULL 表示从未探测
+	LastProbeOK         bool           `gorm:"column:last_probe_ok;not null;default:false"`
+	LastProbeLatencyMS  int64          `gorm:"column:last_probe_latency_ms;not null;default:0"`
+	LastProbeSkillCount int            `gorm:"column:last_probe_skill_count;not null;default:0"`
+	LastProbeErrorKind  string         `gorm:"column:last_probe_error_kind;size:32;not null;default:''"`
+	DeletedAt           gorm.DeletedAt `gorm:"not null;default:'1970-01-01 00:00:00';zerovalue:1970-01-01 00:00:00;uniqueIndex:uk_agents_name,priority:2"`
+	CreatedAt           time.Time      `gorm:"not null"`
+	UpdatedAt           time.Time      `gorm:"not null"`
 }
 
 // TableName 显式指定表名（与 sql/init.sql 一致）。
@@ -89,14 +94,14 @@ type AgentCall struct {
 	APIKeyID   uint      `gorm:"not null;default:0;index"`
 	UserID     uint      `gorm:"not null;default:0;index"`
 	GroupID    uint      `gorm:"not null;default:0;index"`
-	AgentID    uint      `gorm:"not null;default:0;index"`
+	AgentID    uint      `gorm:"not null;default:0;index;index:idx_agent_calls_agent_created_at,priority:1"`
 	AgentName  string    `gorm:"size:128;not null;default:''"`
 	Method     string    `gorm:"size:64;not null;default:''"` // JSON-RPC method 原文（超长截断到 64）
 	IsError    bool      `gorm:"not null;default:false"`
 	StatusCode int       `gorm:"not null;default:0"`
 	ErrorKind  string    `gorm:"size:32;not null;default:''"` // 封闭枚举，见设计文档 §6.1
 	LatencyMS  int       `gorm:"not null;default:0"`
-	CreatedAt  time.Time `gorm:"not null;index"`
+	CreatedAt  time.Time `gorm:"not null;index;index:idx_agent_calls_agent_created_at,priority:2"`
 }
 
 // TableName 显式指定表名（与 sql/init.sql 一致）。
@@ -210,11 +215,51 @@ func (s *Store) UpdateAgent(ctx context.Context, id uint, fields map[string]any)
 		return nil, err
 	}
 	if len(fields) > 0 {
+		// 连接字段实际变化时，旧配置下的探测结果不再可信，同一次更新里清回未探测状态。
+		if existing.CardURL != merged.CardURL || existing.AuthMode != merged.AuthMode ||
+			existing.CredentialID != merged.CredentialID || existing.TimeoutSeconds != merged.TimeoutSeconds {
+			fields["last_probe_at"] = nil
+			fields["last_probe_ok"] = false
+			fields["last_probe_latency_ms"] = int64(0)
+			fields["last_probe_skill_count"] = 0
+			fields["last_probe_error_kind"] = ""
+		}
 		if err := s.db.WithContext(ctx).Model(&Agent{}).Where("id = ?", id).Updates(fields).Error; err != nil {
 			return nil, fmt.Errorf("update agent: %w", err)
 		}
 	}
 	return s.GetAgent(ctx, id)
+}
+
+// AgentProbeStatus 是一次探测的结果快照，用于写回 Agent 最近探测健康缓存。
+type AgentProbeStatus struct {
+	ProbedAt   time.Time
+	OK         bool
+	LatencyMS  int64
+	SkillCount int
+	ErrorKind  string
+}
+
+// UpdateAgentProbe 仅在 Agent 未被软删除且快照中的四个连接字段仍与库里一致时，
+// 写入最近一次探测结果并返回是否写入；不触碰 updated_at。条件不满足返回 (false, nil)。
+func (s *Store) UpdateAgentProbe(ctx context.Context, id uint, snapshot *Agent, probe AgentProbeStatus) (bool, error) {
+	if snapshot == nil {
+		return false, nil
+	}
+	res := s.db.WithContext(ctx).Model(&Agent{}).
+		Where("id = ? AND card_url = ? AND auth_mode = ? AND credential_id = ? AND timeout_seconds = ?",
+			id, snapshot.CardURL, snapshot.AuthMode, snapshot.CredentialID, snapshot.TimeoutSeconds).
+		UpdateColumns(map[string]any{
+			"last_probe_at":          probe.ProbedAt.UTC(),
+			"last_probe_ok":          probe.OK,
+			"last_probe_latency_ms":  probe.LatencyMS,
+			"last_probe_skill_count": probe.SkillCount,
+			"last_probe_error_kind":  probe.ErrorKind,
+		})
+	if res.Error != nil {
+		return false, fmt.Errorf("update agent probe: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // agentStringField 读取字符串类型的待更新字段，缺失或类型不符时回落现有值。
