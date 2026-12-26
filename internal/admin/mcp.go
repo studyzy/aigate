@@ -26,6 +26,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"aigate/internal/dto"
 	"aigate/internal/httpx"
@@ -220,7 +221,7 @@ func handleTestMCPServerForm(gw *mcp.Gateway) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		testMCPUpstream(w, r, gw, row)
+		testMCPUpstream(w, r, gw, nil, row)
 	}
 }
 
@@ -237,24 +238,58 @@ func handleTestMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc {
 			writeLookupError(w, err, "mcp server")
 			return
 		}
-		testMCPUpstream(w, r, gw, row)
+		testMCPUpstream(w, r, gw, store, row)
 	}
 }
 
 // testMCPUpstream 沿用 connectivity.go 的口径：探测结果一律 200 + ok，
 // 只有凭据解析失败（服务端配置问题）走统一错误体 500。
-func testMCPUpstream(w http.ResponseWriter, r *http.Request, gw *mcp.Gateway, row *model.MCPServer) {
+// store 为 nil 表示未保存的表单（不写健康缓存），非 nil 时在写出响应前尽力写回。
+func testMCPUpstream(w http.ResponseWriter, r *http.Request, gw *mcp.Gateway, store *model.Store, row *model.MCPServer) {
 	srv, err := mcp.ServerFromModel(row)
 	if err != nil {
+		recordMCPProbe(r.Context(), store, row, model.MCPProbeStatus{
+			ProbedAt:  time.Now().UTC(),
+			OK:        false,
+			ErrorKind: "invalid_config",
+		})
 		writeMCPUpstreamFailure(w, row, "invalid_config")
 		return
 	}
 	result, err := gw.ProbeUpstream(r.Context(), srv)
 	if err != nil {
-		writeMCPUpstreamFailure(w, row, mcp.ClassifyUpstreamError(err))
+		outcome := mcp.ClassifyUpstreamError(err)
+		recordMCPProbe(r.Context(), store, row, model.MCPProbeStatus{
+			ProbedAt:  time.Now().UTC(),
+			OK:        false,
+			ErrorKind: outcome,
+		})
+		writeMCPUpstreamFailure(w, row, outcome)
 		return
 	}
+	ok := result.ErrorKind == "" && result.Message == ""
+	probe := model.MCPProbeStatus{
+		ProbedAt:  time.Now().UTC(),
+		OK:        ok,
+		LatencyMS: result.LatencyMS,
+		ErrorKind: result.ErrorKind,
+	}
+	if ok {
+		probe.ToolCount = result.ToolCount
+	}
+	recordMCPProbe(r.Context(), store, row, probe)
 	httpx.WriteJSON(w, http.StatusOK, toMCPConnectionTest(result))
+}
+
+// recordMCPProbe 把已保存服务器的探测结果尽力写回健康缓存；未保存表单（store == nil）不写。
+// 写缓存失败只记结构化字段（不含凭据 / URL / 响应体），忽略写回条件，不改变探测响应。
+func recordMCPProbe(ctx context.Context, store *model.Store, row *model.MCPServer, probe model.MCPProbeStatus) {
+	if store == nil {
+		return
+	}
+	if _, err := store.UpdateMCPServerProbe(ctx, row.ID, row, probe); err != nil {
+		slog.Error("mcp probe cache update failed", "server_id", row.ID, "error", err)
+	}
 }
 
 // writeMCPUpstreamFailure 以统一 500 响应上游/凭据类失败，只记归类后的结构化字段。

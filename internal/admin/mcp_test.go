@@ -794,3 +794,101 @@ func TestMCPServerSummary(t *testing.T) {
 		t.Errorf("failed health = %+v, want ok=false error_kind=timeout", health)
 	}
 }
+
+// TestMCPServerProbeHealthCache 断言已保存服务器探测写回健康缓存、未保存表单不写，
+// 探测失败与凭据解析失败也如实落缓存，且只有连接字段变化才清空旧缓存。
+func TestMCPServerProbeHealthCache(t *testing.T) {
+	f := newMCPFixture(t)
+	url := startMCPUpstream(t, "echo", "ping")
+
+	// 成功：已保存服务器探测后 summary 的 health 五字段来自探测结果。
+	created := createMCPServer(t, f, map[string]any{"name": "saved", "url": url})
+	basePath := "/admin/mcp/servers/" + itoa(created.ID)
+	status, raw := doRequest(t, f.srv, http.MethodPost, basePath+"/test", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	if probe := mustDecode[mcpConnectionTestResp](t, raw); !probe.OK || probe.ToolCount != 2 {
+		t.Fatalf("saved probe = %+v, want ok=true tool_count=2", probe)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodGet, basePath+"/summary", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	health := mustDecode[mcpServerSummaryResp](t, raw).Health
+	if health == nil || !health.OK || health.LatencyMS <= 0 || health.ToolCount != 2 ||
+		health.ErrorKind != "" || health.ProbedAt == "" {
+		t.Fatalf("cached health = %+v, want ok=true latency>0 tool_count=2 probed_at set", health)
+	}
+
+	// 未保存表单探测不写任何缓存：新服务器仍无 health。
+	unsaved := createMCPServer(t, f, map[string]any{"name": "unsaved", "url": url})
+	status, raw = doRequest(t, f.srv, http.MethodPost, "/admin/mcp/servers/test", f.token, map[string]any{
+		"name": "unsaved", "url": url,
+	})
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpConnectionTestResp](t, raw); !got.OK {
+		t.Fatalf("unsaved form probe = %+v, want ok=true", got)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodGet, "/admin/mcp/servers/"+itoa(unsaved.ID)+"/summary", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpServerSummaryResp](t, raw).Health; got != nil {
+		t.Fatalf("unsaved form wrote health cache: %+v", got)
+	}
+
+	// 上游 401：响应仍是 200 + 原探测结构，缓存记 ok=false + unauthorized。
+	provider.SetAllowPrivateUpstreams(true)
+	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "missing required Authorization header", http.StatusUnauthorized)
+	}))
+	t.Cleanup(up.Close)
+	unauthorized := createMCPServer(t, f, map[string]any{"name": "needsauth", "url": up.URL})
+	unauthPath := "/admin/mcp/servers/" + itoa(unauthorized.ID)
+	status, raw = doRequest(t, f.srv, http.MethodPost, unauthPath+"/test", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	failure := mustDecode[mcpConnectionTestResp](t, raw)
+	if failure.OK || failure.ErrorKind != "unauthorized" || failure.Message != "upstream rejected credential" ||
+		failure.ToolsPreview == nil {
+		t.Fatalf("unauthorized probe = %+v, want ok=false error_kind=unauthorized message=upstream rejected credential tools_preview=[]", failure)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodGet, unauthPath+"/summary", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	health = mustDecode[mcpServerSummaryResp](t, raw).Health
+	if health == nil || health.OK || health.ErrorKind != "unauthorized" || health.ProbedAt == "" {
+		t.Fatalf("unauthorized cached health = %+v, want ok=false error_kind=unauthorized probed_at set", health)
+	}
+
+	// 凭据解析失败：响应仍是统一 500 错误体，缓存按归类结果记 ok=false + unauthorized。
+	cred := createCredential(t, f.srv, f.token, "disabled-cred",
+		[]map[string]any{headerSecret("Authorization", "Bearer sk-disabled")},
+		map[string]any{"enabled": false})
+	broken := createMCPServer(t, f, map[string]any{
+		"name": "broken", "url": "http://127.0.0.1:1/mcp",
+		"auth_mode": "credential", "credential_id": cred.ID,
+	})
+	brokenPath := "/admin/mcp/servers/" + itoa(broken.ID)
+	status, raw = doRequest(t, f.srv, http.MethodPost, brokenPath+"/test", f.token, nil)
+	assertStatus(t, status, http.StatusInternalServerError, raw)
+	if got := decodeError(t, raw).Error.Message; got != "internal server error" {
+		t.Fatalf("credential failure message = %q, want unified 500 body", got)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodGet, brokenPath+"/summary", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	health = mustDecode[mcpServerSummaryResp](t, raw).Health
+	if health == nil || health.OK || health.ErrorKind != "unauthorized" || health.ProbedAt == "" {
+		t.Fatalf("credential failure cached health = %+v, want ok=false error_kind=unauthorized probed_at set", health)
+	}
+
+	// 连接字段以外的更新（如启停）保留缓存；连接字段变化清回未探测。
+	status, raw = doRequest(t, f.srv, http.MethodPut, basePath, f.token, map[string]any{"enabled": false})
+	assertStatus(t, status, http.StatusOK, raw)
+	status, raw = doRequest(t, f.srv, http.MethodGet, basePath+"/summary", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpServerSummaryResp](t, raw).Health; got == nil || !got.OK || got.ToolCount != 2 {
+		t.Fatalf("health after enabled-only update = %+v, want cached probe retained", got)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodPut, basePath, f.token, map[string]any{"timeout_seconds": 30})
+	assertStatus(t, status, http.StatusOK, raw)
+	status, raw = doRequest(t, f.srv, http.MethodGet, basePath+"/summary", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpServerSummaryResp](t, raw).Health; got != nil {
+		t.Fatalf("health after connection field update = %+v, want null", got)
+	}
+}
