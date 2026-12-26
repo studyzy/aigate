@@ -54,6 +54,13 @@ const PROBE_ERROR_KEYS: Record<string, MessageKey> = {
   invalid_config: "mcp.probeError.invalid_config",
 };
 
+// 鉴权方式到文案的映射；与服务端允许的 auth_mode 取值一致。
+const AUTH_MODE_KEYS: Record<string, MessageKey> = {
+  none: "mcp.authNone",
+  bearer: "mcp.authBearer",
+  credential: "mcp.credential",
+};
+
 /** 失败率：没有调用时显示占位；否则保留一位小数并去掉尾随零。 */
 function failureRateText(errorCalls: number, totalCalls: number): string {
   if (totalCalls <= 0) return "—";
@@ -250,12 +257,8 @@ export function MCPSummaryPage(): JSX.Element {
   (credentialsQuery.data?.credentials ?? []).forEach((credential) => credentialName.set(credential.id, credential.name));
   const credentialLabel =
     server.credential_id === 0 ? "—" : credentialName.get(server.credential_id) ?? "#" + server.credential_id;
-  const authModeLabel =
-    server.auth_mode === "none"
-      ? t("mcp.authNone")
-      : server.auth_mode === "bearer"
-        ? t("mcp.authBearer")
-        : server.auth_mode || "—";
+  const authModeKey = AUTH_MODE_KEYS[server.auth_mode];
+  const authModeLabel = authModeKey ? t(authModeKey) : server.auth_mode || "—";
   const rangeInvalid = !isValidDateLabel(draftStart) || !isValidDateLabel(draftEnd) || draftStart > draftEnd;
 
   const summary = summaryQuery.data;

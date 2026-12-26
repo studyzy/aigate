@@ -27,7 +27,7 @@ MCP 网关**始终启用**（不是插件链）。没有登记任何上游 MCP �
 
 1. **建表**：全新安装导入 `sql/init.sql` 即可（已含全部表与索引）；已部署的 MySQL 实例执行
    `sql/20261214-mcp-gateway.sql`。该脚本只含 `CREATE TABLE IF NOT EXISTS`，**可以重复执行**，
-   与另外四个不可重跑的增量脚本不同。已部署的 MySQL 实例还需要执行 `sql/20261226-mcp-summary.sql`：
+   与其他不可重跑的增量脚本不同。已部署的 MySQL 实例还需要执行 `sql/20261226-mcp-summary.sql`：
    为 `mcp_servers` 增加最近探测缓存五列、为 `mcp_tool_calls` 增加 `(mcp_server_id, created_at)` 索引；
    该脚本**非幂等**——重复执行会因列或索引已存在而报错。SQLite 由 AutoMigrate 在启动时补齐。
 2. **核对路由**：网关启动后 `GET /mcp/enabled` 免鉴权返回 `{"enabled": true}`，只回布尔开关、

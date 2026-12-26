@@ -443,6 +443,32 @@ describe("MCPSummaryPage", () => {
     expect(summaryPaths()).toHaveLength(1);
   });
 
+  it("updates the URL query and refetches the summary for a valid draft range", async () => {
+    renderPage("/mcp/1?start=2026-12-01&end=2026-12-07");
+
+    await screen.findByTestId("mcp-health-section");
+    await waitFor(() => expect(summaryPaths()).toHaveLength(1));
+
+    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-12-02" } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("location-search").textContent).toContain("start=2026-12-02&end=2026-12-07");
+    });
+    await waitFor(() =>
+      expect(summaryPaths()).toContain("/admin/mcp/servers/1/summary?start=2026-12-02&end=2026-12-07"),
+    );
+    expect(summaryPaths()).toHaveLength(2);
+  });
+
+  it("shows the human label for the credential auth mode", async () => {
+    apiMock.state.server.auth_mode = "credential";
+    renderPage();
+
+    const basic = await screen.findByTestId("mcp-summary-basic");
+    expect(await within(basic).findByText("Credential", { selector: "dd" })).toBeTruthy();
+    expect(within(basic).queryByText("credential")).toBeNull();
+  });
+
   it("switches tabs through the URL without issuing new requests", async () => {
     renderPage("/mcp/1?start=2026-12-01&end=2026-12-07");
 
