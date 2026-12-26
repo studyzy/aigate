@@ -1076,6 +1076,8 @@ export const en = {
   "mcp.addHeader": "Add header",
   "mcp.toolAllowlist": "Tool allowlist",
   "mcp.toolDenylist": "Tool denylist",
+  "mcp.allowAll": "Allow all",
+  "mcp.denyAll": "Deny all",
   "mcp.toolListHint": "Comma-separated tool names; leave empty for no restriction",
   "mcp.fetchTools": "Fetch tool catalog",
   "mcp.toolCatalogHint": "Tick a tool to add it to a list; only tools allowed by the server can be used",

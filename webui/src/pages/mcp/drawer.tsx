@@ -113,6 +113,14 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
       const next = current.includes(name) ? current.filter((v) => v !== name) : [...current, name];
       return { ...d, [list]: next.join(", ") };
     });
+  // 快捷按钮把已拉取目录中的全部工具写入一侧名单，并清空另一侧以保证结果明确。
+  const setAllTools = (list: keyof ToolDrafts) =>
+    setDrafts(() => {
+      const names = (catalog ?? []).map((tool) => tool.name).join(", ");
+      return list === "tool_allowlist"
+        ? { tool_allowlist: names, tool_denylist: "" }
+        : { tool_allowlist: "", tool_denylist: names };
+    });
 
   // 只有已保存的服务器能拉目录；未保存表单的目录要靠「测试连接」的预览。
   async function loadCatalog() {
@@ -121,7 +129,7 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
     setError("");
     try {
       const res = await api<{ tools: MCPTool[] }>("/admin/mcp/servers/" + server.id + "/tools");
-      setCatalog(res.tools.filter((tool) => tool.allowed));
+      setCatalog(res.tools);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -146,8 +154,6 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
       setTesting(false);
     }
   }
-
-  const allowedTools = catalog ?? [];
 
   return (
     <Drawer
@@ -264,11 +270,21 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
             {t("mcp.fetchTools")}
           </Button>
           {!server ? <p className="text-xs text-slate-500">{t("mcp.savedOnlyToolsHint")}</p> : null}
-          {catalog && allowedTools.length === 0 ? <p className="text-xs text-slate-500">{t("mcp.noTools")}</p> : null}
-          {catalog && allowedTools.length > 0 ? (
+          {catalog && catalog.length === 0 ? <p className="text-xs text-slate-500">{t("mcp.noTools")}</p> : null}
+          {catalog && catalog.length > 0 ? (
             <div className="rounded-md border border-line p-2">
-              <div className="mb-1 text-xs text-slate-500">{t("mcp.toolCatalogHint")}</div>
-              {allowedTools.map((tool) => (
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <span>{t("mcp.toolCatalogHint")}</span>
+                <div className="flex gap-1">
+                  <Button variant="secondary" size="xs" onClick={() => setAllTools("tool_allowlist")}>
+                    {t("mcp.allowAll")}
+                  </Button>
+                  <Button variant="secondary" size="xs" onClick={() => setAllTools("tool_denylist")}>
+                    {t("mcp.denyAll")}
+                  </Button>
+                </div>
+              </div>
+              {catalog.map((tool) => (
                 <div key={tool.name} className="flex items-center justify-between gap-2 py-0.5 text-sm">
                   <span title={tool.description}>{tool.name}</span>
                   <div className="flex gap-3">

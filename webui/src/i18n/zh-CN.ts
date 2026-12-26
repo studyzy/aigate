@@ -1076,6 +1076,8 @@ export const zhCN: Record<MessageKey, string> = {
   "mcp.addHeader": "添加请求头",
   "mcp.toolAllowlist": "工具白名单",
   "mcp.toolDenylist": "工具黑名单",
+  "mcp.allowAll": "全部白名单",
+  "mcp.denyAll": "全部黑名单",
   "mcp.toolListHint": "工具名用逗号分隔；留空表示不限制",
   "mcp.fetchTools": "拉取工具目录",
   "mcp.toolCatalogHint": "勾选工具可加入名单；只有服务器放行的工具才可用",

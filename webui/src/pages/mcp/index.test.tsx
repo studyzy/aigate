@@ -243,6 +243,47 @@ describe("MCPPage", () => {
     });
   });
 
+  it("shows the full upstream catalog even when the saved allowlist hides tools", async () => {
+    renderPage(MCPPage);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
+    const drawer = await screen.findByRole("dialog", { name: "Edit MCP server" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Fetch tool catalog" }));
+
+    expect(await within(drawer).findByLabelText("delete_repo allowlist")).toBeTruthy();
+    expect(within(drawer).getByLabelText("create_issue allowlist")).toBeTruthy();
+    expect(within(drawer).getByLabelText("list_repos allowlist")).toBeTruthy();
+  });
+
+  it("fills either list for every fetched tool with one click", async () => {
+    renderPage(MCPPage);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
+    const drawer = await screen.findByRole("dialog", { name: "Edit MCP server" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Fetch tool catalog" }));
+    await within(drawer).findByLabelText("delete_repo allowlist");
+    const allowlist = within(drawer).getByRole("textbox", { name: /^Tool allowlist/ }) as HTMLInputElement;
+    const denylist = within(drawer).getByRole("textbox", { name: /^Tool denylist/ }) as HTMLInputElement;
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Allow all" }));
+    expect(allowlist.value).toBe("create_issue, delete_repo, list_repos");
+    expect(denylist.value).toBe("");
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Deny all" }));
+    expect(allowlist.value).toBe("");
+    expect(denylist.value).toBe("create_issue, delete_repo, list_repos");
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      const call = vi.mocked(api).mock.calls.find(
+        ([path, init]) => path === "/admin/mcp/servers/1" && init?.method === "PUT",
+      );
+      const body = JSON.parse(String(call?.[1]?.body)) as { tool_allowlist: string[]; tool_denylist: string[] };
+      expect(body.tool_allowlist).toEqual([]);
+      expect(body.tool_denylist).toEqual(["create_issue", "delete_repo", "list_repos"]);
+    });
+  });
+
   it("keeps a typed comma and trailing space while entering two tool names by hand", async () => {
     renderPage(MCPPage);
 

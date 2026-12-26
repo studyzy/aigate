@@ -69,6 +69,9 @@ must switch to the service-model fields.
 
 ### Added
 
+- **MCP tool catalog shortcuts.** The MCP server drawer adds "Allow all" and "Deny all"
+  buttons that write every fetched tool into `tool_allowlist` or `tool_denylist` and clear the
+  other list.
 - **MCP page shows the downstream endpoint.** The MCP servers page displays the Agent connection
   URL (`<current origin>/mcp`) together with the `x-api-key` / Bearer key hint and the
   `/mcp/<name>` single-server form.
@@ -488,6 +491,7 @@ must switch to the service-model fields.
 
 ### Fixed
 
+- **MCP 工具目录被当前放行规则过滤。** 编辑 MCP 服务器并重新拉取工具目录时，抽屉改为展示上游返回的全部工具（不再只保留 `allowed=true` 的项）；此前一旦保存过白名单，后续重新拉取只显示已白名单工具，无法勾选其他工具。
 - **禁用用户的数据面密钥不再可用。** 数据面密钥鉴权现在同时校验属主用户存在且启用；
   用户（或项目）被禁用后，其名下 `sk-…` 密钥访问 `/v1/*`、`/mcp` 与 `/a2a/*` 均返回
   `401 invalid API key`，重新启用后恢复。此前管理员禁用用户只吊销其 `gk-` 访问令牌与会话，
