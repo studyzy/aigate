@@ -73,11 +73,12 @@ must switch to the service-model fields.
   at `/ui/mcp/:serverId`: basic info, the latest probe health, the full tool catalog, current key
   authorizations (empty `allowed_tools` = all tools), and interval call totals (default last 7
   days; tabs by tool, by error kind, and recent 50 failures; a failure row is
-  `is_error = true OR error_kind <> ''`). Sections load and fail independently, and
-  `custom_headers` and credential values are never shown. It is backed by the new read-only
-  `GET /admin/mcp/servers/{id}/summary` endpoint (optional `start` / `end`, `YYYY-MM-DD` in the
-  business time zone or RFC 3339; both omitted means no time bound; date-form `end` includes that
-  day, so the range is half-open `[start, end)`), wrapped by the new `aigatectl mcp summary`
+  `is_error = true OR error_kind <> ''`). The summary blocks and the tool catalog load and fail
+  independently, and `custom_headers` and credential values are never shown. It is backed by the
+  new read-only `GET /admin/mcp/servers/{id}/summary` endpoint (`health` is `null` until the first
+  probe and an object thereafter; optional `start` / `end`, `YYYY-MM-DD` in the business time zone
+  or RFC 3339; both omitted means no time bound; date-form `end` includes that day, so the range
+  is half-open `[start, end)`), wrapped by the new `aigatectl mcp summary`
   command. Saved-server probes (`POST /admin/mcp/servers/{id}/test`) now persist the latest probe
   health (`last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` / `last_probe_tool_count` /
   `last_probe_error_kind`); the cache write is best-effort and never changes the probe response,
