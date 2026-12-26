@@ -19,8 +19,9 @@ import (
 	"aigate/internal/client"
 )
 
-// auditLogsCommands 返回只读的 audit-logs 资源（管理操作审计记录）列表命令。
-// 列表支持按 actor/action/resource/时间过滤与分页；参数值原样透传，由服务端校验。
+// auditLogsCommands 返回只读的 audit-logs 资源（管理操作审计记录）命令。
+// 列表支持按 actor/action/resource/时间过滤与分页；导出复用同一组筛选但不接受分页；
+// 参数值原样透传，由服务端校验。
 func auditLogsCommands() map[string]Command {
 	return map[string]Command{
 		"list": {
@@ -31,6 +32,16 @@ func auditLogsCommands() map[string]Command {
 					Method: http.MethodGet,
 					Path:   "/admin/audit-logs",
 				}, "actor-id", "action", "resource-type", "resource-id", "start", "end", "page", "page-size")
+			},
+		},
+		"export": {
+			Usage: "audit-logs export",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneAdmin,
+					Method: http.MethodGet,
+					Path:   "/admin/audit-logs/export",
+				}, "actor-id", "action", "resource-type", "resource-id", "start", "end")
 			},
 		},
 	}

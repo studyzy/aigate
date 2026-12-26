@@ -4389,6 +4389,42 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/audit-logs/export:
+    get:
+      tags: [admin]
+      summary: 管理操作审计日志导出（CSV）
+      description: |
+        以 CSV 附件流式导出符合筛选条件的全部审计记录（无分页、无行数上限），按 `id ASC`
+        分批写出。查询参数与 `/admin/audit-logs` 的筛选一致，但不接受分页参数
+        （`page` / `page_size` 被忽略）。CSV 表头固定 13 列：`id, created_at, actor_id,
+        actor_username, action, resource_type, resource_id, resource_name, changes, method,
+        path, status_code, client_ip`；`changes` 为紧凑 JSON 数组文本（无法解码时为 `[]`）。
+      responses:
+        '200':
+          description: CSV 附件 `audit-logs.csv`
+          content:
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AuditActorID'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditResourceType'
+        - $ref: '#/components/parameters/AuditResourceID'
+        - $ref: '#/components/parameters/StartDateTime'
+        - $ref: '#/components/parameters/EndDateTime'
+
   /admin/settings:
     get:
       tags: [admin]

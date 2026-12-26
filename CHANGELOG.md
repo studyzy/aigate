@@ -69,6 +69,9 @@ must switch to the service-model fields.
 
 ### Added
 
+- **Audit log CSV export and WebUI viewer.** Admin write-operation audit logs can be streamed as
+  a CSV attachment through `GET /admin/audit-logs/export` and `aigatectl audit-logs export`, and
+  viewed in the WebUI audit log page at `/ui/audit-logs`.
 - **MCP tool catalog shortcuts.** The MCP server drawer adds "Allow all" and "Deny all"
   buttons that write every fetched tool into `tool_allowlist` or `tool_denylist` and clear the
   other list.

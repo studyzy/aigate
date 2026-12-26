@@ -4314,6 +4314,18 @@ curl -X POST http://127.0.0.1:8080/admin/guardrails \
 错误码：`400`（参数或时间范围非法）、`401`（凭据缺失或无效）、`403`（非管理员）、
 `500`（存储错误）。
 
+#### GET /admin/audit-logs/export
+
+以 CSV 附件流式导出符合筛选条件的全部审计记录（`Content-Type: text/csv; charset=utf-8`，
+`Content-Disposition: attachment; filename="audit-logs.csv"`）。查询参数与
+`GET /admin/audit-logs` 的筛选一致（`actor_id`、`action`、`resource_type`、`resource_id`、
+`start`、`end`），校验规则与 `400` 报错文案也一致；不接受分页参数（`page` / `page_size`
+被忽略）。记录按 `id` 升序写出，无行数上限。CSV 表头为 `id, created_at, actor_id,
+actor_username, action, resource_type, resource_id, resource_name, changes, method, path,
+status_code, client_ip`；`created_at` 为 RFC 3339 UTC，`changes` 为紧凑 JSON 数组文本
+（为空或无法解码时为 `[]`）。错误码：`400`（参数或时间范围非法）、`401`、`403`、`500`。
+开始流式写出之后的失败只会中止响应。
+
 ### 3.16 Agent 登记
 
 > **软删除**：删除 Agent 为逻辑删除——行保留在数据库中并记录 `deleted_at`。
