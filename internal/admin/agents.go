@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -131,23 +132,31 @@ func handleCreateAgent(store *model.Store, agw *agentgw.Gateway) http.HandlerFun
 			writeAgentSettingsError(w, err)
 			return
 		}
+		probeStart := time.Now()
 		card, err := agentgw.DiscoverCard(r.Context(), store, cardURL, authMode, credentialID,
 			time.Duration(timeoutSeconds)*time.Second)
 		if err != nil {
 			httpx.WriteError(w, http.StatusBadGateway, err.Error())
 			return
 		}
+		fetchedAt := time.Now().UTC()
+		latencyMS := time.Since(probeStart).Milliseconds()
 		agent := &model.Agent{
-			Name:            name,
-			CardURL:         cardURL,
-			CardJSON:        string(card.Card),
-			CardFetchedAt:   time.Now().UTC(),
-			JSONRPCURL:      card.JSONRPCURL,
-			ProtocolVersion: card.ProtocolVersion,
-			AuthMode:        authMode,
-			CredentialID:    credentialID,
-			TimeoutSeconds:  timeoutSeconds,
-			Enabled:         req.Enabled == nil || *req.Enabled,
+			Name:                name,
+			CardURL:             cardURL,
+			CardJSON:            string(card.Card),
+			CardFetchedAt:       fetchedAt,
+			JSONRPCURL:          card.JSONRPCURL,
+			ProtocolVersion:     card.ProtocolVersion,
+			AuthMode:            authMode,
+			CredentialID:        credentialID,
+			TimeoutSeconds:      timeoutSeconds,
+			Enabled:             req.Enabled == nil || *req.Enabled,
+			LastProbeAt:         &fetchedAt,
+			LastProbeOK:         true,
+			LastProbeLatencyMS:  latencyMS,
+			LastProbeSkillCount: agentgw.CardSkillCount(card.Card),
+			LastProbeErrorKind:  "",
 		}
 		if req.Description != nil {
 			agent.Description = *req.Description
@@ -255,15 +264,24 @@ func handleUpdateAgent(store *model.Store, agw *agentgw.Gateway) http.HandlerFun
 		}
 		upstreamChanged := cardURL != before.CardURL || authMode != before.AuthMode ||
 			credentialID != before.CredentialID || timeoutSeconds != before.TimeoutSeconds
+		var (
+			fetchedAt      time.Time
+			probeLatencyMS int64
+			probeSkillCnt  int
+		)
 		if upstreamChanged {
+			probeStart := time.Now()
 			card, err := agentgw.DiscoverCard(r.Context(), store, cardURL, authMode, credentialID,
 				time.Duration(timeoutSeconds)*time.Second)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadGateway, err.Error())
 				return
 			}
+			fetchedAt = time.Now().UTC()
+			probeLatencyMS = time.Since(probeStart).Milliseconds()
+			probeSkillCnt = agentgw.CardSkillCount(card.Card)
 			fields["card_json"] = string(card.Card)
-			fields["card_fetched_at"] = time.Now().UTC()
+			fields["card_fetched_at"] = fetchedAt
 			fields["jsonrpc_url"] = card.JSONRPCURL
 			fields["protocol_version"] = card.ProtocolVersion
 		}
@@ -271,6 +289,15 @@ func handleUpdateAgent(store *model.Store, agw *agentgw.Gateway) http.HandlerFun
 		if err != nil {
 			writeAgentMutationError(w, err)
 			return
+		}
+		if upstreamChanged {
+			recordAgentProbe(r.Context(), store, id, after, model.AgentProbeStatus{
+				ProbedAt:   fetchedAt,
+				OK:         true,
+				LatencyMS:  probeLatencyMS,
+				SkillCount: probeSkillCnt,
+				ErrorKind:  "",
+			})
 		}
 		setAudit(r, auditActionUpdate, auditResourceAgent, after.ID, after.Name,
 			agentUpdateAuditChanges(before, after)...)
@@ -373,15 +400,28 @@ func handleRefreshAgent(store *model.Store, agw *agentgw.Gateway) http.HandlerFu
 			writeLookupError(w, err, "agent")
 			return
 		}
+		probeStart := time.Now()
 		card, err := agentgw.DiscoverCard(r.Context(), store, before.CardURL, before.AuthMode,
 			before.CredentialID, time.Duration(before.TimeoutSeconds)*time.Second)
 		if err != nil {
+			if r.Context().Err() == nil {
+				recordAgentProbe(r.Context(), store, id, before, model.AgentProbeStatus{
+					ProbedAt:   time.Now().UTC(),
+					OK:         false,
+					LatencyMS:  time.Since(probeStart).Milliseconds(),
+					SkillCount: 0,
+					ErrorKind:  agentgw.ClassifyCardProbeError(err),
+				})
+			}
 			httpx.WriteError(w, http.StatusBadGateway, err.Error())
 			return
 		}
+		fetchedAt := time.Now().UTC()
+		latencyMS := time.Since(probeStart).Milliseconds()
+		probeSkillCnt := agentgw.CardSkillCount(card.Card)
 		after, err := store.UpdateAgent(r.Context(), id, map[string]any{
 			"card_json":        string(card.Card),
-			"card_fetched_at":  time.Now().UTC(),
+			"card_fetched_at":  fetchedAt,
 			"jsonrpc_url":      card.JSONRPCURL,
 			"protocol_version": card.ProtocolVersion,
 		})
@@ -389,6 +429,13 @@ func handleRefreshAgent(store *model.Store, agw *agentgw.Gateway) http.HandlerFu
 			writeAgentMutationError(w, err)
 			return
 		}
+		recordAgentProbe(r.Context(), store, id, before, model.AgentProbeStatus{
+			ProbedAt:   fetchedAt,
+			OK:         true,
+			LatencyMS:  latencyMS,
+			SkillCount: probeSkillCnt,
+			ErrorKind:  "",
+		})
 		setAudit(r, auditActionUpdate, auditResourceAgent, after.ID, after.Name,
 			agentUpdateAuditChanges(before, after)...)
 		if err := reloadAgentRegistry(r.Context(), agw); err != nil {
@@ -484,6 +531,14 @@ func reloadAgentRegistry(ctx context.Context, agw *agentgw.Gateway) error {
 		return fmt.Errorf("reload agent registry after admin write: %w", err)
 	}
 	return nil
+}
+
+// recordAgentProbe 以探测前的连接字段快照条件写回最近一次探测健康缓存；
+// 条件不满足或写库失败只记日志（含 agent_id），不改变调用方响应与状态码。
+func recordAgentProbe(ctx context.Context, store *model.Store, id uint, snapshot *model.Agent, probe model.AgentProbeStatus) {
+	if _, err := store.UpdateAgentProbe(ctx, id, snapshot, probe); err != nil {
+		slog.Error("agent probe health update failed", "agent_id", id, "error", err)
+	}
 }
 
 // writeAgentResponse 组装并写出 Agent 响应（组装失败视为内部错误）。
