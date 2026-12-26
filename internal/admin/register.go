@@ -135,6 +135,7 @@ func Register(
 	}
 
 	m.HandleFunc("GET /admin/audit-logs", handleListAuditLogs(store))
+	m.HandleFunc("GET /admin/audit-logs/export", handleExportAuditLogs(store))
 
 	m.HandleFunc("GET /admin/settings", handleGetSettings(store))
 	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src, agentUA))

@@ -26,15 +26,30 @@ import (
 // （RFC3339 或 YYYY-MM-DD 业务时区日期，end 日期形式含当天），start > end 返回
 // invalid time range；其余非法值返回 invalid <name> 风格的英文错误。
 func ParseAdminAuditLogFilter(r *http.Request) (model.AdminAuditLogFilter, error) {
-	q := r.URL.Query()
-	var f model.AdminAuditLogFilter
-
 	page, pageSize, err := ParsePagination(r)
+	if err != nil {
+		return model.AdminAuditLogFilter{}, err
+	}
+	f, err := parseAdminAuditLogFilter(r)
 	if err != nil {
 		return f, err
 	}
 	f.Page, f.PageSize = page, pageSize
+	return f, nil
+}
 
+// ParseAdminAuditLogExportFilter 解析审计记录导出的查询参数：仅包含筛选条件，
+// 不读取也不校验 page / page_size；错误文案与 ParseAdminAuditLogFilter 一致。
+func ParseAdminAuditLogExportFilter(r *http.Request) (model.AdminAuditLogFilter, error) {
+	return parseAdminAuditLogFilter(r)
+}
+
+// parseAdminAuditLogFilter 解析列表与导出共用的筛选参数（start / end、actor_id / resource_id、
+// action / resource_type），并校验 start > end 为 invalid time range。
+func parseAdminAuditLogFilter(r *http.Request) (model.AdminAuditLogFilter, error) {
+	q := r.URL.Query()
+	var f model.AdminAuditLogFilter
+	var err error
 	if f.Start, err = parseTimeBound(q.Get("start"), "start", false); err != nil {
 		return f, err
 	}
