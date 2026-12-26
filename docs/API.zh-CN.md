@@ -4180,7 +4180,7 @@ curl -X POST http://127.0.0.1:8080/admin/guardrails \
 ```
 
 内嵌预置模式库；`embedded` 表示网关内嵌实现，`contextual` 表示带邻近关键词约束，
-`default_action` 是预置自带的默认动作（保留的 14 条均不带）。
+`default_action` 是预置自带的默认动作（共 15 条均不带）。
 
 #### GET /admin/guardrails/templates
 
