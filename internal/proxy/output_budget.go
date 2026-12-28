@@ -43,6 +43,16 @@ func capOutputBudgetByModel(reqBody map[string]any, resolved *model.Resolved) {
 		return
 	}
 	if limit := outputBudgetLimit(reqBody, resolved); limit > 0 {
+		// Responses 形态以「无 messages 且带 input」为准：缺 max_output_tokens 时先补齐，
+		// 否则 isResponsesShaped 判为假，enforceMaxTokens 会注入 chat 专有的 max_tokens，
+		// 既污染 Responses 上游请求体，又让转换路径丢掉模型级上限。
+		if _, isChat := reqBody["messages"]; !isChat {
+			if _, hasInput := reqBody["input"]; hasInput {
+				if _, has := reqBody["max_output_tokens"]; !has {
+					reqBody["max_output_tokens"] = float64(limit)
+				}
+			}
+		}
 		enforceMaxTokens(reqBody, limit)
 	}
 }

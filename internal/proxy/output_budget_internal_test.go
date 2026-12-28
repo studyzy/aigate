@@ -127,3 +127,24 @@ func TestCapOutputBudgetByModelWithoutDeclarations(t *testing.T) {
 		t.Fatalf("max_output_tokens = %v, want untouched", got)
 	}
 }
+
+// TestCapOutputBudgetByModel_ResponsesWithoutBudget：缺 max_output_tokens 的
+// Responses 形态请求必须先补 Responses 字段再压制，不能被当作 chat 注入 max_tokens。
+func TestCapOutputBudgetByModel_ResponsesWithoutBudget(t *testing.T) {
+	body := map[string]any{"input": "hi"}
+	capOutputBudgetByModel(body, &model.Resolved{ContextWindow: 1000000, MaxOutputTokens: 128000})
+	if got := body["max_output_tokens"]; got != float64(128000) {
+		t.Fatalf("max_output_tokens = %v, want 128000", got)
+	}
+	if _, ok := body["max_tokens"]; ok {
+		t.Fatalf("Responses body must never gain chat max_tokens: %v", body)
+	}
+	if !isResponsesShaped(body) {
+		t.Fatalf("body must stay Responses-shaped: %v", body)
+	}
+	// 更严的密钥级上限仍只收紧、不放大。
+	enforceMaxTokens(body, 4096)
+	if got := body["max_output_tokens"]; got != float64(4096) {
+		t.Fatalf("max_output_tokens after key cap = %v, want 4096", got)
+	}
+}

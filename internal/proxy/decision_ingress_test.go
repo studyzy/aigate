@@ -114,6 +114,28 @@ func TestDecisionIngress_StreamRejected(t *testing.T) {
 	}
 }
 
+// TestDecisionIngress_LocalConversionErrorIsClientError：跨协议转换在发出上游请求前
+// 就失败（ErrNotSupportedField）时按 400 回写，不得记 502 用量、不得触达上游。
+func TestDecisionIngress_LocalConversionErrorIsClientError(t *testing.T) {
+	e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
+	body := `{"model":"up-decision","input":"hello",` +
+		`"questions":[{"type":"predicate","name":"reachable","instructions":"Is it reachable?"}],` +
+		`"safety_identifier":"user-1"}`
+
+	resp := e.postDecision(t, "/v1/decisions", token, body)
+	assertStatus(t, resp, http.StatusBadRequest)
+	if got := readBody(t, resp); !strings.Contains(got, "safety_identifier") {
+		t.Fatalf("body = %s, want the unsupported field named", got)
+	}
+	if got := e.rec.Calls(); got != 0 {
+		t.Fatalf("upstream calls = %d, want 0 (no request was ever sent)", got)
+	}
+	db := openReadDB(t, e.dsn)
+	if got := countRows(t, db, &model.LLMUsageLog{}); got != 0 {
+		t.Fatalf("usage rows = %d, want 0 for a locally rejected request", got)
+	}
+}
+
 func TestDecisionIngress_NonDecisionModel(t *testing.T) {
 	// 密钥绑定的下游名只指向 chat 上游：决策入口的候选集为空，必须 400 且不触达上游。
 	e, token := newDecisionEnv(t, model.ModelTypeOpenAI, respondConstantJSON(http.StatusOK, decisionSystemOneReply))

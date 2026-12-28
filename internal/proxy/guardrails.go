@@ -508,23 +508,18 @@ func namedGuardrailsFromBody(body map[string]any) []string {
 }
 
 // chatRequestLogSnapshot 从日志事件的请求数据里抽出值类型副本（§5.5 的 copy.deepcopy）。
-// 只读 map 里的字符串，绝不把 reqBody、pre_call 的 Surface 或其中的 map/[]any
-// 交给异步任务；多模态 content 数组等非字符串形态按不可扫描文本跳过。
+// Texts / Messages 复用 chat 请求 Surface 的视图：内容块文本、tool_calls.arguments
+// 与 pre_call 的扫描面一致，绝不把 reqBody 或其中的 map/[]any 交给异步任务。
+// tools 定义不属于 Surface 的扫描单元，仍按原有口径单独采集。
 func chatRequestLogSnapshot(body map[string]any) guardrail.RequestSnapshot {
 	var snap guardrail.RequestSnapshot
-	rows, _ := body["messages"].([]any)
-	for _, row := range rows {
-		m, ok := row.(map[string]any)
-		if !ok {
-			continue
-		}
-		role, _ := m["role"].(string)
-		text, _ := m["content"].(string)
-		snap.Messages = append(snap.Messages, guardrail.Message{Role: role, Content: text})
-		if text != "" {
-			snap.Texts = append(snap.Texts, text)
+	surface := guardrail.NewChatRequestSurface(body)
+	for _, u := range surface.Units() {
+		if u.Text != "" {
+			snap.Texts = append(snap.Texts, u.Text)
 		}
 	}
+	snap.Messages = surface.Messages()
 	tools, _ := body["tools"].([]any)
 	for _, row := range tools {
 		m, ok := row.(map[string]any)
@@ -778,28 +773,10 @@ func newResponsesResponseSurface(body []byte) (guardrail.Surface, error) {
 	return guardrail.NewResponsesResponseSurface(parsed), nil
 }
 
-// chatResponseLogTexts 从日志事件的非流式响应 body 里抽出文本副本（result）。
-// 流式响应只读这里会拿到空文本，因此取数顺序由 deliverGuardrailResponseLogCopy 裁决。
-func chatResponseLogTexts(body []byte) []string {
-	var parsed map[string]any
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil
-	}
-	choices, _ := parsed["choices"].([]any)
-	var texts []string
-	for _, row := range choices {
-		choice, _ := row.(map[string]any)
-		msg, _ := choice["message"].(map[string]any)
-		if text, ok := msg["content"].(string); ok && text != "" {
-			texts = append(texts, text)
-		}
-	}
-	return texts
-}
-
 // responseLogTexts 按入口形态从非流式响应 body 里抽 result 文本副本：
-// chat 用 choices[*].message.content；Anthropic / Responses 复用各自响应
-// Surface 的 Units()（content[*].text / output[*].content[*].text）。
+// 三个入口都复用各自响应 Surface 的 Units()（chat 的 content 内容块与
+// tool_calls.arguments / content[*].text / output[*].content[*].text）。
+// 流式响应只读这里会拿到空文本，因此取数顺序由 deliverGuardrailResponseLogCopy 裁决。
 func responseLogTexts(route string, body []byte) []string {
 	var parsed map[string]any
 	if err := json.Unmarshal(body, &parsed); err != nil || parsed == nil {
@@ -812,7 +789,7 @@ func responseLogTexts(route string, body []byte) []string {
 	case responsesRoute:
 		surface = guardrail.NewResponsesResponseSurface(parsed)
 	default:
-		return chatResponseLogTexts(body)
+		surface = guardrail.NewChatResponseSurface(parsed)
 	}
 	var texts []string
 	for _, u := range surface.Units() {

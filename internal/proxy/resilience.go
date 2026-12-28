@@ -174,12 +174,21 @@ func (b *modelBreakers) Allow(modelID uint) bool {
 }
 
 // RecordSuccess 清空该模型的失败计数（并关闭熔断）。
+//
+// 冷却期内的成功可能来自熔断打开前就已在途的请求：它不能提前结束冷却，
+// 否则一个持续故障的上游会被旧请求的成功反复「复活」。只有未打开或冷却已过
+// （探测请求）的成功才清空状态。
 func (b *modelBreakers) RecordSuccess(modelID uint) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.states != nil {
-		delete(b.states, modelID)
+	st, ok := b.states[modelID]
+	if !ok {
+		return
 	}
+	if !st.openTill.IsZero() && !time.Now().After(st.openTill) {
+		return
+	}
+	delete(b.states, modelID)
 }
 
 // RecordFailure 记一次失败；**窗口内**连续失败达到 threshold 时打开熔断 cooldown 秒。
@@ -465,6 +474,10 @@ func (h *Handler) observeAttempt(resolved *model.Resolved, outcome attemptOutcom
 				"threshold", resolved.Compat.BreakerThreshold,
 				"cooldown_seconds", resolved.Compat.BreakerCooldownSeconds)
 		}
+	case outcome.failure != nil && !outcome.failure.retryable:
+		// 用户取消 / 超时 / 不可重试的 4xx 与上游健康度无关：既不计失败也不计成功，
+		// 更不能把已有的失败计数抹掉。
+		return
 	default:
 		h.modelBreakers.RecordSuccess(resolved.ProviderModelID)
 	}

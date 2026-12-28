@@ -953,11 +953,20 @@ func (h *Handler) openAIConversionAttempt(
 		if err != nil {
 			failure := classifyUpstreamError(ctx, statusCode, err)
 			if tw.Wrote() {
-				// 已写出部分事件后中断：不补发收尾事件，让客户端感知到流不完整。
 				slog.Error("upstream stream error after output", "error", err, "model", target.ModelID)
+				if !clientStreamStarted(w) {
+					// tw.Wrote() 只说明字节进了缓冲：guardrailSink 的 buffer 模式尚未向客户端
+					// 下发任何头部，Abort 会清空缓冲并复位状态码。此时必须显式写出 502，
+					// 否则 Commit 的 release 会按 statusOr() 合成一个空 200。
+					abortGuardrailSink(w, err)
+					writeAnthropicError(w, http.StatusBadGateway, kindAPIError, msgUpstreamConnect)
+					h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), http.StatusBadGateway, start)
+					return attemptOutcome{committed: true, failure: &failure}
+				}
+				// 客户端已看到部分事件：不补发收尾事件，让客户端感知到流不完整。
 				abortGuardrailSink(w, err)
 				h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), http.StatusBadGateway, start)
-				return attemptOutcome{committed: true}
+				return attemptOutcome{committed: true, failure: &failure}
 			}
 			if statusErr := deferredClientStatusError(err); statusErr != nil {
 				// 不可重试的上游 4xx：与未启用 fallback/breaker 的路径一致，
@@ -1070,6 +1079,17 @@ type translationWriter struct {
 
 func (tw *translationWriter) Header() http.Header  { return tw.w.Header() }
 func (tw *translationWriter) WriteHeader(code int) { tw.w.WriteHeader(code) }
+
+// clientStreamStarted 报告流式字节是否已经真正到达客户端。
+//
+// 缓冲型 guardrailSink 在下发头部之前把全部 SSE 字节攒在 buf 里，内层写出不等于
+// 客户端已收到：Abort 会丢弃缓冲并复位状态码，之后的 Commit 不能再按成功收尾。
+func clientStreamStarted(w http.ResponseWriter) bool {
+	if s, ok := w.(*guardrailSink); ok {
+		return s.headerSent
+	}
+	return true
+}
 
 // upstreamStatusMessage 是上游非 200 时的错误文案。
 func upstreamStatusMessage(statusCode int) string {
