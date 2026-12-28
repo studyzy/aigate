@@ -124,3 +124,32 @@ func TestBacktrackEndKeepsPythonBacktrackingOrder(t *testing.T) {
 		}
 	}
 }
+
+// TestBacktrackEndWordClassMatchesBoundary 回归 Unicode 词类一致性：trail 的
+// 非单词类必须与 wordBoundaryAt 同源（\p{Nd}，不含 Nl/No），否则 \p{No} 后缀
+// 会让结尾回溯找不到可行上界，命中被静默丢弃。
+func TestBacktrackEndWordClassMatchesBoundary(t *testing.T) {
+	p := newBoundaryPattern("test", `\bfoo\b`)
+	if len(p.branches) != 1 || p.branches[0].trail == nil {
+		t.Fatal("带尾边界的分支必须编译 trail")
+	}
+	wantTrail := `(?i)\A(?:foo)(?:$|[^` + unicodeWordClassInner + `])`
+	if got := p.branches[0].trail.String(); got != wantTrail {
+		t.Fatalf("trail = %q, want %q", got, wantTrail)
+	}
+
+	m, ok := Lookup("generic_api_key")
+	if !ok {
+		t.Fatal("预置 generic_api_key 不存在")
+	}
+	const prefix = `API_KEY: "`
+	token := strings.Repeat("c", 24)
+	// ½(U+00BD, No)、²(U+00B2, No)、Ⅷ(U+2167, Nl) 都不是本项目的单词字符。
+	for _, suffix := range []string{`"½`, `"²`, `"Ⅷ`, `"½x`} {
+		text := prefix + token + suffix
+		want := Span{Start: 0, End: len(prefix) + len(token)}
+		if got := m.FindAll(text); len(got) != 1 || got[0] != want {
+			t.Errorf("suffix=%q FindAll = %v, want [%v]", suffix, got, want)
+		}
+	}
+}

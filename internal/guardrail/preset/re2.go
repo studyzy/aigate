@@ -336,7 +336,8 @@ type boundaryBranch struct {
 	// 分支可能先匹配成功但更短（au_medicare 的 10 位 vs 11 位），尾边界失败后 Python
 	// 会回溯到后面的分支，整段匹配正是这种回溯的结果。
 	anchored *regexp.Regexp
-	// trail 是把尾部 `\b` 表达成「文本结束或再消费一个非单词字符」的整段起始版本。
+	// trail 是把尾部 `\b` 表达成「文本结束或再消费一个非单词字符」的整段起始版本，
+	// 非单词类必须复用 unicodeWordClassInner（\p{Nd}，不含 Nl/No），与 wordBoundaryAt 同源。
 	// RE2 用它按 Python 的贪心/回溯顺序找出可行结尾，避免人为设置回溯窗口；
 	// 之后由 backtrackEnd 在这个结尾以内精确重放 Unicode 边界。requireTrail 为假时为 nil。
 	trail *regexp.Regexp
@@ -417,7 +418,7 @@ func newBoundaryPattern(name, pattern string) *boundaryPattern {
 		}
 		var trail *regexp.Regexp
 		if needTrail {
-			compiledTrail, terr := regexp.Compile(`(?i)\A(?:` + source + `)(?:$|[^\p{L}\p{N}_])`)
+			compiledTrail, terr := regexp.Compile(`(?i)\A(?:` + source + `)(?:$|[^` + unicodeWordClassInner + `])`)
 			if terr != nil {
 				panic(fmt.Sprintf("preset: pattern %q: %v", name, terr))
 			}

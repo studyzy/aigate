@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // Anthropic 内容块的类型取值。
@@ -385,31 +386,67 @@ func (s *anthropicSurface) addRow(role string, indices []int) {
 	})
 }
 
-// writeContent 把一行新增的 content 写回它覆盖的 unit：第一个 unit 承载合并内容，
-// 只有与它同容器同类的 text 块才置空，其余 unit 原样保留。
+// writeContent 把一行新增的 content 按「同类同容器」分组写回。
 //
 // Anthropic 一条消息可能混有 text 块、tool_result（字符串或内嵌 text 块）。若把整行
-// 所有 unit 都当成可互换并清空，tool_result 载荷与用户文本会被抹掉、合并内容还会
-// 错写进第一个 tool_result.content，改变发给上游的请求语义。
+// 所有 unit 都当成可互换并清空，tool_result 载荷与用户文本会被抹掉、整行内容还会
+// 错写进第一个 tool_result.content；异构行也无法把改写结果送到真正承载文本的块。
+// 因此：行文本按 joinTexts 的 "\n" 分界还原给各组，每组只由首个 unit 承载该组文本，
+// 组内其余 text 块置空；不同种类/容器的组互不清空、互不合并。
 func (s *anthropicSurface) writeContent(row int, content string) error {
 	indices := s.rows[row].unitIndices
 	if len(indices) == 0 {
 		return fmt.Errorf("%w: anthropic surface lost content units before write-back", ErrInvalidConfig)
 	}
-	anchor := s.units[indices[0]]
-	for i, idx := range indices {
+	type unitGroup struct {
+		kind  anthUnitKind
+		group string // 空串表示顶层字符串字段（system / message.content）
+		units []int
+	}
+	var groups []unitGroup
+	byKey := make(map[string]int)
+	for _, idx := range indices {
 		if idx >= len(s.units) {
 			return fmt.Errorf("%w: anthropic surface lost content unit %d before write-back", ErrInvalidConfig, idx)
 		}
 		u := s.units[idx]
-		text := ""
-		if i == 0 {
-			text = content
-		} else if anchor.kind != anthUnitBlockText || u.kind != anthUnitBlockText || u.group != anchor.group {
+		key := strconv.Itoa(int(u.kind)) + ":" + u.group
+		g, ok := byKey[key]
+		if !ok {
+			g = len(groups)
+			byKey[key] = g
+			groups = append(groups, unitGroup{kind: u.kind, group: u.group})
+		}
+		groups[g].units = append(groups[g].units, idx)
+	}
+	// 行文本是各组文本按 "\n" 拼接的结果：按组分回，多余的行归最后一组。
+	lines := strings.Split(content, "\n")
+	texts := make([]string, len(groups))
+	for i := range groups {
+		if i < len(lines) {
+			texts[i] = lines[i]
+		}
+	}
+	if len(lines) > len(groups) {
+		texts[len(groups)-1] = strings.Join(lines[len(groups)-1:], "\n")
+	}
+	for gi, g := range groups {
+		if texts[gi] == "" && (gi > 0 || g.group != "") {
+			// 没分到文本的组原样保留，绝不产出空 tool_result / 空文本块；
+			// 顶层字符串字段仍照旧写空串（真实脱敏结果必须落到 body）。
 			continue
 		}
-		if err := u.writeText(text); err != nil {
-			return err
+		for j, idx := range g.units {
+			text := texts[gi]
+			if j > 0 {
+				if g.kind != anthUnitBlockText {
+					continue // 同组的多个 tool_result 也不互相清空
+				}
+				text = ""
+			}
+			if err := s.units[idx].writeText(text); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
