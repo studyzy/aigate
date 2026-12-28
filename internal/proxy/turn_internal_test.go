@@ -455,3 +455,123 @@ func TestComputeTurnInfo_DSHChatMessages(t *testing.T) {
 		t.Fatal("a second human ask must change the turn key")
 	}
 }
+
+const ompTestUA = "omp/19.7.1"
+
+// TestComputeTurnInfo_OMPChatGrouping：omp 请求以会话头与最新真人提问归轮；注入在 user
+// 消息里的工具输出、工具调用失败反馈、侧信道与代理通知不拆轮，新真人提问开启新轮，纯注入
+// 请求按单条处理。
+func TestComputeTurnInfo_OMPChatGrouping(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	r.Header.Set("User-Agent", ompTestUA)
+	r.Header.Set("x-litellm-session-id", "omp-session-1")
+	msgs := []any{
+		map[string]any{"role": "user", "content": "<system-reminder>\nToday: 2026-12-28\n</system-reminder>\n解析一下当前项目"},
+	}
+	body := map[string]any{"messages": msgs}
+	got := computeTurnInfo(r, 7, KindChat, body)
+	if got.Source != "inferred" || got.TurnID != "" || len(got.Key) != 64 {
+		t.Fatalf("got %+v, want inferred with 64-char key", got)
+	}
+
+	msgs = append(msgs,
+		map[string]any{"role": "assistant", "content": "thinking"},
+		map[string]any{"role": "user", "content": "Tool call failed: your previous response tried to invoke a tool, but the tool-call markup was malformed."},
+		map[string]any{"role": "assistant", "content": "thinking"},
+		map[string]any{"role": "user", "content": "<\u200b｜tool▁output▁begin｜>[workspace]"},
+		map[string]any{"role": "assistant", "content": "done"},
+		map[string]any{"role": "user", "content": "<system-reminder>\nEphemeral side-channel turn; reuses current conversation context.\n</system-reminder>"},
+		map[string]any{"role": "user", "content": "<title-request>\nSession UI request, not from the user."},
+		map[string]any{"role": "user", "content": "<system-notice>\nBackground job job-1 has completed.\n</system-notice>"},
+		map[string]any{"role": "user", "content": "<system-injection>\nStopped without actionable output; task incomplete.\n</system-injection>"},
+		map[string]any{"role": "user", "content": "<progress-check>\nStatus request from the orchestrator; the task continues after this reply."},
+	)
+	body = map[string]any{"messages": msgs}
+	if loop := computeTurnInfo(r, 7, KindChat, body); loop.Key != got.Key {
+		t.Fatalf("omp injected tool/notice messages changed the key: %+v, want key %q", loop, got.Key)
+	}
+
+	msgs = append(msgs,
+		map[string]any{"role": "assistant", "content": "done"},
+		map[string]any{"role": "user", "content": "再总结一下"},
+	)
+	body = map[string]any{"messages": msgs}
+	next := computeTurnInfo(r, 7, KindChat, body)
+	if next.Key == got.Key {
+		t.Fatal("a second omp human ask must change the turn key")
+	}
+	if again := computeTurnInfo(r, 7, KindChat, body); again.Key != next.Key {
+		t.Fatal("the same omp turn must keep its key")
+	}
+
+	onlyInjected := map[string]any{"messages": []any{
+		map[string]any{"role": "user", "content": "<title-request>\nSession UI request, not from the user."},
+		map[string]any{"role": "user", "content": "<system-injection>\nContinue with a user-visible final answer."},
+	}}
+	first := computeTurnInfo(r, 7, KindChat, onlyInjected)
+	second := computeTurnInfo(r, 7, KindChat, onlyInjected)
+	if first.Source != "" || first.TurnID != "" || len(first.Key) != 64 || first.Key == second.Key {
+		t.Fatalf("injected-only omp request = %+v / %+v, want independent single keys", first, second)
+	}
+}
+
+// TestComputeTurnInfo_OMPSessionSourcesAndInterjection：omp 的 provider 会话头与通用会话头
+// 得到同一轮次键；用户工作期间插话算新的真人提问；非 omp 请求不读取 omp 会话头；超长会话头
+// 忽略为单条。
+func TestComputeTurnInfo_OMPSessionSourcesAndInterjection(t *testing.T) {
+	body := map[string]any{"messages": []any{
+		map[string]any{"role": "user", "content": "hello"},
+	}}
+	sources := []string{
+		"x-litellm-session-id",
+		"x-session-id",
+		"session-id",
+		"session_id",
+		"x-client-request-id",
+		"x-claude-code-session-id",
+		"x-opencode-session",
+		"X-Conversation-ID",
+	}
+	var wantKey string
+	for i, header := range sources {
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		r.Header.Set("User-Agent", ompTestUA)
+		r.Header.Set(header, "omp-session-1")
+		got := computeTurnInfo(r, 7, KindChat, body)
+		if got.Source != "inferred" || len(got.Key) != 64 {
+			t.Fatalf("%s: got %+v, want inferred", header, got)
+		}
+		if i == 0 {
+			wantKey = got.Key
+		} else if got.Key != wantKey {
+			t.Fatalf("%s: key = %q, want %q", header, got.Key, wantKey)
+		}
+	}
+
+	plain := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	plain.Header.Set("User-Agent", "codex/1.0")
+	plain.Header.Set("x-litellm-session-id", "omp-session-1")
+	if got := computeTurnInfo(plain, 7, KindChat, body); got.Source != "" {
+		t.Fatalf("non-omp request used omp session header: %+v", got)
+	}
+
+	over := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	over.Header.Set("User-Agent", ompTestUA)
+	over.Header.Set("x-litellm-session-id", strings.Repeat("a", maxSessionIDLen+1))
+	if got := computeTurnInfo(over, 7, KindChat, body); got.Source != "" {
+		t.Fatalf("oversized omp session header must be single: %+v", got)
+	}
+
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	r.Header.Set("User-Agent", ompTestUA)
+	r.Header.Set("x-litellm-session-id", "omp-session-1")
+	msgs := []any{
+		map[string]any{"role": "user", "content": "hello"},
+		map[string]any{"role": "assistant", "content": "working"},
+		map[string]any{"role": "user", "content": "<system-notice>\nUser interjection during work: priority; supersedes conflicting prior instructions. Re-read; ensure current work reflects user intent.\n</system-notice>\n先停一下"},
+	}
+	interjected := computeTurnInfo(r, 7, KindChat, map[string]any{"messages": msgs})
+	if interjected.Source != "inferred" || interjected.Key == wantKey {
+		t.Fatalf("user interjection = %+v, want a new inferred turn", interjected)
+	}
+}

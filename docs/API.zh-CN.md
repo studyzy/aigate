@@ -2553,7 +2553,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 取最早一条 `api_key_id != 0` 的调用，全部为 0 时回到最早调用。
 
 `source` 取值：`header`（请求头 `X-Conversation-Request-ID` 显式指定，`turn_id` 为该头原始值）、
-`inferred`（无轮次请求头，由 dsh 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
+`inferred`（无轮次请求头，Codex 按客户端 `turn_id` 或回退会话与最新用户提问推断，或由 dsh、omp 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
 为空的历史行，接口把空的存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、
 `turn_id` 为空串。`currency` 取 `settings.platform_currency`，轮与调用金额均以该币种计。
 DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-id`，其次
@@ -2561,6 +2561,26 @@ DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-i
 `prompt_cache_key`；推断时忽略 DSH 注入的上下文与通知消息，以会话内最新开轮消息（真人提问，
 或模型最终回复之后的 DSH 通知 / 代理消息）分组；DSH 的会话标题、摘要修复、压缩摘要等辅助请求
 按 `single` 处理。
+
+omp 请求（`User-Agent` 产品 token 为 `omp`）的会话标识取 `x-litellm-session-id`，其次
+`x-session-id` / `session-id` / `session_id` / `x-client-request-id` /
+`x-claude-code-session-id` / `x-opencode-session`，最后请求体 `prompt_cache_key`
+（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 omp 渲染在
+`user` 消息中的内联工具输出、工具调用失败反馈、`<system-injection>` / `<title-request>` /
+`<recap>` / `<composer-prediction>` 等注入消息以及非用户插话的 `<system-notice>`，以最新
+真人提问（用户工作期间插话算真人提问）分组；只有注入/辅助消息的请求按 `single` 处理。
+
+Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `codex_exec` / `Codex Desktop`，
+或带 `originator: codex*` / `x-codex-turn-metadata`）：有 `turn_id` 时按 `thread_id`（缺省回退
+`session_id`）+ `turn_id` 精确分组（不受 Responses `previous_response_id` / `conversation`
+续接的单条限制，同一 `turn_id` 下的工具循环与多模型调用归为一轮；子代理轮次按各自的 `turn_id`
+独立成轮）。`turn_id` 依次取请求体 `client_metadata["x-codex-turn-metadata"]`（权威）、HTTP 头
+`x-codex-turn-metadata`、扁平 `client_metadata.turn_id`。请求头 `session-id`、`thread-id`、
+`x-client-request-id`（Codex 中其值等于 `thread_id`）与请求体 `prompt_cache_key` 用于补充会话标识。
+无 `turn_id` 时回退为「会话 + 最新真人提问」推断，忽略 `# AGENTS.md instructions`、
+`<environment_context>`、`<turn_aborted>` 等 Codex 注入的 `user` 上下文包装；`request_kind` 为
+`prewarm` / `compaction` / `memory` 的请求以及 `thread_title` / `memory_consolidation`
+来源的辅助请求按 `single` 处理。
 
 每条调用另带 `endpoint`（命中的数据面端点，无法归类或内部调用时为空串）与 `request_id`
 （对应请求日志行 ID / `X-AIGate-Request-Id`，可用于在 `/admin/request-logs` 中定位该次调用；

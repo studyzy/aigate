@@ -317,3 +317,55 @@ func TestUsageTurns_DSHResponsesGrouping(t *testing.T) {
 		t.Fatalf("second DSH human ask kept TurnKey %q", rows[1].TurnKey)
 	}
 }
+
+// TestUsageTurns_OMPChatGrouping：omp 请求以 x-litellm-session-id 作为会话，最新真人提问
+// 归轮；注入在 user 消息里的工具协议失败反馈与内联工具输出保持同一轮，新真人提问开启新轮。
+func TestUsageTurns_OMPChatGrouping(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+	headers := map[string]string{
+		"User-Agent":           "omp/19.7.1",
+		"x-litellm-session-id": "omp-sess-1",
+	}
+	msgs := []map[string]any{
+		{"role": "user", "content": "<system-reminder>\nToday: 2026-12-28\n</system-reminder>\nfirst"},
+	}
+	post := func() {
+		resp := e.postChat(t, token, chatMessagesBody(t, msgs), headers)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+	}
+	post()
+
+	msgs = append(msgs,
+		map[string]any{"role": "assistant", "content": "thinking"},
+		map[string]any{"role": "user", "content": "Tool call failed: your previous response tried to invoke a tool, but the tool-call markup was malformed."},
+		map[string]any{"role": "assistant", "content": "thinking"},
+		map[string]any{"role": "user", "content": "<\u200b｜tool▁output▁begin｜>ok"},
+	)
+	post()
+
+	msgs = append(msgs,
+		map[string]any{"role": "assistant", "content": "done"},
+		map[string]any{"role": "user", "content": "second question"},
+	)
+	post()
+	e.stopUsage()
+
+	rows := usageRowsByID(t, e)
+	if len(rows) != 3 {
+		t.Fatalf("usage rows = %d, want 3", len(rows))
+	}
+	for i, row := range rows {
+		if row.TurnSource != "inferred" || len(row.TurnKey) != 64 || row.TurnID != "" {
+			t.Fatalf("rows[%d] = %+v, want inferred with 64-char key", i, row)
+		}
+	}
+	if rows[0].TurnKey != rows[1].TurnKey {
+		t.Fatalf("omp tool loop changed TurnKey: %q -> %q", rows[0].TurnKey, rows[1].TurnKey)
+	}
+	if rows[1].TurnKey == rows[2].TurnKey {
+		t.Fatalf("second omp human ask kept TurnKey %q", rows[1].TurnKey)
+	}
+}

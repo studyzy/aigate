@@ -2703,7 +2703,8 @@ the rest; the five token fields and `cost_platform_nanos` are sums over the turn
 earliest call with `api_key_id != 0`, falling back to the earliest call when all are 0.
 
 `source` values: `header` (explicit `X-Conversation-Request-ID` request header; `turn_id` is the raw
-header value), `inferred` (no turn header; inferred from the dsh session and the latest user ask),
+header value), `inferred` (no turn header; Codex groups by client `turn_id` with a session + latest-ask
+fallback, while dsh and omp infer from the session and the latest user ask),
 `single` (single-call turn; legacy rows with an empty `turn_key` also map here even though their
 stored `source` is empty). Legacy rows use `key` `r:<usage row id>` and an empty `turn_id`.
 `currency` comes from `settings.platform_currency`; turn and call amounts use that currency.
@@ -2713,6 +2714,28 @@ DSH requests resolve the session from `X-Conversation-ID` /
 and notice messages and groups by the session's latest turn opener (a human ask, or a DSH notice /
 agent message after the model's final reply); DSH auxiliary requests such as session titles,
 summary repairs and compaction summaries are treated as `single`.
+
+omp requests (the `User-Agent` product token is `omp`) resolve the session from
+`x-litellm-session-id`, then `x-session-id` / `session-id` / `session_id` /
+`x-client-request-id` / `x-claude-code-session-id` / `x-opencode-session`, then the request body
+`prompt_cache_key` (`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence).
+Inference ignores omp's in-band tool outputs, tool-call failure feedback and injected or auxiliary
+messages rendered in the `user` role (`<system-injection>`, `<title-request>`, `<recap>`,
+`<composer-prediction>`, and `<system-notice>` except a user interruption), and groups by the
+latest human ask; a request with only injected or auxiliary messages is treated as `single`.
+
+Codex requests (a `codex` `User-Agent` product token such as `codex_cli_rs` / `codex_exec` /
+`Codex Desktop`, or an `originator: codex*` / `x-codex-turn-metadata` header) group by client
+`turn_id` under `thread_id` (falling back to `session_id`) when `turn_id` is present: calls sharing a
+`turn_id` (tool loops, model switches, and Responses `previous_response_id` / `conversation`
+continuations) belong to one turn, while subagent turns stay separate by their own `turn_id`.
+`turn_id` is read from request-body `client_metadata["x-codex-turn-metadata"]` (authoritative),
+then HTTP `x-codex-turn-metadata`, then flat `client_metadata.turn_id`. `session-id`, `thread-id`,
+`x-client-request-id` (equal to `thread_id` in Codex) and body `prompt_cache_key` supply session
+identity. Without `turn_id`, Codex falls back to session + latest human ask, ignoring Codex-injected
+`user` wrappers such as `# AGENTS.md instructions`, `<environment_context>` and `<turn_aborted>`.
+Requests with `request_kind` of `prewarm` / `compaction` / `memory` and `thread_title` /
+`memory_consolidation` auxiliary requests are treated as `single`.
 
 Each call additionally carries `endpoint` (the matched data-plane endpoint, empty when unclassified
 or for internal calls) and `request_id` (the corresponding request-log row ID /

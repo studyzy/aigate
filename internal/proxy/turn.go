@@ -14,8 +14,9 @@
 package proxy
 
 // 本文件是轮次判定的纯函数与每请求上下文持有者：请求头优先分组，其次会话标识 + 最新真人
-// 提问（含提问序号）推断（dsh 请求按 DSH 的轮次语义识别会话与开轮消息），否则生成随机的
-// 单条请求轮次键。只被用量记账消费，不影响路由行为。
+// 提问（含提问序号）推断（dsh 请求按 DSH 的轮次语义识别会话与开轮消息，codex 请求优先按
+// client_metadata 的 turn_id 精确分组），否则生成随机的单条请求轮次键。只被用量记账消费，
+// 不影响路由行为。
 
 import (
 	"context"
@@ -62,10 +63,14 @@ type turnInfoContextKey struct{}
 
 // computeTurnInfo 按优先级判定一次请求的轮次：
 //  1. X-Conversation-Request-ID 去空白后非空且不超长 → header 精确分组；
-//  2. 仅 chat 形态入口、非 Responses 有状态续接、会话标识非空：DSH 请求按会话与开轮消息
-//     推断（忽略 DSH 注入消息，辅助请求按单条），其余请求按最新真人提问推断
+//  2. Codex 请求（chat 形态入口）：非辅助请求且有客户端 turn_id 时按 thread_id + turn_id 精确
+//     分组（不受 Responses previous_response_id / conversation 续接限制）；无 turn_id 时按
+//     会话与最新真人提问兜底推断，辅助请求与无法推断的请求按单条；
+//  3. 仅 chat 形态入口、非 Responses 有状态续接、会话标识非空：DSH 请求按会话与开轮消息
+//     推断（忽略 DSH 注入消息，辅助请求按单条），omp 请求按会话与最新真人提问推断
+//     （忽略内联工具输出、失败反馈与注入/辅助消息），其余请求按最新真人提问推断
 //     → inferred 推断分组（ident = sha256(开轮消息/最新真人提问文本) + ":" + 序号）；
-//  3. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键。
+//  4. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键。
 func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
 	if id := turnHeaderID(r); id != "" {
 		return turnInfo{
@@ -74,7 +79,25 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 			TurnID: id,
 		}
 	}
+	if kind == KindChat && isCodexRequest(r, reqBody) {
+		return codexTurnInfo(apiKeyID, kind, r, reqBody)
+	}
 	if kind == KindChat && !isStatefulResponsesRequest(r, reqBody) {
+		if isOMPRequest(r) {
+			session := routeSessionKey(r)
+			if session == "" {
+				session = ompSessionKey(r, reqBody)
+			}
+			if session != "" {
+				if ident, ok := ompTurnIdentity(reqBody, kind); ok {
+					return turnInfo{
+						Key:    turnGroupKey(apiKeyID, session, turnSourceInferred, ident),
+						Source: turnSourceInferred,
+					}
+				}
+			}
+			return turnInfo{Key: newSingleTurnKey()}
+		}
 		if isDSHRequest(r) {
 			session := routeSessionKey(r)
 			if session == "" {
@@ -114,6 +137,14 @@ func isDSHRequest(r *http.Request) bool {
 	return hasProductToken(ua, "deepseek-harness") || hasProductToken(ua, "dsh")
 }
 
+// isOMPRequest 报告请求是否来自 omp（User-Agent 产品 token 为 omp，格式 omp/<version>）。
+func isOMPRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return hasProductToken(strings.ToLower(strings.TrimSpace(r.UserAgent())), "omp")
+}
+
 // hasProductToken 判断小写 User-Agent 是否以指定产品 token 开头且后接分隔符或结尾。
 func hasProductToken(ua, product string) bool {
 	if !strings.HasPrefix(ua, product) {
@@ -133,10 +164,32 @@ func hasProductToken(ua, product string) bool {
 // x-deepseek-harness-session-id），其次 pi-ai 会话亲和头（session-id / session_id /
 // x-client-request-id / x-session-id），最后请求体 prompt_cache_key。
 func dshSessionKey(r *http.Request, reqBody map[string]any) string {
+	return sessionKeyFromHeaders(r, reqBody, []string{"session-id", "session_id", "x-client-request-id", "x-session-id"})
+}
+
+// ompSessionKey 从 omp 实际发送会话标识的位置解析会话键：provider 会话头
+// x-litellm-session-id 优先，其次通用会话亲和头（x-session-id / session-id / session_id /
+// x-client-request-id / x-claude-code-session-id / x-opencode-session），最后请求体
+// prompt_cache_key。
+func ompSessionKey(r *http.Request, reqBody map[string]any) string {
+	return sessionKeyFromHeaders(r, reqBody, []string{
+		"x-litellm-session-id",
+		"x-session-id",
+		"session-id",
+		"session_id",
+		"x-client-request-id",
+		"x-claude-code-session-id",
+		"x-opencode-session",
+	})
+}
+
+// sessionKeyFromHeaders 按顺序读取第一个非空会话头；超长直接返回 ""（忽略而非截断），
+// 全部未命中时回退请求体 prompt_cache_key。
+func sessionKeyFromHeaders(r *http.Request, reqBody map[string]any, headers []string) string {
 	if r == nil {
 		return ""
 	}
-	for _, header := range []string{"session-id", "session_id", "x-client-request-id", "x-session-id"} {
+	for _, header := range headers {
 		id := strings.TrimSpace(r.Header.Get(header))
 		if id == "" {
 			continue
@@ -255,6 +308,334 @@ func messageHasToolCall(msg map[string]any) bool {
 			continue
 		}
 		if typ, _ := block["type"].(string); typ == "tool_use" {
+			return true
+		}
+	}
+	return false
+}
+
+// ompTurnIdentity 按 omp 的轮次语义从请求体提取轮次标识：只看 role=user 中的真人提问，
+// 忽略 omp 渲染在 user 消息里的内联工具输出/失败反馈、注入通知与辅助请求；以最新真人提问
+// 文本哈希 + 提问序号作为标识。返回 false 表示请求没有真人提问（纯注入/辅助请求）。
+func ompTurnIdentity(reqBody map[string]any, kind IngressKind) (string, bool) {
+	openerText := ""
+	openerCount := 0
+	consider := func(content any) {
+		text := humanText(content)
+		if text == "" || ompInjectedUserText(text) {
+			return
+		}
+		openerText = text
+		openerCount++
+	}
+	if msgs, ok := reqBody["messages"].([]any); ok {
+		for _, raw := range msgs {
+			msg, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if role, _ := msg["role"].(string); role == "user" {
+				consider(msg["content"])
+			}
+		}
+	} else if kind == KindChat {
+		switch input := reqBody["input"].(type) {
+		case string:
+			consider(input)
+		case []any:
+			for _, raw := range input {
+				item, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if typ, _ := item["type"].(string); typ != "" && typ != "message" {
+					continue
+				}
+				if role, _ := item["role"].(string); role == "user" {
+					consider(item["content"])
+				}
+			}
+		}
+	}
+	if openerCount == 0 {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(openerText))
+	return hex.EncodeToString(sum[:]) + ":" + strconv.Itoa(openerCount), true
+}
+
+// ompInjectedUserPrefixes 列出 omp 以 user 角色渲染、但不属于真人提问的消息前缀：内联工具
+// 输出（各 dialect 的 result opener）、工具调用失败反馈、合成续跑、侧信道与压缩包装文本。
+// `<system-reminder>` 块已由 humanText 剥离；`<system-notice>` 需区分用户插话。
+var ompInjectedUserPrefixes = []string{
+	// DeepSeek 内联工具结果/回答标记（omp 可能在其 `<` 后插入零宽空格）。
+	"\x3c\uff5ctool\u2581output\u2581begin\uff5c\x3e",
+	"\x3c\u200b\uff5ctool\u2581output\u2581begin\uff5c\x3e",
+	"\x3c\uff5canswer\uff5c\x3e",
+	"\x3c\u200b\uff5canswer\uff5c\x3e",
+	// 其余 dialect 的结果标记。
+	"<tool_response>",
+	"<|tool_response>",
+	"<function_results>",
+	"<|im_system|>",
+	"<|start|>functions.",
+	"```tool_outputs",
+	// omp 的工具协议失败反馈与注入/辅助标记。
+	"Tool call failed:",
+	"<system-injection>",
+	"<title-request>",
+	"<recap>",
+	"<composer-prediction>",
+	"<progress-check>",
+	"Resume the user's latest intent.",
+	"Active goal token budget reached.",
+	"Continue active goal.",
+	"<!-- Hidden continuation steer.",
+	"Take this /btw side conversation into account:",
+	"Ran `",
+	"Ran Python:",
+	"Images attached to ",
+	"Prior model work/tool state available.",
+	"Branch-return summary:",
+	"Context replaced. The <handoff>",
+	"Previous snapcompact archive source text:",
+}
+
+// ompInjectedUserText 报告一条 omp user 消息是否为非真人来源：`<system-notice>` 默认是
+// 后台任务/诊断等代理通知，只有用户工作期间插话（User interjection during work）算真人提问。
+func ompInjectedUserText(text string) bool {
+	if strings.HasPrefix(text, "<system-notice>") {
+		return !strings.Contains(text, "User interjection during work:")
+	}
+	for _, prefix := range ompInjectedUserPrefixes {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isCodexRequest 报告请求是否来自 Codex：User-Agent 产品 token 为 codex（codex_cli_rs /
+// codex-tui / codex_exec / Codex Desktop 等），或带 Codex 的 originator / x-codex-turn-metadata。
+func isCodexRequest(r *http.Request, reqBody map[string]any) bool {
+	if r != nil {
+		ua := strings.ToLower(strings.TrimSpace(r.UserAgent()))
+		if hasProductToken(ua, "codex") {
+			return true
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("originator"))), "codex") {
+			return true
+		}
+		if strings.TrimSpace(r.Header.Get("x-codex-turn-metadata")) != "" {
+			return true
+		}
+	}
+	cm, _ := reqBody["client_metadata"].(map[string]any)
+	if cm == nil {
+		return false
+	}
+	if originator, ok := cm["originator"].(string); ok &&
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(originator)), "codex") {
+		return true
+	}
+	if meta, ok := cm["x-codex-turn-metadata"].(string); ok && strings.TrimSpace(meta) != "" {
+		return true
+	}
+	return false
+}
+
+// codexTurnMeta 是从 Codex 请求元数据合并出的轮次相关字段。Codex 以请求体
+// client_metadata["x-codex-turn-metadata"] 为权威快照，扁平 client_metadata 键与 HTTP
+// x-codex-turn-metadata 头是其兼容投影。
+type codexTurnMeta struct {
+	turnID       string
+	threadID     string
+	sessionID    string
+	requestKind  string
+	threadSource string
+	turnTrigger  string
+}
+
+// apply 把非空字段合并进 m，后写入的非空值覆盖先写入的同名值。
+func (m *codexTurnMeta) apply(fields map[string]any) {
+	if fields == nil {
+		return
+	}
+	for _, kv := range []struct {
+		key string
+		dst *string
+	}{
+		{"turn_id", &m.turnID},
+		{"thread_id", &m.threadID},
+		{"session_id", &m.sessionID},
+		{"request_kind", &m.requestKind},
+		{"thread_source", &m.threadSource},
+		{"turn_trigger", &m.turnTrigger},
+	} {
+		if s, ok := fields[kv.key].(string); ok {
+			if s = strings.TrimSpace(s); s != "" {
+				*kv.dst = s
+			}
+		}
+	}
+}
+
+// codexMetaObject 把元数据字段解析为 JSON 对象：兼容 JSON 字符串（Codex 的
+// x-codex-turn-metadata 为 JSON 编码字符串）与直接对象两种形态；解析失败返回 nil。
+func codexMetaObject(v any) map[string]any {
+	switch t := v.(type) {
+	case map[string]any:
+		return t
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return nil
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(s), &m); err != nil {
+			return nil
+		}
+		return m
+	default:
+		return nil
+	}
+}
+
+// cleanCodexID 校验元数据标识：去空白后非空且不超长，否则返回 ""（超长忽略而非截断）。
+func cleanCodexID(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || len(s) > maxSessionIDLen {
+		return ""
+	}
+	return s
+}
+
+// codexTurnInfo 按 Codex 语义判定轮次：辅助请求按单条；有客户端 turn_id 时以 thread_id
+// （缺省回退 session_id）+ turn_id 分组；无 turn_id 时在会话标识下按最新真人提问兜底推断。
+func codexTurnInfo(apiKeyID uint, kind IngressKind, r *http.Request, reqBody map[string]any) turnInfo {
+	var meta codexTurnMeta
+	cm, _ := reqBody["client_metadata"].(map[string]any)
+	meta.apply(cm)
+	if r != nil {
+		meta.apply(codexMetaObject(r.Header.Get("x-codex-turn-metadata")))
+	}
+	if cm != nil {
+		meta.apply(codexMetaObject(cm["x-codex-turn-metadata"]))
+	}
+	meta.turnID = cleanCodexID(meta.turnID)
+	meta.threadID = cleanCodexID(meta.threadID)
+	meta.sessionID = cleanCodexID(meta.sessionID)
+
+	// 预热、上下文压缩、记忆整理与起标题属于辅助请求，不并入用户轮次。
+	switch meta.requestKind {
+	case "prewarm", "compaction", "memory":
+		return turnInfo{Key: newSingleTurnKey()}
+	}
+	switch meta.threadSource {
+	case "thread_title", "memory_consolidation":
+		return turnInfo{Key: newSingleTurnKey()}
+	}
+	switch meta.turnTrigger {
+	case "thread_title", "memory_consolidation":
+		return turnInfo{Key: newSingleTurnKey()}
+	}
+
+	session := routeSessionKey(r)
+	if session == "" {
+		session = meta.threadID
+	}
+	if session == "" {
+		session = meta.sessionID
+	}
+	if session == "" {
+		// Codex 的 x-client-request-id 取值为 thread_id（会话级），与 thread-id / session-id 同类；
+		// 全部未命中时由 sessionKeyFromHeaders 回退请求体 prompt_cache_key。
+		session = sessionKeyFromHeaders(r, reqBody, []string{"thread-id", "session-id", "session_id", "x-client-request-id"})
+	}
+
+	if meta.turnID != "" {
+		return turnInfo{
+			Key:    turnGroupKey(apiKeyID, session, turnSourceInferred, meta.turnID),
+			Source: turnSourceInferred,
+		}
+	}
+	if session != "" {
+		if ident, ok := codexTurnIdentity(reqBody, kind); ok {
+			return turnInfo{
+				Key:    turnGroupKey(apiKeyID, session, turnSourceInferred, ident),
+				Source: turnSourceInferred,
+			}
+		}
+	}
+	return turnInfo{Key: newSingleTurnKey()}
+}
+
+// codexTurnIdentity 在无 turn_id 时从请求体提取最新真人提问与提问序号：跳过 Codex 以 user
+// 角色渲染的上下文包装（AGENTS.md 指令、environment_context、turn_aborted 等），保留真实提问
+// （含 Codex Desktop 引用聊天包装 "## Referenced chats with Codex:" 内嵌的用户请求）。
+func codexTurnIdentity(reqBody map[string]any, kind IngressKind) (string, bool) {
+	openerText := ""
+	openerCount := 0
+	consider := func(content any) {
+		text := humanText(content)
+		if text == "" || codexInjectedUserText(text) {
+			return
+		}
+		openerText = text
+		openerCount++
+	}
+	if msgs, ok := reqBody["messages"].([]any); ok {
+		for _, raw := range msgs {
+			msg, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if role, _ := msg["role"].(string); role == "user" {
+				consider(msg["content"])
+			}
+		}
+	} else if kind == KindChat {
+		switch input := reqBody["input"].(type) {
+		case string:
+			consider(input)
+		case []any:
+			for _, raw := range input {
+				item, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if typ, _ := item["type"].(string); typ != "" && typ != "message" {
+					continue
+				}
+				if role, _ := item["role"].(string); role == "user" {
+					consider(item["content"])
+				}
+			}
+		}
+	}
+	if openerCount == 0 {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(openerText))
+	return hex.EncodeToString(sum[:]) + ":" + strconv.Itoa(openerCount), true
+}
+
+// codexInjectedUserPrefixes 列出 Codex 渲染在 user 角色、但不属于真人提问的上下文片段起始标记
+// （口径对齐 Codex contextual user fragment 标签）。
+var codexInjectedUserPrefixes = []string{
+	"# AGENTS.md instructions",
+	"<INSTRUCTIONS>",
+	"<user_instructions>",
+	"<environment_context>",
+	"<turn_aborted>",
+	"<user_shell_command>",
+	"<subagent_notification>",
+	"<codex_internal_context>",
+}
+
+func codexInjectedUserText(text string) bool {
+	for _, prefix := range codexInjectedUserPrefixes {
+		if strings.HasPrefix(text, prefix) {
 			return true
 		}
 	}

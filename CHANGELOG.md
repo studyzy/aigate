@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Codex turn grouping.** Requests from Codex (`User-Agent` product token `codex`, `originator: codex*`,
+  or `x-codex-turn-metadata` metadata) now group by client `turn_id` under `thread_id` (with a
+  session + latest-human-ask fallback when `turn_id` is absent), so tool loops, model switches and
+  `previous_response_id` / `conversation` continuations of one Codex turn land in a single usage turn.
+  Auxiliary `prewarm`, `compaction`, `memory` and `thread_title` requests remain `single`.
+- **omp turn grouping.** Requests from `omp` (`User-Agent` product token `omp`) now resolve their
+  session from `x-litellm-session-id` or the generic omp session headers and group by the latest
+  human prompt; in-band tool outputs, tool-call failure feedback and omp's injected or auxiliary
+  messages no longer split a turn or create spurious turns.
 - **Summary quota and usage for group admins.** `group_admin` can now view quota and usage on the group, user and project Summary pages for targets inside their department scope (bound groups and descendants); the underlying read-only endpoints enforce the same scope.
 - **Routing settings editor.** The decision/LLM model dropdown filters service-model rows by the field's `model_mode` instead of listing every service model, and saving submits only the fields declared by the strategy descriptor, dropping retired keys such as `max_short_tokens` that the server rejects as unknown fields.
 
