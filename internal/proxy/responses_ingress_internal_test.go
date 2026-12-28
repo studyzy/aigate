@@ -17,10 +17,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"aigate/internal/guardrail"
 	"aigate/internal/model"
 )
 
@@ -434,5 +436,53 @@ func TestResponsesPassthroughStream_FailDiscardsPartialFrame(t *testing.T) {
 	}
 	if !s.finished() {
 		t.Fatal("fail() must mark the stream finished")
+	}
+}
+
+// SetResponsesPassthroughTrailingWriteErrorForTest 让直通 SSE 写出器在「终态已写出」的
+// 同一批尾部字节上返回写错误（模拟客户端收到终态后立即断开），供外部黑盒用例使用。
+// 大写符号来自本包 _test.go，可被 package proxy_test 的外部用例复用（同 guardrail_sink_internal_test.go）。
+func SetResponsesPassthroughTrailingWriteErrorForTest(t *testing.T) {
+	t.Helper()
+	prev := passthroughStreamWrite
+	passthroughStreamWrite = func(s *responsesPassthroughStream, p []byte) (int, error) {
+		n, err := s.Write(p)
+		if s.finished() {
+			return n, errors.New("client closed after terminal event")
+		}
+		return n, err
+	}
+	t.Cleanup(func() { passthroughStreamWrite = prev })
+}
+
+// TestFailResponsesPassthroughStream_BufferModeKeepsClientStatus：护栏 sink 处于
+// stream-buffer 模式时，Abort 会复位 statusCode/wroteHeader；必须先由 sink.fail 写出
+// 失败终态（按 200 下发头部），再把 statusCode 改成 502 供推迟记账使用。
+// 若在写终态前就置 502，客户端会收到「HTTP 502 + response.failed」，与无护栏路径不对称。
+func TestFailResponsesPassthroughStream_BufferModeKeepsClientStatus(t *testing.T) {
+	rec := httptest.NewRecorder()
+	gs := newGuardrailSink(rec, nil, guardrail.Meta{Route: responsesRoute, Stream: true})
+	gs.setStreamMode(guardrail.StreamModeBuffer)
+	gs.WriteHeader(http.StatusOK) // buffer 模式只记待发状态码，不下发头部
+
+	s, _ := newPassthroughStream("resp_gateway")
+	s.w, s.flusher = gs, gs
+	_, _ = s.Write([]byte("event: response.output_text.delta\n" +
+		"data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"delta\":\"half\"}\n\n"))
+	s.pending = []byte("event: response.completed\ndata: {\"type\":\"response.compl")
+
+	failResponsesPassthroughStream(gs, s, errors.New("upstream read error"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("client status = %d, want 200 SSE stream (buffered mode must not leak 502)", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "event: response.failed\n") {
+		t.Fatalf("client must see the synthesized failure terminal, got:\n%s", rec.Body.String())
+	}
+	if gs.statusOr() != http.StatusBadGateway {
+		t.Fatalf("accounting status = %d, want 502", gs.statusOr())
+	}
+	if s.pending != nil || s.terminal != nil {
+		t.Fatalf("partial frame must be discarded and no terminal snapshot kept: pending=%q terminal=%v", s.pending, s.terminal)
 	}
 }

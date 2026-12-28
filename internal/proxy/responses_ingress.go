@@ -1114,7 +1114,7 @@ func (h *Handler) forwardResponsesPassthrough(
 	for !sink.finished() {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
-			if _, writeErr := sink.Write(buf[:n]); writeErr != nil {
+			if _, writeErr := passthroughStreamWrite(sink, buf[:n]); writeErr != nil {
 				copyErr = writeErr
 			}
 		}
@@ -1131,10 +1131,10 @@ func (h *Handler) forwardResponsesPassthrough(
 			break
 		}
 	}
-	// 读取循环因读写出错、或上游 EOF 早于终态而结束：不能再回写未成帧的残余字节
-	// （可能是半截事件），也不能把截断流按上游 200 记成成功。补唯一的失败终态，
-	// 记账与路由健康都按 502 收口，与转换路径 Abort 的口径一致。
-	if copyErr != nil || !sink.finished() {
+	// 终态已经写出（sink.finished）时，同一批尾部帧的写错误属于收尾阶段：
+	// 与转换路径的 UpstreamCompleted 分支同口径，本轮是完整成功（200 记账 + 落库），
+	// 不能改成 502 或丢掉终态快照。
+	if !sink.finished() {
 		failErr := copyErr
 		if failErr == nil {
 			failErr = errors.New("upstream stream ended before a terminal event")
@@ -1142,17 +1142,17 @@ func (h *Handler) forwardResponsesPassthrough(
 		outcome = attemptHealthOutcome(http.StatusBadGateway, failErr, false, ctx)
 		slog.Warn("responses passthrough stream ended without a terminal event",
 			"error", failErr, "model", resolved.ModelID)
-		// 上游中途失败：先丢弃护栏 sink 已缓冲的半截 SSE，再让直通写出器补失败终态。
-		abortGuardrailSink(w, failErr)
-		sink.fail(msgUpstreamStreamReadError)
-		// 头部已下发，改 statusCode 只影响 Commit 时推迟记账的最终状态码，不改客户端状态码。
-		if gs, ok := w.(*guardrailSink); ok {
-			gs.statusCode = http.StatusBadGateway
-		}
+		failResponsesPassthroughStream(w, sink, failErr)
 		h.logUsageDeferred(ctx, w, key, resolved, sink.usage, http.StatusBadGateway, start)
 		return attemptOutcome{committed: true}
 	}
-	outcome = attemptHealthOutcome(resp.StatusCode, nil, true, ctx)
+	if copyErr != nil {
+		// 终态已完整送达：后续读/写错误不归咎上游健康度，也不改写本轮成功记账。
+		outcome = routemetrics.OutcomeSuccess
+		slog.Debug("upstream stream ended after terminal event", "error", copyErr, "model", resolved.ModelID)
+	} else {
+		outcome = attemptHealthOutcome(resp.StatusCode, nil, true, ctx)
+	}
 	sink.close()
 	// takeTerminal 是「消费即清」：取走终态快照后 stream 不再持有引用。
 	if terminal := sink.takeTerminal(); terminal != nil {
@@ -1165,6 +1165,29 @@ func (h *Handler) forwardResponsesPassthrough(
 	}
 	h.logUsageDeferred(ctx, w, key, resolved, sink.usage, resp.StatusCode, start)
 	return attemptOutcome{committed: true}
+}
+
+// passthroughStreamWrite 是直通 SSE 写出器的写入间接引用（测试缝）：黑盒用例靠它在
+// 「终态已写出之后」注入尾部帧的写错误；生产路径恒走 s.Write。
+var passthroughStreamWrite = func(s *responsesPassthroughStream, p []byte) (int, error) {
+	return s.Write(p)
+}
+
+// failResponsesPassthroughStream 在直通流未拿到终态时按统一口径收尾：
+// 先丢弃护栏 sink 已缓冲的半截 SSE，再补唯一失败终态，最后才把护栏 sink 的
+// 记账状态码改成 502。
+//
+// 顺序不可颠倒：buffer 模式下 Abort 会复位 statusCode/wroteHeader，sink.fail 的
+// 首次写出会经 ensureHeader(statusOr()) 下发头部。若在写终态之前就置 502，
+// 客户端会拿到「HTTP 502 + response.failed」而非正常的 SSE 流（200 + 失败终态）。
+func failResponsesPassthroughStream(w http.ResponseWriter, sink *responsesPassthroughStream, err error) {
+	abortGuardrailSink(w, err)
+	sink.fail(msgUpstreamStreamReadError)
+	// 头部已在 sink.fail 写出终态时下发；此后改 statusCode 只影响 Commit 时
+	// 推迟记账的最终状态码，不改客户端状态码。
+	if gs, ok := w.(*guardrailSink); ok {
+		gs.statusCode = http.StatusBadGateway
+	}
 }
 
 // openResponsesPassthrough 发起直通请求；向客户端写出任何字节之前，按 compat.max_retries
