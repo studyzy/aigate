@@ -762,7 +762,7 @@ describe("ProvidersPage", () => {
     });
   });
 
-  it("maps discovered mode to protocol on create and stops offering systemone", async () => {
+  it("maps discovered mode to protocol on create and offers systemone", async () => {
     installApi(baseModels, [], {
       discover: {
         ok: true,
@@ -781,7 +781,7 @@ describe("ProvidersPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
 
     const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).not.toContain("systemone");
+    expect([...select.options].map((o) => o.value)).toContain("systemone");
     expect([...select.options].map((o) => o.value)).toContain("openai-decisions");
 
     fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "mixed-prov" } });
