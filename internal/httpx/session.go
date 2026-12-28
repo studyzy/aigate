@@ -59,6 +59,23 @@ func SessionID(h http.Header, metadataSessionID, promptCacheKey string, allowLan
 	)
 }
 
+// SessionIDFields 从已解析的请求体提取 metadata.session_id 与 prompt_cache_key 两个会话候选；
+// 字段缺失或类型不符时返回空串。读侧注入与 callback 前缀解析共用该字段口径。
+func SessionIDFields(body map[string]any) (metadataSessionID, promptCacheKey string) {
+	if body == nil {
+		return "", ""
+	}
+	if metadata, ok := body["metadata"].(map[string]any); ok {
+		if v, ok := metadata["session_id"].(string); ok {
+			metadataSessionID = v
+		}
+	}
+	if v, ok := body["prompt_cache_key"].(string); ok {
+		promptCacheKey = v
+	}
+	return metadataSessionID, promptCacheKey
+}
+
 // headerValue 安全读取请求头（h 为 nil 时返回空串）。
 func headerValue(h http.Header, key string) string {
 	if h == nil {

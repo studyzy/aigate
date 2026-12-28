@@ -443,6 +443,11 @@ func run() error {
 	proxyHandler.SetGuardrailEngine(eng)
 	proxyHandler.SetAgentContextEngine(agentContextEng)
 	proxyHandler.SetAgentUAEngine(agentUAEng)
+	// Memory 读侧注入：仅 -memory=core 且配置 Inject=true 时构造并装配；-memory=none 或
+	// Inject=false 不构造注入器，数据面行为与改动前一致。
+	if cfg.Memory == "core" && memCfg.Inject {
+		proxyHandler.SetMemoryInjector(memory.NewInjector(memoryClient, memoryBindingEng, memCfg))
+	}
 	// auto 伪模型路由取价目：与记账共用同一个 billingSource，复用其缓存与失效机制。
 	proxyHandler.SetAutoPriceSource(billingSource)
 	proxyHandler.SetQuotaCostEstimator(biller)
