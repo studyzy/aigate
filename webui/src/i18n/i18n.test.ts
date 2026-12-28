@@ -46,6 +46,41 @@ describe("i18n", () => {
     }
   });
 
+  it("exposes memory library labels in both languages", () => {
+    for (const key of [
+      "nav.memory",
+      "memory.title",
+      "memory.hint",
+      "memory.new",
+      "memory.edit",
+      "memory.apiKey",
+      "memory.apiKeyHint",
+      "memory.apiKeyPlaceholder",
+      "memory.apiKeyRequired",
+      "memory.memoryUserId",
+      "memory.memoryUserIdHint",
+      "memory.teamId",
+      "memory.teamIdHint",
+      "memory.agentId",
+      "memory.agentIdHint",
+      "memory.taskId",
+      "memory.taskIdHint",
+      "memory.enabledHint",
+      "memory.noKeys",
+      "memory.emptyTitle",
+      "memory.emptyHint",
+      "memory.deleteConfirm",
+      "memory.updatedAt",
+    ]) {
+      expect(en[key as keyof typeof en]).toBeTruthy();
+      expect(zhCN[key as keyof typeof zhCN]).toBeTruthy();
+    }
+    expect(translate("zh-CN", "nav.memory")).toBe("记忆库");
+    expect(translate("en", "nav.memory")).toBe("Memory library");
+    expect(translate("en", "memory.apiKeyPlaceholder")).toBe("Select an API key");
+    expect(translate("en", "memory.apiKeyRequired")).toBe("API key is required");
+  });
+
   it("translates by language", () => {
     expect(translate("en", "nav.dashboard")).toBe("Overview");
     expect(translate("zh-CN", "nav.dashboard")).toBe("总览");
