@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -118,6 +119,46 @@ func TestCacheReturnsSameResult(t *testing.T) {
 	a, b := NormalizeBase64("image/webp", data), NormalizeBase64("image/webp", data)
 	if a != b {
 		t.Fatal("cached result differs")
+	}
+}
+
+// 伪造 IHDR 声明 100000×100000 的 PNG：整图解码会按声明尺寸分配数十 GB，
+// 头部尺寸上限必须在解码前拦住它并原样返回。
+func TestNormalizeRejectsDeclaredDecompressionBomb(t *testing.T) {
+	raw, err := base64.StdEncoding.DecodeString(encodePNG(t, 1, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.BigEndian.PutUint32(raw[16:20], 100000)
+	binary.BigEndian.PutUint32(raw[20:24], 100000)
+	binary.BigEndian.PutUint32(raw[29:33], crc32.ChecksumIEEE(raw[12:29]))
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width != 100000 || cfg.Height != 100000 {
+		t.Fatalf("crafted header config = %+v err=%v", cfg, err)
+	}
+	if got := normalize(raw); got.Changed || got.Data != "" || got.MediaType != "" {
+		t.Fatalf("normalize(bomb header) = %+v, want unchanged", got)
+	}
+	if r := NormalizeBase64("image/png", base64.StdEncoding.EncodeToString(raw)); r.Changed {
+		t.Fatal("bomb header must not be rewritten")
+	}
+}
+
+func TestWithinDecodeLimits(t *testing.T) {
+	cases := []struct {
+		w, h int
+		want bool
+	}{
+		{MaxDimension, MaxDimension, true},
+		{MaxDimension + 2000, 100, true},
+		{100000, 100000, false},
+		{maxDecodeSide + 1, 1, false},
+		{0, 1, false},
+	}
+	for _, c := range cases {
+		if got := withinDecodeLimits(image.Config{Width: c.w, Height: c.h}); got != c.want {
+			t.Errorf("withinDecodeLimits(%d×%d) = %v, want %v", c.w, c.h, got, c.want)
+		}
 	}
 }
 

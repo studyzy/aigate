@@ -1,8 +1,9 @@
 # Multi-stage build: web UI bundle -> static Go compilation (CGO disabled, pure-Go SQLite driver) -> minimal runtime image.
 # Build:  docker build -t aigate:0.4.0 .
 # Run:    docker run -p 8080:8080 -e AIGATE_INIT_ADMIN_TOKEN=<TOKEN> aigate:0.4.0
-#         Defaults to in-container SQLite (/data/aigate.db); for production override with
-#         `docker run ... aigate:0.4.0 -db-type mysql -db-dsn "<DSN>"`.
+#         Defaults to in-container SQLite (/data/aigate.db); override with
+#         `docker run -e AIGATE_DB_TYPE=mysql -e AIGATE_DB_DSN="<DSN>" ... aigate:0.4.0`
+#         or explicit args `docker run ... aigate:0.4.0 -db-type mysql -db-dsn "<DSN>"`.
 
 # Stage 1: build the web UI. Output lands in internal/webui/dist, which the Go build embeds.
 FROM node:22-alpine AS webui
@@ -52,8 +53,8 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 
-# Default arguments (SQLite lives in /data); append arguments to override, e.g.
-#   docker run aigate:0.4.0 -db-type mysql -db-dsn "<DSN>"
-CMD ["-db-dsn", "/data/aigate.db"]
+# Image-level default (SQLite lives in /data): config precedence is flag > env > default,
+# so AIGATE_DB_DSN can be overridden by `docker run -e` and explicit args still win.
+ENV AIGATE_DB_DSN=/data/aigate.db
 
 ENTRYPOINT ["/aigate"]

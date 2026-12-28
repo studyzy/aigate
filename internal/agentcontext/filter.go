@@ -899,6 +899,26 @@ func filterResponsesInput(items []any, f disabledFilter) ([]any, bool) {
 				continue
 			}
 			item["output"] = next
+		case "mcp_call":
+			// 启用中的 MCP 服务器返回的 mcp_call 携带内联 output；与函数调用输出一样
+			// 必须剥掉被停用的 <skill_content> 块，否则禁用技能内容会随上游历史回流。
+			output, exists := item["output"]
+			if !exists {
+				continue
+			}
+			next, outputChanged, removedSkillBlock := stripSkillContent(output, f.skills)
+			if !outputChanged {
+				continue
+			}
+			changed = true
+			if removedSkillBlock || contentValueEmpty(next) {
+				drop[i] = true
+				if id := stringField(item, "call_id"); id != "" {
+					droppedCalls[id] = struct{}{}
+				}
+				continue
+			}
+			item["output"] = next
 		case "additional_tools":
 			rawTools, ok := item["tools"].([]any)
 			if !ok {

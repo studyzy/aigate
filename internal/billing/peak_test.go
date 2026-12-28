@@ -16,6 +16,8 @@ package billing
 import (
 	"testing"
 	"time"
+
+	"aigate/internal/model"
 )
 
 func deepSeekSchedule(t *testing.T) PeakSchedule {
@@ -191,6 +193,10 @@ func TestIsPeak_WorkdaysWindow(t *testing.T) {
 // 把周六登记为工作日（调休上班）后，延续自周五的窗口命中。
 func TestIsPeak_WorkdaysWindowWrapsMidnight(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Shanghai")
+	// 日历覆盖表与峰谷判定都按业务时区归一，本用例假定业务时区与调度时区一致。
+	prev := model.BusinessLocation()
+	model.SetLocation(loc)
+	t.Cleanup(func() { model.SetLocation(prev) })
 	sched, err := ParsePeakSchedule(`{"timezone":"Asia/Shanghai","windows":[{"workdays":true,"start":"22:00","end":"02:00"}]}`)
 	if err != nil {
 		t.Fatal(err)

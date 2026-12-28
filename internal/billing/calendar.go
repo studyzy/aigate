@@ -13,7 +13,11 @@
 
 package billing
 
-import "time"
+import (
+	"time"
+
+	"aigate/internal/model"
+)
 
 // calendarDateLayout 是日历覆盖表的键格式（业务时区日期）。
 const calendarDateLayout = "2006-01-02"
@@ -39,11 +43,13 @@ func NewCalendar(overrides map[string]bool) Calendar {
 	return calendar{overrides: c}
 }
 
-// IsWorkday 先查覆盖表，未登记时按星期几推断。date 的时区即为业务时区，按 date 自身取值。
+// IsWorkday 先查覆盖表，未登记时按星期几推断。覆盖表的键与星期兜底都按业务时区
+// 归一：IsPeak 传入的是峰谷调度所在时区的时间，而日程表由业务时区日期标签生成。
 func (c calendar) IsWorkday(date time.Time) bool {
-	if v, ok := c.overrides[date.Format(calendarDateLayout)]; ok {
+	local := date.In(model.BusinessLocation())
+	if v, ok := c.overrides[local.Format(calendarDateLayout)]; ok {
 		return v
 	}
-	wd := date.Weekday()
+	wd := local.Weekday()
 	return wd != time.Saturday && wd != time.Sunday
 }

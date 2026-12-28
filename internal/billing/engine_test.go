@@ -165,6 +165,49 @@ func TestEngine_PeakDisabledNeverBillsPeak(t *testing.T) {
 	}
 }
 
+// 无时段配置（NormalizePeakHours 产出 "{}"）与「配置损坏/不可评估」由调用方的
+// EnablePeak 开关区分：未启用峰谷的模型恒按基础价，启用后才对不可评估 fail-closed 取高峰价。
+func TestEngine_EmptyPeakScheduleDistinguishedByEnablePeak(t *testing.T) {
+	normalized, err := NormalizePeakHours("{}")
+	if err != nil || normalized != "{}" {
+		t.Fatalf("NormalizePeakHours(\"{}\") = (%q, %v)", normalized, err)
+	}
+	sched, err := ParsePeakSchedule(normalized)
+	if err != nil {
+		t.Fatalf("parse empty schedule: %v", err)
+	}
+	if peak, evaluable := IsPeak(offpeakAt, sched, NewCalendar(nil)); peak || evaluable {
+		t.Fatalf("IsPeak(empty schedule) = (%v, %v), want (false, false)", peak, evaluable)
+	}
+	prices := []DatedPrice{{
+		ID: 9, EffectiveAt: offpeakAt.Add(-time.Hour), Currency: "CNY", Schedule: sched,
+		Base:  BasePrice{Output: 4_000_000},
+		Rates: []Rate{{Component: ComponentOutput, Period: "peak", ContextMinTokens: 0, AmountNanos: 8_000_000}},
+	}}
+	for _, tc := range []struct {
+		enablePeak bool
+		wantNanos  int64
+		wantPeriod string
+	}{
+		{false, 4_000_000, ""},
+		{true, 8_000_000, "peak"},
+	} {
+		src := fakeSource{
+			model:    ModelInfo{Currency: "CNY", EnablePeak: tc.enablePeak},
+			prices:   prices,
+			platform: "CNY",
+		}
+		r, err := NewEngine(src, time.UTC).Compute(context.Background(), 1,
+			Input{At: offpeakAt, Tokens: Tokens{Output: 1_000_000}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.VendorNanos != tc.wantNanos || r.PricingPeriod != tc.wantPeriod || r.Peak != tc.enablePeak {
+			t.Fatalf("enable_peak=%v result = %+v, want %d/%q", tc.enablePeak, r, tc.wantNanos, tc.wantPeriod)
+		}
+	}
+}
+
 func TestEngine_RateRowsResolveByPeriodAndContextTier(t *testing.T) {
 	loc := time.UTC
 	at := time.Date(2026, 11, 23, 10, 0, 0, 0, loc) // 周一 10:00 → 高峰

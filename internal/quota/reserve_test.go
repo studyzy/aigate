@@ -16,6 +16,7 @@ package quota_test
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -135,6 +136,54 @@ func TestEstimateTokensTotal(t *testing.T) {
 	got := quota.EstimateTokensTotal(billing.Tokens{Input: 1, CacheRead: 2, CacheWrite: 3, Output: 4})
 	if got != 10 {
 		t.Fatalf("EstimateTokensTotal = %d, want 10", got)
+	}
+}
+
+// 极端估算必须饱和到 MaxInt64，不能回绕成负数绕过配额判定。
+func TestEstimateTokensTotalSaturates(t *testing.T) {
+	got := quota.EstimateTokensTotal(billing.Tokens{
+		Input: math.MaxInt64, CacheRead: math.MaxInt64,
+		CacheWrite: math.MaxInt64, Output: math.MaxInt64,
+	})
+	if got != math.MaxInt64 {
+		t.Fatalf("EstimateTokensTotal = %d, want %d", got, int64(math.MaxInt64))
+	}
+}
+
+// 非空但损坏的 key 级规则不能当成「无规则」静默放行。
+func TestReserveRequestRejectsMalformedKeyRules(t *testing.T) {
+	store := newTestStore(t)
+	mustSetSettings(t, store, "[]", "[]", "site")
+	key := mustCreateKeyWithRules(t, store, 0, 0, nil)
+	if err := store.UnscopedDB().Model(&model.APIKey{}).Where("id = ?", key.ID).
+		Update("token_quota_rules", "{not json").Error; err != nil {
+		t.Fatalf("corrupt key rules: %v", err)
+	}
+	key.TokenQuotaRules = "{not json"
+	general, _, status, _, err := quota.ReserveRequest(testCtx(), store, nil, key,
+		&model.Resolved{QuotaDay: -1}, billing.Tokens{Output: 1}, localTime(t, "2026-04-03 14:00:00"))
+	if err == nil || general != nil || status != (quota.Status{}) {
+		t.Fatalf("ReserveRequest with corrupt rules = (%v, %+v, %v), want error", general, status, err)
+	}
+	if n := countActiveReservations(t, store); n != 0 {
+		t.Fatalf("active reservations = %d, want 0", n)
+	}
+}
+
+// 负的预占估值必须在准入前拒绝，且不留任何预占明细。
+func TestReserveRequestRejectsNegativeEstimate(t *testing.T) {
+	store := newTestStore(t)
+	mustSetSettings(t, store, "[]", "[]", "site")
+	key := mustCreateKeyWithRules(t, store, 0, 0, []quota.Rule{{Mode: quota.ModeDay, Limit: 100}})
+	general, _, status, _, err := quota.ReserveRequest(testCtx(), store, nil, key,
+		&model.Resolved{QuotaDay: -1},
+		billing.Tokens{Input: math.MinInt64, Output: math.MinInt64},
+		localTime(t, "2026-04-03 14:00:00"))
+	if err == nil || general != nil || status != (quota.Status{}) {
+		t.Fatalf("ReserveRequest with negative estimate = (%v, %+v, %v), want error", general, status, err)
+	}
+	if n := countActiveReservations(t, store); n != 0 {
+		t.Fatalf("active reservations = %d, want 0", n)
 	}
 }
 
