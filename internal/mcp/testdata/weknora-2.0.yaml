@@ -1,0 +1,37 @@
+swagger: "2.0"
+info:
+  title: WeKnora API（最小夹具）
+  version: "1.0"
+host: api.example.test
+basePath: /api/v1
+schemes: [https]
+definitions:
+  CreateLogin:
+    type: object
+    required: [username]
+    properties:
+      username:
+        type: string
+      password:
+        type: string
+paths:
+  /admin/memory/subjects:
+    get:
+      summary: 列出租户记忆主体
+      tags: [记忆管理]
+      parameters:
+        - default: 50
+          description: 每页条数
+          in: query
+          name: limit
+          type: integer
+  /auth/login:
+    post:
+      summary: 登录
+      tags: [认证]
+      parameters:
+        - in: body
+          name: body
+          required: true
+          schema:
+            $ref: '#/definitions/CreateLogin'

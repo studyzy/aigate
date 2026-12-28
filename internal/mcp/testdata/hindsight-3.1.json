@@ -1,0 +1,37 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Hindsight API（最小夹具）", "version": "1.2.1"},
+  "servers": [{"url": "https://api.example.test/v1"}],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["Monitoring"],
+        "summary": "Health check endpoint",
+        "operationId": "health_endpoint_health_get"
+      }
+    },
+    "/version": {
+      "get": {
+        "tags": ["Monitoring"],
+        "summary": "Get API version and feature flags",
+        "operationId": "get_version"
+      }
+    },
+    "/v1/default/banks/{bank_id}/graph": {
+      "get": {
+        "tags": ["Memory"],
+        "summary": "Get memory graph data",
+        "operationId": "get_graph",
+        "parameters": [
+          {"name": "bank_id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "limit", "in": "query", "required": false, "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "LivenessResponse": {"type": "object", "properties": {"status": {"type": "string"}}}
+    }
+  }
+}
