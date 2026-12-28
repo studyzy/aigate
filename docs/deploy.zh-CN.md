@@ -127,7 +127,7 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | （空） | 引导管理员 token；为空表示「自动生成并打印一次」。 |
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false`（`-dev` 下 `true`） | 是否放行私网/回环上游。未传 `-dev` 时默认 `false`（拒绝）；显式写 `true` 或使用 `-dev` 才放行。显式 flag/环境变量始终优先于模式默认。见「上游 SSRF 策略」。 |
 | `-master-key` | `AIGATE_MASTER_KEY` | （空） | AES-256-GCM 主密钥：64 位 hex 或 base64（解码后 32 字节）。**未传 `-dev` 时为必填**：两者皆无时进程拒绝启动。`-dev` 下为空则禁用加密（明文存储 + 启动告警）。见「密钥加密」。 |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。配置后启动即后台轮换三列密文为当前密钥；清完旧 tokenvault 条目后才能移除。见「密钥加密」。 |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换五列密文为当前密钥；清完旧 tokenvault 条目后才能移除。见「密钥加密」。 |
 | `-migrate-encrypt` | — | `false` | 一次性启动开关：加密存量明文密钥行后退出（不起服务）。需同时配置 `-master-key`。见「密钥加密」。 |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`es` 或 `cls`；未知名字在启动阶段拒绝。启用后注册 `GET /admin/request-logs` 与 `GET /admin/request-logs/{id}`。 |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 对象，原样交给请求日志插件；非空时必须是合法 JSON 对象。 |
@@ -398,9 +398,11 @@ SMTP 在管理后台 **设置 → 邮件通知** 中配置（或通过 `PUT /adm
 
 ## 密钥加密
 
-有三列存放密钥：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
-`credential_id` 引用一个）、`webhooks.secret` 与 `settings.smtp_password`（SMTP 密码，只写，
-接口永不回显）。模型行本身不带密钥。三列适用同一策略。
+有五种加密列：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
+`credential_id` 引用一个）、`webhooks.secret`、`settings.smtp_password`（SMTP 密码，只写，
+接口永不回显）、`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写，接口
+永不回显）与 `assistant_approvals.arguments_enc`（审批待执行参数密文，审批进入终态后清空）。
+模型行本身不带密钥。五列适用同一策略。
 
 | 状态 | 行为 |
 |------|------|
@@ -450,7 +452,8 @@ encryption migration finished: migrated=<n> skipped=<n> failed=<n>
 **在线换钥。** 把新密钥配为 `-master-key`，旧密钥配为 `-previous-master-key`（或
 `AIGATE_MASTER_KEY` / `AIGATE_PREVIOUS_MASTER_KEY`）。旧密钥要求同时有当前密钥且必须与
 当前密钥不同（格式相同）；非法或相同的一对会拒绝启动。两者都配置后，启动即在后台对
-`credentials.secrets_json`、`webhooks.secret` 与 `settings.smtp_password` 执行轮换；每个
+`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+`assistant_config.internal_key_enc` 与 `assistant_approvals.arguments_enc` 执行轮换；每个
 副本都会跑。行从 `enc:v1:` 或旧密钥 `enc:v2:` 通过条件更新改写为当前密钥 `enc:v2:`，不会
 覆盖并发写入，多副本并发安全。结果计数：
 
@@ -459,8 +462,9 @@ encryption migration finished: migrated=<n> skipped=<n> failed=<n>
   轮换扫描。
 - `unrecoverable` —— 已封存但用当前或旧密钥都解不开的行（未知 `key-id` 或密文损坏）。
   逐行记日志（含表名与行 ID，绝不记录值）后永久跳过、不重试；处置方式是找回能解密该行的
-  密钥，或重新录入该条凭据 / webhook 密钥 / SMTP 密码。移除 `-previous-master-key` 前必须
-  处理这些行。
+  密钥，或重新录入该条凭据 / webhook 密钥 / SMTP 密码；管理助手需重新保存配置以重建内部密钥
+  （`assistant_config.internal_key_enc`），参数密文（`assistant_approvals.arguments_enc`）解不开的
+  审批需拒绝或等待过期。移除 `-previous-master-key` 前必须处理这些行。
 - `failed` —— 单行更新失败或扫描失败，按每分钟重试，直到成功或进程停机。
 
 轮换完成会输出日志
@@ -478,6 +482,49 @@ DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 
 > **务必备份并妥善保管主密钥。** 没有密钥托管或找回路径：主密钥一旦丢失，所有密文都
 > 无法解密、上游调用会失败。请放入密钥管理服务，不要写进仓库或数据库。换钥需按上述方式
 > 同时配置新旧密钥；步骤见「升级到 0.4.0 与主密钥轮换」。
+
+## 管理助手
+
+管理助手（API `/admin/assistant/*`、页面 `/ui/assistant`、CLI `aigatectl assistant ...`）默认
+**关闭**（`enabled=false`）。它不引入任何新的必填 flag 或环境变量：沿用现有主密钥保护新增的两列
+密文；管理员在助手配置页选择启用中的 `chat` 服务模型（可选 `openai-completions` 审查模型）后开启。
+首次启用时在同一事务内为当前操作管理员创建名为 `管理助手（自动创建）` 的内部专用 API Key，其
+明文只以加密形式保存在 `assistant_config.internal_key_enc`，接口只暴露前缀/状态。发起的模型调用
+用量记在该密钥与属主名下，属主配额耗尽或其被停用会导致助手不可用；在普通密钥页轮换、删除或停用
+该密钥会使配置变为 `ready=false`，重新保存配置或显式重建（`rebuild_internal_key=true`，同时接管
+归属）即可修复。模型调用以进程内方式经过数据面（护栏、上下文策略、配额/限流、路由缓存、用量记账、
+webhook），但**不经过**外层请求日志/回调/metrics 中间件。
+
+**Schema 与迁移。** 管理助手新增六张表（`assistant_config`、`assistant_sessions`、`assistant_runs`、
+`assistant_session_events`、`assistant_run_events`、`assistant_approvals`）。SQLite 启动时由
+AutoMigrate 创建；MySQL **不自动迁移**，存量实例须在启动提供管理助手的二进制前执行一次性脚本：
+
+```bash
+mysql -u... -p dbname < sql/20261228-admin-assistant.sql
+```
+
+该脚本使用不带 `IF NOT EXISTS` 的 `CREATE TABLE`，**非幂等**：只能执行一次，重复执行会因表已存在而
+报错（全新安装只导入 `sql/init.sql`，其中已包含这六张表）。
+
+**滚动升级与回滚。** 旧二进制没有 `/admin/assistant/*` 路由、也不读写新表，因此脚本可在发布前先执行；
+旧副本收到助手路由请求会返回 404。请先升级全部副本（或仅把助手流量路由到已升级副本）再启用功能：
+混合版本期间旧副本仍返回 404，且不参与进程内运行。回滚时先在新副本上把 `enabled=false`（停止新运行；
+优雅停机取消在途运行），再回滚二进制；**保留六张新表**——旧二进制能容忍它们并保留审计/审批历史。
+删除这些表需要停止全部助手写入方且会丢失会话/审批历史，既非必需也不推荐。回滚遗留的待决审批会由
+清理逻辑置为过期（旧二进制不会处理它们）。
+
+**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖五列，包括
+`assistant_config.internal_key_enc` 与 `assistant_approvals.arguments_enc`。双密钥窗口内新旧密钥密文
+（含助手内部密钥与审批参数密文）均可读；若移除旧密钥后这些列出现 `unrecoverable`，助手配置会显示
+`ready=false`（重新保存配置以重建内部密钥），参数密文无法解密的审批无法执行（拒绝或等待过期）。
+移除 `-previous-master-key` 前仍须清理旧 tokenvault 条目。
+
+**反向代理与 SSE 超时。** 助手事件流（`GET /admin/assistant/sessions/{id}/stream`）是长连接
+`text/event-stream`。它会发送 `X-Accel-Buffering: no`（以及 `Cache-Control: no-cache, no-store`），并每
+15 秒输出一条 `: keepalive` 注释。对 nginx / 负载均衡等代理，请为该路径关闭响应缓冲，把读超时设置得
+**大于审批超时**（`approval_timeout_seconds`，默认 600 秒），且由于单次运行最长可达 30 分钟，最好大于
+运行时长；不要重试或缓冲发往 `/admin/assistant/*` 的 POST 请求，并确保空闲 keepalive 超时大于 15 秒；
+不要改写或压缩 SSE 响应体。
 
 ## Docker
 
@@ -592,7 +639,8 @@ AIGATE_ALLOW_PRIVATE_UPSTREAMS=true bin/aigate ...
 | `secret_rows` | `table`、`column`、`plaintext`、`current_key`、`legacy_v1`、`unknown_key`（逐列一条；存在明文行时另有 `action`: `run -migrate-encrypt`） | 存在明文、历史 `enc:v1:` 或 `unknown_key` 行（任何非当前密钥封存的 `enc:v2:`，含轮换窗口内的旧密钥行）；或加密未启用却存在密文；扫描失败则输出一条带 `error` 的告警 |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-扫描的三列是 `credentials.secrets_json`、`webhooks.secret` 与 `settings.smtp_password`。生产中的
+扫描的五列是 `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+`assistant_config.internal_key_enc` 与 `assistant_approvals.arguments_enc`。生产中的
 明文行只告警、不阻断启动：执行 `-migrate-encrypt` 或重新保存相关配置即可加密。`legacy_v1` 行在
 封存它的密钥（当前或旧密钥）仍配置时可读，双密钥轮换会将其改写为当前密钥 `enc:v2:`。`unknown_key`
 统计所有非当前密钥封存的 `enc:v2:` 行：轮换窗口内的旧密钥行包含在内，会由后台轮换改写；
@@ -689,9 +737,10 @@ schema 迁移仍以 `CHANGELOG.md` 的 0.4.0 Breaking 段与下方「仅 MySQL�
 1. 停掉所有 0.3.0 副本。
 2. 在 MySQL 上执行 0.4.0 所需的 schema 迁移——特别是
    `sql/20261223-remove-routing-scope.sql`、`sql/20261225-user-access-token.sql`、
-   `sql/20261225-quota-unit.sql`、`sql/20261226-quota-accounting.sql` 与
-   `sql/20261227-finops.sql`，以及 `CHANGELOG.md` 0.4.0 说明与下方「仅 MySQL」各节要求的
-   其它脚本——并按更新后的 `sql/init.sql` 重建以处理 `protocol_type` 的 JSON 数组化变更。
+   `sql/20261225-quota-unit.sql`、`sql/20261226-quota-accounting.sql`、
+   `sql/20261227-finops.sql` 与 `sql/20261228-admin-assistant.sql`（非幂等，只执行一次，创建六张
+   助手表），以及 `CHANGELOG.md` 0.4.0 说明与下方「仅 MySQL」各节要求的其它脚本——并按更新后的
+   `sql/init.sql` 重建以处理 `protocol_type` 的 JSON 数组化变更。
    SQLite 在启动时由 AutoMigrate 补齐。
 3. 所有副本用 0.3.0 当时的同一把主密钥启动 0.4.0，若它当时未配主密钥则现在配置一把（这一步
    不需要旧密钥）。
@@ -709,12 +758,14 @@ schema 迁移仍以 `CHANGELOG.md` 的 0.4.0 Breaking 段与下方「仅 MySQL�
    在所有副本上一起切换**：仍停留在旧密钥环（`current=A` 且无旧密钥）的副本无法解密已被新
    密钥 B 重新封存的行。必须先让全部旧环副本退出服务，再让新环副本开始提供服务；不得逐个
    滚动切换密钥环。不要只给部分副本配旧密钥。
-2. 网关会在后台轮换 `credentials.secrets_json`、`webhooks.secret` 与
-   `settings.smtp_password`；更新是条件更新，多副本并发安全。在每个副本上等待
+2. 网关会在后台轮换 `credentials.secrets_json`、`webhooks.secret`、
+   `settings.smtp_password`、`assistant_config.internal_key_enc` 与
+   `assistant_approvals.arguments_enc`；更新是条件更新，多副本并发安全。在每个副本上等待
    `master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)`。
    `migrated` 与 `skipped` 属正常。若 `unrecoverable > 0`，这些行会记日志并永久跳过：找回
-   能解密它们的密钥，或重新录入该条凭据 / webhook 密钥 / SMTP 密码，然后重启副本让轮换重跑
-   （幂等）。`failed` 行与扫描错误会每分钟自动重试。
+   能解密它们的密钥，或重新录入该条凭据 / webhook 密钥 / SMTP 密码（管理助手需重新保存配置重建
+   内部密钥；参数密文解不开的审批需拒绝或等待过期），然后重启副本让轮换重跑（幂等）。`failed`
+   行与扫描错误会每分钟自动重试。
 3. 在维护窗口清理旧密钥封存的 tokenvault 条目（Redis 的 `aigate:pii:` 前缀下），或确认已过期。
    未使用 Redis 时条目在进程内，重启网关即可清空。
 4. 完成上述步骤后，才从所有副本移除 `-previous-master-key` 并重启。
@@ -1001,7 +1052,9 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 已包含全部结构，不得执行这些脚本；SQLite 在启动时由 AutoMigrate 补齐。仅含
 `CREATE TABLE IF NOT EXISTS` 的脚本（`sql/20261225-quota-increase-request.sql`）可安全重复执行；
 含 `ALTER TABLE` 的脚本仅用于升级，第二次执行会以 `Duplicate column name` / `Duplicate key name`
-失败，这是刻意的。
+失败，这是刻意的。`sql/20261228-admin-assistant.sql` 的六张表使用不带 `IF NOT EXISTS` 的
+`CREATE TABLE`，因此同样仅用于升级、只能执行一次；它应在启动提供管理助手的二进制之前执行。
+旧二进制不读写这些表，提前执行是安全的。
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # 用户/分组/全站限制 + quota_soft_alerts
@@ -1014,4 +1067,5 @@ mysql -u... -p dbname < sql/20261226-agent-summary.sql         # agents 探测�
 mysql -u... -p dbname < sql/20261226-mcp-summary.sql           # mcp_servers 探测健康列 + mcp_tool_calls 索引
 mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + 配额/outbox 表
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps 设置列 + 告警覆盖/状态表
+mysql -u... -p dbname < sql/20261228-admin-assistant.sql       # 六张助手表（非幂等，只执行一次）
 ```

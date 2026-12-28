@@ -4,6 +4,8 @@
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
 > 软删除：17 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；其中带唯一键的表多数把 `deleted_at` 纳入唯一键，使软删后可同名重建（`user_groups`、`credentials`、`webhooks` 没有唯一键）。`users.active_username_key` 与 `ai_model.active_name_key` 为生成列唯一键，仅活跃普通用户（用户名非空）/ 活跃 down 行分别取小写用户名 / 归一化模型名，其余行为 `NULL`，同样不阻塞软删后重建。
 
+管理助手 6 张表中仅 `assistant_sessions` 带 `deleted_at`（随机字符串主键）；`assistant_config` 为单行 `id=1` 无软删，`assistant_runs`/`assistant_session_events`/`assistant_run_events`/`assistant_approvals` 不软删（`assistant_approvals` 使用随机字符串主键，终态清空 `arguments_enc`）。
+
 ## 用户与密钥
 
 ```mermaid

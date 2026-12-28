@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **159** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **170** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **159** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **170** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -53,7 +53,7 @@ URL is rejected locally with exit code 2.
 | `--url <url>` | `AIGATE_URL` | `http://127.0.0.1:8080` | Gateway root address |
 | `--timeout <duration>` | — | `30s` | Whole-request timeout (`time.Duration` text); raise it for `usage export` and `provider-models connectivity` |
 | `--data <json\|@file\|->` | — | (none) | Request body; see §6 |
-| `--id <positive int \| string>` | — | (none) | Path parameter; must be a positive integer, except string path segments: `calendar delete` (date), `guardrails instantiate` (template id), `request-logs get` (log id) |
+| `--id <positive int \| string>` | — | (none) | Path parameter; must be a positive integer, except string path segments: `calendar delete` (date), `guardrails instantiate` (template id), `request-logs get` (log id), `assistant sessions *` / `assistant approvals decision` (session/approval id) |
 | `--sub-id <positive int>` | — | (none) | Second integer path parameter (`target_id`, `price_id`); accepted only by commands that declare it |
 
 **Credentials are read only from the environment.** The CLI offers no `--token`-style
@@ -83,14 +83,17 @@ aigatectl self keys --help             # subgroup: list/get/create/update/delete
 aigatectl self token --help            # subgroup: get/rotate
 aigatectl self quota-requests --help   # subgroup: list/create/withdraw
 aigatectl self notifications --help    # subgroup: list/read/read-all
+aigatectl assistant --help              # commands under assistant (subgroups config / sessions / approvals)
+aigatectl assistant sessions --help     # subgroup: list/create/get/update/delete/messages/stream/cancel
 ```
 
 `--help` may also be written `-h`. The five `self` subgroups `usage`, `keys`, `token`,
-`quota-requests` and `notifications` take one more action token, so those command names have
-three tokens (e.g. `self usage summary`, `self keys list`, `self token get`,
-`self quota-requests list`, `self notifications list`).
+`quota-requests` and `notifications`, plus the three `assistant` subgroups `config`, `sessions`
+and `approvals`, take one more action token, so those command names have three tokens (e.g.
+`self usage summary`, `self keys list`, `self token get`, `assistant config get`,
+`assistant sessions list`, `assistant approvals decision`).
 
-## 3. Command reference (159 commands)
+## 3. Command reference (170 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -260,21 +263,33 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 158 | `usage reconciliation` | `GET /admin/usage/reconciliation` → GET `/admin/usage/reconciliation` | `aigatectl usage reconciliation --start 2026-01-01 --end 2026-01-31` |
 | 159 | `usage outbox-retry` | `POST /admin/usage/outbox/retry` → POST `/admin/usage/outbox/retry` | `aigatectl usage outbox-retry --data '{"usage_ids":[]}'` |
 
+| 160 | `assistant config get` | `GET /admin/assistant/config` → GET `/admin/assistant/config` | `aigatectl assistant config get` |
+| 161 | `assistant config set` | `PUT /admin/assistant/config` → PUT `/admin/assistant/config` | `aigatectl assistant config set --data @assistant-config.json` |
+| 162 | `assistant sessions list` | `GET /admin/assistant/sessions` → GET `/admin/assistant/sessions` | `aigatectl assistant sessions list --page 1 --page-size 20` |
+| 163 | `assistant sessions create` | `POST /admin/assistant/sessions` → POST `/admin/assistant/sessions` | `aigatectl assistant sessions create --data '{"title":"ops","mode":"manual"}'` |
+| 164 | `assistant sessions get` | `GET /admin/assistant/sessions/{id}` → GET `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions get --id sess-9f2a` |
+| 165 | `assistant sessions update` | `PUT /admin/assistant/sessions/{id}` → PUT `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions update --id sess-9f2a --data '{"mode":"auto_review"}'` |
+| 166 | `assistant sessions delete` | `DELETE /admin/assistant/sessions/{id}` → DELETE `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions delete --id sess-9f2a` |
+| 167 | `assistant sessions messages` | `POST /admin/assistant/sessions/{id}/messages` → POST `/admin/assistant/sessions/{id}/messages` | `aigatectl assistant sessions messages --id sess-9f2a --data '{"content":"list blocked users"}'` |
+| 168 | `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` → GET `/admin/assistant/sessions/{id}/stream` | `aigatectl assistant sessions stream --id sess-9f2a --after 0` |
+| 169 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
+| 170 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
 `health`, `build-info` and `metrics` are single-token commands (`aigatectl health`,
 `aigatectl build-info`, `aigatectl metrics`); `health` and `build-info` need no credentials
 while `metrics` uses the admin token. Every other command uses two tokens `<resource>
-<command>` (three for `self` subgroups). The local commands `version` and `--help` are
-not counted among these 159 HTTP commands.
+<command>` (three for `self` and `assistant` subgroups). The local commands `version` and `--help` are
+not counted among these 170 HTTP commands.
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
-`request-logs get --id <id>` and `calendar delete --id <date>`, which are string path
-segments), and `--sub-id` is the trailing integer path parameter (e.g. `target_id` for
+`request-logs get --id <id>`, `calendar delete --id <date>` and the `assistant sessions *` /
+`assistant approvals decision` session/approval ids, which are string path segments),
+and `--sub-id` is the trailing integer path parameter (e.g. `target_id` for
 `targets-update`, `price_id` for `prices-delete` / `prices-correct`, and `user_id` for
 `group-members remove`).
 
 ## 4. Query flags
 
-Only the following 38 commands accept query flags; parameters not declared in the contract
+Only the following 40 commands accept query flags; parameters not declared in the contract
 are never exposed. Flag names use hyphens and are converted to underscores when sent
 (e.g. `--group-by` → `group_by`); values are passed through without business validation.
 
@@ -318,6 +333,8 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `guardrails templates` | `GET /admin/guardrails/templates` | `--lang` |
 | `users list` | `GET /admin/users` | `--q`, `--unassigned` |
 | `quota-requests list` | `GET /admin/quota-requests` | `--status` |
+| `assistant sessions list` | `GET /admin/assistant/sessions` | `--page`, `--page-size` |
+| `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` | `--after` |
 
 Key points:
 
@@ -375,7 +392,7 @@ Key points:
 
 | Code | Meaning | Trigger |
 |---|---|---|
-| `0` | Success | HTTP 2xx (including `provider-models connectivity` with `ok:false` and a partial `import run` failure); `--help` and `version` also return 0 |
+| `0` | Success | HTTP 2xx (including `provider-models connectivity` with `ok:false` and a partial `import run` failure); `assistant sessions stream` EOF after `done` and SIGINT/SIGTERM cancellation; `--help` and `version` also return 0 |
 | `2` | Usage / local error | Flag parse failure, unknown command, invalid `--id` / `--url`, missing token, `--data` file-read or JSON parse failure; `calendar delete` rejects an empty `--id`, one containing `/`, `?`, `#`, or the segments `.` / `..` |
 | `3` | Authentication / authorization failure | Remote 401 / 403 |
 | `4` | Remote business error | Any other non-2xx (400/404/409/413/429/5xx, etc.) |
@@ -400,7 +417,7 @@ cat credential.json | aigatectl credentials create --data -     # or read from s
 > **Security warning**: a `--data` JSON literal appears in argv and can be seen by `ps`,
 > shell history, or process listings. **Bodies containing sensitive fields — the transient
 > `api_key` of `provider-models discover` / `probe-protocols`, credential `secrets[].value`,
-> passwords (`password`, `current_password`, `new_password`, `smtp_password`), custom header maps
+> passwords (`password`, `current_password`, `new_password`, `smtp_password`), assistant approval `secrets`, custom header maps
 > (`custom_headers`, `custom_http_headers`, `upstream_headers`), import plaintext `token`
 > values, or webhook `secret` — must use `--data @file` or `--data -`;
 > never put them in argv.** Provider models no longer carry a stored `api_key`: they
@@ -445,6 +462,23 @@ cat credential.json | aigatectl credentials create --data -     # or read from s
   detail endpoint ever echoes it again.
 - There is no `GET /admin/users/{id}`, so no `users get` command is provided, and no
   `GET /admin/projects/{id}`, so no `projects get` command is provided either.
+- The 11 `assistant` commands wrap the admin-only management-assistant API (`/admin/assistant/*`):
+  `assistant config get|set`, `assistant sessions list|create|get|update|delete|messages|stream|cancel`
+  and `assistant approvals decision`. Request bodies use the `--data` JSON forms of the API
+  contract (`AssistantConfigInput`, session create/update, `{"content": ...}`, and
+  `{"approve": ..., "reason": ..., "secrets": {...}}`); `sessions list` accepts `--page` /
+  `--page-size`; `messages` prints the 202 `{"run_id": ..., "mode": ...}` JSON verbatim.
+  `assistant sessions get/update/delete/messages/stream/cancel` and `assistant approvals decision`
+  take arbitrary **string** session/approval ids via `--id` (a single path segment, never parsed
+  as an integer); other commands still reject non-integer `--id`.
+- `assistant sessions stream --id <session> [--after <n>]` opens the
+  `GET /admin/assistant/sessions/{id}/stream` SSE endpoint with a dedicated streaming client:
+  there is no overall request timeout (the global `--timeout` does not apply), `--after` is
+  forwarded as the `after` query parameter, and the raw SSE frames (`id`/`event`/`data` and
+  `: keepalive` comments) are written to stdout chunk by chunk without buffering or JSON decoding.
+  It exits 0 when the server closes the stream after `done` (or on SIGINT/SIGTERM cancellation),
+  maps non-2xx pre-stream responses to exit code 3/4 with the error `message` on stderr, and
+  reports stream read/write failures as exit code 5.
 - `project-admins get` / `project-admins set` map `/admin/projects/{id}/admins` (admin-only;
   `--id` is the project id, `set` replaces `user_ids` via `--data`); `self projects` maps
   `GET /api/user/projects`.

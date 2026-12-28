@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Admin management assistant (admin-only, disabled by default).** Adds 11 admin-only endpoints under `/admin/assistant/*` (config read/save, own-session CRUD with pagination, message submit returning `202 {run_id, mode}`, SSE event stream with `after`/`Last-Event-ID` replay, cancel, and tool-approval decision), documented in `docs/API.md` / `docs/API.zh-CN.md` §3.20 and `docs/openapi.yaml`. Sessions run an in-process agent with three approval modes (`manual`, `auto_review`, `full_auto`), a generated tool catalog restricted to control-plane operations (excluding all `/admin/assistant/*` routes), structured approval cards, one-time `secret_once` delivery, `file_ready` download events and audit for config/session/approval changes (including non-secret internal-key rotation markers). Enabling the assistant creates a dedicated internal API Key under the acting administrator (plaintext stored only encrypted; usage charged to the owner's quota) and the feature stays off until an administrator enables it. Adds the WebUI page `/ui/assistant` (conversation, structured approval cards, mode warnings, settings/dedicated-key panel, downloads and one-time secrets), 11 `aigatectl assistant ...` commands plus the streaming client (`aigatectl assistant sessions stream`, arbitrary string session/approval IDs), and documentation updates (`docs/API*`, `docs/CLI*`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`, `docs/er-diagram.md`, `NOTICE`). No new required flag or environment variable beyond the existing master key.
 - **Department-scoped read-only views for group admins.** `GET /admin/settings` returns a three-field display projection (`default_token_quota_rules`, `quota_unit`, `platform_currency`) to `group_admin`; `GET /admin/usage/summary` and the read-only user-plane quota/usage views (`GET /api/user/quota`, `/api/user/usage/summary`, `dashboard`, `logs`, `by-model`) accept department-scoped reads.
 
 ### Changed
@@ -18,6 +19,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Summary quota and usage for group admins.** `group_admin` can now view quota and usage on the group, user and project Summary pages for targets inside their department scope (bound groups and descendants); the underlying read-only endpoints enforce the same scope.
+
+### Database migration
+
+- **MySQL: `sql/20261228-admin-assistant.sql`.** Creates the six assistant tables
+  `assistant_config`, `assistant_sessions`, `assistant_runs`, `assistant_session_events`,
+  `assistant_run_events` and `assistant_approvals`. The script uses plain `CREATE TABLE` (no `IF NOT EXISTS`)
+  and is therefore upgrade-only and non-idempotent: run it exactly once before starting a binary
+  that serves the admin assistant on a MySQL instance whose schema predates the feature; a
+  second run fails with "table already exists". Fresh installs from the updated `sql/init.sql`
+  already contain all six tables and must not run it; SQLite creates them through AutoMigrate.
+  The old binary ignores the new tables, so the script may be applied before a rolling upgrade
+  and the tables are kept on rollback; the assistant stays disabled until enabled explicitly.
+- **Master-key coverage extended to five columns.** `-migrate-encrypt`, the startup security
+  self-check and online master-key rotation now include `assistant_config.internal_key_enc` and
+  `assistant_approvals.arguments_enc` in addition to `credentials.secrets_json`,
+  `webhooks.secret` and `settings.smtp_password`; see `docs/deploy.md` / `docs/deploy.zh-CN.md`.
+
+### Dependencies
+
+- Added `trpc.group/trpc-go/trpc-agent-go v1.13.0` (Apache-2.0, Copyright (C) 2025 Tencent;
+  attribution added to `NOTICE`) and its transitive dependencies for the assistant's in-process
+  runner/model/tool framework.
 
 ## [0.4.0] - 2026-12-27
 

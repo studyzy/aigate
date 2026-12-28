@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -334,5 +335,221 @@ func TestDoTransportError(t *testing.T) {
 	}
 	if errors.Unwrap(err) == nil {
 		t.Fatalf("传输错误应包装底层错误，实际 %v", err)
+	}
+}
+
+// readUntil 在限定时间内从 r 读取，直到累计内容包含 want；用于断言流式响应
+// 的首块在服务端尚未结束时已经可读，超时或提前结束都视为失败。
+func readUntil(t *testing.T, r io.Reader, want string, timeout time.Duration) string {
+	t.Helper()
+	type result struct {
+		got string
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		var buf []byte
+		tmp := make([]byte, 256)
+		for {
+			n, err := r.Read(tmp)
+			if n > 0 {
+				buf = append(buf, tmp[:n]...)
+				if strings.Contains(string(buf), want) {
+					ch <- result{got: string(buf)}
+					return
+				}
+			}
+			if err != nil {
+				ch <- result{got: string(buf), err: err}
+				return
+			}
+		}
+	}()
+	select {
+	case res := <-ch:
+		if !strings.Contains(res.got, want) {
+			t.Fatalf("读取流 = %q (err=%v)，期望包含 %q", res.got, res.err, want)
+		}
+		return res.got
+	case <-time.After(timeout):
+		t.Fatalf("超时：%v 内未读到 %q", timeout, want)
+		return ""
+	}
+}
+
+// TestDoStreamNoBufferingAndTransparent 覆盖 DoStream：首块在服务端仍处于流式阶段时
+// 即可读（不缓冲、不自动 ReadAll）、不套用普通请求的总超时，并透传方法/路径/查询/
+// 管理面 Bearer 令牌/JSON 请求体与响应状态码/头/正文。
+func TestDoStreamNoBufferingAndTransparent(t *testing.T) {
+	allowRest := make(chan struct{})
+	reqCh := make(chan recorded, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		reqCh <- recorded{
+			method:      r.Method,
+			path:        r.URL.Path,
+			rawQuery:    r.URL.RawQuery,
+			contentType: r.Header.Get("Content-Type"),
+			auth:        r.Header.Get("Authorization"),
+			body:        data,
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("X-Stream-Test", "yes")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: one\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-allowRest:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, "data: two\n\n")
+		w.(http.Flusher).Flush()
+	}))
+	t.Cleanup(srv.Close)
+
+	// 普通请求超时设得很短：DoStream 若误用带 Timeout 的 http.Client，后续读取会失败。
+	c, err := client.New(client.Config{BaseURL: srv.URL, AdminToken: "adm-tok", Timeout: 30 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("New 返回意外 error: %v", err)
+	}
+	resp, err := c.DoStream(context.Background(), http.MethodPost,
+		"/admin/assistant/sessions/s1/stream?after=4", map[string]string{"content": "hi"})
+	if err != nil {
+		t.Fatalf("DoStream 返回意外 error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("StatusCode = %d，期望 200", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
+		t.Fatalf("Content-Type = %q，期望 text/event-stream", got)
+	}
+	if got := resp.Header.Get("X-Stream-Test"); got != "yes" {
+		t.Fatalf("X-Stream-Test = %q，期望 yes", got)
+	}
+
+	// 服务端尚未写第二块（阻塞在 allowRest）时，首块就必须可读。
+	readUntil(t, resp.Body, "data: one", 2*time.Second)
+
+	rec := recvRecorded(t, reqCh)
+	if rec.method != http.MethodPost {
+		t.Errorf("Method = %q，期望 POST", rec.method)
+	}
+	if rec.path != "/admin/assistant/sessions/s1/stream" {
+		t.Errorf("Path = %q，期望 /admin/assistant/sessions/s1/stream", rec.path)
+	}
+	if rec.rawQuery != "after=4" {
+		t.Errorf("RawQuery = %q，期望 after=4", rec.rawQuery)
+	}
+	if rec.auth != "Bearer adm-tok" {
+		t.Errorf("Authorization = %q，期望 Bearer adm-tok", rec.auth)
+	}
+	if rec.contentType != "application/json" {
+		t.Errorf("Content-Type = %q，期望 application/json", rec.contentType)
+	}
+	if !bytes.Equal(rec.body, []byte(`{"content":"hi"}`)) {
+		t.Errorf("请求体 = %q，期望 {\"content\":\"hi\"}", rec.body)
+	}
+
+	// 等待超过普通请求 Total 超时，证明流式请求不受其约束。
+	time.Sleep(60 * time.Millisecond)
+	close(allowRest)
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("读取剩余流式响应失败：%v", err)
+	}
+	if string(rest) != "data: two\n\n" {
+		t.Fatalf("剩余响应体 = %q，期望 data: two\\n\\n", rest)
+	}
+}
+
+// TestDoStreamContextCancel 覆盖 ctx 取消：请求头已到、首块已读后取消，后续读取
+// 立即返回错误，服务端请求上下文也被取消（不挂死）。
+func TestDoStreamContextCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	handlerDone := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: first\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(handlerDone)
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := client.New(client.Config{BaseURL: srv.URL, AdminToken: "adm-tok", Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("New 返回意外 error: %v", err)
+	}
+	resp, err := c.DoStream(ctx, http.MethodGet, "/admin/assistant/sessions/s1/stream", nil)
+	if err != nil {
+		t.Fatalf("DoStream 返回意外 error: %v", err)
+	}
+	defer resp.Body.Close()
+	readUntil(t, resp.Body, "data: first", 2*time.Second)
+
+	cancel()
+	readErr := make(chan error, 1)
+	go func() {
+		tmp := make([]byte, 64)
+		for {
+			if _, err := resp.Body.Read(tmp); err != nil {
+				readErr <- err
+				return
+			}
+		}
+	}()
+	select {
+	case err := <-readErr:
+		if err == nil {
+			t.Fatal("ctx 取消后读取应返回错误，实际为 nil")
+		}
+		if errors.Is(err, io.EOF) {
+			t.Fatalf("ctx 取消后读取返回 EOF，期望取消错误：%v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("超时：ctx 取消后响应体读取未返回错误")
+	}
+	select {
+	case <-handlerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("超时：服务端请求上下文未被取消")
+	}
+}
+
+// TestDoStreamCanceledBeforeSend 覆盖调用前已取消的 ctx：DoStream 直接返回错误且不发请求。
+func TestDoStreamCanceledBeforeSend(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	t.Cleanup(srv.Close)
+	c, err := client.New(testConfig(srv.URL))
+	if err != nil {
+		t.Fatalf("New 返回意外 error: %v", err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.DoStream(canceled, http.MethodGet, "/admin/assistant/sessions/s1/stream", nil); err == nil {
+		t.Fatal("已取消的 ctx 调用 DoStream 应返回 error")
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("已取消的 ctx 不应发出请求，实际命中 %d 次", got)
+	}
+}
+
+// TestDoStreamMissingToken 覆盖管理面令牌缺失：返回 ErrMissingToken 且不发请求。
+func TestDoStreamMissingToken(t *testing.T) {
+	srv, ch := newRecordingServer(t, http.StatusOK, []byte("ok"))
+	c, err := client.New(testConfig(srv.URL))
+	if err != nil {
+		t.Fatalf("New 返回意外 error: %v", err)
+	}
+	if _, err := c.DoStream(context.Background(), http.MethodGet, "/admin/assistant/sessions/s1/stream", nil); !errors.Is(err, client.ErrMissingToken) {
+		t.Fatalf("DoStream error = %v，期望 ErrMissingToken", err)
+	}
+	if len(ch) != 0 {
+		t.Fatal("缺 token 时不应发出请求")
 	}
 }

@@ -5742,6 +5742,463 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /admin/assistant/config:
+    get:
+      tags: [admin]
+      summary: 读取管理助手配置
+      description: |
+        仅 `role=admin` 可访问（`group_admin` / `project_admin` 返回 403），读取不审计。
+        配置行缺失时返回稳定默认值（`enabled=false`、风险阈值 80、审批超时 600 秒）且永远 200，
+        仅存储失败返回 500。`ready` 为就绪判定结果（禁用、模型无效、内部密钥不可用或绑定缺失时
+        为 false 并给出 `ready_reason`）；`internal_key` 只是脱敏摘要（前缀、属主、状态与就绪原因），
+        绝不返回密钥明文、密文或哈希。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 助手配置（含模型有效性与内部密钥摘要）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantConfig'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [admin]
+      summary: 保存管理助手配置
+      description: |
+        仅 `role=admin` 可访问。请求体是完整配置（`enabled`、`service_model_id`、`reviewer_service_model_id`、
+        `risk_threshold`、`approval_timeout_seconds`、`rebuild_internal_key`）。`service_model_id` 必填且
+        必须是启用中的 `chat` 服务模型；审查模型缺省 0 表示与助手模型相同，仅允许使用 `openai-completions`
+        （OpenAI Chat Completions）协议的服务模型；`risk_threshold` 0–100、`approval_timeout_seconds` 30–1800，
+        越界或非法请求 400。
+        启用时在同一事务内为当前操作管理员创建/原地重建内部专用 API Key 并同步助手/审查模型绑定，
+        `rebuild_internal_key=true` 显式重建并接管属主；内部密钥不可用时保存即可修复，并发保存版本冲突 409。
+        保存成功后审计 `update / assistant_config`，`changes` 只记录字段差异与内部密钥状态标记
+        （`internal_key_rebuilt`、`internal_key_rebuild_requested`、`internal_key_owner_id`、
+        `internal_key_prefix_changed`、`internal_key_enabled_changed`、`internal_key_status`、
+        `internal_key_ready`），不含密钥密文、明文或哈希。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssistantConfigInput'
+      responses:
+        '200':
+          description: 保存后的助手配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantConfig'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: 配置被并发修改（`assistant configuration was modified concurrently; reload and retry`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/assistant/sessions:
+    get:
+      tags: [admin]
+      summary: 列出本人管理助手会话
+      description: |
+        仅 `role=admin`；只列出当前管理员自己的未软删会话，按 `updated_at` 倒序（`id` 升序）分页，
+        包裹键为 `sessions`。`page` 默认 1、`page_size` 默认 50 且上限 500，非法值返回 400
+        （`invalid page` / `invalid page_size`）。读取不审计。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 会话分页（包裹键 `sessions`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantSessionList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [admin]
+      summary: 新建管理助手会话
+      description: |
+        仅 `role=admin`；为当前管理员新建会话。`title` 可选（脱敏并截断到 191 rune），`mode` 可选且
+        省略/空值默认为 `manual`，其它取值必须为 `manual` / `auto_review` / `full_auto`，非法 400。
+        每管理员未软删会话上限 200，超限返回 429（`assistant session limit reached`）。
+        成功后审计 `create / assistant_session`（`resource_name` 为会话 id，`changes` 含 `title`、`mode`）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssistantSessionCreateInput'
+      responses:
+        '201':
+          description: 已创建的会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          description: 会话数量达到上限（`assistant session limit reached`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/assistant/sessions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/AssistantSessionID'
+    get:
+      tags: [admin]
+      summary: 读取管理助手会话详情
+      description: |
+        仅 `role=admin`；按任意字符串会话 id 读取当前管理员本人的会话详情：会话字段、界面消息历史投影、
+        审批安全视图、审批卡片与活跃运行（`active_run` 仅在存在时输出）。消息只投影脱敏后的
+        `user`/`assistant`/`tool` 历史（`arguments`/`result` 为脱敏 JSON 值），审批视图与卡片绝不含
+        `arguments_enc`、`args_sha256`、`admin_user_id` 或审批秘密值。会话不存在或不属于当前管理员统一 404
+        （`assistant resource not found`）；读取不审计。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 会话详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantSessionDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [admin]
+      summary: 更新管理助手会话
+      description: |
+        仅 `role=admin`；改名（`title`）或切换审批模式（`mode`，下一个运行生效）。请求体字段均为可选指针，
+        省略保持不变；显式空 `mode` 或非法模式返回 400；会话不存在/越权 404。失败写请求不审计，
+        成功后审计 `update / assistant_session`（`resource_name` 为会话 id，`changes` 仅含本次给出的字段）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssistantSessionUpdateInput'
+      responses:
+        '200':
+          description: 更新后的会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [admin]
+      summary: 删除管理助手会话
+      description: |
+        仅 `role=admin`；先取消会话的活跃运行（及待决审批）再软删除会话，返回 `{"ok": true}`。
+        会话不存在/越权 404；成功后审计 `delete / assistant_session`（`resource_name` 为会话 id）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/assistant/sessions/{id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/AssistantSessionID'
+    post:
+      tags: [admin]
+      summary: 向管理助手会话提交消息
+      description: |
+        仅 `role=admin`；提交用户消息并为当前管理员本人的会话创建一次运行，成功返回 202
+        `{"run_id": "...", "mode": "..."}`（响应仅这两个字段）。`content` 必填且不超过 16 KiB
+        （空/空白/超限 400）；会话不存在/越权 404；助手禁用或未就绪、同会话已有活跃运行 409；
+        每管理员同时活跃运行上限 2（全局 16）、每管理员 SSE 连接上限 2 相关并发超限返回 429；
+        内部错误或运行启动失败 500（固定 `assistant run failed to start`）；服务停机中 503。
+        工具调用与模型步骤不经过外层请求日志/回调/metrics 中间件；提交消息不审计（运行期审批另记审计）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssistantMessageInput'
+      responses:
+        '202':
+          description: 运行已创建（响应仅 `run_id` 与 `mode`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantStartRun'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 助手禁用/未就绪/同会话已有活跃运行/助手配置冲突（固定英文文案）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 运行并发达到上限（`assistant run limit reached`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 内部错误或运行启动失败（`assistant run failed to start`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 助手服务正在停机（`assistant service is shutting down`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/assistant/sessions/{id}/stream:
+    parameters:
+      - $ref: '#/components/parameters/AssistantSessionID'
+    get:
+      tags: [admin]
+      summary: 管理助手会话 SSE 事件流
+      description: |
+        仅 `role=admin`；为当前管理员本人的会话建立 `text/event-stream` 实时/重连流。先校验会话归属与
+        活跃运行：写 SSE 头之前的错误以统一 JSON 返回（非法游标 400、会话不存在/越权 404、
+        无活跃运行 409 `assistant session has no active run`、每管理员 SSE 连接上限 2 超限 429
+        `too many assistant streams`）。成功响应头为
+        `Content-Type: text/event-stream`、`Cache-Control: no-cache, no-store`、`X-Accel-Buffering: no`。
+
+        帧格式为 `id: <持久化 seq>`（一次性 `secret_once` 事件不输出 `id`）、`event: <type>`、
+        `data: <AssistantEvent JSON>`，每 15 秒输出注释心跳 `: keepalive`；收到 `done` 事件后连接关闭。
+        持久化事件 `seq` 单调递增，重连按 `seq > after` 回放；游标优先级为查询参数 `after` 高于
+        请求头 `Last-Event-ID`，被采用的游标非整数返回 400（`invalid after query parameter` /
+        `invalid Last-Event-ID header`）。SSE 与运行生命周期解耦：客户端断开只取消订阅，不取消运行；
+        SSE 开始后的错误不再补写 JSON，以 `error`/`done` 事件结束流。
+
+        事件 `type` 与 `payload`：`message_delta` → `AssistantMessageDeltaPayload`；`tool_call` →
+        `AssistantToolCallPayload`；`tool_result` → `AssistantToolResultPayload`；`approval_required` →
+        `AssistantApprovalCard`；`approval_resolved` → `AssistantApprovalResolvedPayload`；
+        `file_ready` → `AssistantFileReadyPayload`；`secret_once` → `AssistantSecretOncePayload`（仅在线
+        订阅者可见、不落库、不进入模型上下文）；`error` → `AssistantErrorPayload`；`done` →
+        `AssistantDonePayload`。所有事件载荷均为脱敏后的安全数据。本接口不审计。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: 回放起点（`int64` 持久化事件 seq）；只回放 `seq > after` 的事件；优先于 `Last-Event-ID`
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: 重连回放起点（`int64`）；`after` 查询参数存在时忽略本头；非整数返回 400
+          schema:
+            type: string
+      responses:
+        '200':
+          description: |
+            SSE 事件流（`text/event-stream`）。每帧含 `id`（临时 `secret_once` 除外）、`event`（事件类型）与
+            `data`（`AssistantEvent` JSON，含 `id`/`run_id`/`type`/`payload`），心跳为注释行 `: keepalive`。
+          headers:
+            Cache-Control:
+              description: 固定为 `no-cache, no-store`
+              schema:
+                type: string
+            X-Accel-Buffering:
+              description: 固定为 `no`（提示反向代理关闭缓冲）
+              schema:
+                type: string
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  SSE 帧序列；`data` 段是 `AssistantEvent` JSON。示例：
+                  `id: 1\nevent: message_delta\ndata: {"id":1,"run_id":"run_...","type":"message_delta","payload":{"content":"hi"}}\n\n`
+        '400':
+          description: 非法游标（`invalid after query parameter` / `invalid Last-Event-ID header`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 会话无活跃运行（`assistant session has no active run`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 每管理员 SSE 连接达到上限（`too many assistant streams`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/assistant/sessions/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/AssistantSessionID'
+    post:
+      tags: [admin]
+      summary: 取消管理助手会话的活跃运行
+      description: |
+        仅 `role=admin`；请求取消当前管理员本人会话的活跃运行并取消该运行的待决审批，返回
+        `{"ok": true}`；无活跃运行时幂等返回 200。会话不存在/越权 404；不审计。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 已取消（无活跃运行时幂等）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/assistant/approvals/{id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/AssistantApprovalID'
+    post:
+      tags: [admin]
+      summary: 管理助手工具审批决策
+      description: |
+        仅 `role=admin`；对当前管理员会话下的待决审批作出批准或拒绝，成功返回审批安全 DTO
+        （不含 `arguments_enc`、`args_sha256`、`admin_user_id`，绝不回显 `secrets` 值）。
+        `approve` 必填且须显式提供（缺失/null 400）；`reason` 可选；`secrets` 仅在批准含秘密字段的操作时
+        使用，未知/多余秘密字段、空值、超 64 KiB 密文等校验失败 400；审批不存在/越权 404；
+        非 pending 或已过期 409（固定 `assistant state conflict`）。批准成功但不含所需秘密时执行被拒绝，
+        回滚为拒绝结果。成功后审计 `update / assistant_approval`（`changes` 固定为 `approval_id`、`approve`、
+        `status`，不记录 `reason` 与 `secrets`）；失败写请求不审计。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssistantApprovalDecisionInput'
+      responses:
+        '200':
+          description: 决策后的审批安全视图
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantApproval'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 审批非 pending / 已过期（`assistant state conflict`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/auth/login:
     post:
       tags: [user]
@@ -6685,6 +7142,26 @@ components:
         type: integer
         format: uint
         minimum: 1
+    AssistantSessionID:
+      name: id
+      in: path
+      required: true
+      description: |
+        管理助手会话 ID（随机字符串，按字符串原样接收，不做整数解析）。
+        会话不存在或不属于当前管理员统一返回 404 `assistant resource not found`。
+      schema:
+        type: string
+        minLength: 1
+    AssistantApprovalID:
+      name: id
+      in: path
+      required: true
+      description: |
+        管理助手工具审批 ID（随机字符串，按字符串原样接收，不做整数解析）。
+        审批不存在或不属于当前管理员统一返回 404 `assistant resource not found`。
+      schema:
+        type: string
+        minLength: 1
     MCPServerName:
       name: name
       in: path
@@ -14561,3 +15038,628 @@ components:
           items:
             $ref: '#/components/schemas/AgentContextPolicy'
       required: [items]
+
+    # ------------------------------------------------------------------
+    # 管理面：管理助手
+    # ------------------------------------------------------------------
+    AssistantInternalKey:
+      type: object
+      description: |
+        助手内部专用 API Key 的脱敏摘要：绝不含密钥明文、密文或哈希。`status` 取值
+        `ready` / `missing` / `disabled` / `expired` / `owner_disabled` / `not_ready`；
+        `ready=false` 时 `ready_reason` 说明原因。
+      properties:
+        id:
+          type: integer
+          format: uint
+        name:
+          type: string
+        prefix:
+          type: string
+        owner_id:
+          type: integer
+          format: uint
+        owner_username:
+          type: string
+        owner_enabled:
+          type: boolean
+        enabled:
+          type: boolean
+        expires_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [ready, missing, disabled, expired, owner_disabled, not_ready]
+        ready:
+          type: boolean
+        ready_reason:
+          type: string
+      required: [id, name, prefix, owner_id, owner_enabled, enabled, status, ready]
+
+    AssistantConfig:
+      type: object
+      description: |
+        `GET/PUT /admin/assistant/config` 的响应：配置字段、模型有效性、就绪原因、内部密钥摘要与乐观锁版本。
+        时间戳均为 UTC RFC3339。`ready` 仅在启用且内部密钥就绪、所选助手/审查模型有效时为 true。
+      properties:
+        enabled:
+          type: boolean
+        ready:
+          type: boolean
+        ready_reason:
+          type: string
+        service_model_id:
+          type: integer
+          format: uint
+        service_model_name:
+          type: string
+        service_model_valid:
+          type: boolean
+        service_model_problem:
+          type: string
+        reviewer_service_model_id:
+          type: integer
+          format: uint
+        reviewer_service_model_name:
+          type: string
+        reviewer_service_model_valid:
+          type: boolean
+        reviewer_service_model_problem:
+          type: string
+        risk_threshold:
+          type: integer
+        approval_timeout_seconds:
+          type: integer
+        internal_key:
+          $ref: '#/components/schemas/AssistantInternalKey'
+        updated_by:
+          type: integer
+          format: uint
+        updated_by_username:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          description: 乐观锁版本，每次保存递增；并发保存冲突返回 409
+      required: [enabled, ready, service_model_id, service_model_valid, reviewer_service_model_id, reviewer_service_model_valid, risk_threshold, approval_timeout_seconds, internal_key, updated_by, updated_at, version]
+
+    AssistantConfigInput:
+      type: object
+      description: |
+        保存助手配置的完整请求体。`service_model_id` 必填（启用中的 chat 服务模型）；审查模型 0 表示与助手模型相同；
+        阈值 0–100、超时 30–1800 秒；启用时同一事务为当前操作管理员创建/重建内部密钥。
+      properties:
+        enabled:
+          type: boolean
+          default: false
+        service_model_id:
+          type: integer
+          format: uint
+          minimum: 1
+        reviewer_service_model_id:
+          type: integer
+          format: uint
+          default: 0
+          description: 审查用服务模型 ID；0 表示复用助手模型
+        risk_threshold:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 80
+        approval_timeout_seconds:
+          type: integer
+          minimum: 30
+          maximum: 1800
+          default: 600
+        rebuild_internal_key:
+          type: boolean
+          default: false
+          description: 显式原地重建内部专用密钥并接管为当前操作管理员所有
+      required: [enabled, service_model_id, risk_threshold, approval_timeout_seconds]
+
+    AssistantSession:
+      type: object
+      description: 管理助手会话的对外表示；不暴露 `admin_user_id` 与内部 `state`。
+      properties:
+        id:
+          type: string
+          description: 随机会话 ID（字符串，非整数）
+        title:
+          type: string
+        mode:
+          type: string
+          enum: [manual, auto_review, full_auto]
+        active_run_id:
+          type: string
+          description: 仅存在活跃运行时输出
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, title, mode, created_at, updated_at]
+
+    AssistantSessionList:
+      type: object
+      description: 会话分页响应；`sessions` 恒为数组（无会话时为空数组）。
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssistantSession'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        page_size:
+          type: integer
+      required: [sessions, total, page, page_size]
+
+    AssistantSessionCreateInput:
+      type: object
+      description: 新建会话请求；`title` 与 `mode` 均可选，空/省略 `mode` 默认 `manual`。
+      properties:
+        title:
+          type: string
+        mode:
+          type: string
+          enum: [manual, auto_review, full_auto]
+
+    AssistantSessionUpdateInput:
+      type: object
+      description: |
+        更新会话请求；两个字段均为可选指针，省略保持不变，显式空 `mode` 返回 400（`null` 视同未传）。
+      properties:
+        title:
+          type: string
+          nullable: true
+        mode:
+          type: string
+          nullable: true
+          enum: [manual, auto_review, full_auto]
+
+    AssistantMessageInput:
+      type: object
+      description: 提交给助手会话的用户消息；`content` 必填，≤16 KiB（超过、空白或类型错误返回 400）。
+      properties:
+        content:
+          type: string
+      required: [content]
+
+    AssistantRun:
+      type: object
+      description: 会话详情内嵌的活跃运行视图；不含租约与实例等内部调度字段。
+      properties:
+        id:
+          type: string
+        session_id:
+          type: string
+        mode_snapshot:
+          type: string
+          enum: [manual, auto_review, full_auto]
+        status:
+          type: string
+          enum: [running, waiting_approval, completed, failed, cancelled, aborted]
+        cancel_requested:
+          type: boolean
+        error_code:
+          type: string
+        error_message:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+      required: [id, session_id, mode_snapshot, status, cancel_requested, started_at]
+
+    AssistantHistoryMessage:
+      type: object
+      description: 界面历史消息投影（脱敏后）；仅投影 `user`/`assistant`/`tool` 消息。
+      properties:
+        role:
+          type: string
+          enum: [user, assistant, tool]
+        content:
+          type: string
+        tool_calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssistantHistoryToolCall'
+      required: [role]
+
+    AssistantHistoryToolCall:
+      type: object
+      description: 历史投影中的一次工具调用；`arguments`/`result` 为脱敏 JSON 值，状态 `requested` 表示尚无结果。
+      properties:
+        tool_call_id:
+          type: string
+        tool_name:
+          type: string
+        operation:
+          type: string
+        arguments:
+          description: 脱敏后的 JSON 值（无法解析的文本编码为 JSON 字符串）
+        result:
+          description: 脱敏后的 JSON 结果值
+        status:
+          type: string
+          enum: [requested, completed]
+      required: [tool_call_id, status]
+
+    AssistantApproval:
+      type: object
+      description: |
+        审批安全视图（详情 `approvals` 数组与决策响应共用）：绝不包含 `arguments_enc`、`args_sha256`、
+        `admin_user_id` 或审批秘密值，`reason` 已脱敏/截断。
+      properties:
+        id:
+          type: string
+        session_id:
+          type: string
+        run_id:
+          type: string
+        tool_call_id:
+          type: string
+        tool_name:
+          type: string
+        operation:
+          type: string
+        mode_snapshot:
+          type: string
+          enum: [manual, auto_review, full_auto]
+        status:
+          type: string
+          enum: [pending, approved, denied, expired, cancelled, executing, executed, failed, aborted]
+        risk_score:
+          type: integer
+        risk_level:
+          type: string
+        reason:
+          type: string
+        decided_by:
+          type: string
+        http_status:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+        executed_at:
+          type: string
+          format: date-time
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+      required: [id, session_id, run_id, tool_call_id, tool_name, operation, mode_snapshot, status, risk_score, risk_level, reason, decided_by, http_status, created_at, expires_at]
+
+    AssistantApprovalCardOperation:
+      type: object
+      description: 审批卡片展示的操作标识（来自操作目录）。
+      properties:
+        id:
+          type: string
+        method:
+          type: string
+        path:
+          type: string
+        label:
+          type: string
+      required: [id, method, path, label]
+
+    AssistantApprovalCardTarget:
+      type: object
+      description: 审批卡片展示的目标资源 ID 与查询目标；仅脱敏后的标识。
+      properties:
+        resource_ids:
+          type: object
+          additionalProperties:
+            type: string
+        query_target_ids:
+          type: object
+          additionalProperties:
+            type: string
+
+    AssistantApprovalChange:
+      type: object
+      description: 审批卡片展示的字段变化（敏感字段只标出，不含敏感值）。
+      properties:
+        field:
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        sensitive:
+          type: boolean
+      required: [field]
+
+    AssistantApprovalCard:
+      type: object
+      description: |
+        审批卡片（`approval_required` 事件载荷与详情 `cards` 元素）：已脱敏/掩码的安全视图；
+        终态卡片只保留元数据，不含原始参数、秘密字段值或状态变更正文。`secret_fields` 只列字段名，
+        秘密值由管理员在卡片输入并经决策接口提交，不落明文。
+      properties:
+        approval_id:
+          type: string
+        session_id:
+          type: string
+        run_id:
+          type: string
+        tool_call_id:
+          type: string
+        tool_name:
+          type: string
+        mode:
+          type: string
+          enum: [manual, auto_review, full_auto]
+        source:
+          type: string
+        operation:
+          $ref: '#/components/schemas/AssistantApprovalCardOperation'
+        target:
+          $ref: '#/components/schemas/AssistantApprovalCardTarget'
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssistantApprovalChange'
+        impact_label:
+          type: string
+        destructive:
+          type: boolean
+        reason:
+          type: string
+        raw_arguments:
+          description: 已脱敏/掩码的原始参数 JSON 值（敏感字段以掩码替换）
+        masked_field_count:
+          type: integer
+        secret_fields:
+          type: array
+          items:
+            type: string
+        required_secret_fields:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+        decided_by:
+          type: string
+        risk_score:
+          type: integer
+        risk_level:
+          type: string
+        risk_threshold:
+          type: integer
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+        executed_at:
+          type: string
+          format: date-time
+          nullable: true
+        executed:
+          type: boolean
+          nullable: true
+        http_status:
+          type: integer
+        expires_at:
+          type: string
+          format: date-time
+        timeout_seconds:
+          type: integer
+      required: [approval_id, mode, operation, target, changes, destructive, risk_score, expires_at, timeout_seconds]
+
+    AssistantSessionDetail:
+      type: object
+      description: |
+        会话详情：`messages` / `approvals` / `cards` 恒为数组（无数据时为空数组）；`active_run` 仅在存在活跃运行时输出。
+      properties:
+        session:
+          $ref: '#/components/schemas/AssistantSession'
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssistantHistoryMessage'
+        approvals:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssistantApproval'
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssistantApprovalCard'
+        active_run:
+          $ref: '#/components/schemas/AssistantRun'
+      required: [session, messages, approvals, cards]
+
+    AssistantStartRun:
+      type: object
+      description: 提交消息后的 202 响应：仅 `run_id` 与运行启动时的 `mode`。
+      properties:
+        run_id:
+          type: string
+        mode:
+          type: string
+          enum: [manual, auto_review, full_auto]
+      required: [run_id, mode]
+
+    AssistantApprovalDecisionInput:
+      type: object
+      description: |
+        审批决策请求：`approve` 必须显式提供（缺失/null 400）；`reason` 可选；`secrets` 仅在批准含秘密字段的操作时
+        使用（未知字段/空值/超 64 KiB 密文 400）。秘密值绝不入审计、日志或事件。
+      properties:
+        approve:
+          type: boolean
+        reason:
+          type: string
+        secrets:
+          type: object
+          additionalProperties:
+            type: string
+      required: [approve]
+
+    AssistantEvent:
+      type: object
+      description: |
+        SSE `data` 段的 Event JSON 形状：`id` 为持久化 seq（临时 `secret_once` 为 0 且 SSE 不输出 `id` 行），
+        `run_id` 为运行 ID，`type` 为事件类型，`payload` 为该类型对应的载荷对象（见各载荷 schema）。
+      properties:
+        id:
+          type: integer
+          format: int64
+        run_id:
+          type: string
+        type:
+          type: string
+          enum: [message_delta, tool_call, tool_result, approval_required, approval_resolved, file_ready, secret_once, error, done]
+        payload:
+          type: object
+          description: |
+            事件载荷（按 `type`）：`message_delta` → AssistantMessageDeltaPayload；`tool_call` →
+            AssistantToolCallPayload；`tool_result` → AssistantToolResultPayload；`approval_required` →
+            AssistantApprovalCard；`approval_resolved` → AssistantApprovalResolvedPayload；`file_ready` →
+            AssistantFileReadyPayload；`secret_once` → AssistantSecretOncePayload；`error` →
+            AssistantErrorPayload；`done` → AssistantDonePayload。
+      required: [id, run_id, type]
+
+    AssistantMessageDeltaPayload:
+      type: object
+      description: '`message_delta` 事件载荷：模型增量文本片段（已脱敏）。'
+      properties:
+        content:
+          type: string
+      required: [content]
+
+    AssistantToolCallPayload:
+      type: object
+      description: '`tool_call` 事件载荷：模型发起的工具调用（同一 `tool_call_id` 去重）。'
+      properties:
+        tool_call_id:
+          type: string
+        tool_name:
+          type: string
+        operation:
+          type: string
+        arguments:
+          description: 脱敏后的 JSON 参数值
+      required: [tool_call_id]
+
+    AssistantToolResultPayload:
+      type: object
+      description: '`tool_result` 事件载荷：工具执行结果（结果/错误已脱敏，`status=error` 表示完整错误信封）。'
+      properties:
+        tool_call_id:
+          type: string
+        tool_name:
+          type: string
+        result:
+          description: 脱敏后的 JSON 结果值
+        status:
+          type: string
+          enum: [completed, error]
+        error:
+          type: string
+      required: [tool_call_id, status]
+
+    AssistantApprovalResolvedPayload:
+      type: object
+      description: |
+        `approval_resolved` 事件载荷：审批决策/执行结果（同一审批每次数据库状态迁移恰发一次）。
+        `card` 仅在 `full_auto` 自动批准时随事件携带；`reason` 已脱敏/截断。
+      properties:
+        approval_id:
+          type: string
+        status:
+          type: string
+        outcome:
+          type: string
+          enum: [approved, denied, expired, cancelled, executed, failed, aborted]
+        decided_by:
+          type: string
+        risk_score:
+          type: integer
+        risk_level:
+          type: string
+        risk_threshold:
+          type: integer
+        reason:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+        executed_at:
+          type: string
+          format: date-time
+          nullable: true
+        executed:
+          type: boolean
+          nullable: true
+        http_status:
+          type: integer
+        card:
+          $ref: '#/components/schemas/AssistantApprovalCard'
+      required: [approval_id, status, risk_score, expires_at]
+
+    AssistantFileReadyPayload:
+      type: object
+      description: '`file_ready` 事件载荷：指向既有导出接口的受限下载信息（模型不读取导出正文）。'
+      properties:
+        operation:
+          type: string
+        method:
+          type: string
+        path:
+          type: string
+        query:
+          type: string
+        filename_hint:
+          type: string
+      required: [operation, method, path]
+
+    AssistantSecretOncePayload:
+      type: object
+      description: '`secret_once` 事件载荷：一次性明文映射，仅在线订阅者可见，不落库、不进模型上下文。'
+      properties:
+        values:
+          type: object
+          additionalProperties:
+            type: string
+      required: [values]
+
+    AssistantErrorPayload:
+      type: object
+      description: '`error` 事件载荷：稳定错误码与脱敏消息（≤512 字符）。'
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+      required: [code, message]
+
+    AssistantDonePayload:
+      type: object
+      description: '`done` 事件载荷：运行终止状态；SSE 写完本事件后关闭连接。'
+      properties:
+        status:
+          type: string
+          enum: [completed, failed, cancelled, aborted]
+      required: [status]

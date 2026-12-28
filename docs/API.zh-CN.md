@@ -5033,6 +5033,144 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 [docs/CLI.zh-CN.md](CLI.zh-CN.md)）及 WebUI 的 `/ui/finops` 访问
 （见 [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)）。
 
+### 3.20 管理助手（仅管理员）
+
+管理助手是内置在网关中的智能体，通过 `/ui/assistant` 提供对话界面（见 [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)）。其 API 共 11 条，全部位于 `/admin/assistant/` 且**仅 `role=admin` 可访问**：`group_admin` / `project_admin` 返回 `403 insufficient role`；同时接受 `aigate_session` Cookie（写操作须带 `X-CSRF-Token`）。会话与审批 ID 是不透明**字符串**（非整数）；其他管理员探测他人的会话/审批时一律返回 `404 assistant resource not found`，与不存在不可区分。
+
+| 方法 | 路径 | 成功 | 用途 |
+|------|------|------|------|
+| GET | `/admin/assistant/config` | 200 | 配置、就绪判定、模型有效性与内部密钥状态（永远 200；无配置行时返回稳定默认值） |
+| PUT | `/admin/assistant/config` | 200 | 保存完整配置（`enabled`、模型、阈值、超时、显式重建/接管） |
+| GET | `/admin/assistant/sessions` | 200 | 当前管理员的会话分页（`page`、`page_size`） |
+| POST | `/admin/assistant/sessions` | 201 | 新建会话（`title`、`mode`；空 `mode` 默认 `manual`） |
+| GET | `/admin/assistant/sessions/{id}` | 200 | 会话详情：会话、消息投影、审批、审批卡片、活跃运行 |
+| PUT | `/admin/assistant/sessions/{id}` | 200 | 改名或切换审批模式（下一运行生效） |
+| DELETE | `/admin/assistant/sessions/{id}` | 200 | 取消活跃运行并软删会话（`{"ok": true}`） |
+| POST | `/admin/assistant/sessions/{id}/messages` | 202 | 提交消息并启动运行：`{"run_id": "...", "mode": "..."}` |
+| GET | `/admin/assistant/sessions/{id}/stream` | 200（SSE） | 活跃运行的实时/重连 `text/event-stream` 事件流 |
+| POST | `/admin/assistant/sessions/{id}/cancel` | 200 | 取消活跃运行（幂等 `{"ok": true}`） |
+| POST | `/admin/assistant/approvals/{id}/decision` | 200 | 批准/拒绝待决工具审批（`approve`、可选 `reason`、`secrets`） |
+
+#### 配置、就绪判定与内部专用密钥
+
+`GET /admin/assistant/config` 返回：
+
+```json
+{
+  "enabled": true, "ready": true,
+  "service_model_id": 1, "service_model_name": "assistant-chat", "service_model_valid": true,
+  "reviewer_service_model_id": 0, "reviewer_service_model_valid": true,
+  "risk_threshold": 80, "approval_timeout_seconds": 600,
+  "internal_key": {
+    "id": 3, "name": "管理助手（自动创建）", "prefix": "sk-ag-...",
+    "owner_id": 1, "owner_username": "admin", "owner_enabled": true, "enabled": true,
+    "expires_at": "2027-01-01T00:00:00Z", "status": "ready", "ready": true, "ready_reason": "..."
+  },
+  "updated_by": 1, "updated_by_username": "admin",
+  "updated_at": "2026-12-28T12:00:00Z", "version": 1
+}
+```
+
+（`ready_reason`、两个模型问题原因、模型名与 `expires_at` 为空/未设置时省略。）配置行缺失时返回稳定默认值（`enabled=false`、`service_model_id=0`、`reviewer_service_model_id=0`、`risk_threshold=80`、`approval_timeout_seconds=600`、`version=0`），永不 404。`ready` 仅在助手启用、助手/审查模型均有效、且内部密钥存在、启用、未过期、属主存在且启用、密文可解密并与存储的令牌哈希一致、绑定包含助手与审查模型时为 true；否则 `ready_reason` 说明原因。响应绝不包含内部密钥明文、密文或哈希。
+
+`PUT /admin/assistant/config` 请求体是完整配置：
+
+```json
+{"enabled": true, "service_model_id": 1, "reviewer_service_model_id": 0,
+ "risk_threshold": 80, "approval_timeout_seconds": 600, "rebuild_internal_key": false}
+```
+
+- `service_model_id` 必填，必须是启用中的 `chat` 服务模型；`reviewer_service_model_id` 为 0 表示与助手模型相同，非 0 时必须是启用中的 `chat` 服务模型且使用 `openai-completions`（OpenAI Chat Completions）协议（其它协议返回 400）。
+- `risk_threshold` 0–100、`approval_timeout_seconds` 30–1800；畸形 JSON、模型不存在/禁用/协议不符或越界数值返回 `400`（安全校验文案）；并发保存冲突返回 `409 assistant configuration was modified concurrently; reload and retry`。
+- 启用助手时在同一事务内为当前操作管理员创建或原地重建内部专用 API Key，并同步绑定到助手与审查模型；当密钥不可用（已删除、停用、过期、属主停用、解密/哈希不匹配）或 `rebuild_internal_key=true` 时原地重建并归当前操作管理员所有（旧 token 立即失效）。保存失败整体事务回滚。
+- `enabled` 默认 `false`（未配置模型并启用前功能关闭）。
+
+**内部密钥**：名称为 `管理助手（自动创建）`，出现在普通密钥列表中；明文只以加密形式保存在 `assistant_config.internal_key_enc`（接口只返回前缀与状态，绝不回显明文）。模型调用以该密钥在进程内发起，用量同时记在密钥与属主名下：**用量计入属主配额；属主配额耗尽或属主被停用将导致助手不可用**。管理员可通过既有 `/admin/keys*` 接口编辑/停用/轮换/删除该密钥；轮换或停用后配置变为 `ready=false` 并给出原因，重新保存配置（或 `rebuild_internal_key=true`）即可修复；其他管理员可用 `rebuild_internal_key=true` 显式接管归属。
+
+#### 会话、运行与 SSE 生命周期
+
+- `GET /admin/assistant/sessions` 仅列出当前管理员自己的未软删会话，按 `updated_at DESC, id ASC` 排序，返回 `{"sessions": [...], "total": N, "page": 1, "page_size": 50}`；`page` 默认 1、`page_size` 默认 50（上限 500），非法值返回 400（`invalid page` / `invalid page_size`）。
+- `POST /admin/assistant/sessions` 接受可选 `title`（脱敏并截断到 191 rune）与可选 `mode`（`manual`/`auto_review`/`full_auto`；省略/空值默认 `manual`）。每管理员未软删会话上限 200（`429 assistant session limit reached`）。标题为空时首条消息会自动生成脱敏且 ≤40 字符的标题。
+- `PUT /admin/assistant/sessions/{id}` 接受可选的 `title` 和/或 `mode`（指针语义：未传保持原值，显式空/非法 `mode` 返回 400）；新模式在**下一次**运行启动时快照，已有活跃运行或待决审批保持原模式。`DELETE` 先取消活跃运行与待决审批，再软删会话。
+- `GET /admin/assistant/sessions/{id}` 返回 `{"session": ..., "messages": [...], "approvals": [...], "cards": [...], "active_run": ...}`；`messages`/`approvals`/`cards` 恒为数组（非 null），`active_run` 仅在存在活跃运行时输出。消息只投影脱敏后的 `user`/`assistant`/`tool` 历史（`tool_calls[].arguments`/`result` 为脱敏 JSON 值，`status` 为 `requested` 或 `completed`）；审批视图/卡片不含 `arguments_enc`、`args_sha256`、`admin_user_id` 或秘密值。
+- `POST /admin/assistant/sessions/{id}/messages` 请求 `{"content": "..."}`（`content` 必填且 ≤16 KiB；空/空白/超限返回 400），成功返回 **202** `{"run_id": "run_...", "mode": "..."}`（仅这两个字段）。错误：不存在/越权 404；助手禁用或未就绪 409（`assistant is disabled` / `assistant is not ready`）；同会话已有活跃运行 409（`assistant run already active`）；每管理员 2 条/全站 16 条活跃运行上限 429（`assistant run limit reached`）；运行启动失败或内部错误 500（固定 `assistant run failed to start`）；停机中 503（`assistant service is shutting down`）。取消接口幂等（无活跃运行也返回 `{"ok": true}`），并取消待决审批。
+- 运行生命周期：运行类型为 `running`，终止状态为 `completed`/`failed`/`cancelled`/`aborted`；等待审批时运行行仍为 `running`。租约 60 秒、每 15 秒续租；实例崩溃/重启后陈旧运行标记 `aborted`，待决审批置为过期；已批准未执行的审批标记 `aborted` 且**绝不会**自动执行。运行最长 30 分钟（`run_timeout`）；优雅停机时在途运行取消（`server_shutdown`）。
+- 模型/工具调用：每次工具调用经受限进程内 mux，只暴露助手工具目录（不含 `/admin/assistant/*`、`/v1`、`/mcp`、`/a2a`、`/ui`、`/admin/import`）；模型调用仍经过数据面内部处理（护栏、Agent 上下文策略、配额/限流、路由缓存、用量记账、webhook 事件），但**不经过**外层请求日志/回调/metrics 中间件。
+- **SSE 流**：`GET /admin/assistant/sessions/{id}/stream` 要求存在活跃运行（否则 `409 assistant session has no active run`）且会话属于当前管理员（否则 404）；每管理员最多 2 条并发 SSE 连接（第三条 `429 too many assistant streams`）。游标为查询参数 `after`（`int64`）或请求头 `Last-Event-ID`（`int64`），`after` 优先；只回放 `seq > cursor` 的事件，被采用的游标非整数时**在写 SSE 头之前**返回 400 JSON。成功响应头为 `Content-Type: text/event-stream`、`Cache-Control: no-cache, no-store`、`X-Accel-Buffering: no`；帧格式 `id: <seq>`（`secret_once` 不输出 `id`）、`event: <type>`、`data: <AssistantEvent JSON>`，每 15 秒输出 `: keepalive` 注释；写完 `done` 事件后关闭连接。客户端断开只取消订阅，绝不取消运行；SSE 头写出后的错误不再补写 JSON，而以 `error`/`done` 事件结束流。持久化事件按 run 内 `seq` 单调递增；`secret_once` 只投递当前在线订阅者，不落库、不占 `seq`、无 `id:` 行。
+- `approval_required`/`approval_resolved` 事件与两个审批接口覆盖三档模式：`manual` 每个写操作/敏感读都需管理员在卡片确认；`auto_review` 由审查模型按风险分与阈值自动批准/拒绝；`full_auto` 自动批准所有写操作但仍在审批记录留痕（涉及秘密字段的操作与修改自身凭据在任何档位仍需人工确认）。批准后的操作在运行进程内执行，审批行记录 `pending`/`approved`/`denied`/`expired`/`cancelled`/`executing`/`executed`/`failed`/`aborted` 等状态。
+
+> **反向代理提示**：SSE 通过 `X-Accel-Buffering: no` 关闭代理缓冲。为了让对话界面及时收到审批卡片，代理读超时必须大于审批超时（`approval_timeout_seconds`，默认 600 秒），且单次运行最长可达 30 分钟；请为 `/admin/assistant/sessions/*/stream` 调大读/写超时并关闭响应缓冲。每 15 秒的心跳（`: keepalive`）用于保持空闲连接。
+
+#### SSE 事件类型与载荷字段
+
+每个 `data:` 行是一个 `AssistantEvent`：
+
+```json
+{"id": 12, "run_id": "run_...", "type": "message_delta", "payload": {"content": "..."}}
+```
+
+| `event` / `type` | `payload` 字段 |
+|------------------|----------------|
+| `message_delta` | `content`（脱敏后的增量文本） |
+| `tool_call` | `tool_call_id`、可选 `tool_name`、`operation`、`arguments`（脱敏 JSON 值）；按 `tool_call_id` 去重 |
+| `tool_result` | `tool_call_id`、可选 `tool_name`、`result`（脱敏 JSON 值）、`status`（`completed`/`error`）、可选 `error`（脱敏截断） |
+| `approval_required` | `ApprovalCard`：`approval_id`、可选 `session_id`/`run_id`/`tool_call_id`/`tool_name`、`mode`、可选 `source`、`operation`（`id`、`method`、`path`、`label`）、`target`（`resource_ids`、`query_target_ids`）、`changes`（`field`、可选 `from`/`to`/`sensitive`）、可选 `impact_label`、`destructive`、可选 `reason`/`raw_arguments`（已脱敏/掩码）/`masked_field_count`、可选 `secret_fields`/`required_secret_fields`（仅字段名）、可选 `status`/`decided_by`、`risk_score`、可选 `risk_level`/`risk_threshold`、可选 `decided_at`/`executed_at`/`executed`/`expires_at`/`http_status`、`timeout_seconds` |
+| `approval_resolved` | `approval_id`、`status`、可选 `outcome`（`approved`/`denied`/`expired`/`cancelled`/`executed`/`failed`/`aborted`）、可选 `decided_by`、`risk_score`、可选 `risk_level`/`risk_threshold`/`reason`/`decided_at`/`executed_at`/`executed`/`http_status`、`expires_at`；`card` 仅在 `full_auto` 自动批准时携带。同一个审批每次数据库状态迁移恰好发一次 resolved 事件 |
+| `file_ready` | `operation`、`method`、`path`、可选 `query`/`filename_hint`（指向既有导出接口；模型不读取导出正文） |
+| `secret_once` | `values`（一次性明文映射；仅在线订阅者可见，不落库、不进模型上下文、无 `id:` 行） |
+| `error` | `code`、`message`（脱敏，≤512 字符）。稳定 code 含 `rate_limited`、`quota_exceeded`、`model_auth_error`、`model_error`、`runner_error`、`run_timeout`、`lease_expired`、`server_shutdown`、`start_failed` |
+| `done` | `status`（`completed`/`failed`/`cancelled`/`aborted`）；每次运行恰好发一次，写完即关闭 SSE |
+
+完整 JSON schema 见 `docs/openapi.yaml`（`AssistantEvent` 及各载荷 schema、`AssistantApprovalCard`、`AssistantConfig`、`AssistantSessionDetail` 等）。
+
+#### 错误码矩阵
+
+所有错误使用统一 `{"error":{"message","type","code"}}` 错误体，`message` 为英文；404/409/429/503 使用固定文案，不回显包装的底层错误（详细原因仅记服务端日志）；`400` 保留服务层构造的安全校验文案（不含秘密值或 DB 内部细节）。
+
+| 条件 | 状态码 | `message` |
+|------|--------|-----------|
+| `ErrConfigInvalid` / `ErrMessageInvalid` / `ErrSessionInvalid` / `ErrApprovalSecrets` / `ErrApprovalTooLarge` / `model.IsValidationError` | 400 | 安全校验文案（如 `invalid assistant configuration: service_model_id is required`、`approve is required`、`invalid after query parameter`） |
+| `model.ErrAssistantNotFound`（不存在或越权） | 404 | `assistant resource not found` |
+| `model.ErrAssistantConflict`（审批非 pending/已过期） | 409 | `assistant state conflict` |
+| `assistant.ErrRunInProgress`（同会话活跃运行） | 409 | `assistant run already active` |
+| `assistant.ErrServiceDisabled` | 409 | `assistant is disabled` |
+| `assistant.ErrServiceNotReady` | 409 | `assistant is not ready` |
+| `assistant.ErrNoActiveRun`（无活跃运行建流） | 409 | `assistant session has no active run` |
+| `model.ErrAssistantConfigConflict` | 409 | `assistant configuration was modified concurrently; reload and retry` |
+| `assistant.ErrRunLimitReached` / `ErrSessionLimitReached` / `ErrTooManyStreams` | 429 | `assistant run limit reached` / `assistant session limit reached` / `too many assistant streams` |
+| `assistant.ErrShuttingDown` | 503 | `assistant service is shutting down` |
+| `assistant.ErrRunStartFailed` | 500 | `assistant run failed to start` |
+| 其它内部错误（含未配置/审批服务不可用） | 500 | `internal server error` |
+| 凭据缺失/无效、用户禁用、角色非 `admin` | 401 / 403 | 标准鉴权文案（`missing or invalid bearer token`、`user is disabled`、`insufficient role`） |
+
+`GET /admin/assistant/config` 配置行缺失时返回稳定默认值、永远 200（仅存储失败 500）。
+
+#### 审计
+
+所有 `/admin/assistant/*` 路由继承管理面审计包装；GET 与失败写请求不落行。字符串资源 ID 存入 `resource_name`，`resource_id=0`。
+
+| 操作 | `resource_type` | `action` | `resource_name` | `changes` |
+|------|-----------------|----------|-----------------|-----------|
+| `PUT /admin/assistant/config` | `assistant_config` | `update` | `assistant_config` | 仅变化字段：`enabled`、`service_model_id`、`reviewer_service_model_id`、`risk_threshold`、`approval_timeout_seconds`、`internal_key_id`；适用时另含非敏感密钥标记：`internal_key_rebuilt`、`internal_key_rebuild_requested`、`internal_key_owner_id`（管理员 ID 前后值）、`internal_key_prefix_changed`、`internal_key_enabled_changed`、`internal_key_status`（状态前后值）、`internal_key_ready`（就绪前后值）。绝不记录密钥材料 |
+| `POST /admin/assistant/sessions` | `assistant_session` | `create` | 新会话 ID | `title`、`mode`（`before=null`） |
+| `PUT /admin/assistant/sessions/{id}` | `assistant_session` | `update` | 会话 ID | 仅本次请求给出的 `title`/`mode` |
+| `DELETE /admin/assistant/sessions/{id}` | `assistant_session` | `delete` | 会话 ID | 无 |
+| `POST /admin/assistant/approvals/{id}/decision` | `assistant_approval` | `update` | 审批 ID | 固定为 `approval_id`、`approve`（bool）、`status`；**不记录** `reason` 与 `secrets` |
+| `POST .../messages`、`GET .../stream`、`POST .../cancel` | — | — | — | 显式跳过审计（`withoutAudit`） |
+
+工具调用由执行器另行记录工具调用台账（操作人为当前管理员），不在这些 HTTP 审计行中。
+
+#### 安全说明
+
+- **秘密**：内部密钥明文永不返回（配置接口只暴露前缀/状态）；审批 `arguments_enc` 静态加密并在终态清空；审批 `secrets` 值绝不回显于决策响应、事件、审计行或日志；`secret_once` 明文只经在线 SSE 交付，不落库、不进入模型上下文。会话标题与原因均脱敏截断。
+- **归属**：会话、审批与 SSE/详情流按当前管理员隔离；他人资源按 404 处理。SSE 断开不取消运行；切换会话模式不会绕过已有待决审批；审批执行前再次校验授权，缺少必要秘密字段或未知操作不会执行。
+- **工具**：助手只能经受限进程内 mux 调用生成的工具目录内操作；`/admin/assistant/*`、`/v1`、`/ui`、`/mcp`、`/a2a` 与 `/admin/import` 不在该 mux 中。所有出站调用仍走数据面的 SSRF 与权限校验；助手无法调用自身接口修改配置。
+- **数据暴露**：对话内容与工具结果会发送到所选助手模型上游，也可能到达审查模型或路由流程使用的决策/评判模型；若开启 tokenize 类护栏，内容可能按护栏现有 TTL 策略进入 tokenvault。助手发起的模型调用不经过外层请求日志/回调/metrics 中间件，但仍计入用量、配额与限流；用量记在内部密钥与属主配额上。
+- **访问控制**：11 条路由全部仅管理员可用，数据面密钥不能调用；请使用 TLS 与标准 token/Cookie 防护。管理 token 与助手内部密钥均属凭据，`GET /admin/assistant/config` 是唯一暴露内部密钥前缀/状态的接口。
+- **运维**：助手默认关闭（`enabled=false`）。SSE 需要代理关闭缓冲并放大读超时（见上方反向代理提示）。待决审批超过 `approval_timeout_seconds` 过期；进程重启后陈旧的已批准未执行审批按中止处理而非执行。
+
+`aigatectl assistant ...` 命令见 [docs/CLI.zh-CN.md](CLI.zh-CN.md)，迁移、轮换与代理配置见 [docs/deploy.zh-CN.md](deploy.zh-CN.md)。
+
 ## 4. 用户面
 
 前缀 `/api/user/*`。任意启用用户 token（`user`、`group_admin`、`project_admin` 或 `admin`）均可访问；这些路由也接受
@@ -5707,16 +5845,17 @@ aigate_alert_state{rule="error_rate"} 0
 | 状态码 | 出现位置 | 含义 |
 |--------|----------|------|
 | 200 | 全部层面 | 成功；`DELETE` 返回 `{"ok": true}`。 |
-| 201 | 管理面写接口（models、credentials、keys、users、groups、webhooks、mcp servers、Agents）与用户面密钥创建 | 资源已创建。 |
+| 201 | 管理面写接口（models、credentials、keys、users、groups、webhooks、mcp servers、Agents、管理助手会话）与用户面密钥创建 | 资源已创建。 |
 | 400 | 全部层面 | 请求体格式错误、路径 id 非法，或字段/业务校验失败。 |
 | 401 | 全部层面 | 凭据缺失、格式错误、不存在或已禁用。 |
 | 403 | 管理面 / 用户面 / MCP 面 / A2A 面 | 管理面：凭据有效但角色不是 `admin`；用户面：`mcp_servers` / `agents` 超出用户级授权并集；MCP 面：服务器未授权或会话不属于该密钥；A2A 面：密钥未被授予该 Agent。 |
 | 404 | 管理面 / 用户面 | 目标资源不存在（或不属于本人）。 |
-| 409 | 管理面 | 凭据仍被模型、MCP 服务器或 Agent 引用，无法删除；MCP 服务器名称/前缀重复；Agent 名称重复；同一 `effective_at` 的价目或汇率已存在。 |
+| 409 | 管理面 | 凭据仍被模型、MCP 服务器或 Agent 引用，无法删除；MCP 服务器名称/前缀重复；Agent 名称重复；同一 `effective_at` 的价目或汇率已存在；管理助手状态冲突（同会话活跃运行、禁用/未就绪、无活跃运行、审批非 pending/已过期、并发配置更新）——见 §3.20。 |
 | 429 / 403 | 数据面 | 配额超限；确切状态码由 `-quota-exceeded-status` 决定（默认 `429`），并带 `Retry-After` 头。响应体带 `unit`（`token` / `cost`），金额规则另带 `currency`（§3.10）。 |
+| 429 | 管理面 | 管理助手并发/会话/流上限：`assistant run limit reached`、`assistant session limit reached`、`too many assistant streams`（§3.20）。 |
 | 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 六个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
 | 500 | 全部层面 | 内部错误。 |
-| 503 | 数据面 / 护栏测试接口 | `fail_closed` 护栏失败（`guardrail_unavailable`），或护栏引擎不可用。 |
+| 503 | 数据面 / 护栏测试接口 / 管理助手 | `fail_closed` 护栏失败（`guardrail_unavailable`），护栏引擎不可用，或管理助手服务停机中（`assistant service is shutting down`，§3.20）。 |
 | 502 | 数据面 / 管理面 | 数据面：上游连接失败，或上游响应无法转换。管理面：Agent 卡片的发现或刷新失败。 |
 
 ### 鉴权失败语义：401 vs 403
@@ -5806,13 +5945,13 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 
 | 事项 | 说明 |
 |------|------|
-| 覆盖列 | `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`。模型行不再自带密钥，上游密钥只存在于凭据库。 |
+| 覆盖列 | 共五列：`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写）与 `assistant_approvals.arguments_enc`（审批待执行参数密文，终态清空）。模型行不再自带密钥，上游密钥只存在于凭据库。 |
 | 密文格式 | `enc:v2:<key-id>:<base64(nonce ‖ ciphertext)>`，`key-id` 为主密钥原始 32 字节 SHA-256 前 8 字节的 16 位小写 hex；历史 `enc:v1:` + base64(nonce ‖ ciphertext) 继续可读（不带 key id，依次按当前密钥、旧密钥尝试）；两种前缀都不带的值按明文。 |
 | 主密钥 | 64 位 hex 或 base64（解码后 32 字节），经 `-master-key` / `AIGATE_MASTER_KEY` 注入。**未传 `-dev` 时必填**；缺失时拒绝启动（`master key is required unless -dev is set...`）。 |
 | 未配置 | 仅 `-dev` 下允许：明文存储并在启动时输出告警；读取照常可用。 |
 | 已配置 | 新增/更新值用当前密钥加密；存量明文行在迁移前保持原样。 |
-| 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把三列从 `enc:v1:` / 旧密钥 `enc:v2:` 改写为当前密钥 `enc:v2:`，输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
-| 迁移 | `-migrate-encrypt` 就地加密存量明文行后退出，输出 `migrated`/`skipped`/`failed`；幂等且需主密钥。 |
+| 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把五列从 `enc:v1:` / 旧密钥 `enc:v2:` 改写为当前密钥 `enc:v2:`，输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
+| 迁移 | `-migrate-encrypt` 就地加密上述五列的存量明文行后退出，输出 `migrated`/`skipped`/`failed`；幂等且需主密钥。 |
 | 启动自检 | 启动时输出 `security self-check` 报告（运行模式、加密与 key id、SSRF 生效值与来源、管理员引导结果、逐列 `plaintext`/`current_key`/`legacy_v1`/`unknown_key` 计数、`metrics_public`），以 `security self-check complete` 结束；明文行只告警、不阻断启动。 |
 
 完整操作手册（含「务必备份主密钥」的告诫——主密钥丢失将使所有密文不可读，以及升级/换钥
