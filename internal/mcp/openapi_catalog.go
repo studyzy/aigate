@@ -91,6 +91,25 @@ func BuildGroupTools(srv *Server, spec *OpenAPISpec) ([]GroupTool, error) {
 	return out, nil
 }
 
+// PreviewGroups 生成**未经授权裁剪**的完整组计划，供管理面预览列出全量组与 operation。
+// 与 BuildGroupTools 共用 buildGroupPlan；允许标记由调用方用 AllowedOperations 现算，
+// 本函数不做授权判断。调用方必须把返回内容视为只读快照。
+func PreviewGroups(srv *Server, spec *OpenAPISpec) ([]GroupTool, error) {
+	groups, err := buildGroupPlan(srv, spec)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]GroupTool, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, GroupTool{
+			Name:         g.name,
+			Tool:         groupTool(g),
+			OperationIDs: append([]string(nil), g.ids...),
+		})
+	}
+	return out, nil
+}
+
 // specCatalog 生成供 fetchCatalog 消费的本地目录；ttlMS 恒为 0，outcomes 沿用封闭取值。
 // allowedOps 为空表示不裁剪（管理面预览）；非空为已算好的 operation ID 白名单，
 // 只裁剪 operation 枚举与描述清单，授权判断由调用方现算，本层不做。

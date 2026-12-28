@@ -54,6 +54,37 @@ func groupDescriptionSize(gt GroupTool) int {
 	return len([]byte(gt.Tool.Description))
 }
 
+// TestPreviewGroupsUncut 断言管理面预览辅助返回未经授权裁剪的完整组计划，
+// 而 BuildGroupTools 在整组拒绝时依旧丢弃该组（两者共用一份 buildGroupPlan）。
+func TestPreviewGroupsUncut(t *testing.T) {
+	spec := &OpenAPISpec{Hash: "hash", Operations: []OpenAPIOperation{
+		{ID: "get_a", Method: "get", Path: "/a", Tags: []string{"things"}},
+		{ID: "post_a", Method: "post", Path: "/a", Tags: []string{"things"}},
+	}}
+	srv := testCatalogServer()
+	full, err := PreviewGroups(srv, spec)
+	if err != nil {
+		t.Fatalf("生成完整组计划失败: %v", err)
+	}
+	if len(full) != 1 || full[0].Name != "things" || len(full[0].OperationIDs) != 2 {
+		t.Fatalf("完整组计划 = %+v, want things 组 2 条操作", full)
+	}
+	built, err := BuildGroupTools(srv, spec)
+	if err != nil || len(built) != 1 || !reflect.DeepEqual(built[0].OperationIDs, full[0].OperationIDs) {
+		t.Fatalf("无授权配置时两组枚举应一致: built=%+v full=%+v err=%v", built, full, err)
+	}
+
+	srv.ToolDenylist = []string{"things"}
+	full, err = PreviewGroups(srv, spec)
+	if err != nil || len(full) != 1 || len(full[0].OperationIDs) != 2 {
+		t.Fatalf("整组拒绝后完整组计划仍须保留: %+v err=%v", full, err)
+	}
+	built, err = BuildGroupTools(srv, spec)
+	if err != nil || len(built) != 0 {
+		t.Fatalf("整组拒绝后组工具应被裁掉: %+v err=%v", built, err)
+	}
+}
+
 // TestTagGroupingWithCapacitySplit 用真实规格断言容量拆分：admin 按路径前 2 段拆出 ≤25 组、
 // 最大组 ≤12 操作、整份 ≤40 组、单组描述 ≤8 KiB，且 185 个操作不丢不重。
 func TestTagGroupingWithCapacitySplit(t *testing.T) {

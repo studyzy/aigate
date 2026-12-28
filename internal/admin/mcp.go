@@ -238,11 +238,11 @@ func handleDeleteMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 	}
 }
 
-// mcpManifestImportRequest 是导入端点的唯一请求形态：sources 内联，path 出现即拒绝。
-// 管理面不读磁盘清单，也不因此获得任意文件读取能力。
+// mcpManifestImportRequest 是导入端点的唯一请求形态：sources 必须显式给出（指针区分
+// 缺失/null 与显式空数组），path 出现即拒绝。管理面不读磁盘清单，也不获得任意文件读取能力。
 type mcpManifestImportRequest struct {
-	Sources []mcp.ManifestSource `json:"sources"`
-	Path    json.RawMessage      `json:"path"`
+	Sources *[]mcp.ManifestSource `json:"sources"`
+	Path    json.RawMessage       `json:"path"`
 }
 
 // mcpImportResult 是同步结果的对外表示；errors 至少是空数组而非 null。
@@ -268,9 +268,15 @@ func handleImportOpenAPIManifest(gw *mcp.Gateway) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, "manifest path is not supported; provide inline sources")
 			return
 		}
+		// 缺失或 null 不得落到 SyncManifest(nil) —— 那会停用全部 manifest 行；
+		// 显式 {"sources":[]} 才是有意识的「清空清单」收敛操作。
+		if req.Sources == nil {
+			httpx.WriteError(w, http.StatusBadRequest, "sources is required")
+			return
+		}
 		// 未装配 SpecSource 时 SyncManifest 回落到 URL-only 严格默认（本地 spec_path 全拒），
 		// 不把进程配置缺失当成放行；admin actor 绝不使用启动同步的授权清理语义。
-		result, err := gw.SyncManifest(r.Context(), req.Sources, "admin")
+		result, err := gw.SyncManifest(r.Context(), *req.Sources, "admin")
 		if err != nil {
 			writeInternalError(w, fmt.Errorf("sync openapi manifest: %w", err))
 			return
@@ -287,7 +293,7 @@ func handleImportOpenAPIManifest(gw *mcp.Gateway) http.HandlerFunc {
 			out.Errors = []string{}
 		}
 		setAudit(r, auditActionImport, auditResourceImport, 0, "openapi-manifest",
-			mcpImportAuditChanges(req.Sources, out)...)
+			mcpImportAuditChanges(*req.Sources, out)...)
 		httpx.WriteJSON(w, http.StatusOK, out)
 	}
 }
@@ -495,6 +501,8 @@ type mcpGroupTool struct {
 }
 
 // writeOpenAPIToolsPreview 只读进程内 spec 快照生成组工具预览，不做网络 I/O、不做端口扫描。
+// 与既有完整目录口径一致，列出**未经授权裁剪**的全量组与 operation，再用
+// AllowedOperations 这个标记函数逐项标 allowed；被整组拒绝的组也出现且标 false。
 // 跳过数由 spec.Skipped 派生（没有落计数列）；目录生成失败沿用封闭 outcome 归类。
 func writeOpenAPIToolsPreview(w http.ResponseWriter, gw *mcp.Gateway, row *model.MCPServer, srv *mcp.Server) {
 	spec := gw.SpecSnapshot(row.ID)
@@ -502,7 +510,7 @@ func writeOpenAPIToolsPreview(w http.ResponseWriter, gw *mcp.Gateway, row *model
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"tools": []mcpGroupTool{}, "skipped_operations": 0})
 		return
 	}
-	groups, err := mcp.BuildGroupTools(srv, spec)
+	groups, err := mcp.PreviewGroups(srv, spec)
 	if err != nil {
 		writeMCPUpstreamFailure(w, row, mcp.ClassifyUpstreamError(err))
 		return
@@ -510,9 +518,13 @@ func writeOpenAPIToolsPreview(w http.ResponseWriter, gw *mcp.Gateway, row *model
 	out := make([]mcpGroupTool, 0, len(groups))
 	for _, group := range groups {
 		allowed := mcp.AllowedOperations(group.Name, group.OperationIDs, srv, nil)
-		ops := make([]mcpGroupOperation, 0, len(allowed))
+		granted := make(map[string]bool, len(allowed))
 		for _, id := range allowed {
-			ops = append(ops, mcpGroupOperation{Name: id, Allowed: true})
+			granted[id] = true
+		}
+		ops := make([]mcpGroupOperation, 0, len(group.OperationIDs))
+		for _, id := range group.OperationIDs {
+			ops = append(ops, mcpGroupOperation{Name: id, Allowed: granted[id]})
 		}
 		out = append(out, mcpGroupTool{
 			Name: group.Name, Description: group.Tool.Description,

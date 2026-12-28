@@ -1059,6 +1059,62 @@ func TestImportOpenAPIRejectsPathAndNonJSON(t *testing.T) {
 	}
 }
 
+// TestImportOpenAPIRequiresSources 断言 sources 缺失/null 一律 400 且不触发停用，
+// 显式 {"sources":[]} 才是有意识的「清空清单」收敛操作。
+func TestImportOpenAPIRequiresSources(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	specPath := writeOpenAPISpec(t, root, "svc.yaml")
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	const path = "/admin/mcp/servers/import-openapi"
+	status, raw := doRequest(t, f.srv, http.MethodPost, path, f.token,
+		map[string]any{"sources": []map[string]any{{
+			"name": "svc_keep", "spec_path": specPath,
+			"base_url": "https://api.example.test", "enabled": true,
+		}}})
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpImportResp](t, raw); got.Created != 1 {
+		t.Fatalf("预置 manifest 行失败: %+v", got)
+	}
+
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"missing sources", map[string]any{}},
+		{"null sources", map[string]any{"sources": nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := doRequest(t, f.srv, http.MethodPost, path, f.token, tc.body)
+			assertStatus(t, status, http.StatusBadRequest, raw)
+			if got := decodeError(t, raw).Error.Message; got != "sources is required" {
+				t.Errorf("错误文案 = %q, want sources is required", got)
+			}
+			row, err := f.store.GetMCPServerByName(context.Background(), "svc_keep")
+			if err != nil || !row.Enabled {
+				t.Fatalf("被拒请求不应停用 manifest 行: row=%+v err=%v", row, err)
+			}
+			if f.gw.Registry().ByName("svc_keep") == nil {
+				t.Error("被拒请求不应让注册表丢失 manifest 行")
+			}
+		})
+	}
+
+	// 显式空数组是管理员主动清空清单：停用消失条目，注册表同步移除。
+	status, raw = doRequest(t, f.srv, http.MethodPost, path, f.token, map[string]any{"sources": []any{}})
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpImportResp](t, raw); got.Disabled != 1 {
+		t.Fatalf("显式空数组应停用 1 行: %+v", got)
+	}
+	row, err := f.store.GetMCPServerByName(context.Background(), "svc_keep")
+	if err != nil || row.Enabled {
+		t.Fatalf("显式空数组后 manifest 行应停用: row=%+v err=%v", row, err)
+	}
+	if f.gw.Registry().ByName("svc_keep") != nil {
+		t.Error("停用后注册表仍含 svc_keep")
+	}
+}
+
 // TestImportOpenAPIAuditMasking 断言 spec_path / base_url 的 query 与 custom_headers 不进审计表。
 func TestImportOpenAPIAuditMasking(t *testing.T) {
 	f := newMCPFixture(t)
@@ -1177,7 +1233,24 @@ func TestMCPServerInputNewFields(t *testing.T) {
 	}
 }
 
-// TestToolsPreviewGrouped 断言 openapi 型的组工具、按同一授权裁剪的 operation 清单、allowed 与跳过数。
+type mcpOperationPreviewResp struct {
+	Name    string `json:"name"`
+	Allowed bool   `json:"allowed"`
+}
+
+type mcpGroupToolPreviewResp struct {
+	Name        string                    `json:"name"`
+	Description string                    `json:"description"`
+	Allowed     bool                      `json:"allowed"`
+	Operations  []mcpOperationPreviewResp `json:"operations"`
+}
+
+type mcpToolsPreviewResp struct {
+	Tools             []mcpGroupToolPreviewResp `json:"tools"`
+	SkippedOperations int                       `json:"skipped_operations"`
+}
+
+// TestToolsPreviewGrouped 断言 openapi 型列出全量组/operation，并用同一授权集合逐项标 allowed。
 func TestToolsPreviewGrouped(t *testing.T) {
 	f := newMCPFixture(t)
 	root := t.TempDir()
@@ -1194,18 +1267,7 @@ func TestToolsPreviewGrouped(t *testing.T) {
 
 	status, raw = doRequest(t, f.srv, http.MethodGet, path+"/tools", f.token, nil)
 	assertStatus(t, status, http.StatusOK, raw)
-	preview := mustDecode[struct {
-		Tools []struct {
-			Name        string `json:"name"`
-			Description string `json:"description"`
-			Allowed     bool   `json:"allowed"`
-			Operations  []struct {
-				Name    string `json:"name"`
-				Allowed bool   `json:"allowed"`
-			} `json:"operations"`
-		} `json:"tools"`
-		SkippedOperations int `json:"skipped_operations"`
-	}](t, raw)
+	preview := mustDecode[mcpToolsPreviewResp](t, raw)
 	if len(preview.Tools) != 1 {
 		t.Fatalf("组工具 = %+v, want 1 组", preview.Tools)
 	}
@@ -1213,13 +1275,57 @@ func TestToolsPreviewGrouped(t *testing.T) {
 	if group.Name != "things" || !group.Allowed || group.Description == "" {
 		t.Fatalf("组工具 = %+v, want things 组 allowed=true 且带描述", group)
 	}
-	if len(group.Operations) != 1 || group.Operations[0].Name != "list_things" || !group.Operations[0].Allowed {
-		t.Fatalf("operation 清单 = %+v, want 仅授权 list_things 且 allowed=true", group.Operations)
+	// 全量组计划：被拒 operation 仍在清单里，但 allowed=false；授权集合只有 list_things。
+	if len(group.Operations) != 2 {
+		t.Fatalf("operation 清单 = %+v, want 全量 2 条", group.Operations)
 	}
-	if strings.Contains(string(raw), "create_thing") {
-		t.Errorf("operation 清单未按同一授权过滤: %s", raw)
+	marks := make(map[string]bool, len(group.Operations))
+	for _, op := range group.Operations {
+		marks[op.Name] = op.Allowed
+	}
+	if !marks["list_things"] || marks["create_thing"] {
+		t.Errorf("allowed 标记不承载授权信息: %+v, want list_things=true create_thing=false", group.Operations)
 	}
 	if preview.SkippedOperations != 1 {
 		t.Errorf("skipped_operations = %d, want 1 (由 spec.Skipped 派生)", preview.SkippedOperations)
+	}
+
+	// 整组被拒：组仍出现在全量目录里且标 false，组内所有 operation 都标 false。
+	status, raw = doRequest(t, f.srv, http.MethodPut, path, f.token,
+		map[string]any{"tool_denylist": []string{"things"}})
+	assertStatus(t, status, http.StatusOK, raw)
+	status, raw = doRequest(t, f.srv, http.MethodGet, path+"/tools", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	denied := mustDecode[mcpToolsPreviewResp](t, raw)
+	if len(denied.Tools) != 1 || denied.Tools[0].Name != "things" || denied.Tools[0].Allowed {
+		t.Fatalf("整组拒绝后预览 = %+v, want things 组仍出现且 allowed=false", denied.Tools)
+	}
+	for _, op := range denied.Tools[0].Operations {
+		if op.Allowed {
+			t.Errorf("整组拒绝后 operation %q 仍标 allowed=true", op.Name)
+		}
+	}
+	if denied.SkippedOperations != 1 {
+		t.Errorf("整组拒绝后 skipped_operations = %d, want 1", denied.SkippedOperations)
+	}
+}
+
+// TestToolsPreviewWithoutSnapshot 断言没有解析快照时不伪造组工具或跳过数。
+func TestToolsPreviewWithoutSnapshot(t *testing.T) {
+	f := newMCPFixture(t)
+	row := &model.MCPServer{
+		Name: "nosnap", Transport: "openapi", SpecPath: "/srv/spec.yaml",
+		BaseURL: "https://api.example.test", CustomHeaders: "{}",
+		ToolAllowlist: "[]", ToolDenylist: "[]", Enabled: true,
+	}
+	if err := f.store.CreateMCPServer(context.Background(), row); err != nil {
+		t.Fatalf("CreateMCPServer: %v", err)
+	}
+	status, raw := doRequest(t, f.srv, http.MethodGet,
+		"/admin/mcp/servers/"+itoa(row.ID)+"/tools", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	preview := mustDecode[mcpToolsPreviewResp](t, raw)
+	if len(preview.Tools) != 0 || preview.SkippedOperations != 0 {
+		t.Fatalf("无快照预览 = %+v, want tools=[] skipped_operations=0", preview)
 	}
 }
