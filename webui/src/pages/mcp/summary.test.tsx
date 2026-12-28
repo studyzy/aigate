@@ -30,6 +30,7 @@ const apiMock = vi.hoisted(() => {
     server: Record<string, unknown>;
     summary: Record<string, unknown>;
     tools: Record<string, unknown>[];
+    skippedOperations: number;
     credentials: Record<string, unknown>[];
   };
 
@@ -137,6 +138,7 @@ const apiMock = vi.hoisted(() => {
         { name: "delete_repo", description: "delete repo", allowed: false },
         { name: "list_repos", description: "list repos", allowed: true },
       ],
+      skippedOperations: 0,
       credentials: [
         { id: 7, name: "vault", secrets: [{ key: "token", value: "credential-secret-value" }] },
       ],
@@ -165,7 +167,7 @@ const apiMock = vi.hoisted(() => {
     }
     if (url.pathname === "/admin/mcp/servers/1/tools") {
       if (state.failTools) throw new Error("tools failed");
-      return { tools: state.tools };
+      return { tools: state.tools, skipped_operations: state.skippedOperations };
     }
     if (url.pathname === "/admin/mcp/servers/1/test" && init?.method === "POST") {
       if (state.probe === "reject") throw new Error("probe request failed");
@@ -328,6 +330,42 @@ describe("MCPSummaryPage", () => {
     expect(within(tools).getByText("delete repo")).toBeTruthy();
     expect(within(tools).getAllByText("Allowed")).toHaveLength(2);
     expect(within(tools).getByText("Excluded by server lists")).toBeTruthy();
+  });
+
+  it("renders read-only OpenAPI fields and a grouped tool preview", async () => {
+    Object.assign(apiMock.state.server, {
+      transport: "openapi",
+      spec_path: "/code/specs/docs.yaml",
+      base_url: "https://api.example.com/v1",
+      source: "manifest",
+    });
+    apiMock.state.tools = [
+      {
+        name: "pets",
+        description: "grouped pet operations",
+        allowed: true,
+        operations: [
+          { name: "list_pets", allowed: true },
+          { name: "create_pet", allowed: false },
+        ],
+      },
+    ];
+    apiMock.state.skippedOperations = 1;
+    renderPage();
+
+    const basic = await screen.findByTestId("mcp-summary-basic");
+    expect(within(basic).getByText("/code/specs/docs.yaml")).toBeTruthy();
+    expect(within(basic).getByText("https://api.example.com/v1")).toBeTruthy();
+    expect(within(basic).getByText("manifest")).toBeTruthy();
+
+    const tools = screen.getByTestId("mcp-tools-section");
+    expect(await within(tools).findByText("Grouped tool preview")).toBeTruthy();
+    expect(within(tools).getByText("Operations")).toBeTruthy();
+    expect(within(tools).getByText("list_pets")).toBeTruthy();
+    expect(within(tools).getByText("create_pet")).toBeTruthy();
+    expect(within(tools).getByText("Skipped operations: 1")).toBeTruthy();
+    expect(screen.queryByLabelText("Spec path")).toBeNull();
+    expect(screen.queryByLabelText("Base URL")).toBeNull();
   });
 
   it("shows the not probed state and refetches the summary after a probe returning ok=false", async () => {

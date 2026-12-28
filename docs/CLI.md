@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **174** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **175** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **174** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **175** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -93,7 +93,7 @@ and `approvals`, take one more action token, so those command names have three t
 `self usage summary`, `self keys list`, `self token get`, `assistant config get`,
 `assistant sessions list`, `assistant approvals decision`).
 
-## 3. Command reference (174 commands)
+## 3. Command reference (175 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -266,23 +266,24 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 161 | `memory-binding create` | `POST /admin/memory/bindings` → POST `/admin/memory/bindings` | `aigatectl memory-binding create --data @payload.json` |
 | 162 | `memory-binding update` | `PUT /admin/memory/bindings/{id}` → PUT `/admin/memory/bindings/{id}` | `aigatectl memory-binding update --id 1 --data @payload.json` |
 | 163 | `memory-binding delete` | `DELETE /admin/memory/bindings/{id}` → DELETE `/admin/memory/bindings/{id}` | `aigatectl memory-binding delete --id 1` |
-| 164 | `assistant config get` | `GET /admin/assistant/config` → GET `/admin/assistant/config` | `aigatectl assistant config get` |
-| 165 | `assistant config set` | `PUT /admin/assistant/config` → PUT `/admin/assistant/config` | `aigatectl assistant config set --data @assistant-config.json` |
-| 166 | `assistant sessions list` | `GET /admin/assistant/sessions` → GET `/admin/assistant/sessions` | `aigatectl assistant sessions list --page 1 --page-size 20` |
-| 167 | `assistant sessions create` | `POST /admin/assistant/sessions` → POST `/admin/assistant/sessions` | `aigatectl assistant sessions create --data '{"title":"ops","mode":"manual"}'` |
-| 168 | `assistant sessions get` | `GET /admin/assistant/sessions/{id}` → GET `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions get --id sess-9f2a` |
-| 169 | `assistant sessions update` | `PUT /admin/assistant/sessions/{id}` → PUT `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions update --id sess-9f2a --data '{"mode":"auto_review"}'` |
-| 170 | `assistant sessions delete` | `DELETE /admin/assistant/sessions/{id}` → DELETE `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions delete --id sess-9f2a` |
-| 171 | `assistant sessions messages` | `POST /admin/assistant/sessions/{id}/messages` → POST `/admin/assistant/sessions/{id}/messages` | `aigatectl assistant sessions messages --id sess-9f2a --data '{"content":"list blocked users"}'` |
-| 172 | `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` → GET `/admin/assistant/sessions/{id}/stream` | `aigatectl assistant sessions stream --id sess-9f2a --after 0` |
-| 173 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
-| 174 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
+| 164 | `mcp import-openapi` | `POST /admin/mcp/servers/import-openapi` → POST `/admin/mcp/servers/import-openapi` | `aigatectl mcp import-openapi --data @manifest.json` |
+| 165 | `assistant config get` | `GET /admin/assistant/config` → GET `/admin/assistant/config` | `aigatectl assistant config get` |
+| 166 | `assistant config set` | `PUT /admin/assistant/config` → PUT `/admin/assistant/config` | `aigatectl assistant config set --data @assistant-config.json` |
+| 167 | `assistant sessions list` | `GET /admin/assistant/sessions` → GET `/admin/assistant/sessions` | `aigatectl assistant sessions list --page 1 --page-size 20` |
+| 168 | `assistant sessions create` | `POST /admin/assistant/sessions` → POST `/admin/assistant/sessions` | `aigatectl assistant sessions create --data '{"title":"ops","mode":"manual"}'` |
+| 169 | `assistant sessions get` | `GET /admin/assistant/sessions/{id}` → GET `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions get --id sess-9f2a` |
+| 170 | `assistant sessions update` | `PUT /admin/assistant/sessions/{id}` → PUT `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions update --id sess-9f2a --data '{"mode":"auto_review"}'` |
+| 171 | `assistant sessions delete` | `DELETE /admin/assistant/sessions/{id}` → DELETE `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions delete --id sess-9f2a` |
+| 172 | `assistant sessions messages` | `POST /admin/assistant/sessions/{id}/messages` → POST `/admin/assistant/sessions/{id}/messages` | `aigatectl assistant sessions messages --id sess-9f2a --data '{"content":"list blocked users"}'` |
+| 173 | `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` → GET `/admin/assistant/sessions/{id}/stream` | `aigatectl assistant sessions stream --id sess-9f2a --after 0` |
+| 174 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
+| 175 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
 
 `health`, `build-info` and `metrics` are single-token commands (`aigatectl health`,
 `aigatectl build-info`, `aigatectl metrics`); `health` and `build-info` need no credentials
 while `metrics` uses the admin token. Every other command uses two tokens `<resource>
 <command>` (three for `self` and `assistant` subgroups). The local commands `version` and `--help` are
-not counted among these 174 HTTP commands.
+not counted among these 175 HTTP commands.
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
 `request-logs get --id <id>`, `calendar delete --id <date>` and the `assistant sessions *` /
@@ -416,6 +417,7 @@ re-serialization**; commands with a body automatically set
 aigatectl groups create --data '{"name":"demo"}'              # literal is fine without sensitive fields
 aigatectl credentials create --data @credential.json           # preferred: read from a file
 cat credential.json | aigatectl credentials create --data -     # or read from stdin
+aigatectl mcp import-openapi --data @manifest.json             # manifest file is the equivalent JSON body
 ```
 
 > **Security warning**: a `--data` JSON literal appears in argv and can be seen by `ps`,

@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **174 个端点** 变成 **174 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **175 个端点** 变成 **175 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -86,7 +86,7 @@ aigatectl assistant sessions --help     # 子组：list/create/get/update/delete
 token（如 `self usage summary`、`self keys list`、`self token get`、`assistant config get`、
 `assistant sessions list`、`assistant approvals decision`）。
 
-## 3. 命令总表（174 条）
+## 3. 命令总表（175 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -257,22 +257,23 @@ token（如 `self usage summary`、`self keys list`、`self token get`、`assist
 | 161 | `memory-binding create` | `POST /admin/memory/bindings` → POST `/admin/memory/bindings` | `aigatectl memory-binding create --data @payload.json` |
 | 162 | `memory-binding update` | `PUT /admin/memory/bindings/{id}` → PUT `/admin/memory/bindings/{id}` | `aigatectl memory-binding update --id 1 --data @payload.json` |
 | 163 | `memory-binding delete` | `DELETE /admin/memory/bindings/{id}` → DELETE `/admin/memory/bindings/{id}` | `aigatectl memory-binding delete --id 1` |
-| 164 | `assistant config get` | `GET /admin/assistant/config` → GET `/admin/assistant/config` | `aigatectl assistant config get` |
-| 165 | `assistant config set` | `PUT /admin/assistant/config` → PUT `/admin/assistant/config` | `aigatectl assistant config set --data @assistant-config.json` |
-| 166 | `assistant sessions list` | `GET /admin/assistant/sessions` → GET `/admin/assistant/sessions` | `aigatectl assistant sessions list --page 1 --page-size 20` |
-| 167 | `assistant sessions create` | `POST /admin/assistant/sessions` → POST `/admin/assistant/sessions` | `aigatectl assistant sessions create --data '{"title":"ops","mode":"manual"}'` |
-| 168 | `assistant sessions get` | `GET /admin/assistant/sessions/{id}` → GET `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions get --id sess-9f2a` |
-| 169 | `assistant sessions update` | `PUT /admin/assistant/sessions/{id}` → PUT `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions update --id sess-9f2a --data '{"mode":"auto_review"}'` |
-| 170 | `assistant sessions delete` | `DELETE /admin/assistant/sessions/{id}` → DELETE `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions delete --id sess-9f2a` |
-| 171 | `assistant sessions messages` | `POST /admin/assistant/sessions/{id}/messages` → POST `/admin/assistant/sessions/{id}/messages` | `aigatectl assistant sessions messages --id sess-9f2a --data '{"content":"list blocked users"}'` |
-| 172 | `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` → GET `/admin/assistant/sessions/{id}/stream` | `aigatectl assistant sessions stream --id sess-9f2a --after 0` |
-| 173 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
-| 174 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
+| 164 | `mcp import-openapi` | `POST /admin/mcp/servers/import-openapi` → POST `/admin/mcp/servers/import-openapi` | `aigatectl mcp import-openapi --data @manifest.json` |
+| 165 | `assistant config get` | `GET /admin/assistant/config` → GET `/admin/assistant/config` | `aigatectl assistant config get` |
+| 166 | `assistant config set` | `PUT /admin/assistant/config` → PUT `/admin/assistant/config` | `aigatectl assistant config set --data @assistant-config.json` |
+| 167 | `assistant sessions list` | `GET /admin/assistant/sessions` → GET `/admin/assistant/sessions` | `aigatectl assistant sessions list --page 1 --page-size 20` |
+| 168 | `assistant sessions create` | `POST /admin/assistant/sessions` → POST `/admin/assistant/sessions` | `aigatectl assistant sessions create --data '{"title":"ops","mode":"manual"}'` |
+| 169 | `assistant sessions get` | `GET /admin/assistant/sessions/{id}` → GET `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions get --id sess-9f2a` |
+| 170 | `assistant sessions update` | `PUT /admin/assistant/sessions/{id}` → PUT `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions update --id sess-9f2a --data '{"mode":"auto_review"}'` |
+| 171 | `assistant sessions delete` | `DELETE /admin/assistant/sessions/{id}` → DELETE `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions delete --id sess-9f2a` |
+| 172 | `assistant sessions messages` | `POST /admin/assistant/sessions/{id}/messages` → POST `/admin/assistant/sessions/{id}/messages` | `aigatectl assistant sessions messages --id sess-9f2a --data '{"content":"list blocked users"}'` |
+| 173 | `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` → GET `/admin/assistant/sessions/{id}/stream` | `aigatectl assistant sessions stream --id sess-9f2a --after 0` |
+| 174 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
+| 175 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
 
 `health`、`build-info` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl build-info`、
 `aigatectl metrics`）：`health` 与 `build-info` 不需要任何凭据，`metrics` 使用 admin token；
 其余命令为 `<resource> <command>` 两级（`self` 与 `assistant` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 174 条 HTTP 命令。
+不计入这 175 条 HTTP 命令。
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>`、`request-logs get --id <id>`、`assistant sessions *` /
 `assistant approvals decision` 的会话/审批 id 是字符串路径段，`calendar delete --id` 是日期），
@@ -392,6 +393,7 @@ stdout 只承载远端响应体；非 2xx 时把错误体的 `message`（或原�
 aigatectl groups create --data '{"name":"demo"}'              # 不含敏感字段时可用字面量
 aigatectl credentials create --data @credential.json           # 推荐：从文件读取
 cat credential.json | aigatectl credentials create --data -     # 或从 stdin 读取
+aigatectl mcp import-openapi --data @manifest.json             # 清单文件的内容是等价 JSON 请求体
 ```
 
 > **安全警告**：`--data` 的 JSON 字面量会出现在 argv 中，可能被 `ps`、shell 历史或

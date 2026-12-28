@@ -1,0 +1,50 @@
+openapi: 3.0.3
+info:
+  title: Tencent Cloud AIGate（最小夹具）
+  version: 0.4.0
+tags:
+  - name: health
+  - name: admin
+servers:
+  - url: http://127.0.0.1:8080
+components:
+  parameters:
+    MCPServersFilter:
+      name: enabled
+      in: query
+      required: false
+      schema:
+        type: boolean
+  schemas:
+    CreateMCPServer:
+      type: object
+      required: [name, url]
+      properties:
+        name:
+          type: string
+        url:
+          type: string
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      summary: 健康检查
+  /admin/mcp/servers:
+    get:
+      tags: [admin]
+      summary: 列出 MCP 服务器
+      parameters:
+        - $ref: '#/components/parameters/MCPServersFilter'
+    post:
+      tags: [admin]
+      summary: 新建 MCP 服务器
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMCPServer'
+  /version.json:
+    get:
+      tags: [health]
+      summary: 构建信息

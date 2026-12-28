@@ -122,7 +122,8 @@ Incremental scripts for the 0.4.0 changes are documented in `CHANGELOG.md` (0.4.
 `llm_usage_logs.usage_id` and the four quota/outbox tables, and `sql/20261227-finops.sql` adds
 the FinOps settings columns and tables, and `sql/20261228-memory-bindings.sql` creates the
 `memory_bindings` table. Fresh installs from `sql/init.sql` already include them and must not
-run those scripts.
+run those scripts; `sql/20261228-mcp-openapi.sql` adds the
+`mcp_servers.spec_path` / `base_url` / `source` columns.
 
 ## Configuration reference
 
@@ -175,6 +176,8 @@ makes the process exit rather than fall back silently.
 | `-memory-config` | `AIGATE_MEMORY_CONFIG` | (empty) | Inline JSON object with the Core connection settings; a non-empty value must be a valid JSON object. **Never put the Core token here** — reference a credential with `credential_id`. |
 | `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | (empty) | Path to a JSON file with the Core connection settings; takes precedence over `-memory-config`. |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | Days to retain `mcp_tool_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
+| `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | (empty) | Local manifest file read once at startup to sync `transport=openapi` MCP servers (`actor=system/startup`); empty = no startup sync. The manifest is trusted configuration: whoever can write it decides outbound targets and credential bindings. `enabled` defaults to `false` (fail-closed), so entries need an explicit `enabled: true`. |
+| `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | (empty) | Trusted absolute root for local `spec_path` values (must exist, must not be a symlink or `/`, must not be world-writable). Empty = only `http(s)://` spec locations are accepted; local paths are rejected. |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | Days to retain `agent_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | Days to retain `guardrail_runs` rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | `90` | Days to retain `notifications` rows (`0` = keep forever). The notification service prunes at startup and then hourly; must be >= 0 and <= 36500. |
@@ -991,6 +994,13 @@ cloud metadata addresses) stays blocked in every configuration. The same policy
 applies to webhook delivery (and SMTP), so a webhook receiver on a private network
 is governed by the same switch.
 
+**OpenAPI MCP servers use the same tier.** A `http(s)://` `spec_path` and the `base_url` of an
+`openapi` server both go through this policy; loopback is private too, so calling a local OpenAPI
+service such as `http://127.0.0.1:8080` needs the explicit opt-in (or `-dev`), with no
+per-server bypass. Note that `-allow-private-upstreams` is a **process-wide** switch: enabling
+it for one local OpenAPI service simultaneously widens the outbound surface of webhook delivery,
+SMTP and model upstreams for the whole process. The permanently denied set is unchanged.
+
 Environment proxies (`HTTP_PROXY` / `HTTPS_PROXY`) are **not** honored for
 upstream requests: with a proxy, the dial-time check would validate the proxy
 address instead of the real target, which conflicts with the always-on SSRF
@@ -1539,4 +1549,5 @@ mysql -u... -p dbname < sql/20261226-mcp-summary.sql           # mcp_servers pro
 mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + quota/outbox tables
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps settings columns + alert override/state tables
 mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings table
+mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers spec_path/base_url/source columns (MySQL only)
 ```

@@ -36,6 +36,9 @@ type Server struct {
 	Prefix         string
 	Transport      string
 	URL            string
+	SpecPath       string
+	BaseURL        string
+	Source         string
 	AuthMode       string
 	CredentialID   uint
 	CustomHeaders  map[string]string
@@ -162,9 +165,17 @@ func serverFromModel(row *model.MCPServer) (*Server, error) {
 		Prefix:         row.Prefix,
 		Transport:      row.Transport,
 		URL:            row.URL,
+		SpecPath:       row.SpecPath,
+		BaseURL:        row.BaseURL,
+		Source:         row.Source,
 		AuthMode:       row.AuthMode,
 		CredentialID:   row.CredentialID,
 		TimeoutSeconds: row.TimeoutSeconds,
+	}
+	// openapi 型的 URL 填生效后的 base_url（绝不可以是 spec_path）：
+	// authTransport 用 srv.URL 做同源基准，URL 为空会让凭据静默不注入。
+	if srv.Transport == "openapi" {
+		srv.URL = srv.BaseURL
 	}
 	var err error
 	if srv.CustomHeaders, err = decodeJSONStringMap(row.CustomHeaders); err != nil {

@@ -30,3 +30,72 @@ func TestEffectivePrefix(t *testing.T) {
 		}
 	}
 }
+
+// TestValidateMCPServerOpenAPIEnum 白盒断言校验函数对 transport 新枚举、spec_path 一致性与
+// base_url 形式的口径；source 缺省为 manual 且是封闭枚举。
+func TestValidateMCPServerOpenAPIEnum(t *testing.T) {
+	base := func() *MCPServer {
+		return &MCPServer{
+			Name: "ok", Transport: mcpTransportHTTP, AuthMode: mcpAuthModeNone,
+			CustomHeaders: "{}",
+		}
+	}
+	cases := []struct {
+		name    string
+		mutate  func(*MCPServer)
+		wantErr bool
+	}{
+		{"http without spec", func(*MCPServer) {}, false},
+		{"sse without spec", func(s *MCPServer) { s.Transport = mcpTransportSSE }, false},
+		{
+			"openapi with spec and base",
+			func(s *MCPServer) {
+				s.Transport = mcpTransportOpenAPI
+				s.SpecPath = "/code/spec.yaml"
+				s.BaseURL = "https://api.example.test"
+			},
+			false,
+		},
+		{
+			"openapi without spec",
+			func(s *MCPServer) {
+				s.Transport = mcpTransportOpenAPI
+				s.BaseURL = "https://api.example.test"
+			},
+			true,
+		},
+		{
+			"openapi without base",
+			func(s *MCPServer) {
+				s.Transport = mcpTransportOpenAPI
+				s.SpecPath = "/code/spec.yaml"
+			},
+			true,
+		},
+		{
+			"base with query",
+			func(s *MCPServer) {
+				s.Transport = mcpTransportOpenAPI
+				s.SpecPath = "/code/spec.yaml"
+				s.BaseURL = "https://api.example.test?q=1"
+			},
+			true,
+		},
+		{"illegal transport", func(s *MCPServer) { s.Transport = "stdio" }, true},
+		{"illegal source", func(s *MCPServer) { s.Source = "imported" }, true},
+		{"manifest source", func(s *MCPServer) { s.Source = mcpSourceManifest }, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := base()
+			tc.mutate(srv)
+			err := validateMCPServer(srv)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("validateMCPServer() = %v, wantErr = %v", err, tc.wantErr)
+			}
+			if err == nil && srv.Source == "" {
+				t.Error("source was not defaulted to manual")
+			}
+		})
+	}
+}

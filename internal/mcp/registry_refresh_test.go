@@ -37,6 +37,65 @@ func newRefreshTestMCPServer(name, url string) *model.MCPServer {
 	}
 }
 
+// TestServerFromModelOpenAPIFields 断言运行时视图解码 spec_path / base_url / source，
+// 且 openapi 型的 URL 取 base_url（绝不取 spec_path 或 MCP 上游 URL）；http 型行为不变。
+func TestServerFromModelOpenAPIFields(t *testing.T) {
+	row := newRefreshTestMCPServer("spec_local", "https://mcp.example.test/mcp")
+	row.Transport = "openapi"
+	row.SpecPath = "/srv/specs/local.yaml"
+	row.BaseURL = "https://api.example.test/v1"
+	row.Source = "manifest"
+
+	srv, err := serverFromModel(row)
+	if err != nil {
+		t.Fatalf("serverFromModel(openapi): %v", err)
+	}
+	if srv.SpecPath != row.SpecPath || srv.BaseURL != row.BaseURL || srv.Source != row.Source {
+		t.Errorf("新字段解码 = (%q, %q, %q), want (%q, %q, %q)",
+			srv.SpecPath, srv.BaseURL, srv.Source, row.SpecPath, row.BaseURL, row.Source)
+	}
+	if srv.URL != row.BaseURL {
+		t.Errorf("openapi 型 URL = %q, want BaseURL %q", srv.URL, row.BaseURL)
+	}
+	if srv.URL == row.SpecPath || srv.URL == row.URL {
+		t.Errorf("openapi 型 URL 误用了 spec_path 或 MCP 上游 URL: %q", srv.URL)
+	}
+
+	// 既有 http 型服务器不受影响：URL 仍取 MCP 上游地址。
+	httpRow := newRefreshTestMCPServer("upstream", "https://mcp.example.test/mcp")
+	httpRow.SpecPath = "/srv/specs/other.yaml"
+	httpRow.BaseURL = "https://api.example.test"
+	httpSrv, err := serverFromModel(httpRow)
+	if err != nil {
+		t.Fatalf("serverFromModel(http): %v", err)
+	}
+	if httpSrv.URL != httpRow.URL {
+		t.Errorf("http 型 URL = %q, want %q", httpSrv.URL, httpRow.URL)
+	}
+	if httpSrv.SpecPath != httpRow.SpecPath || httpSrv.BaseURL != httpRow.BaseURL {
+		t.Errorf("http 型新字段未解码: (%q, %q)", httpSrv.SpecPath, httpSrv.BaseURL)
+	}
+
+	// loadRegistrySnapshot / Reload 走的是同一条解码路径。
+	store := newUpstreamTestStore(t)
+	ctx := context.Background()
+	if err := store.CreateMCPServer(ctx, row); err != nil {
+		t.Fatalf("CreateMCPServer(openapi): %v", err)
+	}
+	gw := NewGateway(store)
+	if err := gw.ReloadRegistry(ctx); err != nil {
+		t.Fatalf("ReloadRegistry: %v", err)
+	}
+	loaded := gw.Registry().ByName("spec_local")
+	if loaded == nil {
+		t.Fatal("openapi 型服务器未进入注册表快照")
+	}
+	if loaded.URL != row.BaseURL || loaded.SpecPath != row.SpecPath ||
+		loaded.BaseURL != row.BaseURL || loaded.Source != row.Source {
+		t.Errorf("注册表快照字段 = %+v, want URL=BaseURL=%q", loaded, row.BaseURL)
+	}
+}
+
 // TestGatewayRefreshRegistryDetectsChanges 断言无变化不重建快照，停用/删除/改 URL 后收敛并失效目录缓存。
 func TestGatewayRefreshRegistryDetectsChanges(t *testing.T) {
 	store := newUpstreamTestStore(t)

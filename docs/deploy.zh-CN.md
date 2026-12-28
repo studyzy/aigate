@@ -96,7 +96,8 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 0.4.0 变更的增量脚本记录在 `CHANGELOG.md`（0.4.0 → Breaking 与 0.4.0 → Database migration）：
 例如 `sql/20261226-quota-accounting.sql` 增加 `llm_usage_logs.usage_id` 与四张配额/outbox 表，
 `sql/20261227-finops.sql` 增加 FinOps 设置列与表，`sql/20261228-memory-bindings.sql` 创建
-`memory_bindings` 表。用更新后的 `sql/init.sql` 全新安装的实例已包含这些结构，不得再执行这些脚本。
+`memory_bindings` 表。用更新后的 `sql/init.sql` 全新安装的实例已包含这些结构，不得再执行这些脚本；
+`sql/20261228-mcp-openapi.sql` 为 `mcp_servers` 增加 `spec_path` / `base_url` / `source` 三列。
 
 ## 配置项
 
@@ -140,6 +141,8 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 | `-memory-config` | `AIGATE_MEMORY_CONFIG` | （空） | 内联 JSON 对象，包含 Core 连接配置；非空时必须是合法 JSON 对象。**不要把 Core token 写在这里**——请在配置里用 `credential_id` 引用凭据。 |
 | `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | （空） | JSON 配置文件路径，包含 Core 连接配置；优先于 `-memory-config`。 |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | `mcp_tool_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
+| `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | （空） | 启动期读一次的本地清单文件，用于同步 `transport=openapi` 的 MCP 服务器（审计 actor=`system/startup`）；为空不做启动同步。清单属于受信配置：**能写清单 = 能决定出站目标与凭据绑定**。条目的 `enabled` 省略即 `false`（fail-closed），需显式写 `enabled: true`。 |
+| `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | （空） | 本地 `spec_path` 的受信绝对根目录（须存在、非符号链接、非 `/`、非 world-writable）；为空时只接受 `http(s)://` 形式的规格位置，拒绝本地路径。 |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | `agent_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | `guardrail_runs` 运行记录的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | `90` | `notifications` 记录的保留天数（`0` = 永久保留）；通知服务启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
@@ -786,6 +789,12 @@ AIGATE_ALLOW_PRIVATE_UPSTREAMS=true bin/aigate ...
 地址）在任何配置下都保持拦截。同一策略也作用于 webhook 投递（以及 SMTP）——内网接收端受
 同一开关控制。
 
+**OpenAPI 型 MCP 服务器同样走这两档。** `http(s)://` 形式的 `spec_path` 与 `openapi` 型服务器的
+`base_url` 都经过该策略；本机回环也属于私网，要让网关调用 `http://127.0.0.1:8080` 这类本机
+OpenAPI 服务，必须显式放开（或 `-dev`），不提供按服务器的私网后门。注意
+`-allow-private-upstreams` 是**进程级**开关：仅为某一台本机 OpenAPI 服务打开它，也会同时放大
+webhook 投递、SMTP 与模型上游等全部出站面；永久拒绝集保持不变。
+
 上游请求**不使用环境变量代理**（`HTTP_PROXY` / `HTTPS_PROXY`）：一旦走代理，拨号层
 校验的将是代理地址而非真实目标，与「SSRF 全链硬化」冲突。需要代理出口时请使用透明
 代理或专用 NAT。
@@ -1248,4 +1257,5 @@ mysql -u... -p dbname < sql/20261226-mcp-summary.sql           # mcp_servers 探
 mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + 配额/outbox 表
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps 设置列 + 告警覆盖/状态表
 mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings 表
+mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers 的 spec_path/base_url/source 三列（仅 MySQL）
 ```

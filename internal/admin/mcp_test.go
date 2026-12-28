@@ -19,6 +19,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -41,6 +43,9 @@ type mcpServerResp struct {
 	Prefix         string            `json:"prefix"`
 	Description    string            `json:"description"`
 	Transport      string            `json:"transport"`
+	SpecPath       string            `json:"spec_path"`
+	BaseURL        string            `json:"base_url"`
+	Source         string            `json:"source"`
 	URL            string            `json:"url"`
 	AuthMode       string            `json:"auth_mode"`
 	CredentialID   uint              `json:"credential_id"`
@@ -304,7 +309,7 @@ func TestMCPServerValidation(t *testing.T) {
 		{
 			name: "invalid transport",
 			body: map[string]any{"name": "git", "transport": "stdio", "url": "http://127.0.0.1:1/mcp"},
-			want: `transport must be "http" or "sse"`,
+			want: `transport must be "http", "sse" or "openapi"`,
 		},
 	}
 	for _, tc := range cases {
@@ -337,7 +342,7 @@ func TestMCPServerUpdateRejectsInvalidEnum(t *testing.T) {
 		want string
 	}{
 		{"invalid auth mode", map[string]any{"auth_mode": "oauth2_user"}, `auth mode must be "none", "credential" or "bearer"`},
-		{"invalid transport", map[string]any{"transport": "stdio"}, `transport must be "http" or "sse"`},
+		{"invalid transport", map[string]any{"transport": "stdio"}, `transport must be "http", "sse" or "openapi"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -890,5 +895,579 @@ func TestMCPServerProbeHealthCache(t *testing.T) {
 	assertStatus(t, status, http.StatusOK, raw)
 	if got := mustDecode[mcpServerSummaryResp](t, raw).Health; got != nil {
 		t.Fatalf("health after connection field update = %+v, want null", got)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// OpenAPI 清单导入端点、CRUD 新字段与组工具预览
+// ---------------------------------------------------------------------------
+
+// openAPIPreviewSpecDoc 是一份最小 OpenAPI 3.0 规格：things 组两条操作，外加一条
+// 外部 $ref 造成的结构化跳过项，用来断言 skipped_operations 由 spec.Skipped 派生。
+const openAPIPreviewSpecDoc = `openapi: 3.0.3
+info:
+  title: admin preview
+  version: "1"
+paths:
+  /things:
+    get:
+      tags: [things]
+      operationId: list_things
+      summary: list things
+    post:
+      tags: [things]
+      operationId: create_thing
+      summary: create thing
+  /legacy:
+    $ref: external.yaml#/paths/~1legacy
+`
+
+// writeOpenAPISpec 在 spec root 下写一份可经统一来源校验器读取的规格，返回绝对路径。
+func writeOpenAPISpec(t *testing.T, root, name string) string {
+	t.Helper()
+	p := filepath.Join(root, name)
+	if err := os.WriteFile(p, []byte(openAPIPreviewSpecDoc), 0o600); err != nil {
+		t.Fatalf("写入 OpenAPI 规格失败: %v", err)
+	}
+	return p
+}
+
+// auditRows 读取全部配置审计行；审计写库与响应解耦但同库同连接，此处可直接断言。
+func auditRows(t *testing.T, store *model.Store) []model.AdminAuditLog {
+	t.Helper()
+	rows, _, err := store.ListAdminAuditLogs(context.Background(), model.AdminAuditLogFilter{Page: 1, PageSize: 100})
+	if err != nil {
+		t.Fatalf("ListAdminAuditLogs: %v", err)
+	}
+	return rows
+}
+
+type mcpImportResp struct {
+	Created                 int                           `json:"created"`
+	Updated                 int                           `json:"updated"`
+	Disabled                int                           `json:"disabled"`
+	Skipped                 int                           `json:"skipped"`
+	Errors                  []string                      `json:"errors"`
+	SkippedOperationSummary []mcp.SkippedOperationSummary `json:"skipped_operation_summary"`
+}
+
+// TestImportOpenAPIEndpoint 断言合法 sources 建行、注册表重载、spec 快照与字段级配置审计。
+func TestImportOpenAPIEndpoint(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	specPath := writeOpenAPISpec(t, root, "svc.yaml")
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	before := f.gw.Registry().Version()
+
+	status, raw := doRequest(t, f.srv, http.MethodPost, "/admin/mcp/servers/import-openapi", f.token,
+		map[string]any{"sources": []map[string]any{{
+			"name": "svc_import", "spec_path": specPath, "base_url": "https://api.example.test",
+			"auth_mode": "none", "enabled": true,
+		}}})
+	assertStatus(t, status, http.StatusOK, raw)
+	res := mustDecode[mcpImportResp](t, raw)
+	if res.Created != 1 || res.Updated != 0 || res.Skipped != 0 || len(res.Errors) != 0 {
+		t.Fatalf("导入结果 = %+v, want created=1 且无跳过/错误", res)
+	}
+	if len(res.SkippedOperationSummary) != 1 || res.SkippedOperationSummary[0].Reason != "external ref" ||
+		res.SkippedOperationSummary[0].Count != 1 || len(res.SkippedOperationSummary[0].Operations) != 1 {
+		t.Errorf("导入结果缺结构化跳过摘要: %+v", res.SkippedOperationSummary)
+	}
+
+	rows, err := f.store.ListMCPServers(context.Background(), false)
+	if err != nil {
+		t.Fatalf("ListMCPServers: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("建行数 = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.Name != "svc_import" || row.Source != "manifest" || row.Transport != "openapi" ||
+		!row.Enabled || row.SpecPath != specPath || row.BaseURL != "https://api.example.test" {
+		t.Fatalf("导入建行 = %+v", row)
+	}
+	if got := f.gw.Registry().Version(); got <= before {
+		t.Errorf("导入后注册表版本 = %d, want > %d", got, before)
+	}
+	if f.gw.Registry().ByName("svc_import") == nil {
+		t.Error("导入后注册表未含新服务器")
+	}
+	if f.gw.SpecSnapshot(row.ID) == nil {
+		t.Error("导入后未装入 spec 快照")
+	}
+
+	var endpoint *model.AdminAuditLog
+	syncActorOK := false
+	logs := auditRows(t, f.store)
+	for i := range logs {
+		if logs[i].Path == "/admin/mcp/servers/import-openapi" {
+			endpoint = &logs[i]
+		}
+		if logs[i].ActorUsername == "system/startup" {
+			t.Errorf("管理面导入误用启动同步 actor: %+v", logs[i])
+		}
+		if logs[i].ActorUsername == "admin" && logs[i].Path == "/mcp/manifest-sync" {
+			syncActorOK = true
+		}
+	}
+	if endpoint == nil {
+		t.Fatalf("缺少导入端点配置审计: %+v", logs)
+	}
+	if endpoint.Action != "import" || endpoint.ResourceType != "import" || endpoint.ActorUsername != "root" {
+		t.Errorf("导入端点审计 = %+v, want action=import resource_type=import actor=root", endpoint)
+	}
+	if !strings.Contains(endpoint.ChangesJSON, `"field":"created"`) ||
+		!strings.Contains(endpoint.ChangesJSON, `"field":"spec_path"`) ||
+		!strings.Contains(endpoint.ChangesJSON, `"***"`) {
+		t.Errorf("导入端点审计缺少字段级变更或脱敏: %s", endpoint.ChangesJSON)
+	}
+	if !syncActorOK {
+		t.Errorf("缺少 actor=admin 的同步侧配置审计: %+v", logs)
+	}
+}
+
+// TestImportOpenAPIRejectsPathAndNonJSON 断言不接受 path、不收非 JSON 清单正文、1 MiB 上限。
+func TestImportOpenAPIRejectsPathAndNonJSON(t *testing.T) {
+	f := newMCPFixture(t)
+	const path = "/admin/mcp/servers/import-openapi"
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"path only", map[string]any{"path": "/etc/passwd"}},
+		{"path with sources", map[string]any{"sources": []any{}, "path": "/tmp/manifest.yaml"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := doRequest(t, f.srv, http.MethodPost, path, f.token, tc.body)
+			assertStatus(t, status, http.StatusBadRequest, raw)
+			if got := decodeError(t, raw).Error.Message; got != "manifest path is not supported; provide inline sources" {
+				t.Errorf("错误文案 = %q", got)
+			}
+		})
+	}
+	// 磁盘清单可以是 YAML，但 HTTP 请求体只收 JSON 条目数组。
+	status, raw := doRawRequest(t, f.srv, http.MethodPost, path, f.token,
+		"sources:\n  - name: svc_a\n    spec_path: /srv/spec.yaml\n")
+	assertStatus(t, status, http.StatusBadRequest, raw)
+	if got := decodeError(t, raw).Error.Message; !strings.Contains(got, "invalid json body") {
+		t.Errorf("非 JSON 错误文案 = %q", got)
+	}
+	status, raw = doRawRequest(t, f.srv, http.MethodPost, path, f.token,
+		`{"sources":[]}`+strings.Repeat(" ", 1<<20))
+	assertStatus(t, status, http.StatusBadRequest, raw)
+	if got := decodeError(t, raw).Error.Message; got != "request body too large" {
+		t.Errorf("超限错误文案 = %q", got)
+	}
+	rows, err := f.store.ListMCPServers(context.Background(), false)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("被拒请求不应建行: rows=%d err=%v", len(rows), err)
+	}
+}
+
+// TestImportOpenAPIRequiresSources 断言 sources 缺失/null 一律 400 且不触发停用，
+// 显式 {"sources":[]} 才是有意识的「清空清单」收敛操作。
+func TestImportOpenAPIRequiresSources(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	specPath := writeOpenAPISpec(t, root, "svc.yaml")
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	const path = "/admin/mcp/servers/import-openapi"
+	status, raw := doRequest(t, f.srv, http.MethodPost, path, f.token,
+		map[string]any{"sources": []map[string]any{{
+			"name": "svc_keep", "spec_path": specPath,
+			"base_url": "https://api.example.test", "enabled": true,
+		}}})
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpImportResp](t, raw); got.Created != 1 {
+		t.Fatalf("预置 manifest 行失败: %+v", got)
+	}
+
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"missing sources", map[string]any{}},
+		{"null sources", map[string]any{"sources": nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := doRequest(t, f.srv, http.MethodPost, path, f.token, tc.body)
+			assertStatus(t, status, http.StatusBadRequest, raw)
+			if got := decodeError(t, raw).Error.Message; got != "sources is required" {
+				t.Errorf("错误文案 = %q, want sources is required", got)
+			}
+			row, err := f.store.GetMCPServerByName(context.Background(), "svc_keep")
+			if err != nil || !row.Enabled {
+				t.Fatalf("被拒请求不应停用 manifest 行: row=%+v err=%v", row, err)
+			}
+			if f.gw.Registry().ByName("svc_keep") == nil {
+				t.Error("被拒请求不应让注册表丢失 manifest 行")
+			}
+		})
+	}
+
+	// 显式空数组是管理员主动清空清单：停用消失条目，注册表同步移除。
+	status, raw = doRequest(t, f.srv, http.MethodPost, path, f.token, map[string]any{"sources": []any{}})
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpImportResp](t, raw); got.Disabled != 1 {
+		t.Fatalf("显式空数组应停用 1 行: %+v", got)
+	}
+	row, err := f.store.GetMCPServerByName(context.Background(), "svc_keep")
+	if err != nil || row.Enabled {
+		t.Fatalf("显式空数组后 manifest 行应停用: row=%+v err=%v", row, err)
+	}
+	if f.gw.Registry().ByName("svc_keep") != nil {
+		t.Error("停用后注册表仍含 svc_keep")
+	}
+}
+
+// TestImportOpenAPIAuditMasking 断言 spec_path / base_url 的 query 与 custom_headers 不进审计表。
+func TestImportOpenAPIAuditMasking(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	specPath := writeOpenAPISpec(t, root, "svc.yaml")
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	const query = "audit-secret-query"
+	const headerSecret = "audit-header-secret"
+
+	status, raw := doRequest(t, f.srv, http.MethodPost, "/admin/mcp/servers/import-openapi", f.token,
+		map[string]any{"sources": []map[string]any{{
+			"name": "svc_mask", "spec_path": specPath + "?" + query,
+			"base_url": "https://api.example.test/v1?" + query, "enabled": true,
+		}}})
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpImportResp](t, raw); got.Skipped != 1 {
+		t.Fatalf("带 query 的来源应被跳过: %+v", got)
+	}
+	// CRUD 新建也带自定义头，验证 create 审计的掩码口径。
+	created := createMCPServer(t, f, map[string]any{
+		"name": "manual_mask", "transport": "openapi", "spec_path": specPath,
+		"base_url": "https://api.example.test/v1", "custom_headers": map[string]string{"X-Token": headerSecret},
+	})
+	if created.CustomHeaders["X-Token"] != headerSecret {
+		t.Fatalf("自定义头未落库: %+v", created.CustomHeaders)
+	}
+
+	var importAudit, createAudit *model.AdminAuditLog
+	logs := auditRows(t, f.store)
+	for i := range logs {
+		if strings.Contains(logs[i].ChangesJSON, query) || strings.Contains(logs[i].ChangesJSON, headerSecret) {
+			t.Errorf("审计泄露 query 或自定义头明文: %+v", logs[i])
+		}
+		if logs[i].Path == "/admin/mcp/servers/import-openapi" {
+			importAudit = &logs[i]
+		}
+		if logs[i].Path == "/admin/mcp/servers" && logs[i].Action == "create" {
+			createAudit = &logs[i]
+		}
+	}
+	if importAudit == nil || !strings.Contains(importAudit.ChangesJSON, `"field":"spec_path"`) ||
+		!strings.Contains(importAudit.ChangesJSON, `"field":"base_url"`) ||
+		!strings.Contains(importAudit.ChangesJSON, `"https://api.example.test/v1"`) {
+		t.Errorf("导入审计未按来源字段脱敏: %+v", importAudit)
+	}
+	if createAudit == nil || !strings.Contains(createAudit.ChangesJSON, `"field":"custom_headers"`) ||
+		!strings.Contains(createAudit.ChangesJSON, `"***"`) {
+		t.Errorf("create 审计未掩码 custom_headers: %+v", createAudit)
+	}
+}
+
+// TestMCPServerInputNewFields 断言 spec_path / base_url 进 POST、PUT 与审计，source 只读，非法枚举 400。
+func TestMCPServerInputNewFields(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	first := writeOpenAPISpec(t, root, "one.yaml")
+	second := writeOpenAPISpec(t, root, "two.yaml")
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+
+	created := createMCPServer(t, f, map[string]any{
+		"name": "svc_openapi", "transport": "openapi", "spec_path": first,
+		"base_url": "https://api.example.test/v1", "source": "manifest",
+	})
+	if created.Transport != "openapi" || created.SpecPath != first ||
+		created.BaseURL != "https://api.example.test/v1" {
+		t.Fatalf("create 响应缺新字段: %+v", created)
+	}
+	if created.Source != "manual" {
+		t.Errorf("source 应只读且由服务端赋值, got %q", created.Source)
+	}
+	if f.gw.SpecSnapshot(created.ID) == nil {
+		t.Error("openapi 型创建后应装入 spec 快照")
+	}
+
+	path := "/admin/mcp/servers/" + itoa(created.ID)
+	status, raw := doRequest(t, f.srv, http.MethodGet, path, f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpServerResp](t, raw); got.SpecPath != first || got.BaseURL != "https://api.example.test/v1" {
+		t.Errorf("详情响应缺新字段: %+v", got)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodPut, path, f.token, map[string]any{
+		"spec_path": second, "base_url": "https://other.example.test/v2", "source": "manifest",
+	})
+	assertStatus(t, status, http.StatusOK, raw)
+	updated := mustDecode[mcpServerResp](t, raw)
+	if updated.SpecPath != second || updated.BaseURL != "https://other.example.test/v2" || updated.Source != "manual" {
+		t.Fatalf("update 未落新字段或 source 被改写: %+v", updated)
+	}
+	row, err := f.store.GetMCPServer(context.Background(), created.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer: %v", err)
+	}
+	if row.SpecPath != second || row.BaseURL != "https://other.example.test/v2" {
+		t.Fatalf("落库行未更新: %+v", row)
+	}
+
+	status, raw = doRequest(t, f.srv, http.MethodPut, path, f.token, map[string]any{"transport": "grpc"})
+	assertStatus(t, status, http.StatusBadRequest, raw)
+	if got := decodeError(t, raw).Error.Message; got != `transport must be "http", "sse" or "openapi"` {
+		t.Errorf("非法 transport 文案 = %q", got)
+	}
+	status, raw = doRequest(t, f.srv, http.MethodPost, "/admin/mcp/servers", f.token,
+		map[string]any{"name": "bad_openapi", "transport": "openapi", "base_url": "https://api.example.test"})
+	assertStatus(t, status, http.StatusBadRequest, raw)
+	if got := decodeError(t, raw).Error.Message; got != `spec path is required when transport is "openapi"` {
+		t.Errorf("缺 spec_path 文案 = %q", got)
+	}
+	// 两个 test 端点语义不变：openapi 表单探测仍是 200 + ok=false，不连上游、不做端口扫描。
+	status, raw = doRequest(t, f.srv, http.MethodPost, "/admin/mcp/servers/test", f.token, map[string]any{
+		"name": "probe_openapi", "transport": "openapi", "spec_path": first,
+		"base_url": "https://api.example.test/v1",
+	})
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpConnectionTestResp](t, raw); got.OK || got.ErrorKind != "unreachable" {
+		t.Errorf("openapi 表单探测 = %+v, want ok=false error_kind=unreachable", got)
+	}
+}
+
+// TestMCPServerUpdateRebindsGrantsOnSpecChange：PUT 改 spec 内容/位置或进程内无快照时，
+// 同一事务删除该行密钥级授权并写字段级配置审计；无关字段更新与 http|sse 行为不变。
+func TestMCPServerUpdateRebindsGrantsOnSpecChange(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	first := writeOpenAPISpec(t, root, "one.yaml")
+	second := writeOpenAPISpec(t, root, "two.yaml")
+	changed := strings.Replace(openAPIPreviewSpecDoc, "list things", "list things (changed)", 1)
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	created := createMCPServer(t, f, map[string]any{
+		"name": "svc_rebind", "transport": "openapi", "spec_path": first,
+		"base_url": "https://api.example.test/v1",
+	})
+	path := "/admin/mcp/servers/" + itoa(created.ID)
+	ctx := context.Background()
+	const keyID = 43
+	grant := func() {
+		t.Helper()
+		if err := f.store.ReplaceKeyMCPServers(ctx, keyID,
+			[]model.APIKeyMCPServer{{MCPServerID: created.ID, AllowedTools: "[]"}}); err != nil {
+			t.Fatalf("建授权行失败: %v", err)
+		}
+	}
+	grantCount := func() int {
+		t.Helper()
+		rows, err := f.store.ListKeyMCPServers(ctx, keyID)
+		if err != nil {
+			t.Fatalf("读授权行失败: %v", err)
+		}
+		return len(rows)
+	}
+	put := func(body map[string]any) {
+		t.Helper()
+		status, raw := doRequest(t, f.srv, http.MethodPut, path, f.token, body)
+		assertStatus(t, status, http.StatusOK, raw)
+	}
+
+	// 无关字段更新、快照 hash 一致：授权保留。
+	grant()
+	put(map[string]any{"enabled": true})
+	if got := grantCount(); got != 1 {
+		t.Fatalf("无关字段更新误删授权: %d", got)
+	}
+	// spec_path 不变、内容变化：hash 判定生效。
+	if err := os.WriteFile(first, []byte(changed), 0o600); err != nil {
+		t.Fatalf("改写规格失败: %v", err)
+	}
+	put(map[string]any{"description": "changed spec"})
+	if got := grantCount(); got != 0 {
+		t.Fatalf("spec 内容变化后旧授权仍在: %d", got)
+	}
+	// 进程内无快照：内容不变也要删旧授权。
+	grant()
+	f.gw.SetSpecSnapshot(created.ID, nil)
+	put(map[string]any{"description": "no snapshot"})
+	if got := grantCount(); got != 0 {
+		t.Fatalf("无快照 PUT 后旧授权仍在: %d", got)
+	}
+	// spec_path 变化：位置判定生效。
+	grant()
+	put(map[string]any{"spec_path": second})
+	if got := grantCount(); got != 0 {
+		t.Fatalf("spec_path 变化后旧授权仍在: %d", got)
+	}
+	// 配置审计记录了重新绑定，且既有 http|sse 更新不删授权。
+	found := false
+	for _, log := range auditRows(t, f.store) {
+		if strings.Contains(log.ChangesJSON, `"field":"key_grants"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("重新绑定未写字段级配置审计")
+	}
+	legacy := createMCPServer(t, f, map[string]any{
+		"name": "legacy_http", "transport": "http", "url": "https://legacy.example.test/mcp",
+	})
+	if err := f.store.ReplaceKeyMCPServers(ctx, keyID,
+		[]model.APIKeyMCPServer{{MCPServerID: legacy.ID, AllowedTools: "[]"}}); err != nil {
+		t.Fatalf("建 http 授权行失败: %v", err)
+	}
+	status, raw := doRequest(t, f.srv, http.MethodPut, "/admin/mcp/servers/"+itoa(legacy.ID), f.token,
+		map[string]any{"enabled": false})
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := grantCount(); got != 1 {
+		t.Errorf("http 上游 PUT 误删授权: %d", got)
+	}
+}
+
+type mcpOperationPreviewResp struct {
+	Name    string `json:"name"`
+	Allowed bool   `json:"allowed"`
+}
+
+type mcpGroupToolPreviewResp struct {
+	Name        string                    `json:"name"`
+	Description string                    `json:"description"`
+	Allowed     bool                      `json:"allowed"`
+	Operations  []mcpOperationPreviewResp `json:"operations"`
+}
+
+type mcpToolsPreviewResp struct {
+	Tools                   []mcpGroupToolPreviewResp     `json:"tools"`
+	SkippedOperations       int                           `json:"skipped_operations"`
+	SkippedOperationSummary []mcp.SkippedOperationSummary `json:"skipped_operation_summary"`
+	DerivedBaseURL          string                        `json:"derived_base_url"`
+	ExampleURL              string                        `json:"example_url"`
+}
+
+// TestToolsPreviewGrouped 断言 openapi 型列出全量组/operation，并用同一授权集合逐项标 allowed。
+func TestToolsPreviewGrouped(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	specPath := writeOpenAPISpec(t, root, "svc.yaml")
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	created := createMCPServer(t, f, map[string]any{
+		"name": "svc_preview", "transport": "openapi", "spec_path": specPath,
+		"base_url": "https://api.example.test/v1",
+	})
+	path := "/admin/mcp/servers/" + itoa(created.ID)
+	status, raw := doRequest(t, f.srv, http.MethodPut, path, f.token,
+		map[string]any{"tool_denylist": []string{"things:create_thing"}})
+	assertStatus(t, status, http.StatusOK, raw)
+
+	status, raw = doRequest(t, f.srv, http.MethodGet, path+"/tools", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	preview := mustDecode[mcpToolsPreviewResp](t, raw)
+	if len(preview.Tools) != 1 {
+		t.Fatalf("组工具 = %+v, want 1 组", preview.Tools)
+	}
+	group := preview.Tools[0]
+	if group.Name != "things" || !group.Allowed || group.Description == "" {
+		t.Fatalf("组工具 = %+v, want things 组 allowed=true 且带描述", group)
+	}
+	// 全量组计划：被拒 operation 仍在清单里，但 allowed=false；授权集合只有 list_things。
+	if len(group.Operations) != 2 {
+		t.Fatalf("operation 清单 = %+v, want 全量 2 条", group.Operations)
+	}
+	marks := make(map[string]bool, len(group.Operations))
+	for _, op := range group.Operations {
+		marks[op.Name] = op.Allowed
+	}
+	if !marks["list_things"] || marks["create_thing"] {
+		t.Errorf("allowed 标记不承载授权信息: %+v, want list_things=true create_thing=false", group.Operations)
+	}
+	if preview.SkippedOperations != 1 {
+		t.Errorf("skipped_operations = %d, want 1 (由 spec.Skipped 派生)", preview.SkippedOperations)
+	}
+	if preview.ExampleURL != "https://api.example.test/v1/things" || preview.DerivedBaseURL != "" {
+		t.Errorf("预览参考 URL = derived=%q example=%q", preview.DerivedBaseURL, preview.ExampleURL)
+	}
+	if len(preview.SkippedOperationSummary) != 1 ||
+		preview.SkippedOperationSummary[0].Reason != "external ref" ||
+		preview.SkippedOperationSummary[0].Count != 1 {
+		t.Errorf("预览跳过摘要 = %+v", preview.SkippedOperationSummary)
+	}
+
+	// 整组被拒：组仍出现在全量目录里且标 false，组内所有 operation 都标 false。
+	status, raw = doRequest(t, f.srv, http.MethodPut, path, f.token,
+		map[string]any{"tool_denylist": []string{"things"}})
+	assertStatus(t, status, http.StatusOK, raw)
+	status, raw = doRequest(t, f.srv, http.MethodGet, path+"/tools", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	denied := mustDecode[mcpToolsPreviewResp](t, raw)
+	if len(denied.Tools) != 1 || denied.Tools[0].Name != "things" || denied.Tools[0].Allowed {
+		t.Fatalf("整组拒绝后预览 = %+v, want things 组仍出现且 allowed=false", denied.Tools)
+	}
+	for _, op := range denied.Tools[0].Operations {
+		if op.Allowed {
+			t.Errorf("整组拒绝后 operation %q 仍标 allowed=true", op.Name)
+		}
+	}
+	if denied.SkippedOperations != 1 {
+		t.Errorf("整组拒绝后 skipped_operations = %d, want 1", denied.SkippedOperations)
+	}
+}
+
+// TestToolsPreviewDerivedBaseAndSkipSummary 断言 spec 的 servers[0].url 只作脱敏参考、
+// example_url 由 base_url + 首个 path 拼出，跳过摘要按 reason 聚合且不回显凭据。
+func TestToolsPreviewDerivedBaseAndSkipSummary(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	doc := strings.Replace(openAPIPreviewSpecDoc, "version: \"1\"",
+		"version: \"1\"\nservers:\n  - url: https://user:secret@spec.example.test/api?token=supersecret", 1)
+	specPath := filepath.Join(root, "svc.yaml")
+	if err := os.WriteFile(specPath, []byte(doc), 0o600); err != nil {
+		t.Fatalf("写规格失败: %v", err)
+	}
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	created := createMCPServer(t, f, map[string]any{
+		"name": "svc_derived", "transport": "openapi", "spec_path": specPath,
+		"base_url": "https://api.example.test/v1",
+	})
+	status, raw := doRequest(t, f.srv, http.MethodGet,
+		"/admin/mcp/servers/"+itoa(created.ID)+"/tools", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	preview := mustDecode[mcpToolsPreviewResp](t, raw)
+	if preview.DerivedBaseURL != "https://spec.example.test/api" {
+		t.Errorf("derived_base_url = %q", preview.DerivedBaseURL)
+	}
+	if preview.ExampleURL != "https://api.example.test/v1/legacy" &&
+		preview.ExampleURL != "https://api.example.test/v1/things" {
+		t.Errorf("example_url = %q, want base_url + spec 首个 path", preview.ExampleURL)
+	}
+	if strings.Contains(string(raw), "supersecret") || strings.Contains(string(raw), "secret@") || strings.Contains(string(raw), specPath) {
+		t.Errorf("预览回显了凭据或完整 spec 路径: %s", raw)
+	}
+	if len(preview.SkippedOperationSummary) != 1 ||
+		preview.SkippedOperationSummary[0].Reason != "external ref" ||
+		preview.SkippedOperationSummary[0].Count != 1 {
+		t.Errorf("跳过摘要 = %+v", preview.SkippedOperationSummary)
+	}
+}
+
+// TestToolsPreviewWithoutSnapshot 断言没有解析快照时不伪造组工具或跳过数。
+func TestToolsPreviewWithoutSnapshot(t *testing.T) {
+	f := newMCPFixture(t)
+	row := &model.MCPServer{
+		Name: "nosnap", Transport: "openapi", SpecPath: "/srv/spec.yaml",
+		BaseURL: "https://api.example.test", CustomHeaders: "{}",
+		ToolAllowlist: "[]", ToolDenylist: "[]", Enabled: true,
+	}
+	if err := f.store.CreateMCPServer(context.Background(), row); err != nil {
+		t.Fatalf("CreateMCPServer: %v", err)
+	}
+	status, raw := doRequest(t, f.srv, http.MethodGet,
+		"/admin/mcp/servers/"+itoa(row.ID)+"/tools", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	preview := mustDecode[mcpToolsPreviewResp](t, raw)
+	if len(preview.Tools) != 0 || preview.SkippedOperations != 0 {
+		t.Fatalf("无快照预览 = %+v, want tools=[] skipped_operations=0", preview)
 	}
 }

@@ -18,7 +18,9 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -33,14 +35,24 @@ const (
 	mcpAuthModeBearer     = "bearer"
 )
 
-// MCP 上游传输类型白名单。
+// MCP 上游传输类型白名单；openapi 型由本地 spec 生成目录，不连接 MCP 上游。
 const (
-	mcpTransportHTTP = "http"
-	mcpTransportSSE  = "sse"
+	mcpTransportHTTP    = "http"
+	mcpTransportSSE     = "sse"
+	mcpTransportOpenAPI = "openapi"
+)
+
+// 服务器记录来源：manual 由管理面/WebUI 创建，manifest 由清单同步创建；服务端赋值、只读。
+const (
+	mcpSourceManual   = "manual"
+	mcpSourceManifest = "manifest"
 )
 
 // mcpPrefixRE 是工具名前缀的合法字符集：不允许 -，它是工具名分隔符。
 var mcpPrefixRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.]{0,63}$`)
+
+// ErrManifestNameConflict 表示清单条目与 source=manual 的行同名，绝不可复用其 ID。
+var ErrManifestNameConflict = errors.New("mcp server name is owned by a manual record")
 
 // mcpReservedPrefixes 是 /mcp/{name} 下被更具体静态路由占用的名字。
 var mcpReservedPrefixes = map[string]bool{
@@ -60,7 +72,10 @@ type MCPServer struct {
 	Alias              string         `gorm:"size:128;not null;default:''"` // 可选展示名；空则用 Name
 	Prefix             string         `gorm:"size:128;not null;default:'';uniqueIndex:uk_mcp_servers_prefix,priority:1"`
 	Description        string         `gorm:"size:1024;not null;default:''"`
-	Transport          string         `gorm:"size:16;not null;default:'http'"` // http | sse
+	Transport          string         `gorm:"size:16;not null;default:'http'"`   // http | sse | openapi
+	SpecPath           string         `gorm:"size:512;not null;default:''"`      // OpenAPI 文档位置：本地绝对路径或 http(s):// URL
+	BaseURL            string         `gorm:"size:512;not null;default:''"`      // 调用目标基址；openapi 型必填
+	Source             string         `gorm:"size:16;not null;default:'manual'"` // manual | manifest；服务端赋值、只读
 	URL                string         `gorm:"size:512;not null;default:''"`
 	AuthMode           string         `gorm:"size:32;not null;default:'none'"` // none | credential | bearer | passthrough | oauth2_m2m | oauth2_user
 	CredentialID       uint           `gorm:"not null;default:0;index"`
@@ -128,7 +143,7 @@ func effectivePrefix(alias, name string) string {
 	return name
 }
 
-// validateMCPServer 校验前缀、鉴权模式与自定义头；校验失败返回 ValidationError（映射 400）。
+// validateMCPServer 校验前缀、鉴权模式、传输枚举、OpenAPI 字段与自定义头；失败返回 ValidationError（映射 400）。
 func validateMCPServer(srv *MCPServer) error {
 	if strings.TrimSpace(srv.Name) == "" {
 		return invalidInput("mcp server name is required")
@@ -157,13 +172,36 @@ func validateMCPServer(srv *MCPServer) error {
 	default:
 		return invalidInput("auth mode must be %q, %q or %q", mcpAuthModeNone, mcpAuthModeCredential, mcpAuthModeBearer)
 	}
+	if srv.Source == "" {
+		srv.Source = mcpSourceManual
+	}
+	switch srv.Source {
+	case mcpSourceManual, mcpSourceManifest:
+	default:
+		return invalidInput("source must be %q or %q", mcpSourceManual, mcpSourceManifest)
+	}
 	if srv.Transport == "" {
 		srv.Transport = mcpTransportHTTP
 	}
 	switch srv.Transport {
-	case mcpTransportHTTP, mcpTransportSSE:
+	case mcpTransportHTTP, mcpTransportSSE, mcpTransportOpenAPI:
 	default:
-		return invalidInput("transport must be %q or %q", mcpTransportHTTP, mcpTransportSSE)
+		return invalidInput("transport must be %q, %q or %q", mcpTransportHTTP, mcpTransportSSE, mcpTransportOpenAPI)
+	}
+	// openapi 型由本地 spec 生成目录：spec_path 与 base_url 都是其必填输入。
+	// 涉及进程配置的 spec root 与 SSRF 策略由注入的统一来源校验器负责，本层只查形式。
+	if srv.Transport == mcpTransportOpenAPI {
+		if strings.TrimSpace(srv.SpecPath) == "" {
+			return invalidInput("spec path is required when transport is %q", mcpTransportOpenAPI)
+		}
+		if srv.BaseURL == "" {
+			return invalidInput("base url is required when transport is %q", mcpTransportOpenAPI)
+		}
+	}
+	if srv.BaseURL != "" {
+		if !isValidMCPBaseURL(srv.BaseURL) {
+			return invalidInput("base url must be an absolute http(s) url without userinfo, query, fragment or variables")
+		}
 	}
 	if strings.TrimSpace(srv.CustomHeaders) != "" {
 		// value 只允许字符串：注册表把该列解码成 map[string]string，
@@ -185,6 +223,19 @@ func validateMCPServer(srv *MCPServer) error {
 	return nil
 }
 
+// isValidMCPBaseURL 校验调用基址：绝对 http(s)://，无 userinfo / query / fragment / 路径变量。
+func isValidMCPBaseURL(raw string) bool {
+	if strings.ContainsAny(raw, "{}") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" &&
+		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
+}
+
 // validateMCPPrefix 校验前缀正则与路由保留字。
 func validateMCPPrefix(prefix string) error {
 	if !mcpPrefixRE.MatchString(prefix) {
@@ -194,6 +245,204 @@ func validateMCPPrefix(prefix string) error {
 		return invalidInput("prefix %q is a reserved route word", prefix)
 	}
 	return nil
+}
+
+// ValidateMCPPrefix 供统一来源校验器复用清单 name 校验，与写入侧同一口径。
+func ValidateMCPPrefix(prefix string) error { return validateMCPPrefix(prefix) }
+
+// ManifestMCPServer 是清单同步写入一台服务器的输入；字段级写入边界由
+// UpsertManifestMCPServer 执行：只有首次创建可写连接/凭据/授权相关字段。
+// RebindGrants 表示 spec 内容、位置或分组边界已变化，需要删除旧密钥授权行。
+// Audit 是本次变更的配置审计模板，与落库在同一事务写入，失败整体回滚。
+type ManifestMCPServer struct {
+	Name         string
+	SpecPath     string
+	BaseURL      string
+	AuthMode     string
+	CredentialID uint
+	Enabled      bool
+	RebindGrants bool
+	Audit        *AdminAuditLog
+}
+
+// manifestAuditFor 复制审计模板并补齐资源身份；模板为空表示本轮不写审计。
+func manifestAuditFor(template *AdminAuditLog, id uint, name string) *AdminAuditLog {
+	if template == nil {
+		return nil
+	}
+	log := *template
+	log.ID = 0
+	log.ResourceID = id
+	log.ResourceName = name
+	return &log
+}
+
+// createManifestSyncAudit 在清单同步事务内插入审计行；失败随事务回滚。
+func createManifestSyncAudit(tx *gorm.DB, log *AdminAuditLog) error {
+	if log == nil {
+		return nil
+	}
+	insert := *log
+	insert.ID = 0
+	if insert.CreatedAt.IsZero() {
+		insert.CreatedAt = time.Now().UTC()
+	}
+	if err := tx.Create(&insert).Error; err != nil {
+		return fmt.Errorf("create manifest sync audit: %w", err)
+	}
+	return nil
+}
+
+// UpsertManifestMCPServer 按 name 幂等收敛一条清单记录，返回是否首次创建。
+// 同名 manual 行返回 ErrManifestNameConflict；后续同步只可更新 spec_path 与
+// enabled=false，绝不改写管理员自有字段、绝不自动重新启用、绝不创建密钥级授权。
+func (s *Store) UpsertManifestMCPServer(ctx context.Context, row ManifestMCPServer) (bool, error) {
+	created := false
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing MCPServer
+		err := tx.Where("name = ?", row.Name).First(&existing).Error
+		switch {
+		case err == nil:
+			if existing.Source != mcpSourceManifest {
+				return ErrManifestNameConflict
+			}
+			audit := manifestAuditFor(row.Audit, existing.ID, existing.Name)
+			fields := map[string]any{}
+			if existing.SpecPath != row.SpecPath {
+				fields["spec_path"] = row.SpecPath
+			}
+			if !row.Enabled && existing.Enabled {
+				fields["enabled"] = false
+			}
+			// 复用 DeleteMCPServer / ReplaceKeyMCPServers 的授权删除事务口径：
+			// spec 变化后旧授权行不自动沿用，且与本次 upsert 同一事务。
+			if row.RebindGrants {
+				if err := tx.Where("mcp_server_id = ?", existing.ID).Delete(&APIKeyMCPServer{}).Error; err != nil {
+					return fmt.Errorf("clear key mcp server grants: %w", err)
+				}
+			}
+			if len(fields) > 0 {
+				if err := tx.Model(&MCPServer{}).Where("id = ?", existing.ID).Updates(fields).Error; err != nil {
+					return fmt.Errorf("update manifest mcp server: %w", err)
+				}
+				// 连接字段变化时清空探测健康缓存，与 UpdateMCPServer 口径一致。
+				if _, ok := fields["spec_path"]; ok {
+					if err := tx.Model(&MCPServer{}).Where("id = ?", existing.ID).UpdateColumns(map[string]any{
+						"last_probe_at":         nil,
+						"last_probe_ok":         false,
+						"last_probe_latency_ms": int64(0),
+						"last_probe_tool_count": 0,
+						"last_probe_error_kind": "",
+					}).Error; err != nil {
+						return fmt.Errorf("clear manifest mcp server probe: %w", err)
+					}
+				}
+			}
+			// 审计与行变更/授权删除同事务：审计写失败时一并回滚，下一轮同步可重做。
+			// RebindGrants 可能只有授权删除而无描述性字段变化，也必须留下配置审计。
+			if err := createManifestSyncAudit(tx, audit); err != nil {
+				return err
+			}
+			return nil
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			srv := &MCPServer{
+				Name: row.Name, Transport: mcpTransportOpenAPI,
+				SpecPath: row.SpecPath, BaseURL: row.BaseURL, Source: mcpSourceManifest,
+				AuthMode: row.AuthMode, CredentialID: row.CredentialID,
+				Enabled: row.Enabled, TimeoutSeconds: 60,
+			}
+			if err := validateMCPServer(srv); err != nil {
+				return err
+			}
+			srv.Prefix = effectivePrefix(srv.Alias, srv.Name)
+			if err := tx.Create(srv).Error; err != nil {
+				return fmt.Errorf("create manifest mcp server: %w", err)
+			}
+			if err := createManifestSyncAudit(tx, manifestAuditFor(row.Audit, srv.ID, srv.Name)); err != nil {
+				return err
+			}
+			created = true
+			return nil
+		default:
+			return fmt.Errorf("get manifest mcp server: %w", err)
+		}
+	})
+	return created, err
+}
+
+// RevokeManifestServerGrants 在启动首次同步时删除全部 source=manifest 服务器对应的
+// 密钥授权行（不论该条目本轮是否成功或已消失），单事务关闭停机期间的 spec 变化窗口。
+func (s *Store) RevokeManifestServerGrants(ctx context.Context) (int64, error) {
+	count := int64(0)
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ids []uint
+		if err := tx.Model(&MCPServer{}).Where("source = ?", mcpSourceManifest).Pluck("id", &ids).Error; err != nil {
+			return fmt.Errorf("list manifest mcp server ids: %w", err)
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		res := tx.Where("mcp_server_id IN ?", ids).Delete(&APIKeyMCPServer{})
+		if res.Error != nil {
+			return fmt.Errorf("clear manifest key mcp server grants: %w", res.Error)
+		}
+		count = res.RowsAffected
+		return nil
+	})
+	return count, err
+}
+
+// DisableMissingManifestServers 只停用 source=manifest 且不在 names 中的启用行，
+// 不删除、不触碰 manual 行；返回实际停用行数。
+func (s *Store) DisableMissingManifestServers(ctx context.Context, names []string) (int64, error) {
+	return s.DisableMissingManifestServersWithAudit(ctx, names, nil)
+}
+
+// DisableMissingManifestServersWithAudit 与 DisableMissingManifestServers 相同，
+// 但把停用与逐行配置审计放进同一事务；只为实际停用的行写审计。
+func (s *Store) DisableMissingManifestServersWithAudit(ctx context.Context, names []string, audits []AdminAuditLog) (int64, error) {
+	count := int64(0)
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		base := func() *gorm.DB {
+			q := tx.Model(&MCPServer{}).Where("source = ? AND enabled = ?", mcpSourceManifest, true)
+			if len(names) > 0 {
+				q = q.Where("name NOT IN ?", names)
+			}
+			return q
+		}
+		var ids []uint
+		if err := base().Pluck("id", &ids).Error; err != nil {
+			return fmt.Errorf("list manifest servers to disable: %w", err)
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		res := base().UpdateColumns(map[string]any{
+			"enabled":    false,
+			"updated_at": time.Now().UTC(),
+		})
+		if res.Error != nil {
+			return fmt.Errorf("disable missing manifest servers: %w", res.Error)
+		}
+		count = res.RowsAffected
+		disabled := make(map[uint]bool, len(ids))
+		for _, id := range ids {
+			disabled[id] = true
+		}
+		for i := range audits {
+			if !disabled[audits[i].ResourceID] {
+				continue
+			}
+			if err := createManifestSyncAudit(tx, &audits[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 // CreateMCPServer 创建服务器；Prefix 由 Alias（空则 Name）算出并落库。
@@ -241,6 +490,31 @@ func (s *Store) ListMCPServers(ctx context.Context, enabledOnly bool) ([]MCPServ
 
 // UpdateMCPServer 按字段更新服务器并返回更新后的实体；改 Name/Alias 时同步重算 Prefix。
 func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]any) (*MCPServer, error) {
+	return s.updateMCPServer(ctx, s.db.WithContext(ctx), id, fields)
+}
+
+// UpdateMCPServerAndRebindGrants 在单事务内更新 MCP 服务器并删除其全部密钥授权行，
+// 供 spec 内容/位置变化或进程内无旧快照的管理面 PUT 使用：更新失败不误删授权，
+// 授权删除失败则更新一并回滚，绝不留下「新 spec + 旧授权」的静默扩大窗口。
+func (s *Store) UpdateMCPServerAndRebindGrants(ctx context.Context, id uint, fields map[string]any) (*MCPServer, error) {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := s.updateMCPServer(ctx, tx, id, fields); err != nil {
+			return err
+		}
+		if err := tx.Where("mcp_server_id = ?", id).Delete(&APIKeyMCPServer{}).Error; err != nil {
+			return fmt.Errorf("clear key mcp server grants: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetMCPServer(ctx, id)
+}
+
+// updateMCPServer 是 UpdateMCPServer 与 UpdateMCPServerAndRebindGrants 的公共写入口径；
+// db 可是普通会话或事务句柄，字段校验与探测缓存清空条件只有一份。
+func (s *Store) updateMCPServer(ctx context.Context, db *gorm.DB, id uint, fields map[string]any) (*MCPServer, error) {
 	existing, err := s.GetMCPServer(ctx, id)
 	if err != nil {
 		return nil, err
@@ -250,6 +524,8 @@ func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]
 	merged.Alias = mcpStringField(fields, "alias", merged.Alias)
 	merged.AuthMode = mcpStringField(fields, "auth_mode", merged.AuthMode)
 	merged.Transport = mcpStringField(fields, "transport", merged.Transport)
+	merged.SpecPath = mcpStringField(fields, "spec_path", merged.SpecPath)
+	merged.BaseURL = mcpStringField(fields, "base_url", merged.BaseURL)
 	merged.CredentialID = mcpUintField(fields, "credential_id", merged.CredentialID)
 	merged.CustomHeaders = mcpStringField(fields, "custom_headers", merged.CustomHeaders)
 	merged.URL = mcpStringField(fields, "url", merged.URL)
@@ -257,6 +533,8 @@ func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]
 	if err := validateMCPServer(&merged); err != nil {
 		return nil, err
 	}
+	// source 由服务端赋值、只读：不接受输入赋值。
+	delete(fields, "source")
 	if len(fields) > 0 {
 		// 只把「fields 中实际出现且已按 merged 校验过的规范化值」写库；
 		// 原始入参里类型不符的值（如 credential_id:"5"）与未知键都不得直达 SQL。
@@ -272,6 +550,7 @@ func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]
 		updates["prefix"] = effectivePrefix(merged.Alias, merged.Name)
 		// 连接字段实际变化时，旧配置下的探测结果不再可信，同一次更新里清回未探测状态。
 		if existing.Transport != merged.Transport || existing.URL != merged.URL ||
+			existing.SpecPath != merged.SpecPath || existing.BaseURL != merged.BaseURL ||
 			existing.AuthMode != merged.AuthMode || existing.CredentialID != merged.CredentialID ||
 			existing.CustomHeaders != merged.CustomHeaders || existing.TimeoutSeconds != merged.TimeoutSeconds {
 			updates["last_probe_at"] = nil
@@ -280,7 +559,7 @@ func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]
 			updates["last_probe_tool_count"] = 0
 			updates["last_probe_error_kind"] = ""
 		}
-		if err := s.db.WithContext(ctx).Model(&MCPServer{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		if err := db.Model(&MCPServer{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 			return nil, fmt.Errorf("update mcp server: %w", err)
 		}
 	}
@@ -299,6 +578,10 @@ func mcpUpdateValue(key string, existing, merged *MCPServer, raw any) (any, erro
 		return merged.AuthMode, nil
 	case "transport":
 		return merged.Transport, nil
+	case "spec_path":
+		return merged.SpecPath, nil
+	case "base_url":
+		return merged.BaseURL, nil
 	case "credential_id":
 		return merged.CredentialID, nil
 	case "custom_headers":
@@ -341,15 +624,16 @@ type MCPProbeStatus struct {
 	ErrorKind string
 }
 
-// UpdateMCPServerProbe 仅在服务器未被软删除且快照中的六个连接字段仍与库里一致时，
+// UpdateMCPServerProbe 仅在服务器未被软删除且快照中的八个连接字段仍与库里一致时，
 // 写入最近一次探测结果并返回是否写入；不触碰 updated_at。条件不满足返回 (false, nil)。
 func (s *Store) UpdateMCPServerProbe(ctx context.Context, id uint, snapshot *MCPServer, probe MCPProbeStatus) (bool, error) {
 	if snapshot == nil {
 		return false, nil
 	}
 	res := s.db.WithContext(ctx).Model(&MCPServer{}).
-		Where("id = ? AND transport = ? AND url = ? AND auth_mode = ? AND credential_id = ? AND custom_headers = ? AND timeout_seconds = ?",
-			id, snapshot.Transport, snapshot.URL, snapshot.AuthMode, snapshot.CredentialID, snapshot.CustomHeaders, snapshot.TimeoutSeconds).
+		Where("id = ? AND transport = ? AND spec_path = ? AND base_url = ? AND url = ? AND auth_mode = ? AND credential_id = ? AND custom_headers = ? AND timeout_seconds = ?",
+			id, snapshot.Transport, snapshot.SpecPath, snapshot.BaseURL, snapshot.URL,
+			snapshot.AuthMode, snapshot.CredentialID, snapshot.CustomHeaders, snapshot.TimeoutSeconds).
 		UpdateColumns(map[string]any{
 			"last_probe_at":         probe.ProbedAt.UTC(),
 			"last_probe_ok":         probe.OK,

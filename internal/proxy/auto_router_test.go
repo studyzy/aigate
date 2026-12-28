@@ -43,7 +43,7 @@ type autoEnv struct {
 
 // newAutoEnv 组装策略用例夹具。decisionRespond 为 nil 时决策上游返回一个
 // 固定选择 complex 层级的合法应答。
-func newAutoEnv(t *testing.T, decisionRespond func(http.ResponseWriter, *http.Request)) *autoEnv {
+func newAutoEnv(t *testing.T, decisionRespond func(http.ResponseWriter, *http.Request), middleware ...func(http.Handler) http.Handler) *autoEnv {
 	t.Helper()
 	if decisionRespond == nil {
 		decisionRespond = respondConstantJSON(http.StatusOK,
@@ -52,7 +52,7 @@ func newAutoEnv(t *testing.T, decisionRespond func(http.ResponseWriter, *http.Re
 	e := newEnv(t, respondConstantJSON(http.StatusOK,
 		`{"id":"chatcmpl","object":"chat.completion","model":"upstream","choices":[`+
 			`{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],`+
-			`"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}`))
+			`"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}`), middleware...)
 
 	decSrv, decRec := startUpstream(t, decisionRespond)
 

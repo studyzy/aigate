@@ -60,6 +60,27 @@ vi.mock("@/lib/api", () => ({
             created_at: "2026-12-14T00:00:00Z",
             updated_at: "2026-12-14T00:00:00Z",
           },
+          {
+            id: 3,
+            name: "docs",
+            alias: "",
+            prefix: "docs",
+            description: "generated from a spec",
+            transport: "openapi",
+            url: "",
+            spec_path: "/code/specs/docs.yaml",
+            base_url: "https://api.example.com/v1",
+            source: "manifest",
+            auth_mode: "none",
+            credential_id: 0,
+            custom_headers: {},
+            tool_allowlist: [],
+            tool_denylist: [],
+            timeout_seconds: 60,
+            enabled: false,
+            created_at: "2026-12-14T00:00:00Z",
+            updated_at: "2026-12-14T00:00:00Z",
+          },
         ],
       });
     }
@@ -74,6 +95,22 @@ vi.mock("@/lib/api", () => ({
     }
     if (path === "/admin/mcp/servers/2/tools") {
       return Promise.resolve({ tools: [{ name: "ping", description: "", allowed: true }] });
+    }
+    if (path === "/admin/mcp/servers/3/tools") {
+      return Promise.resolve({
+        tools: [
+          {
+            name: "pets",
+            description: "grouped pet operations",
+            allowed: true,
+            operations: [
+              { name: "list_pets", allowed: true },
+              { name: "create_pet", allowed: false },
+            ],
+          },
+        ],
+        skipped_operations: 1,
+      });
     }
     if (path === "/admin/credentials") {
       return Promise.resolve({ credentials: [{ id: 7, name: "vault", secrets: [] }] });
@@ -114,7 +151,7 @@ vi.mock("@/lib/api", () => ({
   }),
 }));
 
-const catalogPaths = ["/admin/mcp/servers/1/tools", "/admin/mcp/servers/2/tools"];
+const catalogPaths = ["/admin/mcp/servers/1/tools", "/admin/mcp/servers/2/tools", "/admin/mcp/servers/3/tools"];
 
 function renderPage(Component: () => JSX.Element) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -161,6 +198,27 @@ describe("MCPPage", () => {
     renderPage(MCPPage);
     const link = await screen.findByRole("link", { name: "github" });
     expect(link.getAttribute("href")).toBe("/mcp/1");
+  });
+
+  it("renders spec_path and base_url read-only", async () => {
+    renderPage(MCPPage);
+
+    expect(await screen.findByText("/code/specs/docs.yaml")).toBeTruthy();
+    expect(screen.getByText("https://api.example.com/v1")).toBeTruthy();
+    expect(screen.getByText("manifest")).toBeTruthy();
+    expect(screen.getByText("Spec path")).toBeTruthy();
+    expect(screen.getByText("Base URL")).toBeTruthy();
+    expect(screen.getByText("Source")).toBeTruthy();
+    // 首期只读展示：不新增抽屉录入控件，清单同步是唯一注册入口。
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByLabelText("Spec path")).toBeNull();
+    expect(screen.queryByLabelText("Base URL")).toBeNull();
+    expect(screen.getByText("OpenAPI servers are registered by manifest sync; these fields are read-only.")).toBeTruthy();
+    const preview = await screen.findByTestId("mcp-group-tools-preview");
+    expect(within(preview).getByText("docs / pets")).toBeTruthy();
+    expect(within(preview).getByText("list_pets")).toBeTruthy();
+    expect(within(preview).getByText("create_pet")).toBeTruthy();
+    expect(within(preview).getByText("Skipped operations: 1")).toBeTruthy();
   });
 
   it("shows the downstream MCP endpoint URL agents should connect to", async () => {

@@ -2598,6 +2598,7 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
 
 每条调用另带 `endpoint`（命中的数据面端点，无法归类或内部调用时为空串）与 `request_id`
 （对应请求日志行 ID / `X-AIGate-Request-Id`，可用于在 `/admin/request-logs` 中定位该次调用；
+路由内部调用 `decision` / `llm` 的用量行指向各自的内部请求日志行（`/internal/routing/*`）；
 未启用 requestlog 或历史行为空串）。调用内其余字段与 `/admin/usage/logs` 的行对象一致。
 
 ```json
@@ -3997,13 +3998,19 @@ chat。管理面不做强制校验。
 （请求命中的下游名）。实际选中的上游 `model_id` 经 `X-AIGate-Routed-Model` 响应头告知
 （fallback 生效时 `X-AIGate-Fallback-Model` 给出最终目标，`X-AIGate-Routed-Model` 更新为它）；
 响应体回显客户端所问的下游 `name`。没有路由标识响应头，也没有 `router_id` 用量列。
+启用请求日志时，每次路由判定调用还会各记一条请求日志行（决策模型为
+`/internal/routing/decision`，LLM 判定为 `/internal/routing/llm`）。
 
 ### 3.12 请求日志
 
 请求日志记录固定推理入口（POST `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、
 `/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`；`/v1/embeddings`、
 `/v1/images/generations` 与 `/v1/rerank` 不采集）在客户端侧发来与看到的请求/响应对；
-keyword 护栏命中的片段在入库前替换为掩码。
+keyword 护栏命中的片段在入库前替换为掩码。启用时还会为自动路由判定（`decision` / `llm`）与
+护栏裁判（`decision_model` / `llm_judge`）的内部模型调用各记一行，合成路径分别为
+`/internal/routing/decision`、`/internal/routing/llm`、`/internal/guardrail/decision`、
+`/internal/guardrail/llm`；字段语义、状态码约定与用量关联见
+[docs/request-log.zh-CN.md](request-log.zh-CN.md)。
 该能力**默认关闭**（`-request-log=none`）：只有启用插件时才会注册下面两个路由，否则返回 `404`。仅管理员
 可读（挂在既有 `/admin/` 鉴权子树下）。每个被采集的请求都会带一个
 `X-AIGate-Request-Id` 响应头，取值与日志行的 `id` 一致。插件契约、各实现的配置、
@@ -4022,7 +4029,7 @@ keyword 护栏命中的片段在入库前替换为掩码。
 | `api_key_hash` | string | 直接按凭据 sha256 hex 过滤。**密钥 rotate 之后，旧日志只能用本参数查到**，不能用 `api_key_id`。 |
 | `model` | string | 精确匹配从请求体解析出的模型名。 |
 | `provider_model_id` | integer | 按请求实际使用或最后尝试的上游部署行过滤（`ai_model.id`）；转发前被拒绝的请求没有上游尝试，记录为 `0`。与 `model`（从请求体解析出的模型名）不同，它匹配路由选中的具体上游行。 |
-| `path` | string | 精确匹配入口路径，如 `/v1/messages`。 |
+| `path` | string | 精确匹配入口路径或内部模型调用合成路径，如 `/v1/messages`、`/internal/routing/decision`。 |
 | `status_code` | integer | 精确匹配 HTTP 状态码。 |
 | `stream` | bool | `true` / `false`，只取流式或非流式行。 |
 | `min_latency_ms` / `max_latency_ms` | integer | 延迟区间（毫秒，含端点）。`min > max` → `400 invalid latency range`。 |
@@ -4130,6 +4137,7 @@ JSON 对象。凭据类头一律不入库。
 | GET | `/admin/mcp/servers` | 列表（含停用）；可选 `enabled=true|false`、`keyword`（名称/别名/前缀/描述子串，大小写不敏感） |
 | POST | `/admin/mcp/servers` | 创建，201 |
 | POST | `/admin/mcp/servers/test` | 对未保存表单做连通性测试 |
+| POST | `/admin/mcp/servers/import-openapi` | 按内联清单同步 `openapi` 型服务器（`{"sources":[...]}`）；仅管理员，写配置审计 |
 | GET | `/admin/mcp/servers/{id}` | 详情 |
 | PUT | `/admin/mcp/servers/{id}` | 局部更新 |
 | DELETE | `/admin/mcp/servers/{id}` | 删除，同事务清理引用它的密钥授权行 |
@@ -4146,7 +4154,10 @@ JSON 对象。凭据类头一律不入库。
 | `alias` | string | 可选别名；非空时用作工具名前缀。 |
 | `prefix` | string | 工具名前缀，写入时由 `alias`（空则 `name`）算出并唯一；不接受入参。 |
 | `description` | string | 描述。 |
-| `transport` | string | `http`（Streamable HTTP）或 `sse`；默认 `http`。 |
+| `transport` | string | `http`（Streamable HTTP）、`sse` 或 `openapi`；默认 `http`。`openapi` 由 spec 生成按组工具，不连 MCP 上游。 |
+| `spec_path` | string | `openapi` 型必填：`-mcp-openapi-spec-root` 下的本地绝对路径，或 `http(s)://` URL；抓取一律匿名且受 SSRF 策略约束，凭据只注入对 `base_url` 的实际调用。 |
+| `base_url` | string | `openapi` 型必填：绝对 `http(s)://` 调用基址，不含 userinfo / query / fragment / `{变量}`；出站经 SSRF 校验。 |
+| `source` | string | 服务端赋值、只读：`manual`（管理面手建）或 `manifest`（清单同步建）；不接受入参。 |
 | `url` | string | 上游 MCP 服务器地址。 |
 | `auth_mode` | string | `none`（默认）、`credential` 或 `bearer`。`credential` 按凭据项的 `key` 注入请求头；`bearer` 取凭据首条 header 密钥值发 `Authorization: Bearer <值>`（已带 `Bearer ` 前缀时不重复）。 |
 | `credential_id` | integer | `auth_mode=credential` 或 `bearer` 时必填且 `> 0`，其它模式必须为 `0`。响应只回 ID，绝不回显凭据明文。 |
@@ -4163,12 +4174,37 @@ JSON 对象。凭据类头一律不入库。
 `400 custom headers value for "<key>" must be a string`；凭据头冲突报
 `400 custom headers must not set credential header "<key>"`。名称或前缀重复报
 `409 mcp server name or prefix already exists`。路径 `id` 非法报 `400 invalid mcp server id`。
-非法 `transport` 或 `auth_mode` 报 `400 transport must be "http" or "sse"` 或
+非法 `transport` 或 `auth_mode` 报 `400 transport must be "http", "sse" or "openapi"` 或
 `400 auth mode must be "none", "credential" or "bearer"`。
 
+`POST /admin/mcp/servers/import-openapi` 是 `openapi` 型服务器的清单同步入口。请求体只收 JSON
+`{"sources":[...]}`（1 MiB 上限）：`sources` 缺失或为 `null` 报 `400 sources is required`，显式
+`sources: []` 才是有意识的「清空清单」收敛；出现 `path` 报
+`400 manifest path is not supported; provide inline sources`——管理面不读磁盘清单、不获得任意文件
+读取能力。`sources` 是清单条目数组（`name`、`spec_path`、`base_url`、`auth_mode`、`credential_id`、
+`enabled`）而非 spec 正文，`enabled` 省略即 `false`（fail-closed）。本地 `spec_path` 受 spec root
+约束，`http(s)` 形式的 `spec_path` 与 `base_url` 都走 SSRF 校验；单条抓取/解析失败只计入 `errors`
+与 `skipped`，其余条目继续。按 `name` 收敛：只更新/停用 `source=manifest` 行（清单中消失的条目
+置 `enabled=false`，不删除），`source=manual` 行不覆盖，也不创建密钥授权。成功后重载注册表与目录
+缓存，并写字段级配置审计（`spec_path` / `base_url` 的 query 与凭据不进审计表）。启动期
+`-mcp-openapi-manifest` 同步用 actor `system/startup`，会删除 manifest 行的旧密钥授权，**网关重启后
+管理员须经 `PUT /admin/keys/{id}` 重新授权**。
+
+响应 `200 OK`（单条失败不改变状态码）：
+
+```json
+{"created": 1, "updated": 0, "disabled": 0, "skipped": 0, "errors": [],
+ "skipped_operation_summary": [{"reason": "external ref", "count": 1, "operations": ["ref_legacy"]}]}
+```
+
+`skipped_operation_summary` 按固定英文 `reason` 聚合本轮成功解析的各份 spec 的解析期跳过项，
+给出 `count` 与排序后的操作标识 `operations`；无跳过项为 `[]`，既有计数字段不变。
+
 创建、局部更新与「未保存表单探测」共用一份入参对象（字段同上，除 `id` / `prefix` /
-`created_at` / `updated_at` 外全部可选）：创建时未传字段按列默认值补齐，更新时只改出现的字段，
-改 `name` / `alias` 会重算 `prefix`。写操作后立即重载进程内注册表并失效工具目录缓存。
+`source` / `created_at` / `updated_at` 外全部可选）：创建时未传字段按列默认值补齐，更新时只改出现的字段，
+改 `name` / `alias` 会重算 `prefix`。**条件必填**：合并后 `transport=openapi` 时 `spec_path` 与
+`base_url` 都必填（留空返回 400），其余字段仍为可选。写操作后立即重载
+进程内注册表并失效工具目录缓存。
 进程内注册表还会每 30 秒从数据库刷新一次；内容未变化时不重建快照，变化时失效工具目录缓存。
 
 `GET /admin/mcp/servers` 响应 `200 OK`：
@@ -4203,6 +4239,23 @@ JSON 对象。凭据类头一律不入库。
 ```json
 {"tools": [{"name": "echo", "description": "Echo the input", "allowed": true}]}
 ```
+
+`transport=openapi` 时同一端点只读进程内 spec 快照（不做网络 I/O），返回组工具、组内 operation
+清单与 `skipped_operations`：
+
+```json
+{"tools": [{"name": "pets", "description": "宠物操作", "allowed": true,
+  "operations": [{"name": "list_pets", "allowed": true}, {"name": "create_pet", "allowed": false}]}],
+ "skipped_operations": 1,
+ "skipped_operation_summary": [{"reason": "external ref", "count": 1, "operations": ["ref_legacy"]}],
+ "derived_base_url": "https://spec.example.test/api", "example_url": "https://api.example.test/v1/pets"}
+```
+
+`allowed` 标记服务器级白/黑名单是否放行该组或该 operation；被整组拒绝的组仍出现，标
+`allowed: false`。`derived_base_url` 是 spec 的 `servers[0].url`（或 `host` + `basePath`）脱敏后
+的参考值，只展示、不自动生效，userinfo / query / fragment 一律不回显；`example_url` 由配置的
+`base_url` 与 spec 首个可调用 operation 的 path 拼出的示例 URL（占位符替换为 `example`），不含凭据、query 或本地
+规格路径；`skipped_operation_summary` 给出 `skipped_operations` 对应的操作标识、固定英文原因与计数。
 
 **最近探测健康缓存**：只有已保存服务器的连通性探测（`POST /admin/mcp/servers/{id}/test`）会在写出响应前
 记录最近一次探测结果（`mcp_servers` 的 `last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` /
@@ -6040,7 +6093,7 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 
 | 事项 | 说明 |
 |------|------|
-| 请求日志采集 | 请求日志中间件覆盖固定 POST 路径 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/decisions`、`/decisions`、`/v1/systemone` 与 `/systemone`；本次 `/v1/embeddings`、`/v1/images/generations` 与 `/v1/rerank` **不采集**。 |
+| 请求日志采集 | 请求日志中间件覆盖固定 POST 路径 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/decisions`、`/decisions`、`/v1/systemone` 与 `/systemone`；启用时另记内部模型调用行（`/internal/routing/decision`、`/internal/routing/llm`、`/internal/guardrail/decision`、`/internal/guardrail/llm`）；`/v1/embeddings`、`/v1/images/generations` 与 `/v1/rerank` **不采集**。 |
 | 回调采集 | callback 中间件只采集三个对话路径 `/v1/chat/completions`、`/v1/messages` 与 `/v1/responses`；不采集 decisions/systemone 入口，也不采集 embeddings/images/rerank。 |
 | 上游 URL 拼接 | 见下方「上游 URL 拼接规则」。`url` 末尾的斜杠会被去除。 |
 | SSRF 策略 | 出站请求（上游与 webhook 接收端）始终经 URL、拨号与重定向校验。私网/回环地址**默认拒绝**；以 `-allow-private-upstreams=true`（或 `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`）显式放行，或 `-dev` 下默认放行。永久拒绝集（云元数据、link-local、未指定、多播、TEST-NET）在任何配置下都拦截。 |

@@ -2757,7 +2757,9 @@ Requests with `request_kind` of `prewarm` / `compaction` / `memory` and `thread_
 Each call additionally carries `endpoint` (the matched data-plane endpoint, empty when unclassified
 or for internal calls) and `request_id` (the corresponding request-log row ID /
 `X-AIGate-Request-Id`, usable to locate the call in `/admin/request-logs`; empty when requestlog was
-not enabled or for legacy rows). All other call fields match the `/admin/usage/logs` row object.
+not enabled or for legacy rows). Usage rows of internal routing calls (`decision` / `llm`) point
+their `request_id` at their own internal request-log row (`/internal/routing/*`). All other call
+fields match the `/admin/usage/logs` row object.
 
 ```json
 {
@@ -4323,6 +4325,8 @@ rows record both `provider_model_id` (the upstream that served the request) and
 `X-AIGate-Routed-Model` response header (and `X-AIGate-Fallback-Model` when a fallback applied);
 the response body echoes the downstream `name` the client asked for. Earlier builds also
 returned a router identifier header; that header is gone, and usage has no `router_id` column.
+When request logs are enabled, each routing model call also gets its own request-log row
+(`/internal/routing/decision` for the decision model, `/internal/routing/llm` for the LLM judge).
 
 ### 3.12 Request Logs
 
@@ -4330,7 +4334,12 @@ Request logs record the client-side request/response pair for a fixed set of inf
 ingresses (POST `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`,
 `/decisions`, `/v1/systemone` and `/systemone`; `/v1/embeddings`, `/v1/images/generations`
 and `/v1/rerank` are not captured). Keyword guardrail matches in either body are replaced
-with masked fragments before storage. They are **off by default** (`-request-log=none`): the two routes below are
+with masked fragments before storage. When enabled, every internal model call made by
+auto-routing (`decision` / `llm`) and by guardrails (`decision_model` / `llm_judge`) also gets
+its own row under the synthetic paths `/internal/routing/decision`, `/internal/routing/llm`,
+`/internal/guardrail/decision` and `/internal/guardrail/llm`; see
+[docs/request-log.md](request-log.md) for field semantics, status conventions and usage linkage.
+They are **off by default** (`-request-log=none`): the two routes below are
 registered only when a plugin is enabled and return `404` otherwise. Only admins can
 read them (they hang off the existing `/admin/` auth subtree). Each captured request
 carries an `X-AIGate-Request-Id` response header equal to the log row's `id`. See
@@ -4350,7 +4359,7 @@ All 14 filter parameters are optional and may be combined; `0` / empty means "no
 | `api_key_hash` | string | Filter directly by credential sha256 hex. **After a key rotate, older rows are reachable only via this parameter**, not `api_key_id`. |
 | `model` | string | Exact match on the model name parsed from the request body. |
 | `provider_model_id` | integer | Filter by the upstream deployment row actually used or last attempted for the request (`ai_model.id`). Requests rejected before forwarding have no upstream attempt and record `0`. Unlike `model`, which matches the name parsed from the request body, this matches the concrete upstream row chosen by routing. |
-| `path` | string | Exact match on the ingress path, e.g. `/v1/messages`. |
+| `path` | string | Exact match on the ingress path or an internal model-call synthetic path, e.g. `/v1/messages`, `/internal/routing/decision`. |
 | `status_code` | integer | Exact HTTP status code match. |
 | `stream` | bool | `true` / `false` — only streaming or non-streaming rows. |
 | `min_latency_ms` / `max_latency_ms` | integer | Inclusive latency bounds (ms). `min > max` → `400 invalid latency range`. |
@@ -4464,6 +4473,7 @@ the downstream MCP plane.
 | GET | `/admin/mcp/servers` | List (includes disabled); optional `enabled=true|false`, `keyword` (case-insensitive substring of name/alias/prefix/description) |
 | POST | `/admin/mcp/servers` | Create, 201 |
 | POST | `/admin/mcp/servers/test` | Probe an unsaved form |
+| POST | `/admin/mcp/servers/import-openapi` | Sync `openapi` servers from an inline manifest (`{"sources":[...]}`); admin only, writes config audits |
 | GET | `/admin/mcp/servers/{id}` | Detail |
 | PUT | `/admin/mcp/servers/{id}` | Partial update |
 | DELETE | `/admin/mcp/servers/{id}` | Delete; also deletes the referencing key grants in one transaction |
@@ -4480,7 +4490,10 @@ Server object:
 | `alias` | string | Optional alias; when non-empty, used as the tool-name prefix. |
 | `prefix` | string | Tool-name prefix computed on write from `alias` (else `name`) and unique; not accepted as input. |
 | `description` | string | Description. |
-| `transport` | string | `http` (Streamable HTTP) or `sse`; defaults to `http`. |
+| `transport` | string | `http` (Streamable HTTP), `sse` or `openapi`; defaults to `http`. `openapi` generates grouped tools from a spec and does not connect to an MCP upstream. |
+| `spec_path` | string | Required for `openapi`: a local absolute path under `-mcp-openapi-spec-root`, or an `http(s)://` URL. Spec fetches are anonymous and SSRF-checked; credentials are injected only into calls to `base_url`. |
+| `base_url` | string | Required for `openapi`: the absolute `http(s)://` call target, without userinfo, query, fragment or `{variables}`; SSRF-checked. |
+| `source` | string | Read-only and server-assigned: `manual` (created on the admin plane) or `manifest` (manifest sync). Not accepted as input. |
 | `url` | string | Upstream MCP server URL. |
 | `auth_mode` | string | `none` (default), `credential` or `bearer`. `credential` injects each secret item's `key` as the header name; `bearer` takes the credential's first header secret value and sends `Authorization: Bearer <value>` (an existing `Bearer ` prefix is not duplicated). |
 | `credential_id` | integer | Required and `> 0` with `auth_mode=credential` or `bearer`, otherwise must be `0`. Responses return only the ID, never the credential plaintext. |
@@ -4499,12 +4512,41 @@ or `400 prefix "<name>" is a reserved route word`. A non-string `custom_headers`
 `400 custom headers must not set credential header "<key>"`. Duplicate name/prefix yields
 `409 mcp server name or prefix already exists`. An invalid path id yields
 `400 invalid mcp server id`. An invalid `transport` or `auth_mode` yields
-`400 transport must be "http" or "sse"` or `400 auth mode must be "none", "credential" or "bearer"`.
+`400 transport must be "http", "sse" or "openapi"` or `400 auth mode must be "none", "credential" or "bearer"`.
+
+`POST /admin/mcp/servers/import-openapi` is the manifest-sync entry point for `openapi` servers.
+Its body accepts only JSON `{"sources":[...]}` (1 MiB limit): a missing or `null` `sources`
+returns `400 sources is required`, an explicit `sources: []` is a deliberate "clear the manifest"
+convergence, and any `path` returns `400 manifest path is not supported; provide inline sources` —
+the admin plane never reads a manifest file from disk. `sources` is an array of manifest entries
+(`name`, `spec_path`, `base_url`, `auth_mode`, `credential_id`, `enabled`), not spec text; an
+omitted `enabled` is `false` (fail-closed). Local `spec_path` is confined to the configured spec
+root, and `http(s)` `spec_path` plus `base_url` are SSRF-checked; a failed fetch/parse of one entry
+is reported in `errors` / `skipped` and the rest continue. Rows converge by `name`: only
+`source=manifest` rows are updated or disabled (entries that disappear are set `enabled=false`,
+never deleted), `source=manual` rows are never overwritten, and no key grants are created. Success
+reloads the registry and catalog cache and writes field-level config audits (`spec_path` /
+`base_url` query strings and credentials are not written to the audit table). Startup sync via
+`-mcp-openapi-manifest` uses actor `system/startup` and deletes old key grants for manifest rows;
+administrators must re-authorize through `PUT /admin/keys/{id}` after a gateway restart.
+
+Response `200 OK` (single-entry failures never change the HTTP status):
+
+```json
+{"created": 1, "updated": 0, "disabled": 0, "skipped": 0, "errors": [],
+ "skipped_operation_summary": [{"reason": "external ref", "count": 1, "operations": ["ref_legacy"]}]}
+```
+
+`skipped_operation_summary` aggregates the parse-time skipped operations of all successfully
+parsed sources by fixed English `reason`, with `count` and the sorted operation IDs in `operations`;
+it is `[]` when nothing was skipped, and the existing count fields are unchanged.
 
 Create, partial update and "probe an unsaved form" share one input object (all fields above
-except `id` / `prefix` / `created_at` / `updated_at` are optional): creation fills omitted
+except `id` / `prefix` / `source` / `created_at` / `updated_at` are optional): creation fills omitted
 fields from column defaults, updates change only present fields, and changing `name` / `alias`
-recomputes `prefix`. Every write reloads the in-process registry and invalidates the tool
+recomputes `prefix`. **Conditionally required**: when the resulting `transport=openapi`, both
+`spec_path` and `base_url` are required (empty values return 400); all other fields remain
+optional. Every write reloads the in-process registry and invalidates the tool
 catalog cache immediately. The in-process registry also refreshes from the database every
 30 seconds; unchanged snapshots are not rebuilt, and a changed snapshot invalidates the tool
 catalog cache.
@@ -4544,6 +4586,25 @@ returns the unified `500 internal server error`:
 ```json
 {"tools": [{"name": "echo", "description": "Echo the input", "allowed": true}]}
 ```
+
+For a `transport=openapi` server the same endpoint reads the in-process spec snapshot (no network
+I/O) and returns group tools, their full operation lists and `skipped_operations`:
+
+```json
+{"tools": [{"name": "pets", "description": "Pet operations", "allowed": true,
+  "operations": [{"name": "list_pets", "allowed": true}, {"name": "create_pet", "allowed": false}]}],
+ "skipped_operations": 1,
+ "skipped_operation_summary": [{"reason": "external ref", "count": 1, "operations": ["ref_legacy"]}],
+ "derived_base_url": "https://spec.example.test/api", "example_url": "https://api.example.test/v1/pets"}
+```
+
+`allowed` marks whether the server-level allow/deny lists keep the group or operation; groups
+rejected as a whole still appear, marked `allowed: false`. `derived_base_url` is the sanitized
+`servers[0].url` (or `host` + `basePath`) from the spec, for reference only — it is never applied;
+userinfo, query and fragment are stripped. `example_url` is a ready-to-read sample URL built from
+the configured `base_url` plus the spec's first callable operation path (placeholders replaced by `example`),
+with no credentials, no query and no local spec path. `skipped_operation_summary` carries the
+operation IDs, fixed English reason and count for the `skipped_operations` number.
 
 **Probe health cache.** Only a probe of a saved server (`POST /admin/mcp/servers/{id}/test`)
 records the latest probe result (`last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` /
@@ -6480,7 +6541,7 @@ See [docs/deploy.md](deploy.md) for the full runbook, including the warning to b
 
 | Topic | Detail |
 |-------|--------|
-| Request log capture | Request-log middleware covers the fixed POST paths `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`, `/decisions`, `/v1/systemone` and `/systemone`; `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` are **not** captured in this release. |
+| Request log capture | Request-log middleware covers the fixed POST paths `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`, `/decisions`, `/v1/systemone` and `/systemone`; when enabled it also writes internal model-call rows (`/internal/routing/decision`, `/internal/routing/llm`, `/internal/guardrail/decision`, `/internal/guardrail/llm`); `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` are **not** captured in this release. |
 | Callback capture | Callback middleware captures only the three chat paths `/v1/chat/completions`, `/v1/messages` and `/v1/responses`; it does **not** capture the decisions/systemone ingresses or embeddings/images/rerank. |
 | Upstream URL joining | See "Upstream URL joining" below. Trailing slashes on `url` are trimmed. |
 | SSRF policy | Outbound requests (upstreams and webhook receivers) always run through URL, dial and redirect validation. Private/loopback targets are **blocked by default**; allow them explicitly with `-allow-private-upstreams=true` (or `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`), or run with `-dev` where the default is `true`. The permanently denied set (cloud metadata, link-local, unspecified, multicast, TEST-NET) is blocked in every configuration. |
