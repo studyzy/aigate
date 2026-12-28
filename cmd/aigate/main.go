@@ -47,6 +47,7 @@ import (
 	_ "aigate/internal/guardrail/llmjudge"  // 空导入：init() 注册 llm_judge kind
 	"aigate/internal/httpx"
 	"aigate/internal/mcp"
+	"aigate/internal/memory"
 	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/notify"
@@ -215,6 +216,13 @@ func run() error {
 		return fmt.Errorf("start agent ua engine: %w", err)
 	}
 	defer agentUAEng.Stop()
+	// Memory 身份绑定引擎：全进程唯一实例。首次加载失败必须拒绝启动，
+	// 否则绑定快照长期为空且后台 TTL 刷新不会运行。
+	memoryBindingEng := memory.NewBindingEngine(memoryBindingStore{store: store}, 30*time.Second)
+	if err := memoryBindingEng.Start(); err != nil {
+		return fmt.Errorf("start memory binding engine: %w", err)
+	}
+	defer memoryBindingEng.Stop()
 	// 运行记录保留期（0 = 不清理）；保留期 > 0 时启动即清一次，此后每小时一次。
 	// stop 由 defer 调用，保证任何返回路径都不留下操作已关闭 store 的 goroutine。
 	stopGuardrailRunRetention := startGuardrailRunRetention(
@@ -408,8 +416,10 @@ func run() error {
 	// 没有登记任何 MCP 服务器时只是空注册表，不影响既有数据面。
 	// admin.Register 由它统一调用，同时传入护栏引擎、Agent 上下文引擎与 User-Agent 规则引擎，
 	// 以注册 /admin/guardrails/*、运行记录、/admin/agent-context/* 路由并支持设置里的规则热更新。
+	// Memory 绑定刷新回调经 adminOpts 以 WithMemoryBindingChanged 注入，使绑定写操作即时刷新快照。
 	agw := agentgw.NewGateway(store)
-	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw, agentUAEng)
+	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw, agentUAEng,
+		admin.WithMemoryBindingChanged(memoryBindingEng.Reload))
 	if err != nil {
 		return err
 	}
@@ -622,10 +632,38 @@ func pruneGuardrailRuns(ctx context.Context, store *model.Store, retention time.
 	}
 }
 
+// memoryBindingStore 把 model.Store 的未软删绑定列表适配为 memory.Store，
+// 让 internal/memory 不依赖 internal/model。
+type memoryBindingStore struct {
+	store *model.Store
+}
+
+// ListBindings 读取全部未软删绑定并逐字段转换为 memory.Binding 快照行。
+func (s memoryBindingStore) ListBindings(ctx context.Context) ([]memory.Binding, error) {
+	rows, err := s.store.ListMemoryBindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bindings := make([]memory.Binding, 0, len(rows))
+	for i := range rows {
+		row := &rows[i]
+		bindings = append(bindings, memory.Binding{
+			APIKeyID:     row.APIKeyID,
+			MemoryUserID: row.MemoryUserID,
+			TeamID:       row.TeamID,
+			AgentID:      row.AgentID,
+			TaskID:       row.TaskID,
+			Enabled:      row.Enabled,
+		})
+	}
+	return bindings, nil
+}
+
 // registerMCPGateway 装配 MCP/Agent 网关与管理面路由，返回 MCP Gateway 供停机排空。
 //
 // guardrails、agentContext 与 agentUA 一并传给 admin.Register 以注册护栏、Agent 上下文管理路由
 // 并在设置更新后同步刷新 User-Agent 规则引擎。
+// adminOpts 透传给 admin.Register 的可选装配项（如 WithMemoryBindingChanged 注入绑定刷新回调）。
 // MCP 网关始终装配，初始化失败时拒绝启动。
 func registerMCPGateway(
 	ctx context.Context,
@@ -638,6 +676,7 @@ func registerMCPGateway(
 	agentContext *agentcontext.Engine,
 	agw *agentgw.Gateway,
 	agentUA *agentua.Engine,
+	adminOpts ...admin.RegisterOption,
 ) (*mcp.Gateway, error) {
 	gw := mcp.NewGateway(store)
 	if err := gw.ReloadRegistry(ctx); err != nil {
@@ -652,7 +691,7 @@ func registerMCPGateway(
 		agw.Register(mux)
 		agw.Start(cfg.AgentCallRetentionDays)
 	}
-	admin.Register(mux, store, src, logs, gw, guardrails, agw, agentContext, agentUA)
+	admin.Register(mux, store, src, logs, gw, guardrails, agw, agentContext, agentUA, adminOpts...)
 	return gw, nil
 }
 

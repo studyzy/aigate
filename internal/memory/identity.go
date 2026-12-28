@@ -38,7 +38,8 @@ type Binding struct {
 	Enabled      bool
 }
 
-// Store 提供按 AIGate API Key 解析 Core 绑定的只读接口；快照、TTL 与并发控制由调用方负责。
+// Store 提供绑定快照的全量只读加载接口：BindingEngine 通过 ListBindings 一次载入全部未软删
+// 绑定并在进程内提供按键解析；快照、TTL 与并发控制由引擎负责。
 type Store interface {
-	ResolveBinding(ctx context.Context, apiKeyID uint) (Binding, bool)
+	ListBindings(ctx context.Context) ([]Binding, error)
 }
