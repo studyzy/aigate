@@ -122,7 +122,11 @@ func TestRuleFindAllBudgetAndContext(t *testing.T) {
 	if _, err := r.findAll(context.Background(), text, false); !errors.Is(err, guardrail.ErrGuardrailUnavailable) {
 		t.Fatalf("超预算应返回护栏失败，实得 %v", err)
 	}
-	spans, err := r.findAll(context.Background(), text, true)
+	// 超预算对 firstOnly 同样是护栏失败，绝不静默放行。
+	if _, err := r.findAll(context.Background(), text, true); !errors.Is(err, guardrail.ErrGuardrailUnavailable) {
+		t.Fatalf("firstOnly 超预算也应返回护栏失败，实得 %v", err)
+	}
+	spans, err := r.findAll(context.Background(), strings.Repeat("a", 100), true)
 	if err != nil || len(spans) != 1 || spans[0] != (preset.Span{Start: 0, End: 1}) {
 		t.Fatalf("firstOnly = %v, err=%v, want 首个区间且无错误", spans, err)
 	}
@@ -141,5 +145,50 @@ func TestRuleFindAllBudgetAndContext(t *testing.T) {
 		if s.End > s.Start {
 			t.Fatalf("零宽正则不该产生非零宽区间: %+v", got)
 		}
+	}
+}
+
+// zeroWidthFirstMatcher 的首个命中是零宽区间，用来钉住 preset.Matcher 路径的
+// firstOnly 也不能拿零宽首命中当结果。
+type zeroWidthFirstMatcher struct{}
+
+func (*zeroWidthFirstMatcher) Name() string          { return "zero_width_first" }
+func (*zeroWidthFirstMatcher) Category() string      { return "test" }
+func (*zeroWidthFirstMatcher) DefaultAction() string { return "" }
+func (*zeroWidthFirstMatcher) Description() string   { return "" }
+func (*zeroWidthFirstMatcher) Contextual() bool      { return false }
+func (*zeroWidthFirstMatcher) FindAll(string) []preset.Span {
+	return []preset.Span{{Start: 0, End: 0}, {Start: 6, End: 12}, {Start: 20, End: 26}}
+}
+
+// TestRuleFindAllFirstOnlySkipsZeroWidth 钉住 firstOnly 的两条路径都返回首个
+// **非零宽**命中，且不改变 ^/$ 锚点语义（仍是一次有界 FindAllStringIndex）。
+func TestRuleFindAllFirstOnlySkipsZeroWidth(t *testing.T) {
+	const text = "hello secret world"
+	want := preset.Span{Start: strings.Index(text, "secret"), End: strings.Index(text, "secret") + len("secret")}
+
+	re := rule{re: regexp.MustCompile("(secret)?")}
+	spans, err := re.findAll(context.Background(), text, true)
+	if err != nil {
+		t.Fatalf("regex 路径 findAll: %v", err)
+	}
+	if len(spans) != 1 || spans[0] != want {
+		t.Fatalf("regex 路径 firstOnly = %+v, want [%+v]", spans, want)
+	}
+
+	m := rule{matcher: &zeroWidthFirstMatcher{}}
+	spans, err = m.findAll(context.Background(), text, true)
+	if err != nil {
+		t.Fatalf("matcher 路径 findAll: %v", err)
+	}
+	if len(spans) != 1 || spans[0] != want {
+		t.Fatalf("matcher 路径 firstOnly = %+v, want [%+v]", spans, want)
+	}
+
+	// 只含零宽命中时返回空，不伪造命中。
+	empty := rule{re: regexp.MustCompile("a*")}
+	spans, err = empty.findAll(context.Background(), strings.Repeat("b", 8), true)
+	if err != nil || len(spans) != 0 {
+		t.Fatalf("纯零宽输入 firstOnly = %+v, err=%v, want 空", spans, err)
 	}
 }

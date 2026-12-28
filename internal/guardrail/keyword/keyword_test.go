@@ -842,8 +842,8 @@ func TestBlockVerdictStillRecordsLaterPII(t *testing.T) {
 	}
 }
 
-// TestMatchCountBudget 钉住：自定义正则的命中数有上限，超预算按护栏失败处理，
-// 不再一次性枚举数百万区间；block 规则只取首个命中即可定裁决。
+// TestMatchCountBudget 钉住：自定义正则的命中数有上限，超预算按护栏失败处理
+// （fail_closed），不再一次性枚举数百万区间；预算内 block 规则仍取首个非零宽命中。
 func TestMatchCountBudget(t *testing.T) {
 	k := mustKind(t)
 	big := strings.Repeat("a", 10001)
@@ -852,8 +852,27 @@ func TestMatchCountBudget(t *testing.T) {
 		t.Fatal("命中数超预算应判护栏失败（fail_closed），不能静默放行")
 	}
 	blockCfg := `{"patterns":[{"name":"a","regex":"a","action":"block"}]}`
-	v := mustEvaluate(t, k, blockCfg, big)
+	if _, err := k.Evaluate(context.Background(), evalTexts(big), json.RawMessage(blockCfg)); err == nil {
+		t.Fatal("block 规则命中数超预算也应判护栏失败，不能静默放行")
+	}
+	v := mustEvaluate(t, k, blockCfg, "aaa")
 	if v.Action != guardrail.ActionBlock {
 		t.Fatalf("block 规则应只取首个命中并给出 block，实得 %+v", v)
+	}
+}
+
+// TestBlockRegexZeroWidthFirstHit 钉住：可空正则的首个命中是零宽区间，
+// firstOnly 必须取「首个非零宽命中」，否则后面的真实命中被静默跳过、block 规则放行。
+func TestBlockRegexZeroWidthFirstHit(t *testing.T) {
+	k := mustKind(t)
+	cfg := `{"patterns":[{"name":"secret","regex":"(secret)?","action":"block"}]}`
+	mustValidate(t, k, cfg)
+	v := mustEvaluate(t, k, cfg, "hello secret world")
+	if v.Action != guardrail.ActionBlock {
+		t.Fatalf("首个零宽命中之后的真实命中被漏检: %+v", v)
+	}
+	// 纯零宽文本仍不得命中（不能为了修复漏检把零宽区间算成命中）。
+	if got := mustEvaluate(t, k, cfg, "hello world"); got.Action != guardrail.ActionAllow {
+		t.Fatalf("零宽命中不应算命中: %+v", got)
 	}
 }

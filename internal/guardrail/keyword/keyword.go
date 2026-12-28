@@ -408,39 +408,48 @@ type rule struct {
 
 // findAll 返回该规则在一段文本里的命中区间（UTF-8 字节偏移），受命中数预算与 ctx 约束。
 //
-// firstOnly 用于「只需首个命中定裁决且没有日志掩码收集器」的 block 规则：自定义正则
-// 用 n=1 的 FindAllStringIndex 只取首个命中，不再枚举全量命中。其余路径也只枚举到
-// 预算 +1 个命中，超预算即按护栏失败处理；仍用一次 FindAllStringIndex 而非逐段切片
-// 重复匹配，避免改变 ^ / $ 等锚点的语义。preset.Matcher 的接口一次返回全部命中，
-// 无法提前结束，至少用同一预算挡住后续处理被放大。
+// 所有路径都只枚举到预算 +1 个命中，超预算即按护栏失败处理；仍用一次
+// FindAllStringIndex 而非逐段切片重复匹配，避免改变 ^ / $ 等锚点的语义。
+// preset.Matcher 的接口一次返回全部命中，无法提前结束，至少用同一预算挡住后续处理。
+// firstOnly 用于「只需首个命中定裁决且没有日志掩码收集器」的 block 规则，但它取的是
+// **首个非零宽命中**：可空正则（如 "(secret)?" / "a*"）的首个命中是零宽区间，会被
+// Evaluate 过滤掉，直接取它会让后面的真实命中被静默跳过（block 规则静默放行）。
 func (r rule) findAll(ctx context.Context, text string, firstOnly bool) ([]preset.Span, error) {
+	var spans []preset.Span
 	if r.matcher != nil {
-		spans := r.matcher.FindAll(text)
+		spans = r.matcher.FindAll(text)
 		if len(spans) > maxMatchSpansPerText {
 			return nil, errMatchBudgetExceeded
 		}
-		if firstOnly && len(spans) > 1 {
-			return spans[:1], nil
+	} else {
+		indexes := r.re.FindAllStringIndex(text, maxMatchSpansPerText+1)
+		if len(indexes) > maxMatchSpansPerText {
+			return nil, errMatchBudgetExceeded
 		}
-		return spans, nil
+		spans = make([]preset.Span, len(indexes))
+		for i, idx := range indexes {
+			// 区间转换也逐条检查 ctx，让引擎的 WithTimeout 能打断纯 CPU 扫描。
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			spans[i] = preset.Span{Start: idx[0], End: idx[1]}
+		}
 	}
-	limit := maxMatchSpansPerText + 1
 	if firstOnly {
-		limit = 1
-	}
-	indexes := r.re.FindAllStringIndex(text, limit)
-	if len(indexes) > maxMatchSpansPerText {
-		return nil, errMatchBudgetExceeded
-	}
-	spans := make([]preset.Span, len(indexes))
-	for i, idx := range indexes {
-		// 区间转换也逐条检查 ctx，让引擎的 WithTimeout 能打断纯 CPU 扫描。
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		spans[i] = preset.Span{Start: idx[0], End: idx[1]}
+		return firstNonEmptySpans(spans), nil
 	}
 	return spans, nil
+}
+
+// firstNonEmptySpans 返回首个非零宽命中（没有则 nil）。零宽命中不参与动作判定，
+// 绝不能拿它充当「首个命中」而丢掉后续真实匹配。
+func firstNonEmptySpans(spans []preset.Span) []preset.Span {
+	for _, s := range spans {
+		if s.End > s.Start {
+			return []preset.Span{s}
+		}
+	}
+	return nil
 }
 
 // ruleset 是一份编译后的配置；由 rulesetFor 的单槽缓存按原始配置字节复用，
