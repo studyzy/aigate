@@ -4086,6 +4086,7 @@ JSON 对象。凭据类头一律不入库。
 | GET | `/admin/mcp/servers` | 列表（含停用）；可选 `enabled=true|false`、`keyword`（名称/别名/前缀/描述子串，大小写不敏感） |
 | POST | `/admin/mcp/servers` | 创建，201 |
 | POST | `/admin/mcp/servers/test` | 对未保存表单做连通性测试 |
+| POST | `/admin/mcp/servers/import-openapi` | 按内联清单同步 `openapi` 型服务器（`{"sources":[...]}`）；仅管理员，写配置审计 |
 | GET | `/admin/mcp/servers/{id}` | 详情 |
 | PUT | `/admin/mcp/servers/{id}` | 局部更新 |
 | DELETE | `/admin/mcp/servers/{id}` | 删除，同事务清理引用它的密钥授权行 |
@@ -4102,7 +4103,10 @@ JSON 对象。凭据类头一律不入库。
 | `alias` | string | 可选别名；非空时用作工具名前缀。 |
 | `prefix` | string | 工具名前缀，写入时由 `alias`（空则 `name`）算出并唯一；不接受入参。 |
 | `description` | string | 描述。 |
-| `transport` | string | `http`（Streamable HTTP）或 `sse`；默认 `http`。 |
+| `transport` | string | `http`（Streamable HTTP）、`sse` 或 `openapi`；默认 `http`。`openapi` 由 spec 生成按组工具，不连 MCP 上游。 |
+| `spec_path` | string | `openapi` 型必填：`-mcp-openapi-spec-root` 下的本地绝对路径，或 `http(s)://` URL；抓取一律匿名且受 SSRF 策略约束，凭据只注入对 `base_url` 的实际调用。 |
+| `base_url` | string | `openapi` 型必填：绝对 `http(s)://` 调用基址，不含 userinfo / query / fragment / `{变量}`；出站经 SSRF 校验。 |
+| `source` | string | 服务端赋值、只读：`manual`（管理面手建）或 `manifest`（清单同步建）；不接受入参。 |
 | `url` | string | 上游 MCP 服务器地址。 |
 | `auth_mode` | string | `none`（默认）、`credential` 或 `bearer`。`credential` 按凭据项的 `key` 注入请求头；`bearer` 取凭据首条 header 密钥值发 `Authorization: Bearer <值>`（已带 `Bearer ` 前缀时不重复）。 |
 | `credential_id` | integer | `auth_mode=credential` 或 `bearer` 时必填且 `> 0`，其它模式必须为 `0`。响应只回 ID，绝不回显凭据明文。 |
@@ -4122,8 +4126,27 @@ JSON 对象。凭据类头一律不入库。
 非法 `transport` 或 `auth_mode` 报 `400 transport must be "http", "sse" or "openapi"` 或
 `400 auth mode must be "none", "credential" or "bearer"`。
 
+`POST /admin/mcp/servers/import-openapi` 是 `openapi` 型服务器的清单同步入口。请求体只收 JSON
+`{"sources":[...]}`（1 MiB 上限）：`sources` 缺失或为 `null` 报 `400 sources is required`，显式
+`sources: []` 才是有意识的「清空清单」收敛；出现 `path` 报
+`400 manifest path is not supported; provide inline sources`——管理面不读磁盘清单、不获得任意文件
+读取能力。`sources` 是清单条目数组（`name`、`spec_path`、`base_url`、`auth_mode`、`credential_id`、
+`enabled`）而非 spec 正文，`enabled` 省略即 `false`（fail-closed）。本地 `spec_path` 受 spec root
+约束，`http(s)` 形式的 `spec_path` 与 `base_url` 都走 SSRF 校验；单条抓取/解析失败只计入 `errors`
+与 `skipped`，其余条目继续。按 `name` 收敛：只更新/停用 `source=manifest` 行（清单中消失的条目
+置 `enabled=false`，不删除），`source=manual` 行不覆盖，也不创建密钥授权。成功后重载注册表与目录
+缓存，并写字段级配置审计（`spec_path` / `base_url` 的 query 与凭据不进审计表）。启动期
+`-mcp-openapi-manifest` 同步用 actor `system/startup`，会删除 manifest 行的旧密钥授权，**网关重启后
+管理员须经 `PUT /admin/keys/{id}` 重新授权**。
+
+响应 `200 OK`（单条失败不改变状态码）：
+
+```json
+{"created": 1, "updated": 0, "disabled": 0, "skipped": 0, "errors": []}
+```
+
 创建、局部更新与「未保存表单探测」共用一份入参对象（字段同上，除 `id` / `prefix` /
-`created_at` / `updated_at` 外全部可选）：创建时未传字段按列默认值补齐，更新时只改出现的字段，
+`source` / `created_at` / `updated_at` 外全部可选）：创建时未传字段按列默认值补齐，更新时只改出现的字段，
 改 `name` / `alias` 会重算 `prefix`。写操作后立即重载进程内注册表并失效工具目录缓存。
 进程内注册表还会每 30 秒从数据库刷新一次；内容未变化时不重建快照，变化时失效工具目录缓存。
 
@@ -4159,6 +4182,17 @@ JSON 对象。凭据类头一律不入库。
 ```json
 {"tools": [{"name": "echo", "description": "Echo the input", "allowed": true}]}
 ```
+
+`transport=openapi` 时同一端点只读进程内 spec 快照（不做网络 I/O），返回组工具、组内 operation
+清单与 `skipped_operations`：
+
+```json
+{"tools": [{"name": "pets", "description": "宠物操作", "allowed": true,
+  "operations": [{"name": "list_pets", "allowed": true}, {"name": "create_pet", "allowed": false}]}],
+ "skipped_operations": 1}
+```
+
+`allowed` 标记服务器级白/黑名单是否放行该组或该 operation；被整组拒绝的组仍出现，标 `allowed: false`。
 
 **最近探测健康缓存**：只有已保存服务器的连通性探测（`POST /admin/mcp/servers/{id}/test`）会在写出响应前
 记录最近一次探测结果（`mcp_servers` 的 `last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` /

@@ -2,7 +2,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import type { MCPConnectionTest, MCPServer, MCPTool } from "@/api/types";
+import type { MCPConnectionTest, MCPServer, MCPToolCatalog, MCPToolOperation } from "@/api/types";
 import { useToast } from "@/components/ui/Toast";
 import { ConfirmDialog } from "@/components/ui/Overlay";
 import { Table, type Column } from "@/components/ui/Table";
@@ -33,7 +33,7 @@ export function MCPPage() {
   const catalogs = useQueries({
     queries: (list.data?.mcp_servers ?? []).map((srv) => ({
       queryKey: ["mcp-tools", srv.id],
-      queryFn: () => api<{ tools: MCPTool[] }>("/admin/mcp/servers/" + srv.id + "/tools"),
+      queryFn: () => api<MCPToolCatalog>("/admin/mcp/servers/" + srv.id + "/tools"),
       staleTime: TOOL_CATALOG_STALE_MS,
       retry: false,
     })),
@@ -43,6 +43,15 @@ export function MCPPage() {
     const count = catalogs[index]?.data?.tools.length;
     if (count !== undefined) toolCount.set(srv.id, count);
   });
+  // openapi 型的 /tools 返回按组工具与 operation 清单；首期只在页面上只读展示。
+  const groupedTools = catalogs.flatMap((query, index) => {
+    const srv = (list.data?.mcp_servers ?? [])[index];
+    if (!srv) return [];
+    return (query.data?.tools ?? [])
+      .filter((tool) => tool.operations?.length)
+      .map((tool) => ({ key: srv.id + "-" + tool.name, server: srv.name, tool }));
+  });
+  const skippedOperations = catalogs.reduce((total, query) => total + (query.data?.skipped_operations ?? 0), 0);
 
   const remove = useApiMutation([["mcp-servers"]], (id: number) => api("/admin/mcp/servers/" + id, { method: "DELETE" }), {
     onSuccess: () => setDeleting(null),
@@ -72,6 +81,17 @@ export function MCPPage() {
     { key: "alias", header: t("mcp.alias"), render: (s) => s.alias || "—" },
     { key: "transport", header: t("mcp.transport"), render: (s) => <Badge>{s.transport}</Badge> },
     { key: "url", header: t("mcp.url"), render: (s) => <span className="font-mono text-xs">{s.url}</span> },
+    {
+      key: "spec_path",
+      header: t("mcp.specPath"),
+      render: (s) => <span className="break-all font-mono text-xs">{s.spec_path || "—"}</span>,
+    },
+    {
+      key: "base_url",
+      header: t("mcp.baseUrl"),
+      render: (s) => <span className="break-all font-mono text-xs">{s.base_url || "—"}</span>,
+    },
+    { key: "source", header: t("mcp.source"), render: (s) => <Badge>{s.source || "—"}</Badge> },
     {
       key: "tools",
       header: t("mcp.tools"),
@@ -108,6 +128,16 @@ export function MCPPage() {
     },
   ];
 
+  const operations = (items: MCPToolOperation[]) => (
+    <span className="flex flex-wrap gap-1">
+      {items.map((op) => (
+        <Badge key={op.name} tone={op.allowed ? "green" : undefined}>
+          {op.name}
+        </Badge>
+      ))}
+    </span>
+  );
+
   return (
     <section>
       <PageHeader title={t("mcp.title")} actions={<Button onClick={() => setCreating(true)}>{t("mcp.new")}</Button>} />
@@ -118,6 +148,9 @@ export function MCPPage() {
         </code>
         <span>{t("mcp.clientEndpointHint")}</span>
       </div>
+      {(list.data?.mcp_servers ?? []).some((s) => s.transport === "openapi") ? (
+        <p className="mb-4 text-xs text-slate-600">{t("mcp.openapiReadOnlyHint")}</p>
+      ) : null}
       {list.isError ? (
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
@@ -135,6 +168,24 @@ export function MCPPage() {
           }
         />
       )}
+
+      {groupedTools.length > 0 ? (
+        <div data-testid="mcp-group-tools-preview" className="mt-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
+          <h2 className="text-sm font-medium text-slate-700">{t("mcp.groupToolsTitle")}</h2>
+          <p className="mt-1 text-xs text-slate-500">{t("mcp.groupOperations")}</p>
+          <dl className="mt-3 space-y-2">
+            {groupedTools.map(({ key, server, tool }) => (
+              <div key={key} className="min-w-0">
+                <dt className="text-xs text-slate-500">{server + " / " + tool.name}</dt>
+                <dd className="mt-0.5">{operations(tool.operations ?? [])}</dd>
+              </div>
+            ))}
+          </dl>
+          {skippedOperations > 0 ? (
+            <p className="mt-3 text-xs text-slate-600">{t("mcp.skippedOperations", { count: skippedOperations })}</p>
+          ) : null}
+        </div>
+      ) : null}
 
       {creating || editing ? (
         <MCPServerDrawer

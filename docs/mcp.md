@@ -20,6 +20,8 @@ are in [deploy.md](deploy.md); the console page is described in
 | Flag | Environment variable | Default | Notes |
 |------|----------------------|---------|-------|
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | Days to retain `mcp_tool_calls` rows (`0` = keep forever); must be >= 0 and <= 36500. |
+| `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | (empty) | Local manifest read once at startup to converge `source=manifest` `openapi` servers (audit actor `system/startup`); empty = no startup sync. An omitted `enabled` is `false` (fail-closed), so entries need an explicit `enabled: true`. |
+| `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | (empty) | Trusted absolute root for local `spec_path` values (must exist, not be a symlink or `/`, not be world-writable); empty = all local specs are rejected and only `http(s)://` locations are accepted. |
 
 Precedence is flag > environment variable > default. The full configuration table is in
 [deploy.md](deploy.md). The per-call upstream timeout is configured per server with
@@ -28,6 +30,15 @@ Precedence is flag > environment variable > default. The full configuration tabl
 session periodically. The tool catalog caches for 60 seconds by default (shorter if the upstream declares a shorter TTL hint), the number of concurrent catalog fetches is capped at 16,
 and a single `tools/list` is capped at 2000 tools (truncated and marked in
 `_meta["aigate/truncated"]`).
+
+The manifest and the spec root are trusted configuration: **whoever can write the manifest can
+decide outbound targets and credential bindings** (`base_url` fixes the call target and
+`auth_mode` / `credential_id` fix credential injection), so protect them like a secret file.
+`http(s)` `spec_path` values and `base_url` both go through the SSRF policy; loopback is private
+too, so the default posture is fail-closed and only an explicit
+`-allow-private-upstreams=true` (or `-dev`) allows it, with no per-server bypass. That switch is
+**process-wide**: enabling it for one local OpenAPI service also widens the webhook, SMTP and
+model-upstream outbound surfaces, while the permanently denied set is unchanged.
 
 ## Getting started
 
@@ -43,6 +54,11 @@ and a single `tools/list` is capped at 2000 tools (truncated and marked in
    `sql/init.sql` must not run it. `sql/20261214-mcp-gateway.sql` is a historical pre-0.3.0
    (0.1.0 → 0.2.0) script only: it contains only `CREATE TABLE IF NOT EXISTS` and **can be
    re-run**, but it must not be run against a 0.3.0 or later schema.
+   The OpenAPI counterpart is `sql/20261228-mcp-openapi.sql` (**MySQL only**), which adds
+   `spec_path` / `base_url` / `source` to `mcp_servers` (between `transport` and `url`); it is
+   also **not idempotent** and applies only to existing MySQL instances missing those columns.
+   Fresh installs from the updated `sql/init.sql` must not run it; SQLite gets the columns from
+   AutoMigrate and has no incremental script.
 2. **Check the routes**: once the gateway is running, `GET /mcp/enabled` returns
    `{"enabled": true}` without authentication — a boolean only, never a catalog or grant
    information.
@@ -57,6 +73,13 @@ and a single `tools/list` is capped at 2000 tools (truncated and marked in
    each marked `allowed` according to the server-level allow/deny lists). Every write reloads the registry and invalidates the catalog cache
    immediately; the registry also converges from the database every 30 seconds (unchanged
    snapshots are not rebuilt).
+   `transport=openapi` servers are registered by manifest sync: `-mcp-openapi-manifest` at
+   startup, or `POST /admin/mcp/servers/import-openapi` on the admin plane, which accepts only
+   JSON `{"sources":[...]}` (no `path`); both converge `source=manifest` rows by `name`. The
+   WebUI's first version is read-only: it displays `spec_path` / `base_url` / `source` and the
+   grouped tool preview. For these servers `GET /admin/mcp/servers/{id}/tools` returns group
+   tools, their operation lists (each marked `allowed`) and `skipped_operations`, with no
+   network I/O.
 4. **Grant servers to keys**: `PUT /admin/keys/{id}` accepts `mcp_servers` as a **full
    replacement**, e.g. `[{"server_id": 1, "allowed_tools": ["echo"]}]`; `allowed_tools: []`
    means all tools of that server (still bounded by the server-level allow/deny lists). Omitting
@@ -66,6 +89,14 @@ and a single `tools/list` is capped at 2000 tools (truncated and marked in
    self-grant arbitrary MCP servers. Only a system `admin` may set `mcp_servers` on
    `PUT /admin/keys/{id}`; a `group_admin` receives `403 group_admin cannot update mcp_servers or agents`.
 5. **Connect a client**: see "Client setup examples" below.
+
+> **Administrators must re-authorize after a restart.** The first startup sync
+> (`actor=system/startup`) deletes all old key grants for `source=manifest` rows in one
+> transaction (fail-closed: the spec may have changed during downtime and no old snapshot is
+> available for comparison). The sync never creates grants, so **after a gateway restart the
+> administrator must grant them again** through the existing `PUT /admin/keys/{id}`. Entries
+> that disappear from the manifest are only set to `enabled=false` (audit rows are kept), and
+> administrator-created `source=manual` rows are never overwritten.
 
 The three tables are `mcp_servers` (registry), `api_key_mcp_servers` (per-key grants) and
 `mcp_tool_calls` (tool-call audit). Deleting a server deletes its grant rows in one transaction;

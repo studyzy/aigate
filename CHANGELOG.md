@@ -792,6 +792,13 @@ first start with an empty init token generates and prints one instead of accepti
   `finops_alert_overrides` / `finops_alert_states` tables (see the FinOps entry above; the
   `ALTER TABLE` is non-idempotent, the `CREATE TABLE IF NOT EXISTS` statements are repeatable).
   Fresh installs from `sql/init.sql` already include them.
+- **MySQL: `sql/20261228-mcp-openapi.sql`.** Adds three columns to `mcp_servers` for
+  `transport=openapi` servers: `spec_path` (`VARCHAR(512) NOT NULL DEFAULT ''`), `base_url`
+  (`VARCHAR(512) NOT NULL DEFAULT ''`) and the read-only, server-assigned `source`
+  (`VARCHAR(16) NOT NULL DEFAULT 'manual'`). MySQL-only and upgrade-only: the `ALTER TABLE` is
+  non-idempotent (a second run fails with `Duplicate column name`), so run it before starting the
+  new binary on a MySQL instance whose schema predates this change. Fresh installs only import
+  `sql/init.sql`, which already contains the columns; SQLite picks them up through AutoMigrate.
 
 ## [0.3.0] - 2026-12-21
 

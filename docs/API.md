@@ -4417,6 +4417,7 @@ the downstream MCP plane.
 | GET | `/admin/mcp/servers` | List (includes disabled); optional `enabled=true|false`, `keyword` (case-insensitive substring of name/alias/prefix/description) |
 | POST | `/admin/mcp/servers` | Create, 201 |
 | POST | `/admin/mcp/servers/test` | Probe an unsaved form |
+| POST | `/admin/mcp/servers/import-openapi` | Sync `openapi` servers from an inline manifest (`{"sources":[...]}`); admin only, writes config audits |
 | GET | `/admin/mcp/servers/{id}` | Detail |
 | PUT | `/admin/mcp/servers/{id}` | Partial update |
 | DELETE | `/admin/mcp/servers/{id}` | Delete; also deletes the referencing key grants in one transaction |
@@ -4433,7 +4434,10 @@ Server object:
 | `alias` | string | Optional alias; when non-empty, used as the tool-name prefix. |
 | `prefix` | string | Tool-name prefix computed on write from `alias` (else `name`) and unique; not accepted as input. |
 | `description` | string | Description. |
-| `transport` | string | `http` (Streamable HTTP) or `sse`; defaults to `http`. |
+| `transport` | string | `http` (Streamable HTTP), `sse` or `openapi`; defaults to `http`. `openapi` generates grouped tools from a spec and does not connect to an MCP upstream. |
+| `spec_path` | string | Required for `openapi`: a local absolute path under `-mcp-openapi-spec-root`, or an `http(s)://` URL. Spec fetches are anonymous and SSRF-checked; credentials are injected only into calls to `base_url`. |
+| `base_url` | string | Required for `openapi`: the absolute `http(s)://` call target, without userinfo, query, fragment or `{variables}`; SSRF-checked. |
+| `source` | string | Read-only and server-assigned: `manual` (created on the admin plane) or `manifest` (manifest sync). Not accepted as input. |
 | `url` | string | Upstream MCP server URL. |
 | `auth_mode` | string | `none` (default), `credential` or `bearer`. `credential` injects each secret item's `key` as the header name; `bearer` takes the credential's first header secret value and sends `Authorization: Bearer <value>` (an existing `Bearer ` prefix is not duplicated). |
 | `credential_id` | integer | Required and `> 0` with `auth_mode=credential` or `bearer`, otherwise must be `0`. Responses return only the ID, never the credential plaintext. |
@@ -4454,8 +4458,30 @@ or `400 prefix "<name>" is a reserved route word`. A non-string `custom_headers`
 `400 invalid mcp server id`. An invalid `transport` or `auth_mode` yields
 `400 transport must be "http", "sse" or "openapi"` or `400 auth mode must be "none", "credential" or "bearer"`.
 
+`POST /admin/mcp/servers/import-openapi` is the manifest-sync entry point for `openapi` servers.
+Its body accepts only JSON `{"sources":[...]}` (1 MiB limit): a missing or `null` `sources`
+returns `400 sources is required`, an explicit `sources: []` is a deliberate "clear the manifest"
+convergence, and any `path` returns `400 manifest path is not supported; provide inline sources` —
+the admin plane never reads a manifest file from disk. `sources` is an array of manifest entries
+(`name`, `spec_path`, `base_url`, `auth_mode`, `credential_id`, `enabled`), not spec text; an
+omitted `enabled` is `false` (fail-closed). Local `spec_path` is confined to the configured spec
+root, and `http(s)` `spec_path` plus `base_url` are SSRF-checked; a failed fetch/parse of one entry
+is reported in `errors` / `skipped` and the rest continue. Rows converge by `name`: only
+`source=manifest` rows are updated or disabled (entries that disappear are set `enabled=false`,
+never deleted), `source=manual` rows are never overwritten, and no key grants are created. Success
+reloads the registry and catalog cache and writes field-level config audits (`spec_path` /
+`base_url` query strings and credentials are not written to the audit table). Startup sync via
+`-mcp-openapi-manifest` uses actor `system/startup` and deletes old key grants for manifest rows;
+administrators must re-authorize through `PUT /admin/keys/{id}` after a gateway restart.
+
+Response `200 OK` (single-entry failures never change the HTTP status):
+
+```json
+{"created": 1, "updated": 0, "disabled": 0, "skipped": 0, "errors": []}
+```
+
 Create, partial update and "probe an unsaved form" share one input object (all fields above
-except `id` / `prefix` / `created_at` / `updated_at` are optional): creation fills omitted
+except `id` / `prefix` / `source` / `created_at` / `updated_at` are optional): creation fills omitted
 fields from column defaults, updates change only present fields, and changing `name` / `alias`
 recomputes `prefix`. Every write reloads the in-process registry and invalidates the tool
 catalog cache immediately. The in-process registry also refreshes from the database every
@@ -4497,6 +4523,18 @@ returns the unified `500 internal server error`:
 ```json
 {"tools": [{"name": "echo", "description": "Echo the input", "allowed": true}]}
 ```
+
+For a `transport=openapi` server the same endpoint reads the in-process spec snapshot (no network
+I/O) and returns group tools, their full operation lists and `skipped_operations`:
+
+```json
+{"tools": [{"name": "pets", "description": "Pet operations", "allowed": true,
+  "operations": [{"name": "list_pets", "allowed": true}, {"name": "create_pet", "allowed": false}]}],
+ "skipped_operations": 1}
+```
+
+`allowed` marks whether the server-level allow/deny lists keep the group or operation; groups
+rejected as a whole still appear, marked `allowed: false`.
 
 **Probe health cache.** Only a probe of a saved server (`POST /admin/mcp/servers/{id}/test`)
 records the latest probe result (`last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` /
