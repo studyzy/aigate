@@ -45,11 +45,13 @@ export function UsageSection({
   buildPath,
   fallbackCurrency,
   toolbar,
+  tabs = TABS,
 }: {
   queryKey: readonly unknown[];
   buildPath: (tab: UsageTab, start: string, end: string) => string;
   fallbackCurrency: string;
   toolbar?: ReactNode;
+  tabs?: readonly UsageTab[];
 }): JSX.Element {
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -64,7 +66,7 @@ export function UsageSection({
   const [draftEnd, setDraftEnd] = useState(appliedEnd);
   const [metric, setMetric] = useState<"cost" | "requests" | "tokens">("cost");
   const rawTab = searchParams.get("tab");
-  const tab: UsageTab = rawTab === "key" || rawTab === "date" ? rawTab : "model";
+  const tab: UsageTab = tabs.find((candidate) => candidate === rawTab) ?? tabs[0];
 
   useEffect(() => {
     setDraftStart(appliedStart);
@@ -313,7 +315,7 @@ export function UsageSection({
 
       <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
         <div className="mb-3 flex w-fit gap-1 rounded-xl border border-line bg-surface-muted/60 p-1" role="tablist">
-          {TABS.map((key) => (
+          {tabs.map((key) => (
             <button
               key={key}
               type="button"
