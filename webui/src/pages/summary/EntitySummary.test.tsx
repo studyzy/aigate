@@ -5,7 +5,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -164,14 +164,34 @@ describe("EntitySummary", () => {
     }
   });
 
-  it("skips admin-only queries for group admins and shows an explanatory note", async () => {
+  it("loads quota, settings, and usage for group admins", async () => {
     renderSummary("group_admin");
 
-    expect(await screen.findByText("Quota and usage details are visible to admins only.")).toBeTruthy();
-    const paths = vi.mocked(apiMock.call).mock.calls.map(([path]) => String(path));
-    expect(paths).not.toContain("/admin/settings");
-    expect(paths.some((path) => path.startsWith("/api/user/quota"))).toBe(false);
-    expect(paths.some((path) => path.startsWith("/api/user/usage/summary"))).toBe(false);
-    expect(paths).not.toContain("/admin/provider-models");
+    expect(await screen.findByRole("heading", { name: "Periodic quota" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Spend and usage" })).toBeTruthy();
+    await waitFor(() => {
+      const paths = vi.mocked(apiMock.call).mock.calls.map(([path]) => String(path));
+      expect(paths).toContain("/admin/settings");
+      expect(paths.some((path) => path.startsWith("/api/user/quota"))).toBe(true);
+      expect(paths.some((path) => path.startsWith("/api/user/usage/summary"))).toBe(true);
+    });
+    expect(screen.queryByText("Quota and usage details are visible to admins only.")).toBeNull();
+  });
+
+  it("requests admin-only provider models only for admins", async () => {
+    const { unmount } = renderSummary("admin");
+    expect(await screen.findByRole("heading", { name: "Spend and usage" })).toBeTruthy();
+    await waitFor(() => {
+      expect(vi.mocked(apiMock.call).mock.calls.map(([path]) => String(path))).toContain("/admin/provider-models");
+    });
+    unmount();
+
+    apiMock.call.mockClear();
+    renderSummary("group_admin");
+    expect(await screen.findByRole("heading", { name: "Spend and usage" })).toBeTruthy();
+    await waitFor(() => {
+      expect(vi.mocked(apiMock.call).mock.calls.map(([path]) => String(path))).toContain("/admin/service-models");
+    });
+    expect(vi.mocked(apiMock.call).mock.calls.map(([path]) => String(path))).not.toContain("/admin/provider-models");
   });
 });

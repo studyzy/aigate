@@ -56,7 +56,7 @@ aigatectl [global flags] <resource> <command> [flags]
 
 | 环境变量 | 适用端点 | 说明 |
 |---|---|---|
-| `AIGATE_ADMIN_TOKEN` | `/admin/*` | 管理面 admin 访问 token |
+| `AIGATE_ADMIN_TOKEN` | `/admin/*` | 管理面 admin 访问 token；部分只读部门作用域接口也接受 group_admin token（`settings get`、带作用域内 `--group-id` 的 `usage summary`） |
 | `AIGATE_ADMIN_TOKEN` | `/metrics` | `aigatectl metrics` 命令始终需要 admin 访问 token（`PlaneAdmin`）；网关设置 `-metrics-public=true` 时该端点本身免鉴权，`curl` / Prometheus 抓取不需要凭据 |
 | `AIGATE_USER_TOKEN` | `/api/user/*` | 用户面访问 token；未设置时回退 `AIGATE_ADMIN_TOKEN` |
 | （无） | `/healthz` | 健康检查不需要凭据 |
@@ -314,7 +314,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
   两个过滤条件仅对 `group_admin` token 生效。
 - `--include-descendants`（发送时转为 `include_descendants`）只出现在 `usage summary` 上，
   需配合 `--group-id` 使用，表示按该分组整棵子树（含自身与全部后代）汇总口径；缺少
-  `--group-id` 时由网关返回 400。
+  `--group-id` 时由网关返回 400（仅 admin token；group_admin token 因先做作用域校验返回 403）。
 - `--page` / `--page-size` 出现在 `usage logs`、`usage turns`、`self usage logs`、`self notifications list`、
   `webhooks deliveries`、`request-logs list`、`audit-logs list` 与 `guardrail-runs list` 上。
 - `--status` 出现在 `self notifications list` 上（仅接受 `all`（缺省）或 `unread`）以及

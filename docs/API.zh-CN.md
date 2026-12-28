@@ -24,7 +24,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 
 `Authorization` 头的值必须以 `Bearer ` 开头（管理面对 scheme 大小写不敏感；数据面要求精确的 `Bearer ` 前缀）。token 两端的空白会被去除。不接受来自查询串或其他头的 token。`/v1/messages`、MCP 面与 A2A 面上若同时携带 `x-api-key` 与 `Authorization`，以 `x-api-key` 为准。
 
-用户面上，`user`、`group_admin` 与 `project_admin` 角色 token 被强制作用于本人数据；`admin` 角色 token 可用 `?user_id=` 指定其他用户。`project_admin` token 还可通过 `?project_id=` 选择其已绑定的项目（见 §4.9）。
+用户面上，`user`、`group_admin` 与 `project_admin` 角色 token 被强制作用于本人数据；`admin` 角色 token 可用 `?user_id=` 指定其他用户。只读配额 / 用量视图（`GET /api/user/quota`、`GET /api/user/usage/summary` 以及 `dashboard`、`logs`、`by-model`）是例外：`group_admin` 可用 `?user_id=` 指定其绑定分组子树内（用户或项目所属分组）的 `role=user` 普通用户或 `type=project` 项目，范围外返回 404、非法 ID 返回 400；`/api/user/keys` 等密钥接口口径不变。`project_admin` token 还可通过 `?project_id=` 选择其已绑定的项目（见 §4.9）。
 
 控制面路由（`/admin/*` 与 `/api/user/*`）同时接受 `POST /api/auth/login` 下发的 HttpOnly Cookie
 `aigate_session`。请求同时携带 `Authorization` 头时只按 Bearer 认证，绝不回落 Cookie。Cookie 认证下的
@@ -1127,14 +1127,17 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 ## 3. 管理面
 
 所有 `/admin/*` 路由都要求 `Authorization: Bearer <ADMIN_TOKEN>`，且该 token 属于
-`role=admin` 或 `role=group_admin` 用户。全局路由（设置、模型、凭据、webhook、护栏、
-MCP 服务器、Agent、全局用量/审计、分组的创建与删除、分组与项目管理员任命）仅允许 `admin`，
-`group_admin` 访问会得到 `403 insufficient role`。部门范围路由还接受 `group_admin`，
-并把目标限制在其绑定的分组及其全部子分组内：`GET/PUT /admin/user-groups`、
+`role=admin` 或 `role=group_admin` 用户。全局路由（设置写入、模型、凭据、webhook、护栏、
+MCP 服务器、Agent、全局用量/审计（`GET /admin/usage/summary` 除外）、分组的创建与删除、分组与项目管理员任命）
+仅允许 `admin`，`group_admin` 访问会得到 `403 insufficient role`；`GET /admin/settings` 与
+`GET /admin/usage/summary` 例外，是部门作用域读取接口（见 §3.7、§3.6）。部门范围路由还接受 `group_admin`，
+并把目标限制在其绑定的分组及其全部子分组内：`GET /admin/settings`（只读三字段投影）、
+`GET /admin/usage/summary`、`GET/PUT /admin/user-groups`、
 `GET /admin/user-groups/{id}`、`GET /admin/user-groups/{id}/quota`、分组成员增删、
 `GET /admin/users`、`PUT /admin/users/{id}`、
 `GET /admin/service-models`（只读）、`/admin/projects*`、`/admin/quota-requests*`（仅按路由分组精确匹配，见 §3.18）
-以及密钥相关路由（仅属主为范围内的项目）。范围外目标按不存在响应。`project_admin` token 不具备任何管理面访问权限，访问任意
+以及密钥相关路由（仅属主为范围内的项目）。范围外目标按不存在响应（`GET /admin/usage/summary` 例外：缺少或越界的 `group_id` 返回 403
+`group must be within your scope`）。`project_admin` token 不具备任何管理面访问权限，访问任意
 `/admin/*` 路由都返回 `403 insufficient role`。路径 `{id}` 必须为正整数；非数字或 0 返回
 `400 invalid <model|credential|key|user|group|project|webhook|service model|target|quota request> id`。目标不存在返回
 `404 <model|credential|key|user|group|project|webhook|service model|target> not found`。
@@ -2450,7 +2453,9 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 | `group_by` | string | `date`（默认）、`model`、`key`、`user` 或 `group`。 |
 | `start` / `end` | string | `YYYY-MM-DD`，按业务时区解释；`end` 含当日整天。 |
 | `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | integer | 可选过滤。`provider_model_id` 是实际转发到的上游模型；`service_model_id` 是请求命中的下游服务模型。 |
-| `include_descendants` | boolean | 仅对 `group_id` 有意义：为 `true` 时 `group_id` 匹配该分组的整棵子树（含自身与全部后代），缺省 `false` 维持仅匹配单个分组。为真却缺少 `group_id` 返回 `400 include_descendants requires group_id`；非布尔值返回 `400 invalid include_descendants`。 |
+| `include_descendants` | boolean | 仅对 `group_id` 有意义：为 `true` 时 `group_id` 匹配该分组的整棵子树（含自身与全部后代），缺省 `false` 维持仅匹配单个分组。为真却缺少 `group_id` 时，仅 `admin` 返回 `400 include_descendants requires group_id`（`group_admin` 因先做作用域校验返回 403）；非布尔值返回 `400 invalid include_descendants`。 |
+
+部门作用域接口：`admin` 行为不变；`group_admin` 仅能查询绑定分组及其后代，且必须传作用域内（绑定分组或其后代）的 `group_id`，缺失或越界返回 403，禁止携带非零 `user_id` / `api_key_id`（显式 `0` 为合法 no-op）；`group_by` 仅支持 `date` / `model` / `key`，`user` / `group` 返回 403 `insufficient permission`；`include_descendants=true` 只展开到作用域内的后代分组。
 
 ```json
 {
@@ -2896,6 +2901,8 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `cost_spike_min_amount` | integer | 成本突增最小金额（结算币种整单位，`>= 0`），默认 `1`；`0` = 无门槛。 |
 
 #### GET /admin/settings
+
+本读取为部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段 `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、`agent_ua_rules`、`public_base_url` 等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
 
 服务启动时创建默认行；若 `agent_ua_rules` 尚未初始化，此时写入 9 条初始规则（旧内置识别规则）。
 除 `agent_ua_rules` 外默认为 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；SMTP 字段默认
@@ -5033,6 +5040,12 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 `POST /api/auth/login` 下发的 `aigate_session` Cookie（§4.8）。`user`、`group_admin` 与 `project_admin`
 角色 token 被强制作用于本人数据（其中的 `user_id` 被忽略）；`admin` 角色 token 可用
 `?user_id=` 指定其他用户。
+只读配额 / 用量视图（`GET /api/user/quota`、`GET /api/user/usage/summary`、`dashboard`、`logs`、
+`by-model`）例外：`group_admin` 可用 `?user_id=` 指定其绑定分组子树内（用户或项目所属分组）的
+`role=user` 普通用户或 `type=project` 项目，
+范围外返回 404、非法 ID 返回 400——该作用域口径只适用于 `group_admin` 的这些只读配额 / 用量视图；
+`admin` 保持原有口径：用量视图中目标不存在返回 200 空数据（`GET /api/user/quota` 仍返回 404 `user not found`）；
+`/api/user/keys` 等密钥接口保持原有口径。
 
 **项目工作区**：`project_admin` token 可在接受该参数的端点上附加 `?project_id=<id>`——`GET /api/user/quota`、
 四个 `/api/user/usage/*` 端点（`summary`、`dashboard`、`logs`、`by-model`）、`GET/POST /api/user/keys`、`/api/user/keys/{id}` 的全部方法（含 `/rotate` 与
@@ -5062,6 +5075,9 @@ Org 档与组共享预算不在此视图内。
 
 目标属主默认是调用者；`admin` 可用 `?user_id=` 指定其他用户，`project_admin` 可用带绑定校验的
 `?project_id=` 指定项目（§4「项目工作区」）。响应的 `user_id` 是解析后的属主（项目工作区即项目 id）。
+`group_admin` 也可用 `?user_id=` 指定其绑定分组子树内（用户或项目所属分组）的
+`role=user` 普通用户或 `type=project` 项目，范围外返回
+404、非法 ID 返回 400；其它角色忽略该参数。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -5088,10 +5104,13 @@ Org 档与组共享预算不在此视图内。
 ### 4.3 用量查询
 
 `GET /api/user/usage/summary` 与
-`GET /api/user/usage/by-model` 与管理面对应端点同源，但行级隔离：`user` / `group_admin` / `project_admin` 角色 token
+`GET /api/user/usage/by-model` 与管理面对应端点同源，但行级隔离：`user` / `project_admin` 角色 token
 无论带什么 `user_id` 过滤都只能看到自己的用量。`GET /api/user/usage/logs` 保留分页与同样的行级隔离，
 但返回下方所述的服务端模型安全视图。`GET /api/user/usage/dashboard` 提供个人看板维度聚合，
-采用相同的行级隔离。`admin` token 可用 `?user_id=` 指定其他用户（缺省为本人）。
+采用相同的行级隔离。`admin` token 可用 `?user_id=` 指定其他用户（缺省为本人），目标不存在时返回 200 空数据而非 404。
+`group_admin` token 可用 `?user_id=` 指定其绑定分组子树内（用户或项目所属分组）的目标，四个端点
+（`summary`、`dashboard`、`logs`、`by-model`）共用同一过滤逻辑：范围外返回 404、非法 ID 返回 400，
+该作用域口径只适用于 `group_admin`，缺省 `user_id` 时仍为本人数据。
 
 `project_admin` token 可在上述四个端点附加 `?project_id=`，把用量限定到已绑定的项目（请求中的
 `user_id` 被忽略）；其他角色按 §4 的 `project_id` 错误处理。

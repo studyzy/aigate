@@ -117,7 +117,6 @@ func Register(
 	m.HandleFunc("GET /admin/user-groups/{id}/admins", handleListGroupAdmins(store))
 	m.HandleFunc("PUT /admin/user-groups/{id}/admins", handleReplaceGroupAdmins(store))
 
-	m.HandleFunc("GET /admin/usage/summary", handleUsageSummary(store))
 	m.HandleFunc("GET /admin/usage/dashboard", handleUsageDashboard(store))
 	m.HandleFunc("GET /admin/usage/group-tree", handleUsageGroupTree(store))
 	m.HandleFunc("GET /admin/usage/budgets", handleUsageBudgets(store))
@@ -140,7 +139,6 @@ func Register(
 	m.HandleFunc("GET /admin/audit-logs", handleListAuditLogs(store))
 	m.HandleFunc("GET /admin/audit-logs/export", handleExportAuditLogs(store))
 
-	m.HandleFunc("GET /admin/settings", handleGetSettings(store))
 	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src, agentUA))
 	m.HandleFunc("POST /admin/settings/test-email", withoutAudit(handleTestEmail(store)))
 	m.HandleFunc("GET /admin/settings/agent-ua-samples", handleListAgentUASamples(store, agentUA))
@@ -225,6 +223,10 @@ func Register(
 	registerScoped(mux, store, "GET /admin/quota-requests", handleListQuotaRequests(store))
 	registerScoped(mux, store, "POST /admin/quota-requests/{id}/approve", handleApproveQuotaRequest(store))
 	registerScoped(mux, store, "POST /admin/quota-requests/{id}/reject", handleRejectQuotaRequest(store))
+	// Summary 页的配额/用量展示：group_admin 也可读，但按部门作用域硬校验与裁剪字段。
+	// 精确 pattern 优先于外层 "/admin/" 通配；PUT /admin/settings 仍保持 admin-only。
+	registerScoped(mux, store, "GET /admin/usage/summary", handleUsageSummary(store))
+	registerScoped(mux, store, "GET /admin/settings", handleGetSettings(store))
 	// 项目管理员绑定仅系统管理员可用：挂在 admin mux 上（不经过 registerScoped）。
 	m.HandleFunc("GET /admin/projects/{id}/admins", handleListProjectAdmins(store))
 	m.HandleFunc("PUT /admin/projects/{id}/admins", handleReplaceProjectAdmins(store))

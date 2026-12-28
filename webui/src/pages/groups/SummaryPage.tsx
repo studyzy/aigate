@@ -5,6 +5,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import type { GroupQuotaUsageResponse, Settings, UserGroup } from "@/api/types";
 import { useMe } from "@/components/MeContext";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
+import { isConsoleRole } from "@/components/sidebarNav";
 import { Drawer } from "@/components/ui/Overlay";
 import { QueryError } from "@/components/ui/QueryError";
 import { Button, Field, Input, PageHeader, Spinner } from "@/components/ui/primitives";
@@ -38,7 +39,7 @@ function groupUsagePath(
 export function GroupSummaryPage(): JSX.Element {
   const { t } = useI18n();
   const me = useMe();
-  const isAdmin = me?.role === "admin";
+  const canView = isConsoleRole(me?.role);
   const { groupId } = useParams<{ groupId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const [quotaOpen, setQuotaOpen] = useState(false);
@@ -54,7 +55,7 @@ export function GroupSummaryPage(): JSX.Element {
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: () => api<Settings>("/admin/settings"),
-    enabled: isAdmin,
+    enabled: canView,
   });
   const group = groupsQuery.data?.user_groups.find((item) => item.id === id);
   const quotaQuery = useQuery({
@@ -124,7 +125,7 @@ export function GroupSummaryPage(): JSX.Element {
         </span>
       </div>
 
-      {isAdmin ? (
+      {canView ? (
         <UsageSection
           queryKey={["group-usage", group.id, scope]}
           buildPath={(tab, start, end) => groupUsagePath(group.id, scope, tab, start, end)}
@@ -156,9 +157,7 @@ export function GroupSummaryPage(): JSX.Element {
             </div>
           }
         />
-      ) : (
-        <p className="text-sm text-slate-500">{t("group.summary.usageAdminOnly")}</p>
-      )}
+      ) : null}
 
       {quotaQuery.isLoading ? (
         <Spinner label={t("common.loading")} />
