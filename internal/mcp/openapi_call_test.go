@@ -251,6 +251,59 @@ func TestFinalURLStructConstructionRejectsHostConfusion(t *testing.T) {
 	}
 }
 
+// TestFinalURLRootPath 断言根路径操作 path="/" 可构造 Path="/"（RawPath=""），
+// 且 base_url 自带 path 前缀时保留前缀，不因空段被 validatePathSegment 拒绝。
+func TestFinalURLRootPath(t *testing.T) {
+	allowLoopbackUpstreams(t)
+	cases := []struct {
+		name, base, wantPath, wantRaw string
+	}{
+		{"无前缀", "http://127.0.0.1:8080", "/", ""},
+		{"根前缀", "http://127.0.0.1:8080/", "/", ""},
+		{"带前缀", "http://127.0.0.1:8080/v1", "/v1/", "/v1/"},
+		{"带前缀尾部斜杠", "http://127.0.0.1:8080/v1/", "/v1/", "/v1/"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			u, err := buildFinalURL(tc.base, "/", nil, nil)
+			if err != nil {
+				t.Fatalf("根路径构造失败: %v", err)
+			}
+			if u.Path != tc.wantPath || u.RawPath != tc.wantRaw {
+				t.Errorf("Path/RawPath = %q/%q, want %q/%q", u.Path, u.RawPath, tc.wantPath, tc.wantRaw)
+			}
+			if u.Host != "127.0.0.1:8080" || u.RawQuery != "" || u.User != nil {
+				t.Errorf("根路径构造改动了 URL 其它成分: %s", u)
+			}
+		})
+	}
+}
+
+// TestLocalCallRootPath 是根路径操作的端到端分发：组工具枚举能真正落成 GET /，
+// 不再出现「枚举里有、调用必失败」。
+func TestLocalCallRootPath(t *testing.T) {
+	allowLoopbackUpstreams(t)
+	rec := &restRecorder{}
+	up := startRESTRecorder(t, rec, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "root-ok")
+	})
+	srv := localCallServer(up)
+	spec := &OpenAPISpec{Hash: "root-hash", Operations: []OpenAPIOperation{
+		{ID: "root_health", Method: "get", Path: "/", Tags: []string{"health"}},
+	}}
+	g := localCallGateway(newUpstreamTestStore(t))
+	audit := &model.MCPToolCall{RequestID: "rid-root"}
+	res, err := g.localCall(context.Background(), srv, spec, "health",
+		json.RawMessage(`{"operation":"root_health"}`), map[uint][]string{7: {"health"}}, audit)
+	if err != nil || res == nil || textResult(res) != "root-ok" {
+		t.Fatalf("根路径调用 = (%v, %v), err=%v", res, textResult(res), err)
+	}
+	hits := rec.snapshot()
+	if len(hits) != 1 || hits[0].Method != http.MethodGet || hits[0].Path != "/" {
+		t.Fatalf("根路径出站请求 = %+v", hits)
+	}
+}
+
 // TestArgumentsNamespaces 断言 path/query/header/body 四个命名空间分别还原到
 // 结构化 URL、查询串、请求头与 JSON body，并逐项点名非法键与保留头。
 func TestArgumentsNamespaces(t *testing.T) {
@@ -357,6 +410,33 @@ func TestArgumentsNamespaces(t *testing.T) {
 		map[uint][]string{7: {"items"}}, audit)
 	if err == nil || res != nil || audit.ErrorKind != ErrorKindInvalidArguments {
 		t.Fatalf("保留头调用 = (%v, %v, %q)", res, err, audit.ErrorKind)
+	}
+}
+
+// TestLocalCallAuthTransportInvariant 钉死 localCall 的断言恒真不变量：
+// newUpstreamHTTPClient 必须显式包一层 *authTransport，头名登记（rememberHeaders /
+// stripInjectedHeaders）才不会发生；断言不成立时 localCall 的 else 分支应 fail-closed 不出站。
+func TestLocalCallAuthTransportInvariant(t *testing.T) {
+	store := newUpstreamTestStore(t)
+	for _, transport := range []string{"http", "sse", "openapi"} {
+		t.Run(transport, func(t *testing.T) {
+			srv := localCallServer("https://upstream.example.test")
+			srv.Transport = transport
+			client := newUpstreamHTTPClient(srv, store)
+			tr, ok := client.Transport.(*authTransport)
+			if !ok {
+				t.Fatalf("client.Transport = %T, want *authTransport", client.Transport)
+			}
+			if tr.base == nil {
+				t.Fatal("authTransport 未保留 SSRFSafeHTTPClient 的 base transport")
+			}
+			tr.rememberHeaders(map[string]string{"X-Trace": ""})
+			req := httptest.NewRequest(http.MethodGet, "https://other.example.test/landed", nil)
+			req.Header.Set("X-Trace", "spec-header-value")
+			if got := tr.stripInjectedHeaders(req).Header.Get("X-Trace"); got != "" {
+				t.Errorf("登记过的 spec header 参数头名未被剥掉: %q", got)
+			}
+		})
 	}
 }
 

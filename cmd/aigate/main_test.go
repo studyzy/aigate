@@ -456,7 +456,7 @@ func startupManifestFixture(t *testing.T, dir, specPath string, extraSources str
 }
 
 // registerStartupMCPGateway 用真实 SQLite 装配 registerMCPGateway，返回 Store 与 Gateway 供断言。
-func registerStartupMCPGateway(t *testing.T, cfg *config.Config) (*model.Store, *mcp.Gateway) {
+func registerStartupMCPGateway(t *testing.T, cfg *config.Config, prepare ...func(*model.Store)) (*model.Store, *mcp.Gateway) {
 	t.Helper()
 	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "startup.db"))
 	if err != nil {
@@ -467,6 +467,9 @@ func registerStartupMCPGateway(t *testing.T, cfg *config.Config) (*model.Store, 
 		t.Fatalf("migrate test db: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	for _, fn := range prepare {
+		fn(store)
+	}
 	gw, err := registerMCPGateway(context.Background(), http.NewServeMux(), store,
 		billing.NewStoreSource(store), nil, cfg, nil, nil, nil, nil)
 	if err != nil {
@@ -556,6 +559,16 @@ func TestStartupMCPManifestFailuresDoNotBlock(t *testing.T) {
 			},
 		},
 		{
+			name: "manifest without sources",
+			manifest: func(t *testing.T) string {
+				p := filepath.Join(t.TempDir(), "manifest.yaml")
+				if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+					t.Fatalf("写清单文件失败: %v", err)
+				}
+				return p
+			},
+		},
+		{
 			name: "single spec failure continues",
 			manifest: func(t *testing.T) string {
 				return startupManifestFixture(t, t.TempDir(), spec, badEntry)
@@ -579,6 +592,61 @@ func TestStartupMCPManifestFailuresDoNotBlock(t *testing.T) {
 			}
 			if startupServerByName(t, store, "startup_bad") != nil {
 				t.Fatal("spec 不可读的条目不应落库")
+			}
+		})
+	}
+}
+
+// TestStartupMCPMalformedManifestKeepsGrants：畸形/缺 sources 清单只记 Warn 并跳过同步，
+// 不得删光 manifest 行授权或停用已有行；显式 sources: [] 才是有意识清空。
+func TestStartupMCPMalformedManifestKeepsGrants(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		body       string
+		wantGrants int
+		wantEnable bool
+	}{
+		{"empty object", "{}", 1, true},
+		{"yaml scalar", "foo: bar", 1, true},
+		{"null sources", "sources: null\n", 1, true},
+		{"explicit empty sources", "sources: []\n", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			spec := startupSpecFixture(t, root)
+			manifest := filepath.Join(t.TempDir(), "manifest.yaml")
+			if err := os.WriteFile(manifest, []byte(tc.body), 0o600); err != nil {
+				t.Fatalf("写清单文件失败: %v", err)
+			}
+			cfg := &config.Config{
+				MCPCallRetentionDays: 30,
+				MCPOpenAPIManifest:   manifest,
+				MCPOpenAPISpecRoot:   root,
+			}
+			prepare := func(store *model.Store) {
+				if _, err := store.UpsertManifestMCPServer(context.Background(), model.ManifestMCPServer{
+					Name: "startup_probe", SpecPath: spec, BaseURL: "https://api.example.test",
+					AuthMode: "none", Enabled: true,
+				}); err != nil {
+					t.Fatalf("预置清单行失败: %v", err)
+				}
+				row := startupServerByName(t, store, "startup_probe")
+				if row == nil {
+					t.Fatal("预置清单行未找到")
+				}
+				if err := store.ReplaceKeyMCPServers(context.Background(), 31,
+					[]model.APIKeyMCPServer{{MCPServerID: row.ID, AllowedTools: "[]"}}); err != nil {
+					t.Fatalf("预置授权行失败: %v", err)
+				}
+			}
+			store, _ := registerStartupMCPGateway(t, cfg, prepare)
+			grants, err := store.ListKeyMCPServers(context.Background(), 31)
+			if err != nil || len(grants) != tc.wantGrants {
+				t.Fatalf("授权行数 = %d, want %d (err=%v)", len(grants), tc.wantGrants, err)
+			}
+			row := startupServerByName(t, store, "startup_probe")
+			if row == nil || row.Enabled != tc.wantEnable {
+				t.Fatalf("清单行启停状态 = %+v, want enabled=%v", row, tc.wantEnable)
 			}
 		})
 	}

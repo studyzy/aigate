@@ -2810,7 +2810,8 @@ paths:
         `skipped`，其余条目继续。按 `name` 幂等收敛 `source=manifest` 行，清单中消失的条目
         置 `enabled=false`，管理员手建的 `source=manual` 行不覆盖；成功后刷新注册表与目录
         缓存，并写字段级配置审计（`spec_path` / `base_url` 的 query 与凭据不进审计表）。
-        同步不创建密钥级授权，管理员须经既有 `PUT /admin/keys/{id}` 显式授权。
+        同步不创建密钥级授权，管理员须经既有 `PUT /admin/keys/{id}` 显式授权。响应另带
+        `skipped_operation_summary`：按固定英文 reason 聚合的解析期跳过项（操作标识、原因、计数）。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -2970,7 +2971,10 @@ paths:
       description: |
         含被服务器级白/黑名单过滤掉的工具，逐项标注 `allowed`；配置无法解析、凭据解析失败或上游目录获取失败返回统一 500 `internal server error`。
         `transport=openapi` 时 `tools` 是生成的组工具：每项附全量 `operations`（逐项标 `allowed`），
-        响应另带 `skipped_operations`（spec 解析阶段跳过的操作数）；只读进程内 spec 快照、不做网络 I/O。
+        响应另带 `skipped_operations`（spec 解析阶段跳过的操作数）、按 reason 聚合的
+        `skipped_operation_summary`、`derived_base_url`（spec 的 servers[0].url / host+basePath
+        脱敏后仅供参考，不自动生效）与由 `base_url` + spec 首个可调用 operation path 拼出的 `example_url`。
+        只读进程内 spec 快照、不做网络 I/O，不回显凭据、query 或本地规格路径。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -9527,7 +9531,33 @@ components:
         skipped_operations:
           type: integer
           description: '`transport=openapi` 专属：spec 解析阶段跳过的操作数'
+        skipped_operation_summary:
+          type: array
+          description: '`transport=openapi` 专属：按固定英文 reason 聚合的跳过项（reason / count / operations）'
+          items:
+            $ref: '#/components/schemas/MCPSkippedOperationSummary'
+        derived_base_url:
+          type: string
+          description: '`transport=openapi` 专属：spec 的 servers[0].url / host+basePath 脱敏后仅供参考，不自动生效'
+        example_url:
+          type: string
+          description: '`transport=openapi` 专属：由 base_url + spec 首个可调用 operation path 拼出的示例 URL，不含凭据与本地规格路径'
       required: [tools]
+
+    MCPSkippedOperationSummary:
+      type: object
+      description: 解析期跳过摘要；operations 只回排序后的操作标识，不回显 spec 内容或完整路径
+      properties:
+        reason:
+          type: string
+          description: 固定英文跳过原因
+        count:
+          type: integer
+        operations:
+          type: array
+          items:
+            type: string
+      required: [reason, count, operations]
 
     MCPManifestSource:
       type: object
@@ -9584,6 +9614,11 @@ components:
           type: array
           items:
             type: string
+        skipped_operation_summary:
+          type: array
+          description: 本轮成功解析的 spec 按固定英文 reason 聚合的跳过项；无跳过项为 `[]`
+          items:
+            $ref: '#/components/schemas/MCPSkippedOperationSummary'
       required: [created, updated, disabled, skipped, errors]
 
     MCPServerSummary:

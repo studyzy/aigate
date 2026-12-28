@@ -35,7 +35,11 @@ import (
 )
 
 // specFetchTimeout 是单次 http(s) 规格抓取的有界超时（连接、重定向与读正文共用）。
-const specFetchTimeout = 10 * time.Second
+// maxManifestBytes 是磁盘清单的有界读上限；清单只描述来源，不需要 10 MiB spec 预算。
+const (
+	specFetchTimeout = 10 * time.Second
+	maxManifestBytes = 1 << 20
+)
 
 // 来源失败的哨兵值：对外只回这些固定英文文案，结构化字段另走 slog，
 // 绝不回显文件内容、完整路径或上游错误链。
@@ -85,6 +89,53 @@ func (s *SpecSource) ValidateRoot() error {
 	}
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil || resolved != root {
+		return errSpecSourceInvalid
+	}
+	return nil
+}
+
+// ReadManifest 校验并读取磁盘清单：清单与 spec root 同属受信配置，
+// 必须是绝对路径下的常规文件、非符号链接、非 world-writable、属主为当前进程用户，
+// 且按有界读上限取回；Lstat→Open 之间用 O_NOFOLLOW + fd 复核关闭替换窗口。
+func (s *SpecSource) ReadManifest(path string) ([]byte, error) {
+	if strings.TrimSpace(path) == "" || !filepath.IsAbs(path) {
+		return nil, errSpecSourceInvalid
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, errSpecSourceUnavailable
+	}
+	if err := trustedManifestInfo(info); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, errSpecSourceUnavailable
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, errSpecSourceUnavailable
+	}
+	if err := trustedManifestInfo(opened); err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	if err != nil {
+		return nil, errSpecSourceUnavailable
+	}
+	if len(data) > maxManifestBytes {
+		return nil, errSpecTooLarge
+	}
+	return data, nil
+}
+
+// trustedManifestInfo 校验清单文件的类型、权限位与属主，与 ValidateRoot 同口径。
+func trustedManifestInfo(info os.FileInfo) error {
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o002 != 0 {
+		return errSpecSourceInvalid
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && os.Geteuid() != 0 && st.Uid != uint32(os.Geteuid()) {
 		return errSpecSourceInvalid
 	}
 	return nil

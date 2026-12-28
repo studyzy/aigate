@@ -196,14 +196,31 @@ func handleUpdateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 				return
 			}
 		}
-		srv, err := store.UpdateMCPServer(r.Context(), id, fields)
+		// openapi 行的组名与 operation 标识绑定 spec 内容哈希：spec_path 变化、快照内容
+		// 变化或进程内无旧快照可比对时，同事务删除该行的密钥授权，避免旧授权随新 spec 扩大。
+		// 既有 http|sse 上游的 PUT 行为不变。
+		rebind := false
+		if transport == "openapi" {
+			previous := gw.SpecSnapshot(id)
+			rebind = before.SpecPath != specPath || previous == nil ||
+				spec == nil || previous.Hash != spec.Hash
+		}
+		var srv *model.MCPServer
+		if rebind {
+			srv, err = store.UpdateMCPServerAndRebindGrants(r.Context(), id, fields)
+		} else {
+			srv, err = store.UpdateMCPServer(r.Context(), id, fields)
+		}
 		if err != nil {
 			writeMCPMutationError(w, err)
 			return
 		}
 		gw.SetSpecSnapshot(srv.ID, spec)
-		setAudit(r, auditActionUpdate, auditResourceMCPServer, srv.ID, srv.Name,
-			mcpServerUpdateAuditChanges(before, srv, fields)...)
+		changes := mcpServerUpdateAuditChanges(before, srv, fields)
+		if rebind {
+			changes = append(changes, auditChange{Field: "key_grants", Before: "granted", After: "revoked"})
+		}
+		setAudit(r, auditActionUpdate, auditResourceMCPServer, srv.ID, srv.Name, changes...)
 		if err := reloadMCPRegistry(r.Context(), gw); err != nil {
 			writeInternalError(w, err)
 			return
@@ -247,11 +264,12 @@ type mcpManifestImportRequest struct {
 
 // mcpImportResult 是同步结果的对外表示；errors 至少是空数组而非 null。
 type mcpImportResult struct {
-	Created  int      `json:"created"`
-	Updated  int      `json:"updated"`
-	Disabled int      `json:"disabled"`
-	Skipped  int      `json:"skipped"`
-	Errors   []string `json:"errors"`
+	Created                 int                           `json:"created"`
+	Updated                 int                           `json:"updated"`
+	Disabled                int                           `json:"disabled"`
+	Skipped                 int                           `json:"skipped"`
+	Errors                  []string                      `json:"errors"`
+	SkippedOperationSummary []mcp.SkippedOperationSummary `json:"skipped_operation_summary"`
 }
 
 // handleImportOpenAPIManifest 实现 `POST /admin/mcp/servers/import-openapi`。
@@ -288,9 +306,13 @@ func handleImportOpenAPIManifest(gw *mcp.Gateway) http.HandlerFunc {
 		out := mcpImportResult{
 			Created: result.Created, Updated: result.Updated, Disabled: result.Disabled,
 			Skipped: result.Skipped, Errors: result.Errors,
+			SkippedOperationSummary: result.SkippedOperationSummary,
 		}
 		if out.Errors == nil {
 			out.Errors = []string{}
+		}
+		if out.SkippedOperationSummary == nil {
+			out.SkippedOperationSummary = []mcp.SkippedOperationSummary{}
 		}
 		setAudit(r, auditActionImport, auditResourceImport, 0, "openapi-manifest",
 			mcpImportAuditChanges(*req.Sources, out)...)
@@ -492,7 +514,7 @@ type mcpGroupOperation struct {
 	Allowed bool   `json:"allowed"`
 }
 
-// mcpGroupTool 是 openapi 型的组工具预览项；Operations 是同一授权集合裁剪后的枚举。
+// mcpGroupTool 是 openapi 型的组工具预览项；Operations 是全量 operation 清单 + 逐项 allowed 标记。
 type mcpGroupTool struct {
 	Name        string              `json:"name"`
 	Description string              `json:"description"`
@@ -507,7 +529,7 @@ type mcpGroupTool struct {
 func writeOpenAPIToolsPreview(w http.ResponseWriter, gw *mcp.Gateway, row *model.MCPServer, srv *mcp.Server) {
 	spec := gw.SpecSnapshot(row.ID)
 	if spec == nil {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"tools": []mcpGroupTool{}, "skipped_operations": 0})
+		httpx.WriteJSON(w, http.StatusOK, previewResponse([]mcpGroupTool{}, nil, srv))
 		return
 	}
 	groups, err := mcp.PreviewGroups(srv, spec)
@@ -531,7 +553,30 @@ func writeOpenAPIToolsPreview(w http.ResponseWriter, gw *mcp.Gateway, row *model
 			Allowed: len(allowed) > 0, Operations: ops,
 		})
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"tools": out, "skipped_operations": len(spec.Skipped)})
+	httpx.WriteJSON(w, http.StatusOK, previewResponse(out, spec, srv))
+}
+
+// previewResponse 组装 openapi 型 /tools 预览：组工具、跳过数与按 reason 聚合的跳过摘要，
+// 以及只供参考的 derived_base_url 与由 base_url + spec 首个可调用 operation path 拼出的 example_url。
+func previewResponse(tools []mcpGroupTool, spec *mcp.OpenAPISpec, srv *mcp.Server) map[string]any {
+	baseURL := srv.BaseURL
+	if baseURL == "" {
+		baseURL = srv.URL
+	}
+	return map[string]any{
+		"tools":                     tools,
+		"skipped_operations":        skippedOperationCount(spec),
+		"skipped_operation_summary": mcp.SpecSkippedOperationSummary(spec),
+		"derived_base_url":          mcp.PreviewDerivedBaseURL(spec),
+		"example_url":               mcp.PreviewExampleURL(spec, baseURL),
+	}
+}
+
+func skippedOperationCount(spec *mcp.OpenAPISpec) int {
+	if spec == nil {
+		return 0
+	}
+	return len(spec.Skipped)
 }
 
 // handleGetMCPServerSummary 实现 `GET /admin/mcp/servers/{id}/summary`：

@@ -15,11 +15,74 @@
 package mcp
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
+
+// TestReadManifestRejectsUntrustedFiles 表驱动断言清单文件的受信校验：
+// 常规文件、非符号链接、非 world-writable、属主一致、有界读、绝对路径。
+func TestReadManifestRejectsUntrustedFiles(t *testing.T) {
+	dir := t.TempDir()
+	valid := filepath.Join(dir, "manifest.yaml")
+	if err := os.WriteFile(valid, []byte("sources: []\n"), 0o600); err != nil {
+		t.Fatalf("写清单失败: %v", err)
+	}
+	world := filepath.Join(dir, "world.yaml")
+	if err := os.WriteFile(world, []byte("sources: []\n"), 0o600); err != nil {
+		t.Fatalf("写 world-writable 清单失败: %v", err)
+	}
+	if err := os.Chmod(world, 0o666); err != nil {
+		t.Fatalf("chmod 清单失败: %v", err)
+	}
+	link := filepath.Join(dir, "link.yaml")
+	if err := os.Symlink(valid, link); err != nil {
+		t.Fatalf("建符号链接失败: %v", err)
+	}
+	oversize := filepath.Join(dir, "large.yaml")
+	if err := os.WriteFile(oversize, []byte(strings.Repeat("a", maxManifestBytes+1)), 0o600); err != nil {
+		t.Fatalf("写超限清单失败: %v", err)
+	}
+	src := &SpecSource{}
+	cases := []struct {
+		name, path string
+		wantErr    error
+	}{
+		{"valid", valid, nil},
+		{"missing", filepath.Join(dir, "missing.yaml"), errSpecSourceUnavailable},
+		{"relative", "manifest.yaml", errSpecSourceInvalid},
+		{"blank", "   ", errSpecSourceInvalid},
+		{"directory", dir, errSpecSourceInvalid},
+		{"world writable", world, errSpecSourceInvalid},
+		{"symlink", link, errSpecSourceInvalid},
+		{"oversize", oversize, errSpecTooLarge},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := src.ReadManifest(tc.path)
+			if tc.wantErr == nil {
+				if err != nil || string(data) != "sources: []\n" {
+					t.Fatalf("合法清单读取失败: data=%q err=%v", data, err)
+				}
+				return
+			}
+			if err == nil || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+	// 属主不一致：非 root 进程下用系统文件模拟；root 环境下跳过。
+	if os.Geteuid() != 0 {
+		if _, err := os.Stat("/etc/hostname"); err == nil {
+			if _, err := src.ReadManifest("/etc/hostname"); !errors.Is(err, errSpecSourceInvalid) {
+				t.Errorf("属主不一致的清单应被拒绝: %v", err)
+			}
+		}
+	}
+}
 
 func TestVerifyOpenedSpecRejectsOutsideFD(t *testing.T) {
 	root := t.TempDir()

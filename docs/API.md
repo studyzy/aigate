@@ -4477,13 +4477,20 @@ administrators must re-authorize through `PUT /admin/keys/{id}` after a gateway 
 Response `200 OK` (single-entry failures never change the HTTP status):
 
 ```json
-{"created": 1, "updated": 0, "disabled": 0, "skipped": 0, "errors": []}
+{"created": 1, "updated": 0, "disabled": 0, "skipped": 0, "errors": [],
+ "skipped_operation_summary": [{"reason": "external ref", "count": 1, "operations": ["ref_legacy"]}]}
 ```
+
+`skipped_operation_summary` aggregates the parse-time skipped operations of all successfully
+parsed sources by fixed English `reason`, with `count` and the sorted operation IDs in `operations`;
+it is `[]` when nothing was skipped, and the existing count fields are unchanged.
 
 Create, partial update and "probe an unsaved form" share one input object (all fields above
 except `id` / `prefix` / `source` / `created_at` / `updated_at` are optional): creation fills omitted
 fields from column defaults, updates change only present fields, and changing `name` / `alias`
-recomputes `prefix`. Every write reloads the in-process registry and invalidates the tool
+recomputes `prefix`. **Conditionally required**: when the resulting `transport=openapi`, both
+`spec_path` and `base_url` are required (empty values return 400); all other fields remain
+optional. Every write reloads the in-process registry and invalidates the tool
 catalog cache immediately. The in-process registry also refreshes from the database every
 30 seconds; unchanged snapshots are not rebuilt, and a changed snapshot invalidates the tool
 catalog cache.
@@ -4530,11 +4537,18 @@ I/O) and returns group tools, their full operation lists and `skipped_operations
 ```json
 {"tools": [{"name": "pets", "description": "Pet operations", "allowed": true,
   "operations": [{"name": "list_pets", "allowed": true}, {"name": "create_pet", "allowed": false}]}],
- "skipped_operations": 1}
+ "skipped_operations": 1,
+ "skipped_operation_summary": [{"reason": "external ref", "count": 1, "operations": ["ref_legacy"]}],
+ "derived_base_url": "https://spec.example.test/api", "example_url": "https://api.example.test/v1/pets"}
 ```
 
 `allowed` marks whether the server-level allow/deny lists keep the group or operation; groups
-rejected as a whole still appear, marked `allowed: false`.
+rejected as a whole still appear, marked `allowed: false`. `derived_base_url` is the sanitized
+`servers[0].url` (or `host` + `basePath`) from the spec, for reference only — it is never applied;
+userinfo, query and fragment are stripped. `example_url` is a ready-to-read sample URL built from
+the configured `base_url` plus the spec's first callable operation path (placeholders replaced by `example`),
+with no credentials, no query and no local spec path. `skipped_operation_summary` carries the
+operation IDs, fixed English reason and count for the `skipped_operations` number.
 
 **Probe health cache.** Only a probe of a saved server (`POST /admin/mcp/servers/{id}/test`)
 records the latest probe result (`last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` /

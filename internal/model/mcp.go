@@ -337,10 +337,11 @@ func (s *Store) UpsertManifestMCPServer(ctx context.Context, row ManifestMCPServ
 						return fmt.Errorf("clear manifest mcp server probe: %w", err)
 					}
 				}
-				// 审计与行变更同事务：审计写失败时行变更一并回滚，下一轮同步可重做。
-				if err := createManifestSyncAudit(tx, audit); err != nil {
-					return err
-				}
+			}
+			// 审计与行变更/授权删除同事务：审计写失败时一并回滚，下一轮同步可重做。
+			// RebindGrants 可能只有授权删除而无描述性字段变化，也必须留下配置审计。
+			if err := createManifestSyncAudit(tx, audit); err != nil {
+				return err
 			}
 			return nil
 		case errors.Is(err, gorm.ErrRecordNotFound):
@@ -489,6 +490,31 @@ func (s *Store) ListMCPServers(ctx context.Context, enabledOnly bool) ([]MCPServ
 
 // UpdateMCPServer 按字段更新服务器并返回更新后的实体；改 Name/Alias 时同步重算 Prefix。
 func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]any) (*MCPServer, error) {
+	return s.updateMCPServer(ctx, s.db.WithContext(ctx), id, fields)
+}
+
+// UpdateMCPServerAndRebindGrants 在单事务内更新 MCP 服务器并删除其全部密钥授权行，
+// 供 spec 内容/位置变化或进程内无旧快照的管理面 PUT 使用：更新失败不误删授权，
+// 授权删除失败则更新一并回滚，绝不留下「新 spec + 旧授权」的静默扩大窗口。
+func (s *Store) UpdateMCPServerAndRebindGrants(ctx context.Context, id uint, fields map[string]any) (*MCPServer, error) {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := s.updateMCPServer(ctx, tx, id, fields); err != nil {
+			return err
+		}
+		if err := tx.Where("mcp_server_id = ?", id).Delete(&APIKeyMCPServer{}).Error; err != nil {
+			return fmt.Errorf("clear key mcp server grants: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetMCPServer(ctx, id)
+}
+
+// updateMCPServer 是 UpdateMCPServer 与 UpdateMCPServerAndRebindGrants 的公共写入口径；
+// db 可是普通会话或事务句柄，字段校验与探测缓存清空条件只有一份。
+func (s *Store) updateMCPServer(ctx context.Context, db *gorm.DB, id uint, fields map[string]any) (*MCPServer, error) {
 	existing, err := s.GetMCPServer(ctx, id)
 	if err != nil {
 		return nil, err
@@ -528,7 +554,7 @@ func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]
 			fields["last_probe_tool_count"] = 0
 			fields["last_probe_error_kind"] = ""
 		}
-		if err := s.db.WithContext(ctx).Model(&MCPServer{}).Where("id = ?", id).Updates(fields).Error; err != nil {
+		if err := db.Model(&MCPServer{}).Where("id = ?", id).Updates(fields).Error; err != nil {
 			return nil, fmt.Errorf("update mcp server: %w", err)
 		}
 	}

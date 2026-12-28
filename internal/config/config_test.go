@@ -891,6 +891,7 @@ func TestMCPOpenAPIConfigRejectsInvalid(t *testing.T) {
 		wantSub string
 	}{
 		{"blank manifest path", []string{"-mcp-openapi-manifest", "   "}, "mcp-openapi-manifest must be a non-empty path"},
+		{"relative manifest path", []string{"-mcp-openapi-manifest", "relative/manifest.yaml"}, "mcp-openapi-manifest must be an absolute path"},
 		{"relative spec root", []string{"-mcp-openapi-spec-root", "relative/root"}, "mcp-openapi-spec-root"},
 		{"root partition", []string{"-mcp-openapi-spec-root", string(filepath.Separator)}, "mcp-openapi-spec-root"},
 		{"world-writable spec root", []string{"-mcp-openapi-spec-root", world}, "mcp-openapi-spec-root"},

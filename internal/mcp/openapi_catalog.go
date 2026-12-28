@@ -12,7 +12,8 @@
 //
 
 // OpenAPI 组工具目录：按 tag 分组、容量驱动确定性拆分、固定形状的输入 schema 与紧凑操作清单。
-// 只消费解析快照，不做网络 I/O、不做授权判断；裁剪值由调用方传入。
+// 只消费解析快照、不做网络 I/O：服务器级授权在本层裁剪，密钥级授权由调用方现算后
+// 经 allowedOps 汇入；空 allowedOps 表示管理面预览、完全不裁剪。
 package mcp
 
 import (
@@ -92,8 +93,8 @@ func BuildGroupTools(srv *Server, spec *OpenAPISpec) ([]GroupTool, error) {
 }
 
 // PreviewGroups 生成**未经授权裁剪**的完整组计划，供管理面预览列出全量组与 operation。
-// 与 BuildGroupTools 共用 buildGroupPlan；允许标记由调用方用 AllowedOperations 现算，
-// 本函数不做授权判断。调用方必须把返回内容视为只读快照。
+// 与 BuildGroupTools 共用 buildGroupPlan；本函数只生成全量计划，允许标记由调用方用
+// AllowedOperations 现算。调用方必须把返回内容视为只读快照。
 func PreviewGroups(srv *Server, spec *OpenAPISpec) ([]GroupTool, error) {
 	groups, err := buildGroupPlan(srv, spec)
 	if err != nil {
@@ -111,8 +112,9 @@ func PreviewGroups(srv *Server, spec *OpenAPISpec) ([]GroupTool, error) {
 }
 
 // specCatalog 生成供 fetchCatalog 消费的本地目录；ttlMS 恒为 0，outcomes 沿用封闭取值。
-// allowedOps 为空表示不裁剪（管理面预览）；非空为已算好的 operation ID 白名单，
-// 只裁剪 operation 枚举与描述清单，授权判断由调用方现算，本层不做。
+// allowedOps 为空表示管理面预览、完全不裁剪；非空为已算好的 operation ID 白名单，
+// 只裁剪 operation 枚举与描述清单：服务器级授权在本层裁剪，密钥级授权由调用方现算后
+// 经 allowedOps 汇入。
 func specCatalog(srv *Server, spec *OpenAPISpec, allowedOps []string) catalogEntry {
 	groups, err := buildGroupPlan(srv, spec)
 	if err != nil {
@@ -123,7 +125,7 @@ func specCatalog(srv *Server, spec *OpenAPISpec, allowedOps []string) catalogEnt
 	tools := make([]*mcp.Tool, 0, len(groups))
 	for _, g := range groups {
 		if !trim {
-			// 空 allowedOps 表示管理面预览：按 T3 契约完全不裁剪，不做授权判断。
+			// 空 allowedOps 表示管理面预览：完全不裁剪（服务器级授权也在本分支跳过）。
 			tools = append(tools, groupTool(g))
 			continue
 		}

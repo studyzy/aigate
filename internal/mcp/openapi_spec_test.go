@@ -241,6 +241,83 @@ func TestExternalRefOperationsAreSkipped(t *testing.T) {
 	}
 }
 
+// TestNonScalarHeaderPathParamsAreSkipped 钉死「枚举里有、调用必失败」的排除口径：
+// header/path 的非标量参数在解析期写入 SkippedOperation，query 的 array 仍可调用。
+func TestNonScalarHeaderPathParamsAreSkipped(t *testing.T) {
+	data := []byte(`
+openapi: 3.0.3
+info:
+  title: t
+  version: "1"
+paths:
+  /ok:
+    get:
+      operationId: ok
+      tags: [t]
+      parameters:
+        - name: tags
+          in: query
+          schema: {type: array}
+  /header-array:
+    get:
+      operationId: header_array
+      tags: [t]
+      parameters:
+        - name: X-List
+          in: header
+          schema: {type: array}
+  /path-object/{id}:
+    get:
+      operationId: path_object
+      tags: [t]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: object}
+`)
+	spec, err := ParseOpenAPISpec(data, true)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(spec.Operations) != 1 || spec.Operations[0].ID != "ok" {
+		t.Fatalf("只应保留可调用的 /ok: %+v", spec.Operations)
+	}
+	want := map[string]string{"header_array": skipReasonNonScalarParam, "path_object": skipReasonNonScalarParam}
+	if len(spec.Skipped) != len(want) {
+		t.Fatalf("跳过清单 = %+v, want %v", spec.Skipped, want)
+	}
+	for _, item := range spec.Skipped {
+		if want[item.ID] != item.Reason {
+			t.Errorf("跳过 %q 的原因 = %q, want %q", item.ID, item.Reason, want[item.ID])
+		}
+	}
+}
+
+// TestPreviewReferenceURLs 断言 derived_base_url 只做脱敏参考、example_url 由
+// base_url + spec 首个 path 拼出，二者都不回显凭据、query 或完整 spec 路径。
+func TestPreviewReferenceURLs(t *testing.T) {
+	spec := &OpenAPISpec{
+		DerivedBase: "https://user:secret@spec.example.test/api?token=supersecret#frag",
+		Operations:  []OpenAPIOperation{{ID: "get_item", Path: "/v1/items/{id}"}},
+	}
+	if got := PreviewDerivedBaseURL(spec); got != "https://spec.example.test/api" {
+		t.Errorf("derived_base_url = %q", got)
+	}
+	if got := PreviewExampleURL(spec, "https://api.example.test/base?k=v"); got != "https://api.example.test/base/v1/items/example" {
+		t.Errorf("example_url = %q", got)
+	}
+	if got := PreviewExampleURL(nil, "https://api.example.test/base"); got != "https://api.example.test/base" {
+		t.Errorf("无 spec 时 example_url = %q", got)
+	}
+	if got := PreviewDerivedBaseURL(&OpenAPISpec{DerivedBase: "/v1"}); got != "/v1" {
+		t.Errorf("相对 derived_base_url = %q", got)
+	}
+	if got := PreviewExampleURL(spec, "http://user:secret@api.example.test/base"); got != "" {
+		t.Errorf("带凭据的 base_url 不应回显: %q", got)
+	}
+}
+
 // TestInternalPathRefProblemsAreSkipped 验证内部路径引用命中环/非 mapping 时进跳过清单而非静默丢弃。
 func TestInternalPathRefProblemsAreSkipped(t *testing.T) {
 	data := []byte(`

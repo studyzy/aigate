@@ -168,9 +168,15 @@ func (g *Gateway) localCall(ctx context.Context, srv *Server, spec *OpenAPISpec,
 	// 注入头与凭据头由 authTransport 逐请求登记；spec 声明的 header 参数在此显式登记，
 	// 让 stripInjectedHeaders 在跨主机重定向时无条件剥掉任意头名凭据。
 	client := newUpstreamHTTPClient(srv, g.store)
-	if transport, ok := client.Transport.(*authTransport); ok {
-		transport.rememberHeaders(rest.HeaderNames)
+	transport, ok := client.Transport.(*authTransport)
+	if !ok {
+		// 断言不成立时绝不继续出站：spec 声明的 header 参数头名无法登记，
+		// 跨主机重定向会带出调用方头值，直接 fail-closed 归 unreachable。
+		audit.ErrorKind = ErrorKindUpstreamUnreachable
+		logLocalCall(audit, srv, chosen, 0)
+		return nil, callUpstreamError(srv, errLocalCallUnreachable)
 	}
+	transport.rememberHeaders(rest.HeaderNames)
 	rpcCtx, cancel := context.WithTimeout(ctx, rpcTimeout(srv))
 	defer cancel()
 	req, err := http.NewRequestWithContext(rpcCtx, rest.Method, rest.URL.String(), bytes.NewReader(rest.Body))
@@ -710,10 +716,20 @@ func buildFinalURL(baseRaw, pathTemplate string, pathArgs, queryArgs map[string]
 		return nil, localArgsFailure("invalid path")
 	}
 	combined := strings.TrimSuffix(base.Path, "/") + "/" + strings.TrimPrefix(pathTemplate, "/")
-	if combined == "/" || strings.Contains(combined, "//") || strings.ContainsAny(combined, "\r\n") {
+	if strings.Contains(combined, "//") || strings.ContainsAny(combined, "\r\n") {
 		return nil, localArgsFailure("invalid path")
 	}
-	segments := strings.Split(strings.TrimPrefix(combined, "/"), "/")
+	// 根路径操作 path="/" 允许构造 Path="/"（RawPath=""）；base_url 带 path 前缀时
+	// 保留前缀并以 "/" 结尾，不留空段进入 validatePathSegment。
+	rootPath := pathTemplate == "/"
+	segmentSource := combined
+	if rootPath {
+		segmentSource = strings.TrimSuffix(combined, "/")
+	}
+	segments := []string{}
+	if segmentSource != "" {
+		segments = strings.Split(strings.TrimPrefix(segmentSource, "/"), "/")
+	}
 	decoded := make([]string, 0, len(segments))
 	escaped := make([]string, 0, len(segments))
 	for _, segment := range segments {
@@ -753,8 +769,16 @@ func buildFinalURL(baseRaw, pathTemplate string, pathArgs, queryArgs map[string]
 		}
 	}
 	final := *base
-	final.Path = "/" + strings.Join(decoded, "/")
-	final.RawPath = "/" + strings.Join(escaped, "/")
+	if len(decoded) == 0 {
+		final.Path, final.RawPath = "/", ""
+	} else {
+		final.Path = "/" + strings.Join(decoded, "/")
+		final.RawPath = "/" + strings.Join(escaped, "/")
+		if rootPath {
+			final.Path += "/"
+			final.RawPath += "/"
+		}
+	}
 	final.RawQuery = query.Encode()
 	final.Fragment, final.ForceQuery, final.User = "", false, nil
 	if final.Scheme != base.Scheme || final.Host != base.Host || final.Port() != base.Port() ||

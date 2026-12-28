@@ -4142,12 +4142,18 @@ JSON 对象。凭据类头一律不入库。
 响应 `200 OK`（单条失败不改变状态码）：
 
 ```json
-{"created": 1, "updated": 0, "disabled": 0, "skipped": 0, "errors": []}
+{"created": 1, "updated": 0, "disabled": 0, "skipped": 0, "errors": [],
+ "skipped_operation_summary": [{"reason": "external ref", "count": 1, "operations": ["ref_legacy"]}]}
 ```
+
+`skipped_operation_summary` 按固定英文 `reason` 聚合本轮成功解析的各份 spec 的解析期跳过项，
+给出 `count` 与排序后的操作标识 `operations`；无跳过项为 `[]`，既有计数字段不变。
 
 创建、局部更新与「未保存表单探测」共用一份入参对象（字段同上，除 `id` / `prefix` /
 `source` / `created_at` / `updated_at` 外全部可选）：创建时未传字段按列默认值补齐，更新时只改出现的字段，
-改 `name` / `alias` 会重算 `prefix`。写操作后立即重载进程内注册表并失效工具目录缓存。
+改 `name` / `alias` 会重算 `prefix`。**条件必填**：合并后 `transport=openapi` 时 `spec_path` 与
+`base_url` 都必填（留空返回 400），其余字段仍为可选。写操作后立即重载
+进程内注册表并失效工具目录缓存。
 进程内注册表还会每 30 秒从数据库刷新一次；内容未变化时不重建快照，变化时失效工具目录缓存。
 
 `GET /admin/mcp/servers` 响应 `200 OK`：
@@ -4189,10 +4195,16 @@ JSON 对象。凭据类头一律不入库。
 ```json
 {"tools": [{"name": "pets", "description": "宠物操作", "allowed": true,
   "operations": [{"name": "list_pets", "allowed": true}, {"name": "create_pet", "allowed": false}]}],
- "skipped_operations": 1}
+ "skipped_operations": 1,
+ "skipped_operation_summary": [{"reason": "external ref", "count": 1, "operations": ["ref_legacy"]}],
+ "derived_base_url": "https://spec.example.test/api", "example_url": "https://api.example.test/v1/pets"}
 ```
 
-`allowed` 标记服务器级白/黑名单是否放行该组或该 operation；被整组拒绝的组仍出现，标 `allowed: false`。
+`allowed` 标记服务器级白/黑名单是否放行该组或该 operation；被整组拒绝的组仍出现，标
+`allowed: false`。`derived_base_url` 是 spec 的 `servers[0].url`（或 `host` + `basePath`）脱敏后
+的参考值，只展示、不自动生效，userinfo / query / fragment 一律不回显；`example_url` 由配置的
+`base_url` 与 spec 首个可调用 operation 的 path 拼出的示例 URL（占位符替换为 `example`），不含凭据、query 或本地
+规格路径；`skipped_operation_summary` 给出 `skipped_operations` 对应的操作标识、固定英文原因与计数。
 
 **最近探测健康缓存**：只有已保存服务器的连通性探测（`POST /admin/mcp/servers/{id}/test`）会在写出响应前
 记录最近一次探测结果（`mcp_servers` 的 `last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` /

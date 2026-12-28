@@ -943,11 +943,12 @@ func auditRows(t *testing.T, store *model.Store) []model.AdminAuditLog {
 }
 
 type mcpImportResp struct {
-	Created  int      `json:"created"`
-	Updated  int      `json:"updated"`
-	Disabled int      `json:"disabled"`
-	Skipped  int      `json:"skipped"`
-	Errors   []string `json:"errors"`
+	Created                 int                           `json:"created"`
+	Updated                 int                           `json:"updated"`
+	Disabled                int                           `json:"disabled"`
+	Skipped                 int                           `json:"skipped"`
+	Errors                  []string                      `json:"errors"`
+	SkippedOperationSummary []mcp.SkippedOperationSummary `json:"skipped_operation_summary"`
 }
 
 // TestImportOpenAPIEndpoint 断言合法 sources 建行、注册表重载、spec 快照与字段级配置审计。
@@ -967,6 +968,10 @@ func TestImportOpenAPIEndpoint(t *testing.T) {
 	res := mustDecode[mcpImportResp](t, raw)
 	if res.Created != 1 || res.Updated != 0 || res.Skipped != 0 || len(res.Errors) != 0 {
 		t.Fatalf("导入结果 = %+v, want created=1 且无跳过/错误", res)
+	}
+	if len(res.SkippedOperationSummary) != 1 || res.SkippedOperationSummary[0].Reason != "external ref" ||
+		res.SkippedOperationSummary[0].Count != 1 || len(res.SkippedOperationSummary[0].Operations) != 1 {
+		t.Errorf("导入结果缺结构化跳过摘要: %+v", res.SkippedOperationSummary)
 	}
 
 	rows, err := f.store.ListMCPServers(context.Background(), false)
@@ -1233,6 +1238,95 @@ func TestMCPServerInputNewFields(t *testing.T) {
 	}
 }
 
+// TestMCPServerUpdateRebindsGrantsOnSpecChange：PUT 改 spec 内容/位置或进程内无快照时，
+// 同一事务删除该行密钥级授权并写字段级配置审计；无关字段更新与 http|sse 行为不变。
+func TestMCPServerUpdateRebindsGrantsOnSpecChange(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	first := writeOpenAPISpec(t, root, "one.yaml")
+	second := writeOpenAPISpec(t, root, "two.yaml")
+	changed := strings.Replace(openAPIPreviewSpecDoc, "list things", "list things (changed)", 1)
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	created := createMCPServer(t, f, map[string]any{
+		"name": "svc_rebind", "transport": "openapi", "spec_path": first,
+		"base_url": "https://api.example.test/v1",
+	})
+	path := "/admin/mcp/servers/" + itoa(created.ID)
+	ctx := context.Background()
+	const keyID = 43
+	grant := func() {
+		t.Helper()
+		if err := f.store.ReplaceKeyMCPServers(ctx, keyID,
+			[]model.APIKeyMCPServer{{MCPServerID: created.ID, AllowedTools: "[]"}}); err != nil {
+			t.Fatalf("建授权行失败: %v", err)
+		}
+	}
+	grantCount := func() int {
+		t.Helper()
+		rows, err := f.store.ListKeyMCPServers(ctx, keyID)
+		if err != nil {
+			t.Fatalf("读授权行失败: %v", err)
+		}
+		return len(rows)
+	}
+	put := func(body map[string]any) {
+		t.Helper()
+		status, raw := doRequest(t, f.srv, http.MethodPut, path, f.token, body)
+		assertStatus(t, status, http.StatusOK, raw)
+	}
+
+	// 无关字段更新、快照 hash 一致：授权保留。
+	grant()
+	put(map[string]any{"enabled": true})
+	if got := grantCount(); got != 1 {
+		t.Fatalf("无关字段更新误删授权: %d", got)
+	}
+	// spec_path 不变、内容变化：hash 判定生效。
+	if err := os.WriteFile(first, []byte(changed), 0o600); err != nil {
+		t.Fatalf("改写规格失败: %v", err)
+	}
+	put(map[string]any{"description": "changed spec"})
+	if got := grantCount(); got != 0 {
+		t.Fatalf("spec 内容变化后旧授权仍在: %d", got)
+	}
+	// 进程内无快照：内容不变也要删旧授权。
+	grant()
+	f.gw.SetSpecSnapshot(created.ID, nil)
+	put(map[string]any{"description": "no snapshot"})
+	if got := grantCount(); got != 0 {
+		t.Fatalf("无快照 PUT 后旧授权仍在: %d", got)
+	}
+	// spec_path 变化：位置判定生效。
+	grant()
+	put(map[string]any{"spec_path": second})
+	if got := grantCount(); got != 0 {
+		t.Fatalf("spec_path 变化后旧授权仍在: %d", got)
+	}
+	// 配置审计记录了重新绑定，且既有 http|sse 更新不删授权。
+	found := false
+	for _, log := range auditRows(t, f.store) {
+		if strings.Contains(log.ChangesJSON, `"field":"key_grants"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("重新绑定未写字段级配置审计")
+	}
+	legacy := createMCPServer(t, f, map[string]any{
+		"name": "legacy_http", "transport": "http", "url": "https://legacy.example.test/mcp",
+	})
+	if err := f.store.ReplaceKeyMCPServers(ctx, keyID,
+		[]model.APIKeyMCPServer{{MCPServerID: legacy.ID, AllowedTools: "[]"}}); err != nil {
+		t.Fatalf("建 http 授权行失败: %v", err)
+	}
+	status, raw := doRequest(t, f.srv, http.MethodPut, "/admin/mcp/servers/"+itoa(legacy.ID), f.token,
+		map[string]any{"enabled": false})
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := grantCount(); got != 1 {
+		t.Errorf("http 上游 PUT 误删授权: %d", got)
+	}
+}
+
 type mcpOperationPreviewResp struct {
 	Name    string `json:"name"`
 	Allowed bool   `json:"allowed"`
@@ -1246,8 +1340,11 @@ type mcpGroupToolPreviewResp struct {
 }
 
 type mcpToolsPreviewResp struct {
-	Tools             []mcpGroupToolPreviewResp `json:"tools"`
-	SkippedOperations int                       `json:"skipped_operations"`
+	Tools                   []mcpGroupToolPreviewResp     `json:"tools"`
+	SkippedOperations       int                           `json:"skipped_operations"`
+	SkippedOperationSummary []mcp.SkippedOperationSummary `json:"skipped_operation_summary"`
+	DerivedBaseURL          string                        `json:"derived_base_url"`
+	ExampleURL              string                        `json:"example_url"`
 }
 
 // TestToolsPreviewGrouped 断言 openapi 型列出全量组/operation，并用同一授权集合逐项标 allowed。
@@ -1289,6 +1386,14 @@ func TestToolsPreviewGrouped(t *testing.T) {
 	if preview.SkippedOperations != 1 {
 		t.Errorf("skipped_operations = %d, want 1 (由 spec.Skipped 派生)", preview.SkippedOperations)
 	}
+	if preview.ExampleURL != "https://api.example.test/v1/things" || preview.DerivedBaseURL != "" {
+		t.Errorf("预览参考 URL = derived=%q example=%q", preview.DerivedBaseURL, preview.ExampleURL)
+	}
+	if len(preview.SkippedOperationSummary) != 1 ||
+		preview.SkippedOperationSummary[0].Reason != "external ref" ||
+		preview.SkippedOperationSummary[0].Count != 1 {
+		t.Errorf("预览跳过摘要 = %+v", preview.SkippedOperationSummary)
+	}
 
 	// 整组被拒：组仍出现在全量目录里且标 false，组内所有 operation 都标 false。
 	status, raw = doRequest(t, f.srv, http.MethodPut, path, f.token,
@@ -1307,6 +1412,43 @@ func TestToolsPreviewGrouped(t *testing.T) {
 	}
 	if denied.SkippedOperations != 1 {
 		t.Errorf("整组拒绝后 skipped_operations = %d, want 1", denied.SkippedOperations)
+	}
+}
+
+// TestToolsPreviewDerivedBaseAndSkipSummary 断言 spec 的 servers[0].url 只作脱敏参考、
+// example_url 由 base_url + 首个 path 拼出，跳过摘要按 reason 聚合且不回显凭据。
+func TestToolsPreviewDerivedBaseAndSkipSummary(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	doc := strings.Replace(openAPIPreviewSpecDoc, "version: \"1\"",
+		"version: \"1\"\nservers:\n  - url: https://user:secret@spec.example.test/api?token=supersecret", 1)
+	specPath := filepath.Join(root, "svc.yaml")
+	if err := os.WriteFile(specPath, []byte(doc), 0o600); err != nil {
+		t.Fatalf("写规格失败: %v", err)
+	}
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	created := createMCPServer(t, f, map[string]any{
+		"name": "svc_derived", "transport": "openapi", "spec_path": specPath,
+		"base_url": "https://api.example.test/v1",
+	})
+	status, raw := doRequest(t, f.srv, http.MethodGet,
+		"/admin/mcp/servers/"+itoa(created.ID)+"/tools", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	preview := mustDecode[mcpToolsPreviewResp](t, raw)
+	if preview.DerivedBaseURL != "https://spec.example.test/api" {
+		t.Errorf("derived_base_url = %q", preview.DerivedBaseURL)
+	}
+	if preview.ExampleURL != "https://api.example.test/v1/legacy" &&
+		preview.ExampleURL != "https://api.example.test/v1/things" {
+		t.Errorf("example_url = %q, want base_url + spec 首个 path", preview.ExampleURL)
+	}
+	if strings.Contains(string(raw), "supersecret") || strings.Contains(string(raw), "secret@") || strings.Contains(string(raw), specPath) {
+		t.Errorf("预览回显了凭据或完整 spec 路径: %s", raw)
+	}
+	if len(preview.SkippedOperationSummary) != 1 ||
+		preview.SkippedOperationSummary[0].Reason != "external ref" ||
+		preview.SkippedOperationSummary[0].Count != 1 {
+		t.Errorf("跳过摘要 = %+v", preview.SkippedOperationSummary)
 	}
 }
 

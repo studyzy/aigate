@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,11 +50,12 @@ const (
 
 // 不支持的操作只进入跳过清单，回固定英文原因，不回显 spec 内容。
 const (
-	skipReasonExternalRef   = "external ref"
-	skipReasonMultipart     = "multipart/form-data"
-	skipReasonFormData      = "formData parameter"
-	skipReasonNonJSONBody   = "non-json request body"
-	skipReasonUnresolvedRef = "unresolved internal ref"
+	skipReasonExternalRef    = "external ref"
+	skipReasonMultipart      = "multipart/form-data"
+	skipReasonFormData       = "formData parameter"
+	skipReasonNonJSONBody    = "non-json request body"
+	skipReasonUnresolvedRef  = "unresolved internal ref"
+	skipReasonNonScalarParam = "non-scalar header or path parameter"
 )
 
 // errSpecLimit 是所有上限命中的共同哨兵，便于调用方用 errors.Is 判定并统一归类。
@@ -776,6 +778,11 @@ func (p *specParser) parameters(raw map[string]any, pathParams []any) ([]OpenAPI
 			if typ == "" {
 				typ = "string"
 			}
+			// header/path 参数在调用期只能由 scalarString 标量还原；array/object 声明
+			// 会让「枚举里有、调用必失败」的操作进入目录，解析期就排除并公示原因。
+			if (in == "header" || in == "path") && !scalarParamType(typ) {
+				return nil, skipReasonNonScalarParam, nil
+			}
 			merged[in+"\x00"+name] = OpenAPIParam{
 				In: in, Name: name, Type: typ, Required: boolVal(m["required"]),
 			}
@@ -791,6 +798,16 @@ func (p *specParser) parameters(raw map[string]any, pathParams []any) ([]OpenAPI
 		params = append(params, merged[key])
 	}
 	return params, "", nil
+}
+
+// scalarParamType 判定参数能否经 scalarString 还原成单个字符串值。
+func scalarParamType(typ string) bool {
+	switch strings.ToLower(typ) {
+	case "array", "object":
+		return false
+	default:
+		return true
+	}
 }
 
 // uniqueID 优先 operationId，缺失或非法时回落 <method>_<path>，冲突追加 _2、_3 稳定去重。
@@ -887,6 +904,75 @@ func derivedBase(root map[string]any, swagger bool) string {
 		return str(asMap(servers[0])["url"])
 	}
 	return ""
+}
+
+const previewExampleSegment = "example"
+
+// PreviewDerivedBaseURL 把 spec 的 servers[0].url / host+basePath 只作参考展示，
+// 绝不自动生效；userinfo、query 与 fragment 一律不回显（含凭据）。
+func PreviewDerivedBaseURL(spec *OpenAPISpec) string {
+	if spec == nil || strings.TrimSpace(spec.DerivedBase) == "" {
+		return ""
+	}
+	u, err := url.Parse(strings.TrimSpace(spec.DerivedBase))
+	if err != nil {
+		return ""
+	}
+	switch u.Scheme {
+	case "http", "https":
+		if u.Host == "" {
+			return ""
+		}
+	case "": // 相对 servers[0].url / basePath 形态，只保留路径供参考
+	default:
+		return ""
+	}
+	return cleanPreviewURL(u).String()
+}
+
+// PreviewExampleURL 用显式 base_url 与 spec 首个可调用 operation path 拼出一个示例 URL：
+// 路径占位符换成固定样例值；不回显 spec_path、query、fragment 或凭据。
+func PreviewExampleURL(spec *OpenAPISpec, baseURL string) string {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	if spec != nil && len(spec.Operations) > 0 {
+		path := spec.Operations[0].Path
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+		u.Path = strings.TrimSuffix(u.Path, "/") + replacePathPlaceholders(path)
+		u.RawPath = ""
+	}
+	return cleanPreviewURL(u).String()
+}
+
+// cleanPreviewURL 只保留 scheme/host/path，供预览字段复用。
+func cleanPreviewURL(u *url.URL) *url.URL {
+	out := *u
+	out.User = nil
+	out.RawQuery, out.ForceQuery = "", false
+	out.Fragment, out.RawFragment = "", ""
+	out.RawPath = ""
+	return &out
+}
+
+// replacePathPlaceholders 把 {id} 之类的模板段替成固定样例值，不回显模板占位符原文。
+func replacePathPlaceholders(path string) string {
+	var b strings.Builder
+	for i := 0; i < len(path); {
+		if path[i] == '{' {
+			if end := strings.IndexByte(path[i:], '}'); end > 0 {
+				b.WriteString(previewExampleSegment)
+				i += end + 1
+				continue
+			}
+		}
+		b.WriteByte(path[i])
+		i++
+	}
+	return b.String()
 }
 
 func isJSONMedia(media string) bool {

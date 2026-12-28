@@ -662,14 +662,16 @@ func registerMCPGateway(
 // 清单不可读/不可解析、单条 spec 失败与同步错误只记结构化日志，绝不阻断启动；
 // 清单为空时只装配来源策略（URL-only 或受信 root），不触发停用与授权清理。
 func syncStartupMCPManifest(ctx context.Context, gw *mcp.Gateway, cfg *config.Config) {
-	gw.SetSpecSource(&mcp.SpecSource{
+	source := &mcp.SpecSource{
 		SpecRoot:              cfg.MCPOpenAPISpecRoot,
 		AllowPrivateUpstreams: cfg.AllowPrivateUpstreams,
-	})
+	}
+	gw.SetSpecSource(source)
 	if cfg.MCPOpenAPIManifest == "" {
 		return
 	}
-	data, err := os.ReadFile(cfg.MCPOpenAPIManifest)
+	// 清单是受信配置：先校验权限/属主/符号链接再有界读，畸形清单只记结构化错误并跳过同步。
+	data, err := source.ReadManifest(cfg.MCPOpenAPIManifest)
 	if err != nil {
 		slog.Warn("startup OpenAPI manifest is unreadable", "reason", "manifest_read", "error", err)
 		return

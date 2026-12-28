@@ -76,7 +76,9 @@ model-upstream outbound surfaces, while the permanently denied set is unchanged.
    `transport=openapi` servers are registered by manifest sync: `-mcp-openapi-manifest` at
    startup, or `POST /admin/mcp/servers/import-openapi` on the admin plane, which accepts only
    JSON `{"sources":[...]}` (no `path`); both converge `source=manifest` rows by `name`. The
-   WebUI's first version is read-only: it displays `spec_path` / `base_url` / `source` and the
+   WebUI's first version offers no input controls, but the admin API can still register such a
+   server manually (`POST/PUT /admin/mcp/servers` accepts `transport=openapi` and creates a
+   `source=manual` row). The WebUI displays `spec_path` / `base_url` / `source` and the
    grouped tool preview. For these servers `GET /admin/mcp/servers/{id}/tools` returns group
    tools, their operation lists (each marked `allowed`) and `skipped_operations`, with no
    network I/O.

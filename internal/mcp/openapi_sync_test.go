@@ -216,6 +216,83 @@ func TestParseManifestYAMLJSONIsomorphic(t *testing.T) {
 	}
 }
 
+// TestParseManifestRejectsMissingSources：缺失/null/类型错的 sources 不得被当成
+// 「有意识清空」，否则启动侧会停用全部 manifest 行并清空其密钥授权。
+func TestParseManifestRejectsMissingSources(t *testing.T) {
+	cases := []struct {
+		name string
+		doc  string
+	}{
+		{"empty json object", `{}`},
+		{"yaml scalar", "foo: bar"},
+		{"json null sources", `{"sources":null}`},
+		{"yaml null sources", "sources: null\n"},
+		{"yaml map sources", "sources: {}\n"},
+		{"json map sources", `{"sources":{}}`},
+		{"yaml scalar sources", "sources: spec.yaml\n"},
+		{"json scalar sources", `{"sources":"spec.yaml"}`},
+		{"missing sources with other keys", `{"version":1}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sources, err := mcp.ParseManifest([]byte(tc.doc))
+			if err == nil {
+				t.Fatalf("畸形清单被当作空清单: sources=%+v err=nil", sources)
+			}
+			if sources != nil {
+				t.Errorf("报错时不得返回条目: %+v", sources)
+			}
+		})
+	}
+	for _, doc := range []string{"sources: []\n", `{"sources":[]}`} {
+		sources, err := mcp.ParseManifest([]byte(doc))
+		if err != nil || len(sources) != 0 {
+			t.Errorf("显式空数组应是有意识清空: doc=%q sources=%+v err=%v", doc, sources, err)
+		}
+	}
+}
+
+// TestSyncWithoutSnapshotRebindsGrants：进程内无快照（重启后仅用 admin import）时
+// 旧/新 hash 无从比对，重同步必须删除旧授权，不能让新 spec 静默扩大组名授权。
+func TestSyncWithoutSnapshotRebindsGrants(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	content := fixtureSpec(t)
+	p := writeSpec(t, root, "svc.yaml", content)
+	src := mcp.ManifestSource{
+		Name: "svc_nosnap", SpecPath: p, BaseURL: "https://api.example.test",
+		AuthMode: "none", Enabled: true,
+	}
+	store, _ := newTestStore(t)
+	gw := mcp.NewGateway(store)
+	gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	if _, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "admin"); err != nil {
+		t.Fatalf("首次 admin 同步失败: %v", err)
+	}
+	row := serverByName(t, store, src.Name)
+	if row == nil {
+		t.Fatal("未建行")
+	}
+	if err := store.ReplaceKeyMCPServers(ctx, 23,
+		[]model.APIKeyMCPServer{{MCPServerID: row.ID, AllowedTools: "[]"}}); err != nil {
+		t.Fatalf("建授权行失败: %v", err)
+	}
+	// 模拟进程内无快照且 spec 内容已变：首次同步 → 建授权 → 清快照 → 改 spec → resync。
+	gw.SetSpecSnapshot(row.ID, nil)
+	writeSpec(t, root, "svc.yaml", strings.Replace(content, "健康检查", "健康检查（改）", 1))
+	res, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "admin")
+	if err != nil {
+		t.Fatalf("无快照 resync 失败: %v", err)
+	}
+	if res.Created != 0 || res.Skipped != 0 || len(res.Errors) != 0 {
+		t.Fatalf("无快照 resync 结果 = %+v", res)
+	}
+	assertNoGrants(t, store, 23)
+	if snap := gw.SpecSnapshot(row.ID); snap == nil || snap.Hash == specHash(content) {
+		t.Errorf("无快照 resync 未装入新 spec 快照: %+v", snap)
+	}
+}
+
 func TestSyncManifestIdempotent(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -513,6 +590,50 @@ func TestSyncSkipsBadSpec(t *testing.T) {
 	}
 	if serverByName(t, store, "svc_e") == nil || serverByName(t, store, "svc_f") != nil {
 		t.Error("失败条目不应建行，其余条目应继续")
+	}
+}
+
+// TestSyncResultSkippedOperationSummary 断言同步响应给出按 reason 聚合的跳过摘要
+// （reason / count / operationId），且不破坏既有 created/updated/disabled/skipped/errors 字段。
+func TestSyncResultSkippedOperationSummary(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	data, err := os.ReadFile("testdata/external-ref.yaml")
+	if err != nil {
+		t.Fatalf("读取夹具失败: %v", err)
+	}
+	p := writeSpec(t, root, "svc.yaml", string(data))
+	gw, _ := newSyncGateway(t, root)
+	sources := []mcp.ManifestSource{
+		{Name: "svc_sum_a", SpecPath: p, BaseURL: "https://api.example.test", Enabled: true},
+		{Name: "svc_sum_b", SpecPath: p, BaseURL: "https://api.example.test", Enabled: true},
+	}
+	res, err := gw.SyncManifest(ctx, sources, "admin")
+	if err != nil || res.Created != 2 || res.Skipped != 0 || len(res.Errors) != 0 {
+		t.Fatalf("同步结果 = %+v err=%v", res, err)
+	}
+	want := map[string]int{"external ref": 2, "multipart/form-data": 1, "non-json request body": 1}
+	if len(res.SkippedOperationSummary) != len(want) {
+		t.Fatalf("跳过摘要 = %+v, want %d 个 reason", res.SkippedOperationSummary, len(want))
+	}
+	for _, item := range res.SkippedOperationSummary {
+		if want[item.Reason] != item.Count || len(item.Operations) != item.Count {
+			t.Errorf("摘要 %q: count=%d operations=%v, want count=%d", item.Reason, item.Count, item.Operations, want[item.Reason])
+		}
+		for _, id := range item.Operations {
+			if id == "" || strings.Contains(id, "/") {
+				t.Errorf("摘要不应回显完整路径: %q", id)
+			}
+		}
+	}
+	// 管理面预览复用同一聚合口径，单份 spec 的计数不被多来源叠加。
+	one := mcp.SpecSkippedOperationSummary(&mcp.OpenAPISpec{Skipped: []mcp.SkippedOperation{
+		{ID: "op_a", Reason: "external ref"}, {ID: "op_b", Reason: "external ref"},
+		{ID: "op_c", Reason: "multipart/form-data"},
+	}})
+	if len(one) != 2 || one[0].Reason != "external ref" || one[0].Count != 2 ||
+		!reflect.DeepEqual(one[0].Operations, []string{"op_a", "op_b"}) || one[1].Count != 1 {
+		t.Errorf("预览摘要 = %+v", one)
 	}
 }
 

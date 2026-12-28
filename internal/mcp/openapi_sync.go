@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -59,22 +60,33 @@ type ManifestSource struct {
 
 // SyncResult 是一次同步的结果；单条失败只进 Errors/Skipped，不阻断启动。
 type SyncResult struct {
-	Created  int
-	Updated  int
-	Disabled int
-	Skipped  int
-	Errors   []string
+	Created                 int
+	Updated                 int
+	Disabled                int
+	Skipped                 int
+	Errors                  []string
+	SkippedOperationSummary []SkippedOperationSummary
+}
+
+// SkippedOperationSummary 是按固定英文原因聚合的解析期跳过摘要；
+// Operations 只回操作标识，不回显 spec 内容或完整路径。
+type SkippedOperationSummary struct {
+	Reason     string   `json:"reason"`
+	Count      int      `json:"count"`
+	Operations []string `json:"operations"`
 }
 
 // ParseManifest 解析磁盘清单（YAML 或 JSON 同构）；管理面请求体的等价 JSON
 // 也复用同一结构，sources 是清单条目数组而非 spec 正文。
+// sources 必须显式存在且为数组：缺失/null/类型错误一律报错，避免畸形清单被当成
+// 「有意识清空」而触发启动期停用与授权清理；显式 [] 才是清空清单。
 func ParseManifest(data []byte) ([]ManifestSource, error) {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
 		return nil, errors.New("manifest is empty")
 	}
 	var doc struct {
-		Sources []ManifestSource `json:"sources" yaml:"sources"`
+		Sources *[]ManifestSource `json:"sources" yaml:"sources"`
 	}
 	if trimmed[0] == '{' || trimmed[0] == '[' {
 		if err := json.Unmarshal(trimmed, &doc); err != nil {
@@ -83,7 +95,47 @@ func ParseManifest(data []byte) ([]ManifestSource, error) {
 	} else if err := yaml.Unmarshal(trimmed, &doc); err != nil {
 		return nil, fmt.Errorf("decode yaml manifest: %w", err)
 	}
-	return doc.Sources, nil
+	if doc.Sources == nil {
+		return nil, errors.New("manifest sources are required")
+	}
+	return *doc.Sources, nil
+}
+
+// SpecSkippedOperationSummary 把一份 spec 的跳过清单按原因聚合，供管理面预览复用。
+func SpecSkippedOperationSummary(spec *OpenAPISpec) []SkippedOperationSummary {
+	return summarizeSkippedOperations([]*OpenAPISpec{spec})
+}
+
+// summarizeSkippedOperations 汇总本轮成功解析的 spec 的跳过清单；原因与标识都排序，
+// 同一原因下的标识去重，故 Count 与 Operations 长度一致。
+func summarizeSkippedOperations(specs []*OpenAPISpec) []SkippedOperationSummary {
+	grouped := make(map[string]map[string]bool)
+	for _, spec := range specs {
+		if spec == nil {
+			continue
+		}
+		for _, item := range spec.Skipped {
+			if grouped[item.Reason] == nil {
+				grouped[item.Reason] = make(map[string]bool)
+			}
+			grouped[item.Reason][item.ID] = true
+		}
+	}
+	reasons := make([]string, 0, len(grouped))
+	for reason := range grouped {
+		reasons = append(reasons, reason)
+	}
+	sort.Strings(reasons)
+	out := make([]SkippedOperationSummary, 0, len(reasons))
+	for _, reason := range reasons {
+		ids := make([]string, 0, len(grouped[reason]))
+		for id := range grouped[reason] {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		out = append(out, SkippedOperationSummary{Reason: reason, Count: len(ids), Operations: ids})
+	}
+	return out
 }
 
 // syncAuditChange 是配置审计的一条字段级差异；敏感来源字段整体置掩码。
@@ -143,6 +195,7 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 
 	present := make(map[string]bool, len(sources))
 	seen := make(map[string]bool, len(sources))
+	parsedSpecs := make([]*OpenAPISpec, 0, len(sources))
 	var fatalErr error
 	for i := range sources {
 		item := sources[i]
@@ -154,6 +207,8 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 				"error_kind", syncErrorKind(p.err))
 			continue
 		}
+		// 成功解析的 spec 才贡献结构化跳过摘要，失败条目仍只走固定英文错误。
+		parsedSpecs = append(parsedSpecs, p.spec)
 		// name 已由 prepareManifestSource 用 validateMCPPrefix 校验，重复条目才可安全结构化回显。
 		if seen[item.Name] {
 			skipManifestSource(&out, item.Name, "duplicate_name")
@@ -179,6 +234,7 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 			fatalErr = fmt.Errorf("disable missing manifest servers: %w", err)
 		}
 	}
+	out.SkippedOperationSummary = summarizeSkippedOperations(parsedSpecs)
 	if err := g.ReloadRegistry(budgetCtx); err != nil && fatalErr == nil {
 		fatalErr = fmt.Errorf("reload mcp registry after manifest sync: %w", err)
 	}
@@ -239,11 +295,17 @@ func (g *Gateway) syncManifestEntry(ctx context.Context, row model.ManifestMCPSe
 		}
 		// 进程内 resync 以 spec hash 变化为主判定；spec_path 会持久化故也触发重新绑定。
 		// base_url 永不更新（字段级边界），漂移不构成变化，否则每次 resync 都会误删授权。
+		// 进程内无快照（未配启动清单、重启后仅用 admin import）时无法比对内容，
+		// 一律按重新绑定处理，避免旧授权行随新 spec 静默扩大组边界或 operation 集合。
 		previous := g.SpecSnapshot(existing.ID)
 		row.RebindGrants = existing.SpecPath != row.SpecPath ||
-			(previous != nil && previous.Hash != spec.Hash)
-		if existing.SpecPath != row.SpecPath || (!row.Enabled && existing.Enabled) {
-			audit = buildSyncAudit(actor, syncAuditUpdate, manifestUpdateChanges(existing, &row))
+			previous == nil || previous.Hash != spec.Hash
+		changes := manifestUpdateChanges(existing, &row)
+		if row.RebindGrants {
+			changes = append(changes, syncAuditChange{Field: "key_grants", Before: "granted", After: "revoked"})
+		}
+		if len(changes) > 0 {
+			audit = buildSyncAudit(actor, syncAuditUpdate, changes)
 		}
 	} else {
 		audit = buildSyncAudit(actor, syncAuditCreate, manifestCreateChanges(&row))

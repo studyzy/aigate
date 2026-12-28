@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -467,8 +468,15 @@ func (c *Config) validate() error {
 	}
 	// 启动期清单与 spec root：空白清单路径按同口径拒绝；root 复用统一来源校验器，
 	// 相对路径、根分区、符号链接、world-writable、属主不符一律拒绝启动，空 root 是合法的 URL-only 模式。
-	if c.MCPOpenAPIManifest != "" && strings.TrimSpace(c.MCPOpenAPIManifest) == "" {
-		return fmt.Errorf("mcp-openapi-manifest must be a non-empty path")
+	if c.MCPOpenAPIManifest != "" {
+		if strings.TrimSpace(c.MCPOpenAPIManifest) == "" {
+			return fmt.Errorf("mcp-openapi-manifest must be a non-empty path")
+		}
+		// 磁盘清单与 spec root 同属受信配置，只允许绝对路径；权限/属主/符号链接
+		// 由启动装配点经统一来源校验器 ReadManifest 复核。
+		if !filepath.IsAbs(c.MCPOpenAPIManifest) {
+			return fmt.Errorf("mcp-openapi-manifest must be an absolute path")
+		}
 	}
 	if err := (&mcp.SpecSource{SpecRoot: c.MCPOpenAPISpecRoot}).ValidateRoot(); err != nil {
 		return fmt.Errorf("mcp-openapi-spec-root is invalid: %w", err)

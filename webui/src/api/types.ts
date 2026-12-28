@@ -1279,6 +1279,19 @@ export interface MCPTool {
 export interface MCPToolCatalog {
   tools: MCPTool[];
   skipped_operations?: number;
+  /** 按固定英文 reason 聚合的解析期跳过项（reason / count / operations）。 */
+  skipped_operation_summary?: MCPSkippedOperationSummary[];
+  /** spec 的 servers[0].url / host+basePath 脱敏后仅供参考，不自动生效。 */
+  derived_base_url?: string;
+  /** 由 base_url + spec 首个 path 拼出的示例 URL。 */
+  example_url?: string;
+}
+
+/** 解析期跳过摘要；operations 只含操作标识。 */
+export interface MCPSkippedOperationSummary {
+  reason: string;
+  count: number;
+  operations: string[];
 }
 
 /** 工具摘要，出现在连通性探测结果里。 */

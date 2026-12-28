@@ -58,7 +58,9 @@ MySQL 存量实例的建表/升级说明见「接入步骤」。
    写操作会立刻重载注册表并失效目录缓存；注册表还会在每 30 秒从数据库收敛一次（内容未变化时不重建快照）。
    `transport=openapi` 的服务器由清单同步注册：启动期 `-mcp-openapi-manifest` 自动同步，管理面
    `POST /admin/mcp/servers/import-openapi` 只收 JSON `{"sources":[...]}`（不接受 `path`），两者
-   都按 `name` 收敛 `source=manifest` 行；WebUI 首期只读展示 `spec_path` / `base_url` / `source` 与
+   都按 `name` 收敛 `source=manifest` 行。WebUI 首期不提供录入控件，但管理面 API 仍可手动登记
+   （`POST/PUT /admin/mcp/servers` 接受 `transport=openapi`，建 `source=manual` 行）；WebUI 首期
+   只读展示 `spec_path` / `base_url` / `source` 与
    按组工具预览。此时 `GET /admin/mcp/servers/{id}/tools` 返回组工具、组内 operation 清单（逐项
    `allowed`）与 `skipped_operations`，不触发网络 I/O。
 4. **给密钥授权**：`PUT /admin/keys/{id}` 的 `mcp_servers` 是**全量替换**字段，形如
