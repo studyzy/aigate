@@ -375,22 +375,15 @@ func TestOCR4_10_GeminiFunctionCallFinishReason(t *testing.T) {
 	}
 }
 
-// [4.11] 分隔符必须不在 base64url 字母表内，且从右侧切分；兼容旧版 id。
+// [4.11] 签名编码不得产生分隔符，切分从右侧进行；兼容旧编码的 id。
 func TestOCR4_11_GeminiSignatureSeparator(t *testing.T) {
-	const base64urlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-	hasOutsideChar := false
-	for _, r := range geminiSignatureSeparator {
-		if !strings.ContainsRune(base64urlAlphabet, r) {
-			hasOutsideChar = true
-		}
-	}
-	if !hasOutsideChar {
-		t.Fatalf("分隔符 %q 完全落在 base64url 字母表内，签名内部仍会出现碰撞", geminiSignatureSeparator)
-	}
-	// 这组字节的 base64url 编码以 "_ts_" 开头（旧实现会在此处切错）。
+	// 这组字节在标准 base64url 下编码以 "_ts_" 开头（旧实现会在此处切错）。
 	sig := []byte{0xFE, 0xDB, 0x3F, 0x01}
-	if !strings.Contains(base64.RawURLEncoding.EncodeToString(sig), geminiLegacySignatureSeparator) {
+	if !strings.Contains(base64.RawURLEncoding.EncodeToString(sig), geminiSignatureSeparator) {
 		t.Fatal("测试夹具未构造出含旧分隔符的签名")
+	}
+	if strings.Contains(geminiSignatureEncoding.EncodeToString(sig), geminiSignatureSeparator) {
+		t.Fatal("签名编码不得产生分隔符")
 	}
 	encoded := encodeGeminiCallID("call_abc", sig)
 	base, back := splitGeminiCallID(encoded)
@@ -410,10 +403,16 @@ func TestOCR4_11_GeminiSignatureSeparator(t *testing.T) {
 	if base != "call_abc"+geminiSignatureSeparator+"!!!not-base64!!!" || back != nil {
 		t.Fatalf("尾部解码失败: base = %q sig = %x", base, back)
 	}
-	// 旧版 id 仍可解码，避免进行中的会话丢失签名。
+	// 旧编码（含 '_' 的 base64url）签名的 id 仍可解码，避免进行中会话丢失签名。
 	base, back = splitGeminiCallID("call_1_ts_AQID")
 	if base != "call_1" || string(back) != string([]byte{1, 2, 3}) {
 		t.Fatalf("旧版 id: base = %q sig = %x", base, back)
+	}
+	legacySig := []byte{0xFB, 0xFF}
+	legacyID := "call_2" + geminiSignatureSeparator + base64.RawURLEncoding.EncodeToString(legacySig)
+	base, back = splitGeminiCallID(legacyID)
+	if base != "call_2" || string(back) != string(legacySig) {
+		t.Fatalf("含 '_' 的旧版签名: base = %q sig = %x", base, back)
 	}
 }
 
