@@ -451,3 +451,75 @@ func TestAnthropicWriteContentShortRewriteKeepsToolResults(t *testing.T) {
 		t.Fatalf("回写留下了空块: %s", mustJSON(t, body))
 	}
 }
+
+// TestAnthropicWriteContentMultiTextBlockHeterogeneousRow 覆盖「同容器多个 text 块
+// + tool_result」：改写行必须按 unit 边界分发，不能把余下行并进 tool_result 载荷、
+// 也不能把同组其余 text 块置空。
+func TestAnthropicWriteContentMultiTextBlockHeterogeneousRow(t *testing.T) {
+	body := map[string]any{
+		"messages": []any{
+			map[string]any{"role": "user", "content": []any{
+				map[string]any{"type": "text", "text": "text-0"},
+				map[string]any{"type": "text", "text": "text-1"},
+				map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "result-payload"},
+			}},
+		},
+	}
+	s := guardrail.NewAnthropicRequestSurface(body)
+	rows := s.Messages()
+	if len(rows) != 1 || rows[0].Content != "text-0\ntext-1\nresult-payload" {
+		t.Fatalf("Messages() = %#v", rows)
+	}
+	const rewritten = "[M]text-0\n[M]text-1\n[M]result-payload"
+	rows[0].Content = rewritten
+	if err := s.ApplyMessages(rows); err != nil {
+		t.Fatalf("ApplyMessages() 失败: %v", err)
+	}
+	blocks := mustSlice(t, mustMap(t, mustSlice(t, body["messages"], "messages")[0], "message")["content"], "content")
+	if got := mustMap(t, blocks[0], "text[0]")["text"]; got != "[M]text-0" {
+		t.Fatalf("text[0] 未拿到自己的改写文本: %#v", got)
+	}
+	if got := mustMap(t, blocks[1], "text[1]")["text"]; got != "[M]text-1" {
+		t.Fatalf("text[1] 被清空或串写: %#v", got)
+	}
+	if got := mustMap(t, blocks[2], "tool_result[2]")["content"]; got != "[M]result-payload" {
+		t.Fatalf("tool_result 载荷被合并进其它组的文本: %#v", got)
+	}
+	if got := s.Messages(); len(got) != 1 || got[0].Content != rewritten {
+		t.Fatalf("Messages() 回读与改写行不一致: %#v", got)
+	}
+	if strings.Contains(string(mustJSON(t, body)), `"text":""`) ||
+		strings.Contains(string(mustJSON(t, body)), `"content":""`) {
+		t.Fatalf("回写留下了空块: %s", mustJSON(t, body))
+	}
+}
+
+// TestAnthropicWriteContentUnitWithNewlineKeepsToolResult 覆盖「unit 文本自带换行
+// + tool_result」：行→unit 的切分必须按原始 unit 的行数，而不是按组下标。
+func TestAnthropicWriteContentUnitWithNewlineKeepsToolResult(t *testing.T) {
+	body := map[string]any{
+		"messages": []any{
+			map[string]any{"role": "user", "content": []any{
+				map[string]any{"type": "text", "text": "line-a\nline-b"},
+				map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "payload"},
+			}},
+		},
+	}
+	s := guardrail.NewAnthropicRequestSurface(body)
+	const rewritten = "[M]line-a\n[M]line-b\n[M]payload"
+	rows := s.Messages()
+	rows[0].Content = rewritten
+	if err := s.ApplyMessages(rows); err != nil {
+		t.Fatalf("ApplyMessages() 失败: %v", err)
+	}
+	blocks := mustSlice(t, mustMap(t, mustSlice(t, body["messages"], "messages")[0], "message")["content"], "content")
+	if got := mustMap(t, blocks[0], "text[0]")["text"]; got != "[M]line-a\n[M]line-b" {
+		t.Fatalf("多行 text 块的改写文本被截断/串写: %#v", got)
+	}
+	if got := mustMap(t, blocks[1], "tool_result[1]")["content"]; got != "[M]payload" {
+		t.Fatalf("tool_result 载荷收到其它 unit 的行: %#v", got)
+	}
+	if got := s.Messages(); len(got) != 1 || got[0].Content != rewritten {
+		t.Fatalf("Messages() 回读与改写行不一致: %#v", got)
+	}
+}

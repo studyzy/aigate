@@ -179,9 +179,10 @@ func (s *anthropicSurface) ApplyMask(masked []string) error {
 
 // ApplyMessages 见 Surface：按 Messages 顺序原地写回 role 结构化行。
 //
-// 语义与 chat Surface 一致（远程护栏回写的 echo 检测）：内容未变的行
-// 直接跳过；内容变了的行把该行全部文本 unit 合并进第一个，其余置空。Anthropic
-// 内容块可能带 cache_control 等标注，删除块会破坏字段语义，因此不删块。
+// 语义与 chat Surface 一致（远程护栏回写的 echo 检测）：内容未变的行直接跳过。
+// 同种类同容器的行把全部文本 unit 合并进第一个、其余 text 块置空；异构行
+// 按 unit 边界逐块还原（见 writeContent）。Anthropic 内容块可能带 cache_control
+// 等标注，删除块会破坏字段语义，因此不删块。
 func (s *anthropicSurface) ApplyMessages(rows []Message) error {
 	if s.wroteChannel == MaskedUnits {
 		return fmt.Errorf("%w: anthropic surface already wrote the units channel", ErrInvalidConfig)
@@ -386,68 +387,65 @@ func (s *anthropicSurface) addRow(role string, indices []int) {
 	})
 }
 
-// writeContent 把一行新增的 content 按「同类同容器」分组写回。
+// writeContent 把一行新增的 content 写回它覆盖的 unit。
 //
 // Anthropic 一条消息可能混有 text 块、tool_result（字符串或内嵌 text 块）。若把整行
 // 所有 unit 都当成可互换并清空，tool_result 载荷与用户文本会被抹掉、整行内容还会
 // 错写进第一个 tool_result.content；异构行也无法把改写结果送到真正承载文本的块。
-// 因此：行文本按 joinTexts 的 "\n" 分界还原给各组，每组只由首个 unit 承载该组文本，
-// 组内其余 text 块置空；不同种类/容器的组互不清空、互不合并。
+// 因此：同种类同容器的行沿用既有「合并进首个 unit、其余 text 块置空」语义；
+// 异构行按每个 unit 原始文本的行数，把 joinTexts 拼出的行文本逐块还原，
+// 绝不跨 unit 合并、绝不清空另一类字段。
 func (s *anthropicSurface) writeContent(row int, content string) error {
 	indices := s.rows[row].unitIndices
 	if len(indices) == 0 {
 		return fmt.Errorf("%w: anthropic surface lost content units before write-back", ErrInvalidConfig)
 	}
-	type unitGroup struct {
-		kind  anthUnitKind
-		group string // 空串表示顶层字符串字段（system / message.content）
-		units []int
-	}
-	var groups []unitGroup
-	byKey := make(map[string]int)
 	for _, idx := range indices {
 		if idx >= len(s.units) {
 			return fmt.Errorf("%w: anthropic surface lost content unit %d before write-back", ErrInvalidConfig, idx)
 		}
-		u := s.units[idx]
-		key := strconv.Itoa(int(u.kind)) + ":" + u.group
-		g, ok := byKey[key]
-		if !ok {
-			g = len(groups)
-			byKey[key] = g
-			groups = append(groups, unitGroup{kind: u.kind, group: u.group})
-		}
-		groups[g].units = append(groups[g].units, idx)
 	}
-	// 行文本是各组文本按 "\n" 拼接的结果：按组分回，多余的行归最后一组。
-	lines := strings.Split(content, "\n")
-	texts := make([]string, len(groups))
-	for i := range groups {
-		if i < len(lines) {
-			texts[i] = lines[i]
+	keyOf := func(u anthropicUnit) string {
+		return strconv.Itoa(int(u.kind)) + ":" + u.group
+	}
+	key := keyOf(s.units[indices[0]])
+	homogeneous := true
+	for _, idx := range indices[1:] {
+		if keyOf(s.units[idx]) != key {
+			homogeneous = false
+			break
 		}
 	}
-	if len(lines) > len(groups) {
-		texts[len(groups)-1] = strings.Join(lines[len(groups)-1:], "\n")
-	}
-	for gi, g := range groups {
-		if texts[gi] == "" && (gi > 0 || g.group != "") {
-			// 没分到文本的组原样保留，绝不产出空 tool_result / 空文本块；
-			// 顶层字符串字段仍照旧写空串（真实脱敏结果必须落到 body）。
-			continue
+	if homogeneous {
+		if err := s.units[indices[0]].writeText(content); err != nil {
+			return err
 		}
-		for j, idx := range g.units {
-			text := texts[gi]
-			if j > 0 {
-				if g.kind != anthUnitBlockText {
-					continue // 同组的多个 tool_result 也不互相清空
-				}
-				text = ""
-			}
-			if err := s.units[idx].writeText(text); err != nil {
+		if s.units[indices[0]].kind != anthUnitBlockText {
+			return nil // 多个 tool_result 载荷不得互相清空
+		}
+		for _, idx := range indices[1:] {
+			if err := s.units[idx].writeText(""); err != nil {
 				return err
 			}
 		}
+		return nil
+	}
+	// 异构行：行文本 = 各 unit 文本按 "\n" 拼接，按各 unit 原始行数切回去。
+	lines := strings.Split(content, "\n")
+	cursor := 0
+	for i, idx := range indices {
+		if cursor >= len(lines) {
+			break // 行不够时未分到文本的 unit 原样保留，不产出空块
+		}
+		u := s.units[idx]
+		end := cursor + strings.Count(u.text, "\n") + 1
+		if i == len(indices)-1 || end > len(lines) {
+			end = len(lines) // 最后一个 unit 承接余下行
+		}
+		if err := u.writeText(strings.Join(lines[cursor:end], "\n")); err != nil {
+			return err
+		}
+		cursor = end
 	}
 	return nil
 }
