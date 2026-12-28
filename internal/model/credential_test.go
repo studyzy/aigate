@@ -14,6 +14,7 @@
 package model_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -582,6 +583,76 @@ func TestResolveAPIKeyForModelNoFallback(t *testing.T) {
 		}
 		if got != "" {
 			t.Fatalf("resolved key = %q, want empty (model api_key must not be read)", got)
+		}
+	})
+}
+
+// TestResolveCredentialSecret 覆盖与模型无关的通用凭据解析：credentialID=0 返回空串，
+// 凭据不存在/禁用/无 header 密钥/解密失败返回包装了 ErrCredentialUnavailable 的错误。
+func TestResolveCredentialSecret(t *testing.T) {
+	ctx := testCtx()
+
+	t.Run("no-credential-id", func(t *testing.T) {
+		store := newTestStore(t)
+		got, err := model.ResolveCredentialSecret(ctx, store, 0)
+		if err != nil || got != "" {
+			t.Fatalf("ResolveCredentialSecret(0) = (%q, %v), want empty and no error", got, err)
+		}
+	})
+
+	t.Run("enabled", func(t *testing.T) {
+		store := newTestStore(t)
+		cred := mustCreateCredential(t, store, "cred", "svc-secret")
+		got, err := model.ResolveCredentialSecret(ctx, store, cred.ID)
+		if err != nil {
+			t.Fatalf("ResolveCredentialSecret: %v", err)
+		}
+		if got != "svc-secret" {
+			t.Fatalf("ResolveCredentialSecret = %q, want svc-secret", got)
+		}
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		store := newTestStore(t)
+		cred := mustCreateCredential(t, store, "cred", "svc-secret")
+		if _, err := store.UpdateCredential(ctx, cred.ID, map[string]any{"enabled": false}); err != nil {
+			t.Fatalf("disable credential: %v", err)
+		}
+		if _, err := model.ResolveCredentialSecret(ctx, store, cred.ID); !errors.Is(err, model.ErrCredentialUnavailable) {
+			t.Fatalf("disabled credential: err = %v, want ErrCredentialUnavailable", err)
+		}
+	})
+
+	t.Run("missing", func(t *testing.T) {
+		store := newTestStore(t)
+		if _, err := model.ResolveCredentialSecret(ctx, store, 999999); !errors.Is(err, model.ErrCredentialUnavailable) {
+			t.Fatalf("missing credential: err = %v, want ErrCredentialUnavailable", err)
+		}
+	})
+
+	t.Run("no-header-secret", func(t *testing.T) {
+		store := newTestStore(t)
+		cred := &model.Credential{Name: "no-header"}
+		if err := cred.SetSecrets([]model.SecretItem{{Key: "q", Value: "v", Location: "query"}}); err != nil {
+			t.Fatalf("SetSecrets: %v", err)
+		}
+		if err := store.CreateCredential(ctx, cred); err != nil {
+			t.Fatalf("CreateCredential: %v", err)
+		}
+		if _, err := model.ResolveCredentialSecret(ctx, store, cred.ID); !errors.Is(err, model.ErrCredentialUnavailable) {
+			t.Fatalf("no header secret: err = %v, want ErrCredentialUnavailable", err)
+		}
+	})
+
+	t.Run("decrypt-failure", func(t *testing.T) {
+		store := newTestStore(t)
+		withMasterKey(t, testMasterKey)
+		cred := mustCreateCredential(t, store, "cred-enc", "svc-secret")
+		if err := crypto.Configure(otherMasterKey, ""); err != nil {
+			t.Fatalf("configure other master key: %v", err)
+		}
+		if _, err := model.ResolveCredentialSecret(ctx, store, cred.ID); !errors.Is(err, model.ErrCredentialUnavailable) {
+			t.Fatalf("undecryptable credential: err = %v, want ErrCredentialUnavailable", err)
 		}
 	})
 }

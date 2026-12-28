@@ -24,6 +24,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -507,5 +508,30 @@ func TestLoggingDispatcherStopDrains(t *testing.T) {
 	}
 	if len(sink.runs()) != 2 {
 		t.Errorf("Stop 排空后运行记录 = %d, want 2", len(sink.runs()))
+	}
+}
+
+// TestLoggingScanPanicIsolated 钉住：日志副本 consumer 跑在 net/http 的 recover
+// 边界之外，单个 job 的 panic 必须被隔离并继续排空后续 job，不能带崩进程。
+func TestLoggingScanPanicIsolated(t *testing.T) {
+	var calls atomic.Int32
+	k := &engineTestKind{name: "logging_panic_probe", mask: true,
+		evaluate: func(*EvalInput) (*Verdict, error) {
+			if calls.Add(1) == 1 {
+				panic("guardrail impl boom")
+			}
+			return &Verdict{Action: ActionAllow}, nil
+		}}
+	_, sink, d := newLoggingFixture(t, k, streamModeObserve)
+
+	d.SubmitRequest(RequestSnapshot{Texts: []string{"panicking job"}}, loggingMeta(false))
+	d.SubmitRequest(RequestSnapshot{Texts: []string{"surviving job"}}, loggingMeta(false))
+	waitStop(t, d)
+
+	if got := k.evalN.Load(); got != 2 {
+		t.Fatalf("护栏调用次数 = %d, want 2（panic 后 consumer 应继续排空）", got)
+	}
+	if got := len(sink.runs()); got != 1 {
+		t.Fatalf("运行记录 = %d, want 1（只有第二个 job 成功）", got)
 	}
 }

@@ -747,6 +747,7 @@ response.output_item.added
 | `fallback` | string | `off`（默认）或 `on`。为 `on` 时，重试用尽仍失败的请求会在**同一下游服务模型的候选集内**按 `(priority, upstream_id)` 切到下一个候选（排除已试过的），候选集即该下游服务模型的启用关联边。只在**首字节写出之前**生效；`4xx` 永不换模型；`context_window` 放不下同一份历史的目标会被跳过。实际使用的上游经 `X-AIGate-Fallback-Model` 响应头告知，`X-AIGate-Routed-Model` 同步更新为它。 |
 | `breaker_threshold` | integer | **60 秒窗口内**连续多少次可用性失败后打开该模型的熔断（0–100，`0` 表示不熔断）。熔断打开期间该模型完全不参与转发（含 fallback 候选）。一次成功、距上次失败超过 60 秒的失败、以及冷却期结束都会清零计数（因此每天失败两次的模型不会被熔断，持续挂掉的上游在冷却后仍能得到探测）。 |
 | `breaker_cooldown_seconds` | integer | 熔断打开后的冷却时长（0–3600；配置了 `breaker_threshold` 时默认 30）。必须与 `breaker_threshold` 同时配置。 |
+| `drop_tool_fields` | object | `openai-responses` 模型：直通前按工具 `type` 删除工具定义上的字段（`namespace` 内的子工具同样处理），键为工具类型，值为字段名数组（各 1–32 项，最多 32 种类型，不得删除 `type`）。客户端常给托管工具带上新版协议字段，按旧 schema 严格校验的上游会以 `unknown field` 拒绝整次请求，例如 HaiHub DeepSeek 对 Codex 的 `web_search.search_content_types`：`{"web_search":["search_content_types"]}`。 |
 
 `messages` 路线保留了 chat 转换会丢失的信息：`instructions` 与开头的 `system` / `developer` 消息合并为 `system`；思考块以 `reasoning` 项返回，其 `encrypted_content`（前缀 `aigate-anthropic-thinking-v1:`）在下一轮回放带签名的原始块；`custom` 工具（如 Codex 的 `apply_patch`）投影为只有一个 `input` 字符串参数的函数，并以 `custom_tool_call` 返回；`namespace` 工具被展平；托管工具被丢弃；工具结果中的图片挪到独立的 user 消息。转换前会修复历史（非对象参数、重复 `call_id`、未配对的调用/结果）。上游以 `400` 拒绝回放的思考签名时，去掉历史思考块重试一次。流式请求遇到上下文超限的 `400` 时以 `response.failed`（`code: context_length_exceeded`）结束，Codex 据此压缩历史后重试。任何路线下，`messages` 路线产生的推理项在 `openai-responses` 直通前都会被丢弃。发往 Anthropic 上游的内联（base64）图片会先做规整：WebP 重新编码为 PNG（Anthropic 对部分大尺寸、无损或带 ICC 的 WebP 会不稳定地返回 `400 Could not process image`，图片留在历史里后会让之后每一轮都失败），超过 8000 像素或 5 MB 的图片等比缩小。无法解码的图片和 GIF 原样转发。
 
@@ -2552,7 +2553,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 取最早一条 `api_key_id != 0` 的调用，全部为 0 时回到最早调用。
 
 `source` 取值：`header`（请求头 `X-Conversation-Request-ID` 显式指定，`turn_id` 为该头原始值）、
-`inferred`（无轮次请求头，由 dsh 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
+`inferred`（无轮次请求头，Codex 按客户端 `turn_id` 或回退会话与最新用户提问推断，或由 dsh、omp、Claude Code CLI、pi 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
 为空的历史行，接口把空的存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、
 `turn_id` 为空串。`currency` 取 `settings.platform_currency`，轮与调用金额均以该币种计。
 DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-id`，其次
@@ -2560,6 +2561,40 @@ DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-i
 `prompt_cache_key`；推断时忽略 DSH 注入的上下文与通知消息，以会话内最新开轮消息（真人提问，
 或模型最终回复之后的 DSH 通知 / 代理消息）分组；DSH 的会话标题、摘要修复、压缩摘要等辅助请求
 按 `single` 处理。
+
+omp 请求（`User-Agent` 产品 token 为 `omp`）的会话标识取 `x-litellm-session-id`，其次
+`x-session-id` / `session-id` / `session_id` / `x-client-request-id` /
+`x-claude-code-session-id` / `x-opencode-session`，最后请求体 `prompt_cache_key`
+（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 omp 渲染在
+`user` 消息中的内联工具输出、工具调用失败反馈、`<system-injection>` / `<title-request>` /
+`<recap>` / `<composer-prediction>` 等注入消息以及非用户插话的 `<system-notice>`，以最新
+真人提问（用户工作期间插话算真人提问）分组；只有注入/辅助消息的请求按 `single` 处理。
+
+pi 请求（`User-Agent` 产品 token 为 `pi`）的会话标识取 `x-session-id`，其次 `session-id` /
+`session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`，最后请求体
+`prompt_cache_key`（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略
+注入在 `user` 消息中的 `<hindsight_*>` 等上下文消息，承接上一 Agent 的上下文消息只取
+`[End of prior conversation context. ...]` 标记之后的真实提问，以最新真人提问分组；下一条指令
+预测与上下文摘要等辅助请求按 `single` 处理。
+
+Claude Code CLI 请求（`User-Agent` 产品 token 为 `claude-cli`）的会话标识取
+`x-claude-code-session-id`，其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`（也接受
+对象形态或 `metadata.session_id` 直接值），最后 `prompt_cache_key`
+（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 Claude Code 的本地
+斜杠命令及其输出、`Tool loaded.`、transcript 包装与注入的 `user` 消息，以最新真人提问分组；
+会话标题生成、安全监控与对话摘要等辅助请求按 `single` 处理。
+
+Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `codex_exec` / `Codex Desktop`，
+或带 `originator: codex*` / `x-codex-turn-metadata`）：有 `turn_id` 时按 `thread_id`（缺省回退
+`session_id`）+ `turn_id` 精确分组（不受 Responses `previous_response_id` / `conversation`
+续接的单条限制，同一 `turn_id` 下的工具循环与多模型调用归为一轮；子代理轮次按各自的 `turn_id`
+独立成轮）。`turn_id` 依次取请求体 `client_metadata["x-codex-turn-metadata"]`（权威）、HTTP 头
+`x-codex-turn-metadata`、扁平 `client_metadata.turn_id`。请求头 `session-id`、`thread-id`、
+`x-client-request-id`（Codex 中其值等于 `thread_id`）与请求体 `prompt_cache_key` 用于补充会话标识。
+无 `turn_id` 时回退为「会话 + 最新真人提问」推断，忽略 `# AGENTS.md instructions`、
+`<environment_context>`、`<turn_aborted>` 等 Codex 注入的 `user` 上下文包装；`request_kind` 为
+`prewarm` / `compaction` / `memory` 的请求以及 `thread_title` / `memory_consolidation`
+来源的辅助请求按 `single` 处理。
 
 每条调用另带 `endpoint`（命中的数据面端点，无法归类或内部调用时为空串）与 `request_id`
 （对应请求日志行 ID / `X-AIGate-Request-Id`，可用于在 `/admin/request-logs` 中定位该次调用；
@@ -4365,16 +4400,18 @@ curl -X POST http://127.0.0.1:8080/admin/guardrails \
 #### GET /admin/guardrails/kinds
 
 ```json
-{"items": [{"name": "keyword", "actions": ["allow", "flag", "mask", "block"],
+{"items": [{"name": "keyword", "actions": ["allow", "flag", "block", "log"],
+            "rule_actions": ["block", "mask", "log", "tokenize"],
             "supports_mask": true,
             "events": ["pre_call", "post_call", "logging_only"],
             "failure_modes": ["fail_closed"], "default_failure_mode": "fail_closed",
             "buffer_ok": false}]}
 ```
 
-每个已注册类型一项（有序）：支持的 `actions`、`supports_mask`、支持的 `events`、
-允许的 `failure_modes`、`default_failure_mode`，以及能否用于 `stream_mode=buffer`
-（`buffer_ok`）。
+每个已注册类型一项（有序）：支持的顶层 `actions`、规则级 `rule_actions`、`supports_mask`、
+支持的 `events`、允许的 `failure_modes`、`default_failure_mode`，以及能否用于
+`stream_mode=buffer`（`buffer_ok`）。空集合一律序列化为 `[]`（如 `http.actions`），不会是
+`null`；`mask` 是规则级动作，不是顶层动作。
 
 #### GET /admin/guardrails/presets
 
@@ -5035,7 +5072,44 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 [docs/CLI.zh-CN.md](CLI.zh-CN.md)）及 WebUI 的 `/ui/finops` 访问
 （见 [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)）。
 
-### 3.20 管理助手（仅管理员）
+### 3.20 Memory 身份绑定
+
+把每个 AIGate 数据面密钥（`api_keys.id`）映射到 Memory Core 身份（user/team/agent/task），
+供记忆注入与回流使用。映射由管理员在此维护；数据面只经进程内快照读取，因此写成功后在
+装配了记忆引擎的实例会立即刷新快照。删除 API Key 时会在同一事务内级联逻辑删除其绑定。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/admin/memory/bindings` | 列表，按 `id` 升序，包裹为 `{"items": [...]}` |
+| POST | `/admin/memory/bindings` | 创建（201）；同一 `api_key_id` 已有活动绑定返回 409 |
+| PUT | `/admin/memory/bindings/{id}` | 局部更新；省略字段保持不变；`api_key_id` 冲突返回 409 |
+| DELETE | `/admin/memory/bindings/{id}` | 逻辑删除；返回 `{"ok": true}` |
+
+**绑定对象**（列表、创建与更新返回；不含任何凭据或 token 字段）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | integer | 服务端分配。 |
+| `api_key_id` | integer | 目标数据面密钥，必须指向存在且未删除的密钥。 |
+| `memory_user_id` | string | Core `user_id`。 |
+| `team_id` | string | Core `team_id`。 |
+| `agent_id` | string | Core `agent_id`。 |
+| `task_id` | string | Core `task_id`；空串表示不设置（更新时传 `""` 清空）。 |
+| `enabled` | bool | 创建时默认 `true`；`false` 时该密钥不注入、不回流。 |
+| `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
+
+字段校验（创建与更新共同遵守）：`memory_user_id`、`team_id`、`agent_id` 必填，trim 后非空、
+不超过 128 字节、不含空白且不得包含 `|`；`task_id` 可空，不超过 128 字节且不得包含 `|`。
+`api_key_id` 创建时必填且必须指向存在且未删除的 API Key。同一 `api_key_id` 只能有一条活动
+绑定（软删后可重建）。违规输入返回 `400` 英文文案（如 `api_key_id is required`、
+`api_key_id does not exist`、`<field> is required`、`<field> must be at most 128 bytes`、
+`<field> must not contain '|'`、`<field> must not contain whitespace`、`invalid memory binding id`
+或 404 的 `memory binding not found`）；同一 `api_key_id` 重复返回 `409`
+`memory binding already exists for this api key`。
+
+四条操作也可通过 `aigatectl memory-binding list|create|update|delete` 调用
+（见 [docs/CLI.zh-CN.md](CLI.zh-CN.md)）。
+### 3.21 管理助手（仅管理员）
 
 管理助手是内置在网关中的智能体，通过 `/ui/assistant` 提供对话界面（见 [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)）。其 API 共 11 条，全部位于 `/admin/assistant/` 且**仅 `role=admin` 可访问**：`group_admin` / `project_admin` 返回 `403 insufficient role`；同时接受 `aigate_session` Cookie（写操作须带 `X-CSRF-Token`）。会话与审批 ID 是不透明**字符串**（非整数）；其他管理员探测他人的会话/审批时一律返回 `404 assistant resource not found`，与不存在不可区分。
 
@@ -5854,12 +5928,12 @@ aigate_alert_state{rule="error_rate"} 0
 | 401 | 全部层面 | 凭据缺失、格式错误、不存在或已禁用。 |
 | 403 | 管理面 / 用户面 / MCP 面 / A2A 面 | 管理面：凭据有效但角色不是 `admin`；用户面：`mcp_servers` / `agents` 超出用户级授权并集；MCP 面：服务器未授权或会话不属于该密钥；A2A 面：密钥未被授予该 Agent。 |
 | 404 | 管理面 / 用户面 | 目标资源不存在（或不属于本人）。 |
-| 409 | 管理面 | 凭据仍被模型、MCP 服务器或 Agent 引用，无法删除；MCP 服务器名称/前缀重复；Agent 名称重复；同一 `effective_at` 的价目或汇率已存在；管理助手状态冲突（同会话活跃运行、禁用/未就绪、无活跃运行、审批非 pending/已过期、并发配置更新）——见 §3.20。 |
+| 409 | 管理面 | 凭据仍被模型、MCP 服务器或 Agent 引用，无法删除；MCP 服务器名称/前缀重复；Agent 名称重复；同一 `effective_at` 的价目或汇率已存在；管理助手状态冲突（同会话活跃运行、禁用/未就绪、无活跃运行、审批非 pending/已过期、并发配置更新）——见 §3.21。 |
 | 429 / 403 | 数据面 | 配额超限；确切状态码由 `-quota-exceeded-status` 决定（默认 `429`），并带 `Retry-After` 头。响应体带 `unit`（`token` / `cost`），金额规则另带 `currency`（§3.10）。 |
-| 429 | 管理面 | 管理助手并发/会话/流上限：`assistant run limit reached`、`assistant session limit reached`、`too many assistant streams`（§3.20）。 |
+| 429 | 管理面 | 管理助手并发/会话/流上限：`assistant run limit reached`、`assistant session limit reached`、`too many assistant streams`（§3.21）。 |
 | 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 六个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
 | 500 | 全部层面 | 内部错误。 |
-| 503 | 数据面 / 护栏测试接口 / 管理助手 | `fail_closed` 护栏失败（`guardrail_unavailable`），护栏引擎不可用，或管理助手服务停机中（`assistant service is shutting down`，§3.20）。 |
+| 503 | 数据面 / 护栏测试接口 / 管理助手 | `fail_closed` 护栏失败（`guardrail_unavailable`），护栏引擎不可用，或管理助手服务停机中（`assistant service is shutting down`，§3.21）。 |
 | 502 | 数据面 / 管理面 | 数据面：上游连接失败，或上游响应无法转换。管理面：Agent 卡片的发现或刷新失败。 |
 
 ### 鉴权失败语义：401 vs 403

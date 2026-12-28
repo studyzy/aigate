@@ -158,6 +158,31 @@ func TestFallbackExhausted_AllFallbackCandidatesOpen(t *testing.T) {
 	}
 }
 
+// TestFallbackExhausted_StreamingRecordsFailureOnce：流式分支在「可 fallback 但链已用尽」
+// 时只能记一次失败；重复记账会让阈值 2 在一次失败后就打开熔断。
+func TestFallbackExhausted_StreamingRecordsFailureOnce(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusServiceUnavailable, `{"error":{"message":"primary down"}}`))
+	m := mustCreateProviderModel(t, e.store, withCompat(
+		newProviderModel("mock-a", e.upstream.URL),
+		compatJSON(t, model.CompatOptions{
+			Fallback: model.FallbackOn, BreakerThreshold: 2, BreakerCooldownSeconds: 60,
+		})))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+	const streamBody = `{"model":"mock-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+
+	for i := 0; i < 2; i++ {
+		resp := e.postChat(t, token, streamBody, nil)
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("attempt %d status = %d, want 502 (body=%s)", i, resp.StatusCode, readBody(t, resp))
+		}
+		_ = readBody(t, resp)
+	}
+	// 两次失败各计 1：阈值 2 在第二次才打开，因此两次都真实打到了上游。
+	if got := e.rec.Calls(); got != 2 {
+		t.Fatalf("upstream calls = %d, want 2 (double counting would open the breaker after one failure)", got)
+	}
+}
+
 // TestFallbackExhausted_StreamingReturnsUpstreamError 覆盖各流式入口在单候选
 // fallback=on 时，上游 429/5xx 必须回写错误状态与非空错误体，不能变成空 200。
 func TestFallbackExhausted_StreamingReturnsUpstreamError(t *testing.T) {

@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { en } from "./en";
 import { translate } from "./index";
 import { zhCN } from "./zh-CN";
 
 describe("i18n", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
   it("keeps english and chinese key sets identical", () => {
     expect(Object.keys(zhCN).sort()).toEqual(Object.keys(en).sort());
   });
@@ -77,5 +82,23 @@ describe("i18n", () => {
     }
     expect(translate("en", "nav.myDashboard")).toBe("Overview");
     expect(translate("zh-CN", "nav.myDashboard")).toBe("概览");
+  });
+
+  it("falls back to the default when localStorage is unavailable", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    });
+    vi.resetModules();
+
+    const fresh = await import("./index");
+    expect(fresh.getLangPref()).toBe("system");
+    expect(() => fresh.setLang("en")).not.toThrow();
+    expect(fresh.getLangPref()).toBe("en");
+    expect(fresh.translate("en", "nav.dashboard")).toBe("Overview");
   });
 });

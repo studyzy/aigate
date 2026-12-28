@@ -53,9 +53,14 @@ func routeTurnRequestID(r *http.Request) string {
 }
 
 // newestTurnIsHumanAsk 判定最新活动消息是否新的真人提问。
-// 使用 resolveRouter 的 reqBody（已转换的统一形态）。
+// reqBody 是 resolveRouter 收到的**原始**入站 body：chat / Anthropic 用 messages，
+// Responses 入口用 input（字符串或 item 数组）。无法分析形态时保守返回 true
+// （重判而不是一直复用过期的缓存决策）。
 func newestTurnIsHumanAsk(reqBody map[string]any) bool {
-	msgs, _ := reqBody["messages"].([]any)
+	msgs, analyzed := newestTurnActivityItems(reqBody)
+	if !analyzed {
+		return true
+	}
 
 	// 从后往前找最新活动消息：非 system/developer，且不是「只有 reminder 块的 user 消息」。
 	newestActivity := -1
@@ -92,6 +97,41 @@ func newestTurnIsHumanAsk(reqBody map[string]any) bool {
 		}
 	}
 	return false
+}
+
+// newestTurnActivityItems 把入站 body 归一成「活动消息」列表，供轮次判定使用。
+//
+// 返回 analyzed=false 表示既没有 messages 也没有可分析的 input；调用方应按「新一轮」
+// 保守重判，不能把「看不懂」一律当成续跑（那会让 per_message 永远复用旧缓存）。
+func newestTurnActivityItems(reqBody map[string]any) ([]any, bool) {
+	if msgs, ok := reqBody["messages"].([]any); ok {
+		return msgs, true
+	}
+	input, exists := reqBody["input"]
+	if !exists {
+		return nil, false
+	}
+	switch v := input.(type) {
+	case string:
+		return []any{map[string]any{"role": "user", "content": v}}, true
+	case []any:
+		out := make([]any, 0, len(v))
+		for _, raw := range v {
+			item, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if typ, _ := item["type"].(string); typ != "" && typ != "message" {
+				// 工具调用 / 工具结果 / 推理项也是一次活动，但不是真人提问。
+				out = append(out, map[string]any{"role": "tool"})
+				continue
+			}
+			role, _ := item["role"].(string)
+			out = append(out, map[string]any{"role": role, "content": item["content"]})
+		}
+		return out, true
+	}
+	return nil, false
 }
 
 // isReminderOnly 报告 content 是否只含 <system-reminder> 块：

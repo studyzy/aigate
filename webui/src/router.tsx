@@ -50,6 +50,9 @@ const AgentContextPage = lazy(() =>
 const KeysPage = lazy(() =>
   import("./pages/keys").then((m) => ({ default: m.KeysPage })),
 );
+const KeySummaryPage = lazy(() =>
+  import("./pages/keys/SummaryPage").then((m) => ({ default: m.KeySummaryPage })),
+);
 const UsersPage = lazy(() =>
   import("./pages/users").then((m) => ({ default: m.UsersPage })),
 );
@@ -196,6 +199,7 @@ export const routes: RouteObject[] = [
               { path: "finops", element: page(FinopsPage) },
               { path: "models", element: <Navigate to="/providers" replace /> },
               { path: "keys", element: page(KeysPage) },
+              { path: "keys/:keyId", element: page(KeySummaryPage) },
               { path: "users", element: page(UsersPage) },
               { path: "users/:userId", element: page(SummaryPage) },
               { path: "groups", element: page(GroupsPage) },

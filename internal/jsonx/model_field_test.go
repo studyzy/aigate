@@ -14,6 +14,7 @@
 package jsonx_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"aigate/internal/jsonx"
@@ -41,5 +42,27 @@ func TestReplaceTopLevelModel(t *testing.T) {
 	}
 	if _, ok := jsonx.ReplaceTopLevelModel([]byte(`{"input":"hi"}`), "x"); ok {
 		t.Fatal("missing model must return ok=false")
+	}
+}
+
+// 重复 model 键：encoding/json 取最后一个值，改写也必须落在最后一次出现处。
+func TestReplaceModelField_DuplicateKeyRewritesLast(t *testing.T) {
+	in := []byte(`{"model":"up-1","other":12345678901234567890,"model":"up-2"}`)
+	want := `{"model":"up-1","other":12345678901234567890,"model":"down-name"}`
+	if got := jsonx.ReplaceModelField(in, "down-name"); string(got) != want {
+		t.Fatalf("ReplaceModelField = %s, want %s", got, want)
+	}
+	rewritten, ok := jsonx.ReplaceTopLevelModel(in, "down-name")
+	if !ok || string(rewritten) != want {
+		t.Fatalf("ReplaceTopLevelModel = %s ok=%v, want %s", rewritten, ok, want)
+	}
+	var decoded struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(rewritten, &decoded); err != nil {
+		t.Fatalf("unmarshal rewritten body: %v", err)
+	}
+	if decoded.Model != "down-name" {
+		t.Fatalf("decoded model = %q, want down-name", decoded.Model)
 	}
 }

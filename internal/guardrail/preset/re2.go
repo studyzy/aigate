@@ -34,7 +34,8 @@ package preset
 //
 //     处理办法：编译前把模式里的 `\b` 全部去掉（得到 Python 结果的超集），
 //     再在扫描期用 Unicode 语义在每个命中的起止位置重放边界判定；结尾边界不成立时
-//     按 Python 的回溯语义枚举更短的结尾（见 boundaryPattern.FindAll）。
+//     由 RE2 按 Python 的回溯顺序给出可行结尾，再重放 Unicode 边界判定
+//     （见 boundaryBranch.trail 与 boundaryPattern.backtrackEnd）。
 //
 //     该做法的前提是「模式里所有 `\b` 都只出现在最外层分支的首/尾」——这正是保留的 15 条
 //     数据的形状（credit_card 的分支都位于交替分支
@@ -99,7 +100,7 @@ var pythonClassEscapes = map[byte]string{
 	'S': `[^` + unicodeSpaceClassInner + `]`,
 	'w': unicodeWordClass,
 	'W': `[^` + unicodeWordClassInner + `]`,
-	'b': `\b`, // 边界在扫描期按 Unicode 语义重放，这里保留占位（随后被剥掉）
+	'b': `\b`, // 词边界已由 stripWordBoundaries 剥掉；字符类内部走 inClass 的退格符分支
 }
 
 // unicodeSpaceClassInner 是 Python \s 覆盖的 Unicode 空白字符集合（不含方括号）。
@@ -248,6 +249,9 @@ func translatePythonClasses(pattern string) string {
 					out.WriteString(unicodeSpaceClassInner)
 				case 'w':
 					out.WriteString(unicodeWordClassInner)
+				case 'b':
+					// Python 的字符类里 \b 是退格符，不是词边界；RE2 用 \x{8} 表达。
+					out.WriteString(`\x{8}`)
 				default:
 					out.WriteByte(c)
 					out.WriteByte(esc)
@@ -272,6 +276,57 @@ func translatePythonClasses(pattern string) string {
 	return out.String()
 }
 
+// stripWordBoundaries 按转义感知扫描剥掉模式里的 `\b`（边界由扫描期重放）。
+//
+// 不能用 strings.ReplaceAll：合法正则里的字面反斜线 + b（`\\b`）会被误删第二个
+// 反斜线与 b，留下悬空反斜线导致编译失败；字符类里的 `\b` 在 Python 里是退格符，
+// 也不是词边界。`\B` 没有对应的扫描期重放实现，遇到时显式报错。
+func stripWordBoundaries(pattern string) (string, error) {
+	var out strings.Builder
+	out.Grow(len(pattern))
+	inClass := false
+	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
+		if c == '\\' && i+1 < len(pattern) {
+			esc := pattern[i+1]
+			switch {
+			case esc == 'B':
+				return "", fmt.Errorf("模式含不支持的 \\B 边界")
+			case esc == 'b' && !inClass:
+				i++
+				continue
+			}
+			out.WriteByte(c)
+			out.WriteByte(esc)
+			i++
+			continue
+		}
+		switch c {
+		case '[':
+			inClass = true
+		case ']':
+			if inClass {
+				inClass = false
+			}
+		}
+		out.WriteByte(c)
+	}
+	return out.String(), nil
+}
+
+// containsNoWordBoundary 报告语法树里是否有 `\B`（没有等价的扫描期重放实现）。
+func containsNoWordBoundary(re *syntax.Regexp) bool {
+	if re.Op == syntax.OpNoWordBoundary {
+		return true
+	}
+	for _, sub := range re.Sub {
+		if containsNoWordBoundary(sub) {
+			return true
+		}
+	}
+	return false
+}
+
 // boundaryBranch 是一条最外层交替分支：去掉 \b 后的正则 + 该分支自己的边界要求。
 type boundaryBranch struct {
 	// re 是去掉该分支全部 `\b` 并加 (?i) 的等价正则，结果集是 Python 该分支的超集。
@@ -281,6 +336,11 @@ type boundaryBranch struct {
 	// 分支可能先匹配成功但更短（au_medicare 的 10 位 vs 11 位），尾边界失败后 Python
 	// 会回溯到后面的分支，整段匹配正是这种回溯的结果。
 	anchored *regexp.Regexp
+	// trail 是把尾部 `\b` 表达成「文本结束或再消费一个非单词字符」的整段起始版本，
+	// 非单词类必须复用 unicodeWordClassInner（\p{Nd}，不含 Nl/No），与 wordBoundaryAt 同源。
+	// RE2 用它按 Python 的贪心/回溯顺序找出可行结尾，避免人为设置回溯窗口；
+	// 之后由 backtrackEnd 在这个结尾以内精确重放 Unicode 边界。requireTrail 为假时为 nil。
+	trail *regexp.Regexp
 	// requireLead / requireTrail 表示该分支在自己的首 / 尾有 `\b`。
 	requireLead  bool
 	requireTrail bool
@@ -302,7 +362,11 @@ func newBoundaryPattern(name, pattern string) *boundaryPattern {
 	parsed, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
 		// 语法错误交给 regexp.Compile 报（含预置名），这里只做形状校验的跳过。
-		stripped := strings.ReplaceAll(translatePythonClasses(pattern), `\b`, "")
+		bare, serr := stripWordBoundaries(pattern)
+		if serr != nil {
+			panic(fmt.Sprintf("preset: pattern %q: %v", name, serr))
+		}
+		stripped := translatePythonClasses(bare)
 		compiled, cerr := regexp.Compile("(?i)" + stripped)
 		if cerr != nil {
 			panic(fmt.Sprintf("preset: pattern %q: %v", name, cerr))
@@ -312,6 +376,9 @@ func newBoundaryPattern(name, pattern string) *boundaryPattern {
 			panic(fmt.Sprintf("preset: pattern %q: %v", name, aerr))
 		}
 		return &boundaryPattern{branches: []boundaryBranch{{re: compiled, anchored: anchored}}}
+	}
+	if containsNoWordBoundary(parsed) {
+		panic(fmt.Sprintf("preset: pattern %q 使用了不支持的 \\B", name))
 	}
 	root := parsed.Simplify()
 	branchNodes := root.Sub
@@ -331,12 +398,16 @@ func newBoundaryPattern(name, pattern string) *boundaryPattern {
 	allRequireLead := true
 	for idx, node := range branchNodes {
 		branchSource := sources[idx]
-		lead, trail, ok := branchBoundaries(node)
+		lead, needTrail, ok := branchBoundaries(node)
 		if !ok {
 			panic(fmt.Sprintf("preset: pattern %q 的 \\b 不在分支首/尾，无法用扫描期边界重放等价实现", name))
 		}
 		allRequireLead = allRequireLead && lead
-		source := strings.ReplaceAll(translatePythonClasses(branchSource), `\b`, "")
+		bare, serr := stripWordBoundaries(branchSource)
+		if serr != nil {
+			panic(fmt.Sprintf("preset: pattern %q: %v", name, serr))
+		}
+		source := translatePythonClasses(bare)
 		compiled, cerr := regexp.Compile("(?i)" + source)
 		if cerr != nil {
 			panic(fmt.Sprintf("preset: pattern %q: %v", name, cerr))
@@ -345,11 +416,20 @@ func newBoundaryPattern(name, pattern string) *boundaryPattern {
 		if aerr != nil {
 			panic(fmt.Sprintf("preset: pattern %q: %v", name, aerr))
 		}
+		var trail *regexp.Regexp
+		if needTrail {
+			compiledTrail, terr := regexp.Compile(`(?i)\A(?:` + source + `)(?:$|[^` + unicodeWordClassInner + `])`)
+			if terr != nil {
+				panic(fmt.Sprintf("preset: pattern %q: %v", name, terr))
+			}
+			trail = compiledTrail
+		}
 		branches = append(branches, boundaryBranch{
 			re:           compiled,
 			anchored:     anchored,
+			trail:        trail,
 			requireLead:  lead,
-			requireTrail: trail,
+			requireTrail: needTrail,
 		})
 	}
 	return &boundaryPattern{branches: branches, allRequireLead: allRequireLead}
@@ -558,14 +638,20 @@ func isASCIIWordByte(b byte) bool {
 
 // backtrackEnd 在 [start, runEnd] 内按结尾从长到短找第一个「能完整匹配该分支且
 // 尾边界成立」的结尾，模拟 Python 在尾 \b 失败后的后续结构选择。
+//
+// runEnd 不是人为设的窗口，而是 trail 正则给出的可行结尾上界：尾部 \b 等价于
+// 「文本结束，或结尾处再消费一个非单词字符」，把它交给 RE2 就能按 Python 的贪心/
+// 回溯顺序得到上界，不做 256 字节截断、也不在换行处停（[\s:=]+ 这类模式能跨行）。
+// 上界内再用 anchored 整段匹配 + Unicode 边界判定逐条重放，避免最长优先的近似。
 func (b *boundaryPattern) backtrackEnd(br boundaryBranch, text string, start int) (int, bool) {
-	// 回溯窗口：命中值都很短，取 start 之后最多 backtrackWindow 字节，
-	// 且不跨过换行（这些模式里的值不会跨行）。
-	const backtrackWindow = 256
-	runEnd := start
-	for runEnd < len(text) && runEnd-start < backtrackWindow && text[runEnd] != '\n' {
-		runEnd++
+	if br.trail == nil {
+		return 0, false
 	}
+	loc := br.trail.FindStringIndex(text[start:])
+	if loc == nil || loc[0] != 0 {
+		return 0, false
+	}
+	runEnd := start + loc[1]
 	for candidate := runEnd; candidate > start; candidate-- {
 		if !wordBoundaryAt(text, candidate) {
 			continue

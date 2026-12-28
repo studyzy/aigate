@@ -31,6 +31,7 @@ const SERVICE_MODEL: ServiceModel = {
   display_name: "GPT-4o",
   description: "",
   enabled: true,
+  mode: "chat",
   routing_strategy: "simple-shuffle",
   routing_strategy_args: "{}",
   context_window: 0,
@@ -421,6 +422,67 @@ describe("service model page", () => {
     fireEvent.change(within(dialog).getByTestId("service-model-context-window"), { target: { value: "abc" } });
     expect(within(dialog).getByText(/Enter a non-negative integer/)).toBeTruthy();
     expect(save.disabled).toBe(true);
+  });
+
+  it("keeps each capability input's error until that field is fixed", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit model service" });
+    const context = within(dialog).getByTestId("service-model-context-window") as HTMLInputElement;
+    const output = within(dialog).getByTestId("service-model-max-output-tokens") as HTMLInputElement;
+    const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+
+    fireEvent.change(context, { target: { value: "abc" } });
+    expect(save.disabled).toBe(true);
+    // 修好另一个字段不能把 contextWindow 的错误清掉，否则会带旧值静默保存。
+    fireEvent.change(output, { target: { value: "4096" } });
+    expect(save.disabled).toBe(true);
+    expect(within(dialog).getByText(/Enter a non-negative integer/)).toBeTruthy();
+
+    fireEvent.change(context, { target: { value: "128000" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(callBodies("/admin/service-models/5", "PUT")).toHaveLength(1));
+    expect(callBodies("/admin/service-models/5", "PUT")[0]).toMatchObject({
+      context_window: 128000,
+      max_output_tokens: 4096,
+    });
+  });
+
+  it("shows a retryable error when the strategy catalog fails, instead of empty tabs", async () => {
+    const original = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(((path: string, init?: RequestInit) => {
+      if (path === "/admin/service-models/strategies") return Promise.reject(new Error("strategies down"));
+      return original(path, init);
+    }) as never);
+    try {
+      renderPage();
+      expect((await screen.findByRole("alert")).textContent).toContain("strategies down");
+      expect(screen.queryByRole("tablist")).toBeNull();
+      expect(screen.queryByTestId("service-model-new")).toBeNull();
+
+      vi.mocked(api).mockImplementation(original as never);
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByTestId("service-model-tab-simple")).toBeTruthy();
+    } finally {
+      vi.mocked(api).mockImplementation(original as never);
+    }
+  });
+
+  it("does not derive tabs from an empty strategy catalog", async () => {
+    const original = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(((path: string, init?: RequestInit) => {
+      if (path === "/admin/service-models/strategies") return Promise.resolve({ strategies: [] });
+      return original(path, init);
+    }) as never);
+    try {
+      renderPage();
+      expect((await screen.findByRole("alert")).textContent).toContain("Could not load data");
+      expect(screen.queryByRole("tablist")).toBeNull();
+    } finally {
+      vi.mocked(api).mockImplementation(original as never);
+    }
   });
 
   it("defaults a new model service to simple-shuffle and submits json fields as objects", async () => {
@@ -1126,6 +1188,15 @@ describe("service model page", () => {
     await waitFor(() => {
       expect((within(dialog).getByTestId("tier-default-model") as HTMLSelectElement).value).toBe("0");
     });
+    // DELETE 立即生效，清空的 default_model_id 必须同时 PUT 落库，不能只改抽屉本地表单。
+    const put = callBodies("/admin/service-models/5", "PUT").at(-1);
+    expect(put).toBeTruthy();
+    expect(Object.keys(put ?? {})).toEqual(["routing_strategy_args"]);
+    expect(JSON.parse(String(put?.routing_strategy_args)) as Record<string, unknown>).toMatchObject({
+      default_model_id: 0,
+      fallback_tier: "medium",
+      tiers: defaultTiers(),
+    });
   });
 
   it("normalizes bad saved tier config and keeps unknown target tier assignments visible", async () => {
@@ -1420,22 +1491,43 @@ describe("service model page", () => {
       },
       { ...UPSTREAM, id: 23, model_id: "resp", model_name: "Responses", credential_id: 1, protocol_types: ["openai-responses"] },
     ];
+    SERVICE_MODELS = [
+      SERVICE_MODEL,
+      {
+        ...SERVICE_MODEL,
+        id: 7,
+        name: "decider-svc",
+        name_key: "decider-svc",
+        display_name: "Decision Service",
+        mode: "decisions",
+      },
+      {
+        ...SERVICE_MODEL,
+        id: 8,
+        name: "embed-svc",
+        name_key: "embed-svc",
+        display_name: "Embedding Service",
+        mode: "embedding",
+      },
+    ];
     renderPage();
     const dialog = await openNewDrawer("auto");
     fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-decision" } });
 
     const select = (await within(dialog).findByTestId("strategy-field-decision_model_id")) as HTMLSelectElement;
     expect(select.tagName).toBe("SELECT");
-    // 只列 decisions 模式的供应商行，再列出全部服务模型；普通 chat 与 responses 不出现。
+    // 供应商行与服务模型行都只列 decisions 模式；普通 chat、embedding 与 responses 不出现。
     await waitFor(() => {
       const values = Array.from(select.options)
         .map((o) => o.value)
         .filter((v) => v !== "");
-      expect(values).toEqual(expect.arrayContaining(["21", "22", "5"]));
+      expect(values).toEqual(expect.arrayContaining(["21", "22", "7"]));
       expect(values).toHaveLength(3);
     });
     expect(select.querySelector('option[value="9"]')).toBeNull();
     expect(select.querySelector('option[value="23"]')).toBeNull();
+    expect(select.querySelector('option[value="5"]')).toBeNull();
+    expect(select.querySelector('option[value="8"]')).toBeNull();
 
     fireEvent.change(select, { target: { value: "21" } });
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
@@ -1472,14 +1564,24 @@ describe("service model page", () => {
         mode: "decisions",
       },
     ];
+    SERVICE_MODELS = [
+      SERVICE_MODEL,
+      {
+        ...SERVICE_MODEL,
+        id: 7,
+        name: "decider-svc",
+        name_key: "decider-svc",
+        display_name: "Decision Service",
+        mode: "decisions",
+      },
+    ];
     renderPage();
     const dialog = await openNewDrawer("auto");
     fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "llm" } });
 
     const select = (await within(dialog).findByTestId("strategy-field-llm_model_id")) as HTMLSelectElement;
     expect(select.tagName).toBe("SELECT");
-    // llm_model_id 的 model_mode 是 chat：供应商行只列 chat 模式，决策行不出现；
-    // 服务模型行排在供应商行之后，不受 mode 过滤。
+    // llm_model_id 的 model_mode 是 chat：供应商行与服务模型行都只列 chat 模式。
     await waitFor(() => {
       const values = Array.from(select.options)
         .map((o) => o.value)
@@ -1489,6 +1591,7 @@ describe("service model page", () => {
     expect(select.querySelector('option[value="5"]')?.textContent).toContain("Service model");
     expect(select.querySelector('option[value="21"]')).toBeNull();
     expect(select.querySelector('option[value="22"]')).toBeNull();
+    expect(select.querySelector('option[value="7"]')).toBeNull();
   });
 
   it("explains an empty decision model list and keeps Save blocked", async () => {
@@ -1506,8 +1609,23 @@ describe("service model page", () => {
 
   it("offers service models as decision judges but excludes the edited route itself", async () => {
     SERVICE_MODELS = [
-      SERVICE_MODEL,
-      { ...SERVICE_MODEL, id: 6, name: "other", name_key: "other", display_name: "Other" },
+      { ...SERVICE_MODEL, mode: "decisions" },
+      {
+        ...SERVICE_MODEL,
+        id: 6,
+        name: "other",
+        name_key: "other",
+        display_name: "Other",
+        mode: "decisions",
+      },
+      {
+        ...SERVICE_MODEL,
+        id: 7,
+        name: "chat-svc",
+        name_key: "chat-svc",
+        display_name: "Chat",
+        mode: "chat",
+      },
     ];
     renderPage();
     fireEvent.click(await screen.findByTestId("service-model-routing-5"));
@@ -1518,7 +1636,45 @@ describe("service model page", () => {
       expect(select.querySelector('option[value="6"]')).toBeTruthy();
     });
     expect(select.querySelector('option[value="5"]')).toBeNull();
+    expect(select.querySelector('option[value="7"]')).toBeNull();
     expect(select.querySelector('option[value="6"]')?.textContent).toBe("Other · Service model (#6)");
+  });
+
+  it("drops retired decision fields from the saved routing config", async () => {
+    SERVICE_MODELS = [
+      {
+        ...SERVICE_MODEL,
+        routing_strategy: "decision",
+        routing_strategy_args: JSON.stringify({
+          decision_model_id: DECISION_UPSTREAM.id,
+          tiers: defaultTiers(),
+          fallback_tier: "medium",
+          default_model_id: 0,
+          max_candidates: 8,
+          max_short_tokens: 200,
+          max_context_tokens: 8000,
+          short_circuit_enabled: true,
+        }),
+      },
+    ];
+    TARGETS = [{ ...TARGETS[0], tier: "simple" }];
+    renderPage();
+    fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
+    const dialog = await openRouting();
+    await within(dialog).findByTestId("tier-card-simple");
+    fireEvent.click(within(dialog).getByTestId("service-model-save"));
+
+    await waitFor(() => {
+      const puts = callBodies("/admin/service-models/5", "PUT");
+      expect(puts).toHaveLength(1);
+      const args = JSON.parse(String(puts[0].routing_strategy_args)) as Record<string, unknown>;
+      expect(args).toEqual({
+        decision_model_id: DECISION_UPSTREAM.id,
+        tiers: defaultTiers(),
+        fallback_tier: "medium",
+        default_model_id: 0,
+      });
+    });
   });
 
   it("saves a service model as the llm routing judge", async () => {
@@ -2276,6 +2432,7 @@ describe("service model page", () => {
   });
 
   it("renders a dash and no fabricated mode when the API omits mode", async () => {
+    SERVICE_MODELS = [{ ...SERVICE_MODEL, mode: undefined }];
     renderPage();
     await screen.findByText("GPT-4o");
     const modeCell = screen.getByTestId("service-model-mode-5");

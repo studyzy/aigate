@@ -27,6 +27,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -929,6 +930,55 @@ func TestSSRF(t *testing.T) {
 	body, _ := cap.snapshot()
 	if body != nil {
 		t.Errorf("被 SSRF 拦下时不应发出请求，远端却收到 %v", body)
+	}
+}
+
+// TestCrossHostRedirectRejected 钉住：header_secrets / headers 允许任意头名，
+// 跨主机重定向必须拒绝，否则自定义凭据头与 307/308 重发的正文会被带到别的主机。
+func TestCrossHostRedirectRejected(t *testing.T) {
+	var targetHits atomic.Int64
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		_, _ = fmt.Fprint(w, `{"action":"NONE"}`)
+	}))
+	defer target.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", target.URL+"/guard/evaluate")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+
+	k := mustKind(t, nil)
+	cfg := json.RawMessage(fmt.Sprintf(
+		`{"url":%q,"headers":{"X-Custom-Secret":"sk-guard-secret"}}`, redirector.URL+"/guard"))
+	if _, err := k.Evaluate(context.Background(), input("conversation body"), cfg); err == nil {
+		t.Fatal("跨主机重定向应判护栏失败，不能跟随")
+	}
+	if got := targetHits.Load(); got != 0 {
+		t.Fatalf("跨主机目标收到 %d 次请求，want 0", got)
+	}
+}
+
+// TestSameHostRedirectStillFollowed 钉住：同主机（换路径）的重定向不受影响。
+func TestSameHostRedirectStillFollowed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/guard/evaluate" {
+			_, _ = fmt.Fprint(w, `{"action":"NONE"}`)
+			return
+		}
+		w.Header().Set("Location", "/guard/evaluate")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	k := mustKind(t, nil)
+	cfg := json.RawMessage(fmt.Sprintf(
+		`{"url":%q,"headers":{"X-Custom-Secret":"sk-guard-secret"}}`, srv.URL+"/guard"))
+	v, err := k.Evaluate(context.Background(), input("x"), cfg)
+	if err != nil {
+		t.Fatalf("同主机重定向应正常跟随: %v", err)
+	}
+	if v.Action != guardrail.ActionAllow {
+		t.Fatalf("Action = %q, want allow", v.Action)
 	}
 }
 

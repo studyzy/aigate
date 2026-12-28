@@ -21,6 +21,14 @@ import type { SaveSummaryQuota, SummaryCopy, SummaryEntity } from "./types";
 
 const DEFAULT_RULE: QuotaRule = { mode: "day", limit: -1 };
 
+/** parseRate 把限额文本收敛成非负整数：空串与 0 必须区分，避免清空输入静默变成「不限」。 */
+function parseRate(raw: string): number | null {
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
 const RULE_ERROR_KEYS: Record<QuotaRuleError, MessageKey> = {
   empty: "user.summary.validation.empty",
   duplicateMode: "user.summary.validation.duplicateMode",
@@ -49,19 +57,23 @@ export function QuotaDrawer({
 }) {
   const { t } = useI18n();
   const [policy, setPolicy] = useState<QuotaPolicy>(() => quotaPolicy(entity.tokenQuotaRules));
-  const [rules, setRules] = useState<QuotaRule[]>(() => parseQuotaRules(entity.tokenQuotaRules) ?? []);
-  const [rpm, setRpm] = useState(entity.rpmLimit);
-  const [tpm, setTpm] = useState(entity.tpmLimit);
-  const [maxParallel, setMaxParallel] = useState(entity.maxParallelRequests);
+  // 保留编辑器原始输出：逐字解析会把 "100" → "-" 的中间态当成空规则，静默清空所有已配置规则。
+  const [rulesText, setRulesText] = useState(() => {
+    const initial = parseQuotaRules(entity.tokenQuotaRules) ?? [];
+    return initial.length === 0 ? "" : JSON.stringify(initial);
+  });
+  const [rpm, setRpm] = useState(String(entity.rpmLimit));
+  const [tpm, setTpm] = useState(String(entity.tpmLimit));
+  const [maxParallel, setMaxParallel] = useState(String(entity.maxParallelRequests));
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (payload: { rules: QuotaRule[]; rpm: number; tpm: number; maxParallel: number }) =>
       saveQuota({
-        token_quota_rules: storedQuotaRules(policy, rules),
-        rpm_limit: rpm,
-        tpm_limit: tpm,
-        max_parallel_requests: maxParallel,
+        token_quota_rules: storedQuotaRules(policy, payload.rules),
+        rpm_limit: payload.rpm,
+        tpm_limit: payload.tpm,
+        max_parallel_requests: payload.maxParallel,
       }),
     onSuccess: onSaved,
   });
@@ -69,8 +81,8 @@ export function QuotaDrawer({
   function changePolicy(next: QuotaPolicy) {
     if (next === "custom" && policy !== "custom") {
       if (source === "unknown") return;
-      if (rules.length === 0) {
-        setRules(policy === "inherit" && inheritedRules.length > 0 ? inheritedRules : [DEFAULT_RULE]);
+      if (rulesText.trim() === "" || parseQuotaRules(rulesText)?.length === 0) {
+        setRulesText(JSON.stringify(policy === "inherit" && inheritedRules.length > 0 ? inheritedRules : [DEFAULT_RULE]));
       }
     }
     setValidationError(null);
@@ -78,19 +90,29 @@ export function QuotaDrawer({
   }
 
   function submit() {
+    let rules: QuotaRule[] = [];
     if (policy === "custom") {
-      const error = validateQuotaRules(rules);
+      const parsed = parseQuotaRules(rulesText);
+      if (parsed === null) {
+        setValidationError(t(RULE_ERROR_KEYS[rulesText.trim() === "" ? "empty" : "limit"]));
+        return;
+      }
+      const error = validateQuotaRules(parsed);
       if (error) {
         setValidationError(t(RULE_ERROR_KEYS[error]));
         return;
       }
+      rules = parsed;
     }
-    if (![rpm, tpm, maxParallel].every((value) => Number.isSafeInteger(value) && value >= 0)) {
+    const rpmValue = parseRate(rpm);
+    const tpmValue = parseRate(tpm);
+    const maxParallelValue = parseRate(maxParallel);
+    if (rpmValue === null || tpmValue === null || maxParallelValue === null) {
       setValidationError(t("user.summary.validation.rate"));
       return;
     }
     setValidationError(null);
-    save.mutate();
+    save.mutate({ rules, rpm: rpmValue, tpm: tpmValue, maxParallel: maxParallelValue });
   }
 
   return (
@@ -136,9 +158,9 @@ export function QuotaDrawer({
             <QuotaRuleEditor
               detailed
               emptyHint={t("user.summary.validation.empty")}
-              value={rules.length === 0 ? "" : JSON.stringify(rules)}
+              value={rulesText}
               onChange={(next) => {
-                setRules(parseQuotaRules(next) ?? []);
+                setRulesText(next);
                 setValidationError(null);
               }}
             />
@@ -147,10 +169,10 @@ export function QuotaDrawer({
         ) : null}
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label={t("user.summary.rpm")}>
-            <Input type="number" min={0} step={1} value={rpm} onChange={(e) => setRpm(Number(e.target.value))} />
+            <Input type="number" min={0} step={1} value={rpm} onChange={(e) => setRpm(e.target.value)} />
           </Field>
           <Field label={t("user.summary.tpm")}>
-            <Input type="number" min={0} step={1} value={tpm} onChange={(e) => setTpm(Number(e.target.value))} />
+            <Input type="number" min={0} step={1} value={tpm} onChange={(e) => setTpm(e.target.value)} />
           </Field>
           <Field label={t("user.summary.maxParallel")}>
             <Input
@@ -158,7 +180,7 @@ export function QuotaDrawer({
               min={0}
               step={1}
               value={maxParallel}
-              onChange={(e) => setMaxParallel(Number(e.target.value))}
+              onChange={(e) => setMaxParallel(e.target.value)}
             />
           </Field>
         </div>

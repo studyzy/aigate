@@ -57,16 +57,22 @@ MOCK_MCP_PID=$!
 APP_PID=$!
 
 for _ in $(seq 1 100); do
-  curl -sf "http://$APP_ADDR/healthz" >/dev/null &&
-    curl -sf "http://$MOCK_MCP_ADDR/" >/dev/null && break
+  curl -sf --max-time 2 "http://$APP_ADDR/healthz" >/dev/null &&
+    curl -sf --max-time 2 "http://$MOCK_ADDR/v1/models" >/dev/null &&
+    curl -sf --max-time 2 "http://$MOCK_MCP_ADDR/" >/dev/null && break
   sleep 0.2
 done
-if ! curl -sf "http://$APP_ADDR/healthz" >/dev/null; then
+if ! curl -sf --max-time 2 "http://$APP_ADDR/healthz" >/dev/null; then
   echo "aigate did not become healthy:" >&2
   cat "$WORK/aigate.log" >&2
   exit 1
 fi
-if ! curl -sf "http://$MOCK_MCP_ADDR/" >/dev/null; then
+if ! curl -sf --max-time 2 "http://$MOCK_ADDR/v1/models" >/dev/null; then
+  echo "mock upstream did not become healthy:" >&2
+  cat "$WORK/mock.log" >&2
+  exit 1
+fi
+if ! curl -sf --max-time 2 "http://$MOCK_MCP_ADDR/" >/dev/null; then
   echo "mock mcp upstream did not become healthy:" >&2
   cat "$WORK/mock-mcp.log" >&2
   exit 1

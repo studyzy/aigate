@@ -12,6 +12,8 @@ describe("resolveAgentIcon", () => {
   it("maps known agents to their product icons", () => {
     expect(resolveAgentIcon("dsh").key).toBe("deepseek-harness");
     expect(resolveAgentIcon("codex").key).toBe("codex");
+    expect(resolveAgentIcon("claude-cli").key).toBe("claude-code");
+    expect(resolveAgentIcon("claude-cli/2.1.311").key).toBe("claude-code");
     expect(resolveAgentIcon("claude-code").key).toBe("claude-code");
     expect(resolveAgentIcon("cursor").key).toBe("cursor");
     expect(resolveAgentIcon("gemini-cli").key).toBe("gemini-cli");
@@ -35,6 +37,14 @@ describe("resolveAgentIcon", () => {
     expect(resolveAgentIcon("").key).toBe("generic-agent");
     expect(resolveAgentIcon(undefined).key).toBe("generic-agent");
     expect(resolveAgentIcon("unknown-agent").key).toBe("generic-agent");
+  });
+
+  it("does not resolve Object.prototype keys as brand icons", () => {
+    for (const name of ["constructor", "toString", "__proto__", "valueOf"]) {
+      const icon = resolveAgentIcon(name);
+      expect(icon.key).toBe("generic-agent");
+      expect(icon.src).toBeTruthy();
+    }
   });
 });
 

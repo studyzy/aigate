@@ -227,10 +227,12 @@ function formConfig(raw: string, strategy?: RouterStrategy): Record<string, unkn
 
 /**
  * strategyArgs 把表单态策略参数序列化回请求体。
+ * 只提交策略描述表里声明的字段：库里保留的旧配置可能带已下线字段
+ * （如 max_candidates、max_short_tokens），后端对所有未知字段一律拒绝。
  * json 字段必须是合法 JSON 对象（null / 数组 / 标量都拒绝），非法时抛错交给调用方提示。
  */
 function strategyArgs(strategy: RouterStrategy | undefined, config: Record<string, unknown>): Record<string, unknown> {
-  const out = { ...config };
+  const out: Record<string, unknown> = {};
   const isDecision = strategy?.name === DECISION_STRATEGY;
   for (const f of strategy?.fields ?? []) {
     if (isDecision && DECISION_TIER_FIELDS.has(f.key)) continue;
@@ -244,22 +246,25 @@ function strategyArgs(strategy: RouterStrategy | undefined, config: Record<strin
       out[f.key] = Array.isArray(config[f.key]) ? config[f.key] : [];
       continue;
     }
-    if (f.type !== "json") continue;
-    if (isWeightsField(f)) {
-      // 行编辑器已经把值收成对象：只保留正整数权重的条目，脏数据不提交。
-      out[f.key] = weightObject(config[f.key]);
+    if (f.type === "json") {
+      if (isWeightsField(f)) {
+        // 行编辑器已经把值收成对象：只保留正整数权重的条目，脏数据不提交。
+        out[f.key] = weightObject(config[f.key]);
+        continue;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(String(config[f.key] ?? ""));
+      } catch {
+        throw new Error("invalid json strategy field");
+      }
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new Error("invalid json strategy field");
+      }
+      out[f.key] = parsed;
       continue;
     }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(String(config[f.key] ?? ""));
-    } catch {
-      throw new Error("invalid json strategy field");
-    }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      throw new Error("invalid json strategy field");
-    }
-    out[f.key] = parsed;
+    out[f.key] = config[f.key];
   }
   if (isDecision) {
     const tiers = normalizeTiers(config.tiers);
@@ -270,8 +275,6 @@ function strategyArgs(strategy: RouterStrategy | undefined, config: Record<strin
     }));
     out.fallback_tier = resolveFallbackTier(config.fallback_tier, tiers);
     out.default_model_id = parseDefaultModelID(config.default_model_id);
-    // 旧决策配置可能带早已下线的 max_candidates；后端不再接受该字段。
-    delete out.max_candidates;
   }
   return out;
 }
@@ -490,6 +493,14 @@ export function ServiceModelPage() {
   if (listQuery.isError) {
     return <QueryError error={listQuery.error} onRetry={() => void listQuery.refetch()} />;
   }
+  // 策略目录失败必须单独呈现：否则 strategies=[] 会把所有模型归到简单 Tab、Tab 计数失真，
+  // 两个新建按钮也因 tabStrategies 为空而禁用且没有错误或重试入口。
+  if (strategiesQuery.isError) {
+    return <QueryError error={strategiesQuery.error} onRetry={() => void strategiesQuery.refetch()} />;
+  }
+  if (strategiesQuery.isSuccess && strategies.length === 0) {
+    return <QueryError error={t("common.loadFailed")} onRetry={() => void strategiesQuery.refetch()} />;
+  }
 
   return (
     <section>
@@ -534,7 +545,7 @@ export function ServiceModelPage() {
               >
                 {t(TAB_LABEL[category])}
                 {" "}
-                <span className={"ml-1 text-xs " + (tab === category ? "text-blue-100" : "text-slate-500")}>
+                <span className={"ml-1 text-xs " + (tab === category ? "text-[rgb(var(--c-on-accent))]" : "text-slate-500")}>
                   ({tabCount(category)})
                 </span>
               </button>
@@ -626,20 +637,24 @@ function useCapabilityInputs(model: ServiceModel | null) {
     contextWindow: model && model.context_window > 0 ? String(model.context_window) : "",
     maxOutputTokens: model && model.max_output_tokens > 0 ? String(model.max_output_tokens) : "",
   });
-  const [tokenError, setTokenError] = useState<string | null>(null);
+  // 两个字段各自记错：修好其中一个不能把另一个的错误清掉，否则 Save 会带旧值提交。
+  const [tokenErrors, setTokenErrors] = useState<Record<"contextWindow" | "maxOutputTokens", string | null>>({
+    contextWindow: null,
+    maxOutputTokens: null,
+  });
 
   /** setTokens 更新草稿并在可解析时同步到表单；非法值只报错、保留草稿原文。 */
   function setTokens(field: "contextWindow" | "maxOutputTokens", raw: string): number | null {
     setTokenDraft((draft) => ({ ...draft, [field]: raw }));
     const parsed = parseTokenCount(raw);
-    if (parsed === null) {
-      setTokenError(t("model.positiveIntegerRequired"));
-      return null;
-    }
-    setTokenError(null);
+    setTokenErrors((prev) => ({
+      ...prev,
+      [field]: parsed === null ? t("model.positiveIntegerRequired") : null,
+    }));
     return parsed;
   }
 
+  const tokenError = tokenErrors.contextWindow ?? tokenErrors.maxOutputTokens;
   return { tokenDraft, tokenError, setTokens };
 }
 
@@ -1776,7 +1791,7 @@ function KeywordRulesEditor({
 
 /**
  * ModelSelect 是 model 类型字段的下拉：供应商 up 行按字段声明的 model_mode 过滤（缺省
- * decisions），并追加全部服务模型 down 行（排除正在编辑的服务模型自身）。
+ * decisions），服务模型 down 行同一口径过滤 mode 并排除正在编辑的服务模型自身。
  *
  * 选项值是上游 provider_model_id 或服务模型 ID 的字符串（与其它字段的表单态一致：空串表示未选，
  * 必填判空与提交时 Number() 归一的既有口径都由上层处理）。目录外的已保存值不额外渲染
@@ -1802,8 +1817,11 @@ function ModelSelect({
     queryKey: ["service-models"],
     queryFn: () => api<{ service_models: ServiceModel[] }>("/admin/service-models"),
   });
-  const models = catalog.models.filter((m) => m.kind !== "down" && m.mode === (modelMode ?? "decisions"));
-  const serviceModels = (services.data?.service_models ?? []).filter((s) => s.id !== excludeServiceModelID);
+  const wantedMode = modelMode ?? "decisions";
+  const models = catalog.models.filter((m) => m.kind !== "down" && m.mode === wantedMode);
+  const serviceModels = (services.data?.service_models ?? []).filter(
+    (s) => s.id !== excludeServiceModelID && s.mode === wantedMode,
+  );
   const current = String(value ?? "");
   const hasCurrent = current !== "" && Number(current) > 0;
   const isLoading = catalog.isLoading || services.isLoading;
@@ -2209,7 +2227,15 @@ function RoutingDrawer({
         decisionState &&
         target.provider_model_id === decisionState.defaultModelID
       ) {
-        setConfig((prev) => ({ ...prev, default_model_id: 0 }));
+        // DELETE 立即生效，清空默认模型也必须立即落库：只改本地表单时关闭抽屉会留下
+        // 指向已删目标的 default_model_id，后端随后会拒绝该服务的 PUT。
+        const next = { ...config, default_model_id: 0 };
+        setConfig(next);
+        const args = strategyArgs(activeStrategy, next);
+        await api("/admin/service-models/" + model.id, {
+          method: "PUT",
+          body: JSON.stringify({ routing_strategy_args: JSON.stringify(args) }),
+        });
       }
       await refresh();
     } catch (err) {
@@ -2631,7 +2657,7 @@ function RouteDefinitionDiagram({
             x={midX}
             y={DIAGRAM_TOP_Y + DIAGRAM_TOP_CARD_H / 2}
             textAnchor="middle"
-            className="fill-red-600"
+            className="fill-red-600 dark:fill-red-400"
             fontSize={13}
             data-testid="preview-upstream-error"
           >

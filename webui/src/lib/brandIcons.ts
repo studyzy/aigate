@@ -136,6 +136,7 @@ const agentRules: Array<[RegExp, string]> = [
   [/^dsh\b/, "deepseek-harness"],
   [/^codebuddy\b/, "codebuddy"],
   [/^workbuddy\b/, "workbuddy"],
+  [/^claude-cli\b/, "claude-code"],
   [/^claude-code\b/, "claude-code"],
   [/^codex\b/, "codex"],
   [/^gemini-cli\b/, "gemini-cli"],
@@ -226,7 +227,7 @@ export function resolveAgentIcon(agent: string | null | undefined): BrandIcon {
     for (const [pattern, key] of agentRules) {
       if (pattern.test(text)) return iconOr(key, icons["generic-agent"]);
     }
-    if (icons[text]) return icons[text];
+    if (Object.hasOwn(icons, text)) return icons[text];
   }
   return icons["generic-agent"];
 }

@@ -248,6 +248,9 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"agent_context_policies": {
 		"uk_agent_context_policies_agent": {"agent": true, "deleted_at": true},
 	},
+	"memory_bindings": {
+		"uk_memory_bindings_api_key": {"api_key_id": true, "deleted_at": true},
+	},
 	"api_key_mcp_servers": {
 		"uk_api_key_mcp_server": {"api_key_id": true, "mcp_server_id": true, "deleted_at": true},
 	},
@@ -331,6 +334,12 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	},
 	"usage_outbox": {
 		"uk_usage_outbox_usage_id": {"usage_id": true},
+	},
+	"daily_usage_summaries": {
+		"uk_daily_usage": {
+			"date": true, "user_id": true, "api_key_id": true,
+			"provider_model_id": true, "service_model_id": true, "group_id": true,
+		},
 	},
 }
 

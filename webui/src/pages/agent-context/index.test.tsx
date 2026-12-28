@@ -218,6 +218,29 @@ describe("AgentContextPage", () => {
     });
   });
 
+  it("keeps multi-line system prompt text when saving a policy", async () => {
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "New policy" }));
+    const drawer = await screen.findByRole("dialog", { name: "New policy" });
+    fireEvent.change(within(drawer).getByLabelText("System prompt mode"), { target: { value: "append" } });
+    const prompt = within(drawer).getByLabelText(/^System prompt text/) as HTMLTextAreaElement;
+    expect(prompt.tagName).toBe("TEXTAREA");
+    fireEvent.change(prompt, { target: { value: "First line.\nSecond line.\nThird line." } });
+    expect(prompt.value).toBe("First line.\nSecond line.\nThird line.");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi
+        .mocked(api)
+        .mock.calls.find(([path, init]) => path === "/admin/agent-context/policies" && init?.method === "POST");
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body)).config.prompt.system.text).toBe(
+        "First line.\nSecond line.\nThird line.",
+      );
+    });
+  });
+
   it("hydrates disabled tool, MCP server and skill lists into textareas", async () => {
     renderPage();
 

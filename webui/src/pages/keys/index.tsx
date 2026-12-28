@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import type {
   AgentResponse,
@@ -61,7 +62,15 @@ export function KeysPage() {
   (groups.data?.user_groups ?? []).forEach((g) => groupName.set(g.id, g.name));
 
   const columns: Column<ApiKey>[] = [
-    { key: "name", header: t("key.name"), render: (k) => <span className="font-medium">{k.name}</span> },
+    {
+      key: "name",
+      header: t("key.name"),
+      render: (k) => (
+        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/keys/" + k.id}>
+          {k.name}
+        </Link>
+      ),
+    },
     { key: "prefix", header: t("key.prefix"), render: (k) => <span className="font-mono text-xs">{k.proxy_token_prefix}…</span> },
     { key: "user", header: t("key.user"), render: (k) => userName.get(k.user_id) ?? "#" + k.user_id },
     { key: "group", header: t("key.group"), render: (k) => groupName.get(k.group_id) ?? "—" },
@@ -527,16 +536,27 @@ function MCPGrantEditor({ value, onChange }: { value: KeyMCPServerGrant[]; onCha
         ? value.filter((g) => g.server_id !== id)
         : [...value, { server_id: id, allowed_tools: [] }],
     );
-  const toggleTool = (id: number, name: string) =>
+  const toggleTool = (id: number, name: string) => {
+    const grant = value.find((g) => g.server_id === id);
+    if (!grant) return;
+    const allowed = grant.allowed_tools.includes(name)
+      ? grant.allowed_tools.filter((v) => v !== name)
+      : [...grant.allowed_tools, name];
+    // 空 allowed_tools 表示「该服务器全部工具」：取消最后一个工具时整台授权一起取消，
+    // 否则此处静默把「不允许任何工具」升级成通配授权。
+    if (allowed.length === 0) {
+      onChange(value.filter((g) => g.server_id !== id));
+      return;
+    }
+    onChange(value.map((g) => (g.server_id === id ? { ...g, allowed_tools: allowed } : g)));
+  };
+
+  /** 显式切换通配状态：关闭时把当前目录的全部工具写成名单，权限不变但状态可区分。 */
+  const toggleAllowAll = (id: number, names: string[]) =>
     onChange(
       value.map((g) =>
         g.server_id === id
-          ? {
-              ...g,
-              allowed_tools: g.allowed_tools.includes(name)
-                ? g.allowed_tools.filter((v) => v !== name)
-                : [...g.allowed_tools, name],
-            }
+          ? { ...g, allowed_tools: g.allowed_tools.length === 0 ? names : [] }
           : g,
       ),
     );
@@ -562,7 +582,17 @@ function MCPGrantEditor({ value, onChange }: { value: KeyMCPServerGrant[]; onCha
             </label>
             {grant ? (
               <div className="mt-2 pl-6">
-                <div className="mb-1 text-xs text-slate-500">{t("key.mcpToolsHint")}</div>
+                <label className="mb-1 flex items-center gap-2 text-xs text-slate-500">
+                  <input
+                    type="checkbox"
+                    aria-label={t("key.mcpToolsHint")}
+                    data-testid={"mcp-allow-all-" + srv.id}
+                    checked={grant.allowed_tools.length === 0}
+                    disabled={tools.length === 0}
+                    onChange={() => toggleAllowAll(srv.id, tools.map((tool) => tool.name))}
+                  />
+                  {t("key.mcpToolsHint")}
+                </label>
                 {catalog?.isError ? <p className="text-xs text-red-600 dark:text-red-400">{t("key.mcpToolsFailed")}</p> : null}
                 {catalog?.isLoading ? <p className="text-xs text-slate-500">{t("key.mcpToolsLoading")}</p> : null}
                 {catalog?.isSuccess && tools.length === 0 ? (

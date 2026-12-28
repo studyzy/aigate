@@ -46,7 +46,8 @@ import (
 // guardrails 是护栏引擎；为 nil 时护栏读接口仍可用、测试面板按 503 明确拒绝。
 // agentCtx 是 Agent 上下文引擎；为 nil 时写操作照常落库、只是跳过 Reload。
 // agentUA 是 User-Agent 规则引擎；为 nil 时设置写操作照常落库、只是跳过 Reload。
-// assistant 是管理助手服务；为 nil 时 11 条助手路由不注册（访问 404，语义诚实）。
+// opts 是可选装配项：WithAssistant 注入管理助手服务（nil 时不注册 11 条助手路由，访问 404），
+// WithMemoryBindingChanged 注入 Memory 身份绑定写操作后的刷新回调。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -57,8 +58,14 @@ func Register(
 	agw *agentgw.Gateway,
 	agentCtx *agentcontext.Engine,
 	agentUA *agentua.Engine,
-	assistant *assistant.Service,
+	opts ...RegisterOption,
 ) {
+	var cfg registerOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	m := http.NewServeMux()
 
 	// 上游模型（provider models）：供应商 + 单密钥 + 单上游模型。
@@ -135,8 +142,8 @@ func Register(
 	// 若不注册它，/admin/request-logs/ 会落到 404 而非约定的「空 id → 400」。
 	if logs != nil {
 		m.HandleFunc("GET /admin/request-logs", handleRequestLogs(store, logs))
-		m.HandleFunc("GET /admin/request-logs/{id}", handleRequestLogDetail(logs))
-		m.HandleFunc("GET /admin/request-logs/{$}", handleRequestLogDetail(logs))
+		m.HandleFunc("GET /admin/request-logs/{id}", handleRequestLogDetail(store, logs))
+		m.HandleFunc("GET /admin/request-logs/{$}", handleRequestLogDetail(store, logs))
 	}
 
 	m.HandleFunc("GET /admin/audit-logs", handleListAuditLogs(store))
@@ -203,10 +210,16 @@ func Register(
 	m.HandleFunc("PUT /admin/agent-context/policies/{id}", handleUpdateAgentContextPolicy(store, agentCtx))
 	m.HandleFunc("DELETE /admin/agent-context/policies/{id}", handleDeleteAgentContextPolicy(store, agentCtx))
 
+	// Memory 身份绑定管理面：写操作成功后由 handler 调用刷新回调（经 WithMemoryBindingChanged 注入）。
+	m.HandleFunc("GET /admin/memory/bindings", handleListMemoryBindings(store))
+	m.HandleFunc("POST /admin/memory/bindings", handleCreateMemoryBinding(store, cfg.onBindingChanged))
+	m.HandleFunc("PUT /admin/memory/bindings/{id}", handleUpdateMemoryBinding(store, cfg.onBindingChanged))
+	m.HandleFunc("DELETE /admin/memory/bindings/{id}", handleDeleteMemoryBinding(store, cfg.onBindingChanged))
+
 	// 管理助手：只在装配了服务时注册（子树继承 auth.RequireAdmin + withAudit）。
 	// 消息/SSE/取消以 withoutAudit 显式跳过兜底审计；配置、会话与审批决策在 handler 中 setAudit。
-	if assistant != nil {
-		registerAssistantRoutes(m, assistant)
+	if cfg.assistant != nil {
+		registerAssistantRoutes(m, cfg.assistant)
 	}
 
 	// 部门作用域路由：admin 与 group_admin 均可进入，handler 按作用域过滤目标与字段。
@@ -241,6 +254,30 @@ func Register(
 	m.HandleFunc("PUT /admin/projects/{id}/admins", handleReplaceProjectAdmins(store))
 
 	mux.Handle("/admin/", auth.RequireAdmin(store, withAudit(store, m)))
+}
+
+// RegisterOption 是 Register 的可选装配项。
+type RegisterOption func(*registerOptions)
+
+// registerOptions 收集 Register 的可选装配配置。
+type registerOptions struct {
+	onBindingChanged func()
+	assistant        *assistant.Service
+}
+
+// WithAssistant 注入管理助手服务；nil 时不注册任何助手路由（访问 404）。
+func WithAssistant(service *assistant.Service) RegisterOption {
+	return func(o *registerOptions) {
+		o.assistant = service
+	}
+}
+
+// WithMemoryBindingChanged 注册 Memory 身份绑定写操作成功后的刷新回调
+// （生产传 BindingEngine.Reload；nil 表示不刷新）。
+func WithMemoryBindingChanged(fn func()) RegisterOption {
+	return func(o *registerOptions) {
+		o.onBindingChanged = fn
+	}
 }
 
 // registerScoped 注册受部门作用域约束的管理面路由：

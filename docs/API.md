@@ -799,6 +799,7 @@ A model's `compat_options` (see §3.1 `POST /admin/provider-models`) adapts `/v1
 | `fallback` | string | `off` (default) or `on`. When `on`, a request that still fails after `max_retries` is retried against the next candidate in the **same downstream service model's candidate set** (ordered by `(priority, upstream_id)`, excluding the one already tried), the candidate set being the downstream service model's enabled target edges. Only happens **before the first byte is written**; `4xx` never falls back; a target whose `context_window` cannot hold the same history is skipped. The upstream actually used is in the `X-AIGate-Fallback-Model` response header, and `X-AIGate-Routed-Model` is updated to it. |
 | `breaker_threshold` | integer | Open a per-model circuit breaker after this many consecutive availability failures **within a 60 s window** (0–100, `0` = disabled). While open, the model is skipped entirely — including as a fallback target. The counter is cleared by a success, by a failure more than 60 s after the previous one, and by the cooldown elapsing (so a model that fails twice a day is never tripped, and an upstream that stays down still gets a probe after its cooldown). |
 | `breaker_cooldown_seconds` | integer | How long the breaker stays open (0–3600, default 30 when `breaker_threshold` is set). Requires `breaker_threshold`. |
+| `drop_tool_fields` | object | `openai-responses` models: before passthrough, delete fields from tool definitions by tool `type` (tools nested in a `namespace` are included). Keys are tool types, values are field-name arrays (1–32 each, at most 32 types; `type` cannot be dropped). Clients often add newer protocol fields to hosted tools, and upstreams that validate the tool schema strictly reject the whole request with `unknown field` — e.g. HaiHub DeepSeek and Codex's `web_search.search_content_types`: `{"web_search":["search_content_types"]}`. |
 
 The `messages` route keeps what the chat translation loses: `instructions` and leading `system` / `developer` messages become `system`; thinking blocks are returned as `reasoning` items whose `encrypted_content` (prefix `aigate-anthropic-thinking-v1:`) replays the signed block on the next turn; `custom` tools (e.g. Codex `apply_patch`) are projected to a single `input` string parameter and returned as `custom_tool_call`; `namespace` tools are flattened; hosted tools are dropped; images inside tool results move to their own user message. Inline (base64) images bound for an Anthropic upstream are normalized first: WebP is re-encoded as PNG (Anthropic intermittently rejects some WebP files — large, lossless or ICC-tagged — with `400 Could not process image`, and an image left in history then fails every later turn), and images over 8000 px or 5 MB are scaled down. Images that cannot be decoded, and GIFs, are forwarded unchanged. History is repaired before conversion (non-object arguments, duplicate `call_id`s and unpaired calls/results). If the upstream rejects a replayed thinking signature with `400`, the request is retried once without history thinking. A context-length `400` on a streaming request ends as `response.failed` with `code: context_length_exceeded`, so Codex compacts the history and retries. On every route, reasoning items produced by the `messages` route are dropped before an `openai-responses` passthrough.
 
@@ -2702,7 +2703,8 @@ the rest; the five token fields and `cost_platform_nanos` are sums over the turn
 earliest call with `api_key_id != 0`, falling back to the earliest call when all are 0.
 
 `source` values: `header` (explicit `X-Conversation-Request-ID` request header; `turn_id` is the raw
-header value), `inferred` (no turn header; inferred from the dsh session and the latest user ask),
+header value), `inferred` (no turn header; Codex groups by client `turn_id` with a session + latest-ask
+fallback, while dsh, omp, Claude Code CLI and pi infer from the session and the latest user ask),
 `single` (single-call turn; legacy rows with an empty `turn_key` also map here even though their
 stored `source` is empty). Legacy rows use `key` `r:<usage row id>` and an empty `turn_id`.
 `currency` comes from `settings.platform_currency`; turn and call amounts use that currency.
@@ -2712,6 +2714,45 @@ DSH requests resolve the session from `X-Conversation-ID` /
 and notice messages and groups by the session's latest turn opener (a human ask, or a DSH notice /
 agent message after the model's final reply); DSH auxiliary requests such as session titles,
 summary repairs and compaction summaries are treated as `single`.
+
+omp requests (the `User-Agent` product token is `omp`) resolve the session from
+`x-litellm-session-id`, then `x-session-id` / `session-id` / `session_id` /
+`x-client-request-id` / `x-claude-code-session-id` / `x-opencode-session`, then the request body
+`prompt_cache_key` (`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence).
+Inference ignores omp's in-band tool outputs, tool-call failure feedback and injected or auxiliary
+messages rendered in the `user` role (`<system-injection>`, `<title-request>`, `<recap>`,
+`<composer-prediction>`, and `<system-notice>` except a user interruption), and groups by the
+latest human ask; a request with only injected or auxiliary messages is treated as `single`.
+
+pi requests (the `User-Agent` product token is `pi`) resolve the session from `x-session-id`,
+`session-id` / `session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`,
+then the request body `prompt_cache_key` (`X-Conversation-ID` /
+`x-deepseek-harness-session-id` still take precedence). Inference ignores injected `user` context
+messages such as `<hindsight_*>` pages, extracts the actual user ask after the `[End of prior
+conversation context. ...]` marker of a carried-over conversation message, and groups by the latest
+human ask. Next-instruction prediction and context-summarization auxiliary requests are treated as
+`single`.
+
+Claude Code CLI requests (the `User-Agent` product token is `claude-cli`) resolve the session from
+`x-claude-code-session-id`, then the request body `metadata.user_id` JSON-string `session_id`
+(also accepting an object or a direct `metadata.session_id`), then `prompt_cache_key`
+(`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence). Inference ignores
+Claude Code's local slash commands and their outputs, `Tool loaded.`, transcript wrappers and
+injected `user` messages, and groups by the latest human ask. Auxiliary title-generation,
+security-monitor and conversation-summarization requests are treated as `single`.
+
+Codex requests (a `codex` `User-Agent` product token such as `codex_cli_rs` / `codex_exec` /
+`Codex Desktop`, or an `originator: codex*` / `x-codex-turn-metadata` header) group by client
+`turn_id` under `thread_id` (falling back to `session_id`) when `turn_id` is present: calls sharing a
+`turn_id` (tool loops, model switches, and Responses `previous_response_id` / `conversation`
+continuations) belong to one turn, while subagent turns stay separate by their own `turn_id`.
+`turn_id` is read from request-body `client_metadata["x-codex-turn-metadata"]` (authoritative),
+then HTTP `x-codex-turn-metadata`, then flat `client_metadata.turn_id`. `session-id`, `thread-id`,
+`x-client-request-id` (equal to `thread_id` in Codex) and body `prompt_cache_key` supply session
+identity. Without `turn_id`, Codex falls back to session + latest human ask, ignoring Codex-injected
+`user` wrappers such as `# AGENTS.md instructions`, `<environment_context>` and `<turn_aborted>`.
+Requests with `request_kind` of `prewarm` / `compaction` / `memory` and `thread_title` /
+`memory_consolidation` auxiliary requests are treated as `single`.
 
 Each call additionally carries `endpoint` (the matched data-plane endpoint, empty when unclassified
 or for internal calls) and `request_id` (the corresponding request-log row ID /
@@ -4717,16 +4758,19 @@ Deletes the guardrail and its bindings; returns `200 OK` `{"ok": true}`.
 #### GET /admin/guardrails/kinds
 
 ```json
-{"items": [{"name": "keyword", "actions": ["allow", "flag", "mask", "block"],
+{"items": [{"name": "keyword", "actions": ["allow", "flag", "block", "log"],
+            "rule_actions": ["block", "mask", "log", "tokenize"],
             "supports_mask": true,
             "events": ["pre_call", "post_call", "logging_only"],
             "failure_modes": ["fail_closed"], "default_failure_mode": "fail_closed",
             "buffer_ok": false}]}
 ```
 
-One item per registered kind (sorted): supported `actions`, `supports_mask`, supported `events`,
-allowed `failure_modes`, `default_failure_mode` and whether the kind may run with
-`stream_mode=buffer` (`buffer_ok`).
+One item per registered kind (sorted): supported top-level `actions`, rule-level
+`rule_actions`, `supports_mask`, supported `events`, allowed `failure_modes`,
+`default_failure_mode` and whether the kind may run with `stream_mode=buffer` (`buffer_ok`).
+Empty sets are serialized as `[]` (for example `http.actions`), never `null`; `mask` is a
+rule-level action, not a top-level one.
 
 #### GET /admin/guardrails/presets
 
@@ -5455,7 +5499,47 @@ repeats the period, period bounds, generation time and currency.
 The same report is available through `aigatectl finops showback` (`--scope`, `--period`, `--format`;
 see [docs/CLI.md](CLI.md)) and in the WebUI at `/ui/finops` ([docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)).
 
-### 3.20 Management assistant (admin only)
+### 3.20 Memory identity bindings
+
+Maps each AIGate data-plane key (`api_keys.id`) to the Memory Core identity (user/team/agent/task)
+used for memory injection and write-back. Administrators maintain the mapping here; the data plane
+only reads it through an in-process snapshot, so a successful write triggers an immediate snapshot
+reload when the memory engine is assembled. Deleting an API key cascades the logical delete of its
+binding in the same transaction.
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/admin/memory/bindings` | List, ordered by `id` ascending, wrapped as `{"items": [...]}` |
+| POST | `/admin/memory/bindings` | Create (201); duplicate active `api_key_id` returns 409 |
+| PUT | `/admin/memory/bindings/{id}` | Partial update; omitted fields keep their values; duplicate `api_key_id` returns 409 |
+| DELETE | `/admin/memory/bindings/{id}` | Logical delete; returns `{"ok": true}` |
+
+**Binding object** (returned by list, create and update; never contains credential or token fields):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | integer | Server-assigned. |
+| `api_key_id` | integer | Target data-plane key; must point to an existing, non-deleted key. |
+| `memory_user_id` | string | Core `user_id`. |
+| `team_id` | string | Core `team_id`. |
+| `agent_id` | string | Core `agent_id`. |
+| `task_id` | string | Core `task_id`; empty means omitted (`""` clears it on update). |
+| `enabled` | bool | Defaults to `true` on create; `false` disables injection and write-back for the key. |
+| `created_at` / `updated_at` | string | RFC 3339 timestamps. |
+
+Field validation (shared by create and update): `memory_user_id`, `team_id` and `agent_id` are
+required, trimmed to be non-empty, at most 128 bytes, contain no whitespace and no `|`; `task_id`
+is optional, at most 128 bytes and contains no `|`. `api_key_id` is required on create and must
+exist and not be logically deleted. One active binding per `api_key_id` (soft-deleted rows can be
+recreated). Invalid input returns `400` with English messages such as `api_key_id is required`,
+`api_key_id does not exist`, `<field> is required`, `<field> must be at most 128 bytes`,
+`<field> must not contain '|'`, `<field> must not contain whitespace`, `invalid memory binding id`
+or `memory binding not found` (404); a duplicate active `api_key_id` returns `409`
+`memory binding already exists for this api key`.
+
+The four operations are also available through `aigatectl memory-binding list|create|update|delete`
+(see [docs/CLI.md](CLI.md)).
+### 3.21 Management assistant (admin only)
 
 The management assistant is an in-product agent driven by a chat interface at `/ui/assistant` (see [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)). Its API has 11 endpoints under `/admin/assistant/`, all **admin-only**: a `group_admin` or `project_admin` token receives `403 insufficient role`. The routes also accept the `aigate_session` cookie (writes require `X-CSRF-Token`). Session and approval ids are opaque **strings** (not integers); another administrator probing a foreign session or approval always receives `404 assistant resource not found`, indistinguishable from a missing id.
 
@@ -6290,12 +6374,12 @@ The metrics above apply to the built-in threshold rules only.
 | 401 | all planes | Credential missing, malformed, unknown, or disabled. |
 | 403 | admin / user / MCP / A2A planes | Admin: valid credential but role or department scope insufficient; user plane: `mcp_servers` / `agents` outside the user-level grant union; MCP plane: server not granted or session belongs to another key; A2A plane: Agent not granted to the key. |
 | 404 | admin / user planes | Target resource does not exist (or is not owned). |
-| 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`; management assistant state conflicts (active run, disabled/not ready, no active run, approval not pending/expired, concurrent config update) — see §3.20. |
+| 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`; management assistant state conflicts (active run, disabled/not ready, no active run, approval not pending/expired, concurrent config update) — see §3.21. |
 | 429 / 403 | data plane | Quota exceeded; the exact status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body carries `unit` (`token` / `cost`) and, for cost rules, `currency` (§3.10). |
-| 429 | admin plane | Management assistant limits: `assistant run limit reached`, `assistant session limit reached`, `too many assistant streams` (§3.20). |
+| 429 | admin plane | Management assistant limits: `assistant run limit reached`, `assistant session limit reached`, `too many assistant streams` (§3.21). |
 | 429 | data plane | Rate or concurrency limit exceeded (the six ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
 | 500 | all planes | Internal error. |
-| 503 | data plane / guardrail admin test / management assistant | A `fail_closed` guardrail failed (`guardrail_unavailable`); the guardrail engine is unavailable; or the assistant service is shutting down (`assistant service is shutting down`, §3.20). |
+| 503 | data plane / guardrail admin test / management assistant | A `fail_closed` guardrail failed (`guardrail_unavailable`); the guardrail engine is unavailable; or the assistant service is shutting down (`assistant service is shutting down`, §3.21). |
 | 502 | data plane / admin plane | Data plane: upstream connection failure or an untranslatable upstream response. Admin plane: Agent card discovery or refresh failure. |
 
 ### Authentication failures: 401 vs 403

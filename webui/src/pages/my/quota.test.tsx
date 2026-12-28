@@ -147,6 +147,24 @@ describe("MyQuotaPage", () => {
     expect(vi.mocked(api).mock.calls.map(([path]) => String(path))).toContain("/api/user/quota");
   });
 
+  it("labels cost-based quota usage with the platform currency", async () => {
+    quotaState.usages = [
+      {
+        rule_index: 0,
+        mode: "day",
+        limit: 50,
+        unit: "cost",
+        used: "5000000000",
+        active: true,
+        period_start: 1766505600,
+        period_end: 1766592000,
+      },
+    ];
+    renderPage();
+
+    expect(await screen.findByText("$5.00 / $50.00")).toBeTruthy();
+  });
+
   it("shows an empty state when no periodic quota is configured", async () => {
     quotaState.usages = [];
     renderPage();

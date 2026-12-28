@@ -93,6 +93,61 @@ func TestAccumulateResponsesSSE(t *testing.T) {
 	assertTexts(t, acc, "hello")
 }
 
+// TestAccumulateResponsesToolAndRefusalDeltas 回归：Responses 写出路径不能只累积
+// output_text.delta，工具参数、自定义工具输入、拒答与推理摘要里的敏感串也必须被扫描，
+// 且按输出项分通道拼接，不同项不互相串写。
+func TestAccumulateResponsesToolAndRefusalDeltas(t *testing.T) {
+	acc := NewAccumulator("responses")()
+	frames := []string{
+		`{"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"hello"}`,
+		`{"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":" world"}`,
+		`{"type":"response.function_call_arguments.delta","item_id":"call_1","output_index":1,"delta":"{\"q\":\""}`,
+		`{"type":"response.function_call_arguments.delta","item_id":"call_1","output_index":1,"delta":"sk-secret\"}"}`,
+		`{"type":"response.custom_tool_call_input.delta","item_id":"ct_1","output_index":2,"delta":"freeform "}`,
+		`{"type":"response.custom_tool_call_input.delta","item_id":"ct_1","output_index":2,"delta":"secret"}`,
+		`{"type":"response.refusal.delta","item_id":"msg_2","output_index":3,"content_index":0,"delta":"i refuse"}`,
+		`{"type":"response.reasoning_summary_text.delta","item_id":"msg_3","output_index":4,"delta":"thinking"}`,
+		`{"type":"response.completed","response":{}}`,
+	}
+	for _, f := range frames {
+		writeSSE(t, acc, "data: "+f+"\n\n")
+	}
+	assertTexts(t, acc, "hello world", `{"q":"sk-secret"}`, "freeform secret", "i refuse", "thinking")
+	msgs := acc.Messages()
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Content, "sk-secret") ||
+		!strings.Contains(msgs[0].Content, "freeform secret") {
+		t.Fatalf("Messages() 未包含工具载荷: %+v", msgs)
+	}
+}
+
+// TestAccumulateResponsesDeltaChannelsAreIsolated 断言同一事件类型下不同输出项的
+// 碎片保持关联，不会被拼成一条文本。
+func TestAccumulateResponsesDeltaChannelsAreIsolated(t *testing.T) {
+	acc := NewAccumulator("responses")()
+	writeSSE(t, acc,
+		`data: {"type":"response.function_call_arguments.delta","item_id":"call_a","delta":"sk-"}`+"\n\n",
+		`data: {"type":"response.function_call_arguments.delta","item_id":"call_b","delta":"other"}`+"\n\n",
+		`data: {"type":"response.function_call_arguments.delta","item_id":"call_a","delta":"secret"}`+"\n\n",
+	)
+	assertTexts(t, acc, "sk-secret", "other")
+}
+
+// TestAccumulatorManySmallDeltas 回归逐增量整串拷贝：8 MiB 上限内大量单字符 delta
+// 必须线性拼接，Texts() 之后继续追加也不能丢内容或串通道。
+func TestAccumulatorManySmallDeltas(t *testing.T) {
+	acc := NewAccumulator("chat.completions")()
+	const n = 20000
+	frame := `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n"
+	for i := 0; i < n; i++ {
+		writeSSE(t, acc, frame)
+	}
+	want := strings.Repeat("x", n)
+	assertTexts(t, acc, want)
+	// Texts() 冲刷后再来一帧，必须接到同一通道上。
+	writeSSE(t, acc, `data: {"choices":[{"delta":{"content":"y"}}]}`+"\n\n")
+	assertTexts(t, acc, want+"y")
+}
+
 // TestAccumulatorHandlesSplitFrames：一次 Write 只到半帧，下一次补全；
 // 帧尾没有换行的残留也必须在 Texts() 时被冲刷。
 func TestAccumulatorHandlesSplitFrames(t *testing.T) {

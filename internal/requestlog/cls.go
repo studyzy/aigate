@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,11 +71,13 @@ var (
 
 // clsConfig 是插件私有配置：必填 region/topic_id/secret_id/secret_key。
 type clsConfig struct {
-	Region       string `json:"region"`
-	TopicID      string `json:"topic_id"`
-	SecretID     string `json:"secret_id"`
-	SecretKey    string `json:"secret_key"`
-	Timeout      string `json:"timeout"`
+	Region    string `json:"region"`
+	TopicID   string `json:"topic_id"`
+	SecretID  string `json:"secret_id"`
+	SecretKey string `json:"secret_key"`
+	Timeout   string `json:"timeout"`
+	// CompressType 只为兼容既有配置保留：UploadLog 的 body 未经压缩，
+	// 不能把它声明成 lz4/zstd，否则服务端会按压缩格式解码原始 protobuf 而拒绝请求。
 	CompressType string `json:"compress_type"`
 }
 
@@ -127,9 +130,8 @@ const (
 
 // clsConn 是 Init 一次性装配好的不可变连接态。
 type clsConn struct {
-	client       *cls.Client
-	topicID      string
-	compressType string
+	client  *cls.Client
+	topicID string
 }
 
 // clsPlugin 持有连接态；mu 只保护 conn 指针与 closed 标志的发布。
@@ -210,7 +212,7 @@ func (p *clsPlugin) Init(ctx context.Context, raw json.RawMessage) error {
 		return fmt.Errorf("create cls client: %w", err)
 	}
 
-	conn := &clsConn{client: client, topicID: cfg.TopicID, compressType: cfg.CompressType}
+	conn := &clsConn{client: client, topicID: cfg.TopicID}
 	if err := ensureCLSIndex(ctx, conn); err != nil {
 		return err
 	}
@@ -432,9 +434,7 @@ func clsUpload(ctx context.Context, c *clsConn, entries []Entry) error {
 
 	req := cls.NewUploadLogRequest()
 	req.TopicId = common.StringPtr(c.topicID)
-	if c.compressType != "" {
-		req.CompressType = common.StringPtr(c.compressType)
-	}
+	// 不设置 CompressType：body 是未压缩的 pbLogGroupList，声明压缩会让服务端解压失败。
 	if _, err := c.client.UploadLogWithContext(ctx, req, body); err != nil {
 		return fmt.Errorf("cls upload log: %w", err)
 	}
@@ -467,22 +467,6 @@ func clsQuote(s string) string {
 	return `"` + s + `"`
 }
 
-// clsEscapeTerm 转义 CQL 查询串里的特殊符号，使自由文本按字面检索而不被解析为
-// 检索语法。`|` 尤其危险：它会开启 SQL 管道。这里用反斜杠转义 CQL 文档列出的
-// 特殊字符（+ - && || ! ( ) { } [ ] ^ " ~ * ? : \ 以及管道符），空白字符保持原样。
-func clsEscapeTerm(s string) string {
-	var b strings.Builder
-	b.Grow(len(s) * 2)
-	for _, r := range s {
-		switch r {
-		case '\\', '+', '-', '!', '(', ')', '{', '}', '[', ']', '^', '"', '~', '*', '?', ':', '|', '&':
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
 // buildCLSQuery 把 Query 映射为 CQL 检索条件（不含时间范围，时间走 From/To）。
 // CQL 不支持 [a TO b] 区间，数值范围写成 field>=a AND field<=b。
 func buildCLSQuery(q Query) string {
@@ -512,9 +496,10 @@ func buildCLSQuery(q Query) string {
 		parts = append(parts, clsFieldLatencyMS+"<="+strconv.Itoa(q.MaxLatencyMS))
 	}
 	if q.Q != "" {
-		// q 是自由文本，原样拼接会被 CLS 当作 CQL 解析：`|` 会开启 SQL 管道，
-		// 改变返回列甚至切到统计模式。这里转义 CQL 的特殊符号，让整段按字面检索。
-		parts = append(parts, clsEscapeTerm(q.Q))
+		// q 是自由文本：整体加引号（并转义 \ 与 "）成为单个字面短语，
+		// 空白、AND/OR/NOT、< > = 与 `|` 都不再被解析为运算符或 SQL 管道，
+		// 否则 `foo OR id:anything` 会让 AND 链的过滤条件整体失效。
+		parts = append(parts, clsQuote(q.Q))
 	}
 	if len(parts) == 0 {
 		return "*"
@@ -537,11 +522,110 @@ func clsWindow(q Query) (fromMs, toMs int64) {
 	return from.UnixMilli(), to.UnixMilli()
 }
 
-// decodeCLSDoc 把 SearchLog 返回的 LogJson 还原成 esDoc（缺失字段留零值）。
-func decodeCLSDoc(raw string) esDoc {
-	var doc esDoc
-	_ = json.Unmarshal([]byte(raw), &doc)
-	return doc
+// clsDoc 是 CLS LogJson 的字段视图：CLS 的 LogJson 是 string→string 的 JSON 对象，
+// created_at 为十进制 Unix 毫秒，数值与布尔字段也都写成十进制/true-false 字符串。
+// 直接按 esDoc（time.Time / 数值 / bool）解码会整体失败并静默留零值，故显式转换。
+type clsDoc struct {
+	ID              string `json:"id"`
+	CreatedAt       string `json:"created_at"`
+	Method          string `json:"method"`
+	Path            string `json:"path"`
+	Model           string `json:"model"`
+	ProviderModelID string `json:"provider_model_id"`
+	APIKeyHash      string `json:"api_key_hash"`
+	StatusCode      string `json:"status_code"`
+	LatencyMS       string `json:"latency_ms"`
+	TTFTMS          string `json:"ttft_ms"`
+	Stream          string `json:"stream"`
+	RequestBody     string `json:"request_body"`
+	ResponseBody    string `json:"response_body"`
+	RequestHeaders  string `json:"request_headers"`
+	ResponseHeaders string `json:"response_headers"`
+	Error           string `json:"error"`
+	Truncated       string `json:"truncated"`
+}
+
+// decodeCLSDoc 把 SearchLog 返回的 LogJson 还原成 esDoc；解码或字段转换失败时返回错误，
+// 由调用方跳过该条记录，绝不返回「解码失败但字段全零」的伪记录。
+func decodeCLSDoc(raw string) (esDoc, error) {
+	var c clsDoc
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		return esDoc{}, fmt.Errorf("decode cls log json: %w", err)
+	}
+	d := esDoc{
+		ID:              c.ID,
+		Method:          c.Method,
+		Path:            c.Path,
+		Model:           c.Model,
+		APIKeyHash:      c.APIKeyHash,
+		RequestBody:     c.RequestBody,
+		ResponseBody:    c.ResponseBody,
+		RequestHeaders:  c.RequestHeaders,
+		ResponseHeaders: c.ResponseHeaders,
+		Error:           c.Error,
+	}
+	if c.CreatedAt != "" {
+		ms, err := strconv.ParseInt(c.CreatedAt, 10, 64)
+		if err != nil {
+			return esDoc{}, fmt.Errorf("invalid cls created_at %q: %w", c.CreatedAt, err)
+		}
+		d.CreatedAt = time.UnixMilli(ms).UTC()
+	}
+	var err error
+	if d.ProviderModelID, err = clsParseUint("provider_model_id", c.ProviderModelID); err != nil {
+		return esDoc{}, err
+	}
+	if d.StatusCode, err = clsParseInt("status_code", c.StatusCode); err != nil {
+		return esDoc{}, err
+	}
+	if d.LatencyMS, err = clsParseInt("latency_ms", c.LatencyMS); err != nil {
+		return esDoc{}, err
+	}
+	if d.TTFTMS, err = clsParseInt("ttft_ms", c.TTFTMS); err != nil {
+		return esDoc{}, err
+	}
+	if d.Stream, err = clsParseBool("stream", c.Stream); err != nil {
+		return esDoc{}, err
+	}
+	if d.Truncated, err = clsParseBool("truncated", c.Truncated); err != nil {
+		return esDoc{}, err
+	}
+	return d, nil
+}
+
+// clsParseInt / clsParseUint / clsParseBool 把 CLS 字符串字段显式转成强类型；
+// 空串按零值处理（老记录可能缺字段），非法值返回错误。
+func clsParseInt(field, raw string) (int, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid cls %s %q: %w", field, raw, err)
+	}
+	return int(v), nil
+}
+
+func clsParseUint(field, raw string) (uint, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid cls %s %q: %w", field, raw, err)
+	}
+	return uint(v), nil
+}
+
+func clsParseBool(field, raw string) (bool, error) {
+	if raw == "" {
+		return false, nil
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("invalid cls %s %q: %w", field, raw, err)
+	}
+	return v, nil
 }
 
 // Search 先查结果页，再发一次 count(*) 拿总数；count 失败降级为 0。
@@ -579,7 +663,12 @@ func (p *clsPlugin) Search(ctx context.Context, q Query) (Page, error) {
 			}
 			// CLS 返回的是全字段 JSON，无法在服务端裁剪；解码后立刻投影成 Row，
 			// 让四个正文/头字段尽快脱离 scope，符合 Row「列表不回带正文」的契约。
-			out.Rows = append(out.Rows, decodeCLSDoc(*r.LogJson).toRow())
+			doc, err := decodeCLSDoc(*r.LogJson)
+			if err != nil {
+				slog.Warn("skip invalid cls log record", "error", err)
+				continue
+			}
+			out.Rows = append(out.Rows, doc.toRow())
 		}
 	}
 	if total, ok := p.searchCount(ctx, c, condition, fromMs, toMs); ok {
@@ -663,14 +752,17 @@ func (p *clsPlugin) Get(ctx context.Context, id string) (*Entry, error) {
 		if r.LogJson == nil {
 			continue
 		}
-		doc := decodeCLSDoc(*r.LogJson)
-		if doc.ID == "" {
-			doc.ID = id
+		doc, err := decodeCLSDoc(*r.LogJson)
+		if err != nil {
+			slog.Warn("skip invalid cls log record", "error", err)
+			continue
 		}
-		if doc.ID == id {
-			e := doc.toEntry()
-			return &e, nil
+		// 只认记录自身的 id：缺 id 或解码失败的记录不得被伪装成命中。
+		if doc.ID != id {
+			continue
 		}
+		e := doc.toEntry()
+		return &e, nil
 	}
 	return nil, ErrNotFound
 }

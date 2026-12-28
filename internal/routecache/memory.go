@@ -19,6 +19,10 @@ import (
 	"time"
 )
 
+// memoryEntryLimit 是进程内缓存条目数的硬上限：会话 key 由入站请求头决定，基数无界；
+// 超过上限时优先回收过期条目，仍不足则淘汰最早过期的条目。
+const memoryEntryLimit = 16384
+
 // memEntry 是进程内缓存的单个条目：值 + 过期时间。
 type memEntry struct {
 	value     string
@@ -64,10 +68,11 @@ func (m *memoryCache) Get(ctx context.Context, serviceModelID uint, sessionKey s
 func (m *memoryCache) Set(ctx context.Context, serviceModelID uint, sessionKey, candidateKey string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.entries[key(serviceModelID, sessionKey)] = memEntry{
+	now := m.now()
+	m.putLocked(key(serviceModelID, sessionKey), memEntry{
 		value:     candidateKey,
-		expiresAt: m.now().Add(ttl),
-	}
+		expiresAt: now.Add(ttl),
+	}, now)
 }
 
 // GetTurn 返回该会话最近一次的轮次请求 ID；未命中或已过期返回 ("", false)。
@@ -81,10 +86,40 @@ func (m *memoryCache) GetTurn(ctx context.Context, serviceModelID uint, sessionK
 func (m *memoryCache) SetTurn(ctx context.Context, serviceModelID uint, sessionKey, turnRequestID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.entries[turnKey(serviceModelID, sessionKey)] = memEntry{
+	now := m.now()
+	m.putLocked(turnKey(serviceModelID, sessionKey), memEntry{
 		value:     turnRequestID,
-		expiresAt: m.now().Add(ttl),
+		expiresAt: now.Add(ttl),
+	}, now)
+}
+
+// putLocked 写入条目并在超过硬上限时回收空间；调用方必须持有 m.mu。
+func (m *memoryCache) putLocked(k string, v memEntry, now time.Time) {
+	if _, exists := m.entries[k]; exists {
+		m.entries[k] = v
+		return
 	}
+	if len(m.entries) >= memoryEntryLimit {
+		for key, e := range m.entries {
+			if !now.Before(e.expiresAt) {
+				delete(m.entries, key)
+			}
+		}
+	}
+	for len(m.entries) >= memoryEntryLimit {
+		victim, victimExpires, found := "", time.Time{}, false
+		for key, e := range m.entries {
+			if !found || e.expiresAt.Before(victimExpires) ||
+				(e.expiresAt.Equal(victimExpires) && key < victim) {
+				victim, victimExpires, found = key, e.expiresAt, true
+			}
+		}
+		if !found {
+			break
+		}
+		delete(m.entries, victim)
+	}
+	m.entries[k] = v
 }
 
 // Close 无资源需要释放。

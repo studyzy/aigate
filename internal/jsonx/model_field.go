@@ -66,12 +66,16 @@ func rewriteNestedMessageModel(body []byte, name string) []byte {
 	return out
 }
 
-// findTopLevelValueRange 返回顶层 key 的值在 body 中的字节区间 [start, end)。
+// findTopLevelValueRange 返回顶层 key 最后一次出现的值在 body 中的字节区间 [start, end)。
+// encoding/json 与 JSON.parse 解重复键时都取最后一个值，改写必须落在同一处，否则
+// 下游仍看到未改写的旧值，调用方却以为改写成功。
 func findTopLevelValueRange(body []byte, key string) (int, int, bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return 0, 0, false
 	}
+	found := false
+	start, end := 0, 0
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
@@ -88,14 +92,17 @@ func findTopLevelValueRange(body []byte, key string) (int, int, bool) {
 		if name != key {
 			continue
 		}
-		end := int(dec.InputOffset())
-		start := end - len(raw)
-		if start < 0 || end > len(body) {
+		e := int(dec.InputOffset())
+		s := e - len(raw)
+		if s < 0 || e > len(body) {
 			return 0, 0, false
 		}
-		return start, end, true
+		start, end, found = s, e, true
 	}
-	return 0, 0, false
+	if !found {
+		return 0, 0, false
+	}
+	return start, end, true
 }
 
 func replaceJSONStringAt(body []byte, start, end int, name string) ([]byte, bool) {

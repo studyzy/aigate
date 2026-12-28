@@ -15,6 +15,7 @@ package routecache
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -61,6 +62,49 @@ func TestMemorySetRefreshesTTL(t *testing.T) {
 	*now = now.Add(30 * time.Minute)
 	if got, ok := m.Get(ctx, 1, "sess"); !ok || got != "cand2" {
 		t.Fatalf("Get after refresh = (%q, %v), want (\"cand2\", true)", got, ok)
+	}
+}
+
+// 会话 key 由入站请求头决定：无界写入会撑爆进程内缓存，必须有硬上限。
+func TestMemoryCacheBoundedByEntryLimit(t *testing.T) {
+	m, _ := newClockMemory(t)
+	ctx := context.Background()
+	for i := 0; i < memoryEntryLimit+100; i++ {
+		m.Set(ctx, 1, "sess-"+strconv.Itoa(i), "cand")
+	}
+	if got := len(m.entries); got > memoryEntryLimit {
+		t.Fatalf("entries = %d, want <= %d", got, memoryEntryLimit)
+	}
+	if got, ok := m.Get(ctx, 1, "sess-"+strconv.Itoa(memoryEntryLimit+99)); !ok || got != "cand" {
+		t.Fatalf("latest entry = (%q, %v), want (\"cand\", true)", got, ok)
+	}
+}
+
+func TestMemorySetTurnBoundedByEntryLimit(t *testing.T) {
+	m, _ := newClockMemory(t)
+	ctx := context.Background()
+	for i := 0; i < memoryEntryLimit+10; i++ {
+		m.SetTurn(ctx, 1, "sess-"+strconv.Itoa(i), "turn")
+	}
+	if got := len(m.entries); got > memoryEntryLimit {
+		t.Fatalf("entries = %d, want <= %d", got, memoryEntryLimit)
+	}
+}
+
+// 超过上限时先回收过期条目，避免把未过期条目误淘汰。
+func TestMemoryCachePrunesExpiredBeforeEviction(t *testing.T) {
+	m, now := newClockMemory(t)
+	ctx := context.Background()
+	for i := 0; i < memoryEntryLimit; i++ {
+		m.Set(ctx, 1, "sess-"+strconv.Itoa(i), "cand")
+	}
+	*now = now.Add(ttl)
+	m.Set(ctx, 1, "fresh", "cand")
+	if got := len(m.entries); got != 1 {
+		t.Fatalf("entries = %d, want 1 (all expired entries pruned)", got)
+	}
+	if got, ok := m.Get(ctx, 1, "fresh"); !ok || got != "cand" {
+		t.Fatalf("fresh entry = (%q, %v), want (\"cand\", true)", got, ok)
 	}
 }
 

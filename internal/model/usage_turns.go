@@ -89,13 +89,18 @@ func hasUsageTurnOwnershipFilter(f UsageFilter) bool {
 // （同时间按用量 id 升序）。查询先用归属字段筛候选行，再只保留其中恰为所属轮次归属调用的
 // 行：相关子查询按（api_key_id 非零优先，created_at，id）取该轮最早一条。该子查询只看整轮
 // 调用，不套用调用级筛选，两类条件互不干扰。
+//
+// 分两类行求归属，避免用派生轮次键表达式做相关子查询（两侧都不可命中 turn_key 索引）：
+//   - 新行（turn_key 非空）：子查询按 o2.turn_key = o.turn_key 走 turn_key 索引；
+//   - 历史行（turn_key 为空）：回退键 r:<id> 每行唯一，行自身就是归属调用，直接套归属条件。
 func (s *Store) usageTurnOwnerKeys(ctx context.Context, f UsageFilter) *gorm.DB {
 	ownerTurnExpr := s.usageTurnKeyExprFor("o")
 	q := s.db.WithContext(ctx).
 		Table("llm_usage_logs AS o").
 		Select(ownerTurnExpr + " AS round_key").
-		Where("o.id = (SELECT o2.id FROM llm_usage_logs AS o2 WHERE " + s.usageTurnKeyExprFor("o2") + " = " +
-			ownerTurnExpr + " ORDER BY CASE WHEN o2.api_key_id <> 0 THEN 0 ELSE 1 END, o2.created_at ASC, o2.id ASC LIMIT 1)")
+		Where("((o.turn_key <> '' AND o.id = (SELECT o2.id FROM llm_usage_logs AS o2 WHERE o2.turn_key = o.turn_key " +
+			"ORDER BY CASE WHEN o2.api_key_id <> 0 THEN 0 ELSE 1 END, o2.created_at ASC, o2.id ASC LIMIT 1)) " +
+			"OR o.turn_key = '')")
 	if f.UserID > 0 {
 		q = q.Where("o.user_id = ?", f.UserID)
 	}

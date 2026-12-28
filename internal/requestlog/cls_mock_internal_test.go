@@ -55,6 +55,8 @@ type mockCLS struct {
 	searchCalls   int
 	// uploadBodies 记录每次 UploadLog 的 body 字节数。
 	uploadBodies []int
+	// uploadCompressTypes 记录每次 UploadLog 声明的压缩方式（SDK 以 X-CLS-<JSON 字段名> 头传递）。
+	uploadCompressTypes []string
 	// lastSearchQuery 记录最后一次原始日志检索的 QueryString。
 	lastSearchQuery string
 	lastLimit       int64
@@ -120,6 +122,7 @@ func (m *mockCLS) handler(t *testing.T) http.HandlerFunc {
 			m.uploadCalls++
 			body, _ := readAll(r)
 			m.uploadBodies = append(m.uploadBodies, len(body))
+			m.uploadCompressTypes = append(m.uploadCompressTypes, r.Header.Get("X-CLS-CompressType"))
 			if m.failUpload {
 				writeCLSError(w, "FailedOperation.WriteQpsLimit", "write limit")
 				return
@@ -336,6 +339,30 @@ func TestCLSWriteSmallBatchSingleCall(t *testing.T) {
 	}
 }
 
+// TestCLSUploadOmitsCompressTypeWhenConfigured：body 是未压缩的 pbLogGroupList，
+// 即使配置里保留 compress_type，也不能把它声明给服务端（否则服务端解压失败）。
+func TestCLSUploadOmitsCompressTypeWhenConfigured(t *testing.T) {
+	m := &mockCLS{indexExists: true}
+	startMockCLS(t, m)
+	cfg := []byte(`{"region":"ap-guangzhou","topic_id":"t1","secret_id":"id","secret_key":"key","compress_type":"lz4"}`)
+	p := &clsPlugin{}
+	if err := p.Init(context.Background(), cfg); err != nil {
+		t.Fatalf("Init() error: %v", err)
+	}
+	if err := p.Write(context.Background(), []Entry{{ID: "a"}}); err != nil {
+		t.Fatalf("Write() error: %v", err)
+	}
+	if len(m.uploadCompressTypes) != 1 {
+		t.Fatalf("UploadLog calls = %d, want 1", len(m.uploadCompressTypes))
+	}
+	if got := m.uploadCompressTypes[0]; got != "" {
+		t.Errorf("UploadLog X-CLS-CompressType = %q, want 未设置（body 未压缩）", got)
+	}
+	if got := m.uploadBodies[0]; got <= 0 {
+		t.Errorf("UploadLog body 字节数 = %d, want > 0（未压缩的 protobuf）", got)
+	}
+}
+
 func TestCLSWritePropagatesError(t *testing.T) {
 	m := &mockCLS{indexExists: true, failUpload: true}
 	startMockCLS(t, m)
@@ -349,7 +376,8 @@ func TestCLSWritePropagatesError(t *testing.T) {
 }
 
 func TestCLSSearchPaginationAndCount(t *testing.T) {
-	doc := `{"id":"rid","created_at":"2026-12-07T10:00:00Z","model":"gpt-4","provider_model_id":22,"status_code":200}`
+	// CLS LogJson 是 string→string 的对象：created_at 为十进制 Unix 毫秒，数值/布尔也是字符串。
+	doc := `{"id":"rid","created_at":"1796637600000","model":"gpt-4","provider_model_id":"22","status_code":"200","latency_ms":"42","ttft_ms":"7","stream":"true","truncated":"false"}`
 	m := &mockCLS{indexExists: true, searchResults: []string{doc}, searchTotal: 42}
 	startMockCLS(t, m)
 	p := &clsPlugin{}
@@ -372,6 +400,16 @@ func TestCLSSearchPaginationAndCount(t *testing.T) {
 	}
 	if page.Rows[0].ProviderModelID != 22 {
 		t.Errorf("Row.ProviderModelID = %d, want 22", page.Rows[0].ProviderModelID)
+	}
+	if got := page.Rows[0].CreatedAt; !got.Equal(time.UnixMilli(1796637600000).UTC()) {
+		t.Errorf("Row.CreatedAt = %v, want UnixMilli(1796637600000)", got)
+	}
+	if page.Rows[0].StatusCode != 200 || page.Rows[0].LatencyMS != 42 || page.Rows[0].TTFTMS != 7 {
+		t.Errorf("Row numeric fields = (%d, %d, %d), want (200, 42, 7)",
+			page.Rows[0].StatusCode, page.Rows[0].LatencyMS, page.Rows[0].TTFTMS)
+	}
+	if !page.Rows[0].Stream || page.Rows[0].Truncated {
+		t.Errorf("Row bool fields = (%v, %v), want (true, false)", page.Rows[0].Stream, page.Rows[0].Truncated)
 	}
 	if m.lastLimit != 20 || m.lastOffset != 40 {
 		t.Errorf("Limit/Offset = %d/%d, want 20/40", m.lastLimit, m.lastOffset)

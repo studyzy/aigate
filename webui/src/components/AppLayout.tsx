@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -222,7 +222,7 @@ function NotificationBell() {
       {unread > 0 ? (
         <span
           data-testid="notification-badge"
-          className="absolute right-0 top-0 min-w-[16px] rounded-full bg-red-600 px-1 text-center text-[10px] font-semibold leading-4 text-white"
+          className="absolute right-0 top-0 min-w-[16px] rounded-full bg-red-600 px-1 text-center text-[10px] font-semibold leading-4 text-[rgb(var(--c-on-accent))]"
         >
           {unread > 99 ? "99+" : unread}
         </span>
@@ -232,6 +232,7 @@ function NotificationBell() {
 }
 export function AppLayout() {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   const { pathname } = useLocation();
   useDocumentTitle();
   const navigate = useNavigate();
@@ -255,6 +256,8 @@ export function AppLayout() {
     }
     clearToken();
     clearCSRFToken();
+    // 登出后立刻丢弃当前身份的全部查询缓存，避免下一个登录者看到旧数据。
+    queryClient.clear();
     navigate("/login", { replace: true });
   }
 
@@ -308,7 +311,7 @@ export function AppLayout() {
           </aside>
           <div
             aria-hidden="true"
-            className="flex-1 bg-scrim/35 backdrop-blur-[2px]"
+            className="flex-1 bg-scrim/35 backdrop-blur-[2px] dark:bg-scrim/60"
             onClick={closeMobile}
           />
         </div>
@@ -358,7 +361,7 @@ export function AppLayout() {
         </header>
         <main className="min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1680px] p-4 sm:p-6 lg:p-8">
-            <ErrorBoundary>
+            <ErrorBoundary resetKey={pathname}>
               <Outlet />
             </ErrorBoundary>
           </div>

@@ -115,11 +115,13 @@ func (s *Service) deliver(notificationID uint) {
 		return
 	}
 	u, err := s.store.GetUserByID(ctx, n.UserID)
-	if err != nil || !u.Enabled {
-		if err != nil {
-			slog.Warn("load notification recipient failed",
-				"notification_id", n.ID, "user_id", n.UserID, "error", err)
-		}
+	if err != nil {
+		// 临时存储故障不等同于「收件人不存在/已禁用」：记日志并保持 pending，留待后续重查。
+		slog.Warn("load notification recipient failed, leaving pending",
+			"notification_id", n.ID, "user_id", n.UserID, "error", err)
+		return
+	}
+	if !u.Enabled {
 		s.markSkipped(n.ID, skipRecipientUnavailable)
 		return
 	}
@@ -129,11 +131,13 @@ func (s *Service) deliver(notificationID uint) {
 		return
 	}
 	cfg, err := s.store.GetSMTPSettings(ctx)
-	if err != nil || !SMTPConfigured(cfg) {
-		if err != nil {
-			slog.Warn("load smtp settings for notification failed",
-				"notification_id", n.ID, "error", err)
-		}
+	if err != nil {
+		// 读取/解密失败不等同于「未配置」：记日志并保持 pending，避免永久丢弃可重试的通知。
+		slog.Warn("load smtp settings for notification failed, leaving pending",
+			"notification_id", n.ID, "error", err)
+		return
+	}
+	if !SMTPConfigured(cfg) {
 		s.markSkipped(n.ID, skipSMTPNotConfigured)
 		return
 	}

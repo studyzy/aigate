@@ -29,8 +29,12 @@
 **trace id 与请求 id**。网关生成 16 随机字节（32 位 hex）的请求 id，写入响应头
 `X-AIGate-Request-Id`；未指定客户端 trace id 时 Langfuse 的 trace id 就是该请求 id，可直接与
 [请求日志](request-log.zh-CN.md)的行 `id` 对账。客户端可用 `X-Langfuse-Trace-Id`
-（取值须匹配 `^[a-zA-Z0-9_-]{1,64}$`，否则忽略）与 `X-Langfuse-Session-Id`（截断到 200 字节）
-把跨系统、多轮请求关联到同一 trace / session。**风险提示**：客户端一旦指定 trace id，trace id
+（取值须匹配 `^[a-zA-Z0-9_-]{1,64}$`，否则忽略）把跨系统请求关联到同一 trace。`session.id` /
+`sessionId` 走共享的会话来源链（首个非空候选生效；候选先去首尾空白且须不超过 128 字节，首个非空候选
+超长时直接得到空会话而不继续回退）：`X-AIGate-Session-Id` → 请求体 `metadata.session_id` →
+`X-Conversation-ID` → `x-deepseek-harness-session-id` → `session-id` → `session_id` →
+`x-client-request-id` → `x-session-id` → 请求体 `prompt_cache_key` → `X-Langfuse-Session-Id`
+（最后兜底）。这让 Langfuse 会话与记忆会话保持同一口径。**风险提示**：客户端一旦指定 trace id，trace id
 就**不再等于**请求 id；短 id 或重复 id 会把多条不同请求合并进 Langfuse 的同一条 trace。
 网关请求 id 始终保留在事件 `metadata` 的 `request_id` 字段，需要按请求对账请用该字段。
 
@@ -87,7 +91,8 @@
 2. 自建实例把 `host` 设为自己的 base URL，后缀由实现名决定：`langfuse` →
    `/api/public/ingestion`，`langfuse_otel` → `/api/public/otel/v1/traces`；该地址来自运维
    配置而非请求输入，出站使用独立 `http.Client`（受 `timeout` 约束），不经过 SSRF 拨号器。
-3. 需要区分环境时设 `environment`；需要把多轮请求聚合时由客户端传 `X-Langfuse-Session-Id`。
+3. 需要区分环境时设 `environment`；需要把多轮请求聚合时由客户端传上链任一受支持的会话标识
+   （`X-Langfuse-Session-Id` 为最后兜底）。
 4. 凭据文件示例（权限 0600），自建实例内容如下：
 
 ```json
@@ -129,7 +134,7 @@ aigate -callback=langfuse -callback-config-file=/etc/aigate/callback.json
 | `timestamp` | 请求开始时刻（RFC3339Nano UTC） |
 | `input` / `output` | 请求体 / 重建后的响应体；`log_content=false` 时为 `redacted-by-aigate` |
 | `userId` | 请求体 `user`，Anthropic 入口取 `metadata.user_id`；都没有则用网关用户 ID |
-| `sessionId` | `X-Langfuse-Session-Id`（空则省略） |
+| `sessionId` | 共享会话来源链（`X-Langfuse-Session-Id` 为最后兜底；空则省略） |
 | `tags` | `["aigate"]` |
 | `environment` | 配置值（空则省略） |
 | `metadata` | `request_id`、`api_key_id`、`user_id`、`group_id`、`path`、`status_code`、`billing_status_code`、`latency_ms`、`stream`、`attempts`、`truncated`、`model_requested`、`provider`（仅 ID 类字段、`billing_status_code` 及 `model_requested` / `provider` 零值/空值省略；`path`、`status_code`、`latency_ms`、`stream`、`attempts`、`truncated` 恒定上报） |
@@ -184,7 +189,7 @@ Basic auth（`public_key` / `secret_key`）、`Content-Type: application/json`�
 | `langfuse.observation.completion_start_time` | 响应首字节时刻（RFC3339Nano UTC），有值才发 |
 | `langfuse.trace.name` / `langfuse.trace.tags` | `aigate-chat` / `aigate-messages` / `aigate-responses`；`["aigate"]`（JSON 字符串） |
 | `langfuse.environment` | 配置值（空则省略） |
-| `user.id` / `session.id` | 同旧实现 `userId` / `sessionId` 口径：请求体 `user` / Anthropic `metadata.user_id`，否则网关用户 ID；`X-Langfuse-Session-Id`；空值省略 |
+| `user.id` / `session.id` | 同旧实现 `userId` / `sessionId` 口径：请求体 `user` / Anthropic `metadata.user_id`，否则网关用户 ID；会话取共享会话来源链（`X-Langfuse-Session-Id` 为最后兜底）；空值省略 |
 | `gen_ai.usage.input_tokens` / `gen_ai.usage.output_tokens` | 有 usage 时与 `langfuse.observation.usage_details` 的 `input` / `output` 同值（整数）；无 usage 时这三个 usage 属性都不发 |
 | `langfuse.observation.metadata` | 字段与省略规则同上文 `metadata` 行（含网关 `request_id`）的 JSON 字符串 |
 
@@ -192,7 +197,7 @@ Basic auth（`public_key` / `secret_key`）、`Content-Type: application/json`�
 客户端自定义 `X-Langfuse-Trace-Id` 且不是 32 位 hex、或为全零 32 位 hex 时，经 **sha256 派生**
 （取前 16 字节的 hex）作为 `traceId`，此时 `traceId` 既不等于客户端传入值，也不等于网关请求 id。网关
 `request_id` 始终在 `langfuse.observation.metadata` 里，按请求对账请用该字段；`session.id`
-仍取 `X-Langfuse-Session-Id`。
+取共享会话来源链（`X-Langfuse-Session-Id` 为最后兜底）。
 
 凭据文件与启用命令示例（占位值，权限 0600），与上面的片段同风格：
 
@@ -230,9 +235,9 @@ aigate -callback=langfuse_otel -callback-config-file=/etc/aigate/callback.json
   未被任何护栏规则命中的 PII 在 `log_content=true` 时仍按原文外发，`log_content=false` 时全部
   内容替换为 `redacted-by-aigate`。
 - **脱敏边界明确**：`log_content=false` 时 `user.id`（请求体 `user` / Anthropic
-  `metadata.user_id`）、`session.id`（`X-Langfuse-Session-Id` 头）与 `model.parameters`
+  `metadata.user_id`）、`session.id`（共享会话来源链）与 `model.parameters`
   （`langfuse.observation.model.parameters`）里的 `stop` / `stop_sequences` 仍按原样上报；
-  这些值都由客户端可控，`user.id` / `session.id` 各截断到 200 字节。
+  这些值都由客户端可控，`user.id` 截断到 200 字节，`session.id` 候选超过 128 字节时直接丢弃（为空）。
 - **半截流也标 ERROR**：客户端可见状态码为 200 但记账点为 4xx/5xx（已输出部分 SSE 后上游中断）
   的请求也标 `ERROR`，`metadata.billing_status_code` 记录记账状态，`metadata.status_code` 仍是
   客户端可见状态。

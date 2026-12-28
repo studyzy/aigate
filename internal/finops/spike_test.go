@@ -15,6 +15,8 @@ package finops
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -454,5 +456,81 @@ func TestSpikeGroupSubtreeAndBusinessTimezone(t *testing.T) {
 	}
 	if len(states) != 0 {
 		t.Fatalf("states after cleanup = %+v, want empty", states)
+	}
+}
+
+// failingNotifier 让通知出口始终失败，用于钉死「恢复事件尽力投递、状态行仍删除」的契约。
+type failingNotifier struct{}
+
+func (failingNotifier) NotifyAlert(context.Context, string, map[string]any) error {
+	return errors.New("notification unavailable")
+}
+
+func TestCleanupSpikeStateDeletesAfterBestEffortResolved(t *testing.T) {
+	store := newFinopsStore(t)
+	h := newFinopsEvaluator(t, store)
+	h.evaluator.SetNotifier(failingNotifier{})
+	ctx := context.Background()
+	key := spikeAlertKey(model.FinOpsScopeProject, 42)
+	day := model.LocalDate(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC))
+	payload := spikePayload(spikePayloadInput{
+		AlertKey: key, ScopeType: model.FinOpsScopeProject, ScopeID: 42,
+		ScopeName: "gone", Currency: "CNY", MetricDate: day.Format("2006-01-02"),
+		WindowStart: day, WindowEnd: day.AddDate(0, 0, 1), TriggeredAt: day,
+		TargetNanos: 2_000_000_001, BaseSumNanos: 7_000_000_000, Multiplier: 2, MinAmount: 1,
+	})
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	if _, err := store.InsertFinOpsAlertState(ctx, &model.FinOpsAlertState{
+		AlertKey: key, AlertType: model.FinOpsAlertTypeSpike,
+		ScopeType: model.FinOpsScopeProject, ScopeID: 42,
+		State: model.FinOpsStateActive, MetricDate: &day,
+		TriggeredAt: day, TriggerPayload: string(encoded),
+	}); err != nil {
+		t.Fatalf("insert state: %v", err)
+	}
+
+	h.evaluator.cleanupSpikeState(ctx, model.FinOpsAlertState{
+		AlertKey: key, State: model.FinOpsStateActive, TriggerPayload: string(encoded),
+	}, time.Date(2026, 12, 27, 0, 5, 0, 0, time.UTC))
+
+	if got := h.events.count(event.TypeAlertResolved); got != 1 {
+		t.Fatalf("resolved events = %d, want 1 (emitAlert runs before notify)", got)
+	}
+	state, err := store.GetFinOpsAlertState(ctx, key)
+	if err != nil {
+		t.Fatalf("get state: %v", err)
+	}
+	if state != nil {
+		t.Fatalf("state = %+v, want deleted even when notification failed", state)
+	}
+}
+
+// 日期标签可以由 DB 驱动以本地时区读回；比较必须按标签自身的年月日，不能先转 UTC。
+func TestSpikeDateKeyUsesDateLabelWallDate(t *testing.T) {
+	prev := model.BusinessLocation()
+	model.SetLocation(time.UTC)
+	t.Cleanup(func() { model.SetLocation(prev) })
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+	utcLabel := model.LocalDate(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC))
+	localLabel := time.Date(2026, 12, 26, 0, 0, 0, 0, shanghai)
+	if got := spikeDateKey(utcLabel); got != "2026-12-26" {
+		t.Fatalf("spikeDateKey(UTC label) = %q, want 2026-12-26", got)
+	}
+	if !sameSpikeDate(utcLabel, localLabel) {
+		t.Fatal("UTC-labelled and local-labelled date of the same day must compare equal")
+	}
+	next := model.LocalDate(time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC))
+	if !spikeDateBefore(utcLabel, next) || spikeDateKey(next) != "2026-12-27" {
+		t.Fatalf("date ordering wrong: %q vs %q", spikeDateKey(utcLabel), spikeDateKey(next))
+	}
+	// 目标日标签与载荷里的 metric_date 必须一致，才不会出现同日重复触发。
+	if got := utcLabel.Format("2006-01-02"); got != spikeDateKey(utcLabel) {
+		t.Fatalf("metric_date %q != spikeDateKey %q", got, spikeDateKey(utcLabel))
 	}
 }

@@ -17,10 +17,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"aigate/internal/guardrail"
 	"aigate/internal/model"
 )
 
@@ -308,4 +310,179 @@ func TestPrepareResponsesTokens_OnlyHandlesResponsesShape(t *testing.T) {
 			t.Fatalf("this step must not inject chat max_tokens, got %v", body)
 		}
 	})
+}
+
+func TestNormalizeResponsesOutputFields(t *testing.T) {
+	tests := []struct {
+		name string
+		body map[string]any
+		want any
+	}{
+		{
+			name: "no client output limit leaves field absent",
+			body: map[string]any{"model": "m", "input": "hi"},
+			want: nil,
+		},
+		{
+			name: "max_tokens alias converts to max_output_tokens",
+			body: map[string]any{"max_tokens": float64(32)},
+			want: float64(32),
+		},
+		{
+			name: "max_completion_tokens alias wins over max_tokens after max_output_tokens",
+			body: map[string]any{"max_tokens": float64(32), "max_completion_tokens": float64(64)},
+			want: float64(64),
+		},
+		{
+			name: "valid max_output_tokens keeps priority",
+			body: map[string]any{
+				"max_output_tokens":     float64(128),
+				"max_completion_tokens": float64(64),
+				"max_tokens":            float64(32),
+			},
+			want: float64(128),
+		},
+		{
+			name: "null max_output_tokens is dropped so strict upstreams do not 400",
+			body: map[string]any{"max_output_tokens": nil},
+			want: nil,
+		},
+		{
+			name: "non-numeric max_output_tokens is dropped",
+			body: map[string]any{"max_output_tokens": "9000"},
+			want: nil,
+		},
+		{
+			name: "non-positive max_output_tokens is dropped",
+			body: map[string]any{"max_output_tokens": float64(-1)},
+			want: nil,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			normalizeResponsesOutputFields(tc.body)
+			if _, ok := tc.body["max_tokens"]; ok {
+				t.Fatalf("max_tokens must be removed: %v", tc.body)
+			}
+			if _, ok := tc.body["max_completion_tokens"]; ok {
+				t.Fatalf("max_completion_tokens must be removed: %v", tc.body)
+			}
+			got, ok := tc.body["max_output_tokens"]
+			if tc.want == nil {
+				if ok {
+					t.Fatalf("max_output_tokens = %v, want absent", got)
+				}
+				return
+			}
+			if !ok || got != tc.want {
+				t.Fatalf("max_output_tokens = %v (present=%v), want %v", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+// TestBuildResponsesPassthroughBody_StripsConsumedControls：网关自有控制字段已在
+// prepareResponsesState 消费，直通上游不应再收到它们（会重复应用历史 / 改异步执行），
+// 但原始 reqBody 必须保留原值供回显 metadata 使用。
+func TestBuildResponsesPassthroughBody_StripsConsumedControls(t *testing.T) {
+	reqBody := map[string]any{
+		"model":                 "client-model",
+		"input":                 "hi",
+		"store":                 true,
+		"previous_response_id":  "resp_parent",
+		"conversation":          "conv_client",
+		"background":            true,
+		"max_tokens":            float64(99),
+		"max_completion_tokens": float64(99),
+	}
+	out := buildResponsesPassthroughBody(reqBody, "upstream-id")
+	for _, key := range []string{"previous_response_id", "conversation", "background", "max_tokens", "max_completion_tokens"} {
+		if _, exists := out[key]; exists {
+			t.Fatalf("upstream body still carries consumed field %q: %v", key, out)
+		}
+	}
+	if out["model"] != "upstream-id" || out["store"] != false || out["input"] != "hi" {
+		t.Fatalf("upstream body = %v, want model/store/input rewritten", out)
+	}
+	// 回显侧仍从原始 body 取 previous_response_id。
+	meta := newResponsesMeta(reqBody, "resp_gateway", "client-model", true)
+	if meta.PreviousResponseID != "resp_parent" {
+		t.Fatalf("echo previous_response_id = %v, want resp_parent", meta.PreviousResponseID)
+	}
+}
+
+// TestResponsesPassthroughStream_FailDiscardsPartialFrame：中断时不能回写 pending 里的
+// 半截帧，必须补出唯一的 response.failed 终态，且不得留下可落库的终态快照。
+func TestResponsesPassthroughStream_FailDiscardsPartialFrame(t *testing.T) {
+	s, rec := newPassthroughStream("resp_gateway")
+	s.meta.Store = true
+	_, _ = s.Write([]byte("event: response.output_text.delta\n" +
+		"data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"delta\":\"half\"}\n\n" +
+		"event: response.completed\ndata: {\"type\":\"response.compl"))
+	s.fail("upstream stream read error")
+
+	out := rec.Body.String()
+	if strings.Contains(out, "response.compl") {
+		t.Fatalf("fail() must discard the partial frame, got:\n%s", out)
+	}
+	if !strings.Contains(out, "event: response.failed\n") {
+		t.Fatalf("fail() must emit a failure terminal, got:\n%s", out)
+	}
+	if !strings.Contains(out, `"status":"failed"`) || !strings.Contains(out, `"id":"resp_gateway"`) {
+		t.Fatalf("failure terminal is not normalized, got:\n%s", out)
+	}
+	if s.terminal != nil {
+		t.Fatalf("synthesized failure must not become a stored terminal: %v", s.terminal)
+	}
+	if !s.finished() {
+		t.Fatal("fail() must mark the stream finished")
+	}
+}
+
+// SetResponsesPassthroughTrailingWriteErrorForTest 让直通 SSE 写出器在「终态已写出」的
+// 同一批尾部字节上返回写错误（模拟客户端收到终态后立即断开），供外部黑盒用例使用。
+// 大写符号来自本包 _test.go，可被 package proxy_test 的外部用例复用（同 guardrail_sink_internal_test.go）。
+func SetResponsesPassthroughTrailingWriteErrorForTest(t *testing.T) {
+	t.Helper()
+	prev := passthroughStreamWrite
+	passthroughStreamWrite = func(s *responsesPassthroughStream, p []byte) (int, error) {
+		n, err := s.Write(p)
+		if s.finished() {
+			return n, errors.New("client closed after terminal event")
+		}
+		return n, err
+	}
+	t.Cleanup(func() { passthroughStreamWrite = prev })
+}
+
+// TestFailResponsesPassthroughStream_BufferModeKeepsClientStatus：护栏 sink 处于
+// stream-buffer 模式时，Abort 会复位 statusCode/wroteHeader；必须先由 sink.fail 写出
+// 失败终态（按 200 下发头部），再把 statusCode 改成 502 供推迟记账使用。
+// 若在写终态前就置 502，客户端会收到「HTTP 502 + response.failed」，与无护栏路径不对称。
+func TestFailResponsesPassthroughStream_BufferModeKeepsClientStatus(t *testing.T) {
+	rec := httptest.NewRecorder()
+	gs := newGuardrailSink(rec, nil, guardrail.Meta{Route: responsesRoute, Stream: true})
+	gs.setStreamMode(guardrail.StreamModeBuffer)
+	gs.WriteHeader(http.StatusOK) // buffer 模式只记待发状态码，不下发头部
+
+	s, _ := newPassthroughStream("resp_gateway")
+	s.w, s.flusher = gs, gs
+	_, _ = s.Write([]byte("event: response.output_text.delta\n" +
+		"data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"delta\":\"half\"}\n\n"))
+	s.pending = []byte("event: response.completed\ndata: {\"type\":\"response.compl")
+
+	failResponsesPassthroughStream(gs, s, errors.New("upstream read error"))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("client status = %d, want 200 SSE stream (buffered mode must not leak 502)", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "event: response.failed\n") {
+		t.Fatalf("client must see the synthesized failure terminal, got:\n%s", rec.Body.String())
+	}
+	if gs.statusOr() != http.StatusBadGateway {
+		t.Fatalf("accounting status = %d, want 502", gs.statusOr())
+	}
+	if s.pending != nil || s.terminal != nil {
+		t.Fatalf("partial frame must be discarded and no terminal snapshot kept: pending=%q terminal=%v", s.pending, s.terminal)
+	}
 }

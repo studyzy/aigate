@@ -450,8 +450,8 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 				existing, rpm, tpm, req.ModelRPMLimit != nil, req.ModelTPMLimit != nil,
 			)
 		}
-		// 绑定、MCP 授权与限流行各自单事务，最后更新标量字段。
-		// 每次写入成功后立即落一次审计（后一次覆盖前一次），中途失败时此前已生效的写入仍有记录。
+		// 绑定、MCP 授权、Agent 授权、限流行与标量字段在同一事务内提交：
+		// 任一步失败都不留下半更新的密钥；审计按最终状态只记一次。
 		changes := make([]auditChange, 0, 4)
 		var bindingIDs []uint
 		if req.Bindings != nil {
@@ -491,66 +491,65 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 				beforeAgentGrants = rows
 			}
 		}
-		if req.Bindings != nil {
-			if err := store.ReplaceKeyServiceModels(
-				r.Context(), id, bindingIDs,
-			); err != nil {
-				writeMutationError(w, err)
-				return
+		var key *model.APIKey
+		var updateErr error
+		err = store.WithTx(r.Context(), func(tx *model.Store) error {
+			if req.Bindings != nil {
+				if err := tx.ReplaceKeyServiceModels(r.Context(), id, bindingIDs); err != nil {
+					return err
+				}
+				afterBindings := bindingIDs
+				if !reflect.DeepEqual(beforeBindings, afterBindings) {
+					changes = append(changes, auditChange{
+						Field: "bindings", Before: beforeBindings, After: afterBindings,
+					})
+				}
 			}
-			afterBindings := bindingIDs
-			if !reflect.DeepEqual(beforeBindings, afterBindings) {
-				changes = append(changes, auditChange{
-					Field: "bindings", Before: beforeBindings, After: afterBindings,
-				})
+			if req.MCPServers != nil {
+				if err := tx.ReplaceKeyMCPServers(r.Context(), id, grants); err != nil {
+					return err
+				}
+				beforeGrantsAudit := keyMCPGrantAuditRows(beforeGrants)
+				afterGrantsAudit := keyMCPGrantAuditRows(grants)
+				if !reflect.DeepEqual(beforeGrantsAudit, afterGrantsAudit) {
+					changes = append(changes, auditChange{
+						Field: "mcp_servers", Before: beforeGrantsAudit, After: afterGrantsAudit,
+					})
+				}
 			}
-			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
+			if req.Agents != nil {
+				if err := tx.ReplaceKeyAgents(r.Context(), id, agentGrants); err != nil {
+					return err
+				}
+				beforeAgentsAudit := keyAgentAuditRows(beforeAgentGrants)
+				afterAgentsAudit := keyAgentAuditRows(agentGrants)
+				if !reflect.DeepEqual(beforeAgentsAudit, afterAgentsAudit) {
+					changes = append(changes, auditChange{
+						Field: "agents", Before: beforeAgentsAudit, After: afterAgentsAudit,
+					})
+				}
+			}
+			if rateLimitsProvided {
+				if err := tx.ReplaceAPIKeyModelRateLimits(r.Context(), id, rateLimitRows); err != nil {
+					return err
+				}
+				beforeAudit := modelRateLimitAuditRows(beforeRateLimits)
+				afterAudit := modelRateLimitAuditRows(rateLimitRows)
+				if !reflect.DeepEqual(beforeAudit, afterAudit) {
+					changes = append(changes, auditChange{
+						Field: "model_rate_limits", Before: beforeAudit, After: afterAudit,
+					})
+				}
+			}
+			key, updateErr = tx.UpdateAPIKey(r.Context(), id, fields)
+			return updateErr
+		})
+		if updateErr != nil {
+			writeLookupError(w, updateErr, "key")
+			return
 		}
-		if req.MCPServers != nil {
-			if err := store.ReplaceKeyMCPServers(r.Context(), id, grants); err != nil {
-				writeMutationError(w, err)
-				return
-			}
-			beforeGrantsAudit := keyMCPGrantAuditRows(beforeGrants)
-			afterGrantsAudit := keyMCPGrantAuditRows(grants)
-			if !reflect.DeepEqual(beforeGrantsAudit, afterGrantsAudit) {
-				changes = append(changes, auditChange{
-					Field: "mcp_servers", Before: beforeGrantsAudit, After: afterGrantsAudit,
-				})
-			}
-			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
-		}
-		if req.Agents != nil {
-			if err := store.ReplaceKeyAgents(r.Context(), id, agentGrants); err != nil {
-				writeMutationError(w, err)
-				return
-			}
-			beforeAgentsAudit := keyAgentAuditRows(beforeAgentGrants)
-			afterAgentsAudit := keyAgentAuditRows(agentGrants)
-			if !reflect.DeepEqual(beforeAgentsAudit, afterAgentsAudit) {
-				changes = append(changes, auditChange{
-					Field: "agents", Before: beforeAgentsAudit, After: afterAgentsAudit,
-				})
-			}
-			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
-		}
-		if rateLimitsProvided {
-			if err := store.ReplaceAPIKeyModelRateLimits(r.Context(), id, rateLimitRows); err != nil {
-				writeMutationError(w, err)
-				return
-			}
-			beforeAudit := modelRateLimitAuditRows(beforeRateLimits)
-			afterAudit := modelRateLimitAuditRows(rateLimitRows)
-			if !reflect.DeepEqual(beforeAudit, afterAudit) {
-				changes = append(changes, auditChange{
-					Field: "model_rate_limits", Before: beforeAudit, After: afterAudit,
-				})
-			}
-			setAudit(r, auditActionUpdate, auditResourceAPIKey, id, before.Name, changes...)
-		}
-		key, err := store.UpdateAPIKey(r.Context(), id, fields)
 		if err != nil {
-			writeLookupError(w, err, "key")
+			writeMutationError(w, err)
 			return
 		}
 		changes = append(changes, keyScalarAuditChanges(before, fields)...)

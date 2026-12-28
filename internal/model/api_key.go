@@ -295,6 +295,9 @@ func (s *Store) DeleteAPIKey(ctx context.Context, id uint) error {
 		if err := tx.Where("api_key_id = ?", id).Delete(&APIKeyAgent{}).Error; err != nil {
 			return fmt.Errorf("delete key agent grants: %w", err)
 		}
+		if err := tx.Where("api_key_id = ?", id).Delete(&MemoryBinding{}).Error; err != nil {
+			return fmt.Errorf("delete key memory bindings: %w", err)
+		}
 		if err := tx.Delete(&APIKey{}, id).Error; err != nil {
 			return fmt.Errorf("delete api key: %w", err)
 		}
@@ -308,9 +311,14 @@ func (s *Store) RotateAPIKey(ctx context.Context, id uint) (plain, displayPrefix
 	if err != nil {
 		return "", "", err
 	}
-	if err := s.db.WithContext(ctx).Model(&APIKey{}).Where("id = ?", id).
-		Updates(map[string]any{"proxy_token_hash": hash, "proxy_token_prefix": display}).Error; err != nil {
-		return "", "", fmt.Errorf("rotate api key: %w", err)
+	res := s.db.WithContext(ctx).Model(&APIKey{}).Where("id = ?", id).
+		Updates(map[string]any{"proxy_token_hash": hash, "proxy_token_prefix": display})
+	if res.Error != nil {
+		return "", "", fmt.Errorf("rotate api key: %w", res.Error)
+	}
+	// 密钥在查询与轮换之间被删除（或传入不存在的 ID）时不能返回一把立即可用的明文 token。
+	if res.RowsAffected == 0 {
+		return "", "", fmt.Errorf("rotate api key: %w", gorm.ErrRecordNotFound)
 	}
 	return plain, display, nil
 }

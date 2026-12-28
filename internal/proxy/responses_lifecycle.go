@@ -26,6 +26,7 @@ package proxy
 //  3. 行状态由后台任务与保留期清理并发改写，因此状态判断一律在读到的行上做，写回用条件更新。
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -46,6 +47,14 @@ const (
 
 // responsesDeletedObject 是删除响应的 object 取值（OpenAI 口径）。
 const responsesDeletedObject = "response.deleted"
+
+// deleteResponseStateIfStatus 是单条条件删除的间接引用（测试缝）：白盒用例靠它注入
+// 「首次删除命中 0 行、重试命中 1 行」的竞态；生产路径恒走存储层同一条条件 SQL。
+var deleteResponseStateIfStatus = func(
+	store *model.Store, ctx context.Context, id string, statuses ...string,
+) (int64, error) {
+	return store.DeleteResponseStateIfStatus(ctx, id, statuses...)
+}
 
 // handleGetResponse 处理 GET /v1/responses/{id}。
 func (h *Handler) handleGetResponse(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +104,7 @@ func (h *Handler) handleDeleteResponse(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	deleted, err := h.store.DeleteResponseStateIfStatus(r.Context(), row.ID, terminalResponseStatuses...)
+	deleted, err := deleteResponseStateIfStatus(h.store, r.Context(), row.ID, terminalResponseStatuses...)
 	if err != nil {
 		slog.Error("delete response state failed", "error", err, "response_id", row.ID)
 		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
@@ -116,9 +125,20 @@ func (h *Handler) handleDeleteResponse(w http.ResponseWriter, r *http.Request) {
 			writeResponsesError(w, http.StatusBadRequest, msgResponsesDeleteInFlight)
 			return
 		}
-		// 状态已是终态却删不掉：只可能是并发删除抢先一步，按「已不存在」处理。
-		writeResponsesError(w, http.StatusNotFound, msgResponsesNotFound)
-		return
+		// 重新读到终态却删不掉：DELETE 命中 0 行也可能发生在「首次读行时仍在途」，
+		// 后台任务在这两次读之间把行推到终态——此时归属行仍在，不能报 404 让客户端
+		// 以为已删除。用同一条条件删除有界再试一次：命中即按正常 200 返回，
+		// 仍未命中才是并发删除抢先，按「已不存在」处理。
+		retried, err := deleteResponseStateIfStatus(h.store, r.Context(), row.ID, terminalResponseStatuses...)
+		if err != nil {
+			slog.Error("retry delete response state failed", "error", err, "response_id", row.ID)
+			writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
+			return
+		}
+		if retried == 0 {
+			writeResponsesError(w, http.StatusNotFound, msgResponsesNotFound)
+			return
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"id":      row.ID,

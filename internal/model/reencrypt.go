@@ -88,6 +88,7 @@ func ReencryptSecrets(ctx context.Context, store *Store) (migrated, skipped, fai
 
 // reencryptColumn 对单表（table）的单列（column）执行「明文 → 密文」就地迁移：
 // 逐行加密，空串/已加密行计入 skipped，单行失败计入 failed 并记告警、不中断；
+// 条件更新（id + 原值）不匹配说明扫描后被并发改写，计入 skipped 不覆盖新值。
 // 仅扫描失败时返回 err。idOf/valueOf 提取行 ID 与被加密列。
 func reencryptColumn[T any, ID comparable](
 	ctx context.Context,
@@ -112,11 +113,16 @@ func reencryptColumn[T any, ID comparable](
 			skipped++
 			continue
 		}
-		updateErr := store.db.WithContext(ctx).Model(new(T)).
-			Where("id = ?", idOf(row)).Update(column, sealed).Error
+		updated, updateErr := updateSecretIfUnchanged(ctx, store, table, column,
+			idOf(row), valueOf(row), sealed)
 		if updateErr != nil {
 			failed++
 			slog.Warn("encryption migration failed", "table", table, "id", idOf(row), "error", updateErr)
+			continue
+		}
+		if !updated {
+			// 该行在扫描后被并发改写：不覆盖新值，跳过本次。
+			skipped++
 			continue
 		}
 		migrated++

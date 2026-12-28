@@ -37,9 +37,11 @@ export function SettingsPage() {
   const [testEmailTo, setTestEmailTo] = useState("");
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
+  // 只在首次拿到数据时回填表单，避免后台重新拉取（窗口聚焦、保存后失效重取）覆盖未保存的编辑；
+  // 取消按钮会从 query.data 显式还原，保存成功则由 mutation 回写响应。
   useEffect(() => {
-    if (query.data) setForm(query.data);
-  }, [query.data]);
+    if (query.data && form === null) setForm(query.data);
+  }, [query.data, form]);
 
   // 保存规则后同时失效观察列表查询，让实时分类结果随新规则刷新。
   const save = useApiMutation([["settings"], ["agent-ua-samples"]], (next: SettingsUpdatePayload) =>

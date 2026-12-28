@@ -193,11 +193,13 @@ func isHeaderSecret(it model.SecretItem) bool {
 	}
 }
 
-// sameUpstreamHost 按 host+port 判同源（忽略 scheme），与 provider.sameHost 一致。
+// sameUpstreamHost 按 scheme + host+port 判同源：HTTPS 上游重定向到同名 http:// 属于
+// 协议降级，此时不得重新注入 Authorization / 凭据头，否则密钥会明文出网。
 func sameUpstreamHost(reqURL *url.URL, rawServerURL string) bool {
 	base, err := url.Parse(rawServerURL)
 	if err != nil || base.Host == "" || reqURL == nil {
 		return false
 	}
-	return strings.EqualFold(base.Host, reqURL.Host)
+	return strings.EqualFold(base.Scheme, reqURL.Scheme) &&
+		strings.EqualFold(base.Host, reqURL.Host)
 }

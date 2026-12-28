@@ -114,11 +114,12 @@ func (e *LLMUsageLog) SetCountTowardQuota(v bool) {
 	e.CountTowardQuota = &v
 }
 
-// DailyUsageSummary 按（日期，用户，密钥，上游模型，下游模型）聚合的日用量，
+// DailyUsageSummary 按（日期，用户，密钥，上游模型，下游模型，分组）聚合的日用量，
 // 配额实时查询的数据源。
 //
 // 聚合键必须同时含 provider_model_id 与 service_model_id：同一上游经两个下游名
-// 产生的用量是两笔不同的对外消费，合并会让按下游名的报表与配额互相污染。
+// 产生的用量是两笔不同的对外消费，合并会让按下游名的报表与配额互相污染；
+// 分组维度同理：用户/密钥当天换组后新用量必须落在新的 group_id 行上。
 // 禁止加 gorm.DeletedAt：保留期清理循环依赖物理删（软删会让清理永远扫不到旧行）。
 type DailyUsageSummary struct {
 	ID                     uint      `gorm:"primaryKey"`
@@ -127,7 +128,7 @@ type DailyUsageSummary struct {
 	APIKeyID               uint      `gorm:"not null;default:0;uniqueIndex:uk_daily_usage"`
 	ProviderModelID        uint      `gorm:"not null;default:0;uniqueIndex:uk_daily_usage"`
 	ServiceModelID         uint      `gorm:"not null;default:0;uniqueIndex:uk_daily_usage"`
-	GroupID                uint      `gorm:"not null;default:0;index"`
+	GroupID                uint      `gorm:"not null;default:0;index;uniqueIndex:uk_daily_usage"`
 	PromptTokens           int64     `gorm:"not null;default:0"`
 	CompletionTokens       int64     `gorm:"not null;default:0"`
 	TotalTokens            int64     `gorm:"not null;default:0"`
@@ -183,7 +184,7 @@ func (s *Store) UpsertDailyUsage(ctx context.Context, entry *LLMUsageLog) error 
 	err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{
 			{Name: "date"}, {Name: "user_id"}, {Name: "api_key_id"},
-			{Name: "provider_model_id"}, {Name: "service_model_id"},
+			{Name: "provider_model_id"}, {Name: "service_model_id"}, {Name: "group_id"},
 		},
 		// currency 不在累加列里：聚合键已含 provider_model_id，同一行币种唯一，首写即定。
 		DoUpdates: clause.Assignments(map[string]any{
@@ -210,6 +211,7 @@ type DailyUsageCostDelta struct {
 	UserID, APIKeyID           uint
 	ProviderModelID            uint
 	ServiceModelID             uint
+	GroupID                    uint
 	VendorNanos, PlatformNanos int64
 }
 
@@ -235,15 +237,18 @@ func (s *Store) ApplyDailyUsageCostDeltas(ctx context.Context, deltas []DailyUsa
 		if a.ProviderModelID != b.ProviderModelID {
 			return a.ProviderModelID < b.ProviderModelID
 		}
-		return a.ServiceModelID < b.ServiceModelID
+		if a.ServiceModelID != b.ServiceModelID {
+			return a.ServiceModelID < b.ServiceModelID
+		}
+		return a.GroupID < b.GroupID
 	})
 	for _, d := range sorted {
 		if d.VendorNanos == 0 && d.PlatformNanos == 0 {
 			continue
 		}
 		res := s.db.WithContext(ctx).Model(&DailyUsageSummary{}).
-			Where("date = ? AND user_id = ? AND api_key_id = ? AND provider_model_id = ? AND service_model_id = ?",
-				d.Date, d.UserID, d.APIKeyID, d.ProviderModelID, d.ServiceModelID).
+			Where("date = ? AND user_id = ? AND api_key_id = ? AND provider_model_id = ? AND service_model_id = ? AND group_id = ?",
+				d.Date, d.UserID, d.APIKeyID, d.ProviderModelID, d.ServiceModelID, d.GroupID).
 			Updates(map[string]any{
 				"cost_vendor_nanos":   gorm.Expr("cost_vendor_nanos + ?", d.VendorNanos),
 				"cost_platform_nanos": gorm.Expr("cost_platform_nanos + ?", d.PlatformNanos),
@@ -252,8 +257,8 @@ func (s *Store) ApplyDailyUsageCostDeltas(ctx context.Context, deltas []DailyUsa
 			return fmt.Errorf("apply daily usage cost delta: %w", res.Error)
 		}
 		if res.RowsAffected == 0 {
-			return fmt.Errorf("apply daily usage cost delta: daily summary not found for date=%s user=%d key=%d provider_model=%d service_model=%d",
-				d.Date.Format("2006-01-02"), d.UserID, d.APIKeyID, d.ProviderModelID, d.ServiceModelID)
+			return fmt.Errorf("apply daily usage cost delta: daily summary not found for date=%s user=%d key=%d provider_model=%d service_model=%d group=%d",
+				d.Date.Format("2006-01-02"), d.UserID, d.APIKeyID, d.ProviderModelID, d.ServiceModelID, d.GroupID)
 		}
 	}
 	return nil
@@ -565,6 +570,21 @@ func (s *Store) ListUsageLogsInWindow(ctx context.Context, from, to time.Time) (
 		Order("created_at ASC").Find(&logs).Error
 	if err != nil {
 		return nil, fmt.Errorf("list usage logs in window: %w", err)
+	}
+	return logs, nil
+}
+
+// ListUsageLogsByRequestIDs 按请求日志行 ID 批量查询用量明细，供请求日志精确补齐 token、费用与服务商。
+func (s *Store) ListUsageLogsByRequestIDs(ctx context.Context, requestIDs []string) ([]LLMUsageLog, error) {
+	if len(requestIDs) == 0 {
+		return nil, nil
+	}
+	var logs []LLMUsageLog
+	err := s.db.WithContext(ctx).Model(&LLMUsageLog{}).
+		Where("request_id IN ?", requestIDs).
+		Order("id ASC").Find(&logs).Error
+	if err != nil {
+		return nil, fmt.Errorf("list usage logs by request ids: %w", err)
 	}
 	return logs, nil
 }

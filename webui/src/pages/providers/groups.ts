@@ -37,12 +37,14 @@ function stableStringify(value: unknown): string {
   return "{" + keys.map((k) => JSON.stringify(k) + ":" + stableStringify(obj[k])).join(",") + "}";
 }
 
+// 组级（模型级）配置的签名；url / credential_id / enabled / id 属于凭据变体自身，不参与比较。
 export function modelConfigInconsistent(rows: ProviderModel[]): boolean {
   if (rows.length < 2) return false;
   const sig = (r: ProviderModel) =>
     stableStringify([
       r.model_name, r.protocol_types, r.billing_mode, r.quota_day, r.currency,
       r.enable_peak_pricing, r.use_upstream_cost, r.context_window, r.max_output_tokens,
+      r.rpm_limit, r.tpm_limit,
       r.supports_image, r.effort_levels, r.custom_http_headers ?? null, r.compat_options ?? {},
     ]);
   const base = sig(rows[0]);

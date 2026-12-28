@@ -47,7 +47,9 @@ export function parseImport(text: string): { days: ParsedLine[]; errors: number[
     if (line === "") return;
     const parts = line.split(",").map((p) => p.trim());
     const [date, flag, ...rest] = parts;
-    const isWorkday = WORKDAY_FLAGS[flag];
+    const isWorkday = Object.prototype.hasOwnProperty.call(WORKDAY_FLAGS, flag)
+      ? WORKDAY_FLAGS[flag]
+      : undefined;
     if (!DATE_PATTERN.test(date) || isWorkday === undefined || seen.has(date)) {
       errors.push(index + 1);
       return;
@@ -92,8 +94,6 @@ export function BillingCalendarPage() {
       await api("/admin/billing-calendar", { method: "PUT", body: JSON.stringify({ days }) });
       await client.invalidateQueries({ queryKey: ["billing-calendar", year] });
       toast(t("common.saved"), "success");
-    } catch (err) {
-      toast(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -160,7 +160,11 @@ export function BillingCalendarPage() {
               busy={busy}
               overrides={overrides}
               effectiveWorkday={effectiveWorkday}
-              onToggle={(date, workday) => void save([{ date, is_workday: workday }])}
+              onToggle={(date, workday) =>
+                void save([{ date, is_workday: workday }]).catch((err) =>
+                  toast(err instanceof Error ? err.message : String(err)),
+                )
+              }
               onReset={(date) => void remove(date)}
             />
           ))}

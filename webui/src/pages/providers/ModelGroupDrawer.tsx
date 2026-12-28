@@ -14,6 +14,15 @@ import { CapabilityFields, type CapabilityValues } from "./capabilities";
 import { modelConfigInconsistent, type ModelGroup } from "./groups";
 import { VariantDrawer } from "./VariantDrawer";
 
+/** parseLimit 把限额文本收敛成整数：空串、NaN、小数、越界都返回 null，由提交点内联报错。
+ *  quota_day 的 -1 是「不限」的合法值，其余限额 0 表示不限。 */
+function parseLimit(raw: string, min: number): number | null {
+  const text = raw.trim();
+  if (!/^-?\d+$/.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) && value >= min ? value : null;
+}
+
 /** ModelVariants 列出同一模型下的凭据变体，并支持逐条测试/编辑/删除以及添加新变体。 */
 export function ModelVariants({ group, credentials }: { group: ModelGroup; credentials: Credential[] }) {
   const { t } = useI18n();
@@ -189,9 +198,10 @@ export function ModelGroupDrawer({
   const client = useQueryClient();
   const rep = group.rep;
   const [modelName, setModelName] = useState(rep.model_name);
-  const [quotaDay, setQuotaDay] = useState(rep.quota_day);
-  const [rpmLimit, setRpmLimit] = useState(rep.rpm_limit);
-  const [tpmLimit, setTpmLimit] = useState(rep.tpm_limit);
+  // 三个限额同样用字符串草稿承接：空串必须与 0 区分，不能直接变成 0（不限/清零）。
+  const [quotaDay, setQuotaDay] = useState(String(rep.quota_day));
+  const [rpmLimit, setRpmLimit] = useState(String(rep.rpm_limit));
+  const [tpmLimit, setTpmLimit] = useState(String(rep.tpm_limit));
   // 空输入用空串承接（不能塞进 number，否则用户删空就变成 0 而无法区分「未配置」）。
   const [capabilities, setCapabilities] = useState<CapabilityValues>({
     contextWindow: rep.context_window > 0 ? String(rep.context_window) : "",
@@ -211,13 +221,20 @@ export function ModelGroupDrawer({
       setError(t("model.positiveIntegerRequired"));
       return;
     }
+    const quota = parseLimit(quotaDay, -1);
+    const rpm = parseLimit(rpmLimit, 0);
+    const tpm = parseLimit(tpmLimit, 0);
+    if (quota === null || rpm === null || tpm === null) {
+      setError(t("model.positiveIntegerRequired"));
+      return;
+    }
     setBusy(true);
     try {
       const payload: ProviderModelGroupUpdate = {
         model_name: modelName,
-        quota_day: quotaDay,
-        rpm_limit: rpmLimit,
-        tpm_limit: tpmLimit,
+        quota_day: quota,
+        rpm_limit: rpm,
+        tpm_limit: tpm,
         context_window: context,
         max_output_tokens: output,
         supports_image: capabilities.supportsImage,
@@ -257,13 +274,13 @@ export function ModelGroupDrawer({
           <Input value={modelName} onChange={(e) => setModelName(e.target.value)} />
         </Field>
         <Field label={t("model.quotaDay")}>
-          <Input type="number" min={0} value={quotaDay} onChange={(e) => setQuotaDay(Number(e.target.value))} />
+          <Input type="number" min={-1} step={1} value={quotaDay} onChange={(e) => setQuotaDay(e.target.value)} />
         </Field>
         <Field label={t("model.rpm")}>
-          <Input type="number" min={0} value={rpmLimit} onChange={(e) => setRpmLimit(Number(e.target.value))} />
+          <Input type="number" min={0} step={1} value={rpmLimit} onChange={(e) => setRpmLimit(e.target.value)} />
         </Field>
         <Field label={t("model.tpm")}>
-          <Input type="number" min={0} value={tpmLimit} onChange={(e) => setTpmLimit(Number(e.target.value))} />
+          <Input type="number" min={0} step={1} value={tpmLimit} onChange={(e) => setTpmLimit(e.target.value)} />
         </Field>
 
         <CapabilityFields value={capabilities} onChange={setCapabilities} />

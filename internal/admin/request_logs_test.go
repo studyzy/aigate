@@ -474,3 +474,59 @@ func TestRequestLogs_ListMatchesUsage(t *testing.T) {
 		t.Fatalf("unmatched row should have empty usage fields: %+v", resp.Logs[1])
 	}
 }
+
+// TestRequestLogs_ListMatchesUsageByRequestID 验证用量行带 request_id 时按日志行 ID 精确关联，
+// 不依赖完成时间与耗时（用量行 created_at 为请求开始时刻，耗时也有秒级漂移）。
+func TestRequestLogs_ListMatchesUsageByRequestID(t *testing.T) {
+	srv, store, token, fake := newRequestLogServer(t)
+	start := time.Date(2026, 12, 28, 10, 11, 17, 33*int(time.Millisecond), time.UTC)
+	if err := store.InsertUsageLog(context.Background(), &model.LLMUsageLog{
+		APIKeyID: 1, UserID: 1, ProviderModelID: 12, ServiceModelID: 1,
+		Model: "glm-5.3-flash", Provider: "haichat", RequestID: "req-exact",
+		PromptTokens: 53652, CompletionTokens: 139, PromptCacheReadTokens: 20608,
+		StatusCode: 200, Latency: 7239, CostPlatformNanos: 999, CreatedAt: start,
+	}); err != nil {
+		t.Fatalf("insert usage: %v", err)
+	}
+	fake.page.Rows = []requestlog.Row{
+		{ID: "req-exact", CreatedAt: start.Add(7246 * time.Millisecond), StatusCode: 200, LatencyMS: 7246, Stream: true},
+	}
+
+	status, body := doRequest(t, srv, http.MethodGet, "/admin/request-logs", token, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	resp := mustDecode[requestLogsResp](t, body)
+	if len(resp.Logs) != 1 {
+		t.Fatalf("logs len = %d, want 1", len(resp.Logs))
+	}
+	matched := resp.Logs[0]
+	if matched.PromptTokens != 53652 || matched.CompletionTokens != 139 || matched.PromptCacheReadTokens != 20608 ||
+		matched.CostPlatformNanos != "999" || matched.Provider != "haichat" {
+		t.Fatalf("matched row = %+v, want usage fields by request_id", matched)
+	}
+}
+
+// TestRequestLogs_DetailEnrichesUsage 验证详情接口与列表一致，按 request_id 补齐 token、费用与服务商。
+func TestRequestLogs_DetailEnrichesUsage(t *testing.T) {
+	srv, store, token, fake := newRequestLogServer(t)
+	start := time.Date(2026, 12, 28, 10, 11, 17, 33*int(time.Millisecond), time.UTC)
+	if err := store.InsertUsageLog(context.Background(), &model.LLMUsageLog{
+		APIKeyID: 1, UserID: 1, ProviderModelID: 12, ServiceModelID: 1,
+		Model: "glm-5.3-flash", Provider: "haichat", RequestID: "req-detail",
+		PromptTokens: 111, CompletionTokens: 22, PromptCacheReadTokens: 33,
+		StatusCode: 200, Latency: 7246, CostPlatformNanos: 555, CreatedAt: start,
+	}); err != nil {
+		t.Fatalf("insert usage: %v", err)
+	}
+	fake.entry = &requestlog.Entry{
+		ID: "req-detail", CreatedAt: start.Add(7246 * time.Millisecond),
+		Method: "POST", Path: "/v1/responses", StatusCode: 200, LatencyMS: 7246, Stream: true,
+	}
+
+	status, body := doRequest(t, srv, http.MethodGet, "/admin/request-logs/req-detail", token, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	detail := mustDecode[requestLogDetailResp](t, body)
+	if detail.PromptTokens != 111 || detail.CompletionTokens != 22 || detail.PromptCacheReadTokens != 33 ||
+		detail.CostPlatformNanos != "555" || detail.Provider != "haichat" {
+		t.Fatalf("detail = %+v, want usage fields by request_id", detail.requestLogRowResp)
+	}
+}

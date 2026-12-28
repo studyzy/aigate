@@ -55,6 +55,26 @@ func TestSelectPrice_SortsUnorderedInput(t *testing.T) {
 	}
 }
 
+// 同一 effective_at 的多条快照按文档约定取先出现者，而不因排序稳定性取到最后一条。
+func TestSelectPrice_SameEffectiveAtPicksFirst(t *testing.T) {
+	t1 := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	prices := []billing.DatedPrice{
+		{ID: 10, EffectiveAt: t1, Base: billing.BasePrice{Output: 10}},
+		{ID: 20, EffectiveAt: t1, Base: billing.BasePrice{Output: 20}},
+		{ID: 30, EffectiveAt: t1.Add(time.Hour), Base: billing.BasePrice{Output: 30}},
+	}
+	for _, at := range []time.Time{t1, t1.Add(time.Minute)} {
+		got, ok := billing.SelectPrice(prices, at)
+		if !ok || got.ID != 10 || got.Base.Output != 10 {
+			t.Fatalf("SelectPrice(%s) = %+v ok=%v, want ID 10", at, got, ok)
+		}
+	}
+	// 后一个时刻仍是最新快照，不受回退影响。
+	if got, ok := billing.SelectPrice(prices, t1.Add(2*time.Hour)); !ok || got.ID != 30 {
+		t.Fatalf("later price = %+v ok=%v, want ID 30", got, ok)
+	}
+}
+
 func TestConvertNanos_ForwardRate(t *testing.T) {
 	// 1 USD = 7.1 CNY；100 USD = 100e9 纳元 → 710e9 纳元
 	if got := billing.ConvertNanos(100*billing.NanosPerUnit, 7_100_000); got != 710*billing.NanosPerUnit {

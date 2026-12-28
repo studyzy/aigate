@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // Anthropic 内容块的类型取值。
@@ -71,6 +72,7 @@ type anthropicUnit struct {
 	arrayOwner map[string]any // 内容块所在容器（body / message / tool_result 块）
 	arrayKey   string         // 内容块数组在该容器里的字段名
 	blockIndex int            // 内容块在数组里的下标（非块形态为 -1）
+	group      string         // 内容块数组的路径前缀（同组同类才允许合并）
 }
 
 // anthropicMessageRow 是 Messages() 的一行及其回写定位信息。
@@ -177,9 +179,10 @@ func (s *anthropicSurface) ApplyMask(masked []string) error {
 
 // ApplyMessages 见 Surface：按 Messages 顺序原地写回 role 结构化行。
 //
-// 语义与 chat Surface 一致（远程护栏回写的 echo 检测）：内容未变的行
-// 直接跳过；内容变了的行把该行全部文本 unit 合并进第一个，其余置空。Anthropic
-// 内容块可能带 cache_control 等标注，删除块会破坏字段语义，因此不删块。
+// 语义与 chat Surface 一致（远程护栏回写的 echo 检测）：内容未变的行直接跳过。
+// 同种类同容器的行把全部文本 unit 合并进第一个、其余 text 块置空；异构行
+// 按 unit 边界逐块还原（见 writeContent）。Anthropic 内容块可能带 cache_control
+// 等标注，删除块会破坏字段语义，因此不删块。
 func (s *anthropicSurface) ApplyMessages(rows []Message) error {
 	if s.wroteChannel == MaskedUnits {
 		return fmt.Errorf("%w: anthropic surface already wrote the units channel", ErrInvalidConfig)
@@ -323,7 +326,7 @@ func (s *anthropicSurface) scanBlocks(
 			indices = append(indices, s.addUnit(anthropicUnit{
 				path: path + ".text", role: role, text: text, kind: anthUnitBlockText,
 				owner: block, key: "text",
-				arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i,
+				arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i, group: prefix,
 			}))
 		case anthBlockTypeToolUse:
 			if textOnly {
@@ -341,7 +344,7 @@ func (s *anthropicSurface) scanBlocks(
 			s.addUnit(anthropicUnit{
 				path: path + ".input", role: role, text: string(encoded), kind: anthUnitToolUseInput,
 				owner: block, key: "input",
-				arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i,
+				arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i, group: prefix,
 			})
 		case anthBlockTypeToolResult:
 			if textOnly {
@@ -352,7 +355,7 @@ func (s *anthropicSurface) scanBlocks(
 				indices = append(indices, s.addUnit(anthropicUnit{
 					path: path + ".content", role: role, text: v, kind: anthUnitStringField,
 					owner: block, key: "content",
-					arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i,
+					arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i, group: prefix,
 				}))
 			case []any:
 				nested := s.scanBlocks(v, block, "content", path+".content", role, true)
@@ -384,24 +387,65 @@ func (s *anthropicSurface) addRow(role string, indices []int) {
 	})
 }
 
-// writeContent 把一行新增的 content 写回它覆盖的 unit：第一个 unit 承载合并内容，
-// 其余置空，非文本块与数组结构原样保留。
+// writeContent 把一行新增的 content 写回它覆盖的 unit。
+//
+// Anthropic 一条消息可能混有 text 块、tool_result（字符串或内嵌 text 块）。若把整行
+// 所有 unit 都当成可互换并清空，tool_result 载荷与用户文本会被抹掉、整行内容还会
+// 错写进第一个 tool_result.content；异构行也无法把改写结果送到真正承载文本的块。
+// 因此：同种类同容器的行沿用既有「合并进首个 unit、其余 text 块置空」语义；
+// 异构行按每个 unit 原始文本的行数，把 joinTexts 拼出的行文本逐块还原，
+// 绝不跨 unit 合并、绝不清空另一类字段。
 func (s *anthropicSurface) writeContent(row int, content string) error {
 	indices := s.rows[row].unitIndices
 	if len(indices) == 0 {
 		return fmt.Errorf("%w: anthropic surface lost content units before write-back", ErrInvalidConfig)
 	}
-	for i, idx := range indices {
+	for _, idx := range indices {
 		if idx >= len(s.units) {
 			return fmt.Errorf("%w: anthropic surface lost content unit %d before write-back", ErrInvalidConfig, idx)
 		}
-		text := ""
-		if i == 0 {
-			text = content
+	}
+	keyOf := func(u anthropicUnit) string {
+		return strconv.Itoa(int(u.kind)) + ":" + u.group
+	}
+	key := keyOf(s.units[indices[0]])
+	homogeneous := true
+	for _, idx := range indices[1:] {
+		if keyOf(s.units[idx]) != key {
+			homogeneous = false
+			break
 		}
-		if err := s.units[idx].writeText(text); err != nil {
+	}
+	if homogeneous {
+		if err := s.units[indices[0]].writeText(content); err != nil {
 			return err
 		}
+		if s.units[indices[0]].kind != anthUnitBlockText {
+			return nil // 多个 tool_result 载荷不得互相清空
+		}
+		for _, idx := range indices[1:] {
+			if err := s.units[idx].writeText(""); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// 异构行：行文本 = 各 unit 文本按 "\n" 拼接，按各 unit 原始行数切回去。
+	lines := strings.Split(content, "\n")
+	cursor := 0
+	for i, idx := range indices {
+		if cursor >= len(lines) {
+			break // 行不够时未分到文本的 unit 原样保留，不产出空块
+		}
+		u := s.units[idx]
+		end := cursor + strings.Count(u.text, "\n") + 1
+		if i == len(indices)-1 || end > len(lines) {
+			end = len(lines) // 最后一个 unit 承接余下行
+		}
+		if err := u.writeText(strings.Join(lines[cursor:end], "\n")); err != nil {
+			return err
+		}
+		cursor = end
 	}
 	return nil
 }

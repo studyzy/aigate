@@ -200,14 +200,22 @@ func maskSecretValues(v any) any {
 }
 
 func isSecretKey(key string) bool {
-	k := strings.ToLower(key)
-	for _, suffix := range []string{"secret", "token", "api_key", "password", "authorization"} {
+	// HTTP 护栏配置的键是任意头名：统一分隔符与大小写后再比对，避免
+	// X-API-Key / Proxy-Authorization / apiKey 之类的密钥被详情接口原样返回。
+	k := secretKeyNormalizer.Replace(strings.ToLower(key))
+	for _, suffix := range []string{
+		"secret", "secrets", "secret_key", "token", "api_key", "apikey",
+		"password", "authorization", "credential", "credentials",
+	} {
 		if k == suffix || strings.HasSuffix(k, "_"+suffix) {
 			return true
 		}
 	}
 	return false
 }
+
+// secretKeyNormalizer 归一化任意头名里的分隔符（连字符、空格、点）。
+var secretKeyNormalizer = strings.NewReplacer("-", "_", " ", "_", ".", "_")
 
 // HasMaskedSecretValue 判断一份写请求 config 里是否含脱敏后的密钥值。
 // 详情接口的 config 是掩码后的展示值（如 header_secrets 的 api_key → ap***ey），

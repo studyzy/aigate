@@ -135,24 +135,29 @@ func handleCreateUserKey(store *model.Store) http.HandlerFunc {
 			MaxTokens:        req.MaxTokens,
 			Enabled:          true,
 		}
-		// 绑定与密钥行在同一事务：绑定非法（未知/重复/零值）不得留下孤儿密钥。
-		if err := store.CreateAPIKeyWithServiceModels(
-			r.Context(), key, dto.ToServiceModelIDs(req.Bindings),
-		); err != nil {
+		// 密钥行、模型绑定、MCP 授权与 Agent 授权同生共死：任一授权写入失败都不得
+		// 留下已提交却拿不到授权（且一次性 token 已丢弃）的孤儿密钥。
+		err = store.WithTxRetry(r.Context(), 3, func(tx *model.Store) error {
+			// 死锁重试会重开事务；清掉上一次尝试里已回滚的自增 ID。
+			key.ID = 0
+			if err := tx.CreateAPIKeyWithServiceModels(r.Context(), key, dto.ToServiceModelIDs(req.Bindings)); err != nil {
+				return err
+			}
+			if len(grants) > 0 {
+				if err := tx.ReplaceKeyMCPServers(r.Context(), key.ID, grants); err != nil {
+					return err
+				}
+			}
+			if len(agentGrants) > 0 {
+				if err := tx.ReplaceKeyAgents(r.Context(), key.ID, agentGrants); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
 			writeMutationError(w, err)
 			return
-		}
-		if len(grants) > 0 {
-			if err := store.ReplaceKeyMCPServers(r.Context(), key.ID, grants); err != nil {
-				writeMutationError(w, err)
-				return
-			}
-		}
-		if len(agentGrants) > 0 {
-			if err := store.ReplaceKeyAgents(r.Context(), key.ID, agentGrants); err != nil {
-				writeMutationError(w, err)
-				return
-			}
 		}
 		resp, err := dto.BuildKeyResponse(r.Context(), store, key)
 		if err != nil {
@@ -265,26 +270,6 @@ func handleUpdateUserKey(store *model.Store) http.HandlerFunc {
 				return
 			}
 		}
-		if req.Bindings != nil {
-			if err := store.ReplaceKeyServiceModels(
-				r.Context(), key.ID, dto.ToServiceModelIDs(*req.Bindings),
-			); err != nil {
-				writeMutationError(w, err)
-				return
-			}
-		}
-		if req.MCPServers != nil {
-			if err := store.ReplaceKeyMCPServers(r.Context(), key.ID, grants); err != nil {
-				writeMutationError(w, err)
-				return
-			}
-		}
-		if req.Agents != nil {
-			if err := store.ReplaceKeyAgents(r.Context(), key.ID, agentGrants); err != nil {
-				writeMutationError(w, err)
-				return
-			}
-		}
 		fields := make(map[string]any)
 		if req.Name != nil {
 			fields["name"] = *req.Name
@@ -295,9 +280,32 @@ func handleUpdateUserKey(store *model.Store) http.HandlerFunc {
 		if req.Enabled != nil {
 			fields["enabled"] = *req.Enabled
 		}
-		updated, err := store.UpdateAPIKey(r.Context(), key.ID, fields)
+		// 所有替换与标量更新在同一事务：任何一步失败都不能留下「前半已提交」的半更新。
+		var updated *model.APIKey
+		err := store.WithTxRetry(r.Context(), 3, func(tx *model.Store) error {
+			if req.Bindings != nil {
+				if err := tx.ReplaceKeyServiceModels(
+					r.Context(), key.ID, dto.ToServiceModelIDs(*req.Bindings),
+				); err != nil {
+					return err
+				}
+			}
+			if req.MCPServers != nil {
+				if err := tx.ReplaceKeyMCPServers(r.Context(), key.ID, grants); err != nil {
+					return err
+				}
+			}
+			if req.Agents != nil {
+				if err := tx.ReplaceKeyAgents(r.Context(), key.ID, agentGrants); err != nil {
+					return err
+				}
+			}
+			var err error
+			updated, err = tx.UpdateAPIKey(r.Context(), key.ID, fields)
+			return err
+		})
 		if err != nil {
-			writeInternalError(w, err)
+			writeMutationError(w, err)
 			return
 		}
 		resp, err := dto.BuildKeyResponse(r.Context(), store, updated)

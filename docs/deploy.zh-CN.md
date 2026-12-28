@@ -3,7 +3,7 @@
 [English](deploy.md) | [简体中文](deploy.zh-CN.md)
 
 本文档说明如何运行 Tencent Cloud AIGate、完整的配置项参考、密钥加密、Docker 镜像、上游
-SSRF 策略以及日常运维要点。项目概览见 [README](../README.zh-CN.md)。
+SSRF 策略、可选的 MemoryCore 集成以及日常运维要点。项目概览见 [README](../README.zh-CN.md)。
 
 网关是单二进制（内置 `/ui/` 管理台）。它需要一个数据库（本地用 SQLite，生产用 MySQL），以及到
 其转发目标模型端点的网络连通性（如配置了 webhook，还需要到投递接收端的连通性）。
@@ -44,14 +44,14 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` 会创建全部表（共 49 张：`users`、`user_sessions`、`ai_model`、`api_keys`、
+`sql/init.sql` 会创建全部表（共 50 张：`users`、`user_sessions`、`ai_model`、`api_keys`、
 `llm_usage_logs`、`quota_buckets`、`quota_reservations`、`quota_reservation_items`、
 `usage_outbox`、`daily_usage_summaries`、`daily_usage_models`、`daily_usage_keys`、
 `daily_usage_users`、`daily_usage_groups`、`daily_usage_agents`、`daily_usage_errors`、`user_groups`、`user_group_admins`、
 `user_project_admins`、`settings`、`credentials`、`webhooks`、`webhook_deliveries`、`response_states`、`ai_model_prices`、
 `ai_model_price_rates`、`ai_model_price_corrections`、`billing_calendar`、`currency_rates`、`ai_model_targets`、
 `api_key_service_models`、`api_key_model_rate_limits`、`mcp_servers`、`api_key_mcp_servers`、`mcp_tool_calls`、
-`agents`、`api_key_agents`、`agent_calls`、`guardrails`、`guardrail_bindings`、`guardrail_runs`、`agent_context_policies`、
+`agents`、`api_key_agents`、`agent_calls`、`memory_bindings`、`guardrails`、`guardrail_bindings`、`guardrail_runs`、`agent_context_policies`、
 `admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`finops_alert_overrides`、`finops_alert_states`），
 并写入单例 `settings` 行，作为全局默认值的承载。
 `ai_model` 一张表同时承载上下游模型行，由 `model_type` 区分（`up` 上游部署、`down` 公开下游名），
@@ -67,7 +67,8 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 是记账幂等键。`quota_requests` / `quota_soft_alerts` 承载配额提额申请与软预算去重，
 `notifications` 承载通知/SMTP，`agent_ua_samples` 为观察到的 User-Agent 样本，`user_sessions`
 为 WebUI 登录会话，`user_project_admins` 为项目管理员 RBAC，`finops_alert_overrides` /
-`finops_alert_states` 为 FinOps 告警覆盖与去重状态。
+`finops_alert_states` 为 FinOps 告警覆盖与去重状态；`memory_bindings` 承载 API Key 到 Agent Memory
+身份的映射（见「MemoryCore 集成」）。
 
 然后用 DSN 启动网关。DSN 采用 `go-sql-driver/mysql` 格式，且必须保留
 `parseTime=True`：
@@ -94,8 +95,8 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 `sql/init.sql` 全新安装的实例已包含所有列与表。
 0.4.0 变更的增量脚本记录在 `CHANGELOG.md`（0.4.0 → Breaking 与 0.4.0 → Database migration）：
 例如 `sql/20261226-quota-accounting.sql` 增加 `llm_usage_logs.usage_id` 与四张配额/outbox 表，
-`sql/20261227-finops.sql` 增加 FinOps 设置列与表。用更新后的 `sql/init.sql` 全新安装的实例
-已包含这些结构，不得再执行这些脚本。
+`sql/20261227-finops.sql` 增加 FinOps 设置列与表，`sql/20261228-memory-bindings.sql` 创建
+`memory_bindings` 表。用更新后的 `sql/init.sql` 全新安装的实例已包含这些结构，不得再执行这些脚本。
 
 ## 配置项
 
@@ -105,7 +106,7 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 （`webhook-delivery-retention-days`、`response-retention-days`、`mcp-call-retention-days`、
 `agent-call-retention-days`、`guardrail-run-retention-days` 或 `notification-retention-days`）、
 `max-request-body-mb` 超出 `1`..`1024`、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
-429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥）会让进程直接退出，而不是静默兜底。
+429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥）会让进程直接退出，而不是静默兜底。
 
 | Flag | 环境变量 | 默认值 | 校验 / 说明 |
 |------|----------|--------|-------------|
@@ -135,6 +136,9 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 | `-callback` | `AIGATE_CALLBACK` | `none` | 日志回调实现：`none`（默认，关闭）、`langfuse` 或 `langfuse_otel`；未知名字在启动阶段拒绝。 |
 | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | （空） | 内联 JSON 对象，原样交给回调插件；非空时必须是合法 JSON 对象。 |
 | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-callback-config`；**Langfuse 凭据请放这里**。 |
+| `-memory` | `AIGATE_MEMORY` | `none` | Agent Memory（MemoryCore）集成模式：`none`（默认，关闭）或 `core`；其它取值在启动阶段拒绝。见「MemoryCore 集成」。 |
+| `-memory-config` | `AIGATE_MEMORY_CONFIG` | （空） | 内联 JSON 对象，包含 Core 连接配置；非空时必须是合法 JSON 对象。**不要把 Core token 写在这里**——请在配置里用 `credential_id` 引用凭据。 |
+| `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | （空） | JSON 配置文件路径，包含 Core 连接配置；优先于 `-memory-config`。 |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | `mcp_tool_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | `agent_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | `guardrail_runs` 运行记录的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
@@ -155,6 +159,10 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 下只接受 score，返回 207 且每条事件 400，trace/generation 全被拒；两个实现配置键相同，凭据
 文件同一份即可。
 
+Agent Memory（MemoryCore）注入同样**默认关闭**（`-memory=none`），数据面行为不变，也不会发起任何
+Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在完成后异步回写对话；Core 侧要求、配置项
+与验收命令见下文「MemoryCore 集成」。
+
 `-init-admin-token` 只在尚不存在管理员时生效。若管理员已存在，该 flag 被忽略并记
 一条日志。token 以哈希入库，明文不落库。
 
@@ -172,6 +180,176 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 - `commit` / `build_time` 未注入时取自 Go 工具链写入的 VCS 元数据。
 - `dirty` 只对直接在工作区构建出的二进制有意义。Docker 与 CI 构建复制的是干净树，
   恒为 `false`。
+
+## MemoryCore 集成
+
+AIGate 可原生集成 TencentDB Agent Memory Core（Agent Memory v2.0.4 的 v3 API）：在推理请求中注入
+长期记忆，并把完成的对话轮次回写到 Core 的 L0 与 Skill 存储。该集成**默认关闭**（`-memory=none`
+不构造 Core 客户端、不改变数据面行为）。它只需要配置与验收，不需要修改 Core 源码、打补丁或编写
+脚本；用到的 `memory_bindings` 表定义在 `sql/init.sql` 中；schema 早于该表的已有 MySQL 部署必须在
+启动新二进制前执行 `sql/20261228-memory-bindings.sql`（全新安装只需 `sql/init.sql`；SQLite 由
+AutoMigrate 创建）。
+
+### Core 侧部署与启用
+
+使用 Core 的 `standalone` 部署模式（SQLite/文件存储，默认端口 `8420`，不需要私有集成模式）。
+Skill 模块需要先启用模块并配置可用的 LLM；未启用 Skill 模块时 `/v3/skill/*` 返回 `404`，
+Skill 注入与归档不会工作。
+
+| Core 配置 | 要求 |
+|-----------|------|
+| `TDAI_GATEWAY_HOST` / `TDAI_GATEWAY_PORT` | 监听地址必须能被 AIGate 访问。Core 监听非回环地址时必须同时设置 `TDAI_GATEWAY_API_KEY`；standalone 默认端口为 `8420`。 |
+| `TDAI_GATEWAY_API_KEY` | 强随机 token。与 AIGate 凭据（`credential_id`）保存为同一个值，请求时以 `Authorization: Bearer <token>` 发送；禁止写入 AIGate 的记忆配置 JSON。 |
+| `TDAI_SKILL_ENABLED=true`（或配置文件 `skill.enabled: true`） | 启用 Skill 模块。Core 默认关闭；关闭期间 `/v3/skill/*` 返回 `404`，Skill 列表读取与 Skill 会话写入全部失效。 |
+| `V3_STRICT_ISOLATION=1` | 对 L0–L3 的 `/v3` 数据面接口强制 team/agent/user 隔离；缺少 `team_id`、`agent_id` 或 `user_id` 的请求返回 `422`。建议所有部署开启。 |
+| `TDAI_LLM_API_KEY` / `TDAI_LLM_BASE_URL` / `TDAI_LLM_MODEL` | 供 L1→L3 抽取与 Skill 抽取使用的 LLM。未配置可用 LLM 时，记忆虽被写入但不会被真正提取。 |
+| `x-tdai-service-id` | AIGate 每个请求都会携带；值必须等于 AIGate 的 `service_id`（例如 `aigate`），standalone 部署下同样必填。 |
+| 部署模式 | `standalone`（SQLite/文件存储，默认端口 `8420`）。 |
+
+例如，可在 Core 自身进程环境中设置 `TDAI_GATEWAY_HOST=0.0.0.0`、`TDAI_GATEWAY_PORT=8420`、
+`TDAI_GATEWAY_API_KEY=<token>`、`TDAI_SKILL_ENABLED=true`、`V3_STRICT_ISOLATION=1` 与
+`TDAI_LLM_*`。这些说明不修改任何 Core 源文件。
+
+**验收命令**（把主机与 token 换成你的实际值）：
+
+```bash
+# 1. Core 健康。
+curl -fsS http://memory-core.example.com:8420/health
+
+# 2. Skill 模块已启用（期望 "code":0；返回 404 说明 Skill 模块未启用）。
+curl -sS -X POST http://memory-core.example.com:8420/v3/skill/listing \
+  -H 'Authorization: Bearer <TDAI_GATEWAY_API_KEY>' \
+  -H 'x-tdai-service-id: aigate' \
+  -H 'Content-Type: application/json' \
+  -d '{"team_id":"team-1","user_id":"user-1","agent_id":"agent-1","char_budget":8000}'
+
+# 3. L3 读取接口可用（期望 "code":0；"data.content" 可能为 null）。
+curl -sS -X POST http://memory-core.example.com:8420/v3/core/read \
+  -H 'Authorization: Bearer <TDAI_GATEWAY_API_KEY>' \
+  -H 'x-tdai-service-id: aigate' \
+  -H 'Content-Type: application/json' \
+  -d '{"team_id":"team-1","user_id":"user-1","agent_id":"agent-1"}'
+```
+
+若 `/v3/skill/listing` 返回 `404`，设置 `TDAI_SKILL_ENABLED=true`（或 `skill.enabled: true`）后重启
+Core，再重试验收。若 `x-tdai-service-id` 与 AIGate 的 `service_id` 不一致，AIGate 的请求会被 Core 拒绝。
+
+### AIGate 侧配置
+
+使用 `-memory=core` 搭配 `-memory-config` 或 `-memory-config-file`。配置是一个 JSON 对象；未知字段、
+尾随内容与越界取值都会拒绝启动。
+
+| 字段 | 默认值 | 含义 |
+|------|--------|------|
+| `endpoint` | （无） | `-memory=core` 时必填。必须是 `http(s)` **根地址** `scheme://host[:port][/]`：拒绝 userinfo、路径、查询串与 fragment。 |
+| `credential_id` | `0` | 保存 Core token（`TDAI_GATEWAY_API_KEY`）的凭据。`0` 表示不发送 `Authorization` 头（仅适用于未设 API key 的回环 Core）。非 0 时启动期要求凭据存在、已启用且有首条 header 密钥；运行时每次请求实时解析，因此轮换或禁用凭据无需重启即可生效。 |
+| `service_id` | `aigate` | 取值须匹配 `^[A-Za-z0-9_-]{1,32}$`。同时作为请求头 `x-tdai-service-id` 与 Skill 写入的 `space_id`，必须与 Core 侧一致。 |
+| `timeout_ms` | `800` | 单次 Core 请求超时，`1`–`30000`。 |
+| `char_budget` | `6000` | 注入记忆块的最大长度（含上下文包裹标签），`1`–`64000`。 |
+| `cache_ttl_seconds` | `300` | 读侧缓存 TTL，`0`–`86400`；`0` 表示禁用读侧缓存。 |
+| `inject` | `true` | 读侧注入开关；设为 `false` 时只回写记忆。 |
+| `extract` | `true` | 写侧抽取/回写开关；设为 `false` 时只注入记忆。 |
+
+配置示例 `/etc/aigate/memory.json`（不含明文 token，只引用 `credential_id`）：
+
+```json
+{
+  "endpoint": "http://memory-core.example.com:8420",
+  "credential_id": 7,
+  "service_id": "aigate",
+  "timeout_ms": 800,
+  "char_budget": 6000,
+  "cache_ttl_seconds": 300,
+  "inject": true,
+  "extract": true
+}
+```
+
+**1. 创建 Core token 凭据。** 凭据把 token 原文（`TDAI_GATEWAY_API_KEY`）保存到 `credentials`；
+AIGate 调用 Core 时自行拼接 `Authorization: Bearer ` 前缀。使用 `header` 位置的密钥；配置文件里只写
+返回的 `credential_id`。
+
+```bash
+cat > /tmp/memory-credential.json <<'JSON'
+{
+  "name": "memory-core",
+  "secrets": [
+    {"key": "Authorization", "value": "<TDAI_GATEWAY_API_KEY>", "location": "header"}
+  ]
+}
+JSON
+bin/aigatectl credentials create --data @/tmp/memory-credential.json
+```
+
+配置主密钥后 token 以密文落库，任何接口都不会回显明文。把返回的 `id` 填入 `credential_id`。
+token 不得写进记忆配置文件，也不得出现在进程命令行参数中。
+
+**2. 启用集成并启动 AIGate。**
+
+```bash
+bin/aigate -db-type mysql -db-dsn '<dsn>' \
+  -master-key '<64 hex 或 base64 主密钥>' \
+  -memory=core \
+  -memory-config-file /etc/aigate/memory.json \
+  -allow-private-upstreams=true
+```
+
+仅当 Core 使用公网可达地址时才能省略 `-allow-private-upstreams=true`；见下文「网络与安全」。
+
+**3. 在 MemoryPanel 预置身份并添加绑定。** 先在 TencentDB Agent Memory 的 MemoryPanel 中创建好
+user、team、agent 与可选的 task（Core 会校验这些隔离 ID），再用 `aigatectl` 把一把 AIGate
+`sk-ag-` API Key 映射到它们：
+
+```bash
+cat > /tmp/memory-binding.json <<'JSON'
+{
+  "api_key_id": 42,
+  "memory_user_id": "user-1",
+  "team_id": "team-1",
+  "agent_id": "agent-1",
+  "task_id": "task-1",
+  "enabled": true
+}
+JSON
+bin/aigatectl memory-binding create --data @/tmp/memory-binding.json
+```
+
+`api_key_id` 是 AIGate 的 API Key id（客户端实际使用的 `sk-ag-…`），不是 Core token。
+`memory_user_id`、`team_id`、`agent_id` 必填，且不得包含空白字符或 `|`；`task_id` 可选。每个 API Key
+同时只能有一条生效绑定；可用 `aigatectl memory-binding list`、`update --id <id> --data @file` 与
+`delete --id <id>` 管理。修改绑定（例如换到另一个 agent）后，下一次请求即按新绑定执行。
+
+**网关行为。** 在转发 `/v1/chat/completions`、`/v1/messages` 与 `/v1/responses` 之前，网关并发读取
+`/v3/core/read`、`/v3/scenario/ls` 与 `/v3/skill/listing`，把 `<aigate_memory_context>` 块追加到
+system 消息（chat 与 Anthropic；保留已有 system 块与 `cache_control`）或 `instructions`（Responses）。
+在最终答复成功后，把用户/助手轮次写入 `/v3/conversation/add` 与 `/v3/skill/conversation/add`
+（后者携带 `space_id = service_id`），超长内容按 8192 个 UTF-16 code unit 切块。工具调用中间态、失败
+或截断的请求，以及 `background:true` 的 Responses 在 v1 均不回写。注入块**不会回显**在 Responses 的
+响应/SSE 事件中，也不会固化进 `response_states` 的 instructions。Core 故障只产生 warn：读侧不注入
+该块、写侧跳过回写，数据面请求仍正常返回（不重试）。`-memory` 不占用 `-callback`；记忆回写
+Dispatcher 与日志回调可以同时启用。
+
+### 网络与安全
+
+- Core 请求属于出站上游请求，走与模型上游相同的 SSRF 策略。`-allow-private-upstreams` 默认 `false`
+  （只有 `-dev` 下默认 `true`），因此 Core 在私网或回环地址时必须显式设置
+  `-allow-private-upstreams=true`（或 `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`），否则请改用公网可达的
+  Core 地址。`-dev` 仅用于本地开发。永久拒绝集（云元数据、link-local、TEST-NET 等）在任何配置下都
+  保持拦截。
+- `endpoint` 必须是 `http(s)` 根地址；路径、查询串、userinfo 与 fragment 会在启动阶段被拒绝。
+- Core token 只放在被引用的凭据（`credential_id`）中，绝不写入 `-memory-config` /
+  `-memory-config-file`。使用强随机 `TDAI_GATEWAY_API_KEY`，并在 Core 侧开启
+  `V3_STRICT_ISOLATION=1`，保证绑定不同身份的 `sk-ag-` Key 互相看不到对方的记忆。
+
+### 会话标识
+
+读侧缓存键与写侧 `session_id` 共用同一会话来源链：首个非空候选生效；候选去除首尾空白，
+超过 128 字节的候选被拒绝，首个非空候选超长时直接得到空会话。优先级为：`X-AIGate-Session-Id` → 请求体
+`metadata.session_id` → `X-Conversation-ID` → `x-deepseek-harness-session-id` → `session-id` →
+`session_id` → `x-client-request-id` → `x-session-id` → 请求体 `prompt_cache_key` →
+`X-Langfuse-Session-Id`（最后兜底）。完全不携带上述标识的客户端，写侧每个请求都会使用新的会话
+（回退到网关请求 ID），读侧则按绑定维度共享缓存；如需跨轮累积记忆，请携带其中任一标识。同一个值
+也用于 Langfuse session（见 [log-callback.zh-CN.md](log-callback.zh-CN.md)）。
 
 ## 限流
 
@@ -1051,7 +1229,8 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 以下其余 0.4.0 schema 变更同样需要在 schema 早于它们的 MySQL 实例上执行对应脚本（详见
 `CHANGELOG.md`）。请在启动新二进制前执行对应脚本。用更新后的 `sql/init.sql` 全新安装的实例
 已包含全部结构，不得执行这些脚本；SQLite 在启动时由 AutoMigrate 补齐。仅含
-`CREATE TABLE IF NOT EXISTS` 的脚本（`sql/20261225-quota-increase-request.sql`）可安全重复执行；
+`CREATE TABLE IF NOT EXISTS` 的脚本（`sql/20261225-quota-increase-request.sql`、
+`sql/20261228-memory-bindings.sql`）可安全重复执行；
 含 `ALTER TABLE` 的脚本仅用于升级，第二次执行会以 `Duplicate column name` / `Duplicate key name`
 失败，这是刻意的。（管理助手是 Unreleased 特性，不属于 0.4.0；其
 `sql/20261228-admin-assistant.sql` 使用不带 `IF NOT EXISTS` 的 `CREATE TABLE`，同样仅用于升级、
@@ -1068,4 +1247,5 @@ mysql -u... -p dbname < sql/20261226-agent-summary.sql         # agents 探测�
 mysql -u... -p dbname < sql/20261226-mcp-summary.sql           # mcp_servers 探测健康列 + mcp_tool_calls 索引
 mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + 配额/outbox 表
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps 设置列 + 告警覆盖/状态表
+mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings 表
 ```

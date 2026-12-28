@@ -811,6 +811,9 @@ func handleCreateCurrencyRate(store *model.Store, src *billing.StoreSource) http
 				fmt.Sprintf("rate_micros must be between 1 and %d", maxRateMicros))
 			return
 		}
+		// SQLite 以字符串存时间，带偏移的同一时刻会绕过 uk_currency_rates_effective，
+		// 也会打乱 ListCurrencyRates 的字符串排序；与价目创建路径一致先归一到 UTC。
+		effectiveAt = effectiveAt.UTC()
 		rate := &model.CurrencyRate{
 			FromCurrency: from,
 			ToCurrency:   to,

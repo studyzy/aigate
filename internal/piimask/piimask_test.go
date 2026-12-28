@@ -122,6 +122,29 @@ func TestRecorderIgnoresEmptyAndDedupe(t *testing.T) {
 	}
 }
 
+// 不同起点的重叠原文：Replacer 会先消耗前面那条，把后面那条的尾部留在日志里；
+// 区间并集替换必须覆盖整个重叠区间。
+func TestRecorderMasksOverlappingOriginals(t *testing.T) {
+	r := piimask.NewRecorder()
+	r.Record("abcde")
+	r.Record("cdefg")
+	got := r.Apply("prefix abcdefg suffix")
+	if strings.Contains(got, "abcdefg") || strings.Contains(got, "fg") ||
+		strings.Contains(got, "abcde") || strings.Contains(got, "cdefg") {
+		t.Fatalf("overlapping originals left unmasked tail: %q", got)
+	}
+	if !strings.Contains(got, "****") {
+		t.Fatalf("no mask in result: %q", got)
+	}
+	// 单独出现的原文仍按各自形态掩码。
+	if got := r.Apply("abcde"); got != "ab****de" {
+		t.Fatalf("single original = %q, want ab****de", got)
+	}
+	if got := r.Apply("cdefg"); got != "cd****fg" {
+		t.Fatalf("single original = %q, want cd****fg", got)
+	}
+}
+
 // TestRecorderApplyIdempotent 重复 Apply 不应二次掩码。
 func TestRecorderApplyIdempotent(t *testing.T) {
 	r := piimask.NewRecorder()

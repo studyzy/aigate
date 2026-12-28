@@ -15,6 +15,7 @@ const rechartsProps = vi.hoisted(() => ({
 const apiState = vi.hoisted(() => ({
   costNanos: "2230681230",
   providerModels: null as Array<Record<string, unknown>> | null,
+  serviceModelsError: null as Error | null,
 }));
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -123,6 +124,7 @@ vi.mock("@/lib/api", () => ({
       });
     }
     if (path === "/admin/service-models") {
+      if (apiState.serviceModelsError) return Promise.reject(apiState.serviceModelsError);
       return Promise.resolve({
         service_models: [
           { id: 21, name: "svc-a", display_name: "Service A" },
@@ -164,6 +166,7 @@ describe("DashboardPage", () => {
     vi.mocked(api).mockClear();
     apiState.costNanos = "2230681230";
     apiState.providerModels = null;
+    apiState.serviceModelsError = null;
     rechartsProps.lines.length = 0;
     rechartsProps.yAxes.length = 0;
     rechartsProps.grids.length = 0;
@@ -296,5 +299,16 @@ describe("DashboardPage", () => {
     expect((await screen.findByTestId("dashboard-cost")).textContent).toBe("¥0.00");
     expect(screen.queryByTestId("dashboard-cost-config-link")).toBeNull();
     expect(screen.queryByText(translate("en", "dashboard.costUnpricedHint"))).toBeNull();
+  });
+
+  it("shows an error/retry state instead of the empty-state CTA when service models fail", async () => {
+    apiState.serviceModelsError = new Error("service models unavailable");
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText("service models unavailable")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByText(translate("en", "dashboard.emptyTitle"))).toBeNull();
+    expect(screen.queryByTestId("dashboard-chart")).toBeNull();
   });
 });

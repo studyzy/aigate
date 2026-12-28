@@ -15,6 +15,12 @@ coverage.out
 *.db-shm
 *.db-wal
 
+# Local secrets: the builder stage does COPY . ., so .env files would otherwise
+# land in a build layer / build cache. Keep the checked-in template only.
+.env
+.env.*
+!.env.example
+
 # Change records (not build inputs)
 openspec/
 

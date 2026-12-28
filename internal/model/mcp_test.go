@@ -583,3 +583,64 @@ func TestMCPServerConnectionFieldsClearProbeCache(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateMCPServer_WritesValidatedValuesOnly 断言只有经校验、类型规范的字段值进入 UPDATE：
+// 类型不符的入参不能被数据库隐式转换（如 credential_id:"5"），未知键不能直达 SQL，
+// 且调用方传入的 fields 不被就地改写（审计差异会复用它）。
+func TestUpdateMCPServer_WritesValidatedValuesOnly(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	srv := mustCreateMCPServer(t, store, "typed")
+
+	fields := map[string]any{
+		"auth_mode":       "none",
+		"credential_id":   "5",
+		"timeout_seconds": "abc",
+		"name":            123,
+	}
+	if _, err := store.UpdateMCPServer(ctx, srv.ID, fields); err != nil {
+		t.Fatalf("UpdateMCPServer(mistyped fields): %v", err)
+	}
+	got, err := store.GetMCPServer(ctx, srv.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer: %v", err)
+	}
+	if got.CredentialID != 0 || got.TimeoutSeconds != 60 || got.Name != "typed" || got.AuthMode != "none" {
+		t.Fatalf("untyped values reached the database: %+v", got)
+	}
+	if len(fields) != 4 {
+		t.Fatalf("caller's fields map was mutated: %v", fields)
+	}
+	if _, ok := fields["prefix"]; ok {
+		t.Fatalf("UpdateMCPServer leaked prefix into caller's map: %v", fields)
+	}
+
+	for _, bad := range []map[string]any{
+		{"unknown_column": "x"},
+		{"enabled": "false"},
+	} {
+		if _, err := store.UpdateMCPServer(ctx, srv.ID, bad); !model.IsValidationError(err) {
+			t.Fatalf("UpdateMCPServer(%v) = %v, want validation error", bad, err)
+		}
+	}
+	got, err = store.GetMCPServer(ctx, srv.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer: %v", err)
+	}
+	if !got.Enabled || got.Name != "typed" {
+		t.Fatalf("rejected updates changed stored values: %+v", got)
+	}
+
+	// 正常类型的值仍按校验后的 merged 写入。
+	typed := map[string]any{"auth_mode": "bearer", "credential_id": 7}
+	updated, err := store.UpdateMCPServer(ctx, srv.ID, typed)
+	if err != nil {
+		t.Fatalf("UpdateMCPServer(typed fields): %v", err)
+	}
+	if updated.AuthMode != "bearer" || updated.CredentialID != 7 {
+		t.Fatalf("typed update = %+v, want bearer/7", updated)
+	}
+	if len(typed) != 2 {
+		t.Fatalf("caller's fields map was mutated: %v", typed)
+	}
+}

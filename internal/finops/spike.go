@@ -324,8 +324,8 @@ func (e *Evaluator) evaluateSpikeTarget(ctx context.Context, now time.Time, st *
 	}
 }
 
-// cleanupSpikeState 清理不再存在的实体对应的状态行：active 先补发 resolved
-// （失败则保留行等待下次重试），resolved 直接删除。
+// cleanupSpikeState 清理不再存在的实体对应的状态行：active 先尽力补发 resolved
+// （emitAlert 无返回值，通知失败只告警、不重试），随后删除状态行；resolved 直接删除。
 func (e *Evaluator) cleanupSpikeState(ctx context.Context, row model.FinOpsAlertState, now time.Time) {
 	switch row.State {
 	case model.FinOpsStateActive:
@@ -457,7 +457,7 @@ func spikeHit(targetNanos, baseSumNanos int64, multiplier float64, minAmount int
 	return true
 }
 
-// sameSpikeDate 比较两个日期标签是否表示同一自然日（统一按 UTC 日期比较）。
+// sameSpikeDate 比较两个日期标签是否表示同一自然日。
 func sameSpikeDate(a, b time.Time) bool {
 	return spikeDateKey(a) == spikeDateKey(b)
 }
@@ -467,7 +467,10 @@ func spikeDateBefore(a, b time.Time) bool {
 	return spikeDateKey(a) < spikeDateKey(b)
 }
 
-// spikeDateKey 把时间归一为可比较的自然日键（UTC 日期）。
+// spikeDateKey 把日期标签归一为可比较的自然日键。
+// 日期标签是「业务时区当日 00:00」的无时区日期，落库后再读回时驱动可能把它标成
+// UTC，也可能标成本地时区；统一转成 UTC 会把后者错移一天，导致同日重复触发或漏触发。
+// 因此直接取时间自身所在时区的年月日（标签的时分秒恒为 0），不跨时区换算。
 func spikeDateKey(t time.Time) string {
-	return t.UTC().Format("2006-01-02")
+	return t.Format("2006-01-02")
 }

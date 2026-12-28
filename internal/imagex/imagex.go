@@ -40,6 +40,12 @@ const (
 	MaxDimension = 8000
 	// MaxEncodedBytes 是 Anthropic 单张 base64 图片的体积上限（5 MB）。
 	MaxEncodedBytes = 5 * 1024 * 1024
+	// maxDecodePixels / maxDecodeSide 是整图解码前的硬上限：请求侧传入不可信图片，
+	// 头部声明的尺寸过大时必须先拒绝，避免解码器按声明尺寸分配数 GB 的 RGBA 缓冲。
+	// MaxDimension 的平方允许合法的 8000×8000 图被等比缩小；再放大单边到 4 倍，
+	// 覆盖极端长宽比但仍远小于任意伪造头部。
+	maxDecodePixels = int64(MaxDimension) * int64(MaxDimension)
+	maxDecodeSide   = 4 * MaxDimension
 	// jpegQuality 是 PNG 超限后回退 JPEG 时的质量。
 	jpegQuality = 85
 	// cacheEntries 限制转换结果缓存条数：同一张图会随会话历史反复出现，缓存可避免每轮重复解码。
@@ -123,16 +129,22 @@ func NormalizeBase64(mediaType, data string) Result {
 func normalize(raw []byte) Result {
 	kind := SniffType(raw)
 	needsTranscode := kind == "image/webp"
-	if !needsTranscode && len(raw) <= MaxEncodedBytes*3/4 {
-		// 先只读尺寸，避免为常见的小 PNG/JPEG 做整图解码。
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
-		if err != nil || (cfg.Width <= MaxDimension && cfg.Height <= MaxDimension) {
-			return Result{}
-		}
-	}
 	if kind == "image/gif" {
 		// GIF 可能是动图，重编码会丢帧；交给上游自行处理。
 		return Result{}
+	}
+	// 无论是否需要转码、无论载荷大小，都先只读头部尺寸（WebP 含 DecodeConfig），
+	// 尺寸不可读或超出硬上限时原样返回，绝不进入整图解码。
+	cfg, ok := decodeConfig(kind, raw)
+	if !ok || !withinDecodeLimits(cfg) {
+		return Result{}
+	}
+	if !needsTranscode {
+		// 常见的小 PNG/JPEG 无需整图解码；体积超限的仍需重编码缩小。
+		if len(raw) <= MaxEncodedBytes*3/4 &&
+			cfg.Width <= MaxDimension && cfg.Height <= MaxDimension {
+			return Result{}
+		}
 	}
 
 	var img image.Image
@@ -170,6 +182,36 @@ func normalize(raw []byte) Result {
 		}
 	}
 	return Result{}
+}
+
+// decodeConfig 只读头部尺寸：PNG/JPEG 走标准库，WebP 走 x/image/webp，
+// 与 decodeWebP 一样兼容「VP8X 声明 alpha + VP8L 裸码流」的截图格式。
+func decodeConfig(kind string, raw []byte) (image.Config, bool) {
+	switch kind {
+	case "image/webp":
+		if cfg, err := webp.DecodeConfig(bytes.NewReader(raw)); err == nil {
+			return cfg, true
+		}
+		if vp8l := findRIFFChunk(raw, "VP8L"); vp8l != nil {
+			if cfg, err := webp.DecodeConfig(bytes.NewReader(wrapWebPChunk("VP8L", vp8l))); err == nil {
+				return cfg, true
+			}
+		}
+		return image.Config{}, false
+	case "image/png", "image/jpeg":
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+		return cfg, err == nil
+	default:
+		return image.Config{}, false
+	}
+}
+
+// withinDecodeLimits 按头部声明的像素数与单边长度判定是否允许整图解码。
+func withinDecodeLimits(cfg image.Config) bool {
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxDecodeSide || cfg.Height > maxDecodeSide {
+		return false
+	}
+	return int64(cfg.Width)*int64(cfg.Height) <= maxDecodePixels
 }
 
 // decodeWebP 解码 WebP。x/image/webp 会拒绝「VP8X 扩展头声明了 alpha、负载却是无损 VP8L」

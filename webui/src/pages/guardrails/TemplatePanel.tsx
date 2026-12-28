@@ -23,6 +23,9 @@ import { TemplateResultList } from "./GuardrailList";
 /** 待启用清单的一行：逐条 review 后启用并绑定，复用现有 toggle / replaceBindings。 */
 function PendingRow({ name, guardrail }: { name: string; guardrail: Guardrail | null }) {
   const { t } = useI18n();
+  const [error, setError] = useState<string | null>(null);
+  // 记录失败步骤：重试时只重跑失败的那一步，避免已成功的 toggle 被重复执行。
+  const [failedStep, setFailedStep] = useState<"toggle" | "bind" | null>(null);
   const bindings = useBindings(guardrail?.id ?? null);
   const toggle = useApiMutation(
     [guardrailKeys.all],
@@ -37,8 +40,24 @@ function PendingRow({ name, guardrail }: { name: string; guardrail: Guardrail | 
 
   async function review() {
     if (!guardrail) return;
-    await toggle.mutateAsync(guardrail.id);
-    await bind.mutateAsync(guardrail.id);
+    setError(null);
+    const retryStep = failedStep;
+    setFailedStep(null);
+    if (retryStep !== "bind") {
+      try {
+        await toggle.mutateAsync(guardrail.id);
+      } catch (err) {
+        setFailedStep("toggle");
+        setError(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
+    try {
+      await bind.mutateAsync(guardrail.id);
+    } catch (err) {
+      setFailedStep("bind");
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   return (
@@ -58,9 +77,14 @@ function PendingRow({ name, guardrail }: { name: string; guardrail: Guardrail | 
           disabled={!guardrail || toggle.isPending || bind.isPending}
           onClick={() => void review()}
         >
-          {t("guardrail.template.enableBind")}
+          {failedStep ? t("common.retry") : t("guardrail.template.enableBind")}
         </Button>
       </div>
+      {error ? (
+        <div className="w-full" data-testid={"pending-error-" + name}>
+          <ErrorText>{error}</ErrorText>
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -86,7 +110,8 @@ export function TemplatePanel() {
   const selected: GuardrailTemplate | null = templates.data?.items.find((it) => it.id === selectedId) ?? null;
   const parameters = selected?.parameters ?? [];
   const missingParameter = parameters.some((p) => p.required && !params[p.name]?.trim());
-  const needsModel = Boolean(selected?.requires_parameters);
+  // 模型选择器按自身条件展示：requires_parameters 只描述模板参数，不代表需要裁判模型。
+  const needsModel = parameters.length > 0;
   const canInstantiate = Boolean(selected) && !missingParameter && (!needsModel || modelId !== "");
 
   function select(template: GuardrailTemplate) {
@@ -168,16 +193,16 @@ export function TemplatePanel() {
                   />
                 </Field>
               ))}
-              <Field label={t("guardrail.template.model")}>
-                <Select aria-label={t("guardrail.template.model")} value={modelId} onChange={(e) => setModelId(e.target.value)}>
-                  <option value="">{t("guardrail.template.modelPlaceholder")}</option>
-                  {(models.data?.models ?? []).map((m) => (
-                    <option key={m.id} value={String(m.id)}>{m.model_name || m.model_id}</option>
-                  ))}
-                </Select>
-              </Field>
             </div>
           ) : null}
+          <Field label={t("guardrail.template.model")}>
+            <Select aria-label={t("guardrail.template.model")} value={modelId} onChange={(e) => setModelId(e.target.value)}>
+              <option value="">{t("guardrail.template.modelPlaceholder")}</option>
+              {(models.data?.models ?? []).map((m) => (
+                <option key={m.id} value={String(m.id)}>{m.model_name || m.model_id}</option>
+              ))}
+            </Select>
+          </Field>
           <Field label={t("guardrail.template.namePrefix")}>
             <Input
               aria-label={t("guardrail.template.namePrefix")}

@@ -309,3 +309,38 @@ func TestAgentUASampleDDLMatchesModel(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordAgentUASample_InvalidUTF8 断言请求头可能带来的 obs-text 非法字节在落库前
+// 被归一化为合法 UTF-8：MySQL utf8mb4_bin 严格模式不接受这类字符串，会让整条用量投影回滚。
+func TestRecordAgentUASample_InvalidUTF8(t *testing.T) {
+	store := newTestStore(t)
+	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+
+	raw := "agent/\xff/1.0" // \xff 是 Go 头解析允许、但非法的 UTF-8 obs-text 字节
+	if utf8.ValidString(raw) {
+		t.Fatal("test fixture must be invalid UTF-8")
+	}
+	if err := store.RecordAgentUASample(testCtx(), raw, at); err != nil {
+		t.Fatalf("record invalid UTF-8 UA: %v", err)
+	}
+	rows := listAgentUASamples(t, store)
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	if want := "agent/\uFFFD/1.0"; rows[0].UserAgent != want {
+		t.Fatalf("stored UA = %q, want %q", rows[0].UserAgent, want)
+	}
+	if !utf8.ValidString(rows[0].UserAgent) {
+		t.Fatalf("stored UA is not valid UTF-8: %q", rows[0].UserAgent)
+	}
+	// 归一化后再按 rune 边界截断：非法字节出现在长 UA 末尾也不能留下半截 rune。
+	long := strings.Repeat("界", 200) + "\xff"
+	if err := store.RecordAgentUASample(testCtx(), long, at); err != nil {
+		t.Fatalf("record long invalid UTF-8 UA: %v", err)
+	}
+	for _, row := range listAgentUASamples(t, store) {
+		if !utf8.ValidString(row.UserAgent) || len(row.UserAgent) > 512 {
+			t.Fatalf("stored UA is invalid UTF-8 or too long: %q (%d bytes)", row.UserAgent, len(row.UserAgent))
+		}
+	}
+}

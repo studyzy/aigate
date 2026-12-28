@@ -295,6 +295,29 @@ func TestCleanPassthroughHistory(t *testing.T) {
 	}
 }
 
+// TestCleanPassthroughHistoryDropsNullFields 覆盖历史项顶层 null 字段的删除（与兼容选项无关）。
+func TestCleanPassthroughHistoryDropsNullFields(t *testing.T) {
+	req := map[string]any{"input": []any{
+		map[string]any{"type": "reasoning", "id": "rs_1", "summary": []any{}, "content": nil, "encrypted_content": nil},
+		map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": "hi"}}},
+	}}
+	cleanPassthroughHistory(req, model.CompatOptions{})
+	items := req["input"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("items = %d: %v", len(items), items)
+	}
+	r := items[0].(map[string]any)
+	if _, ok := r["content"]; ok {
+		t.Fatalf("null content kept: %v", r)
+	}
+	if _, ok := r["encrypted_content"]; ok {
+		t.Fatalf("null encrypted_content kept: %v", r)
+	}
+	if r["id"] != "rs_1" || r["type"] != "reasoning" {
+		t.Fatalf("non-null fields must be kept: %v", r)
+	}
+}
+
 // TestApplyResponsesCompatDefaults 覆盖默认值补齐与模型级封顶。
 func TestApplyResponsesCompatDefaults(t *testing.T) {
 	compat := model.CompatOptions{DefaultMaxOutputTokens: 100, MaxOutputTokensLimit: 200, DefaultReasoningEffort: "high"}
@@ -654,5 +677,112 @@ func TestResponsesBackgroundMessagesReusesRequestMeta(t *testing.T) {
 	}
 	if resp["instructions"] != "keep me" {
 		t.Fatalf("stored instructions = %v, want request meta instructions", resp["instructions"])
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 回归：配置型 budget 思考的两条不变式、抬高 max_tokens 的上限收敛
+// ---------------------------------------------------------------------------
+
+func configuredBudgetThinkingCompat() model.CompatOptions {
+	return model.CompatOptions{
+		ResponsesRoute:    model.ResponsesRouteMessages,
+		AnthropicThinking: json.RawMessage(`{"type":"enabled","budget_tokens":16384}`),
+	}
+}
+
+// TestConvertResponsesToMessages_ConfiguredBudgetThinkingGuard：配置了
+// anthropic_thinking={"type":"enabled","budget_tokens":N} 时，同样要过
+// currentToolLoopHasThinking 与 max_tokens > budget 两道守卫。
+func TestConvertResponsesToMessages_ConfiguredBudgetThinkingGuard(t *testing.T) {
+	compat := configuredBudgetThinkingCompat()
+	t.Run("plain request keeps configured thinking", func(t *testing.T) {
+		req := map[string]any{"input": "hi", "max_output_tokens": float64(1000)}
+		conv, err := convertResponsesToMessages(req, messagesConvertOptions{upstreamModel: "c", compat: compat})
+		if err != nil {
+			t.Fatalf("convert: %v", err)
+		}
+		th, _ := conv.body["thinking"].(map[string]any)
+		if th["budget_tokens"] != float64(16384) {
+			t.Fatalf("thinking = %v, want configured budget", conv.body["thinking"])
+		}
+		if maxTokens, _ := conv.body["max_tokens"].(int); maxTokens <= 16384 {
+			t.Fatalf("max_tokens = %v, want > budget", conv.body["max_tokens"])
+		}
+	})
+
+	t.Run("tool loop without thinking disables configured thinking", func(t *testing.T) {
+		req := map[string]any{
+			"tools": []any{map[string]any{"type": "function", "name": "shell"}},
+			"input": []any{
+				map[string]any{"type": "message", "role": "user", "content": "go"},
+				map[string]any{"type": "function_call", "call_id": "c1", "name": "shell", "arguments": `{}`},
+				map[string]any{"type": "function_call_output", "call_id": "c1", "output": "ok"},
+			},
+		}
+		conv, err := convertResponsesToMessages(req, messagesConvertOptions{upstreamModel: "c", compat: compat})
+		if err != nil {
+			t.Fatalf("convert: %v", err)
+		}
+		if _, on := conv.body["thinking"]; on {
+			t.Fatalf("configured thinking must stay off when the tool loop has no thinking: %v", conv.body["thinking"])
+		}
+	})
+
+	t.Run("cap below budget disables configured thinking", func(t *testing.T) {
+		capped := compat
+		capped.MaxOutputTokensLimit = 8192
+		req := map[string]any{"input": "hi", "max_output_tokens": float64(1000)}
+		conv, err := convertResponsesToMessages(req, messagesConvertOptions{upstreamModel: "c", compat: capped})
+		if err != nil {
+			t.Fatalf("convert: %v", err)
+		}
+		if _, on := conv.body["thinking"]; on {
+			t.Fatalf("thinking must stay off when the cap cannot hold the budget: %v", conv.body["thinking"])
+		}
+	})
+}
+
+// TestConvertResponsesToMessages_ThinkingRaiseRespectsCaps：抬高 max_tokens 满足思考预算时
+// 不得越过 compat 模型级封顶，也不得越过密钥级上限（内部标记）。
+func TestConvertResponsesToMessages_ThinkingRaiseRespectsCaps(t *testing.T) {
+	cases := []struct {
+		name    string
+		compat  model.CompatOptions
+		cap     float64
+		wantOn  bool
+		wantMax int
+	}{
+		{name: "no cap keeps the existing raise", compat: model.CompatOptions{}, wantOn: true, wantMax: 16384 + messagesFallbackMaxTokens},
+		{name: "model limit below budget turns thinking off", compat: model.CompatOptions{MaxOutputTokensLimit: 8192}, wantOn: false},
+		{name: "model limit above budget clamps the raise", compat: model.CompatOptions{MaxOutputTokensLimit: 20000}, wantOn: true, wantMax: 20000},
+		{name: "key cap below budget turns thinking off", cap: 16384, wantOn: false},
+		{name: "key cap above budget clamps the raise", cap: 20000, wantOn: true, wantMax: 20000},
+		{name: "strictest cap wins", compat: model.CompatOptions{MaxOutputTokensLimit: 20000}, cap: 19000, wantOn: true, wantMax: 19000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := map[string]any{
+				"reasoning":         map[string]any{"effort": "high"},
+				"max_output_tokens": float64(1000),
+				"input":             "hi",
+			}
+			if tc.cap > 0 {
+				req[responsesKeyMaxTokensCapField] = tc.cap
+			}
+			conv, err := convertResponsesToMessages(req, messagesConvertOptions{upstreamModel: "c", compat: tc.compat})
+			if err != nil {
+				t.Fatalf("convert: %v", err)
+			}
+			_, on := conv.body["thinking"]
+			if on != tc.wantOn {
+				t.Fatalf("thinking on = %v, want %v (body=%v)", on, tc.wantOn, conv.body)
+			}
+			if tc.wantMax > 0 {
+				if got, _ := conv.body["max_tokens"].(int); got != tc.wantMax {
+					t.Fatalf("max_tokens = %v, want %d", conv.body["max_tokens"], tc.wantMax)
+				}
+			}
+		})
 	}
 }

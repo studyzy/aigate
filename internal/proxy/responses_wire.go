@@ -24,7 +24,10 @@ package proxy
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
+
+	"aigate/internal/memory"
 )
 
 // responsesMeta 保存单次 Responses 请求的身份字段与需回显的标准字段。
@@ -61,7 +64,24 @@ func newResponsesMeta(reqBody map[string]any, id, model string, store bool) resp
 		return meta
 	}
 	if v, ok := reqBody["instructions"]; ok {
-		meta.Instructions = v
+		if s, ok := v.(string); ok {
+			cleaned := memory.StripContext(s)
+			switch {
+			case cleaned != "":
+				meta.Instructions = cleaned
+			case s == "":
+				// 客户端原本就是空串：保留空串。
+				meta.Instructions = ""
+			case strings.HasPrefix(s, "\n\n"):
+				// 客户端原本是空串，注入块以 AppendSystem 的 "\n\n" 分隔符开头。
+				meta.Instructions = ""
+			default:
+				// 字符串里只有注入块：客户端原本没有 instructions，恢复为缺失（nil）。
+				meta.Instructions = nil
+			}
+		} else {
+			meta.Instructions = v
+		}
 	}
 	if tools, ok := reqBody["tools"].([]any); ok && tools != nil {
 		meta.Tools = append([]any{}, tools...)

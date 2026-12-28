@@ -15,6 +15,7 @@ import type {
 } from "@/api/types";
 import { EntityIcon } from "@/components/EntityIcon";
 import { MetricIcon } from "@/components/ui/MetricIcon";
+import { QueryError } from "@/components/ui/QueryError";
 import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { Card, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
@@ -203,6 +204,22 @@ export function DashboardPage() {
     keys.error ??
     users.error ??
     projects.error;
+  // 请求失败是独立状态：不能让 /admin/service-models 失败落到「暂无模型」的创建引导。
+  const showContent = !loading && !failed;
+  const noModels = showContent && (serviceModels.data?.service_models.length ?? 0) === 0;
+  const retryAll = () => {
+    void Promise.all([
+      summary.refetch(),
+      byModel.refetch(),
+      byUser.refetch(),
+      byAgent.refetch(),
+      models.refetch(),
+      serviceModels.refetch(),
+      keys.refetch(),
+      users.refetch(),
+      projects.refetch(),
+    ]);
+  };
 
   const providerModels = models.data?.models ?? [];
   // 只有已加载模型且全部缺少生效价目时才提示；任一模型已配价目（即使本期用量为 0）不提示。
@@ -233,10 +250,9 @@ export function DashboardPage() {
           </span>
         }
       />
-      {failed ? <p className="text-sm text-red-600 dark:text-red-400">{failed.message}</p> : null}
-      {loading ? (
-        <Spinner label={t("common.loading")} />
-      ) : (serviceModels.data?.service_models.length ?? 0) === 0 ? (
+      {loading ? <Spinner label={t("common.loading")} /> : null}
+      {failed ? <QueryError error={failed} onRetry={retryAll} /> : null}
+      {noModels ? (
         <EmptyState
           title={t("dashboard.emptyTitle")}
           description={t("dashboard.emptyHint")}
@@ -246,7 +262,8 @@ export function DashboardPage() {
             </Link>
           }
         />
-      ) : (
+      ) : null}
+      {showContent && !noModels ? (
         <div className="space-y-5">
           <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
             <Card
@@ -399,7 +416,7 @@ export function DashboardPage() {
             />
           </div>
         </div>
-      )}
+      ) : null}
     </section>
   );
 }

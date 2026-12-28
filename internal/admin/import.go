@@ -16,6 +16,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -183,17 +184,18 @@ type importRun struct {
 	summary importSummary
 	details []importDetail
 
-	groupIDs             map[string]uint          // 分组名 → ID
-	userIDs              map[string]uint          // 用户名 → ID
-	credentialIDs        map[string]uint          // 凭据名 → ID
-	providerModelIDs     map[string]uint          // provider/model_id → ID（上游模型幂等键）
-	providerModelKeys    map[uint]string          // ID → provider/model_id（关联边幂等键的反查表）
-	serviceModelIDs      map[string]uint          // name_key → ID（下游名幂等键与引用解析表）
-	targetKeys           map[string]struct{}      // 关联边幂等键
-	derivedServiceModels map[string]struct{}      // 本次由策略规则派生候选边的下游名 name_key
-	keyHashes            map[string]struct{}      // 密钥 token 哈希
-	autoServiceModels    map[string]model.AIModel // auto_key → 既有自动路由实例（dry-run 预览）
-	newProviderGroups    []importNewProviderGroup // 本次新建的上游模型组（延迟 ensure）
+	groupIDs             map[string]uint             // 分组名 → ID
+	userIDs              map[string]uint             // 用户名 → ID
+	credentialIDs        map[string]uint             // 凭据名 → ID
+	providerModelIDs     map[string]uint             // provider/model_id → ID（上游模型幂等键）
+	providerModelKeys    map[uint]string             // ID → provider/model_id（关联边幂等键的反查表）
+	serviceModelIDs      map[string]uint             // name_key → ID（下游名幂等键与引用解析表）
+	targetKeys           map[string]struct{}         // 关联边幂等键
+	derivedServiceModels map[string]struct{}         // 本次由策略规则派生候选边的下游名 name_key
+	keyHashes            map[string]struct{}         // 密钥 token 哈希
+	autoServiceModels    map[string]model.AIModel    // auto_key → 既有自动路由实例（dry-run 预览）
+	newProviderGroups    []importNewProviderGroup    // 本次新建的上游模型组（延迟 ensure）
+	plannedServiceModels []importPlannedServiceModel // dry-run 已计划的下游模型名与别名
 }
 
 // importNewProviderGroup 记录本次导入新建的上游模型组：显式 service-models / targets
@@ -539,18 +541,23 @@ func (r *importRun) importCredentials(items []importCredential) {
 			r.record(importKindCredential, name, importActionError, err.Error())
 			continue
 		}
-		if err := r.store.CreateCredential(r.ctx, c); err != nil {
+		// enabled 带 default 标签，显式 false 在 INSERT 时会被 GORM 跳过，创建后补一次定向更新；
+		// 两步放同一事务，失败时不留下带默认值的残留行，也不登记引用解析表。
+		if err := r.store.WithTx(r.ctx, func(tx *model.Store) error {
+			if err := tx.CreateCredential(r.ctx, c); err != nil {
+				return err
+			}
+			if item.Enabled != nil && !*item.Enabled {
+				updated, err := tx.UpdateCredential(r.ctx, c.ID, map[string]any{"enabled": false})
+				if err != nil {
+					return err
+				}
+				c = updated
+			}
+			return nil
+		}); err != nil {
 			r.record(importKindCredential, name, importActionError, err.Error())
 			continue
-		}
-		// enabled 带 default 标签，显式 false 在 INSERT 时会被 GORM 跳过，创建后补一次定向更新。
-		if item.Enabled != nil && !*item.Enabled {
-			updated, err := r.store.UpdateCredential(r.ctx, c.ID, map[string]any{"enabled": false})
-			if err != nil {
-				r.record(importKindCredential, name, importActionError, err.Error())
-				continue
-			}
-			c = updated
 		}
 		r.credentialIDs[name] = c.ID
 		r.record(importKindCredential, name, importActionCreated, "")
@@ -640,18 +647,23 @@ func (r *importRun) importProviderModels(items []importProviderModel) {
 			r.record(importKindProviderModel, ref, importActionCreated, "")
 			continue
 		}
-		if err := r.store.CreateProviderModel(r.ctx, m); err != nil {
+		// 带 default 标签的零值字段在 INSERT 时会被 GORM 跳过，显式零值需补一次定向更新；
+		// 创建与补写同事务，失败时整条回滚，后续条目不会解析到带默认值的半成品行。
+		if err := r.store.WithTx(r.ctx, func(tx *model.Store) error {
+			if err := tx.CreateProviderModel(r.ctx, m); err != nil {
+				return err
+			}
+			if patch := importModelZeroPatch(item); len(patch) > 0 {
+				updated, err := tx.UpdateProviderModel(r.ctx, m.ID, patch)
+				if err != nil {
+					return err
+				}
+				m = updated
+			}
+			return nil
+		}); err != nil {
 			r.record(importKindProviderModel, ref, importActionError, err.Error())
 			continue
-		}
-		// 带 default 标签的零值字段在 INSERT 时会被 GORM 跳过，显式零值需补一次定向更新。
-		if patch := importModelZeroPatch(item); len(patch) > 0 {
-			updated, err := r.store.UpdateProviderModel(r.ctx, m.ID, patch)
-			if err != nil {
-				r.record(importKindProviderModel, ref, importActionError, err.Error())
-				continue
-			}
-			m = updated
 		}
 		r.providerModelIDs[key] = m.ID
 		r.newProviderGroups = append(r.newProviderGroups, importNewProviderGroup{
@@ -719,6 +731,11 @@ func (r *importRun) previewAutoServiceModel(g importNewProviderGroup) {
 			res = model.AutoEnsureResult{ServiceModel: &sm}
 		} else if _, taken := r.serviceModelIDs[model.NormalizeServiceModelName(autoName)]; taken {
 			res = model.AutoEnsureResult{Skipped: true}
+		} else if conflict, err := r.autoServiceModelNameConflict(autoName); err != nil {
+			r.record(importKindServiceModel, autoName, importActionError, err.Error())
+			return
+		} else if conflict {
+			res = model.AutoEnsureResult{Skipped: true}
 		} else {
 			res = model.AutoEnsureResult{Created: true}
 		}
@@ -748,6 +765,26 @@ func (r *importRun) previewAutoServiceModel(g importNewProviderGroup) {
 			importTargetRef(svcName, importModelRef(g.provider, g.modelID)),
 		)
 	}
+}
+
+// autoServiceModelNameConflict 与 ensureAutoServiceModelsTx 的
+// checkServiceModelAliasConflictsTx 同口径：自动实例的规范名撞库内既有别名或本次
+// payload 已计划的别名时，真实导入会按 skipped 返回，dry-run 必须给出同样的计划。
+func (r *importRun) autoServiceModelNameConflict(autoName string) (bool, error) {
+	nameKey := model.NormalizeServiceModelName(autoName)
+	if err := r.store.CheckServiceModelAliasConflicts(r.ctx, 0, nameKey, nil); err != nil {
+		if errors.Is(err, model.ErrServiceModelConflict) {
+			return true, nil
+		}
+		return false, err
+	}
+	if err := plannedServiceModelAliasConflicts(r.plannedServiceModels, nameKey, nil); err != nil {
+		if errors.Is(err, model.ErrServiceModelConflict) {
+			return true, nil
+		}
+		return false, err
+	}
+	return false, nil
 }
 
 // recordAutoServiceModel 记录自动路由实例的 created 明细并登记引用解析表。
@@ -888,18 +925,31 @@ func (r *importRun) importServiceModels(items []importServiceModel, targets []im
 				r.derivedServiceModels[nameKey] = struct{}{}
 			}
 			planned = append(planned, importPlannedServiceModel{nameKey: nameKey, aliases: aliases})
+			r.plannedServiceModels = planned
 			r.record(importKindServiceModel, name, importActionCreated, "")
 			continue
 		}
-		if err := r.store.CreateServiceModel(r.ctx, m); err != nil {
-			r.record(importKindServiceModel, name, importActionError, cleanServiceModelConflict(err))
+		// 服务行与派生候选边同步成功才算新建成功：同事务提交，失败整条回滚，
+		// 不会留下无候选边且未登记引用解析表的下游行。
+		var createErr error
+		err = r.store.WithTx(r.ctx, func(tx *model.Store) error {
+			if createErr = tx.CreateServiceModel(r.ctx, m); createErr != nil {
+				return createErr
+			}
+			if derived {
+				return tx.SyncAIModelTargets(r.ctx, m.ID, derivedIDs)
+			}
+			return nil
+		})
+		if createErr != nil {
+			r.record(importKindServiceModel, name, importActionError, cleanServiceModelConflict(createErr))
+			continue
+		}
+		if err != nil {
+			r.record(importKindServiceModel, name, importActionError, err.Error())
 			continue
 		}
 		if derived {
-			if err := r.store.SyncAIModelTargets(r.ctx, m.ID, derivedIDs); err != nil {
-				r.record(importKindServiceModel, name, importActionError, err.Error())
-				continue
-			}
 			r.derivedServiceModels[nameKey] = struct{}{}
 		}
 		r.serviceModelIDs[nameKey] = m.ID

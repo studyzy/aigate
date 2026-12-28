@@ -326,6 +326,51 @@ describe("ProvidersPage", () => {
     });
   });
 
+  it("submits valid group limits as integers and keeps -1 as unlimited daily quota", async () => {
+    renderPage();
+    await expandProvider();
+    const modelRow = await screen.findByTestId("model-row-gpt-4o");
+    fireEvent.click(within(modelRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit model" });
+
+    expect((within(drawer).getByLabelText("Daily token quota") as HTMLInputElement).value).toBe("-1");
+    fireEvent.change(within(drawer).getByLabelText("Daily token quota"), { target: { value: "500" } });
+    fireEvent.change(within(drawer).getByLabelText("RPM limit"), { target: { value: "12" } });
+    fireEvent.change(within(drawer).getByLabelText("TPM limit"), { target: { value: "9000" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toHaveLength(1));
+    expect(apiCalls("/admin/provider-model-groups/10", "PUT")[0]).toMatchObject({
+      quota_day: 500,
+      rpm_limit: 12,
+      tpm_limit: 9000,
+    });
+  });
+
+  it("rejects empty, fractional and out-of-range group limits client-side", async () => {
+    renderPage();
+    await expandProvider();
+    const modelRow = await screen.findByTestId("model-row-gpt-4o");
+    fireEvent.click(within(modelRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit model" });
+    const save = within(drawer).getByRole("button", { name: "Save" });
+    const rpm = within(drawer).getByLabelText("RPM limit") as HTMLInputElement;
+
+    for (const bad of ["", "1.5", "-3", "abc"]) {
+      fireEvent.change(rpm, { target: { value: bad } });
+      fireEvent.click(save);
+      expect(within(drawer).getByText(/Enter a non-negative integer/)).toBeTruthy();
+      expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toEqual([]);
+      expect(rpm.value).toBe(bad === "abc" ? "" : bad);
+    }
+
+    // 修好后可以正常提交：空串不会静默变成 0（不限）。
+    fireEvent.change(rpm, { target: { value: "0" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toHaveLength(1));
+    expect(apiCalls("/admin/provider-model-groups/10", "PUT")[0]).toMatchObject({ rpm_limit: 0 });
+  });
+
   it("shows full provider and credential names in hover titles", async () => {
     const longProvider = "very-long-provider-name-that-overflows-the-column";
     installApi([
@@ -762,7 +807,7 @@ describe("ProvidersPage", () => {
     });
   });
 
-  it("maps discovered mode to protocol on create and stops offering systemone", async () => {
+  it("maps discovered mode to protocol on create and offers systemone", async () => {
     installApi(baseModels, [], {
       discover: {
         ok: true,
@@ -781,7 +826,7 @@ describe("ProvidersPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
 
     const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).not.toContain("systemone");
+    expect([...select.options].map((o) => o.value)).toContain("systemone");
     expect([...select.options].map((o) => o.value)).toContain("openai-decisions");
 
     fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "mixed-prov" } });

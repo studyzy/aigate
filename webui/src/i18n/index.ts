@@ -10,7 +10,13 @@ const STORAGE_KEY = "aigate.ui.lang";
 const listeners = new Set<() => void>();
 
 function readPref(): Lang {
-  const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(STORAGE_KEY);
+  let raw: string | null = null;
+  try {
+    raw = typeof localStorage === "undefined" ? null : localStorage.getItem(STORAGE_KEY);
+  } catch {
+    // 隐私模式或存储被禁用时读取会抛 SecurityError，回退到系统默认偏好。
+    raw = null;
+  }
   return raw === "en" || raw === "zh-CN" || raw === "system" ? raw : "system";
 }
 
@@ -35,7 +41,11 @@ export function getLangPref(): Lang {
 
 export function setLang(next: Lang) {
   pref = next;
-  if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, next);
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, next);
+  } catch {
+    // 写入被拒绝时保留内存中的偏好，不影响本次会话的文案切换。
+  }
   applyDocumentLang(resolve(next));
   listeners.forEach((fn) => fn());
 }

@@ -21,6 +21,7 @@ package callback
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -30,12 +31,19 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aigate/internal/httpx"
 	"aigate/internal/piimask"
 )
 
 const (
 	// MaxCapturedBodyBytes 是单侧（请求或响应）正文的采集上限，与 httpx.MaxBodyBytes 一致。
 	MaxCapturedBodyBytes = 1 << 20
+	// responseCaptureHeadroom 是响应采集保留的余量：正文先按「上限 + 余量」累积，
+	// 组装前统一掩码，再截断到上限，避免恰好跨在截断边界的 PII 只留下未掩码的前缀。
+	responseCaptureHeadroom = 64 << 10
+	// captureReadTimeout 是采集请求体前缀时的连接读截止时间：采集发生在鉴权/限流之前，
+	// 未鉴权客户端不得靠缓慢滴灌正文无限期占用请求 goroutine。与服务端 ReadHeaderTimeout 同口径。
+	captureReadTimeout = 10 * time.Second
 	// RequestIDHeader 是与 requestlog 共用的请求 ID 响应头。
 	RequestIDHeader = "X-AIGate-Request-Id"
 	// TraceIDHeader 允许客户端指定 Langfuse trace id（用于跨系统关联）。
@@ -75,19 +83,24 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 		if v := strings.TrimSpace(r.Header.Get(TraceIDHeader)); traceIDPattern.MatchString(v) {
 			traceID = v
 		}
-		sessionID := clip(strings.TrimSpace(r.Header.Get(SessionIDHeader)), 200)
-
 		// 读请求体前缀后拼回完整 body，超限的请求仍由数据面判为 413。
+		// 采集在鉴权/限流之前，故先给连接加读截止时间；读完立即清除，不影响 next 的读超时口径。
+		clearDeadline := setCaptureReadDeadline(w)
 		original := r.Body
 		prefix, err := io.ReadAll(io.LimitReader(original, MaxCapturedBodyBytes+1))
+		clearDeadline()
 		if err != nil {
 			slog.Warn("callback: read request body prefix failed", "error", err)
 		}
-		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(prefix), original))
+		// 采集阶段的读错误必须在拼回的字节流末尾重现，否则下游会把截断的请求体当成干净的 EOF。
+		r.Body = replayCapturedBody(prefix, original, err)
 		truncated := len(prefix) > MaxCapturedBodyBytes
 		// 先保留完整 prefix，掩码之后再截断（与 requestlog 一致：先掩码后截断）。
 
 		meta := parseRequestMeta(prefix)
+		// 会话标识走完整优先级链（含 metadata.session_id / prompt_cache_key / Langfuse 兜底），
+		// 与记忆读写侧共用同一口径，保证 Langfuse session 与记忆会话对齐。
+		sessionID := httpx.SessionID(r.Header, meta.sessionID, meta.promptCacheKey, true)
 		c := &collector{}
 		// 日志掩码：护栏命中区间通过 ctx 里的 Recorder 汇集。本中间件在 requestlog 外层，
 		// 先装 Recorder，内层 requestlog 发现已有就复用同一个。
@@ -107,6 +120,11 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 		}
 		if len(prefix) > MaxCapturedBodyBytes {
 			prefix = prefix[:MaxCapturedBodyBytes]
+		}
+		// 掩码之后再做最终截断：跨在采集边界上的原文已完整落入余量区并被替换。
+		if cw.buf.Len() > MaxCapturedBodyBytes {
+			cw.buf.Truncate(MaxCapturedBodyBytes)
+			cw.truncated = true
 		}
 
 		facts, attempts, ok := c.snapshot()
@@ -176,21 +194,61 @@ func shouldCapture(r *http.Request) bool {
 	return ok
 }
 
-// requestMeta 是能从请求体直接解析出的元信息。
-type requestMeta struct {
-	model  string
-	stream bool
-	user   string
+// setCaptureReadDeadline 给底层连接设置读截止时间并返回清除函数；底层不支持时为空操作。
+func setCaptureReadDeadline(w http.ResponseWriter) func() {
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(captureReadTimeout)); err != nil {
+		if !errors.Is(err, http.ErrNotSupported) {
+			slog.Warn("callback: set read deadline failed", "error", err)
+		}
+		return func() {}
+	}
+	return func() {
+		if err := rc.SetReadDeadline(time.Time{}); err != nil {
+			slog.Warn("callback: clear read deadline failed", "error", err)
+		}
+	}
 }
 
-// parseRequestMeta 尽力解析 model / stream / user（OpenAI 的 user 或 Anthropic 的 metadata.user_id）。
+// replayCapturedBody 把已读前缀、未读的原始 body 拼回；采集读错误在原始 body 读完后
+// 原样返回给下游，避免把「截断 + 错误」伪装成正常结束。
+func replayCapturedBody(prefix []byte, original io.ReadCloser, readErr error) io.ReadCloser {
+	readers := make([]io.Reader, 0, 3)
+	readers = append(readers, bytes.NewReader(prefix))
+	if original != nil {
+		readers = append(readers, original)
+	}
+	if readErr != nil {
+		readers = append(readers, &captureErrorReader{err: readErr})
+	}
+	return io.NopCloser(io.MultiReader(readers...))
+}
+
+// captureErrorReader 在拼回的字节流末尾持续返回采集阶段的读错误。
+type captureErrorReader struct{ err error }
+
+func (r *captureErrorReader) Read([]byte) (int, error) { return 0, r.err }
+
+// requestMeta 是能从请求体直接解析出的元信息。
+type requestMeta struct {
+	model          string
+	stream         bool
+	user           string
+	sessionID      string
+	promptCacheKey string
+}
+
+// parseRequestMeta 尽力解析 model / stream / user / metadata.session_id / prompt_cache_key
+// （user 取 OpenAI 的 user 或 Anthropic 的 metadata.user_id）。
 func parseRequestMeta(body []byte) requestMeta {
 	var v struct {
-		Model    string `json:"model"`
-		Stream   bool   `json:"stream"`
-		User     string `json:"user"`
-		Metadata struct {
-			UserID string `json:"user_id"`
+		Model          string `json:"model"`
+		Stream         bool   `json:"stream"`
+		User           string `json:"user"`
+		PromptCacheKey string `json:"prompt_cache_key"`
+		Metadata       struct {
+			UserID    string `json:"user_id"`
+			SessionID string `json:"session_id"`
 		} `json:"metadata"`
 	}
 	_ = json.Unmarshal(body, &v)
@@ -198,7 +256,13 @@ func parseRequestMeta(body []byte) requestMeta {
 	if user == "" {
 		user = strings.TrimSpace(v.Metadata.UserID)
 	}
-	return requestMeta{model: strings.TrimSpace(v.Model), stream: v.Stream, user: user}
+	return requestMeta{
+		model:          strings.TrimSpace(v.Model),
+		stream:         v.Stream,
+		user:           user,
+		sessionID:      strings.TrimSpace(v.Metadata.SessionID),
+		promptCacheKey: strings.TrimSpace(v.PromptCacheKey),
+	}
 }
 
 // endUser 决定 Langfuse 的 user_id：请求体用户优先，否则用网关用户 ID。
@@ -247,6 +311,7 @@ type captureWriter struct {
 	firstWrite  time.Time
 	buf         bytes.Buffer
 	truncated   bool
+	dropped     bool
 }
 
 func (cw *captureWriter) Header() http.Header { return cw.w.Header() }
@@ -285,16 +350,22 @@ func (cw *captureWriter) Flush() {
 // Unwrap 供 http.ResponseController 取得底层 ResponseWriter。
 func (cw *captureWriter) Unwrap() http.ResponseWriter { return cw.w }
 
-// accumulate 累积到上限后只置 truncated、不再追加；空写入不改变状态。
+// accumulate 按「最终上限 + 余量」累积：余量供掩码完整匹配跨边界的原文，
+// 到余量上限后只置 dropped/truncated、不再追加；空写入不改变状态。
 func (cw *captureWriter) accumulate(p []byte) {
-	if cw.truncated || len(p) == 0 {
+	if cw.dropped || len(p) == 0 {
 		return
 	}
-	remaining := MaxCapturedBodyBytes - cw.buf.Len()
+	remaining := MaxCapturedBodyBytes + responseCaptureHeadroom - cw.buf.Len()
 	if len(p) > remaining {
 		cw.buf.Write(p[:remaining])
+		cw.dropped = true
 		cw.truncated = true
 		return
 	}
 	cw.buf.Write(p)
+	if cw.buf.Len() > MaxCapturedBodyBytes {
+		// 按掩码前的采集长度判定截断，掩码缩短正文也不能把已丢弃的尾部误标为完整。
+		cw.truncated = true
+	}
 }

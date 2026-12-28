@@ -27,6 +27,7 @@ import (
 
 	"aigate/internal/guardrail"
 	_ "aigate/internal/guardrail/keyword" // 注册 keyword 类型
+	"aigate/internal/piimask"
 )
 
 // mustKind 从注册表取 keyword 实现；取不到说明 init 未注册。
@@ -791,5 +792,87 @@ func TestPlaceholderWordsAreNotRules(t *testing.T) {
 	// 真实分类词表仍然生效，占位符跳过不影响接线。
 	if got := mustEvaluate(t, k, cfg, "say fuck now"); got.Action != guardrail.ActionFlag {
 		t.Errorf("分类词表应仍命中 log，实得 %+v", got)
+	}
+}
+
+// TestBlockVerdictStillRecordsLaterPII 钉住：命中 block 后仍要为日志掩码收集器扫完
+// 剩余的规则与文本，否则被拦截请求体里的 PII 会原样落进日志/回调。
+func TestBlockVerdictStillRecordsLaterPII(t *testing.T) {
+	const emailRule = `{"name":"email","regex":"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+","action":"mask"}`
+	cases := []struct {
+		name string
+		cfg  string
+		text string
+	}{
+		{
+			name: "规则 block",
+			cfg:  `{"words":[{"value":"BLOCKME","action":"block"}],"patterns":[` + emailRule + `]}`,
+			text: "BLOCKME now",
+		},
+		{
+			name: "分类 block",
+			cfg: `{"categories":[{"category":"harm_toxic_abuse","enabled":true,"action":"block"}],` +
+				`"patterns":[` + emailRule + `]}`,
+			text: "say bullshit now",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			k := mustKind(t)
+			mustValidate(t, k, c.cfg)
+			rec := piimask.NewRecorder()
+			ctx := piimask.WithRecorder(context.Background(), rec)
+			in := evalTexts(c.text, "mail zhangsan@example.com", "another lisi@example.com")
+			v, err := k.Evaluate(ctx, in, json.RawMessage(c.cfg))
+			if err != nil {
+				t.Fatalf("Evaluate: %v", err)
+			}
+			if v.Action != guardrail.ActionBlock {
+				t.Fatalf("Action = %q, want block（裁决语义不能被改变）", v.Action)
+			}
+			for _, text := range in.Texts[1:] {
+				if masked := rec.Apply(text); strings.Contains(masked, "@example.com") {
+					t.Errorf("block 之后的 PII 未登记: Apply(%q) = %q", text, masked)
+				}
+			}
+			if rec.Len() < 2 {
+				t.Errorf("Recorder 只收到 %d 条原文，want ≥2", rec.Len())
+			}
+		})
+	}
+}
+
+// TestMatchCountBudget 钉住：自定义正则的命中数有上限，超预算按护栏失败处理
+// （fail_closed），不再一次性枚举数百万区间；预算内 block 规则仍取首个非零宽命中。
+func TestMatchCountBudget(t *testing.T) {
+	k := mustKind(t)
+	big := strings.Repeat("a", 10001)
+	maskCfg := `{"patterns":[{"name":"a","regex":"a","action":"mask"}]}`
+	if _, err := k.Evaluate(context.Background(), evalTexts(big), json.RawMessage(maskCfg)); err == nil {
+		t.Fatal("命中数超预算应判护栏失败（fail_closed），不能静默放行")
+	}
+	blockCfg := `{"patterns":[{"name":"a","regex":"a","action":"block"}]}`
+	if _, err := k.Evaluate(context.Background(), evalTexts(big), json.RawMessage(blockCfg)); err == nil {
+		t.Fatal("block 规则命中数超预算也应判护栏失败，不能静默放行")
+	}
+	v := mustEvaluate(t, k, blockCfg, "aaa")
+	if v.Action != guardrail.ActionBlock {
+		t.Fatalf("block 规则应只取首个命中并给出 block，实得 %+v", v)
+	}
+}
+
+// TestBlockRegexZeroWidthFirstHit 钉住：可空正则的首个命中是零宽区间，
+// firstOnly 必须取「首个非零宽命中」，否则后面的真实命中被静默跳过、block 规则放行。
+func TestBlockRegexZeroWidthFirstHit(t *testing.T) {
+	k := mustKind(t)
+	cfg := `{"patterns":[{"name":"secret","regex":"(secret)?","action":"block"}]}`
+	mustValidate(t, k, cfg)
+	v := mustEvaluate(t, k, cfg, "hello secret world")
+	if v.Action != guardrail.ActionBlock {
+		t.Fatalf("首个零宽命中之后的真实命中被漏检: %+v", v)
+	}
+	// 纯零宽文本仍不得命中（不能为了修复漏检把零宽区间算成命中）。
+	if got := mustEvaluate(t, k, cfg, "hello world"); got.Action != guardrail.ActionAllow {
+		t.Fatalf("零宽命中不应算命中: %+v", got)
 	}
 }

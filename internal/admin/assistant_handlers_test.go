@@ -243,7 +243,7 @@ func newAssistantAdminFixture(t *testing.T) *assistantAdminFixture {
 		t.Fatalf("NewRuntime: %v", err)
 	}
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, rt.Service)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, admin.WithAssistant(rt.Service))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

@@ -28,7 +28,7 @@ export function TokenDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/40">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/40 dark:bg-scrim/65">
       <div
         ref={panelRef}
         role="dialog"

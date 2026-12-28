@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -497,7 +498,10 @@ func EncodeOpenAIDecisionsRequest(req *DecisionRequest) ([]byte, error) {
 	}
 	out["input"] = input
 	if len(images) > 0 {
-		out["input"] = imageMessage(images)
+		// 图片来自顶层 images、文本来自 state/input；不能用图片消息整条替换 input，
+		// 否则跨协议带 state 的请求会静默丢掉正文。
+		text, _ := input.(string)
+		out["input"] = imageMessage(images, text)
 	}
 	if req.SafetyID != "" {
 		out["safety_identifier"] = req.SafetyID
@@ -567,9 +571,12 @@ func openAIInput(req *DecisionRequest) (any, []string, error) {
 	return string(state), images, nil
 }
 
-// imageMessage 把纯图片列表包成一条 user message 的 content part 数组。
-func imageMessage(images []string) []map[string]any {
-	content := make([]map[string]any, 0, len(images))
+// imageMessage 把文本与图片包成一条 user message 的 content part 数组。
+func imageMessage(images []string, text string) []map[string]any {
+	content := make([]map[string]any, 0, len(images)+1)
+	if text != "" {
+		content = append(content, map[string]any{"type": "input_text", "text": text})
+	}
 	for _, img := range images {
 		content = append(content, map[string]any{"type": "input_image", "image_url": img})
 	}
@@ -615,11 +622,13 @@ func EncodeSystemOneRequest(req *DecisionRequest) ([]byte, error) {
 		"state":     state,
 		"questions": questions,
 	}
-	if len(images) > 0 {
-		out["images"] = images
-	}
-	if len(req.Images) > 0 {
-		out["images"] = append(out["images"].([]string), req.Images...)
+	// 消息内图片与顶层图片合并后再赋值：state 路径下 images 为 nil，
+	// 单独 append 会对 nil 接口做 []string 断言并 panic。
+	if len(images) > 0 || len(req.Images) > 0 {
+		all := make([]string, 0, len(images)+len(req.Images))
+		all = append(all, images...)
+		all = append(all, req.Images...)
+		out["images"] = all
 	}
 	if len(req.Assets) > 0 {
 		out["assets"] = req.Assets
@@ -767,6 +776,10 @@ func parseScoreProbabilities(raw json.RawMessage) (legend []string, levels []Dec
 		_ = json.Unmarshal(p["probability"], &item.Probability)
 		var label string
 		_ = json.Unmarshal(p["label"], &label)
+		// 档位下标来自上游，负值会索引越界、超大值会把 legend 撑到 OOM。
+		if item.Value < 0 || item.Value >= maxScoreLevels {
+			continue
+		}
 		for len(legend) <= item.Value {
 			legend = append(legend, "")
 		}
@@ -866,8 +879,8 @@ func parseSystemOneAnswer(name string, raw json.RawMessage) (DecisionAnswer, err
 		_ = json.Unmarshal(item["legend"], &legend)
 		keys, _, _ := decodeOrderedObject(item["probabilities"])
 		for _, k := range keys {
-			var idx int
-			if _, err := fmt.Sscanf(k, "%d", &idx); err != nil {
+			idx, err := strconv.Atoi(k)
+			if err != nil || idx < 0 || idx >= maxScoreLevels {
 				continue
 			}
 			for len(a.Legend) <= idx {
@@ -959,7 +972,7 @@ func EncodeDecisionsResponse(resp *DecisionResponse) ([]byte, error) {
 			probs := make([]map[string]any, 0, len(a.Levels))
 			for _, p := range a.Levels {
 				entry := map[string]any{"value": p.Value, "probability": p.Probability}
-				if p.Value < len(a.Legend) && a.Legend[p.Value] != "" {
+				if p.Value >= 0 && p.Value < len(a.Legend) && a.Legend[p.Value] != "" {
 					entry["label"] = a.Legend[p.Value]
 				}
 				probs = append(probs, entry)
@@ -1014,7 +1027,7 @@ func EncodeSystemOneResponse(resp *DecisionResponse) ([]byte, error) {
 			for _, p := range a.Levels {
 				key := fmt.Sprintf("%d", p.Value)
 				probs[key] = p.Probability
-				if p.Value < len(a.Legend) && a.Legend[p.Value] != "" {
+				if p.Value >= 0 && p.Value < len(a.Legend) && a.Legend[p.Value] != "" {
 					legend[key] = a.Legend[p.Value]
 				}
 			}

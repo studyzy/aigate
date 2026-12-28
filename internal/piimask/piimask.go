@@ -74,9 +74,15 @@ type Recorder struct {
 	// replacer 惰性构建：首次 Apply 时按原文长度降序生成，保证短原文不会遮住长原文
 	// （strings.Replacer 在同一位置按参数顺序取首个匹配）。
 	replacer *strings.Replacer
+	// unionRules 仅在出现互相重叠的原文时填充：Replacer 从左到右消耗非重叠匹配，
+	// 不同起点的重叠原文会留下未掩码的尾部，必须走区间并集替换。
+	unionRules []replacement
 	// dirty 标记 seen 变更后 replacer 需要重建。
 	dirty bool
 }
+
+// replacement 是一条「原文（或其 JSON 转义形态）→ 掩码」的替换规则。
+type replacement struct{ from, to string }
 
 // NewRecorder 创建一个空的 Recorder。
 func NewRecorder() *Recorder {
@@ -129,9 +135,8 @@ func (r *Recorder) Apply(s string) string {
 		// json.Marshal 把 < > & 转成 \u003c，Python ensure_ascii 把非 ASCII 转成
 		// \uXXXX，引号/反斜杠/换行也会被转义）。每种常见形态都登记，
 		// 替换文本同样按对应形态转义，避免把 JSON 打断。
-		type pair struct{ from, to string }
 		seenPair := make(map[string]struct{}, len(originals)*4)
-		var all []pair
+		var all []replacement
 		add := func(from, to string) {
 			if from == "" {
 				return
@@ -140,7 +145,7 @@ func (r *Recorder) Apply(s string) string {
 				return
 			}
 			seenPair[from] = struct{}{}
-			all = append(all, pair{from: from, to: to})
+			all = append(all, replacement{from: from, to: to})
 		}
 		for _, o := range originals {
 			masked := MaskValue(o)
@@ -157,14 +162,110 @@ func (r *Recorder) Apply(s string) string {
 			}
 			return all[i].from < all[j].from
 		})
-		pairs := make([]string, 0, len(all)*2)
-		for _, pr := range all {
-			pairs = append(pairs, pr.from, pr.to)
+		if hasOverlappingRules(all) {
+			r.unionRules = all
+			r.replacer = nil
+		} else {
+			pairs := make([]string, 0, len(all)*2)
+			for _, pr := range all {
+				pairs = append(pairs, pr.from, pr.to)
+			}
+			r.replacer = strings.NewReplacer(pairs...)
+			r.unionRules = nil
 		}
-		r.replacer = strings.NewReplacer(pairs...)
 		r.dirty = false
 	}
+	if len(r.unionRules) > 0 {
+		return replaceUnionCovered(r.unionRules, s)
+	}
 	return r.replacer.Replace(s)
+}
+
+// hasOverlappingRules 判断两条规则的原文形态是否可能在不同起点重叠（a 的后缀是 b 的前缀）。
+// 无重叠时保留 strings.Replacer 的高效实现；有重叠时切到区间并集替换。
+func hasOverlappingRules(rules []replacement) bool {
+	for i := range rules {
+		for j := i + 1; j < len(rules); j++ {
+			if overlaps(rules[i].from, rules[j].from) || overlaps(rules[j].from, rules[i].from) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// overlaps 判断 a 的非空真后缀是否与 b 的等长前缀相同。
+func overlaps(a, b string) bool {
+	max := len(a) - 1
+	if len(b) < max {
+		max = len(b)
+	}
+	for n := 1; n <= max; n++ {
+		if a[len(a)-n:] == b[:n] {
+			return true
+		}
+	}
+	return false
+}
+
+// matchSpan 是一次匹配覆盖的字节区间与应选用的替换文本。
+type matchSpan struct {
+	start, end int
+	to         string
+	length     int
+}
+
+// replaceUnionCovered 把所有匹配区间先合并成互不相交的并集，再整段替换：
+// 不同起点的重叠原文不会因 Replacer 的从左到右消耗而留下未掩码尾部。
+func replaceUnionCovered(rules []replacement, s string) string {
+	var spans []matchSpan
+	for _, pr := range rules {
+		for off := 0; off <= len(s)-len(pr.from); {
+			idx := strings.Index(s[off:], pr.from)
+			if idx < 0 {
+				break
+			}
+			start := off + idx
+			spans = append(spans, matchSpan{start: start, end: start + len(pr.from), to: pr.to, length: len(pr.from)})
+			off = start + 1 // 允许同一原文的重叠出现
+		}
+	}
+	if len(spans) == 0 {
+		return s
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+		return spans[i].end > spans[j].end
+	})
+	var b strings.Builder
+	b.Grow(len(s))
+	cursor := 0
+	for i := 0; i < len(spans); {
+		if spans[i].start < cursor {
+			i++
+			continue
+		}
+		unionEnd := spans[i].end
+		best := spans[i]
+		j := i + 1
+		for j < len(spans) && spans[j].start < unionEnd {
+			if spans[j].end > unionEnd {
+				unionEnd = spans[j].end
+			}
+			if spans[j].length > best.length || (spans[j].length == best.length && spans[j].to < best.to) {
+				best = spans[j]
+			}
+			j++
+		}
+		b.WriteString(s[cursor:spans[i].start])
+		b.WriteString(best.to)
+		cursor = unionEnd
+		i = j
+	}
+	b.WriteString(s[cursor:])
+	return b.String()
 }
 
 // jsonEscapeNoHTML 把 s 转义成 JSON 字符串内容，不转义 < > &。

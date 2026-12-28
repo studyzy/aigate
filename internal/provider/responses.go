@@ -36,8 +36,6 @@ import (
 const (
 	// responsesUpstreamTimeout 是非流式上游超时。
 	responsesUpstreamTimeout = 5 * time.Minute
-	// responsesStreamTimeout 是流式上游超时（与 anthropic 侧对齐）。
-	responsesStreamTimeout = 30 * time.Minute
 
 	// responsesSSE 单行上限：工具参数等大块 delta 会超过 bufio 默认 64 KiB。
 	responsesSSEMaxLineBytes = 1024 * 1024
@@ -83,7 +81,9 @@ func (p *OpenAIResponsesProvider) ChatCompletion(
 
 	chatBody, err := responsesToChatResponse(respBody)
 	if err != nil {
-		return &CompletionResult{Body: respBody}, resp.StatusCode, nil
+		// 200 但无法转成 chat 形状（HTML 错误页、异常载荷）不能伪装成成功：
+		// 调用方拿不到可解析的响应，还会按零用量记账。
+		return nil, 0, richErrorf(err, "failed to convert upstream response")
 	}
 	return &CompletionResult{Body: chatBody, Usage: extractResponsesUsage(string(respBody))}, http.StatusOK, nil
 }
@@ -107,7 +107,7 @@ func (p *OpenAIResponsesProvider) ChatCompletionStream(
 	if err != nil {
 		return nil, 0, err
 	}
-	resp, err := doUpstream(httpReq, responsesStreamTimeout)
+	resp, err := doUpstreamStream(httpReq, responsesStreamClient())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -128,6 +128,11 @@ func (p *OpenAIResponsesProvider) ChatCompletionStream(
 		return nil, 0, err
 	}
 	return &StreamResult{Usage: usage}, http.StatusOK, nil
+}
+
+// responsesStreamClient 是 Responses chat 流式路径使用的客户端（无 client 级超时）。
+func responsesStreamClient() *http.Client {
+	return upstreamStreamClient()
 }
 
 // CheckConnectivityWithChat 以最小 Responses 请求探测上游连通性与模型可用性。
@@ -211,6 +216,10 @@ func buildResponsesRequest(model string, reqBody []byte, stream bool) ([]byte, e
 	for k, v := range chat {
 		req[k] = v
 	}
+	// 丢弃 Responses 不支持的 chat 专有参数，避免上游以 unknown field 拒绝。
+	for _, k := range []string{"stop", "n", "presence_penalty", "frequency_penalty", "logprobs", "logit_bias"} {
+		delete(req, k)
+	}
 	req["model"] = model
 
 	// messages → instructions + input items。
@@ -239,7 +248,7 @@ func buildResponsesRequest(model string, reqBody []byte, stream bool) ([]byte, e
 		if text == nil {
 			text = map[string]interface{}{}
 		}
-		text["format"] = v
+		text["format"] = chatResponseFormatToResponses(v)
 		req["text"] = text
 		delete(req, "response_format")
 	}
@@ -274,6 +283,27 @@ func buildResponsesRequest(model string, reqBody []byte, stream bool) ([]byte, e
 		return nil, richErrorf(err, "failed to encode request body")
 	}
 	return body, nil
+}
+
+// chatResponseFormatToResponses 把 chat 的 response_format 转成 Responses 的 text.format。
+// json_schema 在 chat 里是嵌套结构，在 Responses 里 name/schema/strict/description
+// 与 type 同级；其余类型原样透传。与入口侧 responsesTextFormatToChat 互逆。
+func chatResponseFormatToResponses(v interface{}) interface{} {
+	obj, ok := v.(map[string]interface{})
+	if !ok || obj["type"] != "json_schema" {
+		return v
+	}
+	schema, ok := obj["json_schema"].(map[string]interface{})
+	if !ok {
+		return v
+	}
+	format := map[string]interface{}{"type": "json_schema"}
+	for _, k := range []string{"name", "schema", "strict", "description"} {
+		if val, exists := schema[k]; exists {
+			format[k] = val
+		}
+	}
+	return format
 }
 
 // responsesInputFromMessages 把 chat messages 拆成 instructions（system/developer）与 input items。

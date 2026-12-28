@@ -37,7 +37,7 @@ function ProviderAvatar({ name }: { name: string }) {
     );
   }
   return (
-    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 ring-1 ring-black/10">
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#ffffff] p-1.5 ring-1 ring-black/10">
       <img
         src={icon.src}
         alt=""

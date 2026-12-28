@@ -42,10 +42,10 @@ export function canAccessPath(role: string | undefined, pathname: string): boole
   return segment !== undefined && (GROUP_ADMIN_PATHS as readonly string[]).includes("/" + segment);
 }
 
-/** buildSidebarGroups 按能力开关生成菜单配置：可选功能未开启时不暴露入口。 */
+/** buildSidebarGroups 按能力开关生成菜单配置；角色未解析时返回空菜单（fail closed）。 */
 export function buildSidebarGroups(
   { requestLogs }: SidebarFeatures,
-  role: string | undefined = "admin",
+  role: string | undefined = undefined,
 ): SidebarGroup[] {
   if (!isConsoleRole(role)) return [];
   const monitorItems: SidebarItem[] = [

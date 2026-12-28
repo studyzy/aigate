@@ -146,6 +146,14 @@ func (h *Handler) handleDecision(w http.ResponseWriter, r *http.Request, kind in
 	}
 	outcome = attemptHealthOutcome(status, err, err == nil, r.Context())
 	if err != nil {
+		if decisionClientSideError(err) {
+			// 入口形状或跨协议字段在本地转换阶段就被拒绝：上游请求根本没发出，
+			// 不能按 502 记账，也不能计入上游健康度/熔断。
+			outcome = attemptHealthOutcome(http.StatusBadRequest, err, false, r.Context())
+			slog.Warn("decision request rejected before upstream", "error", err, "model", resolved.ModelID)
+			h.writeDecisionBadRequest(w, kind, err)
+			return
+		}
 		slog.Error("decision upstream error", "error", err, "model", resolved.ModelID)
 		// 非流式：先同步记账成功再写响应。
 		if lerr := h.logDecisionUsage(r.Context(), key, resolved, nil, http.StatusBadGateway, start); lerr != nil {
@@ -199,6 +207,13 @@ func encodeDecisionResponse(kind ingressKind, resp *provider.DecisionResponse) (
 // writeDecisionError 按入口格式写出错误（两条决策入口都用 OpenAI 风格信封）。
 func (h *Handler) writeDecisionError(w http.ResponseWriter, kind ingressKind, status int, message string) {
 	httpx.WriteError(w, status, message)
+}
+
+// decisionClientSideError 报告该错误是否来自「未发出上游请求」的本地解码/转换，
+// 与 writeDecisionBadRequest 回写 400 的判定口径保持一致。
+func decisionClientSideError(err error) bool {
+	var bad *provider.DecisionBadRequest
+	return errors.As(err, &bad) || errors.Is(err, provider.ErrNotSupportedField)
 }
 
 // writeDecisionBadRequest 把解码/转换失败写成 400：

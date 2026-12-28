@@ -16,12 +16,17 @@ interface PatternRule {
   action: string;
 }
 
+// 持久化的 config 可能含 null / 标量等脏条目，先过滤掉再当成规则对象使用，避免渲染期取字段崩溃。
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function asWords(value: unknown): WordRule[] {
-  return Array.isArray(value) ? (value as WordRule[]) : [];
+  return Array.isArray(value) ? (value.filter(isRecord) as unknown as WordRule[]) : [];
 }
 
 function asPatterns(value: unknown): PatternRule[] {
-  return Array.isArray(value) ? (value as PatternRule[]) : [];
+  return Array.isArray(value) ? (value.filter(isRecord) as unknown as PatternRule[]) : [];
 }
 
 export function KeywordConfig({
@@ -38,14 +43,17 @@ export function KeywordConfig({
   const { t } = useI18n();
   const words = asWords(config.words);
   const patterns = asPatterns(config.patterns);
-  const tokenizeRaw = config.tokenize as { session_ttl?: string; request_ttl?: string } | undefined;
-  const tokenize = tokenizeRaw ?? {};
+  // 非对象值会被展开成索引键（如字符串展开成 0/1/...），必须先确认形态。
+  const tokenizeRaw: unknown = config.tokenize;
+  const tokenize: { session_ttl?: string; request_ttl?: string } = isRecord(tokenizeRaw)
+    ? (tokenizeRaw as { session_ttl?: string; request_ttl?: string })
+    : {};
 
   function patchTokenize(patch: { session_ttl?: string; request_ttl?: string }) {
     const merged = { ...tokenize, ...patch };
     const next: { session_ttl?: string; request_ttl?: string } = {};
-    if (merged.session_ttl) next.session_ttl = merged.session_ttl;
-    if (merged.request_ttl) next.request_ttl = merged.request_ttl;
+    if (typeof merged.session_ttl === "string" && merged.session_ttl) next.session_ttl = merged.session_ttl;
+    if (typeof merged.request_ttl === "string" && merged.request_ttl) next.request_ttl = merged.request_ttl;
     onChange({ ...config, tokenize: Object.keys(next).length > 0 ? next : undefined });
   }
   // actions 是规则级合法动作（block/mask/log/tokenize，mask 另受 supports_mask 门禁），
@@ -56,8 +64,13 @@ export function KeywordConfig({
   // UI 必须回显并落到 pattern.action，否则「显示 block、实际执行 mask」。
   function presetAction(name: string): string {
     const preset = presets.find((item) => item.name === name);
-    const normalized = (preset?.default_action ?? "").trim().toLowerCase();
-    return actions.includes(normalized) ? normalized : "";
+    // 预置自带动作执行期优先于配置动作，即使 actions 未包含也必须原样回显，不能回落到 block。
+    return (preset?.default_action ?? "").trim().toLowerCase();
+  }
+
+  /** 回显值不在 actions 时补一个同名 option：否则浏览器显示首项而 config 仍是原值。 */
+  function extraActionOption(value: string) {
+    return value && !actions.includes(value) ? <option value={value}>{value}</option> : null;
   }
 
   function patchWord(index: number, patch: Partial<WordRule>) {
@@ -106,6 +119,7 @@ export function KeywordConfig({
                   onChange={(e) => patchWord(index, { action: e.target.value })}
                   data-testid={"keyword-word-action-" + index}
                 >
+                  {extraActionOption(word.action ?? "")}
                   {actions.map((action) => (
                     <option key={action} value={action}>
                       {action}
@@ -141,81 +155,95 @@ export function KeywordConfig({
 
       <div>
         <div className="mb-1 text-sm font-medium text-slate-700">{t("keyword.patterns")}</div>
-        {patterns.map((pattern, index) => (
-          <div key={index} className="mb-2 rounded-md border border-line p-2">
-            <div className="grid grid-cols-2 gap-2">
-              <Field label={t("keyword.patternName")}>
-                <Input
-                  value={pattern.name ?? ""}
-                  onChange={(e) => patchPattern(index, { name: e.target.value })}
-                />
-              </Field>
-              <Field label={t("keyword.ruleAction")}>
-                <Select
-                  value={pattern.action ?? ""}
-                  onChange={(e) => patchPattern(index, { action: e.target.value })}
+        {patterns.map((pattern, index) => {
+          // 预置自带动作优先于引用处动作，显示值必须与实际执行值一致。
+          const shownAction = (pattern.preset ? presetAction(pattern.preset) : "") || pattern.action || "";
+          return (
+            <div key={index} className="mb-2 rounded-md border border-line p-2">
+              <div className="grid grid-cols-2 gap-2">
+                <Field label={t("keyword.patternName")}>
+                  <Input
+                    value={pattern.name ?? ""}
+                    disabled={Boolean(pattern.preset)}
+                    onChange={(e) => patchPattern(index, { name: e.target.value, preset: "" })}
+                  />
+                </Field>
+                <Field label={t("keyword.ruleAction")}>
+                  <Select
+                    value={shownAction}
+                    disabled={Boolean(pattern.preset)}
+                    onChange={(e) => patchPattern(index, { action: e.target.value })}
+                  >
+                    {extraActionOption(shownAction)}
+                    {actions.map((action) => (
+                      <option key={action} value={action}>
+                        {action}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+              <div className="mt-2">
+                <Field label={t("keyword.patternRegex")}>
+                  <Input
+                    value={pattern.regex ?? ""}
+                    disabled={Boolean(pattern.preset)}
+                    onChange={(e) => patchPattern(index, { regex: e.target.value, preset: "" })}
+                  />
+                </Field>
+              </div>
+              <div className="mt-2">
+                <Field
+                  label={t("keyword.patternPreset")}
+                  hint={
+                    presets.find((item) => item.name === pattern.preset)?.default_action
+                      ? t("keyword.presetDefaultAction", {
+                          action: presets.find((item) => item.name === pattern.preset)?.default_action ?? "",
+                        })
+                      : undefined
+                  }
                 >
-                  {actions.map((action) => (
-                    <option key={action} value={action}>
-                      {action}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-            <div className="mt-2">
-              <Field label={t("keyword.patternRegex")}>
-                <Input
-                  value={pattern.regex ?? ""}
-                  onChange={(e) => patchPattern(index, { regex: e.target.value, preset: "" })}
-                />
-              </Field>
-            </div>
-            <div className="mt-2">
-              <Field
-                label={t("keyword.patternPreset")}
-                hint={
-                  presets.find((item) => item.name === pattern.preset)?.default_action
-                    ? t("keyword.presetDefaultAction", {
-                        action: presets.find((item) => item.name === pattern.preset)?.default_action ?? "",
-                      })
-                    : undefined
-                }
+                  <Select
+                    value={pattern.preset ?? ""}
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      // preset 与 name/regex 互斥；预置自带动作优先，回显并落到规则动作。
+                      // 取消预置只解除引用，保留 name/regex/action，避免把已有规则清成空壳。
+                      if (!name) {
+                        patchPattern(index, { preset: "" });
+                        return;
+                      }
+                      const builtin = presetAction(name);
+                      patchPattern(index, {
+                        preset: name,
+                        regex: "",
+                        name: "",
+                        ...(builtin ? { action: builtin } : {}),
+                      });
+                    }}
+                  >
+                    <option value="">—</option>
+                    {presets.map((preset) => (
+                      <option key={preset.name} value={preset.name}>
+                        {preset.name} · {preset.category}
+                        {preset.default_action ? " · " + preset.default_action : ""}
+                        {preset.embedded ? " · " + t("keyword.presetEmbedded") : ""}
+                        {preset.contextual ? " · " + t("keyword.presetContextual") : ""}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+              <Button
+                variant="danger-ghost"
+                className="mt-1"
+                onClick={() => onChange({ ...config, patterns: patterns.filter((_, i) => i !== index) })}
               >
-                <Select
-                  value={pattern.preset ?? ""}
-                  onChange={(e) => {
-                    const name = e.target.value;
-                    // preset 与 name/regex 互斥；预置自带动作优先，回显并落到规则动作。
-                    patchPattern(index, {
-                      preset: name,
-                      regex: "",
-                      name: "",
-                      action: presetAction(name) || fallbackAction,
-                    });
-                  }}
-                >
-                  <option value="">—</option>
-                  {presets.map((preset) => (
-                    <option key={preset.name} value={preset.name}>
-                      {preset.name} · {preset.category}
-                      {preset.default_action ? " · " + preset.default_action : ""}
-                      {preset.embedded ? " · " + t("keyword.presetEmbedded") : ""}
-                      {preset.contextual ? " · " + t("keyword.presetContextual") : ""}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+                {t("keyword.remove")}
+              </Button>
             </div>
-            <Button
-              variant="danger-ghost"
-              className="mt-1"
-              onClick={() => onChange({ ...config, patterns: patterns.filter((_, i) => i !== index) })}
-            >
-              {t("keyword.remove")}
-            </Button>
-          </div>
-        ))}
+          );
+        })}
         <Button
           variant="secondary"
           onClick={() =>

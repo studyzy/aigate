@@ -86,7 +86,7 @@ func TestGeminiToOpenAI_FunctionCallCarriesSignature(t *testing.T) {
 	}
 	call := calls[0].(map[string]any)
 	id := call["id"].(string)
-	if !strings.Contains(id, "_ts_") {
+	if !strings.Contains(id, geminiSignatureSeparator) {
 		t.Fatalf("id 应含签名后缀，got %q", id)
 	}
 	base, sig := splitGeminiCallID(id)
