@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
+  auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /
+  `llm_judge`) now gets its own request-log row under the synthetic paths
+  `/internal/routing/decision`, `/internal/routing/llm`, `/internal/guardrail/decision` and
+  `/internal/guardrail/llm` (shared PII masking/truncation, API-key hash inherited from the
+  outer request, independent row ID). Routing internal usage rows now store that row ID in
+  `request_id`, so their tokens and cost enrich the internal row exactly. Docs
+  (`API*.md`, `guardrail.zh-CN.md`, `request-log*.md`, `openapi.yaml`) updated.
 - **Key summary page.** Clicking a key name in the console key list opens the read-only
   summary at `/ui/keys/:keyId`: identity details and key-level rate limits, a two-layer quota
   view (key rules as the main layer, owner quota as a companion) and interval usage by

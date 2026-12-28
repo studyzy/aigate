@@ -139,7 +139,10 @@
    恒 fail-open，是唯一不在此列的远程类护栏。
 4. **内部调用先不记账**（设计裁决第 9 项）：裁判、决策与远程护栏的内部上游调用**先不记账**，
    只在 `guardrail_runs` 记录耗时与分数；这部分上游成本不可观测，与路由决策调用走
-   `logRoutingCall` 的既有口径不同，后续版本再评估是否补齐。
+   `logRoutingCall` 的既有口径不同，后续版本再评估是否补齐。启用请求日志时，
+   `llm_judge` 与 `decision_model` 的每次内部模型调用会各记一条请求日志行
+   （`/internal/guardrail/llm`、`/internal/guardrail/decision`，按分块各一行），
+   但依然不写用量行。
 5. 其他 v1 边界：流式响应固定 `block_only`（丢弃改写、原文本照常流出）；`buffer` 上限
    8 MiB、只支持 chat / messages，Responses 流式恒 `observe`；`during_call` 未实现；
    护栏只扫描文本，图片/音频/视频与 `tools[*].description` 不在扫描范围；降级到备用模型后

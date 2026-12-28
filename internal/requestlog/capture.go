@@ -45,6 +45,15 @@ const responseCaptureHeadroom = 64 << 10
 // RequestIDHeader 是回给客户端、并与日志行 id 对齐的响应头。
 const RequestIDHeader = "X-AIGate-Request-Id"
 
+// 内部模型调用在请求日志中的合成路径。自动路由判定与护栏裁判类内部调用不经过数据面
+// 推理入口，用固定路径区分来源，便于 /admin/request-logs?path= 精确筛选。
+const (
+	InternalPathRoutingDecision   = "/internal/routing/decision"
+	InternalPathRoutingLLM        = "/internal/routing/llm"
+	InternalPathGuardrailDecision = "/internal/guardrail/decision"
+	InternalPathGuardrailLLM      = "/internal/guardrail/llm"
+)
+
 // requestIDContextKey 是采集到的请求日志行 ID 的 context 键（空结构体避免跨包冲突）。
 type requestIDContextKey struct{}
 
@@ -56,6 +65,89 @@ func WithRequestID(ctx context.Context, id string) context.Context {
 // RequestIDFromContext 读取请求日志采集到的行 ID；未采集时返回空串。
 func RequestIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDContextKey{}).(string)
+	return id
+}
+
+// internalLogKey 是内部调用请求日志记录器的 context 键。
+type internalLogKey struct{}
+
+// internalLog 由采集中间件注入请求 ctx，供路由判定与护栏在内部直连模型调用完成后
+// 补记一条请求日志。apiKeyHash 与正文上限沿用外层请求取值，使内部调用行可按密钥过滤、
+// 并与外层行使用同一套截断规则。
+type internalLog struct {
+	sink                Sink
+	apiKeyHash          string
+	maxRequestBodyBytes int64
+}
+
+// withInternalLog 把内部调用日志记录器注入上下文。
+func withInternalLog(ctx context.Context, rec *internalLog) context.Context {
+	return context.WithValue(ctx, internalLogKey{}, rec)
+}
+
+// InternalCall 描述一次网关内部模型调用（路由判定 / 护栏裁判 / 模板生成）的日志内容。
+// 这些调用不经过数据面 HTTP 中间件，由调用方提供合成路径、选中的上游模型与
+// 发往上游的请求/响应正文。
+type InternalCall struct {
+	// Path 是合成路径，应取本包的 InternalPath* 常量。
+	Path            string
+	Model           string
+	ProviderModelID uint
+	StatusCode      int
+	LatencyMS       int
+	RequestBody     []byte
+	ResponseBody    []byte
+}
+
+// RecordInternalCall 把一次内部模型调用记为一条请求日志行，返回该行 ID。
+// 仅在请求日志启用且调用发生在被采集的外层请求内生效：ctx 没有中间件注入的记录器时
+// 返回空串，不做任何事。正文复用外层请求的 PII Recorder 掩码并遵循与外层相同的截断上限；
+// StatusCode 为 0（未拿到上游响应）时按 502 记录。
+func RecordInternalCall(ctx context.Context, call InternalCall) string {
+	if ctx == nil {
+		return ""
+	}
+	rec, _ := ctx.Value(internalLogKey{}).(*internalLog)
+	if rec == nil || rec.sink == nil {
+		return ""
+	}
+	requestBody := call.RequestBody
+	responseBody := call.ResponseBody
+	if pr := piimask.RecorderFrom(ctx); pr != nil {
+		requestBody = []byte(pr.Apply(string(requestBody)))
+		responseBody = []byte(pr.Apply(string(responseBody)))
+	}
+	truncated := int64(len(call.RequestBody)) > rec.maxRequestBodyBytes
+	if int64(len(requestBody)) > rec.maxRequestBodyBytes {
+		requestBody = requestBody[:rec.maxRequestBodyBytes]
+		truncated = true
+	}
+	if len(responseBody) > MaxCapturedResponseBytes {
+		responseBody = responseBody[:MaxCapturedResponseBytes]
+		truncated = true
+	}
+	status := call.StatusCode
+	if status == 0 {
+		status = http.StatusBadGateway
+	}
+	id := NewRequestID()
+	rec.sink.Submit(Entry{
+		ID:              id,
+		CreatedAt:       time.Now().UTC(),
+		Method:          http.MethodPost,
+		Path:            call.Path,
+		Model:           call.Model,
+		ProviderModelID: call.ProviderModelID,
+		APIKeyHash:      rec.apiKeyHash,
+		StatusCode:      status,
+		LatencyMS:       call.LatencyMS,
+		RequestBody:     string(requestBody),
+		ResponseBody:    string(responseBody),
+		RequestHeaders:  "{}",
+		ResponseHeaders: "{}",
+		Error:           statusClass(status),
+		Truncated:       truncated,
+	})
 	return id
 }
 
@@ -147,6 +239,11 @@ func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Ha
 		pmRec := &providerModelRecorder{}
 		ctx = withProviderModelRecorder(ctx, pmRec)
 		ctx = WithRequestID(ctx, id)
+		ctx = withInternalLog(ctx, &internalLog{
+			sink:                sink,
+			apiKeyHash:          apiKeyHash,
+			maxRequestBodyBytes: maxRequestBodyBytes,
+		})
 		r = r.WithContext(ctx)
 
 		cw := &captureWriter{w: w, statusCode: http.StatusOK}

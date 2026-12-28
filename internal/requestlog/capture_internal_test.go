@@ -736,3 +736,94 @@ func TestCapture_ProviderModelID(t *testing.T) {
 		RecordProviderModel(context.Background(), 7)
 	})
 }
+
+func TestRecordInternalCall_NoMiddlewareNoop(t *testing.T) {
+	if id := RecordInternalCall(context.Background(), InternalCall{Path: InternalPathRoutingLLM}); id != "" {
+		t.Fatalf("id = %q, want empty without middleware", id)
+	}
+}
+
+func TestRecordInternalCall_WritesEntryAndInheritsOuterMetadata(t *testing.T) {
+	sink := &recordingSink{}
+	var internalID string
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rec := piimask.RecorderFrom(r.Context()); rec != nil {
+			rec.Record("sensitive-value-42")
+		}
+		internalID = RecordInternalCall(r.Context(), InternalCall{
+			Path:            InternalPathRoutingLLM,
+			Model:           "judge-1",
+			ProviderModelID: 7,
+			StatusCode:      http.StatusOK,
+			LatencyMS:       12,
+			RequestBody:     []byte(`{"messages":[{"content":"sensitive-value-42"}]}`),
+			ResponseBody:    []byte(`{"choice":"a"}`),
+		})
+		w.WriteHeader(http.StatusOK)
+	})
+	req := newCaptureRequest("/v1/chat/completions", []byte(`{"model":"m","messages":[]}`))
+	req.Header.Set("Authorization", "Bearer sk-test-token")
+	Middleware(next, sink, testMaxRequestBodyBytes).ServeHTTP(httptest.NewRecorder(), req)
+
+	if len(sink.entries) != 2 {
+		t.Fatalf("entries = %d, want 2 (internal + outer)", len(sink.entries))
+	}
+	internal, outer := sink.entries[0], sink.entries[1]
+	if internalID == "" || internal.ID != internalID || !isHex32(internal.ID) {
+		t.Fatalf("internal ID = %q (returned %q), want same 32-hex id", internal.ID, internalID)
+	}
+	if internal.ID == outer.ID {
+		t.Fatal("internal entry must not reuse the outer request id")
+	}
+	if internal.Method != http.MethodPost || internal.Path != InternalPathRoutingLLM {
+		t.Fatalf("method/path = %q %q, want POST %q", internal.Method, internal.Path, InternalPathRoutingLLM)
+	}
+	if internal.Model != "judge-1" || internal.ProviderModelID != 7 {
+		t.Fatalf("model/provider = %q %d, want judge-1 7", internal.Model, internal.ProviderModelID)
+	}
+	if internal.StatusCode != http.StatusOK || internal.Error != "" || internal.Stream {
+		t.Fatalf("status/error/stream = %d %q %v", internal.StatusCode, internal.Error, internal.Stream)
+	}
+	if internal.RequestHeaders != "{}" || internal.ResponseHeaders != "{}" {
+		t.Fatalf("headers = %q %q, want {}", internal.RequestHeaders, internal.ResponseHeaders)
+	}
+	if internal.APIKeyHash == "" || internal.APIKeyHash != outer.APIKeyHash {
+		t.Fatalf("APIKeyHash = %q, want outer %q", internal.APIKeyHash, outer.APIKeyHash)
+	}
+	if strings.Contains(internal.RequestBody, "sensitive-value-42") || !strings.Contains(internal.RequestBody, "se****42") {
+		t.Fatalf("internal request body must be masked: %q", internal.RequestBody)
+	}
+	if internal.ResponseBody != `{"choice":"a"}` {
+		t.Fatalf("ResponseBody = %q, want raw response", internal.ResponseBody)
+	}
+}
+
+func TestRecordInternalCall_TruncatesAndMapsMissingStatus(t *testing.T) {
+	const limit = 8
+	sink := &recordingSink{}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		RecordInternalCall(r.Context(), InternalCall{
+			Path:         InternalPathGuardrailDecision,
+			Model:        "decider",
+			StatusCode:   0,
+			RequestBody:  []byte(`{"state":"0123456789"}`),
+			ResponseBody: bytes.Repeat([]byte("r"), MaxCapturedResponseBytes+64),
+		})
+	})
+	Middleware(next, sink, limit).ServeHTTP(httptest.NewRecorder(),
+		newCaptureRequest("/v1/decisions", []byte(`{}`)))
+
+	e := sink.entries[0]
+	if e.StatusCode != http.StatusBadGateway || e.Error != "Bad Gateway" {
+		t.Fatalf("status/error = %d %q, want 502 Bad Gateway", e.StatusCode, e.Error)
+	}
+	if !e.Truncated {
+		t.Fatal("truncated = false, want true")
+	}
+	if len(e.RequestBody) != limit {
+		t.Fatalf("request body len = %d, want %d", len(e.RequestBody), limit)
+	}
+	if len(e.ResponseBody) != MaxCapturedResponseBytes {
+		t.Fatalf("response body len = %d, want %d", len(e.ResponseBody), MaxCapturedResponseBytes)
+	}
+}

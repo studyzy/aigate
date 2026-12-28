@@ -16,7 +16,7 @@
 //
 // 边界与取舍：
 //   - 只经 guardrail.ResolveChatModel + guardrail.CallChatModel 做内部直连，
-//     不经数据面 handler、鉴权、配额与日志，天然不递归；
+//     不经数据面 handler、鉴权与配额，天然不递归；启用请求日志时另记一条内部调用行；
 //   - 不分块，一次调用评完；request 取末尾连续 user 块，response 拼全部 texts；
 //   - 两套 system prompt、三段 user prompt、字段名固定；
 //   - overall_score 由模型自报、原样采信（缺失=100），本地不重算；

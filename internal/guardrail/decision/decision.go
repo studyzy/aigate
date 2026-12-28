@@ -41,6 +41,7 @@ import (
 	"aigate/internal/guardrail"
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/requestlog"
 )
 
 // 配置约束与默认值（设计 §内置护栏规格 3）。
@@ -335,9 +336,29 @@ func (k *kind) Evaluate(ctx context.Context, in *guardrail.EvalInput, cfgRaw jso
 			}
 			// Decide 内部固定 2 分钟超时且不带 timeout 参数，必须在调用侧收紧。
 			callCtx, cancel := context.WithTimeout(ctx, cfg.timeout)
+			start := time.Now()
 			result, err := dp.Decide(callCtx, resolved.APIKey, resolved.URL, resolved.ModelID, req, nil)
 			cancel()
 			chunkCount++
+			reqBody, encErr := provider.EncodeDecisionRequestForModel(resolved.ModelType, req)
+			if encErr != nil {
+				reqBody = nil
+			}
+			var respBody []byte
+			status := 0
+			if result != nil {
+				respBody = result.Body
+				status = result.StatusCode
+			}
+			requestlog.RecordInternalCall(ctx, requestlog.InternalCall{
+				Path:            requestlog.InternalPathGuardrailDecision,
+				Model:           resolved.ModelID,
+				ProviderModelID: resolved.ProviderModelID,
+				StatusCode:      status,
+				LatencyMS:       int(time.Since(start).Milliseconds()),
+				RequestBody:     reqBody,
+				ResponseBody:    respBody,
+			})
 			if err != nil {
 				return nil, fmt.Errorf("decision model call failed: %w", err)
 			}

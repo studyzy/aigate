@@ -30,6 +30,7 @@ import (
 
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/requestlog"
 	"aigate/internal/routemetrics"
 )
 
@@ -204,8 +205,9 @@ func (h *Handler) Decide(
 		status = result.StatusCode
 	}
 	outcome = attemptHealthOutcome(status, derr, derr == nil, cctx)
+	requestLogID := recordDecisionCallLog(ctx, res, req, result, status, start)
 	if derr != nil || result == nil || result.StatusCode != 200 {
-		if lerr := h.logRoutingCall(cctx, res, nil, status, start, serviceModelID); lerr != nil {
+		if lerr := h.logRoutingCall(cctx, res, nil, status, start, serviceModelID, requestLogID); lerr != nil {
 			return "", lerr
 		}
 		if derr != nil {
@@ -214,7 +216,7 @@ func (h *Handler) Decide(
 		return "", errDecisionFailed
 	}
 
-	if lerr := h.logRoutingCall(cctx, res, usageOf(result.Resp), result.StatusCode, start, serviceModelID); lerr != nil {
+	if lerr := h.logRoutingCall(cctx, res, usageOf(result.Resp), result.StatusCode, start, serviceModelID, requestLogID); lerr != nil {
 		return "", lerr
 	}
 	choice := firstChoice(result.Resp)
@@ -309,10 +311,11 @@ func (h *Handler) RouteChat(
 	outcome := routemetrics.OutcomeFailure
 	defer func() { am.finish(outcome) }()
 	result, status, cerr := providerImpl.ChatCompletion(cctx, res.APIKey, res.URL, res.ModelID, reqBody, nil)
+	requestLogID := recordChatCallLog(ctx, res, reqBody, result, status, start)
 	if cerr != nil || result == nil || status != 200 {
 		// 非 200 / 传输错误 / 无结果：记 usage=nil 的一行，再按健康口径归类结果。
 		outcome = attemptHealthOutcome(status, cerr, cerr == nil, cctx)
-		if lerr := h.logRoutingCall(cctx, res, nil, status, start, serviceModelID); lerr != nil {
+		if lerr := h.logRoutingCall(cctx, res, nil, status, start, serviceModelID, requestLogID); lerr != nil {
 			return "", lerr
 		}
 		if cerr != nil {
@@ -326,7 +329,7 @@ func (h *Handler) RouteChat(
 	}
 
 	// 先记账再解析：200 且带 usage 的响应即使没有可用 choices 也要计费。
-	if lerr := h.logRoutingCall(cctx, res, result.Usage, status, start, serviceModelID); lerr != nil {
+	if lerr := h.logRoutingCall(cctx, res, result.Usage, status, start, serviceModelID, requestLogID); lerr != nil {
 		return "", lerr
 	}
 	content, contentErr := routeChatContent(result.Body)
@@ -337,6 +340,46 @@ func (h *Handler) RouteChat(
 		return "", contentErr
 	}
 	return content, nil
+}
+
+// recordDecisionCallLog 把一次路由决策模型内部调用写入请求日志（未启用请求日志时为空操作），
+// 返回日志行 ID 供对应内部用量行关联；请求体按上游协议编码，响应体取实际返回的原文。
+func recordDecisionCallLog(ctx context.Context, res *model.Resolved, req *provider.DecisionRequest, result *provider.DecisionResult, status int, start time.Time) string {
+	reqBody, err := provider.EncodeDecisionRequestForModel(res.ModelType, req)
+	if err != nil {
+		reqBody = nil
+	}
+	var respBody []byte
+	if result != nil {
+		respBody = result.Body
+	}
+	return requestlog.RecordInternalCall(ctx, requestlog.InternalCall{
+		Path:            requestlog.InternalPathRoutingDecision,
+		Model:           res.ModelID,
+		ProviderModelID: res.ProviderModelID,
+		StatusCode:      status,
+		LatencyMS:       int(time.Since(start).Milliseconds()),
+		RequestBody:     reqBody,
+		ResponseBody:    respBody,
+	})
+}
+
+// recordChatCallLog 把一次路由 LLM 判定内部调用写入请求日志（未启用请求日志时为空操作），
+// 返回日志行 ID 供对应内部用量行关联。
+func recordChatCallLog(ctx context.Context, res *model.Resolved, reqBody []byte, result *provider.CompletionResult, status int, start time.Time) string {
+	var respBody []byte
+	if result != nil {
+		respBody = result.Body
+	}
+	return requestlog.RecordInternalCall(ctx, requestlog.InternalCall{
+		Path:            requestlog.InternalPathRoutingLLM,
+		Model:           res.ModelID,
+		ProviderModelID: res.ProviderModelID,
+		StatusCode:      status,
+		LatencyMS:       int(time.Since(start).Milliseconds()),
+		RequestBody:     reqBody,
+		ResponseBody:    respBody,
+	})
 }
 
 // resolveJudgeModel 解析判定模型 ID 指向的目标：up 行保持直连（启用与协议族校验），
@@ -454,6 +497,7 @@ func (h *Handler) logRoutingCall(
 	statusCode int,
 	start time.Time,
 	serviceModelID uint,
+	requestID string,
 ) error {
 	if h.usage == nil {
 		return nil
@@ -470,9 +514,10 @@ func (h *Handler) logRoutingCall(
 		// 时间戳取判定调用发起（准入）时刻的 UTC，而不是记账时刻。
 		CreatedAt: start.UTC(),
 	}
-	// 继承当前请求的轮次归属；内部调用没有对应请求日志，不写 RequestID。
+	// 继承当前请求的轮次归属；请求日志启用时写入内部调用日志行 ID（未启用时为空）。
 	ti := turnInfoFromContext(ctx)
 	entry.TurnKey, entry.TurnSource, entry.TurnID = ti.Key, ti.Source, ti.TurnID
+	entry.RequestID = requestID
 	if usage != nil {
 		entry.PromptTokens = usage.PromptTokens
 		entry.CompletionTokens = usage.CompletionTokens
