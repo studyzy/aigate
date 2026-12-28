@@ -2055,6 +2055,9 @@ func TestRuntimeSessionListAndDetailSummaries(t *testing.T) {
 	}
 	longContent := strings.Repeat("长", 85)
 	runtimeAppendSessionEvent(t, store, otherID, assistantAssistantEvent(longContent))
+	if err := store.AppendAssistantSessionEvent(ctx, otherID, []byte("{corrupt-event")); err != nil {
+		t.Fatalf("append corrupt event: %v", err)
+	}
 
 	list, err := env.runtime.Service.ListSessions(ctx, adminID, 50, 0)
 	if err != nil {

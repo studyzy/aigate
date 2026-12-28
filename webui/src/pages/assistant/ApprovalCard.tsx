@@ -246,7 +246,10 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
                     <span key={key}>
                       {key}:
                       {href ? (
-                        <a href={href} className="ml-1 text-indigo-600 underline hover:text-indigo-700">
+                        <a
+                          href={href}
+                          className="ml-1 inline-flex min-h-11 items-center text-indigo-600 underline hover:text-indigo-700"
+                        >
                           {value}
                         </a>
                       ) : (
@@ -335,7 +338,7 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
 
         {card.raw_arguments !== undefined ? (
           <details className="rounded-lg border border-line bg-surface-muted/30 px-2.5 py-2 text-xs">
-            <summary className="cursor-pointer font-medium text-slate-700">
+            <summary className="flex min-h-11 cursor-pointer items-center font-medium text-slate-700">
               {t("assistant.approval.maskedFields", { count: card.masked_field_count ?? 0 })}
             </summary>
             <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-slate-700">
@@ -477,7 +480,7 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
                 onChange={(event) => setDenyReason(event.target.value)}
                 rows={2}
                 placeholder={t("assistant.approval.denyReasonPlaceholder")}
-                className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-slate-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-slate-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
               />
             </label>
             <div className="mt-5 flex justify-end gap-2">

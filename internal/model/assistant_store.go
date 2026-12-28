@@ -561,6 +561,73 @@ func (s *Store) ListAssistantSessionEvents(ctx context.Context, adminID uint, se
 	return rows, nil
 }
 
+// assistantSessionEventsBatchSQL 一次查询取回多个会话各自最近的 limit 条事件（每会话按 id
+// 升序返回）。用 ROW_NUMBER() 窗口函数按会话分区，SQLite 与 MySQL 8 均支持；JOIN 会话表
+// 同时完成 owner 隔离，调用方无需逐会话复核归属。
+const assistantSessionEventsBatchSQL = `
+WITH ranked_session_events AS (
+	SELECT e.id AS event_id,
+		e.session_id AS event_session_id,
+		e.` + "`event`" + ` AS event_body,
+		ROW_NUMBER() OVER (PARTITION BY e.session_id ORDER BY e.id DESC) AS row_rank
+	FROM assistant_session_events e
+	JOIN assistant_sessions s ON s.id = e.session_id
+	WHERE s.admin_user_id = ? AND s.deleted_at = ? AND e.session_id IN ?
+)
+SELECT event_id, event_session_id, event_body
+FROM ranked_session_events
+WHERE row_rank <= ?
+ORDER BY event_session_id ASC, event_id ASC`
+
+// ListRecentAssistantSessionEventsBySession 按 owner 批量返回多个会话各自最近 limit 条事件
+// （会话内按 id 升序），用于会话列表预览（单次查询，避免逐会话 owner 校验与事件查询）。
+// limit<=0 或超过 AssistantSessionEventLimit 时按该上限处理；无数据的会话不出现在 map 中。
+func (s *Store) ListRecentAssistantSessionEventsBySession(ctx context.Context, adminID uint, sessionIDs []string, limit int) (map[string][]AssistantSessionEvent, error) {
+	out := make(map[string][]AssistantSessionEvent, len(sessionIDs))
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("list recent assistant session events: store is nil")
+	}
+	if adminID == 0 || len(sessionIDs) == 0 {
+		return out, nil
+	}
+	if limit <= 0 || limit > AssistantSessionEventLimit {
+		limit = AssistantSessionEventLimit
+	}
+	ids := make([]string, 0, len(sessionIDs))
+	seen := make(map[string]struct{}, len(sessionIDs))
+	for _, id := range sessionIDs {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		EventID        uint
+		EventSessionID string
+		EventBody      string
+	}
+	if err := s.db.WithContext(ctx).
+		Raw(assistantSessionEventsBatchSQL, adminID, assistantSessionDeletedAtSentinel, ids, limit).
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("list recent assistant session events: %w", err)
+	}
+	for _, row := range rows {
+		out[row.EventSessionID] = append(out[row.EventSessionID], AssistantSessionEvent{
+			ID:        row.EventID,
+			SessionID: row.EventSessionID,
+			Event:     row.EventBody,
+		})
+	}
+	return out, nil
+}
+
 // AppendAssistantRunEvent 追加一条运行期 UI 事件；唯一键 (run_id, seq) 冲突时返回错误
 // （调用方可用 IsDuplicated 判定重试/冲突）。payload 由上层脱敏后传入。
 // owner 校验：本方法仅按 runID 操作且无 adminID 参数，事件桥/服务层须先校验运行归属再调用。

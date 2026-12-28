@@ -699,16 +699,18 @@ func (s *Service) ListSessions(ctx context.Context, adminID uint, limit, offset 
 	if err != nil {
 		return nil, err
 	}
-	for i := range items {
-		summary := SessionSummary{PendingApprovalCount: pending[items[i].ID]}
-		if s.sessionService != nil {
-			preview, previewErr := s.sessionService.LastMessagePreview(ctx, adminID, items[i].ID)
-			if previewErr != nil {
-				return nil, previewErr
-			}
-			summary.LastMessagePreview = preview
+	previews := map[string]string{}
+	if s.sessionService != nil && len(ids) > 0 {
+		previews, err = s.sessionService.LastMessagePreviews(ctx, adminID, ids)
+		if err != nil {
+			return nil, err
 		}
-		summaries[items[i].ID] = summary
+	}
+	for i := range items {
+		summaries[items[i].ID] = SessionSummary{
+			LastMessagePreview:   previews[items[i].ID],
+			PendingApprovalCount: pending[items[i].ID],
+		}
 	}
 	return &SessionList{Items: items, Total: total, Summaries: summaries}, nil
 }

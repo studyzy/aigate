@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -413,7 +414,7 @@ func (s *SessionService) History(ctx context.Context, adminID uint, sessionID st
 	if err != nil {
 		return nil, nil, err
 	}
-	messages, err := assistantHistoryMessages(rows)
+	messages, err := assistantHistoryMessages(rows, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -429,11 +430,18 @@ func (s *SessionService) History(ctx context.Context, adminID uint, sessionID st
 }
 
 // assistantHistoryMessages 从持久化会话事件解析 UI 历史消息（user/assistant/tool 投影）。
-func assistantHistoryMessages(rows []model.AssistantSessionEvent) ([]HistoryMessage, error) {
+// lenient=true 时跳过损坏事件（仅记录会话/事件元数据，不输出载荷），供列表预览降级使用；
+// 历史接口仍保持严格解析。
+func assistantHistoryMessages(rows []model.AssistantSessionEvent, lenient bool) ([]HistoryMessage, error) {
 	messages := make([]HistoryMessage, 0)
 	for _, row := range rows {
 		var evt event.Event
 		if err := json.Unmarshal([]byte(row.Event), &evt); err != nil {
+			if lenient {
+				slog.Warn("skip corrupt assistant session event for preview",
+					"session_id", row.SessionID, "event_id", row.ID)
+				continue
+			}
 			return nil, fmt.Errorf("decode assistant session event %d: %w", row.ID, err)
 		}
 		if evt.Response == nil {
@@ -491,11 +499,32 @@ func (s *SessionService) LastMessagePreview(ctx context.Context, adminID uint, s
 	if err != nil {
 		return "", err
 	}
-	messages, err := assistantHistoryMessages(rows)
+	messages, err := assistantHistoryMessages(rows, true)
 	if err != nil {
 		return "", err
 	}
 	return assistantLastMessagePreview(messages), nil
+}
+
+// LastMessagePreviews 批量返回多个会话的脱敏预览（≤80 rune）；单次查询取回每个会话最近
+// assistantPreviewLookback 条事件，损坏事件逐个跳过，不影响其他会话。
+func (s *SessionService) LastMessagePreviews(ctx context.Context, adminID uint, sessionIDs []string) (map[string]string, error) {
+	out := make(map[string]string, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	rowsBySession, err := s.Store.ListRecentAssistantSessionEventsBySession(ctx, adminID, sessionIDs, assistantPreviewLookback)
+	if err != nil {
+		return nil, err
+	}
+	for sessionID, rows := range rowsBySession {
+		messages, err := assistantHistoryMessages(rows, true)
+		if err != nil {
+			return nil, err
+		}
+		out[sessionID] = assistantLastMessagePreview(messages)
+	}
+	return out, nil
 }
 
 // assistantPreviewLookback 是摘要回看的事件条数上限（最近消息通常在最后几条事件内）。

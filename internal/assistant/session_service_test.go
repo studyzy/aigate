@@ -1008,3 +1008,81 @@ func TestSessionServiceRunLeaseExpiryAbortAndCancel(t *testing.T) {
 func jsonMarshalEvent(ev *trpcevent.Event) ([]byte, error) {
 	return json.Marshal(ev)
 }
+
+func TestSessionServiceLastMessagePreviewsBatch(t *testing.T) {
+	ctx := context.Background()
+	store := newSessionTestStore(t)
+	svc := assistant.NewSessionService(store)
+	const adminID = uint(17)
+	create := func(owner uint, id string) string {
+		t.Helper()
+		if _, err := store.CreateAssistantSession(ctx, owner, "标题 "+id, model.AssistantModeManual, id); err != nil {
+			t.Fatalf("create session %q: %v", id, err)
+		}
+		return id
+	}
+	appendRaw := func(sessionID string, raw []byte) {
+		t.Helper()
+		if err := store.AppendAssistantSessionEvent(ctx, sessionID, raw); err != nil {
+			t.Fatalf("append raw event to %q: %v", sessionID, err)
+		}
+	}
+	appendEvent := func(sessionID string, ev *trpcevent.Event) {
+		t.Helper()
+		raw, err := jsonMarshalEvent(ev)
+		if err != nil {
+			t.Fatalf("marshal event: %v", err)
+		}
+		appendRaw(sessionID, raw)
+	}
+
+	sSecret := create(adminID, "sess-preview-secret")
+	sLong := create(adminID, "sess-preview-long")
+	sCorrupt := create(adminID, "sess-preview-corrupt")
+	sEmpty := create(adminID, "sess-preview-empty")
+	sLookback := create(adminID, "sess-preview-lookback")
+	sOther := create(adminID+1, "sess-preview-other")
+
+	appendEvent(sSecret, assistantAssistantEvent("contact gk-1234567890abcdef end"))
+	appendEvent(sLong, assistantUserEvent(strings.Repeat("长", 85)))
+	appendEvent(sCorrupt, assistantUserEvent("kept preview"))
+	appendRaw(sCorrupt, []byte("{not-json"))
+	appendEvent(sLookback, assistantUserEvent("old preview"))
+	for i := 0; i < 50; i++ {
+		appendEvent(sLookback, assistantAssistantEvent(""))
+	}
+	appendEvent(sOther, assistantUserEvent("other admin preview"))
+
+	previews, err := svc.LastMessagePreviews(ctx, adminID, []string{sSecret, sLong, sCorrupt, sEmpty, sLookback, sOther})
+	if err != nil {
+		t.Fatalf("LastMessagePreviews: %v", err)
+	}
+	if len(previews) != 4 {
+		t.Fatalf("previews = %#v, want 4 sessions with rows", previews)
+	}
+	if got := previews[sSecret]; strings.Contains(got, "gk-1234567890abcdef") || !strings.Contains(got, "[REDACTED]") {
+		t.Fatalf("sanitized preview = %q", got)
+	}
+	if got, want := previews[sLong], string([]rune(strings.Repeat("长", 85))[:80]); got != want {
+		t.Fatalf("long preview = %q, want %q", got, want)
+	}
+	if got := previews[sCorrupt]; got != "kept preview" {
+		t.Fatalf("corrupt-event preview = %q, want kept preview", got)
+	}
+	if _, ok := previews[sEmpty]; ok {
+		t.Fatalf("empty session unexpectedly present: %#v", previews)
+	}
+	if got, ok := previews[sLookback]; !ok || got != "" {
+		t.Fatalf("lookback preview = %q (present=%v), want empty preview from recent 50 events", got, ok)
+	}
+	if _, ok := previews[sOther]; ok {
+		t.Fatalf("other admin session leaked: %#v", previews)
+	}
+	single, err := svc.LastMessagePreview(ctx, adminID, sLong)
+	if err != nil || single != string([]rune(strings.Repeat("长", 85))[:80]) {
+		t.Fatalf("single preview = %q, %v", single, err)
+	}
+	if _, err := svc.LastMessagePreview(ctx, adminID+1, sLong); !errors.Is(err, model.ErrAssistantNotFound) {
+		t.Fatalf("other admin single preview error = %v, want ErrAssistantNotFound", err)
+	}
+}

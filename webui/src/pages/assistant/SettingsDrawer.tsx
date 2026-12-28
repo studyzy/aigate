@@ -191,7 +191,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
           <p role="alert" className="text-sm text-red-600">
             {t("assistant.settings.loadFailed")}
           </p>
-          <Button variant="secondary" onClick={() => void configQuery.refetch()}>
+          <Button variant="secondary" className="min-h-11" onClick={() => void configQuery.refetch()}>
             {t("assistant.settings.retry")}
           </Button>
         </div>
@@ -217,7 +217,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                 <li>{t("assistant.settings.configGuideStep4")}</li>
               </ol>
               <p className="mt-2">
-                <a href="/ui/service-models" className="underline">
+                <a href="/ui/service-models" className="inline-flex min-h-11 items-center underline">
                   {t("assistant.settings.guideLinks")}
                 </a>
               </p>
@@ -236,6 +236,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
             ) : null}
             <Field label={t("assistant.settings.assistantModel")} hint={t("assistant.settings.assistantModelHint")}>
               <Select
+                className="min-h-11"
                 aria-label={t("assistant.settings.assistantModel")}
                 value={form.service_model_id}
                 onChange={(event) =>
@@ -269,6 +270,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
 
             <Field label={t("assistant.settings.reviewerModel")} hint={t("assistant.settings.reviewerProtocolNote")}>
               <Select
+                className="min-h-11"
                 aria-label={t("assistant.settings.reviewerModel")}
                 value={form.reviewer_service_model_id}
                 onChange={(event) =>
@@ -312,6 +314,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label={t("assistant.settings.riskThreshold")} hint={t("assistant.settings.riskThresholdHint")}>
                 <Input
+                  className="min-h-11"
                   type="number"
                   min={0}
                   max={100}
@@ -324,6 +327,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
               </Field>
               <Field label={t("assistant.settings.approvalTimeout")} hint={t("assistant.settings.approvalTimeoutHint")}>
                 <Input
+                  className="min-h-11"
                   type="number"
                   min={30}
                   max={1800}
@@ -338,8 +342,9 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
               </Field>
             </div>
 
-            <label className="flex items-start gap-2 text-sm">
+            <label className="flex min-h-11 items-start gap-2 text-sm">
               <Switch
+                className="min-h-11 min-w-11"
                 aria-label={t("assistant.settings.enabled")}
                 checked={form.enabled}
                 onChange={(event) =>
@@ -609,10 +614,16 @@ function KeyEditDrawer({
     >
       <div className="space-y-3">
         <Field label={t("key.name")}>
-          <Input aria-label={t("key.name")} value={name} onChange={(event) => setName(event.target.value)} />
+          <Input
+            className="min-h-11"
+            aria-label={t("key.name")}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
         </Field>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex min-h-11 items-center gap-2 text-sm">
           <Switch
+            className="min-h-11 min-w-11"
             aria-label={t("assistant.settings.keyEnabled")}
             checked={enabled}
             onChange={(event) => setEnabled(event.target.checked)}
@@ -621,6 +632,7 @@ function KeyEditDrawer({
         </label>
         <Field label={t("key.expiresAt")}>
           <Input
+            className="min-h-11"
             type="date"
             aria-label={t("key.expiresAt")}
             value={expiresAt ? expiresAt.slice(0, 10) : ""}
@@ -630,6 +642,7 @@ function KeyEditDrawer({
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t("key.rpm")}>
             <Input
+              className="min-h-11"
               type="number"
               min={0}
               aria-label={t("key.rpm")}
@@ -639,6 +652,7 @@ function KeyEditDrawer({
           </Field>
           <Field label={t("key.tpm")}>
             <Input
+              className="min-h-11"
               type="number"
               min={0}
               aria-label={t("key.tpm")}
@@ -648,6 +662,7 @@ function KeyEditDrawer({
           </Field>
           <Field label={t("assistant.settings.keyMaxParallel")}>
             <Input
+              className="min-h-11"
               type="number"
               min={0}
               aria-label={t("assistant.settings.keyMaxParallel")}
@@ -657,6 +672,7 @@ function KeyEditDrawer({
           </Field>
           <Field label={t("assistant.settings.keyMaxTokens")}>
             <Input
+              className="min-h-11"
               type="number"
               min={0}
               aria-label={t("assistant.settings.keyMaxTokens")}
@@ -672,8 +688,9 @@ function KeyEditDrawer({
         <div className="space-y-2">
           <div className="text-sm font-medium text-slate-700">{t("assistant.settings.keyBindings")}</div>
           <p className="text-xs text-slate-500">{t("assistant.settings.keyBindingsRequiredNote")}</p>
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex min-h-11 items-center gap-2 text-sm">
             <input
+              className="min-h-11 min-w-11"
               type="checkbox"
               aria-label={t("assistant.settings.keyAllModels")}
               checked={allModels}
@@ -686,8 +703,9 @@ function KeyEditDrawer({
           ) : null}
           <div className="space-y-1">
             {models.map((model) => (
-              <label key={model.id} className="flex items-center gap-2 text-sm">
+              <label key={model.id} className="flex min-h-11 items-center gap-2 text-sm">
                 <input
+                  className="min-h-11 min-w-11"
                   type="checkbox"
                   aria-label={model.name}
                   checked={bindingIds.includes(model.id)}

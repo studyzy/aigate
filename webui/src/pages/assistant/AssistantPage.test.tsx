@@ -851,6 +851,74 @@ describe("AssistantPage", () => {
     }
   });
 
+  it("does not leak secret copy errors across sessions or runs", async () => {
+    const s1 = makeSession("s1", { title: "Alpha secret", active_run_id: "run-1" });
+    const s2 = makeSession("s2", { title: "Beta secret", active_run_id: "run-2" });
+    sessionsData = [s1, s2];
+    details = {
+      s1: makeDetail(s1, {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+      s2: makeDetail(s2, {
+        active_run: {
+          id: "run-2",
+          session_id: "s2",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    streamQueue = [
+      {
+        frames: [sseFrame({ type: "secret_once", payload: { values: { token: "sk-ag-S1SECRET" } } })],
+        hold: true,
+      },
+      {
+        frames: [sseFrame({ type: "secret_once", payload: { values: { token: "sk-ag-S2SECRET" } } })],
+        hold: true,
+      },
+    ];
+    const originalExec = document.execCommand;
+    Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => false) });
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    try {
+      renderPage();
+      const firstCard = await screen.findByTestId("secret-once-card");
+      expect(firstCard.textContent).toContain("sk-ag-S1SECRET");
+      fireEvent.click(within(firstCard).getByRole("button", { name: "Copy" }));
+      expect(
+        await within(firstCard).findByText("Copy failed; select the value and copy it manually."),
+      ).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: /Beta secret/ }));
+      await waitFor(() =>
+        expect(screen.getByTestId("secret-once-card").textContent).toContain("sk-ag-S2SECRET"),
+      );
+      const secondCard = screen.getByTestId("secret-once-card");
+      expect(
+        within(secondCard).queryByText("Copy failed; select the value and copy it manually."),
+      ).toBeNull();
+      expect(within(secondCard).getByRole("button", { name: "Copy" })).toBeTruthy();
+    } finally {
+      if (clipboardDescriptor) {
+        Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      } else {
+        delete (navigator as { clipboard?: unknown }).clipboard;
+      }
+      Object.defineProperty(document, "execCommand", { configurable: true, value: originalExec });
+    }
+  });
+
   it("keeps an executed SSE approval when the delayed decision response says approved", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {

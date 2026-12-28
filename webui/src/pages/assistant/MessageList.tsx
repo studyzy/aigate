@@ -50,6 +50,7 @@ export interface FileCardData {
 }
 
 export interface SecretCardData {
+  sessionId?: string;
   runId: string;
   values: Record<string, string>;
 }
@@ -75,7 +76,7 @@ export function AssistantMarkdown({ text }: { text: string }) {
           a: ({ href, children }) => {
             if (href && /^https?:\/\//i.test(href)) {
               return (
-                <a href={href} target="_blank" rel="noopener noreferrer">
+                <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center">
                   {children}
                 </a>
               );
@@ -87,7 +88,7 @@ export function AssistantMarkdown({ text }: { text: string }) {
             const label = alt || href || "image";
             if (/^https?:\/\//i.test(href)) {
               return (
-                <a href={href} target="_blank" rel="noopener noreferrer">
+                <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center">
                   [image: {label}]
                 </a>
               );
@@ -157,14 +158,19 @@ export function MessageList({
     Boolean(live?.toolCalls?.length) ||
     approvals.length > 0;
 
+  function secretFieldKey(field: string): string {
+    return `${secretCard?.sessionId ?? ""}:${secretCard?.runId ?? ""}:${field}`;
+  }
+
   async function copySecret(key: string, value: string) {
-    const copied = await copyText(value, secretValueRefs.current[key]);
+    const fieldKey = secretFieldKey(key);
+    const copied = await copyText(value, secretValueRefs.current[fieldKey]);
     if (copied) {
-      setCopiedKey(key);
+      setCopiedKey(fieldKey);
       setCopyErrorKey(null);
     } else {
       setCopiedKey(null);
-      setCopyErrorKey(key);
+      setCopyErrorKey(fieldKey);
     }
   }
 
@@ -266,7 +272,9 @@ export function MessageList({
             </div>
             {error.message ? (
               <details className="mt-1">
-                <summary className="cursor-pointer font-medium">{t("assistant.error.details")}</summary>
+                <summary className="flex min-h-11 cursor-pointer items-center font-medium">
+                  {t("assistant.error.details")}
+                </summary>
                 <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px]">{error.message}</pre>
               </details>
             ) : null}
@@ -316,34 +324,37 @@ export function MessageList({
           <h3 className="text-sm font-semibold text-amber-900">{t("assistant.secret.title")}</h3>
           <p className="mt-1 text-xs text-amber-800">{t("assistant.secret.hint")}</p>
           <div className="mt-2 space-y-2">
-            {Object.entries(secretCard.values).map(([key, value]) => (
-              <div key={key} className="rounded-lg border border-line bg-surface p-2">
-                <div className="text-[11px] font-medium text-slate-500">{key}</div>
-                <pre
-                  ref={(node) => {
-                    secretValueRefs.current[key] = node;
-                  }}
-                  className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-800"
-                >
-                  {value}
-                </pre>
-                {copyErrorKey === key ? (
-                  <p role="alert" className="mt-1 text-xs text-red-700">
-                    {t("assistant.secret.copyFailed")}
-                  </p>
-                ) : null}
-                <div className="mt-1 flex justify-end">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="min-h-11"
-                    onClick={() => void copySecret(key, value)}
+            {Object.entries(secretCard.values).map(([key, value]) => {
+              const fieldKey = secretFieldKey(key);
+              return (
+                <div key={fieldKey} className="rounded-lg border border-line bg-surface p-2">
+                  <div className="text-[11px] font-medium text-slate-500">{key}</div>
+                  <pre
+                    ref={(node) => {
+                      secretValueRefs.current[fieldKey] = node;
+                    }}
+                    className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-800"
                   >
-                    {copiedKey === key ? t("assistant.secret.copied") : t("assistant.secret.copy")}
-                  </Button>
+                    {value}
+                  </pre>
+                  {copyErrorKey === fieldKey ? (
+                    <p role="alert" className="mt-1 text-xs text-red-700">
+                      {t("assistant.secret.copyFailed")}
+                    </p>
+                  ) : null}
+                  <div className="mt-1 flex justify-end">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="min-h-11"
+                      onClick={() => void copySecret(key, value)}
+                    >
+                      {copiedKey === fieldKey ? t("assistant.secret.copied") : t("assistant.secret.copy")}
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
           <div className="mt-3 flex justify-end">
             <Button className="min-h-11 px-4" onClick={onCloseSecret}>

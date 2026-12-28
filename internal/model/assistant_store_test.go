@@ -21,8 +21,11 @@ package model_test
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	"aigate/internal/model"
 )
@@ -1341,5 +1344,79 @@ func TestAssistantStoreCountPendingApprovalsBySession(t *testing.T) {
 	other, err := store.CountPendingAssistantApprovalsBySession(ctx, 9, []string{"sess-count-1"})
 	if err != nil || len(other) != 0 {
 		t.Fatalf("other admin counts = %v, %v; want empty map, nil", other, err)
+	}
+}
+
+func TestAssistantStoreListRecentSessionEventsBySession(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	s1 := assistantStoreNewSession(t, store, 7, "sess-batch-1")
+	s2 := assistantStoreNewSession(t, store, 7, "sess-batch-2")
+	other := assistantStoreNewSession(t, store, 8, "sess-batch-other")
+	deleted := assistantStoreNewSession(t, store, 7, "sess-batch-deleted")
+	appendEvent := func(sessionID, payload string) {
+		t.Helper()
+		if err := store.AppendAssistantSessionEvent(ctx, sessionID, []byte(payload)); err != nil {
+			t.Fatalf("append event %s/%s: %v", sessionID, payload, err)
+		}
+	}
+	appendEvent(s1.ID, `{"v":"s1-1"}`)
+	appendEvent(s1.ID, `{"v":"s1-2"}`)
+	appendEvent(s1.ID, `{"v":"s1-3"}`)
+	appendEvent(s2.ID, `{"v":"s2-1"}`)
+	appendEvent(s2.ID, `{"v":"s2-2"}`)
+	appendEvent(other.ID, `{"v":"other-1"}`)
+	appendEvent(deleted.ID, `{"v":"deleted-1"}`)
+	if err := store.DeleteAssistantSession(ctx, 7, deleted.ID); err != nil {
+		t.Fatalf("delete session: %v", err)
+	}
+
+	var queryCount int32
+	const callbackName = "test:count-batch-session-events"
+	queryCallbacks := store.UnscopedDB().Callback().Row()
+	if err := queryCallbacks.Before("gorm:row").Register(callbackName, func(*gorm.DB) {
+		atomic.AddInt32(&queryCount, 1)
+	}); err != nil {
+		t.Fatalf("register row query counter: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = store.UnscopedDB().Callback().Row().Before("gorm:row").Remove(callbackName)
+	})
+
+	got, err := store.ListRecentAssistantSessionEventsBySession(
+		ctx, 7, []string{s1.ID, s2.ID, other.ID, deleted.ID, s1.ID, ""}, 2,
+	)
+	if err != nil {
+		t.Fatalf("ListRecentAssistantSessionEventsBySession: %v", err)
+	}
+	if gotCount := atomic.LoadInt32(&queryCount); gotCount != 1 {
+		t.Fatalf("batch preview query count = %d, want 1", gotCount)
+	}
+	if len(got) != 2 {
+		t.Fatalf("batch sessions = %#v, want only owned active sessions", got)
+	}
+	if len(got[s1.ID]) != 2 || got[s1.ID][0].Event != `{"v":"s1-2"}` || got[s1.ID][1].Event != `{"v":"s1-3"}` {
+		t.Fatalf("s1 recent events = %#v", got[s1.ID])
+	}
+	if len(got[s2.ID]) != 2 || got[s2.ID][0].Event != `{"v":"s2-1"}` || got[s2.ID][1].Event != `{"v":"s2-2"}` {
+		t.Fatalf("s2 recent events = %#v", got[s2.ID])
+	}
+	if _, ok := got[other.ID]; ok {
+		t.Fatalf("other admin session leaked: %#v", got[other.ID])
+	}
+	if _, ok := got[deleted.ID]; ok {
+		t.Fatalf("soft-deleted session leaked: %#v", got[deleted.ID])
+	}
+
+	isolated, err := store.ListRecentAssistantSessionEventsBySession(ctx, 8, []string{s1.ID}, 2)
+	if err != nil {
+		t.Fatalf("other admin batch: %v", err)
+	}
+	if len(isolated) != 0 {
+		t.Fatalf("other admin batch = %#v, want empty", isolated)
+	}
+	empty, err := store.ListRecentAssistantSessionEventsBySession(ctx, 7, nil, 2)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty batch = %#v, %v; want empty map, nil", empty, err)
 	}
 }

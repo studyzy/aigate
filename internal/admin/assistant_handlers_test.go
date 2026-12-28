@@ -1722,6 +1722,9 @@ func TestAssistantSessionListAndDetailSummaryFields(t *testing.T) {
 	if err := f.store.AppendAssistantSessionEvent(ctx, s1.ID, raw); err != nil {
 		t.Fatalf("append event: %v", err)
 	}
+	if err := f.store.AppendAssistantSessionEvent(ctx, s2.ID, []byte("{corrupt-event")); err != nil {
+		t.Fatalf("append corrupt event: %v", err)
+	}
 	approval := &model.AssistantApproval{
 		ID: "appr-summary-pending", AdminUserID: f.adminID, SessionID: s1.ID, RunID: "run-summary",
 		ToolCallID: "call-summary", ToolName: "tool", Operation: "update_item", ModeSnapshot: "manual",

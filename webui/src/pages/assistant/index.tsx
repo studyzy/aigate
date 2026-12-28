@@ -934,7 +934,11 @@ export function AssistantPage() {
       {sessionsQuery.isError ? (
         <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700">
           {t("assistant.err.network")}{" "}
-          <button type="button" className="font-medium underline" onClick={() => void sessionsQuery.refetch()}>
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center font-medium underline"
+            onClick={() => void sessionsQuery.refetch()}
+          >
             {t("assistant.settings.retry")}
           </button>
         </p>
@@ -949,7 +953,11 @@ export function AssistantPage() {
           {configQuery.isError ? (
             <div className="shrink-0 border-b border-line p-3 text-xs text-red-700">
               <p role="alert">{t("assistant.settings.loadFailed")}</p>
-              <button type="button" className="mt-1 font-medium underline" onClick={() => void configQuery.refetch()}>
+              <button
+                type="button"
+                className="mt-1 inline-flex min-h-11 items-center font-medium underline"
+                onClick={() => void configQuery.refetch()}
+              >
                 {t("assistant.settings.retry")}
               </button>
             </div>
@@ -1047,7 +1055,7 @@ export function AssistantPage() {
               <p role="alert">{t("assistant.err.notFound")}</p>
               <button
                 type="button"
-                className="mt-2 font-medium underline"
+                className="mt-2 inline-flex min-h-11 items-center font-medium underline"
                 onClick={() => void detailQuery.refetch()}
               >
                 {t("assistant.settings.retry")}
