@@ -305,7 +305,7 @@ func TestRunnerFactoryRealRunnerStreamsToolCallsAndDisablesPostToolPrompt(t *tes
 		t.Fatalf("tool Authorization = %q, want bearer admin token", toolAuth)
 	}
 	if toolPath != "/admin/items/1" && toolPath != "/admin/items/2" {
-		t.Logf("last tool path = %q", toolPath)
+		t.Fatalf("last tool path = %q, want /admin/items/1 or /admin/items/2", toolPath)
 	}
 	mu.Lock()
 	reqs := append([]runnerModelRequestBody(nil), requests...)
@@ -524,5 +524,113 @@ func TestFrameworkLoggerRedactsMessageAndArgs(t *testing.T) {
 	}
 	if !strings.Contains(out, "trpc-agent-go") {
 		t.Fatalf("framework logger adapter did not forward warnings to slog: %s", out)
+	}
+}
+
+func TestRunnerFactoryEnforcesPerRunLLMRoundLimit(t *testing.T) {
+	fixture := newAssistantTestFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	const (
+		runKey       = "sk-test-runner-limit-key-not-real"
+		maxLLMRounds = 20 // 与 runner.go assistantMaxLLMRoundsPerRun 一致
+	)
+	adminID := fixture.admin.ID
+	sessionID := "runner-limit-session"
+	if _, err := fixture.store.CreateAssistantSession(ctx, adminID, "", "manual", sessionID); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	catalog := runnerTestCatalog()
+	toolMux := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/admin/items/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":1,"name":"item-1"}`)
+	})
+	executor := assistant.NewExecutor(assistant.ExecDeps{
+		Mux:       toolMux,
+		Store:     fixture.store,
+		Sanitizer: assistant.NewSanitizer(),
+		Catalog:   catalog,
+	})
+	gate := assistant.NewGatePlugin(assistant.GateDeps{
+		Catalog:   catalog,
+		Executor:  executor,
+		Sanitizer: assistant.NewSanitizer(),
+	})
+	sessionService := assistant.NewSessionService(fixture.store)
+	var requestCount atomic.Int32
+	modelHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		index := int(requestCount.Add(1))
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
+			http.Error(w, "unexpected route", http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+runKey {
+			t.Errorf("model Authorization = %q", r.Header.Get("Authorization"))
+		}
+		args := `{"operation":"get_item","arguments":{"path":{"id":1}}}`
+		toolCallChunk := map[string]any{
+			"id": fmt.Sprintf("chatcmpl-limit-%d", index), "object": "chat.completion.chunk", "created": 1, "model": "assistant-model",
+			"choices": []any{map[string]any{
+				"index": 0,
+				"delta": map[string]any{
+					"role": "assistant",
+					"tool_calls": []any{
+						map[string]any{
+							"index": 0, "id": fmt.Sprintf("call-%d", index), "type": "function",
+							"function": map[string]any{"name": "aigate_items", "arguments": args},
+						},
+					},
+				},
+				"finish_reason": nil,
+			}},
+		}
+		finishChunk := map[string]any{
+			"id": fmt.Sprintf("chatcmpl-limit-%d", index), "object": "chat.completion.chunk", "created": 1, "model": "assistant-model",
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}},
+		}
+		rawCall, _ := json.Marshal(toolCallChunk)
+		rawFinish, _ := json.Marshal(finishChunk)
+		runnerWriteSSE(w, string(rawCall), string(rawFinish))
+	})
+	factory := assistant.NewRunnerFactory(assistant.RunnerFactoryDeps{
+		Catalog:        catalog,
+		Executor:       executor,
+		SessionService: sessionService,
+		Gate:           gate,
+		ModelHandler:   modelHandler,
+	})
+	handle, err := factory.Start(ctx, assistant.RunInput{
+		AdminID:       adminID,
+		AdminUsername: fixture.admin.Username,
+		SessionID:     sessionID,
+		RunID:         "run-runner-limit",
+		Mode:          "manual",
+		Content:       "loop tools until capped",
+		AuthHeaders:   http.Header{"Authorization": {"Bearer admin-token"}},
+		Config: assistant.RunConfig{
+			ServiceModelID:   fixture.service.ID,
+			ServiceModelName: "assistant-service",
+			APIKey:           runKey,
+		},
+	})
+	if err != nil {
+		t.Fatalf("factory.Start: %v", err)
+	}
+	var events int
+	for ev := range handle.Events() {
+		if ev != nil {
+			events++
+		}
+	}
+	handle.Cancel()
+	if got := int(requestCount.Load()); got != maxLLMRounds {
+		t.Fatalf("model requests = %d, want %d (per-run LLM round cap)", got, maxLLMRounds)
+	}
+	if events == 0 {
+		t.Fatal("expected framework events before the per-run cap stopped the run")
 	}
 }

@@ -69,3 +69,42 @@ func TestCountActiveAssistantRuns(t *testing.T) {
 		t.Fatalf("run limit constants = %d/%d", model.AssistantMaxActiveRunsPerAdmin, model.AssistantMaxActiveRunsGlobal)
 	}
 }
+
+func TestCountAssistantSessionsExcludesSoftDeleted(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	admin1 := mustCreateUser(t, store, "session-count-admin-1")
+	admin2 := mustCreateUser(t, store, "session-count-admin-2")
+	for i, id := range []string{"count-session-1", "count-session-2", "count-session-3"} {
+		if _, err := store.CreateAssistantSession(ctx, admin1.ID, "", "manual", id); err != nil {
+			t.Fatalf("create session %d: %v", i, err)
+		}
+	}
+	if _, err := store.CreateAssistantSession(ctx, admin2.ID, "", "manual", "count-session-other"); err != nil {
+		t.Fatalf("create other admin session: %v", err)
+	}
+	count, err := store.CountAssistantSessions(ctx, admin1.ID)
+	if err != nil {
+		t.Fatalf("CountAssistantSessions: %v", err)
+	}
+	if count != 3 {
+		t.Fatalf("count = %d, want 3", count)
+	}
+	if err := store.DeleteAssistantSession(ctx, admin1.ID, "count-session-2"); err != nil {
+		t.Fatalf("DeleteAssistantSession: %v", err)
+	}
+	count, err = store.CountAssistantSessions(ctx, admin1.ID)
+	if err != nil {
+		t.Fatalf("CountAssistantSessions(after delete): %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("count after soft delete = %d, want 2", count)
+	}
+	otherCount, err := store.CountAssistantSessions(ctx, admin2.ID)
+	if err != nil || otherCount != 1 {
+		t.Fatalf("other admin count = %d, %v; want 1", otherCount, err)
+	}
+	if model.AssistantMaxSessionsPerAdmin != 200 {
+		t.Fatalf("session limit constant = %d, want 200", model.AssistantMaxSessionsPerAdmin)
+	}
+}

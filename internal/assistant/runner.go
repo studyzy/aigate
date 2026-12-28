@@ -57,6 +57,14 @@ const assistantSystemPrompt = "You are the AIGate administrator assistant. You h
 	"- Report only facts supported by tool results. Do not reveal internal implementation details, tool arguments, or credentials. Session data is visible only to the current administrator.\n" +
 	"- Prefer concise answers in the administrator's language and explain which operation you proposed before a write."
 
+// 单次运行资源上限（设计 §6.10）。
+const (
+	// assistantMaxToolCallsPerRun 是单次运行允许的工具调用迭代上限（含工具调用的助手响应数）。
+	assistantMaxToolCallsPerRun = 30
+	// assistantMaxLLMRoundsPerRun 是单次运行允许的模型调用次数上限。
+	assistantMaxLLMRoundsPerRun = 20
+)
+
 // ------ 框架 logger 适配 ------
 
 // frameworkLogger 把 trpc-agent-go/log 的调用转发到 slog，仅记录级别与固定元数据，
@@ -145,7 +153,6 @@ type RunnerFactoryDeps struct {
 	SessionService *SessionService
 	Gate           *GatePlugin
 	ModelHandler   http.Handler
-	Sanitizer      *Sanitizer
 }
 
 // trpcRunnerFactory 基于 trpc-agent-go 的真实 RunnerFactory 实现。
@@ -158,7 +165,7 @@ type trpcRunnerFactory struct {
 }
 
 // NewRunnerFactory 构造真实 RunnerFactory；缺少目录/执行器/会话服务/闸门/模型 Handler 时
-// Start 会返回受控错误（不装配绕过审批的工具）。Sanitizer 仅用于错误/日志侧安全处理。
+// Start 会返回受控错误（不装配绕过审批的工具）。
 func NewRunnerFactory(d RunnerFactoryDeps) RunnerFactory {
 	return &trpcRunnerFactory{
 		catalog:        d.Catalog,
@@ -226,6 +233,8 @@ func (f *trpcRunnerFactory) Start(ctx context.Context, in RunInput) (RunHandle, 
 		llmagent.WithTools(tools),
 		llmagent.WithGenerationConfig(trpcmodel.GenerationConfig{Stream: true}),
 		llmagent.WithEnablePostToolPrompt(false),
+		llmagent.WithMaxToolIterations(assistantMaxToolCallsPerRun),
+		llmagent.WithMaxLLMCalls(assistantMaxLLMRoundsPerRun),
 	)
 	r := runner.NewRunner(
 		AssistantAppName,

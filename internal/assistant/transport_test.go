@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -35,6 +36,18 @@ import (
 
 // transportTestTool 是仅用于工具 schema 的测试工具声明。
 type transportTestTool struct{}
+
+// transportTrackingBody 记录测试请求 Body 是否被关闭。
+type transportTrackingBody struct {
+	r      *strings.Reader
+	closed atomic.Bool
+}
+
+func (b *transportTrackingBody) Read(p []byte) (int, error) { return b.r.Read(p) }
+func (b *transportTrackingBody) Close() error {
+	b.closed.Store(true)
+	return nil
+}
 
 func (transportTestTool) Declaration() *tool.Declaration {
 	return &tool.Declaration{
@@ -416,5 +429,109 @@ func TestNewChatModelNilTransportNeverFallsBackToNetwork(t *testing.T) {
 	}
 	if len(failures) == 0 {
 		t.Fatal("nil transport should fail through in-process transport, not reach a network")
+	}
+}
+
+func TestInProcTransportClosesRequestBodyOnAllPaths(t *testing.T) {
+	waitClosed := func(t *testing.T, body *transportTrackingBody, path string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for !body.closed.Load() {
+			if time.Now().After(deadline) {
+				t.Fatalf("request body was not closed on path %s", path)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	// 成功路径：Handler 正常返回后异步关闭请求 Body。
+	body := &transportTrackingBody{r: strings.NewReader("payload")}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("handler read body: %v", err)
+		}
+		_, _ = w.Write(raw)
+	})
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://inproc/v1/echo", body)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	rt := &assistant.InProcTransport{Handler: handler}
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip success path: %v", err)
+	}
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	_ = resp.Body.Close()
+	if string(got) != "payload" {
+		t.Fatalf("echoed body = %q, want payload", got)
+	}
+	waitClosed(t, body, "success")
+
+	// 校验失败路径（nil handler）：同步关闭请求 Body。
+	nilHandlerBody := &transportTrackingBody{r: strings.NewReader("payload")}
+	nilHandlerReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://inproc/v1/echo", nilHandlerBody)
+	if err != nil {
+		t.Fatalf("NewRequest nil handler: %v", err)
+	}
+	if _, err := (&assistant.InProcTransport{}).RoundTrip(nilHandlerReq); err == nil {
+		t.Fatal("nil handler should fail")
+	}
+	if !nilHandlerBody.closed.Load() {
+		t.Fatal("request body was not closed on nil-handler error path")
+	}
+
+	// Handler panic 路径：错误返回后异步关闭请求 Body。
+	panicBody := &transportTrackingBody{r: strings.NewReader("payload")}
+	panicReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://inproc/v1/echo", panicBody)
+	if err != nil {
+		t.Fatalf("NewRequest panic handler: %v", err)
+	}
+	panicTransport := &assistant.InProcTransport{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("secret panic payload")
+	})}
+	if _, err := panicTransport.RoundTrip(panicReq); err == nil {
+		t.Fatal("panic handler should fail")
+	}
+	waitClosed(t, panicBody, "handler panic")
+}
+
+func TestInProcTransportResolvesRelativeRequestBaseURL(t *testing.T) {
+	cases := []struct {
+		name     string
+		baseURL  string
+		wantHost string
+	}{
+		{name: "custom", baseURL: "http://custom.inproc/v1", wantHost: "custom.inproc"},
+		{name: "default", baseURL: "", wantHost: "inproc"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotScheme, gotHost string
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotScheme = r.URL.Scheme
+				gotHost = r.URL.Host
+				w.WriteHeader(http.StatusNoContent)
+			})
+			rt := &assistant.InProcTransport{Handler: handler, BaseURL: tc.baseURL}
+			req := &http.Request{
+				Method: http.MethodGet,
+				URL:    &url.URL{Path: "/v1/models"},
+				Header: make(http.Header),
+				Body:   http.NoBody,
+			}
+			resp, err := rt.RoundTrip(req)
+			if err != nil {
+				t.Fatalf("RoundTrip: %v", err)
+			}
+			_ = resp.Body.Close()
+			if gotScheme != "http" || gotHost != tc.wantHost {
+				t.Fatalf("handler URL = %s://%s, want http://%s", gotScheme, gotHost, tc.wantHost)
+			}
+		})
 	}
 }

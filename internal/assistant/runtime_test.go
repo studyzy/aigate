@@ -1459,3 +1459,573 @@ func TestRuntimeRecoverStaleAndCleanupTick(t *testing.T) {
 		t.Fatalf("expired approval = status %q enc %q", expiredApproval.Status, expiredApproval.ArgumentsEnc)
 	}
 }
+
+// runtimePanicEventsHandle 的 Events 主动 panic，用于验证后台 run 生命周期 panic 回收。
+type runtimePanicEventsHandle struct {
+	once sync.Once
+}
+
+func (h *runtimePanicEventsHandle) Events() <-chan *trpcevent.Event {
+	panic("secret lifecycle panic payload")
+}
+
+func (h *runtimePanicEventsHandle) Cancel() { h.once.Do(func() {}) }
+
+// runtimeAuthCaptureStateReader 记录卡片状态读取时收到的 RunInfo 认证头。
+type runtimeAuthCaptureStateReader struct {
+	mu      sync.Mutex
+	headers []http.Header
+}
+
+func (r *runtimeAuthCaptureStateReader) ReadState(ctx context.Context, opID string, args json.RawMessage) (json.RawMessage, error) {
+	info, _ := assistant.RunInfoFrom(ctx)
+	r.mu.Lock()
+	r.headers = append(r.headers, info.AuthHeaders.Clone())
+	r.mu.Unlock()
+	return json.RawMessage(`{"id":1,"name":"old"}`), nil
+}
+
+func (r *runtimeAuthCaptureStateReader) reset() {
+	r.mu.Lock()
+	r.headers = nil
+	r.mu.Unlock()
+}
+
+func (r *runtimeAuthCaptureStateReader) last() http.Header {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.headers) == 0 {
+		return nil
+	}
+	return r.headers[len(r.headers)-1].Clone()
+}
+
+func TestRuntimeSessionManagementCRUD(t *testing.T) {
+	env := newRuntimeTestEnv(t, &fakeRunnerFactory{}, nil)
+	ctx := context.Background()
+	service := env.runtime.Service
+	store := env.fixture.store
+	adminID := env.fixture.admin.ID
+	admin2ID := env.fixture.admin2.ID
+	const titleToken = "sk-ag-SESSIONTITLESENTINEL1234567890"
+
+	created, err := service.CreateSession(ctx, adminID, " "+titleToken+" "+strings.Repeat("标", 200), "")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if created.ID == "" || created.AdminUserID != adminID {
+		t.Fatalf("created session = %+v", created)
+	}
+	if created.Mode != model.AssistantModeManual {
+		t.Fatalf("default mode = %q, want manual", created.Mode)
+	}
+	if strings.Contains(created.Title, titleToken) || !strings.Contains(created.Title, "[REDACTED]") {
+		t.Fatalf("created title not sanitized: %q", created.Title)
+	}
+	if utf8.RuneCountInString(created.Title) > 191 || created.Title != strings.TrimSpace(created.Title) {
+		t.Fatalf("created title length/whitespace invalid: %q (%d runes)", created.Title, utf8.RuneCountInString(created.Title))
+	}
+
+	if _, err := service.CreateSession(ctx, adminID, "", model.AssistantModeAutoReview); err != nil {
+		t.Fatalf("CreateSession auto_review: %v", err)
+	}
+	if _, err := service.CreateSession(ctx, adminID, "", "bogus-mode"); !errors.Is(err, assistant.ErrSessionInvalid) {
+		t.Fatalf("CreateSession invalid mode err = %v, want ErrSessionInvalid", err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := service.CreateSession(ctx, adminID, fmt.Sprintf("page-%d", i), model.AssistantModeManual); err != nil {
+			t.Fatalf("CreateSession page %d: %v", i, err)
+		}
+	}
+
+	page, err := service.ListSessions(ctx, adminID, 2, 1)
+	if err != nil {
+		t.Fatalf("ListSessions page: %v", err)
+	}
+	if page.Total != 5 || len(page.Items) != 2 {
+		t.Fatalf("ListSessions page = total %d items %d, want total 5 items 2", page.Total, len(page.Items))
+	}
+	all, err := service.ListSessions(ctx, adminID, 0, -1)
+	if err != nil {
+		t.Fatalf("ListSessions defaults: %v", err)
+	}
+	if all.Total != 5 || len(all.Items) != 5 {
+		t.Fatalf("ListSessions defaults = total %d items %d, want 5/5", all.Total, len(all.Items))
+	}
+	other, err := service.ListSessions(ctx, admin2ID, 10, 0)
+	if err != nil {
+		t.Fatalf("ListSessions other admin: %v", err)
+	}
+	if other.Total != 0 || len(other.Items) != 0 || other.Items == nil {
+		t.Fatalf("ListSessions other admin = %+v", other)
+	}
+
+	updated, err := service.UpdateSession(ctx, adminID, created.ID,
+		stringPtr(" "+titleToken+" updated "+strings.Repeat("文", 210)),
+		stringPtr(model.AssistantModeFullAuto))
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+	if updated.Mode != model.AssistantModeFullAuto {
+		t.Fatalf("updated mode = %q, want full_auto", updated.Mode)
+	}
+	if strings.Contains(updated.Title, titleToken) || !strings.Contains(updated.Title, "[REDACTED]") ||
+		utf8.RuneCountInString(updated.Title) > 191 || updated.Title != strings.TrimSpace(updated.Title) {
+		t.Fatalf("updated title invalid: %q (%d runes)", updated.Title, utf8.RuneCountInString(updated.Title))
+	}
+	unchanged, err := service.UpdateSession(ctx, adminID, created.ID, nil, nil)
+	if err != nil {
+		t.Fatalf("UpdateSession nil fields: %v", err)
+	}
+	if unchanged.Title != updated.Title || unchanged.Mode != updated.Mode {
+		t.Fatalf("nil-field update changed session: %+v -> %+v", updated, unchanged)
+	}
+	if _, err := service.UpdateSession(ctx, adminID, created.ID, nil, stringPtr("")); !errors.Is(err, assistant.ErrSessionInvalid) {
+		t.Fatalf("UpdateSession empty mode err = %v, want ErrSessionInvalid", err)
+	}
+	if _, err := service.UpdateSession(ctx, adminID, created.ID, nil, stringPtr("bad")); !errors.Is(err, assistant.ErrSessionInvalid) {
+		t.Fatalf("UpdateSession invalid mode err = %v, want ErrSessionInvalid", err)
+	}
+	if _, err := service.UpdateSession(ctx, admin2ID, created.ID, stringPtr("x"), nil); !errors.Is(err, model.ErrAssistantNotFound) {
+		t.Fatalf("UpdateSession foreign err = %v, want ErrAssistantNotFound", err)
+	}
+	if err := service.DeleteSession(ctx, admin2ID, created.ID); !errors.Is(err, model.ErrAssistantNotFound) {
+		t.Fatalf("DeleteSession foreign err = %v, want ErrAssistantNotFound", err)
+	}
+	if err := service.DeleteSession(ctx, adminID, created.ID); err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+	if err := service.DeleteSession(ctx, adminID, created.ID); !errors.Is(err, model.ErrAssistantNotFound) {
+		t.Fatalf("DeleteSession repeat err = %v, want ErrAssistantNotFound", err)
+	}
+	afterDelete, err := service.ListSessions(ctx, adminID, 50, 0)
+	if err != nil {
+		t.Fatalf("ListSessions after delete: %v", err)
+	}
+	if afterDelete.Total != 4 || len(afterDelete.Items) != 4 {
+		t.Fatalf("ListSessions after delete = total %d items %d, want 4/4", afterDelete.Total, len(afterDelete.Items))
+	}
+
+	// 上限 200：预置 199 条后 Service 创建第 200 条成功，第 201 条返回 ErrSessionLimitReached。
+	limitEnv := newRuntimeTestEnv(t, &fakeRunnerFactory{}, nil)
+	limitStore := limitEnv.fixture.store
+	limitAdminID := limitEnv.fixture.admin.ID
+	for i := 0; i < 199; i++ {
+		if _, err := limitStore.CreateAssistantSession(ctx, limitAdminID, "", "manual", fmt.Sprintf("limit-seed-%03d", i)); err != nil {
+			t.Fatalf("seed session %d: %v", i, err)
+		}
+	}
+	if _, err := limitEnv.runtime.Service.CreateSession(ctx, limitAdminID, "at-cap", "manual"); err != nil {
+		t.Fatalf("CreateSession at cap 200: %v", err)
+	}
+	if _, err := limitEnv.runtime.Service.CreateSession(ctx, limitAdminID, "over-cap", "manual"); !errors.Is(err, assistant.ErrSessionLimitReached) {
+		t.Fatalf("CreateSession over cap err = %v, want ErrSessionLimitReached", err)
+	}
+	count, err := store.CountAssistantSessions(ctx, adminID)
+	if err != nil {
+		t.Fatalf("CountAssistantSessions: %v", err)
+	}
+	if count != 4 {
+		t.Fatalf("store session count = %d, want 4", count)
+	}
+}
+
+func TestRuntimeSessionDeleteCancelsActiveRun(t *testing.T) {
+	factory := &fakeRunnerFactory{}
+	canceled := make(chan struct{})
+	factory.setStartFn(func(ctx context.Context, in assistant.RunInput) (assistant.RunHandle, error) {
+		h := newBlockingFakeHandle()
+		origCancel := h.cancelFn
+		h.cancelFn = func() {
+			close(canceled)
+			origCancel()
+		}
+		return h, nil
+	})
+	env := newRuntimeTestEnv(t, factory, nil)
+	env.fixture.enableConfig(t, 0)
+	ctx := context.Background()
+	adminID := env.fixture.admin.ID
+	sessionID := "delete-active-run-session"
+	runtimeCreateSession(t, env.fixture.store, adminID, "", "manual", sessionID)
+	res := runtimeStartRun(t, env, adminID, sessionID, "cancel on delete")
+	if _, err := env.runtime.Service.ActiveRun(ctx, adminID, sessionID); err != nil {
+		t.Fatalf("ActiveRun before delete: %v", err)
+	}
+	if err := env.runtime.Service.DeleteSession(ctx, adminID, sessionID); err != nil {
+		t.Fatalf("DeleteSession active run: %v", err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("DeleteSession did not cancel local active run")
+	}
+	waitForRunEvent(t, env.runtime.Broker, res.RunID, assistant.EventTypeDone)
+	if _, err := env.fixture.store.GetAssistantSession(ctx, adminID, sessionID); !errors.Is(err, model.ErrAssistantNotFound) {
+		t.Fatalf("GetAssistantSession after delete = %v, want ErrAssistantNotFound", err)
+	}
+	if _, err := env.runtime.Service.ActiveRun(ctx, adminID, sessionID); !errors.Is(err, model.ErrAssistantNotFound) {
+		t.Fatalf("ActiveRun after delete = %v, want ErrAssistantNotFound", err)
+	}
+}
+
+func TestRuntimeRunLimitConcurrentStarts(t *testing.T) {
+	env := newRuntimeTestEnv(t, &fakeRunnerFactory{}, nil)
+	env.fixture.enableConfig(t, 0)
+	ctx := context.Background()
+	adminID := env.fixture.admin.ID
+	const concurrentStarts = 5
+	for i := 0; i < concurrentStarts; i++ {
+		runtimeCreateSession(t, env.fixture.store, adminID, "", "manual", fmt.Sprintf("limit-concurrent-%d", i))
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = env.runtime.Service.Shutdown(shutdownCtx)
+	}()
+	errs := make([]error, concurrentStarts)
+	barrier := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < concurrentStarts; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-barrier
+			_, errs[idx] = env.runtime.Service.StartRun(ctx, adminID,
+				fmt.Sprintf("limit-concurrent-%d", idx), "concurrent", runtimeApplyAuth())
+		}(i)
+	}
+	close(barrier)
+	wg.Wait()
+	successes, limitErrors := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, assistant.ErrRunLimitReached):
+			limitErrors++
+		default:
+			t.Fatalf("concurrent StartRun unexpected error: %v", err)
+		}
+	}
+	if successes != int(model.AssistantMaxActiveRunsPerAdmin) || limitErrors != concurrentStarts-successes {
+		t.Fatalf("concurrent StartRun = %d successes, %d limit errors (want %d/%d)",
+			successes, limitErrors, model.AssistantMaxActiveRunsPerAdmin, concurrentStarts-int(model.AssistantMaxActiveRunsPerAdmin))
+	}
+}
+
+func TestRuntimeStreamLimitPerAdmin(t *testing.T) {
+	env := newRuntimeTestEnv(t, &fakeRunnerFactory{}, nil)
+	env.fixture.enableConfig(t, 0)
+	ctx := context.Background()
+	adminID := env.fixture.admin.ID
+	sessionID := "stream-limit-session"
+	runtimeCreateSession(t, env.fixture.store, adminID, "", "manual", sessionID)
+	runtimeStartRun(t, env, adminID, sessionID, "stream limit")
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = env.runtime.Service.Shutdown(shutdownCtx)
+	}()
+	type activeStream struct {
+		cancel context.CancelFunc
+		errCh  chan error
+	}
+	startStream := func() activeStream {
+		t.Helper()
+		streamCtx, cancel := context.WithCancel(ctx)
+		writer := newRuntimeSafeWriter()
+		req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, "http://inproc/stream", nil)
+		if err != nil {
+			cancel()
+			t.Fatalf("NewRequest: %v", err)
+		}
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- env.runtime.Service.ServeStream(streamCtx, writer, req, adminID, sessionID)
+		}()
+		select {
+		case <-writer.started:
+		case <-time.After(3 * time.Second):
+			cancel()
+			t.Fatal("ServeStream did not start")
+		}
+		return activeStream{cancel: cancel, errCh: errCh}
+	}
+	first := startStream()
+	second := startStream()
+	thirdCtx, thirdCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer thirdCancel()
+	thirdWriter := httptest.NewRecorder()
+	thirdReq, err := http.NewRequestWithContext(thirdCtx, http.MethodGet, "http://inproc/stream", nil)
+	if err != nil {
+		t.Fatalf("third NewRequest: %v", err)
+	}
+	if err := env.runtime.Service.ServeStream(thirdCtx, thirdWriter, thirdReq, adminID, sessionID); !errors.Is(err, assistant.ErrTooManyStreams) {
+		t.Fatalf("third ServeStream err = %v, want ErrTooManyStreams", err)
+	}
+	first.cancel()
+	second.cancel()
+	for _, stream := range []activeStream{first, second} {
+		select {
+		case err := <-stream.errCh:
+			if err != nil {
+				t.Fatalf("ServeStream after cancel returned error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("ServeStream did not return after cancel")
+		}
+	}
+	// 名额释放后可以再次建立连接。
+	again := startStream()
+	again.cancel()
+	select {
+	case err := <-again.errCh:
+		if err != nil {
+			t.Fatalf("ServeStream after release returned error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("ServeStream after release did not return")
+	}
+}
+
+func TestRuntimePanicRecovery(t *testing.T) {
+	t.Run("factory_start_panic", func(t *testing.T) {
+		factory := &fakeRunnerFactory{}
+		factory.setStartFn(func(ctx context.Context, in assistant.RunInput) (assistant.RunHandle, error) {
+			panic("secret runner start panic")
+		})
+		env := newRuntimeTestEnv(t, factory, nil)
+		env.fixture.enableConfig(t, 0)
+		ctx := context.Background()
+		adminID := env.fixture.admin.ID
+		sessionID := "start-panic-session"
+		runtimeCreateSession(t, env.fixture.store, adminID, "", "manual", sessionID)
+		_, err := env.runtime.Service.StartRun(ctx, adminID, sessionID, "trigger panic", runtimeApplyAuth())
+		if !errors.Is(err, assistant.ErrRunStartFailed) {
+			t.Fatalf("StartRun panic err = %v, want ErrRunStartFailed", err)
+		}
+		_, inputs, _ := factory.snapshot()
+		if len(inputs) != 1 {
+			t.Fatalf("factory inputs = %d, want 1", len(inputs))
+		}
+		events, err := env.runtime.Broker.Replay(ctx, inputs[0].RunID, 0)
+		if err != nil {
+			t.Fatalf("Replay: %v", err)
+		}
+		var sawError, sawDone bool
+		for _, ev := range events {
+			switch ev.Type {
+			case assistant.EventTypeError:
+				sawError = true
+				var payload assistant.ErrorPayload
+				runtimeDecodePayload(t, ev, &payload)
+				if payload.Code != "start_failed" || strings.Contains(payload.Message, "secret runner start panic") {
+					t.Fatalf("start panic error payload = %+v", payload)
+				}
+			case assistant.EventTypeDone:
+				sawDone = true
+				var done assistant.DonePayload
+				runtimeDecodePayload(t, ev, &done)
+				if done.Status != model.AssistantRunStatusFailed {
+					t.Fatalf("start panic done status = %q", done.Status)
+				}
+			}
+		}
+		if !sawError || !sawDone {
+			t.Fatalf("start panic events = %v", runtimeEventTypes(events))
+		}
+		if _, err := env.runtime.Service.ActiveRun(ctx, adminID, sessionID); !errors.Is(err, assistant.ErrNoActiveRun) {
+			t.Fatalf("ActiveRun after start panic = %v", err)
+		}
+	})
+
+	t.Run("lifecycle_panic", func(t *testing.T) {
+		factory := &fakeRunnerFactory{}
+		factory.setStartFn(func(ctx context.Context, in assistant.RunInput) (assistant.RunHandle, error) {
+			return &runtimePanicEventsHandle{}, nil
+		})
+		env := newRuntimeTestEnv(t, factory, nil)
+		env.fixture.enableConfig(t, 0)
+		ctx := context.Background()
+		adminID := env.fixture.admin.ID
+		sessionID := "lifecycle-panic-session"
+		runtimeCreateSession(t, env.fixture.store, adminID, "", "manual", sessionID)
+		res := runtimeStartRun(t, env, adminID, sessionID, "trigger lifecycle panic")
+		events := waitForRunEvent(t, env.runtime.Broker, res.RunID, assistant.EventTypeDone)
+		var sawError bool
+		var done assistant.DonePayload
+		for _, ev := range events {
+			switch ev.Type {
+			case assistant.EventTypeError:
+				sawError = true
+				var payload assistant.ErrorPayload
+				runtimeDecodePayload(t, ev, &payload)
+				if payload.Code != "runner_error" || strings.Contains(payload.Message, "secret lifecycle panic payload") {
+					t.Fatalf("lifecycle panic error payload = %+v", payload)
+				}
+			case assistant.EventTypeDone:
+				runtimeDecodePayload(t, ev, &done)
+			}
+		}
+		if !sawError || done.Status != model.AssistantRunStatusFailed {
+			t.Fatalf("lifecycle panic events = %v, done=%+v", runtimeEventTypes(events), done)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			_, activeErr := env.runtime.Service.ActiveRun(ctx, adminID, sessionID)
+			if errors.Is(activeErr, assistant.ErrNoActiveRun) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("ActiveRun after lifecycle panic = %v, want ErrNoActiveRun", activeErr)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
+}
+
+func TestRuntimePrematureEventChannelCloseFails(t *testing.T) {
+	factory := &fakeRunnerFactory{}
+	factory.setStartFn(func(ctx context.Context, in assistant.RunInput) (assistant.RunHandle, error) {
+		ch := make(chan *trpcevent.Event)
+		close(ch)
+		return &fakeRunHandle{events: ch}, nil
+	})
+	env := newRuntimeTestEnv(t, factory, nil)
+	env.fixture.enableConfig(t, 0)
+	adminID := env.fixture.admin.ID
+	sessionID := "premature-close-session"
+	runtimeCreateSession(t, env.fixture.store, adminID, "", "manual", sessionID)
+	res := runtimeStartRun(t, env, adminID, sessionID, "premature close")
+	events := waitForRunEvent(t, env.runtime.Broker, res.RunID, assistant.EventTypeDone)
+	var sawError bool
+	var done assistant.DonePayload
+	for _, ev := range events {
+		switch ev.Type {
+		case assistant.EventTypeError:
+			sawError = true
+			var payload assistant.ErrorPayload
+			runtimeDecodePayload(t, ev, &payload)
+			if payload.Code != "runner_error" || payload.Message != "assistant run ended before completion" {
+				t.Fatalf("premature close error payload = %+v", payload)
+			}
+		case assistant.EventTypeDone:
+			runtimeDecodePayload(t, ev, &done)
+		}
+	}
+	if !sawError || done.Status != model.AssistantRunStatusFailed {
+		t.Fatalf("premature close events = %v, done=%+v", runtimeEventTypes(events), done)
+	}
+}
+
+func TestRuntimeToolResultStatusEnvelope(t *testing.T) {
+	events := []*trpcevent.Event{
+		runtimeToolResultEvent("call-business-false", "aigate_items", `{"ok":false,"data":"business-field"}`),
+		runtimeToolResultEvent("call-error-envelope", "aigate_items", `{"ok":false,"status":"failed","error":"boom"}`),
+		runtimeCompletionEvent(),
+	}
+	env := newRuntimeTestEnv(t, newStaticRunnerFactory(events...), nil)
+	env.fixture.enableConfig(t, 0)
+	adminID := env.fixture.admin.ID
+	sessionID := "tool-result-envelope-session"
+	runtimeCreateSession(t, env.fixture.store, adminID, "", "manual", sessionID)
+	res := runtimeStartRun(t, env, adminID, sessionID, "tool result envelope")
+	persisted := waitForRunEvent(t, env.runtime.Broker, res.RunID, assistant.EventTypeDone)
+	results := make(map[string]assistant.ToolResultPayload)
+	for _, ev := range persisted {
+		if ev.Type != assistant.EventTypeToolResult {
+			continue
+		}
+		var payload assistant.ToolResultPayload
+		runtimeDecodePayload(t, ev, &payload)
+		results[payload.ToolCallID] = payload
+	}
+	success, ok := results["call-business-false"]
+	if !ok || success.Status != "completed" || success.Error != "" {
+		t.Fatalf("business-false tool result = %+v (found=%v), want completed/no error", success, ok)
+	}
+	failure, ok := results["call-error-envelope"]
+	if !ok || failure.Status != "error" || failure.Error != "boom" {
+		t.Fatalf("error-envelope tool result = %+v (found=%v), want error/boom", failure, ok)
+	}
+}
+
+func TestRuntimeAuthHeaderFiltering(t *testing.T) {
+	env := newRuntimeTestEnv(t, &fakeRunnerFactory{}, nil)
+	env.fixture.enableConfig(t, 0)
+	ctx := context.Background()
+	adminID := env.fixture.admin.ID
+	sessionID := "auth-filter-session"
+	runtimeCreateSession(t, env.fixture.store, adminID, "", "manual", sessionID)
+	rawAuth := http.Header{
+		"authorization": {"Bearer admin-token"},
+		"COOKIE":        {"session=abc"},
+		"x-csrf-token":  {"csrf-value"},
+		"X-Evil":        {"must-not-forward"},
+		"Content-Type":  {"application/json"},
+	}
+	checkFiltered := func(label string, h http.Header) {
+		t.Helper()
+		if h.Get("Authorization") != "Bearer admin-token" || h.Get("Cookie") != "session=abc" ||
+			h.Get("X-CSRF-Token") != "csrf-value" {
+			t.Fatalf("%s allowed headers = %v", label, h)
+		}
+		if h.Get("X-Evil") != "" || h.Get("Content-Type") != "" || len(h) != 3 {
+			t.Fatalf("%s headers not filtered = %v", label, h)
+		}
+	}
+	if _, err := env.runtime.Service.StartRun(ctx, adminID, sessionID, "filter auth", rawAuth); err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	_, in, info := env.factory.snapshot()
+	if len(in) != 1 || len(info) != 1 {
+		t.Fatalf("factory snapshot = %d inputs, %d infos", len(in), len(info))
+	}
+	checkFiltered("RunInput.AuthHeaders", in[0].AuthHeaders)
+	checkFiltered("RunInfo.AuthHeaders", info[0].AuthHeaders)
+
+	// AdminAuth 入口：SessionDetail 为卡片状态读取构造的 RunInfo 认证头同样经过过滤。
+	reader := &runtimeAuthCaptureStateReader{}
+	approvals := assistant.NewApprovalService(assistant.ApprovalDeps{
+		Store:       env.fixture.store,
+		Catalog:     env.catalog,
+		Sanitizer:   assistant.NewSanitizer(),
+		StateReader: reader,
+	})
+	service := assistant.NewService(assistant.ServiceDeps{
+		Store:           env.fixture.store,
+		Catalog:         env.catalog,
+		ApprovalService: approvals,
+		Sanitizer:       assistant.NewSanitizer(),
+	})
+	approvalSessionID := "auth-filter-approval-session"
+	runtimeCreateSession(t, env.fixture.store, adminID, "", "full_auto", approvalSessionID)
+	inv, err := assistant.BuildInvocation(env.catalog, []byte(`{"operation":"update_item","arguments":{"path":{"id":1},"body":{"name":"new"}}}`))
+	if err != nil {
+		t.Fatalf("BuildInvocation: %v", err)
+	}
+	requestCtx := assistant.WithRunInfo(ctx, assistant.RunInfo{
+		AdminID:       adminID,
+		AdminUsername: env.fixture.admin.Username,
+		SessionID:     approvalSessionID,
+		RunID:         "run-auth-filter",
+		Mode:          "full_auto",
+		AuthHeaders:   rawAuth,
+	})
+	if _, err := approvals.Request(requestCtx, inv, "full_auto", "tool-auth-filter"); err != nil {
+		t.Fatalf("Approvals.Request: %v", err)
+	}
+	reader.reset()
+	if _, err := service.SessionDetail(ctx, adminID, approvalSessionID, assistant.AdminAuth{
+		AdminUsername: env.fixture.admin.Username,
+		AuthHeaders:   rawAuth,
+	}); err != nil {
+		t.Fatalf("SessionDetail: %v", err)
+	}
+	captured := reader.last()
+	if captured == nil {
+		t.Fatal("StateReader was not called for approval card")
+	}
+	checkFiltered("AdminAuth RunInfo.AuthHeaders", captured)
+}

@@ -11,8 +11,8 @@
 //
 //
 
-// 管理助手活跃运行计数：按租约未过期的活跃状态（running/waiting_approval）统计每管理员与
-// 全站并发运行数，供运行时执行「每管理员 ≤2、全站 ≤16」的上限。
+// 管理助手资源上限与活跃运行计数：按租约未过期的活跃状态（running/waiting_approval）统计
+// 每管理员与全站并发运行数，供运行时执行「每管理员 ≤2、全站 ≤16 运行、每管理员 ≤200 会话」。
 
 package model
 
@@ -28,6 +28,8 @@ const (
 	AssistantMaxActiveRunsPerAdmin int64 = 2
 	// AssistantMaxActiveRunsGlobal 是全站同时活跃运行上限。
 	AssistantMaxActiveRunsGlobal int64 = 16
+	// AssistantMaxSessionsPerAdmin 是每管理员未软删会话上限。
+	AssistantMaxSessionsPerAdmin int64 = 200
 )
 
 // AssistantActiveRunCounts 是一次活跃运行统计结果。

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -36,7 +37,8 @@ import (
 const defaultInProcBaseURL = "http://inproc/v1"
 
 // InProcTransport 实现 http.RoundTripper：把请求交给进程内 Handler（网关内层根 mux），
-// 响应体经 io.Pipe 流式返回。BaseURL 仅用于记录/默认值，不发起任何网络连接。
+// 响应体经 io.Pipe 流式返回。BaseURL 用于补全相对请求 URL 的 scheme/host（为空时默认
+// http://inproc/v1）；显式绝对 URL 不被改写，不发起任何网络连接。
 type InProcTransport struct {
 	Handler http.Handler
 	BaseURL string
@@ -49,10 +51,20 @@ func (t *InProcTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req == nil {
 		return nil, errors.New("in-process transport: request is nil")
 	}
+	// RoundTripper 契约：无论成功/错误都必须关闭请求 Body（可在返回后异步关闭）。
+	var closeBodyOnce sync.Once
+	closeRequestBody := func() {
+		if req.Body == nil {
+			return
+		}
+		closeBodyOnce.Do(func() { _ = req.Body.Close() })
+	}
 	if t == nil || t.Handler == nil {
+		closeRequestBody()
 		return nil, errors.New("in-process transport: handler is nil")
 	}
 	if req.URL == nil {
+		closeRequestBody()
 		return nil, errors.New("in-process transport: request URL is nil")
 	}
 	reqCtx := req.Context()
@@ -60,12 +72,21 @@ func (t *InProcTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	pr, pw := io.Pipe()
 	rw := newPipeResponseWriter(handlerCtx, pw)
 	handlerReq := req.Clone(handlerCtx)
+	if base := t.resolvedBaseURL(); base != nil {
+		if handlerReq.URL.Scheme == "" {
+			handlerReq.URL.Scheme = base.Scheme
+		}
+		if handlerReq.URL.Host == "" {
+			handlerReq.URL.Host = base.Host
+		}
+	}
 	if handlerReq.Body == nil {
 		handlerReq.Body = http.NoBody
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer closeRequestBody()
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				// 禁止把 panic 值/请求参数透出：仅返回固定错误并关闭 pipe。
@@ -88,11 +109,13 @@ func (t *InProcTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	case <-rw.committed:
 	case <-reqCtx.Done():
 		cancel()
+		closeRequestBody()
 		return nil, reqCtx.Err()
 	}
 	select {
 	case <-reqCtx.Done():
 		cancel()
+		closeRequestBody()
 		return nil, reqCtx.Err()
 	default:
 	}
@@ -103,6 +126,7 @@ func (t *InProcTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	rw.mu.Unlock()
 	if failed != nil {
 		cancel()
+		closeRequestBody()
 		return nil, failed
 	}
 	if status == 0 {
@@ -120,6 +144,22 @@ func (t *InProcTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		Request:       req,
 	}
 	return resp, nil
+}
+
+// resolvedBaseURL 返回用于补全相对请求 URL 的进程内基地址；为空或非法时回退默认值。
+func (t *InProcTransport) resolvedBaseURL() *url.URL {
+	raw := strings.TrimSpace(t.BaseURL)
+	if raw == "" {
+		raw = defaultInProcBaseURL
+	}
+	base, err := url.Parse(raw)
+	if err != nil || base.Scheme == "" || base.Host == "" {
+		base, err = url.Parse(defaultInProcBaseURL)
+		if err != nil {
+			return nil
+		}
+	}
+	return base
 }
 
 // pipeResponseWriter 是进程内 Handler 的 ResponseWriter：Header/WriteHeader/Write/Flush/Unwrap。
@@ -285,7 +325,7 @@ func (b *pipeBody) Close() error {
 // 绝不回退到真实网络/loopback）。
 func NewChatModel(modelName, apiKey string, rt http.RoundTripper) model.Model {
 	if rt == nil {
-		rt = &InProcTransport{}
+		rt = &InProcTransport{BaseURL: defaultInProcBaseURL}
 	}
 	return openai.New(
 		modelName,

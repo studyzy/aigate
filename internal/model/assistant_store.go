@@ -128,6 +128,20 @@ func (s *Store) ListAssistantSessions(ctx context.Context, adminID uint, limit, 
 	return rows, nil
 }
 
+// CountAssistantSessions 统计当前管理员未软删的会话数（不含已软删记录）。
+func (s *Store) CountAssistantSessions(ctx context.Context, adminID uint) (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, fmt.Errorf("count assistant sessions: store is nil")
+	}
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&AssistantSession{}).
+		Where("admin_user_id = ?", adminID).
+		Count(&count).Error; err != nil {
+		return 0, fmt.Errorf("count assistant sessions: %w", err)
+	}
+	return count, nil
+}
+
 // UpdateAssistantSession 按 owner 局部更新标题/模式（nil 字段不改）并刷新 updated_at，
 // 返回更新后的会话；不存在/非本人返回 ErrAssistantNotFound，非法模式返回校验错误。
 func (s *Store) UpdateAssistantSession(ctx context.Context, adminID uint, id string, title, mode *string) (*AssistantSession, error) {

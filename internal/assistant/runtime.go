@@ -46,6 +46,10 @@ const (
 	assistantDefaultReviewerTimeout  = 30 * time.Second
 	assistantMaxMessageBytes         = 16 << 10
 	assistantSessionTitleMaxRunes    = 40
+	assistantSessionTitleLimit       = 191
+	assistantSessionListDefaultLimit = 50
+	assistantSessionListMaxLimit     = 500
+	assistantMaxStreamsPerAdmin      = 2
 	assistantTranscriptMaxEntries    = 20
 	assistantBackgroundTimeout       = 10 * time.Second
 	assistantEventPublishTimeout     = 5 * time.Second
@@ -72,6 +76,12 @@ var (
 	ErrRunInProgress = model.ErrAssistantRunActive
 	// ErrRunStartFailed 表示 runner 装配启动失败（映射 500 或通用失败）。
 	ErrRunStartFailed = errors.New("assistant run failed to start")
+	// ErrSessionInvalid 表示会话模式/标题等参数校验失败（映射 400）。
+	ErrSessionInvalid = errors.New("invalid assistant session")
+	// ErrSessionLimitReached 表示达到每管理员 ≤200 的会话上限（映射 429）。
+	ErrSessionLimitReached = errors.New("assistant session limit reached")
+	// ErrTooManyStreams 表示达到每管理员 ≤2 的并发 SSE 连接上限（映射 429）。
+	ErrTooManyStreams = errors.New("too many assistant streams")
 	// ErrShuttingDown 表示服务正在停机，拒绝新运行（映射 503/409）。
 	ErrShuttingDown = errors.New("assistant service is shutting down")
 	// ErrServiceNotConfigured 表示服务缺少必要依赖。
@@ -129,6 +139,12 @@ type ConfigView struct {
 type StartRunResult struct {
 	RunID string `json:"run_id"`
 	Mode  string `json:"mode"`
+}
+
+// SessionList 是当前管理员会话的分页列表：Items 为当前页，Total 为未软删会话总数。
+type SessionList struct {
+	Items []model.AssistantSession `json:"items"`
+	Total int64                    `json:"total"`
 }
 
 // AdminAuth 是当前管理员请求的认证上下文：用户名与认证头仅用于工具/卡片状态读取。
@@ -220,6 +236,12 @@ type Service struct {
 	leaseRenew     time.Duration
 	cancelPoll     time.Duration
 
+	// capacityMu 串行化本实例内的运行上限 count+claim 与会话上限 count+create。
+	capacityMu sync.Mutex
+	// streamMu 保护 streams（每管理员当前 SSE 连接数上限）。
+	streamMu sync.Mutex
+	streams  map[uint]int
+
 	mu      sync.Mutex
 	runs    map[string]*activeRun
 	closing bool
@@ -300,6 +322,7 @@ func NewService(d ServiceDeps) *Service {
 		runTimeout:     d.RunTimeout,
 		leaseRenew:     d.LeaseRenewInterval,
 		cancelPoll:     d.CancelPollInterval,
+		streams:        make(map[uint]int),
 		runs:           make(map[string]*activeRun),
 	}
 	if s.sanitizer == nil {
@@ -339,7 +362,6 @@ func NewService(d ServiceDeps) *Service {
 			SessionService: s.sessionService,
 			Gate:           d.Gate,
 			ModelHandler:   d.Handler,
-			Sanitizer:      s.sanitizer,
 		})
 	}
 	return s
@@ -592,6 +614,146 @@ func (s *Service) UpdateConfig(ctx context.Context, actorID uint, in ConfigInput
 	return s.buildConfigView(ctx, saved)
 }
 
+// ------ 会话管理 ------
+
+// CreateSession 创建当前管理员的会话：模式为空默认 manual，标题经脱敏并截断到 191 rune，
+// 每管理员未软删会话上限 200（本实例内 count+create 串行化）。
+func (s *Service) CreateSession(ctx context.Context, adminID uint, title, mode string) (*model.AssistantSession, error) {
+	if s == nil || s.store == nil {
+		return nil, ErrServiceNotConfigured
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	modeValue, err := normalizeAssistantSessionMode(mode, true)
+	if err != nil {
+		return nil, err
+	}
+	titleValue := s.sanitizeSessionTitle(title)
+	id, err := newAssistantSessionID()
+	if err != nil {
+		return nil, err
+	}
+	s.capacityMu.Lock()
+	defer s.capacityMu.Unlock()
+	count, err := s.store.CountAssistantSessions(ctx, adminID)
+	if err != nil {
+		return nil, err
+	}
+	if count >= model.AssistantMaxSessionsPerAdmin {
+		return nil, fmt.Errorf("%w: too many sessions for this administrator", ErrSessionLimitReached)
+	}
+	row, err := s.store.CreateAssistantSession(ctx, adminID, titleValue, modeValue, id)
+	if err != nil {
+		if model.IsValidationError(err) {
+			return nil, fmt.Errorf("%w: %s", ErrSessionInvalid, err.Error())
+		}
+		return nil, err
+	}
+	return row, nil
+}
+
+// ListSessions 分页列出当前管理员的未软删会话（仅本人）：limit<=0 默认 50、上限 500，
+// offset<0 按 0 处理；Total 为未软删会话总数。
+func (s *Service) ListSessions(ctx context.Context, adminID uint, limit, offset int) (*SessionList, error) {
+	if s == nil || s.store == nil {
+		return nil, ErrServiceNotConfigured
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if limit <= 0 {
+		limit = assistantSessionListDefaultLimit
+	} else if limit > assistantSessionListMaxLimit {
+		limit = assistantSessionListMaxLimit
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	items, err := s.store.ListAssistantSessions(ctx, adminID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	total, err := s.store.CountAssistantSessions(ctx, adminID)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = make([]model.AssistantSession, 0)
+	}
+	return &SessionList{Items: items, Total: total}, nil
+}
+
+// UpdateSession 局部更新当前管理员会话的标题/模式（nil 字段不改）：标题脱敏截断，模式
+// 仅允许 manual/auto_review/full_auto；不存在/非本人返回 model.ErrAssistantNotFound。
+func (s *Service) UpdateSession(ctx context.Context, adminID uint, id string, title, mode *string) (*model.AssistantSession, error) {
+	if s == nil || s.store == nil {
+		return nil, ErrServiceNotConfigured
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var cleanTitle *string
+	if title != nil {
+		value := s.sanitizeSessionTitle(*title)
+		cleanTitle = &value
+	}
+	var validMode *string
+	if mode != nil {
+		value, err := normalizeAssistantSessionMode(*mode, false)
+		if err != nil {
+			return nil, err
+		}
+		validMode = &value
+	}
+	row, err := s.store.UpdateAssistantSession(ctx, adminID, id, cleanTitle, validMode)
+	if err != nil {
+		if model.IsValidationError(err) {
+			return nil, fmt.Errorf("%w: %s", ErrSessionInvalid, err.Error())
+		}
+		return nil, err
+	}
+	return row, nil
+}
+
+// DeleteSession 删除当前管理员会话：先请求取消并取消本实例中已知的活跃运行，再由 Store
+// 在同一事务中中止活跃运行/审批并软删会话；不存在/非本人返回 model.ErrAssistantNotFound。
+func (s *Service) DeleteSession(ctx context.Context, adminID uint, id string) error {
+	if s == nil || s.store == nil {
+		return ErrServiceNotConfigured
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := s.Cancel(ctx, adminID, id); err != nil {
+		return err
+	}
+	return s.store.DeleteAssistantSession(ctx, adminID, id)
+}
+
+// normalizeAssistantSessionMode 规范会话模式：trim 后校验 manual/auto_review/full_auto；
+// allowEmpty 为 true 时空值回退 manual，否则空值也是参数错误（ErrSessionInvalid）。
+func normalizeAssistantSessionMode(mode string, allowEmpty bool) (string, error) {
+	trimmed := strings.TrimSpace(mode)
+	if allowEmpty && trimmed == "" {
+		return model.AssistantModeManual, nil
+	}
+	switch trimmed {
+	case model.AssistantModeManual, model.AssistantModeAutoReview, model.AssistantModeFullAuto:
+		return trimmed, nil
+	}
+	return "", fmt.Errorf("%w: mode must be manual, auto_review, or full_auto", ErrSessionInvalid)
+}
+
+// sanitizeSessionTitle 脱敏并截断会话标题到 191 rune（trim 首尾空白）。
+func (s *Service) sanitizeSessionTitle(title string) string {
+	sanitizer := s.sanitizer
+	if sanitizer == nil {
+		sanitizer = NewSanitizer()
+	}
+	return truncateRunes(strings.TrimSpace(sanitizer.SanitizeText(title)), assistantSessionTitleLimit)
+}
+
 // ------ 运行创建与生命周期 ------
 
 // StartRun 校验并创建一次运行：消息内容/会话归属/配置启用与就绪/模型有效性/无活跃运行/
@@ -658,42 +820,12 @@ func (s *Service) StartRun(ctx context.Context, adminID uint, sessionID, content
 	if err != nil || strings.TrimSpace(plainKey) == "" {
 		return nil, fmt.Errorf("%w: internal key decrypt failed", ErrServiceNotReady)
 	}
-	now := s.now().UTC()
-	if active, activeErr := s.store.GetActiveAssistantRun(ctx, adminID, sessionID); activeErr == nil && active != nil {
-		if active.LeaseUntil != nil && active.LeaseUntil.After(now) {
-			return nil, model.ErrAssistantRunActive
-		}
-	} else if activeErr != nil && !errors.Is(activeErr, model.ErrAssistantNotFound) {
-		return nil, activeErr
-	}
-	counts, err := s.store.CountActiveAssistantRuns(ctx, adminID, now)
-	if err != nil {
-		return nil, err
-	}
-	if counts.Admin >= model.AssistantMaxActiveRunsPerAdmin {
-		return nil, fmt.Errorf("%w: too many active assistant runs for this administrator", ErrRunLimitReached)
-	}
-	if counts.Global >= model.AssistantMaxActiveRunsGlobal {
-		return nil, fmt.Errorf("%w: too many active assistant runs", ErrRunLimitReached)
-	}
 	mode := strings.TrimSpace(session.Mode)
 	if mode == "" {
 		mode = model.AssistantModeManual
 	}
-	if strings.TrimSpace(session.Title) == "" {
-		title := generateAssistantSessionTitle(s.sanitizer, content)
-		if title != "" {
-			if _, err := s.store.UpdateAssistantSession(ctx, adminID, sessionID, &title, nil); err != nil {
-				return nil, err
-			}
-		}
-	}
-	runID := "run_" + s.newID()
-	runID = truncateRunes(runID, 64)
-	if _, err := s.store.ClaimAssistantRun(ctx, sessionID, adminID, runID, mode, s.instanceID, now); err != nil {
-		if errors.Is(err, model.ErrAssistantRunActive) || errors.Is(err, model.ErrAssistantNotFound) || errors.Is(err, model.ErrAssistantConflict) {
-			return nil, err
-		}
+	runID, err := s.reserveRun(ctx, adminID, session, mode, content)
+	if err != nil {
 		return nil, err
 	}
 	serviceName := serviceInspect.Name
@@ -701,7 +833,7 @@ func (s *Service) StartRun(ctx context.Context, adminID uint, sessionID, content
 	if reviewerID == cfg.ServiceModelID && reviewerName == "" {
 		reviewerName = serviceName
 	}
-	authHeaders := cloneHTTPHeader(auth)
+	authHeaders := filterAssistantAuthHeaders(auth)
 	runCtx, cancel := context.WithCancel(context.Background())
 	runCtx = WithRunInfo(runCtx, RunInfo{
 		AdminID:       adminID,
@@ -729,7 +861,7 @@ func (s *Service) StartRun(ctx context.Context, adminID uint, sessionID, content
 			APIKey:                   plainKey,
 		},
 	}
-	handle, startErr := s.runnerFactory.Start(runCtx, input)
+	handle, startErr := s.startRunnerSafely(runCtx, input)
 	if startErr != nil || handle == nil {
 		cancel()
 		if handle != nil {
@@ -755,6 +887,60 @@ func (s *Service) StartRun(ctx context.Context, adminID uint, sessionID, content
 	timer := time.AfterFunc(s.runTimeout, func() { ar.cancelWith(runCancelTimeout) })
 	go s.runLifecycle(input, ar, handle, runCtx, timer)
 	return &StartRunResult{RunID: runID, Mode: mode}, nil
+}
+
+// reserveRun 在本实例 capacityMu 内串行执行运行上限 count+claim：先检查同会话活跃运行，
+// 再统计每管理员/全站上限，最后生成首条消息标题并 CAS 抢占。跨实例仍依赖 ClaimAssistantRun
+// 的会话 CAS 与运行计数（上限为软校验；数据库原子上限未实现）。
+func (s *Service) reserveRun(ctx context.Context, adminID uint, session *model.AssistantSession, mode, content string) (string, error) {
+	s.capacityMu.Lock()
+	defer s.capacityMu.Unlock()
+	sessionID := session.ID
+	now := s.now().UTC()
+	if active, activeErr := s.store.GetActiveAssistantRun(ctx, adminID, sessionID); activeErr == nil && active != nil {
+		if active.LeaseUntil != nil && active.LeaseUntil.After(now) {
+			return "", model.ErrAssistantRunActive
+		}
+	} else if activeErr != nil && !errors.Is(activeErr, model.ErrAssistantNotFound) {
+		return "", activeErr
+	}
+	counts, err := s.store.CountActiveAssistantRuns(ctx, adminID, now)
+	if err != nil {
+		return "", err
+	}
+	if counts.Admin >= model.AssistantMaxActiveRunsPerAdmin {
+		return "", fmt.Errorf("%w: too many active assistant runs for this administrator", ErrRunLimitReached)
+	}
+	if counts.Global >= model.AssistantMaxActiveRunsGlobal {
+		return "", fmt.Errorf("%w: too many active assistant runs", ErrRunLimitReached)
+	}
+	if strings.TrimSpace(session.Title) == "" {
+		title := generateAssistantSessionTitle(s.sanitizer, content)
+		if title != "" {
+			if _, err := s.store.UpdateAssistantSession(ctx, adminID, sessionID, &title, nil); err != nil {
+				return "", err
+			}
+		}
+	}
+	runID := truncateRunes("run_"+s.newID(), 64)
+	if _, err := s.store.ClaimAssistantRun(ctx, sessionID, adminID, runID, mode, s.instanceID, now); err != nil {
+		return "", err
+	}
+	return runID, nil
+}
+
+// startRunnerSafely 调用 RunnerFactory.Start 并捕获 panic：只记录固定元数据（不输出 panic
+// 值/参数/密钥），转换为 ErrRunStartFailed。
+func (s *Service) startRunnerSafely(ctx context.Context, input RunInput) (handle RunHandle, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			slog.Error("assistant runner start panicked",
+				"run_id", input.RunID, "session_id", input.SessionID, "admin_id", input.AdminID)
+			handle = nil
+			err = ErrRunStartFailed
+		}
+	}()
+	return s.runnerFactory.Start(ctx, input)
 }
 
 // finishRunWithoutLifecycle 在运行尚未进入生命周期 goroutine 时收尾（启动失败/停机竞态）。
@@ -915,9 +1101,15 @@ func (m *eventMapper) publishToolResult(choice trpcmodel.Choice) {
 		var decoded map[string]any
 		if err := json.Unmarshal(result, &decoded); err == nil {
 			if ok, exists := decoded["ok"].(bool); exists && !ok {
-				status = "error"
-				if message, ok := decoded["error"].(string); ok {
-					errText = truncateRunes(m.service.sanitizer.SanitizeText(message), 512)
+				// 只有完整错误信封（ok:false 且带 error/status 字段）才判为错误；
+				// 普通成功数据中的 ok:false 业务字段不改变工具执行状态。
+				_, hasError := decoded["error"]
+				_, hasStatus := decoded["status"]
+				if hasError || hasStatus {
+					status = "error"
+					if message, ok := decoded["error"].(string); ok {
+						errText = truncateRunes(m.service.sanitizer.SanitizeText(message), 512)
+					}
 				}
 			}
 		}
@@ -985,7 +1177,31 @@ func classifyRunResponseError(sanitizer *Sanitizer, rspErr *trpcmodel.ResponseEr
 
 // runLifecycle 消费框架事件、续租、轮询取消/停机并管理运行终态与事件发布。
 func (s *Service) runLifecycle(input RunInput, ar *activeRun, handle RunHandle, runCtx context.Context, timer *time.Timer) {
+	var finalizeOnce sync.Once
+	finalize := func(status, code, message string, emitError bool) {
+		finalizeOnce.Do(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), assistantBackgroundTimeout)
+			if err := s.store.CancelRunApprovals(ctx, input.RunID, s.now()); err != nil {
+				slog.Warn("assistant run approval cancellation failed", "run_id", input.RunID)
+			}
+			if err := s.store.FinishAssistantRun(ctx, input.RunID, status, code, message); err != nil {
+				slog.Warn("assistant run finish failed", "run_id", input.RunID)
+			}
+			cancel()
+			if emitError {
+				s.publishRunEvent(input.RunID, EventTypeError, ErrorPayload{Code: code, Message: message})
+			}
+			s.publishRunEvent(input.RunID, EventTypeDone, DonePayload{Status: status})
+		})
+	}
 	defer s.wg.Done()
+	// 捕获后台生命周期 panic：只记录固定元数据（不输出 panic 值），按失败收尾并发布 error/done。
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			slog.Error("assistant run lifecycle panicked", "run_id", input.RunID, "session_id", input.SessionID)
+			finalize(model.AssistantRunStatusFailed, "runner_error", "assistant run failed unexpectedly", true)
+		}
+	}()
 	defer timer.Stop()
 	defer func() {
 		s.mu.Lock()
@@ -1063,18 +1279,7 @@ loop:
 	}
 
 	status, code, message, emitError := s.resolveRunOutcome(ar.state.get(), failure, completed)
-	ctx, cancel := context.WithTimeout(context.Background(), assistantBackgroundTimeout)
-	if err := s.store.CancelRunApprovals(ctx, input.RunID, s.now()); err != nil {
-		slog.Warn("assistant run approval cancellation failed", "run_id", input.RunID)
-	}
-	if err := s.store.FinishAssistantRun(ctx, input.RunID, status, code, message); err != nil {
-		slog.Warn("assistant run finish failed", "run_id", input.RunID)
-	}
-	cancel()
-	if emitError {
-		s.publishRunEvent(input.RunID, EventTypeError, ErrorPayload{Code: code, Message: message})
-	}
-	s.publishRunEvent(input.RunID, EventTypeDone, DonePayload{Status: status})
+	finalize(status, code, message, emitError)
 }
 
 // resolveRunOutcome 根据取消原因/失败信息/是否完成计算终态、错误码与消息。
@@ -1095,7 +1300,8 @@ func (s *Service) resolveRunOutcome(reason runCancelReason, failure *runFailure,
 	if completed {
 		return model.AssistantRunStatusCompleted, "", "", false
 	}
-	return model.AssistantRunStatusCompleted, "", "", false
+	// 事件通道提前关闭/reason 无解释且未见 runner completion：按失败收尾，绝不误报完成。
+	return model.AssistantRunStatusFailed, "runner_error", "assistant run ended before completion", true
 }
 
 // publishRunEvent 以背景上下文发布一条运行事件（确保持久化不随运行上下文取消）。
@@ -1138,12 +1344,32 @@ func generateAssistantSessionTitle(sanitizer *Sanitizer, content string) string 
 	return truncateRunes(clean, assistantSessionTitleMaxRunes)
 }
 
-// cloneHTTPHeader 深拷贝请求头；nil 安全。
-func cloneHTTPHeader(h http.Header) http.Header {
+// assistantAllowedAuthHeaders 是 Service 入口允许转发的认证头白名单（大小写不敏感，按规范键保存）。
+var assistantAllowedAuthHeaders = map[string]struct{}{
+	http.CanonicalHeaderKey("Authorization"): {},
+	http.CanonicalHeaderKey("Cookie"):        {},
+	http.CanonicalHeaderKey("X-CSRF-Token"):  {},
+}
+
+// filterAssistantAuthHeaders 只保留认证所需请求头（Authorization/Cookie/X-CSRF-Token）并
+// 深拷贝值；其余请求头在 Service 入口丢弃，nil 安全。
+func filterAssistantAuthHeaders(h http.Header) http.Header {
 	if h == nil {
 		return nil
 	}
-	return h.Clone()
+	out := make(http.Header, len(assistantAllowedAuthHeaders))
+	for key, values := range h {
+		canonical := http.CanonicalHeaderKey(key)
+		if _, ok := assistantAllowedAuthHeaders[canonical]; !ok {
+			continue
+		}
+		if len(values) == 0 {
+			out[canonical] = nil
+			continue
+		}
+		out[canonical] = append([]string(nil), values...)
+	}
+	return out
 }
 
 // ------ 会话详情、SSE、取消与审批 ------
@@ -1211,7 +1437,7 @@ func (s *Service) SessionDetail(ctx context.Context, adminID uint, sessionID str
 		if err != nil {
 			return nil, err
 		}
-		header := cloneHTTPHeader(auth.AuthHeaders)
+		header := filterAssistantAuthHeaders(auth.AuthHeaders)
 		for i := range rows {
 			row := rows[i]
 			cardCtx := WithRunInfo(ctx, RunInfo{
@@ -1260,7 +1486,7 @@ func (s *Service) ApprovalCard(ctx context.Context, adminID uint, id string, aut
 		SessionID:     row.SessionID,
 		RunID:         row.RunID,
 		Mode:          row.ModeSnapshot,
-		AuthHeaders:   cloneHTTPHeader(auth.AuthHeaders),
+		AuthHeaders:   filterAssistantAuthHeaders(auth.AuthHeaders),
 	})
 	return s.approvals.CardForApproval(cardCtx, row)
 }
@@ -1277,7 +1503,8 @@ func (s *Service) DecideApproval(ctx context.Context, adminID uint, id string, a
 }
 
 // ServeStream 校验会话归属与活跃运行后委托 ServeEventStream；无活跃运行返回 ErrNoActiveRun
-// （handler 须在写 SSE 响应头前映射 409）。
+// （handler 须在写 SSE 响应头前映射 409）；每管理员并发 SSE 连接上限 2，超出返回
+// ErrTooManyStreams，连接退出（含取消/错误）时释放名额。
 func (s *Service) ServeStream(ctx context.Context, w http.ResponseWriter, r *http.Request, adminID uint, sessionID string) error {
 	if s == nil || s.store == nil || s.broker == nil {
 		return ErrServiceNotConfigured
@@ -1295,7 +1522,39 @@ func (s *Service) ServeStream(ctx context.Context, w http.ResponseWriter, r *htt
 		}
 		return err
 	}
+	if !s.acquireStream(adminID) {
+		return ErrTooManyStreams
+	}
+	defer s.releaseStream(adminID)
 	return ServeEventStream(ctx, w, r, s.broker, run.ID, StreamOptions{Heartbeat: defaultStreamHeartbeat})
+}
+
+// acquireStream 为管理员占用一个 SSE 连接名额；已达上限时返回 false。
+func (s *Service) acquireStream(adminID uint) bool {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	if s.streams == nil {
+		s.streams = make(map[uint]int)
+	}
+	if s.streams[adminID] >= assistantMaxStreamsPerAdmin {
+		return false
+	}
+	s.streams[adminID]++
+	return true
+}
+
+// releaseStream 释放管理员的 SSE 连接名额（计数归零时清理 map 项）。
+func (s *Service) releaseStream(adminID uint) {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	if s.streams == nil {
+		return
+	}
+	if s.streams[adminID] <= 1 {
+		delete(s.streams, adminID)
+		return
+	}
+	s.streams[adminID]--
 }
 
 // Cancel 请求取消当前管理员会话的活跃运行：写 cancel_requested 标记；本实例持有则立即取消
@@ -1389,7 +1648,6 @@ func (s *Service) Shutdown(ctx context.Context) error {
 
 // executorStateReader 用执行器执行非敏感 GET 读取当前资源状态（审批卡片 from 字段）。
 type executorStateReader struct {
-	store     *model.Store
 	catalog   *Catalog
 	executor  *Executor
 	sanitizer *Sanitizer
@@ -1517,7 +1775,7 @@ func NewRuntime(d RuntimeDeps) (*Runtime, error) {
 	if broker == nil {
 		broker = NewBroker(d.Store)
 	}
-	stateReader := &executorStateReader{store: d.Store, catalog: d.Catalog, sanitizer: sanitizer}
+	stateReader := &executorStateReader{catalog: d.Catalog, sanitizer: sanitizer}
 	transcriptProvider := func(ctx context.Context) []ReviewTranscriptEntry {
 		info, ok := RunInfoFrom(ctx)
 		if !ok || info.AdminID == 0 || strings.TrimSpace(info.SessionID) == "" {
@@ -1606,7 +1864,6 @@ func NewRuntime(d RuntimeDeps) (*Runtime, error) {
 			SessionService: sessionService,
 			Gate:           gate,
 			ModelHandler:   d.ModelHandler,
-			Sanitizer:      sanitizer,
 		})
 	}
 	service := NewService(ServiceDeps{
