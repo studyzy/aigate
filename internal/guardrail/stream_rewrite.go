@@ -44,16 +44,24 @@ type textTarget struct {
 	set     func(string)
 }
 
+// pendingHold 是一个通道在暂缓帧里未决的文本。
+type pendingHold struct {
+	channel string
+	target  textTarget
+	// text 是该帧上该通道的完整未决文本；冲刷时走 ReplaceFinal 兜底。
+	text string
+}
+
 // pendingFrame 是因「文本尾部可能是半个令牌」而暂缓下发的帧。
 //
 // 每个通道各自保存一份：跨通道合并会把 content 的文本写进 tool_calls arguments
-// 之类的另一个字段，静默损坏模型输出。同一帧只允许有一个目标字段进入暂缓。
+// 之类的另一个字段，静默损坏模型输出。多目标 delta 帧可以让同一帧上多个通道
+// 一起暂缓，但下发时仍只按原骨架重编码一次。
 type pendingFrame struct {
-	head   []byte
-	tail   []byte
-	obj    map[string]any
-	target textTarget
-	text   string
+	head  []byte
+	tail  []byte
+	obj   map[string]any
+	holds []pendingHold
 }
 
 // StreamRewriter 在直通写出层对 SSE 字节做实时令牌还原。
@@ -164,27 +172,7 @@ func (s *StreamRewriter) handleFrame(frame []byte) []byte {
 		}
 		return append(out, encodeFrame(head, obj, tail)...)
 	case frameDelta:
-		if len(targets) == 1 {
-			return s.handleDelta(head, obj, tail, frame, targets[0])
-		}
-		// 多目标帧：按通道分别冲刷各自的暂缓帧后，对每个字段独立整串还原
-		// （不跨帧合并，避免一帧里多个字段互相串写）。
-		out := s.flushChannels(targets)
-		changed := false
-		for _, t := range targets {
-			orig := t.get()
-			if orig == "" {
-				continue
-			}
-			if repl, hit := s.detok.ReplaceFinal(orig); hit {
-				t.set(repl)
-				changed = true
-			}
-		}
-		if !changed {
-			return append(out, frame...)
-		}
-		return append(out, encodeFrame(head, obj, tail)...)
+		return s.handleDeltaFrame(head, obj, tail, frame, targets)
 	default:
 		if s.isTerminal(s.route, obj) {
 			return append(s.flushAll(), frame...)
@@ -193,40 +181,93 @@ func (s *StreamRewriter) handleFrame(frame []byte) []byte {
 	}
 }
 
-// handleDelta 处理单目标 delta 帧：按通道做暂缓/合并。
-func (s *StreamRewriter) handleDelta(head []byte, obj map[string]any, tail, frame []byte, t textTarget) []byte {
-	ch := t.channel
-	text := t.get()
-	if p := s.pending[ch]; p != nil {
-		combined := p.text + text
-		resolved, tailText, _ := s.detok.Replace(combined)
-		// 暂缓帧承载「已解析部分」，下发。
-		s.dropPending(ch)
-		p.target.set(resolved)
-		out := encodeFrame(p.head, p.obj, p.tail)
-		if tailText == "" {
-			t.set("")
-			return append(out, encodeFrame(head, obj, tail)...)
+// handleDeltaFrame 处理一个 delta 帧的全部目标。
+//
+// 每个目标先与自己通道的暂缓文本合并再解析：多目标帧（例如一帧里带多个
+// tool_calls）也要把上一个暂缓帧里的半个令牌接上，不能先孤立冲刷暂缓帧、
+// 再把当前帧各字段当成独立整串还原。跨通道绝不合并文本。
+func (s *StreamRewriter) handleDeltaFrame(
+	head []byte, obj map[string]any, tail, frame []byte, targets []textTarget,
+) []byte {
+	byChannel := make(map[string]textTarget, len(targets))
+	order := make([]string, 0, len(targets))
+	for _, t := range targets {
+		if _, exists := byChannel[t.channel]; exists {
+			continue
 		}
-		t.set(tailText)
-		s.putPending(ch, &pendingFrame{
-			head: head, tail: tail, obj: obj, target: t, text: tailText,
-		})
+		byChannel[t.channel] = t
+		order = append(order, t.channel)
+	}
+	current := make(map[string]string, len(order))
+	holds := make(map[string]string, len(order))
+	var out []byte
+
+	// 有暂缓帧的通道：旧帧承载已解析前缀，当前帧承载未决尾部。
+	emitted := make(map[*pendingFrame]bool, len(order))
+	for _, ch := range order {
+		p := s.pending[ch]
+		if p == nil || emitted[p] {
+			continue
+		}
+		emitted[p] = true
+		for _, h := range p.holds {
+			s.dropPending(h.channel)
+			t, continued := byChannel[h.channel]
+			text := ""
+			if continued {
+				text = t.get()
+			}
+			combined := h.text + text
+			if !continued {
+				// 该通道本帧没有后续碎片：随旧帧做截断兜底后下发。
+				repl, _ := s.detok.ReplaceFinal(combined)
+				h.target.set(repl)
+				continue
+			}
+			resolved, tailText, _ := s.detok.Replace(combined)
+			h.target.set(resolved)
+			current[h.channel] = tailText
+			if tailText != "" {
+				holds[h.channel] = tailText
+			}
+		}
+		out = append(out, encodeFrame(p.head, p.obj, p.tail)...)
+	}
+	// 没有暂缓帧的通道：整段文本直接解析，尾部可能是半个令牌时暂缓当前帧。
+	for _, ch := range order {
+		if _, done := current[ch]; done {
+			continue
+		}
+		t := byChannel[ch]
+		text := t.get()
+		resolved, tailText, _ := s.detok.Replace(text)
+		current[ch] = resolved
+		if tailText != "" {
+			holds[ch] = text
+		}
+	}
+	changed := false
+	for _, ch := range order {
+		t := byChannel[ch]
+		if t.get() != current[ch] {
+			changed = true
+		}
+		t.set(current[ch])
+	}
+	if len(holds) > 0 {
+		p := &pendingFrame{head: head, tail: tail, obj: obj}
+		for _, ch := range order {
+			if text, ok := holds[ch]; ok {
+				p.holds = append(p.holds, pendingHold{channel: ch, target: byChannel[ch], text: text})
+				s.putPending(ch, p)
+			}
+		}
 		return out
 	}
-	resolved, tailText, changed := s.detok.Replace(text)
-	if tailText == "" {
-		if !changed {
-			return frame
-		}
-		t.set(resolved)
-		return encodeFrame(head, obj, tail)
+	if !changed {
+		return append(out, frame...)
 	}
-	// 尾部可能是半个令牌：整帧暂缓，等同通道下一帧拼接。
-	// 先保留原文在 pending.text（拼接时按完整文本扫描），已解析前缀写进对象避免丢内容。
-	t.set(resolved)
-	s.putPending(ch, &pendingFrame{head: head, tail: tail, obj: obj, target: t, text: text})
-	return nil
+	return append(out, encodeFrame(head, obj, tail)...)
 }
 
 func (s *StreamRewriter) putPending(ch string, p *pendingFrame) {
@@ -249,31 +290,20 @@ func (s *StreamRewriter) dropPending(ch string) {
 	}
 }
 
-// flushPending 下发某个通道的暂缓帧（文本走 ReplaceFinal 含截断兜底）。
+// flushPending 下发某个通道所在的暂缓帧（文本走 ReplaceFinal 含截断兜底）。
+// 同一帧上的其它通道一并兜底并解除暂缓，帧本身只按原骨架重编码一次。
 func (s *StreamRewriter) flushPending(ch string) []byte {
 	p := s.pending[ch]
 	if p == nil {
 		return nil
 	}
-	s.dropPending(ch)
-	// 无论是否命中都要写回：暂缓时对象里的字段只写了已解析前缀，未决尾部还在 p.text 里。
-	repl, _ := s.detok.ReplaceFinal(p.text)
-	p.target.set(repl)
-	return encodeFrame(p.head, p.obj, p.tail)
-}
-
-// flushChannels 冲刷指定目标所属通道的暂缓帧。
-func (s *StreamRewriter) flushChannels(targets []textTarget) []byte {
-	var out []byte
-	seen := make(map[string]bool, len(targets))
-	for _, t := range targets {
-		if seen[t.channel] {
-			continue
-		}
-		seen[t.channel] = true
-		out = append(out, s.flushPending(t.channel)...)
+	for _, h := range p.holds {
+		s.dropPending(h.channel)
+		// 无论是否命中都要写回：暂缓时对象里的字段只写了已解析前缀，未决尾部还在 h.text 里。
+		repl, _ := s.detok.ReplaceFinal(h.text)
+		h.target.set(repl)
 	}
-	return out
+	return encodeFrame(p.head, p.obj, p.tail)
 }
 
 // flushAll 按到达顺序冲刷全部通道的暂缓帧。
@@ -481,6 +511,7 @@ var responsesDeltaEvents = map[string]bool{
 	"response.output_text.delta":             true,
 	"response.refusal.delta":                 true,
 	"response.function_call_arguments.delta": true,
+	"response.custom_tool_call_input.delta":  true,
 	"response.reasoning_summary_text.delta":  true,
 }
 
@@ -513,9 +544,7 @@ func responsesTargets(obj map[string]any) (frameKind, []textTarget) {
 		return frameOther, nil
 	case responsesCompleteEvents[typ]:
 		targets := responsesCompleteTargets(obj)
-		if len(targets) == 0 {
-			return frameOther, nil
-		}
+		// 收尾事件的分类不能取决于是否找到文本字段：没有文本字段时仍须冲刷暂缓帧。
 		return frameComplete, targets
 	default:
 		return frameOther, nil

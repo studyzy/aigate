@@ -264,3 +264,78 @@ func TestResponsesNilBodyIsEmptySurface(t *testing.T) {
 		}
 	}
 }
+
+// TestResponsesCustomToolCallInput 回归：custom_tool_call 的载荷在 input 字段，
+// 不是 arguments；请求侧必须单独扫描并支持按 Units 顺序回写。
+func TestResponsesCustomToolCallInput(t *testing.T) {
+	body := map[string]any{
+		"input": []any{
+			map[string]any{"type": "function_call", "call_id": "c1", "arguments": `{"q":"secret"}`},
+			map[string]any{"type": "custom_tool_call", "call_id": "c2", "input": "freeform secret"},
+			map[string]any{"type": "custom_tool_call_output", "call_id": "c2", "output": "tool secret"},
+		},
+	}
+	s := guardrail.NewResponsesRequestSurface(body)
+	want := []guardrail.TextUnit{
+		{Path: "input.0.arguments", Text: `{"q":"secret"}`, Role: "assistant",
+			Kind: guardrail.UnitKindToolArguments},
+		{Path: "input.1.input", Text: "freeform secret", Role: "assistant",
+			Kind: guardrail.UnitKindToolArguments},
+		{Path: "input.2.output", Text: "tool secret", Role: "tool"},
+	}
+	if got := s.Units(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Units() = %#v\nwant %#v", got, want)
+	}
+	if err := s.ApplyMask([]string{"[M1]", "[M2]", "[M3]"}); err != nil {
+		t.Fatalf("ApplyMask: %v", err)
+	}
+	input := body["input"].([]any)
+	if got := input[1].(map[string]any)["input"]; got != "[M2]" {
+		t.Fatalf("custom_tool_call.input 未原地回写: %#v", got)
+	}
+	if got := input[0].(map[string]any)["arguments"]; got != "[M1]" {
+		t.Fatalf("function_call.arguments 回写被破坏: %#v", got)
+	}
+}
+
+// TestResponsesResponseToolArguments 回归：模型生成的 function_call.arguments 与
+// custom_tool_call.input 必须进响应侧扫描与脱敏，不能只扫消息项的 content。
+func TestResponsesResponseToolArguments(t *testing.T) {
+	body := map[string]any{
+		"id": "resp_1",
+		"output": []any{
+			map[string]any{"type": "function_call", "call_id": "c1", "arguments": `{"token":"sk-secret"}`},
+			map[string]any{"type": "custom_tool_call", "call_id": "c2", "input": "freeform secret"},
+			map[string]any{"type": "message", "role": "assistant",
+				"content": []any{map[string]any{"type": "output_text", "text": "answer"}}},
+		},
+	}
+	s := guardrail.NewResponsesResponseSurface(body)
+	want := []guardrail.TextUnit{
+		{Path: "output.0.arguments", Text: `{"token":"sk-secret"}`, Role: "assistant",
+			Kind: guardrail.UnitKindToolArguments},
+		{Path: "output.1.input", Text: "freeform secret", Role: "assistant",
+			Kind: guardrail.UnitKindToolArguments},
+		{Path: "output.2.content.0.text", Text: "answer", Role: "assistant"},
+	}
+	if got := s.Units(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Units() = %#v\nwant %#v", got, want)
+	}
+	if got := s.Messages(); !reflect.DeepEqual(got, []guardrail.Message{{Role: "assistant", Content: "answer"}}) {
+		t.Fatalf("Messages() = %#v", got)
+	}
+	if err := s.ApplyMask([]string{"[M1]", "[M2]", "[M3]"}); err != nil {
+		t.Fatalf("ApplyMask: %v", err)
+	}
+	output := body["output"].([]any)
+	if got := output[0].(map[string]any)["arguments"]; got != "[M1]" {
+		t.Fatalf("响应侧 function_call.arguments 未脱敏: %#v", got)
+	}
+	if got := output[1].(map[string]any)["input"]; got != "[M2]" {
+		t.Fatalf("响应侧 custom_tool_call.input 未脱敏: %#v", got)
+	}
+	if strings.Contains(string(mustJSON(t, body)), "sk-secret") ||
+		strings.Contains(string(mustJSON(t, body)), "freeform secret") {
+		t.Fatalf("回写后 body 仍含工具载荷原文: %s", mustJSON(t, body))
+	}
+}

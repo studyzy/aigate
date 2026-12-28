@@ -54,7 +54,7 @@ func NewAccumulator(route string) func() *StreamAccumulator {
 			route: route,
 			parse: parse,
 			index: make(map[string]int, 4),
-			segs:  make([]string, 0, 2),
+			segs:  make([]strings.Builder, 0, 2),
 		}
 	}
 }
@@ -81,8 +81,8 @@ type StreamAccumulator struct {
 	line []byte // 未完成的一行（跨 Write 的半帧）
 	data []byte // 当前事件的 data 字段（多行 data 用 \n 连接）
 
-	segs  []string       // 每个拼接通道一个文本
-	index map[string]int // channel → segs 下标
+	segs  []strings.Builder // 每个拼接通道一个缓冲（避免逐增量整串拷贝）
+	index map[string]int    // channel → segs 下标
 
 	total     int  // 已接纳的字节数（恒 <= GuardrailStreamBufferMaxBytes）
 	truncated bool // 是否因超限而停止累积
@@ -150,17 +150,19 @@ func (a *StreamAccumulator) flushEvent() {
 	a.data = nil
 }
 
-// add 把片段拼到它的通道上，而非把每个 delta 当成一条独立文本。
+// add 把片段追加到它的通道缓冲上，而非把每个 delta 当成一条独立文本，
+// 也不做 `segs[i] += text`（8 MiB 上限内逐字符增量会退化成平方级拷贝）。
 func (a *StreamAccumulator) add(channel, text string) {
 	if text == "" {
 		return
 	}
-	if i, ok := a.index[channel]; ok {
-		a.segs[i] += text
-		return
+	i, ok := a.index[channel]
+	if !ok {
+		i = len(a.segs)
+		a.index[channel] = i
+		a.segs = append(a.segs, strings.Builder{})
 	}
-	a.index[channel] = len(a.segs)
-	a.segs = append(a.segs, text)
+	a.segs[i].WriteString(text)
 }
 
 // Texts 冲刷残留帧并返回累积文本的副本（顺序稳定）。
@@ -172,7 +174,8 @@ func (a *StreamAccumulator) Texts() []string {
 	}
 	a.flushEvent()
 	out := make([]string, 0, len(a.segs))
-	for _, text := range a.segs {
+	for i := range a.segs {
+		text := a.segs[i].String()
 		if text != "" {
 			out = append(out, text)
 		}
@@ -234,13 +237,20 @@ func parseAnthropicSSE(data map[string]any, add func(channel, text string)) {
 	}
 }
 
-// parseResponsesSSE：response.output_text.delta 的 delta 字段。
+// parseResponsesSSE：Responses 增量事件的 delta 字段按输出项分通道拼接。
+// 工具调用参数、自定义工具输入、拒答与推理摘要的碎片同样要进响应侧扫描，
+// 否则这些字段里的敏感串永远不会被护栏看见。
 func parseResponsesSSE(data map[string]any, add func(channel, text string)) {
-	if typ, _ := data["type"].(string); typ != "response.output_text.delta" {
+	typ, _ := data["type"].(string)
+	if !responsesDeltaEvents[typ] {
 		return
 	}
 	text, _ := data["delta"].(string)
-	add("content", text)
+	// 以事件类型 + 输出项定位分通道：同一项的碎片才拼接，不同工具调用不串写。
+	add(strings.Join([]string{
+		"resp", typ, fmt.Sprint(data["item_id"]), fmt.Sprint(data["output_index"]),
+		fmt.Sprint(data["content_index"]),
+	}, ":"), text)
 }
 
 // floatIndex 取 SSE 帧里的数字下标（JSON 数字是 float64），缺失时用兜底序号。

@@ -71,6 +71,7 @@ type anthropicUnit struct {
 	arrayOwner map[string]any // 内容块所在容器（body / message / tool_result 块）
 	arrayKey   string         // 内容块数组在该容器里的字段名
 	blockIndex int            // 内容块在数组里的下标（非块形态为 -1）
+	group      string         // 内容块数组的路径前缀（同组同类才允许合并）
 }
 
 // anthropicMessageRow 是 Messages() 的一行及其回写定位信息。
@@ -323,7 +324,7 @@ func (s *anthropicSurface) scanBlocks(
 			indices = append(indices, s.addUnit(anthropicUnit{
 				path: path + ".text", role: role, text: text, kind: anthUnitBlockText,
 				owner: block, key: "text",
-				arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i,
+				arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i, group: prefix,
 			}))
 		case anthBlockTypeToolUse:
 			if textOnly {
@@ -341,7 +342,7 @@ func (s *anthropicSurface) scanBlocks(
 			s.addUnit(anthropicUnit{
 				path: path + ".input", role: role, text: string(encoded), kind: anthUnitToolUseInput,
 				owner: block, key: "input",
-				arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i,
+				arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i, group: prefix,
 			})
 		case anthBlockTypeToolResult:
 			if textOnly {
@@ -352,7 +353,7 @@ func (s *anthropicSurface) scanBlocks(
 				indices = append(indices, s.addUnit(anthropicUnit{
 					path: path + ".content", role: role, text: v, kind: anthUnitStringField,
 					owner: block, key: "content",
-					arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i,
+					arrayOwner: arrayOwner, arrayKey: arrayKey, blockIndex: i, group: prefix,
 				}))
 			case []any:
 				nested := s.scanBlocks(v, block, "content", path+".content", role, true)
@@ -385,21 +386,29 @@ func (s *anthropicSurface) addRow(role string, indices []int) {
 }
 
 // writeContent 把一行新增的 content 写回它覆盖的 unit：第一个 unit 承载合并内容，
-// 其余置空，非文本块与数组结构原样保留。
+// 只有与它同容器同类的 text 块才置空，其余 unit 原样保留。
+//
+// Anthropic 一条消息可能混有 text 块、tool_result（字符串或内嵌 text 块）。若把整行
+// 所有 unit 都当成可互换并清空，tool_result 载荷与用户文本会被抹掉、合并内容还会
+// 错写进第一个 tool_result.content，改变发给上游的请求语义。
 func (s *anthropicSurface) writeContent(row int, content string) error {
 	indices := s.rows[row].unitIndices
 	if len(indices) == 0 {
 		return fmt.Errorf("%w: anthropic surface lost content units before write-back", ErrInvalidConfig)
 	}
+	anchor := s.units[indices[0]]
 	for i, idx := range indices {
 		if idx >= len(s.units) {
 			return fmt.Errorf("%w: anthropic surface lost content unit %d before write-back", ErrInvalidConfig, idx)
 		}
+		u := s.units[idx]
 		text := ""
 		if i == 0 {
 			text = content
+		} else if anchor.kind != anthUnitBlockText || u.kind != anthUnitBlockText || u.group != anchor.group {
+			continue
 		}
-		if err := s.units[idx].writeText(text); err != nil {
+		if err := u.writeText(text); err != nil {
 			return err
 		}
 	}

@@ -367,3 +367,55 @@ func TestAnthropicWriteChannelsAreExclusive(t *testing.T) {
 		}
 	}
 }
+
+// TestAnthropicWriteContentKeepsHeterogeneousRow 回归：一行里混有 text 块与
+// tool_result（字符串 / 内嵌 text 块）时，结构化回写不得把各 unit 当成可互换的
+// 容器清空，也不能把合并内容写进 tool_result 载荷之外的块里丢掉工具结果。
+func TestAnthropicWriteContentKeepsHeterogeneousRow(t *testing.T) {
+	body := map[string]any{
+		"messages": []any{
+			map[string]any{"role": "user", "content": []any{
+				map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "result-payload"},
+				map[string]any{"type": "text", "text": "user-text"},
+				map[string]any{"type": "tool_result", "tool_use_id": "t2",
+					"content": []any{map[string]any{"type": "text", "text": "nested-payload"}}},
+			}},
+		},
+	}
+	s := guardrail.NewAnthropicRequestSurface(body)
+	if got := len(s.Units()); got != 3 {
+		t.Fatalf("Units() = %d, want 3", got)
+	}
+	rows := s.Messages()
+	if len(rows) != 1 || rows[0].Content != "result-payload\nuser-text\nnested-payload" {
+		t.Fatalf("Messages() = %#v", rows)
+	}
+	rows[0].Content = "[M]result-payload\nuser-text\nnested-payload"
+	if err := s.ApplyMessages(rows); err != nil {
+		t.Fatalf("ApplyMessages() 失败: %v", err)
+	}
+
+	blocks := mustSlice(t, mustMap(t, mustSlice(t, body["messages"], "messages")[0], "message")["content"], "content")
+	first := mustMap(t, blocks[0], "tool_result[0]")
+	if first["content"] != "[M]result-payload\nuser-text\nnested-payload" {
+		t.Fatalf("首个 unit 未承载合并内容: %#v", first)
+	}
+	if got := mustMap(t, blocks[1], "text[1]")["text"]; got != "user-text" {
+		t.Fatalf("异构行里的 text 块被清空: %#v", got)
+	}
+	nested := mustSlice(t, mustMap(t, blocks[2], "tool_result[2]")["content"], "tool_result.content")
+	if got := mustMap(t, nested[0], "nested text")["text"]; got != "nested-payload" {
+		t.Fatalf("tool_result 内嵌文本被清空: %#v", got)
+	}
+	if strings.Contains(string(mustJSON(t, body)), `"text":""`) ||
+		strings.Contains(string(mustJSON(t, body)), `"content":""`) {
+		t.Fatalf("回写留下了空文本 / 空 tool_result 块: %s", mustJSON(t, body))
+	}
+	if got := s.Messages(); len(got) != 1 || !strings.HasPrefix(got[0].Content, "[M]") {
+		t.Fatalf("Messages() 未刷新: %#v", got)
+	}
+	// 回写后各 unit 仍可扫描，数量不变。
+	if got := len(s.Units()); got != 3 {
+		t.Fatalf("回写后 Units() = %d, want 3", got)
+	}
+}
