@@ -5,7 +5,7 @@ export function EntityIcon({ icon, className = "" }: { icon: BrandIcon; classNam
   return (
     <span
       className={
-        "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-white p-0.5 ring-1 ring-black/10 " +
+        "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#ffffff] p-0.5 ring-1 ring-black/10 " +
         className
       }
     >

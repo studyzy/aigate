@@ -362,7 +362,7 @@ export function JsonViewer({ text, className = "h-80" }: { text: string; classNa
               role="dialog"
               aria-modal="true"
               aria-label={t("json.fullscreen")}
-              className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 p-4"
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-scrim/50 p-4 dark:bg-scrim/75"
               onClick={() => setFullscreen(false)}
             >
               <div

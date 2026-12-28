@@ -23,5 +23,7 @@ describe("EntityIcon", () => {
     expect(img.getAttribute("data-brand-icon")).toBe("codebuddy");
     expect(img.getAttribute("aria-hidden")).toBe("true");
     expect(container.querySelector("[data-brand-icon]")).toBe(img);
+    // 品牌图标底片固定为白色，暗色主题下 currentColor 品牌图标仍可辨识。
+    expect(container.firstElementChild?.className).toContain("bg-[#ffffff]");
   });
 });

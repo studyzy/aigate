@@ -537,7 +537,7 @@ export function ServiceModelPage() {
               >
                 {t(TAB_LABEL[category])}
                 {" "}
-                <span className={"ml-1 text-xs " + (tab === category ? "text-blue-100" : "text-slate-500")}>
+                <span className={"ml-1 text-xs " + (tab === category ? "text-[rgb(var(--c-on-accent))]" : "text-slate-500")}>
                   ({tabCount(category)})
                 </span>
               </button>
@@ -2637,7 +2637,7 @@ function RouteDefinitionDiagram({
             x={midX}
             y={DIAGRAM_TOP_Y + DIAGRAM_TOP_CARD_H / 2}
             textAnchor="middle"
-            className="fill-red-600"
+            className="fill-red-600 dark:fill-red-400"
             fontSize={13}
             data-testid="preview-upstream-error"
           >

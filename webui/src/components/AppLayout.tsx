@@ -222,7 +222,7 @@ function NotificationBell() {
       {unread > 0 ? (
         <span
           data-testid="notification-badge"
-          className="absolute right-0 top-0 min-w-[16px] rounded-full bg-red-600 px-1 text-center text-[10px] font-semibold leading-4 text-white"
+          className="absolute right-0 top-0 min-w-[16px] rounded-full bg-red-600 px-1 text-center text-[10px] font-semibold leading-4 text-[rgb(var(--c-on-accent))]"
         >
           {unread > 99 ? "99+" : unread}
         </span>
@@ -311,7 +311,7 @@ export function AppLayout() {
           </aside>
           <div
             aria-hidden="true"
-            className="flex-1 bg-scrim/35 backdrop-blur-[2px]"
+            className="flex-1 bg-scrim/35 backdrop-blur-[2px] dark:bg-scrim/60"
             onClick={closeMobile}
           />
         </div>
