@@ -135,33 +135,42 @@ func (c *Credential) FirstHeaderSecretValue() (string, error) {
 // 解析链据此用 errors.Is 区分「顺延下一候选」与「数据库故障直接 500」。
 var ErrCredentialUnavailable = errors.New("credential unavailable")
 
-// ResolveAPIKeyForModel 按数据面语义实时解析模型使用的上游密钥（不使用凭据快照）：
-// 只经 CredentialID 取凭据首条 header 密钥；凭据禁用/不存在/无 header 密钥/解密失败
-// 一律直接报错，不再读模型自身 api_key，也不回退任何共享密钥。
-// 未引用凭据（CredentialID=0）返回空串：本地上游可以不需要鉴权。
-func ResolveAPIKeyForModel(ctx context.Context, store *Store, m *AIModel) (string, error) {
-	if m.CredentialID == 0 {
+// ResolveCredentialSecret 按凭据 ID 实时解析首条 header 密钥（与模型无关的通用入口，
+// 供 Core 服务凭据等调用方复用与 ResolveAPIKeyForModel 相同的启用/首条 header/解密失败判定）：
+// credentialID=0 返回空串；凭据不存在/禁用/无 header 密钥/解密失败返回包装了
+// ErrCredentialUnavailable 的错误。
+func ResolveCredentialSecret(ctx context.Context, store *Store, credentialID uint) (string, error) {
+	if credentialID == 0 {
 		return "", nil
 	}
-	cred, err := store.GetCredentialByID(ctx, m.CredentialID)
+	cred, err := store.GetCredentialByID(ctx, credentialID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", fmt.Errorf("load credential %d for provider model %d: %w: %w",
-				m.CredentialID, m.ID, ErrCredentialUnavailable, err)
+			return "", fmt.Errorf("load credential %d: %w: %w", credentialID, ErrCredentialUnavailable, err)
 		}
-		return "", fmt.Errorf("load credential %d for provider model %d: %w", m.CredentialID, m.ID, err)
+		return "", fmt.Errorf("load credential %d: %w", credentialID, err)
 	}
 	if !cred.Enabled {
-		return "", fmt.Errorf("credential %d for provider model %d is disabled: %w", cred.ID, m.ID, ErrCredentialUnavailable)
+		return "", fmt.Errorf("credential %d is disabled: %w", cred.ID, ErrCredentialUnavailable)
 	}
 	secret, err := cred.FirstHeaderSecretValue()
 	if err != nil {
-		return "", fmt.Errorf("decrypt credential %d for provider model %d: %w: %w",
-			cred.ID, m.ID, ErrCredentialUnavailable, err)
+		return "", fmt.Errorf("decrypt credential %d: %w: %w", cred.ID, ErrCredentialUnavailable, err)
 	}
 	if secret == "" {
-		return "", fmt.Errorf("credential %d for provider model %d has no header secret: %w",
-			cred.ID, m.ID, ErrCredentialUnavailable)
+		return "", fmt.Errorf("credential %d has no header secret: %w", cred.ID, ErrCredentialUnavailable)
+	}
+	return secret, nil
+}
+
+// ResolveAPIKeyForModel 按数据面语义实时解析模型使用的上游密钥（不使用凭据快照）：
+// 只经 CredentialID 取凭据首条 header 密钥；凭据禁用/不存在/无 header 密钥/解密失败
+// 一律直接报错，不再读模型自身 api_key，也不回退任何共享密钥。
+// 未引用凭据（CredentialID=0）返回空串：本地上游不需要鉴权。
+func ResolveAPIKeyForModel(ctx context.Context, store *Store, m *AIModel) (string, error) {
+	secret, err := ResolveCredentialSecret(ctx, store, m.CredentialID)
+	if err != nil {
+		return "", fmt.Errorf("resolve credential for provider model %d: %w", m.ID, err)
 	}
 	return secret, nil
 }
