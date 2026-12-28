@@ -79,9 +79,16 @@ func (s *Sanitizer) SanitizeJSON(data []byte) ([]byte, error) {
 	return out, nil
 }
 
-// SanitizeValue 递归脱敏 JSON 风格值（map[string]any / []any / string），返回新值，不修改入参。
+// SanitizeValue 递归脱敏任意值并返回新值（不修改入参），绝不原样透传无法识别的类型。
+//
+// 契约：JSON 风格值（map[string]any / []any / string / 数字 / 布尔 / nil）保持结构与类型；
+// 其他可 JSON 序列化的具体类型（map[string]string、[]string、结构体、json.RawMessage 等）
+// 先经 JSON 往返规范化为 JSON 风格值再脱敏（数字以 json.Number 保留精度）；无法序列化或
+// 无法解析的值（chan、非法 json.RawMessage、普通 []byte 等）按失败关闭替换为 [REDACTED]。
 func (s *Sanitizer) SanitizeValue(v any) any {
 	switch x := v.(type) {
+	case nil:
+		return nil
 	case map[string]any:
 		if x == nil {
 			return nil
@@ -102,9 +109,43 @@ func (s *Sanitizer) SanitizeValue(v any) any {
 		return out
 	case string:
 		return s.SanitizeText(x)
-	default:
+	case bool,
+		int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64, uintptr,
+		float32, float64,
+		json.Number:
 		return v
+	case json.RawMessage:
+		normalized, ok := sanitizeNormalize(x)
+		if !ok {
+			return sanitizeMarker
+		}
+		return s.SanitizeValue(normalized)
+	case []byte:
+		// 普通字节串可能承载任意秘密且无从按键名判断，失败关闭。
+		return sanitizeMarker
+	default:
+		normalized, ok := sanitizeNormalize(x)
+		if !ok {
+			return sanitizeMarker
+		}
+		return s.SanitizeValue(normalized)
 	}
+}
+
+// sanitizeNormalize 把非 JSON 风格的具体类型经 JSON 往返规范化为 JSON 风格值。
+func sanitizeNormalize(v any) (any, bool) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var normalized any
+	if err := dec.Decode(&normalized); err != nil {
+		return nil, false
+	}
+	return normalized, true
 }
 
 // sanitizeField 按字段名规则脱敏单个字段：敏感键整体替换，secrets 键只按路径规则替换 value。

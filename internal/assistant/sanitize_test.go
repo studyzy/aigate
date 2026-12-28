@@ -16,6 +16,7 @@ package assistant_test
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"aigate/internal/assistant"
@@ -210,6 +211,100 @@ func TestSanitizeValueSecretsUnexpectedShape(t *testing.T) {
 	}
 	if got := s.SanitizeValue(in); !reflect.DeepEqual(got, want) {
 		t.Fatalf("SanitizeValue mismatch:\n got: %#v\nwant: %#v", got, want)
+	}
+}
+
+func TestSanitizeValueNormalizesUnsupportedTypes(t *testing.T) {
+	type payload struct {
+		Password string `json:"password"`
+		Token    string `json:"token"`
+		Name     string `json:"name"`
+		Count    int    `json:"prompt_tokens"`
+	}
+	s := assistant.NewSanitizer()
+	cases := []struct {
+		name string
+		in   any
+		want any
+	}{
+		{
+			name: "map string string",
+			in: map[string]string{
+				"password": "SENSITIVE_PASSWORD",
+				"api_key":  "SENSITIVE_KEY",
+				"name":     "visible",
+			},
+			want: map[string]any{
+				"password": sanitizeRedacted,
+				"api_key":  sanitizeRedacted,
+				"name":     "visible",
+			},
+		},
+		{
+			name: "slice string",
+			in:   []string{"visible", "sk" + "-ag-" + "abcdefghijklmnop"},
+			want: []any{"visible", sanitizeRedacted},
+		},
+		{
+			name: "struct",
+			in: payload{
+				Password: "SENSITIVE_PASSWORD",
+				Token:    "SENSITIVE_TOKEN",
+				Name:     "visible",
+				Count:    5,
+			},
+			want: map[string]any{
+				"password":      sanitizeRedacted,
+				"token":         sanitizeRedacted,
+				"name":          "visible",
+				"prompt_tokens": 5,
+			},
+		},
+		{
+			name: "nested typed map inside map string any",
+			in: map[string]any{
+				"nested": map[string]string{"password": "SENSITIVE_PASSWORD", "name": "visible"},
+			},
+			want: map[string]any{
+				"nested": map[string]any{"password": sanitizeRedacted, "name": "visible"},
+			},
+		},
+		{
+			name: "json raw message",
+			in:   json.RawMessage(`{"password":"SENSITIVE_PASSWORD","prompt_tokens":7}`),
+			want: map[string]any{"password": sanitizeRedacted, "prompt_tokens": 7},
+		},
+		{
+			name: "invalid json raw message fails closed",
+			in:   json.RawMessage(`{invalid`),
+			want: sanitizeRedacted,
+		},
+		{
+			name: "unmarshalable value fails closed",
+			in:   make(chan int),
+			want: sanitizeRedacted,
+		},
+		{
+			name: "plain byte slice fails closed",
+			in:   []byte("SENSITIVE_BYTES"),
+			want: sanitizeRedacted,
+		},
+	}
+	sentinels := []string{"SENSITIVE_PASSWORD", "SENSITIVE_TOKEN", "SENSITIVE_KEY", "SENSITIVE_BYTES"}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := s.SanitizeValue(tc.in)
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatalf("marshal sanitized value: %v", err)
+			}
+			sanitizeAssertJSONEqual(t, raw, tc.want)
+			for _, sentinel := range sentinels {
+				if strings.Contains(string(raw), sentinel) {
+					t.Fatalf("sanitized output leaked sentinel %q: %s", sentinel, raw)
+				}
+			}
+		})
 	}
 }
 
