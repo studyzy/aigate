@@ -8,7 +8,13 @@ const DARK_QUERY = "(prefers-color-scheme: dark)";
 const listeners = new Set<() => void>();
 
 function readPref(): Theme {
-  const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(STORAGE_KEY);
+  let raw: string | null = null;
+  try {
+    raw = typeof localStorage === "undefined" ? null : localStorage.getItem(STORAGE_KEY);
+  } catch {
+    // 隐私模式或存储被禁用时读取会抛 SecurityError，回退到系统默认偏好。
+    raw = null;
+  }
   return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
 }
 
@@ -68,7 +74,11 @@ export function getResolvedTheme(): ResolvedTheme {
 export function setTheme(next: Theme) {
   pref = next;
   version += 1;
-  if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, next);
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, next);
+  } catch {
+    // 存储被禁用或配额耗尽时仍保留内存偏好，避免切换主题直接抛错。
+  }
   applyDocumentTheme(resolve(next));
   listeners.forEach((fn) => fn());
 }

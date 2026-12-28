@@ -56,7 +56,9 @@ MYSQL_IMAGE="${AIGATE_E2E_MYSQL_IMAGE:-mysql:8.0}"
 MYSQL_CONTAINER="${AIGATE_E2E_MYSQL_CONTAINER:-aigate-e2e-mysql}"
 # 为 1 时假定容器已在运行（CI services 场景），不自行 docker run，退出时也不 docker rm。
 USE_EXISTING_MYSQL="${AIGATE_E2E_MYSQL_USE_EXISTING:-0}"
-# 容器 root 密码：不用空密码/弱密码。可用 AIGATE_E2E_MYSQL_PASSWORD 覆盖，避免明文出现在 ps 输出里。
+# 容器 root 密码：不用空密码/弱密码。可用 AIGATE_E2E_MYSQL_PASSWORD 覆盖。
+# 注入 docker 时只经进程环境（前缀赋值 + -e MYSQL_ROOT_PASSWORD），不带 =值，
+# 因此覆盖值与默认值都不会出现在 docker 进程的 argv / ps 输出里。
 MYSQL_PASSWORD="${AIGATE_E2E_MYSQL_PASSWORD:-AIGate-e2e}"
 SQLITE_DSN="${AIGATE_E2E_SQLITE_DSN:-${REPO_ROOT}/.e2e/aigate_e2e.db}"
 
@@ -164,8 +166,9 @@ if [[ "${DB_TYPE}" == "mysql" ]]; then
     fi
 
     log "Starting MySQL container ${MYSQL_CONTAINER} (${MYSQL_IMAGE}) on ${MYSQL_HOST}:${MYSQL_PORT} ..."
-    docker run -d --name "${MYSQL_CONTAINER}" \
-      -e MYSQL_ROOT_PASSWORD="${MYSQL_PASSWORD}" \
+    # 命令前缀的环境赋值只进入 docker CLI 自己的环境，不构成 argv；-e 不带值即转发该变量。
+    MYSQL_ROOT_PASSWORD="${MYSQL_PASSWORD}" docker run -d --name "${MYSQL_CONTAINER}" \
+      -e MYSQL_ROOT_PASSWORD \
       -p "${MYSQL_PORT}:3306" \
       "${MYSQL_IMAGE}" >/dev/null
     container_started=1

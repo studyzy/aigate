@@ -5,9 +5,11 @@
 -- 幂等性：MySQL 8 不支持 ADD COLUMN IF NOT EXISTS，本文件**不可重复执行**，
 --         重复执行会以 "Duplicate column name" 失败——这是刻意的，避免静默跳过漏建。
 -- 本文件包含两部分：
---   1) 五张新表的 CREATE TABLE IF NOT EXISTS（与 init.sql 逐字一致，可安全重复执行）；
+--   1) 五张新表的 CREATE TABLE IF NOT EXISTS（可安全重复执行，不改写已有表）；
 --   2) 既有表的 ADD COLUMN（不可重复执行）。
 -- 全新安装只导 init.sql 即可，无需执行本文件。
+-- 本文件属于 0.1.0→0.2.0 按序升级窗口：建表段按当前价目/费率结构维护，但下方
+-- ALTER 段仍作用于当时的 ai_models 表（0.3.0 才改名 ai_model），不要按当前 init.sql 改写。
 -- 已执行过本文件旧版（ai_model_prices 为 peak/offpeak_*_micros 形态）的实例，
 -- CREATE TABLE IF NOT EXISTS 不会改写旧表：需先按 init.sql 人工补齐
 -- provider_model_id 与四个 base_*_nanos 列、移除 peak/offpeak_*_micros 列并调整唯一键，
@@ -80,8 +82,8 @@ CREATE TABLE IF NOT EXISTS `currency_rates` (
 -- 2) 既有表加列（本段不可重复执行）
 -- ---------------------------------------------------------------------------
 
-ALTER TABLE `ai_model`
-    ADD COLUMN `currency`             VARCHAR(3) NOT NULL DEFAULT '' AFTER `tpm_limit`,
+ALTER TABLE `ai_models`
+    ADD COLUMN `currency`             VARCHAR(3) NOT NULL DEFAULT '' AFTER `user_key_required`,
     ADD COLUMN `enable_peak_pricing`  TINYINT(1) NOT NULL DEFAULT 0   AFTER `currency`,
     ADD COLUMN `use_upstream_cost`    TINYINT(1) NOT NULL DEFAULT 1   AFTER `enable_peak_pricing`;
 

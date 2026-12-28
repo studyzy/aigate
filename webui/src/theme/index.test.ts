@@ -81,3 +81,55 @@ describe("theme fallbacks", () => {
     expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 });
+
+describe("theme storage failures", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    document.documentElement.className = "";
+    document.documentElement.style.colorScheme = "";
+    mockMatchMedia(false);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("loads with the system default when localStorage.getItem throws", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    });
+
+    const fresh = await import("./index");
+    expect(fresh.getThemePref()).toBe("system");
+    expect(fresh.getResolvedTheme()).toBe("light");
+    expect(() => fresh.setTheme("dark")).not.toThrow();
+    expect(fresh.getThemePref()).toBe("dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+  });
+
+  it("keeps the in-memory preference when localStorage.setItem throws", async () => {
+    const stored = "dark";
+    let setItemCalls = 0;
+    vi.stubGlobal("localStorage", {
+      getItem: () => stored,
+      setItem: () => {
+        setItemCalls += 1;
+        throw new Error("QuotaExceededError");
+      },
+    });
+
+    const fresh = await import("./index");
+    expect(fresh.getThemePref()).toBe("dark");
+    expect(() => fresh.setTheme("light")).not.toThrow();
+    expect(setItemCalls).toBe(1);
+    expect(fresh.getThemePref()).toBe("light");
+    expect(fresh.getResolvedTheme()).toBe("light");
+    expect(document.documentElement.style.colorScheme).toBe("light");
+  });
+});

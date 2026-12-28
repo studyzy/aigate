@@ -4716,16 +4716,19 @@ Deletes the guardrail and its bindings; returns `200 OK` `{"ok": true}`.
 #### GET /admin/guardrails/kinds
 
 ```json
-{"items": [{"name": "keyword", "actions": ["allow", "flag", "mask", "block"],
+{"items": [{"name": "keyword", "actions": ["allow", "flag", "block", "log"],
+            "rule_actions": ["block", "mask", "log", "tokenize"],
             "supports_mask": true,
             "events": ["pre_call", "post_call", "logging_only"],
             "failure_modes": ["fail_closed"], "default_failure_mode": "fail_closed",
             "buffer_ok": false}]}
 ```
 
-One item per registered kind (sorted): supported `actions`, `supports_mask`, supported `events`,
-allowed `failure_modes`, `default_failure_mode` and whether the kind may run with
-`stream_mode=buffer` (`buffer_ok`).
+One item per registered kind (sorted): supported top-level `actions`, rule-level
+`rule_actions`, `supports_mask`, supported `events`, allowed `failure_modes`,
+`default_failure_mode` and whether the kind may run with `stream_mode=buffer` (`buffer_ok`).
+Empty sets are serialized as `[]` (for example `http.actions`), never `null`; `mask` is a
+rule-level action, not a top-level one.
 
 #### GET /admin/guardrails/presets
 

@@ -38,7 +38,7 @@ import { KeywordConfig } from "./kinds/KeywordConfig";
 const KINDS = vi.hoisted<KindCapability[]>(() => [
   {
     name: "keyword",
-    actions: ["allow", "flag", "mask", "block"],
+    actions: ["allow", "flag", "block", "log"],
     rule_actions: ["block", "mask", "log", "tokenize"],
     supports_mask: true,
     events: ["pre_call", "post_call", "logging_only"],
@@ -48,7 +48,7 @@ const KINDS = vi.hoisted<KindCapability[]>(() => [
   },
   {
     name: "llm_judge",
-    actions: ["allow", "flag", "block"],
+    actions: ["block", "log"],
     supports_mask: false,
     events: ["pre_call", "post_call", "logging_only"],
     failure_modes: [],
@@ -57,7 +57,7 @@ const KINDS = vi.hoisted<KindCapability[]>(() => [
   },
   {
     name: "decision_model",
-    actions: ["allow", "flag", "block"],
+    actions: ["block", "log"],
     supports_mask: false,
     events: ["pre_call", "post_call", "logging_only"],
     failure_modes: ["fail_open", "fail_closed"],
@@ -66,7 +66,7 @@ const KINDS = vi.hoisted<KindCapability[]>(() => [
   },
   {
     name: "http",
-    actions: ["allow", "flag", "mask", "block"],
+    actions: [],
     supports_mask: true,
     events: ["pre_call", "post_call", "logging_only"],
     failure_modes: ["fail_open", "fail_closed"],

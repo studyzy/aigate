@@ -19,6 +19,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Summary quota and usage for group admins.** `group_admin` can now view quota and usage on the group, user and project Summary pages for targets inside their department scope (bound groups and descendants); the underlying read-only endpoints enforce the same scope.
 
+### Database migration
+
+- **MySQL: `sql/20261228-daily-usage-group-key.sql`.** Rebuilds
+  `daily_usage_summaries.uk_daily_usage` from the 5-column key to the 6-column key
+  (`date`, `user_id`, `api_key_id`, `provider_model_id`, `service_model_id`, `group_id`)
+  with `DROP INDEX` + `ADD UNIQUE KEY` in one `ALTER TABLE`. Without it, usage after a
+  group move is merged into the first group's row, and applying daily cost deltas fails with
+  `daily summary not found` because the `WHERE` clause carries `group_id`. The old 5-column
+  key guarantees there is at most one row per former key, so no split of existing summary
+  rows by group is required; their `group_id` values are left unchanged (backfill separately
+  from `llm_usage_logs` if historical attribution must change). The script is upgrade-only
+  and non-idempotent (a second run fails with `Can't DROP 'uk_daily_usage'`); fresh installs
+  from `sql/init.sql` already have the 6-column key and must not run it. SQLite picks it up
+  through AutoMigrate.
+
 ## [0.4.0] - 2026-12-27
 
 ### ⚠️ Breaking

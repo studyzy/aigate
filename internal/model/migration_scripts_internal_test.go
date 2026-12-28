@@ -27,21 +27,27 @@ package model
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
 const (
-	costBillingSQLPath  = "../../sql/20261123-cost-billing.sql"
-	autoRoutingSQLPath  = "../../sql/20261124-auto-routing.sql"
-	capabilitiesSQLPath = "../../sql/20261124-model-capabilities.sql"
-	guardrailsSQLPath   = "../../sql/20261214-guardrails.sql"
-	softDeleteSQLPath   = "../../sql/20261218-soft-delete.sql"
+	costBillingSQLPath        = "../../sql/20261123-cost-billing.sql"
+	autoRoutingSQLPath        = "../../sql/20261124-auto-routing.sql"
+	capabilitiesSQLPath       = "../../sql/20261124-model-capabilities.sql"
+	guardrailsSQLPath         = "../../sql/20261214-guardrails.sql"
+	softDeleteSQLPath         = "../../sql/20261218-soft-delete.sql"
+	dailyUsageGroupKeySQLPath = "../../sql/20261228-daily-usage-group-key.sql"
 )
 
-// legacyAIModelTable 是已禁用的旧表名；用拼接写出以免本文件命中
-// TestNoRawSQLLegacyIdentifiers 的源码文本扫描。
-var legacyAIModelTable = "ai_model" + "s"
+// historicalAIModelsTable 是 0.2.x 升级窗口里的模型表名；用拼接写出以免本文件命中
+// TestNoRawSQLLegacyIdentifiers 的源码文本扫描。0.3.0 才改名为 ai_model。
+var historicalAIModelsTable = "ai_model" + "s"
+
+// historicalPositionColumn 是 0.2.x 模型表里的位置列；同样用拼接写出，以免命中
+// TestNoLegacyIdentifiers 的源码文本扫描。
+var historicalPositionColumn = "user_key" + "_required"
 
 // historicalRouterTable 是历史升级脚本里的路由表名；同样用拼接写出，以免命中
 // TestNoLegacyIdentifiers 的源码文本扫描。
@@ -179,14 +185,16 @@ func TestCostBillingMigrationUsesNanoCostColumns(t *testing.T) {
 		"ADD KEY `idx_llm_usage_logs_price_id` (`price_id`)",
 		"UNIQUE KEY `uk_ai_model_prices_effective` (`provider_model_id`, `effective_at`)",
 		"UNIQUE KEY `uk_ai_model_price_rates_combo` (`price_id`, `component`, `period`, `context_min_tokens`)",
-		"ALTER TABLE `ai_model`",
+		"ALTER TABLE `" + historicalAIModelsTable + "`",
+		"ADD COLUMN `currency`             VARCHAR(3) NOT NULL DEFAULT '' AFTER `" + historicalPositionColumn + "`",
 	} {
 		if !strings.Contains(raw, stmt) {
 			t.Errorf("%s 缺少 %q", costBillingSQLPath, stmt)
 		}
 	}
-	if strings.Contains(raw, "ALTER TABLE `"+legacyAIModelTable+"`") {
-		t.Errorf("%s 仍 ALTER 已废弃的旧表", costBillingSQLPath)
+	// 0.2.x 窗口首步 ALTER 的历史表名与位置列：tpm_limit 是 0.3.0 才出现的列。
+	if strings.Contains(raw, "ALTER TABLE `ai_model`") || strings.Contains(raw, "AFTER `tpm_limit`") {
+		t.Errorf("%s 误用了 0.3.0 的模型表名/位置列，会中断 0.1.0→0.2.0 升级链", costBillingSQLPath)
 	}
 
 	// 高流量明细表加列不得带 AFTER 位置子句（可用 INSTANT 在线加列）。
@@ -232,21 +240,26 @@ func TestAutoRoutingMigrationGuardAvoidsError1093(t *testing.T) {
 	}
 }
 
-// TestCapabilitiesMigrationUsesAIModelTable 钉住模型能力列的 ALTER 目标是 ai_model，
-// 旧表名在任何当前 MySQL schema 上都不存在。
-func TestCapabilitiesMigrationUsesAIModelTable(t *testing.T) {
+// TestCapabilitiesMigrationUsesHistoricalAIModelsTable 钉住 0.2.x 升级窗口的模型能力列：
+// 该脚本诞生时模型表就是 historicalAIModelsTable（0.3.0 才改名 ai_model），紧随的
+// 20261130-model-compat-options.sql 也仍用同一历史表名；改成当前表名会让按序升级第 3 步
+// 以 "Table 'ai_model' doesn't exist" 中断。
+func TestCapabilitiesMigrationUsesHistoricalAIModelsTable(t *testing.T) {
 	raw := readMigrationSQL(t, capabilitiesSQLPath)
 
-	if !strings.Contains(raw, "ALTER TABLE `ai_model`") {
-		t.Errorf("%s 缺少 ALTER TABLE `ai_model`", capabilitiesSQLPath)
+	if !strings.Contains(raw, "ALTER TABLE `"+historicalAIModelsTable+"`") {
+		t.Errorf("%s 缺少 0.2.x 历史模型表的 ALTER", capabilitiesSQLPath)
 	}
-	if strings.Contains(raw, "ALTER TABLE `"+legacyAIModelTable+"`") {
-		t.Errorf("%s 仍 ALTER 已废弃的旧表", capabilitiesSQLPath)
+	if strings.Contains(raw, "ALTER TABLE `ai_model`") {
+		t.Errorf("%s 误用了 0.3.0 的模型表名，会中断 0.1.0→0.2.0 升级链", capabilitiesSQLPath)
 	}
 	for _, col := range []string{"context_window", "max_output_tokens", "supports_image", "effort_levels"} {
 		if !strings.Contains(raw, "ADD COLUMN `"+col+"`") {
 			t.Errorf("%s 缺少能力列 %q", capabilitiesSQLPath, col)
 		}
+	}
+	if !strings.Contains(raw, "AFTER `use_upstream_cost`") {
+		t.Errorf("%s 缺少历史位置列 `use_upstream_cost`（由上一个脚本加出）", capabilitiesSQLPath)
 	}
 }
 
@@ -290,5 +303,44 @@ func TestGuardrailsHistoricalMigrationDefersSoftDelete(t *testing.T) {
 		if !strings.Contains(soft, stmt) {
 			t.Errorf("%s 缺少 %q（软删除列与唯一键应由 0.3.0 脚本负责）", softDeleteSQLPath, stmt)
 		}
+	}
+}
+
+// TestDailyUsageGroupKeyMigration 钉住 0.4.0 的 6 列唯一键升级脚本：
+// DROP + ADD 必须在同一条 ALTER TABLE 内、列集合与 init.sql 完全一致，
+// 并沿用其它增量脚本「升级专用、不可重复执行」的幂等口径。
+func TestDailyUsageGroupKeyMigration(t *testing.T) {
+	raw := readMigrationSQL(t, dailyUsageGroupKeySQLPath)
+	blocks := migrationAlterBlocks(raw, "daily_usage_summaries")
+	if len(blocks) != 1 {
+		t.Fatalf("%s 的 daily_usage_summaries ALTER 语句块 = %d, want 1", dailyUsageGroupKeySQLPath, len(blocks))
+	}
+	block := blocks[0]
+	if !strings.Contains(block, "DROP INDEX `uk_daily_usage`") {
+		t.Errorf("%s 缺少 DROP INDEX `uk_daily_usage`", dailyUsageGroupKeySQLPath)
+	}
+	if strings.Contains(raw, "CREATE TABLE") || strings.Contains(raw, "ADD COLUMN") || strings.Contains(raw, "UPDATE `") {
+		t.Errorf("%s 不应含建表/加列/数据回填语句", dailyUsageGroupKeySQLPath)
+	}
+	if !strings.Contains(raw, "不可重复执行") {
+		t.Errorf("%s 缺少「升级专用、不可重复执行」的幂等口径说明", dailyUsageGroupKeySQLPath)
+	}
+
+	re := regexp.MustCompile("ADD UNIQUE KEY `uk_daily_usage` \\(([^)]+)\\)")
+	m := re.FindStringSubmatch(block)
+	if m == nil {
+		t.Fatalf("%s 缺少 ADD UNIQUE KEY `uk_daily_usage`", dailyUsageGroupKeySQLPath)
+	}
+	got := map[string]bool{}
+	for _, col := range strings.Split(m[1], ",") {
+		got[strings.Trim(strings.TrimSpace(col), "`")] = true
+	}
+	tables := migrationCreateTables(t, readMigrationSQL(t, initSQLPath))
+	want := tables["daily_usage_summaries"].uniqueKeys["uk_daily_usage"]
+	if want["group_id"] != true || len(want) != 6 {
+		t.Fatalf("sql/init.sql 的 uk_daily_usage = %v, want 6 列且含 group_id（比对基准失效）", want)
+	}
+	if !sameCols(got, want) {
+		t.Errorf("%s 的 uk_daily_usage = %v, want 与 init.sql 一致 %v", dailyUsageGroupKeySQLPath, got, want)
 	}
 }
