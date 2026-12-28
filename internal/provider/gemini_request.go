@@ -167,9 +167,11 @@ func buildGeminiMessages(oai *oaiChatRequest, gr map[string]any) error {
 			seenNonSystem = true
 			flushTools()
 			if m.Role == "assistant" {
-				before := len(contents)
-				appendTurn("model", geminiAssistantParts(m, callNames))
-				if len(contents) > before {
+				parts := geminiAssistantParts(m, callNames)
+				appendTurn("model", parts)
+				// appendTurn 可能把本轮并入已有的 model 轮；无论新建还是合并，
+				// 调用都落在 len(contents)-1，必须照此登记，否则后续 tool 结果定位不到轮次。
+				if len(parts) > 0 {
 					for _, tc := range m.ToolCalls {
 						callTurns[stripGeminiCallID(tc.ID)] = len(contents) - 1
 					}

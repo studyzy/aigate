@@ -323,6 +323,34 @@ func TestFilterResponsesToolsAndHistory(t *testing.T) {
 	}`)
 }
 
+// 启用中的 MCP 服务器返回的 mcp_call.output 也必须剥掉被停用的技能内容。
+func TestFilterResponsesStripsSkillContentFromMCPCallOutput(t *testing.T) {
+	body := map[string]any{
+		"input": []any{
+			map[string]any{"type": "mcp_call", "server_label": "enabled", "call_id": "m1",
+				"output": "before <skill_content name=\"alpha\">secret</skill_content> after"},
+			map[string]any{"type": "mcp_call", "server_label": "enabled", "call_id": "m2",
+				"output": "<skill_content name=\"alpha\">secret</skill_content>"},
+			map[string]any{"type": "mcp_call", "server_label": "enabled", "call_id": "m3",
+				"output": "clean output"},
+			map[string]any{"type": "mcp_call", "server_label": "disabled", "call_id": "m4",
+				"output": "clean output"},
+		},
+	}
+	cfg := agentcontext.Config{
+		MCP:    &agentcontext.MCPConfig{DisabledServers: []string{"disabled"}},
+		Skills: &agentcontext.SkillsConfig{Disabled: []string{"alpha"}},
+	}
+	if !agentcontext.RewriteRequest(agentcontext.RouteResponses, body, cfg) {
+		t.Fatal("RewriteRequest = false, want true")
+	}
+	assertJSONEqual(t, body, `{
+		"input": [
+			{"type": "mcp_call", "server_label": "enabled", "call_id": "m3", "output": "clean output"}
+		]
+	}`)
+}
+
 func TestFilterResponsesClearsEmptyMessageAndInput(t *testing.T) {
 	body := map[string]any{
 		"instructions": "<skill_content name=\"alpha\">secret</skill_content>",

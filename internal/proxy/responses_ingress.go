@@ -72,6 +72,9 @@ const (
 
 	// responsesRoute 是 Responses 入口的护栏路由标识（设计 §5.3）。
 	responsesRoute = "responses"
+	// responsesKeyMaxTokensCapField 是密钥级输出上限的网关内部标记：
+	// messages 路线抬高 max_tokens 满足思考预算时要按它收敛，转发前一律剥离。
+	responsesKeyMaxTokensCapField = "_aigate_key_max_tokens_cap"
 )
 
 // Responses 入口专用错误文案（恒英文）。
@@ -128,6 +131,11 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 		writeResponsesError(w, http.StatusBadRequest, msgInvalidJSON)
 		return
 	}
+	// 协议隔离：Responses 请求体没有 chat 的 messages 字段，夹带的 messages 只是不可信的未知字段。
+	// 下游 prepareResponsesTokens / enforceMaxTokens 靠「有无 messages」判定协议形态，
+	// 保留它会让密钥上限被整段跳过（max_output_tokens 原样发给上游），直通路径还会把它转发。
+	// 解析后立刻剥离，形态判定只反映真实协议；回显与记账都不读这个字段。
+	delete(reqBody, "messages")
 	requestedModel := extractRequestedModel(reqBody)
 	isStream, _ := reqBody["stream"].(bool)
 
@@ -631,6 +639,9 @@ func prepareResponsesTokens(key *model.APIKey, reqBody map[string]any) {
 	if key == nil || key.MaxTokens <= 0 {
 		return
 	}
+	// 记录本轮生效的密钥级上限（不进任何上游请求体）：messages 路线的思考预算
+	// 会抬高 max_tokens，必须知道这个天花板才不会绕过密钥策略。
+	reqBody[responsesKeyMaxTokensCapField] = float64(key.MaxTokens)
 	enforceResponsesMaxTokens(reqBody, key.MaxTokens)
 }
 
@@ -1106,7 +1117,7 @@ func (h *Handler) forwardResponsesPassthrough(
 	for !sink.finished() {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
-			if _, writeErr := sink.Write(buf[:n]); writeErr != nil {
+			if _, writeErr := passthroughStreamWrite(sink, buf[:n]); writeErr != nil {
 				copyErr = writeErr
 			}
 		}
@@ -1123,7 +1134,28 @@ func (h *Handler) forwardResponsesPassthrough(
 			break
 		}
 	}
-	outcome = attemptHealthOutcome(resp.StatusCode, copyErr, copyErr == nil, ctx)
+	// 终态已经写出（sink.finished）时，同一批尾部帧的写错误属于收尾阶段：
+	// 与转换路径的 UpstreamCompleted 分支同口径，本轮是完整成功（200 记账 + 落库），
+	// 不能改成 502 或丢掉终态快照。
+	if !sink.finished() {
+		failErr := copyErr
+		if failErr == nil {
+			failErr = errors.New("upstream stream ended before a terminal event")
+		}
+		outcome = attemptHealthOutcome(http.StatusBadGateway, failErr, false, ctx)
+		slog.Warn("responses passthrough stream ended without a terminal event",
+			"error", failErr, "model", resolved.ModelID)
+		failResponsesPassthroughStream(w, sink, failErr)
+		h.logUsageDeferred(ctx, w, key, resolved, sink.usage, http.StatusBadGateway, start)
+		return attemptOutcome{committed: true}
+	}
+	if copyErr != nil {
+		// 终态已完整送达：后续读/写错误不归咎上游健康度，也不改写本轮成功记账。
+		outcome = routemetrics.OutcomeSuccess
+		slog.Debug("upstream stream ended after terminal event", "error", copyErr, "model", resolved.ModelID)
+	} else {
+		outcome = attemptHealthOutcome(resp.StatusCode, nil, true, ctx)
+	}
 	sink.close()
 	// takeTerminal 是「消费即清」：取走终态快照后 stream 不再持有引用。
 	if terminal := sink.takeTerminal(); terminal != nil {
@@ -1136,6 +1168,29 @@ func (h *Handler) forwardResponsesPassthrough(
 	}
 	h.logUsageDeferred(ctx, w, key, resolved, sink.usage, resp.StatusCode, start)
 	return attemptOutcome{committed: true}
+}
+
+// passthroughStreamWrite 是直通 SSE 写出器的写入间接引用（测试缝）：黑盒用例靠它在
+// 「终态已写出之后」注入尾部帧的写错误；生产路径恒走 s.Write。
+var passthroughStreamWrite = func(s *responsesPassthroughStream, p []byte) (int, error) {
+	return s.Write(p)
+}
+
+// failResponsesPassthroughStream 在直通流未拿到终态时按统一口径收尾：
+// 先丢弃护栏 sink 已缓冲的半截 SSE，再补唯一失败终态，最后才把护栏 sink 的
+// 记账状态码改成 502。
+//
+// 顺序不可颠倒：buffer 模式下 Abort 会复位 statusCode/wroteHeader，sink.fail 的
+// 首次写出会经 ensureHeader(statusOr()) 下发头部。若在写终态之前就置 502，
+// 客户端会拿到「HTTP 502 + response.failed」而非正常的 SSE 流（200 + 失败终态）。
+func failResponsesPassthroughStream(w http.ResponseWriter, sink *responsesPassthroughStream, err error) {
+	abortGuardrailSink(w, err)
+	sink.fail(msgUpstreamStreamReadError)
+	// 头部已在 sink.fail 写出终态时下发；此后改 statusCode 只影响 Commit 时
+	// 推迟记账的最终状态码，不改客户端状态码。
+	if gs, ok := w.(*guardrailSink); ok {
+		gs.statusCode = http.StatusBadGateway
+	}
 }
 
 // openResponsesPassthrough 发起直通请求；向客户端写出任何字节之前，按 compat.max_retries
@@ -1207,6 +1262,13 @@ func buildResponsesPassthroughBody(reqBody map[string]any, upstreamModelID strin
 	// 都不允许 chat 的输出预算字段污染 Responses 顶层请求体。
 	delete(out, "max_tokens")
 	delete(out, "max_completion_tokens")
+	// 网关自有控制字段已在 prepareResponsesState 消费（历史拼接、会话取父行、后台分派），
+	// 原始值留在 reqBody 里仅供回显 metadata；网关强制 store:false 且已拼好历史，
+	// 再转发它们会让上游重复应用历史 / 拒绝网关生成的 id / 自行改成异步执行。
+	delete(out, "previous_response_id")
+	delete(out, "conversation")
+	delete(out, "background")
+	delete(out, responsesKeyMaxTokensCapField)
 	out["model"] = upstreamModelID
 	// 安全红线：恒关闭上游存储，忽略入站 store。
 	out["store"] = false
@@ -1375,6 +1437,29 @@ func (s *responsesPassthroughStream) close() {
 	s.pending = nil
 	_ = s.writeFrame(string(frame))
 	s.flusher.Flush()
+}
+
+// fail 在读取循环异常结束时补出唯一的 response.failed 终态，让客户端状态机能收尾。
+//
+// 与 close 的区别：中断时**不**重试/回写 pending 里的半截帧，也不登记 terminal 快照
+// （网关合成的失败终态不是上游结果，不能落库）；错误细节只进服务端日志，不回显内部信息。
+func (s *responsesPassthroughStream) fail(reason string) {
+	if s.done {
+		return
+	}
+	s.pending = nil
+	resp := buildResponsesResponse(s.meta, respStatusFailed, []any{}, nil)
+	resp["error"] = map[string]any{"message": reason, "type": "upstream_error"}
+	ev := map[string]any{"type": "response.failed", "response": resp}
+	normalizeResponsesEvent(ev, s.seq, s.meta)
+	s.seq++
+	out, err := json.Marshal(ev)
+	if err != nil {
+		slog.Error("responses passthrough: failed to encode synthesized failure terminal", "error", err)
+	} else if _, err := s.rawWrite("event: response.failed\ndata: " + string(out) + "\n\n"); err != nil {
+		slog.Warn("responses passthrough: failed to write synthesized failure terminal", "error", err)
+	}
+	s.done = true
 }
 
 // rawWrite 把一段 SSE 原始字节原样写出。

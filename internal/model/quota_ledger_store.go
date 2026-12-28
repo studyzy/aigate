@@ -29,6 +29,10 @@ import (
 // 所有涉及多桶的加锁都按 (scope, scope_id, unit, window_start, window_end) 升序读取，
 // 保证并发准入按全局统一顺序加锁（MySQL 行锁不下相互死锁，SQLite 忽略锁子句）。
 
+// quotaPruneBatchSize 是单批清理的终态预占 ID 上限：两条 IN 删除各最多带这么多个变量，
+// 远低于 SQLite 999 / MySQL 单包限制；单批 FOR UPDATE 的锁集合同样有界。
+const quotaPruneBatchSize = 500
+
 // normalizeQuotaBucketKeys 对桶键去重并按 (scope, scope_id, unit, window_start, window_end) 升序排序。
 func normalizeQuotaBucketKeys(keys []QuotaBucketKey) []QuotaBucketKey {
 	if len(keys) == 0 {
@@ -245,6 +249,8 @@ func (s *Store) ExpireQuotaReservations(ctx context.Context, now time.Time) (int
 // PruneQuotaLedger 清理保留期外的配额账本数据：
 // 删除 window_end>0 且 window_end < bucketBefore（Unix 秒）的封闭窗口桶（开区间桶 window_end=0 保留）；
 // 删除 updated_at < reservationBefore 的终态（settled/released/expired）预占及其全部明细。
+// 终态预占按 quotaPruneBatchSize 分批，每批一个事务：既不拼无界 IN 变量列表，
+// 也不让一条当前读锁住整周终态预占。
 func (s *Store) PruneQuotaLedger(ctx context.Context, bucketBefore, reservationBefore time.Time) error {
 	if err := s.db.WithContext(ctx).
 		Where("window_end > 0 AND window_end < ?", bucketBefore.Unix()).
@@ -253,22 +259,37 @@ func (s *Store) PruneQuotaLedger(ctx context.Context, bucketBefore, reservationB
 	}
 	terminal := []string{QuotaReservationSettled, QuotaReservationReleased, QuotaReservationExpired}
 	before := reservationBefore.UTC()
-	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 先删明细再删主表：子查询按终态条件定位，避免主表删后遗留孤儿明细。
-		sub := tx.Model(&QuotaReservation{}).Select("id").
-			Where("status IN ? AND updated_at < ?", terminal, before)
-		if err := tx.Where("reservation_id IN (?)", sub).Delete(&QuotaReservationItem{}).Error; err != nil {
-			return fmt.Errorf("prune quota reservation items: %w", err)
+	for {
+		batchDone := false
+		if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			// 当前读带 LIMIT，只锁本批主表行（MySQL 为 SELECT ... FOR UPDATE）：
+			// 明细与主表按同一批 ID 删除，避免两步各自重新求值让并发的迟来结算把主表
+			// 改成近期 updated_at 后留下「明细已删、主表仍存活」的不一致状态。
+			var ids []uint
+			if err := currentRead(tx.Model(&QuotaReservation{}).
+				Where("status IN ? AND updated_at < ?", terminal, before).
+				Order("id ASC").Limit(quotaPruneBatchSize)).
+				Pluck("id", &ids).Error; err != nil {
+				return fmt.Errorf("collect quota reservations to prune: %w", err)
+			}
+			if len(ids) == 0 {
+				return nil
+			}
+			batchDone = true
+			if err := tx.Where("reservation_id IN ?", ids).Delete(&QuotaReservationItem{}).Error; err != nil {
+				return fmt.Errorf("prune quota reservation items: %w", err)
+			}
+			if err := tx.Where("id IN ?", ids).Delete(&QuotaReservation{}).Error; err != nil {
+				return fmt.Errorf("prune quota reservations: %w", err)
+			}
+			return nil
+		}); err != nil {
+			return fmt.Errorf("prune quota ledger: %w", err)
 		}
-		if err := tx.Where("status IN ? AND updated_at < ?", terminal, before).
-			Delete(&QuotaReservation{}).Error; err != nil {
-			return fmt.Errorf("prune quota reservations: %w", err)
+		if !batchDone {
+			return nil
 		}
-		return nil
-	}); err != nil {
-		return fmt.Errorf("prune quota ledger: %w", err)
 	}
-	return nil
 }
 
 // SumProviderModelTokensInWindow 统计某上游模型在 [from, to) 窗口中计入配额的 token 总量

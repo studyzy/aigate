@@ -314,17 +314,21 @@ func (s *Store) ServiceModelProtocols(ctx context.Context, serviceModelIDs []uin
 	}
 	memo := make(map[uint][]string)
 	visiting := make(map[uint]bool)
-	var collect func(uint) []string
-	collect = func(id uint) []string {
+	// collect 的第二个返回值报告子树是否完整：命中环上 in-progress 节点时该子树
+	// 结果不完整，不能进 memo，否则后续根节点会复用到「少算协议」的缓存值，
+	// 使结果依赖 serviceModelIDs 的顺序。
+	var collect func(uint) ([]string, bool)
+	collect = func(id uint) ([]string, bool) {
 		if cached, ok := memo[id]; ok {
-			return cached
+			return cached, true
 		}
 		if visiting[id] {
-			return nil
+			return nil, false
 		}
 		visiting[id] = true
 		seen := make(map[string]bool)
 		var result []string
+		complete := true
 		add := func(protocols []string) {
 			for _, p := range protocols {
 				if p == "" || seen[p] {
@@ -339,15 +343,21 @@ func (s *Store) ServiceModelProtocols(ctx context.Context, serviceModelIDs []uin
 			case AIModelKindUp:
 				add(r.ProtocolType)
 			case AIModelKindDown:
-				add(collect(r.UpstreamID))
+				sub, ok := collect(r.UpstreamID)
+				if !ok {
+					complete = false
+				}
+				add(sub)
 			}
 		}
 		delete(visiting, id)
-		memo[id] = result
-		return result
+		if complete {
+			memo[id] = result
+		}
+		return result, complete
 	}
 	for _, id := range serviceModelIDs {
-		if protocols := collect(id); len(protocols) > 0 {
+		if protocols, _ := collect(id); len(protocols) > 0 {
 			out[id] = protocols
 		}
 	}

@@ -15,6 +15,7 @@ package provider
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -166,11 +167,18 @@ func (p *OpenAIProvider) postChatCompletion(
 	if err != nil {
 		return nil, err
 	}
-	return doUpstream(httpReq, 5*time.Minute)
+	return doUpstream(httpReq, upstreamClientTimeout(stream))
 }
 
 // buildOpenAIRequest 深拷贝入站请求体并注入模型名；stream=true 时追加流式与用量字段。
 func buildOpenAIRequest(model string, reqBody []byte, stream bool) ([]byte, error) {
+	// json.Unmarshal("null") 会留下 nil map，随后的 req["model"] 赋值直接 panic；
+	// 与 embeddings/images/rerank 的构造器一致，先确认顶层是 JSON 对象。
+	dec := json.NewDecoder(bytes.NewReader(reqBody))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return nil, richErrorf(errors.New("chat request body must be a JSON object"), "failed to decode request body")
+	}
 	var req map[string]interface{}
 	if err := json.Unmarshal(reqBody, &req); err != nil {
 		return nil, richErrorf(err, "failed to decode request body")

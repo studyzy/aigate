@@ -194,11 +194,11 @@ vi.mock("@/lib/api", () => ({
   }),
 }));
 
-function renderPage(role: "admin" | "group_admin" = "admin") {
+function renderPage(role: "admin" | "group_admin" | null = "admin") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MeContext.Provider value={{ ...ADMIN_ME, role }}>
+      <MeContext.Provider value={role ? { ...ADMIN_ME, role } : null}>
         <ToastProvider>
           <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
             <GroupsPage />
@@ -415,6 +415,67 @@ describe("GroupsPage", () => {
     await waitFor(() => expect(groupCall("PUT")).toBeTruthy());
     const body = JSON.parse(String(groupCall("PUT")?.[1]?.body));
     expect(body).toMatchObject({ cost_spike_multiplier: null, cost_spike_min_amount: null });
+  });
+
+  it("blocks saving invalid or out-of-range cost overrides with a visible field error", async () => {
+    state.groups = groups.map((g) =>
+      g.id === 2 ? { ...g, cost_spike_multiplier: 4, cost_spike_min_amount: 25 } : g,
+    );
+    renderPage();
+    await screen.findByText("platform");
+    fireEvent.click(within(rowOf("platform")).getByRole("button", { name: "Expand" }));
+    await screen.findByText("team-a");
+    fireEvent.click(within(rowOf("team-a")).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit group" });
+    const multiplier = within(drawer).getByTestId("group-cost-spike-multiplier");
+    const minAmount = within(drawer).getByTestId("group-cost-spike-min-amount");
+
+    fireEvent.change(multiplier, { target: { value: "0.5" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    expect((await within(drawer).findByTestId("group-cost-override-error")).textContent).toContain(
+      "Spike multiplier override",
+    );
+    expect(groupCall("PUT")).toBeUndefined();
+
+    fireEvent.change(multiplier, { target: { value: "1001" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    expect(within(drawer).getByTestId("group-cost-override-error").textContent).toContain(
+      "Spike multiplier override",
+    );
+    expect(groupCall("PUT")).toBeUndefined();
+
+    fireEvent.change(multiplier, { target: { value: "2" } });
+    fireEvent.change(minAmount, { target: { value: "0.5" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    expect(within(drawer).getByTestId("group-cost-override-error").textContent).toContain(
+      "Minimum spike amount override",
+    );
+    expect(groupCall("PUT")).toBeUndefined();
+
+    fireEvent.change(minAmount, { target: { value: "-1" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    expect(within(drawer).getByTestId("group-cost-override-error").textContent).toContain(
+      "Minimum spike amount override",
+    );
+    expect(groupCall("PUT")).toBeUndefined();
+
+    fireEvent.change(minAmount, { target: { value: "0" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(groupCall("PUT")).toBeTruthy());
+    expect(within(drawer).queryByTestId("group-cost-override-error")).toBeNull();
+    const body = JSON.parse(String(groupCall("PUT")?.[1]?.body));
+    expect(body).toMatchObject({ cost_spike_multiplier: 2, cost_spike_min_amount: 0 });
+  });
+
+  it("denies cost override editing while the role is unresolved", async () => {
+    renderPage(null);
+    await screen.findByText("platform");
+    fireEvent.click(within(rowOf("platform")).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit group" });
+
+    expect(within(drawer).queryByTestId("group-cost-spike-multiplier")).toBeNull();
+    expect(within(drawer).queryByTestId("group-cost-spike-min-amount")).toBeNull();
+    expect(vi.mocked(api).mock.calls.some(([path]) => path === "/admin/settings")).toBe(false);
   });
 
   it("creates a group with the new fields", async () => {

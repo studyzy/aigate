@@ -56,7 +56,9 @@ MYSQL_IMAGE="${AIGATE_E2E_MYSQL_IMAGE:-mysql:8.0}"
 MYSQL_CONTAINER="${AIGATE_E2E_MYSQL_CONTAINER:-aigate-e2e-mysql}"
 # 为 1 时假定容器已在运行（CI services 场景），不自行 docker run，退出时也不 docker rm。
 USE_EXISTING_MYSQL="${AIGATE_E2E_MYSQL_USE_EXISTING:-0}"
-# 容器 root 密码：不用空密码/弱密码。可用 AIGATE_E2E_MYSQL_PASSWORD 覆盖，避免明文出现在 ps 输出里。
+# 容器 root 密码：不用空密码/弱密码。可用 AIGATE_E2E_MYSQL_PASSWORD 覆盖。
+# 注入 docker 时只经进程环境（前缀赋值 + -e MYSQL_ROOT_PASSWORD），不带 =值，
+# 因此覆盖值与默认值都不会出现在 docker 进程的 argv / ps 输出里。
 MYSQL_PASSWORD="${AIGATE_E2E_MYSQL_PASSWORD:-AIGate-e2e}"
 SQLITE_DSN="${AIGATE_E2E_SQLITE_DSN:-${REPO_ROOT}/.e2e/aigate_e2e.db}"
 
@@ -164,8 +166,9 @@ if [[ "${DB_TYPE}" == "mysql" ]]; then
     fi
 
     log "Starting MySQL container ${MYSQL_CONTAINER} (${MYSQL_IMAGE}) on ${MYSQL_HOST}:${MYSQL_PORT} ..."
-    docker run -d --name "${MYSQL_CONTAINER}" \
-      -e MYSQL_ROOT_PASSWORD="${MYSQL_PASSWORD}" \
+    # 命令前缀的环境赋值只进入 docker CLI 自己的环境，不构成 argv；-e 不带值即转发该变量。
+    MYSQL_ROOT_PASSWORD="${MYSQL_PASSWORD}" docker run -d --name "${MYSQL_CONTAINER}" \
+      -e MYSQL_ROOT_PASSWORD \
       -p "${MYSQL_PORT}:3306" \
       "${MYSQL_IMAGE}" >/dev/null
     container_started=1
@@ -174,12 +177,17 @@ if [[ "${DB_TYPE}" == "mysql" ]]; then
   # 客户端选择：宿主机有 mysql 客户端就直连 TCP；没有就退回 `docker exec` 进容器执行
   # 镜像自带的客户端。两条路径都不要求宿主机安装 MySQL 工具，CI 与本地行为一致。
   #
-  # 密码一律经环境变量 MYSQL_PWD 注入客户端进程，不落在命令行参数里。
+  # 密码一律经环境变量 MYSQL_PWD 注入客户端进程，不落在命令行参数里；
+  # docker exec 只传 -e MYSQL_PWD（不写 =值），由 docker CLI 进程的环境带进去。
   # 显式走 -h 而不是默认 unix socket：入口脚本重启 mysqld 的瞬间，上一代的 socket 文件
   # 可能仍在而新进程尚未监听，只测 socket 会假性通过，随后建库就报 2002。
   if command -v mysql >/dev/null 2>&1; then
     log "Using the host mysql client over TCP ${MYSQL_HOST}:${MYSQL_PORT}."
     mysql_exec() {
+      MYSQL_PWD="${MYSQL_PASSWORD}" mysql \
+        -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u"${MYSQL_USER}" "$@"
+    }
+    mysql_root_exec() {
       MYSQL_PWD="${MYSQL_PASSWORD}" mysql \
         -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -uroot "$@"
     }
@@ -203,8 +211,41 @@ if [[ "${DB_TYPE}" == "mysql" ]]; then
     fi
     # 容器内部一律连 127.0.0.1:3306（容器自己的 mysqld），与宿主机端口映射无关。
     mysql_exec() {
-      docker exec -i -e "MYSQL_PWD=${MYSQL_PASSWORD}" "${CLIENT_CONTAINER}" \
+      MYSQL_PWD="${MYSQL_PASSWORD}" docker exec -i -e MYSQL_PWD "${CLIENT_CONTAINER}" \
+        mysql -h 127.0.0.1 -u"${MYSQL_USER}" "$@"
+    }
+    mysql_root_exec() {
+      MYSQL_PWD="${MYSQL_PASSWORD}" docker exec -i -e MYSQL_PWD "${CLIENT_CONTAINER}" \
         mysql -h 127.0.0.1 -uroot "$@"
+    }
+  fi
+
+  # 自起容器的 entrypoint 只创建 root。MYSQL_USER 覆盖时先经 root 建同名账号并授权，
+  # 让就绪探测、建库导入与导出给网关的 DSN 使用同一个身份。
+  if [[ "${USE_EXISTING_MYSQL}" != "1" && "${MYSQL_USER}" != "root" ]]; then
+    if [[ "${MYSQL_USER}" =~ [^a-zA-Z0-9_] || "${MYSQL_PASSWORD}" == *"'"* || "${MYSQL_PASSWORD}" == *"\\"* ]]; then
+      log "MYSQL_USER must be alphanumeric/underscore and MYSQL_PASSWORD must not contain quotes or backslashes."
+      exit 1
+    fi
+    log "Creating MySQL user ${MYSQL_USER} in ${MYSQL_CONTAINER} ..."
+    deadline=$((SECONDS + 180))
+    until mysql_root_exec -e 'SELECT 1' >/dev/null 2>&1; do
+      if ((SECONDS >= deadline)); then
+        log "MySQL root did not become ready in time for user creation on ${MYSQL_HOST}:${MYSQL_PORT}."
+        docker logs --tail 50 "${MYSQL_CONTAINER}" || true
+        exit 1
+      fi
+      sleep 2
+    done
+    # SQL 经 stdin 送入客户端（两条 helper 都保留标准输入）：口令只存在于脚本变量与
+    # 管道里，绝不进入 mysql / docker 进程的 argv 或 ps 输出。引号/反斜杠校验仍在上方。
+    {
+      printf "CREATE USER IF NOT EXISTS '%s'@'%%' IDENTIFIED BY '%s';\n" "${MYSQL_USER}" "${MYSQL_PASSWORD}"
+      printf "GRANT ALL PRIVILEGES ON *.* TO '%s'@'%%' WITH GRANT OPTION;\n" "${MYSQL_USER}"
+      printf 'FLUSH PRIVILEGES;\n'
+    } | mysql_root_exec || {
+      log "Creating MySQL user ${MYSQL_USER} failed."
+      exit 1
     }
   fi
 
@@ -276,7 +317,12 @@ export AIGATE_E2E_BIN="${AIGATE_BIN}"
 export AIGATE_E2E_CLI_BIN="${CLI_BIN}"
 export AIGATE_E2E_DB_TYPE="${DB_TYPE}"
 # 上游 mock 由用例内的 httptest 自行拉起与关闭，无需脚本管理额外进程。
-log "AIGATE_E2E_DB_TYPE=${AIGATE_E2E_DB_TYPE} AIGATE_E2E_DSN=${AIGATE_E2E_DSN%%@*}@... (user only, password masked)"
+if [[ "${DB_TYPE}" == "mysql" ]]; then
+  # 只打印用户名：MySQL DSN 的 user:password@ 部分绝不能进 CI 日志。
+  log "AIGATE_E2E_DB_TYPE=${AIGATE_E2E_DB_TYPE} AIGATE_E2E_DSN=${MYSQL_USER}@... (user only, password masked)"
+else
+  log "AIGATE_E2E_DB_TYPE=${AIGATE_E2E_DB_TYPE} AIGATE_E2E_DSN=${AIGATE_E2E_DSN}"
+fi
 
 log "Running e2e round 1/2 (all cases except ${ISOLATED_CASE}) ..."
 go test -tags e2e -count=1 -v ./test/e2e/ -skip "${ISOLATED_CASE}"

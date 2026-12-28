@@ -67,6 +67,7 @@ function renderPage() {
       </ToastProvider>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 describe("SettingsPage", () => {
@@ -346,5 +347,23 @@ describe("SettingsPage", () => {
       "/admin/settings",
       expect.objectContaining({ method: "PUT" }),
     );
+  });
+
+  it("keeps unsaved edits when the settings query refetches a fresh object", async () => {
+    const client = renderPage();
+    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
+    fireEvent.change(currency, { target: { value: "USD" } });
+    expect(currency.value).toBe("USD");
+
+    // 模拟窗口聚焦/保存失效后的后台重取：query.data 换成新对象，不能覆盖未保存编辑。
+    client.setQueryData(["settings"], { ...storedSettings, platform_currency: "CNY" });
+    await waitFor(() => {
+      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("USD");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("CNY");
+    });
   });
 });

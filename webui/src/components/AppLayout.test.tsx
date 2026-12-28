@@ -12,6 +12,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLang, translate } from "@/i18n";
+import { AuthContext, type AuthUser } from "@/lib/auth";
 import { clearToken, setToken } from "@/lib/session";
 
 import { AppLayout } from "./AppLayout";
@@ -64,11 +65,15 @@ function mockFetch(role = "admin", unreadCount = 0) {
   });
 }
 
-function renderLayout() {
+function renderLayout(role: AuthUser["role"] | null = "admin") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const auth: AuthUser | null = role
+    ? { id: 1, username: "tester", email: "", role, group_id: 0, group_name: "" }
+    : null;
   return {
     ...render(
       <QueryClientProvider client={client}>
+        <AuthContext.Provider value={auth}>
         <MemoryRouter
           initialEntries={["/"]}
           future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
@@ -80,6 +85,7 @@ function renderLayout() {
             </Route>
           </Routes>
         </MemoryRouter>
+      </AuthContext.Provider>
       </QueryClientProvider>,
     ),
     client,
@@ -181,16 +187,27 @@ describe("AppLayout", () => {
     expect(await screen.findByText("notifications page")).toBeTruthy();
   });
 
-  it("clears cached queries on sign out", async () => {
+  it("clears cached account data when signing out", async () => {
     setLang("en");
     setToken("test-token");
-    vi.stubGlobal("fetch", mockFetch());
+    vi.stubGlobal("fetch", mockFetch("admin", 5));
 
     const { client } = renderLayout();
-    client.setQueryData(["key", 7], { name: "stale-admin-key" });
+    await waitFor(() => expect(client.getQueryData(["notifications-unread"])).toBeTruthy());
+    client.setQueryData(["gateway-features"], { requestLogs: true });
+    expect(client.getQueryCache().getAll().length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole("button", { name: translate("en", "nav.logout") }));
 
-    await waitFor(() => expect(client.getQueryData(["key", 7])).toBeUndefined());
+    await waitFor(() => expect(client.getQueryCache().getAll()).toHaveLength(0));
+  });
+
+  it("renders no admin menu while the auth role is unresolved", async () => {
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch());
+
+    const { container } = renderLayout(null);
+    await waitFor(() => expect(container.querySelector("aside nav")).not.toBeNull());
+    expect(container.querySelectorAll("aside nav a")).toHaveLength(0);
   });
 });

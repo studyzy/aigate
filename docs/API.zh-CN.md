@@ -4444,16 +4444,18 @@ curl -X POST http://127.0.0.1:8080/admin/guardrails \
 #### GET /admin/guardrails/kinds
 
 ```json
-{"items": [{"name": "keyword", "actions": ["allow", "flag", "mask", "block"],
+{"items": [{"name": "keyword", "actions": ["allow", "flag", "block", "log"],
+            "rule_actions": ["block", "mask", "log", "tokenize"],
             "supports_mask": true,
             "events": ["pre_call", "post_call", "logging_only"],
             "failure_modes": ["fail_closed"], "default_failure_mode": "fail_closed",
             "buffer_ok": false}]}
 ```
 
-每个已注册类型一项（有序）：支持的 `actions`、`supports_mask`、支持的 `events`、
-允许的 `failure_modes`、`default_failure_mode`，以及能否用于 `stream_mode=buffer`
-（`buffer_ok`）。
+每个已注册类型一项（有序）：支持的顶层 `actions`、规则级 `rule_actions`、`supports_mask`、
+支持的 `events`、允许的 `failure_modes`、`default_failure_mode`，以及能否用于
+`stream_mode=buffer`（`buffer_ok`）。空集合一律序列化为 `[]`（如 `http.actions`），不会是
+`null`；`mask` 是规则级动作，不是顶层动作。
 
 #### GET /admin/guardrails/presets
 

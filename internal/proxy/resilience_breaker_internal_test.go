@@ -19,8 +19,11 @@ package proxy
 // 因一次探测失败立刻重新熔断，从此再也得不到探测机会。
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"aigate/internal/model"
 )
 
 // TestModelBreakers_CounterExpiresAfterWindow 断言失败计数有时间窗口：
@@ -92,5 +95,52 @@ func TestModelBreakers_UnknownModelAllowed(t *testing.T) {
 	var b modelBreakers
 	if !b.Allow(42) {
 		t.Fatalf("unknown model was rejected, want allowed")
+	}
+}
+
+// TestModelBreakers_SuccessDoesNotCancelActiveCooldown：熔断打开后，冷却期内
+// 完成的在途请求不得提前关闭熔断（否则旧请求会把故障上游「复活」）。
+func TestModelBreakers_SuccessDoesNotCancelActiveCooldown(t *testing.T) {
+	var b modelBreakers
+	if !b.RecordFailure(1, 1, time.Minute) {
+		t.Fatal("breaker did not open on the configured threshold")
+	}
+	b.RecordSuccess(1)
+	if b.Allow(1) {
+		t.Fatal("in-flight success closed the breaker before cooldown expired")
+	}
+	if st := b.states[1]; st == nil || st.consecutiveFailures != 1 {
+		t.Fatalf("state after in-flight success = %+v, want the original failure count kept", st)
+	}
+	// 冷却过去后（探测周期）的成功才允许清空计数。
+	b.expireForTest(1, 2*time.Minute)
+	b.RecordSuccess(1)
+	if _, ok := b.states[1]; ok {
+		t.Fatal("probe success after cooldown must clear the breaker state")
+	}
+}
+
+// TestObserveAttempt_NonRetryableFailureIsNeutral：取消/超时等不可重试失败
+// 既不能计一次熔断失败，也不能当作成功把已有计数清掉。
+func TestObserveAttempt_NonRetryableFailureIsNeutral(t *testing.T) {
+	h := &Handler{}
+	resolved := &model.Resolved{
+		ProviderModelID: 7,
+		Compat: model.CompatOptions{
+			BreakerThreshold:       2,
+			BreakerCooldownSeconds: 60,
+		},
+	}
+	h.modelBreakers.RecordFailure(7, 2, time.Minute)
+	h.observeAttempt(resolved, attemptOutcome{
+		failure: &upstreamFailure{status: 0, err: context.Canceled},
+	})
+	if st := h.modelBreakers.states[7]; st == nil || st.consecutiveFailures != 1 {
+		t.Fatalf("state after a canceled attempt = %+v, want one unchanged failure", st)
+	}
+	// 成功结论仍按既有语义清空计数。
+	h.observeAttempt(resolved, attemptOutcome{})
+	if _, ok := h.modelBreakers.states[7]; ok {
+		t.Fatal("successful attempt must reset the failure count")
 	}
 }

@@ -60,26 +60,28 @@ type guardrailCapability struct {
 	bufferOK           bool
 }
 
-// guardrailCapabilities 是四类内置护栏的静态能力表；写入校验与 /kinds 共用同一份，
-// 避免「能保存」与「运行时真会执行」出现两套互相矛盾的规则。
+// guardrailCapabilities 是四类内置护栏的静态能力表；actions 是顶层 action 的合法取值
+// （写入校验与 /kinds 共用同一份），ruleActions / supportsMask 描述规则级能力。
+// 这样「/kinds 供 UI 生成的下拉项」与「写入校验接受的取值」不会出现两套互相矛盾的规则。
 var guardrailCapabilities = map[string]guardrailCapability{
 	"keyword": {
-		actions:      []string{"allow", "flag", "mask", "block"},
+		actions:      []string{"allow", "flag", "block", "log"},
 		ruleActions:  []string{"block", "mask", "log", "tokenize"},
 		supportsMask: true,
 		failureModes: []string{"fail_closed"}, defaultFailureMode: "fail_closed",
 	},
 	"llm_judge": {
-		actions:            []string{"allow", "flag", "block"},
+		actions:            []string{"block", "log"},
 		defaultFailureMode: "fail_open", bufferOK: true,
 	},
 	"decision_model": {
-		actions:            []string{"allow", "flag", "block"},
+		actions:            []string{"block", "log"},
 		failureModes:       []string{"fail_open", "fail_closed"},
 		defaultFailureMode: "fail_closed", bufferOK: true,
 	},
 	"http": {
-		actions: []string{"allow", "flag", "mask", "block"}, supportsMask: true,
+		// 顶层 action 写了即拒绝，故不提供可选动作；mask 是运行期裁决与规则级能力。
+		actions: []string{}, supportsMask: true,
 		failureModes:       []string{"fail_open", "fail_closed"},
 		defaultFailureMode: "fail_closed",
 	},
@@ -87,7 +89,7 @@ var guardrailCapabilities = map[string]guardrailCapability{
 
 // defaultGuardrailCapability 用于已注册但能力表尚未收录的类型（保守口径）。
 var defaultGuardrailCapability = guardrailCapability{
-	actions: []string{"allow", "flag", "block"}, failureModes: []string{"fail_open", "fail_closed"},
+	actions: []string{"allow", "flag", "block", "log"}, failureModes: []string{"fail_open", "fail_closed"},
 	defaultFailureMode: "fail_closed",
 }
 
@@ -196,11 +198,16 @@ func normalizeGuardrailWrite(ctx context.Context, store *model.Store, req *guard
 	if v.StreamMode == "" {
 		v.StreamMode = "observe"
 	}
-	if v.TimeoutMS == 0 {
-		v.TimeoutMS = 5000
-	}
+	// timeout_ms 默认链：显式给出 → 既有值（更新）→ 类型默认值 → 通用 5000。
+	// 只有「两者都缺省」时才用类型默认值，否则显式值会被后续派生逻辑悄悄覆盖。
 	if req.TimeoutMS != nil {
 		v.TimeoutMS = *req.TimeoutMS
+	} else if v.TimeoutMS == 0 {
+		if d, ok := guardrailKindDefaultTimeoutMS[v.Kind]; ok {
+			v.TimeoutMS = d
+		} else {
+			v.TimeoutMS = 5000
+		}
 	}
 	if req.Enabled != nil {
 		v.Enabled = *req.Enabled
@@ -262,7 +269,7 @@ func normalizeGuardrailWrite(ctx context.Context, store *model.Store, req *guard
 		return nil, errors.New("timeout_ms must be between 100 and 60000")
 	}
 
-	// action：按 §动作优先级，http 写了即拒绝；llm_judge / decision_model 只接受 block|log。
+	// action：写入校验直接消费能力表的 actions，与 /kinds 同源。
 	capability, catalogued := guardrailCapabilities[v.Kind]
 	if !catalogued {
 		capability = defaultGuardrailCapability // 与 /kinds 的回退口径一致
@@ -274,18 +281,8 @@ func normalizeGuardrailWrite(ctx context.Context, store *model.Store, req *guard
 		if current == nil {
 			v.Action = "block" // 列 NOT NULL DEFAULT 'block'，运行时忽略
 		}
-	} else if v.Kind == "llm_judge" || v.Kind == "decision_model" {
-		if v.Action != "block" && v.Action != "log" {
-			return nil, fmt.Errorf("action %q is not supported for %s guardrail", v.Action, v.Kind)
-		}
-	} else {
-		switch v.Action {
-		case "allow", "flag", "block", "log":
-		case "mask":
-			return nil, fmt.Errorf("%s guardrail does not accept top-level action %q", v.Kind, v.Action)
-		default:
-			return nil, fmt.Errorf("invalid action %q", v.Action)
-		}
+	} else if !slices.Contains(capability.actions, v.Action) {
+		return nil, fmt.Errorf("action %q is not supported for %s guardrail", v.Action, v.Kind)
 	}
 
 	// failure_mode：按 §失败策略优先级，按类型显式落值，绝不依赖列默认值。
@@ -356,9 +353,9 @@ func normalizeGuardrailWrite(ctx context.Context, store *model.Store, req *guard
 	return v, nil
 }
 
-// deriveTimeoutFromKindConfig 按 kind 配置的 timeout 派生 timeout_ms；返回 0 表示该
-// 类型没有自带 timeout，顶层 timeout_ms 保持不动。显式 timeout_ms 的 100..60000
-// 范围校验已在调用方独立执行，派生值夹紧到同一范围，不绕过列约束。
+// deriveTimeoutFromKindConfig 按 kind 配置的 timeout 派生 timeout_ms；返回 0 表示配置
+// 未给出 timeout，调用方必须保留顶层 timeout_ms（含类型默认值），不能覆盖。
+// 显式 timeout_ms 的 100..60000 范围校验已在调用方独立执行，派生值夹紧到同一范围。
 func deriveTimeoutFromKindConfig(kind, config string) (int, error) {
 	var cfg struct {
 		Timeout string `json:"timeout"`
@@ -367,7 +364,7 @@ func deriveTimeoutFromKindConfig(kind, config string) (int, error) {
 		return 0, fmt.Errorf("invalid guardrail config: %v", err)
 	}
 	if cfg.Timeout == "" {
-		return guardrailKindDefaultTimeoutMS[kind], nil
+		return 0, nil
 	}
 	d, err := time.ParseDuration(cfg.Timeout)
 	if err != nil || d <= 0 {
@@ -933,8 +930,9 @@ func handleGuardrailKinds() http.HandlerFunc {
 				capability = defaultGuardrailCapability
 			}
 			items = append(items, dto.GuardrailKindResponse{
-				Name:               name,
-				Actions:            append([]string(nil), capability.actions...),
+				Name: name,
+				// 空动作集也必须序列化成 []，不能是 null（/kinds 的 actions 契约是数组）。
+				Actions:            append([]string{}, capability.actions...),
 				RuleActions:        append([]string(nil), capability.ruleActions...),
 				SupportsMask:       capability.supportsMask,
 				Events:             append([]string(nil), guardrailEvents...),

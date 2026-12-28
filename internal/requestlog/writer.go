@@ -34,6 +34,9 @@ const (
 	BatchInterval = 2 * time.Second
 	// PruneInterval 是保留期清理的周期。
 	PruneInterval = time.Hour
+	// pruneJoinGrace 是 ctx 放行后给清理循环收尾的有界窗口：超时仍未退出则跳过
+	// p.Close()，既不与仍在运行的 Prune 并发，也不让优雅停机无限期挂住。
+	pruneJoinGrace = 250 * time.Millisecond
 )
 
 // Writer 有界队列 + 单 consumer 的异步批量写入器，实现 Sink。
@@ -46,6 +49,10 @@ type Writer struct {
 	ch      chan Entry
 	done    chan struct{}
 	dropped atomic.Int64
+	// pruneStop 通知清理循环退出（不依赖 consumer 的 done）；pruneDone 是其退出信号。
+	pruneStop     chan struct{}
+	pruneDone     chan struct{}
+	pruneDoneOnce sync.Once
 
 	// batchInterval / pruneInterval 允许测试注入更短的周期（生产由同名常量初始化），
 	// 避免改动包级导出常量、也避免测试间共享全局状态（R12）。
@@ -70,9 +77,16 @@ func NewWriter(p Plugin) *Writer {
 		p:             p,
 		ch:            make(chan Entry, QueueCapacity),
 		done:          make(chan struct{}),
+		pruneStop:     make(chan struct{}),
+		pruneDone:     make(chan struct{}),
 		batchInterval: BatchInterval,
 		pruneInterval: PruneInterval,
 	}
+}
+
+// markPruneDone 只关闭一次 pruneDone：无清理循环时由 Start 标记，有清理循环时由其 defer 标记。
+func (w *Writer) markPruneDone() {
+	w.pruneDoneOnce.Do(func() { close(w.pruneDone) })
 }
 
 // Submit 投递一条日志并实现 Sink：队列满或已关闭时丢弃并计数，绝不阻塞。
@@ -104,23 +118,42 @@ func (w *Writer) Start() {
 		if retention := w.p.Retention(); retention > 0 {
 			w.pruneOnce(retention) // 启动即清一次，覆盖停机期间累积的旧记录
 			go w.pruneLoop(retention)
+		} else {
+			w.markPruneDone()
 		}
 	})
 }
 
 // Stop 关闭队列并等待排空；ctx 到期仍未排空时放行。重复调用为空操作。
-// 无论排空完成还是 ctx 放行，都在排空 select 结束后调用 p.Close()：
-// 既不与排空并发，也不因超时跳过（否则泄漏插件的 DB/文件句柄，R13）。
+// 排空结束后先等清理循环退出再调用 p.Close()，避免 Close 之后又触发一次 Prune；
+// 等待受 ctx 与 pruneJoinGrace 有界约束，超时只记 warn 并跳过 Close（不与运行中的 Prune 并发）。
 func (w *Writer) Stop(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	w.stopOnce.Do(func() {
 		w.mu.Lock()
 		w.closed = true
 		close(w.ch)
 		w.mu.Unlock()
 		w.Start() // 保证 consumer 一定运行、channel 一定排空、done 一定关闭
+		close(w.pruneStop)
 		select {
 		case <-w.done:
 		case <-ctx.Done():
+		}
+		select {
+		case <-w.pruneDone:
+		case <-ctx.Done():
+			// ctx 放行时再给清理循环一个极短的有界收尾窗口，避免与 Prune 并发关闭插件。
+			timer := time.NewTimer(pruneJoinGrace)
+			defer timer.Stop()
+			select {
+			case <-w.pruneDone:
+			case <-timer.C:
+				slog.Warn("request log prune loop did not stop; skipping plugin close", "error", ctx.Err())
+				return
+			}
 		}
 		if err := w.p.Close(); err != nil {
 			slog.Warn("request log close plugin failed", "error", err)
@@ -165,13 +198,25 @@ func (w *Writer) loop() {
 	}
 }
 
-// pruneLoop 周期性清理过期记录，队列排空（done 关闭）后退出。
+// pruneLoop 周期性清理过期记录，收到 pruneStop 或队列排空（done 关闭）后退出。
 func (w *Writer) pruneLoop(retention time.Duration) {
+	defer w.markPruneDone()
 	ticker := time.NewTicker(w.pruneInterval)
 	defer ticker.Stop()
 	for {
 		select {
+		case <-w.pruneStop:
+			return
 		case <-ticker.C:
+			// 退出信号已关闭时 select 可能仍随机选中 ticker：先复查再清理，
+			// 避免 Close 之后插件被再次使用。
+			select {
+			case <-w.pruneStop:
+				return
+			case <-w.done:
+				return
+			default:
+			}
 			w.pruneOnce(retention)
 		case <-w.done:
 			return

@@ -54,9 +54,12 @@ type Reservation struct {
 // errReservationExceeded 是事务内命中超限时用于回滚的哨兵；由 executeReservation 转成 Status。
 var errReservationExceeded = errors.New("quota reservation exceeded")
 
-// EstimateTokensTotal 返回四档 token 之和（本次请求的 token 预占估值）。
+// EstimateTokensTotal 返回四档 token 之和（本次请求的 token 预占估值）；
+// 饱和相加避免极端估算把总和溢出成负数、绕过配额判定。
 func EstimateTokensTotal(tokens billing.Tokens) int64 {
-	return tokens.Input + tokens.CacheRead + tokens.CacheWrite + tokens.Output
+	total := addSaturating(tokens.Input, tokens.CacheRead)
+	total = addSaturating(total, tokens.CacheWrite)
+	return addSaturating(total, tokens.Output)
 }
 
 // scopedUsage 描述一个配额层级在给定窗口读取已入账用量的两个闭包。
@@ -272,7 +275,11 @@ func ReserveRequest(
 			return s.SumUsageCostNanosInWindow(ctx, model.UsageFilter{UserID: userID}, from, to)
 		},
 	})
-	keyRules, _ := ParseRules(key.TokenQuotaRules)
+	keyRules, rulesOK := ParseRules(key.TokenQuotaRules)
+	if key.TokenQuotaRules != "" && !rulesOK {
+		// 规则非空但解析失败：不能当作「没有 key 级规则」静默放行，按 fail-closed 返回错误。
+		return nil, nil, Status{}, nil, fmt.Errorf("parse key quota rules: invalid JSON")
+	}
 	keyID := key.ID
 	checks = appendRuleChecks(checks, kindKey, keyID, keyRules, now, reservationGeneral, scopedUsage{
 		tokens: func(ctx context.Context, s *model.Store, from time.Time, to *time.Time) (int64, error) {
@@ -356,6 +363,11 @@ func executeReservation(
 ) (general *Reservation, modelDaily *Reservation, reject Status, exceeded bool, err error) {
 	if len(checks) == 0 {
 		return nil, nil, Status{}, false, nil
+	}
+	// 负的预占额会让 addSaturating(occupied, amount) 不超限、并落库成负的
+	// ReservedAmount，等于绕过配额；估算异常一律在准入前拒绝（fail-closed）。
+	if tokenEstimate < 0 || costEstimate < 0 {
+		return nil, nil, Status{}, false, errors.New("reserve quota: negative reserve estimate")
 	}
 	keys := make([]model.QuotaBucketKey, 0, len(checks))
 	for _, c := range checks {

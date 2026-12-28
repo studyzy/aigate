@@ -17,6 +17,7 @@ package proxy_test
 // 协议守卫、记账口径（completion 恒 0、total 等于 prompt）、fallback 与熔断、限流准入。
 
 import (
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -90,6 +91,62 @@ func TestImagesIngress_ForwardsAndEchoesBytes(t *testing.T) {
 	// 生图参数原样透传，不做 size / n / response_format 的枚举校验或改写。
 	if got := e.rec.Body()["size"]; got != "1024x1024" {
 		t.Fatalf("upstream size = %v, want 1024x1024", got)
+	}
+}
+
+// TestImagesIngress_PreservesRawRequestBody：请求体不得经 map 重编码，
+// 否则大整数 seed 会被 float64 舍入或写成科学计数法，未知字段也会被改写。
+func TestImagesIngress_PreservesRawRequestBody(t *testing.T) {
+	e, token := newImageIngressEnv(t, respondConstantJSON(http.StatusOK, imageUpstreamReply))
+	const body = `{"model":"up-image","prompt":"a cat","seed":9007199254740993,` +
+		`"vendor_ext":{"big":1234567890123456789,"flag":true}}`
+
+	resp := e.postImages(t, token, body)
+	assertStatus(t, resp, http.StatusOK)
+	// 绑定的上游原始 ID 与入站 model 同名：逐字节替换后应当与入站字节完全一致。
+	if got := string(e.rec.RawBody()); got != body {
+		t.Fatalf("upstream raw body changed:\n got %s\nwant %s", got, body)
+	}
+}
+
+// TestImagesIngress_FallbackPreservesRawRequestBody：fallback 路径也必须转发原始
+// 字节并让 provider 替换 model，不能再用 imageBodyForTarget 重编码出 nil body。
+func TestImagesIngress_FallbackPreservesRawRequestBody(t *testing.T) {
+	// 用夹具自带的带锁 recorder 捕获上游原始字节，避免 handler goroutine 与
+	// 测试 goroutine 之间对普通字符串的无同步读写。
+	backup, backupRec := startUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, imageUpstreamReply)
+	})
+	primary := newCountingUpstream(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"error":{"message":"primary down"}}`)
+	})
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+
+	pm := newProviderModel("img-primary", primary.URL()+"/v1")
+	pm.Protocols = []string{model.ModelTypeImages}
+	pm.BillingMode = model.BillingModeInputOnly
+	pm = mustCreateProviderModel(t, e.store, withCompat(pm, compatJSON(t, model.CompatOptions{
+		Fallback: model.FallbackOn,
+	})))
+	bm := newProviderModel("img-backup", backup.URL+"/v1")
+	bm.Protocols = []string{model.ModelTypeImages}
+	bm.BillingMode = model.BillingModeInputOnly
+	bm = mustCreateProviderModel(t, e.store, bm)
+	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
+	seedCandidateChain(t, e.store, key, "img-pool", pm, bm)
+
+	const body = `{"model":"img-pool","prompt":"a cat","seed":9007199254740993}`
+	resp := e.postImages(t, token, body)
+	assertStatus(t, resp, http.StatusOK)
+	if got := resp.Header.Get("X-AIGate-Fallback-Model"); got != "img-backup" {
+		t.Fatalf("X-AIGate-Fallback-Model = %q, want img-backup", got)
+	}
+	want := strings.Replace(body, `"model":"img-pool"`, `"model":"img-backup"`, 1)
+	if got := string(backupRec.RawBody()); got != want {
+		t.Fatalf("fallback raw body:\n got %s\nwant %s", got, want)
 	}
 }
 

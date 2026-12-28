@@ -54,11 +54,13 @@ func TestSplitGeminiCallID_NoSeparator(t *testing.T) {
 	}
 }
 
-// 签名部分不是合法 base64url 时不应把 id 整个吞掉：仍返回 base id、签名为 nil。
+// 签名部分不是合法 base64 时应保留整个 id 作为 base、签名为 nil，
+// 避免把客户端自行生成的、含分隔符的 id 无谓截断。
 func TestSplitGeminiCallID_MalformedSignature(t *testing.T) {
-	base, sig := splitGeminiCallID("call_abc_ts_!!!not-base64!!!")
-	if base != "call_abc" {
-		t.Fatalf("base = %q, want call_abc", base)
+	const id = "call_abc_ts_!!!not-base64!!!"
+	base, sig := splitGeminiCallID(id)
+	if base != id {
+		t.Fatalf("base = %q, want 完整 id %q", base, id)
 	}
 	if sig != nil {
 		t.Fatalf("sig = %x, want nil", sig)

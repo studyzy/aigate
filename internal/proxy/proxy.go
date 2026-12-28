@@ -529,17 +529,17 @@ func (h *Handler) forwardChatWithFallback(
 			outcome, wrote := h.chatStreamAttempt(
 				w, attemptCtx, key, target, primary.ServiceModelName, p, body, customHeaders, start,
 			)
-			if outcome.shouldFallback() {
+			// 与非流式分支同口径：只有确实还有下一个候选时才走「记录一次 + 继续」，
+			// 否则落到循环外统一记录一次，避免最后一次失败被 RecordFailure 记两遍。
+			if outcome.shouldFallback() && h.nextFallbackTarget(chain, tried) != nil {
 				h.observeAttempt(target, outcome)
 				slog.Warn("chat upstream unavailable, falling back",
 					"model", target.ModelID, "status", outcome.failure.status,
 					"error", outcome.failure.err, "attempt", attempt)
-				if h.nextFallbackTarget(chain, tried) != nil {
-					if st != nil {
-						st.refundUpstream()
-					}
-					continue
+				if st != nil {
+					st.refundUpstream()
 				}
+				continue
 			}
 			h.observeAttempt(target, outcome)
 			if outcome.err != nil && !wrote {

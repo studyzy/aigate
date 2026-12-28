@@ -39,9 +39,13 @@ sleep 1
 
 echo "==> starting AIGate ($IMAGE) on :18080"
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+# 用临时目录做绑定挂载，cleanup() 连同容器一起删掉，避免命名卷残留导致第二次运行
+# 的「credential name already exists」。容器内以非 root 运行，目录需可写。
+mkdir -p "$TMP_DIR/data"
+chmod 0777 "$TMP_DIR/data"
 docker run -d --name "$CONTAINER" \
   -p "18080:8080" \
-  -v aigate-demo-data:/data \
+  -v "$TMP_DIR/data:/data" \
   --add-host=host.docker.internal:host-gateway \
   "$IMAGE" \
   -db-type sqlite -db-dsn /data/aigate.db \

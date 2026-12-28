@@ -76,6 +76,8 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
   const [upstreamCost, setUpstreamCost] = useState(model.use_upstream_cost);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState("");
+  // 币种与两个开关是模型级设置，追加快照前必须先落库，否则价格口径与后端开关不一致。
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [effectiveAt, setEffectiveAt] = useState(() => toLocalInput(new Date()));
   const [peakHours, setPeakHours] = useState("{}");
   const [editingPrice, setEditingPrice] = useState<ProviderModelPrice | null>(null);
@@ -85,18 +87,18 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState<ProviderModelPrice | null>(null);
 
+  const peakEnabled = peakPricing;
   // 用最新版本预填表单，管理员改一个数就能生成新快照；只在首次取到数据后一次性回填。
   const [hydrated, setHydrated] = useState(false);
   if (!hydrated && query.isSuccess) {
     if (latest) {
-      setDraft(draftFromPrice(latest, model.enable_peak_pricing));
+      setDraft(draftFromPrice(latest, peakEnabled));
       setPeakHours(latest.peak_hours || "{}");
       if (!model.currency) setCurrency(latest.currency);
     }
     setHydrated(true);
   }
 
-  const peakEnabled = peakPricing;
   // 纠错模式下始终展示峰谷编辑器（即使模型关闭峰谷定价），避免把原快照的 peak_hours 静默抹掉。
   const peakEditorVisible = peakEnabled || editingPrice !== null;
   const activeCurrency = editingPrice ? editingPrice.currency : currency.trim().toUpperCase() || "—";
@@ -127,6 +129,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
       });
       await client.invalidateQueries({ queryKey: ["provider-models"] });
       await client.invalidateQueries({ queryKey: ["model-prices", model.id] });
+      setSettingsDirty(false);
       toast(t("common.saved"), "success");
     } catch (err) {
       setSettingsError(err instanceof Error ? err.message : String(err));
@@ -140,7 +143,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
     setPending(null);
     setConfirmStep(null);
     setEditingPrice(price);
-    setDraft(draftFromPrice(price, model.enable_peak_pricing));
+    setDraft(draftFromPrice(price, peakEnabled));
     setPeakHours(price.peak_hours || "{}");
   }
 
@@ -149,13 +152,22 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
     setPending(null);
     setConfirmStep(null);
     setEditingPrice(null);
-    setDraft(draftFromPrice(latest, model.enable_peak_pricing));
+    setDraft(draftFromPrice(latest, peakEnabled));
     setPeakHours(latest?.peak_hours || "{}");
   }
 
   function submit() {
     setError("");
-    const compiled = compileDraft(draft);
+    // 峰谷关闭时新增快照不写高峰费率：草稿里可能残留上次水合出来的 peak 值，
+    // 但此时 peak_hours 恒为 "{}"，留下费率会形成没有峰谷窗口的高峰价。
+    const compiled = compileDraft(
+      peakEditorVisible
+        ? draft
+        : draft.map((tier) => ({
+            ...tier,
+            peak: { input: "", output: "", cache_read: "", cache_write: "" },
+          })),
+    );
     if (!compiled.ok) {
       const first = compiled.errors[0];
       if (first.kind === "threshold") {
@@ -183,6 +195,10 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
         body: { peak_hours: snapshotPeakHours, base, rates },
       };
     } else {
+      if (settingsDirty) {
+        setError(t("price.saveSettings") + ": " + t("price.settingsHint"));
+        return;
+      }
       const currencyCode = currency.trim().toUpperCase();
       if (currencyCode === "") {
         setError(t("price.currencyRequired"));
@@ -270,7 +286,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
             base: payload.body.base,
             rates: payload.body.rates,
           };
-          setDraft(draftFromPrice(corrected, model.enable_peak_pricing));
+          setDraft(draftFromPrice(corrected, peakEnabled));
           setPeakHours(corrected.peak_hours || "{}");
         }
         setEditingPrice(null);
@@ -300,7 +316,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
       if (editingPrice?.id === price.id) {
         const remaining = prices.find((p) => p.id !== price.id) ?? null;
         setEditingPrice(null);
-        setDraft(draftFromPrice(remaining, model.enable_peak_pricing));
+        setDraft(draftFromPrice(remaining, peakEnabled));
         setPeakHours(remaining?.peak_hours || "{}");
         setPending(null);
         setConfirmStep(null);
@@ -335,10 +351,12 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                 onChange={(e) => {
                   if (e.target.value === CURRENCY_CUSTOM) {
                     setCustomCurrency(true);
+                    setSettingsDirty(true);
                     return;
                   }
                   setCustomCurrency(false);
                   setCurrency(e.target.value);
+                  setSettingsDirty(true);
                 }}
                 data-testid="price-currency-select"
               >
@@ -355,7 +373,10 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
               <Field label={t("price.currencyCode")}>
                 <Input
                   value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
+                  onChange={(e) => {
+                    setCurrency(e.target.value);
+                    setSettingsDirty(true);
+                  }}
                   placeholder="CNY"
                   maxLength={3}
                   data-testid="price-currency-input"
@@ -366,7 +387,10 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
               <input
                 type="checkbox"
                 checked={peakPricing}
-                onChange={(e) => setPeakPricing(e.target.checked)}
+                onChange={(e) => {
+                  setPeakPricing(e.target.checked);
+                  setSettingsDirty(true);
+                }}
                 data-testid="price-peak-pricing"
               />
               {t("price.enablePeakPricing")}
@@ -381,7 +405,10 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
               <input
                 type="checkbox"
                 checked={upstreamCost}
-                onChange={(e) => setUpstreamCost(e.target.checked)}
+                onChange={(e) => {
+                  setUpstreamCost(e.target.checked);
+                  setSettingsDirty(true);
+                }}
                 data-testid="price-upstream-cost"
               />
               {t("price.useUpstreamCost")}
@@ -446,7 +473,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                       </div>
                       <div className="mt-2 grid gap-1">
                         <PriceTierSummary
-                          tiers={draftFromPrice(price, model.enable_peak_pricing)}
+                          tiers={draftFromPrice(price, peakEnabled)}
                           showPeak={peakEnabled}
                         />
                       </div>

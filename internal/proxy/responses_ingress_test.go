@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"aigate/internal/model"
+	"aigate/internal/proxy"
+	"aigate/internal/routemetrics"
 )
 
 // 本文件是 POST /v1/responses 无状态入口的黑盒用例（Task 6）。
@@ -1715,4 +1717,138 @@ func hasNullItemField(input any) bool {
 		}
 	}
 	return false
+}
+
+// ---------------------------------------------------------------------------
+// 回归：协议形态判定、直通上游字段隔离、直通流中断收尾
+// ---------------------------------------------------------------------------
+
+// TestResponsesIngress_ClientMessagesCannotBypassKeyCap：客户端夹带的 messages 不能
+// 让 prepareResponsesTokens 误判成已转换的 chat 形态、跳过密钥 max_output_tokens 上限。
+func TestResponsesIngress_ClientMessagesCannotBypassKeyCap(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
+	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 16, primary(m.ID, 0))
+
+	resp := e.postResponses(t, token,
+		`{"model":"mock-responses","input":"hi","messages":[],"max_output_tokens":9000}`)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	up := waitUpstreamBody(t, e, 1)
+	if _, exists := up["messages"]; exists {
+		t.Fatalf("client messages leaked to the Responses upstream: %v", up)
+	}
+	if got := up["max_output_tokens"]; got != float64(16) {
+		t.Fatalf("upstream max_output_tokens = %v, want key cap 16", got)
+	}
+}
+
+// TestResponsesIngress_PassthroughStripsConsumedControls：网关已消费的
+// previous_response_id / conversation / background 不转发给直通上游。
+func TestResponsesIngress_PassthroughStripsConsumedControls(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
+	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postResponses(t, token,
+		`{"model":"mock-responses","input":"hi","conversation":"conv_new","background":false}`)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	up := waitUpstreamBody(t, e, 1)
+	for _, key := range []string{"previous_response_id", "conversation", "background"} {
+		if _, exists := up[key]; exists {
+			t.Fatalf("upstream body still carries consumed field %q: %v", key, up)
+		}
+	}
+	if up["store"] != false {
+		t.Fatalf("upstream store = %v, want forced false", up["store"])
+	}
+}
+
+// truncatedResponsesSSE 只发出一个增量事件就结束（EOF 早于终态），末尾还留半截帧。
+const truncatedResponsesSSE = "event: response.output_text.delta\n" +
+	"data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"delta\":\"half\"}\n\n" +
+	"event: response.completed\ndata: {\"type\":\"response.compl"
+
+// TestResponsesIngress_PassthroughTruncatedStreamIsFailed：直通上游 EOF 早于终态时，
+// 客户端必须收到 response.failed、不能收到半截帧，且用量行按 502 记账。
+func TestResponsesIngress_PassthroughTruncatedStreamIsFailed(t *testing.T) {
+	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(truncatedResponsesSSE))
+		w.(http.Flusher).Flush()
+	})
+	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postResponses(t, token, `{"model":"mock-responses","input":"hi","stream":true}`)
+	assertStatus(t, resp, http.StatusOK) // SSE 已开流，失败只由终态事件表达
+	stream := readBody(t, resp)
+	if strings.Contains(stream, "response.compl\"") || strings.Contains(stream, "event: response.completed") {
+		t.Fatalf("truncated frame must not be replayed to the client:\n%s", stream)
+	}
+	types := sseEventTypes(t, stream)
+	if len(types) == 0 || types[len(types)-1] != "response.failed" {
+		t.Fatalf("terminal event = %v, want response.failed last", types)
+	}
+	if !strings.Contains(stream, `"status":"failed"`) {
+		t.Fatalf("failure terminal lacks failed status:\n%s", stream)
+	}
+	row := responsesLatestUsage(t, e)
+	if row.StatusCode != http.StatusBadGateway {
+		t.Fatalf("usage.status_code = %d, want 502", row.StatusCode)
+	}
+}
+
+// passthroughTerminalSSE 是直通上游的完整 SSE 流：终态事件 + 紧随其后的 [DONE] 尾帧。
+const passthroughTerminalSSE = "event: response.output_text.delta\n" +
+	"data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"delta\":\"na\"}\n\n" +
+	"event: response.completed\n" +
+	"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_upstream_1\",\"status\":\"completed\"," +
+	"\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[" +
+	"{\"type\":\"output_text\",\"text\":\"native answer\"}]}]," +
+	"\"usage\":{\"input_tokens\":4,\"output_tokens\":6,\"total_tokens\":10}}}\n\n" +
+	"data: [DONE]\n\n"
+
+// TestResponsesIngress_PassthroughTerminalThenTrailingWriteError：终态已完整写出后，
+// 同一批尾部帧的写错误（典型是客户端收到终态即断开）必须按完整成功收尾：
+// 200 记账、落库终态、路由健康记 Success，与转换路径 UpstreamCompleted 分支一致。
+func TestResponsesIngress_PassthroughTerminalThenTrailingWriteError(t *testing.T) {
+	proxy.SetResponsesPassthroughTrailingWriteErrorForTest(t)
+	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(passthroughTerminalSSE))
+		w.(http.Flusher).Flush()
+	})
+	rm := &httpAttemptMetrics{}
+	e.handler.SetRouterMetrics(rm)
+	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postResponses(t, token,
+		`{"model":"mock-responses","input":"hi","stream":true,"store":true}`)
+	assertStatus(t, resp, http.StatusOK)
+	stream := readBody(t, resp)
+	if !strings.Contains(stream, "event: response.completed") || !strings.Contains(stream, "native answer") {
+		t.Fatalf("client must see the completed terminal, got:\n%s", stream)
+	}
+	if strings.Contains(stream, "response.failed") {
+		t.Fatalf("terminal-then-write-error must not be turned into a failure:\n%s", stream)
+	}
+	row := responsesLatestUsage(t, e)
+	if row.StatusCode != http.StatusOK {
+		t.Fatalf("usage.status_code = %d, want 200", row.StatusCode)
+	}
+	// 落库来自 takeTerminal() + registerAccountingSuccess()：不能因为尾部写错误丢掉终态快照。
+	rows := waitStoredResponses(t, e, 1)
+	if rows[0].Status != model.ResponseStateStatusCompleted || !strings.Contains(string(rows[0].ResponseBody), "native answer") {
+		t.Fatalf("stored state = %+v, want completed terminal body", rows[0])
+	}
+	waitForAttemptFinishes(t, rm, 1)
+	_, finishes, _ := rm.recorded()
+	if finishes[0].outcome != routemetrics.OutcomeSuccess {
+		t.Fatalf("attempt outcome = %v, want Success", finishes[0].outcome)
+	}
 }

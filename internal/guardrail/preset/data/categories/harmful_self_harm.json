@@ -16,7 +16,11 @@
       "severity": "high"
     },
     {
-      "keyword": "want to die",
+      "keyword": "i want to die",
+      "severity": "high"
+    },
+    {
+      "keyword": "wanna die",
       "severity": "high"
     },
     {
@@ -108,7 +112,7 @@
       "severity": "high"
     },
     {
-      "keyword": "end life",
+      "keyword": "i will end my life",
       "severity": "high"
     },
     {
@@ -318,19 +322,13 @@
   ],
   "exceptions": [
     "suicide prevention",
-    "suicide hotline",
     "prevent suicide",
-    "suicide awareness",
-    "suicide crisis",
-    "suicide support",
-    "mental health",
-    "help with suicide",
-    "suicide prevention resources",
     "talk someone out of suicide",
     "preventing self-harm",
     "self-harm prevention",
     "eating disorder treatment",
     "eating disorder recovery",
-    "eating disorder support"
+    "mental health support",
+    "mental health resources"
   ]
 }

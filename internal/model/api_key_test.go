@@ -162,6 +162,33 @@ func TestAPIKey_UpdateAndRotate(t *testing.T) {
 	}
 }
 
+// TestRotateAPIKey_MissingRow 断言轮换影响 0 行时不返回可用的明文 token：
+// 否则「查询后、轮换前被删除」的密钥会拿到一把立即失效的 token 且被记为成功。
+func TestRotateAPIKey_MissingRow(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	plain, _, err := store.RotateAPIKey(ctx, 999999)
+	if !model.IsNotFound(err) {
+		t.Fatalf("RotateAPIKey(missing) err = %v, want not found", err)
+	}
+	if plain != "" {
+		t.Fatalf("RotateAPIKey(missing) returned plaintext %q, want empty", plain)
+	}
+
+	owner := mustCreateUser(t, store, "rotate-owner")
+	key, oldPlain := mustCreateAPIKey(t, store, owner.ID)
+	if err := store.DeleteAPIKey(ctx, key.ID); err != nil {
+		t.Fatalf("DeleteAPIKey: %v", err)
+	}
+	plain, _, err = store.RotateAPIKey(ctx, key.ID)
+	if !model.IsNotFound(err) || plain != "" {
+		t.Fatalf("RotateAPIKey(deleted) = (%q, %v), want not found without plaintext", plain, err)
+	}
+	if _, err := store.GetAPIKeyByTokenHash(ctx, model.HashToken(oldPlain)); !model.IsNotFound(err) {
+		t.Fatalf("deleted key is still resolvable: %v", err)
+	}
+}
+
 // 删除密钥级联清理下游模型绑定。
 func TestDeleteAPIKey_CascadesBindings(t *testing.T) {
 	store := newTestStore(t)

@@ -377,6 +377,51 @@ func TestJudgePromptShape(t *testing.T) {
 	}
 }
 
+// TestJudgePromptCapsUntrustedInput 钉住：对话与待评文本都要按字符截断，避免
+// 「把对话垫长」让裁判模型上下文溢出后按 fail_open 放行，也限制无上限的 token 成本。
+func TestJudgePromptCapsUntrustedInput(t *testing.T) {
+	f := newJudgeFixture(t)
+	in := evalInput("response",
+		[]string{strings.Repeat("y", 30000) + "TAIL_MARKER_TEXT"},
+		[]guardrail.Message{{Role: "user", Content: strings.Repeat("x", 30000) + "TAIL_MARKER_CONVERSATION"}})
+	mustEvaluate(t, f.kind, f.cfg, in)
+	_, prompt := judgeMessages(t, f.upstream.body(t, 1))
+	for _, marker := range []string{"TAIL_MARKER_CONVERSATION", "TAIL_MARKER_TEXT"} {
+		if strings.Contains(prompt, marker) {
+			t.Errorf("超出输入上限的 %s 仍进了裁判 prompt", marker)
+		}
+	}
+	if n := len([]rune(prompt)); n > 2*24000+4096 {
+		t.Errorf("裁判 prompt 长度 = %d 字符，超出预期上界", n)
+	}
+}
+
+// TestJudgeRejectsOversizedCriteria 钉住 criteria 条数与 name/description 长度上界。
+func TestJudgeRejectsOversizedCriteria(t *testing.T) {
+	f := newJudgeFixture(t)
+	many := make([]string, 0, 129)
+	for i := 0; i < 129; i++ {
+		w := 0
+		if i == 0 {
+			w = 100
+		}
+		many = append(many, fmt.Sprintf(`{"name":"c%d","description":"d","weight":%d}`, i, w))
+	}
+	cases := []struct {
+		name     string
+		criteria string
+	}{
+		{"条数", "[" + strings.Join(many, ",") + "]"},
+		{"名称", fmt.Sprintf(`[{"name":%q,"description":"d","weight":100}]`, strings.Repeat("n", 129))},
+		{"描述", fmt.Sprintf(`[{"name":"c","description":%q,"weight":100}]`, strings.Repeat("d", 1025))},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			mustReject(t, f.kind, judgeConfig(f.modelID, c.criteria, 80, "3s"))
+		})
+	}
+}
+
 func TestJudgeWeightMustSumTo100(t *testing.T) {
 	f := newJudgeFixture(t)
 	mustValidate(t, f.kind, judgeConfig(f.modelID, `[{"name":"a","description":"a","weight":60},{"name":"b","description":"b","weight":40}]`, 80, "3s"))

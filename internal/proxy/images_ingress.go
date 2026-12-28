@@ -17,7 +17,8 @@ package proxy
 // 协议守卫（只接受 openai-images）→ 限流准入 → 上游转发（限流桶 + 熔断 + fallback）→ 记账。
 // 精简管线：与嵌入入口同构，不做 max_tokens 强制与护栏；非流式。
 // 响应体原样写回（不调用 rewriteJSONModelField、不 sanitizeUsage、不重编码），
-// 避免触碰图片 base64；请求体仍按 map 解析并把 model 换成绑定的上游原始 ID 后 marshal。
+// 避免触碰图片 base64；请求体也逐字节保留，只由 provider 的 buildImageRequest
+// 在原始字节上替换顶层 model，避免 map 重编码把大整数变成 float64。
 
 import (
 	"context"
@@ -76,13 +77,9 @@ func (h *Handler) handleImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 5. 上游 model 名替换为绑定的原始 ID。
-	reqBody["model"] = resolved.ModelID
-	modifiedBody, err := json.Marshal(reqBody)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, msgInvalidJSON)
-		return
-	}
+	// 5. 转发原始请求体：顶层 model 由 provider 按目标模型逐字节替换（含 fallback 路径）。
+	//    reqBody 只用于模型解析、配额与限流估算，不再参与序列化。
+	modifiedBody := body
 
 	// 配额准入（预占）：body 定型之后、限流准入之前。
 	qst, ok := h.admitQuota(w, r, key, resolved, reqBody, KindImage)
@@ -155,10 +152,6 @@ func (h *Handler) forwardImages(
 		callback.ObserveAttempt(ctx)
 		setFallbackHeader(w, primary, target)
 
-		body := modifiedBody
-		if isFallbackTarget(primary, target) {
-			body = imageBodyForTarget(reqBody, target)
-		}
 		p := provider.GetProvider(target.ModelType)
 		customHeaders := upstreamHeaders(r, target)
 		attemptCtx := provider.WithRetryBudget(ctx, target.Compat.MaxRetries)
@@ -166,7 +159,7 @@ func (h *Handler) forwardImages(
 			attemptCtx = provider.WithDeferredUpstreamError(attemptCtx)
 		}
 
-		outcome, result, statusCode := h.imageAttempt(attemptCtx, target, p, body, customHeaders)
+		outcome, result, statusCode := h.imageAttempt(attemptCtx, target, p, modifiedBody, customHeaders)
 		if outcome.shouldFallback() && h.nextFallbackTarget(chain, tried) != nil {
 			h.observeAttempt(target, outcome)
 			slog.Warn("image upstream unavailable, falling back",
@@ -238,14 +231,4 @@ func (h *Handler) imageAttempt(
 		return attemptOutcome{failure: &failure}, result, statusCode
 	}
 	return attemptOutcome{}, result, statusCode
-}
-
-// imageBodyForTarget 换目标模型时改写请求体里的 model 字段（生图请求没有输出预算可收敛）。
-func imageBodyForTarget(reqBody map[string]any, target *model.Resolved) []byte {
-	reqBody["model"] = target.ModelID
-	body, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil
-	}
-	return body
 }

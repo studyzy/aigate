@@ -50,6 +50,9 @@ describe("provider groups", () => {
     expect(priceStatus([priced[0], rows[1]])).toEqual({ kind: "inconsistent" });
     expect(modelConfigInconsistent([rows[0], row({ id: 2, context_window: 1000 })])).toBe(true);
     expect(modelConfigInconsistent([rows[0], row({ id: 2, protocol_types: ["openai-responses"] })])).toBe(true);
+    // rpm/tpm 是组级字段：抽屉保存会用 rep 覆盖所有变体，差异必须给出不一致提示。
+    expect(modelConfigInconsistent([rows[0], row({ id: 2, rpm_limit: 30 })])).toBe(true);
+    expect(modelConfigInconsistent([rows[0], row({ id: 2, tpm_limit: 900 })])).toBe(true);
     expect(modelConfigInconsistent([
       row({ id: 1, compat_options: { max_retries: 1 } }),
       row({ id: 2, compat_options: { max_retries: 2 } }),

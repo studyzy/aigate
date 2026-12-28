@@ -69,7 +69,7 @@ const VALID_ICON_NAMES: NavIconName[] = [
   "import",
 ];
 
-const allItems = () => buildSidebarGroups({ requestLogs: true }).flatMap((group) => group.items);
+const allItems = () => buildSidebarGroups({ requestLogs: true }, "admin").flatMap((group) => group.items);
 
 describe("sidebarNav", () => {
   afterAll(() => {
@@ -77,7 +77,7 @@ describe("sidebarNav", () => {
   });
 
   it("defines six groups and twenty-three unique routes matching the menu table", () => {
-    expect(buildSidebarGroups({ requestLogs: true })).toHaveLength(6);
+    expect(buildSidebarGroups({ requestLogs: true }, "admin")).toHaveLength(6);
     const items = allItems();
     expect(items).toHaveLength(23);
 
@@ -93,7 +93,7 @@ describe("sidebarNav", () => {
   });
 
   it("hides the request-logs entry when the backend disables the plugin", () => {
-    const groups = buildSidebarGroups({ requestLogs: false });
+    const groups = buildSidebarGroups({ requestLogs: false }, "admin");
     expect(groups).toHaveLength(6);
     const routes = groups.flatMap((group) => group.items).map((item) => item.to);
     expect(routes).not.toContain("/request-logs");
@@ -125,6 +125,18 @@ describe("sidebarNav", () => {
     expect(groups).toHaveLength(6);
     const routes = groups.flatMap((group) => group.items).map((item) => item.to);
     expect(routes).toContain("/finops");
+  });
+
+  it("fails closed when the role is not resolved yet", () => {
+    expect(buildSidebarGroups({ requestLogs: true }, undefined)).toEqual([]);
+    setLang("en");
+    const view = render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <SidebarNavLinks />
+      </MemoryRouter>,
+    );
+    expect(view.queryByRole("link")).toBeNull();
+    view.unmount();
   });
 
   it("defines the personal navigation routes", () => {

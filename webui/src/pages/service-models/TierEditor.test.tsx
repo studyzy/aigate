@@ -258,6 +258,30 @@ describe("TierEditor", () => {
     expect(screen.getByTestId("tier-unassigned").textContent).toContain("#10 · Model 10");
   });
 
+  it("does not recycle an id still referenced by orphaned targets", () => {
+    render(
+      <Harness
+        initialTiers={[
+          { id: "simple", name: "Simple", description: "" },
+          { id: "t1", name: "Custom", description: "" },
+        ]}
+        initialFallback="simple"
+        initialTargets={[
+          makeTarget({ id: 1, tier: "simple" }),
+          makeTarget({ id: 2, provider_model_id: 10, tier: "t1" }),
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("tier-remove-t1"));
+    expect(screen.getByTestId("tier-unassigned").textContent).toContain("#10 · Model 10");
+
+    fireEvent.click(screen.getByTestId("tier-add"));
+    // t1 仍被残留目标引用，新层级必须取 t2，否则会静默继承本应显示为未分配的模型。
+    expect(screen.getByTestId("tier-card-t2")).toBeInTheDocument();
+    expect(screen.queryByTestId("tier-card-t1")).toBeNull();
+    expect(screen.getByTestId("tier-unassigned").textContent).toContain("#10 · Model 10");
+  });
+
   it("keeps the last tier from being removed", () => {
     render(<Harness initialTiers={[DEFAULT_TIERS[0]]} initialFallback="simple" />);
     expect(screen.getByTestId("tier-remove-simple")).toBeDisabled();

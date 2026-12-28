@@ -2082,3 +2082,113 @@ func captureSlog(buf *bytes.Buffer) func() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelError})))
 	return func() { slog.SetDefault(prev) }
 }
+
+// ---------------------------------------------------------------------------
+// 回归：无 index 的多工具增量、失败终态 item 状态
+// ---------------------------------------------------------------------------
+
+// respStreamIndexlessToolChunk 组装不带 index 的 chat tool_calls 增量。
+func respStreamIndexlessToolChunk(id, name, args string) string {
+	fn := map[string]any{"arguments": args}
+	if name != "" {
+		fn["name"] = name
+	}
+	call := map[string]any{"function": fn}
+	if id != "" {
+		call["id"] = id
+		call["type"] = "function"
+	}
+	chunk := map[string]any{
+		"id":      "c1",
+		"object":  "chat.completion.chunk",
+		"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{call}}}},
+	}
+	b, _ := json.Marshal(chunk)
+	return respStreamSSE(string(b))
+}
+
+// TestResponsesStreamTranslator_IndexlessToolCallsStaySeparate：所有增量都不带 index 时，
+// 两个不同 id 的调用必须各自成为一个 item，参数续片仍按 id 归并回原 item，
+// 不能把第二个调用的名字丢掉、参数接到第一个调用上。
+func TestResponsesStreamTranslator_IndexlessToolCallsStaySeparate(t *testing.T) {
+	tr, rec := respStreamNew(t, "m")
+	for _, chunk := range []string{
+		respStreamIndexlessToolChunk("call_a", "alpha", `{"a":`),
+		respStreamIndexlessToolChunk("call_b", "beta", `{"b":`),
+		respStreamIndexlessToolChunk("call_a", "", `1}`),
+		respStreamIndexlessToolChunk("call_b", "", `2}`),
+		respStreamChatFinishChunk("tool_calls"),
+	} {
+		respStreamFeed(t, tr, chunk, 0)
+	}
+	tr.Finish()
+	events := respStreamEvents(t, rec.Body.String())
+
+	added := respStreamAllOf(events, "response.output_item.added")
+	if len(added) != 2 {
+		t.Fatalf("output_item.added count = %d, want 2: %v", len(added), respStreamEventNames(events))
+	}
+	var names []string
+	for _, ev := range added {
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(ev[1]), &payload); err != nil {
+			t.Fatalf("unmarshal added payload: %v", err)
+		}
+		item, _ := payload["item"].(map[string]any)
+		name, _ := item["name"].(string)
+		names = append(names, name)
+	}
+	if names[0] != "alpha" || names[1] != "beta" {
+		t.Fatalf("added item names = %v, want [alpha beta]", names)
+	}
+	output, _ := respStreamCompleted(t, events)["output"].([]any)
+	if len(output) != 2 {
+		t.Fatalf("terminal output len = %d, want 2: %#v", len(output), output)
+	}
+	want := []struct {
+		name string
+		args string
+	}{{"alpha", `{"a":1}`}, {"beta", `{"b":2}`}}
+	for i, tc := range want {
+		item, _ := output[i].(map[string]any)
+		if item["name"] != tc.name || item["arguments"] != tc.args {
+			t.Fatalf("output[%d] = %#v, want name=%s arguments=%s", i, item, tc.name, tc.args)
+		}
+	}
+}
+
+// TestResponsesStreamTranslator_FailedTerminalItemsAreFailed：response.failed 的终态 payload
+// 与之前发出的 output_item.done 事件里，每个 item 都必须是 failed，不能是 completed。
+func TestResponsesStreamTranslator_FailedTerminalItemsAreFailed(t *testing.T) {
+	tr, rec := respStreamNew(t, "m")
+	respStreamFeed(t, tr, respStreamChatTextChunk("half"), 0)
+	respStreamFeed(t, tr, respStreamChatToolChunk(0, "call_1", "alpha", `{"a":`), 0)
+	tr.Abort("upstream stream read error")
+	events := respStreamEvents(t, rec.Body.String())
+
+	if got := respStreamLastTerminal(t, events); got != "response.failed" {
+		t.Fatalf("terminal = %q, want response.failed", got)
+	}
+	for _, ev := range respStreamAllOf(events, "response.output_item.done") {
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(ev[1]), &payload); err != nil {
+			t.Fatalf("unmarshal done payload: %v", err)
+		}
+		item, _ := payload["item"].(map[string]any)
+		if item["status"] != respStatusFailed {
+			t.Fatalf("output_item.done item status = %v, want failed", item["status"])
+		}
+	}
+	failed := respStreamDataOf(t, events, "response.failed", 0)
+	resp, _ := failed["response"].(map[string]any)
+	output, _ := resp["output"].([]any)
+	if len(output) != 2 {
+		t.Fatalf("failed terminal output len = %d, want 2: %#v", len(output), output)
+	}
+	for i, raw := range output {
+		item, _ := raw.(map[string]any)
+		if item["status"] != respStatusFailed {
+			t.Fatalf("failed output[%d] status = %v, want failed", i, item["status"])
+		}
+	}
+}

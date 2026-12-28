@@ -60,7 +60,10 @@ func truncateUTF8Bytes(s string, limit int) string {
 // RecordAgentUASample 记录一次原始 User-Agent 观察：同一 UA 累加计数并推进末见时间。
 // 空白 UA 直接忽略；达到容量上限后只更新已有行，新 UA 仅告警不落行。
 func (s *Store) RecordAgentUASample(ctx context.Context, userAgent string, at time.Time) error {
-	ua := truncateUTF8Bytes(strings.TrimSpace(userAgent), maxAgentUASampleBytes)
+	// User-Agent 来自请求头，Go 的头部解析允许 obs-text（0x80-0xFF）等非法 UTF-8 字节；
+	// MySQL utf8mb4_bin 严格模式会拒绝这样的字符串，进而回滚整条用量派生投影。
+	// 先归一化为合法 UTF-8，再按 rune 边界截断到列宽。
+	ua := truncateUTF8Bytes(strings.ToValidUTF8(strings.TrimSpace(userAgent), "\uFFFD"), maxAgentUASampleBytes)
 	if ua == "" {
 		return nil
 	}

@@ -38,3 +38,66 @@ func TestOpenAPIDocumentParses(t *testing.T) {
 		t.Fatal("docs/openapi.yaml 缺少 paths 根字段")
 	}
 }
+
+// TestOpenAPINoRequiredAuthorizationHeaderParameter 断言不把 Authorization 头写成 required 参数：
+// 它与全局 bearerAuth 重复，且与同时声明 cookieAuth 的接口冲突，OpenAPI 工具会强制
+// Cookie 鉴权的调用方也传 Authorization 头。鉴权方式一律由 security 方案表达。
+func TestOpenAPINoRequiredAuthorizationHeaderParameter(t *testing.T) {
+	data, err := os.ReadFile("../../docs/openapi.yaml")
+	if err != nil {
+		t.Fatalf("读 docs/openapi.yaml 失败: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("docs/openapi.yaml 不是合法 YAML: %v", err)
+	}
+	components, ok := doc["components"].(map[string]any)
+	if !ok {
+		t.Fatal("docs/openapi.yaml 缺少 components")
+	}
+	schemes, ok := components["securitySchemes"].(map[string]any)
+	if !ok {
+		t.Fatal("docs/openapi.yaml 缺少 components.securitySchemes")
+	}
+	for _, name := range []string{"bearerAuth", "cookieAuth"} {
+		if _, ok := schemes[name]; !ok {
+			t.Errorf("docs/openapi.yaml 缺少全局鉴权方案 %q", name)
+		}
+	}
+
+	paths, ok := doc["paths"].(map[string]any)
+	if !ok {
+		t.Fatal("docs/openapi.yaml 缺少 paths 根字段")
+	}
+	checked := 0
+	for path, item := range paths {
+		ops, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, method := range []string{"get", "post", "put", "patch", "delete"} {
+			op, ok := ops[method].(map[string]any)
+			if !ok {
+				continue
+			}
+			params, ok := op["parameters"].([]any)
+			if !ok {
+				continue
+			}
+			for _, raw := range params {
+				p, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if p["name"] == "Authorization" && p["in"] == "header" && p["required"] == true {
+					t.Errorf("docs/openapi.yaml 的 %s %s 仍声明 required 的 Authorization 头参数（应只用 security 方案）",
+						method, path)
+				}
+			}
+			checked++
+		}
+	}
+	if checked == 0 {
+		t.Fatal("未解析到任何控制面操作，断言范围疑似失效")
+	}
+}

@@ -100,7 +100,7 @@ func (g *Gateway) newMCPServer() *mcp.Server {
 // requestScope 从本次请求头现算范围；SSE 无 Extra.Header 时按建流 GET 的冻结集合与
 // 当次授权求交现算，缺失一律失败。
 func (g *Gateway) requestScope(ctx context.Context, req mcp.Request) (*Scope, error) {
-	scope, err := g.scopeFromRequest(req)
+	scope, err := g.scopeFromRequest(ctx, req)
 	if err == nil {
 		// 优先与本次请求的收窄范围求交：内部头由 wrapStreamable 逐请求覆盖，SDK 会把
 		// 入站 Header 原样放进 RequestExtra.Header，因此 PathValue/?servers= 求值结果可达。
@@ -123,9 +123,10 @@ func (g *Gateway) requestScope(ctx context.Context, req mcp.Request) (*Scope, er
 	return nil, err
 }
 
-// scopeFromRequest 用 req.GetExtra().Header 现算本次范围：复原最小 HTTP 请求后复用
-// authKeyMCP 的密钥校验、范围求值与会话复核，不把 Scope 写进 SDK 的 handler ctx。
-func (g *Gateway) scopeFromRequest(req mcp.Request) (*Scope, error) {
+// scopeFromRequest 用 req.GetExtra().Header 现算本次范围：复原携带 handler ctx 的最小
+// HTTP 请求后复用 authKeyMCP 的密钥校验、范围求值与会话复核（DB 查询因此受调用方
+// 取消/超时/追踪值约束），不把 Scope 写进 SDK 的 handler ctx。
+func (g *Gateway) scopeFromRequest(ctx context.Context, req mcp.Request) (*Scope, error) {
 	extra := req.GetExtra()
 	if extra == nil || extra.Header == nil || g.store == nil {
 		return nil, errScopeUnavailable
@@ -139,6 +140,10 @@ func (g *Gateway) scopeFromRequest(req mcp.Request) (*Scope, error) {
 		URL:    &url.URL{Path: "/mcp"},
 		Header: headers,
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	r = r.WithContext(ctx)
 	capture := &authCaptureWriter{header: make(http.Header)}
 	// 外层包装已生成请求 ID 并回写响应头；沿用同一 ID，供后续审计行对账。
 	if id := extra.Header.Get(requestlog.RequestIDHeader); id != "" {
@@ -621,7 +626,15 @@ func (w *sseSessionWriter) capture(p []byte) {
 		chunk = chunk[:remain]
 	}
 	w.buf = append(w.buf, chunk...)
-	for _, line := range bytes.Split(w.buf, []byte("\n")) {
+	// 只解析换行结束的完整行：SSE endpoint 事件可能分多次 Write 到达，把未结束的
+	// 片段当成一行会截短 sessionid 并永久绑定错误会话。未结束的尾部留到下次 Write。
+	for len(w.buf) > 0 {
+		idx := bytes.IndexByte(w.buf, '\n')
+		if idx < 0 {
+			break
+		}
+		line := w.buf[:idx]
+		w.buf = w.buf[idx+1:]
 		data, ok := bytes.CutPrefix(line, []byte("data: "))
 		if !ok {
 			continue
@@ -638,6 +651,10 @@ func (w *sseSessionWriter) capture(p []byte) {
 		w.gateway.bindSession(id, w.scope)
 		w.bound = true
 		return
+	}
+	// 缓冲区打满仍未出现完整行时丢弃尾部，避免后续 endpoint 事件永远进不了扫描。
+	if len(w.buf) >= maxSSEProbeBytes && bytes.IndexByte(w.buf, '\n') < 0 {
+		w.buf = w.buf[:0]
 	}
 }
 

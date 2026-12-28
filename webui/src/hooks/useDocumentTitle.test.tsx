@@ -28,6 +28,7 @@ import { setLang, translate } from "@/i18n";
 import { clearToken, setToken } from "@/lib/session";
 
 import { routes } from "../router";
+import { AuthContext } from "@/lib/auth";
 import { titleKeyForPath } from "./useDocumentTitle";
 
 function expectedTitle(lang: "en" | "zh-CN", key: Parameters<typeof translate>[1]) {
@@ -38,16 +39,20 @@ function renderAppLayout(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter
-        initialEntries={[path]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+      <AuthContext.Provider
+        value={{ id: 1, username: "tester", email: "", role: "admin", group_id: 0, group_name: "" }}
       >
-        <Routes>
-          <Route element={<AppLayout />}>
-            <Route path="*" element={<div>content</div>} />
-          </Route>
-        </Routes>
-      </MemoryRouter>
+        <MemoryRouter
+          initialEntries={[path]}
+          future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+        >
+          <Routes>
+            <Route element={<AppLayout />}>
+              <Route path="*" element={<div>content</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
     </QueryClientProvider>,
   );
 }

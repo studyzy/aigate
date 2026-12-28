@@ -1088,7 +1088,9 @@ the production default is now `false`.
 2. On MySQL, run the schema migrations required by 0.4.0 — in particular
    `sql/20261223-remove-routing-scope.sql`, `sql/20261225-user-access-token.sql`,
    `sql/20261225-quota-unit.sql`, `sql/20261226-quota-accounting.sql` and
-   `sql/20261227-finops.sql`, plus any other script required by the `CHANGELOG.md`
+   `sql/20261227-finops.sql` and `sql/20261228-daily-usage-group-key.sql` (rebuilds
+   `daily_usage_summaries.uk_daily_usage` as the 6-column key including `group_id`),
+   plus any other script required by the `CHANGELOG.md`
    0.4.0 notes and the MySQL sections below — and rebuild from the updated
    `sql/init.sql` for the `protocol_type` JSON-array change. SQLite uses
    AutoMigrate at startup.

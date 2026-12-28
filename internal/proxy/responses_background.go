@@ -157,7 +157,17 @@ func (h *Handler) startResponseBackground(bg *responsesBackgroundRequest) error 
 	if err := h.store.CreateResponseState(context.Background(), row); err != nil {
 		return err
 	}
-	go h.runResponseBackground(bg)
+	// 后台 goroutine 不受 net/http 的 handler panic 恢复保护：未捕获的 panic 会终止
+	// 整个进程（连同其他在途请求）。这里只记录日志，不写终态——panic 前可能已提交
+	// 状态，写回会覆盖既有结论；残留行交由 staleResponseStates 标记 failed。
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("background response panicked", "panic", r, "response_id", bg.respID)
+			}
+		}()
+		h.runResponseBackground(bg)
+	}()
 	return nil
 }
 

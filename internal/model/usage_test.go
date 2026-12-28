@@ -404,6 +404,113 @@ func TestDailyUsageKeepsServiceModelDimension(t *testing.T) {
 	}
 }
 
+// TestDailyUsageKeepsGroupDimension 钉住分组维度：同一天同一（用户, 密钥, 上下游模型）的用量
+// 在换组后必须落到新的 group_id 行，而不是并进第一个分组的日汇总行；否则分组报表与
+// 配额账本归属会记错分组。三侧（init.sql / GORM uniqueIndex / ON CONFLICT 列）必须一致。
+func TestDailyUsageKeepsGroupDimension(t *testing.T) {
+	store, dsn := newTestStoreAt(t)
+	db := openReadDB(t, dsn)
+	ctx := testCtx()
+
+	created := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	entry := func(groupID uint, total int) *model.LLMUsageLog {
+		return &model.LLMUsageLog{
+			UserID: 1, APIKeyID: 2, ProviderModelID: 3, ServiceModelID: 4,
+			GroupID: groupID, PromptTokens: total, TotalTokens: total, CreatedAt: created,
+		}
+	}
+	// 组内先记两笔（验证仍会在同一行累加），再换组记一笔。
+	for _, e := range []*model.LLMUsageLog{entry(10, 30), entry(10, 12), entry(20, 45)} {
+		if err := store.UpsertDailyUsage(ctx, e); err != nil {
+			t.Fatalf("UpsertDailyUsage: %v", err)
+		}
+	}
+
+	var rows []model.DailyUsageSummary
+	if err := db.Order("group_id ASC").Find(&rows).Error; err != nil {
+		t.Fatalf("read daily summaries: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("daily summary rows = %d, want 2 (usage before/after a group move)", len(rows))
+	}
+	if rows[0].GroupID != 10 || rows[0].RequestCount != 2 || rows[0].TotalTokens != 42 {
+		t.Fatalf("rows[0] = %+v, want group 10 request_count=2 total=42", rows[0])
+	}
+	if rows[1].GroupID != 20 || rows[1].RequestCount != 1 || rows[1].TotalTokens != 45 {
+		t.Fatalf("rows[1] = %+v, want group 20 request_count=1 total=45", rows[1])
+	}
+
+	// 分组报表按 group_id 汇总时也各自独立，不被 5 列聚合键污染。
+	summary, err := store.QueryUsageSummary(ctx, model.UsageFilter{}, "group")
+	if err != nil {
+		t.Fatalf("QueryUsageSummary(group): %v", err)
+	}
+	if len(summary) != 2 {
+		t.Fatalf("group summary rows = %d, want 2 (%+v)", len(summary), summary)
+	}
+	for i, want := range []struct {
+		groupID uint
+		total   int64
+	}{{10, 42}, {20, 45}} {
+		if summary[i].GroupID != want.groupID || summary[i].TotalTokens != want.total {
+			t.Errorf("group summary %d = %+v, want group=%d total=%d", i, summary[i], want.groupID, want.total)
+		}
+	}
+}
+
+// TestApplyDailyUsageCostDeltas_KeepsGroupDimension 钉住价目纠错的成本增量也按完整聚合键
+// （含 group_id）定位日汇总行：换组产生的两行不能被同一条增量各加一遍。
+func TestApplyDailyUsageCostDeltas_KeepsGroupDimension(t *testing.T) {
+	store, dsn := newTestStoreAt(t)
+	db := openReadDB(t, dsn)
+	ctx := testCtx()
+
+	created := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	entry := func(groupID uint) *model.LLMUsageLog {
+		return &model.LLMUsageLog{
+			UserID: 1, APIKeyID: 2, ProviderModelID: 3, ServiceModelID: 4,
+			GroupID: groupID, TotalTokens: 10,
+			CostVendorNanos: 100, CostPlatformNanos: 100, CreatedAt: created,
+		}
+	}
+	for _, e := range []*model.LLMUsageLog{entry(10), entry(20)} {
+		if err := store.UpsertDailyUsage(ctx, e); err != nil {
+			t.Fatalf("UpsertDailyUsage: %v", err)
+		}
+	}
+
+	deltas := []model.DailyUsageCostDelta{
+		{Date: model.LocalDate(created), UserID: 1, APIKeyID: 2,
+			ProviderModelID: 3, ServiceModelID: 4, GroupID: 10, VendorNanos: 50, PlatformNanos: 50},
+		{Date: model.LocalDate(created), UserID: 1, APIKeyID: 2,
+			ProviderModelID: 3, ServiceModelID: 4, GroupID: 20, VendorNanos: 70, PlatformNanos: 70},
+	}
+	if err := store.ApplyDailyUsageCostDeltas(ctx, deltas); err != nil {
+		t.Fatalf("ApplyDailyUsageCostDeltas: %v", err)
+	}
+
+	var rows []model.DailyUsageSummary
+	if err := db.Order("group_id ASC").Find(&rows).Error; err != nil {
+		t.Fatalf("read daily summaries: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("daily summary rows = %d, want 2", len(rows))
+	}
+	if rows[0].GroupID != 10 || rows[0].CostVendorNanos != 150 || rows[0].CostPlatformNanos != 150 {
+		t.Errorf("group 10 row = %+v, want 150/150", rows[0])
+	}
+	if rows[1].GroupID != 20 || rows[1].CostVendorNanos != 170 || rows[1].CostPlatformNanos != 170 {
+		t.Errorf("group 20 row = %+v, want 170/170", rows[1])
+	}
+
+	// 不存在的 group_id 必须报错回滚，不能静默跳过。
+	missing := deltas[0]
+	missing.GroupID = 99
+	if err := store.ApplyDailyUsageCostDeltas(ctx, []model.DailyUsageCostDelta{missing}); err == nil {
+		t.Error("ApplyDailyUsageCostDeltas(unknown group) = nil, want error")
+	}
+}
+
 // TestUsageLogStoresBothDimensions 钉住明细行同时落 provider_model_id 与 service_model_id，
 // 且两者各自可作为过滤条件命中同一行。
 func TestUsageLogStoresBothDimensions(t *testing.T) {

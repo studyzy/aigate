@@ -38,6 +38,10 @@ import (
 // （-max-request-body-mb），由调用方通过 Middleware 传入，保证被接受的请求体完整入库。
 const MaxCapturedResponseBytes = 1 << 20
 
+// responseCaptureHeadroom 是响应采集保留的余量：先按「上限 + 余量」累积再掩码，
+// 掩码完成后才截断到上限，避免跨在截断边界的 PII 只留下未掩码的前缀。
+const responseCaptureHeadroom = 64 << 10
+
 // RequestIDHeader 是回给客户端、并与日志行 id 对齐的响应头。
 const RequestIDHeader = "X-AIGate-Request-Id"
 
@@ -170,6 +174,11 @@ func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Ha
 			requestBody = requestBody[:maxRequestBodyBytes]
 			truncated = true
 		}
+		// 先掩码后截断：余量区让跨边界的原文完整参与替换，最终输出仍受上限约束。
+		if len(responseBody) > MaxCapturedResponseBytes {
+			responseBody = responseBody[:MaxCapturedResponseBytes]
+			truncated = true
+		}
 
 		e := Entry{
 			ID:              id,
@@ -298,6 +307,7 @@ type captureWriter struct {
 	ttftMS      int
 	buf         bytes.Buffer
 	truncated   bool
+	dropped     bool
 }
 
 func (cw *captureWriter) Header() http.Header { return cw.w.Header() }
@@ -337,16 +347,22 @@ func (cw *captureWriter) Flush() {
 // Unwrap 供 http.ResponseController 取得底层 ResponseWriter。
 func (cw *captureWriter) Unwrap() http.ResponseWriter { return cw.w }
 
-// accumulate 累积到上限后只置 truncated、不再追加；空写入不改变状态。
+// accumulate 按「最终上限 + 余量」累积：余量供掩码完整匹配跨边界的原文，
+// 到余量上限后只置 dropped/truncated、不再追加；空写入不改变状态。
 func (cw *captureWriter) accumulate(p []byte) {
-	if cw.truncated || len(p) == 0 {
+	if cw.dropped || len(p) == 0 {
 		return
 	}
-	remaining := MaxCapturedResponseBytes - cw.buf.Len()
+	remaining := MaxCapturedResponseBytes + responseCaptureHeadroom - cw.buf.Len()
 	if len(p) > remaining {
 		cw.buf.Write(p[:remaining])
+		cw.dropped = true
 		cw.truncated = true
 		return
 	}
 	cw.buf.Write(p)
+	if cw.buf.Len() > MaxCapturedResponseBytes {
+		// 按掩码前的采集长度判定截断，掩码缩短正文也不能把已丢弃的尾部误标为完整。
+		cw.truncated = true
+	}
 }

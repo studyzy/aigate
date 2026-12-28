@@ -424,6 +424,67 @@ describe("service model page", () => {
     expect(save.disabled).toBe(true);
   });
 
+  it("keeps each capability input's error until that field is fixed", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit model service" });
+    const context = within(dialog).getByTestId("service-model-context-window") as HTMLInputElement;
+    const output = within(dialog).getByTestId("service-model-max-output-tokens") as HTMLInputElement;
+    const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+
+    fireEvent.change(context, { target: { value: "abc" } });
+    expect(save.disabled).toBe(true);
+    // 修好另一个字段不能把 contextWindow 的错误清掉，否则会带旧值静默保存。
+    fireEvent.change(output, { target: { value: "4096" } });
+    expect(save.disabled).toBe(true);
+    expect(within(dialog).getByText(/Enter a non-negative integer/)).toBeTruthy();
+
+    fireEvent.change(context, { target: { value: "128000" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(callBodies("/admin/service-models/5", "PUT")).toHaveLength(1));
+    expect(callBodies("/admin/service-models/5", "PUT")[0]).toMatchObject({
+      context_window: 128000,
+      max_output_tokens: 4096,
+    });
+  });
+
+  it("shows a retryable error when the strategy catalog fails, instead of empty tabs", async () => {
+    const original = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(((path: string, init?: RequestInit) => {
+      if (path === "/admin/service-models/strategies") return Promise.reject(new Error("strategies down"));
+      return original(path, init);
+    }) as never);
+    try {
+      renderPage();
+      expect((await screen.findByRole("alert")).textContent).toContain("strategies down");
+      expect(screen.queryByRole("tablist")).toBeNull();
+      expect(screen.queryByTestId("service-model-new")).toBeNull();
+
+      vi.mocked(api).mockImplementation(original as never);
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByTestId("service-model-tab-simple")).toBeTruthy();
+    } finally {
+      vi.mocked(api).mockImplementation(original as never);
+    }
+  });
+
+  it("does not derive tabs from an empty strategy catalog", async () => {
+    const original = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(((path: string, init?: RequestInit) => {
+      if (path === "/admin/service-models/strategies") return Promise.resolve({ strategies: [] });
+      return original(path, init);
+    }) as never);
+    try {
+      renderPage();
+      expect((await screen.findByRole("alert")).textContent).toContain("Could not load data");
+      expect(screen.queryByRole("tablist")).toBeNull();
+    } finally {
+      vi.mocked(api).mockImplementation(original as never);
+    }
+  });
+
   it("defaults a new model service to simple-shuffle and submits json fields as objects", async () => {
     renderPage();
     const dialog = await openNewDrawer();
@@ -1126,6 +1187,15 @@ describe("service model page", () => {
     fireEvent.click(within(dialog).getByTestId("tier-target-remove-21"));
     await waitFor(() => {
       expect((within(dialog).getByTestId("tier-default-model") as HTMLSelectElement).value).toBe("0");
+    });
+    // DELETE 立即生效，清空的 default_model_id 必须同时 PUT 落库，不能只改抽屉本地表单。
+    const put = callBodies("/admin/service-models/5", "PUT").at(-1);
+    expect(put).toBeTruthy();
+    expect(Object.keys(put ?? {})).toEqual(["routing_strategy_args"]);
+    expect(JSON.parse(String(put?.routing_strategy_args)) as Record<string, unknown>).toMatchObject({
+      default_model_id: 0,
+      fallback_tier: "medium",
+      tiers: defaultTiers(),
     });
   });
 

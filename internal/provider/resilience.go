@@ -149,23 +149,10 @@ func sendWithRetry(
 	if maxRetries <= 0 {
 		return do(req)
 	}
-	// prev 持有「上一次尝试的结果」：只有确认要重试时才丢弃它，
-	// 确认不重试时必须原样交回调用方（调用方负责关闭 resp.Body）。
-	var prevResp *http.Response
-	var prevErr error
+	// attemptReq 是本轮要发的请求；下一轮的请求体必须在丢弃本轮响应之前准备好，
+	// 否则「不可重放」时会把 body 已读空且关闭的响应交回调用方。
+	attemptReq := req
 	for attempt := 0; ; attempt++ {
-		attemptReq := req
-		if attempt > 0 {
-			cloned, ok := cloneRequestForRetry(req)
-			if !ok {
-				// 请求体不可重放：不能再发一次（req 的 body 已被上一次 Do 消费，
-				// 重发等于把一个空 body 交给上游）。把上一次的结果交回调用方。
-				slog.WarnContext(ctx, "upstream request body is not replayable, retry aborted",
-					"attempt", attempt)
-				return prevResp, prevErr
-			}
-			attemptReq = cloned
-		}
 		resp, err := do(attemptReq)
 		if attempt >= maxRetries || ctx.Err() != nil {
 			return resp, err
@@ -173,11 +160,18 @@ func sendWithRetry(
 		if err == nil && (resp == nil || !IsRetryableStatus(resp.StatusCode)) {
 			return resp, err
 		}
+		cloned, ok := cloneRequestForRetry(req)
+		if !ok {
+			// 请求体不可重放：不能再发一次（重发等于把一个空 body 交给上游）。
+			// 本轮响应尚未被读空/关闭，原样交回调用方（含完整错误体）。
+			slog.WarnContext(ctx, "upstream request body is not replayable, retry aborted",
+				"attempt", attempt+1)
+			return resp, err
+		}
 		if resp != nil {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxUpstreamErrorBodyBytes))
 			_ = resp.Body.Close()
 		}
-		prevResp, prevErr = resp, err
 		status := 0
 		if resp != nil {
 			status = resp.StatusCode
@@ -187,6 +181,7 @@ func sendWithRetry(
 		}
 		slog.WarnContext(ctx, "upstream attempt failed, retrying",
 			"attempt", attempt+1, "max_retries", maxRetries, "status", status, "error", err)
+		attemptReq = cloned
 	}
 }
 

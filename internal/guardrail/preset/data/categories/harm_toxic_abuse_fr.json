@@ -28,7 +28,7 @@
   },
   {
     "id": "bite",
-    "match": "bite",
+    "match": "grosse bite|petite bite|suce ma bite",
     "tags": [
       "profanity",
       "french"
@@ -226,7 +226,7 @@
   },
   {
     "id": "con",
-    "match": "con",
+    "match": "espèce de con|pauvre con|sale con|espèce de conne",
     "tags": [
       "profanity",
       "french"

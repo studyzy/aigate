@@ -75,6 +75,7 @@ type dailyDeltaKey struct {
 	APIKeyID        uint
 	ProviderModelID uint
 	ServiceModelID  uint
+	GroupID         uint
 }
 
 // usageDailyCostDeltaKey 是五张实体用量表成本增量的聚合键：每张表按各自唯一键聚合，
@@ -446,6 +447,7 @@ func recomputeComputedUsage(ctx context.Context, tx *model.Store, priceID uint, 
 						APIKeyID:        row.APIKeyID,
 						ProviderModelID: row.ProviderModelID,
 						ServiceModelID:  row.ServiceModelID,
+						GroupID:         row.GroupID,
 					}
 					d := deltas[key]
 					d.Date = key.Date
@@ -453,6 +455,7 @@ func recomputeComputedUsage(ctx context.Context, tx *model.Store, priceID uint, 
 					d.APIKeyID = key.APIKeyID
 					d.ProviderModelID = key.ProviderModelID
 					d.ServiceModelID = key.ServiceModelID
+					d.GroupID = key.GroupID
 					d.VendorNanos += vendor - row.CostVendorNanos
 					d.PlatformNanos += platform - row.CostPlatformNanos
 					deltas[key] = d

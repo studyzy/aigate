@@ -93,7 +93,12 @@ export function TierEditor({
 
   function addTier() {
     if (tiers.length >= MAX_TIERS) return;
-    const id = nextTierId(tiers);
+    // 被残留目标引用的 id 视为已占用，避免新层级静默接收本应显示为未分配的模型。
+    const reserved = [
+      ...tiers,
+      ...targets.map((target) => ({ id: target.tier, name: "", description: "" })),
+    ];
+    const id = nextTierId(reserved);
     setEditingFor(id, true);
     onChangeTiers([...tiers, { id, name: "", description: "" }]);
   }

@@ -230,17 +230,26 @@ func (decisionStrategy) ValidateConfig(ctx context.Context, raw string) (json.Ra
 // pricedCandidate 是带比价标量的候选，仅用于排序。
 type pricedCandidate struct {
 	candidate model.Candidate
-	// nanos 是比价标量（CostNanos，以模型币种计）；ok=false 表示无生效价目，排在已定价候选之后。
+	// nanos 是比价标量（CostNanos，以模型币种计）；ok=false 表示无生效价目或币种不可比，
+	// 排在已定价候选之后。
 	nanos int64
 	ok    bool
+	// currency 是该候选生效价目的币种，用于避免跨币种直接比较纳元数。
+	currency string
 }
 
 // Select 实现 Strategy：单候选 → 非 chat 入口 → 判定模型选层级 → 回退层级 → 默认模型 → 首候选兜底。
 //
 // 返回 error 表示本策略无法给出结论（未配置决策模型、决策失败、空回答、层级不可用等），
-// 调用方按策略不变量兜底到候选集首个（见 strategy.go 的 selectCandidate）。
+// 调用方按策略不变量兜底到候选集首个（见 strategy.go 的 selectCandidate）；
+// 唯一例外是 errQuotaUnavailable（记账基础设施失败），selectCandidateWithError 原样上抛，
+// 由调用方以 503 中止请求，不参与任何首候选兜底。
 func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in RouteInput, deps StrategyDeps) (RouteResult, error) {
 	c := parseDecisionConfig(cfg)
+	// 空候选集由调用方先拦成硬错误；策略被直接调用时也必须返回错误而不是索引越界。
+	if len(in.Candidates) == 0 {
+		return RouteResult{}, errors.New("decision strategy has no candidates")
+	}
 
 	// 候选只有一个：直接用它，不为一次没有选择的决定付决策费。
 	if len(in.Candidates) == 1 {
@@ -248,7 +257,7 @@ func (decisionStrategy) Select(ctx context.Context, cfg json.RawMessage, in Rout
 	}
 
 	// 非 chat 请求（嵌入等没有 messages 的入口）没有可供决策模型判断的对话文本：
-	// 不调用决策模型，直接按候选顺序返回首个候选，避免白调一次决策模型。
+	// 不调用决策模型，直接取比价升序的首个（最便宜）候选，避免白调一次决策模型。
 	//
 	// 例外（窄路径）：Responses 原生请求没有 messages，但 LatestAsk 非空时按 chat 处理，
 	// 用 LatestAsk 作题面里的用户文本；chat / Anthropic 入口已有 messages，走原逻辑不变。
@@ -443,8 +452,11 @@ func askDecisionModel(
 	return choice, nil
 }
 
-// priceCandidates 给每个候选算比价标量（ComparablePrice 返回的 CostNanos，模型币种纳元），并按「已定价在前、价格升序」排序。
+// priceCandidates 给每个候选算比价标量（ComparablePrice 返回的 CostNanos，模型币种纳元），
+// 并按「同币种已定价在前、价格升序」排序。
 //
+// ComparablePrice 不做汇率换算，不同币种的纳元数不可直接比较：以入参顺序里第一个
+// 已定价候选的币种为比较币种，其余币种一律标为未知价格排在后面，避免选出错误的「最便宜」。
 // 取价失败不阻断路由：该候选标为未知价格，排在已定价候选之后。
 func priceCandidates(ctx context.Context, candidates []model.Candidate, now time.Time, deps StrategyDeps) ([]pricedCandidate, error) {
 	out := make([]pricedCandidate, 0, len(candidates))
@@ -454,11 +466,25 @@ func priceCandidates(ctx context.Context, candidates []model.Candidate, now time
 			prices, err := deps.Prices.Prices(ctx, c.ProviderModelID)
 			if err != nil {
 				slog.Warn("load router candidate price failed", "error", err, "provider_model_id", c.ProviderModelID)
-			} else if nanos, ok := billing.ComparablePrice(prices, now); ok {
-				pc.nanos, pc.ok = nanos, true
+			} else if snap, found := billing.SelectPrice(prices, now); found {
+				if nanos, ok := billing.ComparablePrice(prices, now); ok {
+					pc.nanos, pc.ok, pc.currency = nanos, true, snap.Currency
+				}
 			}
 		}
 		out = append(out, pc)
+	}
+	var currency string
+	for _, pc := range out {
+		if pc.ok {
+			currency = pc.currency
+			break
+		}
+	}
+	for i := range out {
+		if out[i].ok && out[i].currency != currency {
+			out[i].ok = false
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].ok != out[j].ok {

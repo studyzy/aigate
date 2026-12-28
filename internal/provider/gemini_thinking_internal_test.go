@@ -81,14 +81,15 @@ func TestGeminiThinkingConfig_UnknownEffortOmitsConfig(t *testing.T) {
 	}
 }
 
-// Gemini 要求输出预算严格大于思考预算；越界时把预算钳到 maxOutputTokens-1。
+// Gemini 要求输出预算严格大于思考预算；越界时留出一半给正式回答，
+// 不能只钳到 maxOutputTokens-1（那样只剩 1 个 token 给答案）。
 func TestGeminiThinkingConfig_ClampsBudgetBelowMaxOutput(t *testing.T) {
 	cfg := geminiThinkingConfig("gemini-2.5-flash", "high", 2048) // high=4096 > 2048
 	if cfg == nil {
 		t.Fatalf("config = nil")
 	}
-	if got := cfg["thinkingBudget"]; got != 2047 {
-		t.Fatalf("thinkingBudget = %v, want 2047", got)
+	if got := cfg["thinkingBudget"]; got != 1024 {
+		t.Fatalf("thinkingBudget = %v, want 1024", got)
 	}
 }
 

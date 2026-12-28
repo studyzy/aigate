@@ -331,16 +331,25 @@ func handleCreateServiceModel(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return
 		}
-		if err := store.CreateServiceModel(r.Context(), m); err != nil {
-			writeServiceModelError(w, err)
+		// 服务行与派生候选边同步在同一事务内提交：同步失败即整体回滚，
+		// 不会出现「已落库却无审计、客户端拿不到 ID」的悬挂创建。
+		var createErr error
+		err = store.WithTx(r.Context(), func(tx *model.Store) error {
+			if createErr = tx.CreateServiceModel(r.Context(), m); createErr != nil {
+				return createErr
+			}
+			if derived {
+				return tx.SyncAIModelTargets(r.Context(), m.ID, derivedIDs)
+			}
+			return nil
+		})
+		if createErr != nil {
+			writeServiceModelError(w, createErr)
 			return
 		}
-		if derived {
-			// 服务行已创建；派生候选边同步失败返回 500，客户端重试 PUT 即可补齐。
-			if err := store.SyncAIModelTargets(r.Context(), m.ID, derivedIDs); err != nil {
-				writeInternalError(w, err)
-				return
-			}
+		if err != nil {
+			writeInternalError(w, err)
+			return
 		}
 		setAudit(r, auditActionCreate, auditResourceServiceModel, m.ID, serviceModelAuditName(m),
 			serviceModelCreateAuditChanges(m)...)
@@ -449,17 +458,26 @@ func handleUpdateServiceModel(store *model.Store) http.HandlerFunc {
 		if len(fields) > 0 {
 			fields["routing_strategy_args"] = merged.RoutingStrategyArgs
 		}
-		updated, err := store.UpdateServiceModel(r.Context(), id, fields)
-		if err != nil {
-			writeServiceModelError(w, err)
+		// 更新与派生候选边同步同事务：任一失败都回滚，避免已提交的行变更没有审计。
+		var updated *model.AIModel
+		var updateErr error
+		err = store.WithTx(r.Context(), func(tx *model.Store) error {
+			updated, updateErr = tx.UpdateServiceModel(r.Context(), id, fields)
+			if updateErr != nil {
+				return updateErr
+			}
+			if derived {
+				return tx.SyncAIModelTargets(r.Context(), updated.ID, derivedIDs)
+			}
+			return nil
+		})
+		if updateErr != nil {
+			writeServiceModelError(w, updateErr)
 			return
 		}
-		if derived {
-			// 更新已落库；派生候选边同步失败返回 500，客户端重试 PUT 即可补齐。
-			if err := store.SyncAIModelTargets(r.Context(), updated.ID, derivedIDs); err != nil {
-				writeInternalError(w, err)
-				return
-			}
+		if err != nil {
+			writeInternalError(w, err)
+			return
 		}
 		setAudit(r, auditActionUpdate, auditResourceServiceModel, updated.ID, serviceModelAuditName(updated),
 			serviceModelUpdateAuditChanges(current, updated)...)

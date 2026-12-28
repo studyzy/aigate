@@ -3,6 +3,7 @@
 > 事实源：`sql/init.sql`（50 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
 > 软删除：17 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；其中带唯一键的表多数把 `deleted_at` 纳入唯一键，使软删后可同名重建（`user_groups`、`credentials`、`webhooks` 没有唯一键）。`users.active_username_key` 与 `ai_model.active_name_key` 为生成列唯一键，仅活跃普通用户（用户名非空）/ 活跃 down 行分别取小写用户名 / 归一化模型名，其余行为 `NULL`，同样不阻塞软删后重建。
+> 日汇总：`daily_usage_summaries` 的唯一键 `uk_daily_usage` 为（date, user_id, api_key_id, provider_model_id, service_model_id, group_id），与 GORM `uniqueIndex` 和 `UpsertDailyUsage` 的 ON CONFLICT 列一致；当天换组后新用量另起一行，分组报表与配额账本不会错记到原分组。
 
 ## 用户与密钥
 
@@ -318,7 +319,7 @@ erDiagram
         bigint api_key_id "密钥ID"
         bigint provider_model_id "上游模型ID"
         bigint service_model_id "下游服务模型ID"
-        bigint group_id "分组ID"
+        bigint group_id "分组ID(唯一键之一)"
         bigint prompt_tokens "输入Token数"
         bigint completion_tokens "输出Token数"
         bigint total_tokens "总Token数"

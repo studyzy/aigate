@@ -52,6 +52,8 @@ type requestLogRow struct {
 }
 
 // requestLogDetail 在列表行之上补出两个正文列与两个头列，供详情接口返回完整 Entry。
+// 嵌入的 requestLogRow 让详情与列表的字段口径永远一致；username / key_name 由
+// enrichRequestLogRows 补齐，token / 费用 / provider 由 enrichUsageRows 补齐。
 type requestLogDetail struct {
 	requestLogRow
 	RequestBody     string `json:"request_body"`
@@ -87,10 +89,11 @@ func toRequestLogRow(r *requestlog.Row) requestLogRow {
 	}
 }
 
-// toRequestLogDetail 把完整 Entry 映射为对外 DTO（含正文与头）。
+// toRequestLogDetail 把完整 Entry 映射为对外 DTO（含正文与头）；
+// 行字段复用 toRequestLogRow，避免两个映射器随 Row 新增字段而漂移。
 func toRequestLogDetail(e *requestlog.Entry) requestLogDetail {
 	return requestLogDetail{
-		requestLogRow: requestLogRow{
+		requestLogRow: toRequestLogRow(&requestlog.Row{
 			ID:              e.ID,
 			CreatedAt:       e.CreatedAt,
 			Method:          e.Method,
@@ -104,7 +107,7 @@ func toRequestLogDetail(e *requestlog.Entry) requestLogDetail {
 			Stream:          e.Stream,
 			Error:           e.Error,
 			Truncated:       e.Truncated,
-		},
+		}),
 		RequestBody:     e.RequestBody,
 		ResponseBody:    e.ResponseBody,
 		RequestHeaders:  e.RequestHeaders,
@@ -143,7 +146,7 @@ func applyUsageLog(row *requestLogRow, u *model.LLMUsageLog) {
 }
 
 // matchUsageLogsByTime 按请求日志的完成时间与耗时做最近匹配（仅用于无 request_id 的历史行回退），
-// 返回与 rows 等长的用量下标，-1 表示未匹配。
+// 返回与 rows 等长的用量下标，-1 表示未匹配；一条用量最多被一行消费。
 func matchUsageLogsByTime(rows []requestLogRow, usages []model.LLMUsageLog) []int {
 	matched := make([]int, len(rows))
 	for i := range matched {
@@ -152,10 +155,14 @@ func matchUsageLogsByTime(rows []requestLogRow, usages []model.LLMUsageLog) []in
 	if len(rows) == 0 || len(usages) == 0 {
 		return matched
 	}
+	used := make([]bool, len(usages))
 	for i := range rows {
 		best := -1
 		bestDelta := time.Duration(1<<63 - 1)
 		for j := range usages {
+			if used[j] {
+				continue
+			}
 			u := &usages[j]
 			if u.StatusCode != 0 && u.StatusCode != rows[i].StatusCode {
 				continue
@@ -182,6 +189,9 @@ func matchUsageLogsByTime(rows []requestLogRow, usages []model.LLMUsageLog) []in
 			}
 		}
 		matched[i] = best
+		if best >= 0 {
+			used[best] = true
+		}
 	}
 	return matched
 }

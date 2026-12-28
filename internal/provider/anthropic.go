@@ -32,8 +32,9 @@ const (
 	anthropicDefaultBase = "https://api.anthropic.com"
 	anthropicVersion     = "2023-06-01"
 
-	// Default thinking budget_tokens per reasoning_effort level.
-	thinkingBudgetMinimal = 128
+	// 各 reasoning_effort 级别的默认思考预算；Anthropic 要求 budget_tokens >= 1024，
+	// 因此 minimal 与 low 都取该下限。
+	thinkingBudgetMinimal = 1024
 	thinkingBudgetLow     = 1024
 	thinkingBudgetMedium  = 2048
 	thinkingBudgetHigh    = 4096
@@ -47,14 +48,16 @@ type AnthropicProvider struct{}
 // --- request / response types ---
 
 type anthropicRequest struct {
-	Model      string               `json:"model"`
-	MaxTokens  int                  `json:"max_tokens"`
-	System     string               `json:"system,omitempty"`
-	Messages   []anthropicMessage   `json:"messages"`
-	Stream     bool                 `json:"stream,omitempty"`
-	Tools      []anthropicTool      `json:"tools,omitempty"`
-	ToolChoice *anthropicToolChoice `json:"tool_choice,omitempty"`
-	Thinking   json.RawMessage      `json:"thinking,omitempty"`
+	Model       string               `json:"model"`
+	MaxTokens   int                  `json:"max_tokens"`
+	System      string               `json:"system,omitempty"`
+	Messages    []anthropicMessage   `json:"messages"`
+	Stream      bool                 `json:"stream,omitempty"`
+	Temperature *float64             `json:"temperature,omitempty"`
+	TopP        *float64             `json:"top_p,omitempty"`
+	Tools       []anthropicTool      `json:"tools,omitempty"`
+	ToolChoice  *anthropicToolChoice `json:"tool_choice,omitempty"`
+	Thinking    json.RawMessage      `json:"thinking,omitempty"`
 }
 
 type anthropicMessage struct {
@@ -174,7 +177,7 @@ func mergeConsecutiveAnthropicMessages(msgs []anthropicMessage) []anthropicMessa
 
 // mapReasoningEffort converts an OpenAI reasoning_effort string to an Anthropic
 // thinking parameter. Returns nil if the effort is "none" or unrecognised.
-// Budget tokens: minimal=128, low=1024, medium=2048, high=4096.
+// Budget tokens: minimal=1024, low=1024, medium=2048, high=4096.
 type anthropicThinking struct {
 	Type         string `json:"type"`
 	BudgetTokens int    `json:"budget_tokens,omitempty"`
@@ -429,13 +432,20 @@ func buildAnthropicRequest(model string, reqBody []byte) ([]byte, error) {
 	// Anthropic requires max_tokens; use defaultMaxTokens when the caller omits it.
 	ar.MaxTokens = resolveAnthropicMaxTokens(&oai)
 	ar.Stream = oai.Stream
+	ar.Temperature = oai.Temperature
+	ar.TopP = oai.TopP
 	applyReasoningEffort(&oai, &ar)
 
 	return json.Marshal(ar)
 }
 
 // convertToolsToAnthropic 转换工具定义；tool_choice 仅在存在工具时透传。
+// tool_choice=none 时连工具定义一起去掉：Anthropic 没有 none 类型，只省略
+// tool_choice 会让带 tools 的请求退回 auto，模型仍可能发出 tool_use 块。
 func convertToolsToAnthropic(oai *oaiChatRequest, ar *anthropicRequest) {
+	if tc, ok := oai.ToolChoice.(string); ok && tc == "none" {
+		return
+	}
 	for _, t := range oai.Tools {
 		ar.Tools = append(ar.Tools, anthropicTool{
 			Name:        t.Function.Name,
@@ -476,11 +486,13 @@ func assistantToolCallBlocks(m oaiInputMessage) json.RawMessage {
 		})
 	}
 	for _, tc := range m.ToolCalls {
-		var args json.RawMessage
-		if tc.Function.Arguments != "" {
-			args = json.RawMessage(tc.Function.Arguments)
-		} else {
-			args = json.RawMessage("{}")
+		// Anthropic 要求 tool_use.input 是 JSON 对象；非法或被截断的历史参数
+		// 会让整块 content 编码失败并变成 null，必须回落到空对象。
+		args := json.RawMessage("{}")
+		if trimmed := []byte(strings.TrimSpace(tc.Function.Arguments)); len(trimmed) > 0 {
+			if json.Valid(trimmed) && trimmed[0] == '{' {
+				args = trimmed
+			}
 		}
 		blocks = append(blocks, map[string]interface{}{
 			"type":  "tool_use",
@@ -539,10 +551,10 @@ func resolveAnthropicMaxTokens(oai *oaiChatRequest) int {
 	}
 }
 
-// applyReasoningEffort 应用 thinking 配置：reasoning_effort 优先于直接透传；
-// 用户未显式设置 max_tokens 时，按思考预算自动调整为 budget + defaultMaxTokens。
+// applyReasoningEffort 应用 thinking 配置：reasoning_effort 优先于直接透传。
+// 启用思考时 Anthropic 还要求 max_tokens > budget_tokens，且 temperature 只能为 1，
+// 故统一在此抬升 max_tokens 并丢弃 temperature（top_p 不受此限制）。
 func applyReasoningEffort(oai *oaiChatRequest, ar *anthropicRequest) {
-	userSetMaxTokens := oai.MaxTokens != nil || oai.MaxCompletionTokens != nil
 	switch {
 	case oai.ReasoningEffort != "":
 		mapped := mapReasoningEffort(oai.ReasoningEffort)
@@ -550,15 +562,23 @@ func applyReasoningEffort(oai *oaiChatRequest, ar *anthropicRequest) {
 			return
 		}
 		ar.Thinking = mapped
-		if !userSetMaxTokens {
-			var tp anthropicThinking
-			json.Unmarshal(mapped, &tp)
-			if tp.BudgetTokens > 0 {
-				ar.MaxTokens = tp.BudgetTokens + defaultMaxTokens
-			}
-		}
 	case len(oai.Thinking) > 0:
+		if strings.TrimSpace(string(oai.Thinking)) == "null" {
+			return
+		}
 		ar.Thinking = oai.Thinking
+	default:
+		return
+	}
+	ar.Temperature = nil
+	var tp anthropicThinking
+	if err := json.Unmarshal(ar.Thinking, &tp); err != nil || tp.BudgetTokens <= 0 {
+		return
+	}
+	// 调用方显式给的 max_tokens 也可能需要抬升（例如 high=4096 配 max_tokens=2048），
+	// 否则上游会直接 400。留出 defaultMaxTokens 的回答余量，与省略 max_tokens 时同口径。
+	if ar.MaxTokens <= tp.BudgetTokens {
+		ar.MaxTokens = tp.BudgetTokens + defaultMaxTokens
 	}
 }
 
@@ -720,7 +740,7 @@ func (p *AnthropicProvider) ChatCompletion(
 	if err != nil {
 		return nil, 0, err
 	}
-	resp, err := p.postAnthropicMessages(ctx, apiKey, apiBase, body, customHeaders)
+	resp, err := p.postAnthropicMessages(ctx, apiKey, apiBase, body, false, customHeaders)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -748,22 +768,20 @@ func (p *AnthropicProvider) ChatCompletion(
 }
 
 // postAnthropicMessages 向 Anthropic Messages 端点发送已构造的请求体（调用方负责关闭响应体）。
+// stream=true 时不得设 client 级超时，否则长 SSE 会被中途截断。
 func (p *AnthropicProvider) postAnthropicMessages(
 	ctx context.Context,
 	apiKey, apiBase string,
 	body []byte,
+	stream bool,
 	customHeaders map[string]string,
 ) (*http.Response, error) {
 	httpReq, err := newUpstreamRequest(ctx, ChatEndpoint(p.baseURL(apiBase), protocol.TypeAnthropicMessages), body, anthropicAuthHeaders(apiKey), customHeaders)
 	if err != nil {
 		return nil, err
 	}
-	return doUpstream(httpReq, 5*time.Minute)
+	return doUpstream(httpReq, upstreamClientTimeout(stream))
 }
-
-// anthropicMessagesStreamTimeout 是 OpenAnthropicMessagesStream 的整体上限：流式响应的
-// 总时长由调用方的空闲超时与请求 ctx 控制，这里只兜住异常长连接（与 responses 流式一致）。
-const anthropicMessagesStreamTimeout = 30 * time.Minute
 
 // OpenAnthropicMessagesStream 向 Anthropic Messages 端点发送调用方已构造好的请求体并返回原始响应
 // （调用方负责关闭响应体、解析 SSE）。供 Responses 入口的 messages 路线使用：它自行完成
@@ -780,7 +798,12 @@ func OpenAnthropicMessagesStream(
 		return nil, err
 	}
 	httpReq.Header.Set("Accept", "text/event-stream")
-	return doUpstream(httpReq, anthropicMessagesStreamTimeout)
+	return doUpstreamStream(httpReq, anthropicMessagesStreamClient())
+}
+
+// anthropicMessagesStreamClient 是 Responses 入口 messages 路线使用的客户端（无 client 级超时）。
+func anthropicMessagesStreamClient() *http.Client {
+	return upstreamStreamClient()
 }
 
 // anthropicAuthHeaders 注入 Anthropic 上游所需的鉴权与版本头。
@@ -811,7 +834,7 @@ func (p *AnthropicProvider) ChatCompletionStream(
 	if err != nil {
 		return nil, 0, err
 	}
-	resp, err := p.postAnthropicMessages(ctx, apiKey, apiBase, body, customHeaders)
+	resp, err := p.postAnthropicMessages(ctx, apiKey, apiBase, body, true, customHeaders)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -845,6 +868,19 @@ func (p *AnthropicProvider) ChatCompletionStream(
 			continue
 		}
 		eventType, _ := event["type"].(string)
+		if eventType == "error" {
+			// Anthropic 的 event: error（如 overloaded_error）不是终态：上游若随后干净
+			// 关闭连接，必须显式报错，否则客户端只拿到被截断的流而网关按成功记账。
+			detail := "upstream emitted an error event"
+			if e, ok := event["error"].(map[string]interface{}); ok {
+				typ, _ := e["type"].(string)
+				msg, _ := e["message"].(string)
+				if typ != "" || msg != "" {
+					detail = strings.TrimSpace(typ + ": " + msg)
+				}
+			}
+			return nil, 0, richErrorf(errors.New(detail), "failed to read upstream stream")
+		}
 		translator.handleEvent(eventType, event)
 		if eventType == "message_stop" {
 			// message_stop 即 Anthropic 流的终态：此时立即成功返回，不再等上游关闭连接，
@@ -856,7 +892,8 @@ func (p *AnthropicProvider) ChatCompletionStream(
 	if err := scanner.Err(); err != nil {
 		return nil, 0, richErrorf(err, "failed to read upstream stream")
 	}
-	return &StreamResult{Usage: translator.usage}, http.StatusOK, nil
+	// 干净 EOF 但没有 message_stop 同样是截断的流，不能按成功返回。
+	return nil, 0, richErrorf(errors.New("upstream stream ended without message_stop"), "failed to read upstream stream")
 }
 
 // anthropicStreamTranslator 将 Anthropic 上游的 SSE 事件翻译为 OpenAI 流式分片写往客户端。

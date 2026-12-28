@@ -47,5 +47,11 @@ func SelectPrice(prices []DatedPrice, at time.Time) (DatedPrice, bool) {
 	if i == 0 {
 		return DatedPrice{}, false
 	}
-	return sorted[i-1], true
+	// 回退到同一 effective_at 的最早出现者，与文档约定的「先出现者为准」一致：
+	// SliceStable 保留了相等时刻的入参顺序，向前扫描即可取到第一条。
+	sel := i - 1
+	for sel > 0 && sorted[sel-1].EffectiveAt.Equal(sorted[sel].EffectiveAt) {
+		sel--
+	}
+	return sorted[sel], true
 }

@@ -233,7 +233,11 @@ function AgentContextDrawer({ policy, onClose }: { policy: AgentContextPolicy | 
           </p>
         ) : null}
         <Field label={t("agentContext.systemText")} hint={t("agentContext.systemTextHint")}>
-          <Input value={form.systemText} onChange={(e) => set("systemText", e.target.value)} />
+          <textarea
+            className="h-24 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
+            value={form.systemText}
+            onChange={(e) => set("systemText", e.target.value)}
+          />
         </Field>
         <Field label={t("agentContext.userMessageSuffix")}>
           <Input value={form.userMessageSuffix} onChange={(e) => set("userMessageSuffix", e.target.value)} />

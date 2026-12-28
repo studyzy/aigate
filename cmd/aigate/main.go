@@ -172,6 +172,9 @@ func run() error {
 		}
 		slog.Info("encryption migration finished", "migrated", migrated, "skipped", skipped, "failed", failed)
 		fmt.Printf("encryption migration finished: migrated=%d skipped=%d failed=%d\n", migrated, skipped, failed)
+		if failed > 0 {
+			return fmt.Errorf("encryption migration incomplete: %d rows failed to encrypt", failed)
+		}
 		return nil
 	}
 
@@ -202,12 +205,20 @@ func run() error {
 	// defer 注册晚于 store.Close，LIFO 保证先停止轮换（cancel + 等待退出）再关库。
 	defer startSecretRotation(store, secretRotationRetryInterval)()
 
+	// 初始化阶段任何一步失败都会直接返回。每成功 Start 一个服务就登记幂等清理，
+	// 按启动逆序执行且早于 store.Close 的 defer（LIFO），避免早期返回跳过排空、
+	// 丢失缓冲的审计/日志行，也避免后台 goroutine 操作已关闭的 store。
+	var cleanup []func(context.Context)
+	addCleanup := func(fn func(context.Context)) { cleanup = append(cleanup, fn) }
+	defer func() { runCleanup(cleanup) }()
+
 	// 护栏引擎：全进程唯一实例。Start 首次加载快照失败必须拒绝启动——
 	// 否则引擎会带着空快照静默运行（既没有 TTL 刷新，也没有运行记录写入器）。
 	eng := guardrail.NewEngine(store)
 	if err := eng.Start(context.Background()); err != nil {
 		return fmt.Errorf("start guardrail engine: %w", err)
 	}
+	addCleanup(func(ctx context.Context) { stopGuardrail(ctx, eng) })
 	// Agent 上下文策略引擎：全进程唯一实例。首次加载失败必须拒绝启动，
 	// 否则策略快照长期为空且后台 TTL 刷新不会运行。
 	agentContextEng := agentcontext.NewEngine(store)
@@ -274,12 +285,20 @@ func run() error {
 	dispatcher.SetDeliveryRetention(time.Duration(cfg.WebhookDeliveryRetentionDays) * 24 * time.Hour)
 	dispatcher.Start()
 	event.SetDefault(dispatcher)
+	addCleanup(func(ctx context.Context) {
+		event.SetDefault(nil)
+		dispatcher.Stop(ctx)
+	})
 
 	// 通知服务：站内通知落库与邮件异步投递（保留期 <= 0 表示不清理历史通知）。
 	// 须在告警评估器启动前装配为默认实例，否则启动首轮告警不会产生通知。
 	notifySvc := notify.NewService(store, time.Duration(cfg.NotificationRetentionDays)*24*time.Hour)
 	notifySvc.Start()
 	notify.SetDefault(notifySvc)
+	addCleanup(func(ctx context.Context) {
+		notify.SetDefault(nil)
+		notifySvc.Stop(ctx)
+	})
 	// 启动日志只报告邮件是否可用；读取失败按未配置处理，绝不打印 SMTP 密码。
 	smtpCfg, err := store.GetSMTPSettings(context.Background())
 	if err != nil {
@@ -304,6 +323,7 @@ func run() error {
 	if cfg.RequestLog != "none" {
 		writer.Start()
 	}
+	addCleanup(func(ctx context.Context) { writer.Stop(ctx) })
 	// R31：none 时传 nil，两个请求日志读接口不注册（返回 404，语义诚实）；
 	// /version 的能力开关也由同一个 reader 判定，避免能力声明与路由注册不一致。
 	var reader requestlog.Reader
@@ -324,6 +344,7 @@ func run() error {
 	if cfg.Callback != "none" {
 		callbackDispatcher.Start()
 	}
+	addCleanup(func(ctx context.Context) { callbackDispatcher.Stop(ctx) })
 	// Memory 写侧回流：仅 -memory=core 且解析配置 Extract=true 时创建并启动 Dispatcher；
 	// 插件直接构造（不走 callback.Register），与观测回调并行时经 Fanout 组装。
 	var memoryDispatcher *callback.Dispatcher
@@ -392,10 +413,12 @@ func run() error {
 	usage.SetObserver(metricsCollector)
 	proxyHandler.SetMetricsObserver(metricsCollector)
 	eval.Start()
+	addCleanup(func(ctx context.Context) { eval.Stop(ctx) })
 	// 成本告警评估器：同样在 Start 前装配通知订阅方，评估循环按固定周期评估并驱动状态机。
 	finopsEval := finops.NewEvaluator(store)
 	finopsEval.SetNotifier(notifySvc)
 	finopsEval.Start()
+	addCleanup(func(ctx context.Context) { finopsEval.Stop(ctx) })
 	slog.Info("finops cost alert evaluator started")
 	// 可逆令牌化的映射存储：未配主密钥时 NewWithClient 返回 nil（tokenize 全量降级为
 	// 不可逆 mask）；单实例且未配 Redis 时回退内存实现并告警。注入后 Reload 一次，
@@ -480,10 +503,19 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	addCleanup(func(ctx context.Context) {
+		if err := gw.Close(ctx); err != nil {
+			slog.Warn("mcp gateway close incomplete", "error", err)
+		}
+		if err := agw.Stop(ctx); err != nil {
+			slog.Warn("agent gateway stop incomplete", "error", err)
+		}
+	})
 	// 派生投影 worker 放所有可能失败的初始化之后再启动，启动失败路径不会遗留后台 goroutine；
 	// 停机时在共享 shutdownCtx 下于数据面排空后停止（见下方 stopGuardrail 之后）。
 	usageWorker := accounting.NewWorker(store)
 	usageWorker.Start()
+	addCleanup(func(ctx context.Context) { usageWorker.Stop(ctx) })
 	userapi.Register(mux, store, loginLimiter)
 
 	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；其余未匹配路径保持 404。
@@ -627,6 +659,16 @@ func metricsHandler(store *model.Store, public bool, c *metrics.Collector) http.
 		return c.Handler()
 	}
 	return auth.RequireAdmin(store, c.Handler())
+}
+
+// runCleanup 按启动逆序执行已登记的幂等清理，共用同一个停机预算；
+// 正常停机序列已跑过的 Stop 会立即返回，早期错误返回时则负责排空缓冲与停 goroutine。
+func runCleanup(cleanup []func(context.Context)) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for i := len(cleanup) - 1; i >= 0; i-- {
+		cleanup[i](ctx)
+	}
 }
 
 // guardrailRunPruneInterval 是护栏运行记录的清理周期（与 webhook 投递记录清理一致，每小时一次）。
@@ -803,6 +845,11 @@ func registerMCPGateway(
 	gw.Start(cfg.MCPCallRetentionDays)
 	if agw != nil {
 		if err := agw.ReloadRegistry(ctx); err != nil {
+			// gw.Start 已拉起审计写入器与注册表刷新；错误路径必须就地关闭，
+			// 否则调用方拿不到 gw 句柄，无法排空已缓冲的审计行。
+			if closeErr := gw.Close(ctx); closeErr != nil {
+				slog.Warn("mcp gateway close incomplete", "error", closeErr)
+			}
 			return nil, fmt.Errorf("initialize agent gateway: %w", err)
 		}
 		agw.Register(mux)

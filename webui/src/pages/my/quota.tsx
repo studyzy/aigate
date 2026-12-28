@@ -141,7 +141,7 @@ export function MyQuotaPage({ projectId }: { projectId?: number }) {
       ) : (
         <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
           <h2 className="mb-3 text-sm font-medium text-slate-700">{t("my.quota.title")}</h2>
-          <RuleUsageList rules={[]} usages={usages} currency="" />
+          <RuleUsageList rules={[]} usages={usages} currency={currency} />
         </div>
       )}
 

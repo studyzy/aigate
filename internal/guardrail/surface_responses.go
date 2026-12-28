@@ -15,8 +15,10 @@ package guardrail
 
 // 本文件实现 Responses 入口的 Surface（设计 §核心类型 → Surface、§5.3）：
 //   - 请求侧扫 instructions、字符串 input、数组 input 里的 message content（字符串或
-//     input_text 块）、function_call.arguments、function_call_output.output；
-//   - 响应侧扫 output[*].content[*].text；
+//     input_text 块）、function_call.arguments、custom_tool_call.input、
+//     function_call_output.output；
+//   - 响应侧扫 output[*].content[*].text，以及 function_call.arguments /
+//     custom_tool_call.input 这类模型生成的工具载荷；
 //   - 两条回写通道都原地改写调用方传入的 body，由数据面决定要不要重新序列化。
 //
 // 与 chat Surface 的关键差别：Responses 的入口层没有预计算好的转发 body，三条转发路径
@@ -222,11 +224,19 @@ func (s *responsesSurface) scanRequest() {
 			case "", responsesItemMessage:
 				role, _ := item["role"].(string)
 				s.scanContent(item, "content", role, prefix+".content")
-			case responsesItemFunctionCall, "custom_tool_call":
+			case responsesItemFunctionCall:
 				if args, ok := item["arguments"].(string); ok {
 					s.units = append(s.units, responsesUnit{
 						path: prefix + ".arguments", role: "assistant", text: args,
 						kind: UnitKindToolArguments, owner: item, key: "arguments", blockIndex: -1,
+					})
+				}
+			case "custom_tool_call":
+				// 自由格式工具用 input 字段承载载荷，不是 arguments。
+				if input, ok := item["input"].(string); ok {
+					s.units = append(s.units, responsesUnit{
+						path: prefix + ".input", role: "assistant", text: input,
+						kind: UnitKindToolArguments, owner: item, key: "input", blockIndex: -1,
 					})
 				}
 			case responsesItemFunctionCallOutput, "custom_tool_call_output":
@@ -237,7 +247,7 @@ func (s *responsesSurface) scanRequest() {
 	}
 }
 
-// scanResponse 扫描响应侧 output[*].content[*].text。
+// scanResponse 扫描响应侧 output：消息项的文本部件，以及工具调用项的参数载荷。
 func (s *responsesSurface) scanResponse() {
 	output, ok := s.body["output"].([]any)
 	if !ok {
@@ -248,11 +258,30 @@ func (s *responsesSurface) scanResponse() {
 		if !ok {
 			continue
 		}
-		role, _ := item["role"].(string)
-		if role == "" {
-			role = "assistant"
+		prefix := "output." + strconv.Itoa(i)
+		typ, _ := item["type"].(string)
+		switch typ {
+		case responsesItemFunctionCall:
+			if args, ok := item["arguments"].(string); ok {
+				s.units = append(s.units, responsesUnit{
+					path: prefix + ".arguments", role: "assistant", text: args,
+					kind: UnitKindToolArguments, owner: item, key: "arguments", blockIndex: -1,
+				})
+			}
+		case "custom_tool_call":
+			if input, ok := item["input"].(string); ok {
+				s.units = append(s.units, responsesUnit{
+					path: prefix + ".input", role: "assistant", text: input,
+					kind: UnitKindToolArguments, owner: item, key: "input", blockIndex: -1,
+				})
+			}
+		default:
+			role, _ := item["role"].(string)
+			if role == "" {
+				role = "assistant"
+			}
+			s.scanContent(item, "content", role, prefix+".content")
 		}
-		s.scanContent(item, "content", role, "output."+strconv.Itoa(i)+".content")
 	}
 }
 

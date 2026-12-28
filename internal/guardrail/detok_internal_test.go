@@ -180,3 +180,66 @@ func TestDetokJSONWalkTruncated(t *testing.T) {
 		t.Fatalf("截断兜底结果 = %q", parsed["text"])
 	}
 }
+
+// TestDetokFailedCandidateKeepsNestedToken 钉住：解析失败的候选（第一对前缀/后缀
+// 定界）里可能嵌着一枚完整合法令牌，不能整段放行跳过它。
+func TestDetokFailedCandidateKeepsNestedToken(t *testing.T) {
+	nested := "[[AIGATE_PII:x:" + detokTok1 // 60 字节，不超 detokMaxLen
+	if len(nested) > 64 {
+		t.Fatalf("用例串过长: %d", len(nested))
+	}
+	d := testDetok()
+	out, changed := d.ReplaceFinal(nested)
+	want := "[[AIGATE_PII:x:zhangsan@example.com"
+	if !changed || out != want {
+		t.Fatalf("正常模式嵌套令牌未还原: out=%q changed=%v, want %q", out, changed, want)
+	}
+
+	deg := NewDegradedDetokenizer()
+	out, changed = deg.ReplaceFinal(nested)
+	want = "[[AIGATE_PII:x:[EMAIL_ADDRESS_REDACTED]"
+	if !changed || out != want {
+		t.Fatalf("降级模式把完整令牌原样下发: out=%q changed=%v, want %q", out, changed, want)
+	}
+}
+
+// TestDetokJSONBytesMixedCompleteAndTruncated 钉住：JSON 里既有完整令牌又有
+// max_tokens 截断令牌时，完整令牌触发的 changed 早退不得漏掉截断令牌。
+func TestDetokJSONBytesMixedCompleteAndTruncated(t *testing.T) {
+	d := testDetok()
+	trunc := detokTok1[:len(detokTok1)-6] // ID 段足够长，唯一匹配
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "截断在前",
+			body: `{"a":"hi ` + trunc + `","b":"` + detokTok1 + `"}`,
+			want: "hi zhangsan@example.com",
+		},
+		{
+			name: "完整在前",
+			body: `{"b":"` + detokTok1 + `","a":"hi ` + trunc + `"}`,
+			want: "hi zhangsan@example.com",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out, changed := d.ReplaceJSONBytes([]byte(c.body))
+			if !changed {
+				t.Fatal("应发生替换")
+			}
+			var parsed map[string]any
+			if err := json.Unmarshal(out, &parsed); err != nil {
+				t.Fatalf("替换后不是合法 JSON: %v, body=%s", err, out)
+			}
+			if parsed["a"] != c.want {
+				t.Fatalf("截断令牌未还原: a=%q, want %q", parsed["a"], c.want)
+			}
+			if parsed["b"] != "zhangsan@example.com" {
+				t.Fatalf("完整令牌未还原: b=%q", parsed["b"])
+			}
+		})
+	}
+}

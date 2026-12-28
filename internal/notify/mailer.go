@@ -95,10 +95,21 @@ func validateSMTPSettings(cfg *model.SMTPSettings, passwordSet bool) error {
 	if err != nil || from.Address == "" {
 		return errors.New("smtp_from must be a valid email address")
 	}
+	// PlainAuth 拒绝在非加密连接上发送凭据（仅 localhost/127.0.0.1/::1 例外）：
+	// none + 用户名在真实 SMTP 主机上必然发送失败，故保存配置时就报错。
+	// 回环例外与 net/smtp 口径一致，供本机假 SMTP / 开发调试路径继续使用。
+	if cfg.Username != "" && cfg.Security == "none" && !isLoopbackSMTPHost(cfg.Host) {
+		return errors.New("smtp_security must be starttls or tls when smtp_username is set")
+	}
 	if cfg.Username != "" && !passwordSet {
 		return errors.New("smtp password is required when smtp_username is set")
 	}
 	return nil
+}
+
+// isLoopbackSMTPHost 复刻 net/smtp.PlainAuth 允许非加密连接的回环主机名白名单。
+func isLoopbackSMTPHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // SMTPConfigured 报告配置是否完整到可发送邮件（Host 非空且校验通过）。
