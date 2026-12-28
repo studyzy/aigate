@@ -12,7 +12,7 @@ import { MemoryRouter } from "react-router-dom";
 import { useState, type ReactNode } from "react";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Guardrail, GuardrailBindingInput, KindCapability } from "@/api/guardrails";
+import type { Guardrail, GuardrailBindingInput, GuardrailConfig, GuardrailPreset, KindCapability } from "@/api/guardrails";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 
@@ -158,6 +158,29 @@ function BindingHarness({ initial }: { initial: GuardrailBindingInput }) {
       <output data-testid="binding-json">{JSON.stringify(bindings)}</output>
     </>
   );
+}
+
+/** KeywordHarness 让 KeywordConfig 像表单里一样受控，并把最新 config 回显到 DOM。 */
+function KeywordHarness({
+  initial,
+  actions = KEYWORD_RULE_ACTIONS,
+  presets,
+}: {
+  initial: GuardrailConfig;
+  actions?: string[];
+  presets: GuardrailPreset[];
+}) {
+  const [config, setConfig] = useState<GuardrailConfig>(initial);
+  return (
+    <>
+      <KeywordConfig config={config} onChange={setConfig} actions={actions} presets={presets} />
+      <output data-testid="keyword-config">{JSON.stringify(config)}</output>
+    </>
+  );
+}
+
+function keywordConfig(): GuardrailConfig {
+  return JSON.parse(screen.getByTestId("keyword-config").textContent ?? "{}") as GuardrailConfig;
 }
 
 function baseState(): FormState {
@@ -340,6 +363,111 @@ describe("guardrail form helpers", () => {
     fireEvent.change(screen.getByLabelText("Preset"), { target: { value: "secret" } });
     const next = onChange.mock.calls.at(-1)?.[0] as { patterns: Record<string, string>[] };
     expect(next.patterns[0]).toMatchObject({ name: "", regex: "", preset: "secret", action: "mask" });
+  });
+
+  it("ignores non-object words/patterns and non-object tokenize without crashing", () => {
+    const onChange = vi.fn();
+    renderPage(
+      <KeywordConfig
+        config={{ words: [null, "x"], patterns: ["foo", 3], tokenize: "garbage" }}
+        onChange={onChange}
+        actions={KEYWORD_RULE_ACTIONS}
+        presets={[]}
+      />,
+    );
+    // 脏条目被过滤，渲染出的规则行数量为 0；tokenize 也不会被展开成 0/1/... 索引键。
+    expect(screen.queryByTestId("keyword-word-action-0")).toBeNull();
+    expect(screen.queryByLabelText("Pattern name")).toBeNull();
+    expect((screen.getByLabelText(/Tokenize session TTL/) as HTMLInputElement).value).toBe("");
+
+    fireEvent.change(screen.getByLabelText(/Tokenize session TTL/), { target: { value: "30m" } });
+    expect(onChange.mock.calls.at(-1)?.[0].tokenize).toEqual({ session_ttl: "30m" });
+  });
+
+  it("shows a persisted action that is missing from the options instead of the first option", () => {
+    renderPage(
+      <KeywordHarness
+        initial={{ words: [{ value: "x", action: "mask" }], patterns: [{ name: "p", regex: "x", action: "mask" }] }}
+        actions={["block", "log"]}
+        presets={[]}
+      />,
+    );
+    const wordAction = screen.getByTestId("keyword-word-action-0") as HTMLSelectElement;
+    expect(wordAction.value).toBe("mask");
+    expect(wordAction.querySelector('option[value="mask"]')).not.toBeNull();
+    const patternAction = screen.getAllByLabelText("Rule action")[1] as HTMLSelectElement;
+    expect(patternAction.value).toBe("mask");
+    expect(patternAction.querySelector('option[value="mask"]')).not.toBeNull();
+  });
+
+  it("reflects a gated-off preset built-in action read-only instead of falling back to block", () => {
+    const presets: GuardrailPreset[] = [
+      { name: "secret", category: "pii", description: "", embedded: true, contextual: false, default_action: "MASK" },
+      { name: "plain", category: "pii", description: "", embedded: true, contextual: false, default_action: "" },
+    ];
+    renderPage(
+      <KeywordHarness
+        initial={{ patterns: [{ name: "custom", regex: "x", action: "block", preset: "" }] }}
+        actions={["block", "log"]}
+        presets={presets}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Preset"), { target: { value: "secret" } });
+    const config = keywordConfig();
+    expect((config.patterns as Record<string, string>[])[0]).toMatchObject({
+      preset: "secret",
+      name: "",
+      regex: "",
+      action: "mask",
+    });
+    const action = screen.getAllByLabelText("Rule action")[0] as HTMLSelectElement;
+    expect(action.value).toBe("mask");
+    expect(action.disabled).toBe(true);
+    expect((screen.getByLabelText("Pattern name") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Regex (RE2)") as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("detaching a preset keeps name/regex/action and clearing a name detaches the preset", () => {
+    const presets: GuardrailPreset[] = [
+      { name: "secret", category: "pii", description: "", embedded: true, contextual: false, default_action: "MASK" },
+    ];
+    renderPage(
+      <KeywordHarness
+        initial={{ patterns: [{ name: "custom", regex: "x", action: "log", preset: "" }] }}
+        actions={KEYWORD_RULE_ACTIONS}
+        presets={presets}
+      />,
+    );
+    // 选预置会清空 name/regex，但动作取预置自带值。
+    fireEvent.change(screen.getByLabelText(/^Preset/), { target: { value: "secret" } });
+    expect((keywordConfig().patterns as Record<string, string>[])[0]).toMatchObject({ preset: "secret", action: "mask" });
+    // 取消预置只解除引用：name/regex/action 不丢，不能产生 {regex:"", preset:""} 空壳。
+    fireEvent.change(screen.getByLabelText(/^Preset/), { target: { value: "" } });
+    expect((keywordConfig().patterns as Record<string, string>[])[0]).toMatchObject({ preset: "", action: "mask" });
+    expect((screen.getByLabelText("Pattern name") as HTMLInputElement).disabled).toBe(false);
+
+    fireEvent.change(screen.getByLabelText(/^Preset/), { target: { value: "secret" } });
+    fireEvent.change(screen.getByLabelText(/^Preset/), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Pattern name"), { target: { value: "renamed" } });
+    expect((keywordConfig().patterns as Record<string, string>[])[0]).toMatchObject({ name: "renamed", preset: "" });
+  });
+
+  it("selecting a preset without a built-in action keeps the current rule action", () => {
+    const presets: GuardrailPreset[] = [
+      { name: "plain", category: "pii", description: "", embedded: true, contextual: false, default_action: "" },
+    ];
+    renderPage(
+      <KeywordHarness
+        initial={{ patterns: [{ name: "custom", regex: "x", action: "log", preset: "" }] }}
+        actions={KEYWORD_RULE_ACTIONS}
+        presets={presets}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Preset"), { target: { value: "plain" } });
+    expect((keywordConfig().patterns as Record<string, string>[])[0]).toMatchObject({
+      preset: "plain",
+      action: "log",
+    });
   });
 
   it("requires target_id 0 for site bindings", () => {

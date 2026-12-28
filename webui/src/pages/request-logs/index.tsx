@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Markdown from "react-markdown";
 import { useSearchParams } from "react-router-dom";
@@ -68,6 +68,38 @@ function pretty(text: string): string {
   } catch {
     return text;
   }
+}
+
+// 头名里带凭据语义的一律脱敏：白名单头集之外也可能由 ES/CLS 等外部日志源带入。
+const SENSITIVE_HEADER = /authorization|api[-_]?key|auth|cookie|token|secret|credential|password/i;
+const REDACTED = "***";
+
+/** redactHeaders 把请求/响应头里的敏感值替换为 ***；展示与复制共用同一份文本。 */
+export function redactHeaders(text: string): string {
+  if (!text) return text;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const out: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        out[key] = SENSITIVE_HEADER.test(key)
+          ? Array.isArray(value) ? value.map(() => REDACTED) : REDACTED
+          : value;
+      }
+      return JSON.stringify(out, null, 2);
+    }
+  } catch {
+    // 非 JSON 头文本按 "Name: value" 逐行处理。
+  }
+  return text
+    .split("\n")
+    .map((line) => {
+      const colon = line.indexOf(":");
+      return colon > 0 && SENSITIVE_HEADER.test(line.slice(0, colon))
+        ? line.slice(0, colon) + ": " + REDACTED
+        : line;
+    })
+    .join("\n");
 }
 
 // copyText 优先走 Clipboard API；纯 HTTP 部署下 navigator.clipboard 不存在（非安全上下文），
@@ -240,7 +272,7 @@ function RequestPane({ body, headers }: { body: string; headers: string }) {
         {tab === "body" ? (
           <JsonViewer text={pretty(body) || "—"} className="h-[420px]" />
         ) : (
-          <PreBlock text={headers} />
+          <PreBlock text={redactHeaders(headers)} />
         )}
       </div>
     </div>
@@ -253,9 +285,10 @@ function ResponsePane({ body, headers }: { body: string; headers: string }) {
   const { t } = useI18n();
   const [paneTab, setPaneTab] = useState<"body" | "headers">("body");
   const [bodyTab, setBodyTab] = useState<"json" | "markdown" | "raw">("json");
-  const rawText = pretty(body) || "—";
-  const markdownText = extractResponseText(body) ?? rawText;
-  const jsonText = formatResponseJson(body) || "—";
+  // 正文可能是数百 KB 的 SSE/JSON，且详情每 5 秒重取；只在 body 变化时解析一次。
+  const rawText = useMemo(() => pretty(body) || "—", [body]);
+  const jsonText = useMemo(() => formatResponseJson(body) || "—", [body]);
+  const markdownText = useMemo(() => extractResponseText(body) ?? rawText, [body, rawText]);
   const tabs: { key: "json" | "markdown" | "raw"; label: string }[] = [
     { key: "json", label: t("requestLogs.responseBodyJson") },
     { key: "markdown", label: t("requestLogs.responseBodyMarkdown") },
@@ -290,7 +323,7 @@ function ResponsePane({ body, headers }: { body: string; headers: string }) {
       </div>
       <div className="p-3">
         {paneTab === "headers" ? (
-          <PreBlock text={headers} />
+          <PreBlock text={redactHeaders(headers)} />
         ) : bodyTab === "markdown" ? (
           <MarkdownBlock text={markdownText} />
         ) : bodyTab === "raw" ? (

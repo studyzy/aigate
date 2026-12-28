@@ -490,6 +490,14 @@ export function ServiceModelPage() {
   if (listQuery.isError) {
     return <QueryError error={listQuery.error} onRetry={() => void listQuery.refetch()} />;
   }
+  // 策略目录失败必须单独呈现：否则 strategies=[] 会把所有模型归到简单 Tab、Tab 计数失真，
+  // 两个新建按钮也因 tabStrategies 为空而禁用且没有错误或重试入口。
+  if (strategiesQuery.isError) {
+    return <QueryError error={strategiesQuery.error} onRetry={() => void strategiesQuery.refetch()} />;
+  }
+  if (strategiesQuery.isSuccess && strategies.length === 0) {
+    return <QueryError error={t("common.loadFailed")} onRetry={() => void strategiesQuery.refetch()} />;
+  }
 
   return (
     <section>
@@ -626,20 +634,24 @@ function useCapabilityInputs(model: ServiceModel | null) {
     contextWindow: model && model.context_window > 0 ? String(model.context_window) : "",
     maxOutputTokens: model && model.max_output_tokens > 0 ? String(model.max_output_tokens) : "",
   });
-  const [tokenError, setTokenError] = useState<string | null>(null);
+  // 两个字段各自记错：修好其中一个不能把另一个的错误清掉，否则 Save 会带旧值提交。
+  const [tokenErrors, setTokenErrors] = useState<Record<"contextWindow" | "maxOutputTokens", string | null>>({
+    contextWindow: null,
+    maxOutputTokens: null,
+  });
 
   /** setTokens 更新草稿并在可解析时同步到表单；非法值只报错、保留草稿原文。 */
   function setTokens(field: "contextWindow" | "maxOutputTokens", raw: string): number | null {
     setTokenDraft((draft) => ({ ...draft, [field]: raw }));
     const parsed = parseTokenCount(raw);
-    if (parsed === null) {
-      setTokenError(t("model.positiveIntegerRequired"));
-      return null;
-    }
-    setTokenError(null);
+    setTokenErrors((prev) => ({
+      ...prev,
+      [field]: parsed === null ? t("model.positiveIntegerRequired") : null,
+    }));
     return parsed;
   }
 
+  const tokenError = tokenErrors.contextWindow ?? tokenErrors.maxOutputTokens;
   return { tokenDraft, tokenError, setTokens };
 }
 
@@ -2209,7 +2221,15 @@ function RoutingDrawer({
         decisionState &&
         target.provider_model_id === decisionState.defaultModelID
       ) {
-        setConfig((prev) => ({ ...prev, default_model_id: 0 }));
+        // DELETE 立即生效，清空默认模型也必须立即落库：只改本地表单时关闭抽屉会留下
+        // 指向已删目标的 default_model_id，后端随后会拒绝该服务的 PUT。
+        const next = { ...config, default_model_id: 0 };
+        setConfig(next);
+        const args = strategyArgs(activeStrategy, next);
+        await api("/admin/service-models/" + model.id, {
+          method: "PUT",
+          body: JSON.stringify({ routing_strategy_args: JSON.stringify(args) }),
+        });
       }
       await refresh();
     } catch (err) {

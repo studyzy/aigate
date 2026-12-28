@@ -150,6 +150,21 @@ describe("QuotaDrawer", () => {
     });
   });
 
+  it("rejects an empty rate limit instead of silently making it unlimited", async () => {
+    renderDrawer(makeEntity(""));
+
+    fireEvent.change(screen.getByLabelText("RPM"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Rate limits must be non-negative integers");
+    expect(saveQuota).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("RPM"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveQuota).toHaveBeenCalledTimes(1));
+    expect((saveQuota.mock.calls[0]?.[0] as { rpm_limit: number }).rpm_limit).toBe(0);
+  });
+
   it("shows the save error instead of closing the drawer", async () => {
     saveQuota.mockRejectedValueOnce(new Error("save failed"));
     renderDrawer(makeEntity(""));
@@ -158,5 +173,20 @@ describe("QuotaDrawer", () => {
 
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect((await screen.findByRole("alert")).textContent).toContain("save failed");
+  });
+
+  it("saves all edited rules parsed from the raw editor text", async () => {
+    renderDrawer(makeEntity('[{"mode":"day","limit":100},{"mode":"month","limit":500}]'));
+
+    fireEvent.change(screen.getAllByLabelText(/^Limit/)[0], { target: { value: "200" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(saveQuota).toHaveBeenCalledTimes(1));
+    expect(
+      JSON.parse(String((saveQuota.mock.calls[0]?.[0] as { token_quota_rules: string }).token_quota_rules)),
+    ).toEqual([
+      { mode: "day", limit: 200, unit: "cost" },
+      { mode: "month", limit: 500, unit: "cost" },
+    ]);
   });
 });

@@ -13,6 +13,8 @@ function readPref(): Theme {
 }
 
 let pref: Theme = readPref();
+// OS 配色翻转时 pref 仍是 "system"，快照必须带上解析结果/版本，否则 useSyncExternalStore 不重渲染。
+let version = 0;
 
 function systemDark(): boolean {
   if (typeof matchMedia === "undefined") return false;
@@ -39,6 +41,7 @@ applyDocumentTheme(resolve(pref));
 
 function onSystemChange() {
   if (pref !== "system") return;
+  version += 1;
   applyDocumentTheme(resolve(pref));
   listeners.forEach((fn) => fn());
 }
@@ -64,6 +67,7 @@ export function getResolvedTheme(): ResolvedTheme {
 
 export function setTheme(next: Theme) {
   pref = next;
+  version += 1;
   if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, next);
   applyDocumentTheme(resolve(next));
   listeners.forEach((fn) => fn());
@@ -74,7 +78,11 @@ function subscribe(fn: () => void) {
   return () => listeners.delete(fn);
 }
 
+function getSnapshot(): string {
+  return `${pref}:${resolve(pref)}:${version}`;
+}
+
 export function useTheme() {
-  const current = useSyncExternalStore(subscribe, getThemePref, getThemePref);
+  const current = useSyncExternalStore(subscribe, getSnapshot, getSnapshot).split(":")[0] as Theme;
   return { pref: current, resolved: resolve(current), setTheme };
 }

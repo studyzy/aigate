@@ -15,7 +15,7 @@ import type { RequestLogDetail, RequestLogRow } from "@/api/types";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 
-import { RequestLogsPage } from "./index";
+import { redactHeaders, RequestLogsPage } from "./index";
 
 const apiState = vi.hoisted(() => ({
   logs: [] as RequestLogRow[],
@@ -255,5 +255,60 @@ describe("RequestLogsPage", () => {
     expect(screen.getByTestId("search").textContent).toBe("request_log_id=row-shared");
     expect(await screen.findByText("Request")).toBeTruthy();
     expect(await screen.findByText('"model"')).toBeTruthy();
+  });
+
+  it("redacts sensitive header values in JSON and plain-text header payloads", () => {
+    const redacted = redactHeaders(
+      JSON.stringify({
+        Authorization: ["Bearer sk-live-secret"],
+        "X-Api-Key": "upstream-key",
+        Cookie: ["session=abc"],
+        "Content-Type": ["application/json"],
+      }),
+    );
+    expect(redacted).toContain('"***"');
+    expect(redacted).toContain('"X-Api-Key": "***"');
+    expect(redacted).toContain('"Cookie": [');
+    expect(redacted).toContain('"Content-Type"');
+    expect(redacted).not.toContain("sk-live-secret");
+    expect(redacted).not.toContain("upstream-key");
+    expect(redacted).not.toContain("session=abc");
+    expect(redactHeaders("Authorization: Bearer sk-live-secret\nContent-Type: application/json")).toBe(
+      "Authorization: ***\nContent-Type: application/json",
+    );
+  });
+
+  it("shows and copies only redacted headers in the detail pane", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    apiState.logs = [logRow({ id: "row-headers" })];
+    apiState.detail = {
+      ...logRow({ id: "row-headers" }),
+      request_body: "{}",
+      request_headers: JSON.stringify({
+        Authorization: ["Bearer sk-live-secret"],
+        "Content-Type": ["application/json"],
+      }),
+      response_headers: JSON.stringify({ "Set-Cookie": ["token=abc"] }),
+      response_body: "{}",
+    };
+    renderPage();
+
+    fireEvent.click(await screen.findByText("gpt-4"));
+    expect(await screen.findByText("Request")).toBeTruthy();
+    const headerTabs = screen.getAllByRole("button", { name: "Headers" });
+    expect(headerTabs).toHaveLength(2);
+    fireEvent.click(headerTabs[0]);
+    await waitFor(() => expect(screen.getByText(/"Authorization": \[\s*"\*\*\*"\s*\]/)).toBeTruthy());
+    expect(screen.queryByText(/sk-live-secret/)).toBeNull();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Copy" })[0]);
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(String(writeText.mock.calls[0][0])).not.toContain("sk-live-secret");
+    expect(String(writeText.mock.calls[0][0])).toContain('"***"');
+
+    fireEvent.click(headerTabs[1]);
+    await waitFor(() => expect(screen.getByText(/"Set-Cookie": \[\s*"\*\*\*"\s*\]/)).toBeTruthy());
+    expect(screen.queryByText(/token=abc/)).toBeNull();
   });
 });

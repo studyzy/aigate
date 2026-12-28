@@ -57,7 +57,7 @@ const key = (
   expires_at: null,
   expired_at: null,
   bindings,
-  mcp_servers: [],
+    mcp_servers: [] as { server_id: number; allowed_tools: string[] }[],
   agents,
 });
 
@@ -73,6 +73,11 @@ const keys = [
   ),
 ];
 
+const mcpState = vi.hoisted(() => ({
+  servers: [] as Array<Record<string, unknown>>,
+  tools: [] as Array<Record<string, unknown>>,
+}));
+
 vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string) => {
     if (path === "/admin/keys") return Promise.resolve({ keys });
@@ -80,7 +85,10 @@ vi.mock("@/lib/api", () => ({
     if (path === "/admin/projects") return Promise.resolve({ projects: [{ id: 2, name: "Ops", group_id: 5 }] });
     if (path === "/admin/user-groups") return Promise.resolve({ user_groups: [] });
     if (path === "/admin/service-models") return Promise.resolve({ service_models: serviceModels });
-    if (path === "/admin/mcp/servers") return Promise.resolve({ mcp_servers: [] });
+    if (path === "/admin/mcp/servers") return Promise.resolve({ mcp_servers: mcpState.servers });
+    if (path.startsWith("/admin/mcp/servers/") && path.endsWith("/tools")) {
+      return Promise.resolve({ tools: mcpState.tools });
+    }
     if (path === "/admin/agents") {
       return Promise.resolve({
         agents: [
@@ -132,6 +140,9 @@ describe("KeysPage model bindings", () => {
   beforeEach(() => {
     setLang("en");
     vi.mocked(api).mockClear();
+    keys[0].mcp_servers = [];
+    mcpState.servers = [];
+    mcpState.tools = [];
   });
 
   it("disables and clears other models while all models is checked", async () => {
@@ -290,6 +301,9 @@ describe("KeysPage Agent grants", () => {
   beforeEach(() => {
     setLang("en");
     vi.mocked(api).mockClear();
+    keys[0].mcp_servers = [];
+    mcpState.servers = [];
+    mcpState.tools = [];
   });
 
   it("loads granted agents and submits a full replacement on save", async () => {
@@ -329,6 +343,68 @@ describe("KeysPage Agent grants", () => {
         .mock.calls.find(([path, init]) => path === "/admin/keys" && init?.method === "POST");
       expect(call).toBeTruthy();
       expect(JSON.parse(String(call?.[1]?.body))).not.toHaveProperty("agents");
+    });
+  });
+});
+
+describe("KeysPage MCP tool grants", () => {
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+  });
+
+  beforeEach(() => {
+    setLang("en");
+    vi.mocked(api).mockClear();
+    keys[0].mcp_servers = [];
+    mcpState.servers = [{ id: 1, name: "github", prefix: "gh" }];
+    mcpState.tools = [
+      { name: "list_repos", description: "", allowed: true },
+      { name: "create_issue", description: "", allowed: true },
+    ];
+  });
+
+  function savedGrants(): { server_id: number; allowed_tools: string[] }[] {
+    const call = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/keys/3" && init?.method === "PUT");
+    return (JSON.parse(String(call?.[1]?.body ?? "{}")) as { mcp_servers?: { server_id: number; allowed_tools: string[] }[] })
+      .mcp_servers ?? [];
+  }
+
+  it("removing the last tool drops the server grant instead of granting all tools", async () => {
+    keys[0].mcp_servers = [{ server_id: 1, allowed_tools: ["list_repos"] }];
+    renderPage();
+    await openEditor("plain-key");
+
+    const allowAll = await screen.findByTestId("mcp-allow-all-1") as HTMLInputElement;
+    expect(allowAll.checked).toBe(false);
+    expect((screen.getByLabelText("list_repos") as HTMLInputElement).checked).toBe(true);
+
+    fireEvent.click(screen.getByLabelText("list_repos"));
+    expect(screen.queryByTestId("mcp-allow-all-1")).toBeNull();
+    expect((screen.getByLabelText("github") as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(vi.mocked(api).mock.calls.some(([path, init]) => path === "/admin/keys/3" && init?.method === "PUT")).toBe(true);
+    });
+    // 空 allowed_tools 是通配授权；取消最后一个工具不能静默升级成它。
+    expect(savedGrants()).toEqual([]);
+  });
+
+  it("uses an explicit allow-all switch instead of an implicit wildcard list", async () => {
+    keys[0].mcp_servers = [{ server_id: 1, allowed_tools: [] }];
+    renderPage();
+    await openEditor("plain-key");
+
+    const allowAll = await screen.findByTestId("mcp-allow-all-1") as HTMLInputElement;
+    expect(allowAll.checked).toBe(true);
+    fireEvent.click(allowAll);
+    expect((screen.getByTestId("mcp-allow-all-1") as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText("list_repos") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("create_issue") as HTMLInputElement).checked).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(savedGrants()).toEqual([{ server_id: 1, allowed_tools: ["list_repos", "create_issue"] }]);
     });
   });
 });

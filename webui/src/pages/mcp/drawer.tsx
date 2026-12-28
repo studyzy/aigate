@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { Credential, MCPConnectionTest, MCPServer, MCPServerInput, MCPTool } from "@/api/types";
 import { Drawer } from "@/components/ui/Overlay";
@@ -88,6 +88,15 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [testResult, setTestResult] = useState<MCPConnectionTest | null>(null);
   const [testing, setTesting] = useState(false);
+
+  // 抽屉被复用于另一台服务器（或编辑 → 新建）时重置表单与草稿，避免把旧值提交到新服务器。
+  useEffect(() => {
+    setForm(initialForm(server));
+    setDrafts(initialDrafts(server));
+    setError("");
+    setCatalog(null);
+    setTestResult(null);
+  }, [server]);
 
   // 复用现有凭据下拉；响应里只有凭据名与 id，没有明文 token。
   const credentials = useQuery({
