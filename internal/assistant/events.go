@@ -24,6 +24,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 
@@ -65,7 +66,7 @@ type FileReady struct {
 	Operation    string `json:"operation"`
 	Method       string `json:"method"`
 	Path         string `json:"path"`
-	RawQuery     string `json:"raw_query,omitempty"`
+	Query        string `json:"query,omitempty"`
 	FilenameHint string `json:"filename_hint,omitempty"`
 }
 
@@ -84,6 +85,19 @@ func IsEphemeralEventType(eventType string) bool {
 	return eventType == EventTypeSecretOnce
 }
 
+// isKnownBrokerEventType 校验事件类型是否属于白名单常量；未知类型在 Publish 时丢弃并告警，
+// 避免任意字符串进入持久化日志/SSE。
+func isKnownBrokerEventType(eventType string) bool {
+	switch eventType {
+	case EventTypeMessageDelta, EventTypeToolCall, EventTypeToolResult,
+		EventTypeApprovalRequired, EventTypeApprovalResolved, EventTypeFileReady,
+		EventTypeSecretOnce, EventTypeError, EventTypeDone:
+		return true
+	default:
+		return false
+	}
+}
+
 // BrokerOption 配置 Broker 的可选行为。
 type BrokerOption func(*Broker)
 
@@ -97,14 +111,29 @@ func WithBrokerSubscriberBuffer(size int) BrokerOption {
 	}
 }
 
-const defaultBrokerSubscriberBuffer = 16
+// WithBrokerSubscriberQueueLimit 设置慢消费者待投递队列上限（默认 256）。
+// 队列超限时注销该订阅者（不阻塞发布）；SSE 客户端以最后收到的 id 重连即可重放。
+func WithBrokerSubscriberQueueLimit(limit int) BrokerOption {
+	if limit <= 0 {
+		limit = 1
+	}
+	return func(b *Broker) {
+		b.queueLimit = limit
+	}
+}
+
+const (
+	defaultBrokerSubscriberBuffer     = 16
+	defaultBrokerSubscriberQueueLimit = 256
+)
 
 // Broker 实现 EventSink：持久化非临时事件、分配每 run 递增 seq，并向进程内订阅者广播。
 // 一个 run 只应有一个持有实例发布事件（由运行租约保证）；跨实例重启后从数据库最大 seq 续号。
 type Broker struct {
-	store     *model.Store
-	sanitizer *Sanitizer
-	subBuffer int
+	store      *model.Store
+	sanitizer  *Sanitizer
+	subBuffer  int
+	queueLimit int
 
 	mu   sync.Mutex
 	runs map[string]*brokerRun
@@ -112,6 +141,7 @@ type Broker struct {
 
 // brokerRun 是单个 run 的进程内发布状态。
 type brokerRun struct {
+	runID   string
 	mu      sync.Mutex
 	loaded  bool
 	nextSeq int64
@@ -125,18 +155,20 @@ type brokerSubscriber struct {
 	wake chan struct{}
 	done chan struct{}
 
-	queue     []Event
-	closed    bool
-	cancelled sync.Once
+	queue      []Event
+	queueLimit int
+	closed     bool
+	cancelled  sync.Once
 }
 
 // NewBroker 构造事件 Broker；store 为 nil 时仅做进程内广播（不持久化/不重放）。
 func NewBroker(store *model.Store, opts ...BrokerOption) *Broker {
 	b := &Broker{
-		store:     store,
-		sanitizer: NewSanitizer(),
-		subBuffer: defaultBrokerSubscriberBuffer,
-		runs:      make(map[string]*brokerRun),
+		store:      store,
+		sanitizer:  NewSanitizer(),
+		subBuffer:  defaultBrokerSubscriberBuffer,
+		queueLimit: defaultBrokerSubscriberQueueLimit,
+		runs:       make(map[string]*brokerRun),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -145,6 +177,9 @@ func NewBroker(store *model.Store, opts ...BrokerOption) *Broker {
 	}
 	if b.subBuffer < 0 {
 		b.subBuffer = 0
+	}
+	if b.queueLimit <= 0 {
+		b.queueLimit = defaultBrokerSubscriberQueueLimit
 	}
 	return b
 }
@@ -155,6 +190,10 @@ func NewBroker(store *model.Store, opts ...BrokerOption) *Broker {
 func (b *Broker) Publish(ctx context.Context, runID string, ev Event) {
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
+		return
+	}
+	if !isKnownBrokerEventType(ev.Type) {
+		slog.WarnContext(ctx, "assistant run event dropped: unknown event type", "run_id", runID, "event_type", ev.Type)
 		return
 	}
 	ev.RunID = runID
@@ -179,6 +218,7 @@ func (b *Broker) Publish(ctx context.Context, runID string, ev Event) {
 	if !run.loaded {
 		rows, err := b.store.ListAssistantRunEvents(ctx, runID, 0)
 		if err != nil {
+			slog.WarnContext(ctx, "assistant run event persistence failed: load sequence", "run_id", runID, "event_type", ev.Type, "error", err)
 			ev.ID = 0
 			b.notifyLocked(run, ev)
 			return
@@ -190,11 +230,13 @@ func (b *Broker) Publish(ctx context.Context, runID string, ev Event) {
 		}
 		run.loaded = true
 	}
-	for attempt := 0; attempt < 3; attempt++ {
+	retried := false
+	for attempt := 0; attempt < 4; attempt++ {
 		seq := run.nextSeq + 1
 		ev.ID = seq
 		raw, err := json.Marshal(ev)
 		if err != nil {
+			slog.WarnContext(ctx, "assistant run event persistence failed: marshal", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", err)
 			break
 		}
 		err = b.store.AppendAssistantRunEvent(ctx, runID, seq, raw)
@@ -204,11 +246,18 @@ func (b *Broker) Publish(ctx context.Context, runID string, ev Event) {
 			return
 		}
 		if !model.IsDuplicated(err) {
+			if !retried {
+				retried = true
+				slog.WarnContext(ctx, "assistant run event persistence failed: append, retrying once", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", err)
+				continue
+			}
+			slog.WarnContext(ctx, "assistant run event persistence failed: append", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", err)
 			break
 		}
 		// 其他实例已占用该 seq：重载数据库最大 seq 后重试。
 		rows, lerr := b.store.ListAssistantRunEvents(ctx, runID, 0)
 		if lerr != nil {
+			slog.WarnContext(ctx, "assistant run event persistence failed: reload seq", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", lerr)
 			break
 		}
 		maxSeq := run.nextSeq
@@ -237,9 +286,10 @@ func (b *Broker) Subscribe(ctx context.Context, runID string, afterSeq int64) (<
 	}
 	run := b.getRun(runID)
 	sub := &brokerSubscriber{
-		out:  make(chan Event, b.subBuffer),
-		wake: make(chan struct{}, 1),
-		done: make(chan struct{}),
+		out:        make(chan Event, b.subBuffer),
+		wake:       make(chan struct{}, 1),
+		done:       make(chan struct{}),
+		queueLimit: b.queueLimit,
 	}
 	run.mu.Lock()
 	// 持有 run 锁完成回放读取与订阅注册，保证回放与 live 的先后顺序不交错。
@@ -265,6 +315,10 @@ func (b *Broker) Subscribe(ctx context.Context, runID string, afterSeq int64) (<
 		}
 	} else {
 		run.loaded = true
+	}
+	// 回放事件不算慢消费：在回放基线之上再允许 queueLimit 条待消费 live 事件。
+	if needed := len(sub.queue) + b.queueLimit; needed > sub.queueLimit {
+		sub.queueLimit = needed
 	}
 	run.subs[sub] = struct{}{}
 	run.mu.Unlock()
@@ -307,7 +361,7 @@ func (b *Broker) getRun(runID string) *brokerRun {
 	if run := b.runs[runID]; run != nil {
 		return run
 	}
-	run := &brokerRun{subs: make(map[*brokerSubscriber]struct{})}
+	run := &brokerRun{runID: runID, subs: make(map[*brokerSubscriber]struct{})}
 	b.runs[runID] = run
 	return run
 }
@@ -316,18 +370,31 @@ func (b *Broker) getRun(runID string) *brokerRun {
 func (b *Broker) removeSubscriber(run *brokerRun, sub *brokerSubscriber) {
 	run.mu.Lock()
 	defer run.mu.Unlock()
+	detachSubscriberLocked(run, sub)
+}
+
+// detachSubscriberLocked 在持有 run.mu 时注销订阅者并关闭其 pump（幂等）。
+func detachSubscriberLocked(run *brokerRun, sub *brokerSubscriber) bool {
 	if _, ok := run.subs[sub]; !ok {
-		return
+		return false
 	}
 	delete(run.subs, sub)
 	sub.closed = true
 	close(sub.done)
+	return true
 }
 
 // notifyLocked 在持有 run.mu 时把事件追加到所有在线的订阅者队列（不阻塞）。
 func (b *Broker) notifyLocked(run *brokerRun, ev Event) {
 	for sub := range run.subs {
 		if sub.closed {
+			continue
+		}
+		if len(sub.queue) >= sub.queueLimit {
+			// 慢消费者：注销该订阅者，SSE 客户端可用最后收到的 id 重连重放。
+			if detachSubscriberLocked(run, sub) {
+				slog.Warn("assistant run subscriber detached: queue full", "run_id", run.runID, "event_type", ev.Type, "queue_limit", sub.queueLimit)
+			}
 			continue
 		}
 		sub.queue = append(sub.queue, ev)

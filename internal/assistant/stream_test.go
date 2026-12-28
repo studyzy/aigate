@@ -15,10 +15,12 @@ package assistant
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -113,7 +115,7 @@ func TestBrokerPublishPersistsAndReplays(t *testing.T) {
 		Type:    EventTypeMessageDelta,
 		Payload: streamTestJSON(t, map[string]string{"delta": "hello gk-1234567890abcdef"}),
 	})
-	wantFile := FileReady{Operation: "list_users", Method: "GET", Path: "/admin/users", RawQuery: "format=csv", FilenameHint: "users.csv"}
+	wantFile := FileReady{Operation: "list_users", Method: "GET", Path: "/admin/users", Query: "format=csv", FilenameHint: "users.csv"}
 	broker.Publish(ctx, runID, Event{Type: EventTypeFileReady, Payload: streamTestJSON(t, wantFile)})
 
 	events, err := broker.Replay(ctx, runID, 0)
@@ -138,6 +140,9 @@ func TestBrokerPublishPersistsAndReplays(t *testing.T) {
 	}
 	if gotFile != wantFile {
 		t.Fatalf("file_ready payload 不一致: %+v", gotFile)
+	}
+	if !strings.Contains(string(events[1].Payload), `"query":"format=csv"`) || strings.Contains(string(events[1].Payload), "raw_query") {
+		t.Fatalf("file_ready 字段名应为 query: %s", events[1].Payload)
 	}
 
 	after, err := broker.Replay(ctx, runID, 1)
@@ -717,6 +722,68 @@ func TestSSENoActiveRun409(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("无活跃运行应由 handler 返回 409，实际 %d", resp.StatusCode)
 	}
+}
+
+func TestBrokerRejectsUnknownEventType(t *testing.T) {
+	ctx := context.Background()
+	store := streamTestStore(t)
+	broker := NewBroker(store)
+	const runID = "run-unknown-type"
+	broker.Publish(ctx, runID, Event{Type: "", Payload: streamTestJSON(t, map[string]string{"x": "1"})})
+	broker.Publish(ctx, runID, Event{Type: "not_a_known_type", Payload: streamTestJSON(t, map[string]string{"x": "1"})})
+	events, err := broker.Replay(ctx, runID, 0)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("未知事件类型不应持久化: %+v, %v", events, err)
+	}
+}
+
+func TestBrokerPersistenceFailureLogsAndDeliversLive(t *testing.T) {
+	ctx := context.Background()
+	store := streamTestStore(t)
+	broker := NewBroker(store)
+	const runID = "run-persist-fail"
+	broker.Publish(ctx, runID, Event{Type: EventTypeMessageDelta, Payload: streamTestJSON(t, map[string]string{"delta": "before"})})
+	ch, cancel := broker.Subscribe(ctx, runID, 1)
+	defer cancel()
+
+	// 关闭数据库制造写失败；事件仍应直播投递（ID=0）并留下 slog 告警。
+	if err := store.Close(); err != nil {
+		t.Fatalf("关闭 Store 失败: %v", err)
+	}
+	var logBuf bytes.Buffer
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
+	defer slog.SetDefault(prevLogger)
+
+	broker.Publish(ctx, runID, Event{Type: EventTypeMessageDelta, Payload: streamTestJSON(t, map[string]string{"delta": "SENTINEL_PAYLOAD"})})
+	ev := streamTestReadEvent(t, ch, time.Second)
+	if ev.ID != 0 || ev.Type != EventTypeMessageDelta {
+		t.Fatalf("持久化失败后应按 ID=0 仅直播投递: %+v", ev)
+	}
+	if !strings.Contains(string(ev.Payload), "SENTINEL_PAYLOAD") {
+		t.Fatalf("直播事件载荷丢失: %s", ev.Payload)
+	}
+	logs := logBuf.String()
+	if !strings.Contains(logs, "assistant run event persistence failed") || !strings.Contains(logs, "run_id="+runID) {
+		t.Fatalf("持久化失败应留下 slog 告警: %s", logs)
+	}
+	if strings.Contains(logs, "SENTINEL_PAYLOAD") {
+		t.Fatalf("失败日志不应包含事件载荷: %s", logs)
+	}
+}
+
+func TestBrokerSlowConsumerDetached(t *testing.T) {
+	ctx := context.Background()
+	store := streamTestStore(t)
+	broker := NewBroker(store, WithBrokerSubscriberBuffer(0), WithBrokerSubscriberQueueLimit(2))
+	const runID = "run-slow-consumer"
+	ch, cancel := broker.Subscribe(ctx, runID, 0)
+	defer cancel()
+	for i := 0; i < 4; i++ {
+		broker.Publish(ctx, runID, Event{Type: EventTypeMessageDelta, Payload: streamTestJSON(t, map[string]int{"i": i})})
+	}
+	streamTestWaitSubscribers(t, broker, runID, 0)
+	streamTestWaitClosed(t, ch)
 }
 
 func streamTestSubscriberCount(b *Broker, runID string) int {

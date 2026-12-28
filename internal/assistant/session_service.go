@@ -28,14 +28,17 @@ package assistant
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"trpc.group/trpc-go/trpc-agent-go/event"
+	trpcmodel "trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/session"
 
 	"aigate/internal/model"
@@ -377,10 +380,32 @@ type HistoryToolCall struct {
 	Status     string          `json:"status"`
 }
 
+// ApprovalView 是历史投影对外暴露的审批视图：只含界面/状态机需要的字段，
+// 绝不包含 arguments_enc 密文与 args_sha256 等内部校验字段。
+type ApprovalView struct {
+	ID           string     `json:"id"`
+	SessionID    string     `json:"session_id"`
+	RunID        string     `json:"run_id"`
+	ToolCallID   string     `json:"tool_call_id"`
+	ToolName     string     `json:"tool_name"`
+	Operation    string     `json:"operation"`
+	Status       string     `json:"status"`
+	ModeSnapshot string     `json:"mode_snapshot"`
+	RiskScore    int        `json:"risk_score"`
+	RiskLevel    string     `json:"risk_level"`
+	Reason       string     `json:"reason"`
+	DecidedBy    string     `json:"decided_by"`
+	HTTPStatus   int        `json:"http_status"`
+	CreatedAt    time.Time  `json:"created_at"`
+	DecidedAt    *time.Time `json:"decided_at,omitempty"`
+	ExecutedAt   *time.Time `json:"executed_at,omitempty"`
+	ExpiresAt    time.Time  `json:"expires_at"`
+}
+
 // History 从持久化会话事件投影 UI 历史消息，并返回该会话的审批列表（按 owner 校验）。
 // 只投影 user/assistant/tool 消息；system 消息与 runner.completion 事件被忽略；
 // tool 结果回填到最近一次同 tool_call_id 的调用上，孤立结果成为 role=tool 消息。
-func (s *SessionService) History(ctx context.Context, adminID uint, sessionID string) ([]HistoryMessage, []model.AssistantApproval, error) {
+func (s *SessionService) History(ctx context.Context, adminID uint, sessionID string) ([]HistoryMessage, []ApprovalView, error) {
 	if _, err := s.Store.GetAssistantSession(ctx, adminID, sessionID); err != nil {
 		return nil, nil, err
 	}
@@ -443,7 +468,41 @@ func (s *SessionService) History(ctx context.Context, adminID uint, sessionID st
 	if err != nil {
 		return nil, nil, err
 	}
-	return messages, approvals, nil
+	views := make([]ApprovalView, 0, len(approvals))
+	for _, approval := range approvals {
+		views = append(views, approvalViewOf(approval))
+	}
+	return messages, views, nil
+}
+
+// approvalViewOf 把存储层审批记录投影为不含密文的 ApprovalView。
+func approvalViewOf(a model.AssistantApproval) ApprovalView {
+	view := ApprovalView{
+		ID:           a.ID,
+		SessionID:    a.SessionID,
+		RunID:        a.RunID,
+		ToolCallID:   a.ToolCallID,
+		ToolName:     a.ToolName,
+		Operation:    a.Operation,
+		Status:       a.Status,
+		ModeSnapshot: a.ModeSnapshot,
+		RiskScore:    a.RiskScore,
+		RiskLevel:    a.RiskLevel,
+		Reason:       a.Reason,
+		DecidedBy:    a.DecidedBy,
+		HTTPStatus:   a.HTTPStatus,
+		CreatedAt:    a.CreatedAt,
+		ExpiresAt:    a.ExpiresAt,
+	}
+	if a.DecidedAt != nil {
+		decidedAt := *a.DecidedAt
+		view.DecidedAt = &decidedAt
+	}
+	if a.ExecutedAt != nil {
+		executedAt := *a.ExecutedAt
+		view.ExecutedAt = &executedAt
+	}
+	return view
 }
 
 // buildSession 从会话行与事件表重建框架会话（Hash/状态/时间戳由框架构造器计算）。
@@ -478,21 +537,36 @@ func (s *SessionService) buildSession(ctx context.Context, adminID uint, row *mo
 	), nil
 }
 
-// sanitizeAssistantSessionEvent 生成可持久化的脱敏事件 JSON：先单独脱敏 StateDelta
-// （Event JSON 中它会被 base64 编码，整体脱敏看不到内部结构），再整体脱敏事件 JSON。
+// sanitizeAssistantSessionEvent 生成可持久化的脱敏事件 JSON：
+//   - 工具调用参数（Message/Delta 的 ToolCalls）先按 JSON 递归脱敏（非法 JSON 按文本脱敏）；
+//   - StateDelta 单独按字节值脱敏后以 base64 重新拼回，避免整体脱敏把敏感键的
+//     base64 值替换成非 base64 文本导致后续 json.Unmarshal 失败；
+//   - 其余事件字段整体经脱敏器处理。
 func sanitizeAssistantSessionEvent(sanitizer *Sanitizer, evt *event.Event) ([]byte, error) {
 	stored := *evt
-	if len(evt.StateDelta) > 0 {
-		delta := make(map[string][]byte, len(evt.StateDelta))
-		for key, value := range evt.StateDelta {
-			if value == nil {
-				delta[key] = nil
-				continue
+	if evt.Response != nil {
+		resp := evt.Response.Clone()
+		for i := range resp.Choices {
+			if len(resp.Choices[i].Message.ToolCalls) > 0 {
+				resp.Choices[i].Message.ToolCalls = sanitizeAssistantToolCalls(sanitizer, resp.Choices[i].Message.ToolCalls)
 			}
-			delta[key] = []byte(sanitizeAssistantStateEntry(sanitizer, key, value))
+			if len(resp.Choices[i].Delta.ToolCalls) > 0 {
+				resp.Choices[i].Delta.ToolCalls = sanitizeAssistantToolCalls(sanitizer, resp.Choices[i].Delta.ToolCalls)
+			}
 		}
-		stored.StateDelta = delta
+		stored.Response = resp
 	}
+	sanitizedDelta := make(map[string][]byte, len(evt.StateDelta))
+	for key, value := range evt.StateDelta {
+		if value == nil {
+			sanitizedDelta[key] = nil
+			continue
+		}
+		sanitizedDelta[key] = []byte(sanitizeAssistantStateEntry(sanitizer, key, value))
+	}
+	// 整体脱敏时排除 stateDelta：其值在 Event JSON 中是 base64 字符串，按敏感键替换后
+	// 不再是合法 base64，会导致反序列化 StateDelta 永久失败。稍后按字节重新拼回。
+	stored.StateDelta = nil
 	raw, err := json.Marshal(&stored)
 	if err != nil {
 		return nil, fmt.Errorf("marshal assistant session event: %w", err)
@@ -501,7 +575,51 @@ func sanitizeAssistantSessionEvent(sanitizer *Sanitizer, evt *event.Event) ([]by
 	if err != nil {
 		return nil, fmt.Errorf("sanitize assistant session event: %w", err)
 	}
-	return clean, nil
+	if len(evt.StateDelta) == 0 {
+		return clean, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(clean, &fields); err != nil {
+		return nil, fmt.Errorf("decode sanitized assistant session event: %w", err)
+	}
+	encodedDelta := make(map[string]*string, len(sanitizedDelta))
+	for key, value := range sanitizedDelta {
+		if value == nil {
+			encodedDelta[key] = nil
+			continue
+		}
+		encoded := base64.StdEncoding.EncodeToString(value)
+		encodedDelta[key] = &encoded
+	}
+	rawDelta, err := json.Marshal(encodedDelta)
+	if err != nil {
+		return nil, fmt.Errorf("marshal assistant session event stateDelta: %w", err)
+	}
+	fields["stateDelta"] = rawDelta
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return nil, fmt.Errorf("marshal sanitized assistant session event: %w", err)
+	}
+	return out, nil
+}
+
+// sanitizeAssistantToolCalls 深拷贝工具调用并脱敏 Function.Arguments：
+// 合法 JSON 经脱敏器递归处理并保持 JSON；非法 JSON 按文本脱敏。
+func sanitizeAssistantToolCalls(sanitizer *Sanitizer, calls []trpcmodel.ToolCall) []trpcmodel.ToolCall {
+	out := make([]trpcmodel.ToolCall, len(calls))
+	for i, call := range calls {
+		out[i] = call
+		args := call.Function.Arguments
+		if len(args) == 0 {
+			continue
+		}
+		if clean, err := sanitizer.SanitizeJSON(args); err == nil {
+			out[i].Function.Arguments = clean
+			continue
+		}
+		out[i].Function.Arguments = []byte(sanitizer.SanitizeText(string(args)))
+	}
+	return out
 }
 
 // encodeAssistantSessionState 把状态编码为脱敏后的 JSON 对象（键 -> 状态文本），并返回
@@ -549,13 +667,29 @@ func decodeAssistantSessionState(raw []byte) (session.StateMap, error) {
 // sanitizeAssistantStateEntry 脱敏单个状态/事件状态值：敏感键整体替换；合法 JSON 经
 // 脱敏器递归处理并保持 JSON 文本；其他文本按文本策略脱敏。
 func sanitizeAssistantStateEntry(sanitizer *Sanitizer, key string, raw []byte) string {
-	if IsSecretField(key) {
+	if assistantStateKeyIsSecret(key) {
 		return sanitizeMarker
 	}
 	if clean, err := sanitizer.SanitizeJSON(raw); err == nil {
 		return string(clean)
 	}
 	return sanitizer.SanitizeText(string(raw))
+}
+
+// assistantStateKeyIsSecret 去掉框架状态作用域前缀（temp:/app:/user:）后按脱敏器字段规则
+// 判断敏感键，避免 temp:password 之类前缀键绕过敏感键脱敏。
+func assistantStateKeyIsSecret(key string) bool {
+	trimmed := key
+	for {
+		before := trimmed
+		trimmed = strings.TrimPrefix(trimmed, session.StateTempPrefix)
+		trimmed = strings.TrimPrefix(trimmed, session.StateAppPrefix)
+		trimmed = strings.TrimPrefix(trimmed, session.StateUserPrefix)
+		if trimmed == before {
+			break
+		}
+	}
+	return IsSecretField(trimmed)
 }
 
 // checkAssistantAppName 校验框架 appName 必须为空错误或固定的 AssistantAppName。

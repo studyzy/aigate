@@ -553,15 +553,21 @@ func TestSessionServiceHistory(t *testing.T) {
 		t.Fatalf("写入 completion 事件失败: %v", err)
 	}
 	approval := &model.AssistantApproval{
-		ID:          "appr-1",
-		SessionID:   sessionID,
-		RunID:       "run-1",
-		AdminUserID: adminID,
-		ToolCallID:  "call-1",
-		ToolName:    "aigate_users",
-		Operation:   "GET /admin/users",
-		Status:      model.AssistantApprovalStatusPending,
-		Reason:      "list users",
+		ID:           "appr-1",
+		SessionID:    sessionID,
+		RunID:        "run-1",
+		AdminUserID:  adminID,
+		ToolCallID:   "call-1",
+		ToolName:     "aigate_users",
+		Operation:    "GET /admin/users",
+		ArgsSHA256:   "sha256-SENTINEL",
+		ArgumentsEnc: "enc:v2:ciphertext-SENTINEL",
+		ModeSnapshot: model.AssistantModeManual,
+		Status:       model.AssistantApprovalStatusPending,
+		RiskScore:    42,
+		RiskLevel:    "high",
+		Reason:       "list users",
+		DecidedBy:    model.AssistantDecidedBySystem,
 	}
 	if err := store.CreateAssistantApproval(ctx, approval); err != nil {
 		t.Fatalf("创建审批失败: %v", err)
@@ -571,8 +577,30 @@ func TestSessionServiceHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("History 失败: %v", err)
 	}
-	if len(approvals) != 1 || approvals[0].ID != "appr-1" {
-		t.Fatalf("History 审批列表不正确: %+v", approvals)
+	if len(approvals) != 1 {
+		t.Fatalf("History 审批列表应为 1 条: %+v", approvals)
+	}
+	approvalView := approvals[0]
+	if approvalView.ID != "appr-1" || approvalView.SessionID != sessionID || approvalView.RunID != "run-1" ||
+		approvalView.ToolCallID != "call-1" || approvalView.ToolName != "aigate_users" ||
+		approvalView.Operation != "GET /admin/users" || approvalView.Status != model.AssistantApprovalStatusPending ||
+		approvalView.ModeSnapshot != model.AssistantModeManual || approvalView.RiskScore != 42 ||
+		approvalView.RiskLevel != "high" || approvalView.Reason != "list users" ||
+		approvalView.DecidedBy != model.AssistantDecidedBySystem {
+		t.Fatalf("ApprovalView 字段投影不正确: %+v", approvalView)
+	}
+	if approvalView.CreatedAt.IsZero() || approvalView.ExpiresAt.IsZero() {
+		t.Fatalf("ApprovalView 缺少时间戳: %+v", approvalView)
+	}
+	approvalJSON, err := json.Marshal(approvals)
+	if err != nil {
+		t.Fatalf("序列化 ApprovalView 失败: %v", err)
+	}
+	if strings.Contains(string(approvalJSON), "SENTINEL") ||
+		strings.Contains(string(approvalJSON), "arguments_enc") ||
+		strings.Contains(string(approvalJSON), "args_sha256") ||
+		strings.Contains(string(approvalJSON), "admin_user_id") {
+		t.Fatalf("ApprovalView 不应暴露密文/内部字段: %s", approvalJSON)
 	}
 	if len(messages) != 3 {
 		t.Fatalf("History 应投影 3 条消息（user/assistant-tool/assistant），实际 %d: %+v", len(messages), messages)
@@ -610,6 +638,250 @@ func TestSessionServiceHistory(t *testing.T) {
 	}
 	if _, _, err := svc.History(ctx, adminID, "missing"); !errors.Is(err, model.ErrAssistantNotFound) {
 		t.Fatalf("不存在会话 History 应返回 ErrAssistantNotFound，实际: %v", err)
+	}
+}
+
+func TestSessionServiceStateDeltaSensitiveKeysRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	store := newSessionTestStore(t)
+	svc := assistant.NewSessionService(store)
+	const adminID = uint(71)
+	const sessionID = "sess-delta-sensitive"
+	key := assistantSessionKey(adminID, sessionID)
+	if _, err := svc.CreateSession(ctx, key, nil); err != nil {
+		t.Fatalf("CreateSession 失败: %v", err)
+	}
+	sess, err := svc.GetSession(ctx, key)
+	if err != nil || sess == nil {
+		t.Fatalf("GetSession 失败: %v", err)
+	}
+	ev := assistantUserEvent("delta event")
+	ev.StateDelta = map[string][]byte{
+		"password":      []byte(`"SENTINEL_DELTA_PASSWORD"`),
+		"temp:password": []byte(`"SENTINEL_PREFIX_TEMP"`),
+		"app:api_key":   []byte(`"SENTINEL_PREFIX_APP"`),
+		"user:token":    []byte(`"SENTINEL_PREFIX_USER"`),
+		"temp:payload":  []byte(`{"password":"SENTINEL_NESTED","note":"ok"}`),
+	}
+	if err := svc.AppendEvent(ctx, sess, ev); err != nil {
+		t.Fatalf("AppendEvent 失败: %v", err)
+	}
+	got, err := svc.GetSession(ctx, key)
+	if err != nil || got == nil {
+		t.Fatalf("敏感 StateDelta 后 GetSession 不应失败: %v", err)
+	}
+	if got.GetEventCount() != 1 {
+		t.Fatalf("应持久化 1 条事件，实际 %d", got.GetEventCount())
+	}
+	gotEv := got.GetEvents()[0]
+	if string(gotEv.StateDelta["password"]) != "[REDACTED]" {
+		t.Fatalf("password StateDelta 未整体脱敏: %q", gotEv.StateDelta["password"])
+	}
+	for stateKey, value := range gotEv.StateDelta {
+		if strings.Contains(string(value), "SENTINEL") {
+			t.Fatalf("StateDelta[%s] 泄漏敏感值: %s", stateKey, value)
+		}
+	}
+	if !strings.Contains(string(gotEv.StateDelta["temp:payload"]), "[REDACTED]") ||
+		!strings.Contains(string(gotEv.StateDelta["temp:payload"]), `"note":"ok"`) {
+		t.Fatalf("嵌套敏感字段未脱敏或结构丢失: %s", gotEv.StateDelta["temp:payload"])
+	}
+	for stateKey, value := range got.SnapshotState() {
+		if strings.Contains(string(value), "SENTINEL") {
+			t.Fatalf("会话状态[%s] 泄漏敏感值: %s", stateKey, value)
+		}
+	}
+	list, err := svc.ListSessions(ctx, session.UserKey{AppName: assistant.AssistantAppName, UserID: "71"})
+	if err != nil || len(list) != 1 {
+		t.Fatalf("敏感 StateDelta 后 ListSessions 不应失败: %+v, %v", list, err)
+	}
+	messages, approvals, err := svc.History(ctx, adminID, sessionID)
+	if err != nil || len(messages) != 1 || len(approvals) != 0 {
+		t.Fatalf("敏感 StateDelta 后 History 不应失败: msgs=%+v approvals=%+v err=%v", messages, approvals, err)
+	}
+	rows, err := store.ListAssistantSessionEvents(ctx, adminID, sessionID, 0)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("读取会话事件失败: %+v, %v", rows, err)
+	}
+	if strings.Contains(rows[0].Event, "SENTINEL") {
+		t.Fatalf("持久化事件泄漏敏感值: %s", rows[0].Event)
+	}
+	var decoded trpcevent.Event
+	if err := json.Unmarshal([]byte(rows[0].Event), &decoded); err != nil {
+		t.Fatalf("持久化事件 JSON 应可反序列化: %v", err)
+	}
+}
+
+func TestSessionServiceToolArgumentsSanitized(t *testing.T) {
+	ctx := context.Background()
+	store := newSessionTestStore(t)
+	svc := assistant.NewSessionService(store)
+	const adminID = uint(72)
+	const sessionID = "sess-tool-args"
+	key := assistantSessionKey(adminID, sessionID)
+	if _, err := svc.CreateSession(ctx, key, nil); err != nil {
+		t.Fatalf("CreateSession 失败: %v", err)
+	}
+	sess, err := svc.GetSession(ctx, key)
+	if err != nil || sess == nil {
+		t.Fatalf("GetSession 失败: %v", err)
+	}
+	if err := svc.AppendEvent(ctx, sess, assistantUserEvent("run tools")); err != nil {
+		t.Fatalf("AppendEvent(user) 失败: %v", err)
+	}
+	validArgs := `{"operation":"create_user","arguments":{"password":"SENTINEL_ARG","note":"ok"}}`
+	invalidArgs := `not-json gk-1234567890abcdef`
+	toolEvent := &trpcevent.Event{Response: &trpcmodel.Response{
+		Object: trpcmodel.ObjectTypeChatCompletion,
+		Choices: []trpcmodel.Choice{{Message: trpcmodel.Message{
+			Role: trpcmodel.RoleAssistant,
+			ToolCalls: []trpcmodel.ToolCall{
+				{ID: "call-valid", Type: "function", Function: trpcmodel.FunctionDefinitionParam{Name: "aigate_users", Arguments: []byte(validArgs)}},
+				{ID: "call-invalid", Type: "function", Function: trpcmodel.FunctionDefinitionParam{Name: "aigate_other", Arguments: []byte(invalidArgs)}},
+			},
+		}}},
+	}}
+	if err := svc.AppendEvent(ctx, sess, toolEvent); err != nil {
+		t.Fatalf("AppendEvent(tool) 失败: %v", err)
+	}
+	deltaToolEvent := &trpcevent.Event{Response: &trpcmodel.Response{
+		Object: trpcmodel.ObjectTypeChatCompletion,
+		Choices: []trpcmodel.Choice{{Delta: trpcmodel.Message{
+			Role: trpcmodel.RoleAssistant,
+			ToolCalls: []trpcmodel.ToolCall{{
+				ID:   "call-delta",
+				Type: "function",
+				Function: trpcmodel.FunctionDefinitionParam{
+					Name:      "aigate_other",
+					Arguments: []byte(`{"operation":"update_user","arguments":{"api_key":"SENTINEL_DELTA_KEY"}}`),
+				},
+			}},
+		}}},
+	}}
+	if err := svc.AppendEvent(ctx, sess, deltaToolEvent); err != nil {
+		t.Fatalf("AppendEvent(delta tool) 失败: %v", err)
+	}
+	got, err := svc.GetSession(ctx, key)
+	if err != nil || got == nil {
+		t.Fatalf("GetSession 失败: %v", err)
+	}
+	events := got.GetEvents()
+	if len(events) != 3 {
+		t.Fatalf("应持久化 3 条事件，实际 %d", len(events))
+	}
+	calls := events[1].Response.Choices[0].Message.ToolCalls
+	if len(calls) != 2 {
+		t.Fatalf("tool 事件应含 2 个调用: %+v", calls)
+	}
+	validSanitized := calls[0].Function.Arguments
+	if !json.Valid(validSanitized) || strings.Contains(string(validSanitized), "SENTINEL_ARG") ||
+		!strings.Contains(string(validSanitized), "[REDACTED]") ||
+		!strings.Contains(string(validSanitized), `"operation":"create_user"`) ||
+		!strings.Contains(string(validSanitized), `"note":"ok"`) {
+		t.Fatalf("合法 JSON 工具参数未正确脱敏: %s", validSanitized)
+	}
+	invalidSanitized := string(calls[1].Function.Arguments)
+	if strings.Contains(invalidSanitized, "gk-1234567890abcdef") || !strings.Contains(invalidSanitized, "[REDACTED]") {
+		t.Fatalf("非法 JSON 工具参数未按文本脱敏: %s", invalidSanitized)
+	}
+	deltaCalls := events[2].Response.Choices[0].Delta.ToolCalls
+	if len(deltaCalls) != 1 {
+		t.Fatalf("delta 事件应含 1 个调用: %+v", deltaCalls)
+	}
+	deltaSanitized := deltaCalls[0].Function.Arguments
+	if !json.Valid(deltaSanitized) || strings.Contains(string(deltaSanitized), "SENTINEL_DELTA_KEY") ||
+		!strings.Contains(string(deltaSanitized), "[REDACTED]") ||
+		!strings.Contains(string(deltaSanitized), `"operation":"update_user"`) {
+		t.Fatalf("Delta 工具参数未正确脱敏: %s", deltaSanitized)
+	}
+	rows, err := store.ListAssistantSessionEvents(ctx, adminID, sessionID, 0)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("读取会话事件失败: %+v, %v", rows, err)
+	}
+	for _, row := range rows {
+		if strings.Contains(row.Event, "SENTINEL") || strings.Contains(row.Event, "gk-1234567890abcdef") {
+			t.Fatalf("持久化事件泄漏工具参数敏感值: %s", row.Event)
+		}
+	}
+	messages, _, err := svc.History(ctx, adminID, sessionID)
+	if err != nil {
+		t.Fatalf("History 失败: %v", err)
+	}
+	sawValid, sawInvalid, sawDelta := false, false, false
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			args := string(call.Arguments)
+			if strings.Contains(args, "SENTINEL") || strings.Contains(args, "gk-1234567890abcdef") {
+				t.Fatalf("History 泄漏工具参数敏感值: %s", args)
+			}
+			switch call.ToolCallID {
+			case "call-valid":
+				sawValid = true
+				if call.Operation != "create_user" || !strings.Contains(args, "[REDACTED]") {
+					t.Fatalf("History 合法参数不正确: %+v", call)
+				}
+			case "call-invalid":
+				sawInvalid = true
+				if !strings.Contains(args, "[REDACTED]") {
+					t.Fatalf("History 非法参数未脱敏: %+v", call)
+				}
+			case "call-delta":
+				sawDelta = true
+				if call.Operation != "update_user" || !strings.Contains(args, "[REDACTED]") {
+					t.Fatalf("History Delta 参数不正确: %+v", call)
+				}
+			}
+		}
+	}
+	if !sawValid || !sawInvalid || !sawDelta {
+		t.Fatalf("History 未投影全部工具调用: valid=%v invalid=%v delta=%v", sawValid, sawInvalid, sawDelta)
+	}
+}
+
+func TestSessionServicePrefixedStateKeysSanitized(t *testing.T) {
+	ctx := context.Background()
+	store := newSessionTestStore(t)
+	svc := assistant.NewSessionService(store)
+	const adminID = uint(73)
+	const sessionID = "sess-prefixed-state"
+	key := assistantSessionKey(adminID, sessionID)
+	_, err := svc.CreateSession(ctx, key, session.StateMap{
+		"temp:password": []byte(`"SENTINEL_TEMP_PASSWORD"`),
+		"app:api_key":   []byte(`"SENTINEL_APP_API_KEY"`),
+		"user:token":    []byte(`"SENTINEL_USER_TOKEN"`),
+		"temp:secret":   []byte(`"SENTINEL_TEMP_SECRET"`),
+		"temp:normal":   []byte(`"keep"`),
+	})
+	if err != nil {
+		t.Fatalf("CreateSession 失败: %v", err)
+	}
+	got, err := svc.GetSession(ctx, key)
+	if err != nil || got == nil {
+		t.Fatalf("GetSession 失败: %v", err)
+	}
+	for _, stateKey := range []string{"temp:password", "app:api_key", "user:token", "temp:secret"} {
+		value, ok := got.GetState(stateKey)
+		if !ok || string(value) != "[REDACTED]" {
+			t.Fatalf("前缀敏感状态 %s 未脱敏: %q, %v", stateKey, value, ok)
+		}
+	}
+	if value, ok := got.GetState("temp:normal"); !ok || string(value) != `"keep"` {
+		t.Fatalf("普通前缀状态被误改: %q, %v", value, ok)
+	}
+	for stateKey, value := range got.SnapshotState() {
+		if strings.Contains(string(value), "SENTINEL") {
+			t.Fatalf("状态[%s] 泄漏敏感值: %s", stateKey, value)
+		}
+	}
+	if err := svc.UpdateSessionState(ctx, key, session.StateMap{"temp:password": []byte(`"SENTINEL_UPDATED"`)}); err != nil {
+		t.Fatalf("UpdateSessionState 失败: %v", err)
+	}
+	updated, err := svc.GetSession(ctx, key)
+	if err != nil || updated == nil {
+		t.Fatalf("更新后 GetSession 失败: %v", err)
+	}
+	if value, ok := updated.GetState("temp:password"); !ok || string(value) != "[REDACTED]" {
+		t.Fatalf("UpdateSessionState 前缀敏感状态未脱敏: %q, %v", value, ok)
 	}
 }
 
