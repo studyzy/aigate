@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Credential, MCPConnectionTest, MCPServer, MCPServerInput, MCPTool } from "@/api/types";
 import { Drawer } from "@/components/ui/Overlay";
@@ -88,14 +88,19 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [testResult, setTestResult] = useState<MCPConnectionTest | null>(null);
   const [testing, setTesting] = useState(false);
+  // 每次复用抽屉（server 变化）递增代号：在途目录/测试响应属于旧表单，不得写回新表单。
+  const generation = useRef(0);
 
   // 抽屉被复用于另一台服务器（或编辑 → 新建）时重置表单与草稿，避免把旧值提交到新服务器。
   useEffect(() => {
+    generation.current += 1;
     setForm(initialForm(server));
     setDrafts(initialDrafts(server));
     setError("");
     setCatalog(null);
     setTestResult(null);
+    setLoadingCatalog(false);
+    setTesting(false);
   }, [server]);
 
   // 复用现有凭据下拉；响应里只有凭据名与 id，没有明文 token。
@@ -134,20 +139,24 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
   // 只有已保存的服务器能拉目录；未保存表单的目录要靠「测试连接」的预览。
   async function loadCatalog() {
     if (!server) return;
+    const requestedGeneration = generation.current;
     setLoadingCatalog(true);
     setError("");
     try {
       const res = await api<{ tools: MCPTool[] }>("/admin/mcp/servers/" + server.id + "/tools");
+      if (requestedGeneration !== generation.current) return;
       setCatalog(res.tools);
     } catch (err) {
+      if (requestedGeneration !== generation.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingCatalog(false);
+      if (requestedGeneration === generation.current) setLoadingCatalog(false);
     }
   }
 
   // 新建走未保存表单探测，编辑走已保存配置的探测端点。
   async function runTest() {
+    const requestedGeneration = generation.current;
     setTesting(true);
     setError("");
     setTestResult(null);
@@ -156,11 +165,14 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
       const init: RequestInit = server
         ? { method: "POST" }
         : { method: "POST", body: JSON.stringify(toInput(form, drafts)) };
-      setTestResult(await api<MCPConnectionTest>(path, init));
+      const res = await api<MCPConnectionTest>(path, init);
+      if (requestedGeneration !== generation.current) return;
+      setTestResult(res);
     } catch (err) {
+      if (requestedGeneration !== generation.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setTesting(false);
+      if (requestedGeneration === generation.current) setTesting(false);
     }
   }
 
