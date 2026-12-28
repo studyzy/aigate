@@ -102,6 +102,7 @@ func TestCatalogSelectionExcludesFixedOperations(t *testing.T) {
 
 	// 目录必须恰好等于 tag 首为 admin/user 的操作减去排除集（含 /admin/assistant/ 前缀）。
 	expected := make(map[string]openapispec.OpenAPIOperation, len(cat.Ops))
+	reservedHeaderCount := 0
 	for _, op := range spec.Operations {
 		if len(op.Tags) == 0 || (op.Tags[0] != "admin" && op.Tags[0] != "user") {
 			continue
@@ -110,7 +111,16 @@ func TestCatalogSelectionExcludesFixedOperations(t *testing.T) {
 		if excluded[key] || strings.HasPrefix(op.Path, "/admin/assistant/") {
 			continue
 		}
+		for _, p := range op.Params {
+			if strings.EqualFold(p.In, "header") &&
+				(strings.EqualFold(p.Name, "authorization") || strings.EqualFold(p.Name, "x-csrf-token")) {
+				reservedHeaderCount++
+			}
+		}
 		expected[op.ID] = op
+	}
+	if reservedHeaderCount == 0 {
+		t.Fatalf("规格中应包含保留 header 参数用于验证剔除")
 	}
 	if len(cat.Ops) != len(expected) {
 		t.Fatalf("工具目录操作数 = %d，期望 %d", len(cat.Ops), len(expected))
@@ -126,8 +136,16 @@ func TestCatalogSelectionExcludesFixedOperations(t *testing.T) {
 		if !reflect.DeepEqual(got.Tags, specOp.Tags) {
 			t.Fatalf("操作 %s Tags 不匹配: %v != %v", id, got.Tags, specOp.Tags)
 		}
-		if !reflect.DeepEqual(got.Params, specOp.Params) {
-			t.Fatalf("操作 %s Params 不匹配: %+v != %+v", id, got.Params, specOp.Params)
+		wantParams := make([]openapispec.OpenAPIParam, 0, len(specOp.Params))
+		for _, p := range specOp.Params {
+			if strings.EqualFold(p.In, "header") &&
+				(strings.EqualFold(p.Name, "authorization") || strings.EqualFold(p.Name, "x-csrf-token")) {
+				continue
+			}
+			wantParams = append(wantParams, p)
+		}
+		if !reflect.DeepEqual(got.Params, wantParams) {
+			t.Fatalf("操作 %s Params 不匹配（应仅剔除保留 header）: %+v != %+v", id, got.Params, wantParams)
 		}
 		if !reflect.DeepEqual(got.Body, specOp.Body) {
 			t.Fatalf("操作 %s Body 不匹配: %+v != %+v", id, got.Body, specOp.Body)
@@ -140,8 +158,20 @@ func TestCatalogSelectionExcludesFixedOperations(t *testing.T) {
 		if strings.HasPrefix(op.Path, "/admin/assistant/") {
 			t.Fatalf("目录不应包含 /admin/assistant/ 操作: %s", op.Path)
 		}
+		for _, p := range op.Params {
+			if strings.EqualFold(p.In, "header") &&
+				(strings.EqualFold(p.Name, "authorization") || strings.EqualFold(p.Name, "x-csrf-token")) {
+				t.Fatalf("操作 %s 的 OpMeta.Params 不应保留 header %s", op.ID, p.Name)
+			}
+		}
+		for _, field := range op.SecretFields {
+			if strings.EqualFold(field, "authorization") || strings.EqualFold(field, "x-csrf-token") {
+				t.Fatalf("操作 %s 的 SecretFields 不应保留保留 header %q", op.ID, field)
+			}
+		}
 	}
-	t.Logf("目录操作数=%d，排除清单=%d 项，快照 hash=%s", len(cat.Ops), len(catalogTestExcludedKeys), cat.SpecHash)
+	t.Logf("目录操作数=%d，排除清单=%d 项，规格中保留 header 出现=%d，快照 hash=%s",
+		len(cat.Ops), len(catalogTestExcludedKeys), reservedHeaderCount, cat.SpecHash)
 }
 
 func TestCatalogGroupingDeterministicAndCapped(t *testing.T) {
@@ -321,7 +351,6 @@ func TestCatalogDescriptionsCoverOperationsAndParams(t *testing.T) {
 	totalBytes := 0
 	pathParamTotal := 0
 	bodyOps := 0
-	reservedHeaderOps := 0
 	for _, g := range cat.Groups {
 		description := cat.GroupDescription(g)
 		if len(description) > 8<<10 {
@@ -356,11 +385,7 @@ func TestCatalogDescriptionsCoverOperationsAndParams(t *testing.T) {
 				in := strings.ToLower(p.In)
 				section := catalogLineParamSection(line, in)
 				if in == "header" && (strings.EqualFold(p.Name, "authorization") || strings.EqualFold(p.Name, "x-csrf-token")) {
-					reservedHeaderOps++
-					if catalogHasToken(section, p.Name+"(") {
-						t.Fatalf("操作 %s 描述泄露保留 header %s", op.ID, p.Name)
-					}
-					continue
+					t.Fatalf("操作 %s 的 OpMeta.Params 不应保留 header %s", op.ID, p.Name)
 				}
 				typ := p.Type
 				if typ == "" {
@@ -431,9 +456,6 @@ func TestCatalogDescriptionsCoverOperationsAndParams(t *testing.T) {
 	if bodyOps == 0 {
 		t.Fatalf("未发现任何带 body 的目录操作")
 	}
-	if reservedHeaderOps == 0 {
-		t.Fatalf("规格中应存在保留 header 参数用于验证剔除")
-	}
 
 	// 验证 $ref 展开后的 body 字段名进入描述（POST /admin/users 的密码字段）。
 	usersOp, ok := catalogByKey(t, cat)["post /admin/users"]
@@ -452,8 +474,8 @@ func TestCatalogDescriptionsCoverOperationsAndParams(t *testing.T) {
 		}
 		t.Fatalf("POST /admin/users 描述缺少 $ref 展开的 password 字段: %s", line)
 	}
-	t.Logf("描述总字节=%d（预算 %d），路径参数占位符=%d，body 操作=%d，保留 header 出现=%d",
-		totalBytes, 32<<10, pathParamTotal, bodyOps, reservedHeaderOps)
+	t.Logf("描述总字节=%d（预算 %d），路径参数占位符=%d，body 操作=%d",
+		totalBytes, 32<<10, pathParamTotal, bodyOps)
 }
 
 // findGroupDesc 返回指定分组的描述文本（不存在时测试失败）。
@@ -547,7 +569,13 @@ paths:
 	if body != "required=[name] properties=[name(string,必填), token(string)]" {
 		t.Fatalf("合成 body 段 = %q", body)
 	}
-	if want := []string{"Authorization", "token"}; !equalStrings(op.SecretFields, want) {
+	for _, p := range op.Params {
+		if strings.EqualFold(p.In, "header") &&
+			(strings.EqualFold(p.Name, "authorization") || strings.EqualFold(p.Name, "x-csrf-token")) {
+			t.Fatalf("OpMeta.Params 不应保留 header %s", p.Name)
+		}
+	}
+	if want := []string{"token"}; !equalStrings(op.SecretFields, want) {
 		t.Fatalf("SecretFields = %v，期望 %v", op.SecretFields, want)
 	}
 }
@@ -739,8 +767,16 @@ func TestCatalogSecretFieldsMatchSanitizerRules(t *testing.T) {
 		}
 		if op.Body != nil {
 			for _, name := range op.Body.Properties {
-				if name != "" && assistant.IsSecretField(name) {
+				if name == "" {
+					continue
+				}
+				if assistant.IsSecretField(name) {
 					want[name] = true
+				}
+				for _, path := range catalogTestNestedSecretPaths(name) {
+					if assistant.IsSecretField(path) {
+						want[path] = true
+					}
 				}
 			}
 		}
@@ -773,6 +809,18 @@ func TestCatalogSecretFieldsMatchSanitizerRules(t *testing.T) {
 	if !catalogSliceContains(settings.SecretFields, "smtp_password") {
 		t.Fatalf("PUT /admin/settings SecretFields=%v 应含 smtp_password", settings.SecretFields)
 	}
+	for _, key := range []string{"post /admin/credentials", "put /admin/credentials/{id}"} {
+		op, ok := catalogByKey(t, cat)[key]
+		if !ok {
+			t.Fatalf("目录缺少 %s", key)
+		}
+		if !catalogSliceContains(op.SecretFields, "secrets[].value") {
+			t.Fatalf("%s SecretFields=%v 应含 secrets[].value", key, op.SecretFields)
+		}
+		if !assistant.IsSecretField("secrets[].value") {
+			t.Fatalf("IsSecretField(secrets[].value) 应为真")
+		}
+	}
 
 	// 凭据/密钥类字段不因非秘密名称被误报（如 prompt_tokens）。
 	for _, op := range cat.Ops {
@@ -782,6 +830,17 @@ func TestCatalogSecretFieldsMatchSanitizerRules(t *testing.T) {
 			}
 		}
 	}
+}
+
+// catalogTestNestedSecretPaths 镜像设计中的嵌套秘密路径规则，用于校验 SecretFields 的展开结果。
+func catalogTestNestedSecretPaths(property string) []string {
+	switch strings.ToLower(property) {
+	case "secrets":
+		return []string{"secrets[].value"}
+	case "credentials":
+		return []string{"credentials[].secrets[].value"}
+	}
+	return nil
 }
 
 func catalogSliceContains(list []string, want string) bool {

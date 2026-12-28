@@ -158,7 +158,19 @@ func catalogGroupName(path string) string {
 	return adminRootGroup
 }
 
-// catalogSecretFields 对操作参数名与 body 顶层属性名求交 IsSecretField，返回升序去重清单。
+// catalogNestedSecretPaths 返回顶层 body 属性隐含的嵌套秘密路径（与 IsSecretField 路径规则一致）。
+// 解析器只暴露顶层属性名，故按已知字段名展开 secrets[].value 与 credentials[].secrets[].value。
+func catalogNestedSecretPaths(property string) []string {
+	switch strings.ToLower(property) {
+	case "secrets":
+		return []string{"secrets[].value"}
+	case "credentials":
+		return []string{"credentials[].secrets[].value"}
+	}
+	return nil
+}
+
+// catalogSecretFields 对操作参数名、body 顶层属性名及其隐含嵌套秘密路径求交 IsSecretField，返回升序去重清单。
 func catalogSecretFields(params []openapispec.OpenAPIParam, body *openapispec.OpenAPIBody) []string {
 	set := make(map[string]struct{})
 	for _, p := range params {
@@ -168,8 +180,16 @@ func catalogSecretFields(params []openapispec.OpenAPIParam, body *openapispec.Op
 	}
 	if body != nil {
 		for _, name := range body.Properties {
-			if name != "" && IsSecretField(name) {
+			if name == "" {
+				continue
+			}
+			if IsSecretField(name) {
 				set[name] = struct{}{}
+			}
+			for _, path := range catalogNestedSecretPaths(name) {
+				if IsSecretField(path) {
+					set[path] = struct{}{}
+				}
 			}
 		}
 	}
@@ -184,6 +204,14 @@ func catalogSecretFields(params []openapispec.OpenAPIParam, body *openapispec.Op
 	return fields
 }
 
+// catalogModelFacingParams 返回剔除保留 header 参数后的参数清单；保留原顺序与切片语义。
+func catalogModelFacingParams(params []openapispec.OpenAPIParam) []openapispec.OpenAPIParam {
+	filtered := slices.Clone(params)
+	return slices.DeleteFunc(filtered, func(p openapispec.OpenAPIParam) bool {
+		return strings.EqualFold(p.In, "header") && catalogIsReservedHeader(p.Name)
+	})
+}
+
 // catalogOpMeta 把解析后的操作转换为目录元数据（深拷贝切片/映射，不共享可写引用）。
 func catalogOpMeta(op openapispec.OpenAPIOperation) OpMeta {
 	method := strings.ToLower(op.Method)
@@ -193,7 +221,7 @@ func catalogOpMeta(op openapispec.OpenAPIOperation) OpMeta {
 		Path:     op.Path,
 		Summary:  op.Summary,
 		Tags:     slices.Clone(op.Tags),
-		Params:   slices.Clone(op.Params),
+		Params:   catalogModelFacingParams(op.Params),
 		Group:    catalogGroupName(op.Path),
 		ReadOnly: method == "get",
 	}
@@ -217,7 +245,7 @@ func catalogOpMeta(op openapispec.OpenAPIOperation) OpMeta {
 	if _, ok := catalogFileOutputOps[key]; ok {
 		meta.FileOutput = true
 	}
-	meta.SecretFields = catalogSecretFields(op.Params, op.Body)
+	meta.SecretFields = catalogSecretFields(meta.Params, op.Body)
 	return meta
 }
 
