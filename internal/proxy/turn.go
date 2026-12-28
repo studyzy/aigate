@@ -15,8 +15,9 @@ package proxy
 
 // 本文件是轮次判定的纯函数与每请求上下文持有者：请求头优先分组，其次会话标识 + 最新真人
 // 提问（含提问序号）推断（dsh 请求按 DSH 的轮次语义识别会话与开轮消息，claude-cli 请求按
-// Claude Code 的会话标识与真人提问推断，codex 请求优先按 client_metadata 的 turn_id 精确
-// 分组），否则生成随机的单条请求轮次键。只被用量记账消费，不影响路由行为。
+// Claude Code 的会话标识与真人提问推断，pi 请求按会话与真人提问推断，codex 请求优先按
+// client_metadata 的 turn_id 精确分组），否则生成随机的单条请求轮次键。只被用量记账消费，
+// 不影响路由行为。
 
 import (
 	"context"
@@ -69,8 +70,8 @@ type turnInfoContextKey struct{}
 //  3. 仅 chat 形态入口、非 Responses 有状态续接、会话标识非空：DSH 请求按会话与开轮消息
 //     推断（忽略 DSH 注入消息，辅助请求按单条），omp 请求按会话与最新真人提问推断
 //     （忽略内联工具输出、失败反馈与注入/辅助消息），claude-cli 请求按 Claude Code 的
-//     会话标识与真人提问推断（忽略本地命令/工具注入消息，辅助请求按单条），其余请求按
-//     最新真人提问推断
+//     会话标识与真人提问推断（忽略本地命令/工具注入消息，辅助请求按单条），pi 请求按
+//     会话与真人提问推断（忽略注入的上下文与辅助消息），其余请求按最新真人提问推断
 //     → inferred 推断分组（ident = sha256(开轮消息/最新真人提问文本) + ":" + 序号）；
 //  4. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键。
 func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
@@ -117,6 +118,9 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 		}
 		if isClaudeCodeRequest(r) {
 			return claudeTurnInfo(apiKeyID, r, reqBody)
+		}
+		if isPiRequest(r) {
+			return piTurnInfo(apiKeyID, r, reqBody)
 		}
 		if session := routeSessionKey(r); session != "" {
 			if text, ordinal := latestHumanAskWithOrdinal(reqBody, kind); text != "" {
@@ -515,7 +519,7 @@ var claudeAuxiliarySystemPrefixes = []string{
 
 // claudeAuxiliaryRequest 报告请求是否为 Claude Code 的辅助请求：系统提示命中已知辅助提示。
 func claudeAuxiliaryRequest(reqBody map[string]any) bool {
-	for _, text := range claudeSystemTexts(reqBody["system"]) {
+	for _, text := range systemTexts(reqBody["system"]) {
 		for _, prefix := range claudeAuxiliarySystemPrefixes {
 			if strings.HasPrefix(text, prefix) {
 				return true
@@ -525,8 +529,8 @@ func claudeAuxiliaryRequest(reqBody map[string]any) bool {
 	return false
 }
 
-// claudeSystemTexts 抽取 system 字段的文本块（字符串或 Anthropic text 块数组）。
-func claudeSystemTexts(system any) []string {
+// systemTexts 抽取 system 字段的文本块（字符串或 Anthropic text 块数组）。
+func systemTexts(system any) []string {
 	switch t := system.(type) {
 	case string:
 		if text := strings.TrimSpace(t); text != "" {
@@ -646,6 +650,175 @@ var claudeInjectedUserPrefixes = []string{
 
 func claudeInjectedUserText(text string) bool {
 	for _, prefix := range claudeInjectedUserPrefixes {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isPiRequest 报告请求是否来自 pi（User-Agent 产品 token 为 pi，如 pi/... pi-coding-agent）。
+func isPiRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return hasProductToken(strings.ToLower(strings.TrimSpace(r.UserAgent())), "pi")
+}
+
+// piTurnInfo 按 pi 语义判定轮次：辅助请求（下一条指令预测、上下文摘要）按单条；会话标识取
+// 路由会话头、pi 会话亲和头或请求体 prompt_cache_key；在会话内按最新真人提问（忽略注入的
+// 上下文消息，并从承接上下文消息末尾取回真实提问）分组。
+func piTurnInfo(apiKeyID uint, r *http.Request, reqBody map[string]any) turnInfo {
+	if piAuxiliaryRequest(reqBody) {
+		return turnInfo{Key: newSingleTurnKey()}
+	}
+	session := routeSessionKey(r)
+	if session == "" {
+		session = piSessionKey(r, reqBody)
+	}
+	if session == "" {
+		return turnInfo{Key: newSingleTurnKey()}
+	}
+	if ident, ok := piTurnIdentity(reqBody); ok {
+		return turnInfo{
+			Key:    turnGroupKey(apiKeyID, session, turnSourceInferred, ident),
+			Source: turnSourceInferred,
+		}
+	}
+	return turnInfo{Key: newSingleTurnKey()}
+}
+
+// piSessionKey 解析 pi 的会话标识：pi 会话亲和头（x-session-id / session-id / session_id /
+// x-client-request-id / x-session-affinity / x-opencode-session）优先，最后请求体
+// prompt_cache_key。
+func piSessionKey(r *http.Request, reqBody map[string]any) string {
+	return sessionKeyFromHeaders(r, reqBody, []string{
+		"x-session-id",
+		"session-id",
+		"session_id",
+		"x-client-request-id",
+		"x-session-affinity",
+		"x-opencode-session",
+	})
+}
+
+// piAuxiliarySystemPrefixes 列出 pi 内部辅助请求的系统提示起始句（下一条指令预测与上下文摘要）；
+// 这些请求不并入用户轮次。
+var piAuxiliarySystemPrefixes = []string{
+	"You predict the user's single most logical next instruction to a coding agent",
+	"You are a context summarization assistant.",
+}
+
+// piAuxiliaryRequest 报告请求是否为 pi 的辅助请求：顶部 system 或 messages 内 system/developer
+// 消息的文本命中已知辅助提示。
+func piAuxiliaryRequest(reqBody map[string]any) bool {
+	for _, text := range piSystemTexts(reqBody) {
+		for _, prefix := range piAuxiliarySystemPrefixes {
+			if strings.HasPrefix(text, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// piSystemTexts 抽取顶部 system 字段与 messages 中 system/developer 消息的文本块。
+func piSystemTexts(reqBody map[string]any) []string {
+	texts := append([]string(nil), systemTexts(reqBody["system"])...)
+	msgs, _ := reqBody["messages"].([]any)
+	for _, raw := range msgs {
+		msg, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if role, _ := msg["role"].(string); role != "system" && role != "developer" {
+			continue
+		}
+		texts = append(texts, systemTexts(msg["content"])...)
+	}
+	return texts
+}
+
+// piTurnIdentity 按 pi 的轮次语义从请求体提取轮次标识：只看 role=user 中的真人提问，
+// 忽略注入的上下文消息，以最新真人提问文本哈希 + 提问序号作为标识。返回 false 表示请求
+// 没有真人提问（纯注入/辅助请求）。
+func piTurnIdentity(reqBody map[string]any) (string, bool) {
+	openerText := ""
+	openerCount := 0
+	msgs, ok := reqBody["messages"].([]any)
+	if !ok {
+		return "", false
+	}
+	for _, raw := range msgs {
+		msg, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if role, _ := msg["role"].(string); role != "user" {
+			continue
+		}
+		text := piHumanText(msg["content"])
+		if text == "" {
+			continue
+		}
+		openerText = text
+		openerCount++
+	}
+	if openerCount == 0 {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(openerText))
+	return hex.EncodeToString(sum[:]) + ":" + strconv.Itoa(openerCount), true
+}
+
+// piPriorContextPrefix 是 Pi 承接上一 Agent 对话时注入的上下文消息起始前缀。
+const piPriorContextPrefix = "[Conversation context carried over from an earlier agent in this chat."
+
+// piPriorContextEndPrefix 是承接上下文结束标记的起始部分，标记后的内容才是本次用户真实提问。
+const piPriorContextEndPrefix = "[End of prior conversation context. Respond to the user"
+
+// piHumanText 抽取 pi user 消息中的真人提问：剥离 reminder 后若为承接上下文消息，只取结束标记
+// 之后的真实提问；命中注入前缀的消息视为非真人来源。
+func piHumanText(content any) string {
+	text := humanText(content)
+	if text == "" {
+		return ""
+	}
+	if strings.HasPrefix(text, piPriorContextPrefix) {
+		idx := strings.LastIndex(text, piPriorContextEndPrefix)
+		if idx < 0 {
+			return ""
+		}
+		rest := text[idx:]
+		end := strings.Index(rest, "]")
+		if end < 0 {
+			return ""
+		}
+		text = strings.TrimSpace(rest[end+1:])
+		if text == "" {
+			return ""
+		}
+	}
+	if piInjectedUserText(text) {
+		return ""
+	}
+	return text
+}
+
+// piInjectedUserPrefixes 列出 pi 渲染在 user 角色、但不属于真人提问的注入上下文前缀
+// （Hindsight / 记忆页、技能上下文与运行时快照等）。
+var piInjectedUserPrefixes = []string{
+	"<system-reminder>",
+	"<skill_content",
+	"<hindsight_",
+	"<wenyuan_",
+	"Current runtime context. This snapshot supersedes earlier runtime-context snapshots.",
+	"Time sampled while preparing turn ",
+	"[Conversation context carried over from an earlier agent in this chat.",
+}
+
+func piInjectedUserText(text string) bool {
+	for _, prefix := range piInjectedUserPrefixes {
 		if strings.HasPrefix(text, prefix) {
 			return true
 		}

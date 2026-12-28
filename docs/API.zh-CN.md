@@ -2553,7 +2553,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 取最早一条 `api_key_id != 0` 的调用，全部为 0 时回到最早调用。
 
 `source` 取值：`header`（请求头 `X-Conversation-Request-ID` 显式指定，`turn_id` 为该头原始值）、
-`inferred`（无轮次请求头，Codex 按客户端 `turn_id` 或回退会话与最新用户提问推断，或由 dsh、omp、Claude Code CLI 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
+`inferred`（无轮次请求头，Codex 按客户端 `turn_id` 或回退会话与最新用户提问推断，或由 dsh、omp、Claude Code CLI、pi 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
 为空的历史行，接口把空的存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、
 `turn_id` 为空串。`currency` 取 `settings.platform_currency`，轮与调用金额均以该币种计。
 DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-id`，其次
@@ -2569,6 +2569,13 @@ omp 请求（`User-Agent` 产品 token 为 `omp`）的会话标识取 `x-litellm
 `user` 消息中的内联工具输出、工具调用失败反馈、`<system-injection>` / `<title-request>` /
 `<recap>` / `<composer-prediction>` 等注入消息以及非用户插话的 `<system-notice>`，以最新
 真人提问（用户工作期间插话算真人提问）分组；只有注入/辅助消息的请求按 `single` 处理。
+
+pi 请求（`User-Agent` 产品 token 为 `pi`）的会话标识取 `x-session-id`，其次 `session-id` /
+`session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`，最后请求体
+`prompt_cache_key`（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略
+注入在 `user` 消息中的 `<hindsight_*>` 等上下文消息，承接上一 Agent 的上下文消息只取
+`[End of prior conversation context. ...]` 标记之后的真实提问，以最新真人提问分组；下一条指令
+预测与上下文摘要等辅助请求按 `single` 处理。
 
 Claude Code CLI 请求（`User-Agent` 产品 token 为 `claude-cli`）的会话标识取
 `x-claude-code-session-id`，其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`（也接受

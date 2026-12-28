@@ -11563,7 +11563,7 @@ components:
         source:
           type: string
           enum: [header, inferred, single]
-          description: 轮次来源；`inferred` 对 Codex 按客户端 `turn_id`（或回退会话与最新真人提问）分组，对 DSH / omp / Claude Code CLI 由会话与最新开轮消息推断（忽略注入的上下文/通知消息）；历史行、无轮次信息的调用与辅助请求映射为 `single`
+          description: 轮次来源；`inferred` 对 Codex 按客户端 `turn_id`（或回退会话与最新真人提问）分组，对 DSH / omp / Claude Code CLI / pi 由会话与最新开轮消息推断（忽略注入的上下文/通知消息）；历史行、无轮次信息的调用与辅助请求映射为 `single`
         turn_id:
           type: string
           description: 请求头 `X-Conversation-Request-ID` 的原始标识（仅 header 来源有值）

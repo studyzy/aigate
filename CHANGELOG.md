@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pi turn grouping.** Requests from pi (`User-Agent` product token `pi`) now resolve their session
+  from the session-affinity headers or the body `prompt_cache_key` and group by the latest human
+  ask; injected `<hindsight_*>` contexts, carried-over conversation context and tool loops no
+  longer split a turn, while next-instruction prediction and context-summarization auxiliary
+  requests remain `single`.
 - **Claude Code CLI turn grouping.** Requests from Claude Code CLI (`User-Agent` product token
   `claude-cli`) now resolve their session from `x-claude-code-session-id` or the body
   `metadata.user_id.session_id` and group by the latest human ask; local slash commands, tool
