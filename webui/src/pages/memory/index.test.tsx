@@ -436,6 +436,44 @@ describe("MemoryPage", () => {
     });
   });
 
+  it("resets the form when the edit target changes", async () => {
+    renderPage();
+
+    const aliceRow = await rowOf("alice");
+    fireEvent.click(within(aliceRow).getByRole("button", { name: "Edit" }));
+    const firstDrawer = await screen.findByRole("dialog", { name: "Edit binding" });
+    expect((await within(firstDrawer).findByLabelText(/^API key/) as HTMLSelectElement).value).toBe("7");
+
+    const bobRow = await rowOf("bob");
+    fireEvent.click(within(bobRow).getByRole("button", { name: "Edit" }));
+
+    const drawer = await screen.findByRole("dialog", { name: "Edit binding" });
+    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLSelectElement;
+    expect(apiKey.value).toBe("99");
+    expect((within(drawer).getByLabelText(/^Memory user ID/) as HTMLInputElement).value).toBe("bob");
+    expect((within(drawer).getByLabelText(/^Team ID/) as HTMLInputElement).value).toBe("team-b");
+    expect((within(drawer).getByLabelText(/^Agent ID/) as HTMLInputElement).value).toBe("agent-b");
+    expect((within(drawer).getByLabelText(/^Task ID/) as HTMLInputElement).value).toBe("");
+    expect((within(drawer).getByRole("checkbox", { name: "Enabled" }) as HTMLInputElement).checked).toBe(
+      false,
+    );
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const calls = putCalls();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.[0]).toBe("/admin/memory/bindings/2");
+      expect(JSON.parse(String(calls[0]?.[1]?.body))).toEqual({
+        memory_user_id: "bob",
+        team_id: "team-b",
+        agent_id: "agent-b",
+        task_id: "",
+        enabled: false,
+      });
+    });
+  });
+
   it("retains the current api key option when keys lacks it", async () => {
     renderPage();
 

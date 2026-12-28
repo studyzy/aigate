@@ -123,6 +123,7 @@ export function MemoryPage() {
 
       {creating || editing ? (
         <MemoryDrawer
+          key={editing ? `edit-${editing.id}` : "create"}
           binding={editing}
           keysQuery={keys}
           onClose={() => {
