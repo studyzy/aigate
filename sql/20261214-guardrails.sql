@@ -7,12 +7,10 @@
 --
 -- 与设计文档 §6.1 的 DDL 逐字一致（docs/plans/2026-12-14-guardrail-design.md）：
 --   * failure_mode 不设列默认值——默认值按护栏类型不同，由管理面写入时显式落值；
---   * guardrail_bindings 的 (guardrail_id, scope, target_id, deleted_at) 唯一；scope=model 的
+--   * guardrail_bindings 的 (guardrail_id, scope, target_id) 唯一；scope=model 的
 --     target_id 指**下游** service_models.id（不是上游 provider model 的 ID），
 --     这样换候选上游时护栏规则不随路由漂移（设计裁决 37）；
 --   * guardrail_runs 的三个索引分别服务按请求关联、保留期清理与按护栏查询。
---   * guardrails / guardrail_bindings 带 gorm.DeletedAt 哨兵列（'1970-01-01 00:00:00.000'
---     表示未删除），唯一键含 deleted_at，软删后同名/同目标可重建；与 init.sql 一致。
 --
 -- 注意：三张表都不加外键约束（与仓库既有表一致，级联删除由数据层同一事务内完成：
 -- 删护栏、删下游模型、删密钥与删用户都会清理对应绑定）。删**上游** provider model
@@ -30,11 +28,10 @@ CREATE TABLE IF NOT EXISTS `guardrails` (
     `stream_mode`  VARCHAR(16)     NOT NULL DEFAULT 'observe',
     `timeout_ms`   INT             NOT NULL DEFAULT 5000,
     `config`       TEXT            NOT NULL,
-    `deleted_at`   DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
     `created_at`   DATETIME(3)     NOT NULL,
     `updated_at`   DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_guardrails_name` (`name`, `deleted_at`)
+    UNIQUE KEY `uk_guardrails_name` (`name`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `guardrail_bindings` (
@@ -43,10 +40,9 @@ CREATE TABLE IF NOT EXISTS `guardrail_bindings` (
     `scope`        VARCHAR(16)     NOT NULL DEFAULT 'site',
     `target_id`    BIGINT UNSIGNED NOT NULL DEFAULT 0,
     `enabled`      TINYINT(1)      NOT NULL DEFAULT 1,
-    `deleted_at`   DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
     `created_at`   DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_guardrail_binding` (`guardrail_id`, `scope`, `target_id`, `deleted_at`),
+    UNIQUE KEY `uk_guardrail_binding` (`guardrail_id`, `scope`, `target_id`),
     KEY `idx_guardrail_bindings_scope_target` (`scope`, `target_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 

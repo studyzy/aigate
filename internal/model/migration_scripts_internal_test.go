@@ -19,6 +19,10 @@ package model
 // 只会在运行期变成 Unknown column / Table doesn't exist。这些断言把「升级后 schema
 // 与全新安装一致」挡在单测阶段：解析脚本里的 CREATE TABLE / ALTER TABLE 文本，
 // 与 init.sql 的列集合、唯一键、加列语句逐项比对。
+//
+// 例外：sql/20261214-guardrails.sql 是 0.2.x 历史脚本，建表时本就不含 deleted_at；
+// 0.3.0 的 sql/20261218-soft-delete.sql 才负责加列并替换唯一键。见
+// TestGuardrailsHistoricalMigrationDefersSoftDelete。
 
 import (
 	"os"
@@ -32,6 +36,7 @@ const (
 	autoRoutingSQLPath  = "../../sql/20261124-auto-routing.sql"
 	capabilitiesSQLPath = "../../sql/20261124-model-capabilities.sql"
 	guardrailsSQLPath   = "../../sql/20261214-guardrails.sql"
+	softDeleteSQLPath   = "../../sql/20261218-soft-delete.sql"
 )
 
 // legacyAIModelTable 是已禁用的旧表名；用拼接写出以免本文件命中
@@ -214,7 +219,7 @@ func TestCostBillingMigrationUsesNanoCostColumns(t *testing.T) {
 }
 
 // TestAutoRoutingMigrationGuardAvoidsError1093 钉住第 5 段数据迁移的去重写法：
-// MySQL 禁止 INSERT 目标表出现在 SELECT 子查询里，守卫必须物化成不可合并派生表。
+// 部分 MySQL 版本禁止 INSERT 目标表出现在 SELECT 子查询里，守卫物化成不可合并派生表。
 func TestAutoRoutingMigrationGuardAvoidsError1093(t *testing.T) {
 	raw := readMigrationSQL(t, autoRoutingSQLPath)
 
@@ -245,24 +250,45 @@ func TestCapabilitiesMigrationUsesAIModelTable(t *testing.T) {
 	}
 }
 
-// TestGuardrailsMigrationMatchesInitSQL 钉住护栏两表的 deleted_at 哨兵列与含哨兵的唯一键；
-// 缺列会让 GORM 的软删除查询与软删 UPDATE 全部报 Unknown column。
-func TestGuardrailsMigrationMatchesInitSQL(t *testing.T) {
-	assertMigrationTablesMatchInit(t, guardrailsSQLPath, []string{
-		"guardrails", "guardrail_bindings", "guardrail_runs",
-	})
-
+// TestGuardrailsHistoricalMigrationDefersSoftDelete 钉住 0.2.x 护栏脚本的历史契约：
+// 它建表时不含 deleted_at，唯一键也是当时的形态；0.3.0 的 20261218-soft-delete.sql
+// 才在同一批表上 ADD COLUMN deleted_at 并 DROP/ADD 同名唯一键。若把当前 init.sql 的
+// 软删除列提前写进 0.2.x 脚本，升级链会在 20261218-soft-delete.sql 首条 ALTER 处
+// 以 "Duplicate column name 'deleted_at'" 中断（MySQL DDL 非事务性）。
+func TestGuardrailsHistoricalMigrationDefersSoftDelete(t *testing.T) {
 	raw := readMigrationSQL(t, guardrailsSQLPath)
-	for _, stmt := range []string{
-		"`deleted_at`   DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000'",
-		"UNIQUE KEY `uk_guardrails_name` (`name`, `deleted_at`)",
-		"UNIQUE KEY `uk_guardrail_binding` (`guardrail_id`, `scope`, `target_id`, `deleted_at`)",
-	} {
-		if !strings.Contains(raw, stmt) {
-			t.Errorf("%s 缺少 %q", guardrailsSQLPath, stmt)
+	tables := migrationCreateTables(t, raw)
+	for _, table := range []string{"guardrails", "guardrail_bindings", "guardrail_runs"} {
+		ddl, ok := tables[table]
+		if !ok {
+			t.Errorf("%s 缺少建表语句 %q", guardrailsSQLPath, table)
+			continue
+		}
+		if ddl.cols["deleted_at"] {
+			t.Errorf("%s 的 %q 含 deleted_at（0.2.x 历史脚本不应提前引入）", guardrailsSQLPath, table)
 		}
 	}
-	if strings.Count(raw, "`deleted_at`   DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000'") != 2 {
-		t.Errorf("%s 的 deleted_at 列应恰好出现在 guardrails 与 guardrail_bindings 两表", guardrailsSQLPath)
+	if got := tables["guardrails"].uniqueKeys["uk_guardrails_name"]; !sameCols(got, map[string]bool{"name": true}) {
+		t.Errorf("%s 的 uk_guardrails_name = %v, want (name)", guardrailsSQLPath, got)
+	}
+	if got := tables["guardrail_bindings"].uniqueKeys["uk_guardrail_binding"]; !sameCols(got,
+		map[string]bool{"guardrail_id": true, "scope": true, "target_id": true}) {
+		t.Errorf("%s 的 uk_guardrail_binding = %v, want (guardrail_id, scope, target_id)", guardrailsSQLPath, got)
+	}
+
+	soft := readMigrationSQL(t, softDeleteSQLPath)
+	for _, stmt := range []string{
+		"ALTER TABLE `guardrails`",
+		"ADD COLUMN `deleted_at` DATETIME(3) NOT NULL DEFAULT '1970-01-01 00:00:00.000' AFTER `config`",
+		"DROP INDEX `uk_guardrails_name`",
+		"ADD UNIQUE KEY `uk_guardrails_name` (`name`, `deleted_at`)",
+		"ALTER TABLE `guardrail_bindings`",
+		"ADD COLUMN `deleted_at` DATETIME(3) NOT NULL DEFAULT '1970-01-01 00:00:00.000' AFTER `enabled`",
+		"DROP INDEX `uk_guardrail_binding`",
+		"ADD UNIQUE KEY `uk_guardrail_binding` (`guardrail_id`, `scope`, `target_id`, `deleted_at`)",
+	} {
+		if !strings.Contains(soft, stmt) {
+			t.Errorf("%s 缺少 %q（软删除列与唯一键应由 0.3.0 脚本负责）", softDeleteSQLPath, stmt)
+		}
 	}
 }
