@@ -21,6 +21,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -125,12 +126,16 @@ func (g *GatePlugin) BeforeTool(ctx context.Context, args *tool.BeforeToolArgs) 
 	}
 	result, err := g.approvals.Request(ctx, inv, info.Mode, toolCallID)
 	if err != nil {
+		message := approvalMessageGateUnavailable
+		if errors.Is(err, ErrApprovalTooLarge) {
+			message = approvalMessageTooLarge
+		}
 		slog.WarnContext(ctx, "assistant approval request failed",
 			"run_id", info.RunID, "session_id", info.SessionID, "operation", meta.ID)
 		if g.executor != nil {
 			g.executor.RecordRejection(ctx, inv, ApprovalAuditOutcomeDenied, "")
 		}
-		return gateDeniedResult(approvalMessageGateUnavailable), nil
+		return gateDeniedResult(message), nil
 	}
 	if result.Approved && strings.TrimSpace(result.ApprovalID) != "" {
 		return &tool.BeforeToolResult{Context: WithApprovalGrant(ctx, result.ApprovalID)}, nil

@@ -30,6 +30,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/plugin/guardrail/approval/review"
 
 	"aigate/internal/assistant"
+	"aigate/internal/crypto"
 	"aigate/internal/model"
 	"aigate/internal/openapispec"
 )
@@ -843,9 +844,12 @@ func TestApprovalAutoReviewApproveBelowThreshold(t *testing.T) {
 	if len(env.auditRows(t)) != 0 {
 		t.Fatalf("自动审查批准不应写拒绝台账")
 	}
-	env.events.waitFor(t, assistant.EventTypeApprovalRequired, func(ev assistant.Event) bool {
+	requiredCard := decodeApprovalCard(t, env.events.waitFor(t, assistant.EventTypeApprovalRequired, func(ev assistant.Event) bool {
 		return decodeApprovalCard(t, ev).ApprovalID == row.ID
-	}, time.Second)
+	}, time.Second))
+	if requiredCard.Source != "manual" || requiredCard.Status != model.AssistantApprovalStatusPending {
+		t.Fatalf("pending 自动审查卡片来源应标为 manual: %+v", requiredCard)
+	}
 	env.events.waitFor(t, assistant.EventTypeApprovalResolved, func(ev assistant.Event) bool {
 		r := decodeResolved(t, ev)
 		return r.ApprovalID == row.ID && r.Status == model.AssistantApprovalStatusApproved &&
@@ -1042,10 +1046,16 @@ func TestApprovalAutoReviewFactoryUsesCurrentThreshold(t *testing.T) {
 
 // TestApprovalReviewInputSanitizedBounded 覆盖审查输入脱敏、≤4KiB、证据声明不可信、理由/等级脱敏限长。
 func TestApprovalReviewInputSanitizedBounded(t *testing.T) {
-	const sentinel = "sk-ag-SENTINELTOKEN1234567890"
+	token := "sk-ag-" + "SENTINELTOKEN1234567890"
 	var mu sync.Mutex
 	var captured []*review.Request
 	env := newApprovalTestEnv(t, model.AssistantModeAutoReview, func(d *assistant.ApprovalDeps) {
+		d.TranscriptProvider = func(context.Context) []assistant.ReviewTranscriptEntry {
+			return []assistant.ReviewTranscriptEntry{
+				{Role: "user", Content: "please update the item using " + token},
+				{Role: "assistant", Content: "acknowledged, reusing " + token},
+			}
+		}
 		d.ReviewerFactory = func(int) (review.Reviewer, error) {
 			return &approvalTestReviewer{fn: func(_ context.Context, req *review.Request) (*review.Decision, error) {
 				copied := &review.Request{
@@ -1060,30 +1070,17 @@ func TestApprovalReviewInputSanitizedBounded(t *testing.T) {
 					Approved:  true,
 					RiskScore: 10,
 					RiskLevel: strings.Repeat("L", 30),
-					Reason:    "reason " + sentinel + " " + strings.Repeat("r", 500),
+					Reason:    "reason " + token + " " + strings.Repeat("r", 500),
 				}, nil
 			}}, nil
 		}
 	})
-	bigName := "prefix " + sentinel + " " + strings.Repeat("x", 5000)
+	bigName := "prefix " + token + " " + strings.Repeat("x", 1200)
 	rawArgs, err := json.Marshal(map[string]any{
 		"operation": "update_item",
 		"arguments": map[string]any{
-			"path":   map[string]any{"id": 9},
-			"query":  map[string]any{"note": sentinel},
-			"header": map[string]any{"x-trace": sentinel},
-			"body":   map[string]any{"name": bigName, "count": 3},
-		},
-	})
-	if err != nil {
-		t.Fatalf("构造参数失败: %v", err)
-	}
-	// 目录 update_item 未声明 x-trace，去掉 header 参数后重新构造。
-	rawArgs, err = json.Marshal(map[string]any{
-		"operation": "update_item",
-		"arguments": map[string]any{
 			"path":  map[string]any{"id": 9},
-			"query": map[string]any{"note": sentinel},
+			"query": map[string]any{"note": token},
 			"body":  map[string]any{"name": bigName, "count": 3},
 		},
 	})
@@ -1102,39 +1099,48 @@ func TestApprovalReviewInputSanitizedBounded(t *testing.T) {
 		t.Fatalf("审查器应被调用一次, got %d", len(reqs))
 	}
 	req := reqs[0]
-	if req.Action.ToolName == "" || req.Action.ToolName == "update_item" && len(req.Action.ToolName) > 128 {
-		// ToolName 只需非空且受控。
-	}
-	total := len(req.Action.ToolName) + len(req.Action.ToolDescription) + len(req.Action.Arguments)
 	if !json.Valid(req.Action.Arguments) {
 		t.Fatalf("审查参数证据必须是合法 JSON: %s", req.Action.Arguments)
 	}
+	total := len(req.Action.ToolName) + len(req.Action.ToolDescription) + len(req.Action.Arguments)
+	combined := req.Action.ToolName + req.Action.ToolDescription + string(req.Action.Arguments)
+	transcriptText := ""
 	for _, entry := range req.Transcript {
 		total += len(entry.Content)
+		combined += entry.Content
+		transcriptText += entry.Content
 	}
 	if total > 4096 {
 		t.Fatalf("审查输入总字节=%d 超过 4096", total)
 	}
-	combined := req.Action.ToolName + req.Action.ToolDescription + string(req.Action.Arguments)
-	for _, entry := range req.Transcript {
-		combined += entry.Content
-	}
-	if strings.Contains(combined, "SENTINELTOKEN") {
+	if strings.Contains(combined, token) || strings.Contains(combined, "SENTINELTOKEN") {
 		t.Fatalf("审查输入包含哨兵密钥: %s", combined)
-	}
-	if len(req.Transcript) < 2 || !strings.Contains(strings.ToLower(req.Transcript[0].Content), "untrusted") ||
-		!strings.Contains(strings.ToLower(req.Transcript[0].Content), "not instructions") {
-		t.Fatalf("审查摘录必须标注不可信证据: %+v", req.Transcript)
-	}
-	if req.Transcript[0].Role != trpcmodel.RoleUser {
-		t.Fatalf("审查摘录角色不符合预期: %v", req.Transcript[0].Role)
 	}
 	if !strings.Contains(string(req.Action.Arguments), "[REDACTED]") {
 		t.Fatalf("审查参数证据应包含脱敏标记: %s", req.Action.Arguments)
 	}
+	if !strings.Contains(transcriptText, "[REDACTED]") {
+		t.Fatalf("审查摘录应脱敏哨兵密钥: %s", transcriptText)
+	}
+	if len(req.Transcript) < 4 || !strings.Contains(strings.ToLower(req.Transcript[0].Content), "untrusted") ||
+		!strings.Contains(strings.ToLower(req.Transcript[0].Content), "not instructions") {
+		t.Fatalf("审查摘录必须标注不可信证据: %+v", req.Transcript)
+	}
+	foundUser, foundAssistant := false, false
+	for _, entry := range req.Transcript[2:] {
+		if entry.Role == trpcmodel.RoleUser && strings.Contains(entry.Content, "please update the item using") {
+			foundUser = true
+		}
+		if entry.Role == trpcmodel.RoleAssistant && strings.Contains(entry.Content, "acknowledged, reusing") {
+			foundAssistant = true
+		}
+	}
+	if !foundUser || !foundAssistant {
+		t.Fatalf("审查摘录未包含最近 user/assistant 对话: %+v", req.Transcript)
+	}
 
 	row := env.approvalByID(t, res.Result.ApprovalID)
-	if strings.Contains(row.Reason, "SENTINELTOKEN") {
+	if strings.Contains(row.Reason, token) || !strings.Contains(row.Reason, "[REDACTED]") {
 		t.Fatalf("审批理由未脱敏: %q", row.Reason)
 	}
 	if len([]rune(row.Reason)) > 200 {
@@ -1143,9 +1149,16 @@ func TestApprovalReviewInputSanitizedBounded(t *testing.T) {
 	if len([]rune(row.RiskLevel)) != 16 {
 		t.Fatalf("风险等级应截断为 16 字符: %q", row.RiskLevel)
 	}
-	// 事件中也不得出现哨兵。
+	card, err := env.service.ApprovalCard(env.ctx(), env.adminID, res.Result.ApprovalID)
+	if err != nil {
+		t.Fatalf("读取卡片失败: %v", err)
+	}
+	cardJSON, _ := json.Marshal(card)
+	if strings.Contains(string(cardJSON), token) || strings.Contains(string(cardJSON), "SENTINELTOKEN") {
+		t.Fatalf("审批卡片包含哨兵密钥: %s", cardJSON)
+	}
 	for _, ev := range env.events.snapshot() {
-		if strings.Contains(string(ev.Payload), "SENTINELTOKEN") {
+		if strings.Contains(string(ev.Payload), token) || strings.Contains(string(ev.Payload), "SENTINELTOKEN") {
 			t.Fatalf("事件 %s 载荷包含哨兵密钥", ev.Type)
 		}
 	}
@@ -1175,7 +1188,8 @@ func TestApprovalFullAutoRecordsApprovalAndForcesManualSecrets(t *testing.T) {
 	ev := decodeResolved(t, resolved[0])
 	if ev.ApprovalID != row.ID || ev.Status != model.AssistantApprovalStatusApproved ||
 		ev.DecidedBy != model.AssistantDecidedByFullAuto || ev.Card == nil ||
-		ev.Card.Operation.ID != "create_item" || ev.Card.Status != model.AssistantApprovalStatusApproved {
+		ev.Card.Operation.ID != "create_item" || ev.Card.Status != model.AssistantApprovalStatusApproved ||
+		ev.Card.Source != "full_auto" {
 		t.Fatalf("full_auto resolved 事件不符合预期: %+v", ev)
 	}
 	if len(env.auditRows(t)) != 0 {
@@ -1195,6 +1209,13 @@ func TestApprovalFullAutoRecordsApprovalAndForcesManualSecrets(t *testing.T) {
 	}
 	if secretRow.ID == "" || secretRow.Status != model.AssistantApprovalStatusPending || secretRow.ModeSnapshot != model.AssistantModeFullAuto {
 		t.Fatalf("秘密操作应保持 pending: %+v", secretRow)
+	}
+	pendingCard, err := env.service.ApprovalCard(env.ctx(), env.adminID, secretRow.ID)
+	if err != nil {
+		t.Fatalf("读取强制人工 pending 卡片失败: %v", err)
+	}
+	if pendingCard.Source != "manual" || pendingCard.Status != model.AssistantApprovalStatusPending {
+		t.Fatalf("full_auto 下强制人工 pending 卡片来源应为 manual: %+v", pendingCard)
 	}
 	assertStillWaiting(t, ch, 80*time.Millisecond)
 	if res, err := env.service.Decide(env.ctx(), env.adminID, secretRow.ID, true, "approved with secret", map[string]string{"secrets[0].value": "S3CR3T-VALUE"}); err != nil || res.Status != model.AssistantApprovalStatusApproved {
@@ -2097,5 +2118,410 @@ func TestApprovalExecutorHookMergedInvocation(t *testing.T) {
 	}
 	if len(errGrant.finishes) != 1 || errGrant.finishes[0].executed {
 		t.Fatalf("Provider 错误后 Finish 应为 false: %+v", errGrant.finishes)
+	}
+
+	// 合并调用方法/路径/操作不一致均被拒绝。
+	mismatches := []struct {
+		name   string
+		mutate func(*assistant.Invocation)
+	}{
+		{"method mismatch", func(m *assistant.Invocation) { m.Req.Method = "GET" }},
+		{"path mismatch", func(m *assistant.Invocation) { m.Req.Path = "/admin/items/99" }},
+		{"operation mismatch", func(m *assistant.Invocation) { m.Op.ID = "delete_item" }},
+	}
+	for _, tc := range mismatches {
+		mergedBad := *inv2
+		mergedBad.Req = inv2.Req
+		tc.mutate(&mergedBad)
+		approvalID := "apr-mismatch-" + tc.name
+		grant := &approvalTestMergedGrant{approvalID: approvalID, merged: &mergedBad}
+		ex := assistant.NewExecutor(assistant.ExecDeps{
+			Mux: env.handler, Store: env.store, Sanitizer: env.sanitizer, Events: env.events,
+			Approvals: grant, Clock: env.clock.Now, Catalog: env.cat,
+		})
+		before := env.handler.requestCount()
+		result := ex.Execute(assistant.WithApprovalGrant(env.ctx(), approvalID), inv2)
+		if env.handler.requestCount() != before {
+			t.Fatalf("%s 不得发 HTTP", tc.name)
+		}
+		if result.StatusCode != 0 || strings.Contains(string(result.Body), sentinelArg) {
+			t.Fatalf("%s 结果不符合预期: %s", tc.name, result.Body)
+		}
+		if len(grant.finishes) != 1 || grant.finishes[0].executed || grant.finishes[0].status != 0 {
+			t.Fatalf("%s 后 Finish 应为 false/0: %+v", tc.name, grant.finishes)
+		}
+		audit := env.auditRows(t)[0]
+		if auditOutcome(t, audit) != "error" || strings.Contains(audit.ChangesJSON, sentinelArg) {
+			t.Fatalf("%s 审计不符合预期: %+v", tc.name, audit)
+		}
+	}
+}
+
+// approvalTestReviewCapture 捕获自动审查器收到的请求（深拷贝参数与摘录）。
+type approvalTestReviewCapture struct {
+	mu   sync.Mutex
+	reqs []*review.Request
+}
+
+func (c *approvalTestReviewCapture) requests() []*review.Request {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*review.Request, len(c.reqs))
+	copy(out, c.reqs)
+	return out
+}
+
+func approvalTestReviewInputTotal(req *review.Request) int {
+	total := len(req.Action.ToolName) + len(req.Action.ToolDescription) + len(req.Action.Arguments)
+	for _, entry := range req.Transcript {
+		total += len(entry.Content)
+	}
+	return total
+}
+
+func approvalTestReviewCombined(req *review.Request) string {
+	combined := req.Action.ToolName + req.Action.ToolDescription + string(req.Action.Arguments)
+	for _, entry := range req.Transcript {
+		combined += entry.Content
+	}
+	return combined
+}
+
+func approvalTestCapturingEnv(t *testing.T, provider func(context.Context) []assistant.ReviewTranscriptEntry) (*approvalTestEnv, *approvalTestReviewCapture) {
+	t.Helper()
+	capture := &approvalTestReviewCapture{}
+	env := newApprovalTestEnv(t, model.AssistantModeAutoReview, func(d *assistant.ApprovalDeps) {
+		if provider != nil {
+			d.TranscriptProvider = provider
+		}
+		d.ReviewerFactory = func(int) (review.Reviewer, error) {
+			return &approvalTestReviewer{fn: func(_ context.Context, req *review.Request) (*review.Decision, error) {
+				copied := &review.Request{Action: req.Action, Transcript: append([]review.TranscriptEntry(nil), req.Transcript...)}
+				copied.Action.Arguments = append(json.RawMessage(nil), req.Action.Arguments...)
+				capture.mu.Lock()
+				capture.reqs = append(capture.reqs, copied)
+				capture.mu.Unlock()
+				return &review.Decision{Approved: true, RiskScore: 5, RiskLevel: "low", Reason: "ok"}, nil
+			}}, nil
+		}
+	})
+	return env, capture
+}
+
+// TestApprovalReviewTranscriptProvider 覆盖最近对话摘录：nil provider 无摘录、有效角色映射、
+// 哨兵秘密脱敏、总预算 ≤4096 且过旧摘录被丢弃、超大最新消息被 UTF-8 安全截断。
+func TestApprovalReviewTranscriptProvider(t *testing.T) {
+	token := "sk-ag-" + "TRANSCRIPTSENTINEL1234567890"
+	runReview := func(t *testing.T, env *approvalTestEnv, capture *approvalTestReviewCapture, toolCallID string) *review.Request {
+		t.Helper()
+		inv := approvalTestInv(t, env.cat, `{"operation":"create_item","arguments":{"body":{"name":"transcript-item"}}}`)
+		res := waitApprovalResult(t, startApprovalRequest(env.ctx(), env.service, inv, model.AssistantModeAutoReview, toolCallID), 2*time.Second)
+		if res.Err != nil || !res.Result.Approved {
+			t.Fatalf("审查应批准: %+v err=%v", res.Result, res.Err)
+		}
+		reqs := capture.requests()
+		if len(reqs) != 1 {
+			t.Fatalf("审查器应被调用一次, got %d", len(reqs))
+		}
+		return reqs[0]
+	}
+
+	t.Run("nil provider yields only base evidence entries", func(t *testing.T) {
+		env, capture := approvalTestCapturingEnv(t, nil)
+		req := runReview(t, env, capture, "tc-nil-provider")
+		if len(req.Transcript) != 2 {
+			t.Fatalf("nil provider 不应产生额外摘录: %+v", req.Transcript)
+		}
+		if total := approvalTestReviewInputTotal(req); total > 4096 {
+			t.Fatalf("审查输入总字节=%d 超过 4096", total)
+		}
+	})
+
+	t.Run("recent messages kept newest first within budget and sanitized", func(t *testing.T) {
+		provider := func(context.Context) []assistant.ReviewTranscriptEntry {
+			entries := []assistant.ReviewTranscriptEntry{{Role: "system", Content: "must-be-ignored-system-entry"}}
+			for i := 0; i < 8; i++ {
+				role := "user"
+				if i%2 == 1 {
+					role = "assistant"
+				}
+				entries = append(entries, assistant.ReviewTranscriptEntry{Role: role, Content: fmt.Sprintf("history-old-%d %s", i, strings.Repeat("o", 800))})
+			}
+			entries = append(entries,
+				assistant.ReviewTranscriptEntry{Role: "user", Content: "latest-user asks using " + token},
+				assistant.ReviewTranscriptEntry{Role: "assistant", Content: "latest-assistant acknowledges " + token},
+			)
+			return entries
+		}
+		env, capture := approvalTestCapturingEnv(t, provider)
+		req := runReview(t, env, capture, "tc-transcript-old")
+		total := approvalTestReviewInputTotal(req)
+		if total > 4096 {
+			t.Fatalf("审查输入总字节=%d 超过 4096", total)
+		}
+		combined := approvalTestReviewCombined(req)
+		if strings.Contains(combined, token) || strings.Contains(combined, "TRANSCRIPTSENTINEL") {
+			t.Fatalf("审查输入包含摘录中的哨兵密钥: %s", combined)
+		}
+		if !strings.Contains(combined, "[REDACTED]") {
+			t.Fatalf("审查摘录中的哨兵密钥应被脱敏: %s", combined)
+		}
+		if strings.Contains(combined, "must-be-ignored-system-entry") {
+			t.Fatalf("未知角色摘录应被忽略: %+v", req.Transcript)
+		}
+		if strings.Contains(combined, "history-old-0") {
+			t.Fatalf("预算不足时最旧摘录应被丢弃: %+v", req.Transcript)
+		}
+		userIndex, assistantIndex := -1, -1
+		for i, entry := range req.Transcript {
+			if entry.Role == trpcmodel.RoleUser && strings.Contains(entry.Content, "latest-user asks using") {
+				userIndex = i
+			}
+			if entry.Role == trpcmodel.RoleAssistant && strings.Contains(entry.Content, "latest-assistant acknowledges") {
+				assistantIndex = i
+			}
+		}
+		if userIndex < 0 || assistantIndex < 0 || userIndex >= assistantIndex {
+			t.Fatalf("最新 user/assistant 摘录未按时间正序保留: %+v", req.Transcript)
+		}
+		if !json.Valid(req.Action.Arguments) || !strings.Contains(string(req.Action.Arguments), "create_item") {
+			t.Fatalf("预算优先级下参数证据应保留: %s", req.Action.Arguments)
+		}
+	})
+
+	t.Run("oversized newest transcript is truncated within budget", func(t *testing.T) {
+		provider := func(context.Context) []assistant.ReviewTranscriptEntry {
+			return []assistant.ReviewTranscriptEntry{
+				{Role: "user", Content: "oversized-head " + token + " " + strings.Repeat("Z", 20000)},
+			}
+		}
+		env, capture := approvalTestCapturingEnv(t, provider)
+		req := runReview(t, env, capture, "tc-transcript-large")
+		total := approvalTestReviewInputTotal(req)
+		if total > 4096 {
+			t.Fatalf("审查输入总字节=%d 超过 4096", total)
+		}
+		combined := approvalTestReviewCombined(req)
+		if strings.Contains(combined, token) {
+			t.Fatalf("超大摘录包含未脱敏哨兵密钥")
+		}
+		if !strings.Contains(combined, "oversized-head [REDACTED]") || !strings.Contains(combined, "ZZZZ") {
+			t.Fatalf("超大最新摘录应保留开头并安全截断: %+v", req.Transcript)
+		}
+		if !json.Valid(req.Action.Arguments) || !strings.Contains(string(req.Action.Arguments), "create_item") {
+			t.Fatalf("截断摘录不应破坏参数证据: %s", req.Action.Arguments)
+		}
+	})
+}
+
+// TestApprovalPayloadSizeCap 覆盖密封审批载荷 64 KiB 上限：创建阶段拒绝且不落审批；
+// 管理员秘密合并后重加密超限拒绝且不改状态。
+func TestApprovalPayloadSizeCap(t *testing.T) {
+	env := newApprovalTestEnv(t, model.AssistantModeManual, nil)
+	bigValue := strings.Repeat("a", 40*1024)
+	rawArgs, err := json.Marshal(map[string]any{
+		"operation": "create_item",
+		"arguments": map[string]any{"body": map[string]any{"name": bigValue}},
+	})
+	if err != nil {
+		t.Fatalf("构造大参数失败: %v", err)
+	}
+	bigInv := approvalTestInv(t, env.cat, string(rawArgs))
+	if _, err := env.service.Request(env.ctx(), bigInv, model.AssistantModeManual, "tc-too-big"); !errors.Is(err, assistant.ErrApprovalTooLarge) {
+		t.Fatalf("超大审批载荷应返回 ErrApprovalTooLarge, got %v", err)
+	}
+	if len(env.approvals(t)) != 0 {
+		t.Fatalf("超大载荷不得落审批行")
+	}
+	if len(env.events.ofType(assistant.EventTypeApprovalRequired)) != 0 {
+		t.Fatalf("超大载荷不得发布审批请求事件")
+	}
+	// 闸门对超大载荷返回受控英文文案且不落审批。
+	gate := approvalTestGate(env)
+	gateRes, gerr := gate.BeforeTool(env.ctx(), approvalTestGateArgs(env, string(rawArgs), env.cat.ToolName("items"), "tc-too-big-gate"))
+	if gerr != nil || gateRes == nil || gateRes.Context != nil {
+		t.Fatalf("闸门超大载荷结果不符合预期: res=%+v err=%v", gateRes, gerr)
+	}
+	if message, ok := gateRes.CustomResult.(string); !ok || !strings.Contains(message, "too large") {
+		t.Fatalf("闸门超大载荷文案不符合预期: %#v", gateRes.CustomResult)
+	}
+	if len(env.approvals(t)) != 0 {
+		t.Fatalf("闸门超大载荷不得落审批行")
+	}
+
+	// Decide 合并秘密后重加密超限：拒绝且保持原 pending/密文不变。
+	smallInv := approvalTestInv(t, env.cat, `{"operation":"update_user","arguments":{"path":{"id":5},"body":{"display_name":"New"}}}`)
+	row, ch := env.startPendingApproval(t, smallInv, "tc-secret-too-big")
+	originalEnc := row.ArgumentsEnc
+	_, err = env.service.Decide(env.ctx(), env.adminID, row.ID, true, "", map[string]string{"password": strings.Repeat("S", 70*1024)})
+	if !errors.Is(err, assistant.ErrApprovalTooLarge) {
+		t.Fatalf("重加密超限应返回 ErrApprovalTooLarge, got %v", err)
+	}
+	still := env.approvalByID(t, row.ID)
+	if still.Status != model.AssistantApprovalStatusPending || still.ArgumentsEnc != originalEnc {
+		t.Fatalf("重加密超限不得改变审批状态/密文: status=%q encChanged=%v", still.Status, still.ArgumentsEnc != originalEnc)
+	}
+	if _, err := env.service.Decide(env.ctx(), env.adminID, row.ID, false, "release", nil); err != nil {
+		t.Fatalf("拒绝释放失败: %v", err)
+	}
+	if res := waitApprovalResult(t, ch, 2*time.Second); !res.Result.Denied {
+		t.Fatalf("释放后应拒绝: %+v", res.Result)
+	}
+}
+
+// TestApprovalRunCancelObservedWhileWaiting 覆盖等待期间 RequestAssistantRunCancel：pending → cancelled、
+// 单次 resolved 事件、不执行。
+func TestApprovalRunCancelObservedWhileWaiting(t *testing.T) {
+	env := newApprovalTestEnv(t, model.AssistantModeManual, func(d *assistant.ApprovalDeps) {
+		d.ApprovalTimeout = func() time.Duration { return 2 * time.Minute }
+	})
+	inv := approvalTestInv(t, env.cat, `{"operation":"create_item","arguments":{"body":{"name":"run-cancel-item"}}}`)
+	row, ch := env.startPendingApproval(t, inv, "tc-run-cancel")
+	runID, err := env.store.RequestAssistantRunCancel(context.Background(), env.adminID, env.sessionID)
+	if err != nil || runID != env.runID {
+		t.Fatalf("请求取消运行失败: runID=%q err=%v", runID, err)
+	}
+	res := waitApprovalResult(t, ch, 2*time.Second)
+	if res.Err != nil || !res.Result.Denied || !strings.Contains(res.Result.Message, "cancelled") {
+		t.Fatalf("取消观察结果不符合预期: %+v err=%v", res.Result, res.Err)
+	}
+	got := env.approvalByID(t, row.ID)
+	if got.Status != model.AssistantApprovalStatusCancelled || got.ArgumentsEnc != "" {
+		t.Fatalf("取消后审批行不符合预期: %+v", got)
+	}
+	audits := env.auditRows(t)
+	if len(audits) != 1 || auditOutcome(t, audits[0]) != assistant.ApprovalAuditOutcomeCancelled {
+		t.Fatalf("取消台账不符合预期: %+v", audits)
+	}
+	if env.handler.requestCount() != 0 {
+		t.Fatalf("取消不得执行工具")
+	}
+	resolvedCount := 0
+	for _, ev := range env.events.snapshot() {
+		if ev.Type == assistant.EventTypeApprovalResolved && decodeResolved(t, ev).ApprovalID == row.ID {
+			resolvedCount++
+		}
+	}
+	if resolvedCount != 1 {
+		t.Fatalf("取消应只发布一次 approval_resolved, got %d", resolvedCount)
+	}
+}
+
+// TestApprovalArgumentsEncryptedAtRestAndExecutable 覆盖启用主密钥后 ArgumentsEnc 为 enc:v2 密文、
+// 非明文且 Consume/ExecutionInvocation 仍可解密执行。
+func TestApprovalArgumentsEncryptedAtRestAndExecutable(t *testing.T) {
+	if err := crypto.Configure(strings.Repeat("ab", 32), ""); err != nil {
+		t.Fatalf("配置加密密钥失败: %v", err)
+	}
+	t.Cleanup(func() { _ = crypto.Configure("", "") })
+	env := newApprovalTestEnv(t, model.AssistantModeFullAuto, nil)
+	inv := approvalTestInv(t, env.cat, `{"operation":"create_item","arguments":{"body":{"name":"crypto-item-value"}}}`)
+	res, err := env.service.Request(env.ctx(), inv, model.AssistantModeFullAuto, "tc-crypto")
+	if err != nil || !res.Approved || res.ApprovalID == "" {
+		t.Fatalf("full_auto 请求失败: %+v err=%v", res, err)
+	}
+	row := env.approvalByID(t, res.ApprovalID)
+	if !strings.HasPrefix(row.ArgumentsEnc, crypto.CiphertextPrefixV2) {
+		t.Fatalf("ArgumentsEnc 应为 enc:v2 密文, got prefix=%q", row.ArgumentsEnc[:min(10, len(row.ArgumentsEnc))])
+	}
+	if strings.Contains(row.ArgumentsEnc, "crypto-item-value") {
+		t.Fatalf("ArgumentsEnc 不得包含明文")
+	}
+	execCtx := assistant.WithApprovalGrant(env.ctx(), row.ID)
+	if _, err := env.service.Consume(execCtx, inv); err != nil {
+		t.Fatalf("Consume 失败: %v", err)
+	}
+	merged, err := env.service.ExecutionInvocation(execCtx, row.ID)
+	if err != nil {
+		t.Fatalf("加密快照应可解密: %v", err)
+	}
+	if !strings.Contains(string(merged.Req.Body), "crypto-item-value") || merged.ArgsSHA256 != inv.ArgsSHA256 {
+		t.Fatalf("解密重建的调用不符合预期: body=%s", merged.Req.Body)
+	}
+	env.service.Finish(execCtx, row.ID, true, 200)
+	if final := env.approvalByID(t, row.ID); final.ArgumentsEnc != "" {
+		t.Fatalf("Finish 后应清空密文")
+	}
+}
+
+// TestApprovalDecideVsCancelRaceSingleResolvedOutcome 覆盖管理员 Decide 与等待方 ctx 取消竞争：
+// 每次竞争恰好发布一次 approval_resolved，返回文案/outcome 与最终存储状态一致，
+// 不重复发布、不出现与状态不符的“超时”文案，且只记一次对应台账。
+func TestApprovalDecideVsCancelRaceSingleResolvedOutcome(t *testing.T) {
+	env := newApprovalTestEnv(t, model.AssistantModeManual, func(d *assistant.ApprovalDeps) {
+		d.ApprovalTimeout = func() time.Duration { return 2 * time.Minute }
+		d.PollInterval = 5 * time.Millisecond
+	})
+	inv := approvalTestInv(t, env.cat, `{"operation":"create_item","arguments":{"body":{"name":"race-item"}}}`)
+	for i := 0; i < 8; i++ {
+		ctx, cancel := context.WithCancel(env.ctx())
+		toolCallID := fmt.Sprintf("tc-decide-cancel-%d", i)
+		ch := startApprovalRequest(ctx, env.service, inv, model.AssistantModeManual, toolCallID)
+		card := decodeApprovalCard(t, env.events.waitFor(t, assistant.EventTypeApprovalRequired, func(ev assistant.Event) bool {
+			return decodeApprovalCard(t, ev).ToolCallID == toolCallID
+		}, 2*time.Second))
+		rowID := card.ApprovalID
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = env.service.Decide(env.ctx(), env.adminID, rowID, false, "race deny", nil)
+		}()
+		go func() {
+			defer wg.Done()
+			cancel()
+		}()
+		wg.Wait()
+		res := waitApprovalResult(t, ch, 2*time.Second)
+		if res.Err != nil || !res.Result.Denied {
+			t.Fatalf("竞争结果应为受控拒绝: %+v err=%v", res.Result, res.Err)
+		}
+		if strings.Contains(res.Result.Message, "timed out") {
+			t.Fatalf("竞争结果不应误报超时: %+v", res.Result)
+		}
+		final := env.approvalByID(t, rowID)
+		var wantOutcome, wantAudit, wantMessagePart string
+		switch final.Status {
+		case model.AssistantApprovalStatusDenied:
+			wantOutcome, wantAudit, wantMessagePart = assistant.ApprovalOutcomeDenied, assistant.ApprovalAuditOutcomeDenied, "administrator"
+		case model.AssistantApprovalStatusCancelled:
+			wantOutcome, wantAudit, wantMessagePart = assistant.ApprovalOutcomeCancelled, assistant.ApprovalAuditOutcomeCancelled, "cancelled"
+		default:
+			t.Fatalf("最终状态不符合预期: %+v", final)
+		}
+		if res.Result.Outcome != wantOutcome || !strings.Contains(res.Result.Message, wantMessagePart) {
+			t.Fatalf("返回结果与最终状态不符: result=%+v final=%q", res.Result, final.Status)
+		}
+		resolvedCount := 0
+		for _, ev := range env.events.snapshot() {
+			if ev.Type != assistant.EventTypeApprovalResolved {
+				continue
+			}
+			resolved := decodeResolved(t, ev)
+			if resolved.ApprovalID != rowID {
+				continue
+			}
+			resolvedCount++
+			if resolved.Status != final.Status {
+				t.Fatalf("resolved 事件状态=%q 与最终状态=%q 不符", resolved.Status, final.Status)
+			}
+		}
+		if resolvedCount != 1 {
+			t.Fatalf("每次终态迁移应只发布一次 approval_resolved, got %d (final=%s)", resolvedCount, final.Status)
+		}
+		auditCount := 0
+		for _, audit := range env.auditRows(t) {
+			if auditApprovalID(t, audit) != rowID {
+				continue
+			}
+			auditCount++
+			if auditOutcome(t, audit) != wantAudit {
+				t.Fatalf("台账 outcome=%q 与最终状态不符: %+v", auditOutcome(t, audit), final)
+			}
+		}
+		if auditCount != 1 {
+			t.Fatalf("每次拒绝/取消应只写一次台账, got %d (final=%s)", auditCount, final.Status)
+		}
+		cancel()
 	}
 }

@@ -57,13 +57,12 @@ const (
 	approvalMaxReasonRunes           = 512
 	approvalMaxAutoReviewReasonRunes = 200
 	approvalMaxRiskLevelRunes        = 16
-	approvalMaxRiskThreshold         = 100
 	approvalMaxCardValueRunes        = 200
 	approvalMaxCardFieldRunes        = 128
 	approvalMaxCardLabelRunes        = 256
 	approvalMaxCardChanges           = 64
 	approvalMaxCardResourceRunes     = 128
-	approvalMaxReviewMessageRunes    = 256
+	approvalMaxArgumentsEncBytes     = 64 * 1024
 	approvalBackgroundCleanupTimeout = 2 * time.Second
 	approvalSealedPayloadVersion     = 1
 )
@@ -98,11 +97,11 @@ const (
 const (
 	approvalMessageDeniedByAdmin   = "operation not approved: the administrator denied this request."
 	approvalMessageDeniedByReview  = "operation not approved: automatic review denied this request."
-	approvalMessageReviewerUnavail = "operation not approved: reviewer unavailable"
 	approvalMessageTimeout         = "operation not approved: the approval request timed out."
 	approvalMessageCancelled       = "operation not approved: the approval request was cancelled."
 	approvalMessageExpired         = "operation not approved: the approval request expired."
 	approvalMessageGateUnavailable = "operation not approved: approval could not be completed."
+	approvalMessageTooLarge        = "operation not approved: approval payload is too large."
 	approvalGateRunContextMissing  = "operation not approved: assistant run context is unavailable."
 	approvalGateNotConfigured      = "operation not approved: approval gate is not configured."
 	approvalGateDeniedFallback     = "operation not approved."
@@ -116,6 +115,8 @@ var (
 	ErrApprovalNotGranted = errors.New("approval grant is not valid")
 	// ErrApprovalInvocation 表示审批快照密文/载荷不可用或与权威目录不一致（内部错误，不含细节）。
 	ErrApprovalInvocation = errors.New("approval invocation is unavailable")
+	// ErrApprovalTooLarge 表示密封审批载荷（arguments_enc）超过 64 KiB 上限（HTTP 层映射 400）。
+	ErrApprovalTooLarge = errors.New("approval payload is too large")
 	// ErrApprovalNotConfigured 表示审批服务缺少必要依赖。
 	ErrApprovalNotConfigured = errors.New("approval service is not configured")
 )
@@ -144,22 +145,26 @@ type ApprovalDeps struct {
 	Clock           func() time.Time
 	PollInterval    time.Duration
 	ReviewerTimeout time.Duration
+	// TranscriptProvider 提供最近对话摘录（Task 12 用 SessionService.History 实现；Role 为
+	// "user"/"assistant"）；为空时审查仅使用服务端证据摘要。摘录内容会先脱敏再截断。
+	TranscriptProvider func(ctx context.Context) []ReviewTranscriptEntry
 }
 
 // ApprovalService 是审批状态机、GrantChecker 与 ApprovedInvocationProvider 的实现。
 type ApprovalService struct {
-	store           *model.Store
-	catalog         *Catalog
-	sanitizer       *Sanitizer
-	events          EventSink
-	stateReader     StateReader
-	reviewerFactory GuardianReviewerFactory
-	riskThreshold   func() int
-	approvalTimeout func() time.Duration
-	clock           func() time.Time
-	pollInterval    time.Duration
-	reviewerTimeout time.Duration
-	executor        atomic.Pointer[Executor]
+	store              *model.Store
+	catalog            *Catalog
+	sanitizer          *Sanitizer
+	events             EventSink
+	stateReader        StateReader
+	reviewerFactory    GuardianReviewerFactory
+	riskThreshold      func() int
+	approvalTimeout    func() time.Duration
+	clock              func() time.Time
+	pollInterval       time.Duration
+	reviewerTimeout    time.Duration
+	transcriptProvider func(ctx context.Context) []ReviewTranscriptEntry
+	executor           atomic.Pointer[Executor]
 
 	mu   sync.Mutex
 	wake chan struct{}
@@ -254,18 +259,19 @@ type ApprovalResolvedEvent struct {
 // NewApprovalService 构造审批服务并回填默认依赖（脱敏器、时钟、轮询/超时、阈值）。
 func NewApprovalService(d ApprovalDeps) *ApprovalService {
 	s := &ApprovalService{
-		store:           d.Store,
-		catalog:         d.Catalog,
-		sanitizer:       d.Sanitizer,
-		events:          d.Events,
-		stateReader:     d.StateReader,
-		reviewerFactory: d.ReviewerFactory,
-		riskThreshold:   d.RiskThreshold,
-		approvalTimeout: d.ApprovalTimeout,
-		clock:           d.Clock,
-		pollInterval:    d.PollInterval,
-		reviewerTimeout: d.ReviewerTimeout,
-		wake:            make(chan struct{}),
+		store:              d.Store,
+		catalog:            d.Catalog,
+		sanitizer:          d.Sanitizer,
+		events:             d.Events,
+		stateReader:        d.StateReader,
+		reviewerFactory:    d.ReviewerFactory,
+		riskThreshold:      d.RiskThreshold,
+		approvalTimeout:    d.ApprovalTimeout,
+		clock:              d.Clock,
+		pollInterval:       d.PollInterval,
+		reviewerTimeout:    d.ReviewerTimeout,
+		transcriptProvider: d.TranscriptProvider,
+		wake:               make(chan struct{}),
 	}
 	if s.sanitizer == nil {
 		s.sanitizer = NewSanitizer()
@@ -602,6 +608,9 @@ func (s *ApprovalService) Request(ctx context.Context, inv *Invocation, mode, to
 	if err != nil {
 		return ApprovalRequestResult{}, err
 	}
+	if len(sealed) > approvalMaxArgumentsEncBytes {
+		return ApprovalRequestResult{}, fmt.Errorf("%w: sealed approval payload exceeds %d bytes", ErrApprovalTooLarge, approvalMaxArgumentsEncBytes)
+	}
 	row := &model.AssistantApproval{
 		ID:           approvalID,
 		SessionID:    info.SessionID,
@@ -670,25 +679,26 @@ func (s *ApprovalService) waitForDecision(ctx context.Context, inv *Invocation, 
 
 	for {
 		if ctx.Err() != nil {
-			// 等待上下文已取消：用独立后台 context 完成取消迁移与台账，避免因 ctx 失效跳过清理。
 			cleanupCtx, cancel := detachedRunContext(info)
-			s.waiterResolve(cleanupCtx, info, row, model.AssistantApprovalStatusCancelled, "approval request was cancelled")
-			s.recordRejection(cleanupCtx, inv, ApprovalAuditOutcomeCancelled, row.ID)
+			resolved, owned := s.waiterResolve(cleanupCtx, info, row, model.AssistantApprovalStatusCancelled, "approval request was cancelled")
 			cancel()
-			return approvalDeniedRequestResult(row.ID, ApprovalOutcomeCancelled, approvalMessageCancelled, "", 0, "", "approval request was cancelled"), nil
+			return s.waiterResolutionResult(info, inv, row, resolved, owned,
+				model.AssistantApprovalStatusCancelled, ApprovalOutcomeCancelled, approvalMessageCancelled,
+				"approval request was cancelled", ApprovalAuditOutcomeCancelled, false)
 		}
 		wake := s.wakeChannel()
 		current, err := s.store.GetAssistantApproval(ctx, info.AdminID, row.ID)
 		if err != nil {
 			if ctx.Err() != nil {
 				cleanupCtx, cancel := detachedRunContext(info)
-				s.waiterResolve(cleanupCtx, info, row, model.AssistantApprovalStatusCancelled, "approval request was cancelled")
-				s.recordRejection(cleanupCtx, inv, ApprovalAuditOutcomeCancelled, row.ID)
+				resolved, owned := s.waiterResolve(cleanupCtx, info, row, model.AssistantApprovalStatusCancelled, "approval request was cancelled")
 				cancel()
-				return approvalDeniedRequestResult(row.ID, ApprovalOutcomeCancelled, approvalMessageCancelled, "", 0, "", "approval request was cancelled"), nil
+				return s.waiterResolutionResult(info, inv, row, resolved, owned,
+					model.AssistantApprovalStatusCancelled, ApprovalOutcomeCancelled, approvalMessageCancelled,
+					"approval request was cancelled", ApprovalAuditOutcomeCancelled, false)
 			}
 			// 审批行不可读（被清理/不存在）：fail closed 且不改写其他状态。
-			s.recordRejection(ctx, inv, ApprovalAuditOutcomeCancelled, row.ID)
+			s.recordRejectionDetached(info, inv, ApprovalAuditOutcomeCancelled, row.ID)
 			return approvalDeniedRequestResult(row.ID, ApprovalOutcomeCancelled, approvalMessageCancelled, "", 0, "", ""), nil
 		}
 		now := s.now()
@@ -705,49 +715,48 @@ func (s *ApprovalService) waitForDecision(ctx context.Context, inv *Invocation, 
 					Reason:     s.sanitizeReason(current.Reason, approvalMaxCardValueRunes),
 				}, nil
 			}
-			s.recordRejection(ctx, inv, ApprovalAuditOutcomeExpired, row.ID)
+			s.recordRejectionDetached(info, inv, ApprovalAuditOutcomeExpired, row.ID)
 			return approvalDeniedRequestResult(row.ID, ApprovalOutcomeExpired, approvalMessageExpired, current.DecidedBy, current.RiskScore, current.RiskLevel, current.Reason), nil
 		case model.AssistantApprovalStatusDenied:
-			s.recordRejection(ctx, inv, ApprovalAuditOutcomeDenied, row.ID)
-			message := approvalMessageDeniedByAdmin
-			if current.DecidedBy == model.AssistantDecidedByAutoReview {
-				message = autoReviewDeniedMessage(s.sanitizeReason(current.Reason, approvalMaxAutoReviewReasonRunes))
-			}
-			return approvalDeniedRequestResult(row.ID, ApprovalOutcomeDenied, message, current.DecidedBy, current.RiskScore, current.RiskLevel, current.Reason), nil
+			// Decide/自动审查在迁移时已发布 approval_resolved，等待方不重复发布。
+			result, audit := s.terminalDeniedResult(current)
+			s.recordRejectionDetached(info, inv, audit, row.ID)
+			return result, nil
 		case model.AssistantApprovalStatusExpired:
 			s.publishResolved(ctx, current, ApprovalOutcomeExpired, nil)
-			s.recordRejection(ctx, inv, ApprovalAuditOutcomeExpired, row.ID)
-			return approvalDeniedRequestResult(row.ID, ApprovalOutcomeExpired, approvalMessageExpired, current.DecidedBy, current.RiskScore, current.RiskLevel, current.Reason), nil
+			result, audit := s.terminalDeniedResult(current)
+			s.recordRejectionDetached(info, inv, audit, row.ID)
+			return result, nil
 		case model.AssistantApprovalStatusCancelled, model.AssistantApprovalStatusAborted:
 			s.publishResolved(ctx, current, approvalOutcomeForStatus(current.Status), nil)
-			s.recordRejection(ctx, inv, ApprovalAuditOutcomeCancelled, row.ID)
-			return approvalDeniedRequestResult(row.ID, ApprovalOutcomeCancelled, approvalMessageCancelled, current.DecidedBy, current.RiskScore, current.RiskLevel, current.Reason), nil
+			result, audit := s.terminalDeniedResult(current)
+			s.recordRejectionDetached(info, inv, audit, row.ID)
+			return result, nil
 		case model.AssistantApprovalStatusPending:
 			if !current.ExpiresAt.After(now) {
 				cleanupCtx, cancel := detachedRunContext(info)
-				resolved := s.waiterResolve(cleanupCtx, info, current, model.AssistantApprovalStatusExpired, "approval timed out")
+				resolved, owned := s.waiterResolve(cleanupCtx, info, current, model.AssistantApprovalStatusExpired, "approval timed out")
 				cancel()
-				if resolved != nil && resolved.Status == model.AssistantApprovalStatusApproved && resolved.ExpiresAt.After(s.now()) {
-					// 极端竞态：并发批准已在过期前完成；交由后续 Consume 再次校验。
-					return ApprovalRequestResult{ApprovalID: row.ID, Approved: true, Outcome: ApprovalOutcomeApproved, DecidedBy: resolved.DecidedBy, RiskScore: resolved.RiskScore, RiskLevel: resolved.RiskLevel}, nil
-				}
-				s.recordRejection(ctx, inv, ApprovalAuditOutcomeTimeout, row.ID)
-				return approvalDeniedRequestResult(row.ID, ApprovalOutcomeExpired, approvalMessageTimeout, "", 0, "", "approval timed out"), nil
+				return s.waiterResolutionResult(info, inv, current, resolved, owned,
+					model.AssistantApprovalStatusExpired, ApprovalOutcomeExpired, approvalMessageTimeout,
+					"approval timed out", ApprovalAuditOutcomeTimeout, true)
 			}
 			if !s.runActive(ctx, info, now) {
 				cleanupCtx, cancel := detachedRunContext(info)
-				s.waiterResolve(cleanupCtx, info, current, model.AssistantApprovalStatusCancelled, "run is no longer active")
-				s.recordRejection(cleanupCtx, inv, ApprovalAuditOutcomeCancelled, row.ID)
+				resolved, owned := s.waiterResolve(cleanupCtx, info, current, model.AssistantApprovalStatusCancelled, "run is no longer active")
 				cancel()
-				return approvalDeniedRequestResult(row.ID, ApprovalOutcomeCancelled, approvalMessageCancelled, "", 0, "", "run is no longer active"), nil
+				return s.waiterResolutionResult(info, inv, current, resolved, owned,
+					model.AssistantApprovalStatusCancelled, ApprovalOutcomeCancelled, approvalMessageCancelled,
+					"run is no longer active", ApprovalAuditOutcomeCancelled, false)
 			}
 			select {
 			case <-ctx.Done():
 				cleanupCtx, cancel := detachedRunContext(info)
-				s.waiterResolve(cleanupCtx, info, current, model.AssistantApprovalStatusCancelled, "approval request was cancelled")
-				s.recordRejection(cleanupCtx, inv, ApprovalAuditOutcomeCancelled, row.ID)
+				resolved, owned := s.waiterResolve(cleanupCtx, info, current, model.AssistantApprovalStatusCancelled, "approval request was cancelled")
 				cancel()
-				return approvalDeniedRequestResult(row.ID, ApprovalOutcomeCancelled, approvalMessageCancelled, "", 0, "", "approval request was cancelled"), nil
+				return s.waiterResolutionResult(info, inv, current, resolved, owned,
+					model.AssistantApprovalStatusCancelled, ApprovalOutcomeCancelled, approvalMessageCancelled,
+					"approval request was cancelled", ApprovalAuditOutcomeCancelled, false)
 			case <-wake:
 				continue
 			case <-ticker.C:
@@ -757,15 +766,76 @@ func (s *ApprovalService) waitForDecision(ctx context.Context, inv *Invocation, 
 				continue
 			}
 		default:
-			s.recordRejection(ctx, inv, ApprovalAuditOutcomeCancelled, row.ID)
-			return approvalDeniedRequestResult(row.ID, ApprovalOutcomeCancelled, approvalMessageCancelled, current.DecidedBy, current.RiskScore, current.RiskLevel, current.Reason), nil
+			result, audit := s.terminalDeniedResult(current)
+			s.recordRejectionDetached(info, inv, audit, row.ID)
+			return result, nil
 		}
 	}
 }
 
-// waiterResolve 由等待方把 pending 审批条件迁移到 expired/cancelled（decided_by=system），
-// 迁移成功或被外部改为终态时发布 approval_resolved；返回迁移后的行（读取失败返回 nil）。
-func (s *ApprovalService) waiterResolve(ctx context.Context, info RunInfo, row *model.AssistantApproval, targetStatus, reason string) *model.AssistantApproval {
+// recordRejectionDetached 用独立后台 context（携带运行信息）记录拒绝台账，避免等待方 ctx 已取消时漏记。
+func (s *ApprovalService) recordRejectionDetached(info RunInfo, inv *Invocation, outcome, approvalID string) {
+	ctx, cancel := detachedRunContext(info)
+	defer cancel()
+	s.recordRejection(ctx, inv, outcome, approvalID)
+}
+
+// terminalDeniedResult 按实际存储的终态行构造拒绝结果与对应的台账安全码（用于等待方/并发到达观察，
+// 确保不会对已被 Decide/自动审查发布的终态重复发事件或返回与存储状态不符的文案）。
+func (s *ApprovalService) terminalDeniedResult(current *model.AssistantApproval) (ApprovalRequestResult, string) {
+	switch current.Status {
+	case model.AssistantApprovalStatusDenied:
+		message := approvalMessageDeniedByAdmin
+		if current.DecidedBy == model.AssistantDecidedByAutoReview {
+			message = autoReviewDeniedMessage(s.sanitizeReason(current.Reason, approvalMaxAutoReviewReasonRunes))
+		}
+		return approvalDeniedRequestResult(current.ID, ApprovalOutcomeDenied, message, current.DecidedBy, current.RiskScore, current.RiskLevel, current.Reason), ApprovalAuditOutcomeDenied
+	case model.AssistantApprovalStatusExpired:
+		return approvalDeniedRequestResult(current.ID, ApprovalOutcomeExpired, approvalMessageExpired, current.DecidedBy, current.RiskScore, current.RiskLevel, current.Reason), ApprovalAuditOutcomeExpired
+	case model.AssistantApprovalStatusCancelled, model.AssistantApprovalStatusAborted:
+		return approvalDeniedRequestResult(current.ID, ApprovalOutcomeCancelled, approvalMessageCancelled, current.DecidedBy, current.RiskScore, current.RiskLevel, current.Reason), ApprovalAuditOutcomeCancelled
+	default:
+		return approvalDeniedRequestResult(current.ID, ApprovalOutcomeCancelled, approvalMessageCancelled, current.DecidedBy, current.RiskScore, current.RiskLevel, current.Reason), ApprovalAuditOutcomeCancelled
+	}
+}
+
+// waiterResolutionResult 归一化等待方迁移/观察后的返回结果：own 迁移按请求的目标状态返回对应文案，
+// 并发/外部终态按实际存储状态返回，绝不把已拒绝/已取消行误报为超时，也不重复发布 resolved 事件。
+func (s *ApprovalService) waiterResolutionResult(info RunInfo, inv *Invocation, row *model.AssistantApproval, resolved *model.AssistantApproval, owned bool, targetStatus, fallbackOutcome, fallbackMessage, fallbackReason, fallbackAudit string, allowApproved bool) (ApprovalRequestResult, error) {
+	if resolved == nil {
+		s.recordRejectionDetached(info, inv, fallbackAudit, row.ID)
+		return approvalDeniedRequestResult(row.ID, fallbackOutcome, fallbackMessage, "", 0, "", fallbackReason), nil
+	}
+	switch resolved.Status {
+	case model.AssistantApprovalStatusApproved:
+		if !allowApproved {
+			s.recordRejectionDetached(info, inv, fallbackAudit, row.ID)
+			return approvalDeniedRequestResult(row.ID, fallbackOutcome, fallbackMessage, resolved.DecidedBy, resolved.RiskScore, resolved.RiskLevel, fallbackReason), nil
+		}
+		if resolved.ExpiresAt.After(s.now()) {
+			return ApprovalRequestResult{ApprovalID: row.ID, Approved: true, Outcome: ApprovalOutcomeApproved, DecidedBy: resolved.DecidedBy, RiskScore: resolved.RiskScore, RiskLevel: resolved.RiskLevel, Reason: s.sanitizeReason(resolved.Reason, approvalMaxCardValueRunes)}, nil
+		}
+		s.recordRejectionDetached(info, inv, ApprovalAuditOutcomeExpired, row.ID)
+		return approvalDeniedRequestResult(row.ID, ApprovalOutcomeExpired, approvalMessageExpired, resolved.DecidedBy, resolved.RiskScore, resolved.RiskLevel, resolved.Reason), nil
+	case model.AssistantApprovalStatusDenied, model.AssistantApprovalStatusExpired, model.AssistantApprovalStatusCancelled, model.AssistantApprovalStatusAborted:
+		if resolved.Status == targetStatus && owned {
+			s.recordRejectionDetached(info, inv, fallbackAudit, row.ID)
+			return approvalDeniedRequestResult(row.ID, fallbackOutcome, fallbackMessage, resolved.DecidedBy, resolved.RiskScore, resolved.RiskLevel, resolved.Reason), nil
+		}
+		result, audit := s.terminalDeniedResult(resolved)
+		s.recordRejectionDetached(info, inv, audit, row.ID)
+		return result, nil
+	default:
+		s.recordRejectionDetached(info, inv, fallbackAudit, row.ID)
+		return approvalDeniedRequestResult(row.ID, fallbackOutcome, fallbackMessage, resolved.DecidedBy, resolved.RiskScore, resolved.RiskLevel, fallbackReason), nil
+	}
+}
+
+// waiterResolve 由等待方把 pending 审批条件迁移到 expired/cancelled（decided_by=system）。
+// 返回迁移后的行与是否由本次迁移拥有：CAS 成功时由本函数发布 approval_resolved；CAS 冲突重读时，
+// 仅对系统终态（external cleanup/cancel）补发一次事件；已由 Decide/自动审查发布过的 approved/denied
+// 绝不重复发布。
+func (s *ApprovalService) waiterResolve(ctx context.Context, info RunInfo, row *model.AssistantApproval, targetStatus, reason string) (*model.AssistantApproval, bool) {
 	now := s.now()
 	updated, err := s.store.ResolveAssistantApproval(ctx, row.ID, row.RunID, targetStatus, model.AssistantDecidedBySystem,
 		row.RiskScore, row.RiskLevel, s.sanitizeReason(reason, approvalMaxReasonRunes), now)
@@ -773,18 +843,18 @@ func (s *ApprovalService) waiterResolve(ctx context.Context, info RunInfo, row *
 		if errors.Is(err, model.ErrAssistantConflict) || errors.Is(err, model.ErrAssistantNotFound) {
 			reloaded, rerr := s.store.GetAssistantApproval(ctx, info.AdminID, row.ID)
 			if rerr != nil {
-				return nil
+				return nil, false
 			}
-			if approvalStatusIsTerminalNotApproved(reloaded.Status) {
+			if approvalStatusIsTerminalNotApproved(reloaded.Status) && reloaded.DecidedBy == model.AssistantDecidedBySystem {
 				s.publishResolved(ctx, reloaded, approvalOutcomeForStatus(reloaded.Status), nil)
 			}
-			return reloaded
+			return reloaded, false
 		}
 		slog.WarnContext(ctx, "assistant approval transition failed", "approval_id", row.ID, "run_id", info.RunID, "target_status", targetStatus)
-		return nil
+		return nil, false
 	}
 	s.publishResolved(ctx, updated, approvalOutcomeForStatus(updated.Status), nil)
-	return updated
+	return updated, true
 }
 
 // requestAutoReview 创建 pending、发布卡片并评估；通过则授权，否则拒绝并记录一次台账。
@@ -826,10 +896,18 @@ func (s *ApprovalService) requestAutoReview(ctx context.Context, inv *Invocation
 		assessment.RiskScore, assessment.RiskLevel, s.sanitizeReason(assessment.Reason, approvalMaxAutoReviewReasonRunes), s.now())
 	if err != nil {
 		// CAS 未命中（被清理/取消/并发迁移）：fail closed，不签发批准。
-		if reloaded, rerr := s.store.GetAssistantApproval(ctx, info.AdminID, row.ID); rerr == nil && approvalStatusIsTerminalNotApproved(reloaded.Status) {
-			s.publishResolved(ctx, reloaded, approvalOutcomeForStatus(reloaded.Status), nil)
-		}
 		cleanupCtx, cancel := detachedRunContext(info)
+		if reloaded, rerr := s.store.GetAssistantApproval(cleanupCtx, info.AdminID, row.ID); rerr == nil {
+			if approvalStatusIsTerminalNotApproved(reloaded.Status) {
+				if reloaded.DecidedBy == model.AssistantDecidedBySystem {
+					s.publishResolved(cleanupCtx, reloaded, approvalOutcomeForStatus(reloaded.Status), nil)
+				}
+				result, audit := s.terminalDeniedResult(reloaded)
+				s.recordRejection(cleanupCtx, inv, audit, row.ID)
+				cancel()
+				return result, nil
+			}
+		}
 		s.recordRejection(cleanupCtx, inv, ApprovalAuditOutcomeCancelled, row.ID)
 		cancel()
 		return approvalDeniedRequestResult(row.ID, ApprovalOutcomeCancelled, approvalMessageGateUnavailable, model.AssistantDecidedByAutoReview, assessment.RiskScore, assessment.RiskLevel, assessment.Reason), nil
@@ -975,7 +1053,14 @@ func (s *ApprovalService) sealedArgsWithSecrets(approval *model.AssistantApprova
 	if err != nil {
 		return "", err
 	}
-	return sealApprovalPayload(op.ID, merged, payload.Arguments)
+	sealed, err := sealApprovalPayload(op.ID, merged, payload.Arguments)
+	if err != nil {
+		return "", err
+	}
+	if len(sealed) > approvalMaxArgumentsEncBytes {
+		return "", fmt.Errorf("%w: sealed approval payload exceeds %d bytes", ErrApprovalTooLarge, approvalMaxArgumentsEncBytes)
+	}
+	return sealed, nil
 }
 
 // Consume 是执行入口的一次性授权校验并原子 claim（approved → executing）。
@@ -1259,11 +1344,9 @@ func approvalCardSource(approval *model.AssistantApproval) string {
 		return "manual"
 	case approval.DecidedBy == model.AssistantDecidedBySystem:
 		return "system"
-	case approval.ModeSnapshot == model.AssistantModeAutoReview:
-		return "auto_review"
-	case approval.ModeSnapshot == model.AssistantModeFullAuto:
-		return "full_auto"
 	default:
+		// 尚未决策的 pending（尤其 full_auto 下强制人工作出的卡片）来源为 manual，
+		// 不按模式快照误标为 full_auto/auto_review。
 		return "manual"
 	}
 }
