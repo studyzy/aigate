@@ -111,6 +111,9 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 	if actor == "" {
 		actor = syncStartupActor
 	}
+	// 启动首次同步 fail-closed：停机期间 spec 内容可能已变化且无旧快照可比对，
+	// 因此对所有清单行删旧授权行；进程内后续 resync 仍按 spec hash 变化判定。
+	startupRebind := g.claimStartupSync(actor)
 	budgetCtx, cancel := context.WithTimeout(ctx, syncGlobalBudget)
 	defer cancel()
 
@@ -154,7 +157,7 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 			Name: item.Name, SpecPath: item.SpecPath, BaseURL: item.BaseURL,
 			AuthMode: item.AuthMode, CredentialID: item.CredentialID, Enabled: item.Enabled,
 		}
-		if reason, err := g.syncManifestEntry(budgetCtx, row, p.spec, actor, &out); err != nil {
+		if reason, err := g.syncManifestEntry(budgetCtx, row, p.spec, actor, startupRebind, &out); err != nil {
 			skipManifestSource(&out, item.Name, reason)
 			slog.Warn("清单来源跳过", "name", item.Name, "reason", reason, "error_kind", reason)
 		}
@@ -168,6 +171,20 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 	}
 	g.InvalidateCatalog()
 	return out, nil
+}
+
+// claimStartupSync 只在进程内第一次以启动 actor 同步时返回 true。
+func (g *Gateway) claimStartupSync(actor string) bool {
+	if actor != syncStartupActor {
+		return false
+	}
+	g.startupSyncMu.Lock()
+	defer g.startupSyncMu.Unlock()
+	if g.startupSyncDone {
+		return false
+	}
+	g.startupSyncDone = true
+	return true
 }
 
 // prepareManifestSource 校验清单 name、读取并解析 spec；只有固定英文错误外传，
@@ -193,18 +210,19 @@ func prepareManifestSource(ctx context.Context, source *SpecSource, item Manifes
 }
 
 // syncManifestEntry 落库一条来源并装入 spec 快照；返回失败原因供结构化报错。
-func (g *Gateway) syncManifestEntry(ctx context.Context, row model.ManifestMCPServer, spec *OpenAPISpec, actor string, out *SyncResult) (string, error) {
+func (g *Gateway) syncManifestEntry(ctx context.Context, row model.ManifestMCPServer, spec *OpenAPISpec, actor string, startupRebind bool, out *SyncResult) (string, error) {
 	existing, err := g.store.GetMCPServerByName(ctx, row.Name)
 	if err != nil && !model.IsNotFound(err) {
 		return "store", fmt.Errorf("read manifest mcp server: %w", err)
 	}
+	row.RebindGrants = startupRebind
 	if existing != nil {
 		if existing.Source != "manifest" {
 			return "conflict", model.ErrManifestNameConflict
 		}
 		// spec 内容（含分组边界）、spec_path 或 base_url 变化时旧授权行不得沿用。
 		previous := g.SpecSnapshot(existing.ID)
-		row.RebindGrants = existing.SpecPath != row.SpecPath ||
+		row.RebindGrants = row.RebindGrants || existing.SpecPath != row.SpecPath ||
 			existing.BaseURL != row.BaseURL ||
 			(previous != nil && previous.Hash != spec.Hash)
 	}

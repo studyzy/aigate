@@ -439,6 +439,58 @@ func TestSyncSpecContentChangeClearsGrants(t *testing.T) {
 	}
 }
 
+func TestSyncStartupActorClearsStaleGrants(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	content := fixtureSpec(t)
+	p := writeSpec(t, root, "svc.yaml", content)
+	src := mcp.ManifestSource{
+		Name: "svc_g", SpecPath: p, BaseURL: "https://api.example.test",
+		AuthMode: "none", Enabled: true,
+	}
+	store, _ := newTestStore(t)
+	// 模拟重启前已存在的清单行与管理员授权行，本进程尚无 spec 快照。
+	if _, err := store.UpsertManifestMCPServer(ctx, model.ManifestMCPServer{
+		Name: src.Name, SpecPath: src.SpecPath, BaseURL: src.BaseURL,
+		AuthMode: src.AuthMode, Enabled: src.Enabled,
+	}); err != nil {
+		t.Fatalf("预置清单行失败: %v", err)
+	}
+	row := serverByName(t, store, src.Name)
+	if row == nil {
+		t.Fatal("预置清单行未找到")
+	}
+	if err := store.ReplaceKeyMCPServers(ctx, 11, []model.APIKeyMCPServer{{MCPServerID: row.ID, AllowedTools: "[]"}}); err != nil {
+		t.Fatalf("预置授权行失败: %v", err)
+	}
+
+	gw := mcp.NewGateway(store)
+	gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	res, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "system/startup")
+	if err != nil || res.Created != 0 || res.Skipped != 0 || len(res.Errors) != 0 {
+		t.Fatalf("启动首次同步结果 = %+v err=%v", res, err)
+	}
+	grants, err := store.ListKeyMCPServers(ctx, 11)
+	if err != nil || len(grants) != 0 {
+		t.Errorf("启动首次同步必须 fail-closed 删除旧授权行（spec 内容未变）: %+v err=%v", grants, err)
+	}
+	if snap := gw.SpecSnapshot(row.ID); snap == nil || snap.Hash != specHash(content) {
+		t.Errorf("启动同步未装入快照: %+v", snap)
+	}
+
+	// 进程内 resync 不再一律解绑：spec hash 未变时新授权行应保留。
+	if err := store.ReplaceKeyMCPServers(ctx, 11, []model.APIKeyMCPServer{{MCPServerID: row.ID, AllowedTools: "[]"}}); err != nil {
+		t.Fatalf("重建授权行失败: %v", err)
+	}
+	if _, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "admin"); err != nil {
+		t.Fatalf("进程内 resync 失败: %v", err)
+	}
+	grants, err = store.ListKeyMCPServers(ctx, 11)
+	if err != nil || len(grants) != 1 {
+		t.Errorf("内容未变的进程内 resync 不应删授权行: %+v err=%v", grants, err)
+	}
+}
+
 func TestSyncSkipsBadSpec(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

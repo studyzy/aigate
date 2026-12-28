@@ -62,6 +62,9 @@ type Gateway struct {
 	// specSource 是注入的统一来源校验器（spec root 与 SSRF 策略），装配点与同步共享。
 	specSourceMu sync.RWMutex
 	specSource   *SpecSource
+	// startupSyncDone 标记进程内是否已做过启动同步；启动首次同步一律重新绑定授权。
+	startupSyncMu   sync.Mutex
+	startupSyncDone bool
 
 	// 周期注册表重载的装配状态：Start 启动，Close 取消并等待退出。
 	refreshInterval time.Duration
