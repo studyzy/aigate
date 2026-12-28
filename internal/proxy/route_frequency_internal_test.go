@@ -240,3 +240,46 @@ func TestNewestTurnIsHumanAsk(t *testing.T) {
 		})
 	}
 }
+
+// TestNewestTurnIsHumanAsk_ResponsesInput：resolveRouter 收到的是原始入站 body，
+// Responses 入口用 input（字符串 / item 数组）而不是 messages；必须按同一口径判定新一轮。
+func TestNewestTurnIsHumanAsk_ResponsesInput(t *testing.T) {
+	item := func(typ, role, text string) map[string]any {
+		m := map[string]any{"content": []any{map[string]any{"type": "input_text", "text": text}}}
+		if typ != "" {
+			m["type"] = typ
+		}
+		if role != "" {
+			m["role"] = role
+		}
+		return m
+	}
+	cases := []struct {
+		name string
+		body map[string]any
+		want bool
+	}{
+		{name: "string input is a new human ask", body: map[string]any{"input": "hello"}, want: true},
+		{name: "user item is a new human ask", body: map[string]any{
+			"input": []any{item("message", "user", "hello")}}, want: true},
+		{name: "tool output after user item is a continuation", body: map[string]any{
+			"input": []any{
+				item("message", "user", "go"),
+				map[string]any{"type": "function_call", "call_id": "c1"},
+				map[string]any{"type": "function_call_output", "call_id": "c1"},
+			}}, want: false},
+		{name: "latest user item after assistant item is new", body: map[string]any{
+			"input": []any{
+				item("message", "assistant", "ok"),
+				item("message", "user", "next question"),
+			}}, want: true},
+		{name: "unanalyzable shape is conservative", body: map[string]any{"prompt": "hi"}, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := newestTurnIsHumanAsk(tc.body); got != tc.want {
+				t.Fatalf("newestTurnIsHumanAsk = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

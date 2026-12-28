@@ -456,6 +456,17 @@ func applyMessagesThinking(out, reqBody map[string]any, compat model.CompatOptio
 		if thinking["type"] == "disabled" {
 			return false
 		}
+		// 配置了 budget_tokens 的非 adaptive 思考与自动预算路径受同一组不变式约束：
+		// 当前工具循环必须有可回放的思考块，且 max_tokens 必须大于 budget。
+		// 否则混合模型工具循环 / stripAllThinking 重试会被上游 400 拒绝。
+		if !compat.AdaptiveThinking() {
+			if budget := thinkingBudgetOf(thinking); budget > 0 {
+				if !currentToolLoopHasThinking(out) ||
+					!ensureThinkingBudget(out, reqBody, compat, budget) {
+					return false
+				}
+			}
+		}
 		out["thinking"] = thinking
 		if compat.AdaptiveThinking() {
 			if mapped := adaptiveEffort(effort); mapped != "" {
@@ -468,10 +479,54 @@ func applyMessagesThinking(out, reqBody map[string]any, compat model.CompatOptio
 	if budget == 0 || !currentToolLoopHasThinking(out) {
 		return false
 	}
-	out["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
-	if maxTokens, _ := out["max_tokens"].(int); maxTokens <= budget {
-		out["max_tokens"] = budget + messagesFallbackMaxTokens
+	if !ensureThinkingBudget(out, reqBody, compat, budget) {
+		return false
 	}
+	out["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
+	return true
+}
+
+// thinkingBudgetOf 取已配置 thinking 对象里的 budget_tokens（非正数视为未配置）。
+func thinkingBudgetOf(thinking map[string]any) int {
+	v, ok := responsesFloatValue(thinking["budget_tokens"])
+	if !ok || v <= 0 {
+		return 0
+	}
+	return int(v)
+}
+
+// messagesMaxTokensCeiling 返回本轮 max_tokens 的天花板：模型级封顶与密钥级上限取更严。
+// 0 表示没有配置上限（此时允许为满足思考预算抬高客户端的值）。
+func messagesMaxTokensCeiling(reqBody map[string]any, compat model.CompatOptions) int {
+	ceiling := 0
+	if compat.MaxOutputTokensLimit > 0 {
+		ceiling = compat.MaxOutputTokensLimit
+	}
+	if v, ok := responsesFloatValue(reqBody[responsesKeyMaxTokensCapField]); ok && v > 0 {
+		if ceiling == 0 || int(v) < ceiling {
+			ceiling = int(v)
+		}
+	}
+	return ceiling
+}
+
+// ensureThinkingBudget 保证 max_tokens > budget，且抬高后的值不越过模型级/密钥级上限。
+// 上限容纳不下 budget 时返回 false：调用方关掉思考，而不是发一个必然被上游 400 的请求。
+func ensureThinkingBudget(out, reqBody map[string]any, compat model.CompatOptions, budget int) bool {
+	maxTokens, _ := out["max_tokens"].(int)
+	if maxTokens > budget {
+		return true
+	}
+	raised := budget + messagesFallbackMaxTokens
+	if ceiling := messagesMaxTokensCeiling(reqBody, compat); ceiling > 0 {
+		if ceiling <= budget {
+			return false
+		}
+		if raised > ceiling {
+			raised = ceiling
+		}
+	}
+	out["max_tokens"] = raised
 	return true
 }
 

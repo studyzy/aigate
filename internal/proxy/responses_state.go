@@ -226,6 +226,15 @@ func (h *Handler) loadResponsesParent(
 	// 归属校验：失配与不存在走同一个出口（同一个文案常量）。
 	// 日志里也不记录「该行属于谁」，避免运维侧出现可被社工的影子信息。
 	if row.OwnerUserID != key.UserID {
+		if state.previousID == "" {
+			// conversation 由客户端命名，LatestResponseStateInConversation 只按会话与状态取最新行：
+			// 命中他人的已完成行既不能当成「不存在」回 404（会阻断本用户同名会话并泄露存在性），
+			// 更不能把他人的 items 拼进本轮。按「本用户该会话尚无可用行」处理，
+			// 与查无可用行完全同口径（返回 nil, true），本轮作为新会话开始。
+			slog.Warn("conversation latest row belongs to another owner, treating as a new conversation",
+				"conversation", state.conversationID, "api_key_id", key.ID)
+			return nil, true
+		}
 		slog.Warn("response state owner mismatch", "response_id", row.ID, "api_key_id", key.ID)
 		writeResponsesError(w, http.StatusNotFound, msgResponsesNotFound)
 		return nil, false

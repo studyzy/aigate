@@ -378,3 +378,61 @@ func TestNormalizeResponsesOutputFields(t *testing.T) {
 		})
 	}
 }
+
+// TestBuildResponsesPassthroughBody_StripsConsumedControls：网关自有控制字段已在
+// prepareResponsesState 消费，直通上游不应再收到它们（会重复应用历史 / 改异步执行），
+// 但原始 reqBody 必须保留原值供回显 metadata 使用。
+func TestBuildResponsesPassthroughBody_StripsConsumedControls(t *testing.T) {
+	reqBody := map[string]any{
+		"model":                 "client-model",
+		"input":                 "hi",
+		"store":                 true,
+		"previous_response_id":  "resp_parent",
+		"conversation":          "conv_client",
+		"background":            true,
+		"max_tokens":            float64(99),
+		"max_completion_tokens": float64(99),
+	}
+	out := buildResponsesPassthroughBody(reqBody, "upstream-id")
+	for _, key := range []string{"previous_response_id", "conversation", "background", "max_tokens", "max_completion_tokens"} {
+		if _, exists := out[key]; exists {
+			t.Fatalf("upstream body still carries consumed field %q: %v", key, out)
+		}
+	}
+	if out["model"] != "upstream-id" || out["store"] != false || out["input"] != "hi" {
+		t.Fatalf("upstream body = %v, want model/store/input rewritten", out)
+	}
+	// 回显侧仍从原始 body 取 previous_response_id。
+	meta := newResponsesMeta(reqBody, "resp_gateway", "client-model", true)
+	if meta.PreviousResponseID != "resp_parent" {
+		t.Fatalf("echo previous_response_id = %v, want resp_parent", meta.PreviousResponseID)
+	}
+}
+
+// TestResponsesPassthroughStream_FailDiscardsPartialFrame：中断时不能回写 pending 里的
+// 半截帧，必须补出唯一的 response.failed 终态，且不得留下可落库的终态快照。
+func TestResponsesPassthroughStream_FailDiscardsPartialFrame(t *testing.T) {
+	s, rec := newPassthroughStream("resp_gateway")
+	s.meta.Store = true
+	_, _ = s.Write([]byte("event: response.output_text.delta\n" +
+		"data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"delta\":\"half\"}\n\n" +
+		"event: response.completed\ndata: {\"type\":\"response.compl"))
+	s.fail("upstream stream read error")
+
+	out := rec.Body.String()
+	if strings.Contains(out, "response.compl") {
+		t.Fatalf("fail() must discard the partial frame, got:\n%s", out)
+	}
+	if !strings.Contains(out, "event: response.failed\n") {
+		t.Fatalf("fail() must emit a failure terminal, got:\n%s", out)
+	}
+	if !strings.Contains(out, `"status":"failed"`) || !strings.Contains(out, `"id":"resp_gateway"`) {
+		t.Fatalf("failure terminal is not normalized, got:\n%s", out)
+	}
+	if s.terminal != nil {
+		t.Fatalf("synthesized failure must not become a stored terminal: %v", s.terminal)
+	}
+	if !s.finished() {
+		t.Fatal("fail() must mark the stream finished")
+	}
+}

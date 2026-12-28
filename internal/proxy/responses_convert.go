@@ -808,8 +808,17 @@ type responsesStreamTranslator struct {
 	// textItem 是 message item（首次出现文本增量时创建，之后复用）。
 	textItem *responsesStreamItem
 	// callItems 把 chat tool_calls[].index 映射到对应的 function_call item。
-	// index 缺失时使用 responsesMissingToolIndex 合成键，避免多个工具串号。
+	// index 缺失时按 id 分配递减的合成键（responsesMissingToolIndex 起），
+	// 既让不同的无 index 工具调用互不串号，又让同一调用的后续分片能归并回来。
 	callItems map[int]*responsesStreamItem
+	// missingToolKeys 按 tool_call.id 记住已分配的合成键。
+	missingToolKeys map[string]int
+	// nextMissingToolKey 是下一个合成键（递减，真实 index 恒 >= 0，永不冲突）。
+	nextMissingToolKey int
+	// lastMissingToolKey / hasLastMissingTool 记住最近一次无 index 分片的合成键，
+	// 供「既无 index 也无 id」的参数分片继续归并到同一个调用。
+	lastMissingToolKey int
+	hasLastMissingTool bool
 	// openCalls 保存尚未收尾（未发 output_item.done）的 function_call item，按开启顺序。
 	openCalls []*responsesStreamItem
 
@@ -875,13 +884,15 @@ func newResponsesStreamTranslatorWithTools(
 		tools = newMessagesToolContext(nil, true)
 	}
 	return &responsesStreamTranslator{
-		w:         w,
-		flusher:   flusher,
-		model:     meta.Model,
-		respID:    meta.ID,
-		meta:      meta,
-		tools:     tools,
-		callItems: map[int]*responsesStreamItem{},
+		w:                  w,
+		flusher:            flusher,
+		model:              meta.Model,
+		respID:             meta.ID,
+		meta:               meta,
+		tools:              tools,
+		callItems:          map[int]*responsesStreamItem{},
+		missingToolKeys:    map[string]int{},
+		nextMissingToolKey: responsesMissingToolIndex,
 	}
 }
 
@@ -1071,11 +1082,11 @@ func (t *responsesStreamTranslator) handleTextDelta(text string) {
 // 同一工具后续分片按 index 归并到同一 item 上（不同工具互不串号）。
 func (t *responsesStreamTranslator) handleToolCallDelta(call map[string]any) {
 	t.ensureOpened()
-	index := responsesMissingToolIndex
-	if n, ok := anthJSONInt(call["index"]); ok {
-		index = n
-	}
+	index, hasIndex := anthJSONInt(call["index"])
 	id, _ := call["id"].(string)
+	if !hasIndex {
+		index = t.missingToolCallKey(id)
+	}
 	name, args := "", ""
 	if fn, ok := call["function"].(map[string]any); ok {
 		name, _ = fn["name"].(string)
@@ -1122,6 +1133,30 @@ func (t *responsesStreamTranslator) handleToolCallDelta(call map[string]any) {
 		"output_index": item.index,
 		"delta":        args,
 	})
+}
+
+// missingToolCallKey 为「chat tool_calls[] 未带 index」的分片分配合成键。
+//
+// 归并口径：带 id 的分片按 id 复用（新 id 开新调用）；既无 index 又无 id 的分片
+// （常见的参数续片）归到最近一次无 index 调用上。这样多个无 index 工具调用只要
+// 首片带各自的 id，就不会被误当成同一个调用的续片。
+func (t *responsesStreamTranslator) missingToolCallKey(id string) int {
+	if id != "" {
+		if key, ok := t.missingToolKeys[id]; ok {
+			t.lastMissingToolKey, t.hasLastMissingTool = key, true
+			return key
+		}
+	}
+	if id == "" && t.hasLastMissingTool {
+		return t.lastMissingToolKey
+	}
+	key := t.nextMissingToolKey
+	t.nextMissingToolKey--
+	if id != "" {
+		t.missingToolKeys[id] = key
+	}
+	t.lastMissingToolKey, t.hasLastMissingTool = key, true
+	return key
 }
 
 // newItem 新建并登记一个 item（output_index 按登记顺序分配）。
@@ -1178,7 +1213,7 @@ func (t *responsesStreamTranslator) finalize() {
 	t.closed = true
 	t.ensureOpened()
 	for _, item := range t.openCalls {
-		t.closeCallItem(item)
+		t.closeCallItem(item, respStatusCompleted)
 	}
 	if item := t.textItem; item != nil && !item.closed {
 		full := item.text.String()
@@ -1294,9 +1329,10 @@ func (t *responsesStreamTranslator) fail(reason string) {
 	t.closed = true
 	t.failReason = reason
 	t.ensureOpened()
-	// 已开启的 item 仍要收尾（不是「完成」，只是闭合结构）。
+	// 已开启的 item 仍要收尾：失败终态里的 item 必须同样是 failed，
+	// 不能把未完成的工具调用标成 completed、与刚发出的 done 事件自相矛盾。
 	for _, item := range t.openCalls {
-		t.closeCallItem(item)
+		t.closeCallItem(item, respStatusFailed)
 	}
 	if item := t.textItem; item != nil && !item.partOpen {
 		item.partOpen = true
@@ -1327,7 +1363,7 @@ func (t *responsesStreamTranslator) fail(reason string) {
 		})
 		item.closed = true
 	}
-	response := t.responseBody(respStatusFailed, t.finalOutput())
+	response := t.responseBody(respStatusFailed, t.finalOutputWithStatus(respStatusFailed))
 	errValue := t.failure
 	if errValue == nil {
 		errValue = map[string]any{"message": reason, "type": "upstream_error"}
@@ -1347,13 +1383,15 @@ func (t *responsesStreamTranslator) hasFunctionCallItem() bool {
 }
 
 // closeCallItem 收尾一个 function_call item：parameters.done → output_item.done。幂等。
-func (t *responsesStreamTranslator) closeCallItem(item *responsesStreamItem) {
+// status 是 output_item.done 里 item 的状态（正常收尾取 completed，失败收尾取 failed）。
+func (t *responsesStreamTranslator) closeCallItem(item *responsesStreamItem, status string) {
 	if item.closed {
 		return
 	}
 	item.closed = true
 	args := item.arguments.String()
 	full := t.callItemFull(item, args)
+	full["status"] = status
 	if item.kind == "custom_tool_call" {
 		added := t.callItemFull(item, "")
 		added["status"] = respStatusInProgress
@@ -1399,15 +1437,24 @@ func (t *responsesStreamTranslator) finalStatus() string {
 	return status
 }
 
-// finalOutput 按 output_index 顺序返回终态 output 数组（无 item 时为空数组）。
+// finalOutput 按 output_index 顺序返回终态 output 数组（状态取 finalStatus）。
 func (t *responsesStreamTranslator) finalOutput() []any {
+	return t.finalOutputWithStatus(t.finalStatus())
+}
+
+// finalOutputWithStatus 按 output_index 顺序返回终态 output 数组，item 状态统一取 status。
+// 失败终态必须传 failed：否则 response.failed 里会出现 completed 的 message / 工具调用 item，
+// 与刚发出的 output_item.done 事件冲突，也会把不完整的工具调用伪装成成功。
+func (t *responsesStreamTranslator) finalOutputWithStatus(status string) []any {
 	output := make([]any, 0, len(t.items))
 	for _, item := range t.items {
 		switch item.kind {
 		case "message":
-			output = append(output, responsesMessageItemFull(item.id, item.text.String(), t.finalStatus()))
+			output = append(output, responsesMessageItemFull(item.id, item.text.String(), status))
 		case "function_call", "custom_tool_call":
-			output = append(output, t.callItemFull(item, item.arguments.String()))
+			full := t.callItemFull(item, item.arguments.String())
+			full["status"] = status
+			output = append(output, full)
 		}
 	}
 	return output

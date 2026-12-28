@@ -934,3 +934,43 @@ func TestResponseState_ReadErrorStreamEndsFailed(t *testing.T) {
 		t.Fatalf("read error must not report response.completed, got:\n%s", body)
 	}
 }
+
+// TestResponseState_ConversationCrossUserIsolation：conversation 是客户端命名的字符串，
+// 两个用户使用同名会话时，用户 B 不得被用户 A 的已完成行挡成 404，
+// 也不得把用户 A 的历史拼进自己的请求（会话空间按用户隔离）。
+func TestResponseState_ConversationCrossUserIsolation(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesAnswerBody("first answer")))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, tokenA := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	first := e.postResponses(t, tokenA,
+		`{"model":"mock-a","input":"secret question","conversation":"conv_shared"}`)
+	assertStatus(t, first, http.StatusOK)
+	_ = readBody(t, first)
+
+	userB := mustCreateUser(t, e.store, "conv-other-user")
+	_, tokenB := mustCreateKey(t, e.store, userB.ID, 0, primary(m.ID, 0))
+	second := e.postResponses(t, tokenB,
+		`{"model":"mock-a","input":"my own question","conversation":"conv_shared"}`)
+	assertStatus(t, second, http.StatusOK)
+	_ = readBody(t, second)
+
+	up := waitUpstreamBody(t, e, 2)
+	text := chatMessagesContain(t, up)
+	if strings.Contains(text, "secret question") || strings.Contains(text, "first answer") {
+		t.Fatalf("user B's upstream request inherited user A's conversation: %q", text)
+	}
+	if !strings.Contains(text, "my own question") {
+		t.Fatalf("user B's own input missing upstream: %q", text)
+	}
+	rows := waitStoredResponses(t, e, 2)
+	found := false
+	for _, row := range rows {
+		if row.OwnerUserID == userB.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("user B's row was not stored: %+v", rows)
+	}
+}
