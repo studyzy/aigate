@@ -14,7 +14,7 @@
 package proxy
 
 // 本文件钉住路由内部调用（决策模型 / 大模型判定）的用量记账：继承当前请求的轮次归属，
-// 但绝不写入请求日志行 ID（内部调用没有对应的请求日志）。
+// 并把内部调用自己的请求日志行 ID 写入用量行（未启用请求日志时为空）。
 
 import (
 	"context"
@@ -27,7 +27,7 @@ import (
 	"aigate/internal/requestlog"
 )
 
-func TestLogRoutingCallInheritsTurnWithoutRequestID(t *testing.T) {
+func TestLogRoutingCallInheritsTurnAndRequestID(t *testing.T) {
 	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "r.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -43,7 +43,7 @@ func TestLogRoutingCallInheritsTurnWithoutRequestID(t *testing.T) {
 		Source: turnSourceHeader,
 		TurnID: "turn-1",
 	})
-	if err := h.logRoutingCall(ctx, &model.Resolved{ProviderModelID: 9, ModelID: "judge", Provider: "mock"}, nil, 200, time.Now(), 0); err != nil {
+	if err := h.logRoutingCall(ctx, &model.Resolved{ProviderModelID: 9, ModelID: "judge", Provider: "mock"}, nil, 200, time.Now(), 0, "req-internal"); err != nil {
 		t.Fatalf("logRoutingCall: %v", err)
 	}
 
@@ -64,8 +64,8 @@ func TestLogRoutingCallInheritsTurnWithoutRequestID(t *testing.T) {
 	if row.TurnID != "turn-1" {
 		t.Fatalf("TurnID = %q, want turn-1", row.TurnID)
 	}
-	if row.RequestID != "" {
-		t.Fatalf("RequestID = %q, want empty for routing internal call", row.RequestID)
+	if row.RequestID != "req-internal" {
+		t.Fatalf("RequestID = %q, want req-internal", row.RequestID)
 	}
 	if row.CountsTowardQuota() {
 		t.Fatal("routing internal call must not count toward quota")

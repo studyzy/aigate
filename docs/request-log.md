@@ -360,6 +360,41 @@ table; enabling the plugin with `sqlite` writes to a local file, and with `es` w
 the configured cluster. The backends must still return the same fields, filters and
 pagination so the admin UI and API contract stay identical.
 
+## Internal model-call rows
+
+Besides the seven data-plane inference ingresses, an enabled request log also records one
+row per internal direct model call, so auto-routing judges and guardrail evaluators can be
+inspected in `/ui/request-logs`:
+
+| Synthetic path | Source |
+|----------------|--------|
+| `/internal/routing/decision` | Auto-routing `decision` strategy calling the decision model (`decision_model_id`) |
+| `/internal/routing/llm` | Auto-routing `llm` strategy calling the judge model (`llm_model_id`) |
+| `/internal/guardrail/decision` | Each `decision_model` guardrail model call (one row per chunk) |
+| `/internal/guardrail/llm` | `llm_judge` guardrail (and `llm_enrichment` template generation) chat call |
+
+Internal rows are produced only when the call context derives from a captured inference
+ingress: the middleware injects a recorder into the request ctx and the internal call
+writes through it. Admin previews, the guardrail `/test` panel, template instantiation and
+background Responses jobs are outside a captured request context and produce no internal row.
+
+Rows share the outer row's field semantics: `method` is always `POST`; `path` is one of the
+synthetic paths above; `model` is the selected internal upstream model name and
+`provider_model_id` its upstream row; `api_key_hash` is inherited from the outer request (so
+the rows match the same key filter); `status_code` is the upstream status, with `502`
+recorded when no upstream response arrived (transport error/timeout); `response_body` is the
+raw upstream response (both 200 and non-200). For `llm` internal calls `request_body` is the
+internally built request body (use `model` for the model name); for `decision` calls it is
+the request encoded for the upstream protocol. Bodies use the outer request's PII masking
+and truncation limits; `request_headers` / `response_headers` are `{}`, `stream` is always
+`false` and `ttft_ms` is 0.
+
+Each row gets its own 32-hex `id` and never reuses the outer `X-AIGate-Request-Id`. Routing
+internal calls (`decision` / `llm`) write that row ID into their usage row's `request_id`, so
+the request-log list/detail enriches tokens and cost exactly; usage still records
+`count_toward_quota = 0`. Guardrail internal calls currently write no usage row. The `path`
+filter accepts any of the synthetic paths above.
+
 ## Caveats and known differences
 
 - **`q` matching differs, not just scoring.** sqlite uses a literal `LIKE` substring
@@ -370,7 +405,8 @@ pagination so the admin UI and API contract stay identical.
   `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions` (alias
   `/decisions`), `/v1/systemone` (alias `/systemone`). All other paths — including
   `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank` and `/mcp*` — pass through
-  uncaptured.
+  uncaptured. When enabled, the internal model-call rows listed above are also written
+  (synthetic paths, not HTTP ingresses).
 - **MCP paths are not covered.** `shouldCapture` matches the seven fixed inference POST
   paths exactly; `/mcp`, `/mcp/{name}` and `/mcp/sse` are not among them. MCP requests
   generate the same-format 32-hex `X-AIGate-Request-Id`, but their audit rows land in

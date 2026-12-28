@@ -63,6 +63,19 @@ func IsDecisionModelType(modelType string) bool {
 	return modelType == protocol.TypeOpenAIDecisions || modelType == protocol.TypeSystemOne
 }
 
+// EncodeDecisionRequestForModel 按 model_type 对应的上游协议编码一次决策请求，
+// 供请求日志记录内部调用（路由判定 / 护栏）时复用；未知类型返回 ErrNotDecisionModel。
+func EncodeDecisionRequestForModel(modelType string, req *DecisionRequest) ([]byte, error) {
+	switch modelType {
+	case protocol.TypeOpenAIDecisions:
+		return EncodeOpenAIDecisionsRequest(req)
+	case protocol.TypeSystemOne:
+		return EncodeSystemOneRequest(req)
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrNotDecisionModel, modelType)
+	}
+}
+
 // GetDecisionProvider 按 model_type 选决策适配器；非决策类型返回 ErrNotDecisionModel。
 func GetDecisionProvider(modelType string) (DecisionProvider, error) {
 	switch modelType {

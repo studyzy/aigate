@@ -310,11 +310,41 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 新表；启用 `sqlite` 时写到本地独立文件，启用 `es` 时写到配置的集群。各后端仍须返回
 同一套字段、筛选与分页语义，保证管理面接口与 WebUI 契约一致。
 
+## 内部模型调用行
+
+除数据面 7 条推理入口外，启用请求日志时还会为网关内部直连模型的上游调用各记一行，
+便于在 `/ui/request-logs` 排查自动路由判定与护栏裁判的耗时、状态与内容：
+
+| 合成路径 | 来源 |
+|----------|------|
+| `/internal/routing/decision` | 自动路由 `decision` 策略调用决策模型（`decision_model_id`） |
+| `/internal/routing/llm` | 自动路由 `llm` 策略调用判定模型（`llm_model_id`） |
+| `/internal/guardrail/decision` | `decision_model` 护栏的每次决策模型调用（按分块各记一行） |
+| `/internal/guardrail/llm` | `llm_judge` 护栏（及 `llm_enrichment` 模板生成）调用 chat 模型 |
+
+这类行的产生条件是调用上下文派生自被采集的推理入口：中间件把记录器注入请求 ctx，
+内部调用完成时用它写入。管理面预览、护栏 `/test` 面板、模板实例化以及后台 Responses
+任务不在被采集请求上下文中，不产生内部行。
+
+内部行与外层行的字段口径相同：`method` 恒为 `POST`；`path` 为上表合成路径；
+`model` 是内部选中的上游模型名，`provider_model_id` 是该上游行；`api_key_hash` 继承外层
+请求（可按同一密钥过滤）；`status_code` 是上游实际状态码，未拿到上游响应（传输错误/超时）
+记为 `502`；`response_body` 是上游响应原文（200/非 200 都是原文）。`llm` 类内部调用的
+`request_body` 是内部构造的请求体（模型名以 `model` 列为准），`decision` 类是按上游协议
+编码后的请求体。正文沿用外层请求的 PII 掩码与截断上限，`request_headers` /
+`response_headers` 为 `{}`，`stream` 恒为 `false`，`ttft_ms` 为 0。
+
+每行有独立的 32 位十六进制 `id`，不复用外层请求的 `X-AIGate-Request-Id`。路由内部调用
+（`decision` / `llm`）的用量行以该行 ID 作为 `request_id`：请求日志列表/详情按它精确补齐
+token 与费用，用量页仍按 `count_toward_quota = 0` 只记成本。护栏内部调用目前不写用量行。
+路径筛选（`path`）可以填上述任一合成路径。
+
 ## 已知差异与限制
 
 - **采集的入口集合。** 只采集以下 7 条路径的 POST 请求：`/v1/chat/completions`、`/v1/messages`、
   `/v1/responses`、`/v1/decisions`（别名 `/decisions`）、`/v1/systemone`（别名 `/systemone`）。
   其余路径——包括 `/v1/embeddings`、`/v1/images/generations`、`/v1/rerank`、`/mcp*`——一律直通不采集。
+  启用时另会写入上节列出的内部模型调用行（合成路径，不经过 HTTP 入口）。
 - **M1 的请求日志插件不覆盖 MCP 路径。** `shouldCapture` 目前对 7 条固定推理入口 POST 路径做
   精确查表，`/mcp`、`/mcp/{name}`、`/mcp/sse` 都不在其中；M2 要把 MCP 纳入采集时须改成前缀
   匹配（光加 map 项覆盖不了 `/mcp/{name}`）。MCP 请求自己生成同格式的 32 位十六进制

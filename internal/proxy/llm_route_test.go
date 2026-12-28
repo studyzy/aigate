@@ -55,20 +55,21 @@ type llmFixtures struct {
 	svc      *model.AIModel
 	key      *model.APIKey
 	token    string
+	judge    *model.AIModel
 	judgeRec *upstreamRequest
 	cheap    *model.AIModel
 	chosen   *model.AIModel
 }
 
 // newLLMFixtures 新建夹具；judgeRespond 为 nil 时判定上游返回固定选择 chosen-model 的合法响应。
-func newLLMFixtures(t *testing.T, judgeRespond func(http.ResponseWriter, *http.Request)) *llmFixtures {
+func newLLMFixtures(t *testing.T, judgeRespond func(http.ResponseWriter, *http.Request), middleware ...func(http.Handler) http.Handler) *llmFixtures {
 	t.Helper()
 	if judgeRespond == nil {
 		judgeRespond = respondConstantJSON(http.StatusOK, llmJudgeReply)
 	}
 	// 转发上游每次返回的 model 字段与判定模型选择一致：okChatBody 的 choices[0].message.content 与
 	// 判定回复体无关；这里只复用 newEnv 的网关装配，不关心响应体细节。
-	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody), middleware...)
 	judgeSrv, judgeRec := startUpstream(t, judgeRespond)
 	judge := mustCreateProviderModel(t, e.store, newProviderModel("judge-model", judgeSrv.URL+"/v1"))
 	cheap := mustCreateProviderModel(t, e.store, newProviderModel("cheap-model", e.upstream.URL+"/v1"))
@@ -78,7 +79,7 @@ func newLLMFixtures(t *testing.T, judgeRespond func(http.ResponseWriter, *http.R
 	mustAddTarget(t, e.store, svc.ID, chosen.ID, 1)
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
 	mustBindServiceModels(t, e.store, key.ID, svc.ID)
-	return &llmFixtures{env: e, svc: svc, key: key, token: token, judgeRec: judgeRec, cheap: cheap, chosen: chosen}
+	return &llmFixtures{env: e, svc: svc, key: key, token: token, judge: judge, judgeRec: judgeRec, cheap: cheap, chosen: chosen}
 }
 
 // TestLLMStrategyRoutesByChatChoice：chat 入口经 llm 策略按判定模型返回的候选键转发。

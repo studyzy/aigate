@@ -7033,7 +7033,7 @@ components:
       name: path
       in: query
       required: false
-      description: 精确匹配入口路径，如 `/v1/messages`
+      description: 精确匹配入口路径或内部模型调用合成路径，如 `/v1/messages`、`/internal/routing/decision`
       schema:
         type: string
     FilterStatusCode:
@@ -12056,7 +12056,7 @@ components:
           type: string
         path:
           type: string
-          description: 入口路径，如 `/v1/chat/completions`
+          description: 入口路径，或内部模型调用合成路径，如 `/v1/chat/completions`、`/internal/guardrail/llm`
         model:
           type: string
           description: 尽力从请求体解析的模型名，解析失败为空串

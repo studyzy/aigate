@@ -2598,6 +2598,7 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
 
 每条调用另带 `endpoint`（命中的数据面端点，无法归类或内部调用时为空串）与 `request_id`
 （对应请求日志行 ID / `X-AIGate-Request-Id`，可用于在 `/admin/request-logs` 中定位该次调用；
+路由内部调用 `decision` / `llm` 的用量行指向各自的内部请求日志行（`/internal/routing/*`）；
 未启用 requestlog 或历史行为空串）。调用内其余字段与 `/admin/usage/logs` 的行对象一致。
 
 ```json
@@ -3995,13 +3996,19 @@ chat。管理面不做强制校验。
 （请求命中的下游名）。实际选中的上游 `model_id` 经 `X-AIGate-Routed-Model` 响应头告知
 （fallback 生效时 `X-AIGate-Fallback-Model` 给出最终目标，`X-AIGate-Routed-Model` 更新为它）；
 响应体回显客户端所问的下游 `name`。没有路由标识响应头，也没有 `router_id` 用量列。
+启用请求日志时，每次路由判定调用还会各记一条请求日志行（决策模型为
+`/internal/routing/decision`，LLM 判定为 `/internal/routing/llm`）。
 
 ### 3.12 请求日志
 
 请求日志记录固定推理入口（POST `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、
 `/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`；`/v1/embeddings`、
 `/v1/images/generations` 与 `/v1/rerank` 不采集）在客户端侧发来与看到的请求/响应对；
-keyword 护栏命中的片段在入库前替换为掩码。
+keyword 护栏命中的片段在入库前替换为掩码。启用时还会为自动路由判定（`decision` / `llm`）与
+护栏裁判（`decision_model` / `llm_judge`）的内部模型调用各记一行，合成路径分别为
+`/internal/routing/decision`、`/internal/routing/llm`、`/internal/guardrail/decision`、
+`/internal/guardrail/llm`；字段语义、状态码约定与用量关联见
+[docs/request-log.zh-CN.md](request-log.zh-CN.md)。
 该能力**默认关闭**（`-request-log=none`）：只有启用插件时才会注册下面两个路由，否则返回 `404`。仅管理员
 可读（挂在既有 `/admin/` 鉴权子树下）。每个被采集的请求都会带一个
 `X-AIGate-Request-Id` 响应头，取值与日志行的 `id` 一致。插件契约、各实现的配置、
@@ -4020,7 +4027,7 @@ keyword 护栏命中的片段在入库前替换为掩码。
 | `api_key_hash` | string | 直接按凭据 sha256 hex 过滤。**密钥 rotate 之后，旧日志只能用本参数查到**，不能用 `api_key_id`。 |
 | `model` | string | 精确匹配从请求体解析出的模型名。 |
 | `provider_model_id` | integer | 按请求实际使用或最后尝试的上游部署行过滤（`ai_model.id`）；转发前被拒绝的请求没有上游尝试，记录为 `0`。与 `model`（从请求体解析出的模型名）不同，它匹配路由选中的具体上游行。 |
-| `path` | string | 精确匹配入口路径，如 `/v1/messages`。 |
+| `path` | string | 精确匹配入口路径或内部模型调用合成路径，如 `/v1/messages`、`/internal/routing/decision`。 |
 | `status_code` | integer | 精确匹配 HTTP 状态码。 |
 | `stream` | bool | `true` / `false`，只取流式或非流式行。 |
 | `min_latency_ms` / `max_latency_ms` | integer | 延迟区间（毫秒，含端点）。`min > max` → `400 invalid latency range`。 |
@@ -5898,7 +5905,7 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 
 | 事项 | 说明 |
 |------|------|
-| 请求日志采集 | 请求日志中间件覆盖固定 POST 路径 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/decisions`、`/decisions`、`/v1/systemone` 与 `/systemone`；本次 `/v1/embeddings`、`/v1/images/generations` 与 `/v1/rerank` **不采集**。 |
+| 请求日志采集 | 请求日志中间件覆盖固定 POST 路径 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/decisions`、`/decisions`、`/v1/systemone` 与 `/systemone`；启用时另记内部模型调用行（`/internal/routing/decision`、`/internal/routing/llm`、`/internal/guardrail/decision`、`/internal/guardrail/llm`）；`/v1/embeddings`、`/v1/images/generations` 与 `/v1/rerank` **不采集**。 |
 | 回调采集 | callback 中间件只采集三个对话路径 `/v1/chat/completions`、`/v1/messages` 与 `/v1/responses`；不采集 decisions/systemone 入口，也不采集 embeddings/images/rerank。 |
 | 上游 URL 拼接 | 见下方「上游 URL 拼接规则」。`url` 末尾的斜杠会被去除。 |
 | SSRF 策略 | 出站请求（上游与 webhook 接收端）始终经 URL、拨号与重定向校验。私网/回环地址**默认拒绝**；以 `-allow-private-upstreams=true`（或 `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`）显式放行，或 `-dev` 下默认放行。永久拒绝集（云元数据、link-local、未指定、多播、TEST-NET）在任何配置下都拦截。 |

@@ -2757,7 +2757,9 @@ Requests with `request_kind` of `prewarm` / `compaction` / `memory` and `thread_
 Each call additionally carries `endpoint` (the matched data-plane endpoint, empty when unclassified
 or for internal calls) and `request_id` (the corresponding request-log row ID /
 `X-AIGate-Request-Id`, usable to locate the call in `/admin/request-logs`; empty when requestlog was
-not enabled or for legacy rows). All other call fields match the `/admin/usage/logs` row object.
+not enabled or for legacy rows). Usage rows of internal routing calls (`decision` / `llm`) point
+their `request_id` at their own internal request-log row (`/internal/routing/*`). All other call
+fields match the `/admin/usage/logs` row object.
 
 ```json
 {
@@ -4321,6 +4323,8 @@ rows record both `provider_model_id` (the upstream that served the request) and
 `X-AIGate-Routed-Model` response header (and `X-AIGate-Fallback-Model` when a fallback applied);
 the response body echoes the downstream `name` the client asked for. Earlier builds also
 returned a router identifier header; that header is gone, and usage has no `router_id` column.
+When request logs are enabled, each routing model call also gets its own request-log row
+(`/internal/routing/decision` for the decision model, `/internal/routing/llm` for the LLM judge).
 
 ### 3.12 Request Logs
 
@@ -4328,7 +4332,12 @@ Request logs record the client-side request/response pair for a fixed set of inf
 ingresses (POST `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`,
 `/decisions`, `/v1/systemone` and `/systemone`; `/v1/embeddings`, `/v1/images/generations`
 and `/v1/rerank` are not captured). Keyword guardrail matches in either body are replaced
-with masked fragments before storage. They are **off by default** (`-request-log=none`): the two routes below are
+with masked fragments before storage. When enabled, every internal model call made by
+auto-routing (`decision` / `llm`) and by guardrails (`decision_model` / `llm_judge`) also gets
+its own row under the synthetic paths `/internal/routing/decision`, `/internal/routing/llm`,
+`/internal/guardrail/decision` and `/internal/guardrail/llm`; see
+[docs/request-log.md](request-log.md) for field semantics, status conventions and usage linkage.
+They are **off by default** (`-request-log=none`): the two routes below are
 registered only when a plugin is enabled and return `404` otherwise. Only admins can
 read them (they hang off the existing `/admin/` auth subtree). Each captured request
 carries an `X-AIGate-Request-Id` response header equal to the log row's `id`. See
@@ -4348,7 +4357,7 @@ All 14 filter parameters are optional and may be combined; `0` / empty means "no
 | `api_key_hash` | string | Filter directly by credential sha256 hex. **After a key rotate, older rows are reachable only via this parameter**, not `api_key_id`. |
 | `model` | string | Exact match on the model name parsed from the request body. |
 | `provider_model_id` | integer | Filter by the upstream deployment row actually used or last attempted for the request (`ai_model.id`). Requests rejected before forwarding have no upstream attempt and record `0`. Unlike `model`, which matches the name parsed from the request body, this matches the concrete upstream row chosen by routing. |
-| `path` | string | Exact match on the ingress path, e.g. `/v1/messages`. |
+| `path` | string | Exact match on the ingress path or an internal model-call synthetic path, e.g. `/v1/messages`, `/internal/routing/decision`. |
 | `status_code` | integer | Exact HTTP status code match. |
 | `stream` | bool | `true` / `false` — only streaming or non-streaming rows. |
 | `min_latency_ms` / `max_latency_ms` | integer | Inclusive latency bounds (ms). `min > max` → `400 invalid latency range`. |
@@ -6340,7 +6349,7 @@ See [docs/deploy.md](deploy.md) for the full runbook, including the warning to b
 
 | Topic | Detail |
 |-------|--------|
-| Request log capture | Request-log middleware covers the fixed POST paths `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`, `/decisions`, `/v1/systemone` and `/systemone`; `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` are **not** captured in this release. |
+| Request log capture | Request-log middleware covers the fixed POST paths `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`, `/decisions`, `/v1/systemone` and `/systemone`; when enabled it also writes internal model-call rows (`/internal/routing/decision`, `/internal/routing/llm`, `/internal/guardrail/decision`, `/internal/guardrail/llm`); `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` are **not** captured in this release. |
 | Callback capture | Callback middleware captures only the three chat paths `/v1/chat/completions`, `/v1/messages` and `/v1/responses`; it does **not** capture the decisions/systemone ingresses or embeddings/images/rerank. |
 | Upstream URL joining | See "Upstream URL joining" below. Trailing slashes on `url` are trimmed. |
 | SSRF policy | Outbound requests (upstreams and webhook receivers) always run through URL, dial and redirect validation. Private/loopback targets are **blocked by default**; allow them explicitly with `-allow-private-upstreams=true` (or `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`), or run with `-dev` where the default is `true`. The permanently denied set (cloud metadata, link-local, unspecified, multicast, TEST-NET) is blocked in every configuration. |
