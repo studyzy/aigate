@@ -16,7 +16,20 @@
 // 状态迁移一律使用条件 UPDATE（owner 条件写在 SQL WHERE 中）并以 RowsAffected 判定成败，
 // 返回稳定哨兵（ErrAssistantNotFound / ErrAssistantConflict / ErrAssistantRunActive），
 // 供 HTTP 层映射 404/409；时间统一按 UTC 写入与比较，SQL 写法保持 SQLite/MySQL 一致。
-// 会话、运行、审批的方法都对 admin_user_id 做行级过滤，越权与不存在同样返回 ErrAssistantNotFound。
+//
+// owner 过滤约定：仅带 adminID 参数的方法在 SQL 中按 admin_user_id 做行级过滤，越权与
+// 不存在同样返回 ErrAssistantNotFound（会话 CRUD/列表与状态更新、GetActiveAssistantRun、
+// RequestAssistantRunCancel、ListAssistantSessionEvents、GetAssistantApproval、
+// ListAssistantSessionApprovals、DecideAssistantApproval）。
+// 其余方法不含 adminID 参数，不做 owner 过滤，按其作用域分为三类：
+//   - runID/sessionID 维度的运行/事件/审批方法（RenewAssistantRunLease、FinishAssistantRun、
+//     GetAssistantRunCancelRequested、AppendAssistantSessionEvent、AppendAssistantRunEvent、
+//     ListAssistantRunEvents、ClaimAssistantApproval、FinishAssistantApproval、
+//     CancelRunApprovals）：由调用方（service 层、运行持有实例或执行器）在调用前完成 owner
+//     校验与归属确认，数据层只保证按 runID/sessionID 的状态机不变量；
+//   - CreateAssistantApproval：owner 取自记录本身的 AdminUserID 字段，调用方负责填入正确的归属；
+//   - AbortStaleAssistantRuns、ExpireAssistantApprovals、CleanupAssistant：全站后台清理，
+//     按租约过期/过期时间/保留期跨管理员操作，不按 owner 过滤。
 
 package model
 
@@ -34,7 +47,7 @@ import (
 var (
 	// ErrAssistantNotFound 表示助手资源不存在或不属于当前管理员（调用方映射 404）。
 	ErrAssistantNotFound = errors.New("assistant resource not found")
-	// ErrAssistantConflict 表示 CGAS 状态迁移未命中（已非等待状态/已过期/重复 ID），调用方映射 409。
+	// ErrAssistantConflict 表示 CAS 状态迁移未命中（已非等待状态/已过期/重复 ID），调用方映射 409。
 	ErrAssistantConflict = errors.New("assistant state conflict")
 	// ErrAssistantRunActive 表示同一会话已有活跃运行（租约未过期），调用方映射 409。
 	ErrAssistantRunActive = errors.New("assistant run already active")
@@ -274,6 +287,7 @@ func (s *Store) ClaimAssistantRun(ctx context.Context, sessionID string, adminID
 			SessionID:    sessionID,
 			AdminUserID:  adminID,
 			ModeSnapshot: mode,
+			RequestID:    runID,
 			Status:       AssistantRunStatusRunning,
 			InstanceID:   instanceID,
 			LeaseUntil:   &lease,
@@ -323,6 +337,7 @@ func (s *Store) GetActiveAssistantRun(ctx context.Context, adminID uint, session
 
 // RenewAssistantRunLease 续租活跃运行的 lease_until（仅活跃状态可续）。
 // 运行不存在返回 ErrAssistantNotFound；已终态或 CAS 未命中返回 ErrAssistantConflict。
+// owner 校验：本方法无 adminID 参数，调用方（持有该运行的实例）须先确认运行归属。
 func (s *Store) RenewAssistantRunLease(ctx context.Context, runID string, leaseUntil time.Time) error {
 	if strings.TrimSpace(runID) == "" {
 		return invalidInput("assistant run id is required")
@@ -354,6 +369,7 @@ func (s *Store) RenewAssistantRunLease(ctx context.Context, runID string, leaseU
 // 条件更新运行（活跃→终态），释放指向该运行的 active_run_id，并终止其审批（pending→cancelled、
 // approved→aborted、executing→failed，均清密文）。重复相同终态幂等返回 nil，不同终态返回
 // ErrAssistantConflict，运行不存在返回 ErrAssistantNotFound。
+// owner 校验：本方法无 adminID 参数，调用方（运行持有实例/服务层）须先确认运行归属。
 func (s *Store) FinishAssistantRun(ctx context.Context, runID, status, code, message string) error {
 	status = strings.TrimSpace(status)
 	if !assistantRunIsTerminal(status) {
@@ -447,6 +463,7 @@ func (s *Store) RequestAssistantRunCancel(ctx context.Context, adminID uint, ses
 }
 
 // GetAssistantRunCancelRequested 读取运行的取消请求标记；运行不存在返回 ErrAssistantNotFound。
+// owner 校验：本方法无 adminID 参数，调用方（运行持有实例/服务层）须先确认运行归属。
 func (s *Store) GetAssistantRunCancelRequested(ctx context.Context, runID string) (bool, error) {
 	var run AssistantRun
 	if err := s.db.WithContext(ctx).
@@ -480,6 +497,7 @@ func (s *Store) AbortStaleAssistantRuns(ctx context.Context, now time.Time) (int
 
 // AppendAssistantSessionEvent 追加一条会话事件，并在同一事务内把该会话事件裁剪到最近
 // AssistantSessionEventLimit 条（按自增 ID 删最旧行）。事件由上层脱敏后传入。
+// owner 校验：本方法仅按 sessionID 操作且无 adminID 参数，服务层须先校验会话归属再调用。
 func (s *Store) AppendAssistantSessionEvent(ctx context.Context, sessionID string, ev []byte) error {
 	now := time.Now().UTC()
 	return s.WithTx(ctx, func(tx *Store) error {
@@ -531,6 +549,7 @@ func (s *Store) ListAssistantSessionEvents(ctx context.Context, adminID uint, se
 
 // AppendAssistantRunEvent 追加一条运行期 UI 事件；唯一键 (run_id, seq) 冲突时返回错误
 // （调用方可用 IsDuplicated 判定重试/冲突）。payload 由上层脱敏后传入。
+// owner 校验：本方法仅按 runID 操作且无 adminID 参数，事件桥/服务层须先校验运行归属再调用。
 func (s *Store) AppendAssistantRunEvent(ctx context.Context, runID string, seq int64, payload []byte) error {
 	row := &AssistantRunEvent{
 		RunID:     runID,
@@ -546,6 +565,7 @@ func (s *Store) AppendAssistantRunEvent(ctx context.Context, runID string, seq i
 
 // ListAssistantRunEvents 按 seq 升序返回运行在 afterSeq 之后的事件（用于 SSE 重连回放）。
 // 无数据返回非 nil 空切片。
+// owner 校验：本方法仅按 runID 操作且无 adminID 参数，SSE/服务层须先校验会话与运行归属。
 func (s *Store) ListAssistantRunEvents(ctx context.Context, runID string, afterSeq int64) ([]AssistantRunEvent, error) {
 	rows := make([]AssistantRunEvent, 0)
 	if err := s.db.WithContext(ctx).
@@ -694,6 +714,7 @@ func (s *Store) DecideAssistantApproval(ctx context.Context, id string, adminID 
 // 未命中时：不存在 → ErrAssistantNotFound；参数不匹配或已非 approved → ErrAssistantConflict；
 // approved 但已过期 → 条件转 aborted 清密文并返回 ErrAssistantConflict。
 // args_sha256 与运行活跃性校验由上层执行。
+// owner 校验：本方法无 adminID 参数，调用方（执行器/审批服务）须先确认审批连同 runID 的归属。
 func (s *Store) ClaimAssistantApproval(ctx context.Context, id string, runID string, now time.Time) (*AssistantApproval, error) {
 	now = now.UTC()
 	res := s.db.WithContext(ctx).Model(&AssistantApproval{}).
@@ -734,6 +755,7 @@ func (s *Store) ClaimAssistantApproval(ctx context.Context, id string, runID str
 // FinishAssistantApproval 记录执行结果（CAS：status=executing）：
 // executed 为 true → executed，否则 failed；写入 http_status/executed_at 并清空密文。
 // 未命中时：不存在 → ErrAssistantNotFound；已非 executing → ErrAssistantConflict。
+// owner 校验：本方法无 adminID 参数，调用方（执行器/审批服务）须先确认审批归属。
 func (s *Store) FinishAssistantApproval(ctx context.Context, id string, executed bool, httpStatus int, now time.Time) error {
 	now = now.UTC()
 	status := AssistantApprovalStatusFailed
@@ -766,6 +788,7 @@ func (s *Store) FinishAssistantApproval(ctx context.Context, id string, executed
 // CancelRunApprovals 终止某运行的待执行审批：pending → cancelled（decided_by=system，
 // 记 decided_at）并清密文；approved → aborted 并清密文；executing 留给执行路径收尾，
 // 由 CleanupAssistant 对死运行统一置 failed。
+// owner 校验：本方法无 adminID 参数，调用方（服务层取消路径）须先确认运行归属。
 func (s *Store) CancelRunApprovals(ctx context.Context, runID string, now time.Time) error {
 	now = now.UTC()
 	return s.WithTx(ctx, func(tx *Store) error {

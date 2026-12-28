@@ -335,7 +335,7 @@ func TestAssistantStoreClaimRunConcurrent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get active run: %v", err)
 	}
-	if active.ID != winnerID || active.Status != model.AssistantRunStatusRunning {
+	if active.ID != winnerID || active.Status != model.AssistantRunStatusRunning || active.RequestID != winnerID {
 		t.Fatalf("unexpected active run: %+v", active)
 	}
 }
