@@ -26,6 +26,7 @@ import (
 	"aigate/internal/agentcontext"
 	"aigate/internal/agentgw"
 	"aigate/internal/agentua"
+	"aigate/internal/assistant"
 	"aigate/internal/auth"
 	"aigate/internal/billing"
 	"aigate/internal/guardrail"
@@ -45,6 +46,7 @@ import (
 // guardrails 是护栏引擎；为 nil 时护栏读接口仍可用、测试面板按 503 明确拒绝。
 // agentCtx 是 Agent 上下文引擎；为 nil 时写操作照常落库、只是跳过 Reload。
 // agentUA 是 User-Agent 规则引擎；为 nil 时设置写操作照常落库、只是跳过 Reload。
+// assistant 是管理助手服务；为 nil 时 11 条助手路由不注册（访问 404，语义诚实）。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -55,6 +57,7 @@ func Register(
 	agw *agentgw.Gateway,
 	agentCtx *agentcontext.Engine,
 	agentUA *agentua.Engine,
+	assistant *assistant.Service,
 ) {
 	m := http.NewServeMux()
 
@@ -199,6 +202,12 @@ func Register(
 	m.HandleFunc("GET /admin/agent-context/policies/{id}", handleGetAgentContextPolicy(store))
 	m.HandleFunc("PUT /admin/agent-context/policies/{id}", handleUpdateAgentContextPolicy(store, agentCtx))
 	m.HandleFunc("DELETE /admin/agent-context/policies/{id}", handleDeleteAgentContextPolicy(store, agentCtx))
+
+	// 管理助手：只在装配了服务时注册（子树继承 auth.RequireAdmin + withAudit）。
+	// 消息/SSE/取消以 withoutAudit 显式跳过兜底审计；配置、会话与审批决策在 handler 中 setAudit。
+	if assistant != nil {
+		registerAssistantRoutes(m, assistant)
+	}
 
 	// 部门作用域路由：admin 与 group_admin 均可进入，handler 按作用域过滤目标与字段。
 	registerScoped(mux, store, "GET /admin/users", handleListUsers(store))

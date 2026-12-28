@@ -26,7 +26,9 @@ import (
 	"time"
 
 	"aigate/internal/accounting"
+	"aigate/internal/admin"
 	"aigate/internal/agentgw"
+	"aigate/internal/assistant"
 	"aigate/internal/billing"
 	"aigate/internal/config"
 	"aigate/internal/guardrail"
@@ -34,6 +36,7 @@ import (
 	"aigate/internal/model"
 	"aigate/internal/proxy"
 	"aigate/internal/requestlog"
+	"aigate/internal/userapi"
 )
 
 // newDeploymentMux 复刻 run() 的装配顺序：先注册数据面，再装配 MCP 与管理面，
@@ -70,10 +73,12 @@ func newDeploymentMux(t *testing.T) *http.ServeMux {
 
 	agw := agentgw.NewGateway(store)
 	cfg := &config.Config{MCPCallRetentionDays: 30, AgentCallRetentionDays: 30}
-	gw, err := registerMCPGateway(context.Background(), mux, store, src, nil, cfg, nil, nil, agw, nil)
+	gw, err := registerMCPGateway(context.Background(), mux, store, cfg, agw)
 	if err != nil {
 		t.Fatalf("registerMCPGateway: %v", err)
 	}
+	// 管理面路由由 run() 在助手 Runtime 就绪后统一注册；此处传 nil 助手服务。
+	admin.Register(mux, store, src, nil, gw, nil, agw, nil, nil, nil)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -345,6 +350,51 @@ func TestDeploymentRegistersMCPRoutes(t *testing.T) {
 	rec = deploymentRequest(t, mux, "POST", "/mcp")
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("POST /mcp = %d, want 401; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestAssistantRestrictedToolMuxWiring 断言受限工具 mux 复用真实 admin.Register/userapi.Register
+// 时鉴权仍生效（未登录 401），且非目录路径（/admin/assistant/*、/v1）被拒绝为 404。
+func TestAssistantRestrictedToolMuxWiring(t *testing.T) {
+	store, adminToken := newMetricsStore(t)
+	catalog, err := assistant.DefaultCatalog()
+	if err != nil {
+		t.Fatalf("assistant.DefaultCatalog: %v", err)
+	}
+	restrictedAdminMux := http.NewServeMux()
+	admin.Register(restrictedAdminMux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, nil)
+	restrictedUserMux := http.NewServeMux()
+	userapi.Register(restrictedUserMux, store, nil)
+	tool := assistant.NewRestrictedMux(catalog, restrictedAdminMux, restrictedUserMux)
+
+	// 目录中的管理面操作经受限 mux 仍走 RequireAdmin。
+	rec := httptest.NewRecorder()
+	tool.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/provider-models", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous catalog route = %d, want 401; body=%s", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/admin/provider-models", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	tool.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authenticated catalog route = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 助手路由、数据面与排除项即使带管理员凭据也不可经受限 mux 到达。
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/admin/assistant/config"},
+		{http.MethodPost, "/admin/assistant/sessions"},
+		{http.MethodPost, "/v1/chat/completions"},
+		{http.MethodPost, "/admin/import"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		rec := httptest.NewRecorder()
+		tool.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("restricted mux %s %s = %d, want 404; body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
 	}
 }
 

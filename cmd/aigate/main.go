@@ -33,6 +33,7 @@ import (
 	"aigate/internal/agentcontext"
 	"aigate/internal/agentgw"
 	"aigate/internal/agentua"
+	"aigate/internal/assistant"
 	"aigate/internal/auth"
 	"aigate/internal/billing"
 	"aigate/internal/callback"
@@ -406,17 +407,46 @@ func run() error {
 	admin.SetServiceModelPreviewer(proxyHandler)
 	// MCP 网关：在 proxy.NewHandler 之后装配，注册表、下游路由与审计写入器始终装配；
 	// 没有登记任何 MCP 服务器时只是空注册表，不影响既有数据面。
-	// admin.Register 由它统一调用，同时传入护栏引擎、Agent 上下文引擎与 User-Agent 规则引擎，
-	// 以注册 /admin/guardrails/*、运行记录、/admin/agent-context/* 路由并支持设置里的规则热更新。
+	// 管理面路由在助手 Runtime 就绪后由下方统一注册（受限工具 mux 复用同一组 handler）。
 	agw := agentgw.NewGateway(store)
-	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw, agentUAEng)
+	gw, err := registerMCPGateway(context.Background(), mux, store, cfg, agw)
 	if err != nil {
 		return err
 	}
+	// 管理助手：工具目录、受限工具 mux 与运行时。
+	// 受限 mux 只注册目录操作路由，复用管理面/用户面 handler（各自鉴权中间件仍生效），
+	// 并把 /admin/assistant/*、/v1、/ui、/mcp、/a2a 等非目录路径排除在工具可达范围外。
+	// 模型调用经进程内 Transport 打内层根 mux（不经过外层 requestlog/callback/metrics 中间件）。
+	catalog, err := assistant.DefaultCatalog()
+	if err != nil {
+		return fmt.Errorf("initialize assistant catalog: %w", err)
+	}
+	restrictedAdminMux := http.NewServeMux()
+	admin.Register(restrictedAdminMux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, nil)
+	restrictedUserMux := http.NewServeMux()
+	userapi.Register(restrictedUserMux, store, loginLimiter)
+	toolHandler := assistant.NewRestrictedMux(catalog, restrictedAdminMux, restrictedUserMux)
+	rt, err := assistant.NewRuntime(assistant.RuntimeDeps{
+		Store:        store,
+		Catalog:      catalog,
+		ModelHandler: mux,
+		ToolHandler:  toolHandler,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize assistant runtime: %w", err)
+	}
+	// 启动恢复：回收租约过期的死运行/审批并清理一次保留数据；失败只告警，不拒启动。
+	if err := rt.Service.RecoverStale(context.Background()); err != nil {
+		slog.Warn("assistant startup recovery failed", "error", err)
+	}
+	// 后台清理循环：随进程退出停止；defer 覆盖启动失败等提前返回路径，停机序列显式先停。
+	stopAssistantCleanup := assistant.StartCleanupLoop(context.Background(), rt.Service, assistantCleanupInterval)
+	defer stopAssistantCleanup()
 	// 派生投影 worker 放所有可能失败的初始化之后再启动，启动失败路径不会遗留后台 goroutine；
 	// 停机时在共享 shutdownCtx 下于数据面排空后停止（见下方 stopGuardrail 之后）。
 	usageWorker := accounting.NewWorker(store)
 	usageWorker.Start()
+	admin.Register(mux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, rt.Service)
 	userapi.Register(mux, store, loginLimiter)
 
 	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；其余未匹配路径保持 404。
@@ -503,6 +533,12 @@ func run() error {
 	slog.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// 助手清理循环先停；随后取消在途运行并等待生命周期收尾（done 事件促使 SSE handler 结束），
+	// 之后 srv.Shutdown 才能在预算内排空 HTTP 请求（顺序反了会等 SSE 超时）。
+	stopAssistantCleanup()
+	if err := rt.Service.Shutdown(shutdownCtx); err != nil {
+		slog.Warn("assistant service shutdown incomplete", "error", err)
+	}
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		// 仍有在途请求（如长流式连接）未结束：超时后放行，由进程退出终止。
 		slog.Warn("http server shutdown incomplete", "error", err)
@@ -553,6 +589,9 @@ func metricsHandler(store *model.Store, public bool, c *metrics.Collector) http.
 
 // guardrailRunPruneInterval 是护栏运行记录的清理周期（与 webhook 投递记录清理一致，每小时一次）。
 const guardrailRunPruneInterval = time.Hour
+
+// assistantCleanupInterval 是管理助手后台清理（过期审批/死运行/资源保留）的周期。
+const assistantCleanupInterval = 15 * time.Minute
 
 // stopGuardrail 执行护栏侧的停机序列：先排空 logging_only 队列，再停引擎。
 //
@@ -622,22 +661,17 @@ func pruneGuardrailRuns(ctx context.Context, store *model.Store, retention time.
 	}
 }
 
-// registerMCPGateway 装配 MCP/Agent 网关与管理面路由，返回 MCP Gateway 供停机排空。
+// registerMCPGateway 装配 MCP/Agent 网关并注册其运行时路由，返回 MCP Gateway 供停机排空。
 //
-// guardrails、agentContext 与 agentUA 一并传给 admin.Register 以注册护栏、Agent 上下文管理路由
-// 并在设置更新后同步刷新 User-Agent 规则引擎。
+// 管理面路由由 run() 在管理助手 Runtime 就绪后统一经 admin.Register 注册（主 mux 传真实助手
+// 服务；受限工具 mux 传 nil 且只注册目录模式对应的路由）。
 // MCP 网关始终装配，初始化失败时拒绝启动。
 func registerMCPGateway(
 	ctx context.Context,
 	mux *http.ServeMux,
 	store *model.Store,
-	src *billing.StoreSource,
-	logs requestlog.Reader,
 	cfg *config.Config,
-	guardrails *guardrail.Engine,
-	agentContext *agentcontext.Engine,
 	agw *agentgw.Gateway,
-	agentUA *agentua.Engine,
 ) (*mcp.Gateway, error) {
 	gw := mcp.NewGateway(store)
 	if err := gw.ReloadRegistry(ctx); err != nil {
@@ -652,7 +686,6 @@ func registerMCPGateway(
 		agw.Register(mux)
 		agw.Start(cfg.AgentCallRetentionDays)
 	}
-	admin.Register(mux, store, src, logs, gw, guardrails, agw, agentContext, agentUA)
 	return gw, nil
 }
 
