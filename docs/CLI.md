@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **159** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **160** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **159** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **160** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -90,7 +90,7 @@ aigatectl self notifications --help    # subgroup: list/read/read-all
 three tokens (e.g. `self usage summary`, `self keys list`, `self token get`,
 `self quota-requests list`, `self notifications list`).
 
-## 3. Command reference (159 commands)
+## 3. Command reference (160 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -259,12 +259,13 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 157 | `finops showback` | `GET /admin/finops/showback` → GET `/admin/finops/showback` | `aigatectl finops showback --scope group --period 2026-12 --format csv` |
 | 158 | `usage reconciliation` | `GET /admin/usage/reconciliation` → GET `/admin/usage/reconciliation` | `aigatectl usage reconciliation --start 2026-01-01 --end 2026-01-31` |
 | 159 | `usage outbox-retry` | `POST /admin/usage/outbox/retry` → POST `/admin/usage/outbox/retry` | `aigatectl usage outbox-retry --data '{"usage_ids":[]}'` |
+| 160 | `mcp import-openapi` | `POST /admin/mcp/servers/import-openapi` → POST `/admin/mcp/servers/import-openapi` | `aigatectl mcp import-openapi --data @manifest.json` |
 
 `health`, `build-info` and `metrics` are single-token commands (`aigatectl health`,
 `aigatectl build-info`, `aigatectl metrics`); `health` and `build-info` need no credentials
 while `metrics` uses the admin token. Every other command uses two tokens `<resource>
 <command>` (three for `self` subgroups). The local commands `version` and `--help` are
-not counted among these 159 HTTP commands.
+not counted among these 160 HTTP commands.
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
 `request-logs get --id <id>` and `calendar delete --id <date>`, which are string path
@@ -394,6 +395,7 @@ re-serialization**; commands with a body automatically set
 aigatectl groups create --data '{"name":"demo"}'              # literal is fine without sensitive fields
 aigatectl credentials create --data @credential.json           # preferred: read from a file
 cat credential.json | aigatectl credentials create --data -     # or read from stdin
+aigatectl mcp import-openapi --data @manifest.json             # manifest file is the equivalent JSON body
 ```
 
 > **Security warning**: a `--data` JSON literal appears in argv and can be seen by `ps`,

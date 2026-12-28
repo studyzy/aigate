@@ -4452,7 +4452,7 @@ or `400 prefix "<name>" is a reserved route word`. A non-string `custom_headers`
 `400 custom headers must not set credential header "<key>"`. Duplicate name/prefix yields
 `409 mcp server name or prefix already exists`. An invalid path id yields
 `400 invalid mcp server id`. An invalid `transport` or `auth_mode` yields
-`400 transport must be "http" or "sse"` or `400 auth mode must be "none", "credential" or "bearer"`.
+`400 transport must be "http", "sse" or "openapi"` or `400 auth mode must be "none", "credential" or "bearer"`.
 
 Create, partial update and "probe an unsaved form" share one input object (all fields above
 except `id` / `prefix` / `created_at` / `updated_at` are optional): creation fills omitted

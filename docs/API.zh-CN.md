@@ -4119,7 +4119,7 @@ JSON 对象。凭据类头一律不入库。
 `400 custom headers value for "<key>" must be a string`；凭据头冲突报
 `400 custom headers must not set credential header "<key>"`。名称或前缀重复报
 `409 mcp server name or prefix already exists`。路径 `id` 非法报 `400 invalid mcp server id`。
-非法 `transport` 或 `auth_mode` 报 `400 transport must be "http" or "sse"` 或
+非法 `transport` 或 `auth_mode` 报 `400 transport must be "http", "sse" or "openapi"` 或
 `400 auth mode must be "none", "credential" or "bearer"`。
 
 创建、局部更新与「未保存表单探测」共用一份入参对象（字段同上，除 `id` / `prefix` /

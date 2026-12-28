@@ -15,6 +15,8 @@ package cli_test
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -31,4 +33,31 @@ func TestMCPSummaryQueryFlags(t *testing.T) {
 		rec.query.Get("start") != "2026-12-01" || rec.query.Get("end") != "2026-12-07" {
 		t.Fatalf("request = %s %s?%s", rec.method, rec.path, rec.query.Encode())
 	}
+}
+
+// TestMCPImportOpenAPI 断言 `mcp import-openapi --data <json|@file>` 走
+// POST /admin/mcp/servers/import-openapi；--data 校验 JSON 后原样转发，
+// 因此清单文件（等价 JSON）与字面量发出同一份请求体。
+func TestMCPImportOpenAPI(t *testing.T) {
+	body := `{"sources":[{"name":"aigate_console","spec_path":"https://example.com/openapi.yaml","base_url":"https://example.com","enabled":true}]}`
+	manifest := filepath.Join(t.TempDir(), "manifest.json")
+	if err := os.WriteFile(manifest, []byte(body), 0o600); err != nil {
+		t.Fatalf("写清单文件失败: %v", err)
+	}
+	runCommandCases(t, []commandCase{
+		{
+			name:       "JSON 字面量",
+			args:       []string{"mcp", "import-openapi", "--data", body},
+			wantMethod: http.MethodPost,
+			wantPath:   "/admin/mcp/servers/import-openapi",
+			wantBody:   []byte(body),
+		},
+		{
+			name:       "等价 JSON 清单文件",
+			args:       []string{"mcp", "import-openapi", "--data", "@" + manifest},
+			wantMethod: http.MethodPost,
+			wantPath:   "/admin/mcp/servers/import-openapi",
+			wantBody:   []byte(body),
+		},
+	})
 }

@@ -20,7 +20,7 @@ import (
 	"aigate/internal/client"
 )
 
-// mcpCommands 返回 mcp 资源（上游 MCP 服务器注册、连通性测试、工具目录与汇总）的 9 条命令，
+// mcpCommands 返回 mcp 资源（上游 MCP 服务器注册、OpenAPI 清单导入、连通性测试、工具目录与汇总）的 10 条命令，
 // 对应 /admin/mcp/servers* 管理面端点。
 func mcpCommands() map[string]Command {
 	return map[string]Command{
@@ -52,6 +52,17 @@ func mcpCommands() map[string]Command {
 					Plane:  client.PlaneAdmin,
 					Method: http.MethodPost,
 					Path:   "/admin/mcp/servers/test",
+					Body:   ctx.Data,
+				})
+			},
+		},
+		"import-openapi": {
+			Usage: "mcp import-openapi --data <json>",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneAdmin,
+					Method: http.MethodPost,
+					Path:   "/admin/mcp/servers/import-openapi",
 					Body:   ctx.Data,
 				})
 			},
