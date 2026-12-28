@@ -86,6 +86,7 @@ export function buildSidebarGroups(
       items: [
         { key: "nav.guardrails", to: "/guardrails", icon: "guardrails" },
         { key: "nav.agentContext", to: "/agent-context", icon: "context" },
+        { key: "nav.memory", to: "/memory", icon: "memory" },
       ],
     },
     {

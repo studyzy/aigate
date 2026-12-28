@@ -15,6 +15,7 @@ const TITLE_KEYS: Record<string, MessageKey> = {
   mcp: "nav.mcp",
   agents: "nav.agents",
   "agent-context": "nav.agentContext",
+  memory: "nav.memory",
   keys: "nav.keys",
   users: "nav.users",
   projects: "nav.projects",

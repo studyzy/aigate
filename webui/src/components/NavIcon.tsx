@@ -12,6 +12,7 @@ export type NavIconName =
   | "mcp"
   | "agents"
   | "context"
+  | "memory"
   | "keys"
   | "users"
   | "projects"
@@ -108,6 +109,14 @@ const ICON_SHAPES: Record<NavIconName, ReactNode> = {
     <>
       <path d="M4 4.2h12a1.8 1.8 0 011.8 1.8v6.2a1.8 1.8 0 01-1.8 1.8H8.6L5 16.8V14H4a1.8 1.8 0 01-1.8-1.8V6A1.8 1.8 0 014 4.2z" />
       <path d="M6.2 7.7h7.6M6.2 10.3h4.8" />
+    </>
+  ),
+  // 记忆库：数据库圆柱
+  memory: (
+    <>
+      <ellipse cx="10" cy="4.8" rx="5.4" ry="2.2" />
+      <path d="M4.6 4.8v10.4c0 1.2 2.4 2.2 5.4 2.2s5.4-1 5.4-2.2V4.8" />
+      <path d="M4.6 10c0 1.2 2.4 2.2 5.4 2.2s5.4-1 5.4-2.2" />
     </>
   ),
   // 密钥：斜向钥匙

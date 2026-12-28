@@ -69,6 +69,7 @@ describe("titleKeyForPath", () => {
     ["/mcp", "nav.mcp"],
     ["/agents", "nav.agents"],
     ["/agent-context", "nav.agentContext"],
+    ["/memory", "nav.memory"],
     ["/keys", "nav.keys"],
     ["/users", "nav.users"],
     ["/users/u-1", "nav.users"],

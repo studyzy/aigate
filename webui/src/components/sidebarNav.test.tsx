@@ -16,7 +16,7 @@ import { SidebarFeaturesContext, SidebarNavLinks } from "./AppLayout";
 import { NavIcon, type NavIconName } from "./NavIcon";
 import { buildPersonalNavGroups, buildSidebarGroups } from "./sidebarNav";
 
-// 23 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
+// 24 个菜单路由的固定集合，顺序与侧栏展示顺序一致。
 const EXPECTED_ROUTES = [
   "/",
   "/usage",
@@ -34,6 +34,7 @@ const EXPECTED_ROUTES = [
   "/quota-requests",
   "/guardrails",
   "/agent-context",
+  "/memory",
   "/billing-calendar",
   "/currency-rates",
   "/budget-usage",
@@ -55,6 +56,7 @@ const VALID_ICON_NAMES: NavIconName[] = [
   "mcp",
   "agents",
   "context",
+  "memory",
   "keys",
   "users",
   "projects",
@@ -76,10 +78,10 @@ describe("sidebarNav", () => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
   });
 
-  it("defines six groups and twenty-three unique routes matching the menu table", () => {
+  it("defines six groups and twenty-four unique routes matching the menu table", () => {
     expect(buildSidebarGroups({ requestLogs: true }, "admin")).toHaveLength(6);
     const items = allItems();
-    expect(items).toHaveLength(23);
+    expect(items).toHaveLength(24);
 
     const routes = items.map((item) => item.to);
     expect(new Set(routes).size).toBe(routes.length);
@@ -90,6 +92,17 @@ describe("sidebarNav", () => {
     const finopsItem = items.find((item) => item.to === "/finops");
     expect(finopsItem?.key).toBe("nav.finops");
     expect(finopsItem?.icon).toBe("budgetUsage");
+    const security = buildSidebarGroups({ requestLogs: true }, "admin").find(
+      (group) => group.title === "nav.security",
+    );
+    expect(security?.items.map((item) => item.to)).toEqual([
+      "/guardrails",
+      "/agent-context",
+      "/memory",
+    ]);
+    const memoryItem = security?.items.find((item) => item.to === "/memory");
+    expect(memoryItem?.key).toBe("nav.memory");
+    expect(memoryItem?.icon).toBe("memory");
   });
 
   it("hides the request-logs entry when the backend disables the plugin", () => {
@@ -117,6 +130,7 @@ describe("sidebarNav", () => {
       "/quota-requests",
       "/users",
     ]);
+    expect(groups.flatMap((group) => group.items).some((item) => item.to === "/memory")).toBe(false);
     expect(groups.flatMap((group) => group.items).some((item) => item.to === "/finops")).toBe(false);
   });
 
