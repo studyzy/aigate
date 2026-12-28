@@ -102,6 +102,16 @@ func handleCreateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		// openapi 型保存前经统一来源校验器实读并解析 spec；错误链可能含路径或 spec 内容，
+		// 因此只回固定英文文案，不交给 writeInternalError 的 slog。
+		var spec *mcp.OpenAPISpec
+		if srv.Transport == "openapi" && strings.TrimSpace(srv.SpecPath) != "" {
+			spec, err = loadMCPSpec(r.Context(), gw, srv.SpecPath)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, "openapi spec is unavailable or invalid")
+				return
+			}
+		}
 		if err := store.CreateMCPServer(r.Context(), srv); err != nil {
 			writeMCPMutationError(w, err)
 			return
@@ -118,6 +128,9 @@ func handleCreateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			srv = updated
 			setAudit(r, auditActionCreate, auditResourceMCPServer, srv.ID, srv.Name,
 				mcpServerCreateAuditChanges(srv)...)
+		}
+		if spec != nil {
+			gw.SetSpecSnapshot(srv.ID, spec)
 		}
 		if err := reloadMCPRegistry(r.Context(), gw); err != nil {
 			writeInternalError(w, err)
@@ -167,11 +180,28 @@ func handleUpdateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		// 局部更新按合并后的 transport / spec_path 校验来源，保证 PUT 不会绕过统一校验器。
+		transport, specPath := before.Transport, before.SpecPath
+		if req.Transport != nil {
+			transport = *req.Transport
+		}
+		if req.SpecPath != nil {
+			specPath = *req.SpecPath
+		}
+		var spec *mcp.OpenAPISpec
+		if transport == "openapi" && strings.TrimSpace(specPath) != "" {
+			spec, err = loadMCPSpec(r.Context(), gw, specPath)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, "openapi spec is unavailable or invalid")
+				return
+			}
+		}
 		srv, err := store.UpdateMCPServer(r.Context(), id, fields)
 		if err != nil {
 			writeMCPMutationError(w, err)
 			return
 		}
+		gw.SetSpecSnapshot(srv.ID, spec)
 		setAudit(r, auditActionUpdate, auditResourceMCPServer, srv.ID, srv.Name,
 			mcpServerUpdateAuditChanges(before, srv, fields)...)
 		if err := reloadMCPRegistry(r.Context(), gw); err != nil {
@@ -206,6 +236,100 @@ func handleDeleteMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
+}
+
+// mcpManifestImportRequest 是导入端点的唯一请求形态：sources 内联，path 出现即拒绝。
+// 管理面不读磁盘清单，也不因此获得任意文件读取能力。
+type mcpManifestImportRequest struct {
+	Sources []mcp.ManifestSource `json:"sources"`
+	Path    json.RawMessage      `json:"path"`
+}
+
+// mcpImportResult 是同步结果的对外表示；errors 至少是空数组而非 null。
+type mcpImportResult struct {
+	Created  int      `json:"created"`
+	Updated  int      `json:"updated"`
+	Disabled int      `json:"disabled"`
+	Skipped  int      `json:"skipped"`
+	Errors   []string `json:"errors"`
+}
+
+// handleImportOpenAPIManifest 实现 `POST /admin/mcp/servers/import-openapi`。
+// 请求体只收 httpx.DecodeJSON（JSON、1 MiB 上限）；清单条目的统一来源校验、spec 解析、
+// 落库字段级边界、注册表重载与逐行配置审计由 mcp.Gateway.SyncManifest 承担。
+func handleImportOpenAPIManifest(gw *mcp.Gateway) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req mcpManifestImportRequest
+		if err := httpx.DecodeJSON(r, &req); err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if len(req.Path) > 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "manifest path is not supported; provide inline sources")
+			return
+		}
+		// 未装配 SpecSource 时 SyncManifest 回落到 URL-only 严格默认（本地 spec_path 全拒），
+		// 不把进程配置缺失当成放行；admin actor 绝不使用启动同步的授权清理语义。
+		result, err := gw.SyncManifest(r.Context(), req.Sources, "admin")
+		if err != nil {
+			writeInternalError(w, fmt.Errorf("sync openapi manifest: %w", err))
+			return
+		}
+		if err := reloadMCPRegistry(r.Context(), gw); err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		out := mcpImportResult{
+			Created: result.Created, Updated: result.Updated, Disabled: result.Disabled,
+			Skipped: result.Skipped, Errors: result.Errors,
+		}
+		if out.Errors == nil {
+			out.Errors = []string{}
+		}
+		setAudit(r, auditActionImport, auditResourceImport, 0, "openapi-manifest",
+			mcpImportAuditChanges(req.Sources, out)...)
+		httpx.WriteJSON(w, http.StatusOK, out)
+	}
+}
+
+// mcpImportAuditChanges 写字段级配置审计：计数与逐条来源字段。
+// spec_path / base_url 的 query 与凭据由 sanitizeAuditChanges 的敏感字段表和脱敏器处理。
+func mcpImportAuditChanges(sources []mcp.ManifestSource, result mcpImportResult) []auditChange {
+	changes := []auditChange{
+		{Field: "created", After: result.Created},
+		{Field: "updated", After: result.Updated},
+		{Field: "disabled", After: result.Disabled},
+		{Field: "skipped", After: result.Skipped},
+		{Field: "errors", After: len(result.Errors)},
+	}
+	for _, item := range sources {
+		changes = append(changes,
+			auditChange{Field: "name", After: item.Name},
+			auditChange{Field: "spec_path", After: item.SpecPath},
+			auditChange{Field: "base_url", After: item.BaseURL},
+			auditChange{Field: "auth_mode", After: item.AuthMode},
+			auditChange{Field: "credential_id", After: item.CredentialID},
+			auditChange{Field: "enabled", After: item.Enabled},
+		)
+	}
+	return changes
+}
+
+// loadMCPSpec 经 T7 的统一来源校验器读取并解析 spec_path；未装配 SpecSource 时
+// 使用 URL-only 严格默认（本地路径全拒、私网/回环默认拒），fail-closed 不放宽策略。
+func loadMCPSpec(ctx context.Context, gw *mcp.Gateway, specPath string) (*mcp.OpenAPISpec, error) {
+	if gw == nil {
+		return nil, errors.New("mcp gateway is unavailable")
+	}
+	source := gw.SpecSource()
+	if source == nil {
+		source = &mcp.SpecSource{}
+	}
+	data, isYAML, err := source.ReadSpec(ctx, specPath)
+	if err != nil {
+		return nil, err
+	}
+	return mcp.ParseOpenAPISpec(data, isYAML)
 }
 
 // handleTestMCPServerForm 实现 `POST /admin/mcp/servers/test`：探测未保存的表单。
@@ -337,6 +461,10 @@ func handleMCPServerTools(store *model.Store, gw *mcp.Gateway) http.HandlerFunc 
 			writeMCPUpstreamFailure(w, row, "invalid_config")
 			return
 		}
+		if srv.Transport == "openapi" {
+			writeOpenAPIToolsPreview(w, gw, row, srv)
+			return
+		}
 		catalog, err := gw.ToolCatalog(r.Context(), srv)
 		if err != nil {
 			writeMCPUpstreamFailure(w, row, mcp.ClassifyUpstreamError(err))
@@ -350,6 +478,48 @@ func handleMCPServerTools(store *model.Store, gw *mcp.Gateway) http.HandlerFunc 
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"tools": out})
 	}
+}
+
+// mcpGroupOperation 是组工具预览里的一条 operation；与 tools/list 的授权集合同源。
+type mcpGroupOperation struct {
+	Name    string `json:"name"`
+	Allowed bool   `json:"allowed"`
+}
+
+// mcpGroupTool 是 openapi 型的组工具预览项；Operations 是同一授权集合裁剪后的枚举。
+type mcpGroupTool struct {
+	Name        string              `json:"name"`
+	Description string              `json:"description"`
+	Allowed     bool                `json:"allowed"`
+	Operations  []mcpGroupOperation `json:"operations"`
+}
+
+// writeOpenAPIToolsPreview 只读进程内 spec 快照生成组工具预览，不做网络 I/O、不做端口扫描。
+// 跳过数由 spec.Skipped 派生（没有落计数列）；目录生成失败沿用封闭 outcome 归类。
+func writeOpenAPIToolsPreview(w http.ResponseWriter, gw *mcp.Gateway, row *model.MCPServer, srv *mcp.Server) {
+	spec := gw.SpecSnapshot(row.ID)
+	if spec == nil {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"tools": []mcpGroupTool{}, "skipped_operations": 0})
+		return
+	}
+	groups, err := mcp.BuildGroupTools(srv, spec)
+	if err != nil {
+		writeMCPUpstreamFailure(w, row, mcp.ClassifyUpstreamError(err))
+		return
+	}
+	out := make([]mcpGroupTool, 0, len(groups))
+	for _, group := range groups {
+		allowed := mcp.AllowedOperations(group.Name, group.OperationIDs, srv, nil)
+		ops := make([]mcpGroupOperation, 0, len(allowed))
+		for _, id := range allowed {
+			ops = append(ops, mcpGroupOperation{Name: id, Allowed: true})
+		}
+		out = append(out, mcpGroupTool{
+			Name: group.Name, Description: group.Tool.Description,
+			Allowed: len(allowed) > 0, Operations: ops,
+		})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"tools": out, "skipped_operations": len(spec.Skipped)})
 }
 
 // handleGetMCPServerSummary 实现 `GET /admin/mcp/servers/{id}/summary`：
@@ -412,6 +582,12 @@ func mcpServerFromInput(req *dto.MCPServerInput) (*model.MCPServer, error) {
 	if req.Transport != nil {
 		srv.Transport = *req.Transport
 	}
+	if req.SpecPath != nil {
+		srv.SpecPath = *req.SpecPath
+	}
+	if req.BaseURL != nil {
+		srv.BaseURL = *req.BaseURL
+	}
 	if req.URL != nil {
 		srv.URL = *req.URL
 	}
@@ -465,6 +641,12 @@ func mcpInputFields(req *dto.MCPServerInput) (map[string]any, error) {
 	}
 	if req.Transport != nil {
 		fields["transport"] = *req.Transport
+	}
+	if req.SpecPath != nil {
+		fields["spec_path"] = *req.SpecPath
+	}
+	if req.BaseURL != nil {
+		fields["base_url"] = *req.BaseURL
 	}
 	if req.URL != nil {
 		fields["url"] = *req.URL
@@ -558,6 +740,8 @@ func mcpServerCreateAuditChanges(srv *model.MCPServer) []auditChange {
 		{Field: "alias", Before: nil, After: srv.Alias},
 		{Field: "description", Before: nil, After: srv.Description},
 		{Field: "transport", Before: nil, After: srv.Transport},
+		{Field: "spec_path", Before: nil, After: srv.SpecPath},
+		{Field: "base_url", Before: nil, After: srv.BaseURL},
 		{Field: "url", Before: nil, After: srv.URL},
 		{Field: "auth_mode", Before: nil, After: srv.AuthMode},
 		{Field: "credential_id", Before: nil, After: srv.CredentialID},
@@ -585,6 +769,8 @@ func mcpServerUpdateAuditChanges(before, after *model.MCPServer, fields map[stri
 	add("alias", before.Alias, after.Alias)
 	add("description", before.Description, after.Description)
 	add("transport", before.Transport, after.Transport)
+	add("spec_path", before.SpecPath, after.SpecPath)
+	add("base_url", before.BaseURL, after.BaseURL)
 	add("url", before.URL, after.URL)
 	add("auth_mode", before.AuthMode, after.AuthMode)
 	add("credential_id", before.CredentialID, after.CredentialID)

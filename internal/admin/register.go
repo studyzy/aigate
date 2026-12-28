@@ -158,6 +158,7 @@ func Register(
 	if gw != nil {
 		m.HandleFunc("GET /admin/mcp/servers", handleListMCPServers(store))
 		m.HandleFunc("POST /admin/mcp/servers", handleCreateMCPServer(store, gw))
+		m.HandleFunc("POST /admin/mcp/servers/import-openapi", handleImportOpenAPIManifest(gw))
 		m.HandleFunc("POST /admin/mcp/servers/test", withoutAudit(handleTestMCPServerForm(gw)))
 		m.HandleFunc("GET /admin/mcp/servers/{id}", handleGetMCPServer(store))
 		m.HandleFunc("PUT /admin/mcp/servers/{id}", handleUpdateMCPServer(store, gw))
