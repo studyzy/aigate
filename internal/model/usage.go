@@ -574,6 +574,21 @@ func (s *Store) ListUsageLogsInWindow(ctx context.Context, from, to time.Time) (
 	return logs, nil
 }
 
+// ListUsageLogsByRequestIDs 按请求日志行 ID 批量查询用量明细，供请求日志精确补齐 token、费用与服务商。
+func (s *Store) ListUsageLogsByRequestIDs(ctx context.Context, requestIDs []string) ([]LLMUsageLog, error) {
+	if len(requestIDs) == 0 {
+		return nil, nil
+	}
+	var logs []LLMUsageLog
+	err := s.db.WithContext(ctx).Model(&LLMUsageLog{}).
+		Where("request_id IN ?", requestIDs).
+		Order("id ASC").Find(&logs).Error
+	if err != nil {
+		return nil, fmt.Errorf("list usage logs by request ids: %w", err)
+	}
+	return logs, nil
+}
+
 // ExportUsageLogs 以 id 游标分批（正序）遍历符合条件的用量明细，每批回调一次；
 // 用于导出流式写出，避免整表载入内存。batch <= 0 时使用默认批大小。
 func (s *Store) ExportUsageLogs(ctx context.Context, f UsageFilter, batch int, fn func([]LLMUsageLog) error) error {

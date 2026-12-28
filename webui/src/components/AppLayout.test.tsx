@@ -70,9 +70,10 @@ function renderLayout(role: AuthUser["role"] | null = "admin") {
   const auth: AuthUser | null = role
     ? { id: 1, username: "tester", email: "", role, group_id: 0, group_name: "" }
     : null;
-  const view = render(
-    <QueryClientProvider client={client}>
-      <AuthContext.Provider value={auth}>
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <AuthContext.Provider value={auth}>
         <MemoryRouter
           initialEntries={["/"]}
           future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
@@ -85,9 +86,10 @@ function renderLayout(role: AuthUser["role"] | null = "admin") {
           </Routes>
         </MemoryRouter>
       </AuthContext.Provider>
-    </QueryClientProvider>,
-  );
-  return { ...view, client };
+      </QueryClientProvider>,
+    ),
+    client,
+  };
 }
 
 describe("AppLayout", () => {

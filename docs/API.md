@@ -2703,7 +2703,8 @@ the rest; the five token fields and `cost_platform_nanos` are sums over the turn
 earliest call with `api_key_id != 0`, falling back to the earliest call when all are 0.
 
 `source` values: `header` (explicit `X-Conversation-Request-ID` request header; `turn_id` is the raw
-header value), `inferred` (no turn header; inferred from the dsh session and the latest user ask),
+header value), `inferred` (no turn header; Codex groups by client `turn_id` with a session + latest-ask
+fallback, while dsh, omp, Claude Code CLI and pi infer from the session and the latest user ask),
 `single` (single-call turn; legacy rows with an empty `turn_key` also map here even though their
 stored `source` is empty). Legacy rows use `key` `r:<usage row id>` and an empty `turn_id`.
 `currency` comes from `settings.platform_currency`; turn and call amounts use that currency.
@@ -2713,6 +2714,45 @@ DSH requests resolve the session from `X-Conversation-ID` /
 and notice messages and groups by the session's latest turn opener (a human ask, or a DSH notice /
 agent message after the model's final reply); DSH auxiliary requests such as session titles,
 summary repairs and compaction summaries are treated as `single`.
+
+omp requests (the `User-Agent` product token is `omp`) resolve the session from
+`x-litellm-session-id`, then `x-session-id` / `session-id` / `session_id` /
+`x-client-request-id` / `x-claude-code-session-id` / `x-opencode-session`, then the request body
+`prompt_cache_key` (`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence).
+Inference ignores omp's in-band tool outputs, tool-call failure feedback and injected or auxiliary
+messages rendered in the `user` role (`<system-injection>`, `<title-request>`, `<recap>`,
+`<composer-prediction>`, and `<system-notice>` except a user interruption), and groups by the
+latest human ask; a request with only injected or auxiliary messages is treated as `single`.
+
+pi requests (the `User-Agent` product token is `pi`) resolve the session from `x-session-id`,
+`session-id` / `session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`,
+then the request body `prompt_cache_key` (`X-Conversation-ID` /
+`x-deepseek-harness-session-id` still take precedence). Inference ignores injected `user` context
+messages such as `<hindsight_*>` pages, extracts the actual user ask after the `[End of prior
+conversation context. ...]` marker of a carried-over conversation message, and groups by the latest
+human ask. Next-instruction prediction and context-summarization auxiliary requests are treated as
+`single`.
+
+Claude Code CLI requests (the `User-Agent` product token is `claude-cli`) resolve the session from
+`x-claude-code-session-id`, then the request body `metadata.user_id` JSON-string `session_id`
+(also accepting an object or a direct `metadata.session_id`), then `prompt_cache_key`
+(`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence). Inference ignores
+Claude Code's local slash commands and their outputs, `Tool loaded.`, transcript wrappers and
+injected `user` messages, and groups by the latest human ask. Auxiliary title-generation,
+security-monitor and conversation-summarization requests are treated as `single`.
+
+Codex requests (a `codex` `User-Agent` product token such as `codex_cli_rs` / `codex_exec` /
+`Codex Desktop`, or an `originator: codex*` / `x-codex-turn-metadata` header) group by client
+`turn_id` under `thread_id` (falling back to `session_id`) when `turn_id` is present: calls sharing a
+`turn_id` (tool loops, model switches, and Responses `previous_response_id` / `conversation`
+continuations) belong to one turn, while subagent turns stay separate by their own `turn_id`.
+`turn_id` is read from request-body `client_metadata["x-codex-turn-metadata"]` (authoritative),
+then HTTP `x-codex-turn-metadata`, then flat `client_metadata.turn_id`. `session-id`, `thread-id`,
+`x-client-request-id` (equal to `thread_id` in Codex) and body `prompt_cache_key` supply session
+identity. Without `turn_id`, Codex falls back to session + latest human ask, ignoring Codex-injected
+`user` wrappers such as `# AGENTS.md instructions`, `<environment_context>` and `<turn_aborted>`.
+Requests with `request_kind` of `prewarm` / `compaction` / `memory` and `thread_title` /
+`memory_consolidation` auxiliary requests are treated as `single`.
 
 Each call additionally carries `endpoint` (the matched data-plane endpoint, empty when unclassified
 or for internal calls) and `request_id` (the corresponding request-log row ID /
@@ -5456,6 +5496,47 @@ repeats the period, period bounds, generation time and currency.
 
 The same report is available through `aigatectl finops showback` (`--scope`, `--period`, `--format`;
 see [docs/CLI.md](CLI.md)) and in the WebUI at `/ui/finops` ([docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)).
+
+### 3.20 Memory identity bindings
+
+Maps each AIGate data-plane key (`api_keys.id`) to the Memory Core identity (user/team/agent/task)
+used for memory injection and write-back. Administrators maintain the mapping here; the data plane
+only reads it through an in-process snapshot, so a successful write triggers an immediate snapshot
+reload when the memory engine is assembled. Deleting an API key cascades the logical delete of its
+binding in the same transaction.
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/admin/memory/bindings` | List, ordered by `id` ascending, wrapped as `{"items": [...]}` |
+| POST | `/admin/memory/bindings` | Create (201); duplicate active `api_key_id` returns 409 |
+| PUT | `/admin/memory/bindings/{id}` | Partial update; omitted fields keep their values; duplicate `api_key_id` returns 409 |
+| DELETE | `/admin/memory/bindings/{id}` | Logical delete; returns `{"ok": true}` |
+
+**Binding object** (returned by list, create and update; never contains credential or token fields):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | integer | Server-assigned. |
+| `api_key_id` | integer | Target data-plane key; must point to an existing, non-deleted key. |
+| `memory_user_id` | string | Core `user_id`. |
+| `team_id` | string | Core `team_id`. |
+| `agent_id` | string | Core `agent_id`. |
+| `task_id` | string | Core `task_id`; empty means omitted (`""` clears it on update). |
+| `enabled` | bool | Defaults to `true` on create; `false` disables injection and write-back for the key. |
+| `created_at` / `updated_at` | string | RFC 3339 timestamps. |
+
+Field validation (shared by create and update): `memory_user_id`, `team_id` and `agent_id` are
+required, trimmed to be non-empty, at most 128 bytes, contain no whitespace and no `|`; `task_id`
+is optional, at most 128 bytes and contains no `|`. `api_key_id` is required on create and must
+exist and not be logically deleted. One active binding per `api_key_id` (soft-deleted rows can be
+recreated). Invalid input returns `400` with English messages such as `api_key_id is required`,
+`api_key_id does not exist`, `<field> is required`, `<field> must be at most 128 bytes`,
+`<field> must not contain '|'`, `<field> must not contain whitespace`, `invalid memory binding id`
+or `memory binding not found` (404); a duplicate active `api_key_id` returns `409`
+`memory binding already exists for this api key`.
+
+The four operations are also available through `aigatectl memory-binding list|create|update|delete`
+(see [docs/CLI.md](CLI.md)).
 
 ## 4. User plane
 

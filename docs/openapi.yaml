@@ -5736,6 +5736,130 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /admin/memory/bindings:
+    get:
+      tags: [admin]
+      summary: 列出 Memory 身份绑定
+      description: |
+        按 `id` 升序返回全部未软删的绑定，包裹键为 `items`。每项只含绑定字段，不含任何
+        凭据、密钥或 token。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 绑定列表（无绑定时 `items` 为空数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryBindingList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [admin]
+      summary: 创建 Memory 身份绑定
+      description: |
+        新建 AIGate API Key 到 Memory Core 身份（user/team/agent/task）的映射。
+        `api_key_id` 必填且必须指向存在且未删除的 API Key；`memory_user_id`、`team_id`、
+        `agent_id` 必填，trim 后非空、不超过 128 字节、不含空白且不得包含 `|`；`task_id` 可空，
+        非空时不超过 128 字节且不得包含 `|`；`enabled` 省略按 `true` 处理。同一 `api_key_id`
+        的活动绑定唯一（软删后可重建），重复返回 409。写成功后当前实例调用刷新回调（若已注入）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryBindingInput'
+      responses:
+        '201':
+          description: 已创建的绑定
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryBinding'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/memory/bindings/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PathID'
+    put:
+      tags: [admin]
+      summary: 局部更新 Memory 身份绑定
+      description: |
+        局部更新：省略字段保持不变，`enabled: false` 等显式零值会生效，`task_id: ""` 清空
+        `task_id`。出现的中段字段按创建时的规则校验；`api_key_id` 改为已有活动绑定的键时返回 409。
+        写成功后当前实例调用刷新回调（若已注入）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryBindingUpdateInput'
+      responses:
+        '200':
+          description: 更新后的绑定
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryBinding'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [admin]
+      summary: 删除 Memory 身份绑定
+      description: |
+        逻辑删除（行保留并设置 `deleted_at`）；删除后同一 `api_key_id` 可重新创建。返回
+        `{"ok": true}`。写成功后当前实例调用刷新回调（若已注入）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/auth/login:
     post:
       tags: [user]
@@ -11557,7 +11681,7 @@ components:
         source:
           type: string
           enum: [header, inferred, single]
-          description: 轮次来源；`inferred` 由会话（DSH 支持既有会话头、`session-id` / `x-client-request-id` 与请求体 `prompt_cache_key`）和最新开轮消息（DSH 忽略注入的上下文/通知消息）推断；历史行、无轮次信息的调用与 DSH 辅助请求映射为 `single`
+          description: 轮次来源；`inferred` 对 Codex 按客户端 `turn_id`（或回退会话与最新真人提问）分组，对 DSH / omp / Claude Code CLI / pi 由会话与最新开轮消息推断（忽略注入的上下文/通知消息）；历史行、无轮次信息的调用与辅助请求映射为 `single`
         turn_id:
           type: string
           description: 请求头 `X-Conversation-Request-ID` 的原始标识（仅 header 来源有值）
@@ -14566,4 +14690,107 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AgentContextPolicy'
+      required: [items]
+
+    MemoryBindingInput:
+      type: object
+      description: |
+        创建 Memory 身份绑定。`api_key_id` 必须指向存在且未删除的 API Key；
+        `memory_user_id`、`team_id`、`agent_id` 必填，trim 后非空、不超过 128 字节、
+        不含空白且不得包含 `|`；`task_id` 可空，非空时不超过 128 字节且不得包含 `|`。
+      properties:
+        api_key_id:
+          type: integer
+          format: uint
+          description: 目标 API Key 的 id（必须存在且未删除）
+        memory_user_id:
+          type: string
+          maxLength: 128
+          description: Core 的 user_id
+        team_id:
+          type: string
+          maxLength: 128
+          description: Core 的 team_id
+        agent_id:
+          type: string
+          maxLength: 128
+          description: Core 的 agent_id
+        task_id:
+          type: string
+          maxLength: 128
+          description: Core 的 task_id（可空；空串不落为显式值）
+        enabled:
+          type: boolean
+          default: true
+          description: 关闭后该 key 不注入、不回流
+      required: [api_key_id, memory_user_id, team_id, agent_id]
+      additionalProperties: false
+
+    MemoryBindingUpdateInput:
+      type: object
+      description: |
+        局部更新 Memory 身份绑定；省略字段保持不变，`enabled: false` 等显式零值生效，
+        `task_id: ""` 清空 task_id。出现的中段字段按创建时的规则校验。
+      properties:
+        api_key_id:
+          type: integer
+          format: uint
+          description: 目标 API Key 的 id（必须存在且未删除）
+        memory_user_id:
+          type: string
+          maxLength: 128
+          description: Core 的 user_id
+        team_id:
+          type: string
+          maxLength: 128
+          description: Core 的 team_id
+        agent_id:
+          type: string
+          maxLength: 128
+          description: Core 的 agent_id
+        task_id:
+          type: string
+          maxLength: 128
+          description: Core 的 task_id（可空；空串清空）
+        enabled:
+          type: boolean
+          description: 关闭后该 key 不注入、不回流
+      additionalProperties: false
+
+    MemoryBinding:
+      type: object
+      description: 一条 Memory 身份绑定的对外表示；不包含任何凭据字段。
+      properties:
+        id:
+          type: integer
+          format: uint
+        api_key_id:
+          type: integer
+          format: uint
+        memory_user_id:
+          type: string
+        team_id:
+          type: string
+        agent_id:
+          type: string
+        task_id:
+          type: string
+        enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, api_key_id, memory_user_id, team_id, agent_id, task_id, enabled, created_at, updated_at]
+
+    MemoryBindingList:
+      type: object
+      description: 绑定列表响应；按 `id` 升序排列。
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemoryBinding'
       required: [items]

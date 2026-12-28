@@ -136,6 +136,7 @@ const agentRules: Array<[RegExp, string]> = [
   [/^dsh\b/, "deepseek-harness"],
   [/^codebuddy\b/, "codebuddy"],
   [/^workbuddy\b/, "workbuddy"],
+  [/^claude-cli\b/, "claude-code"],
   [/^claude-code\b/, "claude-code"],
   [/^codex\b/, "codex"],
   [/^gemini-cli\b/, "gemini-cli"],

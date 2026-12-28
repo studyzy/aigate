@@ -47,6 +47,7 @@ import (
 	_ "aigate/internal/guardrail/llmjudge"  // 空导入：init() 注册 llm_judge kind
 	"aigate/internal/httpx"
 	"aigate/internal/mcp"
+	"aigate/internal/memory"
 	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/notify"
@@ -122,6 +123,12 @@ func run() error {
 		return err
 	}
 	model.SetLocation(loc)
+
+	// Memory Core 配置：仅 -memory=core 时加载并解析；-memory=none 不触碰任何记忆配置。
+	memCfg, err := loadMemoryConfig(cfg)
+	if err != nil {
+		return err
+	}
 
 	// 主密钥：非法配置直接拒绝启动；未配置时密钥类字段明文存储并输出安全告警。
 	if err := crypto.Configure(cfg.MasterKey, cfg.PreviousMasterKey); err != nil {
@@ -226,6 +233,37 @@ func run() error {
 		return fmt.Errorf("start agent ua engine: %w", err)
 	}
 	defer agentUAEng.Stop()
+	// Memory 集成：-memory=core 时校验 Core 凭据（不打印明文）、构造实时 TokenFunc、
+	// 创建 Client 并启动绑定快照引擎；-memory=none 不构造/启动任何记忆组件，保持既有行为。
+	var (
+		memoryClient     *memory.Client
+		memoryBindingEng *memory.BindingEngine
+	)
+	if cfg.Memory == "core" {
+		var tokenFunc memory.TokenFunc
+		if memCfg.CredentialID != 0 {
+			// 启动期校验凭据存在、启用且首条 header 密钥可解密；错误信息不含明文。
+			if _, err := model.ResolveCredentialSecret(context.Background(), store, memCfg.CredentialID); err != nil {
+				return fmt.Errorf("resolve memory credential %d: %w", memCfg.CredentialID, err)
+			}
+			// 运行时每次 POST 实时解析（禁止快照）：凭据轮换/禁用无需重启。
+			tokenFunc = func(ctx context.Context) (string, error) {
+				secret, err := model.ResolveCredentialSecret(ctx, store, memCfg.CredentialID)
+				if err != nil {
+					return "", fmt.Errorf("%w: %w", memory.ErrCredentialUnavailable, err)
+				}
+				return secret, nil
+			}
+		}
+		memoryClient = memory.NewClient(memCfg, tokenFunc)
+		// Memory 身份绑定引擎：全进程唯一实例。首次加载失败必须拒绝启动，
+		// 否则绑定快照长期为空且后台 TTL 刷新不会运行。
+		memoryBindingEng = memory.NewBindingEngine(memoryBindingStore{store: store}, 30*time.Second)
+		if err := memoryBindingEng.Start(); err != nil {
+			return fmt.Errorf("start memory binding engine: %w", err)
+		}
+		defer memoryBindingEng.Stop()
+	}
 	// 运行记录保留期（0 = 不清理）；保留期 > 0 时启动即清一次，此后每小时一次。
 	// stop 由 defer 调用，保证任何返回路径都不留下操作已关闭 store 的 goroutine。
 	stopGuardrailRunRetention := startGuardrailRunRetention(
@@ -307,6 +345,24 @@ func run() error {
 		callbackDispatcher.Start()
 	}
 	addCleanup(func(ctx context.Context) { callbackDispatcher.Stop(ctx) })
+	// Memory 写侧回流：仅 -memory=core 且解析配置 Extract=true 时创建并启动 Dispatcher；
+	// 插件直接构造（不走 callback.Register），与观测回调并行时经 Fanout 组装。
+	var memoryDispatcher *callback.Dispatcher
+	if memoryWriteEnabled(cfg, memCfg) {
+		memoryPlugin := memory.NewPlugin(memoryClient, memoryBindingEng, memCfg)
+		memoryDispatcher = callback.NewDispatcher(memoryPlugin)
+		memoryDispatcher.Start()
+	}
+	// 中间件 sink 组合：-callback=none 时不把未启动的 callback Dispatcher 放进列表；
+	// 空列表不挂中间件，1 个直传，2 个用 Fanout（callback 在前、memory 在后）。
+	var callbackSink, memorySink callback.Sink
+	if cfg.Callback != "none" {
+		callbackSink = callbackDispatcher
+	}
+	if memoryDispatcher != nil {
+		memorySink = memoryDispatcher
+	}
+	callbackSink = combineCallbackSinks(callbackSink, memorySink)
 
 	mux := http.NewServeMux()
 	// Prometheus 指标端点：与 /healthz、/version 同级，默认要求 admin token。
@@ -410,6 +466,11 @@ func run() error {
 	proxyHandler.SetGuardrailEngine(eng)
 	proxyHandler.SetAgentContextEngine(agentContextEng)
 	proxyHandler.SetAgentUAEngine(agentUAEng)
+	// Memory 读侧注入：仅 -memory=core 且配置 Inject=true 时构造并装配；-memory=none 或
+	// Inject=false 不构造注入器，数据面行为与改动前一致。
+	if cfg.Memory == "core" && memCfg.Inject {
+		proxyHandler.SetMemoryInjector(memory.NewInjector(memoryClient, memoryBindingEng, memCfg))
+	}
 	// auto 伪模型路由取价目：与记账共用同一个 billingSource，复用其缓存与失效机制。
 	proxyHandler.SetAutoPriceSource(billingSource)
 	proxyHandler.SetQuotaCostEstimator(biller)
@@ -431,8 +492,14 @@ func run() error {
 	// 没有登记任何 MCP 服务器时只是空注册表，不影响既有数据面。
 	// admin.Register 由它统一调用，同时传入护栏引擎、Agent 上下文引擎与 User-Agent 规则引擎，
 	// 以注册 /admin/guardrails/*、运行记录、/admin/agent-context/* 路由并支持设置里的规则热更新。
+	// Memory 绑定刷新回调仅在 -memory=core 时经 adminOpts 以 WithMemoryBindingChanged 注入，
+	// 使绑定写操作即时刷新快照；-memory=none 不注入任何记忆装配项。
 	agw := agentgw.NewGateway(store)
-	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw, agentUAEng)
+	var adminOpts []admin.RegisterOption
+	if memoryBindingEng != nil {
+		adminOpts = append(adminOpts, admin.WithMemoryBindingChanged(memoryBindingEng.Reload))
+	}
+	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw, agentUAEng, adminOpts...)
 	if err != nil {
 		return err
 	}
@@ -467,8 +534,8 @@ func run() error {
 	if cfg.RequestLog != "none" {
 		handler = requestlog.Middleware(handler, writer, int64(cfg.MaxRequestBodyMB)<<20)
 	}
-	if cfg.Callback != "none" {
-		handler = callback.Middleware(handler, callbackDispatcher)
+	if callbackSink != nil {
+		handler = callback.Middleware(handler, callbackSink)
 	}
 	// 指标中间件置于最外层：保证观测到客户端实际看到的状态码与完整墙钟耗时，
 	// 且不依赖 -request-log / -callback 开关，默认部署始终生效。
@@ -507,6 +574,8 @@ func run() error {
 			cfg.RequestLog,
 			"callback",
 			cfg.Callback,
+			"memory",
+			cfg.Memory,
 			"metrics_public",
 			cfg.MetricsPublic,
 			"quota_fail_open",
@@ -552,6 +621,10 @@ func run() error {
 	writer.Stop(shutdownCtx)
 	// 排空回调事件：callbackDispatcher.Stop 负责 Close 插件，同样受停机预算约束。
 	callbackDispatcher.Stop(shutdownCtx)
+	// 排空 Memory 回流事件：按同一停机预算在观测回调之后调用；未启用时不执行。
+	if memoryDispatcher != nil {
+		memoryDispatcher.Stop(shutdownCtx)
+	}
 	// 评估循环停止后才能卸载事件投递器，否则最后一轮 alert 事件会落到 no-op 出口。
 	eval.Stop(shutdownCtx)
 	// 先停成本告警评估循环，再卸载事件投递器，保证最后一轮告警事件与通知出口仍可用。
@@ -566,10 +639,15 @@ func run() error {
 	// 派生投影 worker 放在 srv.Shutdown 排空数据面 handler 之后停止，仍共用同一 10s 预算。
 	usageWorker.Stop(shutdownCtx)
 	dispatcher.Stop(shutdownCtx)
+	memoryDropped := int64(0)
+	if memoryDispatcher != nil {
+		memoryDropped = memoryDispatcher.Dropped()
+	}
 	slog.Info("stopped",
 		"webhook_dropped", dispatcher.Dropped(),
 		"request_log_dropped", writer.Dropped(),
 		"callback_dropped", callbackDispatcher.Dropped(),
+		"memory_dropped", memoryDropped,
 		"mcp_dropped", gw.Dropped(),
 	)
 	return runErr
@@ -664,10 +742,85 @@ func pruneGuardrailRuns(ctx context.Context, store *model.Store, retention time.
 	}
 }
 
+// loadMemoryConfig 按启动期口径加载并校验 Memory Core 配置：仅 -memory=core 时读取原始配置
+// （内联/文件，文件优先）并严格解析；ParseConfig 允许空 endpoint（供 {} 缺省归一），这里在
+// core 模式下额外拒绝空 endpoint。none 模式返回零值配置，不触碰任何记忆配置。
+func loadMemoryConfig(cfg *config.Config) (memory.Config, error) {
+	if cfg == nil || cfg.Memory != "core" {
+		return memory.Config{}, nil
+	}
+	raw, err := callback.LoadRawConfig(cfg.MemoryConfig, cfg.MemoryConfigFile)
+	if err != nil {
+		return memory.Config{}, fmt.Errorf("load memory config: %w", err)
+	}
+	parsed, err := memory.ParseConfig(raw)
+	if err != nil {
+		return memory.Config{}, err
+	}
+	if parsed.Endpoint == "" {
+		return memory.Config{}, errors.New("memory endpoint is required when -memory=core")
+	}
+	return parsed, nil
+}
+
+// memoryWriteEnabled 判断是否应构造并启动 Memory 写侧 Dispatcher 与采集中间件：
+// 仅 -memory=core 且解析配置 Extract=true 时启用；-memory=none 或 Extract=false 均不启用。
+func memoryWriteEnabled(cfg *config.Config, memCfg memory.Config) bool {
+	return cfg != nil && cfg.Memory == "core" && memCfg.Extract
+}
+
+// combineCallbackSinks 组合数据面采集中间件的 sink 列表：nil 项跳过；空列表返回 nil
+// （调用方不挂 callback.Middleware）；1 个直接返回；2 个用 Fanout 依次转发。
+// 用于同时启用观测回调与 Memory 回流，以及仅启用其一的装配场景。
+func combineCallbackSinks(sinks ...callback.Sink) callback.Sink {
+	active := make([]callback.Sink, 0, len(sinks))
+	for _, sink := range sinks {
+		if sink != nil {
+			active = append(active, sink)
+		}
+	}
+	switch len(active) {
+	case 0:
+		return nil
+	case 1:
+		return active[0]
+	default:
+		return callback.NewFanout(active...)
+	}
+}
+
+// memoryBindingStore 把 model.Store 的未软删绑定列表适配为 memory.Store，
+// 让 internal/memory 不依赖 internal/model。
+type memoryBindingStore struct {
+	store *model.Store
+}
+
+// ListBindings 读取全部未软删绑定并逐字段转换为 memory.Binding 快照行。
+func (s memoryBindingStore) ListBindings(ctx context.Context) ([]memory.Binding, error) {
+	rows, err := s.store.ListMemoryBindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bindings := make([]memory.Binding, 0, len(rows))
+	for i := range rows {
+		row := &rows[i]
+		bindings = append(bindings, memory.Binding{
+			APIKeyID:     row.APIKeyID,
+			MemoryUserID: row.MemoryUserID,
+			TeamID:       row.TeamID,
+			AgentID:      row.AgentID,
+			TaskID:       row.TaskID,
+			Enabled:      row.Enabled,
+		})
+	}
+	return bindings, nil
+}
+
 // registerMCPGateway 装配 MCP/Agent 网关与管理面路由，返回 MCP Gateway 供停机排空。
 //
 // guardrails、agentContext 与 agentUA 一并传给 admin.Register 以注册护栏、Agent 上下文管理路由
 // 并在设置更新后同步刷新 User-Agent 规则引擎。
+// adminOpts 透传给 admin.Register 的可选装配项（如 WithMemoryBindingChanged 注入绑定刷新回调）。
 // MCP 网关始终装配，初始化失败时拒绝启动。
 func registerMCPGateway(
 	ctx context.Context,
@@ -680,6 +833,7 @@ func registerMCPGateway(
 	agentContext *agentcontext.Engine,
 	agw *agentgw.Gateway,
 	agentUA *agentua.Engine,
+	adminOpts ...admin.RegisterOption,
 ) (*mcp.Gateway, error) {
 	gw := mcp.NewGateway(store)
 	if err := gw.ReloadRegistry(ctx); err != nil {
@@ -699,7 +853,7 @@ func registerMCPGateway(
 		agw.Register(mux)
 		agw.Start(cfg.AgentCallRetentionDays)
 	}
-	admin.Register(mux, store, src, logs, gw, guardrails, agw, agentContext, agentUA)
+	admin.Register(mux, store, src, logs, gw, guardrails, agw, agentContext, agentUA, adminOpts...)
 	return gw, nil
 }
 

@@ -527,3 +527,113 @@ func TestCaptureWriterFlushImpliesStatusOK(t *testing.T) {
 		t.Errorf("底层应收到 200 头，实得 %d", under.Code)
 	}
 }
+
+// runMiddlewareCapture 用递归 recorder 驱动中间件一次请求并返回事件与响应记录器。
+func runMiddlewareCapture(t *testing.T, path, body string, headers map[string]string) (Event, *httptest.ResponseRecorder) {
+	t.Helper()
+	sink := &captureSink{}
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Observe(r.Context(), Facts{APIKeyID: 1, StatusCode: http.StatusOK})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"role":"assistant","content":"ok"}`))
+	})
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	Middleware(inner, sink).ServeHTTP(rec, req)
+	return sink.last(t), rec
+}
+
+// TestMiddlewareSessionIDPriority：Event.SessionID 走完整会话来源链（header → metadata.session_id →
+// DSH/pi-ai 会话头 → prompt_cache_key → Langfuse 兜底），且 RequestID 响应头保持不变。
+func TestMiddlewareSessionIDPriority(t *testing.T) {
+	cases := []struct {
+		name    string
+		body    string
+		headers map[string]string
+		want    string
+	}{
+		{
+			name: "gateway header wins over metadata and langfuse",
+			body: `{"metadata":{"session_id":"meta-sess"},"prompt_cache_key":"pc-sess"}`,
+			headers: map[string]string{
+				"X-AIGate-Session-Id":   "gateway-sess",
+				"X-Langfuse-Session-Id": "langfuse-sess",
+			},
+			want: "gateway-sess",
+		},
+		{
+			name: "metadata session_id wins over langfuse",
+			body: `{"metadata":{"session_id":"meta-sess"}}`,
+			headers: map[string]string{
+				"X-Langfuse-Session-Id": "langfuse-sess",
+			},
+			want: "meta-sess",
+		},
+		{
+			name: "prompt_cache_key wins over langfuse",
+			body: `{"prompt_cache_key":"pc-sess"}`,
+			headers: map[string]string{
+				"X-Langfuse-Session-Id": "langfuse-sess",
+			},
+			want: "pc-sess",
+		},
+		{
+			name: "dsh harness header wins over prompt cache",
+			body: `{"prompt_cache_key":"pc-sess"}`,
+			headers: map[string]string{
+				"x-deepseek-harness-session-id": "harness-sess",
+			},
+			want: "harness-sess",
+		},
+		{
+			name: "langfuse fallback",
+			body: `{"messages":[]}`,
+			headers: map[string]string{
+				"X-Langfuse-Session-Id": "langfuse-sess",
+			},
+			want: "langfuse-sess",
+		},
+		{
+			name: "overlong first candidate returns empty without fallback",
+			body: `{"metadata":{"session_id":"meta-sess"},"prompt_cache_key":"pc-sess"}`,
+			headers: map[string]string{
+				"X-AIGate-Session-Id": strings.Repeat("a", 129),
+			},
+			want: "",
+		},
+		{
+			name: "metadata session_id trimmed",
+			body: `{"metadata":{"session_id":"  meta-sess  "}}`,
+			headers: map[string]string{
+				"X-Langfuse-Session-Id": "langfuse-sess",
+			},
+			want: "meta-sess",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			event, rec := runMiddlewareCapture(t, "/v1/chat/completions", tc.body, tc.headers)
+			if event.SessionID != tc.want {
+				t.Errorf("Event.SessionID = %q, want %q", event.SessionID, tc.want)
+			}
+			if got := rec.Header().Get(RequestIDHeader); got == "" {
+				t.Error("RequestID 响应头应继续写入")
+			}
+		})
+	}
+}
+
+// TestMiddlewareSessionIDOverlongMetadata：metadata.session_id 超过 128 字节时直接为空，
+// 不继续尝试 prompt_cache_key 或 Langfuse 头（与共享规则一致）。
+func TestMiddlewareSessionIDOverlongMetadata(t *testing.T) {
+	body := `{"metadata":{"session_id":"` + strings.Repeat("b", 129) + `"},"prompt_cache_key":"pc-sess"}`
+	event, _ := runMiddlewareCapture(t, "/v1/messages", body, map[string]string{
+		"X-Langfuse-Session-Id": "langfuse-sess",
+	})
+	if event.SessionID != "" {
+		t.Errorf("Event.SessionID = %q, want empty", event.SessionID)
+	}
+}

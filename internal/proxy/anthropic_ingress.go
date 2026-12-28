@@ -284,7 +284,9 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 		writeAnthropicError(w, http.StatusBadRequest, kindInvalidRequestError, msgAgentContextEmptyRequest)
 		return
 	}
-	if promptChanged || filterChanged {
+	// Memory 读侧注入：Agent 上下文之后、rawBody 重序列化之前；失败不改写 body。
+	memoryChanged := h.applyMemoryInjection(r, string(agentcontext.RouteAnthropic), reqBody, key.ID)
+	if promptChanged || filterChanged || memoryChanged {
 		injected, err := json.Marshal(reqBody)
 		if err != nil {
 			writeAnthropicError(w, http.StatusInternalServerError, kindAPIError, msgInternalError)

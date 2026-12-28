@@ -295,6 +295,9 @@ func (s *Store) DeleteAPIKey(ctx context.Context, id uint) error {
 		if err := tx.Where("api_key_id = ?", id).Delete(&APIKeyAgent{}).Error; err != nil {
 			return fmt.Errorf("delete key agent grants: %w", err)
 		}
+		if err := tx.Where("api_key_id = ?", id).Delete(&MemoryBinding{}).Error; err != nil {
+			return fmt.Errorf("delete key memory bindings: %w", err)
+		}
 		if err := tx.Delete(&APIKey{}, id).Error; err != nil {
 			return fmt.Errorf("delete api key: %w", err)
 		}

@@ -426,22 +426,24 @@ const maxSessionIDLen = 128
 // 注意 session_id 是 bearer 式标识：同密钥下知道该值即可共享映射，调用方须生成
 // 不可猜测的值且不得跨用户复用。
 func sessionIDFrom(r *http.Request, body map[string]any) string {
-	id := ""
+	raw := ""
 	if r != nil {
-		id = strings.TrimSpace(r.Header.Get(sessionIDHeader))
+		raw = strings.TrimSpace(r.Header.Get(sessionIDHeader))
 	}
-	if id == "" && body != nil {
+	if raw == "" && body != nil {
 		if md, ok := body["metadata"].(map[string]any); ok {
 			if v, ok := md["session_id"].(string); ok {
-				id = strings.TrimSpace(v)
+				raw = strings.TrimSpace(v)
 			}
 		}
 	}
-	if id == "" {
+	if raw == "" {
 		return ""
 	}
-	if len(id) > maxSessionIDLen {
-		slog.Warn("guardrail session id too long, falling back to request scope", "length", len(id))
+	// 规范化口径与 httpx.CleanSessionID 共用（仅保持头 → metadata 两段，不新增会话头兜底）。
+	id := httpx.CleanSessionID(raw)
+	if id == "" {
+		slog.Warn("guardrail session id too long, falling back to request scope", "length", len(raw))
 		return ""
 	}
 	return id

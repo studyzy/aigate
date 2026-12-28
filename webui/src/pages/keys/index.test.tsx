@@ -293,6 +293,24 @@ describe("KeysPage model bindings", () => {
   });
 });
 
+describe("KeysPage name link", () => {
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+  });
+
+  beforeEach(() => {
+    setLang("en");
+    vi.mocked(api).mockClear();
+  });
+
+  it("links the key name to its summary page", async () => {
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: "plain-key" });
+    expect(link.getAttribute("href")).toBe("/keys/3");
+  });
+});
+
 describe("KeysPage Agent grants", () => {
   afterAll(() => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;

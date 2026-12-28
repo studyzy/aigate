@@ -16,10 +16,12 @@ vi.hoisted(() => {
   } as typeof Request;
 });
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
+import { UNAUTHORIZED_EVENT } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { clearCSRFToken, clearToken, getCSRFToken } from "@/lib/session";
 
@@ -44,7 +46,7 @@ function meResponse() {
   } as Response;
 }
 
-function renderGuard(path = "/") {
+function renderGuard(path = "/", client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const router = createMemoryRouter(
     [
       {
@@ -55,8 +57,12 @@ function renderGuard(path = "/") {
     ],
     { initialEntries: [path], future: { v7_relativeSplatPath: true } },
   );
-  render(<RouterProvider router={router} />);
-  return router;
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { router, client };
 }
 
 describe("AuthGuard", () => {
@@ -88,11 +94,38 @@ describe("AuthGuard", () => {
       vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({}) } as Response),
     );
 
-    const router = renderGuard();
+    const { router } = renderGuard();
 
     expect(await screen.findByText("login page")).toBeTruthy();
     await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
     expect(getCSRFToken()).toBeNull();
+  });
+
+  it("clears the previous identity's cached queries when the guard mounts", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(meResponse()));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["key", 7], { name: "stale-admin-key" });
+    client.setQueryData(["usage-budgets"], { keys: [] });
+
+    renderGuard("/", client);
+
+    expect((await screen.findByTestId("auth-probe")).textContent).toBe("admin:admin");
+    expect(client.getQueryData(["key", 7])).toBeUndefined();
+    expect(client.getQueryData(["usage-budgets"])).toBeUndefined();
+  });
+
+  it("clears cached queries when a request is rejected with 401", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(meResponse()));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const { router } = renderGuard("/", client);
+    expect(await screen.findByTestId("auth-probe")).toBeTruthy();
+    client.setQueryData(["owner-quota", 42], { usages: [] });
+
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(client.getQueryData(["owner-quota", 42])).toBeUndefined();
   });
 
   it("throws when useAuth is called outside AuthGuard", () => {

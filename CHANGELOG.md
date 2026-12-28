@@ -9,15 +9,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Key summary page.** Clicking a key name in the console key list opens the read-only
+  summary at `/ui/keys/:keyId`: identity details and key-level rate limits, a two-layer quota
+  view (key rules as the main layer, owner quota as a companion) and interval usage by
+  model/date. Quota and usage areas are visible to admins only; group admins see just the
+  identity area.
 - **Department-scoped read-only views for group admins.** `GET /admin/settings` returns a three-field display projection (`default_token_quota_rules`, `quota_unit`, `platform_currency`) to `group_admin`; `GET /admin/usage/summary` and the read-only user-plane quota/usage views (`GET /api/user/quota`, `/api/user/usage/summary`, `dashboard`, `logs`, `by-model`) accept department-scoped reads.
+- **Memory identity bindings.** New `memory_bindings` table plus admin API `GET/POST /admin/memory/bindings`, `PUT/DELETE /admin/memory/bindings/{id}` map each `sk-ag-` API key to your agent-memory identity (`memory_user_id`/`team_id`/`agent_id`, optional `task_id`, `enabled` defaults to `true`). One active binding per API key (soft delete allows recreation), 409 on conflict, 400 for invalid identity fields; deleting an API key cascades the logical delete. `aigatectl memory-binding list|create|update|delete` wraps the four routes, and `docs/openapi.yaml`/`docs/API*.md`/`docs/CLI*.md` are updated.
+- **Native MemoryCore integration (`-memory=core`).** New flags/environment variables `-memory` / `AIGATE_MEMORY` (`none` default, off; or `core`), `-memory-config` / `AIGATE_MEMORY_CONFIG` and `-memory-config-file` / `AIGATE_MEMORY_CONFIG_FILE` configure TencentDB Agent Memory Core (pinned v2.0.4 v3 API); enabling it never modifies Core source. On `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses` the gateway concurrently reads `/v3/core/read`, `/v3/scenario/ls` and `/v3/skill/listing` and appends a `<aigate_memory_context>` block to the upstream system prompt (chat/Anthropic, preserving existing blocks and `cache_control`) or `instructions` (Responses). After a successful final answer it writes the user/assistant turn to `/v3/conversation/add` and `/v3/skill/conversation/add` (skill writes carry `space_id = service_id`), chunked to 8192 UTF-16 code units; streaming turns write back the full assistant text. Responses strip the injected block from their response/SSE events and persisted `instructions`; `background:true` Responses, tool-call intermediate states and failed/truncated turns are not written back. Core errors, timeouts and unavailable credentials fail open with warnings (no retries), so the data plane still succeeds. The Core token is referenced by `credential_id` (stored in `credentials`, resolved on every request so rotation/disable takes effect without restart) and is never placed in the memory config; `-memory` is independent of `-callback`, so memory write-back and log callbacks can run together. Session identity uses the shared header/request-body chain. `docs/deploy.md` / `docs/deploy.zh-CN.md` gain the MemoryCore chapter (Core `TDAI_*` settings, `TDAI_SKILL_ENABLED=true` / `skill.enabled: true`, `V3_STRICT_ISOLATION=1`, LLM config, acceptance checks, credential and `memory-binding` steps, `-allow-private-upstreams` note for private/loopback Core, and session rules); `test/e2e/memory_test.go` adds the end-to-end smoke covering injection, L0/skill write-back, tool-call exclusion, default `-memory=none` behaviour and Core-down fail-open.
 
 ### Changed
 
 - `GET /admin/settings` and `GET /admin/usage/summary` are now department-scoped reads rather than admin-only; `admin` behaviour is unchanged and `PUT /admin/settings` remains admin-only.
+- **Provider protocol select.** The provider drawer offers `systemone` again when creating a model; discovered `decisions` models still default to `openai-decisions`.
 
 ### Fixed
 
+- **pi turn grouping.** Requests from pi (`User-Agent` product token `pi`) now resolve their session
+  from the session-affinity headers or the body `prompt_cache_key` and group by the latest human
+  ask; injected `<hindsight_*>` contexts, carried-over conversation context and tool loops no
+  longer split a turn, while next-instruction prediction and context-summarization auxiliary
+  requests remain `single`.
+- **Claude Code CLI turn grouping.** Requests from Claude Code CLI (`User-Agent` product token
+  `claude-cli`) now resolve their session from `x-claude-code-session-id` or the body
+  `metadata.user_id.session_id` and group by the latest human ask; local slash commands, tool
+  results and injected `user` messages no longer split a turn. Auxiliary title-generation,
+  security-monitor and summarization requests remain `single`.
+- **Claude Code CLI icon.** Usage and dashboard agent icons now map the `claude-cli` agent name to
+  the Claude Code icon.
+- **Codex turn grouping.** Requests from Codex (`User-Agent` product token `codex`, `originator: codex*`,
+  or `x-codex-turn-metadata` metadata) now group by client `turn_id` under `thread_id` (with a
+  session + latest-human-ask fallback when `turn_id` is absent), so tool loops, model switches and
+  `previous_response_id` / `conversation` continuations of one Codex turn land in a single usage turn.
+  Auxiliary `prewarm`, `compaction`, `memory` and `thread_title` requests remain `single`.
+- **omp turn grouping.** Requests from `omp` (`User-Agent` product token `omp`) now resolve their
+  session from `x-litellm-session-id` or the generic omp session headers and group by the latest
+  human prompt; in-band tool outputs, tool-call failure feedback and omp's injected or auxiliary
+  messages no longer split a turn or create spurious turns.
 - **Summary quota and usage for group admins.** `group_admin` can now view quota and usage on the group, user and project Summary pages for targets inside their department scope (bound groups and descendants); the underlying read-only endpoints enforce the same scope.
+- **Routing settings editor.** The decision/LLM model dropdown filters service-model rows by the field's `model_mode` instead of listing every service model, and saving submits only the fields declared by the strategy descriptor, dropping retired keys such as `max_short_tokens` that the server rejects as unknown fields.
+
+### Database migration
+
+- **MySQL: `sql/20261228-memory-bindings.sql`.** Creates the `memory_bindings` table
+  (`CREATE TABLE IF NOT EXISTS` only, so re-running it is safe) used by the memory identity-binding
+  admin API and `-memory=core`; run it before starting the new binary on a MySQL instance whose
+  schema predates this change. Fresh installs from the updated `sql/init.sql` already include the
+  table and must not run it. SQLite picks it up through AutoMigrate.
 
 ### Database migration
 

@@ -14,6 +14,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -51,10 +52,8 @@ type requestLogRow struct {
 }
 
 // requestLogDetail 在列表行之上补出两个正文列与两个头列，供详情接口返回完整 Entry。
-// 嵌入的 requestLogRow 让详情与列表的字段口径永远一致；其中 username / key_name /
-// prompt_tokens / completion_tokens / prompt_cache_read_tokens / cost_platform_nanos /
-// provider 是列表接口才通过 enrichRequestLogRows / matchUsageLogs 补齐的衍生列，
-// 详情接口不装配 store，这些列在详情响应中恒为空值（仅列表填充）。
+// 嵌入的 requestLogRow 让详情与列表的字段口径永远一致；username / key_name 由
+// enrichRequestLogRows 补齐，token / 费用 / provider 由 enrichUsageRows 补齐。
 type requestLogDetail struct {
 	requestLogRow
 	RequestBody     string `json:"request_body"`
@@ -137,70 +136,125 @@ func enrichRequestLogRows(rows []requestLogRow, keys []model.APIKey, users []mod
 	}
 }
 
-// matchUsageLogs 优先按 u.RequestID（即请求日志行 ID）精确关联，缺失时才按完成时间与
-// 耗时做最近匹配；每条用量日志最多被消费一次，避免一行用量给多行请求重复记 token/费用。
-func matchUsageLogs(rows []requestLogRow, usages []model.LLMUsageLog) {
+// applyUsageLog 把用量行的 token、费用与服务商写入请求日志行。
+func applyUsageLog(row *requestLogRow, u *model.LLMUsageLog) {
+	row.PromptTokens = int64(u.PromptTokens)
+	row.CompletionTokens = int64(u.CompletionTokens)
+	row.PromptCacheReadTokens = int64(u.PromptCacheReadTokens)
+	row.CostPlatformNanos = strconv.FormatInt(u.CostPlatformNanos, 10)
+	row.Provider = u.Provider
+}
+
+// matchUsageLogsByTime 按请求日志的完成时间与耗时做最近匹配（仅用于无 request_id 的历史行回退），
+// 返回与 rows 等长的用量下标，-1 表示未匹配；一条用量最多被一行消费。
+func matchUsageLogsByTime(rows []requestLogRow, usages []model.LLMUsageLog) []int {
+	matched := make([]int, len(rows))
+	for i := range matched {
+		matched[i] = -1
+	}
 	if len(rows) == 0 || len(usages) == 0 {
-		return
+		return matched
 	}
 	used := make([]bool, len(usages))
-	byRequestID := make(map[string]int, len(usages))
-	for j := range usages {
-		if usages[j].RequestID == "" {
-			continue
-		}
-		if _, dup := byRequestID[usages[j].RequestID]; !dup {
-			byRequestID[usages[j].RequestID] = j
-		}
-	}
 	for i := range rows {
 		best := -1
-		if j, ok := byRequestID[rows[i].ID]; ok && !used[j] {
-			best = j
-		}
-		if best < 0 {
-			bestDelta := time.Duration(1<<63 - 1)
-			for j := range usages {
-				if used[j] || usages[j].RequestID != "" {
+		bestDelta := time.Duration(1<<63 - 1)
+		for j := range usages {
+			if used[j] {
+				continue
+			}
+			u := &usages[j]
+			if u.StatusCode != 0 && u.StatusCode != rows[i].StatusCode {
+				continue
+			}
+			if u.Latency != 0 && rows[i].LatencyMS != 0 {
+				diff := u.Latency - rows[i].LatencyMS
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff > 5 {
 					continue
-				}
-				u := &usages[j]
-				if u.StatusCode != 0 && u.StatusCode != rows[i].StatusCode {
-					continue
-				}
-				if u.Latency != 0 && rows[i].LatencyMS != 0 {
-					diff := u.Latency - rows[i].LatencyMS
-					if diff < 0 {
-						diff = -diff
-					}
-					if diff > 5 {
-						continue
-					}
-				}
-				delta := u.CreatedAt.Sub(rows[i].CreatedAt)
-				if delta < 0 {
-					delta = -delta
-				}
-				if delta > 200*time.Millisecond {
-					continue
-				}
-				if delta < bestDelta {
-					bestDelta = delta
-					best = j
 				}
 			}
+			delta := u.CreatedAt.Sub(rows[i].CreatedAt)
+			if delta < 0 {
+				delta = -delta
+			}
+			if delta > 200*time.Millisecond {
+				continue
+			}
+			if delta < bestDelta {
+				bestDelta = delta
+				best = j
+			}
 		}
-		if best < 0 {
+		matched[i] = best
+		if best >= 0 {
+			used[best] = true
+		}
+	}
+	return matched
+}
+
+// enrichUsageRows 用用量明细补齐请求日志行的 token、费用与服务商：优先按 request_id 与日志行 ID
+// 精确关联（用量行 created_at 为请求开始时刻，不能再靠完成时间匹配）；历史行（request_id 为空）
+// 才回退到完成时间与耗时的近似匹配。
+func enrichUsageRows(ctx context.Context, store *model.Store, rows []requestLogRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, len(rows))
+	for i := range rows {
+		ids[i] = rows[i].ID
+	}
+	usages, err := store.ListUsageLogsByRequestIDs(ctx, ids)
+	if err != nil {
+		return err
+	}
+	byRequestID := make(map[string]*model.LLMUsageLog, len(usages))
+	for j := range usages {
+		if usages[j].RequestID != "" {
+			byRequestID[usages[j].RequestID] = &usages[j]
+		}
+	}
+	pendingIdx := make([]int, 0, len(rows))
+	pending := make([]requestLogRow, 0, len(rows))
+	for i := range rows {
+		if u, ok := byRequestID[rows[i].ID]; ok {
+			applyUsageLog(&rows[i], u)
 			continue
 		}
-		used[best] = true
-		u := &usages[best]
-		rows[i].PromptTokens = int64(u.PromptTokens)
-		rows[i].CompletionTokens = int64(u.CompletionTokens)
-		rows[i].PromptCacheReadTokens = int64(u.PromptCacheReadTokens)
-		rows[i].CostPlatformNanos = strconv.FormatInt(u.CostPlatformNanos, 10)
-		rows[i].Provider = u.Provider
+		pendingIdx = append(pendingIdx, i)
+		pending = append(pending, rows[i])
 	}
+	if len(pending) == 0 {
+		return nil
+	}
+	from, to := pending[0].CreatedAt, pending[0].CreatedAt
+	for i := 1; i < len(pending); i++ {
+		if pending[i].CreatedAt.Before(from) {
+			from = pending[i].CreatedAt
+		}
+		if pending[i].CreatedAt.After(to) {
+			to = pending[i].CreatedAt
+		}
+	}
+	legacy, err := store.ListUsageLogsInWindow(ctx, from.Add(-time.Second), to.Add(time.Second))
+	if err != nil {
+		return err
+	}
+	filtered := make([]model.LLMUsageLog, 0, len(legacy))
+	for j := range legacy {
+		if legacy[j].RequestID == "" {
+			filtered = append(filtered, legacy[j])
+		}
+	}
+	for k, u := range matchUsageLogsByTime(pending, filtered) {
+		if u >= 0 {
+			applyUsageLog(&rows[pendingIdx[k]], &filtered[u])
+		}
+	}
+	return nil
 }
 
 // handleRequestLogs 实现 `GET /admin/request-logs`：解析过滤参数 → 翻译 api_key_id → 查询 → 组装列表响应。
@@ -260,23 +314,9 @@ func handleRequestLogs(store *model.Store, logs requestlog.Reader) http.HandlerF
 			return
 		}
 		enrichRequestLogRows(rows, keys, users)
-		if len(rows) > 0 {
-			from := rows[0].CreatedAt
-			to := rows[0].CreatedAt
-			for _, row := range rows[1:] {
-				if row.CreatedAt.Before(from) {
-					from = row.CreatedAt
-				}
-				if row.CreatedAt.After(to) {
-					to = row.CreatedAt
-				}
-			}
-			usages, err := store.ListUsageLogsInWindow(r.Context(), from.Add(-time.Second), to.Add(time.Second))
-			if err != nil {
-				writeInternalError(w, err)
-				return
-			}
-			matchUsageLogs(rows, usages)
+		if err := enrichUsageRows(r.Context(), store, rows); err != nil {
+			writeInternalError(w, err)
+			return
 		}
 		// 分页回显取解析后已归一化的值（与 handleUsageLogs 一致），不依赖 Reader 是否填写 Page.Page/PageSize。
 		httpx.WriteJSON(w, http.StatusOK, requestLogListResponse{
@@ -288,8 +328,9 @@ func handleRequestLogs(store *model.Store, logs requestlog.Reader) http.HandlerF
 	}
 }
 
-// handleRequestLogDetail 实现 `GET /admin/request-logs/{id}`：返回完整 Entry（含正文与白名单头）。
-func handleRequestLogDetail(logs requestlog.Reader) http.HandlerFunc {
+// handleRequestLogDetail 实现 `GET /admin/request-logs/{id}`：返回完整 Entry（含正文与白名单头），
+// 与列表一样补齐 token、费用与服务商。
+func handleRequestLogDetail(store *model.Store, logs requestlog.Reader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if id == "" {
@@ -305,6 +346,13 @@ func handleRequestLogDetail(logs requestlog.Reader) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, toRequestLogDetail(e))
+		detail := toRequestLogDetail(e)
+		rows := []requestLogRow{detail.requestLogRow}
+		if err := enrichUsageRows(r.Context(), store, rows); err != nil {
+			writeInternalError(w, err)
+			return
+		}
+		detail.requestLogRow = rows[0]
+		httpx.WriteJSON(w, http.StatusOK, detail)
 	}
 }

@@ -46,11 +46,13 @@ export function UsageSection({
   buildPath,
   fallbackCurrency,
   toolbar,
+  tabs = TABS,
 }: {
   queryKey: readonly unknown[];
   buildPath: (tab: UsageTab, start: string, end: string) => string;
   fallbackCurrency: string;
   toolbar?: ReactNode;
+  tabs?: readonly UsageTab[];
 }): JSX.Element {
   const { t } = useI18n();
   const me = useMe();
@@ -66,7 +68,20 @@ export function UsageSection({
   const [draftEnd, setDraftEnd] = useState(appliedEnd);
   const [metric, setMetric] = useState<"cost" | "requests" | "tokens">("cost");
   const rawTab = searchParams.get("tab");
-  const tab: UsageTab = rawTab === "key" || rawTab === "date" ? rawTab : "model";
+  const tab: UsageTab = tabs.find((candidate) => candidate === rawTab) ?? tabs[0];
+
+  useEffect(() => {
+    // 隐藏标签不能留在 URL 里：非法 tab 写回首个可用标签，避免地址栏与选中的标签不一致。
+    if (rawTab === null || tabs.includes(rawTab as UsageTab)) return;
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.set("tab", tabs[0]);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [rawTab, setSearchParams, tabs]);
 
   useEffect(() => {
     setDraftStart(appliedStart);
@@ -315,7 +330,7 @@ export function UsageSection({
 
       <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
         <div className="mb-3 flex w-fit gap-1 rounded-xl border border-line bg-surface-muted/60 p-1" role="tablist">
-          {TABS.map((key) => (
+          {tabs.map((key) => (
             <button
               key={key}
               type="button"
