@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **160** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **164** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **160** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **164** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -61,7 +61,7 @@ flag, and tokens never enter argv, `ps` output, or logs.
 
 | Environment variable | Applies to | Purpose |
 |---|---|---|
-| `AIGATE_ADMIN_TOKEN` | `/admin/*` | Admin access token for the admin plane |
+| `AIGATE_ADMIN_TOKEN` | `/admin/*` | Admin access token for the admin plane; some read-only department-scoped endpoints also accept a `group_admin` token (`settings get`, `usage summary` with an in-scope `--group-id`) |
 | `AIGATE_ADMIN_TOKEN` | `/metrics` | Admin access token always required by the `aigatectl metrics` command (`PlaneAdmin`); the gateway endpoint itself becomes unauthenticated with `-metrics-public=true`, so `curl` / Prometheus scrapes need no token |
 | `AIGATE_USER_TOKEN` | `/api/user/*` | User-plane access token; falls back to `AIGATE_ADMIN_TOKEN` when unset |
 | (none) | `/healthz` | The health check needs no credentials |
@@ -90,7 +90,7 @@ aigatectl self notifications --help    # subgroup: list/read/read-all
 three tokens (e.g. `self usage summary`, `self keys list`, `self token get`,
 `self quota-requests list`, `self notifications list`).
 
-## 3. Command reference (160 commands)
+## 3. Command reference (164 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -259,13 +259,17 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 157 | `finops showback` | `GET /admin/finops/showback` → GET `/admin/finops/showback` | `aigatectl finops showback --scope group --period 2026-12 --format csv` |
 | 158 | `usage reconciliation` | `GET /admin/usage/reconciliation` → GET `/admin/usage/reconciliation` | `aigatectl usage reconciliation --start 2026-01-01 --end 2026-01-31` |
 | 159 | `usage outbox-retry` | `POST /admin/usage/outbox/retry` → POST `/admin/usage/outbox/retry` | `aigatectl usage outbox-retry --data '{"usage_ids":[]}'` |
-| 160 | `mcp import-openapi` | `POST /admin/mcp/servers/import-openapi` → POST `/admin/mcp/servers/import-openapi` | `aigatectl mcp import-openapi --data @manifest.json` |
+| 160 | `memory-binding list` | `GET /admin/memory/bindings` → GET `/admin/memory/bindings` | `aigatectl memory-binding list` |
+| 161 | `memory-binding create` | `POST /admin/memory/bindings` → POST `/admin/memory/bindings` | `aigatectl memory-binding create --data @payload.json` |
+| 162 | `memory-binding update` | `PUT /admin/memory/bindings/{id}` → PUT `/admin/memory/bindings/{id}` | `aigatectl memory-binding update --id 1 --data @payload.json` |
+| 163 | `memory-binding delete` | `DELETE /admin/memory/bindings/{id}` → DELETE `/admin/memory/bindings/{id}` | `aigatectl memory-binding delete --id 1` |
+| 164 | `mcp import-openapi` | `POST /admin/mcp/servers/import-openapi` → POST `/admin/mcp/servers/import-openapi` | `aigatectl mcp import-openapi --data @manifest.json` |
 
 `health`, `build-info` and `metrics` are single-token commands (`aigatectl health`,
 `aigatectl build-info`, `aigatectl metrics`); `health` and `build-info` need no credentials
 while `metrics` uses the admin token. Every other command uses two tokens `<resource>
 <command>` (three for `self` subgroups). The local commands `version` and `--help` are
-not counted among these 160 HTTP commands.
+not counted among these 164 HTTP commands.
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
 `request-logs get --id <id>` and `calendar delete --id <date>`, which are string path
@@ -327,7 +331,8 @@ Key points:
   users outside any group; both filters apply only to `group_admin` tokens.
 - `--include-descendants` (converted to `include_descendants`) appears only on `usage summary`;
   it augments `--group-id` to aggregate over that group's whole subtree (the group itself plus
-  all descendants) and is rejected by the gateway with 400 when given without `--group-id`.
+  all descendants) and is rejected by the gateway with 400 when given without `--group-id`
+  (admin token only; a `group_admin` token gets 403 because the scope check runs first).
 - `--page` / `--page-size` appear on `usage logs`, `usage turns`, `self usage logs`, `self notifications list`,
   `webhooks deliveries`, `request-logs list`, `audit-logs list` and `guardrail-runs list`.
 - `--status` appears on `self notifications list` (accepts `all` (default) or `unread`) and
@@ -475,5 +480,9 @@ aigatectl mcp import-openapi --data @manifest.json             # manifest file i
   `config` accepts optional `tools.disabled`, `mcp.disabled_servers` and `skills.disabled`
   lists next to `prompt`; they trim tool definitions, paired history calls/results and skill
   markup from the upstream context and never block or reject model calls.
+- `memory-binding create` / `memory-binding update` forward `--data` verbatim; the gateway
+  validates `api_key_id` (must exist and be un-deleted), the identity fields (no `|`, no
+  whitespace in the required fields, at most 128 bytes) and the one-active-binding-per-key
+  constraint, answering `400` or `409`.
 - 2xx response bodies are written to stdout verbatim (no parsing, reordering, or
   decoration); diagnostics for non-2xx go only to stderr.

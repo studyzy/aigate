@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 
 import type { QuotaUsageResponse, Settings, UserGroup } from "@/api/types";
 import { useMe } from "@/components/MeContext";
+import { isConsoleRole } from "@/components/sidebarNav";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/format";
@@ -42,7 +43,7 @@ export function EntitySummary({
 }) {
   const { t } = useI18n();
   const me = useMe();
-  const isAdmin = me?.role === "admin";
+  const canView = isConsoleRole(me?.role);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const queryClient = useQueryClient();
 
@@ -50,14 +51,14 @@ export function EntitySummary({
   const quotaOptions = {
     queryKey: ["summary-quota", entity.id] as const,
     queryFn: () => api<QuotaUsageResponse>("/api/user/quota?user_id=" + entity.id),
-    enabled: isAdmin,
+    enabled: canView,
   };
 
   const groupsQuery = useQuery({ queryKey: ["groups"], queryFn: () => api<{ user_groups: UserGroup[] }>("/admin/user-groups") });
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: () => api<Settings>("/admin/settings"),
-    enabled: isAdmin,
+    enabled: canView,
   });
 
   const quotaQuery = useQuery(quotaOptions);
@@ -91,7 +92,7 @@ export function EntitySummary({
         <span>{t("user.summary.created")}: {entity.createdAt ? formatDate(entity.createdAt) : "—"}</span>
       </div>
 
-      {isAdmin ? (
+      {canView ? (
         quotaQuery.isLoading ? (
           <Spinner label={t("common.loading")} />
         ) : quotaQuery.isError ? (
@@ -107,11 +108,9 @@ export function EntitySummary({
             onEdit={() => setQuotaOpen(true)}
           />
         )
-      ) : (
-        <p className="text-sm text-slate-500">{t("summary.adminOnly")}</p>
-      )}
+      ) : null}
 
-      {isAdmin ? (
+      {canView ? (
         <UsageSection
           queryKey={["summary-usage", entity.id]}
           buildPath={(tab, start, end) => usagePath(tab, entity.id, start, end)}
@@ -119,7 +118,7 @@ export function EntitySummary({
         />
       ) : null}
 
-      {quotaOpen && isAdmin ? (
+      {quotaOpen && canView ? (
         <QuotaDrawer
           entity={entity}
           inheritedRules={quotaSource.rules}

@@ -30,9 +30,11 @@ import (
 	"aigate/internal/accounting"
 	"aigate/internal/agentgw"
 	"aigate/internal/billing"
+	"aigate/internal/callback"
 	"aigate/internal/config"
 	"aigate/internal/guardrail"
 	"aigate/internal/mcp"
+	"aigate/internal/memory"
 	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/proxy"
@@ -649,5 +651,94 @@ func TestStartupMCPMalformedManifestKeepsGrants(t *testing.T) {
 				t.Fatalf("清单行启停状态 = %+v, want enabled=%v", row, tc.wantEnable)
 			}
 		})
+	}
+}
+
+// mainSinkProbe 记录 Fanout 转发到的事件。
+type mainSinkProbe struct {
+	events []callback.Event
+}
+
+func (p *mainSinkProbe) Submit(e callback.Event) { p.events = append(p.events, e) }
+
+// TestCombineCallbackSinks：空列表不挂中间件（nil）；单个 sink 直传；两个 sink 经 Fanout 都收到；
+// 用于覆盖 -callback=none / -memory=core extract=false 等装配组合。
+func TestCombineCallbackSinks(t *testing.T) {
+	if got := combineCallbackSinks(); got != nil {
+		t.Errorf("空列表应返回 nil，实得 %#v", got)
+	}
+	if got := combineCallbackSinks(nil, nil); got != nil {
+		t.Errorf("全 nil 列表应返回 nil，实得 %#v", got)
+	}
+
+	single := &mainSinkProbe{}
+	if got := combineCallbackSinks(nil, single); got != single {
+		t.Error("单个 sink 应直传（不做多余包装）")
+	}
+	got := combineCallbackSinks(single)
+	got.Submit(callback.Event{ID: "single"})
+	if len(single.events) != 1 || single.events[0].ID != "single" {
+		t.Errorf("单个 sink 事件 = %+v", single.events)
+	}
+
+	callbackProbe := &mainSinkProbe{}
+	memoryProbe := &mainSinkProbe{}
+	fanout := combineCallbackSinks(callbackProbe, memoryProbe)
+	fanout.Submit(callback.Event{ID: "both"})
+	if len(callbackProbe.events) != 1 || callbackProbe.events[0].ID != "both" {
+		t.Errorf("callback sink 事件 = %+v", callbackProbe.events)
+	}
+	if len(memoryProbe.events) != 1 || memoryProbe.events[0].ID != "both" {
+		t.Errorf("memory sink 事件 = %+v", memoryProbe.events)
+	}
+}
+
+// TestLoadMemoryConfig：-memory=none 不读取/解析记忆配置；core 模式拒绝空 endpoint 与非法配置，
+// 合法配置返回解析结果（含 extract=false）。
+func TestLoadMemoryConfig(t *testing.T) {
+	cfg, err := loadMemoryConfig(&config.Config{Memory: "none", MemoryConfig: "not-json", MemoryConfigFile: "/missing"})
+	if err != nil {
+		t.Fatalf("none 模式不应读取记忆配置：%v", err)
+	}
+	if cfg.Endpoint != "" || cfg.ServiceID != "" {
+		t.Errorf("none 模式应返回零值配置，实得 %+v", cfg)
+	}
+
+	if _, err := loadMemoryConfig(&config.Config{Memory: "core"}); err == nil ||
+		!strings.Contains(err.Error(), "memory endpoint is required") {
+		t.Fatalf("core 模式缺 endpoint 应拒绝启动，实得 %v", err)
+	}
+
+	if _, err := loadMemoryConfig(&config.Config{Memory: "core", MemoryConfig: `{"endpoint":"https://core.example.com","bogus":1}`}); err == nil {
+		t.Fatal("core 模式非法配置应拒绝启动")
+	}
+
+	cfg, err = loadMemoryConfig(&config.Config{
+		Memory:       "core",
+		MemoryConfig: `{"endpoint":"https://core.example.com","extract":false}`,
+	})
+	if err != nil {
+		t.Fatalf("loadMemoryConfig 合法配置错误：%v", err)
+	}
+	if cfg.Endpoint != "https://core.example.com" || cfg.ServiceID != "aigate" || cfg.Extract {
+		t.Errorf("解析结果不符合预期：%+v", cfg)
+	}
+}
+
+// TestExtractDisabledNoMemoryMiddleware：-memory=core 且 extract=false 时不构造 Memory 写侧
+// Dispatcher（内存中间件 sink 列表为空），与 callback=none 组合后不挂载 callback.Middleware。
+func TestExtractDisabledNoMemoryMiddleware(t *testing.T) {
+	if memoryWriteEnabled(&config.Config{Memory: "core"}, memory.Config{Extract: false}) {
+		t.Error("extract=false 不应启用 Memory 写侧")
+	}
+	if memoryWriteEnabled(&config.Config{Memory: "none"}, memory.Config{Extract: true}) {
+		t.Error("memory=none 不应启用 Memory 写侧")
+	}
+	if !memoryWriteEnabled(&config.Config{Memory: "core"}, memory.Config{Extract: true}) {
+		t.Error("memory=core 且 extract=true 应启用 Memory 写侧")
+	}
+	// callback=none 且无 Memory 写侧 sink：组合结果应为 nil（主流程据此不挂中间件）。
+	if sink := combineCallbackSinks(nil, nil); sink != nil {
+		t.Errorf("空 sink 列表应不挂中间件，实得 %#v", sink)
 	}
 }

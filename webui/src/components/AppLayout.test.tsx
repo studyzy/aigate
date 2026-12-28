@@ -66,21 +66,24 @@ function mockFetch(role = "admin", unreadCount = 0) {
 
 function renderLayout() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter
-        initialEntries={["/"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-      >
-        <Routes>
-          <Route element={<AppLayout />}>
-            <Route index element={<div>content</div>} />
-            <Route path="my/notifications" element={<div>notifications page</div>} />
-          </Route>
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter
+          initialEntries={["/"]}
+          future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+        >
+          <Routes>
+            <Route element={<AppLayout />}>
+              <Route index element={<div>content</div>} />
+              <Route path="my/notifications" element={<div>notifications page</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+    client,
+  };
 }
 
 describe("AppLayout", () => {
@@ -176,5 +179,18 @@ describe("AppLayout", () => {
 
     fireEvent.click(bell);
     expect(await screen.findByText("notifications page")).toBeTruthy();
+  });
+
+  it("clears cached queries on sign out", async () => {
+    setLang("en");
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch());
+
+    const { client } = renderLayout();
+    client.setQueryData(["key", 7], { name: "stale-admin-key" });
+
+    fireEvent.click(screen.getByRole("button", { name: translate("en", "nav.logout") }));
+
+    await waitFor(() => expect(client.getQueryData(["key", 7])).toBeUndefined());
   });
 });

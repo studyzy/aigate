@@ -30,6 +30,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aigate/internal/httpx"
 	"aigate/internal/piimask"
 )
 
@@ -75,8 +76,6 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 		if v := strings.TrimSpace(r.Header.Get(TraceIDHeader)); traceIDPattern.MatchString(v) {
 			traceID = v
 		}
-		sessionID := clip(strings.TrimSpace(r.Header.Get(SessionIDHeader)), 200)
-
 		// 读请求体前缀后拼回完整 body，超限的请求仍由数据面判为 413。
 		original := r.Body
 		prefix, err := io.ReadAll(io.LimitReader(original, MaxCapturedBodyBytes+1))
@@ -88,6 +87,9 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 		// 先保留完整 prefix，掩码之后再截断（与 requestlog 一致：先掩码后截断）。
 
 		meta := parseRequestMeta(prefix)
+		// 会话标识走完整优先级链（含 metadata.session_id / prompt_cache_key / Langfuse 兜底），
+		// 与记忆读写侧共用同一口径，保证 Langfuse session 与记忆会话对齐。
+		sessionID := httpx.SessionID(r.Header, meta.sessionID, meta.promptCacheKey, true)
 		c := &collector{}
 		// 日志掩码：护栏命中区间通过 ctx 里的 Recorder 汇集。本中间件在 requestlog 外层，
 		// 先装 Recorder，内层 requestlog 发现已有就复用同一个。
@@ -178,19 +180,24 @@ func shouldCapture(r *http.Request) bool {
 
 // requestMeta 是能从请求体直接解析出的元信息。
 type requestMeta struct {
-	model  string
-	stream bool
-	user   string
+	model          string
+	stream         bool
+	user           string
+	sessionID      string
+	promptCacheKey string
 }
 
-// parseRequestMeta 尽力解析 model / stream / user（OpenAI 的 user 或 Anthropic 的 metadata.user_id）。
+// parseRequestMeta 尽力解析 model / stream / user / metadata.session_id / prompt_cache_key
+// （user 取 OpenAI 的 user 或 Anthropic 的 metadata.user_id）。
 func parseRequestMeta(body []byte) requestMeta {
 	var v struct {
-		Model    string `json:"model"`
-		Stream   bool   `json:"stream"`
-		User     string `json:"user"`
-		Metadata struct {
-			UserID string `json:"user_id"`
+		Model          string `json:"model"`
+		Stream         bool   `json:"stream"`
+		User           string `json:"user"`
+		PromptCacheKey string `json:"prompt_cache_key"`
+		Metadata       struct {
+			UserID    string `json:"user_id"`
+			SessionID string `json:"session_id"`
 		} `json:"metadata"`
 	}
 	_ = json.Unmarshal(body, &v)
@@ -198,7 +205,13 @@ func parseRequestMeta(body []byte) requestMeta {
 	if user == "" {
 		user = strings.TrimSpace(v.Metadata.UserID)
 	}
-	return requestMeta{model: strings.TrimSpace(v.Model), stream: v.Stream, user: user}
+	return requestMeta{
+		model:          strings.TrimSpace(v.Model),
+		stream:         v.Stream,
+		user:           user,
+		sessionID:      strings.TrimSpace(v.Metadata.SessionID),
+		promptCacheKey: strings.TrimSpace(v.PromptCacheKey),
+	}
 }
 
 // endUser 决定 Langfuse 的 user_id：请求体用户优先，否则用网关用户 ID。

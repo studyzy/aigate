@@ -53,9 +53,10 @@ func (s *syncBuffer) String() string {
 }
 
 type gatewayProcess struct {
-	cmd     *exec.Cmd
-	baseURL string
-	out     *syncBuffer
+	cmd      *exec.Cmd
+	baseURL  string
+	out      *syncBuffer
+	stopOnce sync.Once
 }
 
 // freePort 申请一个空闲的环回端口后立刻释放，交给被测进程使用，避免端口写死。
@@ -139,25 +140,28 @@ func startGatewayAt(t *testing.T, bin, dsn string, port int, extra ...string) *g
 }
 
 // stop 向子进程发 SIGTERM 并等待退出；超时后强杀，避免残留进程占用随机端口。
+// 可重复调用：用例主动停止后再由 t.Cleanup 触发时只生效一次。
 func (g *gatewayProcess) stop() {
-	if g.cmd.Process == nil {
-		return
-	}
-	_ = g.cmd.Process.Signal(syscall.SIGTERM)
+	g.stopOnce.Do(func() {
+		if g.cmd.Process == nil {
+			return
+		}
+		_ = g.cmd.Process.Signal(syscall.SIGTERM)
 
-	done := make(chan error, 1)
-	go func() { done <- g.cmd.Wait() }()
+		done := make(chan error, 1)
+		go func() { done <- g.cmd.Wait() }()
 
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		_ = g.cmd.Process.Kill()
 		select {
 		case <-done:
-		case <-time.After(stopTimeout):
-			// Wait 迟迟不返回时不阻塞清理：进程已被 Kill，交给用例结束后统一兜底回收。
+		case <-time.After(10 * time.Second):
+			_ = g.cmd.Process.Kill()
+			select {
+			case <-done:
+			case <-time.After(stopTimeout):
+				// Wait 迟迟不返回时不阻塞清理：进程已被 Kill，交给用例结束后统一兜底回收。
+			}
 		}
-	}
+	})
 }
 
 // waitHealthy 轮询 GET /healthz 直到 200；超时则打印子进程输出并终止用例。

@@ -45,6 +45,8 @@ import (
 // guardrails 是护栏引擎；为 nil 时护栏读接口仍可用、测试面板按 503 明确拒绝。
 // agentCtx 是 Agent 上下文引擎；为 nil 时写操作照常落库、只是跳过 Reload。
 // agentUA 是 User-Agent 规则引擎；为 nil 时设置写操作照常落库、只是跳过 Reload。
+//
+// opts 是可选装配项，例如 WithMemoryBindingChanged 注入 Memory 身份绑定写操作后的刷新回调。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -55,7 +57,14 @@ func Register(
 	agw *agentgw.Gateway,
 	agentCtx *agentcontext.Engine,
 	agentUA *agentua.Engine,
+	opts ...RegisterOption,
 ) {
+	var cfg registerOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	m := http.NewServeMux()
 
 	// 上游模型（provider models）：供应商 + 单密钥 + 单上游模型。
@@ -117,7 +126,6 @@ func Register(
 	m.HandleFunc("GET /admin/user-groups/{id}/admins", handleListGroupAdmins(store))
 	m.HandleFunc("PUT /admin/user-groups/{id}/admins", handleReplaceGroupAdmins(store))
 
-	m.HandleFunc("GET /admin/usage/summary", handleUsageSummary(store))
 	m.HandleFunc("GET /admin/usage/dashboard", handleUsageDashboard(store))
 	m.HandleFunc("GET /admin/usage/group-tree", handleUsageGroupTree(store))
 	m.HandleFunc("GET /admin/usage/budgets", handleUsageBudgets(store))
@@ -133,14 +141,13 @@ func Register(
 	// 若不注册它，/admin/request-logs/ 会落到 404 而非约定的「空 id → 400」。
 	if logs != nil {
 		m.HandleFunc("GET /admin/request-logs", handleRequestLogs(store, logs))
-		m.HandleFunc("GET /admin/request-logs/{id}", handleRequestLogDetail(logs))
-		m.HandleFunc("GET /admin/request-logs/{$}", handleRequestLogDetail(logs))
+		m.HandleFunc("GET /admin/request-logs/{id}", handleRequestLogDetail(store, logs))
+		m.HandleFunc("GET /admin/request-logs/{$}", handleRequestLogDetail(store, logs))
 	}
 
 	m.HandleFunc("GET /admin/audit-logs", handleListAuditLogs(store))
 	m.HandleFunc("GET /admin/audit-logs/export", handleExportAuditLogs(store))
 
-	m.HandleFunc("GET /admin/settings", handleGetSettings(store))
 	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src, agentUA))
 	m.HandleFunc("POST /admin/settings/test-email", withoutAudit(handleTestEmail(store)))
 	m.HandleFunc("GET /admin/settings/agent-ua-samples", handleListAgentUASamples(store, agentUA))
@@ -203,6 +210,12 @@ func Register(
 	m.HandleFunc("PUT /admin/agent-context/policies/{id}", handleUpdateAgentContextPolicy(store, agentCtx))
 	m.HandleFunc("DELETE /admin/agent-context/policies/{id}", handleDeleteAgentContextPolicy(store, agentCtx))
 
+	// Memory 身份绑定管理面：写操作成功后由 handler 调用刷新回调（经 WithMemoryBindingChanged 注入）。
+	m.HandleFunc("GET /admin/memory/bindings", handleListMemoryBindings(store))
+	m.HandleFunc("POST /admin/memory/bindings", handleCreateMemoryBinding(store, cfg.onBindingChanged))
+	m.HandleFunc("PUT /admin/memory/bindings/{id}", handleUpdateMemoryBinding(store, cfg.onBindingChanged))
+	m.HandleFunc("DELETE /admin/memory/bindings/{id}", handleDeleteMemoryBinding(store, cfg.onBindingChanged))
+
 	// 部门作用域路由：admin 与 group_admin 均可进入，handler 按作用域过滤目标与字段。
 	registerScoped(mux, store, "GET /admin/users", handleListUsers(store))
 	registerScoped(mux, store, "PUT /admin/users/{id}", handleUpdateUser(store))
@@ -226,11 +239,31 @@ func Register(
 	registerScoped(mux, store, "GET /admin/quota-requests", handleListQuotaRequests(store))
 	registerScoped(mux, store, "POST /admin/quota-requests/{id}/approve", handleApproveQuotaRequest(store))
 	registerScoped(mux, store, "POST /admin/quota-requests/{id}/reject", handleRejectQuotaRequest(store))
+	// Summary 页的配额/用量展示：group_admin 也可读，但按部门作用域硬校验与裁剪字段。
+	// 精确 pattern 优先于外层 "/admin/" 通配；PUT /admin/settings 仍保持 admin-only。
+	registerScoped(mux, store, "GET /admin/usage/summary", handleUsageSummary(store))
+	registerScoped(mux, store, "GET /admin/settings", handleGetSettings(store))
 	// 项目管理员绑定仅系统管理员可用：挂在 admin mux 上（不经过 registerScoped）。
 	m.HandleFunc("GET /admin/projects/{id}/admins", handleListProjectAdmins(store))
 	m.HandleFunc("PUT /admin/projects/{id}/admins", handleReplaceProjectAdmins(store))
 
 	mux.Handle("/admin/", auth.RequireAdmin(store, withAudit(store, m)))
+}
+
+// RegisterOption 是 Register 的可选装配项。
+type RegisterOption func(*registerOptions)
+
+// registerOptions 收集 Register 的可选装配配置。
+type registerOptions struct {
+	onBindingChanged func()
+}
+
+// WithMemoryBindingChanged 注册 Memory 身份绑定写操作成功后的刷新回调
+// （生产传 BindingEngine.Reload；nil 表示不刷新）。
+func WithMemoryBindingChanged(fn func()) RegisterOption {
+	return func(o *registerOptions) {
+		o.onBindingChanged = fn
+	}
 }
 
 // registerScoped 注册受部门作用域约束的管理面路由：

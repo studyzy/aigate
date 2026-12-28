@@ -34,6 +34,7 @@ import (
 	"aigate/internal/guardrail"
 	"aigate/internal/guardrail/preset"
 	"aigate/internal/httpx"
+	"aigate/internal/memory"
 	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/provider"
@@ -152,6 +153,10 @@ type Handler struct {
 	// nil 表示未装配，行为等价 every_request（每次请求重新判定，不读写缓存）。
 	// 装配阶段由 SetRouteCache 设置，运行期只读（实现自身并发安全），故不需要加锁。
 	routeCache routecache.Cache
+
+	// memoryInjector 是 Memory 读侧注入器；nil 表示未启用，入口跳过注入。
+	// 装配阶段由 SetMemoryInjector 设置，运行期只读（实现自身并发安全），故不需要加锁。
+	memoryInjector *memory.Injector
 }
 
 // SetGuardrailEngine 装配护栏引擎。传入 nil 表示关闭护栏（所有护栏步骤跳过）。
@@ -177,6 +182,22 @@ func (h *Handler) SetAgentContextEngine(eng *agentcontext.Engine) {
 // SetAgentUAEngine 装配 User-Agent 规范化规则引擎；传入 nil 表示不解析，Agent 恒为空。
 func (h *Handler) SetAgentUAEngine(eng *agentua.Engine) {
 	h.agentUA = eng
+}
+
+// SetMemoryInjector 装配 Memory 读侧注入器；传入 nil 表示关闭注入。
+func (h *Handler) SetMemoryInjector(inj *memory.Injector) {
+	h.memoryInjector = inj
+}
+
+// applyMemoryInjection 从原始请求头与已解析 body 解析会话标识（与 callback 共用完整来源链），
+// 按入口路由执行读侧注入；未装配、未绑定、无内容或 Core 失败时返回 false 且不改写 body。
+func (h *Handler) applyMemoryInjection(r *http.Request, route string, body map[string]any, apiKeyID uint) bool {
+	if h.memoryInjector == nil {
+		return false
+	}
+	metadataSessionID, promptCacheKey := httpx.SessionIDFields(body)
+	sessionID := httpx.SessionID(r.Header, metadataSessionID, promptCacheKey, true)
+	return h.memoryInjector.Apply(route, body, apiKeyID, sessionID)
 }
 
 // SetMaxRequestBodyBytes 设置数据面请求体上限（字节）；n <= 0 时恢复默认 httpx.MaxBodyBytes。
@@ -367,6 +388,8 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusBadRequest, msgAgentContextEmptyRequest)
 		return
 	}
+	// Memory 读侧注入：Agent 上下文之后、prepareForward 之前；不注入则 body 保持原样。
+	h.applyMemoryInjection(r, string(agentcontext.RouteChat), reqBody, key.ID)
 
 	// 3. 模型解析 → max_tokens 强制 → body 重写（与 /v1/messages 共用）。
 	resolved, modifiedBody, ok := h.prepareForward(w, r, key, reqBody, KindChat, model.ModelTypeOpenAI)
@@ -1665,6 +1688,20 @@ func enforceMaxTokens(reqBody map[string]any, limit int) {
 		return
 	}
 	reqBody["max_tokens"] = float64(limit)
+}
+
+// enforceResponsesMaxTokens 是不依赖字段形态猜测的 Responses 协议专用上限收敛。
+//
+// 只操作 Responses 合法的 max_output_tokens，绝不对 Responses 请求注入 chat 专用的
+// max_tokens；非正数、null、字符串等非有效值按未提供处理，由密钥策略补 legal 上限。
+func enforceResponsesMaxTokens(reqBody map[string]any, limit int) {
+	if limit <= 0 || reqBody == nil {
+		return
+	}
+	if v, ok := reqBody["max_output_tokens"].(float64); ok && v > 0 && v <= float64(limit) {
+		return
+	}
+	reqBody["max_output_tokens"] = float64(limit)
 }
 
 // upstreamHeaders 合成一次转发要附带的额外上游头：

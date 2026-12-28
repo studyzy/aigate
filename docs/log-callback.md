@@ -38,8 +38,14 @@ the implementation name. See "Langfuse v4 (OTLP)".
 and sets it on `X-AIGate-Request-Id`. Unless a client trace id is supplied, the Langfuse trace
 id equals that request id, so it reconciles directly with the request-log row `id` (see
 [request-log.md](request-log.md)). Clients can use `X-Langfuse-Trace-Id` (must match
-`^[a-zA-Z0-9_-]{1,64}$`, otherwise ignored) and `X-Langfuse-Session-Id` (clipped to 200
-bytes) to correlate across systems or group turns into a session. **Risk:** once a client
+`^[a-zA-Z0-9_-]{1,64}$`, otherwise ignored) to correlate across systems. `session.id` /
+`sessionId` follows the shared gateway session-source chain (first non-empty candidate wins;
+candidates are trimmed and must be at most 128 bytes, and an over-long first non-empty candidate
+yields an empty session instead of falling through): `X-AIGate-Session-Id` → request-body
+`metadata.session_id` → `X-Conversation-ID` → `x-deepseek-harness-session-id` → `session-id` →
+`session_id` → `x-client-request-id` → `x-session-id` → request-body `prompt_cache_key` →
+`X-Langfuse-Session-Id` (last fallback). This keeps Langfuse sessions aligned with memory
+sessions. **Risk:** once a client
 sets a trace id, the trace id is **no longer equal** to the request id, and short or repeated
 ids merge several distinct requests into the same Langfuse trace. The gateway request id is
 always kept in event `metadata` as `request_id`; use that field to reconcile per request.
@@ -105,8 +111,9 @@ the implementation name, never the config.
    implementation name: `langfuse` → `/api/public/ingestion`, `langfuse_otel` →
    `/api/public/otel/v1/traces`. The target comes from operator config, not request input, and
    uses a separate `http.Client` bounded by `timeout` (it does not go through the SSRF dialer).
-3. Set `environment` to distinguish environments; clients pass `X-Langfuse-Session-Id` to
-   group turns into a session.
+3. Set `environment` to distinguish environments; clients pass any supported session identifier
+   from the chain above (`X-Langfuse-Session-Id` is the last fallback) to group turns into a
+   session.
 4. Credentials file example (mode 0600), here for a self-hosted instance:
 
 ```json
@@ -150,7 +157,7 @@ instead; see "Langfuse v4 (OTLP)".
 | `timestamp` | Request start (RFC3339Nano UTC) |
 | `input` / `output` | Request body / reconstructed response; `redacted-by-aigate` when `log_content=false` |
 | `userId` | Request-body `user`, or `metadata.user_id` for Anthropic; otherwise the gateway user ID |
-| `sessionId` | `X-Langfuse-Session-Id` (omitted when empty) |
+| `sessionId` | Shared session-source chain above (`X-Langfuse-Session-Id` is the last fallback; omitted when empty) |
 | `tags` | `["aigate"]` |
 | `environment` | Config value (omitted when empty) |
 | `metadata` | `request_id`, `api_key_id`, `user_id`, `group_id`, `path`, `status_code`, `billing_status_code`, `latency_ms`, `stream`, `attempts`, `truncated`, `model_requested`, `provider` (only ID fields, `billing_status_code`, and `model_requested` / `provider` are omitted on zero/empty values; `path`, `status_code`, `latency_ms`, `stream`, `attempts`, `truncated` are always reported) |
@@ -213,7 +220,7 @@ Main attribute names (OTLP `stringValue` / `intValue`):
 | `langfuse.observation.completion_start_time` | First response byte (RFC3339Nano UTC), only when present |
 | `langfuse.trace.name` / `langfuse.trace.tags` | `aigate-chat` / `aigate-messages` / `aigate-responses`; `["aigate"]` as a JSON string |
 | `langfuse.environment` | Config value (omitted when empty) |
-| `user.id` / `session.id` | Same as the legacy `userId` / `sessionId`: request-body `user` / Anthropic `metadata.user_id`, otherwise the gateway user ID; `X-Langfuse-Session-Id`; omitted when empty |
+| `user.id` / `session.id` | Same as the legacy `userId` / `sessionId`: request-body `user` / Anthropic `metadata.user_id`, otherwise the gateway user ID; session comes from the shared session-source chain above (`X-Langfuse-Session-Id` is the last fallback); omitted when empty |
 | `gen_ai.usage.input_tokens` / `gen_ai.usage.output_tokens` | With usage present, the same integer values as `langfuse.observation.usage_details` `input` / `output`; with no usage, none of these three usage attributes are sent |
 | `langfuse.observation.metadata` | JSON string of the same fields and omission rules as the `metadata` row above (including the gateway `request_id`) |
 
@@ -222,8 +229,8 @@ request id (itself 32 hex); when a client-supplied `X-Langfuse-Trace-Id` is not 
 the all-zero 32-hex id, it is **derived with sha256** (hex of the first 16 bytes), so the
 `traceId` equals neither the client-supplied value nor the gateway request id. The gateway
 `request_id` is always kept in
-`langfuse.observation.metadata`; use that field to reconcile per request. `session.id` still
-comes from `X-Langfuse-Session-Id`.
+`langfuse.observation.metadata`; use that field to reconcile per request. `session.id` uses the
+shared session-source chain above (`X-Langfuse-Session-Id` is the last fallback).
 
 Credentials file and startup example (placeholder values, mode 0600), in the same style as the
 snippets above:
@@ -264,10 +271,10 @@ aigate -callback=langfuse_otel -callback-config-file=/etc/aigate/callback.json
   reversible token is sent. PII that no guardrail rule matched is still sent raw when
   `log_content=true`; with `log_content=false` all content is replaced by `redacted-by-aigate`.
 - **Redaction has a named boundary**: with `log_content=false`, `user.id` (request-body `user` /
-  Anthropic `metadata.user_id`), `session.id` (`X-Langfuse-Session-Id` header) and the `stop` /
+  Anthropic `metadata.user_id`), `session.id` (shared session-source chain) and the `stop` /
   `stop_sequences` entries of `model.parameters` (`langfuse.observation.model.parameters`) are
-  still reported verbatim; all are client-controlled, and `user.id` / `session.id` are each
-  capped at 200 bytes.
+  still reported verbatim; all are client-controlled, `user.id` is capped at 200 bytes, and a
+  `session.id` candidate longer than 128 bytes is dropped (empty).
 - **Half-streamed failures are ERROR too**: a request whose client-visible status is 200 but
   whose accounting point is 4xx/5xx (upstream breaks after partial SSE output) is also marked
   `ERROR`; `metadata.billing_status_code` records the accounting status while

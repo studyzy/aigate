@@ -279,14 +279,19 @@ describe("GroupSummaryPage", () => {
     expect(quotaCalls()).toHaveLength(0);
   });
 
-  it("skips admin-only usage and settings queries for group admins", async () => {
+  it("loads settings and usage for group admins while keeping the group quota card", async () => {
     renderPage("/groups/7", "group_admin");
 
     expect(await screen.findByRole("heading", { name: "team-a" })).toBeTruthy();
-    expect(await screen.findByText("Usage statistics are visible to admins only.")).toBeTruthy();
-    const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));
-    expect(paths).not.toContain("/admin/settings");
-    expect(paths.some((path) => path.startsWith("/admin/usage/summary"))).toBe(false);
+    expect(screen.getByRole("heading", { name: "Spend and usage" })).toBeTruthy();
+    await waitFor(() => {
+      const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));
+      expect(paths).toContain("/admin/settings");
+      expect(usageCalls().length).toBeGreaterThan(0);
+      expect(usageCalls().every((url) => url.searchParams.get("group_id") === "7")).toBe(true);
+    });
+    expect(screen.queryByText("Usage statistics are visible to admins only.")).toBeNull();
+    expect(await screen.findByText("10 / 100")).toBeTruthy();
     expect(quotaCalls().length).toBeGreaterThan(0);
   });
 });

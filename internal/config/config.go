@@ -96,6 +96,9 @@ type Config struct {
 	Callback                     string        // 日志回调实现名（-callback / AIGATE_CALLBACK，默认 "none"）
 	CallbackConfig               string        // 日志回调插件内联配置（-callback-config / AIGATE_CALLBACK_CONFIG，JSON 对象）
 	CallbackConfigFile           string        // 日志回调插件配置文件路径（-callback-config-file / AIGATE_CALLBACK_CONFIG_FILE）
+	Memory                       string        // 记忆集成模式（-memory / AIGATE_MEMORY，默认 "none"；可选 none | core）
+	MemoryConfig                 string        // 记忆 Core 内联配置（-memory-config / AIGATE_MEMORY_CONFIG，JSON 对象）
+	MemoryConfigFile             string        // 记忆 Core 配置文件路径（-memory-config-file / AIGATE_MEMORY_CONFIG_FILE）
 	RedisURL                     string        // Redis 连接串（-redis-url / AIGATE_REDIS_URL）；空 = 进程内限流与单实例路由指标
 	MetricsPublic                bool          // /metrics 是否免鉴权（-metrics-public / AIGATE_METRICS_PUBLIC，默认 false）
 	AlertConfig                  string        // 告警规则内联配置（-alert-config / AIGATE_ALERT_CONFIG，JSON 对象）
@@ -319,6 +322,9 @@ func Load(args []string) (*Config, error) {
 	fs.StringVar(&cfg.Callback, "callback", envOr("AIGATE_CALLBACK", "none"), "log callback implementation name")
 	fs.StringVar(&cfg.CallbackConfig, "callback-config", envOr("AIGATE_CALLBACK_CONFIG", ""), "inline log callback plugin config (JSON object)")
 	fs.StringVar(&cfg.CallbackConfigFile, "callback-config-file", envOr("AIGATE_CALLBACK_CONFIG_FILE", ""), "path to log callback plugin config file (JSON object)")
+	fs.StringVar(&cfg.Memory, "memory", envOr("AIGATE_MEMORY", "none"), "memory integration mode: none | core")
+	fs.StringVar(&cfg.MemoryConfig, "memory-config", envOr("AIGATE_MEMORY_CONFIG", ""), "inline memory core config (JSON object)")
+	fs.StringVar(&cfg.MemoryConfigFile, "memory-config-file", envOr("AIGATE_MEMORY_CONFIG_FILE", ""), "path to memory core config file (JSON object)")
 	fs.StringVar(&cfg.RedisURL, "redis-url", envOr("AIGATE_REDIS_URL", ""), "Redis URL for shared rate limiting and routing runtime state (empty = in-process)")
 	fs.BoolVar(&cfg.MetricsPublic, "metrics-public", metricsPublicDefault, "expose /metrics without admin authentication (default false)")
 	fs.StringVar(&cfg.AlertConfig, "alert-config", envOr("AIGATE_ALERT_CONFIG", ""), "inline alert rules config (JSON object)")
@@ -457,6 +463,22 @@ func (c *Config) validate() error {
 	}
 	if c.CallbackConfigFile != "" && strings.TrimSpace(c.CallbackConfigFile) == "" {
 		return fmt.Errorf("callback-config-file must be a non-empty path")
+	}
+	// 记忆集成三项配置：与请求日志/日志回调同口径，非法值启动期拒绝，禁止静默归一；
+	// -memory 只接受 none | core，其余（含空串）直接拒绝。
+	if c.Memory == "" {
+		return fmt.Errorf("memory must not be empty")
+	}
+	switch c.Memory {
+	case "none", "core":
+	default:
+		return fmt.Errorf("unsupported memory mode %q (want none or core)", c.Memory)
+	}
+	if c.MemoryConfig != "" && !isJSONObject(c.MemoryConfig) {
+		return fmt.Errorf("memory-config must be a valid JSON object")
+	}
+	if c.MemoryConfigFile != "" && strings.TrimSpace(c.MemoryConfigFile) == "" {
+		return fmt.Errorf("memory-config-file must be a non-empty path")
 	}
 	// 告警内联配置与文件路径：与请求日志/日志回调同口径，非法值启动期拒绝，禁止静默归一；
 	// -metrics-public 是布尔 flag，非法取值由 flag/envBool 解析阶段拒绝。

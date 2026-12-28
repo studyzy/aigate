@@ -2,8 +2,9 @@
 
 `test/e2e/` is an end-to-end smoke suite independent from the unit tests: it drives the **real gateway
 binary** and the **real `aigatectl` CLI binary** as black boxes, starts in-process mock upstreams
-(OpenAI/Anthropic chat, Responses, images, rerank, decision protocols and MCP servers), and connects
-directly to the database (MySQL or SQLite) to assert that usage is persisted. It **does not import
+(OpenAI/Anthropic chat, Responses, images, rerank, decision protocols, an MCP server and the
+MemoryCore `/v3` contract), and connects directly to the database (MySQL or SQLite) to assert that
+usage is persisted. It **does not import
 the `internal` package**.
 
 ## Entry points (read this before editing a test)
@@ -31,6 +32,7 @@ error; see `cliExitOK` … `cliExitTransport` in `helpers_test.go`.
 | `admin_test.go` | `TestE2E_Admin_*` — provider models, auto-created service models, credentials, import, key TTL, quotas |
 | `user_test.go` | `TestE2E_User_*` — self-service keys, credential-backed upstream auth |
 | `dataplane_test.go` | `TestE2E_DataPlane_*` and `TestE2E_M5_ResponsesAPI` — forwarding, streaming, Anthropic ingress, image generation, Responses API |
+| `memory_test.go` | `TestE2E_MemoryCoreIntegration` — mock MemoryCore 5 endpoints, `-memory=none` default, `-memory=core` injection and L0/Skill write-back, tool_calls exclusion, Core-down fail-open |
 | `rerank_test.go` | `TestE2E_DataPlane_Rerank` — `/v1/rerank` with a `cohere-rerank` upstream |
 | `decision_test.go` | `TestE2E_DecisionModels_BothIngests` — decision-model ingress and cross-protocol translation |
 | `guardrail_test.go` | `TestE2E_GuardrailKeywordBlockThenLog` — keyword guardrail block/log and run persistence |
@@ -152,6 +154,7 @@ process against the shared test database, and admin/user writes go through the r
 | `TestE2E_User_SelfServiceKeys` | `user_test.go` | Self-service keys (creation, scope narrowing, per-user limit, row isolation), credential-backed upstream auth | `sk-ag-` token shape; unbound downstream names rejected; upstream auth comes only from the credential |
 | `TestE2E_DataPlane_AnthropicIngress`, `TestE2E_DataPlane_ImageGeneration`, `TestE2E_DataPlane_Rerank`, `TestE2E_M5_ResponsesAPI` | `dataplane_test.go`, `rerank_test.go` | `/v1/messages` conversion and native passthrough, `/v1/images/generations` pass-through, `/v1/rerank`, Responses API stateful/background/lifecycle flows | Stream and non-stream event sequences; `cache_control` preserved; original request fields preserved on rerank; the image upstream body is returned verbatim; Responses output, `store`/`previous_response_id`/`background`/lifecycle and cross-user 404; persisted usage |
 | `TestE2E_DecisionModels_BothIngests`, `TestE2E_GuardrailKeywordBlockThenLog` | `decision_test.go`, `guardrail_test.go` | Decision-model ingress across both protocols; keyword guardrail block then log mode | Four ingress/upstream combinations; rejected streaming/chat-only fields; `input_only` usage; guardrail block returns 400 with the error body/header, then log mode returns 200 and persists a run |
+| `TestE2E_MemoryCoreIntegration` | `memory_test.go` | MemoryCore integration across `-memory=none` and `-memory=core` | Default mode makes no Core calls and leaves the prompt unchanged; Core mode injects `<aigate_memory_context>` and writes `/v3/conversation/add` plus `/v3/skill/conversation/add` (with `space_id`, credential header and binding identity); `tool_calls` intermediate turns write nothing; requests still return 200 when Core is down |
 | `TestE2E_MCPGateway` | `mcp_test.go` | MCP tool authorization, JSON-RPC errors and call audit | SDK client talks to `/mcp`; unauthorized tools rejected; audit rows land asynchronously |
 | `TestE2E_Metrics`, `TestE2E_MetricsPublic` | `metrics_test.go` | `/metrics` authentication and metric families | Default requires the admin token; `-metrics-public=true` allows anonymous scrapes; nine `aigate_` metric names and help lines are exposed |
 | `TestE2E_Webhook_Delivery` | `webhook_test.go` | Subscription CRUD, signed delivery, event coverage, delivery records | The HMAC signature verifies; `request.completed` / `quota.exceeded` / `key.disabled` / `key.expired` are delivered; `key.expired` fires once per validity window; `GET .../deliveries` paginates |

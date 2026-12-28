@@ -1,8 +1,8 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（49 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（50 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
-> 软删除：16 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；其中带唯一键的表多数把 `deleted_at` 纳入唯一键，使软删后可同名重建（`user_groups`、`credentials`、`webhooks` 没有唯一键）。`users.active_username_key` 与 `ai_model.active_name_key` 为生成列唯一键，仅活跃普通用户（用户名非空）/ 活跃 down 行分别取小写用户名 / 归一化模型名，其余行为 `NULL`，同样不阻塞软删后重建。
+> 软删除：17 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；其中带唯一键的表多数把 `deleted_at` 纳入唯一键，使软删后可同名重建（`user_groups`、`credentials`、`webhooks` 没有唯一键）。`users.active_username_key` 与 `ai_model.active_name_key` 为生成列唯一键，仅活跃普通用户（用户名非空）/ 活跃 down 行分别取小写用户名 / 归一化模型名，其余行为 `NULL`，同样不阻塞软删后重建。
 
 ## 用户与密钥
 
@@ -23,6 +23,7 @@ erDiagram
     api_keys ||--o{ api_key_mcp_servers : "授权MCP服务器"
     api_keys ||--o{ api_key_agents : "授权Agent"
     api_keys ||--o{ api_key_model_rate_limits : "模型级限流"
+    api_keys ||--o| memory_bindings : "Memory身份绑定"
 
     user_groups {
         bigint id "主键"
@@ -158,6 +159,19 @@ erDiagram
         bigint model_id "下游服务模型ID"
         int rpm_limit "每分钟请求数限制"
         int tpm_limit "每分钟Token数限制"
+        datetime deleted_at "软删除时间(哨兵=未删除)"
+        datetime created_at "创建时间"
+        datetime updated_at "更新时间"
+    }
+
+    memory_bindings {
+        bigint id "主键"
+        bigint api_key_id "密钥ID(活动绑定唯一)"
+        varchar memory_user_id "Core user_id"
+        varchar team_id "Core team_id"
+        varchar agent_id "Core agent_id"
+        varchar task_id "Core task_id(可空)"
+        boolean enabled "是否启用(false=不注入不回流)"
         datetime deleted_at "软删除时间(哨兵=未删除)"
         datetime created_at "创建时间"
         datetime updated_at "更新时间"

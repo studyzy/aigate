@@ -87,3 +87,37 @@ func (s *Store) ReplaceGroupAdmins(ctx context.Context, groupID uint, userIDs []
 		return nil
 	})
 }
+
+// GroupAdminCanAccess 判断部门管理员 actor 是否可查看 groupID 分组内的资源（只读视图用）。
+// 判定采用「向上祖先链」：取目标分组由根到自身的活跃祖先链（含自身），只要链上任一分组
+// 是 actor 的绑定分组即放行；在正常组树上这与 admin 包 adminScope 的「向下子树」
+// （展开绑定分组及其全部后代分组后做集合匹配）等价，即绑定组及其所有后代组都在作用域内。
+// ChainFromRoot 已处理软删除、父节点断点与环，链为空或不含绑定分组即拒绝；软删除中间节点
+// 下方的活跃后代在 adminScope 中仍可能出现，本判定对它更严格（fail-closed，不放宽权限）。
+// actor 为 nil、非 RoleGroupAdmin 或 groupID==0 时不授予访问权。
+func (s *Store) GroupAdminCanAccess(ctx context.Context, actor *User, groupID uint) (bool, error) {
+	if actor == nil || actor.Role != RoleGroupAdmin || groupID == 0 {
+		return false, nil
+	}
+	ids, err := s.ListAdminGroupIDs(ctx, actor.ID)
+	if err != nil {
+		return false, fmt.Errorf("list admin group ids: %w", err)
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	bound := make(map[uint]struct{}, len(ids))
+	for _, id := range ids {
+		bound[id] = struct{}{}
+	}
+	tree, err := s.LoadGroupTree(ctx)
+	if err != nil {
+		return false, fmt.Errorf("load group tree: %w", err)
+	}
+	for _, g := range tree.ChainFromRoot(groupID) {
+		if _, ok := bound[g.ID]; ok {
+			return true, nil
+		}
+	}
+	return false, nil
+}
