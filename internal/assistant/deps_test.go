@@ -140,6 +140,7 @@ func TestImportWhitelist(t *testing.T) {
 		modulePrefix + "session":                          true,
 		modulePrefix + "session/noop":                     true,
 		modulePrefix + "plugin/guardrail/approval/review": true,
+		modulePrefix + "plugin":                           true,
 		modulePrefix + "log":                              true,
 	}
 	// testOnlyImports 仅允许出现在测试文件；生产代码导入 session/inmemory 仍会被上界拒绝。

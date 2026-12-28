@@ -135,6 +135,12 @@ type GrantChecker interface {
 	Finish(ctx context.Context, approvalID string, executed bool, httpStatus int)
 }
 
+// ApprovedInvocationProvider 是可选接口：审批服务在授权消费（claim）成功后为执行器提供
+// 合并了管理员秘密字段的执行调用（仅用于出站 HTTP 请求；审计仍使用原模型调用）。
+type ApprovedInvocationProvider interface {
+	ExecutionInvocation(ctx context.Context, approvalID string) (*Invocation, error)
+}
+
 // ExecDeps 是执行器依赖；Store、Events、Approvals 可为 nil（单元测试/只读路径）。
 // Catalog 是执行器的权威目录：Execute 用它校验 Invocation、决定授权/文件输出分类；
 // Catalog 为 nil 时执行器拒绝所有调用（"executor is not configured"）。
@@ -265,6 +271,19 @@ func (e *Executor) Execute(ctx context.Context, inv *Invocation) ExecResult {
 			e.approvals.Finish(ctx, approvalID, false, 0)
 		}
 	}
+	execInv := inv
+	if approvalID != "" {
+		if provider, ok := e.approvals.(ApprovedInvocationProvider); ok {
+			merged, err := provider.ExecutionInvocation(ctx, approvalID)
+			if err != nil || !validApprovedInvocation(inv, merged) {
+				// 合并调用不合法：不得发起任何 HTTP，收尾为未执行并记脱敏错误。
+				finishFailed()
+				res := ExecResult{Body: toolErrorBody(errInvalidOperationResult)}
+				return e.finalizeAudit(ctx, inv, info, approvalID, 0, execOutcomeError, started, res)
+			}
+			execInv = merged
+		}
+	}
 	if fileOutput {
 		// 目录中文件输出均为只读；若极端情况下消费了授权，视为未执行 HTTP。
 		finishFailed()
@@ -279,7 +298,7 @@ func (e *Executor) Execute(ctx context.Context, inv *Invocation) ExecResult {
 	// 内层请求使用可取消 context：响应超限时由限长 ResponseWriter 取消，供 handler 停止。
 	baseCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	req, err := inv.Req.HTTPRequest(baseCtx)
+	req, err := execInv.Req.HTTPRequest(baseCtx)
 	if err != nil {
 		finishFailed()
 		res := ExecResult{Body: toolErrorBody(errInvalidOperationResult)}
@@ -303,6 +322,25 @@ func (e *Executor) Execute(ctx context.Context, inv *Invocation) ExecResult {
 // hasValidRunInfo 判断 RunInfo 是否存在且具备有效管理员与服务运行标识。
 func hasValidRunInfo(hasInfo bool, info RunInfo) bool {
 	return hasInfo && info.AdminID != 0 && info.RunID != ""
+}
+
+// validApprovedInvocation 校验审批服务返回的合并执行调用：必须与原模型调用同一操作、同一方法、
+// 同一已解析路径（仍在目录模板内）且 args_sha256 一致；秘密字段合并只允许改变 query/body/header。
+func validApprovedInvocation(original, merged *Invocation) bool {
+	if original == nil || merged == nil {
+		return false
+	}
+	if merged.Op.ID != original.Op.ID || merged.ArgsSHA256 == "" || merged.ArgsSHA256 != original.ArgsSHA256 {
+		return false
+	}
+	if !strings.EqualFold(merged.Req.Method, original.Req.Method) ||
+		!strings.EqualFold(merged.Req.Method, original.Op.Method) {
+		return false
+	}
+	if merged.Req.Path != original.Req.Path || !matchCatalogPathTemplate(original.Op.Path, merged.Req.Path) {
+		return false
+	}
+	return true
 }
 
 // RecordRejection 记录被审批闸门拒绝/超时/取消等未执行调用的台账（Task 10 使用）。
