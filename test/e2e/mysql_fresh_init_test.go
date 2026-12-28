@@ -105,6 +105,12 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"quota_reservations":        true,
 			"quota_reservation_items":   true,
 			"usage_outbox":              true,
+			"assistant_config":          true,
+			"assistant_sessions":        true,
+			"assistant_runs":            true,
+			"assistant_session_events":  true,
+			"assistant_run_events":      true,
+			"assistant_approvals":       true,
 		}
 		rows, err := freshDBHandle.Query("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
 		if err != nil {
@@ -205,6 +211,8 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"user_group_admins",
 			"user_project_admins", "notifications",
 			"quota_buckets", "quota_reservations", "quota_reservation_items", "usage_outbox",
+			"assistant_config", "assistant_sessions", "assistant_runs",
+			"assistant_session_events", "assistant_run_events", "assistant_approvals",
 		} {
 			rows, err := freshDBHandle.Query("SELECT * FROM `" + table + "` LIMIT 0")
 			if err != nil {

@@ -1,8 +1,8 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（49 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（55 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
-> 软删除：16 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；其中带唯一键的表多数把 `deleted_at` 纳入唯一键，使软删后可同名重建（`user_groups`、`credentials`、`webhooks` 没有唯一键）。`users.active_username_key` 与 `ai_model.active_name_key` 为生成列唯一键，仅活跃普通用户（用户名非空）/ 活跃 down 行分别取小写用户名 / 归一化模型名，其余行为 `NULL`，同样不阻塞软删后重建。
+> 软删除：17 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；其中带唯一键的表多数把 `deleted_at` 纳入唯一键，使软删后可同名重建（`user_groups`、`credentials`、`webhooks` 没有唯一键）。`users.active_username_key` 与 `ai_model.active_name_key` 为生成列唯一键，仅活跃普通用户（用户名非空）/ 活跃 down 行分别取小写用户名 / 归一化模型名，其余行为 `NULL`，同样不阻塞软删后重建。
 
 ## 用户与密钥
 
@@ -734,6 +734,102 @@ erDiagram
         datetime resolved_at "恢复时间"
         text trigger_payload "触发载荷(JSON)"
         datetime updated_at "更新时间"
+    }
+```
+
+## 管理助手
+
+```mermaid
+erDiagram
+    users ||--o{ assistant_sessions : "助手会话归属"
+    users ||--o{ assistant_runs : "助手运行归属"
+    users ||--o{ assistant_approvals : "工具审批归属"
+    ai_model ||--o{ assistant_config : "助手模型/审查模型"
+    assistant_sessions ||--o{ assistant_runs : "会话运行"
+    assistant_sessions ||--o{ assistant_session_events : "会话事件"
+    assistant_sessions ||--o{ assistant_approvals : "会话审批"
+    assistant_runs ||--o{ assistant_run_events : "运行事件(SSE回放)"
+    assistant_runs ||--o{ assistant_approvals : "运行审批"
+
+    assistant_config {
+        bigint id "主键(单行 id=1，无软删除)"
+        boolean enabled "是否启用"
+        bigint service_model_id "助手服务模型ID"
+        bigint reviewer_service_model_id "审查服务模型ID(0=同助手模型)"
+        int risk_threshold "风险阈值(默认80)"
+        int approval_timeout_seconds "审批超时秒数(默认600)"
+        bigint internal_key_id "内部专用密钥ID"
+        mediumtext internal_key_enc "内部专用密钥密文(只写)"
+        bigint updated_by "最后更新管理员ID"
+        int version "乐观锁版本号"
+        datetime created_at "创建时间"
+        datetime updated_at "更新时间"
+    }
+
+    assistant_sessions {
+        varchar id "主键(随机ID)"
+        bigint admin_user_id "归属管理员ID"
+        varchar title "标题(脱敏截断)"
+        varchar mode "模式(manual/auto_review/full_auto)"
+        mediumtext state "会话状态(脱敏JSON)"
+        varchar active_run_id "活跃运行ID(空串=无)"
+        datetime created_at "创建时间"
+        datetime updated_at "更新时间"
+        datetime deleted_at "软删除时间(哨兵=未删除)"
+    }
+
+    assistant_runs {
+        varchar id "主键(随机ID)"
+        varchar session_id "会话ID"
+        bigint admin_user_id "归属管理员ID"
+        varchar mode_snapshot "运行开始时的模式快照"
+        varchar request_id "框架requestID"
+        varchar status "状态(running/waiting_approval/completed/failed/cancelled/aborted)"
+        varchar instance_id "持有实例标识"
+        datetime lease_until "租约到期时间(过期视为死运行)"
+        boolean cancel_requested "是否已请求取消"
+        varchar error_code "错误码"
+        varchar error_message "错误信息(脱敏短文本)"
+        datetime started_at "开始时间"
+        datetime ended_at "结束时间"
+    }
+
+    assistant_session_events {
+        bigint id "主键"
+        varchar session_id "会话ID"
+        mediumtext event "完整有效事件(脱敏JSON)"
+        datetime created_at "创建时间"
+    }
+
+    assistant_run_events {
+        bigint id "主键"
+        varchar run_id "运行ID"
+        bigint seq "运行内事件序号(run_id+seq唯一)"
+        mediumtext payload "UI事件载荷(脱敏JSON，一次性明文不入表)"
+        datetime created_at "创建时间"
+    }
+
+    assistant_approvals {
+        varchar id "主键(随机ID)"
+        varchar session_id "会话ID"
+        varchar run_id "运行ID"
+        bigint admin_user_id "归属管理员ID"
+        varchar tool_call_id "工具调用ID"
+        varchar tool_name "工具名称"
+        varchar operation "操作(方法+模板路径)"
+        char args_sha256 "审批参数SHA-256"
+        longtext arguments_enc "待执行参数密文(终态立即清空)"
+        varchar mode_snapshot "模式快照"
+        varchar status "状态(pending/approved/denied/expired/cancelled/executing/executed/failed/aborted)"
+        int risk_score "风险分"
+        varchar risk_level "风险等级"
+        varchar reason "原因(脱敏且≤512字符)"
+        varchar decided_by "决定者(admin:<id>/auto_review/full_auto/system)"
+        int http_status "执行结果状态码"
+        datetime created_at "创建时间"
+        datetime decided_at "决定时间"
+        datetime executed_at "执行时间"
+        datetime expires_at "过期时间"
     }
 ```
 

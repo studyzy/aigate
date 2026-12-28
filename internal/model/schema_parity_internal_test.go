@@ -288,6 +288,9 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"finops_alert_states": {
 		"uk_finops_alert_states_alert_key": {"alert_key": true},
 	},
+	"assistant_run_events": {
+		"uk_assistant_run_events_run_id_seq": {"run_id": true, "seq": true},
+	},
 	"user_group_admins": {
 		"uk_user_group_admins": {"user_id": true, "group_id": true},
 	},
