@@ -34,10 +34,26 @@ type usageLogRow = queryparams.UsageLogRow
 // handleUsageSummary 聚合查询：按 group_by（date 默认 | model | key | user | group）细分。
 func handleUsageSummary(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		f, err := queryparams.ParseUsageFilter(r, 0)
 		if err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if !scope.all {
+			// 受限角色必须显式指定作用域内分组：不带 group_id 的全局聚合等价于总览页，仅 admin 可见。
+			if f.GroupID == 0 || !scope.allowsGroup(f.GroupID) {
+				httpx.WriteError(w, http.StatusForbidden, "group must be within your scope")
+				return
+			}
+			// 按他人用户/密钥过滤可绕过分组作用域，直接拒绝。
+			if f.UserID != 0 || f.APIKeyID != 0 {
+				httpx.WriteError(w, http.StatusForbidden, "insufficient permission")
+				return
+			}
 		}
 		groupBy := strings.TrimSpace(r.URL.Query().Get("group_by"))
 		if groupBy == "" {
@@ -45,6 +61,12 @@ func handleUsageSummary(store *model.Store) http.HandlerFunc {
 		}
 		if !queryparams.ValidGroupBy(groupBy) {
 			httpx.WriteError(w, http.StatusBadRequest, "group_by must be one of date, model, key, user, group")
+			return
+		}
+		if !scope.all && (groupBy == "user" || groupBy == "group") {
+			// 按用户/分组维度拆分会枚举实体 ID 与用量，超出分组 Summary 页所需的
+			// 按日/按模型/按密钥口径；受限角色一律拒绝，避免绕过实体级作用域。
+			httpx.WriteError(w, http.StatusForbidden, "insufficient permission")
 			return
 		}
 		// include_descendants=true 时按分组子树过滤；缺省/空/false 保持单组等值语义。
@@ -67,7 +89,20 @@ func handleUsageSummary(store *model.Store) http.HandlerFunc {
 				writeInternalError(w, err)
 				return
 			}
-			if ids := tree.SubtreeIDs(f.GroupID); len(ids) > 0 {
+			ids := tree.SubtreeIDs(f.GroupID)
+			if !scope.all {
+				// 子树含已软删除后代（脏数据）；按作用域逐个过滤，防止越界用量混入。
+				scoped := make([]uint, 0, len(ids))
+				for _, id := range ids {
+					if scope.allowsGroup(id) {
+						scoped = append(scoped, id)
+					}
+				}
+				// 过滤后为空（目标分组已不在树中等异常情形）时保持 f.GroupID 单组语义，
+				// 与 include_descendants=false 一致，绝不退化成全表查询。
+				ids = scoped
+			}
+			if len(ids) > 0 {
 				f.GroupIDs = ids
 				f.GroupID = 0
 			}

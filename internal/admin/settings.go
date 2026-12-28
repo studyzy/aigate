@@ -66,6 +66,14 @@ type settingsResponse struct {
 	CostSpikeMinAmount       int64   `json:"cost_spike_min_amount"`
 }
 
+// scopedSettingsResponse 是部门作用域下 GET /admin/settings 的精简响应：
+// 仅含 Summary 页展示配额与金额所需的 3 个字段，字段名与前端 Settings 类型一致。
+type scopedSettingsResponse struct {
+	DefaultTokenQuotaRules string `json:"default_token_quota_rules"`
+	QuotaUnit              string `json:"quota_unit"`
+	PlatformCurrency       string `json:"platform_currency"`
+}
+
 // settingsUpdateRequest 是局部更新请求：指针字段用于区分「未传」与「零值」。
 type settingsUpdateRequest struct {
 	DefaultTokenQuotaRules    *string `json:"default_token_quota_rules"`
@@ -95,9 +103,23 @@ type settingsUpdateRequest struct {
 
 func handleGetSettings(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := requestScope(w, r)
+		if !ok {
+			return
+		}
 		st, err := store.GetSettings(r.Context())
 		if err != nil {
 			writeInternalError(w, err)
+			return
+		}
+		if !scope.all {
+			// 直接从原始设置行组装精简响应：不经过完整响应，避免泄露 SMTP、
+			// agent_ua_rules、public_base_url 等其它全局设置；存量空单位按 token 回退。
+			httpx.WriteJSON(w, http.StatusOK, scopedSettingsResponse{
+				DefaultTokenQuotaRules: st.DefaultTokenQuotaRules,
+				QuotaUnit:              quotaUnitOrDefault(st.QuotaUnit),
+				PlatformCurrency:       st.PlatformCurrency,
+			})
 			return
 		}
 		resp, err := toSettingsResponse(st)

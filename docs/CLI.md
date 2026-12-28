@@ -61,7 +61,7 @@ flag, and tokens never enter argv, `ps` output, or logs.
 
 | Environment variable | Applies to | Purpose |
 |---|---|---|
-| `AIGATE_ADMIN_TOKEN` | `/admin/*` | Admin access token for the admin plane |
+| `AIGATE_ADMIN_TOKEN` | `/admin/*` | Admin access token for the admin plane; some read-only department-scoped endpoints also accept a `group_admin` token (`settings get`, `usage summary` with an in-scope `--group-id`) |
 | `AIGATE_ADMIN_TOKEN` | `/metrics` | Admin access token always required by the `aigatectl metrics` command (`PlaneAdmin`); the gateway endpoint itself becomes unauthenticated with `-metrics-public=true`, so `curl` / Prometheus scrapes need no token |
 | `AIGATE_USER_TOKEN` | `/api/user/*` | User-plane access token; falls back to `AIGATE_ADMIN_TOKEN` when unset |
 | (none) | `/healthz` | The health check needs no credentials |
@@ -326,7 +326,8 @@ Key points:
   users outside any group; both filters apply only to `group_admin` tokens.
 - `--include-descendants` (converted to `include_descendants`) appears only on `usage summary`;
   it augments `--group-id` to aggregate over that group's whole subtree (the group itself plus
-  all descendants) and is rejected by the gateway with 400 when given without `--group-id`.
+  all descendants) and is rejected by the gateway with 400 when given without `--group-id`
+  (admin token only; a `group_admin` token gets 403 because the scope check runs first).
 - `--page` / `--page-size` appear on `usage logs`, `usage turns`, `self usage logs`, `self notifications list`,
   `webhooks deliveries`, `request-logs list`, `audit-logs list` and `guardrail-runs list`.
 - `--status` appears on `self notifications list` (accepts `all` (default) or `unread`) and

@@ -194,14 +194,24 @@ func parseUsageQuery(r *http.Request, forcedUserID uint) (model.UsageFilter, err
 
 // usageFilterForRequest 解析用量查询过滤并施加行级隔离：
 //   - project_admin 带 project_id：按项目 id 过滤（忽略请求中的 user_id）；
+//   - group_admin：`?user_id=` 只能指向绑定分组及其后代分组内的用户/项目，缺省查自己；
 //   - user 角色：强制 user_id = self，请求中的 user_id 一律忽略；
-//   - admin 角色：`?user_id=` 可指定任意用户，缺省为自己。
+//   - admin 角色：`?user_id=` 可指定任意用户，缺省为自己；不查目标用户是否存在（历史口径）。
+//
+// 受限角色解析成功后以 target.ID 作为 forcedUserID，覆盖请求里的 user_id，天然实现行级隔离。
 func usageFilterForRequest(r *http.Request, store *model.Store, self *model.User) (model.UsageFilter, error) {
-	target, err := resolveProjectTarget(r, store, self)
+	project, err := resolveProjectTarget(r, store, self)
 	if err != nil {
 		return model.UsageFilter{}, err
 	}
-	if target != nil {
+	if project != nil {
+		return parseUsageQuery(r, project.ID)
+	}
+	if self.Role == model.RoleGroupAdmin {
+		target, err := resolveSummaryTarget(r, store, self)
+		if err != nil {
+			return model.UsageFilter{}, err
+		}
 		return parseUsageQuery(r, target.ID)
 	}
 	if self.Role == model.RoleAdmin {

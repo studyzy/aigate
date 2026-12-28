@@ -15,6 +15,7 @@ package userapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,6 +29,10 @@ import (
 // errInvalidUserID 表示 admin 传入的 `?user_id=` 非法。
 var errInvalidUserID = errors.New("invalid user_id")
 
+// errSummaryTargetForbidden 表示只读配额/用量视图的目标不存在或不在当前部门管理员的作用域内；
+// 统一按 404 返回，不泄露作用域外资源是否存在。
+var errSummaryTargetForbidden = errors.New("target not found")
+
 // quotaResponse 是配额逐条视图的对外表示。
 type quotaResponse struct {
 	UserID uint              `json:"user_id"`
@@ -40,7 +45,7 @@ func handleQuota(store *model.Store) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		target, err := resolveTargetUser(r, store, self)
+		target, err := resolveSummaryTarget(r, store, self)
 		if err != nil {
 			if writeResolveError(w, err) {
 				return
@@ -90,4 +95,57 @@ func resolveTargetUser(r *http.Request, store *model.Store, self *model.User) (*
 		return nil, errInvalidUserID
 	}
 	return store.GetUserByID(r.Context(), uint(id))
+}
+
+// resolveSummaryTarget 解析只读配额/用量视图的目标所有者（仅限 GET 视图，不用于密钥管理）：
+//   - 带 `?project_id=`：先走 resolveProjectTarget，保持 project_admin 的 403/404 语义不变；
+//   - group_admin 带 `?user_id=`：目标的分组沿活跃祖先链（含自身）存在绑定分组才放行，
+//     且目标必须是作用域内的普通用户（type=user 且 role=user）或项目（type=project）；
+//     目标不存在、越界或角色不受管一律返回 errSummaryTargetForbidden（404，不泄露是否存在）；
+//     user_id 为空或指向自己时查自己；
+//   - 其它角色：复用 resolveTargetUser 的既有口径（admin 可指定任意用户，其余强制自己）。
+func resolveSummaryTarget(r *http.Request, store *model.Store, self *model.User) (*model.User, error) {
+	project, err := resolveProjectTarget(r, store, self)
+	if err != nil {
+		return nil, err
+	}
+	if project != nil {
+		return project, nil
+	}
+	if self.Role != model.RoleGroupAdmin {
+		return resolveTargetUser(r, store, self)
+	}
+	raw := strings.TrimSpace(r.URL.Query().Get("user_id"))
+	if raw == "" {
+		return self, nil
+	}
+	id, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || id == 0 {
+		return nil, errInvalidUserID
+	}
+	if uint(id) == self.ID {
+		return self, nil
+	}
+	target, err := store.GetUserByID(r.Context(), uint(id))
+	if err != nil {
+		if model.IsNotFound(err) {
+			return nil, errSummaryTargetForbidden
+		}
+		return nil, fmt.Errorf("get summary target %d: %w", id, err)
+	}
+	// 与管理面作用域外壳（GET /admin/users 只列 role=user 的普通用户、GET /admin/projects
+	// 只列 type=project 的项目）保持一致，避免读到作用域内其它角色账号的数据。
+	visible := target.Type == model.UserTypeProject ||
+		(target.Type == model.UserTypeUser && target.Role == model.RoleUser)
+	if !visible {
+		return nil, errSummaryTargetForbidden
+	}
+	allowed, err := store.GroupAdminCanAccess(r.Context(), self, target.GroupID)
+	if err != nil {
+		return nil, fmt.Errorf("check summary target access: %w", err)
+	}
+	if !allowed {
+		return nil, errSummaryTargetForbidden
+	}
+	return target, nil
 }
