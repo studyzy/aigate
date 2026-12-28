@@ -18,6 +18,7 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -49,6 +50,9 @@ const (
 
 // mcpPrefixRE 是工具名前缀的合法字符集：不允许 -，它是工具名分隔符。
 var mcpPrefixRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.]{0,63}$`)
+
+// ErrManifestNameConflict 表示清单条目与 source=manual 的行同名，绝不可复用其 ID。
+var ErrManifestNameConflict = errors.New("mcp server name is owned by a manual record")
 
 // mcpReservedPrefixes 是 /mcp/{name} 下被更具体静态路由占用的名字。
 var mcpReservedPrefixes = map[string]bool{
@@ -241,6 +245,108 @@ func validateMCPPrefix(prefix string) error {
 		return invalidInput("prefix %q is a reserved route word", prefix)
 	}
 	return nil
+}
+
+// ValidateMCPPrefix 供统一来源校验器复用清单 name 校验，与写入侧同一口径。
+func ValidateMCPPrefix(prefix string) error { return validateMCPPrefix(prefix) }
+
+// ManifestMCPServer 是清单同步写入一台服务器的输入；字段级写入边界由
+// UpsertManifestMCPServer 执行：只有首次创建可写连接/凭据/授权相关字段。
+// RebindGrants 表示 spec 内容、位置或分组边界已变化，需要删除旧密钥授权行。
+type ManifestMCPServer struct {
+	Name         string
+	SpecPath     string
+	BaseURL      string
+	AuthMode     string
+	CredentialID uint
+	Enabled      bool
+	RebindGrants bool
+}
+
+// UpsertManifestMCPServer 按 name 幂等收敛一条清单记录，返回是否首次创建。
+// 同名 manual 行返回 ErrManifestNameConflict；后续同步只可更新 spec_path 与
+// enabled=false，绝不改写管理员自有字段、绝不自动重新启用、绝不创建密钥级授权。
+func (s *Store) UpsertManifestMCPServer(ctx context.Context, row ManifestMCPServer) (bool, error) {
+	created := false
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing MCPServer
+		err := tx.Where("name = ?", row.Name).First(&existing).Error
+		switch {
+		case err == nil:
+			if existing.Source != mcpSourceManifest {
+				return ErrManifestNameConflict
+			}
+			fields := map[string]any{}
+			if existing.SpecPath != row.SpecPath {
+				fields["spec_path"] = row.SpecPath
+			}
+			if !row.Enabled && existing.Enabled {
+				fields["enabled"] = false
+			}
+			// 复用 DeleteMCPServer / ReplaceKeyMCPServers 的授权删除事务口径：
+			// spec 变化后旧授权行不自动沿用，且与本次 upsert 同一事务。
+			if row.RebindGrants {
+				if err := tx.Where("mcp_server_id = ?", existing.ID).Delete(&APIKeyMCPServer{}).Error; err != nil {
+					return fmt.Errorf("clear key mcp server grants: %w", err)
+				}
+			}
+			if len(fields) > 0 {
+				if err := tx.Model(&MCPServer{}).Where("id = ?", existing.ID).Updates(fields).Error; err != nil {
+					return fmt.Errorf("update manifest mcp server: %w", err)
+				}
+				// 连接字段变化时清空探测健康缓存，与 UpdateMCPServer 口径一致。
+				if _, ok := fields["spec_path"]; ok {
+					if err := tx.Model(&MCPServer{}).Where("id = ?", existing.ID).UpdateColumns(map[string]any{
+						"last_probe_at":         nil,
+						"last_probe_ok":         false,
+						"last_probe_latency_ms": int64(0),
+						"last_probe_tool_count": 0,
+						"last_probe_error_kind": "",
+					}).Error; err != nil {
+						return fmt.Errorf("clear manifest mcp server probe: %w", err)
+					}
+				}
+			}
+			return nil
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			srv := &MCPServer{
+				Name: row.Name, Transport: mcpTransportOpenAPI,
+				SpecPath: row.SpecPath, BaseURL: row.BaseURL, Source: mcpSourceManifest,
+				AuthMode: row.AuthMode, CredentialID: row.CredentialID,
+				Enabled: row.Enabled, TimeoutSeconds: 60,
+			}
+			if err := validateMCPServer(srv); err != nil {
+				return err
+			}
+			srv.Prefix = effectivePrefix(srv.Alias, srv.Name)
+			if err := tx.Create(srv).Error; err != nil {
+				return fmt.Errorf("create manifest mcp server: %w", err)
+			}
+			created = true
+			return nil
+		default:
+			return fmt.Errorf("get manifest mcp server: %w", err)
+		}
+	})
+	return created, err
+}
+
+// DisableMissingManifestServers 只停用 source=manifest 且不在 names 中的启用行，
+// 不删除、不触碰 manual 行；返回实际停用行数。
+func (s *Store) DisableMissingManifestServers(ctx context.Context, names []string) (int64, error) {
+	q := s.db.WithContext(ctx).Model(&MCPServer{}).
+		Where("source = ? AND enabled = ?", mcpSourceManifest, true)
+	if len(names) > 0 {
+		q = q.Where("name NOT IN ?", names)
+	}
+	res := q.UpdateColumns(map[string]any{
+		"enabled":    false,
+		"updated_at": time.Now().UTC(),
+	})
+	if res.Error != nil {
+		return 0, fmt.Errorf("disable missing manifest servers: %w", res.Error)
+	}
+	return res.RowsAffected, nil
 }
 
 // CreateMCPServer 创建服务器；Prefix 由 Alias（空则 Name）算出并落库。

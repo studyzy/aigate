@@ -59,6 +59,9 @@ type Gateway struct {
 	// specSnapshots 按 serverID 存放解析后的不可变快照；仅整体替换，不原地修改。
 	specMu        sync.RWMutex
 	specSnapshots map[uint]*OpenAPISpec
+	// specSource 是注入的统一来源校验器（spec root 与 SSRF 策略），装配点与同步共享。
+	specSourceMu sync.RWMutex
+	specSource   *SpecSource
 
 	// 周期注册表重载的装配状态：Start 启动，Close 取消并等待退出。
 	refreshInterval time.Duration

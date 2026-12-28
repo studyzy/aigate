@@ -1,0 +1,252 @@
+//
+//
+// Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
+//
+// Copyright (C) 2026 Tencent.
+// All rights reserved.
+//
+// If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
+// please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
+// A copy of the Apache 2.0 License is included in this file.
+//
+//
+
+// 统一来源校验器：本地 spec root 与 http(s) OpenAPI 文档的匿名抓取。
+// 供启动同步、import、CRUD 校验与 /test 复用；本包不 import internal/admin 或 internal/proxy。
+
+package mcp
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"aigate/internal/provider"
+)
+
+// specFetchTimeout 是单次 http(s) 规格抓取的有界超时（连接、重定向与读正文共用）。
+const specFetchTimeout = 10 * time.Second
+
+// 来源失败的哨兵值：对外只回这些固定英文文案，结构化字段另走 slog，
+// 绝不回显文件内容、完整路径或上游错误链。
+var (
+	errSpecSourceInvalid     = errors.New("openapi spec source is invalid")
+	errSpecSourceUnavailable = errors.New("openapi spec source is unavailable")
+	errSpecTooLarge          = errors.New("openapi spec exceeds the size limit")
+)
+
+// SpecSource 是进程级来源策略：本地 spec root 与 SSRF 私网放行开关由装配点注入。
+// SpecRoot 为空时只接受 http(s) spec_path，全部本地路径一律拒绝。
+type SpecSource struct {
+	SpecRoot              string
+	AllowPrivateUpstreams bool
+}
+
+// SetSpecSource 装配统一来源校验器；传 nil 表示回到严格默认（无 root、不放行私网）。
+func (g *Gateway) SetSpecSource(s *SpecSource) {
+	g.specSourceMu.Lock()
+	defer g.specSourceMu.Unlock()
+	g.specSource = s
+}
+
+// SpecSource 返回当前来源策略；未装配时返回 nil。
+func (g *Gateway) SpecSource() *SpecSource {
+	g.specSourceMu.RLock()
+	defer g.specSourceMu.RUnlock()
+	return g.specSource
+}
+
+// ValidateRoot 在启动时校验受信 spec root：绝对、存在、常规目录、非符号链接、
+// 非根分区、非 world-writable、属主为当前进程用户。空 root 表示 URL-only 模式。
+func (s *SpecSource) ValidateRoot() error {
+	if s == nil || s.SpecRoot == "" {
+		return nil
+	}
+	root := filepath.Clean(s.SpecRoot)
+	if !filepath.IsAbs(root) || root == string(filepath.Separator) {
+		return errSpecSourceInvalid
+	}
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o002 != 0 {
+		return errSpecSourceInvalid
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && os.Geteuid() != 0 && st.Uid != uint32(os.Geteuid()) {
+		return errSpecSourceInvalid
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil || resolved != root {
+		return errSpecSourceInvalid
+	}
+	return nil
+}
+
+// ReadSpec 读取并校验一份 OpenAPI 文档，返回内容、是否 YAML 与固定英文错误。
+// 本地路径逐段解析符号链接；http(s) 每次都经 provider.DoSSRFProtectedRequest，
+// 绝不因缓存命中跳过校验，抓取完全匿名、不注入任何凭据或自定义头。
+func (s *SpecSource) ReadSpec(ctx context.Context, specPath string) ([]byte, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.TrimSpace(specPath) == "" {
+		return nil, false, errSpecSourceInvalid
+	}
+	u, err := url.Parse(specPath)
+	if err != nil {
+		return nil, false, errSpecSourceInvalid
+	}
+	switch u.Scheme {
+	case "http", "https":
+		if u.Host == "" || u.User != nil {
+			return nil, false, errSpecSourceInvalid
+		}
+		data, err := s.readURLSpec(ctx, u)
+		if err != nil {
+			return nil, false, err
+		}
+		return data, isYAMLSpecName(u.Path), nil
+	case "":
+		if !filepath.IsAbs(specPath) {
+			return nil, false, errSpecSourceInvalid
+		}
+		resolved, err := s.resolveLocalSpec(specPath)
+		if err != nil {
+			return nil, false, err
+		}
+		data, err := readLocalSpec(resolved)
+		if err != nil {
+			return nil, false, err
+		}
+		return data, isYAMLSpecName(resolved), nil
+	default:
+		return nil, false, errSpecSourceInvalid
+	}
+}
+
+// resolveLocalSpec 逐段 EvalSymlinks 并复核每段都落在 resolved root 之内，
+// 最后 Lstat 断言常规文件；返回可安全打开的绝对路径。
+func (s *SpecSource) resolveLocalSpec(specPath string) (string, error) {
+	if s == nil || s.SpecRoot == "" {
+		slog.Warn("OpenAPI 本地规格被拒绝", "reason", "empty_spec_root")
+		return "", errSpecSourceInvalid
+	}
+	if err := s.ValidateRoot(); err != nil {
+		return "", err
+	}
+	root := filepath.Clean(s.SpecRoot)
+	cleaned := filepath.Clean(specPath)
+	rel, err := filepath.Rel(root, cleaned)
+	if err != nil || escapesRoot(rel) {
+		return "", errSpecSourceInvalid
+	}
+	current := root
+	for _, segment := range strings.Split(rel, string(filepath.Separator)) {
+		if segment == "" || segment == "." {
+			continue
+		}
+		current = filepath.Join(current, segment)
+		resolved, err := filepath.EvalSymlinks(current)
+		if err != nil {
+			slog.Warn("OpenAPI 本地规格逐段解析失败", "reason", "symlink_resolve")
+			return "", errSpecSourceUnavailable
+		}
+		step, err := filepath.Rel(root, resolved)
+		if err != nil || escapesRoot(step) {
+			slog.Warn("OpenAPI 本地规格符号链接逃逸", "reason", "symlink_escape")
+			return "", errSpecSourceInvalid
+		}
+		current = resolved
+	}
+	info, err := os.Lstat(current)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errSpecSourceInvalid
+	}
+	return current, nil
+}
+
+// escapesRoot 判断 filepath.Rel 的结果是否越出 root。
+func escapesRoot(rel string) bool {
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel)
+}
+
+// readLocalSpec 打开 resolved 路径并按 io.LimitReader 施加 10 MiB 上限。
+func readLocalSpec(resolved string) ([]byte, error) {
+	f, err := os.Open(resolved)
+	if err != nil {
+		slog.Warn("OpenAPI 本地规格打开失败", "reason", "open_failed")
+		return nil, errSpecSourceUnavailable
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errSpecSourceInvalid
+	}
+	return readBoundedSpec(f)
+}
+
+// readURLSpec 用独立匿名 SSRF 安全 client 抓取文档：每次调用都过 URL 级校验，
+// 拨号重解析与重定向校验由 provider.DoSSRFProtectedRequest 的 client 保证。
+func (s *SpecSource) readURLSpec(ctx context.Context, u *url.URL) ([]byte, error) {
+	if s == nil || !s.AllowPrivateUpstreams {
+		if isLiteralPrivateHost(u.Hostname()) {
+			slog.Warn("OpenAPI 规格 URL 被拒绝", "reason", "private_spec_host")
+			return nil, errSpecSourceInvalid
+		}
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, specFetchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, errSpecSourceInvalid
+	}
+	// 匿名抓取：不设置任何请求头，不注入 auth_mode / credential_id / custom_headers。
+	resp, err := provider.DoSSRFProtectedRequest(req, specFetchTimeout)
+	if err != nil {
+		slog.Warn("OpenAPI 规格 URL 被 SSRF 校验拒绝或抓取失败", "reason", "ssrf_or_network")
+		return nil, errSpecSourceUnavailable
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, errSpecSourceUnavailable
+	}
+	return readBoundedSpec(resp.Body)
+}
+
+// readBoundedSpec 读取至多 10 MiB + 1 字节，超限即拒绝，不静默截断。
+func readBoundedSpec(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxSpecBytes+1))
+	if err != nil {
+		return nil, errSpecSourceUnavailable
+	}
+	if len(data) > maxSpecBytes {
+		return nil, errSpecTooLarge
+	}
+	return data, nil
+}
+
+// isLiteralPrivateHost 只对字面 IP / localhost 做 fail-closed 补充判定；
+// 域名解析结果、永久拒绝集与拨号重解析仍全部由 provider 的出站防护负责。
+func isLiteralPrivateHost(host string) bool {
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
+		ip.IsUnspecified() || ip.IsMulticast()
+}
+
+// isYAMLSpecName 按扩展名选解码器；无扩展名或非 .json 一律按 YAML（YAML 可解析 JSON）。
+func isYAMLSpecName(name string) bool {
+	return strings.ToLower(filepath.Ext(name)) != ".json"
+}

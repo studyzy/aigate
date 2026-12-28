@@ -109,6 +109,7 @@ var auditSensitiveFields = map[string]struct{}{
 	"custom_headers":      {},
 	"custom_http_headers": {},
 	"upstream_headers":    {},
+	"spec_path":           {},
 }
 
 // setAudit 记录本次请求的审计描述；后一次调用覆盖前一次，未装配中间件时 no-op。
