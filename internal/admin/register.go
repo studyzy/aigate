@@ -132,8 +132,8 @@ func Register(
 	// 若不注册它，/admin/request-logs/ 会落到 404 而非约定的「空 id → 400」。
 	if logs != nil {
 		m.HandleFunc("GET /admin/request-logs", handleRequestLogs(store, logs))
-		m.HandleFunc("GET /admin/request-logs/{id}", handleRequestLogDetail(logs))
-		m.HandleFunc("GET /admin/request-logs/{$}", handleRequestLogDetail(logs))
+		m.HandleFunc("GET /admin/request-logs/{id}", handleRequestLogDetail(store, logs))
+		m.HandleFunc("GET /admin/request-logs/{$}", handleRequestLogDetail(store, logs))
 	}
 
 	m.HandleFunc("GET /admin/audit-logs", handleListAuditLogs(store))
