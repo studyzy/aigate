@@ -67,6 +67,8 @@ ALTER TABLE `llm_usage_logs`
 
 -- 5) 数据迁移：把旧的 settings 单例配置转成一条全局 decision 路由。
 --    仅在旧配置确为启用时生成，且只在尚未存在同名路由时生成（可安全重跑本段）。
+--    部分 MySQL 版本禁止 INSERT 的目标表出现在 SELECT 子查询里（ERROR 1093），因此把
+--    去重守卫物化成不可合并的派生表；LIMIT 1 保证派生表不会被优化器合并回外层查询。
 INSERT INTO `model_routers` (`name`, `description`, `strategy`, `config`, `scope`, `scope_id`, `priority`, `enabled`, `created_at`, `updated_at`)
 SELECT
     'auto', 'Migrated from settings.auto_router_*',
@@ -86,4 +88,4 @@ FROM `settings`
 WHERE `id` = 1
   AND `auto_router_enabled` = 1
   AND `auto_router_model_id` > 0
-  AND NOT EXISTS (SELECT 1 FROM `model_routers` WHERE `name` = 'auto');
+  AND NOT EXISTS (SELECT 1 FROM (SELECT 1 FROM `model_routers` WHERE `name` = 'auto' LIMIT 1) AS r);

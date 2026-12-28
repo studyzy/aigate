@@ -329,6 +329,12 @@ var newTableUniqueKeys = map[string]map[string]map[string]bool{
 	"usage_outbox": {
 		"uk_usage_outbox_usage_id": {"usage_id": true},
 	},
+	"daily_usage_summaries": {
+		"uk_daily_usage": {
+			"date": true, "user_id": true, "api_key_id": true,
+			"provider_model_id": true, "service_model_id": true, "group_id": true,
+		},
+	},
 }
 
 // initSQLUniqueKeys 解析 sql/init.sql 的 UNIQUE KEY 声明（只保留有唯一键的表）。

@@ -4380,12 +4380,6 @@ paths:
         - bearerAuth: []
         - cookieAuth: []
       parameters:
-        - name: Authorization
-          in: header
-          required: true
-          description: '管理面访问 token，格式 `Bearer <token>`（与全局 `bearerAuth` 等价）。'
-          schema:
-            type: string
         - $ref: '#/components/parameters/DashboardGroupBy'
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'

@@ -5,7 +5,7 @@
 -- 全新安装直接导入 sql/init.sql 即可，不要跑本文件（会因列已存在而报错）。
 -- ---------------------------------------------------------------------------
 
-ALTER TABLE `ai_models`
+ALTER TABLE `ai_model`
     ADD COLUMN `context_window`    BIGINT       NOT NULL DEFAULT 0  AFTER `use_upstream_cost`,
     ADD COLUMN `max_output_tokens` BIGINT       NOT NULL DEFAULT 0  AFTER `context_window`,
     ADD COLUMN `supports_image`    TINYINT(1)   NOT NULL DEFAULT 0  AFTER `max_output_tokens`,

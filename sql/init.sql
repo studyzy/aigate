@@ -295,9 +295,10 @@ CREATE TABLE IF NOT EXISTS `daily_usage_summaries` (
     -- currency: pricing currency of provider_model_id; set on first insert, never overwritten
     `currency`                  VARCHAR(3)      NOT NULL DEFAULT '',
     PRIMARY KEY (`id`),
-    -- The rollup key carries both model dimensions: the same upstream reached through two
-    -- downstream names is two distinct consumptions and must not be merged.
-    UNIQUE KEY `uk_daily_usage` (`date`, `user_id`, `api_key_id`, `provider_model_id`, `service_model_id`),
+    -- The rollup key carries both model dimensions and the group dimension: the same upstream
+    -- reached through two downstream names is two distinct consumptions, and usage after a
+    -- group move must not be merged into the first group's row (group reports/ledger attribution).
+    UNIQUE KEY `uk_daily_usage` (`date`, `user_id`, `api_key_id`, `provider_model_id`, `service_model_id`, `group_id`),
     KEY `idx_daily_usage_summaries_group_id` (`group_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
