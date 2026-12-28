@@ -235,3 +235,70 @@ export async function createDecisionModel(
   expect(res.ok()).toBeTruthy();
   return (await res.json()).id as number;
 }
+
+/**
+ * seedAssistantServiceModel 建一个管理助手用的 chat 服务模型（simple-shuffle 策略）。
+ * 只建一条候选边，不依赖决策模型调用；mock 上游对带 tools 的流式请求返回脚本化工具调用。
+ */
+export async function seedAssistantServiceModel(
+  request: APIRequestContext,
+  suffix: string,
+): Promise<{ serviceModelID: number; serviceModelName: string }> {
+  const headers = { Authorization: "Bearer " + ADMIN_TOKEN };
+  const credentialID = await createCredential(request, "cred-assistant-" + suffix);
+  const model = await request.post("/admin/provider-models", {
+    headers,
+    data: {
+      provider: "openai",
+      model_id: "mock-model-assistant-" + suffix,
+      model_name: "Assistant Mock " + suffix,
+      url: "http://127.0.0.1:19090/v1",
+      protocol_types: ["openai-completions"],
+      credential_id: credentialID,
+      enabled: true,
+    },
+  });
+  expect(model.ok()).toBeTruthy();
+  const providerModelID = (await model.json()).id as number;
+
+  const serviceName = "svc-assistant-" + suffix;
+  const service = await request.post("/admin/service-models", {
+    headers,
+    data: {
+      name: serviceName,
+      display_name: "Assistant Mock " + suffix,
+      routing_strategy: "simple-shuffle",
+      routing_strategy_args: "{}",
+      enabled: true,
+    },
+  });
+  expect(service.ok()).toBeTruthy();
+  const serviceModelID = (await service.json()).id as number;
+
+  const target = await request.post("/admin/service-models/" + serviceModelID + "/targets", {
+    headers,
+    data: { provider_model_id: providerModelID, priority: 0, enabled: true, tier: "medium" },
+  });
+  expect(target.ok()).toBeTruthy();
+  return { serviceModelID, serviceModelName: serviceName };
+}
+
+/** enableAssistantViaAPI 保存助手配置并确认就绪（供不侧重 UI 配置流程的用例使用）。 */
+export async function enableAssistantViaAPI(request: APIRequestContext, serviceModelID: number) {
+  const res = await request.put("/admin/assistant/config", {
+    headers: { Authorization: "Bearer " + ADMIN_TOKEN },
+    data: {
+      enabled: true,
+      service_model_id: serviceModelID,
+      reviewer_service_model_id: 0,
+      risk_threshold: 80,
+      approval_timeout_seconds: 600,
+      rebuild_internal_key: false,
+    },
+  });
+  expect(res.ok()).toBeTruthy();
+  const config = await res.json();
+  expect(config.enabled).toBe(true);
+  expect(config.ready).toBe(true);
+  return config;
+}
