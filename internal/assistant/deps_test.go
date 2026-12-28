@@ -122,31 +122,51 @@ func TestDirectDependencies(t *testing.T) {
 	}
 }
 
-// TestImportWhitelist 断言 internal/assistant 的直接导入只含白名单包，
+// TestImportWhitelist 断言 internal/assistant 的直接导入落在白名单上界内，
 // 且依赖闭包不含服务端、sqlite/mysql 会话或 graph sqlite 等禁止包。
 func TestImportWhitelist(t *testing.T) {
-	const modulePrefix = "trpc.group/trpc-go/trpc-agent-go/"
+	const modulePath = "trpc.group/trpc-go/trpc-agent-go"
+	const modulePrefix = modulePath + "/"
 
-	// 直接导入必须全部落在白名单内：codeexecutor 虽由白名单的 runner/llmagent 传递引入，
-	// 但 assistant 自身不得直接依赖它。
-	directOut, err := goCommand(t, "list", "-f", `{{join .Imports "\n"}}`, "./internal/assistant").CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list -f imports ./internal/assistant 失败: %v\n%s", err, directOut)
-	}
-	allowed := map[string]bool{
+	// allowedImports 是全局约束的白名单上界：非测试代码的直接导入只能落在此集合内。
+	allowedImports := map[string]bool{
 		modulePrefix + "runner":                           true,
+		modulePrefix + "agent":                            true,
 		modulePrefix + "agent/llmagent":                   true,
 		modulePrefix + "tool":                             true,
 		modulePrefix + "event":                            true,
 		modulePrefix + "model":                            true,
 		modulePrefix + "model/openai":                     true,
+		modulePrefix + "session":                          true,
 		modulePrefix + "session/noop":                     true,
 		modulePrefix + "plugin/guardrail/approval/review": true,
 		modulePrefix + "log":                              true,
 	}
+	// testOnlyImports 仅允许出现在测试文件；生产代码导入 session/inmemory 仍会被上界拒绝。
+	testOnlyImports := map[string]bool{
+		modulePrefix + "session/inmemory": true,
+	}
+
+	// 直接导入检查是白名单上界：codeexecutor 虽由白名单的 runner/llmagent 传递引入，
+	// 但 assistant 自身不得直接依赖它。
+	directOut, err := goCommand(t, "list", "-f", `{{join .Imports "\n"}}`, "./internal/assistant").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -f imports ./internal/assistant 失败: %v\n%s", err, directOut)
+	}
 	for _, imp := range splitLines(string(directOut)) {
-		if strings.HasPrefix(imp, modulePrefix) && !allowed[imp] {
+		if strings.HasPrefix(imp, modulePath) && !allowedImports[imp] {
 			t.Errorf("internal/assistant 直接导入了白名单之外的包: %s", imp)
+		}
+	}
+
+	// 测试文件（含外部测试包）除白名单外仅额外允许测试专用包 session/inmemory。
+	testOut, err := goCommand(t, "list", "-f", `{{join .TestImports "\n"}}{{"\n"}}{{join .XTestImports "\n"}}`, "./internal/assistant").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -f test imports ./internal/assistant 失败: %v\n%s", err, testOut)
+	}
+	for _, imp := range splitLines(string(testOut)) {
+		if strings.HasPrefix(imp, modulePath) && !allowedImports[imp] && !testOnlyImports[imp] {
+			t.Errorf("internal/assistant 测试文件直接导入了白名单之外的包: %s", imp)
 		}
 	}
 
@@ -154,20 +174,9 @@ func TestImportWhitelist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go list -deps ./internal/assistant 失败: %v\n%s", err, out)
 	}
-	deps := make(map[string]bool)
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			deps[line] = true
-		}
-	}
 
-	for want := range allowed {
-		if !deps[want] {
-			t.Errorf("go list -deps 缺少白名单包 %s", want)
-		}
-	}
-
+	// 白名单是导入上界而非“必须导入”集合：不对冒烟导入逐个断言存在，
+	// 后续任务替换冒烟引用后本测试仍成立；直接依赖保留由 TestDirectDependencies 保证。
 	// 传递闭包禁止列表不含 codeexecutor：trpc-agent-go v1.13.0 的 runner/agent 自身传递依赖它，
 	// 白名单内无法避免；assistant 直接导入层面已由上方白名单断言禁止。
 	forbidden := []struct {
@@ -180,7 +189,7 @@ func TestImportWhitelist(t *testing.T) {
 		{"server", regexp.MustCompile(`^trpc\.group/trpc-go/trpc-agent-go/server(/|$)`)},
 		{"graph/checkpoint/sqlite", regexp.MustCompile(`^trpc\.group/trpc-go/trpc-agent-go/graph/checkpoint/sqlite(/|$)`)},
 	}
-	for dep := range deps {
+	for _, dep := range splitLines(string(out)) {
 		for _, pattern := range forbidden {
 			if pattern.re.MatchString(dep) {
 				t.Errorf("依赖图不应出现%s: %s", pattern.desc, dep)
