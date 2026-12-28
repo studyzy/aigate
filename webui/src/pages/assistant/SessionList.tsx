@@ -19,8 +19,11 @@ export interface SessionListProps {
   previewBySession?: Record<string, string>;
   runningIds?: string[];
   creating?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
   onSelect: (id: string) => void;
   onCreate: () => void | Promise<unknown>;
+  onLoadMore?: () => void | Promise<unknown>;
   onRename: (id: string, title: string) => void | Promise<void>;
   onDelete: (id: string) => void | Promise<void>;
 }
@@ -45,8 +48,11 @@ export function SessionList({
   previewBySession = {},
   runningIds = [],
   creating = false,
+  hasMore = false,
+  loadingMore = false,
   onSelect,
   onCreate,
+  onLoadMore,
   onRename,
   onDelete,
 }: SessionListProps) {
@@ -80,9 +86,9 @@ export function SessionList({
       <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
         {sorted.map((session) => {
           const title = session.title || t("assistant.untitled");
-          const pending = pendingBySession[session.id] ?? 0;
+          const pending = pendingBySession[session.id] ?? session.pending_approval_count ?? 0;
           const running = Boolean(session.active_run_id) || runningIds.includes(session.id);
-          const preview = previewBySession[session.id];
+          const preview = previewBySession[session.id] ?? session.last_message_preview;
           const rel = relativeTime(session.updated_at, now);
           const selected = session.id === selectedId;
           const editing = editingId === session.id;
@@ -112,16 +118,16 @@ export function SessionList({
                           setEditingId(null);
                         }
                       }}
-                      className="h-10 w-full rounded-lg border border-line bg-surface px-2 text-sm text-slate-900 outline-none focus:border-blue-500"
+                      className="min-h-11 w-full rounded-lg border border-line bg-surface px-2 text-sm text-slate-900 outline-none focus:border-blue-500"
                     />
                     <div className="flex gap-2">
-                      <Button size="sm" className="min-h-10 flex-1" onClick={() => void saveRename(session)}>
+                      <Button size="sm" className="min-h-11 flex-1" onClick={() => void saveRename(session)}>
                         {t("assistant.save")}
                       </Button>
                       <Button
                         size="sm"
                         variant="secondary"
-                        className="min-h-10 flex-1"
+                        className="min-h-11 flex-1"
                         onClick={() => setEditingId(null)}
                       >
                         {t("assistant.cancel")}
@@ -165,7 +171,7 @@ export function SessionList({
                       <Button
                         variant="ghost"
                         size="xs"
-                        className="min-h-9"
+                        className="min-h-11"
                         onClick={() => startRename(session)}
                       >
                         {t("assistant.rename")}
@@ -173,7 +179,7 @@ export function SessionList({
                       <Button
                         variant="ghost"
                         size="xs"
-                        className="min-h-9 text-red-600"
+                        className="min-h-11 text-red-600"
                         onClick={() => setDeleting(session)}
                       >
                         {t("assistant.delete")}
@@ -186,6 +192,18 @@ export function SessionList({
           );
         })}
       </ul>
+      {hasMore && onLoadMore ? (
+        <div className="shrink-0 border-t border-line p-2">
+          <Button
+            variant="secondary"
+            className="min-h-11 w-full"
+            onClick={() => void onLoadMore()}
+            disabled={loadingMore}
+          >
+            {t("assistant.sessions.loadMore")}
+          </Button>
+        </div>
+      ) : null}
       <ConfirmDialog
         open={deleting !== null}
         title={t("assistant.deleteTitle")}

@@ -41,6 +41,12 @@ function statusTone(status: string): "slate" | "green" | "red" | "amber" {
   return "slate";
 }
 
+const RISK_LEVEL_KEYS: Record<string, MessageKey> = {
+  low: "assistant.approval.riskLow",
+  medium: "assistant.approval.riskMedium",
+  high: "assistant.approval.riskHigh",
+};
+
 function formatValue(value: unknown): string {
   if (value === undefined || value === null || value === "") return "—";
   if (typeof value === "string") return value;
@@ -178,6 +184,10 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
 
   const targetEntries = Object.entries(card.target.resource_ids ?? {});
   const queryEntries = Object.entries(card.target.query_target_ids ?? {});
+  const riskLevelLabel = (level: string | undefined): string => {
+    if (!level) return "";
+    return RISK_LEVEL_KEYS[level.toLowerCase()] ? t(RISK_LEVEL_KEYS[level.toLowerCase()]) : level;
+  };
 
   return (
     <section
@@ -195,7 +205,7 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
             {card.destructive ? <Badge tone="red">{t("assistant.approval.destructive")}</Badge> : null}
             {card.risk_level || card.risk_score > 0 ? (
               <Badge tone={card.risk_level === "high" ? "red" : card.risk_level === "medium" ? "amber" : "slate"}>
-                {card.risk_level ? `${card.risk_level} · ` : ""}
+                {card.risk_level ? `${riskLevelLabel(card.risk_level)} · ` : ""}
                 {t("assistant.approval.riskScore")} {card.risk_score}
               </Badge>
             ) : null}
@@ -268,7 +278,9 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
                 <li key={index} className="rounded-lg border border-line bg-surface-muted/40 px-2.5 py-1.5 text-xs">
                   <div className="font-medium text-slate-800">
                     {change.field}
-                    {change.sensitive ? <span className="ml-2 text-slate-500">[masked]</span> : null}
+                    {change.sensitive ? (
+                      <span className="ml-2 text-slate-500">{t("assistant.approval.masked")}</span>
+                    ) : null}
                   </div>
                   <div className="mt-1 grid gap-1 break-all font-mono text-[11px] text-slate-700 sm:grid-cols-2">
                     <div>
@@ -314,7 +326,7 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
                 {resolved?.risk_threshold ?? card.risk_threshold ?? "—"}
               </span>
               <span>
-                {t("assistant.approval.riskLevel")}: {resolved?.risk_level || card.risk_level || "—"}
+                {t("assistant.approval.riskLevel")}: {riskLevelLabel(resolved?.risk_level || card.risk_level) || "—"}
               </span>
             </div>
             {reason ? <p className="mt-1 whitespace-pre-wrap break-all">{reason}</p> : null}
@@ -350,7 +362,7 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
                       value={secrets[field] ?? ""}
                       onChange={(event) => setSecrets((current) => ({ ...current, [field]: event.target.value }))}
                       placeholder={t("assistant.approval.secretPlaceholder")}
-                      className="h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
+                      className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
                     />
                   </label>
                 );
@@ -375,6 +387,9 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
         {status === "denied" ? (
           <div className="text-xs font-medium text-red-700">
             <p>{t("assistant.approval.deniedText")}</p>
+            {isAutoReview ? (
+              <p className="mt-1 font-normal text-amber-800">{t("assistant.approval.autoReviewRetryHint")}</p>
+            ) : null}
             {reason ? (
               <p className="mt-1 font-normal text-slate-600">
                 {t("assistant.approval.reasonLabel")}: {reason}

@@ -76,12 +76,14 @@ type AssistantConfigInput struct {
 // AssistantSessionDTO 是会话列表/创建/更新/详情内嵌的会话对外表示。
 // 不暴露 admin_user_id 与 state；active_run_id 仅在存在活跃运行时输出。
 type AssistantSessionDTO struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	Mode        string    `json:"mode"`
-	ActiveRunID string    `json:"active_run_id,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID                   string    `json:"id"`
+	Title                string    `json:"title"`
+	Mode                 string    `json:"mode"`
+	ActiveRunID          string    `json:"active_run_id,omitempty"`
+	LastMessagePreview   string    `json:"last_message_preview"`
+	PendingApprovalCount int       `json:"pending_approval_count"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 // AssistantSessionListDTO 是 `GET /admin/assistant/sessions` 的分页响应。
@@ -232,6 +234,14 @@ func NewAssistantSessionDTO(row *model.AssistantSession) AssistantSessionDTO {
 	}
 }
 
+// NewAssistantSessionDTOWithSummary 在会话 DTO 上附加最近消息预览与待确认审批数。
+func NewAssistantSessionDTOWithSummary(row *model.AssistantSession, summary assistant.SessionSummary) AssistantSessionDTO {
+	out := NewAssistantSessionDTO(row)
+	out.LastMessagePreview = summary.LastMessagePreview
+	out.PendingApprovalCount = summary.PendingApprovalCount
+	return out
+}
+
 // NewAssistantSessionListDTO 组装分页会话列表；Sessions 恒为非 nil 切片。
 func NewAssistantSessionListDTO(list *assistant.SessionList, page, pageSize int) AssistantSessionListDTO {
 	sessions := make([]AssistantSessionDTO, 0)
@@ -240,7 +250,7 @@ func NewAssistantSessionListDTO(list *assistant.SessionList, page, pageSize int)
 		total = list.Total
 		sessions = make([]AssistantSessionDTO, 0, len(list.Items))
 		for i := range list.Items {
-			sessions = append(sessions, NewAssistantSessionDTO(&list.Items[i]))
+			sessions = append(sessions, NewAssistantSessionDTOWithSummary(&list.Items[i], list.Summaries[list.Items[i].ID]))
 		}
 	}
 	return AssistantSessionListDTO{Sessions: sessions, Total: total, Page: page, PageSize: pageSize}
@@ -275,7 +285,7 @@ func NewAssistantSessionDetailDTO(detail *assistant.SessionDetail) AssistantSess
 		return out
 	}
 	if detail.Session != nil {
-		out.Session = NewAssistantSessionDTO(detail.Session)
+		out.Session = NewAssistantSessionDTOWithSummary(detail.Session, detail.Summary)
 	}
 	if detail.Messages != nil {
 		out.Messages = detail.Messages

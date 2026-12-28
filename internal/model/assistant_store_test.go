@@ -1313,3 +1313,33 @@ func TestAssistantStoreCleanupRetention(t *testing.T) {
 		t.Errorf("active run event rows = %d, want 1", n)
 	}
 }
+
+func TestAssistantStoreCountPendingApprovalsBySession(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	assistantStoreNewSession(t, store, 7, "sess-count-1")
+	assistantStoreNewSession(t, store, 7, "sess-count-2")
+	assistantStoreNewSession(t, store, 8, "sess-count-other")
+
+	assistantStoreApproval(t, store, &model.AssistantApproval{ID: "app-count-1", AdminUserID: 7, SessionID: "sess-count-1", RunID: "run-1"})
+	assistantStoreApproval(t, store, &model.AssistantApproval{ID: "app-count-2", AdminUserID: 7, SessionID: "sess-count-1", RunID: "run-1"})
+	assistantStoreApprovalWithStatus(t, store, "app-count-approved", 7, "sess-count-1", "run-1", model.AssistantApprovalStatusApproved, "cipher")
+	assistantStoreApproval(t, store, &model.AssistantApproval{ID: "app-count-3", AdminUserID: 7, SessionID: "sess-count-2", RunID: "run-1"})
+	assistantStoreApproval(t, store, &model.AssistantApproval{ID: "app-count-4", AdminUserID: 8, SessionID: "sess-count-other", RunID: "run-1"})
+
+	got, err := store.CountPendingAssistantApprovalsBySession(ctx, 7, []string{"sess-count-1", "sess-count-2", "sess-count-other"})
+	if err != nil {
+		t.Fatalf("CountPendingAssistantApprovalsBySession: %v", err)
+	}
+	if len(got) != 2 || got["sess-count-1"] != 2 || got["sess-count-2"] != 1 {
+		t.Fatalf("pending counts = %#v, want sess-count-1:2 sess-count-2:1", got)
+	}
+	empty, err := store.CountPendingAssistantApprovalsBySession(ctx, 7, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty session ids = %v, %v; want empty map, nil", empty, err)
+	}
+	other, err := store.CountPendingAssistantApprovalsBySession(ctx, 9, []string{"sess-count-1"})
+	if err != nil || len(other) != 0 {
+		t.Fatalf("other admin counts = %v, %v; want empty map, nil", other, err)
+	}
+}

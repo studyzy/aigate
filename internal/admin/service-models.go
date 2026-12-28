@@ -40,6 +40,7 @@ import (
 	"aigate/internal/guardrail"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
+	"aigate/internal/protocol"
 	"aigate/internal/provider"
 )
 
@@ -88,22 +89,26 @@ type serviceModelResponse struct {
 	ProtocolType string `json:"protocol_type"`
 	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image），由直接 up 候选的上游协议族派生；
 	// 只在列表响应返回，单资源响应无消费方、不额外查询。
-	Mode                    string   `json:"mode,omitempty"`
-	Name                    string   `json:"name"`
-	NameKey                 string   `json:"name_key"`
-	DisplayName             string   `json:"display_name"`
-	Description             string   `json:"description"`
-	Enabled                 bool     `json:"enabled"`
-	RoutingStrategy         string   `json:"routing_strategy"`
-	RoutingStrategyArgs     string   `json:"routing_strategy_args"`
-	ClassificationFrequency string   `json:"classification_frequency"`
-	ContextWindow           int      `json:"context_window"`
-	MaxOutputTokens         int      `json:"max_output_tokens"`
-	SupportsImage           bool     `json:"supports_image"`
-	EffortLevels            []string `json:"effort_levels"`
-	Aliases                 []string `json:"aliases"`
-	CreatedAt               string   `json:"created_at"`
-	UpdatedAt               string   `json:"updated_at"`
+	Mode string `json:"mode,omitempty"`
+	// Protocols 是候选上游协议的去重排序集合；ReviewerCompatible 表示全部协议均为
+	// openai-completions 且集合非空（与审查模型协议白名单一致）。两者只在列表响应返回。
+	Protocols               *[]string `json:"protocols,omitempty"`
+	ReviewerCompatible      *bool     `json:"reviewer_compatible,omitempty"`
+	Name                    string    `json:"name"`
+	NameKey                 string    `json:"name_key"`
+	DisplayName             string    `json:"display_name"`
+	Description             string    `json:"description"`
+	Enabled                 bool      `json:"enabled"`
+	RoutingStrategy         string    `json:"routing_strategy"`
+	RoutingStrategyArgs     string    `json:"routing_strategy_args"`
+	ClassificationFrequency string    `json:"classification_frequency"`
+	ContextWindow           int       `json:"context_window"`
+	MaxOutputTokens         int       `json:"max_output_tokens"`
+	SupportsImage           bool      `json:"supports_image"`
+	EffortLevels            []string  `json:"effort_levels"`
+	Aliases                 []string  `json:"aliases"`
+	CreatedAt               string    `json:"created_at"`
+	UpdatedAt               string    `json:"updated_at"`
 }
 
 // serviceModelCreateRequest 是新建下游模型的请求体；enabled 缺省为 true。
@@ -246,6 +251,19 @@ func handleListServiceModels(store *model.Store) http.HandlerFunc {
 		}
 		for i := range out {
 			out[i].Mode = provider.ModeForProtocols(protocols[out[i].ID])
+			list := protocols[out[i].ID]
+			sorted := make([]string, len(list))
+			copy(sorted, list)
+			slices.Sort(sorted)
+			out[i].Protocols = &sorted
+			compatible := len(list) > 0
+			for _, p := range list {
+				if p != protocol.TypeOpenAICompletions {
+					compatible = false
+					break
+				}
+			}
+			out[i].ReviewerCompatible = &compatible
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"service_models": out}) // renamed:asserts-absence
 	}

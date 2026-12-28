@@ -24,6 +24,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,6 +110,8 @@ type serviceModelResp struct {
 	Kind                    string   `json:"kind"`
 	ProtocolType            string   `json:"protocol_type"`
 	Mode                    string   `json:"mode"`
+	Protocols               []string `json:"protocols"`
+	ReviewerCompatible      bool     `json:"reviewer_compatible"`
 	Name                    string   `json:"name"`
 	NameKey                 string   `json:"name_key"`
 	DisplayName             string   `json:"display_name"`
@@ -240,17 +243,32 @@ func TestListServiceModelsMode(t *testing.T) {
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/service-models", adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
 	list := mustDecode[serviceModelListResp](t, body)
-	want := map[string]string{
-		"svc-chat": "chat", "svc-emb": "embedding", "svc-dec": "decisions",
-		"svc-mixed": "embedding", "svc-mixed-dec": "embedding",
-		"svc-mixed-chat-dec": "decisions", "svc-empty": "chat",
+	type wantRow struct {
+		mode       string
+		protocols  []string
+		reviewerOK bool
+	}
+	want := map[string]wantRow{
+		"svc-chat":           {"chat", []string{"openai-completions"}, true},
+		"svc-emb":            {"embedding", []string{"openai-embeddings"}, false},
+		"svc-dec":            {"decisions", []string{"openai-decisions"}, false},
+		"svc-mixed":          {"embedding", []string{"openai-completions", "openai-embeddings"}, false},
+		"svc-mixed-dec":      {"embedding", []string{"openai-decisions", "openai-embeddings"}, false},
+		"svc-mixed-chat-dec": {"decisions", []string{"openai-completions", "openai-decisions"}, false},
+		"svc-empty":          {"chat", []string{}, false},
 	}
 	seen := map[string]bool{}
 	for _, row := range list.ServiceModels {
-		if wantMode, ok := want[row.Name]; ok {
+		if wantRow, ok := want[row.Name]; ok {
 			seen[row.Name] = true
-			if row.Mode != wantMode {
-				t.Errorf("mode of %s = %q, want %q", row.Name, row.Mode, wantMode)
+			if row.Mode != wantRow.mode {
+				t.Errorf("mode of %s = %q, want %q", row.Name, row.Mode, wantRow.mode)
+			}
+			if !slices.Equal(row.Protocols, wantRow.protocols) {
+				t.Errorf("protocols of %s = %v, want %v", row.Name, row.Protocols, wantRow.protocols)
+			}
+			if row.ReviewerCompatible != wantRow.reviewerOK {
+				t.Errorf("reviewer_compatible of %s = %v, want %v", row.Name, row.ReviewerCompatible, wantRow.reviewerOK)
 			}
 		}
 		if row.ProtocolType != "" {
@@ -260,12 +278,36 @@ func TestListServiceModelsMode(t *testing.T) {
 	if len(seen) != len(want) {
 		t.Fatalf("matched service models = %d, want %d", len(seen), len(want))
 	}
+	// 空协议与 false 也必须显式出现在列表响应（不能因 omitempty 被省略）。
+	var rawList struct {
+		ServiceModels []map[string]json.RawMessage `json:"service_models"` // renamed:asserts-absence
+	}
+	if err := json.Unmarshal(body, &rawList); err != nil {
+		t.Fatalf("decode raw service model list: %v", err)
+	}
+	checkedEmpty := false
+	for _, row := range rawList.ServiceModels {
+		var name string
+		if err := json.Unmarshal(row["name"], &name); err != nil || name != "svc-empty" {
+			continue
+		}
+		checkedEmpty = true
+		if string(row["protocols"]) != "[]" || string(row["reviewer_compatible"]) != "false" {
+			t.Fatalf("svc-empty list fields = protocols:%s reviewer_compatible:%s, want []/false",
+				row["protocols"], row["reviewer_compatible"])
+		}
+	}
+	if !checkedEmpty {
+		t.Fatalf("svc-empty not found in raw service model list")
+	}
 	// 单资源响应刻意不带 mode（与列表响应形状不同），用原始 JSON 键断言。
 	status, body = doRequest(t, srv, http.MethodGet, "/admin/service-models/"+itoa(chatSvc.ID), adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
 	single := mustDecode[map[string]any](t, body)
-	if _, ok := single["mode"]; ok {
-		t.Fatalf("single service model response unexpectedly has mode: %s", body)
+	for _, key := range []string{"mode", "protocols", "reviewer_compatible"} {
+		if _, ok := single[key]; ok {
+			t.Fatalf("single service model response unexpectedly has %s: %s", key, body)
+		}
 	}
 }
 

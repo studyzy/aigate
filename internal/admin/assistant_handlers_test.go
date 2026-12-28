@@ -27,6 +27,7 @@ import (
 	"time"
 
 	trpcevent "trpc.group/trpc-go/trpc-agent-go/event"
+	trpcmodel "trpc.group/trpc-go/trpc-agent-go/model"
 
 	"aigate/internal/admin"
 	"aigate/internal/assistant"
@@ -438,12 +439,14 @@ type assistantConfigResponse struct {
 }
 
 type assistantSessionResponse struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Mode        string `json:"mode"`
-	ActiveRunID string `json:"active_run_id"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	ID                   string `json:"id"`
+	Title                string `json:"title"`
+	Mode                 string `json:"mode"`
+	ActiveRunID          string `json:"active_run_id"`
+	LastMessagePreview   string `json:"last_message_preview"`
+	PendingApprovalCount int    `json:"pending_approval_count"`
+	CreatedAt            string `json:"created_at"`
+	UpdatedAt            string `json:"updated_at"`
 }
 
 type assistantSessionListResponse struct {
@@ -1698,4 +1701,56 @@ func TestAssistantNilServiceRoutes404(t *testing.T) {
 	// 既有管理面路由不受影响。
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/provider-models", adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
+}
+
+func TestAssistantSessionListAndDetailSummaryFields(t *testing.T) {
+	f := newAssistantAdminFixture(t)
+	ctx := context.Background()
+	s1 := f.createSession(t, f.adminToken, "summary one", "manual")
+	s2 := f.createSession(t, f.adminToken, "summary two", "manual")
+
+	userEvent := &trpcevent.Event{Response: &trpcmodel.Response{
+		Object: trpcmodel.ObjectTypeChatCompletion,
+		Choices: []trpcmodel.Choice{{Message: trpcmodel.Message{
+			Role: trpcmodel.RoleUser, Content: "please use gk-1234567890abcdef now",
+		}}},
+	}}
+	raw, err := json.Marshal(userEvent)
+	if err != nil {
+		t.Fatalf("marshal event: %v", err)
+	}
+	if err := f.store.AppendAssistantSessionEvent(ctx, s1.ID, raw); err != nil {
+		t.Fatalf("append event: %v", err)
+	}
+	approval := &model.AssistantApproval{
+		ID: "appr-summary-pending", AdminUserID: f.adminID, SessionID: s1.ID, RunID: "run-summary",
+		ToolCallID: "call-summary", ToolName: "tool", Operation: "update_item", ModeSnapshot: "manual",
+	}
+	if err := f.store.CreateAssistantApproval(ctx, approval); err != nil {
+		t.Fatalf("create approval: %v", err)
+	}
+
+	status, body := doRequest(t, f.srv, http.MethodGet, "/admin/assistant/sessions?page=1&page_size=50", f.adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	list := mustDecode[assistantSessionListResponse](t, body)
+	byID := map[string]assistantSessionResponse{}
+	for _, session := range list.Sessions {
+		byID[session.ID] = session
+	}
+	got := byID[s1.ID]
+	if got.PendingApprovalCount != 1 || strings.Contains(got.LastMessagePreview, "gk-1234567890abcdef") ||
+		!strings.Contains(got.LastMessagePreview, "[REDACTED]") {
+		t.Fatalf("session summary = %+v", got)
+	}
+	empty := byID[s2.ID]
+	if empty.PendingApprovalCount != 0 || empty.LastMessagePreview != "" {
+		t.Fatalf("empty session summary = %+v", empty)
+	}
+
+	status, body = doRequest(t, f.srv, http.MethodGet, "/admin/assistant/sessions/"+s1.ID, f.adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	detail := mustDecode[assistantSessionDetailResponse](t, body)
+	if detail.Session.PendingApprovalCount != 1 || detail.Session.LastMessagePreview != got.LastMessagePreview {
+		t.Fatalf("detail summary = %+v, want preview %q count 1", detail.Session, got.LastMessagePreview)
+	}
 }

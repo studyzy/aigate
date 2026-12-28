@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -13,6 +13,7 @@ import {
   type HistoryMessage,
   type HistoryToolCall,
 } from "@/lib/assistantApi";
+import { copyText } from "@/lib/clipboard";
 import { ApprovalCard } from "./ApprovalCard";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
 
@@ -139,6 +140,8 @@ export function MessageList({
 }: MessageListProps) {
   const { t } = useI18n();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyErrorKey, setCopyErrorKey] = useState<string | null>(null);
+  const secretValueRefs = useRef<Record<string, HTMLPreElement | null>>({});
   const error = live?.error ?? runError ?? null;
   const errorText = error
     ? error.text ?? (error.code ? t(classifyRunError(error.code).key) : t("assistant.error.code.generic"))
@@ -155,11 +158,13 @@ export function MessageList({
     approvals.length > 0;
 
   async function copySecret(key: string, value: string) {
-    try {
-      await navigator.clipboard?.writeText(value);
+    const copied = await copyText(value, secretValueRefs.current[key]);
+    if (copied) {
       setCopiedKey(key);
-    } catch {
+      setCopyErrorKey(null);
+    } else {
       setCopiedKey(null);
+      setCopyErrorKey(key);
     }
   }
 
@@ -254,7 +259,7 @@ export function MessageList({
                 </Badge>
               ) : null}
               {retryable && onRetryLast ? (
-                <Button size="sm" className="min-h-10" onClick={onRetryLast}>
+                <Button size="sm" className="min-h-11" onClick={onRetryLast}>
                   {t("assistant.error.retryLast")}
                 </Button>
               ) : null}
@@ -314,14 +319,24 @@ export function MessageList({
             {Object.entries(secretCard.values).map(([key, value]) => (
               <div key={key} className="rounded-lg border border-line bg-surface p-2">
                 <div className="text-[11px] font-medium text-slate-500">{key}</div>
-                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-800">
+                <pre
+                  ref={(node) => {
+                    secretValueRefs.current[key] = node;
+                  }}
+                  className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-800"
+                >
                   {value}
                 </pre>
+                {copyErrorKey === key ? (
+                  <p role="alert" className="mt-1 text-xs text-red-700">
+                    {t("assistant.secret.copyFailed")}
+                  </p>
+                ) : null}
                 <div className="mt-1 flex justify-end">
                   <Button
                     size="sm"
                     variant="secondary"
-                    className="min-h-10"
+                    className="min-h-11"
                     onClick={() => void copySecret(key, value)}
                   >
                     {copiedKey === key ? t("assistant.secret.copied") : t("assistant.secret.copy")}

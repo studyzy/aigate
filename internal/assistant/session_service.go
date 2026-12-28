@@ -413,11 +413,28 @@ func (s *SessionService) History(ctx context.Context, adminID uint, sessionID st
 	if err != nil {
 		return nil, nil, err
 	}
+	messages, err := assistantHistoryMessages(rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	approvals, err := s.Store.ListAssistantSessionApprovals(ctx, adminID, sessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	views := make([]ApprovalView, 0, len(approvals))
+	for _, approval := range approvals {
+		views = append(views, approvalViewOf(approval))
+	}
+	return messages, views, nil
+}
+
+// assistantHistoryMessages 从持久化会话事件解析 UI 历史消息（user/assistant/tool 投影）。
+func assistantHistoryMessages(rows []model.AssistantSessionEvent) ([]HistoryMessage, error) {
 	messages := make([]HistoryMessage, 0)
 	for _, row := range rows {
 		var evt event.Event
 		if err := json.Unmarshal([]byte(row.Event), &evt); err != nil {
-			return nil, nil, fmt.Errorf("decode assistant session event %d: %w", row.ID, err)
+			return nil, fmt.Errorf("decode assistant session event %d: %w", row.ID, err)
 		}
 		if evt.Response == nil {
 			continue
@@ -464,15 +481,46 @@ func (s *SessionService) History(ctx context.Context, adminID uint, sessionID st
 			}
 		}
 	}
-	approvals, err := s.Store.ListAssistantSessionApprovals(ctx, adminID, sessionID)
+	return messages, nil
+}
+
+// LastMessagePreview 返回会话最近一条 user/assistant 消息的脱敏预览（≤80 rune），
+// 只回看最近 assistantPreviewLookback 条事件；供会话列表摘要使用。
+func (s *SessionService) LastMessagePreview(ctx context.Context, adminID uint, sessionID string) (string, error) {
+	rows, err := s.Store.ListAssistantSessionEvents(ctx, adminID, sessionID, assistantPreviewLookback)
 	if err != nil {
-		return nil, nil, err
+		return "", err
 	}
-	views := make([]ApprovalView, 0, len(approvals))
-	for _, approval := range approvals {
-		views = append(views, approvalViewOf(approval))
+	messages, err := assistantHistoryMessages(rows)
+	if err != nil {
+		return "", err
 	}
-	return messages, views, nil
+	return assistantLastMessagePreview(messages), nil
+}
+
+// assistantPreviewLookback 是摘要回看的事件条数上限（最近消息通常在最后几条事件内）。
+const assistantPreviewLookback = 50
+
+// assistantPreviewMaxRunes 是会话列表最后消息预览的最大 rune 数。
+const assistantPreviewMaxRunes = 80
+
+// assistantLastMessagePreview 从历史消息中取最近一条 user/assistant 的非空 content，
+// 经脱敏器清洗、折叠空白并截断到 ≤80 rune。
+func assistantLastMessagePreview(messages []HistoryMessage) string {
+	sanitizer := NewSanitizer()
+	for i := len(messages) - 1; i >= 0; i-- {
+		message := messages[i]
+		if message.Role != "user" && message.Role != "assistant" {
+			continue
+		}
+		content := strings.TrimSpace(message.Content)
+		if content == "" {
+			continue
+		}
+		text := strings.Join(strings.Fields(sanitizer.SanitizeText(content)), " ")
+		return truncateRunes(text, assistantPreviewMaxRunes)
+	}
+	return ""
 }
 
 // approvalViewOf 把存储层审批记录投影为不含密文的 ApprovalView。

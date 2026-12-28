@@ -664,6 +664,35 @@ func (s *Store) ListAssistantSessionApprovals(ctx context.Context, adminID uint,
 	return rows, nil
 }
 
+// CountPendingAssistantApprovalsBySession 按 owner 批量统计会话下 status=pending 的审批数，
+// 用于会话列表的待确认角标（单次 GROUP BY 查询，避免逐会话聚合）。无 pending 的会话不出现在
+// 返回 map 中（调用方按 0 处理）；sessionIDs 为空时返回空 map。
+func (s *Store) CountPendingAssistantApprovalsBySession(ctx context.Context, adminID uint, sessionIDs []string) (map[string]int, error) {
+	out := make(map[string]int, len(sessionIDs))
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("count assistant pending approvals: store is nil")
+	}
+	if adminID == 0 || len(sessionIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		SessionID string
+		Count     int
+	}
+	if err := s.db.WithContext(ctx).
+		Model(&AssistantApproval{}).
+		Select("session_id, count(*) AS count").
+		Where("admin_user_id = ? AND status = ? AND session_id IN ?", adminID, AssistantApprovalStatusPending, sessionIDs).
+		Group("session_id").
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("count assistant pending approvals: %w", err)
+	}
+	for _, row := range rows {
+		out[row.SessionID] = row.Count
+	}
+	return out, nil
+}
+
 // DecideAssistantApproval 管理员决策审批（CAS：owner、status=pending、expires_at>now）：
 // 批准 → approved（encryptedArgs 非 nil 时替换密文，nil 保留原有密文）；拒绝 → denied 并清密文。
 // decided_by 记录为 "admin:<id>"，decided_at 记录决策时间；非空 reason 覆盖原原因（>512 截断），

@@ -25,12 +25,19 @@ import { ApiError } from "@/lib/errors";
 
 import { SettingsDrawer } from "./SettingsDrawer";
 
-function model(id: number, name: string, mode: ServiceModel["mode"], enabled = true): ServiceModel {
+function model(
+  id: number,
+  name: string,
+  mode: ServiceModel["mode"],
+  enabled = true,
+  reviewerCompatible = mode === "chat",
+): ServiceModel {
   return {
     id,
     kind: "down",
     protocol_type: "",
     mode,
+    reviewer_compatible: reviewerCompatible,
     name,
     name_key: name,
     display_name: name,
@@ -126,6 +133,8 @@ let modelsData: ServiceModel[];
 let putConfigBodies: AssistantConfigInput[];
 let putKeyCalls: Array<{ path: string; body: Record<string, unknown> }>;
 let failConfigPut: Error | null;
+let failModelsQuery: boolean;
+let failKeyQuery: boolean;
 
 beforeEach(() => {
   setLang("en");
@@ -136,10 +145,13 @@ beforeEach(() => {
     model(2, "chat-b", "chat"),
     model(3, "embed-a", "embedding"),
     model(4, "chat-disabled", "chat", false),
+    model(5, "chat-incompat", "chat", true, false),
   ];
   putConfigBodies = [];
   putKeyCalls = [];
   failConfigPut = null;
+  failModelsQuery = false;
+  failKeyQuery = false;
   state.api.mockReset();
   state.api.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === "/admin/assistant/config") {
@@ -162,8 +174,12 @@ beforeEach(() => {
       }
       return configData;
     }
-    if (path === "/admin/service-models") return { service_models: modelsData };
+    if (path === "/admin/service-models") {
+      if (failModelsQuery) throw new ApiError("models unavailable", 500);
+      return { service_models: modelsData };
+    }
     if (path === `/admin/keys/${keyData.id}`) {
+      if (failKeyQuery) throw new ApiError("key unavailable", 500);
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>;
         putKeyCalls.push({ path, body });
@@ -208,6 +224,7 @@ describe("SettingsDrawer", () => {
     const assistantOptions = Array.from(assistant.options).map((option) => option.textContent ?? "");
     expect(assistantOptions).toContain("chat-a (#1)");
     expect(assistantOptions).toContain("chat-b (#2)");
+    expect(assistantOptions).toContain("chat-incompat (#5)");
     expect(assistantOptions.some((text) => text.includes("embed-a"))).toBe(false);
     expect(assistantOptions.some((text) => text.includes("chat-disabled"))).toBe(false);
     const reviewer = screen.getByRole("combobox", { name: "Reviewer model" }) as HTMLSelectElement;
@@ -216,6 +233,7 @@ describe("SettingsDrawer", () => {
     expect(reviewerOptions).toContain("chat-a (#1)");
     expect(reviewerOptions).toContain("chat-b (#2)");
     expect(reviewerOptions.some((text) => text.includes("embed-a"))).toBe(false);
+    expect(reviewerOptions.some((text) => text.includes("chat-incompat"))).toBe(false);
     expect(
       screen.getAllByText(/Not recommended: review and execution use the same model/).length,
     ).toBeGreaterThan(0);
@@ -345,8 +363,7 @@ describe("SettingsDrawer", () => {
       approval_timeout_seconds: 900,
       rebuild_internal_key: false,
     });
-    expect(await screen.findByText("Settings saved.")).toBeTruthy();
-    expect(screen.getByText(/Usage is counted against the owner's quota/)).toBeTruthy();
+    expect(await screen.findByText(/Settings saved\. Usage is counted against the key owner's quota/)).toBeTruthy();
   });
 
   it("maps unsupported reviewer protocol errors returned on save", async () => {
@@ -361,5 +378,60 @@ describe("SettingsDrawer", () => {
     expect(alert.textContent).toContain(
       "The selected reviewer model does not support the OpenAI Chat Completions protocol.",
     );
+  });
+
+  it("warns when the assistant model itself cannot be reused as the reviewer", async () => {
+    configData = makeConfig({ service_model_id: 5, service_model_name: "chat-incompat" });
+    renderDrawer();
+    await openSettings();
+    expect(
+      screen.getByText("The assistant model does not support the reviewer protocol; choose a separate reviewer model."),
+    ).toBeTruthy();
+  });
+
+  it("never offers Fix bindings for disabled or expired keys", async () => {
+    configData = makeConfig({
+      ready: false,
+      ready_reason: "internal key is disabled",
+      internal_key: {
+        ...makeConfig().internal_key,
+        status: "disabled",
+        ready: false,
+        ready_reason: "internal key is disabled",
+      },
+    });
+    renderDrawer();
+    await openSettings();
+    expect(screen.queryByRole("button", { name: "Fix bindings" })).toBeNull();
+    cleanup();
+
+    configData = makeConfig({
+      ready: false,
+      ready_reason: "internal key is expired",
+      internal_key: {
+        ...makeConfig().internal_key,
+        status: "expired",
+        ready: false,
+        ready_reason: "internal key is expired",
+      },
+    });
+    renderDrawer();
+    await openSettings();
+    expect(screen.queryByRole("button", { name: "Fix bindings" })).toBeNull();
+  });
+
+  it("shows model and key load failures with retry actions", async () => {
+    failModelsQuery = true;
+    failKeyQuery = true;
+    renderDrawer();
+    await openSettings();
+    const modelsAlert = (await screen.findByText("Could not load model services.")).parentElement as HTMLElement;
+    const keyAlert = (await screen.findByText("Could not load the dedicated key.")).parentElement as HTMLElement;
+    failModelsQuery = false;
+    failKeyQuery = false;
+    fireEvent.click(within(modelsAlert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getAllByRole("option", { name: "chat-a (#1)" }).length).toBeGreaterThan(0));
+    fireEvent.click(within(keyAlert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/RPM 10/)).toBeTruthy();
   });
 });

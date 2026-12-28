@@ -3696,6 +3696,8 @@ chat。管理面不做强制校验。
 | `kind` | string | 只读。本资源恒为 `"down"`（上游模型响应返回 `"up"`）。 |
 | `protocol_type` | string | `down` 行恒为空串（协议值只出现在 `up` 行）。 |
 | `mode` | string | 只读模型类型，由沿候选边递归收集到的叶子 `up` 行协议族派生，取值与口径同 `GET /v1/models` 的 `mode`（优先级 image > embedding > rerank > decisions > chat；不过滤 disabled）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
+| `protocols` | string[] | 只读：叶子 `up` 候选协议去重后的升序集合（如 `["openai-completions"]`）；无候选为空数组。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
+| `reviewer_compatible` | boolean | 只读：`protocols` 非空且全部为 `openai-completions` 时为 `true`（管理助手审查模型协议白名单口径）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `name` | string | 公开名；回显给客户端。`name_key` 由它派生。 |
 | `name_key` | string | 只读归一化匹配键（`name` 小写、去空白、`/` `:` → `-`），全局唯一。数据面先按它精确匹配，未命中再按归一化别名匹配（见下文「全局别名」）。 |
 | `display_name` / `description` | string | 可选。 |
@@ -5087,12 +5089,14 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 
 **内部密钥**：名称为 `管理助手（自动创建）`，出现在普通密钥列表中；明文只以加密形式保存在 `assistant_config.internal_key_enc`（接口只返回前缀与状态，绝不回显明文）。模型调用以该密钥在进程内发起，用量同时记在密钥与属主名下：**用量计入属主配额；属主配额耗尽或属主被停用将导致助手不可用**。管理员可通过既有 `/admin/keys*` 接口编辑/停用/轮换/删除该密钥；轮换或停用后配置变为 `ready=false` 并给出原因，重新保存配置（或 `rebuild_internal_key=true`）即可修复；其他管理员可用 `rebuild_internal_key=true` 显式接管归属。
 
+助手设置中的密钥面板只编辑密钥级限流；按模型限流（`model_rpm_limit` / `model_tpm_limit`）位于同一密钥资源上，在该面板保存时保持不变，仍通过既有 `/admin/keys*` 接口管理。助手用该密钥调用所选模型与审查模型，因此密钥级限流与对应模型的按模型限流都会生效。
+
 #### 会话、运行与 SSE 生命周期
 
-- `GET /admin/assistant/sessions` 仅列出当前管理员自己的未软删会话，按 `updated_at DESC, id ASC` 排序，返回 `{"sessions": [...], "total": N, "page": 1, "page_size": 50}`；`page` 默认 1、`page_size` 默认 50（上限 500），非法值返回 400（`invalid page` / `invalid page_size`）。
+- `GET /admin/assistant/sessions` 仅列出当前管理员自己的未软删会话，按 `updated_at DESC, id ASC` 排序，返回 `{"sessions": [...], "total": N, "page": 1, "page_size": 50}`；`page` 默认 1、`page_size` 默认 50（上限 500），非法值返回 400（`invalid page` / `invalid page_size`）。每个会话项带 `last_message_preview`（最近一条 `user`/`assistant` 消息内容，脱敏、折叠空白并截断到 80 rune；无消息为空串）与 `pending_approval_count`（仍为 `pending` 的审批数），会话列表因此无需逐会话请求即可为所有已加载会话显示预览与待确认徽标。
 - `POST /admin/assistant/sessions` 接受可选 `title`（脱敏并截断到 191 rune）与可选 `mode`（`manual`/`auto_review`/`full_auto`；省略/空值默认 `manual`）。每管理员未软删会话上限 200（`429 assistant session limit reached`）。标题为空时首条消息会自动生成脱敏且 ≤40 字符的标题。
 - `PUT /admin/assistant/sessions/{id}` 接受可选的 `title` 和/或 `mode`（指针语义：未传保持原值，显式空/非法 `mode` 返回 400）；新模式在**下一次**运行启动时快照，已有活跃运行或待决审批保持原模式。`DELETE` 先取消活跃运行与待决审批，再软删会话。
-- `GET /admin/assistant/sessions/{id}` 返回 `{"session": ..., "messages": [...], "approvals": [...], "cards": [...], "active_run": ...}`；`messages`/`approvals`/`cards` 恒为数组（非 null），`active_run` 仅在存在活跃运行时输出。消息只投影脱敏后的 `user`/`assistant`/`tool` 历史（`tool_calls[].arguments`/`result` 为脱敏 JSON 值，`status` 为 `requested` 或 `completed`）；审批视图/卡片不含 `arguments_enc`、`args_sha256`、`admin_user_id` 或秘密值。
+- `GET /admin/assistant/sessions/{id}` 返回 `{"session": ..., "messages": [...], "approvals": [...], "cards": [...], "active_run": ...}`；内嵌 `session` 与列表项一样带 `last_message_preview`/`pending_approval_count` 摘要。`messages`/`approvals`/`cards` 恒为数组（非 null），`active_run` 仅在存在活跃运行时输出。消息只投影脱敏后的 `user`/`assistant`/`tool` 历史（`tool_calls[].arguments`/`result` 为脱敏 JSON 值，`status` 为 `requested` 或 `completed`）；审批视图/卡片不含 `arguments_enc`、`args_sha256`、`admin_user_id` 或秘密值。创建/更新会话响应不计算摘要，两字段分别为 `last_message_preview: ""` 与 `pending_approval_count: 0`。
 - `POST /admin/assistant/sessions/{id}/messages` 请求 `{"content": "..."}`（`content` 必填且 ≤16 KiB；空/空白/超限返回 400），成功返回 **202** `{"run_id": "run_...", "mode": "..."}`（仅这两个字段）。错误：不存在/越权 404；助手禁用或未就绪 409（`assistant is disabled` / `assistant is not ready`）；同会话已有活跃运行 409（`assistant run already active`）；每管理员 2 条/全站 16 条活跃运行上限 429（`assistant run limit reached`）；运行启动失败或内部错误 500（固定 `assistant run failed to start`）；停机中 503（`assistant service is shutting down`）。取消接口幂等（无活跃运行也返回 `{"ok": true}`），并取消待决审批。
 - 运行生命周期：运行类型为 `running`，终止状态为 `completed`/`failed`/`cancelled`/`aborted`；等待审批时运行行仍为 `running`。租约 60 秒、每 15 秒续租；实例崩溃/重启后陈旧运行标记 `aborted`，待决审批置为过期；已批准未执行的审批标记 `aborted` 且**绝不会**自动执行。运行最长 30 分钟（`run_timeout`）；优雅停机时在途运行取消（`server_shutdown`）。
 - 模型/工具调用：每次工具调用经受限进程内 mux，只暴露助手工具目录（不含 `/admin/assistant/*`、`/v1`、`/mcp`、`/a2a`、`/ui`、`/admin/import`）；模型调用仍经过数据面内部处理（护栏、Agent 上下文策略、配额/限流、路由缓存、用量记账、webhook 事件），但**不经过**外层请求日志/回调/metrics 中间件。

@@ -16,7 +16,7 @@ vi.mock("@/lib/api", () => ({
 }));
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
@@ -121,20 +121,12 @@ function streamOf(chunks: string[]): ReadableStream<Uint8Array> {
   });
 }
 
-function openStream(chunks: string[]): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
-    },
-  });
-}
-
 interface StreamPlan {
   frames: string[];
   hold?: boolean;
   gate?: Promise<void>;
   finish?: boolean;
+  push?: (frame: string) => void;
 }
 
 let configData: AssistantConfig;
@@ -142,6 +134,9 @@ let sessionsData: AssistantSession[];
 let details: Record<string, AssistantSessionDetail>;
 let streamQueue: StreamPlan[];
 let failMessagesWith: Error | null;
+let decisionGate: Promise<void> | null;
+let cancelGate: Promise<void> | null;
+let messagesGate: Promise<void> | null;
 let nextSessionId: number;
 let nextRunId: number;
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -152,6 +147,9 @@ function resetData() {
   details = { s1: makeDetail(sessionsData[0]) };
   streamQueue = [];
   failMessagesWith = null;
+  decisionGate = null;
+  cancelGate = null;
+  messagesGate = null;
   nextSessionId = 2;
   nextRunId = 1;
 }
@@ -171,11 +169,15 @@ beforeEach(() => {
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
     if (path === "/admin/assistant/config") return clone(configData);
     if (path.startsWith("/admin/assistant/sessions?")) {
+      const query = new URLSearchParams(path.split("?")[1] ?? "");
+      const page = Number(query.get("page") ?? "1");
+      const pageSize = Number(query.get("page_size") ?? "50");
+      const start = (page - 1) * pageSize;
       return {
-        sessions: clone(sessionsData),
+        sessions: clone(sessionsData.slice(start, start + pageSize)),
         total: sessionsData.length,
-        page: 1,
-        page_size: 50,
+        page,
+        page_size: pageSize,
       };
     }
     if (path === "/admin/assistant/sessions" && method === "POST") {
@@ -210,6 +212,7 @@ beforeEach(() => {
       }
     }
     if (/^\/admin\/assistant\/sessions\/[^/]+\/messages$/.test(path) && method === "POST") {
+      if (messagesGate) await messagesGate;
       if (failMessagesWith) throw failMessagesWith;
       const id = path.split("/")[4];
       const runId = `run-${nextRunId++}`;
@@ -229,6 +232,7 @@ beforeEach(() => {
       return { run_id: runId, mode: details[id]?.session.mode ?? "manual" };
     }
     if (/^\/admin\/assistant\/approvals\/[^/]+\/decision$/.test(path) && method === "POST") {
+      if (decisionGate) await decisionGate;
       const id = path.split("/")[4];
       const now = new Date().toISOString();
       return {
@@ -251,6 +255,7 @@ beforeEach(() => {
       };
     }
     if (/^\/admin\/assistant\/sessions\/[^/]+\/cancel$/.test(path) && method === "POST") {
+      if (cancelGate) await cancelGate;
       return { ok: true };
     }
     return {};
@@ -279,11 +284,26 @@ beforeEach(() => {
         details[id] = { ...details[id], active_run: undefined };
       }
     }
+    if (plan.hold) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const frame of plan.frames) controller.enqueue(encoder.encode(frame));
+          plan.push = (frame: string) => controller.enqueue(encoder.encode(frame));
+        },
+      });
+      return {
+        ok: true,
+        status: 200,
+        body: stream,
+        json: async () => ({}),
+      } as Response;
+    }
     return {
       ok: true,
       status: 200,
       statusText: "OK",
-      body: plan.hold ? openStream(plan.frames) : streamOf(plan.frames),
+      body: streamOf(plan.frames),
       json: async () => ({}),
     } as Response;
   });
@@ -505,6 +525,22 @@ describe("AssistantPage", () => {
           cancel_requested: false,
           started_at: "2026-12-28T10:00:00Z",
         } as AssistantSessionDetail["active_run"],
+        messages: [
+          {
+            role: "assistant",
+            content: "Key rotated.",
+            tool_calls: [
+              {
+                tool_call_id: "tc-history",
+                tool_name: "aigate_keys",
+                operation: "POST /admin/keys",
+                arguments: {},
+                result: { token: "[REDACTED]", prefix: "sk-ag-" },
+                status: "completed",
+              },
+            ],
+          },
+        ],
       }),
     };
     streamQueue = [
@@ -702,6 +738,10 @@ describe("AssistantPage", () => {
     expect(await screen.findByTestId("approval-card-appr-1")).toBeTruthy();
     await waitFor(() => expect(document.title).toBe("(1) Admin Assistant · AIGate Console"));
     expect(screen.getAllByText("1 pending").length).toBeGreaterThan(0);
+    act(() => setLang("zh-CN"));
+    await waitFor(() => expect(document.title).toBe("(1) 管理助手 · AIGate 控制台"));
+    act(() => setLang("en"));
+    await waitFor(() => expect(document.title).toBe("(1) Admin Assistant · AIGate Console"));
 
     fireEvent.click(screen.getByRole("button", { name: "Approve and run" }));
     await waitFor(() => expect(apiCall("/admin/assistant/approvals/appr-1/decision", "POST")).toBeTruthy());
@@ -712,5 +752,258 @@ describe("AssistantPage", () => {
     expect(await screen.findByText("Approved; waiting for execution")).toBeTruthy();
     const textarea = await waitForTextarea();
     await waitFor(() => expect(document.activeElement).toBe(textarea));
+  });
+
+  it("only treats redacted secrets as lost when the operation mutates or the field is token-like", async () => {
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        messages: [
+          {
+            role: "assistant",
+            content: "Loaded profile.",
+            tool_calls: [
+              {
+                tool_call_id: "tc-read",
+                tool_name: "aigate_users",
+                operation: "GET /admin/users/1",
+                arguments: {},
+                result: { password: "[REDACTED]" },
+                status: "completed",
+              },
+            ],
+          },
+        ],
+      }),
+    };
+    renderPage();
+    expect(await screen.findAllByText("Loaded profile.")).toBeTruthy();
+    expect(screen.queryByText(/The plaintext can no longer be shown/)).toBeNull();
+    cleanup();
+
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        messages: [
+          {
+            role: "assistant",
+            content: "Updated mail settings.",
+            tool_calls: [
+              {
+                tool_call_id: "tc-write",
+                tool_name: "aigate_settings",
+                operation: "PUT /admin/settings",
+                arguments: {},
+                result: { smtp_password: "[REDACTED]" },
+                status: "completed",
+              },
+            ],
+          },
+        ],
+      }),
+    };
+    renderPage();
+    expect(await screen.findAllByText("Updated mail settings.")).toBeTruthy();
+    expect(await screen.findByText(/The plaintext can no longer be shown/)).toBeTruthy();
+  });
+
+  it("uses the selection fallback when the Clipboard API is unavailable and reports real failures", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    streamQueue = [
+      {
+        frames: [sseFrame({ type: "secret_once", payload: { values: { token: "sk-ag-COPYTEST" } } })],
+        hold: true,
+      },
+    ];
+    const originalExec = document.execCommand;
+    const execMock = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execMock });
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    try {
+      renderPage();
+      const card = await screen.findByTestId("secret-once-card");
+      fireEvent.click(within(card).getByRole("button", { name: "Copy" }));
+      await waitFor(() => expect(within(card).getByRole("button", { name: "Copied" })).toBeTruthy());
+      expect(execMock).toHaveBeenCalled();
+      execMock.mockReturnValue(false);
+      fireEvent.click(within(card).getByRole("button", { name: "Copied" }));
+      expect(await within(card).findByText("Copy failed; select the value and copy it manually.")).toBeTruthy();
+      expect(within(card).getByRole("button", { name: "Copy" })).toBeTruthy();
+      expect(screen.getByText("sk-ag-COPYTEST")).toBeTruthy();
+    } finally {
+      if (clipboardDescriptor) {
+        Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      } else {
+        delete (navigator as { clipboard?: unknown }).clipboard;
+      }
+      Object.defineProperty(document, "execCommand", { configurable: true, value: originalExec });
+    }
+  });
+
+  it("keeps an executed SSE approval when the delayed decision response says approved", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    const card = makeCard();
+    let releaseDecision!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseDecision = resolve;
+    });
+    decisionGate = gate;
+    const plan: StreamPlan = {
+      frames: [sseFrame({ id: 1, type: "approval_required", run_id: "run-1", payload: card })],
+      hold: true,
+    };
+    streamQueue = [plan];
+    renderPage();
+    expect(await screen.findByTestId("approval-card-appr-1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Approve and run" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/approvals/appr-1/decision", "POST")).toBeTruthy());
+    plan.push?.(
+      sseFrame({
+        id: 2,
+        type: "approval_resolved",
+        run_id: "run-1",
+        payload: {
+          approval_id: "appr-1",
+          status: "executed",
+          outcome: "executed",
+          decided_by: "admin:1",
+          risk_score: 50,
+          risk_level: "medium",
+          risk_threshold: 80,
+          reason: "",
+          expires_at: card.expires_at,
+          executed: true,
+          http_status: 200,
+          executed_at: new Date().toISOString(),
+        },
+      }),
+    );
+    await waitFor(() => expect(screen.getAllByText(/Executed/).length).toBeGreaterThan(0));
+    await act(async () => {
+      releaseDecision();
+      await gate;
+    });
+    await waitFor(() => expect(screen.queryByText("Approved; waiting for execution")).toBeNull());
+    expect(screen.getAllByText(/Executed/).length).toBeGreaterThan(0);
+  });
+
+  it("renders server-provided previews and pending counts for all loaded sessions", async () => {
+    sessionsData = [
+      makeSession("s1", { last_message_preview: "first preview", pending_approval_count: 0 }),
+      makeSession("s2", { last_message_preview: "second preview", pending_approval_count: 2 }),
+    ];
+    details = { s1: makeDetail(sessionsData[0]), s2: makeDetail(sessionsData[1]) };
+    renderPage();
+    expect(await screen.findByText("first preview")).toBeTruthy();
+    expect(await screen.findByText("second preview")).toBeTruthy();
+    expect(screen.getAllByText("2 pending").length).toBeGreaterThan(0);
+  });
+
+  it("loads older sessions with Load more without dropping loaded sessions", async () => {
+    sessionsData = Array.from({ length: 51 }, (_, index) =>
+      makeSession(`s${index + 1}`, {
+        title: `Conversation ${index + 1}`,
+        updated_at: `2026-12-28T10:${String(index).padStart(2, "0")}:00Z`,
+      }),
+    );
+    details = { s1: makeDetail(sessionsData[0]) };
+    renderPage();
+    expect(await screen.findByText("Conversation 1")).toBeTruthy();
+    expect(screen.queryByText("Conversation 51")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() =>
+      expect(state.api.mock.calls.some(([path]) => String(path).includes("page=2"))).toBe(true),
+    );
+    expect(await screen.findByText("Conversation 51")).toBeTruthy();
+    expect(screen.getByText("Conversation 1")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Load more" })).toBeNull());
+  });
+
+  it("keeps stream deltas that arrive while cancellation is in flight", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    let releaseCancel!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseCancel = resolve;
+    });
+    cancelGate = gate;
+    const plan: StreamPlan = {
+      frames: [sseFrame({ id: 1, type: "message_delta", run_id: "run-1", payload: { content: "first" } })],
+      hold: true,
+    };
+    streamQueue = [plan];
+    renderPage();
+    expect(await screen.findByText("first")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/cancel", "POST")).toBeTruthy());
+    plan.push?.(
+      sseFrame({ id: 2, type: "message_delta", run_id: "run-1", payload: { content: " second" } }),
+    );
+    await waitFor(() => expect(screen.getByText("first second")).toBeTruthy());
+    await act(async () => {
+      releaseCancel();
+      await gate;
+    });
+    expect(await screen.findByText("Stopped")).toBeTruthy();
+    expect(screen.getByText("first second")).toBeTruthy();
+  });
+
+  it("ignores a second synchronous send while the first request is in flight", async () => {
+    renderPage();
+    await waitForReadyPage();
+    const textarea = await waitForTextarea();
+    fireEvent.change(textarea, { target: { value: "hello once" } });
+    let releaseSend!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseSend = resolve;
+    });
+    messagesGate = gate;
+    const send = screen.getByRole("button", { name: "Send" });
+    act(() => {
+      send.click();
+      send.click();
+    });
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/messages", "POST")).toBeTruthy());
+    expect(
+      state.api.mock.calls.filter(([path]) => String(path) === "/admin/assistant/sessions/s1/messages").length,
+    ).toBe(1);
+    await act(async () => {
+      releaseSend();
+      await gate;
+    });
   });
 });

@@ -1,10 +1,11 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
 import { Badge, Button, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
+import { setDocumentTitleBadge } from "@/hooks/useDocumentTitle";
 import { downloadFile } from "@/lib/api";
 import {
   ASSISTANT_MODES,
@@ -20,8 +21,8 @@ import {
   updateAssistantSession,
   type AssistantEvent,
   type AssistantMode,
+  type AssistantSession,
   type AssistantSessionDetail,
-  type AssistantSessionList,
   type ApprovalCardData,
   type ApprovalDecisionInput,
   type ApprovalResolvedEvent,
@@ -58,6 +59,68 @@ function previewFor(detail: AssistantSessionDetail | undefined): string | undefi
   return undefined;
 }
 
+// 与后端脱敏器保持同一组敏感字段名；纯读取回包里的 [REDACTED] 不应触发「明文已丢失」。
+const SECRET_ALWAYS_KEYS = new Set([
+  "token",
+  "new_token",
+  "secret",
+  "api_key",
+  "api_key_secret",
+  "client_secret",
+  "access_token",
+  "refresh_token",
+  "csrf_token",
+  "private_key",
+]);
+const SECRET_MUTATION_KEYS = new Set([
+  "password",
+  "smtp_password",
+  "new_password",
+  "current_password",
+  "authorization",
+  "cookie",
+  "set-cookie",
+  "headers",
+  "custom_headers",
+  "custom_http_headers",
+  "upstream_headers",
+]);
+const MUTATION_OPERATION_RE =
+  /(?:^|[^a-z])(create|update|delete|put|post|patch|rotate|reset|set|add|remove|grant|revoke|import|enable|disable|modify|edit|save|replace|regenerate|rebuild)(?:$|[^a-z])/i;
+
+function isMutationOperation(operation: string | undefined): boolean {
+  return Boolean(operation && MUTATION_OPERATION_RE.test(operation));
+}
+
+function hasRedactedSecret(value: unknown, key: string, mutation: boolean, inSecrets: boolean): boolean {
+  if (typeof value === "string") {
+    if (value.trim() === "[REDACTED]") {
+      if (inSecrets && key === "value") return true;
+      if (SECRET_ALWAYS_KEYS.has(key)) return true;
+      return mutation && SECRET_MUTATION_KEYS.has(key);
+    }
+    const trimmed = value.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        return hasRedactedSecret(JSON.parse(trimmed), key, mutation, inSecrets);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => hasRedactedSecret(item, key, mutation, inSecrets));
+  }
+  if (value && typeof value === "object") {
+    return Object.entries(value as Record<string, unknown>).some(([childKey, childValue]) => {
+      const lower = childKey.toLowerCase();
+      return hasRedactedSecret(childValue, lower, mutation, inSecrets || lower === "secrets");
+    });
+  }
+  return false;
+}
+
 function filenameFor(payload: FileReadyPayload): string {
   if (payload.filename_hint) return payload.filename_hint;
   const slug = payload.operation.replace(/[^A-Za-z0-9_-]+/g, "_") || "export";
@@ -68,16 +131,57 @@ function sessionHasHiddenSecret(detail: AssistantSessionDetail | undefined): boo
   if (!detail) return false;
   for (const message of detail.messages) {
     for (const call of message.tool_calls ?? []) {
-      const result = call.result;
-      if (result === undefined || result === null) continue;
-      const text = typeof result === "string" ? result : JSON.stringify(result);
-      if (!text) continue;
-      if (/"(token|api_key|new_token|access_token|refresh_token|secret|password|new_password)"\s*:\s*"\[REDACTED\]"/i.test(text)) {
+      if (call.result === undefined || call.result === null) continue;
+      if (hasRedactedSecret(call.result, "", isMutationOperation(call.operation), false)) {
         return true;
       }
     }
   }
   return false;
+}
+
+const APPROVAL_STATUS_RANK: Record<string, number> = {
+  pending: 0,
+  approved: 1,
+  executing: 2,
+  denied: 3,
+  expired: 3,
+  cancelled: 3,
+  executed: 4,
+  failed: 4,
+  aborted: 4,
+};
+
+function approvalRank(status: string | undefined): number {
+  return status ? APPROVAL_STATUS_RANK[status] ?? 3 : 0;
+}
+
+/** mergeResolvedEvent 按单调状态合并审批结果：终态绝不被较晚到达的批准/待决响应回退，
+ * 同一终态下保留已到达的执行信息（executed/http_status/executed_at 等）。 */
+function mergeResolvedEvent(
+  prev: ApprovalResolvedEvent | undefined,
+  next: ApprovalResolvedEvent,
+): ApprovalResolvedEvent {
+  if (!prev) return next;
+  const prevRank = approvalRank(prev.status);
+  const nextRank = approvalRank(next.status);
+  if (nextRank < prevRank) return prev;
+  if (nextRank > prevRank) return next;
+  return {
+    ...prev,
+    ...next,
+    executed: next.executed ?? prev.executed,
+    http_status: next.http_status ?? prev.http_status,
+    executed_at: next.executed_at ?? prev.executed_at,
+    reason: next.reason ?? prev.reason,
+    decided_by: next.decided_by ?? prev.decided_by,
+    decided_at: next.decided_at ?? prev.decided_at,
+    risk_score: next.risk_score ?? prev.risk_score,
+    risk_level: next.risk_level ?? prev.risk_level,
+    risk_threshold: next.risk_threshold ?? prev.risk_threshold,
+    expires_at: next.expires_at ?? prev.expires_at,
+    card: next.card ?? prev.card,
+  };
 }
 
 /** AssistantPage 是管理助手主页面：会话、对话、SSE、审批、一次性明文、下载与设置。 */
@@ -89,14 +193,19 @@ export function AssistantPage() {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const composingRef = useRef(false);
   const autoSelectedRef = useRef(false);
+  const sendingRef = useRef(false);
+  const liveRef = useRef<LiveState | null>(null);
 
   const configQuery = useQuery({
     queryKey: ["assistant-config"],
     queryFn: getAssistantConfig,
   });
-  const sessionsQuery = useQuery({
+  const sessionsQuery = useInfiniteQuery({
     queryKey: ["assistant-sessions"],
-    queryFn: () => listAssistantSessions(1, 50),
+    queryFn: ({ pageParam }) => listAssistantSessions(pageParam, 50),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) =>
+      lastPage.page * lastPage.page_size < lastPage.total ? lastPage.page + 1 : undefined,
   });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const detailQuery = useQuery({
@@ -135,7 +244,18 @@ export function AssistantPage() {
   const [updatingMode, setUpdatingMode] = useState(false);
 
   const config = configQuery.data;
-  const sessions = sessionsQuery.data?.sessions ?? [];
+  const sessions = useMemo(() => {
+    const seen = new Set<string>();
+    const rows: AssistantSession[] = [];
+    for (const page of sessionsQuery.data?.pages ?? []) {
+      for (const session of page.sessions) {
+        if (seen.has(session.id)) continue;
+        seen.add(session.id);
+        rows.push(session);
+      }
+    }
+    return rows;
+  }, [sessionsQuery.data]);
   const detail = detailQuery.data;
   const ready = Boolean(config?.enabled && config?.ready);
   const currentRunId = submittedRun?.sessionId === selectedId ? submittedRun.runId : detail?.active_run?.id ?? null;
@@ -160,6 +280,7 @@ export function AssistantPage() {
 
   // 切换会话只重置当前页面的流状态，不取消后台运行；切回时从事件回放恢复。
   useEffect(() => {
+    liveRef.current = null;
     setLive(null);
     setModeNotice("");
     setPageError("");
@@ -175,7 +296,11 @@ export function AssistantPage() {
       delete next[selectedId];
       return next;
     });
-    setLive((prev) => (prev && prev.sessionId === selectedId && !prev.streaming ? null : prev));
+    const current = liveRef.current;
+    if (current && current.sessionId === selectedId && !current.streaming) {
+      liveRef.current = null;
+      setLive(null);
+    }
   }, [selectedId, currentRunId, detail]);
 
   useEffect(() => {
@@ -183,7 +308,7 @@ export function AssistantPage() {
     const sessionId = selectedId;
     const runId = currentRunId;
     const controller = new AbortController();
-    setLive({
+    const initialLive: LiveState = {
       sessionId,
       runId,
       text: "",
@@ -192,11 +317,17 @@ export function AssistantPage() {
       stopped: false,
       reconnectAttempt: 0,
       error: null,
-    });
+    };
+    liveRef.current = initialLive;
+    setLive(initialLive);
     const matches = (prev: LiveState | null): prev is LiveState =>
       Boolean(prev && prev.sessionId === sessionId && prev.runId === runId);
     const patchLive = (fn: (prev: LiveState) => LiveState) => {
-      setLive((prev) => (matches(prev) ? fn(prev) : prev));
+      const prev = liveRef.current;
+      if (!matches(prev)) return;
+      const next = fn(prev);
+      liveRef.current = next;
+      setLive(next);
     };
     const mergeCall = (existing: ToolCallView, patch: ToolCallView): ToolCallView => ({
       tool_call_id: patch.tool_call_id,
@@ -259,7 +390,10 @@ export function AssistantPage() {
         case "approval_resolved": {
           const resolved = event.payload as unknown as ApprovalResolvedEvent;
           if (!resolved?.approval_id) break;
-          setResolvedEvents((prev) => ({ ...prev, [resolved.approval_id]: resolved }));
+          setResolvedEvents((prev) => ({
+            ...prev,
+            [resolved.approval_id]: mergeResolvedEvent(prev[resolved.approval_id], resolved),
+          }));
           if (resolved.card?.approval_id) {
             setCardsById((prev) => ({
               ...prev,
@@ -403,9 +537,14 @@ export function AssistantPage() {
   }, [selectedId, approvalEntries, detail?.approvals, expiredLocally]);
 
   useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedId || !detail) return;
     setPendingBySession((prev) => (prev[selectedId] === pendingCount ? prev : { ...prev, [selectedId]: pendingCount }));
-  }, [selectedId, pendingCount]);
+  }, [selectedId, pendingCount, detail]);
+
+  useEffect(() => {
+    setDocumentTitleBadge(pendingCount);
+    return () => setDocumentTitleBadge(0);
+  }, [pendingCount]);
 
   useEffect(() => {
     const appName = t("app.name");
@@ -443,11 +582,6 @@ export function AssistantPage() {
     setPageError("");
     try {
       const created = await createAssistantSession({ mode: "manual" });
-      queryClient.setQueryData<AssistantSessionList>(["assistant-sessions"], (old) =>
-        old
-          ? { ...old, sessions: [created, ...old.sessions.filter((s) => s.id !== created.id)], total: old.total + 1 }
-          : { sessions: [created], total: 1, page: 1, page_size: 50 },
-      );
       queryClient.setQueryData<AssistantSessionDetail>(["assistant-session", created.id], {
         session: created,
         messages: [],
@@ -469,16 +603,6 @@ export function AssistantPage() {
     setPageError("");
     try {
       const updated = await updateAssistantSession(id, { title });
-      queryClient.setQueryData<AssistantSessionList>(["assistant-sessions"], (old) =>
-        old
-          ? {
-              ...old,
-              sessions: old.sessions.map((s) =>
-                s.id === id ? { ...s, title: updated.title, updated_at: updated.updated_at } : s,
-              ),
-            }
-          : old,
-      );
       queryClient.setQueryData<AssistantSessionDetail>(["assistant-session", id], (old) =>
         old ? { ...old, session: { ...old.session, title: updated.title, updated_at: updated.updated_at } } : old,
       );
@@ -493,16 +617,14 @@ export function AssistantPage() {
     try {
       await deleteAssistantSession(id);
       setSubmittedRun((prev) => (prev?.sessionId === id ? null : prev));
-      setLive((prev) => (prev?.sessionId === id ? null : prev));
+      if (liveRef.current?.sessionId === id) {
+        liveRef.current = null;
+        setLive(null);
+      }
       if (selectedId === id) {
         const next = sessions.find((session) => session.id !== id)?.id ?? null;
         setSelectedId(next);
       }
-      queryClient.setQueryData<AssistantSessionList>(["assistant-sessions"], (old) =>
-        old
-          ? { ...old, sessions: old.sessions.filter((s) => s.id !== id), total: Math.max(0, old.total - 1) }
-          : old,
-      );
       queryClient.removeQueries({ queryKey: ["assistant-session", id] });
       void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
     } catch (err) {
@@ -512,8 +634,10 @@ export function AssistantPage() {
 
   async function sendMessage(contentOverride?: string) {
     if (!selectedId) return;
+    if (sendingRef.current) return;
     const content = contentOverride ?? draftBySession[selectedId] ?? "";
     if (!content.trim()) return;
+    sendingRef.current = true;
     setSending(true);
     setPageError("");
     try {
@@ -543,6 +667,7 @@ export function AssistantPage() {
       void queryClient.invalidateQueries({ queryKey: ["assistant-session", selectedId] });
       void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }
@@ -553,14 +678,21 @@ export function AssistantPage() {
     setPageError("");
     try {
       await cancelAssistantRun(selectedId);
-      if (liveState) {
+      const currentLive =
+        liveRef.current && liveRef.current.sessionId === selectedId ? liveRef.current : null;
+      if (currentLive) {
         setStoppedTranscripts((prev) => ({
           ...prev,
-          [selectedId]: { text: liveState.text, toolCalls: liveState.toolCalls },
+          [selectedId]: { text: currentLive.text, toolCalls: currentLive.toolCalls },
         }));
       }
       setStoppedBySession((prev) => ({ ...prev, [selectedId]: true }));
-      setLive((prev) => (prev && prev.sessionId === selectedId ? { ...prev, stopped: true } : prev));
+      const latest = liveRef.current;
+      if (latest && latest.sessionId === selectedId) {
+        const stopped = { ...latest, stopped: true };
+        liveRef.current = stopped;
+        setLive(stopped);
+      }
     } catch (err) {
       setPageError(errorTextFor(err));
     } finally {
@@ -571,21 +703,19 @@ export function AssistantPage() {
   async function handleDecision(id: string, input: ApprovalDecisionInput) {
     try {
       const dto = await decideAssistantApproval(id, input);
-      setResolvedEvents((prev) => ({
-        ...prev,
-        [id]: {
-          approval_id: id,
-          status: dto.status,
-          decided_by: dto.decided_by,
-          risk_score: dto.risk_score,
-          risk_level: dto.risk_level,
-          reason: dto.reason,
-          expires_at: dto.expires_at,
-          decided_at: dto.decided_at,
-          executed_at: dto.executed_at,
-          http_status: dto.http_status,
-        },
-      }));
+      const resolved: ApprovalResolvedEvent = {
+        approval_id: id,
+        status: dto.status,
+        decided_by: dto.decided_by,
+        risk_score: dto.risk_score,
+        risk_level: dto.risk_level,
+        reason: dto.reason,
+        expires_at: dto.expires_at,
+        decided_at: dto.decided_at,
+        executed_at: dto.executed_at,
+        http_status: dto.http_status,
+      };
+      setResolvedEvents((prev) => ({ ...prev, [id]: mergeResolvedEvent(prev[id], resolved) }));
       setExpiredLocally((prev) => {
         if (!prev.has(id)) return prev;
         const next = new Set(prev);
@@ -681,8 +811,11 @@ export function AssistantPage() {
     previewBySession,
     runningIds,
     creating,
+    hasMore: Boolean(sessionsQuery.hasNextPage),
+    loadingMore: sessionsQuery.isFetchingNextPage,
     onSelect: setSelectedId,
     onCreate: () => createSession(),
+    onLoadMore: () => sessionsQuery.fetchNextPage(),
     onRename: renameSession,
     onDelete: removeSession,
   };
@@ -833,12 +966,12 @@ export function AssistantPage() {
                 <li>{t("assistant.guide.step4")}</li>
               </ol>
               <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="sm" className="min-h-10" onClick={() => setSettingsOpen(true)}>
+                <Button size="sm" className="min-h-11" onClick={() => setSettingsOpen(true)}>
                   {t("assistant.guide.openSettings")}
                 </Button>
                 <a
                   href="/ui/service-models"
-                  className="inline-flex min-h-10 items-center rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-700 hover:bg-surface-hover"
+                  className="inline-flex min-h-11 items-center rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-700 hover:bg-surface-hover"
                 >
                   {t("assistant.guide.createModel")}
                 </a>
@@ -941,9 +1074,11 @@ export function AssistantPage() {
               files={fileCards}
               onDownload={download}
               secretCard={secretCardForSelected}
-              onCloseSecret={() =>
-                setSecretCards((prev) => prev.filter((card) => card.sessionId !== selectedId))
-              }
+              onCloseSecret={() => {
+                if (!selectedId) return;
+                setSecretDismissed((prev) => ({ ...prev, [selectedId]: true }));
+                setSecretCards((prev) => prev.filter((card) => card.sessionId !== selectedId));
+              }}
               showSecretLostHint={showSecretLostHint}
               streaming={Boolean(liveState?.streaming)}
             />

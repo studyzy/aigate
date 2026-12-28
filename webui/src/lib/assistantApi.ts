@@ -1,4 +1,4 @@
-import type { ApiKey, KeyServiceModelBinding } from "@/api/types";
+import type { ApiKey } from "@/api/types";
 import type { MessageKey } from "@/i18n/en";
 import { ApiError, UnauthorizedError } from "./errors";
 import { api } from "./api";
@@ -60,6 +60,8 @@ export interface AssistantSession {
   title: string;
   mode: AssistantMode;
   active_run_id?: string;
+  last_message_preview?: string;
+  pending_approval_count?: number;
   created_at: string;
   updated_at: string;
 }
@@ -479,9 +481,4 @@ export function classifyRunError(code: string): { key: MessageKey; retryable: bo
     default:
       return { key: "assistant.error.code.generic", retryable: false };
   }
-}
-
-/** entryBindings 把绑定列表转成密钥编辑表单使用的 id 集合。 */
-export function keyBindingIds(bindings: KeyServiceModelBinding[] | undefined): number[] {
-  return (bindings ?? []).map((b) => b.service_model_id);
 }

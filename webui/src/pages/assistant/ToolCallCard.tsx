@@ -47,7 +47,7 @@ export function ToolCallCard({ call }: { call: ToolCallView }) {
       data-testid={"tool-call-" + call.tool_call_id}
       className="rounded-xl border border-line bg-surface-muted/30 px-3 py-2 text-xs"
     >
-      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 font-medium text-slate-700">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 font-medium text-slate-700">
         <span aria-hidden="true" className={status === "error" ? "text-red-600" : "text-slate-500"}>
           {STATUS_ICON[status] ?? "•"}
         </span>

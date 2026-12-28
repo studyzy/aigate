@@ -2029,3 +2029,55 @@ func TestRuntimeAuthHeaderFiltering(t *testing.T) {
 	}
 	checkFiltered("AdminAuth RunInfo.AuthHeaders", captured)
 }
+
+func TestRuntimeSessionListAndDetailSummaries(t *testing.T) {
+	env := newRuntimeTestEnv(t, nil, nil)
+	ctx := context.Background()
+	adminID := env.fixture.admin.ID
+	store := env.fixture.store
+	sessionID := "sess-summary-1"
+	otherID := "sess-summary-2"
+	runtimeCreateSession(t, store, adminID, "摘要会话", model.AssistantModeManual, sessionID)
+	runtimeCreateSession(t, store, adminID, "长消息会话", model.AssistantModeManual, otherID)
+
+	runtimeAppendSessionEvent(t, store, sessionID, assistantUserEvent("contact gk-1234567890abcdef now"))
+	for _, id := range []string{"appr-sum-pending", "appr-sum-approved"} {
+		if err := store.CreateAssistantApproval(ctx, &model.AssistantApproval{
+			ID: id, AdminUserID: adminID, SessionID: sessionID, RunID: "run-sum",
+			ToolCallID: "call-sum", ToolName: "tool", Operation: "update_user",
+			ModeSnapshot: model.AssistantModeManual,
+		}); err != nil {
+			t.Fatalf("create approval %s: %v", id, err)
+		}
+	}
+	if _, err := store.DecideAssistantApproval(ctx, "appr-sum-approved", adminID, true, "", []byte("cipher"), time.Now().UTC()); err != nil {
+		t.Fatalf("approve summary approval: %v", err)
+	}
+	longContent := strings.Repeat("长", 85)
+	runtimeAppendSessionEvent(t, store, otherID, assistantAssistantEvent(longContent))
+
+	list, err := env.runtime.Service.ListSessions(ctx, adminID, 50, 0)
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(list.Summaries) != 2 {
+		t.Fatalf("summaries = %#v, want 2 entries", list.Summaries)
+	}
+	first := list.Summaries[sessionID]
+	if first.PendingApprovalCount != 1 || strings.Contains(first.LastMessagePreview, "gk-1234567890abcdef") ||
+		!strings.Contains(first.LastMessagePreview, "[REDACTED]") {
+		t.Fatalf("session summary = %+v", first)
+	}
+	second := list.Summaries[otherID]
+	if second.PendingApprovalCount != 0 || utf8.RuneCountInString(second.LastMessagePreview) != 80 ||
+		second.LastMessagePreview != string([]rune(longContent)[:80]) {
+		t.Fatalf("truncated summary = %+v", second)
+	}
+	detail, err := env.runtime.Service.SessionDetail(ctx, adminID, sessionID, assistant.AdminAuth{})
+	if err != nil {
+		t.Fatalf("SessionDetail: %v", err)
+	}
+	if detail.Summary != first {
+		t.Fatalf("detail summary = %+v, want %+v", detail.Summary, first)
+	}
+}

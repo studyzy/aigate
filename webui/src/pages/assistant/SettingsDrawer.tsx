@@ -128,6 +128,11 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
 
   const models = modelsQuery.data?.service_models ?? [];
   const chatModels = models.filter((model) => model.mode === "chat" && model.enabled);
+  const reviewerModels = chatModels.filter((model) => model.reviewer_compatible === true);
+  const selectedAssistantModel = models.find((model) => model.id === form?.service_model_id);
+  const assistantReviewerIncompatible = Boolean(
+    selectedAssistantModel && selectedAssistantModel.reviewer_compatible !== true,
+  );
   const serviceName = config?.service_model_name || (config?.service_model_id ? `#${config.service_model_id}` : "");
   const reviewerName =
     config?.reviewer_service_model_name ||
@@ -160,7 +165,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
         approval_timeout_seconds: form.approval_timeout_seconds,
         rebuild_internal_key: false,
       },
-      notice: "assistant.settings.saved",
+      notice: "assistant.settings.savedQuota",
     });
   }
 
@@ -173,6 +178,9 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
       : t("assistant.settings.lastSavedUnknown");
 
   const keyBindings = keyQuery.data?.bindings ?? [];
+  const bindingIssue = Boolean(
+    key && key.id > 0 && !key.ready && (key.ready_reason ?? "").toLowerCase().includes("binding"),
+  );
 
   return (
     <Drawer open={open} title={t("assistant.settings.title")} onClose={onClose}>
@@ -218,6 +226,14 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
 
           <section className="space-y-3">
             <h3 className="text-sm font-semibold text-slate-900">{t("assistant.settings.chatSection")}</h3>
+            {modelsQuery.isError ? (
+              <div className="space-y-1 text-xs text-red-700">
+                <p role="alert">{t("assistant.settings.modelsLoadFailed")}</p>
+                <Button variant="secondary" className="min-h-11" onClick={() => void modelsQuery.refetch()}>
+                  {t("assistant.settings.retry")}
+                </Button>
+              </div>
+            ) : null}
             <Field label={t("assistant.settings.assistantModel")} hint={t("assistant.settings.assistantModelHint")}>
               <Select
                 aria-label={t("assistant.settings.assistantModel")}
@@ -265,12 +281,12 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                   {t("assistant.settings.reviewerSame")} · {t("assistant.settings.reviewerSameWarning")}
                 </option>
                 {form.reviewer_service_model_id > 0 &&
-                !chatModels.some((model) => model.id === form.reviewer_service_model_id) ? (
+                !reviewerModels.some((model) => model.id === form.reviewer_service_model_id) ? (
                   <option value={form.reviewer_service_model_id} disabled>
                     {reviewerName} ({t("assistant.top.notReady")})
                   </option>
                 ) : null}
-                {chatModels.map((model) => (
+                {reviewerModels.map((model) => (
                   <option key={model.id} value={model.id}>
                     {modelLabel(model)}
                   </option>
@@ -278,7 +294,12 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
               </Select>
             </Field>
             {form.reviewer_service_model_id === 0 ? (
-              <p className="text-xs font-medium text-amber-700">{t("assistant.settings.reviewerSameWarning")}</p>
+              <>
+                <p className="text-xs font-medium text-amber-700">{t("assistant.settings.reviewerSameWarning")}</p>
+                {assistantReviewerIncompatible ? (
+                  <p className="text-xs font-medium text-red-600">{t("assistant.settings.reviewerSameIncompatible")}</p>
+                ) : null}
+              </>
             ) : null}
             {config.reviewer_service_model_valid ? null : (
               <p className="text-xs text-red-600">
@@ -349,6 +370,14 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
 
           <section className="space-y-3 border-t border-line pt-4">
             <h3 className="text-sm font-semibold text-slate-900">{t("assistant.settings.keySection")}</h3>
+            {key && key.id > 0 && keyQuery.isError ? (
+              <div className="space-y-1 text-xs text-red-700">
+                <p role="alert">{t("assistant.settings.keyLoadFailed")}</p>
+                <Button variant="secondary" className="min-h-11" onClick={() => void keyQuery.refetch()}>
+                  {t("assistant.settings.retry")}
+                </Button>
+              </div>
+            ) : null}
             {!key || !key.id ? (
               <p className="text-xs text-slate-600">{t("assistant.settings.keyNoKey")}</p>
             ) : (
@@ -415,23 +444,23 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                   {t("assistant.settings.keyPictureNote")} {t("assistant.settings.keyQuotaNote")}
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" size="sm" className="min-h-10" onClick={() => setKeyEditOpen(true)}>
+                  <Button variant="secondary" size="sm" className="min-h-11" onClick={() => setKeyEditOpen(true)}>
                     {t("assistant.settings.keyEdit")}
                   </Button>
                   <Button
                     variant="secondary"
                     size="sm"
-                    className="min-h-10"
+                    className="min-h-11"
                     onClick={() => setRegenerateOpen(true)}
                     disabled={configMutation.isPending}
                   >
                     {t("assistant.settings.keyRegenerate")}
                   </Button>
-                  {!key.ready ? (
+                  {bindingIssue ? (
                     <Button
                       variant="secondary"
                       size="sm"
-                      className="min-h-10"
+                      className="min-h-11"
                       onClick={() =>
                         configMutation.mutate({
                           input: configInputFrom(config, false),
@@ -445,7 +474,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                   ) : null}
                   <a
                     href="/ui/keys"
-                    className="inline-flex min-h-10 items-center rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-700 hover:bg-surface-hover"
+                    className="inline-flex min-h-11 items-center rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-700 hover:bg-surface-hover"
                   >
                     {t("assistant.settings.keyViewInKeys")}
                   </a>

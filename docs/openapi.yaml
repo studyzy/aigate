@@ -12956,6 +12956,22 @@ components:
             否则任一决策候选（含 chat+decisions 混合）→ `decisions`；其余（含无候选）→ `chat`。
             disabled 标记**不作为过滤条件**（不排除候选）；混合候选按优先级只给单一值。
             **仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略该字段。
+        protocols:
+          type: array
+          items:
+            type: string
+          readOnly: true
+          description: |
+            只读：递归收集到的叶子 `up` 候选协议的去重升序集合（如
+            `["openai-completions"]`）；无候选为空数组。**仅 `GET /admin/service-models`
+            列表响应返回**，单资源响应省略该字段。
+        reviewer_compatible:
+          type: boolean
+          readOnly: true
+          description: |
+            只读：`protocols` 非空且全部为 `openai-completions` 时为 `true`（管理助手审查模型协议
+            白名单口径）；无候选或含其他协议为 `false`。**仅 `GET /admin/service-models`
+            列表响应返回**，单资源响应省略该字段。
         name:
           type: string
           description: 对外展示名；响应体回显即此名
@@ -15164,7 +15180,10 @@ components:
 
     AssistantSession:
       type: object
-      description: 管理助手会话的对外表示；不暴露 `admin_user_id` 与内部 `state`。
+      description: |
+        管理助手会话的对外表示；不暴露 `admin_user_id` 与内部 `state`。列表项返回
+        `last_message_preview` 与 `pending_approval_count`；创建/更新响应中两字段分别为空串与 0；
+        详情内嵌会话同样带这两个摘要字段。
       properties:
         id:
           type: string
@@ -15177,13 +15196,19 @@ components:
         active_run_id:
           type: string
           description: 仅存在活跃运行时输出
+        last_message_preview:
+          type: string
+          description: 最近一条 user/assistant 消息内容的脱敏预览（折叠空白、≤80 rune）；无消息为空串
+        pending_approval_count:
+          type: integer
+          description: 该会话 status=pending 的审批数量（用于待确认徽标）
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
-      required: [id, title, mode, created_at, updated_at]
+      required: [id, title, mode, last_message_preview, pending_approval_count, created_at, updated_at]
 
     AssistantSessionList:
       type: object

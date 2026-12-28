@@ -1039,6 +1039,10 @@ export interface ServiceModel {
   protocol_type?: string;
   /** 只读模型类型，由直接 up 候选的上游协议族派生；仅列表响应返回。 */
   mode?: "chat" | "embedding" | "decisions" | "rerank";
+  /** 只读：候选上游协议集合；仅列表响应返回。 */
+  protocols?: string[];
+  /** 只读：是否满足管理助手审查模型协议白名单；仅列表响应返回。 */
+  reviewer_compatible?: boolean;
   name: string;
   /** 只读派生列：由 name 归一化生成（小写、trim、`/`/`:` → `-`）。 */
   name_key: string;

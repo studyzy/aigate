@@ -79,6 +79,7 @@ describe("ApprovalCard", () => {
           changes: [
             { field: "display_name", from: "Old Name", to: "New Name" },
             { field: "role", to: "admin" },
+            { field: "password", sensitive: true, to: "[REDACTED]" },
           ],
           reason: "**keep markdown literal**",
         })}
@@ -98,13 +99,14 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("Old Name")).toBeTruthy();
     expect(screen.getByText("New Name")).toBeTruthy();
     expect(screen.getByText("Affects permissions")).toBeTruthy();
+    expect(screen.getByText("[masked]")).toBeTruthy();
     expect(screen.getByText("Irreversible")).toBeTruthy();
     expect(screen.getByText(/Risk score 10/)).toBeTruthy();
     expect(screen.getByText("Assistant rationale")).toBeTruthy();
     expect(screen.getByText("**keep markdown literal**")).toBeTruthy();
     expect(container.querySelector("strong")).toBeNull();
     expect(screen.getByText("Raw arguments (1 sensitive fields masked)")).toBeTruthy();
-    expect(screen.getByText(/\[REDACTED\]/)).toBeTruthy();
+    expect(screen.getAllByText(/\[REDACTED\]/).length).toBeGreaterThan(0);
   });
 
   it("keeps approve disabled until required secret fields are filled and clears them after approval", async () => {
@@ -220,7 +222,8 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("Reviewer conclusion")).toBeTruthy();
     expect(screen.getByText("Risk score: 85")).toBeTruthy();
     expect(screen.getByText("Threshold: 80")).toBeTruthy();
-    expect(screen.getByText("Risk level: high")).toBeTruthy();
+    expect(screen.getByText("Risk level: High")).toBeTruthy();
+    expect(screen.getByText("The reviewer denied this operation. Revise the request (for example, reduce its scope or risk) and try again; denied operations are never retried automatically.")).toBeTruthy();
     expect(screen.getByText("Reviewer says too risky")).toBeTruthy();
     expect(screen.getByText("Denied; the operation was not executed")).toBeTruthy();
     expect(screen.getByText("Assistant rationale")).toBeTruthy();
@@ -286,5 +289,21 @@ describe("ApprovalCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approve and run" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("The approval has expired or was already handled.");
+  });
+
+  it("localizes risk levels and the masked marker in Chinese", () => {
+    setLang("zh-CN");
+    render(
+      <ApprovalCard
+        card={makeCard({
+          risk_level: "high",
+          risk_score: 90,
+          changes: [{ field: "password", sensitive: true, to: "[REDACTED]" }],
+        })}
+        onDecision={vi.fn(async () => undefined)}
+      />,
+    );
+    expect(screen.getByText(/高 · 风险分 90/)).toBeTruthy();
+    expect(screen.getByText("[已脱敏]")).toBeTruthy();
   });
 });

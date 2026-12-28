@@ -143,8 +143,16 @@ type StartRunResult struct {
 
 // SessionList 是当前管理员会话的分页列表：Items 为当前页，Total 为未软删会话总数。
 type SessionList struct {
-	Items []model.AssistantSession `json:"items"`
-	Total int64                    `json:"total"`
+	Items     []model.AssistantSession  `json:"items"`
+	Total     int64                     `json:"total"`
+	Summaries map[string]SessionSummary `json:"summaries,omitempty"`
+}
+
+// SessionSummary 是会话列表/详情的轻量摘要：最近一条 user/assistant 消息的脱敏预览
+// （≤80 rune）与待管理员确认的审批数量。
+type SessionSummary struct {
+	LastMessagePreview   string `json:"last_message_preview"`
+	PendingApprovalCount int    `json:"pending_approval_count"`
 }
 
 // AdminAuth 是当前管理员请求的认证上下文：用户名与认证头仅用于工具/卡片状态读取。
@@ -161,6 +169,7 @@ type SessionDetail struct {
 	Approvals []ApprovalView          `json:"approvals"`
 	Cards     []*ApprovalCard         `json:"cards"`
 	ActiveRun *model.AssistantRun     `json:"active_run,omitempty"`
+	Summary   SessionSummary          `json:"summary"`
 }
 
 // 运行期事件载荷（Task 15 可据此解码；Broker 会再次脱敏/持久化）。
@@ -681,7 +690,27 @@ func (s *Service) ListSessions(ctx context.Context, adminID uint, limit, offset 
 	if items == nil {
 		items = make([]model.AssistantSession, 0)
 	}
-	return &SessionList{Items: items, Total: total}, nil
+	summaries := make(map[string]SessionSummary, len(items))
+	ids := make([]string, 0, len(items))
+	for i := range items {
+		ids = append(ids, items[i].ID)
+	}
+	pending, err := s.store.CountPendingAssistantApprovalsBySession(ctx, adminID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		summary := SessionSummary{PendingApprovalCount: pending[items[i].ID]}
+		if s.sessionService != nil {
+			preview, previewErr := s.sessionService.LastMessagePreview(ctx, adminID, items[i].ID)
+			if previewErr != nil {
+				return nil, previewErr
+			}
+			summary.LastMessagePreview = preview
+		}
+		summaries[items[i].ID] = summary
+	}
+	return &SessionList{Items: items, Total: total, Summaries: summaries}, nil
 }
 
 // UpdateSession 局部更新当前管理员会话的标题/模式（nil 字段不改）：标题脱敏截断，模式
@@ -1455,12 +1484,22 @@ func (s *Service) SessionDetail(ctx context.Context, adminID uint, sessionID str
 			cards = append(cards, card)
 		}
 	}
+	summary := SessionSummary{
+		LastMessagePreview:   assistantLastMessagePreview(messages),
+		PendingApprovalCount: 0,
+	}
+	for i := range views {
+		if views[i].Status == model.AssistantApprovalStatusPending {
+			summary.PendingApprovalCount++
+		}
+	}
 	return &SessionDetail{
 		Session:   session,
 		Messages:  messages,
 		Approvals: views,
 		Cards:     cards,
 		ActiveRun: active,
+		Summary:   summary,
 	}, nil
 }
 
