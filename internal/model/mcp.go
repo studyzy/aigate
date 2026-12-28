@@ -578,6 +578,10 @@ func mcpUpdateValue(key string, existing, merged *MCPServer, raw any) (any, erro
 		return merged.AuthMode, nil
 	case "transport":
 		return merged.Transport, nil
+	case "spec_path":
+		return merged.SpecPath, nil
+	case "base_url":
+		return merged.BaseURL, nil
 	case "credential_id":
 		return merged.CredentialID, nil
 	case "custom_headers":
