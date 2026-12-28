@@ -536,3 +536,40 @@ func TestListUsageTurns_SortUsesMatchingCallsMaxTime(t *testing.T) {
 		t.Fatalf("model filter ka call_count = %d, want 2", filtered[1].CallCount)
 	}
 }
+
+// TestListUsageTurns_LegacyRowOwnershipFilter 断言历史空 turn_key 行在新旧两类归属子查询
+// 合并后仍按自身归属字段筛选（OR 分支不能被后续的 AND 归属条件绕过），且归属条件
+// 之间仍是「同一条归属调用」的与关系。
+func TestListUsageTurns_LegacyRowOwnershipFilter(t *testing.T) {
+	store := newTestStore(t)
+	fx := seedUsageTurns(t, store)
+	ctx := testCtx()
+	legacyKey := fmt.Sprintf("r:%d", fx.legacyID)
+
+	for _, tc := range []struct {
+		filter  model.UsageFilter
+		wantKey string
+	}{
+		{model.UsageFilter{APIKeyID: 13}, legacyKey},
+		{model.UsageFilter{UserID: 3}, legacyKey},
+		{model.UsageFilter{GroupID: 23}, legacyKey},
+		{model.UsageFilter{GroupIDs: []uint{23}}, legacyKey},
+		{model.UsageFilter{APIKeyID: 13, UserID: 3}, legacyKey},
+		{model.UsageFilter{APIKeyID: 13, UserID: 1}, ""},
+		{model.UsageFilter{APIKeyID: 11}, "ka"},
+	} {
+		turns, total, err := store.ListUsageTurns(ctx, tc.filter, 1, 20)
+		if err != nil {
+			t.Fatalf("ListUsageTurns(%+v): %v", tc.filter, err)
+		}
+		if tc.wantKey == "" {
+			if total != 0 || len(turns) != 0 {
+				t.Fatalf("filter %+v total/len = %d/%d, want 0/0", tc.filter, total, len(turns))
+			}
+			continue
+		}
+		if total != 1 || len(turns) != 1 || turns[0].Key != tc.wantKey {
+			t.Fatalf("filter %+v total/keys = %d/%v, want 1/%s", tc.filter, total, turns, tc.wantKey)
+		}
+	}
+}

@@ -93,6 +93,42 @@ func findProviderModelGroupTx(tx *gorm.DB, id uint) (AIModel, []AIModel, error) 
 	return rep, rows, nil
 }
 
+// findLockedProviderModelGroupTx 是组级写路径的组定位口径：先读代表行拿到身份，
+// 取 (provider, model_id) 组级写锁，再以当前读重载组内全部行。
+// 组级写操作必须在同一把锁下基于最新组内行计算，否则 MySQL REPEATABLE READ 快照
+// 会漏掉并发提交的变体（删除组时留下新变体、价目组操作时漏掉新行）。
+func findLockedProviderModelGroupTx(tx *gorm.DB, id uint) (AIModel, []AIModel, error) {
+	var rep AIModel
+	if err := tx.First(&rep, id).Error; err != nil {
+		return rep, nil, err
+	}
+	if !rep.IsUp() {
+		return rep, nil, ErrNotUpstreamModel
+	}
+	if err := lockProviderModelGroupTx(tx, rep.Provider, rep.ModelID); err != nil {
+		return rep, nil, err
+	}
+	var rows []AIModel
+	if err := currentRead(tx.Where("provider = ? AND model_id = ? AND model_type = ?",
+		rep.Provider, rep.ModelID, AIModelKindUp)).
+		Order("id ASC").Find(&rows).Error; err != nil {
+		return rep, nil, fmt.Errorf("list locked provider model group: %w", err)
+	}
+	// 代表行可能在锁等待期间被并发删除：以重载后的组内行重新定位，找不到按不存在处理。
+	found := false
+	for _, r := range rows {
+		if r.ID == id {
+			rep = r
+			found = true
+			break
+		}
+	}
+	if !found {
+		return rep, nil, gorm.ErrRecordNotFound
+	}
+	return rep, rows, nil
+}
+
 // ListProviderModelGroup 返回代表行所属组的全部行（按 id 升序）。
 func (s *Store) ListProviderModelGroup(ctx context.Context, id uint) ([]AIModel, error) {
 	var rows []AIModel
@@ -192,7 +228,7 @@ func (s *Store) UpdateProviderModelGroup(ctx context.Context, id uint, fields ma
 	}
 	var out []AIModel
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		rep, _, err := findProviderModelGroupTx(tx, id)
+		rep, _, err := findLockedProviderModelGroupTx(tx, id)
 		if err != nil {
 			return err
 		}
@@ -231,7 +267,7 @@ type DeletedProviderModelGroup struct {
 func (s *Store) DeleteProviderModelGroup(ctx context.Context, id uint) (DeletedProviderModelGroup, error) {
 	var out DeletedProviderModelGroup
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		_, rows, err := findProviderModelGroupTx(tx, id)
+		_, rows, err := findLockedProviderModelGroupTx(tx, id)
 		if err != nil {
 			return err
 		}
@@ -293,7 +329,7 @@ func (s *Store) CreateProviderModelPriceGroup(ctx context.Context, id uint, pric
 	}
 	var out []AIModel
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		_, rows, err := findProviderModelGroupTx(tx, id)
+		_, rows, err := findLockedProviderModelGroupTx(tx, id)
 		if err != nil {
 			return err
 		}
@@ -351,7 +387,7 @@ func (s *Store) CreateProviderModelPriceGroup(ctx context.Context, id uint, pric
 func (s *Store) DeleteProviderModelPriceGroup(ctx context.Context, id, priceID uint) ([]uint, error) {
 	var groupIDs []uint
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		_, rows, err := findProviderModelGroupTx(tx, id)
+		_, rows, err := findLockedProviderModelGroupTx(tx, id)
 		if err != nil {
 			return err
 		}

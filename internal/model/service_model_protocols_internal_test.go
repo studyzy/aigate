@@ -111,3 +111,59 @@ func TestServiceModelProtocols(t *testing.T) {
 		t.Fatalf("nil ids = %+v, want empty", none)
 	}
 }
+
+// TestServiceModelProtocols_CycleDoesNotPoisonMemo 断言环上的不完整子树不会被缓存：
+// A<->B、A->U1(images)、B->U2(embeddings)、C->B 时，C 的结果必须包含 U1，
+// 且与请求列表的顺序/内容无关（旧实现把环上 B 缓存成 {embeddings} 导致随顺序漂移）。
+func TestServiceModelProtocols_CycleDoesNotPoisonMemo(t *testing.T) {
+	store := newInternalTestStore(t)
+	ctx := context.Background()
+
+	up := func(modelID, protocolType string) *AIModel {
+		m := &AIModel{Provider: "p", ModelID: modelID, URL: "http://u/v1",
+			Protocols: []string{protocolType}, Enabled: true, QuotaDay: -1}
+		if err := store.CreateProviderModel(ctx, m); err != nil {
+			t.Fatalf("create upstream %q: %v", modelID, err)
+		}
+		return m
+	}
+	svc := func(name string) *AIModel {
+		s := &AIModel{Name: name, Enabled: true, RoutingStrategy: "decision", RoutingStrategyArgs: "{}"}
+		if err := store.CreateServiceModel(ctx, s); err != nil {
+			t.Fatalf("create service model %q: %v", name, err)
+		}
+		return s
+	}
+	link := func(routerID, upstreamID uint) {
+		if err := store.CreateAIModelTarget(ctx, &AIModelTarget{
+			RouterID: routerID, UpstreamID: upstreamID, Enabled: true,
+		}); err != nil {
+			t.Fatalf("create target: %v", err)
+		}
+	}
+
+	u1 := up("cycle-u1", ModelTypeImages)
+	u2 := up("cycle-u2", ModelTypeEmbeddings)
+	a := svc("cycle-a")
+	b := svc("cycle-b")
+	c := svc("cycle-c")
+	link(a.ID, b.ID)
+	link(b.ID, a.ID)
+	link(a.ID, u1.ID)
+	link(b.ID, u2.ID)
+	link(c.ID, b.ID)
+
+	for _, ids := range [][]uint{{a.ID, c.ID}, {c.ID, a.ID}, {c.ID}, {a.ID, b.ID, c.ID}} {
+		got, err := store.ServiceModelProtocols(ctx, ids)
+		if err != nil {
+			t.Fatalf("ServiceModelProtocols(%v): %v", ids, err)
+		}
+		protocols := append([]string(nil), got[c.ID]...)
+		sort.Strings(protocols)
+		want := []string{ModelTypeEmbeddings, ModelTypeImages}
+		sort.Strings(want)
+		if len(protocols) != len(want) || protocols[0] != want[0] || protocols[1] != want[1] {
+			t.Fatalf("ServiceModelProtocols(%v)[C] = %v, want %v", ids, protocols, want)
+		}
+	}
+}

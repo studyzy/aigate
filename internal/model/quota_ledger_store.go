@@ -254,14 +254,22 @@ func (s *Store) PruneQuotaLedger(ctx context.Context, bucketBefore, reservationB
 	terminal := []string{QuotaReservationSettled, QuotaReservationReleased, QuotaReservationExpired}
 	before := reservationBefore.UTC()
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 先删明细再删主表：子查询按终态条件定位，避免主表删后遗留孤儿明细。
-		sub := tx.Model(&QuotaReservation{}).Select("id").
-			Where("status IN ? AND updated_at < ?", terminal, before)
-		if err := tx.Where("reservation_id IN (?)", sub).Delete(&QuotaReservationItem{}).Error; err != nil {
+		// 当前读一次性收集并锁住目标主表行（MySQL 为 SELECT ... FOR UPDATE）：
+		// 明细与主表按同一批 ID 删除，避免两步各自重新求值让并发的迟来结算把主表
+		// 改成近期 updated_at 后留下「明细已删、主表仍存活」的不一致状态。
+		var ids []uint
+		if err := currentRead(tx.Model(&QuotaReservation{}).
+			Where("status IN ? AND updated_at < ?", terminal, before)).
+			Pluck("id", &ids).Error; err != nil {
+			return fmt.Errorf("collect quota reservations to prune: %w", err)
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		if err := tx.Where("reservation_id IN ?", ids).Delete(&QuotaReservationItem{}).Error; err != nil {
 			return fmt.Errorf("prune quota reservation items: %w", err)
 		}
-		if err := tx.Where("status IN ? AND updated_at < ?", terminal, before).
-			Delete(&QuotaReservation{}).Error; err != nil {
+		if err := tx.Where("id IN ?", ids).Delete(&QuotaReservation{}).Error; err != nil {
 			return fmt.Errorf("prune quota reservations: %w", err)
 		}
 		return nil

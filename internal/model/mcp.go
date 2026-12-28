@@ -258,28 +258,78 @@ func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]
 		return nil, err
 	}
 	if len(fields) > 0 {
-		if _, ok := fields["auth_mode"]; ok {
-			fields["auth_mode"] = merged.AuthMode
+		// 只把「fields 中实际出现且已按 merged 校验过的规范化值」写库；
+		// 原始入参里类型不符的值（如 credential_id:"5"）与未知键都不得直达 SQL。
+		// 同时不改写调用方的 fields（审计差异复用该 map）。
+		updates := make(map[string]any, len(fields)+8)
+		for key := range fields {
+			value, err := mcpUpdateValue(key, existing, &merged, fields[key])
+			if err != nil {
+				return nil, err
+			}
+			updates[key] = value
 		}
-		if _, ok := fields["transport"]; ok {
-			fields["transport"] = merged.Transport
-		}
-		fields["prefix"] = effectivePrefix(merged.Alias, merged.Name)
+		updates["prefix"] = effectivePrefix(merged.Alias, merged.Name)
 		// 连接字段实际变化时，旧配置下的探测结果不再可信，同一次更新里清回未探测状态。
 		if existing.Transport != merged.Transport || existing.URL != merged.URL ||
 			existing.AuthMode != merged.AuthMode || existing.CredentialID != merged.CredentialID ||
 			existing.CustomHeaders != merged.CustomHeaders || existing.TimeoutSeconds != merged.TimeoutSeconds {
-			fields["last_probe_at"] = nil
-			fields["last_probe_ok"] = false
-			fields["last_probe_latency_ms"] = int64(0)
-			fields["last_probe_tool_count"] = 0
-			fields["last_probe_error_kind"] = ""
+			updates["last_probe_at"] = nil
+			updates["last_probe_ok"] = false
+			updates["last_probe_latency_ms"] = int64(0)
+			updates["last_probe_tool_count"] = 0
+			updates["last_probe_error_kind"] = ""
 		}
-		if err := s.db.WithContext(ctx).Model(&MCPServer{}).Where("id = ?", id).Updates(fields).Error; err != nil {
+		if err := s.db.WithContext(ctx).Model(&MCPServer{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 			return nil, fmt.Errorf("update mcp server: %w", err)
 		}
 	}
 	return s.GetMCPServer(ctx, id)
+}
+
+// mcpUpdateValue 返回某个允许更新字段的规范化写入值；未知键一律拒绝，
+// enabled 必须是布尔值，其余类型不符时按既有口径回落到当前库值。
+func mcpUpdateValue(key string, existing, merged *MCPServer, raw any) (any, error) {
+	switch key {
+	case "name":
+		return merged.Name, nil
+	case "alias":
+		return merged.Alias, nil
+	case "auth_mode":
+		return merged.AuthMode, nil
+	case "transport":
+		return merged.Transport, nil
+	case "credential_id":
+		return merged.CredentialID, nil
+	case "custom_headers":
+		return merged.CustomHeaders, nil
+	case "url":
+		return merged.URL, nil
+	case "timeout_seconds":
+		return merged.TimeoutSeconds, nil
+	case "description":
+		if v, ok := raw.(string); ok {
+			return v, nil
+		}
+		return existing.Description, nil
+	case "tool_allowlist":
+		if v, ok := raw.(string); ok {
+			return v, nil
+		}
+		return existing.ToolAllowlist, nil
+	case "tool_denylist":
+		if v, ok := raw.(string); ok {
+			return v, nil
+		}
+		return existing.ToolDenylist, nil
+	case "enabled":
+		if v, ok := raw.(bool); ok {
+			return v, nil
+		}
+		return nil, invalidInput("enabled must be a boolean")
+	default:
+		return nil, invalidInput("unknown mcp server field %q", key)
+	}
 }
 
 // MCPProbeStatus 是一次探测的结果快照，用于写回服务器最近探测健康缓存。

@@ -339,39 +339,63 @@ func (s *Store) BackfillAutoServiceModels(ctx context.Context) (int, error) {
 	if st.AutoServiceModelBackfillV1 {
 		return 0, nil
 	}
+	// 事务外只枚举组身份，不把组内行快照带进写事务：并发删除/改名会让快照
+	// 指向已删除的上游行或旧身份。每组在事务内按同一把组锁重新当前读。
 	var models []AIModel
 	if err := s.db.WithContext(ctx).Where("model_type = ?", AIModelKindUp).
-		Order("provider ASC, model_id ASC, id ASC").Find(&models).Error; err != nil {
+		Select("provider", "model_id").
+		Order("provider ASC, model_id ASC").Find(&models).Error; err != nil {
 		return 0, fmt.Errorf("list provider models for backfill: %w", err)
 	}
 	type groupKey struct{ provider, modelID string }
-	groups := make(map[groupKey][]AIModel)
 	order := make([]groupKey, 0)
+	seen := make(map[groupKey]bool)
 	for _, m := range models {
 		k := groupKey{m.Provider, m.ModelID}
-		if _, ok := groups[k]; !ok {
+		if !seen[k] {
+			seen[k] = true
 			order = append(order, k)
 		}
-		groups[k] = append(groups[k], m)
 	}
 	created := 0
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, k := range order {
-			res, err := ensureAutoServiceModelsTx(tx, groups[k])
-			if err != nil {
-				return err
+	// SQLite WAL 下组锁的写冲突会让整个事务立即返回 SQLITE_BUSY，重试整个事务。
+	for attempt := 0; attempt < 10; attempt++ {
+		created = 0
+		err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			for _, k := range order {
+				if err := lockProviderModelGroupTx(tx, k.provider, k.modelID); err != nil {
+					return err
+				}
+				var rows []AIModel
+				if err := currentRead(tx.Where("provider = ? AND model_id = ? AND model_type = ?",
+					k.provider, k.modelID, AIModelKindUp)).
+					Order("id ASC").Find(&rows).Error; err != nil {
+					return fmt.Errorf("load provider model group for backfill: %w", err)
+				}
+				if len(rows) == 0 {
+					// 组已在扫描后被删除/改名：不再为旧身份创建自动实例或候选边。
+					continue
+				}
+				res, err := ensureAutoServiceModelsTx(tx, rows)
+				if err != nil {
+					return err
+				}
+				if res.Created {
+					created++
+				}
+				if res.Skipped {
+					slog.Warn("auto service model backfill skipped: name key already taken",
+						"provider", k.provider, "model_id", k.modelID)
+				}
 			}
-			if res.Created {
-				created++
-			}
-			if res.Skipped {
-				slog.Warn("auto service model backfill skipped: name key already taken",
-					"provider", k.provider, "model_id", k.modelID)
-			}
+			return tx.Model(&Setting{}).Where("id = ?", 1).
+				Update("auto_service_model_backfill_v1", true).Error
+		})
+		if err == nil || !isSQLiteBusyError(err) || ctx.Err() != nil {
+			break
 		}
-		return tx.Model(&Setting{}).Where("id = ?", 1).
-			Update("auto_service_model_backfill_v1", true).Error
-	})
+		time.Sleep(20 * time.Millisecond)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -575,14 +599,16 @@ func deleteEmptyAutoServiceModelTx(tx *gorm.DB, routerIDs []uint) ([]uint, error
 			continue
 		}
 		var edges int64
-		if err := tx.Model(&AIModelTarget{}).Where("router_id = ?", routerID).Count(&edges).Error; err != nil {
+		if err := currentRead(tx.Model(&AIModelTarget{}).Where("router_id = ?", routerID)).
+			Count(&edges).Error; err != nil {
 			return nil, fmt.Errorf("count auto service model targets %d: %w", routerID, err)
 		}
 		if edges > 0 {
 			continue
 		}
 		var incoming int64
-		if err := tx.Model(&AIModelTarget{}).Where("upstream_id = ?", routerID).Count(&incoming).Error; err != nil {
+		if err := currentRead(tx.Model(&AIModelTarget{}).Where("upstream_id = ?", routerID)).
+			Count(&incoming).Error; err != nil {
 			return nil, fmt.Errorf("count incoming targets for auto service model %d: %w", routerID, err)
 		}
 		if incoming > 0 {
