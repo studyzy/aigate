@@ -272,6 +272,23 @@ func (b *Broker) Publish(ctx context.Context, runID string, ev Event) {
 	b.notifyLocked(run, ev)
 }
 
+// HasSubscribers 报告指定 run 当前是否有在线订阅者（供执行器判断一次性明文能否送达）。
+func (b *Broker) HasSubscribers(runID string) bool {
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return false
+	}
+	b.mu.Lock()
+	run := b.runs[runID]
+	b.mu.Unlock()
+	if run == nil {
+		return false
+	}
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	return len(run.subs) > 0
+}
+
 // Subscribe 订阅指定 run：先回放已持久化 seq > afterSeq 的事件，再连续投递后续 live 事件
 // （无缺口、无重复）。返回的 cancel 幂等，调用后注销订阅并关闭输出通道。
 func (b *Broker) Subscribe(ctx context.Context, runID string, afterSeq int64) (<-chan Event, func()) {

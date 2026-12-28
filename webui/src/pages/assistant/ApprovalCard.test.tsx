@@ -141,6 +141,26 @@ describe("ApprovalCard", () => {
     await waitFor(() => expect(onDecision).toHaveBeenCalledWith("appr-1", { approve: true }));
   });
 
+  it("allows approving while optional secret fields stay empty and sends only filled ones", async () => {
+    const onDecision = vi.fn(async () => undefined);
+    render(
+      <ApprovalCard
+        card={makeCard({
+          secret_fields: ["password", "smtp_password"],
+          required_secret_fields: [],
+        })}
+        onDecision={onDecision}
+      />,
+    );
+    const approve = screen.getByRole("button", { name: "Approve and run" }) as HTMLButtonElement;
+    expect(approve.disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText(/^smtp_password$/), { target: { value: "optional-secret" } });
+    fireEvent.click(approve);
+    await waitFor(() =>
+      expect(onDecision).toHaveBeenCalledWith("appr-1", { approve: true, secrets: { smtp_password: "optional-secret" } }),
+    );
+  });
+
   it("denies with a quick reason option", async () => {
     const onDecision = vi.fn(async () => undefined);
     render(<ApprovalCard card={makeCard()} onDecision={onDecision} />);

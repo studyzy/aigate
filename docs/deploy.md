@@ -884,7 +884,13 @@ be decrypted cannot be executed (deny or let it expire). Clear old tokenvault en
 read timeout **longer than the approval timeout** (`approval_timeout_seconds`, default 600s) and,
 because a run may last up to 30 minutes, preferably longer than the run duration; do not retry or
 buffer POST requests to `/admin/assistant/*`, and ensure idle keepalive timeouts exceed 15 seconds.
-Do not rewrite or compress the SSE body.
+Do not rewrite or compress the SSE body. **Session affinity is required:** live SSE fan-out is
+process-local (events are persisted for reconnect replay, but live chunks and approval cards are
+pushed only to subscribers on the replica running the run, and `secret_once` is never persisted).
+Configure sticky routing for `/admin/assistant/*` so each conversation's messages, stream,
+decisions and cancellation stay on one replica (for example a cookie- or session-id-based affinity
+policy); without it, reconnecting can replay persisted events but live delivery and one-time
+secrets are lost.
 
 ## Docker
 

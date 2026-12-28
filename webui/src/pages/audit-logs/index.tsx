@@ -28,6 +28,7 @@ const ACTION_LABELS: Record<string, MessageKey> = {
   correct: "auditLogs.action.correct",
   instantiate: "auditLogs.action.instantiate",
   import: "auditLogs.action.import",
+  invoke: "auditLogs.action.invoke",
 };
 
 const RESOURCE_LABELS: Record<string, MessageKey> = {
@@ -54,6 +55,10 @@ const RESOURCE_LABELS: Record<string, MessageKey> = {
   agent_context_policy: "auditLogs.resource.agent_context_policy",
   import: "auditLogs.resource.import",
   quota_request: "auditLogs.resource.quota_request",
+  assistant_config: "auditLogs.resource.assistant_config",
+  assistant_session: "auditLogs.resource.assistant_session",
+  assistant_approval: "auditLogs.resource.assistant_approval",
+  assistant_tool_invocation: "auditLogs.resource.assistant_tool_invocation",
 };
 
 // 列表接口的时间边界只认 YYYY-MM-DD 或 RFC3339；datetime-local 的值是本地墙上时间，

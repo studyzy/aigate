@@ -113,11 +113,12 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
     () => Array.from(new Set([...(card.secret_fields ?? []), ...(card.required_secret_fields ?? [])])),
     [card.secret_fields, card.required_secret_fields],
   );
-  const requiredSet = useMemo(() => {
-    const required = card.required_secret_fields ?? [];
-    if (required.length > 0) return new Set(required);
-    return new Set(card.secret_fields ?? []);
-  }, [card.required_secret_fields, card.secret_fields]);
+  // 只有 required_secret_fields 里的字段才强制填写；其余 secret_fields 是可选的
+  // （例如更新用户时的 password、更新设置时的 smtp_password），留空即保持原值。
+  const requiredSet = useMemo(
+    () => new Set(card.required_secret_fields ?? []),
+    [card.required_secret_fields],
+  );
 
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);

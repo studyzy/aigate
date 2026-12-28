@@ -223,6 +223,9 @@ func TestBrokerSecretOnceNotPersisted(t *testing.T) {
 	const runID = "run-secret"
 	ch, cancel := broker.Subscribe(ctx, runID, 0)
 	defer cancel()
+	if !broker.HasSubscribers(runID) {
+		t.Fatal("在线订阅后 HasSubscribers 应为 true")
+	}
 
 	secretPayload := streamTestJSON(t, SecretOnce{Values: map[string]string{"api_key": "super-secret-value"}})
 	broker.Publish(ctx, runID, Event{Type: EventTypeSecretOnce, Payload: secretPayload})
@@ -238,6 +241,9 @@ func TestBrokerSecretOnceNotPersisted(t *testing.T) {
 		t.Fatalf("secret_once 不应持久化: rows=%v err=%v", rows, err)
 	}
 	cancel()
+	if broker.HasSubscribers(runID) {
+		t.Fatal("取消订阅后 HasSubscribers 应为 false")
+	}
 	broker.Publish(ctx, runID, Event{Type: EventTypeSecretOnce, Payload: secretPayload})
 	rows, err = store.ListAssistantRunEvents(ctx, runID, 0)
 	if err != nil || len(rows) != 0 {

@@ -1344,13 +1344,31 @@ func TestApprovalSecretsValidationAndMerge(t *testing.T) {
 	env.state.setState("get_user", `{"id":5,"display_name":"Old","password":"STATE-PASSWORD"}`)
 	ctx := env.ctx()
 
+	// 0) 真正必填的秘密字段（修改密码）仍不允许省略。
+	invPwd := approvalTestInv(t, env.cat, `{"operation":"put_password"}`)
+	rowPwd, chPwd := env.startPendingApproval(t, invPwd, "tc-secret-required")
+	if _, err := env.service.Decide(ctx, env.adminID, rowPwd.ID, true, "", nil); !errors.Is(err, assistant.ErrApprovalSecrets) {
+		t.Fatalf("缺少必填秘密字段应返回 ErrApprovalSecrets, got %v", err)
+	}
+	pwdCard, err := env.service.ApprovalCard(ctx, env.adminID, rowPwd.ID)
+	if err != nil {
+		t.Fatalf("读取必填秘密卡片失败: %v", err)
+	}
+	if len(pwdCard.RequiredSecretFields) != 2 || pwdCard.RequiredSecretFields[0] != "current_password" ||
+		pwdCard.RequiredSecretFields[1] != "new_password" {
+		t.Fatalf("修改密码卡片必填字段不符合预期: %+v", pwdCard.RequiredSecretFields)
+	}
+	if _, err := env.service.Decide(ctx, env.adminID, rowPwd.ID, false, "deny", nil); err != nil {
+		t.Fatalf("拒绝必填秘密审批失败: %v", err)
+	}
+	if res := waitApprovalResult(t, chPwd, 2*time.Second); !res.Result.Denied {
+		t.Fatalf("拒绝必填秘密审批结果不符合预期: %+v", res.Result)
+	}
+
 	// 1) update_user 简单 body 秘密字段。
 	inv := approvalTestInv(t, env.cat, `{"operation":"update_user","arguments":{"path":{"id":5},"body":{"display_name":"New"}}}`)
 	row, ch := env.startPendingApproval(t, inv, "tc-secret-simple")
 	originalEnc := row.ArgumentsEnc
-	if _, err := env.service.Decide(ctx, env.adminID, row.ID, true, "", nil); !errors.Is(err, assistant.ErrApprovalSecrets) {
-		t.Fatalf("缺少秘密字段应返回 ErrApprovalSecrets, got %v", err)
-	}
 	for _, bad := range []map[string]string{
 		{"unknown": "x"},
 		{"password": ""},
@@ -1363,6 +1381,37 @@ func TestApprovalSecretsValidationAndMerge(t *testing.T) {
 	if still.Status != model.AssistantApprovalStatusPending || still.ArgumentsEnc != originalEnc {
 		t.Fatalf("非法秘密字段不得改状态或密文: %+v", still)
 	}
+	// password 在 PUT /admin/users/{id} 是可选字段：不填写时批准成功且请求保持原样（不修改密码）。
+	optionalRow, optionalCh := env.startPendingApproval(t, inv, "tc-secret-optional")
+	optionalCard, err := env.service.ApprovalCard(ctx, env.adminID, optionalRow.ID)
+	if err != nil {
+		t.Fatalf("读取可选秘密卡片失败: %v", err)
+	}
+	if len(optionalCard.SecretFields) != 1 || optionalCard.SecretFields[0] != "password" ||
+		len(optionalCard.RequiredSecretFields) != 0 {
+		t.Fatalf("可选秘密字段卡片不符合预期: secret=%+v required=%+v",
+			optionalCard.SecretFields, optionalCard.RequiredSecretFields)
+	}
+	if approved, err := env.service.Decide(ctx, env.adminID, optionalRow.ID, true, "", nil); err != nil ||
+		approved.Status != model.AssistantApprovalStatusApproved || strings.Contains(approved.ArgumentsEnc, "password") {
+		t.Fatalf("省略可选秘密字段应批准成功: %+v err=%v", approved, err)
+	}
+	if res := waitApprovalResult(t, optionalCh, 2*time.Second); res.Err != nil || !res.Result.Approved {
+		t.Fatalf("可选秘密批准结果不符合预期: %+v err=%v", res.Result, res.Err)
+	}
+	optionalExecCtx := assistant.WithApprovalGrant(ctx, optionalRow.ID)
+	if _, err := env.service.Consume(optionalExecCtx, inv); err != nil {
+		t.Fatalf("可选秘密 Consume 失败: %v", err)
+	}
+	optionalMerged, err := env.service.ExecutionInvocation(optionalExecCtx, optionalRow.ID)
+	if err != nil {
+		t.Fatalf("可选秘密 ExecutionInvocation 失败: %v", err)
+	}
+	if strings.Contains(string(optionalMerged.Req.Body), "password") ||
+		!strings.Contains(string(optionalMerged.Req.Body), `"display_name":"New"`) {
+		t.Fatalf("省略可选秘密时不得注入 password: %s", optionalMerged.Req.Body)
+	}
+	env.service.Finish(optionalExecCtx, optionalRow.ID, true, 200)
 	approved, err := env.service.Decide(ctx, env.adminID, row.ID, true, "with secret", map[string]string{"password": "BODY-SECRET-VALUE"})
 	if err != nil || approved.Status != model.AssistantApprovalStatusApproved || approved.ArgumentsEnc == "" {
 		t.Fatalf("带秘密批准失败: %+v err=%v", approved, err)
@@ -1492,11 +1541,11 @@ func TestApprovalSecretsValidationAndMerge(t *testing.T) {
 	}
 	env.service.Finish(execCtxCred2, rowCred2.ID, true, 200)
 
-	// 4) 缺一个下标、越界下标、未知字段、数组缺失都必须校验失败且不改状态，随后可正常拒绝释放请求。
+	// 4) 越界下标、未知字段必须校验失败且不改状态；secrets[].value 为可选字段，只填部分下标合法。
+	// 数组缺失时填写数组型秘密字段仍需校验失败。随后可正常拒绝释放请求。
 	invCred3 := approvalTestInv(t, env.cat, credArgs2)
 	rowCred3, chCred3 := env.startPendingApproval(t, invCred3, "tc-secret-array-missing")
 	for _, bad := range []map[string]string{
-		{"secrets[0].value": "ONLY-ONE"},
 		{"secrets[2].value": "OUT-OF-RANGE"},
 		{"bogus": "x"},
 	} {
@@ -1851,7 +1900,7 @@ func TestApprovalCardBuildFromToAndMasking(t *testing.T) {
 		t.Fatalf("秘密卡片操作/影响提示不符合预期: %+v", secretCard)
 	}
 	if len(secretCard.SecretFields) != 1 || secretCard.SecretFields[0] != "password" ||
-		len(secretCard.RequiredSecretFields) != 1 || secretCard.RequiredSecretFields[0] != "password" {
+		len(secretCard.RequiredSecretFields) != 0 {
 		t.Fatalf("秘密字段清单不符合预期: %+v / %+v", secretCard.SecretFields, secretCard.RequiredSecretFields)
 	}
 	if secretCard.MaskedFieldCount < 1 {

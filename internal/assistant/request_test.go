@@ -530,20 +530,34 @@ func TestRequestRequiredSecretFields(t *testing.T) {
 		t.Fatalf("摘要不应为空")
 	}
 
-	// 非必填秘密字段同样进入管理员填写清单。
+	// 创建用户时 password 为接口必填，进入卡片必填清单。
 	userOp := requestFindOp(t, cat, "post", "/admin/users")
 	if got := assistant.RequiredSecretFields(userOp); !reflect.DeepEqual(got, []string{"password"}) {
 		t.Fatalf("RequiredSecretFields(创建用户) = %v，期望 [password]", got)
 	}
+	// 可选秘密字段仍列在卡片的 secret_fields 供按需填写，但不是必填项；留空保持接口“不修改”语义。
 	settingsOp := requestFindOp(t, cat, "put", "/admin/settings")
-	if got := assistant.RequiredSecretFields(settingsOp); !reflect.DeepEqual(got, []string{"smtp_password"}) {
-		t.Fatalf("RequiredSecretFields(设置) = %v，期望 [smtp_password]", got)
+	if got := assistant.RequiredSecretFields(settingsOp); len(got) != 0 {
+		t.Fatalf("RequiredSecretFields(设置) = %v，期望无必填秘密字段", got)
+	}
+	if !catalogSliceContains(settingsOp.SecretFields, "smtp_password") {
+		t.Fatalf("设置操作 SecretFields = %v，应包含可选 smtp_password", settingsOp.SecretFields)
+	}
+	updateUserOp := requestFindOp(t, cat, "put", "/admin/users/{id}")
+	if got := assistant.RequiredSecretFields(updateUserOp); len(got) != 0 {
+		t.Fatalf("RequiredSecretFields(更新用户) = %v，期望无必填秘密字段", got)
+	}
+	if !catalogSliceContains(updateUserOp.SecretFields, "password") {
+		t.Fatalf("更新用户操作 SecretFields = %v，应包含可选 password", updateUserOp.SecretFields)
 	}
 
-	// 嵌套秘密路径：secrets 可省略或部分提供，但管理员必须补 secrets[].value。
+	// 嵌套秘密路径：secrets 本身是可选属性时，secrets[].value 也只是可选卡片字段。
 	credOp := requestFindOp(t, cat, "post", "/admin/credentials")
-	if got, want := assistant.RequiredSecretFields(credOp), []string{"secrets[].value"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("RequiredSecretFields(凭据) = %v，期望 %v", got, want)
+	if got := assistant.RequiredSecretFields(credOp); len(got) != 0 {
+		t.Fatalf("RequiredSecretFields(凭据) = %v，期望无必填秘密字段", got)
+	}
+	if !catalogSliceContains(credOp.SecretFields, "secrets[].value") {
+		t.Fatalf("凭据操作 SecretFields = %v，应包含可选 secrets[].value", credOp.SecretFields)
 	}
 	if _, err := assistant.BuildInvocation(cat, requestRawArgs(t, credOp.ID, map[string]any{
 		"body": map[string]any{"name": "c"},

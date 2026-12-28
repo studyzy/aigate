@@ -689,8 +689,53 @@ func (e *Executor) jsonSuccessResult(ctx context.Context, info RunInfo, status i
 	if len(secrets) > 0 {
 		res.SecretOnce = secrets
 		e.publish(ctx, info.RunID, Event{Type: EventTypeSecretOnce, Payload: mustMarshalJSON(SecretOnce{Values: secrets})})
+		if !e.hasSecretSubscriber(info.RunID) {
+			res.Body = secretOnceUndeliveredBody(sanitized, truncated)
+		}
 	}
 	return res
+}
+
+// secretSubscriberPresence 由能报告在线订阅者的 EventSink 实现（生产 Broker 实现；
+// 其它测试替身未实现时按“未知=已送达”处理，避免改变既有调用方语义）。
+type secretSubscriberPresence interface {
+	HasSubscribers(runID string) bool
+}
+
+// hasSecretSubscriber 判断一次性明文是否有在线 SSE 订阅者；没有 EventSink 时视为无订阅者。
+func (e *Executor) hasSecretSubscriber(runID string) bool {
+	if e.events == nil {
+		return false
+	}
+	if presence, ok := e.events.(secretSubscriberPresence); ok {
+		return presence.HasSubscribers(runID)
+	}
+	return true
+}
+
+// secretOnceUndeliveredMessage 是 secret_once 无在线订阅者时模型与界面可见的替代提示。
+const secretOnceUndeliveredMessage = "A one-time secret was generated but could not be delivered because no live SSE subscriber is connected; ask the user to keep the assistant page open and generate it again."
+
+// secretOnceUndeliveredBody 把已脱敏结果改写为带未送达提示的安全 JSON：保留原对象字段与
+// [REDACTED] 标记（页面据此显示“明文已丢失”），并加入 secret_once_delivered=false 与提示文案。
+func secretOnceUndeliveredBody(sanitized []byte, truncated bool) []byte {
+	if !truncated {
+		if decoded, err := decodeJSONValue(sanitized); err == nil {
+			if object, ok := decoded.(map[string]any); ok {
+				object["secret_once_delivered"] = false
+				object["assistant_notice"] = secretOnceUndeliveredMessage
+				if raw, err := requestCanonicalJSON(object); err == nil {
+					return raw
+				}
+			}
+		}
+	}
+	return mustMarshalJSON(map[string]any{
+		"ok":                    true,
+		"redacted":              true,
+		"secret_once_delivered": false,
+		"assistant_notice":      secretOnceUndeliveredMessage,
+	})
 }
 
 // CSV 摘要上限：仅返回表头名称列表与行数，绝不返回数据行。

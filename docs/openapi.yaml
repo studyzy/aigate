@@ -15650,7 +15650,8 @@ components:
       description: |
         审批卡片（`approval_required` 事件载荷与详情 `cards` 元素）：已脱敏/掩码的安全视图；
         终态卡片只保留元数据，不含原始参数、秘密字段值或状态变更正文。`secret_fields` 只列字段名，
-        秘密值由管理员在卡片输入并经决策接口提交，不落明文。
+        秘密值由管理员在卡片输入并经决策接口提交，不落明文；`required_secret_fields` 是其中由接口
+        OpenAPI `required` 推导的必填子集，其余可选字段留空即保持底层接口不修改原值的语义。
       properties:
         approval_id:
           type: string
@@ -15689,10 +15690,12 @@ components:
           type: array
           items:
             type: string
+          description: 该操作可填写的全部秘密字段路径（含可选字段）
         required_secret_fields:
           type: array
           items:
             type: string
+          description: 必填秘密字段路径子集（由 OpenAPI required 推导）；这些字段必须非空，其余秘密字段可省略
         status:
           type: string
         decided_by:

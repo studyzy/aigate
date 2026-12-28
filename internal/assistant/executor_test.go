@@ -1125,6 +1125,41 @@ func TestExecutorJSONSecretOnceAndRedaction(t *testing.T) {
 	}
 }
 
+// execNoSubscriberEvents 是“有事件通道但当前无在线订阅者”的替身：用于验证 secret_once 未送达提示。
+type execNoSubscriberEvents struct{ *execFakeEvents }
+
+func (e *execNoSubscriberEvents) HasSubscribers(string) bool { return false }
+
+func TestExecutorSecretOnceWithoutSubscriberReportsUndelivered(t *testing.T) {
+	cat := execTestCatalog()
+	inv := execBuildInvocation(t, cat, `{"operation":"get_item","arguments":{"path":{"id":3}}}`)
+	store := newSessionTestStore(t)
+	const secretValue = "sk-ag-bbbbbbbbbbbbbbbbbbbbbbbb"
+	mux := &execStubMux{handler: execJSONSuccessHandler(`{"token":"` + secretValue + `","prompt_tokens":123}`)}
+	events := &execNoSubscriberEvents{execFakeEvents: &execFakeEvents{}}
+	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events, Catalog: cat})
+	res := ex.Execute(execCtx(execRunInfo()), inv)
+	if res.StatusCode != 200 || !res.Redacted {
+		t.Fatalf("结果标志不符: %+v", res)
+	}
+	body := execDecodeBody(t, res.Body)
+	if body["token"] != "[REDACTED]" || body["prompt_tokens"] != float64(123) {
+		t.Fatalf("脱敏字段或原响应字段丢失: %s", res.Body)
+	}
+	if delivered, ok := body["secret_once_delivered"].(bool); !ok || delivered {
+		t.Fatalf("无订阅者时应报告 secret_once_delivered=false: %s", res.Body)
+	}
+	if notice, _ := body["assistant_notice"].(string); !strings.Contains(notice, "generate it again") {
+		t.Fatalf("缺少模型可见的未送达提示: %s", res.Body)
+	}
+	if strings.Contains(string(res.Body), secretValue) {
+		t.Fatalf("模型结果泄漏一次性明文: %s", res.Body)
+	}
+	if len(events.snapshot()) != 1 || events.snapshot()[0].ev.Type != assistant.EventTypeSecretOnce {
+		t.Fatalf("仍应发布 secret_once 事件供在线订阅者接收: %+v", events.snapshot())
+	}
+}
+
 func TestExecutorTextAndCSVResults(t *testing.T) {
 	cat := execTestCatalog()
 	inv := execBuildInvocation(t, cat, `{"operation":"get_item","arguments":{"path":{"id":21}}}`)

@@ -5175,9 +5175,9 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 - 运行生命周期：运行类型为 `running`，终止状态为 `completed`/`failed`/`cancelled`/`aborted`；等待审批时运行行仍为 `running`。租约 60 秒、每 15 秒续租；实例崩溃/重启后陈旧运行标记 `aborted`，待决审批置为过期；已批准未执行的审批标记 `aborted` 且**绝不会**自动执行。运行最长 30 分钟（`run_timeout`）；优雅停机时在途运行取消（`server_shutdown`）。
 - 模型/工具调用：每次工具调用经受限进程内 mux，只暴露助手工具目录（不含 `/admin/assistant/*`、`/v1`、`/mcp`、`/a2a`、`/ui`、`/admin/import`）；模型调用仍经过数据面内部处理（护栏、Agent 上下文策略、配额/限流、路由缓存、用量记账、webhook 事件），但**不经过**外层请求日志/回调/metrics 中间件。
 - **SSE 流**：`GET /admin/assistant/sessions/{id}/stream` 要求存在活跃运行（否则 `409 assistant session has no active run`）且会话属于当前管理员（否则 404）；每管理员最多 2 条并发 SSE 连接（第三条 `429 too many assistant streams`）。游标为查询参数 `after`（`int64`）或请求头 `Last-Event-ID`（`int64`），`after` 优先；只回放 `seq > cursor` 的事件，被采用的游标非整数时**在写 SSE 头之前**返回 400 JSON。成功响应头为 `Content-Type: text/event-stream`、`Cache-Control: no-cache, no-store`、`X-Accel-Buffering: no`；帧格式 `id: <seq>`（`secret_once` 不输出 `id`）、`event: <type>`、`data: <AssistantEvent JSON>`，每 15 秒输出 `: keepalive` 注释；写完 `done` 事件后关闭连接。客户端断开只取消订阅，绝不取消运行；SSE 头写出后的错误不再补写 JSON，而以 `error`/`done` 事件结束流。持久化事件按 run 内 `seq` 单调递增；`secret_once` 只投递当前在线订阅者，不落库、不占 `seq`、无 `id:` 行。
-- `approval_required`/`approval_resolved` 事件与两个审批接口覆盖三档模式：`manual` 每个写操作/敏感读都需管理员在卡片确认；`auto_review` 由审查模型按风险分与阈值自动批准/拒绝；`full_auto` 自动批准所有写操作但仍在审批记录留痕（涉及秘密字段的操作与修改自身凭据在任何档位仍需人工确认）。批准后的操作在运行进程内执行，审批行记录 `pending`/`approved`/`denied`/`expired`/`cancelled`/`executing`/`executed`/`failed`/`aborted` 等状态。
+- `approval_required`/`approval_resolved` 事件与两个审批接口覆盖三档模式：`manual` 每个写操作/敏感读都需管理员在卡片确认；`auto_review` 由审查模型按风险分与阈值自动批准/拒绝；`full_auto` 自动批准所有写操作但仍在审批记录留痕（涉及秘密字段的操作与修改自身凭据在任何档位仍需人工确认）。批准后的操作在运行进程内执行，审批行记录 `pending`/`approved`/`denied`/`expired`/`cancelled`/`executing`/`executed`/`failed`/`aborted` 等状态。决策请求的 `secrets` 只对 `required_secret_fields`（由 OpenAPI `required` 推导）强制非空；仅出现在 `secret_fields` 中的字段是可选字段，留空即保持底层接口原有的“不修改”语义（例如更新用户时不填 `password` 不会修改密码）。
 
-> **反向代理提示**：SSE 通过 `X-Accel-Buffering: no` 关闭代理缓冲。为了让对话界面及时收到审批卡片，代理读超时必须大于审批超时（`approval_timeout_seconds`，默认 600 秒），且单次运行最长可达 30 分钟；请为 `/admin/assistant/sessions/*/stream` 调大读/写超时并关闭响应缓冲。每 15 秒的心跳（`: keepalive`）用于保持空闲连接。
+> **反向代理提示**：SSE 通过 `X-Accel-Buffering: no` 关闭代理缓冲。为了让对话界面及时收到审批卡片，代理读超时必须大于审批超时（`approval_timeout_seconds`，默认 600 秒），且单次运行最长可达 30 分钟；请为 `/admin/assistant/sessions/*/stream` 调大读/写超时并关闭响应缓冲。每 15 秒的心跳（`: keepalive`）用于保持空闲连接。**实时事件扇出仅在进程内生效**：运行只向连接在同一网关副本上的 SSE 订阅者推送实时事件。持久化事件在重连时可按 `after`/`Last-Event-ID` 从数据库回放，但同一对话的请求若分散到不同副本，实时文本增量与审批卡片不会及时出现，且不落库的 `secret_once` 明文无法送达。请为 `/admin/assistant/*` 配置会话粘性（sticky routing），使同一对话的消息、SSE、审批决策与取消请求落到执行其运行的实例。
 
 #### SSE 事件类型与载荷字段
 
@@ -5192,7 +5192,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 | `message_delta` | `content`（脱敏后的增量文本） |
 | `tool_call` | `tool_call_id`、可选 `tool_name`、`operation`、`arguments`（脱敏 JSON 值）；按 `tool_call_id` 去重 |
 | `tool_result` | `tool_call_id`、可选 `tool_name`、`result`（脱敏 JSON 值）、`status`（`completed`/`error`）、可选 `error`（脱敏截断） |
-| `approval_required` | `ApprovalCard`：`approval_id`、可选 `session_id`/`run_id`/`tool_call_id`/`tool_name`、`mode`、可选 `source`、`operation`（`id`、`method`、`path`、`label`）、`target`（`resource_ids`、`query_target_ids`）、`changes`（`field`、可选 `from`/`to`/`sensitive`）、可选 `impact_label`、`destructive`、可选 `reason`/`raw_arguments`（已脱敏/掩码）/`masked_field_count`、可选 `secret_fields`/`required_secret_fields`（仅字段名）、可选 `status`/`decided_by`、`risk_score`、可选 `risk_level`/`risk_threshold`、可选 `decided_at`/`executed_at`/`executed`/`http_status`、`expires_at`、`timeout_seconds` |
+| `approval_required` | `ApprovalCard`：`approval_id`、可选 `session_id`/`run_id`/`tool_call_id`/`tool_name`、`mode`、可选 `source`、`operation`（`id`、`method`、`path`、`label`）、`target`（`resource_ids`、`query_target_ids`）、`changes`（`field`、可选 `from`/`to`/`sensitive`）、可选 `impact_label`、`destructive`、可选 `reason`/`raw_arguments`（已脱敏/掩码）/`masked_field_count`、可选 `secret_fields`/`required_secret_fields`（仅字段名；`secret_fields` 列出卡片可填写的全部秘密字段，`required_secret_fields` 只列必须填写的子集）、可选 `status`/`decided_by`、`risk_score`、可选 `risk_level`/`risk_threshold`、可选 `decided_at`/`executed_at`/`executed`/`http_status`、`expires_at`、`timeout_seconds` |
 | `approval_resolved` | `approval_id`、`status`、可选 `outcome`（`approved`/`denied`/`expired`/`cancelled`/`executed`/`failed`/`aborted`）、可选 `decided_by`、`risk_score`、可选 `risk_level`/`risk_threshold`/`reason`/`decided_at`/`executed_at`/`executed`/`http_status`、`expires_at`；`card` 仅在 `full_auto` 自动批准时携带。同一个审批每次数据库状态迁移恰好发一次 resolved 事件 |
 | `file_ready` | `operation`、`method`、`path`、可选 `query`/`filename_hint`（指向既有导出接口；模型不读取导出正文） |
 | `secret_once` | `values`（一次性明文映射；仅在线订阅者可见，不落库、不进模型上下文、无 `id:` 行） |
@@ -5236,7 +5236,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 | `POST /admin/assistant/approvals/{id}/decision` | `assistant_approval` | `update` | 审批 ID | 固定为 `approval_id`、`approve`（bool）、`status`；**不记录** `reason` 与 `secrets` |
 | `POST .../messages`、`GET .../stream`、`POST .../cancel` | — | — | — | 显式跳过审计（`withoutAudit`） |
 
-工具调用由执行器另行记录工具调用台账（操作人为当前管理员），不在这些 HTTP 审计行中。
+工具调用由执行器另行记录工具调用台账（`resource_type=assistant_tool_invocation`、`action=invoke`、`resource_name` 为操作 ID，操作人为当前管理员），不在这些 HTTP 审计行中。
 
 #### 安全说明
 

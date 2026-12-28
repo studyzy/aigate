@@ -145,8 +145,11 @@ func assistantAdminTestCatalog() *assistant.Catalog {
 	}
 	secretOp := assistant.OpMeta{
 		ID: "update_secret", Method: "put", Path: "/admin/secret/{id}", Summary: "更新密码", Group: "secret",
-		Params:       []openapispec.OpenAPIParam{{In: "path", Name: "id", Type: "integer", Required: true}},
-		Body:         &openapispec.OpenAPIBody{Properties: []string{"password"}, PropertyTypes: map[string]string{"password": "string"}},
+		Params: []openapispec.OpenAPIParam{{In: "path", Name: "id", Type: "integer", Required: true}},
+		Body: &openapispec.OpenAPIBody{
+			Required: []string{"password"}, Properties: []string{"password"},
+			PropertyTypes: map[string]string{"password": "string"},
+		},
 		SecretFields: []string{"password"},
 	}
 	return &assistant.Catalog{

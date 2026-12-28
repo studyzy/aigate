@@ -409,17 +409,13 @@ func BuildInvocation(c *Catalog, rawArgs []byte) (*Invocation, error) {
 	return inv, nil
 }
 
-// RequiredSecretFields 返回该操作需要管理员在确认卡片中填写的秘密字段路径（升序去重）。
-// 来源为 OpMeta.SecretFields 中的全部秘密路径（含 secrets[].value 等嵌套路径），
-// 以及 Params/Body 中 Required 且命中 IsSecretField 的参数名或属性名；
-// 必填顶层属性若是 SecretFields 中秘密路径的祖先（如 secrets → secrets[].value），则列出其下属秘密路径。
+// RequiredSecretFields 返回该操作必填（OpenAPI required）的秘密字段路径（升序去重）。
+// 只统计 Params/Body 中 Required 且命中 IsSecretField 的项；必填顶层属性若是
+// SecretFields 中秘密路径的祖先（如 secrets → secrets[].value），则列出其下属秘密路径。
+// 非必填秘密字段（如可选 password、smtp_password）仍保留在 OpMeta.SecretFields 与卡片
+// secret_fields 中供管理员按需填写；省略即保持底层接口的“不修改”语义。
 func RequiredSecretFields(op OpMeta) []string {
 	set := make(map[string]struct{})
-	for _, field := range op.SecretFields {
-		if field != "" && IsSecretField(field) {
-			set[field] = struct{}{}
-		}
-	}
 	collectUnder := func(name string) {
 		for _, field := range op.SecretFields {
 			if field != "" && IsSecretField(field) && requestSecretFieldChild(field, name) {
