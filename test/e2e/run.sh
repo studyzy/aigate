@@ -234,7 +234,13 @@ if [[ "${DB_TYPE}" == "mysql" ]]; then
       fi
       sleep 2
     done
-    mysql_root_exec -e "CREATE USER IF NOT EXISTS '${MYSQL_USER}'@'%' IDENTIFIED BY '${MYSQL_PASSWORD}'; GRANT ALL PRIVILEGES ON *.* TO '${MYSQL_USER}'@'%' WITH GRANT OPTION; FLUSH PRIVILEGES;" || {
+    # SQL 经 stdin 送入客户端（两条 helper 都保留标准输入）：口令只存在于脚本变量与
+    # 管道里，绝不进入 mysql / docker 进程的 argv 或 ps 输出。引号/反斜杠校验仍在上方。
+    {
+      printf "CREATE USER IF NOT EXISTS '%s'@'%%' IDENTIFIED BY '%s';\n" "${MYSQL_USER}" "${MYSQL_PASSWORD}"
+      printf "GRANT ALL PRIVILEGES ON *.* TO '%s'@'%%' WITH GRANT OPTION;\n" "${MYSQL_USER}"
+      printf 'FLUSH PRIVILEGES;\n'
+    } | mysql_root_exec || {
       log "Creating MySQL user ${MYSQL_USER} failed."
       exit 1
     }
