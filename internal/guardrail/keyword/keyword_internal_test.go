@@ -19,9 +19,13 @@ package keyword
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
 	"testing"
 
 	"aigate/internal/guardrail"
+	"aigate/internal/guardrail/preset"
 )
 
 // TestCategoryRulesetCached 断言分类与词表共用同一份已编译规则集缓存。
@@ -62,5 +66,80 @@ func TestCategoryRulesetCached(t *testing.T) {
 	}
 	if otherRS == rs || len(otherRS.categories) != 1 {
 		t.Fatal("换配置后未重新编译分类")
+	}
+}
+
+// TestResolveHitsOverlapFilterMatchesQuadraticReference 钉住：双指针扫出的 flag
+// 保留集合必须与「逐条 × 全部 mask 组」的朴素判定完全一致。
+func TestResolveHitsOverlapFilterMatchesQuadraticReference(t *testing.T) {
+	var hits []hit
+	var refFlags []hit
+	for ti := 0; ti < 3; ti++ {
+		for j := 0; j < 40; j++ {
+			hits = append(hits, hit{
+				textIndex: ti, span: preset.Span{Start: j * 10, End: j*10 + 6},
+				action: guardrail.ActionMask, rule: rule{name: "mask"},
+			})
+		}
+		for j := 0; j < 40; j++ {
+			f := hit{
+				textIndex: ti, span: preset.Span{Start: j*10 + (j%7)*2, End: j*10 + (j%7)*2 + 5},
+				action: guardrail.ActionFlag, rule: rule{name: "flag"},
+			}
+			hits = append(hits, f)
+			refFlags = append(refFlags, f)
+		}
+	}
+	groups, got := resolveHits(hits)
+	var want []hit
+	for _, f := range refFlags {
+		covered := false
+		for _, g := range groups {
+			if g.textIndex == f.textIndex && f.span.Start < g.span.End && g.span.Start < f.span.End {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			want = append(want, f)
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("保留 flag 数 = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].textIndex != want[i].textIndex || got[i].span != want[i].span {
+			t.Fatalf("keptFlags[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+// TestRuleFindAllBudgetAndContext 钉住逐次扫描的命中数预算、ctx 检查与 firstOnly。
+func TestRuleFindAllBudgetAndContext(t *testing.T) {
+	r := rule{re: regexp.MustCompile("a")}
+	text := strings.Repeat("a", maxMatchSpansPerText+1)
+
+	if _, err := r.findAll(context.Background(), text, false); !errors.Is(err, guardrail.ErrGuardrailUnavailable) {
+		t.Fatalf("超预算应返回护栏失败，实得 %v", err)
+	}
+	spans, err := r.findAll(context.Background(), text, true)
+	if err != nil || len(spans) != 1 || spans[0] != (preset.Span{Start: 0, End: 1}) {
+		t.Fatalf("firstOnly = %v, err=%v, want 首个区间且无错误", spans, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := r.findAll(ctx, strings.Repeat("a", 100), false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("区间转换应检查 ctx，实得 %v", err)
+	}
+	// 零宽匹配不得死循环，也不能当成有效命中。
+	empty := rule{re: regexp.MustCompile("a*")}
+	got, err := empty.findAll(context.Background(), strings.Repeat("b", 8), false)
+	if err != nil {
+		t.Fatalf("零宽匹配扫描失败: %v", err)
+	}
+	for _, s := range got {
+		if s.End > s.Start {
+			t.Fatalf("零宽正则不该产生非零宽区间: %+v", got)
+		}
 	}
 }

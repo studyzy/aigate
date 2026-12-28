@@ -16,8 +16,10 @@
 // 因此出站 JSON 里的标识字段沿用契约原名。
 //
 // 边界：
-//   - 出站只走 provider.DoSSRFProtectedRequest + provider.ReadUpstreamBody，
-//     不使用裸 http.Client；URL 不得指向本网关数据面 /v1/*；
+//   - 出站只走 provider 的 SSRF 安全 Transport（provider.SSRFSafeHTTPClient）+
+//     provider.ReadUpstreamBody，并禁止跨主机重定向：header_secrets 允许任意头名，
+//     跟随跨主机跳转会把凭据与 307/308 重发的会话正文带去别的主机；
+//     URL 不得指向本网关数据面 /v1/*；
 //   - 配置只存 credential_id 与 secret 名映射，密钥明文不落配置、不入 detail；
 //   - 实现并发安全：Kind 实例被多个请求共享，配置按原始字节缓存（结果只读），
 //     max_concurrency 用可丢弃的信号量实现，不持有需要 Close 的资源；
@@ -46,6 +48,10 @@ import (
 	"aigate/internal/provider"
 	"aigate/internal/version"
 )
+
+// errCrossHostRedirect 是跨主机重定向的失败原因；Evaluate 会把它包成护栏错误，
+// 由该护栏的 failure_mode 裁决（fail_closed 下阻断请求）。
+var errCrossHostRedirect = errors.New("http guardrail refused cross-host redirect")
 
 // 远端响应动作取值（设计 §内置护栏规格 4 动作映射表）。只有 BLOCKED 决定阻断；
 // 键缺失等价 NONE，未知取值按非阻断处理，绝不当成护栏失败。
@@ -129,6 +135,8 @@ type settings struct {
 	headers       map[string]string
 	timeout       time.Duration
 	sem           chan struct{}
+	// client 复用 provider 的 SSRF 安全 Transport/连接池，只收紧 CheckRedirect。
+	client *http.Client
 }
 
 // parseConfig 反序列化并校验配置；Validate 与 Evaluate 共用同一条路径，
@@ -208,7 +216,33 @@ func parseConfig(raw json.RawMessage) (*settings, error) {
 		headers:       cfg.Headers,
 		timeout:       timeout,
 		sem:           make(chan struct{}, concurrency),
+		client:        guardrailHTTPClient(timeout),
 	}, nil
+}
+
+// guardrailHTTPClient 在 provider 的 SSRF 安全 client 之上只加一条约束：拒绝跨主机
+// 重定向。provider 的 CheckRedirect 会校验目标 URL 并在跨主机时剥掉 3 个常见鉴权头，
+// 但 header_secrets / headers 允许任意头名，剥不完；307/308 还会带 GetBody 重发正文。
+// 护栏调用不需要跨主机跳转，直接拒绝最稳妥，且保留拨号层 SSRF 防护与共享连接池。
+func guardrailHTTPClient(timeout time.Duration) *http.Client {
+	client := provider.SSRFSafeHTTPClient()
+	client.Timeout = timeout
+	base := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := base(req, via); err != nil {
+			return err
+		}
+		if len(via) > 0 && !sameGuardrailHost(via[len(via)-1].URL, req.URL) {
+			return errCrossHostRedirect
+		}
+		return nil
+	}
+	return client
+}
+
+// sameGuardrailHost 按 scheme + host（含端口）判定同一跳，协议降级也算换主机。
+func sameGuardrailHost(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
 // validHeaderName 按 RFC 7230 tchar 校验头名，避免配置驱动的无效头名或注入。
@@ -342,7 +376,7 @@ func (k *kind) Evaluate(
 		return nil, err
 	}
 
-	resp, err := provider.DoSSRFProtectedRequest(req, s.timeout)
+	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("call http guardrail: %w", err)
 	}

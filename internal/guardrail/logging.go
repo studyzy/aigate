@@ -197,8 +197,21 @@ func (d *LoggingDispatcher) Stop(ctx context.Context) error {
 func (d *LoggingDispatcher) loop() {
 	defer close(d.done)
 	for job := range d.ch {
-		d.scan(job)
+		d.scanSafely(job)
 	}
+}
+
+// scanSafely 把单个 job 的 panic 限制在 consumer 内：scan 在专用 goroutine 上跑
+// 不可信文本，已经出了 net/http handler 的 recover 边界，不隔离会让一条护栏实现的
+// panic 直接结束整个进程，违背「日志回调不影响在线流量」的保证。
+func (d *LoggingDispatcher) scanSafely(job loggingJob) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("guardrail logging_only scan panicked",
+				"request_id", job.meta.RequestID, "input_type", job.inputType, "panic", r)
+		}
+	}()
+	d.scan(job)
 }
 
 // scan 用副本构造只读 Surface 并跑一次 logging_only 阶段。

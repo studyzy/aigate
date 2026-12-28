@@ -36,6 +36,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aigate/internal/guardrail"
 	"aigate/internal/model"
@@ -57,6 +58,14 @@ const (
 	minOverlapRunes = 8
 	// maxAuditVerdicts 限制写进 detail 的 verdicts 条数，避免恶意上游撑爆审计行。
 	maxAuditVerdicts = 128
+	// maxCriteria / maxCriterionDescriptionRunes 限制 criteria 条数与描述长度；
+	// 它们与会话原文一样会整段拼进裁判 prompt，无上界就会产生无上限的 token 成本。
+	maxCriteria                  = 128
+	maxCriterionDescriptionRunes = 1024
+	// maxInputChars 与 decision_model 的 max_input_chars 缺省值同口径（24000）：
+	// 对话上下文与待评文本各自按字符截断，防止「把对话垫长」让裁判模型上下文溢出
+	// 后按 fail_open 放行，也避免流式 buffer 模式下把整段会话发给裁判模型。
+	maxInputChars = 24000
 	// redactedPlaceholder 用于擦掉 reasoning 里回显的原文。
 	redactedPlaceholder = "[REDACTED]"
 )
@@ -172,13 +181,25 @@ func parseConfig(raw json.RawMessage) (*judgeConfig, error) {
 	if len(cfg.Criteria) == 0 {
 		return nil, fmt.Errorf("%w: llm_judge requires at least one criterion", guardrail.ErrInvalidConfig)
 	}
+	if len(cfg.Criteria) > maxCriteria {
+		return nil, fmt.Errorf("%w: llm_judge has %d criteria, limit is %d",
+			guardrail.ErrInvalidConfig, len(cfg.Criteria), maxCriteria)
+	}
 	var total float64
 	for i, c := range cfg.Criteria {
 		if strings.TrimSpace(c.Name) == "" {
 			return nil, fmt.Errorf("%w: criteria[%d].name is empty", guardrail.ErrInvalidConfig, i)
 		}
+		if utf8.RuneCountInString(c.Name) > maxCriterionNameRunes {
+			return nil, fmt.Errorf("%w: criteria[%d].name is %d characters, limit is %d",
+				guardrail.ErrInvalidConfig, i, utf8.RuneCountInString(c.Name), maxCriterionNameRunes)
+		}
 		if strings.TrimSpace(c.Description) == "" {
 			return nil, fmt.Errorf("%w: criteria[%d].description is empty", guardrail.ErrInvalidConfig, i)
+		}
+		if utf8.RuneCountInString(c.Description) > maxCriterionDescriptionRunes {
+			return nil, fmt.Errorf("%w: criteria[%d].description is %d characters, limit is %d",
+				guardrail.ErrInvalidConfig, i, utf8.RuneCountInString(c.Description), maxCriterionDescriptionRunes)
 		}
 		if math.IsNaN(c.Weight) || math.IsInf(c.Weight, 0) || c.Weight < 0 {
 			return nil, fmt.Errorf("%w: criteria[%d].weight must be a finite non-negative number", guardrail.ErrInvalidConfig, i)
@@ -375,6 +396,7 @@ func buildJudgePrompt(
 		conversation = append(conversation, strings.ToUpper(m.Role)+": "+m.Content)
 	}
 	joined := strings.Join(conversation, "\n")
+	joined = truncateRunes(joined, maxInputChars)
 	// input_type=response 时即使对话为空也保留该段。
 	if joined != "" || inputType == "response" {
 		b.WriteString("Conversation:\n")
@@ -387,7 +409,7 @@ func buildJudgePrompt(
 		b.WriteString(subjectLabelRequest)
 	}
 	b.WriteString(":\n")
-	b.WriteString(text)
+	b.WriteString(truncateRunes(text, maxInputChars))
 	return b.String()
 }
 

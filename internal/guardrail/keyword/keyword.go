@@ -68,7 +68,17 @@ const (
 	keywordPlaceholder = "KEYWORD"
 	// patternNamePlaceholder 是 mask_tag 里唯一支持的占位符。
 	patternNamePlaceholder = "{pattern_name}"
+	// maxMatchSpansPerText 是单条规则在单段文本上的命中数上限。自定义正则在大输入上
+	// 可能一次枚举出数百万区间；超预算按护栏失败处理（keyword 只允许 fail_closed），
+	// 绝不让纯 CPU 扫描绕过引擎的 timeout_ms / 内存预算。
+	maxMatchSpansPerText = 10000
+	// spanCtxCheckInterval 是逐命中循环里检查 ctx 的间隔（小输入也不会漏掉超时）。
+	spanCtxCheckInterval = 64
 )
+
+// errMatchBudgetExceeded 是命中数超预算的哨兵；包成护栏失败后由 failure_mode 裁决。
+var errMatchBudgetExceeded = fmt.Errorf(
+	"%w: keyword match count exceeded %d spans", guardrail.ErrGuardrailUnavailable, maxMatchSpansPerText)
 
 // 规则级动作取值（设计 §动作优先级：keyword 的动作来自每条规则）。
 //
@@ -192,10 +202,14 @@ func (k *kind) Evaluate(ctx context.Context, in *guardrail.EvalInput, cfg json.R
 		return nil, err
 	}
 
-	// 全部非 block 命中；block 命中在扫描中即时返回。
+	// 全部非 block 命中；block 命中只留裁决，扫描继续到所有文本/规则结束。
+	// 日志掩码收集器逐命中登记原文：若遇到首个 block 就返回，之后的 PII 会原样
+	// 落进请求日志/回调。ctx 上没有收集器时没有继续扫描的意义，仍即时返回。
 	// 分类命中没有 Span，只进 flaggedCategories（block/log），不进 hits（mask/flag 区间）。
 	var hits []hit
 	var flaggedCategories []categoryFlag
+	var blockVerdict *guardrail.Verdict
+	continueAfterBlock := piimask.RecorderFrom(ctx) != nil
 	for i, text := range in.Texts {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -209,16 +223,22 @@ func (k *kind) Evaluate(ctx context.Context, in *guardrail.EvalInput, cfg json.R
 				return nil, fmt.Errorf("%w: keyword category hit has an invalid index", guardrail.ErrInvalidConfig)
 			}
 			if rs.categoryActions[ch.Index] == guardrail.ActionBlock {
-				return &guardrail.Verdict{
-					Action:     guardrail.ActionBlock,
-					Reason:     fmt.Sprintf("keyword guardrail blocked content: category %q matched", ch.Category),
-					Categories: []string{ch.Category},
-					Detail: map[string]any{
-						"categories":  []string{ch.Category},
-						"severity":    ch.Severity,
-						"match_count": 1,
-					},
-				}, nil
+				if blockVerdict == nil {
+					blockVerdict = &guardrail.Verdict{
+						Action:     guardrail.ActionBlock,
+						Reason:     fmt.Sprintf("keyword guardrail blocked content: category %q matched", ch.Category),
+						Categories: []string{ch.Category},
+						Detail: map[string]any{
+							"categories":  []string{ch.Category},
+							"severity":    ch.Severity,
+							"match_count": 1,
+						},
+					}
+				}
+				if !continueAfterBlock {
+					return blockVerdict, nil
+				}
+				continue
 			}
 			flaggedCategories = append(flaggedCategories, categoryFlag{name: ch.Category})
 		}
@@ -228,7 +248,17 @@ func (k *kind) Evaluate(ctx context.Context, in *guardrail.EvalInput, cfg json.R
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			for _, span := range rule.findAll(text) {
+			// block 规则只需要首个命中做裁决；有收集器时必须拿全量命中登记掩码。
+			spans, err := rule.findAll(ctx, text, !continueAfterBlock && rule.action == guardrail.ActionBlock)
+			if err != nil {
+				return nil, err
+			}
+			for j, span := range spans {
+				if j%spanCtxCheckInterval == 0 {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+				}
 				// 零宽命中（如正则 "a*" 在任意位置的空匹配）没有匹配到任何内容：
 				// 既不能算命中（否则一条笔误的正则会让所有请求都被 block），
 				// 也没有可替换区间。必须在动作判定之前排除。
@@ -236,22 +266,31 @@ func (k *kind) Evaluate(ctx context.Context, in *guardrail.EvalInput, cfg json.R
 					continue
 				}
 				h := hit{textIndex: i, span: span, action: rule.action, rule: rule}
-				// 每个命中一发现就登记日志掩码：block 会提前 return，若只在返回前记当前
-				// span，此前的命中与其它规则的命中都不会进 Recorder。
+				// 每个命中一发现就登记日志掩码：block 裁决可能提前返回，若只在返回前
+				// 记当前 span，此前的命中与其它规则的命中都不会进 Recorder。
 				recordPIISpan(ctx, text, span)
 				if h.action == guardrail.ActionBlock {
-					return &guardrail.Verdict{
-						Action: guardrail.ActionBlock,
-						Reason: fmt.Sprintf("keyword guardrail blocked content: rule %q matched", rule.name),
-						Detail: map[string]any{
-							"rule":        rule.name,
-							"match_count": 1,
-						},
-					}, nil
+					if blockVerdict == nil {
+						blockVerdict = &guardrail.Verdict{
+							Action: guardrail.ActionBlock,
+							Reason: fmt.Sprintf("keyword guardrail blocked content: rule %q matched", rule.name),
+							Detail: map[string]any{
+								"rule":        rule.name,
+								"match_count": 1,
+							},
+						}
+					}
+					if !continueAfterBlock {
+						return blockVerdict, nil
+					}
+					continue
 				}
 				hits = append(hits, h)
 			}
 		}
+	}
+	if blockVerdict != nil {
+		return blockVerdict, nil
 	}
 	if len(hits) == 0 && len(flaggedCategories) == 0 {
 		return &guardrail.Verdict{Action: guardrail.ActionAllow}, nil
@@ -367,17 +406,41 @@ type rule struct {
 	tokenize bool
 }
 
-// findAll 返回该规则在一段文本里的全部命中区间（UTF-8 字节偏移）。
-func (r rule) findAll(text string) []preset.Span {
+// findAll 返回该规则在一段文本里的命中区间（UTF-8 字节偏移），受命中数预算与 ctx 约束。
+//
+// firstOnly 用于「只需首个命中定裁决且没有日志掩码收集器」的 block 规则：自定义正则
+// 用 n=1 的 FindAllStringIndex 只取首个命中，不再枚举全量命中。其余路径也只枚举到
+// 预算 +1 个命中，超预算即按护栏失败处理；仍用一次 FindAllStringIndex 而非逐段切片
+// 重复匹配，避免改变 ^ / $ 等锚点的语义。preset.Matcher 的接口一次返回全部命中，
+// 无法提前结束，至少用同一预算挡住后续处理被放大。
+func (r rule) findAll(ctx context.Context, text string, firstOnly bool) ([]preset.Span, error) {
 	if r.matcher != nil {
-		return r.matcher.FindAll(text)
+		spans := r.matcher.FindAll(text)
+		if len(spans) > maxMatchSpansPerText {
+			return nil, errMatchBudgetExceeded
+		}
+		if firstOnly && len(spans) > 1 {
+			return spans[:1], nil
+		}
+		return spans, nil
 	}
-	indexes := r.re.FindAllStringIndex(text, -1)
+	limit := maxMatchSpansPerText + 1
+	if firstOnly {
+		limit = 1
+	}
+	indexes := r.re.FindAllStringIndex(text, limit)
+	if len(indexes) > maxMatchSpansPerText {
+		return nil, errMatchBudgetExceeded
+	}
 	spans := make([]preset.Span, len(indexes))
 	for i, idx := range indexes {
+		// 区间转换也逐条检查 ctx，让引擎的 WithTimeout 能打断纯 CPU 扫描。
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		spans[i] = preset.Span{Start: idx[0], End: idx[1]}
 	}
-	return spans
+	return spans, nil
 }
 
 // ruleset 是一份编译后的配置；由 rulesetFor 的单槽缓存按原始配置字节复用，
@@ -690,15 +753,23 @@ func resolveHits(hits []hit) (maskGroups []maskGroup, flagged []hit) {
 	}
 
 	// flag 命中与任一 mask 组重叠时丢弃：那块内容即将被脱敏，flag 已无对象。
-	keptFlags := flagged[:0]
-	for _, f := range flagged {
-		covered := false
-		for _, g := range maskGroups {
-			if g.textIndex == f.textIndex && f.span.Start < g.span.End && g.span.Start < f.span.End {
-				covered = true
-				break
-			}
+	// maskGroups 已按 (textIndex, span.Start) 有序且同文本内互不重叠；把 flagged
+	// 也排成同序后用双指针扫一遍，避免命中数很大时的 O(len(flagged)*len(groups))。
+	sort.SliceStable(flagged, func(i, j int) bool {
+		if flagged[i].textIndex != flagged[j].textIndex {
+			return flagged[i].textIndex < flagged[j].textIndex
 		}
+		return flagged[i].span.Start < flagged[j].span.Start
+	})
+	keptFlags := flagged[:0]
+	g := 0
+	for _, f := range flagged {
+		for g < len(maskGroups) && (maskGroups[g].textIndex < f.textIndex ||
+			(maskGroups[g].textIndex == f.textIndex && maskGroups[g].span.End <= f.span.Start)) {
+			g++
+		}
+		covered := g < len(maskGroups) && maskGroups[g].textIndex == f.textIndex &&
+			maskGroups[g].span.Start < f.span.End
 		if !covered {
 			keptFlags = append(keptFlags, f)
 		}

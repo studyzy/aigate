@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"aigate/internal/model"
+	"aigate/internal/tokenvault"
 )
 
 // ---------------------------------------------------------------------------
@@ -1866,5 +1867,78 @@ func TestEngineUsesStoredTimeoutMS(t *testing.T) {
 	left := <-p.remaining
 	if left < 25*time.Second || left > 30*time.Second {
 		t.Errorf("Evaluate 父 deadline 剩余 %v, want ~30s（不能有 5s 截断）", left)
+	}
+}
+
+// engineVaultProbe 是只读映射存储：Snapshot 返回固定映射并计数，用于断言
+// DetokenizerFor 取到的是当前注入的那一份。
+type engineVaultProbe struct {
+	tokens map[string]string
+	calls  atomic.Int64
+}
+
+func (*engineVaultProbe) Put(
+	context.Context, tokenvault.Scope, string, string, time.Duration,
+) (string, error) {
+	return "", nil
+}
+func (v *engineVaultProbe) Snapshot(
+	context.Context, tokenvault.Scope, time.Duration,
+) (map[string]string, error) {
+	v.calls.Add(1)
+	return v.tokens, nil
+}
+func (*engineVaultProbe) Close() error { return nil }
+
+// TestDetokenizerForUsesSynchronizedVault 钉住：SetTokenVault 与请求路径的 vault 读
+// 必须走同一把锁。没有 -race 时断言读到新注入的映射；有 -race 时并循环复现竞争。
+func TestDetokenizerForUsesSynchronizedVault(t *testing.T) {
+	snap := newSnapshot()
+	entry := &snapshotEntry{
+		id: 1, name: "tokenize", enabled: true, producesTokens: true,
+		hooks: map[Event]struct{}{EventPreCall: {}},
+	}
+	snap.site = []bindingRef{{entry: entry}}
+	e := &Engine{deps: &Deps{}, done: make(chan struct{})}
+	e.snapshot.Store(snap)
+	m := Meta{SessionID: "sess-1", RequestID: "req-1", APIKeyID: 7}
+
+	first := &engineVaultProbe{tokens: map[string]string{"[[AIGATE_PII:EMAIL_ADDRESS:aaaaaaaaaaaaaaaa]]": "old@example.com"}}
+	e.SetTokenVault(first)
+	if det := e.DetokenizerFor(context.Background(), m, 0); det == nil {
+		t.Fatal("注入映射存储后应拿到还原器")
+	}
+	if first.calls.Load() == 0 {
+		t.Fatal("DetokenizerFor 未使用注入的映射存储")
+	}
+
+	second := &engineVaultProbe{tokens: map[string]string{"[[AIGATE_PII:EMAIL_ADDRESS:bbbbbbbbbbbbbbbb]]": "new@example.com"}}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 200; i++ {
+			e.SetTokenVault(first)
+			e.SetTokenVault(second)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 200; i++ {
+			_ = e.DetokenizerFor(context.Background(), m, 0)
+		}
+	}()
+	wg.Wait()
+
+	if got := e.tokenVault(); got != second {
+		t.Fatalf("tokenVault() = %v, want 最后注入的存储", got)
+	}
+	det := e.DetokenizerFor(context.Background(), m, 0)
+	if det == nil {
+		t.Fatal("最终注入的存储应能构造还原器")
+	}
+	out, changed := det.ReplaceFinal("[[AIGATE_PII:EMAIL_ADDRESS:bbbbbbbbbbbbbbbb]]")
+	if !changed || out != "new@example.com" {
+		t.Fatalf("还原器用了旧映射: out=%q changed=%v", out, changed)
 	}
 }

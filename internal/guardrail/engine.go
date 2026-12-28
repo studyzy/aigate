@@ -182,6 +182,14 @@ func (e *Engine) SetTokenVault(v tokenvault.Store) {
 	e.reloadMu.Unlock()
 }
 
+// tokenVault 返回当前映射存储；读取与 SetTokenVault 共用 reloadMu，避免请求路径
+// 与依赖热更新发生数据竞争。只在锁内取指针，不在锁内做任何远程/DB 调用。
+func (e *Engine) tokenVault() tokenvault.Store {
+	e.reloadMu.Lock()
+	defer e.reloadMu.Unlock()
+	return e.deps.TokenVault
+}
+
 // DetokenizerFor 为本次请求构造响应侧令牌还原器。
 //
 // 判据按作用域分两种：
@@ -220,7 +228,9 @@ func (e *Engine) DetokenizerFor(ctx context.Context, m Meta, producedTokens int)
 	if !produces {
 		return nil
 	}
-	vault := e.deps.TokenVault
+	// SetTokenVault 在 reloadMu 下改写 deps.TokenVault；请求路径必须在同一把锁下
+	// 读取，否则与 reload 并发时既是 data race，也可能把旧快照配上新映射存储。
+	vault := e.tokenVault()
 	if vault == nil {
 		return nil
 	}

@@ -105,7 +105,12 @@ func (d *Detokenizer) scan(text string, jsonEscape bool) (out string, tail strin
 			b.WriteString(repl)
 			changed = true
 		} else {
-			b.WriteString(cand)
+			// 解析失败的候选只放行其前缀并回退到前缀之后继续扫描：候选以第一对
+			// 前缀/后缀定界，内部可能还嵌着一枚完整合法令牌，整段写入会把它跳过
+			// （正常模式漏还原、降级模式把完整令牌原样下发）。与超长分支同口径。
+			b.WriteString(detokPrefix)
+			i = start + len(detokPrefix)
+			continue
 		}
 		i = start + len(cand)
 	}
@@ -151,6 +156,15 @@ func (d *Detokenizer) ReplaceJSONBytes(body []byte) ([]byte, bool) {
 		}
 	}
 	if changed {
+		// 已经还原过完整令牌不代表没有漏网的截断令牌：body 里若既有完整令牌又有
+		// max_tokens 截断的半截令牌，tail 会带着 JSON 收尾的引号与右括号，
+		// resolveTruncatedJSON 无法匹配。此时仍要走一次字符串级兜底。
+		// 用原始 body 而非 out 做 walk：避免还原出的原文本身含令牌串时被二次还原。
+		if bytes.Contains([]byte(out), []byte(detokPrefix)) {
+			if walked, ok := d.replaceJSONWalk(body); ok {
+				return walked, true
+			}
+		}
 		return []byte(out), true
 	}
 	// 整串扫描没命中：可能是 max_tokens 截断把半截令牌留在 JSON 字符串里（此时 body
@@ -160,7 +174,8 @@ func (d *Detokenizer) ReplaceJSONBytes(body []byte) ([]byte, bool) {
 
 // replaceJSONWalk 解码 JSON 后逐个字符串字段做 ReplaceFinal（含截断兜底），再重编码。
 //
-// 仅在整串扫描没有任何替换时才走这条路，正常路径保留原有序列化格式。
+// 整串扫描没有替换、或替换后仍残留令牌前缀时才走这条路；其余正常路径保留原有
+// 序列化格式。
 func (d *Detokenizer) replaceJSONWalk(body []byte) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
