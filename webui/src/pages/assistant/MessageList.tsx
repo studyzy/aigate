@@ -1,0 +1,348 @@
+import { useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+import { Badge, Button } from "@/components/ui/primitives";
+import { useI18n } from "@/i18n";
+import {
+  classifyRunError,
+  type ApprovalCardData,
+  type ApprovalDecisionInput,
+  type ApprovalResolvedEvent,
+  type ApprovalView,
+  type HistoryMessage,
+  type HistoryToolCall,
+} from "@/lib/assistantApi";
+import { ApprovalCard } from "./ApprovalCard";
+import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
+
+export interface LiveRunView {
+  runId: string;
+  text: string;
+  toolCalls: ToolCallView[];
+  streaming: boolean;
+  stopped?: boolean;
+  reconnectAttempt?: number;
+  error?: RunErrorInfo | null;
+  doneStatus?: string;
+}
+
+export interface RunErrorInfo {
+  code?: string;
+  message?: string;
+  text?: string;
+  retryable?: boolean;
+}
+
+export interface ApprovalCardEntry {
+  card: ApprovalCardData;
+  approval?: ApprovalView;
+  resolved?: ApprovalResolvedEvent;
+}
+
+export interface FileCardData {
+  id: string;
+  operation: string;
+  path: string;
+  query?: string;
+  filename: string;
+}
+
+export interface SecretCardData {
+  runId: string;
+  values: Record<string, string>;
+}
+
+function historyToolCallView(call: HistoryToolCall): ToolCallView {
+  return {
+    tool_call_id: call.tool_call_id,
+    tool_name: call.tool_name,
+    operation: call.operation,
+    arguments: call.arguments,
+    result: call.result,
+    status: call.status === "completed" ? "completed" : "requested",
+  };
+}
+
+/** AssistantMarkdown 仅用 react-markdown+remark-gfm；禁用远程图片并限制链接协议。 */
+export function AssistantMarkdown({ text }: { text: string }) {
+  return (
+    <div className="md-body text-sm leading-relaxed">
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ href, children }) => {
+            if (href && /^https?:\/\//i.test(href)) {
+              return (
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  {children}
+                </a>
+              );
+            }
+            return <span>{children}</span>;
+          },
+          img: ({ src, alt }) => {
+            const href = typeof src === "string" ? src : "";
+            const label = alt || href || "image";
+            if (/^https?:\/\//i.test(href)) {
+              return (
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  [image: {label}]
+                </a>
+              );
+            }
+            return <span>[image: {label}]</span>;
+          },
+        }}
+      >
+        {text}
+      </Markdown>
+    </div>
+  );
+}
+
+export interface MessageListProps {
+  history: HistoryMessage[];
+  optimisticUser?: string | null;
+  live?: LiveRunView | null;
+  runError?: RunErrorInfo | null;
+  stopped?: boolean;
+  onRetryLast?: () => void;
+  approvals: ApprovalCardEntry[];
+  onDecision: (id: string, input: ApprovalDecisionInput) => Promise<void>;
+  onApprovalExpired?: (id: string) => void;
+  files: FileCardData[];
+  onDownload: (file: FileCardData) => void;
+  secretCard?: SecretCardData | null;
+  onCloseSecret?: () => void;
+  showSecretLostHint?: boolean;
+  streaming: boolean;
+}
+
+/** MessageList 渲染消息日志、工具调用、审批卡、下载卡、一次性明文与错误。 */
+export function MessageList({
+  history,
+  optimisticUser,
+  live,
+  runError,
+  stopped = false,
+  onRetryLast,
+  approvals,
+  onDecision,
+  onApprovalExpired,
+  files,
+  onDownload,
+  secretCard,
+  onCloseSecret,
+  showSecretLostHint = false,
+  streaming,
+}: MessageListProps) {
+  const { t } = useI18n();
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const error = live?.error ?? runError ?? null;
+  const errorText = error
+    ? error.text ?? (error.code ? t(classifyRunError(error.code).key) : t("assistant.error.code.generic"))
+    : "";
+  const retryable = error
+    ? error.retryable ?? (error.code ? classifyRunError(error.code).retryable : false)
+    : false;
+  const isStopped = Boolean(live?.stopped || stopped);
+  const hasContent =
+    history.length > 0 ||
+    Boolean(optimisticUser) ||
+    Boolean(live?.text) ||
+    Boolean(live?.toolCalls?.length) ||
+    approvals.length > 0;
+
+  async function copySecret(key: string, value: string) {
+    try {
+      await navigator.clipboard?.writeText(value);
+      setCopiedKey(key);
+    } catch {
+      setCopiedKey(null);
+    }
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div
+        role="log"
+        aria-live="polite"
+        aria-busy={streaming}
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 py-1"
+      >
+        {!hasContent && !live?.streaming ? (
+          <div className="py-10 text-center text-sm text-slate-500">
+            <p className="font-medium text-slate-700">{t("assistant.chat.emptyTitle")}</p>
+            <p className="mt-1">{t("assistant.chat.emptyHint")}</p>
+          </div>
+        ) : null}
+
+        {history.map((message, index) => {
+          if (message.role === "user") {
+            return (
+              <div key={"history-" + index} className="flex justify-end">
+                <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm text-white">
+                  {message.content ?? ""}
+                </div>
+              </div>
+            );
+          }
+          if (message.role !== "assistant") return null;
+          return (
+            <div key={"history-" + index} className="space-y-2">
+              {message.content ? (
+                <div className="max-w-[95%] rounded-2xl rounded-bl-md border border-line bg-surface px-3.5 py-2.5 text-slate-800 shadow-sm">
+                  <AssistantMarkdown text={message.content} />
+                </div>
+              ) : null}
+              {(message.tool_calls ?? []).map((call) => (
+                <ToolCallCard key={call.tool_call_id} call={historyToolCallView(call)} />
+              ))}
+            </div>
+          );
+        })}
+
+        {optimisticUser ? (
+          <div className="flex justify-end">
+            <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm text-white">
+              {optimisticUser}
+            </div>
+          </div>
+        ) : null}
+
+        {live ? (
+          <div className="space-y-2">
+            {live.text ? (
+              <div className="max-w-[95%] rounded-2xl rounded-bl-md border border-line bg-surface px-3.5 py-2.5 text-slate-800 shadow-sm">
+                <AssistantMarkdown text={live.text} />
+              </div>
+            ) : null}
+            {live.toolCalls.map((call) => (
+              <ToolCallCard key={call.tool_call_id} call={call} />
+            ))}
+            {live.streaming && live.reconnectAttempt ? (
+              <p role="status" className="text-xs text-amber-700">
+                {t("assistant.sse.reconnecting", { attempt: live.reconnectAttempt })}
+              </p>
+            ) : null}
+            {live.streaming && !live.reconnectAttempt ? (
+              <p role="status" className="text-xs text-slate-500">
+                {t("assistant.sessions.running")}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {isStopped ? (
+          <p role="status" className="text-xs font-medium text-slate-500">
+            {t("assistant.composer.stopped")}
+          </p>
+        ) : null}
+
+        {error ? (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-xs text-red-800">
+            <div className="flex items-center gap-2 font-semibold">
+              <span aria-hidden="true">!</span>
+              {t("assistant.error.title")}
+            </div>
+            <p className="mt-1">{errorText}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              {error.code ? (
+                <Badge tone="red">
+                  <span className="font-mono">{error.code}</span>
+                </Badge>
+              ) : null}
+              {retryable && onRetryLast ? (
+                <Button size="sm" className="min-h-10" onClick={onRetryLast}>
+                  {t("assistant.error.retryLast")}
+                </Button>
+              ) : null}
+            </div>
+            {error.message ? (
+              <details className="mt-1">
+                <summary className="cursor-pointer font-medium">{t("assistant.error.details")}</summary>
+                <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px]">{error.message}</pre>
+              </details>
+            ) : null}
+          </div>
+        ) : null}
+
+        {approvals.map((entry) => (
+          <ApprovalCard
+            key={entry.card.approval_id}
+            card={entry.card}
+            approval={entry.approval}
+            resolved={entry.resolved}
+            onDecision={onDecision}
+            onExpired={onApprovalExpired}
+          />
+        ))}
+      </div>
+
+      {files.map((file) => (
+        <div
+          key={file.id}
+          data-testid="file-card"
+          className="rounded-xl border border-line bg-surface px-3.5 py-3 text-xs shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="font-semibold text-slate-800">{t("assistant.file.title")}</div>
+              <div className="mt-1 truncate font-mono text-[11px] text-slate-600">{file.filename}</div>
+              <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                {file.operation} · {file.path}
+                {file.query ? "?" + file.query : ""}
+              </div>
+            </div>
+            <Button className="min-h-11 px-4" onClick={() => onDownload(file)}>
+              {t("assistant.file.download")}
+            </Button>
+          </div>
+        </div>
+      ))}
+
+      {secretCard ? (
+        <section
+          data-testid="secret-once-card"
+          aria-label={t("assistant.secret.title")}
+          className="rounded-xl border border-amber-300 bg-amber-50/60 p-4 shadow-sm"
+        >
+          <h3 className="text-sm font-semibold text-amber-900">{t("assistant.secret.title")}</h3>
+          <p className="mt-1 text-xs text-amber-800">{t("assistant.secret.hint")}</p>
+          <div className="mt-2 space-y-2">
+            {Object.entries(secretCard.values).map(([key, value]) => (
+              <div key={key} className="rounded-lg border border-line bg-surface p-2">
+                <div className="text-[11px] font-medium text-slate-500">{key}</div>
+                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-800">
+                  {value}
+                </pre>
+                <div className="mt-1 flex justify-end">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="min-h-10"
+                    onClick={() => void copySecret(key, value)}
+                  >
+                    {copiedKey === key ? t("assistant.secret.copied") : t("assistant.secret.copy")}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex justify-end">
+            <Button className="min-h-11 px-4" onClick={onCloseSecret}>
+              {t("assistant.secret.close")}
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
+      {showSecretLostHint ? (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800">
+          {t("assistant.secret.lostHint")}
+        </p>
+      ) : null}
+    </div>
+  );
+}

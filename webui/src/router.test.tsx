@@ -95,6 +95,35 @@ async function renderAt(
     if (url === "/admin/settings") return jsonResponse({ platform_currency: "CNY", quota_unit: "token" });
     if (url === "/admin/provider-models") return jsonResponse({ models: [] });
     if (url === "/admin/service-models") return jsonResponse({ service_models: [] });
+    if (url === "/admin/assistant/config") {
+      return jsonResponse({
+        enabled: false,
+        ready: false,
+        ready_reason: "assistant is disabled",
+        service_model_id: 0,
+        service_model_valid: false,
+        reviewer_service_model_id: 0,
+        reviewer_service_model_valid: false,
+        risk_threshold: 80,
+        approval_timeout_seconds: 600,
+        internal_key: {
+          id: 0,
+          name: "",
+          prefix: "",
+          owner_id: 0,
+          owner_enabled: false,
+          enabled: false,
+          status: "missing",
+          ready: false,
+        },
+        updated_by: 0,
+        updated_at: "",
+        version: 0,
+      });
+    }
+    if (url.startsWith("/admin/assistant/sessions")) {
+      return jsonResponse({ sessions: [], total: 0, page: 1, page_size: 50 });
+    }
     if (url === "/admin/users") return jsonResponse({ users: [] });
     if (url === "/admin/projects") return jsonResponse({ projects: [] });
     if (url === "/api/user/projects") {
@@ -301,6 +330,33 @@ describe("request logs feature gate", () => {
     await renderAt("/keys", { ok: true, requestLogs: false }, "admin");
 
     expect(await screen.findByRole("heading", { name: "Keys" })).toBeTruthy();
+  });
+
+  it("renders the admin assistant page for an admin identity", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock } = await renderAt("/assistant", { ok: true, requestLogs: false }, "admin");
+
+    expect(await screen.findByRole("heading", { name: "Admin Assistant" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Admin Assistant" })).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([url]) => String(url) === "/admin/assistant/config")).toBe(true);
+    });
+    expect(await screen.findByText("Set up the Admin Assistant")).toBeTruthy();
+  });
+
+  it("redirects a group_admin away from the admin assistant page", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock, router } = await renderAt(
+      "/assistant",
+      { ok: true, requestLogs: false },
+      "group_admin",
+    );
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/groups"));
+    expect(screen.queryByRole("link", { name: "Admin Assistant" })).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("/admin/assistant"))).toBe(false);
   });
 
   it("sends personal users from the dashboard root to /my with personal navigation", async () => {

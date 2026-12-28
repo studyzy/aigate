@@ -1,0 +1,716 @@
+const ORIGINAL_NODE_ENV = vi.hoisted(() => {
+  const original = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  return original;
+});
+
+const state = vi.hoisted(() => ({
+  api: vi.fn(),
+  downloadFile: vi.fn(),
+}));
+
+vi.mock("@/lib/api", () => ({
+  api: state.api,
+  downloadFile: state.downloadFile,
+  UNAUTHORIZED_EVENT: "aigate:unauthorized",
+}));
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { setLang } from "@/i18n";
+import type {
+  ApprovalCardData,
+  AssistantConfig,
+  AssistantSession,
+  AssistantSessionDetail,
+} from "@/lib/assistantApi";
+import { UnauthorizedError } from "@/lib/errors";
+
+import { AssistantPage } from "./index";
+
+function makeConfig(overrides: Partial<AssistantConfig> = {}): AssistantConfig {
+  return {
+    enabled: true,
+    ready: true,
+    service_model_id: 1,
+    service_model_name: "chat-a",
+    service_model_valid: true,
+    reviewer_service_model_id: 0,
+    reviewer_service_model_name: "chat-a",
+    reviewer_service_model_valid: true,
+    risk_threshold: 80,
+    approval_timeout_seconds: 600,
+    internal_key: {
+      id: 3,
+      name: "assistant-key",
+      prefix: "sk-ag-abc",
+      owner_id: 1,
+      owner_username: "admin",
+      owner_enabled: true,
+      enabled: true,
+      status: "ready",
+      ready: true,
+    },
+    updated_by: 1,
+    updated_by_username: "admin",
+    updated_at: "2026-12-28T12:00:00Z",
+    version: 1,
+    ...overrides,
+  };
+}
+
+function makeSession(id: string, overrides: Partial<AssistantSession> = {}): AssistantSession {
+  return {
+    id,
+    title: "First conversation",
+    mode: "manual",
+    created_at: "2026-12-28T10:00:00Z",
+    updated_at: "2026-12-28T10:00:00Z",
+    ...overrides,
+  };
+}
+
+function makeDetail(session: AssistantSession, overrides: Partial<AssistantSessionDetail> = {}): AssistantSessionDetail {
+  return {
+    session,
+    messages: [],
+    approvals: [],
+    cards: [],
+    ...overrides,
+  };
+}
+
+function makeCard(overrides: Partial<ApprovalCardData> = {}): ApprovalCardData {
+  return {
+    approval_id: "appr-1",
+    mode: "manual",
+    operation: { id: "op-del", method: "DELETE", path: "/admin/users/{id}", label: "Delete user" },
+    target: { resource_ids: { id: "42" } },
+    changes: [],
+    destructive: true,
+    raw_arguments: { path: { id: 42 } },
+    masked_field_count: 0,
+    secret_fields: [],
+    required_secret_fields: [],
+    risk_level: "medium",
+    risk_score: 50,
+    risk_threshold: 80,
+    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    timeout_seconds: 600,
+    ...overrides,
+  };
+}
+
+function sseFrame(payload: Record<string, unknown>, id?: number, type = String(payload.type)): string {
+  const lines: string[] = [];
+  if (id !== undefined) lines.push(`id: ${id}`);
+  lines.push(`event: ${type}`);
+  lines.push(`data: ${JSON.stringify(payload)}`);
+  return lines.join("\n") + "\n\n";
+}
+
+function streamOf(chunks: string[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+}
+
+function openStream(chunks: string[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+    },
+  });
+}
+
+interface StreamPlan {
+  frames: string[];
+  hold?: boolean;
+  gate?: Promise<void>;
+  finish?: boolean;
+}
+
+let configData: AssistantConfig;
+let sessionsData: AssistantSession[];
+let details: Record<string, AssistantSessionDetail>;
+let streamQueue: StreamPlan[];
+let failMessagesWith: Error | null;
+let nextSessionId: number;
+let nextRunId: number;
+let fetchMock: ReturnType<typeof vi.fn>;
+
+function resetData() {
+  configData = makeConfig();
+  sessionsData = [makeSession("s1")];
+  details = { s1: makeDetail(sessionsData[0]) };
+  streamQueue = [];
+  failMessagesWith = null;
+  nextSessionId = 2;
+  nextRunId = 1;
+}
+
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+beforeEach(() => {
+  setLang("en");
+  resetData();
+  state.api.mockReset();
+  state.downloadFile.mockReset();
+  state.downloadFile.mockResolvedValue(undefined);
+  state.api.mockImplementation(async (path: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+    if (path === "/admin/assistant/config") return clone(configData);
+    if (path.startsWith("/admin/assistant/sessions?")) {
+      return {
+        sessions: clone(sessionsData),
+        total: sessionsData.length,
+        page: 1,
+        page_size: 50,
+      };
+    }
+    if (path === "/admin/assistant/sessions" && method === "POST") {
+      const id = `s${nextSessionId++}`;
+      const session = makeSession(id, {
+        title: typeof body?.title === "string" ? body.title : "",
+        mode: typeof body?.mode === "string" ? (body.mode as AssistantSession["mode"]) : "manual",
+        updated_at: new Date().toISOString(),
+      });
+      sessionsData.push(session);
+      details[id] = makeDetail(session);
+      return clone(session);
+    }
+    const sessionMatch = /^\/admin\/assistant\/sessions\/([^/]+)$/.exec(path);
+    if (sessionMatch) {
+      const id = sessionMatch[1];
+      if (method === "GET") return clone(details[id]);
+      if (method === "PUT") {
+        if (!details[id]) throw new Error("not found");
+        const session = { ...details[id].session };
+        if (typeof body?.title === "string") session.title = body.title;
+        if (typeof body?.mode === "string") session.mode = body.mode as AssistantSession["mode"];
+        session.updated_at = new Date().toISOString();
+        details[id] = { ...details[id], session };
+        sessionsData = sessionsData.map((item) => (item.id === id ? session : item));
+        return clone(session);
+      }
+      if (method === "DELETE") {
+        delete details[id];
+        sessionsData = sessionsData.filter((item) => item.id !== id);
+        return { ok: true };
+      }
+    }
+    if (/^\/admin\/assistant\/sessions\/[^/]+\/messages$/.test(path) && method === "POST") {
+      if (failMessagesWith) throw failMessagesWith;
+      const id = path.split("/")[4];
+      const runId = `run-${nextRunId++}`;
+      if (details[id]) {
+        details[id] = {
+          ...details[id],
+          active_run: {
+            id: runId,
+            session_id: id,
+            mode_snapshot: details[id].session.mode,
+            status: "running",
+            cancel_requested: false,
+            started_at: new Date().toISOString(),
+          },
+        };
+      }
+      return { run_id: runId, mode: details[id]?.session.mode ?? "manual" };
+    }
+    if (/^\/admin\/assistant\/approvals\/[^/]+\/decision$/.test(path) && method === "POST") {
+      const id = path.split("/")[4];
+      const now = new Date().toISOString();
+      return {
+        id,
+        session_id: "s1",
+        run_id: "run-1",
+        tool_call_id: "tc-1",
+        tool_name: "aigate_users",
+        operation: "DELETE /admin/users/{id}",
+        mode_snapshot: "manual",
+        status: body?.approve ? "approved" : "denied",
+        risk_score: 50,
+        risk_level: "medium",
+        reason: typeof body?.reason === "string" ? body.reason : "",
+        decided_by: "admin:1",
+        http_status: 0,
+        created_at: now,
+        decided_at: now,
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      };
+    }
+    if (/^\/admin\/assistant\/sessions\/[^/]+\/cancel$/.test(path) && method === "POST") {
+      return { ok: true };
+    }
+    return {};
+  });
+
+  fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const match = /^\/admin\/assistant\/sessions\/([^/]+)\/stream/.exec(url);
+    if (!match) {
+      return { ok: false, status: 404, statusText: "Not Found", json: async () => ({}) } as Response;
+    }
+    const plan = streamQueue.shift();
+    if (!plan) {
+      return {
+        ok: false,
+        status: 409,
+        statusText: "Conflict",
+        json: async () => ({ error: { message: "assistant session has no active run" } }),
+      } as Response;
+    }
+    if (plan.gate) await plan.gate;
+    void init;
+    if (plan.finish || plan.frames.some((frame) => frame.includes('"type":"done"'))) {
+      const id = match[1];
+      if (details[id]?.active_run) {
+        details[id] = { ...details[id], active_run: undefined };
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      body: plan.hold ? openStream(plan.frames) : streamOf(plan.frames),
+      json: async () => ({}),
+    } as Response;
+  });
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  setLang("en");
+});
+
+afterAll(() => {
+  process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+});
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <AssistantPage />
+    </QueryClientProvider>,
+  );
+}
+
+function apiCall(path: string, method = "GET") {
+  return state.api.mock.calls.find(
+    ([calledPath, init]) =>
+      String(calledPath) === path && ((init as RequestInit | undefined)?.method ?? "GET") === method,
+  );
+}
+
+async function waitForTextarea() {
+  return (await screen.findByPlaceholderText("Never paste keys or passwords")) as HTMLTextAreaElement;
+}
+
+async function waitForReadyPage() {
+  await screen.findByText("chat-a (#1)");
+  await waitFor(() => {
+    const select = screen.getByRole("combobox", { name: "Approval mode" }) as HTMLSelectElement;
+    expect(select.disabled).toBe(false);
+  });
+}
+
+describe("AssistantPage", () => {
+  it("shows the setup guide, empty state, sample questions and notes, and fills a sample draft", async () => {
+    configData = makeConfig({
+      enabled: false,
+      ready: false,
+      ready_reason: "assistant is disabled",
+      service_model_id: 0,
+      service_model_name: undefined,
+      service_model_valid: false,
+    });
+    sessionsData = [];
+    details = {};
+    renderPage();
+    expect(await screen.findByText("Set up the Admin Assistant")).toBeTruthy();
+    expect(screen.getByText("Create or enable a model service in chat mode.")).toBeTruthy();
+    expect(screen.getByText("Choose the assistant model and reviewer model in settings.")).toBeTruthy();
+    expect(screen.getByText("Enable the assistant; a dedicated API key is created under your account.")).toBeTruthy();
+    expect(screen.getByText("Start a conversation and confirm structured approvals.")).toBeTruthy();
+    expect(await screen.findByText("No conversations yet")).toBeTruthy();
+    expect(screen.getByText("What it can do")).toBeTruthy();
+    expect(screen.getByText("Boundaries")).toBeTruthy();
+    expect(screen.getByText("Data notes")).toBeTruthy();
+    const sample = "List the model services that are currently disabled.";
+    fireEvent.click(screen.getByRole("button", { name: sample }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions", "POST")).toBeTruthy());
+    const textarea = await waitForTextarea();
+    await waitFor(() => expect(textarea.value).toBe(sample));
+    expect(screen.getByText("The assistant is disabled; enable it in settings first.")).toBeTruthy();
+  });
+
+  it("creates, renames and deletes sessions", async () => {
+    renderPage();
+    expect(await screen.findByText("First conversation")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions", "POST")).toBeTruthy());
+    expect(await screen.findByText("Untitled conversation")).toBeTruthy();
+
+    // 重命名当前选中最新的会话。
+    const renameButtons = screen.getAllByRole("button", { name: "Rename" });
+    fireEvent.click(renameButtons[0]);
+    const input = screen.getByLabelText("Rename");
+    fireEvent.change(input, { target: { value: "Renamed conversation" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s2", "PUT")).toBeTruthy());
+    const putInit = apiCall("/admin/assistant/sessions/s2", "PUT")?.[1] as RequestInit;
+    expect(JSON.parse(String(putInit.body))).toEqual({ title: "Renamed conversation" });
+    expect(await screen.findByText("Renamed conversation")).toBeTruthy();
+
+    const deleteButtons = screen.getAllByRole("button", { name: "Delete" });
+    fireEvent.click(deleteButtons[0]);
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete this conversation?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s2", "DELETE")).toBeTruthy());
+  });
+
+  it("deletes the last session back to the empty state", async () => {
+    renderPage();
+    expect(await screen.findByText("First conversation")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete this conversation?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1", "DELETE")).toBeTruthy());
+    expect(await screen.findByText("No conversations yet")).toBeTruthy();
+  });
+
+  it("disables send while a run is active and shows the stop button", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    renderPage();
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeTruthy();
+    const textarea = await waitForTextarea();
+    fireEvent.change(textarea, { target: { value: "hello" } });
+    const send = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/stream"))).toBe(true));
+    expect(screen.getAllByText(/Running/).length).toBeGreaterThan(0);
+  });
+
+  it("stops an active run while preserving the generated text and marking it stopped", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    streamQueue = [
+      {
+        frames: [sseFrame({ id: 1, type: "message_delta", run_id: "run-1", payload: { content: "partial answer" } })],
+        hold: true,
+      },
+    ];
+    renderPage();
+    expect(await screen.findByText("partial answer")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/cancel", "POST")).toBeTruthy());
+    expect(await screen.findByText("Stopped")).toBeTruthy();
+    expect(screen.getByText("partial answer")).toBeTruthy();
+  });
+
+  it("confirms switching to full auto and shows persistent banners", async () => {
+    renderPage();
+    await waitForReadyPage();
+    const mode = (await screen.findByRole("combobox", { name: "Approval mode" })) as HTMLSelectElement;
+    fireEvent.change(mode, { target: { value: "full_auto" } });
+    const dialog = await screen.findByRole("alertdialog", { name: "Switch to fully automatic?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(apiCall("/admin/assistant/sessions/s1", "PUT")).toBeUndefined();
+
+    fireEvent.change(mode, { target: { value: "full_auto" } });
+    const confirmDialog = await screen.findByRole("alertdialog", { name: "Switch to fully automatic?" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Switch to fully automatic" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1", "PUT")).toBeTruthy());
+    const putInit = apiCall("/admin/assistant/sessions/s1", "PUT")?.[1] as RequestInit;
+    expect(JSON.parse(String(putInit.body))).toEqual({ mode: "full_auto" });
+    expect(await screen.findByText(/Fully automatic mode is on/)).toBeTruthy();
+
+    fireEvent.change(mode, { target: { value: "auto_review" } });
+    await waitFor(() =>
+      expect(
+        state.api.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT").length,
+      ).toBe(2),
+    );
+    expect(await screen.findByText(/Automatic review is on/)).toBeTruthy();
+  });
+
+  it("warns that a mode change during an active run takes effect on the next message", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    renderPage();
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeTruthy();
+    const mode = (await screen.findByRole("combobox", { name: "Approval mode" })) as HTMLSelectElement;
+    fireEvent.change(mode, { target: { value: "auto_review" } });
+    const notice = await screen.findByText(/This reply still uses "Manual confirmation"; the change takes effect on the next message\./);
+    expect(notice).toBeTruthy();
+  });
+
+  it("renders a one-time secret in memory, hides it on close, and shows the reissue hint after refresh", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    streamQueue = [
+      {
+        frames: [
+          sseFrame({ type: "secret_once", payload: { values: { token: "sk-ag-ONCESECRET" } } }),
+          sseFrame({ id: 2, type: "done", run_id: "run-1", payload: { status: "completed" } }),
+        ],
+        finish: true,
+      },
+    ];
+    renderPage();
+    const card = await screen.findByTestId("secret-once-card");
+    expect(card.textContent).toContain("sk-ag-ONCESECRET");
+    fireEvent.click(within(card).getByRole("button", { name: "Close and hide" }));
+    await waitFor(() => expect(screen.queryByTestId("secret-once-card")).toBeNull());
+    expect(screen.queryByText(/The plaintext can no longer be shown/)).toBeNull();
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      expect(localStorage.getItem(key ?? "") ?? "").not.toContain("sk-ag-ONCESECRET");
+    }
+
+    cleanup();
+    const session = makeSession("s1", { active_run_id: undefined });
+    sessionsData = [session];
+    details = {
+      s1: makeDetail(session, {
+        messages: [
+          {
+            role: "assistant",
+            content: "Key rotated.",
+            tool_calls: [
+              {
+                tool_call_id: "tc-1",
+                tool_name: "aigate_keys",
+                operation: "POST /admin/keys",
+                arguments: {},
+                result: { token: "[REDACTED]", prefix: "sk-ag-" },
+                status: "completed",
+              },
+            ],
+          },
+        ],
+      }),
+    };
+    renderPage();
+    expect(await screen.findByText(/The plaintext can no longer be shown\. Reissue it if it was lost\./)).toBeTruthy();
+    expect(screen.queryByTestId("secret-once-card")).toBeNull();
+  });
+
+  it("downloads files from file_ready cards using path + query and operation-derived filename", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    streamQueue = [
+      {
+        frames: [
+          sseFrame({
+            type: "file_ready",
+            payload: { operation: "export_usage", method: "GET", path: "/admin/usage/export", query: "format=csv" },
+          }),
+          sseFrame({ id: 2, type: "done", run_id: "run-1", payload: { status: "completed" } }),
+        ],
+        finish: true,
+      },
+    ];
+    renderPage();
+    const card = await screen.findByTestId("file-card");
+    expect(card.textContent).toContain("export_usage.csv");
+    fireEvent.click(within(card).getByRole("button", { name: "Download" }));
+    await waitFor(() =>
+      expect(state.downloadFile).toHaveBeenCalledWith("/admin/usage/export?format=csv", "export_usage.csv"),
+    );
+  });
+
+  it("renders assistant Markdown safely without remote images or javascript links", async () => {
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        messages: [
+          { role: "user", content: "hello" },
+          {
+            role: "assistant",
+            content:
+              "![remote image](https://evil.example/pic.png)\n[ok](https://example.com/path)\n[bad](javascript:alert(1))\n<img src=\"x\" onerror=\"alert(1)\">",
+          },
+        ],
+      }),
+    };
+    const { container } = renderPage();
+    expect(await screen.findByText("hello")).toBeTruthy();
+    await waitFor(() => expect(container.querySelectorAll("a").length).toBeGreaterThanOrEqual(2));
+    expect(container.querySelector("img")).toBeNull();
+    const links = Array.from(container.querySelectorAll("a"));
+    const hrefs = links.map((link) => link.getAttribute("href"));
+    expect(hrefs).toContain("https://evil.example/pic.png");
+    expect(hrefs).toContain("https://example.com/path");
+    expect(hrefs).not.toContain("javascript:alert(1)");
+    expect(hrefs.every((href) => href?.startsWith("https://"))).toBe(true);
+    for (const link of links) {
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    }
+    expect(container.querySelector("[onerror]")).toBeNull();
+  });
+
+  it("maps a 401 on send to a login message and preserves the draft", async () => {
+    failMessagesWith = new UnauthorizedError();
+    renderPage();
+    await waitForReadyPage();
+    const textarea = await waitForTextarea();
+    fireEvent.change(textarea, { target: { value: "keep me" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const alert = await screen.findByText("Your session has expired; sign in again.");
+    expect(alert).toBeTruthy();
+    expect(textarea.value).toBe("keep me");
+  });
+
+  it("reconnects the SSE stream after a drop and shows the reconnecting state", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    streamQueue = [
+      {
+        frames: [
+          sseFrame({ id: 1, type: "message_delta", run_id: "run-1", payload: { content: "hel" } }),
+        ],
+      },
+      {
+        frames: [
+          sseFrame({ id: 2, type: "message_delta", run_id: "run-1", payload: { content: "lo" } }),
+        ],
+        hold: true,
+        gate,
+      },
+    ];
+    renderPage();
+    expect(await screen.findByText("Reconnecting… (attempt 1)", undefined, { timeout: 3000 })).toBeTruthy();
+    releaseGate();
+    await waitFor(() => expect(screen.getByText("hello")).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2));
+    const streamCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes("/stream"));
+    expect(String(streamCalls[0][0])).toBe("/admin/assistant/sessions/s1/stream?after=0");
+    expect(String(streamCalls[1][0])).toBe("/admin/assistant/sessions/s1/stream?after=1");
+    const secondInit = streamCalls[1][1] as RequestInit;
+    expect((secondInit.headers as Record<string, string>)["Last-Event-ID"]).toBe("1");
+  });
+
+  it("shows pending approval badges and document title, then a decision clears them and focuses the composer", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: {
+          id: "run-1",
+          session_id: "s1",
+          mode_snapshot: "manual",
+          status: "running",
+          cancel_requested: false,
+          started_at: "2026-12-28T10:00:00Z",
+        } as AssistantSessionDetail["active_run"],
+      }),
+    };
+    const card = makeCard();
+    streamQueue = [
+      {
+        frames: [sseFrame({ id: 1, type: "approval_required", run_id: "run-1", payload: card })],
+        hold: true,
+      },
+    ];
+    renderPage();
+    expect(await screen.findByTestId("pending-badge")).toBeTruthy();
+    expect(await screen.findByTestId("approval-card-appr-1")).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("(1) Admin Assistant · AIGate Console"));
+    expect(screen.getAllByText("1 pending").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve and run" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/approvals/appr-1/decision", "POST")).toBeTruthy());
+    const init = apiCall("/admin/assistant/approvals/appr-1/decision", "POST")?.[1] as RequestInit;
+    expect(JSON.parse(String(init.body))).toEqual({ approve: true });
+    await waitFor(() => expect(screen.queryByTestId("pending-badge")).toBeNull());
+    await waitFor(() => expect(document.title).toBe("Admin Assistant · AIGate Console"));
+    expect(await screen.findByText("Approved; waiting for execution")).toBeTruthy();
+    const textarea = await waitForTextarea();
+    await waitFor(() => expect(document.activeElement).toBe(textarea));
+  });
+});

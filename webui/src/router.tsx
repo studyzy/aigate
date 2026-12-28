@@ -38,6 +38,9 @@ const MCPSummaryPage = lazy(() =>
 const AgentsPage = lazy(() =>
   import("./pages/agents").then((m) => ({ default: m.AgentsPage })),
 );
+const AssistantPage = lazy(() =>
+  import("./pages/assistant").then((m) => ({ default: m.AssistantPage })),
+);
 const AgentSummaryPage = lazy(() =>
   import("./pages/agents/summary").then((m) => ({ default: m.AgentSummaryPage })),
 );
@@ -184,6 +187,7 @@ export const routes: RouteObject[] = [
               { path: "mcp/:serverId", element: page(MCPSummaryPage) },
               { path: "agents", element: page(AgentsPage) },
               { path: "agents/:agentId", element: page(AgentSummaryPage) },
+              { path: "assistant", element: page(AssistantPage) },
               { path: "agent-context", element: page(AgentContextPage) },
               { path: "service-models", element: page(ServiceModelPage) },
               { path: "billing-calendar", element: page(BillingCalendarPage) },

@@ -11,6 +11,7 @@ export type NavIconName =
   | "serviceModels"
   | "mcp"
   | "agents"
+  | "assistant"
   | "context"
   | "keys"
   | "users"
@@ -101,6 +102,13 @@ const ICON_SHAPES: Record<NavIconName, ReactNode> = {
       <circle cx="7.6" cy="10.6" r="1" />
       <circle cx="12.4" cy="10.6" r="1" />
       <path d="M7.6 13.6h4.8" />
+    </>
+  ),
+  // 管理助手：带星光的对话气泡
+  assistant: (
+    <>
+      <path d="M4 4.8h12A1.6 1.6 0 0117.6 6.4v6.2A1.6 1.6 0 0116 14.2H9.6L6 17v-2.8H4a1.6 1.6 0 01-1.6-1.6V6.4A1.6 1.6 0 014 4.8z" />
+      <path d="M10 7.2l1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1z" />
     </>
   ),
   // 上下文：带文本行的对话气泡

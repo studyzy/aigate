@@ -69,6 +69,7 @@ export function buildSidebarGroups(
         { key: "nav.serviceModels", to: "/service-models", icon: "serviceModels" },
         { key: "nav.mcp", to: "/mcp", icon: "mcp" },
         { key: "nav.agents", to: "/agents", icon: "agents" },
+        { key: "nav.assistant", to: "/assistant", icon: "assistant" },
       ],
     },
     {
