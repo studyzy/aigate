@@ -103,22 +103,25 @@ func (g *Gateway) keyToolGrants(ctx context.Context, scope *Scope) (map[uint][]s
 }
 
 // filterTools 依次施加服务器级白名单 → 黑名单（优先于白名单）→ 密钥级 AllowedTools。
+// OpenAPI 服务器的裸组名会被 <group>:<operation> 条目命中（operation 级裁剪另有
+// AllowedOperations），其余 transport 维持按工具名精确匹配，行为不变。
 func filterTools(tools []*mcp.Tool, srv *Server, keyAllowed []string) []*mcp.Tool {
 	allow := stringSet(srv.ToolAllowlist)
 	deny := stringSet(srv.ToolDenylist)
 	keySet := stringSet(keyAllowed)
+	grouped := srv.Transport == "openapi"
 	out := make([]*mcp.Tool, 0, len(tools))
 	for _, tool := range tools {
 		if tool == nil || tool.Name == "" {
 			continue
 		}
-		if len(allow) > 0 && !allow[tool.Name] {
+		if len(allow) > 0 && !toolGranted(allow, tool.Name, grouped) {
 			continue
 		}
 		if deny[tool.Name] {
 			continue
 		}
-		if len(keySet) > 0 && !keySet[tool.Name] {
+		if len(keySet) > 0 && !toolGranted(keySet, tool.Name, grouped) {
 			continue
 		}
 		out = append(out, tool)

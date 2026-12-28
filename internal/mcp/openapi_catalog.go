@@ -72,6 +72,16 @@ func BuildGroupTools(srv *Server, spec *OpenAPISpec) ([]GroupTool, error) {
 	}
 	out := make([]GroupTool, 0, len(groups))
 	for _, g := range groups {
+		// 服务器级白/黑名单的 <group>:<operation> 条目在此裁剪枚举与描述行；
+		// 密钥级授权由调用方现算后经 specCatalog 的 allowedOps 汇入同一集合。
+		allowed := AllowedOperations(g.name, g.ids, srv, nil)
+		if len(allowed) == 0 {
+			continue
+		}
+		g, err = trimGroupOps(g, allowed)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, GroupTool{
 			Name:         g.name,
 			Tool:         groupTool(g),
@@ -93,25 +103,48 @@ func specCatalog(srv *Server, spec *OpenAPISpec, allowedOps []string) catalogEnt
 	allow := stringSet(allowedOps)
 	tools := make([]*mcp.Tool, 0, len(groups))
 	for _, g := range groups {
-		if trim {
-			kept := make([]OpenAPIOperation, 0, len(g.ops))
-			for _, op := range g.ops {
-				if allow[op.ID] {
-					kept = append(kept, op)
-				}
-			}
-			if len(kept) == 0 {
-				continue
-			}
-			g.ops = kept
-			g, err = finalizeGroup(g)
-			if err != nil {
-				return specCatalogFailure(srv, err)
-			}
+		if !trim {
+			// 空 allowedOps 表示管理面预览：按 T3 契约完全不裁剪，不做授权判断。
+			tools = append(tools, groupTool(g))
+			continue
+		}
+		// 枚举与描述行必须按同一授权集合裁剪：服务器级授权先算，再与调用方
+		// 现算的 operation 白名单求交。调用方的白名单已含密钥级授权。
+		allowed := intersectAllowed(AllowedOperations(g.name, g.ids, srv, nil), allow)
+		if len(allowed) == 0 {
+			continue
+		}
+		g, err = trimGroupOps(g, allowed)
+		if err != nil {
+			return specCatalogFailure(srv, err)
 		}
 		tools = append(tools, groupTool(g))
 	}
 	return catalogEntry{tools: tools, outcomes: map[string]string{}, ttlMS: 0}
+}
+
+// trimGroupOps 按已算好的 operation 白名单重建组内的操作、枚举与描述行。
+func trimGroupOps(g catalogGroup, allowed []string) (catalogGroup, error) {
+	keep := stringSet(allowed)
+	ops := make([]OpenAPIOperation, 0, len(g.ops))
+	for _, op := range g.ops {
+		if keep[op.ID] {
+			ops = append(ops, op)
+		}
+	}
+	g.ops = ops
+	return finalizeGroup(g)
+}
+
+// intersectAllowed 保持左侧顺序，与右侧集合求交。
+func intersectAllowed(left []string, right map[string]bool) []string {
+	out := make([]string, 0, len(left))
+	for _, id := range left {
+		if right[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // specCatalogFailure 只回封闭 outcome 与结构化日志，不回显错误链或 spec 内容。
