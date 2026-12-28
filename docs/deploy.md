@@ -135,7 +135,8 @@ outside `0`..`36500` (`webhook-delivery-retention-days`, `response-retention-day
 `response-background-timeout`, a `quota-exceeded-status` other than 429 or 403, a
 non-boolean `quota-fail-open`, an invalid `redis-url`, empty `addr`/`db-dsn`, an
 empty `request-log`/`callback` name or an invalid config object/path for either or
-for `-alert-config`, a malformed master key, a missing master key when `-dev` is not
+for `-alert-config`, an unsupported `-memory` mode or an invalid memory config
+object/path, a malformed master key, a missing master key when `-dev` is not
 set, a `-previous-master-key` without `-master-key`, `-migrate-encrypt` without a
 master key, or an invalid alert rule)
 makes the process exit rather than fall back silently.
@@ -168,6 +169,9 @@ makes the process exit rather than fall back silently.
 | `-callback` | `AIGATE_CALLBACK` | `none` | Log callback implementation: `none` (default, off), `langfuse` or `langfuse_otel`. An unknown name is rejected at startup. |
 | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | (empty) | Inline JSON object handed verbatim to the callback plugin; a non-empty value must be a valid JSON object. |
 | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-callback-config`. **Put Langfuse credentials here**. |
+| `-memory` | `AIGATE_MEMORY` | `none` | Agent Memory (MemoryCore) integration mode: `none` (default, off) or `core`. Any other value is rejected at startup. See "MemoryCore integration". |
+| `-memory-config` | `AIGATE_MEMORY_CONFIG` | (empty) | Inline JSON object with the Core connection settings; a non-empty value must be a valid JSON object. **Never put the Core token here** — reference a credential with `credential_id`. |
+| `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | (empty) | Path to a JSON file with the Core connection settings; takes precedence over `-memory-config`. |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | Days to retain `mcp_tool_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | Days to retain `agent_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | Days to retain `guardrail_runs` rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
@@ -196,6 +200,11 @@ scores there, returning 207 with a 400 for every event, so all trace/generation 
 rejected. Both implementations share the same config keys, so the same credentials file is
 enough.
 
+Agent Memory (MemoryCore) injection is also **off by default** (`-memory=none`), which keeps the
+data plane unchanged and starts no Core calls. With `-memory=core` the gateway reads memory before
+inference and writes completed turns back asynchronously; setup, Core requirements and verification
+are in "MemoryCore integration" below.
+
 `-init-admin-token` is consulted only when no admin exists yet. If an admin is
 already present the flag is ignored and a log line records that. The token is
 stored as a hash; the plaintext is never persisted.
@@ -217,6 +226,190 @@ How the fields are filled:
 - `commit` / `build_time` come from the Go toolchain's VCS stamp unless injected.
 - `dirty` is only meaningful for builds made directly from a working tree. Docker
   and CI builds copy a clean tree, so it is always `false` there.
+
+## MemoryCore integration
+
+AIGate can integrate natively with TencentDB Agent Memory Core (the v3 API of Agent Memory
+v2.0.4): it injects long-term memory into inference requests and writes completed turns back to
+Core's L0 and skill stores. The integration is **off by default** (`-memory=none` builds no Core
+client and changes no data-plane behaviour). It is configuration and verification only — no Core
+source changes, patches or scripts are needed. The `memory_bindings` table it uses is defined in
+`sql/init.sql`.
+
+### Core setup and enablement
+
+Run Core in its `standalone` deployment mode: the default port is `8420`, the store is SQLite/file
+based, and no private integration mode is needed. The skill module requires its module to be
+enabled and a working LLM configuration; without the skill module `/v3/skill/*` returns `404`, so
+skill injection and archival are inactive.
+
+| Core setting | Requirement |
+|--------------|-------------|
+| `TDAI_GATEWAY_HOST` / `TDAI_GATEWAY_PORT` | Listen address reachable from AIGate. When Core listens on a non-loopback address, Core requires `TDAI_GATEWAY_API_KEY` to be set. The default standalone port is `8420`. |
+| `TDAI_GATEWAY_API_KEY` | Strong random token. Save the same value as an AIGate credential (`credential_id`) and send it as `Authorization: Bearer <token>`; never write it into the AIGate memory config JSON. |
+| `TDAI_SKILL_ENABLED=true` (or config file `skill.enabled: true`) | Enables the skill module. Core disables it by default; `/v3/skill/*` returns `404` while it is disabled, so skill listing and skill conversation writes do not work. |
+| `V3_STRICT_ISOLATION=1` | Enforce team/agent/user isolation on the L0–L3 `/v3` data-plane endpoints; requests missing `team_id`, `agent_id` or `user_id` are rejected with `422`. Recommended for all deployments. |
+| `TDAI_LLM_API_KEY` / `TDAI_LLM_BASE_URL` / `TDAI_LLM_MODEL` | LLM used by L1→L3 extraction and skill extraction. Without a working LLM configuration, memory is accepted but not actually extracted. |
+| `x-tdai-service-id` | Sent by AIGate on every request; must equal AIGate's `service_id` (for example `aigate`). Required in standalone deployments too. |
+| Deployment mode | `standalone` (SQLite/file store, default port `8420`). |
+
+For example, Core can be started with `TDAI_GATEWAY_HOST=0.0.0.0`,
+`TDAI_GATEWAY_PORT=8420`, `TDAI_GATEWAY_API_KEY=<token>`, `TDAI_SKILL_ENABLED=true`,
+`V3_STRICT_ISOLATION=1` and the `TDAI_LLM_*` settings in its own process environment. No Core
+source files are modified by these instructions.
+
+**Acceptance checks** (replace the host and token with your own values):
+
+```bash
+# 1. Core is healthy.
+curl -fsS http://memory-core.example.com:8420/health
+
+# 2. The skill module is enabled (expect "code":0; a 404 means the skill module is off).
+curl -sS -X POST http://memory-core.example.com:8420/v3/skill/listing \
+  -H 'Authorization: Bearer <TDAI_GATEWAY_API_KEY>' \
+  -H 'x-tdai-service-id: aigate' \
+  -H 'Content-Type: application/json' \
+  -d '{"team_id":"team-1","user_id":"user-1","agent_id":"agent-1","char_budget":8000}'
+
+# 3. The L3 read endpoint answers (expect "code":0; "data.content" may be null).
+curl -sS -X POST http://memory-core.example.com:8420/v3/core/read \
+  -H 'Authorization: Bearer <TDAI_GATEWAY_API_KEY>' \
+  -H 'x-tdai-service-id: aigate' \
+  -H 'Content-Type: application/json' \
+  -d '{"team_id":"team-1","user_id":"user-1","agent_id":"agent-1"}'
+```
+
+If `/v3/skill/listing` returns `404`, set `TDAI_SKILL_ENABLED=true` (or `skill.enabled: true`) and
+restart Core, then repeat the check. If `x-tdai-service-id` does not match the AIGate `service_id`,
+AIGate requests are rejected by Core.
+
+### AIGate configuration
+
+Use `-memory=core` together with `-memory-config` or `-memory-config-file`. The configuration is a
+JSON object; unknown fields, trailing content and out-of-range values reject startup.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `endpoint` | (none) | Required when `-memory=core`. Must be an `http(s)` **root** address `scheme://host[:port][/]`: no userinfo, path, query or fragment. |
+| `credential_id` | `0` | Credential holding the Core token (`TDAI_GATEWAY_API_KEY`). `0` sends no `Authorization` header (only valid for a loopback Core started without an API key). A non-zero value must reference an existing, enabled credential with a first header secret at startup; it is resolved on every request, so rotating or disabling the credential takes effect without a restart. |
+| `service_id` | `aigate` | `^[A-Za-z0-9_-]{1,32}$`. Sent as `x-tdai-service-id` and used as `space_id` on skill writes; must match the Core side. |
+| `timeout_ms` | `800` | Per-request Core timeout, `1`–`30000`. |
+| `char_budget` | `6000` | Maximum length of the injected memory block (including the context wrapper), `1`–`64000`. |
+| `cache_ttl_seconds` | `300` | Read-side cache TTL, `0`–`86400`; `0` disables read caching. |
+| `inject` | `true` | Read-side injection switch. Set `false` to only write memory back. |
+| `extract` | `true` | Write-side extraction switch. Set `false` to only inject memory. |
+
+Example `/etc/aigate/memory.json` (no plaintext token — only `credential_id`):
+
+```json
+{
+  "endpoint": "http://memory-core.example.com:8420",
+  "credential_id": 7,
+  "service_id": "aigate",
+  "timeout_ms": 800,
+  "char_budget": 6000,
+  "cache_ttl_seconds": 300,
+  "inject": true,
+  "extract": true
+}
+```
+
+**1. Create the Core token credential.** The credential stores the token value
+(`TDAI_GATEWAY_API_KEY`) in `credentials`; AIGate adds the `Authorization: Bearer ` prefix when
+calling Core. Use a `header` secret; the configuration JSON contains only its `credential_id`.
+
+```bash
+cat > /tmp/memory-credential.json <<'JSON'
+{
+  "name": "memory-core",
+  "secrets": [
+    {"key": "Authorization", "value": "<TDAI_GATEWAY_API_KEY>", "location": "header"}
+  ]
+}
+JSON
+bin/aigatectl credentials create --data @/tmp/memory-credential.json
+```
+
+The token is encrypted at rest when a master key is configured and is never echoed by any API.
+Use the returned `id` as `credential_id`. Keep the token out of the memory config file and out of
+the process command line.
+
+**2. Start AIGate with the integration enabled.**
+
+```bash
+bin/aigate -db-type mysql -db-dsn '<dsn>' \
+  -memory=core \
+  -memory-config-file /etc/aigate/memory.json \
+  -allow-private-upstreams=true
+```
+
+Omit `-allow-private-upstreams=true` only when Core is reachable at a public address; see
+"Network and security" below.
+
+**3. Pre-create the identity in MemoryPanel and add the binding.** In TencentDB Agent Memory's
+MemoryPanel, create the user, team, agent and (optional) task first; Core validates the isolation
+IDs. Then map one AIGate `sk-ag-` API key to them with `aigatectl`:
+
+```bash
+cat > /tmp/memory-binding.json <<'JSON'
+{
+  "api_key_id": 42,
+  "memory_user_id": "user-1",
+  "team_id": "team-1",
+  "agent_id": "agent-1",
+  "task_id": "task-1",
+  "enabled": true
+}
+JSON
+bin/aigatectl memory-binding create --data @/tmp/memory-binding.json
+```
+
+`api_key_id` is the AIGate API key (the key clients use as `sk-ag-…`), not the Core token.
+`memory_user_id`, `team_id` and `agent_id` are required, must not contain whitespace or `|`;
+`task_id` is optional. There is one active binding per API key; use
+`aigatectl memory-binding list`, `update --id <id> --data @file`, and `delete --id <id>` to manage
+it. Changing the binding (for example to another agent) takes effect on the next request.
+
+**What the gateway does.** Before forwarding `/v1/chat/completions`, `/v1/messages` and
+`/v1/responses`, the gateway concurrently reads `/v3/core/read`, `/v3/scenario/ls` and
+`/v3/skill/listing` and appends an `<aigate_memory_context>` block to the request's system message
+(chat and Anthropic; existing blocks and `cache_control` are preserved) or `instructions`
+(Responses). After a successful final answer it writes the user/assistant turn to
+`/v3/conversation/add` and `/v3/skill/conversation/add` (the latter with `space_id = service_id`),
+chunking long content to 8192 UTF-16 code units. Tool-call intermediate responses, failed/truncated
+requests and `background:true` Responses are not written back in v1. The injected block is **not
+echoed** in a Responses response or its SSE events, and is not persisted in `response_states`
+instructions. Core failures only produce warnings: injection writes no block and write-back is
+skipped, while the data-plane request still succeeds (no retries). `-memory` does not occupy
+`-callback`; the memory write-back dispatcher and log callbacks can be enabled together.
+
+### Network and security
+
+- Core requests are outbound upstream requests and go through the same SSRF policy as model
+  upstreams. `-allow-private-upstreams` defaults to `false` (only `-dev` defaults it to `true`), so
+  a Core on a private or loopback address must be allowed explicitly with
+  `-allow-private-upstreams=true` (or `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`); otherwise use a
+  publicly reachable Core address. `-dev` is for local development only. The permanently denied
+  address set (cloud metadata, link-local, TEST-NET and similar) stays blocked in every
+  configuration.
+- `endpoint` must be an `http(s)` root address; paths, queries, userinfo and fragments are
+  rejected at startup.
+- The Core token lives only in the referenced credential (`credential_id`), never in
+  `-memory-config`/`-memory-config-file`. Use a strong random `TDAI_GATEWAY_API_KEY` and set
+  `V3_STRICT_ISOLATION=1` on Core so two different `sk-ag-` keys with different bindings cannot see
+  each other's memory.
+
+### Session identifiers
+
+Read-side cache keys and write-side session IDs use the shared session-source chain (first
+non-empty candidate wins; candidates are trimmed and limited to 128 bytes, and an over-long first
+candidate yields an empty session): `X-AIGate-Session-Id` → request-body
+`metadata.session_id` → `X-Conversation-ID` → `x-deepseek-harness-session-id` → `session-id` →
+`session_id` → `x-client-request-id` → `x-session-id` → request-body `prompt_cache_key` →
+`X-Langfuse-Session-Id` (last fallback). Clients that send none of these get a new write-side
+session per request (the gateway request ID is used) and share the read-side cache across the
+binding, so send one of these identifiers to keep memory across turns. The same value is used for
+Langfuse sessions (see [log-callback.md](log-callback.md)).
 
 ## Rate limiting
 
