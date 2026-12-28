@@ -19,7 +19,6 @@ package proxy_test
 import (
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -113,17 +112,12 @@ func TestImagesIngress_PreservesRawRequestBody(t *testing.T) {
 // TestImagesIngress_FallbackPreservesRawRequestBody：fallback 路径也必须转发原始
 // 字节并让 provider 替换 model，不能再用 imageBodyForTarget 重编码出 nil body。
 func TestImagesIngress_FallbackPreservesRawRequestBody(t *testing.T) {
-	var backupRaw string
-	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Errorf("read fallback body: %v", err)
-		}
-		backupRaw = string(raw)
+	// 用夹具自带的带锁 recorder 捕获上游原始字节，避免 handler goroutine 与
+	// 测试 goroutine 之间对普通字符串的无同步读写。
+	backup, backupRec := startUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, imageUpstreamReply)
-	}))
-	t.Cleanup(backup.Close)
+	})
 	primary := newCountingUpstream(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -151,8 +145,8 @@ func TestImagesIngress_FallbackPreservesRawRequestBody(t *testing.T) {
 		t.Fatalf("X-AIGate-Fallback-Model = %q, want img-backup", got)
 	}
 	want := strings.Replace(body, `"model":"img-pool"`, `"model":"img-backup"`, 1)
-	if backupRaw != want {
-		t.Fatalf("fallback raw body:\n got %s\nwant %s", backupRaw, want)
+	if got := string(backupRec.RawBody()); got != want {
+		t.Fatalf("fallback raw body:\n got %s\nwant %s", got, want)
 	}
 }
 
