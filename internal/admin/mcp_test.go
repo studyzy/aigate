@@ -304,7 +304,7 @@ func TestMCPServerValidation(t *testing.T) {
 		{
 			name: "invalid transport",
 			body: map[string]any{"name": "git", "transport": "stdio", "url": "http://127.0.0.1:1/mcp"},
-			want: `transport must be "http" or "sse"`,
+			want: `transport must be "http", "sse" or "openapi"`,
 		},
 	}
 	for _, tc := range cases {
@@ -337,7 +337,7 @@ func TestMCPServerUpdateRejectsInvalidEnum(t *testing.T) {
 		want string
 	}{
 		{"invalid auth mode", map[string]any{"auth_mode": "oauth2_user"}, `auth mode must be "none", "credential" or "bearer"`},
-		{"invalid transport", map[string]any{"transport": "stdio"}, `transport must be "http" or "sse"`},
+		{"invalid transport", map[string]any{"transport": "stdio"}, `transport must be "http", "sse" or "openapi"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

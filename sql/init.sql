@@ -678,7 +678,14 @@ CREATE TABLE IF NOT EXISTS `mcp_servers` (
     `alias`                 VARCHAR(128)    NOT NULL DEFAULT '',
     `prefix`                VARCHAR(128)    NOT NULL DEFAULT '',
     `description`           VARCHAR(1024)   NOT NULL DEFAULT '',
+    -- transport 枚举：http | sse | openapi（openapi 型不连 MCP 上游）
     `transport`             VARCHAR(16)     NOT NULL DEFAULT 'http',
+    -- spec_path：OpenAPI 文档位置（本地绝对路径或 http(s):// URL）；openapi 型必填
+    `spec_path`             VARCHAR(512)    NOT NULL DEFAULT '',
+    -- base_url：调用目标基址；openapi 型必填，只允许绝对 http(s)://
+    `base_url`              VARCHAR(512)    NOT NULL DEFAULT '',
+    -- source：manual（管理面建）| manifest（清单同步建）；服务端赋值、只读
+    `source`                VARCHAR(16)     NOT NULL DEFAULT 'manual',
     `url`                   VARCHAR(512)    NOT NULL DEFAULT '',
     `auth_mode`             VARCHAR(32)     NOT NULL DEFAULT 'none',
     `credential_id`         BIGINT UNSIGNED NOT NULL DEFAULT 0,

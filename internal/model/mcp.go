@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -33,10 +34,17 @@ const (
 	mcpAuthModeBearer     = "bearer"
 )
 
-// MCP 上游传输类型白名单。
+// MCP 上游传输类型白名单；openapi 型由本地 spec 生成目录，不连接 MCP 上游。
 const (
-	mcpTransportHTTP = "http"
-	mcpTransportSSE  = "sse"
+	mcpTransportHTTP    = "http"
+	mcpTransportSSE     = "sse"
+	mcpTransportOpenAPI = "openapi"
+)
+
+// 服务器记录来源：manual 由管理面/WebUI 创建，manifest 由清单同步创建；服务端赋值、只读。
+const (
+	mcpSourceManual   = "manual"
+	mcpSourceManifest = "manifest"
 )
 
 // mcpPrefixRE 是工具名前缀的合法字符集：不允许 -，它是工具名分隔符。
@@ -60,7 +68,10 @@ type MCPServer struct {
 	Alias              string         `gorm:"size:128;not null;default:''"` // 可选展示名；空则用 Name
 	Prefix             string         `gorm:"size:128;not null;default:'';uniqueIndex:uk_mcp_servers_prefix,priority:1"`
 	Description        string         `gorm:"size:1024;not null;default:''"`
-	Transport          string         `gorm:"size:16;not null;default:'http'"` // http | sse
+	Transport          string         `gorm:"size:16;not null;default:'http'"`   // http | sse | openapi
+	SpecPath           string         `gorm:"size:512;not null;default:''"`      // OpenAPI 文档位置：本地绝对路径或 http(s):// URL
+	BaseURL            string         `gorm:"size:512;not null;default:''"`      // 调用目标基址；openapi 型必填
+	Source             string         `gorm:"size:16;not null;default:'manual'"` // manual | manifest；服务端赋值、只读
 	URL                string         `gorm:"size:512;not null;default:''"`
 	AuthMode           string         `gorm:"size:32;not null;default:'none'"` // none | credential | bearer | passthrough | oauth2_m2m | oauth2_user
 	CredentialID       uint           `gorm:"not null;default:0;index"`
@@ -128,7 +139,7 @@ func effectivePrefix(alias, name string) string {
 	return name
 }
 
-// validateMCPServer 校验前缀、鉴权模式与自定义头；校验失败返回 ValidationError（映射 400）。
+// validateMCPServer 校验前缀、鉴权模式、传输枚举、OpenAPI 字段与自定义头；失败返回 ValidationError（映射 400）。
 func validateMCPServer(srv *MCPServer) error {
 	if strings.TrimSpace(srv.Name) == "" {
 		return invalidInput("mcp server name is required")
@@ -157,13 +168,36 @@ func validateMCPServer(srv *MCPServer) error {
 	default:
 		return invalidInput("auth mode must be %q, %q or %q", mcpAuthModeNone, mcpAuthModeCredential, mcpAuthModeBearer)
 	}
+	if srv.Source == "" {
+		srv.Source = mcpSourceManual
+	}
+	switch srv.Source {
+	case mcpSourceManual, mcpSourceManifest:
+	default:
+		return invalidInput("source must be %q or %q", mcpSourceManual, mcpSourceManifest)
+	}
 	if srv.Transport == "" {
 		srv.Transport = mcpTransportHTTP
 	}
 	switch srv.Transport {
-	case mcpTransportHTTP, mcpTransportSSE:
+	case mcpTransportHTTP, mcpTransportSSE, mcpTransportOpenAPI:
 	default:
-		return invalidInput("transport must be %q or %q", mcpTransportHTTP, mcpTransportSSE)
+		return invalidInput("transport must be %q, %q or %q", mcpTransportHTTP, mcpTransportSSE, mcpTransportOpenAPI)
+	}
+	// openapi 型由本地 spec 生成目录：spec_path 与 base_url 都是其必填输入。
+	// 涉及进程配置的 spec root 与 SSRF 策略由注入的统一来源校验器负责，本层只查形式。
+	if srv.Transport == mcpTransportOpenAPI {
+		if strings.TrimSpace(srv.SpecPath) == "" {
+			return invalidInput("spec path is required when transport is %q", mcpTransportOpenAPI)
+		}
+		if srv.BaseURL == "" {
+			return invalidInput("base url is required when transport is %q", mcpTransportOpenAPI)
+		}
+	}
+	if srv.BaseURL != "" {
+		if !isValidMCPBaseURL(srv.BaseURL) {
+			return invalidInput("base url must be an absolute http(s) url without userinfo, query, fragment or variables")
+		}
 	}
 	if strings.TrimSpace(srv.CustomHeaders) != "" {
 		// value 只允许字符串：注册表把该列解码成 map[string]string，
@@ -183,6 +217,19 @@ func validateMCPServer(srv *MCPServer) error {
 		}
 	}
 	return nil
+}
+
+// isValidMCPBaseURL 校验调用基址：绝对 http(s)://，无 userinfo / query / fragment / 路径变量。
+func isValidMCPBaseURL(raw string) bool {
+	if strings.ContainsAny(raw, "{}") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" &&
+		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
 }
 
 // validateMCPPrefix 校验前缀正则与路由保留字。
@@ -250,6 +297,8 @@ func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]
 	merged.Alias = mcpStringField(fields, "alias", merged.Alias)
 	merged.AuthMode = mcpStringField(fields, "auth_mode", merged.AuthMode)
 	merged.Transport = mcpStringField(fields, "transport", merged.Transport)
+	merged.SpecPath = mcpStringField(fields, "spec_path", merged.SpecPath)
+	merged.BaseURL = mcpStringField(fields, "base_url", merged.BaseURL)
 	merged.CredentialID = mcpUintField(fields, "credential_id", merged.CredentialID)
 	merged.CustomHeaders = mcpStringField(fields, "custom_headers", merged.CustomHeaders)
 	merged.URL = mcpStringField(fields, "url", merged.URL)
@@ -257,6 +306,8 @@ func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]
 	if err := validateMCPServer(&merged); err != nil {
 		return nil, err
 	}
+	// source 由服务端赋值、只读：不接受输入赋值。
+	delete(fields, "source")
 	if len(fields) > 0 {
 		if _, ok := fields["auth_mode"]; ok {
 			fields["auth_mode"] = merged.AuthMode
@@ -267,6 +318,7 @@ func (s *Store) UpdateMCPServer(ctx context.Context, id uint, fields map[string]
 		fields["prefix"] = effectivePrefix(merged.Alias, merged.Name)
 		// 连接字段实际变化时，旧配置下的探测结果不再可信，同一次更新里清回未探测状态。
 		if existing.Transport != merged.Transport || existing.URL != merged.URL ||
+			existing.SpecPath != merged.SpecPath || existing.BaseURL != merged.BaseURL ||
 			existing.AuthMode != merged.AuthMode || existing.CredentialID != merged.CredentialID ||
 			existing.CustomHeaders != merged.CustomHeaders || existing.TimeoutSeconds != merged.TimeoutSeconds {
 			fields["last_probe_at"] = nil
@@ -291,15 +343,16 @@ type MCPProbeStatus struct {
 	ErrorKind string
 }
 
-// UpdateMCPServerProbe 仅在服务器未被软删除且快照中的六个连接字段仍与库里一致时，
+// UpdateMCPServerProbe 仅在服务器未被软删除且快照中的八个连接字段仍与库里一致时，
 // 写入最近一次探测结果并返回是否写入；不触碰 updated_at。条件不满足返回 (false, nil)。
 func (s *Store) UpdateMCPServerProbe(ctx context.Context, id uint, snapshot *MCPServer, probe MCPProbeStatus) (bool, error) {
 	if snapshot == nil {
 		return false, nil
 	}
 	res := s.db.WithContext(ctx).Model(&MCPServer{}).
-		Where("id = ? AND transport = ? AND url = ? AND auth_mode = ? AND credential_id = ? AND custom_headers = ? AND timeout_seconds = ?",
-			id, snapshot.Transport, snapshot.URL, snapshot.AuthMode, snapshot.CredentialID, snapshot.CustomHeaders, snapshot.TimeoutSeconds).
+		Where("id = ? AND transport = ? AND spec_path = ? AND base_url = ? AND url = ? AND auth_mode = ? AND credential_id = ? AND custom_headers = ? AND timeout_seconds = ?",
+			id, snapshot.Transport, snapshot.SpecPath, snapshot.BaseURL, snapshot.URL,
+			snapshot.AuthMode, snapshot.CredentialID, snapshot.CustomHeaders, snapshot.TimeoutSeconds).
 		UpdateColumns(map[string]any{
 			"last_probe_at":         probe.ProbedAt.UTC(),
 			"last_probe_ok":         probe.OK,
