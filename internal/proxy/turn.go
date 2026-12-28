@@ -14,9 +14,9 @@
 package proxy
 
 // 本文件是轮次判定的纯函数与每请求上下文持有者：请求头优先分组，其次会话标识 + 最新真人
-// 提问（含提问序号）推断（dsh 请求按 DSH 的轮次语义识别会话与开轮消息，codex 请求优先按
-// client_metadata 的 turn_id 精确分组），否则生成随机的单条请求轮次键。只被用量记账消费，
-// 不影响路由行为。
+// 提问（含提问序号）推断（dsh 请求按 DSH 的轮次语义识别会话与开轮消息，claude-cli 请求按
+// Claude Code 的会话标识与真人提问推断，codex 请求优先按 client_metadata 的 turn_id 精确
+// 分组），否则生成随机的单条请求轮次键。只被用量记账消费，不影响路由行为。
 
 import (
 	"context"
@@ -68,7 +68,9 @@ type turnInfoContextKey struct{}
 //     会话与最新真人提问兜底推断，辅助请求与无法推断的请求按单条；
 //  3. 仅 chat 形态入口、非 Responses 有状态续接、会话标识非空：DSH 请求按会话与开轮消息
 //     推断（忽略 DSH 注入消息，辅助请求按单条），omp 请求按会话与最新真人提问推断
-//     （忽略内联工具输出、失败反馈与注入/辅助消息），其余请求按最新真人提问推断
+//     （忽略内联工具输出、失败反馈与注入/辅助消息），claude-cli 请求按 Claude Code 的
+//     会话标识与真人提问推断（忽略本地命令/工具注入消息，辅助请求按单条），其余请求按
+//     最新真人提问推断
 //     → inferred 推断分组（ident = sha256(开轮消息/最新真人提问文本) + ":" + 序号）；
 //  4. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键。
 func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
@@ -112,6 +114,9 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 				}
 			}
 			return turnInfo{Key: newSingleTurnKey()}
+		}
+		if isClaudeCodeRequest(r) {
+			return claudeTurnInfo(apiKeyID, r, reqBody)
 		}
 		if session := routeSessionKey(r); session != "" {
 			if text, ordinal := latestHumanAskWithOrdinal(reqBody, kind); text != "" {
@@ -408,6 +413,239 @@ func ompInjectedUserText(text string) bool {
 		return !strings.Contains(text, "User interjection during work:")
 	}
 	for _, prefix := range ompInjectedUserPrefixes {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isClaudeCodeRequest 报告请求是否来自 Claude Code CLI（User-Agent 产品 token 为 claude-cli）。
+func isClaudeCodeRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return hasProductToken(strings.ToLower(strings.TrimSpace(r.UserAgent())), "claude-cli")
+}
+
+// claudeTurnInfo 按 Claude Code 语义判定轮次：辅助请求（标题生成、安全监控、摘要）按单条；
+// 会话标识优先取请求头 x-claude-code-session-id，其次请求体 metadata.user_id 内的 session_id；
+// 在会话内按最新真人提问（忽略本地命令、工具结果与注入消息）分组。
+func claudeTurnInfo(apiKeyID uint, r *http.Request, reqBody map[string]any) turnInfo {
+	if claudeAuxiliaryRequest(reqBody) {
+		return turnInfo{Key: newSingleTurnKey()}
+	}
+	session := routeSessionKey(r)
+	if session == "" {
+		session = claudeSessionKey(r, reqBody)
+	}
+	if session == "" {
+		return turnInfo{Key: newSingleTurnKey()}
+	}
+	if ident, ok := claudeTurnIdentity(reqBody); ok {
+		return turnInfo{
+			Key:    turnGroupKey(apiKeyID, session, turnSourceInferred, ident),
+			Source: turnSourceInferred,
+		}
+	}
+	return turnInfo{Key: newSingleTurnKey()}
+}
+
+// claudeSessionKey 解析 Claude Code 的会话标识：x-claude-code-session-id 请求头优先（超长忽略
+// 且不回退），其次请求体 metadata.user_id 的 session_id，最后 prompt_cache_key。
+func claudeSessionKey(r *http.Request, reqBody map[string]any) string {
+	if r != nil {
+		id := strings.TrimSpace(r.Header.Get("x-claude-code-session-id"))
+		if id != "" {
+			if len(id) > maxSessionIDLen {
+				return ""
+			}
+			return id
+		}
+	}
+	if id := claudeMetadataSessionID(reqBody); id != "" {
+		return id
+	}
+	if key, ok := reqBody["prompt_cache_key"].(string); ok {
+		key = strings.TrimSpace(key)
+		if key != "" && len(key) <= maxSessionIDLen {
+			return key
+		}
+	}
+	return ""
+}
+
+// claudeMetadataSessionID 从 Claude Code 请求体的 metadata.user_id（JSON 字符串或对象）内取
+// session_id；同时兼容 metadata.session_id 直接值。
+func claudeMetadataSessionID(reqBody map[string]any) string {
+	meta, _ := reqBody["metadata"].(map[string]any)
+	if meta == nil {
+		return ""
+	}
+	var id string
+	switch uid := meta["user_id"].(type) {
+	case string:
+		s := strings.TrimSpace(uid)
+		if strings.HasPrefix(s, "{") {
+			var obj map[string]any
+			if err := json.Unmarshal([]byte(s), &obj); err == nil {
+				id, _ = obj["session_id"].(string)
+			}
+		}
+	case map[string]any:
+		id, _ = uid["session_id"].(string)
+	}
+	if strings.TrimSpace(id) == "" {
+		id, _ = meta["session_id"].(string)
+	}
+	id = strings.TrimSpace(id)
+	if id == "" || len(id) > maxSessionIDLen {
+		return ""
+	}
+	return id
+}
+
+// claudeAuxiliarySystemPrefixes 列出 Claude Code 内部辅助请求的系统提示起始句（标题生成、
+// 安全监控与对话摘要）；这些请求不并入用户轮次。
+var claudeAuxiliarySystemPrefixes = []string{
+	"You are naming a coding session",
+	"You are a security monitor for autonomous AI coding agents.",
+	"You are a helpful AI assistant tasked with summarizing conversations.",
+}
+
+// claudeAuxiliaryRequest 报告请求是否为 Claude Code 的辅助请求：系统提示命中已知辅助提示。
+func claudeAuxiliaryRequest(reqBody map[string]any) bool {
+	for _, text := range claudeSystemTexts(reqBody["system"]) {
+		for _, prefix := range claudeAuxiliarySystemPrefixes {
+			if strings.HasPrefix(text, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// claudeSystemTexts 抽取 system 字段的文本块（字符串或 Anthropic text 块数组）。
+func claudeSystemTexts(system any) []string {
+	switch t := system.(type) {
+	case string:
+		if text := strings.TrimSpace(t); text != "" {
+			return []string{text}
+		}
+	case []any:
+		texts := make([]string, 0, len(t))
+		for _, raw := range t {
+			block, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if typ, _ := block["type"].(string); typ != "text" {
+				continue
+			}
+			if text, ok := block["text"].(string); ok {
+				if trimmed := strings.TrimSpace(text); trimmed != "" {
+					texts = append(texts, trimmed)
+				}
+			}
+		}
+		return texts
+	}
+	return nil
+}
+
+// claudeTurnIdentity 按 Claude Code 的轮次语义从请求体提取轮次标识：按块读取 user 消息的
+// 文本（跳过本地命令、工具结果与注入文本），以最新真人提问文本哈希 + 提问序号作为标识。
+// 返回 false 表示请求没有真人提问（纯注入/辅助请求）。
+func claudeTurnIdentity(reqBody map[string]any) (string, bool) {
+	openerText := ""
+	openerCount := 0
+	msgs, ok := reqBody["messages"].([]any)
+	if !ok {
+		return "", false
+	}
+	for _, raw := range msgs {
+		msg, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if role, _ := msg["role"].(string); role != "user" {
+			continue
+		}
+		text := claudeHumanText(msg["content"])
+		if text == "" {
+			continue
+		}
+		openerText = text
+		openerCount++
+	}
+	if openerCount == 0 {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(openerText))
+	return hex.EncodeToString(sum[:]) + ":" + strconv.Itoa(openerCount), true
+}
+
+// claudeHumanText 按块抽取 Claude Code user 消息中的真人提问：只取 text / input_text 块，
+// 逐块剥离完整 reminder 块并跳过注入块，再拼接剩余文本。
+func claudeHumanText(content any) string {
+	switch t := content.(type) {
+	case string:
+		return claudeHumanBlockText(t)
+	case []any:
+		var b strings.Builder
+		for _, raw := range t {
+			block, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if typ, _ := block["type"].(string); typ != "text" && typ != "input_text" {
+				continue
+			}
+			s, ok := block["text"].(string)
+			if !ok {
+				continue
+			}
+			if text := claudeHumanBlockText(s); text != "" {
+				b.WriteString(text)
+			}
+		}
+		return strings.TrimSpace(b.String())
+	default:
+		return ""
+	}
+}
+
+// claudeHumanBlockText 处理单个文本块：剥离完整 reminder 后为空或命中注入前缀则视为非真人来源。
+func claudeHumanBlockText(text string) string {
+	text = strings.TrimSpace(stripSystemReminders(text))
+	if text == "" || claudeInjectedUserText(text) {
+		return ""
+	}
+	return text
+}
+
+// claudeInjectedUserPrefixes 列出 Claude Code 渲染在 user 角色、但不属于真人提问的消息前缀：
+// 本地斜杠命令及其输出、命令提示、旧版本地命令 caveat、transcript 包装、工具加载提示等。
+var claudeInjectedUserPrefixes = []string{
+	"<local-command-caveat>",
+	"<local-command-stdout>",
+	"<local-command-stderr>",
+	"<command-name>",
+	"<command-message>",
+	"<command-args>",
+	"<command-stdout>",
+	"<command-stderr>",
+	"<transcript>",
+	"</transcript>",
+	"<user-prompt-submit-hook>",
+	"<bash-stdout>",
+	"<bash-stderr>",
+	"Caveat: The messages below were generated by the user while running local commands.",
+	"Tool loaded.",
+}
+
+func claudeInjectedUserText(text string) bool {
+	for _, prefix := range claudeInjectedUserPrefixes {
 		if strings.HasPrefix(text, prefix) {
 			return true
 		}

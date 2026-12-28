@@ -2704,7 +2704,7 @@ earliest call with `api_key_id != 0`, falling back to the earliest call when all
 
 `source` values: `header` (explicit `X-Conversation-Request-ID` request header; `turn_id` is the raw
 header value), `inferred` (no turn header; Codex groups by client `turn_id` with a session + latest-ask
-fallback, while dsh and omp infer from the session and the latest user ask),
+fallback, while dsh, omp and Claude Code CLI infer from the session and the latest user ask),
 `single` (single-call turn; legacy rows with an empty `turn_key` also map here even though their
 stored `source` is empty). Legacy rows use `key` `r:<usage row id>` and an empty `turn_id`.
 `currency` comes from `settings.platform_currency`; turn and call amounts use that currency.
@@ -2723,6 +2723,14 @@ Inference ignores omp's in-band tool outputs, tool-call failure feedback and inj
 messages rendered in the `user` role (`<system-injection>`, `<title-request>`, `<recap>`,
 `<composer-prediction>`, and `<system-notice>` except a user interruption), and groups by the
 latest human ask; a request with only injected or auxiliary messages is treated as `single`.
+
+Claude Code CLI requests (the `User-Agent` product token is `claude-cli`) resolve the session from
+`x-claude-code-session-id`, then the request body `metadata.user_id` JSON-string `session_id`
+(also accepting an object or a direct `metadata.session_id`), then `prompt_cache_key`
+(`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence). Inference ignores
+Claude Code's local slash commands and their outputs, `Tool loaded.`, transcript wrappers and
+injected `user` messages, and groups by the latest human ask. Auxiliary title-generation,
+security-monitor and conversation-summarization requests are treated as `single`.
 
 Codex requests (a `codex` `User-Agent` product token such as `codex_cli_rs` / `codex_exec` /
 `Codex Desktop`, or an `originator: codex*` / `x-codex-turn-metadata` header) group by client

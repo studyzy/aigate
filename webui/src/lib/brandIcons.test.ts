@@ -12,6 +12,8 @@ describe("resolveAgentIcon", () => {
   it("maps known agents to their product icons", () => {
     expect(resolveAgentIcon("dsh").key).toBe("deepseek-harness");
     expect(resolveAgentIcon("codex").key).toBe("codex");
+    expect(resolveAgentIcon("claude-cli").key).toBe("claude-code");
+    expect(resolveAgentIcon("claude-cli/2.1.311").key).toBe("claude-code");
     expect(resolveAgentIcon("claude-code").key).toBe("claude-code");
     expect(resolveAgentIcon("cursor").key).toBe("cursor");
     expect(resolveAgentIcon("gemini-cli").key).toBe("gemini-cli");

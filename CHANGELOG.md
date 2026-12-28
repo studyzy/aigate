@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Claude Code CLI turn grouping.** Requests from Claude Code CLI (`User-Agent` product token
+  `claude-cli`) now resolve their session from `x-claude-code-session-id` or the body
+  `metadata.user_id.session_id` and group by the latest human ask; local slash commands, tool
+  results and injected `user` messages no longer split a turn. Auxiliary title-generation,
+  security-monitor and summarization requests remain `single`.
+- **Claude Code CLI icon.** Usage and dashboard agent icons now map the `claude-cli` agent name to
+  the Claude Code icon.
 - **Codex turn grouping.** Requests from Codex (`User-Agent` product token `codex`, `originator: codex*`,
   or `x-codex-turn-metadata` metadata) now group by client `turn_id` under `thread_id` (with a
   session + latest-human-ask fallback when `turn_id` is absent), so tool loops, model switches and
