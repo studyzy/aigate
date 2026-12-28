@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   view (key rules as the main layer, owner quota as a companion) and interval usage by
   model/date. Quota and usage areas are visible to admins only; group admins see just the
   identity area.
+- **Department-scoped read-only views for group admins.** `GET /admin/settings` returns a three-field display projection (`default_token_quota_rules`, `quota_unit`, `platform_currency`) to `group_admin`; `GET /admin/usage/summary` and the read-only user-plane quota/usage views (`GET /api/user/quota`, `/api/user/usage/summary`, `dashboard`, `logs`, `by-model`) accept department-scoped reads.
+
+### Changed
+
+- `GET /admin/settings` and `GET /admin/usage/summary` are now department-scoped reads rather than admin-only; `admin` behaviour is unchanged and `PUT /admin/settings` remains admin-only.
+
+### Fixed
+
+- **Summary quota and usage for group admins.** `group_admin` can now view quota and usage on the group, user and project Summary pages for targets inside their department scope (bound groups and descendants); the underlying read-only endpoints enforce the same scope.
 
 ## [0.4.0] - 2026-12-27
 

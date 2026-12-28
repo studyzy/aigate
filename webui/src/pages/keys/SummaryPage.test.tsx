@@ -204,7 +204,7 @@ describe("KeySummaryPage", () => {
     expect(await screen.findByRole("heading", { name: "key-a" })).toBeTruthy();
     expect(await screen.findByText("User: alice")).toBeTruthy();
     expect(await screen.findByText("Group: team-a")).toBeTruthy();
-    expect(screen.getByText(translate("en", "summary.adminOnly"))).toBeTruthy();
+    expect(screen.getByText(translate("en", "key.summary.adminOnly"))).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit quota" })).toBeNull();
     expect(screen.queryByText(translate("en", "user.summary.consumption"))).toBeNull();
     expect(screen.queryByRole("tab")).toBeNull();

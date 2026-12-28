@@ -347,7 +347,7 @@ describe("request logs feature gate", () => {
 
     expect(await screen.findByRole("heading", { name: "router-key" })).toBeTruthy();
     expect(router.state.location.pathname).toBe("/keys/7");
-    expect(screen.getByText("Quota and usage details are visible to admins only.")).toBeTruthy();
+    expect(screen.getByText("Quota and usage details for this key are visible to admins only.")).toBeTruthy();
     const paths = fetchMock.mock.calls.map(([url]) => String(url));
     expect(paths).toContain("/admin/keys/7");
     expect(paths).toContain("/admin/users");

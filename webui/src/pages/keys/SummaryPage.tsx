@@ -128,7 +128,7 @@ function KeySummaryBody({ apiKey }: { apiKey: ApiKey }): JSX.Element {
       {isAdmin ? (
         <KeyQuotaSection apiKey={apiKey} ownerName={ownerName} />
       ) : (
-        <p className="text-sm text-slate-500">{t("summary.adminOnly")}</p>
+        <p className="text-sm text-slate-500">{t("key.summary.adminOnly")}</p>
       )}
 
       {isAdmin ? (

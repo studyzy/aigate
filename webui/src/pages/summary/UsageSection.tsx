@@ -4,6 +4,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import { useSearchParams } from "react-router-dom";
 
 import type { ApiKey, ProviderModel, ServiceModel, UsageSummary, UsageSummaryRow } from "@/api/types";
+import { useMe } from "@/components/MeContext";
 import type { MessageKey } from "@/i18n/en";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -54,6 +55,7 @@ export function UsageSection({
   tabs?: readonly UsageTab[];
 }): JSX.Element {
   const { t } = useI18n();
+  const me = useMe();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const rawStart = searchParams.get("start") ?? "";
@@ -115,7 +117,7 @@ export function UsageSection({
   const modelsQuery = useQuery({
     queryKey: ["provider-models"],
     queryFn: () => api<{ models: ProviderModel[] }>("/admin/provider-models"),
-    enabled: tab === "model",
+    enabled: tab === "model" && me?.role === "admin",
   });
   const serviceModelsQuery = useQuery({
     queryKey: ["service-models"],

@@ -13,6 +13,10 @@ info:
       标记为部门作用域的接口同时允许 `group_admin`（仅限其绑定分组及后代）访问；
       `project_admin` 无权访问任何 `/admin/*` 路径（`403 insufficient role`）。
     - **用户面** `/api/user/*`：任意启用用户（`user` / `group_admin` / `project_admin` / `admin`）的访问 token 均可访问，非 `admin` 角色强制行级隔离到本人；
+      例外是只读配额 / 用量视图（`GET /api/user/quota` 与 `/api/user/usage/summary`、`dashboard`、`logs`、`by-model`）：
+      `group_admin` 可用 `?user_id=` 指定其部门作用域内（用户或项目所属分组在绑定分组子树内）的
+      `role=user` 普通用户或 `type=project` 项目，
+      范围外返回 404、非法 ID 返回 400；`/api/user/keys*` 等密钥接口口径不变；
       `project_admin` 可用 `?project_id=` 把目标切换为已绑定的项目（`GET /api/user/projects` 列出绑定），未携带时只操作自己；
       同样接受登录会话 Cookie（写操作须带 `X-CSRF-Token`）。
     - **网页登录** `/api/auth/*`：`POST /api/auth/login` 用用户名或邮箱 + 密码登录并下发 HttpOnly Cookie，
@@ -4209,6 +4213,12 @@ paths:
       description: |
         `group_by=date` 且显式提供合法 `start`/`end` 区间（`start <= end`）且跨度不超过 366 天（含首尾）时，
         区间内缺失日期以零值行补齐并按日期升序返回；其他情况只返回存在数据的行。无数据时 `rows` 为空数组。
+
+        部门作用域接口：`admin` 行为不变；`group_admin` 仅能查询其绑定分组及后代，且必须传作用域内
+        （绑定分组或其后代）的 `group_id`，缺失或越界返回 403；禁止携带非零 `user_id` / `api_key_id`
+        （显式 `0` 为合法 no-op）。`group_admin` 的 `group_by` 仅支持 `date` / `model` / `key`，
+        `group_by=user` / `group` 返回 403 `insufficient permission`。
+        `include_descendants=true` 只展开到作用域内的后代分组。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4775,6 +4785,10 @@ paths:
       tags: [admin]
       summary: 读取全局设置
       description: |
+        部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段
+        `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、
+        `agent_ua_rules`、`public_base_url` 等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
+
         默认行（`"[]"`、`"[]"`、`quota_unit=token`、`site`，限流字段默认 `0`）在服务启动时创建；若
         `agent_ua_rules` 尚未初始化，此时写入 9 条初始规则（旧内置识别规则）。因此响应总是
         返回已存储的规则；`agent_ua_rules` 仅在管理员显式清空后为 `[]`。
@@ -4787,7 +4801,7 @@ paths:
         - cookieAuth: []
       responses:
         '200':
-          description: 全局设置
+          description: 全局设置（`group_admin` 仅返回 3 个展示字段）
           content:
             application/json:
               schema:
@@ -5958,6 +5972,9 @@ paths:
         `admin` 角色可用 `?user_id=` 指定任意用户，缺省为自己；`project_admin` 带
         `?project_id=` 时以已绑定项目为目标（请求中的 `user_id` 同样忽略）。规则按用户个人
         规则 → 组默认成员策略 → 站点默认规则解析；Org 档与组共享预算不在此视图内。
+        `group_admin` 可用 `?user_id=` 指定其部门作用域内（用户或项目所属分组在绑定分组子树内）的
+        `role=user` 普通用户或 `type=project` 项目，
+        范围外返回 404、非法 ID 返回 400。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -5966,7 +5983,7 @@ paths:
         - name: user_id
           in: query
           required: false
-          description: 目标用户 ID（仅 admin 角色有效）
+          description: 目标用户 ID（`admin` 可指定任意用户；`group_admin` 可指定其部门作用域内的目标，范围外返回 404、非法 ID 返回 400；其它角色忽略）
           schema:
             type: integer
             format: uint
@@ -6124,6 +6141,9 @@ paths:
       description: |
         行级隔离：`user` 角色强制 `user_id` 为本人；`admin` 可用 `?user_id=` 指定，缺省为自己。
         `project_admin` 带 `?project_id=` 时强制按已绑定项目过滤（忽略请求中的 `user_id`）。
+        `group_admin` 可用 `?user_id=` 指定其部门作用域内（用户或项目所属分组在绑定分组子树内）的
+        `role=user` 普通用户或 `type=project` 项目，范围外返回 404、非法 ID 返回 400；
+        `dashboard` / `logs` / `by-model` 共用该过滤逻辑。
         `group_by=date` 且显式提供合法 `start`/`end` 区间（`start <= end`）且跨度不超过 366 天（含首尾）时，
         区间内缺失日期以零值行补齐并按日期升序返回；其他情况只返回存在数据的行。无数据时 `rows` 为空数组。
       security:
@@ -6150,6 +6170,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -6161,6 +6183,7 @@ paths:
         固定只统计 `llm_usage_logs` 中 `count_toward_quota = true` 的明细（口径与额度一致），
         按 `group_by` 聚合：`agent`（缺省）| `key` | `service_model`；其他值返回 400。
         行级隔离与 `usage/summary` 相同：`user` 强制本人；`admin` 可用 `?user_id=` 指定；
+        `group_admin` 可用 `?user_id=` 指定部门作用域内的目标（范围外 404、非法 ID 400）；
         `project_admin` 带 `?project_id=` 时按已绑定项目过滤。
         不接收 `provider_model_id`（不参与供应商侧筛选）；响应只暴露服务端模型字段，
         不包含供应商模型、供应商名称、模型币种金额。行按 `cost_platform_nanos` 降序、
@@ -6195,6 +6218,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -6203,7 +6228,8 @@ paths:
       tags: [user]
       summary: 本人用量明细
       description: |
-        行级隔离与 `usage/summary` 相同；`project_admin` 带 `?project_id=` 时限定到已绑定项目。
+        行级隔离与 `usage/summary` 相同（`group_admin` 可用 `?user_id=` 指定部门作用域内的目标，
+        范围外 404、非法 ID 400）；`project_admin` 带 `?project_id=` 时限定到已绑定项目。
         只返回 `count_toward_quota = true` 的明细；响应字段为服务端模型视图：
         `service_model_name` 由 `service_model_id` 解析，不暴露供应商模型、供应商字段、
         `cost_vendor_nanos` 与 `count_toward_quota`。
@@ -6232,6 +6258,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -6241,6 +6269,7 @@ paths:
       summary: 本人按模型聚合的用量
       description: |
         与 `usage/summary` 同源，固定按 `model` 聚合（忽略 `group_by`）；
+        `group_admin` 可用 `?user_id=` 指定部门作用域内的目标（范围外 404、非法 ID 400）；
         `project_admin` 带 `?project_id=` 时限定到已绑定项目。
       security:
         - bearerAuth: []
@@ -6265,6 +6294,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -6728,6 +6759,15 @@ components:
       name: user_id
       in: query
       required: false
+      description: |
+        用户面只读配额 / 用量视图（`GET /api/user/quota`、`/api/user/usage/summary`、`dashboard`、
+        `logs`、`by-model`）中的目标用户 ID：`admin` 可指定任意用户（缺省为本人；用量视图中不存在
+        的目标返回 200 空数据，`GET /api/user/quota` 仍返回 404 `user not found`）；
+        `group_admin` 只可指定其部门作用域内（用户或项目所属分组在绑定分组子树内）的
+        `role=user` 普通用户或 `type=project` 项目，
+        范围外返回 404 `target not found`、非法 ID 返回 400 `invalid user_id`；其它角色一律忽略
+        该参数并强制行级隔离到本人。`GET /admin/usage/summary` 的部门作用域调用
+        禁止携带非零 `user_id`（显式 `0` 为合法 no-op）。
       schema:
         type: integer
         format: uint
@@ -6757,8 +6797,10 @@ components:
       required: false
       description: |
         仅配合 `group_id` 使用：为 `true` 时按该分组整棵子树（含自身与全部后代）的用量过滤，
-        缺省 / `false` 保持仅按 `group_id` 单组过滤。为真却缺少 `group_id` 返回
-        400 `include_descendants requires group_id`；非布尔值返回 400 `invalid include_descendants`。
+        缺省 / `false` 保持仅按 `group_id` 单组过滤。为真却缺少 `group_id` 时，`admin` 返回
+        400 `include_descendants requires group_id`；`group_admin` 因先做部门作用域校验而返回
+        403 `group must be within your scope`。非布尔值返回 400 `invalid include_descendants`。
+        部门作用域调用（`group_admin`）下只展开到作用域内的后代分组。
       schema:
         type: boolean
         default: false

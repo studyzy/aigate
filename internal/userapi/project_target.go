@@ -88,7 +88,7 @@ func writeResolveError(w http.ResponseWriter, err error) bool {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, errProjectForbidden):
 		httpx.WriteError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, errProjectNotFound):
+	case errors.Is(err, errProjectNotFound), errors.Is(err, errSummaryTargetForbidden):
 		httpx.WriteError(w, http.StatusNotFound, err.Error())
 	default:
 		return false
