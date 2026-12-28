@@ -26,8 +26,8 @@ import (
 // ErrMasterKeyNotConfigured 表示未配置主密钥，重加密迁移无法执行。
 var ErrMasterKeyNotConfigured = errors.New("master key is not configured")
 
-// ReencryptSecrets 把 credentials.secrets_json、webhooks.secret 与 settings.smtp_password
-// 中的明文行就地加密。
+// ReencryptSecrets 把 credentials.secrets_json、webhooks.secret、settings.smtp_password、
+// assistant_config.internal_key_enc 与 assistant_approvals.arguments_enc 中的明文行就地加密。
 //
 // 幂等：空串与已封存（enc:v1:/enc:v2:）的行跳过（skipped）；单行失败只计入 failed 并输出告警，
 // 不中断整体迁移。仅当顶层读取失败时返回 err。
@@ -63,17 +63,37 @@ func ReencryptSecrets(ctx context.Context, store *Store) (migrated, skipped, fai
 	if err != nil {
 		return migrated, skipped, failed, err
 	}
+
+	m, s, f, err = reencryptColumn(ctx, store, "assistant_config", "internal_key_enc",
+		func(t *AssistantConfig) uint { return t.ID },
+		func(t *AssistantConfig) string { return t.InternalKeyEnc })
+	migrated += m
+	skipped += s
+	failed += f
+	if err != nil {
+		return migrated, skipped, failed, err
+	}
+
+	m, s, f, err = reencryptColumn(ctx, store, "assistant_approvals", "arguments_enc",
+		func(t *AssistantApproval) string { return t.ID },
+		func(t *AssistantApproval) string { return t.ArgumentsEnc })
+	migrated += m
+	skipped += s
+	failed += f
+	if err != nil {
+		return migrated, skipped, failed, err
+	}
 	return migrated, skipped, failed, err
 }
 
 // reencryptColumn 对单表（table）的单列（column）执行「明文 → 密文」就地迁移：
 // 逐行加密，空串/已加密行计入 skipped，单行失败计入 failed 并记告警、不中断；
 // 仅扫描失败时返回 err。idOf/valueOf 提取行 ID 与被加密列。
-func reencryptColumn[T any](
+func reencryptColumn[T any, ID comparable](
 	ctx context.Context,
 	store *Store,
 	table, column string,
-	idOf func(t *T) uint,
+	idOf func(t *T) ID,
 	valueOf func(t *T) string,
 ) (migrated, skipped, failed int, err error) {
 	var rows []T

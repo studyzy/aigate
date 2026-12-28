@@ -159,8 +159,8 @@ func handleCreateKey(store *model.Store) http.HandlerFunc {
 				return
 			}
 		}
-		if msg, err := validateKeyBindingModelScope(
-			r.Context(), store, owner.ID, req.GroupID, dto.ToServiceModelIDs(req.Bindings),
+		if msg, err := store.ValidateKeyBindingModelScope(
+			r.Context(), owner.ID, req.GroupID, dto.ToServiceModelIDs(req.Bindings),
 		); err != nil {
 			writeInternalError(w, err)
 			return
@@ -456,8 +456,8 @@ func handleUpdateKey(store *model.Store) http.HandlerFunc {
 		var bindingIDs []uint
 		if req.Bindings != nil {
 			bindingIDs = dto.ToServiceModelIDs(*req.Bindings)
-			if msg, err := validateKeyBindingModelScope(
-				r.Context(), store, before.UserID, before.GroupID, bindingIDs,
+			if msg, err := store.ValidateKeyBindingModelScope(
+				r.Context(), before.UserID, before.GroupID, bindingIDs,
 			); err != nil {
 				writeInternalError(w, err)
 				return
@@ -694,33 +694,6 @@ func scopedKeyOwnerIDs(ctx context.Context, store *model.Store, scope adminScope
 		}
 	}
 	return ids, nil
-}
-
-// validateKeyBindingModelScope 校验密钥绑定不超出属主的有效允许模型集合：
-// 未配置任何白名单时不限制；wildcard 0 跳过校验（运行时仍按白名单过滤）。
-// 返回英文提示文案（空串 = 通过）与存储错误。
-func validateKeyBindingModelScope(
-	ctx context.Context,
-	store *model.Store,
-	ownerID, groupID uint,
-	bindings []uint,
-) (string, error) {
-	allowed, restricted, err := store.EffectiveAllowedModelIDs(ctx, ownerID, groupID)
-	if err != nil {
-		return "", err
-	}
-	if !restricted {
-		return "", nil
-	}
-	for _, id := range bindings {
-		if id == 0 {
-			continue
-		}
-		if _, ok := allowed[id]; !ok {
-			return fmt.Sprintf("model %d not available for this user", id), nil
-		}
-	}
-	return "", nil
 }
 
 // parseCreateExpiresAt 解析创建请求的 expires_at（可选，RFC3339；空串视为未设置）。
