@@ -16,6 +16,7 @@ package assistant
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"path"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -48,6 +50,8 @@ const (
 	errOperationNotApproved   = "operation not approved"
 	errInvalidInvocation      = "invalid invocation"
 	errRunContextUnavailable  = "assistant run context is unavailable"
+	errExecutorNotConfigured  = "executor is not configured"
+	errOperationNotPermitted  = "operation is not permitted by the executor catalog"
 	errRouterUnavailable      = "operation router is unavailable"
 	errInvalidOperationResult = "invalid operation request"
 	errUnprocessableResult    = "tool result could not be processed safely"
@@ -132,6 +136,8 @@ type GrantChecker interface {
 }
 
 // ExecDeps 是执行器依赖；Store、Events、Approvals 可为 nil（单元测试/只读路径）。
+// Catalog 是执行器的权威目录：Execute 用它校验 Invocation、决定授权/文件输出分类；
+// Catalog 为 nil 时执行器拒绝所有调用（"executor is not configured"）。
 type ExecDeps struct {
 	Mux            http.Handler
 	Store          *model.Store
@@ -140,6 +146,7 @@ type ExecDeps struct {
 	Approvals      GrantChecker
 	Clock          func() time.Time
 	MaxResultBytes int
+	Catalog        *Catalog
 }
 
 // ExecResult 是一次工具执行的结果。Body 已是模型可见的安全正文（JSON 或文本）；
@@ -165,6 +172,7 @@ type Executor struct {
 	approvals      GrantChecker
 	clock          func() time.Time
 	maxResultBytes int
+	catalog        *Catalog
 }
 
 // NewExecutor 构造执行器并回填默认依赖：脱敏器、时钟（time.Now）与结果上限（16 KiB）。
@@ -177,6 +185,7 @@ func NewExecutor(d ExecDeps) *Executor {
 		approvals:      d.Approvals,
 		clock:          d.Clock,
 		maxResultBytes: d.MaxResultBytes,
+		catalog:        d.Catalog,
 	}
 	if e.sanitizer == nil {
 		e.sanitizer = NewSanitizer()
@@ -199,11 +208,15 @@ func (e *Executor) now() time.Time {
 // 脱敏 JSON 错误正文并记录台账。
 //
 // 顺序不变量：
-//  1. 非读或敏感读必须经 Approvals.Consume 取得一次性授权；上下文里的 WithApprovalGrant 不能替代。
-//  2. 文件输出不执行 HTTP、不读响应体，仅发布 file_ready 事件。
-//  3. 认证只从 RunInfo.AuthHeaders 按 Authorization 优先、其次 Cookie(+X-CSRF-Token) 注入；
+//  1. nil Invocation 直接拒绝；缺失/无效 RunInfo（未设置、AdminID=0 或 RunID 为空）在消费授权前拒绝。
+//  2. 必须以 Executor 持有的权威目录校验 Invocation：op ID 必须存在于 Catalog，Op 拷贝的
+//     Method/Path、Req.Method 必须与目录一致，Req.Path 必须匹配目录路径模板；授权需求、
+//     FileOutput 分类与文件输出收窄一律取自目录元数据而非 Invocation 里可伪造的标志。
+//  3. 非读或敏感读必须经 Approvals.Consume 取得一次性授权；上下文里的 WithApprovalGrant 不能替代。
+//  4. 文件输出不执行 HTTP、不读响应体，仅发布 file_ready 事件。
+//  5. 认证只从 RunInfo.AuthHeaders 按 Authorization 优先、其次 Cookie(+X-CSRF-Token) 注入；
 //     Invocation 里的保留头一律剔除（纵深防御手工构造的 Invocation）。
-//  4. 消费授权后若发生请求构造/上下文缺失等不变量失败，调用 Finish(false, 0)。
+//  6. 消费授权后若发生路由缺失等不变量失败，调用 Finish(false, 0)。
 func (e *Executor) Execute(ctx context.Context, inv *Invocation) ExecResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -213,7 +226,24 @@ func (e *Executor) Execute(ctx context.Context, inv *Invocation) ExecResult {
 		return ExecResult{Body: toolErrorBody(errInvalidInvocation)}
 	}
 	info, hasInfo := RunInfoFrom(ctx)
-	needsGrant := !inv.Op.ReadOnly || inv.Op.SensitiveRead
+	if !hasValidRunInfo(hasInfo, info) {
+		// 缺失/无效运行上下文先于 Consume 拒绝：不得消费或收尾任何授权。
+		res := ExecResult{Body: toolErrorBody(errRunContextUnavailable)}
+		return e.finalizeAudit(ctx, inv, info, "", 0, execOutcomeError, started, res)
+	}
+	if e.catalog == nil {
+		res := ExecResult{Body: toolErrorBody(errExecutorNotConfigured)}
+		return e.finalizeAudit(ctx, inv, info, "", 0, execOutcomeError, started, res)
+	}
+	meta, ok := e.catalog.Ops[inv.Op.ID]
+	if !ok || inv.Op.Method != meta.Method || inv.Op.Path != meta.Path ||
+		!strings.EqualFold(inv.Req.Method, meta.Method) ||
+		!matchCatalogPathTemplate(meta.Path, inv.Req.Path) {
+		res := ExecResult{Body: toolErrorBody(errOperationNotPermitted)}
+		return e.finalizeAudit(ctx, inv, info, "", 0, execOutcomeError, started, res)
+	}
+	needsGrant := !meta.ReadOnly || meta.SensitiveRead
+	fileOutput := requestNarrowFileOutput(meta, invocationQueryValues(inv.Req.RawQuery))
 	approvalID := ""
 	if needsGrant {
 		if e.approvals == nil {
@@ -235,12 +265,7 @@ func (e *Executor) Execute(ctx context.Context, inv *Invocation) ExecResult {
 			e.approvals.Finish(ctx, approvalID, false, 0)
 		}
 	}
-	if !hasInfo {
-		finishFailed()
-		res := ExecResult{Body: toolErrorBody(errRunContextUnavailable)}
-		return e.finalizeAudit(ctx, inv, info, approvalID, 0, execOutcomeError, started, res)
-	}
-	if inv.Op.FileOutput {
+	if fileOutput {
 		// 目录中文件输出均为只读；若极端情况下消费了授权，视为未执行 HTTP。
 		finishFailed()
 		res := e.fileReadyResult(ctx, info, inv)
@@ -251,7 +276,7 @@ func (e *Executor) Execute(ctx context.Context, inv *Invocation) ExecResult {
 		res := ExecResult{Body: toolErrorBody(errRouterUnavailable)}
 		return e.finalizeAudit(ctx, inv, info, approvalID, 0, execOutcomeError, started, res)
 	}
-	// 内层请求使用可取消 context：响应超限时由限长 ResponseWriter 取消，供 handler 及时停止。
+	// 内层请求使用可取消 context：响应超限时由限长 ResponseWriter 取消，供 handler 停止。
 	baseCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	req, err := inv.Req.HTTPRequest(baseCtx)
@@ -275,29 +300,113 @@ func (e *Executor) Execute(ctx context.Context, inv *Invocation) ExecResult {
 	return e.finalizeAudit(ctx, inv, info, approvalID, status, outcome, started, res)
 }
 
-// NewRestrictedMux 构造执行器专用的受限 mux：仅把 /admin/ 与 /api/user/ 分发给传入的
-// 鉴权处理器，其余路径一律 404。分发前显式拒绝 /admin/assistant（含精确路径）、/v1/、/ui/、
-// /mcp、/a2a 以及非规范路径（. / .. / 重复斜杠），对人工构造的 Invocation 形成纵深防御。
-//
-// 注意：catalog 仅用于保持装配签名，本函数不按目录逐条注册 pattern；Task 13 装配的
-// adminHandler 自身绝不能挂载 /admin/assistant/* 路由（本 mux 仅屏蔽直接访问，不能阻止
-// adminHandler 内部将 /admin/assistant/* 注册进自己的子 mux）。
-func NewRestrictedMux(catalog *Catalog, adminHandler, userHandler http.Handler) http.Handler {
-	_ = catalog
-	mux := http.NewServeMux()
-	if adminHandler != nil {
-		mux.Handle("/admin/", adminHandler)
+// hasValidRunInfo 判断 RunInfo 是否存在且具备有效管理员与服务运行标识。
+func hasValidRunInfo(hasInfo bool, info RunInfo) bool {
+	return hasInfo && info.AdminID != 0 && info.RunID != ""
+}
+
+// RecordRejection 记录被审批闸门拒绝/超时/取消等未执行调用的台账（Task 10 使用）。
+// 不包含参数与响应体；outcome 由调用方传入安全码（如 approval_denied/approval_timeout/
+// approval_cancelled），approvalID 记入台账；Store 为 nil 时安全跳过；inv 可为 nil。
+func (e *Executor) RecordRejection(ctx context.Context, inv *Invocation, outcome string, approvalID string) {
+	if e == nil {
+		return
 	}
-	if userHandler != nil {
-		mux.Handle("/api/user/", userHandler)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if inv == nil {
+		inv = &Invocation{}
+	}
+	info, _ := RunInfoFrom(ctx)
+	started := e.now()
+	e.recordAudit(ctx, inv, info, approvalID, 0, outcome, started)
+}
+
+// recordToolFailure 记录未形成可执行 Invocation 的工具调用失败台账（参数解析/校验失败）。
+// operation 为目录内 op ID 或已脱敏限长的未知 op ID；method/path 仅在 op 已知时给出；
+// 不包含参数值、错误正文或任何密钥。
+func (e *Executor) recordToolFailure(ctx context.Context, operation, method, requestPath, outcome string) {
+	if e == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	info, _ := RunInfoFrom(ctx)
+	inv := &Invocation{
+		Op:  OpMeta{ID: operation, Method: strings.ToLower(method), Path: requestPath},
+		Req: CanonicalRequest{Method: method, Path: requestPath},
+	}
+	started := e.now()
+	e.recordAudit(ctx, inv, info, "", 0, outcome, started)
+}
+
+// NewRestrictedMux 构造执行器专用的受限 mux：只注册目录中每个操作的 Go 路由 pattern
+// （op.Method + " " + op.Path），仅把 /admin/ 前缀分发给 adminHandler、/api/user/ 前缀分发
+// 给 userHandler；其余路径（含 /admin/import、/admin/assistant*、/v1*、/ui*、/mcp*、/a2a*）
+// 一律 404。nil handler 对应路由返回 404。任一目录 pattern 非法或冲突时 fail-closed 为全 404。
+//
+// 因此受限 mux 不依赖前缀兜底：非目录路由（例如 /admin/import 或未来新增的 /admin/*）即使
+// adminHandler 能处理，也不会通过本 mux 到达；Task 13 仍应保持 adminHandler 不挂载助手路由。
+func NewRestrictedMux(catalog *Catalog, adminHandler, userHandler http.Handler) http.Handler {
+	notFound := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	admin := adminHandler
+	if admin == nil {
+		admin = notFound
+	}
+	user := userHandler
+	if user == nil {
+		user = notFound
+	}
+	mux := http.NewServeMux()
+	if catalog != nil {
+		// 先以独立 mux 校验全部 pattern：任一非法/冲突即 fail-closed 为全 404，
+		// 避免部分注册造成意外暴露。
+		patterns := make([]string, 0, len(catalog.Ops))
+		for _, op := range catalog.Ops {
+			if !strings.HasPrefix(op.Path, "/admin/") && !strings.HasPrefix(op.Path, "/api/user/") {
+				return notFound
+			}
+			patterns = append(patterns, strings.ToUpper(op.Method)+" "+op.Path)
+		}
+		sort.Strings(patterns)
+		validation := http.NewServeMux()
+		for _, pattern := range patterns {
+			if err := registerPattern(validation, pattern, notFound); err != nil {
+				return notFound
+			}
+		}
+		for _, op := range catalog.Ops {
+			handler := admin
+			if strings.HasPrefix(op.Path, "/api/user/") {
+				handler = user
+			}
+			if err := registerPattern(mux, strings.ToUpper(op.Method)+" "+op.Path, handler); err != nil {
+				return notFound
+			}
+		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r == nil || r.URL == nil || !restrictedPathAllowed(r.URL.Path) {
-			http.NotFound(w, r)
+			notFound.ServeHTTP(w, r)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// registerPattern 注册 Go ServeMux pattern 并捕获 panic（非法 pattern/冲突）转为错误。
+func registerPattern(mux *http.ServeMux, pattern string, handler http.Handler) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("register pattern %q: %v", pattern, recovered)
+		}
+	}()
+	mux.Handle(pattern, handler)
+	return nil
 }
 
 // restrictedPathAllowed 判断路径是否允许进入受限 mux：只允许规范化的 /admin/ 与 /api/user/
@@ -481,16 +590,22 @@ func (w *boundedResponseWriter) statusCode() int {
 }
 
 // processResponse 按状态码与内容类型处理内层响应：先脱敏、再按需截断。
+// 2xx 的 text/csv 永不返回数据行，仅返回脱敏表头 + 行数摘要（见 csvSummaryResult）。
 func (e *Executor) processResponse(ctx context.Context, info RunInfo, status int, w *boundedResponseWriter) ExecResult {
 	limit := e.maxResultBytes
 	body := w.buf.Bytes()
-	jsonContentType := isJSONMediaType(w.header.Get("Content-Type"))
+	contentType := w.header.Get("Content-Type")
+	jsonContentType := isJSONMediaType(contentType)
+	csvContentType := isCSVMediaType(contentType)
 	likeJSON := looksLikeJSONBody(body)
 	if status < http.StatusOK || status >= http.StatusMultipleChoices {
-		return e.non2xxResult(status, body, w.truncated, jsonContentType, likeJSON)
+		return e.non2xxResult(status, body, w.truncated, jsonContentType, csvContentType, likeJSON)
 	}
 	if len(body) == 0 {
 		return ExecResult{StatusCode: status, Body: []byte("{}")}
+	}
+	if csvContentType {
+		return e.csvSummaryResult(status, body, w.truncated, limit)
 	}
 	if w.truncated && (jsonContentType || likeJSON) {
 		// 截断的 JSON 绝不返回半截正文。
@@ -540,6 +655,84 @@ func (e *Executor) jsonSuccessResult(ctx context.Context, info RunInfo, status i
 	return res
 }
 
+// CSV 摘要上限：仅返回表头名称列表与行数，绝不返回数据行。
+const (
+	maxCSVHeaderFields     = 64
+	maxCSVHeaderFieldRunes = 64
+)
+
+// csvSummaryBody 是 2xx text/csv 响应的安全摘要（模型永远拿不到 CSV 数据行）。
+type csvSummaryBody struct {
+	OK         bool     `json:"ok"`
+	CSVSummary bool     `json:"csv_summary"`
+	Header     []string `json:"header"`
+	RowCount   int      `json:"row_count"`
+	Truncated  bool     `json:"truncated,omitempty"`
+	Message    string   `json:"message,omitempty"`
+}
+
+// csvSummaryResult 将 text/csv 响应折叠为脱敏表头列表 + 行数，永不向模型返回数据行。
+// 截断标记来自限长写入器（正文未完整读入）或摘要本身超过模型可见上限。
+func (e *Executor) csvSummaryResult(status int, body []byte, rawTruncated bool, limit int) ExecResult {
+	header, rowCount, redacted := e.csvHeaderAndRowCount(body)
+	truncated := rawTruncated
+	summary := csvSummaryBody{
+		OK:         true,
+		CSVSummary: true,
+		Header:     header,
+		RowCount:   rowCount,
+		Truncated:  truncated,
+		Message:    "CSV rows are omitted from the conversation; the administrator can download the full export from the file card.",
+	}
+	payload := mustMarshalJSON(summary)
+	if len(payload) > limit {
+		summary.Message = ""
+		summary.Header = []string{}
+		summary.Truncated = true
+		truncated = true
+		payload = mustMarshalJSON(summary)
+	}
+	if len(payload) > limit {
+		payload = truncationMarker(limit)
+		truncated = true
+	}
+	return ExecResult{StatusCode: status, Body: payload, Redacted: redacted, Truncated: truncated}
+}
+
+// csvHeaderAndRowCount 解析首记录为表头并统计已缓冲正文中的记录数；只保留脱敏且限长的
+// 表头名称，不保留任何数据行内容。解析失败的尾部记录停止计数。
+func (e *Executor) csvHeaderAndRowCount(body []byte) ([]string, int, bool) {
+	reader := csv.NewReader(bytes.NewReader(body))
+	reader.FieldsPerRecord = -1
+	reader.LazyQuotes = true
+	header := make([]string, 0)
+	rowCount := 0
+	redacted := false
+	first := true
+	for {
+		record, err := reader.Read()
+		if err != nil {
+			break
+		}
+		if first {
+			first = false
+			for index, field := range record {
+				if index >= maxCSVHeaderFields {
+					break
+				}
+				safe := e.sanitizer.SanitizeText(field)
+				if safe != field {
+					redacted = true
+				}
+				header = append(header, truncateRunes(safe, maxCSVHeaderFieldRunes))
+			}
+			continue
+		}
+		rowCount++
+	}
+	return header, rowCount, redacted
+}
+
 // trailingPartialTokenPattern 匹配位于文本末尾、可能被长度上限截断的凭据前缀片段。
 // 限长写入器在达到上限时丢弃后续字节，文本正文需再确保结尾不残留半个凭据。
 var trailingPartialTokenPattern = regexp.MustCompile(`(sk-ag-|gk-)[A-Za-z0-9_-]*$`)
@@ -575,14 +768,14 @@ type execErrorEnvelope struct {
 
 // non2xxResult 处理非 2xx 响应：返回状态码 + 脱敏错误摘要 + 脱敏响应体；超限时安全丢弃正文
 // 并标记 response_truncated，绝不返回半截 JSON 或原始密钥。
-func (e *Executor) non2xxResult(status int, raw []byte, rawTruncated, jsonContentType, likeJSON bool) ExecResult {
+func (e *Executor) non2xxResult(status int, raw []byte, rawTruncated, jsonContentType, csvContentType, likeJSON bool) ExecResult {
 	limit := e.maxResultBytes
 	summary := fmt.Sprintf("request failed with status %d", status)
 	redacted := false
 	var response any
 	hasResponse := false
 	responseTruncated := rawTruncated
-	if !rawTruncated && len(raw) > 0 {
+	if !rawTruncated && len(raw) > 0 && !csvContentType {
 		if jsonContentType || likeJSON {
 			if value, err := decodeJSONValue(raw); err == nil && (jsonContentType || isJSONComposite(value)) {
 				if sanitized, serr := e.sanitizer.SanitizeJSON(raw); serr == nil {
@@ -888,6 +1081,53 @@ func truncationMarker(limit int) []byte {
 		}
 	}
 	return candidates[len(candidates)-1]
+}
+
+// matchCatalogPathTemplate 判断已解析请求路径是否匹配目录操作的路径模板：段数相同、字面段
+// 相等、占位段非空且不为点段。用于拦截伪造/手工构造的 Req.Path。
+func matchCatalogPathTemplate(template, requestPath string) bool {
+	if !strings.HasPrefix(template, "/") || !strings.HasPrefix(requestPath, "/") {
+		return false
+	}
+	templateSegments := strings.Split(template, "/")
+	pathSegments := strings.Split(requestPath, "/")
+	if len(templateSegments) != len(pathSegments) {
+		return false
+	}
+	for index, segment := range templateSegments {
+		actual := pathSegments[index]
+		if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") && len(segment) > 2 {
+			if actual == "" || actual == "." || actual == ".." {
+				return false
+			}
+			continue
+		}
+		if segment != actual {
+			return false
+		}
+	}
+	return true
+}
+
+// invocationQueryValues 解析调用快照 query；解析失败按空 query 处理（权威收窄走默认规则）。
+func invocationQueryValues(rawQuery string) url.Values {
+	if strings.TrimSpace(rawQuery) == "" {
+		return url.Values{}
+	}
+	values, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return url.Values{}
+	}
+	return values
+}
+
+// isCSVMediaType 判断 Content-Type 是否为 text/csv（大小写不敏感，忽略参数）。
+func isCSVMediaType(contentType string) bool {
+	contentType = strings.TrimSpace(contentType)
+	if index := strings.IndexByte(contentType, ';'); index >= 0 {
+		contentType = strings.TrimSpace(contentType[:index])
+	}
+	return strings.EqualFold(contentType, "text/csv")
 }
 
 // isJSONMediaType 判断 Content-Type 是否为 JSON（application/json 或 +json 后缀）。

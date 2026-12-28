@@ -89,14 +89,8 @@ var requestReservedHeaders = map[string]struct{}{
 	"proxy-authorization": {},
 }
 
-// fileOutputNarrowing 按实际 format 参数收窄目录的 FileOutput 分类，值为 format 缺省时是否返回 CSV。
-// 键为 catalogOpKey 生成的小写方法 + 空格 + 模板路径；与 docs/openapi.yaml 中声明 text/csv 响应的
-// 3 条操作保持同步（目录/快照测试校验集合漂移）。
-var fileOutputNarrowing = map[string]bool{
-	catalogOpKey("get", "/admin/usage/export"):      true,  // format 缺省 csv，json 时关闭
-	catalogOpKey("get", "/admin/audit-logs/export"): true,  // 无 format 参数，恒为 CSV
-	catalogOpKey("get", "/admin/finops/showback"):   false, // format 缺省 json，csv 时开启
-}
+// 可能返回 CSV 的 3 条操作与 docs/openapi.yaml 中声明 text/csv 响应的集合保持同步
+// （目录/快照测试校验集合漂移）；按实际 format 参数收窄的规则在 requestNarrowFileOutput 中显式声明。
 
 // BuildInvocation 严格解析模型参数并组装安全、可复现的调用快照。
 // 拒绝重复 JSON 键、未知顶层/命名空间/参数键、未声明 operation、非法类型与必填缺失；
@@ -791,19 +785,26 @@ func requestFillPath(template string, values map[string]string) (string, error) 
 }
 
 // requestNarrowFileOutput 按实际 format 参数收窄目录的 FileOutput 分类，不修改目录元数据。
+// format 统一去空白并转小写后按操作显式判定：
+//   - GET /admin/usage/export：缺省/空或 csv → CSV，json → 非 CSV（其余值按非 CSV 处理，执行器仍有 CSV 兜底）；
+//   - GET /admin/audit-logs/export：恒为 CSV（无视任何伪造/额外 format 参数）；
+//   - GET /admin/finops/showback：仅 csv → CSV，缺省/空/json → 非 CSV；
+//   - 其余 FileOutput 操作保持目录值（true）。
 func requestNarrowFileOutput(op OpMeta, query url.Values) bool {
 	if !op.FileOutput {
 		return false
 	}
-	defaultCSV, ok := fileOutputNarrowing[catalogOpKey(strings.ToLower(op.Method), op.Path)]
-	if !ok {
+	format := strings.ToLower(strings.TrimSpace(query.Get("format")))
+	switch catalogOpKey(strings.ToLower(op.Method), op.Path) {
+	case catalogOpKey("get", "/admin/usage/export"):
+		return format == "" || format == "csv"
+	case catalogOpKey("get", "/admin/audit-logs/export"):
+		return true
+	case catalogOpKey("get", "/admin/finops/showback"):
+		return format == "csv"
+	default:
 		return true
 	}
-	format := query.Get("format")
-	if format == "" {
-		return defaultCSV
-	}
-	return format == "csv"
 }
 
 // requestCanonicalSnapshot 是摘要使用的规范化 JSON 序列化结构，字段顺序固定：

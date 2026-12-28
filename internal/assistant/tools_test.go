@@ -21,6 +21,7 @@ import (
 	trpctool "trpc.group/trpc-go/trpc-agent-go/tool"
 
 	"aigate/internal/assistant"
+	"aigate/internal/model"
 )
 
 // findCatalogTool 按工具名查找生成的 CallableTool。
@@ -37,7 +38,7 @@ func findCatalogTool(t *testing.T, tools []trpctool.CallableTool, name string) t
 
 func TestCatalogToolsDeclaration(t *testing.T) {
 	cat, _ := catalogBuild(t)
-	tools := assistant.NewCatalogTools(cat, assistant.NewExecutor(assistant.ExecDeps{}))
+	tools := assistant.NewCatalogTools(cat, assistant.NewExecutor(assistant.ExecDeps{Catalog: cat}))
 	if len(tools) != len(cat.Groups) {
 		t.Fatalf("工具数应等于分组数: got %d want %d", len(tools), len(cat.Groups))
 	}
@@ -118,7 +119,7 @@ func TestCatalogToolReadOnlyCall(t *testing.T) {
 	}}
 	store := newSessionTestStore(t)
 	events := &execFakeEvents{}
-	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events})
+	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events, Catalog: cat})
 	itemsTool := findCatalogTool(t, assistant.NewCatalogTools(cat, ex), cat.ToolName("items"))
 	val, err := itemsTool.Call(execCtx(execRunInfo()), []byte(`{"operation":"get_item","arguments":{"path":{"id":5}}}`))
 	if err != nil {
@@ -161,26 +162,30 @@ func TestCatalogToolInvalidArguments(t *testing.T) {
 	cat := execTestCatalog()
 	mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
 	store := newSessionTestStore(t)
-	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 	itemsTool := findCatalogTool(t, assistant.NewCatalogTools(cat, ex), cat.ToolName("items"))
 	cases := []struct {
-		name    string
-		raw     string
-		wantErr string
+		name        string
+		raw         string
+		wantErr     string
+		wantOutcome string
+		wantOp      string
+		wantMethod  string
+		wantPath    string
 	}{
-		{"empty input", ``, "invalid arguments"},
-		{"malformed json", `not json`, "invalid arguments"},
-		{"missing operation", `{}`, "operation is required"},
-		{"operation not string", `{"operation":42}`, "operation must be a string"},
-		{"unknown operation", `{"operation":"drop_all"}`, "unknown operation"},
-		{"operation from other group", `{"operation":"get_request_logs"}`, "unknown operation"},
-		{"extra top-level key", `{"operation":"get_item","extra":true}`, "invalid arguments"},
-		{"arguments wrong type", `{"operation":"get_item","arguments":[]}`, "arguments must be a JSON object"},
-		{"arguments null", `{"operation":"get_item","arguments":null}`, "arguments must be a JSON object"},
-		{"missing required argument", `{"operation":"get_item","arguments":{"path":{}}}`, "missing required arguments"},
-		{"secret argument", `{"operation":"get_item","arguments":{"query":{"password":"hunter2"}}}`, "confirmation card"},
+		{"empty input", ``, "invalid arguments", "invalid_arguments", "", "", ""},
+		{"malformed json", `not json`, "invalid arguments", "invalid_arguments", "", "", ""},
+		{"missing operation", `{}`, "operation is required", "invalid_arguments", "", "", ""},
+		{"operation not string", `{"operation":42}`, "operation must be a string", "invalid_arguments", "", "", ""},
+		{"unknown operation", `{"operation":"drop_all"}`, "unknown operation", "unknown_operation", "drop_all", "", ""},
+		{"operation from other group", `{"operation":"get_request_logs"}`, "unknown operation", "unknown_operation", "get_request_logs", "GET", "/admin/request-logs"},
+		{"extra top-level key", `{"operation":"get_item","extra":true}`, "invalid arguments", "invalid_arguments", "get_item", "GET", "/admin/items/{id}"},
+		{"arguments wrong type", `{"operation":"get_item","arguments":[]}`, "arguments must be a JSON object", "invalid_arguments", "get_item", "GET", "/admin/items/{id}"},
+		{"arguments null", `{"operation":"get_item","arguments":null}`, "arguments must be a JSON object", "invalid_arguments", "get_item", "GET", "/admin/items/{id}"},
+		{"missing required argument", `{"operation":"get_item","arguments":{"path":{}}}`, "missing required arguments", "invalid_arguments", "get_item", "GET", "/admin/items/{id}"},
+		{"secret argument", `{"operation":"get_item","arguments":{"query":{"password":"hunter2"}}}`, "confirmation card", "invalid_arguments", "get_item", "GET", "/admin/items/{id}"},
 	}
-	for _, tc := range cases {
+	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			val, err := itemsTool.Call(execCtx(execRunInfo()), []byte(tc.raw))
 			if err != nil {
@@ -203,10 +208,37 @@ func TestCatalogToolInvalidArguments(t *testing.T) {
 			if mux.count() != 0 {
 				t.Fatalf("参数非法的调用不应命中 mux, hits=%d", mux.count())
 			}
+			rows := execAuditRows(t, store)
+			if len(rows) != i+1 {
+				t.Fatalf("参数非法调用也必须写台账: got %d want %d", len(rows), i+1)
+			}
+			row := rows[0]
+			if row.ActorID != 7 || row.ActorUsername != "admin7" ||
+				row.Action != model.AuditActionAssistantInvoke ||
+				row.ResourceType != model.AuditResourceAssistantToolInvocation ||
+				row.ResourceName != tc.wantOp || row.Method != tc.wantMethod || row.Path != tc.wantPath ||
+				row.StatusCode != 0 || row.ClientIP != "" {
+				t.Fatalf("失败台账行不符: %+v", row)
+			}
+			changes := execDecodeChanges(t, row.ChangesJSON)
+			if changes["outcome"] != tc.wantOutcome || changes["operation"] != tc.wantOp ||
+				changes["method"] != tc.wantMethod || changes["path"] != tc.wantPath ||
+				changes["approval_id"] != "" || changes["http_status"] != float64(0) ||
+				changes["session_id"] != "sess-1" || changes["run_id"] != "run-1" || changes["mode"] != "manual" {
+				t.Fatalf("失败台账 changes 不符: %s", row.ChangesJSON)
+			}
+			if targets, ok := changes["query_target_ids"].(map[string]any); !ok || len(targets) != 0 {
+				t.Fatalf("失败台账不应记录 query_target_ids: %s", row.ChangesJSON)
+			}
+			for _, forbidden := range []string{"hunter2", "password", "confirmation card", "\"arguments\"", "\"query\""} {
+				if strings.Contains(row.ChangesJSON, forbidden) {
+					t.Fatalf("失败台账泄漏 %q: %s", forbidden, row.ChangesJSON)
+				}
+			}
 		})
 	}
-	if rows := execAuditRows(t, store); len(rows) != 0 {
-		t.Fatalf("未形成调用不应写台账, got %d", len(rows))
+	if rows := execAuditRows(t, store); len(rows) != len(cases) {
+		t.Fatalf("失败台账总数不符: got %d want %d", len(rows), len(cases))
 	}
 }
 
@@ -215,7 +247,7 @@ func TestCatalogToolWriteRequiresGrant(t *testing.T) {
 	mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
 	store := newSessionTestStore(t)
 
-	deniedExecutor := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+	deniedExecutor := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 	deniedTool := findCatalogTool(t, assistant.NewCatalogTools(cat, deniedExecutor), cat.ToolName("items"))
 	val, err := deniedTool.Call(execCtx(execRunInfo()), []byte(`{"operation":"create_item","arguments":{"body":{"name":"widget"}}}`))
 	if err != nil {
@@ -237,7 +269,7 @@ func TestCatalogToolWriteRequiresGrant(t *testing.T) {
 	}
 
 	grant := &execFakeGrant{consumeID: "appr-tool"}
-	allowedExecutor := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant})
+	allowedExecutor := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant, Catalog: cat})
 	allowedTool := findCatalogTool(t, assistant.NewCatalogTools(cat, allowedExecutor), cat.ToolName("items"))
 	val2, err := allowedTool.Call(execCtx(execRunInfo()), []byte(`{"operation":"create_item","arguments":{"body":{"name":"widget"}}}`))
 	if err != nil {
@@ -267,7 +299,7 @@ func TestCatalogToolNonJSONResultAsString(t *testing.T) {
 		_, _ = w.Write([]byte("plain-result"))
 	}}
 	store := newSessionTestStore(t)
-	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 	itemsTool := findCatalogTool(t, assistant.NewCatalogTools(cat, ex), cat.ToolName("items"))
 	val, err := itemsTool.Call(execCtx(execRunInfo()), []byte(`{"operation":"get_item","arguments":{"path":{"id":1}}}`))
 	if err != nil {

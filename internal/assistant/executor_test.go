@@ -268,7 +268,7 @@ func TestExecutorWriteWithoutGrantDenied(t *testing.T) {
 			store := newSessionTestStore(t)
 			mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
 			events := &execFakeEvents{}
-			ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events, Approvals: tc.approvals})
+			ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events, Approvals: tc.approvals, Catalog: cat})
 			res := ex.Execute(tc.ctx, inv)
 			if mux.count() != 0 {
 				t.Fatalf("未授权写操作不应发出 HTTP 请求, hits=%d", mux.count())
@@ -325,10 +325,14 @@ func TestExecutorReadOnlyExecutesDirectly(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true,"item":{"id":5}}`))
 	}}
-	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+	grant := &execFakeGrant{consumeID: "should-not-consume"}
+	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant, Catalog: cat})
 	res := ex.Execute(execCtx(execRunInfo()), inv)
 	if mux.count() != 1 {
 		t.Fatalf("读操作应直接执行一次, hits=%d", mux.count())
+	}
+	if grant.consumeCount() != 0 || len(grant.finishes()) != 0 {
+		t.Fatalf("只读操作不应调用 Consume/Finish: consume=%d finish=%+v", grant.consumeCount(), grant.finishes())
 	}
 	if gotPath != "/admin/items/5" {
 		t.Fatalf("内层路径不符: %q", gotPath)
@@ -370,7 +374,7 @@ func TestExecutorSensitiveReadRequiresGrant(t *testing.T) {
 	t.Run("denied without approvals", func(t *testing.T) {
 		store := newSessionTestStore(t)
 		mux := &execStubMux{handler: execJSONSuccessHandler(`{"items":[]}`)}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		if mux.count() != 0 {
 			t.Fatalf("敏感读无授权不应发出请求, hits=%d", mux.count())
@@ -389,7 +393,7 @@ func TestExecutorSensitiveReadRequiresGrant(t *testing.T) {
 		store := newSessionTestStore(t)
 		mux := &execStubMux{handler: execJSONSuccessHandler(`{"items":[]}`)}
 		grant := &execFakeGrant{consumeID: "appr-sensitive"}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		if mux.count() != 1 || res.StatusCode != http.StatusOK {
 			t.Fatalf("敏感读获批后应执行一次: hits=%d res=%+v", mux.count(), res)
@@ -427,7 +431,7 @@ func TestExecutorGrantInvariantAndFinish(t *testing.T) {
 		store := newSessionTestStore(t)
 		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
 		grant := &execFakeGrant{consumeID: "consume-id"}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant, Catalog: cat})
 		ctx := assistant.WithApprovalGrant(execCtx(execRunInfo()), "ctx-id")
 		res := ex.Execute(ctx, inv)
 		if grant.consumeCount() != 1 || mux.count() != 1 || res.StatusCode != 200 {
@@ -443,24 +447,18 @@ func TestExecutorGrantInvariantAndFinish(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid request after consume finishes without success", func(t *testing.T) {
+	t.Run("router unavailable after consume finishes without success", func(t *testing.T) {
+		cat := execTestCatalog()
+		inv := execBuildInvocation(t, cat, `{"operation":"create_item","arguments":{"body":{"name":"x"}}}`)
 		store := newSessionTestStore(t)
-		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
 		grant := &execFakeGrant{consumeID: "appr-bad"}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant})
-		inv := &assistant.Invocation{
-			Op:  assistant.OpMeta{ID: "bad_request", Method: "post", Path: "/admin/items", ReadOnly: false},
-			Req: assistant.CanonicalRequest{Method: "BAD METHOD", Path: "/admin/items", Headers: map[string]string{}},
-		}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Store: store, Approvals: grant, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
-		if mux.count() != 0 {
-			t.Fatalf("非法请求不应发出 HTTP, hits=%d", mux.count())
-		}
 		if res.StatusCode != 0 {
 			t.Fatalf("失败路径 StatusCode 应为 0, got %d", res.StatusCode)
 		}
 		body := execDecodeBody(t, res.Body)
-		if body["ok"] != false {
+		if body["ok"] != false || body["error"] != "operation router is unavailable" {
 			t.Fatalf("结果体应为错误: %s", res.Body)
 		}
 		finishes := grant.finishes()
@@ -474,13 +472,39 @@ func TestExecutorGrantInvariantAndFinish(t *testing.T) {
 		}
 	})
 
+	t.Run("non 2xx still finishes with httptest status", func(t *testing.T) {
+		cat := execTestCatalog()
+		inv := execBuildInvocation(t, cat, `{"operation":"create_item","arguments":{"body":{"name":"x"}}}`)
+		store := newSessionTestStore(t)
+		mux := &execStubMux{handler: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"message":"boom"}}`))
+		}}
+		grant := &execFakeGrant{consumeID: "appr-non2xx"}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant, Catalog: cat})
+		res := ex.Execute(execCtx(execRunInfo()), inv)
+		if res.StatusCode != http.StatusInternalServerError {
+			t.Fatalf("状态码不符: %+v", res)
+		}
+		finishes := grant.finishes()
+		if len(finishes) != 1 || finishes[0] != (execFinishCall{ApprovalID: "appr-non2xx", Executed: true, HTTPStatus: 500}) {
+			t.Fatalf("非 2xx 也应以真实状态收尾: %+v", finishes)
+		}
+		rows := execAuditRows(t, store)
+		changes := execDecodeChanges(t, rows[0].ChangesJSON)
+		if changes["outcome"] != "non_2xx" || changes["http_status"] != float64(500) {
+			t.Fatalf("非 2xx 台账不符: %s", rows[0].ChangesJSON)
+		}
+	})
+
 	t.Run("consume error does not finish", func(t *testing.T) {
+		cat := execTestCatalog()
+		inv := execBuildInvocation(t, cat, `{"operation":"create_item","arguments":{"body":{"name":"x"}}}`)
 		store := newSessionTestStore(t)
 		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
 		grant := &execFakeGrant{consumeErr: errors.New("denied")}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant})
-		cat := execTestCatalog()
-		inv := execBuildInvocation(t, cat, `{"operation":"create_item","arguments":{"body":{"name":"x"}}}`)
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		if mux.count() != 0 || res.StatusCode != 0 {
 			t.Fatalf("Consume 失败不应执行 HTTP: hits=%d res=%+v", mux.count(), res)
@@ -507,7 +531,7 @@ func TestExecutorAuthForwarding(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		info := execRunInfo()
 		info.AuthHeaders = http.Header{
 			"Authorization": []string{"Bearer run-token"},
@@ -540,7 +564,7 @@ func TestExecutorAuthForwarding(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		info := execRunInfo()
 		info.AuthHeaders = http.Header{
 			"Cookie":       []string{"aigate_session=abc"},
@@ -578,7 +602,7 @@ func TestExecutorAuthForwarding(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"error":{"message":"csrf token required"}}`))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		info := execRunInfo()
 		info.AuthHeaders = http.Header{"Cookie": []string{"aigate_session=abc"}}
 		res := ex.Execute(execCtx(info), inv)
@@ -604,7 +628,7 @@ func TestExecutorAuthForwarding(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		info := execRunInfo()
 		info.AuthHeaders = nil
 		res := ex.Execute(execCtx(info), inv)
@@ -629,8 +653,10 @@ func TestExecutorRestrictedMux(t *testing.T) {
 		wantAdmin  int32
 		wantUser   int32
 	}{
-		{"admin route", "GET", "/admin/items/7", 200, 1, 0},
-		{"admin slash", "GET", "/admin/", 200, 1, 0},
+		{"admin item route", "GET", "/admin/items/7", 200, 1, 0},
+		{"admin create route", "POST", "/admin/items", 200, 1, 0},
+		{"admin logs route", "GET", "/admin/request-logs", 200, 1, 0},
+		{"admin export route", "GET", "/admin/usage/export", 200, 1, 0},
 		{"user route", "GET", "/api/user/me", 201, 0, 1},
 		{"assistant exact", "GET", "/admin/assistant", 404, 0, 0},
 		{"assistant path", "POST", "/admin/assistant/approvals/1/decision", 404, 0, 0},
@@ -645,6 +671,9 @@ func TestExecutorRestrictedMux(t *testing.T) {
 		{"healthz", "GET", "/healthz", 404, 0, 0},
 		{"root", "GET", "/", 404, 0, 0},
 		{"auth login", "POST", "/api/auth/login", 404, 0, 0},
+		{"admin import post", "POST", "/admin/import", 404, 0, 0},
+		{"admin import get", "GET", "/admin/import", 404, 0, 0},
+		{"admin slash non-catalog", "GET", "/admin/", 404, 0, 0},
 		{"admin exact no slash", "GET", "/admin", 404, 0, 0},
 		{"traversal into v1", "GET", "/admin/../v1/chat/completions", 404, 0, 0},
 		{"traversal into assistant", "GET", "/admin/x/../assistant/sessions", 404, 0, 0},
@@ -675,17 +704,140 @@ func TestExecutorRestrictedMux(t *testing.T) {
 		})
 	}
 
-	t.Run("nil handlers return 404", func(t *testing.T) {
-		mux := assistant.NewRestrictedMux(cat, nil, nil)
-		for _, path := range []string{"/admin/items", "/api/user/me"} {
-			req := httptest.NewRequest(http.MethodGet, path, nil)
+	t.Run("every catalog operation routes to its handler", func(t *testing.T) {
+		for opID, op := range cat.Ops {
+			requestPath := execConcretePath(op.Path)
+			var adminHits, userHits atomic.Int32
+			admin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				adminHits.Add(1)
+				w.WriteHeader(http.StatusOK)
+			})
+			user := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				userHits.Add(1)
+				w.WriteHeader(http.StatusCreated)
+			})
+			mux := assistant.NewRestrictedMux(cat, admin, user)
+			req := httptest.NewRequest(strings.ToUpper(op.Method), requestPath, nil)
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
-			if rec.Code != http.StatusNotFound {
-				t.Fatalf("%s: 状态码应 404, got %d", path, rec.Code)
+			wantAdmin, wantUser := int32(1), int32(0)
+			if strings.HasPrefix(op.Path, "/api/user/") {
+				wantAdmin, wantUser = 0, 1
+			}
+			if adminHits.Load() != wantAdmin || userHits.Load() != wantUser {
+				t.Fatalf("操作 %s (%s %s) 路由命中不符: admin=%d user=%d 状态=%d", opID, op.Method, requestPath, adminHits.Load(), userHits.Load(), rec.Code)
 			}
 		}
 	})
+
+	t.Run("real catalog operations all register and route", func(t *testing.T) {
+		realCat, _ := catalogBuild(t)
+		var registered atomic.Int32
+		for opID, op := range realCat.Ops {
+			requestPath := execConcretePath(op.Path)
+			var adminHits, userHits atomic.Int32
+			admin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				adminHits.Add(1)
+				w.WriteHeader(http.StatusOK)
+			})
+			user := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				userHits.Add(1)
+				w.WriteHeader(http.StatusOK)
+			})
+			mux := assistant.NewRestrictedMux(realCat, admin, user)
+			req := httptest.NewRequest(strings.ToUpper(op.Method), requestPath, nil)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			hits := adminHits.Load() + userHits.Load()
+			if hits != 1 {
+				t.Fatalf("真实目录操作 %s (%s %s) 未路由到处理器: hits=%d 状态=%d", opID, op.Method, requestPath, hits, rec.Code)
+			}
+			if strings.HasPrefix(op.Path, "/api/user/") && userHits.Load() != 1 {
+				t.Fatalf("真实目录操作 %s 应路由到用户处理器", opID)
+			}
+			if strings.HasPrefix(op.Path, "/admin/") && adminHits.Load() != 1 {
+				t.Fatalf("真实目录操作 %s 应路由到管理处理器", opID)
+			}
+			registered.Add(1)
+		}
+		if int(registered.Load()) != len(realCat.Ops) {
+			t.Fatalf("目录操作注册数不符: %d/%d", registered.Load(), len(realCat.Ops))
+		}
+		// 非目录的 /admin/import 与助手路由即使处理器接受任何请求也必须 404。
+		for _, path := range []string{"/admin/import", "/admin/assistant/sessions", "/admin/assistant"} {
+			var hits atomic.Int32
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(http.StatusOK)
+			})
+			mux := assistant.NewRestrictedMux(realCat, handler, handler)
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound || hits.Load() != 0 {
+				t.Fatalf("非目录路径 %s 应 404 且不命中处理器: status=%d hits=%d", path, rec.Code, hits.Load())
+			}
+		}
+	})
+
+	t.Run("nil handlers return 404", func(t *testing.T) {
+		mux := assistant.NewRestrictedMux(cat, nil, nil)
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodGet, "/admin/items/7"},
+			{http.MethodGet, "/api/user/me"},
+			{http.MethodPost, "/admin/items"},
+		} {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("%s %s: 状态码应 404, got %d", tc.method, tc.path, rec.Code)
+			}
+		}
+	})
+
+	t.Run("conflicting catalog patterns fail closed", func(t *testing.T) {
+		bad := &assistant.Catalog{Ops: map[string]assistant.OpMeta{
+			"a": {ID: "a", Method: "get", Path: "/admin/items/{id}"},
+			"b": {ID: "b", Method: "get", Path: "/admin/items/{item_id}"},
+		}}
+		var hits atomic.Int32
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		})
+		mux := assistant.NewRestrictedMux(bad, handler, handler)
+		req := httptest.NewRequest(http.MethodGet, "/admin/items/7", nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound || hits.Load() != 0 {
+			t.Fatalf("冲突目录 pattern 应 fail-closed 404: status=%d hits=%d", rec.Code, hits.Load())
+		}
+	})
+
+	t.Run("nil catalog routes nothing", func(t *testing.T) {
+		admin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("nil 目录不应命中处理器")
+		})
+		mux := assistant.NewRestrictedMux(nil, admin, admin)
+		req := httptest.NewRequest(http.MethodGet, "/admin/items/7", nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("nil 目录应 404, got %d", rec.Code)
+		}
+	})
+}
+
+// execConcretePath 把目录路径模板中的 {param} 段替换为 "1" 以便测试请求。
+func execConcretePath(template string) string {
+	segments := strings.Split(template, "/")
+	for index, segment := range segments {
+		if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") && len(segment) > 2 {
+			segments[index] = "1"
+		}
+	}
+	return strings.Join(segments, "/")
 }
 
 func TestExecutorHandcraftedRestrictedPathsRejected(t *testing.T) {
@@ -700,35 +852,66 @@ func TestExecutorHandcraftedRestrictedPathsRejected(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux := assistant.NewRestrictedMux(cat, admin, user)
-	for _, path := range []string{"/admin/assistant/approvals/1/decision", "/v1/chat/completions"} {
-		t.Run(path, func(t *testing.T) {
+	// 这些路径都不在目录中：执行器在发出 HTTP 前即按权威目录拒绝（不改用伪造 Op 的 ReadOnly）。
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		opID   string
+	}{
+		{"assistant decision", http.MethodPost, "/admin/assistant/approvals/1/decision", "handcrafted"},
+		{"v1 chat", http.MethodPost, "/v1/chat/completions", "handcrafted"},
+		{"admin import", http.MethodPost, "/admin/import", "import"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			store := newSessionTestStore(t)
-			ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+			ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 			inv := &assistant.Invocation{
-				Op:  assistant.OpMeta{ID: "handcrafted", Method: "post", Path: path, ReadOnly: true},
-				Req: assistant.CanonicalRequest{Method: http.MethodPost, Path: path, Headers: map[string]string{}},
+				Op:  assistant.OpMeta{ID: tc.opID, Method: strings.ToLower(tc.method), Path: tc.path, ReadOnly: true},
+				Req: assistant.CanonicalRequest{Method: tc.method, Path: tc.path, Headers: map[string]string{}},
 			}
 			res := ex.Execute(execCtx(execRunInfo()), inv)
-			if res.StatusCode != http.StatusNotFound {
-				t.Fatalf("受限路径应返回 404: got %d (%s)", res.StatusCode, res.Body)
+			if res.StatusCode != 0 {
+				t.Fatalf("非目录伪装路径应在 HTTP 前拒绝: got status=%d (%s)", res.StatusCode, res.Body)
 			}
 			if adminHits != 0 || userHits != 0 {
-				t.Fatalf("受限路径不应命中处理器: admin=%d user=%d", adminHits, userHits)
+				t.Fatalf("非目录伪装路径不应命中处理器: admin=%d user=%d", adminHits, userHits)
 			}
 			body := execDecodeBody(t, res.Body)
-			if body["ok"] != false || body["status"] != float64(404) {
-				t.Fatalf("404 结果体不符: %s", res.Body)
+			if body["ok"] != false || body["error"] != "operation is not permitted by the executor catalog" {
+				t.Fatalf("拒绝结果体不符: %s", res.Body)
 			}
 			rows := execAuditRows(t, store)
 			if len(rows) != 1 {
 				t.Fatalf("应写入一条台账, got %d", len(rows))
 			}
 			changes := execDecodeChanges(t, rows[0].ChangesJSON)
-			if changes["outcome"] != "non_2xx" || changes["http_status"] != float64(404) || changes["path"] != path {
-				t.Fatalf("404 台账不符: %s", rows[0].ChangesJSON)
+			if changes["outcome"] != "error" || changes["http_status"] != float64(0) || changes["path"] != tc.path || changes["approval_id"] != "" {
+				t.Fatalf("拒绝台账不符: %s", rows[0].ChangesJSON)
+			}
+			if rows[0].ResourceName != tc.opID || rows[0].StatusCode != 0 {
+				t.Fatalf("拒绝台账行不符: %+v", rows[0])
 			}
 		})
 	}
+
+	t.Run("restricted mux still 404s non-catalog paths directly", func(t *testing.T) {
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodPost, "/admin/import"},
+			{http.MethodPost, "/admin/assistant/approvals/1/decision"},
+			{http.MethodPost, "/v1/chat/completions"},
+		} {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("%s 应 404, got %d", tc.path, rec.Code)
+			}
+		}
+		if adminHits != 0 || userHits != 0 {
+			t.Fatalf("非目录路径不应命中处理器: admin=%d user=%d", adminHits, userHits)
+		}
+	})
 }
 
 func TestExecutorTruncationAndCancellation(t *testing.T) {
@@ -750,7 +933,7 @@ func TestExecutorTruncationAndCancellation(t *testing.T) {
 				canceled <- false
 			}
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, MaxResultBytes: limit})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, MaxResultBytes: limit, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		select {
 		case observed := <-canceled:
@@ -788,7 +971,7 @@ func TestExecutorTruncationAndCancellation(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"data":"` + strings.Repeat("a", 17<<10) + `"}`))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		if !res.Truncated || res.StatusCode != http.StatusOK {
 			t.Fatalf("默认上限应触发截断: %+v", res)
@@ -819,7 +1002,7 @@ func TestExecutorTruncationAndCancellation(t *testing.T) {
 				canceled <- false
 			}
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, MaxResultBytes: limit})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, MaxResultBytes: limit, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		select {
 		case observed := <-canceled:
@@ -860,7 +1043,7 @@ func TestExecutorJSONSecretOnceAndRedaction(t *testing.T) {
 	)
 	mux := &execStubMux{handler: execJSONSuccessHandler(responseBody)}
 	events := &execFakeEvents{}
-	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events})
+	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events, Catalog: cat})
 	res := ex.Execute(execCtx(execRunInfo()), inv)
 	if res.StatusCode != 200 || !res.Redacted || res.Truncated {
 		t.Fatalf("结果标志不符: %+v", res)
@@ -946,14 +1129,21 @@ func TestExecutorTextAndCSVResults(t *testing.T) {
 	cat := execTestCatalog()
 	inv := execBuildInvocation(t, cat, `{"operation":"get_item","arguments":{"path":{"id":21}}}`)
 
-	t.Run("large csv capped and sanitized", func(t *testing.T) {
+	t.Run("csv rows never reach model and overflow cancels", func(t *testing.T) {
 		store := newSessionTestStore(t)
-		const limit = 64
+		const limit = 512
 		rawToken := "sk-ag-bbbbbbbbbbbbbbbbbbbbbbbb"
 		canceled := make(chan bool, 1)
 		mux := &execStubMux{handler: func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-			_, _ = w.Write([]byte(rawToken + ",row\n" + strings.Repeat("x", 256)))
+			var builder strings.Builder
+			builder.WriteString("id,name,note,secret_value\n")
+			builder.WriteString("1,alpha,first," + rawToken + "\n")
+			builder.WriteString("2,beta,second,sentinel-row-two\n")
+			for i := 0; i < 50; i++ {
+				builder.WriteString("3,gamma,third,sentinel-row-three\n")
+			}
+			_, _ = w.Write([]byte(builder.String()))
 			select {
 			case <-r.Context().Done():
 				canceled <- true
@@ -961,7 +1151,7 @@ func TestExecutorTextAndCSVResults(t *testing.T) {
 				canceled <- false
 			}
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, MaxResultBytes: limit})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, MaxResultBytes: limit, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		select {
 		case observed := <-canceled:
@@ -971,21 +1161,63 @@ func TestExecutorTextAndCSVResults(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("handler 未返回")
 		}
-		if !res.Truncated || !res.Redacted {
+		if !res.Truncated || res.StatusCode != http.StatusOK {
 			t.Fatalf("CSV 结果标志不符: %+v", res)
 		}
-		if len(res.Body) > limit {
-			t.Fatalf("CSV 结果超过上限: len=%d", len(res.Body))
+		if len(res.Body) > limit || !utf8.Valid(res.Body) {
+			t.Fatalf("CSV 摘要超过上限或非法 UTF-8: len=%d body=%q", len(res.Body), res.Body)
 		}
-		if !utf8.Valid(res.Body) || strings.Contains(string(res.Body), rawToken) {
-			t.Fatalf("CSV 结果不安全: %q", res.Body)
+		body := execDecodeBody(t, res.Body)
+		if body["ok"] != true || body["csv_summary"] != true || body["truncated"] != true {
+			t.Fatalf("CSV 摘要字段不符: %s", res.Body)
 		}
-		if !strings.Contains(string(res.Body), "[REDACTED]") {
-			t.Fatalf("CSV 文本未脱敏: %q", res.Body)
+		header, _ := body["header"].([]any)
+		wantHeader := []string{"id", "name", "note", "secret_value"}
+		if len(header) != len(wantHeader) {
+			t.Fatalf("CSV 表头不符: %s", res.Body)
+		}
+		for i, name := range wantHeader {
+			if header[i] != name {
+				t.Fatalf("CSV 表头[%d] = %v want %q", i, header[i], name)
+			}
+		}
+		if rowCount, ok := body["row_count"].(float64); !ok || rowCount < 1 {
+			t.Fatalf("CSV row_count 不符: %s", res.Body)
+		}
+		for _, sentinel := range []string{rawToken, "sentinel-row-two", "sentinel-row-three", "1,alpha", "2,beta"} {
+			if strings.Contains(string(res.Body), sentinel) {
+				t.Fatalf("CSV 数据行泄漏 %q: %s", sentinel, res.Body)
+			}
 		}
 		rows := execAuditRows(t, store)
 		if execDecodeChanges(t, rows[0].ChangesJSON)["outcome"] != "ok" {
 			t.Fatalf("CSV 台账 outcome 不符: %s", rows[0].ChangesJSON)
+		}
+	})
+
+	t.Run("small csv returns header and row count only", func(t *testing.T) {
+		store := newSessionTestStore(t)
+		mux := &execStubMux{handler: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/csv")
+			_, _ = w.Write([]byte("id,name\n1,alpha-row\n2,beta-row\n"))
+		}}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
+		res := ex.Execute(execCtx(execRunInfo()), inv)
+		if res.Truncated || res.StatusCode != 200 {
+			t.Fatalf("小 CSV 结果标志不符: %+v", res)
+		}
+		body := execDecodeBody(t, res.Body)
+		if body["csv_summary"] != true || body["row_count"] != float64(2) {
+			t.Fatalf("小 CSV 摘要不符: %s", res.Body)
+		}
+		header, _ := body["header"].([]any)
+		if len(header) != 2 || header[0] != "id" || header[1] != "name" {
+			t.Fatalf("小 CSV 表头不符: %s", res.Body)
+		}
+		for _, sentinel := range []string{"alpha-row", "beta-row", "1,alpha"} {
+			if strings.Contains(string(res.Body), sentinel) {
+				t.Fatalf("小 CSV 泄漏数据行 %q: %s", sentinel, res.Body)
+			}
 		}
 	})
 
@@ -995,7 +1227,7 @@ func TestExecutorTextAndCSVResults(t *testing.T) {
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = w.Write([]byte("sk-ag-" + strings.Repeat("z", 100)))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, MaxResultBytes: 12})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, MaxResultBytes: 12, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		if !res.Truncated || !res.Redacted {
 			t.Fatalf("截断文本标志不符: %+v", res)
@@ -1015,7 +1247,7 @@ func TestExecutorTextAndCSVResults(t *testing.T) {
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = w.Write([]byte("result " + rawToken + " done"))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		if res.Truncated || !res.Redacted || res.StatusCode != 200 {
 			t.Fatalf("文本结果标志不符: %+v", res)
@@ -1036,7 +1268,7 @@ func TestExecutorFileReady(t *testing.T) {
 		_, _ = w.Write([]byte("id,name\n1,should-not-be-read\n"))
 	}}
 	events := &execFakeEvents{}
-	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events})
+	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events, Catalog: cat})
 	res := ex.Execute(execCtx(execRunInfo()), inv)
 	if mux.count() != 0 {
 		t.Fatalf("文件输出不应调用 mux, hits=%d", mux.count())
@@ -1112,7 +1344,7 @@ func TestExecutorNon2xxResults(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte(`{"error":{"message":"boom ` + rawToken + `"},"code":"oops"}`))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		if res.StatusCode != http.StatusInternalServerError || res.Truncated {
 			t.Fatalf("非 2xx 结果标志不符: %+v", res)
@@ -1146,7 +1378,7 @@ func TestExecutorNon2xxResults(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte("not found " + rawToken))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), inv)
 		if res.StatusCode != http.StatusNotFound || !res.Redacted {
 			t.Fatalf("非 2xx 文本标志不符: %+v", res)
@@ -1167,6 +1399,40 @@ func TestExecutorNon2xxResults(t *testing.T) {
 			t.Fatalf("非 2xx 文本台账不符: %s", rows[0].ChangesJSON)
 		}
 	})
+
+	t.Run("no secret_once on non 2xx", func(t *testing.T) {
+		store := newSessionTestStore(t)
+		rawToken := "sk-ag-ffffffffffffffffffffffff"
+		mux := &execStubMux{handler: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"token":"` + rawToken + `","error":{"message":"denied"}}`))
+		}}
+		events := &execFakeEvents{}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events, Catalog: cat})
+		res := ex.Execute(execCtx(execRunInfo()), inv)
+		if res.StatusCode != http.StatusNotFound || !res.Redacted {
+			t.Fatalf("非 2xx 标志不符: %+v", res)
+		}
+		if len(events.snapshot()) != 0 {
+			t.Fatalf("非 2xx 不应发布 secret_once: %+v", events.snapshot())
+		}
+		if res.SecretOnce != nil {
+			t.Fatalf("非 2xx 不应回填 SecretOnce: %+v", res.SecretOnce)
+		}
+		if strings.Contains(string(res.Body), rawToken) {
+			t.Fatalf("非 2xx 泄漏密钥: %s", res.Body)
+		}
+		body := execDecodeBody(t, res.Body)
+		response, _ := body["response"].(map[string]any)
+		if response["token"] != "[REDACTED]" {
+			t.Fatalf("非 2xx 响应体 token 未脱敏: %s", res.Body)
+		}
+		rows := execAuditRows(t, store)
+		if execDecodeChanges(t, rows[0].ChangesJSON)["outcome"] != "non_2xx" {
+			t.Fatalf("非 2xx 台账不符: %s", rows[0].ChangesJSON)
+		}
+	})
 }
 
 func TestExecutorAuditLedger(t *testing.T) {
@@ -1182,6 +1448,7 @@ func TestExecutorAuditLedger(t *testing.T) {
 			Store:     store,
 			Approvals: grant,
 			Clock:     func() time.Time { return fixed },
+			Catalog:   cat,
 		})
 		ctx := execCtx(execRunInfo())
 		res1 := ex.Execute(ctx, inv)
@@ -1249,13 +1516,15 @@ func TestExecutorAuditLedger(t *testing.T) {
 	})
 
 	t.Run("query target ids whitelist and truncation", func(t *testing.T) {
+		cat := execTestCatalog()
 		store := newSessionTestStore(t)
 		fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
 		ex := assistant.NewExecutor(assistant.ExecDeps{
-			Mux:   mux,
-			Store: store,
-			Clock: func() time.Time { return fixed },
+			Mux:     mux,
+			Store:   store,
+			Clock:   func() time.Time { return fixed },
+			Catalog: cat,
 		})
 		longID := strings.Repeat("9", 200)
 		rawQuery := "id=abc&user_id=" + longID + "&model_id=7&api_key_id=k&page=2&q=secret-query&format=csv&tags=a&tags=b"
@@ -1313,6 +1582,7 @@ func TestExecutorAuditLedger(t *testing.T) {
 }
 
 func TestExecutorReservedHeadersNotForwarded(t *testing.T) {
+	cat := execTestCatalog()
 	makeInvocation := func() *assistant.Invocation {
 		return &assistant.Invocation{
 			Op: assistant.OpMeta{ID: "get_item", Method: "get", Path: "/admin/items/{id}", ReadOnly: true},
@@ -1346,7 +1616,7 @@ func TestExecutorReservedHeadersNotForwarded(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		res := ex.Execute(execCtx(execRunInfo()), makeInvocation())
 		if res.StatusCode != 200 {
 			t.Fatalf("状态码不符: %+v", res)
@@ -1378,7 +1648,7 @@ func TestExecutorReservedHeadersNotForwarded(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		}}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
 		info := execRunInfo()
 		info.AuthHeaders = nil
 		res := ex.Execute(execCtx(info), makeInvocation())
@@ -1402,16 +1672,20 @@ func TestExecutorMissingRunInfo(t *testing.T) {
 		inv := execBuildInvocation(t, cat, `{"operation":"get_item","arguments":{"path":{"id":1}}}`)
 		store := newSessionTestStore(t)
 		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store})
+		grant := &execFakeGrant{consumeID: "should-not-consume"}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant, Catalog: cat})
 		res := ex.Execute(context.Background(), inv)
 		if mux.count() != 0 {
 			t.Fatalf("缺少 RunInfo 不应发出 HTTP, hits=%d", mux.count())
+		}
+		if grant.consumeCount() != 0 || len(grant.finishes()) != 0 {
+			t.Fatalf("缺少 RunInfo 不应消费/收尾授权: consume=%d finish=%+v", grant.consumeCount(), grant.finishes())
 		}
 		if res.StatusCode != 0 {
 			t.Fatalf("未执行时 StatusCode 应为 0, got %d", res.StatusCode)
 		}
 		body := execDecodeBody(t, res.Body)
-		if body["ok"] != false || body["error"] == "" {
+		if body["ok"] != false || body["error"] != "assistant run context is unavailable" {
 			t.Fatalf("缺少 RunInfo 应返回错误体: %s", res.Body)
 		}
 		rows := execAuditRows(t, store)
@@ -1428,26 +1702,22 @@ func TestExecutorMissingRunInfo(t *testing.T) {
 		}
 	})
 
-	t.Run("write operation without run info finishes grant as failed", func(t *testing.T) {
+	t.Run("write operation without run info does not consume grant", func(t *testing.T) {
 		cat := execTestCatalog()
 		inv := execBuildInvocation(t, cat, `{"operation":"create_item","arguments":{"body":{"name":"x"}}}`)
 		store := newSessionTestStore(t)
 		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
 		grant := &execFakeGrant{consumeID: "appr-77"}
-		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant})
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant, Catalog: cat})
 		res := ex.Execute(context.Background(), inv)
-		if grant.consumeCount() != 1 {
-			t.Fatalf("Consume 应在入口被调用一次, got %d", grant.consumeCount())
+		if grant.consumeCount() != 0 || len(grant.finishes()) != 0 {
+			t.Fatalf("缺少 RunInfo 不应调用 Consume/Finish: consume=%d finish=%+v", grant.consumeCount(), grant.finishes())
 		}
 		if mux.count() != 0 {
 			t.Fatalf("缺少 RunInfo 不应发出 HTTP, hits=%d", mux.count())
 		}
-		finishes := grant.finishes()
-		if len(finishes) != 1 || finishes[0] != (execFinishCall{ApprovalID: "appr-77", Executed: false, HTTPStatus: 0}) {
-			t.Fatalf("失败收尾不符: %+v", finishes)
-		}
 		body := execDecodeBody(t, res.Body)
-		if body["ok"] != false {
+		if body["ok"] != false || body["error"] != "assistant run context is unavailable" {
 			t.Fatalf("应返回错误体: %s", res.Body)
 		}
 		rows := execAuditRows(t, store)
@@ -1455,8 +1725,301 @@ func TestExecutorMissingRunInfo(t *testing.T) {
 			t.Fatalf("应写入一条台账, got %d", len(rows))
 		}
 		changes := execDecodeChanges(t, rows[0].ChangesJSON)
-		if changes["outcome"] != "error" || changes["approval_id"] != "appr-77" {
+		if changes["outcome"] != "error" || changes["approval_id"] != "" {
 			t.Fatalf("缺失上下文写台账不符: %s", rows[0].ChangesJSON)
 		}
+		if rows[0].ActorID != 0 || rows[0].ActorUsername != "" || rows[0].StatusCode != 0 {
+			t.Fatalf("缺失上下文台账行不符: %+v", rows[0])
+		}
 	})
+
+	t.Run("zero or partial run info counts as missing", func(t *testing.T) {
+		cat := execTestCatalog()
+		inv := execBuildInvocation(t, cat, `{"operation":"create_item","arguments":{"body":{"name":"x"}}}`)
+		cases := []assistant.RunInfo{
+			{AdminID: 0, AdminUsername: "admin7", SessionID: "sess-1", RunID: "run-1", Mode: "manual"},
+			{AdminID: 7, AdminUsername: "admin7", SessionID: "sess-1", RunID: "", Mode: "manual"},
+		}
+		for i, info := range cases {
+			store := newSessionTestStore(t)
+			mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
+			grant := &execFakeGrant{consumeID: "appr-77"}
+			ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant, Catalog: cat})
+			res := ex.Execute(assistant.WithRunInfo(context.Background(), info), inv)
+			if mux.count() != 0 || grant.consumeCount() != 0 || len(grant.finishes()) != 0 {
+				t.Fatalf("case %d: 无效 RunInfo 不应执行或消费授权: hits=%d consume=%d finish=%+v", i, mux.count(), grant.consumeCount(), grant.finishes())
+			}
+			body := execDecodeBody(t, res.Body)
+			if body["ok"] != false || body["error"] != "assistant run context is unavailable" {
+				t.Fatalf("case %d: 结果体不符: %s", i, res.Body)
+			}
+		}
+	})
+}
+
+func TestExecutorAuthoritativeCatalogValidation(t *testing.T) {
+	t.Run("nil catalog rejects without consuming approval", func(t *testing.T) {
+		cat := execTestCatalog()
+		inv := execBuildInvocation(t, cat, `{"operation":"create_item","arguments":{"body":{"name":"x"}}}`)
+		store := newSessionTestStore(t)
+		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
+		grant := &execFakeGrant{consumeID: "appr-1"}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant})
+		res := ex.Execute(execCtx(execRunInfo()), inv)
+		if res.StatusCode != 0 || mux.count() != 0 || grant.consumeCount() != 0 || len(grant.finishes()) != 0 {
+			t.Fatalf("nil 目录应拒绝且不消费授权: res=%+v hits=%d consume=%d finishes=%+v", res, mux.count(), grant.consumeCount(), grant.finishes())
+		}
+		body := execDecodeBody(t, res.Body)
+		if body["ok"] != false || body["error"] != "executor is not configured" {
+			t.Fatalf("nil 目录结果体不符: %s", res.Body)
+		}
+		rows := execAuditRows(t, store)
+		if len(rows) != 1 || execDecodeChanges(t, rows[0].ChangesJSON)["outcome"] != "error" {
+			t.Fatalf("nil 目录应记录 error 台账: %+v", rows)
+		}
+	})
+
+	baseCat := execTestCatalog()
+	baseInv := execBuildInvocation(t, baseCat, `{"operation":"get_item","arguments":{"path":{"id":5}}}`)
+	cases := []struct {
+		name   string
+		mutate func(*assistant.Invocation)
+		want   string
+	}{
+		{
+			name: "unknown operation",
+			mutate: func(inv *assistant.Invocation) {
+				inv.Op.ID = "drop_all"
+			},
+		},
+		{
+			name: "mismatched request path extra segment",
+			mutate: func(inv *assistant.Invocation) {
+				inv.Req.Path = "/admin/import"
+			},
+		},
+		{
+			name: "mismatched request path literal",
+			mutate: func(inv *assistant.Invocation) {
+				inv.Req.Path = "/admin/other/5"
+			},
+		},
+		{
+			name: "mismatched request method",
+			mutate: func(inv *assistant.Invocation) {
+				inv.Req.Method = "POST"
+			},
+		},
+		{
+			name: "mismatched op method copy",
+			mutate: func(inv *assistant.Invocation) {
+				inv.Op.Method = "post"
+			},
+		},
+		{
+			name: "mismatched op path copy",
+			mutate: func(inv *assistant.Invocation) {
+				inv.Op.Path = "/admin/other/{id}"
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inv := *baseInv
+			tc.mutate(&inv)
+			store := newSessionTestStore(t)
+			mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
+			grant := &execFakeGrant{consumeID: "appr-1"}
+			ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Approvals: grant, Catalog: baseCat})
+			res := ex.Execute(execCtx(execRunInfo()), &inv)
+			if res.StatusCode != 0 || mux.count() != 0 {
+				t.Fatalf("不匹配调用应在 HTTP 前拒绝: res=%+v hits=%d", res, mux.count())
+			}
+			body := execDecodeBody(t, res.Body)
+			if body["ok"] != false || body["error"] != "operation is not permitted by the executor catalog" {
+				t.Fatalf("拒绝结果体不符: %s", res.Body)
+			}
+			rows := execAuditRows(t, store)
+			if len(rows) != 1 {
+				t.Fatalf("应写入一条台账, got %d", len(rows))
+			}
+			changes := execDecodeChanges(t, rows[0].ChangesJSON)
+			if changes["outcome"] != "error" || changes["http_status"] != float64(0) || changes["approval_id"] != "" {
+				t.Fatalf("拒绝台账不符: %s", rows[0].ChangesJSON)
+			}
+			if grant.consumeCount() != 0 {
+				t.Fatalf("目录校验失败不应消费授权: consume=%d", grant.consumeCount())
+			}
+		})
+	}
+
+	t.Run("forged read-only write op still requires grant", func(t *testing.T) {
+		inv := execBuildInvocation(t, baseCat, `{"operation":"create_item","arguments":{"body":{"name":"x"}}}`)
+		inv.Op.ReadOnly = true
+		inv.Op.SensitiveRead = false
+		store := newSessionTestStore(t)
+		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: baseCat})
+		res := ex.Execute(execCtx(execRunInfo()), inv)
+		if res.StatusCode != 0 || mux.count() != 0 {
+			t.Fatalf("伪造 ReadOnly 的写操作不应执行: res=%+v hits=%d", res, mux.count())
+		}
+		body := execDecodeBody(t, res.Body)
+		if body["ok"] != false || body["error"] != "operation not approved" {
+			t.Fatalf("伪造 ReadOnly 应被拒绝: %s", res.Body)
+		}
+		rows := execAuditRows(t, store)
+		if len(rows) != 1 || execDecodeChanges(t, rows[0].ChangesJSON)["outcome"] != "denied" {
+			t.Fatalf("伪造 ReadOnly 应记录 denied 台账: %+v", rows)
+		}
+
+		inv2 := execBuildInvocation(t, baseCat, `{"operation":"create_item","arguments":{"body":{"name":"x"}}}`)
+		inv2.Op.ReadOnly = true
+		grant := &execFakeGrant{consumeID: "appr-forged"}
+		store2 := newSessionTestStore(t)
+		ex2 := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store2, Approvals: grant, Catalog: baseCat})
+		res2 := ex2.Execute(execCtx(execRunInfo()), inv2)
+		if grant.consumeCount() != 1 || mux.count() != 1 || res2.StatusCode != 200 {
+			t.Fatalf("伪造 ReadOnly 获批后仍须 Consume: consume=%d hits=%d res=%+v", grant.consumeCount(), mux.count(), res2)
+		}
+	})
+
+	t.Run("forged sensitive-read false still requires grant", func(t *testing.T) {
+		inv := execBuildInvocation(t, baseCat, `{"operation":"get_request_logs"}`)
+		inv.Op.SensitiveRead = false
+		store := newSessionTestStore(t)
+		mux := &execStubMux{handler: execJSONSuccessHandler(`{"items":[]}`)}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: baseCat})
+		res := ex.Execute(execCtx(execRunInfo()), inv)
+		if res.StatusCode != 0 || mux.count() != 0 {
+			t.Fatalf("伪造非敏感读不应执行: res=%+v hits=%d", res, mux.count())
+		}
+		body := execDecodeBody(t, res.Body)
+		if body["ok"] != false || body["error"] != "operation not approved" {
+			t.Fatalf("伪造 SensitiveRead=false 应被拒绝: %s", res.Body)
+		}
+	})
+
+	t.Run("forged file-output flags are ignored", func(t *testing.T) {
+		// 非文件操作被伪造 FileOutput=true：仍按普通读执行 HTTP，不发 file_ready。
+		readInv := execBuildInvocation(t, baseCat, `{"operation":"get_item","arguments":{"path":{"id":5}}}`)
+		readInv.Op.FileOutput = true
+		store := newSessionTestStore(t)
+		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
+		events := &execFakeEvents{}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events, Catalog: baseCat})
+		res := ex.Execute(execCtx(execRunInfo()), readInv)
+		if mux.count() != 1 || res.FileReady != nil || len(events.snapshot()) != 0 || res.StatusCode != 200 {
+			t.Fatalf("伪造 FileOutput=true 应被忽略: hits=%d res=%+v events=%+v", mux.count(), res, events.snapshot())
+		}
+
+		// 真实文件输出被伪造 FileOutput=false：仍按目录+query 判定为 file_ready，不执行 HTTP。
+		exportInv := execBuildInvocation(t, baseCat, `{"operation":"export_usage","arguments":{"query":{"format":"csv"}}}`)
+		exportInv.Op.FileOutput = false
+		store2 := newSessionTestStore(t)
+		mux2 := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
+		events2 := &execFakeEvents{}
+		ex2 := assistant.NewExecutor(assistant.ExecDeps{Mux: mux2, Store: store2, Events: events2, Catalog: baseCat})
+		res2 := ex2.Execute(execCtx(execRunInfo()), exportInv)
+		if mux2.count() != 0 || res2.FileReady == nil || len(events2.snapshot()) != 1 {
+			t.Fatalf("伪造 FileOutput=false 应被忽略: hits=%d res=%+v", mux2.count(), res2)
+		}
+
+		// format=json 的 usage/export 按权威收窄不是文件输出：即使伪造 FileOutput=true 也执行 HTTP。
+		jsonInv := execBuildInvocation(t, baseCat, `{"operation":"export_usage","arguments":{"query":{"format":"json"}}}`)
+		jsonInv.Op.FileOutput = true
+		store3 := newSessionTestStore(t)
+		mux3 := &execStubMux{handler: execJSONSuccessHandler(`{"usage":[]}`)}
+		events3 := &execFakeEvents{}
+		ex3 := assistant.NewExecutor(assistant.ExecDeps{Mux: mux3, Store: store3, Events: events3, Catalog: baseCat})
+		res3 := ex3.Execute(execCtx(execRunInfo()), jsonInv)
+		if mux3.count() != 1 || res3.FileReady != nil || len(events3.snapshot()) != 0 || res3.StatusCode != 200 {
+			t.Fatalf("format=json 的 usage/export 应按权威收窄执行 HTTP: hits=%d res=%+v events=%+v", mux3.count(), res3, events3.snapshot())
+		}
+	})
+}
+
+func TestExecutorAuditWriteFailureTolerated(t *testing.T) {
+	cat := execTestCatalog()
+	inv := execBuildInvocation(t, cat, `{"operation":"get_item","arguments":{"path":{"id":5}}}`)
+
+	t.Run("nil store", func(t *testing.T) {
+		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Catalog: cat})
+		res := ex.Execute(execCtx(execRunInfo()), inv)
+		if res.StatusCode != 200 || res.AuditID != 0 {
+			t.Fatalf("nil Store 结果不符: %+v", res)
+		}
+		body := execDecodeBody(t, res.Body)
+		if body["ok"] != true {
+			t.Fatalf("nil Store 不应影响结果: %s", res.Body)
+		}
+	})
+
+	t.Run("closed store", func(t *testing.T) {
+		store := newSessionTestStore(t)
+		if err := store.Close(); err != nil {
+			t.Fatalf("关闭 Store 失败: %v", err)
+		}
+		mux := &execStubMux{handler: execJSONSuccessHandler(`{"ok":true}`)}
+		ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Catalog: cat})
+		res := ex.Execute(execCtx(execRunInfo()), inv)
+		if res.StatusCode != 200 || res.AuditID != 0 {
+			t.Fatalf("Store 写入失败不应影响结果: %+v", res)
+		}
+		body := execDecodeBody(t, res.Body)
+		if body["ok"] != true {
+			t.Fatalf("Store 写入失败不应影响结果: %s", res.Body)
+		}
+	})
+}
+
+func TestExecutorRecordRejection(t *testing.T) {
+	cat := execTestCatalog()
+	inv := execBuildInvocation(t, cat, `{"operation":"create_item","arguments":{"body":{"name":"secret-arg-value"}}}`)
+	store := newSessionTestStore(t)
+	ex := assistant.NewExecutor(assistant.ExecDeps{Store: store, Catalog: cat})
+	ctx := execCtx(execRunInfo())
+	ex.RecordRejection(ctx, inv, "approval_denied", "appr-gate-1")
+	ex.RecordRejection(ctx, nil, "approval_cancelled", "appr-gate-2")
+
+	rows := execAuditRows(t, store)
+	if len(rows) != 2 {
+		t.Fatalf("RecordRejection 应写入两条台账, got %d", len(rows))
+	}
+	row := rows[1]
+	if row.ActorID != 7 || row.ActorUsername != "admin7" ||
+		row.Action != model.AuditActionAssistantInvoke ||
+		row.ResourceType != model.AuditResourceAssistantToolInvocation ||
+		row.ResourceName != "create_item" || row.Method != "POST" || row.Path != "/admin/items" ||
+		row.StatusCode != 0 || row.ClientIP != "" {
+		t.Fatalf("RecordRejection 台账行不符: %+v", row)
+	}
+	changes := execDecodeChanges(t, row.ChangesJSON)
+	if changes["outcome"] != "approval_denied" || changes["approval_id"] != "appr-gate-1" ||
+		changes["operation"] != "create_item" || changes["method"] != "POST" || changes["path"] != "/admin/items" ||
+		changes["session_id"] != "sess-1" || changes["run_id"] != "run-1" || changes["mode"] != "manual" ||
+		changes["http_status"] != float64(0) {
+		t.Fatalf("RecordRejection changes 不符: %s", row.ChangesJSON)
+	}
+	if strings.Contains(row.ChangesJSON, "secret-arg-value") || strings.Contains(row.ChangesJSON, "arguments") {
+		t.Fatalf("RecordRejection 不应含参数: %s", row.ChangesJSON)
+	}
+	if duration, ok := changes["duration_ms"].(float64); !ok || duration < 0 {
+		t.Fatalf("RecordRejection duration_ms 应为非负数: %s", row.ChangesJSON)
+	}
+
+	nilRow := rows[0]
+	if nilRow.ResourceName != "" || nilRow.Method != "" || nilRow.Path != "" || nilRow.StatusCode != 0 {
+		t.Fatalf("nil inv 的 RecordRejection 台账行不符: %+v", nilRow)
+	}
+	nilChanges := execDecodeChanges(t, nilRow.ChangesJSON)
+	if nilChanges["outcome"] != "approval_cancelled" || nilChanges["approval_id"] != "appr-gate-2" ||
+		nilChanges["operation"] != "" || nilChanges["http_status"] != float64(0) {
+		t.Fatalf("nil inv 的 RecordRejection changes 不符: %s", nilRow.ChangesJSON)
+	}
+
+	// Store 为 nil 时安全跳过。
+	noStore := assistant.NewExecutor(assistant.ExecDeps{Catalog: cat})
+	noStore.RecordRejection(ctx, inv, "approval_timeout", "appr-x")
 }

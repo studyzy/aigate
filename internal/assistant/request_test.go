@@ -1058,10 +1058,14 @@ func TestRequestFileOutputNarrowing(t *testing.T) {
 	}{
 		{"usage 缺省 csv", usage, map[string]any{}, true},
 		{"usage 显式 csv", usage, map[string]any{"query": map[string]any{"format": "csv"}}, true},
+		{"usage csv 带空白大小写", usage, map[string]any{"query": map[string]any{"format": " CSV "}}, true},
 		{"usage 显式 json", usage, map[string]any{"query": map[string]any{"format": "json"}}, false},
+		{"usage json 带空白大小写", usage, map[string]any{"query": map[string]any{"format": " JSON "}}, false},
+		{"usage 未知格式按非 csv 执行", usage, map[string]any{"query": map[string]any{"format": "xml"}}, false},
 		{"audit 恒为 csv", audit, map[string]any{}, true},
 		{"showback 缺省 json", showback, map[string]any{"query": map[string]any{"scope": "project"}}, false},
 		{"showback 显式 csv", showback, map[string]any{"query": map[string]any{"scope": "project", "format": "csv"}}, true},
+		{"showback csv 带空白大小写", showback, map[string]any{"query": map[string]any{"scope": "project", "format": " CSV "}}, true},
 		{"showback 显式 json", showback, map[string]any{"query": map[string]any{"scope": "project", "format": "json"}}, false},
 	}
 	for _, tc := range cases {
@@ -1077,6 +1081,25 @@ func TestRequestFileOutputNarrowing(t *testing.T) {
 				t.Fatalf("目录中的 OpMeta 被修改: %+v", original)
 			}
 		})
+	}
+
+	// audit-logs/export 即便伪造/声明了 format 参数也恒为 CSV（不因 format=json 被当成非 CSV 执行）。
+	auditSynth := &assistant.Catalog{Ops: map[string]assistant.OpMeta{
+		"audit_export": {
+			ID: "audit_export", Method: "get", Path: "/admin/audit-logs/export", FileOutput: true,
+			Params: []openapispec.OpenAPIParam{{In: "query", Name: "format", Type: "string"}},
+		},
+	}}
+	for _, format := range []string{"json", " csv ", "CSV"} {
+		inv, err := assistant.BuildInvocation(auditSynth, requestRawArgs(t, "audit_export", map[string]any{
+			"query": map[string]any{"format": format},
+		}))
+		if err != nil {
+			t.Fatalf("audit_export format=%q BuildInvocation 失败: %v", format, err)
+		}
+		if !inv.Op.FileOutput {
+			t.Fatalf("audit-logs/export format=%q 应恒为 FileOutput=true", format)
+		}
 	}
 
 	// 收窄表之外的操作保持目录中的 FileOutput 值。
