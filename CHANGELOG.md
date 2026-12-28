@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Department-scoped read-only views for group admins.** `GET /admin/settings` returns a three-field display projection (`default_token_quota_rules`, `quota_unit`, `platform_currency`) to `group_admin`; `GET /admin/usage/summary` and the read-only user-plane quota/usage views (`GET /api/user/quota`, `/api/user/usage/summary`, `dashboard`, `logs`, `by-model`) accept department-scoped reads.
+- **Memory identity bindings.** New `memory_bindings` table plus admin API `GET/POST /admin/memory/bindings`, `PUT/DELETE /admin/memory/bindings/{id}` map each `sk-ag-` API key to your agent-memory identity (`memory_user_id`/`team_id`/`agent_id`, optional `task_id`, `enabled` defaults to `true`). One active binding per API key (soft delete allows recreation), 409 on conflict, 400 for invalid identity fields; deleting an API key cascades the logical delete. `aigatectl memory-binding list|create|update|delete` wraps the four routes, and `docs/openapi.yaml`/`docs/API*.md`/`docs/CLI*.md` are updated.
 
 ### Changed
 

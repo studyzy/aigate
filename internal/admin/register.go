@@ -45,6 +45,8 @@ import (
 // guardrails 是护栏引擎；为 nil 时护栏读接口仍可用、测试面板按 503 明确拒绝。
 // agentCtx 是 Agent 上下文引擎；为 nil 时写操作照常落库、只是跳过 Reload。
 // agentUA 是 User-Agent 规则引擎；为 nil 时设置写操作照常落库、只是跳过 Reload。
+//
+// opts 是可选装配项，例如 WithMemoryBindingChanged 注入 Memory 身份绑定写操作后的刷新回调。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -55,7 +57,14 @@ func Register(
 	agw *agentgw.Gateway,
 	agentCtx *agentcontext.Engine,
 	agentUA *agentua.Engine,
+	opts ...RegisterOption,
 ) {
+	var cfg registerOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	m := http.NewServeMux()
 
 	// 上游模型（provider models）：供应商 + 单密钥 + 单上游模型。
@@ -200,6 +209,12 @@ func Register(
 	m.HandleFunc("PUT /admin/agent-context/policies/{id}", handleUpdateAgentContextPolicy(store, agentCtx))
 	m.HandleFunc("DELETE /admin/agent-context/policies/{id}", handleDeleteAgentContextPolicy(store, agentCtx))
 
+	// Memory 身份绑定管理面：写操作成功后由 handler 调用刷新回调（经 WithMemoryBindingChanged 注入）。
+	m.HandleFunc("GET /admin/memory/bindings", handleListMemoryBindings(store))
+	m.HandleFunc("POST /admin/memory/bindings", handleCreateMemoryBinding(store, cfg.onBindingChanged))
+	m.HandleFunc("PUT /admin/memory/bindings/{id}", handleUpdateMemoryBinding(store, cfg.onBindingChanged))
+	m.HandleFunc("DELETE /admin/memory/bindings/{id}", handleDeleteMemoryBinding(store, cfg.onBindingChanged))
+
 	// 部门作用域路由：admin 与 group_admin 均可进入，handler 按作用域过滤目标与字段。
 	registerScoped(mux, store, "GET /admin/users", handleListUsers(store))
 	registerScoped(mux, store, "PUT /admin/users/{id}", handleUpdateUser(store))
@@ -232,6 +247,22 @@ func Register(
 	m.HandleFunc("PUT /admin/projects/{id}/admins", handleReplaceProjectAdmins(store))
 
 	mux.Handle("/admin/", auth.RequireAdmin(store, withAudit(store, m)))
+}
+
+// RegisterOption 是 Register 的可选装配项。
+type RegisterOption func(*registerOptions)
+
+// registerOptions 收集 Register 的可选装配配置。
+type registerOptions struct {
+	onBindingChanged func()
+}
+
+// WithMemoryBindingChanged 注册 Memory 身份绑定写操作成功后的刷新回调
+// （生产传 BindingEngine.Reload；nil 表示不刷新）。
+func WithMemoryBindingChanged(fn func()) RegisterOption {
+	return func(o *registerOptions) {
+		o.onBindingChanged = fn
+	}
 }
 
 // registerScoped 注册受部门作用域约束的管理面路由：

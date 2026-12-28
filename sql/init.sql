@@ -890,6 +890,23 @@ CREATE TABLE IF NOT EXISTS `agent_context_policies` (
     UNIQUE KEY `uk_agent_context_policies_agent` (`agent`, `deleted_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
+-- API Key to Memory Core identity mapping: one active binding per API key, the unique key
+-- includes the soft-delete sentinel so a binding can be recreated after being deleted.
+CREATE TABLE IF NOT EXISTS `memory_bindings` (
+    `id`             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `api_key_id`     BIGINT UNSIGNED NOT NULL,
+    `memory_user_id` VARCHAR(128)    NOT NULL DEFAULT '',
+    `team_id`        VARCHAR(128)    NOT NULL DEFAULT '',
+    `agent_id`       VARCHAR(128)    NOT NULL DEFAULT '',
+    `task_id`        VARCHAR(128)    NOT NULL DEFAULT '',
+    `enabled`        TINYINT(1)      NOT NULL DEFAULT 1,
+    `deleted_at`     DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
+    `created_at`     DATETIME(3)     NOT NULL,
+    `updated_at`     DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_memory_bindings_api_key` (`api_key_id`, `deleted_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
 -- ai_model self edges: router_id (a model_type='down' row) to upstream_id (an up or down row),
 -- carrying ordering. The pair is unique among active rows; ordering is (priority, upstream_id).
 CREATE TABLE IF NOT EXISTS `ai_model_targets` (

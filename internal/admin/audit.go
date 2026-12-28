@@ -69,6 +69,7 @@ const (
 	auditResourceGuardrailBinding        = "guardrail_binding"
 	auditResourceGuardrailTemplate       = "guardrail_template"
 	auditResourceAgentContextPolicy      = "agent_context_policy"
+	auditResourceMemoryBinding           = "memory_binding"
 	auditResourceImport                  = "import"
 	auditResourceQuotaRequest            = "quota_request"
 )

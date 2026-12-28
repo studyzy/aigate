@@ -5033,6 +5033,44 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 [docs/CLI.zh-CN.md](CLI.zh-CN.md)）及 WebUI 的 `/ui/finops` 访问
 （见 [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)）。
 
+### 3.20 Memory 身份绑定
+
+把每个 AIGate 数据面密钥（`api_keys.id`）映射到 Memory Core 身份（user/team/agent/task），
+供记忆注入与回流使用。映射由管理员在此维护；数据面只经进程内快照读取，因此写成功后在
+装配了记忆引擎的实例会立即刷新快照。删除 API Key 时会在同一事务内级联逻辑删除其绑定。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/admin/memory/bindings` | 列表，按 `id` 升序，包裹为 `{"items": [...]}` |
+| POST | `/admin/memory/bindings` | 创建（201）；同一 `api_key_id` 已有活动绑定返回 409 |
+| PUT | `/admin/memory/bindings/{id}` | 局部更新；省略字段保持不变；`api_key_id` 冲突返回 409 |
+| DELETE | `/admin/memory/bindings/{id}` | 逻辑删除；返回 `{"ok": true}` |
+
+**绑定对象**（列表、创建与更新返回；不含任何凭据或 token 字段）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | integer | 服务端分配。 |
+| `api_key_id` | integer | 目标数据面密钥，必须指向存在且未删除的密钥。 |
+| `memory_user_id` | string | Core `user_id`。 |
+| `team_id` | string | Core `team_id`。 |
+| `agent_id` | string | Core `agent_id`。 |
+| `task_id` | string | Core `task_id`；空串表示不设置（更新时传 `""` 清空）。 |
+| `enabled` | bool | 创建时默认 `true`；`false` 时该密钥不注入、不回流。 |
+| `created_at` / `updated_at` | string | RFC 3339 时间戳。 |
+
+字段校验（创建与更新共同遵守）：`memory_user_id`、`team_id`、`agent_id` 必填，trim 后非空、
+不超过 128 字节、不含空白且不得包含 `|`；`task_id` 可空，不超过 128 字节且不得包含 `|`。
+`api_key_id` 创建时必填且必须指向存在且未删除的 API Key。同一 `api_key_id` 只能有一条活动
+绑定（软删后可重建）。违规输入返回 `400` 英文文案（如 `api_key_id is required`、
+`api_key_id does not exist`、`<field> is required`、`<field> must be at most 128 bytes`、
+`<field> must not contain '|'`、`<field> must not contain whitespace`、`invalid memory binding id`
+或 404 的 `memory binding not found`）；同一 `api_key_id` 重复返回 `409`
+`memory binding already exists for this api key`。
+
+四条操作也可通过 `aigatectl memory-binding list|create|update|delete` 调用
+（见 [docs/CLI.zh-CN.md](CLI.zh-CN.md)）。
+
 ## 4. 用户面
 
 前缀 `/api/user/*`。任意启用用户 token（`user`、`group_admin`、`project_admin` 或 `admin`）均可访问；这些路由也接受
