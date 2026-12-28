@@ -60,6 +60,26 @@ function versionResponse(requestLogs: boolean) {
   });
 }
 
+const KEY_SUMMARY_DETAIL = {
+  id: 7,
+  name: "router-key",
+  user_id: 42,
+  group_id: 3,
+  proxy_token_prefix: "sk-ag-router",
+  max_tokens: 0,
+  token_quota_rules: "",
+  rpm_limit: 12,
+  tpm_limit: 345,
+  max_parallel_requests: 6,
+  enabled: true,
+  created_at: "2026-01-02T03:04:00Z",
+  expires_at: null,
+  expired_at: null,
+  bindings: [],
+  mcp_servers: [],
+  agents: [],
+};
+
 async function renderAt(
   path: string,
   version: GatewayState,
@@ -92,6 +112,9 @@ async function renderAt(
       return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
     }
     if (url === "/admin/keys") return jsonResponse({ keys: [] });
+    if (url === "/admin/keys/7") return jsonResponse(KEY_SUMMARY_DETAIL);
+    if (url === "/admin/user-groups") return jsonResponse({ user_groups: [] });
+    if (url === "/admin/usage/budgets") return jsonResponse({ keys: [] });
     if (url === "/admin/settings") return jsonResponse({ platform_currency: "CNY", quota_unit: "token" });
     if (url === "/admin/provider-models") return jsonResponse({ models: [] });
     if (url === "/admin/service-models") return jsonResponse({ service_models: [] });
@@ -302,6 +325,56 @@ describe("request logs feature gate", () => {
 
     expect(await screen.findByRole("heading", { name: "Keys" })).toBeTruthy();
   });
+
+  it("renders the key summary page for an admin identity", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock, router } = await renderAt("/keys/7", { ok: true, requestLogs: false }, "admin");
+
+    expect(await screen.findByRole("heading", { name: "router-key" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/keys/7");
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/admin/keys/7")).toBe(true);
+  });
+
+  it("lets a group_admin open the key summary with only identity requests", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { fetchMock, router } = await renderAt(
+      "/keys/7",
+      { ok: true, requestLogs: false },
+      "group_admin",
+    );
+
+    expect(await screen.findByRole("heading", { name: "router-key" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/keys/7");
+    expect(screen.getByText("Quota and usage details are visible to admins only.")).toBeTruthy();
+    const paths = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(paths).toContain("/admin/keys/7");
+    expect(paths).toContain("/admin/users");
+    expect(paths).toContain("/admin/projects");
+    expect(paths).toContain("/admin/user-groups");
+    expect(
+      paths.filter(
+        (path) =>
+          path === "/admin/settings" ||
+          path.startsWith("/admin/usage/") ||
+          path.startsWith("/api/user/quota"),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each(["user", "project_admin"] as const)(
+    "redirects a %s away from the key summary to the personal dashboard",
+    async (role) => {
+      setLang("en");
+      setToken("user-token");
+      const { fetchMock, router } = await renderAt("/keys/7", { ok: true, requestLogs: false }, role);
+
+      expect(await screen.findByRole("heading", { name: "My dashboard" })).toBeTruthy();
+      expect(router.state.location.pathname).toBe("/my");
+      expect(fetchMock.mock.calls.some(([url]) => String(url) === "/admin/keys/7")).toBe(false);
+    },
+  );
 
   it("sends personal users from the dashboard root to /my with personal navigation", async () => {
     setLang("en");

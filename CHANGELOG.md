@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Key summary page.** Clicking a key name in the console key list opens the read-only
+  summary at `/ui/keys/:keyId`: identity details and key-level rate limits, a two-layer quota
+  view (key rules as the main layer, owner quota as a companion) and interval usage by
+  model/date. Quota and usage areas are visible to admins only; group admins see just the
+  identity area.
+
 ## [0.4.0] - 2026-12-27
 
 ### ⚠️ Breaking
