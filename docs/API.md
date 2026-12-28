@@ -799,6 +799,7 @@ A model's `compat_options` (see §3.1 `POST /admin/provider-models`) adapts `/v1
 | `fallback` | string | `off` (default) or `on`. When `on`, a request that still fails after `max_retries` is retried against the next candidate in the **same downstream service model's candidate set** (ordered by `(priority, upstream_id)`, excluding the one already tried), the candidate set being the downstream service model's enabled target edges. Only happens **before the first byte is written**; `4xx` never falls back; a target whose `context_window` cannot hold the same history is skipped. The upstream actually used is in the `X-AIGate-Fallback-Model` response header, and `X-AIGate-Routed-Model` is updated to it. |
 | `breaker_threshold` | integer | Open a per-model circuit breaker after this many consecutive availability failures **within a 60 s window** (0–100, `0` = disabled). While open, the model is skipped entirely — including as a fallback target. The counter is cleared by a success, by a failure more than 60 s after the previous one, and by the cooldown elapsing (so a model that fails twice a day is never tripped, and an upstream that stays down still gets a probe after its cooldown). |
 | `breaker_cooldown_seconds` | integer | How long the breaker stays open (0–3600, default 30 when `breaker_threshold` is set). Requires `breaker_threshold`. |
+| `drop_tool_fields` | object | `openai-responses` models: before passthrough, delete fields from tool definitions by tool `type` (tools nested in a `namespace` are included). Keys are tool types, values are field-name arrays (1–32 each, at most 32 types; `type` cannot be dropped). Clients often add newer protocol fields to hosted tools, and upstreams that validate the tool schema strictly reject the whole request with `unknown field` — e.g. HaiHub DeepSeek and Codex's `web_search.search_content_types`: `{"web_search":["search_content_types"]}`. |
 
 The `messages` route keeps what the chat translation loses: `instructions` and leading `system` / `developer` messages become `system`; thinking blocks are returned as `reasoning` items whose `encrypted_content` (prefix `aigate-anthropic-thinking-v1:`) replays the signed block on the next turn; `custom` tools (e.g. Codex `apply_patch`) are projected to a single `input` string parameter and returned as `custom_tool_call`; `namespace` tools are flattened; hosted tools are dropped; images inside tool results move to their own user message. Inline (base64) images bound for an Anthropic upstream are normalized first: WebP is re-encoded as PNG (Anthropic intermittently rejects some WebP files — large, lossless or ICC-tagged — with `400 Could not process image`, and an image left in history then fails every later turn), and images over 8000 px or 5 MB are scaled down. Images that cannot be decoded, and GIFs, are forwarded unchanged. History is repaired before conversion (non-object arguments, duplicate `call_id`s and unpaired calls/results). If the upstream rejects a replayed thinking signature with `400`, the request is retried once without history thinking. A context-length `400` on a streaming request ends as `response.failed` with `code: context_length_exceeded`, so Codex compacts the history and retries. On every route, reasoning items produced by the `messages` route are dropped before an `openai-responses` passthrough.
 
@@ -2702,7 +2703,8 @@ the rest; the five token fields and `cost_platform_nanos` are sums over the turn
 earliest call with `api_key_id != 0`, falling back to the earliest call when all are 0.
 
 `source` values: `header` (explicit `X-Conversation-Request-ID` request header; `turn_id` is the raw
-header value), `inferred` (no turn header; inferred from the dsh session and the latest user ask),
+header value), `inferred` (no turn header; Codex groups by client `turn_id` with a session + latest-ask
+fallback, while dsh, omp, Claude Code CLI and pi infer from the session and the latest user ask),
 `single` (single-call turn; legacy rows with an empty `turn_key` also map here even though their
 stored `source` is empty). Legacy rows use `key` `r:<usage row id>` and an empty `turn_id`.
 `currency` comes from `settings.platform_currency`; turn and call amounts use that currency.
@@ -2712,6 +2714,45 @@ DSH requests resolve the session from `X-Conversation-ID` /
 and notice messages and groups by the session's latest turn opener (a human ask, or a DSH notice /
 agent message after the model's final reply); DSH auxiliary requests such as session titles,
 summary repairs and compaction summaries are treated as `single`.
+
+omp requests (the `User-Agent` product token is `omp`) resolve the session from
+`x-litellm-session-id`, then `x-session-id` / `session-id` / `session_id` /
+`x-client-request-id` / `x-claude-code-session-id` / `x-opencode-session`, then the request body
+`prompt_cache_key` (`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence).
+Inference ignores omp's in-band tool outputs, tool-call failure feedback and injected or auxiliary
+messages rendered in the `user` role (`<system-injection>`, `<title-request>`, `<recap>`,
+`<composer-prediction>`, and `<system-notice>` except a user interruption), and groups by the
+latest human ask; a request with only injected or auxiliary messages is treated as `single`.
+
+pi requests (the `User-Agent` product token is `pi`) resolve the session from `x-session-id`,
+`session-id` / `session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`,
+then the request body `prompt_cache_key` (`X-Conversation-ID` /
+`x-deepseek-harness-session-id` still take precedence). Inference ignores injected `user` context
+messages such as `<hindsight_*>` pages, extracts the actual user ask after the `[End of prior
+conversation context. ...]` marker of a carried-over conversation message, and groups by the latest
+human ask. Next-instruction prediction and context-summarization auxiliary requests are treated as
+`single`.
+
+Claude Code CLI requests (the `User-Agent` product token is `claude-cli`) resolve the session from
+`x-claude-code-session-id`, then the request body `metadata.user_id` JSON-string `session_id`
+(also accepting an object or a direct `metadata.session_id`), then `prompt_cache_key`
+(`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence). Inference ignores
+Claude Code's local slash commands and their outputs, `Tool loaded.`, transcript wrappers and
+injected `user` messages, and groups by the latest human ask. Auxiliary title-generation,
+security-monitor and conversation-summarization requests are treated as `single`.
+
+Codex requests (a `codex` `User-Agent` product token such as `codex_cli_rs` / `codex_exec` /
+`Codex Desktop`, or an `originator: codex*` / `x-codex-turn-metadata` header) group by client
+`turn_id` under `thread_id` (falling back to `session_id`) when `turn_id` is present: calls sharing a
+`turn_id` (tool loops, model switches, and Responses `previous_response_id` / `conversation`
+continuations) belong to one turn, while subagent turns stay separate by their own `turn_id`.
+`turn_id` is read from request-body `client_metadata["x-codex-turn-metadata"]` (authoritative),
+then HTTP `x-codex-turn-metadata`, then flat `client_metadata.turn_id`. `session-id`, `thread-id`,
+`x-client-request-id` (equal to `thread_id` in Codex) and body `prompt_cache_key` supply session
+identity. Without `turn_id`, Codex falls back to session + latest human ask, ignoring Codex-injected
+`user` wrappers such as `# AGENTS.md instructions`, `<environment_context>` and `<turn_aborted>`.
+Requests with `request_kind` of `prewarm` / `compaction` / `memory` and `thread_title` /
+`memory_consolidation` auxiliary requests are treated as `single`.
 
 Each call additionally carries `endpoint` (the matched data-plane endpoint, empty when unclassified
 or for internal calls) and `request_id` (the corresponding request-log row ID /

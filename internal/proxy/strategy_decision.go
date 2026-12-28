@@ -108,7 +108,7 @@ func (decisionStrategy) Describe() StrategyDescriptor {
 		Description: "Asks a decision model which tier can handle the request, then uses the cheapest candidate in that tier's pool.",
 		Fields: []StrategyConfigField{
 			{Key: "decision_model_id", Type: "model", Title: "Decision model",
-				Description: "An enabled ai_model row whose protocol family includes a decision protocol (an up row), or an enabled service model (a down row) resolved at runtime through its own routing strategy to a decision-protocol up row.",
+				Description: "An enabled ai_model row whose protocol family includes a decision protocol (an up row), or an enabled service model whose mode is decisions (a down row) resolved at runtime through its own routing strategy to a decision-protocol up row.",
 				Required:    true,
 				ModelMode:   "decisions"},
 			{Key: "tiers", Type: "json", Title: "Tiers",

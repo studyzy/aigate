@@ -56,6 +56,7 @@ function isChatProtocol(protocol: string): boolean {
 const NON_CHAT_PROTOCOLS = [
   "gemini-generate-content",
   "openai-decisions",
+  "systemone",
   "openai-embeddings",
   "openai-images",
   "cohere-rerank",
@@ -691,8 +692,6 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
                   {protocol}
                 </option>
               ))}
-              {/* 存量 systemone 模型保留当前值可选/展示，但新建时不再暴露第二种决策协议。 */}
-              {otherProtocol === "systemone" ? <option value="systemone">systemone</option> : null}
             </Select>
           </Field>
 

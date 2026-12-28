@@ -747,6 +747,7 @@ response.output_item.added
 | `fallback` | string | `off`（默认）或 `on`。为 `on` 时，重试用尽仍失败的请求会在**同一下游服务模型的候选集内**按 `(priority, upstream_id)` 切到下一个候选（排除已试过的），候选集即该下游服务模型的启用关联边。只在**首字节写出之前**生效；`4xx` 永不换模型；`context_window` 放不下同一份历史的目标会被跳过。实际使用的上游经 `X-AIGate-Fallback-Model` 响应头告知，`X-AIGate-Routed-Model` 同步更新为它。 |
 | `breaker_threshold` | integer | **60 秒窗口内**连续多少次可用性失败后打开该模型的熔断（0–100，`0` 表示不熔断）。熔断打开期间该模型完全不参与转发（含 fallback 候选）。一次成功、距上次失败超过 60 秒的失败、以及冷却期结束都会清零计数（因此每天失败两次的模型不会被熔断，持续挂掉的上游在冷却后仍能得到探测）。 |
 | `breaker_cooldown_seconds` | integer | 熔断打开后的冷却时长（0–3600；配置了 `breaker_threshold` 时默认 30）。必须与 `breaker_threshold` 同时配置。 |
+| `drop_tool_fields` | object | `openai-responses` 模型：直通前按工具 `type` 删除工具定义上的字段（`namespace` 内的子工具同样处理），键为工具类型，值为字段名数组（各 1–32 项，最多 32 种类型，不得删除 `type`）。客户端常给托管工具带上新版协议字段，按旧 schema 严格校验的上游会以 `unknown field` 拒绝整次请求，例如 HaiHub DeepSeek 对 Codex 的 `web_search.search_content_types`：`{"web_search":["search_content_types"]}`。 |
 
 `messages` 路线保留了 chat 转换会丢失的信息：`instructions` 与开头的 `system` / `developer` 消息合并为 `system`；思考块以 `reasoning` 项返回，其 `encrypted_content`（前缀 `aigate-anthropic-thinking-v1:`）在下一轮回放带签名的原始块；`custom` 工具（如 Codex 的 `apply_patch`）投影为只有一个 `input` 字符串参数的函数，并以 `custom_tool_call` 返回；`namespace` 工具被展平；托管工具被丢弃；工具结果中的图片挪到独立的 user 消息。转换前会修复历史（非对象参数、重复 `call_id`、未配对的调用/结果）。上游以 `400` 拒绝回放的思考签名时，去掉历史思考块重试一次。流式请求遇到上下文超限的 `400` 时以 `response.failed`（`code: context_length_exceeded`）结束，Codex 据此压缩历史后重试。任何路线下，`messages` 路线产生的推理项在 `openai-responses` 直通前都会被丢弃。发往 Anthropic 上游的内联（base64）图片会先做规整：WebP 重新编码为 PNG（Anthropic 对部分大尺寸、无损或带 ICC 的 WebP 会不稳定地返回 `400 Could not process image`，图片留在历史里后会让之后每一轮都失败），超过 8000 像素或 5 MB 的图片等比缩小。无法解码的图片和 GIF 原样转发。
 
@@ -2552,7 +2553,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 取最早一条 `api_key_id != 0` 的调用，全部为 0 时回到最早调用。
 
 `source` 取值：`header`（请求头 `X-Conversation-Request-ID` 显式指定，`turn_id` 为该头原始值）、
-`inferred`（无轮次请求头，由 dsh 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
+`inferred`（无轮次请求头，Codex 按客户端 `turn_id` 或回退会话与最新用户提问推断，或由 dsh、omp、Claude Code CLI、pi 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
 为空的历史行，接口把空的存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、
 `turn_id` 为空串。`currency` 取 `settings.platform_currency`，轮与调用金额均以该币种计。
 DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-id`，其次
@@ -2560,6 +2561,40 @@ DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-i
 `prompt_cache_key`；推断时忽略 DSH 注入的上下文与通知消息，以会话内最新开轮消息（真人提问，
 或模型最终回复之后的 DSH 通知 / 代理消息）分组；DSH 的会话标题、摘要修复、压缩摘要等辅助请求
 按 `single` 处理。
+
+omp 请求（`User-Agent` 产品 token 为 `omp`）的会话标识取 `x-litellm-session-id`，其次
+`x-session-id` / `session-id` / `session_id` / `x-client-request-id` /
+`x-claude-code-session-id` / `x-opencode-session`，最后请求体 `prompt_cache_key`
+（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 omp 渲染在
+`user` 消息中的内联工具输出、工具调用失败反馈、`<system-injection>` / `<title-request>` /
+`<recap>` / `<composer-prediction>` 等注入消息以及非用户插话的 `<system-notice>`，以最新
+真人提问（用户工作期间插话算真人提问）分组；只有注入/辅助消息的请求按 `single` 处理。
+
+pi 请求（`User-Agent` 产品 token 为 `pi`）的会话标识取 `x-session-id`，其次 `session-id` /
+`session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`，最后请求体
+`prompt_cache_key`（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略
+注入在 `user` 消息中的 `<hindsight_*>` 等上下文消息，承接上一 Agent 的上下文消息只取
+`[End of prior conversation context. ...]` 标记之后的真实提问，以最新真人提问分组；下一条指令
+预测与上下文摘要等辅助请求按 `single` 处理。
+
+Claude Code CLI 请求（`User-Agent` 产品 token 为 `claude-cli`）的会话标识取
+`x-claude-code-session-id`，其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`（也接受
+对象形态或 `metadata.session_id` 直接值），最后 `prompt_cache_key`
+（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 Claude Code 的本地
+斜杠命令及其输出、`Tool loaded.`、transcript 包装与注入的 `user` 消息，以最新真人提问分组；
+会话标题生成、安全监控与对话摘要等辅助请求按 `single` 处理。
+
+Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `codex_exec` / `Codex Desktop`，
+或带 `originator: codex*` / `x-codex-turn-metadata`）：有 `turn_id` 时按 `thread_id`（缺省回退
+`session_id`）+ `turn_id` 精确分组（不受 Responses `previous_response_id` / `conversation`
+续接的单条限制，同一 `turn_id` 下的工具循环与多模型调用归为一轮；子代理轮次按各自的 `turn_id`
+独立成轮）。`turn_id` 依次取请求体 `client_metadata["x-codex-turn-metadata"]`（权威）、HTTP 头
+`x-codex-turn-metadata`、扁平 `client_metadata.turn_id`。请求头 `session-id`、`thread-id`、
+`x-client-request-id`（Codex 中其值等于 `thread_id`）与请求体 `prompt_cache_key` 用于补充会话标识。
+无 `turn_id` 时回退为「会话 + 最新真人提问」推断，忽略 `# AGENTS.md instructions`、
+`<environment_context>`、`<turn_aborted>` 等 Codex 注入的 `user` 上下文包装；`request_kind` 为
+`prewarm` / `compaction` / `memory` 的请求以及 `thread_title` / `memory_consolidation`
+来源的辅助请求按 `single` 处理。
 
 每条调用另带 `endpoint`（命中的数据面端点，无法归类或内部调用时为空串）与 `request_id`
 （对应请求日志行 ID / `X-AIGate-Request-Id`，可用于在 `/admin/request-logs` 中定位该次调用；

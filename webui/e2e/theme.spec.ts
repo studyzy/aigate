@@ -62,3 +62,22 @@ test("keyboard focus shows a visible ring on inputs", async ({ page }) => {
   const visible = (outline.style !== "none" && parseFloat(outline.width) > 0) || outline.shadow !== "none";
   expect(visible).toBe(true);
 });
+
+test("dark selected tab count keeps text contrast", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await login(page);
+  await page.goto("/ui/service-models");
+  const count = page.getByRole("tab").first().locator("span").first();
+  await expect(count).toBeVisible();
+  const colors = await count.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { fg: cs.color, bg: getComputedStyle(el.closest("button")!).backgroundColor };
+  });
+  const [bg, fg] = [colors.bg, colors.fg].map((c) => c.match(/\d+/g)!.slice(0, 3).map(Number));
+  const lum = (c: number[]) => {
+    const f = (v: number) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const ratio = (Math.max(lum(bg), lum(fg)) + 0.05) / (Math.min(lum(bg), lum(fg)) + 0.05);
+  expect(ratio).toBeGreaterThanOrEqual(4.5);
+});

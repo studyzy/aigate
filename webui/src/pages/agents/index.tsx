@@ -38,7 +38,7 @@ export function AgentsPage() {
       key: "name",
       header: t("agent.name"),
       render: (a) => (
-        <Link to={"/agents/" + a.id} className="font-medium hover:underline">
+        <Link to={"/agents/" + a.id} className="font-medium text-blue-600 hover:underline dark:text-blue-300">
           {a.name}
         </Link>
       ),

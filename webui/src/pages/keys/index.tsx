@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import type {
   AgentResponse,
@@ -61,7 +62,15 @@ export function KeysPage() {
   (groups.data?.user_groups ?? []).forEach((g) => groupName.set(g.id, g.name));
 
   const columns: Column<ApiKey>[] = [
-    { key: "name", header: t("key.name"), render: (k) => <span className="font-medium">{k.name}</span> },
+    {
+      key: "name",
+      header: t("key.name"),
+      render: (k) => (
+        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/keys/" + k.id}>
+          {k.name}
+        </Link>
+      ),
+    },
     { key: "prefix", header: t("key.prefix"), render: (k) => <span className="font-mono text-xs">{k.proxy_token_prefix}…</span> },
     { key: "user", header: t("key.user"), render: (k) => userName.get(k.user_id) ?? "#" + k.user_id },
     { key: "group", header: t("key.group"), render: (k) => groupName.get(k.group_id) ?? "—" },

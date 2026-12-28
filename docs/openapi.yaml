@@ -8214,6 +8214,18 @@ components:
           minimum: 0
           maximum: 3600
           description: 熔断冷却时长（秒）；需与 breaker_threshold 同时配置
+        drop_tool_fields:
+          type: object
+          maxProperties: 32
+          additionalProperties:
+            type: array
+            minItems: 1
+            maxItems: 32
+            items:
+              type: string
+          description: |
+            openai-responses 直通前按工具 type 删除工具定义上的字段（含 namespace 内的子工具），
+            用于严格校验工具 schema 的上游，例如 `{"web_search":["search_content_types"]}`；不得删除 `type`
     ModelList:
       type: object
       properties:
@@ -11675,7 +11687,7 @@ components:
         source:
           type: string
           enum: [header, inferred, single]
-          description: 轮次来源；`inferred` 由会话（DSH 支持既有会话头、`session-id` / `x-client-request-id` 与请求体 `prompt_cache_key`）和最新开轮消息（DSH 忽略注入的上下文/通知消息）推断；历史行、无轮次信息的调用与 DSH 辅助请求映射为 `single`
+          description: 轮次来源；`inferred` 对 Codex 按客户端 `turn_id`（或回退会话与最新真人提问）分组，对 DSH / omp / Claude Code CLI / pi 由会话与最新开轮消息推断（忽略注入的上下文/通知消息）；历史行、无轮次信息的调用与辅助请求映射为 `single`
         turn_id:
           type: string
           description: 请求头 `X-Conversation-Request-ID` 的原始标识（仅 header 来源有值）
