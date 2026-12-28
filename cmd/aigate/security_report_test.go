@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"aigate/internal/config"
 	"aigate/internal/crypto"
@@ -45,12 +46,14 @@ func configureReportCrypto(t *testing.T, current, previous string) {
 	t.Cleanup(func() { _ = crypto.Configure("", "") })
 }
 
-// emptySecretCounts 返回 CountSecretRows 的固定三列（全零计数）。
+// emptySecretCounts 返回 CountSecretRows 的固定五列（全零计数）。
 func emptySecretCounts() []model.SecretColumnCounts {
 	return []model.SecretColumnCounts{
 		{Table: "credentials", Column: "secrets_json"},
 		{Table: "webhooks", Column: "secret"},
 		{Table: "settings", Column: "smtp_password"},
+		{Table: "assistant_config", Column: "internal_key_enc"},
+		{Table: "assistant_approvals", Column: "arguments_enc"},
 	}
 }
 
@@ -104,7 +107,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		findings := buildSecurityFindings(cfg, bootstrapExisting, emptySecretCounts(), nil)
 		assertFindingChecks(t, findings, []string{
 			"mode", "encryption", "ssrf", "admin_bootstrap",
-			"secret_rows", "secret_rows", "secret_rows", "risky_flags",
+			"secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "risky_flags",
 		})
 
 		if findings[0].Warn {
@@ -176,7 +179,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 			}
 		}
 
-		risky := findings[7]
+		risky := findings[9]
 		if risky.Warn {
 			t.Error("risky_flags must not warn with default flags")
 		}
@@ -199,7 +202,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		findings := buildSecurityFindings(cfg, bootstrapGenerated, counts, nil)
 		assertFindingChecks(t, findings, []string{
 			"mode", "encryption", "ssrf", "admin_bootstrap",
-			"secret_rows", "secret_rows", "secret_rows", "risky_flags",
+			"secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "risky_flags",
 		})
 
 		enc := findings[1]
@@ -235,10 +238,10 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 				t.Errorf("secret_rows[%d].action must be absent when no plaintext rows exist", i)
 			}
 		}
-		if !findings[7].Warn {
+		if !findings[9].Warn {
 			t.Error("risky_flags must warn when /metrics is public")
 		}
-		if got := findingAttrMap(t, findings[7])["metrics_public"]; got != true {
+		if got := findingAttrMap(t, findings[9])["metrics_public"]; got != true {
 			t.Errorf("risky_flags.metrics_public = %v, want true", got)
 		}
 	})
@@ -253,13 +256,15 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		if !findings[4].Warn {
 			t.Error("secret_rows must warn on plaintext rows")
 		}
-		if findings[5].Warn || findings[6].Warn {
-			t.Error("secret_rows must only warn for the column holding plaintext rows")
+		for i := 1; i < len(counts); i++ {
+			if findings[4+i].Warn {
+				t.Errorf("secret_rows[%d] must not warn without plaintext rows", i)
+			}
 		}
 		if got := findingAttrMap(t, findings[4])["action"]; got != "run -migrate-encrypt" {
 			t.Errorf("secret_rows[0].action = %v, want run -migrate-encrypt", got)
 		}
-		for i := 1; i < 3; i++ {
+		for i := 1; i < len(counts); i++ {
 			if _, ok := findingAttrMap(t, findings[4+i])["action"]; ok {
 				t.Errorf("secret_rows[%d].action must be absent without plaintext rows", i)
 			}
@@ -273,9 +278,10 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		findings := buildSecurityFindings(
 			&config.Config{AllowPrivateUpstreamsSource: config.AllowPrivateSourceDefault},
 			bootstrapExisting, counts, nil)
-		if findings[4].Warn || !findings[5].Warn || findings[6].Warn {
-			t.Errorf("secret_rows warns = [%t %t %t], want only webhooks",
-				findings[4].Warn, findings[5].Warn, findings[6].Warn)
+		for i := 0; i < len(counts); i++ {
+			if want := i == 1; findings[4+i].Warn != want {
+				t.Errorf("secret_rows[%d].Warn = %t, want %t (only webhooks)", i, findings[4+i].Warn, want)
+			}
 		}
 	})
 
@@ -286,9 +292,10 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		findings := buildSecurityFindings(
 			&config.Config{AllowPrivateUpstreamsSource: config.AllowPrivateSourceDefault},
 			bootstrapExisting, counts, nil)
-		if findings[4].Warn || findings[5].Warn || !findings[6].Warn {
-			t.Errorf("secret_rows warns = [%t %t %t], want only settings",
-				findings[4].Warn, findings[5].Warn, findings[6].Warn)
+		for i := 0; i < len(counts); i++ {
+			if want := i == 2; findings[4+i].Warn != want {
+				t.Errorf("secret_rows[%d].Warn = %t, want %t (only settings)", i, findings[4+i].Warn, want)
+			}
 		}
 	})
 
@@ -359,7 +366,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		if got := findingAttrMap(t, findings[3])["outcome"]; got != string(bootstrapConfigured) {
 			t.Errorf("admin_bootstrap.outcome = %v, want %q", got, bootstrapConfigured)
 		}
-		if !findings[7].Warn {
+		if !findings[9].Warn {
 			t.Error("risky_flags must warn when /metrics is public")
 		}
 	})
@@ -555,7 +562,7 @@ func TestBootstrapAdminOutcome(t *testing.T) {
 	})
 }
 
-// TestSecurityReportCountsFromStore 断言 CountSecretRows 正常返回三列计数，并驱动自检告警。
+// TestSecurityReportCountsFromStore 断言 CountSecretRows 正常返回五列计数，并驱动自检告警。
 func TestSecurityReportCountsFromStore(t *testing.T) {
 	configureReportCrypto(t, "", "")
 	store := newReportStore(t)
@@ -566,6 +573,22 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create credential: %v", err)
 	}
+	if err := store.UnscopedDB().Create(&model.AssistantConfig{
+		ID:                     1,
+		RiskThreshold:          80,
+		ApprovalTimeoutSeconds: 600,
+		InternalKeyEnc:         "plain-internal-key",
+	}).Error; err != nil {
+		t.Fatalf("create assistant config: %v", err)
+	}
+	if err := store.UnscopedDB().Create(&model.AssistantApproval{
+		ID:           "report-approval",
+		Status:       "pending",
+		ArgumentsEnc: `{"request":{"method":"GET","path":"/admin/keys"}}`,
+		ExpiresAt:    time.Now().Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatalf("create assistant approval: %v", err)
+	}
 	counts, err := model.CountSecretRows(ctx, store)
 	if err != nil {
 		t.Fatalf("CountSecretRows: %v", err)
@@ -574,6 +597,8 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 		{"credentials", "secrets_json"},
 		{"webhooks", "secret"},
 		{"settings", "smtp_password"},
+		{"assistant_config", "internal_key_enc"},
+		{"assistant_approvals", "arguments_enc"},
 	}
 	if len(counts) != len(want) {
 		t.Fatalf("counts len = %d, want %d", len(counts), len(want))
@@ -587,13 +612,25 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 	if counts[0].Plaintext != 1 {
 		t.Errorf("credentials plaintext = %d, want 1", counts[0].Plaintext)
 	}
+	if counts[3].Plaintext != 1 {
+		t.Errorf("assistant_config plaintext = %d, want 1", counts[3].Plaintext)
+	}
+	if counts[4].Plaintext != 1 {
+		t.Errorf("assistant_approvals plaintext = %d, want 1", counts[4].Plaintext)
+	}
 	findings := buildSecurityFindings(
 		&config.Config{AllowPrivateUpstreamsSource: config.AllowPrivateSourceDefault},
 		bootstrapExisting, counts, err)
-	if len(findings) < 8 {
-		t.Fatalf("findings len = %d, want 8", len(findings))
+	if len(findings) < 10 {
+		t.Fatalf("findings len = %d, want 10", len(findings))
 	}
 	if !findings[4].Warn {
 		t.Error("credentials secret_rows must warn on a plaintext row")
+	}
+	if !findings[7].Warn {
+		t.Error("assistant_config secret_rows must warn on a plaintext row")
+	}
+	if !findings[8].Warn {
+		t.Error("assistant_approvals secret_rows must warn on a plaintext row")
 	}
 }

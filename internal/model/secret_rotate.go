@@ -157,7 +157,8 @@ func updateSecretIfUnchanged(
 	return res.RowsAffected > 0, nil
 }
 
-// CountSecretRows 按固定顺序（credentials、webhooks、settings）统计三列非空密文的分类计数。
+// CountSecretRows 按固定顺序（credentials、webhooks、settings、assistant_config、
+// assistant_approvals）统计五列非空密文的分类计数；assistant_config 为单行配置表。
 // 空值忽略；非密文计入 Plaintext；enc:v1 计入 LegacyV1；启用加密且 key-id 等于当前主密钥的
 // v2 计入 CurrentKey；其余（旧密钥 v2、未知 key-id、畸形 v2 与禁用加密时的全部 v2）计入 UnknownKey。
 func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, error) {
@@ -165,6 +166,8 @@ func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, e
 		{Table: "credentials", Column: "secrets_json"},
 		{Table: "webhooks", Column: "secret"},
 		{Table: "settings", Column: "smtp_password"},
+		{Table: "assistant_config", Column: "internal_key_enc"},
+		{Table: "assistant_approvals", Column: "arguments_enc"},
 	}
 	if err := countSecretColumn(ctx, store, "credentials", "secrets_json",
 		func(t *Credential) string { return t.SecretsJSON }, &counts[0]); err != nil {
@@ -176,6 +179,14 @@ func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, e
 	}
 	if err := countSecretColumn(ctx, store, "settings", "smtp_password",
 		func(t *Setting) string { return t.SMTPPassword }, &counts[2]); err != nil {
+		return counts, err
+	}
+	if err := countSecretColumn(ctx, store, "assistant_config", "internal_key_enc",
+		func(t *AssistantConfig) string { return t.InternalKeyEnc }, &counts[3]); err != nil {
+		return counts, err
+	}
+	if err := countSecretColumn(ctx, store, "assistant_approvals", "arguments_enc",
+		func(t *AssistantApproval) string { return t.ArgumentsEnc }, &counts[4]); err != nil {
 		return counts, err
 	}
 	return counts, nil
