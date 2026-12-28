@@ -241,6 +241,47 @@ func TestExternalRefOperationsAreSkipped(t *testing.T) {
 	}
 }
 
+// TestInternalPathRefProblemsAreSkipped 验证内部路径引用命中环/非 mapping 时进跳过清单而非静默丢弃。
+func TestInternalPathRefProblemsAreSkipped(t *testing.T) {
+	data := []byte(`
+openapi: 3.0.3
+info:
+  title: t
+components:
+  pathItems:
+    Cycle:
+      $ref: '#/components/pathItems/Cycle'
+paths:
+  /alias:
+    $ref: '#/paths/~1ok'
+  /cycle:
+    $ref: '#/components/pathItems/Cycle'
+  /scalar:
+    $ref: '#/info/title'
+  /ok:
+    get:
+      tags: [t]
+`)
+	spec, err := ParseOpenAPISpec(data, true)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	ids := make([]string, 0, len(spec.Operations))
+	for _, op := range spec.Operations {
+		ids = append(ids, op.ID)
+	}
+	if !reflect.DeepEqual(ids, []string{"get_alias", "get_ok"}) {
+		t.Errorf("有效操作 = %v, 期望 [get_alias get_ok]", ids)
+	}
+	want := []SkippedOperation{
+		{ID: "ref_cycle", Reason: skipReasonUnresolvedRef},
+		{ID: "ref_scalar", Reason: skipReasonUnresolvedRef},
+	}
+	if !reflect.DeepEqual(spec.Skipped, want) {
+		t.Errorf("跳过清单 = %+v, 期望 %+v", spec.Skipped, want)
+	}
+}
+
 // manyOpsSpec 生成 n 个只带 get 的操作，用于 2000 操作上限及边界测试。
 func manyOpsSpec(n int) []byte {
 	var b strings.Builder
@@ -269,6 +310,84 @@ func refChainSpec(n int) []byte {
 	b.WriteString(`},"paths":{"/x":{"post":{"requestBody":{"content":{"application/json":`)
 	b.WriteString(`{"schema":{"$ref":"#/components/schemas/S0"}}}}}}}}`)
 	return []byte(b.String())
+}
+
+// siblingRefsSpec 生成同一操作内 n 个同级内部 $ref 参数与 m 个同级内部 $ref body 属性。
+func siblingRefsSpec(paramCount, propCount int) []byte {
+	var b strings.Builder
+	b.WriteString(`{"openapi":"3.0.3","components":{"parameters":{`)
+	for i := 0; i < paramCount; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `"P%d":{"name":"p%d","in":"query","schema":{"type":"string"}}`, i, i)
+	}
+	b.WriteString(`},"schemas":{`)
+	for i := 0; i < propCount; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `"F%d":{"type":"string"}`, i)
+	}
+	b.WriteString(`}},"paths":{"/x":{"post":{"parameters":[`)
+	for i := 0; i < paramCount; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"$ref":"#/components/parameters/P%d"}`, i)
+	}
+	b.WriteString(`],"requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{`)
+	for i := 0; i < propCount; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `"f%d":{"$ref":"#/components/schemas/F%d"}`, i, i)
+	}
+	b.WriteString(`}}}}}}}}}`)
+	return []byte(b.String())
+}
+
+// TestRefHopLimitIsPerChain 证明跳数上限按引用链深度计，同一操作内的兄弟引用不累加。
+func TestRefHopLimitIsPerChain(t *testing.T) {
+	cases := []struct {
+		name              string
+		params, bodyProps int
+	}{
+		{name: "65 个 $ref 参数", params: maxRefHops + 1},
+		{name: "65 个 $ref body 属性", bodyProps: maxRefHops + 1},
+		{name: "参数与 body 属性合计 130 个 $ref", params: maxRefHops + 1, bodyProps: maxRefHops + 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := ParseOpenAPISpec(siblingRefsSpec(tc.params, tc.bodyProps), false)
+			if err != nil {
+				t.Fatalf("兄弟内部引用被误拒: %v", err)
+			}
+			if len(spec.Operations) != 1 || len(spec.Skipped) != 0 {
+				t.Fatalf("操作 = %+v, 跳过 = %+v", spec.Operations, spec.Skipped)
+			}
+			op := spec.Operations[0]
+			if len(op.Params) != tc.params {
+				t.Errorf("参数数 = %d, 期望 %d", len(op.Params), tc.params)
+			}
+			if tc.bodyProps == 0 {
+				if op.Body != nil && len(op.Body.Properties) != 0 {
+					t.Errorf("不应有 body 属性: %+v", op.Body)
+				}
+				return
+			}
+			if op.Body == nil || len(op.Body.Properties) != tc.bodyProps {
+				t.Errorf("body 属性 = %+v, 期望 %d 个", op.Body, tc.bodyProps)
+			}
+		})
+	}
+	// 链式语义的边界：根 schema 的 $ref 也占一跳，故 n 条组件链共 n+1 跳。
+	if _, err := ParseOpenAPISpec(refChainSpec(maxRefHops-1), false); err != nil {
+		t.Fatalf("恰好 %d 跳的链应合法: %v", maxRefHops, err)
+	}
+	if _, err := ParseOpenAPISpec(refChainSpec(maxRefHops), false); !errors.Is(err, errSpecLimit) {
+		t.Fatalf("%d 跳的链应命中上限哨兵, err = %v", maxRefHops+1, err)
+	}
 }
 
 func TestDecodeLimitsRejectExpansion(t *testing.T) {

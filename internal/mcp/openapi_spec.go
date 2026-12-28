@@ -49,10 +49,11 @@ const (
 
 // 不支持的操作只进入跳过清单，回固定英文原因，不回显 spec 内容。
 const (
-	skipReasonExternalRef = "external ref"
-	skipReasonMultipart   = "multipart/form-data"
-	skipReasonFormData    = "formData parameter"
-	skipReasonNonJSONBody = "non-json request body"
+	skipReasonExternalRef   = "external ref"
+	skipReasonMultipart     = "multipart/form-data"
+	skipReasonFormData      = "formData parameter"
+	skipReasonNonJSONBody   = "non-json request body"
+	skipReasonUnresolvedRef = "unresolved internal ref"
 )
 
 // errSpecLimit 是所有上限命中的共同哨兵，便于调用方用 errors.Is 判定并统一归类。
@@ -415,9 +416,11 @@ func (r *specRefs) follow(ref string, active map[string]bool) (any, error) {
 	if active[ref] {
 		return nil, nil // visited-set 环检测：命中即停止展开，不报错
 	}
-	if err := r.hop(); err != nil {
+	leave, err := r.hop()
+	if err != nil {
 		return nil, err
 	}
+	defer leave() // 链退出即归还深度，兄弟引用不累加
 	target, err := r.lookup(ref)
 	if err != nil {
 		return nil, err
@@ -427,12 +430,14 @@ func (r *specRefs) follow(ref string, active map[string]bool) (any, error) {
 	return r.deref(target, active)
 }
 
-func (r *specRefs) hop() error {
+// hop 进入一层 $ref 链，返回退出该层的释放函数；hops 表示当前引用链深度，而非累计次数。
+func (r *specRefs) hop() (func(), error) {
 	r.hops++
 	if r.hops > maxRefHops {
-		return fmt.Errorf("%w: $ref hops exceed limit", errSpecLimit)
+		r.hops--
+		return nil, fmt.Errorf("%w: $ref hops exceed limit", errSpecLimit)
 	}
-	return nil
+	return func() { r.hops-- }, nil
 }
 
 func (r *specRefs) lookup(ref string) (any, error) {
@@ -474,9 +479,11 @@ func (r *specRefs) walkSchema(v any, active map[string]bool, depth int, props, r
 		if active[ref] {
 			return nil // visited-set 环检测：递归 schema 到此为止
 		}
-		if err := r.hop(); err != nil {
+		leave, err := r.hop()
+		if err != nil {
 			return err
 		}
+		defer leave() // 只统计当前 schema 引用链深度
 		target, err := r.lookup(ref)
 		if err != nil {
 			return err
@@ -585,16 +592,19 @@ func ParseOpenAPISpec(data []byte, isYAML bool) (*OpenAPISpec, error) {
 			if err != nil {
 				return nil, err
 			}
-			if p.refs.external {
+			target := asMap(resolved)
+			if target == nil || p.refs.external {
+				// 环或非 mapping 的内部路径引用不得静默丢弃，写入跳过清单。
+				reason := skipReasonUnresolvedRef
+				if p.refs.external {
+					reason = skipReasonExternalRef
+				}
 				spec.Skipped = append(spec.Skipped, SkippedOperation{
-					ID: p.uniqueID("", "ref", path), Reason: skipReasonExternalRef,
+					ID: p.uniqueID("", "ref", path), Reason: reason,
 				})
 				continue
 			}
-			item = asMap(resolved)
-			if item == nil {
-				continue
-			}
+			item = target
 		}
 		pathParams := asSlice(item["parameters"])
 		for _, method := range operationMethods(item) {
@@ -607,7 +617,6 @@ func ParseOpenAPISpec(data []byte, isYAML bool) (*OpenAPISpec, error) {
 				return nil, err
 			}
 			if reason != "" {
-				op.Skipped = reason
 				spec.Skipped = append(spec.Skipped, SkippedOperation{ID: op.ID, Reason: reason})
 				continue
 			}
@@ -667,27 +676,14 @@ func (p *specParser) requestBody(raw map[string]any) (*OpenAPIBody, string, erro
 	content := asMap(asMap(resolved)["content"])
 	var schema any
 	for _, media := range sortedKeys(content) {
-		if !isJSONMedia(media) {
-			if strings.HasPrefix(media, "multipart/") || media == "application/x-www-form-urlencoded" {
-				return nil, skipReasonMultipart, nil
-			}
-			return nil, skipReasonNonJSONBody, nil
+		if reason := skipReasonForMedia(media); reason != "" {
+			return nil, reason, nil
 		}
 		if schema == nil {
 			schema = asMap(content[media])["schema"]
 		}
 	}
-	if schema == nil {
-		return nil, "", nil
-	}
-	props, required := make(map[string]bool), make(map[string]bool)
-	if err := p.refs.collectBody(schema, props, required); err != nil {
-		return nil, "", err
-	}
-	if p.refs.external {
-		return nil, skipReasonExternalRef, nil
-	}
-	return &OpenAPIBody{Required: sortedTrue(required), Properties: sortedTrue(props)}, "", nil
+	return p.bodyFromSchema(schema)
 }
 
 func (p *specParser) swaggerBody(raw map[string]any) (*OpenAPIBody, string, error) {
@@ -696,11 +692,8 @@ func (p *specParser) swaggerBody(raw map[string]any) (*OpenAPIBody, string, erro
 		consumes = stringSlice(p.root["consumes"])
 	}
 	for _, media := range consumes {
-		if !isJSONMedia(media) {
-			if strings.HasPrefix(media, "multipart/") || media == "application/x-www-form-urlencoded" {
-				return nil, skipReasonMultipart, nil
-			}
-			return nil, skipReasonNonJSONBody, nil
+		if reason := skipReasonForMedia(media); reason != "" {
+			return nil, reason, nil
 		}
 	}
 	var schema any
@@ -720,6 +713,11 @@ func (p *specParser) swaggerBody(raw map[string]any) (*OpenAPIBody, string, erro
 			schema = m["schema"]
 		}
 	}
+	return p.bodyFromSchema(schema)
+}
+
+// bodyFromSchema 展开顶层 schema，统一处理 3.x requestBody 与 2.0 in: body 的属性集合。
+func (p *specParser) bodyFromSchema(schema any) (*OpenAPIBody, string, error) {
 	if schema == nil {
 		return nil, "", nil
 	}
@@ -731,6 +729,18 @@ func (p *specParser) swaggerBody(raw map[string]any) (*OpenAPIBody, string, erro
 		return nil, skipReasonExternalRef, nil
 	}
 	return &OpenAPIBody{Required: sortedTrue(required), Properties: sortedTrue(props)}, "", nil
+}
+
+// skipReasonForMedia 把非 JSON 媒体固定映射成跳过原因；JSON 媒体返回空串。
+func skipReasonForMedia(media string) string {
+	media = strings.ToLower(strings.TrimSpace(strings.SplitN(media, ";", 2)[0]))
+	if isJSONMedia(media) {
+		return ""
+	}
+	if strings.HasPrefix(media, "multipart/") || media == "application/x-www-form-urlencoded" {
+		return skipReasonMultipart
+	}
+	return skipReasonNonJSONBody
 }
 
 func (p *specParser) parameters(raw map[string]any, pathParams []any) ([]OpenAPIParam, string, error) {
