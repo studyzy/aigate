@@ -336,6 +336,23 @@ func upstreamClientTimeout(stream bool) time.Duration {
 	return 5 * time.Minute
 }
 
+// upstreamStreamClient 返回流式请求共用的 SSRF 安全客户端：http.Client.Timeout
+// 覆盖响应体读取，故流式一律不设 client 级超时，总时长由请求 ctx 收口。
+func upstreamStreamClient() *http.Client {
+	return httpClientForTimeout(upstreamClientTimeout(true))
+}
+
+// doUpstreamStream 用流式客户端发送上游请求（调用方负责关闭响应体）。
+// 与 doUpstream 相同的重试与错误包装语义，只是 client 由调用方按路径给出，
+// 便于断言每条流式路径都不设 client 级 Timeout。
+func doUpstreamStream(httpReq *http.Request, client *http.Client) (*http.Response, error) {
+	resp, err := sendWithRetry(httpReq, client.Do)
+	if err != nil {
+		return nil, richErrorf(err, "upstream request failed")
+	}
+	return resp, nil
+}
+
 // DoSSRFProtectedRequest sends an outbound HTTP request using the provider
 // package's existing URL, DNS, dial, and redirect SSRF protections.
 func DoSSRFProtectedRequest(req *http.Request, timeout time.Duration) (*http.Response, error) {

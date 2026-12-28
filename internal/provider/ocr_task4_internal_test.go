@@ -451,6 +451,66 @@ func TestOCR4_13_UpstreamRequestTimeoutPolicy(t *testing.T) {
 	}
 }
 
+// [4.13] 清单内每条流式入口使用的客户端都必须是 Timeout=0。
+func TestOCR4_13_StreamEntryClientsHaveNoTimeout(t *testing.T) {
+	clients := []struct {
+		name   string
+		client *http.Client
+	}{
+		{"Responses chat stream (responses.go ChatCompletionStream)", responsesStreamClient()},
+		{"OpenAnthropicMessagesStream (anthropic.go)", anthropicMessagesStreamClient()},
+		{"OpenAI/Anthropic chat stream (共享 client)", upstreamStreamClient()},
+	}
+	for _, c := range clients {
+		if c.client == nil {
+			t.Fatalf("%s: client = nil", c.name)
+		}
+		if c.client.Timeout != 0 {
+			t.Fatalf("%s: client.Timeout = %v, want 0（Client.Timeout 会截断 SSE 响应体）", c.name, c.client.Timeout)
+		}
+	}
+}
+
+// [4.13] 两条改动过的流式入口仍可经真实 HTTP 上游拿到完整流。
+func TestOCR4_13_StreamEntryPointsServeSSE(t *testing.T) {
+	withAllowPrivateUpstreams(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		switch r.URL.Path {
+		case "/v1/messages":
+			_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		case "/v1/responses":
+			_, _ = io.WriteString(w, "event: response.completed\ndata: "+
+				`{"type":"response.completed","response":{"id":"r1","status":"completed"}}`+"\n\n")
+		default:
+			t.Errorf("unexpected upstream path %q", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	resp, err := OpenAnthropicMessagesStream(context.Background(), "sk", srv.URL, []byte(`{}`), nil)
+	if err != nil {
+		t.Fatalf("OpenAnthropicMessagesStream: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "message_stop") {
+		t.Fatalf("messages 流 = %d/%s/%v", resp.StatusCode, body, err)
+	}
+
+	rec := httptest.NewRecorder()
+	p := &OpenAIResponsesProvider{}
+	result, status, err := p.ChatCompletionStream(context.Background(), "sk", srv.URL+"/v1", "gpt-5",
+		[]byte(`{"messages":[{"role":"user","content":"hi"}]}`), rec, rec, nil)
+	if err != nil || status != http.StatusOK || result == nil {
+		t.Fatalf("Responses 流 = %v/%d/%v", result, status, err)
+	}
+	if !strings.Contains(rec.Body.String(), "data: [DONE]") {
+		t.Fatalf("Responses 流缺少 [DONE]: %s", rec.Body.String())
+	}
+}
+
 // [4.14] 非对象请求体必须报错，不能让 req["model"] 赋值 panic。
 func TestOCR4_14_BuildOpenAIRequestRejectsNonObject(t *testing.T) {
 	for _, raw := range []string{`null`, `[]`, `"str"`, `123`, `true`, ``, `{`} {

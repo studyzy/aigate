@@ -36,8 +36,6 @@ import (
 const (
 	// responsesUpstreamTimeout 是非流式上游超时。
 	responsesUpstreamTimeout = 5 * time.Minute
-	// responsesStreamTimeout 是流式上游超时（与 anthropic 侧对齐）。
-	responsesStreamTimeout = 30 * time.Minute
 
 	// responsesSSE 单行上限：工具参数等大块 delta 会超过 bufio 默认 64 KiB。
 	responsesSSEMaxLineBytes = 1024 * 1024
@@ -109,7 +107,7 @@ func (p *OpenAIResponsesProvider) ChatCompletionStream(
 	if err != nil {
 		return nil, 0, err
 	}
-	resp, err := doUpstream(httpReq, responsesStreamTimeout)
+	resp, err := doUpstreamStream(httpReq, responsesStreamClient())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -130,6 +128,11 @@ func (p *OpenAIResponsesProvider) ChatCompletionStream(
 		return nil, 0, err
 	}
 	return &StreamResult{Usage: usage}, http.StatusOK, nil
+}
+
+// responsesStreamClient 是 Responses chat 流式路径使用的客户端（无 client 级超时）。
+func responsesStreamClient() *http.Client {
+	return upstreamStreamClient()
 }
 
 // CheckConnectivityWithChat 以最小 Responses 请求探测上游连通性与模型可用性。
