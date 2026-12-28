@@ -253,6 +253,7 @@ func ValidateMCPPrefix(prefix string) error { return validateMCPPrefix(prefix) }
 // ManifestMCPServer 是清单同步写入一台服务器的输入；字段级写入边界由
 // UpsertManifestMCPServer 执行：只有首次创建可写连接/凭据/授权相关字段。
 // RebindGrants 表示 spec 内容、位置或分组边界已变化，需要删除旧密钥授权行。
+// Audit 是本次变更的配置审计模板，与落库在同一事务写入，失败整体回滚。
 type ManifestMCPServer struct {
 	Name         string
 	SpecPath     string
@@ -261,6 +262,35 @@ type ManifestMCPServer struct {
 	CredentialID uint
 	Enabled      bool
 	RebindGrants bool
+	Audit        *AdminAuditLog
+}
+
+// manifestAuditFor 复制审计模板并补齐资源身份；模板为空表示本轮不写审计。
+func manifestAuditFor(template *AdminAuditLog, id uint, name string) *AdminAuditLog {
+	if template == nil {
+		return nil
+	}
+	log := *template
+	log.ID = 0
+	log.ResourceID = id
+	log.ResourceName = name
+	return &log
+}
+
+// createManifestSyncAudit 在清单同步事务内插入审计行；失败随事务回滚。
+func createManifestSyncAudit(tx *gorm.DB, log *AdminAuditLog) error {
+	if log == nil {
+		return nil
+	}
+	insert := *log
+	insert.ID = 0
+	if insert.CreatedAt.IsZero() {
+		insert.CreatedAt = time.Now().UTC()
+	}
+	if err := tx.Create(&insert).Error; err != nil {
+		return fmt.Errorf("create manifest sync audit: %w", err)
+	}
+	return nil
 }
 
 // UpsertManifestMCPServer 按 name 幂等收敛一条清单记录，返回是否首次创建。
@@ -276,6 +306,7 @@ func (s *Store) UpsertManifestMCPServer(ctx context.Context, row ManifestMCPServ
 			if existing.Source != mcpSourceManifest {
 				return ErrManifestNameConflict
 			}
+			audit := manifestAuditFor(row.Audit, existing.ID, existing.Name)
 			fields := map[string]any{}
 			if existing.SpecPath != row.SpecPath {
 				fields["spec_path"] = row.SpecPath
@@ -306,6 +337,10 @@ func (s *Store) UpsertManifestMCPServer(ctx context.Context, row ManifestMCPServ
 						return fmt.Errorf("clear manifest mcp server probe: %w", err)
 					}
 				}
+				// 审计与行变更同事务：审计写失败时行变更一并回滚，下一轮同步可重做。
+				if err := createManifestSyncAudit(tx, audit); err != nil {
+					return err
+				}
 			}
 			return nil
 		case errors.Is(err, gorm.ErrRecordNotFound):
@@ -322,6 +357,9 @@ func (s *Store) UpsertManifestMCPServer(ctx context.Context, row ManifestMCPServ
 			if err := tx.Create(srv).Error; err != nil {
 				return fmt.Errorf("create manifest mcp server: %w", err)
 			}
+			if err := createManifestSyncAudit(tx, manifestAuditFor(row.Audit, srv.ID, srv.Name)); err != nil {
+				return err
+			}
 			created = true
 			return nil
 		default:
@@ -331,22 +369,79 @@ func (s *Store) UpsertManifestMCPServer(ctx context.Context, row ManifestMCPServ
 	return created, err
 }
 
+// RevokeManifestServerGrants 在启动首次同步时删除全部 source=manifest 服务器对应的
+// 密钥授权行（不论该条目本轮是否成功或已消失），单事务关闭停机期间的 spec 变化窗口。
+func (s *Store) RevokeManifestServerGrants(ctx context.Context) (int64, error) {
+	count := int64(0)
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ids []uint
+		if err := tx.Model(&MCPServer{}).Where("source = ?", mcpSourceManifest).Pluck("id", &ids).Error; err != nil {
+			return fmt.Errorf("list manifest mcp server ids: %w", err)
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		res := tx.Where("mcp_server_id IN ?", ids).Delete(&APIKeyMCPServer{})
+		if res.Error != nil {
+			return fmt.Errorf("clear manifest key mcp server grants: %w", res.Error)
+		}
+		count = res.RowsAffected
+		return nil
+	})
+	return count, err
+}
+
 // DisableMissingManifestServers 只停用 source=manifest 且不在 names 中的启用行，
 // 不删除、不触碰 manual 行；返回实际停用行数。
 func (s *Store) DisableMissingManifestServers(ctx context.Context, names []string) (int64, error) {
-	q := s.db.WithContext(ctx).Model(&MCPServer{}).
-		Where("source = ? AND enabled = ?", mcpSourceManifest, true)
-	if len(names) > 0 {
-		q = q.Where("name NOT IN ?", names)
-	}
-	res := q.UpdateColumns(map[string]any{
-		"enabled":    false,
-		"updated_at": time.Now().UTC(),
+	return s.DisableMissingManifestServersWithAudit(ctx, names, nil)
+}
+
+// DisableMissingManifestServersWithAudit 与 DisableMissingManifestServers 相同，
+// 但把停用与逐行配置审计放进同一事务；只为实际停用的行写审计。
+func (s *Store) DisableMissingManifestServersWithAudit(ctx context.Context, names []string, audits []AdminAuditLog) (int64, error) {
+	count := int64(0)
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		base := func() *gorm.DB {
+			q := tx.Model(&MCPServer{}).Where("source = ? AND enabled = ?", mcpSourceManifest, true)
+			if len(names) > 0 {
+				q = q.Where("name NOT IN ?", names)
+			}
+			return q
+		}
+		var ids []uint
+		if err := base().Pluck("id", &ids).Error; err != nil {
+			return fmt.Errorf("list manifest servers to disable: %w", err)
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		res := base().UpdateColumns(map[string]any{
+			"enabled":    false,
+			"updated_at": time.Now().UTC(),
+		})
+		if res.Error != nil {
+			return fmt.Errorf("disable missing manifest servers: %w", res.Error)
+		}
+		count = res.RowsAffected
+		disabled := make(map[uint]bool, len(ids))
+		for _, id := range ids {
+			disabled[id] = true
+		}
+		for i := range audits {
+			if !disabled[audits[i].ResourceID] {
+				continue
+			}
+			if err := createManifestSyncAudit(tx, &audits[i]); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
-	if res.Error != nil {
-		return 0, fmt.Errorf("disable missing manifest servers: %w", res.Error)
+	if err != nil {
+		return 0, err
 	}
-	return res.RowsAffected, nil
+	return count, nil
 }
 
 // CreateMCPServer 创建服务器；Prefix 由 Alias（空则 Name）算出并落库。

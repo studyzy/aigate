@@ -515,3 +515,167 @@ func TestSyncSkipsBadSpec(t *testing.T) {
 		t.Error("失败条目不应建行，其余条目应继续")
 	}
 }
+
+// preseedManifestGrant 预置一条清单行与其密钥授权，模拟停机前存活的授权。
+func preseedManifestGrant(t *testing.T, store *model.Store, src mcp.ManifestSource, keyID uint) *model.MCPServer {
+	t.Helper()
+	if _, err := store.UpsertManifestMCPServer(context.Background(), model.ManifestMCPServer{
+		Name: src.Name, SpecPath: src.SpecPath, BaseURL: src.BaseURL,
+		AuthMode: src.AuthMode, Enabled: src.Enabled,
+	}); err != nil {
+		t.Fatalf("预置清单行失败: %v", err)
+	}
+	row := serverByName(t, store, src.Name)
+	if row == nil {
+		t.Fatal("预置清单行未找到")
+	}
+	if err := store.ReplaceKeyMCPServers(context.Background(), keyID,
+		[]model.APIKeyMCPServer{{MCPServerID: row.ID, AllowedTools: "[]"}}); err != nil {
+		t.Fatalf("预置授权行失败: %v", err)
+	}
+	return row
+}
+
+func assertNoGrants(t *testing.T, store *model.Store, keyID uint) {
+	t.Helper()
+	grants, err := store.ListKeyMCPServers(context.Background(), keyID)
+	if err != nil || len(grants) != 0 {
+		t.Errorf("旧授权行应已删除: %+v err=%v", grants, err)
+	}
+}
+
+func TestSyncStartupEmptyOrBadSourcesRevokesStaleGrants(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		sources func(specPath string) []mcp.ManifestSource
+	}{
+		{name: "empty_sources", sources: func(string) []mcp.ManifestSource { return nil }},
+		{name: "bad_spec_source", sources: func(specPath string) []mcp.ManifestSource {
+			return []mcp.ManifestSource{{Name: "svc_h", SpecPath: specPath,
+				BaseURL: "https://api.example.test", Enabled: true}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			content := fixtureSpec(t)
+			p := writeSpec(t, root, "svc.yaml", content)
+			bad := writeSpec(t, root, "bad.yaml", "not an openapi document")
+			src := mcp.ManifestSource{
+				Name: "svc_h", SpecPath: p, BaseURL: "https://api.example.test",
+				AuthMode: "none", Enabled: true,
+			}
+			store, _ := newTestStore(t)
+			row := preseedManifestGrant(t, store, src, 13)
+			gw := mcp.NewGateway(store)
+			gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+
+			first := tc.sources(bad)
+			if _, err := gw.SyncManifest(ctx, first, "system/startup"); err != nil {
+				t.Fatalf("空/坏来源不得阻断启动: %v", err)
+			}
+			// 启动期一次性 rebind 不得被空/失败同步消耗掉。
+			assertNoGrants(t, store, 13)
+			if _, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "admin"); err != nil {
+				t.Fatalf("成功 resync 失败: %v", err)
+			}
+			assertNoGrants(t, store, 13)
+			if snap := gw.SpecSnapshot(row.ID); snap == nil || snap.Hash != specHash(content) {
+				t.Errorf("成功 resync 未装入当前 spec 快照: %+v", snap)
+			}
+		})
+	}
+}
+
+func TestSyncBaseURLDriftDoesNotRepeatedlyRevoke(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	content := fixtureSpec(t)
+	p := writeSpec(t, root, "svc.yaml", content)
+	store, _ := newTestStore(t)
+	gw := mcp.NewGateway(store)
+	gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	base := mcp.ManifestSource{
+		Name: "svc_i", SpecPath: p, BaseURL: "https://api.example.test",
+		AuthMode: "none", Enabled: true,
+	}
+	if _, err := gw.SyncManifest(ctx, []mcp.ManifestSource{base}, "admin"); err != nil {
+		t.Fatalf("首次同步失败: %v", err)
+	}
+	row := serverByName(t, store, base.Name)
+	if row == nil {
+		t.Fatal("未建行")
+	}
+	if err := store.ReplaceKeyMCPServers(ctx, 17,
+		[]model.APIKeyMCPServer{{MCPServerID: row.ID, AllowedTools: "[]"}}); err != nil {
+		t.Fatalf("建授权行失败: %v", err)
+	}
+	// 清单声明的 base_url 与库内管理员自有值不同：字段边界不更新该列，
+	// 因此漂移本身不能每次 resync 都解绑授权。
+	drift := base
+	drift.BaseURL = "https://changed.example.test"
+	for round := 1; round <= 2; round++ {
+		if _, err := gw.SyncManifest(ctx, []mcp.ManifestSource{drift}, "admin"); err != nil {
+			t.Fatalf("第 %d 次漂移 resync 失败: %v", round, err)
+		}
+		grants, err := store.ListKeyMCPServers(ctx, 17)
+		if err != nil || len(grants) != 1 {
+			t.Errorf("第 %d 次漂移 resync 误删授权: %+v err=%v", round, grants, err)
+		}
+	}
+	// spec 内容变化仍按 hash 解绑，不受 base_url 漂移影响。
+	writeSpec(t, root, "svc.yaml", strings.Replace(content, "健康检查", "健康检查（改）", 1))
+	if _, err := gw.SyncManifest(ctx, []mcp.ManifestSource{drift}, "admin"); err != nil {
+		t.Fatalf("内容变化 resync 失败: %v", err)
+	}
+	assertNoGrants(t, store, 17)
+}
+
+func TestSyncAuditFailureIsSystemicAndRetriesNextRound(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	p := writeSpec(t, root, "svc.yaml", fixtureSpec(t))
+	src := mcp.ManifestSource{
+		Name: "svc_j", SpecPath: p, BaseURL: "https://api.example.test",
+		AuthMode: "none", Enabled: true,
+	}
+	store, dsn := newTestStore(t)
+	db := openReadDB(t, dsn)
+	gw := mcp.NewGateway(store)
+	gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+
+	// 让配置审计写入必然失败：落库与审计必须同时回滚。
+	if err := db.Exec("ALTER TABLE admin_audit_logs RENAME TO admin_audit_logs_hidden").Error; err != nil {
+		t.Fatalf("制造审计失败失败: %v", err)
+	}
+	res, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "admin")
+	if err == nil {
+		t.Fatal("审计写失败必须作为系统性 error 返回，不能折算成跳过")
+	}
+	if res.Created != 0 || res.Skipped != 0 || len(res.Errors) != 0 {
+		t.Errorf("失败时计数自相矛盾: %+v", res)
+	}
+	if serverByName(t, store, src.Name) != nil {
+		t.Error("审计失败时行必须随事务回滚")
+	}
+	if err := db.Exec("ALTER TABLE admin_audit_logs_hidden RENAME TO admin_audit_logs").Error; err != nil {
+		t.Fatalf("恢复审计表失败: %v", err)
+	}
+	again, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "admin")
+	if err != nil || again.Created != 1 || again.Skipped != 0 {
+		t.Fatalf("下一轮同步未补齐: %+v err=%v", again, err)
+	}
+	logs, _, err := store.ListAdminAuditLogs(ctx, model.AdminAuditLogFilter{})
+	if err != nil {
+		t.Fatalf("读审计失败: %v", err)
+	}
+	creates := 0
+	for _, log := range logs {
+		if log.Action == "create" && log.ResourceName == src.Name {
+			creates++
+		}
+	}
+	if creates != 1 {
+		t.Errorf("补齐后应恰有一条 create 审计, got %d, logs=%+v", creates, logs)
+	}
+}

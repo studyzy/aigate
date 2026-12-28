@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -121,7 +122,7 @@ func (s *SpecSource) ReadSpec(ctx context.Context, specPath string) ([]byte, boo
 		if err != nil {
 			return nil, false, err
 		}
-		data, err := readLocalSpec(resolved)
+		data, err := s.readLocalSpec(resolved)
 		if err != nil {
 			return nil, false, err
 		}
@@ -177,19 +178,44 @@ func escapesRoot(rel string) bool {
 	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel)
 }
 
-// readLocalSpec 打开 resolved 路径并按 io.LimitReader 施加 10 MiB 上限。
-func readLocalSpec(resolved string) ([]byte, error) {
-	f, err := os.Open(resolved)
+// readLocalSpec 打开 resolved 路径、复核 fd 的真实归属后按 io.LimitReader 施加 10 MiB 上限。
+// O_NOFOLLOW 禁止最后一段被符号链接替换；/proc/self/fd 复核关闭 Lstat→Open 的 TOCTOU 窗口。
+func (s *SpecSource) readLocalSpec(resolved string) ([]byte, error) {
+	f, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		slog.Warn("OpenAPI 本地规格打开失败", "reason", "open_failed")
 		return nil, errSpecSourceUnavailable
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, errSpecSourceInvalid
+	if err := verifyOpenedSpec(f, filepath.Clean(s.SpecRoot), resolved); err != nil {
+		return nil, err
 	}
 	return readBoundedSpec(f)
+}
+
+// verifyOpenedSpec 用已打开的 fd 复核最终对象仍是 root 内的同一个常规文件；
+// 任何符号链接替换、目录替换或归属漂移都会让 /proc/self/fd 指向别处，直接拒绝。
+func verifyOpenedSpec(f *os.File, root, resolved string) error {
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return errSpecSourceInvalid
+	}
+	link, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(f.Fd())))
+	if err != nil {
+		slog.Warn("OpenAPI 本地规格 fd 归属不可核验", "reason", "fd_verify_unavailable")
+		return errSpecSourceInvalid
+	}
+	final, err := filepath.EvalSymlinks(link)
+	if err != nil || final != resolved {
+		slog.Warn("OpenAPI 本地规格 fd 归属发生漂移", "reason", "fd_path_changed")
+		return errSpecSourceInvalid
+	}
+	rel, err := filepath.Rel(root, final)
+	if err != nil || escapesRoot(rel) {
+		slog.Warn("OpenAPI 本地规格 fd 越出 root", "reason", "fd_outside_root")
+		return errSpecSourceInvalid
+	}
+	return nil
 }
 
 // readURLSpec 用独立匿名 SSRF 安全 client 抓取文档：每次调用都过 URL 级校验，

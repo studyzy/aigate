@@ -108,12 +108,17 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 	if g == nil || g.store == nil {
 		return out, errors.New("mcp gateway store is unavailable")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if actor == "" {
 		actor = syncStartupActor
 	}
 	// 启动首次同步 fail-closed：停机期间 spec 内容可能已变化且无旧快照可比对，
-	// 因此对所有清单行删旧授权行；进程内后续 resync 仍按 spec hash 变化判定。
-	startupRebind := g.claimStartupSync(actor)
+	// 单事务删除所有 manifest 行的授权（覆盖跳过与消失条目）；标记只在成功时消耗。
+	if err := g.revokeStartupGrants(ctx, actor); err != nil {
+		return out, err
+	}
 	budgetCtx, cancel := context.WithTimeout(ctx, syncGlobalBudget)
 	defer cancel()
 
@@ -138,14 +143,10 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 
 	present := make(map[string]bool, len(sources))
 	seen := make(map[string]bool, len(sources))
+	var fatalErr error
 	for i := range sources {
 		item := sources[i]
 		present[item.Name] = true
-		if seen[item.Name] {
-			skipManifestSource(&out, item.Name, "duplicate_name")
-			continue
-		}
-		seen[item.Name] = true
 		p := prepared[i]
 		if p.err != nil {
 			skipManifestSource(&out, item.Name, p.reason)
@@ -153,38 +154,54 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 				"error_kind", syncErrorKind(p.err))
 			continue
 		}
+		// name 已由 prepareManifestSource 用 validateMCPPrefix 校验，重复条目才可安全结构化回显。
+		if seen[item.Name] {
+			skipManifestSource(&out, item.Name, "duplicate_name")
+			continue
+		}
+		seen[item.Name] = true
 		row := model.ManifestMCPServer{
 			Name: item.Name, SpecPath: item.SpecPath, BaseURL: item.BaseURL,
 			AuthMode: item.AuthMode, CredentialID: item.CredentialID, Enabled: item.Enabled,
 		}
-		if reason, err := g.syncManifestEntry(budgetCtx, row, p.spec, actor, startupRebind, &out); err != nil {
+		if reason, err := g.syncManifestEntry(budgetCtx, row, p.spec, actor, &out); err != nil {
+			if reason == "store" {
+				fatalErr = fmt.Errorf("sync manifest source %q: %w", item.Name, err)
+				break
+			}
 			skipManifestSource(&out, item.Name, reason)
 			slog.Warn("清单来源跳过", "name", item.Name, "reason", reason, "error_kind", reason)
 		}
 	}
 
-	if err := g.disableMissingManifest(budgetCtx, present, actor, &out); err != nil {
-		return out, fmt.Errorf("disable missing manifest servers: %w", err)
+	if fatalErr == nil {
+		if err := g.disableMissingManifest(budgetCtx, present, actor, &out); err != nil {
+			fatalErr = fmt.Errorf("disable missing manifest servers: %w", err)
+		}
 	}
-	if err := g.ReloadRegistry(budgetCtx); err != nil {
-		return out, fmt.Errorf("reload mcp registry after manifest sync: %w", err)
+	if err := g.ReloadRegistry(budgetCtx); err != nil && fatalErr == nil {
+		fatalErr = fmt.Errorf("reload mcp registry after manifest sync: %w", err)
 	}
 	g.InvalidateCatalog()
-	return out, nil
+	return out, fatalErr
 }
 
-// claimStartupSync 只在进程内第一次以启动 actor 同步时返回 true。
-func (g *Gateway) claimStartupSync(actor string) bool {
+// revokeStartupGrants 在进程内第一次以启动 actor 同步时，单事务删除所有
+// source=manifest 行的密钥授权；失败不消耗标记且不吞错。
+func (g *Gateway) revokeStartupGrants(ctx context.Context, actor string) error {
 	if actor != syncStartupActor {
-		return false
+		return nil
 	}
 	g.startupSyncMu.Lock()
 	defer g.startupSyncMu.Unlock()
 	if g.startupSyncDone {
-		return false
+		return nil
+	}
+	if _, err := g.store.RevokeManifestServerGrants(ctx); err != nil {
+		return fmt.Errorf("revoke stale manifest key grants: %w", err)
 	}
 	g.startupSyncDone = true
-	return true
+	return nil
 }
 
 // prepareManifestSource 校验清单 name、读取并解析 spec；只有固定英文错误外传，
@@ -210,22 +227,28 @@ func prepareManifestSource(ctx context.Context, source *SpecSource, item Manifes
 }
 
 // syncManifestEntry 落库一条来源并装入 spec 快照；返回失败原因供结构化报错。
-func (g *Gateway) syncManifestEntry(ctx context.Context, row model.ManifestMCPServer, spec *OpenAPISpec, actor string, startupRebind bool, out *SyncResult) (string, error) {
+func (g *Gateway) syncManifestEntry(ctx context.Context, row model.ManifestMCPServer, spec *OpenAPISpec, actor string, out *SyncResult) (string, error) {
 	existing, err := g.store.GetMCPServerByName(ctx, row.Name)
 	if err != nil && !model.IsNotFound(err) {
 		return "store", fmt.Errorf("read manifest mcp server: %w", err)
 	}
-	row.RebindGrants = startupRebind
+	var audit *model.AdminAuditLog
 	if existing != nil {
 		if existing.Source != "manifest" {
 			return "conflict", model.ErrManifestNameConflict
 		}
-		// spec 内容（含分组边界）、spec_path 或 base_url 变化时旧授权行不得沿用。
+		// 进程内 resync 以 spec hash 变化为主判定；spec_path 会持久化故也触发重新绑定。
+		// base_url 永不更新（字段级边界），漂移不构成变化，否则每次 resync 都会误删授权。
 		previous := g.SpecSnapshot(existing.ID)
-		row.RebindGrants = row.RebindGrants || existing.SpecPath != row.SpecPath ||
-			existing.BaseURL != row.BaseURL ||
+		row.RebindGrants = existing.SpecPath != row.SpecPath ||
 			(previous != nil && previous.Hash != spec.Hash)
+		if existing.SpecPath != row.SpecPath || (!row.Enabled && existing.Enabled) {
+			audit = buildSyncAudit(actor, syncAuditUpdate, manifestUpdateChanges(existing, &row))
+		}
+	} else {
+		audit = buildSyncAudit(actor, syncAuditCreate, manifestCreateChanges(&row))
 	}
+	row.Audit = audit
 	created, err := g.store.UpsertManifestMCPServer(ctx, row)
 	if err != nil {
 		if errors.Is(err, model.ErrManifestNameConflict) {
@@ -238,36 +261,38 @@ func (g *Gateway) syncManifestEntry(ctx context.Context, row model.ManifestMCPSe
 		return "store", fmt.Errorf("read synced mcp server: %w", err)
 	}
 	g.SetSpecSnapshot(srv.ID, spec)
+	// 计数只在「行 + 审计」同事务成功之后递增。
 	if created {
 		out.Created++
-		if err := g.writeSyncAudit(ctx, actor, syncAuditCreate, srv, []syncAuditChange{
-			{Field: "name", After: srv.Name},
-			{Field: "spec_path", After: srv.SpecPath},
-			{Field: "base_url", After: srv.BaseURL},
-			{Field: "auth_mode", After: srv.AuthMode},
-			{Field: "credential_id", After: srv.CredentialID},
-			{Field: "source", After: srv.Source},
-			{Field: "enabled", After: srv.Enabled},
-		}); err != nil {
-			return "store", err
-		}
-		return "", nil
-	}
-	// 后续同步只更新描述性字段（spec_path）与 enabled=false；其余字段与授权保持只读。
-	changes := make([]syncAuditChange, 0, 2)
-	if existing != nil && existing.SpecPath != srv.SpecPath {
-		changes = append(changes, syncAuditChange{Field: "spec_path", Before: existing.SpecPath, After: srv.SpecPath})
-	}
-	if existing != nil && existing.Enabled != srv.Enabled {
-		changes = append(changes, syncAuditChange{Field: "enabled", Before: existing.Enabled, After: srv.Enabled})
-	}
-	if len(changes) > 0 {
+	} else if audit != nil {
 		out.Updated++
-		if err := g.writeSyncAudit(ctx, actor, syncAuditUpdate, srv, changes); err != nil {
-			return "store", err
-		}
 	}
 	return "", nil
+}
+
+// manifestCreateChanges 描述首次创建的可配置字段（审计模板在落库事务内补资源身份）。
+func manifestCreateChanges(row *model.ManifestMCPServer) []syncAuditChange {
+	return []syncAuditChange{
+		{Field: "name", After: row.Name},
+		{Field: "spec_path", After: row.SpecPath},
+		{Field: "base_url", After: row.BaseURL},
+		{Field: "auth_mode", After: row.AuthMode},
+		{Field: "credential_id", After: row.CredentialID},
+		{Field: "source", After: "manifest"},
+		{Field: "enabled", After: row.Enabled},
+	}
+}
+
+// manifestUpdateChanges 只描述本轮实际变化的描述性字段与停用。
+func manifestUpdateChanges(existing *model.MCPServer, row *model.ManifestMCPServer) []syncAuditChange {
+	changes := make([]syncAuditChange, 0, 2)
+	if existing.SpecPath != row.SpecPath {
+		changes = append(changes, syncAuditChange{Field: "spec_path", Before: existing.SpecPath, After: row.SpecPath})
+	}
+	if !row.Enabled && existing.Enabled {
+		changes = append(changes, syncAuditChange{Field: "enabled", Before: true, After: false})
+	}
+	return changes
 }
 
 // disableMissingManifest 只停用 source=manifest 的消失条目，不删除、不重新启用。
@@ -286,23 +311,26 @@ func (g *Gateway) disableMissingManifest(ctx context.Context, present map[string
 			affected = append(affected, rows[i])
 		}
 	}
-	count, err := g.store.DisableMissingManifestServers(ctx, names)
+	audits := make([]model.AdminAuditLog, 0, len(affected))
+	for i := range affected {
+		log := buildSyncAudit(actor, syncAuditUpdate, []syncAuditChange{
+			{Field: "enabled", Before: true, After: false},
+		})
+		log.ResourceID = affected[i].ID
+		log.ResourceName = affected[i].Name
+		audits = append(audits, *log)
+	}
+	count, err := g.store.DisableMissingManifestServersWithAudit(ctx, names, audits)
 	if err != nil {
 		return err
 	}
 	out.Disabled = int(count)
-	for i := range affected {
-		if err := g.writeSyncAudit(ctx, actor, syncAuditUpdate, &affected[i], []syncAuditChange{
-			{Field: "enabled", Before: true, After: false},
-		}); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
-// writeSyncAudit 写一条字段级配置审计；spec_path / base_url 按敏感字段表整体置掩码。
-func (g *Gateway) writeSyncAudit(ctx context.Context, actor, action string, srv *model.MCPServer, changes []syncAuditChange) error {
+// buildSyncAudit 组装一条字段级配置审计模板；spec_path / base_url 按敏感字段表整体置掩码。
+// 模板由落库事务写入，保证审计失败时行变更一并回滚。
+func buildSyncAudit(actor, action string, changes []syncAuditChange) *model.AdminAuditLog {
 	clean := make([]syncAuditChange, 0, len(changes))
 	for _, c := range changes {
 		c.Before, c.After = syncAuditValue(c.Field, c.Before), syncAuditValue(c.Field, c.After)
@@ -310,19 +338,17 @@ func (g *Gateway) writeSyncAudit(ctx context.Context, actor, action string, srv 
 	}
 	raw, err := json.Marshal(clean)
 	if err != nil {
-		return fmt.Errorf("marshal manifest audit changes: %w", err)
+		raw = []byte("[]")
 	}
-	return g.store.CreateAdminAuditLog(ctx, &model.AdminAuditLog{
+	return &model.AdminAuditLog{
 		ActorUsername: actor,
 		Action:        action,
 		ResourceType:  syncAuditResource,
-		ResourceID:    srv.ID,
-		ResourceName:  srv.Name,
 		ChangesJSON:   string(raw),
 		Method:        syncAuditMethod,
 		Path:          syncAuditPath,
 		StatusCode:    200,
-	})
+	}
 }
 
 // syncAuditValue 是同步侧敏感字段表：来源与目标地址不落 query / 凭据 / 完整路径。
