@@ -69,6 +69,19 @@ export function UsageSection({
   const tab: UsageTab = tabs.find((candidate) => candidate === rawTab) ?? tabs[0];
 
   useEffect(() => {
+    // 隐藏标签不能留在 URL 里：非法 tab 写回首个可用标签，避免地址栏与选中的标签不一致。
+    if (rawTab === null || tabs.includes(rawTab as UsageTab)) return;
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.set("tab", tabs[0]);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [rawTab, setSearchParams, tabs]);
+
+  useEffect(() => {
     setDraftStart(appliedStart);
     setDraftEnd(appliedEnd);
   }, [appliedStart, appliedEnd]);

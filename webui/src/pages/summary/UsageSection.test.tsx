@@ -10,7 +10,7 @@ import "@testing-library/jest-dom/vitest";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
@@ -30,6 +30,11 @@ const apiMock = vi.hoisted(() => ({
 
 vi.mock("@/lib/api", () => ({ api: apiMock.call }));
 
+function LocationProbe() {
+  const { search } = useLocation();
+  return <div data-testid="location">{search}</div>;
+}
+
 function renderUsage(tabs?: readonly UsageTab[], entry = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const buildPath = vi.fn(
@@ -40,6 +45,7 @@ function renderUsage(tabs?: readonly UsageTab[], entry = "/") {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[entry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <UsageSection queryKey={["summary-usage"]} buildPath={buildPath} fallbackCurrency="CNY" tabs={tabs} />
+        <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -69,6 +75,7 @@ describe("UsageSection", () => {
       expect(buildPath).toHaveBeenCalledWith("model", expect.any(String), expect.any(String));
     });
     expect(buildPath).not.toHaveBeenCalledWith("key", expect.anything(), expect.anything());
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("?tab=model"));
   });
 
   it("defaults to the three existing tabs", async () => {
@@ -77,6 +84,14 @@ describe("UsageSection", () => {
     expect(tabNames()).toEqual(["By model", "By key", "By day"]);
     expect(screen.getByRole("tab", { name: "By model" })).toHaveAttribute("aria-selected", "true");
     await waitFor(() => expect(apiMock.call).toHaveBeenCalled());
+    expect(screen.getByTestId("location").textContent).toBe("");
+  });
+
+  it("sanitizes an unknown tab without changing the default tab set", async () => {
+    renderUsage(undefined, "/?tab=unknown");
+
+    expect(tabNames()).toEqual(["By model", "By key", "By day"]);
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("?tab=model"));
   });
 
   it("renders only tabs in the given order", async () => {

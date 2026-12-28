@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import type { ApiKey, Project, Settings, User, UserGroup } from "@/api/types";
@@ -34,13 +35,24 @@ export function KeySummaryPage(): JSX.Element {
 /** KeyDetail 只按 URL ID 取详情；成功后才挂载身份区、配额区与消费区。 */
 function KeyDetail({ id, notFound }: { id: number; notFound: NotFoundCopy }): JSX.Element {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   const keyQuery = useQuery({
     queryKey: ["key", id],
     queryFn: () => api<ApiKey>("/admin/keys/" + id),
     retry: false,
   });
 
-  if (keyQuery.isLoading) return <Spinner label={t("common.loading")} />;
+  // 越权/不存在的 ID 不能留下上一身份缓存的密钥数据；404 后从缓存中移除该条。
+  useEffect(() => {
+    if (keyQuery.error instanceof ApiError && keyQuery.error.status === 404) {
+      queryClient.removeQueries({ queryKey: ["key", id], exact: true });
+    }
+  }, [id, keyQuery.error, queryClient]);
+
+  // 缓存数据只可能是上一次请求（甚至上一身份）留下的：后台重取未成功前一律不渲染。
+  if (keyQuery.isLoading || (keyQuery.isFetching && keyQuery.isStale)) {
+    return <Spinner label={t("common.loading")} />;
+  }
   if (keyQuery.error instanceof ApiError && keyQuery.error.status === 404) {
     return <SummaryNotFound copy={notFound} backTo="/keys" />;
   }

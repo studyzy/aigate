@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -232,6 +232,7 @@ function NotificationBell() {
 }
 export function AppLayout() {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   const { pathname } = useLocation();
   useDocumentTitle();
   const navigate = useNavigate();
@@ -255,6 +256,8 @@ export function AppLayout() {
     }
     clearToken();
     clearCSRFToken();
+    // 登出后立刻丢弃当前身份的全部查询缓存，避免下一个登录者看到旧数据。
+    queryClient.clear();
     navigate("/login", { replace: true });
   }
 

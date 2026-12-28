@@ -78,15 +78,18 @@ export function KeyQuotaSection({ apiKey, ownerName }: { apiKey: ApiKey; ownerNa
   const ownerUsages = ownerQuotaQuery.data?.usages ?? [];
   const currency = settingsQuery.data?.platform_currency ?? "";
 
-  const ownerRaw = usersQuery.isLoading || usersQuery.isError || projectsQuery.isLoading || projectsQuery.isError
+  const ownerRow = usersQuery.isLoading || usersQuery.isError || projectsQuery.isLoading || projectsQuery.isError
     ? undefined
-    : usersQuery.data?.users.find((user) => user.id === apiKey.user_id)?.token_quota_rules
-      ?? projectsQuery.data?.projects.find((project) => project.id === apiKey.user_id)?.token_quota_rules;
-  const groupRaw = apiKey.group_id === 0
+    : usersQuery.data?.users.find((user) => user.id === apiKey.user_id)
+      ?? projectsQuery.data?.projects.find((project) => project.id === apiKey.user_id);
+  const ownerRaw = ownerRow?.token_quota_rules;
+  // /api/user/quota 用所有者当前的 target.GroupID 解析规则链；分组层必须跟随所有者行，
+  // 不能用密钥创建时的分组快照 apiKey.group_id（后者只用于身份区徽标）。
+  const groupRaw = ownerRow === undefined || ownerRow.group_id === 0
     ? ""
     : groupsQuery.isLoading || groupsQuery.isError
       ? undefined
-      : groupsQuery.data?.user_groups.find((group) => group.id === apiKey.group_id)?.token_quota_rules ?? "";
+      : groupsQuery.data?.user_groups.find((group) => group.id === ownerRow.group_id)?.token_quota_rules ?? "";
   const siteRaw = settingsQuery.isLoading || settingsQuery.isError
     ? undefined
     : settingsQuery.data?.default_token_quota_rules ?? "";

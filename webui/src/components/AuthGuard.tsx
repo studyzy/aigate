@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -13,16 +14,24 @@ type MeResponse = AuthUser & { csrf_token?: string };
 export function AuthGuard() {
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    const onUnauthorized = () => navigate("/login", { replace: true });
+    const onUnauthorized = () => {
+      // 401 意味着会话/token 已换或失效，先清掉上一身份的查询缓存再回登录页。
+      queryClient.clear();
+      navigate("/login", { replace: true });
+    };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-  }, [navigate]);
+  }, [navigate, queryClient]);
 
   useEffect(() => {
+    // AuthGuard 每次挂载都重新请求 /api/user/me；SPA 登录不刷新页面，
+    // 挂载即为身份切换锚点，先清除上一身份留下的详情/部门/配额/用量缓存。
+    queryClient.clear();
     let active = true;
     api<MeResponse>("/api/user/me")
       .then((me) => {
@@ -47,7 +56,7 @@ export function AuthGuard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [queryClient]);
 
   if (failed) return <Navigate to="/login" replace state={{ from: location }} />;
   if (!user) return <RouteFallback />;

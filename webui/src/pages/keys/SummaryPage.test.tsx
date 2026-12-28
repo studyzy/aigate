@@ -8,7 +8,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MeContext } from "@/components/MeContext";
@@ -82,19 +82,31 @@ vi.mock("@/lib/api", () => ({
   }),
 }));
 
-function renderPage(role: "admin" | "group_admin" = "admin", entry = "/keys/7") {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <MeContext.Provider value={{ ...ADMIN_ME, role }}>
-        <MemoryRouter initialEntries={[entry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-          <Routes>
-            <Route path="keys/:keyId" element={<KeySummaryPage />} />
-          </Routes>
-        </MemoryRouter>
-      </MeContext.Provider>
-    </QueryClientProvider>,
-  );
+function LocationProbe() {
+  const { pathname, search } = useLocation();
+  return <div data-testid="location">{pathname + search}</div>;
+}
+
+function renderPage(
+  role: "admin" | "group_admin" = "admin",
+  entry = "/keys/7",
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <MeContext.Provider value={{ ...ADMIN_ME, role }}>
+          <MemoryRouter initialEntries={[entry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <Routes>
+              <Route path="keys/:keyId" element={<KeySummaryPage />} />
+            </Routes>
+            <LocationProbe />
+          </MemoryRouter>
+        </MeContext.Provider>
+      </QueryClientProvider>,
+    ),
+    client,
+  };
 }
 
 function paths(): string[] {
@@ -166,6 +178,26 @@ describe("KeySummaryPage", () => {
     expect(adminOnlyPaths()).toEqual([]);
   });
 
+  it("does not render a previous identity's cached key when the current identity gets a 404", async () => {
+    FIX.state.error = new ApiError("key not found", 404);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["key", 7], { ...FIX.key, name: "stale-admin-key", proxy_token_prefix: "sk-stale" });
+    renderPage("admin", "/keys/7", client);
+
+    // 首帧就不能出现上一身份的密钥名、前缀与限流数字。
+    expect(screen.queryByRole("heading", { name: "stale-admin-key" })).toBeNull();
+    expect(screen.queryByText("sk-stale…")).toBeNull();
+    expect(screen.queryByTestId("key-identity-stats")).toBeNull();
+    expect(adminOnlyPaths()).toEqual([]);
+
+    expect(await screen.findByRole("heading", { name: "Key not found" })).toBeTruthy();
+    expect(screen.queryByText("sk-stale…")).toBeNull();
+    expect(screen.queryByTestId("key-identity-stats")).toBeNull();
+    expect(keyDetailCalls()).toBe(1);
+    expect(client.getQueryData(["key", 7])).toBeUndefined();
+    expect(adminOnlyPaths()).toEqual([]);
+  });
+
   it("shows only the identity area and an admin-only hint to group admins", async () => {
     renderPage("group_admin");
 
@@ -228,5 +260,10 @@ describe("KeySummaryPage", () => {
     expect(screen.getByRole("tab", { name: "By model" }).getAttribute("aria-selected")).toBe("true");
     expect((screen.getByLabelText("Start date") as HTMLInputElement).value).toBe("2026-01-01");
     expect((screen.getByLabelText("End date") as HTMLInputElement).value).toBe("2026-01-07");
+    await waitFor(() => expect(screen.getByTestId("location").textContent).not.toContain("tab=key"));
+    const cleaned = new URLSearchParams(screen.getByTestId("location").textContent?.split("?")[1] ?? "");
+    expect(cleaned.get("tab")).toBe("model");
+    expect(cleaned.get("start")).toBe("2026-01-01");
+    expect(cleaned.get("end")).toBe("2026-01-07");
   });
 });
