@@ -15,10 +15,11 @@ package memory
 
 // 本文件实现读侧上下文注入：并发读取 Core 的 L3/L2/Skill，按优先级与预算组装
 // <aigate_memory_context> 文本块，并把块追加到三类推理请求的 system/instructions 中。
-// 边界：注入失败一律不改写 body、不向上抛请求错误；读侧缓存按绑定+会话维度共享，
+// 边界：注入失败一律不改写 body、不向上抛请求错误；读侧缓存按绑定+会话维度共享且有界，
 // 只缓存成功结果，不缓存传输错误（下个请求还能自愈）。
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,10 @@ const (
 	memoryContextSeparator  = "\n\n"
 	l3TruncationMarker      = "\n... [truncated]"
 	scenarioSummaryMaxRunes = 200
+
+	// memoryCacheMaxEntries 是读侧缓存条目数上限：缓存键包含客户端可控的会话标识，
+	// 必须封顶避免唯一键无限增长耗尽内存；写满时先清理已过期条目，仍超限则淘汰最旧条目。
+	memoryCacheMaxEntries = 512
 )
 
 // BuildContext 并发读取 Core 的三块读数据并按 L3 > L2 > Skill 优先级组装上下文块：
@@ -372,14 +377,16 @@ func StripContext(text string) string {
 	}
 }
 
-// Injector 是读侧注入器：按 API Key 绑定与会话解析身份、查询/复用会话级缓存，
+// Injector 是读侧注入器：按 API Key 绑定与会话解析身份、查询/复用有界的会话级缓存，
 // 并把上下文块追加到三类推理请求。并发安全；nil 接收者视为关闭。
 type Injector struct {
 	client *Client
 	eng    *BindingEngine
 	cfg    Config
 
-	cache sync.Map // map[string]*memoryCacheEntry
+	cacheMu    sync.Mutex
+	cache      map[string]*memoryCacheEntry
+	cacheOrder *list.List // 元素为 *memoryCacheEntry，按写入先后排列，队首最旧
 
 	flightMu sync.Mutex
 	flights  map[string]*memoryFlight
@@ -388,8 +395,10 @@ type Injector struct {
 }
 
 type memoryCacheEntry struct {
+	key       string
 	text      string
 	expiresAt time.Time
+	elem      *list.Element
 }
 
 type memoryFlight struct {
@@ -458,12 +467,8 @@ func (i *Injector) loadContext(apiKeyID uint, ids Identity) (string, error) {
 	key := memoryCacheKey(apiKeyID, ids)
 	ttl := time.Duration(i.cfg.CacheTTLSeconds) * time.Second
 	if ttl > 0 {
-		if raw, ok := i.cache.Load(key); ok {
-			entry := raw.(*memoryCacheEntry)
-			if time.Now().Before(entry.expiresAt) {
-				return entry.text, nil
-			}
-			i.cache.Delete(key)
+		if text, ok := i.cacheGet(key); ok {
+			return text, nil
 		}
 	}
 
@@ -483,13 +488,83 @@ func (i *Injector) loadContext(apiKeyID uint, ids Identity) (string, error) {
 	text, err := BuildContext(context.Background(), i.client, ids, i.cfg.CharBudget)
 	flight.text, flight.err = text, err
 	if err == nil && ttl > 0 {
-		i.cache.Store(key, &memoryCacheEntry{text: text, expiresAt: time.Now().Add(ttl)})
+		i.cachePut(key, text, ttl)
 	}
 	i.flightMu.Lock()
 	delete(i.flights, key)
 	i.flightMu.Unlock()
 	close(flight.done)
 	return text, err
+}
+
+// cacheGet 返回未过期的缓存文本；过期条目顺手删除。ok 为 false 表示未命中。
+func (i *Injector) cacheGet(key string) (string, bool) {
+	i.cacheMu.Lock()
+	defer i.cacheMu.Unlock()
+	entry, ok := i.cache[key]
+	if !ok {
+		return "", false
+	}
+	if !time.Now().Before(entry.expiresAt) {
+		i.removeCacheEntryLocked(entry)
+		return "", false
+	}
+	return entry.text, true
+}
+
+// cachePut 写入缓存：先清理全部已过期条目，超过条目上限时按写入顺序淘汰最旧条目。
+// ttl <= 0 时不写入（调用方已按 TTL=0 关闭缓存）。
+func (i *Injector) cachePut(key, text string, ttl time.Duration) {
+	if ttl <= 0 {
+		return
+	}
+	now := time.Now()
+	i.cacheMu.Lock()
+	defer i.cacheMu.Unlock()
+	if i.cache == nil {
+		i.cache = make(map[string]*memoryCacheEntry)
+		i.cacheOrder = list.New()
+	}
+	for elem := i.cacheOrder.Front(); elem != nil; {
+		next := elem.Next()
+		entry := elem.Value.(*memoryCacheEntry)
+		if !now.Before(entry.expiresAt) {
+			i.removeCacheEntryLocked(entry)
+		}
+		elem = next
+	}
+	if entry, ok := i.cache[key]; ok {
+		entry.text = text
+		entry.expiresAt = now.Add(ttl)
+		i.cacheOrder.MoveToBack(entry.elem)
+		return
+	}
+	for len(i.cache) >= memoryCacheMaxEntries {
+		oldest := i.cacheOrder.Front()
+		if oldest == nil {
+			break
+		}
+		i.removeCacheEntryLocked(oldest.Value.(*memoryCacheEntry))
+	}
+	entry := &memoryCacheEntry{key: key, text: text, expiresAt: now.Add(ttl)}
+	entry.elem = i.cacheOrder.PushBack(entry)
+	i.cache[key] = entry
+}
+
+// removeCacheEntryLocked 从 map 与顺序链表中删除条目；调用方须持有 cacheMu。
+func (i *Injector) removeCacheEntryLocked(entry *memoryCacheEntry) {
+	delete(i.cache, entry.key)
+	if entry.elem != nil {
+		i.cacheOrder.Remove(entry.elem)
+		entry.elem = nil
+	}
+}
+
+// cacheLen 返回当前缓存条目数（测试与诊断用）。
+func (i *Injector) cacheLen() int {
+	i.cacheMu.Lock()
+	defer i.cacheMu.Unlock()
+	return len(i.cache)
 }
 
 // memoryCacheKey 生成绑定+会话维度缓存键：apiKeyID|team|user|agent|task|space[|session]。

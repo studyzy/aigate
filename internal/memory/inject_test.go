@@ -16,6 +16,7 @@ package memory_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -698,6 +699,29 @@ func TestInjectorCache(t *testing.T) {
 		}
 		if rec.len() != 6 {
 			t.Fatalf("Core calls with TTL=0 = %d, want 6", rec.len())
+		}
+	})
+
+	t.Run("bounded-evicts-oldest-session", func(t *testing.T) {
+		server, rec := newTestCoreWithHandler(t, readCoreDataHandler(l3Data))
+		inj, _, _ := newInjectorFixture(t, server.URL, func(cfg *memory.Config) {
+			cfg.CacheTTLSeconds = 300
+		}, testBinding(7))
+		// 超过内部条目上限（512）的唯一会话键：最旧键应被淘汰，缓存总量保持有界。
+		const sessions = 520
+		for i := 0; i < sessions; i++ {
+			if !inj.Apply("chat.completions", injectionChatBody(), 7, fmt.Sprintf("sess-bounded-%d", i)) {
+				t.Fatalf("Apply session %d returned false", i)
+			}
+		}
+		if rec.len() != sessions*3 {
+			t.Fatalf("Core calls = %d, want %d", rec.len(), sessions*3)
+		}
+		if !inj.Apply("chat.completions", injectionChatBody(), 7, "sess-bounded-0") {
+			t.Fatal("Apply on oldest session returned false")
+		}
+		if rec.len() != (sessions+1)*3 {
+			t.Fatalf("Core calls after re-reading oldest = %d, want %d (oldest entry evicted by cap)", rec.len(), (sessions+1)*3)
 		}
 	})
 
