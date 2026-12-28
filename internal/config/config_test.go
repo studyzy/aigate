@@ -17,6 +17,7 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -834,5 +835,85 @@ func TestNotificationRetentionConfig(t *testing.T) {
 	cfg, err = config.Load([]string{"-notification-retention-days", "7"})
 	if err != nil || cfg.NotificationRetentionDays != 7 {
 		t.Fatalf("flag 应覆盖 env：retention=%v err=%v", cfg, err)
+	}
+}
+
+// TestLoadMCPOpenAPIConfig：清单与 spec root 默认均为空（URL-only 且不启动同步），
+// env 生效且 flag 优先于 env；合法 root 必须通过启动期校验。
+func TestLoadMCPOpenAPIConfig(t *testing.T) {
+	t.Setenv("AIGATE_MCP_OPENAPI_MANIFEST", "")
+	t.Setenv("AIGATE_MCP_OPENAPI_SPEC_ROOT", "")
+	cfg, err := config.Load(nil)
+	if err != nil {
+		t.Fatalf("Load(nil) err = %v", err)
+	}
+	if cfg.MCPOpenAPIManifest != "" || cfg.MCPOpenAPISpecRoot != "" {
+		t.Fatalf("默认值应为空：manifest=%q root=%q", cfg.MCPOpenAPIManifest, cfg.MCPOpenAPISpecRoot)
+	}
+
+	root := t.TempDir()
+	t.Setenv("AIGATE_MCP_OPENAPI_MANIFEST", "/env/manifest.yaml")
+	t.Setenv("AIGATE_MCP_OPENAPI_SPEC_ROOT", root)
+	cfg, err = config.Load(nil)
+	if err != nil {
+		t.Fatalf("env 配置应通过校验: %v", err)
+	}
+	if cfg.MCPOpenAPIManifest != "/env/manifest.yaml" || cfg.MCPOpenAPISpecRoot != root {
+		t.Fatalf("env 未生效：manifest=%q root=%q", cfg.MCPOpenAPIManifest, cfg.MCPOpenAPISpecRoot)
+	}
+
+	cfg, err = config.Load([]string{"-mcp-openapi-manifest", "/flag/manifest.yaml", "-mcp-openapi-spec-root", root})
+	if err != nil {
+		t.Fatalf("flag 配置应通过校验: %v", err)
+	}
+	if cfg.MCPOpenAPIManifest != "/flag/manifest.yaml" || cfg.MCPOpenAPISpecRoot != root {
+		t.Fatalf("flag 未覆盖 env：manifest=%q root=%q", cfg.MCPOpenAPIManifest, cfg.MCPOpenAPISpecRoot)
+	}
+	// 空 root 是合法的 URL-only 模式，不能因未配置清单而拒绝启动。
+	cfg, err = config.Load([]string{"-mcp-openapi-spec-root", ""})
+	if err != nil || cfg.MCPOpenAPISpecRoot != "" {
+		t.Fatalf("空 root 应通过：root=%q err=%v", cfg.MCPOpenAPISpecRoot, err)
+	}
+}
+
+// TestMCPOpenAPIConfigRejectsInvalid：空白清单路径与非法 spec root 必须在启动期拒绝，
+// 不做静默兜底（root 的绝对性/权限/属主校验复用统一来源校验器）。
+func TestMCPOpenAPIConfigRejectsInvalid(t *testing.T) {
+	t.Setenv("AIGATE_MCP_OPENAPI_MANIFEST", "")
+	t.Setenv("AIGATE_MCP_OPENAPI_SPEC_ROOT", "")
+	world := t.TempDir()
+	if err := os.Chmod(world, 0o777); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	cases := []struct {
+		name    string
+		args    []string
+		wantSub string
+	}{
+		{"blank manifest path", []string{"-mcp-openapi-manifest", "   "}, "mcp-openapi-manifest must be a non-empty path"},
+		{"relative spec root", []string{"-mcp-openapi-spec-root", "relative/root"}, "mcp-openapi-spec-root"},
+		{"root partition", []string{"-mcp-openapi-spec-root", string(filepath.Separator)}, "mcp-openapi-spec-root"},
+		{"world-writable spec root", []string{"-mcp-openapi-spec-root", world}, "mcp-openapi-spec-root"},
+		{"missing spec root", []string{"-mcp-openapi-spec-root", filepath.Join(t.TempDir(), "missing")}, "mcp-openapi-spec-root"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Load(tc.args)
+			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("Load(%v) err = %v, want 含 %q", tc.args, err, tc.wantSub)
+			}
+		})
+	}
+	// env 与 flag 同口径：非法 env root 也要拒绝。
+	t.Setenv("AIGATE_MCP_OPENAPI_SPEC_ROOT", "relative/root")
+	if _, err := config.Load(nil); err == nil || !strings.Contains(err.Error(), "mcp-openapi-spec-root") {
+		t.Fatalf("非法 env root 应拒绝，实得 %v", err)
+	}
+	cfg, err := config.Load([]string{"-mcp-openapi-spec-root", t.TempDir()})
+	if err != nil {
+		t.Fatalf("flag 合法 root 应覆盖非法 env root: %v", err)
+	}
+	if cfg.MCPOpenAPISpecRoot == "relative/root" {
+		t.Fatal("flag 未覆盖 env root")
 	}
 }

@@ -643,6 +643,8 @@ func registerMCPGateway(
 	if err := gw.ReloadRegistry(ctx); err != nil {
 		return nil, fmt.Errorf("initialize mcp gateway: %w", err)
 	}
+	// 注册表初始化之后、路由注册之前做一次启动期清单同步；来源策略对管理面 import 也生效。
+	syncStartupMCPManifest(ctx, gw, cfg)
 	gw.Register(mux)
 	gw.Start(cfg.MCPCallRetentionDays)
 	if agw != nil {
@@ -654,6 +656,40 @@ func registerMCPGateway(
 	}
 	admin.Register(mux, store, src, logs, gw, guardrails, agw, agentContext, agentUA)
 	return gw, nil
+}
+
+// syncStartupMCPManifest 装配进程级来源校验器并做一次启动期清单收敛。
+// 清单不可读/不可解析、单条 spec 失败与同步错误只记结构化日志，绝不阻断启动；
+// 清单为空时只装配来源策略（URL-only 或受信 root），不触发停用与授权清理。
+func syncStartupMCPManifest(ctx context.Context, gw *mcp.Gateway, cfg *config.Config) {
+	gw.SetSpecSource(&mcp.SpecSource{
+		SpecRoot:              cfg.MCPOpenAPISpecRoot,
+		AllowPrivateUpstreams: cfg.AllowPrivateUpstreams,
+	})
+	if cfg.MCPOpenAPIManifest == "" {
+		return
+	}
+	data, err := os.ReadFile(cfg.MCPOpenAPIManifest)
+	if err != nil {
+		slog.Warn("startup OpenAPI manifest is unreadable", "reason", "manifest_read", "error", err)
+		return
+	}
+	sources, err := mcp.ParseManifest(data)
+	if err != nil {
+		slog.Warn("startup OpenAPI manifest is invalid", "reason", "manifest_parse", "error", err)
+		return
+	}
+	// actor=system/startup 的进程内首次同步会删除 manifest 行的旧密钥授权（关闭停机窗口）。
+	result, err := gw.SyncManifest(ctx, sources, "system/startup")
+	if err != nil {
+		slog.Warn("startup OpenAPI manifest sync failed", "reason", "sync_failed", "error", err)
+	}
+	for _, message := range result.Errors {
+		slog.Warn("startup OpenAPI manifest source skipped", "reason", "source_skipped", "message", message)
+	}
+	slog.Info("startup OpenAPI manifest sync finished", "sources", len(sources),
+		"created", result.Created, "updated", result.Updated,
+		"disabled", result.Disabled, "skipped", result.Skipped)
 }
 
 // bootstrapAdmin 确保存在初始管理员：

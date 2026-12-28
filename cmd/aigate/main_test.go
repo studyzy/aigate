@@ -17,8 +17,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -30,6 +32,7 @@ import (
 	"aigate/internal/billing"
 	"aigate/internal/config"
 	"aigate/internal/guardrail"
+	"aigate/internal/mcp"
 	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/proxy"
@@ -425,5 +428,158 @@ func TestStopGuardrailDrainsLoggingDispatcher(t *testing.T) {
 	d.SubmitResponse(guardrail.ResponseSnapshot{Texts: []string{"late"}}, guardrail.Meta{})
 	if got := d.Dropped(); got != 1 {
 		t.Errorf("dropped after Stop = %d, want 1 (queue must be closed)", got)
+	}
+}
+
+// startupSpecFixture 在受信 root 内写一份最小可解析的 OpenAPI 3 文档，返回其绝对路径。
+func startupSpecFixture(t *testing.T, root string) string {
+	t.Helper()
+	const spec = "openapi: 3.0.3\ninfo:\n  title: startup\n  version: '1.0'\n" +
+		"paths:\n  /ping:\n    get:\n      operationId: ping\n      tags: [startup]\n"
+	p := filepath.Join(root, "ping.yaml")
+	if err := os.WriteFile(p, []byte(spec), 0o600); err != nil {
+		t.Fatalf("写规格文件失败: %v", err)
+	}
+	return p
+}
+
+// startupManifestFixture 写一份磁盘清单；enabled 省略即 false，故夹具显式写 enabled: true。
+func startupManifestFixture(t *testing.T, dir, specPath string, extraSources string) string {
+	t.Helper()
+	data := fmt.Sprintf("sources:\n  - name: startup_probe\n    spec_path: %s\n"+
+		"    base_url: https://api.example.test\n    auth_mode: none\n    enabled: true\n", specPath) + extraSources
+	p := filepath.Join(dir, "manifest.yaml")
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+		t.Fatalf("写清单文件失败: %v", err)
+	}
+	return p
+}
+
+// registerStartupMCPGateway 用真实 SQLite 装配 registerMCPGateway，返回 Store 与 Gateway 供断言。
+func registerStartupMCPGateway(t *testing.T, cfg *config.Config) (*model.Store, *mcp.Gateway) {
+	t.Helper()
+	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "startup.db"))
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	if err := store.AutoMigrate(); err != nil {
+		_ = store.Close()
+		t.Fatalf("migrate test db: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	gw, err := registerMCPGateway(context.Background(), http.NewServeMux(), store,
+		billing.NewStoreSource(store), nil, cfg, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("registerMCPGateway: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := gw.Close(ctx); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return store, gw
+}
+
+func startupServerByName(t *testing.T, store *model.Store, name string) *model.MCPServer {
+	t.Helper()
+	rows, err := store.ListMCPServers(context.Background(), false)
+	if err != nil {
+		t.Fatalf("ListMCPServers: %v", err)
+	}
+	for i := range rows {
+		if rows[i].Name == name {
+			return &rows[i]
+		}
+	}
+	return nil
+}
+
+// TestStartupMCPManifestSync：启动装配点在 ReloadRegistry 之后、Register 之前
+// 装配进程级来源策略并同步清单，enabled: true 的条目落库为 source=manifest。
+func TestStartupMCPManifestSync(t *testing.T) {
+	root := t.TempDir()
+	spec := startupSpecFixture(t, root)
+	manifest := startupManifestFixture(t, t.TempDir(), spec, "")
+	cfg := &config.Config{
+		MCPCallRetentionDays: 30,
+		MCPOpenAPIManifest:   manifest,
+		MCPOpenAPISpecRoot:   root,
+	}
+	store, gw := registerStartupMCPGateway(t, cfg)
+	source := gw.SpecSource()
+	if source == nil || source.SpecRoot != root || source.AllowPrivateUpstreams {
+		t.Fatalf("SpecSource 未按配置装配: %+v", source)
+	}
+	row := startupServerByName(t, store, "startup_probe")
+	if row == nil {
+		t.Fatal("清单条目未同步落库")
+	}
+	if row.Source != "manifest" || !row.Enabled || row.SpecPath != spec ||
+		row.BaseURL != "https://api.example.test" || row.Transport != "openapi" {
+		t.Fatalf("同步行字段不符: %+v", row)
+	}
+	if gw.SpecSnapshot(row.ID) == nil {
+		t.Fatal("启动同步未装入 spec 快照")
+	}
+}
+
+// TestStartupMCPManifestFailuresDoNotBlock：清单不可读/不可解析与单条 spec 失败
+// 都不得阻断启动，且不跳过同一清单里的其它良好条目。
+func TestStartupMCPManifestFailuresDoNotBlock(t *testing.T) {
+	root := t.TempDir()
+	spec := startupSpecFixture(t, root)
+	badEntry := fmt.Sprintf("  - name: startup_bad\n    spec_path: %s\n"+
+		"    base_url: https://api.example.test\n    auth_mode: none\n    enabled: true\n",
+		filepath.Join(root, "missing.yaml"))
+
+	cases := []struct {
+		name     string
+		manifest func(t *testing.T) string
+		wantGood bool
+	}{
+		{
+			name: "missing manifest",
+			manifest: func(t *testing.T) string {
+				return filepath.Join(t.TempDir(), "missing.yaml")
+			},
+		},
+		{
+			name: "malformed manifest",
+			manifest: func(t *testing.T) string {
+				p := filepath.Join(t.TempDir(), "manifest.yaml")
+				if err := os.WriteFile(p, []byte("sources: ["), 0o600); err != nil {
+					t.Fatalf("写清单文件失败: %v", err)
+				}
+				return p
+			},
+		},
+		{
+			name: "single spec failure continues",
+			manifest: func(t *testing.T) string {
+				return startupManifestFixture(t, t.TempDir(), spec, badEntry)
+			},
+			wantGood: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{
+				MCPCallRetentionDays: 30,
+				MCPOpenAPIManifest:   tc.manifest(t),
+				MCPOpenAPISpecRoot:   root,
+			}
+			store, gw := registerStartupMCPGateway(t, cfg)
+			if gw.SpecSource() == nil || gw.SpecSource().SpecRoot != root {
+				t.Fatal("失败路径仍须装配 SpecSource")
+			}
+			if got := startupServerByName(t, store, "startup_probe") != nil; got != tc.wantGood {
+				t.Fatalf("良好条目落库 = %v, want %v", got, tc.wantGood)
+			}
+			if startupServerByName(t, store, "startup_bad") != nil {
+				t.Fatal("spec 不可读的条目不应落库")
+			}
+		})
 	}
 }
