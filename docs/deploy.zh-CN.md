@@ -44,14 +44,14 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` 会创建全部表（共 49 张：`users`、`user_sessions`、`ai_model`、`api_keys`、
+`sql/init.sql` 会创建全部表（共 50 张：`users`、`user_sessions`、`ai_model`、`api_keys`、
 `llm_usage_logs`、`quota_buckets`、`quota_reservations`、`quota_reservation_items`、
 `usage_outbox`、`daily_usage_summaries`、`daily_usage_models`、`daily_usage_keys`、
 `daily_usage_users`、`daily_usage_groups`、`daily_usage_agents`、`daily_usage_errors`、`user_groups`、`user_group_admins`、
 `user_project_admins`、`settings`、`credentials`、`webhooks`、`webhook_deliveries`、`response_states`、`ai_model_prices`、
 `ai_model_price_rates`、`ai_model_price_corrections`、`billing_calendar`、`currency_rates`、`ai_model_targets`、
 `api_key_service_models`、`api_key_model_rate_limits`、`mcp_servers`、`api_key_mcp_servers`、`mcp_tool_calls`、
-`agents`、`api_key_agents`、`agent_calls`、`guardrails`、`guardrail_bindings`、`guardrail_runs`、`agent_context_policies`、
+`agents`、`api_key_agents`、`agent_calls`、`memory_bindings`、`guardrails`、`guardrail_bindings`、`guardrail_runs`、`agent_context_policies`、
 `admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`finops_alert_overrides`、`finops_alert_states`），
 并写入单例 `settings` 行，作为全局默认值的承载。
 `ai_model` 一张表同时承载上下游模型行，由 `model_type` 区分（`up` 上游部署、`down` 公开下游名），
@@ -67,7 +67,8 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 是记账幂等键。`quota_requests` / `quota_soft_alerts` 承载配额提额申请与软预算去重，
 `notifications` 承载通知/SMTP，`agent_ua_samples` 为观察到的 User-Agent 样本，`user_sessions`
 为 WebUI 登录会话，`user_project_admins` 为项目管理员 RBAC，`finops_alert_overrides` /
-`finops_alert_states` 为 FinOps 告警覆盖与去重状态。
+`finops_alert_states` 为 FinOps 告警覆盖与去重状态；`memory_bindings` 承载 API Key 到 Agent Memory
+身份的映射（见「MemoryCore 集成」）。
 
 然后用 DSN 启动网关。DSN 采用 `go-sql-driver/mysql` 格式，且必须保留
 `parseTime=True`：
@@ -94,8 +95,8 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 `sql/init.sql` 全新安装的实例已包含所有列与表。
 0.4.0 变更的增量脚本记录在 `CHANGELOG.md`（0.4.0 → Breaking 与 0.4.0 → Database migration）：
 例如 `sql/20261226-quota-accounting.sql` 增加 `llm_usage_logs.usage_id` 与四张配额/outbox 表，
-`sql/20261227-finops.sql` 增加 FinOps 设置列与表。用更新后的 `sql/init.sql` 全新安装的实例
-已包含这些结构，不得再执行这些脚本。
+`sql/20261227-finops.sql` 增加 FinOps 设置列与表，`sql/20261228-memory-bindings.sql` 创建
+`memory_bindings` 表。用更新后的 `sql/init.sql` 全新安装的实例已包含这些结构，不得再执行这些脚本。
 
 ## 配置项
 
@@ -185,7 +186,9 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 AIGate 可原生集成 TencentDB Agent Memory Core（Agent Memory v2.0.4 的 v3 API）：在推理请求中注入
 长期记忆，并把完成的对话轮次回写到 Core 的 L0 与 Skill 存储。该集成**默认关闭**（`-memory=none`
 不构造 Core 客户端、不改变数据面行为）。它只需要配置与验收，不需要修改 Core 源码、打补丁或编写
-脚本；用到的 `memory_bindings` 表定义在 `sql/init.sql` 中。
+脚本；用到的 `memory_bindings` 表定义在 `sql/init.sql` 中；schema 早于该表的已有 MySQL 部署必须在
+启动新二进制前执行 `sql/20261228-memory-bindings.sql`（全新安装只需 `sql/init.sql`；SQLite 由
+AutoMigrate 创建）。
 
 ### Core 侧部署与启用
 
@@ -285,6 +288,7 @@ token 不得写进记忆配置文件，也不得出现在进程命令行参数�
 
 ```bash
 bin/aigate -db-type mysql -db-dsn '<dsn>' \
+  -master-key '<64 hex 或 base64 主密钥>' \
   -memory=core \
   -memory-config-file /etc/aigate/memory.json \
   -allow-private-upstreams=true
@@ -339,8 +343,8 @@ Dispatcher 与日志回调可以同时启用。
 
 ### 会话标识
 
-读侧缓存键与写侧 `session_id` 共用同一会话来源链：首个非空候选生效；候选去除首尾空白且不超过
-128 字节，首个非空候选超长时直接得到空会话。优先级为：`X-AIGate-Session-Id` → 请求体
+读侧缓存键与写侧 `session_id` 共用同一会话来源链：首个非空候选生效；候选去除首尾空白，
+超过 128 字节的候选被拒绝，首个非空候选超长时直接得到空会话。优先级为：`X-AIGate-Session-Id` → 请求体
 `metadata.session_id` → `X-Conversation-ID` → `x-deepseek-harness-session-id` → `session-id` →
 `session_id` → `x-client-request-id` → `x-session-id` → 请求体 `prompt_cache_key` →
 `X-Langfuse-Session-Id`（最后兜底）。完全不携带上述标识的客户端，写侧每个请求都会使用新的会话
@@ -1173,7 +1177,8 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 以下其余 0.4.0 schema 变更同样需要在 schema 早于它们的 MySQL 实例上执行对应脚本（详见
 `CHANGELOG.md`）。请在启动新二进制前执行对应脚本。用更新后的 `sql/init.sql` 全新安装的实例
 已包含全部结构，不得执行这些脚本；SQLite 在启动时由 AutoMigrate 补齐。仅含
-`CREATE TABLE IF NOT EXISTS` 的脚本（`sql/20261225-quota-increase-request.sql`）可安全重复执行；
+`CREATE TABLE IF NOT EXISTS` 的脚本（`sql/20261225-quota-increase-request.sql`、
+`sql/20261228-memory-bindings.sql`）可安全重复执行；
 含 `ALTER TABLE` 的脚本仅用于升级，第二次执行会以 `Duplicate column name` / `Duplicate key name`
 失败，这是刻意的。
 
@@ -1188,4 +1193,5 @@ mysql -u... -p dbname < sql/20261226-agent-summary.sql         # agents 探测�
 mysql -u... -p dbname < sql/20261226-mcp-summary.sql           # mcp_servers 探测健康列 + mcp_tool_calls 索引
 mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + 配额/outbox 表
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps 设置列 + 告警覆盖/状态表
+mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings 表
 ```

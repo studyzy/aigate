@@ -52,7 +52,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` creates every table (49 tables: `users`, `user_sessions`, `ai_model`,
+`sql/init.sql` creates every table (50 tables: `users`, `user_sessions`, `ai_model`,
 `api_keys`, `llm_usage_logs`, `quota_buckets`, `quota_reservations`,
 `quota_reservation_items`, `usage_outbox`, `daily_usage_summaries`,
 `daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
@@ -61,7 +61,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `response_states`, `ai_model_prices`, `ai_model_price_rates`,
 `ai_model_price_corrections`, `billing_calendar`, `currency_rates`, `ai_model_targets`,
 `api_key_service_models`, `api_key_model_rate_limits`, `mcp_servers`,
-`api_key_mcp_servers`, `mcp_tool_calls`, `agents`, `api_key_agents`, `agent_calls`,
+`api_key_mcp_servers`, `mcp_tool_calls`, `agents`, `api_key_agents`, `agent_calls`, `memory_bindings`,
 `guardrails`, `guardrail_bindings`, `guardrail_runs`, `agent_context_policies`,
 `admin_audit_logs`, `quota_soft_alerts`, `quota_requests`, `notifications`,
 `agent_ua_samples`, `finops_alert_overrides`, `finops_alert_states`) and seeds the
@@ -86,7 +86,8 @@ accounting and quota reservation"); `llm_usage_logs.usage_id` is the accounting 
 key. `quota_requests` / `quota_soft_alerts` back quota-increase requests and soft-alert dedup,
 `notifications` backs notifications/SMTP, `agent_ua_samples` observed User-Agent samples,
 `user_sessions` WebUI login sessions, `user_project_admins` project admin RBAC, and
-`finops_alert_overrides` / `finops_alert_states` FinOps alert overrides and dedup state.
+`finops_alert_overrides` / `finops_alert_states` FinOps alert overrides and dedup state;
+`memory_bindings` maps API keys to Agent Memory identities (see "MemoryCore integration").
 
 Then start the gateway against the DSN. The DSN follows the
 `go-sql-driver/mysql` format and must keep `parseTime=True`:
@@ -119,8 +120,9 @@ and tables.
 Incremental scripts for the 0.4.0 changes are documented in `CHANGELOG.md` (0.4.0 → Breaking and
 0.4.0 → Database migration): for example `sql/20261226-quota-accounting.sql` adds
 `llm_usage_logs.usage_id` and the four quota/outbox tables, and `sql/20261227-finops.sql` adds
-the FinOps settings columns and tables. Fresh installs from `sql/init.sql` already include
-them and must not run those scripts.
+the FinOps settings columns and tables, and `sql/20261228-memory-bindings.sql` creates the
+`memory_bindings` table. Fresh installs from `sql/init.sql` already include them and must not
+run those scripts.
 
 ## Configuration reference
 
@@ -234,7 +236,9 @@ v2.0.4): it injects long-term memory into inference requests and writes complete
 Core's L0 and skill stores. The integration is **off by default** (`-memory=none` builds no Core
 client and changes no data-plane behaviour). It is configuration and verification only — no Core
 source changes, patches or scripts are needed. The `memory_bindings` table it uses is defined in
-`sql/init.sql`.
+`sql/init.sql`; existing MySQL deployments whose schema predates it must run
+`sql/20261228-memory-bindings.sql` before starting the new binary (fresh installs only need
+`sql/init.sql`; SQLite creates it through AutoMigrate).
 
 ### Core setup and enablement
 
@@ -338,6 +342,7 @@ the process command line.
 
 ```bash
 bin/aigate -db-type mysql -db-dsn '<dsn>' \
+  -master-key '<64-hex-or-base64-key>' \
   -memory=core \
   -memory-config-file /etc/aigate/memory.json \
   -allow-private-upstreams=true
@@ -402,8 +407,8 @@ skipped, while the data-plane request still succeeds (no retries). `-memory` doe
 ### Session identifiers
 
 Read-side cache keys and write-side session IDs use the shared session-source chain (first
-non-empty candidate wins; candidates are trimmed and limited to 128 bytes, and an over-long first
-candidate yields an empty session): `X-AIGate-Session-Id` → request-body
+non-empty candidate wins; candidates are trimmed, a candidate over 128 bytes is rejected, and an
+over-long first candidate yields an empty session): `X-AIGate-Session-Id` → request-body
 `metadata.session_id` → `X-Conversation-ID` → `x-deepseek-harness-session-id` → `session-id` →
 `session_id` → `x-client-request-id` → `x-session-id` → request-body `prompt_cache_key` →
 `X-Langfuse-Session-Id` (last fallback). Clients that send none of these get a new write-side
@@ -1434,7 +1439,8 @@ whose schema predates them (they are documented in `CHANGELOG.md`). Run the matc
 scripts before starting the new binary. Fresh installs from the updated `sql/init.sql`
 already contain all of them and must not run the scripts; SQLite picks them up through
 AutoMigrate at startup. Scripts containing only `CREATE TABLE IF NOT EXISTS`
-(`sql/20261225-quota-increase-request.sql`) are safe to re-run; scripts with `ALTER TABLE`
+(`sql/20261225-quota-increase-request.sql`, `sql/20261228-memory-bindings.sql`) are safe to
+re-run; scripts with `ALTER TABLE`
 are upgrade-only, and a second run fails with `Duplicate column name` / `Duplicate key name`,
 deliberately.
 
@@ -1449,4 +1455,5 @@ mysql -u... -p dbname < sql/20261226-agent-summary.sql         # agents probe-he
 mysql -u... -p dbname < sql/20261226-mcp-summary.sql           # mcp_servers probe-health columns + mcp_tool_calls index
 mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + quota/outbox tables
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps settings columns + alert override/state tables
+mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings table
 ```

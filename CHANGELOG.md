@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Summary quota and usage for group admins.** `group_admin` can now view quota and usage on the group, user and project Summary pages for targets inside their department scope (bound groups and descendants); the underlying read-only endpoints enforce the same scope.
 
+### Database migration
+
+- **MySQL: `sql/20261228-memory-bindings.sql`.** Creates the `memory_bindings` table
+  (`CREATE TABLE IF NOT EXISTS` only, so re-running it is safe) used by the memory identity-binding
+  admin API and `-memory=core`; run it before starting the new binary on a MySQL instance whose
+  schema predates this change. Fresh installs from the updated `sql/init.sql` already include the
+  table and must not run it. SQLite picks it up through AutoMigrate.
+
 ## [0.4.0] - 2026-12-27
 
 ### ⚠️ Breaking
