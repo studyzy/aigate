@@ -15129,8 +15129,10 @@ components:
     AssistantConfigInput:
       type: object
       description: |
-        保存助手配置的完整请求体。`service_model_id` 必填（启用中的 chat 服务模型）；审查模型 0 表示与助手模型相同；
-        阈值 0–100、超时 30–1800 秒；启用时同一事务为当前操作管理员创建/重建内部密钥。
+        保存助手配置的完整请求体。`service_model_id` 与 `approval_timeout_seconds` 为必填（JSON 省略对应的零值会被校验拒绝）；
+        `enabled`、`reviewer_service_model_id`、`risk_threshold` 与 `rebuild_internal_key` 可省略，按零值（false/0/false）保存。
+        `service_model_id` 必须是启用中的 chat 服务模型；审查模型 0 表示与助手模型相同；`risk_threshold` 0–100（0 合法；
+        GET 缺省配置行显示 80）；`approval_timeout_seconds` 30–1800 秒；启用时同一事务为当前操作管理员创建/重建内部密钥。
       properties:
         enabled:
           type: boolean
@@ -15148,17 +15150,17 @@ components:
           type: integer
           minimum: 0
           maximum: 100
-          default: 80
+          description: 0–100；省略时按 0 保存（0 是合法阈值；GET 缺省配置行显示 80）
         approval_timeout_seconds:
           type: integer
           minimum: 30
           maximum: 1800
-          default: 600
+          description: 30–1800 秒；必填（省略时为 0，会被校验拒绝）
         rebuild_internal_key:
           type: boolean
           default: false
           description: 显式原地重建内部专用密钥并接管为当前操作管理员所有
-      required: [enabled, service_model_id, risk_threshold, approval_timeout_seconds]
+      required: [service_model_id, approval_timeout_seconds]
 
     AssistantSession:
       type: object
@@ -15517,7 +15519,8 @@ components:
       type: object
       description: |
         SSE `data` 段的 Event JSON 形状：`id` 为持久化 seq（临时 `secret_once` 为 0 且 SSE 不输出 `id` 行），
-        `run_id` 为运行 ID，`type` 为事件类型，`payload` 为该类型对应的载荷对象（见各载荷 schema）。
+        `type` 为事件类型，`payload` 为该类型对应的载荷对象（见各载荷 schema）；`run_id` 为运行 ID（DTO 标注 `omitempty`，
+        为空时省略；Broker 发布的事件始终带 `run_id`）。
       properties:
         id:
           type: integer
@@ -15535,7 +15538,7 @@ components:
             AssistantApprovalCard；`approval_resolved` → AssistantApprovalResolvedPayload；`file_ready` →
             AssistantFileReadyPayload；`secret_once` → AssistantSecretOncePayload；`error` →
             AssistantErrorPayload；`done` → AssistantDonePayload。
-      required: [id, run_id, type]
+      required: [id, type]
 
     AssistantMessageDeltaPayload:
       type: object

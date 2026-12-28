@@ -262,7 +262,6 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 157 | `finops showback` | `GET /admin/finops/showback` → GET `/admin/finops/showback` | `aigatectl finops showback --scope group --period 2026-12 --format csv` |
 | 158 | `usage reconciliation` | `GET /admin/usage/reconciliation` → GET `/admin/usage/reconciliation` | `aigatectl usage reconciliation --start 2026-01-01 --end 2026-01-31` |
 | 159 | `usage outbox-retry` | `POST /admin/usage/outbox/retry` → POST `/admin/usage/outbox/retry` | `aigatectl usage outbox-retry --data '{"usage_ids":[]}'` |
-
 | 160 | `assistant config get` | `GET /admin/assistant/config` → GET `/admin/assistant/config` | `aigatectl assistant config get` |
 | 161 | `assistant config set` | `PUT /admin/assistant/config` → PUT `/admin/assistant/config` | `aigatectl assistant config set --data @assistant-config.json` |
 | 162 | `assistant sessions list` | `GET /admin/assistant/sessions` → GET `/admin/assistant/sessions` | `aigatectl assistant sessions list --page 1 --page-size 20` |
@@ -274,6 +273,7 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 168 | `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` → GET `/admin/assistant/sessions/{id}/stream` | `aigatectl assistant sessions stream --id sess-9f2a --after 0` |
 | 169 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
 | 170 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
+
 `health`, `build-info` and `metrics` are single-token commands (`aigatectl health`,
 `aigatectl build-info`, `aigatectl metrics`); `health` and `build-info` need no credentials
 while `metrics` uses the admin token. Every other command uses two tokens `<resource>

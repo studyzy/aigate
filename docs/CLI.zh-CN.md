@@ -253,7 +253,6 @@ token（如 `self usage summary`、`self keys list`、`self token get`、`assist
 | 157 | `finops showback` | `GET /admin/finops/showback` → GET `/admin/finops/showback` | `aigatectl finops showback --scope group --period 2026-12 --format csv` |
 | 158 | `usage reconciliation` | `GET /admin/usage/reconciliation` → GET `/admin/usage/reconciliation` | `aigatectl usage reconciliation --start 2026-01-01 --end 2026-01-31` |
 | 159 | `usage outbox-retry` | `POST /admin/usage/outbox/retry` → POST `/admin/usage/outbox/retry` | `aigatectl usage outbox-retry --data '{"usage_ids":[]}'` |
-
 | 160 | `assistant config get` | `GET /admin/assistant/config` → GET `/admin/assistant/config` | `aigatectl assistant config get` |
 | 161 | `assistant config set` | `PUT /admin/assistant/config` → PUT `/admin/assistant/config` | `aigatectl assistant config set --data @assistant-config.json` |
 | 162 | `assistant sessions list` | `GET /admin/assistant/sessions` → GET `/admin/assistant/sessions` | `aigatectl assistant sessions list --page 1 --page-size 20` |
@@ -265,6 +264,7 @@ token（如 `self usage summary`、`self keys list`、`self token get`、`assist
 | 168 | `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` → GET `/admin/assistant/sessions/{id}/stream` | `aigatectl assistant sessions stream --id sess-9f2a --after 0` |
 | 169 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
 | 170 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
+
 `health`、`build-info` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl build-info`、
 `aigatectl metrics`）：`health` 与 `build-info` 不需要任何凭据，`metrics` 使用 admin token；
 其余命令为 `<resource> <command>` 两级（`self` 与 `assistant` 子组为三级）。本地命令 `version` 与 `--help`

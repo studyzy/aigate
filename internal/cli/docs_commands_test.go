@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,9 @@ type docsCommandRow struct {
 
 // docsCommandRowRe 抽取表格前两列：`| 12 | `keys list` | `GET /admin/keys` → ...`。
 var docsCommandRowRe = regexp.MustCompile("^\\| *\\d+ *\\| *`([^`]+)` *\\| *`([A-Z]+) ([^`]+)`")
+
+// docsCommandNumberRe 抽取命令表首列的行号。
+var docsCommandNumberRe = regexp.MustCompile("^\\| *(\\d+) *\\|")
 
 // parseDocsCommands 读取 docs/CLI.md 的命令总表，返回每一行的命令与端点。
 // 只解析 §3「命令总表」，因此按「| # | 命令 | 方法 · 路径 |」行首数字定位即可；
@@ -277,6 +281,59 @@ func TestAllResourcesHaveHelp(t *testing.T) {
 	for _, r := range names {
 		if got := helpResourceCommands(t, r); len(got) == 0 {
 			t.Errorf("资源 %s 的 --help 没有列出任何命令", r)
+		}
+	}
+}
+
+// TestCLICommandTablesAreContiguous 断言两份 CLI 文档的命令总表都是连续的 GFM 表格：
+// 1–170 行之间不得出现空行或普通段落（否则渲染会断表），最后一行之后必须有空行再跟正文。
+func TestCLICommandTablesAreContiguous(t *testing.T) {
+	for _, name := range []string{"docs/CLI.md", "docs/CLI.zh-CN.md"} {
+		data, err := os.ReadFile("../../" + name)
+		if err != nil {
+			t.Fatalf("读 %s 失败: %v", name, err)
+		}
+		lines := strings.Split(string(data), "\n")
+		first, last := -1, -1
+		var numbers []int
+		for i, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if !docsCommandRowRe.MatchString(trimmed) {
+				continue
+			}
+			if first < 0 {
+				first = i
+			}
+			if last >= 0 && i != last+1 {
+				t.Errorf("%s 命令表在第 %d 行后断开：下一行是第 %d 行（表格中间出现非表格行）", name, last+1, i+1)
+			}
+			last = i
+			m := docsCommandNumberRe.FindStringSubmatch(trimmed)
+			if m == nil {
+				t.Errorf("%s 第 %d 行缺少命令表序号", name, i+1)
+				continue
+			}
+			n, convErr := strconv.Atoi(m[1])
+			if convErr != nil {
+				t.Errorf("%s 第 %d 行序号 %q 不是整数", name, i+1, m[1])
+				continue
+			}
+			numbers = append(numbers, n)
+		}
+		if first < 0 {
+			t.Fatalf("%s 未找到命令表", name)
+		}
+		if len(numbers) != 170 {
+			t.Errorf("%s 命令表行数 = %d，期望 170", name, len(numbers))
+		}
+		for i, n := range numbers {
+			if n != i+1 {
+				t.Errorf("%s 命令表第 %d 行序号 = %d，期望 %d", name, i+1, n, i+1)
+				break
+			}
+		}
+		if last+1 >= len(lines) || strings.TrimSpace(lines[last+1]) != "" {
+			t.Errorf("%s 命令表最后一行（第 %d 行）之后缺少空行", name, last+1)
 		}
 	}
 }

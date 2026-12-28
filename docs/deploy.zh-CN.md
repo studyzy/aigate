@@ -510,8 +510,9 @@ mysql -u... -p dbname < sql/20261228-admin-assistant.sql
 旧副本收到助手路由请求会返回 404。请先升级全部副本（或仅把助手流量路由到已升级副本）再启用功能：
 混合版本期间旧副本仍返回 404，且不参与进程内运行。回滚时先在新副本上把 `enabled=false`（停止新运行；
 优雅停机取消在途运行），再回滚二进制；**保留六张新表**——旧二进制能容忍它们并保留审计/审批历史。
-删除这些表需要停止全部助手写入方且会丢失会话/审批历史，既非必需也不推荐。回滚遗留的待决审批会由
-清理逻辑置为过期（旧二进制不会处理它们）。
+删除这些表需要停止全部助手写入方且会丢失会话/审批历史，既非必需也不推荐。回滚遗留的待决审批会留在
+数据库中，直到升级后的二进制运行助手清理/恢复流程时才被置为过期（旧二进制不会触碰它们）；旧/新二进制
+都不会自动执行它们：已批准但尚未执行的审批在恢复时按中止处理，绝不自动执行。
 
 **主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖五列，包括
 `assistant_config.internal_key_enc` 与 `assistant_approvals.arguments_enc`。双密钥窗口内新旧密钥密文
@@ -737,11 +738,11 @@ schema 迁移仍以 `CHANGELOG.md` 的 0.4.0 Breaking 段与下方「仅 MySQL�
 1. 停掉所有 0.3.0 副本。
 2. 在 MySQL 上执行 0.4.0 所需的 schema 迁移——特别是
    `sql/20261223-remove-routing-scope.sql`、`sql/20261225-user-access-token.sql`、
-   `sql/20261225-quota-unit.sql`、`sql/20261226-quota-accounting.sql`、
-   `sql/20261227-finops.sql` 与 `sql/20261228-admin-assistant.sql`（非幂等，只执行一次，创建六张
-   助手表），以及 `CHANGELOG.md` 0.4.0 说明与下方「仅 MySQL」各节要求的其它脚本——并按更新后的
-   `sql/init.sql` 重建以处理 `protocol_type` 的 JSON 数组化变更。
-   SQLite 在启动时由 AutoMigrate 补齐。
+   `sql/20261225-quota-unit.sql`、`sql/20261226-quota-accounting.sql` 与
+   `sql/20261227-finops.sql`，以及 `CHANGELOG.md` 0.4.0 说明与下方「仅 MySQL」各节要求的
+   其它脚本——并按更新后的 `sql/init.sql` 重建以处理 `protocol_type` 的 JSON 数组化变更。
+   SQLite 在启动时由 AutoMigrate 补齐。（管理助手是 Unreleased 特性，不属于 0.4.0；启用它的存量
+   MySQL 实例还需要执行 `sql/20261228-admin-assistant.sql`，见「管理助手」。）
 3. 所有副本用 0.3.0 当时的同一把主密钥启动 0.4.0，若它当时未配主密钥则现在配置一把（这一步
    不需要旧密钥）。
 4. 确认启动自检报告显示加密已启用、`key_id` 符合预期，且告警符合你的意图；随后验证请求正常。
@@ -1052,9 +1053,9 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 已包含全部结构，不得执行这些脚本；SQLite 在启动时由 AutoMigrate 补齐。仅含
 `CREATE TABLE IF NOT EXISTS` 的脚本（`sql/20261225-quota-increase-request.sql`）可安全重复执行；
 含 `ALTER TABLE` 的脚本仅用于升级，第二次执行会以 `Duplicate column name` / `Duplicate key name`
-失败，这是刻意的。`sql/20261228-admin-assistant.sql` 的六张表使用不带 `IF NOT EXISTS` 的
-`CREATE TABLE`，因此同样仅用于升级、只能执行一次；它应在启动提供管理助手的二进制之前执行。
-旧二进制不读写这些表，提前执行是安全的。
+失败，这是刻意的。（管理助手是 Unreleased 特性，不属于 0.4.0；其
+`sql/20261228-admin-assistant.sql` 使用不带 `IF NOT EXISTS` 的 `CREATE TABLE`，同样仅用于升级、
+只能执行一次，是启用助手的存量 MySQL 实例所需脚本，见「管理助手」。）
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # 用户/分组/全站限制 + quota_soft_alerts
@@ -1067,5 +1068,4 @@ mysql -u... -p dbname < sql/20261226-agent-summary.sql         # agents 探测�
 mysql -u... -p dbname < sql/20261226-mcp-summary.sql           # mcp_servers 探测健康列 + mcp_tool_calls 索引
 mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + 配额/outbox 表
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps 设置列 + 告警覆盖/状态表
-mysql -u... -p dbname < sql/20261228-admin-assistant.sql       # 六张助手表（非幂等，只执行一次）
 ```

@@ -665,7 +665,10 @@ replicas still return 404 and do not participate in the in-process runtime. To r
 then roll the binary back; **keep the six new tables** — the old binary tolerates them and they
 preserve audit/approval history. Dropping them requires stopping all assistant writers and loses
 session/approval history; it is neither required nor recommended. Pending approvals left behind by a
-rollback are expired by the cleanup path (the old binary does nothing with them).
+rollback remain pending in the database until an upgraded binary runs the assistant
+cleanup/recovery path; the old binary never touches them. Neither the old nor the upgraded
+binary executes them automatically: approved-but-unclaimed approvals are aborted on recovery,
+never executed.
 
 **Master key rotation.** The rotation, `-migrate-encrypt` and the startup security self-check now
 cover five columns, including `assistant_config.internal_key_enc` and
@@ -944,12 +947,13 @@ the production default is now `false`.
 1. Stop all 0.3.0 replicas.
 2. On MySQL, run the schema migrations required by 0.4.0 — in particular
    `sql/20261223-remove-routing-scope.sql`, `sql/20261225-user-access-token.sql`,
-   `sql/20261225-quota-unit.sql`, `sql/20261226-quota-accounting.sql`,
-   `sql/20261227-finops.sql` and `sql/20261228-admin-assistant.sql` (non-idempotent,
-   creates six assistant tables once), plus any other script required by the
-   `CHANGELOG.md` 0.4.0 notes and the MySQL sections below — and rebuild from the updated
+   `sql/20261225-quota-unit.sql`, `sql/20261226-quota-accounting.sql` and
+   `sql/20261227-finops.sql`, plus any other script required by the `CHANGELOG.md`
+   0.4.0 notes and the MySQL sections below — and rebuild from the updated
    `sql/init.sql` for the `protocol_type` JSON-array change. SQLite uses
-   AutoMigrate at startup.
+   AutoMigrate at startup. (The management assistant is an Unreleased feature, not part of
+   0.4.0; existing MySQL instances that enable it additionally need
+   `sql/20261228-admin-assistant.sql` — see "Management assistant".)
 3. Start 0.4.0 on all replicas with the same master key the 0.3.0 deployment used,
    or set a master key now if it had none (no previous key is needed in this step).
 4. Confirm the startup self-check reports encryption enabled with the expected
@@ -1311,10 +1315,10 @@ already contain all of them and must not run the scripts; SQLite picks them up t
 AutoMigrate at startup. Scripts containing only `CREATE TABLE IF NOT EXISTS`
 (`sql/20261225-quota-increase-request.sql`) are safe to re-run; scripts with `ALTER TABLE`
 are upgrade-only, and a second run fails with `Duplicate column name` / `Duplicate key name`,
-deliberately. `sql/20261228-admin-assistant.sql` uses plain `CREATE TABLE` (no
-`IF NOT EXISTS`) for its six tables and is therefore also upgrade-only: run it exactly once
-before starting a binary that serves the management assistant. The old binary ignores these
-tables, so applying it early is safe.
+deliberately. (The management assistant is an Unreleased feature, not part of 0.4.0; its
+`sql/20261228-admin-assistant.sql` script uses plain `CREATE TABLE` without `IF NOT EXISTS`,
+is also upgrade-only, and is required on existing MySQL instances that enable the assistant —
+see "Management assistant".)
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # user/group/site limits + quota_soft_alerts
@@ -1327,5 +1331,4 @@ mysql -u... -p dbname < sql/20261226-agent-summary.sql         # agents probe-he
 mysql -u... -p dbname < sql/20261226-mcp-summary.sql           # mcp_servers probe-health columns + mcp_tool_calls index
 mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + quota/outbox tables
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps settings columns + alert override/state tables
-mysql -u... -p dbname < sql/20261228-admin-assistant.sql       # six assistant tables (non-idempotent: run once)
 ```
