@@ -358,6 +358,16 @@ func assistantAuditRows(t *testing.T, store *model.Store) []model.AdminAuditLog 
 	return loadAuditRows(t, store, model.AdminAuditLogFilter{Page: 1, PageSize: 500})
 }
 
+// assistantChangeByField 按字段名查找审计差异，找不到返回 (nil, false)。
+func assistantChangeByField(changes []map[string]any, field string) (map[string]any, bool) {
+	for _, change := range changes {
+		if change["field"] == field {
+			return change, true
+		}
+	}
+	return nil, false
+}
+
 // assistantWaitFor 在超时内轮询条件。
 func assistantWaitFor(t *testing.T, timeout time.Duration, cond func() bool) bool {
 	t.Helper()
@@ -687,6 +697,12 @@ func TestAssistantConfigEnableAuditAndNoSecretLeak(t *testing.T) {
 	if enabledChange["before"] != false || enabledChange["after"] != true {
 		t.Errorf("enabled change = %+v", enabledChange)
 	}
+	if change, ok := assistantChangeByField(changes, "internal_key_rebuilt"); !ok || change["after"] != true {
+		t.Errorf("first save missing internal_key_rebuilt marker: %+v", changes)
+	}
+	if _, ok := assistantChangeByField(changes, "internal_key_rebuild_requested"); ok {
+		t.Errorf("first save unexpectedly marked rebuild requested: %+v", changes)
+	}
 	if strings.Contains(auditRow.ChangesJSON, plain) || strings.Contains(auditRow.ChangesJSON, row.InternalKeyEnc) ||
 		strings.Contains(auditRow.ChangesJSON, key.ProxyTokenHash) {
 		t.Errorf("config audit changes leak key material: %s", auditRow.ChangesJSON)
@@ -717,6 +733,9 @@ func TestAssistantConfigEnableAuditAndNoSecretLeak(t *testing.T) {
 	timeoutChange := auditChangeByField(t, changes, "approval_timeout_seconds")
 	if timeoutChange["before"] != float64(600) || timeoutChange["after"] != float64(900) {
 		t.Errorf("approval_timeout_seconds change = %+v", timeoutChange)
+	}
+	if _, ok := assistantChangeByField(changes, "internal_key_rebuilt"); ok {
+		t.Errorf("normal config save falsely marked hidden key rebuilt: %+v", changes)
 	}
 
 	// 重建内部密钥：原地更换哈希与密文，响应仍不泄露新密钥。
@@ -749,6 +768,110 @@ func TestAssistantConfigEnableAuditAndNoSecretLeak(t *testing.T) {
 	if strings.Contains(raw, newPlain) || strings.Contains(raw, rebuiltRow.InternalKeyEnc) {
 		t.Errorf("rebuilt config response leaks key material: %s", raw)
 	}
+	auditRows = loadAuditRows(t, f.store, model.AdminAuditLogFilter{ResourceType: model.AuditResourceAssistantConfig, Action: "update", Page: 1, PageSize: 50})
+	if len(auditRows) != 3 {
+		t.Fatalf("config audit rows = %d, want 3", len(auditRows))
+	}
+	changes = decodeAuditChanges(t, auditRows[0])
+	if change, ok := assistantChangeByField(changes, "internal_key_rebuilt"); !ok || change["after"] != true {
+		t.Errorf("explicit rebuild missing internal_key_rebuilt marker: %+v", changes)
+	}
+	if change, ok := assistantChangeByField(changes, "internal_key_rebuild_requested"); !ok || change["after"] != true {
+		t.Errorf("explicit rebuild missing internal_key_rebuild_requested marker: %+v", changes)
+	}
+	if change, ok := assistantChangeByField(changes, "internal_key_prefix_changed"); !ok || change["after"] != true {
+		t.Errorf("explicit rebuild missing internal_key_prefix_changed marker: %+v", changes)
+	}
+	if _, ok := assistantChangeByField(changes, "internal_key_owner_id"); ok {
+		t.Errorf("same-owner rebuild unexpectedly reported owner change: %+v", changes)
+	}
+	if strings.Contains(auditRows[0].ChangesJSON, newPlain) || strings.Contains(auditRows[0].ChangesJSON, rebuiltRow.InternalKeyEnc) ||
+		strings.Contains(auditRows[0].ChangesJSON, newKey.ProxyTokenHash) {
+		t.Errorf("explicit rebuild audit changes leak key material: %s", auditRows[0].ChangesJSON)
+	}
+
+	// 隐式修复：先停用内部密钥，再普通保存配置（不带 rebuild_internal_key）应原地重建密钥，
+	// 审计记录 rebuilt/前缀变化/状态修复，但不标记显式 rebuild_requested。
+	if _, err := f.store.UpdateAPIKey(ctx, rebuiltRow.InternalKeyID, map[string]any{"enabled": false}); err != nil {
+		t.Fatalf("disable internal key: %v", err)
+	}
+	status, body = doRequest(t, f.srv, http.MethodPut, "/admin/assistant/config", f.adminToken, map[string]any{
+		"enabled": true, "service_model_id": f.serviceID, "reviewer_service_model_id": 0,
+		"risk_threshold": 70, "approval_timeout_seconds": 900,
+	})
+	assertStatus(t, status, http.StatusOK, body)
+	cfgRepaired := mustDecode[assistantConfigResponse](t, body)
+	if cfgRepaired.Version != 4 || !cfgRepaired.Ready || cfgRepaired.InternalKey.OwnerID != f.adminID {
+		t.Errorf("implicit repair config = %+v", cfgRepaired)
+	}
+	repairedRow, err := f.store.GetAssistantConfig(ctx)
+	if err != nil {
+		t.Fatalf("GetAssistantConfig after implicit repair: %v", err)
+	}
+	repairedKey, err := f.store.GetAPIKeyByID(ctx, repairedRow.InternalKeyID)
+	if err != nil {
+		t.Fatalf("GetAPIKeyByID after implicit repair: %v", err)
+	}
+	if repairedKey.ProxyTokenPrefix == newKey.ProxyTokenPrefix {
+		t.Errorf("implicit repair did not rotate internal key prefix")
+	}
+	auditRows = loadAuditRows(t, f.store, model.AdminAuditLogFilter{ResourceType: model.AuditResourceAssistantConfig, Action: "update", Page: 1, PageSize: 50})
+	if len(auditRows) != 4 {
+		t.Fatalf("config audit rows = %d, want 4", len(auditRows))
+	}
+	changes = decodeAuditChanges(t, auditRows[0])
+	if change, ok := assistantChangeByField(changes, "internal_key_rebuilt"); !ok || change["after"] != true {
+		t.Errorf("implicit repair missing internal_key_rebuilt marker: %+v", changes)
+	}
+	if _, ok := assistantChangeByField(changes, "internal_key_rebuild_requested"); ok {
+		t.Errorf("implicit repair falsely marked explicit rebuild requested: %+v", changes)
+	}
+	if change, ok := assistantChangeByField(changes, "internal_key_prefix_changed"); !ok || change["after"] != true {
+		t.Errorf("implicit repair missing internal_key_prefix_changed marker: %+v", changes)
+	}
+	if change, ok := assistantChangeByField(changes, "internal_key_status"); !ok || change["before"] != "disabled" || change["after"] != "ready" {
+		t.Errorf("implicit repair internal_key_status change = %+v (ok=%t)", change, ok)
+	}
+	if change, ok := assistantChangeByField(changes, "internal_key_ready"); !ok || change["before"] != false || change["after"] != true {
+		t.Errorf("implicit repair internal_key_ready change = %+v (ok=%t)", change, ok)
+	}
+	if change, ok := assistantChangeByField(changes, "internal_key_enabled_changed"); !ok || change["after"] != true {
+		t.Errorf("implicit repair missing internal_key_enabled_changed marker: %+v", changes)
+	}
+
+	// 显式接管：另一管理员带 rebuild_internal_key=true 保存配置，密钥属主转移且审计可辨识。
+	status, body = doRequest(t, f.srv, http.MethodPut, "/admin/assistant/config", f.admin2Token, map[string]any{
+		"enabled": true, "service_model_id": f.serviceID, "reviewer_service_model_id": 0,
+		"risk_threshold": 70, "approval_timeout_seconds": 900, "rebuild_internal_key": true,
+	})
+	assertStatus(t, status, http.StatusOK, body)
+	cfgTaken := mustDecode[assistantConfigResponse](t, body)
+	if cfgTaken.Version != 5 || !cfgTaken.Ready || cfgTaken.InternalKey.OwnerID != f.admin2ID ||
+		cfgTaken.InternalKey.OwnerUsername != "assistant-admin-2" || cfgTaken.UpdatedBy != f.admin2ID {
+		t.Errorf("ownership takeover config = %+v", cfgTaken)
+	}
+	auditRows = loadAuditRows(t, f.store, model.AdminAuditLogFilter{ResourceType: model.AuditResourceAssistantConfig, Action: "update", Page: 1, PageSize: 50})
+	if len(auditRows) != 5 {
+		t.Fatalf("config audit rows = %d, want 5", len(auditRows))
+	}
+	takeoverRow := auditRows[0]
+	if takeoverRow.ActorUsername != "assistant-admin-2" {
+		t.Errorf("takeover audit actor = %q", takeoverRow.ActorUsername)
+	}
+	changes = decodeAuditChanges(t, takeoverRow)
+	ownerChange := auditChangeByField(t, changes, "internal_key_owner_id")
+	if ownerChange["before"] != float64(f.adminID) || ownerChange["after"] != float64(f.admin2ID) {
+		t.Errorf("internal_key_owner_id change = %+v", ownerChange)
+	}
+	if change, ok := assistantChangeByField(changes, "internal_key_rebuilt"); !ok || change["after"] != true {
+		t.Errorf("takeover missing internal_key_rebuilt marker: %+v", changes)
+	}
+	if change, ok := assistantChangeByField(changes, "internal_key_rebuild_requested"); !ok || change["after"] != true {
+		t.Errorf("takeover missing internal_key_rebuild_requested marker: %+v", changes)
+	}
+	if change, ok := assistantChangeByField(changes, "internal_key_prefix_changed"); !ok || change["after"] != true {
+		t.Errorf("takeover missing internal_key_prefix_changed marker: %+v", changes)
+	}
 
 	// 禁用：ready=false，原因正确。
 	status, body = doRequest(t, f.srv, http.MethodPut, "/admin/assistant/config", f.adminToken, map[string]any{
@@ -757,8 +880,12 @@ func TestAssistantConfigEnableAuditAndNoSecretLeak(t *testing.T) {
 	})
 	assertStatus(t, status, http.StatusOK, body)
 	cfg4 := mustDecode[assistantConfigResponse](t, body)
-	if cfg4.Enabled || cfg4.Ready || cfg4.ReadyReason != "assistant is disabled" || cfg4.Version != 4 {
+	if cfg4.Enabled || cfg4.Ready || cfg4.ReadyReason != "assistant is disabled" || cfg4.Version != 6 {
 		t.Errorf("disabled config = %+v", cfg4)
+	}
+	auditRows = loadAuditRows(t, f.store, model.AdminAuditLogFilter{ResourceType: model.AuditResourceAssistantConfig, Action: "update", Page: 1, PageSize: 50})
+	if len(auditRows) != 6 {
+		t.Errorf("config audit rows after disable = %d, want 6", len(auditRows))
 	}
 }
 
@@ -847,6 +974,9 @@ func TestAssistantSessionsCRUDPaginationOwnershipAndAudit(t *testing.T) {
 	} {
 		status, body = doRequest(t, f.srv, req.method, req.path, f.admin2Token, req.body)
 		assertStatus(t, status, http.StatusNotFound, body)
+		if msg := assistantErrorMessage(t, body); msg != "assistant resource not found" {
+			t.Errorf("%s %s not found message = %q", req.method, req.path, msg)
+		}
 	}
 
 	// 更新标题/模式与校验。
@@ -937,6 +1067,28 @@ func TestAssistantSessionsCRUDPaginationOwnershipAndAudit(t *testing.T) {
 	}
 }
 
+// TestAssistantSessionLimitMaps429 断言每管理员会话上限映射为 429 且失败创建不落审计。
+func TestAssistantSessionLimitMaps429(t *testing.T) {
+	f := newAssistantAdminFixture(t)
+	ctx := context.Background()
+	for i := int64(0); i < model.AssistantMaxSessionsPerAdmin; i++ {
+		if _, err := f.store.CreateAssistantSession(ctx, f.adminID, "seed", "manual", fmt.Sprintf("seed-session-%d", i)); err != nil {
+			t.Fatalf("seed session %d: %v", i, err)
+		}
+	}
+	status, body := doRequest(t, f.srv, http.MethodPost, "/admin/assistant/sessions", f.adminToken, map[string]any{"title": "one-too-many"})
+	assertStatus(t, status, http.StatusTooManyRequests, body)
+	if msg := assistantErrorMessage(t, body); msg != "assistant session limit reached" {
+		t.Errorf("session limit message = %q", msg)
+	}
+	rows := loadAuditRows(t, f.store, model.AdminAuditLogFilter{
+		ResourceType: model.AuditResourceAssistantSession, Action: "create", Page: 1, PageSize: 50,
+	})
+	if len(rows) != 0 {
+		t.Errorf("rejected session create produced %d audit rows, want 0", len(rows))
+	}
+}
+
 // TestAssistantDeleteSessionCancelsActiveRun 断言删除会话取消活跃运行并清理数据。
 func TestAssistantDeleteSessionCancelsActiveRun(t *testing.T) {
 	f := newAssistantAdminFixture(t)
@@ -983,6 +1135,9 @@ func TestAssistantMessagesRunsErrorsAndAudit(t *testing.T) {
 	// 非本人会话 404（配置禁用时也会先校验 owner）。
 	status, body := doRequest(t, f.srv, http.MethodPost, messagesPath(other.ID), f.adminToken, map[string]any{"content": "hi"})
 	assertStatus(t, status, http.StatusNotFound, body)
+	if msg := assistantErrorMessage(t, body); msg != "assistant resource not found" {
+		t.Errorf("not found message = %q, want fixed message", msg)
+	}
 
 	// 内容校验（配置未启用时先报 400）。
 	longContent := strings.Repeat("z", 16*1024+1)
@@ -1017,7 +1172,7 @@ func TestAssistantMessagesRunsErrorsAndAudit(t *testing.T) {
 	// 禁用 409。
 	status, body = doRequest(t, f.srv, http.MethodPost, messagesPath(session.ID), f.adminToken, map[string]any{"content": "hello"})
 	assertStatus(t, status, http.StatusConflict, body)
-	if msg := assistantErrorMessage(t, body); !strings.Contains(msg, "assistant is disabled") {
+	if msg := assistantErrorMessage(t, body); msg != "assistant is disabled" {
 		t.Errorf("disabled message = %q", msg)
 	}
 
@@ -1029,7 +1184,7 @@ func TestAssistantMessagesRunsErrorsAndAudit(t *testing.T) {
 	}
 	status, body = doRequest(t, f.srv, http.MethodPost, messagesPath(session.ID), f.adminToken, map[string]any{"content": "hello"})
 	assertStatus(t, status, http.StatusConflict, body)
-	if msg := assistantErrorMessage(t, body); !strings.Contains(msg, "assistant is not ready") {
+	if msg := assistantErrorMessage(t, body); msg != "assistant is not ready" {
 		t.Errorf("not ready message = %q", msg)
 	}
 	if _, err := f.store.UpdateAPIKey(ctx, cfg.InternalKey.ID, map[string]any{"enabled": true}); err != nil {
@@ -1060,7 +1215,9 @@ func TestAssistantMessagesRunsErrorsAndAudit(t *testing.T) {
 	// 同会话已有活跃运行 → 409。
 	status, body = doRequest(t, f.srv, http.MethodPost, messagesPath(session.ID), f.adminToken, map[string]any{"content": "second"})
 	assertStatus(t, status, http.StatusConflict, body)
-	assistantErrorMessage(t, body)
+	if msg := assistantErrorMessage(t, body); msg != "assistant run already active" {
+		t.Errorf("run active message = %q", msg)
+	}
 
 	// 每管理员最多 2 个活跃运行：sessionB 成功，sessionC 429。
 	sessionB := f.createSession(t, f.adminToken, "messages b", "manual")
@@ -1069,7 +1226,7 @@ func TestAssistantMessagesRunsErrorsAndAudit(t *testing.T) {
 	sessionC := f.createSession(t, f.adminToken, "messages c", "manual")
 	status, body = doRequest(t, f.srv, http.MethodPost, messagesPath(sessionC.ID), f.adminToken, map[string]any{"content": "c"})
 	assertStatus(t, status, http.StatusTooManyRequests, body)
-	if msg := assistantErrorMessage(t, body); !strings.Contains(msg, "run limit reached") {
+	if msg := assistantErrorMessage(t, body); msg != "assistant run limit reached" {
 		t.Errorf("run limit message = %q", msg)
 	}
 
@@ -1090,6 +1247,9 @@ func TestAssistantMessagesRunsErrorsAndAudit(t *testing.T) {
 	assertStatus(t, status, http.StatusOK, body)
 	status, body = doRequest(t, f.srv, http.MethodPost, cancelPath(session.ID), f.admin2Token, nil)
 	assertStatus(t, status, http.StatusNotFound, body)
+	if msg := assistantErrorMessage(t, body); msg != "assistant resource not found" {
+		t.Errorf("cancel not found message = %q", msg)
+	}
 
 	// 释放一个槽位后 sessionC 可启动。
 	status, body = doRequest(t, f.srv, http.MethodPost, messagesPath(sessionC.ID), f.adminToken, map[string]any{"content": "c now"})
@@ -1145,7 +1305,7 @@ func TestAssistantMessagesRunsErrorsAndAudit(t *testing.T) {
 	}
 	status, body = doRequest(t, f.srv, http.MethodPost, messagesPath(sessionD.ID), f.adminToken, map[string]any{"content": "after shutdown"})
 	assertStatus(t, status, http.StatusServiceUnavailable, body)
-	if msg := assistantErrorMessage(t, body); !strings.Contains(msg, "shutting down") {
+	if msg := assistantErrorMessage(t, body); msg != "assistant service is shutting down" {
 		t.Errorf("shutdown message = %q", msg)
 	}
 }
@@ -1161,7 +1321,7 @@ func TestAssistantStreamSSEWithAuditAndReplay(t *testing.T) {
 	// 无活跃运行 → 409 JSON（非 SSE）。
 	status, body := doRequest(t, f.srv, http.MethodGet, streamPath, f.adminToken, nil)
 	assertStatus(t, status, http.StatusConflict, body)
-	if msg := assistantErrorMessage(t, body); !strings.Contains(msg, "no active run") {
+	if msg := assistantErrorMessage(t, body); msg != "assistant session has no active run" {
 		t.Errorf("no active run message = %q", msg)
 	}
 
@@ -1186,6 +1346,9 @@ func TestAssistantStreamSSEWithAuditAndReplay(t *testing.T) {
 	// 非本人 SSE → 404 JSON。
 	status, body = doRequest(t, f.srv, http.MethodGet, streamPath, f.admin2Token, nil)
 	assertStatus(t, status, http.StatusNotFound, body)
+	if msg := assistantErrorMessage(t, body); msg != "assistant resource not found" {
+		t.Errorf("stream not found message = %q", msg)
+	}
 
 	// 直接发布事件，验证回放（带 done 事件使连接正常关闭）。
 	assistantPublishEvent(t, f.rt, start.RunID, assistant.EventTypeMessageDelta, `{"content":"hello"}`)
@@ -1314,7 +1477,7 @@ func TestAssistantStreamLimitMaps429(t *testing.T) {
 	if resp3.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("third stream status = %d, want 429; body: %s", resp3.StatusCode, raw3)
 	}
-	if msg := assistantErrorMessage(t, raw3); !strings.Contains(msg, "too many assistant streams") {
+	if msg := assistantErrorMessage(t, raw3); msg != "too many assistant streams" {
 		t.Errorf("limit message = %q", msg)
 	}
 }
@@ -1349,6 +1512,9 @@ func TestAssistantDecisionSafeDTOAndAudit(t *testing.T) {
 	// 非本人 404。
 	status, body := doRequest(t, f.srv, http.MethodPost, decisionPath("apr-owner"), f.admin2Token, map[string]any{"approve": false})
 	assertStatus(t, status, http.StatusNotFound, body)
+	if msg := assistantErrorMessage(t, body); msg != "assistant resource not found" {
+		t.Errorf("decision not found message = %q", msg)
+	}
 
 	// 缺失 approve / 畸形 JSON / 非法 secrets 类型 → 400。
 	status, body = doRequest(t, f.srv, http.MethodPost, decisionPath("apr-owner"), f.adminToken, map[string]any{"reason": "x"})
@@ -1362,6 +1528,9 @@ func TestAssistantDecisionSafeDTOAndAudit(t *testing.T) {
 	// 不存在 → 404。
 	status, body = doRequest(t, f.srv, http.MethodPost, decisionPath("apr-missing"), f.adminToken, map[string]any{"approve": true})
 	assertStatus(t, status, http.StatusNotFound, body)
+	if msg := assistantErrorMessage(t, body); msg != "assistant resource not found" {
+		t.Errorf("missing decision message = %q", msg)
+	}
 
 	// 拒绝成功：安全 DTO，状态落审计。
 	status, body = doRequest(t, f.srv, http.MethodPost, decisionPath("apr-owner"), f.adminToken, map[string]any{"approve": false, "reason": "no need"})
@@ -1379,11 +1548,16 @@ func TestAssistantDecisionSafeDTOAndAudit(t *testing.T) {
 	// 非 pending → 409。
 	status, body = doRequest(t, f.srv, http.MethodPost, decisionPath("apr-owner"), f.adminToken, map[string]any{"approve": true})
 	assertStatus(t, status, http.StatusConflict, body)
-	assistantErrorMessage(t, body)
+	if msg := assistantErrorMessage(t, body); msg != "assistant state conflict" {
+		t.Errorf("non-pending message = %q", msg)
+	}
 
 	// 已过期 pending → 409 并落 expired / 清空密文。
 	status, body = doRequest(t, f.srv, http.MethodPost, decisionPath("apr-expired"), f.adminToken, map[string]any{"approve": false})
 	assertStatus(t, status, http.StatusConflict, body)
+	if msg := assistantErrorMessage(t, body); msg != "assistant state conflict" {
+		t.Errorf("expired message = %q", msg)
+	}
 	expiredRow, err := f.store.GetAssistantApproval(ctx, f.adminID, "apr-expired")
 	if err != nil {
 		t.Fatalf("GetAssistantApproval expired: %v", err)

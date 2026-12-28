@@ -60,9 +60,35 @@ func assistantActor(w http.ResponseWriter, r *http.Request) (*model.User, bool) 
 	return actor, true
 }
 
+// 固定错误文案：404/409/429/503 不回显 err.Error()（服务哨兵可能包装底层驱动错误），
+// 只把包装错误记入日志（元数据），避免内部细节泄露给调用方。
+const (
+	assistantErrNotFound       = "assistant resource not found"
+	assistantErrStateConflict  = "assistant state conflict"
+	assistantErrRunActive      = "assistant run already active"
+	assistantErrDisabled       = "assistant is disabled"
+	assistantErrNotReady       = "assistant is not ready"
+	assistantErrNoActiveRun    = "assistant session has no active run"
+	assistantErrConfigConflict = "assistant configuration was modified concurrently; reload and retry"
+	assistantErrRunLimit       = "assistant run limit reached"
+	assistantErrSessionLimit   = "assistant session limit reached"
+	assistantErrTooManyStreams = "too many assistant streams"
+	assistantErrShuttingDown   = "assistant service is shutting down"
+	assistantErrRunStartFailed = "assistant run failed to start"
+)
+
+// writeAssistantFixedError 写出固定英文错误体，并把包装错误元数据记入日志。
+func writeAssistantFixedError(w http.ResponseWriter, status int, message string, err error) {
+	if err != nil {
+		slog.Warn("assistant request rejected", "status", status, "error", err)
+	}
+	httpx.WriteError(w, status, message)
+}
+
 // writeAssistantError 把 assistant 服务哨兵错误映射为统一英文错误响应：
-// 400 参数/秘密校验；404 不存在或越权；409 禁用/未就绪/状态冲突/活跃运行；429 配额/并发上限；
-// 503 停机；其余（含内部错误与启动失败）只回通用文案并记录日志，不泄露内部细节。
+// 400 参数/秘密校验（服务层构造的安全英文校验文案，无秘密值与 DB 内部细节）；
+// 404 不存在或越权；409 禁用/未就绪/状态冲突/活跃运行；429 配额/并发上限；503 停机；
+// 404/409/429/503 只回固定文案（包装错误仅记日志）；其余（含内部错误与启动失败）回通用文案。
 func writeAssistantError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, assistant.ErrConfigInvalid),
@@ -73,22 +99,29 @@ func writeAssistantError(w http.ResponseWriter, err error) {
 		model.IsValidationError(err):
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, model.ErrAssistantNotFound):
-		httpx.WriteError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, model.ErrAssistantConflict),
-		errors.Is(err, assistant.ErrRunInProgress),
-		errors.Is(err, assistant.ErrServiceDisabled),
-		errors.Is(err, assistant.ErrServiceNotReady),
-		errors.Is(err, assistant.ErrNoActiveRun),
-		errors.Is(err, model.ErrAssistantConfigConflict):
-		httpx.WriteError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, assistant.ErrRunLimitReached),
-		errors.Is(err, assistant.ErrSessionLimitReached),
-		errors.Is(err, assistant.ErrTooManyStreams):
-		httpx.WriteError(w, http.StatusTooManyRequests, err.Error())
+		writeAssistantFixedError(w, http.StatusNotFound, assistantErrNotFound, err)
+	case errors.Is(err, model.ErrAssistantConflict):
+		writeAssistantFixedError(w, http.StatusConflict, assistantErrStateConflict, err)
+	case errors.Is(err, assistant.ErrRunInProgress):
+		writeAssistantFixedError(w, http.StatusConflict, assistantErrRunActive, err)
+	case errors.Is(err, assistant.ErrServiceDisabled):
+		writeAssistantFixedError(w, http.StatusConflict, assistantErrDisabled, err)
+	case errors.Is(err, assistant.ErrServiceNotReady):
+		writeAssistantFixedError(w, http.StatusConflict, assistantErrNotReady, err)
+	case errors.Is(err, assistant.ErrNoActiveRun):
+		writeAssistantFixedError(w, http.StatusConflict, assistantErrNoActiveRun, err)
+	case errors.Is(err, model.ErrAssistantConfigConflict):
+		writeAssistantFixedError(w, http.StatusConflict, assistantErrConfigConflict, err)
+	case errors.Is(err, assistant.ErrRunLimitReached):
+		writeAssistantFixedError(w, http.StatusTooManyRequests, assistantErrRunLimit, err)
+	case errors.Is(err, assistant.ErrSessionLimitReached):
+		writeAssistantFixedError(w, http.StatusTooManyRequests, assistantErrSessionLimit, err)
+	case errors.Is(err, assistant.ErrTooManyStreams):
+		writeAssistantFixedError(w, http.StatusTooManyRequests, assistantErrTooManyStreams, err)
 	case errors.Is(err, assistant.ErrShuttingDown):
-		httpx.WriteError(w, http.StatusServiceUnavailable, err.Error())
+		writeAssistantFixedError(w, http.StatusServiceUnavailable, assistantErrShuttingDown, err)
 	case errors.Is(err, assistant.ErrRunStartFailed):
-		httpx.WriteError(w, http.StatusInternalServerError, "assistant run failed to start")
+		httpx.WriteError(w, http.StatusInternalServerError, assistantErrRunStartFailed)
 	default:
 		writeInternalError(w, err)
 	}
@@ -98,6 +131,9 @@ func writeAssistantError(w http.ResponseWriter, err error) {
 // 永远 200（仅在底层存储错误时 500）。
 func handleAssistantConfigGet(svc *assistant.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := assistantActor(w, r); !ok {
+			return
+		}
 		view, err := svc.Config(r.Context())
 		if err != nil {
 			writeAssistantError(w, err)
@@ -138,17 +174,25 @@ func handleAssistantConfigPut(svc *assistant.Service) http.HandlerFunc {
 			return
 		}
 		setAudit(r, auditActionUpdate, model.AuditResourceAssistantConfig, 0, "assistant_config",
-			assistantConfigAuditChanges(before, after)...)
+			assistantConfigAuditChanges(before, after, req.RebuildInternalKey)...)
 		httpx.WriteJSON(w, http.StatusOK, dto.NewAssistantConfigDTO(after))
 	}
 }
 
-// assistantConfigAuditChanges 仅记录发生变化的非敏感配置字段差异（不含密钥密文/哈希）。
-func assistantConfigAuditChanges(before, after *assistant.ConfigView) []auditChange {
+// assistantConfigAuditChanges 记录发生变化的非敏感配置字段差异（不含密钥密文/哈希）。
+// 内部密钥为原地重建（ID 可能不变，但哈希/前缀/属主/状态会变），因此额外记录非敏感标记：
+//   - internal_key_rebuilt：密钥被创建/重建/接管，或状态/就绪/启用发生变化（Before=false, After=true）；
+//   - internal_key_rebuild_requested：本轮请求显式带 rebuild_internal_key=true（显式重建/接管与
+//     隐式修复由此可区分）；
+//   - internal_key_owner_id：属主变更前后的管理员 ID（所有权转移证据）；
+//   - internal_key_prefix_changed：令牌前缀变化（发生轮换，不记录前缀值本身）；
+//   - internal_key_enabled_changed：内部密钥启用状态发生变化（Before=false, After=true）；
+//   - internal_key_status / internal_key_ready：密钥健康/就绪状态变化。
+func assistantConfigAuditChanges(before, after *assistant.ConfigView, rebuildRequested bool) []auditChange {
 	if before == nil || after == nil {
 		return nil
 	}
-	changes := make([]auditChange, 0, 6)
+	changes := make([]auditChange, 0, 16)
 	add := func(field string, beforeValue, afterValue any) {
 		if beforeValue != afterValue {
 			changes = append(changes, auditChange{Field: field, Before: beforeValue, After: afterValue})
@@ -160,6 +204,32 @@ func assistantConfigAuditChanges(before, after *assistant.ConfigView) []auditCha
 	add("risk_threshold", before.RiskThreshold, after.RiskThreshold)
 	add("approval_timeout_seconds", before.ApprovalTimeoutSeconds, after.ApprovalTimeoutSeconds)
 	add("internal_key_id", before.InternalKey.ID, after.InternalKey.ID)
+
+	beforeKey, afterKey := before.InternalKey, after.InternalKey
+	rebuilt := beforeKey.ID != afterKey.ID ||
+		beforeKey.Prefix != afterKey.Prefix ||
+		beforeKey.OwnerID != afterKey.OwnerID ||
+		beforeKey.Enabled != afterKey.Enabled ||
+		beforeKey.Status != afterKey.Status ||
+		beforeKey.Ready != afterKey.Ready ||
+		(rebuildRequested && after.Enabled)
+	if rebuilt {
+		changes = append(changes, auditChange{Field: "internal_key_rebuilt", Before: false, After: true})
+	}
+	if rebuildRequested {
+		changes = append(changes, auditChange{Field: "internal_key_rebuild_requested", Before: false, After: true})
+	}
+	if beforeKey.OwnerID != afterKey.OwnerID {
+		changes = append(changes, auditChange{Field: "internal_key_owner_id", Before: beforeKey.OwnerID, After: afterKey.OwnerID})
+	}
+	if beforeKey.Prefix != afterKey.Prefix {
+		changes = append(changes, auditChange{Field: "internal_key_prefix_changed", Before: false, After: true})
+	}
+	if beforeKey.Enabled != afterKey.Enabled {
+		changes = append(changes, auditChange{Field: "internal_key_enabled_changed", Before: false, After: true})
+	}
+	add("internal_key_status", beforeKey.Status, afterKey.Status)
+	add("internal_key_ready", beforeKey.Ready, afterKey.Ready)
 	return changes
 }
 
@@ -189,9 +259,8 @@ func handleAssistantSessionsList(svc *assistant.Service) http.HandlerFunc {
 // handleAssistantSessionCreate 实现 `POST /admin/assistant/sessions`：新建本人会话（模式缺省 manual）。
 func handleAssistantSessionCreate(svc *assistant.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := auth.UserFromContext(r.Context())
-		if !ok || actor == nil {
-			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
+		actor, ok := assistantActor(w, r)
+		if !ok {
 			return
 		}
 		var req dto.AssistantSessionCreateInput
@@ -216,9 +285,8 @@ func handleAssistantSessionCreate(svc *assistant.Service) http.HandlerFunc {
 // 消息投影、审批视图/卡片与活跃运行；认证头透传给卡片状态读取（服务层过滤保留的认证头）。
 func handleAssistantSessionGet(svc *assistant.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := auth.UserFromContext(r.Context())
-		if !ok || actor == nil {
-			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
+		actor, ok := assistantActor(w, r)
+		if !ok {
 			return
 		}
 		id := r.PathValue("id")
@@ -238,9 +306,8 @@ func handleAssistantSessionGet(svc *assistant.Service) http.HandlerFunc {
 // （下一运行生效）；仅记录请求中给出的字段，非法模式 400，不存在/越权 404。
 func handleAssistantSessionUpdate(svc *assistant.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := auth.UserFromContext(r.Context())
-		if !ok || actor == nil {
-			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
+		actor, ok := assistantActor(w, r)
+		if !ok {
 			return
 		}
 		var req dto.AssistantSessionUpdateInput
@@ -270,9 +337,8 @@ func handleAssistantSessionUpdate(svc *assistant.Service) http.HandlerFunc {
 // 先取消活跃运行再软删；不存在/越权 404。
 func handleAssistantSessionDelete(svc *assistant.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := auth.UserFromContext(r.Context())
-		if !ok || actor == nil {
-			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
+		actor, ok := assistantActor(w, r)
+		if !ok {
 			return
 		}
 		id := r.PathValue("id")
@@ -289,9 +355,8 @@ func handleAssistantSessionDelete(svc *assistant.Service) http.HandlerFunc {
 // 提交消息并创建运行（202 {run_id, mode}）；认证头随运行放内存用于工具调用。
 func handleAssistantSessionMessages(svc *assistant.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := auth.UserFromContext(r.Context())
-		if !ok || actor == nil {
-			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
+		actor, ok := assistantActor(w, r)
+		if !ok {
 			return
 		}
 		var req dto.AssistantMessageInput
@@ -331,9 +396,8 @@ func validateAssistantStreamCursor(r *http.Request) error {
 // 写出 error/done 事件并关闭，本函数不再补写 JSON（避免污染已开始的响应）。
 func handleAssistantSessionStream(svc *assistant.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := auth.UserFromContext(r.Context())
-		if !ok || actor == nil {
-			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
+		actor, ok := assistantActor(w, r)
+		if !ok {
 			return
 		}
 		if err := validateAssistantStreamCursor(r); err != nil {
@@ -355,9 +419,8 @@ func handleAssistantSessionStream(svc *assistant.Service) http.HandlerFunc {
 // 取消活跃运行（无运行幂等 200）；不存在/越权 404。
 func handleAssistantSessionCancel(svc *assistant.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := auth.UserFromContext(r.Context())
-		if !ok || actor == nil {
-			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
+		actor, ok := assistantActor(w, r)
+		if !ok {
 			return
 		}
 		id := r.PathValue("id")
@@ -374,9 +437,8 @@ func handleAssistantSessionCancel(svc *assistant.Service) http.HandlerFunc {
 // DTO（不回显秘密），并在审计中只记录 approval_id/approve/status（不记 reason 与 secrets）。
 func handleAssistantApprovalDecision(svc *assistant.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := auth.UserFromContext(r.Context())
-		if !ok || actor == nil {
-			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
+		actor, ok := assistantActor(w, r)
+		if !ok {
 			return
 		}
 		var req dto.AssistantApprovalDecisionInput

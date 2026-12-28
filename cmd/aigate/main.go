@@ -436,9 +436,12 @@ func run() error {
 		return fmt.Errorf("initialize assistant runtime: %w", err)
 	}
 	// 启动恢复：回收租约过期的死运行/审批并清理一次保留数据；失败只告警，不拒启动。
-	if err := rt.Service.RecoverStale(context.Background()); err != nil {
+	// 使用有界超时，避免数据库慢查询把启动无限拖住。
+	recoverCtx, cancelRecover := context.WithTimeout(context.Background(), assistantStartupRecoveryTimeout)
+	if err := rt.Service.RecoverStale(recoverCtx); err != nil {
 		slog.Warn("assistant startup recovery failed", "error", err)
 	}
+	cancelRecover()
 	// 后台清理循环：随进程退出停止；defer 覆盖启动失败等提前返回路径，停机序列显式先停。
 	stopAssistantCleanup := assistant.StartCleanupLoop(context.Background(), rt.Service, assistantCleanupInterval)
 	defer stopAssistantCleanup()
@@ -592,6 +595,9 @@ const guardrailRunPruneInterval = time.Hour
 
 // assistantCleanupInterval 是管理助手后台清理（过期审批/死运行/资源保留）的周期。
 const assistantCleanupInterval = 15 * time.Minute
+
+// assistantStartupRecoveryTimeout 是启动时一次性恢复（死运行/过期审批清理）的超时上限。
+const assistantStartupRecoveryTimeout = 10 * time.Second
 
 // stopGuardrail 执行护栏侧的停机序列：先排空 logging_only 队列，再停引擎。
 //
