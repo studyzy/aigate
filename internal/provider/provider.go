@@ -326,6 +326,16 @@ func httpClientForTimeout(timeout time.Duration) *http.Client {
 	return actual.(*http.Client)
 }
 
+// upstreamClientTimeout 返回 client 级超时：非流式整体限量 5 分钟；
+// 流式返回 0（不设 client 级超时），因为 http.Client.Timeout 覆盖响应体读取，
+// 会在已经向客户端写出分片后把长 SSE 截断，流的总时长应由请求 ctx 收口。
+func upstreamClientTimeout(stream bool) time.Duration {
+	if stream {
+		return 0
+	}
+	return 5 * time.Minute
+}
+
 // DoSSRFProtectedRequest sends an outbound HTTP request using the provider
 // package's existing URL, DNS, dial, and redirect SSRF protections.
 func DoSSRFProtectedRequest(req *http.Request, timeout time.Duration) (*http.Response, error) {
@@ -648,13 +658,20 @@ func newSSRFSafeHTTPClient(timeout time.Duration, enableSSRF bool) *http.Client 
 		// 检查重定向后的目标 URL 是否合法；跨主机跳转时剥离自定义鉴权头
 		// （Go 只自动剥离 Authorization/Cookie 等标准头，x-api-key 类需显式处理）。
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			// 自定义 CheckRedirect 会关掉 net/http 内建的 10 次重定向上限：
+			// 恶意上游的重定向环会一直跟到 ctx/client 截止，流式 client 甚至没有
+			// client 级截止。这里把标准上限补回来。
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
 			if !enableSSRF {
 				return nil
 			}
 			if err := validateOutboundURL(req.Context(), req.URL.String()); err != nil {
 				return err
 			}
-			if len(via) > 0 && !sameHost(via[0].URL, req.URL) {
+			// 与上一跳比较：链路中途换过主机/协议再跳回原主机时，不能按首跳判同主机。
+			if len(via) > 0 && !sameHost(via[len(via)-1].URL, req.URL) {
 				for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key"} {
 					req.Header.Del(h)
 				}
@@ -664,7 +681,8 @@ func newSSRFSafeHTTPClient(timeout time.Duration, enableSSRF bool) *http.Client 
 	}
 }
 
-// sameHost 判断两个 URL 的 host（含端口）是否一致。
+// sameHost 判断两个 URL 的 scheme 与 host（含端口）是否一致。
+// 同主机从 https 降为 http 也属于安全边界：自定义鉴权头不得在明文链路上重发。
 func sameHost(a, b *url.URL) bool {
-	return strings.EqualFold(a.Host, b.Host)
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }

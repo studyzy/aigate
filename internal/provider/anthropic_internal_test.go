@@ -539,9 +539,9 @@ func TestBuildAnthropicRequest_MaxTokensAndThinking(t *testing.T) {
 			wantBudget:    thinkingBudgetHigh,
 		},
 		{
-			name:          "reasoning_effort low with explicit max_tokens keeps it",
+			name:          "reasoning_effort low with explicit max_tokens below budget is raised",
 			body:          `{"messages":[{"role":"user","content":"hi"}],"reasoning_effort":"low","max_tokens":300}`,
-			wantMaxTokens: 300,
+			wantMaxTokens: defaultMaxTokens + thinkingBudgetLow,
 			wantBudget:    thinkingBudgetLow,
 		},
 		{

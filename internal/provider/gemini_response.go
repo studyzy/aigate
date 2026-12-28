@@ -155,6 +155,11 @@ func geminiToOpenAIForModel(resp []byte, model string) ([]byte, *Usage, error) {
 		}
 		if len(toolCalls) > 0 {
 			message["tool_calls"] = toolCalls
+			// Gemini 带 functionCall 时 finishReason 通常仍是 STOP，而 chat 客户端
+			// 只在 finish_reason=tool_calls 时派发工具；显式的安全/长度终态保持原样。
+			if finishReason == "stop" {
+				finishReason = "tool_calls"
+			}
 		}
 	}
 
