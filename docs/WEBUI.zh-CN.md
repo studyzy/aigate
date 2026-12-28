@@ -97,8 +97,10 @@ GBP、JPY、SGD、AUD、CAD、KRW），也可手输任意 ISO 4217 三位代码�
   （`decision` 的 `decision_model_id`、`llm` 的 `llm_model_id`）是下拉：`up` 行按字段声明的
   `model_mode` 过滤（`model_mode=decisions` 只列决策协议行
   （`openai-decisions`/`systemone`），`model_mode=chat` 只列 chat 协议行（`openai-completions`/
-  `anthropic-messages`/`openai-responses`/`gemini-generate-content`）），并列出全部服务模型
-  （编辑已有服务模型时排除自身）；没有任何可选项时显示空态提示；
+  `anthropic-messages`/`openai-responses`/`gemini-generate-content`）），服务模型行按同一
+  `model_mode` 过滤（编辑已有服务模型时排除自身）；没有任何可选项时显示空态提示；
+  保存策略参数时只提交策略描述表声明的字段，库里旧配置残留的已下线字段
+  （如 `max_candidates` / `max_short_tokens`）不会提交；
   该 `up` 行过滤对所有 `type=model` 字段无条件生效：字段未声明 `model_mode` 时按 `decisions` 过滤（不列出
   全部上游）；
   `keyword` 的 `rules`（`keyword_rules` 类型）是规则行编辑器：每行一个关键字输入（逗号分隔）+
