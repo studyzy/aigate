@@ -114,3 +114,45 @@ func TestWriterStopJoinsPruneLoop(t *testing.T) {
 		t.Errorf("停机收尾状态 = (closed=%v, pruneAfterClose=%v), want (true, false)", closed, after)
 	}
 }
+
+// TestWriterStopBoundedJoinWithBlockedPrune：短 ctx + Prune 被卡住时，Stop 必须在
+// 有界窗口内返回（放行逃生口），且不得在 Prune 仍在运行时调用 Close。
+func TestWriterStopBoundedJoinWithBlockedPrune(t *testing.T) {
+	p := &pruneGatePlugin{
+		fakePlugin: &fakePlugin{retention: time.Hour},
+		gate:       make(chan struct{}),
+		entered:    make(chan struct{}, 1),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(p.gate) }) }
+	defer release()
+
+	w := NewWriter(p)
+	w.pruneInterval = time.Millisecond
+	w.batchInterval = time.Hour
+	w.Start()
+	p.block.Store(true)
+	select {
+	case <-p.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("周期性 Prune 未进入阻塞门")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	w.Stop(ctx)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("Stop 耗时 = %v, want 有界放行（<2s）", elapsed)
+	}
+	if got := p.closeCount(); got != 0 {
+		t.Errorf("Prune 仍被阻塞时 Close() = %d, want 0（跳过关闭以免并发使用插件）", got)
+	}
+
+	release()
+	select {
+	case <-w.pruneDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("释放阻塞门后清理循环仍未退出")
+	}
+}

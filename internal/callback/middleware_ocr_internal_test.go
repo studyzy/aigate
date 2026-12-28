@@ -96,7 +96,8 @@ func TestMiddlewareBoundsCaptureReadDeadline(t *testing.T) {
 	}
 }
 
-// errorBody 在第一次 Read 返回部分字节与错误，模拟 net/http 截断的固定长度 body。
+// errorBody 在第一次 Read 返回部分字节与错误，随后按 net/http 的 sawEOF 语义
+// 返回 io.EOF：正是「错误被吞掉后下游会看到干净 EOF」的场景。
 type errorBody struct {
 	data []byte
 	err  error
@@ -108,7 +109,7 @@ func (b *errorBody) Read(p []byte) (int, error) {
 		b.sent = true
 		return copy(p, b.data), b.err
 	}
-	return 0, b.err
+	return 0, io.EOF
 }
 
 func (*errorBody) Close() error { return nil }
@@ -135,6 +136,20 @@ func TestMiddlewareReplaysBodyReadError(t *testing.T) {
 	}
 	if string(got) != string(payload) {
 		t.Errorf("下游读到的前缀 = %q，want %q", got, payload)
+	}
+}
+
+// TestReplayCapturedBodyPropagatesReadError：原始 body 在采集错误后已标 sawEOF 时，
+// 拼回的字节流必须在末尾重现该错误，而不是干净的 io.EOF。
+func TestReplayCapturedBodyPropagatesReadError(t *testing.T) {
+	errBoom := errors.New("injected body read failure")
+	body := replayCapturedBody([]byte("pre"), io.NopCloser(strings.NewReader("tail")), errBoom)
+	got, err := io.ReadAll(body)
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("拼回 body 读错误 = %v, want %v", err, errBoom)
+	}
+	if string(got) != "pretail" {
+		t.Errorf("拼回 body = %q, want %q", got, "pretail")
 	}
 }
 

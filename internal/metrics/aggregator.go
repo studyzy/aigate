@@ -154,8 +154,13 @@ func (a *Aggregator) Fleet(ctx context.Context) (WindowSnapshot, error) {
 		for _, key := range keys[start:end] {
 			cmds = append(cmds, pipe.HGetAll(readCtx, key))
 		}
-		if _, err := pipe.Exec(readCtx); err != nil {
-			return WindowSnapshot{}, fmt.Errorf("read alert windows: %w", err)
+		// Exec 返回首个失败命令的错误：单键 WRONGTYPE 之类的 Redis 回复错误要按坏键跳过；
+		// 网络/超时等传输错误仍返回 error 供评估器 fail-open。
+		if _, execErr := pipe.Exec(readCtx); execErr != nil {
+			var redisErr redis.Error
+			if !errors.As(execErr, &redisErr) {
+				return WindowSnapshot{}, fmt.Errorf("read alert windows: %w", execErr)
+			}
 		}
 		for i, cmd := range cmds {
 			key := keys[start+i]

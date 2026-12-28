@@ -55,7 +55,7 @@ type mockCLS struct {
 	searchCalls   int
 	// uploadBodies 记录每次 UploadLog 的 body 字节数。
 	uploadBodies []int
-	// uploadCompressTypes 记录每次 UploadLog 声明的压缩方式（SDK 以 X-TC-CLS-* 头传递）。
+	// uploadCompressTypes 记录每次 UploadLog 声明的压缩方式（SDK 以 X-CLS-<JSON 字段名> 头传递）。
 	uploadCompressTypes []string
 	// lastSearchQuery 记录最后一次原始日志检索的 QueryString。
 	lastSearchQuery string
@@ -122,7 +122,7 @@ func (m *mockCLS) handler(t *testing.T) http.HandlerFunc {
 			m.uploadCalls++
 			body, _ := readAll(r)
 			m.uploadBodies = append(m.uploadBodies, len(body))
-			m.uploadCompressTypes = append(m.uploadCompressTypes, r.Header.Get("X-TC-CLS-COMPRESSTYPE"))
+			m.uploadCompressTypes = append(m.uploadCompressTypes, r.Header.Get("X-CLS-CompressType"))
 			if m.failUpload {
 				writeCLSError(w, "FailedOperation.WriteQpsLimit", "write limit")
 				return
@@ -356,7 +356,7 @@ func TestCLSUploadOmitsCompressTypeWhenConfigured(t *testing.T) {
 		t.Fatalf("UploadLog calls = %d, want 1", len(m.uploadCompressTypes))
 	}
 	if got := m.uploadCompressTypes[0]; got != "" {
-		t.Errorf("UploadLog CompressType = %q, want 未设置（body 未压缩）", got)
+		t.Errorf("UploadLog X-CLS-CompressType = %q, want 未设置（body 未压缩）", got)
 	}
 	if got := m.uploadBodies[0]; got <= 0 {
 		t.Errorf("UploadLog body 字节数 = %d, want > 0（未压缩的 protobuf）", got)

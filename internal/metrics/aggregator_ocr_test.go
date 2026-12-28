@@ -128,10 +128,33 @@ func TestAggregatorFleetSkipsInvalidWindowKey(t *testing.T) {
 	// 旧格式：桶数与当前版本不符。
 	s.HSet("aigate:alert:window:old-format", "requests", "100", "errors", "100",
 		"upstream_attempts", "100", "upstream_failures", "100", "buckets", "1,2,3")
+	// 错类型键：HGETALL 返回 WRONGTYPE，pipeline.Exec 会把该命令错误作为批次错误返回。
+	s.Set("aigate:alert:window:wrong-type", "not-a-hash")
 
 	got, err := a.Fleet(ctx)
 	if err != nil {
 		t.Fatalf("单个坏键不得让 Fleet 返回 error: %v", err)
+	}
+	if !reflect.DeepEqual(got, valid) {
+		t.Errorf("Fleet = %+v, want 仅有效实例 %+v", got, valid)
+	}
+}
+
+// TestAggregatorFleetSkipsWrongTypeKeyAlone：单独一个错类型键也不能让 Fleet 失败，
+// 更不得把其它实例的快照作废。
+func TestAggregatorFleetSkipsWrongTypeKeyAlone(t *testing.T) {
+	s, client := newSharedRedis(t)
+	ctx := context.Background()
+	s.Set("aigate:alert:window:wrong-type", "not-a-hash")
+	valid := metrics.WindowSnapshot{Requests: 5, LatencyBuckets: filledBuckets(1)}
+	a := metrics.NewAggregator(client, "node-a")
+	if err := a.Publish(ctx, valid); err != nil {
+		t.Fatalf("Publish 失败: %v", err)
+	}
+
+	got, err := a.Fleet(ctx)
+	if err != nil {
+		t.Fatalf("单个错类型键不得让 Fleet 返回 error: %v", err)
 	}
 	if !reflect.DeepEqual(got, valid) {
 		t.Errorf("Fleet = %+v, want 仅有效实例 %+v", got, valid)
