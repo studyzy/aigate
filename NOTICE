@@ -26,3 +26,10 @@ The third-party content consists of:
 
 See internal/guardrail/preset/data/README.md for the data format, the list of
 modifications and regeneration steps.
+
+The following third-party component is included under the Apache License, Version 2.0
+(Copyright (C) 2025 Tencent):
+
+  - trpc-agent-go (trpc.group/trpc-go/trpc-agent-go) — Copyright (C) 2025 Tencent.
+    All rights reserved. Tencent is pleased to support the open source community by
+    making tRPC-Agent-Go available under the Apache License, Version 2.0.

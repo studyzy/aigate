@@ -8,7 +8,7 @@ CLI_BIN := bin/aigatectl
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo v0.0.0)
 LDFLAGS := -X 'aigate/internal/version.Version=$(VERSION)'
 
-.PHONY: build build-cli build-webui run test test-webui test-e2e test-e2e-sqlite test-e2e-mysql test-e2e-webui vet fmt tidy clean
+.PHONY: build build-cli build-webui run test test-webui test-e2e test-e2e-sqlite test-e2e-mysql test-e2e-webui vet fmt tidy check-cgo clean
 
 # 先构建前端再编译二进制：go:embed 打包的是 internal/webui/dist 里的真实产物。
 build: build-webui
@@ -60,6 +60,13 @@ fmt:
 
 tidy:
 	$(GO) mod tidy
+
+# 依赖与构建门槛：禁止引入依赖 cgo 的第三方包，并校验 CGO_ENABLED=0 下全量可构建（单二进制发布要求）。
+# 检测 cgo 时显式启用 CGO_ENABLED=1（否则 go list 看不到 CgoFiles），并排除标准库自带的 cgo 文件。
+check-cgo:
+	@cgo=$$(CGO_ENABLED=1 $(GO) list -deps -f '{{if and .CgoFiles (not .Standard)}}{{.ImportPath}}{{end}}' ./... | sed '/^$$/d' | sort -u); \
+	if [ -n "$$cgo" ]; then echo "检测到依赖 cgo 的第三方包（需 CGO_ENABLED=0 构建）："; echo "$$cgo"; exit 1; fi
+	CGO_ENABLED=0 $(GO) build ./...
 
 clean:
 	rm -rf bin
