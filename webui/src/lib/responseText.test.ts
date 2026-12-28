@@ -132,4 +132,19 @@ describe("formatResponseJson", () => {
   it("falls back to the raw body when it is not JSON", () => {
     expect(formatResponseJson("not json")).toBe("not json");
   });
+
+  it("preserves an unrecognized top-level JSON array instead of collapsing it to {}", () => {
+    const payload = [{ id: "a", value: 1 }, { id: "b", value: 2 }];
+    expect(formatResponseJson(JSON.stringify(payload))).toBe(JSON.stringify(payload, null, 2));
+  });
+
+  it("preserves streamed_data when its payloads are not a known stream", () => {
+    const payload = { id: "resp_1", streamed_data: [{ note: "first" }, { note: "second" }] };
+    expect(JSON.parse(formatResponseJson(JSON.stringify(payload)))).toEqual(payload);
+  });
+
+  it("falls back to the raw SSE text when no known stream format matches", () => {
+    const raw = sse({ custom: "a" }, { custom: "b" });
+    expect(formatResponseJson(raw)).toBe(raw);
+  });
 });

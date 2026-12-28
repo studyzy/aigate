@@ -84,11 +84,20 @@ function excludedGroupIds(groups: UserGroup[], selfId: number): Set<number> {
   return blocked;
 }
 
-/** parseNullableNumber 把覆盖输入转成请求值：空串表示继承（null），否则取数值。 */
-function parseNullableNumber(value: string): number | null {
-  if (value.trim() === "") return null;
+/** parseNullableNumber 把覆盖输入转成请求值：空串继承（null），非空但不合法/越界时阻断保存。 */
+function parseNullableNumber(
+  value: string,
+  min?: number,
+  max?: number,
+  integer = false,
+): { ok: true; value: number | null } | { ok: false } {
+  if (value.trim() === "") return { ok: true, value: null };
   const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
+  if (!Number.isFinite(parsed)) return { ok: false };
+  if (min !== undefined && parsed < min) return { ok: false };
+  if (max !== undefined && parsed > max) return { ok: false };
+  if (integer && !Number.isInteger(parsed)) return { ok: false };
+  return { ok: true, value: parsed };
 }
 
 export function GroupsPage() {
@@ -96,9 +105,9 @@ export function GroupsPage() {
   const me = useMe();
   const auth = useOptionalAuth();
   const isAdmin = me?.role === "admin";
-  // 成本告警覆盖仅管理员可改；角色未知（如脱离 Provider 的组件测试）时仍渲染。
+  // 成本告警覆盖仅管理员可改；角色尚未解析（或脱离 Provider）时一律拒绝，避免 fail-open。
   const authRole = auth?.role ?? me?.role;
-  const canEditCostOverride = authRole === undefined || authRole === "admin";
+  const canEditCostOverride = authRole === "admin";
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<UserGroup | null>(null);
   const [adminsFor, setAdminsFor] = useState<UserGroup | null>(null);
@@ -338,6 +347,7 @@ function GroupDrawer({
 }) {
   const { t } = useI18n();
   const [name, setName] = useState(group?.name ?? "");
+  const [costOverrideError, setCostOverrideError] = useState("");
   const [parentId, setParentId] = useState(group?.parent_group_id ?? 0);
   const [quota, setQuota] = useState(group?.token_quota_rules ?? "");
   const [globalQuota, setGlobalQuota] = useState(group?.global_token_quota_rules ?? "");
@@ -359,6 +369,9 @@ function GroupDrawer({
   );
   // 覆盖字段只在编辑且可改时展示，故仅此时请求全站设置供空白继承提示使用。
   const showCostOverride = group !== null && canEditCostOverride;
+  const parsedMultiplier = parseNullableNumber(costMultiplier, 1, 1000);
+  // 后端把最小金额限制为非负整数（step=1），点击保存绕过了表单原生校验，需在此显式校验。
+  const parsedMinAmount = parseNullableNumber(costMinAmount, 0, undefined, true);
   const settings = useQuery({
     queryKey: ["settings"],
     queryFn: () => api<Settings>("/admin/settings"),
@@ -399,14 +412,30 @@ function GroupDrawer({
     }
     // 覆盖字段仅编辑时提交：空输入映射为 null（继承），创建接口不接收该字段。
     if (group && canEditCostOverride) {
-      payload.cost_spike_multiplier = parseNullableNumber(costMultiplier);
-      payload.cost_spike_min_amount = parseNullableNumber(costMinAmount);
+      payload.cost_spike_multiplier = parsedMultiplier.ok ? parsedMultiplier.value : null;
+      payload.cost_spike_min_amount = parsedMinAmount.ok ? parsedMinAmount.value : null;
     }
     return api(group ? "/admin/user-groups/" + group.id : "/admin/user-groups", {
       method: group ? "PUT" : "POST",
       body: JSON.stringify(payload),
     });
   }, { onSuccess: onClose });
+
+  function submit() {
+    setCostOverrideError("");
+    if (showCostOverride) {
+      const field = !parsedMultiplier.ok
+        ? t("finops.overrideMultiplier")
+        : !parsedMinAmount.ok
+          ? t("finops.overrideMinAmount")
+          : "";
+      if (field) {
+        setCostOverrideError(t("price.invalidAmount", { field }));
+        return;
+      }
+    }
+    save.mutate();
+  }
 
   const modelNames = new Map(models.map((model) => [model.id, model.display_name || model.name]));
   const capModelText =
@@ -424,7 +453,7 @@ function GroupDrawer({
           <Button variant="secondary" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || name.trim() === ""}>
+          <Button onClick={submit} disabled={save.isPending || name.trim() === ""}>
             {t("common.save")}
           </Button>
         </>
@@ -517,6 +546,11 @@ function GroupDrawer({
                 />
               </Field>
             </div>
+            {costOverrideError ? (
+              <p role="alert" data-testid="group-cost-override-error" className="mt-2 text-sm text-red-600 dark:text-red-400">
+                {costOverrideError}
+              </p>
+            ) : null}
           </div>
         ) : null}
         {isAdmin ? (

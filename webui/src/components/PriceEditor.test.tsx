@@ -375,4 +375,63 @@ describe("PriceEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: translate("en", "common.cancel") }));
     expect(del.disabled).toBe(false);
   });
+
+  it("rebuilds the correction draft from the local peak-pricing toggle", async () => {
+    STATE.prices = [
+      makePrice({
+        rates: [
+          { id: 1, component: "input", period: "", context_min_tokens: 0, amount_nanos: "100000000" },
+          { id: 2, component: "input", period: "offpeak", context_min_tokens: 0, amount_nanos: "200000000" },
+          { id: 3, component: "output", period: "peak", context_min_tokens: 0, amount_nanos: "8000000000" },
+        ],
+      }),
+    ];
+    renderEditor(makeModel());
+    await screen.findByTestId("price-row-correct-7");
+
+    fireEvent.click(screen.getByTestId("price-peak-pricing"));
+    fireEvent.click(screen.getByTestId("price-row-correct-7"));
+    expect((screen.getByTestId("price-base-input") as HTMLInputElement).value).toBe("0.1");
+
+    fireEvent.click(screen.getByTestId("price-submit-correct"));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices\/7\/correct$/)).toHaveLength(1),
+    );
+    expect(postBody(/^\/admin\/provider-model-groups\/1\/prices\/7\/correct$/).base).toMatchObject({
+      input_nanos: "100000000",
+    });
+  });
+
+  it("does not append peak rates when peak pricing is off", async () => {
+    STATE.prices = [makePrice()];
+    renderEditor(makeModel({ enable_peak_pricing: false }));
+    await screen.findByTestId("price-base-input");
+
+    fireEvent.click(screen.getByTestId("price-submit-append"));
+    await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
+    const body = postBody(/^\/admin\/provider-model-groups\/1\/prices$/);
+    expect(body.peak_hours).toBe("{}");
+    expect(body.rates).toEqual([]);
+  });
+
+  it("requires saving unsaved settings before appending a snapshot", async () => {
+    renderEditor(makeModel());
+    await screen.findByTestId("price-base-input");
+
+    fireEvent.click(screen.getByTestId("price-peak-pricing"));
+    fireEvent.click(screen.getByTestId("price-submit-append"));
+    expect(
+      await screen.findByText(
+        translate("en", "price.saveSettings") + ": " + translate("en", "price.settingsHint"),
+      ),
+    ).toBeInTheDocument();
+    expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: translate("en", "price.saveSettings") }));
+    await waitFor(() => expect(calls("PUT", /^\/admin\/provider-model-groups\/1$/)).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("price-submit-append"));
+    await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
+  });
 });

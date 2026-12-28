@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -235,6 +235,7 @@ export function AppLayout() {
   const { pathname } = useLocation();
   useDocumentTitle();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const role = useOptionalAuth()?.role;
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -255,6 +256,8 @@ export function AppLayout() {
     }
     clearToken();
     clearCSRFToken();
+    // 清掉上一个账号的查询缓存，避免通知数/能力开关等串到下一个会话。
+    queryClient.clear();
     navigate("/login", { replace: true });
   }
 
@@ -358,7 +361,7 @@ export function AppLayout() {
         </header>
         <main className="min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1680px] p-4 sm:p-6 lg:p-8">
-            <ErrorBoundary>
+            <ErrorBoundary resetKey={pathname}>
               <Outlet />
             </ErrorBoundary>
           </div>

@@ -36,6 +36,14 @@ describe("resolveAgentIcon", () => {
     expect(resolveAgentIcon(undefined).key).toBe("generic-agent");
     expect(resolveAgentIcon("unknown-agent").key).toBe("generic-agent");
   });
+
+  it("does not resolve Object.prototype keys as brand icons", () => {
+    for (const name of ["constructor", "toString", "__proto__", "valueOf"]) {
+      const icon = resolveAgentIcon(name);
+      expect(icon.key).toBe("generic-agent");
+      expect(icon.src).toBeTruthy();
+    }
+  });
 });
 
 describe("resolveModelIcon", () => {

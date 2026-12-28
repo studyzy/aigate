@@ -807,18 +807,22 @@ function aggregateKnownStreamPayloads(payloads: unknown[]): JsonObject | undefin
   );
 }
 
-function aggregateStreamPayloads(payloads: unknown[]): JsonObject {
-  return aggregateKnownStreamPayloads(flattenPayloads(payloads)) ?? {};
+function aggregateStreamPayloads(payloads: unknown[]): JsonObject | undefined {
+  return aggregateKnownStreamPayloads(flattenPayloads(payloads));
 }
 
 function formatParsedJson(value: unknown): unknown {
-  if (Array.isArray(value)) return aggregateStreamPayloads(value);
+  if (Array.isArray(value)) {
+    const known = aggregateStreamPayloads(value);
+    return known ?? value;
+  }
   const rec = asRecord(value);
   if (rec && Array.isArray(rec.streamed_data)) {
     const known = aggregateKnownStreamPayloads(flattenPayloads(rec.streamed_data));
     const rest: JsonObject = { ...rec };
     delete rest.streamed_data;
-    return known ? { ...known, ...rest } : rest;
+    // 无法识别的流式数据保留原始数组，避免把响应内容静默折叠成 {}。
+    return known ? { ...known, ...rest } : value;
   }
   return value;
 }
@@ -836,6 +840,9 @@ export function formatResponseJson(raw: string): string {
   const events = ssePayloads(raw)
     .map(parseJSONValue)
     .filter((event) => event !== undefined);
-  if (events.length > 0) return JSON.stringify(aggregateStreamPayloads(events), null, 2);
+  if (events.length > 0) {
+    const aggregated = aggregateStreamPayloads(events);
+    if (aggregated) return JSON.stringify(aggregated, null, 2);
+  }
   return raw;
 }

@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 
 // 模块级模态栈：嵌套弹窗只允许栈顶响应 Esc，避免一次按键把父子弹窗一起关掉。
 const modalStack: symbol[] = [];
+// 首个弹窗打开时的原始 overflow；整栈清空时统一恢复，避免嵌套关闭顺序把滚动锁写坏。
+let originalOverflow: string | null = null;
 
 /**
  * useModalA11y 统一模态层的键盘与焦点行为：Esc 关闭、打开时聚焦面板、
@@ -17,7 +19,7 @@ export function useModalA11y<T extends HTMLElement>(open: boolean, onClose: () =
     const token = Symbol("modal");
     modalStack.push(token);
     const previous = document.activeElement as HTMLElement | null;
-    const previousOverflow = document.body.style.overflow;
+    if (modalStack.length === 1) originalOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     ref.current?.focus();
 
@@ -31,8 +33,12 @@ export function useModalA11y<T extends HTMLElement>(open: boolean, onClose: () =
       window.removeEventListener("keydown", onKey);
       const index = modalStack.lastIndexOf(token);
       if (index !== -1) modalStack.splice(index, 1);
-      document.body.style.overflow = previousOverflow;
-      previous?.focus?.();
+      // 仅栈清空时恢复一次原始滚动值，避免嵌套弹窗关闭顺序导致滚动被误锁/误解锁
+      if (modalStack.length === 0 && originalOverflow !== null) {
+        document.body.style.overflow = originalOverflow;
+        originalOverflow = null;
+      }
+      if (previous?.isConnected) previous.focus();
     };
   }, [open]);
 
