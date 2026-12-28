@@ -54,6 +54,8 @@ type Writer struct {
 
 	startOnce sync.Once
 	stopOnce  sync.Once
+	// pruneWG 跟踪清理循环，Stop 必须在 p.Close() 之前等待它退出。
+	pruneWG sync.WaitGroup
 
 	// mu/closed 保护「Submit 发送」与「Stop 关闭」的竞争：
 	// Submit 持读锁发送，Stop 持写锁置位并 close(ch)，避免 send on closed channel。
@@ -103,15 +105,23 @@ func (w *Writer) Start() {
 		go w.loop()
 		if retention := w.p.Retention(); retention > 0 {
 			w.pruneOnce(retention) // 启动即清一次，覆盖停机期间累积的旧记录
-			go w.pruneLoop(retention)
+			w.pruneWG.Add(1)
+			go func() {
+				defer w.pruneWG.Done()
+				w.pruneLoop(retention)
+			}()
 		}
 	})
 }
 
 // Stop 关闭队列并等待排空；ctx 到期仍未排空时放行。重复调用为空操作。
-// 无论排空完成还是 ctx 放行，都在排空 select 结束后调用 p.Close()：
-// 既不与排空并发，也不因超时跳过（否则泄漏插件的 DB/文件句柄，R13）。
+// 无论排空完成还是 ctx 放行，都在排空 select 结束后先等待清理循环退出，
+// 再调用 p.Close()：既不与排空/清理并发，也不因超时跳过
+// （否则泄漏插件的 DB/文件句柄，R13；并可能在插件关闭后触发一次 Prune）。
 func (w *Writer) Stop(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	w.stopOnce.Do(func() {
 		w.mu.Lock()
 		w.closed = true
@@ -122,6 +132,7 @@ func (w *Writer) Stop(ctx context.Context) {
 		case <-w.done:
 		case <-ctx.Done():
 		}
+		w.pruneWG.Wait()
 		if err := w.p.Close(); err != nil {
 			slog.Warn("request log close plugin failed", "error", err)
 		}
@@ -172,6 +183,13 @@ func (w *Writer) pruneLoop(retention time.Duration) {
 	for {
 		select {
 		case <-ticker.C:
+			// done 已关闭时 select 可能仍随机选中 ticker：先复查再清理，
+			// 避免 Close 之后插件被再次使用。
+			select {
+			case <-w.done:
+				return
+			default:
+			}
 			w.pruneOnce(retention)
 		case <-w.done:
 			return

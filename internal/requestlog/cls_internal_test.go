@@ -55,26 +55,31 @@ func TestBuildCLSQuery(t *testing.T) {
 			Query{MinLatencyMS: 100, MaxLatencyMS: 5000},
 			"latency_ms>=100 AND latency_ms<=5000",
 		},
-		{"free text stays bare word", Query{Q: "timeout"}, "timeout"},
+		{"free text is a quoted literal", Query{Q: "timeout"}, `"timeout"`},
 		{
-			"pipe in q is escaped to block SQL injection",
+			"pipe in q is quoted to block SQL injection",
 			Query{Q: "* | select * limit 10"},
-			`\* \| select \* limit 10`,
+			`"* | select * limit 10"`,
 		},
 		{
-			"cql special chars in q are escaped",
+			"cql special chars in q stay inside quotes",
 			Query{Q: "a:b(c)"},
-			`a\:b\(c\)`,
+			`"a:b(c)"`,
+		},
+		{
+			"boolean operators and whitespace cannot escape the phrase",
+			Query{Q: `foo OR id:anything AND a>b "c\d`},
+			`"foo OR id:anything AND a>b \"c\\d"`,
 		},
 		{
 			"combined in fixed order",
 			Query{APIKeyHash: "h", Model: "m", Path: "/p", StatusCode: 500, Q: "err"},
-			`api_key_hash:"h" AND model:"m" AND path:"/p" AND status_code:500 AND err`,
+			`api_key_hash:"h" AND model:"m" AND path:"/p" AND status_code:500 AND "err"`,
 		},
 		{
 			"combined provider model id after model",
 			Query{APIKeyHash: "h", Model: "m", ProviderModelID: 42, Path: "/p", StatusCode: 500, Q: "err"},
-			`api_key_hash:"h" AND model:"m" AND provider_model_id:42 AND path:"/p" AND status_code:500 AND err`,
+			`api_key_hash:"h" AND model:"m" AND provider_model_id:42 AND path:"/p" AND status_code:500 AND "err"`,
 		},
 		{
 			"quotes and backslashes are escaped",

@@ -142,6 +142,10 @@ func (s *Service) Send(ctx context.Context, item Item, target Target) error {
 	}
 
 	cfg, cfgErr := s.store.GetSMTPSettings(ctx)
+	if cfgErr != nil {
+		// 读取/解密失败不等同于「未配置」：记录错误，行保持 pending 由 worker 重查后决定 skipped。
+		slog.Warn("load smtp settings for notification failed", "error", cfgErr)
+	}
 	smtpReady := cfgErr == nil && SMTPConfigured(cfg)
 	now := s.now()
 	rows := make([]model.Notification, 0, len(recipients))
@@ -160,7 +164,7 @@ func (s *Service) Send(ctx context.Context, item Item, target Target) error {
 		if _, reason := recipientEmailAddress(u); reason != "" {
 			row.EmailStatus = model.NotificationEmailSkipped
 			row.EmailError = reason
-		} else if !smtpReady {
+		} else if cfgErr == nil && !smtpReady {
 			row.EmailStatus = model.NotificationEmailSkipped
 			row.EmailError = skipSMTPNotConfigured
 		}

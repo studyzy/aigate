@@ -106,7 +106,11 @@ func ParseRules(raw string) ([]Rule, error) {
 		return nil, errors.New("alert rules config must be a valid JSON object")
 	}
 	var cfg rulesConfig
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+	// 与 requestlog 各插件一致：未知字段（键名拼错、字段放错层级）必须在加载期报错，
+	// 否则 {"rule":[...]} 会静默解码成空规则集并关闭内置告警。
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("decode alert rules: %w", err)
 	}
 	rules := make([]Rule, 0, len(cfg.Rules))
