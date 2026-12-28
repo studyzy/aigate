@@ -51,6 +51,10 @@ type requestLogRow struct {
 }
 
 // requestLogDetail 在列表行之上补出两个正文列与两个头列，供详情接口返回完整 Entry。
+// 嵌入的 requestLogRow 让详情与列表的字段口径永远一致；其中 username / key_name /
+// prompt_tokens / completion_tokens / prompt_cache_read_tokens / cost_platform_nanos /
+// provider 是列表接口才通过 enrichRequestLogRows / matchUsageLogs 补齐的衍生列，
+// 详情接口不装配 store，这些列在详情响应中恒为空值（仅列表填充）。
 type requestLogDetail struct {
 	requestLogRow
 	RequestBody     string `json:"request_body"`
@@ -86,10 +90,11 @@ func toRequestLogRow(r *requestlog.Row) requestLogRow {
 	}
 }
 
-// toRequestLogDetail 把完整 Entry 映射为对外 DTO（含正文与头）。
+// toRequestLogDetail 把完整 Entry 映射为对外 DTO（含正文与头）；
+// 行字段复用 toRequestLogRow，避免两个映射器随 Row 新增字段而漂移。
 func toRequestLogDetail(e *requestlog.Entry) requestLogDetail {
 	return requestLogDetail{
-		requestLogRow: requestLogRow{
+		requestLogRow: toRequestLogRow(&requestlog.Row{
 			ID:              e.ID,
 			CreatedAt:       e.CreatedAt,
 			Method:          e.Method,
@@ -103,7 +108,7 @@ func toRequestLogDetail(e *requestlog.Entry) requestLogDetail {
 			Stream:          e.Stream,
 			Error:           e.Error,
 			Truncated:       e.Truncated,
-		},
+		}),
 		RequestBody:     e.RequestBody,
 		ResponseBody:    e.ResponseBody,
 		RequestHeaders:  e.RequestHeaders,
@@ -132,43 +137,63 @@ func enrichRequestLogRows(rows []requestLogRow, keys []model.APIKey, users []mod
 	}
 }
 
-// matchUsageLogs 按请求日志的完成时间与耗时做最近匹配，补齐 token、费用与服务商。
+// matchUsageLogs 优先按 u.RequestID（即请求日志行 ID）精确关联，缺失时才按完成时间与
+// 耗时做最近匹配；每条用量日志最多被消费一次，避免一行用量给多行请求重复记 token/费用。
 func matchUsageLogs(rows []requestLogRow, usages []model.LLMUsageLog) {
 	if len(rows) == 0 || len(usages) == 0 {
 		return
 	}
+	used := make([]bool, len(usages))
+	byRequestID := make(map[string]int, len(usages))
+	for j := range usages {
+		if usages[j].RequestID == "" {
+			continue
+		}
+		if _, dup := byRequestID[usages[j].RequestID]; !dup {
+			byRequestID[usages[j].RequestID] = j
+		}
+	}
 	for i := range rows {
 		best := -1
-		bestDelta := time.Duration(1<<63 - 1)
-		for j := range usages {
-			u := &usages[j]
-			if u.StatusCode != 0 && u.StatusCode != rows[i].StatusCode {
-				continue
-			}
-			if u.Latency != 0 && rows[i].LatencyMS != 0 {
-				diff := u.Latency - rows[i].LatencyMS
-				if diff < 0 {
-					diff = -diff
-				}
-				if diff > 5 {
+		if j, ok := byRequestID[rows[i].ID]; ok && !used[j] {
+			best = j
+		}
+		if best < 0 {
+			bestDelta := time.Duration(1<<63 - 1)
+			for j := range usages {
+				if used[j] || usages[j].RequestID != "" {
 					continue
 				}
-			}
-			delta := u.CreatedAt.Sub(rows[i].CreatedAt)
-			if delta < 0 {
-				delta = -delta
-			}
-			if delta > 200*time.Millisecond {
-				continue
-			}
-			if delta < bestDelta {
-				bestDelta = delta
-				best = j
+				u := &usages[j]
+				if u.StatusCode != 0 && u.StatusCode != rows[i].StatusCode {
+					continue
+				}
+				if u.Latency != 0 && rows[i].LatencyMS != 0 {
+					diff := u.Latency - rows[i].LatencyMS
+					if diff < 0 {
+						diff = -diff
+					}
+					if diff > 5 {
+						continue
+					}
+				}
+				delta := u.CreatedAt.Sub(rows[i].CreatedAt)
+				if delta < 0 {
+					delta = -delta
+				}
+				if delta > 200*time.Millisecond {
+					continue
+				}
+				if delta < bestDelta {
+					bestDelta = delta
+					best = j
+				}
 			}
 		}
 		if best < 0 {
 			continue
 		}
+		used[best] = true
 		u := &usages[best]
 		rows[i].PromptTokens = int64(u.PromptTokens)
 		rows[i].CompletionTokens = int64(u.CompletionTokens)

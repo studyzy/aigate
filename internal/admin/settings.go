@@ -16,6 +16,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -36,6 +37,72 @@ const (
 	quotaScopeSite  = "site"
 	quotaScopeGroup = "group"
 )
+
+// errQuotaUnitRulesExist 是切换配额单位时规则作用域冲突的哨兵，由调用方映射为固定英文文案。
+var errQuotaUnitRulesExist = errors.New("quota_unit change conflicts with existing quota rules")
+
+// quotaUnitSwitchIgnoredScopes 返回本次请求显式提供了的 settings 规则字段：
+// 这些字段随后按新单位重校验，不应阻止单位切换。
+func quotaUnitSwitchIgnoredScopes(req *settingsUpdateRequest) map[string]struct{} {
+	ignored := make(map[string]struct{}, 2)
+	if req.DefaultTokenQuotaRules != nil {
+		ignored[model.QuotaRuleFieldSettingsDefault] = struct{}{}
+	}
+	if req.GlobalTokenQuotaRules != nil {
+		ignored[model.QuotaRuleFieldSettingsGlobal] = struct{}{}
+	}
+	return ignored
+}
+
+// blockingQuotaRuleScopes 找出仍有规则、且不属于本次请求显式覆盖字段的作用域（保序）。
+func blockingQuotaRuleScopes(scopes []model.QuotaRuleScope, ignored map[string]struct{}) []string {
+	blocking := make([]string, 0)
+	for _, scope := range scopes {
+		if scope.Rules <= 0 {
+			continue
+		}
+		if _, ok := ignored[scope.Field]; ok {
+			continue
+		}
+		blocking = append(blocking, scope.Field)
+	}
+	return blocking
+}
+
+// updateSettingsWithQuotaUnitGuard 把「切换前的规则作用域检查」与 settings 写入放进同一事务，
+// 并在写入后复查：窗口内落地的规则写会让整笔更新回滚，避免留下混合单位导致进程拒绝启动。
+// 返回冲突作用域文案供调用方拼固定英文错误。
+func updateSettingsWithQuotaUnitGuard(
+	ctx context.Context, store *model.Store, fields map[string]any, ignored map[string]struct{},
+) (*model.Setting, string, error) {
+	var st *model.Setting
+	conflict := ""
+	err := store.WithTx(ctx, func(tx *model.Store) error {
+		scopes, err := tx.ListQuotaRuleScopes(ctx)
+		if err != nil {
+			return err
+		}
+		if blocking := blockingQuotaRuleScopes(scopes, ignored); len(blocking) > 0 {
+			conflict = strings.Join(blocking, ", ")
+			return errQuotaUnitRulesExist
+		}
+		st, err = tx.UpdateSettings(ctx, fields)
+		if err != nil {
+			return err
+		}
+		// 写后复查与写入同一事务：冲突时返回哨兵让 GORM 回滚，绝不吞掉 store 错误。
+		scopes, err = tx.ListQuotaRuleScopes(ctx)
+		if err != nil {
+			return err
+		}
+		if blocking := blockingQuotaRuleScopes(scopes, ignored); len(blocking) > 0 {
+			conflict = strings.Join(blocking, ", ")
+			return errQuotaUnitRulesExist
+		}
+		return nil
+	})
+	return st, conflict, err
+}
 
 type settingsResponse struct {
 	DefaultTokenQuotaRules string `json:"default_token_quota_rules"`
@@ -195,29 +262,14 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 		}
 		// 切换单位前确认其它预算作用域没有任何规则：只忽略本请求显式提供了的
 		// settings 规则字段（随后按新单位重校验），避免旧单位规则被静默改写。
+		ignored := quotaUnitSwitchIgnoredScopes(&req)
 		if targetUnit != effectiveUnit {
 			scopes, err := store.ListQuotaRuleScopes(r.Context())
 			if err != nil {
 				writeInternalError(w, err)
 				return
 			}
-			ignored := make(map[string]struct{}, 2)
-			if req.DefaultTokenQuotaRules != nil {
-				ignored[model.QuotaRuleFieldSettingsDefault] = struct{}{}
-			}
-			if req.GlobalTokenQuotaRules != nil {
-				ignored[model.QuotaRuleFieldSettingsGlobal] = struct{}{}
-			}
-			blocking := make([]string, 0)
-			for _, scope := range scopes {
-				if scope.Rules <= 0 {
-					continue
-				}
-				if _, ok := ignored[scope.Field]; ok {
-					continue
-				}
-				blocking = append(blocking, scope.Field)
-			}
+			blocking := blockingQuotaRuleScopes(scopes, ignored)
 			if len(blocking) > 0 {
 				httpx.WriteError(w, http.StatusBadRequest,
 					"quota_unit cannot be changed while quota rules exist in "+strings.Join(blocking, ", "))
@@ -357,7 +409,18 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 			}
 			fields["smtp_password"] = sealed
 		}
-		st, err := store.UpdateSettings(r.Context(), fields)
+		var st *model.Setting
+		if targetUnit != effectiveUnit {
+			var conflict string
+			st, conflict, err = updateSettingsWithQuotaUnitGuard(r.Context(), store, fields, ignored)
+			if errors.Is(err, errQuotaUnitRulesExist) {
+				httpx.WriteError(w, http.StatusBadRequest,
+					"quota_unit cannot be changed while quota rules exist in "+conflict)
+				return
+			}
+		} else {
+			st, err = store.UpdateSettings(r.Context(), fields)
+		}
 		if err != nil {
 			writeInternalError(w, err)
 			return

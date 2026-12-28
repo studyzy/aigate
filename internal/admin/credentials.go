@@ -87,23 +87,27 @@ func handleCreateCredential(store *model.Store) http.HandlerFunc {
 			writeInternalError(w, err)
 			return
 		}
-		if err := store.CreateCredential(r.Context(), c); err != nil {
+		// enabled 带 default 标签，显式 false 在 INSERT 时会被 GORM 跳过，需补一次定向更新；
+		// 创建与补写放在同一事务内，任何一步失败都不留下已启用但客户端收到 500 的残留行。
+		// 审计只在事务提交后按最终状态记一次。
+		if err := store.WithTx(r.Context(), func(tx *model.Store) error {
+			if err := tx.CreateCredential(r.Context(), c); err != nil {
+				return err
+			}
+			if req.Enabled != nil && !*req.Enabled {
+				updated, err := tx.UpdateCredential(r.Context(), c.ID, map[string]any{"enabled": false})
+				if err != nil {
+					return err
+				}
+				c = updated
+			}
+			return nil
+		}); err != nil {
 			writeInternalError(w, err)
 			return
 		}
 		setAudit(r, auditActionCreate, auditResourceCredential, c.ID, c.Name,
 			credentialCreateAuditChanges(c, len(req.Secrets) > 0)...)
-		// enabled 带 default 标签，显式 false 在 INSERT 时会被 GORM 跳过，创建后补一次定向更新。
-		if req.Enabled != nil && !*req.Enabled {
-			updated, err := store.UpdateCredential(r.Context(), c.ID, map[string]any{"enabled": false})
-			if err != nil {
-				writeInternalError(w, err)
-				return
-			}
-			c = updated
-			setAudit(r, auditActionCreate, auditResourceCredential, c.ID, c.Name,
-				credentialCreateAuditChanges(c, len(req.Secrets) > 0)...)
-		}
 		writeCredentialResponse(w, r, store, http.StatusCreated, c)
 	}
 }
@@ -209,11 +213,14 @@ func handleUpdateCredential(store *model.Store) http.HandlerFunc {
 				writeInternalError(w, err)
 				return
 			}
-			secrets, err := normalizeSecrets(preserveMaskedSecrets(*req.Secrets, existing))
+			// 先规范化再回填：掩码查表按 key 精确匹配，未 trim 的入参 key 会查表失败，
+			// 随后 key 被 trim 成同名项，真实密钥就会被掩码串静默覆盖。
+			normalized, err := normalizeSecrets(*req.Secrets)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			secrets := preserveMaskedSecrets(normalized, existing)
 			sealed, err := model.SealSecrets(secrets)
 			if err != nil {
 				writeInternalError(w, err)
