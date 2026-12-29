@@ -9,7 +9,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 import "@testing-library/jest-dom/vitest";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -384,6 +384,86 @@ describe("SettingsPage", () => {
     await waitFor(() =>
       expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("CNY"),
     );
+  });
+
+  it("preserves unsaved email drafts and password when saving general tab", async () => {
+    renderPage();
+    await openTab("Email & Notifications");
+    const host = (await screen.findByTestId("settings-smtp-host")) as HTMLInputElement;
+    const password = screen.getByTestId("settings-smtp-password") as HTMLInputElement;
+    fireEvent.change(host, { target: { value: "draft.example.com" } });
+    fireEvent.change(password, { target: { value: "draft-secret" } });
+
+    await openTab("General & Quota");
+    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
+    fireEvent.change(currency, { target: { value: "USD" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0].platform_currency).toBe("USD");
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+
+    await openTab("Email & Notifications");
+    expect(await screen.findByTestId("settings-smtp-host")).toHaveValue("draft.example.com");
+    expect(screen.getByTestId("settings-smtp-password")).toHaveValue("draft-secret");
+  });
+
+  it("preserves unsaved general draft when saving email tab", async () => {
+    renderPage();
+    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
+    fireEvent.change(currency, { target: { value: "HKD" } });
+
+    await openTab("Email & Notifications");
+    const host = (await screen.findByTestId("settings-smtp-host")) as HTMLInputElement;
+    fireEvent.change(host, { target: { value: "saved-mail.example.com" } });
+    fireEvent.change(screen.getByTestId("settings-smtp-password"), { target: { value: "new-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0].smtp_host).toBe("saved-mail.example.com");
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+
+    await openTab("General & Quota");
+    expect(await screen.findByTestId("settings-platform-currency")).toHaveValue("HKD");
+
+    await openTab("Email & Notifications");
+    expect(await screen.findByTestId("settings-smtp-password")).toHaveValue("");
+    expect(screen.getByTestId("settings-smtp-host")).toHaveValue("saved-mail.example.com");
+  });
+
+  it("uses mutation variables tab when switching tabs before save completes", async () => {
+    let resolvePut: ((value: Settings) => void) | undefined;
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/settings" && init?.method === "PUT") {
+        return new Promise<Settings>((resolve) => {
+          resolvePut = resolve;
+        });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderPage();
+    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
+    fireEvent.change(currency, { target: { value: "USD" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(resolvePut).toBeDefined());
+
+    await openTab("Email & Notifications");
+    const password = (await screen.findByTestId("settings-smtp-password")) as HTMLInputElement;
+    fireEvent.change(password, { target: { value: "in-flight-secret" } });
+
+    const response: Settings = {
+      ...storedSettings,
+      platform_currency: "USD",
+      smtp_host: "server-only.example.com",
+    };
+    await act(async () => {
+      resolvePut?.(response);
+    });
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+    expect(screen.getByTestId("settings-smtp-host")).toHaveValue("");
+    expect(screen.getByTestId("settings-smtp-password")).toHaveValue("in-flight-secret");
   });
 
   it("renders rules, profiles, tester and samples on agent-identification without the global save bar", async () => {

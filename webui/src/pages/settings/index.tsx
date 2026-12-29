@@ -50,6 +50,7 @@ const EMAIL_KEYS = [
 
 type FormTab = "general" | "email";
 type SettingsUpdatePayload = Partial<Omit<Settings, "smtp_password_set">> & { smtp_password?: string };
+type SaveVariables = { tab: FormTab; payload: SettingsUpdatePayload };
 
 function tabKeys(tab: FormTab): readonly (keyof Settings)[] {
   return tab === "general" ? GENERAL_KEYS : EMAIL_KEYS;
@@ -100,12 +101,21 @@ export function SettingsPage() {
     if (query.data && form === null) setForm(query.data);
   }, [query.data, form]);
 
-  // 通用与邮件 Tab 互不影响智能体识别规则与 UA 预览，保存后把响应合并回本地 form。
-  const save = useApiMutation([["settings"]], (next: SettingsUpdatePayload) =>
-    api<Settings>("/admin/settings", { method: "PUT", body: JSON.stringify(next) }), {
-    onSuccess: (data) => {
-      setForm((prev) => (prev ? { ...prev, ...data } : data));
-      setSmtpPassword("");
+  // 只把本次保存 Tab 的字段合并回 form，另一 Tab 的未保存草稿保持不动。
+  // 通过 vars.tab 记录发起保存时的 Tab，避免飞行中切 Tab 误清密码或合并错字段。
+  const save = useApiMutation<Settings, SaveVariables>([["settings"]], ({ payload }) =>
+    api<Settings>("/admin/settings", { method: "PUT", body: JSON.stringify(payload) }), {
+    onSuccess: (data, vars) => {
+      const keys: readonly (keyof Settings)[] =
+        vars.tab === "general" ? GENERAL_KEYS : [...EMAIL_KEYS, "smtp_password_set"];
+      setForm((prev) => {
+        if (!prev) return data;
+        const next = { ...prev };
+        const record = next as Record<string, unknown>;
+        for (const key of keys) record[key] = data[key];
+        return next;
+      });
+      if (vars.tab === "email") setSmtpPassword("");
       toast(t("common.saved"), "success");
     },
   });
@@ -389,7 +399,9 @@ export function SettingsPage() {
             {t("common.cancel")}
           </Button>
           <Button
-            onClick={() => save.mutate(tabPayload(formTab, form, smtpPassword))}
+            onClick={() =>
+              save.mutate({ tab: formTab, payload: tabPayload(formTab, form, smtpPassword) })
+            }
             disabled={save.isPending}
           >
             {t("common.save")}
