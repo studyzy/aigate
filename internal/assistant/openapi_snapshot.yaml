@@ -4454,8 +4454,8 @@ paths:
           in: query
           required: false
           description: |
-            智能体精确过滤（按当前 `settings.agent_ua_rules` 规则解析请求完整 User-Agent
-            得到的规范名，如 `codex`、`dsh`）。
+            智能体精确过滤（按请求时识别并计入用量的规范名过滤，如 `codex`、`dsh`；
+            识别规则见 `settings.agent_identify_rules`）。
             仅允许与 `group_by=agent` 或 `group_by=date` 组合（均可再带 `endpoint`），
             且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用；其他组合返回 400。
             参数出现即过滤：`agent=` 匹配无法识别（空串）的流量。
@@ -4837,9 +4837,12 @@ paths:
         `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、
         `agent_ua_rules`、`public_base_url` 等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
 
-        默认行（`"[]"`、`"[]"`、`quota_unit=token`、`site`，限流字段默认 `0`）在服务启动时创建；若
-        `agent_ua_rules` 尚未初始化，此时写入 9 条初始规则（旧内置识别规则）。因此响应总是
-        返回已存储的规则；`agent_ua_rules` 仅在管理员显式清空后为 `[]`。
+        默认行（`"[]"`、`"[]"`、`quota_unit=token`、`site`，限流字段默认 `0`）在服务启动时创建。
+        新列 `agent_identify_rules` 尚未初始化时，服务启动会写入默认种子或从旧 `agent_ua_rules` 列迁移
+        生成识别规则：全新实例及默认旧规则迁移后均为 11 条（9 条 User-Agent 头规则 + OpenClaw/Hermes
+        2 条 `system_prompt` 规则，prompt 规则位于 UA 兜底规则之前）。此后响应返回已存储的规则，
+        显式清空（`agent_identify_rules` 为 `[]`）后重启不会重新写入。`agent_ua_rules` 为当前识别规则中
+        User-Agent 头规则的只读兼容子集（默认对应 9 条），显式清空规则后为 `[]`。
         升级实例在启动时会先扫描全部预算规则字段并解析 `quota_unit`（无规则 → `token`；规则单位唯一 →
         该单位；混合单位或与已设单位冲突 → 启动失败并列出冲突字段）；存量空值对外按 `token` 返回。
         SMTP 字段默认 `smtp_security = "starttls"`、其余为空/0；`smtp_password` 只写不读，
@@ -4864,8 +4867,12 @@ paths:
       tags: [admin]
       summary: 局部更新全局设置
       description: |
-        局部更新；未传字段保持原值。`agent_ua_rules` 省略不变、`[]` 清空、数组整体替换并保留顺序；
-        规则非法返回 400 且不落库。保存成功后当前实例立即生效，其他实例在 30 秒内收敛
+        局部更新；未传字段保持原值。`agent_identify_rules` 传入数组（含 `[]`）时整体替换完整识别规则，
+        并优先于同请求中的 `agent_ua_rules`；`agent_ua_rules` 为兼容旧字段，省略不变，仅接受 User-Agent
+        头规则（其他规则返回 400），非空数组写入时与当前 `system_prompt`/其他请求头规则合并（传入的非兜底
+        UA 规则在前，保留的非 UA 规则随后，UA 兜底规则排在最后），传 `[]` 清空全部规则；仅更新内部识别规则
+        （`agent_identify_rules` 列），不写旧 `agent_ua_rules` 列。规则非法返回 400 且不落库。
+        保存成功后当前实例立即生效，其他实例在 30 秒内收敛
         （若设置已保存但当前实例重载规则失败则返回 500，文案为
         `settings saved, but this instance failed to reload user-agent rules: …`）。
 
@@ -4919,11 +4926,13 @@ paths:
       tags: [admin]
       summary: 读取原始 User-Agent 观察列表
       description: |
-        返回数据面累计的原始 `User-Agent` 观察样本（按原文去重），并按**当前**
-        `agent_ua_rules` 规则快照逐行实时分类。分类结果不落库：规则保存后立即体现在下一次
-        读取中，既不回溯改写历史样本，也不回填升级前的请求；`rule_count` 为本次快照的规则条数。
-        `samples` 恒为数组（空列表为 `[]`，不为 `null`），按 `request_count` 降序、
-        `last_seen_at` 降序、`id` 升序排列；`limit` 是观察列表的容量上限（2000）。
+        返回数据面累计的原始 `User-Agent` 观察样本（按原文去重），并按**当前**识别规则快照中的
+        `header`（User-Agent）规则逐行实时预览：预览只提供 User-Agent 请求头取值，不执行 `system_prompt`
+        规则，也不匹配其他请求头的规则。分类结果不落库：规则保存后立即体现在下一次读取中，既不回溯改写
+        历史样本，也不回填升级前的请求；`matched_rule_index`（未命中为 -1）与 `rule_count`（完整快照的
+        规则总条数）均基于完整规则快照（含 `system_prompt` 与其他请求头规则）。`samples` 恒为数组
+        （空列表为 `[]`，不为 `null`），按 `request_count` 降序、`last_seen_at` 降序、`id` 升序排列；
+        `limit` 是观察列表的容量上限（2000）。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -7473,9 +7482,9 @@ components:
       required: false
       description: |
         聚合维度，缺省 `date`。与 `usage/summary` 的 `GroupBy` 独立，额外支持
-        `endpoint`、`agent` 与 `status_code`。`agent` 按当前 `settings.agent_ua_rules`
-        规则解析出的客户端智能体聚合；`group_by=date` 可与 `agent` 过滤组合，得到单个
-        智能体的按日走势。
+        `endpoint`、`agent` 与 `status_code`。`agent` 按请求时识别并计入用量的客户端智能体规范名聚合
+        （识别规则见 `settings.agent_identify_rules`）；`group_by=date` 可与 `agent` 过滤组合，
+        得到单个智能体的按日走势。
       schema:
         type: string
         enum: [date, model, key, user, group, endpoint, agent, status_code]
@@ -11654,14 +11663,17 @@ components:
           description: 当前规则快照给出的规范名；未命中规则时为空串
         matched_rule_index:
           type: integer
-          description: 命中的规则下标，从 0 开始；未命中任何规则时为 -1
+          description: 命中规则在完整规则快照中的下标，从 0 开始；未命中任何规则时为 -1
         match_kind:
           type: string
           enum: [rule, prefix, none]
           description: |
             `rule` = 命中普通规则；`prefix` = 命中默认兜底规则 `^([^/;(\s]+)`，取首个产品 token
             作为规范名；`none` = 未命中任何规则（`agent` 为空串、`matched_rule_index` 为 -1）。
-      required: [user_agent, request_count, first_seen_at, last_seen_at, agent, matched_rule_index, match_kind]
+        match_source:
+          type: string
+          description: 按 User-Agent/Header 规则预览的匹配来源，命中为 `"header"`，未命中为空串；预览不执行 `system_prompt` 规则
+      required: [user_agent, request_count, first_seen_at, last_seen_at, agent, matched_rule_index, match_kind, match_source]
 
     AgentUASamplesResponse:
       type: object
@@ -11808,8 +11820,9 @@ components:
           items:
             $ref: '#/components/schemas/AgentUARule'
           description: |
-            有序 User-Agent 规范化规则（数组顺序即匹配优先级）。服务启动时若列尚未初始化会写入
-            9 条初始规则（旧内置识别规则）；`[]` 表示显式清空，重启不会重新写入。
+            当前识别规则中 User-Agent 头规则的只读兼容子集投影（元素仅含 `pattern` 与可选 `name`，
+            保持其在完整规则中的相对顺序）；默认 11 条识别规则下对应 9 条。显式清空全部规则后为 `[]`，
+            重启不会重新写入。完整规则（含 `source`/`header` 与 `system_prompt` 规则）见 `agent_identify_rules`。
         agent_identify_rules:
           type: array
           items:
@@ -11929,9 +11942,12 @@ components:
           items:
             $ref: '#/components/schemas/AgentUARule'
           description: |
-            可选。省略保持不变；`[]` 清空；数组整体替换并保留顺序。未知字段、非法正则、
-            空 `pattern`、捕获组数量不符、非规范固定名均返回 400 且不落库。保存成功后当前
-            实例立即生效，其他实例在 30 秒内收敛。
+            兼容旧字段，可选。省略保持不变；仅接受 User-Agent 头规则（`source`/`header` 若出现须为
+            `header`/`User-Agent`，其他规则返回 400）；非空数组写入时与当前 `system_prompt` 和其他请求头
+            规则合并（传入的非兜底 UA 规则在前，保留的非 UA 规则随后，UA 兜底规则排在最后），仅更新内部
+            识别规则（`agent_identify_rules` 列），不写旧列；传 `[]` 清空全部规则。若同时传
+            `agent_identify_rules` 则以新字段为准。未知字段、非法正则、空 `pattern`、捕获组数量不符、
+            非规范固定名均返回 400 且不落库。保存成功后当前实例立即生效，其他实例在 30 秒内收敛。
         agent_identify_rules:
           type: array
           items:
@@ -12278,11 +12294,11 @@ components:
         agent:
           type: string
           description: |
-            按当前 `settings.agent_ua_rules` 规则解析请求完整 User-Agent 得到的规范名：
-            规则按配置顺序匹配，首条产生非空名字的规则生效；捕获模式取唯一捕获组的捕获文本
-            （按规范名口径：ASCII 小写、仅 RFC 9110 产品 token 字符、最多 64 字节），固定名模式
-            取固定名（保存时已校验为规范名）。全部未命中、User-Agent 缺失或规则为空时为 `""`；
-            规则变更不回溯改写历史行，该字段出现前的历史行也为 `""`。
+            请求入库时按当时生效的完整识别规则（`agent_identify_rules`：`header` 规则匹配请求头，
+            对话入口还在提示词改写前惰性匹配 `system_prompt` 规则）识别出的规范名：规则按配置顺序
+            匹配，首条产生非空名字的规则生效；捕获模式取唯一捕获组的捕获文本（按规范名口径：ASCII 小写、
+            仅 RFC 9110 产品 token 字符、最多 64 字节），固定名模式取固定名。全部未命中或规则为空时为
+            `""`；规则变更不回溯改写历史行，该字段出现前的历史行也为 `""`。
         prompt_tokens:
           type: integer
         completion_tokens:
@@ -12362,7 +12378,7 @@ components:
           description: 按 `service_model_id` 从服务端模型表解析的名称（含停用未删除模型）；查不到为空串
         agent:
           type: string
-          description: 按 `settings.agent_ua_rules` 解析出的客户端智能体；未识别为空串
+          description: 请求入库时按当前识别规则（`settings.agent_identify_rules`）识别出的客户端智能体规范名；未识别为空串
         prompt_tokens:
           type: integer
         completion_tokens:
@@ -12513,7 +12529,7 @@ components:
           type: string
         agent:
           type: string
-          description: 从请求 User-Agent 归一化出的客户端智能体标识；缺失或无法解析时为空串
+          description: 请求入库时按当前识别规则识别出的客户端智能体规范名；未识别或历史行为空串
         endpoint:
           type: string
           description: 本次请求命中的数据面端点（如 `/v1/chat/completions`）；无法归类或内部路由调用时为空串
@@ -12671,7 +12687,7 @@ components:
           description: 仅 `group_by=endpoint` 或 `group_by=status_code` 时出现；空串表示无法归类的流量
         agent:
           type: string
-          description: 仅 `group_by=agent` 时出现；空串表示 User-Agent 缺失、未命中任何规则或规则为空（含历史行）
+          description: 仅 `group_by=agent` 时出现；空串表示请求时未命中识别规则或规则为空（含升级前历史行）
         status_code:
           type: integer
           description: 仅 `group_by=status_code` 时出现，为失败请求的 HTTP 状态码
