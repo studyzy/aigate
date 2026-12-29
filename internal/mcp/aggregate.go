@@ -56,11 +56,14 @@ func namespacedName(prefix, bare string) string {
 }
 
 // aggregateCatalog 把各台目录按本次范围过滤、加前缀并聚合成一份下游 tools/list 结果。
-// 过滤与加前缀每次现算，不进缓存，权限变更立刻生效。
-func (g *Gateway) aggregateCatalog(ctx context.Context, scope *Scope, entries map[uint]catalogEntry) (*mcp.ListToolsResult, error) {
-	grants, err := g.keyToolGrants(ctx, scope)
-	if err != nil {
-		return nil, err
+// 过滤与加前缀每次现算，不进缓存，权限变更立刻生效。shared 由 tools/list 在 fan-out 前
+// 算好后传入，与 openapi 目录分支共用；nil 表示非 tools/list 调用方，按需现读。
+func (g *Gateway) aggregateCatalog(ctx context.Context, scope *Scope, entries map[uint]catalogEntry, shared *listGrants) (*mcp.ListToolsResult, error) {
+	if shared == nil {
+		shared = g.readListGrants(ctx, scope)
+	}
+	if shared.err != nil {
+		return nil, shared.err
 	}
 	var tools []*mcp.Tool
 	outcomes := map[string]string{}
@@ -76,10 +79,24 @@ func (g *Gateway) aggregateCatalog(ctx context.Context, scope *Scope, entries ma
 			for name, outcome := range entry.outcomes {
 				outcomes[name] = outcome
 			}
-			tools = append(tools, namespaceTools(filterTools(entry.tools, srv, grants[srv.ID]), srv)...)
+			tools = append(tools, namespaceTools(filterTools(entry.tools, srv, shared.byServer[srv.ID]), srv)...)
 		}
 	}
 	return buildListToolsResult(tools, outcomes), nil
+}
+
+// listGrants 是一次 tools/list 共享的密钥级授权读取结果：byServer 为服务器 ID 到
+// AllowedTools 的映射，err 保留读取失败，让各分支沿用既有失败口径（不扩大、不缓存）。
+type listGrants struct {
+	byServer map[uint][]string
+	err      error
+}
+
+// readListGrants 每次 tools/list 只在 fan-out 前调用一次；调用期 tools/call 仍用自己的
+// keyToolGrants 复核，保证授权撤销立即生效。
+func (g *Gateway) readListGrants(ctx context.Context, scope *Scope) *listGrants {
+	grants, err := g.keyToolGrants(ctx, scope)
+	return &listGrants{byServer: grants, err: err}
 }
 
 // keyToolGrants 逐请求读取密钥级 AllowedTools（空 = 不收窄），不进目录缓存。

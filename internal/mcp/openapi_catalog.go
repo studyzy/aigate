@@ -120,6 +120,12 @@ func specCatalog(srv *Server, spec *OpenAPISpec, allowedOps []string) catalogEnt
 	if err != nil {
 		return specCatalogFailure(srv, err)
 	}
+	return specCatalogFromGroups(srv, groups, allowedOps)
+}
+
+// specCatalogFromGroups 用调用方已算好的组计划生成目录，避免重复分组与 finalizeGroup。
+// groups 必须来自 buildGroupPlan，函数只按值消费组、不修改传入的只读快照。
+func specCatalogFromGroups(srv *Server, groups []catalogGroup, allowedOps []string) catalogEntry {
 	trim := len(allowedOps) > 0
 	allow := stringSet(allowedOps)
 	tools := make([]*mcp.Tool, 0, len(groups))
@@ -135,7 +141,7 @@ func specCatalog(srv *Server, spec *OpenAPISpec, allowedOps []string) catalogEnt
 		if len(allowed) == 0 {
 			continue
 		}
-		g, err = trimGroupOps(g, allowed)
+		g, err := trimGroupOps(g, allowed)
 		if err != nil {
 			return specCatalogFailure(srv, err)
 		}
@@ -198,7 +204,7 @@ func buildGroupPlan(srv *Server, spec *OpenAPISpec) ([]catalogGroup, error) {
 		key, label, tagDerived := groupKey(op)
 		g := base[key]
 		if g == nil {
-			g = &catalogGroup{name: key, key: key, label: label, tagDerived: tagDerived}
+			g = &catalogGroup{name: normalizeGroupName(key), key: key, label: label, tagDerived: tagDerived}
 			base[key] = g
 		}
 		if label < g.label { // 多个原 tag 文本归一化到同一键时取字典序最小者，保证确定性
@@ -223,7 +229,7 @@ func buildGroupPlan(srv *Server, spec *OpenAPISpec) ([]catalogGroup, error) {
 		}
 		out = append(out, g)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].name < out[j].name })
 	if len(out) > maxServerGroups {
 		return nil, fmt.Errorf("%w: %d groups exceed %d", errGroupCapacity, len(out), maxServerGroups)
 	}
@@ -238,15 +244,13 @@ func buildGroupPlan(srv *Server, spec *OpenAPISpec) ([]catalogGroup, error) {
 	return out, nil
 }
 
-// normalizedOperations 排序并按 ID 去重；解析期已排除的不支持操作不进枚举。
+// normalizedOperations 排序并按 ID 去重；解析期已排除的不支持操作只写入 spec.Skipped
+// （见 ParseOpenAPISpec），不会出现在 spec.Operations 中，因此本层不再判 op.Skipped。
 func normalizedOperations(spec *OpenAPISpec) ([]OpenAPIOperation, error) {
 	ops := make([]OpenAPIOperation, 0, len(spec.Operations))
 	for _, op := range spec.Operations {
 		if op.ID == "" {
 			return nil, errors.New("openapi operation id is empty")
-		}
-		if op.Skipped != "" {
-			continue // 不支持操作已在 spec.Skipped 记录原因
 		}
 		ops = append(ops, op)
 	}
@@ -263,12 +267,14 @@ func normalizedOperations(spec *OpenAPISpec) ([]OpenAPIOperation, error) {
 	return out, nil
 }
 
-// sortedOperations 原地按标识、方法、路径、摘要排序，返回同一份切片。
+// sortedOperations 原地按标识、方法、路径、摘要与形状键排序，返回同一份切片。
 func sortedOperations(ops []OpenAPIOperation) []OpenAPIOperation {
-	sort.Slice(ops, func(i, j int) bool { return lessOperation(ops[i], ops[j]) })
+	sort.SliceStable(ops, func(i, j int) bool { return lessOperation(ops[i], ops[j]) })
 	return ops
 }
 
+// lessOperation 为操作定义确定性全序：既有字典序键之后再比形状序列化键，
+// 使标识/方法/路径/摘要相同但 Tags/Params/Body 不同的操作不受输入切片顺序影响。
 func lessOperation(a, b OpenAPIOperation) bool {
 	if a.ID != b.ID {
 		return a.ID < b.ID
@@ -279,7 +285,44 @@ func lessOperation(a, b OpenAPIOperation) bool {
 	if a.Path != b.Path {
 		return a.Path < b.Path
 	}
-	return a.Summary < b.Summary
+	if a.Summary != b.Summary {
+		return a.Summary < b.Summary
+	}
+	return operationShapeKey(a) < operationShapeKey(b)
+}
+
+// operationShapeKey 把 Tags/Params/Body 序列化为稳定的字典序比较键，参数先按全序排好。
+func operationShapeKey(op OpenAPIOperation) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "tags:%q;", sortedCopy(op.Tags))
+	for _, p := range sortedParams(op.Params) {
+		fmt.Fprintf(&b, "param:%q:%q:%q:%t;", p.In, p.Name, p.Type, p.Required)
+	}
+	if op.Body != nil {
+		fmt.Fprintf(&b, "body:%q:%q;", sortedCopy(op.Body.Required), sortedCopy(op.Body.Properties))
+	}
+	return b.String()
+}
+
+// sortedParams 返回按 (In,Name,Type,Required) 全序排好的参数副本。
+func sortedParams(params []OpenAPIParam) []OpenAPIParam {
+	out := append([]OpenAPIParam(nil), params...)
+	sort.SliceStable(out, func(i, j int) bool { return lessParam(out[i], out[j]) })
+	return out
+}
+
+// lessParam 为参数定义确定性全序，Required 的 false 排在 true 之前。
+func lessParam(a, b OpenAPIParam) bool {
+	if a.In != b.In {
+		return a.In < b.In
+	}
+	if a.Name != b.Name {
+		return a.Name < b.Name
+	}
+	if a.Type != b.Type {
+		return a.Type < b.Type
+	}
+	return !a.Required && b.Required
 }
 
 func operationIDs(ops []OpenAPIOperation) []string {
@@ -288,6 +331,11 @@ func operationIDs(ops []OpenAPIOperation) []string {
 		ids = append(ids, op.ID)
 	}
 	return ids
+}
+
+// opsFingerprint 用有序操作标识拼出稳定指纹字面量，供组名哈希与同名组排序复用。
+func opsFingerprint(ops []OpenAPIOperation) string {
+	return strings.Join(operationIDs(ops), ",")
 }
 
 // groupKey 取第一个 tag；无 tag 时按路径前 2 段；两者皆无归 default。
@@ -514,7 +562,7 @@ func chunkOps(g catalogGroup, ops []OpenAPIOperation) ([]catalogGroup, error) {
 	}
 	g.ops = ops
 	if !groupNeedsSplit(g) {
-		g.name = normalizeGroupName(g.name + "-" + hashHex(strings.Join(operationIDs(ops), ","), shortHashHex))
+		g.name = normalizeGroupName(g.name + "-" + hashHex(opsFingerprint(ops), shortHashHex))
 		return []catalogGroup{g}, nil
 	}
 	if len(ops) == 1 {
@@ -540,22 +588,23 @@ func descriptionTooLarge(g catalogGroup) bool {
 	return len([]byte(groupDescription(g))) > maxGroupDescriptionBytes
 }
 
-// resolveGroupNames 对同名子组追加短哈希，保证组名唯一且不依赖遍历顺序。
+// resolveGroupNames 对同名子组追加短哈希（必要时再追加 -N），保证组名唯一且不依赖遍历顺序；
+// 后缀拼接后必须重新归一化，否则已归一化的名字会超过 maxGroupNameLen。
 func resolveGroupNames(groups []catalogGroup) []catalogGroup {
-	sort.Slice(groups, func(i, j int) bool {
+	sort.SliceStable(groups, func(i, j int) bool {
 		if groups[i].name != groups[j].name {
 			return groups[i].name < groups[j].name
 		}
-		return strings.Join(operationIDs(groups[i].ops), ",") < strings.Join(operationIDs(groups[j].ops), ",")
+		return opsFingerprint(groups[i].ops) < opsFingerprint(groups[j].ops)
 	})
 	used := make(map[string]bool, len(groups))
 	for i := range groups {
 		name := groups[i].name
 		if used[name] {
-			base := groups[i].name + "-" + hashHex(strings.Join(operationIDs(groups[i].ops), ","), shortHashHex)
+			base := normalizeGroupName(groups[i].name + "-" + hashHex(opsFingerprint(groups[i].ops), shortHashHex))
 			name = base
 			for n := 2; used[name]; n++ {
-				name = fmt.Sprintf("%s-%d", base, n)
+				name = normalizeGroupName(fmt.Sprintf("%s-%d", base, n))
 			}
 		}
 		used[name] = true
@@ -609,13 +658,7 @@ func operationLine(op OpenAPIOperation) string {
 		line += " — " + summary
 	}
 	if len(op.Params) > 0 {
-		params := append([]OpenAPIParam(nil), op.Params...)
-		sort.Slice(params, func(i, j int) bool {
-			if params[i].In != params[j].In {
-				return params[i].In < params[j].In
-			}
-			return params[i].Name < params[j].Name
-		})
+		params := sortedParams(op.Params)
 		parts := make([]string, 0, len(params))
 		for _, p := range params {
 			mark := "opt"
@@ -643,15 +686,22 @@ func sortedCopy(values []string) []string {
 	return out
 }
 
-// oneLine 把控制字符与空白压成单行，避免描述行被换行伪造。
+// oneLine 保留可见空白（含重复空格、制表符、NBSP），把其余控制字符与 Unicode 行分隔符
+// 转义成可见字面量，避免描述行被换行伪造。
 func oneLine(s string) string {
-	clean := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.IsSpace(r) {
-			return ' '
+	var b strings.Builder
+	for _, r := range s {
+		if r != '\t' && (unicode.IsControl(r) || r == '\u2028' || r == '\u2029') {
+			if r <= 0xFF {
+				fmt.Fprintf(&b, "\\x%02x", r)
+			} else {
+				fmt.Fprintf(&b, "\\u%04x", r)
+			}
+			continue
 		}
-		return r
-	}, s)
-	return strings.Join(strings.Fields(clean), " ")
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // groupTool 生成固定形状的组工具 schema：operation 枚举 + arguments 四个命名空间。

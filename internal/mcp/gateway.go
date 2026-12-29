@@ -65,6 +65,8 @@ type Gateway struct {
 	// startupSyncDone 标记进程内是否已做过启动同步；启动首次同步一律重新绑定授权。
 	startupSyncMu   sync.Mutex
 	startupSyncDone bool
+	// syncMu 串行化清单同步的阶段二（顺序落库/审计/停用/重载），零值即可用。
+	syncMu sync.Mutex
 
 	// 周期注册表重载的装配状态：Start 启动，Close 取消并等待退出。
 	refreshInterval time.Duration

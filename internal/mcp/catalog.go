@@ -153,8 +153,15 @@ func baseOf(key catalogCacheKey) catalogCacheKey {
 }
 
 // fetchCatalog 取一台上游服务器的完整工具目录：命中缓存则跳过 tools/list，
-// 未命中时按 cursor 翻页取全，只缓存拼成的完整目录。
+// 未命中时按 cursor 翻页取全，只缓存拼成的完整目录。管理面预览等调用方没有
+// tools/list 的共享授权，openapi 分支按需自行现读。
 func (g *Gateway) fetchCatalog(ctx context.Context, srv *Server, scope *Scope) (catalogEntry, error) {
+	return g.fetchCatalogForList(ctx, srv, scope, nil)
+}
+
+// fetchCatalogForList 是 tools/list 的 fan-out 入口：shared 为本次请求算好的授权，
+// 不为每台 openapi 服务器重复读库与解码 AllowedTools。
+func (g *Gateway) fetchCatalogForList(ctx context.Context, srv *Server, scope *Scope, shared *listGrants) (catalogEntry, error) {
 	c := g.catalogCache()
 	base := catalogCacheKey{
 		registryVersion:       g.registry.Version(),
@@ -180,7 +187,7 @@ func (g *Gateway) fetchCatalog(ctx context.Context, srv *Server, scope *Scope) (
 	// openapi 型目录只从进程内的解析快照现算；分支在缓存命中检查与占槽之后，
 	// 与上游路径共享 maxCatalogConcurrency 上限。
 	if srv.Transport == "openapi" {
-		return g.fetchOpenAPICatalog(ctx, srv, scope)
+		return g.fetchOpenAPICatalog(ctx, srv, scope, shared)
 	}
 
 	// http 握手的超时由 connectContext 按 timeout_seconds 施加；SSE 握手保持无 deadline（§8.5）。
@@ -210,16 +217,18 @@ func (g *Gateway) fetchCatalog(ctx context.Context, srv *Server, scope *Scope) (
 
 // fetchOpenAPICatalog 从共享的 (serverID, specHash) 快照生成组工具目录，不连 MCP 上游、
 // 不解析 spec、不做网络 I/O。授权裁剪逐请求在既有 scope 维度下现算、不进缓存内容，
-// 避免密钥授权变更后在 catalogTTL 窗口里列出已撤销的 operation。
-func (g *Gateway) fetchOpenAPICatalog(ctx context.Context, srv *Server, scope *Scope) (catalogEntry, error) {
+// 避免密钥授权变更后在 catalogTTL 窗口里列出已撤销的 operation。shared 为 nil 时现读。
+func (g *Gateway) fetchOpenAPICatalog(ctx context.Context, srv *Server, scope *Scope, shared *listGrants) (catalogEntry, error) {
 	spec := g.SpecSnapshot(srv.ID)
 	if spec == nil || spec.Hash == "" {
 		err := errors.New("openapi spec snapshot is unavailable")
 		return specCatalogFailure(srv, err), fmt.Errorf("openapi catalog for mcp server %q: %w", srv.Name, err)
 	}
-	grants, err := g.keyToolGrants(ctx, scope)
-	if err != nil {
-		return specCatalogFailure(srv, err), fmt.Errorf("read key tool grants for mcp server %q: %w", srv.Name, err)
+	if shared == nil {
+		shared = g.readListGrants(ctx, scope)
+	}
+	if shared.err != nil {
+		return specCatalogFailure(srv, shared.err), fmt.Errorf("read key tool grants for mcp server %q: %w", srv.Name, shared.err)
 	}
 	groups, err := buildGroupPlan(srv, spec)
 	if err != nil {
@@ -230,14 +239,14 @@ func (g *Gateway) fetchOpenAPICatalog(ctx context.Context, srv *Server, scope *S
 	allowedOps := make([]string, 0, len(spec.Operations))
 	for _, group := range groups {
 		allowedOps = append(allowedOps,
-			SpecBoundAllowedOperations(spec, spec.Hash, group.name, group.ids, srv, grants[srv.ID])...)
+			SpecBoundAllowedOperations(spec, spec.Hash, group.name, group.ids, srv, shared.byServer[srv.ID])...)
 	}
 	// 空白名单必须直接返回空目录：specCatalog 的空 allowedOps 是管理面预览、完全不裁剪，
 	// 否则 filterTools 保留组工具却列出未裁剪的 operation 枚举。
 	if len(allowedOps) == 0 {
 		return catalogEntry{tools: nil, outcomes: map[string]string{}, ttlMS: 0}, nil
 	}
-	entry := specCatalog(srv, spec, allowedOps)
+	entry := specCatalogFromGroups(srv, groups, allowedOps)
 	if len(entry.outcomes) > 0 {
 		return entry, fmt.Errorf("build grouped catalog for mcp server %q failed", srv.Name)
 	}

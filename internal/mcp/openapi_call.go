@@ -195,9 +195,10 @@ func (g *Gateway) localCall(ctx context.Context, srv *Server, spec *OpenAPISpec,
 		return nil, callUpstreamError(srv, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	logLocalCall(audit, srv, chosen, resp.StatusCode)
 
 	// step 4：非 2xx 不回正文、置 IsError 与显式 ErrorKind；2xx 只包限流后的 JSON/文本正文。
+	// 正文读取与错误归类完成后统一记录一次，避免提前打「完成」与审计 ErrorKind 不一致。
+	defer func() { logLocalCall(audit, srv, chosen, resp.StatusCode) }()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		audit.ErrorKind = ErrorKindUpstreamError
 		return &mcp.CallToolResult{
@@ -218,11 +219,14 @@ func (g *Gateway) localCall(ctx context.Context, srv *Server, spec *OpenAPISpec,
 // logLocalCall 以 request_id 关联补 operation / method / path 模板 / status_code；
 // 绝不写 query、body、header 值或凭据。
 func logLocalCall(audit *model.MCPToolCall, srv *Server, op *OpenAPIOperation, status int) {
-	fields := []any{"request_id", audit.RequestID, "server_id", srv.ID, "status_code", status}
+	fields := []any{"request_id", audit.RequestID, "server_id", srv.ID, "status_code", status,
+		"error_kind", audit.ErrorKind}
 	if op != nil {
 		fields = append(fields, "operation", op.ID, "method", strings.ToUpper(op.Method), "path_template", op.Path)
 	}
-	if status == 0 || status < http.StatusOK || status >= http.StatusMultipleChoices {
+	// 2xx 也可能在正文读取失败后落到错误 kind，日志级别必须跟随审计归类。
+	if status == 0 || audit.ErrorKind != ErrorKindSuccess ||
+		status < http.StatusOK || status >= http.StatusMultipleChoices {
 		slog.Warn("OpenAPI 组工具本地调用失败", fields...)
 		return
 	}
@@ -233,7 +237,15 @@ func logLocalCall(audit *model.MCPToolCall, srv *Server, op *OpenAPIOperation, s
 func localAuditName(srv *Server, group, operation string) string {
 	name := namespacedName(srv.Prefix, group) + "/" + operation
 	if len(name) > maxAuditNameLen {
-		name = name[:maxAuditNameLen]
+		// varchar(255) 按 rune 边界截断，避免切断多字节 UTF-8 写入非法字符串。
+		end := 0
+		for i := range name {
+			if i > maxAuditNameLen {
+				break
+			}
+			end = i
+		}
+		name = name[:end]
 	}
 	return name
 }

@@ -183,6 +183,19 @@ func (s *SpecSource) ReadSpec(ctx context.Context, specPath string) ([]byte, boo
 	}
 }
 
+// ReadAndParseSpec 收敛「来源读取 + 规格解析」两步为单一入口，供清单同步与
+// 管理面 loadMCPSpec 复用；source 为 nil 时按严格默认（URL-only、不放行私网）。
+func ReadAndParseSpec(ctx context.Context, source *SpecSource, specPath string) (*OpenAPISpec, error) {
+	if source == nil {
+		source = &SpecSource{}
+	}
+	data, isYAML, err := source.ReadSpec(ctx, specPath)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOpenAPISpec(data, isYAML)
+}
+
 // resolveLocalSpec 逐段 EvalSymlinks 并复核每段都落在 resolved root 之内，
 // 最后 Lstat 断言常规文件；返回可安全打开的绝对路径。
 func (s *SpecSource) resolveLocalSpec(specPath string) (string, error) {
@@ -246,6 +259,9 @@ func (s *SpecSource) readLocalSpec(resolved string) ([]byte, error) {
 
 // verifyOpenedSpec 用已打开的 fd 复核最终对象仍是 root 内的同一个常规文件；
 // 任何符号链接替换、目录替换或归属漂移都会让 /proc/self/fd 指向别处，直接拒绝。
+// 非 Linux 无 /proc/self/fd 时 Readlink 失败一律 fail-closed（拒绝本地规格），
+// 这是刻意的平台取舍：宁可在不支持的平台上禁用本地 spec，也不放宽 fd 复核；
+// 白盒测试仍覆盖合法/越界/替换三类路径，行为不变。
 func verifyOpenedSpec(f *os.File, root, resolved string) error {
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {

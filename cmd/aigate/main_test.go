@@ -15,9 +15,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -577,6 +579,160 @@ func TestStartupMCPManifestSync(t *testing.T) {
 	}
 	if gw.SpecSnapshot(row.ID) == nil {
 		t.Fatal("启动同步未装入 spec 快照")
+	}
+}
+
+// captureStartupManifestLogs 把默认 slog logger 换成写入内存缓冲区的 JSON handler，用例结束后恢复。
+func captureStartupManifestLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &buf
+}
+
+// startupManifestRecords 解析结构化日志行，便于按 msg/level/reason 逐字段断言。
+func startupManifestRecords(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var records []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("解析日志行失败: %v; line: %s", err, line)
+		}
+		records = append(records, rec)
+	}
+	return records
+}
+
+// startupManifestRecord 返回首条 level/msg 匹配的日志；reason 非空时还须匹配该结构化字段。
+func startupManifestRecord(records []map[string]any, level, msg, reason string) map[string]any {
+	for _, rec := range records {
+		if rec["level"] == level && rec["msg"] == msg && (reason == "" || rec["reason"] == reason) {
+			return rec
+		}
+	}
+	return nil
+}
+
+// TestStartupMCPManifestSpecSourceAllowPrivateUpstreams：cfg.AllowPrivateUpstreams=true 时
+// 启动装配点把私网放行开关注入 SpecSource；默认严格模式保持 false。
+func TestStartupMCPManifestSpecSourceAllowPrivateUpstreams(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		allow bool
+	}{
+		{"strict default", false},
+		{"allow private upstreams", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			gw := mcp.NewGateway(nil)
+			syncStartupMCPManifest(context.Background(), gw, &config.Config{
+				MCPOpenAPISpecRoot:    root,
+				AllowPrivateUpstreams: tc.allow,
+			})
+			source := gw.SpecSource()
+			if source == nil || source.SpecRoot != root || source.AllowPrivateUpstreams != tc.allow {
+				t.Fatalf("SpecSource 未按配置装配: %+v; want root=%q allow=%v", source, root, tc.allow)
+			}
+		})
+	}
+}
+
+// TestStartupMCPManifestWarningReasons 钉死四类结构化告警的 reason 字面量，
+// fatal 错误不得再打 "sync finished"，成功收尾用 declared 表示清单条目数。
+func TestStartupMCPManifestWarningReasons(t *testing.T) {
+	root := t.TempDir()
+	spec := startupSpecFixture(t, root)
+	badEntry := fmt.Sprintf("  - name: startup_bad\n    spec_path: %s\n"+
+		"    base_url: https://api.example.test\n    auth_mode: none\n    enabled: true\n",
+		filepath.Join(root, "missing.yaml"))
+
+	cases := []struct {
+		name         string
+		manifest     func(t *testing.T) string
+		withStore    bool
+		wantMsg      string
+		wantReason   string
+		wantFinished bool
+		wantDeclared float64
+	}{
+		{
+			name: "manifest_read",
+			manifest: func(t *testing.T) string {
+				return filepath.Join(t.TempDir(), "missing.yaml")
+			},
+			wantMsg:    "startup OpenAPI manifest is unreadable",
+			wantReason: "manifest_read",
+		},
+		{
+			name: "manifest_parse",
+			manifest: func(t *testing.T) string {
+				p := filepath.Join(t.TempDir(), "manifest.yaml")
+				if err := os.WriteFile(p, []byte("sources: ["), 0o600); err != nil {
+					t.Fatalf("写清单文件失败: %v", err)
+				}
+				return p
+			},
+			wantMsg:    "startup OpenAPI manifest is invalid",
+			wantReason: "manifest_parse",
+		},
+		{
+			name: "sync_failed",
+			manifest: func(t *testing.T) string {
+				return startupManifestFixture(t, t.TempDir(), spec, "")
+			},
+			wantMsg:    "startup OpenAPI manifest sync failed",
+			wantReason: "sync_failed",
+		},
+		{
+			name: "source_skipped",
+			manifest: func(t *testing.T) string {
+				return startupManifestFixture(t, t.TempDir(), spec, badEntry)
+			},
+			withStore:    true,
+			wantMsg:      "startup OpenAPI manifest source skipped",
+			wantReason:   "source_skipped",
+			wantFinished: true,
+			wantDeclared: 2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureStartupManifestLogs(t)
+			cfg := &config.Config{
+				MCPCallRetentionDays: 30,
+				MCPOpenAPIManifest:   tc.manifest(t),
+				MCPOpenAPISpecRoot:   root,
+			}
+			if tc.withStore {
+				registerStartupMCPGateway(t, cfg)
+			} else {
+				// 无 store 的网关让 SyncManifest 立即返回 fatal error，只用于钉死 sync_failed 分支。
+				syncStartupMCPManifest(context.Background(), mcp.NewGateway(nil), cfg)
+			}
+			records := startupManifestRecords(t, buf)
+			if startupManifestRecord(records, "WARN", tc.wantMsg, tc.wantReason) == nil {
+				t.Fatalf("缺少 reason=%q 的结构化告警 %q; 日志: %s", tc.wantReason, tc.wantMsg, buf.String())
+			}
+			finished := startupManifestRecord(records, "INFO", "startup OpenAPI manifest sync finished", "")
+			if got := finished != nil; got != tc.wantFinished {
+				t.Fatalf("sync finished 日志存在 = %v, want %v; 日志: %s", got, tc.wantFinished, buf.String())
+			}
+			if finished != nil {
+				if finished["declared"] != tc.wantDeclared {
+					t.Errorf("declared = %v, want %v", finished["declared"], tc.wantDeclared)
+				}
+				if _, ok := finished["sources"]; ok {
+					t.Error("清单条目数不应再打成 sources，避免与同步结果计数混淆")
+				}
+			}
+		})
 	}
 }
 

@@ -200,19 +200,20 @@ func TestOpenAPICoverage(t *testing.T) {
 }
 
 // TestOpenAPIImportOpenAPICoverage 钉住新增导入端点的契约计数链：
-// openapi.yaml 的 2 空格 path 块 + 4 空格 post 必须被解析出一条操作，
+// openapi.yaml 的 2 空格 path 块 + 4 空格 post 必须被解析出恰一条操作（重复的
+// path 块会让计数变成 2），
 // 命令总表必须有同方法同路径且命令为 `mcp import-openapi` 的一行，
 // info.version 仍等于 version.Version（本次不递增版本号）。
 func TestOpenAPIImportOpenAPICoverage(t *testing.T) {
 	const path = "/admin/mcp/servers/import-openapi"
-	found := false
+	ops := 0
 	for _, op := range parseOpenAPIConsoleOps(t) {
 		if op.method == http.MethodPost && op.path == path {
-			found = true
+			ops++
 		}
 	}
-	if !found {
-		t.Errorf("docs/openapi.yaml 缺少 %s %s 操作", http.MethodPost, path)
+	if ops != 1 {
+		t.Errorf("docs/openapi.yaml 中 %s %s 操作数 = %d, 期望恰 1 条", http.MethodPost, path, ops)
 	}
 	rows := 0
 	for _, row := range parseDocsCommands(t) {

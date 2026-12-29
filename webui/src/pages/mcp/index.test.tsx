@@ -81,6 +81,27 @@ vi.mock("@/lib/api", () => ({
             created_at: "2026-12-14T00:00:00Z",
             updated_at: "2026-12-14T00:00:00Z",
           },
+          {
+            id: 4,
+            name: "billing",
+            alias: "",
+            prefix: "billing",
+            description: "generated from another spec",
+            transport: "openapi",
+            url: "",
+            spec_path: "/code/specs/billing.yaml",
+            base_url: "https://billing.example.com/v2",
+            source: "sync",
+            auth_mode: "none",
+            credential_id: 0,
+            custom_headers: {},
+            tool_allowlist: [],
+            tool_denylist: [],
+            timeout_seconds: 60,
+            enabled: false,
+            created_at: "2026-12-14T00:00:00Z",
+            updated_at: "2026-12-14T00:00:00Z",
+          },
         ],
       });
     }
@@ -110,6 +131,19 @@ vi.mock("@/lib/api", () => ({
           },
         ],
         skipped_operations: 1,
+      });
+    }
+    if (path === "/admin/mcp/servers/4/tools") {
+      return Promise.resolve({
+        tools: [
+          {
+            name: "invoices",
+            description: "grouped invoice operations",
+            allowed: true,
+            operations: [{ name: "list_invoices", allowed: true }],
+          },
+        ],
+        skipped_operations: 2,
       });
     }
     if (path === "/admin/credentials") {
@@ -151,7 +185,12 @@ vi.mock("@/lib/api", () => ({
   }),
 }));
 
-const catalogPaths = ["/admin/mcp/servers/1/tools", "/admin/mcp/servers/2/tools", "/admin/mcp/servers/3/tools"];
+const catalogPaths = [
+  "/admin/mcp/servers/1/tools",
+  "/admin/mcp/servers/2/tools",
+  "/admin/mcp/servers/3/tools",
+  "/admin/mcp/servers/4/tools",
+];
 
 function renderPage(Component: () => JSX.Element) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -209,16 +248,68 @@ describe("MCPPage", () => {
     expect(screen.getByText("Spec path")).toBeTruthy();
     expect(screen.getByText("Base URL")).toBeTruthy();
     expect(screen.getByText("Source")).toBeTruthy();
-    // 首期只读展示：不新增抽屉录入控件，清单同步是唯一注册入口。
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByLabelText("Spec path")).toBeNull();
-    expect(screen.queryByLabelText("Base URL")).toBeNull();
+    // 首期只读展示：真实打开抽屉后仍无这两个录入控件，清单同步是唯一注册入口。
+    fireEvent.click(screen.getByRole("button", { name: "New MCP server" }));
+    const drawer = await screen.findByRole("dialog", { name: "New MCP server" });
+    expect(within(drawer).queryByLabelText("Spec path")).toBeNull();
+    expect(within(drawer).queryByLabelText("Base URL")).toBeNull();
+    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "draft" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      const call = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/mcp/servers" && init?.method === "POST");
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>;
+      expect(body).not.toHaveProperty("spec_path");
+      expect(body).not.toHaveProperty("base_url");
+      expect(body).not.toHaveProperty("source");
+    });
     expect(screen.getByText("OpenAPI servers are registered by manifest sync; these fields are read-only.")).toBeTruthy();
     const preview = await screen.findByTestId("mcp-group-tools-preview");
     expect(within(preview).getByText("docs / pets")).toBeTruthy();
     expect(within(preview).getByText("list_pets")).toBeTruthy();
     expect(within(preview).getByText("create_pet")).toBeTruthy();
     expect(within(preview).getByText("Skipped operations: 1")).toBeTruthy();
+  });
+
+  it("labels skipped operations per server and distinguishes allowed from blocked operations", async () => {
+    renderPage(MCPPage);
+
+    const preview = await screen.findByTestId("mcp-group-tools-preview");
+    expect(within(preview).getByText("docs / pets")).toBeTruthy();
+    expect(within(preview).getByText("billing / invoices")).toBeTruthy();
+    // 跳过数按服务器分别标注，不再跨服务器求和成一个数。
+    expect(within(preview).getByText("Skipped operations: 1")).toBeTruthy();
+    expect(within(preview).getByText("Skipped operations: 2")).toBeTruthy();
+    expect(within(preview).queryByText("Skipped operations: 3")).toBeNull();
+    expect(within(preview).getByTestId("mcp-skipped-3").textContent).toContain("docs");
+    expect(within(preview).getByTestId("mcp-skipped-4").textContent).toContain("billing");
+    // allowed 决定色调：放行的 operation 为绿色，名单裁剪掉的为默认灰色。
+    const allowed = within(preview).getByText("list_pets");
+    const blocked = within(preview).getByText("create_pet");
+    expect(allowed.className).toContain("bg-emerald-50");
+    expect(blocked.className).not.toContain("bg-emerald-50");
+    expect(blocked.className).toContain("bg-slate-100");
+    expect(blocked.className).not.toBe(allowed.className);
+  });
+
+  it("does not submit spec_path/base_url when editing an OpenAPI server", async () => {
+    renderPage(MCPPage);
+
+    // 第三台是 openapi 型；编辑抽屉同样没有这两个录入控件。
+    fireEvent.click((await screen.findAllByRole("button", { name: "Edit" }))[2]);
+    const drawer = await screen.findByRole("dialog", { name: "Edit MCP server" });
+    expect(within(drawer).queryByLabelText("Spec path")).toBeNull();
+    expect(within(drawer).queryByLabelText("Base URL")).toBeNull();
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/mcp/servers/3" && init?.method === "PUT");
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>;
+      expect(body).not.toHaveProperty("spec_path");
+      expect(body).not.toHaveProperty("base_url");
+      expect(body).not.toHaveProperty("source");
+    });
   });
 
   it("shows the downstream MCP endpoint URL agents should connect to", async () => {

@@ -141,7 +141,7 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 | `-memory-config` | `AIGATE_MEMORY_CONFIG` | （空） | 内联 JSON 对象，包含 Core 连接配置；非空时必须是合法 JSON 对象。**不要把 Core token 写在这里**——请在配置里用 `credential_id` 引用凭据。 |
 | `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | （空） | JSON 配置文件路径，包含 Core 连接配置；优先于 `-memory-config`。 |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | `mcp_tool_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
-| `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | （空） | 启动期读一次的本地清单文件，用于同步 `transport=openapi` 的 MCP 服务器（审计 actor=`system/startup`）；为空不做启动同步。清单属于受信配置：**能写清单 = 能决定出站目标与凭据绑定**。条目的 `enabled` 省略即 `false`（fail-closed），需显式写 `enabled: true`。 |
+| `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | （空） | 启动期读一次的本地清单文件，用于同步 `transport=openapi` 的 MCP 服务器（审计 actor=`system/startup`）；为空不做启动同步。清单属于受信配置：**能写清单 = 能决定出站目标与凭据绑定**；启动时要求绝对路径（`config.validate()` 拒绝相对清单路径），且经 `Lstat` 必须是常规文件、非符号链接、非 world-writable、属主与进程 euid 一致（非 root 时），并按 1 MiB 有界读取（超限即拒绝，不静默截断）。条目的 `enabled` 省略即 `false`（fail-closed），需显式写 `enabled: true`。 |
 | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | （空） | 本地 `spec_path` 的受信绝对根目录（须存在、非符号链接、非 `/`、非 world-writable）；为空时只接受 `http(s)://` 形式的规格位置，拒绝本地路径。 |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | `agent_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | `guardrail_runs` 运行记录的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |

@@ -76,7 +76,7 @@ func TestNamespaceAndFilter(t *testing.T) {
 	}}}
 
 	mustReplaceToolGrants(t, store, scope.KeyID, `["alpha","beta","gamma"]`)
-	res, err := g.aggregateCatalog(context.Background(), scope, entries)
+	res, err := g.aggregateCatalog(context.Background(), scope, entries, nil)
 	if err != nil {
 		t.Fatalf("aggregateCatalog: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestNamespaceAndFilter(t *testing.T) {
 
 	// 空 AllowedTools 不收窄，服务器级白/黑名单仍生效。
 	mustReplaceToolGrants(t, store, scope.KeyID, "")
-	res, err = g.aggregateCatalog(context.Background(), scope, entries)
+	res, err = g.aggregateCatalog(context.Background(), scope, entries, nil)
 	if err != nil {
 		t.Fatalf("aggregateCatalog (empty grant): %v", err)
 	}
@@ -108,7 +108,7 @@ func TestNamespaceAndFilter(t *testing.T) {
 
 	// 空串不是工具名：AllowedTools [""] 不得把整台服务器的工具全隐藏。
 	mustReplaceToolGrants(t, store, scope.KeyID, `[""]`)
-	res, err = g.aggregateCatalog(context.Background(), scope, entries)
+	res, err = g.aggregateCatalog(context.Background(), scope, entries, nil)
 	if err != nil {
 		t.Fatalf("aggregateCatalog (empty-string grant): %v", err)
 	}
@@ -145,7 +145,7 @@ func TestAggregateCatalogOutcomes(t *testing.T) {
 		8: {outcomes: map[string]string{"slow": "timeout"}},
 	}
 
-	res, err := g.aggregateCatalog(context.Background(), scope, entries)
+	res, err := g.aggregateCatalog(context.Background(), scope, entries, nil)
 	if err != nil {
 		t.Fatalf("aggregateCatalog: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestTruncateCatalog(t *testing.T) {
 	}
 	entries := map[uint]catalogEntry{7: {tools: tools}}
 
-	res, err := g.aggregateCatalog(context.Background(), scope, entries)
+	res, err := g.aggregateCatalog(context.Background(), scope, entries, nil)
 	if err != nil {
 		t.Fatalf("aggregateCatalog: %v", err)
 	}
