@@ -44,6 +44,11 @@ const baseSettings: Settings = {
   smtp_from: "",
   smtp_security: "starttls",
   public_base_url: "",
+  oidc_enabled: false,
+  oidc_issuer_url: "",
+  oidc_client_id: "",
+  oidc_client_secret_set: false,
+  oidc_display_name: "",
   cost_alert_enabled: true,
   cost_burn_threshold_percent: 90,
   cost_spike_multiplier: 2,
@@ -70,6 +75,13 @@ const EMAIL_PAYLOAD_KEYS = [
   "smtp_security",
   "smtp_from",
   "public_base_url",
+].sort();
+
+const OIDC_PAYLOAD_KEYS = [
+  "oidc_enabled",
+  "oidc_display_name",
+  "oidc_issuer_url",
+  "oidc_client_id",
 ].sort();
 
 let storedSettings: Settings;
@@ -124,14 +136,21 @@ describe("SettingsPage", () => {
     vi.mocked(api).mockReset();
     vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
       if (path === "/admin/settings" && init?.method === "PUT") {
-        const body = JSON.parse(String(init.body)) as Partial<Settings> & { smtp_password?: string };
+        const body = JSON.parse(String(init.body)) as Partial<Settings> & {
+          smtp_password?: string;
+          oidc_client_secret?: string;
+        };
         putBodies.push(body as Record<string, unknown>);
-        const next: Settings & { smtp_password?: string } = {
+        const next: Settings & { smtp_password?: string; oidc_client_secret?: string } = {
           ...storedSettings,
           ...body,
           smtp_password_set: body.smtp_password ? true : storedSettings.smtp_password_set,
+          oidc_client_secret_set: body.oidc_client_secret
+            ? true
+            : storedSettings.oidc_client_secret_set,
         };
         delete next.smtp_password;
+        delete next.oidc_client_secret;
         storedSettings = next;
         return Promise.resolve({ ...storedSettings });
       }
@@ -283,6 +302,52 @@ describe("SettingsPage", () => {
     await screen.findByTestId("settings-smtp-password");
 
     expect(screen.queryByText("Leave blank to keep the current password")).toBeNull();
+  });
+
+  it("renders the OIDC section and submits the secret only when filled", async () => {
+    storedSettings = {
+      ...baseSettings,
+      public_base_url: "https://aigate.example.com",
+      oidc_client_id: "cid",
+      oidc_client_secret_set: true,
+    };
+    renderPage();
+    await openTab("Single Sign-On (OIDC)");
+
+    expect(await screen.findByTestId("settings-oidc-enabled")).toBeTruthy();
+    expect(screen.getByTestId("settings-oidc-issuer-url")).toBeTruthy();
+    expect(screen.getByTestId("settings-oidc-client-id")).toBeTruthy();
+    expect(screen.getByTestId("settings-oidc-display-name")).toBeTruthy();
+    const callback = screen.getByTestId("settings-oidc-callback-url") as HTMLInputElement;
+    expect(callback.value).toBe("https://aigate.example.com/api/auth/oidc/callback");
+    expect(
+      screen.getByText("A secret is already saved; leave blank to keep it unchanged"),
+    ).toBeTruthy();
+
+    const secret = screen.getByTestId("settings-oidc-client-secret") as HTMLInputElement;
+    expect(secret).toHaveAttribute("type", "password");
+    expect(secret).toHaveAttribute("autocomplete", "off");
+    fireEvent.change(secret, { target: { value: "new-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(Object.keys(putBodies[0]).sort()).toEqual([...OIDC_PAYLOAD_KEYS, "oidc_client_secret"].sort());
+    expect(putBodies[0]).toMatchObject({ oidc_client_secret: "new-secret" });
+    await waitFor(() => expect(secret.value).toBe(""));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    expect(Object.keys(putBodies[1]).sort()).toEqual(OIDC_PAYLOAD_KEYS);
+    expect(putBodies[1]).not.toHaveProperty("oidc_client_secret");
+    for (const body of putBodies) {
+      expect(body).not.toHaveProperty("oidc_client_secret_set");
+    }
+  });
+
+  it("leaves the OIDC callback URL empty when public_base_url is unset", async () => {
+    renderPage("/settings?tab=oidc");
+    const callback = (await screen.findByTestId("settings-oidc-callback-url")) as HTMLInputElement;
+    expect(callback.value).toBe("");
   });
 
   it("saves only email fields and a typed smtp password on the email tab", async () => {

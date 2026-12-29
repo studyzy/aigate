@@ -34,6 +34,7 @@ var sanitizeSensitiveKeys = map[string]struct{}{
 	"secret":              {},
 	"password":            {},
 	"smtp_password":       {},
+	"oidc_client_secret":  {},
 	"new_password":        {},
 	"current_password":    {},
 	"api_key":             {},

@@ -60,10 +60,11 @@ func TestSanitizeValueSensitiveFields(t *testing.T) {
 			name: "nested object and array sensitive keys",
 			in: map[string]any{
 				"user": map[string]any{
-					"password":         "p@ss",
-					"smtp_password":    "smtp",
-					"new_password":     "new",
-					"current_password": "cur",
+					"password":           "p@ss",
+					"smtp_password":      "smtp",
+					"new_password":       "new",
+					"current_password":   "cur",
+					"oidc_client_secret": "oidc",
 				},
 				"list": []any{
 					map[string]any{"token": "tok", "access_token": "at", "refresh_token": "rt", "csrf_token": "ct"},
@@ -72,10 +73,11 @@ func TestSanitizeValueSensitiveFields(t *testing.T) {
 			},
 			want: map[string]any{
 				"user": map[string]any{
-					"password":         sanitizeRedacted,
-					"smtp_password":    sanitizeRedacted,
-					"new_password":     sanitizeRedacted,
-					"current_password": sanitizeRedacted,
+					"password":           sanitizeRedacted,
+					"smtp_password":      sanitizeRedacted,
+					"new_password":       sanitizeRedacted,
+					"current_password":   sanitizeRedacted,
+					"oidc_client_secret": sanitizeRedacted,
 				},
 				"list": []any{
 					map[string]any{"token": sanitizeRedacted, "access_token": sanitizeRedacted, "refresh_token": sanitizeRedacted, "csrf_token": sanitizeRedacted},
@@ -113,18 +115,20 @@ func TestSanitizeValueSensitiveFields(t *testing.T) {
 		{
 			name: "case insensitive key match",
 			in: map[string]any{
-				"Authorization":    "Bearer x",
-				"API_KEY":          "k",
-				"Smtp_Password":    "p",
-				"CUSTOM_HEADERS":   "h",
-				"Upstream_Headers": "u",
+				"Authorization":      "Bearer x",
+				"API_KEY":            "k",
+				"Smtp_Password":      "p",
+				"CUSTOM_HEADERS":     "h",
+				"Upstream_Headers":   "u",
+				"OIDC_Client_Secret": "oidc",
 			},
 			want: map[string]any{
-				"Authorization":    sanitizeRedacted,
-				"API_KEY":          sanitizeRedacted,
-				"Smtp_Password":    sanitizeRedacted,
-				"CUSTOM_HEADERS":   sanitizeRedacted,
-				"Upstream_Headers": sanitizeRedacted,
+				"Authorization":      sanitizeRedacted,
+				"API_KEY":            sanitizeRedacted,
+				"Smtp_Password":      sanitizeRedacted,
+				"CUSTOM_HEADERS":     sanitizeRedacted,
+				"Upstream_Headers":   sanitizeRedacted,
+				"OIDC_Client_Secret": sanitizeRedacted,
 			},
 		},
 		{
@@ -458,6 +462,8 @@ func TestSanitizeIsSecretField(t *testing.T) {
 	}{
 		{"password", true},
 		{"smtp_password", true},
+		{"oidc_client_secret", true},
+		{"OIDC_Client_Secret", true},
 		{"PASSWORD", true},
 		{"new_password", true},
 		{"current_password", true},

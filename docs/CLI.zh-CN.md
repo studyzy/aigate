@@ -405,7 +405,8 @@ aigatectl mcp import-openapi --data @manifest.json             # 清单文件的
 
 > **安全警告**：`--data` 的 JSON 字面量会出现在 argv 中，可能被 `ps`、shell 历史或
 > 进程列表看到。**含敏感字段的请求体——`provider-models discover` / `probe-protocols` 的一次性 `api_key`、
-> 凭据 `secrets[].value`、密码（`password`、`current_password`、`new_password`、`smtp_password`）、管理助手审批 `secrets`、
+> 凭据 `secrets[].value`、密码（`password`、`current_password`、`new_password`、`smtp_password`）、OIDC 客户端密钥
+> （`oidc_client_secret`）、管理助手审批 `secrets`、
 > 自定义请求头映射（`custom_headers`、`custom_http_headers`、`upstream_headers`）、导入数据里的明文
 > `token`、webhook `secret`——必须用 `--data @file` 或 `--data -`，绝不能放 argv。** 上游模型已不再保存 `api_key`，
 > 只通过 `credential_id` 引用凭据；仅 `discover` 与 `probe-protocols` 接收一次性明文且不落库。
@@ -481,4 +482,14 @@ aigatectl mcp import-openapi --data @manifest.json             # 清单文件的
 - `memory-binding create` / `memory-binding update` 原样转发 `--data`；`api_key_id`
   （必须存在且未删除）、身份字段（不含 `|`、必填字段不含空白、不超过 128 字节）与
   同一密钥只能有一条活动绑定的约束由网关校验，违规返回 `400` 或 `409`。
+- `settings update` 原样转发 `--data` 到 `PUT /admin/settings`。除通用设置字段外，还接受 OIDC
+  字段 `oidc_enabled`、`oidc_issuer_url`、`oidc_client_id`、`oidc_client_secret`（只写：必须经
+  `--data @file` 或 `--data -` 传入，绝不能写在 argv 字面量里）与 `oidc_display_name`；
+  `oidc_client_secret_set` 只读，请求中出现会被忽略。OIDC 回调地址不是设置字段，由
+  `public_base_url` 计算：`<public_base_url>/api/auth/oidc/callback`。启用 OIDC 时
+  `public_base_url` 必须为不带路径的站点源地址（否则返回 400
+  `public_base_url must not contain a path when oidc is enabled`），旧示例中带 `/ui` 的存量值
+  须先改为站点源地址（通知邮件链接追加 `/ui/...` 等 UI 路径）；`oidc_issuer_url` 须与 IdP 的
+  `issuer` 值逐字节一致（含末尾 `/`）。`/api/auth/*` 端点
+  （providers、会话登录与 OIDC start/callback）仅面向浏览器，不新增 `aigatectl` 命令。
 - 2xx 响应体原样写 stdout（不解析、不重排、不加装饰）；非 2xx 的诊断信息只写 stderr。

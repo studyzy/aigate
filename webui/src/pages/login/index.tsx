@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { Brand } from "@/components/Brand";
 import { LangSwitch } from "@/components/LangSwitch";
@@ -18,15 +18,43 @@ type LoginResponse = {
 
 type MeResponse = AuthUser & { csrf_token?: string };
 
+type AuthProvidersResponse = { oidc?: { enabled?: boolean; display_name?: string } };
+
 export function LoginPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [mode, setMode] = useState<Mode>("password");
   const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
   const [token, setValue] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // OIDC 未启用、字段缺失或请求失败时都按关闭处理，密码与 token 登录不受影响。
+  const [oidc, setOidc] = useState<{ enabled: boolean; display_name: string } | null>(null);
+  // 失败提示只展示一次：挂载时捕获参数，随后清掉查询串，避免刷新后重复提示。
+  const [ssoError] = useState(() => searchParams.get("sso_error") === "1");
+
+  useEffect(() => {
+    let cancelled = false;
+    api<AuthProvidersResponse>("/api/auth/providers")
+      .then((res) => {
+        if (cancelled) return;
+        const enabled = res?.oidc?.enabled === true;
+        setOidc(enabled ? { enabled, display_name: res?.oidc?.display_name ?? "" } : null);
+      })
+      .catch(() => {
+        if (!cancelled) setOidc(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!searchParams.has("sso_error")) return;
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   function switchMode(next: Mode) {
     setMode(next);
@@ -146,6 +174,23 @@ export function LoginPage() {
           <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
             {isToken ? t("login.tokenHint") : t("login.hint")}
           </p>
+
+          {ssoError ? (
+            <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400" role="alert">
+              {t("login.ssoFailed")}
+            </p>
+          ) : null}
+          {oidc?.enabled ? (
+            <a
+              href="/api/auth/oidc/start"
+              data-testid="login-oidc"
+              className="mt-4 flex w-full items-center justify-center rounded-lg bg-blue-600 px-3 py-2.5 text-center text-sm font-medium text-[rgb(var(--c-on-accent))] shadow-sm transition-colors hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+            >
+              {oidc.display_name
+                ? t("login.ssoWithProvider", { provider: oidc.display_name })
+                : t("login.ssoDefault")}
+            </a>
+          ) : null}
 
           {isToken ? (
             <>

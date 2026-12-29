@@ -112,6 +112,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"assistant_session_events":  true,
 			"assistant_run_events":      true,
 			"assistant_approvals":       true,
+			"oidc_login_states":         true,
 		}
 		rows, err := freshDBHandle.Query("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
 		if err != nil {

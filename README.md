@@ -326,8 +326,9 @@ curl -sS "$BASE/admin/service-models/3/targets" \
   -d '{"provider_model_id": 2}'
 
 # 4) Create the user that owns the data-plane key (email and password are
-#    required for user creation and Web UI login) and issue a key bound to the
-#    downstream service model. The sk-ag- token is returned exactly once.
+#    required for user creation; Web UI password login uses them unless OIDC
+#    SSO is enabled) and issue a key bound to the downstream service model.
+#    The sk-ag- token is returned exactly once.
 curl -sS "$BASE/admin/users" \
   -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
   -d '{"username": "demo", "email": "demo@example.com", "password": "demo-password"}'

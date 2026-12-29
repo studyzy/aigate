@@ -92,11 +92,19 @@ type Setting struct {
 	SMTPSecurity  string `gorm:"column:smtp_security;size:16;not null;default:'starttls'"`
 	PublicBaseURL string `gorm:"column:public_base_url;size:255;not null;default:''"`
 	// 成本告警（FinOps）：全局开关、燃烧率阈值百分比、突增倍率与最小触发金额（整货币单位）。
-	CostAlertEnabled         bool      `gorm:"column:cost_alert_enabled;not null;default:true"`
-	CostBurnThresholdPercent int       `gorm:"column:cost_burn_threshold_percent;not null;default:90"`
-	CostSpikeMultiplier      float64   `gorm:"column:cost_spike_multiplier;not null;default:2"`
-	CostSpikeMinAmount       int64     `gorm:"column:cost_spike_min_amount;not null;default:1"`
-	UpdatedAt                time.Time `gorm:"not null"`
+	CostAlertEnabled         bool    `gorm:"column:cost_alert_enabled;not null;default:true"`
+	CostBurnThresholdPercent int     `gorm:"column:cost_burn_threshold_percent;not null;default:90"`
+	CostSpikeMultiplier      float64 `gorm:"column:cost_spike_multiplier;not null;default:2"`
+	CostSpikeMinAmount       int64   `gorm:"column:cost_spike_min_amount;not null;default:1"`
+	// OIDC 单点登录：由系统管理员在管理后台配置。
+	// OIDCClientSecret 落库为 enc:v2: 密文（未配置主密钥时明文），只写不读回；
+	// 读取明文统一走 GetOIDCSettings。
+	OIDCEnabled      bool      `gorm:"column:oidc_enabled;not null;default:false"`
+	OIDCIssuerURL    string    `gorm:"column:oidc_issuer_url;size:512;not null;default:''"`
+	OIDCClientID     string    `gorm:"column:oidc_client_id;size:255;not null;default:''"`
+	OIDCClientSecret string    `gorm:"column:oidc_client_secret;size:512;not null;default:''"`
+	OIDCDisplayName  string    `gorm:"column:oidc_display_name;size:64;not null;default:''"`
+	UpdatedAt        time.Time `gorm:"not null"`
 }
 
 // SMTPSettings 是解密后的 SMTP 发送配置（明文密码仅在此结构内存在，不进日志与响应）。
@@ -107,6 +115,16 @@ type SMTPSettings struct {
 	Password      string
 	From          string
 	Security      string
+	PublicBaseURL string
+}
+
+// OIDCSettings 是解密后的 OIDC 单点登录配置（客户端密钥明文仅在此结构内存在，不进日志与响应）。
+type OIDCSettings struct {
+	Enabled       bool
+	IssuerURL     string
+	ClientID      string
+	ClientSecret  string
+	DisplayName   string
 	PublicBaseURL string
 }
 
@@ -182,9 +200,34 @@ func (s *Store) GetSMTPSettings(ctx context.Context) (*SMTPSettings, error) {
 	}, nil
 }
 
+// GetOIDCSettings 读取 OIDC 单点登录配置，返回解密后的客户端密钥明文（仅内部登录流程与测试使用）。
+// 解密失败时包装错误返回；首次读取会创建默认设置行。
+func (s *Store) GetOIDCSettings(ctx context.Context) (*OIDCSettings, error) {
+	st, err := s.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	clientSecret, err := crypto.Open(st.OIDCClientSecret)
+	if err != nil {
+		return nil, fmt.Errorf("open oidc client secret: %w", err)
+	}
+	return &OIDCSettings{
+		Enabled:       st.OIDCEnabled,
+		IssuerURL:     st.OIDCIssuerURL,
+		ClientID:      st.OIDCClientID,
+		ClientSecret:  clientSecret,
+		DisplayName:   st.OIDCDisplayName,
+		PublicBaseURL: st.PublicBaseURL,
+	}, nil
+}
+
 // UpdateSettings 更新全局设置。
 func (s *Store) UpdateSettings(ctx context.Context, fields map[string]any) (*Setting, error) {
 	if len(fields) > 0 {
+		// 首次写入前先确保 id=1 的默认行存在，否则 Updates 会静默影响 0 行。
+		if _, err := s.GetSettings(ctx); err != nil {
+			return nil, err
+		}
 		if err := s.db.WithContext(ctx).Model(&Setting{}).Where("id = ?", 1).Updates(fields).Error; err != nil {
 			return nil, fmt.Errorf("update settings: %w", err)
 		}

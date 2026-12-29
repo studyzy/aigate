@@ -17,12 +17,13 @@ import { AgentIdentificationTab } from "./AgentIdentificationTab";
 // CURRENCY_OPTIONS 是常见 ISO 4217 结算币种选项。
 const CURRENCY_OPTIONS = ["CNY", "USD", "HKD", "EUR", "GBP", "JPY", "SGD", "AUD", "CAD", "KRW"];
 
-type SettingsTab = "general" | "agent-identification" | "email";
+type SettingsTab = "general" | "agent-identification" | "email" | "oidc";
 
 const SETTINGS_TABS = [
   { key: "general", labelKey: "settings.tab.general" },
   { key: "agent-identification", labelKey: "settings.tab.agentIdentification" },
   { key: "email", labelKey: "settings.tab.email" },
+  { key: "oidc", labelKey: "settings.tab.oidc" },
 ] as const;
 
 // 只挑页面真实提供控件的字段键，避免各 Tab 互相覆盖未保存草稿或服务端其他字段。
@@ -48,20 +49,39 @@ const EMAIL_KEYS = [
   "public_base_url",
 ] as const satisfies readonly (keyof Settings)[];
 
-type FormTab = "general" | "email";
-type SettingsUpdatePayload = Partial<Omit<Settings, "smtp_password_set">> & { smtp_password?: string };
+const OIDC_KEYS = [
+  "oidc_enabled",
+  "oidc_display_name",
+  "oidc_issuer_url",
+  "oidc_client_id",
+] as const satisfies readonly (keyof Settings)[];
+
+type FormTab = "general" | "email" | "oidc";
+// SettingsUpdatePayload 对齐 PUT /admin/settings：不回传只读的 *_set 标记。
+type SettingsUpdatePayload = Partial<Omit<Settings, "smtp_password_set" | "oidc_client_secret_set">> & {
+  smtp_password?: string;
+  oidc_client_secret?: string;
+};
 type SaveVariables = { tab: FormTab; payload: SettingsUpdatePayload };
 
 function tabKeys(tab: FormTab): readonly (keyof Settings)[] {
-  return tab === "general" ? GENERAL_KEYS : EMAIL_KEYS;
+  if (tab === "general") return GENERAL_KEYS;
+  if (tab === "email") return EMAIL_KEYS;
+  return OIDC_KEYS;
 }
 
-// tabPayload 只构造当前 Tab 的字段子集；smtp_password 仅在邮件 Tab 且输入非空时附带。
-function tabPayload(tab: FormTab, form: Settings, smtpPassword: string): SettingsUpdatePayload {
+// tabPayload 只构造当前 Tab 的字段子集；密码/密钥仅在对应 Tab 且输入非空时附带。
+function tabPayload(
+  tab: FormTab,
+  form: Settings,
+  smtpPassword: string,
+  oidcClientSecret: string,
+): SettingsUpdatePayload {
   const payload: SettingsUpdatePayload = {};
   const record = payload as Record<string, unknown>;
   for (const key of tabKeys(tab)) record[key] = form[key];
   if (tab === "email" && smtpPassword !== "") payload.smtp_password = smtpPassword;
+  if (tab === "oidc" && oidcClientSecret !== "") payload.oidc_client_secret = oidcClientSecret;
   return payload;
 }
 
@@ -82,6 +102,7 @@ export function SettingsPage() {
   const query = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/admin/settings") });
   const [form, setForm] = useState<Settings | null>(null);
   const [smtpPassword, setSmtpPassword] = useState("");
+  const [oidcClientSecret, setOidcClientSecret] = useState("");
   const [testEmailTo, setTestEmailTo] = useState("");
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
@@ -101,13 +122,17 @@ export function SettingsPage() {
     if (query.data && form === null) setForm(query.data);
   }, [query.data, form]);
 
-  // 只把本次保存 Tab 的字段合并回 form，另一 Tab 的未保存草稿保持不动。
-  // 通过 vars.tab 记录发起保存时的 Tab，避免飞行中切 Tab 误清密码或合并错字段。
+  // 只把本次保存 Tab 的字段合并回 form，其他 Tab 的未保存草稿保持不动。
+  // 通过 vars.tab 记录保存发起时的 Tab，避免飞行中切 Tab 误清密码或合并错字段。
   const save = useApiMutation<Settings, SaveVariables>([["settings"]], ({ payload }) =>
     api<Settings>("/admin/settings", { method: "PUT", body: JSON.stringify(payload) }), {
     onSuccess: (data, vars) => {
       const keys: readonly (keyof Settings)[] =
-        vars.tab === "general" ? GENERAL_KEYS : [...EMAIL_KEYS, "smtp_password_set"];
+        vars.tab === "general"
+          ? GENERAL_KEYS
+          : vars.tab === "email"
+            ? [...EMAIL_KEYS, "smtp_password_set"]
+            : [...OIDC_KEYS, "oidc_client_secret_set"];
       setForm((prev) => {
         if (!prev) return data;
         const next = { ...prev };
@@ -116,6 +141,7 @@ export function SettingsPage() {
         return next;
       });
       if (vars.tab === "email") setSmtpPassword("");
+      if (vars.tab === "oidc") setOidcClientSecret("");
       toast(t("common.saved"), "success");
     },
   });
@@ -142,7 +168,12 @@ export function SettingsPage() {
   if (!form) return <Spinner label={t("common.loading")} />;
 
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setForm((f) => (f ? { ...f, [key]: value } : f));
-  const formTab: FormTab = tab === "email" ? "email" : "general";
+  const formTab: FormTab = tab === "email" ? "email" : tab === "oidc" ? "oidc" : "general";
+
+  // 回调地址跟随 public_base_url；未配置公开地址时不展示以 / 开头的相对路径。
+  const oidcCallbackUrl = form.public_base_url
+    ? `${form.public_base_url.replace(/\/+$/, "")}/api/auth/oidc/callback`
+    : "";
 
   return (
     <section className="max-w-6xl">
@@ -383,6 +414,57 @@ export function SettingsPage() {
         </div>
       ) : null}
 
+      {tab === "oidc" ? (
+        <div role="tabpanel" id="settings-panel-oidc" aria-labelledby="settings-tab-oidc">
+          <div className="space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
+            <div className="text-sm font-medium text-slate-700">{t("settings.oidcSection")}</div>
+            <Field label={t("settings.oidcEnabled")}>
+              <Switch
+                checked={form.oidc_enabled}
+                onChange={(e) => set("oidc_enabled", e.target.checked)}
+                data-testid="settings-oidc-enabled"
+              />
+            </Field>
+            <Field label={t("settings.oidcDisplayName")}>
+              <Input
+                value={form.oidc_display_name}
+                onChange={(e) => set("oidc_display_name", e.target.value)}
+                data-testid="settings-oidc-display-name"
+              />
+            </Field>
+            <Field label={t("settings.oidcIssuerUrl")}>
+              <Input
+                value={form.oidc_issuer_url}
+                onChange={(e) => set("oidc_issuer_url", e.target.value)}
+                data-testid="settings-oidc-issuer-url"
+              />
+            </Field>
+            <Field label={t("settings.oidcClientId")}>
+              <Input
+                value={form.oidc_client_id}
+                onChange={(e) => set("oidc_client_id", e.target.value)}
+                data-testid="settings-oidc-client-id"
+              />
+            </Field>
+            <Field
+              label={t("settings.oidcClientSecret")}
+              hint={form.oidc_client_secret_set ? t("settings.oidcClientSecretHint") : undefined}
+            >
+              <Input
+                type="password"
+                autoComplete="off"
+                value={oidcClientSecret}
+                onChange={(e) => setOidcClientSecret(e.target.value)}
+                data-testid="settings-oidc-client-secret"
+              />
+            </Field>
+            <Field label={t("settings.oidcCallbackUrl")} hint={t("settings.oidcCallbackHint")}>
+              <Input readOnly value={oidcCallbackUrl} data-testid="settings-oidc-callback-url" />
+            </Field>
+          </div>
+        </div>
+      ) : null}
+
       {tab !== "agent-identification" ? (
         <div
           className="sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-line bg-surface p-3 shadow-lg"
@@ -393,6 +475,7 @@ export function SettingsPage() {
             onClick={() => {
               setForm((prev) => (prev ? restoreTabFields(formTab, prev, query.data) : prev));
               if (formTab === "email") setSmtpPassword("");
+              if (formTab === "oidc") setOidcClientSecret("");
             }}
             disabled={save.isPending}
           >
@@ -400,7 +483,10 @@ export function SettingsPage() {
           </Button>
           <Button
             onClick={() =>
-              save.mutate({ tab: formTab, payload: tabPayload(formTab, form, smtpPassword) })
+              save.mutate({
+                tab: formTab,
+                payload: tabPayload(formTab, form, smtpPassword, oidcClientSecret),
+              })
             }
             disabled={save.isPending}
           >

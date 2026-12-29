@@ -119,24 +119,8 @@ func handleLogin(store *model.Store, limiter ratelimit.Limiter) http.HandlerFunc
 			return
 		}
 
-		now := time.Now()
-		if err := store.DeleteExpiredUserSessions(r.Context(), now); err != nil {
-			// 过期会话清理是尽力而为，失败不阻塞登录。
-			slog.Warn("delete expired user sessions failed", "error", err)
-		}
-		token, tokenHash, csrf, err := auth.NewSessionCredentials()
+		csrf, err := issueUserSession(w, r, store, user)
 		if err != nil {
-			writeInternalError(w, err)
-			return
-		}
-		session := &model.UserSession{
-			UserID:    user.ID,
-			TokenHash: tokenHash,
-			CSRF:      csrf,
-			ExpiresAt: now.Add(auth.SessionTTL),
-			CreatedAt: now,
-		}
-		if err := store.CreateUserSession(r.Context(), session); err != nil {
 			writeInternalError(w, err)
 			return
 		}
@@ -145,7 +129,6 @@ func handleLogin(store *model.Store, limiter ratelimit.Limiter) http.HandlerFunc
 		if user.Email != nil {
 			emailValue = *user.Email
 		}
-		auth.SetSessionCookie(w, r, token)
 		httpx.WriteJSON(w, http.StatusOK, loginResponse{
 			User: loginUserResponse{
 				ID:          user.ID,
@@ -157,6 +140,32 @@ func handleLogin(store *model.Store, limiter ratelimit.Limiter) http.HandlerFunc
 			CSRFToken: csrf,
 		})
 	}
+}
+
+// issueUserSession 为已认证用户创建 24 小时登录会话并下发会话 Cookie，返回会话绑定的 CSRF token。
+// 过期会话清理是尽力而为，失败不阻塞登录；创建会话失败时不写任何响应，由调用方决定错误文案。
+func issueUserSession(w http.ResponseWriter, r *http.Request, store *model.Store, user *model.User) (csrf string, err error) {
+	now := time.Now()
+	if err := store.DeleteExpiredUserSessions(r.Context(), now); err != nil {
+		// 过期会话清理是尽力而为，失败不阻塞登录。
+		slog.Warn("delete expired user sessions failed", "error", err)
+	}
+	token, tokenHash, csrf, err := auth.NewSessionCredentials()
+	if err != nil {
+		return "", err
+	}
+	session := &model.UserSession{
+		UserID:    user.ID,
+		TokenHash: tokenHash,
+		CSRF:      csrf,
+		ExpiresAt: now.Add(auth.SessionTTL),
+		CreatedAt: now,
+	}
+	if err := store.CreateUserSession(r.Context(), session); err != nil {
+		return "", err
+	}
+	auth.SetSessionCookie(w, r, token)
+	return csrf, nil
 }
 
 // lookupLoginUser 按登录标识查找用户：合法邮箱先按规范化邮箱匹配，未命中再按用户名匹配。
