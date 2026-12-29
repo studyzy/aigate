@@ -16,13 +16,18 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"aigate/internal/callback"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/requestlog"
+	"aigate/internal/routemetrics"
 )
 
 // 本文件实现 Gemini 原生入口（/v1beta/models...）：
@@ -180,4 +185,404 @@ func (h *Handler) handleGeminiModelGet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeGeminiError(w, http.StatusNotFound, "model not found")
+}
+
+// --- 生成主管线（:generateContent / :streamGenerateContent） ---
+
+// parseGeminiModelAction 从 /v1beta/models/{model}:{action} 解析下游模型名与是否流式。
+func parseGeminiModelAction(r *http.Request) (modelName string, isStream bool, status int, errMsg string) {
+	p := r.PathValue("path")
+	if p == "" {
+		p = strings.TrimPrefix(r.URL.Path, geminiRouteBase+"/")
+	}
+	idx := strings.LastIndex(p, ":")
+	if idx < 0 {
+		return "", false, http.StatusBadRequest, "model action is required"
+	}
+	name := strings.TrimPrefix(strings.TrimSpace(p[:idx]), "models/")
+	if name == "" {
+		return "", false, http.StatusBadRequest, "model name is required"
+	}
+	switch p[idx+1:] {
+	case "generateContent":
+		return name, false, 0, ""
+	case "streamGenerateContent":
+		return name, true, 0, ""
+	default:
+		return "", false, http.StatusNotFound, "unsupported model action"
+	}
+}
+
+// handleGeminiModels 是 Gemini 生成入口（POST /v1beta/models/{model}:{action}）主管线。
+func (h *Handler) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(withEndpoint(r.Context(), geminiRouteBase))
+	start := time.Now()
+
+	modelName, isStream, stCode, errMsg := parseGeminiModelAction(r)
+	if errMsg != "" {
+		writeGeminiError(w, stCode, errMsg)
+		return
+	}
+
+	// 非 alt=sse 的流式请求在最外层包 SSE → JSON 数组适配器；必须在尾帧门之下、
+	// 且只在 forward 正常汇合后显式 Finish（不 defer，避免提前闭合或给错误体补括号）。
+	altSSE := !isStream || r.URL.Query().Get("alt") == "sse"
+	var arrW *sseToJSONArrayWriter
+	if !altSSE {
+		arrW = newSSEToJSONArrayWriter(w)
+		w = arrW
+	}
+	w, r = withTerminalGate(w, r)
+
+	key := h.authKeyGemini(w, r)
+	if key == nil {
+		return
+	}
+
+	rawBody, err := h.readRequestBody(r)
+	if err != nil {
+		if errors.Is(err, httpx.ErrBodyTooLarge) {
+			writeGeminiError(w, http.StatusRequestEntityTooLarge, msgBodyTooLarge)
+			return
+		}
+		writeGeminiError(w, http.StatusBadRequest, msgReadRequestBody)
+		return
+	}
+	var reqMap map[string]any
+	if err := json.Unmarshal(rawBody, &reqMap); err != nil || reqMap == nil {
+		writeGeminiError(w, http.StatusBadRequest, msgInvalidJSON)
+		return
+	}
+	openAIBody, err := geminiRequestToOpenAI(modelName, rawBody)
+	if err != nil {
+		writeGeminiError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	openAIBody["stream"] = isStream
+	// 轮次判定传 OpenAI 形状 body（extractUserText 只识别 messages 格式）。
+	recordTurnInfo(r.Context(), r, key.ID, KindChat, openAIBody)
+
+	resolved, rewrittenBody, ok := h.prepareForward(w, r, key, openAIBody, KindChat, model.ModelTypeGemini)
+	if !ok {
+		return
+	}
+	var resolvedOpenAIBody map[string]any
+	if err := json.Unmarshal(rewrittenBody, &resolvedOpenAIBody); err != nil || resolvedOpenAIBody == nil {
+		writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
+		return
+	}
+	resolvedOpenAIBody["stream"] = isStream
+
+	qst, ok := h.admitQuota(w, r, key, resolved, resolvedOpenAIBody, KindChat)
+	if !ok {
+		return
+	}
+	r = r.WithContext(withQuotaState(r.Context(), qst))
+	defer qst.refundUnsettled()
+
+	st, ok := h.admitKeyRateLimit(w, r, key, resolved, resolvedOpenAIBody, KindChat)
+	if !ok {
+		return
+	}
+	r = r.WithContext(withRateLimitState(r.Context(), st))
+	defer st.refundUnsettled()
+
+	h.forwardGeminiWithFallback(w, r, key, resolved, rawBody, resolvedOpenAIBody, modelName, isStream, start)
+	if arrW != nil {
+		arrW.Finish()
+	}
+}
+
+// forwardGeminiWithFallback 在 Gemini 入口按 L1 重试 → L3 fallback 的顺序尝试候选模型。
+//
+// 不变式：只要已经向客户端写出过字节，就绝不换模型（流式换模型会产生两个起始事件）。
+func (h *Handler) forwardGeminiWithFallback(
+	w http.ResponseWriter,
+	r *http.Request,
+	key *model.APIKey,
+	primary *model.Resolved,
+	rawBody []byte,
+	openAIBody map[string]any,
+	modelName string,
+	isStream bool,
+	start time.Time,
+) {
+	ctx := r.Context()
+	chain, ferr := h.fallbackChainFor(ctx, key, primary, openAIBody, KindChat, model.ModelTypeGemini)
+	if ferr != nil {
+		h.writeUsageRecordError(w, r, ferr)
+		return
+	}
+	tried := map[uint]bool{}
+	sel := &fallbackSelection{}
+	st := rateLimitStateFromContext(ctx)
+	reserved := int64(0)
+	if st != nil {
+		reserved = st.reserve()
+	}
+	quotaTarget := attemptQuotaTarget{primary: primary, estimate: reserveTokenEstimateFor(KindChat, openAIBody)}
+
+	for attempt := 0; ; attempt++ {
+		target, quotaErr := h.nextAttemptTarget(ctx, chain, tried, sel, reserved, quotaTarget)
+		if quotaErr != nil {
+			h.writeUsageRecordError(w, r, quotaErr)
+			return
+		}
+		if target == nil {
+			if !sel.attempted && sel.quotaSkipped {
+				h.writeIngressQuotaExceeded(w, r, key, primary, sel.quotaStatus)
+				return
+			}
+			if !sel.attempted && sel.rateLimited {
+				h.writeRateLimitExceeded(w, r, msgUpstreamRateLimit, sel.effectiveRetryAfter())
+				return
+			}
+			abortGuardrailSink(w, nil)
+			writeGeminiError(w, http.StatusBadGateway, msgUpstreamConnect)
+			return
+		}
+		sel.attempted = true
+		callback.ObserveAttempt(ctx)
+		requestlog.RecordProviderModel(ctx, target.ProviderModelID)
+		setFallbackHeader(w, primary, target)
+		canFallback := h.nextFallbackWritable(chain, tried)
+
+		attemptCtx := provider.WithRetryBudget(ctx, target.Compat.MaxRetries)
+		if fallbackEnabled(target) || breakerEnabled(target) {
+			attemptCtx = provider.WithDeferredUpstreamError(attemptCtx)
+		}
+
+		var outcome attemptOutcome
+		if target.ModelType == model.ModelTypeGemini {
+			outcome = h.geminiPassthroughAttempt(w, r, attemptCtx, key, target, rawBody, openAIBody,
+				primary.ServiceModelName, isStream, start, canFallback)
+		} else {
+			// 浅拷贝避免原地污染共享 openAIBody（供后续尝试或限流/配额上下文复用）。
+			bodyMap := make(map[string]any, len(openAIBody))
+			for k, v := range openAIBody {
+				bodyMap[k] = v
+			}
+			// 换模型时按目标模型重新收敛输出预算：不同模型的窗口与上限不同。
+			if isFallbackTarget(primary, target) {
+				rewritten := h.rewriteBodyForTarget(bodyMap, key, target)
+				if rewritten == nil {
+					slog.Error("gemini fallback body rewrite failed",
+						"error", "rewrite returned nil", "model", target.ModelID)
+					abortGuardrailSink(w, nil)
+					writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
+					return
+				}
+				bodyMap = nil
+				if err := json.Unmarshal(rewritten, &bodyMap); err != nil || bodyMap == nil {
+					slog.Error("gemini fallback body unmarshal failed",
+						"error", err, "model", target.ModelID)
+					abortGuardrailSink(w, nil)
+					writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
+					return
+				}
+			}
+			bodyMap["stream"] = isStream
+			bodyBytes, mErr := json.Marshal(bodyMap)
+			if mErr != nil {
+				slog.Error("gemini bridge body marshal failed", "error", mErr, "model", target.ModelID)
+				abortGuardrailSink(w, nil)
+				writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
+				return
+			}
+			outcome = h.geminiOpenAIConversionAttempt(w, r, attemptCtx, key, target, bodyBytes,
+				primary.ServiceModelName, isStream, start, canFallback)
+		}
+
+		h.observeAttempt(target, outcome)
+		if outcome.shouldFallback() && canFallback {
+			slog.Warn("gemini upstream unavailable, falling back",
+				"model", target.ModelID, "status", outcome.failure.status,
+				"error", outcome.failure.err, "attempt", attempt)
+			if st != nil {
+				st.refundUpstream()
+			}
+			continue
+		}
+		if outcome.err != nil && !outcome.committed {
+			abortGuardrailSink(w, outcome.err)
+			writeGeminiError(w, http.StatusBadGateway, msgUpstreamConnect)
+		} else if outcome.failure != nil && !outcome.committed {
+			abortGuardrailSink(w, outcome.failure.err)
+			status := outcome.failure.status
+			if status == 0 {
+				status = http.StatusBadGateway
+			}
+			writeGeminiError(w, status, upstreamStatusMessageForFallback(outcome.failure.status))
+		}
+		if outcome.err != nil && outcome.committed {
+			abortGuardrailSink(w, outcome.err)
+		}
+		return
+	}
+}
+
+// TODO(Task 12): 替换为原生 Gemini 直通实现。
+// 当前占位实现仅写 502 Gemini 错误并返回 committed=true，供非 Gemini 桥接路径先行落地。
+func (h *Handler) geminiPassthroughAttempt(
+	w http.ResponseWriter,
+	r *http.Request,
+	ctx context.Context,
+	key *model.APIKey,
+	target *model.Resolved,
+	rawBody []byte,
+	openAIBody map[string]any,
+	downstreamName string,
+	isStream bool,
+	start time.Time,
+	canFallback bool,
+) attemptOutcome {
+	abortGuardrailSink(w, nil)
+	writeGeminiError(w, http.StatusBadGateway, msgUpstreamConnect)
+	return attemptOutcome{committed: true}
+}
+
+// geminiOpenAIConversionAttempt 发起一次「Gemini 入口 × OpenAI 兼容上游」的桥接尝试。
+func (h *Handler) geminiOpenAIConversionAttempt(
+	w http.ResponseWriter,
+	r *http.Request,
+	ctx context.Context,
+	key *model.APIKey,
+	target *model.Resolved,
+	openAIBodyBytes []byte,
+	downstreamName string,
+	isStream bool,
+	start time.Time,
+	canFallback bool,
+) attemptOutcome {
+	p := provider.GetProvider(target.ModelType)
+	customHeaders := target.Compat.UpstreamHeaders
+
+	if isStream {
+		if _, ok := w.(http.Flusher); !ok {
+			writeGeminiError(w, http.StatusInternalServerError, msgStreamNotSupported)
+			return attemptOutcome{committed: true}
+		}
+		bw := newGeminiBridgeStreamWriter(w)
+		am := h.beginAttemptMetrics(ctx, target, true)
+		outcome := routemetrics.OutcomeFailure
+		defer func() { am.finish(outcome) }()
+		result, statusCode, err := p.ChatCompletionStream(
+			ctx, target.APIKey, target.URL, target.ModelID, openAIBodyBytes, observeFirstWrite(bw, am), bw, customHeaders,
+		)
+		outcome = attemptHealthOutcome(statusCode, err, err == nil, ctx)
+		if err != nil {
+			failure := classifyUpstreamError(ctx, statusCode, err)
+			if bw.Wrote() {
+				slog.Error("gemini upstream stream error after output", "error", err, "model", target.ModelID)
+				if !clientStreamStarted(w) {
+					// buffer sink 尚未向客户端下发头：Abort 后可补写 502。
+					abortGuardrailSink(w, err)
+					writeGeminiError(w, http.StatusBadGateway, msgUpstreamConnect)
+					h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), http.StatusBadGateway, start)
+					return attemptOutcome{committed: true, failure: &failure}
+				}
+				// 客户端已看到部分事件：只 abort 与记账，不补发错误信封。
+				abortGuardrailSink(w, err)
+				h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), http.StatusBadGateway, start)
+				return attemptOutcome{committed: true, failure: &failure}
+			}
+			if statusErr := deferredClientStatusError(err); statusErr != nil {
+				abortGuardrailSink(w, err)
+				h.logUsageDeferred(ctx, w, key, target, nil, statusErr.StatusCode, start)
+				writeGeminiError(w, statusErr.StatusCode,
+					geminiUpstreamErrorMessage(statusErr.Body, statusErr.StatusCode))
+				return attemptOutcome{committed: true, failure: &failure}
+			}
+			slog.Error("gemini upstream stream error", "error", err, "model", target.ModelID)
+			return attemptOutcome{failure: &failure, err: err}
+		}
+		if statusCode >= http.StatusBadRequest && !bw.Wrote() {
+			failure := upstreamFailure{retryable: provider.IsRetryableStatus(statusCode), status: statusCode}
+			if failure.retryable && canFallback {
+				return attemptOutcome{failure: &failure}
+			}
+			h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), statusCode, start)
+			writeGeminiError(w, statusCode, geminiUpstreamErrorMessage(bw.errBody, statusCode))
+			return attemptOutcome{committed: true, failure: &failure}
+		}
+		bw.Finish()
+		h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), statusCode, start)
+		return attemptOutcome{committed: true}
+	}
+
+	am := h.beginAttemptMetrics(ctx, target, false)
+	outcome := routemetrics.OutcomeFailure
+	defer func() { am.finish(outcome) }()
+	result, statusCode, err := p.ChatCompletion(
+		ctx, target.APIKey, target.URL, target.ModelID, openAIBodyBytes, customHeaders,
+	)
+	outcome = attemptHealthOutcome(statusCode, err, err == nil, ctx)
+	if err != nil {
+		failure := classifyUpstreamError(ctx, statusCode, err)
+		slog.Error("gemini upstream request error", "error", err, "model", target.ModelID)
+		return attemptOutcome{failure: &failure, err: err}
+	}
+	if statusCode != http.StatusOK {
+		failure := upstreamFailure{retryable: provider.IsRetryableStatus(statusCode), status: statusCode}
+		if failure.retryable && canFallback {
+			return attemptOutcome{failure: &failure}
+		}
+		var errBody []byte
+		if result != nil {
+			errBody = result.Body
+		}
+		if !h.respondAfterUsage(ctx, w, r, key, target, completionResultUsage(result), statusCode, start, func() {
+			writeGeminiError(w, statusCode, geminiUpstreamErrorMessage(errBody, statusCode))
+		}) {
+			return attemptOutcome{committed: true, failure: &failure}
+		}
+		return attemptOutcome{committed: true, failure: &failure}
+	}
+	body, convErr := openAIToGeminiResponse(result.Body)
+	if convErr != nil {
+		if !h.respondAfterUsage(ctx, w, r, key, target, completionResultUsage(result), http.StatusBadGateway, start, func() {
+			writeGeminiError(w, http.StatusBadGateway, msgInvalidUpstreamResponse)
+		}) {
+			return attemptOutcome{committed: true}
+		}
+		return attemptOutcome{committed: true}
+	}
+
+	if !h.respondAfterUsage(ctx, w, r, key, target, completionResultUsage(result), http.StatusOK, start, func() {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+	}) {
+		return attemptOutcome{committed: true}
+	}
+	return attemptOutcome{committed: true}
+}
+
+// geminiUpstreamErrorMessage 从上游错误体提取 error.message（其次顶层 message），
+// 提取不到回退 upstreamStatusMessage(statusCode) 英文文案；message 截断至 1024 字符防超长。
+func geminiUpstreamErrorMessage(body []byte, statusCode int) string {
+	if len(body) > 0 {
+		var parsed struct {
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(body, &parsed); err == nil {
+			msg := ""
+			if parsed.Error != nil && parsed.Error.Message != "" {
+				msg = parsed.Error.Message
+			} else if parsed.Message != "" {
+				msg = parsed.Message
+			}
+			if msg != "" {
+				runes := []rune(msg)
+				if len(runes) > 1024 {
+					msg = string(runes[:1024])
+				}
+				return msg
+			}
+		}
+	}
+	return upstreamStatusMessage(statusCode)
 }

@@ -98,13 +98,64 @@ func TestGeminiBridgeStreamWriter_ErrorPassthroughAndHeaderDeferral(t *testing.T
 	}
 	bwErr.Finish()
 	if bwErr.Wrote() {
-		t.Fatal("错误直通不应把桥接 writer Wrote 置为 true")
+		t.Fatal("非 2xx 不得把桥接 writer Wrote 置为 true")
 	}
-	if recErr.Code != http.StatusTooManyRequests || recErr.Body.String() != string(errBody) {
-		t.Fatalf("错误体与状态码须原样透传: code=%d body=%s", recErr.Code, recErr.Body.String())
+	if recErr.Body.Len() != 0 {
+		t.Fatalf("非 2xx 不得向底层 writer 直写错误字节: %q", recErr.Body.String())
 	}
-	if ct := recErr.Header().Get("Content-Type"); ct != "application/json" {
-		t.Fatalf("错误响应 Content-Type 应为 application/json: %s", ct)
+}
+
+type gemSpyWriter struct {
+	header      http.Header
+	wroteHeader bool
+	status      int
+	body        strings.Builder
+}
+
+func (s *gemSpyWriter) Header() http.Header { return s.header }
+func (s *gemSpyWriter) WriteHeader(code int) {
+	if s.wroteHeader {
+		return
+	}
+	s.wroteHeader = true
+	s.status = code
+}
+func (s *gemSpyWriter) Write(p []byte) (int, error) {
+	s.WriteHeader(http.StatusOK)
+	return s.body.WriteString(string(p))
+}
+func (s *gemSpyWriter) Flush() {}
+
+func TestGeminiBridgeStreamWriter_Non2xxNeverPassthrough(t *testing.T) {
+	spy := &gemSpyWriter{header: http.Header{}}
+	bw := newGeminiBridgeStreamWriter(spy)
+	bw.WriteHeader(http.StatusBadRequest)
+	bw.WriteHeader(http.StatusOK)
+	errBody := `{"error":{"message":"bad param","type":"invalid_request_error"}}`
+	if _, err := bw.Write([]byte(errBody)); err != nil {
+		t.Fatal(err)
+	}
+	bw.Flush()
+	bw.Finish()
+	if spy.wroteHeader || spy.body.Len() != 0 {
+		t.Fatalf("非 2xx 不得触发底层 WriteHeader/Write: wroteHeader=%v body=%q", spy.wroteHeader, spy.body.String())
+	}
+	if bw.Wrote() {
+		t.Fatal("非 2xx Wrote 必须为 false")
+	}
+	if bw.statusCode != http.StatusBadRequest {
+		t.Fatalf("statusCode=%d want 400", bw.statusCode)
+	}
+
+	spy2 := &gemSpyWriter{header: http.Header{}}
+	bw2 := newGeminiBridgeStreamWriter(spy2)
+	bw2.WriteHeader(http.StatusInternalServerError)
+	big := strings.Repeat("x", 20*1024)
+	if _, err := bw2.Write([]byte(big)); err != nil {
+		t.Fatal(err)
+	}
+	if spy2.wroteHeader || spy2.body.Len() != 0 || bw2.Wrote() {
+		t.Fatal("大错误体也不得直写底层")
 	}
 }
 

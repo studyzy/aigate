@@ -15,11 +15,16 @@ package proxy_test
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"aigate/internal/model"
+	"aigate/internal/ratelimit"
 )
 
 func gemGet(t *testing.T, e *env, path string, headers map[string]string) *http.Response {
@@ -362,4 +367,508 @@ func TestGeminiModelsAliases(t *testing.T) {
 	if respU.StatusCode != http.StatusOK || !strings.Contains(rawU, `"name":"models/unbound-alias"`) {
 		t.Fatalf("绑定 unboundSvc 的密钥访问别名详情失败: %d %s", respU.StatusCode, rawU)
 	}
+}
+
+func gemPost(t *testing.T, e *env, path, body string, headers map[string]string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, e.server.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func mustMarshalMapP(t *testing.T, m map[string]any) []byte {
+	t.Helper()
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func gemSimpleReqBody() string {
+	return `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+}
+
+func assertGemTextAndUsage(t *testing.T, raw string, wantText string, wantPrompt, wantCompletion float64) {
+	t.Helper()
+	var g map[string]any
+	if err := json.Unmarshal([]byte(raw), &g); err != nil {
+		t.Fatalf("响应非 JSON: %v body=%s", err, raw)
+	}
+	cands, ok := g["candidates"].([]any)
+	if !ok || len(cands) == 0 {
+		t.Fatalf("缺 candidates: %s", raw)
+	}
+	c0 := cands[0].(map[string]any)
+	parts := c0["content"].(map[string]any)["parts"].([]any)
+	if len(parts) == 0 || parts[0].(map[string]any)["text"] != wantText {
+		t.Fatalf("候选文本不符: %s", raw)
+	}
+	if c0["finishReason"] != "STOP" {
+		t.Fatalf("finishReason 应为 STOP: %s", raw)
+	}
+	um := g["usageMetadata"].(map[string]any)
+	if um["promptTokenCount"].(float64) != wantPrompt || um["candidatesTokenCount"].(float64) != wantCompletion {
+		t.Fatalf("usageMetadata 不符: %v", um)
+	}
+}
+
+func TestGeminiIngressBridgeOpenAINonStream(t *testing.T) {
+	reply := mustMarshalMapP(t, map[string]any{
+		"id": "chatcmpl-9", "object": "chat.completion", "model": "up-model",
+		"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": "bridge ok"}, "finish_reason": "stop"}},
+		"usage":   map[string]any{"prompt_tokens": 7, "completion_tokens": 4, "total_tokens": 11},
+	})
+	var gotPath, gotAuth string
+	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(reply)
+	})
+	m := mustCreateProviderModel(t, e.store, newProviderModel("up-model", e.upstream.URL+"/v1"))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+
+	body := string(mustMarshalMapP(t, map[string]any{
+		"systemInstruction": map[string]any{"parts": []any{map[string]any{"text": "sys"}}},
+		"generationConfig":  map[string]any{"maxOutputTokens": 64},
+		"contents":          []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hello bridge"}}}},
+	}))
+	resp := gemPost(t, e, "/v1beta/models/"+m.ModelID+":generateContent", body, map[string]string{"x-goog-api-key": token})
+	out := readAll(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, out)
+	}
+	if gotPath != "/v1/chat/completions" || gotAuth != "Bearer "+testUpstreamSecret {
+		t.Fatalf("上游 path=%s auth=%s", gotPath, gotAuth)
+	}
+	up := e.rec.Body()
+	if up["model"] != "up-model" {
+		t.Fatalf("上游 model 应为上游 model_id: %v", up["model"])
+	}
+	if up["stream"] != false {
+		t.Fatalf("非流式桥接上游 stream 应为 false: %v", up["stream"])
+	}
+	assertGemTextAndUsage(t, out, "bridge ok", 7, 4)
+}
+
+func TestGeminiIngressBridgeAntigravityMultiTurnTools(t *testing.T) {
+	var mu sync.Mutex
+	var reqs []map[string]any
+	var e *env
+	// startUpstream 在调用 respond 前已由 e.rec.record 消费 r.Body，这里须读 e.rec.RawBody()。
+	e = newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		raw := e.rec.RawBody()
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		mu.Lock()
+		reqs = append(reqs, m)
+		callIdx := len(reqs)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if callIdx == 1 {
+			argsB, _ := json.Marshal(map[string]any{"city": "BJ"})
+			_, _ = w.Write(mustMarshalMapP(t, map[string]any{
+				"id": "c-r1", "object": "chat.completion",
+				"choices": []any{map[string]any{"index": 0, "message": map[string]any{
+					"role": "assistant", "content": "",
+					"tool_calls": []any{map[string]any{"id": "call_w1", "type": "function", "function": map[string]any{"name": "get_weather", "arguments": string(argsB)}}},
+				}, "finish_reason": "tool_calls"}},
+				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+			}))
+			return
+		}
+		_, _ = w.Write(mustMarshalMapP(t, map[string]any{
+			"id": "c-r2", "object": "chat.completion",
+			"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": "Sunny 20C"}, "finish_reason": "stop"}},
+			"usage":   map[string]any{"prompt_tokens": 15, "completion_tokens": 5, "total_tokens": 20},
+		}))
+	})
+	m := mustCreateProviderModel(t, e.store, newProviderModel("up-model", e.upstream.URL+"/v1"))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+
+	round1 := map[string]any{
+		"tools": []any{map[string]any{"functionDeclarations": []any{map[string]any{
+			"name": "get_weather",
+			"parametersJsonSchema": map[string]any{
+				"type": "object", "properties": map[string]any{"city": map[string]any{"type": "string"}, "toolSummary": map[string]any{"type": "string"}},
+				"required": []any{"toolSummary", "city"},
+			},
+		}}}},
+		"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "weather?"}}}},
+	}
+	resp1 := gemPost(t, e, "/v1beta/models/"+m.ModelID+":generateContent", string(mustMarshalMapP(t, round1)), map[string]string{"x-goog-api-key": token})
+	out1 := readAll(t, resp1)
+	if resp1.StatusCode != http.StatusOK {
+		t.Fatalf("round1 status=%d body=%s", resp1.StatusCode, out1)
+	}
+	var g1 map[string]any
+	_ = json.Unmarshal([]byte(out1), &g1)
+	modelContent := g1["candidates"].([]any)[0].(map[string]any)["content"]
+	parts1 := modelContent.(map[string]any)["parts"].([]any)
+	fc, ok := parts1[0].(map[string]any)["functionCall"].(map[string]any)
+	if !ok || fc["name"] != "get_weather" {
+		t.Fatalf("round1 未桥接出 functionCall: %s", out1)
+	}
+
+	mu.Lock()
+	up1 := reqs[0]
+	mu.Unlock()
+	up1Tools, okT := up1["tools"].([]any)
+	if !okT || len(up1Tools) == 0 {
+		t.Fatalf("第一轮上游未收到 tools: %v", up1)
+	}
+	up1Params := up1Tools[0].(map[string]any)["function"].(map[string]any)["parameters"].(map[string]any)
+	if up1Params["properties"].(map[string]any)["toolSummary"] == nil {
+		t.Fatalf("桥接丢失 toolSummary: %v", up1Params)
+	}
+
+	round2Contents := append([]any{}, round1["contents"].([]any)...)
+	round2Contents = append(round2Contents,
+		modelContent,
+		map[string]any{"role": "model", "parts": []any{map[string]any{"functionResponse": map[string]any{"id": "call_w1", "name": "get_weather", "response": map[string]any{"output": "20C"}}}}},
+	)
+	round2 := map[string]any{"tools": round1["tools"], "contents": round2Contents}
+	resp2 := gemPost(t, e, "/v1beta/models/"+m.ModelID+":generateContent", string(mustMarshalMapP(t, round2)), map[string]string{"x-goog-api-key": token})
+	out2 := readAll(t, resp2)
+	if resp2.StatusCode != http.StatusOK || !strings.Contains(out2, "Sunny 20C") {
+		t.Fatalf("round2 失败: status=%d body=%s", resp2.StatusCode, out2)
+	}
+	mu.Lock()
+	up2Msgs := reqs[1]["messages"].([]any)
+	mu.Unlock()
+	foundPair := false
+	for i := 0; i+1 < len(up2Msgs); i++ {
+		mA, _ := up2Msgs[i].(map[string]any)
+		mB, _ := up2Msgs[i+1].(map[string]any)
+		if mA["role"] == "assistant" && mB["role"] == "tool" && mB["tool_call_id"] == "call_w1" {
+			mbBytes, _ := json.Marshal(mB)
+			if strings.Contains(string(mbBytes), "20C") {
+				foundPair = true
+			}
+		}
+	}
+	if !foundPair {
+		t.Fatalf("第二轮上游未收到配对正确的 tool 消息: %v", up2Msgs)
+	}
+}
+
+func TestGeminiIngressBridgeStreamAndErrors(t *testing.T) {
+	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeEv := func(obj map[string]any) {
+			_, _ = io.WriteString(w, "data: "+string(mustMarshalMapP(t, obj))+"\n\n")
+		}
+		writeEv(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": "stream hi"}}}})
+		writeEv(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "stop"}}})
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	})
+	m := mustCreateProviderModel(t, e.store, newProviderModel("up-model", e.upstream.URL+"/v1"))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+
+	resp := gemPost(t, e, "/v1beta/models/"+m.ModelID+":streamGenerateContent?alt=sse", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+	out := readAll(t, resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(out, "stream hi") || strings.Contains(out, "[DONE]") {
+		t.Fatalf("流式桥接输出异常: status=%d body=%s", resp.StatusCode, out)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/event-stream") {
+		t.Fatalf("alt=sse Content-Type 应为 SSE: %s", ct)
+	}
+	if !strings.Contains(out, `"finishReason":"STOP"`) {
+		t.Fatalf("流式桥接缺终止帧 finishReason: %s", out)
+	}
+
+	respErr := gemPost(t, e, "/v1beta/models/no-such-svc:generateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+	errBody := readAll(t, respErr)
+	if respErr.StatusCode < 400 || respErr.StatusCode >= 500 {
+		t.Fatalf("未知模型应为 4xx: %d %s", respErr.StatusCode, errBody)
+	}
+	assertGeminiErrorShape(t, respErr.Header.Get("Content-Type"), errBody, respErr.StatusCode)
+}
+
+func TestGeminiIngressActionParseAndBadRequests(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("up-parse", e.upstream.URL+"/v1"))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+	h := map[string]string{"x-goog-api-key": token}
+
+	cases := []struct {
+		name       string
+		path       string
+		body       string
+		headers    map[string]string
+		wantStatus int
+	}{
+		{"no action colon", "/v1beta/models/up-parse", gemSimpleReqBody(), h, http.StatusBadRequest},
+		{"unsupported action", "/v1beta/models/up-parse:embedContent", gemSimpleReqBody(), h, http.StatusNotFound},
+		{"empty model", "/v1beta/models/:generateContent", gemSimpleReqBody(), h, http.StatusBadRequest},
+		{"invalid json", "/v1beta/models/up-parse:generateContent", "{not-json", h, http.StatusBadRequest},
+		{"missing contents", "/v1beta/models/up-parse:generateContent", "{}", h, http.StatusBadRequest},
+		{"unauthorized", "/v1beta/models/up-parse:generateContent", gemSimpleReqBody(), nil, http.StatusUnauthorized},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := gemPost(t, e, tc.path, tc.body, tc.headers)
+			out := readAll(t, resp)
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("status=%d want %d body=%s", resp.StatusCode, tc.wantStatus, out)
+			}
+			assertGeminiErrorShape(t, resp.Header.Get("Content-Type"), out, tc.wantStatus)
+		})
+	}
+}
+
+func TestGeminiIngressBridgeAnthropicAndResponses(t *testing.T) {
+	var mu sync.Mutex
+	paths := map[string][]string{}
+	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths[r.URL.Path] = append(paths[r.URL.Path], r.Header.Get("Authorization"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/messages":
+			_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"ant-up","content":[{"type":"text","text":"anthropic bridge ok"}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":4}}`)
+		case "/v1/responses":
+			_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","status":"completed","model":"resp-up","output":[{"type":"message","id":"m1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"responses bridge ok","annotations":[]}]}],"usage":{"input_tokens":7,"output_tokens":4,"total_tokens":11}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":"unexpected path"}`)
+		}
+	})
+
+	mAnt := newProviderModel("ant-up", e.upstream.URL+"/v1")
+	mAnt.Protocols = []string{model.ModelTypeAnthropic}
+	mAnt = mustCreateProviderModel(t, e.store, mAnt)
+
+	mResp := newProviderModel("resp-up", e.upstream.URL+"/v1")
+	mResp.Protocols = []string{model.ModelTypeResponses}
+	mResp = mustCreateProviderModel(t, e.store, mResp)
+
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, mAnt.ID, mResp.ID)
+
+	t.Run("anthropic upstream", func(t *testing.T) {
+		resp := gemPost(t, e, "/v1beta/models/ant-up:generateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		out := readAll(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status=%d body=%s", resp.StatusCode, out)
+		}
+		assertGemTextAndUsage(t, out, "anthropic bridge ok", 7, 4)
+		mu.Lock()
+		got := paths["/v1/messages"]
+		mu.Unlock()
+		if len(got) != 1 {
+			t.Fatalf("上游未收到 /v1/messages 请求: %v", paths)
+		}
+	})
+
+	t.Run("responses upstream", func(t *testing.T) {
+		resp := gemPost(t, e, "/v1beta/models/resp-up:generateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		out := readAll(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status=%d body=%s", resp.StatusCode, out)
+		}
+		assertGemTextAndUsage(t, out, "responses bridge ok", 7, 4)
+		mu.Lock()
+		got := paths["/v1/responses"]
+		mu.Unlock()
+		if len(got) != 1 {
+			t.Fatalf("上游未收到 /v1/responses 请求: %v", paths)
+		}
+	})
+}
+
+func TestGeminiIngressBridgeStreamJSONArray(t *testing.T) {
+	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: "+string(mustMarshalMapP(t, map[string]any{
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": "hello "}}},
+		}))+"\n\n")
+		_, _ = io.WriteString(w, "data: "+string(mustMarshalMapP(t, map[string]any{
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": "world"}}},
+		}))+"\n\n")
+		_, _ = io.WriteString(w, "data: "+string(mustMarshalMapP(t, map[string]any{
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}},
+			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+		}))+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	})
+	m := mustCreateProviderModel(t, e.store, newProviderModel("up-arr", e.upstream.URL+"/v1"))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+
+	resp := gemPost(t, e, "/v1beta/models/"+m.ModelID+":streamGenerateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+	out := readAll(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, out)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/json") || strings.Contains(ct, "text/event-stream") {
+		t.Fatalf("非 alt=sse Content-Type 应为 application/json: %s", ct)
+	}
+	if strings.Contains(out, "[DONE]") {
+		t.Fatalf("JSON 数组流不得包含 [DONE]: %s", out)
+	}
+	var arr []map[string]any
+	if err := json.Unmarshal([]byte(out), &arr); err != nil {
+		t.Fatalf("响应不是合法 JSON 数组: %v body=%q", err, out)
+	}
+	if len(arr) == 0 {
+		t.Fatalf("JSON 数组为空: %q", out)
+	}
+	last := arr[len(arr)-1]
+	lastCands, okC := last["candidates"].([]any)
+	if !okC || len(lastCands) == 0 {
+		t.Fatalf("数组最后一帧缺 candidates: %v", last)
+	}
+	if lastCands[0].(map[string]any)["finishReason"] != "STOP" {
+		t.Fatalf("数组最后一帧必须含 finishReason=STOP（尾帧不得丢失）: %v body=%s", last, out)
+	}
+	if um, ok := last["usageMetadata"].(map[string]any); !ok || um["promptTokenCount"].(float64) != 5 {
+		t.Fatalf("最后一帧 usageMetadata 异常: %v", last)
+	}
+	joined, _ := json.Marshal(arr)
+	if !strings.Contains(string(joined), "hello ") || !strings.Contains(string(joined), "world") {
+		t.Fatalf("数组缺少文本增量: %s", out)
+	}
+}
+
+func TestGeminiIngressBridgeStreamUpstreamErrorCleanEnvelope(t *testing.T) {
+	t.Run("non-deferred alt=sse", func(t *testing.T) {
+		e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"bad param","type":"invalid_request_error"}}`)
+		})
+		m := mustCreateProviderModel(t, e.store, newProviderModel("up-err1", e.upstream.URL+"/v1"))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+		resp := gemPost(t, e, "/v1beta/models/up-err1:streamGenerateContent?alt=sse", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		out := readAll(t, resp)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status=%d want 400 body=%s", resp.StatusCode, out)
+		}
+		assertGeminiErrorShape(t, resp.Header.Get("Content-Type"), out, http.StatusBadRequest)
+		assertGeminiErrorStatus(t, out, "INVALID_ARGUMENT")
+		if !strings.Contains(out, "bad param") || strings.Contains(out, "invalid_request_error") {
+			t.Fatalf("错误文案应从上游 error.message 提取且不得泄漏 error.type: %s", out)
+		}
+	})
+
+	t.Run("non-deferred json array mode passthrough", func(t *testing.T) {
+		e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"bad param","type":"invalid_request_error"}}`)
+		})
+		m := mustCreateProviderModel(t, e.store, newProviderModel("up-err2", e.upstream.URL+"/v1"))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+		resp := gemPost(t, e, "/v1beta/models/up-err2:streamGenerateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		out := readAll(t, resp)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status=%d want 400 body=%s", resp.StatusCode, out)
+		}
+		assertGeminiErrorShape(t, resp.Header.Get("Content-Type"), out, http.StatusBadRequest)
+		assertGeminiErrorStatus(t, out, "INVALID_ARGUMENT")
+		if strings.TrimSpace(out)[0] != '{' {
+			t.Fatalf("错误响应必须是单个 JSON 对象而非数组: %s", out)
+		}
+	})
+
+	t.Run("deferred upstream status error with fallback enabled", func(t *testing.T) {
+		e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"bad param","type":"invalid_request_error"}}`)
+		})
+		pm := withCompat(newProviderModel("up-err3", e.upstream.URL+"/v1"),
+			compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn}))
+		m := mustCreateProviderModel(t, e.store, pm)
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+		resp := gemPost(t, e, "/v1beta/models/up-err3:streamGenerateContent?alt=sse", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		out := readAll(t, resp)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status=%d want 400 body=%s", resp.StatusCode, out)
+		}
+		assertGeminiErrorShape(t, resp.Header.Get("Content-Type"), out, http.StatusBadRequest)
+		assertGeminiErrorStatus(t, out, "INVALID_ARGUMENT")
+		if !strings.Contains(out, "bad param") {
+			t.Fatalf("deferred 4xx 应从 UpstreamStatusError.Body 提取 message: %s", out)
+		}
+	})
+}
+
+func TestGeminiIngressCommonErrorExits(t *testing.T) {
+	t.Run("quota exceeded 429", func(t *testing.T) {
+		e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+		m := mustCreateProviderModel(t, e.store, newProviderModel("up-quota", e.upstream.URL+"/v1"))
+		group := &model.Group{Name: "gem-quota-limited", TokenQuotaRules: `[{"mode":"day","limit":5}]`}
+		if err := e.store.CreateGroup(ctx(), group); err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		key, token := mustCreateKeyWithGroup(t, e.store, e.user.ID, group.ID, 0, m.ID)
+		if err := e.store.InsertUsageLog(ctx(), &model.LLMUsageLog{
+			APIKeyID:        key.ID,
+			UserID:          e.user.ID,
+			GroupID:         group.ID,
+			ProviderModelID: m.ID,
+			Model:           m.ModelID,
+			Provider:        m.Provider,
+			TotalTokens:     100,
+			CreatedAt:       time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("insert usage log: %v", err)
+		}
+
+		for _, path := range []string{
+			"/v1beta/models/up-quota:generateContent",
+			"/v1beta/models/up-quota:streamGenerateContent",
+		} {
+			resp := gemPost(t, e, path, gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+			out := readAll(t, resp)
+			if resp.StatusCode != http.StatusTooManyRequests {
+				t.Fatalf("%s status=%d want 429 body=%s", path, resp.StatusCode, out)
+			}
+			secs, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+			if err != nil || secs <= 0 {
+				t.Fatalf("Retry-After 应为正整数: %q err=%v", resp.Header.Get("Retry-After"), err)
+			}
+			assertGeminiErrorShape(t, resp.Header.Get("Content-Type"), out, http.StatusTooManyRequests)
+			assertGeminiErrorStatus(t, out, "RESOURCE_EXHAUSTED")
+		}
+		if e.rec.Calls() != 0 {
+			t.Fatalf("配额超限不应到达上游: calls=%d", e.rec.Calls())
+		}
+	})
+
+	t.Run("key rate limit 429", func(t *testing.T) {
+		e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, okChatBody), ratelimit.NewMemory())
+		m := mustCreateProviderModel(t, e.store, newProviderModel("up-rl", e.upstream.URL+"/v1"))
+		key, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+		mustSetKeyRateLimits(t, e.store, key.ID, 1, 0)
+
+		r1 := gemPost(t, e, "/v1beta/models/up-rl:generateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		b1 := readAll(t, r1)
+		if r1.StatusCode != http.StatusOK {
+			t.Fatalf("首次请求应成功: status=%d body=%s", r1.StatusCode, b1)
+		}
+
+		r2 := gemPost(t, e, "/v1beta/models/up-rl:streamGenerateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		b2 := readAll(t, r2)
+		if r2.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("第二次请求应限流 429: status=%d body=%s", r2.StatusCode, b2)
+		}
+		if r2.Header.Get("Retry-After") == "" {
+			t.Fatalf("限流 429 应带 Retry-After 头")
+		}
+		assertGeminiErrorShape(t, r2.Header.Get("Content-Type"), b2, http.StatusTooManyRequests)
+		assertGeminiErrorStatus(t, b2, "RESOURCE_EXHAUSTED")
+	})
 }

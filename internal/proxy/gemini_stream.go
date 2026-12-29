@@ -230,8 +230,12 @@ func (t *geminiIngressStreamTranslator) Finish() {
 	}
 }
 
+// geminiBridgeErrBodyMaxBytes 是非 2xx 上游错误体的最大缓存字节数（仅供提取 error.message）。
+const geminiBridgeErrBodyMaxBytes = 8 * 1024
+
 // geminiBridgeStreamWriter 把 Provider 输出的 OpenAI chat SSE 桥接为 Gemini SSE 写给内层管线。
-// 非 2xx（>=400）错误响应原样透传给内层 w，正常流式在首个 Gemini 事件产生时才下发 SSE 头。
+// 非 2xx（>=400）错误响应不直写内层 w（仅缓存错误体供外层提取 message），由外层 attempt
+// 统一写出干净的 Gemini 错误信封；正常流式在首个 Gemini 事件产生时才下发 SSE 头。
 type geminiBridgeStreamWriter struct {
 	w          http.ResponseWriter
 	flusher    http.Flusher
@@ -239,6 +243,7 @@ type geminiBridgeStreamWriter struct {
 	statusCode int
 	headerSent bool
 	wrote      bool
+	errBody    []byte
 }
 
 var (
@@ -268,17 +273,12 @@ func newGeminiBridgeStreamWriter(w http.ResponseWriter) *geminiBridgeStreamWrite
 // Header 返回底层 writer 的 Header map。
 func (bw *geminiBridgeStreamWriter) Header() http.Header { return bw.w.Header() }
 
-// WriteHeader 记录状态码；>=400 立即按 JSON 错误下发响应头，2xx 延迟到首次事件输出。
+// WriteHeader 记录状态码；>=400 仅记录不触达底层 writer，2xx 延迟到首次事件输出。
 func (bw *geminiBridgeStreamWriter) WriteHeader(code int) {
-	if bw.headerSent {
+	if bw.headerSent || bw.statusCode >= http.StatusBadRequest {
 		return
 	}
 	bw.statusCode = code
-	if code >= http.StatusBadRequest {
-		bw.w.Header().Set("Content-Type", "application/json")
-		bw.headerSent = true
-		bw.w.WriteHeader(code)
-	}
 }
 
 // ensureHeader 首次输出 Gemini SSE 帧前下发 SSE 响应头。
@@ -295,13 +295,17 @@ func (bw *geminiBridgeStreamWriter) ensureHeader() {
 	bw.w.WriteHeader(http.StatusOK)
 }
 
-// Write 处理上游 OpenAI SSE 字节：错误状态码原样透传，正常流喂给回译器。
+// Write 处理上游 OpenAI SSE 字节：非 2xx 只缓存到 errBody（最多 8KB）不直写底层，正常流喂给回译器。
 func (bw *geminiBridgeStreamWriter) Write(p []byte) (int, error) {
 	if bw.statusCode >= http.StatusBadRequest {
-		if !bw.headerSent {
-			bw.WriteHeader(bw.statusCode)
+		remain := geminiBridgeErrBodyMaxBytes - len(bw.errBody)
+		if remain > 0 {
+			if len(p) < remain {
+				remain = len(p)
+			}
+			bw.errBody = append(bw.errBody, p[:remain]...)
 		}
-		return bw.w.Write(p)
+		return len(p), nil
 	}
 	if err := bw.tr.writeBytes(p); err != nil {
 		return 0, err
@@ -309,8 +313,11 @@ func (bw *geminiBridgeStreamWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Flush 透传到底层 Flusher（若有）。
+// Flush 透传到底层 Flusher（若有）；非 2xx 尚未向底层写任何字节，不提前冲刷响应头。
 func (bw *geminiBridgeStreamWriter) Flush() {
+	if bw.statusCode >= http.StatusBadRequest {
+		return
+	}
 	if bw.flusher != nil {
 		bw.flusher.Flush()
 	}

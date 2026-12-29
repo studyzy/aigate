@@ -335,6 +335,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/models", h.withGroupTreeCache(h.handleModels))
 	mux.HandleFunc("GET /v1beta/models", h.withGroupTreeCache(h.handleGeminiModelsList))
 	mux.HandleFunc("GET /v1beta/models/{name...}", h.withGroupTreeCache(h.handleGeminiModelGet))
+	mux.HandleFunc("POST /v1beta/models/{path...}", h.withGroupTreeCache(h.withRequestAgent(h.handleGeminiModels)))
 	// 嵌入入口：只接受 openai-embeddings 协议模型。
 	mux.HandleFunc("POST /v1/embeddings", h.withGroupTreeCache(h.withRequestAgent(h.handleEmbeddings)))
 	// 生图入口：只接受 openai-images 协议模型。
