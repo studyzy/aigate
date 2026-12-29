@@ -387,7 +387,8 @@ type UsageFilter struct {
 	// ProviderModelID 按上游模型过滤；ServiceModelID 按下游对外模型过滤。
 	ProviderModelID uint
 	ServiceModelID  uint
-	// SessionKey 按会话键过滤用量行（64 位小写十六进制）；仅轮次查询使用，空值不过滤。
+	// SessionKey 按会话键过滤用量行（64 位小写十六进制），是调用级条件；仅 /admin/usage/turns
+	// 的查询/处理器设置，其他接口不得设置，空值不过滤。
 	SessionKey string
 	// QuotaCounted 为 true 时 ListUsageLogs 只返回计入配额（count_toward_quota = true）的明细。
 	// 该字段只由 ListUsageLogs 读取，不要放进公共 applyUsageFilter：

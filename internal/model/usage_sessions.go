@@ -223,7 +223,7 @@ func (s *Store) usageSessionFallbackIDs(ctx context.Context, keys []string) (map
 // ListUsageSessions 按会话聚合分页查询用量：先按匹配调用的 MAX(created_at) DESC,
 // session_key DESC 分页取当前页会话键，再只流式聚合当前页会话的匹配调用。
 //
-// 范围只含 session_key <> ” 的行（无会话标识的旧行不出现）。筛选语义（与轮次口径对齐）：
+// 范围只含 session_key 非空的行（无会话标识的旧行不出现）。筛选语义与轮次口径对齐：
 //   - key/user/group 是会话级归属：按会话归属调用（窗口函数派生表一次取每会话归属行）命中，
 //     命中后返回该会话全部匹配调用（含归属字段为 0 的内部调用）；
 //   - 模型与日期是调用级条件：会话内至少有一条匹配调用才入选，汇总只统计匹配调用；

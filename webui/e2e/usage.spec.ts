@@ -164,6 +164,15 @@ test("records and expands a usage session", async ({ page, request }) => {
     });
   });
   expect(await sessionRowHeights()).toEqual(before);
+
+  // 同两次请求在轮次 Tab 仍是两行（会话聚合不改变轮次口径）；按 Source 表头限定到轮次表。
+  await page.getByRole("tab", { name: "Turns" }).click();
+  await expect(page.getByRole("tab", { name: "Turns" })).toHaveAttribute("aria-selected", "true");
+  const turnsTable = page
+    .locator("table")
+    .filter({ has: page.getByRole("columnheader", { name: "Source" }) });
+  await expect(turnsTable).toBeVisible();
+  await expect(turnsTable.locator("tbody tr:not(:has(td[colspan]))")).toHaveCount(2);
 });
 
 test("shows spend and request metrics on the usage overview", async ({ page }) => {

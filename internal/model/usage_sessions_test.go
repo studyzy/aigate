@@ -14,10 +14,15 @@
 package model_test
 
 import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"aigate/internal/model"
+	"gorm.io/gorm"
 )
 
 // usageSessionFixture 记录 seedUsageSessions 造出的数据与关键时间基准。
@@ -618,5 +623,212 @@ func TestListUsageSessions_EmptyResult(t *testing.T) {
 	}
 	if sessions == nil || len(sessions) != 0 {
 		t.Fatalf("sessionless rows sessions = %#v, want empty non-nil slice", sessions)
+	}
+}
+
+// 长会话性能用例：单会话 2,000 次调用 + 其他会话时聚合正确；查询次数是常数、不随调用数或
+// 页内会话数增长（无逐调用/页内会话 N+1），且返回的会话摘要不内联轮次与调用明细。
+func TestListUsageSessions_LargeSessionBoundedQueries(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	base := time.Now().UTC().Truncate(time.Second)
+
+	const largeCalls = 2000
+	const callsPerTurn = 2
+	const otherSessions = 8
+	rows := make([]model.LLMUsageLog, 0, largeCalls+otherSessions)
+	for i := 0; i < largeCalls; i++ {
+		status := 200
+		if i%10 == 0 {
+			status = 500
+		}
+		rows = append(rows, model.LLMUsageLog{
+			TurnKey:                fmt.Sprintf("lt-%04d", i/callsPerTurn),
+			SessionKey:             "large",
+			SessionID:              "sess-large",
+			APIKeyID:               11,
+			UserID:                 1,
+			GroupID:                21,
+			ProviderModelID:        31,
+			Provider:               "openai",
+			Model:                  "gpt-4o",
+			Agent:                  "dsh",
+			PromptTokens:           1,
+			CompletionTokens:       2,
+			TotalTokens:            3,
+			PromptCacheReadTokens:  1,
+			PromptCacheWriteTokens: 2,
+			StatusCode:             status,
+			Latency:                10,
+			CostPlatformNanos:      5,
+			CreatedAt:              base.Add(time.Duration(i) * time.Millisecond),
+		})
+	}
+	for i := 0; i < otherSessions; i++ {
+		rows = append(rows, model.LLMUsageLog{
+			SessionKey: fmt.Sprintf("other-%02d", i), SessionID: fmt.Sprintf("sess-other-%02d", i),
+			APIKeyID: uint(20 + i), UserID: uint(20 + i), GroupID: uint(20 + i),
+			ProviderModelID: 32, Provider: "google", Model: "gemini-2", Agent: "codex",
+			StatusCode: 200, CreatedAt: base.Add(time.Duration(3+i) * time.Second),
+		})
+	}
+	if err := store.UnscopedDB().WithContext(ctx).CreateInBatches(&rows, 500).Error; err != nil {
+		t.Fatalf("seed large usage session: %v", err)
+	}
+
+	// 统计 ListUsageSessions 的查询次数：GORM 的 Query 与 Row 回调各登记一次。
+	var queryCount int32
+	const queryCallback = "test:count-usage-sessions-queries"
+	if err := store.UnscopedDB().Callback().Query().Before("gorm:query").Register(queryCallback, func(*gorm.DB) {
+		atomic.AddInt32(&queryCount, 1)
+	}); err != nil {
+		t.Fatalf("register query counter: %v", err)
+	}
+	const rowCallback = "test:count-usage-sessions-rows"
+	if err := store.UnscopedDB().Callback().Row().Before("gorm:row").Register(rowCallback, func(*gorm.DB) {
+		atomic.AddInt32(&queryCount, 1)
+	}); err != nil {
+		t.Fatalf("register row counter: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = store.UnscopedDB().Callback().Query().Before("gorm:query").Remove(queryCallback)
+		_ = store.UnscopedDB().Callback().Row().Before("gorm:row").Remove(rowCallback)
+	})
+
+	sessions, total, err := store.ListUsageSessions(ctx, model.UsageFilter{}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageSessions: %v", err)
+	}
+	// 固定 4 次查询（COUNT、分页、归属、流式调用），与 2,000 次调用和页内会话数无关。
+	if gotCount := atomic.LoadInt32(&queryCount); gotCount != 4 {
+		t.Fatalf("ListUsageSessions query count = %d, want 4（不得随调用数/页内会话数增长）", gotCount)
+	}
+	if total != otherSessions+1 || len(sessions) != otherSessions+1 {
+		t.Fatalf("total/len = %d/%d, want %d/%d", total, len(sessions), otherSessions+1, otherSessions+1)
+	}
+
+	large := sessionByKey(t, sessions, "large")
+	if large.SessionID != "sess-large" || large.APIKeyID != 11 || large.UserID != 1 || large.GroupID != 21 {
+		t.Fatalf("large session_id/owner = %q %d/%d/%d, want sess-large 11/1/21",
+			large.SessionID, large.APIKeyID, large.UserID, large.GroupID)
+	}
+	wantSuccess := largeCalls - largeCalls/10
+	if large.CallCount != largeCalls || large.TurnCount != largeCalls/callsPerTurn ||
+		large.SuccessCount != wantSuccess || large.FailureCount != largeCalls/10 {
+		t.Fatalf("large counts = calls %d/turns %d/success %d/fail %d, want %d/%d/%d/%d",
+			large.CallCount, large.TurnCount, large.SuccessCount, large.FailureCount,
+			largeCalls, largeCalls/callsPerTurn, wantSuccess, largeCalls/10)
+	}
+	if large.PromptTokens != largeCalls || large.CompletionTokens != 2*largeCalls || large.TotalTokens != 3*largeCalls {
+		t.Fatalf("large tokens = %d/%d/%d, want %d/%d/%d",
+			large.PromptTokens, large.CompletionTokens, large.TotalTokens,
+			largeCalls, 2*largeCalls, 3*largeCalls)
+	}
+	if large.PromptCacheReadTokens != largeCalls || large.PromptCacheWriteTokens != 2*largeCalls ||
+		large.CostPlatformNanos != 5*largeCalls {
+		t.Fatalf("large cache/cost = %d/%d/%d, want %d/%d/%d",
+			large.PromptCacheReadTokens, large.PromptCacheWriteTokens, large.CostPlatformNanos,
+			largeCalls, 2*largeCalls, 5*largeCalls)
+	}
+	if !large.StartedAt.Equal(base) {
+		t.Fatalf("large started_at = %s, want %s", large.StartedAt, base)
+	}
+	if want := base.Add(time.Duration(largeCalls-1)*time.Millisecond + 10*time.Millisecond); !large.EndedAt.Equal(want) {
+		t.Fatalf("large ended_at = %s, want %s", large.EndedAt, want)
+	}
+	assertSessionAgentsAndModels(t, large,
+		[]string{"dsh"},
+		[]model.UsageSessionModel{{Provider: "openai", Model: "gpt-4o"}})
+
+	// 返回的会话摘要只有聚合字段，不内联轮次或调用明细（流式聚合，不把整页调用带出）。
+	raw, err := json.Marshal(sessions)
+	if err != nil {
+		t.Fatalf("marshal sessions: %v", err)
+	}
+	var summaries []map[string]any
+	if err := json.Unmarshal(raw, &summaries); err != nil {
+		t.Fatalf("unmarshal sessions: %v", err)
+	}
+	if len(summaries) != len(sessions) {
+		t.Fatalf("summaries = %d, want %d", len(summaries), len(sessions))
+	}
+	for i, summary := range summaries {
+		for key := range summary {
+			if strings.EqualFold(key, "turns") || strings.EqualFold(key, "calls") {
+				t.Fatalf("summary[%d] inlines %q detail: %v", i, key, summary)
+			}
+		}
+	}
+}
+
+// 分组变更的已知限制：会话级归属固定取最早一条 api_key_id <> 0 的调用（跳过内部调用），
+// 后续调用改分组不改变会话归属；轮次归属按轮内最早非零调用独立判定，故两者口径可能不同。
+func TestListUsageSessions_GroupChangeKnownLimitation(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	base := time.Now().UTC().Truncate(time.Second)
+
+	// 同会话 gc：最早一条是 api_key_id=0 / group_id=0 的内部调用（归属判定跳过它）；
+	// base+1s 的非内部调用 group_id=7 是会话归属调用；base+2s 的另一轮调用改到 group_id=8。
+	internal := &model.LLMUsageLog{
+		TurnKey: "gc-t1", SessionKey: "gc", SessionID: "sess-gc",
+		ProviderModelID: 61, Provider: "openai", Model: "gpt-4o", Agent: "dsh",
+		StatusCode: 500, CreatedAt: base,
+	}
+	internal.SetCountTowardQuota(false)
+	insertUsageSessionCall(t, store, internal)
+	insertUsageSessionCall(t, store, &model.LLMUsageLog{
+		TurnKey: "gc-t1", SessionKey: "gc", SessionID: "sess-gc",
+		APIKeyID: 11, UserID: 1, GroupID: 7, ProviderModelID: 61,
+		Provider: "openai", Model: "gpt-4o", Agent: "dsh", StatusCode: 200,
+		CreatedAt: base.Add(time.Second),
+	})
+	insertUsageSessionCall(t, store, &model.LLMUsageLog{
+		TurnKey: "gc-t2", SessionKey: "gc", SessionID: "sess-gc",
+		APIKeyID: 11, UserID: 1, GroupID: 8, ProviderModelID: 61,
+		Provider: "openai", Model: "gpt-4o", Agent: "dsh", StatusCode: 200,
+		CreatedAt: base.Add(2 * time.Second),
+	})
+
+	// 会话归属是 group_id=7 的调用：GroupID=7 命中会话并返回全部匹配调用
+	// （含归属字段为 0 的内部调用与后来改到 group_id=8 的调用）。
+	sessions, total, err := store.ListUsageSessions(ctx, model.UsageFilter{GroupID: 7}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageSessions GroupID=7: %v", err)
+	}
+	if total != 1 || len(sessions) != 1 {
+		t.Fatalf("GroupID=7 total/len = %d/%d, want 1/1", total, len(sessions))
+	}
+	got := sessions[0]
+	if got.Key != "gc" || got.APIKeyID != 11 || got.UserID != 1 || got.GroupID != 7 {
+		t.Fatalf("GroupID=7 session/owner = %q %d/%d/%d, want gc 11/1/7",
+			got.Key, got.APIKeyID, got.UserID, got.GroupID)
+	}
+	if got.CallCount != 3 || got.TurnCount != 2 || got.SuccessCount != 2 || got.FailureCount != 1 {
+		t.Fatalf("GroupID=7 counts = calls %d/turns %d/success %d/fail %d, want 3/2/2/1",
+			got.CallCount, got.TurnCount, got.SuccessCount, got.FailureCount)
+	}
+
+	// 会话归属仍是 group_id=7，故 GroupID=8 不命中该会话（已知限制：不以会话内后续调用改判归属）。
+	sessions, total, err = store.ListUsageSessions(ctx, model.UsageFilter{GroupID: 8}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageSessions GroupID=8: %v", err)
+	}
+	if total != 0 || len(sessions) != 0 {
+		t.Fatalf("GroupID=8 total/len = %d/%d, want 0/0", total, len(sessions))
+	}
+
+	// 轮次归属独立：gc-t2 的轮内归属调用是 group_id=8 的调用，故轮次查询 GroupID=8 命中 gc-t2，
+	// 与会话级 GroupID=8 不命中形成已文档化的会话/轮次口径差异。
+	turns, totalTurns, err := store.ListUsageTurns(ctx, model.UsageFilter{GroupID: 8}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageTurns GroupID=8: %v", err)
+	}
+	if totalTurns != 1 || len(turns) != 1 {
+		t.Fatalf("turns GroupID=8 total/len = %d/%d, want 1/1", totalTurns, len(turns))
+	}
+	if turns[0].Key != "gc-t2" || turns[0].CallCount != 1 || turns[0].GroupID != 8 {
+		t.Fatalf("turns GroupID=8 = key %q calls %d group %d, want gc-t2 1 8",
+			turns[0].Key, turns[0].CallCount, turns[0].GroupID)
 	}
 }
