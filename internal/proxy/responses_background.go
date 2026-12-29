@@ -95,6 +95,8 @@ type responsesBackgroundRequest struct {
 	endpoint string
 	// agent 是请求 User-Agent 解析出的客户端 Agent；与 endpoint 同理，需跨 ctx 携带记账。
 	agent string
+	// workdir 是请求期解析出的会话工作目录；与 agent 同理，需跨 ctx 携带记账。
+	workdir string
 	// rawUserAgent 是请求的原始 User-Agent；与 agent 同理，需跨 ctx 携带到异步记账侧。
 	rawUserAgent string
 	// turnKey / turnSource / turnID 是提交时的轮次归属；后台 ctx 脱离请求链后仍需携带记账。
@@ -233,6 +235,9 @@ func (h *Handler) runResponseBackground(bg *responsesBackgroundRequest) {
 	}
 	if bg.agent != "" {
 		ctx = withAgent(ctx, bg.agent)
+	}
+	if bg.workdir != "" {
+		ctx = withWorkdir(ctx, bg.workdir)
 	}
 	if bg.rawUserAgent != "" {
 		ctx = withRawUserAgent(ctx, bg.rawUserAgent)

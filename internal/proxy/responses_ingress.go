@@ -145,6 +145,9 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
 	// Agent 识别基于改写前的原始请求体，早于 Agent 上下文改写与历史合并。
 	r = r.WithContext(withAgent(r.Context(), h.identifyPromptAgent(r, reqBody, string(agentcontext.RouteResponses))))
+	// 工作目录抽取与会话级解析：在 Agent 识别之后、Agent 上下文改写与历史合并之前，
+	// 基于原始请求体；失败只告警放行。
+	r = r.WithContext(withWorkdir(r.Context(), h.resolveWorkdir(r.Context(), string(agentcontext.RouteResponses), reqBody)))
 
 	// Agent 上下文提示词改写：必须在历史合并（prepareResponsesState）之前，
 	// 后缀只作用于本轮请求的 input 用户消息，不会命中和重复注入历史用户消息；
@@ -594,6 +597,7 @@ func (h *Handler) startResponsesBackground(
 		quotaState:     quotaStateFromContext(r.Context()),
 		endpoint:       endpointFromContext(r.Context()),
 		agent:          agentFromContext(r.Context()),
+		workdir:        workdirFromContext(r.Context()),
 		rawUserAgent:   rawUserAgentFromContext(r.Context()),
 		turnKey:        ti.Key,
 		turnSource:     ti.Source,

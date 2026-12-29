@@ -148,6 +148,10 @@ type Handler struct {
 	// 装配阶段由 SetAgentUAEngine 设置，运行期只读（引擎自身并发安全），故不需要加锁。
 	agentUA *agentua.Engine
 
+	// workdirCache 是会话级工作目录的进程内有界缓存（自带锁，正缓存 5 分钟、负缓存 30 秒）；
+	// 在 NewHandler 初始化，运行期可并发读写。
+	workdirCache *sessionWorkdirCache
+
 	// rateLimiter 是限流引擎；nil 表示本次部署未启用限流，入口的准入与预留步骤全部跳过。
 	// 装配阶段由 SetRateLimiter 设置，运行期只读（引擎自身并发安全），故不需要加锁。
 	rateLimiter ratelimit.Limiter
@@ -324,6 +328,7 @@ func NewHandler(store *model.Store, usage UsageRecorder, quotaExceededStatus int
 		quotaExceededStatus:       quotaExceededStatus,
 		allowResponseStorage:      true,
 		responseBackgroundTimeout: responseBackgroundDefaultTimeout,
+		workdirCache:              newSessionWorkdirCache(),
 	}
 }
 
@@ -404,6 +409,9 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
 	// Agent 识别基于改写前的原始请求体，早于 Agent 上下文改写与记忆注入。
 	r = r.WithContext(withAgent(r.Context(), h.identifyPromptAgent(r, reqBody, string(agentcontext.RouteChat))))
+	// 工作目录抽取与会话级解析：在 Agent 识别之后、Agent 上下文改写与记忆注入之前，
+	// 基于原始请求体；失败只告警放行。
+	r = r.WithContext(withWorkdir(r.Context(), h.resolveWorkdir(r.Context(), string(agentcontext.RouteChat), reqBody)))
 	// Agent 上下文改写：一期提示词注入与二期禁用裁剪都在模型解析、配额与护栏 pre_call
 	// 之前完成，保证转发内容与护栏检查看到的是同一份已处理 body；空请求保护只看裁剪结果。
 	agent := agentFromContext(r.Context())
@@ -1519,6 +1527,7 @@ func (h *Handler) logUsageWithGate(
 		Provider:         resolved.Provider,
 		Endpoint:         endpointFromContext(ctx),
 		Agent:            agentFromContext(ctx),
+		WorkDir:          workdirFromContext(ctx),
 		RawUserAgent:     rawUserAgentFromContext(ctx),
 		StatusCode:       statusCode,
 		Latency:          int(time.Since(start).Milliseconds()),

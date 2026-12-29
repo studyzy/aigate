@@ -321,6 +321,9 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
 	// Agent 识别基于改写前的原始请求体，早于 Agent 上下文改写与记忆注入。
 	r = r.WithContext(withAgent(r.Context(), h.identifyPromptAgent(r, reqBody, string(agentcontext.RouteAnthropic))))
+	// 工作目录抽取与会话级解析：在 Agent 识别之后、Agent 上下文改写与记忆注入之前，
+	// 基于原始请求体；失败只告警放行。
+	r = r.WithContext(withWorkdir(r.Context(), h.resolveWorkdir(r.Context(), string(agentcontext.RouteAnthropic), reqBody)))
 
 	// Agent 上下文改写：一期提示词注入与二期禁用裁剪必须在转换、模型解析与护栏 pre_call
 	// 之前完成；空请求保护只看裁剪结果。改写后重新序列化 rawBody，让直通上游、转换结果
