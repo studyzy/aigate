@@ -97,7 +97,9 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 例如 `sql/20261226-quota-accounting.sql` 增加 `llm_usage_logs.usage_id` 与四张配额/outbox 表，
 `sql/20261227-finops.sql` 增加 FinOps 设置列与表，`sql/20261228-memory-bindings.sql` 创建
 `memory_bindings` 表。用更新后的 `sql/init.sql` 全新安装的实例已包含这些结构，不得再执行这些脚本；
-`sql/20261228-mcp-openapi.sql` 为 `mcp_servers` 增加 `spec_path` / `base_url` / `source` 三列。
+`sql/20261228-mcp-openapi.sql` 为 `mcp_servers` 增加 `spec_path` / `base_url` / `source` 三列；
+`sql/20261229-usage-sessions.sql` 为 `llm_usage_logs` 增加 `session_key` / `session_id` 两列与
+`idx_llm_usage_logs_session_key` 索引，供用量页会话特性使用。
 
 ## 配置项
 
@@ -668,7 +670,8 @@ DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 
 
 管理助手（API `/admin/assistant/*`、页面 `/ui/assistant`、CLI `aigatectl assistant ...`）默认
 **关闭**（`enabled=false`）。它不引入任何新的必填 flag 或环境变量：沿用现有主密钥保护新增的两列
-密文；管理员在助手配置页选择启用中的 `chat` 服务模型（可选 `openai-completions` 审查模型）后开启。
+密文；管理员在助手配置页选择启用中的 `chat` 服务模型（审查模型可选协议兼容的 `chat` 服务模型，或
+`mode=decisions` 且单一决策协议的决策服务模型）后开启。
 首次启用时在同一事务内为当前操作管理员创建名为 `管理助手（自动创建）` 的内部专用 API Key，其
 明文只以加密形式保存在 `assistant_config.internal_key_enc`，接口只暴露前缀/状态。发起的模型调用
 用量记在该密钥与属主名下，属主配额耗尽或其被停用会导致助手不可用；在普通密钥页轮换、删除或停用
@@ -929,7 +932,9 @@ schema 迁移仍以 `CHANGELOG.md` 的 0.4.0 Breaking 段与下方「仅 MySQL�
    `sql/20261227-finops.sql`，以及 `CHANGELOG.md` 0.4.0 说明与下方「仅 MySQL」各节要求的
    其它脚本——并按更新后的 `sql/init.sql` 重建以处理 `protocol_type` 的 JSON 数组化变更。
    SQLite 在启动时由 AutoMigrate 补齐。（管理助手是 Unreleased 特性，不属于 0.4.0；启用它的存量
-   MySQL 实例还需要执行 `sql/20261228-admin-assistant.sql`，见「管理助手」。）
+   MySQL 实例还需要执行 `sql/20261228-admin-assistant.sql`，见「管理助手」。）若同时升级到包含 Agent 识别重设计
+   的后续构建，存量 MySQL 实例还须先执行 `sql/20261229-agent-identification.sql`（见「Agent 识别规则与图标
+   schema 升级（仅 MySQL）」）。
 3. 所有副本用 0.3.0 当时的同一把主密钥启动 0.4.0，若它当时未配主密钥则现在配置一把（这一步
    不需要旧密钥）。
 4. 确认启动自检报告显示加密已启用、`key_id` 符合预期，且告警符合你的意图；随后验证请求正常。
@@ -1233,6 +1238,27 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 补齐表与列；用更新后的 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本。通过管理后台
 配置的 SMTP 设置无需重启即生效（见「邮件通知（SMTP）」）。
 
+### Agent 识别规则与图标 schema 升级（仅 MySQL）
+
+Agent 识别规则升级支持自定义请求头与系统提示词正则规则，并新增自定义 Agent 图标配置：`settings` 新增
+`agent_identify_rules` 列（`TEXT NOT NULL DEFAULT ('')`，位于 `agent_ua_rules` 之后），并新增
+`agent_profiles` 表（`name` 主键、`icon`、`updated_at`）。**先执行 SQL 脚本再升级二进制——MySQL
+启动新版本二进制前请先执行 `sql/20261229-agent-identification.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules 列 + agent_profiles 表
+```
+
+脚本的 `CREATE TABLE IF NOT EXISTS` 可安全重复执行，但 `ALTER TABLE ... ADD COLUMN` 不可重复
+执行（第二次会以 `Duplicate column name` 失败，这是刻意的）。SQLite 由 AutoMigrate 在启动时
+补齐列与表；用更新后的 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本。旧二进制忽略新列
+与新表（滚动升级与回滚时结构可保留），但升级窗口内仍须遵循先执行 SQL 脚本再升级二进制的顺序。
+
+新二进制启动时若 `agent_identify_rules` 仍为空串，识别引擎会在启动阶段执行一次性 CAS 种子/迁移写入：
+旧 `agent_ua_rules` 列也为空串时写入 11 条默认识别规则（含 OpenClaw/Hermes 预置系统提示词规则）；旧列
+非空时解析旧规则并在默认 User-Agent 兜底规则前插入尚未存在的内置提示词规则（旧列为 `[]` 时仅插入这两条
+提示词规则，不恢复 UA 规则）。管理员显式写入新列的 `[]` 重启不会被覆盖。
+
 ### 其它 0.4.0 schema 升级脚本（仅 MySQL）
 
 以下其余 0.4.0 schema 变更同样需要在 schema 早于它们的 MySQL 实例上执行对应脚本（详见
@@ -1243,7 +1269,10 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 含 `ALTER TABLE` 的脚本仅用于升级，第二次执行会以 `Duplicate column name` / `Duplicate key name`
 失败，这是刻意的。（管理助手是 Unreleased 特性，不属于 0.4.0；其
 `sql/20261228-admin-assistant.sql` 使用不带 `IF NOT EXISTS` 的 `CREATE TABLE`，同样仅用于升级、
-只能执行一次，是启用助手的存量 MySQL 实例所需脚本，见「管理助手」。）
+只能执行一次，是启用助手的存量 MySQL 实例所需脚本，见「管理助手」。用量页会话同样是 Unreleased
+特性，不属于 0.4.0；其 `sql/20261229-usage-sessions.sql` 仅用于升级，见下方列表与说明。）
+下方列表末尾两行按日期顺序附上 Unreleased 的 `sql/20261229-agent-identification.sql` 与
+`sql/20261229-usage-sessions.sql`（分别见对应专节说明），均须在启动新二进制前执行。
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # 用户/分组/全站限制 + quota_soft_alerts
@@ -1258,4 +1287,14 @@ mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + 配�
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps 设置列 + 告警覆盖/状态表
 mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings 表
 mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers 的 spec_path/base_url/source 三列（仅 MySQL）
+mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules 列 + agent_profiles 表（Unreleased，含 ALTER TABLE 不可重复执行）
+mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs 的 session_key/session_id 两列 + session_key 索引
 ```
+
+**用量页会话（`sql/20261229-usage-sessions.sql`，Unreleased）。** 请在启动新二进制前执行本脚本。
+旧二进制会忽略新增列并继续把两列写成空默认值，因此脚本可在升级前先执行。两列在一条
+`ALTER TABLE` 中添加且**不带** `AFTER` 位置子句，MySQL 8 可用 INSTANT DDL 完成加列；随后的
+`ADD KEY idx_llm_usage_logs_session_key` 要为高流量 `llm_usage_logs` 表建索引，需要维护窗口。
+脚本仅用于升级且不可重复执行（第二次执行会以 `Duplicate column name` / `Duplicate key name`
+失败，这是刻意的）；用更新后的 `sql/init.sql` 全新安装的实例已包含两列与索引，不得执行该脚本，
+SQLite 由 AutoMigrate 在启动时补齐。历史行不回填：会话字段为空，不出现在会话 Tab。

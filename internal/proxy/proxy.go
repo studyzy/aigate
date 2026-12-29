@@ -382,6 +382,8 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	// 轮次判定：基于刚解析的原始请求体，早于 Agent 改写与转发 body 重写；resolve 阶段
 	// 不再覆盖，避免轮次键哈希到网关注入或改写后的内容。
 	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
+	// Agent 识别基于改写前的原始请求体，早于 Agent 上下文改写与记忆注入。
+	r = r.WithContext(withAgent(r.Context(), h.identifyPromptAgent(r, reqBody, string(agentcontext.RouteChat))))
 	// Agent 上下文改写：一期提示词注入与二期禁用裁剪都在模型解析、配额与护栏 pre_call
 	// 之前完成，保证转发内容与护栏检查看到的是同一份已处理 body；空请求保护只看裁剪结果。
 	agent := agentFromContext(r.Context())
@@ -1478,6 +1480,7 @@ func (h *Handler) logUsageWithGate(
 	}
 	ti := turnInfoFromContext(ctx)
 	entry.TurnKey, entry.TurnSource, entry.TurnID = ti.Key, ti.Source, ti.TurnID
+	entry.SessionKey, entry.SessionID = ti.SessionKey, ti.SessionID
 	entry.RequestID = requestlog.RequestIDFromContext(ctx)
 	if usage != nil {
 		entry.PromptTokens = usage.PromptTokens

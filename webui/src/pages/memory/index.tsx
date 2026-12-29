@@ -14,10 +14,12 @@ import type { ApiKey } from "@/api/types";
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
 import { QueryError } from "@/components/ui/QueryError";
 import { Table, type Column } from "@/components/ui/Table";
-import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, Button, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { formatDateTime } from "@/lib/format";
+
+import { MemorySetupGuide } from "./setupGuide";
 
 interface Form {
   api_key_id: number;
@@ -48,6 +50,7 @@ export function MemoryPage() {
 
   const list = useMemoryBindings();
   const keys = useMemoryKeys();
+  const items = list.data?.items ?? [];
 
   const remove = useApiMutation([memoryKeys.all], (id: number) => memoryApi.remove(id), {
     onSuccess: () => setDeleting(null),
@@ -112,13 +115,10 @@ export function MemoryPage() {
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : items.length === 0 ? (
+        <MemorySetupGuide />
       ) : (
-        <Table
-          columns={columns}
-          rows={list.data?.items ?? []}
-          rowKey={(b) => b.id}
-          empty={<EmptyState title={t("memory.emptyTitle")} description={t("memory.emptyHint")} />}
-        />
+        <Table columns={columns} rows={items} rowKey={(b) => b.id} />
       )}
 
       {creating || editing ? (

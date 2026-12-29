@@ -34,6 +34,12 @@ test("create, edit and delete a memory binding from the menu", async ({ page, re
   await login(page);
   await page.getByRole("link", { name: "Memory library" }).click();
   await expect(page.getByRole("heading", { name: "Memory library" })).toBeVisible();
+  await expect(page.getByTestId("memory-setup-guide")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open the TencentDB-Agent-Memory repository" })).toHaveAttribute(
+    "href",
+    "https://github.com/TencentCloud/TencentDB-Agent-Memory",
+  );
+  await expect(page.getByRole("heading", { name: "Create the first binding" })).toBeVisible();
 
   const row = () => page.getByRole("row").filter({ hasText: "key-" + suffix });
 
@@ -64,6 +70,7 @@ test("create, edit and delete a memory binding from the menu", async ({ page, re
       enabled: true,
     });
   await expect(row()).toBeVisible();
+  await expect(page.getByTestId("memory-setup-guide")).toHaveCount(0);
 
   // 编辑：填写 Task ID 并停用。
   await row().getByRole("button", { name: "Edit", exact: true }).click();

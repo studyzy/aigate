@@ -222,7 +222,7 @@ func selfNotificationsLeaves() map[string]selfLeaf {
 	}
 }
 
-// selfCommands 返回 self 资源的 10 条命令：me / quota / models / password / projects 为叶子命令，
+// selfCommands 返回 self 资源的 11 条命令：me / quota / models / agent-icons / password / projects 为叶子命令，
 // usage / keys / token / quota-requests / notifications 为子组命令（Run 内部再取一级动作）。全部走 client.PlaneUser；
 // usage / keys / token / quota-requests / notifications 的 Usage 逐行列出子动作，供递归帮助层级 2 展示。
 func selfCommands() map[string]Command {
@@ -255,6 +255,16 @@ func selfCommands() map[string]Command {
 					Method: http.MethodGet,
 					Path:   "/api/user/models",
 				}, "project-id")
+			},
+		},
+		"agent-icons": {
+			Usage: "self agent-icons",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneUser,
+					Method: http.MethodGet,
+					Path:   "/api/user/agent-icons",
+				})
 			},
 		},
 		"projects": {

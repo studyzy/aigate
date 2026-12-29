@@ -14,8 +14,10 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"aigate/internal/httpx"
@@ -62,6 +64,25 @@ type usageTurnsResponse struct {
 	Currency string         `json:"currency"`
 }
 
+// parseSessionKeyQuery 解析 session_key 查询参数：trim 后为空表示不过滤，
+// 非空必须是 64 位小写十六进制，否则返回 invalid session_key。
+func parseSessionKeyQuery(r *http.Request) (string, error) {
+	s := strings.TrimSpace(r.URL.Query().Get("session_key"))
+	if s == "" {
+		return "", nil
+	}
+	if len(s) != 64 {
+		return "", errors.New("invalid session_key")
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return "", errors.New("invalid session_key")
+		}
+	}
+	return s, nil
+}
+
 // handleUsageTurns 实现 `GET /admin/usage/turns`：按轮聚合分页查询用量。
 // 筛选口径与 `/admin/usage/logs` 同源；key/user/group 命中轮次后返回该轮全部调用，
 // 模型与日期作用在调用上。历史空 turn_key 行按单条轮（r:<行 id>）回退。
@@ -72,6 +93,12 @@ func handleUsageTurns(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		sessionKey, err := parseSessionKeyQuery(r)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		f.SessionKey = sessionKey
 		page, pageSize, err := queryparams.ParsePagination(r)
 		if err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())

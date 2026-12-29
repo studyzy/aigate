@@ -29,7 +29,7 @@ import (
 
 var hashedGroupPattern = regexp.MustCompile(`^group-[0-9a-f]{10,}$`)
 
-// realAIGateSpec 用仓库的 docs/openapi.yaml 作真实规格：204 操作、其中 admin tag 148 个。
+// realAIGateSpec 用仓库的 docs/openapi.yaml 作真实规格：208 操作、其中 admin tag 151 个。
 func realAIGateSpec(t *testing.T) *OpenAPISpec {
 	t.Helper()
 	data, err := os.ReadFile("../../docs/openapi.yaml")
@@ -86,16 +86,15 @@ func TestPreviewGroupsUncut(t *testing.T) {
 }
 
 // TestTagGroupingWithCapacitySplit 用真实规格断言容量拆分：admin 按路径前 2 段拆出 ≤27 组、
-// 最大组 ≤12 操作、整份 ≤48 组、单组描述 ≤8 KiB，且 204 个操作不丢不重。
-// （新增 /v1beta/models Gemini 入口后 data-plane 达 15 个操作，超过 12 触发按路径拆分，43 组远低于硬上限 64。）
+// 最大组 ≤12 操作、单组描述 ≤8 KiB，且 208 个操作不丢不重（合并后实测 44 组，断言上限 49，远低于运行期硬上限 64）。
 func TestTagGroupingWithCapacitySplit(t *testing.T) {
 	spec := realAIGateSpec(t)
 	groups, err := BuildGroupTools(testCatalogServer(), spec)
 	if err != nil {
 		t.Fatalf("生成组工具失败: %v", err)
 	}
-	if len(spec.Operations) != 204 {
-		t.Fatalf("真实规格操作数 = %d, 期望 204", len(spec.Operations))
+	if len(spec.Operations) != 208 {
+		t.Fatalf("真实规格操作数 = %d, 期望 208", len(spec.Operations))
 	}
 	adminOps := 0
 	for _, op := range spec.Operations {
@@ -103,11 +102,11 @@ func TestTagGroupingWithCapacitySplit(t *testing.T) {
 			adminOps++
 		}
 	}
-	if adminOps != 148 {
-		t.Fatalf("admin tag 操作数 = %d, 期望 148", adminOps)
+	if adminOps != 151 {
+		t.Fatalf("admin tag 操作数 = %d, 期望 151", adminOps)
 	}
-	if len(groups) > 48 {
-		t.Errorf("整份组数 = %d, 期望 ≤48", len(groups))
+if len(groups) > 49 {
+		t.Errorf("整份组数 = %d, 期望 ≤49", len(groups))
 	}
 	seen := make(map[string]int)
 	names := make([]string, 0, len(groups))

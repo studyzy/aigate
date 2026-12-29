@@ -36,6 +36,7 @@ import (
 	"aigate/internal/model"
 	"aigate/internal/openapispec"
 	"aigate/internal/protocol"
+	"aigate/internal/provider"
 )
 
 // ---------------------------------------------------------------------------
@@ -130,6 +131,9 @@ type assistantAdminFixture struct {
 	groupAdminToken string
 	serviceID       uint
 	embeddingID     uint
+	decisionID      uint
+	mixedID         uint
+	mixedDecisionID uint
 }
 
 // assistantAdminTestCatalog 构造最小测试目录：含读/写/含密码字段操作。
@@ -180,6 +184,19 @@ func seedAssistantAdmin(t *testing.T, store *model.Store, name string, groupID u
 		t.Fatalf("create admin %s: %v", name, err)
 	}
 	return user.ID, plain
+}
+
+// assistantAdminDecisionModels 经管理面现有建模型/建边夹具补建决策服务模型，
+// 以及 chat+决策、两种决策协议两类混合协议服务模型，依次返回其下游模型 ID。
+func assistantAdminDecisionModels(t *testing.T, srv *httptest.Server, token string) (uint, uint, uint) {
+	t.Helper()
+	chatUp := createModel(t, srv, token, "assistant-chat-decision-up", protocol.TypeOpenAICompletions)
+	decisionsUp := createModel(t, srv, token, "assistant-decisions-up", protocol.TypeOpenAIDecisions)
+	systemOneUp := createModel(t, srv, token, "assistant-systemone-up", protocol.TypeSystemOne)
+	decision := createServiceModel(t, srv, token, "assistant-decisions", decisionsUp)
+	mixed := createServiceModel(t, srv, token, "assistant-mixed-chat-decision", chatUp, decisionsUp)
+	mixedDecisions := createServiceModel(t, srv, token, "assistant-mixed-decisions", decisionsUp, systemOneUp)
+	return decision.ID, mixed.ID, mixedDecisions.ID
 }
 
 // newAssistantAdminFixture 建一个装配了真实 assistant.Runtime 的管理面 HTTP 服务。
@@ -248,6 +265,7 @@ func newAssistantAdminFixture(t *testing.T) *assistantAdminFixture {
 	mux := http.NewServeMux()
 	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, admin.WithAssistant(rt.Service))
 	srv := httptest.NewServer(mux)
+	decisionID, mixedID, mixedDecisionID := assistantAdminDecisionModels(t, srv, adminToken)
 	t.Cleanup(func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -260,6 +278,7 @@ func newAssistantAdminFixture(t *testing.T) *assistantAdminFixture {
 		admin2ID: admin2ID, admin2Token: admin2Token,
 		userToken: userToken, groupAdminToken: groupAdminToken,
 		serviceID: service.ID, embeddingID: embedding.ID,
+		decisionID: decisionID, mixedID: mixedID, mixedDecisionID: mixedDecisionID,
 	}
 }
 
@@ -272,6 +291,36 @@ func (f *assistantAdminFixture) enableConfig(t *testing.T) assistantConfigRespon
 	})
 	assertStatus(t, status, http.StatusOK, body)
 	return mustDecode[assistantConfigResponse](t, body)
+}
+
+// configGet 经 HTTP 读取助手配置视图。
+func (f *assistantAdminFixture) configGet(t *testing.T) assistantConfigResponse {
+	t.Helper()
+	status, body := doRequest(t, f.srv, http.MethodGet, "/admin/assistant/config", f.adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	return mustDecode[assistantConfigResponse](t, body)
+}
+
+// configPut 以给定审查模型保存启用配置，返回状态码与原始响应体。
+func (f *assistantAdminFixture) configPut(t *testing.T, reviewerID uint) (int, []byte) {
+	t.Helper()
+	return doRequest(t, f.srv, http.MethodPut, "/admin/assistant/config", f.adminToken, map[string]any{
+		"enabled": true, "service_model_id": f.serviceID, "reviewer_service_model_id": reviewerID,
+		"risk_threshold": 80, "approval_timeout_seconds": 600,
+	})
+}
+
+// keyBindings 经 HTTP 读取内部密钥绑定的服务模型 ID 集合。
+func (f *assistantAdminFixture) keyBindings(t *testing.T, keyID uint) map[uint]bool {
+	t.Helper()
+	status, body := doRequest(t, f.srv, http.MethodGet, "/admin/keys/"+itoa(keyID), f.adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	key := mustDecode[keyResp](t, body)
+	bindings := make(map[uint]bool, len(key.Bindings))
+	for _, row := range key.Bindings {
+		bindings[row.ServiceModelID] = true
+	}
+	return bindings
 }
 
 // createSession 经 HTTP 创建会话。
@@ -892,6 +941,116 @@ func TestAssistantConfigEnableAuditAndNoSecretLeak(t *testing.T) {
 	auditRows = loadAuditRows(t, f.store, model.AdminAuditLogFilter{ResourceType: model.AuditResourceAssistantConfig, Action: "update", Page: 1, PageSize: 50})
 	if len(auditRows) != 6 {
 		t.Errorf("config audit rows after disable = %d, want 6", len(auditRows))
+	}
+}
+
+// TestAssistantConfigDecisionReviewerAccepted 断言 mode=decisions 的服务模型可作为审查模型：
+// PUT 返回 200，GET 的审查模型有效/就绪字段正确，内部密钥绑定同时包含助手模型与决策模型。
+func TestAssistantConfigDecisionReviewerAccepted(t *testing.T) {
+	f := newAssistantAdminFixture(t)
+	status, body := f.configPut(t, f.decisionID)
+	assertStatus(t, status, http.StatusOK, body)
+	cfg := mustDecode[assistantConfigResponse](t, body)
+	if cfg.ReviewerServiceModelID != f.decisionID || cfg.ReviewerServiceModelName != "assistant-decisions" ||
+		!cfg.ReviewerServiceModelValid || !cfg.Ready || cfg.Version != 1 {
+		t.Fatalf("decision reviewer config = %+v", cfg)
+	}
+	got := f.configGet(t)
+	if !got.Ready || got.ReadyReason != "" || !got.ReviewerServiceModelValid ||
+		got.ReviewerServiceModelID != f.decisionID || got.ReviewerServiceModelName != "assistant-decisions" ||
+		got.ReviewerServiceModelProblem != "" {
+		t.Fatalf("GET config = %+v", got)
+	}
+
+	// 决策模型不属于 chat 审查兼容白名单，reviewer_compatible 语义不变。
+	status, body = doRequest(t, f.srv, http.MethodGet, "/admin/service-models", f.adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	found := false
+	for _, row := range mustDecode[serviceModelListResp](t, body).ServiceModels {
+		if row.ID != f.decisionID {
+			continue
+		}
+		found = true
+		if row.Mode != provider.ModeDecisions || row.ReviewerCompatible {
+			t.Errorf("decision service model list view = %+v, want mode=decisions and reviewer_compatible=false", row)
+		}
+	}
+	if !found {
+		t.Fatalf("decision service model %d missing from list", f.decisionID)
+	}
+
+	bindings := f.keyBindings(t, cfg.InternalKey.ID)
+	if !bindings[f.serviceID] || !bindings[f.decisionID] || len(bindings) != 2 {
+		t.Fatalf("internal key bindings = %v, want {%d, %d}", bindings, f.serviceID, f.decisionID)
+	}
+}
+
+// TestAssistantConfigMixedProtocolReviewerRejected 断言混合协议审查模型被 400 拒绝且错误体为英文，
+// 失败保存不写入配置。
+func TestAssistantConfigMixedProtocolReviewerRejected(t *testing.T) {
+	f := newAssistantAdminFixture(t)
+	f.enableConfig(t)
+	before := f.configGet(t)
+	cases := []struct {
+		name string
+		id   uint
+	}{
+		{name: "chat and decision protocols", id: f.mixedID},
+		{name: "two decision protocols", id: f.mixedDecisionID},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := f.configPut(t, tc.id)
+			assertStatus(t, status, http.StatusBadRequest, body)
+			want := "invalid assistant configuration: reviewer service model must use exactly one decision protocol (mixed protocols are not supported)"
+			if msg := assistantErrorMessage(t, body); msg != want {
+				t.Errorf("error message = %q, want English reason %q", msg, want)
+			}
+			after := f.configGet(t)
+			if after.Version != before.Version || after.ReviewerServiceModelID != before.ReviewerServiceModelID ||
+				after.ReviewerServiceModelName != before.ReviewerServiceModelName || !after.Ready {
+				t.Fatalf("config changed after rejected PUT: %+v -> %+v", before, after)
+			}
+		})
+	}
+}
+
+// TestAssistantConfigDecisionReviewerKeyBinding 覆盖决策审查模型绑定缺失后的未就绪判定
+// 与重新保存配置后的绑定修复。
+func TestAssistantConfigDecisionReviewerKeyBinding(t *testing.T) {
+	f := newAssistantAdminFixture(t)
+	status, body := f.configPut(t, f.decisionID)
+	assertStatus(t, status, http.StatusOK, body)
+	cfg := mustDecode[assistantConfigResponse](t, body)
+	if !cfg.Ready || cfg.InternalKey.ID == 0 {
+		t.Fatalf("initial decision reviewer config = %+v", cfg)
+	}
+
+	// 只移除决策审查模型绑定，保留助手模型绑定。
+	if err := f.store.ReplaceKeyServiceModels(context.Background(), cfg.InternalKey.ID, []uint{f.serviceID}); err != nil {
+		t.Fatalf("ReplaceKeyServiceModels: %v", err)
+	}
+	missing := f.configGet(t)
+	if missing.Ready || !strings.Contains(missing.ReadyReason, "binding") {
+		t.Fatalf("config after binding removal = %+v, want ready=false with binding reason", missing)
+	}
+	if bindings := f.keyBindings(t, cfg.InternalKey.ID); bindings[f.decisionID] {
+		t.Errorf("decision reviewer binding still present: %v", bindings)
+	}
+
+	// 重新保存配置补回绑定并恢复就绪。
+	status, body = f.configPut(t, f.decisionID)
+	assertStatus(t, status, http.StatusOK, body)
+	restored := mustDecode[assistantConfigResponse](t, body)
+	if !restored.Ready || restored.ReadyReason != "" || !restored.ReviewerServiceModelValid {
+		t.Fatalf("restored config = %+v", restored)
+	}
+	bindings := f.keyBindings(t, restored.InternalKey.ID)
+	if !bindings[f.serviceID] || !bindings[f.decisionID] {
+		t.Errorf("internal key bindings after resave = %v, want {%d, %d}", bindings, f.serviceID, f.decisionID)
+	}
+	if got := f.configGet(t); !got.Ready || got.ReadyReason != "" {
+		t.Errorf("GET config after resave = %+v, want ready=true", got)
 	}
 }
 

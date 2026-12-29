@@ -216,22 +216,21 @@ func (s *Store) ListUsageTurns(ctx context.Context, f UsageFilter, page, pageSiz
 }
 
 // aggregateUsageTurn 汇总一轮调用：2xx 计成功；tokens/cost 求和；
-// started=min(created_at-latency)、ended=max(created_at)、duration>=0；
+// started=min(created_at)、ended=max(created_at+latency)、duration>=0；
 // 轮级归属取最早一条 api_key_id!=0 的调用，全 0 时回到最早调用。
 func aggregateUsageTurn(key string, calls []LLMUsageLog) UsageTurnRow {
 	row := UsageTurnRow{
 		Key:       key,
 		CallCount: len(calls),
 	}
-	row.StartedAt = calls[0].CreatedAt.Add(-time.Duration(calls[0].Latency) * time.Millisecond)
-	row.EndedAt = calls[0].CreatedAt
+	row.StartedAt = calls[0].CreatedAt
+	row.EndedAt = calls[0].CreatedAt.Add(time.Duration(calls[0].Latency) * time.Millisecond)
 	for _, c := range calls {
-		started := c.CreatedAt.Add(-time.Duration(c.Latency) * time.Millisecond)
-		if started.Before(row.StartedAt) {
-			row.StartedAt = started
+		if c.CreatedAt.Before(row.StartedAt) {
+			row.StartedAt = c.CreatedAt
 		}
-		if c.CreatedAt.After(row.EndedAt) {
-			row.EndedAt = c.CreatedAt
+		if ended := c.CreatedAt.Add(time.Duration(c.Latency) * time.Millisecond); ended.After(row.EndedAt) {
+			row.EndedAt = ended
 		}
 		if c.StatusCode >= 200 && c.StatusCode < 300 {
 			row.SuccessCount++

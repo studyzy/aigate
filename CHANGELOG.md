@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Gemini native downstream ingress.** Adds `POST /v1beta/models/{model}:generateContent`,
+  `POST /v1beta/models/{model}:streamGenerateContent` (`?alt=sse` returns SSE; omitting `alt=sse`
+  returns a JSON array stream), `GET /v1beta/models` and `GET /v1beta/models/{model}` for model
+  discovery (canonical names and aliases). Authentication accepts `x-goog-api-key` (preferred)
+  or `Authorization: Bearer` with `sk-ag-` keys (`?key=` is not accepted); all errors use the
+  Gemini envelope `{"error":{"code","message","status"}}` (`429` maps to `RESOURCE_EXHAUSTED`
+  with `Retry-After`). Candidates routed to `gemini-generate-content` upstreams pass through
+  natively (preserving `thoughtSignature`, `sessionId`, `parametersJsonSchema` and built-in tool
+  declarations); OpenAI / Anthropic / Responses upstreams bridge through OpenAI chat (built-in
+  Google tools and non-image file parts skipped, no `thoughtSignature` generated, streamed tool
+  arguments assembled before emitting a `functionCall`). Candidate selection across mixed-protocol
+  service models follows the service model's routing strategy (as on `/v1/messages`). Quota, key
+  rate limits, pre/post guardrails (`mask` and reversible `tokenize`), fallback/circuit breaking
+  and usage accounting are supported; request logging (`requestlog`) captures Gemini calls and
+  correlates `X-AIGate-Request-Id` with usage `request_id`. Log callbacks (Langfuse / OTLP) and
+  `agentcontext` / Memory prompt injection are not wired on this ingress. Docs (`API*.md`,
+  `openapi.yaml`) updated; no schema change, no new flag and no `aigatectl` command.
+- **Decision models as the management assistant reviewer.** `PUT /admin/assistant/config` now also accepts an enabled `mode=decisions` service model with a single decision protocol (`openai-decisions` or `systemone`) for `reviewer_service_model_id`, in addition to `mode=chat` models using `openai-completions`; the WebUI settings drawer lists both kinds in separate groups. In `auto_review` mode the decision model's predicate probability `p` maps to `risk_score = round(p*100)` (0–100) and the existing `risk_threshold` applies (a score ≥ threshold denies); any anomaly — missing or out-of-range probability, refusal, non-200 response, malformed body, transport error or timeout — fails closed and denies the approval. LLM reviewer behaviour, the three approval modes, the internal key, audit logging and the "heuristic, not a security guarantee" warnings are unchanged; no schema, CLI command, config flag or environment variable changes (docs: `docs/API*.md` §3.21, `docs/openapi.yaml`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`).
 - **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
   auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /
   `llm_judge`) now gets its own request-log row under the synthetic paths
@@ -17,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outer request, independent row ID). Routing internal usage rows now store that row ID in
   `request_id`, so their tokens and cost enrich the internal row exactly. Docs
   (`API*.md`, `guardrail.zh-CN.md`, `request-log*.md`, `openapi.yaml`) updated.
-- **Admin management assistant (admin-only, disabled by default).** Adds 11 admin-only endpoints under `/admin/assistant/*` (config read/save, own-session CRUD with pagination, message submit returning `202 {run_id, mode}`, SSE event stream with `after`/`Last-Event-ID` replay, cancel, and tool-approval decision), documented in `docs/API.md` / `docs/API.zh-CN.md` §3.21 and `docs/openapi.yaml`. Sessions run an in-process agent with three approval modes (`manual`, `auto_review`, `full_auto`), a generated tool catalog restricted to control-plane operations (excluding all `/admin/assistant/*` routes), structured approval cards, one-time `secret_once` delivery, `file_ready` download events and audit for config/session/approval changes (including non-secret internal-key rotation markers). Enabling the assistant creates a dedicated internal API Key under the acting administrator (plaintext stored only encrypted; usage charged to the owner's quota) and the feature stays off until an administrator enables it. Adds the WebUI page `/ui/assistant` (conversation, structured approval cards, mode warnings, settings/dedicated-key panel, downloads and one-time secrets), 11 `aigatectl assistant ...` commands plus the streaming client (`aigatectl assistant sessions stream`, arbitrary string session/approval IDs), and documentation updates (`docs/API*`, `docs/CLI*`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`, `docs/er-diagram.md`, `NOTICE`). No new required flag or environment variable beyond the existing master key.
+- **Admin management assistant (admin-only, disabled by default).** Adds 11 admin-only endpoints under `/admin/assistant/*` (config read/save, own-session CRUD with pagination, message submit returning `202 {run_id, mode}`, SSE event stream with `after`/`Last-Event-ID` replay, cancel, and tool-approval decision), documented in `docs/API.md` / `docs/API.zh-CN.md` §3.21 and `docs/openapi.yaml`. Sessions run an in-process agent with three approval modes (`manual`, `auto_review`, `full_auto`), a generated tool catalog restricted to control-plane operations (excluding all `/admin/assistant/*` routes), structured approval cards, one-time `secret_once` delivery, `file_ready` download events and audit for config/session/approval changes (including non-secret internal-key rotation markers). Enabling the assistant creates a dedicated internal API Key under the acting administrator (plaintext stored only encrypted; usage charged to the owner's quota) and the feature stays off until an administrator enables it. Adds the Admin Assistant WebUI (a bottom-right floating launcher that expands a conversation window with minimize and full-screen controls, plus the standalone `/ui/assistant` page; conversation, structured approval cards, mode warnings, settings/dedicated-key panel, downloads and one-time secrets), 11 `aigatectl assistant ...` commands plus the streaming client (`aigatectl assistant sessions stream`, arbitrary string session/approval IDs), and documentation updates (`docs/API*`, `docs/CLI*`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`, `docs/er-diagram.md`, `NOTICE`). No new required flag or environment variable beyond the existing master key.
 - **Key summary page.** Clicking a key name in the console key list opens the read-only
   summary at `/ui/keys/:keyId`: identity details and key-level rate limits, a two-layer quota
   view (key rules as the main layer, owner quota as a companion) and interval usage by
@@ -26,17 +44,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Department-scoped read-only views for group admins.** `GET /admin/settings` returns a three-field display projection (`default_token_quota_rules`, `quota_unit`, `platform_currency`) to `group_admin`; `GET /admin/usage/summary` and the read-only user-plane quota/usage views (`GET /api/user/quota`, `/api/user/usage/summary`, `dashboard`, `logs`, `by-model`) accept department-scoped reads.
 - **Memory identity bindings.** New `memory_bindings` table plus admin API `GET/POST /admin/memory/bindings`, `PUT/DELETE /admin/memory/bindings/{id}` map each `sk-ag-` API key to your agent-memory identity (`memory_user_id`/`team_id`/`agent_id`, optional `task_id`, `enabled` defaults to `true`). One active binding per API key (soft delete allows recreation), 409 on conflict, 400 for invalid identity fields; deleting an API key cascades the logical delete. `aigatectl memory-binding list|create|update|delete` wraps the four routes, and `docs/openapi.yaml`/`docs/API*.md`/`docs/CLI*.md` are updated.
 - **Native MemoryCore integration (`-memory=core`).** New flags/environment variables `-memory` / `AIGATE_MEMORY` (`none` default, off; or `core`), `-memory-config` / `AIGATE_MEMORY_CONFIG` and `-memory-config-file` / `AIGATE_MEMORY_CONFIG_FILE` configure TencentDB Agent Memory Core (pinned v2.0.4 v3 API); enabling it never modifies Core source. On `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses` the gateway concurrently reads `/v3/core/read`, `/v3/scenario/ls` and `/v3/skill/listing` and appends a `<aigate_memory_context>` block to the upstream system prompt (chat/Anthropic, preserving existing blocks and `cache_control`) or `instructions` (Responses). After a successful final answer it writes the user/assistant turn to `/v3/conversation/add` and `/v3/skill/conversation/add` (skill writes carry `space_id = service_id`), chunked to 8192 UTF-16 code units; streaming turns write back the full assistant text. Responses strip the injected block from their response/SSE events and persisted `instructions`; `background:true` Responses, tool-call intermediate states and failed/truncated turns are not written back. Core errors, timeouts and unavailable credentials fail open with warnings (no retries), so the data plane still succeeds. The Core token is referenced by `credential_id` (stored in `credentials`, resolved on every request so rotation/disable takes effect without restart) and is never placed in the memory config; `-memory` is independent of `-callback`, so memory write-back and log callbacks can run together. Session identity uses the shared header/request-body chain. `docs/deploy.md` / `docs/deploy.zh-CN.md` gain the MemoryCore chapter (Core `TDAI_*` settings, `TDAI_SKILL_ENABLED=true` / `skill.enabled: true`, `V3_STRICT_ISOLATION=1`, LLM config, acceptance checks, credential and `memory-binding` steps, `-allow-private-upstreams` note for private/loopback Core, and session rules); `test/e2e/memory_test.go` adds the end-to-end smoke covering injection, L0/skill write-back, tool-call exclusion, default `-memory=none` behaviour and Core-down fail-open.
+- **Usage sessions tab.** The usage page gains a 会话 / Sessions tab after 轮次, showing one row per
+  session (all calls under one session key, scoped per API key): most recent activity, session ID,
+  agents, turn count, call count, models, status, tokens and settlement cost. Expanding a row shows
+  its ownership block and lazily loads that session's turns with inner pagination; turns still expand
+  to calls. New admin endpoint `GET /admin/usage/sessions` returns paginated session summaries
+  (ownership filters are session-level, model/date filters are call-level), and
+  `GET /admin/usage/turns` gains an optional `session_key` filter (64 lowercase hex, `400 invalid
+  session_key`) used to expand a session with `start`/`end`/model filters only. `aigatectl usage
+  sessions` and `usage turns --session-key` wrap both, with OpenAPI, assistant catalog, API/CLI/WebUI
+  docs, deploy docs and ER diagram updated. The gateway stores the session key and sanitized raw
+  session ID on `llm_usage_logs`; session identity is resolved independently of turn classification,
+  and session and turn time ranges now use `started_at = min(created_at)` and
+  `ended_at = max(created_at + latency)`. Historical rows have no session fields and are not
+  backfilled, and requests without a session identifier never appear in the sessions tab.
 - **Memory library page.** The WebUI adds a Security → Memory library page at /ui/memory for
   creating, editing and deleting API-key-to-MemoryCore identity bindings; bindings apply only when
-  the gateway runs with -memory=core.
+  the gateway runs with -memory=core. With no bindings yet, the page shows a step-by-step setup
+  guide covering TencentDB-Agent-Memory installation, MemoryCore and AIGate configuration, identity
+  preparation and the binding form.
+- **Configurable Agent identification rules and built-in OpenClaw/Hermes presets.** `settings.agent_identify_rules` holds up to 100 ordered rules (each `pattern` a Go RE2 regex of at most 512 bytes) matching either HTTP `header` rules (defaulting to `User-Agent`, normalized to canonical MIME header case) or `system_prompt` rules. Fixed-name rules (`name`) forbid capture groups and require a canonical `name`; capture rules require exactly one capture group and canonicalize its text (ASCII lowercase, RFC 9110 product token characters, at most 64 bytes). Credential headers (`authorization`, `cookie`, `x-api-key`, etc., and `x-api-*` names containing `key`) are rejected. The 11-rule default seed adds preset `system_prompt` rules for OpenClaw (`^You are a personal assistant running inside OpenClaw` → `openclaw`) and Hermes (`^You are Hermes Agent, built by Nous Research` → `hermes`) at indices 8 and 9 before the `User-Agent` catch-all at index 10; on startup an uninitialized `settings.agent_identify_rules` column is seeded with the defaults (when legacy `agent_ua_rules` is empty) or migrated from existing `agent_ua_rules` (inserting the two built-in prompt rules before the default UA catch-all, deduplicated by `name`/`pattern`). On `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses` system prompt is extracted per protocol and matched on the pre-rewrite raw request body (up to 8192 bytes), before Agent context prompt rewriting/injection, and the resolved identity is shared by usage `agent` accounting/aggregation and Agent context prompt policies; non-chat endpoints match `header` rules only.
+- **Custom Agent icons and Settings "Agent Identification" tab.** New `agent_profiles` storage (up to 200 entries) maps a canonical Agent `name` to a unique profile icon: `builtin:<id>` (1–40 character `[a-z0-9-]` suffix) or a PNG data URI (`data:image/png;base64,...`, base64 ≤43000 characters, 8–32768 decoded bytes with PNG magic bytes); items with an empty `icon` are filtered out before saving. Configured icons are served from a shared engine icon snapshot and applied across the admin dashboard and usage views and the `/my` dashboard and usage pages; the WebUI rasterizes uploaded PNG/JPEG/WebP/SVG images to PNG client-side (64/48/32 px fallback) to fit the size budget. The WebUI Settings page is reorganized into three tabs — General & Quota (通用与配额), Agent Identification (智能体识别) and Email & Notifications (邮件与通知) — with the Agent Identification tab providing an ordered rule editor, icon profile editor (built-in picker or image upload) and a live identification rule tester. New endpoints: `PUT /admin/settings/agent-profiles` (admin only, full replace with audit summary only), `POST /admin/settings/agent-identify-test` (admin only, trials draft `rules` or live rules over `headers` (case-insensitive names) and `system_prompt`, returns 8 fields including `icon`, never writes rules/DB/audit) and `GET /api/user/agent-icons` (all logged-in roles `admin`/`group_admin`/`project_admin`/`user`). `GET` and `PUT /admin/settings` add `agent_identify_rules`; `GET /admin/settings/agent-ua-samples` items add `match_source`. `aigatectl` adds three commands — `aigatectl settings update-agent-profiles`, `aigatectl settings agent-identify-test` and `aigatectl self agent-icons` — and `aigatectl settings update` also accepts `agent_identify_rules` via `--data`. Documentation synced (`docs/API.md` / `docs/API.zh-CN.md`, `docs/openapi.yaml`, `docs/CLI*.md`, `docs/deploy*.md`).
 
 ### Changed
 
+- **Admin Assistant reviewer protocol filter relaxed.** `GET /admin/service-models` now reports
+  `reviewer_compatible: true` whenever `protocols` contains `openai-completions` (previously every
+  entry had to be `openai-completions`), and reviewer validation accepts enabled `chat` models
+  whose candidate protocol set contains `openai-completions`. API docs and `openapi.yaml` updated.
+- **Admin Assistant window layout refresh.** The floating assistant window now uses a single
+  toolbar row for the model/status pill and icon-only New conversation, Conversations, Settings
+  and Instructions actions (consistent 18px icon set), shows the conversation title and running
+  state in a slim compact bar, moves the approval-mode selector into the composer footer, aligns
+  message and composer paddings, centers full-screen message content, restyles tool-call and
+  approval cards (stacked change rows, status callouts) and cleans up session drawer items (icon
+  actions, tighter rows). The settings drawer groups status, chat models, approval/activation and
+  dedicated API key cards with consistent field heights, a key property grid and icon action
+  buttons; the key editor drawer follows the same spacing.
+- **Admin Assistant chat and settings polish.** The floating chat window now uses a compact header
+  with icon-only Settings/Instructions actions, shows the current conversation title and running
+  state in compact mode, offers quick-start prompts in empty conversations and a Jump to latest
+  button when the user scrolls up; message bubbles cap their width for readability. The settings
+  drawer now presents an assistant status summary, sectioned cards, inline field validation with
+  focus on the first invalid field, a fixed footer save action, and a clearer dedicated-key card.
 - `GET /admin/settings` and `GET /admin/usage/summary` are now department-scoped reads rather than admin-only; `admin` behaviour is unchanged and `PUT /admin/settings` remains admin-only.
 - **Provider protocol select.** The provider drawer offers `systemone` again when creating a model; discovered `decisions` models still default to `openai-decisions`.
+- **`agent_ua_rules` legacy compatibility semantics.** In `GET /admin/settings` responses `agent_ua_rules` now returns only the `User-Agent` header rule subset of the effective rules (under the 11 default rules that is 9 entries), and each item contains only `pattern` and optional `name`. In `PUT /admin/settings`, `agent_identify_rules` (a full rule array, explicit `null` rejected with 400, `[]` clearing all rules) takes precedence when both fields are supplied. Sending only `agent_ua_rules` accepts only User-Agent header rules (otherwise 400 `only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`), merges non-empty arrays into the current full rules (submitted non-catch-all UA rules first, then preserved `system_prompt` and custom-header rules in their relative order, then submitted `^([^/;(\s]+)` catch-all rules last, re-validated against the 100-rule cap), and `[]` clears **all** rules (including prompt and custom-header rules). Both PUT paths write only the `agent_identify_rules` column and reload the in-memory snapshot immediately (30-second TTL convergence on other instances).
+- **Management assistant tool catalog description budget.** Raised the total group-description budget (`maxTotalDescriptionBytes`) for the built-in assistant OpenAPI-derived tool catalog from **32 KiB** to **40 KiB** (per-group budget unchanged at 8 KiB) to accommodate the catalog descriptions of the added control-plane endpoints.
 
 ### Fixed
 
+- **Gemini upstream (`gemini-generate-content`) adapter fixes** (affect `/v1/chat/completions`,
+  `/v1/messages` and `/v1/responses` when routed to a Gemini upstream):
+  - **No default `maxOutputTokens: 4096`.** When the client omits `max_tokens` /
+    `max_completion_tokens`, `maxOutputTokens` is no longer forced to 4096 (long answers are not
+    truncated at 4096 tokens); `thinkingBudget` / `thinkingLevel` are still sent when
+    `max_tokens` is absent (2.5 budget halving protection applies only when `maxOutputTokens`
+    is given).
+  - **Tool schema sanitization.** `tools.parameters` (and `responseSchema`) recursively strip
+    `additionalProperties` and `$schema` while keeping `properties`, `required`, `items`,
+    `enum`, `anyOf`, etc., avoiding upstream 400 schema rejections.
+  - **`thoughtSignature` cross-part / cross-frame binding.** Signatures carried on preceding
+    `thought: true` parts or standalone `text: ""` signature parts are queued (FIFO) and bound
+    to subsequent `functionCall` parts, and the queue persists across SSE frames. History
+    `thoughtSignature` values are sent with standard base64 encoding (or Gemini's skip sentinel
+    when unsigned) on `functionCall` parts instead of emitting unsigned `thought: true` text
+    parts for `reasoning_content`, and `tool_calls[].id` is always non-empty.
+  - **Stream `finishReason` accuracy.** A stream that saw tool calls only maps `stop` to
+    `tool_calls`; `MAX_TOKENS` (`length`) and `SAFETY` (`content_filter`) keep their real finish
+    reason instead of being rewritten to `tool_calls`.
+  - **Text part and cached-token usage compatibility.** Text parts without a `type` field (empty
+    or omitted `type` with string `text`) are recognized as user text, and non-streaming OpenAI
+    `usage` now includes `prompt_tokens_details.cached_tokens` when cached content tokens are
+    reported by the upstream.
+- **Admin Assistant full-screen drawers and dark-mode bubbles.** Opening Settings or Conversations
+  from the full-screen assistant no longer renders the drawer behind the full-screen overlay, and
+  user message bubbles keep readable text contrast in dark mode.
+- **Admin Assistant floating window.** The launcher now sits higher above the bottom edge; a user
+  message is shown once while the server-persisted history catches up; streaming replies and new
+  tool output auto-scroll to the newest content unless the user scrolls up; and the compact window
+  provides a direct New Conversation action in its main toolbar.
 - **Kilo Code turn grouping.** Requests from Kilo Code (`User-Agent` product token `kilo-code`) now
   resolve their session from `x-session-id` / `x-session-affinity` and other Kilo session headers
   or the body `prompt_cache_key`, and group by the latest human ask; synthetic environment details,
@@ -75,6 +162,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admin API and `-memory=core`; run it before starting the new binary on a MySQL instance whose
   schema predates this change. Fresh installs from the updated `sql/init.sql` already include the
   table and must not run it. SQLite picks it up through AutoMigrate.
+- **MySQL: `sql/20261229-agent-identification.sql`.** Adds the `settings.agent_identify_rules` column (`TEXT NOT NULL DEFAULT ('')`) and creates the `agent_profiles` table. Run it on MySQL **before starting the upgraded binary**. Its `CREATE TABLE IF NOT EXISTS` is safe to re-run, but `ALTER TABLE ... ADD COLUMN` is not (a second run fails with `Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` already contain them and must not run the script; SQLite picks both up through AutoMigrate at startup. On first start with an empty `agent_identify_rules` column the engine seeds or migrates rules as described under Added above.
 
 ### Database migration
 
@@ -107,59 +195,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `assistant_approvals.arguments_enc` in addition to `credentials.secrets_json`,
   `webhooks.secret` and `settings.smtp_password`; see `docs/deploy.md` / `docs/deploy.zh-CN.md`.
 
+### Database migration
+
+- **MySQL: `sql/20261229-usage-sessions.sql`.** Adds `session_key` (`VARCHAR(64) NOT NULL DEFAULT ''`)
+  and `session_id` (`VARCHAR(128) NOT NULL DEFAULT ''`) to `llm_usage_logs` plus the
+  `idx_llm_usage_logs_session_key` index, for the usage sessions API and the `usage turns`
+  `session_key` filter. The column addition has no `AFTER` clause so MySQL 8 can apply it as an
+  INSTANT DDL; adding the index on the high-traffic table needs a maintenance window. Run the script
+  before upgrading the binary; the old binary ignores the new columns and keeps writing empty
+  defaults. The script is upgrade-only and non-idempotent (a second run fails with `Duplicate column
+  name` / `Duplicate key name`); fresh installs from `sql/init.sql` already include both columns and
+  the index and must not run it; SQLite picks them up through AutoMigrate. Historical rows are not
+  backfilled and do not appear in the sessions tab.
+
 ### Dependencies
 
 - Added `trpc.group/trpc-go/trpc-agent-go v1.13.0` (Apache-2.0, Copyright (C) 2025 Tencent;
   attribution added to `NOTICE`) and its transitive dependencies for the assistant's in-process
   runner/model/tool framework.
-
-## [0.4.1] - 2026-12-29
-
-### Added
-
-- **Gemini native downstream ingress.** Adds `POST /v1beta/models/{model}:generateContent`,
-  `POST /v1beta/models/{model}:streamGenerateContent` (`?alt=sse` returns SSE; omitting `alt=sse`
-  returns a JSON array stream), `GET /v1beta/models` and `GET /v1beta/models/{model}` for model
-  discovery (canonical names and aliases). Authentication accepts `x-goog-api-key` (preferred)
-  or `Authorization: Bearer` with `sk-ag-` keys (`?key=` is not accepted); all errors use the
-  Gemini envelope `{"error":{"code","message","status"}}` (`429` maps to `RESOURCE_EXHAUSTED`
-  with `Retry-After`). Candidates routed to `gemini-generate-content` upstreams pass through
-  natively (preserving `thoughtSignature`, `sessionId`, `parametersJsonSchema` and built-in tool
-  declarations); OpenAI / Anthropic / Responses upstreams bridge through OpenAI chat (built-in
-  Google tools and non-image file parts skipped, no `thoughtSignature` generated, streamed tool
-  arguments assembled before emitting a `functionCall`). Candidate selection across mixed-protocol
-  service models follows the service model's routing strategy (as on `/v1/messages`). Quota, key
-  rate limits, pre/post guardrails (`mask` and reversible `tokenize`), fallback/circuit breaking
-  and usage accounting are supported; request logging (`requestlog`) captures Gemini calls and
-  correlates `X-AIGate-Request-Id` with usage `request_id`. Log callbacks (Langfuse / OTLP) and
-  `agentcontext` / Memory prompt injection are not wired on this ingress. Docs (`API*.md`,
-  `openapi.yaml`) updated; no schema change, no new flag and no `aigatectl` command.
-
-### Fixed
-
-- **Gemini upstream (`gemini-generate-content`) adapter fixes** (affect `/v1/chat/completions`,
-  `/v1/messages` and `/v1/responses` when routed to a Gemini upstream):
-  - **No default `maxOutputTokens: 4096`.** When the client omits `max_tokens` /
-    `max_completion_tokens`, `maxOutputTokens` is no longer forced to 4096 (long answers are not
-    truncated at 4096 tokens); `thinkingBudget` / `thinkingLevel` are still sent when
-    `max_tokens` is absent (2.5 budget halving protection applies only when `maxOutputTokens`
-    is given).
-  - **Tool schema sanitization.** `tools.parameters` (and `responseSchema`) recursively strip
-    `additionalProperties` and `$schema` while keeping `properties`, `required`, `items`,
-    `enum`, `anyOf`, etc., avoiding upstream 400 schema rejections.
-  - **`thoughtSignature` cross-part / cross-frame binding.** Signatures carried on preceding
-    `thought: true` parts or standalone `text: ""` signature parts are queued (FIFO) and bound
-    to subsequent `functionCall` parts, and the queue persists across SSE frames. History
-    `thoughtSignature` values are sent with standard base64 encoding (or Gemini's skip sentinel
-    when unsigned) on `functionCall` parts instead of emitting unsigned `thought: true` text
-    parts for `reasoning_content`, and `tool_calls[].id` is always non-empty.
-  - **Stream `finishReason` accuracy.** A stream that saw tool calls only maps `stop` to
-    `tool_calls`; `MAX_TOKENS` (`length`) and `SAFETY` (`content_filter`) keep their real finish
-    reason instead of being rewritten to `tool_calls`.
-  - **Text part and cached-token usage compatibility.** Text parts without a `type` field (empty
-    or omitted `type` with string `text`) are recognized as user text, and non-streaming OpenAI
-    `usage` now includes `prompt_tokens_details.cached_tokens` when cached content tokens are
-    reported by the upstream.
 
 ## [0.4.0] - 2026-12-27
 
@@ -262,7 +315,6 @@ first start with an empty init token generates and prints one instead of accepti
   all dead rows; it returns `{"retried": n}`. Wrapped by `aigatectl usage reconciliation`
   (`--start`/`--end`) and `aigatectl usage outbox-retry` (`--data`), documented in the API/CLI
   references and `docs/openapi.yaml`.
-
 
 - **Durable usage ledger and hard-budget reservations.** Successful requests are now booked
   before their success terminal: the `llm_usage_logs` row (including the pricing result) and
@@ -930,7 +982,6 @@ first start with an empty init token generates and prints one instead of accepti
   projection transaction now locks and re-reads the latest outbox payload so it cannot overwrite
   a correction with a stale snapshot; price correction and resync transactions retry transient
   lock conflicts up to 3 times.
-
 
 ### Database migration
 

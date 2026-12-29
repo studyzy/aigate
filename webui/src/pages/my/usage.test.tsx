@@ -7,11 +7,12 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { AgentIconsContext, AgentIconsProvider } from "@/lib/agentIcons";
 
 import { MyUsagePage } from "./usage";
 
@@ -79,6 +80,7 @@ const usageData = vi.hoisted(() => ({
     page: 1,
     page_size: 20,
   },
+  profiles: [] as Array<{ name: string; icon: string }>,
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -86,15 +88,26 @@ vi.mock("@/lib/api", () => ({
     const { pathname } = new URL(path, "http://localhost");
     if (pathname === "/api/user/usage/summary") return Promise.resolve(usageData.summary);
     if (pathname === "/api/user/usage/logs") return Promise.resolve(usageData.logs);
+    if (pathname === "/api/user/agent-icons") return Promise.resolve({ profiles: usageData.profiles });
     return Promise.resolve({});
   }),
 }));
 
-function renderPage(projectId?: number) {
+function renderPage(
+  projectId?: number,
+  options?: { customIcons?: Record<string, string>; iconsProvider?: boolean },
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = <MyUsagePage projectId={projectId} />;
   return render(
     <QueryClientProvider client={client}>
-      <MyUsagePage projectId={projectId} />
+      {options?.iconsProvider ? (
+        <AgentIconsProvider>{page}</AgentIconsProvider>
+      ) : options?.customIcons ? (
+        <AgentIconsContext.Provider value={options.customIcons}>{page}</AgentIconsContext.Provider>
+      ) : (
+        page
+      )}
     </QueryClientProvider>,
   );
 }
@@ -106,6 +119,7 @@ describe("MyUsagePage", () => {
 
   beforeEach(() => {
     setLang("en");
+    usageData.profiles = [];
     vi.mocked(api).mockClear();
   });
 
@@ -138,5 +152,32 @@ describe("MyUsagePage", () => {
     const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));
     expect(paths).toContain("/api/user/usage/summary?group_by=date&project_id=7");
     expect(paths).toContain("/api/user/usage/logs?page=1&page_size=20&project_id=7");
+  });
+
+  it("renders agent icons on log agent cells and keeps unknown agent icon-free", async () => {
+    renderPage(undefined, { customIcons: { codex: "builtin:pi" } });
+    const codexCell = (await screen.findByText("codex")).closest("td") as HTMLElement;
+    const unknownCell = (await screen.findByText("Unrecognized agent")).closest("td") as HTMLElement;
+
+    expect(codexCell.querySelector('img[data-brand-icon="pi"]')).not.toBeNull();
+    expect(unknownCell.querySelector("img[data-brand-icon]")).toBeNull();
+  });
+
+  it("loads custom icons through AgentIconsProvider for matching agent rows", async () => {
+    usageData.profiles = [{ name: "openclaw", icon: "builtin:pi" }];
+    const originalLogs = usageData.logs.logs;
+    usageData.logs.logs = [
+      { ...originalLogs[0], agent: "openclaw" },
+      originalLogs[1],
+    ];
+    try {
+      renderPage(undefined, { iconsProvider: true });
+      const cell = (await screen.findByText("openclaw")).closest("td") as HTMLElement;
+      await waitFor(() => expect(cell.querySelector('img[data-brand-icon="pi"]')).not.toBeNull());
+      const unknownCell = (await screen.findByText("Unrecognized agent")).closest("td") as HTMLElement;
+      expect(unknownCell.querySelector("img[data-brand-icon]")).toBeNull();
+    } finally {
+      usageData.logs.logs = originalLogs;
+    }
   });
 });

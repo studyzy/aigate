@@ -216,6 +216,20 @@ async function openSettings() {
   return dialog;
 }
 
+function reviewerGroupModels() {
+  modelsData = [
+    model(1, "chat-a", "chat", true, true),
+    model(2, "chat-incompat", "chat", true, false),
+    model(3, "chat-disabled", "chat", false, true),
+    model(6, "decision-a", "decisions", true),
+    model(7, "decision-disabled", "decisions", false),
+  ];
+}
+
+function optionTexts(parent: HTMLSelectElement | HTMLOptGroupElement): string[] {
+  return Array.from(parent.querySelectorAll("option")).map((option) => option.textContent ?? "");
+}
+
 describe("SettingsDrawer", () => {
   it("lists only enabled chat models and warns about using the same reviewer model", async () => {
     renderDrawer();
@@ -237,7 +251,7 @@ describe("SettingsDrawer", () => {
     expect(
       screen.getAllByText(/Not recommended: review and execution use the same model/).length,
     ).toBeGreaterThan(0);
-    expect(screen.getByText(/Only models supporting the OpenAI Chat Completions protocol/)).toBeTruthy();
+    expect(screen.getByText(/OpenAI Chat Completions protocol/)).toBeTruthy();
   });
 
   it("shows not-ready reasons and the four-step configuration guide", async () => {
@@ -262,7 +276,9 @@ describe("SettingsDrawer", () => {
     expect(screen.getByText(/reviewer service model must use the OpenAI Chat Completions protocol/)).toBeTruthy();
     expect(screen.getByText("Configuration guide")).toBeTruthy();
     expect(screen.getByText("Create or enable a chat model service.")).toBeTruthy();
-    expect(screen.getByText("Select the assistant and reviewer models above.")).toBeTruthy();
+    expect(
+      screen.getByText("Select the assistant and reviewer models above; the reviewer can be an LLM or a decision model."),
+    ).toBeTruthy();
     expect(screen.getByText(/Turn on the assistant and save/)).toBeTruthy();
     expect(screen.getByText(/Repair the key bindings or regenerate the key/)).toBeTruthy();
     expect(screen.getByText("Reason: internal key binding missing")).toBeTruthy();
@@ -420,6 +436,21 @@ describe("SettingsDrawer", () => {
     expect(screen.queryByRole("button", { name: "Fix bindings" })).toBeNull();
   });
 
+  it("shows inline field errors and focuses the first invalid field on save", async () => {
+    renderDrawer();
+    await openSettings();
+    fireEvent.change(screen.getByRole("combobox", { name: "Assistant model" }), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Risk threshold"), { target: { value: "150" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(putConfigBodies).toHaveLength(0);
+    expect(await screen.findByText("Select an assistant model.")).toBeTruthy();
+    expect(screen.getByText("Enter a whole number from 0 to 100.")).toBeTruthy();
+    expect(screen.getByText("Check the highlighted fields.")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Assistant model" })),
+    );
+  });
+
   it("shows model and key load failures with retry actions", async () => {
     failModelsQuery = true;
     failKeyQuery = true;
@@ -433,5 +464,67 @@ describe("SettingsDrawer", () => {
     await waitFor(() => expect(screen.getAllByRole("option", { name: "chat-a (#1)" }).length).toBeGreaterThan(0));
     fireEvent.click(within(keyAlert).getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/RPM 10/)).toBeTruthy();
+  });
+
+  it("groups reviewer options into compatible LLMs and enabled decision models", async () => {
+    reviewerGroupModels();
+    renderDrawer();
+    await openSettings();
+    const reviewer = screen.getByRole("combobox", { name: "Reviewer model" }) as HTMLSelectElement;
+    const groups = Array.from(reviewer.querySelectorAll("optgroup"));
+    expect(groups.map((group) => group.getAttribute("label"))).toEqual(["LLM", "Decision models"]);
+    expect(optionTexts(groups[0])).toEqual(["chat-a (#1)"]);
+    expect(optionTexts(groups[1])).toEqual(["decision-a (#6)"]);
+    const grouped = new Set(groups.flatMap((group) => Array.from(group.querySelectorAll("option"))));
+    const ungrouped = Array.from(reviewer.options).filter((option) => !grouped.has(option));
+    expect(ungrouped.map((option) => option.value)).toEqual(["0"]);
+    expect(ungrouped[0].textContent).toContain("Same as assistant model");
+    expect(reviewer.value).toBe("0");
+    expect(screen.getAllByText(/Not recommended: review and execution use the same model/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/decision-mode service models/)).toBeTruthy();
+  });
+
+  it("saves a selected decision model as the reviewer service model id", async () => {
+    reviewerGroupModels();
+    renderDrawer();
+    await openSettings();
+    const reviewer = screen.getByRole("combobox", { name: "Reviewer model" }) as HTMLSelectElement;
+    fireEvent.change(reviewer, { target: { value: "6" } });
+    expect(reviewer.value).toBe("6");
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(putConfigBodies).toHaveLength(1));
+    expect(putConfigBodies[0].reviewer_service_model_id).toBe(6);
+    expect(putConfigBodies[0].service_model_id).toBe(1);
+  });
+
+  it("keeps the disabled placeholder and problem display for an out-of-list reviewer", async () => {
+    reviewerGroupModels();
+    configData = makeConfig({
+      reviewer_service_model_id: 99,
+      reviewer_service_model_name: "ghost-reviewer",
+      reviewer_service_model_valid: false,
+      reviewer_service_model_problem: "reviewer service model is disabled",
+    });
+    renderDrawer();
+    await openSettings();
+    const reviewer = screen.getByRole("combobox", { name: "Reviewer model" }) as HTMLSelectElement;
+    expect(reviewer.value).toBe("99");
+    const placeholder = Array.from(reviewer.options).find((option) => option.value === "99");
+    expect(placeholder?.disabled).toBe(true);
+    expect(placeholder?.textContent).toContain("ghost-reviewer (Not ready)");
+    expect(screen.getByText("Reviewer model: reviewer service model is disabled")).toBeTruthy();
+  });
+
+  it("still warns when reviewer id 0 reuses an incompatible assistant model", async () => {
+    reviewerGroupModels();
+    configData = makeConfig({ service_model_id: 2, service_model_name: "chat-incompat" });
+    renderDrawer();
+    await openSettings();
+    const reviewer = screen.getByRole("combobox", { name: "Reviewer model" }) as HTMLSelectElement;
+    expect(reviewer.value).toBe("0");
+    expect(Array.from(reviewer.options).some((option) => option.value === "0")).toBe(true);
+    expect(
+      screen.getByText("The assistant model does not support the reviewer protocol; choose a separate reviewer model."),
+    ).toBeTruthy();
   });
 });

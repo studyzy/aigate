@@ -388,7 +388,8 @@ type modelInspection struct {
 	Problem string
 }
 
-// inspectConfigModel 检查服务/审查模型的启用、chat mode 与审查协议白名单。
+// inspectConfigModel 检查服务/审查模型的启用与协议兼容性：助手模型要求 chat mode，
+// 审查模型另可按决策 mode 分流。
 func (s *Service) inspectConfigModel(ctx context.Context, id uint, reviewer bool) (modelInspection, error) {
 	label := "service model"
 	if reviewer {
@@ -416,11 +417,26 @@ func (s *Service) inspectConfigModel(ctx context.Context, id uint, reviewer bool
 		return modelInspection{}, err
 	}
 	list := protocols[id]
-	if provider.ModeForProtocols(list) != provider.ModeChat {
-		return modelInspection{Name: name, Problem: label + " does not support chat mode"}, nil
+	mode := provider.ModeForProtocols(list)
+	if !reviewer {
+		if mode != provider.ModeChat {
+			return modelInspection{Name: name, Problem: label + " does not support chat mode"}, nil
+		}
+		return modelInspection{Name: name, Valid: true}, nil
 	}
-	if reviewer && !reviewerProtocolsAllowed(list) {
-		return modelInspection{Name: name, Problem: label + " must use the OpenAI Chat Completions protocol"}, nil
+	// 审查模型按 mode 分流：chat 沿用白名单，decisions 要求唯一决策协议，
+	// 其余 mode 与助手模型口径一致。
+	switch mode {
+	case provider.ModeChat:
+		if !reviewerProtocolsAllowed(list) {
+			return modelInspection{Name: name, Problem: label + " must use the OpenAI Chat Completions protocol"}, nil
+		}
+	case provider.ModeDecisions:
+		if _, ok := reviewerDecisionEndpoint(list); !ok {
+			return modelInspection{Name: name, Problem: label + " must use exactly one decision protocol (mixed protocols are not supported)"}, nil
+		}
+	default:
+		return modelInspection{Name: name, Problem: label + " does not support chat mode"}, nil
 	}
 	return modelInspection{Name: name, Valid: true}, nil
 }

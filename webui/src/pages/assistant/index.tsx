@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import clsx from "clsx";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
 import { Badge, Button, Select } from "@/components/ui/primitives";
@@ -33,6 +34,16 @@ import {
 import { subscribeRun } from "@/lib/assistantSse";
 import { MessageList, type ApprovalCardEntry, type FileCardData, type LiveRunView, type RunErrorInfo } from "./MessageList";
 import type { ToolCallView } from "./ToolCallCard";
+import {
+  AlertIcon,
+  HelpIcon,
+  InfoIcon,
+  PlusIcon,
+  SendIcon,
+  SessionsIcon,
+  SettingsIcon,
+  StopIcon,
+} from "./icons";
 import { SettingsDrawer } from "./SettingsDrawer";
 import { SessionList } from "./SessionList";
 
@@ -42,13 +53,57 @@ const MODE_KEYS: Record<AssistantMode, MessageKey> = {
   full_auto: "assistant.mode.full_auto",
 };
 
-const MODE_HINT_KEYS: Record<AssistantMode, MessageKey> = {
-  manual: "assistant.mode.manualHint",
-  auto_review: "assistant.mode.autoReviewHint",
-  full_auto: "assistant.mode.fullAutoHint",
-};
+const SAMPLE_KEYS: MessageKey[] = [
+  "assistant.empty.sample1",
+  "assistant.empty.sample2",
+  "assistant.empty.sample3",
+  "assistant.empty.sample4",
+];
+
+/** ToolbarIconButton 是管理助手顶部工具栏的 36px 图标按钮，统一 hover/焦点/禁用态。 */
+function ToolbarIconButton({
+  label,
+  onClick,
+  disabled,
+  primary,
+  controls,
+  expanded,
+  className,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  primary?: boolean;
+  controls?: string;
+  expanded?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-controls={controls}
+      aria-expanded={expanded}
+      disabled={disabled}
+      onClick={onClick}
+      className={clsx(
+        "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-50",
+        primary
+          ? "bg-blue-600 text-[rgb(var(--c-on-accent))] shadow-sm hover:bg-blue-700 active:bg-blue-800"
+          : "text-slate-500 hover:bg-surface-hover hover:text-slate-900",
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
 
 type LiveState = LiveRunView & { sessionId: string; runId: string };
+type OptimisticUserMessage = { content: string; baselineUserMessages: number | null };
 
 function previewFor(detail: AssistantSessionDetail | undefined): string | undefined {
   if (!detail) return undefined;
@@ -184,8 +239,18 @@ function mergeResolvedEvent(
   };
 }
 
-/** AssistantPage 是管理助手主页面：会话、对话、SSE、审批、一次性明文、下载与设置。 */
-export function AssistantPage() {
+/**
+ * AssistantPage 是管理助手主工作区：会话、对话、SSE、审批、一次性明文、下载与设置。
+ * embedded 用于右下角悬浮入口内嵌（窗口边框与标题栏由 AssistantWidget 提供）；
+ * compact 表示窄窗口布局，隐藏会话侧栏并始终显示会话入口。
+ */
+export function AssistantPage({
+  embedded = false,
+  compact = false,
+}: {
+  embedded?: boolean;
+  compact?: boolean;
+} = {}) {
   const { t, lang } = useI18n();
   const queryClient = useQueryClient();
   const tRef = useRef(t);
@@ -215,7 +280,7 @@ export function AssistantPage() {
   });
 
   const [draftBySession, setDraftBySession] = useState<Record<string, string>>({});
-  const [optimisticBySession, setOptimisticBySession] = useState<Record<string, string>>({});
+  const [optimisticBySession, setOptimisticBySession] = useState<Record<string, OptimisticUserMessage>>({});
   const [submittedRun, setSubmittedRun] = useState<{ sessionId: string; runId: string } | null>(null);
   const [live, setLive] = useState<LiveState | null>(null);
   const [cardsById, setCardsById] = useState<Record<string, { sessionId: string; card: ApprovalCardData }>>({});
@@ -302,6 +367,26 @@ export function AssistantPage() {
       setLive(null);
     }
   }, [selectedId, currentRunId, detail]);
+
+  // 后端会在运行开始时把用户消息写入会话历史；一旦重取的历史里出现了新的用户消息，
+  // 就移除乐观消息，避免与已持久化的同一条消息同时显示。
+  useEffect(() => {
+    if (!selectedId || !detail) return;
+    const persistedUserMessages = detail.messages.filter((message) => message.role === "user").length;
+    setOptimisticBySession((prev) => {
+      const optimistic = prev[selectedId];
+      if (
+        !optimistic ||
+        optimistic.baselineUserMessages === null ||
+        persistedUserMessages <= optimistic.baselineUserMessages
+      ) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[selectedId];
+      return next;
+    });
+  }, [selectedId, detail]);
 
   useEffect(() => {
     if (!selectedId || !currentRunId) return;
@@ -547,6 +632,7 @@ export function AssistantPage() {
   }, [pendingCount]);
 
   useEffect(() => {
+    if (embedded) return;
     const appName = t("app.name");
     const label = t("nav.assistant");
     document.title = pendingCount > 0 ? `(${pendingCount}) ${label} · ${appName}` : `${label} · ${appName}`;
@@ -554,7 +640,7 @@ export function AssistantPage() {
       document.title = appName;
     };
     // t 随 lang 变化，用 lang 触发标题刷新。
-  }, [pendingCount, lang]);
+  }, [embedded, pendingCount, lang]);
 
   const previewBySession = useMemo(() => {
     if (!selectedId) return {};
@@ -637,13 +723,19 @@ export function AssistantPage() {
     if (sendingRef.current) return;
     const content = contentOverride ?? draftBySession[selectedId] ?? "";
     if (!content.trim()) return;
+    const baselineUserMessages = detail
+      ? detail.messages.filter((message) => message.role === "user").length
+      : null;
     sendingRef.current = true;
     setSending(true);
     setPageError("");
     try {
       const started = await startAssistantMessage(selectedId, content);
       setDraftBySession((prev) => ({ ...prev, [selectedId]: "" }));
-      setOptimisticBySession((prev) => ({ ...prev, [selectedId]: content }));
+      setOptimisticBySession((prev) => ({
+        ...prev,
+        [selectedId]: { content, baselineUserMessages },
+      }));
       setLastMessageBySession((prev) => ({ ...prev, [selectedId]: content }));
       setSubmittedRun({ sessionId: selectedId, runId: started.run_id });
       setStoppedBySession((prev) => ({ ...prev, [selectedId]: false }));
@@ -820,142 +912,232 @@ export function AssistantPage() {
     onDelete: removeSession,
   };
 
+  const statusText = config
+    ? config.enabled
+      ? config.ready
+        ? t("assistant.top.ready")
+        : t("assistant.top.notReady")
+      : t("assistant.top.disabled")
+    : "";
+  const statusTone =
+    config && config.enabled
+      ? config.ready
+        ? "text-emerald-700 dark:text-emerald-400"
+        : "text-amber-700 dark:text-amber-400"
+      : "text-red-600 dark:text-red-400";
+  const statusDotTone =
+    config && config.enabled ? (config.ready ? "bg-emerald-500" : "bg-amber-500") : "bg-red-500";
+
   return (
-    <section className="flex h-[calc(100vh-7rem)] min-h-[560px] flex-col gap-3">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{t("nav.assistant")}</h1>
-          <p className="mt-1 max-w-2xl text-sm text-slate-500">{t("assistant.description")}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs">
-            <span className="text-slate-500">{t("assistant.top.model")}:</span>
-            <span className="font-medium text-slate-800">{modelLabel}</span>
+    <section
+      className={
+        embedded
+          ? compact
+            ? "flex h-full min-h-0 flex-col"
+            : "flex h-full min-h-0 flex-col gap-3 px-4 pb-4 pt-3 sm:px-6"
+          : "flex h-[calc(100vh-7rem)] min-h-[560px] flex-col gap-3"
+      }
+    >
+      <header
+        className={
+          embedded
+            ? compact
+              ? "flex shrink-0 items-center gap-2 bg-surface px-3 py-1.5"
+              : "flex shrink-0 flex-wrap items-center gap-2"
+            : "flex flex-wrap items-start justify-between gap-3"
+        }
+      >
+        {!embedded ? (
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{t("nav.assistant")}</h1>
+            <p className="mt-1 text-sm text-slate-500">{t("assistant.description")}</p>
+          </div>
+        ) : null}
+        <div
+          className={
+            embedded
+              ? compact
+                ? "flex min-w-0 flex-1 items-center gap-2"
+                : "flex min-w-0 flex-1 flex-wrap items-center gap-2"
+              : "flex flex-wrap items-center gap-2"
+          }
+        >
+          <div
+            className="flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-surface-muted/60 py-1 pl-2.5 pr-2.5 text-xs"
+            title={`${t("assistant.top.model")}: ${modelLabel}`}
+          >
             {config ? (
-              config.enabled ? (
-                config.ready ? (
-                  <Badge tone="green">
-                    <span aria-hidden="true">✓</span>
-                    {t("assistant.top.ready")}
-                  </Badge>
-                ) : (
-                  <Badge tone="amber">
-                    <span aria-hidden="true">!</span>
-                    {t("assistant.top.notReady")}
-                  </Badge>
-                )
-              ) : (
-                <Badge tone="red">
-                  <span aria-hidden="true">⊘</span>
-                  {t("assistant.top.disabled")}
-                </Badge>
-              )
+              <span
+                aria-hidden="true"
+                className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", statusDotTone)}
+              />
+            ) : null}
+            <span className="sr-only">{t("assistant.top.model")}: </span>
+            <span className="min-w-0 truncate font-medium text-slate-800">{modelLabel}</span>
+            {config ? (
+              <>
+                <span aria-hidden="true" className="mx-0.5 h-3 w-px shrink-0 bg-line" />
+                <span className={clsx("shrink-0 text-[11px] font-medium", statusTone)}>{statusText}</span>
+              </>
             ) : null}
           </div>
-          <Button variant="secondary" className="min-h-11" onClick={() => setSettingsOpen(true)}>
-            {t("assistant.top.settings")}
-          </Button>
-          <Button
-            variant="ghost"
-            className="min-h-11"
-            aria-expanded={helpOpen}
-            onClick={() => setHelpOpen((value) => !value)}
-          >
-            {t("assistant.top.help")}
-          </Button>
+          {pendingCount > 0 ? (
+            <span data-testid="pending-badge" className="inline-flex shrink-0 items-center">
+              <Badge tone="amber">
+                <AlertIcon className="h-3 w-3 shrink-0" />
+                {t("assistant.sessions.pending", { count: pendingCount })}
+              </Badge>
+            </span>
+          ) : null}
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {compact ? (
+              <ToolbarIconButton
+                primary
+                label={t("assistant.newSession")}
+                onClick={() => void createSession()}
+                disabled={creating}
+              >
+                <PlusIcon className="h-4 w-4 shrink-0" />
+              </ToolbarIconButton>
+            ) : null}
+            <ToolbarIconButton
+              label={t("assistant.sessionsOpen")}
+              onClick={() => setMobileSessionsOpen(true)}
+              className={compact ? undefined : "hidden md:inline-flex"}
+            >
+              <SessionsIcon />
+            </ToolbarIconButton>
+            <span
+              aria-hidden="true"
+              className={clsx("mx-0.5 h-5 w-px bg-line", compact ? "" : "hidden md:block")}
+            />
+            <ToolbarIconButton label={t("assistant.top.settings")} onClick={() => setSettingsOpen(true)}>
+              <SettingsIcon />
+            </ToolbarIconButton>
+            <ToolbarIconButton
+              label={t("assistant.top.help")}
+              controls="assistant-help"
+              expanded={helpOpen}
+              onClick={() => setHelpOpen((open) => !open)}
+            >
+              <HelpIcon />
+            </ToolbarIconButton>
+          </div>
         </div>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="secondary"
-          className="min-h-11 md:hidden"
-          onClick={() => setMobileSessionsOpen(true)}
-        >
-          {t("assistant.sessionsOpen")}
-        </Button>
-        <label className="flex items-center gap-2 text-xs text-slate-500">
-          <span>{t("assistant.mode.label")}</span>
-          <Select
-            aria-label={t("assistant.mode.label")}
-            className="min-h-11 w-auto"
-            value={currentMode}
-            disabled={!selectedId || updatingMode}
-            onChange={(event) => handleModeChange(event.target.value as AssistantMode)}
+      {compact && selectedSession ? (
+        <div className="flex shrink-0 items-center gap-2 border-y border-line bg-surface-muted/40 px-3 py-1.5">
+          <h2
+            className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700"
+            title={selectedSession.title || t("assistant.untitled")}
           >
-            {ASSISTANT_MODES.map((mode) => (
-              <option key={mode} value={mode}>
-                {t(MODE_KEYS[mode])}
-              </option>
-            ))}
-          </Select>
-        </label>
-        <span className="text-xs text-slate-500">{t(MODE_HINT_KEYS[currentMode])}</span>
-        {pendingCount > 0 ? (
-          <span data-testid="pending-badge" className="inline-flex items-center gap-1">
-            <Badge tone="amber">
-              <span aria-hidden="true">!</span>
-              {t("assistant.sessions.pending", { count: pendingCount })}
-            </Badge>
-          </span>
-        ) : null}
-        {config?.enabled && !config.ready ? (
-          <span className="text-xs text-amber-700">
-            {config.ready_reason || config.service_model_problem || config.reviewer_service_model_problem || ""}
-          </span>
-        ) : null}
-        <p className="sr-only" aria-live="assertive" role="status">
-          {announcement}
-        </p>
-      </div>
-
-      {currentMode === "full_auto" ? (
-        <p role="alert" className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-800">
-          <span aria-hidden="true">▲ </span>
-          {t("assistant.mode.fullAutoBanner")}
-        </p>
-      ) : null}
-      {currentMode === "auto_review" ? (
-        <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-          <span aria-hidden="true">!</span> {t("assistant.mode.autoReviewBanner")}
-        </p>
-      ) : null}
-      {modeNotice ? (
-        <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-          {modeNotice}
-        </p>
-      ) : null}
-      {helpOpen ? (
-        <div role="region" aria-label={t("assistant.top.helpTitle")} className="rounded-xl border border-line bg-surface-muted/50 p-3 text-xs text-slate-700">
-          <h2 className="font-semibold text-slate-800">{t("assistant.top.helpTitle")}</h2>
-          <p className="mt-1">{t("assistant.top.helpText")}</p>
+            {selectedSession.title || t("assistant.untitled")}
+          </h2>
+          {isRunning ? (
+            <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-blue-500 motion-safe:animate-pulse"
+              />
+              {t("assistant.sessions.running")}
+            </span>
+          ) : null}
         </div>
       ) : null}
-      {sessionsQuery.isError ? (
-        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700">
-          {t("assistant.err.network")}{" "}
-          <button
-            type="button"
-            className="inline-flex min-h-11 items-center font-medium underline"
-            onClick={() => void sessionsQuery.refetch()}
-          >
-            {t("assistant.settings.retry")}
-          </button>
-        </p>
+
+      <p className="sr-only" role="status" aria-live="assertive">
+        {announcement}
+      </p>
+
+      {currentMode === "full_auto" ||
+      currentMode === "auto_review" ||
+      modeNotice ||
+      helpOpen ||
+      sessionsQuery.isError ? (
+        <div className={compact ? "shrink-0 space-y-2 px-3 pt-2" : "shrink-0 space-y-2"}>
+          {currentMode === "full_auto" ? (
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
+            >
+              <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{t("assistant.mode.fullAutoBanner")}</span>
+            </p>
+          ) : null}
+          {currentMode === "auto_review" ? (
+            <p
+              role="status"
+              className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            >
+              <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{t("assistant.mode.autoReviewBanner")}</span>
+            </p>
+          ) : null}
+          {modeNotice ? (
+            <p
+              role="status"
+              className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            >
+              <InfoIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{modeNotice}</span>
+            </p>
+          ) : null}
+          {helpOpen ? (
+            <div
+              id="assistant-help"
+              role="region"
+              aria-label={t("assistant.top.helpTitle")}
+              className="rounded-xl border border-line bg-surface-muted/60 p-3 text-xs leading-relaxed text-slate-600 shadow-sm"
+            >
+              <h2 className="flex items-center gap-1.5 font-semibold text-slate-800">
+                <InfoIcon className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-300" />
+                {t("assistant.top.helpTitle")}
+              </h2>
+              <p className="mt-1.5">{t("assistant.top.helpText")}</p>
+              <p className="mt-1 text-slate-500">{t("assistant.mode.manualHint")}</p>
+            </div>
+          ) : null}
+          {sessionsQuery.isError ? (
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                {t("assistant.err.network")}{" "}
+                <button
+                  type="button"
+                  className="inline-flex min-h-9 items-center font-medium underline"
+                  onClick={() => void sessionsQuery.refetch()}
+                >
+                  {t("assistant.settings.retry")}
+                </button>
+              </span>
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 gap-4">
-        <aside className="hidden w-[260px] shrink-0 flex-col rounded-2xl border border-line bg-surface md:flex">
-          <SessionList {...sessionListProps} />
-        </aside>
+      <div className={compact ? "flex min-h-0 flex-1" : "flex min-h-0 flex-1 gap-4"}>
+        {compact ? null : (
+          <aside className="hidden w-[260px] flex-col overflow-hidden rounded-2xl border border-line bg-surface md:flex">
+            <SessionList {...sessionListProps} />
+          </aside>
+        )}
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border border-line bg-surface">
+        <div
+          className={clsx(
+            "flex min-h-0 min-w-0 flex-1 flex-col bg-surface",
+            !compact && "overflow-hidden rounded-2xl border border-line",
+          )}
+        >
           {configQuery.isError ? (
-            <div className="shrink-0 border-b border-line p-3 text-xs text-red-700">
+            <div className="mx-3 mt-3 shrink-0 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
               <p role="alert">{t("assistant.settings.loadFailed")}</p>
               <button
                 type="button"
-                className="mt-1 inline-flex min-h-11 items-center font-medium underline"
+                className="mt-1 inline-flex min-h-9 items-center font-medium underline"
                 onClick={() => void configQuery.refetch()}
               >
                 {t("assistant.settings.retry")}
@@ -964,7 +1146,7 @@ export function AssistantPage() {
           ) : null}
 
           {config && !config.ready ? (
-            <div className="shrink-0 border-b border-line bg-amber-50/40 p-3 text-xs text-amber-900">
+            <div className="mx-3 mt-3 shrink-0 rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900">
               <h2 className="font-semibold">{t("assistant.guide.title")}</h2>
               <p className="mt-1">{t("assistant.guide.intro")}</p>
               <ol className="mt-1 list-decimal space-y-0.5 pl-4">
@@ -989,63 +1171,85 @@ export function AssistantPage() {
 
           {!selectedId ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
-              <div className="mx-auto max-w-2xl">
-                <h2 className="text-base font-semibold text-slate-900">
-                  {sessions.length === 0 ? t("assistant.empty.noSessionsTitle") : t("assistant.composer.newSessionHint")}
-                </h2>
-                {sessions.length === 0 ? (
-                  <p className="mt-1 text-sm text-slate-500">{t("assistant.empty.noSessionsHint")}</p>
-                ) : null}
-                <div className="mt-4">
+              <div className="mx-auto max-w-2xl space-y-4">
+                <div className="rounded-2xl border border-line bg-surface-muted/40 p-4">
+                  <h2 className="text-base font-semibold text-slate-900">
+                    {sessions.length === 0
+                      ? t("assistant.empty.noSessionsTitle")
+                      : t("assistant.composer.newSessionHint")}
+                  </h2>
+                  {sessions.length === 0 ? (
+                    <p className="mt-1 text-sm text-slate-500">{t("assistant.empty.noSessionsHint")}</p>
+                  ) : null}
+                </div>
+                <div>
                   <h3 className="text-sm font-semibold text-slate-800">{t("assistant.empty.samplesTitle")}</h3>
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                    {(
-                      [
-                        "assistant.empty.sample1",
-                        "assistant.empty.sample2",
-                        "assistant.empty.sample3",
-                        "assistant.empty.sample4",
-                      ] as MessageKey[]
-                    ).map((key) => (
+                  <div className={clsx("mt-2 grid gap-2", !compact && "sm:grid-cols-2")}>
+                    {SAMPLE_KEYS.map((key) => (
                       <button
                         key={key}
                         type="button"
                         onClick={() => void pickSample(t(key))}
-                        className="min-h-11 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm text-slate-700 shadow-sm transition-colors hover:bg-surface-hover"
+                        className="min-h-11 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm text-slate-700 shadow-sm transition-colors hover:border-line-strong hover:bg-surface-hover"
                       >
                         {t(key)}
                       </button>
                     ))}
                   </div>
                 </div>
-                <div className="mt-5 grid gap-3 text-xs text-slate-600 sm:grid-cols-3">
-                  <div>
-                    <h3 className="font-semibold text-emerald-700">{t("assistant.empty.canTitle")}</h3>
-                    <ul className="mt-1 list-disc space-y-1 pl-4">
-                      <li>{t("assistant.empty.can1")}</li>
-                      <li>{t("assistant.empty.can2")}</li>
-                      <li>{t("assistant.empty.can3")}</li>
-                      <li>{t("assistant.empty.can4")}</li>
-                    </ul>
+                <details
+                  open={!compact}
+                  className="group rounded-2xl border border-line bg-surface-muted/30"
+                >
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-2 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
+                    {t("assistant.empty.aboutTitle")}
+                    <svg
+                      viewBox="0 0 20 20"
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 text-slate-500 motion-safe:transition-transform group-open:rotate-180"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M5.5 8l4.5 4.5L14.5 8" />
+                    </svg>
+                  </summary>
+                  <div
+                    className={clsx(
+                      "grid gap-3 px-4 pb-4 text-xs text-slate-600",
+                      !compact && "sm:grid-cols-3",
+                    )}
+                  >
+                    <div>
+                      <h3 className="font-semibold text-emerald-700">{t("assistant.empty.canTitle")}</h3>
+                      <ul className="mt-1 list-disc space-y-1 pl-4">
+                        <li>{t("assistant.empty.can1")}</li>
+                        <li>{t("assistant.empty.can2")}</li>
+                        <li>{t("assistant.empty.can3")}</li>
+                        <li>{t("assistant.empty.can4")}</li>
+                      </ul>
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-red-700">{t("assistant.empty.limitsTitle")}</h3>
+                      <ul className="mt-1 list-disc space-y-1 pl-4">
+                        <li>{t("assistant.empty.limit1")}</li>
+                        <li>{t("assistant.empty.limit2")}</li>
+                        <li>{t("assistant.empty.limit3")}</li>
+                        <li>{t("assistant.empty.limit4")}</li>
+                      </ul>
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-slate-700">{t("assistant.empty.dataTitle")}</h3>
+                      <ul className="mt-1 list-disc space-y-1 pl-4">
+                        <li>{t("assistant.empty.data1")}</li>
+                        <li>{t("assistant.empty.data2")}</li>
+                        <li>{t("assistant.empty.data3")}</li>
+                      </ul>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="font-semibold text-red-700">{t("assistant.empty.limitsTitle")}</h3>
-                    <ul className="mt-1 list-disc space-y-1 pl-4">
-                      <li>{t("assistant.empty.limit1")}</li>
-                      <li>{t("assistant.empty.limit2")}</li>
-                      <li>{t("assistant.empty.limit3")}</li>
-                      <li>{t("assistant.empty.limit4")}</li>
-                    </ul>
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-slate-700">{t("assistant.empty.dataTitle")}</h3>
-                    <ul className="mt-1 list-disc space-y-1 pl-4">
-                      <li>{t("assistant.empty.data1")}</li>
-                      <li>{t("assistant.empty.data2")}</li>
-                      <li>{t("assistant.empty.data3")}</li>
-                    </ul>
-                  </div>
-                </div>
+                </details>
               </div>
             </div>
           ) : detailQuery.isLoading && !detail ? (
@@ -1063,12 +1267,16 @@ export function AssistantPage() {
             </div>
           ) : (
             <MessageList
+              compact={compact}
               history={detail?.messages ?? []}
-              optimisticUser={selectedId ? optimisticBySession[selectedId] ?? null : null}
+              threadKey={selectedId}
+              optimisticUser={selectedId ? optimisticBySession[selectedId]?.content ?? null : null}
               live={displayLive}
               runError={currentError}
               stopped={Boolean(selectedId && stoppedBySession[selectedId])}
               onRetryLast={lastMessage ? () => void sendMessage(lastMessage) : undefined}
+              samples={SAMPLE_KEYS.map((sample) => t(sample))}
+              onPickSample={(text) => void pickSample(text)}
               approvals={approvalEntries}
               onDecision={handleDecision}
               onApprovalExpired={(id) =>
@@ -1093,68 +1301,107 @@ export function AssistantPage() {
           )}
 
           {pageError ? (
-            <p role="alert" className="shrink-0 border-t border-line bg-red-50 px-4 py-2 text-xs text-red-700">
+            <p
+              role="alert"
+              className="mx-3 mb-2 shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
               {pageError}
             </p>
           ) : null}
 
-          <div className="sticky bottom-0 shrink-0 border-t border-line bg-surface p-3">
-            {!selectedId ? (
-              <p className="mb-2 text-xs text-slate-500">{t("assistant.composer.newSessionHint")}</p>
-            ) : !config?.enabled ? (
-              <p className="mb-2 text-xs text-amber-700">{t("assistant.composer.disabled")}</p>
-            ) : !config?.ready ? (
-              <p className="mb-2 text-xs text-amber-700">{t("assistant.composer.notReady")}</p>
-            ) : null}
-            <textarea
-              ref={composerRef}
-              aria-label={t("assistant.composer.placeholder")}
-              placeholder={t("assistant.composer.placeholder")}
-              value={composerValue}
-              rows={2}
-              disabled={!selectedId}
-              onChange={(event) => {
-                if (!selectedId) return;
-                const value = event.target.value;
-                setDraftBySession((prev) => ({ ...prev, [selectedId]: value }));
-              }}
-              onCompositionStart={() => {
-                composingRef.current = true;
-              }}
-              onCompositionEnd={() => {
-                composingRef.current = false;
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey) return;
-                if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-                event.preventDefault();
-                if (!isRunning && ready && !sending && composerValue.trim()) void sendMessage();
-              }}
-              className="min-h-[64px] w-full resize-none rounded-xl border border-line bg-surface px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 shadow-sm outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-            />
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-slate-500">
-                {t("assistant.composer.hint")}
-                {selectedSession ? ` · ${selectedSession.title || t("assistant.untitled")}` : ""}
-              </span>
-              <div className="flex gap-2">
-                {isRunning ? (
-                  <Button
-                    variant="secondary"
-                    className="min-h-11 px-4"
-                    onClick={() => void stopRun()}
-                    disabled={stopping}
+          <div
+            className={clsx(
+              "shrink-0 border-t border-line bg-surface",
+              compact ? "px-3 py-2.5" : "px-4 py-3",
+            )}
+          >
+            <div className={compact ? undefined : "mx-auto w-full max-w-3xl"}>
+              {!selectedId ? (
+                <p className="mb-2 text-xs text-slate-500">{t("assistant.composer.newSessionHint")}</p>
+              ) : !config?.enabled ? (
+                <p className="mb-2 text-xs text-amber-700">{t("assistant.composer.disabled")}</p>
+              ) : !config?.ready ? (
+                <p className="mb-2 text-xs text-amber-700">{t("assistant.composer.notReady")}</p>
+              ) : null}
+              <div className="rounded-xl border border-line bg-surface shadow-sm transition-colors focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20">
+                <textarea
+                  ref={composerRef}
+                  aria-label={t("assistant.composer.placeholder")}
+                  placeholder={t("assistant.composer.placeholder")}
+                  value={composerValue}
+                  rows={2}
+                  disabled={!selectedId}
+                  onChange={(event) => {
+                    if (!selectedId) return;
+                    const value = event.target.value;
+                    setDraftBySession((prev) => ({ ...prev, [selectedId]: value }));
+                  }}
+                  onCompositionStart={() => {
+                    composingRef.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    composingRef.current = false;
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.shiftKey) return;
+                    if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    event.preventDefault();
+                    if (!isRunning && ready && !sending && composerValue.trim()) void sendMessage();
+                  }}
+                  className="block min-h-[56px] w-full resize-none rounded-t-xl bg-transparent px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                />
+                <div className="flex items-center gap-2 border-t border-line/70 px-2 py-1.5">
+                  <label className="flex shrink-0 items-center gap-1.5 text-xs text-slate-500">
+                    <span className="hidden shrink-0 min-[420px]:inline">{t("assistant.mode.label")}</span>
+                    <Select
+                      aria-label={t("assistant.mode.label")}
+                      title={
+                        currentMode === "manual"
+                          ? t("assistant.mode.manualHint")
+                          : t(MODE_KEYS[currentMode])
+                      }
+                      className="h-9 w-auto max-w-[8.5rem] rounded-lg border-line bg-surface-muted/40 px-2 py-0 text-xs"
+                      value={currentMode}
+                      disabled={!selectedId || updatingMode}
+                      onChange={(event) => handleModeChange(event.target.value as AssistantMode)}
+                    >
+                      {ASSISTANT_MODES.map((mode) => (
+                        <option key={mode} value={mode}>
+                          {t(MODE_KEYS[mode])}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                  <span
+                    className="min-w-0 flex-1 truncate text-[11px] text-slate-500"
+                    title={t("assistant.composer.hint")}
                   >
-                    {t("assistant.composer.stop")}
-                  </Button>
-                ) : null}
-                <Button
-                  className="min-h-11 px-4"
-                  onClick={() => void sendMessage()}
-                  disabled={!selectedId || isRunning || sending || !ready || composerValue.trim() === ""}
-                >
-                  {t("assistant.composer.send")}
-                </Button>
+                    {t("assistant.composer.hint")}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isRunning ? (
+                      <Button
+                        variant="secondary"
+                        size="none"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
+                        onClick={() => void stopRun()}
+                        disabled={stopping}
+                      >
+                        <StopIcon className="h-4 w-4 shrink-0" />
+                        <span>{t("assistant.composer.stop")}</span>
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="none"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
+                      onClick={() => void sendMessage()}
+                      disabled={!selectedId || isRunning || sending || !ready || composerValue.trim() === ""}
+                    >
+                      <SendIcon className="h-4 w-4 shrink-0" />
+                      <span>{t("assistant.composer.send")}</span>
+                    </Button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1164,6 +1411,11 @@ export function AssistantPage() {
       <Drawer open={mobileSessionsOpen} title={t("assistant.sessionsOpen")} onClose={() => setMobileSessionsOpen(false)}>
         <SessionList
           {...sessionListProps}
+          hideTitle
+          onCreate={async () => {
+            const id = await createSession();
+            if (id) setMobileSessionsOpen(false);
+          }}
           onSelect={(id) => {
             setSelectedId(id);
             setMobileSessionsOpen(false);

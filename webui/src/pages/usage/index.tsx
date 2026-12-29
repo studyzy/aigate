@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import type {
@@ -20,6 +20,7 @@ import { Button, Card, EmptyState, Input, PageHeader, Spinner } from "@/componen
 import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
+import { AgentIconsContext } from "@/lib/agentIcons";
 import type { BrandIcon } from "@/lib/brandIcons";
 import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
 import { formatNanosCompact, formatNumber, isValidDateLabel, todayISO } from "@/lib/format";
@@ -27,14 +28,25 @@ import { uniqueLabels } from "@/lib/labels";
 
 import { cacheReadRatio, compareNanos, sharePercent, successRate } from "./aggregation";
 import { RankingTable, dashboardPath, type RankingOrder, type RankingSort } from "./RankingTable";
+import { SessionsTab } from "./SessionsTab";
 import { TurnsTab } from "./TurnsTab";
 
 const RANKING_PAGE_SIZE = 50;
 
-type Tab = "overview" | "models" | "keys" | "users" | "groups" | "agents" | "endpoints" | "logs";
+type Tab = "overview" | "models" | "keys" | "users" | "groups" | "agents" | "endpoints" | "logs" | "sessions";
 type EntityFilter = "provider_model_id" | "service_model_id" | "api_key_id" | "user_id" | "group_id" | "endpoint";
 
-const TABS: readonly Tab[] = ["overview", "models", "keys", "users", "groups", "agents", "endpoints", "logs"];
+const TABS: readonly Tab[] = [
+  "overview",
+  "models",
+  "keys",
+  "users",
+  "groups",
+  "agents",
+  "endpoints",
+  "logs",
+  "sessions",
+];
 const ENTITY_FILTERS: readonly EntityFilter[] = [
   "provider_model_id",
   "service_model_id",
@@ -58,6 +70,14 @@ const RANKING_GROUP_BY: Partial<Record<Tab, DashboardGroupBy>> = {
   agents: "agent",
   endpoints: "endpoint",
 };
+// 轮次/会话共用同一组过滤键。
+const TURNS_FILTERS: readonly EntityFilter[] = [
+  "provider_model_id",
+  "service_model_id",
+  "api_key_id",
+  "user_id",
+  "group_id",
+];
 const APPLICABLE_FILTERS: Record<Tab, readonly EntityFilter[]> = {
   overview: [],
   models: ["provider_model_id", "service_model_id"],
@@ -66,7 +86,8 @@ const APPLICABLE_FILTERS: Record<Tab, readonly EntityFilter[]> = {
   groups: ["group_id"],
   agents: [],
   endpoints: ["endpoint"],
-  logs: ["provider_model_id", "service_model_id", "api_key_id", "user_id", "group_id"],
+  logs: TURNS_FILTERS,
+  sessions: TURNS_FILTERS,
 };
 const SORTS: readonly RankingSort[] = ["cost", "requests", "tokens", "success_rate", "dimension"];
 
@@ -94,6 +115,25 @@ function readFilters(params: URLSearchParams, keys: readonly EntityFilter[]): Re
   return filters;
 }
 
+const TURNS_FILTER_CLEAR: Record<string, string> = {
+  provider_model_id: "",
+  service_model_id: "",
+  api_key_id: "",
+  user_id: "",
+  group_id: "",
+};
+
+// 轮次/会话沿用 logs 的过滤键；group_id=0 表示未归属分组，不作为过滤条件。
+function turnsFiltersFor(params: URLSearchParams): Record<string, string> {
+  const filters: Record<string, string> = {};
+  APPLICABLE_FILTERS.logs.forEach((key) => {
+    const value = params.get(key);
+    if (value !== null && value !== "") filters[key] = value;
+  });
+  if (filters.group_id === "0") delete filters.group_id;
+  return filters;
+}
+
 function formatRate(value: number | null): string {
   if (value === null) return "—";
   return Number.isInteger(value) ? value.toFixed(0) + "%" : value.toFixed(1) + "%";
@@ -117,6 +157,7 @@ const TREND_OPTIONS: readonly { key: TrendMetric; label: "usage.costSettlement" 
 export function UsagePage() {
   const { t } = useI18n();
   const toast = useToast();
+  const customIcons = useContext(AgentIconsContext);
   const [params, setParams] = useSearchParams();
   const { tab, normalize } = resolveTab(params);
 
@@ -284,12 +325,7 @@ export function UsagePage() {
     enabled: rankingGroupBy !== null,
   });
 
-  const logsFilters: Record<string, string> = {};
-  APPLICABLE_FILTERS.logs.forEach((filter) => {
-    const value = params.get(filter);
-    if (value !== null && value !== "") logsFilters[filter] = value;
-  });
-  if (logsFilters.group_id === "0") delete logsFilters.group_id;
+  const logsFilters = turnsFiltersFor(params);
 
   const currency =
     dateQuery.data?.platform_currency ??
@@ -559,19 +595,25 @@ export function UsagePage() {
             page={page}
             onPage={(next) => patch({ page: String(next) })}
             filters={logsFilters}
-            onClearFilters={() =>
-              patch({
-                provider_model_id: "",
-                service_model_id: "",
-                api_key_id: "",
-                user_id: "",
-                group_id: "",
-              })
-            }
+            onClearFilters={() => patch(TURNS_FILTER_CLEAR)}
             keyNames={keyNames}
             userNames={userNames}
             groupNames={groupNames}
             modelCurrencies={modelCurrencies}
+          />
+        ) : tab === "sessions" ? (
+          <SessionsTab
+            start={start}
+            end={end}
+            page={page}
+            onPage={(next) => patch({ page: String(next) })}
+            filters={logsFilters}
+            onClearFilters={() => patch(TURNS_FILTER_CLEAR)}
+            keyNames={keyNames}
+            userNames={userNames}
+            groupNames={groupNames}
+            modelCurrencies={modelCurrencies}
+            onViewTurns={() => selectTab("logs")}
           />
         ) : (
           <>
@@ -601,7 +643,7 @@ export function UsagePage() {
                   rowIdentifier={rankingRowIdentifier}
                   rowIcon={(row) => {
                     if (rankingGroupBy === "model") return modelIconFor(row);
-                    if (rankingGroupBy === "agent") return resolveAgentIcon(row.agent);
+                    if (rankingGroupBy === "agent") return resolveAgentIcon(row.agent, customIcons);
                     return null;
                   }}
                   onViewLogs={rankingGroupBy === "key" || rankingGroupBy === "user" || rankingGroupBy === "group" ? viewLogsForRow : undefined}

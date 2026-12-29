@@ -297,6 +297,8 @@ erDiagram
         varchar turn_source "轮次来源(header/inferred)"
         varchar turn_id "请求头X-Conversation-Request-ID原始标识"
         varchar request_id "请求日志行ID"
+        varchar session_key "会话分组键(64位十六进制)"
+        varchar session_id "原始会话标识"
         bigint prompt_tokens "输入Token数"
         bigint completion_tokens "输出Token数"
         bigint total_tokens "总Token数"
@@ -942,6 +944,7 @@ erDiagram
         int user_key_limit "单用户密钥数上限"
         varchar platform_currency "平台结算币种"
         text agent_ua_rules "User-Agent 规范化规则(JSON；空串=未初始化，[]=显式清空)"
+        text agent_identify_rules "Agent识别规则(JSON；空串=未初始化，[]=显式清空)"
         boolean auto_service_model_backfill_v1 "服务模型回填开关"
         varchar smtp_host "SMTP主机(空=未配置)"
         int smtp_port "SMTP端口"
@@ -963,5 +966,11 @@ erDiagram
         bigint request_count "请求次数"
         datetime first_seen_at "首次观察时间"
         datetime last_seen_at "最近观察时间"
+    }
+
+    agent_profiles {
+        varchar name "规范Agent名(小写token，主键)"
+        text icon "图标配置(builtin:key 或 PNG data URI)"
+        datetime updated_at "更新时间"
     }
 ```

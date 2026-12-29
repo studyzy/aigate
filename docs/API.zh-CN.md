@@ -2877,7 +2877,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 }
 ```
 
-`agent` 是按当前 `settings.agent_ua_rules` 规则解析请求完整 `User-Agent` 得到的规范名（例如 `codex`、`dsh`，或 `curl` 这类产品 token）：规则按配置顺序匹配，首条产生非空名字的规则生效；捕获模式取唯一捕获组的捕获文本（按规范名口径：ASCII 小写、仅保留 RFC 9110 产品 token 字符、最多 64 字节），固定名模式取固定名（保存时已校验为规范名）。全部未命中、`User-Agent` 缺失或规则为空时取空串 `""`。规则变更不回溯改写历史行；该字段出现前的历史行取值为空串 `""`。
+`agent` 是请求记账时按当前 `settings.agent_identify_rules` 规则识别出的规范 Agent 标识（例如 `codex`、`dsh`、`openclaw`，或 `curl` 这类产品 token；识别规则与三协议提示词口径见 §3.7「Agent 识别规则」）：规则按配置顺序匹配，首条产生非空名字的规则生效；捕获模式取唯一捕获组文本经规范名口径规范化（ASCII 小写、仅保留 RFC 9110 产品 token 字符、最多 64 字节），固定名模式取固定名。三个聊天入口在提示词改写前结合请求头与系统提示词识别，非聊天入口仅按请求头规则识别。全部未命中或规则为空时取空串 `""`。规则变更不回溯改写历史行；该字段出现前的历史行取值为空串 `""`。
 
 两者的错误：日期 / `group_by` / id 过滤非法返回 `400`；数据库错误返回 `500`。
 
@@ -2889,6 +2889,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 | 参数 | 类型 | 说明 |
 |------|------|------|
 | `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | 参数名与含义同 `/admin/usage/logs`。`user_id` / `group_id` / `api_key_id` 是轮级归属：命中轮次后返回该轮全部调用（含内部路由调用，其归属字段为 0、`count_toward_quota=false`）；`provider_model_id` / `service_model_id` 与 `start` / `end` 作用在调用上，只返回匹配调用并据此重算轮次汇总。 |
+| `session_key` | string | 可选，仅本接口接受。非空值必须是 64 位小写十六进制；空表示不过滤，其他取值返回 `400`（`invalid session_key`）。作为调用级筛选：至少有一条匹配调用带该会话键的轮次才入选，轮次汇总只含匹配调用。 |
 | `page` / `page_size` | integer | `page` 默认 1；`page_size` 默认 50（上限 500）。非法值返回 `400`（`invalid page` / `invalid page_size`）。 |
 
 排序与分页：轮次按 `MAX(created_at)` 倒序（同一时间按轮次键倒序），先分页取当前页轮次再取调用；
@@ -2896,9 +2897,14 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 
 汇总口径：`call_count = len(calls)`；`success_count` 为 2xx 调用数，`failure_count` 为其余调用数；
 五个 token 字段与 `cost_platform_nanos` 为组内调用求和（`cost_platform_nanos` 为十进制字符串）；
-`started_at` 取最早调用的 `created_at - latency`，`ended_at` 取最晚 `created_at`，
+`started_at` 取最早调用的 `created_at`（请求开始），`ended_at` 取最晚调用的 `created_at + latency`，
 `duration_ms = ended_at - started_at`（毫秒，非负）；轮级 `api_key_id` / `user_id` / `group_id`
 取最早一条 `api_key_id != 0` 的调用，全部为 0 时回到最早调用。
+
+展开会话：传 `session_key=<key>`（会话列表行的 `key`），并只传 `start`、`end`、
+`provider_model_id`、`service_model_id` 与分页参数，不传 `user_id` / `group_id` / `api_key_id`。
+会话级归属已在会话列表命中，这样展开后的 `total` 与该会话的 `turn_count` 一致；轮级归属筛选
+可能命中不同的轮次集合。
 
 `source` 取值：`header`（请求头 `X-Conversation-Request-ID` 显式指定，`turn_id` 为该头原始值）、
 `inferred`（无轮次请求头，Codex 按客户端 `turn_id` 或回退会话与最新用户提问推断，或由 dsh、omp、Claude Code CLI、pi、Kilo Code 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
@@ -2964,9 +2970,9 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
       "key": "8f3c2a0b9d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4",
       "source": "header",
       "turn_id": "conv-123",
-      "started_at": "2026-09-01T15:59:59.488Z",
-      "ended_at": "2026-09-01T16:00:00.512Z",
-      "duration_ms": 1024,
+      "started_at": "2026-09-01T16:00:00Z",
+      "ended_at": "2026-09-01T16:00:00.768Z",
+      "duration_ms": 768,
       "api_key_id": 3,
       "user_id": 2,
       "group_id": 1,
@@ -3040,9 +3046,83 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
 }
 ```
 
-错误：日期 / id 过滤 / 分页非法返回 `400`；数据库错误返回 `500`。旧的
+错误：日期 / id 过滤 / `session_key` / 分页非法返回 `400`（`session_key` 仅本接口接受）；数据库错误返回 `500`。旧的
 `/admin/usage/logs` 与 `/admin/usage/export` 的字段与语义保持不变；`/api/user/usage/logs`
 保留其分页与隔离语义，字段改为 §4.3 所述的服务端模型安全字段。
+
+#### GET /admin/usage/sessions
+
+按会话聚合的用量查询。一个会话 = 同一会话键下的全部调用（同一 API Key 下解析出同一会话标识的全部
+调用，可包含多轮、辅助请求与内部路由调用）。按会话内匹配调用的最近活动时间（`MAX(created_at)`
+倒序，同一时间按会话键倒序）分页。响应只含摘要，不内联轮次或调用明细；展开会话请用
+`GET /admin/usage/turns?session_key=<key>`。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | 参数名与含义同 `/admin/usage/logs`。`user_id` / `group_id` / `api_key_id` 是会话级归属：会话归属取会话内最早一条 `api_key_id != 0` 的调用（全部为 0 时取最早调用）。归属按整个会话的调用判定，故归属筛选命中整个会话，不受调用级 `provider_model_id` / `service_model_id` / `start` / `end` 条件影响。模型与日期条件作用在调用上：只返回至少有一条匹配调用的会话，会话汇总按匹配调用重算。 |
+| `page` / `page_size` | integer | `page` 默认 1；`page_size` 默认 50（上限 500）。非法值返回 `400`（`invalid page` / `invalid page_size`）。 |
+
+范围与会话标识：仅包含 `session_key` 非空的行。本特性上线前的历史行与未解析出会话标识的请求，
+会话字段为空，不出现在会话列表且不回填。会话标识按上文 `/admin/usage/turns` 中同一套按客户端解析
+请求头/请求体的规则解析，但独立于轮次分类：一个请求无论被归为 `header`、
+`inferred` 还是 `single` 轮，是辅助请求还是内部路由调用，只要解析出会话标识就归入其会话。
+会话标识先去空白；超过 128 字节、非法 UTF-8 或含 C0/DEL 控制字符的标识按缺失处理。`session_id`
+为落库用于展示的清洗后原始标识。会话键包含 API Key 作用域（`api_key_id` + 标识哈希）：同一
+`session_id` 在不同 API Key 下是互不合并的两个会话。
+
+归属：会话归属调用的 `api_key_id` / `user_id` / `group_id` 与 `session_id` 取自会话归属调用——
+整个会话内最早一条 `api_key_id != 0` 的调用（全部为 0 时取最早调用）；`session_id` 为空时取会话内
+最早一条非空标识。归属按会话一次判定（不是逐调用），长会话的归属筛选开销有界。已知限制：密钥中途
+改分组/归属时，同一会话内早先与后续调用的归属字段可能不同；会话级筛选命中后返回整个会话的匹配
+调用，与 `/admin/usage/turns` 按轮次逐轮归属筛选的结果不保证一致。
+
+汇总口径：`turn_count` 为匹配调用去重后的轮次数（按 `turn_key`，历史行回退 `r:<id>`），包含
+`single` 轮——等于只带 `session_key`、调用级筛选与分页展开该会话时轮次接口返回的 `total`；
+`call_count` 为匹配调用数；`success_count` 为 2xx 调用数，`failure_count` 为其余调用数；五个 token
+字段与 `cost_platform_nanos`（十进制字符串）为匹配调用之和；`started_at = min(created_at)`、
+`ended_at = max(created_at + latency)` 均按匹配调用计算（`created_at` 为请求开始时刻、`latency`
+为其耗时毫秒）；`agents` 为非空 `agent` 去重后升序列表；`models` 为非空 `{provider, model}` 去重后
+按 `provider`、`model` 升序列表。响应不内联 `turns` 或 `calls`。
+
+```json
+{
+  "sessions": [
+    {
+      "key": "[REDACTED]",
+      "session_id": "conv-123",
+      "started_at": "2026-09-01T16:00:00Z",
+      "ended_at": "2026-09-01T16:00:00.768Z",
+      "api_key_id": 3,
+      "user_id": 2,
+      "group_id": 1,
+      "turn_count": 1,
+      "call_count": 2,
+      "success_count": 2,
+      "failure_count": 0,
+      "prompt_tokens": 240,
+      "completion_tokens": 80,
+      "total_tokens": 320,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "cost_platform_nanos": "1000000000",
+      "agents": ["dsh"],
+      "models": [
+        { "provider": "zhipu", "model": "glm-5.1" }
+      ]
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 50,
+  "currency": "CNY"
+}
+```
+
+排序与分页：会话按匹配调用的 `MAX(created_at)` 倒序（同一时间按会话键倒序）；`total` 为匹配会话数，
+只对当前页会话键聚合。`sessions` 恒为数组（空结果 `[]`）。`currency` 取 `settings.platform_currency`，
+所有 `cost_platform_nanos` 均以该币种计。错误：无有效 token 返回 `401`，非管理员 token（如
+`group_admin`）返回 `403`，日期 / id 筛选 / 分页非法返回 `400`，数据库错误返回 `500`。`session_key`
+不是本接口参数；格式非法的 `session_key` 只在 `/admin/usage/turns` 返回 `400 invalid session_key`。
 
 #### GET /admin/usage/export
 
@@ -3073,7 +3153,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `start` / `end` | string | `YYYY-MM-DD`，按业务时区解释；`end` 含当日整天；都不传则不限日期；非法日期或 `start > end` 返回 `400`。 |
 | `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | 可选精确过滤；参数出现即过滤，所以显式 `0` 也生效（`group_id=0` 表示未分组，`service_model_id=0` 表示未解析下游模型的流量）；出现但非合法非负整数返回 `400`。 |
 | `endpoint` | string | 可选精确过滤；参数出现即过滤，`endpoint=` 匹配空串（无法归类的流量）。 |
-| `agent` | string | 可选精确过滤，值为按当前 `settings.agent_ua_rules` 规则解析请求完整 `User-Agent` 得到的规范名（与 `/admin/usage/logs` 的 `agent` 字段同一口径）。仅允许与 `group_by=agent` 或 `group_by=date` 组合（两者均可再带 `endpoint`），且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用，其他组合返回 `400`。参数出现即过滤，`agent=` 匹配未知智能体（空串）；与 `group_by=date` 组合时得到该智能体的按日走势。 |
+| `agent` | string | 可选精确过滤，值为记账时按当前 `settings.agent_identify_rules` 规则识别得到的规范名（与 `/admin/usage/logs` 的 `agent` 字段同一口径，见 §3.7）。仅允许与 `group_by=agent` 或 `group_by=date` 组合（两者均可再带 `endpoint`），且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用，其他组合返回 `400`。参数出现即过滤，`agent=` 匹配未知智能体（空串）；与 `group_by=date` 组合时得到该智能体的按日走势。 |
 | `sort` | string | `cost`（默认）、`requests`、`tokens`、`success_rate` 或 `dimension`；`date` 与 `status_code` 固定升序。 |
 | `order` | string | `asc` 或 `desc`（默认）。 |
 | `limit` / `offset` | integer | `limit` 默认 50（上限 500），`offset` 默认 0；两者只影响 `rows`。 |
@@ -3278,7 +3358,8 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `global_max_parallel_requests` | integer | 全站（Org）最大并发请求数；默认 `0` = 不限。 |
 | `user_key_limit` | integer | 每用户自助密钥数量上限，默认 `5`；`0` = 不限（见 §4.4）。 |
 | `platform_currency` | string | 平台结算币种（ISO 4217 大写），默认 `CNY`。每笔请求的 `cost_platform_nanos` 按记账时刻汇率折算到该币种并定死。 |
-| `agent_ua_rules` | array | User-Agent 规范化规则数组，元素为 `{pattern, name?}`：`pattern` 为正则；`name` 省略或为空时须恰好包含一个捕获组，用其捕获文本作为规范名；`name` 非空时为固定名，且 `pattern` 不得含捕获组；规范名须为 ASCII 小写、仅 RFC 9110 产品 token 字符、不超过 64 字节。数组顺序即匹配优先级。服务启动时若尚未初始化会写入 9 条初始规则（旧内置识别规则），默认行为与旧内置规则一致；`[]` 表示显式清空（重启不会重新写入初始规则）。 |
+| `agent_ua_rules` | array | 旧版 User-Agent 规则视图（兼容字段）：当前生效规则中 User-Agent 头规则的子集，元素严格只含 `pattern` 与可选 `name`（`name` 为空时省略该键），**恒为数组**（`[]` 不为 `null`）。完整识别规则见 `agent_identify_rules`；读写与兼容合并语义见下文。 |
+| `agent_identify_rules` | array | 完整有序 Agent 识别规则数组（OpenAPI `Settings.required` 包含本字段，**恒为数组**，空列表为 `[]`）。元素结构 `{source?, header?, pattern, name?}`（仅 `pattern` 必填），数组顺序即匹配优先级，最多 100 条。识别结果同时作用于用量 `agent` 维度与 Agent 上下文策略（§3.17）；结构、校验、默认 11 条规则与迁移行为详见下文「Agent 识别规则」。 |
 | `smtp_host` | string | SMTP 主机；`""` = 邮件通道关闭（站内通知照常工作）。 |
 | `smtp_port` | integer | SMTP 端口；配置 `smtp_host` 时必填且在 1..65535。 |
 | `smtp_username` | string | SMTP 用户名；`""` = 不认证；`smtp_host` 非空且用户名非空时必须有已保存密码。 |
@@ -3293,13 +3374,25 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 
 #### GET /admin/settings
 
-本读取为部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段 `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、`agent_ua_rules`、`public_base_url` 等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
+本读取为部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段 `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、`agent_ua_rules`、`agent_identify_rules`、`public_base_url` 等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
 
-服务启动时创建默认行；若 `agent_ua_rules` 尚未初始化，此时写入 9 条初始规则（旧内置识别规则）。
-除 `agent_ua_rules` 外默认为 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；SMTP 字段默认
+服务启动时创建默认行；启动阶段识别规则引擎（`agentUAEng.Start`）若发现 `settings.agent_identify_rules` 列
+为空串（尚未初始化），会先执行一次性种子或迁移并写回该新列（旧 `agent_ua_rules` 列不再由引擎或 `PUT` 写入）：
+旧 `agent_ua_rules` 也为空时写入 **11 条默认规则**（8 条专用 `User-Agent` 规则 + 2 条预置 OpenClaw/Hermes
+`system_prompt` 规则 + 1 条 `User-Agent` 首 token 兜底规则，见下文「Agent 识别规则」）；旧 `agent_ua_rules`
+非空（如旧版默认 9 条或自定义 UA 规则）时解析旧规则，把尚未存在的两条内置 `system_prompt` 规则（按 `name` 或
+`pattern` 判重）插入默认 `User-Agent` 兜底规则 `^([^/;(\s]+)` 之前（无兜底规则则追加到末尾），
+再写入新列。管理员显式保存 `[]` 后重启不会重新写入种子。
+
+除规则字段外其余字段默认 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；SMTP 字段默认
 `smtp_security = "starttls"`，其余为空/`0`（因此 `smtp_password_set` 为 `false`）；成本告警字段默认
 `cost_alert_enabled = true`、`cost_burn_threshold_percent = 90`、`cost_spike_multiplier = 2`、
-`cost_spike_min_amount = 1`。因此 `GET` 总是返回已存储的 `agent_ua_rules`；仅当管理员显式清空后才是 `[]`。
+`cost_spike_min_amount = 1`。
+
+`GET` 的 `agent_identify_rules` 返回当前完整规则（仅在新列仍为空串的未初始化兼容环境下回退读取旧
+`agent_ua_rules` 列）；`agent_ua_rules` 是从同一组规则中筛出的 `User-Agent` 头规则子集（只含 `pattern`
+与非空 `name`）。因此全新默认配置下 `agent_identify_rules` 有 **11** 条，而 `agent_ua_rules` 有 **9** 条；
+两者都返回已存储规则的当前视图，显式清空后均为 `[]`。
 
 ```json
 {
@@ -3314,7 +3407,27 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
   "platform_currency": "CNY",
   "agent_ua_rules": [
     {"pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
-    {"pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"}
+    {"pattern": "(?i)^(dsh)(?:[-_]|[/;(\\s]|$)"},
+    {"pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"},
+    {"pattern": "(?i)^codebuddy-code(?:[/;(\\s]|$)", "name": "codebuddy-code"},
+    {"pattern": "(?i)^codebuddy-ide(?:[/;(\\s]|$)", "name": "codebuddy-ide"},
+    {"pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
+    {"pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
+    {"pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+    {"pattern": "^([^/;(\\s]+)"}
+  ],
+  "agent_identify_rules": [
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^(dsh)(?:[-_]|[/;(\\s]|$)"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^codebuddy-code(?:[/;(\\s]|$)", "name": "codebuddy-code"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^codebuddy-ide(?:[/;(\\s]|$)", "name": "codebuddy-ide"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+    {"source": "system_prompt", "pattern": "^You are a personal assistant running inside OpenClaw", "name": "openclaw"},
+    {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
+    {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
   ],
   "smtp_host": "",
   "smtp_port": 0,
@@ -3345,7 +3458,8 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `global_max_parallel_requests` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_max_parallel_requests must be >= 0`。 |
 | `user_key_limit` | integer | 必须 `>= 0`；`0` 表示不限。 |
 | `platform_currency` | string | 必须是 ISO 4217 三位字母；空串被拒绝（结算币种没有「未配置」态）。大小写不敏感，落库为大写。改动只影响此后记账的请求。 |
-| `agent_ua_rules` | array | 可选。省略保持不变；`[]` 清空；数组整体替换并保留顺序。元素校验同 `GET` 的字段说明：非数组、未知字段、空/非法正则、捕获组数量不符、固定名不合法均返回 `400` 且不落库。保存后本实例立即生效，其他实例在 30 秒内收敛。 |
+| `agent_ua_rules` | array | 可选兼容字段，**仅接受 `User-Agent` 头规则**（元素仅含 `pattern` 与可选 `name`（旧版规则结构））。含 `system_prompt` 或其他头名返回 `400`（`agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`）。省略保持不变；传非空数组时与当前完整规则**合并**：顺序为「本次非兜底 UA 规则 → 现有非 User-Agent 规则（`system_prompt` 与自定义头规则，保留其相对顺序）→ 本次默认兜底规则 `^([^/;(\s]+)`」，合并后总条数须 ≤100；传 `[]` **清空全部规则**（连同 prompt 与自定义头规则一起清空）。只写 `agent_identify_rules` 新列。 |
+| `agent_identify_rules` | array | 可选。新版完整识别规则数组（最多 100 条）：省略保持不变；**必须传 JSON 数组，显式 `null` 返回 `400`**；传数组（含 `[]`）整体替换完整规则列表与顺序，`[]` 表示清空全部规则。同请求同时提供 `agent_identify_rules` 与 `agent_ua_rules` 时，**以 `agent_identify_rules` 为准**（`agent_ua_rules` 不再校验也不生效）。元素校验规则见下文「Agent 识别规则」：未知字段、非法 `source`、凭据请求头、非法正则、空 `pattern`、捕获组数量不符或非规范 `name` 均返回 `400` 且不落库。保存后本实例立即重载规则快照，其他实例在 30 秒内收敛。 |
 | `smtp_host` | string | `""` 表示停用邮件通道；保存时先去首尾空白，内部含空白或控制字符则拒绝。 |
 | `smtp_port` | integer | `smtp_host` 非空时必填且在 1..65535。 |
 | `smtp_username` | string | `smtp_host` 非空时，非空用户名必须有已保存或本次设置的密码，否则 `400 smtp password is required when smtp_username is set`；`smtp_host` 为空时不校验该项。 |
@@ -3358,7 +3472,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `cost_spike_multiplier` | number | 可选；须在 1..1000，否则返回 `400 cost_spike_multiplier must be between 1 and 1000`。 |
 | `cost_spike_min_amount` | integer | 可选；须 `>= 0`，负值返回 `400 cost_spike_min_amount must not be negative`。 |
 
-`agent_ua_rules` 校验失败返回 `400`，文案以 `agent_ua_rules` 开头；元素错误带规则下标（如 `agent_ua_rules[0].pattern is not a valid regular expression: …`）。
+`agent_identify_rules` 校验失败返回 `400`，错误文案以 `agent_identify_rules` 开头（如 `agent_identify_rules must be a JSON array`、`agent_identify_rules[0].pattern is not a valid regular expression: …`）；`agent_ua_rules` 自身校验失败以 `agent_ua_rules` 开头，含非 User-Agent 规则时文案为 `agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`。两种字段更新都只写 `settings.agent_identify_rules` 列，成功后当前实例立即 `Reload` 规则与图标快照，其他实例通过 30 秒 TTL 刷新收敛。
 
 SMTP 字段按「当前已保存配置 + 本次提交字段」合并后的生效配置整体校验；任一项非法则整个请求
 返回 `400` 且不写库。`smtp_password_set` 只读，请求中出现会被忽略。审计逐字段记录变更，
@@ -3382,7 +3496,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_ua_rules` 非数组、含未知字段、正则非法、捕获组数量不符或固定名不合法；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；成本告警字段非法（`cost_burn_threshold_percent`、`cost_spike_multiplier`、`cost_spike_min_amount`）；`quota_unit` 非法或被切换守卫阻止。 |
+| 400 | JSON 非法或请求体超过 1 MiB；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_identify_rules` 为 `null`/非数组、超 100 条、含未知字段、非法 `source`/`header`、凭据请求头、正则非法、空 `pattern`、捕获组数量不符或固定名不合法；`agent_ua_rules` 含非 User-Agent 头规则、非数组或其自身校验失败（或与保留规则合并后超过 100 条）；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；成本告警字段非法（`cost_burn_threshold_percent`、`cost_spike_multiplier`、`cost_spike_min_amount`）；`quota_unit` 非法或被切换守卫阻止。 |
 | 500 | 数据库错误；或设置已保存但当前实例重载 User-Agent 规则失败（`settings saved, but this instance failed to reload user-agent rules: …`）。 |
 
 ##### 全局预算计量单位
@@ -3416,6 +3530,88 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 - **模型日配额**：`ai_model.quota_day` 没有 `unit` 字段，不纳入本设置，始终按 Token 数量。
 - **审计**：设置更新记录在 `settings` 资源上；`quota_unit` 变化会产生 `quota_unit` 的
   before/after 审计项。
+
+##### Agent 识别规则（`agent_identify_rules`）
+
+`agent_identify_rules` 对应 OpenAPI schema `AgentIdentifyRule`（`type: object`，`additionalProperties: false`，
+`required: [pattern]`）。每条规则的字段如下（响应中 `source`、`header` 归一化后输出，空 `header` 与空 `name` 省略）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `source` | string | 可选（OpenAPI `enum: [header, system_prompt]`）：`header` 匹配 HTTP 请求头，`system_prompt` 匹配系统提示词文本。请求中省略或传 `""` 按 `header` 处理；响应中恒为 `"header"` 或 `"system_prompt"`。其他取值返回 `400`。 |
+| `header` | string | `source=header`（或省略 `source`）时指定请求头名：省略或 `""` 默认 `User-Agent`；必须是合法 RFC 9110 头名字符（字母数字与 `tchar` 符号），保存时按 HTTP 规范归一为标准 MIME 头大小写形式（`CanonicalMIMEHeaderKey`，如 `x-my-agent` → `X-My-Agent`），响应中返回归一后的名字。**凭据类请求头禁止作为来源**（名单见下），否则 `400`。`source=system_prompt` 时 `header` 必须省略或为空串，响应中省略该字段（非空返回 `400`）。 |
+| `pattern` | string（**必填**） | Go RE2 正则表达式（OpenAPI `required: [pattern]`、`pattern: '\S'`，即不能为纯空白），**最长 512 字节**（按 UTF-8 字节数计，不是字符数），首尾空白不裁剪但纯空白字符串拒绝。默认区分大小写，需要忽略大小写时在正则内写 `(?i)`。必须是可编译的合法正则。 |
+| `name` | string | 可选固定名（OpenAPI `maxLength: 64`）。**固定名模式**（`name` 非空）：`pattern` **不得含捕获组**（`NumSubexp == 0`；`(?:...)` 非捕获组不计入），命中后直接返回 `name`；`name` 本身必须是规范名（ASCII 小写、仅 RFC 9110 产品 token 字符 `tchar`、非空、不超过 64 字节，即 `CanonicalName(name) == name`，含大写字母或非规范字符会返回 `400`）。**捕获模式**（`name` 省略或 `""`，响应中省略 `name`）：`pattern` **必须恰好包含一个捕获组**（`NumSubexp == 1`），命中后取捕获组文本做规范化（转 ASCII 小写、剔除非 `tchar` 字符、截断至最多 64 字节）作为 Agent 标识；规范化后为空串时视为未命中，继续匹配后续规则。 |
+
+凭据头黑名单（大小写不敏感）：以下 9 个头名一律拒绝——`authorization`、`proxy-authorization`、`cookie`、
+`set-cookie`、`x-api-key`、`x-api-token`、`api-key`、`x-auth-token`、`x-access-token`；此外任何小写形式
+以 `x-api-` 开头且包含 `key` 的头名也拒绝（错误 `...header must not be a credential header`）。目的是防止密钥或会话片段
+被截入 Agent 标识并泄露到用量看板、导出或审计日志。
+
+匹配顺序与求值口径：
+
+- 按数组顺序自上而下匹配，**首条产生非空 Agent 标识的规则生效**并停止匹配；全部未命中时 `agent` 为空串 `""`。
+- `header` 规则：读取对应请求头的值并做 `TrimSpace`，去空白后为空则跳过该规则；HTTP 头名查找大小写不敏感。
+- `system_prompt` 规则：**惰性求值**——只有匹配推进到第一条需要它的 `system_prompt` 规则且前面的规则都未命中时才提取一次系统提示词，单次请求内复用；参与正则匹配的文本**最多截取前 8192 字节**（截断处按有效 UTF-8 处理）。
+- 数组总条数上限 **100**（`0`–`100` 均合法；显式 `[]` 表示清空全部规则，所有请求 `agent` 均为 `""`，重启不会重新种子）。
+
+默认 11 条规则（全新安装写入种子的精确顺序，0-based 下标）：
+
+| 下标 | `source` | `header` | `pattern`（正则原文） | `name` | 说明 |
+|------|-----------|-----------|------------------------|--------|------|
+| 0 | `header` | `User-Agent` | `(?i)^(codex)(?:[-_]|[/;(\s]|$)` | —（捕获模式） | Codex（捕获组模式） |
+| 1 | `header` | `User-Agent` | `(?i)^(dsh)(?:[-_]|[/;(\s]|$)` | —（捕获模式） | dsh 短名（捕获组模式） |
+| 2 | `header` | `User-Agent` | `(?i)^deepseek-harness(?:[-_]|[/;(\s]|$)` | dsh | DeepSeek Harness（固定名 dsh） |
+| 3 | `header` | `User-Agent` | `(?i)^codebuddy-code(?:[/;(\s]|$)` | codebuddy-code | CodeBuddy Code（固定名） |
+| 4 | `header` | `User-Agent` | `(?i)^codebuddy-ide(?:[/;(\s]|$)` | codebuddy-ide | CodeBuddy IDE（固定名） |
+| 5 | `header` | `User-Agent` | `(?i)^(?:cli\b.*codebuddy(?:[/_\s-]|$)|codebuddy(?:[/_\s-]|$).*\bcli\b)` | codebuddy-code | CLI 与 codebuddy 组合 UA（固定名） |
+| 6 | `header` | `User-Agent` | `(?i)^(?:codebuddy[-_ ]?ide\b|codebuddy(?:[/_\s-]|$))` | codebuddy-ide | CodeBuddy IDE 变体 UA（固定名） |
+| 7 | `header` | `User-Agent` | `(?i)^workbuddy\b|^cli\b.*workbuddy(?:[/_\s-]|$)` | workbuddy | WorkBuddy（固定名） |
+| 8 | `system_prompt` | （省略） | `^You are a personal assistant running inside OpenClaw` | openclaw | 预置 OpenClaw 系统提示词规则（固定名） |
+| 9 | `system_prompt` | （省略） | `^You are Hermes Agent, built by Nous Research` | hermes | 预置 Hermes 系统提示词规则（固定名） |
+| 10 | `header` | `User-Agent` | `^([^/;(\s]+)` | —（捕获模式） | 默认兜底：取 User-Agent 首个产品 token（捕获组） |
+
+预置系统提示词正则原文（均为无捕获组的固定名规则，锚定在系统提示词开头匹配）：
+
+- OpenClaw：`source=system_prompt`，`pattern` 为 `^You are a personal assistant running inside OpenClaw`，`name` 为 `openclaw`（默认下标 8）。
+- Hermes：`source=system_prompt`，`pattern` 为 `^You are Hermes Agent, built by Nous Research`，`name` 为 `hermes`（默认下标 9）。
+- 默认 `User-Agent` 首 token 兜底正则 `^([^/;(\s]+)`固定排在默认顺序的最后（0-based 下标 **10**）。
+
+全新安装默认的完整 `agent_identify_rules` JSON 数组（与 `GET /admin/settings` 响应一致）：
+
+```json
+[
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(dsh)(?:[-_]|[/;(\\s]|$)"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^codebuddy-code(?:[/;(\\s]|$)", "name": "codebuddy-code"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^codebuddy-ide(?:[/;(\\s]|$)", "name": "codebuddy-ide"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+  {"source": "system_prompt", "pattern": "^You are a personal assistant running inside OpenClaw", "name": "openclaw"},
+  {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
+  {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
+]
+```
+
+不同入口的系统提示词提取口径（基于**改写前的原始请求体**提取，多段文本以换行符 `\n` 拼接；提取后整体最多取前 8192 字节）：
+
+| 入口协议 | 路由 | `system_prompt` 提取范围 |
+|---------|------|--------------------------|
+| Chat Completions（`chat.completions`） | `POST /v1/chat/completions` | `messages` 数组**开头连续** `role` 为 `system` 或 `developer` 的消息（遇到首个其他 `role` 或非对象元素即停止）；每条消息的 `content` 支持字符串或内容块数组（块 `type` 为 `text` 或未写 `type` 时取非空 `text`），非空文本段依次拼接。 |
+| Anthropic Messages（`anthropic.messages`） | `POST /v1/messages` | 顶层 `system` 字段（字符串，或 `type` 为 `text`/未写 `type` 的内容块数组拼接）；不从 `messages` 提取。 |
+| Responses（`responses`） | `POST /v1/responses` | 顶层非空字符串 `instructions`（若存在）在前，后接 `input` 数组**开头连续** `role` 为 `system` 或 `developer` 的消息（内容块额外允许 `type: input_text`）。 |
+
+识别结果的作用范围与时序：
+
+- **三个聊天入口**（`POST /v1/chat/completions`、`POST /v1/messages`、`POST /v1/responses`）：在解析出原始请求 JSON 后、
+  **Agent 上下文提示词改写/注入与 Responses 历史合并之前**执行完整识别（同时评估 `header` 与 `system_prompt` 规则）。
+  识别出的规范名写入请求上下文，**同时用于**：
+  1. **用量统计的 `agent` 维度**：随用量记录落库到 `llm_usage_logs.agent`，并用于用量查询的 `agent` 过滤与 `group_by=agent` 聚合（规则变更不回溯改写历史用量行）；
+  2. **Agent 上下文策略**（§3.17）：按该 `agent` 匹配提示词改写、禁用裁剪等策略。因此策略匹配的是客户端原始提示词对应的身份，而不是被网关注入改写后的提示词。
+- **非聊天入口**（如 `POST /v1/embeddings`、`POST /v1/images/generations`、`POST /v1/rerank`、`/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`）：只传入请求头，**仅匹配 `header` 规则**，`system_prompt` 规则一律跳过。
+
 #### POST /admin/settings/test-email
 
 用**当前已保存**的 SMTP 配置同步发送一封测试邮件（标题 `[AIGate] 测试邮件`，超时 10 秒）。
@@ -3438,9 +3634,9 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 
 #### GET /admin/settings/agent-ua-samples
 
-返回数据面累计观察到的原始 `User-Agent` 字符串（按字节精确、大小写敏感去重），并按**当前**
-`agent_ua_rules` 规则快照逐行实时分类。仅系统管理员可用（权限同其他全局设置路由）；无请求体、
-无 query 参数。
+返回数据面累计观察到的原始 `User-Agent` 字符串（按字节精确、大小写敏感去重），并按**当前完整
+`agent_identify_rules` 规则快照**逐行实时预览分类（仅作 UA 视角预览，口径见下文）。仅系统管理员可用
+（权限同其他全局设置路由）；无请求体、无 query 参数。
 
 ```json
 {
@@ -3452,10 +3648,11 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
       "last_seen_at": "2026-12-25T12:30:00Z",
       "agent": "codex",
       "matched_rule_index": 0,
-      "match_kind": "rule"
+      "match_kind": "rule",
+      "match_source": "header"
     }
   ],
-  "rule_count": 9,
+  "rule_count": 11,
   "limit": 2000
 }
 ```
@@ -3466,11 +3663,17 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | `samples[].user_agent` | string | 未经改写的原始 `User-Agent` 头。 |
 | `samples[].request_count` | integer | 携带该原文的请求次数。 |
 | `samples[].first_seen_at` / `last_seen_at` | string | 首次与最近一次观察到的时间，RFC 3339。 |
-| `samples[].agent` | string | 当前规则给出的规范名；未命中规则时为空串。 |
-| `samples[].matched_rule_index` | integer | 命中的 `agent_ua_rules` 下标，**从 0 开始**；未命中任何规则时为 `-1`。 |
+| `samples[].agent` | string | 当前规则快照预览给出的规范名；未命中规则时为空串 `""`。 |
+| `samples[].matched_rule_index` | integer | 命中的规则在**当前完整规则快照**（即 `agent_identify_rules` 顺序）中的下标，**从 0 开始**；未命中任何规则时为 `-1`。**不是** `agent_ua_rules` 子集数组的下标：默认 11 条完整规则下，`User-Agent` 首 token 兜底规则位于下标 **`10`**，OpenClaw/Hermes prompt 规则位于下标 `8`/`9`。 |
 | `samples[].match_kind` | string | `rule` = 命中普通规则；`prefix` = 命中默认兜底规则 `^([^/;(\s]+)`，`agent` 取首个产品 token；`none` = 未命中任何规则（`agent` 为空串、`matched_rule_index` 为 `-1`）。 |
-| `rule_count` | integer | 本次响应所用规则快照的条数；规则未初始化时为 `0`。 |
+| `samples[].match_source` | string | 命中规则的来源类型：命中请求头规则时为 `"header"`，未命中时为 `""`（空串）。本预览不执行 `system_prompt` 规则，因此此处不会出现 `"system_prompt"`。字段恒返回（代码中不带 `omitempty`）。 |
+| `rule_count` | integer | 本次预览所用的**当前完整规则快照**条数（与 `matched_rule_index` 基于同一快照；默认完整规则下为 **`11`**，规则未初始化时为 `0`）。 |
 | `limit` | integer | 观察列表容量上限（`2000`），达到上限后不再接纳新的 `User-Agent`。 |
+
+预览匹配口径（与线上完整识别不同）：样本记录只保存了 `User-Agent`，因此预览时**只向引擎提供 `User-Agent`
+请求头的取值，不提供系统提示词**。结果是只有 `User-Agent` 头规则可能命中样本；`system_prompt` 规则不会执行，
+**其他自定义请求头（非 `User-Agent`）规则也不会在此预览中命中**（线上真实请求若带相应自定义头仍可能命中它们）。
+同理，本接口的 `rule_count` 与 `matched_rule_index` 仍基于完整快照计算，不受预览只传 UA 的影响。
 
 分类在每次读取时按当前规则快照现场计算、不落库：保存新规则后下一次读取立即变化，既不会改写已存
 样本，也不回溯重算历史；启用该功能之前的请求不做回填。空列表也会返回 `samples`、`rule_count`
@@ -3482,6 +3685,141 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 401 | 未认证。 |
 | 403 | 角色不足，或 Cookie 会话认证调用缺少 `X-CSRF-Token`（`invalid csrf token`）。 |
 | 500 | 数据库错误。 |
+
+#### PUT /admin/settings/agent-profiles
+
+全量替换自定义 Agent 图标配置（存储于 `agent_profiles` 表），对应 OpenAPI `PUT /admin/settings/agent-profiles`。
+**仅系统管理员（`admin`）可用**（`auth.RequireAdmin`）；`group_admin`、`project_admin`、`user` 返回 `403 insufficient role`。
+
+语义要点：
+
+- **整体替换**：本次提交的 `profiles` 完整替换原有自定义图标配置（事务内写入传入项并删除未传入项）。显式传 `[]` 清空全部自定义图标（之后前端回退使用内置 Agent 图标映射）。
+- **空图标过滤**：校验时允许 `icon` 为 `""`（空串），但**落库前会忽略（过滤）所有 `icon == ""` 的项**；200 响应也只返回过滤后实际保存的项。
+- **生效与多实例收敛**：保存成功后当前实例立即重载识别引擎快照（`Reload`，同时包含规则与图标）；其他实例在 **30 秒**内通过后台 TTL 刷新自动收敛。
+- **审计**：记录 `settings` 资源（`field = "agent_profiles"`）的 before/after 摘要——内置图标记为 `name=builtin:<id>`，自定义 PNG 只记 `name=custom-png:<base64字符数>chars`，**不把 base64 原文写入审计日志**。
+- **请求体大小上限**：请求体 JSON 整体受全局 `httpx.MaxBodyBytes`（**1 MiB** = 1,048,576 字节）上限约束，超过返回 `400 request body too large`。一次提交多个自定义 PNG 图标时请控制图片体积（WebUI 上传时会先在浏览器端光栅化为小尺寸 PNG 再提交）。
+
+请求体对应 OpenAPI schema `UpdateAgentProfilesRequest`（`type: object`，`required: [profiles]`）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `profiles` | array | **必填数组**（OpenAPI `required: [profiles]`、`maxItems: 200`、元素 `AgentProfile`）：最多 **200** 条（按提交的数组长度校验，在过滤空图标项之前检查），**不接受省略、`null` 或非数组**（否则 `400 profiles must be a JSON array`）。显式 `[]` 清空全部自定义图标。 |
+
+数组元素的 schema 为 `AgentProfile`（`type: object`，`required: [name, icon]`，`additionalProperties: false`，保存时拒绝元素中的未知字段）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `name` | string | **必填**（`required: [name, icon]` 包含）：非空且**数组内唯一**的规范化 Agent 标识——必须等于其规范名（ASCII 小写、仅 RFC 9110 产品 token 字符 `tchar`、不超过 64 字节，`CanonicalName(name) == name`），为空、含大写/非法字符或与前面的项重复均返回 `400`。 |
+| `icon` | string | **必填键**（在 `required` 中；值为字符串，允许为空串 `""`，但空串项在保存时被忽略）。允许的图标值三种形式：① `""`（保存时过滤，不落库）；② `builtin:<id>`——固定前缀 `builtin:` 加 **1..40 位**后缀，后缀字符仅限 `[a-z0-9-]`（如 `builtin:codex`、`builtin:openai`、`builtin:pi`；后端只校验格式，WebUI 按内置图标目录渲染，未识别的内置 key 回退默认 Agent 图标）；③ PNG data URI `data:image/png;base64,<base64>`——其中 base64 部分**不超过 43000 个字符**，必须是合法的 standard base64，解码后字节数在 **8 到 32768（32 KiB）字节之间**（含两端）且以 8 字节 PNG 魔数（`89 50 4E 47 0D 0A 1A 0A`）开头。直接提交 SVG/JPEG/WebP data URI 或其他前缀会返回 `400`（WebUI 上传框支持选择 PNG/JPEG/WebP/SVG 文件，并在浏览器端按 64×64、48×48、32×32 依次等比居中光栅化为 PNG data URI，直到 base64 长度不超限后再提交）。 |
+
+请求 JSON 示例（第 3 项演示 `icon: ""` 会在保存时被忽略）：
+
+```json
+{
+  "profiles": [
+    {"name": "openclaw", "icon": "builtin:codex"},
+    {"name": "hermes", "icon": "builtin:pi"},
+    {"name": "codex", "icon": ""}
+  ]
+}
+```
+
+响应 `200 OK`（OpenAPI schema `AgentProfilesResponse`，`required: [profiles]`；`profiles` **恒为非 `null` 数组**，已过滤 `icon` 为空串的项，顺序按提交顺序保留）：
+
+```json
+{
+  "profiles": [
+    {"name": "openclaw", "icon": "builtin:codex"},
+    {"name": "hermes", "icon": "builtin:pi"}
+  ]
+}
+```
+
+| 状态码 | 条件 |
+|--------|------|
+| 200 | 全量替换成功，返回过滤空图标项后的配置列表。 |
+| 400 | JSON 非法或请求体超过 1 MiB（`request body too large`）；`profiles` 缺失、为 `null` 或非数组（`profiles must be a JSON array`）；超过 200 条；元素含未知字段；`name` 为空/非规范名/重复；`icon` 前缀非法、内置后缀长度或字符集不符、base64 超 43000 字符、base64 解码失败、解码字节数不在 8–32768 之间或缺少 PNG 魔数。错误文案通常以 `agent_profiles` 或 `agent_profiles[i]` 开头。 |
+| 401 | 未认证（无凭据、token 无效或用户已禁用）。 |
+| 403 | 角色不足（非 `admin`，返回 `insufficient role`），或 Cookie 会话认证调用缺少/携带错误的 `X-CSRF-Token`（`invalid csrf token`）。 |
+| 500 | 数据库读写失败；或配置已落库但当前实例重载失败（`settings saved, but this instance failed to reload agent profiles: …`，此时其他实例仍会在 30 秒内收敛）。 |
+
+#### POST /admin/settings/agent-identify-test
+
+用当前线上生效规则或给定的草稿规则，对一组测试请求头与系统提示词试算一次 Agent 识别（对应 OpenAPI
+`POST /admin/settings/agent-identify-test`）。**仅系统管理员（`admin`）可用**（`auth.RequireAdmin`）。
+本接口**只读**：不修改、不保存任何识别规则，不写数据库，也不写审计日志（路由使用 `withoutAudit` 包装）。
+请求体 JSON 同样受全局 **1 MiB** 上限约束（超限 `400`），且必须是一个合法 JSON 对象（`{}` 合法）。
+
+请求体对应 OpenAPI schema `AgentIdentifyTestRequest`（`type: object`，**无必填属性**，三个字段均可省略）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `rules` | array | 可选草稿规则数组（OpenAPI `maxItems: 100`，元素为 `AgentIdentifyRule`）。**省略该键**表示使用当前实例线上生效的规则快照试算；传入**数组**（含空数组 `[]`）则按该草稿规则数组试算（数组顺序即匹配优先级，每条规则须通过 `AgentIdentifyRule` 全部校验且总数 ≤100）。**切勿传 `null`**：显式传 `"rules": null` 会返回 `400 agent_identify_rules must be a JSON array`。 |
+| `headers` | object | 可选请求头键值对（OpenAPI `type: object`，`additionalProperties` 值为 `string`）。**头名大小写不敏感**（服务端统一转小写后按键查找，与规则的 `header` 字段对应）。属性值必须是字符串，否则 JSON 反序列化失败返回 `400`。 |
+| `system_prompt` | string | 可选系统提示词文本，供 `source=system_prompt` 的规则匹配；同样最多扫描前 **8192 字节**（超出部分截断）。省略或为空串时 `system_prompt` 规则因目标文本为空而跳过。 |
+
+请求 JSON 示例一（使用线上生效规则：省略 `rules`；`User-Agent: curl/8.10.0` 不匹配下标 0–7 的专用 UA 规则，随后命中下标 8 的 OpenClaw prompt 规则）：
+
+```json
+{
+  "headers": {
+    "User-Agent": "curl/8.10.0"
+  },
+  "system_prompt": "You are a personal assistant running inside OpenClaw.\nFollow the user instructions."
+}
+```
+
+对应的 `200 OK` 响应示例（全新默认规则下 `rule_count` 为 11、OpenClaw 规则下标为 8；尚未给 `openclaw` 配置自定义图标时 `icon` 为 `""`）：
+
+```json
+{
+  "matched": true,
+  "agent": "openclaw",
+  "matched_rule_index": 8,
+  "rule_count": 11,
+  "source": "system_prompt",
+  "header": "",
+  "pattern": "^You are a personal assistant running inside OpenClaw",
+  "icon": ""
+}
+```
+
+请求 JSON 示例二（使用草稿 `rules` 试算自定义头 `X-My-Agent`）：
+
+```json
+{
+  "rules": [
+    {"source": "header", "header": "X-My-Agent", "pattern": "^([a-z]+)"},
+    {"pattern": "^([^/;(\\s]+)"}
+  ],
+  "headers": {"x-my-agent": "mybot/1.0"}
+}
+```
+
+上例命中草稿下标 0 的规则，返回 `matched: true`、`agent: "mybot"`、`matched_rule_index: 0`、`rule_count: 2`、`source: "header"`、`header: "X-My-Agent"`、`pattern: "^([a-z]+)"`（`icon` 取决于当前是否给 `mybot` 配置了图标）。
+
+响应字段对应 OpenAPI schema `AgentIdentifyTestResponse`（`type: object`，`required` 包含全部 **8 个字段**，任何情况下都完整返回）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `matched` | boolean | 是否命中规则（等价于 `matched_rule_index >= 0`）。 |
+| `agent` | string | 识别出的规范 Agent 标识（固定名或规范化后的捕获文本）；未命中时为 `""`。 |
+| `matched_rule_index` | integer | 命中的规则下标（**0-based**）：传了草稿 `rules` 时为草稿数组中的下标，未传 `rules` 时为线上完整规则快照中的下标；未命中任何规则时为 `-1`。 |
+| `rule_count` | integer | 本次试算使用的规则条数：传了草稿 `rules` 时为草稿数组长度（如 `[]` 时为 `0`），未传 `rules` 时为当前线上规则快照条数（默认 **`11`**；快照未初始化时为 `0`）。 |
+| `source` | string | 命中规则的来源：`"header"` 或 `"system_prompt"`；未命中时为 `""`。 |
+| `header` | string | `source` 为 `"header"` 时命中规则匹配的归一化请求头名（如 `"User-Agent"`、`"X-My-Agent"`）；未命中或 `source` 为 `"system_prompt"` 时为 `""`。 |
+| `pattern` | string | 命中规则的正则表达式原文；未命中时为 `""`。 |
+| `icon` | string | 命中 `agent` 当前在实例图标配置快照中配置的图标（`builtin:<id>` 或 PNG data URI）；未命中、未给该 Agent 配置图标时，或引擎未装配时为 `""`。注意：即使使用草稿 `rules` 试算，`icon` 也取自当前已保存的图标配置。 |
+
+匹配逻辑与线上请求一致：按数组顺序逐条匹配，`headers` 值先 `TrimSpace`、`system_prompt` 截断至前 8192 字节，首条产生非空规范名的规则胜出（捕获组规范化后为空串会继续后续规则）。
+
+| 状态码 | 条件 |
+|--------|------|
+| 200 | 试算完成（未命中也返回 `200`，此时 `matched=false`、`matched_rule_index=-1`）。 |
+| 400 | JSON 非法或请求体超过 1 MiB（`request body too large`）；`rules` 显式为 `null` 或非数组；`rules` 超过 100 条或存在未知字段、非法 `source`/`header`、凭据请求头、非法/空正则、捕获组数量不符、非规范 `name`（错误前缀为 `agent_identify_rules`）；`headers` 的值不是字符串。 |
+| 401 | 未认证（无凭据、token 无效或用户已禁用）。 |
+| 403 | 角色不足（非 `admin`，返回 `insufficient role`），或 Cookie 会话认证调用缺少/携带错误的 `X-CSRF-Token`（`invalid csrf token`）。 |
+| 500 | 通用内部错误兜底（本接口正常路径不访问数据库、不修改规则）。 |
 
 ### 3.8 webhook
 
@@ -4089,7 +4427,7 @@ chat。管理面不做强制校验。
 | `protocol_type` | string | `down` 行恒为空串（协议值只出现在 `up` 行）。 |
 | `mode` | string | 只读模型类型，由沿候选边递归收集到的叶子 `up` 行协议族派生，取值与口径同 `GET /v1/models` 的 `mode`（优先级 image > embedding > rerank > decisions > chat；不过滤 disabled）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `protocols` | string[] | 只读：叶子 `up` 候选协议去重后的升序集合（如 `["openai-completions"]`）；无候选为空数组。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
-| `reviewer_compatible` | boolean | 只读：`protocols` 非空且全部为 `openai-completions` 时为 `true`（管理助手审查模型协议白名单口径）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
+| `reviewer_compatible` | boolean | 只读：`protocols` 包含 `openai-completions` 时为 `true`（管理助手审查模型协议白名单口径）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `name` | string | 公开名；回显给客户端。`name_key` 由它派生。 |
 | `name_key` | string | 只读归一化匹配键（`name` 小写、去空白、`/` `:` → `-`），全局唯一。数据面先按它精确匹配，未命中再按归一化别名匹配（见下文「全局别名」）。 |
 | `display_name` / `description` | string | 可选。 |
@@ -5121,8 +5459,10 @@ JSON-RPC 接口还须与 `card_url` 同源。
 
 ### 3.17 Agent 上下文提示词策略
 
-Agent 上下文策略按入口用当前 `settings.agent_ua_rules` 规则从请求 `User-Agent` 解析出的规范名
-（例如 `codex`、`dsh`、`codebuddy-code`）改写发往上游的提示词上下文。`agent` 须为空串（全局
+Agent 上下文策略按入口用当前 `settings.agent_identify_rules` 规则识别出的规范 Agent 标识
+（例如 `codex`、`dsh`、`codebuddy-code`、`openclaw`、`hermes`）改写发往上游的提示词上下文。
+三个聊天入口的识别基于**提示词改写前**的原始请求体（按规则同时匹配请求头与提取的系统提示词，口径见 §3.7），
+同一识别结果也写入用量记账的 `agent` 字段。`agent` 须为空串（全局
 默认策略）或规范名（小写、仅 RFC 9110 产品 token 字符、不超过 64 字节），不要求能被某条规则
 解析。策略在数据面对 `POST /v1/chat/completions`、`POST /v1/messages` 与
 `POST /v1/responses` 生效，每个请求只改写一次，且发生在模型路由、token 预算估算、TPM
@@ -5131,8 +5471,7 @@ Agent 上下文策略按入口用当前 `settings.agent_ua_rules` 规则从请�
 快照 TTL 内收敛。
 
 匹配优先级：存在 Agent 专属行时只使用该行，其 `enabled=false` 表示完全不改写（不回落
-到全局默认）；否则使用已启用的全局默认行。未命中任何规则、缺失或规则为空的 `User-Agent`
-解析为空串，只匹配全局默认。
+到全局默认）；否则使用已启用的全局默认行。当所有识别规则均未命中或规则列表为空时，`agent` 为 `""`，只匹配全局默认策略。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -5520,7 +5859,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 （见 [docs/CLI.zh-CN.md](CLI.zh-CN.md)）。
 ### 3.21 管理助手（仅管理员）
 
-管理助手是内置在网关中的智能体，通过 `/ui/assistant` 提供对话界面（见 [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)）。其 API 共 11 条，全部位于 `/admin/assistant/` 且**仅 `role=admin` 可访问**：`group_admin` / `project_admin` 返回 `403 insufficient role`；同时接受 `aigate_session` Cookie（写操作须带 `X-CSRF-Token`）。会话与审批 ID 是不透明**字符串**（非整数）；其他管理员探测他人的会话/审批时一律返回 `404 assistant resource not found`，与不存在不可区分。
+管理助手是内置在网关中的管理助手，WebUI 提供右下角悬浮入口与独立页 `/ui/assistant`（见 [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)）。其 API 共 11 条，全部位于 `/admin/assistant/` 且**仅 `role=admin` 可访问**：`group_admin` / `project_admin` 返回 `403 insufficient role`；同时接受 `aigate_session` Cookie（写操作须带 `X-CSRF-Token`）。会话与审批 ID 是不透明**字符串**（非整数）；其他管理员探测他人的会话/审批时一律返回 `404 assistant resource not found`，与不存在不可区分。
 
 | 方法 | 路径 | 成功 | 用途 |
 |------|------|------|------|
@@ -5565,7 +5904,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
  "risk_threshold": 80, "approval_timeout_seconds": 600, "rebuild_internal_key": false}
 ```
 
-- `service_model_id` 必填，必须是启用中的 `chat` 服务模型；`reviewer_service_model_id` 为 0 表示与助手模型相同，非 0 时必须是启用中的 `chat` 服务模型且使用 `openai-completions`（OpenAI Chat Completions）协议（其它协议返回 400）。
+- `service_model_id` 必填，必须是启用中的 `chat` 服务模型；`reviewer_service_model_id` 为 0 表示与助手模型相同（此时仍须满足 chat 协议白名单），非 0 时可选启用中的 `mode=chat` 且候选协议集合包含 `openai-completions`（OpenAI Chat Completions）协议的服务模型，或启用中的 `mode=decisions` 且仅配置单一决策协议（`openai-decisions` / `systemone`）的服务模型（chat 协议集合不含 `openai-completions`、混合协议或其它不兼容模型返回 400）。
 - `risk_threshold` 0–100、`approval_timeout_seconds` 30–1800；畸形 JSON、模型不存在/禁用/协议不符或越界数值返回 `400`（安全校验文案）；并发保存冲突返回 `409 assistant configuration was modified concurrently; reload and retry`。
 - 启用助手时在同一事务内为当前操作管理员创建或原地重建内部专用 API Key，并同步绑定到助手与审查模型；当密钥不可用（已删除、停用、过期、属主停用、解密/哈希不匹配）或 `rebuild_internal_key=true` 时原地重建并归当前操作管理员所有（旧 token 立即失效）。保存失败整体事务回滚。
 - `enabled` 默认 `false`（未配置模型并启用前功能关闭）。
@@ -5585,6 +5924,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 - 模型/工具调用：每次工具调用经受限进程内 mux，只暴露助手工具目录（不含 `/admin/assistant/*`、`/v1`、`/mcp`、`/a2a`、`/ui`、`/admin/import`）；模型调用仍经过数据面内部处理（护栏、Agent 上下文策略、配额/限流、路由缓存、用量记账、webhook 事件），但**不经过**外层请求日志/回调/metrics 中间件。
 - **SSE 流**：`GET /admin/assistant/sessions/{id}/stream` 要求存在活跃运行（否则 `409 assistant session has no active run`）且会话属于当前管理员（否则 404）；每管理员最多 2 条并发 SSE 连接（第三条 `429 too many assistant streams`）。游标为查询参数 `after`（`int64`）或请求头 `Last-Event-ID`（`int64`），`after` 优先；只回放 `seq > cursor` 的事件，被采用的游标非整数时**在写 SSE 头之前**返回 400 JSON。成功响应头为 `Content-Type: text/event-stream`、`Cache-Control: no-cache, no-store`、`X-Accel-Buffering: no`；帧格式 `id: <seq>`（`secret_once` 不输出 `id`）、`event: <type>`、`data: <AssistantEvent JSON>`，每 15 秒输出 `: keepalive` 注释；写完 `done` 事件后关闭连接。客户端断开只取消订阅，绝不取消运行；SSE 头写出后的错误不再补写 JSON，而以 `error`/`done` 事件结束流。持久化事件按 run 内 `seq` 单调递增；`secret_once` 只投递当前在线订阅者，不落库、不占 `seq`、无 `id:` 行。
 - `approval_required`/`approval_resolved` 事件与两个审批接口覆盖三档模式：`manual` 每个写操作/敏感读都需管理员在卡片确认；`auto_review` 由审查模型按风险分与阈值自动批准/拒绝；`full_auto` 自动批准所有写操作但仍在审批记录留痕（涉及秘密字段的操作与修改自身凭据在任何档位仍需人工确认）。批准后的操作在运行进程内执行，审批行记录 `pending`/`approved`/`denied`/`expired`/`cancelled`/`executing`/`executed`/`failed`/`aborted` 等状态。决策请求的 `secrets` 只对 `required_secret_fields`（由 OpenAPI `required` 推导）强制非空；仅出现在 `secret_fields` 中的字段是可选字段，留空即保持底层接口原有的“不修改”语义（例如更新用户时不填 `password` 不会修改密码）。
+- **决策模型自动审查**：`auto_review` 档选中 `mode=decisions` 审查服务模型时，由该决策模型裁决每个待审批操作；其 predicate 概率 `p` 按 `risk_score = round(p*100)` 映射为 0–100 风险分，沿用既有 `risk_threshold`（风险分 ≥ 阈值拒绝）。概率缺失/越界、`refusal`、非 200、响应体非法、传输错误或超时等任何异常一律 fail-closed 拒绝；LLM 审查路径行为不变。
 
 > **反向代理提示**：SSE 通过 `X-Accel-Buffering: no` 关闭代理缓冲。为了让对话界面及时收到审批卡片，代理读超时必须大于审批超时（`approval_timeout_seconds`，默认 600 秒），且单次运行最长可达 30 分钟；请为 `/admin/assistant/sessions/*/stream` 调大读/写超时并关闭响应缓冲。每 15 秒的心跳（`: keepalive`）用于保持空闲连接。**实时事件扇出仅在进程内生效**：运行只向连接在同一网关副本上的 SSE 订阅者推送实时事件。持久化事件在重连时可按 `after`/`Last-Event-ID` 从数据库回放，但同一对话的请求若分散到不同副本，实时文本增量与审批卡片不会及时出现，且不落库的 `secret_once` 明文无法送达。请为 `/admin/assistant/*` 配置会话粘性（sticky routing），使同一对话的消息、SSE、审批决策与取消请求落到执行其运行的实例。
 
@@ -5778,7 +6118,7 @@ Org 档与组共享预算不在此视图内。
 `prompt_cache_read_tokens`、`prompt_cache_write_tokens`、`status_code`、`latency`、`currency`、
 `cost_platform_nanos` 与 `created_at`。不再包含供应商侧字段 `provider_model_id`、`provider`、`model`、
 `cost_vendor_nanos` 与 `count_toward_quota`。`service_model_name` 由 `service_model_id` 经服务端模型表
-解析（查不到为空串），`agent` 按已配置的 `agent_ua_rules` 规则解析，`currency` 为当前平台结算币种。
+解析（查不到为空串），`agent` 按已配置的 `agent_identify_rules` 规则在记账时识别，`currency` 为当前平台结算币种。
 既有过滤参数（含作为过滤参数的 `provider_model_id`）、`page` / `page_size` 分页、时间倒序与行级隔离
 保持不变。`/admin/usage/logs`、`summary` 与 `by-model` 契约不变。
 
@@ -6145,6 +6485,45 @@ GET 响应示例：
 
 没有未读时返回 `{"updated": 0}`。不写审计。Cookie 会话认证调用需要 `X-CSRF-Token`
 （`403 invalid csrf token`）。
+
+### 4.12 GET /api/user/agent-icons
+
+返回全部已配置的自定义 Agent 图标（对应 OpenAPI `GET /api/user/agent-icons`），供前端在用量看板与列表中按规范
+Agent 名称展示图标。**所有登录用户角色均可读取**：`admin`、`group_admin`、`project_admin`、`user`
+（经 `auth.RequireUser` 鉴权，支持 `Authorization: Bearer …` 或网页登录会话 Cookie；`GET` 不要求 `X-CSRF-Token`）。
+这是全局展示配置，不按用户隔离，也不做部门作用域裁剪；无请求体、无业务 query 参数。
+
+数据读取优先使用本实例内存中的引擎图标快照（保存后本实例立即刷新，其他实例 30 秒内收敛），未装配快照提供者时
+回读数据库；两种来源返回的 `profiles` 都**按 `name` 字典序升序排列**，且都是**非 `null` 数组**（无配置时为 `[]`）。
+返回项只包含 `name` 与 `icon` 两个字段（均为 string），其中 `icon` 均为已落库的非空图标值（`builtin:<id>` 或
+PNG data URI；空串图标项在保存时已被过滤，不会出现在响应中）。
+
+响应 `200 OK`（OpenAPI schema `AgentProfilesResponse`，`type: object`，`required: [profiles]`）：
+
+```json
+{
+  "profiles": [
+    {"name": "hermes", "icon": "builtin:pi"},
+    {"name": "openclaw", "icon": "builtin:codex"}
+  ]
+}
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `profiles` | array | Agent 图标配置数组（`AgentProfile` 列表，每项 `required: [name, icon]`）；恒为非 `null` 数组（无配置为 `[]`），按 `name` 升序排列。 |
+| `profiles[].name` | string | 规范 Agent 标识（ASCII 小写规范名），用于与用量/看板中的 `agent` 字段匹配。 |
+| `profiles[].icon` | string | 图标值：`builtin:<id>`（内置图标，后缀 1..40 位 `[a-z0-9-]`）或 `data:image/png;base64,...`（PNG data URI，解码后 8 B–32 KiB 且带 PNG 魔数，base64 ≤43000 字符）。 |
+
+配套命令：`aigatectl self agent-icons`（使用用户面/管理面凭据调用同一 `GET /api/user/agent-icons` 接口）。
+
+| 状态码 | 条件 |
+|--------|------|
+| 200 | 返回当前图标配置列表。 |
+| 400 | 本接口无请求体、无必填 query 参数，正常调用不会触发 `400`（统一错误格式见 §9 附录）。 |
+| 401 | 未认证：缺少或无效 Bearer token、用户已禁用（`missing or invalid bearer token` / `user is disabled`）或会话无效。 |
+| 403 | 角色不足或 CSRF 校验失败时的通用拒绝码；本接口 `RequireUser` 允许全部四种登录角色且 `GET` 不校验 CSRF，正常不会因角色返回 `403`。 |
+| 500 | 数据库查询失败（未走内存快照回读数据库出错时）。 |
 
 ## 5. MCP 面
 

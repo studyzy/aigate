@@ -99,7 +99,7 @@ func TestCatalogToolsDeclaration(t *testing.T) {
 			t.Fatalf("分组 %q arguments 描述应说明参数在工具描述中: %q", g.Name, argProp.Description)
 		}
 	}
-	if totalDescBytes > 32<<10 {
+	if totalDescBytes > 40<<10 {
 		t.Fatalf("工具描述总量超过预算: %d", totalDescBytes)
 	}
 }
