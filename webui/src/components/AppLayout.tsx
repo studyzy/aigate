@@ -23,6 +23,7 @@ import { useModalA11y } from "./ui/useModalA11y";
 import { LangSwitch } from "./LangSwitch";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { clearCSRFToken, clearToken } from "@/lib/session";
+import { AssistantWidget } from "@/pages/assistant/AssistantWidget";
 
 const SIDEBAR_KEY = "aigate.ui.sidebar";
 // 侧栏可滚动区：溢出时显示细滚动条，提示下方还有菜单项。
@@ -367,6 +368,7 @@ export function AppLayout() {
           </div>
         </main>
       </div>
+      {role === "admin" && pathname !== "/assistant" ? <AssistantWidget /> : null}
     </div>
   );
 }

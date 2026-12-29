@@ -5612,7 +5612,7 @@ The four operations are also available through `aigatectl memory-binding list|cr
 (see [docs/CLI.md](CLI.md)).
 ### 3.21 Management assistant (admin only)
 
-The management assistant is an in-product agent driven by a chat interface at `/ui/assistant` (see [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)). Its API has 11 endpoints under `/admin/assistant/`, all **admin-only**: a `group_admin` or `project_admin` token receives `403 insufficient role`. The routes also accept the `aigate_session` cookie (writes require `X-CSRF-Token`). Session and approval ids are opaque **strings** (not integers); another administrator probing a foreign session or approval always receives `404 assistant resource not found`, indistinguishable from a missing id.
+The management assistant is an in-product admin assistant with a bottom-right floating WebUI entry and a standalone `/ui/assistant` page (see [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)). Its API has 11 endpoints under `/admin/assistant/`, all **admin-only**: a `group_admin` or `project_admin` token receives `403 insufficient role`. The routes also accept the `aigate_session` cookie (writes require `X-CSRF-Token`). Session and approval ids are opaque **strings** (not integers); another administrator probing a foreign session or approval always receives `404 assistant resource not found`, indistinguishable from a missing id.
 
 | Method | Path | Success | Purpose |
 |--------|------|---------|---------|

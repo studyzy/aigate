@@ -184,8 +184,18 @@ function mergeResolvedEvent(
   };
 }
 
-/** AssistantPage 是管理助手主页面：会话、对话、SSE、审批、一次性明文、下载与设置。 */
-export function AssistantPage() {
+/**
+ * AssistantPage 是管理助手主工作区：会话、对话、SSE、审批、一次性明文、下载与设置。
+ * embedded 用于右下角悬浮入口内嵌（窗口边框与标题栏由 AssistantWidget 提供）；
+ * compact 表示窄窗口布局，隐藏会话侧栏并始终显示会话入口。
+ */
+export function AssistantPage({
+  embedded = false,
+  compact = false,
+}: {
+  embedded?: boolean;
+  compact?: boolean;
+} = {}) {
   const { t, lang } = useI18n();
   const queryClient = useQueryClient();
   const tRef = useRef(t);
@@ -547,6 +557,7 @@ export function AssistantPage() {
   }, [pendingCount]);
 
   useEffect(() => {
+    if (embedded) return;
     const appName = t("app.name");
     const label = t("nav.assistant");
     document.title = pendingCount > 0 ? `(${pendingCount}) ${label} · ${appName}` : `${label} · ${appName}`;
@@ -554,7 +565,7 @@ export function AssistantPage() {
       document.title = appName;
     };
     // t 随 lang 变化，用 lang 触发标题刷新。
-  }, [pendingCount, lang]);
+  }, [embedded, pendingCount, lang]);
 
   const previewBySession = useMemo(() => {
     if (!selectedId) return {};
@@ -821,12 +832,26 @@ export function AssistantPage() {
   };
 
   return (
-    <section className="flex h-[calc(100vh-7rem)] min-h-[560px] flex-col gap-3">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{t("nav.assistant")}</h1>
-          <p className="mt-1 max-w-2xl text-sm text-slate-500">{t("assistant.description")}</p>
-        </div>
+    <section
+      className={
+        embedded
+          ? "flex h-full min-h-0 flex-col gap-2"
+          : "flex h-[calc(100vh-7rem)] min-h-[560px] flex-col gap-3"
+      }
+    >
+      <header
+        className={
+          embedded
+            ? "flex flex-wrap items-center justify-end gap-2"
+            : "flex flex-wrap items-start justify-between gap-3"
+        }
+      >
+        {!embedded ? (
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{t("nav.assistant")}</h1>
+            <p className="mt-1 max-w-2xl text-sm text-slate-500">{t("assistant.description")}</p>
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs">
             <span className="text-slate-500">{t("assistant.top.model")}:</span>
@@ -869,7 +894,7 @@ export function AssistantPage() {
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
-          className="min-h-11 md:hidden"
+          className={compact ? "min-h-11" : "min-h-11 md:hidden"}
           onClick={() => setMobileSessionsOpen(true)}
         >
           {t("assistant.sessionsOpen")}
@@ -945,11 +970,23 @@ export function AssistantPage() {
       ) : null}
 
       <div className="flex min-h-0 flex-1 gap-4">
-        <aside className="hidden w-[260px] shrink-0 flex-col rounded-2xl border border-line bg-surface md:flex">
+        <aside
+          className={
+            compact
+              ? "hidden"
+              : "hidden w-[260px] shrink-0 flex-col rounded-2xl border border-line bg-surface md:flex"
+          }
+        >
           <SessionList {...sessionListProps} />
         </aside>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border border-line bg-surface">
+        <div
+          className={
+            compact
+              ? "flex min-h-0 min-w-0 flex-1 flex-col bg-surface"
+              : "flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border border-line bg-surface"
+          }
+        >
           {configQuery.isError ? (
             <div className="shrink-0 border-b border-line p-3 text-xs text-red-700">
               <p role="alert">{t("assistant.settings.loadFailed")}</p>
@@ -1164,6 +1201,10 @@ export function AssistantPage() {
       <Drawer open={mobileSessionsOpen} title={t("assistant.sessionsOpen")} onClose={() => setMobileSessionsOpen(false)}>
         <SessionList
           {...sessionListProps}
+          onCreate={async () => {
+            const id = await createSession();
+            if (id) setMobileSessionsOpen(false);
+          }}
           onSelect={(id) => {
             setSelectedId(id);
             setMobileSessionsOpen(false);

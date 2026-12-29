@@ -362,7 +362,7 @@ describe("request logs feature gate", () => {
     const { fetchMock } = await renderAt("/assistant", { ok: true, requestLogs: false }, "admin");
 
     expect(await screen.findByRole("heading", { name: "Admin Assistant" })).toBeTruthy();
-    expect(await screen.findByRole("link", { name: "Admin Assistant" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Admin Assistant" })).toBeNull();
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([url]) => String(url) === "/admin/assistant/config")).toBe(true);
     });
