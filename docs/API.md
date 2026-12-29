@@ -4253,7 +4253,7 @@ not enforce this.
 | `protocol_type` | string | Always the empty string for a `down` row (`protocol_type` carries the protocol value only on `up` rows). |
 | `mode` | string | Read-only model type derived from the protocol families of leaf `up` targets reachable through `ai_model_targets` (recursive `down` candidates are followed); same value domain and rules as `GET /v1/models.mode` (priority image > embedding > rerank > decisions > chat; disabled flags are **not applied as filters** — candidates are not excluded from derivation on those grounds). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
 | `protocols` | string[] | Read-only sorted, de-duplicated leaf `up` candidate protocol set (for example `["openai-completions"]`); an empty array when there are no candidates. Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
-| `reviewer_compatible` | boolean | Read-only; `true` iff `protocols` is non-empty and every entry is `openai-completions` (the assistant reviewer-model protocol whitelist). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
+| `reviewer_compatible` | boolean | Read-only; `true` iff `protocols` contains `openai-completions` (the assistant reviewer-model protocol whitelist). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
 | `name` | string | Public name; echoed back to clients. `name_key` is derived from it. |
 | `name_key` | string | Read-only normalised match key (`name` lower-cased, trimmed, `/` and `:` → `-`), globally unique. The data plane matches on it first, then on normalised aliases (see "Global aliases" below). |
 | `display_name` / `description` | string | Optional. |
@@ -5923,7 +5923,7 @@ The management assistant is an in-product admin assistant with a bottom-right fl
  "risk_threshold": 80, "approval_timeout_seconds": 600, "rebuild_internal_key": false}
 ```
 
-- `service_model_id` is required and must be an enabled service model in `chat` mode; `reviewer_service_model_id` 0 means "same as the assistant model" and, when non-zero, must be an enabled `chat` service model using the `openai-completions` protocol (other protocols return 400).
+- `service_model_id` is required and must be an enabled service model in `chat` mode; `reviewer_service_model_id` 0 means "same as the assistant model" and, when non-zero, must be an enabled `chat` service model whose candidate protocol set contains `openai-completions` (a set without it returns 400).
 - `risk_threshold` is 0–100 and `approval_timeout_seconds` is 30–1800; malformed JSON, unknown/bad model values or out-of-range numbers return `400` with a safe validation message. A concurrent save conflict returns `409 assistant configuration was modified concurrently; reload and retry`.
 - Enabling the assistant creates or repairs the dedicated internal API key under the acting administrator inside the same transaction and syncs its bindings to both models; when the key is unusable (deleted, disabled, expired, owner disabled, decrypt/hash mismatch) or `rebuild_internal_key=true`, the key is rebuilt in place and owned by the acting administrator (old token immediately invalid). A failed save rolls the whole transaction back.
 - `enabled` defaults to `false` (the feature is off until an administrator configures a model and enables it).
