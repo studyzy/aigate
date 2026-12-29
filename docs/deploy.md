@@ -878,7 +878,8 @@ The management assistant (API `/admin/assistant/*`, UI `/ui/assistant`, CLI `aig
 is **off by default** (`enabled=false`). No new required flag or environment variable is introduced:
 the existing master key protects its two encrypted columns, and an administrator enables the
 feature from the assistant settings page after choosing an enabled `chat` service model (and,
-optionally, an `openai-completions` reviewer model). On first enable, a dedicated internal API Key
+optionally, either a compatible `mode=chat` reviewer model using `openai-completions` or a
+`mode=decisions` service model with a single decision protocol). On first enable, a dedicated internal API Key
 named `管理助手（自动创建）` is created in the same transaction under the acting administrator; its
 plaintext lives only encrypted in `assistant_config.internal_key_enc` and the API exposes only its
 prefix/state. Usage of assistant model calls is attributed to that key and its owner's quota, so

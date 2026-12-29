@@ -46,6 +46,7 @@ import (
 	"aigate/internal/crypto"
 	"aigate/internal/model"
 	"aigate/internal/protocol"
+	"aigate/internal/provider"
 )
 
 // assistantSystemPrompt 是主 runner 的系统提示词：声明工具契约、证据不可信、绝不索要秘密、
@@ -302,9 +303,26 @@ func reviewerProtocolsAllowed(protocols []string) bool {
 	return slices.Contains(protocols, protocol.TypeOpenAICompletions)
 }
 
-// NewGuardianReviewerFactory 构造按风险阈值创建 guardian reviewer 的工厂：
-// 每次调用读取当前配置里的审查模型（id=0 复用助手模型）与内部密钥明文，用进程内 Transport
-// 构造独立审查模型/llmagent/runner（session/noop），并注入每次唯一的 user/session ID。
+// reviewerDecisionEndpoint 把唯一的决策协议映射为唯一入口；混合/空集合返回 ok=false，
+// 避免运行期入口选择依赖库内候选边顺序。
+func reviewerDecisionEndpoint(protocols []string) (string, bool) {
+	if len(protocols) != 1 || provider.ProtocolFamily(protocols[0]) != provider.FamilyDecision {
+		return "", false
+	}
+	switch protocols[0] {
+	case protocol.TypeOpenAIDecisions:
+		return "/v1/decisions", true
+	case protocol.TypeSystemOne:
+		return "/v1/systemone", true
+	default:
+		return "", false
+	}
+}
+
+// NewGuardianReviewerFactory 构造按风险阈值创建审查 reviewer 的工厂：
+// 每次调用读取当前配置里的审查模型（id=0 复用助手模型）与内部密钥明文；决策服务模型按唯一
+// 决策入口构造 decisionReviewer，chat 服务模型用进程内 Transport 构造独立审查模型/llmagent/
+// runner（session/noop）并注入每次唯一的 user/session ID。
 // 配置/模型/密钥不可用时返回受控错误（不携带内部细节/密钥），由上层 fail-closed。
 func NewGuardianReviewerFactory(d ReviewerFactoryDeps) GuardianReviewerFactory {
 	defaultID := d.NewID
@@ -346,7 +364,17 @@ func NewGuardianReviewerFactory(d ReviewerFactoryDeps) GuardianReviewerFactory {
 			return nil, errors.New("reviewer model is unavailable")
 		}
 		protocols, err := d.Store.ServiceModelProtocols(ctx, []uint{reviewerID})
-		if err != nil || !reviewerProtocolsAllowed(protocols[reviewerID]) {
+		if err != nil {
+			return nil, errors.New("reviewer model protocol is not supported")
+		}
+		// 决策服务模型按唯一入口分流；其余配置仍要求 chat 协议白名单，走原 guardian reviewer。
+		endpoint, ok := reviewerDecisionEndpoint(protocols[reviewerID])
+		decisionMode := ok && provider.ModeForProtocols(protocols[reviewerID]) == provider.ModeDecisions
+		// 决策 mode 但入口不唯一时不能因协议集合含 chat 协议回退到 LLM reviewer（与配置校验口径一致）。
+		if provider.ModeForProtocols(protocols[reviewerID]) == provider.ModeDecisions && !ok {
+			return nil, errors.New("reviewer model protocol is not supported")
+		}
+		if !decisionMode && !reviewerProtocolsAllowed(protocols[reviewerID]) {
 			return nil, errors.New("reviewer model protocol is not supported")
 		}
 		if ready, _ := d.Store.AssistantKeyReady(ctx, cfg); !ready {
@@ -362,6 +390,9 @@ func NewGuardianReviewerFactory(d ReviewerFactoryDeps) GuardianReviewerFactory {
 		}
 		if modelName == "" {
 			return nil, errors.New("reviewer model is unavailable")
+		}
+		if decisionMode {
+			return newDecisionReviewer(&InProcTransport{Handler: d.ModelHandler}, endpoint, modelName, plain, threshold), nil
 		}
 		reviewerModel := NewChatModel(modelName, plain, &InProcTransport{Handler: d.ModelHandler})
 		reviewerAgent := llmagent.New(
