@@ -336,6 +336,18 @@ func (h *Handler) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 	sink.SetDetokenizer(h.guardrails.DetokenizerFor(r.Context(), pre.meta, pre.producedTokens))
 	sink.writeError = writeGeminiGuardrailError
 	forwardOK := h.forwardGeminiWithFallback(sink, r, key, resolved, pre.rawBody, pre.openAIBody, modelName, isStream, start)
+	if !forwardOK && isStream && sink.aborted {
+		// 流式中途异常已 Abort 时，commitStream 直接按 statusOr() 提交推迟记账并 release：
+		// 二次 Abort 会把 buffer 的 statusCode 清零（statusOr() 回落 200），已下发的直通流也可能仍是 200。
+		if !sink.headerSent {
+			// 客户端尚未收到任何字节：清 rewriter 后补写 502 Gemini 错误信封，
+			// 使 sink.statusCode 与 sink.statusOr() 固定为 502，Commit 落账与下发状态一致。
+			writeGeminiErrorAfterAbort(sink, nil, http.StatusBadGateway, msgUpstreamStreamReadError)
+		} else if isSuccessStatus(sink.statusOr()) {
+			// 客户端已收到流头/字节：不补写 JSON 污染流，只把状态码拨正为 502 供 Commit 落账。
+			sink.statusCode = http.StatusBadGateway
+		}
+	}
 	commitErr := sink.Commit(newGeminiResponseSurface)
 	if commitErr != nil && errors.Is(commitErr, errQuotaUnavailable) {
 		if isStream {

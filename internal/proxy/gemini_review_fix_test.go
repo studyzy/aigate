@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"aigate/internal/guardrail"
 	"aigate/internal/model"
 	"aigate/internal/proxy"
 )
@@ -197,4 +198,134 @@ func TestGeminiReviewFixPassthroughStreamAbortAccounting(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestGeminiReviewFixPassthroughStreamAbortBufferMode 验证原生直通在护栏 stream_mode=buffer 下
+// 流中途断连（io.ErrUnexpectedEOF）：客户端未收到任何字节时回 502 Gemini 错误信封，
+// 且推迟到 sink.Commit 提交的用量落账为非 200（502）而非被二次 Abort 复位成的 200。
+func TestGeminiReviewFixPassthroughStreamAbortBufferMode(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		suffix string
+	}{
+		{name: "alt_sse", suffix: ":streamGenerateContent?alt=sse"},
+		{name: "json_array", suffix: ":streamGenerateContent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var e *env
+			respond := func(w http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Path, ":streamGenerateContent") {
+					gemReviewTruncatedStopSSE(w, r)
+					return
+				}
+				// 裁判模型：返回通过分数，确保护栏本身不拦截。
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, judgeChatResponse(100))
+			}
+			var eng *guardrail.Engine
+			e, eng = newGuardrailEnv(t, respond)
+			installBufferJudge(t, e, eng)
+			e.client.Timeout = 10 * time.Second
+			pm, token := gemGuardBindGemini(t, e, "gem-buffer-cut-native", e.upstream.URL+"/v1beta", 0)
+
+			resp := gemPost(t, e, "/v1beta/models/"+pm.ModelID+tc.suffix, gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+			out := readAll(t, resp)
+
+			if resp.StatusCode != http.StatusBadGateway {
+				t.Errorf("buffer 断流且客户端未收字节时 status = %d, want 502, body=%q", resp.StatusCode, out)
+			} else {
+				assertGeminiErrorShape(t, resp.Header.Get("Content-Type"), out, http.StatusBadGateway)
+			}
+			if strings.Contains(out, "finishReason") || strings.Contains(out, "leading-chunk") {
+				t.Errorf("失败响应不得放出缓冲的成功帧或尾帧门扣住的终止帧: %q", out)
+			}
+
+			db := openReadDB(t, e.dsn)
+			row := latestUsageLog(t, db)
+			if row.StatusCode == http.StatusOK || row.StatusCode != http.StatusBadGateway {
+				t.Errorf("buffer 断流用量记录 StatusCode = %d, want 502（非 200）", row.StatusCode)
+			}
+			if row.PromptTokens != 7 || row.CompletionTokens != 3 {
+				t.Errorf("断流前已观测 token 应正常记账: got prompt=%d completion=%d, want 7/3", row.PromptTokens, row.CompletionTokens)
+			}
+		})
+	}
+}
+
+// gemReviewTruncatedOpenAISSE 上游 OpenAI SSE 先给一个含 usage 的正常文本增量帧，
+// 再写半截下一帧并按偏大的 Content-Length 提前断开（触发 scanner 读到 io.ErrUnexpectedEOF）。
+func gemReviewTruncatedOpenAISSE(w http.ResponseWriter, r *http.Request) {
+	frame1 := `data: {"id":"chatcmpl-cut","object":"chat.completion.chunk","model":"mock-openai","choices":[{"index":0,"delta":{"role":"assistant","content":"bridge-leading"},"finish_reason":null}],"usage":{"prompt_tokens":11,"completion_tokens":4,"total_tokens":15}}` + "\n\n"
+	halfFrame := `data: {"id":"chatcmpl-cut","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"par`
+	payload := frame1 + halfFrame
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(payload)+4096))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, payload)
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// TestGeminiReviewFixBridgeStreamAbortStatus 验证 Gemini 桥接 OpenAI 上游流中途断流时，
+// 在 buffer 与 observe 两种 stream_mode 下用量落账均不为 200。
+func TestGeminiReviewFixBridgeStreamAbortStatus(t *testing.T) {
+	openaiSrv := httptest.NewServer(http.HandlerFunc(gemReviewTruncatedOpenAISSE))
+	t.Cleanup(openaiSrv.Close)
+
+	t.Run("buffer_judge", func(t *testing.T) {
+		e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, judgeChatResponse(100)))
+		installBufferJudge(t, e, eng)
+		e.client.Timeout = 10 * time.Second
+		pm := mustCreateProviderModel(t, e.store, newProviderModel("gem-buffer-bridge-cut", openaiSrv.URL+"/v1"))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, pm.ID)
+
+		resp := gemPost(t, e, "/v1beta/models/"+pm.ModelID+":streamGenerateContent?alt=sse", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		out := readAll(t, resp)
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Errorf("桥接 buffer 断流且客户端未收字节时 status = %d, want 502, body=%q", resp.StatusCode, out)
+		} else {
+			assertGeminiErrorShape(t, resp.Header.Get("Content-Type"), out, http.StatusBadGateway)
+		}
+		if strings.Contains(out, "finishReason") {
+			t.Errorf("桥接断流不得放出终止帧: %q", out)
+		}
+
+		db := openReadDB(t, e.dsn)
+		row := latestUsageLog(t, db)
+		if row.StatusCode == http.StatusOK {
+			t.Errorf("桥接 buffer 断流用量记录 StatusCode = %d, want 非 200", row.StatusCode)
+		}
+		if row.PromptTokens != 11 || row.CompletionTokens != 4 {
+			t.Errorf("桥接断流前已观测 token 应正常记账: got prompt=%d completion=%d, want 11/4", row.PromptTokens, row.CompletionTokens)
+		}
+	})
+
+	t.Run("observe_keyword", func(t *testing.T) {
+		e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+		proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
+			Name: "gem-bridge-observe", Hooks: `["post_call"]`,
+			Config: `{"words":[{"value":"never-match-word","action":"block"}]}`, BindSite: true,
+		})
+		proxy.ReloadGuardrailEngineForTest(t, eng)
+		e.client.Timeout = 10 * time.Second
+		pm := mustCreateProviderModel(t, e.store, newProviderModel("gem-observe-bridge-cut", openaiSrv.URL+"/v1"))
+		_, token := mustCreateKey(t, e.store, e.user.ID, 0, pm.ID)
+
+		resp := gemPost(t, e, "/v1beta/models/"+pm.ModelID+":streamGenerateContent?alt=sse", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		out := readAll(t, resp)
+		if strings.Contains(out, "finishReason") {
+			t.Errorf("桥接 observe 断流不得包含正常终止帧: %q", out)
+		}
+
+		db := openReadDB(t, e.dsn)
+		row := latestUsageLog(t, db)
+		if row.StatusCode == http.StatusOK {
+			t.Errorf("桥接 observe 断流用量记录 StatusCode = %d, want 非 200", row.StatusCode)
+		}
+		if row.PromptTokens != 11 || row.CompletionTokens != 4 {
+			t.Errorf("桥接 observe 断流前已观测 token 应正常记账: got prompt=%d completion=%d, want 11/4", row.PromptTokens, row.CompletionTokens)
+		}
+	})
 }
