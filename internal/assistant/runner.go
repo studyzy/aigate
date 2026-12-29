@@ -45,6 +45,7 @@ import (
 	"aigate/internal/crypto"
 	"aigate/internal/model"
 	"aigate/internal/protocol"
+	"aigate/internal/provider"
 )
 
 // assistantSystemPrompt 是主 runner 的系统提示词：声明工具契约、证据不可信、绝不索要秘密、
@@ -309,6 +310,22 @@ func reviewerProtocolsAllowed(protocols []string) bool {
 		sawOpenAI = true
 	}
 	return sawOpenAI
+}
+
+// reviewerDecisionEndpoint 把唯一的决策协议映射为唯一入口；混合/空集合返回 ok=false，
+// 避免运行期入口选择依赖库内候选边顺序。
+func reviewerDecisionEndpoint(protocols []string) (string, bool) {
+	if len(protocols) != 1 || provider.ProtocolFamily(protocols[0]) != provider.FamilyDecision {
+		return "", false
+	}
+	switch protocols[0] {
+	case protocol.TypeOpenAIDecisions:
+		return "/v1/decisions", true
+	case protocol.TypeSystemOne:
+		return "/v1/systemone", true
+	default:
+		return "", false
+	}
 }
 
 // NewGuardianReviewerFactory 构造按风险阈值创建 guardian reviewer 的工厂：

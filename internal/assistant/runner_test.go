@@ -42,8 +42,8 @@ import (
 	"aigate/internal/version"
 )
 
-// assistantTestFixture 是运行时/runner 测试共享的 SQLite 夹具：一个 OpenAI 协议助手模型、
-// 一个 OpenAI 协议审查模型、一个 Anthropic 协议模型、两个同组管理员。
+// assistantTestFixture 是运行时/runner 测试共享的 SQLite 夹具：对话/决策/混合协议服务模型、
+// Anthropic 与嵌入模型、两个同组管理员。
 type assistantTestFixture struct {
 	store            *model.Store
 	group            *model.Group
@@ -53,6 +53,9 @@ type assistantTestFixture struct {
 	reviewer         *model.AIModel
 	anthropicService *model.AIModel
 	embeddingService *model.AIModel
+	decisionService  *model.AIModel
+	systemOneService *model.AIModel
+	mixedService     *model.AIModel
 }
 
 // newAssistantTestFixture 构造隔离的 SQLite Store 与上述模型/管理员。
@@ -86,19 +89,23 @@ func newAssistantTestFixture(t *testing.T) *assistantTestFixture {
 		}
 		return up
 	}
-	createService := func(name string, up *model.AIModel) *model.AIModel {
+	createService := func(name string, ups ...*model.AIModel) *model.AIModel {
 		svc := &model.AIModel{Name: name, Enabled: true, RoutingStrategy: "decision", RoutingStrategyArgs: "{}"}
 		if err := store.CreateServiceModel(ctx, svc); err != nil {
 			t.Fatalf("create service model %s: %v", name, err)
 		}
-		if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{RouterID: svc.ID, UpstreamID: up.ID, Enabled: true}); err != nil {
-			t.Fatalf("create target for %s: %v", name, err)
+		for _, up := range ups {
+			if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{RouterID: svc.ID, UpstreamID: up.ID, Enabled: true}); err != nil {
+				t.Fatalf("create target for %s: %v", name, err)
+			}
 		}
 		return svc
 	}
 	openAIUp := createUpstream("openai-upstream", protocol.TypeOpenAICompletions)
 	anthropicUp := createUpstream("anthropic-upstream", protocol.TypeAnthropicMessages)
 	embeddingUp := createUpstream("embedding-upstream", protocol.TypeOpenAIEmbeddings)
+	decisionsUp := createUpstream("openai-decisions-upstream", protocol.TypeOpenAIDecisions)
+	systemOneUp := createUpstream("systemone-upstream", protocol.TypeSystemOne)
 	return &assistantTestFixture{
 		store:            store,
 		group:            group,
@@ -108,6 +115,9 @@ func newAssistantTestFixture(t *testing.T) *assistantTestFixture {
 		reviewer:         createService("assistant-reviewer", openAIUp),
 		anthropicService: createService("assistant-anthropic", anthropicUp),
 		embeddingService: createService("assistant-embedding", embeddingUp),
+		decisionService:  createService("assistant-decisions", decisionsUp),
+		systemOneService: createService("assistant-systemone", systemOneUp),
+		mixedService:     createService("assistant-mixed", openAIUp, decisionsUp),
 	}
 }
 

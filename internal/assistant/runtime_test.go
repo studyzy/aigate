@@ -548,6 +548,23 @@ func TestRuntimeConfigDefaultsAndUpdateValidation(t *testing.T) {
 	}
 }
 
+// TestRuntimeConfigViewDecisionReviewerName 验证决策审查模型在配置视图中带出名字且保持就绪。
+func TestRuntimeConfigViewDecisionReviewerName(t *testing.T) {
+	env := newRuntimeTestEnv(t, &fakeRunnerFactory{}, nil)
+	fixture := env.fixture
+	fixture.enableConfig(t, fixture.decisionService.ID)
+	view, err := env.runtime.Service.Config(context.Background())
+	if err != nil {
+		t.Fatalf("Config: %v", err)
+	}
+	if view.ReviewerServiceModelName != fixture.decisionService.Name {
+		t.Fatalf("reviewer service model name = %q, want %q", view.ReviewerServiceModelName, fixture.decisionService.Name)
+	}
+	if !view.Ready || !view.InternalKey.Ready || view.ReadyReason != "" {
+		t.Fatalf("decision reviewer config view readiness = %+v", view)
+	}
+}
+
 // ------ 运行校验 ------
 
 func TestRuntimeStartRunValidationMatrix(t *testing.T) {
