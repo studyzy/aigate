@@ -83,7 +83,7 @@ test("records a proxied request in the usage page", async ({ page, request }) =>
 test("records and expands a usage session", async ({ page, request }) => {
   const suffix = String(Date.now());
   const sessionID = "sess-" + suffix;
-  const { token, modelKey } = await seed(request, suffix);
+  const { token, modelKey, upstreamModelKey } = await seed(request, suffix);
 
   for (const requestID of ["turn-1", "turn-2"]) {
     const chat = await request.post("/v1/chat/completions", {
@@ -165,14 +165,16 @@ test("records and expands a usage session", async ({ page, request }) => {
   });
   expect(await sessionRowHeights()).toEqual(before);
 
-  // 同两次请求在轮次 Tab 仍是两行（会话聚合不改变轮次口径）；按 Source 表头限定到轮次表。
+  // 同两次请求在轮次 Tab 仍是两行（会话聚合不改变轮次口径）。Turns 是全局轮次列表且共用同一个库，
+  // 需按本用例唯一的上游模型名限定行，避免把其他用例产生的轮次计入。
   await page.getByRole("tab", { name: "Turns" }).click();
   await expect(page.getByRole("tab", { name: "Turns" })).toHaveAttribute("aria-selected", "true");
   const turnsTable = page
     .locator("table")
     .filter({ has: page.getByRole("columnheader", { name: "Source" }) });
   await expect(turnsTable).toBeVisible();
-  await expect(turnsTable.locator("tbody tr:not(:has(td[colspan]))")).toHaveCount(2);
+  const turnRows = turnsTable.locator("tbody tr:not(:has(td[colspan]))").filter({ hasText: upstreamModelKey });
+  await expect(turnRows).toHaveCount(2);
 });
 
 test("shows spend and request metrics on the usage overview", async ({ page }) => {
