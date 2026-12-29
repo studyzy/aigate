@@ -147,7 +147,7 @@ func testDigest(t *testing.T, alg, signingInput string) (crypto.Hash, []byte) {
 	}
 }
 
-func signJWT(t *testing.T, header, claims map[string]any, key any) string {
+func jwtSigningInput(t *testing.T, header, claims map[string]any) string {
 	t.Helper()
 	headerJSON, err := json.Marshal(header)
 	if err != nil {
@@ -157,8 +157,28 @@ func signJWT(t *testing.T, header, claims map[string]any, key any) string {
 	if err != nil {
 		t.Fatalf("marshal jwt claims: %v", err)
 	}
-	signingInput := base64.RawURLEncoding.EncodeToString(headerJSON) + "." +
+	return base64.RawURLEncoding.EncodeToString(headerJSON) + "." +
 		base64.RawURLEncoding.EncodeToString(payloadJSON)
+}
+
+// signP1363 按 JWS 约定生成固定长度 R‖S（P1363）ECDSA 签名，而非 ASN.1 DER。
+func signP1363(t *testing.T, key *ecdsa.PrivateKey, alg, signingInput string) []byte {
+	t.Helper()
+	_, digest := testDigest(t, alg, signingInput)
+	r, s, err := ecdsa.Sign(rand.Reader, key, digest)
+	if err != nil {
+		t.Fatalf("sign ecdsa jwt: %v", err)
+	}
+	size := (key.Curve.Params().BitSize + 7) / 8
+	signature := make([]byte, 2*size)
+	r.FillBytes(signature[:size])
+	s.FillBytes(signature[size:])
+	return signature
+}
+
+func signJWT(t *testing.T, header, claims map[string]any, key any) string {
+	t.Helper()
+	signingInput := jwtSigningInput(t, header, claims)
 	alg, _ := header["alg"].(string)
 	var signature []byte
 	switch signingKey := key.(type) {
@@ -172,16 +192,13 @@ func signJWT(t *testing.T, header, claims map[string]any, key any) string {
 		signature = mac.Sum(nil)
 	case *rsa.PrivateKey:
 		hash, digest := testDigest(t, alg, signingInput)
+		var err error
 		signature, err = rsa.SignPKCS1v15(rand.Reader, signingKey, hash, digest)
 		if err != nil {
 			t.Fatalf("sign rsa jwt: %v", err)
 		}
 	case *ecdsa.PrivateKey:
-		_, digest := testDigest(t, alg, signingInput)
-		signature, err = ecdsa.SignASN1(rand.Reader, signingKey, digest)
-		if err != nil {
-			t.Fatalf("sign ecdsa jwt: %v", err)
-		}
+		signature = signP1363(t, signingKey, alg, signingInput)
 	default:
 		t.Fatalf("unsupported signing key type %T", key)
 	}
@@ -458,10 +475,18 @@ func TestVerifyIDTokenEmailVerifiedOptional(t *testing.T) {
 
 func TestVerifyIDTokenRejectsOversizedJWKS(t *testing.T) {
 	key := generateRSAKey(t)
+	// JWKS 正文包含合法的签名公钥与合法 token，去掉 1 MiB 上限后验签本应通过，
+	// 从而确保测试失败的唯一原因是体积上限。
+	jwksJSON, err := json.Marshal(map[string]any{
+		"keys": []map[string]any{rsaJWK("rsa-1", "RS256", &key.PublicKey)},
+	})
+	if err != nil {
+		t.Fatalf("marshal jwks: %v", err)
+	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		// 合法 JSON 前缀 + 超过 1 MiB 的空白，确保因体积而不是 JSON 语法被拒。
-		_, _ = w.Write([]byte(`{"keys":[]}`))
+		// 合法 JSON + 超过 1 MiB 的空白，确保因体积而不是 JSON 语法被拒。
+		_, _ = w.Write(jwksJSON)
 		_, _ = w.Write([]byte(strings.Repeat(" ", (1<<20)+16)))
 	}))
 	t.Cleanup(srv.Close)
@@ -471,8 +496,62 @@ func TestVerifyIDTokenRejectsOversizedJWKS(t *testing.T) {
 		idTokenBaseClaims(cfg.Issuer, cfg.ClientID, "n1", idTokenTestNow),
 		key)
 
-	if _, err := oidc.VerifyIDToken(context.Background(), cfg, meta, token, "n1"); err == nil {
+	_, err = oidc.VerifyIDToken(context.Background(), cfg, meta, token, "n1")
+	if err == nil {
 		t.Fatal("VerifyIDToken() expected error for oversized JWKS, got nil")
+	}
+	if !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("VerifyIDToken() error = %v, want size limit failure", err)
+	}
+}
+
+func TestVerifyIDTokenRejectsDEREncodedES256Signature(t *testing.T) {
+	key := generateECKey(t)
+	srv := newJWKSServer(t, ecJWK("ec-1", "ES256", "P-256", &key.PublicKey))
+	cfg, meta := idTokenTestConfig(t, srv, idTokenTestNow)
+	header := map[string]any{"alg": "ES256", "kid": "ec-1"}
+	claims := idTokenBaseClaims(cfg.Issuer, cfg.ClientID, "n1", idTokenTestNow)
+	signingInput := jwtSigningInput(t, header, claims)
+	_, digest := testDigest(t, "ES256", signingInput)
+	derSignature, err := ecdsa.SignASN1(rand.Reader, key, digest)
+	if err != nil {
+		t.Fatalf("sign ecdsa der jwt: %v", err)
+	}
+	token := signingInput + "." + base64.RawURLEncoding.EncodeToString(derSignature)
+
+	if _, err := oidc.VerifyIDToken(context.Background(), cfg, meta, token, "n1"); err == nil {
+		t.Fatal("VerifyIDToken() expected error for DER-encoded ES256 signature, got nil")
+	}
+}
+
+func TestVerifyIDTokenRejectsWrongLengthES256Signature(t *testing.T) {
+	key := generateECKey(t)
+	srv := newJWKSServer(t, ecJWK("ec-1", "ES256", "P-256", &key.PublicKey))
+	cfg, meta := idTokenTestConfig(t, srv, idTokenTestNow)
+	header := map[string]any{"alg": "ES256", "kid": "ec-1"}
+	claims := idTokenBaseClaims(cfg.Issuer, cfg.ClientID, "n1", idTokenTestNow)
+	signingInput := jwtSigningInput(t, header, claims)
+	signature := signP1363(t, key, "ES256", signingInput)
+
+	cases := []struct {
+		name   string
+		mutate func([]byte) []byte
+	}{
+		{name: "truncated", mutate: func(sig []byte) []byte {
+			return sig[:len(sig)-1]
+		}},
+		{name: "padded", mutate: func(sig []byte) []byte {
+			return append(append([]byte{}, sig...), 0)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			badSignature := tc.mutate(signature)
+			token := signingInput + "." + base64.RawURLEncoding.EncodeToString(badSignature)
+			if _, err := oidc.VerifyIDToken(context.Background(), cfg, meta, token, "n1"); err == nil {
+				t.Fatalf("VerifyIDToken() expected error for %s ES256 signature, got nil", tc.name)
+			}
+		})
 	}
 }
 

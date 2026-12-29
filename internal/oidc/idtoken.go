@@ -48,6 +48,8 @@ type idTokenAlgSpec struct {
 	hash   crypto.Hash
 	newSum func() hash.Hash
 	curve  elliptic.Curve
+	// sigLen 是 JWS ECDSA 签名（P1363 R‖S）的字节长度；RSA 算法为 0。
+	sigLen int
 }
 
 // allowedIDTokenAlgs 是允许的签名算法白名单：仅非对称 RS* / ES*，
@@ -56,9 +58,9 @@ var allowedIDTokenAlgs = map[string]idTokenAlgSpec{
 	"RS256": {hash: crypto.SHA256, newSum: sha256.New},
 	"RS384": {hash: crypto.SHA384, newSum: sha512.New384},
 	"RS512": {hash: crypto.SHA512, newSum: sha512.New},
-	"ES256": {hash: crypto.SHA256, newSum: sha256.New, curve: elliptic.P256()},
-	"ES384": {hash: crypto.SHA384, newSum: sha512.New384, curve: elliptic.P384()},
-	"ES512": {hash: crypto.SHA512, newSum: sha512.New, curve: elliptic.P521()},
+	"ES256": {hash: crypto.SHA256, newSum: sha256.New, curve: elliptic.P256(), sigLen: 64},
+	"ES384": {hash: crypto.SHA384, newSum: sha512.New384, curve: elliptic.P384(), sigLen: 96},
+	"ES512": {hash: crypto.SHA512, newSum: sha512.New, curve: elliptic.P521(), sigLen: 132},
 }
 
 // jwtHeader 是 JWT 头部中与验签相关的字段。
@@ -304,7 +306,9 @@ func jwkMatchesAlg(pub any, spec idTokenAlgSpec) bool {
 }
 
 // verifyIDTokenSignature 用选出的公钥校验 JWT 签名：
-// RSA 走 PKCS#1 v1.5，ECDSA 走 ASN.1 DER 编码。
+// RSA 走 PKCS#1 v1.5；ECDSA 的 JWS 签名是固定长度 P1363 R‖S 拼接
+// （ES256=32+32、ES384=48+48、ES512=66+66 字节），不是 ASN.1 DER，
+// 按算法长度拆分 R/S 后调用 ecdsa.Verify。
 func verifyIDTokenSignature(spec idTokenAlgSpec, key any, signingInput string, signature []byte) error {
 	sum := spec.newSum()
 	_, _ = sum.Write([]byte(signingInput))
@@ -321,7 +325,14 @@ func verifyIDTokenSignature(spec idTokenAlgSpec, key any, signingInput string, s
 		if spec.curve == nil {
 			return errors.New("oidc: jwks key does not match id_token alg")
 		}
-		if !ecdsa.VerifyASN1(pub, digest, signature) {
+		// 严格校验签名长度，拒绝 DER 或截断/填充的畸形签名。
+		if len(signature) != spec.sigLen {
+			return errors.New("oidc: invalid id_token signature")
+		}
+		half := spec.sigLen / 2
+		r := new(big.Int).SetBytes(signature[:half])
+		s := new(big.Int).SetBytes(signature[half:])
+		if !ecdsa.Verify(pub, digest, r, s) {
 			return errors.New("oidc: invalid id_token signature")
 		}
 	default:
