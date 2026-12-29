@@ -344,6 +344,32 @@ describe("MCPServerDrawer", () => {
     expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("retries a failed built-in method catalog load and keeps Save disabled until it resolves", async () => {
+    pending.failCatalog = true;
+    mountDrawer(builtinServer(9, "aigate"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit MCP server" });
+    expect(await within(dialog).findByText("catalog failed")).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    const toolsCalls = () =>
+      vi.mocked(api).mock.calls.filter(([path]) => path === "/admin/mcp/servers/9/tools");
+    expect(toolsCalls()).toHaveLength(1);
+
+    pending.failCatalog = false;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(toolsCalls()).toHaveLength(2));
+    expect(pending.catalog).toHaveLength(1);
+    // 重试成功前 Save 仍禁用。
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => {
+      pending.catalog[0]([
+        { name: "pets", description: "", allowed: true, operations: [{ name: "list_pets", allowed: true }] },
+      ]);
+    });
+    expect(await within(dialog).findByRole("checkbox", { name: "pets:list_pets" })).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("uses the Chinese built-in drawer labels", async () => {
     setLang("zh-CN");
     mountDrawer(builtinServer(9, "aigate"));

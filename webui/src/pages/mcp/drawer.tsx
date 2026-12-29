@@ -291,6 +291,11 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
               <div className="text-sm font-medium text-slate-700">{t("mcp.builtinWhitelistTitle")}</div>
               <p className="text-xs text-slate-500">{t("mcp.builtinWhitelistHint")}</p>
               {loadingCatalog ? <p className="text-xs text-slate-500">{t("mcp.builtinLoadingMethods")}</p> : null}
+              {!loadingCatalog && catalog === null && error ? (
+                <Button variant="secondary" onClick={() => void loadCatalog()}>
+                  {t("common.retry")}
+                </Button>
+              ) : null}
               {catalog && builtinGroups.length > 0 ? (
                 <div className="rounded-md border border-line p-2">
                   <div className="mb-1 text-xs text-slate-500">
