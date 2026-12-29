@@ -19,7 +19,12 @@ import { UsagePage } from "./index";
 
 const mockApi = vi.hoisted(() => {
   const calls: string[] = [];
-  const state = { emptySessions: false, failSessionTurns: false };
+  const state = {
+    emptySessions: false,
+    failSessionTurns: false,
+    emptySessionTurns: false,
+    pendingSessionTurns: false,
+  };
   const longSessionId = "conv-session-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
   const turnFixtures = [
     {
@@ -373,6 +378,12 @@ const mockApi = vi.hoisted(() => {
           return Promise.reject(new Error("session turns failed"));
         }
         const page = Number(params.get("page") ?? "1");
+        if (state.pendingSessionTurns) {
+          return new Promise<never>(() => {});
+        }
+        if (state.emptySessionTurns) {
+          return Promise.resolve({ turns: [], total: 0, page, page_size: 20, currency: "CNY" });
+        }
         if (sessionKey === "session-key-1") {
           return Promise.resolve({
             turns: page === 2 ? [turnFixtures[2]] : turnFixtures.slice(0, 2),
@@ -515,6 +526,8 @@ describe("UsagePage dashboard", () => {
     mockApi.calls.length = 0;
     mockApi.state.emptySessions = false;
     mockApi.state.failSessionTurns = false;
+    mockApi.state.emptySessionTurns = false;
+    mockApi.state.pendingSessionTurns = false;
   });
 
   it("renders overview by default and issues the three overview queries", async () => {
@@ -1034,6 +1047,39 @@ describe("UsagePage dashboard", () => {
       expect(within(region).queryByRole("alert")).toBeNull();
       expect((within(region).getByRole("table") as HTMLTableElement).tBodies[0].rows).toHaveLength(2);
     });
+  });
+
+  it("shows the empty state when an expanded session has no turns", async () => {
+    mockApi.state.emptySessionTurns = true;
+    renderPage("/usage?tab=sessions");
+
+    const table = (await screen.findByRole("table")) as HTMLTableElement;
+    await waitFor(() => {
+      expect(table.tBodies[0].rows).toHaveLength(3);
+    });
+    fireEvent.click(within(table.tBodies[0].rows[0] as HTMLElement).getByRole("button", { name: "Expand" }));
+    const expanded = await screen.findByTestId("session-expanded");
+    await waitFor(() => {
+      expect(within(expanded).getByText("No usage in this range")).toBeTruthy();
+    });
+    expect(within(expanded).queryByRole("table")).toBeNull();
+    expect(within(expanded).queryByRole("button", { name: "Next" })).toBeNull();
+  });
+
+  it("shows a loading indicator while the expanded session turns are pending", async () => {
+    mockApi.state.pendingSessionTurns = true;
+    renderPage("/usage?tab=sessions");
+
+    const table = (await screen.findByRole("table")) as HTMLTableElement;
+    await waitFor(() => {
+      expect(table.tBodies[0].rows).toHaveLength(3);
+    });
+    fireEvent.click(within(table.tBodies[0].rows[0] as HTMLElement).getByRole("button", { name: "Expand" }));
+    const expanded = await screen.findByTestId("session-expanded");
+    const status = await within(expanded).findByRole("status");
+    expect(status.textContent).toBe("Loading…");
+    expect(within(expanded).queryByRole("table")).toBeNull();
+    expect(within(expanded).queryByRole("alert")).toBeNull();
   });
 
   it("shows session ownership, full session id and times in the expanded area", async () => {
