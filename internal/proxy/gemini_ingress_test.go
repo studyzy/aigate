@@ -967,11 +967,11 @@ func TestGeminiIngressFallbackAcrossProtocols(t *testing.T) {
 		}
 		assertGemTextAndUsage(t, out, "fallback-to-openai-ok", 7, 4)
 
-		if gemRec.Calls() != 1 || gemRec.path != "/v1beta/models/gem-fail-up:generateContent" {
-			t.Fatalf("Gemini 主候选应收到 :generateContent 一次: calls=%d path=%s", gemRec.Calls(), gemRec.path)
+		if gemRec.Calls() != 1 || gemRec.Path() != "/v1beta/models/gem-fail-up:generateContent" {
+			t.Fatalf("Gemini 主候选应收到 :generateContent 一次: calls=%d path=%s", gemRec.Calls(), gemRec.Path())
 		}
-		if openRec.Calls() != 1 || openRec.path != "/v1/chat/completions" {
-			t.Fatalf("OpenAI 备选应收到 /v1/chat/completions 一次: calls=%d path=%s", openRec.Calls(), openRec.path)
+		if openRec.Calls() != 1 || openRec.Path() != "/v1/chat/completions" {
+			t.Fatalf("OpenAI 备选应收到 /v1/chat/completions 一次: calls=%d path=%s", openRec.Calls(), openRec.Path())
 		}
 		if openRec.Body()["model"] != mOpenOK.ModelID {
 			t.Fatalf("OpenAI 备选收到 model = %v, want %s", openRec.Body()["model"], mOpenOK.ModelID)
@@ -1016,8 +1016,8 @@ func TestGeminiIngressFallbackAcrossProtocols(t *testing.T) {
 			t.Fatalf("OpenAI 候选桥接应返回 200: status=%d body=%s", r1.StatusCode, out1)
 		}
 		assertGemTextAndUsage(t, out1, "openai primary bridge ok", 7, 4)
-		if openRec.Calls() != 1 || openRec.path != "/v1/chat/completions" {
-			t.Fatalf("OpenAI 候选应走 /v1/chat/completions 桥接: calls=%d path=%s", openRec.Calls(), openRec.path)
+		if openRec.Calls() != 1 || openRec.Path() != "/v1/chat/completions" {
+			t.Fatalf("OpenAI 候选应走 /v1/chat/completions 桥接: calls=%d path=%s", openRec.Calls(), openRec.Path())
 		}
 		if gemRec.Calls() != 0 {
 			t.Fatalf("选中 OpenAI 候选时不应调用 Gemini 上游: calls=%d", gemRec.Calls())
@@ -1028,8 +1028,8 @@ func TestGeminiIngressFallbackAcrossProtocols(t *testing.T) {
 		if r2.StatusCode != http.StatusOK || out2 != gemNativeReply {
 			t.Fatalf("同协议 Gemini 候选应原生直通: status=%d body=%s", r2.StatusCode, out2)
 		}
-		if gemRec.Calls() != 1 || gemRec.path != "/v1beta/models/gem-native-up:generateContent" {
-			t.Fatalf("Gemini 候选应走 :generateContent 直通: calls=%d path=%s", gemRec.Calls(), gemRec.path)
+		if gemRec.Calls() != 1 || gemRec.Path() != "/v1beta/models/gem-native-up:generateContent" {
+			t.Fatalf("Gemini 候选应走 :generateContent 直通: calls=%d path=%s", gemRec.Calls(), gemRec.Path())
 		}
 		if gemRec.Header("x-goog-api-key") != testUpstreamSecret {
 			t.Fatalf("Gemini 直通上游鉴权头错误: %q", gemRec.Header("x-goog-api-key"))

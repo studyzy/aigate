@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"aigate/internal/callback"
+	"aigate/internal/event"
+	"aigate/internal/guardrail"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
 	"aigate/internal/provider"
@@ -291,10 +293,204 @@ func (h *Handler) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(withRateLimitState(r.Context(), st))
 	defer st.refundUnsettled()
 
-	h.forwardGeminiWithFallback(w, r, key, resolved, rawBody, resolvedOpenAIBody, modelName, isStream, start)
+	// 12. 护栏 pre_call：mask 或控制键剥离后重建 rawBody 与桥接 openAIBody。
+	pre, ok := h.runGeminiPreCall(w, r, key, resolved, reqMap, rawBody, resolvedOpenAIBody, modelName, isStream)
+	if !ok {
+		return
+	}
+
+	// 13. 分派与 guardrailSink：sink 挂在已包好的 writer（terminalGate）之外，
+	// Commit 完成 post_call、延迟记账与终态门释放后才允许 arrW.Finish 闭合 JSON 数组。
+	if h.guardrails == nil {
+		h.forwardGeminiWithFallback(w, r, key, resolved, pre.rawBody, pre.openAIBody, modelName, isStream, start)
+		if arrW != nil {
+			arrW.Finish()
+		}
+		return
+	}
+	sink := newGuardrailSink(w, h.guardrails, pre.meta)
+	sink.ctx = r.Context()
+	sink.SetDetokenizer(h.guardrails.DetokenizerFor(r.Context(), pre.meta, pre.producedTokens))
+	sink.writeError = writeGeminiGuardrailError
+	h.forwardGeminiWithFallback(sink, r, key, resolved, pre.rawBody, pre.openAIBody, modelName, isStream, start)
+	if err := sink.Commit(newGeminiResponseSurface); err != nil && errors.Is(err, errQuotaUnavailable) {
+		if isStream {
+			slog.Warn("deferred usage accounting failed on stream", "error", err)
+		} else {
+			h.writeUsageRecordError(w, r, err)
+		}
+	}
 	if arrW != nil {
 		arrW.Finish()
 	}
+}
+
+// geminiPreCallResult 是 pre_call 之后的转发材料与响应侧复用的 Meta。
+type geminiPreCallResult struct {
+	rawBody        []byte
+	openAIBody     map[string]any
+	meta           guardrail.Meta
+	producedTokens int
+}
+
+// runGeminiPreCall 在 prepareForward、配额与限流准入之后、forwardGeminiWithFallback 之前执行。
+// ok=false 表示已写出 Gemini 错误响应，调用方必须直接 return（不得调用 arrW.Finish）。
+func (h *Handler) runGeminiPreCall(
+	w http.ResponseWriter,
+	r *http.Request,
+	key *model.APIKey,
+	primary *model.Resolved,
+	reqBody map[string]any,
+	rawBody []byte,
+	resolvedOpenAIBody map[string]any,
+	modelName string,
+	isStream bool,
+) (geminiPreCallResult, bool) {
+	out := geminiPreCallResult{rawBody: rawBody, openAIBody: resolvedOpenAIBody}
+	if h.guardrails == nil {
+		return out, true
+	}
+
+	sessionID := sessionIDFrom(r, reqBody)
+	if s, ok := reqBody["sessionId"].(string); ok && s != "" {
+		sessionID = s
+	}
+	meta := guardrail.Meta{
+		RequestID:        guardrailRequestID(w),
+		Route:            "gemini.generate",
+		Event:            guardrail.EventPreCall,
+		InputType:        "request",
+		Stream:           isStream,
+		APIKeyID:         key.ID,
+		UserID:           key.UserID,
+		GroupID:          key.GroupID,
+		Model:            primary.ModelID,
+		ServiceModelName: primary.ServiceModelName,
+		ServiceModelID:   primary.ServiceModelID,
+		Guardrails:       namedGuardrailsFromBody(reqBody),
+		SessionID:        sessionID,
+	}
+	out.meta = meta
+
+	// 剥离控制键只改 reqBody map，不改入站 rawBody 字节；必须与 mask 结果一起重建。
+	stripped := guardrail.StripGuardrailMetadata(reqBody)
+	if guardrail.StripSessionIDMetadata(reqBody) {
+		stripped = true
+	}
+	surface := guardrail.NewGeminiRequestSurface(reqBody)
+	defer submitGuardrailRequestLogCopy(h.guardrails, meta, reqBody)
+
+	dec, err := h.guardrails.Before(r.Context(), surface, meta)
+	if err != nil {
+		status, _, message := guardrailErrorResponse(err)
+		slog.Warn("guardrail pre_call failed",
+			"error", err, "request_id", meta.RequestID, "route", meta.Route, "status", status)
+		emitGuardrailEngineError(meta, err)
+		if !isStream {
+			setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
+		}
+		writeGeminiError(w, status, message)
+		return geminiPreCallResult{}, false
+	}
+
+	setGuardrailNamesHeader(w.Header(), dec)
+	emitGuardrailDecisionEvents(meta, dec)
+	if !isStream && dec != nil {
+		setGuardrailOutcomeHeader(w.Header(), dec.Action)
+	}
+
+	if dec != nil && dec.Action == guardrail.ActionBlock {
+		writeGeminiError(w, http.StatusBadRequest, guardrailBlockedMessage(dec))
+		return geminiPreCallResult{}, false
+	}
+	if dec != nil && dec.Action == guardrail.ActionError {
+		slog.Warn("guardrail pre_call unavailable, failing closed",
+			"request_id", meta.RequestID, "route", meta.Route,
+			"guardrail", firstGuardrailName(dec))
+		emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
+			requestID:     meta.RequestID,
+			guardrailName: firstGuardrailName(dec),
+			kind:          firstGuardrailKind(dec),
+			stage:         string(guardrail.EventPreCall),
+			model:         meta.Model,
+			errorType:     errorTypeEvaluateFailed,
+		})
+		if !isStream {
+			setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
+		}
+		writeGeminiError(w, http.StatusServiceUnavailable,
+			fmt.Sprintf("%s: %s", msgGuardrailUnavailable, firstGuardrailName(dec)))
+		return geminiPreCallResult{}, false
+	}
+
+	masked := dec != nil && dec.Action == guardrail.ActionMask
+	if masked {
+		if err := guardrail.ApplyDecision(surface, dec); err != nil {
+			slog.Error("guardrail pre_call rewrite rejected",
+				"error", err, "request_id", meta.RequestID)
+			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
+				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
+				model: meta.Model, errorType: errorTypeRewriteFailed,
+			})
+			if !isStream {
+				setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
+			}
+			writeGeminiError(w, http.StatusBadRequest, msgGuardrailRewriteError)
+			return geminiPreCallResult{}, false
+		}
+	}
+
+	if masked || stripped {
+		newRaw, err := surface.Bytes()
+		var rb map[string]any
+		if err == nil && len(newRaw) > 0 {
+			rb, err = geminiRequestToOpenAI(modelName, newRaw)
+		}
+		// 安全红线：mask/strip 后重转失败绝不回退未脱敏的 resolvedOpenAIBody（防 PII 泄漏）。
+		if err != nil || rb == nil {
+			if err == nil {
+				err = errors.New("guardrail gemini conversion produced no body")
+			}
+			slog.Error("guardrail gemini body rebuild rejected",
+				"error", err, "request_id", meta.RequestID)
+			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
+				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
+				model: meta.Model, errorType: errorTypeRewriteFailed,
+			})
+			if !isStream {
+				setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
+			}
+			writeGeminiError(w, http.StatusBadRequest, msgGuardrailRewriteError)
+			return geminiPreCallResult{}, false
+		}
+		rb["stream"] = isStream
+		enforceMaxTokens(rb, key.MaxTokens)
+		capOutputBudgetByModel(rb, primary)
+		rb["model"] = primary.ModelID
+		out.rawBody = newRaw
+		out.openAIBody = rb
+	}
+
+	out.producedTokens = decisionProducedTokens(dec)
+	return out, true
+}
+
+// newGeminiResponseSurface 是 Gemini 非流式响应侧 Surface 的构造器。
+// 非 JSON、非对象或无 candidates 数组一律返回 (nil, nil)，由 sink 原样放行而不误报 500。
+func newGeminiResponseSurface(b []byte) (guardrail.Surface, error) {
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil || m == nil {
+		return nil, nil
+	}
+	if _, ok := m["candidates"].([]any); !ok {
+		return nil, nil
+	}
+	return guardrail.NewGeminiResponseSurface(m), nil
+}
+
+// writeGeminiGuardrailError 把 sink 的 post_call 阻断/失败响应写成 Gemini 官方错误信封。
+func writeGeminiGuardrailError(w http.ResponseWriter, status int, d guardrailErrorDetail) {
+	writeGeminiError(w, status, d.Message)
 }
 
 // forwardGeminiWithFallback 在 Gemini 入口按 L1 重试 → L3 fallback 的顺序尝试候选模型。
@@ -431,7 +627,7 @@ const (
 	geminiStreamCopyBuffer         = 32 * 1024
 )
 
-// buildGeminiPassthroughBody 在原生直通 body 上只收敛 generationConfig.maxOutputTokens（只压不增），
+// buildGeminiPassthroughBody 在原生直通 body 上只收敛 generationConfig.maxOutputTokens（只压不增，兼容 max_output_tokens 别名），
 // 其余字段（contents / systemInstruction / tools / toolConfig / sessionId / thoughtSignature / 未知字段）原样保留。
 // 不注入 model 或 stream：上游模型由 URL 路径决定，流式由 action 与 ?alt=sse 决定。
 func buildGeminiPassthroughBody(inboundBody []byte, keyMaxTokens int, target *model.Resolved, openAIBody map[string]any) ([]byte, error) {
@@ -446,6 +642,8 @@ func buildGeminiPassthroughBody(inboundBody []byte, keyMaxTokens int, target *mo
 	gc, _ := req["generationConfig"].(map[string]any)
 	var orig float64
 	if v, ok := gc["maxOutputTokens"].(float64); ok && v > 0 {
+		orig = v
+	} else if v, ok := gc["max_output_tokens"].(float64); ok && v > 0 {
 		orig = v
 	}
 
@@ -464,6 +662,7 @@ func buildGeminiPassthroughBody(inboundBody []byte, keyMaxTokens int, target *mo
 			gc = make(map[string]any, 1)
 			req["generationConfig"] = gc
 		}
+		delete(gc, "max_output_tokens")
 		gc["maxOutputTokens"] = limit
 	}
 	return json.Marshal(req)
