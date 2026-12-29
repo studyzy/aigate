@@ -3458,6 +3458,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `platform_currency` | string | 平台结算币种（ISO 4217 大写），默认 `CNY`。每笔请求的 `cost_platform_nanos` 按记账时刻汇率折算到该币种并定死。 |
 | `agent_ua_rules` | array | 旧版 User-Agent 规则视图（兼容字段）：当前生效规则中 User-Agent 头规则的子集，元素严格只含 `pattern` 与可选 `name`（`name` 为空时省略该键），**恒为数组**（`[]` 不为 `null`）。完整识别规则见 `agent_identify_rules`；读写与兼容合并语义见下文。 |
 | `agent_identify_rules` | array | 完整有序 Agent 识别规则数组（OpenAPI `Settings.required` 包含本字段，**恒为数组**，空列表为 `[]`）。元素结构 `{source?, header?, pattern, name?}`（仅 `pattern` 必填），数组顺序即匹配优先级，最多 100 条。识别结果同时作用于用量 `agent` 维度与 Agent 上下文策略（§3.17）；结构、校验、默认 11 条规则与迁移行为详见下文「Agent 识别规则」。 |
+| `agent_workdir_rules` | array | 工作目录抽取规则数组（OpenAPI `Settings.required` 包含本字段，**恒为数组**，空列表为 `[]`）。元素结构 `{agent, pattern}`（两者必填，`additionalProperties: false`），数组顺序即匹配优先级，最多 100 条。服务启动时列未初始化会写入默认 3 条种子规则（`codex`/`kilo-code`/`dsh`）；显式保存 `[]` 后重启不会重写。仅作用于 `/my` 个人看板的 `work_dir` 聚合；结构、校验、默认种子与保存行为详见下文「工作目录规则」。 |
 | `smtp_host` | string | SMTP 主机；`""` = 邮件通道关闭（站内通知照常工作）。 |
 | `smtp_port` | integer | SMTP 端口；配置 `smtp_host` 时必填且在 1..65535。 |
 | `smtp_username` | string | SMTP 用户名；`""` = 不认证；`smtp_host` 非空且用户名非空时必须有已保存密码。 |
@@ -3477,7 +3478,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 
 #### GET /admin/settings
 
-本读取为部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段 `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、`agent_ua_rules`、`agent_identify_rules`、`public_base_url`、OIDC 字段等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
+本读取为部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段 `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、`agent_ua_rules`、`agent_identify_rules`、`agent_workdir_rules`、`public_base_url`、OIDC 字段等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
 
 服务启动时创建默认行；启动阶段识别规则引擎（`agentUAEng.Start`）若发现 `settings.agent_identify_rules` 列
 为空串（尚未初始化），会先执行一次性种子或迁移并写回该新列（旧 `agent_ua_rules` 列不再由引擎或 `PUT` 写入）：
@@ -3486,6 +3487,9 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 非空（如旧版默认 9 条或自定义 UA 规则）时解析旧规则，把尚未存在的两条内置 `system_prompt` 规则（按 `name` 或
 `pattern` 判重）插入默认 `User-Agent` 兜底规则 `^([^/;(\s]+)` 之前（无兜底规则则追加到末尾），
 再写入新列。管理员显式保存 `[]` 后重启不会重新写入种子。
+`settings.agent_workdir_rules` 列为空串（尚未初始化）时同样由启动阶段一次性写入默认 **3** 条工作目录
+种子规则（`codex`、`kilo-code`、`dsh`，该字段没有旧列可迁移，见下文「工作目录规则」）；显式保存 `[]`
+后重启不会重新写入，恒为数组。
 
 除规则字段外其余字段默认 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；SMTP 字段默认
 `smtp_security = "starttls"`，其余为空/`0`（因此 `smtp_password_set` 为 `false`）；OIDC 字段默认 `oidc_enabled = false`、其余为空串（因此 `oidc_client_secret_set` 为 `false`）；成本告警字段默认
@@ -3532,6 +3536,11 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
     {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
     {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
   ],
+  "agent_workdir_rules": [
+    {"agent": "codex", "pattern": "<cwd>([^<\\r\\n]+)</cwd>"},
+    {"agent": "kilo-code", "pattern": "(?m)^Working directory: ([^\\r\\n]+)$"},
+    {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
+  ],
   "smtp_host": "",
   "smtp_port": 0,
   "smtp_username": "",
@@ -3568,6 +3577,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `platform_currency` | string | 必须是 ISO 4217 三位字母；空串被拒绝（结算币种没有「未配置」态）。大小写不敏感，落库为大写。改动只影响此后记账的请求。 |
 | `agent_ua_rules` | array | 可选兼容字段，**仅接受 `User-Agent` 头规则**（元素仅含 `pattern` 与可选 `name`（旧版规则结构））。含 `system_prompt` 或其他头名返回 `400`（`agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`）。省略保持不变；传非空数组时与当前完整规则**合并**：顺序为「本次非兜底 UA 规则 → 现有非 User-Agent 规则（`system_prompt` 与自定义头规则，保留其相对顺序）→ 本次默认兜底规则 `^([^/;(\s]+)`」，合并后总条数须 ≤100；传 `[]` **清空全部规则**（连同 prompt 与自定义头规则一起清空）。只写 `agent_identify_rules` 新列。 |
 | `agent_identify_rules` | array | 可选。新版完整识别规则数组（最多 100 条）：省略保持不变；**必须传 JSON 数组，显式 `null` 返回 `400`**；传数组（含 `[]`）整体替换完整规则列表与顺序，`[]` 表示清空全部规则。同请求同时提供 `agent_identify_rules` 与 `agent_ua_rules` 时，**以 `agent_identify_rules` 为准**（`agent_ua_rules` 不再校验也不生效）。元素校验规则见下文「Agent 识别规则」：未知字段、非法 `source`、凭据请求头、非法正则、空 `pattern`、捕获组数量不符或非规范 `name` 均返回 `400` 且不落库。保存后本实例立即重载规则快照，其他实例在 30 秒内收敛。 |
+| `agent_workdir_rules` | array | 可选。工作目录抽取规则数组（最多 100 条）：省略保持不变；**必须传 JSON 数组，显式 `null` 返回 `400`**；传数组（含 `[]`）整体替换规则列表与顺序，`[]` 表示清空全部工作目录规则（显式清空后重启不会重新写入默认种子）。元素校验见下文「工作目录规则」：未知字段、超 100 条、`agent` 为空或非规范名、`pattern` 去空白后为空/超 512 字节/非法正则/捕获组数量不为 1 均返回 `400` 且不落库（错误前缀 `agent_workdir_rules`）。只写 `settings.agent_workdir_rules` 列，不影响其他设置字段；保存后本实例立即重载规则快照，其他实例在 30 秒内收敛。 |
 | `smtp_host` | string | `""` 表示停用邮件通道；保存时先去首尾空白，内部含空白或控制字符则拒绝。 |
 | `smtp_port` | integer | `smtp_host` 非空时必填且在 1..65535。 |
 | `smtp_username` | string | `smtp_host` 非空时，非空用户名必须有已保存或本次设置的密码，否则 `400 smtp password is required when smtp_username is set`；`smtp_host` 为空时不校验该项。 |
@@ -3586,6 +3596,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `oidc_display_name` | string | 可选；去首尾空白。登录按钮显示名，最长 64 字节，超长 → `400 oidc_display_name is too long`。 |
 
 `agent_identify_rules` 校验失败返回 `400`，错误文案以 `agent_identify_rules` 开头（如 `agent_identify_rules must be a JSON array`、`agent_identify_rules[0].pattern is not a valid regular expression: …`）；`agent_ua_rules` 自身校验失败以 `agent_ua_rules` 开头，含非 User-Agent 规则时文案为 `agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`。两种字段更新都只写 `settings.agent_identify_rules` 列，成功后当前实例立即 `Reload` 规则与图标快照，其他实例通过 30 秒 TTL 刷新收敛。
+`agent_workdir_rules` 校验失败同样返回 `400` 且错误文案以 `agent_workdir_rules` 开头（如 `agent_workdir_rules must be a JSON array`、`agent_workdir_rules[0].pattern must contain exactly one capture group`、`agent_workdir_rules[0].agent must be a canonical agent name`）；该字段更新只写 `settings.agent_workdir_rules` 列，成功后当前实例立即 `Reload` 规则快照，其他实例通过 30 秒 TTL 刷新收敛；`settings` 资源的审计条目记录 `agent_workdir_rules` 前后规则文本（不记录抽取出的目录）。
 
 SMTP 字段按「当前已保存配置 + 本次提交字段」合并后的生效配置整体校验；任一项非法则整个请求
 返回 `400` 且不写库。`smtp_password_set` 只读，请求中出现会被忽略。审计逐字段记录变更，
@@ -3621,7 +3632,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法或请求体超过 1 MiB；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_identify_rules` 为 `null`/非数组、超 100 条、含未知字段、非法 `source`/`header`、凭据请求头、正则非法、空 `pattern`、捕获组数量不符或固定名不合法；`agent_ua_rules` 含非 User-Agent 头规则、非数组或其自身校验失败（或与保留规则合并后超过 100 条）；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；OIDC 配置非法（issuer URL 协议/格式/长度、client ID 或显示名长度、启用时必填项缺失、启用时 `public_base_url` 为空、启用时 `public_base_url` 带路径）；成本告警字段非法（`cost_burn_threshold_percent`、`cost_spike_multiplier`、`cost_spike_min_amount`）；`quota_unit` 非法或被切换守卫阻止。 |
+| 400 | JSON 非法或请求体超过 1 MiB；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_identify_rules` 为 `null`/非数组、超 100 条、含未知字段、非法 `source`/`header`、凭据请求头、正则非法、空 `pattern`、捕获组数量不符或固定名不合法；`agent_ua_rules` 含非 User-Agent 头规则、非数组或其自身校验失败（或与保留规则合并后超过 100 条）；`agent_workdir_rules` 为 `null`/非数组、超 100 条、含未知字段、`agent` 为空或非规范名、`pattern` 为空/超 512 字节/正则非法/捕获组数量不为 1；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；OIDC 配置非法（issuer URL 协议/格式/长度、client ID 或显示名长度、启用时必填项缺失、启用时 `public_base_url` 为空、启用时 `public_base_url` 带路径）；成本告警字段非法（`cost_burn_threshold_percent`、`cost_spike_multiplier`、`cost_spike_min_amount`）；`quota_unit` 非法或被切换守卫阻止。 |
 | 500 | 数据库错误；或设置已保存但当前实例重载 User-Agent 规则失败（`settings saved, but this instance failed to reload user-agent rules: …`）。 |
 
 ##### 全局预算计量单位
@@ -3736,6 +3747,57 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
   1. **用量统计的 `agent` 维度**：随用量记录落库到 `llm_usage_logs.agent`，并用于用量查询的 `agent` 过滤与 `group_by=agent` 聚合（规则变更不回溯改写历史用量行）；
   2. **Agent 上下文策略**（§3.17）：按该 `agent` 匹配提示词改写、禁用裁剪等策略。因此策略匹配的是客户端原始提示词对应的身份，而不是被网关注入改写后的提示词。
 - **非聊天入口**（如 `POST /v1/embeddings`、`POST /v1/images/generations`、`POST /v1/rerank`、`/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`）：只传入请求头，**仅匹配 `header` 规则**，`system_prompt` 规则一律跳过。
+
+##### 工作目录规则（`agent_workdir_rules`）
+
+`agent_workdir_rules` 对应 OpenAPI schema `AgentWorkdirRule`（`type: object`，`additionalProperties: false`，
+`required: [agent, pattern]`），把每个 Agent 规范名绑定到一条 Go RE2 正则，用于从会话 Prompt 中抽取项目
+工作目录（落库 `llm_usage_logs.work_dir`），供 `/my` 个人看板按工作目录聚合（§4.3）。规则数组最多 100 条，
+数组顺序即匹配优先级，同一 Agent 可配置多条规则。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `agent` | string（**必填**） | Agent 规范名（ASCII 小写、仅 RFC 9110 产品 token 字符、非空、最多 64 字节，即 `CanonicalName(agent) == agent`），与 `agent_identify_rules` 识别出的规范名精确匹配。为空返回 `400`（`agent_workdir_rules[i].agent must not be empty`），非规范名返回 `400`（`agent_workdir_rules[i].agent must be a canonical agent name`）。 |
+| `pattern` | string（**必填**） | Go RE2 正则：去空白后必须非空、最长 512 字节（按 UTF-8 字节数）、可编译且**恰好包含一个捕获组**（`NumSubexp == 1`）；默认区分大小写（需要时写 `(?i)`）。非法返回 `400`（如 `agent_workdir_rules[i].pattern must contain exactly one capture group`）。 |
+
+提取与匹配语义：
+
+- **三个聊天入口**（`POST /v1/chat/completions`、`POST /v1/messages`、`POST /v1/responses`）在识别出 Agent 之后、
+  Agent 上下文提示词改写/注入与 Responses 历史合并之前，从**改写前的原始请求体**构造 Prompt 文本，只评估
+  该 Agent 的规则；**非聊天入口**（`POST /v1/embeddings`、`POST /v1/images/generations`、`POST /v1/rerank`、
+  `/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`）不抽取，`work_dir` 恒为空串。
+- **Prompt 文本口径**：系统提示词在前、用户消息按原顺序在后，总长上限 16 KiB（达到上限即截断并保持 UTF-8
+  合法）。Chat Completions 取开头连续的 `system`/`developer` 消息文本与所有 `role=user` 消息的文本块（跳过
+  tool 结果）；Anthropic Messages 取顶层 `system` 与 `messages` 中 `role=user` 的文本块（跳过 `tool_result`）；
+  Responses 取顶层 `instructions` 与 `input` 中 role 为 `user`/`system`/`developer` 的 message 文本块。
+  assistant 输出与 tool 结果不参与；只读原始请求体，不读服务端历史；不保存任何 Prompt 原文。
+- **规则匹配**：按数组顺序逐条在该 Agent 的规则中查找匹配，每条规则取**首个**匹配的捕获组文本，
+  `TrimSpace` 后仍须非空、UTF-8 合法、不含控制字符（C0/DEL）且 ≤512 字节，否则继续下一条规则；
+  无命中或规则列表为空时返回空串。
+- **会话级固定**：以 API Key 作用域的 `session_key` 为键记录到 `session_workdirs`，**首次成功抽到的目录即固定**
+  （同会话后续请求即使不再带首条 Prompt 也沿用；会话中途切换目录不追踪）。首次写入时把该会话此前
+  `work_dir` 为空的用量行回填为该目录；无会话标识的请求只把本次抽到的目录记到当前用量行，不落会话表。
+  会话表读写失败只记告警并按当前候选/空目录继续，不阻断数据面请求。
+- **存储与隐私**：工作目录只保存于 `llm_usage_logs.work_dir`、`session_workdirs` 与 `/my` 用户接口响应中；
+  **不出现在管理端看板、导出、用量明细、请求日志或审计日志**；不保存 Prompt 原文或系统提示词；不回填历史
+  `work_dir`（本次改动前的用量行保持为空串，聚合时归「未知工作目录」）。该维度只服务 `/my` 个人看板，
+  沿用现有登录用户与行级隔离（`currentUsageFilter`）。
+- **默认种子**：`settings.agent_workdir_rules` 列为空串（尚未初始化）时，启动阶段一次性写入以下 3 条规则；
+  显式保存 `[]` 后重启不会重新写入：
+
+```json
+[
+  {"agent": "codex", "pattern": "<cwd>([^<\\r\\n]+)</cwd>"},
+  {"agent": "kilo-code", "pattern": "(?m)^Working directory: ([^\\r\\n]+)$"},
+  {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
+]
+```
+
+- **读取、保存与收敛**：`GET /admin/settings` 返回当前规则数组（恒为数组，未初始化时 `[]`；`group_admin` 的
+  受限响应不含该字段）；`PUT /admin/settings` 省略该字段保持不变、传数组（含 `[]`）整体替换并只写
+  `settings.agent_workdir_rules` 列，`[]` 为显式清空；显式 `null` 或校验失败返回 `400` 且不落库。
+  保存成功后当前实例立即 `Reload` 规则快照，其他实例通过 30 秒 TTL 刷新收敛。`settings` 资源的审计条目
+  记录 `agent_workdir_rules` 前后规则文本（不记录抽取出的工作目录）。
 
 #### POST /admin/settings/test-email
 
@@ -6219,21 +6281,28 @@ Org 档与组共享预算不在此视图内。
 | 端点 | 说明 |
 |------|------|
 | `GET /api/user/usage/summary` | 参数、响应及 `group_by=date` 缺失日期补齐语义均同 `/admin/usage/summary`（`group_by`、`start`/`end`、id 过滤）。 |
-| `GET /api/user/usage/dashboard` | 个人看板维度聚合，按 `agent`（缺省）/ `key` / `service_model` 分组；详见下文。 |
+| `GET /api/user/usage/dashboard` | 个人看板维度聚合，按 `agent`（缺省）/ `key` / `service_model` / `work_dir` 分组；详见下文。 |
 | `GET /api/user/usage/logs` | 只含计入配额记录的服务端模型安全视图，带 `page` / `page_size` 分页（时间倒序）；详见下文。 |
 | `GET /api/user/usage/by-model` | 同 `summary`，但固定按 `model` 聚合；`group_by` 参数被忽略。 |
 
 **个人看板（`GET /api/user/usage/dashboard`）** `group_by` 缺省 `agent`，只接受 `agent`、`key`、
-`service_model`，其他值返回 `400`。过滤参数为 `start` / `end`、`user_id`、`project_id`、
+`service_model`、`work_dir`，其他值返回 `400`（`group_by must be one of agent, key, service_model, work_dir`）。过滤参数为 `start` / `end`、`user_id`、`project_id`、
 `group_id`、`api_key_id` 与 `service_model_id`。`provider_model_id` 不属于本端点契约，不参与看板
 过滤（非法值仍由公共用量查询解析器返回 `400`）。只统计 `count_toward_quota = true` 的明细，口径与
 额度合计及用量明细一致。响应含 `group_by`、`platform_currency`、`rows` 与 `totals`；金额均为平台结算
 币种纳元，以十进制字符串（`cost_platform_nanos`）序列化。每行只携带选中的维度（`agent`，或
-`api_key_id`，或 `service_model_id` 与 `service_model_name`；选中的维度即使为空串或 0 也显式序列化），
+`api_key_id`，或 `service_model_id` 与 `service_model_name`，或 `work_dir`；选中的维度即使为空串或 0 也显式序列化），
 以及 `request_count`、`prompt_tokens`、`completion_tokens`、`total_tokens`、`cost_platform_nanos`。
 `service_model_name` 按服务端模型表解析，查不到为空串。行按 `cost_platform_nanos` 降序、同费用按
 维度值升序。无匹配数据时 `rows` 为 `[]`、`totals` 全为 0。响应中绝不出现供应商模型 ID、供应商名称
 或模型币种金额。
+
+`group_by=work_dir` 按 `llm_usage_logs.work_dir` 聚合（沿用相同时间范围、id 筛选、配额计入口径与排序），
+行的 `work_dir` 为识别出的工作目录路径；**空串表示未知目录**（历史用量行、未识别请求或无会话请求），
+对应界面上的「未知工作目录」；空串维度行与其他维度一样显式序列化并参与排序。工作目录的抽取规则与
+会话归属见 §3.7「工作目录规则（`agent_workdir_rules`）」。该维度**只服务 `/my` 个人看板**：不出现在
+管理端看板、导出、用量明细或请求日志；不回填历史 `work_dir`（改动前的历史行恒为空串），且沿用
+现有登录用户与行级隔离，不向其他用户暴露。
 
 ```json
 {

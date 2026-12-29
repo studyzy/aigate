@@ -44,7 +44,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` 会创建全部表（共 57 张：`users`、`user_sessions`、`oidc_login_states`、`ai_model`、`api_keys`、
+`sql/init.sql` 会创建全部表（共 59 张：`users`、`user_sessions`、`oidc_login_states`、`ai_model`、`api_keys`、
 `llm_usage_logs`、`quota_buckets`、`quota_reservations`、`quota_reservation_items`、
 `usage_outbox`、`daily_usage_summaries`、`daily_usage_models`、`daily_usage_keys`、
 `daily_usage_users`、`daily_usage_groups`、`daily_usage_agents`、`daily_usage_errors`、`user_groups`、`user_group_admins`、
@@ -52,7 +52,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `ai_model_price_rates`、`ai_model_price_corrections`、`billing_calendar`、`currency_rates`、`ai_model_targets`、
 `api_key_service_models`、`api_key_model_rate_limits`、`mcp_servers`、`api_key_mcp_servers`、`mcp_tool_calls`、
 `agents`、`api_key_agents`、`agent_calls`、`memory_bindings`、`guardrails`、`guardrail_bindings`、`guardrail_runs`、`agent_context_policies`、
-`admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`finops_alert_overrides`、`finops_alert_states`、`assistant_config`、`assistant_sessions`、`assistant_runs`、`assistant_session_events`、`assistant_run_events`、`assistant_approvals`），
+`admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`agent_profiles`、`session_workdirs`、`finops_alert_overrides`、`finops_alert_states`、`assistant_config`、`assistant_sessions`、`assistant_runs`、`assistant_session_events`、`assistant_run_events`、`assistant_approvals`），
 并写入单例 `settings` 行，作为全局默认值的承载。
 `ai_model` 一张表同时承载上下游模型行，由 `model_type` 区分（`up` 上游部署、`down` 公开下游名），
 协议列为 `protocol_type`（`up` 行存 JSON 字符串数组，`down` 行为空串）；`ai_model_targets` 是路由关联边（`router_id` 必须是
@@ -99,7 +99,9 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 `memory_bindings` 表。用更新后的 `sql/init.sql` 全新安装的实例已包含这些结构，不得再执行这些脚本；
 `sql/20261228-mcp-openapi.sql` 为 `mcp_servers` 增加 `spec_path` / `base_url` / `source` 三列；
 `sql/20261229-usage-sessions.sql` 为 `llm_usage_logs` 增加 `session_key` / `session_id` 两列与
-`idx_llm_usage_logs_session_key` 索引，供用量页会话特性使用。
+`idx_llm_usage_logs_session_key` 索引，供用量页会话特性使用；`sql/20261230-agent-workdir.sql` 为
+`llm_usage_logs` 增加 `work_dir` 列、为 `settings` 增加 `agent_workdir_rules` 列并创建
+`session_workdirs` 表（见「工作目录识别 schema 升级（仅 MySQL）」）。
 
 ## 配置项
 
@@ -988,7 +990,8 @@ schema 迁移仍以 `CHANGELOG.md` 的 0.4.0 Breaking 段与下方「仅 MySQL�
    SQLite 在启动时由 AutoMigrate 补齐。（管理助手是 Unreleased 特性，不属于 0.4.0；启用它的存量
    MySQL 实例还需要执行 `sql/20261228-admin-assistant.sql`，见「管理助手」。）若同时升级到包含 Agent 识别重设计
    的后续构建，存量 MySQL 实例还须先执行 `sql/20261229-agent-identification.sql`（见「Agent 识别规则与图标
-   schema 升级（仅 MySQL）」）。
+   schema 升级（仅 MySQL）」）；若升级到包含工作目录统计的后续构建，还须先执行
+   `sql/20261230-agent-workdir.sql`（见「工作目录识别 schema 升级（仅 MySQL）」）。
 3. 所有副本用 0.3.0 当时的同一把主密钥启动 0.4.0，若它当时未配主密钥则现在配置一把（这一步
    不需要旧密钥）。
 4. 确认启动自检报告显示加密已启用、`key_id` 符合预期，且告警符合你的意图；随后验证请求正常。
@@ -1329,9 +1332,9 @@ OIDC 单点登录同样属于 Unreleased 特性、不属于 0.4.0；其 `sql/202
 OIDC `settings` 列并创建 `oidc_login_states` 表，仅用于升级、只能执行一次，是启用 OIDC 的存量
 MySQL 实例所需脚本，见「OIDC 单点登录（SSO）」。用量页会话同样是 Unreleased 特性，不属于 0.4.0；
 其 `sql/20261229-usage-sessions.sql` 仅用于升级，见下方列表与说明。
-下方列表末尾三行按日期顺序附上 Unreleased 的 `sql/20261229-oidc-sso.sql`、
-`sql/20261229-agent-identification.sql` 与 `sql/20261229-usage-sessions.sql`（分别见对应专节说明），
-均须在启动新二进制前执行。
+下方列表末尾四行按日期顺序附上 Unreleased 的 `sql/20261229-oidc-sso.sql`、
+`sql/20261229-agent-identification.sql`、`sql/20261229-usage-sessions.sql` 与
+`sql/20261230-agent-workdir.sql`（分别见对应专节说明），均须在启动新二进制前执行。
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # 用户/分组/全站限制 + quota_soft_alerts
@@ -1349,6 +1352,7 @@ mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers 的
 mysql -u... -p dbname < sql/20261229-oidc-sso.sql              # OIDC 设置列 + oidc_login_states 表
 mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules 列 + agent_profiles 表（Unreleased，含 ALTER TABLE 不可重复执行）
 mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs 的 session_key/session_id 两列 + session_key 索引
+mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.work_dir 列 + settings.agent_workdir_rules 列 + session_workdirs 表（Unreleased）
 ```
 
 **用量页会话（`sql/20261229-usage-sessions.sql`，Unreleased）。** 请在启动新二进制前执行本脚本。
@@ -1358,3 +1362,25 @@ mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs 
 脚本仅用于升级且不可重复执行（第二次执行会以 `Duplicate column name` / `Duplicate key name`
 失败，这是刻意的）；用更新后的 `sql/init.sql` 全新安装的实例已包含两列与索引，不得执行该脚本，
 SQLite 由 AutoMigrate 在启动时补齐。历史行不回填：会话字段为空，不出现在会话 Tab。
+
+### 工作目录识别 schema 升级（仅 MySQL）
+
+Agent 工作目录识别为 `llm_usage_logs` 新增 `work_dir` 列（`VARCHAR(512) NOT NULL DEFAULT ''`），为
+`settings` 新增 `agent_workdir_rules` 列（`TEXT NOT NULL DEFAULT ('')`），并新建 `session_workdirs` 表
+（`session_key` 主键 `VARCHAR(64)`、`work_dir` `VARCHAR(512)`、`agent` `VARCHAR(64)`、`created_at`、
+`updated_at`）。**升级 MySQL 前请先执行 `sql/20261230-agent-workdir.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261230-agent-workdir.sql # llm_usage_logs.work_dir 列 + settings.agent_workdir_rules 列 + session_workdirs 表
+```
+
+脚本的 `CREATE TABLE IF NOT EXISTS` 可安全重复执行，但两条 `ALTER TABLE ... ADD COLUMN` 不可重复执行
+（第二次会以 `Duplicate column name` 失败，这是刻意的）。`llm_usage_logs` 的加列**不带** `AFTER` 位置
+子句，MySQL 8 可用 INSTANT DDL 完成；`session_workdirs` 只按主键访问，不新建索引。SQLite 由 AutoMigrate
+在启动时补齐列与表；用更新后的 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本。旧二进制忽略
+新列与新表（滚动升级与回滚时结构可保留），但升级窗口内仍须遵循先执行 SQL 脚本再升级二进制的顺序。
+
+新二进制启动时若 `settings.agent_workdir_rules` 仍为空串（尚未初始化），规则引擎会在启动阶段执行一次性
+CAS 种子写入：写入 3 条默认工作目录规则（`codex`、`kilo-code`、`dsh`）。管理员显式保存 `[]` 后重启不会
+重新写入种子；列中已有值时原样沿用（不从其他列迁移）。工作目录只写入用量行与会话表并在 `/my` 个人看板
+聚合，历史用量行不回填（`work_dir` 为空，聚合时归「未知工作目录」）。

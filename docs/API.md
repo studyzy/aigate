@@ -3665,6 +3665,7 @@ Global settings, stored as a single row.
 | `platform_currency` | string | Platform settlement currency (ISO 4217, upper case); default `CNY`. Every request's `cost_platform_nanos` is converted to this currency at accounting time and frozen there. |
 | `agent_ua_rules` | array | Legacy User-Agent rule view (compatibility field): the subset of the currently effective rules that match the `User-Agent` header. Each element contains strictly `pattern` and optional `name` (the `name` key is omitted when empty). **Always an array** (`[]`, never `null`). Use `agent_identify_rules` for the full rule set; read/write and merge semantics are described below. |
 | `agent_identify_rules` | array | Full ordered Agent identification rules (**always an array**, empty list `[]`; listed in OpenAPI `Settings.required`). Items have shape `{source?, header?, pattern, name?}` (only `pattern` is required), array order is match priority, at most 100 items. The resolved identity applies to both the usage `agent` dimension and Agent context policies (§3.17). See "Agent identification rules" below for structure, validation, the 11 default rules and migration. |
+| `agent_workdir_rules` | array | Workdir extraction rules (**always an array**, empty list `[]`; listed in OpenAPI `Settings.required`). Items have shape `{agent, pattern}` (both required, `additionalProperties: false`), array order is match priority, at most 100 items. On startup an uninitialized column is seeded with 3 default rules (`codex` / `kilo-code` / `dsh`); an explicit `[]` is never re-seeded on restart. It only feeds the `/my` personal dashboard `work_dir` aggregation; see "Workdir rules" below for structure, validation, default seed and save semantics. |
 | `smtp_host` | string | SMTP host; `""` = the email channel is off (in-site notifications keep working). |
 | `smtp_port` | integer | SMTP port; required and in 1..65535 when `smtp_host` is set. |
 | `smtp_username` | string | SMTP username; `""` = no AUTH. When `smtp_host` is set and this is non-empty, a saved password must exist. |
@@ -3684,7 +3685,7 @@ Global settings, stored as a single row.
 
 #### GET /admin/settings
 
-This read is department-scoped: `admin` receives the full `Settings` object, while a `group_admin` receives only the three display fields `default_token_quota_rules`, `quota_unit`, and `platform_currency` (no SMTP fields, `agent_ua_rules`, `agent_identify_rules`, `public_base_url`, OIDC fields, or other settings). `PUT /admin/settings` remains `admin`-only.
+This read is department-scoped: `admin` receives the full `Settings` object, while a `group_admin` receives only the three display fields `default_token_quota_rules`, `quota_unit`, and `platform_currency` (no SMTP fields, `agent_ua_rules`, `agent_identify_rules`, `agent_workdir_rules`, `public_base_url`, OIDC fields, or other settings). `PUT /admin/settings` remains `admin`-only.
 
 When the service starts, the default settings row is created, and the Agent identification engine (`agentUAEng.Start`)
 initializes `settings.agent_identify_rules` if that column is still the empty string (not yet initialized), writing the
@@ -3696,6 +3697,10 @@ the legacy rules are parsed and the two built-in `system_prompt` rules not alrea
 `pattern`) are inserted immediately before the default `User-Agent` catch-all `^([^/;(\s]+)` (or appended at
 the end if no catch-all exists), then written to the new column with a compare-and-swap. An explicit `[]` saved by an
 administrator is never re-seeded on restart.
+When the `settings.agent_workdir_rules` column is the empty string (not yet initialized), startup writes
+the **3 default workdir rules** (`codex`, `kilo-code`, `dsh`; see "Workdir rules" below) once; there is no
+legacy column to migrate from, an explicit `[]` saved by an administrator is never re-seeded on restart, and
+the field is always an array.
 
 Aside from the rule fields, defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `0`, `0`, `5`, `CNY`; SMTP fields default to
 `smtp_security = "starttls"` and empty/`0` otherwise (so `smtp_password_set` is `false`); OIDC fields default to `oidc_enabled = false` and empty strings (so `oidc_client_secret_set` is `false`); the cost-alert fields default to
@@ -3743,6 +3748,11 @@ that same rule list as its `User-Agent` header rule subset (only `pattern` and n
     {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
     {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
   ],
+  "agent_workdir_rules": [
+    {"agent": "codex", "pattern": "<cwd>([^<\\r\\n]+)</cwd>"},
+    {"agent": "kilo-code", "pattern": "(?m)^Working directory: ([^\\r\\n]+)$"},
+    {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
+  ],
   "smtp_host": "",
   "smtp_port": 0,
   "smtp_username": "",
@@ -3779,6 +3789,7 @@ Partial update.
 | `platform_currency` | string | Must be a 3-letter ISO 4217 code; an empty string is rejected (there is no "unset" settlement currency). Case-insensitive, stored upper case. Changing it only affects requests accounted afterwards. |
 | `agent_ua_rules` | array | Optional compatibility field that **accepts only `User-Agent` header rules** (each item contains only `pattern` and optional `name`, the legacy rule shape). Rules with `system_prompt` or any other header return `400` (`agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`). Omitted keeps current rules; a non-empty array is **merged** into the current full rules in the order "submitted non-catch-all UA rules → preserved non-User-Agent rules (existing `system_prompt` and custom header rules in their existing relative order) → submitted default catch-all `^([^/;(\s]+)` rules", and the merged list must still satisfy the 100-rule cap; `[]` **clears all rules** (including prompt and custom-header rules). Writes only the `agent_identify_rules` column. |
 | `agent_identify_rules` | array | Optional. New full identification rule array (at most 100 items). Omitted keeps current rules; **must be a JSON array — explicit `null` returns `400`**. An array (including `[]`) replaces the entire rule list and its order; `[]` clears all rules. When both `agent_identify_rules` and `agent_ua_rules` are sent in the same request, **`agent_identify_rules` takes precedence** (`agent_ua_rules` is neither validated nor applied). Element validation is described under "Agent identification rules" below: unknown fields, invalid `source`, credential headers, invalid/empty `pattern`, wrong capture-group count or a non-canonical `name` all return `400` and nothing is stored. After a successful save the writing instance reloads its snapshot immediately and other instances converge within 30 seconds. |
+| `agent_workdir_rules` | array | Optional. Workdir extraction rule array (at most 100 items). Omitted keeps current rules; **must be a JSON array — explicit `null` returns `400`**. An array (including `[]`) replaces the entire rule list and its order; `[]` clears all workdir rules (an explicit `[]` is never re-seeded on restart). Element validation is described under "Workdir rules" below: unknown fields, more than 100 items, an empty or non-canonical `agent`, or a `pattern` that is empty / over 512 bytes / invalid / does not have exactly one capture group all return `400` and nothing is stored (error prefix `agent_workdir_rules`). It writes only the `settings.agent_workdir_rules` column and does not touch any other setting; after a successful save the writing instance reloads its snapshot immediately and other instances converge within 30 seconds. |
 | `smtp_host` | string | `""` disables email. Surrounding whitespace is trimmed before validation; internal whitespace or control characters are rejected. |
 | `smtp_port` | integer | Required and in 1..65535 when `smtp_host` is non-empty. |
 | `smtp_username` | string | When `smtp_host` is non-empty and this is non-empty, a saved or submitted password is required; otherwise `400 smtp password is required when smtp_username is set`. With an empty `smtp_host` the username is stored without that check. |
@@ -3797,6 +3808,7 @@ Partial update.
 | `oidc_display_name` | string | Optional; trimmed. Login button label; at most 64 bytes; too long → `400 oidc_display_name is too long`. |
 
 `agent_identify_rules` validation failures return `400` with messages starting with `agent_identify_rules` (for example `agent_identify_rules must be a JSON array` or `agent_identify_rules[0].pattern is not a valid regular expression: …`). `agent_ua_rules` validation failures start with `agent_ua_rules`, and non-User-Agent rules return `agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`. Both fields write only the `settings.agent_identify_rules` column; on success the current instance immediately calls `Reload` on the rule and icon snapshot, and other instances converge via the 30-second TTL refresh.
+`agent_workdir_rules` validation failures also return `400` with messages starting with `agent_workdir_rules` (for example `agent_workdir_rules must be a JSON array`, `agent_workdir_rules[0].pattern must contain exactly one capture group`, `agent_workdir_rules[0].agent must be a canonical agent name`). That field writes only the `settings.agent_workdir_rules` column; on success the current instance immediately calls `Reload` on the rule snapshot and other instances converge via the 30-second TTL refresh. The `settings` audit entry records the before/after rule text of `agent_workdir_rules` (never the extracted workdir values).
 
 SMTP fields are validated as one effective configuration (the current saved values merged with the
 submitted fields); if any check fails the whole request returns `400` and nothing is written.
@@ -3837,7 +3849,7 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON or body over 1 MiB; quota rules not a JSON array; invalid scope; `user_key_limit < 0`; negative rate/parallel limits; invalid `platform_currency`; `agent_identify_rules` is `null`/non-array, exceeds 100 items, has unknown fields, invalid `source`/`header`, credential headers, invalid/empty regex, wrong capture-group count or invalid fixed name; `agent_ua_rules` contains non-User-Agent rules, is not an array, fails its own validation, or exceeds 100 items after merging with preserved rules; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid OIDC configuration (issuer URL scheme/format/length, client ID or display-name length, missing required fields when enabled, `public_base_url` missing when enabled, a path in `public_base_url` when enabled); invalid cost-alert values (`cost_burn_threshold_percent`, `cost_spike_multiplier`, `cost_spike_min_amount`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
+| 400 | Invalid JSON or body over 1 MiB; quota rules not a JSON array; invalid scope; `user_key_limit < 0`; negative rate/parallel limits; invalid `platform_currency`; `agent_identify_rules` is `null`/non-array, exceeds 100 items, has unknown fields, invalid `source`/`header`, credential headers, invalid/empty regex, wrong capture-group count or invalid fixed name; `agent_ua_rules` contains non-User-Agent rules, is not an array, fails its own validation, or exceeds 100 items after merging with preserved rules; `agent_workdir_rules` is `null`/non-array, exceeds 100 items, has unknown fields, an empty or non-canonical `agent`, or a `pattern` that is empty / over 512 bytes / invalid / does not have exactly one capture group; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid OIDC configuration (issuer URL scheme/format/length, client ID or display-name length, missing required fields when enabled, `public_base_url` missing when enabled, a path in `public_base_url` when enabled); invalid cost-alert values (`cost_burn_threshold_percent`, `cost_spike_multiplier`, `cost_spike_min_amount`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
 | 500 | Database error; or the settings were saved but this instance failed to reload the User-Agent rules (`settings saved, but this instance failed to reload user-agent rules: …`). |
 
 ##### Global quota unit
@@ -3958,6 +3970,68 @@ Scope and timing of the resolved identity:
   1. **The usage `agent` dimension**: persisted to `llm_usage_logs.agent` and used by usage queries for `agent` filtering and `group_by=agent` aggregation (rule changes never rewrite historical usage rows);
   2. **Agent context prompt policies** (§3.17): matching policies by that `agent` for prompt rewriting and filter stripping. Policies therefore match the client identity derived from the original prompt, not from prompt text the gateway injected afterwards.
 - **Non-chat ingresses** (such as `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank`, `/v1/decisions`, `/decisions`, `/v1/systemone`, `/systemone`): only request headers are supplied, so **only `header` rules are evaluated** and `system_prompt` rules are skipped.
+
+##### Workdir rules (`agent_workdir_rules`)
+
+`agent_workdir_rules` maps to the OpenAPI schema `AgentWorkdirRule` (`type: object`, `additionalProperties: false`,
+`required: [agent, pattern]`). It binds each canonical Agent name to a Go RE2 regex used to extract a project
+working directory from the session prompt (`llm_usage_logs.work_dir`) for the `/my` personal dashboard workdir
+aggregation (§4.3). The rule list holds at most 100 items; array order is match priority and one Agent may have
+multiple rules.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `agent` | string (**required**) | Canonical Agent name (ASCII lowercase, RFC 9110 product token characters only, non-empty, at most 64 bytes, i.e. `CanonicalName(agent) == agent`), matched exactly against the Agent resolved by `agent_identify_rules`. Empty → `400` (`agent_workdir_rules[i].agent must not be empty`); non-canonical → `400` (`agent_workdir_rules[i].agent must be a canonical agent name`). |
+| `pattern` | string (**required**) | Go RE2 regex: non-empty after trimming, at most 512 bytes (UTF-8 bytes), compilable, and **containing exactly one capture group** (`NumSubexp == 1`); case-sensitive by default (use `(?i)` inside the regex when needed). Invalid → `400` (e.g. `agent_workdir_rules[i].pattern must contain exactly one capture group`). |
+
+Extraction and matching semantics:
+
+- **Three chat ingresses** (`POST /v1/chat/completions`, `POST /v1/messages`, `POST /v1/responses`): after the
+  Agent is resolved and **before Agent context prompt rewriting/injection and Responses history merging**, a
+  prompt text is built from the **pre-rewrite raw request body** and only that Agent's rules are evaluated.
+  **Non-chat ingresses** (`POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank`, `/v1/decisions`,
+  `/decisions`, `/v1/systemone`, `/systemone`) never extract, so `work_dir` stays an empty string.
+- **Prompt text scope**: system prompt first, then user message text in original order, capped at 16 KiB (truncated
+  with valid UTF-8 when the cap is reached). Chat Completions takes the leading `system`/`developer` messages plus
+  the text blocks of every `role=user` message (tool results skipped); Anthropic Messages takes top-level `system`
+  plus the `role=user` text blocks in `messages` (skipping `tool_result`); Responses takes top-level `instructions`
+  plus the message text blocks in `input` whose role is `user`/`system`/`developer`. Assistant output and tool
+  results never contribute; only the raw request body is read (server-side history is never read); prompt text is
+  never stored.
+- **Rule matching**: rules are tried in array order for the Agent, each rule contributing the **first** match's
+  capture-group text; after `TrimSpace` it must still be non-empty, valid UTF-8, free of control characters
+  (C0/DEL) and at most 512 bytes, otherwise the next rule is tried. No match (or no rules for the Agent) yields an
+  empty string.
+- **Session affinity**: the directory is stored in `session_workdirs` keyed by the API-Key-scoped `session_key`;
+  **the first successfully extracted directory is fixed** for the session (later requests in the same session keep
+  it even without the first prompt; a directory change mid-session is not tracked). On first insert, earlier usage
+  rows of that session whose `work_dir` is empty are backfilled with the directory. Requests without a session
+  identifier only record the current candidate on their own usage row and never touch `session_workdirs`.
+  Session-table read/write failures only log a warning and continue with the candidate/empty directory; they never
+  block the data plane.
+- **Storage and privacy**: the working directory is stored only in `llm_usage_logs.work_dir`, `session_workdirs`
+  and `/my` user-endpoint responses; it **never appears in admin dashboards, exports, usage log rows, request logs
+  or audit logs**; no prompt text or system prompt is stored. Historical usage rows are not backfilled: their
+  `work_dir` stays empty and is shown as "unknown working directory" on `/my`. This dimension serves only the `/my`
+  personal dashboard and inherits the existing caller and row-level isolation (`currentUsageFilter`).
+- **Default seed**: when `settings.agent_workdir_rules` is the empty string (not yet initialized), startup writes
+  the following 3 rules once; an explicit `[]` is never re-seeded on restart:
+
+```json
+[
+  {"agent": "codex", "pattern": "<cwd>([^<\\r\\n]+)</cwd>"},
+  {"agent": "kilo-code", "pattern": "(?m)^Working directory: ([^\\r\\n]+)$"},
+  {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
+]
+```
+
+- **Read, save and convergence**: `GET /admin/settings` returns the current rule array (always an array, `[]`
+  when uninitialized; the restricted `group_admin` response omits this field). On `PUT /admin/settings`, omitting
+  the field keeps the current rules; passing an array (including `[]`) replaces the whole list and writes only the
+  `settings.agent_workdir_rules` column (`[]` clears it explicitly); an explicit `null` or a validation failure
+  returns `400` and stores nothing. After a successful save the writing instance immediately calls `Reload` on the
+  rule snapshot and other instances converge via the 30-second TTL refresh. The `settings` audit entry records the
+  before/after rule text of `agent_workdir_rules` (never the extracted directory paths).
 
 #### POST /admin/settings/test-email
 
@@ -6690,25 +6764,36 @@ to the bound project (any `user_id` filter is ignored); the other roles receive 
 | Endpoint | Notes |
 |----------|-------|
 | `GET /api/user/usage/summary` | Same parameters, response, and `group_by=date` missing-date fill semantics as `/admin/usage/summary` (`group_by`, `start`/`end`, id filters). |
-| `GET /api/user/usage/dashboard` | Personal dashboard breakdown by `agent` (default), `key`, or `service_model`; see below. |
+| `GET /api/user/usage/dashboard` | Personal dashboard breakdown by `agent` (default), `key`, `service_model`, or `work_dir`; see below. |
 | `GET /api/user/usage/logs` | Quota-counted rows in the service-model-safe view, with `page` / `page_size` pagination (newest first); see below. |
 | `GET /api/user/usage/by-model` | Same as `summary` but always grouped by `model`; a `group_by` parameter is ignored. |
 
 **Personal dashboard (`GET /api/user/usage/dashboard`).** `group_by` defaults to `agent` and accepts
-`agent`, `key`, or `service_model`; any other value returns `400`. Filters are `start` / `end`,
+`agent`, `key`, `service_model`, or `work_dir`; any other value returns `400`
+(`group_by must be one of agent, key, service_model, work_dir`). Filters are `start` / `end`,
 `user_id`, `project_id`, `group_id`, `api_key_id`, and `service_model_id`. `provider_model_id` is
 not part of this endpoint's contract and never filters dashboard rows (a malformed value is still
 rejected by the shared usage-query parser). Only rows with `count_toward_quota = true` are counted,
 matching the quota totals and the usage-log detail. The response contains `group_by`,
 `platform_currency`, `rows`, and `totals`; all amounts are platform-settlement currency nanos
 serialized as decimal strings (`cost_platform_nanos`). Each row carries only the selected
-dimension (`agent`, `api_key_id`, or `service_model_id` with `service_model_name`; a selected
+dimension (`agent`, `api_key_id`, `service_model_id` with `service_model_name`, or `work_dir`; a selected
 empty/0 dimension is still explicitly serialized) plus `request_count`, `prompt_tokens`,
 `completion_tokens`, `total_tokens`, and `cost_platform_nanos`. `service_model_name` is resolved
 from the service-model table and is an empty string when not found. Rows are ordered by
 `cost_platform_nanos` descending, then by the dimension value ascending. With no matching data,
 `rows` is `[]` and `totals` is all zeros. The response never contains provider model IDs, provider
 names, or model-currency costs.
+
+`group_by=work_dir` aggregates by `llm_usage_logs.work_dir` (with the same date range, id filters,
+quota-counted rows and ordering). The row's `work_dir` is the extracted working directory path;
+**an empty string means unknown workdir** (historical usage rows, unidentified requests or
+sessionless requests; the `/my` UI renders it as "Unknown working directory"); the empty dimension row
+is serialized explicitly and sorted like any other dimension value. See §3.7 "Workdir rules
+(`agent_workdir_rules`)" for extraction rules and session affinity. This dimension **serves only the
+`/my` personal dashboard**: it does not appear in admin dashboards, exports, usage logs or request
+logs; historical `work_dir` values are not backfilled (rows predating the feature stay empty), and it
+inherits the existing caller and row-level isolation so no other user's directories are exposed.
 
 ```json
 {

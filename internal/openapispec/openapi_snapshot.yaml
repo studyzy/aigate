@@ -5256,6 +5256,9 @@ paths:
         2 条 `system_prompt` 规则，prompt 规则位于 UA 兜底规则之前）。此后响应返回已存储的规则，
         显式清空（`agent_identify_rules` 为 `[]`）后重启不会重新写入。`agent_ua_rules` 为当前识别规则中
         User-Agent 头规则的只读兼容子集（默认对应 9 条），显式清空规则后为 `[]`。
+        工作目录规则字段 `agent_workdir_rules`：`settings.agent_workdir_rules` 列尚未初始化（空串）时，
+        服务启动会写入默认 3 条种子规则（`codex`、`kilo-code`、`dsh`；该字段没有旧列可迁移）；
+        响应返回已存储的规则，显式清空（`[]`）后重启不会重新写入，未初始化时返回 `[]`（恒为数组）。
         升级实例在启动时会先扫描全部预算规则字段并解析 `quota_unit`（无规则 → `token`；规则单位唯一 →
         该单位；混合单位或与已设单位冲突 → 启动失败并列出冲突字段）；存量空值对外按 `token` 返回。
         SMTP 字段默认 `smtp_security = "starttls"`、其余为空/0；`smtp_password` 只写不读，
@@ -5289,6 +5292,8 @@ paths:
         头规则（其他规则返回 400），非空数组写入时与当前 `system_prompt`/其他请求头规则合并（传入的非兜底
         UA 规则在前，保留的非 UA 规则随后，UA 兜底规则排在最后），传 `[]` 清空全部规则；仅更新内部识别规则
         （`agent_identify_rules` 列），不写旧 `agent_ua_rules` 列。规则非法返回 400 且不落库。
+        `agent_workdir_rules` 可选：传 JSON 数组（含 `[]`）时整体替换工作目录规则，`[]` 为显式清空，
+        重启不会重新写入默认种子；显式 `null` 或规则非法返回 400 且不落库，只更新 `agent_workdir_rules` 列。
         保存成功后当前实例立即生效，其他实例在 30 秒内收敛
         （若设置已保存但当前实例重载规则失败则返回 500，文案为
         `settings saved, but this instance failed to reload user-agent rules: …`）。
@@ -7479,7 +7484,9 @@ paths:
       summary: 个人看板维度聚合
       description: |
         固定只统计 `llm_usage_logs` 中 `count_toward_quota = true` 的明细（口径与额度一致），
-        按 `group_by` 聚合：`agent`（缺省）| `key` | `service_model`；其他值返回 400。
+        按 `group_by` 聚合：`agent`（缺省）| `key` | `service_model` | `work_dir`；其他值返回 400。
+        `work_dir` 按 `llm_usage_logs.work_dir` 聚合（空串为未知目录）；该维度只服务 `/my` 个人看板，
+        管理端看板、导出、用量明细与日志不暴露工作目录，历史行也不回填（聚合时归未知目录）。
         行级隔离与 `usage/summary` 相同：`user` 强制本人；`admin` 可用 `?user_id=` 指定；
         `group_admin` 可用 `?user_id=` 指定部门作用域内的目标（范围外 404、非法 ID 400）；
         `project_admin` 带 `?project_id=` 时按已绑定项目过滤。
@@ -7493,10 +7500,10 @@ paths:
         - name: group_by
           in: query
           required: false
-          description: 聚合维度，缺省 `agent`
+          description: 聚合维度，缺省 `agent`；`work_dir` 按 `llm_usage_logs.work_dir` 聚合（空串为未知目录）
           schema:
             type: string
-            enum: [agent, key, service_model]
+            enum: [agent, key, service_model, work_dir]
             default: agent
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
@@ -12329,6 +12336,27 @@ components:
           maxLength: 64
           description: 可选固定名；非空时必须是规范名且 `pattern` 不得有捕获组。响应中为空时省略该字段
 
+    AgentWorkdirRule:
+      type: object
+      description: |
+        一条工作目录抽取规则：按 Agent 规范名绑定一条 Go RE2 正则，数组顺序即同一 Agent 内的匹配优先级；
+        同一 Agent 可配置多条规则。每条规则取其首个匹配的捕获组文本（去空白后须非空、UTF-8 合法、
+        不含控制字符且 ≤512 字节）作为候选工作目录，捕获值不合法时继续尝试下一条规则。
+      additionalProperties: false
+      required: [agent, pattern]
+      properties:
+        agent:
+          type: string
+          description: |
+            必填；Agent 规范名（ASCII 小写、仅 RFC 9110 产品 token 字符、非空、最多 64 字节，即
+            `CanonicalName(agent) == agent`），按精确匹配作用于识别出的 Agent；非规范名返回 400。
+        pattern:
+          type: string
+          pattern: '\S'
+          description: |
+            必填；Go RE2 正则，去空白后非空、最长 512 字节、可编译且**恰好包含一个捕获组**
+            （`NumSubexp == 1`）；默认区分大小写（需要时写 `(?i)`）。
+
     AgentProfile:
       type: object
       description: 一个 Agent 的展示名称与图标配置
@@ -12555,6 +12583,15 @@ components:
           description: |
             完整有序 Agent 识别规则（含 `source` 与 `header`）。服务启动时若列尚未初始化会写入默认规则种子；
             恒为非 null 数组（未初始化时返回 `[]`）。`agent_ua_rules` 仅返回其中 User-Agent 子集（只含 `pattern`/`name`）。
+        agent_workdir_rules:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AgentWorkdirRule'
+          description: |
+            工作目录抽取规则（按 Agent 规范名绑定正则）。服务启动时若列尚未初始化会写入默认 3 条种子规则
+            （`codex`、`kilo-code`、`dsh`）；显式保存 `[]` 后重启不会重新写入，未初始化时返回 `[]`。
+            恒为非 null 数组。抽取出的工作目录只写入用量与会话数据并在 `/my` 个人看板聚合，不出现在管理端接口。
         smtp_host:
           type: string
           default: ''
@@ -12639,7 +12676,7 @@ components:
           type: string
           default: ''
           description: 登录按钮显示名（空串表示使用默认文案）；保存时去首尾空白，最长 64 字节
-      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, agent_identify_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount, oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret_set, oidc_display_name]
+      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, agent_identify_rules, agent_workdir_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount, oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret_set, oidc_display_name]
 
     SettingsUpdateRequest:
       type: object
@@ -12709,6 +12746,18 @@ components:
             `system_prompt` 规则请使用本字段（旧字段 `agent_ua_rules` 仅接受 User-Agent 规则）。
             未知字段、非法 `source`、凭据请求头、非法正则、空 `pattern`、捕获组数量不符或非规范固定名
             均返回 400 且不落库。保存成功后当前实例立即生效，其他实例在 30 秒内收敛。
+        agent_workdir_rules:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AgentWorkdirRule'
+          description: |
+            可选。工作目录抽取规则 JSON 数组（最多 100 条）：省略保持不变；显式 `null` 返回 400；
+            传入数组（含 `[]`）时整体替换规则列表，`[]` 表示清空全部规则（显式清空后重启不会重新写入默认种子）。
+            元素校验见 `AgentWorkdirRule`：`agent` 须为规范名、`pattern` 去空白后非空、≤512 字节、可编译且
+            恰好包含一个捕获组；未知字段、`null`、超 100 条等均返回 400 且不落库（错误前缀 `agent_workdir_rules`）。
+            只写 `agent_workdir_rules` 列，不影响其他设置字段；保存成功后当前实例立即生效，其他实例在 30 秒内收敛。
+            审计日志在 `settings` 资源记录 `agent_workdir_rules` 的前后规则文本（不记录抽取出的工作目录）。
         smtp_host:
           type: string
           description: 空串表示停用邮件通道；保存时先去首尾空白，内部含空白/控制字符则拒绝
@@ -13207,12 +13256,15 @@ components:
       type: object
       description: |
         个人看板聚合行。维度字段只出现 `group_by` 选中的维度：`agent` / `api_key_id` /
-        `service_model_id`（同时给出 `service_model_name`）；选中维度即使为空串或 0 也显式序列化，
+        `service_model_id`（同时给出 `service_model_name`）/ `work_dir`；选中维度即使为空串或 0 也显式序列化，
         未选维度不出现。指标字段始终出现。
       properties:
         agent:
           type: string
           description: 仅 `group_by=agent` 时出现；空串表示未识别 Agent
+        work_dir:
+          type: string
+          description: 仅 `group_by=work_dir` 时出现；工作目录路径，空串表示未知目录（历史行或未识别）
         api_key_id:
           type: integer
           format: uint
@@ -13267,7 +13319,7 @@ components:
       properties:
         group_by:
           type: string
-          enum: [agent, key, service_model]
+          enum: [agent, key, service_model, work_dir]
         platform_currency:
           type: string
           description: 平台结算币种，取自 `settings.platform_currency`（缺省 `CNY`）

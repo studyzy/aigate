@@ -52,7 +52,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` creates every table (57 tables: `users`, `user_sessions`, `oidc_login_states`, `ai_model`,
+`sql/init.sql` creates every table (59 tables: `users`, `user_sessions`, `oidc_login_states`, `ai_model`,
 `api_keys`, `llm_usage_logs`, `quota_buckets`, `quota_reservations`,
 `quota_reservation_items`, `usage_outbox`, `daily_usage_summaries`,
 `daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
@@ -64,7 +64,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `api_key_mcp_servers`, `mcp_tool_calls`, `agents`, `api_key_agents`, `agent_calls`, `memory_bindings`,
 `guardrails`, `guardrail_bindings`, `guardrail_runs`, `agent_context_policies`,
 `admin_audit_logs`, `quota_soft_alerts`, `quota_requests`, `notifications`,
-`agent_ua_samples`, `finops_alert_overrides`, `finops_alert_states`, `assistant_config`,
+`agent_ua_samples`, `agent_profiles`, `session_workdirs`, `finops_alert_overrides`, `finops_alert_states`, `assistant_config`,
 `assistant_sessions`, `assistant_runs`, `assistant_session_events`, `assistant_run_events`,
 `assistant_approvals`) and seeds the
 singleton `settings` row used for global defaults.
@@ -127,7 +127,9 @@ the FinOps settings columns and tables, and `sql/20261228-memory-bindings.sql` c
 run those scripts; `sql/20261228-mcp-openapi.sql` adds the
 `mcp_servers.spec_path` / `base_url` / `source` columns; `sql/20261229-usage-sessions.sql` adds the
 `llm_usage_logs.session_key` / `session_id` columns and the `idx_llm_usage_logs_session_key` index
-used by the usage sessions feature.
+used by the usage sessions feature; `sql/20261230-agent-workdir.sql` adds the `llm_usage_logs.work_dir`
+column, the `settings.agent_workdir_rules` column and the `session_workdirs` table (see "Agent workdir
+schema upgrade (MySQL only)").
 
 ## Configuration reference
 
@@ -1242,7 +1244,9 @@ the production default is now `false`.
    `sql/20261228-admin-assistant.sql` — see "Management assistant".) If also upgrading to a subsequent build with
    the Agent identification changes, existing MySQL instances must additionally run
    `sql/20261229-agent-identification.sql` first (see "Agent identification and icon schema upgrade
-   (MySQL only)" below).
+   (MySQL only)" below). If upgrading to a build that includes workdir usage statistics, existing
+   MySQL instances must additionally run `sql/20261230-agent-workdir.sql` first (see "Agent workdir
+   schema upgrade (MySQL only)" below).
 3. Start 0.4.0 on all replicas with the same master key the 0.3.0 deployment used,
    or set a master key now if it had none (no previous key is needed in this step).
 4. Confirm the startup self-check reports encryption enabled with the expected
@@ -1643,7 +1647,8 @@ OIDC — see "OIDC single sign-on (SSO)". The usage page sessions is likewise an
 not part of 0.4.0; its `sql/20261229-usage-sessions.sql` is upgrade-only and is listed below — run
 it for the sessions feature. The last lines of the block below also append the Unreleased
 `sql/20261229-oidc-sso.sql`, `sql/20261229-agent-identification.sql` and
-`sql/20261229-usage-sessions.sql` scripts in date order (see their dedicated sections); all must be
+`sql/20261229-usage-sessions.sql` scripts plus the Unreleased `sql/20261230-agent-workdir.sql`
+script in date order (see their dedicated sections); all must be
 applied before starting the new binary.)
 
 ```bash
@@ -1662,6 +1667,7 @@ mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers spe
 mysql -u... -p dbname < sql/20261229-oidc-sso.sql              # OIDC settings columns + oidc_login_states
 mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules column + agent_profiles table (Unreleased; non-idempotent ALTER TABLE)
 mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs session_key/session_id columns + session_key index
+mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.work_dir + settings.agent_workdir_rules columns + session_workdirs table (Unreleased)
 ```
 
 **Usage page sessions (`sql/20261229-usage-sessions.sql`, Unreleased).** Run this script before
@@ -1674,3 +1680,30 @@ non-idempotent (a second run fails with `Duplicate column name` / `Duplicate key
 installs from `sql/init.sql` already include both columns and the index and must not run it, and
 SQLite picks them up through AutoMigrate. Historical rows are not backfilled: they keep empty session
 fields and do not appear in the sessions tab.
+
+### Agent workdir schema upgrade (MySQL only)
+
+Agent workdir identification adds the `work_dir` column (`VARCHAR(512) NOT NULL DEFAULT ''`) to
+`llm_usage_logs`, the `agent_workdir_rules` column (`TEXT NOT NULL DEFAULT ('')`) to `settings`, and
+a new `session_workdirs` table (`session_key` primary key `VARCHAR(64)`, `work_dir` `VARCHAR(512)`,
+`agent` `VARCHAR(64)`, `created_at`, `updated_at`). **On MySQL, run
+`sql/20261230-agent-workdir.sql` before upgrading the binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261230-agent-workdir.sql # llm_usage_logs.work_dir + settings.agent_workdir_rules columns + session_workdirs table
+```
+
+The `CREATE TABLE IF NOT EXISTS` statement is safe to re-run, but the two `ALTER TABLE ... ADD COLUMN`
+statements are not (a second run fails with `Duplicate column name`, deliberately). The column added to
+`llm_usage_logs` has **no** `AFTER` clause, so MySQL 8 can apply it as INSTANT DDL; `session_workdirs` is
+only accessed by primary key and adds no index. SQLite picks up the columns and table through AutoMigrate
+at startup. Fresh installs from the updated `sql/init.sql` already include them and must not run the
+script. The old binary ignores the new columns and table (so the schema can remain in place across
+rolling upgrades and rollbacks), but the script must still be applied before starting the new binary.
+
+On first start with an empty `settings.agent_workdir_rules` column (not yet initialized), the rules
+engine performs a one-time compare-and-swap seed write of the 3 default workdir rules (`codex`,
+`kilo-code`, `dsh`). An explicit `[]` saved by an administrator is never re-seeded on restart, and a
+non-empty column is used as-is (there is no migration from another column). Workdir values are written
+only to usage rows and the session table and are aggregated on the `/my` personal dashboard; historical
+usage rows are not backfilled (empty `work_dir` aggregates as "unknown directory").
