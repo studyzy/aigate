@@ -267,11 +267,13 @@ func geminiUserParts(content any) ([]any, error) {
 			if !ok {
 				continue
 			}
-			switch m["type"] {
-			case "text":
-				text, _ := m["text"].(string)
-				appendText(text)
-			case "image_url":
+			typ, _ := m["type"].(string)
+			switch {
+			case typ == "text" || typ == "":
+				if text, ok := m["text"].(string); ok {
+					appendText(text)
+				}
+			case typ == "image_url":
 				var rawURL string
 				switch iu := m["image_url"].(type) {
 				case string:

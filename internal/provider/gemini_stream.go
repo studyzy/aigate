@@ -134,9 +134,10 @@ func (t *geminiStreamTranslator) handleFrame(data string) error {
 		})
 	}
 
-	if finish := geminiMapFinishReason(frame.Candidates[0].FinishReason); frame.Candidates[0].FinishReason != "" {
-		// 有工具调用时必须以 tool_calls 收尾，否则客户端会以为只是普通结束。
-		if t.toolCallIdx >= 0 {
+	if rawFinish := frame.Candidates[0].FinishReason; rawFinish != "" {
+		finish := geminiMapFinishReason(rawFinish)
+		// 仅普通 stop 且有工具调用时改写为 tool_calls；length/content_filter 等终态保持原样。
+		if finish == "stop" && t.toolCallIdx >= 0 {
 			finish = "tool_calls"
 		}
 		usage := t.usage
