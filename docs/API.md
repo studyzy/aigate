@@ -4484,8 +4484,8 @@ the downstream MCP plane.
 | POST | `/admin/mcp/servers/test` | Probe an unsaved form |
 | POST | `/admin/mcp/servers/import-openapi` | Sync `openapi` servers from an inline manifest (`{"sources":[...]}`); admin only, writes config audits |
 | GET | `/admin/mcp/servers/{id}` | Detail |
-| PUT | `/admin/mcp/servers/{id}` | Partial update |
-| DELETE | `/admin/mcp/servers/{id}` | Delete; also deletes the referencing key grants in one transaction |
+| PUT | `/admin/mcp/servers/{id}` | Partial update; a built-in row accepts only `tool_allowlist` / `tool_denylist` / `enabled` |
+| DELETE | `/admin/mcp/servers/{id}` | Delete; also deletes the referencing key grants in one transaction; built-in rows cannot be deleted |
 | POST | `/admin/mcp/servers/{id}/test` | Probe a saved server |
 | GET | `/admin/mcp/servers/{id}/tools` | Full tool catalog (including filtered-out tools, each marked `allowed`) |
 | GET | `/admin/mcp/servers/{id}/summary` | Read-only summary: latest probe health, interval call summary and current key grants; optional `start` / `end` (`YYYY-MM-DD` in the business time zone or RFC 3339) |
@@ -4500,9 +4500,9 @@ Server object:
 | `prefix` | string | Tool-name prefix computed on write from `alias` (else `name`) and unique; not accepted as input. |
 | `description` | string | Description. |
 | `transport` | string | `http` (Streamable HTTP), `sse` or `openapi`; defaults to `http`. `openapi` generates grouped tools from a spec and does not connect to an MCP upstream. |
-| `spec_path` | string | Required for `openapi`: a local absolute path under `-mcp-openapi-spec-root`, or an `http(s)://` URL. Spec fetches are anonymous and SSRF-checked; credentials are injected only into calls to `base_url`. |
+| `spec_path` | string | Required for `openapi`: a local absolute path under `-mcp-openapi-spec-root`, or an `http(s)://` URL. Spec fetches are anonymous and SSRF-checked; credentials are injected only into calls to `base_url`. Built-in rows use the reserved sentinel `builtin:aigate-openapi` (the embedded binary snapshot); a non-built-in row writing the `builtin:` prefix gets `400 spec path with "builtin:" prefix is reserved for built-in mcp servers`. |
 | `base_url` | string | Required for `openapi`: the absolute `http(s)://` call target, without userinfo, query, fragment or `{variables}`; SSRF-checked. |
-| `source` | string | Read-only and server-assigned: `manual` (created on the admin plane) or `manifest` (manifest sync). Not accepted as input. |
+| `source` | string | Read-only and server-assigned: `manual` (created on the admin plane), `manifest` (manifest sync) or `builtin` (the built-in OpenAPI server: registered idempotently at startup, fixed `transport=openapi`, `spec_path=builtin:aigate-openapi`, empty `base_url`, `auth_mode=none`, no credentials, cannot be deleted, `PUT` accepts only `tool_allowlist` / `tool_denylist` / `enabled`). Not accepted as input. |
 | `url` | string | Upstream MCP server URL. |
 | `auth_mode` | string | `none` (default), `credential` or `bearer`. `credential` injects each secret item's `key` as the header name; `bearer` takes the credential's first header secret value and sends `Authorization: Bearer <value>` (an existing `Bearer ` prefix is not duplicated). |
 | `credential_id` | integer | Required and `> 0` with `auth_mode=credential` or `bearer`, otherwise must be `0`. Responses return only the ID, never the credential plaintext. |
@@ -4522,6 +4522,21 @@ or `400 prefix "<name>" is a reserved route word`. A non-string `custom_headers`
 `409 mcp server name or prefix already exists`. An invalid path id yields
 `400 invalid mcp server id`. An invalid `transport` or `auth_mode` yields
 `400 transport must be "http", "sse" or "openapi"` or `400 auth mode must be "none", "credential" or "bearer"`.
+
+**Built-in server (`source=builtin`).** Startup idempotently registers the built-in row named
+`aigate` (created when missing; an existing built-in row keeps the administrator's allowlist and
+enabled state; name/alias/prefix conflicts only log a warning and skip without overwriting existing
+rows). Empty `tool_allowlist` / `tool_denylist` enable all operations of the embedded OpenAPI
+snapshot (140 paths / 201 operations). The built-in row has no credentials and grants no keys
+automatically; administrators still authorize through `PUT /admin/keys/{id}`. `DELETE` on a
+built-in row returns `400 built-in MCP server cannot be deleted` without deleting the row, touching
+key grants or writing a delete audit. `PUT` on a built-in row accepts only `tool_allowlist` /
+`tool_denylist` / `enabled`: any other field present (even with the same value, or mixed with
+allowed fields) fails the whole request with `400 built-in MCP server fields are read-only`, and
+never re-reads the spec, compares spec hashes or rebinds/revokes key grants; an empty request
+returns the current row. `:disabled` is a reserved allowlist entry, so
+`tool_allowlist=[":disabled"]` keeps every operation disabled. Streaming responses for built-in
+calls return the fixed tool error `streaming responses are not supported`.
 
 `POST /admin/mcp/servers/import-openapi` is the manifest-sync entry point for `openapi` servers.
 Its body accepts only JSON `{"sources":[...]}` (1 MiB limit): a missing or `null` `sources`
@@ -4706,7 +4721,8 @@ Every array is `[]` (never `null`) on empty results. The failure rate is not ret
 messages, and its name joins deliberately ignore `deleted_at`: a soft-deleted key or user still
 shows its last name, and only a physically missing row yields `""`.
 
-`DELETE /admin/mcp/servers/{id}` returns the usual `200 OK` `{"ok": true}`.
+`DELETE /admin/mcp/servers/{id}` returns the usual `200 OK` `{"ok": true}`; a built-in
+(`source=builtin`) row returns `400 built-in MCP server cannot be deleted`.
 
 Deleting a credential still referenced by an MCP server makes `DELETE /admin/credentials/{id}`
 return `409 credential is referenced by %d mcp server(s); detach them before deleting`

@@ -2880,6 +2880,10 @@ paths:
         `enabled` / `tool_allowlist` / `tool_denylist` 变化时保留缓存。
         `source` 由服务端赋值、只读，不接受输入赋值；`transport=openapi` 时 `spec_path` 与
         `base_url` 必填，且由统一来源校验器校验（spec root / SSRF 策略）。
+        内置（`source=builtin`）行只接受 `tool_allowlist` / `tool_denylist` / `enabled`；请求中出现任何
+        其它字段（即使值与现值相同、或与允许字段混传）整体返回 400
+        `built-in MCP server fields are read-only`。内置行不重读规格、不比对 spec hash、不重绑或撤销
+        密钥授权；空请求返回当前行。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -2897,7 +2901,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/MCPServer'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: '参数非法；内置（`source=builtin`）行出现 `tool_allowlist` / `tool_denylist` / `enabled` 之外的字段（即使值相同）返回 `built-in MCP server fields are read-only`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -2913,7 +2921,9 @@ paths:
     delete:
       tags: [admin]
       summary: 删除 MCP 服务器
-      description: 同事务清理引用它的 `api_key_mcp_servers` 授权行；删除后重载注册表。
+      description: |
+        同事务清理引用它的 `api_key_mcp_servers` 授权行；删除后重载注册表。内置（`source=builtin`）行
+        不可删除：返回 400 `built-in MCP server cannot be deleted`，不删行、不清理密钥授权、不写删除审计。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -2925,7 +2935,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ok'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: '路径 id 非法；内置（`source=builtin`）行返回 `built-in MCP server cannot be deleted`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -9989,7 +10003,9 @@ components:
           type: string
           description: |
             `openapi` 型的 spec 来源：受 spec root 约束的本地绝对路径或 `http(s)://` URL；
-            抓取一律匿名、受 SSRF 策略约束，凭据只注入对 `base_url` 的实际调用
+            抓取一律匿名、受 SSRF 策略约束，凭据只注入对 `base_url` 的实际调用。内置行使用保留哨兵
+            `builtin:aigate-openapi`（读取二进制内嵌快照）；非内置行写 `builtin:` 前缀被拒绝，
+            报 `spec path with "builtin:" prefix is reserved for built-in mcp servers`
         base_url:
           type: string
           description: |
@@ -9997,8 +10013,12 @@ components:
             出站经 SSRF 校验
         source:
           type: string
-          enum: [manual, manifest]
-          description: 行来源，只读：管理员手建为 `manual`，清单同步为 `manifest`
+          enum: [manual, manifest, builtin]
+          description: |
+            行来源，只读：管理员手建为 `manual`，清单同步为 `manifest`，内置 OpenAPI 服务器为 `builtin`
+            （随网关启动幂等登记，固定 `transport=openapi`、`spec_path=builtin:aigate-openapi`、
+            `base_url` 为空、`auth_mode=none`、无凭据；不可删除，`PUT` 只能改 `tool_allowlist` /
+            `tool_denylist` / `enabled`）
         url:
           type: string
           description: 上游 MCP 服务器地址
@@ -10054,7 +10074,9 @@ components:
         `^[A-Za-z0-9][A-Za-z0-9_.]{0,63}$` 且不得是路由保留字（`enabled` / `sse` / `toolsets`）。
         写入后若为 `transport=openapi`，`spec_path` 与 `base_url` 必填（创建时显式给出，
         局部更新时可用既有值），两者由统一来源校验器校验；
-        `source` 由服务端赋值、只读，不出现在入参里。
+        `source` 由服务端赋值、只读，不出现在入参里。内置（`source=builtin`）行只接受
+        `tool_allowlist` / `tool_denylist` / `enabled`，其它字段一律返回 400
+        `built-in MCP server fields are read-only`。
       properties:
         name:
           type: string

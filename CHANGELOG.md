@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Built-in OpenAPI MCP server.** Every start idempotently registers an `aigate` MCP server with
+  `source=builtin`, `transport=openapi` and `spec_path=builtin:aigate-openapi`; its spec is the
+  binary-embedded AIGate OpenAPI snapshot (140 paths / 201 operations, shared with the admin
+  assistant) and all operations are enabled by default. It stores no credentials and creates no
+  key grants. Calls dispatch in process (no loopback HTTP) using the calling MCP key's identity
+  (its owner user and the same key), so admin endpoints still return 403 for non-admin owners;
+  streaming responses fail fast with `streaming responses are not supported`, and SSE-only or
+  cookie-login operations remain callable but have no useful effect. Built-in rows cannot be
+  deleted (`400 built-in MCP server cannot be deleted`) and only accept
+  `tool_allowlist` / `tool_denylist` / `enabled` on `PUT` (`400 built-in MCP server fields are
+  read-only` for any other field); the reserved `:disabled` allowlist entry keeps all operations
+  disabled. Existing manual rows named `aigate` are never overwritten (startup warns and skips).
+  The WebUI shows the localized source `Built-in`, disables delete/test, auto-loads the method
+  catalog in the edit drawer and saves only the allow/deny lists while keeping other fields
+  read-only. Covered by model/admin/mcp/cmd/WebUI tests; docs (`API*.md`, `mcp*.md`,
+  `WEBUI.zh-CN.md`, `er-diagram.md`, `openapi.yaml` and the embedded snapshot) updated.
 - **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
   auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /
   `llm_judge`) now gets its own request-log row under the synthetic paths

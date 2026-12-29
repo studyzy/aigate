@@ -4147,8 +4147,8 @@ JSON 对象。凭据类头一律不入库。
 | POST | `/admin/mcp/servers/test` | 对未保存表单做连通性测试 |
 | POST | `/admin/mcp/servers/import-openapi` | 按内联清单同步 `openapi` 型服务器（`{"sources":[...]}`）；仅管理员，写配置审计 |
 | GET | `/admin/mcp/servers/{id}` | 详情 |
-| PUT | `/admin/mcp/servers/{id}` | 局部更新 |
-| DELETE | `/admin/mcp/servers/{id}` | 删除，同事务清理引用它的密钥授权行 |
+| PUT | `/admin/mcp/servers/{id}` | 局部更新；内置行只接受 `tool_allowlist` / `tool_denylist` / `enabled` |
+| DELETE | `/admin/mcp/servers/{id}` | 删除，同事务清理引用它的密钥授权行；内置行不可删除 |
 | POST | `/admin/mcp/servers/{id}/test` | 对已保存服务器做连通性测试 |
 | GET | `/admin/mcp/servers/{id}/tools` | 完整工具目录（含被过滤掉的，逐项标 `allowed`） |
 | GET | `/admin/mcp/servers/{id}/summary` | 只读汇总：最近一次探测健康、区间调用汇总与当前密钥授权；可选 `start` / `end`（`YYYY-MM-DD` 业务时区日期或 RFC 3339） |
@@ -4163,9 +4163,9 @@ JSON 对象。凭据类头一律不入库。
 | `prefix` | string | 工具名前缀，写入时由 `alias`（空则 `name`）算出并唯一；不接受入参。 |
 | `description` | string | 描述。 |
 | `transport` | string | `http`（Streamable HTTP）、`sse` 或 `openapi`；默认 `http`。`openapi` 由 spec 生成按组工具，不连 MCP 上游。 |
-| `spec_path` | string | `openapi` 型必填：`-mcp-openapi-spec-root` 下的本地绝对路径，或 `http(s)://` URL；抓取一律匿名且受 SSRF 策略约束，凭据只注入对 `base_url` 的实际调用。 |
+| `spec_path` | string | `openapi` 型必填：`-mcp-openapi-spec-root` 下的本地绝对路径，或 `http(s)://` URL；抓取一律匿名且受 SSRF 策略约束，凭据只注入对 `base_url` 的实际调用。内置行固定使用保留哨兵 `builtin:aigate-openapi`（读取二进制内嵌快照）；非内置行写 `builtin:` 前缀报 `400 spec path with "builtin:" prefix is reserved for built-in mcp servers`。 |
 | `base_url` | string | `openapi` 型必填：绝对 `http(s)://` 调用基址，不含 userinfo / query / fragment / `{变量}`；出站经 SSRF 校验。 |
-| `source` | string | 服务端赋值、只读：`manual`（管理面手建）或 `manifest`（清单同步建）；不接受入参。 |
+| `source` | string | 服务端赋值、只读：`manual`（管理面手建）、`manifest`（清单同步建）或 `builtin`（内置 OpenAPI 服务器：随网关启动幂等登记，固定 `transport=openapi`、`spec_path=builtin:aigate-openapi`、`base_url` 为空、`auth_mode=none`、无凭据，不可删除，`PUT` 只能改 `tool_allowlist` / `tool_denylist` / `enabled`）；不接受入参。 |
 | `url` | string | 上游 MCP 服务器地址。 |
 | `auth_mode` | string | `none`（默认）、`credential` 或 `bearer`。`credential` 按凭据项的 `key` 注入请求头；`bearer` 取凭据首条 header 密钥值发 `Authorization: Bearer <值>`（已带 `Bearer ` 前缀时不重复）。 |
 | `credential_id` | integer | `auth_mode=credential` 或 `bearer` 时必填且 `> 0`，其它模式必须为 `0`。响应只回 ID，绝不回显凭据明文。 |
@@ -4184,6 +4184,16 @@ JSON 对象。凭据类头一律不入库。
 `409 mcp server name or prefix already exists`。路径 `id` 非法报 `400 invalid mcp server id`。
 非法 `transport` 或 `auth_mode` 报 `400 transport must be "http", "sse" or "openapi"` 或
 `400 auth mode must be "none", "credential" or "bearer"`。
+
+**内置服务器（`source=builtin`）**：启动时幂等登记固定名称 `aigate` 的内置行（缺则补，已有内置行
+保留管理员的白名单与启停状态；名称/别名/前缀冲突时只告警跳过，不改写既有行）；默认
+`tool_allowlist=[]` / `tool_denylist=[]` 放行内嵌 OpenAPI 快照（140 条 path / 201 个操作）的全部操作。
+内置行无凭据、不自动授权密钥，管理员仍须经 `PUT /admin/keys/{id}` 授权。`DELETE` 内置行返回
+`400 built-in MCP server cannot be deleted`，不删行、不清理密钥授权、不写删除审计。`PUT` 内置行只接受
+`tool_allowlist` / `tool_denylist` / `enabled`：出现任何其它字段（即使值与现值相同、或与允许字段混传）
+整体返回 `400 built-in MCP server fields are read-only`，且不重读规格、不比对 spec hash、不重绑或撤销
+密钥授权；空请求返回当前行。`:disabled` 是保留白名单条目，`tool_allowlist=[":disabled"]` 把全部操作
+保持停用。流式响应对内置调用返回固定工具错误 `streaming responses are not supported`。
 
 `POST /admin/mcp/servers/import-openapi` 是 `openapi` 型服务器的清单同步入口。请求体只收 JSON
 `{"sources":[...]}`（1 MiB 上限）：`sources` 缺失或为 `null` 报 `400 sources is required`，显式
@@ -4348,7 +4358,8 @@ JSON 对象。凭据类头一律不入库。
 `recent_failures` 不返回参数/结果原文或错误正文；`api_key_name` / `user_name` 的名称关联**不施加**
 `deleted_at` 过滤——已软删除的密钥/用户仍显示最后的名称，只有物理行确实缺失时才为空串。
 
-`DELETE /admin/mcp/servers/{id}` 与其余 `DELETE` 一样返回 `200 OK` 的 `{"ok": true}`。
+`DELETE /admin/mcp/servers/{id}` 与其余 `DELETE` 一样返回 `200 OK` 的 `{"ok": true}`；内置
+（`source=builtin`）行返回 `400 built-in MCP server cannot be deleted`。
 
 删除仍被 MCP 服务器引用的凭据时，`DELETE /admin/credentials/{id}` 返回
 `409 credential is referenced by %d mcp server(s); detach them before deleting`
