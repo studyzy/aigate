@@ -104,7 +104,11 @@ func TestUpdateAgentProfilesPermissionsAndValidation(t *testing.T) {
 	})
 
 	t.Run("invalid payloads return 400 without audit", func(t *testing.T) {
-		srv, _, token, _ := newAgentUAServer(t)
+		srv, store, token, eng := newAgentUAServer(t)
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/settings/agent-profiles", token, map[string]any{
+			"profiles": []map[string]any{{"name": "openclaw", "icon": "builtin:pi"}},
+		})
+		assertStatus(t, status, http.StatusOK, body)
 		beforeTotal := fetchAuditTotal(t, srv, token)
 
 		nonPNG := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("not a real png payload"))
@@ -116,6 +120,8 @@ func TestUpdateAgentProfilesPermissionsAndValidation(t *testing.T) {
 			{"missing profiles", map[string]any{}, "profiles must be a JSON array"},
 			{"null profiles", map[string]any{"profiles": nil}, "profiles must be a JSON array"},
 			{"object profiles", map[string]any{"profiles": map[string]any{}}, "profiles must be a JSON array"},
+			{"missing icon", map[string]any{"profiles": []map[string]any{{"name": "openclaw"}}}, "agent_profiles[0].icon is required and must be a string"},
+			{"null icon", map[string]any{"profiles": []map[string]any{{"name": "openclaw", "icon": nil}}}, "agent_profiles[0].icon is required and must be a string"},
 			{"uppercase name", map[string]any{"profiles": []map[string]any{{"name": "OpenClaw", "icon": "builtin:pi"}}}, ""},
 			{"space name", map[string]any{"profiles": []map[string]any{{"name": "my agent", "icon": "builtin:pi"}}}, ""},
 			{"duplicate name", map[string]any{"profiles": []map[string]any{{"name": "openclaw", "icon": "builtin:pi"}, {"name": "openclaw", "icon": "builtin:claw"}}}, ""},
@@ -136,6 +142,12 @@ func TestUpdateAgentProfilesPermissionsAndValidation(t *testing.T) {
 		}
 		if afterTotal := fetchAuditTotal(t, srv, token); afterTotal != beforeTotal {
 			t.Fatalf("audit total changed on 400 payloads: before=%d after=%d", beforeTotal, afterTotal)
+		}
+		if got := engIconOfProfiles(t, store, "openclaw"); got != "builtin:pi" {
+			t.Fatalf("stored icon after 400 payloads = %q, want builtin:pi", got)
+		}
+		if got := eng.IconFor("openclaw"); got != "builtin:pi" {
+			t.Fatalf("engine icon after 400 payloads = %q, want builtin:pi", got)
 		}
 	})
 

@@ -45,6 +45,7 @@ type Profile struct {
 }
 
 // DecodeProfiles 解析并校验 JSON 数组形式的 Agent 图标配置；
+// 每项必须显式携带 icon 键且为字符串（值允许为空串，不可缺失或为 null）。
 // 非数组或 null 报 "agent_profiles must be a JSON array"，其余错误均以 agent_profiles 为前缀。
 func DecodeProfiles(raw []byte) ([]Profile, error) {
 	var raws []json.RawMessage
@@ -53,6 +54,14 @@ func DecodeProfiles(raw []byte) ([]Profile, error) {
 	}
 	items := make([]Profile, 0, len(raws))
 	for i, item := range raws {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(item, &fields); err != nil {
+			return nil, fmt.Errorf("agent_profiles[%d]: %w", i, err)
+		}
+		rawIcon, ok := fields["icon"]
+		if !ok || string(bytes.TrimSpace(rawIcon)) == "null" {
+			return nil, fmt.Errorf("agent_profiles[%d].icon is required and must be a string", i)
+		}
 		var p Profile
 		dec := json.NewDecoder(bytes.NewReader(item))
 		dec.DisallowUnknownFields()

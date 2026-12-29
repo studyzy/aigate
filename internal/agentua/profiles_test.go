@@ -134,3 +134,35 @@ func TestDecodeProfiles(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeProfilesIconRequired(t *testing.T) {
+	t.Run("explicit empty icon allowed", func(t *testing.T) {
+		items, err := agentua.DecodeProfiles([]byte(`[{"name":"openclaw","icon":""}]`))
+		if err != nil {
+			t.Fatalf("DecodeProfiles error = %v, want nil", err)
+		}
+		if len(items) != 1 || items[0].Name != "openclaw" || items[0].Icon != "" {
+			t.Fatalf("unexpected items: %+v", items)
+		}
+	})
+
+	badInputs := []string{
+		`[{"name":"a"}]`,
+		`[{"name":"openclaw","icon":null}]`,
+		`[{"name":"openclaw","icon":123}]`,
+		`[{"name":"openclaw","icon":true}]`,
+		`[123]`,
+		`[null]`,
+		`["openclaw"]`,
+	}
+	for _, in := range badInputs {
+		_, err := agentua.DecodeProfiles([]byte(in))
+		if err == nil {
+			t.Errorf("DecodeProfiles(%s) expected error, got nil", in)
+			continue
+		}
+		if !strings.HasPrefix(err.Error(), "agent_profiles") {
+			t.Errorf("DecodeProfiles(%s) error %q must start with agent_profiles", in, err.Error())
+		}
+	}
+}
