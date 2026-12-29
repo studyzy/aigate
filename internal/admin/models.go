@@ -26,6 +26,7 @@ import (
 	"aigate/internal/guardrail"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
+	"aigate/internal/protocol"
 	"aigate/internal/provider"
 )
 
@@ -40,7 +41,7 @@ type modelResponse struct {
 	URL           string   `json:"url"`
 	CredentialID  uint     `json:"credential_id"`
 	ProtocolTypes []string `json:"protocol_types"`
-	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image），由 ProtocolTypes 派生；
+	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image / realtime），由 ProtocolTypes 派生；
 	// 与 GET /v1/models 的 mode 同源同值。
 	Mode              string            `json:"mode"`
 	BillingMode       string            `json:"billing_mode"`
@@ -637,7 +638,8 @@ func validModelType(t string) bool {
 	switch t {
 	case model.ModelTypeOpenAI, model.ModelTypeAnthropic, model.ModelTypeResponses,
 		model.ModelTypeDecisions, model.ModelTypeSystemOne, model.ModelTypeGemini,
-		model.ModelTypeEmbeddings, model.ModelTypeImages, model.ModelTypeRerank:
+		model.ModelTypeEmbeddings, model.ModelTypeImages, model.ModelTypeRerank,
+		protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive:
 		return true
 	default:
 		return false
@@ -648,7 +650,8 @@ func validModelType(t string) bool {
 func modelTypeList() string {
 	return model.ModelTypeOpenAI + ", " + model.ModelTypeAnthropic + ", " + model.ModelTypeResponses +
 		", " + model.ModelTypeDecisions + ", " + model.ModelTypeSystemOne + ", " + model.ModelTypeGemini +
-		", " + model.ModelTypeEmbeddings + ", " + model.ModelTypeImages + " or " + model.ModelTypeRerank
+		", " + model.ModelTypeEmbeddings + ", " + model.ModelTypeImages +
+		", " + protocol.TypeOpenAIRealtime + ", " + protocol.TypeGeminiLive + " or " + model.ModelTypeRerank
 }
 
 // billingModeOrDefault 把空值按 per_token 回显（加列前的存量行没有该字段）。

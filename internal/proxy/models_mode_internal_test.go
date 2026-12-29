@@ -23,7 +23,7 @@ import (
 	"aigate/internal/provider"
 )
 
-// TestModeForProtocols_PriorityMatrix 覆盖族优先级矩阵 image > embedding > rerank > decisions > chat：
+// TestModeForProtocols_PriorityMatrix 覆盖族优先级矩阵 image > embedding > rerank > decisions > realtime > chat：
 // 每个混合池都按两种排列断言同一结果，空池与纯 chat 兜底为 chat。
 func TestModeForProtocols_PriorityMatrix(t *testing.T) {
 	cases := []struct {
@@ -53,10 +53,20 @@ func TestModeForProtocols_PriorityMatrix(t *testing.T) {
 		{name: "decisions+chat", protocols: []string{"openai-decisions", "openai-completions"}, want: "decisions"},
 		{name: "chat+decisions", protocols: []string{"openai-completions", "openai-decisions"}, want: "decisions"},
 		{name: "image+chat", protocols: []string{"openai-images", "openai-completions"}, want: "image"},
+		// realtime 高于 chat、低于 decisions（与入参顺序无关）。
+		{name: "realtime+chat", protocols: []string{"openai-realtime", "openai-completions"}, want: "realtime"},
+		{name: "chat+realtime", protocols: []string{"openai-completions", "gemini-live"}, want: "realtime"},
+		{name: "decisions+realtime", protocols: []string{"openai-decisions", "gemini-live"}, want: "decisions"},
+		{name: "realtime+decisions", protocols: []string{"openai-realtime", "systemone"}, want: "decisions"},
+		{name: "rerank+realtime", protocols: []string{"cohere-rerank", "openai-realtime"}, want: "rerank"},
+		{name: "embedding+realtime", protocols: []string{"gemini-live", "openai-embeddings"}, want: "embedding"},
+		{name: "image+realtime", protocols: []string{"openai-images", "gemini-live"}, want: "image"},
 		// 单族与兜底。
 		{name: "image-only", protocols: []string{"openai-images"}, want: "image"},
 		{name: "rerank-only", protocols: []string{"cohere-rerank"}, want: "rerank"},
 		{name: "decisions-only", protocols: []string{"systemone"}, want: "decisions"},
+		{name: "realtime-only", protocols: []string{"openai-realtime"}, want: "realtime"},
+		{name: "both-realtime", protocols: []string{"gemini-live", "openai-realtime"}, want: "realtime"},
 		{name: "chat-only", protocols: []string{"openai-completions"}, want: "chat"},
 		{name: "empty", protocols: nil, want: "chat"},
 	}

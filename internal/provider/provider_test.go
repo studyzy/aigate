@@ -113,6 +113,42 @@ func TestGetProvider_EmptyString(t *testing.T) {
 	}
 }
 
+// TestGetProvider_RealtimeNoHTTP 钉住实时协议的显式守卫：不得回落 OpenAIProvider，
+// 任何 HTTP 转发方法都必须直接报错（实时会话只走 WebSocket 上游拨号）。
+func TestGetProvider_RealtimeNoHTTP(t *testing.T) {
+	for _, mt := range []string{protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive} {
+		t.Run(mt, func(t *testing.T) {
+			p := provider.GetProvider(mt)
+			if p == nil {
+				t.Fatal("GetProvider returned nil")
+			}
+			if _, ok := p.(*provider.OpenAIProvider); ok {
+				t.Fatal("GetProvider fell back to *OpenAIProvider for a realtime protocol")
+			}
+			ctx := context.Background()
+			_, _, err := p.ChatCompletion(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil)
+			if !errors.Is(err, provider.ErrRealtimeHTTPUnsupported) {
+				t.Fatalf("ChatCompletion err = %v, want ErrRealtimeHTTPUnsupported", err)
+			}
+			if _, _, err := p.ChatCompletionStream(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil, nil, nil); err == nil {
+				t.Fatal("ChatCompletionStream should fail without sending an HTTP request")
+			}
+			if _, _, err := p.CheckConnectivityWithChat(ctx, "key", "http://127.0.0.1:1/v1", "m"); err == nil {
+				t.Fatal("CheckConnectivityWithChat should fail without sending an HTTP request")
+			}
+			if _, _, err := p.Embedding(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil); err == nil {
+				t.Fatal("Embedding should fail without sending an HTTP request")
+			}
+			if _, _, err := p.ImageGenerations(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil); err == nil {
+				t.Fatal("ImageGenerations should fail without sending an HTTP request")
+			}
+			if _, _, err := p.Rerank(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil); err == nil {
+				t.Fatal("Rerank should fail without sending an HTTP request")
+			}
+		})
+	}
+}
+
 func TestConnectivityError_Error(t *testing.T) {
 	cause := errors.New("dial tcp timeout")
 	tests := []struct {

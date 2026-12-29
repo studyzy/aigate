@@ -87,7 +87,7 @@ type serviceModelResponse struct {
 	Kind string `json:"kind"`
 	// ProtocolType 仅为兼容旧响应保留：down 行没有协议集合，恒为空串。
 	ProtocolType string `json:"protocol_type"`
-	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image），由直接 up 候选的上游协议族派生；
+	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image / realtime），由直接 up 候选的上游协议族派生；
 	// 只在列表响应返回，单资源响应无消费方、不额外查询。
 	Mode string `json:"mode,omitempty"`
 	// Protocols 是候选上游协议的去重排序集合；ReviewerCompatible 表示全部协议均为
