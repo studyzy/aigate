@@ -138,7 +138,8 @@ func (s *geminiSurface) ApplyMask(masked []string) error {
 }
 
 // ApplyMessages 见 Surface：按 Messages 顺序原地写回 role 结构化行。
-// 内容变化的行把新内容写入该行首个文本 unit，其余文本 unit 置空。
+// 内容变化的普通文本行把新内容写入该行首个文本 unit，其余文本 unit 置空；
+// functionResponse 行一行只含一个 unit，独立回写不清空其它工具结果。
 func (s *geminiSurface) ApplyMessages(rows []Message) error {
 	if s.wroteChannel == MaskedUnits {
 		return fmt.Errorf("%w: gemini surface already wrote the units channel", ErrInvalidConfig)
@@ -252,7 +253,7 @@ func (s *geminiSurface) rescan() {
 	if s.isRequest {
 		if sys, ok := s.body["systemInstruction"].(map[string]any); ok && sys != nil {
 			if parts, ok := sys["parts"].([]any); ok {
-				textIdx, _, _ := s.scanParts(parts, "system", "systemInstruction")
+				textIdx, _ := s.scanParts(parts, "system", "systemInstruction")
 				s.addRow("system", textIdx, "")
 			}
 		}
@@ -270,9 +271,11 @@ func (s *geminiSurface) rescan() {
 				if !ok {
 					continue
 				}
-				textIdx, frIdx, firstFRID := s.scanParts(parts, role, fmt.Sprintf("contents.%d", i))
+				textIdx, frIdx := s.scanParts(parts, role, fmt.Sprintf("contents.%d", i))
 				s.addRow(role, textIdx, "")
-				s.addRow("tool", frIdx, firstFRID)
+				for _, idx := range frIdx {
+					s.addRow(role, []int{idx}, "")
+				}
 			}
 		}
 		return
@@ -291,8 +294,11 @@ func (s *geminiSurface) rescan() {
 			if !ok {
 				continue
 			}
-			textIdx, _, _ := s.scanParts(parts, "assistant", fmt.Sprintf("candidates.%d.content", i))
+			textIdx, frIdx := s.scanParts(parts, "assistant", fmt.Sprintf("candidates.%d.content", i))
 			s.addRow("assistant", textIdx, "")
+			for _, idx := range frIdx {
+				s.addRow("assistant", []int{idx}, "")
+			}
 		}
 	}
 }
@@ -318,9 +324,10 @@ func (s *geminiSurface) addRow(role string, indices []int, toolCallID string) {
 	})
 }
 
-// scanParts 扫描一个 parts 数组，返回（普通文本 unit 下标，工具结果字符串 unit 下标，首个 fr.id）。
+// scanParts 扫描一个 parts 数组，返回（普通文本 unit 下标，functionResponse 字符串 unit 下标）。
 // functionCall.args 与整体 JSON 形式的 functionResponse.response 只进 Units，不进结构化行下标。
-func (s *geminiSurface) scanParts(parts []any, role, prefix string) (textIdx, frIdx []int, firstFRID string) {
+// functionResponse 的 unit role 取所属 content 的归一化 role，绝不使用 "tool"（避免缺 tool_call_id）。
+func (s *geminiSurface) scanParts(parts []any, role, prefix string) (textIdx, frIdx []int) {
 	for i, raw := range parts {
 		p, ok := raw.(map[string]any)
 		if !ok || p == nil {
@@ -340,17 +347,14 @@ func (s *geminiSurface) scanParts(parts []any, role, prefix string) (textIdx, fr
 		}
 		if fr, ok := p["functionResponse"].(map[string]any); ok {
 			if resp, ok := fr["response"].(map[string]any); ok && resp != nil {
-				if id, _ := fr["id"].(string); id != "" && firstFRID == "" {
-					firstFRID = id
-				}
 				if out, ok := resp["output"].(string); ok {
-					idx := s.addUnit(geminiUnit{path: pPath + ".functionResponse.response.output", role: "tool", text: out, kind: gemUnitString, owner: resp, key: "output"})
+					idx := s.addUnit(geminiUnit{path: pPath + ".functionResponse.response.output", role: role, text: out, kind: gemUnitString, owner: resp, key: "output"})
 					frIdx = append(frIdx, idx)
 				} else if ct, ok := resp["content"].(string); ok {
-					idx := s.addUnit(geminiUnit{path: pPath + ".functionResponse.response.content", role: "tool", text: ct, kind: gemUnitString, owner: resp, key: "content"})
+					idx := s.addUnit(geminiUnit{path: pPath + ".functionResponse.response.content", role: role, text: ct, kind: gemUnitString, owner: resp, key: "content"})
 					frIdx = append(frIdx, idx)
 				} else if b, err := json.Marshal(resp); err == nil {
-					s.addUnit(geminiUnit{path: pPath + ".functionResponse.response", role: "tool", text: string(b), kind: gemUnitJSONMap, owner: fr, key: "response"})
+					s.addUnit(geminiUnit{path: pPath + ".functionResponse.response", role: role, text: string(b), kind: gemUnitJSONMap, owner: fr, key: "response"})
 				}
 			}
 			continue
@@ -360,5 +364,5 @@ func (s *geminiSurface) scanParts(parts []any, role, prefix string) (textIdx, fr
 			textIdx = append(textIdx, idx)
 		}
 	}
-	return textIdx, frIdx, firstFRID
+	return textIdx, frIdx
 }

@@ -152,7 +152,8 @@ func TestGeminiSurfaceApplyMessagesWriteBack(t *testing.T) {
 	}
 	s := NewGeminiRequestSurface(body)
 	rows := s.Messages()
-	if len(rows) != 2 || rows[0].Role != "user" || rows[0].Content != "hello\nworld" || rows[1].Role != "tool" || rows[1].ToolCallID != "c1" {
+	// 新契约：functionResponse 不单独产出 role="tool" 行，而是取所属 content 的归一化 role（model → assistant）且不填 ToolCallID。
+	if len(rows) != 2 || rows[0].Role != "user" || rows[0].Content != "hello\nworld" || rows[1].Role != "assistant" || rows[1].ToolCallID != "" {
 		t.Fatalf("Messages 结构不符合预期: %+v", rows)
 	}
 	rows[0].Content = "merged text"
@@ -253,5 +254,116 @@ func TestGeminiSurfaceNilBodyAndResponseMessages(t *testing.T) {
 	parts := body["candidates"].([]any)[0].(map[string]any)["content"].(map[string]any)["parts"].([]any)
 	if parts[0].(map[string]any)["text"] != "rewritten" || parts[2].(map[string]any)["text"] != "" || parts[1].(map[string]any)["text"] != "hidden" {
 		t.Fatalf("响应侧 ApplyMessages 写回不符合预期: %v", parts)
+	}
+}
+
+// TestGeminiSurfaceFunctionResponseRowsNoToolRole 验证 functionResponse 行契约：
+// 1. 任何行 Role 都不为 "tool"（避免 httpguard 序列化缺 tool_call_id 触发严格远端 400）；
+// 2. 每个 functionResponse 字符串 unit 独立成行，回写单行不会清空其它工具结果；
+// 3. 普通 text 行回写行为保持既有语义。
+func TestGeminiSurfaceFunctionResponseRowsNoToolRole(t *testing.T) {
+	body := map[string]any{
+		"contents": []any{
+			map[string]any{"role": "user", "parts": []any{
+				map[string]any{"functionResponse": map[string]any{"name": "f1", "response": map[string]any{"output": "res-alpha"}}},
+			}},
+			map[string]any{"role": "model", "parts": []any{
+				map[string]any{"text": "prefix-text"},
+				map[string]any{"functionResponse": map[string]any{"id": "c1", "name": "f1", "response": map[string]any{"output": "out-one"}}},
+				map[string]any{"functionResponse": map[string]any{"id": "c2", "name": "f2", "response": map[string]any{"content": "out-two"}}},
+				map[string]any{"text": "suffix-text"},
+			}},
+		},
+	}
+	s := NewGeminiRequestSurface(body)
+	rows := s.Messages()
+	for i, row := range rows {
+		if row.Role == "tool" {
+			t.Errorf("Messages[%d] 不应产生 role=tool 行: %+v", i, row)
+		}
+	}
+
+	gs, ok := s.(*geminiSurface)
+	if !ok {
+		t.Fatalf("surface 类型 = %T, want *geminiSurface", s)
+	}
+	for i, r := range gs.rows {
+		texts := make([]string, len(r.unitIndices))
+		for j, idx := range r.unitIndices {
+			texts[j] = gs.units[idx].text
+		}
+		if rows[i].Content != joinTexts(texts) {
+			t.Errorf("rows[%d].Content = %q, 与 unit 拼接 %q 不一致", i, rows[i].Content, joinTexts(texts))
+		}
+	}
+
+	// 与 httpguard 相同的 tool_call_id omitempty 序列化规则做严格类型校验检查。
+	type wireMsg struct {
+		Role       string `json:"role"`
+		Content    string `json:"content"`
+		ToolCallID string `json:"tool_call_id,omitempty"`
+	}
+	for i, row := range rows {
+		b, err := json.Marshal(wireMsg{Role: row.Role, Content: row.Content, ToolCallID: row.ToolCallID})
+		if err != nil {
+			t.Fatalf("marshal row %d: %v", i, err)
+		}
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		if m["role"] == "tool" {
+			if id, ok := m["tool_call_id"].(string); !ok || id == "" {
+				t.Errorf("httpguard 序列化后 tool 行缺 tool_call_id: %s", b)
+			}
+		}
+	}
+
+	frRowIdx := -1
+	for i, row := range rows {
+		if row.Content == "out-one" {
+			frRowIdx = i
+			break
+		}
+	}
+	if frRowIdx < 0 {
+		t.Fatalf("未找到独立 functionResponse 行 out-one: %+v", rows)
+	}
+	rows[frRowIdx].Content = "masked-out-one"
+	if err := s.ApplyMessages(rows); err != nil {
+		t.Fatalf("ApplyMessages err = %v", err)
+	}
+
+	contents := body["contents"].([]any)
+	p0 := contents[0].(map[string]any)["parts"].([]any)
+	fr0 := p0[0].(map[string]any)["functionResponse"].(map[string]any)["response"].(map[string]any)
+	if fr0["output"] != "res-alpha" {
+		t.Fatalf("未改写的无 id functionResponse 被改动: %v", fr0)
+	}
+	p1 := contents[1].(map[string]any)["parts"].([]any)
+	fr1 := p1[1].(map[string]any)["functionResponse"].(map[string]any)["response"].(map[string]any)
+	fr2 := p1[2].(map[string]any)["functionResponse"].(map[string]any)["response"].(map[string]any)
+	if fr1["output"] != "masked-out-one" || fr2["content"] != "out-two" {
+		t.Fatalf("改写单行后工具结果串改或被清空: fr1=%v fr2=%v", fr1, fr2)
+	}
+
+	rows2 := s.Messages()
+	textRowIdx := -1
+	for i, row := range rows2 {
+		if strings.Contains(row.Content, "prefix-text") {
+			textRowIdx = i
+			break
+		}
+	}
+	if textRowIdx < 0 {
+		t.Fatalf("未找到普通文本行: %+v", rows2)
+	}
+	rows2[textRowIdx].Content = "rewritten-text"
+	if err := s.ApplyMessages(rows2); err != nil {
+		t.Fatalf("第二次 ApplyMessages err = %v", err)
+	}
+	if p1[0].(map[string]any)["text"] != "rewritten-text" || p1[3].(map[string]any)["text"] != "" {
+		t.Fatalf("普通文本行合并回写异常: %v", p1)
+	}
+	if fr1["output"] != "masked-out-one" || fr2["content"] != "out-two" || fr0["output"] != "res-alpha" {
+		t.Fatalf("普通文本回写后工具结果受损: fr0=%v fr1=%v fr2=%v", fr0, fr1, fr2)
 	}
 }
