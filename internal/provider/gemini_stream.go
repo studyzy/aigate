@@ -50,6 +50,9 @@ type geminiStreamTranslator struct {
 	toolCallIdx   int
 	usage         *Usage
 	wroteRolePart bool
+	// pendingSigs 暂存非 functionCall part 携带的签名，跨帧等待后续 functionCall 消费。
+	pendingSigs [][]byte
+	toolSeq     int
 	// finished 标记已处理过带 finishReason 的候选并写出 finish 分片（流的终止信号）。
 	finished bool
 }
@@ -97,7 +100,7 @@ func (t *geminiStreamTranslator) handleFrame(data string) error {
 		return nil
 	}
 
-	content, reasoning, toolCalls := geminiExtractParts(frame.Candidates[0].Content)
+	content, reasoning, toolCalls := geminiExtractPartsWithState(frame.Candidates[0].Content, &t.pendingSigs, &t.toolSeq)
 	if !t.wroteRolePart {
 		t.writeChunk(buildOpenAIStreamChunk(t.messageID, t.chunkIndex, "assistant", "", ""))
 		t.wroteRolePart = true
@@ -131,9 +134,10 @@ func (t *geminiStreamTranslator) handleFrame(data string) error {
 		})
 	}
 
-	if finish := geminiMapFinishReason(frame.Candidates[0].FinishReason); frame.Candidates[0].FinishReason != "" {
-		// 有工具调用时必须以 tool_calls 收尾，否则客户端会以为只是普通结束。
-		if t.toolCallIdx >= 0 {
+	if rawFinish := frame.Candidates[0].FinishReason; rawFinish != "" {
+		finish := geminiMapFinishReason(rawFinish)
+		// 仅普通 stop 且有工具调用时改写为 tool_calls；length/content_filter 等终态保持原样。
+		if finish == "stop" && t.toolCallIdx >= 0 {
 			finish = "tool_calls"
 		}
 		usage := t.usage

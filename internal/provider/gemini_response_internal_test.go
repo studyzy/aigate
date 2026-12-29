@@ -15,7 +15,12 @@ package provider
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -170,5 +175,82 @@ func TestGeminiToOpenAI_EmptyCandidates(t *testing.T) {
 	}
 	if len(got["choices"].([]any)) != 1 {
 		t.Fatalf("应至少产出一个 choice，got %v", got["choices"])
+	}
+}
+
+func TestGeminiSignatureBoundFromThoughtPartAndStandalonePart(t *testing.T) {
+	resp := `{"responseId":"r1","candidates":[{"content":{"role":"model","parts":[{"text":"thinking","thought":true,"thoughtSignature":"U0lHXzE="},{"functionCall":{"id":"c1","name":"a","args":{}},"thoughtSignature":"U0lHXzJfY2FsbA=="},{"text":"","thoughtSignature":"U0lHXzM="},{"functionCall":{"id":"c2","name":"b","args":{}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"thoughtsTokenCount":3,"cachedContentTokenCount":4,"totalTokenCount":18}}`
+	body, u, err := geminiToOpenAIForModel([]byte(resp), "m")
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	var oai map[string]any
+	_ = json.Unmarshal(body, &oai)
+	msg := oai["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)
+	calls := msg["tool_calls"].([]any)
+	if len(calls) != 2 {
+		t.Fatalf("want 2 tool calls, got %d", len(calls))
+	}
+	id0 := calls[0].(map[string]any)["id"].(string)
+	id1 := calls[1].(map[string]any)["id"].(string)
+	_, sig0 := splitGeminiCallID(id0)
+	_, sig1 := splitGeminiCallID(id1)
+	want0, _ := base64.StdEncoding.DecodeString("U0lHXzJfY2FsbA==")
+	want1, _ := base64.StdEncoding.DecodeString("U0lHXzE=")
+	if string(sig0) != string(want0) || string(sig1) != string(want1) {
+		t.Fatalf("签名绑定错误: sig0=%q want %q; sig1=%q want %q", sig0, want0, sig1, want1)
+	}
+	if stripGeminiCallID(id0) != "c1" {
+		t.Fatalf("base id 未剥离签名: %s", id0)
+	}
+	if u == nil || u.PromptCacheReadTokens != 4 || u.CompletionTokens != 8 {
+		t.Fatalf("usage 折算错误: %+v", u)
+	}
+	if !strings.Contains(string(body), `"cached_tokens"`) {
+		t.Fatalf("非流式响应体 usage 缺 cached_tokens: %s", body)
+	}
+}
+
+func TestGeminiStreamSignatureAcrossFrames(t *testing.T) {
+	// 放行回环地址使 httptest mock 上游可通过 SSRF 校验；不并行以免互相影响全局开关。
+	SetAllowPrivateUpstreams(true)
+	t.Cleanup(func() { SetAllowPrivateUpstreams(false) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: "+`{"candidates":[{"content":{"role":"model","parts":[{"text":"","thoughtSignature":"U0lHX1ZOU0lH"}]}}]}`+"\n\n")
+		_, _ = io.WriteString(w, "data: "+`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"c9","name":"tool","args":{"x":1}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"totalTokenCount":5}}`+"\n\n")
+	}))
+	defer srv.Close()
+	rec := httptest.NewRecorder()
+	p := &GeminiProvider{}
+	_, status, err := p.ChatCompletionStream(context.Background(), "k", srv.URL+"/v1beta", "gemini-2.5-flash",
+		[]byte(`{"model":"gemini-2.5-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`), rec, rec, nil)
+	if err != nil || status != 200 {
+		t.Fatalf("status=%d err=%v", status, err)
+	}
+	out := rec.Body.String()
+	var foundID string
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "data: ") || strings.Contains(line, "[DONE]") {
+			continue
+		}
+		var chunk map[string]any
+		if json.Unmarshal([]byte(line[6:]), &chunk) != nil {
+			continue
+		}
+		choices, _ := chunk["choices"].([]any)
+		if len(choices) == 0 {
+			continue
+		}
+		delta, _ := choices[0].(map[string]any)["delta"].(map[string]any)
+		calls, _ := delta["tool_calls"].([]any)
+		if len(calls) > 0 {
+			foundID = calls[0].(map[string]any)["id"].(string)
+		}
+	}
+	base, sig := splitGeminiCallID(foundID)
+	wantSig, _ := base64.StdEncoding.DecodeString("U0lHX1ZOU0lH")
+	if base != "c9" || string(sig) != string(wantSig) {
+		t.Fatalf("流式跨帧签名未绑定: id=%q base=%q sig=%q", foundID, base, sig)
 	}
 }

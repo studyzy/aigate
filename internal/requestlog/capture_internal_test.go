@@ -20,6 +20,7 @@ package requestlog
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -825,5 +826,62 @@ func TestRecordInternalCall_TruncatesAndMapsMissingStatus(t *testing.T) {
 	}
 	if len(e.ResponseBody) != MaxCapturedResponseBytes {
 		t.Fatalf("response body len = %d, want %d", len(e.ResponseBody), MaxCapturedResponseBytes)
+	}
+}
+
+func TestGeminiCapturePathRules(t *testing.T) {
+	cases := []struct {
+		method, path string
+		want         bool
+	}{
+		{http.MethodPost, "/v1beta/models/auto:generateContent", true},
+		{http.MethodPost, "/v1beta/models/hai/deepseek-flash:streamGenerateContent", true},
+		{http.MethodGet, "/v1beta/models/auto:generateContent", false},
+		{http.MethodPost, "/v1beta/models/auto:embedContent", false},
+		{http.MethodPost, "/v1beta/models", false},
+	}
+	for _, tc := range cases {
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		if got := shouldCapture(r); got != tc.want {
+			t.Fatalf("shouldCapture(%s %s) = %v, want %v", tc.method, tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestGeminiCredentialHashAndRequestMeta(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1beta/models/hai/deepseek-flash:streamGenerateContent?alt=sse", nil)
+	r.Header.Set("x-goog-api-key", "sk-ag-gemini-key")
+	wantSum := sha256.Sum256([]byte("sk-ag-gemini-key"))
+	if got := credentialHash(r); got != hex.EncodeToString(wantSum[:]) {
+		t.Fatalf("credentialHash 未识别 x-goog-api-key: %q", got)
+	}
+	m, stream := parseRequestMeta(r, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	if m != "hai/deepseek-flash" || !stream {
+		t.Fatalf("parseRequestMeta = (%q, %v), want (hai/deepseek-flash, true)", m, stream)
+	}
+	r2 := httptest.NewRequest(http.MethodPost, "/v1beta/models/auto:generateContent?alt=sse", nil)
+	m2, stream2 := parseRequestMeta(r2, []byte(`{}`))
+	if m2 != "auto" || stream2 {
+		t.Fatalf("generateContent 误判为流式: %q %v", m2, stream2)
+	}
+}
+
+func TestGeminiCredentialPriority(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1beta/models/auto:generateContent", nil)
+	r.Header.Set("x-goog-api-key", "goog-key")
+	r.Header.Set("Authorization", "Bearer bearer-key")
+	r.Header.Set("x-api-key", "api-key")
+
+	sum := sha256.Sum256([]byte("api-key"))
+	if got := credentialHash(r); got != hex.EncodeToString(sum[:]) {
+		t.Fatalf("x-api-key 应优先于其它凭据头: %q", got)
+	}
+	r.Header.Del("x-api-key")
+	sum = sha256.Sum256([]byte("bearer-key"))
+	if got := credentialHash(r); got != hex.EncodeToString(sum[:]) {
+		t.Fatalf("Bearer 应优先于 x-goog-api-key: %q", got)
+	}
+	if strings.Contains(filterHeaders(r.Header), "goog-key") {
+		t.Fatal("x-goog-api-key 不应写入请求头日志")
 	}
 }

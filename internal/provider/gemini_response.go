@@ -19,6 +19,8 @@ package provider
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -140,6 +142,8 @@ func geminiToOpenAIForModel(resp []byte, model string) ([]byte, *Usage, error) {
 
 	message := map[string]any{"role": "assistant", "content": ""}
 	finishReason := "stop"
+	var pendingSigs [][]byte
+	seq := 0
 
 	switch {
 	case gr.PromptFeedback != nil && gr.PromptFeedback.BlockReason != "":
@@ -148,7 +152,7 @@ func geminiToOpenAIForModel(resp []byte, model string) ([]byte, *Usage, error) {
 	case len(gr.Candidates) > 0:
 		cand := gr.Candidates[0]
 		finishReason = geminiMapFinishReason(cand.FinishReason)
-		content, reasoning, toolCalls := geminiExtractParts(cand.Content)
+		content, reasoning, toolCalls := geminiExtractPartsWithState(cand.Content, &pendingSigs, &seq)
 		message["content"] = content
 		if reasoning != "" {
 			message["reasoning_content"] = reasoning
@@ -174,12 +178,19 @@ func geminiToOpenAIForModel(resp []byte, model string) ([]byte, *Usage, error) {
 			"finish_reason": finishReason,
 		}},
 	}
+	if len(pendingSigs) > 0 {
+		slog.Debug("gemini response has unconsumed thought signatures", "count", len(pendingSigs))
+	}
 	if u := gr.UsageMetadata.usage(); u != nil {
-		oai["usage"] = map[string]any{
+		usageMap := map[string]any{
 			"prompt_tokens":     u.PromptTokens,
 			"completion_tokens": u.CompletionTokens,
 			"total_tokens":      u.TotalTokens,
 		}
+		if u.PromptCacheReadTokens > 0 {
+			usageMap["prompt_tokens_details"] = map[string]any{"cached_tokens": u.PromptCacheReadTokens}
+		}
+		oai["usage"] = usageMap
 	}
 
 	body, err := json.Marshal(oai)
@@ -189,31 +200,45 @@ func geminiToOpenAIForModel(resp []byte, model string) ([]byte, *Usage, error) {
 	return body, gr.UsageMetadata.usage(), nil
 }
 
-// geminiExtractParts 从候选内容里拆出正文、思考文本与工具调用。
-// thought part 的文本进 reasoning_content；functionCall 的签名编进 tool call id。
-func geminiExtractParts(c *geminiContent) (content, reasoning string, toolCalls []any) {
+// geminiExtractPartsWithState 从 parts 拆正文/思考/工具调用，签名按 FIFO 队列与 functionCall 配对。
+// pendingSigs 由调用方持有：非流式为单次响应局部切片，流式跨帧保留；本函数绝不在结尾清空它。
+// 自身带签名的 functionCall 直接用自身签名（不弹队列）；无签名时才弹队首暂存签名。
+func geminiExtractPartsWithState(c *geminiContent, pendingSigs *[][]byte, seq *int) (content, reasoning string, toolCalls []any) {
 	if c == nil {
 		return "", "", nil
 	}
 	var textParts, thoughtParts []string
 	for _, p := range c.Parts {
+		if p.FunctionCall == nil {
+			if sig := geminiDecodeSignature(p.ThoughtSignature); len(sig) > 0 {
+				*pendingSigs = append(*pendingSigs, sig)
+			}
+		}
 		switch {
 		case p.FunctionCall != nil:
+			*seq = *seq + 1
 			args := "{}"
 			if len(p.FunctionCall.Args) > 0 {
 				args = string(p.FunctionCall.Args)
 			}
-			id := p.FunctionCall.ID
-			if sig := geminiDecodeSignature(p.ThoughtSignature); sig != nil {
-				id = encodeGeminiCallID(id, sig)
+			baseID := p.FunctionCall.ID
+			if baseID == "" {
+				baseID = fmt.Sprintf("call_%d", *seq)
+			}
+			var sig []byte
+			if own := geminiDecodeSignature(p.ThoughtSignature); len(own) > 0 {
+				sig = own
+			} else if len(*pendingSigs) > 0 {
+				sig = (*pendingSigs)[0]
+				*pendingSigs = (*pendingSigs)[1:]
+			}
+			id := baseID
+			if len(sig) > 0 {
+				id = encodeGeminiCallID(baseID, sig)
 			}
 			toolCalls = append(toolCalls, map[string]any{
-				"id":   id,
-				"type": "function",
-				"function": map[string]any{
-					"name":      p.FunctionCall.Name,
-					"arguments": args,
-				},
+				"id": id, "type": "function",
+				"function": map[string]any{"name": p.FunctionCall.Name, "arguments": args},
 			})
 		case p.Text != "" && p.Thought:
 			thoughtParts = append(thoughtParts, p.Text)
@@ -222,6 +247,13 @@ func geminiExtractParts(c *geminiContent) (content, reasoning string, toolCalls 
 		}
 	}
 	return strings.Join(textParts, ""), strings.Join(thoughtParts, ""), toolCalls
+}
+
+// geminiExtractParts 从候选内容里拆出正文、思考文本与工具调用（无跨帧状态）。
+func geminiExtractParts(c *geminiContent) (content, reasoning string, toolCalls []any) {
+	var pendingSigs [][]byte
+	seq := 0
+	return geminiExtractPartsWithState(c, &pendingSigs, &seq)
 }
 
 // geminiDecodeSignature 把 part 上的 thoughtSignature 解成原始字节；

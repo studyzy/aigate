@@ -18,7 +18,7 @@ package provider
 //   - system/developer → systemInstruction.parts
 //   - 连续 user 合并、连续 assistant 合并（assistant → role:"model"）
 //   - tool 结果累积后一次性 flush 成一条只含 functionResponse 的 user 消息
-//   - model 轮内 thought part、text part、functionCall part 依次排列
+//   - model 轮内 text part、functionCall part 依次排列（无签名的 reasoning_content 不回传）
 //   - 签名从 call id 拆出放进 thoughtSignature；发上游前 id 剥回 base id
 
 import (
@@ -214,13 +214,12 @@ func hasFunctionResponse(turn map[string]any) bool {
 	return false
 }
 
-// geminiAssistantParts 构造 model 轮。顺序契约：thought part、text part、
-// functionCall part 依次排列（functionCall 必须收尾 model 轮）。
+// geminiAssistantParts 构造 model 轮。顺序契约：text part、functionCall part
+// 依次排列（functionCall 必须收尾 model 轮）。
+// 无签名对应的 reasoning_content 不生成 thought part（无签名 thought 会被上游拒绝）；
+// 历史签名只通过 functionCall part 的 thoughtSignature 回传。
 func geminiAssistantParts(m oaiInputMessage, callNames map[string]string) []any {
 	var parts []any
-	if rc := strings.TrimSpace(m.ReasoningContent); rc != "" {
-		parts = append(parts, map[string]any{"text": rc, "thought": true})
-	}
 	if text := contentToString(m.Content); text != "" {
 		parts = append(parts, map[string]any{"text": text})
 	}
@@ -234,10 +233,9 @@ func geminiAssistantParts(m oaiInputMessage, callNames map[string]string) []any 
 			call["id"] = baseID
 		}
 		part := map[string]any{"functionCall": call}
-		switch {
-		case len(sig) > 0:
-			part["thoughtSignature"] = base64.RawURLEncoding.EncodeToString(sig)
-		case tc.ID != "":
+		if len(sig) > 0 {
+			part["thoughtSignature"] = base64.StdEncoding.EncodeToString(sig)
+		} else {
 			// 没有签名时填哨兵，避免上游因缺签名 400。
 			part["thoughtSignature"] = geminiSkipSignatureValidator
 		}
@@ -269,11 +267,13 @@ func geminiUserParts(content any) ([]any, error) {
 			if !ok {
 				continue
 			}
-			switch m["type"] {
-			case "text":
-				text, _ := m["text"].(string)
-				appendText(text)
-			case "image_url":
+			typ, _ := m["type"].(string)
+			switch {
+			case typ == "text" || typ == "":
+				if text, ok := m["text"].(string); ok {
+					appendText(text)
+				}
+			case typ == "image_url":
 				var rawURL string
 				switch iu := m["image_url"].(type) {
 				case string:
@@ -356,7 +356,7 @@ func buildGeminiTools(oai *oaiChatRequest) []any {
 		if len(t.Function.Parameters) > 0 {
 			var params map[string]any
 			if err := json.Unmarshal(t.Function.Parameters, &params); err == nil {
-				d["parameters"] = params
+				d["parameters"] = sanitizeGeminiSchema(params)
 			}
 		}
 		decls = append(decls, d)
@@ -416,14 +416,15 @@ func buildGeminiGenerationConfig(model string, reqBody []byte, oai *oaiChatReque
 		}
 	}
 
-	maxOutput := defaultMaxTokens
+	var maxOutput int
 	switch {
 	case oai.MaxCompletionTokens != nil && *oai.MaxCompletionTokens > 0:
 		maxOutput = *oai.MaxCompletionTokens
+		gc["maxOutputTokens"] = maxOutput
 	case oai.MaxTokens != nil && *oai.MaxTokens > 0:
 		maxOutput = *oai.MaxTokens
+		gc["maxOutputTokens"] = maxOutput
 	}
-	gc["maxOutputTokens"] = maxOutput
 
 	if stops := geminiStopSequences(raw["stop"]); len(stops) > 0 {
 		gc["stopSequences"] = stops
@@ -473,7 +474,7 @@ func geminiStopSequences(v any) []any {
 }
 
 // applyGeminiResponseFormat 把 response_format 映射为 responseMimeType/responseSchema。
-// Gemini 的 responseSchema 不接受 additionalProperties，需递归剥除（design §4.3.3）。
+// Gemini 的 responseSchema 不接受 additionalProperties、$schema，需递归剥除（design §4.3.3）。
 func applyGeminiResponseFormat(v any, gc map[string]any) {
 	rf, ok := v.(map[string]any)
 	if !ok {
@@ -492,34 +493,39 @@ func applyGeminiResponseFormat(v any, gc map[string]any) {
 		if !ok {
 			return
 		}
-		gc["responseSchema"] = stripAdditionalProperties(schema)
+		gc["responseSchema"] = sanitizeGeminiSchema(schema)
 	}
 }
 
-// stripAdditionalProperties 递归删除 additionalProperties 键。
-func stripAdditionalProperties(schema map[string]any) map[string]any {
+// sanitizeGeminiSchema 递归剥除 Gemini schema 不支持的键（additionalProperties、$schema）。
+func sanitizeGeminiSchema(schema map[string]any) map[string]any {
 	out := make(map[string]any, len(schema))
 	for k, v := range schema {
-		if k == "additionalProperties" {
+		if k == "additionalProperties" || k == "$schema" {
 			continue
 		}
-		out[k] = stripAdditionalPropertiesValue(v)
+		out[k] = sanitizeGeminiSchemaValue(v)
 	}
 	return out
 }
 
-// stripAdditionalPropertiesValue 对任意 JSON 值递归应用剥除。
-func stripAdditionalPropertiesValue(v any) any {
+// sanitizeGeminiSchemaValue 对任意 JSON 值递归应用 schema 键清洗。
+func sanitizeGeminiSchemaValue(v any) any {
 	switch node := v.(type) {
 	case map[string]any:
-		return stripAdditionalProperties(node)
+		return sanitizeGeminiSchema(node)
 	case []any:
 		out := make([]any, len(node))
 		for i, item := range node {
-			out[i] = stripAdditionalPropertiesValue(item)
+			out[i] = sanitizeGeminiSchemaValue(item)
 		}
 		return out
 	default:
 		return v
 	}
+}
+
+// stripAdditionalProperties 递归删除 additionalProperties 键，保留兼容既有调用。
+func stripAdditionalProperties(schema map[string]any) map[string]any {
+	return sanitizeGeminiSchema(schema)
 }

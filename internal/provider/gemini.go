@@ -105,9 +105,19 @@ func (p *GeminiProvider) baseURL(apiBase string) string {
 	return strings.TrimRight(apiBase, "/")
 }
 
-// endpoint 拼出 :generateContent 或 :streamGenerateContent 的完整地址。
-func (p *GeminiProvider) endpoint(apiBase, model, action string) string {
-	return p.baseURL(apiBase) + "/models/" + geminiModelName(model) + ":" + action
+// GeminiGenerateContentURL 拼出 Gemini 上游 generateContent / streamGenerateContent 完整地址。
+// stream=true 时返回带 ?alt=sse 的流式地址。供 provider 内部与 proxy 原生直通共用同一套规则。
+func GeminiGenerateContentURL(apiBase, model string, stream bool) string {
+	p := &GeminiProvider{}
+	action := "generateContent"
+	if stream {
+		action = "streamGenerateContent"
+	}
+	u := p.baseURL(apiBase) + "/models/" + geminiModelName(model) + ":" + action
+	if stream {
+		u += "?alt=sse"
+	}
+	return u
 }
 
 // geminiAuthHeaders 注入 Gemini 鉴权头，并删除 Authorization：
@@ -133,7 +143,7 @@ func (p *GeminiProvider) ChatCompletion(
 		// 调用方请求不合法：按上游非 2xx 的既有约定回传状态码与响应体。
 		return &CompletionResult{Body: rejected.body}, rejected.status, nil
 	}
-	httpReq, err := newUpstreamRequest(ctx, p.endpoint(apiBase, model, "generateContent"),
+	httpReq, err := newUpstreamRequest(ctx, GeminiGenerateContentURL(apiBase, model, false),
 		body, geminiAuthHeaders(apiKey), customHeaders)
 	if err != nil {
 		return nil, 0, err
@@ -176,7 +186,7 @@ func (p *GeminiProvider) ChatCompletionStream(
 		_, _ = w.Write(rejected.body)
 		return nil, rejected.status, nil
 	}
-	url := p.endpoint(apiBase, model, "streamGenerateContent") + "?alt=sse"
+	url := GeminiGenerateContentURL(apiBase, model, true)
 	httpReq, err := newUpstreamRequest(ctx, url, body, geminiAuthHeaders(apiKey), customHeaders)
 	if err != nil {
 		return nil, 0, err
@@ -252,7 +262,7 @@ func (p *GeminiProvider) CheckConnectivityWithChat(
 		return 0, ProbeOutcome{}, &ConnectivityError{Kind: ErrNetworkUnreachable, Cause: err}
 	}
 
-	httpReq, err := newProbeRequest(ctx, p.endpoint(apiBase, model, "generateContent"), body,
+	httpReq, err := newProbeRequest(ctx, GeminiGenerateContentURL(apiBase, model, false), body,
 		geminiAuthHeaders(apiKey))
 	if err != nil {
 		return 0, ProbeOutcome{}, err

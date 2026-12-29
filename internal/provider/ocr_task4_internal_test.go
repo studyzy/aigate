@@ -416,25 +416,60 @@ func TestOCR4_11_GeminiSignatureSeparator(t *testing.T) {
 	}
 }
 
-// [4.12] 思考预算必须给正式回答留出余量，maxOutputTokens<=0 直接不发配置。
+// [4.12] 未显式给定预算时不再强塞默认 4096 maxOutputTokens，思考预算仍按模型区间合法下发；
+// 显式给定足够 max_tokens 时思考预算须给正式回答留出余量，极小显式预算仍不下发配置。
 func TestOCR4_12_GeminiThinkingBudgetHeadroom(t *testing.T) {
-	cfg := geminiThinkingConfig("gemini-2.5-flash", "high", 4096)
+	cfg := geminiThinkingConfig("gemini-2.5-flash", "high", 0)
 	if cfg == nil {
-		t.Fatal("config = nil")
+		t.Fatal("maxOutputTokens=0 时 config 不应为 nil")
 	}
-	budget, _ := cfg["thinkingBudget"].(int)
-	if budget == 0 || 4096-budget < 1024 {
-		t.Fatalf("thinkingBudget = %v, 回答余量不足", cfg["thinkingBudget"])
+	budget, ok := cfg["thinkingBudget"].(int)
+	if !ok || budget < 128 || budget > 32768 {
+		t.Fatalf("maxOutputTokens=0 时 thinkingBudget 应在 [128, 32768] 内: %v", cfg["thinkingBudget"])
 	}
-	if got := geminiThinkingConfig("gemini-2.5-flash", "high", 0); got != nil {
-		t.Fatalf("maxOutputTokens=0 应不发 config，got %v", got)
+	if cfg["includeThoughts"] != true {
+		t.Fatalf("maxOutputTokens=0 时 includeThoughts 应为 true: %v", cfg)
 	}
+
 	got := buildGeminiRequestBody(t, "gemini-2.5-flash",
 		`{"messages":[{"role":"user","content":"x"}],"reasoning_effort":"high"}`)
-	gc := got["generationConfig"].(map[string]any)
-	tc := gc["thinkingConfig"].(map[string]any)
-	if gc["maxOutputTokens"].(float64)-tc["thinkingBudget"].(float64) < 1024 {
-		t.Fatalf("默认 maxOutputTokens 下回答余量不足: %v", gc)
+	gc, ok := got["generationConfig"].(map[string]any)
+	if !ok {
+		t.Fatalf("generationConfig 缺失或类型错误: %v", got["generationConfig"])
+	}
+	if _, has := gc["maxOutputTokens"]; has {
+		t.Fatalf("未传 max_tokens 不应写 maxOutputTokens: %v", gc)
+	}
+	tc, ok := gc["thinkingConfig"].(map[string]any)
+	if !ok {
+		t.Fatalf("thinkingConfig 缺失或类型错误: %v", gc)
+	}
+	reqBudget, ok := tc["thinkingBudget"].(float64)
+	if !ok || reqBudget < 128 || reqBudget > 32768 {
+		t.Fatalf("请求体 thinkingBudget 应在 [128, 32768] 内: %v", tc)
+	}
+
+	explicit := buildGeminiRequestBody(t, "gemini-2.5-flash",
+		`{"messages":[{"role":"user","content":"x"}],"reasoning_effort":"high","max_tokens":8192}`)
+	egc, ok := explicit["generationConfig"].(map[string]any)
+	if !ok {
+		t.Fatalf("显式 max_tokens 时 generationConfig 缺失或类型错误: %v", explicit["generationConfig"])
+	}
+	maxOut, ok := egc["maxOutputTokens"].(float64)
+	if !ok || maxOut != 8192 {
+		t.Fatalf("显式 max_tokens=8192 应写入 maxOutputTokens=8192: %v", egc)
+	}
+	etc, ok := egc["thinkingConfig"].(map[string]any)
+	if !ok {
+		t.Fatalf("显式 max_tokens 时 thinkingConfig 缺失或类型错误: %v", egc)
+	}
+	eb, ok := etc["thinkingBudget"].(float64)
+	if !ok || maxOut-eb < 1024 {
+		t.Fatalf("显式 max_tokens=8192 下回答余量不足 1024: %v", egc)
+	}
+
+	if got := geminiThinkingConfig("gemini-2.5-flash-lite", "minimal", 500); got != nil {
+		t.Fatalf("flash-lite maxOutputTokens=500 应返回 nil，got %v", got)
 	}
 }
 

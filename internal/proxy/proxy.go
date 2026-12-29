@@ -333,6 +333,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/systemone", h.withGroupTreeCache(h.withRequestAgent(h.handleSystemOne)))
 	mux.HandleFunc("POST /systemone", h.withGroupTreeCache(h.withRequestAgent(h.handleSystemOne)))
 	mux.HandleFunc("GET /v1/models", h.withGroupTreeCache(h.handleModels))
+	mux.HandleFunc("GET /v1beta/models", h.withGroupTreeCache(h.handleGeminiModelsList))
+	mux.HandleFunc("GET /v1beta/models/{name...}", h.withGroupTreeCache(h.handleGeminiModelGet))
+	mux.HandleFunc("POST /v1beta/models/{path...}", h.withGroupTreeCache(h.withRequestAgent(h.handleGeminiModels)))
 	// 嵌入入口：只接受 openai-embeddings 协议模型。
 	mux.HandleFunc("POST /v1/embeddings", h.withGroupTreeCache(h.withRequestAgent(h.handleEmbeddings)))
 	// 生图入口：只接受 openai-images 协议模型。
@@ -1188,33 +1191,26 @@ func modelAliases(id string, m model.AIModel, mode string) map[string]any {
 	return aliases
 }
 
-// handleModels 列出该密钥可见的下游模型：绑定（通配密钥为全部已启用名称）再与分组 / 成员的
-// 有效允许模型集合取交集（不再注入 auto 伪模型）。
-func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
-	key := h.authKey(w, r)
-	if key == nil {
-		return
-	}
-	allowed, restricted, err := h.store.EffectiveAllowedModelIDs(r.Context(), key.UserID, key.GroupID)
+// listVisibleServiceModels 查询当前密钥可见（绑定 ∩ 分组/成员有效允许集）的下游服务模型，
+// 并批量查询其候选协议族，供 /v1/models 与 Gemini 模型发现共用同一可见性口径。
+func (h *Handler) listVisibleServiceModels(ctx context.Context, key *model.APIKey) ([]model.AIModel, map[uint][]string, error) {
+	allowed, restricted, err := h.store.EffectiveAllowedModelIDs(ctx, key.UserID, key.GroupID)
 	if err != nil {
 		slog.Error("resolve allowed models failed", "error", err, "key_id", key.ID)
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
-		return
+		return nil, nil, err
 	}
-	all, err := h.store.HasAllModelsBinding(r.Context(), key.ID)
+	all, err := h.store.HasAllModelsBinding(ctx, key.ID)
 	if err != nil {
 		slog.Error("check all models binding failed", "error", err, "key_id", key.ID)
-		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
-		return
+		return nil, nil, err
 	}
 	var infos []model.AIModel
 	if all {
 		// 通配绑定可见所有已启用的下游名，含未来新增的。
-		rows, err := h.store.ListServiceModels(r.Context())
+		rows, err := h.store.ListServiceModels(ctx)
 		if err != nil {
 			slog.Error("list service models failed", "error", err, "key_id", key.ID)
-			httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
-			return
+			return nil, nil, err
 		}
 		for _, m := range rows {
 			if m.Enabled && m.Name != "" {
@@ -1222,11 +1218,10 @@ func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
-		infos, err = h.store.ListKeyServiceModels(r.Context(), key.ID, true)
+		infos, err = h.store.ListKeyServiceModels(ctx, key.ID, true)
 		if err != nil {
 			slog.Error("list key service models failed", "error", err, "key_id", key.ID)
-			httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
-			return
+			return nil, nil, err
 		}
 	}
 	if restricted {
@@ -1238,16 +1233,30 @@ func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
 		}
 		infos = visible
 	}
-	// 下游行不保存上游协议，mode 由候选上游（up 行）的协议族推导；一次批量查询避免 N+1。
+	// 下游行不保存上游协议，协议族由候选上游（up 行）推导；一次批量查询避免 N+1。
 	ids := make([]uint, 0, len(infos))
 	for _, m := range infos {
 		if m.Name != "" {
 			ids = append(ids, m.ID)
 		}
 	}
-	protocols, err := h.store.ServiceModelProtocols(r.Context(), ids)
+	protocols, err := h.store.ServiceModelProtocols(ctx, ids)
 	if err != nil {
 		slog.Error("list service model protocols failed", "error", err, "key_id", key.ID)
+		return nil, nil, err
+	}
+	return infos, protocols, nil
+}
+
+// handleModels 列出该密钥可见的下游模型：绑定（通配密钥为全部已启用名称）再与分组 / 成员的
+// 有效允许模型集合取交集（不再注入 auto 伪模型）。
+func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
+	key := h.authKey(w, r)
+	if key == nil {
+		return
+	}
+	infos, protocols, err := h.listVisibleServiceModels(r.Context(), key)
+	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
@@ -1549,7 +1558,7 @@ func (h *Handler) logUsageWithGate(
 }
 
 // writeUsageRecordError 写出记账失败响应：统一 503 与 msgQuotaUnavailable，
-// 按当前入口协议包装（Anthropic / Responses / 统一 OpenAI 错误体）。
+// 按当前入口协议包装（Gemini / Anthropic / Responses / 统一 OpenAI 错误体）。
 // 调用方必须在写出任何成功响应之前调用；失败响应不泄漏上游响应体。
 func (h *Handler) writeUsageRecordError(w http.ResponseWriter, r *http.Request, err error) {
 	slog.Error("record usage failed", "error", err)

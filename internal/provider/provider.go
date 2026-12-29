@@ -225,6 +225,12 @@ func applyCustomHeaders(req *http.Request, headers map[string]string) {
 	}
 }
 
+// ApplyCustomHeaders 非覆盖式地应用自定义请求头（已存在的头跳过并告警）。
+// 导出供 proxy 层 Gemini 原生直通复用与 provider 完全一致的自定义头规则。
+func ApplyCustomHeaders(req *http.Request, headers map[string]string) {
+	applyCustomHeaders(req, headers)
+}
+
 func GetProvider(modelType string) Provider {
 	switch modelType {
 	case protocol.TypeAnthropicMessages:
