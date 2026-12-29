@@ -5822,9 +5822,13 @@ paths:
       description: |
         仅 `role=admin` 可访问。请求体是完整配置（`enabled`、`service_model_id`、`reviewer_service_model_id`、
         `risk_threshold`、`approval_timeout_seconds`、`rebuild_internal_key`）。`service_model_id` 必填且
-        必须是启用中的 `chat` 服务模型；审查模型缺省 0 表示与助手模型相同，仅允许使用 `openai-completions`
-        （OpenAI Chat Completions）协议的服务模型；`risk_threshold` 0–100、`approval_timeout_seconds` 30–1800，
+        必须是启用中的 `chat` 服务模型；审查模型缺省 0 表示与助手模型相同（此时仍须满足 chat 协议白名单），
+        可选 `mode=chat` 且使用 `openai-completions`（OpenAI Chat Completions）协议的服务模型，或
+        `mode=decisions` 且仅配置单一决策协议（`openai-decisions` / `systemone`）的服务模型
+        （混合协议或其它不兼容协议返回 400）；`risk_threshold` 0–100、`approval_timeout_seconds` 30–1800，
         越界或非法请求 400。
+        `auto_review` 档选中决策服务模型时，其 predicate 概率 p 映射为 `risk_score = round(p*100)`（0–100），
+        沿用 `risk_threshold`（风险分 ≥ 阈值拒绝）；概率缺失/越界、非 200、响应非法或超时等任何异常一律 fail-closed 拒绝。
         启用时在同一事务内为当前操作管理员创建/原地重建内部专用 API Key 并同步助手/审查模型绑定，
         `rebuild_internal_key=true` 显式重建并接管属主；内部密钥不可用时保存即可修复，并发保存版本冲突 409。
         保存成功后审计 `update / assistant_config`，`changes` 只记录字段差异与内部密钥状态标记
@@ -15564,8 +15568,13 @@ components:
       description: |
         保存助手配置的完整请求体。`service_model_id` 与 `approval_timeout_seconds` 为必填（JSON 省略对应的零值会被校验拒绝）；
         `enabled`、`reviewer_service_model_id`、`risk_threshold` 与 `rebuild_internal_key` 可省略，按零值（false/0/false）保存。
-        `service_model_id` 必须是启用中的 chat 服务模型；审查模型 0 表示与助手模型相同；`risk_threshold` 0–100（0 合法；
-        GET 缺省配置行显示 80）；`approval_timeout_seconds` 30–1800 秒；启用时同一事务为当前操作管理员创建/重建内部密钥。
+        `service_model_id` 必须是启用中的 chat 服务模型；审查模型 0 表示与助手模型相同（此时仍须满足 chat 协议白名单），
+        可选 `mode=chat` 且使用 `openai-completions`（OpenAI Chat Completions）协议的服务模型，或
+        `mode=decisions` 且仅配置单一决策协议（`openai-decisions` / `systemone`）的服务模型
+        （混合协议或其它不兼容协议返回 400）；`risk_threshold` 0–100（0 合法；GET 缺省配置行显示 80）；
+        `approval_timeout_seconds` 30–1800 秒；启用时同一事务为当前操作管理员创建/重建内部密钥。
+        `auto_review` 档选中决策服务模型时，其 predicate 概率 p 映射为 `risk_score = round(p*100)`（0–100），
+        沿用 `risk_threshold`（风险分 ≥ 阈值拒绝）；概率缺失/越界、非 200、响应非法或超时等任何异常一律 fail-closed 拒绝。
       properties:
         enabled:
           type: boolean
