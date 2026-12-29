@@ -22,9 +22,11 @@ package e2e
 import (
 	"context"
 	"database/sql"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -128,6 +130,36 @@ func TestE2E_BuiltinOpenAPIMCP(t *testing.T) {
 	}
 	if strings.Contains(text, builtinMCPE2ESettingsField) {
 		t.Fatalf("非管理员调用文本泄露了设置内容: %q", text)
+	}
+
+	// 4. 未授权密钥：聚合端点看不到内置工具且调用被拒；单服务器端点直接 HTTP 403。
+	ungrantedKey := createKey(t, gw.baseURL, map[string]any{
+		"name":    "builtin-mcp-e2e-ungranted",
+		"user_id": adminID,
+	})
+	ungrantedSession := connectMCPClient(t, gw.baseURL+"/mcp", ungrantedKey.Token)
+	t.Cleanup(func() { _ = ungrantedSession.Close() })
+	ungrantedTools, err := ungrantedSession.ListTools(rpcContext(t, ctx), nil)
+	if err != nil {
+		t.Fatalf("ungranted tools/list failed: %v", err)
+	}
+	if len(ungrantedTools.Tools) != 0 {
+		t.Fatalf("未授权密钥的 tools/list 应不含任何内置工具: %+v", toolNames(ungrantedTools.Tools))
+	}
+	_, err = ungrantedSession.CallTool(rpcContext(t, ctx), &sdkmcp.CallToolParams{
+		Name:      builtinMCPE2EGroupTool,
+		Arguments: builtinMCPSettingsArguments(),
+	})
+	assertMCPRPCError(t, "未授权密钥调用内置工具", err, jsonrpc.CodeInvalidParams,
+		"tool '"+builtinMCPE2EGroupTool+"' is not available to this key")
+
+	status, body := doRequest(t, http.MethodPost, gw.baseURL+"/mcp/"+builtinMCPE2EName, ungrantedKey.Token,
+		mustJSON(t, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize"}))
+	if status != http.StatusForbidden {
+		t.Fatalf("未授权密钥访问单服务器端点 = %d %s, want 403", status, body)
+	}
+	if !strings.Contains(string(body), "MCP server is not available to this key") {
+		t.Fatalf("单服务器 403 响应缺固定文案: %s", body)
 	}
 }
 

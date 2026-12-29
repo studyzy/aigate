@@ -62,6 +62,7 @@ func EnsureBuiltinMCPServer(ctx context.Context, store *model.Store) error {
 	}
 	srv := &model.MCPServer{
 		Name:           model.BuiltinMCPServerName,
+		Description:    "AIGate built-in OpenAPI server",
 		Transport:      "openapi",
 		SpecPath:       model.BuiltinOpenAPISpecPath,
 		BaseURL:        "",
@@ -80,7 +81,8 @@ func EnsureBuiltinMCPServer(ctx context.Context, store *model.Store) error {
 	return nil
 }
 
-// LoadBuiltinSpecSnapshots 用注入的内置规格解析一次，为全部启用的内置 openapi 行装入快照。
+// LoadBuiltinSpecSnapshots 用注入的内置规格解析一次，为全部内置 openapi 行装入快照，
+// 不论当前启停状态：停用期间重启后再启用也不需要再重启即可拿到快照。
 // 来源缺失、库读取失败或解析失败都只以结构化告警跳过，不影响启动与其他服务器。
 func (g *Gateway) LoadBuiltinSpecSnapshots(ctx context.Context) {
 	if g == nil || g.store == nil {
@@ -94,7 +96,7 @@ func (g *Gateway) LoadBuiltinSpecSnapshots(ctx context.Context) {
 		slog.Warn("内置 OpenAPI 规格未装配，跳过快照加载", "reason", "builtin_spec_unavailable")
 		return
 	}
-	rows, err := g.store.ListMCPServers(ctx, true)
+	rows, err := g.store.ListMCPServers(ctx, false)
 	if err != nil {
 		slog.Warn("读取内置 MCP 服务器失败，跳过快照加载", "reason", "store_list_failed", "error", err)
 		return

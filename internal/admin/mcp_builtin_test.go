@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"testing"
 
+	"aigate/internal/mcp"
 	"aigate/internal/model"
 )
 
@@ -131,6 +132,27 @@ func TestAdminBuiltinMCPUpdateOnlyWhitelist(t *testing.T) {
 	}
 	auditChangeByField(t, decodeAuditChanges(t, updateAudits[0]), "tool_allowlist")
 
+	// 黑名单同样是允许字段：200，行已更新，密钥授权保留，也不设置快照。
+	status, raw = doRequest(t, f.srv, http.MethodPut, path, f.token, map[string]any{
+		"tool_denylist": []string{"admin-settings:get_admin_settings"},
+	})
+	assertStatus(t, status, http.StatusOK, raw)
+	updated = mustDecode[mcpServerResp](t, raw)
+	if len(updated.ToolDenylist) != 1 || updated.ToolDenylist[0] != "admin-settings:get_admin_settings" {
+		t.Fatalf("tool_denylist = %v, want [admin-settings:get_admin_settings]", updated.ToolDenylist)
+	}
+	stored, err = f.store.GetMCPServer(ctx, row.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer: %v", err)
+	}
+	if stored.ToolDenylist != `["admin-settings:get_admin_settings"]` {
+		t.Fatalf("stored tool_denylist = %q", stored.ToolDenylist)
+	}
+	assertKeyGrantExists(t, f, key.ID, row.ID)
+	if f.gw.SpecSnapshot(row.ID) != nil {
+		t.Fatalf("builtin denylist update must not set a spec snapshot")
+	}
+
 	// 只读字段改名：400 固定文案，行未改。
 	status, raw = doRequest(t, f.srv, http.MethodPut, path, f.token, map[string]any{"name": "renamed"})
 	assertStatus(t, status, http.StatusBadRequest, raw)
@@ -236,5 +258,34 @@ func TestAdminManualOpenAPICannotUseBuiltinSpecPath(t *testing.T) {
 	}
 	if stored.SpecPath == model.BuiltinOpenAPISpecPath {
 		t.Fatalf("rejected update wrote spec_path = %q", stored.SpecPath)
+	}
+}
+
+// TestAdminBuiltinMCPSnapshotLoadedWhileDisabled 回归：内置行停用期间重启后启动装载仍为其装入规格快照，
+// 再经管理面启用不需要再次重启，快照仍在且 /tools 预览非空。
+func TestAdminBuiltinMCPSnapshotLoadedWhileDisabled(t *testing.T) {
+	f := newMCPFixture(t)
+	ctx := context.Background()
+	row, _ := createBuiltinMCPRow(t, f, "AIGate built-in OpenAPI server")
+	if _, err := f.store.UpdateMCPServer(ctx, row.ID, map[string]any{"enabled": false}); err != nil {
+		t.Fatalf("停用内置行失败: %v", err)
+	}
+	// 模拟重启：启动 ensure 之后装载内置规格快照，此时内置行处于停用状态。
+	f.gw.SetSpecSource(&mcp.SpecSource{BuiltinSpec: []byte(openAPIPreviewSpecDoc)})
+	f.gw.LoadBuiltinSpecSnapshots(ctx)
+	if f.gw.SpecSnapshot(row.ID) == nil {
+		t.Fatal("停用状态的内置行在启动装载时未拿到规格快照")
+	}
+	path := "/admin/mcp/servers/" + itoa(row.ID)
+	status, raw := doRequest(t, f.srv, http.MethodPut, path, f.token, map[string]any{"enabled": true})
+	assertStatus(t, status, http.StatusOK, raw)
+	if f.gw.SpecSnapshot(row.ID) == nil {
+		t.Fatal("重新启用后内置行快照丢失")
+	}
+	status, raw = doRequest(t, f.srv, http.MethodGet, path+"/tools", f.token, nil)
+	assertStatus(t, status, http.StatusOK, raw)
+	preview := mustDecode[mcpToolsPreviewResp](t, raw)
+	if len(preview.Tools) == 0 {
+		t.Fatalf("/tools 预览为空: %+v", preview)
 	}
 }

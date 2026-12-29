@@ -78,6 +78,9 @@ func TestEnsureBuiltinMCPServerCreatesIdempotent(t *testing.T) {
 	if row.Name != "aigate" || row.Prefix != "aigate" || row.Source != "builtin" {
 		t.Errorf("身份 = (name=%q, prefix=%q, source=%q)", row.Name, row.Prefix, row.Source)
 	}
+	if row.Description != "AIGate built-in OpenAPI server" {
+		t.Errorf("description = %q, want %q", row.Description, "AIGate built-in OpenAPI server")
+	}
 	if row.Transport != "openapi" || row.SpecPath != "builtin:aigate-openapi" {
 		t.Errorf("规格 = (transport=%q, spec_path=%q)", row.Transport, row.SpecPath)
 	}
@@ -89,6 +92,39 @@ func TestEnsureBuiltinMCPServerCreatesIdempotent(t *testing.T) {
 	}
 	if !row.Enabled || row.TimeoutSeconds != 60 {
 		t.Errorf("开关/超时 = (enabled=%v, timeout=%d)", row.Enabled, row.TimeoutSeconds)
+	}
+}
+
+// TestEnsureBuiltinMCPServerPreservesExistingRow：已有内置行的白名单与启停状态不被再次 ensure 改写。
+func TestEnsureBuiltinMCPServerPreservesExistingRow(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newTestStore(t)
+	if err := mcp.EnsureBuiltinMCPServer(ctx, store); err != nil {
+		t.Fatalf("ensure 内置行失败: %v", err)
+	}
+	row, err := store.GetMCPServerByName(ctx, model.BuiltinMCPServerName)
+	if err != nil {
+		t.Fatalf("读取内置行失败: %v", err)
+	}
+	if _, err := store.UpdateMCPServer(ctx, row.ID, map[string]any{
+		"tool_allowlist": `["admin-settings:get_admin_settings"]`,
+		"enabled":        false,
+	}); err != nil {
+		t.Fatalf("更新内置行失败: %v", err)
+	}
+	if err := mcp.EnsureBuiltinMCPServer(ctx, store); err != nil {
+		t.Fatalf("再次 ensure 失败: %v", err)
+	}
+	rows, err := store.ListMCPServers(ctx, false)
+	if err != nil {
+		t.Fatalf("ListMCPServers: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("内置行数量 = %d, 期望 1", len(rows))
+	}
+	got := rows[0]
+	if got.ToolAllowlist != `["admin-settings:get_admin_settings"]` || got.Enabled {
+		t.Errorf("ensure 改写了已有内置行: allowlist=%q enabled=%v", got.ToolAllowlist, got.Enabled)
 	}
 }
 
@@ -176,6 +212,29 @@ func TestLoadBuiltinSpecSnapshots(t *testing.T) {
 	gw.LoadBuiltinSpecSnapshots(ctx)
 	if gw.SpecSnapshot(builtin.ID) != nil {
 		t.Error("缺少内置字节时快照应保持 nil")
+	}
+}
+
+// TestLoadBuiltinSpecSnapshotsLoadsDisabledBuiltinRow：停用状态的内置行在启动装载时同样拿到快照，
+// 从而停用期间重启后经管理面重新启用不需要再次重启。
+func TestLoadBuiltinSpecSnapshotsLoadsDisabledBuiltinRow(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newTestStore(t)
+	if err := mcp.EnsureBuiltinMCPServer(ctx, store); err != nil {
+		t.Fatalf("ensure 内置行失败: %v", err)
+	}
+	builtin, err := store.GetMCPServerByName(ctx, model.BuiltinMCPServerName)
+	if err != nil {
+		t.Fatalf("读取内置行失败: %v", err)
+	}
+	if _, err := store.UpdateMCPServer(ctx, builtin.ID, map[string]any{"enabled": false}); err != nil {
+		t.Fatalf("停用内置行失败: %v", err)
+	}
+	gw := mcp.NewGateway(store)
+	gw.SetSpecSource(&mcp.SpecSource{BuiltinSpec: minimalBuiltinYAML})
+	gw.LoadBuiltinSpecSnapshots(ctx)
+	if snap := gw.SpecSnapshot(builtin.ID); snap == nil || snap.Hash == "" {
+		t.Fatalf("停用的内置行未装入规格快照: %+v", snap)
 	}
 }
 
