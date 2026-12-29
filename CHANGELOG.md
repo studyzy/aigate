@@ -64,6 +64,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   messages no longer split a turn or create spurious turns.
 - **Summary quota and usage for group admins.** `group_admin` can now view quota and usage on the group, user and project Summary pages for targets inside their department scope (bound groups and descendants); the underlying read-only endpoints enforce the same scope.
 - **Routing settings editor.** The decision/LLM model dropdown filters service-model rows by the field's `model_mode` instead of listing every service model, and saving submits only the fields declared by the strategy descriptor, dropping retired keys such as `max_short_tokens` that the server rejects as unknown fields.
+- **Usage sessions tab.** The usage page gains a 会话 / Sessions tab after 轮次, showing one row per
+  session (all calls under one session key, scoped per API key): most recent activity, session ID,
+  agents, turn count, call count, models, status, tokens and settlement cost. Expanding a row shows
+  its ownership block and lazily loads that session's turns with inner pagination; turns still expand
+  to calls. New admin endpoint `GET /admin/usage/sessions` returns paginated session summaries
+  (ownership filters are session-level, model/date filters are call-level), and
+  `GET /admin/usage/turns` gains an optional `session_key` filter (64 lowercase hex, `400 invalid
+  session_key`) used to expand a session with `start`/`end`/model filters only. `aigatectl usage
+  sessions` and `usage turns --session-key` wrap both, with OpenAPI, assistant catalog, API/CLI/WebUI
+  docs, deploy docs and ER diagram updated. The gateway stores the session key and sanitized raw
+  session ID on `llm_usage_logs`; session identity is resolved independently of turn classification,
+  and session and turn time ranges now use `started_at = min(created_at)` and
+  `ended_at = max(created_at + latency)`. Historical rows have no session fields and are not
+  backfilled, and requests without a session identifier never appear in the sessions tab.
 
 ### Database migration
 
@@ -103,6 +117,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   self-check and online master-key rotation now include `assistant_config.internal_key_enc` and
   `assistant_approvals.arguments_enc` in addition to `credentials.secrets_json`,
   `webhooks.secret` and `settings.smtp_password`; see `docs/deploy.md` / `docs/deploy.zh-CN.md`.
+
+### Database migration
+
+- **MySQL: `sql/20261229-usage-sessions.sql`.** Adds `session_key` (`VARCHAR(64) NOT NULL DEFAULT ''`)
+  and `session_id` (`VARCHAR(128) NOT NULL DEFAULT ''`) to `llm_usage_logs` plus the
+  `idx_llm_usage_logs_session_key` index, for the usage sessions API and the `usage turns`
+  `session_key` filter. The column addition has no `AFTER` clause so MySQL 8 can apply it as an
+  INSTANT DDL; adding the index on the high-traffic table needs a maintenance window. Run the script
+  before upgrading the binary; the old binary ignores the new columns and keeps writing empty
+  defaults. The script is upgrade-only and non-idempotent (a second run fails with `Duplicate column
+  name` / `Duplicate key name`); fresh installs from `sql/init.sql` already include both columns and
+  the index and must not run it; SQLite picks them up through AutoMigrate. Historical rows are not
+  backfilled and do not appear in the sessions tab.
 
 ### Dependencies
 
