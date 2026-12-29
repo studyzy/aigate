@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Admin Assistant floating window.** The launcher now sits higher above the bottom edge; a user
+  message is shown once while the server-persisted history catches up; streaming replies and new
+  tool output auto-scroll to the newest content unless the user scrolls up; and the compact window
+  provides a direct New Conversation action in its main toolbar.
 - **Kilo Code turn grouping.** Requests from Kilo Code (`User-Agent` product token `kilo-code`) now
   resolve their session from `x-session-id` / `x-session-affinity` and other Kilo session headers
   or the body `prompt_cache_key`, and group by the latest human ask; synthetic environment details,

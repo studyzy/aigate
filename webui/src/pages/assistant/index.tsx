@@ -49,6 +49,7 @@ const MODE_HINT_KEYS: Record<AssistantMode, MessageKey> = {
 };
 
 type LiveState = LiveRunView & { sessionId: string; runId: string };
+type OptimisticUserMessage = { content: string; baselineUserMessages: number | null };
 
 function previewFor(detail: AssistantSessionDetail | undefined): string | undefined {
   if (!detail) return undefined;
@@ -225,7 +226,7 @@ export function AssistantPage({
   });
 
   const [draftBySession, setDraftBySession] = useState<Record<string, string>>({});
-  const [optimisticBySession, setOptimisticBySession] = useState<Record<string, string>>({});
+  const [optimisticBySession, setOptimisticBySession] = useState<Record<string, OptimisticUserMessage>>({});
   const [submittedRun, setSubmittedRun] = useState<{ sessionId: string; runId: string } | null>(null);
   const [live, setLive] = useState<LiveState | null>(null);
   const [cardsById, setCardsById] = useState<Record<string, { sessionId: string; card: ApprovalCardData }>>({});
@@ -312,6 +313,26 @@ export function AssistantPage({
       setLive(null);
     }
   }, [selectedId, currentRunId, detail]);
+
+  // 后端会在运行开始时把用户消息写入会话历史；一旦重取的历史里出现了新的用户消息，
+  // 就移除乐观消息，避免与已持久化的同一条消息同时显示。
+  useEffect(() => {
+    if (!selectedId || !detail) return;
+    const persistedUserMessages = detail.messages.filter((message) => message.role === "user").length;
+    setOptimisticBySession((prev) => {
+      const optimistic = prev[selectedId];
+      if (
+        !optimistic ||
+        optimistic.baselineUserMessages === null ||
+        persistedUserMessages <= optimistic.baselineUserMessages
+      ) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[selectedId];
+      return next;
+    });
+  }, [selectedId, detail]);
 
   useEffect(() => {
     if (!selectedId || !currentRunId) return;
@@ -648,13 +669,19 @@ export function AssistantPage({
     if (sendingRef.current) return;
     const content = contentOverride ?? draftBySession[selectedId] ?? "";
     if (!content.trim()) return;
+    const baselineUserMessages = detail
+      ? detail.messages.filter((message) => message.role === "user").length
+      : null;
     sendingRef.current = true;
     setSending(true);
     setPageError("");
     try {
       const started = await startAssistantMessage(selectedId, content);
       setDraftBySession((prev) => ({ ...prev, [selectedId]: "" }));
-      setOptimisticBySession((prev) => ({ ...prev, [selectedId]: content }));
+      setOptimisticBySession((prev) => ({
+        ...prev,
+        [selectedId]: { content, baselineUserMessages },
+      }));
       setLastMessageBySession((prev) => ({ ...prev, [selectedId]: content }));
       setSubmittedRun({ sessionId: selectedId, runId: started.run_id });
       setStoppedBySession((prev) => ({ ...prev, [selectedId]: false }));
@@ -892,6 +919,11 @@ export function AssistantPage({
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
+        {compact ? (
+          <Button className="min-h-11" onClick={() => void createSession()} disabled={creating}>
+            {t("assistant.newSession")}
+          </Button>
+        ) : null}
         <Button
           variant="secondary"
           className={compact ? "min-h-11" : "min-h-11 md:hidden"}
@@ -970,15 +1002,11 @@ export function AssistantPage({
       ) : null}
 
       <div className="flex min-h-0 flex-1 gap-4">
-        <aside
-          className={
-            compact
-              ? "hidden"
-              : "hidden w-[260px] shrink-0 flex-col rounded-2xl border border-line bg-surface md:flex"
-          }
-        >
-          <SessionList {...sessionListProps} />
-        </aside>
+        {compact ? null : (
+          <aside className="hidden w-[260px] shrink-0 flex-col rounded-2xl border border-line bg-surface md:flex">
+            <SessionList {...sessionListProps} />
+          </aside>
+        )}
 
         <div
           className={
@@ -1101,7 +1129,8 @@ export function AssistantPage({
           ) : (
             <MessageList
               history={detail?.messages ?? []}
-              optimisticUser={selectedId ? optimisticBySession[selectedId] ?? null : null}
+              threadKey={selectedId}
+              optimisticUser={selectedId ? optimisticBySession[selectedId]?.content ?? null : null}
               live={displayLive}
               runError={currentError}
               stopped={Boolean(selectedId && stoppedBySession[selectedId])}

@@ -83,7 +83,7 @@ export function AssistantWidget() {
   }
 
   return (
-    <div className={fullscreen ? "fixed inset-0 z-50" : "fixed bottom-4 right-4 z-30"}>
+    <div className={fullscreen ? "fixed inset-0 z-50" : "fixed bottom-8 right-4 z-30"}>
       <div
         ref={panelRef}
         role="dialog"
@@ -95,7 +95,7 @@ export function AssistantWidget() {
           open
             ? fullscreen
               ? "flex h-full w-full flex-col overflow-hidden bg-surface outline-none"
-              : "flex h-[calc(100dvh-2rem)] max-h-[720px] w-[calc(100vw-2rem)] max-w-[440px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none"
+              : "flex h-[calc(100dvh-3rem)] max-h-[720px] w-[calc(100vw-2rem)] max-w-[440px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none"
             : undefined
         }
       >

@@ -29,10 +29,9 @@ async function openAssistant(page: Page) {
 }
 
 async function sendAssistantMessage(page: Page, content: string) {
-  await assistantDialog(page).getByRole("button", { name: "Conversations", exact: true }).click();
-  const conversations = page.getByRole("dialog", { name: "Conversations", exact: true });
-  await conversations.getByRole("button", { name: "New conversation", exact: true }).click();
-  await expect(conversations).toBeHidden();
+  await assistantDialog(page)
+    .getByRole("button", { name: "New conversation", exact: true })
+    .click();
   const composer = page.getByPlaceholder("Never paste keys or passwords");
   await expect(composer).toBeEnabled();
   await composer.fill(content);
@@ -72,6 +71,13 @@ test("keeps the floating assistant across navigation and supports full screen an
   await expect(
     page.getByRole("button", { name: "Open Admin Assistant", exact: true }),
   ).toBeVisible();
+  const launcher = page
+    .getByRole("button", { name: "Open Admin Assistant", exact: true });
+  const launcherBox = await launcher.boundingBox();
+  const viewport = page.viewportSize();
+  expect(launcherBox).not.toBeNull();
+  expect(viewport).not.toBeNull();
+  expect(viewport!.height - (launcherBox!.y + launcherBox!.height)).toBeGreaterThanOrEqual(24);
 });
 
 async function findUser(request: APIRequestContext, username: string) {
@@ -147,6 +153,17 @@ test("enables the assistant, approves a write through the card and audits it", a
 
   const card = approvalCard(page);
   await expect(card).toBeVisible();
+  const chatLog = assistantDialog(page).getByRole("log");
+  await expect(
+    chatLog.getByText("create assistant user " + username, { exact: true }),
+  ).toHaveCount(1);
+  await expect
+    .poll(() =>
+      chatLog.evaluate(
+        (el) => el.scrollHeight - el.scrollTop - el.clientHeight,
+      ),
+    )
+    .toBeLessThanOrEqual(32);
   await expect(card).toContainText("POST /admin/users");
   await expect(card).toContainText("Changes");
   await expect(card).toContainText("Impact");
