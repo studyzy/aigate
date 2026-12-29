@@ -83,6 +83,34 @@ func bridgeHas(t *testing.T, frames [][]byte, typ string) bool {
 	return false
 }
 
+// bridgeSessionEvent 断言 GA session.created / session.updated 的 session 对象包裹，
+// 且不回显上游 ModelID。
+func bridgeSessionEvent(t *testing.T, frames [][]byte, typ string) map[string]any {
+	t.Helper()
+	event := bridgeFind(t, frames, typ)
+	session, ok := event["session"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s has no session object: %v", typ, event)
+	}
+	if _, ok := session["id"].(string); !ok || session["id"] == "" {
+		t.Fatalf("%s.session.id missing: %v", typ, session)
+	}
+	if session["object"] != "realtime.session" {
+		t.Fatalf("%s.session.object = %v", typ, session["object"])
+	}
+	mods, ok := session["modalities"].([]any)
+	if !ok || len(mods) != 2 {
+		t.Fatalf("%s.session.modalities = %v", typ, session["modalities"])
+	}
+	if model, ok := session["model"].(string); ok && strings.HasPrefix(model, "models/") {
+		t.Fatalf("%s echoes upstream model id: %v", typ, session)
+	}
+	if _, flat := event["id"]; flat {
+		t.Fatalf("%s must not flatten session fields: %v", typ, event)
+	}
+	return session
+}
+
 func bridgeCount(t *testing.T, frames [][]byte, typ string) int {
 	t.Helper()
 	n := 0
@@ -184,8 +212,9 @@ func TestRealtimeBridge_SetupUniqueness(t *testing.T) {
 		if !ok || len(parts) != 1 {
 			t.Fatalf("systemInstruction.parts = %v", s["systemInstruction"])
 		}
-		if !bridgeHas(t, client, "session.created") {
-			t.Fatalf("session.created not sent with setup: %v", bridgeTypes(t, client))
+		session := bridgeSessionEvent(t, client, "session.created")
+		if session["instructions"] != "be brief" {
+			t.Fatalf("session.created.session = %v", session)
 		}
 		if b.setupSent != true || b.setupComplete != false || !b.appliedSessionUpdate {
 			t.Fatalf("state = %+v", b)
@@ -221,9 +250,7 @@ func TestRealtimeBridge_SetupUniqueness(t *testing.T) {
 		if !b.autoDetection {
 			t.Fatal("default config must keep automatic activity detection enabled")
 		}
-		if !bridgeHas(t, client, "session.created") {
-			t.Fatalf("session.created must be sent with setup: %v", bridgeTypes(t, client))
-		}
+		bridgeSessionEvent(t, client, "session.created")
 		if len(b.pending) != 1 || b.pendingBytes != int64(len(bridgeAudioFrame(audio))) {
 			t.Fatalf("buffer = %d frames / %d bytes", len(b.pending), b.pendingBytes)
 		}
@@ -258,17 +285,15 @@ func TestRealtimeBridge_SetupUniqueness(t *testing.T) {
 	t.Run("setup timeout uses default config once", func(t *testing.T) {
 		b := newTestBridge(provider.RealtimeUsageCumulative)
 		frames := b.SetupTimeoutFrames()
-		if len(frames) != 2 {
-			t.Fatalf("SetupTimeoutFrames = %v, want [setup, session.created]", bridgeTypes(t, frames))
+		if len(frames.Upstream) != 1 || len(frames.Client) != 1 {
+			t.Fatalf("SetupTimeoutFrames = %+v, want one upstream and one client frame", frames)
 		}
-		s := bridgeSetupObject(t, frames[0])
+		s := bridgeSetupObject(t, frames.Upstream[0])
 		if got := bridgeString(s, "model"); got != bridgeTestModel {
 			t.Fatalf("setup.model = %q", got)
 		}
-		if !bridgeHas(t, frames[1:], "session.created") {
-			t.Fatalf("session.created not sent after timeout setup: %v", bridgeTypes(t, frames))
-		}
-		if len(b.SetupTimeoutFrames()) != 0 {
+		bridgeSessionEvent(t, frames.Client, "session.created")
+		if again := b.SetupTimeoutFrames(); len(again.Upstream) != 0 || len(again.Client) != 0 {
 			t.Fatal("setup must be unique across timeout and later frames")
 		}
 		if _, _, _, err := bridgeClientFrames(t, b, `{"type":"session.update","session":{"voice":"nova"}}`); err != nil {
@@ -292,6 +317,10 @@ func TestRealtimeBridge_SetupUniqueness(t *testing.T) {
 		}
 		if !bridgeHas(t, events, "session.updated") || bridgeHas(t, events, "session.created") {
 			t.Fatalf("setupComplete events = %v", bridgeTypes(t, events))
+		}
+		updated := bridgeSessionEvent(t, events, "session.updated")
+		if updated["voice"] != "nova" {
+			t.Fatalf("session.updated.session = %v", updated)
 		}
 		if len(b.DrainUpstream()) != 1 {
 			t.Fatal("buffered frame not flushed after setupComplete")
@@ -611,7 +640,7 @@ func TestRealtimeBridge_ClientEvents(t *testing.T) {
 			want  int
 		}{
 			{`{"type":"session.update","session":{}}`, 0},
-			{`{"type":"session.update","session":{"turn_detection":null}}`, 1},
+			{`{"type":"session.update","session":{"turn_detection":null}}`, 2},
 		} {
 			b := newTestBridge(provider.RealtimeUsageCumulative)
 			if _, _, _, err := bridgeClientFrames(t, b, tc.first); err != nil {
@@ -624,12 +653,75 @@ func TestRealtimeBridge_ClientEvents(t *testing.T) {
 			if err != nil || len(upstream) != tc.want {
 				t.Fatalf("response.create upstream=%d want=%d err=%v", len(upstream), tc.want, err)
 			}
-			if tc.want == 1 {
-				ri := upstreamObjects(t, upstream)[0]["realtimeInput"].(map[string]any)
-				if _, ok := ri["activityEnd"]; !ok {
-					t.Fatalf("manual response.create must send activityEnd: %v", ri)
+			if tc.want == 2 {
+				msgs := upstreamObjects(t, upstream)
+				start := msgs[0]["realtimeInput"].(map[string]any)
+				end := msgs[1]["realtimeInput"].(map[string]any)
+				if _, ok := start["activityStart"]; !ok {
+					t.Fatalf("manual response.create must send activityStart: %v", start)
+				}
+				if _, ok := end["activityEnd"]; !ok {
+					t.Fatalf("manual response.create must send activityEnd: %v", end)
 				}
 			}
+		}
+	})
+
+	// 手动检测模式下 activityStart/activityEnd 包住音频，且纯文本路径可由 response.create 驱动回复。
+	t.Run("manual activity signals wrap audio and drive reply", func(t *testing.T) {
+		b := newTestBridge(provider.RealtimeUsageCumulative)
+		if _, _, _, err := bridgeClientFrames(t, b,
+			`{"type":"session.update","session":{"turn_detection":null}}`,
+			`{"type":"conversation.item.create","item":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}}`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.UpstreamFrame([]byte(`{"setupComplete":{}}`)); err != nil {
+			t.Fatal(err)
+		}
+		flushed := b.DrainUpstream()
+		if len(flushed) != 1 {
+			t.Fatalf("clientContent flush = %v", flushed)
+		}
+		_, upstream, _, err := b.ClientFrame(bridgeAudioFrame(bridgePCM("pcm")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs := upstreamObjects(t, upstream)
+		if len(msgs) != 2 {
+			t.Fatalf("append upstream = %v, want activityStart + audio", msgs)
+		}
+		if _, ok := msgs[0]["realtimeInput"].(map[string]any)["activityStart"]; !ok {
+			t.Fatalf("first frame must be activityStart: %v", msgs[0])
+		}
+		if _, ok := msgs[1]["realtimeInput"].(map[string]any)["audio"]; !ok {
+			t.Fatalf("second frame must be audio: %v", msgs[1])
+		}
+		// 后续 append 不重复 activityStart；commit 补 activityEnd。
+		_, upstream, _, err = b.ClientFrame(bridgeAudioFrame(bridgePCM("pcm2")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msgs = upstreamObjects(t, upstream); len(msgs) != 1 {
+			t.Fatalf("second append = %v, must not repeat activityStart", msgs)
+		}
+		_, upstream, _, err = b.ClientFrame([]byte(`{"type":"input_audio_buffer.commit"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msgs = upstreamObjects(t, upstream); len(msgs) != 1 ||
+			msgs[0]["realtimeInput"].(map[string]any)["activityEnd"] == nil {
+			t.Fatalf("commit = %v, want activityEnd", msgs)
+		}
+		// 纯文本路径：无音频时 response.create 自己包出一次 activityStart/activityEnd。
+		_, upstream, _, err = b.ClientFrame([]byte(`{"type":"response.create"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs = upstreamObjects(t, upstream)
+		if len(msgs) != 2 ||
+			msgs[0]["realtimeInput"].(map[string]any)["activityStart"] == nil ||
+			msgs[1]["realtimeInput"].(map[string]any)["activityEnd"] == nil {
+			t.Fatalf("response.create = %v, want activityStart + activityEnd", msgs)
 		}
 	})
 
@@ -884,6 +976,67 @@ func TestRealtimeBridge_UpstreamEvents(t *testing.T) {
 		}
 	})
 
+	// 严格 PCM16 24 kHz mimeType：多一位采样率或把 rate 藏在别的参数名里都按错误关闭。
+	t.Run("strict pcm24k mime type", func(t *testing.T) {
+		for _, mime := range []string{"audio/pcm;rate=240000", "audio/pcm;x=rate=24000", "audio/pcm;rate=16000", "audio/mp3;rate=24000"} {
+			b := ready(provider.RealtimeUsageCumulative)
+			frame := `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"` + mime + `","data":"AA=="}}]}}}`
+			events, err := b.UpstreamFrame([]byte(frame))
+			if !errors.Is(err, ErrRealtimeBridgeUpstreamAudioFormat) || !bridgeHas(t, events, "error") {
+				t.Fatalf("mime %q: events=%v err=%v", mime, bridgeTypes(t, events), err)
+			}
+			if bridgeHas(t, events, "response.output_audio.delta") {
+				t.Fatalf("mime %q must not be forwarded as audio delta", mime)
+			}
+		}
+		b := ready(provider.RealtimeUsageCumulative)
+		events, err := b.UpstreamFrame([]byte(`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AA=="}}]}}}`))
+		if err != nil || !bridgeHas(t, events, "response.output_audio.delta") {
+			t.Fatalf("canonical mime: events=%v err=%v", bridgeTypes(t, events), err)
+		}
+	})
+
+	// §7 验收帧形：同一帧携带 toolCall 与 turnComplete（以及模型输出）时全部转换且只发一次 done。
+	t.Run("same frame toolCall and turnComplete", func(t *testing.T) {
+		b := ready(provider.RealtimeUsageCumulative)
+		events, err := b.UpstreamFrame([]byte(`{"serverContent":{"modelTurn":{"parts":[{"text":"calling tool"}]},"turnComplete":true},"toolCall":{"functionCalls":[{"id":"call-same","name":"lookup","args":{"q":"x"}}]},"usageMetadata":{"promptTokenCount":9,"responseTokenCount":4,"totalTokenCount":13}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, typ := range []string{"response.created", "response.output_text.delta", "response.output_item.done",
+			"response.function_call_arguments.done", "response.output_item.added", "response.done"} {
+			if !bridgeHas(t, events, typ) {
+				t.Fatalf("%s missing in %v", typ, bridgeTypes(t, events))
+			}
+		}
+		if bridgeCount(t, events, "response.done") != 1 || bridgeCount(t, events, "response.created") != 1 {
+			t.Fatalf("duplicate response events: %v", bridgeTypes(t, events))
+		}
+		if got := bridgeString(bridgeFind(t, events, "response.done"), "response", "status"); got != "completed" {
+			t.Fatalf("status = %q", got)
+		}
+		if in, out := bridgeUsageTokens(t, events); in != 9 || out != 4 {
+			t.Fatalf("usage = %d/%d, want 9/4", in, out)
+		}
+		if b.callNames["call-same"] != "lookup" {
+			t.Fatalf("callNames = %v", b.callNames)
+		}
+	})
+
+	t.Run("same frame toolCall and interrupted", func(t *testing.T) {
+		b := ready(provider.RealtimeUsageCumulative)
+		events, err := b.UpstreamFrame([]byte(`{"serverContent":{"interrupted":true},"toolCall":{"functionCalls":[{"id":"call-int","name":"lookup","args":{}}]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bridgeHas(t, events, "response.function_call_arguments.done") || bridgeCount(t, events, "response.done") != 1 {
+			t.Fatalf("events = %v", bridgeTypes(t, events))
+		}
+		if got := bridgeString(bridgeFind(t, events, "response.done"), "response", "status"); got != "cancelled" {
+			t.Fatalf("status = %q", got)
+		}
+	})
+
 	t.Run("usage modes", func(t *testing.T) {
 		for _, tc := range []struct {
 			name  string
@@ -977,6 +1130,18 @@ func TestRealtimeBridge_CloseCodes(t *testing.T) {
 	events, err := b.UpstreamFrame([]byte(`not json`))
 	if !errors.Is(err, ErrRealtimeBridgeUpstreamFrame) || !bridgeHas(t, events, "error") {
 		t.Fatalf("invalid upstream frame: events=%v err=%v", bridgeTypes(t, events), err)
+	}
+	// GA error 信封必须复用会话层分类：4xx/1007 → invalid_request_error + code=invalid_frame。
+	clientErr := bridgeFind(t, [][]byte{bridgeErrorEvent("invalid_frame", "invalid realtime frame")}, "error")
+	if got := bridgeString(clientErr, "error", "type"); got != "invalid_request_error" {
+		t.Fatalf("invalid_frame type = %q", got)
+	}
+	if got := bridgeString(clientErr, "error", "code"); got != "invalid_frame" {
+		t.Fatalf("invalid_frame code = %q", got)
+	}
+	serverErr := bridgeFind(t, [][]byte{bridgeErrorEvent("server_error", "upstream realtime session failed")}, "error")
+	if got := bridgeString(serverErr, "error", "type"); got != "server_error" {
+		t.Fatalf("server_error type = %q", got)
 	}
 }
 
@@ -1219,7 +1384,7 @@ func TestRealtimeBridge_UpstreamCloseBeforeSetupComplete(t *testing.T) {
 	if len(b.pending) != 0 || b.pendingBytes != 0 || len(b.DrainUpstream()) != 0 {
 		t.Fatal("buffered frames must be dropped on upstream close")
 	}
-	if len(b.SetupTimeoutFrames()) != 0 {
+	if again := b.SetupTimeoutFrames(); len(again.Upstream) != 0 || len(again.Client) != 0 {
 		t.Fatal("no second setup after upstream close")
 	}
 	// 关闭后任何方向的帧都不得再产生输出或阻塞。

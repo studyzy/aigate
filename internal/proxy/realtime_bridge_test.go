@@ -241,14 +241,25 @@ func TestRealtimeBridge_Integration(t *testing.T) {
 	if aad["disabled"] != true {
 		t.Fatalf("automaticActivityDetection = %v", aad)
 	}
-	if created := bridgeWaitEvent(t, client, "session.created"); created["type"] != "session.created" {
-		t.Fatalf("session.created = %v", created)
+	created := bridgeWaitEvent(t, client, "session.created")
+	createdSession, ok := created["session"].(map[string]any)
+	if !ok {
+		t.Fatalf("session.created has no session object: %v", created)
+	}
+	if createdSession["object"] != "realtime.session" || createdSession["id"] == "" ||
+		createdSession["model"] != "ignored-client-model" {
+		t.Fatalf("session.created.session = %v (must not echo upstream model)", createdSession)
+	}
+	if _, flat := created["id"]; flat {
+		t.Fatalf("session.created must not flatten session fields: %v", created)
 	}
 
 	// 2. setupComplete 确认配置，不重复 session.created。
 	push(`{"setupComplete":{}}`)
-	if updated := bridgeWaitEvent(t, client, "session.updated"); updated["type"] != "session.updated" {
-		t.Fatalf("session.updated = %v", updated)
+	updated := bridgeWaitEvent(t, client, "session.updated")
+	updatedSession, ok := updated["session"].(map[string]any)
+	if !ok || updatedSession["object"] != "realtime.session" || updatedSession["id"] != createdSession["id"] {
+		t.Fatalf("session.updated = %v, want GA session object with same id", updated)
 	}
 
 	// 3. 用户输入文本 → conversation.item.added + clientContent。
@@ -263,16 +274,33 @@ func TestRealtimeBridge_Integration(t *testing.T) {
 		t.Fatalf("conversation.item.added = %v", added)
 	}
 
-	// 4. 音频输入往返（PCM16 24kHz base64，不转码）。
+	// 4. 音频输入往返（PCM16 24kHz base64，不转码），手动检测模式下由 activityStart 包住。
 	audio := bridgePCMData("pcm-payload")
 	write(`{"type":"input_audio_buffer.append","audio":"` + audio + `"}`)
+	startMsg := bridgeUpstreamObject(t, hub)
+	if _, ok := startMsg["realtimeInput"].(map[string]any)["activityStart"]; !ok {
+		t.Fatalf("first manual audio frame must be activityStart: %v", startMsg)
+	}
 	audioMsg := bridgeUpstreamObject(t, hub)
 	gotAudio := audioMsg["realtimeInput"].(map[string]any)["audio"].(map[string]any)
 	if gotAudio["mimeType"] != "audio/pcm;rate=24000" || gotAudio["data"] != audio {
 		t.Fatalf("audio upstream = %v", gotAudio)
 	}
 
-	// 5. 上游文本 + 音频输出 → 包装链与 delta。
+	// 4b. 手动 activityStart/activityEnd/response.create 驱动回复（纯文本唯一可执行路径）。
+	write(`{"type":"input_audio_buffer.commit"}`)
+	if _, ok := bridgeUpstreamObject(t, hub)["realtimeInput"].(map[string]any)["activityEnd"]; !ok {
+		t.Fatal("commit must close the manual activity")
+	}
+	write(`{"type":"response.create"}`)
+	if _, ok := bridgeUpstreamObject(t, hub)["realtimeInput"].(map[string]any)["activityStart"]; !ok {
+		t.Fatal("response.create must send activityStart in manual mode")
+	}
+	if _, ok := bridgeUpstreamObject(t, hub)["realtimeInput"].(map[string]any)["activityEnd"]; !ok {
+		t.Fatal("response.create must send activityEnd in manual mode")
+	}
+
+	// 5. 手动信号之后上游文本 + 音频输出 → 包装链与 delta。
 	push(`{"serverContent":{"modelTurn":{"parts":[{"text":"hi there"},{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"` + audio + `"}}]}}}`)
 	bridgeWaitEvent(t, client, "response.created")
 	bridgeWaitEvent(t, client, "conversation.item.added")
@@ -339,8 +367,12 @@ func TestRealtimeBridge_Integration(t *testing.T) {
 
 	// 9. 后续 session.update 一律回 error，且上游不再收到第二个 setup。
 	write(`{"type":"session.update","session":{"voice":"Kore"}}`)
-	if errEvent := bridgeWaitEvent(t, client, "error"); errEvent["error"] == nil {
+	errEvent := bridgeWaitEvent(t, client, "error")
+	if errEvent["error"] == nil {
 		t.Fatalf("error event = %v", errEvent)
+	}
+	if got := errEvent["error"].(map[string]any)["type"]; got != "invalid_request_error" {
+		t.Fatalf("client error type = %v, want invalid_request_error", got)
 	}
 	select {
 	case f := <-hub.received:
@@ -415,5 +447,81 @@ func TestRealtimeBridge_IntegrationSnapshotMode(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("bridge harness did not report session usage")
+	}
+}
+
+// TestRealtimeBridge_IntegrationManualTextReply 验证 §6.6 纯文本唯一可执行路径：
+// 首帧 turn_detection:null → 文本 clientContent → response.create 的手动活动信号 → 上游回复。
+func TestRealtimeBridge_IntegrationManualTextReply(t *testing.T) {
+	hub := newRTHub()
+	fakeUpstream := httptest.NewServer(http.HandlerFunc(hub.serve))
+	defer fakeUpstream.Close()
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer dialCancel()
+	upstreamConn, _, err := websocket.Dial(dialCtx, bridgeWSURL(t, fakeUpstream), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness := newBridgeTestHarness(t, upstreamConn, provider.RealtimeUsageCumulative)
+	client, _, err := websocket.Dial(dialCtx, bridgeWSURL(t, harness.server), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rtCloseClient(client)
+	write := func(frame string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := client.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
+			t.Fatalf("write client frame: %v", err)
+		}
+	}
+
+	write(`{"type":"session.update","session":{"turn_detection":null}}`)
+	if setup := bridgeUpstreamObject(t, hub)["setup"].(map[string]any); setup["model"] != "models/"+bridgeIntegrationModel {
+		t.Fatalf("setup = %v", setup)
+	}
+	created := bridgeWaitEvent(t, client, "session.created")
+	if _, ok := created["session"].(map[string]any); !ok {
+		t.Fatalf("session.created = %v", created)
+	}
+	hub.toClient <- []byte(`{"setupComplete":{}}`)
+	bridgeWaitEvent(t, client, "session.updated")
+
+	write(`{"type":"conversation.item.create","item":{"type":"message","role":"user","content":[{"type":"input_text","text":"纯文本"}]}}`)
+	cc := bridgeUpstreamObject(t, hub)["clientContent"].(map[string]any)
+	if cc["turnComplete"] != true {
+		t.Fatalf("clientContent = %v", cc)
+	}
+	parts := cc["turns"].([]any)[0].(map[string]any)["parts"].([]any)
+	if parts[0].(map[string]any)["text"] != "纯文本" {
+		t.Fatalf("turns = %v", cc["turns"])
+	}
+	bridgeWaitEvent(t, client, "conversation.item.added")
+
+	write(`{"type":"response.create"}`)
+	start := bridgeUpstreamObject(t, hub)["realtimeInput"].(map[string]any)
+	end := bridgeUpstreamObject(t, hub)["realtimeInput"].(map[string]any)
+	if _, ok := start["activityStart"]; !ok {
+		t.Fatalf("activityStart missing: %v", start)
+	}
+	if _, ok := end["activityEnd"]; !ok {
+		t.Fatalf("activityEnd missing: %v", end)
+	}
+
+	// 手动信号之后上游才给出回复；客户端必须收到完整包装链与带 usage 的 done。
+	hub.toClient <- []byte(`{"serverContent":{"modelTurn":{"parts":[{"text":"reply"}]},"generationComplete":true,"turnComplete":true},"usageMetadata":{"promptTokenCount":5,"responseTokenCount":2,"totalTokenCount":7}}`)
+	bridgeWaitEvent(t, client, "response.created")
+	bridgeWaitEvent(t, client, "response.output_item.added")
+	bridgeWaitEvent(t, client, "response.content_part.added")
+	if delta := bridgeWaitEvent(t, client, "response.output_text.delta"); delta["delta"] != "reply" {
+		t.Fatalf("text delta = %v", delta)
+	}
+	bridgeWaitEvent(t, client, "response.content_part.done")
+	bridgeWaitEvent(t, client, "response.output_item.done")
+	done := bridgeWaitEvent(t, client, "response.done")
+	usage := done["response"].(map[string]any)["usage"].(map[string]any)
+	if usage["input_tokens"] != float64(5) || usage["output_tokens"] != float64(2) {
+		t.Fatalf("usage = %v", usage)
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -44,6 +45,13 @@ var (
 	ErrRealtimeBridgeUpstreamAudioFormat = errors.New("realtime bridge: unsupported upstream audio format")
 	ErrRealtimeBridgeGoAway              = errors.New("realtime bridge: upstream go away")
 )
+
+// realtimeBridgeSetupFrames 明确区分超时 setup 的两个方向，避免把 OpenAI 事件误发上游。
+// Upstream 只有唯一一条 Gemini setup；Client 只有紧随其后发给客户端的 session.created。
+type realtimeBridgeSetupFrames struct {
+	Upstream [][]byte
+	Client   [][]byte
+}
 
 // RealtimeBridgeCloseCode 把桥接错误归为 §6.8 的关闭码：客户端非法帧 1007、
 // 桥接缓冲超限 1009、上游异常 1011；未知错误按上游异常保守处理。
@@ -71,7 +79,9 @@ type realtimeBridge struct {
 	setupComplete        bool
 	appliedSessionUpdate bool
 	appliedSession       map[string]any
+	clientModel          string
 	autoDetection        bool
+	activityStarted      bool
 	closed               bool
 	overflowed           bool
 	pending              [][]byte
@@ -127,15 +137,18 @@ func (b *realtimeBridge) Usage() provider.Usage {
 }
 
 // SetupTimeoutFrames 在 realtimeSetupTimeout 到期且无客户端首帧时生成唯一 setup。
-// 返回两帧：index 0 是发往上游的 setup，index 1 是立即发给客户端的 session.created。
-func (b *realtimeBridge) SetupTimeoutFrames() [][]byte {
+// 返回值按方向分组：Upstream 写上游、Client 写客户端，调用方无需依赖帧顺序约定。
+func (b *realtimeBridge) SetupTimeoutFrames() realtimeBridgeSetupFrames {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed || b.setupSent {
-		return nil
+		return realtimeBridgeSetupFrames{}
 	}
 	b.setupSent = true
-	return [][]byte{b.defaultSetup(), b.event("session.created", b.sessionObject())}
+	return realtimeBridgeSetupFrames{
+		Upstream: [][]byte{b.defaultSetup()},
+		Client:   [][]byte{b.sessionEvent("session.created")},
+	}
 }
 
 // ClientFrame 处理一条 OpenAI Realtime 客户端帧：
@@ -158,17 +171,18 @@ func (b *realtimeBridge) ClientFrame(frame []byte) (setup []byte, upstream [][]b
 	if !b.setupSent {
 		if typ == "session.update" {
 			fields := bridgeSessionFields(obj)
+			b.clientModel = bridgeClientModel(obj)
 			b.appliedSessionUpdate = true
 			b.appliedSession = fields
 			b.autoDetection = bridgeAutoDetection(fields)
 			setup, client = b.buildSetup(fields)
 			b.setupSent = true
-			client = append(client, b.event("session.created", b.sessionObject()))
+			client = append(client, b.sessionEvent("session.created"))
 			return setup, nil, client, nil
 		}
 		b.setupSent = true
 		setup = b.defaultSetup()
-		client = append(client, b.event("session.created", b.sessionObject()))
+		client = append(client, b.sessionEvent("session.created"))
 	}
 	if typ == "session.update" {
 		// 后续 session.update 一律回 error，不发送第二个 setup、不改配置。
@@ -237,10 +251,36 @@ func (b *realtimeBridge) UpstreamFrame(frame []byte) ([][]byte, error) {
 		}
 		return nil, nil
 	}
-	if hasToolCall {
-		return b.toolCallEvents(toolCall), nil
+	// 一帧可能同时带 serverContent 与 toolCall：先转换模型输出与转录，
+	// 再补工具调用 item，最后统一在边界结束响应，避免丢失同帧内容或重复 response.done。
+	events, err := b.serverContentEvents(sc)
+	if err != nil {
+		return events, err
 	}
-	return b.serverContentEvents(sc)
+	if hasToolCall {
+		events = append(events, b.toolCallItems(toolCall)...)
+	}
+	interrupted := bridgeBool(sc, "interrupted")
+	turnComplete := bridgeBool(sc, "turnComplete")
+	switch {
+	case interrupted && b.responseOpen:
+		events = append(events, b.finishResponse("cancelled")...)
+	case turnComplete:
+		if b.responseOpen {
+			events = append(events, b.finishResponse("completed")...)
+		} else if b.inputTranscript != "" {
+			events = append(events, b.event("conversation.item.input_audio_transcription.completed", map[string]any{
+				"item_id": b.inputItemID(), "content_index": 0, "transcript": b.inputTranscript,
+			}))
+			b.inputTranscript = ""
+		}
+	case hasToolCall && b.responseOpen:
+		// toolCall 单独到达即构成响应边界。
+		events = append(events, b.responseDone("completed", b.usage.ResponseDelta()))
+		b.lastResponseID = b.responseID
+		b.clearResponse()
+	}
+	return events, nil
 }
 
 // UpstreamClosed 在上游 101 后立刻关闭（从未 setupComplete）时给出脱敏错误事件，
@@ -288,7 +328,7 @@ func (b *realtimeBridge) onSetupComplete() [][]byte {
 	b.setupComplete = true
 	var events [][]byte
 	if b.appliedSessionUpdate {
-		events = append(events, b.event("session.updated", b.sessionObject()))
+		events = append(events, b.sessionEvent("session.updated"))
 	}
 	pending := b.pending
 	b.pending = nil
@@ -595,18 +635,25 @@ func bridgeJSON(v any) []byte {
 	return frame
 }
 
-// bridgeErrorEvent 生成 GA OpenAI error 事件；文案必须英文且不含上游细节。
+// bridgeErrorEvent 复用会话层唯一的 GA error 事件生成逻辑（realtimeErrorFrame），
+// 保证分类与 §6.8 一致；文案必须英文且不含上游细节。
 func bridgeErrorEvent(code, message string) []byte {
-	kind := "invalid_request_error"
-	if code == "server_error" || code == "message_too_large" || code == "invalid_frame" {
-		kind = "server_error"
+	status := http.StatusBadRequest
+	closeCode := websocket.StatusInvalidFramePayloadData
+	switch code {
+	case "server_error":
+		status = http.StatusBadGateway
+		closeCode = websocket.StatusInternalError
+	case "message_too_large":
+		status = http.StatusRequestEntityTooLarge
+		closeCode = websocket.StatusMessageTooBig
 	}
-	return bridgeJSON(map[string]any{
-		"type": "error",
-		"error": map[string]any{
-			"type": kind, "message": message, "code": code,
-		},
-	})
+	frame, err := realtimeErrorFrame(KindRealtime, closeCode, &admissionFailure{Status: status, Message: message})
+	if err != nil {
+		slog.Debug("realtime bridge error event encode failed", "reason", "marshal_error")
+		return nil
+	}
+	return frame
 }
 
 // event 生成带 type 的 OpenAI 事件；fields 里的 type 优先使用传入值。
@@ -619,18 +666,36 @@ func (b *realtimeBridge) event(typ string, fields map[string]any) []byte {
 	return bridgeJSON(out)
 }
 
-func (b *realtimeBridge) sessionObject() map[string]any {
+// sessionEvent 生成 GA 结构的 session.created / session.updated：会话配置包在 session 对象内，
+// 且不把上游 ModelID 回显给客户端。
+func (b *realtimeBridge) sessionEvent(typ string) []byte {
 	if b.sessionID == "" {
 		b.sessionID = b.nextIDValue("sess")
 	}
 	session := map[string]any{
-		"id": b.sessionID, "object": "realtime.session", "model": b.model,
+		"id": b.sessionID, "object": "realtime.session",
 		"modalities": []string{"text", "audio"},
+	}
+	if b.clientModel != "" {
+		session["model"] = b.clientModel
 	}
 	for key, value := range b.appliedSession {
 		session[key] = value
 	}
-	return session
+	return b.event(typ, map[string]any{"session": session})
+}
+
+// bridgeClientModel 只用于 GA session 事件的回显；setup.model 始终用上游 ModelID。
+func bridgeClientModel(obj map[string]any) string {
+	if model, ok := obj["model"].(string); ok && model != "" {
+		return model
+	}
+	if session, ok := obj["session"].(map[string]any); ok {
+		if model, ok := session["model"].(string); ok {
+			return model
+		}
+	}
+	return ""
 }
 
 // nextIDValue 生成会话内唯一标识；各包装事件共享该计数，跨响应不复用。
@@ -655,6 +720,11 @@ func (b *realtimeBridge) clientEvent(obj map[string]any) (upstream, client [][]b
 			return nil, [][]byte{bridgeErrorEvent("invalid_audio_payload", "audio must be valid base64")}
 		}
 		// 只校验并原样转发 PCM16 24 kHz base64，不转码、不缓存音频内容。
+		if !b.autoDetection && !b.activityStarted {
+			// 手动检测模式下用 activityStart 包住音频输入。
+			up(map[string]any{"realtimeInput": map[string]any{"activityStart": map[string]any{}}})
+			b.activityStarted = true
+		}
 		up(map[string]any{"realtimeInput": map[string]any{
 			"audio": map[string]any{"mimeType": "audio/pcm;rate=24000", "data": audio},
 		}})
@@ -663,7 +733,7 @@ func (b *realtimeBridge) clientEvent(obj map[string]any) (upstream, client [][]b
 		if b.autoDetection {
 			up(map[string]any{"realtimeInput": map[string]any{"audioStreamEnd": true}})
 		} else {
-			up(map[string]any{"realtimeInput": map[string]any{"activityEnd": map[string]any{}}})
+			up(b.activityEnd())
 		}
 		b.awaitingResponse = true
 	case "response.create":
@@ -671,7 +741,12 @@ func (b *realtimeBridge) clientEvent(obj map[string]any) (upstream, client [][]b
 			// 已文档化限制：自动检测模式不上送，由 Gemini 自动检测驱动回复。
 			slog.Debug("realtime bridge client event ignored", "type", typ, "reason", "automatic_activity_detection")
 		} else {
-			up(map[string]any{"realtimeInput": map[string]any{"activityEnd": map[string]any{}}})
+			// 纯文本客户端唯一可执行路径：response.create 以 activityStart/activityEnd
+			// 包出一次手动活动，向 Gemini 发手动结束信号驱动回复。
+			if !b.activityStarted {
+				up(map[string]any{"realtimeInput": map[string]any{"activityStart": map[string]any{}}})
+			}
+			up(b.activityEnd())
 		}
 		b.awaitingResponse = true
 	case "input_audio_buffer.clear":
@@ -687,6 +762,12 @@ func (b *realtimeBridge) clientEvent(obj map[string]any) (upstream, client [][]b
 		slog.Debug("realtime bridge client event ignored", "type", typ, "reason", "unmapped_event")
 	}
 	return upstream, client
+}
+
+// activityEnd 生成手动活动结束信号并复位 activityStart 状态。
+func (b *realtimeBridge) activityEnd() map[string]any {
+	b.activityStarted = false
+	return map[string]any{"realtimeInput": map[string]any{"activityEnd": map[string]any{}}}
 }
 
 // conversationItemCreate 转换用户文本与 function_call_output，并补齐 conversation.item.added。
@@ -788,7 +869,8 @@ func (b *realtimeBridge) cancel(obj map[string]any) [][]byte {
 
 // ---- Gemini 上游消息 → OpenAI 事件 ----
 
-// serverContentEvents 处理 serverContent 的 parts、generationComplete、边界与转录。
+// serverContentEvents 处理 serverContent 的 parts、转录与 generationComplete；
+// turnComplete / interrupted 边界由 UpstreamFrame 在补齐 toolCall 之后统一收口。
 func (b *realtimeBridge) serverContentEvents(sc map[string]any) ([][]byte, error) {
 	var events [][]byte
 	if modelTurn, ok := sc["modelTurn"].(map[string]any); ok {
@@ -848,24 +930,12 @@ func (b *realtimeBridge) serverContentEvents(sc map[string]any) ([][]byte, error
 	if bridgeBool(sc, "generationComplete") && b.responseOpen {
 		events = append(events, b.closePart("completed")...)
 	}
-	if bridgeBool(sc, "turnComplete") {
-		if b.responseOpen {
-			events = append(events, b.finishResponse("completed")...)
-		} else if b.inputTranscript != "" {
-			events = append(events, b.event("conversation.item.input_audio_transcription.completed", map[string]any{
-				"item_id": b.inputItemID(), "content_index": 0, "transcript": b.inputTranscript,
-			}))
-			b.inputTranscript = ""
-		}
-	}
-	if bridgeBool(sc, "interrupted") && b.responseOpen {
-		events = append(events, b.finishResponse("cancelled")...)
-	}
 	return events, nil
 }
 
-// toolCallEvents 补齐 function_call 包装事件、arguments.done、call_id 映射与带 usage 的 done。
-func (b *realtimeBridge) toolCallEvents(toolCall map[string]any) [][]byte {
+// toolCallItems 补齐 function_call 包装事件、arguments.done 与 call_id 映射；
+// response.done 由 UpstreamFrame 统一在边界发送一次。
+func (b *realtimeBridge) toolCallItems(toolCall map[string]any) [][]byte {
 	var events [][]byte
 	if b.partOpen {
 		events = append(events, b.closePart("completed")...)
@@ -906,9 +976,6 @@ func (b *realtimeBridge) toolCallEvents(toolCall map[string]any) [][]byte {
 			"call_id": id, "name": name, "arguments": string(encoded),
 		}))
 	}
-	events = append(events, b.responseDone("completed", b.usage.ResponseDelta()))
-	b.lastResponseID = b.responseID
-	b.clearResponse()
 	return events
 }
 
@@ -1085,7 +1152,13 @@ func (b *realtimeBridge) touchCallID(id string) {
 	b.callOrder = append(b.callOrder, id)
 }
 
-// bridgePCM24k 只接受 PCM16 24 kHz 的 mimeType，不重采样、不转码。
+// bridgePCM24k 只接受严格等于 audio/pcm;rate=24000 的 mimeType（允许空白），
+// 不重采样、不转码；rate=240000 或把 rate 藏在其它参数名里都必须按错误关闭。
 func bridgePCM24k(mime string) bool {
-	return strings.HasPrefix(mime, "audio/pcm;") && strings.Contains(mime, "rate=24000")
+	parts := strings.Split(mime, ";")
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) != "audio/pcm" {
+		return false
+	}
+	param := strings.SplitN(strings.TrimSpace(parts[1]), "=", 2)
+	return len(param) == 2 && strings.TrimSpace(param[0]) == "rate" && strings.TrimSpace(param[1]) == "24000"
 }
