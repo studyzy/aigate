@@ -79,6 +79,9 @@ type Setting struct {
 	// AgentIdentifyRules 是 Agent 识别规则 JSON 文本；空串表示尚未初始化（引擎首次启动种子或迁移写入），
 	// "[]" 表示管理员显式清空规则。
 	AgentIdentifyRules string `gorm:"type:text;not null;default:''"`
+	// AgentWorkdirRules 是工作目录规则 JSON 文本；空串表示尚未初始化（引擎首次启动种子写入），
+	// "[]" 表示管理员显式清空规则。
+	AgentWorkdirRules string `gorm:"type:text;not null;default:''"`
 	// AutoServiceModelBackfillV1 是一次性回填标记；内部字段，不进入对外 DTO。
 	AutoServiceModelBackfillV1 bool `gorm:"not null;default:false"`
 	// 邮件通知通道（SMTP）：由系统管理员在管理后台配置。
@@ -257,6 +260,19 @@ func (s *Store) SeedAgentIdentifyRules(ctx context.Context, raw string) (bool, e
 	res := s.db.WithContext(ctx).Model(&Setting{}).Where("id = ? AND agent_identify_rules = ?", 1, "").Updates(map[string]any{"agent_identify_rules": raw})
 	if res.Error != nil {
 		return false, fmt.Errorf("seed agent_identify_rules: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// SeedAgentWorkdirRules 仅在 agent_workdir_rules 为空串（尚未初始化）时写入初始规则；
+// 返回是否真的写入（已有值或管理员显式写入 "[]" 时返回 false）。
+func (s *Store) SeedAgentWorkdirRules(ctx context.Context, raw string) (bool, error) {
+	if _, err := s.GetSettings(ctx); err != nil {
+		return false, err
+	}
+	res := s.db.WithContext(ctx).Model(&Setting{}).Where("id = ? AND agent_workdir_rules = ?", 1, "").Updates(map[string]any{"agent_workdir_rules": raw})
+	if res.Error != nil {
+		return false, fmt.Errorf("seed agent_workdir_rules: %w", res.Error)
 	}
 	return res.RowsAffected > 0, nil
 }

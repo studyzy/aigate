@@ -40,6 +40,7 @@ const (
 	softDeleteSQLPath          = "../../sql/20261218-soft-delete.sql"
 	dailyUsageGroupKeySQLPath  = "../../sql/20261228-daily-usage-group-key.sql"
 	agentIdentificationSQLPath = "../../sql/20261229-agent-identification.sql"
+	agentWorkdirSQLPath        = "../../sql/20261230-agent-workdir.sql"
 )
 
 // historicalAIModelsTable 是 0.2.x 升级窗口里的模型表名；用拼接写出以免本文件命中
@@ -391,6 +392,64 @@ func TestAgentIdentificationMigrationMatchesInitSQL(t *testing.T) {
 		if !strings.Contains(blocks[0], stmt) {
 			t.Errorf("%s 的 settings 加列语句缺少 %q", agentIdentificationSQLPath, stmt)
 		}
+	}
+}
+
+// TestAgentWorkdirMigrationMatchesInitSQL 钉住工作目录增量脚本：session_workdirs 建表列集合、
+// 主键与 init.sql 一致，settings 与 llm_usage_logs 各加一列，且高流量明细表加列不带 AFTER。
+func TestAgentWorkdirMigrationMatchesInitSQL(t *testing.T) {
+	assertMigrationTablesMatchInit(t, agentWorkdirSQLPath, []string{"session_workdirs"})
+
+	primaryKeyLine := func(rawSQL, table string) string {
+		for _, m := range createTableRe.FindAllStringSubmatch(rawSQL, -1) {
+			if m[1] != table {
+				continue
+			}
+			for _, line := range strings.Split(m[2], "\n") {
+				trimmed := strings.TrimSpace(line)
+				if strings.HasPrefix(trimmed, "PRIMARY KEY") {
+					return trimmed
+				}
+			}
+		}
+		return ""
+	}
+
+	initRaw := readMigrationSQL(t, initSQLPath)
+	wantPK := primaryKeyLine(initRaw, "session_workdirs")
+	if wantPK != "PRIMARY KEY (`session_key`)" {
+		t.Fatalf("sql/init.sql 的 session_workdirs 主键 = %q, want %q（比对基准失效）", wantPK, "PRIMARY KEY (`session_key`)")
+	}
+	raw := readMigrationSQL(t, agentWorkdirSQLPath)
+	if gotPK := primaryKeyLine(raw, "session_workdirs"); gotPK != wantPK {
+		t.Errorf("%s 的 session_workdirs 主键 = %q, want 与 init.sql 一致 %q", agentWorkdirSQLPath, gotPK, wantPK)
+	}
+
+	fromInit := migrationCreateTables(t, initRaw)
+	if !fromInit["settings"].cols["agent_workdir_rules"] {
+		t.Fatal("sql/init.sql 的 settings 表缺少 agent_workdir_rules 列（比对基准失效）")
+	}
+	if !fromInit["llm_usage_logs"].cols["work_dir"] {
+		t.Fatal("sql/init.sql 的 llm_usage_logs 表缺少 work_dir 列（比对基准失效）")
+	}
+
+	settingsBlocks := migrationAlterBlocks(raw, "settings")
+	if len(settingsBlocks) != 1 {
+		t.Fatalf("%s 的 settings ALTER 语句块 = %d, want 1", agentWorkdirSQLPath, len(settingsBlocks))
+	}
+	if !strings.Contains(settingsBlocks[0], "ADD COLUMN `agent_workdir_rules` TEXT NOT NULL DEFAULT ('')") {
+		t.Errorf("%s 的 settings 加列语句缺少 %q", agentWorkdirSQLPath, "ADD COLUMN `agent_workdir_rules` TEXT NOT NULL DEFAULT ('')")
+	}
+
+	usageBlocks := migrationAlterBlocks(raw, "llm_usage_logs")
+	if len(usageBlocks) != 1 {
+		t.Fatalf("%s 的 llm_usage_logs ALTER 语句块 = %d, want 1", agentWorkdirSQLPath, len(usageBlocks))
+	}
+	if !strings.Contains(usageBlocks[0], "ADD COLUMN `work_dir` VARCHAR(512) NOT NULL DEFAULT ''") {
+		t.Errorf("%s 的 llm_usage_logs 加列语句缺少 %q", agentWorkdirSQLPath, "ADD COLUMN `work_dir` VARCHAR(512) NOT NULL DEFAULT ''")
+	}
+	if strings.Contains(usageBlocks[0], "AFTER") {
+		t.Errorf("%s 的 llm_usage_logs 加列块仍带 AFTER 位置子句", agentWorkdirSQLPath)
 	}
 }
 

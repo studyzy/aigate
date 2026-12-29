@@ -53,6 +53,9 @@ type LLMUsageLog struct {
 	// Agent 从请求 User-Agent 解析出的客户端 Agent（如 codex / dsh）；无法识别时为空串。
 	// 仅供派生日表按 Agent 聚合，不在旧的明细/导出接口中透出。
 	Agent string `gorm:"size:64;not null;default:''"`
+	// WorkDir 是该会话识别出的工作目录；无会话或未识别时为空串。
+	// 仅供 /my 个人看板按工作目录聚合，不在旧的明细/导出接口中透出。
+	WorkDir string `gorm:"size:512;not null;default:''"`
 	// TurnKey 是轮次分组键（64 位十六进制）；空表示历史行，查询时按单条轮回退。
 	TurnKey string `gorm:"size:64;not null;default:'';index"`
 	// TurnSource 是轮次来源：header / inferred；空表示单条。
