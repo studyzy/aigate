@@ -128,6 +128,8 @@ type settingsResponse struct {
 	AgentUARules []legacyUARule `json:"agent_ua_rules"`
 	// AgentIdentifyRules 完整 Agent 识别规则（含来源与请求头名）；未初始化时以空数组返回，不返回 null。
 	AgentIdentifyRules []agentua.Rule `json:"agent_identify_rules"`
+	// AgentWorkdirRules 工作目录抽取规则（按 Agent 绑定正则）；未初始化时以空数组返回，不返回 null。
+	AgentWorkdirRules []agentua.WorkdirRule `json:"agent_workdir_rules"`
 	// SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。
 	SMTPHost        string `json:"smtp_host"`
 	SMTPPort        int    `json:"smtp_port"`
@@ -179,6 +181,8 @@ type settingsUpdateRequest struct {
 	SMTPFrom      *string         `json:"smtp_from"`
 	SMTPSecurity  *string         `json:"smtp_security"`
 	PublicBaseURL *string         `json:"public_base_url"`
+	// AgentWorkdirRules 工作目录规则 JSON 数组；RawMessage 用于区分「未传」（nil）与显式 null（"null"）。
+	AgentWorkdirRules json.RawMessage `json:"agent_workdir_rules"`
 	// OIDC 单点登录配置；指针用于区分「未传」与零值。
 	OIDCEnabled      *bool   `json:"oidc_enabled"`
 	OIDCIssuerURL    *string `json:"oidc_issuer_url"`
@@ -223,7 +227,7 @@ func handleGetSettings(store *model.Store) http.HandlerFunc {
 }
 
 // handleUpdateSettings 局部更新全局设置；改动平台结算币种后失效数据面的结算币种缓存，
-// 改动 User-Agent 规则后同步刷新规则引擎快照。
+// 改动 User-Agent 或工作目录规则后同步刷新规则引擎快照。
 func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA *agentua.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req settingsUpdateRequest
@@ -407,6 +411,14 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 			}
 			fields["agent_identify_rules"] = agentua.MarshalRules(merged)
 		}
+		if req.AgentWorkdirRules != nil {
+			rules, err := agentua.DecodeWorkdirRules(req.AgentWorkdirRules)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fields["agent_workdir_rules"] = agentua.MarshalWorkdirRules(rules)
+		}
 
 		// SMTP 配置按「当前配置 + 本次字段」构造候选态整体校验，校验失败不落库。
 		// 仅在本次请求涉及 SMTP 字段时才校验：无关字段更新不得读取或解密已保存密码，
@@ -555,7 +567,7 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 		if req.PlatformCurrency != nil {
 			invalidatePlatformCurrency(src)
 		}
-		if (req.AgentIdentifyRules != nil || req.AgentUARules != nil) && agentUA != nil {
+		if (req.AgentIdentifyRules != nil || req.AgentUARules != nil || req.AgentWorkdirRules != nil) && agentUA != nil {
 			if err := agentUA.Reload(r.Context()); err != nil {
 				slog.Error("user-agent rules reload failed after admin write", "error", err)
 				httpx.WriteError(w, http.StatusInternalServerError,
@@ -592,6 +604,17 @@ func toSettingsResponse(st *model.Setting) (settingsResponse, error) {
 	if rules == nil {
 		rules = []agentua.Rule{}
 	}
+	workdirRules := []agentua.WorkdirRule{}
+	if st.AgentWorkdirRules != "" {
+		var err error
+		workdirRules, err = agentua.DecodeWorkdirRules([]byte(st.AgentWorkdirRules))
+		if err != nil {
+			return settingsResponse{}, err
+		}
+	}
+	if workdirRules == nil {
+		workdirRules = []agentua.WorkdirRule{}
+	}
 	return settingsResponse{
 		DefaultTokenQuotaRules:    st.DefaultTokenQuotaRules,
 		GlobalTokenQuotaRules:     st.GlobalTokenQuotaRules,
@@ -604,6 +627,7 @@ func toSettingsResponse(st *model.Setting) (settingsResponse, error) {
 		PlatformCurrency:          st.PlatformCurrency,
 		AgentUARules:              userAgentLegacyRules(rules),
 		AgentIdentifyRules:        rules,
+		AgentWorkdirRules:         workdirRules,
 		SMTPHost:                  st.SMTPHost,
 		SMTPPort:                  st.SMTPPort,
 		SMTPUsername:              st.SMTPUsername,
@@ -860,6 +884,13 @@ func settingsAuditChanges(before, after *model.Setting) []auditChange {
 			Field:  "agent_identify_rules",
 			Before: boundedAuditRulesValue(before.AgentIdentifyRules),
 			After:  boundedAuditRulesValue(after.AgentIdentifyRules),
+		})
+	}
+	if before.AgentWorkdirRules != after.AgentWorkdirRules {
+		changes = append(changes, auditChange{
+			Field:  "agent_workdir_rules",
+			Before: boundedAuditRulesValue(before.AgentWorkdirRules),
+			After:  boundedAuditRulesValue(after.AgentWorkdirRules),
 		})
 	}
 	if before.SMTPHost != after.SMTPHost {
