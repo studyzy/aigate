@@ -29,6 +29,7 @@ import (
 
 	"aigate/internal/agentcontext"
 	"aigate/internal/agentua"
+	"aigate/internal/auth"
 	"aigate/internal/callback"
 	"aigate/internal/event"
 	"aigate/internal/guardrail"
@@ -1345,13 +1346,22 @@ func retryAfterSeconds(d time.Duration) int {
 // 缺失凭据与无效凭据使用不同文案（missing / invalid），与 OpenAI 生态习惯一致；
 // 已过期密钥按「无效凭据」口径拒绝（不暴露过期状态，管理员经事件与字段感知）。
 func (h *Handler) authKey(w http.ResponseWriter, r *http.Request) *model.APIKey {
-	token := extractBearerToken(r)
-	if token == "" {
-		h.writeIngressError(w, r, http.StatusUnauthorized, msgMissingAPIKey)
-		return nil
+	// 进程内身份优先：有内部 APIKey 时跳过 header 提取与查库，仍走同一套启用/过期校验。
+	key, ok := auth.InternalAPIKeyFromContext(r.Context())
+	if !ok {
+		token := extractBearerToken(r)
+		if token == "" {
+			h.writeIngressError(w, r, http.StatusUnauthorized, msgMissingAPIKey)
+			return nil
+		}
+		var err error
+		key, err = h.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
+		if err != nil {
+			h.writeIngressError(w, r, http.StatusUnauthorized, msgInvalidAPIKey)
+			return nil
+		}
 	}
-	key, err := h.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
-	if err != nil || !key.Enabled {
+	if key == nil || !key.Enabled {
 		h.writeIngressError(w, r, http.StatusUnauthorized, msgInvalidAPIKey)
 		return nil
 	}

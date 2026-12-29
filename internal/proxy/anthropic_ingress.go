@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"aigate/internal/agentcontext"
+	"aigate/internal/auth"
 	"aigate/internal/callback"
 	"aigate/internal/event"
 	"aigate/internal/guardrail"
@@ -81,16 +82,25 @@ const (
 // authKeyAnthropic 优先 x-api-key，其次 Authorization: Bearer；失败写出 401 authentication_error。
 // 已过期密钥同样按「无效凭据」口径拒绝（不暴露过期状态）。
 func (h *Handler) authKeyAnthropic(w http.ResponseWriter, r *http.Request) *model.APIKey {
-	token := strings.TrimSpace(r.Header.Get("x-api-key"))
-	if token == "" {
-		token = extractBearerToken(r)
+	// 进程内身份优先：有内部 APIKey 时跳过 header 提取与查库，仍走同一套启用/过期校验。
+	key, ok := auth.InternalAPIKeyFromContext(r.Context())
+	if !ok {
+		token := strings.TrimSpace(r.Header.Get("x-api-key"))
+		if token == "" {
+			token = extractBearerToken(r)
+		}
+		if token == "" {
+			writeAnthropicError(w, http.StatusUnauthorized, kindAuthenticationError, msgMissingAPIKey)
+			return nil
+		}
+		var err error
+		key, err = h.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
+		if err != nil {
+			writeAnthropicError(w, http.StatusUnauthorized, kindAuthenticationError, msgInvalidAPIKey)
+			return nil
+		}
 	}
-	if token == "" {
-		writeAnthropicError(w, http.StatusUnauthorized, kindAuthenticationError, msgMissingAPIKey)
-		return nil
-	}
-	key, err := h.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
-	if err != nil || !key.Enabled {
+	if key == nil || !key.Enabled {
 		writeAnthropicError(w, http.StatusUnauthorized, kindAuthenticationError, msgInvalidAPIKey)
 		return nil
 	}

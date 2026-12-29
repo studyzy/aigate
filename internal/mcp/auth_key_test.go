@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"aigate/internal/auth"
 	"aigate/internal/event"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
@@ -446,4 +447,118 @@ func TestAuthKeyMCPSessionMismatch(t *testing.T) {
 	if !ok {
 		t.Fatalf("未知会话 id 应由传输包装层复核，实得 %s", rec.Body.String())
 	}
+}
+
+// withInternalMCPKey 把进程内密钥身份写入请求 context。
+func withInternalMCPKey(r *http.Request, key *model.APIKey) *http.Request {
+	return r.WithContext(auth.WithInternalIdentity(r.Context(), nil, key))
+}
+
+// reloadMCPKey 从库中重读密钥，供改停用/改过期后交给内部身份使用。
+func reloadMCPKey(t *testing.T, store *model.Store, keyID uint) *model.APIKey {
+	t.Helper()
+	key, err := store.GetAPIKeyByID(context.Background(), keyID)
+	if err != nil {
+		t.Fatalf("GetAPIKeyByID(%d): %v", keyID, err)
+	}
+	return key
+}
+
+// TestAuthKeyMCPInternalKey 覆盖内部 APIKey 在无凭据头时解析出 scope，并保留启用/过期/收窄语义。
+func TestAuthKeyMCPInternalKey(t *testing.T) {
+	g, store, ids := newAuthTestGateway(t)
+	valid := mustCreateAuthKey(t, store, "internal", "sk-internal", nil)
+	mustGrantAuthServers(t, store, valid.ID, ids["alpha"], ids["beta"])
+	disabled := mustCreateAuthKey(t, store, "internal-disabled", "sk-internal-disabled", nil)
+	mustGrantAuthServers(t, store, disabled.ID, ids["alpha"])
+	if _, err := store.UpdateAPIKey(context.Background(), disabled.ID, map[string]any{"enabled": false}); err != nil {
+		t.Fatalf("disable key: %v", err)
+	}
+	disabled = reloadMCPKey(t, store, disabled.ID)
+	expiredAt := time.Now().Add(-time.Hour).UTC()
+	expired := mustCreateAuthKey(t, store, "internal-expired", "sk-internal-expired", &expiredAt)
+	mustGrantAuthServers(t, store, expired.ID, ids["alpha"])
+
+	t.Run("无凭据头按内部密钥解析 scope", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		key, scope, ok := g.authKeyMCP(rec, withInternalMCPKey(authTestRequest(http.MethodPost, "/mcp", "", nil), valid))
+		if !ok || key == nil || key.ID != valid.ID || scope == nil {
+			t.Fatalf("内部密钥应准入: ok=%v key=%+v scope=%+v body=%s", ok, key, scope, rec.Body.String())
+		}
+		if scope.KeyID != valid.ID || scope.UserID != valid.UserID || scope.GroupID != valid.GroupID {
+			t.Errorf("Scope 身份 = %+v, want key=%d user=%d group=%d", scope, valid.ID, valid.UserID, valid.GroupID)
+		}
+		if got := authScopeNames(scope); !slices.Equal(got, []string{"alpha", "beta"}) {
+			t.Errorf("Scope.Servers = %v, want [alpha beta]", got)
+		}
+		if rec.Code != http.StatusOK {
+			t.Errorf("准入不应写出响应，实得 status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("收窄条件照旧生效", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		_, scope, ok := g.authKeyMCP(rec,
+			withInternalMCPKey(authTestRequest(http.MethodPost, "/mcp?servers=beta", "", nil), valid))
+		if !ok || scope == nil {
+			t.Fatalf("准入失败: %s", rec.Body.String())
+		}
+		if got := authScopeNames(scope); !slices.Equal(got, []string{"beta"}) {
+			t.Errorf("Scope.Servers = %v, want [beta]", got)
+		}
+	})
+
+	t.Run("内部密钥优先于无效凭据头", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := authTestRequest(http.MethodPost, "/mcp", "", map[string]string{"x-api-key": "sk-unknown"})
+		key, scope, ok := g.authKeyMCP(rec, withInternalMCPKey(req, valid))
+		if !ok || key == nil || key.ID != valid.ID || scope == nil {
+			t.Fatalf("内部密钥应优先: ok=%v body=%s", ok, rec.Body.String())
+		}
+	})
+
+	t.Run("停用内部密钥仍 401", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		key, scope, ok := g.authKeyMCP(rec, withInternalMCPKey(authTestRequest(http.MethodPost, "/mcp", "", nil), disabled))
+		if ok || key != nil || scope != nil {
+			t.Fatalf("停用内部密钥不应准入: ok=%v key=%+v scope=%+v", ok, key, scope)
+		}
+		assertMCPErrorBody(t, rec, http.StatusUnauthorized)
+		if !strings.Contains(rec.Body.String(), "invalid API key") {
+			t.Errorf("错误文案应为 invalid API key: %s", rec.Body.String())
+		}
+	})
+
+	t.Run("过期内部密钥仍 401 且记录首次观测", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		key, scope, ok := g.authKeyMCP(rec, withInternalMCPKey(authTestRequest(http.MethodPost, "/mcp", "", nil), expired))
+		if ok || key != nil || scope != nil {
+			t.Fatalf("过期内部密钥不应准入: ok=%v key=%+v scope=%+v", ok, key, scope)
+		}
+		assertMCPErrorBody(t, rec, http.StatusUnauthorized)
+		if !strings.Contains(rec.Body.String(), "invalid API key") {
+			t.Errorf("错误文案应为 invalid API key: %s", rec.Body.String())
+		}
+		stored, err := store.GetAPIKeyByID(context.Background(), expired.ID)
+		if err != nil {
+			t.Fatalf("GetAPIKeyByID: %v", err)
+		}
+		if stored.ExpiredAt == nil {
+			t.Error("过期内部密钥应记录 ExpiredAt 首次观测时间")
+		}
+	})
+
+	t.Run("内部身份但密钥为 nil 视为无效", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := authTestRequest(http.MethodPost, "/mcp", "", map[string]string{"x-api-key": "sk-internal"})
+		req = req.WithContext(auth.WithInternalIdentity(req.Context(), nil, nil))
+		key, scope, ok := g.authKeyMCP(rec, req)
+		if ok || key != nil || scope != nil {
+			t.Fatalf("nil 内部密钥不应准入: ok=%v key=%+v scope=%+v", ok, key, scope)
+		}
+		assertMCPErrorBody(t, rec, http.StatusUnauthorized)
+		if !strings.Contains(rec.Body.String(), "invalid API key") {
+			t.Errorf("错误文案应为 invalid API key: %s", rec.Body.String())
+		}
+	})
 }

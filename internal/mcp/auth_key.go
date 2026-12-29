@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"aigate/internal/auth"
 	"aigate/internal/event"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
@@ -51,13 +52,22 @@ func (g *Gateway) authKeyMCP(w http.ResponseWriter, r *http.Request) (*model.API
 		w.Header().Set(requestlog.RequestIDHeader, requestID)
 	}
 
-	token := extractMCPToken(r)
-	if token == "" {
-		httpx.WriteError(w, http.StatusUnauthorized, msgMissingMCPAPIKey)
-		return nil, nil, false
+	// 进程内身份优先：有内部 APIKey 时跳过凭据头提取与查库，仍走同一套启用/过期/范围校验。
+	key, ok := auth.InternalAPIKeyFromContext(r.Context())
+	if !ok {
+		token := extractMCPToken(r)
+		if token == "" {
+			httpx.WriteError(w, http.StatusUnauthorized, msgMissingMCPAPIKey)
+			return nil, nil, false
+		}
+		var err error
+		key, err = g.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
+		if err != nil {
+			httpx.WriteError(w, http.StatusUnauthorized, msgInvalidMCPAPIKey)
+			return nil, nil, false
+		}
 	}
-	key, err := g.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
-	if err != nil || !key.Enabled {
+	if key == nil || !key.Enabled {
 		httpx.WriteError(w, http.StatusUnauthorized, msgInvalidMCPAPIKey)
 		return nil, nil, false
 	}

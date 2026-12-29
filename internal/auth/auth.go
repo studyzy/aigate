@@ -40,6 +40,42 @@ import (
 // userContextKey 是 context 中当前登录用户的私有键类型（仅本包可构造）。
 type userContextKey struct{}
 
+// internalIdentity 是进程内身份通道承载的调用方身份（用户与/或 APIKey）。
+// 该通道只供进程内 Go 代码使用：HTTP 请求的头/体/Cookie 无法写入 context 值。
+type internalIdentity struct {
+	user *model.User
+	key  *model.APIKey
+}
+
+// internalIdentityContextKey 是进程内身份在 context 中的私有键类型（仅本包可构造）。
+type internalIdentityContextKey struct{}
+
+// WithInternalIdentity 把进程内身份（用户与 APIKey，均可为 nil）写入 context。
+// 仅供进程内调用复用既有鉴权入口，不新增 HTTP 可传入的输入。
+func WithInternalIdentity(ctx context.Context, user *model.User, key *model.APIKey) context.Context {
+	return context.WithValue(ctx, internalIdentityContextKey{}, internalIdentity{user: user, key: key})
+}
+
+// InternalUserFromContext 取出进程内身份中的用户；未设置内部身份时 ok 为 false。
+// 用户可能为 nil（只设置了 APIKey），调用方需自行判空。
+func InternalUserFromContext(ctx context.Context) (*model.User, bool) {
+	id, ok := ctx.Value(internalIdentityContextKey{}).(internalIdentity)
+	if !ok {
+		return nil, false
+	}
+	return id.user, true
+}
+
+// InternalAPIKeyFromContext 取出进程内身份中的 APIKey；未设置内部身份时 ok 为 false。
+// 密钥可能为 nil（只设置了用户），调用方需按无效密钥处理。
+func InternalAPIKeyFromContext(ctx context.Context) (*model.APIKey, bool) {
+	id, ok := ctx.Value(internalIdentityContextKey{}).(internalIdentity)
+	if !ok {
+		return nil, false
+	}
+	return id.key, true
+}
+
 const bearerScheme = "Bearer "
 
 // errUnauthenticated 表示凭据缺失/非法/用户不存在（→ 401）；
@@ -126,6 +162,14 @@ func requiresCSRF(method string) bool {
 // authenticate 按优先级鉴权：存在 Authorization 头时只走 Bearer，否则读取会话 Cookie。
 // 凭据缺失/非法/用户不存在/会话过期 → errUnauthenticated；查询故障 → 原样返回（调用方按 503 处理）。
 func authenticate(store *model.Store, r *http.Request) (*authenticateResult, error) {
+	// 进程内身份优先于任何 HTTP 凭据：设置了身份通道就不再回落 header/Cookie。
+	// 内部身份没有会话，因此后续 requireRole 不会触发 CSRF 校验。
+	if u, ok := InternalUserFromContext(r.Context()); ok {
+		if u == nil {
+			return nil, errUnauthenticated
+		}
+		return &authenticateResult{user: u}, nil
+	}
 	if r.Header.Get("Authorization") != "" {
 		token, ok := BearerToken(r)
 		if !ok {

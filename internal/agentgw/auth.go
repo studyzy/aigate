@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"aigate/internal/auth"
 	"aigate/internal/event"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
@@ -47,13 +48,22 @@ func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request, name string,
 		w.Header().Set(requestlog.RequestIDHeader, requestlog.NewRequestID())
 	}
 
-	token := extractToken(r)
-	if token == "" {
-		writeAuthError(w, http.StatusUnauthorized, msgMissingAPIKey, rpc)
-		return nil, nil, false
+	// 进程内身份优先：有内部 APIKey 时跳过凭据头提取与查库，仍走同一套启用/过期/Agent 授权校验。
+	key, ok := auth.InternalAPIKeyFromContext(r.Context())
+	if !ok {
+		token := extractToken(r)
+		if token == "" {
+			writeAuthError(w, http.StatusUnauthorized, msgMissingAPIKey, rpc)
+			return nil, nil, false
+		}
+		var err error
+		key, err = g.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
+		if err != nil {
+			writeAuthError(w, http.StatusUnauthorized, msgInvalidAPIKey, rpc)
+			return nil, nil, false
+		}
 	}
-	key, err := g.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
-	if err != nil || !key.Enabled {
+	if key == nil || !key.Enabled {
 		writeAuthError(w, http.StatusUnauthorized, msgInvalidAPIKey, rpc)
 		return nil, nil, false
 	}
