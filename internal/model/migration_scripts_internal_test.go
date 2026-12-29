@@ -33,12 +33,13 @@ import (
 )
 
 const (
-	costBillingSQLPath        = "../../sql/20261123-cost-billing.sql"
-	autoRoutingSQLPath        = "../../sql/20261124-auto-routing.sql"
-	capabilitiesSQLPath       = "../../sql/20261124-model-capabilities.sql"
-	guardrailsSQLPath         = "../../sql/20261214-guardrails.sql"
-	softDeleteSQLPath         = "../../sql/20261218-soft-delete.sql"
-	dailyUsageGroupKeySQLPath = "../../sql/20261228-daily-usage-group-key.sql"
+	costBillingSQLPath         = "../../sql/20261123-cost-billing.sql"
+	autoRoutingSQLPath         = "../../sql/20261124-auto-routing.sql"
+	capabilitiesSQLPath        = "../../sql/20261124-model-capabilities.sql"
+	guardrailsSQLPath          = "../../sql/20261214-guardrails.sql"
+	softDeleteSQLPath          = "../../sql/20261218-soft-delete.sql"
+	dailyUsageGroupKeySQLPath  = "../../sql/20261228-daily-usage-group-key.sql"
+	agentIdentificationSQLPath = "../../sql/20261229-agent-identification.sql"
 )
 
 // historicalAIModelsTable 是 0.2.x 升级窗口里的模型表名；用拼接写出以免本文件命中
@@ -342,5 +343,53 @@ func TestDailyUsageGroupKeyMigration(t *testing.T) {
 	}
 	if !sameCols(got, want) {
 		t.Errorf("%s 的 uk_daily_usage = %v, want 与 init.sql 一致 %v", dailyUsageGroupKeySQLPath, got, want)
+	}
+}
+
+// TestAgentIdentificationMigrationMatchesInitSQL 钉住 Agent 识别重构的增量脚本：
+// agent_profiles 建表列集合、唯一键与主键与 init.sql 一致，且为 settings 加上 agent_identify_rules 列。
+func TestAgentIdentificationMigrationMatchesInitSQL(t *testing.T) {
+	assertMigrationTablesMatchInit(t, agentIdentificationSQLPath, []string{"agent_profiles"})
+
+	primaryKeyLine := func(rawSQL, table string) string {
+		for _, m := range createTableRe.FindAllStringSubmatch(rawSQL, -1) {
+			if m[1] != table {
+				continue
+			}
+			for _, line := range strings.Split(m[2], "\n") {
+				trimmed := strings.TrimSpace(line)
+				if strings.HasPrefix(trimmed, "PRIMARY KEY") {
+					return trimmed
+				}
+			}
+		}
+		return ""
+	}
+
+	initRaw := readMigrationSQL(t, initSQLPath)
+	wantPK := primaryKeyLine(initRaw, "agent_profiles")
+	if wantPK != "PRIMARY KEY (`name`)" {
+		t.Fatalf("sql/init.sql 的 agent_profiles 主键 = %q, want %q（比对基准失效）", wantPK, "PRIMARY KEY (`name`)")
+	}
+	raw := readMigrationSQL(t, agentIdentificationSQLPath)
+	if gotPK := primaryKeyLine(raw, "agent_profiles"); gotPK != wantPK {
+		t.Errorf("%s 的 agent_profiles 主键 = %q, want 与 init.sql 一致 %q", agentIdentificationSQLPath, gotPK, wantPK)
+	}
+
+	fromInit := migrationCreateTables(t, initRaw)
+	if !fromInit["settings"].cols["agent_identify_rules"] {
+		t.Fatal("sql/init.sql 的 settings 表缺少 agent_identify_rules 列（比对基准失效）")
+	}
+	blocks := migrationAlterBlocks(raw, "settings")
+	if len(blocks) != 1 {
+		t.Fatalf("%s 的 settings ALTER 语句块 = %d, want 1", agentIdentificationSQLPath, len(blocks))
+	}
+	for _, stmt := range []string{
+		"ADD COLUMN `agent_identify_rules` TEXT NOT NULL DEFAULT ('')",
+		"AFTER `agent_ua_rules`",
+	} {
+		if !strings.Contains(blocks[0], stmt) {
+			t.Errorf("%s 的 settings 加列语句缺少 %q", agentIdentificationSQLPath, stmt)
+		}
 	}
 }

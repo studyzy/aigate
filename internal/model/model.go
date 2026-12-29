@@ -146,6 +146,7 @@ var autoMigrateModels = []any{
 	&QuotaSoftAlert{},
 	&QuotaRequest{},
 	&AgentUASample{},
+	&AgentProfile{},
 	&QuotaBucket{},
 	&QuotaReservation{},
 	&QuotaReservationItem{},

@@ -501,6 +501,8 @@ CREATE TABLE IF NOT EXISTS `settings` (
     `platform_currency`              VARCHAR(3)      NOT NULL DEFAULT 'CNY',
     -- agent_ua_rules: ordered User-Agent normalization rules JSON ('' = not yet initialized; engine seeds defaults on first start)
     `agent_ua_rules`                 TEXT            NOT NULL DEFAULT (''),
+    -- agent_identify_rules: ordered agent identification rules JSON ('' = not yet initialized; engine seeds/migrates on first start)
+    `agent_identify_rules`           TEXT            NOT NULL DEFAULT (''),
     `auto_service_model_backfill_v1` TINYINT(1)      NOT NULL DEFAULT 0,
     -- SMTP email channel for notifications; smtp_password is write-only and encrypted (default enc:v2:<key-id>:...; legacy enc:v1: readable)
     `smtp_host`                      VARCHAR(255)    NOT NULL DEFAULT '',
@@ -1058,6 +1060,15 @@ CREATE TABLE IF NOT EXISTS `agent_ua_samples` (
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_agent_ua_samples_user_agent` (`user_agent`),
     KEY `idx_agent_ua_samples_last_seen_at` (`last_seen_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Agent icon profiles: one row per canonical agent name (lowercase token), replaced wholesale.
+-- Model: internal/model/agent_profile.go.
+CREATE TABLE IF NOT EXISTS `agent_profiles` (
+    `name`       VARCHAR(64) NOT NULL,
+    `icon`       TEXT        NOT NULL,
+    `updated_at` DATETIME(3) NOT NULL,
+    PRIMARY KEY (`name`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- Per-scope cost spike alert threshold overrides (group / project); NULL component = inherit the global setting.
