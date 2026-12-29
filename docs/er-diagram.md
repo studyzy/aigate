@@ -297,6 +297,8 @@ erDiagram
         varchar turn_source "轮次来源(header/inferred)"
         varchar turn_id "请求头X-Conversation-Request-ID原始标识"
         varchar request_id "请求日志行ID"
+        varchar session_key "会话分组键(64位十六进制)"
+        varchar session_id "原始会话标识"
         bigint prompt_tokens "输入Token数"
         bigint completion_tokens "输出Token数"
         bigint total_tokens "总Token数"

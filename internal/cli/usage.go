@@ -19,12 +19,13 @@ import (
 	"aigate/internal/client"
 )
 
-// usageCommands 返回 usage 资源的 9 条子命令。其中七条带 query flag 的命令，其 flag 集合逐字取自
+// usageCommands 返回 usage 资源的 10 条子命令。其中八条带 query flag 的命令，其 flag 集合逐字取自
 // docs/openapi.yaml（见 query-flags.md）：--group-by 在 summary 与 dashboard，--page/
-// --page-size 在 logs 与 turns，--format 只在 export，--endpoint/--sort/--order/--limit/
-// --offset 只在 dashboard，--start/--end 在 summary、logs、turns、export、dashboard、
-// group-tree 与 reconciliation，--include-descendants 只在 summary（需配合 --group-id
-// 查询含子组口径）；budgets 不接受 query flag，outbox-retry 以可选 --data 作为 JSON 请求体
+// --page-size 在 logs、turns 与 sessions，--session-key 只在 turns，--format 只在 export，
+// --endpoint/--sort/--order/--limit/--offset 只在 dashboard，--start/--end 在 summary、logs、
+// turns、sessions、export、dashboard、group-tree 与 reconciliation，--include-descendants 只在
+// summary（需配合 --group-id 查询含子组口径）；budgets 不接受 query flag，outbox-retry 以
+// 可选 --data 作为 JSON 请求体
 // （无 --data 时发空 body，等价于重驱动全部死信）；路径取自管理面契约，均经 execRequest
 // 统一解析 flag、编排退出码与输出（解析失败退出 2 不发出请求）。
 func usageCommands() map[string]Command {
@@ -56,6 +57,16 @@ func usageCommands() map[string]Command {
 					Plane:  client.PlaneAdmin,
 					Method: http.MethodGet,
 					Path:   "/admin/usage/turns",
+				}, "start", "end", "user-id", "group-id", "api-key-id", "provider-model-id", "service-model-id", "session-key", "page", "page-size")
+			},
+		},
+		"sessions": {
+			Usage: "usage sessions",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneAdmin,
+					Method: http.MethodGet,
+					Path:   "/admin/usage/sessions",
 				}, "start", "end", "user-id", "group-id", "api-key-id", "provider-model-id", "service-model-id", "page", "page-size")
 			},
 		},

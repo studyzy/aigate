@@ -131,13 +131,13 @@ and re-reads per-key `allowed_tools`. Message-return POSTs to `/mcp/sse` do **no
 
 ## Built-in server (builtin)
 
-The gateway's own OpenAPI (`docs/openapi.yaml`: 140 paths / 201 operations) is exposed over MCP as
+The gateway's own OpenAPI (`docs/openapi.yaml`: 141 paths / 202 operations) is exposed over MCP as
 the built-in server `aigate` with `source=builtin`. It is still one `mcp_servers` row, but its shape
 is fixed and maintained by the server:
 
 - **Identity and shape:** `name=aigate`, `prefix=aigate`, `source=builtin`, `transport=openapi`,
   `spec_path=builtin:aigate-openapi`, empty `base_url`, `auth_mode=none`, `credential_id=0`,
-  `custom_headers={}`, `tool_allowlist=[]`, `tool_denylist=[]` (all 201 operations enabled by
+  `custom_headers={}`, `tool_allowlist=[]`, `tool_denylist=[]` (all 202 operations enabled by
   default), `timeout_seconds=60`, `enabled=true`. `source` is read-only and the admin API cannot
   create built-in rows.
 - **Startup ensure:** registered idempotently on every start (created when missing; an existing
@@ -168,7 +168,7 @@ is fixed and maintained by the server:
   refused on call. **Grant with care:** a granted key acts as its owner for every operation the
   built-in server exposes (including admin operations when the owner is an administrator and token
   rotation), so scope grants and the method allowlist carefully.
-- **Default-on and `:disabled`:** empty `tool_allowlist` and `tool_denylist` enable all 201
+- **Default-on and `:disabled`:** empty `tool_allowlist` and `tool_denylist` enable all 202
   operations; allowlist entries keep the existing `<group>` / `<group>:<operation>` semantics.
   `:disabled` is a reserved allowlist entry (group names and operation ids contain no colon), so
   `tool_allowlist=[":disabled"]` matches no group/operation and therefore keeps every operation
@@ -184,7 +184,7 @@ is fixed and maintained by the server:
   rebinds/revokes key grants,
   so even when the startup snapshot failed to load, changing the allowlist or enabled state never
   revokes grants.
-- **SSE-only and cookie-login operations:** by design all 201 operations are enabled by default,
+- **SSE-only and cookie-login operations:** by design all 202 operations are enabled by default,
   without excluding SSE-only endpoints (`GET /mcp`, `GET /mcp/sse`, `GET /mcp/{name}`,
   `GET /admin/assistant/sessions/{id}/stream`) or cookie-login operations (`POST /api/auth/login`,
   `POST /api/auth/logout`); these operations have no useful effect through MCP and can be disabled
