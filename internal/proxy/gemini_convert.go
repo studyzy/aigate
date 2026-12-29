@@ -77,6 +77,7 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 		origSeq++
 	}
 
+	var pendingThoughts []string
 	for _, item := range contents {
 		cm, ok := item.(map[string]any)
 		if !ok {
@@ -162,7 +163,21 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 			}
 		}
 		textContent := strings.Join(texts, "")
-		reasoning := strings.Join(thoughts, "\n")
+
+		// model 纯 thought content 暂存到 pendingThoughts，待下一条 assistant 消息并入 reasoning_content。
+		if role == "assistant" && len(thoughts) > 0 && len(texts) == 0 && len(mediaParts) == 0 && len(fcCalls) == 0 && len(frItems) == 0 {
+			pendingThoughts = append(pendingThoughts, thoughts...)
+			continue
+		}
+		mergedReasoning := func() string {
+			if len(pendingThoughts) == 0 && len(thoughts) == 0 {
+				return ""
+			}
+			all := make([]string, 0, len(pendingThoughts)+len(thoughts))
+			all = append(all, pendingThoughts...)
+			all = append(all, thoughts...)
+			return strings.Join(all, "\n")
+		}
 
 		// tool 片段在前；其余片段在后，避免同一 content 内把文本放到 tool 消息之前。
 		for _, fr := range frItems {
@@ -174,9 +189,10 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 				"content":    textContent,
 				"tool_calls": fcCalls,
 			}
-			if reasoning != "" {
+			if reasoning := mergedReasoning(); reasoning != "" {
 				m["reasoning_content"] = reasoning
 			}
+			pendingThoughts = nil
 			appendFrag(m, "", false)
 			if len(mediaParts) > 0 {
 				// 文本已并入上面的 assistant，媒体单独成消息且不重复文本。
@@ -193,8 +209,11 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 				msgRole = "user"
 			}
 			m := map[string]any{"role": msgRole, "content": gemBridgePartsContent(textContent, mediaParts)}
-			if msgRole == "assistant" && reasoning != "" {
-				m["reasoning_content"] = reasoning
+			if msgRole == "assistant" {
+				if reasoning := mergedReasoning(); reasoning != "" {
+					m["reasoning_content"] = reasoning
+				}
+				pendingThoughts = nil
 			}
 			appendFrag(m, "", false)
 		} else {
@@ -202,7 +221,16 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 		}
 	}
 
-	gemBridgeFillToolCallIDs(frags)
+	// 直到遍历结束都没有后续 assistant 消费暂存 thought 时，单独输出一条带 reasoning_content 的 assistant 消息。
+	if len(pendingThoughts) > 0 {
+		appendFrag(map[string]any{
+			"role":              "assistant",
+			"content":           "",
+			"reasoning_content": strings.Join(pendingThoughts, "\n"),
+		}, "", false)
+	}
+
+	gemBridgeResolveToolFrags(frags)
 	placed := gemBridgePlaceToolFrags(frags)
 
 	msgs := make([]map[string]any, 0, len(placed)+1)
@@ -320,28 +348,50 @@ func gemBridgeImageURLPart(url string) map[string]any {
 	}
 }
 
-// gemBridgeFillToolCallIDs 为缺失 id 的 functionResponse 就近匹配未消费的 tool_call.id。
-func gemBridgeFillToolCallIDs(frags []bridgeFrag) {
-	claimed := map[string]bool{}
-	// 先占位显式 id，防止前置空 id 响应抢走后续显式引用的 call id。
+// gemBridgeResolveToolFrags 解析每个 functionResponse 对应的 tool_call.id：
+//   - 显式 id 非空：归属到包含该 id 的前序 assistant；若不在任何前序 tool_calls 中（或已被前序响应占用），按孤儿处理；
+//   - id 为空：从最近的前序带 tool_calls 的 assistant 起按同名未消费项继续向更早 assistant 查找，命中则填入真实 id 并标记已消费；
+//   - 真孤儿不生成 role:"tool" 消息，改写为普通 user 文本片段保留信息，避免 OpenAI 报 400。
+func gemBridgeResolveToolFrags(frags []bridgeFrag) {
+	// 先占位显式 id，防止空 id 响应抢走后续显式响应要引用的 call id。
+	reserved := map[string]bool{}
 	for _, f := range frags {
 		if !f.isTool {
 			continue
 		}
 		if id, _ := f.msg["tool_call_id"].(string); id != "" {
-			claimed[id] = true
+			reserved[id] = true
 		}
 	}
+
+	toUserText := func(f *bridgeFrag) {
+		content, _ := f.msg["content"].(string)
+		f.msg = map[string]any{
+			"role":    "user",
+			"content": fmt.Sprintf("[tool response from %s]: %s", f.toolName, content),
+		}
+		f.isTool = false
+		f.toolName = ""
+	}
+
+	consumed := map[string]bool{}
 	for i := range frags {
 		f := &frags[i]
 		if !f.isTool {
 			continue
 		}
 		if id, _ := f.msg["tool_call_id"].(string); id != "" {
+			if consumed[id] || !gemBridgePrecedingAssistantsHaveCall(frags, i, id) {
+				slog.Debug("gemini bridge: converting orphan functionResponse to user text", "tool_call_id", id, "tool_name", f.toolName)
+				toUserText(f)
+				continue
+			}
+			consumed[id] = true
 			continue
 		}
+
 		found := ""
-		for j := i - 1; j >= 0; j-- {
+		for j := i - 1; j >= 0 && found == ""; j-- {
 			if frags[j].isTool {
 				continue
 			}
@@ -349,40 +399,45 @@ func gemBridgeFillToolCallIDs(frags []bridgeFrag) {
 			if len(calls) == 0 {
 				continue
 			}
-			firstFree := ""
 			for _, c := range calls {
-				id, _ := c["id"].(string)
-				if id == "" || claimed[id] {
+				cid, _ := c["id"].(string)
+				if cid == "" || consumed[cid] || reserved[cid] {
 					continue
 				}
 				fn, _ := c["function"].(map[string]any)
 				name, _ := fn["name"].(string)
-				if f.toolName != "" && name == f.toolName {
-					found = id
+				if name == f.toolName {
+					found = cid
 					break
 				}
-				if firstFree == "" {
-					firstFree = id
-				}
 			}
-			if found == "" {
-				found = firstFree
-			}
-			break // 仅匹配最近前一条带 tool_calls 的 assistant
 		}
 		if found == "" {
-			found = f.toolName
-			if found == "" {
-				found = "tool_call_unknown"
-			}
-			slog.Debug("gemini bridge: using fallback tool_call_id for functionResponse", "tool_call_id", found, "tool_name", f.toolName)
+			slog.Debug("gemini bridge: converting unmatched functionResponse to user text", "tool_name", f.toolName)
+			toUserText(f)
+			continue
 		}
 		f.msg["tool_call_id"] = found
-		claimed[found] = true
+		consumed[found] = true
 	}
 }
 
-// gemBridgePlaceToolFrags 把 tool 片段稳定归位到所属 assistant(tool_calls) 正后方。
+// gemBridgePrecedingAssistantsHaveCall 判断下标 i 之前是否有 assistant 的 tool_calls 包含指定 id。
+func gemBridgePrecedingAssistantsHaveCall(frags []bridgeFrag, i int, id string) bool {
+	for j := i - 1; j >= 0; j-- {
+		if frags[j].isTool {
+			continue
+		}
+		for _, c := range gemBridgeToolCallsOf(frags[j].msg) {
+			if cid, _ := c["id"].(string); cid == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// gemBridgePlaceToolFrags 把 tool 片段稳定归位到包含其 tool_call_id 的 assistant 正后方已有 tool 块末尾。
 func gemBridgePlaceToolFrags(frags []bridgeFrag) []bridgeFrag {
 	ownersOfCall := map[string][]int{}
 	for _, f := range frags {
@@ -397,14 +452,6 @@ func gemBridgePlaceToolFrags(frags []bridgeFrag) []bridgeFrag {
 	}
 	placed := make([]bridgeFrag, 0, len(frags))
 
-	lastToolAssistantInPlaced := func() (int, bool) {
-		for k := len(placed) - 1; k >= 0; k-- {
-			if !placed[k].isTool && len(gemBridgeToolCallsOf(placed[k].msg)) > 0 {
-				return placed[k].origSeq, true
-			}
-		}
-		return 0, false
-	}
 	ownerFor := func(f bridgeFrag) (int, bool) {
 		id, _ := f.msg["tool_call_id"].(string)
 		best := -1
@@ -413,10 +460,7 @@ func gemBridgePlaceToolFrags(frags []bridgeFrag) []bridgeFrag {
 				best = o
 			}
 		}
-		if best >= 0 {
-			return best, true
-		}
-		return lastToolAssistantInPlaced()
+		return best, best >= 0
 	}
 
 	for i := 0; i < len(frags); {
@@ -429,7 +473,7 @@ func gemBridgePlaceToolFrags(frags []bridgeFrag) []bridgeFrag {
 		for j < len(frags) && frags[j].isTool {
 			j++
 		}
-		// 相邻 tool 片段按归属 assistant 切分子组，各自紧跟其所属 assistant。
+		// 相邻 tool 片段按归属 assistant 切分子组，各自紧跟包含该 id 的所属 assistant。
 		for k := i; k < j; {
 			ownerOrig, ok := ownerFor(frags[k])
 			e := k + 1
@@ -441,24 +485,24 @@ func gemBridgePlaceToolFrags(frags []bridgeFrag) []bridgeFrag {
 				e++
 			}
 			group := frags[k:e]
-			if !ok {
-				for _, g := range group {
-					slog.Warn("gemini bridge: tool message has no owning assistant, appending at end", "tool_call_id", g.msg["tool_call_id"])
-				}
-				placed = append(placed, group...)
-				k = e
-				continue
-			}
 			ai := -1
-			for idx := len(placed) - 1; idx >= 0; idx-- {
-				if !placed[idx].isTool && placed[idx].origSeq == ownerOrig {
-					ai = idx
-					break
+			if ok {
+				for idx := len(placed) - 1; idx >= 0; idx-- {
+					if !placed[idx].isTool && placed[idx].origSeq == ownerOrig {
+						ai = idx
+						break
+					}
 				}
 			}
 			if ai < 0 {
-				slog.Warn("gemini bridge: owning assistant not yet placed for tool message, appending at end", "tool_call_id", group[0].msg["tool_call_id"])
-				placed = append(placed, group...)
+				// 前置解析已保证 tool 片段必有前序归属 assistant；兜底转 user 文本避免产生非法 tool 块。
+				for _, g := range group {
+					content, _ := g.msg["content"].(string)
+					placed = append(placed, bridgeFrag{
+						msg:     map[string]any{"role": "user", "content": fmt.Sprintf("[tool response from %s]: %s", g.toolName, content)},
+						origSeq: g.origSeq,
+					})
+				}
 				k = e
 				continue
 			}
