@@ -450,8 +450,8 @@ func TestCatalogDescriptionsCoverOperationsAndParams(t *testing.T) {
 			}
 		}
 	}
-	if totalBytes > 32<<10 {
-		t.Fatalf("全部工具描述共 %d 字节，超过 32 KiB 预算", totalBytes)
+	if totalBytes > 36<<10 {
+		t.Fatalf("全部工具描述共 %d 字节，超过 36 KiB 预算", totalBytes)
 	}
 	if pathParamTotal == 0 {
 		t.Fatalf("未在目录路径中发现任何 {params} 占位符")
@@ -478,7 +478,7 @@ func TestCatalogDescriptionsCoverOperationsAndParams(t *testing.T) {
 		t.Fatalf("POST /admin/users 描述缺少 $ref 展开的 password 字段: %s", line)
 	}
 	t.Logf("描述总字节=%d（预算 %d），路径参数占位符=%d，body 操作=%d",
-		totalBytes, 32<<10, pathParamTotal, bodyOps)
+		totalBytes, 36<<10, pathParamTotal, bodyOps)
 }
 
 // findGroupDesc 返回指定分组的描述文本（不存在时测试失败）。
@@ -635,7 +635,7 @@ func TestCatalogDescriptionBudgetFailClosed(t *testing.T) {
 	total := &openapispec.OpenAPISpec{Hash: "h", Operations: ops}
 	cat, err = assistant.BuildCatalog(total)
 	if err == nil {
-		t.Fatalf("整包描述超过 32 KiB 应返回错误而不是截断")
+		t.Fatalf("整包描述超过 36 KiB 应返回错误而不是截断")
 	}
 	if cat != nil {
 		t.Fatalf("整包超预算时不应返回部分目录")

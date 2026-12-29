@@ -31,7 +31,7 @@ import (
 const (
 	maxToolsPerGroup          = 12
 	maxGroupDescriptionBytes  = 8 << 10  // 单组工具描述上限
-	maxTotalDescriptionBytes  = 32 << 10 // 整包工具描述上限
+	maxTotalDescriptionBytes  = 36 << 10 // 整包工具描述上限
 	toolNamePrefix            = "aigate_"
 	maxToolNameLen            = 64
 	adminRootGroup            = "admin_root"

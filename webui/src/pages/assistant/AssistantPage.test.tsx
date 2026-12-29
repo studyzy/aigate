@@ -137,6 +137,7 @@ let failMessagesWith: Error | null;
 let decisionGate: Promise<void> | null;
 let cancelGate: Promise<void> | null;
 let messagesGate: Promise<void> | null;
+let persistUserMessageOnPost: boolean;
 let nextSessionId: number;
 let nextRunId: number;
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -150,6 +151,7 @@ function resetData() {
   decisionGate = null;
   cancelGate = null;
   messagesGate = null;
+  persistUserMessageOnPost = false;
   nextSessionId = 2;
   nextRunId = 1;
 }
@@ -217,8 +219,14 @@ beforeEach(() => {
       const id = path.split("/")[4];
       const runId = `run-${nextRunId++}`;
       if (details[id]) {
+        const content = typeof body?.content === "string" ? body.content : "";
+        const messages =
+          persistUserMessageOnPost && content
+            ? [...details[id].messages, { role: "user", content }]
+            : details[id].messages;
         details[id] = {
           ...details[id],
+          messages,
           active_run: {
             id: runId,
             session_id: id,
@@ -320,11 +328,11 @@ afterAll(() => {
   process.env.NODE_ENV = ORIGINAL_NODE_ENV;
 });
 
-function renderPage() {
+function renderPage(props: { embedded?: boolean; compact?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <AssistantPage />
+      <AssistantPage {...props} />
     </QueryClientProvider>,
   );
 }
@@ -1073,5 +1081,29 @@ describe("AssistantPage", () => {
       releaseSend();
       await gate;
     });
+  });
+
+  it("removes the optimistic bubble once the backend persists the user message", async () => {
+    persistUserMessageOnPost = true;
+    streamQueue = [{ frames: [], hold: true }];
+    renderPage();
+    await waitForReadyPage();
+    const textarea = await waitForTextarea();
+    fireEvent.change(textarea, { target: { value: "hello once" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(apiCall("/admin/assistant/sessions/s1/messages", "POST")).toBeTruthy(),
+    );
+    await waitFor(() => {
+      expect(within(screen.getByRole("log")).getAllByText("hello once")).toHaveLength(1);
+    });
+  });
+
+  it("shows a direct new-conversation action in the compact floating window", async () => {
+    renderPage({ embedded: true, compact: true });
+    await waitForReadyPage();
+    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions", "POST")).toBeTruthy());
+    expect(await screen.findByText(/Untitled conversation/)).toBeTruthy();
   });
 });

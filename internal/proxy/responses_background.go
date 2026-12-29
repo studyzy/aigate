@@ -101,6 +101,9 @@ type responsesBackgroundRequest struct {
 	turnKey    string
 	turnSource string
 	turnID     string
+	// sessionKey / sessionID 是提交时的会话归属；后台 ctx 脱离请求链后仍需携带记账。
+	sessionKey string
+	sessionID  string
 	// requestID 是请求日志采集到的行 ID；仅在请求日志实际采集时非空。
 	requestID string
 }
@@ -234,7 +237,13 @@ func (h *Handler) runResponseBackground(bg *responsesBackgroundRequest) {
 	if bg.rawUserAgent != "" {
 		ctx = withRawUserAgent(ctx, bg.rawUserAgent)
 	}
-	ctx = withTurnInfo(ctx, turnInfo{Key: bg.turnKey, Source: bg.turnSource, TurnID: bg.turnID})
+	ctx = withTurnInfo(ctx, turnInfo{
+		Key:        bg.turnKey,
+		Source:     bg.turnSource,
+		TurnID:     bg.turnID,
+		SessionKey: bg.sessionKey,
+		SessionID:  bg.sessionID,
+	})
 	if bg.requestID != "" {
 		ctx = requestlog.WithRequestID(ctx, bg.requestID)
 	}

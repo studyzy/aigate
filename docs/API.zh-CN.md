@@ -2541,6 +2541,7 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 | 参数 | 类型 | 说明 |
 |------|------|------|
 | `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | 参数名与含义同 `/admin/usage/logs`。`user_id` / `group_id` / `api_key_id` 是轮级归属：命中轮次后返回该轮全部调用（含内部路由调用，其归属字段为 0、`count_toward_quota=false`）；`provider_model_id` / `service_model_id` 与 `start` / `end` 作用在调用上，只返回匹配调用并据此重算轮次汇总。 |
+| `session_key` | string | 可选，仅本接口接受。非空值必须是 64 位小写十六进制；空表示不过滤，其他取值返回 `400`（`invalid session_key`）。作为调用级筛选：至少有一条匹配调用带该会话键的轮次才入选，轮次汇总只含匹配调用。 |
 | `page` / `page_size` | integer | `page` 默认 1；`page_size` 默认 50（上限 500）。非法值返回 `400`（`invalid page` / `invalid page_size`）。 |
 
 排序与分页：轮次按 `MAX(created_at)` 倒序（同一时间按轮次键倒序），先分页取当前页轮次再取调用；
@@ -2548,9 +2549,14 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 
 汇总口径：`call_count = len(calls)`；`success_count` 为 2xx 调用数，`failure_count` 为其余调用数；
 五个 token 字段与 `cost_platform_nanos` 为组内调用求和（`cost_platform_nanos` 为十进制字符串）；
-`started_at` 取最早调用的 `created_at - latency`，`ended_at` 取最晚 `created_at`，
+`started_at` 取最早调用的 `created_at`（请求开始），`ended_at` 取最晚调用的 `created_at + latency`，
 `duration_ms = ended_at - started_at`（毫秒，非负）；轮级 `api_key_id` / `user_id` / `group_id`
 取最早一条 `api_key_id != 0` 的调用，全部为 0 时回到最早调用。
+
+展开会话：传 `session_key=<key>`（会话列表行的 `key`），并只传 `start`、`end`、
+`provider_model_id`、`service_model_id` 与分页参数，不传 `user_id` / `group_id` / `api_key_id`。
+会话级归属已在会话列表命中，这样展开后的 `total` 与该会话的 `turn_count` 一致；轮级归属筛选
+可能命中不同的轮次集合。
 
 `source` 取值：`header`（请求头 `X-Conversation-Request-ID` 显式指定，`turn_id` 为该头原始值）、
 `inferred`（无轮次请求头，Codex 按客户端 `turn_id` 或回退会话与最新用户提问推断，或由 dsh、omp、Claude Code CLI、pi、Kilo Code 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
@@ -2616,9 +2622,9 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
       "key": "8f3c2a0b9d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4",
       "source": "header",
       "turn_id": "conv-123",
-      "started_at": "2026-09-01T15:59:59.488Z",
-      "ended_at": "2026-09-01T16:00:00.512Z",
-      "duration_ms": 1024,
+      "started_at": "2026-09-01T16:00:00Z",
+      "ended_at": "2026-09-01T16:00:00.768Z",
+      "duration_ms": 768,
       "api_key_id": 3,
       "user_id": 2,
       "group_id": 1,
@@ -2692,9 +2698,83 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
 }
 ```
 
-错误：日期 / id 过滤 / 分页非法返回 `400`；数据库错误返回 `500`。旧的
+错误：日期 / id 过滤 / `session_key` / 分页非法返回 `400`（`session_key` 仅本接口接受）；数据库错误返回 `500`。旧的
 `/admin/usage/logs` 与 `/admin/usage/export` 的字段与语义保持不变；`/api/user/usage/logs`
 保留其分页与隔离语义，字段改为 §4.3 所述的服务端模型安全字段。
+
+#### GET /admin/usage/sessions
+
+按会话聚合的用量查询。一个会话 = 同一会话键下的全部调用（同一 API Key 下解析出同一会话标识的全部
+调用，可包含多轮、辅助请求与内部路由调用）。按会话内匹配调用的最近活动时间（`MAX(created_at)`
+倒序，同一时间按会话键倒序）分页。响应只含摘要，不内联轮次或调用明细；展开会话请用
+`GET /admin/usage/turns?session_key=<key>`。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | 参数名与含义同 `/admin/usage/logs`。`user_id` / `group_id` / `api_key_id` 是会话级归属：会话归属取会话内最早一条 `api_key_id != 0` 的调用（全部为 0 时取最早调用）。归属按整个会话的调用判定，故归属筛选命中整个会话，不受调用级 `provider_model_id` / `service_model_id` / `start` / `end` 条件影响。模型与日期条件作用在调用上：只返回至少有一条匹配调用的会话，会话汇总按匹配调用重算。 |
+| `page` / `page_size` | integer | `page` 默认 1；`page_size` 默认 50（上限 500）。非法值返回 `400`（`invalid page` / `invalid page_size`）。 |
+
+范围与会话标识：仅包含 `session_key` 非空的行。本特性上线前的历史行与未解析出会话标识的请求，
+会话字段为空，不出现在会话列表且不回填。会话标识按上文 `/admin/usage/turns` 中同一套按客户端解析
+请求头/请求体的规则解析，但独立于轮次分类：一个请求无论被归为 `header`、
+`inferred` 还是 `single` 轮，是辅助请求还是内部路由调用，只要解析出会话标识就归入其会话。
+会话标识先去空白；超过 128 字节、非法 UTF-8 或含 C0/DEL 控制字符的标识按缺失处理。`session_id`
+为落库用于展示的清洗后原始标识。会话键包含 API Key 作用域（`api_key_id` + 标识哈希）：同一
+`session_id` 在不同 API Key 下是互不合并的两个会话。
+
+归属：会话归属调用的 `api_key_id` / `user_id` / `group_id` 与 `session_id` 取自会话归属调用——
+整个会话内最早一条 `api_key_id != 0` 的调用（全部为 0 时取最早调用）；`session_id` 为空时取会话内
+最早一条非空标识。归属按会话一次判定（不是逐调用），长会话的归属筛选开销有界。已知限制：密钥中途
+改分组/归属时，同一会话内早先与后续调用的归属字段可能不同；会话级筛选命中后返回整个会话的匹配
+调用，与 `/admin/usage/turns` 按轮次逐轮归属筛选的结果不保证一致。
+
+汇总口径：`turn_count` 为匹配调用去重后的轮次数（按 `turn_key`，历史行回退 `r:<id>`），包含
+`single` 轮——等于只带 `session_key`、调用级筛选与分页展开该会话时轮次接口返回的 `total`；
+`call_count` 为匹配调用数；`success_count` 为 2xx 调用数，`failure_count` 为其余调用数；五个 token
+字段与 `cost_platform_nanos`（十进制字符串）为匹配调用之和；`started_at = min(created_at)`、
+`ended_at = max(created_at + latency)` 均按匹配调用计算（`created_at` 为请求开始时刻、`latency`
+为其耗时毫秒）；`agents` 为非空 `agent` 去重后升序列表；`models` 为非空 `{provider, model}` 去重后
+按 `provider`、`model` 升序列表。响应不内联 `turns` 或 `calls`。
+
+```json
+{
+  "sessions": [
+    {
+      "key": "[REDACTED]",
+      "session_id": "conv-123",
+      "started_at": "2026-09-01T16:00:00Z",
+      "ended_at": "2026-09-01T16:00:00.768Z",
+      "api_key_id": 3,
+      "user_id": 2,
+      "group_id": 1,
+      "turn_count": 1,
+      "call_count": 2,
+      "success_count": 2,
+      "failure_count": 0,
+      "prompt_tokens": 240,
+      "completion_tokens": 80,
+      "total_tokens": 320,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "cost_platform_nanos": "1000000000",
+      "agents": ["dsh"],
+      "models": [
+        { "provider": "zhipu", "model": "glm-5.1" }
+      ]
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 50,
+  "currency": "CNY"
+}
+```
+
+排序与分页：会话按匹配调用的 `MAX(created_at)` 倒序（同一时间按会话键倒序）；`total` 为匹配会话数，
+只对当前页会话键聚合。`sessions` 恒为数组（空结果 `[]`）。`currency` 取 `settings.platform_currency`，
+所有 `cost_platform_nanos` 均以该币种计。错误：无有效 token 返回 `401`，非管理员 token（如
+`group_admin`）返回 `403`，日期 / id 筛选 / 分页非法返回 `400`，数据库错误返回 `500`。`session_key`
+不是本接口参数；格式非法的 `session_key` 只在 `/admin/usage/turns` 返回 `400 invalid session_key`。
 
 #### GET /admin/usage/export
 
@@ -3769,7 +3849,7 @@ chat。管理面不做强制校验。
 | `protocol_type` | string | `down` 行恒为空串（协议值只出现在 `up` 行）。 |
 | `mode` | string | 只读模型类型，由沿候选边递归收集到的叶子 `up` 行协议族派生，取值与口径同 `GET /v1/models` 的 `mode`（优先级 image > embedding > rerank > decisions > chat；不过滤 disabled）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `protocols` | string[] | 只读：叶子 `up` 候选协议去重后的升序集合（如 `["openai-completions"]`）；无候选为空数组。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
-| `reviewer_compatible` | boolean | 只读：`protocols` 非空且全部为 `openai-completions` 时为 `true`（管理助手审查模型协议白名单口径）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
+| `reviewer_compatible` | boolean | 只读：`protocols` 包含 `openai-completions` 时为 `true`（管理助手审查模型协议白名单口径）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `name` | string | 公开名；回显给客户端。`name_key` 由它派生。 |
 | `name_key` | string | 只读归一化匹配键（`name` 小写、去空白、`/` `:` → `-`），全局唯一。数据面先按它精确匹配，未命中再按归一化别名匹配（见下文「全局别名」）。 |
 | `display_name` / `description` | string | 可选。 |
@@ -5245,7 +5325,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
  "risk_threshold": 80, "approval_timeout_seconds": 600, "rebuild_internal_key": false}
 ```
 
-- `service_model_id` 必填，必须是启用中的 `chat` 服务模型；`reviewer_service_model_id` 为 0 表示与助手模型相同，非 0 时必须是启用中的 `chat` 服务模型且使用 `openai-completions`（OpenAI Chat Completions）协议（其它协议返回 400）。
+- `service_model_id` 必填，必须是启用中的 `chat` 服务模型；`reviewer_service_model_id` 为 0 表示与助手模型相同，非 0 时必须是启用中的 `chat` 服务模型且候选协议集合包含 `openai-completions`（OpenAI Chat Completions）协议（不包含返回 400）。
 - `risk_threshold` 0–100、`approval_timeout_seconds` 30–1800；畸形 JSON、模型不存在/禁用/协议不符或越界数值返回 `400`（安全校验文案）；并发保存冲突返回 `409 assistant configuration was modified concurrently; reload and retry`。
 - 启用助手时在同一事务内为当前操作管理员创建或原地重建内部专用 API Key，并同步绑定到助手与审查模型；当密钥不可用（已删除、停用、过期、属主停用、解密/哈希不匹配）或 `rebuild_internal_key=true` 时原地重建并归当前操作管理员所有（旧 token 立即失效）。保存失败整体事务回滚。
 - `enabled` 默认 `false`（未配置模型并启用前功能关闭）。

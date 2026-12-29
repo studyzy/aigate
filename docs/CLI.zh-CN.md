@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **175 个端点** 变成 **175 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **176 个端点** 变成 **176 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -86,7 +86,7 @@ aigatectl assistant sessions --help     # 子组：list/create/get/update/delete
 token（如 `self usage summary`、`self keys list`、`self token get`、`assistant config get`、
 `assistant sessions list`、`assistant approvals decision`）。
 
-## 3. 命令总表（175 条）
+## 3. 命令总表（176 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -269,11 +269,12 @@ token（如 `self usage summary`、`self keys list`、`self token get`、`assist
 | 173 | `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` → GET `/admin/assistant/sessions/{id}/stream` | `aigatectl assistant sessions stream --id sess-9f2a --after 0` |
 | 174 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
 | 175 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
+| 176 | `usage sessions` | `GET /admin/usage/sessions` → GET `/admin/usage/sessions` | `aigatectl usage sessions` |
 
 `health`、`build-info` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl build-info`、
 `aigatectl metrics`）：`health` 与 `build-info` 不需要任何凭据，`metrics` 使用 admin token；
 其余命令为 `<resource> <command>` 两级（`self` 与 `assistant` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 175 条 HTTP 命令。
+不计入这 176 条 HTTP 命令。
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>`、`request-logs get --id <id>`、`assistant sessions *` /
 `assistant approvals decision` 的会话/审批 id 是字符串路径段，`calendar delete --id` 是日期），
@@ -283,7 +284,7 @@ instantiate --id <template>`、`request-logs get --id <id>`、`assistant session
 
 ## 4. 查询参数（query flag）
 
-只有下列 40 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
+只有下列 41 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
 发送时转换为下划线形式（如 `--group-by` → `group_by`）；值不做业务校验，交给服务端。
 
 | CLI 命令 | 方法 · 路径 | 允许的 query flag |
@@ -293,7 +294,8 @@ instantiate --id <template>`、`request-logs get --id <id>`、`assistant session
 | `usage summary` | `GET /admin/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--group-id`, `--include-descendants`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
 | `usage dashboard` | `GET /admin/usage/dashboard` | `--group-by`, `--start`, `--end`, `--provider-model-id`, `--service-model-id`, `--api-key-id`, `--user-id`, `--group-id`, `--endpoint`, `--agent`, `--sort`, `--order`, `--limit`, `--offset` |
 | `usage group-tree` | `GET /admin/usage/group-tree` | `--start`, `--end` |
-| `usage turns` | `GET /admin/usage/turns` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
+| `usage turns` | `GET /admin/usage/turns` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--session-key`, `--page`, `--page-size` |
+| `usage sessions` | `GET /admin/usage/sessions` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
 | `usage reconciliation` | `GET /admin/usage/reconciliation` | `--start`, `--end` |
 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` | `--page`, `--page-size` |
 | `calendar list` | `GET /admin/billing-calendar` | `--year` |
@@ -337,7 +339,7 @@ instantiate --id <template>`、`request-logs get --id <id>`、`assistant session
 - `--include-descendants`（发送时转为 `include_descendants`）只出现在 `usage summary` 上，
   需配合 `--group-id` 使用，表示按该分组整棵子树（含自身与全部后代）汇总口径；缺少
   `--group-id` 时由网关返回 400（仅 admin token；group_admin token 因先做作用域校验返回 403）。
-- `--page` / `--page-size` 出现在 `usage logs`、`usage turns`、`self usage logs`、`self notifications list`、
+- `--page` / `--page-size` 出现在 `usage logs`、`usage turns`、`usage sessions`、`self usage logs`、`self notifications list`、
   `webhooks deliveries`、`request-logs list`、`audit-logs list` 与 `guardrail-runs list` 上。
 - `--status` 出现在 `self notifications list` 上（仅接受 `all`（缺省）或 `unread`）以及
   `quota-requests list` 上（合法值为 `pending` / `approved` / `rejected` / `withdrawn` /
@@ -346,7 +348,7 @@ instantiate --id <template>`、`request-logs get --id <id>`、`assistant session
   `text/csv` 附件，CLI 原样打印）上。
 - `--scope`（`project` 或 `group`，服务端必填）与 `--period`（`YYYY-MM`，缺省当前业务月）只出现在
   `finops showback` 上；该命令只接受这三个 flag，非法值由网关返回 400。
-- `--start` / `--end` 出现在 `usage summary`、`usage logs`、`usage turns`、`usage export`、
+- `--start` / `--end` 出现在 `usage summary`、`usage logs`、`usage turns`、`usage sessions`、`usage export`、
   `usage dashboard`、`usage group-tree`、`usage reconciliation` 与 `mcp summary`、`agent summary` 上；
   `usage group-tree` 只接受这两个 flag。
   `usage reconciliation`、`mcp summary` 与 `agent summary` 的两个 flag 都可选（`YYYY-MM-DD` 按业务时区解释，或 RFC 3339）；同时缺省则区间不设时间边界
@@ -354,9 +356,11 @@ instantiate --id <template>`、`request-logs get --id <id>`、`assistant session
   对账报表只有 `ledger` 组按时间区间过滤；`reservations` 与 `outbox` 始终反映查询时刻的当前状态。
 - `--endpoint` / `--sort` / `--order` / `--limit` / `--offset` 只出现在 `usage dashboard` 上；`--limit` 缺省 50（上限 500），`--offset` 缺省 0。
 - `--agent` 只出现在 `usage dashboard` 上；按请求 `User-Agent` 归一化出的智能体（如 `codex`、`dsh`）过滤，仅与 `--group-by agent` 或 `--group-by date` 组合时有效（两者均可再带 `--endpoint`），其他组合返回 400。`--agent ""` 匹配未知智能体。
+- `--session-key` 只出现在 `usage turns` 上；用于把轮次筛选到单个会话（64 位小写十六进制会话键，
+  即 `usage sessions` 返回的 `key`，展开该会话时使用）。
 - `--provider-model-id` 与 `--service-model-id` 是取代已退役 `--ai-model-id` 的两个模型维度：
   前者按上游部署（`ai_model` 行中 `model_type='up'`）过滤，后者按调用方请求的下游名（`ai_model` 行中 `model_type='down'`）过滤；
-  二者可同时给出；`usage summary`、`usage logs`、`usage turns`、`usage export`、`usage dashboard` 与
+  二者可同时给出；`usage summary`、`usage logs`、`usage turns`、`usage sessions`、`usage export`、`usage dashboard` 与
   `self usage summary`、`self usage logs`、`self usage by-model` 都同时暴露它们；`self usage dashboard`
   只暴露 `--service-model-id`，`request-logs list` 只暴露 `--provider-model-id`，`usage group-tree`
   与 `usage reconciliation` 两者都不接受。
