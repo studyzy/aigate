@@ -27,7 +27,8 @@ import (
 var ErrMasterKeyNotConfigured = errors.New("master key is not configured")
 
 // ReencryptSecrets 把 credentials.secrets_json、webhooks.secret、settings.smtp_password、
-// assistant_config.internal_key_enc 与 assistant_approvals.arguments_enc 中的明文行就地加密。
+// settings.oidc_client_secret、assistant_config.internal_key_enc 与
+// assistant_approvals.arguments_enc 中的明文行就地加密。
 //
 // 幂等：空串与已封存（enc:v1:/enc:v2:）的行跳过（skipped）；单行失败只计入 failed 并输出告警，
 // 不中断整体迁移。仅当顶层读取失败时返回 err。
@@ -57,6 +58,16 @@ func ReencryptSecrets(ctx context.Context, store *Store) (migrated, skipped, fai
 	m, s, f, err = reencryptColumn(ctx, store, "settings", "smtp_password",
 		func(t *Setting) uint { return t.ID },
 		func(t *Setting) string { return t.SMTPPassword })
+	migrated += m
+	skipped += s
+	failed += f
+	if err != nil {
+		return migrated, skipped, failed, err
+	}
+
+	m, s, f, err = reencryptColumn(ctx, store, "settings", "oidc_client_secret",
+		func(t *Setting) uint { return t.ID },
+		func(t *Setting) string { return t.OIDCClientSecret })
 	migrated += m
 	skipped += s
 	failed += f

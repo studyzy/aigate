@@ -371,8 +371,9 @@ func handleUpdateUser(store *model.Store) http.HandlerFunc {
 				}
 				finalEmail = normalized
 			}
-			// 尚无密码的账号首次设置密码时必须同时提供邮箱与密码。
-			if before.PasswordHash == "" && (email == "" || password == "") {
+			// 既无邮箱也无密码的存量账号首次启用登录时，邮箱与密码必须同时提供；
+			// 已有邮箱的账号（含 SSO 自动建号）可单独设置/重置密码。
+			if before.PasswordHash == "" && userEmail(before) == "" && (email == "" || password == "") {
 				httpx.WriteError(w, http.StatusBadRequest, "email and password must be provided together")
 				return
 			}

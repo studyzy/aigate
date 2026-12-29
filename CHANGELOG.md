@@ -26,6 +26,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   correlates `X-AIGate-Request-Id` with usage `request_id`. Log callbacks (Langfuse / OTLP) and
   `agentcontext` / Memory prompt injection are not wired on this ingress. Docs (`API*.md`,
   `openapi.yaml`) updated; no schema change, no new flag and no `aigatectl` command.
+- **OIDC single sign-on (SSO).** Administrators configure `oidc_enabled`, `oidc_issuer_url`,
+  `oidc_client_id`, `oidc_client_secret` (write-only, encrypted at rest, never returned; audit logs
+  record only `***`) and `oidc_display_name` via `GET/PUT /admin/settings` or the Settings page; the
+  callback URI is derived from `public_base_url` as `<public_base_url>/api/auth/oidc/callback`, and
+  enabling requires issuer (which must exactly match the IdP's `issuer` value byte-for-byte), client
+  ID, secret and `public_base_url` (a bare origin with no path; a legacy value containing a path such
+  as `/ui` must be changed first). Three public endpoints are
+  added: `GET /api/auth/providers` (login-page SSO entry info only), `GET /api/auth/oidc/start`
+  (authorization code + PKCE S256 with one-time `state`/nonce/verifier rows in the new
+  `oidc_login_states` table, browser binding cookie `aigate_oidc_state`, 60/min/IP limit) and
+  `GET /api/auth/oidc/callback` (verifies ID token, then reuses the enabled `type=user` account
+  matched by normalized email without changing role/group/rules, or auto-provisions a
+  `role=user` account with no password, no access token and no stored `sub`; an email change is a
+  new account; disabled accounts and project principals are rejected). Discovery/state/verifier/
+  login-state failures on `/api/auth/oidc/start` and every callback failure redirect to
+  `/ui/login?sso_error=1` without exposing details (start returns 404 when disabled and 500 on a
+  settings-read failure); password login and access tokens remain
+  unchanged, and administrators can set a password on an email-only account with
+  `PUT /admin/users/{id}`. The WebUI login page shows the SSO button (only when `/api/auth/providers`
+  reports it enabled) and the Settings page edits the OIDC configuration; the admin assistant tool
+  catalog excludes the three new login endpoints. MySQL upgrades need
+  `sql/20261229-oidc-sso.sql` (OIDC `settings` columns + `oidc_login_states` table), and
+  `docs/openapi.yaml`, `docs/API*.md`, `docs/CLI*.md`, `docs/deploy*.md`, `docs/WEBUI.zh-CN.md`,
+  `docs/er-diagram.md` and `CHANGELOG.md` are updated. Auto-provisioned usernames (the email local
+  part) are capped at the 128-byte `users.username` limit even when a `-N` collision suffix is
+  appended. `settings.oidc_client_secret` is sealed on write and is covered by
+  `-previous-master-key` rotation, `-migrate-encrypt` and the startup security self-check like the
+  other five sealed columns.
 - **Decision models as the management assistant reviewer.** `PUT /admin/assistant/config` now also accepts an enabled `mode=decisions` service model with a single decision protocol (`openai-decisions` or `systemone`) for `reviewer_service_model_id`, in addition to `mode=chat` models using `openai-completions`; the WebUI settings drawer lists both kinds in separate groups. In `auto_review` mode the decision model's predicate probability `p` maps to `risk_score = round(p*100)` (0–100) and the existing `risk_threshold` applies (a score ≥ threshold denies); any anomaly — missing or out-of-range probability, refusal, non-200 response, malformed body, transport error or timeout — fails closed and denies the approval. LLM reviewer behaviour, the three approval modes, the internal key, audit logging and the "heuristic, not a security guarantee" warnings are unchanged; no schema, CLI command, config flag or environment variable changes (docs: `docs/API*.md` §3.21, `docs/openapi.yaml`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`).
 - **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
   auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /

@@ -86,14 +86,14 @@ func TestPreviewGroupsUncut(t *testing.T) {
 }
 
 // TestTagGroupingWithCapacitySplit 用真实规格断言容量拆分：admin 按路径前 2 段拆出 ≤27 组、
-// 最大组 ≤12 操作、单组描述 ≤8 KiB，且 208 个操作不丢不重（合并后实测 44 组，断言上限 49，远低于运行期硬上限 64）。
+// 最大组 ≤12 操作、单组描述 ≤8 KiB，且 211 个操作不丢不重（合并后实测 44 组，断言上限 49，低于运行期硬上限 64）。
 func TestTagGroupingWithCapacitySplit(t *testing.T) {
 	spec := realAIGateSpec(t)
 	groups, err := BuildGroupTools(testCatalogServer(), spec)
 	if err != nil {
 		t.Fatalf("生成组工具失败: %v", err)
 	}
-	if len(spec.Operations) != 208 {
+	if len(spec.Operations) != 211 {
 		t.Fatalf("真实规格操作数 = %d, 期望 208", len(spec.Operations))
 	}
 	adminOps := 0

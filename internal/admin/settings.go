@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"strings"
 
 	"aigate/internal/agentua"
@@ -135,6 +136,12 @@ type settingsResponse struct {
 	SMTPFrom        string `json:"smtp_from"`
 	SMTPSecurity    string `json:"smtp_security"`
 	PublicBaseURL   string `json:"public_base_url"`
+	// OIDC 单点登录配置；oidc_client_secret 只写不读，仅暴露是否已设置。
+	OIDCEnabled         bool   `json:"oidc_enabled"`
+	OIDCIssuerURL       string `json:"oidc_issuer_url"`
+	OIDCClientID        string `json:"oidc_client_id"`
+	OIDCClientSecretSet bool   `json:"oidc_client_secret_set"`
+	OIDCDisplayName     string `json:"oidc_display_name"`
 	// 成本告警配置：开关、预算消耗阈值（百分比）、消耗突增倍数与最小金额门槛。
 	CostAlertEnabled         bool    `json:"cost_alert_enabled"`
 	CostBurnThresholdPercent int     `json:"cost_burn_threshold_percent"`
@@ -172,6 +179,12 @@ type settingsUpdateRequest struct {
 	SMTPFrom      *string         `json:"smtp_from"`
 	SMTPSecurity  *string         `json:"smtp_security"`
 	PublicBaseURL *string         `json:"public_base_url"`
+	// OIDC 单点登录配置；指针用于区分「未传」与零值。
+	OIDCEnabled      *bool   `json:"oidc_enabled"`
+	OIDCIssuerURL    *string `json:"oidc_issuer_url"`
+	OIDCClientID     *string `json:"oidc_client_id"`
+	OIDCClientSecret *string `json:"oidc_client_secret"`
+	OIDCDisplayName  *string `json:"oidc_display_name"`
 	// 成本告警配置；指针用于区分「未传」与零值。
 	CostAlertEnabled         *bool    `json:"cost_alert_enabled"`
 	CostBurnThresholdPercent *int     `json:"cost_burn_threshold_percent"`
@@ -450,6 +463,64 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 				return
 			}
 		}
+		// OIDC 配置与 SMTP 同理：按「当前配置 + 本次字段」构造候选态整体校验，校验失败不落库。
+		// 仅在本次请求涉及 OIDC 字段或 public_base_url 时才校验：无关字段更新不得因已存配置失效而失败。
+		// 候选态只按「是否已有密钥」参与校验，不读取或解密已保存密钥。
+		oidcSubmitted := req.OIDCEnabled != nil || req.OIDCIssuerURL != nil || req.OIDCClientID != nil ||
+			req.OIDCClientSecret != nil || req.OIDCDisplayName != nil || req.PublicBaseURL != nil
+		// 客户端密钥只在非空时更新；空串/省略保持原值，避免误清空。
+		newOIDCSecret := ""
+		if req.OIDCClientSecret != nil && *req.OIDCClientSecret != "" {
+			newOIDCSecret = *req.OIDCClientSecret
+		}
+		if oidcSubmitted {
+			candidate := oidcSettingsCandidate{
+				Enabled:       before.OIDCEnabled,
+				IssuerURL:     before.OIDCIssuerURL,
+				ClientID:      before.OIDCClientID,
+				DisplayName:   before.OIDCDisplayName,
+				PublicBaseURL: before.PublicBaseURL,
+				HasSecret:     before.OIDCClientSecret != "",
+			}
+			if req.OIDCEnabled != nil {
+				candidate.Enabled = *req.OIDCEnabled
+				fields["oidc_enabled"] = *req.OIDCEnabled
+			}
+			if req.OIDCIssuerURL != nil {
+				issuerURL := strings.TrimSpace(*req.OIDCIssuerURL)
+				candidate.IssuerURL = issuerURL
+				fields["oidc_issuer_url"] = issuerURL
+			}
+			if req.OIDCClientID != nil {
+				clientID := strings.TrimSpace(*req.OIDCClientID)
+				candidate.ClientID = clientID
+				fields["oidc_client_id"] = clientID
+			}
+			if req.OIDCDisplayName != nil {
+				displayName := strings.TrimSpace(*req.OIDCDisplayName)
+				candidate.DisplayName = displayName
+				fields["oidc_display_name"] = displayName
+			}
+			if req.OIDCClientSecret != nil && newOIDCSecret != "" {
+				candidate.HasSecret = true
+			}
+			if req.PublicBaseURL != nil {
+				// public_base_url 字段已由 SMTP 段写入 fields，这里只同步候选态。
+				candidate.PublicBaseURL = strings.TrimRight(strings.TrimSpace(*req.PublicBaseURL), "/")
+			}
+			if err := validateOIDCSettingsCandidate(candidate); err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+		if newOIDCSecret != "" {
+			sealed, err := crypto.Seal(newOIDCSecret)
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			fields["oidc_client_secret"] = sealed
+		}
 		if newPassword != "" {
 			sealed, err := crypto.Seal(newPassword)
 			if err != nil {
@@ -540,11 +611,78 @@ func toSettingsResponse(st *model.Setting) (settingsResponse, error) {
 		SMTPFrom:                  st.SMTPFrom,
 		SMTPSecurity:              st.SMTPSecurity,
 		PublicBaseURL:             st.PublicBaseURL,
+		OIDCEnabled:               st.OIDCEnabled,
+		OIDCIssuerURL:             st.OIDCIssuerURL,
+		OIDCClientID:              st.OIDCClientID,
+		OIDCClientSecretSet:       st.OIDCClientSecret != "",
+		OIDCDisplayName:           st.OIDCDisplayName,
 		CostAlertEnabled:          st.CostAlertEnabled,
 		CostBurnThresholdPercent:  st.CostBurnThresholdPercent,
 		CostSpikeMultiplier:       st.CostSpikeMultiplier,
 		CostSpikeMinAmount:        st.CostSpikeMinAmount,
 	}, nil
+}
+
+// oidcSettingsCandidate 是 OIDC 配置候选态：当前已保存配置叠加本次请求字段，
+// 用于整体校验；HasSecret 只表示是否已有客户端密钥，不携带密钥内容。
+type oidcSettingsCandidate struct {
+	Enabled       bool
+	IssuerURL     string
+	ClientID      string
+	DisplayName   string
+	PublicBaseURL string
+	HasSecret     bool
+}
+
+// validateOIDCSettingsCandidate 校验 OIDC 配置候选态：先校验已提供字段的格式与长度，
+// 再在启用时要求必填项齐全且 public_base_url 已配置。
+func validateOIDCSettingsCandidate(c oidcSettingsCandidate) error {
+	if c.IssuerURL != "" {
+		u, err := url.Parse(c.IssuerURL)
+		valid := err == nil
+		if valid {
+			scheme := strings.ToLower(u.Scheme)
+			host := u.Hostname()
+			valid = host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" &&
+				(scheme == "https" || (scheme == "http" && (host == "localhost" || host == "127.0.0.1")))
+		}
+		if !valid {
+			return errors.New("oidc_issuer_url must be an https URL")
+		}
+	}
+	if c.PublicBaseURL != "" {
+		u, err := url.Parse(c.PublicBaseURL)
+		valid := err == nil
+		if valid {
+			scheme := strings.ToLower(u.Scheme)
+			valid = (scheme == "http" || scheme == "https") && u.Host != "" && u.RawQuery == "" && u.Fragment == ""
+		}
+		if !valid {
+			return errors.New("public_base_url must be an http(s) URL")
+		}
+	}
+	if len(c.IssuerURL) > 512 {
+		return errors.New("oidc_issuer_url is too long")
+	}
+	if len(c.ClientID) > 255 {
+		return errors.New("oidc_client_id is too long")
+	}
+	if len(c.DisplayName) > 64 {
+		return errors.New("oidc_display_name is too long")
+	}
+	if c.Enabled && (c.IssuerURL == "" || c.ClientID == "" || !c.HasSecret) {
+		return errors.New("oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true")
+	}
+	if c.Enabled && c.PublicBaseURL == "" {
+		return errors.New("public_base_url is required when oidc_enabled is true")
+	}
+	if c.Enabled && c.PublicBaseURL != "" {
+		u, err := url.Parse(c.PublicBaseURL)
+		if err == nil && strings.TrimRight(u.Path, "/") != "" {
+			return errors.New("public_base_url must not contain a path when oidc is enabled")
+		}
+	}
+	return nil
 }
 
 // userAgentLegacyRules 从完整识别规则中筛出 User-Agent header 规则并转为旧响应形状，恒返回非 nil 切片。
@@ -772,6 +910,42 @@ func settingsAuditChanges(before, after *model.Setting) []auditChange {
 			Field:  "public_base_url",
 			Before: before.PublicBaseURL,
 			After:  after.PublicBaseURL,
+		})
+	}
+	if before.OIDCEnabled != after.OIDCEnabled {
+		changes = append(changes, auditChange{
+			Field:  "oidc_enabled",
+			Before: before.OIDCEnabled,
+			After:  after.OIDCEnabled,
+		})
+	}
+	if before.OIDCIssuerURL != after.OIDCIssuerURL {
+		changes = append(changes, auditChange{
+			Field:  "oidc_issuer_url",
+			Before: before.OIDCIssuerURL,
+			After:  after.OIDCIssuerURL,
+		})
+	}
+	if before.OIDCClientID != after.OIDCClientID {
+		changes = append(changes, auditChange{
+			Field:  "oidc_client_id",
+			Before: before.OIDCClientID,
+			After:  after.OIDCClientID,
+		})
+	}
+	// 客户端密钥永不以明文/密文形式进入审计，只记录发生过变更。
+	if before.OIDCClientSecret != after.OIDCClientSecret {
+		changes = append(changes, auditChange{
+			Field:  "oidc_client_secret",
+			Before: "***",
+			After:  "***",
+		})
+	}
+	if before.OIDCDisplayName != after.OIDCDisplayName {
+		changes = append(changes, auditChange{
+			Field:  "oidc_display_name",
+			Before: before.OIDCDisplayName,
+			After:  after.OIDCDisplayName,
 		})
 	}
 	if before.CostAlertEnabled != after.CostAlertEnabled {

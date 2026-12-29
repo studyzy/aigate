@@ -274,8 +274,9 @@ curl -sS "$BASE/admin/service-models/3/targets" \
   -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
   -d '{"provider_model_id": 2}'
 
-# 4) 创建数据面密钥的所属用户（创建用户与登录 Web UI 均需邮箱和密码），
-#    再签发绑定下游服务模型的密钥（sk-ag- 明文只返回这一次）。
+# 4) 创建数据面密钥的所属用户（创建用户需邮箱和密码；未启用 OIDC 单点登录时，
+#    Web UI 的密码登录也使用邮箱和密码），再签发绑定下游服务模型的密钥
+#    （sk-ag- 明文只返回这一次）。
 curl -sS "$BASE/admin/users" \
   -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
   -d '{"username": "demo", "email": "demo@example.com", "password": "demo-password"}'
