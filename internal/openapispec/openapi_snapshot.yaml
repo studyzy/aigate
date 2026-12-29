@@ -19,7 +19,9 @@ info:
       范围外返回 404、非法 ID 返回 400；`/api/user/keys*` 等密钥接口口径不变；
       `project_admin` 可用 `?project_id=` 把目标切换为已绑定的项目（`GET /api/user/projects` 列出绑定），未携带时只操作自己；
       同样接受登录会话 Cookie（写操作须带 `X-CSRF-Token`）。
-    - **网页登录** `/api/auth/*`：`POST /api/auth/login` 用用户名或邮箱 + 密码登录并下发 HttpOnly Cookie，
+    - **网页登录** `/api/auth/*`：`GET /api/auth/providers` 返回登录页可见的 OIDC 登录入口信息，
+      `POST /api/auth/login` 用用户名或邮箱 + 密码登录并下发 HttpOnly Cookie，
+      `GET /api/auth/oidc/start` ↔ `GET /api/auth/oidc/callback` 完成 OIDC 单点登录，
       `POST /api/auth/logout` 退出；同时携带 `Authorization` 头时只按 Bearer 鉴权，不回落 Cookie。
       数据面 `/v1/*`、MCP 与 A2A 路由不接受该 Cookie。
     - **MCP 面** `/mcp/*`：以数据面密钥（`sk-ag-…`）经 `x-api-key`（优先）或 `Authorization: Bearer` 鉴权；
@@ -1166,7 +1168,7 @@ paths:
   /admin/provider-models:
     get:
       tags: [admin]
-      summary: 列出全部上游模型（ai_model，model_type='up'）
+      summary: 列出全部上游模型（model_type='up'）
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -1780,7 +1782,7 @@ paths:
       - $ref: '#/components/parameters/PathID'
     put:
       tags: [admin]
-      summary: 更新模型组的模型级字段（事务同步全组）
+      summary: 更新模型组模型级字段（同步全组）
       description: |
         `{id}` 可为组内任意一行 ID，服务端按 `(provider, model_id)` 定位整组并把模型级字段在同一事务内
         同步到每个变体。请求体不含 `provider`/`model_id`/`url`/`credential_id`/`enabled`
@@ -1814,7 +1816,7 @@ paths:
           $ref: '#/components/responses/InternalError'
     delete:
       tags: [admin]
-      summary: 删除模型组（事务删除全部变体及价目）
+      summary: 删除模型组（同步删除变体及价目）
       description: |
         删除整组全部变体及其价目快照与费率行（同一事务）。即使历史 `llm_usage_logs.price_id` 引用
         组内快照也会**级联删除**；用量明细行与 `ai_model_price_corrections` 纠错审计行保留。直接调用
@@ -3035,7 +3037,7 @@ paths:
           type: string
     get:
       tags: [admin]
-      summary: 读取 MCP 服务器的健康、区间调用汇总与密钥授权
+      summary: 读取 MCP 服务器健康、调用汇总与密钥授权
       description: |
         返回最近一次探测健康缓存、区间调用汇总与当前有效密钥授权；**只读**，不触发上游探测、
         不修改缓存。`start` / `end` 都可选：同时缺省表示不设时间边界（仍受调用记录保留期影响），
@@ -3320,7 +3322,7 @@ paths:
           type: string
     get:
       tags: [admin]
-      summary: 读取 Agent 的探测健康、区间调用汇总与密钥授权
+      summary: 读取 Agent 健康、调用汇总与密钥授权
       description: |
         返回最近一次探测健康缓存、区间调用汇总与当前有效密钥授权；**只读**，不触发上游探测、
         不修改缓存。`start` / `end` 都可选：同时缺省表示不设时间边界（仍受调用记录保留期影响），
@@ -4522,8 +4524,8 @@ paths:
           in: query
           required: false
           description: |
-            智能体精确过滤（按当前 `settings.agent_ua_rules` 规则解析请求完整 User-Agent
-            得到的规范名，如 `codex`、`dsh`）。
+            智能体精确过滤（按请求时识别并计入用量的规范名过滤，如 `codex`、`dsh`；
+            识别规则见 `settings.agent_identify_rules`）。
             仅允许与 `group_by=agent` 或 `group_by=date` 组合（均可再带 `endpoint`），
             且不能与模型 / 密钥 / 用户 / 分组的 id 过滤同时使用；其他组合返回 400。
             参数出现即过滤：`agent=` 匹配无法识别（空串）的流量。
@@ -4905,13 +4907,20 @@ paths:
         `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、
         `agent_ua_rules`、`public_base_url` 等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
 
-        默认行（`"[]"`、`"[]"`、`quota_unit=token`、`site`，限流字段默认 `0`）在服务启动时创建；若
-        `agent_ua_rules` 尚未初始化，此时写入 9 条初始规则（旧内置识别规则）。因此响应总是
-        返回已存储的规则；`agent_ua_rules` 仅在管理员显式清空后为 `[]`。
+        默认行（`"[]"`、`"[]"`、`quota_unit=token`、`site`，限流字段默认 `0`）在服务启动时创建。
+        新列 `agent_identify_rules` 尚未初始化时，服务启动会写入默认种子或从旧 `agent_ua_rules` 列迁移
+        生成识别规则：全新实例及默认旧规则迁移后均为 11 条（9 条 User-Agent 头规则 + OpenClaw/Hermes
+        2 条 `system_prompt` 规则，prompt 规则位于 UA 兜底规则之前）。此后响应返回已存储的规则，
+        显式清空（`agent_identify_rules` 为 `[]`）后重启不会重新写入。`agent_ua_rules` 为当前识别规则中
+        User-Agent 头规则的只读兼容子集（默认对应 9 条），显式清空规则后为 `[]`。
         升级实例在启动时会先扫描全部预算规则字段并解析 `quota_unit`（无规则 → `token`；规则单位唯一 →
         该单位；混合单位或与已设单位冲突 → 启动失败并列出冲突字段）；存量空值对外按 `token` 返回。
         SMTP 字段默认 `smtp_security = "starttls"`、其余为空/0；`smtp_password` 只写不读，
-        响应只返回 `smtp_password_set`。
+        响应只返回 `smtp_password_set`。OIDC 字段默认关闭且为空；`oidc_client_secret` 同样只写不读，
+        响应只返回 `oidc_client_secret_set`。OIDC 回调地址不单独存储，由 `public_base_url` 计算：
+        `<public_base_url>/api/auth/oidc/callback`（去掉末尾 `/` 后拼接）。使用站点源地址时，
+        通知邮件追加 `/ui/...` 等 UI 路径；启用 OIDC 时 `public_base_url` 不得带路径，存量带路径值
+        （如旧 `/ui` 示例）须先改为站点源地址。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4932,8 +4941,12 @@ paths:
       tags: [admin]
       summary: 局部更新全局设置
       description: |
-        局部更新；未传字段保持原值。`agent_ua_rules` 省略不变、`[]` 清空、数组整体替换并保留顺序；
-        规则非法返回 400 且不落库。保存成功后当前实例立即生效，其他实例在 30 秒内收敛
+        局部更新；未传字段保持原值。`agent_identify_rules` 传入数组（含 `[]`）时整体替换完整识别规则，
+        并优先于同请求中的 `agent_ua_rules`；`agent_ua_rules` 为兼容旧字段，省略不变，仅接受 User-Agent
+        头规则（其他规则返回 400），非空数组写入时与当前 `system_prompt`/其他请求头规则合并（传入的非兜底
+        UA 规则在前，保留的非 UA 规则随后，UA 兜底规则排在最后），传 `[]` 清空全部规则；仅更新内部识别规则
+        （`agent_identify_rules` 列），不写旧 `agent_ua_rules` 列。规则非法返回 400 且不落库。
+        保存成功后当前实例立即生效，其他实例在 30 秒内收敛
         （若设置已保存但当前实例重载规则失败则返回 500，文案为
         `settings saved, but this instance failed to reload user-agent rules: …`）。
 
@@ -4957,6 +4970,20 @@ paths:
         SMTP 相关字段按「当前配置 + 本次字段」合并后的生效配置整体校验，
         非法则 400 且不改库。`smtp_password` 只在出现且非空时更新，省略或空串保持原密码；
         `smtp_password_set` 是只读输出，请求中出现会被忽略。
+
+        OIDC 字段同样按「当前配置 + 本次字段」合并后的候选态整体校验；仅当本次请求涉及任一 OIDC
+        字段或 `public_base_url` 时才校验 OIDC 规则，无关字段更新不受已存配置影响。校验失败返回 400
+        且不改库：`oidc_issuer_url` 非空须为 `https`（仅 `localhost` / `127.0.0.1` 允许 `http`）且不含
+        userinfo/查询/片段、最长 512 字节，且须与 IdP 的 `issuer` 值逐字节一致（含末尾 `/`）；
+        `oidc_client_id` 最长 255 字节；`oidc_display_name` 最长 64 字节；启用时 `oidc_issuer_url`、
+        `oidc_client_id` 与已保存或本次提供的 `oidc_client_secret` 必须齐全，且 `public_base_url` 非空；
+        启用时 `public_base_url` 不得带路径（须为站点源地址，如 `https://aigate.example.com`），否则返回
+        400 `public_base_url must not contain a path when oidc is enabled`。通知邮件链接由该值追加
+        `/ui/...` 等 UI 路径，OIDC 回调地址追加 `/api/auth/oidc/callback`；存量 `public_base_url`
+        带路径（如旧 `/ui` 示例）须在启用 OIDC 前改为站点源地址。
+        `oidc_client_secret` 只写：出现且非空时加密更新，省略或空串保持原值（不能用空值清除）；
+        `oidc_client_secret_set` 只读，请求中出现会被忽略。审计中 `oidc_client_secret` 只记
+        `***`/`***`。回调地址由 `public_base_url` 计算（见 GET 说明）。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4987,11 +5014,13 @@ paths:
       tags: [admin]
       summary: 读取原始 User-Agent 观察列表
       description: |
-        返回数据面累计的原始 `User-Agent` 观察样本（按原文去重），并按**当前**
-        `agent_ua_rules` 规则快照逐行实时分类。分类结果不落库：规则保存后立即体现在下一次
-        读取中，既不回溯改写历史样本，也不回填升级前的请求；`rule_count` 为本次快照的规则条数。
-        `samples` 恒为数组（空列表为 `[]`，不为 `null`），按 `request_count` 降序、
-        `last_seen_at` 降序、`id` 升序排列；`limit` 是观察列表的容量上限（2000）。
+        返回数据面累计的原始 `User-Agent` 观察样本（按原文去重），并按**当前**识别规则快照中的
+        `header`（User-Agent）规则逐行实时预览：预览只提供 User-Agent 请求头取值，不执行 `system_prompt`
+        规则，也不匹配其他请求头的规则。分类结果不落库：规则保存后立即体现在下一次读取中，既不回溯改写
+        历史样本，也不回填升级前的请求；`matched_rule_index`（未命中为 -1）与 `rule_count`（完整快照的
+        规则总条数）均基于完整规则快照（含 `system_prompt` 与其他请求头规则）。`samples` 恒为数组
+        （空列表为 `[]`，不为 `null`），按 `request_count` 降序、`last_seen_at` 降序、`id` 升序排列；
+        `limit` 是观察列表的容量上限（2000）。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -5002,6 +5031,75 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AgentUASamplesResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/settings/agent-profiles:
+    put:
+      tags: [admin]
+      summary: 全量替换 Agent 图标配置
+      description: |
+        全量替换 Agent 图标配置（`profiles` 必填数组，最多 200 条，不接受 `null`）。元素 `name` 必须是
+        非空且唯一的规范化 Agent 标识；`icon` 为 `builtin:<id>` 或 PNG data URI（`data:image/png;base64,...`，
+        解码后带 PNG 魔数且不超过 32 KiB），`icon` 为空串的项在落库前过滤，显式传 `[]` 表示清空全部自定义图标。
+        保存成功后当前实例立即重载识别引擎快照（若设置已落库但当前实例重载失败返回 500），其他实例在 30 秒内收敛。
+        审计日志只记录图标摘要（自定义 PNG 记 base64 字符数），不落 base64 原文。仅系统 `admin` 可用。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAgentProfilesRequest'
+      responses:
+        '200':
+          description: 更新后的 Agent 图标配置（已过滤空图标项）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentProfilesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/settings/agent-identify-test:
+    post:
+      tags: [admin]
+      summary: 试算 Agent 识别规则
+      description: |
+        用草稿 `rules` 或当前线上生效规则对给定的 `headers` 与 `system_prompt` 试算一次 Agent 识别，
+        只读不写库、不写审计日志。**省略 `rules` 字段表示使用线上生效规则；不要传 `null`，传 `null` 会返回 400**；
+        传入数组（含 `[]`）时按该草稿规则试算（最多 100 条），数组顺序即匹配优先级。`headers` 的 header 名
+        大小写不敏感，`system_prompt` 供 `source=system_prompt` 规则匹配（最多扫描前 8192 字节）。仅系统 `admin` 可用。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentIdentifyTestRequest'
+      responses:
+        '200':
+          description: 识别试算结果（8 个字段恒返回）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentIdentifyTestResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -6530,6 +6628,138 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/auth/providers:
+    get:
+      tags: [user]
+      summary: 登录方式公开信息
+      description: |
+        返回登录页需要展示的 OIDC 单点登录入口信息：当前是否启用与登录按钮显示名。
+        不返回 issuer、client_id、任何密钥或回调地址；未启用时仍返回 200（`oidc.enabled: false`）。
+        读取全局设置失败返回 500。
+      security: []
+      responses:
+        '200':
+          description: OIDC 登录入口信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OIDCProvidersResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/auth/oidc/start:
+    get:
+      tags: [user]
+      summary: 发起 OIDC 单点登录
+      description: |
+        按当前已保存的 OIDC 设置发起授权码 + PKCE（S256）登录流程：拉取 issuer 的 discovery 文档，
+        生成一次性 `state`、`nonce` 与 PKCE verifier，把 state 的 SHA-256 哈希、nonce 与密封后的
+        verifier 存入 `oidc_login_states`（10 分钟过期，发起时尽力清理过期行），随后 302 跳转到
+        IdP 授权端点。
+
+        同时下发登录流程绑定 Cookie `aigate_oidc_state`：值为 state，`HttpOnly`、`SameSite=Lax`、
+        `Path=/api/auth/oidc`、`Max-Age=600`；请求为 TLS 或携带 `X-Forwarded-Proto: https` 时
+        附加 `Secure`。
+
+        未启用返回 404 `oidc login is not enabled`；同一 IP 每分钟最多 60 次，超限返回 429
+        `too many requests` 并带 `Retry-After`（至少 1）；限流后端异常时放行。
+        discovery 失败、state / nonce / verifier 生成失败或写登录状态失败等情况不返回错误细节，
+        统一 302 跳转 `/ui/login?sso_error=1`；读取全局设置失败返回 500。
+
+        issuer、client_id、client_secret 与回调地址均来自管理后台 OIDC 设置；回调地址由
+        `public_base_url` 计算：`<public_base_url>/api/auth/oidc/callback`（去掉
+        `public_base_url` 末尾 `/` 后拼接；启用 OIDC 时 `public_base_url` 不得带路径）。issuer 须与
+        IdP 的 `issuer` 值逐字节一致（含末尾 `/`），discovery 按精确匹配校验。
+      security: []
+      responses:
+        '302':
+          description: 跳转到 IdP 授权端点（失败时跳转 `/ui/login?sso_error=1`）
+          headers:
+            Location:
+              description: IdP 授权端点 URL（带 `client_id`、`redirect_uri`、`scope`、`state`、`nonce`、`code_challenge` 等参数），或失败时的 `/ui/login?sso_error=1`
+              schema:
+                type: string
+            Set-Cookie:
+              description: "登录流程绑定 Cookie `aigate_oidc_state`（`HttpOnly`、`SameSite=Lax`、`Path=/api/auth/oidc`、`Max-Age=600`；请求为 TLS 或 `X-Forwarded-Proto: https` 时加 `Secure`）"
+              schema:
+                type: string
+        '404':
+          description: OIDC 登录未启用（`oidc login is not enabled`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 同一 IP 发起过于频繁（`too many requests`）
+          headers:
+            Retry-After:
+              description: 建议重试等待秒数（至少 1）
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/auth/oidc/callback:
+    get:
+      tags: [user]
+      summary: OIDC 登录回调
+      description: |
+        浏览器 OIDC 授权回调。先校验 query `state` 与 Cookie `aigate_oidc_state` 常量时间相等，
+        通过后立即清除绑定 Cookie 并一次性消费 `oidc_login_states` 行（不存在、已过期或已消费均按
+        失败处理，防重放）；query 中出现 `error` 或 `error_description` 或缺少 `code` 也按失败处理。
+        随后用状态行中密封的 PKCE verifier 与当前 OIDC 设置向 IdP 换 token，校验 ID Token
+        （签名、issuer、audience、有效期、nonce 与邮箱声明），再按规范化邮箱复用既有账号或自动创建
+        普通用户，并下发与密码登录一致的 `aigate_session` 会话。
+
+        成功时 302 跳转 `/ui/`；任何失败只 302 跳转 `/ui/login?sso_error=1`，不返回错误细节，
+        也不记录 state、nonce、code、code_verifier、token、client_secret 等敏感值。
+        本端点不使用请求体。
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+          description: IdP 返回的授权码；缺失按登录失败处理
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 必须与 Cookie `aigate_oidc_state` 一致；缺失或不匹配按登录失败处理
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+          description: IdP 返回的错误码；出现即按登录失败处理
+        - name: error_description
+          in: query
+          required: false
+          schema:
+            type: string
+          description: IdP 返回的错误描述；出现即按登录失败处理
+      responses:
+        '302':
+          description: |
+            成功跳转 `/ui/` 并下发会话 Cookie；失败跳转 `/ui/login?sso_error=1`。
+            成功时还会清除 OIDC 登录绑定 Cookie。
+          headers:
+            Location:
+              description: 成功为 `/ui/`，失败为 `/ui/login?sso_error=1`
+              schema:
+                type: string
+            Set-Cookie:
+              description: "成功下发 HttpOnly 会话 Cookie `aigate_session`（`Path=/`、`SameSite=Lax`、`Max-Age=86400`，TLS 或 `X-Forwarded-Proto: https` 时加 `Secure`）；成功与失败均清除 `aigate_oidc_state`（`Max-Age=0`），因此可包含多条 Set-Cookie 头"
+              schema:
+                type: string
+
   /api/user/me:
     get:
       tags: [user]
@@ -6544,6 +6774,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Me'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/agent-icons:
+    get:
+      tags: [user]
+      summary: 读取 Agent 图标配置
+      description: |
+        返回全部 Agent 图标配置（每项仅 `name` 与 `icon` 两字段），供登录用户展示 Agent 标识图标；
+        优先读取本实例内存快照，否则回读数据库。`profiles` 恒为非 null 数组（无配置时为 `[]`）。
+        所有登录角色可读；没有查询参数。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Agent 图标配置列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentProfilesResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
@@ -7454,9 +7707,9 @@ components:
       required: false
       description: |
         聚合维度，缺省 `date`。与 `usage/summary` 的 `GroupBy` 独立，额外支持
-        `endpoint`、`agent` 与 `status_code`。`agent` 按当前 `settings.agent_ua_rules`
-        规则解析出的客户端智能体聚合；`group_by=date` 可与 `agent` 过滤组合，得到单个
-        智能体的按日走势。
+        `endpoint`、`agent` 与 `status_code`。`agent` 按请求时识别并计入用量的客户端智能体规范名聚合
+        （识别规则见 `settings.agent_identify_rules`）；`group_by=date` 可与 `agent` 过滤组合，
+        得到单个智能体的按日走势。
       schema:
         type: string
         enum: [date, model, key, user, group, endpoint, agent, status_code]
@@ -11040,13 +11293,18 @@ components:
         email:
           type: string
           description: |
-            登录邮箱（trim 后小写）；省略或空串视为不变。尚无密码的账号首次设置密码时必须
-            同时提供 `email` 与 `password`；非法邮箱返回 400 `invalid email`，重复邮箱返回
-            409 `email already exists`。
+            登录邮箱（trim 后小写）；省略或空串视为不变。尚无邮箱且尚无密码的存量账号首次启用
+            登录时必须同时提供 `email` 与 `password`；已有邮箱但尚无密码的账号（例如 OIDC
+            单点登录自动创建或其他仅凭邮箱存在的账号）可单独通过 `password` 设置密码，无需再次
+            提供 `email`。非法邮箱返回 400 `invalid email`，重复邮箱返回 409
+            `email already exists`。
         password:
           type: string
           writeOnly: true
-          description: 新登录密码（8–128 字节）；提供后吊销该用户的全部会话。
+          description: |
+            新登录密码（8–128 字节）；提供后吊销该用户的全部会话。尚无邮箱且尚无密码的存量账号
+            首次启用登录时，邮箱与密码必须同时提供，否则返回 400
+            `email and password must be provided together`。
 
     Project:
       type: object
@@ -11568,6 +11826,49 @@ components:
             minimum: 1
           description: 全量替换该分组的绑定；空数组清除全部绑定。每个用户必须存在且 `role=group_admin`。
 
+    AgentIdentifyRule:
+      type: object
+      description: |
+        一条有序 Agent 识别规则。按数组顺序匹配，首条命中的规则生效。`source` 为 `header`（请求中省略或空串同效）
+        时匹配 HTTP 请求头，`header` 省略时默认为 `User-Agent`；`source` 为 `system_prompt` 时匹配系统提示词
+        文本（`header` 必须为空）。`name` 省略或为空时为捕获模式：`pattern` 必须恰好包含一个捕获组，捕获文本经
+        规范名口径处理后生效；`name` 非空时为固定名模式：`pattern` 不得包含捕获组，且 `name` 必须是规范名。
+      additionalProperties: false
+      required: [pattern]
+      properties:
+        source:
+          type: string
+          enum: [header, system_prompt]
+          description: 匹配来源；请求中省略或空串按 `header` 处理。响应中恒为归一后的 `header` 或 `system_prompt`
+        header:
+          type: string
+          description: |
+            `source=header` 时的请求头名（省略默认 `User-Agent`，凭据类请求头禁止作为识别来源，响应中归一为
+            CanonicalMIMEHeaderKey 形式）；`source=system_prompt` 时必须为空，响应中为空时省略该字段
+        pattern:
+          type: string
+          pattern: '\S'
+          description: 必填；Go RE2 正则，最长 512 字节，默认区分大小写（需要时写 `(?i)`），首尾空白不裁剪
+        name:
+          type: string
+          maxLength: 64
+          description: 可选固定名；非空时必须是规范名且 `pattern` 不得有捕获组。响应中为空时省略该字段
+
+    AgentProfile:
+      type: object
+      description: 一个 Agent 的展示名称与图标配置
+      additionalProperties: false
+      required: [name, icon]
+      properties:
+        name:
+          type: string
+          description: 必填；非空且唯一的规范化 Agent 标识（ASCII 小写规范名）
+        icon:
+          type: string
+          description: |
+            必填字段（值允许为空串，保存时过滤空串项）；图标值为 `builtin:<id>`（后缀 1..40 位 `[a-z0-9-]`）
+            或 PNG data URI（`data:image/png;base64,...`，解码后 8 B–32 KiB 且带 PNG 魔数）
+
     AgentUARule:
       type: object
       description: |
@@ -11612,14 +11913,17 @@ components:
           description: 当前规则快照给出的规范名；未命中规则时为空串
         matched_rule_index:
           type: integer
-          description: 命中的规则下标，从 0 开始；未命中任何规则时为 -1
+          description: 命中规则在完整规则快照中的下标，从 0 开始；未命中任何规则时为 -1
         match_kind:
           type: string
           enum: [rule, prefix, none]
           description: |
             `rule` = 命中普通规则；`prefix` = 命中默认兜底规则 `^([^/;(\s]+)`，取首个产品 token
             作为规范名；`none` = 未命中任何规则（`agent` 为空串、`matched_rule_index` 为 -1）。
-      required: [user_agent, request_count, first_seen_at, last_seen_at, agent, matched_rule_index, match_kind]
+        match_source:
+          type: string
+          description: 按 User-Agent/Header 规则预览的匹配来源，命中为 `"header"`，未命中为空串；预览不执行 `system_prompt` 规则
+      required: [user_agent, request_count, first_seen_at, last_seen_at, agent, matched_rule_index, match_kind, match_source]
 
     AgentUASamplesResponse:
       type: object
@@ -11636,6 +11940,76 @@ components:
           type: integer
           description: 观察列表容量上限（2000），达到上限后不再接纳新 UA
       required: [samples, rule_count, limit]
+
+    UpdateAgentProfilesRequest:
+      type: object
+      properties:
+        profiles:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/AgentProfile'
+          description: 全量图标配置数组（最多 200 条，不接受 `null`）；显式 `[]` 清空全部自定义图标
+      required: [profiles]
+
+    AgentProfilesResponse:
+      type: object
+      properties:
+        profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentProfile'
+          description: Agent 图标配置列表；恒为非 null 数组（空列表为 `[]`）
+      required: [profiles]
+
+    AgentIdentifyTestRequest:
+      type: object
+      properties:
+        rules:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AgentIdentifyRule'
+          description: |
+            可选草稿规则数组（最多 100 条），数组顺序即匹配优先级。省略该字段表示使用线上生效规则；
+            不要传 `null`，传 `null` 会返回 400。传入数组（含 `[]`）时按该草稿规则试算。
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+          description: 可选请求头键值对；header 名大小写不敏感，属性值均为字符串
+        system_prompt:
+          type: string
+          description: 可选系统提示词文本，供 `source=system_prompt` 的规则匹配
+
+    AgentIdentifyTestResponse:
+      type: object
+      properties:
+        matched:
+          type: boolean
+          description: 是否命中任一规则（`matched_rule_index >= 0`）
+        agent:
+          type: string
+          description: 识别出的规范 Agent 标识；未命中时为空串
+        matched_rule_index:
+          type: integer
+          description: 命中的规则下标（从 0 开始）；未命中任何规则时为 -1
+        rule_count:
+          type: integer
+          description: 本次试算所用的规则条数（草稿规则长度或当前线上规则快照条数）
+        source:
+          type: string
+          description: 命中规则的来源（`header` 或 `system_prompt`）；未命中时为空串
+        header:
+          type: string
+          description: 命中规则匹配的请求头名；未命中或非 `header` 来源规则时为空串
+        pattern:
+          type: string
+          description: 命中规则的正则文本；未命中时为空串
+        icon:
+          type: string
+          description: 命中 Agent 当前配置的图标（`builtin:<id>` 或 PNG data URI）；未命中或未配置图标时为空串
+      required: [matched, agent, matched_rule_index, rule_count, source, header, pattern, icon]
 
     Settings:
       type: object
@@ -11696,8 +12070,16 @@ components:
           items:
             $ref: '#/components/schemas/AgentUARule'
           description: |
-            有序 User-Agent 规范化规则（数组顺序即匹配优先级）。服务启动时若列尚未初始化会写入
-            9 条初始规则（旧内置识别规则）；`[]` 表示显式清空，重启不会重新写入。
+            当前识别规则中 User-Agent 头规则的只读兼容子集投影（元素仅含 `pattern` 与可选 `name`，
+            保持其在完整规则中的相对顺序）；默认 11 条识别规则下对应 9 条。显式清空全部规则后为 `[]`，
+            重启不会重新写入。完整规则（含 `source`/`header` 与 `system_prompt` 规则）见 `agent_identify_rules`。
+        agent_identify_rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentIdentifyRule'
+          description: |
+            完整有序 Agent 识别规则（含 `source` 与 `header`）。服务启动时若列尚未初始化会写入默认规则种子；
+            恒为非 null 数组（未初始化时返回 `[]`）。`agent_ua_rules` 仅返回其中 User-Agent 子集（只含 `pattern`/`name`）。
         smtp_host:
           type: string
           default: ''
@@ -11727,8 +12109,10 @@ components:
           type: string
           default: ''
           description: |
-            站点访问地址前缀（邮件里拼绝对链接用），如 `https://aigate.example.com/ui`。
-            空串允许；非空须为绝对 http(s) URL 且不带查询/片段，尾部 `/` 保存时去掉
+            站点源地址（不带路径），如 `https://aigate.example.com`。通知邮件据此追加 `/ui/...` 等
+            UI 路径拼成绝对链接，OIDC 回调地址由它派生为 `<public_base_url>/api/auth/oidc/callback`。
+            空串允许；非空须为绝对 http(s) URL 且不带查询/片段，尾部 `/` 保存时去掉；启用 OIDC 时
+            不得带路径（未启用时可保存带路径值，但启用时会被拒绝）
         cost_alert_enabled:
           type: boolean
           default: true
@@ -11757,7 +12141,30 @@ components:
           description: |
             突增告警最小金额门槛（结算币种整单位，`0` = 无门槛）：目标日成本低于该金额时不触发
             突增告警。默认 1
-      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount]
+        oidc_enabled:
+          type: boolean
+          default: false
+          description: OIDC 单点登录总开关；默认 `false`
+        oidc_issuer_url:
+          type: string
+          default: ''
+          description: |
+            OIDC issuer URL；保存时去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` /
+            `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段；最长 512 字节；须与 IdP 的
+            `issuer` 值逐字节一致（含末尾 `/`）
+        oidc_client_id:
+          type: string
+          default: ''
+          description: OIDC 客户端 ID；保存时去首尾空白，最长 255 字节
+        oidc_client_secret_set:
+          type: boolean
+          readOnly: true
+          description: 是否已保存 OIDC 客户端密钥（只读输出；密钥、密文与掩码永不返回）
+        oidc_display_name:
+          type: string
+          default: ''
+          description: 登录按钮显示名（空串表示使用默认文案）；保存时去首尾空白，最长 64 字节
+      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, agent_identify_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount, oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret_set, oidc_display_name]
 
     SettingsUpdateRequest:
       type: object
@@ -11810,9 +12217,23 @@ components:
           items:
             $ref: '#/components/schemas/AgentUARule'
           description: |
-            可选。省略保持不变；`[]` 清空；数组整体替换并保留顺序。未知字段、非法正则、
-            空 `pattern`、捕获组数量不符、非规范固定名均返回 400 且不落库。保存成功后当前
-            实例立即生效，其他实例在 30 秒内收敛。
+            兼容旧字段，可选。省略保持不变；仅接受 User-Agent 头规则（其他来源规则返回 400），元素仅含
+            `pattern` 与可选 `name`（旧版规则结构：`name` 省略或为空时 `pattern` 须恰好包含一个捕获组，
+            `name` 非空时为固定名且 `pattern` 不得包含捕获组）；非空数组写入时与当前 `system_prompt` 和其他请求头
+            规则合并（传入的非兜底 UA 规则在前，保留的非 UA 规则随后，UA 兜底规则排在最后），仅更新内部
+            识别规则（`agent_identify_rules` 列），不写旧列；传 `[]` 清空全部规则。若同时传
+            `agent_identify_rules` 则以新字段为准。未知字段、非法正则、空 `pattern`、捕获组数量不符、
+            非规范固定名均返回 400 且不落库。保存成功后当前实例立即生效，其他实例在 30 秒内收敛。
+        agent_identify_rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentIdentifyRule'
+          description: |
+            可选。新版完整识别规则 JSON 数组（最多 100 条）：省略保持不变，显式 `null` 返回 400；
+            传入数组（含 `[]`）时整体替换完整规则并优先于 `agent_ua_rules`。非 User-Agent 头或
+            `system_prompt` 规则请使用本字段（旧字段 `agent_ua_rules` 仅接受 User-Agent 规则）。
+            未知字段、非法 `source`、凭据请求头、非法正则、空 `pattern`、捕获组数量不符或非规范固定名
+            均返回 400 且不落库。保存成功后当前实例立即生效，其他实例在 30 秒内收敛。
         smtp_host:
           type: string
           description: 空串表示停用邮件通道；保存时先去首尾空白，内部含空白/控制字符则拒绝
@@ -11836,7 +12257,10 @@ components:
           description: 必须为 `none` / `starttls` / `tls`
         public_base_url:
           type: string
-          description: 空串允许；非空须为绝对 http(s) URL 且带主机名、不含查询/片段
+          description: |
+            空串允许；非空须为绝对 http(s) URL 且带主机名、不含查询/片段。启用 OIDC 时不得带路径
+            （须为站点源地址，如 `https://aigate.example.com`），否则返回 400
+            `public_base_url must not contain a path when oidc is enabled`
         cost_alert_enabled:
           type: boolean
           description: 成本告警总开关；省略保持原值
@@ -11861,6 +12285,33 @@ components:
           description: |
             突增告警最小金额门槛（结算币种整单位）；不得为负，非法返回 400
             `cost_spike_min_amount must not be negative`
+        oidc_enabled:
+          type: boolean
+          description: |
+            OIDC 单点登录总开关。启用时要求 `oidc_issuer_url`、`oidc_client_id` 已配置或本次提供，
+            已保存或本次提供 `oidc_client_secret`，且 `public_base_url` 非空，否则返回 400
+            `oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true`
+            或 `public_base_url is required when oidc_enabled is true`；启用时 `public_base_url` 带路径
+            返回 400 `public_base_url must not contain a path when oidc is enabled`
+        oidc_issuer_url:
+          type: string
+          description: |
+            OIDC issuer URL；去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` / `127.0.0.1`
+            允许 `http`），不含 userinfo、查询或片段，最长 512 字节；须与 IdP 的 `issuer` 值逐字节
+            一致（含末尾 `/`）；非法返回 400
+            `oidc_issuer_url must be an https URL`，超长返回 `oidc_issuer_url is too long`
+        oidc_client_id:
+          type: string
+          description: OIDC 客户端 ID；去首尾空白，最长 255 字节（超长返回 `oidc_client_id is too long`）
+        oidc_client_secret:
+          type: string
+          writeOnly: true
+          description: |
+            只写：出现且非空时更新（写时加密存储，审计只记 `***`），省略或空串保持原值
+            （不能用空值清除）
+        oidc_display_name:
+          type: string
+          description: 登录按钮显示名；去首尾空白，最长 64 字节（超长返回 `oidc_display_name is too long`）
 
     TestEmailRequest:
       type: object
@@ -12149,11 +12600,11 @@ components:
         agent:
           type: string
           description: |
-            按当前 `settings.agent_ua_rules` 规则解析请求完整 User-Agent 得到的规范名：
-            规则按配置顺序匹配，首条产生非空名字的规则生效；捕获模式取唯一捕获组的捕获文本
-            （按规范名口径：ASCII 小写、仅 RFC 9110 产品 token 字符、最多 64 字节），固定名模式
-            取固定名（保存时已校验为规范名）。全部未命中、User-Agent 缺失或规则为空时为 `""`；
-            规则变更不回溯改写历史行，该字段出现前的历史行也为 `""`。
+            请求入库时按当时生效的完整识别规则（`agent_identify_rules`：`header` 规则匹配请求头，
+            对话入口还在提示词改写前惰性匹配 `system_prompt` 规则）识别出的规范名：规则按配置顺序
+            匹配，首条产生非空名字的规则生效；捕获模式取唯一捕获组的捕获文本（按规范名口径：ASCII 小写、
+            仅 RFC 9110 产品 token 字符、最多 64 字节），固定名模式取固定名。全部未命中或规则为空时为
+            `""`；规则变更不回溯改写历史行，该字段出现前的历史行也为 `""`。
         prompt_tokens:
           type: integer
         completion_tokens:
@@ -12233,7 +12684,7 @@ components:
           description: 按 `service_model_id` 从服务端模型表解析的名称（含停用未删除模型）；查不到为空串
         agent:
           type: string
-          description: 按 `settings.agent_ua_rules` 解析出的客户端智能体；未识别为空串
+          description: 请求入库时按当前识别规则（`settings.agent_identify_rules`）识别出的客户端智能体规范名；未识别为空串
         prompt_tokens:
           type: integer
         completion_tokens:
@@ -12384,7 +12835,7 @@ components:
           type: string
         agent:
           type: string
-          description: 从请求 User-Agent 归一化出的客户端智能体标识；缺失或无法解析时为空串
+          description: 请求入库时按当前识别规则识别出的客户端智能体规范名；未识别或历史行为空串
         endpoint:
           type: string
           description: 本次请求命中的数据面端点（如 `/v1/chat/completions`）；无法归类或内部路由调用时为空串
@@ -12641,7 +13092,7 @@ components:
           description: 仅 `group_by=endpoint` 或 `group_by=status_code` 时出现；空串表示无法归类的流量
         agent:
           type: string
-          description: 仅 `group_by=agent` 时出现；空串表示 User-Agent 缺失、未命中任何规则或规则为空（含历史行）
+          description: 仅 `group_by=agent` 时出现；空串表示请求时未命中识别规则或规则为空（含升级前历史行）
         status_code:
           type: integer
           description: 仅 `group_by=status_code` 时出现，为失败请求的 HTTP 状态码
@@ -14061,6 +14512,24 @@ components:
           type: string
           description: 本次会话绑定的 CSRF token，用于后续写操作的 `X-CSRF-Token` 头
       required: [user, csrf_token]
+
+    OIDCProviderInfo:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: 当前是否启用 OIDC 单点登录
+        display_name:
+          type: string
+          description: 登录按钮显示名；空串表示使用默认文案（「使用 SSO 登录」/「Sign in with SSO」）
+      required: [enabled, display_name]
+
+    OIDCProvidersResponse:
+      type: object
+      properties:
+        oidc:
+          $ref: '#/components/schemas/OIDCProviderInfo'
+      required: [oidc]
 
     UserPasswordChangeRequest:
       type: object

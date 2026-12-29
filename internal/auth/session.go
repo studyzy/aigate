@@ -37,6 +37,16 @@ const (
 	csrfHeaderName     = "X-CSRF-Token"
 )
 
+// OIDC 登录流程的浏览器绑定 Cookie 约束。
+const (
+	// OIDCStateCookieName 是 OIDC 登录绑定 Cookie 的名称（浏览器 flow 与 state 绑定）。
+	OIDCStateCookieName = "aigate_oidc_state"
+	// OIDCStateTTL 是 OIDC 登录流程（state / nonce / PKCE verifier）的有效期。
+	OIDCStateTTL = 10 * time.Minute
+	// oidcStateCookiePath 限制绑定 Cookie 只随 OIDC 登录路由发送。
+	oidcStateCookiePath = "/api/auth/oidc"
+)
+
 // SessionInfo 是经 Cookie 会话认证后注入请求 context 的会话信息。
 type SessionInfo struct {
 	// ID 是登录会话（user_sessions 行）的主键，用于登出与保留当前会话。
@@ -97,6 +107,35 @@ func ClearSessionCookie(w http.ResponseWriter, r *http.Request) {
 		Name:     SessionCookieName,
 		Value:    "",
 		Path:     "/",
+		Expires:  time.Unix(0, 0),
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   isSecureRequest(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// SetOIDCStateCookie 下发 OIDC 登录绑定 Cookie：Path=/api/auth/oidc、HttpOnly、SameSite=Lax、
+// 10 分钟有效；请求经 TLS 或 X-Forwarded-Proto=https 时附加 Secure。
+func SetOIDCStateCookie(w http.ResponseWriter, r *http.Request, state string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     OIDCStateCookieName,
+		Value:    state,
+		Path:     oidcStateCookiePath,
+		Expires:  time.Now().Add(OIDCStateTTL),
+		MaxAge:   int(OIDCStateTTL / time.Second),
+		HttpOnly: true,
+		Secure:   isSecureRequest(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// ClearOIDCStateCookie 清除 OIDC 登录绑定 Cookie（Max-Age=0）。
+func ClearOIDCStateCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     OIDCStateCookieName,
+		Value:    "",
+		Path:     oidcStateCookiePath,
 		Expires:  time.Unix(0, 0),
 		MaxAge:   -1,
 		HttpOnly: true,

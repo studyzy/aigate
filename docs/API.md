@@ -15,7 +15,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | Data plane | `/v1/*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key` | Data-plane key (`sk-ag-…`) |
 | Admin plane | `/admin/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of a user with `role=admin` (all routes) or `role=group_admin` (department-scoped routes only) (`gk-…`) |
 | User plane | `/api/user/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of any enabled user (`gk-…`) |
-| Web login | `/api/auth/*` | none for login; session cookie plus `X-CSRF-Token` for logout | Username or email and password |
+| Web login | `/api/auth/*` | none for login; session cookie plus `X-CSRF-Token` for logout | Username or email and password; optional OIDC SSO (configured in settings) |
 | MCP plane | `/mcp/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | A2A plane | `/a2a/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | Health check | `/healthz` | none | — |
@@ -2235,8 +2235,8 @@ Partial update.
 | `tpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | `>= 0`; `0` = unlimited. Negative → `400 max_parallel_requests must not be negative`. |
 | `allowed_model_ids` | array of integer | Downstream model allowlist; explicit `[]` clears it. |
-| `email` | string | Login email; omitted or empty leaves it unchanged. An account with no password yet must receive `email` and `password` together. Invalid → `400 invalid email`; duplicate → `409 email already exists`. |
-| `password` | string | New login password (8–128 bytes); setting it revokes all of that user's sessions. |
+| `email` | string | Login email; omitted or empty leaves it unchanged. An account with neither email nor password must receive `email` and `password` together; an account that already has an email but no password (for example one auto-provisioned by OIDC SSO, or any other email-only account) can have its password set with `password` alone. Invalid → `400 invalid email`; duplicate → `409 email already exists`. |
+| `password` | string | New login password (8–128 bytes); setting it revokes all of that user's sessions. Accounts with neither email nor password must provide `email` and `password` together, otherwise `400 email and password must be provided together`. |
 
 `type` is immutable on update (a `type` field in the body is ignored). The endpoints in this
 section only operate on normal users: an id that names a project row returns `404 user not found`
@@ -2670,14 +2670,15 @@ Per-request usage details, newest first. Accepts the same time-range and id filt
 }
 ```
 
-`agent` is the canonical name resolved from the full request `User-Agent` by the current
-`settings.agent_ua_rules` rules (for example `codex`, `dsh`, or a plain product token such as
-`curl`): rules are tried in configuration order and the first one that yields a non-empty name
-wins; a capture-mode rule uses the text of its single capture group (normalized to ASCII
-lowercase, RFC 9110 product token characters only, at most 64 bytes), and a fixed-name rule uses
-its name (already validated as a canonical name when saved). When no rule matches, the
-`User-Agent` is missing or the rule list is empty, the value is `""`. Rule changes never rewrite
-historical rows; rows written before this field existed also carry `""`.
+`agent` is the canonical Agent name identified at request accounting time by the current
+`settings.agent_identify_rules` rules (for example `codex`, `dsh`, `openclaw`, or a plain product token such as
+`curl`; rule format and per-protocol prompt extraction are in §3.7 "Agent identification rules"): rules are tried
+in configuration order and the first one that yields a non-empty name wins; a capture-mode rule uses the text of its
+single capture group (normalized to ASCII lowercase, RFC 9110 product token characters only, at most 64 bytes), and a
+fixed-name rule uses its name (already validated as a canonical name when saved). Chat ingresses identify from headers
+plus pre-rewrite system prompt, while non-chat ingresses match header rules only. When no rule matches or the rule list
+is empty, the value is `""`. Rule changes never rewrite historical rows; rows written before this field existed
+also carry `""`.
 
 Errors on both: `400` for an invalid date, `group_by`, or id filter; `500` on a database error.
 
@@ -2983,7 +2984,7 @@ Per-dimension usage dashboard query. Only counted, quota-eligible requests (incl
 | `start` / `end` | string | `YYYY-MM-DD`, interpreted in the business timezone; `end` includes the whole day; omitting both means no date bound; an invalid date or `start > end` returns `400`. |
 | `provider_model_id` / `service_model_id` / `api_key_id` / `user_id` / `group_id` | integer | Optional exact filters; presence matters, so explicit `0` is a filter too (`group_id=0` = ungrouped, `service_model_id=0` = traffic without a resolved downstream model). A non-negative-integer value is required (`400` otherwise). |
 | `endpoint` | string | Optional exact filter; presence matters, so `endpoint=` matches the empty endpoint (unclassified traffic). |
-| `agent` | string | Optional exact filter for the canonical name resolved from the full request `User-Agent` by the current `settings.agent_ua_rules` rules (same semantics as the `agent` field of `/admin/usage/logs`). Accepted only with `group_by=agent` or `group_by=date` (either may also carry `endpoint`) and cannot be combined with the model/key/user/group id filters; other combinations return `400`. Presence matters, so `agent=` matches unknown agents (empty string). With `group_by=date` it yields that agent's daily trend. |
+| `agent` | string | Optional exact filter for the canonical name identified at accounting time by the current `settings.agent_identify_rules` rules (same semantics as the `agent` field of `/admin/usage/logs`; see §3.7). Accepted only with `group_by=agent` or `group_by=date` (either may also carry `endpoint`) and cannot be combined with the model/key/user/group id filters; other combinations return `400`. Presence matters, so `agent=` matches unknown agents (empty string). With `group_by=date` it yields that agent's daily trend. |
 | `sort` | string | `cost` (default), `requests`, `tokens`, `success_rate`, or `dimension`. `date` and `status_code` are always ascending. |
 | `order` | string | `asc` or `desc` (default). |
 | `limit` / `offset` | integer | `limit` defaults to 50 (max 500), `offset` defaults to 0; both affect `rows` only. |
@@ -3195,31 +3196,50 @@ Global settings, stored as a single row.
 | `global_max_parallel_requests` | integer | Org-wide maximum concurrent in-flight requests; default `0` = unlimited. |
 | `user_key_limit` | integer | Maximum self-service keys per user; default `5`; `0` = unlimited (see §4.4). |
 | `platform_currency` | string | Platform settlement currency (ISO 4217, upper case); default `CNY`. Every request's `cost_platform_nanos` is converted to this currency at accounting time and frozen there. |
-| `agent_ua_rules` | array | User-Agent normalization rules, each `{pattern, name?}`: `pattern` is a regular expression; when `name` is omitted or empty the pattern must contain exactly one capture group, whose captured text becomes the canonical name; a non-empty `name` is used as a fixed name and the pattern must contain no capture groups. A canonical name is ASCII lowercase, RFC 9110 product token characters only, at most 64 bytes. Array order is match priority. On startup, if not yet initialized, the service seeds 9 initial rules (the previous built-in recognition rules), so the default behaviour is unchanged; `[]` means explicitly cleared and is never re-seeded on restart. |
+| `agent_ua_rules` | array | Legacy User-Agent rule view (compatibility field): the subset of the currently effective rules that match the `User-Agent` header. Each element contains strictly `pattern` and optional `name` (the `name` key is omitted when empty). **Always an array** (`[]`, never `null`). Use `agent_identify_rules` for the full rule set; read/write and merge semantics are described below. |
+| `agent_identify_rules` | array | Full ordered Agent identification rules (**always an array**, empty list `[]`; listed in OpenAPI `Settings.required`). Items have shape `{source?, header?, pattern, name?}` (only `pattern` is required), array order is match priority, at most 100 items. The resolved identity applies to both the usage `agent` dimension and Agent context policies (§3.17). See "Agent identification rules" below for structure, validation, the 11 default rules and migration. |
 | `smtp_host` | string | SMTP host; `""` = the email channel is off (in-site notifications keep working). |
 | `smtp_port` | integer | SMTP port; required and in 1..65535 when `smtp_host` is set. |
 | `smtp_username` | string | SMTP username; `""` = no AUTH. When `smtp_host` is set and this is non-empty, a saved password must exist. |
 | `smtp_password_set` | bool | **Read-only output**: whether an SMTP password is saved. The password, its ciphertext and any mask are never returned. |
 | `smtp_from` | string | Sender address (`a@b` or `Display Name <a@b>`); required when `smtp_host` is set. |
 | `smtp_security` | string | Connection security: `none`, `starttls` (default) or `tls`; certificates are always verified. |
-| `public_base_url` | string | Site access URL prefix used to build absolute links in emails (for example `https://aigate.example.com/ui`); may be `""`. |
+| `public_base_url` | string | Bare site origin (no path, for example `https://aigate.example.com`) from which absolute links are derived: notification emails append UI paths such as `/ui/...`, and the OIDC redirect URI is `<public_base_url>/api/auth/oidc/callback`. May be `""`; a trailing `/` is trimmed on save. A value containing a path may still be stored while `oidc_enabled` is false, but enabling OIDC rejects it. |
 | `cost_alert_enabled` | bool | Cost-alert master switch; default `true`. When `false`, cost burn-rate and cost-spike evaluation are skipped (overrides and showback are unaffected; see §3.19). |
 | `cost_burn_threshold_percent` | integer | Burn-rate threshold percent in 1..100; default `90`. See §3.19 for the trigger rule. |
 | `cost_spike_multiplier` | number | Cost-spike multiplier in 1..1000; default `2`. |
 | `cost_spike_min_amount` | integer | Cost-spike minimum spend (whole settlement-currency units, `>= 0`); default `1`; `0` = no minimum. |
+| `oidc_enabled` | bool | OIDC SSO master switch; default `false`. |
+| `oidc_issuer_url` | string | OIDC issuer URL; `""` when unset. When set it must be an absolute `https` URL (only `localhost` / `127.0.0.1` may use `http`) without userinfo, query or fragment; at most 512 bytes. It must exactly match the IdP's `issuer` value (byte-for-byte, including any trailing slash). |
+| `oidc_client_id` | string | OIDC client ID; `""` when unset; at most 255 bytes. |
+| `oidc_client_secret_set` | bool | **Read-only output**: whether an OIDC client secret is saved. The secret, its ciphertext and any mask are never returned. |
+| `oidc_display_name` | string | Login button label; `""` uses the default label; at most 64 bytes. |
 
 #### GET /admin/settings
 
-This read is department-scoped: `admin` receives the full `Settings` object, while a `group_admin` receives only the three display fields `default_token_quota_rules`, `quota_unit`, and `platform_currency` (no SMTP fields, `agent_ua_rules`, `public_base_url`, or other settings). `PUT /admin/settings` remains `admin`-only.
+This read is department-scoped: `admin` receives the full `Settings` object, while a `group_admin` receives only the three display fields `default_token_quota_rules`, `quota_unit`, and `platform_currency` (no SMTP fields, `agent_ua_rules`, `agent_identify_rules`, `public_base_url`, OIDC fields, or other settings). `PUT /admin/settings` remains `admin`-only.
 
-When the service starts, the default row is created and, if `agent_ua_rules` is not yet initialized,
-the 9 initial rules (the previous built-in recognition rules) are seeded at that point. Aside from
-`agent_ua_rules`, defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `0`, `0`, `5`, `CNY`; SMTP fields
-default to `smtp_security = "starttls"` and empty/`0` otherwise (so `smtp_password_set` is `false`);
-the cost-alert fields default to `cost_alert_enabled = true`, `cost_burn_threshold_percent = 90`,
-`cost_spike_multiplier = 2`, `cost_spike_min_amount = 1`.
-`GET` therefore always returns the stored `agent_ua_rules`; it is `[]` only after an administrator
-explicitly clears it.
+When the service starts, the default settings row is created, and the Agent identification engine (`agentUAEng.Start`)
+initializes `settings.agent_identify_rules` if that column is still the empty string (not yet initialized), writing the
+seeded/migrated result back to the new column only (neither the engine nor `PUT` writes the legacy `agent_ua_rules`
+column afterwards). When legacy `agent_ua_rules` is also empty, the **11 default rules** are seeded (8 specific `User-Agent`
+rules + 2 preset OpenClaw/Hermes `system_prompt` rules + 1 `User-Agent` first-token catch-all; see "Agent identification
+rules" below). When legacy `agent_ua_rules` is non-empty (for example the previous 9 built-in rules or custom UA rules),
+the legacy rules are parsed and the two built-in `system_prompt` rules not already present (deduplicated by `name` or
+`pattern`) are inserted immediately before the default `User-Agent` catch-all `^([^/;(\s]+)` (or appended at
+the end if no catch-all exists), then written to the new column with a compare-and-swap. An explicit `[]` saved by an
+administrator is never re-seeded on restart.
+
+Aside from the rule fields, defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `0`, `0`, `5`, `CNY`; SMTP fields default to
+`smtp_security = "starttls"` and empty/`0` otherwise (so `smtp_password_set` is `false`); OIDC fields default to `oidc_enabled = false` and empty strings (so `oidc_client_secret_set` is `false`); the cost-alert fields default to
+`cost_alert_enabled = true`, `cost_burn_threshold_percent = 90`, `cost_spike_multiplier = 2`, and
+`cost_spike_min_amount = 1`.
+
+`GET` returns the current full rule list in `agent_identify_rules` (falling back to reading the legacy `agent_ua_rules`
+column only in an unseeded compatibility environment where the new column is still `""`). `agent_ua_rules` is derived from
+that same rule list as its `User-Agent` header rule subset (only `pattern` and non-empty `name`). Under fresh defaults
+`agent_identify_rules` therefore has **11** entries while `agent_ua_rules` has **9**; both reflect stored rules and are
+`[]` once explicitly cleared.
 
 ```json
 {
@@ -3234,7 +3254,27 @@ explicitly clears it.
   "platform_currency": "CNY",
   "agent_ua_rules": [
     {"pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
-    {"pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"}
+    {"pattern": "(?i)^(dsh)(?:[-_]|[/;(\\s]|$)"},
+    {"pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"},
+    {"pattern": "(?i)^codebuddy-code(?:[/;(\\s]|$)", "name": "codebuddy-code"},
+    {"pattern": "(?i)^codebuddy-ide(?:[/;(\\s]|$)", "name": "codebuddy-ide"},
+    {"pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
+    {"pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
+    {"pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+    {"pattern": "^([^/;(\\s]+)"}
+  ],
+  "agent_identify_rules": [
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^(dsh)(?:[-_]|[/;(\\s]|$)"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^codebuddy-code(?:[/;(\\s]|$)", "name": "codebuddy-code"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^codebuddy-ide(?:[/;(\\s]|$)", "name": "codebuddy-ide"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+    {"source": "system_prompt", "pattern": "^You are a personal assistant running inside OpenClaw", "name": "openclaw"},
+    {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
+    {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
   ],
   "smtp_host": "",
   "smtp_port": 0,
@@ -3246,7 +3286,12 @@ explicitly clears it.
   "cost_alert_enabled": true,
   "cost_burn_threshold_percent": 90,
   "cost_spike_multiplier": 2,
-  "cost_spike_min_amount": 1
+  "cost_spike_min_amount": 1,
+  "oidc_enabled": false,
+  "oidc_issuer_url": "",
+  "oidc_client_id": "",
+  "oidc_client_secret_set": false,
+  "oidc_display_name": ""
 }
 ```
 
@@ -3265,20 +3310,26 @@ Partial update.
 | `global_max_parallel_requests` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_max_parallel_requests must be >= 0`. |
 | `user_key_limit` | integer | Must be `>= 0`; `0` means unlimited. |
 | `platform_currency` | string | Must be a 3-letter ISO 4217 code; an empty string is rejected (there is no "unset" settlement currency). Case-insensitive, stored upper case. Changing it only affects requests accounted afterwards. |
-| `agent_ua_rules` | array | Optional. Omitted keeps the current rules; `[]` clears them; an array replaces them as a whole and preserves order. Element validation is the same as the `GET` field: a non-array, unknown fields, an empty/invalid regular expression, a wrong capture-group count or a non-canonical fixed name all return `400` and nothing is stored. After a successful save the writing instance takes effect immediately and other instances converge within 30 seconds. |
+| `agent_ua_rules` | array | Optional compatibility field that **accepts only `User-Agent` header rules** (each item contains only `pattern` and optional `name`, the legacy rule shape). Rules with `system_prompt` or any other header return `400` (`agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`). Omitted keeps current rules; a non-empty array is **merged** into the current full rules in the order "submitted non-catch-all UA rules → preserved non-User-Agent rules (existing `system_prompt` and custom header rules in their existing relative order) → submitted default catch-all `^([^/;(\s]+)` rules", and the merged list must still satisfy the 100-rule cap; `[]` **clears all rules** (including prompt and custom-header rules). Writes only the `agent_identify_rules` column. |
+| `agent_identify_rules` | array | Optional. New full identification rule array (at most 100 items). Omitted keeps current rules; **must be a JSON array — explicit `null` returns `400`**. An array (including `[]`) replaces the entire rule list and its order; `[]` clears all rules. When both `agent_identify_rules` and `agent_ua_rules` are sent in the same request, **`agent_identify_rules` takes precedence** (`agent_ua_rules` is neither validated nor applied). Element validation is described under "Agent identification rules" below: unknown fields, invalid `source`, credential headers, invalid/empty `pattern`, wrong capture-group count or a non-canonical `name` all return `400` and nothing is stored. After a successful save the writing instance reloads its snapshot immediately and other instances converge within 30 seconds. |
 | `smtp_host` | string | `""` disables email. Surrounding whitespace is trimmed before validation; internal whitespace or control characters are rejected. |
 | `smtp_port` | integer | Required and in 1..65535 when `smtp_host` is non-empty. |
 | `smtp_username` | string | When `smtp_host` is non-empty and this is non-empty, a saved or submitted password is required; otherwise `400 smtp password is required when smtp_username is set`. With an empty `smtp_host` the username is stored without that check. |
 | `smtp_password` | string | **Write-only**: when present and non-empty it replaces the saved password (encrypted at rest); omitted or empty keeps the current one (there is no way to clear it with an empty value). Plaintext max 256 bytes (`400 smtp_password must be at most 256 bytes`). |
 | `smtp_from` | string | Required when `smtp_host` is non-empty and must parse with `net/mail.ParseAddress` to a non-empty address. |
 | `smtp_security` | string | Must be `none`, `starttls` or `tls`; validated even when `smtp_host` is empty. |
-| `public_base_url` | string | `""` is allowed. Non-empty must be an absolute `http`/`https` URL with a host name and no query or fragment; a trailing `/` is trimmed on save. |
+| `public_base_url` | string | `""` is allowed. Non-empty must be an absolute `http`/`https` URL with a host name and no query or fragment; a trailing `/` is trimmed on save. When `oidc_enabled` is true it must have no path (a bare origin such as `https://aigate.example.com`), otherwise `400 public_base_url must not contain a path when oidc is enabled`. With a bare origin, notification emails append UI paths such as `/ui/...` while the OIDC redirect URI appends `/api/auth/oidc/callback`. |
 | `cost_alert_enabled` | bool | Optional; omitted keeps the current value. |
 | `cost_burn_threshold_percent` | integer | Optional; must be in 1..100. Other values → `400 cost_burn_threshold_percent must be between 1 and 100`. |
 | `cost_spike_multiplier` | number | Optional; must be in 1..1000. Other values → `400 cost_spike_multiplier must be between 1 and 1000`. |
 | `cost_spike_min_amount` | integer | Optional; must be `>= 0`. Negative → `400 cost_spike_min_amount must not be negative`. |
+| `oidc_enabled` | bool | Optional. Enabling requires `oidc_issuer_url`, `oidc_client_id`, a saved or submitted `oidc_client_secret` and a non-empty `public_base_url`; otherwise `400 oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true` or `400 public_base_url is required when oidc_enabled is true`. Enabling also rejects a `public_base_url` that contains a path with `400 public_base_url must not contain a path when oidc is enabled`. |
+| `oidc_issuer_url` | string | Optional; trimmed. Non-empty must be an `https` absolute URL (only `localhost` / `127.0.0.1` may use `http`) without userinfo, query or fragment, at most 512 bytes, and must exactly match the IdP's `issuer` value (byte-for-byte, including any trailing slash). Invalid → `400 oidc_issuer_url must be an https URL`; too long → `400 oidc_issuer_url is too long`. |
+| `oidc_client_id` | string | Optional; trimmed. At most 255 bytes; too long → `400 oidc_client_id is too long`. |
+| `oidc_client_secret` | string | **Write-only**: when present and non-empty it replaces the saved secret (encrypted at rest); omitted or empty keeps the current one (there is no way to clear it with an empty value). |
+| `oidc_display_name` | string | Optional; trimmed. Login button label; at most 64 bytes; too long → `400 oidc_display_name is too long`. |
 
-`agent_ua_rules` validation failures return `400` with a message starting with `agent_ua_rules`; element errors include the rule index (for example `agent_ua_rules[0].pattern is not a valid regular expression: …`).
+`agent_identify_rules` validation failures return `400` with messages starting with `agent_identify_rules` (for example `agent_identify_rules must be a JSON array` or `agent_identify_rules[0].pattern is not a valid regular expression: …`). `agent_ua_rules` validation failures start with `agent_ua_rules`, and non-User-Agent rules return `agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`. Both fields write only the `settings.agent_identify_rules` column; on success the current instance immediately calls `Reload` on the rule and icon snapshot, and other instances converge via the 30-second TTL refresh.
 
 SMTP fields are validated as one effective configuration (the current saved values merged with the
 submitted fields); if any check fails the whole request returns `400` and nothing is written.
@@ -3287,6 +3338,22 @@ Host-dependent checks (port, sender, and the username-requires-password rule) ap
 length limit and `public_base_url` are validated.
 `smtp_password_set` is read-only — if present in the request it is ignored. Audit records log field
 changes, with `smtp_password` always recorded as `***`/`***`.
+
+OIDC fields are validated as one effective candidate (current saved values merged with the submitted
+fields) and only when the request touches at least one OIDC field or `public_base_url` — an unrelated
+settings update is never rejected because a previously stored OIDC configuration is currently
+incomplete. Any validation failure returns `400` and nothing is written. `oidc_client_secret` is
+write-only and is never returned; `oidc_client_secret_set` is read-only and is ignored in requests.
+Audit records log `oidc_client_secret` changes only as `***`/`***`. The OIDC redirect URI is not
+stored separately: it is computed from `public_base_url` as
+`<public_base_url>/api/auth/oidc/callback` (a trailing `/` on `public_base_url` is trimmed first).
+
+**Upgrade note:** an existing `public_base_url` that contains a path (for example the legacy `/ui`
+example, `https://aigate.example.com/ui`) is still accepted while OIDC is disabled, but must be
+changed to the bare origin before enabling OIDC. Enabling rejects it with
+`400 public_base_url must not contain a path when oidc is enabled`. With a bare origin, notification
+emails append UI paths such as `/ui/...`, while the OIDC redirect URI appends
+`/api/auth/oidc/callback`.
 
 Invalid cost-alert values reject the whole request before anything is written; changes to the four
 cost-alert fields are audited on the `settings` resource like other fields.
@@ -3303,7 +3370,7 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; quota rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; `agent_ua_rules` not an array, unknown fields, invalid regular expression, wrong capture-group count or invalid fixed name; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid cost-alert values (`cost_burn_threshold_percent`, `cost_spike_multiplier`, `cost_spike_min_amount`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
+| 400 | Invalid JSON or body over 1 MiB; quota rules not a JSON array; invalid scope; `user_key_limit < 0`; negative rate/parallel limits; invalid `platform_currency`; `agent_identify_rules` is `null`/non-array, exceeds 100 items, has unknown fields, invalid `source`/`header`, credential headers, invalid/empty regex, wrong capture-group count or invalid fixed name; `agent_ua_rules` contains non-User-Agent rules, is not an array, fails its own validation, or exceeds 100 items after merging with preserved rules; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid OIDC configuration (issuer URL scheme/format/length, client ID or display-name length, missing required fields when enabled, `public_base_url` missing when enabled, a path in `public_base_url` when enabled); invalid cost-alert values (`cost_burn_threshold_percent`, `cost_spike_multiplier`, `cost_spike_min_amount`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
 | 500 | Database error; or the settings were saved but this instance failed to reload the User-Agent rules (`settings saved, but this instance failed to reload user-agent rules: …`). |
 
 ##### Global quota unit
@@ -3344,6 +3411,87 @@ limit.
   always counts tokens.
 - **Audit.** Settings updates are recorded on the `settings` resource; a changed `quota_unit`
   adds a `quota_unit` before/after entry.
+
+##### Agent identification rules (`agent_identify_rules`)
+
+`agent_identify_rules` maps to the OpenAPI schema `AgentIdentifyRule` (`type: object`, `additionalProperties: false`,
+`required: [pattern]`). Each rule has the following fields (in responses `source` and `header` are normalized; an empty
+`header` or `name` key is omitted):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `source` | string | Optional (OpenAPI `enum: [header, system_prompt]`): `header` matches an HTTP request header, `system_prompt` matches system prompt text. Omitted or `""` in a request is treated as `header`; responses always emit `"header"` or `"system_prompt"`. Any other value returns `400`. |
+| `header` | string | For `source=header` (or omitted `source`), the request header name: omitted or `""` defaults to `User-Agent`; must be a valid RFC 9110 header name (letters, digits and `tchar` symbols) and is normalized on save to canonical MIME header case (`CanonicalMIMEHeaderKey`, e.g. `x-my-agent` → `X-My-Agent`), which is what responses return. **Credential headers are forbidden as a source** (list below), returning `400`. For `source=system_prompt`, `header` must be omitted or empty and is omitted in responses (a non-empty value returns `400`). |
+| `pattern` | string (**required**) | Go RE2 regular expression (OpenAPI `required: [pattern]`, `pattern: '\S'`, i.e. non-whitespace), **at most 512 bytes** (UTF-8 byte count, not character count). Leading/trailing whitespace is not trimmed, but a whitespace-only string is rejected. Case-sensitive by default; write `(?i)` inside the regex for case-insensitive matching. Must compile as a valid regex. |
+| `name` | string | Optional fixed name (OpenAPI `maxLength: 64`). **Fixed-name mode** (non-empty `name`): `pattern` **must contain no capture groups** (`NumSubexp == 0`; `(?:...)` non-capturing groups do not count), and `name` itself must already be a canonical name (ASCII lowercase, RFC 9110 product token `tchar` characters only, non-empty, at most 64 bytes — i.e. `CanonicalName(name) == name`; uppercase or non-canonical characters return `400`). **Capture mode** (`name` omitted or `""`, omitted in responses): `pattern` **must contain exactly one capture group** (`NumSubexp == 1`); the captured text is canonicalized (ASCII lowercased, non-`tchar` characters dropped, truncated to at most 64 bytes) and used as the Agent name. If the canonicalized result is empty, the rule does not win and matching continues to the next rule. |
+
+Credential header denylist (case-insensitive): these 9 header names are always rejected — `authorization`, `proxy-authorization`, `cookie`,
+`set-cookie`, `x-api-key`, `x-api-token`, `api-key`, `x-auth-token`, `x-access-token` — plus any header name whose
+lowercase form starts with `x-api-` and contains `key` (error `...header must not be a credential header`). This prevents API
+keys or session cookies from being captured into an Agent identifier and leaked into dashboards, exports or audit logs.
+
+Order and evaluation semantics:
+
+- Rules are evaluated in array order; the **first rule that produces a non-empty Agent name wins** and stops evaluation. If none matches, `agent` is `""`.
+- `header` rules: the header value is read and `TrimSpace`d; if empty after trimming the rule is skipped. Header lookup on HTTP requests is case-insensitive.
+- `system_prompt` rules: **lazy evaluation** — the system prompt is extracted only when matching reaches the first `system_prompt` rule that needs it (after all earlier rules failed to win), at most once per request, and at most the **first 8192 bytes** are scanned by regex (trimmed to valid UTF-8 at the cut).
+- Array size limit is **100** (`0`–`100` items are all valid; explicit `[]` clears all rules so every request resolves to `agent = ""`, and restart never re-seeds).
+
+The 11 default rules (exact seed order on a fresh install, 0-based indices):
+
+| Index | `source` | `header` | `pattern` (regex literal) | `name` | Note |
+|------|-----------|-----------|------------------------|--------|------|
+| 0 | `header` | `User-Agent` | `(?i)^(codex)(?:[-_]|[/;(\s]|$)` | — (capture) | Codex (capture mode) |
+| 1 | `header` | `User-Agent` | `(?i)^(dsh)(?:[-_]|[/;(\s]|$)` | — (capture) | Short dsh token (capture mode) |
+| 2 | `header` | `User-Agent` | `(?i)^deepseek-harness(?:[-_]|[/;(\s]|$)` | dsh | DeepSeek Harness (fixed name dsh) |
+| 3 | `header` | `User-Agent` | `(?i)^codebuddy-code(?:[/;(\s]|$)` | codebuddy-code | CodeBuddy Code (fixed name) |
+| 4 | `header` | `User-Agent` | `(?i)^codebuddy-ide(?:[/;(\s]|$)` | codebuddy-ide | CodeBuddy IDE (fixed name) |
+| 5 | `header` | `User-Agent` | `(?i)^(?:cli\b.*codebuddy(?:[/_\s-]|$)|codebuddy(?:[/_\s-]|$).*\bcli\b)` | codebuddy-code | CLI + codebuddy combined UA (fixed name) |
+| 6 | `header` | `User-Agent` | `(?i)^(?:codebuddy[-_ ]?ide\b|codebuddy(?:[/_\s-]|$))` | codebuddy-ide | CodeBuddy IDE variant UA (fixed name) |
+| 7 | `header` | `User-Agent` | `(?i)^workbuddy\b|^cli\b.*workbuddy(?:[/_\s-]|$)` | workbuddy | WorkBuddy (fixed name) |
+| 8 | `system_prompt` | (omitted) | `^You are a personal assistant running inside OpenClaw` | openclaw | Preset OpenClaw system-prompt rule (fixed name) |
+| 9 | `system_prompt` | (omitted) | `^You are Hermes Agent, built by Nous Research` | hermes | Preset Hermes system-prompt rule (fixed name) |
+| 10 | `header` | `User-Agent` | `^([^/;(\s]+)` | — (capture) | Default catch-all: first User-Agent product token (capture) |
+
+Preset system-prompt regex literals (both are capture-free fixed-name rules anchored at the start of the system prompt):
+
+- OpenClaw: `source=system_prompt`, `pattern` is `^You are a personal assistant running inside OpenClaw`, `name` is `openclaw` (default index 8).
+- Hermes: `source=system_prompt`, `pattern` is `^You are Hermes Agent, built by Nous Research`, `name` is `hermes` (default index 9).
+- The default `User-Agent` first-token catch-all `^([^/;(\s]+)` is fixed last in the default order (0-based index **10**).
+
+Full default `agent_identify_rules` JSON array on a fresh install (identical to the `GET /admin/settings` response field):
+
+```json
+[
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(dsh)(?:[-_]|[/;(\\s]|$)"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^codebuddy-code(?:[/;(\\s]|$)", "name": "codebuddy-code"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^codebuddy-ide(?:[/;(\\s]|$)", "name": "codebuddy-ide"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+  {"source": "system_prompt", "pattern": "^You are a personal assistant running inside OpenClaw", "name": "openclaw"},
+  {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
+  {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
+]
+```
+
+Per-protocol system prompt extraction (taken from the **pre-rewrite raw request body**; non-empty parts are joined with newline `\n`, and the joined text is capped at 8192 bytes):
+
+| Ingress protocol | Route | `system_prompt` extraction scope |
+|-----------------|-------|----------------------------|
+| Chat Completions (`chat.completions`) | `POST /v1/chat/completions` | The **leading consecutive** `messages` items with `role` `system` or `developer` (stops at the first item with any other `role` or a non-object item). Each message's `content` may be a string or a content-block array (blocks with `type` `text` or no `type` contribute non-empty `text`). |
+| Anthropic Messages (`anthropic.messages`) | `POST /v1/messages` | Top-level `system` field (a string, or a content-block array of `type: text` / untyped blocks joined with `\n`). `messages` is not scanned. |
+| Responses (`responses`) | `POST /v1/responses` | Top-level non-empty string `instructions` (if present) first, followed by the **leading consecutive** `input` items with `role` `system` or `developer` (content blocks additionally allow `type: input_text`). |
+
+Scope and timing of the resolved identity:
+
+- **Three chat ingresses** (`POST /v1/chat/completions`, `POST /v1/messages`, `POST /v1/responses`): after the raw request JSON is parsed and **before Agent context prompt rewriting/injection and Responses history merging**, full identification runs (evaluating both `header` and `system_prompt` rules). The resulting canonical name is stored in the request context and used for **both**:
+  1. **The usage `agent` dimension**: persisted to `llm_usage_logs.agent` and used by usage queries for `agent` filtering and `group_by=agent` aggregation (rule changes never rewrite historical usage rows);
+  2. **Agent context prompt policies** (§3.17): matching policies by that `agent` for prompt rewriting and filter stripping. Policies therefore match the client identity derived from the original prompt, not from prompt text the gateway injected afterwards.
+- **Non-chat ingresses** (such as `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank`, `/v1/decisions`, `/decisions`, `/v1/systemone`, `/systemone`): only request headers are supplied, so **only `header` rules are evaluated** and `system_prompt` rules are skipped.
+
 #### POST /admin/settings/test-email
 
 Sends a test email synchronously with the **currently saved** SMTP configuration (subject
@@ -3369,9 +3517,10 @@ Request body:
 #### GET /admin/settings/agent-ua-samples
 
 Returns the raw `User-Agent` strings observed on the data plane (deduplicated by exact bytes,
-case-sensitive), together with a classification computed live from the current `agent_ua_rules`
-snapshot. System admin only, with the same permission as the other global settings routes; no
-request body and no query parameters.
+case-sensitive), together with a live classification preview computed from the current **full**
+`agent_identify_rules` rule snapshot (User-Agent-only preview; see the scope note below).
+System admin only, with the same permission as the other global settings routes; no request body
+and no query parameters.
 
 ```json
 {
@@ -3383,10 +3532,11 @@ request body and no query parameters.
       "last_seen_at": "2026-12-25T12:30:00Z",
       "agent": "codex",
       "matched_rule_index": 0,
-      "match_kind": "rule"
+      "match_kind": "rule",
+      "match_source": "header"
     }
   ],
-  "rule_count": 9,
+  "rule_count": 11,
   "limit": 2000
 }
 ```
@@ -3397,11 +3547,19 @@ request body and no query parameters.
 | `samples[].user_agent` | string | The original, unmodified `User-Agent` header. |
 | `samples[].request_count` | integer | Number of requests carrying that exact string. |
 | `samples[].first_seen_at` / `last_seen_at` | string | RFC 3339 timestamps of the first and most recent observation. |
-| `samples[].agent` | string | Canonical agent name produced by the current rules; `""` when no rule matches. |
-| `samples[].matched_rule_index` | integer | Index into the current `agent_ua_rules` array, **0-based**; `-1` when no rule matches. |
+| `samples[].agent` | string | Canonical agent name produced by the current rules for this preview; `""` when no rule matches. |
+| `samples[].matched_rule_index` | integer | Index into the current **full rule snapshot** (i.e. `agent_identify_rules` order), **0-based**; `-1` when no rule matches. **Not** an index into the `agent_ua_rules` subset: under the default 11 rules, the `User-Agent` first-token catch-all is at index **`10`** and the OpenClaw/Hermes prompt rules are at indices `8`/`9`. |
 | `samples[].match_kind` | string | `rule` = a normal rule matched; `prefix` = the default catch-all rule `^([^/;(\s]+)` matched, so `agent` is the first product token; `none` = no rule matched (`agent` is `""` and `matched_rule_index` is `-1`). |
-| `rule_count` | integer | Number of rules in the snapshot used for this response; `0` when the rules are not initialized. |
+| `samples[].match_source` | string | Source type of the matched rule: `"header"` when matched by a header rule, and `""` (empty string) when unmatched. This preview never runs `system_prompt` rules, so `"system_prompt"` never appears here. Always returned (no `omitempty`). |
+| `rule_count` | integer | Number of rules in the **full current rule snapshot** used for this response (the same snapshot as `matched_rule_index`; **`11`** under default rules, `0` when the snapshot is not initialized). |
 | `limit` | integer | Capacity of the observation list (`2000`); once full, new `User-Agent` strings are not admitted. |
+
+Preview matching scope (differs from full live request identification): samples only store `User-Agent`, so
+previewing a sample **supplies only the `User-Agent` header value to the engine and does not supply a system
+prompt**. Consequently only `User-Agent` header rules can match a sample: `system_prompt` rules are not
+executed, and **rules for other custom headers (non-`User-Agent`) do not match in this preview either** (live
+requests carrying those headers can still match them). `rule_count` and `matched_rule_index` nevertheless
+refer to the full snapshot.
 
 Classification is recomputed on every read against the current rule snapshot and is never stored:
 saving new rules changes the next response immediately, no stored sample is rewritten, and requests
@@ -3414,6 +3572,144 @@ returned even for an empty list.
 | 401 | Not authenticated. |
 | 403 | Insufficient role, or cookie-authenticated call without `X-CSRF-Token` (`invalid csrf token`). |
 | 500 | Database error. |
+
+#### PUT /admin/settings/agent-profiles
+
+Replaces the full custom Agent icon configuration (stored in the `agent_profiles` table); maps to OpenAPI
+`PUT /admin/settings/agent-profiles`. **System `admin` only** (`auth.RequireAdmin`);
+`group_admin`, `project_admin` and `user` receive `403 insufficient role`.
+
+Semantics:
+
+- **Full replacement**: the submitted `profiles` replaces all existing custom icon profiles (writes the submitted items and deletes missing ones in one transaction). Passing `[]` explicitly clears all custom icons (the frontend then falls back to its built-in Agent icon mapping).
+- **Empty-icon filtering**: `icon` may be `""` (empty string) during validation, but **items with `icon == ""` are ignored (filtered out) before persistence**; the 200 response likewise returns only the filtered items that were actually saved.
+- **Activation and multi-instance convergence**: after a successful save the current instance immediately reloads the engine snapshot (rules and icons); other instances converge automatically within **30 seconds** via background TTL refresh.
+- **Audit**: writes a `settings` audit entry (`field = "agent_profiles"`) with before/after summaries — built-in icons are recorded as `name=builtin:<id>` and custom PNGs only as `name=custom-png:<base64-chars>chars`; **raw base64 payloads are never written to audit logs**.
+- **Request body size limit**: the whole JSON request body is subject to the global `httpx.MaxBodyBytes` limit (**1 MiB** = 1,048,576 bytes); exceeding it returns `400 request body too large`. Keep uploaded PNG icons compact (the WebUI rasterizes uploads to small PNGs in the browser before submitting).
+
+The request body maps to OpenAPI schema `UpdateAgentProfilesRequest` (`type: object`, `required: [profiles]`):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `profiles` | array | **Required array** (OpenAPI `required: [profiles]`, `maxItems: 200`, items `AgentProfile`): at most **200** items (checked on the submitted array length **before** empty-icon filtering). Omitted, `null` or non-array values return `400 profiles must be a JSON array`. Explicit `[]` clears all custom icons. |
+
+Each item maps to `AgentProfile` (`type: object`, `required: [name, icon]`, `additionalProperties: false` — unknown fields inside an item are rejected on save):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `name` | string | **Required** (in `required: [name, icon]`): non-empty, **unique within the array** canonical Agent identifier — must equal its canonical form (ASCII lowercase, RFC 9110 product token `tchar` characters only, at most 64 bytes, `CanonicalName(name) == name`). Empty, uppercase/non-canonical characters or a duplicate `name` returns `400`. |
+| `icon` | string | **Required key** (in `required`; string value, `""` allowed but filtered on save). Three allowed forms: ① `""` (filtered out before saving, not persisted); ② `builtin:<id>` — literal prefix `builtin:` followed by a **1..40 character** suffix containing only `[a-z0-9-]` (e.g. `builtin:codex`, `builtin:openai`, `builtin:pi`; the backend validates format only, the WebUI renders matching built-in icons and falls back to the default Agent icon for an unknown built-in key); ③ a PNG data URI `data:image/png;base64,<base64>` — the base64 part must be **at most 43000 characters** of valid standard base64, decoding to **8 to 32768 (32 KiB) bytes inclusive** starting with the 8-byte PNG signature (`89 50 4E 47 0D 0A 1A 0A`). SVG/JPEG/WebP data URIs or other prefixes return `400` directly (the WebUI file picker accepts PNG/JPEG/WebP/SVG files and rasterizes them client-side to PNG data URIs at 64×64, 48×48 then 32×32 until the base64 length fits the limit). |
+
+Example request JSON (item 3 shows `icon: ""` being filtered out on save):
+
+```json
+{
+  "profiles": [
+    {"name": "openclaw", "icon": "builtin:codex"},
+    {"name": "hermes", "icon": "builtin:pi"},
+    {"name": "codex", "icon": ""}
+  ]
+}
+```
+
+Response `200 OK` (OpenAPI schema `AgentProfilesResponse`, `required: [profiles]`; `profiles` is **always a non-`null` array**, with empty-icon items removed and submitted order preserved):
+
+```json
+{
+  "profiles": [
+    {"name": "openclaw", "icon": "builtin:codex"},
+    {"name": "hermes", "icon": "builtin:pi"}
+  ]
+}
+```
+
+| Status | Condition |
+|--------|-----------|
+| 200 | Replaced; returns the saved profile list after empty-icon filtering. |
+| 400 | Malformed JSON or body over 1 MiB (`request body too large`); `profiles` omitted, `null` or not an array (`profiles must be a JSON array`); more than 200 items; unknown item fields; `name` empty, non-canonical or duplicated; `icon` with invalid prefix, builtin suffix length/charset violation, base64 longer than 43000 chars, invalid base64, decoded size outside 8–32768 bytes, or missing PNG magic bytes. Error messages usually start with `agent_profiles` or `agent_profiles[i]`. |
+| 401 | Not authenticated (missing/invalid token or disabled user). |
+| 403 | Insufficient role (not `admin`, `insufficient role`), or a cookie-authenticated call missing or with an invalid `X-CSRF-Token` (`invalid csrf token`). |
+| 500 | Database read/write error; or profiles were saved to the database but this instance failed to reload its snapshot (`settings saved, but this instance failed to reload agent profiles: …` — other instances still converge within 30 seconds). |
+
+#### POST /admin/settings/agent-identify-test
+
+Runs a single Agent identification trial against a set of test request headers and a system prompt,
+using either the currently effective live rules or a supplied draft rule list (maps to OpenAPI
+`POST /admin/settings/agent-identify-test`). **System `admin` only** (`auth.RequireAdmin`).
+This endpoint is **read-only**: it does not change or save any rules, does not write to the database,
+and does not write an audit log entry (wrapped with `withoutAudit`). The request JSON body is also
+subject to the global **1 MiB** limit (400 above that) and must be a valid JSON object (`{}` is valid).
+
+The request body maps to OpenAPI schema `AgentIdentifyTestRequest` (`type: object`, **no required properties**; all three fields are optional):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `rules` | array | Optional draft rule array (OpenAPI `maxItems: 100`, items `AgentIdentifyRule`). **Omitting the key** uses the instance's currently effective rule snapshot. Passing an **array** (including `[]`) trials against that draft list (array order is match priority; each rule must pass full `AgentIdentifyRule` validation and the total must be ≤100). **Do not pass `null`**: an explicit `"rules": null` returns `400 agent_identify_rules must be a JSON array`. |
+| `headers` | object | Optional request header map (OpenAPI `type: object` with string `additionalProperties`). **Header names are case-insensitive** (lowercased into a lookup map, matched against each rule's normalized `header`). Values must be strings; non-string values fail JSON unmarshalling and return `400`. |
+| `system_prompt` | string | Optional system prompt text matched by `source=system_prompt` rules; likewise at most the **first 8192 bytes** are scanned (truncated beyond that). When omitted or empty, `system_prompt` rules are skipped because their target text is empty. |
+
+Example request JSON 1 (live rules: `rules` omitted; `User-Agent: curl/8.10.0` misses the specific UA rules at indices 0–7 and then hits the OpenClaw prompt rule at index 8):
+
+```json
+{
+  "headers": {
+    "User-Agent": "curl/8.10.0"
+  },
+  "system_prompt": "You are a personal assistant running inside OpenClaw.\nFollow the user instructions."
+}
+```
+
+Matching `200 OK` response example (under fresh default rules `rule_count` is 11 and the OpenClaw rule index is 8; `icon` is `""` when no custom icon is configured for `openclaw`):
+
+```json
+{
+  "matched": true,
+  "agent": "openclaw",
+  "matched_rule_index": 8,
+  "rule_count": 11,
+  "source": "system_prompt",
+  "header": "",
+  "pattern": "^You are a personal assistant running inside OpenClaw",
+  "icon": ""
+}
+```
+
+Example request JSON 2 (draft `rules` trialling a custom header `X-My-Agent`):
+
+```json
+{
+  "rules": [
+    {"source": "header", "header": "X-My-Agent", "pattern": "^([a-z]+)"},
+    {"pattern": "^([^/;(\\s]+)"}
+  ],
+  "headers": {"x-my-agent": "mybot/1.0"}
+}
+```
+
+This second example matches draft index 0 and returns `matched: true`, `agent: "mybot"`, `matched_rule_index: 0`, `rule_count: 2`, `source: "header"`, `header: "X-My-Agent"` and `pattern: "^([a-z]+)"` (plus `icon` if an icon is currently configured for `mybot`).
+
+Response fields map to OpenAPI schema `AgentIdentifyTestResponse` (`type: object`; `required` lists all **8 fields**, which are always returned):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `matched` | boolean | Whether any rule matched (equivalent to `matched_rule_index >= 0`). |
+| `agent` | string | Canonical Agent identifier (fixed name or canonicalized capture text); `""` when unmatched. |
+| `matched_rule_index` | integer | Matched rule index (**0-based**): index in the draft `rules` array when `rules` was passed, otherwise index in the live full rule snapshot; `-1` when no rule matched. |
+| `rule_count` | integer | Number of rules used for this trial: length of the draft `rules` array when passed (e.g. `0` for `[]`), otherwise the live rule snapshot count (**`11`** under defaults; `0` if no snapshot is initialized). |
+| `source` | string | Source of the matched rule: `"header"` or `"system_prompt"`; `""` when unmatched. |
+| `header` | string | Normalized header name matched by a `source="header"` rule (e.g. `"User-Agent"`, `"X-My-Agent"`); `""` when unmatched or when `source` is `"system_prompt"`. |
+| `pattern` | string | Regex pattern text of the matched rule; `""` when unmatched. |
+| `icon` | string | Icon currently configured for the matched `agent` in the instance icon profile snapshot (`builtin:<id>` or a PNG data URI); `""` when unmatched, when the agent has no icon configured, or when the engine is not wired. Note that `icon` always comes from saved icon profiles even when draft `rules` are trialled. |
+
+Matching behaves like live requests: rules run in array order, `headers` values are `TrimSpace`d, `system_prompt` is capped at 8192 bytes, and the first rule yielding a non-empty canonical name wins (an empty canonicalized capture continues to the next rule).
+
+| Status | Condition |
+|--------|-----------|
+| 200 | Trial completed (an unmatched input also returns `200` with `matched=false` and `matched_rule_index=-1`). |
+| 400 | Malformed JSON or body over 1 MiB (`request body too large`); `rules` is explicitly `null` or not an array; `rules` exceeds 100 items or contains unknown fields, invalid `source`/`header`, credential headers, invalid/empty regex, wrong capture-group count or a non-canonical `name` (error prefix `agent_identify_rules`); a `headers` value is not a string. |
+| 401 | Not authenticated (missing/invalid token or disabled user). |
+| 403 | Insufficient role (not `admin`, `insufficient role`), or a cookie-authenticated call missing or with an invalid `X-CSRF-Token` (`invalid csrf token`). |
+| 500 | Generic internal error fallback (the handler itself does not touch the database or modify rules on its normal path). |
 
 ### 3.8 Webhooks
 
@@ -4624,7 +4920,7 @@ or `400 prefix "<name>" is a reserved route word`. A non-string `custom_headers`
 `aigate` (created when missing; an existing built-in row keeps the administrator's allowlist and
 enabled state; name/alias/prefix conflicts only log a warning and skip without overwriting existing
 rows). Empty `tool_allowlist` / `tool_denylist` enable all operations of the embedded OpenAPI
-snapshot (141 paths / 202 operations). The built-in row has no credentials and grants no keys
+snapshot (147 paths / 208 operations). The built-in row has no credentials and grants no keys
 automatically; administrators still authorize through `PUT /admin/keys/{id}`. `DELETE` on a
 built-in row returns `400 built-in MCP server cannot be deleted` without deleting the row, touching
 key grants or writing a delete audit. `PUT` on a built-in row accepts only `tool_allowlist` /
@@ -5281,9 +5577,11 @@ and only a physically missing row yields `""`. The same rule applies to the owne
 
 ### 3.17 Agent context prompt policies
 
-Agent context policies rewrite the prompt context sent upstream according to the canonical name
-resolved at ingress from the request `User-Agent` by the current `settings.agent_ua_rules` rules
-(e.g. `codex`, `dsh`, `codebuddy-code`). A policy's `agent` must be empty (the global default) or
+Agent context policies rewrite the prompt context sent upstream according to the canonical Agent name
+resolved by the current `settings.agent_identify_rules` rules (e.g. `codex`, `dsh`, `codebuddy-code`,
+`openclaw`, `hermes`). On the three chat ingresses identification runs on the **pre-rewrite raw request body**
+(matching both headers and the extracted system prompt; see §3.7), and the same resolved identity is written to the
+usage `agent` field. A policy's `agent` must be empty (the global default) or
 a canonical name (lowercase, RFC 9110 product token characters only, at most 64 bytes); it does
 not need to be resolvable by any rule. Policies apply on the data plane to
 `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses`, once per request and
@@ -5294,9 +5592,8 @@ the current instance; other instances converge within the 30 s snapshot TTL.
 
 Matching priority: when an agent-specific row exists for that canonical name, only that row is
 used; `enabled=false` on it means no rewrite at all (there is no fallback to the global
-default). Otherwise the enabled global default row applies. A `User-Agent` that matches no
-rule (including a missing one or an empty rule list) resolves to `""` and only matches the
-global default.
+default). Otherwise the enabled global default row applies. When no identification rule
+matches (or the rule list is empty), `agent` is `""` and only global-default policies apply.
 
 | Method | Path | Notes |
 |--------|------|-------|
@@ -5967,8 +6264,7 @@ returned, and each row exposes exactly the 17 user-safe fields `id`, `user_id`, 
 `status_code`, `latency`, `currency`, `cost_platform_nanos`, and `created_at`. The provider-side
 fields `provider_model_id`, `provider`, `model`, `cost_vendor_nanos`, and `count_toward_quota` are
 no longer present. `service_model_name` is resolved from `service_model_id` through the service
-model table (empty string when not found), `agent` uses the configured `agent_ua_rules` UA rule
-resolution, and `currency` is the current platform settlement currency. The existing filters
+model table (empty string when not found), `agent` uses the Agent name identified by the configured `agent_identify_rules` rules at accounting time, and `currency` is the current platform settlement currency. The existing filters
 (including `provider_model_id` as a filter parameter), `page` / `page_size` pagination,
 newest-first ordering, and row-level isolation are unchanged. `/admin/usage/logs`, `summary`, and
 `by-model` keep their existing contracts.
@@ -6171,6 +6467,97 @@ Revokes the session named by the `aigate_session` cookie and clears the cookie. 
 idempotent: a missing or already-invalid cookie still returns `200 {"ok": true}`. A valid session
 requires `X-CSRF-Token`; a missing or mismatched token returns `403 invalid csrf token`.
 
+#### OIDC single sign-on
+
+OIDC SSO is optional and stays off until an administrator enables it in Settings (see §3.7). It
+needs `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, a non-empty `public_base_url` (the
+redirect URI is computed as `<public_base_url>/api/auth/oidc/callback`, with a trailing `/` on
+`public_base_url` trimmed first; when OIDC is enabled `public_base_url` must be a bare origin with
+no path, so an existing value containing a path such as the legacy `/ui` example must be changed to
+the bare origin first), and optionally `oidc_display_name` as the login button label.
+Enabling SSO does not remove the username/email + password login or existing access tokens: users
+with a password can still call `POST /api/auth/login`, and OIDC login never consumes or changes
+API keys or access tokens. The OIDC client calls the issuer discovery, token and JWKS endpoints
+through the same SSRF-protected outbound path as upstream requests; with the production default
+(`-allow-private-upstreams=false`), a private/loopback IdP requires
+`-allow-private-upstreams=true`.
+
+With a bare `public_base_url` such as `https://aigate.example.com`, notification emails append UI
+paths such as `/ui/...`, while the OIDC redirect URI appends `/api/auth/oidc/callback`.
+`oidc_issuer_url` must exactly match the IdP's `issuer` value byte-for-byte, including any trailing
+slash: discovery requires exact equality.
+
+##### GET /api/auth/providers
+
+Public. Returns `200` with `{"oidc": {"enabled": <bool>, "display_name": "<configured label>"}}`;
+`display_name` is the configured label (empty unless set) and is ignored while disabled. Only the
+enabled flag and display name are exposed — never the issuer, client ID, secret or redirect URI. A
+settings read failure returns `500 internal server error`. The WebUI login page calls this endpoint
+to decide whether to show the SSO button; if the request fails it treats SSO as off.
+
+##### GET /api/auth/oidc/start
+
+Public. Starts an authorization-code + PKCE (S256) flow using the saved settings:
+
+- Fetches the issuer discovery document and creates a one-time `state`, `nonce` and PKCE verifier.
+  The `oidc_login_states` row stores only the SHA-256 of `state`, the nonce and a sealed verifier,
+  expiring after 10 minutes; expired rows are cleaned up best-effort on each start.
+- Sets the binding cookie `aigate_oidc_state` (value = `state`, `HttpOnly`, `SameSite=Lax`,
+  `Path=/api/auth/oidc`, `Max-Age=600`; `Secure` when the request is TLS or carries
+  `X-Forwarded-Proto: https`).
+- Returns `302` with `Location` pointing at the IdP authorization endpoint (carrying
+  `response_type=code`, `client_id`, `redirect_uri`, `scope=openid email profile`, `state`, `nonce`,
+  `code_challenge` and `code_challenge_method=S256`).
+
+When `oidc_enabled` is false it returns `404 oidc login is not enabled`. Attempts are rate limited to
+60 per minute per client IP; over the limit it returns `429 too many requests` with a `Retry-After`
+header (at least 1 second). A rate-limit backend error fails open. A failed discovery, state/nonce/
+verifier creation or login-state write redirects (`302`) to `/ui/login?sso_error=1` without exposing
+any detail; a settings read failure returns `500`.
+
+##### GET /api/auth/oidc/callback
+
+Public browser redirect target. Query parameters: `code`, `state`, `error`, `error_description`.
+Processing order:
+
+1. Verify that `state` is present and equals the `aigate_oidc_state` cookie (constant-time). On a
+   missing cookie or mismatch the state row is not consumed, the cookie is cleared and the browser is
+   redirected (`302`) to `/ui/login?sso_error=1`.
+2. Clear the binding cookie immediately, then atomically consume the `oidc_login_states` row. A
+   missing, expired or already-consumed state is a failure (replay protection).
+3. If `error` or `error_description` is present, or `code` is missing, fail.
+4. Open the stored PKCE verifier, exchange `code` at the token endpoint with the current settings,
+   and verify the ID token (signature against the issuer JWKS, `iss`, `aud`/`azp`, `exp`/`iat`,
+   `nonce` and the email claims).
+5. Normalize the email claim (trim + lowercase); a missing or invalid email fails, and an explicit
+   `email_verified: false` is rejected.
+6. Reuse the account matched by normalized email or auto-provision a new one (rules below).
+7. Issue the same `aigate_session` cookie as password login (`HttpOnly`, `Path=/`, `SameSite=Lax`,
+   24 hours, `Secure` on TLS or `X-Forwarded-Proto: https`) and redirect `302` to `/ui/`.
+
+Every failure redirects (`302`) to `/ui/login?sso_error=1`, clears `aigate_oidc_state`, issues no
+session, and logs only the failing stage and error — never `state`, `nonce`, `code`, `code_verifier`,
+token or `client_secret`. Loading the login page with `sso_error=1` shows a one-time error message
+and strips the query parameter.
+
+Auto-provisioning rules:
+
+- Accounts are matched strictly by the normalized email claim. The subject (`sub`) claim is not
+  stored or used for matching; if the IdP later reports a different email, that email is treated as
+  a new account.
+- An existing matched account is reused only when it is enabled and `type=user`. Its role, group,
+  personal rules, rate limits, model visibility, password hash and tokens are left untouched — an
+  existing `admin` / `group_admin` / `project_admin` user keeps that role. A disabled account or a
+  project principal is rejected (redirect to the error page).
+- A new account gets `role=user`, `type=user`, `group_id=0`, `enabled=true`, no password and no
+  access token. Its username base is the email local part (truncated to 128 bytes), with `-2`, `-3`,
+  … up to `-50` appended while taken; its display name uses the `name` claim, then
+  `preferred_username`, then the email local part. A concurrent first login creating the same email
+  reuses the account that won the insert.
+- An SSO-created user has `has_password: false`, so password login is unavailable until an
+  administrator sets a password with `PUT /admin/users/{id}` (`password` alone is enough for an
+  email-only account). Access tokens remain the normal way to call the API.
+
 ### 4.9 GET /api/user/projects
 
 Lists the projects bound to the caller when its role is `project_admin`, ordered by ascending
@@ -6349,6 +6736,47 @@ Marks all of the caller's unread notifications read and returns the affected cou
 
 With no unread rows the response is `{"updated": 0}`. No audit is written. Cookie-authenticated
 calls require `X-CSRF-Token` (`403 invalid csrf token`).
+
+### 4.12 GET /api/user/agent-icons
+
+Returns all configured custom Agent icons (maps to OpenAPI `GET /api/user/agent-icons`) so frontends can render
+Agent icons in usage dashboards and lists by canonical Agent name. **Readable by every logged-in user role**:
+`admin`, `group_admin`, `project_admin` and `user` (authenticated via `auth.RequireUser`, accepting an
+`Authorization: Bearer …` token or a web session Cookie; `GET` does not require `X-CSRF-Token`). These are global
+display settings, not scoped per user or department; there is no request body and no business query parameter.
+
+Reads prefer the instance's in-memory engine icon snapshot (refreshed immediately on this instance after a save and
+converging on other instances within 30 seconds), falling back to the database when no snapshot provider is wired.
+In both cases `profiles` is **sorted by `name` ascending** and is **always a non-`null` array** (`[]` when
+unconfigured). Each item contains only the two fields `name` and `icon` (both strings), and `icon` is always a
+non-empty stored icon value (`builtin:<id>` or a PNG data URI; empty-string icons were filtered out on save).
+
+Response `200 OK` (OpenAPI schema `AgentProfilesResponse`, `type: object`, `required: [profiles]`):
+
+```json
+{
+  "profiles": [
+    {"name": "hermes", "icon": "builtin:pi"},
+    {"name": "openclaw", "icon": "builtin:codex"}
+  ]
+}
+```
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `profiles` | array | Agent icon profile array (list of `AgentProfile`, each with `required: [name, icon]`); always non-`null` (`[]` when empty), ordered by `name` ascending. |
+| `profiles[].name` | string | Canonical Agent identifier (ASCII lowercase canonical name), matched against the `agent` field in usage/dashboard rows. |
+| `profiles[].icon` | string | Icon value: `builtin:<id>` (built-in icon, 1..40 character `[a-z0-9-]` suffix) or `data:image/png;base64,...` (PNG data URI, 8 B–32 KiB decoded with PNG magic bytes, base64 ≤43000 chars). |
+
+Companion CLI command: `aigatectl self agent-icons` (calls this same `GET /api/user/agent-icons` endpoint).
+
+| Status | Condition |
+|--------|-----------|
+| 200 | Icon profile list returned. |
+| 400 | This endpoint takes no request body and no required query parameters, so normal calls do not trigger `400` (see the §9 Appendix for the common error envelope). |
+| 401 | Not authenticated: missing/invalid Bearer token, disabled user (`missing or invalid bearer token` / `user is disabled`), or invalid session. |
+| 403 | Generic status for insufficient role or CSRF failure; `RequireUser` here accepts all four login roles and `GET` skips CSRF checks, so role alone does not trigger `403`. |
+| 500 | Database query error (when reading from the database instead of the in-memory snapshot). |
 
 ## 5. MCP plane
 
@@ -6651,13 +7079,13 @@ The gateway can encrypt secret columns at rest with AES-256-GCM:
 
 | Topic | Detail |
 |-------|--------|
-| Covered columns | Five columns: `credentials.secrets_json`, `webhooks.secret`, `settings.smtp_password`, `assistant_config.internal_key_enc` (the assistant's internal API key, write-only) and `assistant_approvals.arguments_enc` (sealed approval arguments, cleared to empty on terminal state). Model rows carry no key of their own; upstream keys live only in the credential vault. |
+| Covered columns | Six columns are sealed on write under the same policy: `credentials.secrets_json`, `webhooks.secret`, `settings.smtp_password`, `settings.oidc_client_secret` (the OIDC client secret, write-only), `assistant_config.internal_key_enc` (the assistant's internal API key, write-only) and `assistant_approvals.arguments_enc` (sealed approval arguments, cleared to empty on terminal state). Model rows carry no key of their own; upstream keys live only in the credential vault. |
 | Ciphertext format | `enc:v2:<key-id>:<base64(nonce ‖ ciphertext)>`, where `key-id` is the first 8 bytes of SHA-256 over the raw 32-byte key as 16 lowercase hex characters. Legacy `enc:v1:` + base64(nonce ‖ ciphertext) remains readable (no key id: tried with the current key, then the previous key). A value with neither prefix is plaintext. |
 | Master key | 64 hex characters or base64 decoding to 32 bytes (`-master-key` / `AIGATE_MASTER_KEY`). **Required unless `-dev` is set**; a missing key without `-dev` refuses startup (`master key is required unless -dev is set...`). |
 | Not configured | Only allowed with `-dev`: values are stored in plaintext and a warning is logged at startup; reads still work. |
 | Configured | New/updated values are encrypted under the current key; existing plaintext rows are left as-is until migrated. |
-| Rotation | Set `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY` (requires `-master-key`, must differ). Background rotation rewrites the five columns from `enc:v1:` / old-key `enc:v2:` to current-key `enc:v2:`, reporting `migrated` / `skipped` / `unrecoverable` / `failed` (`unrecoverable` is permanent; `failed` retries every minute). Clear old tokenvault entries (`aigate:pii:` Redis keys) before removing the previous key. |
-| Migration | `-migrate-encrypt` encrypts existing plaintext rows in all five columns in place and exits, printing `migrated`/`skipped`/`failed`; it is idempotent and requires a master key. |
+| Rotation | Set `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY` (requires `-master-key`, must differ). Background rotation rewrites all six columns (`credentials.secrets_json`, `webhooks.secret`, `settings.smtp_password`, `settings.oidc_client_secret`, `assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`) from `enc:v1:` / old-key `enc:v2:` to current-key `enc:v2:`, reporting `migrated` / `skipped` / `unrecoverable` / `failed` (`unrecoverable` is permanent; `failed` retries every minute). Clear old tokenvault entries (`aigate:pii:` Redis keys) before removing the previous key. |
+| Migration | `-migrate-encrypt` encrypts existing plaintext rows in all six columns in place and exits, printing `migrated`/`skipped`/`failed`; it is idempotent and requires a master key. |
 | Startup self-check | Startup logs a `security self-check` report (mode, encryption + key ids, SSRF value/source, admin bootstrap outcome, per-column `plaintext`/`current_key`/`legacy_v1`/`unknown_key` counts, `metrics_public`) ending with `security self-check complete`; plaintext rows warn but do not block startup. |
 
 See [docs/deploy.md](deploy.md) for the full runbook, including the warning to back up the master key (every encrypted value becomes unreadable if the key is lost) and the upgrade/rotation steps. Do not run 0.3.0 and 0.4.0 replicas together (0.3.0 treats `enc:v2:` as plaintext).

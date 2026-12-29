@@ -918,3 +918,39 @@ func TestUserCredentialAuditRedaction(t *testing.T) {
 		t.Error("audit record must not include password or password_hash fields")
 	}
 }
+
+// TestUpdateUser_EmailOnlyAccountCanSetPassword 断言仅有邮箱（如 SSO 自动建号）的账号
+// 可单独设置密码，且 legacy 无邮箱无密码账号仍需同时提供邮箱与密码。
+func TestUpdateUser_EmailOnlyAccountCanSetPassword(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	ctx := context.Background()
+
+	id, _ := seedUser(t, store, "sso-email-only", model.RoleUser, true)
+	if _, err := store.UpdateUser(ctx, id, map[string]any{"email": "sso@example.com"}); err != nil {
+		t.Fatalf("seed email-only user: %v", err)
+	}
+	status, body := doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(id), adminToken, map[string]any{
+		"password": "secret123",
+	})
+	assertStatus(t, status, http.StatusOK, body)
+	got := mustDecode[userResp](t, body)
+	if got.Email != "sso@example.com" || !got.HasPassword {
+		t.Errorf("update result = %+v, want email sso@example.com and has_password true", got)
+	}
+	u, err := store.GetUserByID(ctx, id)
+	if err != nil {
+		t.Fatalf("get user: %v", err)
+	}
+	if !auth.VerifyPassword(u.PasswordHash, "secret123") {
+		t.Error("email-only account password hash should verify against the new plaintext")
+	}
+
+	legacyID, _ := seedUser(t, store, "legacy-no-email", model.RoleUser, true)
+	status, body = doRequest(t, srv, http.MethodPut, "/admin/users/"+itoa(legacyID), adminToken, map[string]any{
+		"password": "secret123",
+	})
+	assertStatus(t, status, http.StatusBadRequest, body)
+	if msg := decodeError(t, body).Error.Message; msg != "email and password must be provided together" {
+		t.Errorf("error message = %q, want %q", msg, "email and password must be provided together")
+	}
+}

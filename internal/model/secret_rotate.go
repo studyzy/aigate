@@ -38,8 +38,8 @@ type SecretColumnCounts struct {
 }
 
 // RotateSecrets 把 credentials.secrets_json、webhooks.secret、settings.smtp_password、
-// assistant_config.internal_key_enc 与 assistant_approvals.arguments_enc 中旧密钥加密的密文
-// 就地重加密为当前密钥的 v2 密文。
+// settings.oidc_client_secret、assistant_config.internal_key_enc 与
+// assistant_approvals.arguments_enc 中旧密钥加密的密文就地重加密为当前密钥的 v2 密文。
 //
 // 仅扫描非空值：明文与已是当前密钥的 v2 计入 Skipped（不重加密）；v1 或旧密钥 v2 经
 // crypto.Reencrypt 重加密后按「id + 原值」条件更新，条件不匹配（并发改写）计入 Skipped，
@@ -66,6 +66,12 @@ func RotateSecrets(ctx context.Context, store *Store) (RotateResult, error) {
 	if err := rotateSecretColumn(ctx, store, "settings", "smtp_password",
 		func(t *Setting) uint { return t.ID },
 		func(t *Setting) string { return t.SMTPPassword },
+		&result); err != nil {
+		return result, err
+	}
+	if err := rotateSecretColumn(ctx, store, "settings", "oidc_client_secret",
+		func(t *Setting) uint { return t.ID },
+		func(t *Setting) string { return t.OIDCClientSecret },
 		&result); err != nil {
 		return result, err
 	}
@@ -157,8 +163,9 @@ func updateSecretIfUnchanged(
 	return res.RowsAffected > 0, nil
 }
 
-// CountSecretRows 按固定顺序（credentials、webhooks、settings、assistant_config、
-// assistant_approvals）统计五列非空密文的分类计数；assistant_config 为单行配置表。
+// CountSecretRows 按固定顺序（credentials、webhooks、settings.smtp_password、
+// assistant_config、assistant_approvals、settings.oidc_client_secret）统计六列非空密文的
+// 分类计数；assistant_config 为单行配置表，settings.oidc_client_secret 追加在末尾（索引 5）。
 // 空值忽略；非密文计入 Plaintext；enc:v1 计入 LegacyV1；启用加密且 key-id 等于当前主密钥的
 // v2 计入 CurrentKey；其余（旧密钥 v2、未知 key-id、畸形 v2 与禁用加密时的全部 v2）计入 UnknownKey。
 func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, error) {
@@ -168,6 +175,7 @@ func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, e
 		{Table: "settings", Column: "smtp_password"},
 		{Table: "assistant_config", Column: "internal_key_enc"},
 		{Table: "assistant_approvals", Column: "arguments_enc"},
+		{Table: "settings", Column: "oidc_client_secret"},
 	}
 	if err := countSecretColumn(ctx, store, "credentials", "secrets_json",
 		func(t *Credential) string { return t.SecretsJSON }, &counts[0]); err != nil {
@@ -187,6 +195,10 @@ func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, e
 	}
 	if err := countSecretColumn(ctx, store, "assistant_approvals", "arguments_enc",
 		func(t *AssistantApproval) string { return t.ArgumentsEnc }, &counts[4]); err != nil {
+		return counts, err
+	}
+	if err := countSecretColumn(ctx, store, "settings", "oidc_client_secret",
+		func(t *Setting) string { return t.OIDCClientSecret }, &counts[5]); err != nil {
 		return counts, err
 	}
 	return counts, nil

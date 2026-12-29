@@ -31,7 +31,7 @@ import (
 const (
 	maxToolsPerGroup          = 12
 	maxGroupDescriptionBytes  = 8 << 10  // 单组工具描述上限
-	maxTotalDescriptionBytes  = 36 << 10 // 整包工具描述上限
+	maxTotalDescriptionBytes  = 40 << 10 // 整包工具描述上限
 	toolNamePrefix            = "aigate_"
 	maxToolNameLen            = 64
 	adminRootGroup            = "admin_root"
@@ -41,10 +41,13 @@ const (
 // errCatalogBudgetExceeded 是工具描述超出预算的哨兵错误。
 var errCatalogBudgetExceeded = errors.New("assistant tool description budget exceeded")
 
-// catalogExcludedOperations 是固定排除集（方法 + 路径）：会话登录/登出、导入接口不进目录。
+// catalogExcludedOperations 是固定排除集（方法 + 路径）：会话登录/登出、OIDC 登录路由、导入接口不进目录。
 var catalogExcludedOperations = [...]struct{ method, path string }{
 	{method: "post", path: "/api/auth/login"},
 	{method: "post", path: "/api/auth/logout"},
+	{method: "get", path: "/api/auth/providers"},
+	{method: "get", path: "/api/auth/oidc/start"},
+	{method: "get", path: "/api/auth/oidc/callback"},
 	{method: "post", path: "/admin/import"},
 }
 
@@ -57,6 +60,7 @@ var catalogReadOnlyPostWhitelist = map[string]struct{}{
 	"post /admin/provider-models/discover":          {},
 	"post /admin/provider-models/probe-protocols":   {},
 	"post /admin/service-models/{id}/preview":       {},
+	"post /admin/settings/agent-identify-test":      {},
 	"post /admin/settings/test-email":               {},
 	"post /admin/mcp/servers/test":                  {},
 	"post /admin/mcp/servers/{id}/test":             {},

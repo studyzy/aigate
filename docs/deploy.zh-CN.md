@@ -44,7 +44,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` 会创建全部表（共 50 张：`users`、`user_sessions`、`ai_model`、`api_keys`、
+`sql/init.sql` 会创建全部表（共 57 张：`users`、`user_sessions`、`oidc_login_states`、`ai_model`、`api_keys`、
 `llm_usage_logs`、`quota_buckets`、`quota_reservations`、`quota_reservation_items`、
 `usage_outbox`、`daily_usage_summaries`、`daily_usage_models`、`daily_usage_keys`、
 `daily_usage_users`、`daily_usage_groups`、`daily_usage_agents`、`daily_usage_errors`、`user_groups`、`user_group_admins`、
@@ -52,7 +52,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `ai_model_price_rates`、`ai_model_price_corrections`、`billing_calendar`、`currency_rates`、`ai_model_targets`、
 `api_key_service_models`、`api_key_model_rate_limits`、`mcp_servers`、`api_key_mcp_servers`、`mcp_tool_calls`、
 `agents`、`api_key_agents`、`agent_calls`、`memory_bindings`、`guardrails`、`guardrail_bindings`、`guardrail_runs`、`agent_context_policies`、
-`admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`finops_alert_overrides`、`finops_alert_states`），
+`admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`finops_alert_overrides`、`finops_alert_states`、`assistant_config`、`assistant_sessions`、`assistant_runs`、`assistant_session_events`、`assistant_run_events`、`assistant_approvals`），
 并写入单例 `settings` 行，作为全局默认值的承载。
 `ai_model` 一张表同时承载上下游模型行，由 `model_type` 区分（`up` 上游部署、`down` 公开下游名），
 协议列为 `protocol_type`（`up` 行存 JSON 字符串数组，`down` 行为空串）；`ai_model_targets` 是路由关联边（`router_id` 必须是
@@ -131,7 +131,7 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | （空） | 引导管理员 token；为空表示「自动生成并打印一次」。 |
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false`（`-dev` 下 `true`） | 是否放行私网/回环上游。未传 `-dev` 时默认 `false`（拒绝）；显式写 `true` 或使用 `-dev` 才放行。显式 flag/环境变量始终优先于模式默认。见「上游 SSRF 策略」。 |
 | `-master-key` | `AIGATE_MASTER_KEY` | （空） | AES-256-GCM 主密钥：64 位 hex 或 base64（解码后 32 字节）。**未传 `-dev` 时为必填**：两者皆无时进程拒绝启动。`-dev` 下为空则禁用加密（明文存储 + 启动告警）。见「密钥加密」。 |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换五列密文为当前密钥；清完旧 tokenvault 条目后才能移除。见「密钥加密」。 |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换六列密文为当前密钥；清完旧 tokenvault 条目后才能移除。见「密钥加密」。 |
 | `-migrate-encrypt` | — | `false` | 一次性启动开关：加密存量明文密钥行后退出（不起服务）。需同时配置 `-master-key`。见「密钥加密」。 |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`es` 或 `cls`；未知名字在启动阶段拒绝。启用后注册 `GET /admin/request-logs` 与 `GET /admin/request-logs/{id}`。 |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 对象，原样交给请求日志插件；非空时必须是合法 JSON 对象。 |
@@ -571,7 +571,8 @@ SMTP 在管理后台 **设置 → 邮件通知** 中配置（或通过 `PUT /adm
 
 - 字段：`smtp_host`、`smtp_port`、`smtp_username`、`smtp_password`（只写，落库加密）、
   `smtp_from`、`smtp_security`（`none` / `starttls` / `tls`，默认 `starttls`，始终校验证书）、
-  `public_base_url`（邮件里拼绝对链接的站点地址前缀）。
+  `public_base_url`（站点源地址、不含路径：邮件绝对链接追加 `/ui/...` 等 UI 路径，OIDC 回调地址
+  `<public_base_url>/api/auth/oidc/callback` 也由它派生）。
 - 保存时对「当前配置 + 本次字段」合并后的生效配置整体校验；非法值返回 `400` 且不写库。
   `smtp_host` 为空表示停用邮件通道。
 - **SMTP 同样受 SSRF 策略约束。** SMTP 连接与其他出站请求一致走 SSRF 防护拨号。私网/回环
@@ -579,13 +580,46 @@ SMTP 在管理后台 **设置 → 邮件通知** 中配置（或通过 `PUT /adm
   放行。未放开时私网/回环 SMTP 主机在拨号时被拒绝：邮件记录为失败，站内通知不受影响。
   请使用可达的公网 SMTP 中继，或对内网中继显式放开本开关。
 
+## OIDC 单点登录（SSO）
+
+OIDC 单点登录为可选能力，默认关闭。在管理后台 **设置 → 单点登录（OIDC）** 中配置（或通过
+`PUT /admin/settings`，见 `docs/API.zh-CN.md` §3.7）：`oidc_issuer_url`、`oidc_client_id`、
+`oidc_client_secret`（只写，落库加密）、`oidc_display_name`（登录按钮文案）与 `oidc_enabled`
+开关。保存后对新的登录立即生效、无需重启；密码登录与既有访问 token 不受影响。
+
+- **回调地址由 `public_base_url` 计算**，不单独存储：
+  `<public_base_url>/api/auth/oidc/callback`（先去掉 `public_base_url` 末尾 `/`）。`public_base_url`
+  必须是外部可访问、能到达网关 `/api/auth/*` 路由的站点源地址（不带路径，例如
+  `https://aigate.example.com`）；使用站点源地址时，通知邮件追加 `/ui/...` 等 UI 路径，OIDC 回调
+  地址追加 `/api/auth/oidc/callback`。设置页以只读 **回调地址** 展示该值；请在身份提供方登记完全
+  相同的值。
+- **升级说明：** 存量 `public_base_url` 若带路径（例如旧示例中的 `/ui`，即
+  `https://aigate.example.com/ui`），在未启用 OIDC 时仍可接受，但必须在启用 OIDC 前改为站点源地址；
+  否则启用时返回 `400 public_base_url must not contain a path when oidc is enabled`。
+- 启用需要 issuer URL、client ID、已保存或本次提交的客户端密钥，以及非空 `public_base_url`。
+  `oidc_issuer_url` 必须为 `https` URL（仅 `localhost` / `127.0.0.1` 允许 `http`），且不含
+  userinfo、查询或片段；须与 IdP 的 `issuer` 值逐字节一致（含末尾 `/`），discovery 按精确匹配校验。
+- **OIDC 同样受 SSRF 策略约束。** issuer discovery、token 端点与 JWKS 都走与上游请求相同的
+  SSRF 防护出站路径。私网/回环 IdP 默认被拒绝；需显式 `-allow-private-upstreams=true`（或
+  `-dev` 下的默认 `true`）才放行。未放开时登录在 discovery 阶段失败，浏览器被重定向到
+  `/ui/login?sso_error=1`。
+- **MySQL 升级：** 存量实例需执行 `sql/20261229-oidc-sso.sql`（`settings` 五个 OIDC 列 +
+  `oidc_login_states` 表）；用 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本；
+  SQLite 由启动时 AutoMigrate 补齐。
+
 ## 密钥加密
 
-有五种加密列：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
+有六种加密列：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
 `credential_id` 引用一个）、`webhooks.secret`、`settings.smtp_password`（SMTP 密码，只写，
-接口永不回显）、`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写，接口
-永不回显）与 `assistant_approvals.arguments_enc`（审批待执行参数密文，审批进入终态后清空）。
-模型行本身不带密钥。五列适用同一策略。
+接口永不回显）、`settings.oidc_client_secret`（OIDC 客户端密钥，只写，接口永不回显）、
+`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写，接口永不回显）与
+`assistant_approvals.arguments_enc`（审批待执行参数密文，审批进入终态后清空）。
+模型行本身不带密钥。六列在写入时按同一策略加密。
+
+**覆盖范围说明。** `-previous-master-key` 轮换、`-migrate-encrypt` 与启动安全自检扫描全部
+六列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
+`assistant_approvals.arguments_enc`），包括 OIDC 客户端密钥。
 
 | 状态 | 行为 |
 |------|------|
@@ -698,10 +732,11 @@ mysql -u... -p dbname < sql/20261228-admin-assistant.sql
 数据库中，直到升级后的二进制运行助手清理/恢复流程时才被置为过期（旧二进制不会触碰它们）；旧/新二进制
 都不会自动执行它们：已批准但尚未执行的审批在恢复时按中止处理，绝不自动执行。
 
-**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖五列，包括
-`assistant_config.internal_key_enc` 与 `assistant_approvals.arguments_enc`。双密钥窗口内新旧密钥密文
-（含助手内部密钥与审批参数密文）均可读；若移除旧密钥后这些列出现 `unrecoverable`，助手配置会显示
-`ready=false`（重新保存配置以重建内部密钥），参数密文无法解密的审批无法执行（拒绝或等待过期）。
+**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖全部六列，包括
+`settings.oidc_client_secret`、`assistant_config.internal_key_enc` 与
+`assistant_approvals.arguments_enc`。双密钥窗口内新旧密钥密文（含 OIDC 客户端密钥、助手内部密钥与
+审批参数密文）均可读；若移除旧密钥后这些列出现 `unrecoverable`，助手配置会显示 `ready=false`
+（重新保存配置以重建内部密钥），参数密文无法解密的审批无法执行（拒绝或等待过期）。
 移除 `-previous-master-key` 前仍须清理旧 tokenvault 条目。
 
 **反向代理与 SSE 超时。** 助手事件流（`GET /admin/assistant/sessions/{id}/stream`）是长连接
@@ -832,8 +867,9 @@ webhook 投递、SMTP 与模型上游等全部出站面；永久拒绝集保持�
 | `secret_rows` | `table`、`column`、`plaintext`、`current_key`、`legacy_v1`、`unknown_key`（逐列一条；存在明文行时另有 `action`: `run -migrate-encrypt`） | 存在明文、历史 `enc:v1:` 或 `unknown_key` 行（任何非当前密钥封存的 `enc:v2:`，含轮换窗口内的旧密钥行）；或加密未启用却存在密文；扫描失败则输出一条带 `error` 的告警 |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-扫描的五列是 `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
-`assistant_config.internal_key_enc` 与 `assistant_approvals.arguments_enc`。生产中的
+扫描的六列是 `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+`settings.oidc_client_secret`、`assistant_config.internal_key_enc` 与
+`assistant_approvals.arguments_enc`。生产中的
 明文行只告警、不阻断启动：执行 `-migrate-encrypt` 或重新保存相关配置即可加密。`legacy_v1` 行在
 封存它的密钥（当前或旧密钥）仍配置时可读，双密钥轮换会将其改写为当前密钥 `enc:v2:`。`unknown_key`
 统计所有非当前密钥封存的 `enc:v2:` 行：轮换窗口内的旧密钥行包含在内，会由后台轮换改写；
@@ -934,7 +970,9 @@ schema 迁移仍以 `CHANGELOG.md` 的 0.4.0 Breaking 段与下方「仅 MySQL�
    `sql/20261227-finops.sql`，以及 `CHANGELOG.md` 0.4.0 说明与下方「仅 MySQL」各节要求的
    其它脚本——并按更新后的 `sql/init.sql` 重建以处理 `protocol_type` 的 JSON 数组化变更。
    SQLite 在启动时由 AutoMigrate 补齐。（管理助手是 Unreleased 特性，不属于 0.4.0；启用它的存量
-   MySQL 实例还需要执行 `sql/20261228-admin-assistant.sql`，见「管理助手」。）
+   MySQL 实例还需要执行 `sql/20261228-admin-assistant.sql`，见「管理助手」。）若同时升级到包含 Agent 识别重设计
+   的后续构建，存量 MySQL 实例还须先执行 `sql/20261229-agent-identification.sql`（见「Agent 识别规则与图标
+   schema 升级（仅 MySQL）」）。
 3. 所有副本用 0.3.0 当时的同一把主密钥启动 0.4.0，若它当时未配主密钥则现在配置一把（这一步
    不需要旧密钥）。
 4. 确认启动自检报告显示加密已启用、`key_id` 符合预期，且告警符合你的意图；随后验证请求正常。
@@ -1239,6 +1277,27 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 补齐表与列；用更新后的 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本。通过管理后台
 配置的 SMTP 设置无需重启即生效（见「邮件通知（SMTP）」）。
 
+### Agent 识别规则与图标 schema 升级（仅 MySQL）
+
+Agent 识别规则升级支持自定义请求头与系统提示词正则规则，并新增自定义 Agent 图标配置：`settings` 新增
+`agent_identify_rules` 列（`TEXT NOT NULL DEFAULT ('')`，位于 `agent_ua_rules` 之后），并新增
+`agent_profiles` 表（`name` 主键、`icon`、`updated_at`）。**先执行 SQL 脚本再升级二进制——MySQL
+启动新版本二进制前请先执行 `sql/20261229-agent-identification.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules 列 + agent_profiles 表
+```
+
+脚本的 `CREATE TABLE IF NOT EXISTS` 可安全重复执行，但 `ALTER TABLE ... ADD COLUMN` 不可重复
+执行（第二次会以 `Duplicate column name` 失败，这是刻意的）。SQLite 由 AutoMigrate 在启动时
+补齐列与表；用更新后的 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本。旧二进制忽略新列
+与新表（滚动升级与回滚时结构可保留），但升级窗口内仍须遵循先执行 SQL 脚本再升级二进制的顺序。
+
+新二进制启动时若 `agent_identify_rules` 仍为空串，识别引擎会在启动阶段执行一次性 CAS 种子/迁移写入：
+旧 `agent_ua_rules` 列也为空串时写入 11 条默认识别规则（含 OpenClaw/Hermes 预置系统提示词规则）；旧列
+非空时解析旧规则并在默认 User-Agent 兜底规则前插入尚未存在的内置提示词规则（旧列为 `[]` 时仅插入这两条
+提示词规则，不恢复 UA 规则）。管理员显式写入新列的 `[]` 重启不会被覆盖。
+
 ### 其它 0.4.0 schema 升级脚本（仅 MySQL）
 
 以下其余 0.4.0 schema 变更同样需要在 schema 早于它们的 MySQL 实例上执行对应脚本（详见
@@ -1249,8 +1308,14 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 含 `ALTER TABLE` 的脚本仅用于升级，第二次执行会以 `Duplicate column name` / `Duplicate key name`
 失败，这是刻意的。（管理助手是 Unreleased 特性，不属于 0.4.0；其
 `sql/20261228-admin-assistant.sql` 使用不带 `IF NOT EXISTS` 的 `CREATE TABLE`，同样仅用于升级、
-只能执行一次，是启用助手的存量 MySQL 实例所需脚本，见「管理助手」。用量页会话同样是 Unreleased
-特性，不属于 0.4.0；其 `sql/20261229-usage-sessions.sql` 仅用于升级，见下方列表与说明。）
+只能执行一次，是启用助手的存量 MySQL 实例所需脚本，见「管理助手」。
+OIDC 单点登录同样属于 Unreleased 特性、不属于 0.4.0；其 `sql/20261229-oidc-sso.sql` 增加五个
+OIDC `settings` 列并创建 `oidc_login_states` 表，仅用于升级、只能执行一次，是启用 OIDC 的存量
+MySQL 实例所需脚本，见「OIDC 单点登录（SSO）」。用量页会话同样是 Unreleased 特性，不属于 0.4.0；
+其 `sql/20261229-usage-sessions.sql` 仅用于升级，见下方列表与说明。
+下方列表末尾三行按日期顺序附上 Unreleased 的 `sql/20261229-oidc-sso.sql`、
+`sql/20261229-agent-identification.sql` 与 `sql/20261229-usage-sessions.sql`（分别见对应专节说明），
+均须在启动新二进制前执行。
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # 用户/分组/全站限制 + quota_soft_alerts
@@ -1265,6 +1330,8 @@ mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + 配�
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps 设置列 + 告警覆盖/状态表
 mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings 表
 mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers 的 spec_path/base_url/source 三列（仅 MySQL）
+mysql -u... -p dbname < sql/20261229-oidc-sso.sql              # OIDC 设置列 + oidc_login_states 表
+mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules 列 + agent_profiles 表（Unreleased，含 ALTER TABLE 不可重复执行）
 mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs 的 session_key/session_id 两列 + session_key 索引
 ```
 

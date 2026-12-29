@@ -144,3 +144,60 @@ func TestWithRawUserAgent(t *testing.T) {
 		})
 	}
 }
+
+// TestWithRequestAgentCustomHeaderRule 验证非聊天入口共用的 withRequestAgent 预填：
+// 自定义 header 规则写入 agent_identify_rules 后，中间件在不读取请求体的情况下完成识别，
+// 且仍保留 turnRecorder 与原始 User-Agent。
+func TestWithRequestAgentCustomHeaderRule(t *testing.T) {
+	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "custom-header-agent.db"))
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	eng := agentua.NewEngine(store)
+	if err := eng.Start(context.Background()); err != nil {
+		t.Fatalf("start agent ua engine: %v", err)
+	}
+	t.Cleanup(eng.Stop)
+	if _, err := store.UpdateSettings(context.Background(), map[string]any{
+		"agent_identify_rules": `[{"source":"header","header":"X-My-Agent","pattern":"^(FancyBot)$"}]`,
+	}); err != nil {
+		t.Fatalf("update identify rules: %v", err)
+	}
+	if err := eng.Reload(context.Background()); err != nil {
+		t.Fatalf("reload rules: %v", err)
+	}
+	h := &Handler{agentUA: eng}
+
+	var gotAgent, gotRaw string
+	var hasRecorder bool
+	handle := h.withRequestAgent(func(w http.ResponseWriter, r *http.Request) {
+		gotAgent = agentFromContext(r.Context())
+		gotRaw = rawUserAgentFromContext(r.Context())
+		_, hasRecorder = r.Context().Value(turnHeaderKey{}).(*turnRecorder)
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/embeddings", nil)
+	req.Header.Set("User-Agent", "Codex/1.0")
+	req.Header.Set("X-My-Agent", "FancyBot")
+	handle(httptest.NewRecorder(), req)
+	if gotAgent != "fancybot" {
+		t.Fatalf("agentFromContext with X-My-Agent = %q, want fancybot", gotAgent)
+	}
+	if gotRaw != "Codex/1.0" {
+		t.Fatalf("rawUserAgentFromContext = %q, want Codex/1.0", gotRaw)
+	}
+	if !hasRecorder {
+		t.Fatal("withRequestAgent should mount turnRecorder")
+	}
+
+	reqMiss := httptest.NewRequest(http.MethodPost, "/v1/embeddings", nil)
+	reqMiss.Header.Set("User-Agent", "Codex/1.0")
+	handle(httptest.NewRecorder(), reqMiss)
+	if gotAgent != "" {
+		t.Fatalf("agentFromContext without custom header = %q, want empty", gotAgent)
+	}
+}

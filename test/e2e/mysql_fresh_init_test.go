@@ -101,6 +101,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"finops_alert_overrides":    true,
 			"finops_alert_states":       true,
 			"agent_ua_samples":          true,
+			"agent_profiles":            true,
 			"quota_buckets":             true,
 			"quota_reservations":        true,
 			"quota_reservation_items":   true,
@@ -111,6 +112,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"assistant_session_events":  true,
 			"assistant_run_events":      true,
 			"assistant_approvals":       true,
+			"oidc_login_states":         true,
 		}
 		rows, err := freshDBHandle.Query("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
 		if err != nil {

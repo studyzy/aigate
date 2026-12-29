@@ -224,8 +224,35 @@ function iconOr(key: string, fallback: BrandIcon): BrandIcon {
   return icons[key] ?? fallback;
 }
 
-export function resolveAgentIcon(agent: string | null | undefined): BrandIcon {
+/** listBuiltinIcons 返回全部内置图标（按 key 排序），供图标选择器使用。 */
+export function listBuiltinIcons(): Array<{ key: string; src: string }> {
+  return Object.values(icons)
+    .map((icon) => ({ key: icon.key, src: icon.src }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
+/** resolveConfiguredIcon 解析配置态图标串：builtin:<key> 或 PNG data URI；无法解析时返回 null。 */
+export function resolveConfiguredIcon(icon: string | null | undefined): BrandIcon | null {
+  if (!icon) return null;
+  if (icon.startsWith("builtin:")) {
+    const key = icon.slice(8);
+    return Object.hasOwn(icons, key) ? icons[key] : null;
+  }
+  if (icon.startsWith("data:image/png;base64,")) {
+    return { key: "custom", src: icon };
+  }
+  return null;
+}
+
+export function resolveAgentIcon(
+  agent: string | null | undefined,
+  customIcons?: Readonly<Record<string, string>>,
+): BrandIcon {
   const text = lower(agent);
+  if (text && customIcons && Object.hasOwn(customIcons, text)) {
+    const custom = resolveConfiguredIcon(customIcons[text]);
+    if (custom) return custom;
+  }
   if (text) {
     for (const [pattern, key] of agentRules) {
       if (pattern.test(text)) return iconOr(key, icons["generic-agent"]);

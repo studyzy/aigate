@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Built-in OpenAPI MCP server.** Every start idempotently registers an `aigate` MCP server with
   `source=builtin`, `transport=openapi` and `spec_path=builtin:aigate-openapi`; its spec is the
-  binary-embedded AIGate OpenAPI snapshot (141 paths / 202 operations, shared with the admin
+  binary-embedded AIGate OpenAPI snapshot (147 paths / 208 operations, shared with the admin
   assistant) and all operations are enabled by default. It stores no credentials and creates no
   key grants. Calls dispatch in process (no loopback HTTP) using the calling MCP key's identity
   (its owner user and the same key), so admin endpoints still return 403 for non-admin owners;
@@ -25,6 +25,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   catalog in the edit drawer and saves only the allow/deny lists while keeping other fields
   read-only. Covered by model/admin/mcp/cmd/WebUI tests; docs (`API*.md`, `mcp*.md`,
   `WEBUI.zh-CN.md`, `er-diagram.md`, `openapi.yaml` and the embedded snapshot) updated.
+- **OIDC single sign-on (SSO).** Administrators configure `oidc_enabled`, `oidc_issuer_url`,
+  `oidc_client_id`, `oidc_client_secret` (write-only, encrypted at rest, never returned; audit logs
+  record only `***`) and `oidc_display_name` via `GET/PUT /admin/settings` or the Settings page; the
+  callback URI is derived from `public_base_url` as `<public_base_url>/api/auth/oidc/callback`, and
+  enabling requires issuer (which must exactly match the IdP's `issuer` value byte-for-byte), client
+  ID, secret and `public_base_url` (a bare origin with no path; a legacy value containing a path such
+  as `/ui` must be changed first). Three public endpoints are
+  added: `GET /api/auth/providers` (login-page SSO entry info only), `GET /api/auth/oidc/start`
+  (authorization code + PKCE S256 with one-time `state`/nonce/verifier rows in the new
+  `oidc_login_states` table, browser binding cookie `aigate_oidc_state`, 60/min/IP limit) and
+  `GET /api/auth/oidc/callback` (verifies ID token, then reuses the enabled `type=user` account
+  matched by normalized email without changing role/group/rules, or auto-provisions a
+  `role=user` account with no password, no access token and no stored `sub`; an email change is a
+  new account; disabled accounts and project principals are rejected). Discovery/state/verifier/
+  login-state failures on `/api/auth/oidc/start` and every callback failure redirect to
+  `/ui/login?sso_error=1` without exposing details (start returns 404 when disabled and 500 on a
+  settings-read failure); password login and access tokens remain
+  unchanged, and administrators can set a password on an email-only account with
+  `PUT /admin/users/{id}`. The WebUI login page shows the SSO button (only when `/api/auth/providers`
+  reports it enabled) and the Settings page edits the OIDC configuration; the admin assistant tool
+  catalog excludes the three new login endpoints. MySQL upgrades need
+  `sql/20261229-oidc-sso.sql` (OIDC `settings` columns + `oidc_login_states` table), and
+  `docs/openapi.yaml`, `docs/API*.md`, `docs/CLI*.md`, `docs/deploy*.md`, `docs/WEBUI.zh-CN.md`,
+  `docs/er-diagram.md` and `CHANGELOG.md` are updated. Auto-provisioned usernames (the email local
+  part) are capped at the 128-byte `users.username` limit even when a `-N` collision suffix is
+  appended. `settings.oidc_client_secret` is sealed on write and is covered by
+  `-previous-master-key` rotation, `-migrate-encrypt` and the startup security self-check like the
+  other five sealed columns.
 - **Decision models as the management assistant reviewer.** `PUT /admin/assistant/config` now also accepts an enabled `mode=decisions` service model with a single decision protocol (`openai-decisions` or `systemone`) for `reviewer_service_model_id`, in addition to `mode=chat` models using `openai-completions`; the WebUI settings drawer lists both kinds in separate groups. In `auto_review` mode the decision model's predicate probability `p` maps to `risk_score = round(p*100)` (0–100) and the existing `risk_threshold` applies (a score ≥ threshold denies); any anomaly — missing or out-of-range probability, refusal, non-200 response, malformed body, transport error or timeout — fails closed and denies the approval. LLM reviewer behaviour, the three approval modes, the internal key, audit logging and the "heuristic, not a security guarantee" warnings are unchanged; no schema, CLI command, config flag or environment variable changes (docs: `docs/API*.md` §3.21, `docs/openapi.yaml`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`).
 - **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
   auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /
@@ -62,6 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the gateway runs with -memory=core. With no bindings yet, the page shows a step-by-step setup
   guide covering TencentDB-Agent-Memory installation, MemoryCore and AIGate configuration, identity
   preparation and the binding form.
+- **Configurable Agent identification rules and built-in OpenClaw/Hermes presets.** `settings.agent_identify_rules` holds up to 100 ordered rules (each `pattern` a Go RE2 regex of at most 512 bytes) matching either HTTP `header` rules (defaulting to `User-Agent`, normalized to canonical MIME header case) or `system_prompt` rules. Fixed-name rules (`name`) forbid capture groups and require a canonical `name`; capture rules require exactly one capture group and canonicalize its text (ASCII lowercase, RFC 9110 product token characters, at most 64 bytes). Credential headers (`authorization`, `cookie`, `x-api-key`, etc., and `x-api-*` names containing `key`) are rejected. The 11-rule default seed adds preset `system_prompt` rules for OpenClaw (`^You are a personal assistant running inside OpenClaw` → `openclaw`) and Hermes (`^You are Hermes Agent, built by Nous Research` → `hermes`) at indices 8 and 9 before the `User-Agent` catch-all at index 10; on startup an uninitialized `settings.agent_identify_rules` column is seeded with the defaults (when legacy `agent_ua_rules` is empty) or migrated from existing `agent_ua_rules` (inserting the two built-in prompt rules before the default UA catch-all, deduplicated by `name`/`pattern`). On `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses` system prompt is extracted per protocol and matched on the pre-rewrite raw request body (up to 8192 bytes), before Agent context prompt rewriting/injection, and the resolved identity is shared by usage `agent` accounting/aggregation and Agent context prompt policies; non-chat endpoints match `header` rules only.
+- **Custom Agent icons and Settings "Agent Identification" tab.** New `agent_profiles` storage (up to 200 entries) maps a canonical Agent `name` to a unique profile icon: `builtin:<id>` (1–40 character `[a-z0-9-]` suffix) or a PNG data URI (`data:image/png;base64,...`, base64 ≤43000 characters, 8–32768 decoded bytes with PNG magic bytes); items with an empty `icon` are filtered out before saving. Configured icons are served from a shared engine icon snapshot and applied across the admin dashboard and usage views and the `/my` dashboard and usage pages; the WebUI rasterizes uploaded PNG/JPEG/WebP/SVG images to PNG client-side (64/48/32 px fallback) to fit the size budget. The WebUI Settings page is reorganized into three tabs — General & Quota (通用与配额), Agent Identification (智能体识别) and Email & Notifications (邮件与通知) — with the Agent Identification tab providing an ordered rule editor, icon profile editor (built-in picker or image upload) and a live identification rule tester. New endpoints: `PUT /admin/settings/agent-profiles` (admin only, full replace with audit summary only), `POST /admin/settings/agent-identify-test` (admin only, trials draft `rules` or live rules over `headers` (case-insensitive names) and `system_prompt`, returns 8 fields including `icon`, never writes rules/DB/audit) and `GET /api/user/agent-icons` (all logged-in roles `admin`/`group_admin`/`project_admin`/`user`). `GET` and `PUT /admin/settings` add `agent_identify_rules`; `GET /admin/settings/agent-ua-samples` items add `match_source`. `aigatectl` adds three commands — `aigatectl settings update-agent-profiles`, `aigatectl settings agent-identify-test` and `aigatectl self agent-icons` — and `aigatectl settings update` also accepts `agent_identify_rules` via `--data`. Documentation synced (`docs/API.md` / `docs/API.zh-CN.md`, `docs/openapi.yaml`, `docs/CLI*.md`, `docs/deploy*.md`).
 
 ### Changed
 
@@ -86,6 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   focus on the first invalid field, a fixed footer save action, and a clearer dedicated-key card.
 - `GET /admin/settings` and `GET /admin/usage/summary` are now department-scoped reads rather than admin-only; `admin` behaviour is unchanged and `PUT /admin/settings` remains admin-only.
 - **Provider protocol select.** The provider drawer offers `systemone` again when creating a model; discovered `decisions` models still default to `openai-decisions`.
+- **`agent_ua_rules` legacy compatibility semantics.** In `GET /admin/settings` responses `agent_ua_rules` now returns only the `User-Agent` header rule subset of the effective rules (under the 11 default rules that is 9 entries), and each item contains only `pattern` and optional `name`. In `PUT /admin/settings`, `agent_identify_rules` (a full rule array, explicit `null` rejected with 400, `[]` clearing all rules) takes precedence when both fields are supplied. Sending only `agent_ua_rules` accepts only User-Agent header rules (otherwise 400 `only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`), merges non-empty arrays into the current full rules (submitted non-catch-all UA rules first, then preserved `system_prompt` and custom-header rules in their relative order, then submitted `^([^/;(\s]+)` catch-all rules last, re-validated against the 100-rule cap), and `[]` clears **all** rules (including prompt and custom-header rules). Both PUT paths write only the `agent_identify_rules` column and reload the in-memory snapshot immediately (30-second TTL convergence on other instances).
+- **Management assistant tool catalog description budget.** Raised the total group-description budget (`maxTotalDescriptionBytes`) for the built-in assistant OpenAPI-derived tool catalog from **32 KiB** to **40 KiB** (per-group budget unchanged at 8 KiB) to accommodate the catalog descriptions of the added control-plane endpoints.
 
 ### Fixed
 
@@ -134,6 +166,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admin API and `-memory=core`; run it before starting the new binary on a MySQL instance whose
   schema predates this change. Fresh installs from the updated `sql/init.sql` already include the
   table and must not run it. SQLite picks it up through AutoMigrate.
+- **MySQL: `sql/20261229-agent-identification.sql`.** Adds the `settings.agent_identify_rules` column (`TEXT NOT NULL DEFAULT ('')`) and creates the `agent_profiles` table. Run it on MySQL **before starting the upgraded binary**. Its `CREATE TABLE IF NOT EXISTS` is safe to re-run, but `ALTER TABLE ... ADD COLUMN` is not (a second run fails with `Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` already contain them and must not run the script; SQLite picks both up through AutoMigrate at startup. On first start with an empty `agent_identify_rules` column the engine seeds or migrates rules as described under Added above.
 
 ### Database migration
 

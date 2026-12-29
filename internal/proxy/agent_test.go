@@ -74,7 +74,7 @@ func TestUsageLogAgentFollowsConfiguredRules(t *testing.T) {
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, pm.ID)
 
 	if _, err := e.store.UpdateSettings(context.Background(), map[string]any{
-		"agent_ua_rules": `[{"pattern":"^([A-Za-z]+)_cli/"}]`,
+		"agent_identify_rules": `[{"pattern":"^([A-Za-z]+)_cli/"}]`,
 	}); err != nil {
 		t.Fatalf("update settings: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestUsageLogAgentFollowsConfiguredRules(t *testing.T) {
 	_ = readBody(t, resp)
 
 	if _, err := e.store.UpdateSettings(context.Background(), map[string]any{
-		"agent_ua_rules": `[]`,
+		"agent_identify_rules": `[]`,
 	}); err != nil {
 		t.Fatalf("update settings: %v", err)
 	}

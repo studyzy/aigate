@@ -130,8 +130,9 @@ func TestListAgentUASamples_Empty(t *testing.T) {
 	if got.Samples == nil || len(got.Samples) != 0 {
 		t.Errorf("samples want empty array, got %+v", got.Samples)
 	}
-	if got.RuleCount != 9 {
-		t.Errorf("rule_count want 9 (initial rules), got %d", got.RuleCount)
+	// 初始种子含 8 条 UA 特判 + 2 条 system_prompt + 1 条 UA 兜底，共 11 条规则。
+	if got.RuleCount != 11 {
+		t.Errorf("rule_count want 11 (initial rules), got %d", got.RuleCount)
 	}
 	if got.Limit != 2000 {
 		t.Errorf("limit want 2000, got %d", got.Limit)
@@ -153,8 +154,8 @@ func TestListAgentUASamples_Kinds(t *testing.T) {
 	if len(got.Samples) != 3 {
 		t.Fatalf("got %d samples, want 3, body: %s", len(got.Samples), body)
 	}
-	if got.RuleCount != 9 || got.Limit != 2000 {
-		t.Errorf("rule_count/limit want 9/2000, got %d/%d", got.RuleCount, got.Limit)
+	if got.RuleCount != 11 || got.Limit != 2000 {
+		t.Errorf("rule_count/limit want 11/2000, got %d/%d", got.RuleCount, got.Limit)
 	}
 	// 排序：request_count DESC, last_seen_at DESC, id ASC。
 	wantOrder := []string{"/1.0", "UnknownTool/1.0 (Linux)", "codex/1.0"}
@@ -178,7 +179,7 @@ func TestListAgentUASamples_Kinds(t *testing.T) {
 	}
 	assertSampleTime(t, unknown.FirstSeenAt, base.Add(time.Minute))
 	assertSampleTime(t, unknown.LastSeenAt, base.Add(time.Minute))
-	assertSampleKind(t, unknown, "unknowntool", 8, "prefix")
+	assertSampleKind(t, unknown, "unknowntool", 10, "prefix")
 
 	slash := byUA["/1.0"]
 	if slash.RequestCount != 3 {
@@ -206,12 +207,13 @@ func TestListAgentUASamples_FallbackRuleIdentity(t *testing.T) {
 		})
 
 		got, _ := getAgentUASamples(t, srv, token)
-		if got.RuleCount != 3 {
-			t.Errorf("rule_count want 3, got %d", got.RuleCount)
+		// 旧字段写入保留非 UA 规则（2 条 prompt 规则），合并后为 [codex, dsh, openclaw, hermes, catchAll] 共 5 条。
+		if got.RuleCount != 5 {
+			t.Errorf("rule_count want 5, got %d", got.RuleCount)
 		}
 		byUA := sampleByUA(t, got)
-		// 兜底规则不在末位，仍按规则原文判为 prefix。
-		assertSampleKind(t, byUA["UnknownTool/1.0 (Linux)"], "unknowntool", 1, "prefix")
+		// 兜底下标非默认末位（4 而非 10），仍按规则原文判为 prefix。
+		assertSampleKind(t, byUA["UnknownTool/1.0 (Linux)"], "unknowntool", 4, "prefix")
 		assertSampleKind(t, byUA["codex/1.0"], "codex", 0, "rule")
 	})
 
@@ -223,8 +225,9 @@ func TestListAgentUASamples_FallbackRuleIdentity(t *testing.T) {
 		saveAgentUARules(t, srv, token, []agentua.Rule{{Pattern: codexRule}})
 
 		got, _ := getAgentUASamples(t, srv, token)
-		if got.RuleCount != 1 {
-			t.Errorf("rule_count want 1, got %d", got.RuleCount)
+		// UA 兜底已移除，但 2 条 prompt 规则被保留，故总规则数为 3。
+		if got.RuleCount != 3 {
+			t.Errorf("rule_count want 3, got %d", got.RuleCount)
 		}
 		byUA := sampleByUA(t, got)
 		assertSampleKind(t, byUA["UnknownTool/1.0 (Linux)"], "", -1, "none")
@@ -239,7 +242,7 @@ func TestListAgentUASamples_ClassificationFollowsReload(t *testing.T) {
 	seedAgentUASample(t, store, "UnknownTool/1.0 (Linux)", 1, at)
 
 	got, _ := getAgentUASamples(t, srv, token)
-	assertSampleKind(t, sampleByUA(t, got)["UnknownTool/1.0 (Linux)"], "unknowntool", 8, "prefix")
+	assertSampleKind(t, sampleByUA(t, got)["UnknownTool/1.0 (Linux)"], "unknowntool", 10, "prefix")
 
 	saveAgentUARules(t, srv, token, []agentua.Rule{
 		{Pattern: "^UnknownTool/", Name: "unknown-tool"},
@@ -247,8 +250,9 @@ func TestListAgentUASamples_ClassificationFollowsReload(t *testing.T) {
 	})
 
 	got, _ = getAgentUASamples(t, srv, token)
-	if got.RuleCount != 2 {
-		t.Errorf("rule_count want 2 after reload, got %d", got.RuleCount)
+	// 2 条 UA 规则 + 保留的 2 条 prompt 规则，共 4 条。
+	if got.RuleCount != 4 {
+		t.Errorf("rule_count want 4 after reload, got %d", got.RuleCount)
 	}
 	assertSampleKind(t, sampleByUA(t, got)["UnknownTool/1.0 (Linux)"], "unknown-tool", 0, "rule")
 }
