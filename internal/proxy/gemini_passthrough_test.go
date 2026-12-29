@@ -469,8 +469,8 @@ func TestGeminiPassthroughFallbackBetweenGeminiUpstreams(t *testing.T) {
 	if gemRecA.Calls() != 1 || gemRecB.Calls() != 1 {
 		t.Fatalf("上游调用次数异常: A=%d B=%d", gemRecA.Calls(), gemRecB.Calls())
 	}
-	if gemRecA.path != "/v1beta/models/gem-up-a:generateContent" || gemRecB.path != "/v1beta/models/gem-up-b:generateContent" {
-		t.Fatalf("Gemini→Gemini fallback 上游 path 错误: A=%s B=%s", gemRecA.path, gemRecB.path)
+	if gemRecA.Path() != "/v1beta/models/gem-up-a:generateContent" || gemRecB.Path() != "/v1beta/models/gem-up-b:generateContent" {
+		t.Fatalf("Gemini→Gemini fallback 上游 path 错误: A=%s B=%s", gemRecA.Path(), gemRecB.Path())
 	}
 	if gemRecB.Header("x-goog-api-key") != testUpstreamSecret {
 		t.Fatalf("备选 Gemini 上游鉴权头错误: %q", gemRecB.Header("x-goog-api-key"))

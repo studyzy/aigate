@@ -1,3 +1,5 @@
+//
+//
 // Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
 //
 // Copyright (C) 2026 Tencent.
@@ -6,6 +8,9 @@
 // If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
 // please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
 // A copy of the Apache 2.0 License is included in this file.
+//
+//
+
 package proxy_test
 
 import (
@@ -13,6 +18,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -441,6 +447,144 @@ func TestGeminiIngressGuardrailTokenizeRoundTrip(t *testing.T) {
 		}
 		if !strings.Contains(sb.String(), pii) {
 			t.Fatalf("JSON 数组流未还原 PII: text=%q raw=%s", sb.String(), out)
+		}
+	})
+}
+
+func TestGeminiIngressGuardrailTokenizeBridgeRoundTrip(t *testing.T) {
+	if err := crypto.Configure(tokenizeTestKey, ""); err != nil {
+		t.Fatalf("crypto.Configure: %v", err)
+	}
+	t.Cleanup(func() { _ = crypto.Configure("", "") })
+
+	const pii = "4111111111111111"
+	var mu sync.Mutex
+	var upstreamBodies []string
+	openaiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read OpenAI upstream body: %v", err)
+			http.Error(w, "read body failed", http.StatusInternalServerError)
+			return
+		}
+		mu.Lock()
+		upstreamBodies = append(upstreamBodies, string(raw))
+		mu.Unlock()
+
+		var req struct {
+			Stream   bool `json:"stream"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(raw, &req); err != nil {
+			t.Errorf("unmarshal OpenAI upstream request: %v", err)
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		echo := ""
+		for i := len(req.Messages) - 1; i >= 0; i-- {
+			if req.Messages[i].Role == "user" {
+				echo = req.Messages[i].Content
+				break
+			}
+		}
+
+		if req.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			chunks := []map[string]any{
+				{
+					"id": "chatcmpl-gem-tok", "object": "chat.completion.chunk", "model": "mock-openai",
+					"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": echo}, "finish_reason": nil}},
+				},
+				{
+					"id": "chatcmpl-gem-tok", "object": "chat.completion.chunk", "model": "mock-openai",
+					"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}},
+					"usage":   map[string]any{"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10},
+				},
+			}
+			for _, c := range chunks {
+				_, _ = io.WriteString(w, "data: "+gemGuardMarshalMap(c)+"\n\n")
+			}
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, gemGuardMarshalMap(map[string]any{
+			"id": "chatcmpl-gem-tok", "object": "chat.completion", "model": "mock-openai",
+			"choices": []any{map[string]any{
+				"index":         0,
+				"message":       map[string]any{"role": "assistant", "content": echo},
+				"finish_reason": "stop",
+			}},
+			"usage": map[string]any{"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10},
+		}))
+	}))
+	t.Cleanup(openaiSrv.Close)
+
+	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	vault := tokenvault.NewWithClient(nil)
+	if vault == nil {
+		t.Fatal("vault 为 nil")
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+	eng.SetTokenVault(vault)
+	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
+		Name:     "gem-pii-tokenize-bridge",
+		Hooks:    `["pre_call"]`,
+		Config:   `{"patterns":[{"preset":"credit_card","action":"tokenize"}]}`,
+		BindSite: true,
+	})
+	proxy.ReloadGuardrailEngineForTest(t, eng)
+	pm := mustCreateProviderModel(t, e.store, newProviderModel("gem-tok-bridge-up", openaiSrv.URL+"/v1"))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, pm.ID)
+	reqBody := gemGuardRequestBody("my card is "+pii, nil)
+
+	assertUpstreamTokenized := func(t *testing.T) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if len(upstreamBodies) == 0 {
+			t.Fatal("OpenAI 上游未收到请求")
+		}
+		upRaw := upstreamBodies[len(upstreamBodies)-1]
+		if !strings.Contains(upRaw, "[[AIGATE_PII:") || strings.Contains(upRaw, pii) {
+			t.Fatalf("上游收到的应是令牌而非 PII: %s", upRaw)
+		}
+	}
+
+	t.Run("non_stream", func(t *testing.T) {
+		resp := gemPost(t, e, "/v1beta/models/"+pm.ModelID+":generateContent", reqBody, map[string]string{"x-goog-api-key": token})
+		out := readAll(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", resp.StatusCode, out)
+		}
+		assertUpstreamTokenized(t)
+		var m map[string]any
+		if err := json.Unmarshal([]byte(out), &m); err != nil {
+			t.Fatalf("非流式响应非 JSON: %v body=%s", err, out)
+		}
+		text := gemGuardGeminiResponseText(m)
+		if !strings.Contains(text, pii) || strings.Contains(text, "[[AIGATE_PII:") {
+			t.Fatalf("桥接非流式响应未还原 PII: %q", text)
+		}
+	})
+
+	t.Run("stream_alt_sse", func(t *testing.T) {
+		resp := gemPost(t, e, "/v1beta/models/"+pm.ModelID+":streamGenerateContent?alt=sse", reqBody, map[string]string{"x-goog-api-key": token})
+		out := readAll(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", resp.StatusCode, out)
+		}
+		assertUpstreamTokenized(t)
+		if strings.Contains(out, "[[AIGATE_PII:") {
+			t.Fatalf("桥接流式 SSE 仍含未还原令牌: %s", out)
+		}
+		if text := gemGuardSSEGeminiText(t, out); !strings.Contains(text, pii) {
+			t.Fatalf("桥接流式 SSE 未还原 PII: text=%q raw=%s", text, out)
 		}
 	})
 }
