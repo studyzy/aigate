@@ -79,9 +79,10 @@ func TestUpdateAgentProfilesPermissionsAndValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("group_admin and user are forbidden", func(t *testing.T) {
+	t.Run("group_admin, project_admin and user are forbidden", func(t *testing.T) {
 		srv, store, _, _ := newAgentUAServer(t)
 		_, groupToken := seedUser(t, store, "ga-profiles", model.RoleGroupAdmin, true)
+		_, projectToken := seedUser(t, store, "pa-profiles", model.RoleProjectAdmin, true)
 		_, userToken := seedUser(t, store, "u-profiles", model.RoleUser, true)
 		for _, tc := range []struct {
 			name   string
@@ -89,6 +90,7 @@ func TestUpdateAgentProfilesPermissionsAndValidation(t *testing.T) {
 			want   int
 		}{
 			{"group_admin", groupToken, http.StatusForbidden},
+			{"project_admin", projectToken, http.StatusForbidden},
 			{"user", userToken, http.StatusForbidden},
 			{"anonymous", "", http.StatusUnauthorized},
 		} {
@@ -196,6 +198,47 @@ func engIconOfProfiles(t *testing.T, store *model.Store, name string) string {
 	return ""
 }
 
+func TestUpdateAgentProfilesReloadFailureStillAudited(t *testing.T) {
+	srv, store, token, _ := newAgentUAServer(t)
+	ctx := context.Background()
+
+	// 直接把 agent_identify_rules 列写成非法 JSON（绕过 handler 校验），
+	// 使 ReplaceAgentProfiles 落库成功后紧随的 Reload 失败并返回 500。
+	if _, err := store.UpdateSettings(ctx, map[string]any{"agent_identify_rules": "{"}); err != nil {
+		t.Fatalf("corrupt agent_identify_rules: %v", err)
+	}
+
+	status, body := doRequest(t, srv, http.MethodPut, "/admin/settings/agent-profiles", token, map[string]any{
+		"profiles": []map[string]any{{"name": "openclaw", "icon": "builtin:pi"}},
+	})
+	assertStatus(t, status, http.StatusInternalServerError, body)
+
+	// 图标变更已提交到 DB。
+	rowsDB, err := store.ListAgentProfiles(ctx)
+	if err != nil || len(rowsDB) != 1 || rowsDB[0].Name != "openclaw" {
+		t.Fatalf("committed agent profiles = %+v, err=%v", rowsDB, err)
+	}
+
+	// setAudit 在 Reload 前已执行，withAudit 必须把 status=500 的变更写入审计。
+	auditRows := loadAuditRows(t, store, model.AdminAuditLogFilter{Action: "update", ResourceType: "settings"})
+	found := false
+	for _, row := range auditRows {
+		if row.StatusCode != http.StatusInternalServerError {
+			continue
+		}
+		if !strings.Contains(row.ChangesJSON, "agent_profiles") || !strings.Contains(row.ChangesJSON, "openclaw=builtin:pi") {
+			continue
+		}
+		found = true
+		if row.Path != "/admin/settings/agent-profiles" {
+			t.Errorf("audit row path = %q, want /admin/settings/agent-profiles", row.Path)
+		}
+	}
+	if !found {
+		t.Fatalf("expected status=500 audit row with agent_profiles summary after Reload failure, got %+v", auditRows)
+	}
+}
+
 func TestAgentIdentifyTestNilEngine(t *testing.T) {
 	store := newTestStore(t)
 	mux := http.NewServeMux()
@@ -241,14 +284,16 @@ func fetchAuditTotal(t *testing.T, srv *httptest.Server, token string) int64 {
 func TestAgentIdentifyTestEndpointDraftVsSnapshotAndAudit(t *testing.T) {
 	srv, store, token, _ := newAgentUAServer(t)
 	_, groupToken := seedUser(t, store, "ga-identify-test", model.RoleGroupAdmin, true)
+	_, projectToken := seedUser(t, store, "pa-identify-test", model.RoleProjectAdmin, true)
 	_, userToken := seedUser(t, store, "u-identify-test", model.RoleUser, true)
 
-	// 权限：group_admin / user 均 403，无 token 401。
+	// 权限：group_admin / project_admin / user 均 403，无 token 401。
 	for _, tc := range []struct {
 		bearer string
 		want   int
 	}{
 		{groupToken, http.StatusForbidden},
+		{projectToken, http.StatusForbidden},
 		{userToken, http.StatusForbidden},
 		{"", http.StatusUnauthorized},
 	} {

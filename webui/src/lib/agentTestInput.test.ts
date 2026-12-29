@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentIdentifyRule } from "@/api/types";
 
 import {
+  DEFAULT_CATCH_ALL_PATTERN,
   findPromptInsertIndex,
   HERMES_PROMPT_RULE,
   OPENCLAW_PROMPT_RULE,
@@ -40,36 +41,50 @@ describe("parseHeaderLines", () => {
 });
 
 describe("findPromptInsertIndex", () => {
+  it("exports the exact DefaultCatchAllPattern constant", () => {
+    expect(DEFAULT_CATCH_ALL_PATTERN).toBe("^([^/;(" + String.fromCharCode(92) + "s]+)");
+  });
+
   it("returns the index of the default User-Agent catch-all rule", () => {
     const rules: AgentIdentifyRule[] = [
       { source: "header", header: "User-Agent", pattern: "(?i)^(codex)" },
       { source: "system_prompt", pattern: "^You are", name: "openclaw" },
-      { source: "header", header: "User-Agent", pattern: "^([^/;(\\s]+)" },
+      { source: "header", header: "User-Agent", pattern: DEFAULT_CATCH_ALL_PATTERN },
     ];
     expect(findPromptInsertIndex(rules)).toBe(2);
   });
 
   it("matches header case-insensitively, tolerating missing source/header and empty name", () => {
     const rules = [
-      { source: "header", header: "user-agent", pattern: "^([^/;]" },
-      { source: "header", header: "User-Agent", pattern: "^([^/;)]", name: "fixed" },
+      { source: "header", header: "user-agent", pattern: DEFAULT_CATCH_ALL_PATTERN },
+      { source: "header", header: "User-Agent", pattern: DEFAULT_CATCH_ALL_PATTERN, name: "fixed" },
     ] as AgentIdentifyRule[];
     expect(findPromptInsertIndex(rules)).toBe(0);
     expect(findPromptInsertIndex([rules[1]])).toBe(1);
 
-    const withoutSource = [{ pattern: "^([^/;(\\s]+)" } as unknown as AgentIdentifyRule];
+    const withoutSource = [{ pattern: DEFAULT_CATCH_ALL_PATTERN } as unknown as AgentIdentifyRule];
     expect(findPromptInsertIndex(withoutSource)).toBe(0);
   });
 
   it("ignores non-header, non-User-Agent, named or non-catch-all rules", () => {
     const rules: AgentIdentifyRule[] = [
-      { source: "system_prompt", pattern: "^([^/;]" },
-      { source: "header", header: "X-Agent", pattern: "^([^/;]" },
-      { source: "header", header: "User-Agent", pattern: "^([^/;]", name: "named" },
+      { source: "system_prompt", pattern: DEFAULT_CATCH_ALL_PATTERN },
+      { source: "header", header: "X-Agent", pattern: DEFAULT_CATCH_ALL_PATTERN },
+      { source: "header", header: "User-Agent", pattern: DEFAULT_CATCH_ALL_PATTERN, name: "named" },
       { source: "header", header: "User-Agent", pattern: "^codex" },
     ];
     expect(findPromptInsertIndex(rules)).toBe(rules.length);
     expect(findPromptInsertIndex([])).toBe(0);
+  });
+
+  it("does not treat custom rules merely starting with ^([^/; as the catch-all anchor", () => {
+    const rules: AgentIdentifyRule[] = [
+      { source: "header", header: "User-Agent", pattern: "^([^/;]+)-custom" },
+      { source: "header", header: "User-Agent", pattern: "^([^/;]" },
+      { source: "header", header: "User-Agent", pattern: DEFAULT_CATCH_ALL_PATTERN },
+    ];
+    expect(findPromptInsertIndex(rules)).toBe(2);
+    expect(findPromptInsertIndex(rules.slice(0, 2))).toBe(2);
   });
 });
 

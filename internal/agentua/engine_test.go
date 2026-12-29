@@ -372,6 +372,132 @@ func TestEngineStartFailsOnCorruptLegacyRules(t *testing.T) {
 	}
 }
 
+// TestEngineStartMigrationNearOrOverLimitDoesNotPoisonDB 覆盖：99/100 条旧规则迁移后不超限、
+// 用户规则不丢且 Start 成功；>100 条旧规则迁移失败时不写 agent_identify_rules 列，
+// 修正旧规则后下一次启动（新 Engine 实例）可正常迁移启动，不会被非空毒丸列自锁。
+func TestEngineStartMigrationNearOrOverLimitDoesNotPoisonDB(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("99 legacy rules start succeeds", func(t *testing.T) {
+		store := newEngineStore(t)
+		if _, err := store.GetSettings(ctx); err != nil {
+			t.Fatalf("GetSettings: %v", err)
+		}
+		legacyRaw := makeLegacyUARulesJSON(t, 99)
+		if _, err := store.UpdateSettings(ctx, map[string]any{"agent_ua_rules": legacyRaw}); err != nil {
+			t.Fatalf("update legacy agent_ua_rules: %v", err)
+		}
+		engine := agentua.NewEngine(store)
+		defer engine.Stop()
+		if err := engine.Start(ctx); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		st, err := store.GetSettings(ctx)
+		if err != nil {
+			t.Fatalf("GetSettings after Start: %v", err)
+		}
+		seeded, err := agentua.DecodeIdentifyRules([]byte(st.AgentIdentifyRules))
+		if err != nil || len(seeded) > 100 {
+			t.Fatalf("seeded rules len=%d err=%v, want valid rules <=100", len(seeded), err)
+		}
+		patterns := make(map[string]bool, len(seeded))
+		for _, r := range seeded {
+			patterns[r.Pattern] = true
+		}
+		legacy, _ := agentua.DecodeRules([]byte(legacyRaw))
+		for i, r := range legacy {
+			if !patterns[r.Pattern] {
+				t.Fatalf("user legacy rule %d (%q) dropped from seeded rules", i, r.Pattern)
+			}
+		}
+		if got := engine.Parse("legacytool0/1.0"); got != "legacytool0" {
+			t.Errorf("Parse(legacytool0/1.0) = %q, want legacytool0", got)
+		}
+		if got := engine.Parse("unmatchedua/1.0"); got != "unmatchedua" {
+			t.Errorf("Parse(unmatchedua/1.0) = %q, want catch-all unmatchedua", got)
+		}
+	})
+
+	t.Run("100 legacy rules start succeeds", func(t *testing.T) {
+		store := newEngineStore(t)
+		if _, err := store.GetSettings(ctx); err != nil {
+			t.Fatalf("GetSettings: %v", err)
+		}
+		legacyRaw := makeLegacyUARulesJSON(t, 100)
+		if _, err := store.UpdateSettings(ctx, map[string]any{"agent_ua_rules": legacyRaw}); err != nil {
+			t.Fatalf("update legacy agent_ua_rules: %v", err)
+		}
+		engine := agentua.NewEngine(store)
+		defer engine.Stop()
+		if err := engine.Start(ctx); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		st, err := store.GetSettings(ctx)
+		if err != nil {
+			t.Fatalf("GetSettings after Start: %v", err)
+		}
+		seeded, err := agentua.DecodeIdentifyRules([]byte(st.AgentIdentifyRules))
+		if err != nil || len(seeded) != 100 {
+			t.Fatalf("seeded rules len=%d err=%v, want 100", len(seeded), err)
+		}
+		if got := engine.Parse("legacytool0/1.0"); got != "legacytool0" {
+			t.Errorf("Parse(legacytool0/1.0) = %q, want legacytool0", got)
+		}
+	})
+
+	t.Run("101 legacy rules fail without poisoning column and restart after fix succeeds", func(t *testing.T) {
+		store := newEngineStore(t)
+		if _, err := store.GetSettings(ctx); err != nil {
+			t.Fatalf("GetSettings: %v", err)
+		}
+		legacyRaw := makeLegacyUARulesJSON(t, 101)
+		if migrated, mErr := agentua.MigrateIdentifyRules(legacyRaw); mErr == nil || migrated != "" {
+			t.Fatalf("MigrateIdentifyRules(101 rules) = (%q, %v), want empty string and error", migrated, mErr)
+		}
+		if _, err := store.UpdateSettings(ctx, map[string]any{"agent_ua_rules": legacyRaw}); err != nil {
+			t.Fatalf("update legacy agent_ua_rules: %v", err)
+		}
+
+		e1 := agentua.NewEngine(store)
+		err := e1.Start(ctx)
+		e1.Stop()
+		if err == nil {
+			t.Fatal("Start with 101 legacy rules = nil, want error")
+		}
+		st, gErr := store.GetSettings(ctx)
+		if gErr != nil {
+			t.Fatalf("GetSettings: %v", gErr)
+		}
+		if st.AgentIdentifyRules != "" {
+			t.Fatalf("AgentIdentifyRules = %q, want still empty (must not write oversized column)", st.AgentIdentifyRules)
+		}
+
+		// 管理员修正旧列后重启进程（新 Engine）：应能正常 seed 并启动。
+		fixedLegacy := agentua.MarshalRules([]agentua.Rule{
+			{Pattern: "^fixedtool/", Name: "fixedtool"},
+			{Pattern: agentua.DefaultCatchAllPattern},
+		})
+		if _, err := store.UpdateSettings(ctx, map[string]any{"agent_ua_rules": fixedLegacy}); err != nil {
+			t.Fatalf("fix legacy agent_ua_rules: %v", err)
+		}
+		e2 := agentua.NewEngine(store)
+		defer e2.Stop()
+		if err := e2.Start(ctx); err != nil {
+			t.Fatalf("restart Start after fixing legacy rules: %v", err)
+		}
+		if got := e2.Parse("fixedtool/2.0"); got != "fixedtool" {
+			t.Errorf("Parse(fixedtool/2.0) after restart = %q, want fixedtool", got)
+		}
+		st2, err := store.GetSettings(ctx)
+		if err != nil || st2.AgentIdentifyRules == "" {
+			t.Fatalf("AgentIdentifyRules after restart empty, err=%v", err)
+		}
+		if _, err := agentua.DecodeIdentifyRules([]byte(st2.AgentIdentifyRules)); err != nil {
+			t.Fatalf("DecodeIdentifyRules(seeded after restart): %v", err)
+		}
+	})
+}
+
 // TestEngineConcurrentStartSeedsOnce 覆盖：同一 store 上 4 个引擎并发 Start，
 // 依靠 CAS 只写入一次种子，且 4 个引擎都读到一致的 11 条默认规则。
 func TestEngineConcurrentStartSeedsOnce(t *testing.T) {

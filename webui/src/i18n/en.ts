@@ -1086,7 +1086,7 @@ export const en = {
   "agentIdentify.emptyRules": "No rules",
   "agentIdentify.saveRules": "Save Rules",
   "agentIdentify.profilesTitle": "Agent Icons",
-  "agentIdentify.profilesHint": "Customize icon per agent name",
+  "agentIdentify.profilesHint": "Customize icon per agent name. Names must be lowercase canonical names (e.g. openclaw).",
   "agentIdentify.addProfile": "Add Agent Icon",
   "agentIdentify.chooseBuiltin": "Built-in Icon",
   "agentIdentify.uploadIcon": "Upload Image",

@@ -1086,7 +1086,7 @@ export const zhCN: Record<MessageKey, string> = {
   "agentIdentify.emptyRules": "暂无规则",
   "agentIdentify.saveRules": "保存规则",
   "agentIdentify.profilesTitle": "Agent 图标",
-  "agentIdentify.profilesHint": "按 Agent 名称指定图标；未指定的沿用默认图标",
+  "agentIdentify.profilesHint": "按 Agent 名称指定图标；未指定的沿用默认图标。名称需为小写规范名（如 openclaw）。",
   "agentIdentify.addProfile": "添加 Agent 图标",
   "agentIdentify.chooseBuiltin": "选内置图标",
   "agentIdentify.uploadIcon": "上传图片",

@@ -207,6 +207,10 @@ func (e *Engine) load(ctx context.Context, seed bool) error {
 		if err != nil {
 			return err
 		}
+		// 落库前先预校验迁移结果：校验失败绝不写入非空值，避免后续启动跳过 seed 后反复失败自锁。
+		if _, err := DecodeIdentifyRules([]byte(migrated)); err != nil {
+			return fmt.Errorf("validate migrated agent identify rules: %w", err)
+		}
 		if _, err := e.store.SeedAgentIdentifyRules(ctx, migrated); err != nil {
 			return fmt.Errorf("seed agent_identify_rules: %w", err)
 		}

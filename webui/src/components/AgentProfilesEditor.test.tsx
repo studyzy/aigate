@@ -214,6 +214,97 @@ describe("AgentProfilesEditor", () => {
     expect(previewIconOf(0)).toBe("pi");
   });
 
+  it("keeps save disabled and never issues PUT while initial GET is pending", async () => {
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/api/user/agent-icons") {
+        return new Promise(() => {});
+      }
+      if (path === "/admin/settings/agent-profiles" && init?.method === "PUT") {
+        return Promise.resolve({ profiles: [] });
+      }
+      return Promise.reject(new Error("unexpected api call: " + path));
+    });
+
+    renderEditor();
+    const saveBtn = screen.getByTestId("agent-profile-save");
+    expect(saveBtn).toBeDisabled();
+    fireEvent.click(saveBtn);
+    fireEvent.click(screen.getByTestId("agent-profile-add"));
+    fireEvent.click(saveBtn);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const putCalls = vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(putCalls).toHaveLength(0);
+  });
+
+  it("shows error and keeps save disabled with no PUT when initial GET rejects", async () => {
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/api/user/agent-icons") {
+        return Promise.reject(new Error("500 icons unavailable"));
+      }
+      if (path === "/admin/settings/agent-profiles" && init?.method === "PUT") {
+        return Promise.resolve({ profiles: [] });
+      }
+      return Promise.reject(new Error("unexpected api call: " + path));
+    });
+
+    renderEditor();
+    expect(await screen.findByRole("alert")).toHaveTextContent("500 icons unavailable");
+    const saveBtn = screen.getByTestId("agent-profile-save");
+    expect(saveBtn).toBeDisabled();
+    fireEvent.click(screen.getByTestId("agent-profile-add"));
+    expect(screen.getByTestId("agent-profile-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("agent-profile-save"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const putCalls = vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(putCalls).toHaveLength(0);
+  });
+
+  it("normalizes saved profile name to trimmed lowercase canonical form", async () => {
+    renderEditor();
+    await screen.findAllByTestId("agent-profile-row");
+
+    fireEvent.change(screen.getAllByTestId("agent-profile-name")[0], { target: { value: " OpenClaw " } });
+    fireEvent.click(screen.getByTestId("agent-profile-add"));
+    fireEvent.change(screen.getAllByTestId("agent-profile-name")[1], { target: { value: " Hermes-Dev " } });
+    fireEvent.click(screen.getAllByTestId("agent-profile-builtin")[1]);
+    fireEvent.click(screen.getByTestId("agent-profile-builtin-option-codex"));
+
+    fireEvent.click(screen.getByTestId("agent-profile-save"));
+    await waitFor(() => {
+      expect(vi.mocked(api).mock.calls.filter(([p, i]) => p === "/admin/settings/agent-profiles" && i?.method === "PUT")).toHaveLength(1);
+    });
+    expect(parsePutBody(0)).toEqual({
+      profiles: [
+        { name: "openclaw", icon: "builtin:pi" },
+        { name: "hermes-dev", icon: "builtin:codex" },
+      ],
+    });
+  });
+
+  it("closes builtin picker panel when deleting any row so it never shifts onto another row", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === "/api/user/agent-icons") {
+        return {
+          profiles: [
+            { name: "hermes", icon: "builtin:pi" },
+            { name: "codex", icon: "builtin:codex" },
+          ],
+        };
+      }
+      throw new Error("unexpected api call: " + path);
+    });
+    renderEditor();
+    await screen.findAllByTestId("agent-profile-row");
+    expect(screen.getAllByTestId("agent-profile-row")).toHaveLength(2);
+
+    fireEvent.click(screen.getAllByTestId("agent-profile-builtin")[1]);
+    expect(screen.getByTestId("agent-profile-builtin-panel")).toBeTruthy();
+
+    fireEvent.click(screen.getAllByTestId("agent-profile-remove")[0]);
+    expect(screen.getAllByTestId("agent-profile-row")).toHaveLength(1);
+    expect(screen.queryByTestId("agent-profile-builtin-panel")).toBeNull();
+  });
+
   it("removes rows and passes suggestedNames to the name datalist", async () => {
     renderEditor({ suggestedNames: ["openclaw", "hermes"] });
     await screen.findAllByTestId("agent-profile-row");

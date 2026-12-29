@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 
 import type { AgentIconsResponse, AgentProfile } from "@/api/types";
 import { EntityIcon } from "@/components/EntityIcon";
+import { QueryError } from "@/components/ui/QueryError";
 import { Button, Field, Input } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { useApiMutation } from "@/hooks/useApiMutation";
@@ -20,10 +21,11 @@ export function AgentProfilesEditor({ suggestedNames }: { suggestedNames?: strin
   const queryClient = useQueryClient();
   const datalistId = useId();
 
-  const { data } = useQuery({
+  const query = useQuery({
     queryKey: ["agent-icons"],
     queryFn: () => api<AgentIconsResponse>("/api/user/agent-icons"),
   });
+  const { data } = query;
 
   const [draft, setDraft] = useState<AgentProfile[]>([]);
   const [dirty, setDirty] = useState(false);
@@ -83,10 +85,11 @@ export function AgentProfilesEditor({ suggestedNames }: { suggestedNames?: strin
   }
 
   function handleSave() {
-    if (hasDuplicate) return;
+    // 首次 GET 未成功返回数据前禁止提交，避免把未加载的空草稿覆盖到线上。
+    if (!data || query.isLoading || hasDuplicate) return;
     const profiles = draft
-      .filter((row) => row.name.trim() !== "" && row.icon !== "")
-      .map((row) => ({ name: row.name.trim(), icon: row.icon }));
+      .filter((row) => row.name.trim().toLowerCase() !== "" && row.icon !== "")
+      .map((row) => ({ name: row.name.trim().toLowerCase(), icon: row.icon }));
     saveMutation.mutate(profiles);
   }
 
@@ -110,6 +113,10 @@ export function AgentProfilesEditor({ suggestedNames }: { suggestedNames?: strin
         <p role="alert" className="text-xs text-red-600 dark:text-red-400">
           {t("agentIdentify.duplicateAgent")}
         </p>
+      ) : null}
+
+      {query.isError && !data ? (
+        <QueryError error={query.error} onRetry={() => void query.refetch()} />
       ) : null}
 
       {draft.length === 0 ? <p className="text-xs text-slate-500">{t("agentIdentify.emptyProfiles")}</p> : null}
@@ -167,7 +174,7 @@ export function AgentProfilesEditor({ suggestedNames }: { suggestedNames?: strin
                   onClick={() => {
                     setDraft((prev) => prev.filter((_, i) => i !== index));
                     setDirty(true);
-                    if (pickerIndex === index) setPickerIndex(null);
+                    setPickerIndex(null);
                   }}
                   data-testid="agent-profile-remove"
                 >
@@ -221,7 +228,11 @@ export function AgentProfilesEditor({ suggestedNames }: { suggestedNames?: strin
         >
           {t("agentIdentify.addProfile")}
         </Button>
-        <Button onClick={handleSave} disabled={hasDuplicate || saveMutation.isPending} data-testid="agent-profile-save">
+        <Button
+          onClick={handleSave}
+          disabled={!data || query.isLoading || hasDuplicate || saveMutation.isPending}
+          data-testid="agent-profile-save"
+        >
           {saveMutation.isPending ? t("common.loading") : t("agentIdentify.saveProfiles")}
         </Button>
       </div>

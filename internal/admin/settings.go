@@ -15,6 +15,7 @@ package admin
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -625,6 +626,24 @@ func currentQuotaUnit(ctx context.Context, store *model.Store) (string, error) {
 	return st.QuotaUnit, nil
 }
 
+// boundedAuditRulesValue 约束规则字段写入审计 changes_json 的体积：
+// ≤1024 字节保留原文（小配置可直接阅读全文）；超过时返回「条数 + SHA256 + 前 160 字节预览」
+// 的定长摘要（字符串本身 <300B），避免大规则集 before/after 叠加超出 MySQL TEXT（65,535B）
+// 列上限导致审计 INSERT 失败被静默丢弃。
+func boundedAuditRulesValue(rawJSON string) string {
+	if len(rawJSON) <= 1024 {
+		return rawJSON
+	}
+	count := -1
+	var items []json.RawMessage
+	if err := json.Unmarshal([]byte(rawJSON), &items); err == nil {
+		count = len(items)
+	}
+	sum := sha256.Sum256([]byte(rawJSON))
+	preview := strings.ToValidUTF8(rawJSON[:160], "")
+	return fmt.Sprintf("rules-summary: count=%d sha256=%x preview=%s", count, sum[:], preview)
+}
+
 // settingsAuditChanges 逐字段比较更新前后的全局设置，只记录实际变化项。
 func settingsAuditChanges(before, after *model.Setting) []auditChange {
 	changes := make([]auditChange, 0, 16)
@@ -694,15 +713,15 @@ func settingsAuditChanges(before, after *model.Setting) []auditChange {
 	if before.AgentUARules != after.AgentUARules {
 		changes = append(changes, auditChange{
 			Field:  "agent_ua_rules",
-			Before: before.AgentUARules,
-			After:  after.AgentUARules,
+			Before: boundedAuditRulesValue(before.AgentUARules),
+			After:  boundedAuditRulesValue(after.AgentUARules),
 		})
 	}
 	if before.AgentIdentifyRules != after.AgentIdentifyRules {
 		changes = append(changes, auditChange{
 			Field:  "agent_identify_rules",
-			Before: before.AgentIdentifyRules,
-			After:  after.AgentIdentifyRules,
+			Before: boundedAuditRulesValue(before.AgentIdentifyRules),
+			After:  boundedAuditRulesValue(after.AgentIdentifyRules),
 		})
 	}
 	if before.SMTPHost != after.SMTPHost {

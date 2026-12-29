@@ -45,6 +45,7 @@ func handleListAgentIcons(store *model.Store, provider func() []agentua.Profile)
 				profiles = append(profiles, agentua.Profile{Name: row.Name, Icon: row.Icon})
 			}
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		httpx.WriteJSON(w, http.StatusOK, agentIconsResponse{Profiles: profiles})
 	}
 }

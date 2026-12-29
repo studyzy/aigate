@@ -392,7 +392,7 @@ export function SettingsPage() {
             variant="secondary"
             onClick={() => {
               setForm((prev) => (prev ? restoreTabFields(formTab, prev, query.data) : prev));
-              setSmtpPassword("");
+              if (formTab === "email") setSmtpPassword("");
             }}
             disabled={save.isPending}
           >

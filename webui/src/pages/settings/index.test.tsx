@@ -18,6 +18,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 
+import { AgentIdentificationTab } from "./AgentIdentificationTab";
 import { SettingsPage } from "./index";
 
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
@@ -90,6 +91,17 @@ function renderPage(initialUrl?: string) {
     </QueryClientProvider>,
   );
   return client;
+}
+
+function renderAgentTab() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <AgentIdentificationTab />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
 }
 
 async function openTab(name: string) {
@@ -369,6 +381,26 @@ describe("SettingsPage", () => {
     expect(putBodies).toHaveLength(0);
   });
 
+  it("keeps email password draft when cancelling on general tab but clears it on email cancel", async () => {
+    renderPage();
+    await screen.findByTestId("settings-platform-currency");
+
+    await openTab("Email & Notifications");
+    const password = (await screen.findByTestId("settings-smtp-password")) as HTMLInputElement;
+    fireEvent.change(password, { target: { value: "keep-across-tabs" } });
+
+    await openTab("General & Quota");
+    await screen.findByTestId("settings-platform-currency");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await openTab("Email & Notifications");
+    expect(await screen.findByTestId("settings-smtp-password")).toHaveValue("keep-across-tabs");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByTestId("settings-smtp-password")).toHaveValue(""));
+    expect(putBodies).toHaveLength(0);
+  });
+
   it("keeps unsaved edits when the settings query refetches a fresh object", async () => {
     const client = renderPage();
     const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
@@ -506,5 +538,115 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(sampleCalls().length).toBeGreaterThan(1));
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
     expect(putBodies).toHaveLength(1);
+  });
+
+  it("on agent-identification page with pending GET never shows an enabled rule save button, then renders editor after resolve", async () => {
+    let resolveGet: ((s: Settings) => void) | undefined;
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/settings" && init?.method === "PUT") {
+        putBodies.push(JSON.parse(String(init.body)));
+        return Promise.resolve({ ...storedSettings });
+      }
+      if (path === "/admin/settings") {
+        return new Promise<Settings>((resolve) => {
+          resolveGet = resolve;
+        });
+      }
+      if (path === "/admin/settings/agent-ua-samples") {
+        return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
+      if (path === "/api/user/agent-icons") {
+        return Promise.resolve({ profiles: [] });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderPage("/settings?tab=agent-identification");
+    await waitFor(() => expect(resolveGet).toBeDefined());
+    expect(screen.queryByTestId("agent-identify-save")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByTestId("settings-smtp-password")).toBeNull();
+    expect(putBodies).toHaveLength(0);
+
+    await act(async () => {
+      resolveGet?.({ ...storedSettings });
+    });
+    expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
+    expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
+    expect(putBodies).toHaveLength(0);
+  });
+
+  it("AgentIdentificationTab gates rule editor while settings GET is pending and saves loaded rules (not []) after resolve", async () => {
+    let resolveGet: ((s: Settings) => void) | undefined;
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/settings" && init?.method === "PUT") {
+        putBodies.push(JSON.parse(String(init.body)));
+        return Promise.resolve({ ...storedSettings });
+      }
+      if (path === "/admin/settings") {
+        return new Promise<Settings>((resolve) => {
+          resolveGet = resolve;
+        });
+      }
+      if (path === "/admin/settings/agent-ua-samples") {
+        return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
+      if (path === "/api/user/agent-icons") {
+        return Promise.resolve({ profiles: [] });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderAgentTab();
+    await waitFor(() => expect(resolveGet).toBeDefined());
+    expect(await screen.findByRole("status")).toBeTruthy();
+    expect(screen.queryByTestId("agent-identify-save")).toBeNull();
+    expect(screen.queryByTestId("agent-identify-add")).toBeNull();
+    expect(screen.queryByTestId("agent-profile-save")).toBeNull();
+    expect(putBodies).toHaveLength(0);
+
+    await act(async () => {
+      resolveGet?.({ ...storedSettings });
+    });
+    const saveBtn = await screen.findByTestId("agent-identify-save");
+    expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0]).toEqual({
+      agent_identify_rules: [{ source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" }],
+    });
+  });
+
+  it("AgentIdentificationTab shows error without rule save button when GET rejects and recovers on retry", async () => {
+    let getAttempts = 0;
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/settings" && init?.method === "PUT") {
+        putBodies.push(JSON.parse(String(init.body)));
+        return Promise.resolve({ ...storedSettings });
+      }
+      if (path === "/admin/settings") {
+        getAttempts += 1;
+        if (getAttempts === 1) return Promise.reject(new Error("500 settings unavailable"));
+        return Promise.resolve({ ...storedSettings });
+      }
+      if (path === "/admin/settings/agent-ua-samples") {
+        return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
+      if (path === "/api/user/agent-icons") {
+        return Promise.resolve({ profiles: [] });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderAgentTab();
+    expect(await screen.findByRole("alert")).toHaveTextContent("500 settings unavailable");
+    expect(screen.queryByTestId("agent-identify-save")).toBeNull();
+    expect(screen.queryByTestId("agent-identify-add")).toBeNull();
+    expect(putBodies).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
+    expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
+    expect(putBodies).toHaveLength(0);
   });
 });

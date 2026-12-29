@@ -14,7 +14,9 @@
 package admin_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -292,6 +294,116 @@ func TestSettingsLegacyUARulesCompatibility(t *testing.T) {
 			t.Errorf("agent_identify_rules should win over agent_ua_rules, got %+v", got["agent_identify_rules"])
 		}
 	})
+}
+
+func TestSettingsLargeRulesAuditBounded(t *testing.T) {
+	srv, store, token, _ := newAgentUAServer(t)
+	ctx := context.Background()
+
+	makeLongRules := func(tag string, count int) []map[string]any {
+		out := make([]map[string]any, 0, count)
+		for i := 0; i < count; i++ {
+			out = append(out, map[string]any{
+				"pattern": "^" + tag + strings.Repeat("a", 470) + fmt.Sprintf("%03d", i),
+				"name":    fmt.Sprintf("agent%d", i),
+			})
+		}
+		return out
+	}
+
+	// 先写入 95 条长正则（序列化约 49KB），再改写为另一组 95 条长正则，
+	// 使第二次 PUT 的 before 与 after 原始 JSON 都 >20KB。
+	rulesV1 := makeLongRules("v1", 95)
+	status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+		"agent_identify_rules": rulesV1,
+	})
+	assertStatus(t, status, http.StatusOK, body)
+	st1, err := store.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if len(st1.AgentIdentifyRules) <= 20000 {
+		t.Fatalf("precondition: stored identify rules length = %d, want >20000", len(st1.AgentIdentifyRules))
+	}
+
+	rulesV2 := makeLongRules("v2", 95)
+	status, body = doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+		"agent_identify_rules": rulesV2,
+	})
+	assertStatus(t, status, http.StatusOK, body)
+
+	assertBoundedLatestAudit := func(step string) model.AdminAuditLog {
+		t.Helper()
+		rows := loadAuditRows(t, store, model.AdminAuditLogFilter{
+			Action:       "update",
+			ResourceType: "settings",
+			Page:         1,
+			PageSize:     10,
+		})
+		if len(rows) == 0 {
+			t.Fatalf("%s: no settings audit rows written", step)
+		}
+		row := rows[0]
+		if len(row.ChangesJSON) >= 32768 || len(row.ChangesJSON) >= 65535 {
+			t.Fatalf("%s: ChangesJSON len = %d, want <32768", step, len(row.ChangesJSON))
+		}
+		if !strings.Contains(row.ChangesJSON, "rules-summary:") ||
+			!strings.Contains(row.ChangesJSON, "sha256=") ||
+			!strings.Contains(row.ChangesJSON, "count=") {
+			t.Fatalf("%s: ChangesJSON missing bounded summary/hash/count: %s", step, row.ChangesJSON)
+		}
+		// 摘要预览最多 160B，不应出现连续 300 个 'a'（即未把完整长正则塞进审计）。
+		if strings.Contains(row.ChangesJSON, strings.Repeat("a", 300)) {
+			t.Fatalf("%s: ChangesJSON appears to contain full long regex", step)
+		}
+
+		// 同样必须能通过管理面审计查询接口读取到。
+		status, body := doRequest(t, srv, http.MethodGet,
+			"/admin/audit-logs?resource_type=settings&action=update&page_size=5", token, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		resp := mustDecode[auditLogListResp](t, body)
+		if len(resp.Logs) == 0 || resp.Logs[0].ID != row.ID {
+			t.Fatalf("%s: audit API did not return latest row id=%d, got %+v", step, row.ID, resp.Logs)
+		}
+		return row
+	}
+
+	rowIdentify := assertBoundedLatestAudit("large agent_identify_rules update")
+	for _, c := range decodeAuditChanges(t, rowIdentify) {
+		if c["field"] != "agent_identify_rules" {
+			continue
+		}
+		beforeStr, _ := c["before"].(string)
+		afterStr, _ := c["after"].(string)
+		if !strings.HasPrefix(beforeStr, "rules-summary:") || !strings.HasPrefix(afterStr, "rules-summary:") {
+			t.Fatalf("agent_identify_rules before/after should both be summaries, got %T/%T", c["before"], c["after"])
+		}
+		if !strings.Contains(afterStr, "count=95") {
+			t.Errorf("after summary = %q, want count=95", afterStr)
+		}
+	}
+
+	// 旧 agent_ua_rules 字段触发 UA 子集 diff 时，agent_ua_rules 与 agent_identify_rules 两个 diff 都必须有界。
+	uaRules := makeLongRules("ua", 90)
+	status, body = doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+		"agent_ua_rules": uaRules,
+	})
+	assertStatus(t, status, http.StatusOK, body)
+	rowUA := assertBoundedLatestAudit("large agent_ua_rules update")
+	foundUAField := false
+	for _, c := range decodeAuditChanges(t, rowUA) {
+		if c["field"] == "agent_ua_rules" {
+			foundUAField = true
+			beforeStr, _ := c["before"].(string)
+			afterStr, _ := c["after"].(string)
+			if !strings.HasPrefix(beforeStr, "rules-summary:") || !strings.HasPrefix(afterStr, "rules-summary:") {
+				t.Errorf("agent_ua_rules before/after should both be summaries, got %+v", c)
+			}
+		}
+	}
+	if !foundUAField {
+		t.Errorf("expected agent_ua_rules change in UA subset audit row: %s", rowUA.ChangesJSON)
+	}
 }
 
 func TestSettingsIdentifyRulesAuditAndGroupAdminScope(t *testing.T) {

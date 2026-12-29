@@ -43,6 +43,21 @@ func TestUserAgentIconsFromStore(t *testing.T) {
 		// 空表：profiles 为 [] 而非 null。
 		status, body := doRequest(t, srv, http.MethodGet, "/api/user/agent-icons", userToken, nil)
 		assertStatus(t, status, http.StatusOK, body)
+
+		// 响应头必须显式禁用缓存（spec §7.3），避免共享代理缓存图标列表。
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/user/agent-icons", nil)
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+userToken)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("GET /api/user/agent-icons raw: %v", err)
+		}
+		resp.Body.Close()
+		if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("Cache-Control = %q, want %q", cc, "no-store")
+		}
 		if got := mustDecode[userAgentIconsResp](t, body); got.Profiles == nil || len(got.Profiles) != 0 {
 			t.Fatalf("empty profiles = %#v, want non-nil empty slice", got.Profiles)
 		}

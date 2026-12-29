@@ -6,6 +6,8 @@ import { AgentIdentifyRulesEditor } from "@/components/AgentIdentifyRulesEditor"
 import { AgentIdentifyTester } from "@/components/AgentIdentifyTester";
 import { AgentProfilesEditor } from "@/components/AgentProfilesEditor";
 import { AgentUASamplesTable } from "@/components/AgentUASamplesTable";
+import { QueryError } from "@/components/ui/QueryError";
+import { Spinner } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
@@ -39,7 +41,15 @@ export function AgentIdentificationTab() {
     },
   );
 
-  const rules = draftRules ?? [];
+  // 初始 GET 未成功完成前绝不渲染可保存的空规则列表，避免误点全量 PUT [] 清空线上规则。
+  if (query.isError) {
+    return <QueryError error={query.error} onRetry={() => void query.refetch()} />;
+  }
+  if (draftRules === null) {
+    return <Spinner label={t("common.loading")} />;
+  }
+
+  const rules = draftRules;
   const suggestedNames = Array.from(
     new Set(rules.map((rule) => rule.name).filter((name): name is string => Boolean(name))),
   );

@@ -97,6 +97,10 @@ func handleUpdateAgentProfiles(store *model.Store, agentUA *agentua.Engine) http
 			writeInternalError(w, err)
 			return
 		}
+		// 先落审计描述再 Reload：Reload 失败返回 500 时已提交的变更仍有审计可查（由 withAudit 记录 status=500）。
+		setAudit(r, auditActionUpdate, auditResourceSettings, 0, "settings",
+			auditChange{Field: "agent_profiles", Before: summarizeProfiles(beforeProfiles), After: summarizeProfiles(clean)})
+
 		if agentUA != nil {
 			if err := agentUA.Reload(r.Context()); err != nil {
 				slog.Error("agent profiles reload failed after admin write", "error", err)
@@ -106,8 +110,6 @@ func handleUpdateAgentProfiles(store *model.Store, agentUA *agentua.Engine) http
 			}
 		}
 
-		setAudit(r, auditActionUpdate, auditResourceSettings, 0, "settings",
-			auditChange{Field: "agent_profiles", Before: summarizeProfiles(beforeProfiles), After: summarizeProfiles(clean)})
 		httpx.WriteJSON(w, http.StatusOK, updateAgentProfilesResponse{Profiles: clean})
 	}
 }

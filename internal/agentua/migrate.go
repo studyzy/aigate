@@ -28,8 +28,10 @@ func builtinPromptRules() []Rule {
 }
 
 // insertBuiltinPromptRules 把尚未存在的内置 system_prompt 规则插入到默认 User-Agent
-// 兜底规则之前；若不存在兜底规则则追加到末尾。返回新切片，不修改入参底层数组。
+// 兜底规则之前；若不存在兜底规则则追加到末尾。插入数量受 maxRules 剩余额度限制
+// （额度不足时少插或不插，绝不丢弃用户规则）。返回新切片，不修改入参底层数组。
 func insertBuiltinPromptRules(rules []Rule) []Rule {
+	available := maxRules - len(rules)
 	existingNames := make(map[string]bool)
 	existingPatterns := make(map[string]bool)
 	for _, r := range rules {
@@ -59,6 +61,9 @@ func insertBuiltinPromptRules(rules []Rule) []Rule {
 
 	toInsert := make([]Rule, 0, 2)
 	for _, b := range builtinPromptRules() {
+		if len(toInsert) >= available {
+			break
+		}
 		if existingNames[b.Name] || existingPatterns[b.Pattern] {
 			continue
 		}

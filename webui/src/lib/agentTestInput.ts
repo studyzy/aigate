@@ -34,6 +34,9 @@ export function parseHeaderLines(text: string): { headers?: Record<string, strin
   return { headers };
 }
 
+/** DEFAULT_CATCH_ALL_PATTERN 是后端 DefaultCatchAllPattern：捕获 User-Agent 首个产品 token。 */
+export const DEFAULT_CATCH_ALL_PATTERN = "^([^/;(\\s]+)";
+
 /** findPromptInsertIndex 返回默认 UA 兜底规则的下标；不存在兜底规则时返回 rules.length。 */
 export function findPromptInsertIndex(rules: AgentIdentifyRule[]): number {
   const idx = rules.findIndex(
@@ -41,7 +44,7 @@ export function findPromptInsertIndex(rules: AgentIdentifyRule[]): number {
       (r.source === undefined || r.source === "header") &&
       (r.header === undefined || r.header === "" || r.header.toLowerCase() === "user-agent") &&
       !r.name &&
-      r.pattern.startsWith("^([^/;"),
+      r.pattern === DEFAULT_CATCH_ALL_PATTERN,
   );
   return idx === -1 ? rules.length : idx;
 }

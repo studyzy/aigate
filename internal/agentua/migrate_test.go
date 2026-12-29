@@ -15,6 +15,7 @@ package agentua_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -168,6 +169,84 @@ func TestMigratePreservesCustomLegacyRules(t *testing.T) {
 		}
 		if rules[2].Header != "X-Agent" {
 			t.Errorf("rules[2].Header = %q, want X-Agent (non-UA catch-all must not be anchor)", rules[2].Header)
+		}
+	})
+}
+
+// makeLegacyUARulesJSON 构造 count 条合法旧 UA 规则：前 count-1 条为固定名称规则，
+// 最后一条为默认 User-Agent 兜底规则。
+func makeLegacyUARulesJSON(t *testing.T, count int) string {
+	t.Helper()
+	rules := make([]agentua.Rule, 0, count)
+	for i := 0; i < count-1; i++ {
+		rules = append(rules, agentua.Rule{
+			Pattern: fmt.Sprintf("^legacytool%d/", i),
+			Name:    fmt.Sprintf("legacytool%d", i),
+		})
+	}
+	rules = append(rules, agentua.Rule{Pattern: agentua.DefaultCatchAllPattern})
+	raw, err := json.Marshal(rules)
+	if err != nil {
+		t.Fatalf("marshal legacy rules: %v", err)
+	}
+	return string(raw)
+}
+
+func TestMigrateIdentifyRulesNearMaxRules(t *testing.T) {
+	t.Run("99 legacy rules insert only available builtins and keep all user rules", func(t *testing.T) {
+		legacyRaw := makeLegacyUARulesJSON(t, 99)
+		legacy, err := agentua.DecodeRules([]byte(legacyRaw))
+		if err != nil {
+			t.Fatalf("DecodeRules(legacy): %v", err)
+		}
+		raw, err := agentua.MigrateIdentifyRules(legacyRaw)
+		if err != nil {
+			t.Fatalf("MigrateIdentifyRules: %v", err)
+		}
+		rules, err := agentua.DecodeIdentifyRules([]byte(raw))
+		if err != nil {
+			t.Fatalf("DecodeIdentifyRules(migrated): %v", err)
+		}
+		if len(rules) != 100 {
+			t.Fatalf("len(rules) = %d, want 100 (99 user + 1 builtin)", len(rules))
+		}
+		for i := 0; i < 98; i++ {
+			if rules[i].Pattern != legacy[i].Pattern || rules[i].Name != legacy[i].Name {
+				t.Fatalf("rules[%d] = %+v, want preserved legacy rule %+v", i, rules[i], legacy[i])
+			}
+		}
+		if rules[98].Name != "openclaw" || rules[98].Source != agentua.SourceSystemPrompt {
+			t.Errorf("rules[98] = %+v, want builtin openclaw system_prompt rule", rules[98])
+		}
+		if rules[99].Pattern != agentua.DefaultCatchAllPattern {
+			t.Errorf("rules[99].Pattern = %q, want catch-all still last", rules[99].Pattern)
+		}
+	})
+
+	t.Run("100 legacy rules insert zero builtins and keep all user rules", func(t *testing.T) {
+		legacyRaw := makeLegacyUARulesJSON(t, 100)
+		legacy, err := agentua.DecodeRules([]byte(legacyRaw))
+		if err != nil {
+			t.Fatalf("DecodeRules(legacy): %v", err)
+		}
+		raw, err := agentua.MigrateIdentifyRules(legacyRaw)
+		if err != nil {
+			t.Fatalf("MigrateIdentifyRules: %v", err)
+		}
+		rules, err := agentua.DecodeIdentifyRules([]byte(raw))
+		if err != nil {
+			t.Fatalf("DecodeIdentifyRules(migrated): %v", err)
+		}
+		if len(rules) != 100 {
+			t.Fatalf("len(rules) = %d, want 100", len(rules))
+		}
+		for i := range rules {
+			if rules[i].Pattern != legacy[i].Pattern || rules[i].Name != legacy[i].Name {
+				t.Fatalf("rules[%d] = %+v, want unchanged legacy rule %+v", i, rules[i], legacy[i])
+			}
+			if rules[i].Source == agentua.SourceSystemPrompt {
+				t.Fatalf("rules[%d] unexpectedly contains builtin prompt rule when full", i)
+			}
 		}
 	})
 }
