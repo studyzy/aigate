@@ -105,7 +105,7 @@ func TestTagGroupingWithCapacitySplit(t *testing.T) {
 	if adminOps != 151 {
 		t.Fatalf("admin tag 操作数 = %d, 期望 151", adminOps)
 	}
-if len(groups) > 49 {
+	if len(groups) > 49 {
 		t.Errorf("整份组数 = %d, 期望 ≤49", len(groups))
 	}
 	seen := make(map[string]int)
