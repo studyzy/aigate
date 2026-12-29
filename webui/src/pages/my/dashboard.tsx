@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
@@ -13,11 +13,14 @@ import type {
   UserUsageLogRow,
   UserUsageLogsResponse,
 } from "@/api/types";
+import { EntityIcon } from "@/components/EntityIcon";
 import { QueryError } from "@/components/ui/QueryError";
 import { Table, type Column } from "@/components/ui/Table";
 import { Button, EmptyState, PageHeader, Select, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import { AgentIconsContext } from "@/lib/agentIcons";
+import { resolveAgentIcon } from "@/lib/brandIcons";
 import { isValidDashboardRange, presetRange, type DateRange, type RangePreset } from "@/lib/dashboardRange";
 import { formatDateTime, formatNanosCompact, formatNumber } from "@/lib/format";
 import { formatQuotaAmount, pickMonthQuota, quotaUsagePercent } from "@/lib/quotaRules";
@@ -100,6 +103,7 @@ function sortRows(
 export function MyDashboardPage() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  const customIcons = useContext(AgentIconsContext);
   const [range, setRange] = useState<DateRange>(() => presetRange("month", new Date()));
   const [preset, setPreset] = useState<RangePreset | "custom">("month");
   const [customStart, setCustomStart] = useState(range.start);
@@ -189,6 +193,15 @@ export function MyDashboardPage() {
       ((row.service_model_id ?? 0) > 0 ? "#" + row.service_model_id : "—");
   };
 
+  const renderAgentCell = (agent: string | null | undefined) => {
+    if (!agent || agent.trim() === "") return t("my.dashboard.unknownAgent");
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <EntityIcon icon={resolveAgentIcon(agent, customIcons)} />
+        {agent}
+      </span>
+    );
+  };
   const toggleSort = (key: SortKey) => {
     setSort((current) =>
       current.key === key
@@ -215,7 +228,11 @@ export function MyDashboardPage() {
   const groupRows = breakdown.data?.rows ?? [];
   const sortedGroupRows = sortRows(groupRows, sort);
   const groupColumns: Column<UserUsageDashboardRow>[] = [
-    { key: "dimension", header: dimensionHeader, render: dimensionLabel },
+    {
+      key: "dimension",
+      header: dimensionHeader,
+      render: (row) => (tab === "agent" ? renderAgentCell(row.agent) : dimensionLabel(row)),
+    },
     {
       key: "requests",
       header: sortHeader(t("my.dashboard.col.requests"), "requests"),
@@ -274,7 +291,7 @@ export function MyDashboardPage() {
     {
       key: "agent",
       header: t("my.dashboard.col.agent"),
-      render: (row) => row.agent || t("my.dashboard.unknownAgent"),
+      render: (row) => renderAgentCell(row.agent),
     },
     {
       key: "model",

@@ -33,7 +33,9 @@ const baseSettings: Settings = {
   user_key_limit: 5,
   platform_currency: "CNY",
   agent_ua_rules: [],
-  agent_identify_rules: [],
+  agent_identify_rules: [
+    { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
+  ],
   smtp_host: "",
   smtp_port: 587,
   smtp_username: "",
@@ -47,28 +49,51 @@ const baseSettings: Settings = {
   cost_spike_min_amount: 1,
 };
 
+const GENERAL_PAYLOAD_KEYS = [
+  "global_quota_scope",
+  "quota_unit",
+  "default_token_quota_rules",
+  "global_token_quota_rules",
+  "platform_currency",
+  "user_key_limit",
+  "cost_alert_enabled",
+  "cost_burn_threshold_percent",
+  "cost_spike_multiplier",
+  "cost_spike_min_amount",
+].sort();
+
+const EMAIL_PAYLOAD_KEYS = [
+  "smtp_host",
+  "smtp_port",
+  "smtp_username",
+  "smtp_security",
+  "smtp_from",
+  "public_base_url",
+].sort();
+
 let storedSettings: Settings;
+let putBodies: Array<Record<string, unknown>>;
 let testEmailFailure: string | null = null;
 
-// expectedBody 对齐保存 payload：写接口不接受也不应回传 smtp_password_set。
-function expectedBody(overrides: Record<string, unknown> = {}) {
-  const body: Record<string, unknown> = { ...baseSettings };
-  delete body.smtp_password_set;
-  return { ...body, ...overrides };
-}
-
-function renderPage() {
+function renderPage(initialUrl?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter
+          initialEntries={initialUrl ? [initialUrl] : undefined}
+          future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+        >
           <SettingsPage />
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
   return client;
+}
+
+async function openTab(name: string) {
+  fireEvent.click(await screen.findByRole("tab", { name }));
 }
 
 describe("SettingsPage", () => {
@@ -78,12 +103,17 @@ describe("SettingsPage", () => {
 
   beforeEach(() => {
     setLang("en");
-    storedSettings = { ...baseSettings };
+    storedSettings = {
+      ...baseSettings,
+      agent_identify_rules: [...baseSettings.agent_identify_rules],
+    };
+    putBodies = [];
     testEmailFailure = null;
     vi.mocked(api).mockReset();
     vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
       if (path === "/admin/settings" && init?.method === "PUT") {
         const body = JSON.parse(String(init.body)) as Partial<Settings> & { smtp_password?: string };
+        putBodies.push(body as Record<string, unknown>);
         const next: Settings & { smtp_password?: string } = {
           ...storedSettings,
           ...body,
@@ -91,9 +121,13 @@ describe("SettingsPage", () => {
         };
         delete next.smtp_password;
         storedSettings = next;
+        return Promise.resolve({ ...storedSettings });
       }
       if (path === "/admin/settings/agent-ua-samples") {
         return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
+      if (path === "/api/user/agent-icons") {
+        return Promise.resolve({ profiles: [] });
       }
       if (path === "/admin/settings/test-email" && init?.method === "POST") {
         if (testEmailFailure) return Promise.reject(new Error(testEmailFailure));
@@ -117,28 +151,57 @@ describe("SettingsPage", () => {
     expect(save.closest("section")?.className).not.toContain("max-w-3xl");
   });
 
-  it("saves edited settings through the existing PUT endpoint", async () => {
+  it("selects general by default and syncs tab switching to the URL", async () => {
+    renderPage();
+    const generalTab = await screen.findByRole("tab", { name: "General & Quota" });
+    const agentTab = screen.getByRole("tab", { name: "Agent Identification" });
+    const emailTab = screen.getByRole("tab", { name: "Email & Notifications" });
+
+    expect(generalTab).toHaveAttribute("aria-selected", "true");
+    expect(agentTab).toHaveAttribute("aria-selected", "false");
+    expect(emailTab).toHaveAttribute("aria-selected", "false");
+    expect(await screen.findByTestId("settings-platform-currency")).toBeTruthy();
+    expect(screen.queryByTestId("settings-smtp-host")).toBeNull();
+    expect(screen.queryByTestId("agent-identify-save")).toBeNull();
+
+    await openTab("Email & Notifications");
+    expect(emailTab).toHaveAttribute("aria-selected", "true");
+    expect(generalTab).toHaveAttribute("aria-selected", "false");
+    expect(await screen.findByTestId("settings-smtp-host")).toBeTruthy();
+    expect(screen.queryByTestId("settings-platform-currency")).toBeNull();
+  });
+
+  it("opens agent identification directly from ?tab=agent-identification and falls back for unknown tab", async () => {
+    renderPage("/settings?tab=agent-identification");
+    expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Agent Identification" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("settings-actions")).toBeNull();
+
+    renderPage("/settings?tab=unknown-tab");
+    expect(await screen.findAllByTestId("settings-platform-currency")).not.toHaveLength(0);
+    const generalTabs = screen.getAllByRole("tab", { name: "General & Quota" });
+    expect(generalTabs[generalTabs.length - 1]).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("saves only general fields from the general tab", async () => {
     renderPage();
     const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
     fireEvent.change(currency, { target: { value: "USD" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify(expectedBody({ platform_currency: "USD" })),
-      });
-    });
-    const put = vi.mocked(api).mock.calls.find(
-      ([path, init]) => path === "/admin/settings" && init?.method === "PUT",
-    );
-    const sent = JSON.parse(String(put?.[1]?.body)) as Record<string, unknown>;
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    const sent = putBodies[0];
+    expect(Object.keys(sent).sort()).toEqual(GENERAL_PAYLOAD_KEYS);
+    expect(sent.platform_currency).toBe("USD");
+    expect(sent).not.toHaveProperty("smtp_host");
+    expect(sent).not.toHaveProperty("agent_ua_rules");
+    expect(sent).not.toHaveProperty("agent_identify_rules");
     expect(sent).not.toHaveProperty("smtp_password_set");
     expect(sent).not.toHaveProperty("smtp_password");
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
   });
 
-  it("saves a changed quota unit with the hint and keeps the GET fixture value", async () => {
+  it("saves a changed quota unit with the hint and keeps other general fields", async () => {
     renderPage();
     const unit = (await screen.findByTestId("settings-quota-unit")) as HTMLSelectElement;
     expect(unit.value).toBe("token");
@@ -149,15 +212,12 @@ describe("SettingsPage", () => {
     fireEvent.change(unit, { target: { value: "cost" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify(expectedBody({ quota_unit: "cost" })),
-      });
-    });
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(Object.keys(putBodies[0]).sort()).toEqual(GENERAL_PAYLOAD_KEYS);
+    expect(putBodies[0].quota_unit).toBe("cost");
   });
 
-  it("loads and saves cost alert settings through the whole-form PUT", async () => {
+  it("saves cost alert settings from the general tab subset", async () => {
     renderPage();
     const enabled = (await screen.findByTestId("settings-cost-alert-enabled")) as HTMLInputElement;
     expect(enabled.checked).toBe(true);
@@ -175,26 +235,22 @@ describe("SettingsPage", () => {
     fireEvent.change(minAmount, { target: { value: "500" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify(
-          expectedBody({
-            cost_alert_enabled: false,
-            cost_burn_threshold_percent: 80,
-            cost_spike_multiplier: 3.5,
-            cost_spike_min_amount: 500,
-          }),
-        ),
-      });
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0]).toMatchObject({
+      cost_alert_enabled: false,
+      cost_burn_threshold_percent: 80,
+      cost_spike_multiplier: 3.5,
+      cost_spike_min_amount: 500,
     });
+    expect(Object.keys(putBodies[0]).sort()).toEqual(GENERAL_PAYLOAD_KEYS);
   });
 
-  it("renders the email settings section and the stored-password hint", async () => {
+  it("renders the email settings section and the stored-password hint on the email tab", async () => {
     storedSettings = { ...baseSettings, smtp_password_set: true };
-    renderPage();
+    renderPage("/settings?tab=email");
 
     expect(await screen.findByTestId("settings-smtp-host")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Email & Notifications" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("settings-smtp-username")).toBeTruthy();
     expect(screen.getByTestId("settings-smtp-from")).toBeTruthy();
     expect(screen.getByTestId("settings-public-base-url")).toBeTruthy();
@@ -211,53 +267,48 @@ describe("SettingsPage", () => {
   });
 
   it("does not show the stored-password hint when no password is configured", async () => {
-    renderPage();
+    renderPage("/settings?tab=email");
     await screen.findByTestId("settings-smtp-password");
 
     expect(screen.queryByText("Leave blank to keep the current password")).toBeNull();
   });
 
-  it("sends a typed smtp password without smtp_password_set and clears the field afterwards", async () => {
+  it("saves only email fields and a typed smtp password on the email tab", async () => {
     renderPage();
+    await openTab("Email & Notifications");
     const password = (await screen.findByTestId("settings-smtp-password")) as HTMLInputElement;
     const host = screen.getByTestId("settings-smtp-host") as HTMLInputElement;
     fireEvent.change(host, { target: { value: "smtp.example.com" } });
     fireEvent.change(password, { target: { value: "s3cret" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify(
-          expectedBody({ smtp_host: "smtp.example.com", smtp_password: "s3cret" }),
-        ),
-      });
-    });
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    const sent = putBodies[0];
+    expect(Object.keys(sent).sort()).toEqual([...EMAIL_PAYLOAD_KEYS, "smtp_password"].sort());
+    expect(sent.smtp_host).toBe("smtp.example.com");
+    expect(sent.smtp_password).toBe("s3cret");
+    expect(sent).not.toHaveProperty("smtp_password_set");
+    expect(sent).not.toHaveProperty("platform_currency");
+    expect(sent).not.toHaveProperty("agent_ua_rules");
+    expect(sent).not.toHaveProperty("agent_identify_rules");
     await waitFor(() => expect(password.value).toBe(""));
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
   });
 
   it("omits smtp_password when the password input is left blank", async () => {
-    renderPage();
+    renderPage("/settings?tab=email");
     await screen.findByTestId("settings-smtp-password");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify(expectedBody()),
-      });
-    });
-    const put = vi.mocked(api).mock.calls.find(
-      ([path, init]) => path === "/admin/settings" && init?.method === "PUT",
-    );
-    const sent = JSON.parse(String(put?.[1]?.body)) as Record<string, unknown>;
-    expect(sent).not.toHaveProperty("smtp_password");
-    expect(sent).not.toHaveProperty("smtp_password_set");
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(Object.keys(putBodies[0]).sort()).toEqual(EMAIL_PAYLOAD_KEYS);
+    expect(putBodies[0]).not.toHaveProperty("smtp_password");
+    expect(putBodies[0]).not.toHaveProperty("smtp_password_set");
   });
 
   it("sends a test email to the given address and reports success", async () => {
     renderPage();
+    await openTab("Email & Notifications");
     const to = (await screen.findByTestId("settings-test-email-to")) as HTMLInputElement;
     fireEvent.change(to, { target: { value: "admin@example.com" } });
     fireEvent.click(screen.getByTestId("settings-send-test-email"));
@@ -273,7 +324,7 @@ describe("SettingsPage", () => {
 
   it("reports a failed test email", async () => {
     testEmailFailure = "smtp is not configured";
-    renderPage();
+    renderPage("/settings?tab=email");
     const to = (await screen.findByTestId("settings-test-email-to")) as HTMLInputElement;
     fireEvent.change(to, { target: { value: "admin@example.com" } });
     fireEvent.click(screen.getByTestId("settings-send-test-email"));
@@ -283,71 +334,39 @@ describe("SettingsPage", () => {
     expect(alert).toHaveTextContent("smtp is not configured");
   });
 
-  it("saves user-agent rules in order", async () => {
-    renderPage();
-    fireEvent.click(await screen.findByTestId("agent-ua-add"));
-    fireEvent.click(screen.getByTestId("agent-ua-add"));
-    const patterns = screen.getAllByTestId("agent-ua-pattern");
-    const names = screen.getAllByTestId("agent-ua-name");
-    fireEvent.change(patterns[0], { target: { value: "^a" } });
-    fireEvent.change(patterns[1], { target: { value: "^b" } });
-    fireEvent.change(names[1], { target: { value: "bee" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => {
-      expect(vi.mocked(api)).toHaveBeenCalledWith("/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify(
-          expectedBody({
-            agent_ua_rules: [{ pattern: "^a" }, { pattern: "^b", name: "bee" }],
-          }),
-        ),
-      });
-    });
-  });
-
-  it("invalidates the observed samples query after saving rules", async () => {
-    renderPage();
-    await screen.findByTestId("agent-ua-samples-refresh");
-    const sampleCalls = () =>
-      vi.mocked(api).mock.calls.filter(([path]) => path === "/admin/settings/agent-ua-samples");
-    await waitFor(() => expect(sampleCalls().length).toBe(1));
-
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(sampleCalls().length).toBeGreaterThan(1));
-  });
-
-  it("discards added user-agent rules when cancel is clicked", async () => {
-    renderPage();
-    fireEvent.click(await screen.findByTestId("agent-ua-add"));
-    expect(screen.getAllByTestId("agent-ua-rule-row")).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-    await waitFor(() => {
-      expect(screen.queryAllByTestId("agent-ua-rule-row")).toHaveLength(0);
-    });
-    expect(vi.mocked(api)).not.toHaveBeenCalledWith(
-      "/admin/settings",
-      expect.objectContaining({ method: "PUT" }),
-    );
-  });
-
-  it("discards unsaved edits when cancel is clicked", async () => {
+  it("keeps unsaved drafts per tab when switching and only resets the active tab on cancel", async () => {
     renderPage();
     const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
     fireEvent.change(currency, { target: { value: "USD" } });
-    expect(currency.value).toBe("USD");
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => {
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("CNY");
-    });
-    expect(vi.mocked(api)).not.toHaveBeenCalledWith(
-      "/admin/settings",
-      expect.objectContaining({ method: "PUT" }),
+    await openTab("Email & Notifications");
+    const host = (await screen.findByTestId("settings-smtp-host")) as HTMLInputElement;
+    fireEvent.change(host, { target: { value: "smtp-draft.example.com" } });
+
+    await openTab("General & Quota");
+    await waitFor(() =>
+      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("USD"),
     );
+
+    // 切到 email 再取消只还原 email 草稿，general 的 USD 草稿仍保留。
+    await openTab("Email & Notifications");
+    await waitFor(() =>
+      expect((screen.getByTestId("settings-smtp-host") as HTMLInputElement).value).toBe("smtp-draft.example.com"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect((screen.getByTestId("settings-smtp-host") as HTMLInputElement).value).toBe(""),
+    );
+
+    await openTab("General & Quota");
+    await waitFor(() =>
+      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("USD"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("CNY"),
+    );
+    expect(putBodies).toHaveLength(0);
   });
 
   it("keeps unsaved edits when the settings query refetches a fresh object", async () => {
@@ -356,15 +375,56 @@ describe("SettingsPage", () => {
     fireEvent.change(currency, { target: { value: "USD" } });
     expect(currency.value).toBe("USD");
 
-    // 模拟窗口聚焦/保存失效后的后台重取：query.data 换成新对象，不能覆盖未保存编辑。
     client.setQueryData(["settings"], { ...storedSettings, platform_currency: "CNY" });
-    await waitFor(() => {
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("USD");
-    });
+    await waitFor(() =>
+      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("USD"),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => {
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("CNY");
-    });
+    await waitFor(() =>
+      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("CNY"),
+    );
+  });
+
+  it("renders rules, profiles, tester and samples on agent-identification without the global save bar", async () => {
+    renderPage();
+    await openTab("Agent Identification");
+
+    expect(await screen.findByTestId("agent-identify-add")).toBeTruthy();
+    expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
+    expect(screen.getByTestId("agent-identify-save")).toBeTruthy();
+    expect(screen.getByTestId("agent-profile-add")).toBeTruthy();
+    expect(screen.getByTestId("agent-identify-test-run")).toBeTruthy();
+    expect(await screen.findByTestId("agent-ua-samples")).toBeTruthy();
+    expect(screen.queryByTestId("settings-actions")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Agent Identification" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("saves only agent_identify_rules from the agent-identification tab and refreshes samples", async () => {
+    renderPage("/settings?tab=agent-identification");
+    const saveRules = await screen.findByTestId("agent-identify-save");
+    await screen.findByTestId("agent-ua-samples-refresh");
+    const sampleCalls = () =>
+      vi.mocked(api).mock.calls.filter(([path]) => path === "/admin/settings/agent-ua-samples");
+    await waitFor(() => expect(sampleCalls().length).toBe(1));
+
+    fireEvent.click(screen.getByTestId("agent-identify-add"));
+    const patterns = screen.getAllByTestId("agent-identify-pattern");
+    fireEvent.change(patterns[patterns.length - 1], { target: { value: "^hermes" } });
+    const names = screen.getAllByTestId("agent-identify-name");
+    fireEvent.change(names[names.length - 1], { target: { value: "hermes" } });
+
+    fireEvent.click(saveRules);
+
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(Object.keys(putBodies[0])).toEqual(["agent_identify_rules"]);
+    expect(putBodies[0].agent_identify_rules).toEqual([
+      { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
+      { source: "header", header: "User-Agent", pattern: "^hermes", name: "hermes" },
+    ]);
+    await waitFor(() => expect(sampleCalls().length).toBeGreaterThan(1));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+    expect(putBodies).toHaveLength(1);
   });
 });
