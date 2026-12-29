@@ -2937,13 +2937,13 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `smtp_password_set` | bool | **只读输出**：是否已保存 SMTP 密码；密码、密文与掩码永不返回。 |
 | `smtp_from` | string | 发件人地址（`a@b` 或 `显示名 <a@b>`）；配置 `smtp_host` 时必填。 |
 | `smtp_security` | string | 连接加密方式：`none`、`starttls`（默认）或 `tls`；始终校验证书，不提供跳过证书校验的开关。 |
-| `public_base_url` | string | 站点基础地址：通知邮件据此拼接 UI 绝对链接，OIDC 回调地址也由它派生为 `<public_base_url>/api/auth/oidc/callback`（如 `https://aigate.example.com`）；可为 `""`，尾部 `/` 保存时去掉。 |
+| `public_base_url` | string | 站点基础地址（站点源地址、不含路径，如 `https://aigate.example.com`）：通知邮件据此追加 UI 路径（如 `/ui/...`）拼成绝对链接，OIDC 回调地址也由它派生为 `<public_base_url>/api/auth/oidc/callback`；可为 `""`，尾部 `/` 保存时去掉。未启用 OIDC 时可保存带路径的地址，但启用 OIDC 时会拒绝。 |
 | `cost_alert_enabled` | bool | 成本告警总开关；默认 `true`。为 `false` 时跳过燃烧率与成本突增评估（覆盖配置与 showback 不受影响，见 §3.19）。 |
 | `cost_burn_threshold_percent` | integer | 燃烧率阈值百分比，1..100，默认 `90`；触发规则见 §3.19。 |
 | `cost_spike_multiplier` | number | 成本突增倍率，1..1000，默认 `2`。 |
 | `cost_spike_min_amount` | integer | 成本突增最小金额（结算币种整单位，`>= 0`），默认 `1`；`0` = 无门槛。 |
 | `oidc_enabled` | bool | OIDC 单点登录总开关；默认 `false`。 |
-| `oidc_issuer_url` | string | OIDC issuer URL；未设置时为空串。非空须为 `https` 绝对 URL（仅 `localhost` / `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段，最长 512 字节。 |
+| `oidc_issuer_url` | string | OIDC issuer URL；未设置时为空串。非空须为 `https` 绝对 URL（仅 `localhost` / `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段，最长 512 字节，且须与 IdP 的 `issuer` 值逐字节一致（含末尾 `/`）。 |
 | `oidc_client_id` | string | OIDC 客户端 ID；未设置时为空串，最长 255 字节。 |
 | `oidc_client_secret_set` | bool | **只读输出**：是否已保存 OIDC 客户端密钥；密钥、密文与掩码永不返回。 |
 | `oidc_display_name` | string | 登录按钮显示名；空串表示使用默认文案，最长 64 字节。 |
@@ -3015,13 +3015,13 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `smtp_password` | string | **只写**：出现且非空时更新密码（落库加密）；省略或空串保持原密码（不能用空值清除）。明文最长 256 字节（`400 smtp_password must be at most 256 bytes`）。 |
 | `smtp_from` | string | `smtp_host` 非空时必填，且必须能被 `net/mail.ParseAddress` 解析出非空地址。 |
 | `smtp_security` | string | 必须为 `none`、`starttls` 或 `tls`；`smtp_host` 为空时也校验。 |
-| `public_base_url` | string | `""` 允许；非空必须是带主机名的绝对 `http`/`https` URL，不含查询/片段，尾部 `/` 保存时去掉。邮件链接与 OIDC 回调地址都由该值派生。 |
+| `public_base_url` | string | `""` 允许；非空必须是带主机名的绝对 `http`/`https` URL，不含查询/片段，尾部 `/` 保存时去掉。启用 OIDC 时该 URL 不得带路径（须为站点源地址，如 `https://aigate.example.com`），否则返回 `400 public_base_url must not contain a path when oidc is enabled`。使用站点源地址时，通知邮件追加 `/ui/...` 等 UI 路径，OIDC 回调地址追加 `/api/auth/oidc/callback`。 |
 | `cost_alert_enabled` | bool | 可选；省略保持原值。 |
 | `cost_burn_threshold_percent` | integer | 可选；须在 1..100，否则返回 `400 cost_burn_threshold_percent must be between 1 and 100`。 |
 | `cost_spike_multiplier` | number | 可选；须在 1..1000，否则返回 `400 cost_spike_multiplier must be between 1 and 1000`。 |
 | `cost_spike_min_amount` | integer | 可选；须 `>= 0`，负值返回 `400 cost_spike_min_amount must not be negative`。 |
-| `oidc_enabled` | bool | 可选。启用时要求 `oidc_issuer_url`、`oidc_client_id`、已保存或本次提供的 `oidc_client_secret` 齐全，且 `public_base_url` 非空；否则返回 `400 oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true` 或 `400 public_base_url is required when oidc_enabled is true`。 |
-| `oidc_issuer_url` | string | 可选；去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` / `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段，最长 512 字节。非法 → `400 oidc_issuer_url must be an https URL`；超长 → `400 oidc_issuer_url is too long`。 |
+| `oidc_enabled` | bool | 可选。启用时要求 `oidc_issuer_url`、`oidc_client_id`、已保存或本次提供的 `oidc_client_secret` 齐全，且 `public_base_url` 非空；否则返回 `400 oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true` 或 `400 public_base_url is required when oidc_enabled is true`。启用时 `public_base_url` 带路径还会返回 `400 public_base_url must not contain a path when oidc is enabled`。 |
+| `oidc_issuer_url` | string | 可选；去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` / `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段，最长 512 字节，且须与 IdP 的 `issuer` 值逐字节一致（含末尾 `/`）。非法 → `400 oidc_issuer_url must be an https URL`；超长 → `400 oidc_issuer_url is too long`。 |
 | `oidc_client_id` | string | 可选；去首尾空白。最长 255 字节，超长 → `400 oidc_client_id is too long`。 |
 | `oidc_client_secret` | string | **只写**：出现且非空时更新（落库加密）；省略或空串保持原值（不能用空值清除）。 |
 | `oidc_display_name` | string | 可选；去首尾空白。登录按钮显示名，最长 64 字节，超长 → `400 oidc_display_name is too long`。 |
@@ -3038,6 +3038,11 @@ OIDC 字段或 `public_base_url` 时才校验——无关字段更新不会因�
 只读，请求中出现会被忽略。审计中 `oidc_client_secret` 变更只记 `***`/`***`。OIDC 回调地址不单独
 存储，由 `public_base_url` 计算：`<public_base_url>/api/auth/oidc/callback`（先去掉
 `public_base_url` 末尾 `/`）。
+
+**升级说明：** 存量 `public_base_url` 若带路径（例如旧示例中的 `/ui`，即
+`https://aigate.example.com/ui`），在未启用 OIDC 时仍可接受，但必须在启用 OIDC 前改为站点源地址；
+否则启用时返回 `400 public_base_url must not contain a path when oidc is enabled`。使用站点源地址时，
+通知邮件追加 `/ui/...` 等 UI 路径，OIDC 回调地址追加 `/api/auth/oidc/callback`。
 
 成本告警字段非法时整个请求在写库前被拒绝；四个成本告警字段的变更与其他设置字段一样记录在
 `settings` 资源的审计中。
@@ -3057,7 +3062,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_ua_rules` 非数组、含未知字段、正则非法、捕获组数量不符或固定名不合法；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；OIDC 配置非法（issuer URL 协议/格式/长度、client ID 或 display name 长度、启用时必填项缺失、启用时 `public_base_url` 为空）；成本告警字段非法（`cost_burn_threshold_percent`、`cost_spike_multiplier`、`cost_spike_min_amount`）；`quota_unit` 非法或被切换守卫阻止。 |
+| 400 | JSON 非法；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_ua_rules` 非数组、含未知字段、正则非法、捕获组数量不符或固定名不合法；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；OIDC 配置非法（issuer URL 协议/格式/长度、client ID 或 display name 长度、启用时必填项缺失、启用时 `public_base_url` 为空、启用时 `public_base_url` 带路径）；成本告警字段非法（`cost_burn_threshold_percent`、`cost_spike_multiplier`、`cost_spike_min_amount`）；`quota_unit` 非法或被切换守卫阻止。 |
 | 500 | 数据库错误；或设置已保存但当前实例重载 User-Agent 规则失败（`settings saved, but this instance failed to reload user-agent rules: …`）。 |
 
 ##### 全局预算计量单位
@@ -5660,12 +5665,17 @@ IP（60 次/分钟）与 IP + 登录标识（10 次/分钟）限流，超限返�
 
 OIDC 单点登录为可选能力，默认关闭，需管理员在设置中启用（见 §3.7）。启用需要
 `oidc_issuer_url`、`oidc_client_id`、`oidc_client_secret` 与非空的 `public_base_url`（回调地址由
-`<public_base_url>/api/auth/oidc/callback` 计算，先去掉 `public_base_url` 末尾 `/`），并可配置
+`<public_base_url>/api/auth/oidc/callback` 计算，先去掉 `public_base_url` 末尾 `/`；启用 OIDC 时
+`public_base_url` 必须为不带路径的站点源地址，旧示例中带 `/ui` 的地址须先改为站点源地址），并可配置
 `oidc_display_name` 作为登录按钮文案。启用 SSO 不会移除用户名/邮箱 + 密码登录，也不会改动既有
 访问 token：已有密码的用户仍可调用 `POST /api/auth/login`，OIDC 登录不消费也不修改 API key 与
 访问 token。OIDC 客户端访问 issuer 的 discovery、token 与 JWKS 端点时走与上游请求相同的 SSRF
 防护出站路径；生产默认 `-allow-private-upstreams=false`，私网/回环 IdP 需显式开启
 `-allow-private-upstreams=true`。
+
+使用站点源地址 `public_base_url`（如 `https://aigate.example.com`）时，通知邮件追加 `/ui/...`
+等 UI 路径，OIDC 回调地址追加 `/api/auth/oidc/callback`。`oidc_issuer_url` 须与 IdP 的 `issuer`
+值逐字节一致（含末尾 `/`），discovery 按精确匹配校验。
 
 ##### GET /api/auth/providers
 

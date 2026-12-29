@@ -187,6 +187,53 @@ func TestAdminSettingsOIDC(t *testing.T) {
 		}
 	})
 
+	t.Run("enabled rejects public_base_url with path", func(t *testing.T) {
+		srv, _, token := newAdminServer(t)
+		// 未启用时格式校验保持原样：允许保存带路径的地址。
+		status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+			"oidc_enabled":    false,
+			"public_base_url": "https://aigate.example.com/ui",
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		if got := mustDecode[oidcSettingsResp](t, body); got.PublicBaseURL != "https://aigate.example.com/ui" {
+			t.Errorf("disabled public_base_url = %q, want path preserved", got.PublicBaseURL)
+		}
+
+		// 启用时拒绝带路径的 public_base_url，且不落库。
+		status, body = doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+			"oidc_enabled":       true,
+			"oidc_issuer_url":    "http://127.0.0.1:8080",
+			"oidc_client_id":     "aigate-client",
+			"oidc_client_secret": "s3cret",
+			"public_base_url":    "https://aigate.example.com/ui",
+		})
+		assertStatus(t, status, http.StatusBadRequest, body)
+		if msg := decodeError(t, body).Error.Message; msg != "public_base_url must not contain a path when oidc is enabled" {
+			t.Errorf("error = %q, want public_base_url must not contain a path when oidc is enabled", msg)
+		}
+		status, body = doRequest(t, srv, http.MethodGet, "/admin/settings", token, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[oidcSettingsResp](t, body)
+		if got.OIDCEnabled || got.OIDCIssuerURL != "" || got.OIDCClientID != "" ||
+			got.OIDCClientSecretSet || got.PublicBaseURL != "https://aigate.example.com/ui" {
+			t.Errorf("rejected path update must not persist oidc config, got %+v", got)
+		}
+
+		// 裸源地址可启用 OIDC。
+		status, body = doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
+			"oidc_enabled":       true,
+			"oidc_issuer_url":    "http://127.0.0.1:8080",
+			"oidc_client_id":     "aigate-client",
+			"oidc_client_secret": "s3cret",
+			"public_base_url":    "https://aigate.example.com",
+		})
+		assertStatus(t, status, http.StatusOK, body)
+		got = mustDecode[oidcSettingsResp](t, body)
+		if !got.OIDCEnabled || got.PublicBaseURL != "https://aigate.example.com" {
+			t.Errorf("bare public_base_url enable = %+v", got)
+		}
+	})
+
 	t.Run("disabled still validates formats and lengths", func(t *testing.T) {
 		srv, _, token := newAdminServer(t)
 		cases := []struct {

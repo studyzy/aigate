@@ -1088,7 +1088,7 @@ export const en = {
   "settings.smtpPasswordHint": "Leave blank to keep the current password",
   "settings.smtpFrom": "From address",
   "settings.publicBaseUrl": "Public base URL",
-  "settings.publicBaseUrlHint": "Public base URL used to build links in notification emails",
+  "settings.publicBaseUrlHint": "Public base URL used to build links in notification emails and the OIDC redirect URI (bare origin, no path)",
   "settings.sendTestEmail": "Send test email",
   "settings.testEmailTo": "Test email recipient",
   "settings.testEmailSent": "Test email sent",

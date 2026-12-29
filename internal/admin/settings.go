@@ -612,6 +612,12 @@ func validateOIDCSettingsCandidate(c oidcSettingsCandidate) error {
 	if c.Enabled && c.PublicBaseURL == "" {
 		return errors.New("public_base_url is required when oidc_enabled is true")
 	}
+	if c.Enabled && c.PublicBaseURL != "" {
+		u, err := url.Parse(c.PublicBaseURL)
+		if err == nil && strings.TrimRight(u.Path, "/") != "" {
+			return errors.New("public_base_url must not contain a path when oidc is enabled")
+		}
+	}
 	return nil
 }
 

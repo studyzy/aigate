@@ -298,10 +298,12 @@ func ensureOIDCUser(ctx context.Context, store *model.Store, claims *oidc.Claims
 	base := oidcUsernameBase(email)
 	displayName := oidcDisplayName(claims, email)
 	for i := 0; i < 50; i++ {
-		username := base
+		suffix := ""
 		if i > 0 {
-			username = fmt.Sprintf("%s-%d", base, i+1)
+			suffix = fmt.Sprintf("-%d", i+1)
 		}
+		// 后缀计入用户名 128 字节上限：先按后缀长度收紧基础名再拼接，避免最终候选超长。
+		username := truncateUTF8(base, 128-len(suffix)) + suffix
 		_, lookupErr := store.GetUserByUsername(ctx, username)
 		if lookupErr == nil {
 			continue

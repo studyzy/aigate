@@ -3105,13 +3105,13 @@ Global settings, stored as a single row.
 | `smtp_password_set` | bool | **Read-only output**: whether an SMTP password is saved. The password, its ciphertext and any mask are never returned. |
 | `smtp_from` | string | Sender address (`a@b` or `Display Name <a@b>`); required when `smtp_host` is set. |
 | `smtp_security` | string | Connection security: `none`, `starttls` (default) or `tls`; certificates are always verified. |
-| `public_base_url` | string | Site base URL from which absolute links are derived: notification emails append their UI paths, and the OIDC redirect URI is `<public_base_url>/api/auth/oidc/callback` (for example `https://aigate.example.com`). May be `""`; a trailing `/` is trimmed on save. |
+| `public_base_url` | string | Bare site origin (no path, for example `https://aigate.example.com`) from which absolute links are derived: notification emails append UI paths such as `/ui/...`, and the OIDC redirect URI is `<public_base_url>/api/auth/oidc/callback`. May be `""`; a trailing `/` is trimmed on save. A value containing a path may still be stored while `oidc_enabled` is false, but enabling OIDC rejects it. |
 | `cost_alert_enabled` | bool | Cost-alert master switch; default `true`. When `false`, cost burn-rate and cost-spike evaluation are skipped (overrides and showback are unaffected; see §3.19). |
 | `cost_burn_threshold_percent` | integer | Burn-rate threshold percent in 1..100; default `90`. See §3.19 for the trigger rule. |
 | `cost_spike_multiplier` | number | Cost-spike multiplier in 1..1000; default `2`. |
 | `cost_spike_min_amount` | integer | Cost-spike minimum spend (whole settlement-currency units, `>= 0`); default `1`; `0` = no minimum. |
 | `oidc_enabled` | bool | OIDC SSO master switch; default `false`. |
-| `oidc_issuer_url` | string | OIDC issuer URL; `""` when unset. When set it must be an absolute `https` URL (only `localhost` / `127.0.0.1` may use `http`) without userinfo, query or fragment; at most 512 bytes. |
+| `oidc_issuer_url` | string | OIDC issuer URL; `""` when unset. When set it must be an absolute `https` URL (only `localhost` / `127.0.0.1` may use `http`) without userinfo, query or fragment; at most 512 bytes. It must exactly match the IdP's `issuer` value (byte-for-byte, including any trailing slash). |
 | `oidc_client_id` | string | OIDC client ID; `""` when unset; at most 255 bytes. |
 | `oidc_client_secret_set` | bool | **Read-only output**: whether an OIDC client secret is saved. The secret, its ciphertext and any mask are never returned. |
 | `oidc_display_name` | string | Login button label; `""` uses the default label; at most 64 bytes. |
@@ -3186,13 +3186,13 @@ Partial update.
 | `smtp_password` | string | **Write-only**: when present and non-empty it replaces the saved password (encrypted at rest); omitted or empty keeps the current one (there is no way to clear it with an empty value). Plaintext max 256 bytes (`400 smtp_password must be at most 256 bytes`). |
 | `smtp_from` | string | Required when `smtp_host` is non-empty and must parse with `net/mail.ParseAddress` to a non-empty address. |
 | `smtp_security` | string | Must be `none`, `starttls` or `tls`; validated even when `smtp_host` is empty. |
-| `public_base_url` | string | `""` is allowed. Non-empty must be an absolute `http`/`https` URL with a host name and no query or fragment; a trailing `/` is trimmed on save. The same value derives both email links and the OIDC redirect URI. |
+| `public_base_url` | string | `""` is allowed. Non-empty must be an absolute `http`/`https` URL with a host name and no query or fragment; a trailing `/` is trimmed on save. When `oidc_enabled` is true it must have no path (a bare origin such as `https://aigate.example.com`), otherwise `400 public_base_url must not contain a path when oidc is enabled`. With a bare origin, notification emails append UI paths such as `/ui/...` while the OIDC redirect URI appends `/api/auth/oidc/callback`. |
 | `cost_alert_enabled` | bool | Optional; omitted keeps the current value. |
 | `cost_burn_threshold_percent` | integer | Optional; must be in 1..100. Other values → `400 cost_burn_threshold_percent must be between 1 and 100`. |
 | `cost_spike_multiplier` | number | Optional; must be in 1..1000. Other values → `400 cost_spike_multiplier must be between 1 and 1000`. |
 | `cost_spike_min_amount` | integer | Optional; must be `>= 0`. Negative → `400 cost_spike_min_amount must not be negative`. |
-| `oidc_enabled` | bool | Optional. Enabling requires `oidc_issuer_url`, `oidc_client_id`, a saved or submitted `oidc_client_secret` and a non-empty `public_base_url`; otherwise `400 oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true` or `400 public_base_url is required when oidc_enabled is true`. |
-| `oidc_issuer_url` | string | Optional; trimmed. Non-empty must be an `https` absolute URL (only `localhost` / `127.0.0.1` may use `http`) without userinfo, query or fragment, at most 512 bytes. Invalid → `400 oidc_issuer_url must be an https URL`; too long → `400 oidc_issuer_url is too long`. |
+| `oidc_enabled` | bool | Optional. Enabling requires `oidc_issuer_url`, `oidc_client_id`, a saved or submitted `oidc_client_secret` and a non-empty `public_base_url`; otherwise `400 oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true` or `400 public_base_url is required when oidc_enabled is true`. Enabling also rejects a `public_base_url` that contains a path with `400 public_base_url must not contain a path when oidc is enabled`. |
+| `oidc_issuer_url` | string | Optional; trimmed. Non-empty must be an `https` absolute URL (only `localhost` / `127.0.0.1` may use `http`) without userinfo, query or fragment, at most 512 bytes, and must exactly match the IdP's `issuer` value (byte-for-byte, including any trailing slash). Invalid → `400 oidc_issuer_url must be an https URL`; too long → `400 oidc_issuer_url is too long`. |
 | `oidc_client_id` | string | Optional; trimmed. At most 255 bytes; too long → `400 oidc_client_id is too long`. |
 | `oidc_client_secret` | string | **Write-only**: when present and non-empty it replaces the saved secret (encrypted at rest); omitted or empty keeps the current one (there is no way to clear it with an empty value). |
 | `oidc_display_name` | string | Optional; trimmed. Login button label; at most 64 bytes; too long → `400 oidc_display_name is too long`. |
@@ -3216,6 +3216,13 @@ Audit records log `oidc_client_secret` changes only as `***`/`***`. The OIDC red
 stored separately: it is computed from `public_base_url` as
 `<public_base_url>/api/auth/oidc/callback` (a trailing `/` on `public_base_url` is trimmed first).
 
+**Upgrade note:** an existing `public_base_url` that contains a path (for example the legacy `/ui`
+example, `https://aigate.example.com/ui`) is still accepted while OIDC is disabled, but must be
+changed to the bare origin before enabling OIDC. Enabling rejects it with
+`400 public_base_url must not contain a path when oidc is enabled`. With a bare origin, notification
+emails append UI paths such as `/ui/...`, while the OIDC redirect URI appends
+`/api/auth/oidc/callback`.
+
 Invalid cost-alert values reject the whole request before anything is written; changes to the four
 cost-alert fields are audited on the `settings` resource like other fields.
 
@@ -3231,7 +3238,7 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; quota rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; `agent_ua_rules` not an array, unknown fields, invalid regular expression, wrong capture-group count or invalid fixed name; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid OIDC configuration (issuer URL scheme/format/length, client ID or display-name length, missing required fields when enabled, `public_base_url` missing when enabled); invalid cost-alert values (`cost_burn_threshold_percent`, `cost_spike_multiplier`, `cost_spike_min_amount`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
+| 400 | Invalid JSON; quota rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; `agent_ua_rules` not an array, unknown fields, invalid regular expression, wrong capture-group count or invalid fixed name; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid OIDC configuration (issuer URL scheme/format/length, client ID or display-name length, missing required fields when enabled, `public_base_url` missing when enabled, a path in `public_base_url` when enabled); invalid cost-alert values (`cost_burn_threshold_percent`, `cost_spike_multiplier`, `cost_spike_min_amount`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
 | 500 | Database error; or the settings were saved but this instance failed to reload the User-Agent rules (`settings saved, but this instance failed to reload user-agent rules: …`). |
 
 ##### Global quota unit
@@ -6086,13 +6093,20 @@ requires `X-CSRF-Token`; a missing or mismatched token returns `403 invalid csrf
 OIDC SSO is optional and stays off until an administrator enables it in Settings (see §3.7). It
 needs `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, a non-empty `public_base_url` (the
 redirect URI is computed as `<public_base_url>/api/auth/oidc/callback`, with a trailing `/` on
-`public_base_url` trimmed first), and optionally `oidc_display_name` as the login button label.
+`public_base_url` trimmed first; when OIDC is enabled `public_base_url` must be a bare origin with
+no path, so an existing value containing a path such as the legacy `/ui` example must be changed to
+the bare origin first), and optionally `oidc_display_name` as the login button label.
 Enabling SSO does not remove the username/email + password login or existing access tokens: users
 with a password can still call `POST /api/auth/login`, and OIDC login never consumes or changes
 API keys or access tokens. The OIDC client calls the issuer discovery, token and JWKS endpoints
 through the same SSRF-protected outbound path as upstream requests; with the production default
 (`-allow-private-upstreams=false`), a private/loopback IdP requires
 `-allow-private-upstreams=true`.
+
+With a bare `public_base_url` such as `https://aigate.example.com`, notification emails append UI
+paths such as `/ui/...`, while the OIDC redirect URI appends `/api/auth/oidc/callback`.
+`oidc_issuer_url` must exactly match the IdP's `issuer` value byte-for-byte, including any trailing
+slash: discovery requires exact equality.
 
 ##### GET /api/auth/providers
 

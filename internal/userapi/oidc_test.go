@@ -834,6 +834,35 @@ func TestOIDCCallbackUsernameCollisionUsesSuffix(t *testing.T) {
 	}
 }
 
+func TestOIDCCallbackLongUsernameCollisionKeepsSuffixWithinLimit(t *testing.T) {
+	srv, store := newTestServer(t)
+	idp := startMockOIDP(t)
+	enableOIDC(t, store, idp.issuer)
+	// 本地部分超过 128 字节，截断后的 128 字节用户名先被占用，触发 -2 后缀。
+	truncatedBase := strings.Repeat("a", 128)
+	_, _ = seedLoginUser(t, store, truncatedBase, model.RoleUser, "other@example.com", "", true)
+	longEmail := strings.Repeat("a", 140) + "@example.com"
+	idp.setClaims(map[string]any{
+		"email":          longEmail,
+		"email_verified": true,
+		"name":           "Long",
+	})
+
+	state, cookie := beginOIDCLogin(t, srv, idp)
+	assertOIDCSuccess(t, doCallback(t, srv, state, "good-code", cookie))
+
+	user, err := store.GetUserByEmail(context.Background(), longEmail)
+	if err != nil {
+		t.Fatalf("created long local-part sso user not found: %v", err)
+	}
+	if len(user.Username) > 128 {
+		t.Errorf("collided long username length = %d, want <= 128", len(user.Username))
+	}
+	if !strings.HasSuffix(user.Username, "-2") {
+		t.Errorf("collided long username = %q, want -2 suffix", user.Username)
+	}
+}
+
 func TestOIDCCallbackUserFieldsFallback(t *testing.T) {
 	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)

@@ -705,8 +705,9 @@ saved configuration.
 
 - Fields: `smtp_host`, `smtp_port`, `smtp_username`, `smtp_password` (write-only, encrypted at
   rest), `smtp_from`, `smtp_security` (`none` / `starttls` / `tls`; default `starttls`,
-  certificates always verified), and `public_base_url` (site base URL from which email links and
-  the OIDC redirect URI `<public_base_url>/api/auth/oidc/callback` are derived).
+  certificates always verified), and `public_base_url` (bare site origin, no path, from which UI
+  paths for email links such as `/ui/...` and the OIDC redirect URI
+  `<public_base_url>/api/auth/oidc/callback` are derived).
 - Saving validates the merged effective configuration (current saved values + submitted fields);
   invalid values return `400` and nothing is stored. An empty `smtp_host` disables the email
   channel.
@@ -727,12 +728,19 @@ immediately without restarting the gateway; password login and existing access t
 
 - **The redirect URI is derived from `public_base_url`**, not stored separately:
   `<public_base_url>/api/auth/oidc/callback` (a trailing `/` on `public_base_url` is trimmed first).
-  The settings page shows it read-only as **Redirect URI**; register exactly that value in the
-  identity provider. `public_base_url` must therefore be the externally reachable base URL that
-  serves the gateway's `/api/auth/*` routes.
+  `public_base_url` must be the bare externally reachable origin that serves the gateway's
+  `/api/auth/*` routes (no path, for example `https://aigate.example.com`); with a bare origin,
+  notification emails append UI paths such as `/ui/...` while the OIDC redirect URI appends
+  `/api/auth/oidc/callback`. The settings page shows it read-only as **Redirect URI**; register
+  exactly that value in the identity provider.
+- **Upgrade note:** an existing `public_base_url` that contains a path (for example the legacy `/ui`
+  example, `https://aigate.example.com/ui`) is still accepted while OIDC is disabled, but must be
+  changed to the bare origin before enabling OIDC. Enabling rejects a path with
+  `400 public_base_url must not contain a path when oidc is enabled`.
 - Enabling requires the issuer URL, client ID, a saved (or submitted) client secret and a non-empty
   `public_base_url`. `oidc_issuer_url` must be an `https` URL (only `localhost` / `127.0.0.1` may
-  use `http`) without userinfo, query or fragment.
+  use `http`) without userinfo, query or fragment, and must exactly match the IdP's `issuer` value
+  byte-for-byte, including any trailing slash, because discovery requires exact equality.
 - **The SSRF policy applies to OIDC too.** The issuer discovery, token endpoint and JWKS are fetched
   through the same SSRF-protected outbound path as upstream requests. A private or loopback IdP is
   denied by default; opt in with `-allow-private-upstreams=true` (or run with `-dev`, whose default

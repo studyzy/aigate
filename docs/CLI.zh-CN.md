@@ -479,6 +479,10 @@ aigatectl mcp import-openapi --data @manifest.json             # 清单文件的
   字段 `oidc_enabled`、`oidc_issuer_url`、`oidc_client_id`、`oidc_client_secret`（只写：必须经
   `--data @file` 或 `--data -` 传入，绝不能写在 argv 字面量里）与 `oidc_display_name`；
   `oidc_client_secret_set` 只读，请求中出现会被忽略。OIDC 回调地址不是设置字段，由
-  `public_base_url` 计算：`<public_base_url>/api/auth/oidc/callback`。`/api/auth/*` 端点
+  `public_base_url` 计算：`<public_base_url>/api/auth/oidc/callback`。启用 OIDC 时
+  `public_base_url` 必须为不带路径的站点源地址（否则返回 400
+  `public_base_url must not contain a path when oidc is enabled`），旧示例中带 `/ui` 的存量值
+  须先改为站点源地址（通知邮件链接追加 `/ui/...` 等 UI 路径）；`oidc_issuer_url` 须与 IdP 的
+  `issuer` 值逐字节一致（含末尾 `/`）。`/api/auth/*` 端点
   （providers、会话登录与 OIDC start/callback）仅面向浏览器，不新增 `aigatectl` 命令。
 - 2xx 响应体原样写 stdout（不解析、不重排、不加装饰）；非 2xx 的诊断信息只写 stderr。

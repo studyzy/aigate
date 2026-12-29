@@ -524,7 +524,12 @@ aigatectl mcp import-openapi --data @manifest.json             # manifest file i
   `oidc_client_id`, `oidc_client_secret` (write-only: pass it through `--data @file` or
   `--data -`, never as an inline literal) and `oidc_display_name`; `oidc_client_secret_set` is
   read-only and ignored in requests. The OIDC redirect URI is not a field: it is derived from
-  `public_base_url` as `<public_base_url>/api/auth/oidc/callback`. The `/api/auth/*` endpoints
+  `public_base_url` as `<public_base_url>/api/auth/oidc/callback`. Enabling OIDC requires
+  `public_base_url` to be a bare origin with no path (otherwise 400
+  `public_base_url must not contain a path when oidc is enabled`); an existing value with a path
+  such as the legacy `/ui` example must be changed to the bare origin first, because notification
+  links append UI paths such as `/ui/...`. `oidc_issuer_url` must exactly match the IdP's `issuer`
+  value byte-for-byte, including any trailing slash. The `/api/auth/*` endpoints
   (providers, session login and OIDC start/callback) are browser-only and have no `aigatectl`
   commands.
 - 2xx response bodies are written to stdout verbatim (no parsing, reordering, or

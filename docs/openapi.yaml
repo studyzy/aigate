@@ -4847,7 +4847,9 @@ paths:
         SMTP 字段默认 `smtp_security = "starttls"`、其余为空/0；`smtp_password` 只写不读，
         响应只返回 `smtp_password_set`。OIDC 字段默认关闭且为空；`oidc_client_secret` 同样只写不读，
         响应只返回 `oidc_client_secret_set`。OIDC 回调地址不单独存储，由 `public_base_url` 计算：
-        `<public_base_url>/api/auth/oidc/callback`（去掉末尾 `/` 后拼接）。
+        `<public_base_url>/api/auth/oidc/callback`（去掉末尾 `/` 后拼接）。使用站点源地址时，
+        通知邮件追加 `/ui/...` 等 UI 路径；启用 OIDC 时 `public_base_url` 不得带路径，存量带路径值
+        （如旧 `/ui` 示例）须先改为站点源地址。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4897,11 +4899,16 @@ paths:
         OIDC 字段同样按「当前配置 + 本次字段」合并后的候选态整体校验；仅当本次请求涉及任一 OIDC
         字段或 `public_base_url` 时才校验 OIDC 规则，无关字段更新不受已存配置影响。校验失败返回 400
         且不改库：`oidc_issuer_url` 非空须为 `https`（仅 `localhost` / `127.0.0.1` 允许 `http`）且不含
-        userinfo/查询/片段、最长 512 字节；`oidc_client_id` 最长 255 字节；`oidc_display_name` 最长
-        64 字节；启用时 `oidc_issuer_url`、`oidc_client_id` 与已保存或本次提供的 `oidc_client_secret`
-        必须齐全，且 `public_base_url` 非空。`oidc_client_secret` 只写：出现且非空时加密更新，省略或
-        空串保持原值（不能用空值清除）；`oidc_client_secret_set` 只读，请求中出现会被忽略。审计中
-        `oidc_client_secret` 只记 `***`/`***`。回调地址由 `public_base_url` 计算（见 GET 说明）。
+        userinfo/查询/片段、最长 512 字节，且须与 IdP 的 `issuer` 值逐字节一致（含末尾 `/`）；
+        `oidc_client_id` 最长 255 字节；`oidc_display_name` 最长 64 字节；启用时 `oidc_issuer_url`、
+        `oidc_client_id` 与已保存或本次提供的 `oidc_client_secret` 必须齐全，且 `public_base_url` 非空；
+        启用时 `public_base_url` 不得带路径（须为站点源地址，如 `https://aigate.example.com`），否则返回
+        400 `public_base_url must not contain a path when oidc is enabled`。通知邮件链接由该值追加
+        `/ui/...` 等 UI 路径，OIDC 回调地址追加 `/api/auth/oidc/callback`；存量 `public_base_url`
+        带路径（如旧 `/ui` 示例）须在启用 OIDC 前改为站点源地址。
+        `oidc_client_secret` 只写：出现且非空时加密更新，省略或空串保持原值（不能用空值清除）；
+        `oidc_client_secret_set` 只读，请求中出现会被忽略。审计中 `oidc_client_secret` 只记
+        `***`/`***`。回调地址由 `public_base_url` 计算（见 GET 说明）。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -6510,7 +6517,8 @@ paths:
 
         issuer、client_id、client_secret 与回调地址均来自管理后台 OIDC 设置；回调地址由
         `public_base_url` 计算：`<public_base_url>/api/auth/oidc/callback`（去掉
-        `public_base_url` 末尾 `/` 后拼接）。
+        `public_base_url` 末尾 `/` 后拼接；启用 OIDC 时 `public_base_url` 不得带路径）。issuer 须与
+        IdP 的 `issuer` 值逐字节一致（含末尾 `/`），discovery 按精确匹配校验。
       security: []
       responses:
         '302':
@@ -11783,9 +11791,10 @@ components:
           type: string
           default: ''
           description: |
-            站点基地址，如 `https://aigate.example.com`。通知邮件据此拼接 UI 绝对链接，
-            OIDC 回调地址由它派生为 `<public_base_url>/api/auth/oidc/callback`。
-            空串允许；非空须为绝对 http(s) URL 且不带查询/片段，尾部 `/` 保存时去掉
+            站点源地址（不带路径），如 `https://aigate.example.com`。通知邮件据此追加 `/ui/...` 等
+            UI 路径拼成绝对链接，OIDC 回调地址由它派生为 `<public_base_url>/api/auth/oidc/callback`。
+            空串允许；非空须为绝对 http(s) URL 且不带查询/片段，尾部 `/` 保存时去掉；启用 OIDC 时
+            不得带路径（未启用时可保存带路径值，但启用时会被拒绝）
         cost_alert_enabled:
           type: boolean
           default: true
@@ -11823,7 +11832,8 @@ components:
           default: ''
           description: |
             OIDC issuer URL；保存时去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` /
-            `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段；最长 512 字节
+            `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段；最长 512 字节；须与 IdP 的
+            `issuer` 值逐字节一致（含末尾 `/`）
         oidc_client_id:
           type: string
           default: ''
@@ -11915,7 +11925,10 @@ components:
           description: 必须为 `none` / `starttls` / `tls`
         public_base_url:
           type: string
-          description: 空串允许；非空须为绝对 http(s) URL 且带主机名、不含查询/片段
+          description: |
+            空串允许；非空须为绝对 http(s) URL 且带主机名、不含查询/片段。启用 OIDC 时不得带路径
+            （须为站点源地址，如 `https://aigate.example.com`），否则返回 400
+            `public_base_url must not contain a path when oidc is enabled`
         cost_alert_enabled:
           type: boolean
           description: 成本告警总开关；省略保持原值
@@ -11946,12 +11959,14 @@ components:
             OIDC 单点登录总开关。启用时要求 `oidc_issuer_url`、`oidc_client_id` 已配置或本次提供，
             已保存或本次提供 `oidc_client_secret`，且 `public_base_url` 非空，否则返回 400
             `oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true`
-            或 `public_base_url is required when oidc_enabled is true`
+            或 `public_base_url is required when oidc_enabled is true`；启用时 `public_base_url` 带路径
+            返回 400 `public_base_url must not contain a path when oidc is enabled`
         oidc_issuer_url:
           type: string
           description: |
             OIDC issuer URL；去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` / `127.0.0.1`
-            允许 `http`），不含 userinfo、查询或片段，最长 512 字节；非法返回 400
+            允许 `http`），不含 userinfo、查询或片段，最长 512 字节；须与 IdP 的 `issuer` 值逐字节
+            一致（含末尾 `/`）；非法返回 400
             `oidc_issuer_url must be an https URL`，超长返回 `oidc_issuer_url is too long`
         oidc_client_id:
           type: string

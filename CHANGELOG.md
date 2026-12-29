@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `oidc_client_id`, `oidc_client_secret` (write-only, encrypted at rest, never returned; audit logs
   record only `***`) and `oidc_display_name` via `GET/PUT /admin/settings` or the Settings page; the
   callback URI is derived from `public_base_url` as `<public_base_url>/api/auth/oidc/callback`, and
-  enabling requires issuer, client ID, secret and `public_base_url`. Three public endpoints are
+  enabling requires issuer (which must exactly match the IdP's `issuer` value byte-for-byte), client
+  ID, secret and `public_base_url` (a bare origin with no path; a legacy value containing a path such
+  as `/ui` must be changed first). Three public endpoints are
   added: `GET /api/auth/providers` (login-page SSO entry info only), `GET /api/auth/oidc/start`
   (authorization code + PKCE S256 with one-time `state`/nonce/verifier rows in the new
   `oidc_login_states` table, browser binding cookie `aigate_oidc_state`, 60/min/IP limit) and
@@ -29,8 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reports it enabled) and the Settings page edits the OIDC configuration; the admin assistant tool
   catalog excludes the three new login endpoints. MySQL upgrades need
   `sql/20261229-oidc-sso.sql` (OIDC `settings` columns + `oidc_login_states` table), and
-  `docs/openapi.yaml`, `docs/API*.md`, `docs/CLI*.md`, `docs/deploy*.md`, `docs/er-diagram.md` and
-  `CHANGELOG.md` are updated. `settings.oidc_client_secret` is sealed on write and is covered by
+  `docs/openapi.yaml`, `docs/API*.md`, `docs/CLI*.md`, `docs/deploy*.md`, `docs/WEBUI.zh-CN.md`,
+  `docs/er-diagram.md` and `CHANGELOG.md` are updated. Auto-provisioned usernames (the email local
+  part) are capped at the 128-byte `users.username` limit even when a `-N` collision suffix is
+  appended. `settings.oidc_client_secret` is sealed on write and is covered by
   `-previous-master-key` rotation, `-migrate-encrypt` and the startup security self-check like the
   other five sealed columns.
 - **Request-log rows for internal model calls.** When a request-log plugin is enabled, every

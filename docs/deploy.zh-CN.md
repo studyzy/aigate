@@ -569,7 +569,8 @@ SMTP 在管理后台 **设置 → 邮件通知** 中配置（或通过 `PUT /adm
 
 - 字段：`smtp_host`、`smtp_port`、`smtp_username`、`smtp_password`（只写，落库加密）、
   `smtp_from`、`smtp_security`（`none` / `starttls` / `tls`，默认 `starttls`，始终校验证书）、
-  `public_base_url`（站点基础地址：邮件绝对链接与 OIDC 回调地址 `<public_base_url>/api/auth/oidc/callback` 均由它派生）。
+  `public_base_url`（站点源地址、不含路径：邮件绝对链接追加 `/ui/...` 等 UI 路径，OIDC 回调地址
+  `<public_base_url>/api/auth/oidc/callback` 也由它派生）。
 - 保存时对「当前配置 + 本次字段」合并后的生效配置整体校验；非法值返回 `400` 且不写库。
   `smtp_host` 为空表示停用邮件通道。
 - **SMTP 同样受 SSRF 策略约束。** SMTP 连接与其他出站请求一致走 SSRF 防护拨号。私网/回环
@@ -585,12 +586,17 @@ OIDC 单点登录为可选能力，默认关闭。在管理后台 **设置 → �
 开关。保存后对新的登录立即生效、无需重启；密码登录与既有访问 token 不受影响。
 
 - **回调地址由 `public_base_url` 计算**，不单独存储：
-  `<public_base_url>/api/auth/oidc/callback`（先去掉 `public_base_url` 末尾 `/`）。设置页以只读
-  **回调地址** 展示该值；请在身份提供方登记完全相同的值。因此 `public_base_url` 必须是外部可
-  访问、能到达网关 `/api/auth/*` 路由的基础地址。
+  `<public_base_url>/api/auth/oidc/callback`（先去掉 `public_base_url` 末尾 `/`）。`public_base_url`
+  必须是外部可访问、能到达网关 `/api/auth/*` 路由的站点源地址（不带路径，例如
+  `https://aigate.example.com`）；使用站点源地址时，通知邮件追加 `/ui/...` 等 UI 路径，OIDC 回调
+  地址追加 `/api/auth/oidc/callback`。设置页以只读 **回调地址** 展示该值；请在身份提供方登记完全
+  相同的值。
+- **升级说明：** 存量 `public_base_url` 若带路径（例如旧示例中的 `/ui`，即
+  `https://aigate.example.com/ui`），在未启用 OIDC 时仍可接受，但必须在启用 OIDC 前改为站点源地址；
+  否则启用时返回 `400 public_base_url must not contain a path when oidc is enabled`。
 - 启用需要 issuer URL、client ID、已保存或本次提交的客户端密钥，以及非空 `public_base_url`。
   `oidc_issuer_url` 必须为 `https` URL（仅 `localhost` / `127.0.0.1` 允许 `http`），且不含
-  userinfo、查询或片段。
+  userinfo、查询或片段；须与 IdP 的 `issuer` 值逐字节一致（含末尾 `/`），discovery 按精确匹配校验。
 - **OIDC 同样受 SSRF 策略约束。** issuer discovery、token 端点与 JWKS 都走与上游请求相同的
   SSRF 防护出站路径。私网/回环 IdP 默认被拒绝；需显式 `-allow-private-upstreams=true`（或
   `-dev` 下的默认 `true`）才放行。未放开时登录在 discovery 阶段失败，浏览器被重定向到

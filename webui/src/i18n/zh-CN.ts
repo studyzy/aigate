@@ -1088,7 +1088,7 @@ export const zhCN: Record<MessageKey, string> = {
   "settings.smtpPasswordHint": "留空表示不修改当前密码",
   "settings.smtpFrom": "发件人地址",
   "settings.publicBaseUrl": "公开访问地址",
-  "settings.publicBaseUrlHint": "用于拼接通知邮件中的链接",
+  "settings.publicBaseUrlHint": "用于拼接通知邮件中的链接与 OIDC 回调地址（只填站点源地址，不含路径）",
   "settings.testEmailTo": "测试收件人",
   "settings.sendTestEmail": "发送测试邮件",
   "settings.testEmailSent": "测试邮件已发送",
