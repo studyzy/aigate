@@ -215,7 +215,7 @@ func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Ha
 		}
 		w.Header().Set(RequestIDHeader, id)
 
-		// 身份只取哈希：与数据面一致，x-api-key 优先、其次 Authorization: Bearer。
+		// 身份只取哈希：x-api-key 优先、其次 Authorization: Bearer，最后回退 Gemini 的 x-goog-api-key。
 		// 请求头在进入 next 之前取，代表边缘看到的原始请求。
 		apiKeyHash := credentialHash(r)
 		requestHeaders := filterHeaders(r.Header)
@@ -229,7 +229,7 @@ func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Ha
 		}
 		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(prefix), original))
 
-		model, stream := parseBodyMeta(prefix)
+		model, stream := parseRequestMeta(r, prefix)
 
 		// 日志掩码：护栏命中区间通过 ctx 里的 Recorder 汇集，组装 Entry 前统一替换。
 		// ctx 已有 Recorder（外层 callback 先装）时复用同一个，两侧掩码结果一致。
@@ -301,13 +301,23 @@ func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Ha
 	})
 }
 
-// shouldCapture 判断是否为「POST + 七条推理入口」。
+// shouldCapture 判断是否为「POST + 固定推理入口或 Gemini generateContent 入口」。
 func shouldCapture(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
 	}
-	_, ok := capturedPaths[r.URL.Path]
-	return ok
+	if _, ok := capturedPaths[r.URL.Path]; ok {
+		return true
+	}
+	return isGeminiGeneratePath(r.URL.Path)
+}
+
+// isGeminiGeneratePath 判断是否为 Gemini 的 generateContent / streamGenerateContent 路径（模型名可含斜杠）。
+func isGeminiGeneratePath(path string) bool {
+	if !strings.HasPrefix(path, "/v1beta/models/") {
+		return false
+	}
+	return strings.HasSuffix(path, ":generateContent") || strings.HasSuffix(path, ":streamGenerateContent")
 }
 
 // NewRequestID 生成 16 随机字节的 32 位十六进制请求 ID，供 MCP 等非采集路径复用同一格式。
@@ -328,6 +338,9 @@ func credentialHash(r *http.Request) string {
 		if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
 			token = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
 		}
+	}
+	if token == "" {
+		token = strings.TrimSpace(r.Header.Get("x-goog-api-key"))
 	}
 	if token == "" {
 		return ""
@@ -378,6 +391,19 @@ func parseBodyMeta(body []byte) (model string, stream bool) {
 		return "", false
 	}
 	return strings.TrimSpace(v.Model), v.Stream
+}
+
+// parseRequestMeta 提取请求日志的 model 与 stream：Gemini 入口的模型与流式标记在 URL 中，其余入口读 body。
+func parseRequestMeta(r *http.Request, body []byte) (model string, stream bool) {
+	if isGeminiGeneratePath(r.URL.Path) {
+		rest := strings.TrimPrefix(r.URL.Path, "/v1beta/models/")
+		idx := strings.LastIndex(rest, ":")
+		if idx < 0 {
+			return strings.TrimSpace(rest), false
+		}
+		return strings.TrimSpace(rest[:idx]), rest[idx+1:] == "streamGenerateContent"
+	}
+	return parseBodyMeta(body)
 }
 
 // statusClass 把 >=400 的状态码归类为一段英文状态文本；成功请求返回空串。
