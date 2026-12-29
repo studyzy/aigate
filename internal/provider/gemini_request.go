@@ -18,7 +18,7 @@ package provider
 //   - system/developer → systemInstruction.parts
 //   - 连续 user 合并、连续 assistant 合并（assistant → role:"model"）
 //   - tool 结果累积后一次性 flush 成一条只含 functionResponse 的 user 消息
-//   - model 轮内 thought part、text part、functionCall part 依次排列
+//   - model 轮内 text part、functionCall part 依次排列（无签名的 reasoning_content 不回传）
 //   - 签名从 call id 拆出放进 thoughtSignature；发上游前 id 剥回 base id
 
 import (
@@ -214,13 +214,12 @@ func hasFunctionResponse(turn map[string]any) bool {
 	return false
 }
 
-// geminiAssistantParts 构造 model 轮。顺序契约：thought part、text part、
-// functionCall part 依次排列（functionCall 必须收尾 model 轮）。
+// geminiAssistantParts 构造 model 轮。顺序契约：text part、functionCall part
+// 依次排列（functionCall 必须收尾 model 轮）。
+// 无签名对应的 reasoning_content 不生成 thought part（无签名 thought 会被上游拒绝）；
+// 历史签名只通过 functionCall part 的 thoughtSignature 回传。
 func geminiAssistantParts(m oaiInputMessage, callNames map[string]string) []any {
 	var parts []any
-	if rc := strings.TrimSpace(m.ReasoningContent); rc != "" {
-		parts = append(parts, map[string]any{"text": rc, "thought": true})
-	}
 	if text := contentToString(m.Content); text != "" {
 		parts = append(parts, map[string]any{"text": text})
 	}
@@ -234,10 +233,9 @@ func geminiAssistantParts(m oaiInputMessage, callNames map[string]string) []any 
 			call["id"] = baseID
 		}
 		part := map[string]any{"functionCall": call}
-		switch {
-		case len(sig) > 0:
-			part["thoughtSignature"] = base64.RawURLEncoding.EncodeToString(sig)
-		case tc.ID != "":
+		if len(sig) > 0 {
+			part["thoughtSignature"] = base64.StdEncoding.EncodeToString(sig)
+		} else {
 			// 没有签名时填哨兵，避免上游因缺签名 400。
 			part["thoughtSignature"] = geminiSkipSignatureValidator
 		}

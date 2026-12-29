@@ -14,6 +14,7 @@
 package provider
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -179,8 +180,8 @@ func TestBuildGeminiRequest_ToolCallArgsIsObject(t *testing.T) {
 	}
 }
 
-// assistant 回传的思考文本要作为 thought part 带回去（不能丢掉历史里的思考块）。
-func TestBuildGeminiRequest_ReasoningContentBecomesThoughtPart(t *testing.T) {
+// assistant 无签名的 reasoning_content 不能作为无签名 thought part 回传，只保留 text part。
+func TestBuildGeminiRequest_ReasoningContentNotSentAsThoughtPart(t *testing.T) {
 	got := buildGeminiRequestBody(t, "gemini-2.5-flash", `{
 		"messages":[
 			{"role":"user","content":"x"},
@@ -188,16 +189,15 @@ func TestBuildGeminiRequest_ReasoningContentBecomesThoughtPart(t *testing.T) {
 			{"role":"user","content":"next"}]}`)
 
 	parts := got["contents"].([]any)[1].(map[string]any)["parts"].([]any)
-	if len(parts) != 2 {
-		t.Fatalf("期望 thought + text 两个 part，got %d", len(parts))
+	if len(parts) != 1 {
+		t.Fatalf("期望只有 text 一个 part，got %d: %v", len(parts), parts)
 	}
-	thought := parts[0].(map[string]any)
-	if thought["thought"] != true || thought["text"] != "let me think" {
-		t.Fatalf("thought part = %v", thought)
+	part := parts[0].(map[string]any)
+	if _, hasThought := part["thought"]; hasThought {
+		t.Fatalf("不应携带 thought 字段: %v", part)
 	}
-	// text 必须排在 functionCall 之前；这里没有 functionCall，只校验 text 在后。
-	if parts[1].(map[string]any)["text"] != "the answer" {
-		t.Fatalf("text part = %v", parts[1])
+	if part["text"] != "the answer" {
+		t.Fatalf("text part = %v", part)
 	}
 }
 
@@ -558,4 +558,73 @@ func TestBuildGeminiRequest_ToolResponsePrecedesTrailingUserText(t *testing.T) {
 	if _, ok := third["functionResponse"]; !ok {
 		t.Fatalf("第 3 条应是 functionResponse，got %v", contents)
 	}
+}
+
+func TestGeminiAssistantDoesNotSendUnsignedThoughtPart(t *testing.T) {
+	req := `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"","reasoning_content":"secret thought without signature","tool_calls":[{"id":"call_plain","type":"function","function":{"name":"f","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_plain","content":"ok"}]}`
+	body, err := buildGeminiRequest("gemini-2.5-flash", []byte(req))
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	var up map[string]any
+	_ = json.Unmarshal(body, &up)
+	foundFC := false
+	for _, c := range up["contents"].([]any) {
+		for _, p := range c.(map[string]any)["parts"].([]any) {
+			pm := p.(map[string]any)
+			if pm["thought"] == true {
+				t.Fatalf("不应发送 thought part: %v", pm)
+			}
+			if fc, ok := pm["functionCall"].(map[string]any); ok {
+				foundFC = true
+				if pm["thoughtSignature"] != geminiSkipSignatureValidator {
+					t.Fatalf("无签名 id 的 functionCall 应带哨兵签名: %v", pm)
+				}
+				if fc["id"] != "call_plain" {
+					t.Fatalf("functionCall.id 应为剥离后的 base id: %v", fc)
+				}
+			}
+		}
+	}
+	if !foundFC {
+		t.Fatal("未找到 functionCall part")
+	}
+}
+
+// thoughtSignature 回传上游时统一用标准 base64（含 + / 与 padding），不用 RawURLEncoding。
+func TestGeminiAssistantSignatureUsesStdBase64(t *testing.T) {
+	sig := []byte{0xfb, 0xff, 0x01}
+	want := base64.StdEncoding.EncodeToString(sig)
+	id := encodeGeminiCallID("call_std", sig)
+	req := map[string]any{
+		"model": "gemini-2.5-flash",
+		"messages": []any{
+			map[string]any{"role": "user", "content": "hi"},
+			map[string]any{"role": "assistant", "tool_calls": []any{
+				map[string]any{"id": id, "type": "function", "function": map[string]any{"name": "f", "arguments": "{}"}},
+			}},
+		},
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatalf("marshal req: %v", err)
+	}
+	body, err := buildGeminiRequest("gemini-2.5-flash", raw)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	var up map[string]any
+	_ = json.Unmarshal(body, &up)
+	for _, c := range up["contents"].([]any) {
+		for _, p := range c.(map[string]any)["parts"].([]any) {
+			pm := p.(map[string]any)
+			if _, ok := pm["functionCall"]; ok {
+				if pm["thoughtSignature"] != want {
+					t.Fatalf("thoughtSignature = %v, want 标准 base64 %q", pm["thoughtSignature"], want)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("未找到 functionCall part")
 }
