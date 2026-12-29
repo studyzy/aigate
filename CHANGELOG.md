@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tool_allowlist` / `tool_denylist` / `enabled` on `PUT` (`400 built-in MCP server fields are
   read-only` for any other field); the reserved `:disabled` allowlist entry keeps all operations
   disabled. Existing manual rows named `aigate` are never overwritten (startup warns and skips).
-  The WebUI shows the localized source `Built-in`, disables delete/test, auto-loads the method
+  The WebUI shows the localized source `Built-in`, disables delete and hides Test, auto-loads the method
   catalog in the edit drawer and saves only the allow/deny lists while keeping other fields
   read-only. Covered by model/admin/mcp/cmd/WebUI tests; docs (`API*.md`, `mcp*.md`,
   `WEBUI.zh-CN.md`, `er-diagram.md`, `openapi.yaml` and the embedded snapshot) updated.

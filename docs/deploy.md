@@ -994,10 +994,13 @@ cloud metadata addresses) stays blocked in every configuration. The same policy
 applies to webhook delivery (and SMTP), so a webhook receiver on a private network
 is governed by the same switch.
 
-**OpenAPI MCP servers use the same tier.** A `http(s)://` `spec_path` and the `base_url` of an
-`openapi` server both go through this policy; loopback is private too, so calling a local OpenAPI
-service such as `http://127.0.0.1:8080` needs the explicit opt-in (or `-dev`), with no
-per-server bypass. Note that `-allow-private-upstreams` is a **process-wide** switch: enabling
+**OpenAPI MCP servers use the same tier.** For non-built-in rows, a `http(s)://` `spec_path` and
+the `base_url` of an `openapi` server both go through this policy; loopback is private too, so
+calling a local OpenAPI service such as `http://127.0.0.1:8080` needs the explicit opt-in (or
+`-dev`), with no per-server bypass. The built-in `aigate` row (`source=builtin`) makes no outbound
+request: its spec is embedded in the binary and its calls dispatch in process, so it needs neither
+`-mcp-openapi-spec-root` nor `-allow-private-upstreams`. Note that `-allow-private-upstreams` is a
+**process-wide** switch: enabling
 it for one local OpenAPI service simultaneously widens the outbound surface of webhook delivery,
 SMTP and model upstreams for the whole process. The permanently denied set is unchanged.
 
@@ -1240,8 +1243,9 @@ data and can run online, though the column additions may lock tables briefly. Ex
 keep their previous behaviour until someone sets the new fields. The `response_states` table
 for stateful Responses calls is created by
 AutoMigrate on SQLite and is part of `sql/init.sql` for MySQL — run that script first if
-the instance predates it. MCP routes are always registered with no separate switch; with no
-upstream servers registered the list is simply empty.
+the instance predates it. MCP routes are always registered with no separate switch; a fresh
+install idempotently registers the built-in `aigate` server at startup, so the server list always
+contains at least that row, and other servers appear only after you register them.
 
 **Run the `sql/20261214-mcp-gateway.sql` script on every upgrade.** Existing key-management
 endpoints read `api_key_mcp_servers` on this version: `BuildKeyResponse` / `ListKeyResponses`

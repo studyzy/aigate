@@ -2881,9 +2881,9 @@ paths:
         `source` 由服务端赋值、只读，不接受输入赋值；`transport=openapi` 时 `spec_path` 与
         `base_url` 必填，且由统一来源校验器校验（spec root / SSRF 策略）。
         内置（`source=builtin`）行只接受 `tool_allowlist` / `tool_denylist` / `enabled`；请求中出现任何
-        其它字段（即使值与现值相同、或与允许字段混传）整体返回 400
-        `built-in MCP server fields are read-only`。内置行不重读规格、不比对 spec hash、不重绑或撤销
-        密钥授权；空请求返回当前行。
+        其它受支持的输入字段（即使值与现值相同、或与允许字段混传）整体返回 400
+        `built-in MCP server fields are read-only`；未识别的 JSON 属性与显式 `null` 按 API 其它接口的
+        约定忽略。内置行不重读规格、不比对 spec hash、不重绑或撤销密钥授权；空请求返回当前行。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -10075,8 +10075,9 @@ components:
         写入后若为 `transport=openapi`，`spec_path` 与 `base_url` 必填（创建时显式给出，
         局部更新时可用既有值），两者由统一来源校验器校验；
         `source` 由服务端赋值、只读，不出现在入参里。内置（`source=builtin`）行只接受
-        `tool_allowlist` / `tool_denylist` / `enabled`，其它字段一律返回 400
-        `built-in MCP server fields are read-only`。
+        `tool_allowlist` / `tool_denylist` / `enabled`，其它受支持的输入字段一律返回 400
+        `built-in MCP server fields are read-only`；未识别的 JSON 属性与显式 `null` 按 API 其它接口的
+        约定忽略。
       properties:
         name:
           type: string

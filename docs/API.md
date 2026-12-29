@@ -4531,10 +4531,11 @@ snapshot (140 paths / 201 operations). The built-in row has no credentials and g
 automatically; administrators still authorize through `PUT /admin/keys/{id}`. `DELETE` on a
 built-in row returns `400 built-in MCP server cannot be deleted` without deleting the row, touching
 key grants or writing a delete audit. `PUT` on a built-in row accepts only `tool_allowlist` /
-`tool_denylist` / `enabled`: any other field present (even with the same value, or mixed with
-allowed fields) fails the whole request with `400 built-in MCP server fields are read-only`, and
-never re-reads the spec, compares spec hashes or rebinds/revokes key grants; an empty request
-returns the current row. `:disabled` is a reserved allowlist entry, so
+`tool_denylist` / `enabled`: any other supported input field present (even with the same value, or
+mixed with allowed fields) fails the whole request with `400 built-in MCP server fields are
+read-only`; unrecognized JSON properties and explicit `null` values are ignored, as elsewhere in
+the API. A built-in `PUT` never re-reads the spec, compares spec hashes or rebinds/revokes key
+grants; an empty request returns the current row. `:disabled` is a reserved allowlist entry, so
 `tool_allowlist=[":disabled"]` keeps every operation disabled. Streaming responses for built-in
 calls return the fixed tool error `streaming responses are not supported`.
 

@@ -4190,8 +4190,9 @@ JSON 对象。凭据类头一律不入库。
 `tool_allowlist=[]` / `tool_denylist=[]` 放行内嵌 OpenAPI 快照（140 条 path / 201 个操作）的全部操作。
 内置行无凭据、不自动授权密钥，管理员仍须经 `PUT /admin/keys/{id}` 授权。`DELETE` 内置行返回
 `400 built-in MCP server cannot be deleted`，不删行、不清理密钥授权、不写删除审计。`PUT` 内置行只接受
-`tool_allowlist` / `tool_denylist` / `enabled`：出现任何其它字段（即使值与现值相同、或与允许字段混传）
-整体返回 `400 built-in MCP server fields are read-only`，且不重读规格、不比对 spec hash、不重绑或撤销
+`tool_allowlist` / `tool_denylist` / `enabled`：出现任何其它受支持的输入字段（即使值与现值相同、或与
+允许字段混传）整体返回 `400 built-in MCP server fields are read-only`；未识别的 JSON 属性与显式
+`null` 按 API 其它接口的约定忽略。内置 `PUT` 不重读规格、不比对 spec hash、不重绑或撤销
 密钥授权；空请求返回当前行。`:disabled` 是保留白名单条目，`tool_allowlist=[":disabled"]` 把全部操作
 保持停用。流式响应对内置调用返回固定工具错误 `streaming responses are not supported`。
 

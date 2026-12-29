@@ -789,9 +789,11 @@ AIGATE_ALLOW_PRIVATE_UPSTREAMS=true bin/aigate ...
 地址）在任何配置下都保持拦截。同一策略也作用于 webhook 投递（以及 SMTP）——内网接收端受
 同一开关控制。
 
-**OpenAPI 型 MCP 服务器同样走这两档。** `http(s)://` 形式的 `spec_path` 与 `openapi` 型服务器的
-`base_url` 都经过该策略；本机回环也属于私网，要让网关调用 `http://127.0.0.1:8080` 这类本机
-OpenAPI 服务，必须显式放开（或 `-dev`），不提供按服务器的私网后门。注意
+**OpenAPI 型 MCP 服务器同样走这两档。** 非内置行中，`http(s)://` 形式的 `spec_path` 与
+`openapi` 型服务器的 `base_url` 都经过该策略；本机回环也属于私网，要让网关调用
+`http://127.0.0.1:8080` 这类本机 OpenAPI 服务，必须显式放开（或 `-dev`），不提供按服务器的私网后门。
+内置 `aigate` 行（`source=builtin`）不发起任何出站请求：规格内嵌于二进制、调用在进程内分发，
+因此既不需要 `-mcp-openapi-spec-root` 也不需要 `-allow-private-upstreams`。注意
 `-allow-private-upstreams` 是**进程级**开关：仅为某一台本机 OpenAPI 服务打开它，也会同时放大
 webhook 投递、SMTP 与模型上游等全部出站面；永久拒绝集保持不变。
 
@@ -984,7 +986,8 @@ mysql -u... -p dbname < sql/20261214-mcp-gateway.sql         # MCP 三张表：m
 会迁移出一条 `model_routers` 行）；它们不删除既有数据，可在线执行，但加列可能短暂锁表。
 存量模型行为保持到有人在管理面配置新字段。Responses 有状态调用所需的 `response_states` 表在 SQLite 由
 AutoMigrate 创建，MySQL 侧已包含在 `sql/init.sql` 中——比它更早的实例请先补导入该脚本。
-MCP 面路由始终注册，没有单独开关；未登记任何上游服务器时列表为空。
+MCP 面路由始终注册，没有单独开关；新装启动即幂等登记内置服务器 `aigate`，因此列表至少包含这一行，
+其余服务器只在显式登记后出现。
 
 **升级必须先执行 `sql/20261214-mcp-gateway.sql`。** 本版本的既有密钥管理
 接口会读 `api_key_mcp_servers`：`dto.BuildKeyResponse` / `ListKeyResponses` 调

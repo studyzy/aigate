@@ -151,8 +151,9 @@ is fixed and maintained by the server:
   `-allow-private-upstreams` or a file on disk. A `spec_path` with the `builtin:` prefix is reserved
   for `source=builtin` rows: a non-built-in row (create/update/manifest sync) writing the sentinel
   gets `400 spec path with "builtin:" prefix is reserved for built-in mcp servers`, and manifest
-  entries are skipped as `spec_invalid`. Startup loads the spec snapshot for every enabled built-in
-  row; a parse failure logs a warning and leaves the snapshot empty (fail-closed).
+  entries are skipped as `spec_invalid`. Startup loads the spec snapshot for every built-in row,
+  enabled or disabled, so a row disabled across a restart still has its catalog when it is
+  re-enabled; a parse failure logs a warning and leaves the snapshot empty (fail-closed).
 - **In-process execution and identity:** calls make no network requests and store or inject no
   admin token, credential or outbound header; the request goes straight to the process's root HTTP
   handler. Identity is passed through the context as **the current MCP caller's API key and its
@@ -164,7 +165,9 @@ is fixed and maintained by the server:
   no keys and no grants. Administrators still grant a key access through the existing
   `PUT /admin/keys/{id}` (`allowed_tools: []` means all tools of the server, still bounded by the
   server-level allow/deny lists); an ungranted key does not see the server in `tools/list` and is
-  refused on call.
+  refused on call. **Grant with care:** a granted key acts as its owner for every operation the
+  built-in server exposes (including admin operations when the owner is an administrator and token
+  rotation), so scope grants and the method allowlist carefully.
 - **Default-on and `:disabled`:** empty `tool_allowlist` and `tool_denylist` enable all 201
   operations; allowlist entries keep the existing `<group>` / `<group>:<operation>` semantics.
   `:disabled` is a reserved allowlist entry (group names and operation ids contain no colon), so
@@ -174,9 +177,11 @@ is fixed and maintained by the server:
 - **Undeletable and read-only fields:** `DELETE /admin/mcp/servers/{id}` on a built-in row returns
   `400 built-in MCP server cannot be deleted` without deleting the row, touching key grants or
   writing a delete audit. `PUT` accepts only `tool_allowlist`, `tool_denylist`, `enabled`; any other
-  field in the request (even with the same value, or mixed with allowed fields) fails the whole
-  request with `400 built-in MCP server fields are read-only`; an empty request returns the current
-  row. A built-in `PUT` never re-reads the spec, compares spec hashes or rebinds/revokes key grants,
+  supported input field in the request (even with the same value, or mixed with allowed fields)
+  fails the whole request with `400 built-in MCP server fields are read-only`; unrecognized JSON
+  properties and explicit `null` values are ignored, as elsewhere in the API, and an empty request
+  returns the current row. A built-in `PUT` never re-reads the spec, compares spec hashes or
+  rebinds/revokes key grants,
   so even when the startup snapshot failed to load, changing the allowlist or enabled state never
   revokes grants.
 - **SSE-only and cookie-login operations:** by design all 201 operations are enabled by default,
