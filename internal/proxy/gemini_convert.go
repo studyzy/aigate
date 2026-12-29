@@ -720,3 +720,182 @@ func gemBridgeFirstMap(m map[string]any, keys ...string) (map[string]any, bool) 
 	}
 	return nil, false
 }
+
+// geminiAsInt 把 OpenAI JSON 数值字段转换为 int，兼容常见整数与浮点表示。
+func geminiAsInt(v any) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case int32:
+		return int(n)
+	case float64:
+		return int(n)
+	case float32:
+		return int(n)
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return int(i)
+		}
+		if f, err := n.Float64(); err == nil {
+			return int(f)
+		}
+	}
+	return 0
+}
+
+// geminiUsageFromOpenAIUsage 把 OpenAI usage 折算为 Gemini usageMetadata。
+// candidatesTokenCount 不包含 thought token；reasoning 超过 completion 时回退到 completion 并清零 reasoning。
+func geminiUsageFromOpenAIUsage(u map[string]any) map[string]any {
+	if u == nil {
+		return nil
+	}
+	prompt := geminiAsInt(u["prompt_tokens"])
+	completion := geminiAsInt(u["completion_tokens"])
+	reasoning := 0
+	if details, ok := u["completion_tokens_details"].(map[string]any); ok {
+		if r := geminiAsInt(details["reasoning_tokens"]); r > 0 {
+			reasoning = r
+		}
+	}
+	candidates := completion - reasoning
+	if candidates < 0 {
+		candidates = completion
+		reasoning = 0
+	}
+	total := prompt + completion
+	if v, ok := u["total_tokens"]; ok && v != nil {
+		total = geminiAsInt(v)
+	}
+	out := map[string]any{
+		"promptTokenCount":     prompt,
+		"candidatesTokenCount": candidates,
+		"totalTokenCount":      total,
+	}
+	if reasoning > 0 {
+		out["thoughtsTokenCount"] = reasoning
+	}
+	if details, ok := u["prompt_tokens_details"].(map[string]any); ok {
+		if cached := geminiAsInt(details["cached_tokens"]); cached > 0 {
+			out["cachedContentTokenCount"] = cached
+		}
+	}
+	return out
+}
+
+// geminiFinishReasonOpenAIToNative 把 OpenAI finish_reason 映射为 Gemini finishReason。
+func geminiFinishReasonOpenAIToNative(fr string) string {
+	switch strings.TrimSpace(fr) {
+	case "length":
+		return "MAX_TOKENS"
+	case "content_filter":
+		return "SAFETY"
+	default:
+		return "STOP"
+	}
+}
+
+// geminiOpenAIContentText 提取 OpenAI content（字符串或 text part 数组）中的文本并拼接。
+func geminiOpenAIContentText(content any) string {
+	switch c := content.(type) {
+	case string:
+		return c
+	case []any:
+		var b strings.Builder
+		for _, item := range c {
+			if m, ok := item.(map[string]any); ok {
+				if s, ok := m["text"].(string); ok {
+					b.WriteString(s)
+				}
+			}
+		}
+		return b.String()
+	default:
+		return ""
+	}
+}
+
+// geminiArgsObject 把 function.arguments JSON 字符串解析为 JSON object；空、非法或非 object 时回退为空 map。
+func geminiArgsObject(raw string) (map[string]any, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return map[string]any{}, false
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil || m == nil {
+		return map[string]any{}, false
+	}
+	return m, true
+}
+
+// openAIToGeminiResponse 把 OpenAI 非流式 chat 响应转换为 Gemini generateContent 响应。
+func openAIToGeminiResponse(body []byte) ([]byte, error) {
+	var resp struct {
+		ID      string `json:"id"`
+		Choices []struct {
+			Message struct {
+				Content          any    `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+				ToolCalls        []struct {
+					ID       string `json:"id"`
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+		Usage map[string]any `json:"usage"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("invalid upstream response JSON: %w", err)
+	}
+	if len(resp.Choices) == 0 {
+		return nil, errors.New("upstream response has no choices")
+	}
+
+	choice := resp.Choices[0]
+	msg := choice.Message
+	parts := make([]map[string]any, 0, 2+len(msg.ToolCalls))
+	if msg.ReasoningContent != "" {
+		parts = append(parts, map[string]any{"text": msg.ReasoningContent, "thought": true})
+	}
+	if text := geminiOpenAIContentText(msg.Content); text != "" {
+		parts = append(parts, map[string]any{"text": text})
+	}
+	for _, tc := range msg.ToolCalls {
+		args, _ := geminiArgsObject(tc.Function.Arguments)
+		fc := map[string]any{
+			"name": tc.Function.Name,
+			"args": args,
+		}
+		if tc.ID != "" {
+			fc["id"] = tc.ID
+		}
+		parts = append(parts, map[string]any{"functionCall": fc})
+	}
+	if len(parts) == 0 {
+		parts = append(parts, map[string]any{"text": ""})
+	}
+
+	candidate := map[string]any{
+		"index":        0,
+		"content":      map[string]any{"role": "model", "parts": parts},
+		"finishReason": geminiFinishReasonOpenAIToNative(choice.FinishReason),
+	}
+	out := map[string]any{
+		"candidates": []map[string]any{candidate},
+	}
+	if resp.Usage != nil {
+		out["usageMetadata"] = geminiUsageFromOpenAIUsage(resp.Usage)
+	}
+	if resp.ID != "" {
+		out["responseId"] = resp.ID
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("marshal Gemini response: %w", err)
+	}
+	return b, nil
+}

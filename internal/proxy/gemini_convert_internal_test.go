@@ -14,6 +14,7 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand"
@@ -761,5 +762,336 @@ func TestGeminiRequestToOpenAI_RandomInterleavedToolSequenceLegality(t *testing.
 			t.Fatalf("iter=%d messages 类型错误: %T", iter, out["messages"])
 		}
 		assertValidOpenAIToolSequence(t, msgs)
+	}
+}
+
+func TestOpenAIToGeminiResponse_OrderAndUsage(t *testing.T) {
+	args1, _ := json.Marshal(map[string]any{"a": 1})
+	in := gemMustMarshal(t, map[string]any{
+		"id": "chatcmpl-1",
+		"choices": []any{map[string]any{
+			"index": 0,
+			"message": map[string]any{
+				"role": "assistant", "reasoning_content": "think", "content": "hello",
+				"tool_calls": []any{
+					map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": "f", "arguments": string(args1)}},
+					map[string]any{"id": "c2", "type": "function", "function": map[string]any{"name": "g", "arguments": "bad json"}},
+				},
+			},
+			"finish_reason": "tool_calls",
+		}},
+		"usage": map[string]any{
+			"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30,
+			"completion_tokens_details": map[string]any{"reasoning_tokens": 8},
+			"prompt_tokens_details":     map[string]any{"cached_tokens": 4},
+		},
+	})
+	b, err := openAIToGeminiResponse(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g map[string]any
+	if err := json.Unmarshal(b, &g); err != nil {
+		t.Fatal(err)
+	}
+	cand := g["candidates"].([]any)[0].(map[string]any)
+	if cand["finishReason"] != "STOP" {
+		t.Fatalf("finishReason = %v", cand["finishReason"])
+	}
+	if cand["content"].(map[string]any)["role"] != "model" || g["responseId"] != "chatcmpl-1" {
+		t.Fatalf("role/responseId 错: %v", g)
+	}
+	parts := cand["content"].(map[string]any)["parts"].([]any)
+	if len(parts) != 4 || parts[0].(map[string]any)["thought"] != true || parts[0].(map[string]any)["text"] != "think" || parts[1].(map[string]any)["text"] != "hello" {
+		t.Fatalf("parts 顺序错: %v", parts)
+	}
+	fc0 := parts[2].(map[string]any)["functionCall"].(map[string]any)
+	if fc0["id"] != "c1" || fc0["name"] != "f" || toInt(fc0["args"].(map[string]any)["a"]) != 1 {
+		t.Fatalf("fc0 错: %v", fc0)
+	}
+	fc1 := parts[3].(map[string]any)["functionCall"].(map[string]any)
+	if fc1["id"] != "c2" || fc1["name"] != "g" {
+		t.Fatalf("fc1 错: %v", fc1)
+	}
+	if _, ok := parts[3].(map[string]any)["functionCall"].(map[string]any)["args"].(map[string]any); !ok {
+		t.Fatal("非法 JSON arguments 回退后 args 也必须是 object")
+	}
+	um := g["usageMetadata"].(map[string]any)
+	if toInt(um["promptTokenCount"]) != 10 || toInt(um["totalTokenCount"]) != 30 || toInt(um["candidatesTokenCount"]) != 12 || toInt(um["thoughtsTokenCount"]) != 8 || toInt(um["cachedContentTokenCount"]) != 4 {
+		t.Fatalf("usageMetadata 错: %v", um)
+	}
+}
+
+func TestGeminiIngressStreamTranslator_CompleteToolArgsAndFinish(t *testing.T) {
+	var out bytes.Buffer
+	tr := newGeminiIngressStreamTranslator(func(payload []byte) {
+		out.WriteString("data: ")
+		out.Write(payload)
+		out.WriteString("\n\n")
+	})
+	q := string(rune(34)) // 用 rune(34) 当双引号，彻底避免字符串转义噪音
+
+	// 第 1 帧：正文增量
+	chunk1 := gemMustMarshal(t, map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": "Hello "}}}})
+	_ = tr.writeBytes([]byte("data: " + string(chunk1) + "\n"))
+	if !strings.Contains(out.String(), "Hello ") {
+		t.Fatalf("正文增量应立即输出: %s", out.String())
+	}
+
+	// 第 2、3 帧：工具 arguments 分片（拼起来是合法 JSON {"city":"Beijing"}）
+	part1 := "{" + q + "ci"
+	part2 := "ty" + q + ":" + q + "Beijing" + q + "}"
+	c2 := gemMustMarshal(t, map[string]any{"choices": []any{map[string]any{"delta": map[string]any{
+		"tool_calls": []any{map[string]any{"index": 0, "id": "c1", "function": map[string]any{"name": "get_weather", "arguments": part1}}},
+	}}}})
+	c3 := gemMustMarshal(t, map[string]any{"choices": []any{map[string]any{"delta": map[string]any{
+		"tool_calls": []any{map[string]any{"index": 0, "function": map[string]any{"arguments": part2}}},
+	}}}})
+	_ = tr.writeBytes([]byte("data: " + string(c2) + "\n"))
+	_ = tr.writeBytes([]byte("data: " + string(c3) + "\n"))
+	if strings.Contains(out.String(), "functionCall") {
+		t.Fatalf("参数未收全前不应输出 functionCall: %s", out.String())
+	}
+
+	// 第 4 帧：finish_reason（不带 usage）——应缓存 pendingFinish 暂不吐终止帧
+	c4 := gemMustMarshal(t, map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+	_ = tr.writeBytes([]byte("data: " + string(c4) + "\n"))
+	if strings.Contains(out.String(), "finishReason") {
+		t.Fatalf("无 usage 的 finish_reason 应先进入 pendingFinish 等待尾帧: %s", out.String())
+	}
+	// 第 5 帧：纯 usage 帧（OpenAI include_usage 常见时序）——收到非空 usage 后应吐出带 usage 的终止帧
+	c5 := gemMustMarshal(t, map[string]any{
+		"choices": []any{map[string]any{"delta": map[string]any{}}},
+		"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+	})
+	_ = tr.writeBytes([]byte("data: " + string(c5) + "\n"))
+	_ = tr.writeBytes([]byte("data: [DONE]\n"))
+	tr.Finish()
+
+	s := out.String()
+	if strings.Contains(s, "[DONE]") {
+		t.Fatal("桥接转换器不得输出 [DONE]")
+	}
+	frames := strings.Split(strings.TrimSpace(s), "\n\n")
+	last := strings.TrimPrefix(frames[len(frames)-1], "data: ")
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(last), &obj); err != nil {
+		t.Fatalf("终止帧非合法 JSON: %s err=%v", last, err)
+	}
+	cand := obj["candidates"].([]any)[0].(map[string]any)
+	if cand["finishReason"] != "STOP" {
+		t.Fatalf("finishReason = %v want STOP", cand["finishReason"])
+	}
+	um := obj["usageMetadata"].(map[string]any)
+	if toInt(um["promptTokenCount"]) != 5 {
+		t.Fatalf("终止帧丢失 usageMetadata: %v", um)
+	}
+	fc := cand["content"].(map[string]any)["parts"].([]any)[0].(map[string]any)["functionCall"].(map[string]any)
+	if fc["name"] != "get_weather" || fc["id"] != "c1" || fc["args"].(map[string]any)["city"] != "Beijing" {
+		t.Fatalf("拼装出的 functionCall 错: %v", fc)
+	}
+	cnt := strings.Count(s, "finishReason")
+	tr.Finish()
+	if strings.Count(out.String(), "finishReason") != cnt {
+		t.Fatal("Finish 不幂等，重复发了终止帧")
+	}
+}
+
+func TestOpenAIToGeminiResponse_EdgeCases(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"stop", "STOP"}, {"tool_calls", "STOP"}, {"length", "MAX_TOKENS"},
+		{"content_filter", "SAFETY"}, {"other", "STOP"}, {"", "STOP"},
+	} {
+		in := gemMustMarshal(t, map[string]any{
+			"choices": []any{map[string]any{
+				"message":       map[string]any{"content": []any{map[string]any{"type": "text", "text": "ab"}, map[string]any{"text": "cd"}}},
+				"finish_reason": tc.in,
+			}},
+		})
+		b, err := openAIToGeminiResponse(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var g map[string]any
+		_ = json.Unmarshal(b, &g)
+		cand := g["candidates"].([]any)[0].(map[string]any)
+		if cand["finishReason"] != tc.want {
+			t.Fatalf("finish_reason %q -> %v, want %s", tc.in, cand["finishReason"], tc.want)
+		}
+		parts := cand["content"].(map[string]any)["parts"].([]any)
+		if len(parts) != 1 || parts[0].(map[string]any)["text"] != "abcd" {
+			t.Fatalf("content 数组拼接错: %v", parts)
+		}
+		if _, ok := g["usageMetadata"]; ok {
+			t.Fatalf("无 usage 时不应输出 usageMetadata: %v", g)
+		}
+	}
+
+	in := gemMustMarshal(t, map[string]any{
+		"choices": []any{map[string]any{
+			"message": map[string]any{
+				"tool_calls": []any{
+					map[string]any{"function": map[string]any{"name": "a", "arguments": "[1]"}},
+					map[string]any{"function": map[string]any{"name": "b", "arguments": "null"}},
+					map[string]any{"function": map[string]any{"name": "c", "arguments": ""}},
+				},
+			},
+			"finish_reason": "length",
+		}},
+		"usage": map[string]any{
+			"prompt_tokens": 3, "completion_tokens": 5,
+			"completion_tokens_details": map[string]any{"reasoning_tokens": 9},
+		},
+	})
+	b, err := openAIToGeminiResponse(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g map[string]any
+	_ = json.Unmarshal(b, &g)
+	cand := g["candidates"].([]any)[0].(map[string]any)
+	parts := cand["content"].(map[string]any)["parts"].([]any)
+	if len(parts) != 3 {
+		t.Fatalf("纯工具 parts 数错: %v", parts)
+	}
+	for _, p := range parts {
+		args, ok := p.(map[string]any)["functionCall"].(map[string]any)["args"].(map[string]any)
+		if !ok || len(args) != 0 {
+			t.Fatalf("非 object/空 arguments 应回退为空 map: %v", p)
+		}
+	}
+	um := g["usageMetadata"].(map[string]any)
+	if toInt(um["candidatesTokenCount"]) != 5 || toInt(um["totalTokenCount"]) != 8 {
+		t.Fatalf("reasoning 超 completion 或缺 total_tokens 的折算错: %v", um)
+	}
+	if _, ok := um["thoughtsTokenCount"]; ok {
+		t.Fatalf("reasoning 回退为 0 时不应写 thoughtsTokenCount: %v", um)
+	}
+
+	emptyParts, err := openAIToGeminiResponse(gemMustMarshal(t, map[string]any{
+		"choices": []any{map[string]any{"message": map[string]any{}}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(emptyParts, &g)
+	parts = g["candidates"].([]any)[0].(map[string]any)["content"].(map[string]any)["parts"].([]any)
+	if len(parts) != 1 || parts[0].(map[string]any)["text"] != "" {
+		t.Fatalf("空 parts 兜底错: %v", parts)
+	}
+
+	if _, err := openAIToGeminiResponse([]byte("not json")); err == nil {
+		t.Fatal("非法 JSON 应返回错误")
+	}
+	if _, err := openAIToGeminiResponse([]byte(`{"choices":[]}`)); err == nil {
+		t.Fatal("空 choices 应返回错误")
+	}
+}
+
+func TestGeminiIngressStreamTranslator_SplitThoughtOrderAndFallback(t *testing.T) {
+	var frames []string
+	tr := newGeminiIngressStreamTranslator(func(payload []byte) {
+		frames = append(frames, string(payload))
+	})
+	mk := func(delta map[string]any, fr any) string {
+		c := map[string]any{"delta": delta}
+		if fr != nil {
+			c["finish_reason"] = fr
+		}
+		return "data: " + string(gemMustMarshal(t, map[string]any{"choices": []any{c}})) + "\r\n\r\n"
+	}
+	full := mk(map[string]any{"reasoning_content": "r1"}, nil) +
+		mk(map[string]any{"content": []any{map[string]any{"type": "text", "text": "x"}, map[string]any{"text": "y"}}}, nil) +
+		mk(map[string]any{"tool_calls": []any{
+			map[string]any{"index": 1, "id": "c2", "function": map[string]any{"name": "second", "arguments": "{\"b\":"}},
+		}}, nil) +
+		mk(map[string]any{"tool_calls": []any{
+			map[string]any{"index": 0, "id": "c1", "function": map[string]any{"name": "first", "arguments": "{\"a\":1}"}},
+		}}, nil) +
+		mk(map[string]any{"tool_calls": []any{
+			map[string]any{"index": 1, "id": "c2", "function": map[string]any{"name": "second", "arguments": "2}"}},
+		}}, nil) +
+		mk(map[string]any{}, "length")
+	cut := len(full) / 2
+	if err := tr.writeBytes([]byte(full[:cut])); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.writeBytes([]byte(full[cut:])); err != nil {
+		t.Fatal(err)
+	}
+	if len(frames) != 2 {
+		t.Fatalf("thought/text 应各实时发一帧，工具与 pendingFinish 不应提前发帧: %v", frames)
+	}
+	var first map[string]any
+	_ = json.Unmarshal([]byte(frames[0]), &first)
+	p0 := first["candidates"].([]any)[0].(map[string]any)["content"].(map[string]any)["parts"].([]any)[0].(map[string]any)
+	if p0["thought"] != true || p0["text"] != "r1" {
+		t.Fatalf("thought 增量帧错: %v", p0)
+	}
+	if strings.Contains(frames[1], "thought") {
+		t.Fatalf("第二帧应为普通 text 增量: %s", frames[1])
+	}
+
+	usageOnly := "data: " + string(gemMustMarshal(t, map[string]any{
+		"choices": []any{},
+		"usage":   map[string]any{"prompt_tokens": 6, "completion_tokens": 4, "total_tokens": 10, "completion_tokens_details": map[string]any{"reasoning_tokens": 1}},
+	})) + "\n\n"
+	_ = tr.writeBytes([]byte(usageOnly))
+	_ = tr.writeBytes([]byte("data: [DONE]\n\n"))
+	tr.Finish()
+	if len(frames) != 3 {
+		t.Fatalf("usage 尾帧到达后应恰好发一次终止帧: %d", len(frames))
+	}
+	var last map[string]any
+	_ = json.Unmarshal([]byte(frames[2]), &last)
+	cand := last["candidates"].([]any)[0].(map[string]any)
+	if cand["finishReason"] != "MAX_TOKENS" {
+		t.Fatalf("终止帧 finishReason 错: %v", cand["finishReason"])
+	}
+	tparts := cand["content"].(map[string]any)["parts"].([]any)
+	if len(tparts) != 2 {
+		t.Fatalf("终止帧工具 parts 数错: %v", tparts)
+	}
+	f0 := tparts[0].(map[string]any)["functionCall"].(map[string]any)
+	f1 := tparts[1].(map[string]any)["functionCall"].(map[string]any)
+	if f0["name"] != "second" || f0["id"] != "c2" || toInt(f0["args"].(map[string]any)["b"]) != 2 || f1["name"] != "first" || toInt(f1["args"].(map[string]any)["a"]) != 1 {
+		t.Fatalf("工具出现顺序/id/name/args 拼装错: %v", tparts)
+	}
+	um := last["usageMetadata"].(map[string]any)
+	if toInt(um["candidatesTokenCount"]) != 3 || toInt(um["thoughtsTokenCount"]) != 1 || toInt(um["promptTokenCount"]) != 6 {
+		t.Fatalf("流式终止帧 usageMetadata 错: %v", um)
+	}
+	_ = tr.writeBytes([]byte(mk(map[string]any{"content": "after"}, "stop")))
+	tr.Finish()
+	if len(frames) != 3 {
+		t.Fatalf("Finish 后应忽略后续输入且保持幂等: %d", len(frames))
+	}
+
+	// 无 finish_reason 且最后一行无换行：[DONE] 残余缓冲由 Finish 冲刷并只发一次 STOP。
+	frames = nil
+	tr2 := newGeminiIngressStreamTranslator(func(payload []byte) {
+		frames = append(frames, string(payload))
+	})
+	_ = tr2.writeBytes([]byte(mk(map[string]any{"tool_calls": []any{
+		map[string]any{"index": 0, "function": map[string]any{"name": "f", "arguments": "{bad"}},
+	}}, nil)))
+	_ = tr2.writeBytes([]byte("data: [DONE]"))
+	tr2.Finish()
+	tr2.Finish()
+	if len(frames) != 1 {
+		t.Fatalf("残余 [DONE] 行应收尾且只发一帧: %v", frames)
+	}
+	var doneObj map[string]any
+	_ = json.Unmarshal([]byte(frames[0]), &doneObj)
+	dc := doneObj["candidates"].([]any)[0].(map[string]any)
+	if dc["finishReason"] != "STOP" {
+		t.Fatalf("兜底终止帧 finishReason 错: %v", dc)
+	}
+	dfc := dc["content"].(map[string]any)["parts"].([]any)[0].(map[string]any)["functionCall"].(map[string]any)
+	if dfc["name"] != "f" || len(dfc["args"].(map[string]any)) != 0 {
+		t.Fatalf("流式非法 args 兜底错: %v", dfc)
+	}
+	if _, ok := doneObj["usageMetadata"]; ok {
+		t.Fatalf("无 usage 的终止帧不应带 usageMetadata: %v", doneObj)
 	}
 }
