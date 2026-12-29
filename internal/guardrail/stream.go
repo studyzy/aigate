@@ -239,8 +239,11 @@ func parseGeminiSSE(data map[string]any, add func(channel, text string)) {
 				continue
 			}
 			if fc, ok := p["functionCall"].(map[string]any); ok {
-				if b, err := json.Marshal(fc["args"]); err == nil {
-					add(fmt.Sprintf("gemini.fc.%d.%d", ci, pi), string(b))
+				// 仅序列化非 nil map 的 args，避免缺失时写入 "null"；末尾换行分隔不同帧的独立 functionCall，避免 JSON 粘连。
+				if args, ok := fc["args"].(map[string]any); ok && args != nil {
+					if b, err := json.Marshal(args); err == nil {
+						add(fmt.Sprintf("gemini.fc.%d.%d", ci, pi), string(b)+"\n")
+					}
 				}
 				continue
 			}
