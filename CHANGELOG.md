@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Admin Assistant chat and settings polish.** The floating chat window now uses a compact header
+  with icon-only Settings/Instructions actions, shows the current conversation title and running
+  state in compact mode, offers quick-start prompts in empty conversations and a Jump to latest
+  button when the user scrolls up; message bubbles cap their width for readability. The settings
+  drawer now presents an assistant status summary, sectioned cards, inline field validation with
+  focus on the first invalid field, a fixed footer save action, and a clearer dedicated-key card.
 - `GET /admin/settings` and `GET /admin/usage/summary` are now department-scoped reads rather than admin-only; `admin` behaviour is unchanged and `PUT /admin/settings` remains admin-only.
 - **Provider protocol select.** The provider drawer offers `systemone` again when creating a model; discovered `decisions` models still default to `openai-decisions`.
 

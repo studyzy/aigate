@@ -420,6 +420,21 @@ describe("SettingsDrawer", () => {
     expect(screen.queryByRole("button", { name: "Fix bindings" })).toBeNull();
   });
 
+  it("shows inline field errors and focuses the first invalid field on save", async () => {
+    renderDrawer();
+    await openSettings();
+    fireEvent.change(screen.getByRole("combobox", { name: "Assistant model" }), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Risk threshold"), { target: { value: "150" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(putConfigBodies).toHaveLength(0);
+    expect(await screen.findByText("Select an assistant model.")).toBeTruthy();
+    expect(screen.getByText("Enter a whole number from 0 to 100.")).toBeTruthy();
+    expect(screen.getByText("Check the highlighted fields.")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Assistant model" })),
+    );
+  });
+
   it("shows model and key load failures with retry actions", async () => {
     failModelsQuery = true;
     failKeyQuery = true;

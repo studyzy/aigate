@@ -111,6 +111,8 @@ export interface MessageListProps {
   runError?: RunErrorInfo | null;
   stopped?: boolean;
   onRetryLast?: () => void;
+  samples?: string[];
+  onPickSample?: (text: string) => void;
   approvals: ApprovalCardEntry[];
   onDecision: (id: string, input: ApprovalDecisionInput) => Promise<void>;
   onApprovalExpired?: (id: string) => void;
@@ -131,6 +133,8 @@ export function MessageList({
   runError,
   stopped = false,
   onRetryLast,
+  samples,
+  onPickSample,
   approvals,
   onDecision,
   onApprovalExpired,
@@ -144,6 +148,7 @@ export function MessageList({
   const { t } = useI18n();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copyErrorKey, setCopyErrorKey] = useState<string | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
   const secretValueRefs = useRef<Record<string, HTMLPreElement | null>>({});
   const logRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -161,15 +166,19 @@ export function MessageList({
     Boolean(optimisticUser) ||
     Boolean(live?.text) ||
     Boolean(live?.toolCalls?.length) ||
-    approvals.length > 0;
+    approvals.length > 0 ||
+    files.length > 0 ||
+    Boolean(secretCard);
 
   useLayoutEffect(() => {
     stickToBottomRef.current = true;
+    setAtBottom(true);
   }, [threadKey]);
 
   useLayoutEffect(() => {
     if (optimisticUser && optimisticUser !== previousOptimisticRef.current) {
       stickToBottomRef.current = true;
+      setAtBottom(true);
     }
     previousOptimisticRef.current = optimisticUser;
   }, [optimisticUser]);
@@ -180,6 +189,13 @@ export function MessageList({
     if (!el || !stickToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
   }, [threadKey, history, optimisticUser, live, approvals, files, secretCard, error, isStopped, streaming]);
+
+  function scrollToLatest() {
+    stickToBottomRef.current = true;
+    setAtBottom(true);
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }
 
   function secretFieldKey(field: string): string {
     return `${secretCard?.sessionId ?? ""}:${secretCard?.runId ?? ""}:${field}`;
@@ -199,21 +215,41 @@ export function MessageList({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div
-        ref={logRef}
-        role="log"
-        aria-live="polite"
-        aria-busy={streaming}
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 py-1"
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 32;
-        }}
-      >
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={logRef}
+          role="log"
+          aria-live="polite"
+          aria-busy={streaming}
+          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 py-1"
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 32;
+            stickToBottomRef.current = nearBottom;
+            setAtBottom(nearBottom);
+          }}
+        >
         {!hasContent && !live?.streaming ? (
           <div className="py-10 text-center text-sm text-slate-500">
             <p className="font-medium text-slate-700">{t("assistant.chat.emptyTitle")}</p>
             <p className="mt-1">{t("assistant.chat.emptyHint")}</p>
+            {samples && samples.length > 0 && onPickSample ? (
+              <div className="mx-auto mt-4 max-w-xl text-left">
+                <p className="text-xs font-semibold text-slate-600">{t("assistant.empty.samplesTitle")}</p>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {samples.slice(0, 4).map((sample) => (
+                    <button
+                      key={sample}
+                      type="button"
+                      onClick={() => onPickSample(sample)}
+                      className="min-h-11 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm text-slate-700 shadow-sm transition-colors hover:border-line-strong hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                    >
+                      {sample}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -221,7 +257,7 @@ export function MessageList({
           if (message.role === "user") {
             return (
               <div key={"history-" + index} className="flex justify-end">
-                <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm text-white">
+                <div className="max-w-[min(85%,36rem)] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm text-white">
                   {message.content ?? ""}
                 </div>
               </div>
@@ -231,7 +267,7 @@ export function MessageList({
           return (
             <div key={"history-" + index} className="space-y-2">
               {message.content ? (
-                <div className="max-w-[95%] rounded-2xl rounded-bl-md border border-line bg-surface px-3.5 py-2.5 text-slate-800 shadow-sm">
+                <div className="max-w-[min(100%,46rem)] rounded-2xl rounded-bl-md border border-line bg-surface px-3.5 py-2.5 text-slate-800 shadow-sm">
                   <AssistantMarkdown text={message.content} />
                 </div>
               ) : null}
@@ -244,7 +280,7 @@ export function MessageList({
 
         {optimisticUser ? (
           <div className="flex justify-end">
-            <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm text-white">
+            <div className="max-w-[min(85%,36rem)] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm text-white">
               {optimisticUser}
             </div>
           </div>
@@ -253,7 +289,7 @@ export function MessageList({
         {live ? (
           <div className="space-y-2">
             {live.text ? (
-              <div className="max-w-[95%] rounded-2xl rounded-bl-md border border-line bg-surface px-3.5 py-2.5 text-slate-800 shadow-sm">
+              <div className="max-w-[min(100%,46rem)] rounded-2xl rounded-bl-md border border-line bg-surface px-3.5 py-2.5 text-slate-800 shadow-sm">
                 <AssistantMarkdown text={live.text} />
               </div>
             ) : null}
@@ -266,9 +302,14 @@ export function MessageList({
               </p>
             ) : null}
             {live.streaming && !live.reconnectAttempt ? (
-              <p role="status" className="text-xs text-slate-500">
+              <span className="inline-flex items-center gap-2 text-xs text-slate-500">
+                <span aria-hidden="true" className="inline-flex items-center gap-1">
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-400 motion-safe:animate-bounce" />
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-400 [animation-delay:120ms] motion-safe:animate-bounce" />
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-400 [animation-delay:240ms] motion-safe:animate-bounce" />
+                </span>
                 {t("assistant.sessions.running")}
-              </p>
+              </span>
             ) : null}
           </div>
         ) : null}
@@ -319,6 +360,29 @@ export function MessageList({
             onExpired={onApprovalExpired}
           />
         ))}
+        </div>
+        {!atBottom ? (
+          <button
+            type="button"
+            onClick={scrollToLatest}
+            title={t("assistant.chat.jumpToLatest")}
+            className="absolute bottom-3 right-2 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-slate-700 shadow-card transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              aria-hidden="true"
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M10 4.5v11M5.5 11L10 15.5 14.5 11" />
+            </svg>
+            {t("assistant.chat.jumpToLatest")}
+          </button>
+        ) : null}
       </div>
 
       {files.map((file) => (
