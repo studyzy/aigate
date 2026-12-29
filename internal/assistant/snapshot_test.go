@@ -39,7 +39,7 @@ func TestSnapshotMatchesDocsOpenAPI(t *testing.T) {
 	embeddedSum := sha256.Sum256(embedded)
 	docsSum := sha256.Sum256(docs)
 	if embeddedSum != docsSum {
-		t.Fatalf("internal/assistant/openapi_snapshot.yaml 与 docs/openapi.yaml 不一致（sha256 %s != %s）；请运行 cp docs/openapi.yaml internal/assistant/openapi_snapshot.yaml 同步快照",
+		t.Fatalf("internal/openapispec/openapi_snapshot.yaml 与 docs/openapi.yaml 不一致（sha256 %s != %s）；请运行 cp docs/openapi.yaml internal/openapispec/openapi_snapshot.yaml 同步快照",
 			hex.EncodeToString(embeddedSum[:8]), hex.EncodeToString(docsSum[:8]))
 	}
 

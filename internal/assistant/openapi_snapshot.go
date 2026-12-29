@@ -13,17 +13,9 @@
 
 package assistant
 
-import _ "embed"
+import "aigate/internal/openapispec"
 
-// openapiSnapshotYAML 是 docs/openapi.yaml 的嵌入式副本，供工具目录离线构建。
-// 与源文件的 SHA-256 一致性由 snapshot_test.go 的漂移测试锁定。
-//
-//go:embed openapi_snapshot.yaml
-var openapiSnapshotYAML []byte
-
-// AssistantOpenAPISnapshot 返回内置的 OpenAPI 规格副本；返回值是副本，调用方可安全读取或丢弃。
+// AssistantOpenAPISnapshot 返回内置的 AIGate OpenAPI 规格副本；委托共享快照，返回值是副本，调用方可安全读取或丢弃。
 func AssistantOpenAPISnapshot() []byte {
-	out := make([]byte, len(openapiSnapshotYAML))
-	copy(out, openapiSnapshotYAML)
-	return out
+	return openapispec.BuiltinOpenAPISnapshot()
 }
