@@ -28,6 +28,8 @@ describe("resolveAgentIcon", () => {
     expect(resolveAgentIcon("kilo-code/7.11.3").key).toBe("kilo-code");
     expect(resolveAgentIcon("opencode").key).toBe("opencode");
     expect(resolveAgentIcon("github-copilot").key).toBe("github-copilot");
+    expect(resolveAgentIcon("openclaw").key).toBe("openclaw");
+    expect(resolveAgentIcon("Hermes").key).toBe("hermes");
   });
 
   it("maps Pi agent variants to the Pi icon", () => {
@@ -116,6 +118,8 @@ describe("listBuiltinIcons", () => {
     const keys = list.map((item) => item.key);
     expect(keys).toContain("codex");
     expect(keys).toContain("pi");
+    expect(keys).toContain("openclaw");
+    expect(keys).toContain("hermes");
     expect(keys).toEqual([...keys].sort());
     expect(list.find((item) => item.key === "codex")?.src).toBe(resolveAgentIcon("codex").src);
     expect(listBuiltinIcons()).not.toBe(list);

@@ -17,6 +17,8 @@
 | github-copilot | github-copilot.svg | github-copilot | https://asvg.app/assets/svg/github-copilot/github-copilot-logomark-black.svg |
 | pi | pi.svg | Pi (Pi Agent) | https://asvg.app/assets/svg/pi/pi-logomark-mono-on-light.svg |
 | omp | omp.svg | Oh My Pi (omp) | https://omp.sh/favicon.svg |
+| openclaw | openclaw.svg | OpenClaw | https://github.com/openclaw/openclaw/blob/main/apps/linux/src-tauri/icons/icon.svg |
+| hermes | hermes.svg | Hermes Agent (Nous Research) | https://github.com/NousResearch/hermes-agent/blob/main/assets/nous-girl-black.svg |
 | openai | openai.svg | openai | https://asvg.app/assets/svg/openai/openai-logomark-mono.svg |
 | chatgpt | chatgpt.svg | chatgpt | https://asvg.app/assets/svg/chatgpt/chatgpt-logomark-mono.svg |
 | anthropic | anthropic.svg | anthropic | https://asvg.app/assets/svg/anthropic/anthropic-logomark-mono.svg |
@@ -67,5 +69,7 @@
 `generic-agent.svg` 与 `generic-model.svg` 为本项目自绘的通用占位图标，不是品牌素材。
 
 `omp.svg` 取自 omp 官方站点 favicon，与 [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi) 仓库 `packages/collab-web/public/favicon.svg` 内容完全一致（MIT 许可），文件原样入仓。
+
+`openclaw.svg` 取自 OpenClaw 官方仓库 `apps/linux/src-tauri/icons/icon.svg`（MIT 许可），`hermes.svg` 取自 Nous Research 官方仓库 `assets/nous-girl-black.svg`（MIT 许可）；两者均原样入仓、未修改文件内容，品牌名称与图形归各权利人所有。
 
 `groq.svg`、`togetherai.svg`、`fireworks.svg`、`openrouter.svg` 取自各品牌官网公开的官方 Logo SVG，原样入仓、未修改文件内容；品牌名称与图形归各权利人所有。

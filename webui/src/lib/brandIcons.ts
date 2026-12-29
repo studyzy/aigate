@@ -11,6 +11,8 @@ import iconOpencode from "@/assets/brands/opencode.svg";
 import iconGithubCopilot from "@/assets/brands/github-copilot.svg";
 import iconPi from "@/assets/brands/pi.svg";
 import iconOmp from "@/assets/brands/omp.svg";
+import iconOpenclaw from "@/assets/brands/openclaw.svg";
+import iconHermes from "@/assets/brands/hermes.svg";
 import iconOpenai from "@/assets/brands/openai.svg";
 import iconChatgpt from "@/assets/brands/chatgpt.svg";
 import iconAnthropic from "@/assets/brands/anthropic.svg";
@@ -82,6 +84,8 @@ const icons: Record<string, BrandIcon> = {
   "github-copilot": { key: "github-copilot", src: iconGithubCopilot },
   "pi": { key: "pi", src: iconPi },
   "omp": { key: "omp", src: iconOmp },
+  "openclaw": { key: "openclaw", src: iconOpenclaw },
+  "hermes": { key: "hermes", src: iconHermes },
   "openai": { key: "openai", src: iconOpenai },
   "chatgpt": { key: "chatgpt", src: iconChatgpt },
   "anthropic": { key: "anthropic", src: iconAnthropic },
