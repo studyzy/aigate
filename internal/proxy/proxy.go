@@ -333,6 +333,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/systemone", h.withGroupTreeCache(h.withRequestAgent(h.handleSystemOne)))
 	mux.HandleFunc("POST /systemone", h.withGroupTreeCache(h.withRequestAgent(h.handleSystemOne)))
 	mux.HandleFunc("GET /v1/models", h.withGroupTreeCache(h.handleModels))
+	mux.HandleFunc("GET /v1beta/models", h.withGroupTreeCache(h.handleGeminiModelsList))
+	mux.HandleFunc("GET /v1beta/models/{name...}", h.withGroupTreeCache(h.handleGeminiModelGet))
 	// 嵌入入口：只接受 openai-embeddings 协议模型。
 	mux.HandleFunc("POST /v1/embeddings", h.withGroupTreeCache(h.withRequestAgent(h.handleEmbeddings)))
 	// 生图入口：只接受 openai-images 协议模型。
@@ -1549,7 +1551,7 @@ func (h *Handler) logUsageWithGate(
 }
 
 // writeUsageRecordError 写出记账失败响应：统一 503 与 msgQuotaUnavailable，
-// 按当前入口协议包装（Anthropic / Responses / 统一 OpenAI 错误体）。
+// 按当前入口协议包装（Gemini / Anthropic / Responses / 统一 OpenAI 错误体）。
 // 调用方必须在写出任何成功响应之前调用；失败响应不泄漏上游响应体。
 func (h *Handler) writeUsageRecordError(w http.ResponseWriter, r *http.Request, err error) {
 	slog.Error("record usage failed", "error", err)

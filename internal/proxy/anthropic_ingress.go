@@ -140,14 +140,18 @@ const (
 	ingressAnthropic
 	ingressDecisions
 	ingressSystemOne
+	ingressGemini
 )
 
 // ingressFormat 返回请求所属的入口格式。以 ServeMux 记录的路由模式为准，
 // 回退到路径比较（直接调用 handler 的场景）。
 //
-// 决策入口与 Responses 入口同样使用 OpenAI 风格错误信封，故只有 Anthropic
-// 需要单独分支；但类型必须分得出来，否则 chat 入口的协议守卫无从判断。
+// 决策入口使用 OpenAI 风格错误信封；Gemini 有独立入口类型与错误信封，
+// Anthropic 与 Responses 的类型也必须能区分，供协议守卫判断。
 func ingressFormat(r *http.Request) ingressKind {
+	if isGeminiIngressRoute(r) {
+		return ingressGemini
+	}
 	path := r.URL.Path
 	if r.Pattern != "" {
 		path = r.Pattern
@@ -178,9 +182,21 @@ func isAnthropicIngressRoute(r *http.Request) bool {
 	return r.URL.Path == anthropicMessagesPath
 }
 
-// writeIngressError 按当前路由写出错误：/v1/messages 用 Anthropic 风格，Responses 路由用
-// Responses 官方错误信封，其余沿用统一错误体（与 /v1/chat/completions 既有行为一致）。
+// isGeminiIngressRoute 判断当前请求是否属于 Gemini 原生入口（/v1beta/models...）。
+func isGeminiIngressRoute(r *http.Request) bool {
+	if r.Pattern != "" {
+		return strings.Contains(r.Pattern, geminiRouteBase)
+	}
+	return r.URL.Path == geminiRouteBase || strings.HasPrefix(r.URL.Path, geminiRouteBase+"/")
+}
+
+// writeIngressError 按当前路由写出错误：Gemini 路由用 Gemini 官方错误信封，/v1/messages 用
+// Anthropic 风格，Responses 路由用 Responses 官方错误信封，其余沿用统一错误体（与 /v1/chat/completions 既有行为一致）。
 func (h *Handler) writeIngressError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	if isGeminiIngressRoute(r) {
+		writeGeminiError(w, status, message)
+		return
+	}
 	if isAnthropicIngressRoute(r) {
 		writeAnthropicError(w, status, anthropicErrorKindForStatus(status), message)
 		return
@@ -192,9 +208,9 @@ func (h *Handler) writeIngressError(w http.ResponseWriter, r *http.Request, stat
 	httpx.WriteError(w, status, message)
 }
 
-// writeIngressQuotaExceeded 写出配额超限响应：/v1/messages 用 Anthropic 风格（rate_limit_error），
-// Responses 路由用 Responses 错误信封（保留 unit/currency 扩展），其余沿用既有 OpenAI 风格错误体；
-// 各分支都带 Retry-After 头与配置的状态码。
+// writeIngressQuotaExceeded 写出配额超限响应：Gemini 路由用 Gemini 错误信封，/v1/messages 用
+// Anthropic 风格（rate_limit_error），Responses 路由用 Responses 错误信封（保留 unit/currency 扩展），
+// 其余沿用既有 OpenAI 风格错误体；各分支都带 Retry-After 头与配置的状态码。
 // 响应后发出 quota.exceeded 事件（key/resolved 提供事件维度字段）。
 func (h *Handler) writeIngressQuotaExceeded(
 	w http.ResponseWriter,
@@ -206,6 +222,12 @@ func (h *Handler) writeIngressQuotaExceeded(
 	if isResponsesIngressRoute(r) {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(st.RetryAfter)))
 		writeResponsesErrorDetail(w, h.quotaExceededStatus, "", quotaExceededMessage(st), responsesQuotaExtras(st))
+		emitQuotaExceeded(key, resolved, st)
+		return
+	}
+	if isGeminiIngressRoute(r) {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(st.RetryAfter)))
+		writeGeminiError(w, h.quotaExceededStatus, quotaExceededMessage(st))
 		emitQuotaExceeded(key, resolved, st)
 		return
 	}
