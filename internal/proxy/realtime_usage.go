@@ -16,8 +16,10 @@ package proxy
 // 本文件承载实时会话结束的一次性记账：复用 logUsage 等价口径（限流结算、固定 UsageID
 // 幂等、脱离取消且有独立超时的 Record），以及上游关闭帧的用量状态归类。
 // WebSocket 会话已结束时无法对记账失败返回 503 / 尾帧门 Abort（相对 fail-closed 的
-// 显式偏差）：只记错误日志，预占/租约退回与限流结算状态与 logUsage 失败路径一致，
-// 依赖入口 defer、outbox 重试与既有告警，不静默丢弃已消耗 token。
+// 显式偏差）：账本行与 outbox 行在 Record 的同一事务里写入，事务失败后没有 pending
+// outbox 行可重试，因此补偿不能依赖 outbox 重试；失败时发一条独立可区分的告警
+// （error_category + token 维度），预占由入口 defer 退回、限流租约已按真实 token
+// 结算且不会被再次退回，不静默丢弃已消耗 token，也不新增表/flag/定时任务。
 
 import (
 	"context"
@@ -152,12 +154,17 @@ func (h *Handler) recordRealtimeUsage(sess *realtimeSession, statusCode int) err
 	recordErr := h.usage.Record(recordCtx, &entry, reservations)
 	cancelRecord()
 	if recordErr != nil {
-		// 显式偏差：不返回 503 / 不 Abort 尾帧门（会话已结束），只记错误日志；
-		// 补偿依赖入口 defer 退回未结算预占、outbox 重试与既有告警，限流结算状态
-		// 与 logUsage 失败路径一致，不静默丢弃已消耗 token。
-		slog.Error("realtime usage record failed",
+		// 独立告警：与常规错误日志区分，携带 token 维度供运维对账（不记密钥/帧体）。
+		// 同一事务失败不会产生 pending outbox 行，settleOnce 也禁止会话内重试，
+		// 这条告警就是「已消耗 token 未落账本」的唯一可见补偿。
+		slog.Error("realtime usage loss alert",
+			"error_category", "realtime_usage_record_failed",
+			"alert", "realtime_usage_loss",
 			"session_id", sess.ID, "key_id", keyLogID(sess.Key), "usage_id", usageID,
-			"status_code", statusCode, "tokens", entry.TotalTokens, "error", recordErr)
+			"status_code", statusCode,
+			"prompt_tokens", entry.PromptTokens, "completion_tokens", entry.CompletionTokens,
+			"total_tokens", entry.TotalTokens, "cache_read_tokens", entry.PromptCacheReadTokens,
+			"error", recordErr)
 		return wrapQuotaUnavailable(fmt.Errorf("record realtime usage: %w", recordErr))
 	}
 	if qs != nil {
@@ -173,7 +180,12 @@ func (h *Handler) settleRealtimeSession(sess *realtimeSession, statusCode int) {
 		return
 	}
 	sess.settleOnce.Do(func() {
-		// 写库失败已在 recordRealtimeUsage 内按显式偏差记错误日志；此处不重复记日志。
-		_ = h.recordRealtimeUsage(sess, statusCode)
+		if err := h.recordRealtimeUsage(sess, statusCode); err != nil {
+			// 独立告警已在 recordRealtimeUsage 内发出；这里显式处理错误（不吞掉），
+			// 只补一条结算失败状态日志，不重复告警、不做会话内重试。
+			slog.Warn("realtime usage settlement not persisted",
+				"error_category", "realtime_usage_settlement_failed",
+				"session_id", sess.ID, "key_id", keyLogID(sess.Key), "error", err)
+		}
 	})
 }

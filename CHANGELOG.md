@@ -36,9 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Realtime sessions are billed with the existing text-token price table: audio tokens and text
   tokens share the same token price, which may differ from the upstream's actual audio cost.**
   Usage is recorded once when the session ends; because a WebSocket session is already over, an
-  accounting failure is logged (outbox retry/alerting) instead of returning 503 like the HTTP data
-  plane. Guardrails, request-log plugins, log callbacks, agent-context and memory injection do not
-  run on realtime frames.
+  accounting failure cannot return 503 like the HTTP data plane. The ledger row and its pending
+  outbox row are written in the same transaction, so a failed `Record` leaves no outbox row to
+  retry: the gateway emits a distinct `realtime_usage_loss` alert
+  (`error_category=realtime_usage_record_failed`) carrying the unpersisted token counts for
+  operator reconciliation, keeps the rate-limit settlement of the real token count (so the deferred
+  refund cannot undo it), and releases only the unsettled quota reservation. There is no in-session
+  retry and no new table, flag or scheduled task; quota can under-count these tokens until they are
+  reconciled. Guardrails, request-log plugins, log callbacks, agent-context and memory injection do
+  not run on realtime frames.
 
 - **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
   auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /

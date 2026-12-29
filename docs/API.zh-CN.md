@@ -607,7 +607,11 @@ curl http://127.0.0.1:8080/v1/models \
 - **实时会话按现有文本 token 价目计价，音频 token 与文本 token 同价，与上游实际音频成本
   可能存在偏差。** 不新增音频专属价目字段或协议调节费率；`billing_mode` 仍为 `per_token`，
   峰谷、汇率与 `use_upstream_cost` 行为不变。用量在会话结束时只记一次；WebSocket 会话
-  已结束，记账失败只能记错误日志（依赖 outbox 重试与告警），不能像 HTTP 数据面那样返回 503。
+  已结束，记账失败不能像 HTTP 数据面那样返回 503。用量账本行与 pending outbox 行在同一
+  事务写入，写失败后没有可重试的 outbox 行：网关改发一条独立告警
+  （`error_category=realtime_usage_record_failed`、`alert=realtime_usage_loss`），带上未落库的
+  token 数供运维对账；限流租约已按真实 token 结算，入口兜底退回不会把它冲掉，仅退回未结算的
+  配额预占。不做会话内重试，也不新增表、flag 或定时任务；对账前这部分 token 可能少计配额。
 - 实时帧不接护栏、请求日志插件、日志回调（Langfuse/OTLP）、Agent 上下文注入与 Memory 注入。
   RPM 与并发限流仍按一次会话占用 1 个请求/并行位；准入时 token 预占为 0，用量到会话结束才入账。
 - 单会话不限制最大时长，也不做 WebSocket 层业务心跳。长会话空闲占用由反向代理的 idle

@@ -340,18 +340,21 @@ func realtimePump(
 			opts.writeMu.Lock()
 			if opts.upstreamSide {
 				events, err := opts.bridge.UpstreamFrame(frame)
-				// 保序：setupComplete 冲刷出的转换消息在客户端事件之后写回上游。
+				// 裁定口径：UpstreamFrame 返回值先写客户端，随后才调 DrainUpstream()
+				// 把 setupComplete 冲刷出的转换消息写回上游；writeMu 保证这段序列
+				// 与客户端 pump 对上游的写入不交错，冲刷帧仍排在新客户端帧之前。
+				clientErr := realtimeWriteFrames(ctx, to, events)
 				drained := opts.bridge.DrainUpstream()
 				var writeErr error
-				if err == nil {
+				if err == nil && clientErr == nil {
 					writeErr = realtimeWriteFrames(ctx, from, drained)
 				}
 				opts.writeMu.Unlock()
-				if writeErr != nil {
-					stops <- realtimeForwardFailed(writeErr)
+				if clientErr != nil {
+					stops <- realtimeForwardFailed(clientErr)
 					return
 				}
-				if writeErr := realtimeWriteFrames(ctx, to, events); writeErr != nil {
+				if writeErr != nil {
 					stops <- realtimeForwardFailed(writeErr)
 					return
 				}

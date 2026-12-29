@@ -661,8 +661,13 @@ by the ingress's own error envelope.
   cost.** No audio-specific price field or protocol-adjusted rate exists; `billing_mode` stays
   `per_token`, and peak/off-peak, exchange rates and `use_upstream_cost` behaviour are unchanged.
   Usage is recorded once when the session ends; because a WebSocket session is already over,
-  an accounting failure can only be logged (with outbox retry/alerting) instead of returning
-  503 as the HTTP data plane does.
+  an accounting failure cannot return 503 as the HTTP data plane does. The ledger row and its
+  pending outbox row share one transaction, so a failed write leaves no outbox row to retry;
+  the gateway instead emits a distinct `realtime_usage_loss` alert
+  (`error_category=realtime_usage_record_failed`) with the unpersisted token counts, keeps the
+  rate-limit settlement of the real token count (the deferred refund cannot undo it) and releases
+  only the unsettled quota reservation. No in-session retry, table, flag or scheduled task is
+  added; quota can under-count these tokens until operator reconciliation.
 - Guardrails, request-log plugins, log callbacks (Langfuse/OTLP), agent-context injection and
   memory injection do not run on realtime frames. RPM and concurrency limits still apply to one
   session; the token estimate at admission is 0, and tokens are accounted when the session ends.

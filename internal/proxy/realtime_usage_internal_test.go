@@ -19,6 +19,7 @@ package proxy
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"sync"
@@ -339,7 +340,7 @@ func TestRecordRealtimeUsage_UsesWithoutCancelCtx(t *testing.T) {
 }
 
 // TestRecordRealtimeUsage_FailureCompensation 钉住写库失败相对 fail-closed 的显式偏差：
-// 只返回错误并记日志，预占/租约与限流结算状态与 logUsage 失败路径一致，
+// 返回包装错误并发独立告警，预占/租约与限流结算状态与 logUsage 失败路径一致，
 // 由入口 defer 退回未结算预占，不静默丢弃已消耗 token。
 func TestRecordRealtimeUsage_FailureCompensation(t *testing.T) {
 	dbErr := errors.New("usage store is down")
@@ -408,5 +409,140 @@ func TestClassifyRealtimeUpstreamClose(t *testing.T) {
 	}
 	if got := realtimeClassifyRead(websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "secret"}, true); got.code != websocket.StatusInternalError || got.statusCode != http.StatusBadGateway {
 		t.Fatalf("upstream policy close stop = %+v, want 1011 with 502 usage status", got)
+	}
+}
+
+// rtLogRecord 是一条捕获到的结构化日志（用于告警真实行为断言）。
+type rtLogRecord struct {
+	level slog.Level
+	msg   string
+	attrs map[string]any
+}
+
+// rtLogCapture 捕获 slog 默认 logger 的输出；用例结束恢复原 logger。
+type rtLogCapture struct {
+	mu      sync.Mutex
+	records []rtLogRecord
+}
+
+func (c *rtLogCapture) Enabled(context.Context, slog.Level) bool { return true }
+
+func (c *rtLogCapture) Handle(_ context.Context, r slog.Record) error {
+	attrs := make(map[string]any)
+	r.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.Any()
+		return true
+	})
+	c.mu.Lock()
+	c.records = append(c.records, rtLogRecord{level: r.Level, msg: r.Message, attrs: attrs})
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *rtLogCapture) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *rtLogCapture) WithGroup(string) slog.Handler      { return c }
+
+func (c *rtLogCapture) byCategory(category string) []rtLogRecord {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []rtLogRecord
+	for _, r := range c.records {
+		if r.attrs["error_category"] == category {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// rtLogInt 读取 slog 结构化数值字段（slog 把 int 归一为 int64）。
+func rtLogInt(t *testing.T, attrs map[string]any, key string) int64 {
+	t.Helper()
+	switch v := attrs[key].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	default:
+		t.Fatalf("alert[%q] = %#v, want numeric slog value", key, attrs[key])
+		return 0
+	}
+}
+
+// TestSettleRealtimeSession_FailureAlertAndStateConsistency 钉住裁定的最小补偿：
+// 账本与 outbox 同事务失败后没有 pending outbox 行可重试，故失败必须发一条独立
+// 可区分的告警（error_category + token 维度），且 st.settle 已结算的真实 token
+// 不被入口 defer 的 refundUnsettled 再退回，配额不静默少计。
+func TestSettleRealtimeSession_FailureAlertAndStateConsistency(t *testing.T) {
+	dbErr := errors.New("usage store is down")
+	rec := &rtUsageRecorder{err: dbErr}
+	f := newRTUsageFixture(t, rec)
+	qs, st, lease, lim := f.rtUsageStates(t)
+	sess := f.rtUsageSession(withEndpoint(context.Background(), "/v1/realtime"), "/v1/realtime", qs, st)
+
+	capture := &rtLogCapture{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(capture))
+	defer slog.SetDefault(previous)
+
+	f.handler.settleRealtimeSession(sess, http.StatusOK)
+
+	alerts := capture.byCategory("realtime_usage_record_failed")
+	if len(alerts) != 1 {
+		t.Fatalf("failure alerts = %d, want exactly one distinguishable alert", len(alerts))
+	}
+	a := alerts[0]
+	if a.level != slog.LevelError || a.msg != "realtime usage loss alert" ||
+		a.attrs["alert"] != "realtime_usage_loss" {
+		t.Fatalf("alert = %+v, want Error 'realtime usage loss alert' with alert=realtime_usage_loss", a)
+	}
+	for key, want := range map[string]int{
+		"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30,
+		"cache_read_tokens": 5, "status_code": http.StatusOK,
+	} {
+		if got := rtLogInt(t, a.attrs, key); got != int64(want) {
+			t.Fatalf("alert[%q] = %v, want %d (attrs=%+v)", key, a.attrs[key], want, a.attrs)
+		}
+	}
+	if a.attrs["usage_id"] != sess.UsageID || a.attrs["session_id"] != sess.ID {
+		t.Fatalf("alert identity = %+v, want usage_id/session_id for reconciliation", a.attrs)
+	}
+	errValue, ok := a.attrs["error"].(error)
+	if !ok || !errors.Is(errValue, dbErr) {
+		t.Fatalf("alert error = %v, want wrapped store error", a.attrs["error"])
+	}
+	if warns := capture.byCategory("realtime_usage_settlement_failed"); len(warns) != 1 {
+		t.Fatalf("settlement status logs = %d, want 1 (error must not be discarded)", len(warns))
+	}
+
+	// 状态一致性：限流租约已按真实 token 结算一次，入口 defer 的退回不得再按 0 结算。
+	if !st.keySettled || st.parallel != nil {
+		t.Fatalf("rate state = keySettled=%v parallel=%v, want settled and released", st.keySettled, st.parallel)
+	}
+	assertRTStopClosed(t, lease.stop)
+	settlesBefore, _, releases := lim.counts()
+	if len(settlesBefore) != 1 || settlesBefore[0] != 29 || releases != 1 {
+		t.Fatalf("settle/release = %v/%d, want [29]/1 (actual 30 - reserved 1)", settlesBefore, releases)
+	}
+	st.refundUnsettled() // 模拟入口 defer（在记账兜底之后执行）
+	settlesAfter, _, _ := lim.counts()
+	if len(settlesAfter) != len(settlesBefore) || settlesAfter[0] != settlesBefore[0] {
+		t.Fatalf("settles after deferred refund = %v, want unchanged %v", settlesAfter, settlesBefore)
+	}
+	if qs.settled {
+		t.Fatal("quota state must stay unsettled (no ledger row was written)")
+	}
+	resID := qs.allReservations()[0].ID
+	qs.refundUnsettled()
+	if got := quotaReservationStatus(t, f.store, resID); got != model.QuotaReservationReleased {
+		t.Fatalf("reservation status = %q, want released", got)
+	}
+
+	// 会话内不重试：settleOnce 保证既不重复 Record 也不重复告警。
+	f.handler.settleRealtimeSession(sess, http.StatusInternalServerError)
+	if calls, _, _, _, _ := rec.snapshot(); calls != 1 {
+		t.Fatalf("Record calls after repeated settle = %d, want 1 (no in-session retry)", calls)
+	}
+	if got := len(capture.byCategory("realtime_usage_record_failed")); got != 1 {
+		t.Fatalf("alerts after repeated settle = %d, want 1", got)
 	}
 }
