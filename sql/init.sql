@@ -54,6 +54,20 @@ CREATE TABLE IF NOT EXISTS `user_sessions` (
     KEY `idx_user_sessions_expires_at` (`expires_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
+-- OIDC login flow states: one row per started login; state_hash is the SHA-256 of the
+-- state parameter, nonce and code_verifier live only until consume or expiry.
+CREATE TABLE IF NOT EXISTS `oidc_login_states` (
+    `id`            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `state_hash`    CHAR(64)        NOT NULL,
+    `nonce`         VARCHAR(128)    NOT NULL DEFAULT '',
+    `code_verifier` VARCHAR(512)    NOT NULL DEFAULT '',
+    `expires_at`    DATETIME(3)     NOT NULL,
+    `created_at`    DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_oidc_login_states_state_hash` (`state_hash`),
+    KEY `idx_oidc_login_states_expires_at` (`expires_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
 -- AI models: one table for upstream models (model_type = 'up') and downstream model
 -- services (model_type = 'down'); a row is exactly one kind. Upstream-only columns are
 -- zero on down rows and downstream-only columns are zero on up rows.
@@ -516,6 +530,12 @@ CREATE TABLE IF NOT EXISTS `settings` (
     `cost_burn_threshold_percent`    INT             NOT NULL DEFAULT 90,
     `cost_spike_multiplier`          DOUBLE          NOT NULL DEFAULT 2,
     `cost_spike_min_amount`          BIGINT          NOT NULL DEFAULT 1,
+    -- OIDC SSO: login provider config maintained from the admin settings page; oidc_client_secret is write-only and encrypted
+    `oidc_enabled`                   TINYINT(1)      NOT NULL DEFAULT 0,
+    `oidc_issuer_url`                VARCHAR(512)    NOT NULL DEFAULT '',
+    `oidc_client_id`                 VARCHAR(255)    NOT NULL DEFAULT '',
+    `oidc_client_secret`             VARCHAR(512)    NOT NULL DEFAULT '',
+    `oidc_display_name`              VARCHAR(64)     NOT NULL DEFAULT '',
     `updated_at`                     DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;

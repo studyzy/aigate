@@ -118,6 +118,7 @@ var autoMigrateModels = []any{
 	&GroupAdmin{},
 	&ProjectAdmin{},
 	&Setting{},
+	&OIDCLoginState{},
 	&Credential{},
 	&Webhook{},
 	&WebhookDelivery{},
