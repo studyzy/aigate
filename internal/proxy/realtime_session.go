@@ -62,6 +62,8 @@ type realtimePumpOptions struct {
 	stripSessionModel bool
 	// observeOpenAI 在转发上游帧前旁路解析 response.done 用量，不改写帧。
 	observeOpenAI bool
+	// observeGemini 在转发上游帧前旁路解析 usageMetadata 用量，不改写帧。
+	observeGemini bool
 	sess          *realtimeSession
 }
 
@@ -88,7 +90,8 @@ func (h *Handler) runRealtimeSession(
 		stripSessionModel: passthrough, sess: sess,
 	}
 	upstreamOpts := realtimePumpOptions{
-		upstreamSide: true, observeOpenAI: passthrough, sess: sess,
+		upstreamSide: true, observeOpenAI: passthrough,
+		observeGemini: ingress == KindGeminiLive && !passthrough, sess: sess,
 	}
 	go realtimePump(pumpCtx, client, upstream, clientOpts, stops)
 	go realtimePump(pumpCtx, upstream, client, upstreamOpts, stops)
@@ -158,6 +161,8 @@ func realtimePump(
 		}
 		if opts.stripSessionModel {
 			frame = stripRealtimeSessionModel(frame)
+		} else if opts.observeGemini && opts.sess != nil && opts.sess.Usage != nil {
+			opts.sess.Usage.ObserveGemini(frame)
 		} else if opts.observeOpenAI && opts.sess != nil && opts.sess.Usage != nil {
 			opts.sess.Usage.ObserveOpenAI(frame)
 		}

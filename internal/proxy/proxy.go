@@ -360,7 +360,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /realtime", h.withGroupTreeCache(h.withRequestAgent(
 		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtime))))
 	mux.HandleFunc("GET "+realtimeGeminiRoutePath, h.withGroupTreeCache(h.withRequestAgent(
-		withRealtimeEndpoint(realtimeGeminiEndpoint, h.handleGeminiLivePlaceholder))))
+		withRealtimeEndpoint(realtimeGeminiEndpoint, h.handleGeminiLive))))
 }
 
 // withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；

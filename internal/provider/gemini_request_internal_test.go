@@ -514,8 +514,8 @@ func TestGeminiModelName(t *testing.T) {
 		"models/models/x":         "models/x",
 	}
 	for in, want := range cases {
-		if got := geminiModelName(in); got != want {
-			t.Fatalf("geminiModelName(%q) = %q, want %q", in, got, want)
+		if got := GeminiModelName(in); got != want {
+			t.Fatalf("GeminiModelName(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

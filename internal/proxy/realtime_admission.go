@@ -159,15 +159,9 @@ func (h *Handler) reserveRealtimeUpstream(
 	}
 }
 
-// handleRealtimePlaceholder / handleGeminiLivePlaceholder 是实时入口实现前的占位 handler：
-// 按入口协议写明确的 501 错误信封，保证注册的路径可编译且不会误落到其它入口。
+// handleRealtimePlaceholder 是实时入口实现前的占位 handler：按入口协议写明确的 501
+// 错误信封；真实入口实现后不再有调用点，保留供后续清理。
 func (h *Handler) handleRealtimePlaceholder(w http.ResponseWriter, r *http.Request) {
-	writeRealtimeHTTPError(w, r, &admissionFailure{
-		Status: http.StatusNotImplemented, Message: realtimeNotEnabledMessage,
-	})
-}
-
-func (h *Handler) handleGeminiLivePlaceholder(w http.ResponseWriter, r *http.Request) {
 	writeRealtimeHTTPError(w, r, &admissionFailure{
 		Status: http.StatusNotImplemented, Message: realtimeNotEnabledMessage,
 	})

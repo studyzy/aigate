@@ -156,7 +156,7 @@ func parseModelListing(body []byte, status int, modelType string) ([]DiscoveredM
 			id = firstString(row, "id")
 		}
 		if gemini {
-			id = geminiModelName(id)
+			id = GeminiModelName(id)
 		}
 		if id == "" {
 			continue

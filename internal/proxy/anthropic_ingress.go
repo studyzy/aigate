@@ -153,15 +153,20 @@ const (
 // 决策入口使用 OpenAI 风格错误信封；Gemini 有独立入口类型与错误信封，
 // Anthropic 与 Responses 的类型也必须能区分，供协议守卫判断。
 func ingressFormat(r *http.Request) ingressKind {
-	if isGeminiIngressRoute(r) {
-		return ingressGemini
-	}
 	path := r.URL.Path
 	if r.Pattern != "" {
 		path = r.Pattern
 		if i := strings.IndexByte(path, ' '); i >= 0 {
 			path = path[i+1:]
 		}
+	}
+	// Gemini Live 原生入口与 /v1beta/models 共用 Gemini 错误信封，但入口种类必须区分，
+	// 因此放在 isGeminiIngressRoute 之前判定。
+	if path == realtimeGeminiRoutePath {
+		return ingressGeminiLive
+	}
+	if isGeminiIngressRoute(r) {
+		return ingressGemini
 	}
 	switch path {
 	case anthropicMessagesPath:
@@ -174,8 +179,6 @@ func ingressFormat(r *http.Request) ingressKind {
 		return ingressSystemOne
 	case realtimeOpenAIEndpoint, realtimeOpenAIAliasPath:
 		return ingressRealtime
-	case realtimeGeminiRoutePath:
-		return ingressGeminiLive
 	default:
 		return ingressChat
 	}
@@ -190,12 +193,15 @@ func isAnthropicIngressRoute(r *http.Request) bool {
 	return r.URL.Path == anthropicMessagesPath
 }
 
-// isGeminiIngressRoute 判断当前请求是否属于 Gemini 原生入口（/v1beta/models...）。
+// isGeminiIngressRoute 判断当前请求是否使用 Gemini 错误信封：
+// Gemini 原生入口（/v1beta/models...）与 Gemini Live 原生 WebSocket 入口。
 func isGeminiIngressRoute(r *http.Request) bool {
 	if r.Pattern != "" {
-		return strings.Contains(r.Pattern, geminiRouteBase)
+		return strings.Contains(r.Pattern, geminiRouteBase) ||
+			strings.Contains(r.Pattern, realtimeGeminiRoutePath)
 	}
-	return r.URL.Path == geminiRouteBase || strings.HasPrefix(r.URL.Path, geminiRouteBase+"/")
+	return r.URL.Path == geminiRouteBase || strings.HasPrefix(r.URL.Path, geminiRouteBase+"/") ||
+		r.URL.Path == realtimeGeminiRoutePath
 }
 
 // writeIngressError 按当前路由写出错误：Gemini 路由用 Gemini 官方错误信封，/v1/messages 用

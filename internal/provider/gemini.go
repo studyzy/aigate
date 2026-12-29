@@ -113,7 +113,7 @@ func GeminiGenerateContentURL(apiBase, model string, stream bool) string {
 	if stream {
 		action = "streamGenerateContent"
 	}
-	u := p.baseURL(apiBase) + "/models/" + geminiModelName(model) + ":" + action
+	u := p.baseURL(apiBase) + "/models/" + GeminiModelName(model) + ":" + action
 	if stream {
 		u += "?alt=sse"
 	}
