@@ -49,6 +49,7 @@ const MODE_HINT_KEYS: Record<AssistantMode, MessageKey> = {
 };
 
 type LiveState = LiveRunView & { sessionId: string; runId: string };
+type OptimisticUserMessage = { content: string; baselineUserMessages: number | null };
 
 function previewFor(detail: AssistantSessionDetail | undefined): string | undefined {
   if (!detail) return undefined;
@@ -184,8 +185,18 @@ function mergeResolvedEvent(
   };
 }
 
-/** AssistantPage 是管理助手主页面：会话、对话、SSE、审批、一次性明文、下载与设置。 */
-export function AssistantPage() {
+/**
+ * AssistantPage 是管理助手主工作区：会话、对话、SSE、审批、一次性明文、下载与设置。
+ * embedded 用于右下角悬浮入口内嵌（窗口边框与标题栏由 AssistantWidget 提供）；
+ * compact 表示窄窗口布局，隐藏会话侧栏并始终显示会话入口。
+ */
+export function AssistantPage({
+  embedded = false,
+  compact = false,
+}: {
+  embedded?: boolean;
+  compact?: boolean;
+} = {}) {
   const { t, lang } = useI18n();
   const queryClient = useQueryClient();
   const tRef = useRef(t);
@@ -215,7 +226,7 @@ export function AssistantPage() {
   });
 
   const [draftBySession, setDraftBySession] = useState<Record<string, string>>({});
-  const [optimisticBySession, setOptimisticBySession] = useState<Record<string, string>>({});
+  const [optimisticBySession, setOptimisticBySession] = useState<Record<string, OptimisticUserMessage>>({});
   const [submittedRun, setSubmittedRun] = useState<{ sessionId: string; runId: string } | null>(null);
   const [live, setLive] = useState<LiveState | null>(null);
   const [cardsById, setCardsById] = useState<Record<string, { sessionId: string; card: ApprovalCardData }>>({});
@@ -302,6 +313,26 @@ export function AssistantPage() {
       setLive(null);
     }
   }, [selectedId, currentRunId, detail]);
+
+  // 后端会在运行开始时把用户消息写入会话历史；一旦重取的历史里出现了新的用户消息，
+  // 就移除乐观消息，避免与已持久化的同一条消息同时显示。
+  useEffect(() => {
+    if (!selectedId || !detail) return;
+    const persistedUserMessages = detail.messages.filter((message) => message.role === "user").length;
+    setOptimisticBySession((prev) => {
+      const optimistic = prev[selectedId];
+      if (
+        !optimistic ||
+        optimistic.baselineUserMessages === null ||
+        persistedUserMessages <= optimistic.baselineUserMessages
+      ) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[selectedId];
+      return next;
+    });
+  }, [selectedId, detail]);
 
   useEffect(() => {
     if (!selectedId || !currentRunId) return;
@@ -547,6 +578,7 @@ export function AssistantPage() {
   }, [pendingCount]);
 
   useEffect(() => {
+    if (embedded) return;
     const appName = t("app.name");
     const label = t("nav.assistant");
     document.title = pendingCount > 0 ? `(${pendingCount}) ${label} · ${appName}` : `${label} · ${appName}`;
@@ -554,7 +586,7 @@ export function AssistantPage() {
       document.title = appName;
     };
     // t 随 lang 变化，用 lang 触发标题刷新。
-  }, [pendingCount, lang]);
+  }, [embedded, pendingCount, lang]);
 
   const previewBySession = useMemo(() => {
     if (!selectedId) return {};
@@ -637,13 +669,19 @@ export function AssistantPage() {
     if (sendingRef.current) return;
     const content = contentOverride ?? draftBySession[selectedId] ?? "";
     if (!content.trim()) return;
+    const baselineUserMessages = detail
+      ? detail.messages.filter((message) => message.role === "user").length
+      : null;
     sendingRef.current = true;
     setSending(true);
     setPageError("");
     try {
       const started = await startAssistantMessage(selectedId, content);
       setDraftBySession((prev) => ({ ...prev, [selectedId]: "" }));
-      setOptimisticBySession((prev) => ({ ...prev, [selectedId]: content }));
+      setOptimisticBySession((prev) => ({
+        ...prev,
+        [selectedId]: { content, baselineUserMessages },
+      }));
       setLastMessageBySession((prev) => ({ ...prev, [selectedId]: content }));
       setSubmittedRun({ sessionId: selectedId, runId: started.run_id });
       setStoppedBySession((prev) => ({ ...prev, [selectedId]: false }));
@@ -821,12 +859,26 @@ export function AssistantPage() {
   };
 
   return (
-    <section className="flex h-[calc(100vh-7rem)] min-h-[560px] flex-col gap-3">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{t("nav.assistant")}</h1>
-          <p className="mt-1 max-w-2xl text-sm text-slate-500">{t("assistant.description")}</p>
-        </div>
+    <section
+      className={
+        embedded
+          ? "flex h-full min-h-0 flex-col gap-2"
+          : "flex h-[calc(100vh-7rem)] min-h-[560px] flex-col gap-3"
+      }
+    >
+      <header
+        className={
+          embedded
+            ? "flex flex-wrap items-center justify-end gap-2"
+            : "flex flex-wrap items-start justify-between gap-3"
+        }
+      >
+        {!embedded ? (
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{t("nav.assistant")}</h1>
+            <p className="mt-1 max-w-2xl text-sm text-slate-500">{t("assistant.description")}</p>
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs">
             <span className="text-slate-500">{t("assistant.top.model")}:</span>
@@ -867,9 +919,14 @@ export function AssistantPage() {
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
+        {compact ? (
+          <Button className="min-h-11" onClick={() => void createSession()} disabled={creating}>
+            {t("assistant.newSession")}
+          </Button>
+        ) : null}
         <Button
           variant="secondary"
-          className="min-h-11 md:hidden"
+          className={compact ? "min-h-11" : "min-h-11 md:hidden"}
           onClick={() => setMobileSessionsOpen(true)}
         >
           {t("assistant.sessionsOpen")}
@@ -945,11 +1002,19 @@ export function AssistantPage() {
       ) : null}
 
       <div className="flex min-h-0 flex-1 gap-4">
-        <aside className="hidden w-[260px] shrink-0 flex-col rounded-2xl border border-line bg-surface md:flex">
-          <SessionList {...sessionListProps} />
-        </aside>
+        {compact ? null : (
+          <aside className="hidden w-[260px] shrink-0 flex-col rounded-2xl border border-line bg-surface md:flex">
+            <SessionList {...sessionListProps} />
+          </aside>
+        )}
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border border-line bg-surface">
+        <div
+          className={
+            compact
+              ? "flex min-h-0 min-w-0 flex-1 flex-col bg-surface"
+              : "flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border border-line bg-surface"
+          }
+        >
           {configQuery.isError ? (
             <div className="shrink-0 border-b border-line p-3 text-xs text-red-700">
               <p role="alert">{t("assistant.settings.loadFailed")}</p>
@@ -1064,7 +1129,8 @@ export function AssistantPage() {
           ) : (
             <MessageList
               history={detail?.messages ?? []}
-              optimisticUser={selectedId ? optimisticBySession[selectedId] ?? null : null}
+              threadKey={selectedId}
+              optimisticUser={selectedId ? optimisticBySession[selectedId]?.content ?? null : null}
               live={displayLive}
               runError={currentError}
               stopped={Boolean(selectedId && stoppedBySession[selectedId])}
@@ -1164,6 +1230,10 @@ export function AssistantPage() {
       <Drawer open={mobileSessionsOpen} title={t("assistant.sessionsOpen")} onClose={() => setMobileSessionsOpen(false)}>
         <SessionList
           {...sessionListProps}
+          onCreate={async () => {
+            const id = await createSession();
+            if (id) setMobileSessionsOpen(false);
+          }}
           onSelect={(id) => {
             setSelectedId(id);
             setMobileSessionsOpen(false);

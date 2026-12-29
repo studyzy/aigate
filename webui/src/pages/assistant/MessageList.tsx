@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -105,6 +105,7 @@ export function AssistantMarkdown({ text }: { text: string }) {
 
 export interface MessageListProps {
   history: HistoryMessage[];
+  threadKey?: string | null;
   optimisticUser?: string | null;
   live?: LiveRunView | null;
   runError?: RunErrorInfo | null;
@@ -124,6 +125,7 @@ export interface MessageListProps {
 /** MessageList 渲染消息日志、工具调用、审批卡、下载卡、一次性明文与错误。 */
 export function MessageList({
   history,
+  threadKey,
   optimisticUser,
   live,
   runError,
@@ -143,6 +145,9 @@ export function MessageList({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copyErrorKey, setCopyErrorKey] = useState<string | null>(null);
   const secretValueRefs = useRef<Record<string, HTMLPreElement | null>>({});
+  const logRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const previousOptimisticRef = useRef<string | null | undefined>(undefined);
   const error = live?.error ?? runError ?? null;
   const errorText = error
     ? error.text ?? (error.code ? t(classifyRunError(error.code).key) : t("assistant.error.code.generic"))
@@ -157,6 +162,24 @@ export function MessageList({
     Boolean(live?.text) ||
     Boolean(live?.toolCalls?.length) ||
     approvals.length > 0;
+
+  useLayoutEffect(() => {
+    stickToBottomRef.current = true;
+  }, [threadKey]);
+
+  useLayoutEffect(() => {
+    if (optimisticUser && optimisticUser !== previousOptimisticRef.current) {
+      stickToBottomRef.current = true;
+    }
+    previousOptimisticRef.current = optimisticUser;
+  }, [optimisticUser]);
+
+  // 新消息、工具调用或流式文本变化时跟随底部；用户主动上翻后暂停，回到底部附近再恢复。
+  useLayoutEffect(() => {
+    const el = logRef.current;
+    if (!el || !stickToBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [threadKey, history, optimisticUser, live, approvals, files, secretCard, error, isStopped, streaming]);
 
   function secretFieldKey(field: string): string {
     return `${secretCard?.sessionId ?? ""}:${secretCard?.runId ?? ""}:${field}`;
@@ -177,10 +200,15 @@ export function MessageList({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div
+        ref={logRef}
         role="log"
         aria-live="polite"
         aria-busy={streaming}
         className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 py-1"
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 32;
+        }}
       >
         {!hasContent && !live?.streaming ? (
           <div className="py-10 text-center text-sm text-slate-500">

@@ -14,14 +14,24 @@ function compactSuffix(): string {
   return Date.now().toString(36);
 }
 
+function assistantDialog(page: Page) {
+  return page.getByRole("dialog", { name: "Admin Assistant", exact: true });
+}
+
+async function openAssistantEntry(page: Page) {
+  await page.getByRole("button", { name: "Open Admin Assistant", exact: true }).click();
+  await expect(assistantDialog(page)).toBeVisible();
+}
+
 async function openAssistant(page: Page) {
   await login(page);
-  await page.getByRole("link", { name: "Admin Assistant", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Admin Assistant", exact: true })).toBeVisible();
+  await openAssistantEntry(page);
 }
 
 async function sendAssistantMessage(page: Page, content: string) {
-  await page.getByRole("button", { name: "New conversation", exact: true }).click();
+  await assistantDialog(page)
+    .getByRole("button", { name: "New conversation", exact: true })
+    .click();
   const composer = page.getByPlaceholder("Never paste keys or passwords");
   await expect(composer).toBeEnabled();
   await composer.fill(content);
@@ -32,6 +42,43 @@ function approvalCard(page: Page, approvalId?: string) {
   if (approvalId) return page.getByTestId("approval-card-" + approvalId);
   return page.locator('[data-testid^="approval-card-"]').first();
 }
+
+test("keeps the floating assistant across navigation and supports full screen and minimize", async ({
+  page,
+}) => {
+  await login(page);
+  await openAssistantEntry(page);
+  const panel = assistantDialog(page);
+
+  await page.locator("aside").getByRole("link", { name: "Usage", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Usage", exact: true })).toBeVisible();
+  await expect(panel).toBeVisible();
+
+  const compact = await panel.boundingBox();
+  expect(compact).not.toBeNull();
+  await panel.getByRole("button", { name: "Full screen", exact: true }).click();
+  await expect(panel).toHaveAttribute("aria-modal", "true");
+  await expect(panel.getByRole("button", { name: "Exit full screen", exact: true })).toBeVisible();
+  const fullscreen = await panel.boundingBox();
+  expect(fullscreen).not.toBeNull();
+  expect(fullscreen!.width).toBeGreaterThan(compact!.width);
+  expect(fullscreen!.height).toBeGreaterThan(compact!.height);
+
+  await panel.getByRole("button", { name: "Exit full screen", exact: true }).click();
+  await expect(panel).not.toHaveAttribute("aria-modal", "true");
+  await panel.getByRole("button", { name: "Minimize", exact: true }).click();
+  await expect(panel).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Open Admin Assistant", exact: true }),
+  ).toBeVisible();
+  const launcher = page
+    .getByRole("button", { name: "Open Admin Assistant", exact: true });
+  const launcherBox = await launcher.boundingBox();
+  const viewport = page.viewportSize();
+  expect(launcherBox).not.toBeNull();
+  expect(viewport).not.toBeNull();
+  expect(viewport!.height - (launcherBox!.y + launcherBox!.height)).toBeGreaterThanOrEqual(24);
+});
 
 async function findUser(request: APIRequestContext, username: string) {
   const res = await request.get("/admin/users", { headers: HEADERS });
@@ -106,6 +153,17 @@ test("enables the assistant, approves a write through the card and audits it", a
 
   const card = approvalCard(page);
   await expect(card).toBeVisible();
+  const chatLog = assistantDialog(page).getByRole("log");
+  await expect(
+    chatLog.getByText("create assistant user " + username, { exact: true }),
+  ).toHaveCount(1);
+  await expect
+    .poll(() =>
+      chatLog.evaluate(
+        (el) => el.scrollHeight - el.scrollTop - el.clientHeight,
+      ),
+    )
+    .toBeLessThanOrEqual(32);
   await expect(card).toContainText("POST /admin/users");
   await expect(card).toContainText("Changes");
   await expect(card).toContainText("Impact");
@@ -234,14 +292,13 @@ test("keeps a pending approval across a page reload and completes it", async ({ 
 
   // 刷新即断开 SSE 并重新加载会话：审批仍需来自会话详情，且重新订阅后能收完后续事件。
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Admin Assistant", exact: true })).toBeVisible();
-  const sessionItem = page
-    .locator("aside")
-    .getByRole("button")
-    .filter({ hasText: username })
-    .first();
+  await openAssistantEntry(page);
+  await assistantDialog(page).getByRole("button", { name: "Conversations", exact: true }).click();
+  const conversations = page.getByRole("dialog", { name: "Conversations", exact: true });
+  const sessionItem = conversations.getByRole("button").filter({ hasText: username }).first();
   await expect(sessionItem).toBeVisible();
   await sessionItem.click();
+  await expect(conversations).toBeHidden();
   await expect(approvalCard(page, approvalId)).toBeVisible();
 
   const reloadedCard = approvalCard(page, approvalId);
