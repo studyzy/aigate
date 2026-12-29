@@ -1105,8 +1105,6 @@ export const en = {
   "agentIdentify.iconNameRequired": "Enter an agent name to configure an icon",
   "agentIdentify.sharedIconHint": "Same agent name shares one icon",
   "agentIdentify.addRule": "Add Rule",
-  "agentIdentify.addOpenClawPreset": "+ OpenClaw Preset",
-  "agentIdentify.addHermesPreset": "+ Hermes Preset",
   "agentIdentify.moveUp": "Move Up",
   "agentIdentify.moveDown": "Move Down",
   "agentIdentify.emptyRules": "No rules",
