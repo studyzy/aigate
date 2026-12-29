@@ -356,9 +356,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// 实时语音入口：两条 OpenAI 实时路由共用同一 handler，别名与规范路径使用同一端点标识；
 	// Gemini 原生路径超过用量行 Endpoint 列宽，注册时统一挂短标识。
 	mux.HandleFunc("GET /v1/realtime", h.withGroupTreeCache(h.withRequestAgent(
-		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtimePlaceholder))))
+		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtime))))
 	mux.HandleFunc("GET /realtime", h.withGroupTreeCache(h.withRequestAgent(
-		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtimePlaceholder))))
+		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtime))))
 	mux.HandleFunc("GET "+realtimeGeminiRoutePath, h.withGroupTreeCache(h.withRequestAgent(
 		withRealtimeEndpoint(realtimeGeminiEndpoint, h.handleGeminiLivePlaceholder))))
 }
