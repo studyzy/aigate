@@ -129,6 +129,8 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
   const models = modelsQuery.data?.service_models ?? [];
   const chatModels = models.filter((model) => model.mode === "chat" && model.enabled);
   const reviewerModels = chatModels.filter((model) => model.reviewer_compatible === true);
+  const decisionModels = models.filter((model) => model.mode === "decisions" && model.enabled);
+  const reviewerCandidates = [...reviewerModels, ...decisionModels];
   const selectedAssistantModel = models.find((model) => model.id === form?.service_model_id);
   const assistantReviewerIncompatible = Boolean(
     selectedAssistantModel && selectedAssistantModel.reviewer_compatible !== true,
@@ -283,16 +285,25 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                   {t("assistant.settings.reviewerSame")} · {t("assistant.settings.reviewerSameWarning")}
                 </option>
                 {form.reviewer_service_model_id > 0 &&
-                !reviewerModels.some((model) => model.id === form.reviewer_service_model_id) ? (
+                !reviewerCandidates.some((model) => model.id === form.reviewer_service_model_id) ? (
                   <option value={form.reviewer_service_model_id} disabled>
                     {reviewerName} ({t("assistant.top.notReady")})
                   </option>
                 ) : null}
-                {reviewerModels.map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {modelLabel(model)}
-                  </option>
-                ))}
+                <optgroup label={t("assistant.settings.reviewerGroupLLM")}>
+                  {reviewerModels.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {modelLabel(model)}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label={t("assistant.settings.reviewerGroupDecision")}>
+                  {decisionModels.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {modelLabel(model)}
+                    </option>
+                  ))}
+                </optgroup>
               </Select>
             </Field>
             {form.reviewer_service_model_id === 0 ? (
