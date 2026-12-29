@@ -16,14 +16,23 @@ import { useOptionalAuth } from "@/lib/auth";
 // CURRENCY_OPTIONS 是常见 ISO 4217 结算币种选项。
 const CURRENCY_OPTIONS = ["CNY", "USD", "HKD", "EUR", "GBP", "JPY", "SGD", "AUD", "CAD", "KRW"];
 
-// settingsUpdatePayload 对齐 PUT /admin/settings：不回传只读的 smtp_password_set。
-type SettingsUpdatePayload = Omit<Settings, "smtp_password_set"> & { smtp_password?: string };
+// SettingsUpdatePayload 对齐 PUT /admin/settings：不回传只读的 *_set 标记。
+type SettingsUpdatePayload = Omit<Settings, "smtp_password_set" | "oidc_client_secret_set"> & {
+  smtp_password?: string;
+  oidc_client_secret?: string;
+};
 
-// settingsPayload 仅在输入了新密码时带上 smtp_password，留空表示保持原密码不变。
-function settingsPayload(form: Settings, smtpPassword: string): SettingsUpdatePayload {
+// settingsPayload 仅在输入了新密码时带上对应密钥字段，留空表示保持原密钥不变。
+function settingsPayload(
+  form: Settings,
+  smtpPassword: string,
+  oidcClientSecret: string,
+): SettingsUpdatePayload {
   const payload: SettingsUpdatePayload = { ...form };
   delete (payload as Partial<Settings>).smtp_password_set;
+  delete (payload as Partial<Settings>).oidc_client_secret_set;
   if (smtpPassword !== "") payload.smtp_password = smtpPassword;
+  if (oidcClientSecret !== "") payload.oidc_client_secret = oidcClientSecret;
   return payload;
 }
 
@@ -34,6 +43,7 @@ export function SettingsPage() {
   const query = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/admin/settings") });
   const [form, setForm] = useState<Settings | null>(null);
   const [smtpPassword, setSmtpPassword] = useState("");
+  const [oidcClientSecret, setOidcClientSecret] = useState("");
   const [testEmailTo, setTestEmailTo] = useState("");
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
@@ -49,6 +59,7 @@ export function SettingsPage() {
     onSuccess: (data) => {
       setForm(data);
       setSmtpPassword("");
+      setOidcClientSecret("");
       toast(t("common.saved"), "success");
     },
   });
@@ -75,6 +86,11 @@ export function SettingsPage() {
   if (!form) return <Spinner label={t("common.loading")} />;
 
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setForm((f) => (f ? { ...f, [key]: value } : f));
+
+  // 回调地址跟随 public_base_url；未配置公开地址时不展示以 / 开头的相对路径。
+  const oidcCallbackUrl = form.public_base_url
+    ? `${form.public_base_url.replace(/\/+$/, "")}/api/auth/oidc/callback`
+    : "";
 
   return (
     <section className="max-w-6xl">
@@ -282,6 +298,52 @@ export function SettingsPage() {
           </Button>
         </div>
       </div>
+      <div className="mt-4 space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
+        <div className="text-sm font-medium text-slate-700">{t("settings.oidcSection")}</div>
+        <Field label={t("settings.oidcEnabled")}>
+          <Switch
+            checked={form.oidc_enabled}
+            onChange={(e) => set("oidc_enabled", e.target.checked)}
+            data-testid="settings-oidc-enabled"
+          />
+        </Field>
+        <Field label={t("settings.oidcDisplayName")}>
+          <Input
+            value={form.oidc_display_name}
+            onChange={(e) => set("oidc_display_name", e.target.value)}
+            data-testid="settings-oidc-display-name"
+          />
+        </Field>
+        <Field label={t("settings.oidcIssuerUrl")}>
+          <Input
+            value={form.oidc_issuer_url}
+            onChange={(e) => set("oidc_issuer_url", e.target.value)}
+            data-testid="settings-oidc-issuer-url"
+          />
+        </Field>
+        <Field label={t("settings.oidcClientId")}>
+          <Input
+            value={form.oidc_client_id}
+            onChange={(e) => set("oidc_client_id", e.target.value)}
+            data-testid="settings-oidc-client-id"
+          />
+        </Field>
+        <Field
+          label={t("settings.oidcClientSecret")}
+          hint={form.oidc_client_secret_set ? t("settings.oidcClientSecretHint") : undefined}
+        >
+          <Input
+            type="password"
+            autoComplete="off"
+            value={oidcClientSecret}
+            onChange={(e) => setOidcClientSecret(e.target.value)}
+            data-testid="settings-oidc-client-secret"
+          />
+        </Field>
+        <Field label={t("settings.oidcCallbackUrl")} hint={t("settings.oidcCallbackHint")}>
+          <Input readOnly value={oidcCallbackUrl} data-testid="settings-oidc-callback-url" />
+        </Field>
+      </div>
       <div
         className="sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-line bg-surface p-3 shadow-lg"
         data-testid="settings-actions"
@@ -291,13 +353,14 @@ export function SettingsPage() {
           onClick={() => {
             setForm(query.data ?? form);
             setSmtpPassword("");
+            setOidcClientSecret("");
           }}
           disabled={save.isPending}
         >
           {t("common.cancel")}
         </Button>
         <Button
-          onClick={() => save.mutate(settingsPayload(form, smtpPassword))}
+          onClick={() => save.mutate(settingsPayload(form, smtpPassword, oidcClientSecret))}
           disabled={save.isPending}
         >
           {t("common.save")}
