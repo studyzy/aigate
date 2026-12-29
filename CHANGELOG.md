@@ -50,11 +50,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Admin Assistant reviewer protocol filter relaxed.** `GET /admin/service-models` now reports
+  `reviewer_compatible: true` whenever `protocols` contains `openai-completions` (previously every
+  entry had to be `openai-completions`), and reviewer validation accepts enabled `chat` models
+  whose candidate protocol set contains `openai-completions`. API docs and `openapi.yaml` updated.
+- **Admin Assistant window layout refresh.** The floating assistant window now uses a single
+  toolbar row for the model/status pill and icon-only New conversation, Conversations, Settings
+  and Instructions actions (consistent 18px icon set), shows the conversation title and running
+  state in a slim compact bar, moves the approval-mode selector into the composer footer, aligns
+  message and composer paddings, centers full-screen message content, restyles tool-call and
+  approval cards (stacked change rows, status callouts) and cleans up session drawer items (icon
+  actions, tighter rows). The settings drawer groups status, chat models, approval/activation and
+  dedicated API key cards with consistent field heights, a key property grid and icon action
+  buttons; the key editor drawer follows the same spacing.
+- **Admin Assistant chat and settings polish.** The floating chat window now uses a compact header
+  with icon-only Settings/Instructions actions, shows the current conversation title and running
+  state in compact mode, offers quick-start prompts in empty conversations and a Jump to latest
+  button when the user scrolls up; message bubbles cap their width for readability. The settings
+  drawer now presents an assistant status summary, sectioned cards, inline field validation with
+  focus on the first invalid field, a fixed footer save action, and a clearer dedicated-key card.
 - `GET /admin/settings` and `GET /admin/usage/summary` are now department-scoped reads rather than admin-only; `admin` behaviour is unchanged and `PUT /admin/settings` remains admin-only.
 - **Provider protocol select.** The provider drawer offers `systemone` again when creating a model; discovered `decisions` models still default to `openai-decisions`.
 
 ### Fixed
 
+- **Admin Assistant full-screen drawers and dark-mode bubbles.** Opening Settings or Conversations
+  from the full-screen assistant no longer renders the drawer behind the full-screen overlay, and
+  user message bubbles keep readable text contrast in dark mode.
 - **Admin Assistant floating window.** The launcher now sits higher above the bottom edge; a user
   message is shown once while the server-persisted history catches up; streaming replies and new
   tool output auto-scroll to the newest content unless the user scrolls up; and the compact window

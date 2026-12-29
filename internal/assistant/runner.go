@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -295,20 +296,10 @@ func (c *closingReviewer) Review(ctx context.Context, req *review.Request) (*rev
 	return c.inner.Review(ctx, req)
 }
 
-// reviewerProtocolsAllowed 判断审查模型协议是否在白名单内：当前只允许 OpenAI Chat Completions
-// （设计方案/Responses 待测试后纳入；Anthropic 缺 response_format 转换，必须拒绝）。
+// reviewerProtocolsAllowed 判断审查模型协议是否在白名单内：候选协议集合包含 OpenAI Chat
+// Completions 即可（允许同时支持其他协议；仅支持 Anthropic/Responses 等协议的模型必须拒绝）。
 func reviewerProtocolsAllowed(protocols []string) bool {
-	if len(protocols) == 0 {
-		return false
-	}
-	sawOpenAI := false
-	for _, p := range protocols {
-		if p != protocol.TypeOpenAICompletions {
-			return false
-		}
-		sawOpenAI = true
-	}
-	return sawOpenAI
+	return slices.Contains(protocols, protocol.TypeOpenAICompletions)
 }
 
 // NewGuardianReviewerFactory 构造按风险阈值创建 guardian reviewer 的工厂：
