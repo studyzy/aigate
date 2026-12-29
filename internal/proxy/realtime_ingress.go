@@ -106,12 +106,23 @@ func realtimeSubprotocolTokens(r *http.Request) []string {
 	return tokens
 }
 
+// realtimeKeySubprotocolToken 以大小写不敏感方式识别密钥子协议并返回其 token 部分。
+// 库的 selectSubprotocol 用 EqualFold 协商且回显客户端给的 token，因此过滤与取值都必须
+// 保持同一口径，否则大小写变体会把完整密钥写进 101 响应头。
+func realtimeKeySubprotocolToken(token string) (string, bool) {
+	prefixLen := len(realtimeKeySubprotocolPrefix)
+	if len(token) < prefixLen || !strings.EqualFold(token[:prefixLen], realtimeKeySubprotocolPrefix) {
+		return "", false
+	}
+	return strings.TrimSpace(token[prefixLen:]), true
+}
+
 // realtimeSubprotocols 返回可用于 Accept 协商的子协议：密钥子协议只用于取 token，
 // 绝不进入 AcceptOptions.Subprotocols（否则会被回显到握手响应头）。
 func realtimeSubprotocols(r *http.Request) []string {
 	var out []string
 	for _, token := range realtimeSubprotocolTokens(r) {
-		if !strings.HasPrefix(token, realtimeKeySubprotocolPrefix) {
+		if _, isKey := realtimeKeySubprotocolToken(token); !isKey {
 			out = append(out, token)
 		}
 	}
@@ -128,8 +139,8 @@ func realtimeKeyToken(r *http.Request) string {
 		return token
 	}
 	for _, token := range realtimeSubprotocolTokens(r) {
-		if strings.HasPrefix(token, realtimeKeySubprotocolPrefix) {
-			return strings.TrimSpace(strings.TrimPrefix(token, realtimeKeySubprotocolPrefix))
+		if value, isKey := realtimeKeySubprotocolToken(token); isKey {
+			return value
 		}
 	}
 	return ""

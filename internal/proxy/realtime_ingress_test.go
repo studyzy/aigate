@@ -251,6 +251,7 @@ func TestRealtimeIngress_AuthCarriers(t *testing.T) {
 		{name: "authorization bearer", headers: valid, wantStatus: http.StatusSwitchingProtocols},
 		{name: "api-key header", headers: map[string]string{"api-key": rt.token}, wantStatus: http.StatusSwitchingProtocols},
 		{name: "key subprotocol only", subprotocol: rtKeySubprotocolPrefix + rt.token, wantStatus: http.StatusSwitchingProtocols},
+		{name: "mixed-case key subprotocol", subprotocol: "OpenAI-Insecure-API-Key." + rt.token, wantStatus: http.StatusSwitchingProtocols},
 		{name: "bearer beats api-key", headers: map[string]string{"Authorization": "Bearer " + rt.token, "api-key": "sk-ag-bogus"}, wantStatus: http.StatusSwitchingProtocols},
 		{name: "api-key beats key subprotocol", headers: map[string]string{"api-key": rt.token}, subprotocol: rtKeySubprotocolPrefix + "sk-ag-bogus", wantStatus: http.StatusSwitchingProtocols},
 		{name: "invalid bearer does not fall through", headers: map[string]string{"Authorization": "Bearer sk-ag-bogus", "api-key": rt.token}, wantStatus: http.StatusUnauthorized},
@@ -315,16 +316,20 @@ func TestRealtimeIngress_KeySubprotocolNotEchoed(t *testing.T) {
 	rt := newRTEnv(t, hub.serve)
 	cases := []struct {
 		name         string
+		headers      map[string]string
 		subprotocols []string
 		want         string
 	}{
 		{name: "key only", subprotocols: []string{rtKeySubprotocolPrefix + rt.token}, want: ""},
 		{name: "key plus others", subprotocols: []string{rtKeySubprotocolPrefix + rt.token, "realtime-v1", "chat-v2"}, want: "realtime-v1"},
+		{name: "uppercase key only", subprotocols: []string{"OPENAI-INSECURE-API-KEY." + rt.token}, want: ""},
+		{name: "mixed-case key plus bearer", headers: map[string]string{"Authorization": "Bearer " + rt.token}, subprotocols: []string{"OpenAI-Insecure-API-Key." + rt.token, "realtime-v1"}, want: "realtime-v1"},
+		{name: "mixed-case key plus others", subprotocols: []string{"OpenAI-Insecure-API-Key." + rt.token, "realtime-v1", "chat-v2"}, want: "realtime-v1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			conn, resp, err := rtDial(t, rt.env, rtPath(t, rt.modelName),
-				rtDialOptions(nil, tc.subprotocols...))
+				rtDialOptions(tc.headers, tc.subprotocols...))
 			if err != nil {
 				t.Fatalf("dial: %v (response=%+v)", err, resp)
 			}
@@ -333,7 +338,8 @@ func TestRealtimeIngress_KeySubprotocolNotEchoed(t *testing.T) {
 			}
 			for _, values := range resp.Header {
 				for _, v := range values {
-					if strings.Contains(v, rt.token) || strings.Contains(v, rtKeySubprotocolPrefix) {
+					if strings.Contains(v, rt.token) ||
+						strings.Contains(strings.ToLower(v), strings.ToLower(rtKeySubprotocolPrefix)) {
 						t.Fatalf("handshake response leaks key subprotocol in header value %q", v)
 					}
 				}
