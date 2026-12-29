@@ -222,6 +222,7 @@ describe("MemoryPage", () => {
     expect(screen.getByText("agent-a")).toBeTruthy();
     expect(screen.getByText("task-a")).toBeTruthy();
     expect(await screen.findByText("router-key")).toBeTruthy();
+    expect(screen.queryByTestId("memory-setup-guide")).toBeNull();
 
     const enabledRow = await rowOf("alice");
     expect(within(enabledRow).getByText("Enabled")).toBeTruthy();
@@ -231,13 +232,31 @@ describe("MemoryPage", () => {
     expect(within(disabledRow).getByText("Disabled")).toBeTruthy();
   });
 
-  it("shows empty state when there are no bindings", async () => {
+  it("shows the setup guide when there are no bindings", async () => {
     state.bindings = [];
     renderPage();
 
     expect(await screen.findByText("No memory bindings yet")).toBeTruthy();
     expect(screen.queryAllByRole("row")).toHaveLength(0);
     expect(screen.queryByRole("table")).toBeNull();
+
+    const guide = screen.getByTestId("memory-setup-guide");
+    for (const title of [
+      "Install and start MemoryCore",
+      "Configure MemoryCore",
+      "Connect AIGate to MemoryCore",
+      "Prepare identities and an API key",
+      "Create the first binding",
+    ]) {
+      expect(within(guide).getByRole("heading", { name: title })).toBeTruthy();
+    }
+    const repo = within(guide).getByRole("link", { name: "Open the TencentDB-Agent-Memory repository" });
+    expect(repo.getAttribute("href")).toBe("https://github.com/TencentCloud/TencentDB-Agent-Memory");
+    expect(repo.getAttribute("target")).toBe("_blank");
+    expect(repo.getAttribute("rel")).toContain("noopener");
+    expect(within(guide).getByText("TDAI_GATEWAY_API_KEY")).toBeTruthy();
+    expect(within(guide).getByText(/"credential_id": 7/)).toBeTruthy();
+    expect(within(guide).getAllByText(/-memory=core/).length).toBeGreaterThan(0);
   });
 
   it("shows list error and retries on retry", async () => {
