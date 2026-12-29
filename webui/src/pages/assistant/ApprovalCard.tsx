@@ -11,6 +11,7 @@ import {
   type ApprovalResolvedEvent,
   type ApprovalView,
 } from "@/lib/assistantApi";
+import { AlertIcon, BanIcon, CheckIcon, ClockIcon, XIcon } from "./icons";
 
 const STATUS_KEYS: Record<string, MessageKey> = {
   pending: "assistant.approval.statusPending",
@@ -23,16 +24,14 @@ const STATUS_KEYS: Record<string, MessageKey> = {
   aborted: "assistant.approval.statusAborted",
 };
 
-const STATUS_ICONS: Record<string, string> = {
-  pending: "⏳",
-  approved: "✓",
-  denied: "✕",
-  expired: "⏱",
-  cancelled: "⊘",
-  executed: "✓",
-  failed: "!",
-  aborted: "⊘",
-};
+function StatusIcon({ status }: { status: string }) {
+  if (status === "executed" || status === "approved") return <CheckIcon className="h-3.5 w-3.5 shrink-0" />;
+  if (status === "failed") return <AlertIcon className="h-3.5 w-3.5 shrink-0" />;
+  if (status === "denied") return <XIcon className="h-3.5 w-3.5 shrink-0" />;
+  if (status === "pending" || status === "expired") return <ClockIcon className="h-3.5 w-3.5 shrink-0" />;
+  if (status === "cancelled" || status === "aborted") return <BanIcon className="h-3.5 w-3.5 shrink-0" />;
+  return <CheckIcon className="h-3.5 w-3.5 shrink-0" />;
+}
 
 function statusTone(status: string): "slate" | "green" | "red" | "amber" {
   if (status === "executed" || status === "approved") return "green";
@@ -198,12 +197,17 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
     >
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Badge tone={statusTone(status)}>
-              <span aria-hidden="true">{STATUS_ICONS[status] ?? "•"}</span>
+              <StatusIcon status={status} />
               {t(STATUS_KEYS[status] ?? "assistant.approval.statusPending")}
             </Badge>
-            {card.destructive ? <Badge tone="red">{t("assistant.approval.destructive")}</Badge> : null}
+            {card.destructive ? (
+              <Badge tone="red">
+                <AlertIcon className="h-3 w-3 shrink-0" />
+                {t("assistant.approval.destructive")}
+              </Badge>
+            ) : null}
             {card.risk_level || card.risk_score > 0 ? (
               <Badge tone={card.risk_level === "high" ? "red" : card.risk_level === "medium" ? "amber" : "slate"}>
                 {card.risk_level ? `${riskLevelLabel(card.risk_level)} · ` : ""}
@@ -211,33 +215,35 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
               </Badge>
             ) : null}
           </div>
-          <div className="mt-2 text-sm font-semibold text-slate-900">
+          <div className="mt-2 break-words text-sm font-semibold text-slate-900">
             {card.operation.label || `${card.operation.method} ${card.operation.path}`}
           </div>
         </div>
       </header>
 
       {isFullAuto ? (
-        <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-          <span aria-hidden="true">▲ </span>
+        <p className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+          <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
           {t("assistant.approval.fullAutoWarning")}
           {source === "full_auto" || card.decided_by === "full_auto" || decidedBy === "full_auto" ? (
             <span className="mt-1 block">{t("assistant.approval.fullAutoAutoApproved")}</span>
           ) : null}
+          </span>
         </p>
       ) : null}
 
       <div className="mt-3 space-y-3 text-sm">
-        <div>
-          <div className="text-xs font-medium text-slate-500">{t("assistant.approval.operation")}</div>
-          <div className="mt-1 font-mono text-xs text-slate-800">
+        <div className="rounded-xl border border-line bg-surface-muted/40 px-3 py-2.5">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t("assistant.approval.operation")}</div>
+          <div className="mt-1 break-all font-mono text-xs text-slate-800">
             {card.operation.method} {card.operation.path}
           </div>
         </div>
 
         {targetEntries.length > 0 || queryEntries.length > 0 ? (
           <div>
-            <div className="text-xs font-medium text-slate-500">{t("assistant.approval.target")}</div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t("assistant.approval.target")}</div>
             {targetEntries.length > 0 ? (
               <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-700">
                 <span className="text-slate-500">{t("assistant.approval.resourceIds")}:</span>
@@ -276,17 +282,17 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
 
         {card.changes.length > 0 ? (
           <div>
-            <div className="text-xs font-medium text-slate-500">{t("assistant.approval.changes")}</div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t("assistant.approval.changes")}</div>
             <ul className="mt-1 space-y-1.5">
               {card.changes.map((change, index) => (
-                <li key={index} className="rounded-lg border border-line bg-surface-muted/40 px-2.5 py-1.5 text-xs">
+                <li key={index} className="rounded-xl border border-line bg-surface-muted/40 px-3 py-2 text-xs">
                   <div className="font-medium text-slate-800">
                     {change.field}
                     {change.sensitive ? (
                       <span className="ml-2 text-slate-500">{t("assistant.approval.masked")}</span>
                     ) : null}
                   </div>
-                  <div className="mt-1 grid gap-1 break-all font-mono text-[11px] text-slate-700 sm:grid-cols-2">
+                  <div className="mt-1 grid gap-1 break-all font-mono text-[11px] text-slate-700">
                     <div>
                       <span className="mr-1 font-sans text-slate-500">{t("assistant.approval.from")}:</span>
                       <span className="whitespace-pre-wrap">{formatValue(change.from)}</span>
@@ -304,22 +310,22 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
 
         {card.impact_label ? (
           <div>
-            <div className="text-xs font-medium text-slate-500">{t("assistant.approval.impact")}</div>
-            <p className="mt-1 whitespace-pre-wrap text-xs text-slate-700">{card.impact_label}</p>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t("assistant.approval.impact")}</div>
+            <p className="mt-1 whitespace-pre-wrap rounded-xl border border-line bg-surface-muted/40 px-3 py-2 text-xs text-slate-700">{card.impact_label}</p>
           </div>
         ) : null}
 
         {card.reason ? (
           <div>
-            <div className="text-xs font-medium text-slate-500">{t("assistant.approval.reasonLabel")}</div>
-            <p className="mt-1 whitespace-pre-wrap rounded-lg bg-surface-muted/50 px-2.5 py-2 text-xs text-slate-700">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t("assistant.approval.reasonLabel")}</div>
+            <p className="mt-1 whitespace-pre-wrap rounded-xl border border-line bg-surface-muted/40 px-3 py-2 text-xs text-slate-700">
               {card.reason}
             </p>
           </div>
         ) : null}
 
         {isAutoReview ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-2 text-xs text-amber-900">
+          <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-xs text-amber-900">
             <div className="font-semibold">{t("assistant.approval.autoConclusion")}</div>
             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
               <span>
@@ -338,8 +344,8 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
         ) : null}
 
         {card.raw_arguments !== undefined ? (
-          <details className="rounded-lg border border-line bg-surface-muted/30 px-2.5 py-2 text-xs">
-            <summary className="flex min-h-11 cursor-pointer items-center font-medium text-slate-700">
+          <details className="group rounded-xl border border-line bg-surface-muted/30 px-3 py-2 text-xs [&::-webkit-details-marker]:hidden">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center font-medium text-slate-700">
               {t("assistant.approval.maskedFields", { count: card.masked_field_count ?? 0 })}
             </summary>
             <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-slate-700">
@@ -350,7 +356,7 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
 
         {allSecretFields.length > 0 && status === "pending" && !expired ? (
           <div>
-            <div className="text-xs font-medium text-slate-500">{t("assistant.approval.secretFields")}</div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t("assistant.approval.secretFields")}</div>
             <div className="mt-1 space-y-2">
               {allSecretFields.map((field) => {
                 const required = requiredSet.has(field);
@@ -376,44 +382,58 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
         ) : null}
 
         {status === "pending" && !expired ? (
-          <div className="text-xs text-slate-500" aria-live="off">
-            {t("assistant.approval.expiresIn", { seconds: remaining })}
+          <div className="flex items-center gap-1.5 text-xs text-slate-500">
+            <ClockIcon className="h-3.5 w-3.5 shrink-0" />
+            <span aria-live="off">{t("assistant.approval.expiresIn", { seconds: remaining })}</span>
           </div>
         ) : null}
         {expired ? (
-          <p className="text-xs font-medium text-amber-700">
-            {t("assistant.approval.expiredText", { seconds: timeoutSeconds })}
+          <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+            <ClockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{t("assistant.approval.expiredText", { seconds: timeoutSeconds })}</span>
           </p>
         ) : null}
         {status === "approved" && !isExecuted ? (
-          <p className="text-xs font-medium text-emerald-700">{t("assistant.approval.approvedWaiting")}</p>
+          <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+            <CheckIcon className="h-3.5 w-3.5 shrink-0" />
+            <span>{t("assistant.approval.approvedWaiting")}</span>
+          </p>
         ) : null}
         {status === "denied" ? (
-          <div className="text-xs font-medium text-red-700">
-            <p>{t("assistant.approval.deniedText")}</p>
-            {isAutoReview ? (
-              <p className="mt-1 font-normal text-amber-800">{t("assistant.approval.autoReviewRetryHint")}</p>
-            ) : null}
-            {reason ? (
-              <p className="mt-1 font-normal text-slate-600">
-                {t("assistant.approval.reasonLabel")}: {reason}
-              </p>
-            ) : null}
+          <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+            <XIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <div className="min-w-0 font-medium">
+              <p>{t("assistant.approval.deniedText")}</p>
+              {isAutoReview ? (
+                <p className="mt-1 font-normal text-amber-800">{t("assistant.approval.autoReviewRetryHint")}</p>
+              ) : null}
+              {reason ? (
+                <p className="mt-1 break-all font-normal text-slate-600">
+                  {t("assistant.approval.reasonLabel")}: {reason}
+                </p>
+              ) : null}
+            </div>
           </div>
         ) : null}
         {isExecuted ? (
-          <p className="text-xs font-medium text-emerald-700">
-            {t("assistant.approval.executed")}
-            {httpStatus ? ` (${t("assistant.approval.httpStatus")} ${httpStatus})` : ""}
+          <p className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+            <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              {t("assistant.approval.executed")}
+              {httpStatus ? ` (${t("assistant.approval.httpStatus")} ${httpStatus})` : ""}
+            </span>
           </p>
         ) : null}
         {isFailed ? (
-          <div className="text-xs font-medium text-red-700">
-            <p>
-              {t("assistant.approval.executedFailed")}
-              {httpStatus ? ` (${t("assistant.approval.httpStatus")} ${httpStatus})` : ""}
-            </p>
-            {reason ? <p className="mt-1 whitespace-pre-wrap break-all font-normal text-slate-600">{reason}</p> : null}
+          <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800">
+            <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <div className="min-w-0">
+              <p>
+                {t("assistant.approval.executedFailed")}
+                {httpStatus ? ` (${t("assistant.approval.httpStatus")} ${httpStatus})` : ""}
+              </p>
+              {reason ? <p className="mt-1 whitespace-pre-wrap break-all font-normal text-slate-600">{reason}</p> : null}
+            </div>
           </div>
         ) : null}
         {["cancelled", "aborted"].includes(status) && reason ? (

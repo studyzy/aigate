@@ -57,7 +57,7 @@ type catalogGroupTool struct {
 }
 
 // newCatalogGroupTool 构造分组工具及其声明：operation 的 enum 严格按 g.Tools 顺序排列，
-// 描述直接使用目录分组描述（已受单组 8 KiB / 整包 32 KiB 预算约束）。
+// 描述直接使用目录分组描述（已受单组 8 KiB / 整包 36 KiB 预算约束）。
 func newCatalogGroupTool(c *Catalog, group Group, e *Executor) *catalogGroupTool {
 	operationIDs := make([]any, 0, len(group.Tools))
 	opIDs := make(map[string]struct{}, len(group.Tools))

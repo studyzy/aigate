@@ -32,6 +32,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -42,11 +43,15 @@ const (
 )
 
 // turnInfo 是一次请求的轮次判定结果：Key 为 64 位小写十六进制分组键（单条请求也非空）；
-// Source 为 header / inferred / 空（单条）；TurnID 仅 header 来源有值。
+// Source 为 header / inferred / 空（单条）；TurnID 仅 header 来源有值；SessionID 为清洗后的
+// 原始会话标识（仅展示），SessionKey 为按 API Key 作用域的 64 位小写十六进制会话分组键
+// （无会话标识时两者均为空）。
 type turnInfo struct {
-	Key    string
-	Source string
-	TurnID string
+	Key        string
+	Source     string
+	TurnID     string
+	SessionKey string
+	SessionID  string
 }
 
 // turnRecorder 是每请求的轮次结果持有者，挂在 context 上供后续记账读取。
@@ -62,7 +67,19 @@ type turnHeaderKey struct{}
 // turnInfoContextKey 是 withTurnInfo 注入固定轮次结果的 context 键。
 type turnInfoContextKey struct{}
 
-// computeTurnInfo 按优先级判定一次请求的轮次：
+// computeTurnInfo 判定一次请求的轮次并附加会话字段：先由 classifyTurn 得到轮次（其字段取值
+// 不受会话解析影响），再独立解析会话标识；解析出合法会话标识时填充 SessionID 与按 API Key
+// 作用域的 SessionKey。会话字段独立于轮次分类，单条轮次的请求同样会记录会话。
+func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
+	info := classifyTurn(r, apiKeyID, kind, reqBody)
+	if sessionID := resolveSessionID(r, kind, reqBody); sessionID != "" {
+		info.SessionID = sessionID
+		info.SessionKey = sessionGroupKey(apiKeyID, sessionID)
+	}
+	return info
+}
+
+// classifyTurn 按优先级判定一次请求的轮次（不解析会话字段）：
 //  1. X-Conversation-Request-ID 去空白后非空且不超长 → header 精确分组；
 //  2. Codex 请求（chat 形态入口）：非辅助请求且有客户端 turn_id 时按 thread_id + turn_id 精确
 //     分组（不受 Responses previous_response_id / conversation 续接限制）；无 turn_id 时按
@@ -75,7 +92,7 @@ type turnInfoContextKey struct{}
 //     标识与真人提问推断（忽略环境详情与辅助请求），其余请求按最新真人提问推断
 //     → inferred 推断分组（ident = sha256(开轮消息/最新真人提问文本) + ":" + 序号）；
 //  4. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键（实时入口等非 chat kind 走此路径）。
-func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
+func classifyTurn(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
 	if id := turnHeaderID(r); id != "" {
 		return turnInfo{
 			Key:    turnGroupKey(apiKeyID, routeSessionKey(r), turnSourceHeader, id),
@@ -138,6 +155,57 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 		}
 	}
 	return turnInfo{Key: newSingleTurnKey()}
+}
+
+// resolveSessionID 解析请求的原始会话标识（用于会话分组与展示），不含任何辅助请求、有状态
+// Responses 或轮次 identity 判断：先取主路由会话头（routeSessionKey，X-Conversation-ID →
+// x-deepseek-harness-session-id），仍为空且入口为 chat 形态时按现有分支顺序复用各客户端的
+// 会话来源（Codex → OMP → DSH → Claude Code → Pi → Kilo Code），其余与所有非 chat 形态入口
+// 只认主路由会话头；最后经 sanitizeSessionID 清洗，不合法按缺失处理。
+func resolveSessionID(r *http.Request, kind IngressKind, reqBody map[string]any) string {
+	id := routeSessionKey(r)
+	if id == "" && kind == KindChat {
+		switch {
+		case isCodexRequest(r, reqBody):
+			id = codexSessionID(r, reqBody)
+		case isOMPRequest(r):
+			id = ompSessionKey(r, reqBody)
+		case isDSHRequest(r):
+			id = dshSessionKey(r, reqBody)
+		case isClaudeCodeRequest(r):
+			id = claudeSessionKey(r, reqBody)
+		case isPiRequest(r):
+			id = piSessionKey(r, reqBody)
+		case isKiloCodeRequest(r):
+			id = kiloSessionKey(r, reqBody)
+		}
+	}
+	return sanitizeSessionID(id)
+}
+
+// sanitizeSessionID 规范化会话标识并拒绝不合法值：去空白后为空、超长、非合法 UTF-8 或含任意
+// C0/DEL 控制字节时返回 ""（按缺失处理），否则返回去空白后的标识。
+func sanitizeSessionID(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" || len(id) > maxSessionIDLen || !utf8.ValidString(id) {
+		return ""
+	}
+	for i := 0; i < len(id); i++ {
+		if b := id[i]; b < 0x20 || b == 0x7f {
+			return ""
+		}
+	}
+	return id
+}
+
+// sessionGroupKey 计算会话分组键：JSON 数组 [apiKeyID, sessionID] 的 SHA-256 小写十六进制
+// （64 字符）。独立于带 turn_source/turn_id 输入的 turnGroupKey，输入仅为 API Key 与清洗后
+// 的会话标识。
+func sessionGroupKey(apiKeyID uint, sessionID string) string {
+	// 元素均为 JSON 基础类型，Marshal 不会失败。
+	payload, _ := json.Marshal([]any{apiKeyID, sessionID})
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
 }
 
 // isDSHRequest 报告请求是否来自 DSH（User-Agent 产品 token 为 deepseek-harness 或 dsh，
@@ -1101,9 +1169,10 @@ func cleanCodexID(s string) string {
 	return s
 }
 
-// codexTurnInfo 按 Codex 语义判定轮次：辅助请求按单条；有客户端 turn_id 时以 thread_id
-// （缺省回退 session_id）+ turn_id 分组；无 turn_id 时在会话标识下按最新真人提问兜底推断。
-func codexTurnInfo(apiKeyID uint, kind IngressKind, r *http.Request, reqBody map[string]any) turnInfo {
+// codexTurnMetadata 合并 Codex 请求的元数据快照：请求体 client_metadata 扁平键、HTTP
+// x-codex-turn-metadata 头与 client_metadata["x-codex-turn-metadata"] JSON 串，后写入的非空值
+// 覆盖先写入的同名值。
+func codexTurnMetadata(r *http.Request, reqBody map[string]any) codexTurnMeta {
 	var meta codexTurnMeta
 	cm, _ := reqBody["client_metadata"].(map[string]any)
 	meta.apply(cm)
@@ -1113,6 +1182,27 @@ func codexTurnInfo(apiKeyID uint, kind IngressKind, r *http.Request, reqBody map
 	if cm != nil {
 		meta.apply(codexMetaObject(cm["x-codex-turn-metadata"]))
 	}
+	return meta
+}
+
+// codexSessionID 解析 Codex 的会话标识（不含辅助请求判断）：client_metadata 的 thread_id
+// 优先，其次 session_id，最后会话亲和头（thread-id / session-id / session_id /
+// x-client-request-id）与请求体 prompt_cache_key。
+func codexSessionID(r *http.Request, reqBody map[string]any) string {
+	meta := codexTurnMetadata(r, reqBody)
+	if id := cleanCodexID(meta.threadID); id != "" {
+		return id
+	}
+	if id := cleanCodexID(meta.sessionID); id != "" {
+		return id
+	}
+	return sessionKeyFromHeaders(r, reqBody, []string{"thread-id", "session-id", "session_id", "x-client-request-id"})
+}
+
+// codexTurnInfo 按 Codex 语义判定轮次：辅助请求按单条；有客户端 turn_id 时以 thread_id
+// （缺省回退 session_id）+ turn_id 分组；无 turn_id 时在会话标识下按最新真人提问兜底推断。
+func codexTurnInfo(apiKeyID uint, kind IngressKind, r *http.Request, reqBody map[string]any) turnInfo {
+	meta := codexTurnMetadata(r, reqBody)
 	meta.turnID = cleanCodexID(meta.turnID)
 	meta.threadID = cleanCodexID(meta.threadID)
 	meta.sessionID = cleanCodexID(meta.sessionID)

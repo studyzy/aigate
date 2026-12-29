@@ -548,6 +548,44 @@ func TestRuntimeConfigDefaultsAndUpdateValidation(t *testing.T) {
 	}
 }
 
+// TestRuntimeConfigViewDecisionReviewerName 验证决策审查模型在配置视图中带出名字且保持就绪。
+func TestRuntimeConfigViewDecisionReviewerName(t *testing.T) {
+	env := newRuntimeTestEnv(t, &fakeRunnerFactory{}, nil)
+	fixture := env.fixture
+	fixture.enableConfig(t, fixture.decisionService.ID)
+	view, err := env.runtime.Service.Config(context.Background())
+	if err != nil {
+		t.Fatalf("Config: %v", err)
+	}
+	if view.ReviewerServiceModelName != fixture.decisionService.Name {
+		t.Fatalf("reviewer service model name = %q, want %q", view.ReviewerServiceModelName, fixture.decisionService.Name)
+	}
+	if !view.Ready || !view.InternalKey.Ready || view.ReadyReason != "" {
+		t.Fatalf("decision reviewer config view readiness = %+v", view)
+	}
+}
+
+// TestRuntimeConfigReviewerAllowsProtocolSetContainingOpenAI 钉住审查模型协议白名单为「包含即可」：
+// 候选协议集合同时含 openai-completions 与其他协议时仍有效。
+func TestRuntimeConfigReviewerAllowsProtocolSetContainingOpenAI(t *testing.T) {
+	env := newRuntimeTestEnv(t, nil, nil)
+	fixture := env.fixture
+	ctx := context.Background()
+	view, err := env.runtime.Service.UpdateConfig(ctx, fixture.admin.ID, assistant.ConfigInput{
+		Enabled: true, ServiceModelID: fixture.service.ID, ReviewerServiceModelID: fixture.mixedReviewer.ID,
+		RiskThreshold: 70, ApprovalTimeoutSeconds: 600,
+	})
+	if err != nil {
+		t.Fatalf("UpdateConfig with mixed reviewer: %v", err)
+	}
+	if !view.ReviewerServiceModelValid || view.ReviewerServiceModelProblem != "" {
+		t.Fatalf("mixed reviewer validity = valid:%v problem:%q", view.ReviewerServiceModelValid, view.ReviewerServiceModelProblem)
+	}
+	if !view.Ready {
+		t.Fatalf("config with mixed reviewer not ready: %q", view.ReadyReason)
+	}
+}
+
 // ------ 运行校验 ------
 
 func TestRuntimeStartRunValidationMatrix(t *testing.T) {

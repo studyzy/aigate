@@ -214,8 +214,16 @@ const ICON_SHAPES: Record<NavIconName, ReactNode> = {
   ),
 };
 
-/** NavIcon 渲染 20×20 线性图标，颜色随 currentColor 变化。 */
-export function NavIcon({ name, className = "" }: { name: NavIconName; className?: string }) {
+/** NavIcon 渲染 20×20 线性图标，颜色随 currentColor 变化；sizeClass 覆盖默认 18px 尺寸。 */
+export function NavIcon({
+  name,
+  className = "",
+  sizeClass = "h-[18px] w-[18px]",
+}: {
+  name: NavIconName;
+  className?: string;
+  sizeClass?: string;
+}) {
   return (
     <svg
       viewBox="0 0 20 20"
@@ -226,7 +234,7 @@ export function NavIcon({ name, className = "" }: { name: NavIconName; className
       strokeLinejoin="round"
       aria-hidden="true"
       data-nav-icon={name}
-      className={"h-[18px] w-[18px] shrink-0 " + className}
+      className={sizeClass + " shrink-0 " + className}
     >
       {ICON_SHAPES[name]}
     </svg>

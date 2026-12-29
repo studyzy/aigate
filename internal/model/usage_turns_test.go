@@ -15,6 +15,7 @@ package model_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func seedUsageTurns(t *testing.T, store *model.Store) usageTurnFixture {
 		TotalTokens:           15,
 		PromptCacheReadTokens: 3,
 		StatusCode:            200,
-		Latency:               100,
+		Latency:               0,
 		CostPlatformNanos:     100,
 		CreatedAt:             base,
 	})
@@ -173,13 +174,13 @@ func TestListUsageTurns_GroupsAggregatesAndPaginates(t *testing.T) {
 	if a.APIKeyID != 11 || a.UserID != 1 || a.GroupID != 21 {
 		t.Fatalf("turn A owner = %d/%d/%d, want 11/1/21", a.APIKeyID, a.UserID, a.GroupID)
 	}
-	if want := fx.base.Add(-100 * time.Millisecond); !a.StartedAt.Equal(want) {
+	if want := fx.base; !a.StartedAt.Equal(want) {
 		t.Fatalf("turn A started_at = %s, want %s", a.StartedAt, want)
 	}
-	if want := fx.base.Add(3 * time.Second); !a.EndedAt.Equal(want) {
+	if want := fx.base.Add(3*time.Second + 10*time.Millisecond); !a.EndedAt.Equal(want) {
 		t.Fatalf("turn A ended_at = %s, want %s", a.EndedAt, want)
 	}
-	wantDuration := int((fx.base.Add(3 * time.Second).Sub(fx.base.Add(-100 * time.Millisecond))).Milliseconds())
+	wantDuration := int((time.Second*3 + 10*time.Millisecond).Milliseconds())
 	if a.DurationMS != wantDuration {
 		t.Fatalf("turn A duration_ms = %d, want %d", a.DurationMS, wantDuration)
 	}
@@ -211,6 +212,40 @@ func TestListUsageTurns_GroupsAggregatesAndPaginates(t *testing.T) {
 	}
 	if len(page2) != 1 || page2[0].Key != "ka" {
 		t.Fatalf("page 2 turns = %+v, want only ka", page2)
+	}
+}
+
+// 轮次结束时间包含最后一次调用的耗时：ended_at=max(created_at+latency)。
+func TestListUsageTurns_EndIncludesCallLatency(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	base := time.Now().UTC().Truncate(time.Second)
+	if err := store.InsertUsageLog(ctx, &model.LLMUsageLog{
+		TurnKey:         "lat",
+		ProviderModelID: 31,
+		StatusCode:      200,
+		Latency:         250,
+		CreatedAt:       base,
+	}); err != nil {
+		t.Fatalf("InsertUsageLog: %v", err)
+	}
+
+	turns, total, err := store.ListUsageTurns(ctx, model.UsageFilter{}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageTurns: %v", err)
+	}
+	if total != 1 || len(turns) != 1 {
+		t.Fatalf("total/len = %d/%d, want 1/1", total, len(turns))
+	}
+	turn := turns[0]
+	if want := base; !turn.StartedAt.Equal(want) {
+		t.Fatalf("started_at = %s, want %s", turn.StartedAt, want)
+	}
+	if want := base.Add(250 * time.Millisecond); !turn.EndedAt.Equal(want) {
+		t.Fatalf("ended_at = %s, want %s", turn.EndedAt, want)
+	}
+	if turn.DurationMS != 250 {
+		t.Fatalf("duration_ms = %d, want 250", turn.DurationMS)
 	}
 }
 
@@ -571,5 +606,107 @@ func TestListUsageTurns_LegacyRowOwnershipFilter(t *testing.T) {
 		if total != 1 || len(turns) != 1 || turns[0].Key != tc.wantKey {
 			t.Fatalf("filter %+v total/keys = %d/%v, want 1/%s", tc.filter, total, turns, tc.wantKey)
 		}
+	}
+}
+
+// TestListUsageTurns_SessionKeyFilter 断言 session_key 是调用级筛选：只返回匹配会话的轮，
+// total 与轮内汇总只含匹配调用；与模型筛选叠加时汇总重算；不匹配的会话返回空结果。
+func TestListUsageTurns_SessionKeyFilter(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	base := time.Now().UTC().Truncate(time.Second)
+	insert := func(entry *model.LLMUsageLog) *model.LLMUsageLog {
+		t.Helper()
+		if err := store.InsertUsageLog(ctx, entry); err != nil {
+			t.Fatalf("InsertUsageLog: %v", err)
+		}
+		return entry
+	}
+	sessionA := strings.Repeat("a", 64)
+	sessionB := strings.Repeat("b", 64)
+
+	// 会话 A 有轮 A（两条模型 31 + 一条模型 99）与轮 B（模型 99）；会话 B 有轮 C（模型 31）。
+	c1 := insert(&model.LLMUsageLog{
+		TurnKey: "turn-a", SessionKey: sessionA, ProviderModelID: 31,
+		PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15,
+		StatusCode: 200, CostPlatformNanos: 100, CreatedAt: base,
+	})
+	c2 := insert(&model.LLMUsageLog{
+		TurnKey: "turn-a", SessionKey: sessionA, ProviderModelID: 31,
+		PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30,
+		StatusCode: 200, CostPlatformNanos: 200, CreatedAt: base.Add(time.Second),
+	})
+	insert(&model.LLMUsageLog{
+		TurnKey: "turn-a", SessionKey: sessionA, ProviderModelID: 99,
+		PromptTokens: 1, TotalTokens: 1,
+		StatusCode: 500, CostPlatformNanos: 7, CreatedAt: base.Add(2 * time.Second),
+	})
+	insert(&model.LLMUsageLog{
+		TurnKey: "turn-b", SessionKey: sessionA, ProviderModelID: 99,
+		PromptTokens: 5, TotalTokens: 5,
+		StatusCode: 200, CostPlatformNanos: 50, CreatedAt: base.Add(5 * time.Second),
+	})
+	insert(&model.LLMUsageLog{
+		TurnKey: "turn-c", SessionKey: sessionB, ProviderModelID: 31,
+		PromptTokens: 3, TotalTokens: 3,
+		StatusCode: 200, CostPlatformNanos: 30, CreatedAt: base.Add(10 * time.Second),
+	})
+
+	turns, total, err := store.ListUsageTurns(ctx, model.UsageFilter{SessionKey: sessionA}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageTurns session filter: %v", err)
+	}
+	if total != 2 || len(turns) != 2 {
+		t.Fatalf("session filter total/len = %d/%d, want 2/2", total, len(turns))
+	}
+	var turnA, turnB *model.UsageTurnRow
+	for i := range turns {
+		switch turns[i].Key {
+		case "turn-a":
+			turnA = &turns[i]
+		case "turn-b":
+			turnB = &turns[i]
+		default:
+			t.Fatalf("session filter returned unexpected turn %q", turns[i].Key)
+		}
+	}
+	if turnA == nil || turnB == nil {
+		t.Fatalf("session filter turns = %+v, want turn-a and turn-b", turns)
+	}
+	if turnA.CallCount != 3 || len(turnA.Calls) != 3 || turnA.TotalTokens != 46 || turnA.CostPlatformNanos != 307 {
+		t.Fatalf("turn-a = call_count %d calls %d tokens %d cost %d, want 3/3/46/307",
+			turnA.CallCount, len(turnA.Calls), turnA.TotalTokens, turnA.CostPlatformNanos)
+	}
+	if turnB.CallCount != 1 || len(turnB.Calls) != 1 || turnB.TotalTokens != 5 || turnB.CostPlatformNanos != 50 {
+		t.Fatalf("turn-b = call_count %d calls %d tokens %d cost %d, want 1/1/5/50",
+			turnB.CallCount, len(turnB.Calls), turnB.TotalTokens, turnB.CostPlatformNanos)
+	}
+
+	// 叠加模型筛选：轮 B 无匹配调用被移除，轮 A 只汇总模型 31 的两条调用。
+	turns, total, err = store.ListUsageTurns(ctx, model.UsageFilter{SessionKey: sessionA, ProviderModelID: 31}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageTurns session+model filter: %v", err)
+	}
+	if total != 1 || len(turns) != 1 || turns[0].Key != "turn-a" {
+		t.Fatalf("session+model total/turns = %d/%+v, want 1/turn-a", total, turns)
+	}
+	if got := turns[0]; got.CallCount != 2 || len(got.Calls) != 2 || got.TotalTokens != 45 || got.CostPlatformNanos != 300 {
+		t.Fatalf("session+model turn-a = call_count %d calls %d tokens %d cost %d, want 2/2/45/300",
+			got.CallCount, len(got.Calls), got.TotalTokens, got.CostPlatformNanos)
+	}
+	if turns[0].Calls[0].ID != c1.ID || turns[0].Calls[1].ID != c2.ID {
+		t.Fatalf("session+model calls = %+v, want ids %d,%d", turns[0].Calls, c1.ID, c2.ID)
+	}
+
+	// 不匹配的会话返回空且非 nil。
+	turns, total, err = store.ListUsageTurns(ctx, model.UsageFilter{SessionKey: strings.Repeat("f", 64)}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageTurns unmatched session: %v", err)
+	}
+	if total != 0 {
+		t.Fatalf("unmatched session total = %d, want 0", total)
+	}
+	if turns == nil || len(turns) != 0 {
+		t.Fatalf("unmatched session turns = %+v, want empty non-nil slice", turns)
 	}
 }

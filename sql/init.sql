@@ -177,6 +177,10 @@ CREATE TABLE IF NOT EXISTS `llm_usage_logs` (
     `turn_id`                   VARCHAR(191)    NOT NULL DEFAULT '',
     -- request_id: request log row ID (X-AIGate-Request-Id); only set when requestlog captures.
     `request_id`                VARCHAR(64)     NOT NULL DEFAULT '',
+    -- session_key: API-key-scoped session grouping key (64-hex); '' when no session.
+    `session_key`               VARCHAR(64)     NOT NULL DEFAULT '',
+    -- session_id: sanitized raw session id (e.g. X-Conversation-ID) for display; '' when no session.
+    `session_id`                VARCHAR(128)    NOT NULL DEFAULT '',
     `prompt_tokens`             BIGINT          NOT NULL DEFAULT 0,
     `completion_tokens`         BIGINT          NOT NULL DEFAULT 0,
     `total_tokens`              BIGINT          NOT NULL DEFAULT 0,
@@ -209,6 +213,7 @@ CREATE TABLE IF NOT EXISTS `llm_usage_logs` (
     KEY `idx_llm_usage_logs_price_id` (`price_id`),
     KEY `idx_llm_usage_logs_turn_key` (`turn_key`),
     KEY `idx_llm_usage_logs_request_id` (`request_id`),
+    KEY `idx_llm_usage_logs_session_key` (`session_key`),
     KEY `idx_llm_usage_logs_created_at` (`created_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 

@@ -42,8 +42,8 @@ import (
 	"aigate/internal/version"
 )
 
-// assistantTestFixture 是运行时/runner 测试共享的 SQLite 夹具：一个 OpenAI 协议助手模型、
-// 一个 OpenAI 协议审查模型、一个 Anthropic 协议模型、两个同组管理员。
+// assistantTestFixture 是运行时/runner 测试共享的 SQLite 夹具：对话/决策/混合协议服务模型、
+// Anthropic 与嵌入模型、两个同组管理员。
 type assistantTestFixture struct {
 	store            *model.Store
 	group            *model.Group
@@ -53,6 +53,10 @@ type assistantTestFixture struct {
 	reviewer         *model.AIModel
 	anthropicService *model.AIModel
 	embeddingService *model.AIModel
+	decisionService  *model.AIModel
+	systemOneService *model.AIModel
+	mixedService     *model.AIModel
+	mixedReviewer    *model.AIModel
 }
 
 // newAssistantTestFixture 构造隔离的 SQLite Store 与上述模型/管理员。
@@ -86,19 +90,27 @@ func newAssistantTestFixture(t *testing.T) *assistantTestFixture {
 		}
 		return up
 	}
-	createService := func(name string, up *model.AIModel) *model.AIModel {
+	createService := func(name string, ups ...*model.AIModel) *model.AIModel {
 		svc := &model.AIModel{Name: name, Enabled: true, RoutingStrategy: "decision", RoutingStrategyArgs: "{}"}
 		if err := store.CreateServiceModel(ctx, svc); err != nil {
 			t.Fatalf("create service model %s: %v", name, err)
 		}
-		if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{RouterID: svc.ID, UpstreamID: up.ID, Enabled: true}); err != nil {
-			t.Fatalf("create target for %s: %v", name, err)
+		for _, up := range ups {
+			if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{RouterID: svc.ID, UpstreamID: up.ID, Enabled: true}); err != nil {
+				t.Fatalf("create target for %s: %v", name, err)
+			}
 		}
 		return svc
 	}
 	openAIUp := createUpstream("openai-upstream", protocol.TypeOpenAICompletions)
 	anthropicUp := createUpstream("anthropic-upstream", protocol.TypeAnthropicMessages)
 	embeddingUp := createUpstream("embedding-upstream", protocol.TypeOpenAIEmbeddings)
+	decisionsUp := createUpstream("openai-decisions-upstream", protocol.TypeOpenAIDecisions)
+	systemOneUp := createUpstream("systemone-upstream", protocol.TypeSystemOne)
+	mixedReviewer := createService("assistant-reviewer-mixed", openAIUp)
+	if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{RouterID: mixedReviewer.ID, UpstreamID: anthropicUp.ID, Enabled: true}); err != nil {
+		t.Fatalf("create mixed reviewer target: %v", err)
+	}
 	return &assistantTestFixture{
 		store:            store,
 		group:            group,
@@ -108,6 +120,10 @@ func newAssistantTestFixture(t *testing.T) *assistantTestFixture {
 		reviewer:         createService("assistant-reviewer", openAIUp),
 		anthropicService: createService("assistant-anthropic", anthropicUp),
 		embeddingService: createService("assistant-embedding", embeddingUp),
+		decisionService:  createService("assistant-decisions", decisionsUp),
+		systemOneService: createService("assistant-systemone", systemOneUp),
+		mixedService:     createService("assistant-mixed", openAIUp, decisionsUp),
+		mixedReviewer:    mixedReviewer,
 	}
 }
 
@@ -632,5 +648,482 @@ func TestRunnerFactoryEnforcesPerRunLLMRoundLimit(t *testing.T) {
 	}
 	if events == 0 {
 		t.Fatal("expected framework events before the per-run cap stopped the run")
+	}
+}
+
+// ------ 决策审查工厂黑盒夹具 ------
+
+const (
+	decisionFactorySentinel = "UPSTREAM_RAW_SENTINEL"
+	decisionFactoryChatBody = `{"id":"review-1","object":"chat.completion","created":1,"model":"assistant-model","choices":[{"index":0,"message":{"role":"assistant","content":"{\"risk_score\":10,\"risk_level\":\"low\",\"reason\":\"safe\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
+)
+
+// decisionFactoryHarness 经进程内 Handler 黑盒驱动审查工厂：捕获模型请求、返回可配置响应。
+type decisionFactoryHarness struct {
+	fixture  *assistantTestFixture
+	factory  assistant.GuardianReviewerFactory
+	recorder *recordingSessionService
+	cfg      *model.AssistantConfig
+	plainKey string
+
+	mu       sync.Mutex
+	requests []runnerModelRequestBody
+	status   int
+	body     string
+	counter  atomic.Int64
+}
+
+func newDecisionFactoryHarness(t *testing.T) *decisionFactoryHarness {
+	t.Helper()
+	h := &decisionFactoryHarness{
+		fixture:  newAssistantTestFixture(t),
+		recorder: &recordingSessionService{Service: sessionnoop.NewService()},
+		status:   http.StatusOK,
+		body:     `{"answers":[{"type":"predicate","probability":0.2}]}`,
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		h.mu.Lock()
+		h.requests = append(h.requests, runnerModelRequestBody{
+			raw: raw, body: body, auth: r.Header.Get("Authorization"),
+			userAgent: r.Header.Get("User-Agent"), path: r.URL.Path,
+		})
+		status, resp := h.status, h.body
+		h.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+		}
+		_, _ = io.WriteString(w, resp)
+	})
+	h.factory = assistant.NewGuardianReviewerFactory(assistant.ReviewerFactoryDeps{
+		Store:          h.fixture.store,
+		ModelHandler:   handler,
+		SessionService: h.recorder,
+		NewID:          func() string { return fmt.Sprintf("id%d", h.counter.Add(1)) },
+	})
+	return h
+}
+
+func (h *decisionFactoryHarness) enableConfig(t *testing.T, reviewerID uint) {
+	t.Helper()
+	h.cfg = h.fixture.enableConfig(t, reviewerID)
+	plain, err := crypto.Open(h.cfg.InternalKeyEnc)
+	if err != nil {
+		t.Fatalf("open internal key: %v", err)
+	}
+	h.plainKey = plain
+}
+
+func (h *decisionFactoryHarness) setResponse(status int, body string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.status, h.body = status, body
+}
+
+func (h *decisionFactoryHarness) captured() []runnerModelRequestBody {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]runnerModelRequestBody(nil), h.requests...)
+}
+
+func (h *decisionFactoryHarness) sessionKeys() []session.Key {
+	h.recorder.mu.Lock()
+	defer h.recorder.mu.Unlock()
+	return append([]session.Key(nil), h.recorder.keys...)
+}
+
+func (h *decisionFactoryHarness) review(t *testing.T, threshold int) (*review.Decision, error) {
+	t.Helper()
+	reviewer, err := h.factory(threshold)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return reviewer.Review(ctx, decisionFactoryReviewRequest())
+}
+
+func decisionFactoryReviewRequest() *review.Request {
+	return &review.Request{
+		Action: review.Action{ToolName: "get_item", ToolDescription: "读取条目", Arguments: json.RawMessage(`{"operation":"get_item"}`)},
+		Transcript: []review.TranscriptEntry{
+			{Role: trpcmodel.RoleUser, Content: "please read the item"},
+		},
+	}
+}
+
+// decisionFactoryBodyFields 解出请求体顶层字段并断言键集合。
+func decisionFactoryBodyFields(t *testing.T, req runnerModelRequestBody, want ...string) map[string]json.RawMessage {
+	t.Helper()
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(req.raw, &top); err != nil {
+		t.Fatalf("request body is not valid JSON: %v", err)
+	}
+	if len(top) != len(want) {
+		t.Fatalf("top level fields = %v, want exactly %v", top, want)
+	}
+	for _, key := range want {
+		if _, ok := top[key]; !ok {
+			t.Fatalf("missing top level field %q: %v", key, top)
+		}
+	}
+	return top
+}
+
+func decisionFactoryString(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatalf("expected a JSON string, got %s: %v", raw, err)
+	}
+	return s
+}
+
+func decisionFactoryRequireNoChat(t *testing.T, reqs []runnerModelRequestBody) {
+	t.Helper()
+	for i, req := range reqs {
+		if req.path == "/v1/chat/completions" {
+			t.Fatalf("request[%d] silently fell back to chat path %q", i, req.path)
+		}
+	}
+}
+
+func decisionFactoryQuestion(t *testing.T, instructions string) {
+	t.Helper()
+	if !strings.Contains(instructions, "high-risk") || !strings.Contains(instructions, "untrusted") {
+		t.Fatalf("question instructions must state the risk question and untrusted evidence: %q", instructions)
+	}
+}
+
+// TestDecisionReviewerFactory_RoutesToDecisions 验证决策服务模型走 /v1/decisions 并按概率裁决。
+func TestDecisionReviewerFactory_RoutesToDecisions(t *testing.T) {
+	h := newDecisionFactoryHarness(t)
+	h.enableConfig(t, h.fixture.decisionService.ID)
+	decision, err := h.review(t, 80)
+	if err != nil {
+		t.Fatalf("factory/Review: %v", err)
+	}
+	if decision == nil || decision.RiskScore != 20 || !decision.Approved || decision.RiskLevel != "low" {
+		t.Fatalf("decision = %+v, want score 20 approved low", decision)
+	}
+	if !strings.Contains(decision.Reason, "0.2") {
+		t.Fatalf("Reason = %q, want probability 0.2", decision.Reason)
+	}
+	reqs := h.captured()
+	if len(reqs) != 1 {
+		t.Fatalf("model requests = %d, want 1", len(reqs))
+	}
+	req := reqs[0]
+	if req.path != "/v1/decisions" {
+		t.Fatalf("request path = %q, want /v1/decisions", req.path)
+	}
+	if req.auth != "Bearer "+h.plainKey {
+		t.Fatalf("Authorization = %q, want bearer internal key", req.auth)
+	}
+	if want := "AIGate-Assistant/" + version.Version; req.userAgent != want {
+		t.Fatalf("User-Agent = %q, want %q", req.userAgent, want)
+	}
+	top := decisionFactoryBodyFields(t, req, "model", "input", "questions")
+	if got := decisionFactoryString(t, top["model"]); got != h.fixture.decisionService.Name {
+		t.Fatalf("sent model = %q, want %q", got, h.fixture.decisionService.Name)
+	}
+	evidence := decisionFactoryString(t, top["input"])
+	if len(evidence) > 4096 || !strings.Contains(evidence, "get_item") ||
+		!strings.Contains(evidence, "untrusted") || !strings.Contains(evidence, "high-risk") {
+		t.Fatalf("input evidence is not the bounded flat sanitized text: %q", evidence)
+	}
+	var questions []struct {
+		Name         string `json:"name"`
+		Type         string `json:"type"`
+		Instructions string `json:"instructions"`
+	}
+	if err := json.Unmarshal(top["questions"], &questions); err != nil {
+		t.Fatalf("questions must be an array: %v", err)
+	}
+	if len(questions) != 1 || questions[0].Name != "risk" || questions[0].Type != "predicate" {
+		t.Fatalf("questions = %+v, want exactly one predicate question named risk", questions)
+	}
+	decisionFactoryQuestion(t, questions[0].Instructions)
+	decisionFactoryRequireNoChat(t, reqs)
+}
+
+// TestDecisionReviewerFactory_SystemOneEndpoint 验证 systemone 服务模型的入口与 noul 概率映射。
+func TestDecisionReviewerFactory_SystemOneEndpoint(t *testing.T) {
+	h := newDecisionFactoryHarness(t)
+	h.enableConfig(t, h.fixture.systemOneService.ID)
+	h.setResponse(http.StatusOK, `{"answers":{"risk":{"type":"noul","noul":0.9}}}`)
+	decision, err := h.review(t, 80)
+	if err != nil {
+		t.Fatalf("factory/Review: %v", err)
+	}
+	if decision == nil || decision.RiskScore != 90 || decision.Approved || decision.RiskLevel != "high" {
+		t.Fatalf("decision = %+v, want score 90 rejected high", decision)
+	}
+	reqs := h.captured()
+	if len(reqs) != 1 {
+		t.Fatalf("model requests = %d, want 1", len(reqs))
+	}
+	req := reqs[0]
+	if req.path != "/v1/systemone" {
+		t.Fatalf("request path = %q, want /v1/systemone", req.path)
+	}
+	if req.auth != "Bearer "+h.plainKey {
+		t.Fatalf("Authorization = %q, want bearer internal key", req.auth)
+	}
+	if want := "AIGate-Assistant/" + version.Version; req.userAgent != want {
+		t.Fatalf("User-Agent = %q, want %q", req.userAgent, want)
+	}
+	top := decisionFactoryBodyFields(t, req, "model", "state", "questions")
+	if got := decisionFactoryString(t, top["model"]); got != h.fixture.systemOneService.Name {
+		t.Fatalf("sent model = %q, want %q", got, h.fixture.systemOneService.Name)
+	}
+	state := decisionFactoryString(t, top["state"])
+	if len(state) > 4096 || !strings.Contains(state, "get_item") || !strings.Contains(state, "high-risk") {
+		t.Fatalf("state is not the flat evidence text string: %q", state)
+	}
+	var questions map[string]json.RawMessage
+	if err := json.Unmarshal(top["questions"], &questions); err != nil {
+		t.Fatalf("questions must be an object: %v", err)
+	}
+	if len(questions) != 1 {
+		t.Fatalf("questions = %v, want exactly the risk question", questions)
+	}
+	var question struct {
+		Type         string `json:"type"`
+		Instructions string `json:"instructions"`
+	}
+	if err := json.Unmarshal(questions["risk"], &question); err != nil {
+		t.Fatalf("decode risk question: %v", err)
+	}
+	if question.Type != "noul" {
+		t.Fatalf("questions.risk.type = %q, want noul", question.Type)
+	}
+	decisionFactoryQuestion(t, question.Instructions)
+	decisionFactoryRequireNoChat(t, reqs)
+}
+
+// TestDecisionReviewerFactory_NoNameUpstream 验证上游不回显 name 时仍成功裁决，不 fail-closed。
+func TestDecisionReviewerFactory_NoNameUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"no name", `{"answers":[{"type":"predicate","probability":0.35}]}`},
+		{"empty name", `{"answers":[{"type":"predicate","name":"","probability":0.35}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newDecisionFactoryHarness(t)
+			h.enableConfig(t, h.fixture.decisionService.ID)
+			h.setResponse(http.StatusOK, tc.body)
+			decision, err := h.review(t, 80)
+			if err != nil {
+				t.Fatalf("factory/Review: %v", err)
+			}
+			if decision == nil || decision.RiskScore != 35 || !decision.Approved {
+				t.Fatalf("decision = %+v, want score 35 approved", decision)
+			}
+			reqs := h.captured()
+			if len(reqs) != 1 || reqs[0].path != "/v1/decisions" {
+				t.Fatalf("requests = %+v, want one /v1/decisions request", reqs)
+			}
+			decisionFactoryRequireNoChat(t, reqs)
+		})
+	}
+}
+
+// TestDecisionReviewerFactory_FailClosedNoFallback 验证上游失败与工厂前置检查一律受控失败、不回退 LLM。
+func TestDecisionReviewerFactory_FailClosedNoFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"bad gateway", http.StatusBadGateway, `{"answers":[{"type":"predicate","probability":0.2}]}`},
+		{"invalid json", http.StatusOK, `not json ` + decisionFactorySentinel},
+		{"refusal", http.StatusOK, `{"answers":[{"type":"refusal","name":"risk"}],"raw":"` + decisionFactorySentinel + `"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newDecisionFactoryHarness(t)
+			h.enableConfig(t, h.fixture.decisionService.ID)
+			h.setResponse(tc.status, tc.body)
+			decision, err := h.review(t, 80)
+			if err == nil || decision != nil {
+				t.Fatalf("expected controlled error, got decision=%+v err=%v", decision, err)
+			}
+			if strings.Contains(err.Error(), decisionFactorySentinel) || strings.Contains(err.Error(), h.plainKey) {
+				t.Fatalf("error leaked upstream or key detail: %v", err)
+			}
+			reqs := h.captured()
+			if len(reqs) != 1 || reqs[0].path != "/v1/decisions" {
+				t.Fatalf("requests = %+v, want one /v1/decisions request", reqs)
+			}
+			decisionFactoryRequireNoChat(t, reqs)
+		})
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T, *decisionFactoryHarness)
+	}{
+		{"config missing", func(*testing.T, *decisionFactoryHarness) {}},
+		{"key unavailable", func(t *testing.T, h *decisionFactoryHarness) {
+			h.enableConfig(t, h.fixture.decisionService.ID)
+			if _, err := h.fixture.store.UpdateAPIKey(context.Background(), h.cfg.InternalKeyID, map[string]any{"enabled": false}); err != nil {
+				t.Fatalf("disable internal key: %v", err)
+			}
+		}},
+		{"model disabled", func(t *testing.T, h *decisionFactoryHarness) {
+			h.enableConfig(t, h.fixture.decisionService.ID)
+			if _, err := h.fixture.store.UpdateServiceModel(context.Background(), h.fixture.decisionService.ID, map[string]any{"enabled": false}); err != nil {
+				t.Fatalf("disable service model: %v", err)
+			}
+		}},
+		{"mixed protocols", func(t *testing.T, h *decisionFactoryHarness) {
+			h.enableConfig(t, h.fixture.mixedService.ID)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newDecisionFactoryHarness(t)
+			tc.setup(t, h)
+			reviewer, err := h.factory(80)
+			if err == nil || reviewer != nil {
+				t.Fatalf("expected controlled factory error, got reviewer=%v err=%v", reviewer, err)
+			}
+			switch err.Error() {
+			case "reviewer model is not configured", "reviewer model is unavailable",
+				"reviewer model protocol is not supported", "reviewer configuration is unavailable":
+			default:
+				t.Fatalf("unexpected uncontrolled error: %v", err)
+			}
+			if strings.Contains(err.Error(), decisionFactorySentinel) || (h.plainKey != "" && strings.Contains(err.Error(), h.plainKey)) {
+				t.Fatalf("error leaked upstream or key detail: %v", err)
+			}
+			if reqs := h.captured(); len(reqs) != 0 {
+				t.Fatalf("factory error issued %d model requests, want none", len(reqs))
+			}
+		})
+	}
+}
+
+// TestDecisionReviewerFactory_ErrorNotLeaked 验证上游哨兵不进入 Reason 或错误文案。
+func TestDecisionReviewerFactory_ErrorNotLeaked(t *testing.T) {
+	h := newDecisionFactoryHarness(t)
+	h.enableConfig(t, h.fixture.decisionService.ID)
+	h.setResponse(http.StatusOK, `{"answers":[{"type":"predicate","probability":0.2}],"raw":"`+decisionFactorySentinel+`"}`)
+	decision, err := h.review(t, 80)
+	if err != nil || decision == nil {
+		t.Fatalf("factory/Review: decision=%+v err=%v", decision, err)
+	}
+	if strings.Contains(decision.Reason, decisionFactorySentinel) || !strings.Contains(decision.Reason, "0.2") {
+		t.Fatalf("Reason = %q, want controlled probability text", decision.Reason)
+	}
+	for _, body := range []string{
+		`{"answers":[{"type":"refusal","name":"risk"}],"raw":"` + decisionFactorySentinel + `"}`,
+		`not json ` + decisionFactorySentinel,
+	} {
+		h.setResponse(http.StatusOK, body)
+		failed, err := h.review(t, 80)
+		if err == nil || failed != nil {
+			t.Fatalf("expected controlled error, got decision=%+v err=%v", failed, err)
+		}
+		if strings.Contains(err.Error(), decisionFactorySentinel) || strings.Contains(err.Error(), h.plainKey) {
+			t.Fatalf("error leaked upstream or key detail: %v", err)
+		}
+	}
+}
+
+// TestDecisionReviewerFactory_ChatPathUnchanged 验证 chat 配置仍走原 guardian reviewer 全部机制。
+func TestDecisionReviewerFactory_ChatPathUnchanged(t *testing.T) {
+	h := newDecisionFactoryHarness(t)
+	h.enableConfig(t, h.fixture.reviewer.ID)
+	h.setResponse(http.StatusOK, decisionFactoryChatBody)
+	thresholds := []int{65, 90}
+	for _, threshold := range thresholds {
+		decision, err := h.review(t, threshold)
+		if err != nil {
+			t.Fatalf("factory/Review(%d): %v", threshold, err)
+		}
+		if decision == nil || !decision.Approved || decision.RiskScore != 10 || decision.RiskLevel != "low" {
+			t.Fatalf("decision(%d) = %+v", threshold, decision)
+		}
+	}
+	reqs := h.captured()
+	if len(reqs) != 2 {
+		t.Fatalf("reviewer requests = %d, want 2", len(reqs))
+	}
+	for i, req := range reqs {
+		if req.path != "/v1/chat/completions" {
+			t.Fatalf("request[%d] path = %q, want /v1/chat/completions", i, req.path)
+		}
+		if req.auth != "Bearer "+h.plainKey {
+			t.Fatalf("request[%d] auth = %q", i, req.auth)
+		}
+		if want := "AIGate-Assistant/" + version.Version; req.userAgent != want {
+			t.Fatalf("request[%d] UA = %q, want %q", i, req.userAgent, want)
+		}
+		if !strings.Contains(string(req.raw), fmt.Sprintf("strictly less than %d", thresholds[i])) {
+			t.Fatalf("request[%d] missing current threshold in reviewer prompt: %s", i, req.raw)
+		}
+	}
+	sessionIDs := make(map[string]struct{})
+	userIDs := make(map[string]struct{})
+	for _, key := range h.sessionKeys() {
+		if strings.TrimSpace(key.SessionID) == "" || strings.TrimSpace(key.UserID) == "" {
+			t.Fatalf("empty reviewer session/user id key: %+v", key)
+		}
+		sessionIDs[key.SessionID] = struct{}{}
+		userIDs[key.UserID] = struct{}{}
+	}
+	if len(sessionIDs) != 2 || len(userIDs) != 2 {
+		t.Fatalf("unique session/user IDs = %d/%d, want 2/2", len(sessionIDs), len(userIDs))
+	}
+}
+
+// TestDecisionReviewerFactory_UsesCurrentThreshold 验证每次审查按当前阈值/配置重建决策审查器。
+func TestDecisionReviewerFactory_UsesCurrentThreshold(t *testing.T) {
+	h := newDecisionFactoryHarness(t)
+	h.enableConfig(t, h.fixture.decisionService.ID)
+	h.setResponse(http.StatusOK, `{"answers":[{"type":"predicate","probability":0.7}]}`)
+	for _, tc := range []struct {
+		threshold int
+		approved  bool
+	}{{65, false}, {90, true}} {
+		decision, err := h.review(t, tc.threshold)
+		if err != nil {
+			t.Fatalf("factory/Review(%d): %v", tc.threshold, err)
+		}
+		if decision == nil || decision.RiskScore != 70 || decision.Approved != tc.approved {
+			t.Fatalf("decision(%d) = %+v, want score 70 approved=%v", tc.threshold, decision, tc.approved)
+		}
+	}
+	reqs := h.captured()
+	if len(reqs) != 2 {
+		t.Fatalf("model requests = %d, want 2", len(reqs))
+	}
+	for i, req := range reqs {
+		if req.path != "/v1/decisions" {
+			t.Fatalf("request[%d] path = %q, want /v1/decisions", i, req.path)
+		}
+		if req.auth != "Bearer "+h.plainKey {
+			t.Fatalf("request[%d] auth = %q", i, req.auth)
+		}
+	}
+	decisionFactoryRequireNoChat(t, reqs)
+
+	// 配置切到另一种决策协议后，下一次审查重建审查器并改走新入口。
+	h.enableConfig(t, h.fixture.systemOneService.ID)
+	h.setResponse(http.StatusOK, `{"answers":{"risk":{"type":"noul","noul":0.9}}}`)
+	decision, err := h.review(t, 90)
+	if err != nil {
+		t.Fatalf("factory/Review after config change: %v", err)
+	}
+	if decision == nil || decision.RiskScore != 90 || decision.Approved {
+		t.Fatalf("decision after config change = %+v, want score 90 rejected", decision)
+	}
+	reqs = h.captured()
+	if len(reqs) != 3 || reqs[2].path != "/v1/systemone" {
+		t.Fatalf("requests after config change = %+v, want third request on /v1/systemone", reqs)
 	}
 }

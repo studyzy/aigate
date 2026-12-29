@@ -64,6 +64,13 @@ test("keeps the floating assistant across navigation and supports full screen an
   expect(fullscreen!.width).toBeGreaterThan(compact!.width);
   expect(fullscreen!.height).toBeGreaterThan(compact!.height);
 
+  // 全屏时设置抽屉必须覆盖在全屏窗口之上，而不是被窗口遮住。
+  await panel.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Assistant settings", exact: true });
+  await expect(settings).toBeVisible();
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(settings).toBeHidden();
+
   await panel.getByRole("button", { name: "Exit full screen", exact: true }).click();
   await expect(panel).not.toHaveAttribute("aria-modal", "true");
   await panel.getByRole("button", { name: "Minimize", exact: true }).click();

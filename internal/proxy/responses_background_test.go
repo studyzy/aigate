@@ -1598,6 +1598,7 @@ func TestResponseBackground_CopiesTurnAndRequestID(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Conversation-Request-ID", "bg-turn-1")
+	req.Header.Set("X-Conversation-ID", "bg-sess")
 	resp, err := e.client.Do(req)
 	if err != nil {
 		t.Fatalf("do background responses request: %v", err)
@@ -1616,6 +1617,12 @@ func TestResponseBackground_CopiesTurnAndRequestID(t *testing.T) {
 	}
 	if len(row.TurnKey) == 0 {
 		t.Fatal("TurnKey is empty, want a non-empty turn key")
+	}
+	if row.SessionID != "bg-sess" {
+		t.Fatalf("SessionID = %q, want bg-sess", row.SessionID)
+	}
+	if len(row.SessionKey) != 64 {
+		t.Fatalf("SessionKey = %q, want 64 hex chars", row.SessionKey)
 	}
 	if row.RequestID == "" || row.RequestID != logs.last(t).ID {
 		t.Fatalf("RequestID = %q, want request log entry id %q", row.RequestID, logs.last(t).ID)

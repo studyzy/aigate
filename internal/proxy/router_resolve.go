@@ -517,6 +517,7 @@ func (h *Handler) logRoutingCall(
 	// 继承当前请求的轮次归属；请求日志启用时写入内部调用日志行 ID（未启用时为空）。
 	ti := turnInfoFromContext(ctx)
 	entry.TurnKey, entry.TurnSource, entry.TurnID = ti.Key, ti.Source, ti.TurnID
+	entry.SessionKey, entry.SessionID = ti.SessionKey, ti.SessionID
 	entry.RequestID = requestID
 	if usage != nil {
 		entry.PromptTokens = usage.PromptTokens

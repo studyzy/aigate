@@ -4479,6 +4479,60 @@ paths:
         `provider_model_id`/`service_model_id` 与 `start`/`end` 作用在调用上，
         只返回匹配的调用并据此重算轮次汇总。历史空 `turn_key` 行按单条轮展示：
         `key` 为 `r:<用量行 id>`、`source` 为 `single`。
+        可选 `session_key`（64 位小写十六进制，空表示不过滤）作为调用级筛选作用在轮次调用上：
+        至少有一条匹配调用带该会话键的轮次才入选，轮次汇总只含匹配调用；`user_id`/`group_id`/
+        `api_key_id` 仍是轮级归属筛选，语义不变。
+        时间口径：`started_at` 取轮内匹配调用最早的 `created_at`，`ended_at` 取最晚的
+        `created_at + latency`，`duration_ms` 为 `ended_at - started_at`（毫秒，非负）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/FilterUserID'
+        - $ref: '#/components/parameters/FilterGroupID'
+        - $ref: '#/components/parameters/FilterAPIKeyID'
+        - $ref: '#/components/parameters/FilterProviderModelID'
+        - $ref: '#/components/parameters/FilterServiceModelID'
+        - $ref: '#/components/parameters/FilterSessionKey'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 轮次分页（按轮内最新调用时间倒序）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageTurns'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/usage/sessions:
+    get:
+      tags: [admin]
+      summary: 用量会话聚合查询
+      description: |
+        一个会话 = 同一 `session_key` 下的全部用量调用（可含多轮、辅助请求与网关内部调用）。
+        按会话分页（按会话内匹配调用的最近活动时间 `MAX(created_at)` 倒序，同时间按 `session_key`
+        降序）。只返回会话摘要，不内联轮次或调用明细；展开会话请用
+        `GET /admin/usage/turns?session_key=<key>`。
+        筛选口径与 `/admin/usage/turns` 同源：`user_id`/`group_id`/`api_key_id` 为会话级归属
+        （归属取会话内最早一条 `api_key_id != 0` 的调用，全为 0 时取最早调用），命中会话后
+        返回该会话的全部匹配调用；`provider_model_id`/`service_model_id` 与 `start`/`end`
+        作用在调用上，只保留至少有一条匹配调用的会话，汇总只统计匹配调用并据此重算。
+        归属判定不受调用级条件影响。注意密钥中途改分组/归属时同一会话内早先与后续调用
+        归属可能不同：会话级筛选命中后返回整会话匹配调用，与按轮次逐轮归属筛选的结果
+        不保证一致。
+        仅返回 `session_key` 非空的会话，历史无会话标识的行不出现。时间口径：`started_at`
+        取会话内匹配调用最早的 `created_at`，`ended_at` 取最晚的 `created_at + latency`。
+        `sessions` 恒为数组（空结果 `[]`），`currency` 取设置中的结算币种。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4494,11 +4548,11 @@ paths:
         - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
-          description: 轮次分页（按轮内最新调用时间倒序）
+          description: 会话摘要分页（按会话内匹配调用最近活动时间倒序）
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UsageTurns'
+                $ref: '#/components/schemas/UsageSessions'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -5954,9 +6008,14 @@ paths:
       description: |
         仅 `role=admin` 可访问。请求体是完整配置（`enabled`、`service_model_id`、`reviewer_service_model_id`、
         `risk_threshold`、`approval_timeout_seconds`、`rebuild_internal_key`）。`service_model_id` 必填且
-        必须是启用中的 `chat` 服务模型；审查模型缺省 0 表示与助手模型相同，仅允许使用 `openai-completions`
-        （OpenAI Chat Completions）协议的服务模型；`risk_threshold` 0–100、`approval_timeout_seconds` 30–1800，
+        必须是启用中的 `chat` 服务模型；审查模型缺省 0 表示与助手模型相同（此时仍须满足 chat 协议白名单），
+        非 0 时可选 `mode=chat` 且候选协议集合包含 `openai-completions`（OpenAI Chat Completions）协议的服务模型，或
+        `mode=decisions` 且仅配置单一决策协议（`openai-decisions` / `systemone`）的服务模型
+        （chat 协议集合不含 `openai-completions`、混合协议或其它不兼容协议返回 400）；
+        `risk_threshold` 0–100、`approval_timeout_seconds` 30–1800，
         越界或非法请求 400。
+        `auto_review` 档选中决策服务模型时，其 predicate 概率 p 映射为 `risk_score = round(p*100)`（0–100），
+        沿用 `risk_threshold`（风险分 ≥ 阈值拒绝）；概率缺失/越界、非 200、响应非法或超时等任何异常一律 fail-closed 拒绝。
         启用时在同一事务内为当前操作管理员创建/原地重建内部专用 API Key 并同步助手/审查模型绑定，
         `rebuild_internal_key=true` 显式重建并接管属主；内部密钥不可用时保存即可修复，并发保存版本冲突 409。
         保存成功后审计 `update / assistant_config`，`changes` 只记录字段差异与内部密钥状态标记
@@ -7608,6 +7667,17 @@ components:
       schema:
         type: integer
         format: uint
+    FilterSessionKey:
+      name: session_key
+      in: query
+      required: false
+      description: |
+        按会话键筛选（仅 `GET /admin/usage/turns` 支持）：64 位小写十六进制，空表示不过滤；
+        格式非法返回 400 `invalid session_key`。作为调用级筛选：至少有一条匹配调用带该
+        `session_key` 的轮次才入选，轮次汇总只含匹配调用。
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
     AuditActorID:
       name: actor_id
       in: query
@@ -12552,6 +12622,105 @@ components:
           description: 轮次与调用金额的币种，取 `settings.platform_currency`
       required: [turns, total, page, page_size, currency]
 
+    UsageSessionModel:
+      type: object
+      description: 会话内出现过的上游模型摘要（按 `provider`、`model` 去重升序）。
+      properties:
+        provider:
+          type: string
+        model:
+          type: string
+      required: [provider, model]
+
+    UsageSession:
+      type: object
+      description: 会话聚合行；只含摘要，不内联轮次或调用明细。
+      properties:
+        key:
+          type: string
+          description: 会话键（64 位小写十六进制，含 `api_key_id` 作用域）
+        session_id:
+          type: string
+          description: 会话标识原文（解析后去空白、≤128 字节），供展示
+        started_at:
+          type: string
+          format: date-time
+          description: 会话内匹配调用最早的 `created_at`
+        ended_at:
+          type: string
+          format: date-time
+          description: 会话内匹配调用最晚的 `created_at + latency`
+        api_key_id:
+          type: integer
+          format: uint
+          description: 会话归属调用的 `api_key_id`
+        user_id:
+          type: integer
+          format: uint
+        group_id:
+          type: integer
+          format: uint
+        turn_count:
+          type: integer
+          description: 匹配调用去重后的轮次数（按 `turn_key`，历史空 `turn_key` 回退 `r:<用量行 id>`），含 `single` 轮（与展开后的轮次行数一致）
+        call_count:
+          type: integer
+        success_count:
+          type: integer
+          description: 2xx 调用数
+        failure_count:
+          type: integer
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        prompt_cache_read_tokens:
+          type: integer
+          format: int64
+        prompt_cache_write_tokens:
+          type: integer
+          format: int64
+        cost_platform_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 会话内匹配调用 `cost_platform_nanos` 之和（结算币种纳元，十进制字符串）
+        agents:
+          type: array
+          description: 匹配调用中非空 `agent` 去重升序
+          items:
+            type: string
+        models:
+          type: array
+          description: 匹配调用中非空模型去重（按 `provider`、`model` 升序）
+          items:
+            $ref: '#/components/schemas/UsageSessionModel'
+      required: [key, session_id, started_at, ended_at, api_key_id, user_id, group_id, turn_count, call_count, success_count, failure_count, prompt_tokens, completion_tokens, total_tokens, prompt_cache_read_tokens, prompt_cache_write_tokens, cost_platform_nanos, agents, models]
+
+    UsageSessions:
+      type: object
+      properties:
+        sessions:
+          type: array
+          description: 会话摘要分页；空结果为 `[]`
+          items:
+            $ref: '#/components/schemas/UsageSession'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        page_size:
+          type: integer
+        currency:
+          type: string
+          description: 会话金额的币种，取 `settings.platform_currency`
+      required: [sessions, total, page, page_size, currency]
+
     UsageDashboardRow:
       type: object
       description: |
@@ -13421,8 +13590,8 @@ components:
           type: boolean
           readOnly: true
           description: |
-            只读：`protocols` 非空且全部为 `openai-completions` 时为 `true`（管理助手审查模型协议
-            白名单口径）；无候选或含其他协议为 `false`。**仅 `GET /admin/service-models`
+            只读：`protocols` 包含 `openai-completions` 时为 `true`（管理助手审查模型协议
+            白名单口径）；无候选或不包含该协议为 `false`。**仅 `GET /admin/service-models`
             列表响应返回**，单资源响应省略该字段。
         name:
           type: string
@@ -15702,8 +15871,13 @@ components:
       description: |
         保存助手配置的完整请求体。`service_model_id` 与 `approval_timeout_seconds` 为必填（JSON 省略对应的零值会被校验拒绝）；
         `enabled`、`reviewer_service_model_id`、`risk_threshold` 与 `rebuild_internal_key` 可省略，按零值（false/0/false）保存。
-        `service_model_id` 必须是启用中的 chat 服务模型；审查模型 0 表示与助手模型相同；`risk_threshold` 0–100（0 合法；
-        GET 缺省配置行显示 80）；`approval_timeout_seconds` 30–1800 秒；启用时同一事务为当前操作管理员创建/重建内部密钥。
+        `service_model_id` 必须是启用中的 chat 服务模型；审查模型 0 表示与助手模型相同（此时仍须满足 chat 协议白名单），
+        可选 `mode=chat` 且使用 `openai-completions`（OpenAI Chat Completions）协议的服务模型，或
+        `mode=decisions` 且仅配置单一决策协议（`openai-decisions` / `systemone`）的服务模型
+        （混合协议或其它不兼容协议返回 400）；`risk_threshold` 0–100（0 合法；GET 缺省配置行显示 80）；
+        `approval_timeout_seconds` 30–1800 秒；启用时同一事务为当前操作管理员创建/重建内部密钥。
+        `auto_review` 档选中决策服务模型时，其 predicate 概率 p 映射为 `risk_score = round(p*100)`（0–100），
+        沿用 `risk_threshold`（风险分 ≥ 阈值拒绝）；概率缺失/越界、非 200、响应非法或超时等任何异常一律 fail-closed 拒绝。
       properties:
         enabled:
           type: boolean
