@@ -19,6 +19,15 @@ import {
   type AssistantKeyUpdateInput,
 } from "@/lib/assistantApi";
 import { formatDateTime } from "@/lib/format";
+import {
+  AlertIcon,
+  BanIcon,
+  CheckIcon,
+  ExternalLinkIcon,
+  InfoIcon,
+  PencilIcon,
+  RefreshIcon,
+} from "./icons";
 
 export interface SettingsDrawerProps {
   open: boolean;
@@ -259,8 +268,8 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
       {configQuery.isLoading ? (
         <div className="space-y-3" aria-busy="true">
           <p className="text-sm text-slate-500">{t("assistant.settings.loading")}</p>
-          <div className="h-16 rounded-xl bg-surface-muted motion-safe:animate-pulse" />
-          <div className="h-28 rounded-xl bg-surface-muted motion-safe:animate-pulse" />
+          <div className="h-20 rounded-xl bg-surface-muted motion-safe:animate-pulse" />
+          <div className="h-32 rounded-xl bg-surface-muted motion-safe:animate-pulse" />
         </div>
       ) : configQuery.isError ? (
         <div className="space-y-2">
@@ -273,31 +282,31 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
         </div>
       ) : !config || !form ? null : (
         <div className="space-y-4">
-          <section className="rounded-xl border border-line bg-surface-muted/40 p-3">
+          <section className="rounded-xl border border-line bg-surface-muted/40 p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                   {t("assistant.settings.statusTitle")}
                 </h3>
-                <p className="mt-0.5 break-words text-sm font-semibold text-slate-900">
+                <p className="mt-1 break-words text-sm font-semibold text-slate-900">
                   {statusModelLabel}
                 </p>
               </div>
               {config.enabled ? (
                 config.ready ? (
                   <Badge tone="green">
-                    <span aria-hidden="true">✓</span>
+                    <CheckIcon className="h-3 w-3 shrink-0" />
                     {t("assistant.top.ready")}
                   </Badge>
                 ) : (
                   <Badge tone="amber">
-                    <span aria-hidden="true">!</span>
+                    <AlertIcon className="h-3 w-3 shrink-0" />
                     {t("assistant.top.notReady")}
                   </Badge>
                 )
               ) : (
                 <Badge tone="red">
-                  <span aria-hidden="true">⊘</span>
+                  <BanIcon className="h-3 w-3 shrink-0" />
                   {t("assistant.top.disabled")}
                 </Badge>
               )}
@@ -305,15 +314,21 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
             <p className="mt-2 text-xs leading-relaxed text-slate-600">{t("assistant.settings.globalNote")}</p>
             <p className="mt-1 text-xs text-slate-500">{lastSaved}</p>
             {!config.ready ? (
-              <p className="mt-2 text-xs font-medium text-amber-700">
+              <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-1.5 text-xs font-medium text-amber-800">
                 {t("assistant.settings.readyReason", { reason: config.ready_reason || config.service_model_problem || "" })}
               </p>
             ) : null}
           </section>
 
           {!config.ready ? (
-            <section aria-label={t("assistant.settings.configGuideTitle")} className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900">
-              <h3 className="font-semibold">{t("assistant.settings.configGuideTitle")}</h3>
+            <section
+              aria-label={t("assistant.settings.configGuideTitle")}
+              className="rounded-xl border border-amber-200 bg-amber-50/50 p-4 text-xs text-amber-900"
+            >
+              <h3 className="flex items-center gap-1.5 font-semibold">
+                <InfoIcon className="h-3.5 w-3.5 shrink-0" />
+                {t("assistant.settings.configGuideTitle")}
+              </h3>
               <ol className="mt-2 list-decimal space-y-1 pl-4">
                 <li>{t("assistant.settings.configGuideStep1")}</li>
                 <li>{t("assistant.settings.configGuideStep2")}</li>
@@ -321,17 +336,17 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                 <li>{t("assistant.settings.configGuideStep4")}</li>
               </ol>
               <p className="mt-2">
-                <a href="/ui/service-models" className="inline-flex min-h-11 items-center underline">
+                <a href="/ui/service-models" className="inline-flex min-h-9 items-center underline">
                   {t("assistant.settings.guideLinks")}
                 </a>
               </p>
             </section>
           ) : null}
 
-          <section className="space-y-3 rounded-xl border border-line bg-surface p-3">
+          <section className="space-y-3 rounded-xl border border-line bg-surface p-4 shadow-sm">
             <h3 className="text-sm font-semibold text-slate-900">{t("assistant.settings.chatSection")}</h3>
             {modelsQuery.isError ? (
-              <div className="space-y-1 text-xs text-red-700">
+              <div className="space-y-1.5 text-xs text-red-700">
                 <p role="alert">{t("assistant.settings.modelsLoadFailed")}</p>
                 <Button variant="secondary" className="min-h-11" onClick={() => void modelsQuery.refetch()}>
                   {t("assistant.settings.retry")}
@@ -345,7 +360,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
             >
               <Select
                 id={FIELD_IDS.assistantModel}
-                className="min-h-11"
+                className="h-11"
                 aria-label={t("assistant.settings.assistantModel")}
                 aria-invalid={Boolean(fieldErrors.assistantModel)}
                 value={form.service_model_id}
@@ -372,14 +387,12 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
 
             <Field label={t("assistant.settings.reviewerModel")} hint={t("assistant.settings.reviewerProtocolNote")}>
               <Select
-                className="min-h-11"
+                className="h-11"
                 aria-label={t("assistant.settings.reviewerModel")}
                 value={form.reviewer_service_model_id}
                 onChange={(event) => updateForm({ reviewer_service_model_id: Number(event.target.value) })}
               >
-                <option value={0}>
-                  {t("assistant.settings.reviewerSame")}
-                </option>
+                <option value={0}>{t("assistant.settings.reviewerSame")}</option>
                 {form.reviewer_service_model_id > 0 &&
                 !reviewerModels.some((model) => model.id === form.reviewer_service_model_id) ? (
                   <option value={form.reviewer_service_model_id} disabled>
@@ -408,10 +421,9 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                 })}
               </p>
             )}
-
           </section>
 
-          <section className="space-y-3 rounded-xl border border-line bg-surface p-3">
+          <section className="space-y-3 rounded-xl border border-line bg-surface p-4 shadow-sm">
             <h3 className="text-sm font-semibold text-slate-900">{t("assistant.settings.safetySection")}</h3>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field
@@ -421,7 +433,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
               >
                 <Input
                   id={FIELD_IDS.risk}
-                  className="min-h-11"
+                  className="h-11"
                   type="number"
                   min={0}
                   max={100}
@@ -438,7 +450,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
               >
                 <Input
                   id={FIELD_IDS.timeout}
-                  className="min-h-11"
+                  className="h-11"
                   type="number"
                   min={30}
                   max={1800}
@@ -450,7 +462,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
               </Field>
             </div>
 
-            <label className="flex min-h-11 items-start gap-3 text-sm">
+            <label className="flex min-h-11 items-start gap-3 rounded-xl border border-line bg-surface-muted/40 p-3 text-sm">
               <Switch
                 className="mt-0.5 h-5 w-5 shrink-0"
                 aria-label={t("assistant.settings.enabled")}
@@ -459,17 +471,26 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                   setForm((current) => (current ? { ...current, enabled: event.target.checked } : current))
                 }
               />
-              <span>
-                <span className="font-medium text-slate-800">{t("assistant.settings.enabled")}</span>
-                <span className="mt-1 block text-xs text-slate-500">{t("assistant.settings.enabledHint")}</span>
+              <span className="min-w-0">
+                <span className="block font-medium leading-6 text-slate-800">{t("assistant.settings.enabled")}</span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">
+                  {t("assistant.settings.enabledHint")}
+                </span>
               </span>
             </label>
           </section>
 
-          <section className="space-y-3 rounded-xl border border-line bg-surface p-3">
-            <h3 className="text-sm font-semibold text-slate-900">{t("assistant.settings.keySection")}</h3>
+          <section className="space-y-3 rounded-xl border border-line bg-surface p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">{t("assistant.settings.keySection")}</h3>
+              {key && key.id > 0 ? (
+                <Badge tone={key.ready ? "green" : "amber"}>
+                  {t(keyStatusKey(key.status))}
+                </Badge>
+              ) : null}
+            </div>
             {key && key.id > 0 && keyQuery.isError ? (
-              <div className="space-y-1 text-xs text-red-700">
+              <div className="space-y-1.5 text-xs text-red-700">
                 <p role="alert">{t("assistant.settings.keyLoadFailed")}</p>
                 <Button variant="secondary" className="min-h-11" onClick={() => void keyQuery.refetch()}>
                   {t("assistant.settings.retry")}
@@ -480,17 +501,23 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
               <p className="text-xs text-slate-600">{t("assistant.settings.keyNoKey")}</p>
             ) : (
               <div className="space-y-3 text-xs">
-                <dl className="grid gap-2 sm:grid-cols-2">
-                  <div className="rounded-lg border border-line bg-surface-muted/30 px-2.5 py-2">
-                    <dt className="text-[11px] text-slate-500">{t("assistant.settings.keyName")}</dt>
+                <dl className="grid gap-x-4 gap-y-3 rounded-xl border border-line bg-surface-muted/40 p-3 sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      {t("assistant.settings.keyName")}
+                    </dt>
                     <dd className="mt-0.5 break-words font-medium text-slate-800">{key.name}</dd>
                   </div>
-                  <div className="rounded-lg border border-line bg-surface-muted/30 px-2.5 py-2">
-                    <dt className="text-[11px] text-slate-500">{t("assistant.settings.keyPrefix")}</dt>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      {t("assistant.settings.keyPrefix")}
+                    </dt>
                     <dd className="mt-0.5 break-all font-mono font-medium text-slate-800">{key.prefix}</dd>
                   </div>
-                  <div className="rounded-lg border border-line bg-surface-muted/30 px-2.5 py-2">
-                    <dt className="text-[11px] text-slate-500">{t("assistant.settings.keyOwner")}</dt>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      {t("assistant.settings.keyOwner")}
+                    </dt>
                     <dd className="mt-0.5 break-words text-slate-800">
                       {ownerLabel}
                       {key.owner_enabled ? null : (
@@ -500,40 +527,38 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                       )}
                     </dd>
                   </div>
-                  <div className="rounded-lg border border-line bg-surface-muted/30 px-2.5 py-2">
-                    <dt className="text-[11px] text-slate-500">{t("assistant.settings.keyEnabled")}</dt>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      {t("assistant.settings.keyEnabled")}
+                    </dt>
                     <dd className="mt-0.5 text-slate-800">
                       {key.enabled ? t("common.enabled") : t("common.disabled")}
                     </dd>
                   </div>
-                  <div className="rounded-lg border border-line bg-surface-muted/30 px-2.5 py-2">
-                    <dt className="text-[11px] text-slate-500">{t("assistant.settings.keyExpires")}</dt>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      {t("assistant.settings.keyExpires")}
+                    </dt>
                     <dd className="mt-0.5 text-slate-800">
                       {key.expires_at ? formatDateTime(key.expires_at) : t("common.never")}
                     </dd>
                   </div>
-                  <div className="rounded-lg border border-line bg-surface-muted/30 px-2.5 py-2">
-                    <dt className="text-[11px] text-slate-500">{t("assistant.settings.keyStatus")}</dt>
-                    <dd className="mt-0.5 flex flex-wrap items-center gap-2">
-                      <Badge tone={key.ready ? "green" : "amber"}>{t(keyStatusKey(key.status))}</Badge>
-                      <span className="text-slate-700">
-                        {key.ready ? t("assistant.settings.keyReady") : t("assistant.settings.keyNotReady")}
-                      </span>
-                    </dd>
-                  </div>
                 </dl>
                 {key.ready_reason ? (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50/50 px-2.5 py-2 text-amber-900">
-                    <span className="block font-medium">{t("assistant.settings.keyNotReady")}</span>
-                    <span className="mt-0.5 block">
-                      {t("assistant.settings.keyReason", { reason: key.ready_reason })}
+                  <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 text-amber-900">
+                    <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      <span className="block font-medium">{t("assistant.settings.keyNotReady")}</span>
+                      <span className="mt-0.5 block">
+                        {t("assistant.settings.keyReason", { reason: key.ready_reason })}
+                      </span>
                     </span>
                   </p>
                 ) : null}
                 {keyQuery.data ? (
-                  <div className="space-y-2 rounded-lg border border-line bg-surface-muted/30 p-2.5">
+                  <div className="space-y-2 rounded-xl border border-line bg-surface-muted/40 p-3">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                         {t("assistant.settings.keyRateLimits")}
                       </span>
                       {(
@@ -552,9 +577,9 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                         </span>
                       ))}
                     </div>
-                    <p>
+                    <p className="break-all">
                       <span className="text-slate-500">{t("assistant.settings.keyQuota")}:</span>{" "}
-                      <span className="break-all font-mono">{keyQuery.data.token_quota_rules || "—"}</span>
+                      <span className="font-mono">{keyQuery.data.token_quota_rules || "—"}</span>
                     </p>
                     <p>
                       <span className="text-slate-500">{t("assistant.settings.keyBindings")}:</span>{" "}
@@ -570,11 +595,15 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                     </p>
                   </div>
                 ) : null}
-                <p className="rounded-lg border border-amber-200 bg-amber-50/50 px-2.5 py-2 text-amber-900">
-                  {t("assistant.settings.keyPictureNote")} {t("assistant.settings.keyQuotaNote")}
+                <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 text-amber-900">
+                  <InfoIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {t("assistant.settings.keyPictureNote")} {t("assistant.settings.keyQuotaNote")}
+                  </span>
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button variant="secondary" size="sm" className="min-h-11" onClick={() => setKeyEditOpen(true)}>
+                    <PencilIcon className="h-4 w-4 shrink-0" />
                     {t("assistant.settings.keyEdit")}
                   </Button>
                   <Button
@@ -584,6 +613,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                     onClick={() => setRegenerateOpen(true)}
                     disabled={configMutation.isPending}
                   >
+                    <RefreshIcon className="h-4 w-4 shrink-0" />
                     {t("assistant.settings.keyRegenerate")}
                   </Button>
                   {bindingIssue ? (
@@ -604,14 +634,17 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                   ) : null}
                   <a
                     href="/ui/keys"
-                    className="inline-flex min-h-11 items-center rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-700 hover:bg-surface-hover"
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-700 hover:bg-surface-hover"
                   >
+                    <ExternalLinkIcon className="h-4 w-4 shrink-0" />
                     {t("assistant.settings.keyViewInKeys")}
                   </a>
                 </div>
               </div>
             )}
-            <p className="text-xs text-slate-500">{t("assistant.settings.keyBindingsRequiredNote")}</p>
+            <p className="text-xs leading-relaxed text-slate-500">
+              {t("assistant.settings.keyBindingsRequiredNote")}
+            </p>
           </section>
 
           <ConfirmDialog
@@ -737,27 +770,27 @@ function KeyEditDrawer({
         </>
       }
     >
-      <div className="space-y-3">
+      <div className="space-y-4">
         <Field label={t("key.name")}>
           <Input
-            className="min-h-11"
+            className="h-11"
             aria-label={t("key.name")}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </Field>
-        <label className="flex min-h-11 items-center gap-2 text-sm">
+        <label className="flex min-h-11 items-center gap-3 rounded-xl border border-line bg-surface-muted/40 p-3 text-sm">
           <Switch
             className="h-5 w-5 shrink-0"
             aria-label={t("assistant.settings.keyEnabled")}
             checked={enabled}
             onChange={(event) => setEnabled(event.target.checked)}
           />
-          <span>{t("assistant.settings.keyEnabled")}</span>
+          <span className="font-medium text-slate-800">{t("assistant.settings.keyEnabled")}</span>
         </label>
         <Field label={t("key.expiresAt")}>
           <Input
-            className="min-h-11"
+            className="h-11"
             type="date"
             aria-label={t("key.expiresAt")}
             value={expiresAt ? expiresAt.slice(0, 10) : ""}
@@ -767,7 +800,7 @@ function KeyEditDrawer({
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t("key.rpm")}>
             <Input
-              className="min-h-11"
+              className="h-11"
               type="number"
               min={0}
               aria-label={t("key.rpm")}
@@ -777,7 +810,7 @@ function KeyEditDrawer({
           </Field>
           <Field label={t("key.tpm")}>
             <Input
-              className="min-h-11"
+              className="h-11"
               type="number"
               min={0}
               aria-label={t("key.tpm")}
@@ -787,7 +820,7 @@ function KeyEditDrawer({
           </Field>
           <Field label={t("assistant.settings.keyMaxParallel")}>
             <Input
-              className="min-h-11"
+              className="h-11"
               type="number"
               min={0}
               aria-label={t("assistant.settings.keyMaxParallel")}
@@ -797,7 +830,7 @@ function KeyEditDrawer({
           </Field>
           <Field label={t("assistant.settings.keyMaxTokens")}>
             <Input
-              className="min-h-11"
+              className="h-11"
               type="number"
               min={0}
               aria-label={t("assistant.settings.keyMaxTokens")}
@@ -806,16 +839,16 @@ function KeyEditDrawer({
             />
           </Field>
         </div>
-        <div className="space-y-2 rounded-xl border border-line p-3">
-          <div className="text-sm font-medium text-slate-700">{t("assistant.settings.keyQuota")}</div>
+        <div className="space-y-2 rounded-xl border border-line bg-surface-muted/30 p-3.5">
+          <div className="text-sm font-medium text-slate-800">{t("assistant.settings.keyQuota")}</div>
           <QuotaRuleEditor value={quotaRules} onChange={setQuotaRules} />
         </div>
-        <div className="space-y-2 rounded-xl border border-line p-3">
-          <div className="text-sm font-medium text-slate-700">{t("assistant.settings.keyBindings")}</div>
-          <p className="text-xs text-slate-500">{t("assistant.settings.keyBindingsRequiredNote")}</p>
-          <label className="flex min-h-11 items-center gap-2 text-sm">
+        <div className="space-y-2 rounded-xl border border-line bg-surface-muted/30 p-3.5">
+          <div className="text-sm font-medium text-slate-800">{t("assistant.settings.keyBindings")}</div>
+          <p className="text-xs leading-relaxed text-slate-500">{t("assistant.settings.keyBindingsRequiredNote")}</p>
+          <label className="flex min-h-11 items-center gap-2.5 text-sm">
             <input
-              className="h-5 w-5 shrink-0"
+              className="h-5 w-5 shrink-0 accent-blue-600"
               type="checkbox"
               aria-label={t("assistant.settings.keyAllModels")}
               checked={allModels}
@@ -826,11 +859,11 @@ function KeyEditDrawer({
           {(apiKey.bindings ?? []).length === 0 && (bindingIds.length === 0) ? (
             <p className="text-xs text-slate-500">{t("key.noModels")}</p>
           ) : null}
-          <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-line bg-surface-muted/20 p-2">
+          <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-line bg-surface p-2">
             {models.map((model) => (
-              <label key={model.id} className="flex min-h-11 items-center gap-2 text-sm">
+              <label key={model.id} className="flex min-h-11 items-center gap-2.5 text-sm">
                 <input
-                  className="h-5 w-5 shrink-0"
+                  className="h-5 w-5 shrink-0 accent-blue-600"
                   type="checkbox"
                   aria-label={model.name}
                   checked={bindingIds.includes(model.id)}
@@ -846,7 +879,7 @@ function KeyEditDrawer({
           </div>
         </div>
         {errorText ? (
-          <p role="alert" className="text-xs font-medium text-red-600">
+          <p role="alert" className="text-xs font-medium text-red-700">
             {errorText}
           </p>
         ) : null}

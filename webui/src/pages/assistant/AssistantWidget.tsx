@@ -4,50 +4,11 @@ import { NavIcon } from "@/components/NavIcon";
 import { useModalA11y } from "@/components/ui/useModalA11y";
 import { useI18n } from "@/i18n";
 
+import { FullscreenIcon, MinimizeIcon } from "./icons";
+
 const AssistantPage = lazy(() =>
   import("./index").then((m) => ({ default: m.AssistantPage })),
 );
-
-function MinimizeIcon() {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      aria-hidden="true"
-      className="h-5 w-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-    >
-      <path d="M4.5 10h11" />
-    </svg>
-  );
-}
-
-function FullscreenIcon({ restore }: { restore: boolean }) {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      aria-hidden="true"
-      className="h-5 w-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {restore ? (
-        <>
-          <path d="M8 3v5H3M12 3v5h5M8 17v-5H3M12 17v-5h5" />
-        </>
-      ) : (
-        <>
-          <path d="M7.5 3H3v4.5M12.5 3H17v4.5M7.5 17H3v-4.5M12.5 17H17v-4.5" />
-        </>
-      )}
-    </svg>
-  );
-}
 
 /**
  * AssistantWidget 是管理员控制台的右下角悬浮助手入口。
@@ -83,7 +44,7 @@ export function AssistantWidget() {
   }
 
   return (
-    <div className={fullscreen ? "fixed inset-0 z-50" : "fixed bottom-8 right-4 z-30"}>
+    <div className={fullscreen ? "fixed inset-0 z-30" : "fixed bottom-8 right-4 z-30"}>
       <div
         ref={panelRef}
         role="dialog"
@@ -95,21 +56,23 @@ export function AssistantWidget() {
           open
             ? fullscreen
               ? "flex h-full w-full flex-col overflow-hidden bg-surface outline-none"
-              : "flex h-[calc(100dvh-3rem)] max-h-[720px] w-[calc(100vw-2rem)] max-w-[440px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none"
+              : "flex h-[calc(100dvh-3rem)] max-h-[760px] w-[calc(100vw-2rem)] max-w-[460px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none"
             : undefined
         }
       >
-        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface pl-3 pr-2">
-          <div className="flex min-w-0 items-center gap-2 text-slate-900">
-            <NavIcon name="assistant" className="text-blue-600 dark:text-blue-300" />
-            <span className="truncate text-sm font-semibold">{t("nav.assistant")}</span>
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface pl-3 pr-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-100 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-500/20">
+              <NavIcon name="assistant" sizeClass="h-4 w-4" />
+            </span>
+            <span className="truncate text-sm font-semibold text-slate-900">{t("nav.assistant")}</span>
           </div>
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               aria-label={t("assistant.widget.minimize")}
               title={t("assistant.widget.minimize")}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
               onClick={minimize}
             >
               <MinimizeIcon />
@@ -126,7 +89,7 @@ export function AssistantWidget() {
                   ? t("assistant.widget.exitFullscreen")
                   : t("assistant.widget.fullscreen")
               }
-              className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
               onClick={() => setFullscreen((value) => !value)}
             >
               <FullscreenIcon restore={fullscreen} />
@@ -156,7 +119,7 @@ export function AssistantWidget() {
           className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-[rgb(var(--c-on-accent))] shadow-pop ring-1 ring-black/5 transition-colors hover:bg-blue-700 active:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
           onClick={show}
         >
-          <NavIcon name="assistant" className="scale-150" />
+          <NavIcon name="assistant" sizeClass="h-7 w-7" />
         </button>
       ) : null}
     </div>
