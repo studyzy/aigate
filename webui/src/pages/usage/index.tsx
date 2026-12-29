@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import type {
@@ -20,6 +20,7 @@ import { Button, Card, EmptyState, Input, PageHeader, Spinner } from "@/componen
 import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
+import { AgentIconsContext } from "@/lib/agentIcons";
 import type { BrandIcon } from "@/lib/brandIcons";
 import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
 import { formatNanosCompact, formatNumber, isValidDateLabel, todayISO } from "@/lib/format";
@@ -156,6 +157,7 @@ const TREND_OPTIONS: readonly { key: TrendMetric; label: "usage.costSettlement" 
 export function UsagePage() {
   const { t } = useI18n();
   const toast = useToast();
+  const customIcons = useContext(AgentIconsContext);
   const [params, setParams] = useSearchParams();
   const { tab, normalize } = resolveTab(params);
 
@@ -641,7 +643,7 @@ export function UsagePage() {
                   rowIdentifier={rankingRowIdentifier}
                   rowIcon={(row) => {
                     if (rankingGroupBy === "model") return modelIconFor(row);
-                    if (rankingGroupBy === "agent") return resolveAgentIcon(row.agent);
+                    if (rankingGroupBy === "agent") return resolveAgentIcon(row.agent, customIcons);
                     return null;
                   }}
                   onViewLogs={rankingGroupBy === "key" || rankingGroupBy === "user" || rankingGroupBy === "group" ? viewLogsForRow : undefined}

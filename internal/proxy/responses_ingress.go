@@ -143,6 +143,8 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	// 原始 Responses body；仅凭 previous_response_id / conversation 续接的请求由 computeTurnInfo
 	// 归为单条。后续阶段不会覆盖结果。
 	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
+	// Agent 识别基于改写前的原始请求体，早于 Agent 上下文改写与历史合并。
+	r = r.WithContext(withAgent(r.Context(), h.identifyPromptAgent(r, reqBody, string(agentcontext.RouteResponses))))
 
 	// Agent 上下文提示词改写：必须在历史合并（prepareResponsesState）之前，
 	// 后缀只作用于本轮请求的 input 用户消息，不会命中和重复注入历史用户消息；

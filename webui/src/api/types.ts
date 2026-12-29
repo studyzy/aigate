@@ -550,6 +550,50 @@ export interface AgentUARule {
 }
 
 /**
+ * AgentIdentifyRule 是 Agent 识别规则：按 header 或 system_prompt 来源匹配正则 pattern。
+ * source 为 header 时必须指定 header 名（不区分大小写）；name 为命中后归类的 Agent 名。
+ */
+export interface AgentIdentifyRule {
+  source: "header" | "system_prompt";
+  header?: string;
+  pattern: string;
+  name?: string;
+}
+
+/** AgentProfile 是一个 Agent 名称与自定义图标的绑定；icon 为空串表示未自定义。 */
+export interface AgentProfile {
+  name: string;
+  icon: string;
+}
+
+/** AgentIconsResponse 对齐 GET /api/user/agent-icons 响应。 */
+export interface AgentIconsResponse {
+  profiles: AgentProfile[];
+}
+
+/**
+ * AgentIdentifyTestRequest 是规则测试接口请求体。
+ * rules 省略表示使用线上快照，不要显式传 null。
+ */
+export interface AgentIdentifyTestRequest {
+  rules?: AgentIdentifyRule[];
+  headers?: Record<string, string>;
+  system_prompt?: string;
+}
+
+/** AgentIdentifyTestResponse 对齐规则测试接口响应，包含命中结果与规则统计。 */
+export interface AgentIdentifyTestResponse {
+  matched: boolean;
+  agent: string;
+  matched_rule_index: number;
+  rule_count: number;
+  source: string;
+  header: string;
+  pattern: string;
+  icon: string;
+}
+
+/**
  * AgentUASample 是 GET /admin/settings/agent-ua-samples 的一行原始 User-Agent 观察记录，
  * 分类结果按当前规则快照实时计算，不落库。
  */
@@ -565,6 +609,8 @@ export interface AgentUASample {
   matched_rule_index: number;
   /** rule=显式规则命中 / prefix=默认前缀回退 / none=未匹配。 */
   match_kind: "rule" | "prefix" | "none";
+  /** 命中规则的来源（header / system_prompt 等）；未命中时为空串。 */
+  match_source?: string;
 }
 
 /** AgentUASamplesResponse 对齐 GET /admin/settings/agent-ua-samples；samples 恒为数组。 */
@@ -591,6 +637,8 @@ export interface Settings {
   platform_currency: string;
   /** User-Agent 规范化规则，顺序即优先级。 */
   agent_ua_rules: AgentUARule[];
+  /** Agent 识别规则，顺序即优先级。 */
+  agent_identify_rules: AgentIdentifyRule[];
   /** SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。 */
   smtp_host: string;
   smtp_port: number;

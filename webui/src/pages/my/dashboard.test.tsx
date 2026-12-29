@@ -10,6 +10,8 @@ const apiState = vi.hoisted(() => ({
   usages: [] as Array<Record<string, unknown>>,
   failPaths: [] as string[],
   summaryEmpty: false,
+  agentRowsOverride: null as Array<Record<string, unknown>> | null,
+  agentIconsProfiles: [] as Array<{ name: string; icon: string }>,
 }));
 
 const rechartsState = vi.hoisted(() => ({
@@ -25,6 +27,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { AgentIconsContext, AgentIconsProvider } from "@/lib/agentIcons";
 
 import { MyDashboardPage } from "./dashboard";
 
@@ -152,9 +155,17 @@ vi.mock("@/lib/api", () => {
       if (apiState.failPaths.includes(url.pathname)) {
         return Promise.reject(new Error("dashboard request failed"));
       }
+      if (url.pathname === "/api/user/agent-icons") {
+        return Promise.resolve({ profiles: apiState.agentIconsProfiles });
+      }
       if (url.pathname === "/api/user/usage/dashboard") {
         const groupBy = url.searchParams.get("group_by") ?? "";
-        const rows = groupBy === "agent" ? agentRows() : groupBy === "key" ? keyRows() : modelRows();
+        const rows =
+          groupBy === "agent"
+            ? (apiState.agentRowsOverride ?? agentRows())
+            : groupBy === "key"
+              ? keyRows()
+              : modelRows();
         return Promise.resolve({
           group_by: groupBy,
           platform_currency: "USD",
@@ -271,12 +282,19 @@ function countPath(path: string): number {
   return apiPaths().filter((item) => item === path).length;
 }
 
-function renderPage() {
+function renderPage(options?: { customIcons?: Record<string, string>; iconsProvider?: boolean }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = <MyDashboardPage />;
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <MyDashboardPage />
+        {options?.iconsProvider ? (
+          <AgentIconsProvider>{page}</AgentIconsProvider>
+        ) : options?.customIcons ? (
+          <AgentIconsContext.Provider value={options.customIcons}>{page}</AgentIconsContext.Provider>
+        ) : (
+          page
+        )}
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -306,6 +324,8 @@ describe("MyDashboardPage", () => {
     apiState.usages = [];
     apiState.failPaths = [];
     apiState.summaryEmpty = false;
+    apiState.agentRowsOverride = null;
+    apiState.agentIconsProfiles = [];
     rechartsState.bars.length = 0;
     rechartsState.barCharts.length = 0;
     vi.mocked(api).mockClear();
@@ -581,5 +601,103 @@ describe("MyDashboardPage", () => {
     expect(within(summary).getByRole("button", { name: "Retry" })).toBeTruthy();
     expect(await screen.findByTestId("activity-heatmap")).toBeTruthy();
     expect(await screen.findByText("log-model")).toBeTruthy();
+  });
+
+  it("renders static icons for known agents and no icon for unknown agent by default", async () => {
+    renderPage();
+    const summary = screen.getByTestId("summary-card");
+    await within(summary).findByText("codex");
+
+    const codexRow = within(summary).getByText("codex").closest("tr") as HTMLElement;
+    const unknownRow = within(summary).getByText("Unrecognized agent").closest("tr") as HTMLElement;
+    expect(codexRow.querySelector('img[data-brand-icon="codex"]')).not.toBeNull();
+    expect(unknownRow.querySelector("img[data-brand-icon]")).toBeNull();
+
+    const logs = screen.getByTestId("logs-card");
+    const cursorCell = (await within(logs).findByText("cursor")).closest("td") as HTMLElement;
+    expect(cursorCell.querySelector('img[data-brand-icon="cursor"]')).not.toBeNull();
+  });
+
+  it("renders custom icons from AgentIconsContext in summary and log agent columns", async () => {
+    renderPage({ customIcons: { codex: "builtin:pi", cursor: "builtin:pi" } });
+    const summary = screen.getByTestId("summary-card");
+    await within(summary).findByText("codex");
+
+    const codexRow = within(summary).getByText("codex").closest("tr") as HTMLElement;
+    expect(codexRow.querySelector('img[data-brand-icon="pi"]')).not.toBeNull();
+
+    const logs = screen.getByTestId("logs-card");
+    const cursorCell = (await within(logs).findByText("cursor")).closest("td") as HTMLElement;
+    expect(cursorCell.querySelector('img[data-brand-icon="pi"]')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "By API key" }));
+    await within(summary).findByText("laptop");
+    const keyRow = within(summary).getByText("laptop").closest("tr") as HTMLElement;
+    expect(keyRow.querySelector("img[data-brand-icon]")).toBeNull();
+  });
+
+  it("renders custom icons fetched by AgentIconsProvider and omits icon for openclaw-empty agent", async () => {
+    apiState.agentRowsOverride = [
+      {
+        agent: "openclaw",
+        request_count: 2,
+        prompt_tokens: 100,
+        completion_tokens: 50,
+        total_tokens: 150,
+        cost_platform_nanos: "3000000000",
+      },
+      {
+        agent: "",
+        request_count: 3,
+        prompt_tokens: 20,
+        completion_tokens: 10,
+        total_tokens: 30,
+        cost_platform_nanos: "2000000000",
+      },
+    ];
+    apiState.agentIconsProfiles = [
+      { name: "openclaw", icon: "builtin:pi" },
+      { name: "cursor", icon: "builtin:omp" },
+    ];
+    renderPage({ iconsProvider: true });
+
+    const summary = screen.getByTestId("summary-card");
+    const openclawCell = (await within(summary).findByText("openclaw")).closest("td") as HTMLElement;
+    await waitFor(() => expect(openclawCell.querySelector('img[data-brand-icon="pi"]')).not.toBeNull());
+    const unknownCell = within(summary).getByText("Unrecognized agent").closest("td") as HTMLElement;
+    expect(unknownCell.querySelector("img[data-brand-icon]")).toBeNull();
+
+    const logs = screen.getByTestId("logs-card");
+    const cursorCell = (await within(logs).findByText("cursor")).closest("td") as HTMLElement;
+    await waitFor(() => expect(cursorCell.querySelector('img[data-brand-icon="omp"]')).not.toBeNull());
+  });
+
+  it("still renders dashboard rows with fallback icons when agent-icons request fails", async () => {
+    apiState.failPaths = ["/api/user/agent-icons"];
+    apiState.agentRowsOverride = [
+      {
+        agent: "openclaw",
+        request_count: 2,
+        prompt_tokens: 100,
+        completion_tokens: 50,
+        total_tokens: 150,
+        cost_platform_nanos: "3000000000",
+      },
+      {
+        agent: "",
+        request_count: 3,
+        prompt_tokens: 20,
+        completion_tokens: 10,
+        total_tokens: 30,
+        cost_platform_nanos: "2000000000",
+      },
+    ];
+    renderPage({ iconsProvider: true });
+
+    const summary = screen.getByTestId("summary-card");
+    expect(await within(summary).findByText("openclaw")).toBeTruthy();
+    expect(within(summary).getByText("Unrecognized agent")).toBeTruthy();
+    await within(screen.getByTestId("logs-card")).findByText("log-model");
+    expect(within(summary).getByText("Unrecognized agent").closest("td")?.querySelector("img[data-brand-icon]")).toBeNull();
   });
 });

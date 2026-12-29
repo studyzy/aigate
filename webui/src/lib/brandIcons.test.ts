@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveAgentIcon, resolveModelIcon, resolveProviderIcon } from "./brandIcons";
+import {
+  listBuiltinIcons,
+  resolveAgentIcon,
+  resolveConfiguredIcon,
+  resolveModelIcon,
+  resolveProviderIcon,
+} from "./brandIcons";
 
 describe("resolveAgentIcon", () => {
   it("maps CodeBuddy agent variants to the CodeBuddy icon", () => {
@@ -79,6 +85,67 @@ describe("resolveModelIcon", () => {
     expect(resolveModelIcon({}).key).toBe("generic-model");
     expect(resolveModelIcon(undefined).key).toBe("generic-model");
     expect(resolveModelIcon({ modelId: "unknown-model", provider: "unknown-vendor" }).key).toBe("generic-model");
+  });
+});
+
+describe("resolveConfiguredIcon", () => {
+  it("returns null for empty or unrecognized icon strings", () => {
+    expect(resolveConfiguredIcon("")).toBeNull();
+    expect(resolveConfiguredIcon(null)).toBeNull();
+    expect(resolveConfiguredIcon(undefined)).toBeNull();
+    expect(resolveConfiguredIcon("https://example.com/icon.png")).toBeNull();
+    expect(resolveConfiguredIcon("pi")).toBeNull();
+  });
+
+  it("resolves existing builtin keys and rejects unknown or prototype keys", () => {
+    expect(resolveConfiguredIcon("builtin:codex")).toEqual(resolveAgentIcon("codex"));
+    expect(resolveConfiguredIcon("builtin:nonexistent-key")).toBeNull();
+    expect(resolveConfiguredIcon("builtin:constructor")).toBeNull();
+    expect(resolveConfiguredIcon("builtin:__proto__")).toBeNull();
+  });
+
+  it("resolves PNG data URIs to the custom icon", () => {
+    const uri = "data:image/png;base64,iVBORw0KGgo=";
+    expect(resolveConfiguredIcon(uri)).toEqual({ key: "custom", src: uri });
+  });
+});
+
+describe("listBuiltinIcons", () => {
+  it("lists built-in icons sorted by key as fresh arrays", () => {
+    const list = listBuiltinIcons();
+    const keys = list.map((item) => item.key);
+    expect(keys).toContain("codex");
+    expect(keys).toContain("pi");
+    expect(keys).toEqual([...keys].sort());
+    expect(list.find((item) => item.key === "codex")?.src).toBe(resolveAgentIcon("codex").src);
+    expect(listBuiltinIcons()).not.toBe(list);
+  });
+});
+
+describe("resolveAgentIcon with customIcons", () => {
+  it("overrides a known agent with a configured builtin icon", () => {
+    expect(resolveAgentIcon("codex", { codex: "builtin:pi" }).key).toBe("pi");
+  });
+
+  it("falls back to the static mapping when the configured builtin key does not exist", () => {
+    expect(resolveAgentIcon("codex", { codex: "builtin:nonexistent-key" }).key).toBe("codex");
+    expect(resolveAgentIcon("codex", { codex: "builtin:constructor" }).key).toBe("codex");
+  });
+
+  it("returns the custom icon for a PNG data URI override", () => {
+    const uri = "data:image/png;base64,iVBORw0KGgo=";
+    expect(resolveAgentIcon("codex", { codex: uri })).toEqual({ key: "custom", src: uri });
+  });
+
+  it("matches custom icon keys case-insensitively", () => {
+    expect(resolveAgentIcon("Hermes", { hermes: "builtin:pi" }).key).toBe("pi");
+  });
+
+  it("keeps original static behavior without customIcons or on empty override", () => {
+    expect(resolveAgentIcon("codex").key).toBe("codex");
+    expect(resolveAgentIcon("codex", {}).key).toBe("codex");
+    expect(resolveAgentIcon("codex", { codex: "" }).key).toBe("codex");
+    expect(resolveAgentIcon("unknown-agent", { other: "builtin:pi" }).key).toBe("generic-agent");
   });
 });
 

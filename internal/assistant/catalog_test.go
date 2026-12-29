@@ -450,8 +450,8 @@ func TestCatalogDescriptionsCoverOperationsAndParams(t *testing.T) {
 			}
 		}
 	}
-	if totalBytes > 36<<10 {
-		t.Fatalf("全部工具描述共 %d 字节，超过 36 KiB 预算", totalBytes)
+	if totalBytes > 40<<10 {
+		t.Fatalf("全部工具描述共 %d 字节，超过 40 KiB 预算", totalBytes)
 	}
 	if pathParamTotal == 0 {
 		t.Fatalf("未在目录路径中发现任何 {params} 占位符")
@@ -478,7 +478,7 @@ func TestCatalogDescriptionsCoverOperationsAndParams(t *testing.T) {
 		t.Fatalf("POST /admin/users 描述缺少 $ref 展开的 password 字段: %s", line)
 	}
 	t.Logf("描述总字节=%d（预算 %d），路径参数占位符=%d，body 操作=%d",
-		totalBytes, 36<<10, pathParamTotal, bodyOps)
+		totalBytes, 40<<10, pathParamTotal, bodyOps)
 }
 
 // findGroupDesc 返回指定分组的描述文本（不存在时测试失败）。
@@ -622,8 +622,8 @@ func TestCatalogDescriptionBudgetFailClosed(t *testing.T) {
 		t.Fatalf("单组超预算错误信息应说明预算: %v", err)
 	}
 
-	ops := make([]openapispec.OpenAPIOperation, 0, 6)
-	for i := 0; i < 6; i++ {
+	ops := make([]openapispec.OpenAPIOperation, 0, 7)
+	for i := 0; i < 7; i++ {
 		ops = append(ops, openapispec.OpenAPIOperation{
 			ID:      fmt.Sprintf("get_admin_g%d_x", i),
 			Method:  "get",
@@ -635,7 +635,7 @@ func TestCatalogDescriptionBudgetFailClosed(t *testing.T) {
 	total := &openapispec.OpenAPISpec{Hash: "h", Operations: ops}
 	cat, err = assistant.BuildCatalog(total)
 	if err == nil {
-		t.Fatalf("整包描述超过 36 KiB 应返回错误而不是截断")
+		t.Fatalf("整包描述超过 40 KiB 应返回错误而不是截断")
 	}
 	if cat != nil {
 		t.Fatalf("整包超预算时不应返回部分目录")
@@ -652,6 +652,7 @@ func TestCatalogClassificationTables(t *testing.T) {
 		"/admin/provider-models/discover",
 		"/admin/provider-models/probe-protocols",
 		"/admin/service-models/{id}/preview",
+		"/admin/settings/agent-identify-test",
 		"/admin/settings/test-email",
 		"/admin/mcp/servers/test",
 		"/admin/mcp/servers/{id}/test",
@@ -672,7 +673,7 @@ func TestCatalogClassificationTables(t *testing.T) {
 		"get /admin/audit-logs/export",
 		"get /admin/finops/showback",
 	}
-	if len(readOnlyPosts) != 9 || len(sensitiveReads) != 3 || len(selfCredentials) != 2 || len(fileOutputs) != 3 {
+	if len(readOnlyPosts) != 10 || len(sensitiveReads) != 3 || len(selfCredentials) != 2 || len(fileOutputs) != 3 {
 		t.Fatalf("分类清单长度与设计不一致")
 	}
 

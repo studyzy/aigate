@@ -524,7 +524,7 @@ func run() error {
 	restrictedAdminMux := http.NewServeMux()
 	admin.Register(restrictedAdminMux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, adminOpts...)
 	restrictedUserMux := http.NewServeMux()
-	userapi.Register(restrictedUserMux, store, loginLimiter)
+	userapi.Register(restrictedUserMux, store, loginLimiter, userapi.WithAgentIconsProvider(agentUAEng.Profiles))
 	toolHandler := assistant.NewRestrictedMux(catalog, restrictedAdminMux, restrictedUserMux)
 	rt, err := assistant.NewRuntime(assistant.RuntimeDeps{
 		Store:        store,
@@ -549,7 +549,7 @@ func run() error {
 	usageWorker.Start()
 	addCleanup(func(ctx context.Context) { usageWorker.Stop(ctx) })
 	admin.Register(mux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, append(adminOpts, admin.WithAssistant(rt.Service))...)
-	userapi.Register(mux, store, loginLimiter)
+	userapi.Register(mux, store, loginLimiter, userapi.WithAgentIconsProvider(agentUAEng.Profiles))
 
 	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；其余未匹配路径保持 404。
 	mux.Handle("/ui/", webui.Handler())

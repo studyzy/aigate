@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useContext, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
@@ -20,6 +20,7 @@ import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { Card, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import { AgentIconsContext } from "@/lib/agentIcons";
 import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
 import { formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
 import { uniqueLabels } from "@/lib/labels";
@@ -58,6 +59,7 @@ export function formatCompactNumber(value: number, locale: string): string {
 export function DashboardPage() {
   const { t, lang } = useI18n();
   const { resolved } = useTheme();
+  const customIcons = useContext(AgentIconsContext);
   const [range, setRange] = useState<Range>("7d");
   // 图例图标取序列自身的 stroke，亮/暗两套图例都需与背景保持足够对比度。
   const chartSeries = CHART_SERIES[resolved];
@@ -411,7 +413,7 @@ export function DashboardPage() {
                 key: row.agent ?? "",
                 label: row.agent || "—",
                 value: row.total_tokens ?? 0,
-                icon: <EntityIcon icon={resolveAgentIcon(row.agent)} />,
+                icon: <EntityIcon icon={resolveAgentIcon(row.agent, customIcons)} />,
               }))}
             />
           </div>

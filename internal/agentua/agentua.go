@@ -11,7 +11,7 @@
 //
 //
 
-// Package agentua 按可配置规则把 User-Agent 解析为归一化的 Agent 标识。
+// Package agentua 按可配置规则从 HTTP Header 或系统提示词识别 Agent 并提供 Agent 图标配置快照。
 // 请求路径只读进程内规则快照，引擎通过存储加载与刷新规则，供用量记账按 Agent 维度聚合时调用。
 package agentua
 
