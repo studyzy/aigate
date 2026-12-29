@@ -13,10 +13,11 @@
 
 package agentua
 
-// 本文件实现 Agent 识别规则与图标配置的快照引擎：全量加载、原子替换与后台 TTL 刷新。
+// 本文件实现 Agent 识别规则、图标配置与工作目录规则的快照引擎：全量加载、原子替换与后台 TTL 刷新。
 //
 // 并发模型：
-//   - 请求路径 Parse / Classify / Identify / Profiles / IconFor 只做一次 atomic.Pointer 读，无锁、不访问存储；
+//   - 请求路径 Parse / Classify / Identify / Profiles / IconFor / ExtractWorkdir / HasWorkdirRules
+//     只做一次 atomic.Pointer 读，无锁、不访问存储；
 //   - Reload 用 reloadMu 串行化，规则与图标一起加载完成后整体替换快照，失败保留旧快照；
 //   - Start 首次加载成功后写入初始识别规则（仅在尚未初始化时，必要时先从旧 UA 规则迁移）并启动周期性刷新，
 //     Stop 取消刷新且不等待，可重复调用。
@@ -38,13 +39,14 @@ import (
 // agentUASnapshotTTL 是后台快照刷新周期，让多实例部署在 30 秒内收敛。
 const agentUASnapshotTTL = 30 * time.Second
 
-// engineSnapshot 是一次加载得到的不可变快照：已编译规则集合与按规范名索引的图标配置。
+// engineSnapshot 是一次加载得到的不可变快照：已编译识别规则、按规范名索引的图标配置与已编译工作目录规则。
 type engineSnapshot struct {
-	rules    *Rules
-	profiles map[string]Profile // key 为规范 agent name
+	rules        *Rules
+	profiles     map[string]Profile // key 为规范 agent name
+	workdirRules *WorkdirRules
 }
 
-// Engine 持有进程内识别规则与图标配置快照，请求路径只读快照，不访问存储。
+// Engine 持有进程内识别规则、图标配置与工作目录规则快照，请求路径只读快照，不访问存储。
 type Engine struct {
 	store    *model.Store
 	snapshot atomic.Pointer[engineSnapshot]
@@ -58,7 +60,8 @@ type Engine struct {
 	cancel    context.CancelFunc
 }
 
-// NewEngine 创建引擎；Start 或 Reload 之前 Parse/Identify 视快照为空，Profiles 为空，IconFor 返回空串。
+// NewEngine 创建引擎；Start 或 Reload 之前 Parse/Identify/ExtractWorkdir 视快照为空，
+// Profiles 为空，IconFor 返回空串，HasWorkdirRules 返回 false。
 func NewEngine(store *model.Store) *Engine {
 	return &Engine{store: store}
 }
@@ -189,10 +192,38 @@ func (e *Engine) IconFor(name string) string {
 	return snap.profiles[strings.ToLower(strings.TrimSpace(name))].Icon
 }
 
-// load 读取识别规则与图标配置并原子替换快照；调用方必须持有 reloadMu。
+// ExtractWorkdir 按当前快照中该 Agent 的工作目录规则从 Prompt 文本抽取工作目录；
+// nil 引擎、未初始化快照、未配置规则或无命中时返回空串。
+func (e *Engine) ExtractWorkdir(agent, promptText string) string {
+	if e == nil {
+		return ""
+	}
+	snap := e.snapshot.Load()
+	if snap == nil || snap.workdirRules == nil {
+		return ""
+	}
+	return snap.workdirRules.Extract(agent, promptText)
+}
+
+// HasWorkdirRules 报告当前快照是否为该 Agent 配置了工作目录规则；
+// nil 引擎或未初始化快照返回 false。
+func (e *Engine) HasWorkdirRules(agent string) bool {
+	if e == nil {
+		return false
+	}
+	snap := e.snapshot.Load()
+	if snap == nil || snap.workdirRules == nil {
+		return false
+	}
+	return snap.workdirRules.hasAgent(agent)
+}
+
+// load 读取识别规则、图标配置与工作目录规则并原子替换快照；调用方必须持有 reloadMu。
 // agent_identify_rules 为空串表示尚未初始化：seed 为 true 时先由旧 agent_ua_rules 迁移
 // （旧规则损坏直接报错，不回退默认值），再经 SeedAgentIdentifyRules CAS 写入并回读数据库权威值
 // （并发启动时以实际写入结果为准，避免本地快照与数据库不一致）；seed 为 false 时返回错误。
+// agent_workdir_rules 为空串同样表示尚未初始化：seed 为 true 时校验默认种子后 CAS 写入并回读
+// 权威值，seed 为 false 时返回错误；非空则解码编译，失败返回错误（Reload 保留旧快照）。
 func (e *Engine) load(ctx context.Context, seed bool) error {
 	st, err := e.store.GetSettings(ctx)
 	if err != nil {
@@ -228,6 +259,36 @@ func (e *Engine) load(ctx context.Context, seed bool) error {
 	if err != nil {
 		return err
 	}
+	workdirRaw := st.AgentWorkdirRules
+	if workdirRaw == "" {
+		if !seed {
+			return errors.New("agent_workdir_rules is not initialized")
+		}
+		defaultRaw := DefaultWorkdirRulesJSON()
+		defaultRules, err := DecodeWorkdirRules(defaultRaw)
+		if err != nil {
+			return fmt.Errorf("validate default agent_workdir_rules: %w", err)
+		}
+		if _, err := CompileWorkdirRules(defaultRules); err != nil {
+			return fmt.Errorf("validate default agent_workdir_rules: %w", err)
+		}
+		if _, err := e.store.SeedAgentWorkdirRules(ctx, string(defaultRaw)); err != nil {
+			return fmt.Errorf("seed agent_workdir_rules: %w", err)
+		}
+		st, err = e.store.GetSettings(ctx)
+		if err != nil {
+			return fmt.Errorf("load agent_workdir_rules after seed: %w", err)
+		}
+		workdirRaw = st.AgentWorkdirRules
+	}
+	workdirRules, err := DecodeWorkdirRules([]byte(workdirRaw))
+	if err != nil {
+		return err
+	}
+	compiledWorkdir, err := CompileWorkdirRules(workdirRules)
+	if err != nil {
+		return err
+	}
 	rows, err := e.store.ListAgentProfiles(ctx)
 	if err != nil {
 		return fmt.Errorf("list agent_profiles: %w", err)
@@ -236,7 +297,7 @@ func (e *Engine) load(ctx context.Context, seed bool) error {
 	for _, row := range rows {
 		profiles[strings.ToLower(strings.TrimSpace(row.Name))] = Profile{Name: row.Name, Icon: row.Icon}
 	}
-	e.snapshot.Store(&engineSnapshot{rules: compiled, profiles: profiles})
+	e.snapshot.Store(&engineSnapshot{rules: compiled, profiles: profiles, workdirRules: compiledWorkdir})
 	return nil
 }
 

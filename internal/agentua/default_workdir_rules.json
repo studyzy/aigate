@@ -1,0 +1,5 @@
+[
+  {"agent": "codex", "pattern": "<cwd>([^<\\r\\n]+)</cwd>"},
+  {"agent": "kilo-code", "pattern": "(?m)^Working directory: ([^\\r\\n]+)$"},
+  {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
+]

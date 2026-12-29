@@ -66,6 +66,9 @@ func TestEngineSeedsDefaultRulesOnStart(t *testing.T) {
 	if st.AgentIdentifyRules == "" {
 		t.Fatal("AgentIdentifyRules is empty, want seeded default identify rules")
 	}
+	if st.AgentWorkdirRules != string(agentua.DefaultWorkdirRulesJSON()) {
+		t.Fatalf("AgentWorkdirRules = %q, want seeded DefaultWorkdirRulesJSON", st.AgentWorkdirRules)
+	}
 	seeded, err := agentua.DecodeIdentifyRules([]byte(st.AgentIdentifyRules))
 	if err != nil {
 		t.Fatalf("DecodeIdentifyRules(seeded): %v", err)
