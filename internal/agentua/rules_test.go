@@ -14,6 +14,7 @@
 package agentua_test
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -26,16 +27,18 @@ func TestDecodeRulesValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeRules() error = %v", err)
 	}
-	if len(rules) != 1 || rules[0].Name != "" {
-		t.Fatalf("DecodeRules() = %+v, want one rule with empty name", rules)
+	if len(rules) != 1 || rules[0].Name != "" ||
+		rules[0].Source != agentua.SourceHeader || rules[0].Header != agentua.DefaultHeaderName {
+		t.Fatalf("DecodeRules() = %+v, want one normalized User-Agent capture rule", rules)
 	}
 
 	rules, err = agentua.DecodeRules([]byte(`[{"pattern":"^codex","name":"codex"}]`))
 	if err != nil {
 		t.Fatalf("DecodeRules() error = %v", err)
 	}
-	if len(rules) != 1 || rules[0].Name != "codex" {
-		t.Fatalf("DecodeRules() = %+v, want one rule named codex", rules)
+	if len(rules) != 1 || rules[0].Name != "codex" ||
+		rules[0].Source != agentua.SourceHeader || rules[0].Header != agentua.DefaultHeaderName {
+		t.Fatalf("DecodeRules() = %+v, want one normalized User-Agent rule named codex", rules)
 	}
 
 	rules, err = agentua.DecodeRules([]byte(`[]`))
@@ -60,6 +63,8 @@ func TestDecodeRulesInvalid(t *testing.T) {
 		{"fixed bad name", `[{"pattern":"^codex","name":"Codex"}]`, "agent_ua_rules[0].name must be a canonical agent name"},
 		{"fixed overlong", `[{"pattern":"^x","name":"` + strings.Repeat("a", 65) + `"}]`, "agent_ua_rules[0].name must be a canonical agent name"},
 		{"unknown field", `[{"pattern":"^(codex)","unknown":1}]`, "unknown field"},
+		{"bad source", `[{"source":"body","pattern":"^(codex)"}]`, "agent_ua_rules[0].source must be header or system_prompt"},
+		{"credential header", `[{"header":"Authorization","pattern":"^(codex)"}]`, "agent_ua_rules[0].header must not be a credential header"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,17 +83,131 @@ func TestMarshalRules(t *testing.T) {
 	if got := agentua.MarshalRules(nil); got != "[]" {
 		t.Fatalf("MarshalRules(nil) = %q, want %q", got, "[]")
 	}
-	rules := []agentua.Rule{{Pattern: "^x"}, {Pattern: "^y", Name: "y"}}
-	if got, want := agentua.MarshalRules(rules), `[{"pattern":"^x"},{"pattern":"^y","name":"y"}]`; got != want {
+	rules := []agentua.Rule{{Pattern: "^(x)"}, {Pattern: "^y", Name: "y"}}
+	if got, want := agentua.MarshalRules(rules), `[{"source":"header","header":"User-Agent","pattern":"^(x)"},{"source":"header","header":"User-Agent","pattern":"^y","name":"y"}]`; got != want {
 		t.Fatalf("MarshalRules() = %q, want %q", got, want)
 	}
-	valid := []agentua.Rule{{Pattern: "^(x)"}, {Pattern: "^y", Name: "y"}}
+	valid := []agentua.Rule{
+		{Source: "header", Header: "User-Agent", Pattern: "^(x)"},
+		{Source: "header", Header: "User-Agent", Pattern: "^y", Name: "y"},
+		{Source: "system_prompt", Pattern: "^You are Hermes", Name: "hermes"},
+	}
 	decoded, err := agentua.DecodeRules([]byte(agentua.MarshalRules(valid)))
 	if err != nil {
 		t.Fatalf("DecodeRules() error = %v", err)
 	}
 	if !reflect.DeepEqual(decoded, valid) {
 		t.Fatalf("round trip = %+v, want %+v", decoded, valid)
+	}
+	// 非法行保留原行，不被丢弃也不被部分改写。
+	mixed := []agentua.Rule{{Pattern: "^(x)"}, {Pattern: "("}}
+	if got, want := agentua.MarshalRules(mixed), `[{"source":"header","header":"User-Agent","pattern":"^(x)"},{"pattern":"("}]`; got != want {
+		t.Fatalf("MarshalRules(invalid item) = %q, want %q", got, want)
+	}
+}
+
+func TestIdentifyRulesSourceAndHeader(t *testing.T) {
+	rules, err := agentua.DecodeIdentifyRules([]byte(`[
+		{"pattern":"^(ua)"},
+		{"source":"header","header":"x-agent-name","pattern":"^([A-Za-z]+)$"},
+		{"source":"system_prompt","pattern":"^You are Hermes","name":"hermes"}
+	]`))
+	if err != nil {
+		t.Fatalf("DecodeIdentifyRules: %v", err)
+	}
+	if rules[0].Source != "header" || rules[0].Header != "User-Agent" {
+		t.Fatalf("default header normalize = %+v", rules[0])
+	}
+	if rules[1].Header != "X-Agent-Name" {
+		t.Fatalf("CanonicalHeaderKey = %q, want X-Agent-Name", rules[1].Header)
+	}
+	if rules[2].Header != "" {
+		t.Fatalf("prompt rule header = %q, want empty", rules[2].Header)
+	}
+}
+
+func TestIdentifyRulesRejectSensitiveHeadersAndLimits(t *testing.T) {
+	cases := []string{
+		`[{"source":"header","header":"Authorization","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"header","header":"COOKIE","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"header","header":"x-api-key","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"header","header":"x-api-token","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"bogus","pattern":"^a$","name":"a"}]`,
+		`[{"source":"system_prompt","header":"X-Foo","pattern":"^a$","name":"a"}]`,
+		`[{"source":"header","header":"Bad Header Name","pattern":"^a$","name":"a"}]`,
+		`[{"source":"header","header":"X-Api-Key2","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"header","header":"Proxy-Authorization","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"header","header":"Set-Cookie","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"header","header":"Api-Key","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"header","header":"X-Auth-Token","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"header","header":"X-Access-Token","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"header","header":"X-Api-Secret-Key-Id","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"header","header":"X-Header:Injected","pattern":"^([A-Za-z]+)$"}]`,
+		`[{"source":"system_prompt","pattern":"^a","name":"UPPER"}]`,
+	}
+	for _, raw := range cases {
+		if _, err := agentua.DecodeIdentifyRules([]byte(raw)); err == nil {
+			t.Fatalf("expected error for %s", raw)
+		}
+	}
+	if _, err := agentua.DecodeRules([]byte("{")); err == nil || !strings.HasPrefix(err.Error(), "agent_ua_rules") {
+		t.Fatalf("legacy prefix err = %v", err)
+	}
+	if _, err := agentua.DecodeIdentifyRules([]byte("{")); err == nil || !strings.HasPrefix(err.Error(), "agent_identify_rules") {
+		t.Fatalf("identify prefix err = %v", err)
+	}
+	many := make([]agentua.Rule, 101)
+	for i := range many {
+		many[i] = agentua.Rule{Source: "system_prompt", Pattern: "^x", Name: "x"}
+	}
+	rawMany, _ := json.Marshal(many)
+	if _, err := agentua.DecodeIdentifyRules(rawMany); err == nil || !strings.HasPrefix(err.Error(), "agent_identify_rules must contain at most 100 items") {
+		t.Fatalf("expected >100 rules rejected, got %v", err)
+	}
+	if _, err := agentua.DecodeRules(rawMany); err == nil || !strings.HasPrefix(err.Error(), "agent_ua_rules must contain at most 100 items") {
+		t.Fatalf("expected >100 legacy rules rejected with legacy label, got %v", err)
+	}
+	// pattern 超 512 字节拒绝
+	longPat := strings.Repeat("a", 513)
+	rawLong, _ := json.Marshal([]agentua.Rule{{Source: "system_prompt", Pattern: longPat, Name: "x"}})
+	if _, err := agentua.DecodeIdentifyRules(rawLong); err == nil {
+		t.Fatal("expected >512 byte pattern rejected")
+	}
+	// 512 字节整好允许
+	exactPat := strings.Repeat("a", 511) + "b"
+	rawExact, _ := json.Marshal([]agentua.Rule{{Source: "system_prompt", Pattern: exactPat, Name: "x"}})
+	if _, err := agentua.DecodeIdentifyRules(rawExact); err != nil {
+		t.Fatalf("512 byte pattern should be accepted: %v", err)
+	}
+}
+
+func TestCompileRulesValidatesAndNormalizes(t *testing.T) {
+	if _, err := agentua.CompileRules([]agentua.Rule{{Header: "Authorization", Pattern: "^(a)"}}); err == nil {
+		t.Fatal("CompileRules should reject credential header")
+	}
+	if _, err := agentua.CompileRules([]agentua.Rule{{Source: "system_prompt", Pattern: "^x", Name: "x"}}); err != nil {
+		t.Fatalf("CompileRules(valid prompt rule) = %v", err)
+	}
+}
+
+func TestReplaceUserAgentRulesKeepsPromptBeforeCatchAll(t *testing.T) {
+	current := []agentua.Rule{
+		{Source: "header", Header: "User-Agent", Pattern: "^(codex)"},
+		{Source: "system_prompt", Header: "", Pattern: "^You are OpenClaw", Name: "openclaw"},
+		{Source: "header", Header: "X-Custom", Pattern: "^([A-Za-z]+)"},
+		{Source: "header", Header: "User-Agent", Pattern: agentua.DefaultCatchAllPattern},
+	}
+	incoming := []agentua.Rule{
+		{Source: "header", Header: "User-Agent", Pattern: "^(codex2)"},
+		{Source: "header", Header: "User-Agent", Pattern: agentua.DefaultCatchAllPattern},
+	}
+	got := agentua.ReplaceUserAgentRules(current, incoming)
+	if len(got) != 4 || got[0].Pattern != "^(codex2)" ||
+		got[1].Source != "system_prompt" || got[2].Header != "X-Custom" || got[3].Pattern != agentua.DefaultCatchAllPattern {
+		t.Fatalf("merged order wrong: %+v", got)
+	}
+	if cleared := agentua.ReplaceUserAgentRules(current, nil); len(cleared) != 0 || cleared == nil {
+		t.Fatalf("expected non-nil empty list, got %#v", cleared)
 	}
 }
 
