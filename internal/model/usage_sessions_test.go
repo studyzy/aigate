@@ -370,6 +370,98 @@ func TestListUsageSessions_FiltersAndOwnership(t *testing.T) {
 		[]model.UsageSessionModel{{Provider: "anthropic", Model: "claude-3"}})
 }
 
+// 归属兜底分支：归属调用 session_id 为空时取会话内最早非空 session_id；
+// 全会话 api_key_id 均为 0 时归属回退最早调用（同 created_at 按 id 升序），
+// 且归属筛选（窗口函数归属子查询）按该回退归属命中。
+func TestListUsageSessions_OwnershipFallbackBranches(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	base := time.Now().UTC().Truncate(time.Second)
+
+	// 会话 fb：归属调用（base，api_key_id=21）的 session_id 为空；
+	// 兜底取最早非空 early-sid（base+1s），而不是更晚的 late-sid（base+2s）。
+	insertUsageSessionCall(t, store, &model.LLMUsageLog{
+		SessionKey: "fb", SessionID: "", APIKeyID: 21, UserID: 4, GroupID: 31,
+		ProviderModelID: 41, Provider: "openai", Model: "gpt-4o", Agent: "a1",
+		StatusCode: 200, CreatedAt: base,
+	})
+	insertUsageSessionCall(t, store, &model.LLMUsageLog{
+		SessionKey: "fb", SessionID: "early-sid", APIKeyID: 21, UserID: 4, GroupID: 31,
+		ProviderModelID: 41, Provider: "openai", Model: "gpt-4o", Agent: "a1",
+		StatusCode: 200, CreatedAt: base.Add(time.Second),
+	})
+	insertUsageSessionCall(t, store, &model.LLMUsageLog{
+		SessionKey: "fb", SessionID: "late-sid", ProviderModelID: 42,
+		Provider: "openai", Model: "gpt-4o-mini", Agent: "a2",
+		StatusCode: 500, CreatedAt: base.Add(2 * time.Second),
+	})
+
+	// 会话 zero：全部调用 api_key_id=0，user/group 各不相同；归属取最早调用，
+	// 同 created_at 按 id 升序，因此先插入的 5/7 胜出（不是同时间的 6/8，也非更晚的 9/9）。
+	insertUsageSessionCall(t, store, &model.LLMUsageLog{
+		SessionKey: "zero", SessionID: "sid-zero", APIKeyID: 0, UserID: 5, GroupID: 7,
+		ProviderModelID: 51, Provider: "p", Model: "m", StatusCode: 200, CreatedAt: base,
+	})
+	insertUsageSessionCall(t, store, &model.LLMUsageLog{
+		SessionKey: "zero", SessionID: "sid-zero", APIKeyID: 0, UserID: 6, GroupID: 8,
+		ProviderModelID: 51, Provider: "p", Model: "m", StatusCode: 200, CreatedAt: base,
+	})
+	insertUsageSessionCall(t, store, &model.LLMUsageLog{
+		SessionKey: "zero", SessionID: "sid-zero", APIKeyID: 0, UserID: 9, GroupID: 9,
+		ProviderModelID: 51, Provider: "p", Model: "m", StatusCode: 200, CreatedAt: base.Add(time.Second),
+	})
+
+	// 无筛选：覆盖归属行查询与 session_id 兜底查询，两会话都返回。
+	sessions, total, err := store.ListUsageSessions(ctx, model.UsageFilter{}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageSessions: %v", err)
+	}
+	if total != 2 || len(sessions) != 2 {
+		t.Fatalf("total/len = %d/%d, want 2/2", total, len(sessions))
+	}
+	fb := sessionByKey(t, sessions, "fb")
+	if fb.SessionID != "early-sid" {
+		t.Fatalf("fb session_id = %q, want early-sid（归属调用为空时取最早非空）", fb.SessionID)
+	}
+	if fb.APIKeyID != 21 || fb.UserID != 4 || fb.GroupID != 31 {
+		t.Fatalf("fb owner = %d/%d/%d, want 21/4/31", fb.APIKeyID, fb.UserID, fb.GroupID)
+	}
+	if fb.CallCount != 3 || fb.TurnCount != 3 || fb.SuccessCount != 2 || fb.FailureCount != 1 {
+		t.Fatalf("fb counts = calls %d/turns %d/success %d/fail %d, want 3/3/2/1",
+			fb.CallCount, fb.TurnCount, fb.SuccessCount, fb.FailureCount)
+	}
+	zero := sessionByKey(t, sessions, "zero")
+	if zero.APIKeyID != 0 || zero.UserID != 5 || zero.GroupID != 7 {
+		t.Fatalf("zero owner = %d/%d/%d, want 0/5/7（全 0 归属取最早调用，同时间按 id）",
+			zero.APIKeyID, zero.UserID, zero.GroupID)
+	}
+	if zero.SessionID != "sid-zero" || zero.CallCount != 3 {
+		t.Fatalf("zero session_id/calls = %q/%d, want sid-zero/3", zero.SessionID, zero.CallCount)
+	}
+
+	// 带归属筛选：真正执行窗口函数归属子查询；全 0 会话按回退归属（5/7）命中，
+	// user=6 不命中（尽管会话内存在该 user 的调用）。
+	filtered, totalFiltered, err := store.ListUsageSessions(ctx, model.UsageFilter{UserID: 5}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageSessions UserID=5: %v", err)
+	}
+	if totalFiltered != 1 || len(filtered) != 1 || filtered[0].Key != "zero" {
+		t.Fatalf("UserID=5 = %+v (total %d), want only zero with total 1", filtered, totalFiltered)
+	}
+	if filtered[0].APIKeyID != 0 || filtered[0].UserID != 5 || filtered[0].GroupID != 7 {
+		t.Fatalf("UserID=5 owner = %d/%d/%d, want 0/5/7",
+			filtered[0].APIKeyID, filtered[0].UserID, filtered[0].GroupID)
+	}
+
+	none, totalNone, err := store.ListUsageSessions(ctx, model.UsageFilter{UserID: 6}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageSessions UserID=6: %v", err)
+	}
+	if totalNone != 0 || len(none) != 0 {
+		t.Fatalf("UserID=6 total/len = %d/%d, want 0/0", totalNone, len(none))
+	}
+}
+
 // 排序、分页与默认参数：按匹配调用的 MAX(created_at) 倒序，同值按 session_key 倒序；
 // 时间筛选后只按匹配调用排序；默认 page=1/pageSize=50，越界页码返回非 nil 空切片且 total 不变。
 func TestListUsageSessions_SortPaginationAndDefault(t *testing.T) {
