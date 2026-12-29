@@ -37,6 +37,7 @@ const baseSettings: Settings = {
   agent_identify_rules: [
     { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
   ],
+  agent_workdir_rules: [],
   smtp_host: "",
   smtp_port: 587,
   smtp_username: "",

@@ -105,6 +105,24 @@ vi.mock("@/lib/api", () => {
       cost_platform_nanos: "1000000000",
     },
   ];
+  const workDirRows = () => [
+    {
+      work_dir: "/data/workspace",
+      request_count: 5,
+      prompt_tokens: 100,
+      completion_tokens: 50,
+      total_tokens: 150,
+      cost_platform_nanos: "1000000000",
+    },
+    {
+      work_dir: "",
+      request_count: 2,
+      prompt_tokens: 50,
+      completion_tokens: 25,
+      total_tokens: 75,
+      cost_platform_nanos: "2500000000",
+    },
+  ];
   const totals = (rows: Array<Record<string, unknown>>) => {
     let request_count = 0;
     let prompt_tokens = 0;
@@ -165,7 +183,9 @@ vi.mock("@/lib/api", () => {
             ? (apiState.agentRowsOverride ?? agentRows())
             : groupBy === "key"
               ? keyRows()
-              : modelRows();
+              : groupBy === "work_dir"
+                ? workDirRows()
+                : modelRows();
         return Promise.resolve({
           group_by: groupBy,
           platform_currency: "USD",
@@ -415,6 +435,46 @@ describe("MyDashboardPage", () => {
     await waitFor(() => expect(within(summary).getByText("board-m1")).toBeTruthy());
     expect(within(summary).getByText("#42")).toBeTruthy();
     expect(within(summary).getByText("—")).toBeTruthy();
+  });
+
+  it("renders the work directory tab with unknown directory fallback, sorting and totals", async () => {
+    renderPage();
+    await screen.findByText("codex");
+
+    fireEvent.click(screen.getByRole("button", { name: "Working directory usage" }));
+    await waitFor(() => expect(apiPaths()).toContain(dashboardPath("work_dir")));
+
+    const summary = screen.getByTestId("summary-card");
+    expect(await within(summary).findByRole("columnheader", { name: "Working directory" })).toBeTruthy();
+    expect(within(summary).getByText("/data/workspace")).toBeTruthy();
+    expect(within(summary).getByText("Unknown working directory")).toBeTruthy();
+
+    const bodyRows = () =>
+      within(summary)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.textContent ?? "");
+    await waitFor(() => expect(bodyRows()).toHaveLength(2));
+    expect(bodyRows()[0]).toContain("Unknown working directory");
+    expect(bodyRows()[1]).toContain("/data/workspace");
+
+    fireEvent.click(within(summary).getByRole("button", { name: "Requests" }));
+    await waitFor(() => expect(bodyRows()[0]).toContain("/data/workspace"));
+    expect(bodyRows()[1]).toContain("Unknown working directory");
+
+    fireEvent.click(within(summary).getByRole("button", { name: "Cost" }));
+    await waitFor(() => expect(bodyRows()[0]).toContain("Unknown working directory"));
+    expect(bodyRows()[1]).toContain("/data/workspace");
+
+    const totalsList = summary.querySelector("dl") as HTMLElement;
+    const totalText = (label: string) =>
+      within(totalsList)
+        .getByText(label)
+        .closest("div")
+        ?.querySelector("dd")?.textContent;
+    expect(totalText("Input tokens")).toBe("150");
+    expect(totalText("Output tokens")).toBe("75");
+    expect(totalText("Total cost")).toBe("$3.50");
   });
 
   it("shares the daily query between the heatmap and the spend trend", async () => {

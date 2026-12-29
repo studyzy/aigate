@@ -560,6 +560,15 @@ export interface AgentIdentifyRule {
   name?: string;
 }
 
+/**
+ * AgentWorkdirRule 是一条工作目录提取规则：按 Agent 规范名绑定正则 pattern，
+ * pattern 须含唯一捕获组，命中后捕获组内容即工作目录。顺序即优先级。
+ */
+export interface AgentWorkdirRule {
+  agent: string;
+  pattern: string;
+}
+
 /** AgentProfile 是一个 Agent 名称与自定义图标的绑定；icon 为空串表示未自定义。 */
 export interface AgentProfile {
   name: string;
@@ -639,6 +648,8 @@ export interface Settings {
   agent_ua_rules: AgentUARule[];
   /** Agent 识别规则，顺序即优先级。 */
   agent_identify_rules: AgentIdentifyRule[];
+  /** Agent 工作目录提取规则，顺序即优先级。 */
+  agent_workdir_rules: AgentWorkdirRule[];
   /** SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。 */
   smtp_host: string;
   smtp_port: number;
@@ -759,13 +770,14 @@ export interface UsageLogRow {
   created_at: string;
 }
 
-export type UserUsageBreakdownGroupBy = "agent" | "key" | "service_model";
+export type UserUsageBreakdownGroupBy = "agent" | "key" | "service_model" | "work_dir";
 
 export interface UserUsageDashboardRow {
   agent?: string;
   api_key_id?: ID;
   service_model_id?: ID;
   service_model_name?: string;
+  work_dir?: string;
   request_count: number;
   prompt_tokens: number;
   completion_tokens: number;

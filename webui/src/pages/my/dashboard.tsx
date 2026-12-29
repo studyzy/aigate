@@ -39,11 +39,12 @@ const TABS = [
   { key: "agent", label: "my.dashboard.tab.agent" },
   { key: "key", label: "my.dashboard.tab.key" },
   { key: "service_model", label: "my.dashboard.tab.serviceModel" },
+  { key: "work_dir", label: "my.dashboard.tab.workDir" },
   { key: "trend", label: "my.dashboard.tab.trend" },
 ] as const;
 
 type DashboardTab = (typeof TABS)[number]["key"];
-type BreakdownGroup = "agent" | "key" | "service_model";
+type BreakdownGroup = "agent" | "key" | "service_model" | "work_dir";
 type SortKey = "requests" | "input" | "output" | "total" | "cost";
 type SortDir = "asc" | "desc";
 type TrendMetric = "cost" | "tokens";
@@ -189,6 +190,7 @@ export function MyDashboardPage() {
   const dimensionLabel = (row: UserUsageDashboardRow): string => {
     if (tab === "agent") return row.agent || t("my.dashboard.unknownAgent");
     if (tab === "key") return keyLabel(row.api_key_id);
+    if (tab === "work_dir") return row.work_dir || t("my.dashboard.unknownWorkDir");
     return row.service_model_name ||
       ((row.service_model_id ?? 0) > 0 ? "#" + row.service_model_id : "—");
   };
@@ -223,7 +225,9 @@ export function MyDashboardPage() {
       ? t("my.dashboard.col.agent")
       : tab === "key"
         ? t("my.dashboard.col.key")
-        : t("my.dashboard.col.model");
+        : tab === "work_dir"
+          ? t("my.dashboard.col.workDir")
+          : t("my.dashboard.col.model");
 
   const groupRows = breakdown.data?.rows ?? [];
   const sortedGroupRows = sortRows(groupRows, sort);
@@ -267,6 +271,7 @@ export function MyDashboardPage() {
   const groupRowKey = (row: UserUsageDashboardRow): string => {
     if (tab === "agent") return "agent:" + (row.agent ?? "");
     if (tab === "key") return "key:" + (row.api_key_id ?? 0);
+    if (tab === "work_dir") return "work_dir:" + (row.work_dir ?? "");
     return "model:" + (row.service_model_id ?? 0);
   };
 
