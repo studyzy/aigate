@@ -11,6 +11,7 @@
 | deepseek-harness | deepseek-harness.svg | deepseek-harness | https://asvg.app/assets/svg/deepseek-harness/deepseek-harness-logomark-color.svg |
 | gemini-cli | gemini-cli.svg | gemini-cli | https://asvg.app/assets/svg/gemini-cli/geminicli-symbol-color.svg |
 | kimi-code | kimi-code.svg | kimi-code | https://asvg.app/assets/svg/kimi-code/kimi-code-logomark-black.svg |
+| kilo-code | kilo-code.svg | Kilo Code | https://github.com/Kilo-Org/kilocode/blob/v7.11.3/packages/kilo-vscode/assets/icons/kilo-light.svg |
 | cursor | cursor.svg | cursor | https://asvg.app/assets/svg/cursor/cursor-logomark-color.svg |
 | opencode | opencode.svg | opencode | https://asvg.app/assets/svg/opencode/opencode-logomark-dark.svg |
 | github-copilot | github-copilot.svg | github-copilot | https://asvg.app/assets/svg/github-copilot/github-copilot-logomark-black.svg |

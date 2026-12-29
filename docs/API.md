@@ -2704,7 +2704,7 @@ earliest call with `api_key_id != 0`, falling back to the earliest call when all
 
 `source` values: `header` (explicit `X-Conversation-Request-ID` request header; `turn_id` is the raw
 header value), `inferred` (no turn header; Codex groups by client `turn_id` with a session + latest-ask
-fallback, while dsh, omp, Claude Code CLI and pi infer from the session and the latest user ask),
+fallback, while dsh, omp, Claude Code CLI, pi and Kilo Code infer from the session and the latest user ask),
 `single` (single-call turn; legacy rows with an empty `turn_key` also map here even though their
 stored `source` is empty). Legacy rows use `key` `r:<usage row id>` and an empty `turn_id`.
 `currency` comes from `settings.platform_currency`; turn and call amounts use that currency.
@@ -2740,6 +2740,15 @@ Claude Code CLI requests (the `User-Agent` product token is `claude-cli`) resolv
 Claude Code's local slash commands and their outputs, `Tool loaded.`, transcript wrappers and
 injected `user` messages, and groups by the latest human ask. Auxiliary title-generation,
 security-monitor and conversation-summarization requests are treated as `single`.
+
+Kilo Code requests (the `User-Agent` product token is `kilo-code`) resolve the session from
+`x-session-id`, then `x-session-affinity` / `session-id` / `session_id` / `x-opencode-session` /
+`x-client-request-id` / `x-kilocode-taskid`, then the request body `prompt_cache_key`
+(`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence). Inference ignores
+the synthetic `<environment_details>` block, `<system-reminder>` blocks and internal `user`
+messages such as the maximum-steps prompt or background-task continuation, and groups by the
+latest human ask. Auxiliary title-generation, context-compaction and conversation-summary
+requests are treated as `single`.
 
 Codex requests (a `codex` `User-Agent` product token such as `codex_cli_rs` / `codex_exec` /
 `Codex Desktop`, or an `originator: codex*` / `x-codex-turn-metadata` header) group by client

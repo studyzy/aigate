@@ -15,9 +15,9 @@ package proxy
 
 // 本文件是轮次判定的纯函数与每请求上下文持有者：请求头优先分组，其次会话标识 + 最新真人
 // 提问（含提问序号）推断（dsh 请求按 DSH 的轮次语义识别会话与开轮消息，claude-cli 请求按
-// Claude Code 的会话标识与真人提问推断，pi 请求按会话与真人提问推断，codex 请求优先按
-// client_metadata 的 turn_id 精确分组），否则生成随机的单条请求轮次键。只被用量记账消费，
-// 不影响路由行为。
+// Claude Code 的会话标识与真人提问推断，pi 请求按会话与真人提问推断，kilo-code 请求按
+// Kilo Code 的会话标识与真人提问推断，codex 请求优先按 client_metadata 的 turn_id 精确分组），
+// 否则生成随机的单条请求轮次键。只被用量记账消费，不影响路由行为。
 
 import (
 	"context"
@@ -71,7 +71,8 @@ type turnInfoContextKey struct{}
 //     推断（忽略 DSH 注入消息，辅助请求按单条），omp 请求按会话与最新真人提问推断
 //     （忽略内联工具输出、失败反馈与注入/辅助消息），claude-cli 请求按 Claude Code 的
 //     会话标识与真人提问推断（忽略本地命令/工具注入消息，辅助请求按单条），pi 请求按
-//     会话与真人提问推断（忽略注入的上下文与辅助消息），其余请求按最新真人提问推断
+//     会话与真人提问推断（忽略注入的上下文与辅助消息），kilo-code 请求按 Kilo Code 的会话
+//     标识与真人提问推断（忽略环境详情与辅助请求），其余请求按最新真人提问推断
 //     → inferred 推断分组（ident = sha256(开轮消息/最新真人提问文本) + ":" + 序号）；
 //  4. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键。
 func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
@@ -121,6 +122,9 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 		}
 		if isPiRequest(r) {
 			return piTurnInfo(apiKeyID, r, reqBody)
+		}
+		if isKiloCodeRequest(r) {
+			return kiloCodeTurnInfo(apiKeyID, r, reqBody)
 		}
 		if session := routeSessionKey(r); session != "" {
 			if text, ordinal := latestHumanAskWithOrdinal(reqBody, kind); text != "" {
@@ -712,7 +716,7 @@ var piAuxiliarySystemPrefixes = []string{
 // piAuxiliaryRequest 报告请求是否为 pi 的辅助请求：顶部 system 或 messages 内 system/developer
 // 消息的文本命中已知辅助提示。
 func piAuxiliaryRequest(reqBody map[string]any) bool {
-	for _, text := range piSystemTexts(reqBody) {
+	for _, text := range bodySystemTexts(reqBody) {
 		for _, prefix := range piAuxiliarySystemPrefixes {
 			if strings.HasPrefix(text, prefix) {
 				return true
@@ -722,8 +726,8 @@ func piAuxiliaryRequest(reqBody map[string]any) bool {
 	return false
 }
 
-// piSystemTexts 抽取顶部 system 字段与 messages 中 system/developer 消息的文本块。
-func piSystemTexts(reqBody map[string]any) []string {
+// bodySystemTexts 抽取顶部 system 字段与 messages 中 system/developer 消息的文本块。
+func bodySystemTexts(reqBody map[string]any) []string {
 	texts := append([]string(nil), systemTexts(reqBody["system"])...)
 	msgs, _ := reqBody["messages"].([]any)
 	for _, raw := range msgs {
@@ -824,6 +828,182 @@ func piInjectedUserText(text string) bool {
 		}
 	}
 	return false
+}
+
+// isKiloCodeRequest 报告请求是否来自 Kilo Code（User-Agent 产品 token 为 kilo-code）。
+func isKiloCodeRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return hasProductToken(strings.ToLower(strings.TrimSpace(r.UserAgent())), "kilo-code")
+}
+
+// kiloCodeTurnInfo 按 Kilo Code 语义判定轮次：标题生成、上下文压缩与对话摘要等辅助请求按
+// 单条；会话标识优先路由会话头，其次 Kilo 会话头或请求体 prompt_cache_key；会话内按最新
+// 真人提问（忽略合成环境详情、系统提醒与内部注入消息）分组。
+func kiloCodeTurnInfo(apiKeyID uint, r *http.Request, reqBody map[string]any) turnInfo {
+	if kiloAuxiliaryRequest(reqBody) {
+		return turnInfo{Key: newSingleTurnKey()}
+	}
+	session := routeSessionKey(r)
+	if session == "" {
+		session = kiloSessionKey(r, reqBody)
+	}
+	if session == "" {
+		return turnInfo{Key: newSingleTurnKey()}
+	}
+	if ident, ok := kiloTurnIdentity(reqBody); ok {
+		return turnInfo{
+			Key:    turnGroupKey(apiKeyID, session, turnSourceInferred, ident),
+			Source: turnSourceInferred,
+		}
+	}
+	return turnInfo{Key: newSingleTurnKey()}
+}
+
+// kiloSessionKey 解析 Kilo Code 的会话标识：x-session-id 优先（Kilo 同时发送等值的
+// x-session-affinity），其次 session-id / session_id / x-opencode-session /
+// x-client-request-id / x-kilocode-taskid，最后请求体 prompt_cache_key。
+func kiloSessionKey(r *http.Request, reqBody map[string]any) string {
+	return sessionKeyFromHeaders(r, reqBody, []string{
+		"x-session-id",
+		"x-session-affinity",
+		"session-id",
+		"session_id",
+		"x-opencode-session",
+		"x-client-request-id",
+		"x-kilocode-taskid",
+	})
+}
+
+// kiloAuxiliarySystemPrefixes 列出 Kilo Code 内部辅助请求的系统提示起始句（会话标题、上下文
+// 压缩与摘要）；这些请求不并入用户轮次。
+var kiloAuxiliarySystemPrefixes = []string{
+	"You are a title generator.",
+	"You are a context summarization agent.",
+	"Summarize what was done in this conversation.",
+}
+
+// kiloAuxiliaryRequest 报告请求是否为 Kilo Code 的辅助请求：顶部 system 或 messages 内
+// system/developer 消息的文本命中已知辅助提示。
+func kiloAuxiliaryRequest(reqBody map[string]any) bool {
+	for _, text := range bodySystemTexts(reqBody) {
+		for _, prefix := range kiloAuxiliarySystemPrefixes {
+			if strings.HasPrefix(text, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// kiloTurnIdentity 按 Kilo Code 的轮次语义从请求体提取轮次标识：只看 role=user 中的真人
+// 提问，忽略合成环境详情与内部注入消息，以最新真人提问文本哈希 + 提问序号作为标识。返回
+// false 表示请求没有真人提问（纯注入/辅助请求）。
+func kiloTurnIdentity(reqBody map[string]any) (string, bool) {
+	openerText := ""
+	openerCount := 0
+	msgs, ok := reqBody["messages"].([]any)
+	if !ok {
+		return "", false
+	}
+	for _, raw := range msgs {
+		msg, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if role, _ := msg["role"].(string); role != "user" {
+			continue
+		}
+		text := kiloHumanText(msg["content"])
+		if text == "" {
+			continue
+		}
+		openerText = text
+		openerCount++
+	}
+	if openerCount == 0 {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(openerText))
+	return hex.EncodeToString(sum[:]) + ":" + strconv.Itoa(openerCount), true
+}
+
+// kiloInjectedUserPrefixes 列出 Kilo Code 以 user 角色注入、但不属于真人提问的消息前缀：
+// 达到最大步数后的强制收尾提示与后台任务工具输出后的续跑提示。
+var kiloInjectedUserPrefixes = []string{
+	"CRITICAL - MAXIMUM STEPS REACHED",
+	"Summarize the task tool output above and continue with your task.",
+}
+
+// kiloHumanText 抽取 Kilo Code user 消息中的真人提问：只取 text / input_text 块，剥离
+// <system-reminder> 与合成的 <environment_details> 上下文，跳过内部注入消息。
+func kiloHumanText(content any) string {
+	switch t := content.(type) {
+	case string:
+		return kiloHumanBlockText(t)
+	case []any:
+		var b strings.Builder
+		for _, raw := range t {
+			block, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if typ, _ := block["type"].(string); typ != "text" && typ != "input_text" {
+				continue
+			}
+			s, ok := block["text"].(string)
+			if !ok {
+				continue
+			}
+			if text := kiloHumanBlockText(s); text != "" {
+				b.WriteString(text)
+			}
+		}
+		return strings.TrimSpace(b.String())
+	default:
+		return ""
+	}
+}
+
+// kiloHumanBlockText 处理单个文本块：剥离环境详情与系统提醒后为空或命中注入前缀则视为
+// 非真人来源。
+func kiloHumanBlockText(text string) string {
+	text = strings.TrimSpace(stripSystemReminders(stripKiloEnvironmentDetails(text)))
+	if text == "" {
+		return ""
+	}
+	for _, prefix := range kiloInjectedUserPrefixes {
+		if strings.HasPrefix(text, prefix) {
+			return ""
+		}
+	}
+	return text
+}
+
+// stripKiloEnvironmentDetails 删除 Kilo Code 合成的 <environment_details>...</environment_details>
+// 块；不闭合的开标签保留原文，块外文本保留。
+func stripKiloEnvironmentDetails(s string) string {
+	const openTag, closeTag = "<environment_details>", "</environment_details>"
+	lower := strings.ToLower(s)
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		open := strings.Index(lower[i:], openTag)
+		if open < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		open += i
+		b.WriteString(s[i:open])
+		bodyStart := open + len(openTag)
+		closeIdx := strings.Index(lower[bodyStart:], closeTag)
+		if closeIdx < 0 {
+			b.WriteString(s[open:])
+			break
+		}
+		i = bodyStart + closeIdx + len(closeTag)
+	}
+	return b.String()
 }
 
 // isCodexRequest 报告请求是否来自 Codex：User-Agent 产品 token 为 codex（codex_cli_rs /
