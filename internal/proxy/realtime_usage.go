@@ -1,0 +1,179 @@
+//
+//
+// Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
+//
+// Copyright (C) 2026 Tencent.
+// All rights reserved.
+//
+// If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
+// please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
+// A copy of the Apache 2.0 License is included in this file.
+//
+//
+
+package proxy
+
+// 本文件承载实时会话结束的一次性记账：复用 logUsage 等价口径（限流结算、固定 UsageID
+// 幂等、脱离取消且有独立超时的 Record），以及上游关闭帧的用量状态归类。
+// WebSocket 会话已结束时无法对记账失败返回 503 / 尾帧门 Abort（相对 fail-closed 的
+// 显式偏差）：只记错误日志，预占/租约退回与限流结算状态与 logUsage 失败路径一致，
+// 依赖入口 defer、outbox 重试与既有告警，不静默丢弃已消耗 token。
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"aigate/internal/model"
+	"aigate/internal/provider"
+)
+
+// classifyRealtimeUpstreamClose 把上游 101 后的关闭帧归类为用量行的 HTTP 状态码。
+// 上游 1007/1008 属上游故障（对外关闭码由 realtimeClassifyRead 统一为 1011），
+// 按 5xx 记账；正常关闭按 2xx；超限与稍后重试按各自的 4xx/5xx 归类。
+func classifyRealtimeUpstreamClose(code websocket.StatusCode) int {
+	switch code {
+	case websocket.StatusNormalClosure, websocket.StatusGoingAway,
+		websocket.StatusNoStatusRcvd, websocket.StatusAbnormalClosure:
+		return http.StatusOK
+	case websocket.StatusMessageTooBig:
+		return http.StatusRequestEntityTooLarge
+	case websocket.StatusTryAgainLater:
+		return http.StatusServiceUnavailable
+	default:
+		// 1007/1008/1011 与其它异常关闭：上游故障，关闭原因不回显（§6.8）。
+		return http.StatusBadGateway
+	}
+}
+
+// recordRealtimeUsage 在会话结束时写唯一一条用量行；固定 UsageID 保证幂等。
+// 记账 ctx 必须脱离 r.Context() 的取消（hijack / handler 返回后即取消）且有独立超时。
+func (h *Handler) recordRealtimeUsage(sess *realtimeSession, statusCode int) error {
+	if sess == nil {
+		return fmt.Errorf("record realtime usage: nil session")
+	}
+	ctx := sess.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if statusCode == 0 {
+		statusCode = http.StatusOK
+	}
+	start := sess.Start
+	if start.IsZero() {
+		start = time.Now()
+	}
+
+	var usage provider.Usage
+	switch {
+	case sess.Bridge != nil:
+		// 桥接上游帧已由 UpstreamFrame 调 ObserveGemini；会话行取状态机的 Session()。
+		usage = sess.Bridge.Usage()
+	case sess.Usage != nil:
+		usage = sess.Usage.Session()
+	}
+	qs := sess.Quota
+	if qs == nil {
+		qs = quotaStateFromContext(ctx)
+	}
+	st := sess.Rate
+	if st == nil {
+		st = rateLimitStateFromContext(ctx)
+	}
+
+	// 与 logUsage 一致：记账点先按真实用量结算一次限流租约；未走到这里的提前返回
+	// 由入口 defer 全额退回。失败路径同样已结算一次，避免预留被重复持有。
+	if st != nil && sess.Resolved != nil {
+		st.settle(sess.Resolved.ProviderModelID, int64(usage.PromptTokens+usage.CompletionTokens))
+	}
+
+	// 下游对外名与 event.TypeRequestCompleted 的回显口径一致；空则回退上游 model_id。
+	modelName := ""
+	if sess.Resolved != nil {
+		modelName = sess.Resolved.ServiceModelName
+		if modelName == "" {
+			modelName = sess.Resolved.ModelID
+		}
+	}
+	endpoint := sess.Endpoint
+	if endpoint == "" {
+		endpoint = endpointFromContext(ctx)
+	}
+	entry := model.LLMUsageLog{
+		StatusCode:             statusCode,
+		Endpoint:               endpoint,
+		Agent:                  agentFromContext(ctx),
+		RawUserAgent:           rawUserAgentFromContext(ctx),
+		CreatedAt:              start.UTC(),
+		Latency:                int(time.Since(start).Milliseconds()),
+		PromptTokens:           usage.PromptTokens,
+		CompletionTokens:       usage.CompletionTokens,
+		PromptCacheReadTokens:  usage.PromptCacheReadTokens,
+		PromptCacheWriteTokens: usage.PromptCacheWriteTokens,
+		ReportedCost:           usage.ReportedCost,
+	}
+	entry.TotalTokens = entry.PromptTokens + entry.CompletionTokens
+	if sess.Key != nil {
+		entry.APIKeyID = sess.Key.ID
+		entry.UserID = sess.Key.UserID
+		entry.GroupID = sess.Key.GroupID
+	}
+	if sess.Resolved != nil {
+		entry.ProviderModelID = sess.Resolved.ProviderModelID
+		entry.ServiceModelID = sess.Resolved.ServiceModelID
+		entry.Model = sess.Resolved.ModelID
+		entry.ServiceModelName = modelName
+		entry.Provider = sess.Resolved.Provider
+	}
+	ti := turnInfoFromContext(ctx)
+	entry.TurnKey, entry.TurnSource, entry.TurnID = ti.Key, ti.Source, ti.TurnID
+	if entry.TurnKey == "" {
+		// 非 chat kind 的轮次键走随机单轮键（§10.3），实时入口不做请求日志插件，RequestID 恒为空。
+		entry.TurnKey = newSingleTurnKey()
+	}
+	// 预先固定的 UsageID 让重复调用命中记账幂等，账本与 outbox 都不会重复写。
+	usageID := sess.UsageID
+	if usageID == "" {
+		usageID = newSingleTurnKey()
+	}
+	entry.UsageID = &usageID
+	// 普通请求一律计入配额；StatusCode 非 0 避免日表把会话记为失败。
+	entry.SetCountTowardQuota(true)
+
+	if h.usage == nil {
+		return nil
+	}
+	reservations := qs.allReservations()
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), usageRecordTimeout)
+	recordErr := h.usage.Record(recordCtx, &entry, reservations)
+	cancelRecord()
+	if recordErr != nil {
+		// 显式偏差：不返回 503 / 不 Abort 尾帧门（会话已结束），只记错误日志；
+		// 补偿依赖入口 defer 退回未结算预占、outbox 重试与既有告警，限流结算状态
+		// 与 logUsage 失败路径一致，不静默丢弃已消耗 token。
+		slog.Error("realtime usage record failed",
+			"session_id", sess.ID, "key_id", keyLogID(sess.Key), "usage_id", usageID,
+			"status_code", statusCode, "tokens", entry.TotalTokens, "error", recordErr)
+		return wrapQuotaUnavailable(fmt.Errorf("record realtime usage: %w", recordErr))
+	}
+	if qs != nil {
+		qs.markSettled()
+	}
+	return nil
+}
+
+// settleRealtimeSession 是会话唯一的记账出口：sync.Once 保证每会话只调用一次，
+// 同时作为各提前返回路径（上游握手失败等）与入口 defer 兜底的共同收口。
+func (h *Handler) settleRealtimeSession(sess *realtimeSession, statusCode int) {
+	if sess == nil {
+		return
+	}
+	sess.settleOnce.Do(func() {
+		// 写库失败已在 recordRealtimeUsage 内按显式偏差记错误日志；此处不重复记日志。
+		_ = h.recordRealtimeUsage(sess, statusCode)
+	})
+}

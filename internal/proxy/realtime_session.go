@@ -13,8 +13,8 @@
 
 package proxy
 
-// 本文件是实时入口共享的会话核心：双向保序帧循环、帧类型/大小检查、关闭码与错误事件。
-// 会话结束的用量记账与预占结算由后续任务在本文件唯一的退出路径接入，避免重复入账。
+// 本文件是实时入口共享的会话核心：双向保序帧循环、桥接接线、帧类型/大小检查、
+// 关闭码与错误事件。会话结束的用量记账与预占结算由唯一的退出路径接入，避免重复入账。
 
 import (
 	"bytes"
@@ -23,6 +23,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -41,10 +42,15 @@ type realtimeSession struct {
 	Endpoint string
 	Start    time.Time
 	UsageID  string
-	Quota    *quotaState
-	Rate     *rateLimitState
-	Usage    *provider.RealtimeUsageAccumulator
-	Cancel   context.CancelFunc
+	// Ctx 是会话 ctx：脱离 r.Context() 的取消但保留请求级值（准入 state、端点、Agent）。
+	Ctx   context.Context
+	Quota *quotaState
+	Rate  *rateLimitState
+	Usage *provider.RealtimeUsageAccumulator
+	// Bridge 只在 OpenAI 实时入口选中 gemini-live 上游时非空；其 Usage() 供会话记账。
+	Bridge     *realtimeBridge
+	Cancel     context.CancelFunc
+	settleOnce sync.Once
 }
 
 // realtimeStop 是一次会话结束的原因：code 为发给客户端的关闭码，failure 为可选错误事件。
@@ -53,6 +59,9 @@ type realtimeStop struct {
 	failure  *admissionFailure
 	err      error
 	category string
+	// statusCode 是用量行的归类状态码；upstreamCode 是上游原始关闭码（仅上游读错误）。
+	statusCode   int
+	upstreamCode websocket.StatusCode
 }
 
 // realtimePumpOptions 描述一个方向的行为；upstreamSide 为 true 时是上游 → 客户端。
@@ -64,7 +73,11 @@ type realtimePumpOptions struct {
 	observeOpenAI bool
 	// observeGemini 在转发上游帧前旁路解析 usageMetadata 用量，不改写帧。
 	observeGemini bool
-	sess          *realtimeSession
+	// bridge 非空时两个方向都走转换状态机，不再直通帧。
+	bridge *realtimeBridge
+	// writeMu 串行化两个方向对上游的写入，保证 setupComplete 冲刷帧与新客户端帧保序。
+	writeMu *sync.Mutex
+	sess    *realtimeSession
 }
 
 // runRealtimeSession 并发跑两个方向（每方向单 goroutine 保序），任一方向结束即收尾另一侧。
@@ -87,12 +100,25 @@ func (h *Handler) runRealtimeSession(
 	stops := make(chan realtimeStop, 2)
 	passthrough := sess == nil || sess.Resolved == nil ||
 		sess.Resolved.ModelType == protocol.TypeOpenAIRealtime
+	// 仅 OpenAI 实时入口选中 gemini-live 上游时走桥接；Mode 仍由准入侧显式注入，
+	// 不固定真实凭据验收后的最终默认口径（§10.2 决议 3）。
+	var bridge *realtimeBridge
+	if sess != nil && ingress == KindRealtime && sess.Resolved != nil &&
+		sess.Resolved.ModelType == protocol.TypeGeminiLive {
+		mode := provider.RealtimeUsageCumulative
+		if sess.Usage != nil {
+			mode = sess.Usage.Mode
+		}
+		bridge = newRealtimeBridge(sess.Resolved.ModelID, mode, provider.RealtimeBridgeBufferBytes)
+		sess.Bridge = bridge
+	}
 	clientOpts := realtimePumpOptions{
-		stripSessionModel: passthrough, sess: sess,
+		stripSessionModel: passthrough, bridge: bridge, writeMu: &sync.Mutex{}, sess: sess,
 	}
 	upstreamOpts := realtimePumpOptions{
 		upstreamSide: true, observeOpenAI: passthrough,
-		observeGemini: ingress == KindGeminiLive && !passthrough, sess: sess,
+		observeGemini: bridge == nil && ingress == KindGeminiLive,
+		bridge:        bridge, writeMu: clientOpts.writeMu, sess: sess,
 	}
 	go realtimePump(pumpCtx, client, upstream, clientOpts, stops)
 	go realtimePump(pumpCtx, upstream, client, upstreamOpts, stops)
@@ -113,6 +139,8 @@ func (h *Handler) runRealtimeSession(
 	}
 	cancel()
 	_ = upstream.CloseNow()
+	// 唯一退出路径记账一次；入口 defer 另有兜底，settleOnce 保证每会话只写一行用量。
+	h.settleRealtimeSession(sess, realtimeStopStatus(stop))
 
 	if stop.category != "" {
 		var keyID uint
@@ -130,24 +158,168 @@ func (h *Handler) runRealtimeSession(
 	return stop.err
 }
 
+// realtimeFrameRead 是客户端首帧等待协程投递的一次读结果。
+type realtimeFrameRead struct {
+	typ   websocket.MessageType
+	frame []byte
+	err   error
+}
+
+// realtimeBridgeClientReads 在独立协程读客户端帧，让首帧等待与 setup 超时赛跑：
+// 带 deadline 的 ctx 会被 websocket 库用于直接关闭连接，超时后会话仍须继续。
+func realtimeBridgeClientReads(ctx context.Context, conn *websocket.Conn) <-chan realtimeFrameRead {
+	reads := make(chan realtimeFrameRead, 1)
+	go func() {
+		for {
+			typ, frame, err := conn.Read(ctx)
+			select {
+			case reads <- realtimeFrameRead{typ: typ, frame: frame, err: err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return reads
+}
+
+// realtimeBridgeAwaitSetup 在 RealtimeSetupTimeout 内等待客户端首帧；超时用默认配置
+// 生成唯一 setup 与 session.created 后继续等待首帧。返回已读到的首帧（如有）。
+func realtimeBridgeAwaitSetup(
+	ctx context.Context,
+	b *realtimeBridge,
+	upstream, client *websocket.Conn,
+	reads <-chan realtimeFrameRead,
+	writeMu *sync.Mutex,
+	stops chan<- realtimeStop,
+) (*realtimeFrameRead, bool) {
+	timer := time.NewTimer(provider.RealtimeSetupTimeout)
+	defer timer.Stop()
+	select {
+	case read := <-reads:
+		return &read, true
+	case <-ctx.Done():
+		return nil, false
+	case <-timer.C:
+		writeMu.Lock()
+		f := b.SetupTimeoutFrames()
+		if err := realtimeWriteFrames(ctx, upstream, f.Upstream); err != nil {
+			writeMu.Unlock()
+			stops <- realtimeForwardFailed(err)
+			return nil, false
+		}
+		writeMu.Unlock()
+		if err := realtimeWriteFrames(ctx, client, f.Client); err != nil {
+			stops <- realtimeForwardFailed(err)
+			return nil, false
+		}
+		return nil, true
+	}
+}
+
+// realtimeWriteFrames 按序写出一组文本帧，帧体不进入日志。
+func realtimeWriteFrames(ctx context.Context, conn *websocket.Conn, frames [][]byte) error {
+	for _, frame := range frames {
+		if len(frame) == 0 {
+			continue
+		}
+		if err := conn.Write(ctx, websocket.MessageText, frame); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func realtimeForwardFailed(err error) realtimeStop {
+	return realtimeStop{
+		code: websocket.StatusInternalError, category: "forward_failed",
+		statusCode: http.StatusBadGateway,
+		failure:    &admissionFailure{Status: http.StatusBadGateway, Message: "realtime frame forwarding failed"},
+		err:        err,
+	}
+}
+
+// realtimeBridgeStop 把桥接不可恢复错误归类为 §6.8 关闭码与用量行状态码；
+// 返回的 error 事件已由 pump 先写给客户端，故 failure 为空避免重复发事件。
+func realtimeBridgeStop(code websocket.StatusCode, err error) realtimeStop {
+	status := http.StatusBadGateway
+	switch code {
+	case websocket.StatusInvalidFramePayloadData:
+		status = http.StatusBadRequest
+	case websocket.StatusMessageTooBig:
+		status = http.StatusRequestEntityTooLarge
+	}
+	return realtimeStop{code: code, category: "bridge_error", statusCode: status, err: err}
+}
+
+// realtimeStopStatus 汇总用量行的状态码：会话正常结束 200，其余按归类后的 4xx/5xx。
+func realtimeStopStatus(stop realtimeStop) int {
+	if stop.statusCode > 0 {
+		return stop.statusCode
+	}
+	if stop.failure != nil && stop.failure.Status > 0 {
+		return stop.failure.Status
+	}
+	if stop.upstreamCode != 0 {
+		return classifyRealtimeUpstreamClose(stop.upstreamCode)
+	}
+	return http.StatusOK
+}
+
 // realtimePump 单向读帧、检查并转发；非法帧或读写出错只投递一个结束原因后返回。
+// 桥接的两个方向各由本函数驱动，状态机方法自带锁，两方向可并发调用。
 func realtimePump(
 	ctx context.Context,
 	from, to *websocket.Conn,
 	opts realtimePumpOptions,
 	stops chan<- realtimeStop,
 ) {
+	var reads <-chan realtimeFrameRead
+	var first *realtimeFrameRead
+	if opts.bridge != nil && !opts.upstreamSide {
+		reads = realtimeBridgeClientReads(ctx, from)
+		var ok bool
+		first, ok = realtimeBridgeAwaitSetup(ctx, opts.bridge, to, from, reads, opts.writeMu, stops)
+		if !ok {
+			return
+		}
+	}
 	for {
-		typ, frame, err := from.Read(ctx)
-		if err != nil {
-			stops <- realtimeClassifyRead(err, opts.upstreamSide)
+		var typ websocket.MessageType
+		var frame []byte
+		var readErr error
+		switch {
+		case first != nil:
+			typ, frame, readErr, first = first.typ, first.frame, first.err, nil
+		case reads != nil:
+			select {
+			case read := <-reads:
+				typ, frame, readErr = read.typ, read.frame, read.err
+			case <-ctx.Done():
+				return
+			}
+		default:
+			typ, frame, readErr = from.Read(ctx)
+		}
+		if readErr != nil {
+			if opts.bridge != nil && opts.upstreamSide {
+				// 上游读错误发生在 setupComplete 之前时取脱敏 error 事件写客户端；
+				// 关闭码仍由 realtimeClassifyRead 归类为 1011。
+				if err := realtimeWriteFrames(ctx, to, opts.bridge.UpstreamClosed()); err != nil {
+					slog.Debug("realtime bridge upstream close event not delivered", "error", err)
+				}
+			}
+			stops <- realtimeClassifyRead(readErr, opts.upstreamSide)
 			return
 		}
 		if typ != websocket.MessageText {
 			stops <- realtimeStop{
 				code: websocket.StatusUnsupportedData, category: "binary_frame",
-				failure: &admissionFailure{Status: http.StatusBadRequest, Message: "binary frames are not supported"},
-				err:     errors.New("binary websocket frame"),
+				statusCode: http.StatusBadRequest,
+				failure:    &admissionFailure{Status: http.StatusBadRequest, Message: "binary frames are not supported"},
+				err:        errors.New("binary websocket frame"),
 			}
 			return
 		}
@@ -158,10 +330,54 @@ func realtimePump(
 		if !realtimeJSONObject(frame) {
 			stops <- realtimeStop{
 				code: websocket.StatusInvalidFramePayloadData, category: "invalid_frame",
-				failure: &admissionFailure{Status: http.StatusBadRequest, Message: "invalid realtime frame"},
-				err:     errors.New("realtime frame is not a JSON object"),
+				statusCode: http.StatusBadRequest,
+				failure:    &admissionFailure{Status: http.StatusBadRequest, Message: "invalid realtime frame"},
+				err:        errors.New("realtime frame is not a JSON object"),
 			}
 			return
+		}
+		if opts.bridge != nil {
+			opts.writeMu.Lock()
+			if opts.upstreamSide {
+				events, err := opts.bridge.UpstreamFrame(frame)
+				// 保序：setupComplete 冲刷出的转换消息在客户端事件之后写回上游。
+				drained := opts.bridge.DrainUpstream()
+				var writeErr error
+				if err == nil {
+					writeErr = realtimeWriteFrames(ctx, from, drained)
+				}
+				opts.writeMu.Unlock()
+				if writeErr != nil {
+					stops <- realtimeForwardFailed(writeErr)
+					return
+				}
+				if writeErr := realtimeWriteFrames(ctx, to, events); writeErr != nil {
+					stops <- realtimeForwardFailed(writeErr)
+					return
+				}
+				if err != nil {
+					stops <- realtimeBridgeStop(RealtimeBridgeCloseCode(err), err)
+					return
+				}
+				continue
+			}
+			setup, upstream, clientEvents, err := opts.bridge.ClientFrame(frame)
+			drained := opts.bridge.DrainUpstream()
+			writeErr := realtimeWriteFrames(ctx, to, append(append([][]byte{setup}, upstream...), drained...))
+			opts.writeMu.Unlock()
+			if writeErr != nil {
+				stops <- realtimeForwardFailed(writeErr)
+				return
+			}
+			if writeErr := realtimeWriteFrames(ctx, from, clientEvents); writeErr != nil {
+				stops <- realtimeForwardFailed(writeErr)
+				return
+			}
+			if err != nil {
+				stops <- realtimeBridgeStop(RealtimeBridgeCloseCode(err), err)
+				return
+			}
+			continue
 		}
 		if opts.stripSessionModel {
 			frame = stripRealtimeSessionModel(frame)
@@ -171,11 +387,7 @@ func realtimePump(
 			opts.sess.Usage.ObserveOpenAI(frame)
 		}
 		if err := to.Write(ctx, websocket.MessageText, frame); err != nil {
-			stops <- realtimeStop{
-				code: websocket.StatusInternalError, category: "forward_failed",
-				failure: &admissionFailure{Status: http.StatusBadGateway, Message: "realtime frame forwarding failed"},
-				err:     err,
-			}
+			stops <- realtimeForwardFailed(err)
 			return
 		}
 	}
@@ -184,8 +396,9 @@ func realtimePump(
 func realtimeTooBig() realtimeStop {
 	return realtimeStop{
 		code: websocket.StatusMessageTooBig, category: "message_too_big",
-		failure: &admissionFailure{Status: http.StatusRequestEntityTooLarge, Message: "message exceeds the maximum frame size"},
-		err:     errors.New("realtime frame exceeds the read limit"),
+		statusCode: http.StatusRequestEntityTooLarge,
+		failure:    &admissionFailure{Status: http.StatusRequestEntityTooLarge, Message: "message exceeds the maximum frame size"},
+		err:        errors.New("realtime frame exceeds the read limit"),
 	}
 }
 
@@ -243,14 +456,14 @@ func stripRealtimeSessionModel(frame []byte) []byte {
 func realtimeClassifyRead(err error, fromUpstream bool) realtimeStop {
 	switch {
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-		return realtimeStop{code: websocket.StatusNormalClosure, category: "cancelled"}
+		return realtimeStop{code: websocket.StatusNormalClosure, category: "cancelled", statusCode: http.StatusOK}
 	case errors.Is(err, websocket.ErrMessageTooBig):
 		return realtimeTooBig()
 	}
 	code := websocket.CloseStatus(err)
 	if code == websocket.StatusNormalClosure || code == websocket.StatusGoingAway ||
 		code == websocket.StatusNoStatusRcvd || code == websocket.StatusAbnormalClosure {
-		return realtimeStop{code: websocket.StatusNormalClosure, category: "peer_close"}
+		return realtimeStop{code: websocket.StatusNormalClosure, category: "peer_close", statusCode: http.StatusOK}
 	}
 	if fromUpstream {
 		category := "upstream_abnormal_close"
@@ -262,15 +475,18 @@ func realtimeClassifyRead(err error, fromUpstream bool) realtimeStop {
 		}
 		return realtimeStop{
 			code: websocket.StatusInternalError, category: category,
-			failure: &admissionFailure{Status: http.StatusBadGateway, Message: "upstream realtime session failed"},
+			statusCode:   classifyRealtimeUpstreamClose(code),
+			upstreamCode: code,
+			failure:      &admissionFailure{Status: http.StatusBadGateway, Message: "upstream realtime session failed"},
 			// 不沿用库返回的关闭原因：可能携带上游原始文本，日志只按类别记一句脱敏错误。
 			err: errors.New("upstream realtime session failed"),
 		}
 	}
 	return realtimeStop{
 		code: websocket.StatusInternalError, category: "client_abnormal_close",
-		failure: &admissionFailure{Status: http.StatusInternalServerError, Message: "realtime session failed"},
-		err:     err,
+		statusCode: http.StatusBadRequest,
+		failure:    &admissionFailure{Status: http.StatusInternalServerError, Message: "realtime session failed"},
+		err:        err,
 	}
 }
 

@@ -168,7 +168,7 @@ func realtimeUpstreamDialFailure(err error) *admissionFailure {
 }
 
 // handleRealtime 是两条 OpenAI 实时入口共用的 handler：鉴权、解析、准入全在 Upgrade 前，
-// Accept 后才拨号上游；会话结束由 defer 释放配额预占与限流租约（Task 8 在此接入一次性记账）。
+// Accept 后才拨号上游；会话结束由 defer 释放配额预占与限流租约并兜底一次性记账。
 func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 	if f := realtimeHandshakeFailure(r); f != nil {
 		writeRealtimeHTTPError(w, r, f)
@@ -224,11 +224,14 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		Endpoint: endpointFromContext(ctx),
 		Start:    time.Now(),
 		UsageID:  newSingleTurnKey(),
+		Ctx:      sessionCtx,
 		Quota:    qst,
 		Rate:     rst,
 		Usage:    provider.NewRealtimeUsageAccumulator(provider.RealtimeUsageCumulative),
 		Cancel:   cancel,
 	}
+	// 兜底：任何提前返回仍写唯一一行用量；正常退出由共享会话循环先按归类状态码结算。
+	defer h.settleRealtimeSession(sess, http.StatusOK)
 	upstream, err := provider.DialRealtime(sessionCtx, resolved, resolved.ModelType)
 	if err != nil {
 		f := realtimeUpstreamDialFailure(err)
@@ -237,6 +240,7 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 			"provider_model_id", resolved.ProviderModelID, "error_category", "handshake", "error", err)
 		// 上游握手失败只发 OpenAI error 事件后关闭，不换候选。
 		realtimeClose(conn, KindRealtime, websocket.StatusInternalError, f)
+		h.settleRealtimeSession(sess, f.Status)
 		return
 	}
 	if err := h.runRealtimeSession(sessionCtx, conn, upstream, sess); err != nil {
@@ -421,15 +425,18 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 		Endpoint: endpointFromContext(ctx),
 		Start:    time.Now(),
 		UsageID:  newSingleTurnKey(),
+		Ctx:      sessionCtx,
 		Quota:    qst,
 		Rate:     rst,
 		Usage:    provider.NewRealtimeUsageAccumulator(provider.RealtimeUsageCumulative),
 		Cancel:   cancel,
 	}
+	defer h.settleRealtimeSession(sess, http.StatusOK)
 	setupFrame, err := setup.rewrite(resolved.ModelID)
 	if err != nil {
 		slog.Warn("gemini live setup rewrite failed", "key_id", key.ID, "error", err)
 		geminiLiveReject(conn, &admissionFailure{Status: http.StatusInternalServerError, Message: msgInternalError})
+		h.settleRealtimeSession(sess, http.StatusInternalServerError)
 		return
 	}
 	upstream, err := provider.DialRealtime(sessionCtx, resolved, resolved.ModelType)
@@ -439,6 +446,7 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 			"session_id", sess.ID, "key_id", key.ID,
 			"provider_model_id", resolved.ProviderModelID, "error_category", "handshake", "error", err)
 		realtimeClose(conn, KindGeminiLive, websocket.StatusInternalError, f)
+		h.settleRealtimeSession(sess, f.Status)
 		return
 	}
 	// 唯一一条 setup 先发给上游，随后进入双向直通；只拨 resolved 一个目标，不换候选。
@@ -448,6 +456,7 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 		_ = upstream.CloseNow()
 		realtimeClose(conn, KindGeminiLive, websocket.StatusInternalError,
 			&admissionFailure{Status: http.StatusBadGateway, Message: "upstream realtime connection failed"})
+		h.settleRealtimeSession(sess, http.StatusBadGateway)
 		return
 	}
 	if err := h.runRealtimeSession(sessionCtx, conn, upstream, sess); err != nil {
