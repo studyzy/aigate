@@ -652,6 +652,7 @@ describe("SettingsPage", () => {
     renderPage("/settings?tab=agent-identification");
     await waitFor(() => expect(resolveGet).toBeDefined());
     expect(screen.queryByTestId("agent-identify-save")).toBeNull();
+    expect(screen.queryByTestId("agent-workdir-save")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(screen.queryByTestId("settings-smtp-password")).toBeNull();
     expect(putBodies).toHaveLength(0);
@@ -660,8 +661,106 @@ describe("SettingsPage", () => {
       resolveGet?.({ ...storedSettings });
     });
     expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
+    expect(await screen.findByTestId("agent-workdir-save")).toBeTruthy();
     expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
     expect(putBodies).toHaveLength(0);
+  });
+
+  it("renders workdir rules editor on agent-identification with suggested agents from identification rules", async () => {
+    storedSettings.agent_workdir_rules = [{ agent: "codex", pattern: "<cwd>([^<]+)</cwd>" }];
+    storedSettings.agent_identify_rules = [
+      { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
+    ];
+    renderPage("/settings?tab=agent-identification");
+
+    expect(await screen.findByTestId("agent-workdir-save")).toBeTruthy();
+    expect(screen.getByText("Working Directory Rules")).toBeTruthy();
+    expect(await screen.findAllByTestId("agent-workdir-row")).toHaveLength(1);
+
+    const agent = screen.getByTestId("agent-workdir-agent") as HTMLInputElement;
+    expect(agent.value).toBe("codex");
+    expect((screen.getByTestId("agent-workdir-pattern") as HTMLInputElement).value).toBe(
+      "<cwd>([^<]+)</cwd>",
+    );
+    const listId = agent.getAttribute("list");
+    expect(listId).toBeTruthy();
+    const options = [...(document.getElementById(listId ?? "")?.querySelectorAll("option") ?? [])].map(
+      (option) => option.getAttribute("value"),
+    );
+    expect(options).toEqual(["openclaw"]);
+    expect(screen.getByTestId("agent-workdir-add")).toBeTruthy();
+  });
+
+  it("saves only agent_workdir_rules from the workdir editor and refreshes the draft from the response", async () => {
+    const serverRules = [
+      { agent: "codex", pattern: "<cwd>([^<]+)</cwd>" },
+      { agent: "kilo-code", pattern: "(?m)^Working directory: ([^\\n]+)" },
+    ];
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/settings" && init?.method === "PUT") {
+        putBodies.push(JSON.parse(String(init.body)));
+        return Promise.resolve({ ...storedSettings, agent_workdir_rules: serverRules });
+      }
+      if (path === "/admin/settings/agent-ua-samples") {
+        return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
+      if (path === "/api/user/agent-icons") {
+        return Promise.resolve({ profiles: [] });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderPage("/settings?tab=agent-identification");
+    const save = await screen.findByTestId("agent-workdir-save");
+    fireEvent.click(screen.getByTestId("agent-workdir-add"));
+    fireEvent.change(screen.getByTestId("agent-workdir-agent"), { target: { value: "codex" } });
+    fireEvent.change(screen.getByTestId("agent-workdir-pattern"), {
+      target: { value: "<cwd>([^<]+)</cwd>" },
+    });
+    fireEvent.click(save);
+
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(Object.keys(putBodies[0])).toEqual(["agent_workdir_rules"]);
+    expect(putBodies[0].agent_workdir_rules).toEqual([
+      { agent: "codex", pattern: "<cwd>([^<]+)</cwd>" },
+    ]);
+    await waitFor(() => expect(screen.getAllByTestId("agent-workdir-row")).toHaveLength(2));
+    expect((screen.getAllByTestId("agent-workdir-agent")[0] as HTMLInputElement).value).toBe("codex");
+    expect((screen.getAllByTestId("agent-workdir-agent")[1] as HTMLInputElement).value).toBe("kilo-code");
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+    expect(putBodies).toHaveLength(1);
+  });
+
+  it("keeps the workdir draft and reports the error when saving fails", async () => {
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/settings" && init?.method === "PUT") {
+        return Promise.reject(
+          new Error("400 agent_workdir_rules[0].pattern must contain exactly one capture group"),
+        );
+      }
+      if (path === "/admin/settings/agent-ua-samples") {
+        return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
+      if (path === "/api/user/agent-icons") {
+        return Promise.resolve({ profiles: [] });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderPage("/settings?tab=agent-identification");
+    const save = await screen.findByTestId("agent-workdir-save");
+    fireEvent.click(screen.getByTestId("agent-workdir-add"));
+    fireEvent.change(screen.getByTestId("agent-workdir-agent"), { target: { value: "codex" } });
+    fireEvent.change(screen.getByTestId("agent-workdir-pattern"), { target: { value: "<cwd>" } });
+    fireEvent.click(save);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "agent_workdir_rules[0].pattern must contain exactly one capture group",
+    );
+    expect(screen.queryByText("Saved")).toBeNull();
+    await waitFor(() => expect(screen.getAllByTestId("agent-workdir-row")).toHaveLength(1));
+    expect((screen.getByTestId("agent-workdir-agent") as HTMLInputElement).value).toBe("codex");
+    expect((screen.getByTestId("agent-workdir-pattern") as HTMLInputElement).value).toBe("<cwd>");
   });
 
   it("AgentIdentificationTab gates rule editor while settings GET is pending and saves loaded rules (not []) after resolve", async () => {

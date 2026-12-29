@@ -1,10 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import type { AgentIdentifyRule, AgentIconsResponse, AgentProfile, Settings } from "@/api/types";
+import type {
+  AgentIdentifyRule,
+  AgentIconsResponse,
+  AgentProfile,
+  AgentWorkdirRule,
+  Settings,
+} from "@/api/types";
 import { AgentIdentifyRulesEditor } from "@/components/AgentIdentifyRulesEditor";
 import { AgentIdentifyTester } from "@/components/AgentIdentifyTester";
 import { AgentUASamplesTable } from "@/components/AgentUASamplesTable";
+import { AgentWorkdirRulesEditor } from "@/components/AgentWorkdirRulesEditor";
 import { QueryError } from "@/components/ui/QueryError";
 import { Spinner } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
@@ -31,7 +38,16 @@ function profilesFromRules(rules: AgentIdentifyRule[], icons: Record<string, str
     .map((name) => ({ name, icon: icons[name] }));
 }
 
-/** AgentIdentificationTab 聚合识别规则、规则行内图标配置、规则测试器与 UA 样本预览。 */
+function suggestedAgentNames(rules: AgentIdentifyRule[]): string[] {
+  const names = new Set<string>();
+  for (const rule of rules) {
+    const name = (rule.name ?? "").trim().toLowerCase();
+    if (name) names.add(name);
+  }
+  return Array.from(names).sort();
+}
+
+/** AgentIdentificationTab 聚合识别规则、规则行内图标配置、工作目录规则、规则测试器与 UA 样本预览。 */
 export function AgentIdentificationTab() {
   const { t } = useI18n();
   const toast = useToast();
@@ -42,12 +58,19 @@ export function AgentIdentificationTab() {
   });
   const [draftRules, setDraftRules] = useState<AgentIdentifyRule[] | null>(null);
   const [draftIcons, setDraftIcons] = useState<Record<string, string> | null>(null);
+  const [draftWorkdirRules, setDraftWorkdirRules] = useState<AgentWorkdirRule[] | null>(null);
 
   useEffect(() => {
     if (query.data && draftRules === null) {
       setDraftRules(query.data.agent_identify_rules ?? []);
     }
   }, [query.data, draftRules]);
+
+  useEffect(() => {
+    if (query.data && draftWorkdirRules === null) {
+      setDraftWorkdirRules(query.data.agent_workdir_rules ?? []);
+    }
+  }, [query.data, draftWorkdirRules]);
 
   useEffect(() => {
     if (iconsQuery.data && draftIcons === null) {
@@ -86,6 +109,21 @@ export function AgentIdentificationTab() {
     },
   );
 
+  const saveWorkdir = useApiMutation<Settings, void>(
+    [["settings"]],
+    () =>
+      api<Settings>("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ agent_workdir_rules: draftWorkdirRules ?? [] }),
+      }),
+    {
+      onSuccess: (data) => {
+        setDraftWorkdirRules(data.agent_workdir_rules ?? []);
+        toast(t("common.saved"), "success");
+      },
+    },
+  );
+
   // 初始 GET 未成功完成前绝不渲染可保存的空规则列表，避免误点全量 PUT [] 清空线上规则或图标。
   if (query.isError) {
     return <QueryError error={query.error} onRetry={() => void query.refetch()} />;
@@ -93,7 +131,7 @@ export function AgentIdentificationTab() {
   if (iconsQuery.isError) {
     return <QueryError error={iconsQuery.error} onRetry={() => void iconsQuery.refetch()} />;
   }
-  if (draftRules === null || draftIcons === null) {
+  if (draftRules === null || draftIcons === null || draftWorkdirRules === null) {
     return <Spinner label={t("common.loading")} />;
   }
 
@@ -109,6 +147,15 @@ export function AgentIdentificationTab() {
           onIconChange={handleIconChange}
           onSave={() => saveAll.mutate()}
           saving={saveAll.isPending}
+        />
+      </div>
+      <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
+        <AgentWorkdirRulesEditor
+          value={draftWorkdirRules}
+          onChange={setDraftWorkdirRules}
+          suggestedAgents={suggestedAgentNames(rules)}
+          onSave={() => saveWorkdir.mutate()}
+          saving={saveWorkdir.isPending}
         />
       </div>
       <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
