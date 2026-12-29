@@ -1,3 +1,4 @@
+import clsx from "clsx";
 import { useState } from "react";
 
 import { ConfirmDialog } from "@/components/ui/Overlay";
@@ -5,6 +6,8 @@ import { Badge, Button } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import type { AssistantMode, AssistantSession } from "@/lib/assistantApi";
+
+import { PencilIcon, PlusIcon, TrashIcon } from "./icons";
 
 const MODE_KEYS = {
   manual: "assistant.mode.manual",
@@ -21,6 +24,7 @@ export interface SessionListProps {
   creating?: boolean;
   hasMore?: boolean;
   loadingMore?: boolean;
+  hideTitle?: boolean;
   onSelect: (id: string) => void;
   onCreate: () => void | Promise<unknown>;
   onLoadMore?: () => void | Promise<unknown>;
@@ -50,6 +54,7 @@ export function SessionList({
   creating = false,
   hasMore = false,
   loadingMore = false,
+  hideTitle = false,
   onSelect,
   onCreate,
   onLoadMore,
@@ -77,9 +82,12 @@ export function SessionList({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line p-3">
-        <h2 className="text-sm font-semibold text-slate-900">{t("assistant.sessions")}</h2>
-        <Button size="sm" className="min-h-11 px-3" onClick={() => void onCreate()} disabled={creating}>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
+        {hideTitle ? null : (
+          <h2 className="text-sm font-semibold text-slate-900">{t("assistant.sessions")}</h2>
+        )}
+        <Button size="sm" className="ml-auto min-h-10 px-3" onClick={() => void onCreate()} disabled={creating}>
+          <PlusIcon className="h-4 w-4 shrink-0" />
           {t("assistant.newSession")}
         </Button>
       </div>
@@ -96,15 +104,15 @@ export function SessionList({
           return (
             <li key={session.id}>
               <div
-                className={
-                  "rounded-xl border px-2.5 py-2 transition-colors " +
-                  (selected
-                    ? "border-blue-300 bg-blue-50/70"
-                    : "border-transparent hover:border-line hover:bg-surface-hover")
-                }
+                className={clsx(
+                  "rounded-xl border transition-colors",
+                  selected
+                    ? "border-blue-300 bg-blue-50/70 dark:border-blue-500/40 dark:bg-blue-500/10"
+                    : "border-transparent hover:border-line hover:bg-surface-hover/70",
+                )}
               >
                 {editing ? (
-                  <div className="space-y-2">
+                  <div className="space-y-2 p-2.5">
                     <input
                       aria-label={t("assistant.rename")}
                       value={editingTitle}
@@ -135,24 +143,40 @@ export function SessionList({
                     </div>
                   </div>
                 ) : (
-                  <>
+                  <div className="flex items-start gap-1 p-2">
                     <button
                       type="button"
                       onClick={() => onSelect(session.id)}
                       aria-current={selected ? "true" : undefined}
-                      className="block min-h-11 w-full text-left"
+                      className="min-w-0 flex-1 rounded-lg px-1 py-0.5 text-left"
                     >
                       <span className="flex items-center gap-1.5">
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{title}</span>
+                        <span
+                          className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800"
+                          title={title}
+                        >
+                          {title}
+                        </span>
                         {running ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700">
-                            <span aria-hidden="true" className="motion-safe:animate-pulse">●</span>
+                          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                            <span
+                              aria-hidden="true"
+                              className="h-1.5 w-1.5 rounded-full bg-blue-500 motion-safe:animate-pulse"
+                            />
                             {t("assistant.sessions.running")}
                           </span>
                         ) : null}
                       </span>
                       <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <Badge tone={session.mode === "full_auto" ? "red" : session.mode === "auto_review" ? "amber" : "slate"}>
+                        <Badge
+                          tone={
+                            session.mode === "full_auto"
+                              ? "red"
+                              : session.mode === "auto_review"
+                                ? "amber"
+                                : "slate"
+                          }
+                        >
                           {t(modeKey)}
                         </Badge>
                         {pending > 0 ? (
@@ -165,27 +189,29 @@ export function SessionList({
                           {t(rel.key, rel.count !== undefined ? { count: rel.count } : undefined)}
                         </span>
                       </span>
-                      {preview ? <span className="mt-1 block truncate text-xs text-slate-500">{preview}</span> : null}
+                      {preview ? (
+                        <span className="mt-1 block truncate text-xs text-slate-500">{preview}</span>
+                      ) : null}
                     </button>
-                    <div className="mt-1 flex gap-1">
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        className="min-h-11"
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        title={t("assistant.rename")}
                         onClick={() => startRename(session)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-surface-hover hover:text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
                       >
-                        {t("assistant.rename")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        className="min-h-11 text-red-600"
+                        <PencilIcon />
+                      </button>
+                      <button
+                        type="button"
+                        title={t("assistant.delete")}
                         onClick={() => setDeleting(session)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
                       >
-                        {t("assistant.delete")}
-                      </Button>
+                        <TrashIcon />
+                      </button>
                     </div>
-                  </>
+                  </div>
                 )}
               </div>
             </li>

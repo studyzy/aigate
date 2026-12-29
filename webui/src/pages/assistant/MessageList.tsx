@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import clsx from "clsx";
 
 import { Badge, Button } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
@@ -15,6 +16,7 @@ import {
 } from "@/lib/assistantApi";
 import { copyText } from "@/lib/clipboard";
 import { ApprovalCard } from "./ApprovalCard";
+import { ArrowDownIcon } from "./icons";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
 
 export interface LiveRunView {
@@ -104,6 +106,7 @@ export function AssistantMarkdown({ text }: { text: string }) {
 }
 
 export interface MessageListProps {
+  compact?: boolean;
   history: HistoryMessage[];
   threadKey?: string | null;
   optimisticUser?: string | null;
@@ -126,6 +129,7 @@ export interface MessageListProps {
 
 /** MessageList 渲染消息日志、工具调用、审批卡、下载卡、一次性明文与错误。 */
 export function MessageList({
+  compact = false,
   history,
   threadKey,
   optimisticUser,
@@ -221,7 +225,10 @@ export function MessageList({
           role="log"
           aria-live="polite"
           aria-busy={streaming}
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 py-1"
+          className={clsx(
+            "flex min-h-0 flex-1 flex-col overflow-y-auto",
+            compact ? "px-3 py-3" : "px-4 py-4",
+          )}
           onScroll={(event) => {
             const el = event.currentTarget;
             const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 32;
@@ -229,6 +236,7 @@ export function MessageList({
             setAtBottom(nearBottom);
           }}
         >
+        <div className={clsx("flex w-full flex-col gap-3", !compact && "mx-auto max-w-3xl")}>
         {!hasContent && !live?.streaming ? (
           <div className="py-10 text-center text-sm text-slate-500">
             <p className="font-medium text-slate-700">{t("assistant.chat.emptyTitle")}</p>
@@ -236,7 +244,7 @@ export function MessageList({
             {samples && samples.length > 0 && onPickSample ? (
               <div className="mx-auto mt-4 max-w-xl text-left">
                 <p className="text-xs font-semibold text-slate-600">{t("assistant.empty.samplesTitle")}</p>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <div className={clsx("mt-2 grid gap-2", !compact && "sm:grid-cols-2")}>
                   {samples.slice(0, 4).map((sample) => (
                     <button
                       key={sample}
@@ -257,7 +265,7 @@ export function MessageList({
           if (message.role === "user") {
             return (
               <div key={"history-" + index} className="flex justify-end">
-                <div className="max-w-[min(85%,36rem)] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm text-white">
+                <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm leading-relaxed text-[rgb(var(--c-on-accent))] shadow-sm">
                   {message.content ?? ""}
                 </div>
               </div>
@@ -280,7 +288,7 @@ export function MessageList({
 
         {optimisticUser ? (
           <div className="flex justify-end">
-            <div className="max-w-[min(85%,36rem)] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm text-white">
+            <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm leading-relaxed text-[rgb(var(--c-on-accent))] shadow-sm">
               {optimisticUser}
             </div>
           </div>
@@ -361,6 +369,7 @@ export function MessageList({
           />
         ))}
         </div>
+        </div>
         {!atBottom ? (
           <button
             type="button"
@@ -368,98 +377,91 @@ export function MessageList({
             title={t("assistant.chat.jumpToLatest")}
             className="absolute bottom-3 right-2 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-slate-700 shadow-card transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
           >
-            <svg
-              viewBox="0 0 20 20"
-              aria-hidden="true"
-              className="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M10 4.5v11M5.5 11L10 15.5 14.5 11" />
-            </svg>
+            <ArrowDownIcon />
             {t("assistant.chat.jumpToLatest")}
           </button>
         ) : null}
       </div>
 
-      {files.map((file) => (
-        <div
-          key={file.id}
-          data-testid="file-card"
-          className="rounded-xl border border-line bg-surface px-3.5 py-3 text-xs shadow-sm"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="font-semibold text-slate-800">{t("assistant.file.title")}</div>
-              <div className="mt-1 truncate font-mono text-[11px] text-slate-600">{file.filename}</div>
-              <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
-                {file.operation} · {file.path}
-                {file.query ? "?" + file.query : ""}
-              </div>
-            </div>
-            <Button className="min-h-11 px-4" onClick={() => onDownload(file)}>
-              {t("assistant.file.download")}
-            </Button>
-          </div>
-        </div>
-      ))}
-
-      {secretCard ? (
-        <section
-          data-testid="secret-once-card"
-          aria-label={t("assistant.secret.title")}
-          className="rounded-xl border border-amber-300 bg-amber-50/60 p-4 shadow-sm"
-        >
-          <h3 className="text-sm font-semibold text-amber-900">{t("assistant.secret.title")}</h3>
-          <p className="mt-1 text-xs text-amber-800">{t("assistant.secret.hint")}</p>
-          <div className="mt-2 space-y-2">
-            {Object.entries(secretCard.values).map(([key, value]) => {
-              const fieldKey = secretFieldKey(key);
-              return (
-                <div key={fieldKey} className="rounded-lg border border-line bg-surface p-2">
-                  <div className="text-[11px] font-medium text-slate-500">{key}</div>
-                  <pre
-                    ref={(node) => {
-                      secretValueRefs.current[fieldKey] = node;
-                    }}
-                    className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-800"
-                  >
-                    {value}
-                  </pre>
-                  {copyErrorKey === fieldKey ? (
-                    <p role="alert" className="mt-1 text-xs text-red-700">
-                      {t("assistant.secret.copyFailed")}
-                    </p>
-                  ) : null}
-                  <div className="mt-1 flex justify-end">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="min-h-11"
-                      onClick={() => void copySecret(key, value)}
-                    >
-                      {copiedKey === fieldKey ? t("assistant.secret.copied") : t("assistant.secret.copy")}
-                    </Button>
-                  </div>
+      {files.length > 0 || secretCard || showSecretLostHint ? (
+        <div className={clsx("space-y-3", compact ? "px-3 pb-3" : "px-4 pb-4")}>
+        {files.map((file) => (
+          <div
+            key={file.id}
+            data-testid="file-card"
+            className="rounded-xl border border-line bg-surface px-3.5 py-3 text-xs shadow-sm"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-800">{t("assistant.file.title")}</div>
+                <div className="mt-1 truncate font-mono text-[11px] text-slate-600">{file.filename}</div>
+                <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                  {file.operation} · {file.path}
+                  {file.query ? "?" + file.query : ""}
                 </div>
-              );
-            })}
+              </div>
+              <Button className="min-h-11 px-4" onClick={() => onDownload(file)}>
+                {t("assistant.file.download")}
+              </Button>
+            </div>
           </div>
-          <div className="mt-3 flex justify-end">
-            <Button className="min-h-11 px-4" onClick={onCloseSecret}>
-              {t("assistant.secret.close")}
-            </Button>
-          </div>
-        </section>
-      ) : null}
+        ))}
 
-      {showSecretLostHint ? (
-        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800">
-          {t("assistant.secret.lostHint")}
-        </p>
+        {secretCard ? (
+          <section
+            data-testid="secret-once-card"
+            aria-label={t("assistant.secret.title")}
+            className="rounded-xl border border-amber-300 bg-amber-50/60 p-4 shadow-sm"
+          >
+            <h3 className="text-sm font-semibold text-amber-900">{t("assistant.secret.title")}</h3>
+            <p className="mt-1 text-xs text-amber-800">{t("assistant.secret.hint")}</p>
+            <div className="mt-2 space-y-2">
+              {Object.entries(secretCard.values).map(([key, value]) => {
+                const fieldKey = secretFieldKey(key);
+                return (
+                  <div key={fieldKey} className="rounded-lg border border-line bg-surface p-2">
+                    <div className="text-[11px] font-medium text-slate-500">{key}</div>
+                    <pre
+                      ref={(node) => {
+                        secretValueRefs.current[fieldKey] = node;
+                      }}
+                      className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-800"
+                    >
+                      {value}
+                    </pre>
+                    {copyErrorKey === fieldKey ? (
+                      <p role="alert" className="mt-1 text-xs text-red-700">
+                        {t("assistant.secret.copyFailed")}
+                      </p>
+                    ) : null}
+                    <div className="mt-1 flex justify-end">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="min-h-11"
+                        onClick={() => void copySecret(key, value)}
+                      >
+                        {copiedKey === fieldKey ? t("assistant.secret.copied") : t("assistant.secret.copy")}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-3 flex justify-end">
+              <Button className="min-h-11 px-4" onClick={onCloseSecret}>
+                {t("assistant.secret.close")}
+              </Button>
+            </div>
+          </section>
+        ) : null}
+
+        {showSecretLostHint ? (
+          <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800">
+            {t("assistant.secret.lostHint")}
+          </p>
+        ) : null}
+        </div>
       ) : null}
     </div>
   );
