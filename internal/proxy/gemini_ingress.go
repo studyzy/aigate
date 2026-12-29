@@ -14,9 +14,12 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -197,19 +200,20 @@ func parseGeminiModelAction(r *http.Request) (modelName string, isStream bool, s
 	}
 	idx := strings.LastIndex(p, ":")
 	if idx < 0 {
-		return "", false, http.StatusBadRequest, "model action is required"
+		return "", false, http.StatusBadRequest, "model action is required, expected <model>:generateContent or <model>:streamGenerateContent"
 	}
 	name := strings.TrimPrefix(strings.TrimSpace(p[:idx]), "models/")
 	if name == "" {
 		return "", false, http.StatusBadRequest, "model name is required"
 	}
-	switch p[idx+1:] {
+	action := p[idx+1:]
+	switch action {
 	case "generateContent":
 		return name, false, 0, ""
 	case "streamGenerateContent":
 		return name, true, 0, ""
 	default:
-		return "", false, http.StatusNotFound, "unsupported model action"
+		return "", false, http.StatusNotFound, "unsupported action: " + action
 	}
 }
 
@@ -421,8 +425,149 @@ func (h *Handler) forwardGeminiWithFallback(
 	}
 }
 
-// TODO(Task 12): 替换为原生 Gemini 直通实现。
-// 当前占位实现仅写 502 Gemini 错误并返回 committed=true，供非 Gemini 桥接路径先行落地。
+const (
+	geminiPassthroughTimeout       = 5 * time.Minute
+	geminiPassthroughStreamTimeout = 30 * time.Minute
+	geminiStreamCopyBuffer         = 32 * 1024
+)
+
+// buildGeminiPassthroughBody 在原生直通 body 上只收敛 generationConfig.maxOutputTokens（只压不增），
+// 其余字段（contents / systemInstruction / tools / toolConfig / sessionId / thoughtSignature / 未知字段）原样保留。
+// 不注入 model 或 stream：上游模型由 URL 路径决定，流式由 action 与 ?alt=sse 决定。
+func buildGeminiPassthroughBody(inboundBody []byte, keyMaxTokens int, target *model.Resolved, openAIBody map[string]any) ([]byte, error) {
+	var req map[string]any
+	if err := json.Unmarshal(inboundBody, &req); err != nil {
+		return nil, fmt.Errorf("parse gemini passthrough body: %w", err)
+	}
+	if req == nil {
+		return nil, errors.New("gemini passthrough body must be a JSON object")
+	}
+
+	gc, _ := req["generationConfig"].(map[string]any)
+	var orig float64
+	if v, ok := gc["maxOutputTokens"].(float64); ok && v > 0 {
+		orig = v
+	}
+
+	limit := 0
+	if keyMaxTokens > 0 {
+		limit = keyMaxTokens
+	}
+	// 客户端提供了有效 orig 时才叠加模型窗口/输出上限；未提供 orig 时不因模型 MaxOutputTokens 主动补齐。
+	if orig > 0 && target != nil {
+		if ml := outputBudgetLimit(openAIBody, target); ml > 0 && (limit == 0 || ml < limit) {
+			limit = ml
+		}
+	}
+	if limit > 0 && (orig <= 0 || orig > float64(limit)) {
+		if gc == nil {
+			gc = make(map[string]any, 1)
+			req["generationConfig"] = gc
+		}
+		gc["maxOutputTokens"] = limit
+	}
+	return json.Marshal(req)
+}
+
+// geminiUsageFromBody 从 Gemini 非流式响应体或 SSE data 载荷的顶层 usageMetadata 折算 provider.Usage。
+func geminiUsageFromBody(body []byte) *provider.Usage {
+	var parsed struct {
+		Usage *struct {
+			PromptTokenCount        int `json:"promptTokenCount"`
+			CandidatesTokenCount    int `json:"candidatesTokenCount"`
+			ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
+			CachedContentTokenCount int `json:"cachedContentTokenCount"`
+			TotalTokenCount         int `json:"totalTokenCount"`
+		} `json:"usageMetadata"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil || parsed.Usage == nil {
+		return nil
+	}
+	return provider.NewGeminiUsage(
+		parsed.Usage.PromptTokenCount,
+		parsed.Usage.CandidatesTokenCount,
+		parsed.Usage.ThoughtsTokenCount,
+		parsed.Usage.CachedContentTokenCount,
+		parsed.Usage.TotalTokenCount,
+	)
+}
+
+// geminiStreamUsageObserver 旁路扫描上游 SSE 字节流里的 data: 行，持续记录最新非空 usageMetadata。
+type geminiStreamUsageObserver struct {
+	buf   []byte
+	usage *provider.Usage
+}
+
+func (obs *geminiStreamUsageObserver) observe(p []byte) {
+	obs.buf = append(obs.buf, p...)
+	for {
+		idx := bytes.IndexByte(obs.buf, '\n')
+		if idx < 0 {
+			return
+		}
+		line := strings.TrimSpace(strings.TrimSuffix(string(obs.buf[:idx]), "\r"))
+		obs.buf = obs.buf[idx+1:]
+		rest, ok := strings.CutPrefix(line, "data:")
+		if !ok {
+			continue
+		}
+		data := strings.TrimSpace(rest)
+		if data == "" || data == "[DONE]" {
+			continue
+		}
+		if u := geminiUsageFromBody([]byte(data)); u != nil {
+			obs.usage = u
+		}
+	}
+}
+
+// writeGeminiUpstreamError 非 2xx 响应写出：严格判定为标准 Gemini 错误信封时原样透传，
+// 其余一律包装成 Gemini 官方错误信封，避免 OpenAI/Anthropic 错误结构或 HTML 直接漏给客户端。
+func writeGeminiUpstreamError(w http.ResponseWriter, status int, body []byte) {
+	var top map[string]any
+	_ = json.Unmarshal(body, &top)
+
+	if top != nil {
+		if errObj, ok := top["error"].(map[string]any); ok && errObj != nil {
+			_, hasType := errObj["type"]
+			_, okStatus := errObj["status"].(string)
+			okCode := false
+			switch errObj["code"].(type) {
+			case float64, json.Number:
+				okCode = true
+			}
+			if !hasType && okStatus && okCode {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_, _ = w.Write(body)
+				return
+			}
+		}
+	}
+
+	msg := ""
+	if top != nil {
+		if errObj, ok := top["error"].(map[string]any); ok {
+			if m, ok := errObj["message"].(string); ok {
+				msg = m
+			}
+		}
+		if msg == "" {
+			if m, ok := top["message"].(string); ok {
+				msg = m
+			}
+		}
+	}
+	if msg == "" {
+		msg = fmt.Sprintf("upstream request failed with status %d", status)
+	}
+	if runes := []rune(msg); len(runes) > 1024 {
+		msg = string(runes[:1024])
+	}
+	writeGeminiError(w, status, msg)
+}
+
+// geminiPassthroughAttempt 发起一次「Gemini 入口 × Gemini 原生上游」的同协议直通尝试。
 func (h *Handler) geminiPassthroughAttempt(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -436,8 +581,138 @@ func (h *Handler) geminiPassthroughAttempt(
 	start time.Time,
 	canFallback bool,
 ) attemptOutcome {
-	abortGuardrailSink(w, nil)
-	writeGeminiError(w, http.StatusBadGateway, msgUpstreamConnect)
+	outBody, err := buildGeminiPassthroughBody(rawBody, key.MaxTokens, target, openAIBody)
+	if err != nil {
+		slog.Error("gemini passthrough body rewrite failed", "error", err, "model", target.ModelID, "downstream", downstreamName)
+		writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
+		return attemptOutcome{committed: true}
+	}
+
+	url := provider.GeminiGenerateContentURL(target.URL, target.ModelID, isStream)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(outBody))
+	if err != nil {
+		slog.Error("build gemini passthrough request failed", "error", err, "model", target.ModelID)
+		writeGeminiError(w, http.StatusBadGateway, msgUpstreamConnect)
+		return attemptOutcome{committed: true}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if isStream {
+		req.Header.Set("Accept", "text/event-stream")
+	}
+	// 凭据头规则对齐 geminiAuthHeaders：仅在有密钥时写 x-goog-api-key，删除 Authorization，
+	// 且不复制客户端入站的 x-goog-api-key / Authorization / Cookie；最后应用管理员自定义头。
+	if target.APIKey != "" {
+		req.Header.Set("x-goog-api-key", target.APIKey)
+	}
+	req.Header.Del("Authorization")
+	provider.ApplyCustomHeaders(req, target.Compat.UpstreamHeaders)
+
+	timeout := geminiPassthroughTimeout
+	if isStream {
+		timeout = geminiPassthroughStreamTimeout
+	}
+	am := h.beginAttemptMetrics(ctx, target, isStream)
+	outcome := routemetrics.OutcomeFailure
+	defer func() { am.finish(outcome) }()
+
+	resp, err := provider.DoSSRFProtectedRequestWithRetry(req, timeout)
+	if err != nil {
+		outcome = attemptHealthOutcome(0, err, false, ctx)
+		// 错误细节只进日志，不回显给调用方（避免泄漏内网地址/拓扑）。
+		slog.Error("gemini upstream request error", "error", err, "model", target.ModelID)
+		failure := classifyUpstreamError(ctx, 0, err)
+		return attemptOutcome{failure: &failure, err: err}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= http.StatusBadRequest && provider.IsRetryableStatus(resp.StatusCode) {
+		// 可用性问题（429/5xx）：读出 body，canFallback 时交给外层换候选；否则记账后按 Gemini 错误信封写出。
+		body, readErr := provider.ReadUpstreamBody(resp.Body)
+		outcome = attemptHealthOutcome(resp.StatusCode, readErr, readErr == nil, ctx)
+		failure := upstreamFailure{retryable: true, status: resp.StatusCode, err: readErr}
+		if canFallback {
+			return attemptOutcome{failure: &failure}
+		}
+		if readErr != nil {
+			slog.Error("read gemini upstream error body failed", "error", readErr, "model", target.ModelID)
+			writeGeminiError(w, http.StatusBadGateway, msgInvalidUpstreamResponse)
+			return attemptOutcome{committed: true, failure: &failure}
+		}
+		if !h.respondAfterUsage(ctx, w, r, key, target, geminiUsageFromBody(body), resp.StatusCode, start, func() {
+			writeGeminiUpstreamError(w, resp.StatusCode, body)
+		}) {
+			return attemptOutcome{committed: true, failure: &failure}
+		}
+		return attemptOutcome{committed: true, failure: &failure}
+	}
+
+	// 非流式（或流式请求遇到上游非 2xx）：非 2xx 归一化为 Gemini 错误信封，2xx 原样回传字节。
+	if !isStream || resp.StatusCode >= http.StatusBadRequest {
+		respBody, readErr := provider.ReadUpstreamBody(resp.Body)
+		outcome = attemptHealthOutcome(resp.StatusCode, readErr, readErr == nil, ctx)
+		if readErr != nil {
+			slog.Error("read gemini upstream response failed", "error", readErr, "model", target.ModelID)
+			writeGeminiError(w, http.StatusBadGateway, msgInvalidUpstreamResponse)
+			return attemptOutcome{committed: true}
+		}
+		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+			if !h.respondAfterUsage(ctx, w, r, key, target, geminiUsageFromBody(respBody), resp.StatusCode, start, func() {
+				writeGeminiUpstreamError(w, resp.StatusCode, respBody)
+			}) {
+				return attemptOutcome{committed: true}
+			}
+			return attemptOutcome{committed: true}
+		}
+		// 非流式 2xx：先记账成功再写响应状态与原始响应体（不改 modelVersion，不塞 model）。
+		if !h.respondAfterUsage(ctx, w, r, key, target, geminiUsageFromBody(respBody), http.StatusOK, start, func() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(respBody)
+		}) {
+			return attemptOutcome{committed: true}
+		}
+		return attemptOutcome{committed: true}
+	}
+
+	// 流式 2xx：先写 SSE 头与状态码（供 terminalGate 与外层 sseToJSONArrayWriter 识别 SSE 模式），
+	// 逐块转发直到 EOF（不因 finishReason 提前 break，保留尾随元数据帧），同时旁路累积 usage。
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// 网关侧不支持流式，不归咎上游健康度。
+		outcome = routemetrics.OutcomeNeutral
+		writeGeminiError(w, http.StatusInternalServerError, msgStreamNotSupported)
+		return attemptOutcome{committed: true}
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(resp.StatusCode)
+
+	out := observeFirstWrite(w, am)
+	obs := &geminiStreamUsageObserver{}
+	buf := make([]byte, geminiStreamCopyBuffer)
+	var streamErr error
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			if _, writeErr := out.Write(chunk); writeErr != nil {
+				streamErr = writeErr
+				break
+			}
+			flusher.Flush()
+			obs.observe(chunk)
+		}
+		if readErr != nil {
+			if !errors.Is(readErr, io.EOF) {
+				streamErr = readErr
+			}
+			break
+		}
+	}
+	outcome = attemptHealthOutcome(resp.StatusCode, streamErr, streamErr == nil, ctx)
+	h.logUsageDeferred(ctx, w, key, target, obs.usage, resp.StatusCode, start)
 	return attemptOutcome{committed: true}
 }
 

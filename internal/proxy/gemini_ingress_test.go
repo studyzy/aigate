@@ -561,6 +561,40 @@ func TestGeminiIngressBridgeAntigravityMultiTurnTools(t *testing.T) {
 	if !foundPair {
 		t.Fatalf("第二轮上游未收到配对正确的 tool 消息: %v", up2Msgs)
 	}
+
+	// Task 11 reviewer Low 补充断言：functionCall / tool_calls / tool 三处 id 一致，且 schema 属性与 required 完整保留。
+	if fc["id"] != "call_w1" {
+		t.Fatalf("round1 返回的 functionCall.id = %v, want call_w1", fc["id"])
+	}
+	foundAssistantToolCallID := false
+	for i := 0; i+1 < len(up2Msgs); i++ {
+		mA, _ := up2Msgs[i].(map[string]any)
+		mB, _ := up2Msgs[i+1].(map[string]any)
+		if mA["role"] == "assistant" && mB["role"] == "tool" && mB["tool_call_id"] == "call_w1" {
+			tcs, _ := mA["tool_calls"].([]any)
+			if len(tcs) == 0 || tcs[0].(map[string]any)["id"] != "call_w1" {
+				t.Fatalf("tool 消息前一条 assistant 的 tool_calls[0].id 未配对为 call_w1: %v", mA)
+			}
+			foundAssistantToolCallID = true
+		}
+	}
+	if !foundAssistantToolCallID {
+		t.Fatalf("未找到 id 为 call_w1 的 assistant(tool_calls)+tool 配对: %v", up2Msgs)
+	}
+	up1Props := up1Params["properties"].(map[string]any)
+	if up1Props["city"] == nil {
+		t.Fatalf("parameters.properties 丢失 city 属性: %v", up1Params)
+	}
+	reqList, _ := up1Params["required"].([]any)
+	hasCityReq := false
+	for _, r := range reqList {
+		if r == "city" {
+			hasCityReq = true
+		}
+	}
+	if !hasCityReq {
+		t.Fatalf("parameters.required 丢失 city: %v", up1Params)
+	}
 }
 
 func TestGeminiIngressBridgeStreamAndErrors(t *testing.T) {
@@ -870,5 +904,135 @@ func TestGeminiIngressCommonErrorExits(t *testing.T) {
 		}
 		assertGeminiErrorShape(t, r2.Header.Get("Content-Type"), b2, http.StatusTooManyRequests)
 		assertGeminiErrorStatus(t, b2, "RESOURCE_EXHAUSTED")
+	})
+}
+
+func TestGeminiIngressStreamUnknownModelWithoutAltSSE(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("up-known", e.upstream.URL+"/v1"))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+
+	resp := gemPost(t, e, "/v1beta/models/no-such-model-xyz:streamGenerateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+	out := readAll(t, resp)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("未知模型应为 400: status=%d body=%s", resp.StatusCode, out)
+	}
+	trimmed := strings.TrimSpace(out)
+	if trimmed == "" || trimmed[0] != '{' {
+		t.Fatalf("非 alt=sse 流式错误必须是单份 JSON 对象而非数组: %q", out)
+	}
+	var singleObj map[string]any
+	if err := json.Unmarshal([]byte(out), &singleObj); err != nil {
+		t.Fatalf("响应不是单份合法 JSON 对象: %v body=%s", err, out)
+	}
+	assertGeminiErrorShape(t, resp.Header.Get("Content-Type"), out, http.StatusBadRequest)
+	assertGeminiErrorStatus(t, out, "INVALID_ARGUMENT")
+	if e.rec.Calls() != 0 {
+		t.Fatalf("未知模型不应到达上游: calls=%d", e.rec.Calls())
+	}
+}
+
+func TestGeminiIngressFallbackAcrossProtocols(t *testing.T) {
+	openReplyOK := func(text string) string {
+		return string(mustMarshalMapP(t, map[string]any{
+			"id": "chatcmpl-fb", "object": "chat.completion", "model": "open-up",
+			"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": text}, "finish_reason": "stop"}},
+			"usage":   map[string]any{"prompt_tokens": 7, "completion_tokens": 4, "total_tokens": 11},
+		}))
+	}
+
+	t.Run("cross protocol fallback gemini 500 to openai", func(t *testing.T) {
+		gemSrv, gemRec := startUpstream(t, respondConstantJSON(http.StatusInternalServerError,
+			`{"error":{"code":500,"message":"gem-primary-down","status":"INTERNAL"}}`))
+		openSrv, openRec := startUpstream(t, respondConstantJSON(http.StatusOK, openReplyOK("fallback-to-openai-ok")))
+
+		e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+
+		mGemFail := newProviderModel("gem-fail-up", gemSrv.URL+"/v1beta")
+		mGemFail.Protocols = []string{model.ModelTypeGemini}
+		mGemFail = mustCreateProviderModel(t, e.store, withCompat(mGemFail,
+			compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
+
+		mOpenOK := newProviderModel("open-ok-up", openSrv.URL+"/v1")
+		mOpenOK.Protocols = []string{model.ModelTypeOpenAI}
+		mOpenOK = mustCreateProviderModel(t, e.store, mOpenOK)
+
+		key, token := mustCreateKey(t, e.store, e.user.ID, 0)
+		seedCandidateChain(t, e.store, key, "fb-gem-mix", mGemFail, mOpenOK)
+
+		resp := gemPost(t, e, "/v1beta/models/fb-gem-mix:generateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		out := readAll(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("跨协议 fallback 应返回 200: status=%d body=%s", resp.StatusCode, out)
+		}
+		assertGemTextAndUsage(t, out, "fallback-to-openai-ok", 7, 4)
+
+		if gemRec.Calls() != 1 || gemRec.path != "/v1beta/models/gem-fail-up:generateContent" {
+			t.Fatalf("Gemini 主候选应收到 :generateContent 一次: calls=%d path=%s", gemRec.Calls(), gemRec.path)
+		}
+		if openRec.Calls() != 1 || openRec.path != "/v1/chat/completions" {
+			t.Fatalf("OpenAI 备选应收到 /v1/chat/completions 一次: calls=%d path=%s", openRec.Calls(), openRec.path)
+		}
+		if openRec.Body()["model"] != mOpenOK.ModelID {
+			t.Fatalf("OpenAI 备选收到 model = %v, want %s", openRec.Body()["model"], mOpenOK.ModelID)
+		}
+	})
+
+	t.Run("non-fallback mixed routing and single protocol dispatch", func(t *testing.T) {
+		gemNativeReply := string(mustMarshalMapP(t, map[string]any{
+			"candidates": []any{map[string]any{
+				"content":      map[string]any{"role": "model", "parts": []any{map[string]any{"text": "gemini native ok"}}},
+				"finishReason": "STOP",
+			}},
+			"usageMetadata": map[string]any{"promptTokenCount": 3, "candidatesTokenCount": 2, "totalTokenCount": 5},
+		}))
+		openSrv, openRec := startUpstream(t, respondConstantJSON(http.StatusOK, openReplyOK("openai primary bridge ok")))
+		gemSrv, gemRec := startUpstream(t, respondConstantJSON(http.StatusOK, gemNativeReply))
+
+		e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+
+		mOpen := newProviderModel("open-prio-up", openSrv.URL+"/v1")
+		mOpen.Protocols = []string{model.ModelTypeOpenAI}
+		mOpen = mustCreateProviderModel(t, e.store, mOpen)
+
+		mGem := newProviderModel("gem-native-up", gemSrv.URL+"/v1beta")
+		mGem.Protocols = []string{model.ModelTypeGemini}
+		mGem = mustCreateProviderModel(t, e.store, mGem)
+
+		// 混挂候选但未开 fallback：策略选中 priority 0 的 OpenAI 时直接走桥接，不强制找 Gemini 上游。
+		mixSvc := mustCreateServiceModel(t, e.store, "mix-svc-nofb")
+		mustAddTarget(t, e.store, mixSvc.ID, mOpen.ID, 0)
+		mustAddTarget(t, e.store, mixSvc.ID, mGem.ID, 1)
+
+		gemSvc := mustCreateServiceModel(t, e.store, "gem-only-svc")
+		mustAddTarget(t, e.store, gemSvc.ID, mGem.ID, 0)
+
+		key, token := mustCreateKey(t, e.store, e.user.ID, 0)
+		mustBindServiceModels(t, e.store, key.ID, mixSvc.ID, gemSvc.ID)
+
+		r1 := gemPost(t, e, "/v1beta/models/mix-svc-nofb:generateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		out1 := readAll(t, r1)
+		if r1.StatusCode != http.StatusOK {
+			t.Fatalf("OpenAI 候选桥接应返回 200: status=%d body=%s", r1.StatusCode, out1)
+		}
+		assertGemTextAndUsage(t, out1, "openai primary bridge ok", 7, 4)
+		if openRec.Calls() != 1 || openRec.path != "/v1/chat/completions" {
+			t.Fatalf("OpenAI 候选应走 /v1/chat/completions 桥接: calls=%d path=%s", openRec.Calls(), openRec.path)
+		}
+		if gemRec.Calls() != 0 {
+			t.Fatalf("选中 OpenAI 候选时不应调用 Gemini 上游: calls=%d", gemRec.Calls())
+		}
+
+		r2 := gemPost(t, e, "/v1beta/models/gem-only-svc:generateContent", gemSimpleReqBody(), map[string]string{"x-goog-api-key": token})
+		out2 := readAll(t, r2)
+		if r2.StatusCode != http.StatusOK || out2 != gemNativeReply {
+			t.Fatalf("同协议 Gemini 候选应原生直通: status=%d body=%s", r2.StatusCode, out2)
+		}
+		if gemRec.Calls() != 1 || gemRec.path != "/v1beta/models/gem-native-up:generateContent" {
+			t.Fatalf("Gemini 候选应走 :generateContent 直通: calls=%d path=%s", gemRec.Calls(), gemRec.path)
+		}
+		if gemRec.Header("x-goog-api-key") != testUpstreamSecret {
+			t.Fatalf("Gemini 直通上游鉴权头错误: %q", gemRec.Header("x-goog-api-key"))
+		}
 	})
 }
