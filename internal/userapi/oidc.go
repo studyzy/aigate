@@ -14,14 +14,19 @@
 package userapi
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aigate/internal/auth"
 	"aigate/internal/crypto"
@@ -155,6 +160,231 @@ func handleOIDCStart(store *model.Store, limiter ratelimit.Limiter) http.Handler
 		auth.SetOIDCStateCookie(w, r, state)
 		http.Redirect(w, r, cfg.AuthCodeURL(meta, state, nonce, pkceChallenge(verifier)), http.StatusFound)
 	}
+}
+
+// handleOIDCCallback 实现 GET /api/auth/oidc/callback：浏览器绑定校验、状态行一次性消费、
+// 授权码换 token、ID Token 校验、自动建号与会话下发。
+// 任何失败都只把浏览器重建到登录页错误提示；失败阶段与错误原因以 slog 记录，
+// 绝不记录或返回 state、nonce、code、code_verifier、token、client_secret 等敏感值。
+func handleOIDCCallback(store *model.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		query := r.URL.Query()
+		state := query.Get("state")
+
+		// ① 浏览器绑定校验：Cookie 缺失或与 query state 不等时不消费状态行。
+		binding, cookieErr := r.Cookie(auth.OIDCStateCookieName)
+		if cookieErr != nil || state == "" || binding.Value == "" ||
+			subtle.ConstantTimeCompare([]byte(binding.Value), []byte(state)) != 1 {
+			slog.Warn("oidc callback failed", "stage", "browser state binding")
+			auth.ClearOIDCStateCookie(w, r)
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+		// ② 绑定校验通过后立即清除绑定 Cookie（一次性浏览器凭据）。
+		auth.ClearOIDCStateCookie(w, r)
+
+		// ③ 原子消费状态行：不存在、已过期或已消费均按失败处理（防重放）。
+		row, err := store.ConsumeOIDCLoginState(ctx, auth.HashSessionToken(state), time.Now())
+		if err != nil {
+			slog.Warn("oidc callback failed", "stage", "consume login state", "error", err)
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+
+		// ④ IdP 返回错误或缺少授权码：状态行已消费，不再继续。
+		if query.Has("error") || query.Has("error_description") || query.Get("code") == "" {
+			slog.Warn("oidc callback failed", "stage", "provider response")
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+
+		// ⑤ 还原 PKCE verifier，按当前设置换 token 并校验 ID Token。
+		verifier, err := crypto.Open(row.CodeVerifier)
+		if err != nil {
+			slog.Warn("oidc callback failed", "stage", "open code verifier", "error", err)
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+		cfg, meta, ok := oidcCallbackConfig(ctx, store)
+		if !ok {
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+		idToken, err := oidc.ExchangeCode(ctx, cfg, meta, query.Get("code"), verifier)
+		if err != nil {
+			slog.Warn("oidc callback failed", "stage", "token exchange", "error", err)
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+		claims, err := oidc.VerifyIDToken(ctx, cfg, meta, idToken, row.Nonce)
+		if err != nil {
+			slog.Warn("oidc callback failed", "stage", "verify id_token", "error", err)
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+
+		// ⑥ 声明校验：邮箱必须规范化合法；显式声明未验证的邮箱一律拒绝。
+		email, err := auth.NormalizeEmail(claims.Email)
+		if err != nil {
+			slog.Warn("oidc callback failed", "stage", "normalize email", "error", err)
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+		if claims.EmailVerified != nil && !*claims.EmailVerified {
+			slog.Warn("oidc callback failed", "stage", "email not verified")
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+
+		// ⑦ 复用既有账号或自动创建普通用户。
+		user, err := ensureOIDCUser(ctx, store, claims, email)
+		if err != nil {
+			slog.Warn("oidc callback failed", "stage", "ensure user", "error", err)
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+
+		// ⑧ 下发与密码登录一致的会话。
+		if _, err := issueUserSession(w, r, store, user); err != nil {
+			slog.Warn("oidc callback failed", "stage", "issue session", "error", err)
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
+
+		// ⑨ 成功跳转 Web UI 首页。
+		http.Redirect(w, r, "/ui/", http.StatusFound)
+	}
+}
+
+// oidcCallbackConfig 按当前设置构造回调使用的 OIDC 配置并拉取 discovery 文档。
+// 未启用、配置项缺失或 discovery 失败时记录阶段日志并返回 ok=false。
+func oidcCallbackConfig(ctx context.Context, store *model.Store) (oidc.Config, *oidc.ProviderMetadata, bool) {
+	st, err := store.GetOIDCSettings(ctx)
+	if err != nil {
+		slog.Warn("oidc callback failed", "stage", "load settings", "error", err)
+		return oidc.Config{}, nil, false
+	}
+	if st == nil || !st.Enabled || strings.TrimSpace(st.IssuerURL) == "" || strings.TrimSpace(st.ClientID) == "" {
+		slog.Warn("oidc callback failed", "stage", "load settings", "error", "oidc login is not configured")
+		return oidc.Config{}, nil, false
+	}
+	cfg := oidc.Config{
+		Issuer:       st.IssuerURL,
+		ClientID:     st.ClientID,
+		ClientSecret: st.ClientSecret,
+		RedirectURI:  oidcRedirectURI(st.PublicBaseURL),
+	}
+	meta, err := oidc.Discover(ctx, cfg)
+	if err != nil {
+		slog.Warn("oidc callback failed", "stage", "discover", "error", err)
+		return oidc.Config{}, nil, false
+	}
+	return cfg, meta, true
+}
+
+// ensureOIDCUser 按规范化邮箱复用或自动创建普通用户。
+// 既有账号仅在启用且为普通用户（type=user）时直接复用，绝不修改其角色、分组、配额等任何字段；
+// 既有账号被禁用或为项目类型时返回英文错误。新建用户不设置密码与 API token 哈希，分组为 0。
+func ensureOIDCUser(ctx context.Context, store *model.Store, claims *oidc.Claims, email string) (*model.User, error) {
+	existing, err := store.GetUserByEmail(ctx, email)
+	if err == nil {
+		return oidcReusableUser(existing)
+	}
+	if !model.IsNotFound(err) {
+		return nil, fmt.Errorf("lookup user by email: %w", err)
+	}
+
+	base := oidcUsernameBase(email)
+	displayName := oidcDisplayName(claims, email)
+	for i := 0; i < 50; i++ {
+		username := base
+		if i > 0 {
+			username = fmt.Sprintf("%s-%d", base, i+1)
+		}
+		_, lookupErr := store.GetUserByUsername(ctx, username)
+		if lookupErr == nil {
+			continue
+		}
+		if !model.IsNotFound(lookupErr) {
+			return nil, fmt.Errorf("lookup user by username: %w", lookupErr)
+		}
+		u := &model.User{
+			Username:    username,
+			DisplayName: displayName,
+			Email:       &email,
+			Role:        model.RoleUser,
+			Type:        model.UserTypeUser,
+			Enabled:     true,
+		}
+		if err := store.CreateUser(ctx, u); err != nil {
+			if !model.IsDuplicated(err) {
+				return nil, fmt.Errorf("create user: %w", err)
+			}
+			// 唯一键冲突：并发首登可能已用同一邮箱建号，复用已落库账号；
+			// 否则视为用户名被并发占用，继续尝试下一个后缀。
+			concurrent, getErr := store.GetUserByEmail(ctx, email)
+			if getErr == nil {
+				return oidcReusableUser(concurrent)
+			}
+			if !model.IsNotFound(getErr) {
+				return nil, fmt.Errorf("lookup user by email: %w", getErr)
+			}
+			continue
+		}
+		return u, nil
+	}
+	return nil, errors.New("no available username for sso user")
+}
+
+// oidcReusableUser 校验既有账号能否被 OIDC 登录复用：仅启用且为普通用户的账号可复用。
+func oidcReusableUser(user *model.User) (*model.User, error) {
+	if user.Enabled && user.Type == model.UserTypeUser {
+		return user, nil
+	}
+	return nil, errors.New("sso user is disabled or not a person account")
+}
+
+// oidcUsernameBase 取规范化邮箱的本地部分作为用户名基础；本地部分为空时退回完整邮箱，
+// 并按 UTF-8 字符边界截断到 128 字节。
+func oidcUsernameBase(email string) string {
+	local := strings.TrimSpace(strings.SplitN(email, "@", 2)[0])
+	if local == "" {
+		local = strings.TrimSpace(email)
+	}
+	return truncateUTF8(local, 128)
+}
+
+// oidcDisplayName 按 name → preferred_username → 邮箱本地部分的顺序取显示名，截断到 128 字节。
+func oidcDisplayName(claims *oidc.Claims, email string) string {
+	for _, raw := range []string{claims.Name, claims.PreferredUsername} {
+		if name := truncateUTF8(strings.TrimSpace(raw), 128); name != "" {
+			return name
+		}
+	}
+	return oidcUsernameBase(email)
+}
+
+// truncateUTF8 按字节上限截断字符串，只在 UTF-8 字符边界处截断，不产生非法字节序列。
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	used := 0
+	for used < len(s) {
+		_, size := utf8.DecodeRuneInString(s[used:])
+		if size <= 0 {
+			size = 1
+		}
+		if used+size > maxBytes {
+			break
+		}
+		used += size
+	}
+	return s[:used]
 }
 
 // randomOIDCSecret 生成 32 字节随机数的无填充 URL-safe base64 编码（state / nonce / PKCE verifier）。

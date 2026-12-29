@@ -67,6 +67,7 @@ func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter)
 	mux.HandleFunc("POST /api/auth/logout", handleLogout(store))
 	mux.HandleFunc("GET /api/auth/providers", handleOIDCProviders(store))
 	mux.HandleFunc("GET /api/auth/oidc/start", handleOIDCStart(store, limiter))
+	mux.HandleFunc("GET /api/auth/oidc/callback", handleOIDCCallback(store))
 	mux.Handle("/api/user/", auth.RequireUser(store, m))
 }
 
