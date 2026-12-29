@@ -3991,13 +3991,16 @@ Extraction and matching semantics:
   prompt text is built from the **pre-rewrite raw request body** and only that Agent's rules are evaluated.
   **Non-chat ingresses** (`POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank`, `/v1/decisions`,
   `/decisions`, `/v1/systemone`, `/systemone`) never extract, so `work_dir` stays an empty string.
-- **Prompt text scope**: system prompt first, then user message text in original order, capped at 16 KiB (truncated
-  with valid UTF-8 when the cap is reached). Chat Completions takes the leading `system`/`developer` messages plus
-  the text blocks of every `role=user` message (tool results skipped); Anthropic Messages takes top-level `system`
-  plus the `role=user` text blocks in `messages` (skipping `tool_result`); Responses takes top-level `instructions`
-  plus the message text blocks in `input` whose role is `user`/`system`/`developer`. Assistant output and tool
-  results never contribute; only the raw request body is read (server-side history is never read); prompt text is
-  never stored.
+- **Prompt text scope**: system prompt first, then user message text in original order. The system prompt (or a
+  Responses `instructions` string) counts as one part and each `user`/`system`/`developer` message text is its own
+  part; a part over 8 KiB keeps its first 4 KiB and last 4 KiB joined by `\n`, split on UTF-8 rune boundaries.
+  Parts accumulate in order up to a **32 KiB total cap**; when the cap is reached, the part being added is cut on a
+  UTF-8 rune boundary and no further parts are added. Chat Completions takes the leading `system`/`developer`
+  messages plus the text blocks of every `role=user` message (tool results skipped); Anthropic Messages takes
+  top-level `system` plus the `role=user` text blocks in `messages` (skipping `tool_result`); Responses takes
+  top-level `instructions` plus the message text blocks in `input` whose role is `user`/`system`/`developer`
+  (a plain-string `input` is also included as a part). Assistant output and tool results never contribute; only the
+  raw request body is read (server-side history is never read); prompt text is never stored.
 - **Rule matching**: rules are tried in array order for the Agent, each rule contributing the **first** match's
   capture-group text; after `TrimSpace` it must still be non-empty, valid UTF-8, free of control characters
   (C0/DEL) and at most 512 bytes, otherwise the next rule is tried. No match (or no rules for the Agent) yields an

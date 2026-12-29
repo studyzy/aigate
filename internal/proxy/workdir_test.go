@@ -169,6 +169,58 @@ func TestWorkdirSessionlessOnlyCurrentRow(t *testing.T) {
 	}
 }
 
+// TestWorkdirSessionLookupWithoutAgentRules：会话已由 Kilo UA 固定 /data/workspace 后，
+// 后续请求即使 Agent 无工作目录规则（UA 换为 Mystery 或 UA 缺省）且 body 无目录文本，
+// 用量行仍沿用会话目录，不会缺失。
+func TestWorkdirSessionLookupWithoutAgentRules(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+	sessionID := "wd-agent-rules"
+
+	// 首条请求用带工作目录规则的 Kilo UA 固定会话目录。
+	// 统一用 X-Conversation-ID 作为会话标识，保证后续 UA 变化后仍解析到同一会话。
+	resp := e.postChat(t, token, workdirChatBody(t, workdirKiloEnvironmentDetails("/data/workspace")), map[string]string{
+		"User-Agent":        workdirKiloUA,
+		"X-Conversation-ID": sessionID,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+
+	// UA 换为有识别规则但无工作目录规则的 Mystery，body 无目录文本。
+	resp = e.postChat(t, token, workdirChatBody(t, "继续刚才的任务"), map[string]string{
+		"User-Agent":        "Mystery/1.0",
+		"X-Conversation-ID": sessionID,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+
+	// 请求不带 User-Agent：同样回退到会话目录。
+	resp = e.postChat(t, token, workdirChatBody(t, "再继续"), map[string]string{
+		"X-Conversation-ID": sessionID,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+
+	e.stopUsage()
+	rows := usageRowsByID(t, e)
+	if len(rows) != 3 {
+		t.Fatalf("usage rows = %d, want 3", len(rows))
+	}
+	for i, row := range rows {
+		if row.WorkDir != "/data/workspace" {
+			t.Fatalf("rows[%d].WorkDir = %q, want %q", i, row.WorkDir, "/data/workspace")
+		}
+	}
+	sessions := workdirSessionRows(t, e)
+	if len(sessions) != 1 {
+		t.Fatalf("session_workdirs rows = %d, want 1", len(sessions))
+	}
+	if sessions[0].WorkDir != "/data/workspace" {
+		t.Fatalf("session_workdirs.WorkDir = %q, want %q", sessions[0].WorkDir, "/data/workspace")
+	}
+}
+
 // TestWorkdirBackfillsEarlierEmptyRows：同一会话先发出的请求无目录文本（行 1 为空），
 // 首次抽到目录时把此前该会话的空目录行回填为同一目录。
 func TestWorkdirBackfillsEarlierEmptyRows(t *testing.T) {

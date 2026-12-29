@@ -227,7 +227,7 @@ func (e *Engine) HasWorkdirRules(agent string) bool {
 func (e *Engine) load(ctx context.Context, seed bool) error {
 	st, err := e.store.GetSettings(ctx)
 	if err != nil {
-		return fmt.Errorf("load agent_identify_rules: %w", err)
+		return fmt.Errorf("load agent_settings: %w", err)
 	}
 	raw := st.AgentIdentifyRules
 	if raw == "" {

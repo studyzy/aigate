@@ -38,13 +38,14 @@ const (
 	// maxWorkdirBytes 是抽出的工作目录最大字节数。
 	maxWorkdirBytes = 512
 	// maxPromptTextBytes 是参与工作目录抽取的 Prompt 文本最大字节数。
-	maxPromptTextBytes = 16384
+	maxPromptTextBytes = 32768
+	// maxPromptPartBytes 是单个 Prompt 部分（系统提示词/instructions 或单条消息文本）的字节上限。
+	maxPromptPartBytes = 8192
 )
 
-// compiledWorkdirRule 是编译后的工作目录规则：已编译正则与原始 pattern。
+// compiledWorkdirRule 是编译后的工作目录规则。
 type compiledWorkdirRule struct {
-	re      *regexp.Regexp
-	pattern string
+	re *regexp.Regexp
 }
 
 // WorkdirRules 是按 Agent 分组、组内按配置顺序匹配的已编译工作目录规则集合。
@@ -57,9 +58,6 @@ func DecodeWorkdirRules(raw []byte) ([]WorkdirRule, error) {
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
 		return nil, errors.New("agent_workdir_rules must be a JSON array")
-	}
-	if len(items) > maxWorkdirRules {
-		return nil, fmt.Errorf("agent_workdir_rules must contain at most %d items", maxWorkdirRules)
 	}
 	rules := make([]WorkdirRule, 0, len(items))
 	for i, item := range items {
@@ -127,7 +125,7 @@ func CompileWorkdirRules(rules []WorkdirRule) (*WorkdirRules, error) {
 		if err != nil {
 			return nil, fmt.Errorf("agent_workdir_rules[%d].pattern is not a valid regular expression: %w", i, err)
 		}
-		byAgent[rule.Agent] = append(byAgent[rule.Agent], compiledWorkdirRule{re: re, pattern: rule.Pattern})
+		byAgent[rule.Agent] = append(byAgent[rule.Agent], compiledWorkdirRule{re: re})
 	}
 	return &WorkdirRules{byAgent: byAgent}, nil
 }
@@ -172,8 +170,11 @@ func cleanWorkdir(raw string) (string, bool) {
 	return s, true
 }
 
-// PromptTextForRoute 按入口协议从原始请求体提取「系统提示词在前、用户消息按原顺序」的 Prompt 文本，
-// 最多 maxPromptTextBytes 字节；只拼接系统与用户文本，不包含 assistant/tool 输出与 tool 结果。
+// PromptTextForRoute 按入口协议从原始请求体提取「系统提示词在前、用户消息按原顺序」的 Prompt 文本。
+// 系统提示词（或 Responses 的 instructions）算一个部分，每条 user/system/developer 消息文本各算一个部分：
+// 任一部分超过 maxPromptPartBytes 时取头部与尾部各一半；各部分按顺序累积至 maxPromptTextBytes
+// 总上限即停止添加后续部分，所有切分保持 UTF-8 合法。
+// 只拼接系统与用户文本，不包含 assistant/tool 输出与 tool 结果。
 func PromptTextForRoute(route string, body map[string]any) string {
 	if body == nil {
 		return ""
@@ -199,14 +200,76 @@ func PromptTextForRoute(route string, body map[string]any) string {
 	default:
 		return ""
 	}
-	joined := strings.Join(parts, "\n")
-	if len(joined) > maxPromptTextBytes {
-		joined = joined[:maxPromptTextBytes]
-		for len(joined) > 0 && !utf8.ValidString(joined) {
-			joined = joined[:len(joined)-1]
+	return limitPromptText(parts)
+}
+
+// limitPromptText 按顺序累积各部分文本，单部分先经 limitPromptPart 限额；
+// 达到 maxPromptTextBytes 总上限时按 UTF-8 rune 边界截断当前部分并停止添加后续部分。
+func limitPromptText(parts []string) string {
+	var b strings.Builder
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		if b.Len() >= maxPromptTextBytes {
+			break
+		}
+		clipped := limitPromptPart(part)
+		sep := ""
+		if b.Len() > 0 {
+			sep = "\n"
+		}
+		remaining := maxPromptTextBytes - b.Len()
+		if len(sep) >= remaining {
+			break
+		}
+		piece := clipped
+		if room := remaining - len(sep); len(piece) > room {
+			piece = promptTextPrefix(piece, room)
+		}
+		if piece == "" {
+			break
+		}
+		b.WriteString(sep)
+		b.WriteString(piece)
+		if len(piece) < len(clipped) {
+			break
 		}
 	}
-	return joined
+	return b.String()
+}
+
+// limitPromptPart 把单个 Prompt 部分限制到 maxPromptPartBytes：不超长取全文；
+// 超长取头部一半 + "\n" + 尾部一半，头尾切分均落在 UTF-8 rune 边界。
+func limitPromptPart(s string) string {
+	if len(s) <= maxPromptPartBytes {
+		return s
+	}
+	half := maxPromptPartBytes / 2
+	head := half
+	for head > 0 && !utf8.RuneStart(s[head]) {
+		head--
+	}
+	tail := len(s) - half
+	for tail < len(s) && !utf8.RuneStart(s[tail]) {
+		tail++
+	}
+	return s[:head] + "\n" + s[tail:]
+}
+
+// promptTextPrefix 返回合法 UTF-8 文本 s 不超过 limit 字节的前缀，切分落在 rune 边界。
+func promptTextPrefix(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if limit >= len(s) {
+		return s
+	}
+	n := limit
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // roleMessageParts 从消息数组中提取指定角色消息的文本块；roles 为 nil 时提取 user 消息。

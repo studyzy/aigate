@@ -175,7 +175,7 @@ func TestWorkdirRulesExtract(t *testing.T) {
 	}
 }
 
-// TestPromptTextForRoute 覆盖三个入口协议的 Prompt 文本拼接与 16 KiB 截断。
+// TestPromptTextForRoute 覆盖三个入口协议的 Prompt 文本拼接、单部分头尾限额与 32 KiB 总上限。
 func TestPromptTextForRoute(t *testing.T) {
 	t.Run("chat", func(t *testing.T) {
 		body := map[string]any{
@@ -264,21 +264,62 @@ func TestPromptTextForRoute(t *testing.T) {
 		}
 	})
 
-	t.Run("truncate to 16 KiB", func(t *testing.T) {
+	t.Run("huge system prompt still extracts user cwd", func(t *testing.T) {
 		body := map[string]any{
 			"messages": []any{
-				map[string]any{"role": "user", "content": strings.Repeat("汉", 6000)},
+				map[string]any{"role": "system", "content": strings.Repeat("s", 40*1024)},
+				map[string]any{"role": "user", "content": "<environment_context>\n<cwd>/tmp</cwd>\n</environment_context>"},
 			},
 		}
-		got := agentua.PromptTextForRoute("chat.completions", body)
-		if len(got) > 16384 {
-			t.Fatalf("len(PromptTextForRoute) = %d, want <= 16384", len(got))
+		prompt := agentua.PromptTextForRoute("chat.completions", body)
+		rules, err := agentua.DecodeWorkdirRules(agentua.DefaultWorkdirRulesJSON())
+		if err != nil {
+			t.Fatalf("DecodeWorkdirRules(default): %v", err)
 		}
-		if len(got) < 16000 {
-			t.Fatalf("len(PromptTextForRoute) = %d, want truncated near 16 KiB", len(got))
+		if got := compileWorkdirTestRules(t, rules).Extract("codex", prompt); got != "/tmp" {
+			t.Fatalf("Extract(codex, huge system prompt) = %q, want /tmp", got)
+		}
+		if !utf8.ValidString(prompt) {
+			t.Fatal("PromptTextForRoute(huge system) is not valid UTF-8")
+		}
+	})
+
+	t.Run("long user message keeps tail environment_details", func(t *testing.T) {
+		body := map[string]any{
+			"messages": []any{
+				map[string]any{"role": "system", "content": "short system prompt"},
+				map[string]any{"role": "user", "content": strings.Repeat("x", 9000) +
+					"\n\n<environment_details>\nWorking directory: /work\nWorkspace root folder: /work\n</environment_details>"},
+			},
+		}
+		prompt := agentua.PromptTextForRoute("chat.completions", body)
+		rules, err := agentua.DecodeWorkdirRules(agentua.DefaultWorkdirRulesJSON())
+		if err != nil {
+			t.Fatalf("DecodeWorkdirRules(default): %v", err)
+		}
+		if got := compileWorkdirTestRules(t, rules).Extract("kilo-code", prompt); got != "/work" {
+			t.Fatalf("Extract(kilo-code, long user message) = %q, want /work", got)
+		}
+		if !utf8.ValidString(prompt) {
+			t.Fatal("PromptTextForRoute(long user) is not valid UTF-8")
+		}
+	})
+
+	t.Run("total cap 32 KiB", func(t *testing.T) {
+		messages := make([]any, 0, 5)
+		for i := 0; i < 5; i++ {
+			messages = append(messages, map[string]any{"role": "user", "content": strings.Repeat("汉", 6000)})
+		}
+		body := map[string]any{"messages": messages}
+		got := agentua.PromptTextForRoute("chat.completions", body)
+		if len(got) > 32768 {
+			t.Fatalf("len(PromptTextForRoute) = %d, want <= 32768", len(got))
+		}
+		if len(got) < 32768-1024 {
+			t.Fatalf("len(PromptTextForRoute) = %d, want near the 32 KiB cap", len(got))
 		}
 		if !utf8.ValidString(got) {
-			t.Fatal("PromptTextForRoute truncated text is not valid UTF-8")
+			t.Fatal("PromptTextForRoute capped text is not valid UTF-8")
 		}
 	})
 

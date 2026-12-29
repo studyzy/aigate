@@ -95,7 +95,8 @@ func (c *sessionWorkdirCache) get(key string, now time.Time) (dir string, positi
 	return entry.workDir, true, false
 }
 
-// set 写缓存：dir 非空记正缓存，空串记负缓存；容量满时保证条目数有界。
+// set 写缓存：dir 非空记正缓存，空串记负缓存；已有未过期正缓存时不降级为负缓存
+// （正→正与负→正允许覆盖）；容量满时保证条目数有界。
 func (c *sessionWorkdirCache) set(key, dir string, now time.Time) {
 	if c == nil || key == "" {
 		return
@@ -104,6 +105,9 @@ func (c *sessionWorkdirCache) set(key, dir string, now time.Time) {
 	defer c.mu.Unlock()
 	if c.entries == nil {
 		c.entries = make(map[string]workdirCacheEntry)
+	}
+	if existing, ok := c.entries[key]; ok && dir == "" && existing.workDir != "" && now.Before(existing.expiresAt) {
+		return
 	}
 	if _, exists := c.entries[key]; !exists && len(c.entries) >= workdirCacheMaxEntries {
 		c.evictLocked(now)
@@ -142,22 +146,23 @@ func (c *sessionWorkdirCache) evictLocked(now time.Time) {
 // resolveWorkdir 解析本次请求生效的工作目录。
 //
 // 顺序与边界：
-//   - Agent 为空、未装配识别引擎或当前快照对该 Agent 无目录规则时返回空串；
-//   - 无会话标识：只从本次 Prompt 文本抽取候选并返回，不读缓冲/会话表、不写缓存；
-//   - 有会话标识：先查缓存，正缓存直接采用（首次抽到的目录固定）；未命中正缓存时提取候选，
-//     候选非空则幂等写会话表（新建时回填此前空目录用量行）并缓存；候选为空时才回查会话表，
-//     命中非空目录缓存并采用，未命中记负缓存；
+//   - 「Agent 为空、未装配识别引擎或当前快照对该 Agent 无目录规则」只关闭候选抽取，不影响会话查询；
+//   - 无会话标识：仅可抽取时从本次 Prompt 文本抽取候选并返回，否则返回空串，不读缓冲/会话表、不写缓存；
+//   - 有会话标识：先查缓存，正缓存直接采用（首次抽到的目录固定，不受能否抽取影响）；未命中正缓存时
+//     仅在可抽取时提取候选，候选非空则幂等写会话表（新建时回填此前空目录用量行）并缓存；候选为空时
+//     照常回查会话表：未命中负缓存时查表，命中非空目录则缓存并采用，未命中记负缓存；
 //   - 会话表读写失败只 slog.Warn，按当前候选或空串继续放行。
 func (h *Handler) resolveWorkdir(ctx context.Context, route string, reqBody map[string]any) string {
 	if ctx == nil || h == nil {
 		return ""
 	}
 	agent := agentFromContext(ctx)
-	if agent == "" || h.agentUA == nil || !h.agentUA.HasWorkdirRules(agent) {
-		return ""
-	}
+	canExtract := agent != "" && h.agentUA != nil && h.agentUA.HasWorkdirRules(agent)
 	sessionKey := turnInfoFromContext(ctx).SessionKey
 	if sessionKey == "" {
+		if !canExtract {
+			return ""
+		}
 		return h.agentUA.ExtractWorkdir(agent, agentua.PromptTextForRoute(route, reqBody))
 	}
 
@@ -167,7 +172,10 @@ func (h *Handler) resolveWorkdir(ctx context.Context, route string, reqBody map[
 		return dir
 	}
 
-	candidate := h.agentUA.ExtractWorkdir(agent, agentua.PromptTextForRoute(route, reqBody))
+	var candidate string
+	if canExtract {
+		candidate = h.agentUA.ExtractWorkdir(agent, agentua.PromptTextForRoute(route, reqBody))
+	}
 	if candidate != "" {
 		if h.store == nil {
 			return candidate

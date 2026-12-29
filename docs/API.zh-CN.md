@@ -3766,10 +3766,13 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
   Agent 上下文提示词改写/注入与 Responses 历史合并之前，从**改写前的原始请求体**构造 Prompt 文本，只评估
   该 Agent 的规则；**非聊天入口**（`POST /v1/embeddings`、`POST /v1/images/generations`、`POST /v1/rerank`、
   `/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`）不抽取，`work_dir` 恒为空串。
-- **Prompt 文本口径**：系统提示词在前、用户消息按原顺序在后，总长上限 16 KiB（达到上限即截断并保持 UTF-8
-  合法）。Chat Completions 取开头连续的 `system`/`developer` 消息文本与所有 `role=user` 消息的文本块（跳过
-  tool 结果）；Anthropic Messages 取顶层 `system` 与 `messages` 中 `role=user` 的文本块（跳过 `tool_result`）；
-  Responses 取顶层 `instructions` 与 `input` 中 role 为 `user`/`system`/`developer` 的 message 文本块。
+- **Prompt 文本口径**：系统提示词在前、用户消息按原顺序在后。系统提示词（或 Responses 的 `instructions`
+  字符串）算一个部分，每条 `user`/`system`/`developer` 消息文本各算一个部分；任一部分超过 8 KiB 时取头部
+  4 KiB 与尾部 4 KiB 并以 `\n` 连接，切分均落在 UTF-8 rune 边界；各部分按顺序累积，总长上限 **32 KiB**，
+  达到上限即按 rune 边界截断当前部分并停止添加后续部分。Chat Completions 取开头连续的 `system`/`developer`
+  消息文本与所有 `role=user` 消息的文本块（跳过 tool 结果）；Anthropic Messages 取顶层 `system` 与 `messages`
+  中 `role=user` 的文本块（跳过 `tool_result`）；Responses 取顶层 `instructions` 与 `input` 中 role 为
+  `user`/`system`/`developer` 的 message 文本块，`input` 为纯字符串时也作为一个部分纳入。
   assistant 输出与 tool 结果不参与；只读原始请求体，不读服务端历史；不保存任何 Prompt 原文。
 - **规则匹配**：按数组顺序逐条在该 Agent 的规则中查找匹配，每条规则取**首个**匹配的捕获组文本，
   `TrimSpace` 后仍须非空、UTF-8 合法、不含控制字符（C0/DEL）且 ≤512 字节，否则继续下一条规则；
