@@ -317,9 +317,9 @@ func TestRulesMatch(t *testing.T) {
 		ua   string
 		want agentua.MatchResult
 	}{
-		{"capture rule", "Codex/1.0", agentua.MatchResult{Name: "codex", RuleIndex: 0, Pattern: codexPattern}},
-		{"fixed name rule", "Keep/1.0", agentua.MatchResult{Name: "keep", RuleIndex: 1, Pattern: "^Keep/"}},
-		{"catch all", "Unknown/1.0 (Linux)", agentua.MatchResult{Name: "unknown", RuleIndex: 2, Pattern: agentua.DefaultCatchAllPattern}},
+		{"capture rule", "Codex/1.0", agentua.MatchResult{Name: "codex", RuleIndex: 0, Pattern: codexPattern, Source: "header", Header: "User-Agent"}},
+		{"fixed name rule", "Keep/1.0", agentua.MatchResult{Name: "keep", RuleIndex: 1, Pattern: "^Keep/", Source: "header", Header: "User-Agent"}},
+		{"catch all", "Unknown/1.0 (Linux)", agentua.MatchResult{Name: "unknown", RuleIndex: 2, Pattern: agentua.DefaultCatchAllPattern, Source: "header", Header: "User-Agent"}},
 		{"empty", "", agentua.MatchResult{RuleIndex: -1}},
 		{"spaces only", "   ", agentua.MatchResult{RuleIndex: -1}},
 	}
@@ -371,4 +371,110 @@ func TestRulesMatch_ParseUnchanged(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMatchInputLazyAndSources(t *testing.T) {
+	decoded, err := agentua.DecodeIdentifyRules([]byte(`[
+		{"source":"header","header":"User-Agent","pattern":"^OpenClawUA","name":"oc-ua"},
+		{"source":"system_prompt","pattern":"^You are OpenClaw","name":"openclaw"},
+		{"source":"system_prompt","pattern":"^You are","name":"hermes"},
+		{"source":"header","header":"X-Agent","pattern":"^([A-Za-z]+)$"}
+	]`))
+	if err != nil {
+		t.Fatalf("DecodeIdentifyRules: %v", err)
+	}
+	compiled, err := agentua.CompileRules(decoded)
+	if err != nil {
+		t.Fatalf("CompileRules: %v", err)
+	}
+
+	t.Run("header 先命中不调闭包", func(t *testing.T) {
+		counter := 0
+		got := compiled.MatchInput(agentua.Input{
+			HeaderValue: func(name string) string {
+				if name == "User-Agent" {
+					return "OpenClawUA/1.0"
+				}
+				return ""
+			},
+			SystemPrompt: func() string {
+				counter++
+				return "You are OpenClaw"
+			},
+		})
+		want := agentua.MatchResult{Name: "oc-ua", RuleIndex: 0, Pattern: "^OpenClawUA", Source: "header", Header: "User-Agent"}
+		if got != want || counter != 0 {
+			t.Fatalf("MatchInput = %+v, counter = %d, want %+v, 0", got, counter, want)
+		}
+	})
+
+	t.Run("prompt 多条检查只调一次闭包", func(t *testing.T) {
+		counter := 0
+		got := compiled.MatchInput(agentua.Input{
+			HeaderValue: func(name string) string {
+				if name == "User-Agent" {
+					return "OpenAI/JS 7.68.0"
+				}
+				return ""
+			},
+			SystemPrompt: func() string {
+				counter++
+				return "You are OpenClaw."
+			},
+		})
+		want := agentua.MatchResult{Name: "openclaw", RuleIndex: 1, Pattern: "^You are OpenClaw", Source: "system_prompt", Header: ""}
+		if got != want || counter != 1 {
+			t.Fatalf("MatchInput = %+v, counter = %d, want %+v, 1", got, counter, want)
+		}
+	})
+
+	t.Run("匹配串限定前 8192 字节", func(t *testing.T) {
+		promptRules, err := agentua.DecodeIdentifyRules([]byte(`[{"source":"system_prompt","pattern":"MAGIC","name":"magic"}]`))
+		if err != nil {
+			t.Fatalf("DecodeIdentifyRules: %v", err)
+		}
+		promptCompiled, err := agentua.CompileRules(promptRules)
+		if err != nil {
+			t.Fatalf("CompileRules: %v", err)
+		}
+		if got := promptCompiled.MatchInput(agentua.Input{
+			SystemPrompt: func() string { return strings.Repeat("x", 8192) + "MAGIC" },
+		}); got.RuleIndex != -1 {
+			t.Fatalf("MAGIC beyond 8192 bytes matched: %+v", got)
+		}
+		if got := promptCompiled.MatchInput(agentua.Input{
+			SystemPrompt: func() string { return "MAGIC" + strings.Repeat("x", 8192) },
+		}); got.RuleIndex != 0 || got.Name != "magic" || got.Source != "system_prompt" {
+			t.Fatalf("MAGIC within first 10 bytes did not match: %+v", got)
+		}
+	})
+
+	t.Run("捕获组转小写与未命中", func(t *testing.T) {
+		got := compiled.MatchInput(agentua.Input{
+			HeaderValue: func(name string) string {
+				if name == "X-Agent" {
+					return "Hermes"
+				}
+				return ""
+			},
+			SystemPrompt: func() string { return "unknown prompt" },
+		})
+		want := agentua.MatchResult{Name: "hermes", RuleIndex: 3, Pattern: "^([A-Za-z]+)$", Source: "header", Header: "X-Agent"}
+		if got != want {
+			t.Fatalf("MatchInput = %+v, want %+v", got, want)
+		}
+
+		miss := compiled.MatchInput(agentua.Input{
+			HeaderValue:  func(name string) string { return "" },
+			SystemPrompt: func() string { return "" },
+		})
+		if miss.RuleIndex != -1 || miss.Source != "" || miss.Header != "" {
+			t.Fatalf("expected miss, got %+v", miss)
+		}
+
+		nilFuncs := compiled.MatchInput(agentua.Input{})
+		if nilFuncs.RuleIndex != -1 || nilFuncs.Source != "" {
+			t.Fatalf("nil closures expected miss, got %+v", nilFuncs)
+		}
+	})
 }

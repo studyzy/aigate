@@ -67,14 +67,26 @@ var credentialHeaders = map[string]bool{
 	"x-access-token":      true,
 }
 
-// MatchResult 是一次 User-Agent 匹配的分类结果。
-// RuleIndex 为命中的规则下标，Pattern 为该规则的原始正则；
+// MatchResult 是一次 Agent 识别匹配的分类结果。
+// RuleIndex 为命中的规则下标，Pattern 为该规则的原始正则，
+// Source 与 Header 为命中规则的来源类型与请求头名（system_prompt 来源 Header 为空）；
 // 未命中时 RuleIndex 为 -1，其余字段为空串。
 type MatchResult struct {
 	Name      string
 	RuleIndex int
 	Pattern   string
+	Source    string
+	Header    string
 }
+
+// Input 是一次 Agent 识别匹配的输入；SystemPrompt 为惰性闭包，仅在需要时调用一次。
+type Input struct {
+	HeaderValue  func(name string) string
+	SystemPrompt func() string
+}
+
+// maxSystemPromptScanBytes 是 system prompt 参与正则匹配的最大字节数。
+const maxSystemPromptScanBytes = 8192
 
 // compiledRule 是编译后的规则：已编译正则、原始正则、可选固定名称与来源信息。
 type compiledRule struct {
@@ -317,26 +329,60 @@ func CompileRules(rules []Rule) (*Rules, error) {
 }
 
 // Match 按配置顺序匹配 User-Agent，返回分类结果与命中的规则信息。
-// 捕获规则的捕获文本为空时继续匹配后续规则；未命中或无法解析时
-// RuleIndex 为 -1，其余字段为空串。
+// 等价于只提供 User-Agent 请求头的 MatchInput；未命中时 RuleIndex 为 -1。
 func (r *Rules) Match(userAgent string) MatchResult {
+	s := strings.TrimSpace(userAgent)
+	return r.MatchInput(Input{
+		HeaderValue: func(name string) string {
+			if s != "" && strings.EqualFold(name, DefaultHeaderName) {
+				return s
+			}
+			return ""
+		},
+	})
+}
+
+// MatchInput 按规则顺序匹配输入；system prompt 惰性求值并在单次调用内复用。
+// 捕获规则的捕获文本经 CanonicalName 规范化后为空时继续匹配后续规则。
+func (r *Rules) MatchInput(in Input) MatchResult {
 	if r == nil {
 		return MatchResult{RuleIndex: -1}
 	}
-	s := strings.TrimSpace(userAgent)
-	if s == "" {
-		return MatchResult{RuleIndex: -1}
-	}
+	var sysText string
+	sysLoaded := false
 	for idx, rule := range r.rules {
-		m := rule.re.FindStringSubmatch(s)
+		var target string
+		if rule.source == SourceSystemPrompt {
+			if in.SystemPrompt == nil {
+				continue
+			}
+			if !sysLoaded {
+				raw := in.SystemPrompt()
+				if len(raw) > maxSystemPromptScanBytes {
+					raw = raw[:maxSystemPromptScanBytes]
+				}
+				sysText = strings.ToValidUTF8(raw, "")
+				sysLoaded = true
+			}
+			target = sysText
+		} else {
+			if in.HeaderValue == nil {
+				continue
+			}
+			target = strings.TrimSpace(in.HeaderValue(rule.header))
+		}
+		if target == "" {
+			continue
+		}
+		m := rule.re.FindStringSubmatch(target)
 		if m == nil {
 			continue
 		}
 		if rule.name != "" {
-			return MatchResult{Name: rule.name, RuleIndex: idx, Pattern: rule.pattern}
+			return MatchResult{Name: rule.name, RuleIndex: idx, Pattern: rule.pattern, Source: rule.source, Header: rule.header}
 		}
 		if name := CanonicalName(m[1]); name != "" {
-			return MatchResult{Name: name, RuleIndex: idx, Pattern: rule.pattern}
+			return MatchResult{Name: name, RuleIndex: idx, Pattern: rule.pattern, Source: rule.source, Header: rule.header}
 		}
 	}
 	return MatchResult{RuleIndex: -1}

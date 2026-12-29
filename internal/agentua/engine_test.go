@@ -206,7 +206,7 @@ func TestEngineClassify(t *testing.T) {
 	defer engine.Stop()
 
 	got, n := engine.Classify("codex_cli_rs/0.55.0")
-	want := agentua.MatchResult{Name: "codex", RuleIndex: 0, Pattern: "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"}
+	want := agentua.MatchResult{Name: "codex", RuleIndex: 0, Pattern: "(?i)^(codex)(?:[-_]|[/;(\\s]|$)", Source: "header", Header: "User-Agent"}
 	if got != want || n != 9 {
 		t.Fatalf("Classify(codex_cli_rs/0.55.0) = %+v, %d, want %+v, 9", got, n, want)
 	}
