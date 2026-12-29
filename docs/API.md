@@ -15,7 +15,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | Data plane | `/v1/*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key` | Data-plane key (`sk-ag-…`) |
 | Admin plane | `/admin/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of a user with `role=admin` (all routes) or `role=group_admin` (department-scoped routes only) (`gk-…`) |
 | User plane | `/api/user/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of any enabled user (`gk-…`) |
-| Web login | `/api/auth/*` | none for login; session cookie plus `X-CSRF-Token` for logout | Username or email and password |
+| Web login | `/api/auth/*` | none for login; session cookie plus `X-CSRF-Token` for logout | Username or email and password; optional OIDC SSO (configured in settings) |
 | MCP plane | `/mcp/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | A2A plane | `/a2a/*` | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | Health check | `/healthz` | none | — |
@@ -2235,8 +2235,8 @@ Partial update.
 | `tpm_limit` | integer | `>= 0`; `0` = unlimited. Negative → `400 tpm_limit must not be negative`. |
 | `max_parallel_requests` | integer | `>= 0`; `0` = unlimited. Negative → `400 max_parallel_requests must not be negative`. |
 | `allowed_model_ids` | array of integer | Downstream model allowlist; explicit `[]` clears it. |
-| `email` | string | Login email; omitted or empty leaves it unchanged. An account with no password yet must receive `email` and `password` together. Invalid → `400 invalid email`; duplicate → `409 email already exists`. |
-| `password` | string | New login password (8–128 bytes); setting it revokes all of that user's sessions. |
+| `email` | string | Login email; omitted or empty leaves it unchanged. An account with neither email nor password must receive `email` and `password` together; an account that already has an email but no password (for example one auto-provisioned by OIDC SSO, or any other email-only account) can have its password set with `password` alone. Invalid → `400 invalid email`; duplicate → `409 email already exists`. |
+| `password` | string | New login password (8–128 bytes); setting it revokes all of that user's sessions. Accounts with neither email nor password must provide `email` and `password` together, otherwise `400 email and password must be provided together`. |
 
 `type` is immutable on update (a `type` field in the body is ignored). The endpoints in this
 section only operate on normal users: an id that names a project row returns `404 user not found`
@@ -3110,15 +3110,21 @@ Global settings, stored as a single row.
 | `cost_burn_threshold_percent` | integer | Burn-rate threshold percent in 1..100; default `90`. See §3.19 for the trigger rule. |
 | `cost_spike_multiplier` | number | Cost-spike multiplier in 1..1000; default `2`. |
 | `cost_spike_min_amount` | integer | Cost-spike minimum spend (whole settlement-currency units, `>= 0`); default `1`; `0` = no minimum. |
+| `oidc_enabled` | bool | OIDC SSO master switch; default `false`. |
+| `oidc_issuer_url` | string | OIDC issuer URL; `""` when unset. When set it must be an absolute `https` URL (only `localhost` / `127.0.0.1` may use `http`) without userinfo, query or fragment; at most 512 bytes. |
+| `oidc_client_id` | string | OIDC client ID; `""` when unset; at most 255 bytes. |
+| `oidc_client_secret_set` | bool | **Read-only output**: whether an OIDC client secret is saved. The secret, its ciphertext and any mask are never returned. |
+| `oidc_display_name` | string | Login button label; `""` uses the default label; at most 64 bytes. |
 
 #### GET /admin/settings
 
-This read is department-scoped: `admin` receives the full `Settings` object, while a `group_admin` receives only the three display fields `default_token_quota_rules`, `quota_unit`, and `platform_currency` (no SMTP fields, `agent_ua_rules`, `public_base_url`, or other settings). `PUT /admin/settings` remains `admin`-only.
+This read is department-scoped: `admin` receives the full `Settings` object, while a `group_admin` receives only the three display fields `default_token_quota_rules`, `quota_unit`, and `platform_currency` (no SMTP fields, `agent_ua_rules`, `public_base_url`, OIDC fields, or other settings). `PUT /admin/settings` remains `admin`-only.
 
 When the service starts, the default row is created and, if `agent_ua_rules` is not yet initialized,
 the 9 initial rules (the previous built-in recognition rules) are seeded at that point. Aside from
 `agent_ua_rules`, defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `0`, `0`, `5`, `CNY`; SMTP fields
 default to `smtp_security = "starttls"` and empty/`0` otherwise (so `smtp_password_set` is `false`);
+OIDC fields default to `oidc_enabled = false` and empty strings (so `oidc_client_secret_set` is `false`);
 the cost-alert fields default to `cost_alert_enabled = true`, `cost_burn_threshold_percent = 90`,
 `cost_spike_multiplier = 2`, `cost_spike_min_amount = 1`.
 `GET` therefore always returns the stored `agent_ua_rules`; it is `[]` only after an administrator
@@ -3149,7 +3155,12 @@ explicitly clears it.
   "cost_alert_enabled": true,
   "cost_burn_threshold_percent": 90,
   "cost_spike_multiplier": 2,
-  "cost_spike_min_amount": 1
+  "cost_spike_min_amount": 1,
+  "oidc_enabled": false,
+  "oidc_issuer_url": "",
+  "oidc_client_id": "",
+  "oidc_client_secret_set": false,
+  "oidc_display_name": ""
 }
 ```
 
@@ -3180,6 +3191,11 @@ Partial update.
 | `cost_burn_threshold_percent` | integer | Optional; must be in 1..100. Other values → `400 cost_burn_threshold_percent must be between 1 and 100`. |
 | `cost_spike_multiplier` | number | Optional; must be in 1..1000. Other values → `400 cost_spike_multiplier must be between 1 and 1000`. |
 | `cost_spike_min_amount` | integer | Optional; must be `>= 0`. Negative → `400 cost_spike_min_amount must not be negative`. |
+| `oidc_enabled` | bool | Optional. Enabling requires `oidc_issuer_url`, `oidc_client_id`, a saved or submitted `oidc_client_secret` and a non-empty `public_base_url`; otherwise `400 oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true` or `400 public_base_url is required when oidc_enabled is true`. |
+| `oidc_issuer_url` | string | Optional; trimmed. Non-empty must be an `https` absolute URL (only `localhost` / `127.0.0.1` may use `http`) without userinfo, query or fragment, at most 512 bytes. Invalid → `400 oidc_issuer_url must be an https URL`; too long → `400 oidc_issuer_url is too long`. |
+| `oidc_client_id` | string | Optional; trimmed. At most 255 bytes; too long → `400 oidc_client_id is too long`. |
+| `oidc_client_secret` | string | **Write-only**: when present and non-empty it replaces the saved secret (encrypted at rest); omitted or empty keeps the current one (there is no way to clear it with an empty value). |
+| `oidc_display_name` | string | Optional; trimmed. Login button label; at most 64 bytes; too long → `400 oidc_display_name is too long`. |
 
 `agent_ua_rules` validation failures return `400` with a message starting with `agent_ua_rules`; element errors include the rule index (for example `agent_ua_rules[0].pattern is not a valid regular expression: …`).
 
@@ -3190,6 +3206,15 @@ Host-dependent checks (port, sender, and the username-requires-password rule) ap
 length limit and `public_base_url` are validated.
 `smtp_password_set` is read-only — if present in the request it is ignored. Audit records log field
 changes, with `smtp_password` always recorded as `***`/`***`.
+
+OIDC fields are validated as one effective candidate (current saved values merged with the submitted
+fields) and only when the request touches at least one OIDC field or `public_base_url` — an unrelated
+settings update is never rejected because a previously stored OIDC configuration is currently
+incomplete. Any validation failure returns `400` and nothing is written. `oidc_client_secret` is
+write-only and is never returned; `oidc_client_secret_set` is read-only and is ignored in requests.
+Audit records log `oidc_client_secret` changes only as `***`/`***`. The OIDC redirect URI is not
+stored separately: it is computed from `public_base_url` as
+`<public_base_url>/api/auth/oidc/callback` (a trailing `/` on `public_base_url` is trimmed first).
 
 Invalid cost-alert values reject the whole request before anything is written; changes to the four
 cost-alert fields are audited on the `settings` resource like other fields.
@@ -3206,7 +3231,7 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON; quota rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; `agent_ua_rules` not an array, unknown fields, invalid regular expression, wrong capture-group count or invalid fixed name; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid cost-alert values (`cost_burn_threshold_percent`, `cost_spike_multiplier`, `cost_spike_min_amount`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
+| 400 | Invalid JSON; quota rules not a JSON array; invalid scope; negative limits; invalid `platform_currency`; `agent_ua_rules` not an array, unknown fields, invalid regular expression, wrong capture-group count or invalid fixed name; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid OIDC configuration (issuer URL scheme/format/length, client ID or display-name length, missing required fields when enabled, `public_base_url` missing when enabled); invalid cost-alert values (`cost_burn_threshold_percent`, `cost_spike_multiplier`, `cost_spike_min_amount`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
 | 500 | Database error; or the settings were saved but this instance failed to reload the User-Agent rules (`settings saved, but this instance failed to reload user-agent rules: …`). |
 
 ##### Global quota unit
@@ -6056,6 +6081,90 @@ Revokes the session named by the `aigate_session` cookie and clears the cookie. 
 idempotent: a missing or already-invalid cookie still returns `200 {"ok": true}`. A valid session
 requires `X-CSRF-Token`; a missing or mismatched token returns `403 invalid csrf token`.
 
+#### OIDC single sign-on
+
+OIDC SSO is optional and stays off until an administrator enables it in Settings (see §3.7). It
+needs `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, a non-empty `public_base_url` (the
+redirect URI is computed as `<public_base_url>/api/auth/oidc/callback`, with a trailing `/` on
+`public_base_url` trimmed first), and optionally `oidc_display_name` as the login button label.
+Enabling SSO does not remove the username/email + password login or existing access tokens: users
+with a password can still call `POST /api/auth/login`, and OIDC login never consumes or changes
+API keys or access tokens. The OIDC client calls the issuer discovery, token and JWKS endpoints
+through the same SSRF-protected outbound path as upstream requests; with the production default
+(`-allow-private-upstreams=false`), a private/loopback IdP requires
+`-allow-private-upstreams=true`.
+
+##### GET /api/auth/providers
+
+Public. Returns `200` with `{"oidc": {"enabled": false, "display_name": ""}}` when disabled, and
+`{"oidc": {"enabled": true, "display_name": "<configured label>"}}` when enabled. Only the enabled
+flag and display name are exposed — never the issuer, client ID, secret or redirect URI. A settings
+read failure returns `500 internal server error`. The WebUI login page calls this endpoint to decide
+whether to show the SSO button; if the request fails it treats SSO as off.
+
+##### GET /api/auth/oidc/start
+
+Public. Starts an authorization-code + PKCE (S256) flow using the saved settings:
+
+- Fetches the issuer discovery document and creates a one-time `state`, `nonce` and PKCE verifier.
+  The `oidc_login_states` row stores only the SHA-256 of `state`, the nonce and a sealed verifier,
+  expiring after 10 minutes; expired rows are cleaned up best-effort on each start.
+- Sets the binding cookie `aigate_oidc_state` (value = `state`, `HttpOnly`, `SameSite=Lax`,
+  `Path=/api/auth/oidc`, `Max-Age=600`; `Secure` when the request is TLS or carries
+  `X-Forwarded-Proto: https`).
+- Returns `302` with `Location` pointing at the IdP authorization endpoint (carrying
+  `response_type=code`, `client_id`, `redirect_uri`, `scope=openid email profile`, `state`, `nonce`,
+  `code_challenge` and `code_challenge_method=S256`).
+
+When `oidc_enabled` is false it returns `404 oidc login is not enabled`. Attempts are rate limited to
+60 per minute per client IP; over the limit it returns `429 too many requests` with a `Retry-After`
+header (at least 1 second). A rate-limit backend error fails open. A failed discovery, state/nonce/
+verifier creation or login-state write redirects (`302`) to `/ui/login?sso_error=1` without exposing
+any detail; a settings read failure returns `500`.
+
+##### GET /api/auth/oidc/callback
+
+Public browser redirect target. Query parameters: `code`, `state`, `error`, `error_description`.
+Processing order:
+
+1. Verify that `state` is present and equals the `aigate_oidc_state` cookie (constant-time). On a
+   missing cookie or mismatch the state row is not consumed, the cookie is cleared and the browser is
+   redirected (`302`) to `/ui/login?sso_error=1`.
+2. Clear the binding cookie immediately, then atomically consume the `oidc_login_states` row. A
+   missing, expired or already-consumed state is a failure (replay protection).
+3. If `error` or `error_description` is present, or `code` is missing, fail.
+4. Open the stored PKCE verifier, exchange `code` at the token endpoint with the current settings,
+   and verify the ID token (signature against the issuer JWKS, `iss`, `aud`/`azp`, `exp`/`iat`,
+   `nonce` and the email claims).
+5. Normalize the email claim (trim + lowercase); a missing or invalid email fails, and an explicit
+   `email_verified: false` is rejected.
+6. Reuse the account matched by normalized email or auto-provision a new one (rules below).
+7. Issue the same `aigate_session` cookie as password login (`HttpOnly`, `Path=/`, `SameSite=Lax`,
+   24 hours, `Secure` on TLS or `X-Forwarded-Proto: https`) and redirect `302` to `/ui/`.
+
+Every failure redirects (`302`) to `/ui/login?sso_error=1`, clears `aigate_oidc_state`, issues no
+session, and logs only the failing stage and error — never `state`, `nonce`, `code`, `code_verifier`,
+token or `client_secret`. Loading the login page with `sso_error=1` shows a one-time error message
+and strips the query parameter.
+
+Auto-provisioning rules:
+
+- Accounts are matched strictly by the normalized email claim. The subject (`sub`) claim is not
+  stored or used for matching; if the IdP later reports a different email, that email is treated as
+  a new account.
+- An existing matched account is reused only when it is enabled and `type=user`. Its role, group,
+  personal rules, rate limits, model visibility, password hash and tokens are left untouched — an
+  existing `admin` / `group_admin` / `project_admin` user keeps that role. A disabled account or a
+  project principal is rejected (redirect to the error page).
+- A new account gets `role=user`, `type=user`, `group_id=0`, `enabled=true`, no password and no
+  access token. Its username base is the email local part (truncated to 128 bytes), with `-2`, `-3`,
+  … up to `-50` appended while taken; its display name uses the `name` claim, then
+  `preferred_username`, then the email local part. A concurrent first login creating the same email
+  reuses the account that won the insert.
+- An SSO-created user has `has_password: false`, so password login is unavailable until an
+  administrator sets a password with `PUT /admin/users/{id}` (`password` alone is enough for an
+  email-only account). Access tokens remain the normal way to call the API.
+
 ### 4.9 GET /api/user/projects
 
 Lists the projects bound to the caller when its role is `project_admin`, ordered by ascending
@@ -6536,13 +6645,13 @@ The gateway can encrypt secret columns at rest with AES-256-GCM:
 
 | Topic | Detail |
 |-------|--------|
-| Covered columns | Five columns: `credentials.secrets_json`, `webhooks.secret`, `settings.smtp_password`, `assistant_config.internal_key_enc` (the assistant's internal API key, write-only) and `assistant_approvals.arguments_enc` (sealed approval arguments, cleared to empty on terminal state). Model rows carry no key of their own; upstream keys live only in the credential vault. |
+| Covered columns | Six columns are sealed on write under the same policy: `credentials.secrets_json`, `webhooks.secret`, `settings.smtp_password`, `settings.oidc_client_secret` (the OIDC client secret, write-only), `assistant_config.internal_key_enc` (the assistant's internal API key, write-only) and `assistant_approvals.arguments_enc` (sealed approval arguments, cleared to empty on terminal state). Model rows carry no key of their own; upstream keys live only in the credential vault. |
 | Ciphertext format | `enc:v2:<key-id>:<base64(nonce ‖ ciphertext)>`, where `key-id` is the first 8 bytes of SHA-256 over the raw 32-byte key as 16 lowercase hex characters. Legacy `enc:v1:` + base64(nonce ‖ ciphertext) remains readable (no key id: tried with the current key, then the previous key). A value with neither prefix is plaintext. |
 | Master key | 64 hex characters or base64 decoding to 32 bytes (`-master-key` / `AIGATE_MASTER_KEY`). **Required unless `-dev` is set**; a missing key without `-dev` refuses startup (`master key is required unless -dev is set...`). |
 | Not configured | Only allowed with `-dev`: values are stored in plaintext and a warning is logged at startup; reads still work. |
 | Configured | New/updated values are encrypted under the current key; existing plaintext rows are left as-is until migrated. |
-| Rotation | Set `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY` (requires `-master-key`, must differ). Background rotation rewrites the five columns from `enc:v1:` / old-key `enc:v2:` to current-key `enc:v2:`, reporting `migrated` / `skipped` / `unrecoverable` / `failed` (`unrecoverable` is permanent; `failed` retries every minute). Clear old tokenvault entries (`aigate:pii:` Redis keys) before removing the previous key. |
-| Migration | `-migrate-encrypt` encrypts existing plaintext rows in all five columns in place and exits, printing `migrated`/`skipped`/`failed`; it is idempotent and requires a master key. |
+| Rotation | Set `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY` (requires `-master-key`, must differ). Background rotation rewrites the five pre-existing columns (`credentials.secrets_json`, `webhooks.secret`, `settings.smtp_password`, `assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`) from `enc:v1:` / old-key `enc:v2:` to current-key `enc:v2:`, reporting `migrated` / `skipped` / `unrecoverable` / `failed` (`unrecoverable` is permanent; `failed` retries every minute). `settings.oidc_client_secret` is sealed on write but is not part of the rotation scan yet — re-save the OIDC client secret after removing the previous key. Clear old tokenvault entries (`aigate:pii:` Redis keys) before removing the previous key. |
+| Migration | `-migrate-encrypt` encrypts existing plaintext rows in the five pre-existing columns in place and exits, printing `migrated`/`skipped`/`failed`; it is idempotent and requires a master key. |
 | Startup self-check | Startup logs a `security self-check` report (mode, encryption + key ids, SSRF value/source, admin bootstrap outcome, per-column `plaintext`/`current_key`/`legacy_v1`/`unknown_key` counts, `metrics_public`) ending with `security self-check complete`; plaintext rows warn but do not block startup. |
 
 See [docs/deploy.md](deploy.md) for the full runbook, including the warning to back up the master key (every encrypted value becomes unreadable if the key is lost) and the upgrade/rotation steps. Do not run 0.3.0 and 0.4.0 replicas together (0.3.0 treats `enc:v2:` as plaintext).

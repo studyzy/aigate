@@ -1,11 +1,12 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（56 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（57 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
 > 软删除：18 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；其中带唯一键的表多数把 `deleted_at` 纳入唯一键，使软删后可同名重建（`user_groups`、`credentials`、`webhooks` 没有唯一键）。`users.active_username_key` 与 `ai_model.active_name_key` 为生成列唯一键，仅活跃普通用户（用户名非空）/ 活跃 down 行分别取小写用户名 / 归一化模型名，其余行为 `NULL`，同样不阻塞软删后重建。
 > 日汇总：`daily_usage_summaries` 的唯一键 `uk_daily_usage` 为（date, user_id, api_key_id, provider_id, service_model_id, group_id），与 GORM `Model` 和 upsert 的 ON CONFLICT 列一致；当天换组后新用量另起一行，分组报表与账目不会错记到原分组。
 
 管理助手 6 张表中仅 `assistant_sessions` 带 `deleted_at`（随机字符串主键）；`assistant_config` 为单行 `id=1` 不软删，`assistant_runs`/`assistant_session_events`/`assistant_run_events`/`assistant_approvals` 不软删（`assistant_approvals` 使用随机字符串主键，老化终态清空 `arguments_enc`）。
+`oidc_login_states` 为 OIDC 登录流程的临时状态表（不软删）：按 `state_hash` 唯一键一次性消费，`expires_at` 建索引并作为过期清理条件；`nonce` 与 `code_verifier`（密文）随状态行在过期或消费后删除。
 
 ## 用户与密钥
 
@@ -91,6 +92,15 @@ erDiagram
         char token_hash "会话令牌SHA-256哈希"
         varchar csrf_token "CSRF校验令牌"
         datetime expires_at "过期时间"
+        datetime created_at "创建时间"
+    }
+
+    oidc_login_states {
+        bigint id "主键"
+        char state_hash "登录state的SHA-256哈希(唯一键uk_oidc_login_states_state_hash)"
+        varchar nonce "ID Token nonce"
+        varchar code_verifier "PKCE verifier(密文，只写)"
+        datetime expires_at "过期时间(索引idx_oidc_login_states_expires_at)"
         datetime created_at "创建时间"
     }
 
@@ -954,6 +964,11 @@ erDiagram
         int cost_burn_threshold_percent "成本燃烧率阈值百分比"
         double cost_spike_multiplier "成本突增倍率"
         bigint cost_spike_min_amount "成本突增最小触发金额(整货币单位)"
+        boolean oidc_enabled "OIDC单点登录开关"
+        varchar oidc_issuer_url "OIDC issuer URL"
+        varchar oidc_client_id "OIDC客户端ID"
+        varchar oidc_client_secret "OIDC客户端密钥(密文，只写)"
+        varchar oidc_display_name "登录按钮显示名"
         datetime updated_at "更新时间"
     }
 

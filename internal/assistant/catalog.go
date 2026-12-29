@@ -41,10 +41,13 @@ const (
 // errCatalogBudgetExceeded 是工具描述超出预算的哨兵错误。
 var errCatalogBudgetExceeded = errors.New("assistant tool description budget exceeded")
 
-// catalogExcludedOperations 是固定排除集（方法 + 路径）：会话登录/登出、导入接口不进目录。
+// catalogExcludedOperations 是固定排除集（方法 + 路径）：会话登录/登出、OIDC 登录路由、导入接口不进目录。
 var catalogExcludedOperations = [...]struct{ method, path string }{
 	{method: "post", path: "/api/auth/login"},
 	{method: "post", path: "/api/auth/logout"},
+	{method: "get", path: "/api/auth/providers"},
+	{method: "get", path: "/api/auth/oidc/start"},
+	{method: "get", path: "/api/auth/oidc/callback"},
 	{method: "post", path: "/admin/import"},
 }
 

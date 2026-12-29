@@ -19,7 +19,9 @@ info:
       范围外返回 404、非法 ID 返回 400；`/api/user/keys*` 等密钥接口口径不变；
       `project_admin` 可用 `?project_id=` 把目标切换为已绑定的项目（`GET /api/user/projects` 列出绑定），未携带时只操作自己；
       同样接受登录会话 Cookie（写操作须带 `X-CSRF-Token`）。
-    - **网页登录** `/api/auth/*`：`POST /api/auth/login` 用用户名或邮箱 + 密码登录并下发 HttpOnly Cookie，
+    - **网页登录** `/api/auth/*`：`GET /api/auth/providers` 返回登录页可见的 OIDC 登录入口信息，
+      `POST /api/auth/login` 用用户名或邮箱 + 密码登录并下发 HttpOnly Cookie，
+      `GET /api/auth/oidc/start` ↔ `GET /api/auth/oidc/callback` 完成 OIDC 单点登录，
       `POST /api/auth/logout` 退出；同时携带 `Authorization` 头时只按 Bearer 鉴权，不回落 Cookie。
       数据面 `/v1/*`、MCP 与 A2A 路由不接受该 Cookie。
     - **MCP 面** `/mcp/*`：以数据面密钥（`sk-ag-…`）经 `x-api-key`（优先）或 `Authorization: Bearer` 鉴权；
@@ -1166,7 +1168,7 @@ paths:
   /admin/provider-models:
     get:
       tags: [admin]
-      summary: 列出全部上游模型（ai_model，model_type='up'）
+      summary: 列出全部上游模型（model_type='up'）
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -1780,7 +1782,7 @@ paths:
       - $ref: '#/components/parameters/PathID'
     put:
       tags: [admin]
-      summary: 更新模型组的模型级字段（事务同步全组）
+      summary: 更新模型组模型级字段（同步全组）
       description: |
         `{id}` 可为组内任意一行 ID，服务端按 `(provider, model_id)` 定位整组并把模型级字段在同一事务内
         同步到每个变体。请求体不含 `provider`/`model_id`/`url`/`credential_id`/`enabled`
@@ -1814,7 +1816,7 @@ paths:
           $ref: '#/components/responses/InternalError'
     delete:
       tags: [admin]
-      summary: 删除模型组（事务删除全部变体及价目）
+      summary: 删除模型组（同步删除变体及价目）
       description: |
         删除整组全部变体及其价目快照与费率行（同一事务）。即使历史 `llm_usage_logs.price_id` 引用
         组内快照也会**级联删除**；用量明细行与 `ai_model_price_corrections` 纠错审计行保留。直接调用
@@ -3021,7 +3023,7 @@ paths:
           type: string
     get:
       tags: [admin]
-      summary: 读取 MCP 服务器的健康、区间调用汇总与密钥授权
+      summary: 读取 MCP 服务器健康、调用汇总与密钥授权
       description: |
         返回最近一次探测健康缓存、区间调用汇总与当前有效密钥授权；**只读**，不触发上游探测、
         不修改缓存。`start` / `end` 都可选：同时缺省表示不设时间边界（仍受调用记录保留期影响），
@@ -3306,7 +3308,7 @@ paths:
           type: string
     get:
       tags: [admin]
-      summary: 读取 Agent 的探测健康、区间调用汇总与密钥授权
+      summary: 读取 Agent 健康、调用汇总与密钥授权
       description: |
         返回最近一次探测健康缓存、区间调用汇总与当前有效密钥授权；**只读**，不触发上游探测、
         不修改缓存。`start` / `end` 都可选：同时缺省表示不设时间边界（仍受调用记录保留期影响），
@@ -4843,7 +4845,9 @@ paths:
         升级实例在启动时会先扫描全部预算规则字段并解析 `quota_unit`（无规则 → `token`；规则单位唯一 →
         该单位；混合单位或与已设单位冲突 → 启动失败并列出冲突字段）；存量空值对外按 `token` 返回。
         SMTP 字段默认 `smtp_security = "starttls"`、其余为空/0；`smtp_password` 只写不读，
-        响应只返回 `smtp_password_set`。
+        响应只返回 `smtp_password_set`。OIDC 字段默认关闭且为空；`oidc_client_secret` 同样只写不读，
+        响应只返回 `oidc_client_secret_set`。OIDC 回调地址不单独存储，由 `public_base_url` 计算：
+        `<public_base_url>/api/auth/oidc/callback`（去掉末尾 `/` 后拼接）。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4889,6 +4893,15 @@ paths:
         SMTP 相关字段按「当前配置 + 本次字段」合并后的生效配置整体校验，
         非法则 400 且不改库。`smtp_password` 只在出现且非空时更新，省略或空串保持原密码；
         `smtp_password_set` 是只读输出，请求中出现会被忽略。
+
+        OIDC 字段同样按「当前配置 + 本次字段」合并后的候选态整体校验；仅当本次请求涉及任一 OIDC
+        字段或 `public_base_url` 时才校验 OIDC 规则，无关字段更新不受已存配置影响。校验失败返回 400
+        且不改库：`oidc_issuer_url` 非空须为 `https`（仅 `localhost` / `127.0.0.1` 允许 `http`）且不含
+        userinfo/查询/片段、最长 512 字节；`oidc_client_id` 最长 255 字节；`oidc_display_name` 最长
+        64 字节；启用时 `oidc_issuer_url`、`oidc_client_id` 与已保存或本次提供的 `oidc_client_secret`
+        必须齐全，且 `public_base_url` 非空。`oidc_client_secret` 只写：出现且非空时加密更新，省略或
+        空串保持原值（不能用空值清除）；`oidc_client_secret_set` 只读，请求中出现会被忽略。审计中
+        `oidc_client_secret` 只记 `***`/`***`。回调地址由 `public_base_url` 计算（见 GET 说明）。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -6456,6 +6469,137 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  /api/auth/providers:
+    get:
+      tags: [user]
+      summary: 登录方式公开信息
+      description: |
+        返回登录页需要展示的 OIDC 单点登录入口信息：当前是否启用与登录按钮显示名。
+        不返回 issuer、client_id、任何密钥或回调地址；未启用时仍返回 200（`oidc.enabled: false`）。
+        读取全局设置失败返回 500。
+      security: []
+      responses:
+        '200':
+          description: OIDC 登录入口信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OIDCProvidersResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/auth/oidc/start:
+    get:
+      tags: [user]
+      summary: 发起 OIDC 单点登录
+      description: |
+        按当前已保存的 OIDC 设置发起授权码 + PKCE（S256）登录流程：拉取 issuer 的 discovery 文档，
+        生成一次性 `state`、`nonce` 与 PKCE verifier，把 state 的 SHA-256 哈希、nonce 与密封后的
+        verifier 存入 `oidc_login_states`（10 分钟过期，发起时尽力清理过期行），随后 302 跳转到
+        IdP 授权端点。
+
+        同时下发登录流程绑定 Cookie `aigate_oidc_state`：值为 state，`HttpOnly`、`SameSite=Lax`、
+        `Path=/api/auth/oidc`、`Max-Age=600`；请求为 TLS 或携带 `X-Forwarded-Proto: https` 时
+        附加 `Secure`。
+
+        未启用返回 404 `oidc login is not enabled`；同一 IP 每分钟最多 60 次，超限返回 429
+        `too many requests` 并带 `Retry-After`（至少 1）；限流后端异常时放行。
+        discovery 失败、state / nonce / verifier 生成失败或写登录状态失败等情况不返回错误细节，
+        统一 302 跳转 `/ui/login?sso_error=1`；读取全局设置失败返回 500。
+
+        issuer、client_id、client_secret 与回调地址均来自管理后台 OIDC 设置；回调地址由
+        `public_base_url` 计算：`<public_base_url>/api/auth/oidc/callback`（去掉
+        `public_base_url` 末尾 `/` 后拼接）。
+      security: []
+      responses:
+        '302':
+          description: 跳转到 IdP 授权端点（失败时跳转 `/ui/login?sso_error=1`）
+          headers:
+            Location:
+              description: IdP 授权端点 URL（带 `client_id`、`redirect_uri`、`scope`、`state`、`nonce`、`code_challenge` 等参数），或失败时的 `/ui/login?sso_error=1`
+              schema:
+                type: string
+            Set-Cookie:
+              description: "登录流程绑定 Cookie `aigate_oidc_state`（`HttpOnly`、`SameSite=Lax`、`Path=/api/auth/oidc`、`Max-Age=600`；请求为 TLS 或 `X-Forwarded-Proto: https` 时加 `Secure`）"
+              schema:
+                type: string
+        '404':
+          description: OIDC 登录未启用（`oidc login is not enabled`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 同一 IP 发起过于频繁（`too many requests`）
+          headers:
+            Retry-After:
+              description: 建议重试等待秒数（至少 1）
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/auth/oidc/callback:
+    get:
+      tags: [user]
+      summary: OIDC 登录回调
+      description: |
+        浏览器 OIDC 授权回调。先校验 query `state` 与 Cookie `aigate_oidc_state` 常量时间相等，
+        通过后立即清除绑定 Cookie 并一次性消费 `oidc_login_states` 行（不存在、已过期或已消费均按
+        失败处理，防重放）；query 中出现 `error` 或 `error_description` 或缺少 `code` 也按失败处理。
+        随后用状态行中密封的 PKCE verifier 与当前 OIDC 设置向 IdP 换 token，校验 ID Token
+        （签名、issuer、audience、有效期、nonce 与邮箱声明），再按规范化邮箱复用既有账号或自动创建
+        普通用户，并下发与密码登录一致的 `aigate_session` 会话。
+
+        成功时 302 跳转 `/ui/`；任何失败只 302 跳转 `/ui/login?sso_error=1`，不返回错误细节，
+        也不记录 state、nonce、code、code_verifier、token、client_secret 等敏感值。
+        本端点不使用请求体。
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+          description: IdP 返回的授权码；缺失按登录失败处理
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 必须与 Cookie `aigate_oidc_state` 一致；缺失或不匹配按登录失败处理
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+          description: IdP 返回的错误码；出现即按登录失败处理
+        - name: error_description
+          in: query
+          required: false
+          schema:
+            type: string
+          description: IdP 返回的错误描述；出现即按登录失败处理
+      responses:
+        '302':
+          description: |
+            成功跳转 `/ui/` 并下发会话 Cookie；失败跳转 `/ui/login?sso_error=1`。
+            成功时还会清除 OIDC 登录绑定 Cookie。
+          headers:
+            Location:
+              description: 成功为 `/ui/`，失败为 `/ui/login?sso_error=1`
+              schema:
+                type: string
+            Set-Cookie:
+              description: "成功下发 HttpOnly 会话 Cookie `aigate_session`（`Path=/`、`SameSite=Lax`、`Max-Age=86400`，TLS 或 `X-Forwarded-Proto: https` 时加 `Secure`）；成功与失败均清除 `aigate_oidc_state`（`Max-Age=0`），因此可包含多条 Set-Cookie 头"
+              schema:
+                type: string
 
   /api/user/me:
     get:
@@ -10947,13 +11091,18 @@ components:
         email:
           type: string
           description: |
-            登录邮箱（trim 后小写）；省略或空串视为不变。尚无密码的账号首次设置密码时必须
-            同时提供 `email` 与 `password`；非法邮箱返回 400 `invalid email`，重复邮箱返回
-            409 `email already exists`。
+            登录邮箱（trim 后小写）；省略或空串视为不变。尚无邮箱且尚无密码的存量账号首次启用
+            登录时必须同时提供 `email` 与 `password`；已有邮箱但尚无密码的账号（例如 OIDC
+            单点登录自动创建或其他仅凭邮箱存在的账号）可单独通过 `password` 设置密码，无需再次
+            提供 `email`。非法邮箱返回 400 `invalid email`，重复邮箱返回 409
+            `email already exists`。
         password:
           type: string
           writeOnly: true
-          description: 新登录密码（8–128 字节）；提供后吊销该用户的全部会话。
+          description: |
+            新登录密码（8–128 字节）；提供后吊销该用户的全部会话。尚无邮箱且尚无密码的存量账号
+            首次启用登录时，邮箱与密码必须同时提供，否则返回 400
+            `email and password must be provided together`。
 
     Project:
       type: object
@@ -11664,7 +11813,29 @@ components:
           description: |
             突增告警最小金额门槛（结算币种整单位，`0` = 无门槛）：目标日成本低于该金额时不触发
             突增告警。默认 1
-      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount]
+        oidc_enabled:
+          type: boolean
+          default: false
+          description: OIDC 单点登录总开关；默认 `false`
+        oidc_issuer_url:
+          type: string
+          default: ''
+          description: |
+            OIDC issuer URL；保存时去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` /
+            `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段；最长 512 字节
+        oidc_client_id:
+          type: string
+          default: ''
+          description: OIDC 客户端 ID；保存时去首尾空白，最长 255 字节
+        oidc_client_secret_set:
+          type: boolean
+          readOnly: true
+          description: 是否已保存 OIDC 客户端密钥（只读输出；密钥、密文与掩码永不返回）
+        oidc_display_name:
+          type: string
+          default: ''
+          description: 登录按钮显示名（空串表示使用默认文案）；保存时去首尾空白，最长 64 字节
+      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount, oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret_set, oidc_display_name]
 
     SettingsUpdateRequest:
       type: object
@@ -11768,6 +11939,31 @@ components:
           description: |
             突增告警最小金额门槛（结算币种整单位）；不得为负，非法返回 400
             `cost_spike_min_amount must not be negative`
+        oidc_enabled:
+          type: boolean
+          description: |
+            OIDC 单点登录总开关。启用时要求 `oidc_issuer_url`、`oidc_client_id` 已配置或本次提供，
+            已保存或本次提供 `oidc_client_secret`，且 `public_base_url` 非空，否则返回 400
+            `oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true`
+            或 `public_base_url is required when oidc_enabled is true`
+        oidc_issuer_url:
+          type: string
+          description: |
+            OIDC issuer URL；去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` / `127.0.0.1`
+            允许 `http`），不含 userinfo、查询或片段，最长 512 字节；非法返回 400
+            `oidc_issuer_url must be an https URL`，超长返回 `oidc_issuer_url is too long`
+        oidc_client_id:
+          type: string
+          description: OIDC 客户端 ID；去首尾空白，最长 255 字节（超长返回 `oidc_client_id is too long`）
+        oidc_client_secret:
+          type: string
+          writeOnly: true
+          description: |
+            只写：出现且非空时更新（写时加密存储，审计只记 `***`），省略或空串保持原值
+            （不能用空值清除）
+        oidc_display_name:
+          type: string
+          description: 登录按钮显示名；去首尾空白，最长 64 字节（超长返回 `oidc_display_name is too long`）
 
     TestEmailRequest:
       type: object
@@ -13869,6 +14065,24 @@ components:
           type: string
           description: 本次会话绑定的 CSRF token，用于后续写操作的 `X-CSRF-Token` 头
       required: [user, csrf_token]
+
+    OIDCProviderInfo:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: 当前是否启用 OIDC 单点登录
+        display_name:
+          type: string
+          description: 登录按钮显示名；空串表示使用默认文案（「使用 SSO 登录」/「Sign in with SSO」）
+      required: [enabled, display_name]
+
+    OIDCProvidersResponse:
+      type: object
+      properties:
+        oidc:
+          $ref: '#/components/schemas/OIDCProviderInfo'
+      required: [oidc]
 
     UserPasswordChangeRequest:
       type: object

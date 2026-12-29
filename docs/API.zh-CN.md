@@ -15,7 +15,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 | 数据面 | `/v1/*` | `Authorization: Bearer <token>`；`/v1/messages` 另接受 `x-api-key` | 数据面密钥（`sk-ag-…`） |
 | 管理面 | `/admin/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | `role=admin` 用户（全部路由）或 `role=group_admin` 用户（仅部门范围路由）的访问 token（`gk-…`） |
 | 用户面 | `/api/user/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | 任意启用用户的访问 token（`gk-…`） |
-| 网页登录 | `/api/auth/*` | 登录无需鉴权；退出需会话 Cookie 与 `X-CSRF-Token` | 用户名或邮箱与密码 |
+| 网页登录 | `/api/auth/*` | 登录无需鉴权；退出需会话 Cookie 与 `X-CSRF-Token` | 用户名或邮箱与密码；可选 OIDC 单点登录（在设置中配置） |
 | MCP 面 | `/mcp/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | A2A 面 | `/a2a/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | 健康检查 | `/healthz` | 无 | — |
@@ -2125,8 +2125,8 @@ curl -X POST http://127.0.0.1:8080/admin/users \
 | `tpm_limit` | integer | `>= 0`；`0` = 不限。负值 → `400 tpm_limit must not be negative`。 |
 | `max_parallel_requests` | integer | `>= 0`；`0` = 不限。负值 → `400 max_parallel_requests must not be negative`。 |
 | `allowed_model_ids` | integer[] | 成员模型白名单；显式 `[]` 清除限制。 |
-| `email` | string | 登录邮箱；省略或空串视为不变。尚无密码的账号首次设置密码时必须与 `password` 同时提供。非法 → `400 invalid email`，重复 → `409 email already exists`。 |
-| `password` | string | 新登录密码（8–128 字节）；提供后吊销该用户的全部会话。 |
+| `email` | string | 登录邮箱；省略或空串视为不变。既无邮箱又无密码的存量账号首次启用登录时必须与 `password` 同时提供；已有邮箱但尚无密码的账号（例如 OIDC 单点登录自动创建或其他仅凭邮箱存在的账号）可单独通过 `password` 设置密码，无需再次提供 `email`。非法 → `400 invalid email`，重复 → `409 email already exists`。 |
+| `password` | string | 新登录密码（8–128 字节）；提供后吊销该用户的全部会话。既无邮箱又无密码的存量账号首次启用登录时必须同时提供 `email` 与 `password`，否则返回 `400 email and password must be provided together`。 |
 
 `type` 在更新时不可修改（请求中的 `type` 被忽略）。本节接口只操作普通用户：id 命中项目行时
 返回 `404 user not found`（id 不存在时同样）。
@@ -2942,14 +2942,20 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `cost_burn_threshold_percent` | integer | 燃烧率阈值百分比，1..100，默认 `90`；触发规则见 §3.19。 |
 | `cost_spike_multiplier` | number | 成本突增倍率，1..1000，默认 `2`。 |
 | `cost_spike_min_amount` | integer | 成本突增最小金额（结算币种整单位，`>= 0`），默认 `1`；`0` = 无门槛。 |
+| `oidc_enabled` | bool | OIDC 单点登录总开关；默认 `false`。 |
+| `oidc_issuer_url` | string | OIDC issuer URL；未设置时为空串。非空须为 `https` 绝对 URL（仅 `localhost` / `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段，最长 512 字节。 |
+| `oidc_client_id` | string | OIDC 客户端 ID；未设置时为空串，最长 255 字节。 |
+| `oidc_client_secret_set` | bool | **只读输出**：是否已保存 OIDC 客户端密钥；密钥、密文与掩码永不返回。 |
+| `oidc_display_name` | string | 登录按钮显示名；空串表示使用默认文案，最长 64 字节。 |
 
 #### GET /admin/settings
 
-本读取为部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段 `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、`agent_ua_rules`、`public_base_url` 等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
+本读取为部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段 `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、`agent_ua_rules`、`public_base_url`、OIDC 字段等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
 
 服务启动时创建默认行；若 `agent_ua_rules` 尚未初始化，此时写入 9 条初始规则（旧内置识别规则）。
 除 `agent_ua_rules` 外默认为 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；SMTP 字段默认
-`smtp_security = "starttls"`，其余为空/`0`（因此 `smtp_password_set` 为 `false`）；成本告警字段默认
+`smtp_security = "starttls"`，其余为空/`0`（因此 `smtp_password_set` 为 `false`）；OIDC 字段默认
+`oidc_enabled = false`、其余为空串（因此 `oidc_client_secret_set` 为 `false`）；成本告警字段默认
 `cost_alert_enabled = true`、`cost_burn_threshold_percent = 90`、`cost_spike_multiplier = 2`、
 `cost_spike_min_amount = 1`。因此 `GET` 总是返回已存储的 `agent_ua_rules`；仅当管理员显式清空后才是 `[]`。
 
@@ -2978,7 +2984,12 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
   "cost_alert_enabled": true,
   "cost_burn_threshold_percent": 90,
   "cost_spike_multiplier": 2,
-  "cost_spike_min_amount": 1
+  "cost_spike_min_amount": 1,
+  "oidc_enabled": false,
+  "oidc_issuer_url": "",
+  "oidc_client_id": "",
+  "oidc_client_secret_set": false,
+  "oidc_display_name": ""
 }
 ```
 
@@ -3009,12 +3020,24 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `cost_burn_threshold_percent` | integer | 可选；须在 1..100，否则返回 `400 cost_burn_threshold_percent must be between 1 and 100`。 |
 | `cost_spike_multiplier` | number | 可选；须在 1..1000，否则返回 `400 cost_spike_multiplier must be between 1 and 1000`。 |
 | `cost_spike_min_amount` | integer | 可选；须 `>= 0`，负值返回 `400 cost_spike_min_amount must not be negative`。 |
+| `oidc_enabled` | bool | 可选。启用时要求 `oidc_issuer_url`、`oidc_client_id`、已保存或本次提供的 `oidc_client_secret` 齐全，且 `public_base_url` 非空；否则返回 `400 oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true` 或 `400 public_base_url is required when oidc_enabled is true`。 |
+| `oidc_issuer_url` | string | 可选；去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` / `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段，最长 512 字节。非法 → `400 oidc_issuer_url must be an https URL`；超长 → `400 oidc_issuer_url is too long`。 |
+| `oidc_client_id` | string | 可选；去首尾空白。最长 255 字节，超长 → `400 oidc_client_id is too long`。 |
+| `oidc_client_secret` | string | **只写**：出现且非空时更新（落库加密）；省略或空串保持原值（不能用空值清除）。 |
+| `oidc_display_name` | string | 可选；去首尾空白。登录按钮显示名，最长 64 字节，超长 → `400 oidc_display_name is too long`。 |
 
 `agent_ua_rules` 校验失败返回 `400`，文案以 `agent_ua_rules` 开头；元素错误带规则下标（如 `agent_ua_rules[0].pattern is not a valid regular expression: …`）。
 
 SMTP 字段按「当前已保存配置 + 本次提交字段」合并后的生效配置整体校验；任一项非法则整个请求
 返回 `400` 且不写库。`smtp_password_set` 只读，请求中出现会被忽略。审计逐字段记录变更，
 `smtp_password` 只记 `***`/`***`。
+
+OIDC 字段同样按「当前已保存配置 + 本次提交字段」合并后的候选态整体校验，且仅在本次请求涉及任一
+OIDC 字段或 `public_base_url` 时才校验——无关字段更新不会因已存 OIDC 配置当前不完整而被拒绝。
+任一校验失败返回 `400` 且不写库。`oidc_client_secret` 只写、永不返回；`oidc_client_secret_set`
+只读，请求中出现会被忽略。审计中 `oidc_client_secret` 变更只记 `***`/`***`。OIDC 回调地址不单独
+存储，由 `public_base_url` 计算：`<public_base_url>/api/auth/oidc/callback`（先去掉
+`public_base_url` 末尾 `/`）。
 
 成本告警字段非法时整个请求在写库前被拒绝；四个成本告警字段的变更与其他设置字段一样记录在
 `settings` 资源的审计中。
@@ -3034,7 +3057,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_ua_rules` 非数组、含未知字段、正则非法、捕获组数量不符或固定名不合法；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；成本告警字段非法（`cost_burn_threshold_percent`、`cost_spike_multiplier`、`cost_spike_min_amount`）；`quota_unit` 非法或被切换守卫阻止。 |
+| 400 | JSON 非法；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_ua_rules` 非数组、含未知字段、正则非法、捕获组数量不符或固定名不合法；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；OIDC 配置非法（issuer URL 协议/格式/长度、client ID 或 display name 长度、启用时必填项缺失、启用时 `public_base_url` 为空）；成本告警字段非法（`cost_burn_threshold_percent`、`cost_spike_multiplier`、`cost_spike_min_amount`）；`quota_unit` 非法或被切换守卫阻止。 |
 | 500 | 数据库错误；或设置已保存但当前实例重载 User-Agent 规则失败（`settings saved, but this instance failed to reload user-agent rules: …`）。 |
 
 ##### 全局预算计量单位
@@ -5633,6 +5656,76 @@ IP（60 次/分钟）与 IP + 登录标识（10 次/分钟）限流，超限返�
 吊销 `aigate_session` Cookie 对应的会话并清除 Cookie。该接口幂等：Cookie 缺失或已失效仍返回
 `200 {"ok": true}`。合法会话须携带匹配的 `X-CSRF-Token`，否则返回 `403 invalid csrf token`。
 
+#### OIDC 单点登录
+
+OIDC 单点登录为可选能力，默认关闭，需管理员在设置中启用（见 §3.7）。启用需要
+`oidc_issuer_url`、`oidc_client_id`、`oidc_client_secret` 与非空的 `public_base_url`（回调地址由
+`<public_base_url>/api/auth/oidc/callback` 计算，先去掉 `public_base_url` 末尾 `/`），并可配置
+`oidc_display_name` 作为登录按钮文案。启用 SSO 不会移除用户名/邮箱 + 密码登录，也不会改动既有
+访问 token：已有密码的用户仍可调用 `POST /api/auth/login`，OIDC 登录不消费也不修改 API key 与
+访问 token。OIDC 客户端访问 issuer 的 discovery、token 与 JWKS 端点时走与上游请求相同的 SSRF
+防护出站路径；生产默认 `-allow-private-upstreams=false`，私网/回环 IdP 需显式开启
+`-allow-private-upstreams=true`。
+
+##### GET /api/auth/providers
+
+公开接口。未启用时返回 `200` 与 `{"oidc": {"enabled": false, "display_name": ""}}`；启用时
+`{"oidc": {"enabled": true, "display_name": "<配置的显示名>"}}`。只暴露启用标记与显示名，永不返回
+issuer、client ID、密钥或回调地址。读取设置失败返回 `500 internal server error`。WebUI 登录页调用
+该接口决定是否显示 SSO 按钮；请求失败时按未启用处理。
+
+##### GET /api/auth/oidc/start
+
+公开接口。按已保存设置发起授权码 + PKCE（S256）流程：
+
+- 拉取 issuer 的 discovery 文档，生成一次性的 `state`、`nonce` 与 PKCE verifier。数据库
+  `oidc_login_states` 行只存 `state` 的 SHA-256、nonce 与密封后的 verifier，10 分钟后过期；
+  每次发起时尽力清理过期行。
+- 下发登录流程绑定 Cookie `aigate_oidc_state`（值为 `state`，`HttpOnly`、`SameSite=Lax`、
+  `Path=/api/auth/oidc`、`Max-Age=600`；请求为 TLS 或携带 `X-Forwarded-Proto: https` 时加
+  `Secure`）。
+- 返回 `302`，`Location` 指向 IdP 授权端点，携带 `response_type=code`、`client_id`、
+  `redirect_uri`、`scope=openid email profile`、`state`、`nonce`、`code_challenge` 与
+  `code_challenge_method=S256`。
+
+`oidc_enabled` 为 false 时返回 `404 oidc login is not enabled`。按客户端 IP 限流每分钟 60 次，超限
+返回 `429 too many requests` 并带 `Retry-After` 头（至少 1 秒）；限流后端异常时放行。discovery
+失败、state/nonce/verifier 生成失败或写登录状态失败时统一 `302` 跳转 `/ui/login?sso_error=1`，
+不暴露任何细节；读取设置失败返回 `500`。
+
+##### GET /api/auth/oidc/callback
+
+公开的浏览器回调地址。查询参数：`code`、`state`、`error`、`error_description`。处理顺序：
+
+1. 校验 `state` 存在且与 `aigate_oidc_state` Cookie 常量时间相等；Cookie 缺失或不一致时不消费
+   状态行，清除 Cookie 并 `302` 跳转 `/ui/login?sso_error=1`。
+2. 立即清除绑定 Cookie，然后原子消费 `oidc_login_states` 行；不存在、已过期或已消费均按失败处理
+   （防重放）。
+3. 出现 `error` 或 `error_description`，或缺少 `code` 时按失败处理。
+4. 打开保存的 PKCE verifier，按当前设置向 token 端点换取 token，并校验 ID Token（用 issuer
+   JWKS 验签，以及 `iss`、`aud`/`azp`、`exp`/`iat`、`nonce` 与邮箱声明）。
+5. 规范化邮箱声明（trim + 小写）；缺失或非法邮箱按失败处理，显式 `email_verified: false` 一律
+   拒绝。
+6. 按规范化邮箱复用既有账号或自动创建新账号（规则见下）。
+7. 下发与密码登录一致的 `aigate_session` Cookie（`HttpOnly`、`Path=/`、`SameSite=Lax`、24 小时；
+   请求为 TLS 或携带 `X-Forwarded-Proto: https` 时加 `Secure`），并 `302` 跳转 `/ui/`。
+
+任何失败都只 `302` 跳转 `/ui/login?sso_error=1`、清除 `aigate_oidc_state`、不下发会话，并仅以日志
+记录失败阶段与错误，绝不记录 `state`、`nonce`、`code`、`code_verifier`、token 或 `client_secret`。
+登录页带 `sso_error=1` 加载时会显示一次性错误提示并移除该查询参数。
+
+自动建号规则：
+
+- 严格按规范化邮箱声明匹配账号；不存储也不使用 `sub` 声明；IdP 上报的邮箱发生变化时视为新账号。
+- 命中既有账号仅在账号已启用且 `type=user` 时复用；其角色、分组、个人规则、限流、模型可见性、
+  密码哈希与 token 均不被修改——既有 `admin` / `group_admin` / `project_admin` 用户保留原角色。
+  已禁用账号或项目主体被拒绝（跳转错误页）。
+- 新账号为 `role=user`、`type=user`、`group_id=0`、`enabled=true`，不设置密码与访问 token。用户名
+  基础为邮箱本地部分（截断到 128 字节），被占用时依次追加 `-2`、`-3`、… 至 `-50`；显示名依次取
+  `name` 声明、`preferred_username`、邮箱本地部分。并发首登造成同邮箱冲突时复用已落库账号。
+- SSO 自动创建的用户 `has_password: false`，管理员可通过 `PUT /admin/users/{id}` 单独设置密码
+  （仅凭邮箱存在的账号只需 `password` 即可）后才可密码登录；访问 token 仍是调用 API 的常规方式。
+
 ### 4.9 GET /api/user/projects
 
 调用者角色为 `project_admin` 时返回其被绑定的项目列表（按项目 id 升序），其他角色返回空列表。
@@ -6084,13 +6177,13 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 
 | 事项 | 说明 |
 |------|------|
-| 覆盖列 | 共五列：`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写）与 `assistant_approvals.arguments_enc`（审批待执行参数密文，终态清空）。模型行不再自带密钥，上游密钥只存在于凭据库。 |
+| 覆盖列 | 共六列在写入时按同一策略加密：`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`settings.oidc_client_secret`（OIDC 客户端密钥，只写）、`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写）与 `assistant_approvals.arguments_enc`（审批待执行参数密文，终态清空）。模型行不再自带密钥，上游密钥只存在于凭据库。 |
 | 密文格式 | `enc:v2:<key-id>:<base64(nonce ‖ ciphertext)>`，`key-id` 为主密钥原始 32 字节 SHA-256 前 8 字节的 16 位小写 hex；历史 `enc:v1:` + base64(nonce ‖ ciphertext) 继续可读（不带 key id，依次按当前密钥、旧密钥尝试）；两种前缀都不带的值按明文。 |
 | 主密钥 | 64 位 hex 或 base64（解码后 32 字节），经 `-master-key` / `AIGATE_MASTER_KEY` 注入。**未传 `-dev` 时必填**；缺失时拒绝启动（`master key is required unless -dev is set...`）。 |
 | 未配置 | 仅 `-dev` 下允许：明文存储并在启动时输出告警；读取照常可用。 |
 | 已配置 | 新增/更新值用当前密钥加密；存量明文行在迁移前保持原样。 |
-| 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把五列从 `enc:v1:` / 旧密钥 `enc:v2:` 改写为当前密钥 `enc:v2:`，输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
-| 迁移 | `-migrate-encrypt` 就地加密上述五列的存量明文行后退出，输出 `migrated`/`skipped`/`failed`；幂等且需主密钥。 |
+| 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把既有五列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`）从 `enc:v1:` / 旧密钥 `enc:v2:` 改写为当前密钥 `enc:v2:`，输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。`settings.oidc_client_secret` 写入时即加密，但尚未纳入轮换扫描——移除旧密钥后需重新保存 OIDC 客户端密钥。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
+| 迁移 | `-migrate-encrypt` 就地加密上述既有五列的存量明文行后退出，输出 `migrated`/`skipped`/`failed`；幂等且需主密钥。 |
 | 启动自检 | 启动时输出 `security self-check` 报告（运行模式、加密与 key id、SSRF 生效值与来源、管理员引导结果、逐列 `plaintext`/`current_key`/`legacy_v1`/`unknown_key` 计数、`metrics_public`），以 `security self-check complete` 结束；明文行只告警、不阻断启动。 |
 
 完整操作手册（含「务必备份主密钥」的告诫——主密钥丢失将使所有密文不可读，以及升级/换钥

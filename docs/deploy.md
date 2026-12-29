@@ -52,7 +52,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` creates every table (50 tables: `users`, `user_sessions`, `ai_model`,
+`sql/init.sql` creates every table (57 tables: `users`, `user_sessions`, `oidc_login_states`, `ai_model`,
 `api_keys`, `llm_usage_logs`, `quota_buckets`, `quota_reservations`,
 `quota_reservation_items`, `usage_outbox`, `daily_usage_summaries`,
 `daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
@@ -64,7 +64,9 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `api_key_mcp_servers`, `mcp_tool_calls`, `agents`, `api_key_agents`, `agent_calls`, `memory_bindings`,
 `guardrails`, `guardrail_bindings`, `guardrail_runs`, `agent_context_policies`,
 `admin_audit_logs`, `quota_soft_alerts`, `quota_requests`, `notifications`,
-`agent_ua_samples`, `finops_alert_overrides`, `finops_alert_states`) and seeds the
+`agent_ua_samples`, `finops_alert_overrides`, `finops_alert_states`, `assistant_config`,
+`assistant_sessions`, `assistant_runs`, `assistant_session_events`, `assistant_run_events`,
+`assistant_approvals`) and seeds the
 singleton `settings` row used for global defaults.
 `ai_model` holds both kinds of model row, distinguished by `model_type` (`up`
 for upstream deployments, `down` for public downstream names); the protocol
@@ -714,15 +716,47 @@ saved configuration.
   recorded as failed while in-site notifications are unaffected. Use a reachable public SMTP
   relay, or explicitly opt in for an internal relay.
 
+## OIDC single sign-on (SSO)
+
+OIDC SSO is optional and disabled by default. Configure it in the admin console under
+**Settings → Single sign-on (OIDC)** (or via `PUT /admin/settings`; see `docs/API.md` §3.7):
+`oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret` (write-only, encrypted at rest),
+`oidc_display_name` (login button label) and the `oidc_enabled` switch. Changes apply to new logins
+immediately without restarting the gateway; password login and existing access tokens keep working.
+
+- **The redirect URI is derived from `public_base_url`**, not stored separately:
+  `<public_base_url>/api/auth/oidc/callback` (a trailing `/` on `public_base_url` is trimmed first).
+  The settings page shows it read-only as **Redirect URI**; register exactly that value in the
+  identity provider. `public_base_url` must therefore be the externally reachable base URL that
+  serves the gateway's `/api/auth/*` routes.
+- Enabling requires the issuer URL, client ID, a saved (or submitted) client secret and a non-empty
+  `public_base_url`. `oidc_issuer_url` must be an `https` URL (only `localhost` / `127.0.0.1` may
+  use `http`) without userinfo, query or fragment.
+- **The SSRF policy applies to OIDC too.** The issuer discovery, token endpoint and JWKS are fetched
+  through the same SSRF-protected outbound path as upstream requests. A private or loopback IdP is
+  denied by default; opt in with `-allow-private-upstreams=true` (or run with `-dev`, whose default
+  for the switch is `true`). Without the opt-in, login fails at discovery and the browser is
+  redirected to `/ui/login?sso_error=1`.
+- **MySQL upgrade:** existing instances need `sql/20261229-oidc-sso.sql` (five OIDC `settings`
+  columns plus the `oidc_login_states` table); fresh installs from `sql/init.sql` already include
+  them and must not run the script. SQLite picks them up through AutoMigrate at startup.
+
 ## Secret encryption
 
-Five columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
+Six columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
 upstream `ai_model` row references one by `credential_id`), `webhooks.secret`,
 `settings.smtp_password` (the SMTP password, write-only and never returned by the API),
+`settings.oidc_client_secret` (the OIDC client secret, write-only and never returned by the API),
 `assistant_config.internal_key_enc` (the management assistant's internal API key, write-only
 and never returned by the API) and `assistant_approvals.arguments_enc` (sealed approval
 arguments, cleared to empty when the approval reaches a terminal state). Model rows carry no
-key of their own. The five columns are covered by the same policy.
+key of their own. The six columns are encrypted on write under the same policy.
+
+**Coverage note.** `-previous-master-key` rotation, `-migrate-encrypt` and the startup security
+self-check currently scan the five pre-existing columns (`credentials.secrets_json`,
+`webhooks.secret`, `settings.smtp_password`, `assistant_config.internal_key_enc`,
+`assistant_approvals.arguments_enc`). `settings.oidc_client_secret` is sealed on write but is not
+yet part of those scans: after removing the previous master key, re-save the OIDC client secret.
 
 | State | Behaviour |
 |-------|-----------|
@@ -872,13 +906,14 @@ binary executes them automatically: approved-but-unclaimed approvals are aborted
 never executed.
 
 **Master key rotation.** The rotation, `-migrate-encrypt` and the startup security self-check now
-cover five columns, including `assistant_config.internal_key_enc` and
+cover the five pre-existing columns, including `assistant_config.internal_key_enc` and
 `assistant_approvals.arguments_enc`. During the dual-key window both the old and new ciphertexts
 remain readable, including the assistant's internal key and sealed pending approval arguments. If
 these columns are `unrecoverable` after removing the previous key, the assistant config reports
 `ready=false` (re-save it to rebuild the internal key) and an approval whose sealed arguments cannot
 be decrypted cannot be executed (deny or let it expire). Clear old tokenvault entries before removing
-`-previous-master-key` as usual.
+`-previous-master-key` as usual. `settings.oidc_client_secret` is not yet included in these scans:
+re-save the OIDC client secret after removing the previous key.
 
 **Reverse proxy and SSE timeouts.** The assistant event stream
 (`GET /admin/assistant/sessions/{id}/stream`) is a long-lived `text/event-stream` response. It sends
@@ -1535,7 +1570,10 @@ are upgrade-only, and a second run fails with `Duplicate column name` / `Duplica
 deliberately. (The management assistant is an Unreleased feature, not part of 0.4.0; its
 `sql/20261228-admin-assistant.sql` script uses plain `CREATE TABLE` without `IF NOT EXISTS`,
 is also upgrade-only, and is required on existing MySQL instances that enable the assistant —
-see "Management assistant".)
+see "Management assistant". OIDC SSO is likewise an Unreleased feature, not part of 0.4.0; its
+`sql/20261229-oidc-sso.sql` script adds the five OIDC `settings` columns and creates
+`oidc_login_states`, is upgrade-only, and is required on existing MySQL instances before enabling
+OIDC — see "OIDC single sign-on (SSO)".)
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # user/group/site limits + quota_soft_alerts
@@ -1550,4 +1588,5 @@ mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + quot
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps settings columns + alert override/state tables
 mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings table
 mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers spec_path/base_url/source columns (MySQL only)
+mysql -u... -p dbname < sql/20261229-oidc-sso.sql              # OIDC settings columns + oidc_login_states
 ```

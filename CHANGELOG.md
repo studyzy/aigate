@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **OIDC single sign-on (SSO).** Administrators configure `oidc_enabled`, `oidc_issuer_url`,
+  `oidc_client_id`, `oidc_client_secret` (write-only, encrypted at rest, never returned; audit logs
+  record only `***`) and `oidc_display_name` via `GET/PUT /admin/settings` or the Settings page; the
+  callback URI is derived from `public_base_url` as `<public_base_url>/api/auth/oidc/callback`, and
+  enabling requires issuer, client ID, secret and `public_base_url`. Three public endpoints are
+  added: `GET /api/auth/providers` (login-page SSO entry info only), `GET /api/auth/oidc/start`
+  (authorization code + PKCE S256 with one-time `state`/nonce/verifier rows in the new
+  `oidc_login_states` table, browser binding cookie `aigate_oidc_state`, 60/min/IP limit) and
+  `GET /api/auth/oidc/callback` (verifies ID token, then reuses the enabled `type=user` account
+  matched by normalized email without changing role/group/rules, or auto-provisions a
+  `role=user` account with no password, no access token and no stored `sub`; an email change is a
+  new account; disabled accounts and project principals are rejected). Any SSO failure redirects
+  to `/ui/login?sso_error=1` without exposing details; password login and access tokens remain
+  unchanged, and administrators can set a password on an email-only account with
+  `PUT /admin/users/{id}`. The WebUI login page shows the SSO button (only when `/api/auth/providers`
+  reports it enabled) and the Settings page edits the OIDC configuration; the admin assistant tool
+  catalog excludes the three new login endpoints. MySQL upgrades need
+  `sql/20261229-oidc-sso.sql` (OIDC `settings` columns + `oidc_login_states` table), and
+  `docs/openapi.yaml`, `docs/API*.md`, `docs/CLI*.md`, `docs/deploy*.md`, `docs/er-diagram.md` and
+  `CHANGELOG.md` are updated. `settings.oidc_client_secret` is sealed on write; `-previous-master-key`
+  rotation, `-migrate-encrypt` and the startup self-check do not yet scan it — re-save the OIDC
+  client secret after removing the previous master key.
 - **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
   auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /
   `llm_judge`) now gets its own request-log row under the synthetic paths

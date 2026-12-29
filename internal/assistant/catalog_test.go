@@ -75,6 +75,9 @@ func catalogBaseGroup(path string) string {
 var catalogTestExcludedKeys = []string{
 	"post /api/auth/login",
 	"post /api/auth/logout",
+	"get /api/auth/providers",
+	"get /api/auth/oidc/start",
+	"get /api/auth/oidc/callback",
 	"post /admin/import",
 }
 
