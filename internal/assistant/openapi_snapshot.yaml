@@ -1058,8 +1058,8 @@ paths:
 
         候选与上游路径：候选选择完全按服务模型路由策略（与 `/v1/messages` 一致），选中候选的协议决定转发方式：
         - `gemini-generate-content` 上游：原生直通，原样保留 `contents`、`systemInstruction`、`tools`（含 `parametersJsonSchema` 与内置工具）、`toolConfig`、`sessionId` 与未知字段，
-          仅按需收敛 `generationConfig.maxOutputTokens`（密钥 `max_tokens` 上限恒生效；模型输出上限只在客户端已提供 `maxOutputTokens` 时叠加）。响应原样回传（流式上游固定走 SSE，再按 `alt` 输出 SSE 或 JSON 数组流）。
-        - 其它 chat 上游（`openai-completions` / `anthropic-messages` / `openai-responses`）：经 OpenAI chat 桥接。
+          仅按需收敛 `generationConfig.maxOutputTokens`（密钥 `max_tokens` 上限恒生效；模型输出上限只在客户端已提供 `maxOutputTokens` 时叠加），`generationConfig.candidateCount` 与原生文件/媒体 part 原样透传。响应原样回传（流式上游固定走 SSE，再按 `alt` 输出 SSE 或 JSON 数组流）。
+        - 其它 chat 上游（`openai-completions` / `anthropic-messages` / `openai-responses`）：经 OpenAI chat 桥接。网关桥接路径要求 `candidateCount <= 1` 且 `contents` 转换后存在非 system 消息，否则返回 400 `INVALID_ARGUMENT`。
           降级项：忽略 Google 内置工具（如 `googleSearch`、`codeExecution`）；不生成也不上传 `thoughtSignature`；忽略非图片 `inlineData`/`fileData` part（图片转 `image_url`）；
           流式 `tool_calls` 增量参数拼成完整 JSON 对象后一次性作为 `functionCall` 发出（`args` 恒为完整 JSON object）。
 
@@ -1097,6 +1097,7 @@ paths:
           description: |
             非流式 `generateContent` 返回 Gemini `GenerateContentResponse` JSON 对象；
             `streamGenerateContent?alt=sse` 返回 `text/event-stream`；`streamGenerateContent` 不带 `alt=sse` 返回 JSON 数组流（`application/json`，数组元素为 `GenerateContentResponse`）。
+            非 `alt=sse` 的 JSON 数组流仅在请求正常完成且状态为 2xx 时闭合 `]`；流中途失败或 Abort 时不补闭合括号。
             桥接路径响应回译为 Gemini 格式，直通路径原样回传上游响应体。
           content:
             application/json:
@@ -1112,7 +1113,7 @@ paths:
                 description: |-
                   Gemini SSE 事件序列（每帧 `data: <GenerateContentResponse JSON>`，空行分隔，无 `data: [DONE]`）
         '400':
-          description: 请求参数错误（如缺少 action、非法 JSON、`candidateCount > 1`、桥接 `contents` 为空、模型解析失败）或 pre_call 护栏拦截
+          description: 请求参数错误（如缺少 action、非法 JSON、contents 缺失/为空数组、桥接 `candidateCount > 1`、桥接转换后无非 system 消息、模型解析失败）或 pre_call 护栏拦截
           content:
             application/json:
               schema:
@@ -1124,13 +1125,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/GeminiError'
         '403':
-          description: 无权限（如密钥无权使用该模型，或配额超限状态码配置为 403）
+          description: 配额超限且配额拒绝状态码（`-quota-exceeded-status`）配置为 403 等场景（`PERMISSION_DENIED`，带 `Retry-After`）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/GeminiError'
         '404':
-          description: 模型不存在 / 不支持该 action（`NOT_FOUND`）
+          description: 不支持该 action（如 `embedContent`、`countTokens`、`batchGenerateContent`，`NOT_FOUND`）
           content:
             application/json:
               schema:
@@ -1157,7 +1158,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GeminiError'
         '500':
-          description: 网关内部错误或记账失败
+          description: 网关内部未预期错误（如内部请求体重写或序列化失败、护栏内部改写失败、服务端不支持流式，`INTERNAL`）
           content:
             application/json:
               schema:
@@ -1169,7 +1170,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GeminiError'
         '503':
-          description: 上游服务不可用（502/503 映射为 `UNAVAILABLE`）或配额基础设施不可用
+          description: 上游服务不可用返回 503、配额基础设施不可用（未开启 fail-open 时 fail-closed）或同步用量记账落库失败（均 `UNAVAILABLE`）
           content:
             application/json:
               schema:
@@ -8156,7 +8157,7 @@ components:
       properties:
         contents:
           type: array
-          description: 对话轮次列表（`role` 为 `user` 或 `model`，`parts` 含 `text` / `inlineData` / `functionCall` / `functionResponse` 等）；桥接路径要求非空
+          description: 对话轮次列表（`role` 为 `user` 或 `model`，`parts` 含 `text` / `inlineData` / `functionCall` / `functionResponse` 等）；Gemini 协议要求非空数组，直通原样交由上游校验，桥接路径另要求非空且转换后存在非 system 消息
           items:
             type: object
             additionalProperties: true
@@ -8176,7 +8177,7 @@ components:
           additionalProperties: true
         generationConfig:
           type: object
-          description: 生成配置（`maxOutputTokens` / `max_output_tokens`、`temperature`、`topP`、`stopSequences` 等）
+          description: 生成配置（`maxOutputTokens` / `max_output_tokens`、`temperature`、`topP`、`stopSequences`、`candidateCount` 等）；`candidateCount` 直通原样透传、桥接要求不超过 1
           additionalProperties: true
         sessionId:
           type: string

@@ -478,7 +478,7 @@ body 是一个 Gemini `GenerateContentRequest` JSON 对象：
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `contents` | object[] | 桥接必填 | 对话轮次数组，元素含 `role`（`user` 或 `model`）与 `parts`。直通路径原样转发给上游校验；桥接路径要求 `contents` 为数组且转换后非 system 消息非空，否则 `400 INVALID_ARGUMENT`。 |
+| `contents` | object[] | 协议必填（非空数组） | 对话轮次数组，元素含 `role`（`user` 或 `model`）与 `parts`。非流式/流式 Gemini 协议本身要求 `contents` 为非空数组：直通路径原样转发给原生上游校验（非法 `contents` 由上游自身返回 `400`），网关前置解析也要求 `contents` 为数组且非空；桥接路径在网关侧要求转换后非 system 消息非空且 `candidateCount <= 1`，否则返回 `400 INVALID_ARGUMENT`。 |
 | `systemInstruction` | object | 否 | 系统指令（`parts[].text`）。直通透传；桥接提取全部非空 `text`（含不带 `type` 的文本 part）以双换行拼接为首条 `system` 消息。 |
 | `tools` | object[] | 否 | 工具声明列表（`functionDeclarations`、`parametersJsonSchema` / `parameters`、内置工具声明等）。两条路径差异见下文「上游路径与降级口径」。 |
 | `toolConfig` | object | 否 | 工具调用配置。直通透传；桥接把 `functionCallingConfig.mode` 映射为 OpenAI `tool_choice`（`NONE` 转为 `"none"`，`AUTO`/缺省/未知转为 `"auto"`，`ANY` 且 `allowedFunctionNames` 恰 1 个转为指定该函数对象、否则转为 `"required"`），仅在有转换后的 `tools` 时写入。 |
@@ -496,7 +496,7 @@ body 是一个 Gemini `GenerateContentRequest` JSON 对象：
 | `topP`（兼容 `top_p`） | 原样透传 | 转为 `top_p`（`topK` 忽略） |
 | `stopSequences` | 原样透传 | 非空数组时转为 `stop`（空数组 `[]` 忽略） |
 | `presencePenalty` / `frequencyPenalty` / `seed` | 原样透传 | 分别转为 `presence_penalty` / `frequency_penalty` / `seed`（输入也兼容蛇形键名） |
-| `candidateCount` | 原样透传（由上游处理；Gemini 上游适配器侧的单候选限制见 §9） | 大于 1 时返回 `400 INVALID_ARGUMENT`（`candidateCount > 1 is not supported`）。 |
+| `candidateCount` | 原样透传给上游处理（网关原生直通入口不因 `>1` 返回 `400`） | 大于 1 时网关桥接路径返回 `400 INVALID_ARGUMENT`（`candidateCount > 1 is not supported`）。 |
 | `responseMimeType` / `responseJsonSchema` / `responseSchema` | 原样透传 | 当 `responseMimeType`（兼容 `response_mime_type`）为 `application/json` 时：有 schema（`responseJsonSchema` / `responseSchema` / `response_schema`）时输出 `response_format` 为 `json_schema` 类型（schema 名固定 `response`，内容取该 schema）；无 schema 时输出 `{"type":"json_object"}`。 |
 | `thinkingConfig` | 原样透传 | 仅当 `thinkingConfig.thinkingLevel` 为 `minimal` / `low` / `medium` / `high` 时写 `reasoning_effort` 为同名值；仅有 `thinkingBudget` 时不猜测区间换算，忽略。 |
 
@@ -521,7 +521,7 @@ body 是一个 Gemini `GenerateContentRequest` JSON 对象：
 2. **不生成也不传递 `thoughtSignature`**：桥接响应的 `functionCall` 不带 `thoughtSignature`；入站历史里的 `thoughtSignature` 也不会传给非 Gemini 上游。多轮工具配对依赖 `functionCall.id` 与 OpenAI `tool_call_id` 配对闭环：
    - `functionCall` 转为 assistant `tool_calls` 项（`id` 取 `call.id`，空则确定性兜底 `call_gemini_<序号>`；`args` 序列化为 JSON 字符串，缺失或为 null 时是空对象字符串，非对象值包成带 `value` 键的对象后再序列化）。
    - `functionResponse` 转为 `role: "tool"` 消息：`content` 优先取 `response` 对象里字符串 `output` 键的值（兼容 Antigravity 的 `{"output": ...}` 形状），其次 `response` 为字符串时直接取，其余序列化为 JSON（空值用空对象字符串）；`tool_call_id` 优先取 `functionResponse.id`，为空则按序匹配最近一条未消费的同名 `tool_calls[].id`，仍无则回退用 `name`（容错不拒绝，记 debug）。同一 content 含多个 `functionResponse` 时依次紧邻输出多条 `tool` 消息；全局做稳定重排，保证 `tool` 消息紧邻在其所属 `tool_calls` assistant 消息之后（不跨轮移动、不伪造工具结果）。
-3. **忽略非图片文件 part**：`inlineData`（兼容 `inline_data`）仅当 `mimeType` 以 `image/` 开头且 `data` 非空时转为 `image_url` data URI；`fileData`（兼容 `file_data`）仅当 `fileUri` 为 `http(s)://` 且 `mimeType`（若有）以 `image/` 开头时转为 `image_url` URL（**网关绝不代下载 URL**，遵守 SSRF 红线）。PDF、音频、视频等非图片 part 直接跳过并记 `slog.Warn`。若一条 content 的全部 part 都被忽略，桥接跳过该条普通消息（不输出空 content 的普通消息）并记 debug。
+3. **忽略非图片文件 part**：`inlineData`（兼容 `inline_data`）仅当 `mimeType` 以 `image/` 开头且 `data` 非空时转为 `image_url` data URI；`fileData`（兼容 `file_data`）仅当 `fileUri` 为 `http(s)://` 且 `mimeType`（若有）以 `image/` 开头时转为 `image_url` URL（**网关绝不代下载 URL**，遵守 SSRF 红线）。PDF、音频、视频等非图片 part 直接跳过并记 `slog.Warn`。若一条 content 的全部 part 都被忽略，桥接跳过该条普通消息（不输出空 content 的普通消息）并记 debug。仅含 PDF/音频等非图片 part 的纯媒体请求在原生直通路径仍会原样转发给上游（网关前置 token 估算使用宽松转换，不会因此被 `400` 拦截）；桥接路径若因此没有任何非 system 消息则返回 `400 INVALID_ARGUMENT`。
 4. **工具参数 schema 与文本/thought 映射**：
    - `functionDeclarations[]` 转为 `{"type":"function","function":{"name","description","parameters"}}`；`parameters` **优先取 `parametersJsonSchema`**（兼容 `parameters_json_schema`），无则取 `parameters`，都没有则默认空 object 类型的 schema（含空 `properties`）。schema 内全部键在桥接侧原样保留（含 `toolSummary`、`toolAction`、`additionalProperties`、`required` 等——非 Gemini 上游接受标准 JSON Schema；剥除 `additionalProperties`/`$schema` 只发生在真正发往 Gemini 上游适配器时，见 §9 Gemini 上游说明）。
    - 普通文本 part（有非空 `text` **无论是否带 `"type":"text"`**）累积为文本：`thought == true` 的文本在含工具调用或归一化 role 为 `assistant` 时归入 `reasoning_content`（role 为 user 且该 content 无 functionCall 时按普通文本处理；纯 thought 的 model content 暂存并入随后的 assistant `reasoning_content`）。content 含 `functionCall` 时合并为一条 `assistant` 消息（`content` 为拼接文本或空串，附 `tool_calls` 与非空 `reasoning_content`）；`role: "model"` 归一化为 `assistant`；含图片时普通消息 `content` 用 part 数组，纯文本用字符串。桥接转换后非 system 消息为空时返回 `400 INVALID_ARGUMENT`（如 `contents must not be empty`）。
@@ -570,13 +570,14 @@ body 是一个 Gemini `GenerateContentRequest` JSON 对象：
 | HTTP 状态 | 典型原因 |
 |--------|----------|
 | 401 | 缺少 `x-goog-api-key` / `Authorization: Bearer`（含只传 `?key=` 的情况）、密钥无效/禁用/过期。 |
-| 400 | URL 缺 action 或模型名为空、body 读取失败/非法 JSON、桥接请求 `candidateCount` 大于 1、桥接 `contents` 为空或转换后无非 system 消息、模型解析失败（如模型不存在、密钥未绑定该模型、无可用上游）、pre_call 护栏阻断或脱敏重写失败。 |
+| 400 | URL 缺 action 或模型名为空、body 读取失败/非法 JSON、`contents` 缺失/非数组/为空数组（网关前置校验）、桥接请求 `candidateCount` 大于 1、桥接 `contents` 转换后无非 system 消息、模型解析失败（如模型不存在、密钥未绑定该模型、无可用上游）、pre_call 护栏阻断或脱敏重写失败。 |
 | 403 | 配额超限且 `-quota-exceeded-status` 配置为 `403` 时（此时带 `Retry-After`，`error.status` 为 `PERMISSION_DENIED`）。 |
 | 404 | 不支持的 action（如 `embedContent`、`countTokens`、`batchGenerateContent`）；`GET /v1beta/models/{model}` 模型不存在或对密钥不可见。 |
 | 413 | 请求体超过数据面上限（默认 200 MiB，`-max-request-body-mb`）；直接拒绝不截断，文案 `request body too large`。 |
 | 429（或 403） | **配额超限**：返回 `-quota-exceeded-status`（默认 `429`，此时 `error.status` 为 `RESOURCE_EXHAUSTED`；配为 403 时为 `PERMISSION_DENIED`），带 `Retry-After`（秒）并发送 `quota.exceeded` webhook 事件。**限流/并发超限**：恒为 `429`（与 `-quota-exceeded-status` 无关）、`RESOURCE_EXHAUSTED` 并带 `Retry-After`（秒，至少 1）。 |
-| 500 | 内部错误、同步用量记账落库失败（非流式）或配额基础设施不可用（未开启 fail-open 时）。 |
-| 502 / 503 / 504 | 无法连接上游（502/503 映射 `UNAVAILABLE`）、全部候选不可用、桥接上游响应无法解析/转换（`UNAVAILABLE`）、超时（`DEADLINE_EXCEEDED`）；上游本身返回 4xx/5xx 且未发生 fallback 切换时，按其上游状态码与下述归一化规则回写。 |
+| 500 | 网关内部未预期错误（如内部请求体重写/序列化失败、护栏内部改写失败、服务端不支持流式 `streaming not supported by server`）。 |
+| 502 / 504 | 无法连接上游（502 `UNAVAILABLE`）、全部候选不可用（502 `UNAVAILABLE`）、桥接上游响应无法解析/转换（502 `UNAVAILABLE`）、超时（504 `DEADLINE_EXCEEDED`）；上游本身返回其它 4xx/5xx 且未发生 fallback 切换时，按其上游状态码与下述归一化规则回写。 |
+| 503 | 配额基础设施不可用（`admitQuota` fail-closed 拒绝、路由判定 `errQuotaUnavailable` 等未开启 fail-open 放行的场景）或同步用量记账落库失败（`writeUsageRecordError`，含非流式同步记账失败与护栏 `Commit` 延迟记账失败，统一写 `503 UNAVAILABLE`）；上游服务不可用返回 503 且未发生 fallback 切换时同样回 `503 UNAVAILABLE`。 |
 
 **上游非 2xx 错误归一化（直通保证 Gemini 信封，桥接错误同样走 Gemini 信封）**：直通路径的上游非 2xx body **仅当**同时满足「合法 JSON 对象、含 `error` 对象、`error.code` 为数值、`error.status` 为字符串、且 `error` 内不含 `type` 键」时，才视为标准 Gemini 错误信封原样透传（保留上游状态码与 body）；其余一律（OpenAI `error.type` 错误、Anthropic `type: "error"`、纯文本/HTML 错误页等）重新包装成 Gemini 错误信封——`message` 优先取上游 `error.message` 字符串，其次顶层 `message` 字符串，都没有则用 `upstream request failed with status <code>`（最长截断 1024 字符），`status` 按上表映射。桥接路径的错误（无论上游 Provider 返回何种错误体）一律由网关写成 Gemini 错误信封。
 
@@ -588,7 +589,7 @@ body 是一个 Gemini `GenerateContentRequest` JSON 对象：
 
 **可观测性与非目标（本期边界）**
 
-- **请求日志（requestlog）支持**：配置 `-request-log` 为 `sqlite` / `es` / `cls` 后，`POST /v1beta/models/<model>:generateContent` 与 `:streamGenerateContent`（无论是否带 `alt=sse`）都会被采集为请求日志（SSE 响应按流文本采集；身份哈希在 `x-api-key`、`Authorization` 都为空时回退取 `x-goog-api-key` 参与哈希，只存哈希不存明文；日志中的 `model` 与 `stream` 从 URL 解析而非 body，`stream` 只看 action 是否为 `streamGenerateContent`、不看 `alt`）。此时响应头自动携带 `X-AIGate-Request-Id`（32 位 hex），与请求日志行 `id` 及用量记录（`llm_usage_logs`）的 `request_id` 对齐。**未启用请求日志时**，requestlog 中间件不挂载，网关不注入该响应头。用量同步/延迟记账照常落库（与是否开启 requestlog 无关）。
+- **请求日志（requestlog）支持**：配置 `-request-log` 为 `sqlite` / `es` / `cls` 后，`POST /v1beta/models/<model>:generateContent` 与 `:streamGenerateContent`（无论是否带 `alt=sse`）都会被采集为请求日志（SSE 响应按流文本采集；身份哈希在 `x-api-key`、`Authorization` 都为空时回退取 `x-goog-api-key` 参与哈希，只存哈希不存明文；日志中的 `model` 与 `stream` 从 URL 解析而非 body，`stream` 只看 action 是否为 `streamGenerateContent`、不看 `alt`）。启用请求日志（requestlog）时，响应头 `X-AIGate-Request-Id`（32 位 hex）与请求日志行 `id` 及用量记录（`llm_usage_logs`）的 `request_id` 关联。未启用请求日志时，requestlog 中间件不挂载，不产生请求日志行、用量记录的 `request_id` 也不写入；但启用护栏引擎并经过 pre_call 流程的请求仍可能携带护栏为运行审计生成的同格式响应头（对应 `guardrail_runs.request_id`，而非请求日志行）。用量同步/延迟记账照常落库（与是否开启 requestlog 无关）。
 - **日志回调（callback，Langfuse / OTLP）暂不支持**：Gemini 入口不在 `internal/callback` 的采集路径白名单与响应重构范围内，配置回调后这些路径会被**直接跳过**——不报错，也不会产生空上报。
 - **不接入 `agentcontext` 提示词注入与 Memory 注入**：Gemini 入口不调用 Agent 上下文策略的提示词改写/过滤（`ApplyPrompt` / `ApplyFilter` 仅支持 Chat、Anthropic、Responses 三种报文），也不做 `-memory=core` 的 Memory 读侧注入与写回（保持直通 body 不被有损中转改写）。User-Agent 归一化的 Agent 标识与轮次归组照常记录。
 - **其它非目标**：不支持 Gemini `embedContent`、`batchGenerateContent`、`countTokens`、Files API、Cached Content 管理接口、Tuned Models（对这些 action 的生成路径请求返回 `404 NOT_FOUND`）；不支持 Code Assist 内部协议 `/v1internal:streamGenerateContent` 与 Google OAuth 登录态网关（统一走 `sk-ag-` API Key，不走 Google OAuth）；不支持 `?key=` 查询参数鉴权；不放宽上游模型协议互斥规则（`gemini-generate-content` 不能与 `openai-*` / `anthropic-*` 写在同一个上游模型的 `protocol_types` 里）。
