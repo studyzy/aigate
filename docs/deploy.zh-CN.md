@@ -569,7 +569,7 @@ SMTP 在管理后台 **设置 → 邮件通知** 中配置（或通过 `PUT /adm
 
 - 字段：`smtp_host`、`smtp_port`、`smtp_username`、`smtp_password`（只写，落库加密）、
   `smtp_from`、`smtp_security`（`none` / `starttls` / `tls`，默认 `starttls`，始终校验证书）、
-  `public_base_url`（邮件里拼绝对链接的站点地址前缀）。
+  `public_base_url`（站点基础地址：邮件绝对链接与 OIDC 回调地址 `<public_base_url>/api/auth/oidc/callback` 均由它派生）。
 - 保存时对「当前配置 + 本次字段」合并后的生效配置整体校验；非法值返回 `400` 且不写库。
   `smtp_host` 为空表示停用邮件通道。
 - **SMTP 同样受 SSRF 策略约束。** SMTP 连接与其他出站请求一致走 SSRF 防护拨号。私网/回环

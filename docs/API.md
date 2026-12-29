@@ -3105,7 +3105,7 @@ Global settings, stored as a single row.
 | `smtp_password_set` | bool | **Read-only output**: whether an SMTP password is saved. The password, its ciphertext and any mask are never returned. |
 | `smtp_from` | string | Sender address (`a@b` or `Display Name <a@b>`); required when `smtp_host` is set. |
 | `smtp_security` | string | Connection security: `none`, `starttls` (default) or `tls`; certificates are always verified. |
-| `public_base_url` | string | Site access URL prefix used to build absolute links in emails (for example `https://aigate.example.com/ui`); may be `""`. |
+| `public_base_url` | string | Site base URL from which absolute links are derived: notification emails append their UI paths, and the OIDC redirect URI is `<public_base_url>/api/auth/oidc/callback` (for example `https://aigate.example.com`). May be `""`; a trailing `/` is trimmed on save. |
 | `cost_alert_enabled` | bool | Cost-alert master switch; default `true`. When `false`, cost burn-rate and cost-spike evaluation are skipped (overrides and showback are unaffected; see §3.19). |
 | `cost_burn_threshold_percent` | integer | Burn-rate threshold percent in 1..100; default `90`. See §3.19 for the trigger rule. |
 | `cost_spike_multiplier` | number | Cost-spike multiplier in 1..1000; default `2`. |
@@ -3186,7 +3186,7 @@ Partial update.
 | `smtp_password` | string | **Write-only**: when present and non-empty it replaces the saved password (encrypted at rest); omitted or empty keeps the current one (there is no way to clear it with an empty value). Plaintext max 256 bytes (`400 smtp_password must be at most 256 bytes`). |
 | `smtp_from` | string | Required when `smtp_host` is non-empty and must parse with `net/mail.ParseAddress` to a non-empty address. |
 | `smtp_security` | string | Must be `none`, `starttls` or `tls`; validated even when `smtp_host` is empty. |
-| `public_base_url` | string | `""` is allowed. Non-empty must be an absolute `http`/`https` URL with a host name and no query or fragment; a trailing `/` is trimmed on save. |
+| `public_base_url` | string | `""` is allowed. Non-empty must be an absolute `http`/`https` URL with a host name and no query or fragment; a trailing `/` is trimmed on save. The same value derives both email links and the OIDC redirect URI. |
 | `cost_alert_enabled` | bool | Optional; omitted keeps the current value. |
 | `cost_burn_threshold_percent` | integer | Optional; must be in 1..100. Other values → `400 cost_burn_threshold_percent must be between 1 and 100`. |
 | `cost_spike_multiplier` | number | Optional; must be in 1..1000. Other values → `400 cost_spike_multiplier must be between 1 and 1000`. |
@@ -6096,11 +6096,11 @@ through the same SSRF-protected outbound path as upstream requests; with the pro
 
 ##### GET /api/auth/providers
 
-Public. Returns `200` with `{"oidc": {"enabled": false, "display_name": ""}}` when disabled, and
-`{"oidc": {"enabled": true, "display_name": "<configured label>"}}` when enabled. Only the enabled
-flag and display name are exposed — never the issuer, client ID, secret or redirect URI. A settings
-read failure returns `500 internal server error`. The WebUI login page calls this endpoint to decide
-whether to show the SSO button; if the request fails it treats SSO as off.
+Public. Returns `200` with `{"oidc": {"enabled": <bool>, "display_name": "<configured label>"}}`;
+`display_name` is the configured label (empty unless set) and is ignored while disabled. Only the
+enabled flag and display name are exposed — never the issuer, client ID, secret or redirect URI. A
+settings read failure returns `500 internal server error`. The WebUI login page calls this endpoint
+to decide whether to show the SSO button; if the request fails it treats SSO as off.
 
 ##### GET /api/auth/oidc/start
 
@@ -6652,7 +6652,7 @@ The gateway can encrypt secret columns at rest with AES-256-GCM:
 | Configured | New/updated values are encrypted under the current key; existing plaintext rows are left as-is until migrated. |
 | Rotation | Set `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY` (requires `-master-key`, must differ). Background rotation rewrites the five pre-existing columns (`credentials.secrets_json`, `webhooks.secret`, `settings.smtp_password`, `assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`) from `enc:v1:` / old-key `enc:v2:` to current-key `enc:v2:`, reporting `migrated` / `skipped` / `unrecoverable` / `failed` (`unrecoverable` is permanent; `failed` retries every minute). `settings.oidc_client_secret` is sealed on write but is not part of the rotation scan yet — re-save the OIDC client secret after removing the previous key. Clear old tokenvault entries (`aigate:pii:` Redis keys) before removing the previous key. |
 | Migration | `-migrate-encrypt` encrypts existing plaintext rows in the five pre-existing columns in place and exits, printing `migrated`/`skipped`/`failed`; it is idempotent and requires a master key. |
-| Startup self-check | Startup logs a `security self-check` report (mode, encryption + key ids, SSRF value/source, admin bootstrap outcome, per-column `plaintext`/`current_key`/`legacy_v1`/`unknown_key` counts, `metrics_public`) ending with `security self-check complete`; plaintext rows warn but do not block startup. |
+| Startup self-check | Startup logs a `security self-check` report (mode, encryption + key ids, SSRF value/source, admin bootstrap outcome, per-column `plaintext`/`current_key`/`legacy_v1`/`unknown_key` counts, `metrics_public`) ending with `security self-check complete`; plaintext rows warn but do not block startup. `settings.oidc_client_secret` is not yet included in the per-column counts. |
 
 See [docs/deploy.md](deploy.md) for the full runbook, including the warning to back up the master key (every encrypted value becomes unreadable if the key is lost) and the upgrade/rotation steps. Do not run 0.3.0 and 0.4.0 replicas together (0.3.0 treats `enc:v2:` as plaintext).
 

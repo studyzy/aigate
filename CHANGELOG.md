@@ -20,8 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GET /api/auth/oidc/callback` (verifies ID token, then reuses the enabled `type=user` account
   matched by normalized email without changing role/group/rules, or auto-provisions a
   `role=user` account with no password, no access token and no stored `sub`; an email change is a
-  new account; disabled accounts and project principals are rejected). Any SSO failure redirects
-  to `/ui/login?sso_error=1` without exposing details; password login and access tokens remain
+  new account; disabled accounts and project principals are rejected). Discovery/state/verifier/
+  login-state failures on `/api/auth/oidc/start` and every callback failure redirect to
+  `/ui/login?sso_error=1` without exposing details (start returns 404 when disabled and 500 on a
+  settings-read failure); password login and access tokens remain
   unchanged, and administrators can set a password on an email-only account with
   `PUT /admin/users/{id}`. The WebUI login page shows the SSO button (only when `/api/auth/providers`
   reports it enabled) and the Settings page edits the OIDC configuration; the admin assistant tool

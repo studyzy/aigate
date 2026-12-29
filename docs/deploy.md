@@ -705,7 +705,8 @@ saved configuration.
 
 - Fields: `smtp_host`, `smtp_port`, `smtp_username`, `smtp_password` (write-only, encrypted at
   rest), `smtp_from`, `smtp_security` (`none` / `starttls` / `tls`; default `starttls`,
-  certificates always verified), and `public_base_url` (prefix for absolute links in emails).
+  certificates always verified), and `public_base_url` (site base URL from which email links and
+  the OIDC redirect URI `<public_base_url>/api/auth/oidc/callback` are derived).
 - Saving validates the merged effective configuration (current saved values + submitted fields);
   invalid values return `400` and nothing is stored. An empty `smtp_host` disables the email
   channel.

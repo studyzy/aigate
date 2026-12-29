@@ -2937,7 +2937,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `smtp_password_set` | bool | **只读输出**：是否已保存 SMTP 密码；密码、密文与掩码永不返回。 |
 | `smtp_from` | string | 发件人地址（`a@b` 或 `显示名 <a@b>`）；配置 `smtp_host` 时必填。 |
 | `smtp_security` | string | 连接加密方式：`none`、`starttls`（默认）或 `tls`；始终校验证书，不提供跳过证书校验的开关。 |
-| `public_base_url` | string | 站点访问地址前缀（邮件里拼绝对链接用，如 `https://aigate.example.com/ui`）；可为 `""`。 |
+| `public_base_url` | string | 站点基础地址：通知邮件据此拼接 UI 绝对链接，OIDC 回调地址也由它派生为 `<public_base_url>/api/auth/oidc/callback`（如 `https://aigate.example.com`）；可为 `""`，尾部 `/` 保存时去掉。 |
 | `cost_alert_enabled` | bool | 成本告警总开关；默认 `true`。为 `false` 时跳过燃烧率与成本突增评估（覆盖配置与 showback 不受影响，见 §3.19）。 |
 | `cost_burn_threshold_percent` | integer | 燃烧率阈值百分比，1..100，默认 `90`；触发规则见 §3.19。 |
 | `cost_spike_multiplier` | number | 成本突增倍率，1..1000，默认 `2`。 |
@@ -3015,7 +3015,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `smtp_password` | string | **只写**：出现且非空时更新密码（落库加密）；省略或空串保持原密码（不能用空值清除）。明文最长 256 字节（`400 smtp_password must be at most 256 bytes`）。 |
 | `smtp_from` | string | `smtp_host` 非空时必填，且必须能被 `net/mail.ParseAddress` 解析出非空地址。 |
 | `smtp_security` | string | 必须为 `none`、`starttls` 或 `tls`；`smtp_host` 为空时也校验。 |
-| `public_base_url` | string | `""` 允许；非空必须是带主机名的绝对 `http`/`https` URL，不含查询/片段，尾部 `/` 保存时去掉。 |
+| `public_base_url` | string | `""` 允许；非空必须是带主机名的绝对 `http`/`https` URL，不含查询/片段，尾部 `/` 保存时去掉。邮件链接与 OIDC 回调地址都由该值派生。 |
 | `cost_alert_enabled` | bool | 可选；省略保持原值。 |
 | `cost_burn_threshold_percent` | integer | 可选；须在 1..100，否则返回 `400 cost_burn_threshold_percent must be between 1 and 100`。 |
 | `cost_spike_multiplier` | number | 可选；须在 1..1000，否则返回 `400 cost_spike_multiplier must be between 1 and 1000`。 |
@@ -5669,10 +5669,10 @@ OIDC 单点登录为可选能力，默认关闭，需管理员在设置中启用
 
 ##### GET /api/auth/providers
 
-公开接口。未启用时返回 `200` 与 `{"oidc": {"enabled": false, "display_name": ""}}`；启用时
-`{"oidc": {"enabled": true, "display_name": "<配置的显示名>"}}`。只暴露启用标记与显示名，永不返回
-issuer、client ID、密钥或回调地址。读取设置失败返回 `500 internal server error`。WebUI 登录页调用
-该接口决定是否显示 SSO 按钮；请求失败时按未启用处理。
+公开接口。返回 `200` 与 `{"oidc": {"enabled": <bool>, "display_name": "<配置的显示名>"}}`；
+`display_name` 为已配置的显示名（未配置时为空串），未启用时被忽略。只暴露启用标记与显示名，永不
+返回 issuer、client ID、密钥或回调地址。读取设置失败返回 `500 internal server error`。WebUI 登录页
+调用该接口决定是否显示 SSO 按钮；请求失败时按未启用处理。
 
 ##### GET /api/auth/oidc/start
 
@@ -6184,7 +6184,7 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 | 已配置 | 新增/更新值用当前密钥加密；存量明文行在迁移前保持原样。 |
 | 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把既有五列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`）从 `enc:v1:` / 旧密钥 `enc:v2:` 改写为当前密钥 `enc:v2:`，输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。`settings.oidc_client_secret` 写入时即加密，但尚未纳入轮换扫描——移除旧密钥后需重新保存 OIDC 客户端密钥。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
 | 迁移 | `-migrate-encrypt` 就地加密上述既有五列的存量明文行后退出，输出 `migrated`/`skipped`/`failed`；幂等且需主密钥。 |
-| 启动自检 | 启动时输出 `security self-check` 报告（运行模式、加密与 key id、SSRF 生效值与来源、管理员引导结果、逐列 `plaintext`/`current_key`/`legacy_v1`/`unknown_key` 计数、`metrics_public`），以 `security self-check complete` 结束；明文行只告警、不阻断启动。 |
+| 启动自检 | 启动时输出 `security self-check` 报告（运行模式、加密与 key id、SSRF 生效值与来源、管理员引导结果、逐列 `plaintext`/`current_key`/`legacy_v1`/`unknown_key` 计数、`metrics_public`），以 `security self-check complete` 结束；明文行只告警、不阻断启动。`settings.oidc_client_secret` 尚未纳入逐列计数。 |
 
 完整操作手册（含「务必备份主密钥」的告诫——主密钥丢失将使所有密文不可读，以及升级/换钥
 步骤）见 [docs/deploy.zh-CN.md](deploy.zh-CN.md)。0.3.0 与 0.4.0 副本不得混跑（0.3.0 会把

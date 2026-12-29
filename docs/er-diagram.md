@@ -959,7 +959,7 @@ erDiagram
         varchar smtp_password "SMTP密码(密文，只写)"
         varchar smtp_from "发件人地址"
         varchar smtp_security "SMTP加密方式(none/starttls/tls)"
-        varchar public_base_url "站点访问地址(邮件链接前缀)"
+        varchar public_base_url "站点访问地址(邮件链接与OIDC回调前缀)"
         boolean cost_alert_enabled "成本告警开关"
         int cost_burn_threshold_percent "成本燃烧率阈值百分比"
         double cost_spike_multiplier "成本突增倍率"

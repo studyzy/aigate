@@ -525,6 +525,7 @@ aigatectl mcp import-openapi --data @manifest.json             # manifest file i
   `--data -`, never as an inline literal) and `oidc_display_name`; `oidc_client_secret_set` is
   read-only and ignored in requests. The OIDC redirect URI is not a field: it is derived from
   `public_base_url` as `<public_base_url>/api/auth/oidc/callback`. The `/api/auth/*` endpoints
-  (session login and OIDC start/callback) are browser-only and have no `aigatectl` commands.
+  (providers, session login and OIDC start/callback) are browser-only and have no `aigatectl`
+  commands.
 - 2xx response bodies are written to stdout verbatim (no parsing, reordering, or
   decoration); diagnostics for non-2xx go only to stderr.
