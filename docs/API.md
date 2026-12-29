@@ -12,7 +12,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 
 | Plane | Path prefix | Authentication | Credential |
 |-------|-------------|----------------|------------|
-| Data plane | `/v1/*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key` | Data-plane key (`sk-ag-…`) |
+| Data plane | `/v1/*`, `/v1beta/models*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key`; `/v1beta/models*` also accepts `x-goog-api-key` | Data-plane key (`sk-ag-…`) |
 | Admin plane | `/admin/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of a user with `role=admin` (all routes) or `role=group_admin` (department-scoped routes only) (`gk-…`) |
 | User plane | `/api/user/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of any enabled user (`gk-…`) |
 | Web login | `/api/auth/*` | none for login; session cookie plus `X-CSRF-Token` for logout | Username or email and password |
@@ -22,7 +22,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | Build info | `/version` | none | — |
 | Prometheus metrics | `/metrics` | `Authorization: Bearer <token>` by default; none when `-metrics-public=true` | Access token of a user with `role=admin` (`gk-…`) |
 
-The `Authorization` header value must start with `Bearer ` (case-insensitive scheme match on the admin plane; the data plane requires the exact `Bearer ` prefix). The token is trimmed of surrounding whitespace. Tokens are never accepted from query strings or other headers. On `/v1/messages`, the MCP plane, and the A2A plane, an `x-api-key` header takes precedence over `Authorization` when both are present.
+The `Authorization` header value must start with `Bearer ` (case-insensitive scheme match on the admin plane; the data plane requires the exact `Bearer ` prefix). The token is trimmed of surrounding whitespace. Apart from the headers listed above, tokens are never accepted from query strings or other headers (the Gemini ingress does **not** accept `?key=` query-parameter keys). On `/v1/messages`, the MCP plane, and the A2A plane, an `x-api-key` header takes precedence over `Authorization` when both are present; on `/v1beta/models*`, an `x-goog-api-key` header takes precedence over `Authorization`.
 
 On the user plane, a `user`, `group_admin`, or `project_admin` token is forced to act on its own data; an `admin` token may target another user with `?user_id=`. The read-only quota/usage views (`GET /api/user/quota`, `GET /api/user/usage/summary` and `dashboard`, `logs`, `by-model`) are an exception: a `group_admin` token may target `role=user` users or `type=project` projects whose group is inside its own group subtree with `?user_id=` (out-of-scope targets return `404`, malformed ids `400`). Key endpoints such as `/api/user/keys` are unchanged. A `project_admin` token may also select a project it is bound to with `?project_id=` (§4.9).
 
@@ -67,11 +67,11 @@ present as `string | null` (never a numeric status code). For errors raised by t
 }
 ```
 
-`/v1/messages` uses the Anthropic error envelope (see that endpoint).
+`/v1/messages` uses the Anthropic error envelope (see that endpoint). `/v1beta/models` and `/v1beta/models/{model}` (the Gemini downstream ingress) always use the official Gemini error envelope `{"error":{"code":<HTTP status>,"message":"...","status":"<STATUS>"}}` (see the Gemini endpoints below).
 
 Optionally, an error body may carry extra keys next to the mandatory ones inside `error`: guardrail
 rejections on `/v1/responses` add `guardrail_name`, `guardrail_kind`, `stage` and `categories`, and
-quota rejections add `unit` (`token` or `cost`) and, for cost rules, `currency` — see §3.10.
+quota rejections add `unit` (`token` or `cost`) and, for cost rules, `currency` — see §3.10. Gemini error objects always carry exactly `code`, `message` and `status` (no extra keys; guardrail details are exposed via response headers such as `X-AIGate-Guardrails`).
 
 ### Admin token bootstrap
 
@@ -97,7 +97,7 @@ On startup the gateway ensures that at least one `role=admin` user exists:
 
 ### Request body limits
 
-- The data plane (`/v1/*`) caps request bodies at **200 MiB** by default, configurable with `-max-request-body-mb` (`AIGATE_MAX_REQUEST_BODY_MB`, 1–1024); the admin and user planes stay at 1 MiB. Larger bodies are rejected outright — never truncated: the data plane returns `413`, the admin and user planes return `400`, all with `request body too large`.
+- The data plane (`/v1/*` and `/v1beta/models*`) caps request bodies at **200 MiB** by default, configurable with `-max-request-body-mb` (`AIGATE_MAX_REQUEST_BODY_MB`, 1–1024); the admin and user planes stay at 1 MiB. Larger bodies are rejected outright — never truncated: the data plane returns `413`, the admin and user planes return `400`, all with `request body too large`.
 - Write endpoints require a JSON object body. An empty body yields `400`: the data plane reports `invalid json body`; the admin and user planes append the parser cause, e.g. `invalid json body: EOF`.
 - The MCP plane (`/mcp*`) is capped separately by the MCP SDK at **8 MiB** (`MaxRequestBodyBytes`), outside the 1 MiB `httpx` limit; `tools/call` arguments can be large text.
 - The A2A plane (`POST /a2a/{name}`) caps JSON-RPC request bodies separately at **8 MiB**.
@@ -472,6 +472,352 @@ curl http://127.0.0.1:8080/v1/messages \
     "max_tokens": 256,
     "messages": [{"role": "user", "content": "hello"}]
   }'
+```
+
+### POST /v1beta/models/{model}:generateContent
+
+Gemini Developer API non-streaming ingress. Resolves candidate upstreams from the service model name in the URL: candidates with the `gemini-generate-content` protocol pass through natively; candidates with `openai-completions`, `anthropic-messages` or `openai-responses` are bridged through OpenAI chat and translated back into Gemini responses.
+
+Four endpoints make up the Gemini surface (registered in `internal/proxy/proxy.go`):
+
+| Method and path | Description |
+|------|------|
+| `POST /v1beta/models/{model}:generateContent` | Non-streaming generation; returns an `application/json` Gemini `GenerateContentResponse` object. |
+| `POST /v1beta/models/{model}:streamGenerateContent` | Streaming generation: `?alt=sse` returns `text/event-stream` SSE; omitting `alt=sse` returns an `application/json` JSON array stream (see its section). |
+| `GET /v1beta/models` | Lists Gemini models visible to the key (both canonical names and global aliases). |
+| `GET /v1beta/models/{model}` | Returns a single Gemini model (canonical name, alias, or optional `models/` prefix). |
+
+No `/v1`-prefixed Gemini aliases are mounted (that would collide with the OpenAI namespace of `GET /v1/models`); Gemini clients always request `/v1beta`.
+
+**URL and model-name rules**
+
+- The model name is an AIGate **downstream service model name** (`name`) or one of its **global aliases**, optionally prefixed with `models/` (e.g. `models/svc-gemini`). **Names containing `/` are supported**: service model `hai/deepseek-flash` maps to `/v1beta/models/hai/deepseek-flash:generateContent`.
+- The gateway splits everything after `/v1beta/models/` at the **last `:`**: the left side, trimmed and with an optional leading `models/` removed, is the model name; the right side is the action.
+- The body **does not need and does not read `model` or `stream`** (the model comes from the URL and streaming from the action; same-named keys in the JSON body never select the model or toggle streaming).
+- URL validation (checked before authentication):
+  - no `:` → `400 INVALID_ARGUMENT` (`model action is required, expected <model>:generateContent or <model>:streamGenerateContent`);
+  - empty model name → `400 INVALID_ARGUMENT` (`model name is required`);
+  - any action other than `generateContent` / `streamGenerateContent` → `404 NOT_FOUND` (`unsupported action: <action>`).
+
+**Authentication:** `x-goog-api-key: sk-ag-…` (preferred) or `Authorization: Bearer sk-ag-…`; when both are present `x-goog-api-key` wins. **`?key=` query-parameter authentication is not supported** (keeps secrets out of URL access/request logs; a request carrying only `?key=` gets `401 UNAUTHENTICATED`). The `aigate_session` cookie is not accepted either. A missing, invalid, disabled or expired key returns a Gemini `401` envelope (`missing API key` / `invalid API key`).
+
+**Request fields**
+
+The body is a Gemini `GenerateContentRequest` JSON object:
+
+| Field | Type | Required | Notes |
+|------|------|----------|-------|
+| `contents` | object[] | bridge: yes | Conversation turns with `role` (`user` or `model`) and `parts`. Passthrough forwards them unchanged for the upstream to validate. Bridge requires `contents` to be an array producing at least one non-system message, otherwise `400 INVALID_ARGUMENT`. |
+| `systemInstruction` | object | no | System instruction (`parts[].text`). Forwarded as-is on passthrough; bridge extracts non-empty `text` values (including parts without `type`) and joins them with a blank line separator into a leading `system` message. |
+| `tools` | object[] | no | Tool declarations (`functionDeclarations`, `parametersJsonSchema` / `parameters`, built-in tools such as `googleSearch` / `codeExecution`). See "Upstream paths and degradation" below. |
+| `toolConfig` | object | no | Tool configuration. Forwarded on passthrough; bridge maps `functionCallingConfig.mode` to OpenAI `tool_choice` (`NONE` to `"none"`, `AUTO` / default / unknown to `"auto"`, `ANY` with exactly one `allowedFunctionNames` to that specific function object, otherwise to `"required"`), written only when converted `tools` exist. |
+| `generationConfig` | object | no | Generation config; mapping table below. |
+| `sessionId` | string | no | Session identifier. Forwarded verbatim to Gemini upstreams on passthrough; guardrail session correlation prefers it (non-empty string) before falling back to standard session extraction. Not sent to non-Gemini upstreams on bridge. |
+| `safetySettings` / `cachedContent` / `labels` | — | no | Preserved on passthrough; ignored on bridge. |
+| any other field | — | no | Preserved on passthrough; ignored on bridge (unknown fields are never rejected). |
+
+`generationConfig` field mapping:
+
+| Gemini field | Passthrough (`gemini-generate-content` upstream) | Bridge (non-Gemini chat upstream) |
+|------|------|------|
+| `maxOutputTokens` (or `max_output_tokens`) | **Caps down only, never adds a default**: a key `max_tokens` limit > 0 always writes that ceiling (even when the client omitted it); when the client supplied a valid `maxOutputTokens > 0` it is additionally capped by the target output budget limit. **Never defaults to 4096** and never fills in a model's own output cap when the client omitted `maxOutputTokens` and the key has no limit. | A numeric value > 0 becomes `max_tokens` (also reads `max_output_tokens`); omitted when absent, after which the shared parameter enforcement (key and model limits) applies. |
+| `temperature` | forwarded as-is | maps to `temperature` |
+| `topP` (or `top_p`) | forwarded as-is | maps to `top_p` (`topK` is ignored) |
+| `stopSequences` | forwarded as-is | maps to `stop` when a non-empty array (empty `[]` is omitted) |
+| `presencePenalty` / `frequencyPenalty` / `seed` | forwarded as-is | maps to `presence_penalty` / `frequency_penalty` / `seed` (snake_case input keys also accepted) |
+| `candidateCount` | forwarded as-is (handled by upstream; see Gemini upstream single-candidate note in §9) | > 1 returns `400 INVALID_ARGUMENT` (`candidateCount > 1 is not supported`). |
+| `responseMimeType` / `responseJsonSchema` / `responseSchema` | forwarded as-is | When `responseMimeType` (or `response_mime_type`) is `application/json`: with schema (`responseJsonSchema` / `responseSchema` / `response_schema`) outputs `response_format` of type `json_schema` (schema name fixed to `response`, carrying that schema); without schema outputs `{"type":"json_object"}`. |
+| `thinkingConfig` | forwarded as-is | Only `thinkingConfig.thinkingLevel` in `minimal` / `low` / `medium` / `high` is written to `reasoning_effort`; `thinkingBudget` alone is ignored (no bucket guessing). |
+
+**Upstream paths and degradation**
+
+Candidate selection **follows the service model's configured routing strategy (`routing_strategy`) and priorities**, identical to `/v1/messages`. When a service model mixes Gemini upstream candidates with OpenAI/Anthropic/Responses candidates, the gateway does **not** filter or re-rank to prefer Gemini candidates: the routing strategy picks the target candidate first, and the **selected candidate's own protocol** chooses the forwarding path (drawn from the `KindChat` chat-family candidate pool):
+
+| Selected upstream protocol | Path | Behavior |
+|------|------|------|
+| `gemini-generate-content` | **Native passthrough** | Inbound Gemini body forwarded to `<url>/models/<upstream model_id>:generateContent` (streaming: `:streamGenerateContent?alt=sse`; trailing slash on upstream base trimmed, leading `models/` on upstream `model_id` stripped), modifying **only `generationConfig.maxOutputTokens`** when caps apply. Everything else is preserved verbatim (`thoughtSignature`, `sessionId`, `parametersJsonSchema`, `functionDeclarations`, built-in tools such as `googleSearch`, unknown fields). Upstream 2xx bodies (JSON or SSE) are returned unchanged (non-streaming does not rewrite `modelVersion`; streaming reads SSE all the way to upstream EOF so trailing metadata frames are not cut off at an early `finishReason`). |
+| `openai-completions` / `anthropic-messages` / `openai-responses` | **Cross-protocol bridge** | Gemini request translated to an OpenAI chat request, sent through the existing Provider, and the OpenAI response/SSE translated back to Gemini (Responses and Anthropic upstreams are bridged inside the existing Provider between chat and their own protocol). |
+
+Passthrough request headers and egress rules:
+
+- Upstream authentication uses **only the resolved upstream credential**: when non-empty it sets `x-goog-api-key: <upstream credential>` and deletes `Authorization`. **Inbound client headers (`x-goog-api-key`, `Authorization`, `Cookie`) are never forwarded upstream** — the client's `sk-ag-` authenticates to AIGate only.
+- Outbound requests set `Content-Type: application/json` (plus `Accept: text/event-stream` for streaming) and then apply the upstream model's `custom_http_headers` (**non-overriding**: an already-present header is skipped with a warning, so custom headers cannot clobber the credential header or Content-Type).
+- Egress goes through SSRF protection (URL checks, dial-time re-resolution, redirect checks). Upstream timeouts: 5 minutes non-streaming, 30 minutes streaming. Bridge timeouts follow the respective Provider's upstream timeout settings.
+
+Bridge degradation items and field mapping (know what is lossy):
+
+1. **Built-in Google tools are ignored.** Tool entries without `functionDeclarations` (such as `googleSearch` / `google_search`, `codeExecution` / `code_execution`) are skipped with a debug log, **not** a 400 error (they require Google's execution environment). When no function declarations remain, the `tools` key is omitted from the OpenAI request. Antigravity SDK / agy custom function tools use `functionDeclarations` and are unaffected. Built-in tools pass through unchanged on the passthrough path.
+2. **No `thoughtSignature` is generated or forwarded.** Bridged responses never emit `thoughtSignature` on `functionCall` parts, and inbound historical `thoughtSignature` values are not passed to non-Gemini upstreams. Multi-turn tool pairing relies on `functionCall.id` paired with OpenAI `tool_call_id`:
+   - `functionCall` becomes an item in assistant `tool_calls` (`id` from `call.id` or deterministic fallback `call_gemini_<n>`; `args` serialized as a JSON string, missing or null becoming an empty JSON object string, and non-object values wrapped under a `value` key before serialization).
+   - `functionResponse` becomes a `role: "tool"` message: `content` prefers a string `output` key inside the `response` object (matching Antigravity's `{"output": ...}` shape), otherwise a string `response` itself, otherwise JSON-marshaled `response` (empty value falling back to an empty object string). `tool_call_id` uses `functionResponse.id` first, else the next unconsumed prior `tool_calls[].id` with the same function name, else falls back to `name` (tolerant, never rejected, logged at debug). Multiple `functionResponse` parts in one content become adjacent `tool` messages, and a stable reorder pass keeps all `tool` messages immediately after their owning `tool_calls` assistant message without moving them across turns or fabricating results.
+3. **Non-image file parts are ignored.** `inlineData` (or `inline_data`) converts to an `image_url` data URI only when `mimeType` starts with `image/` and `data` is non-empty. `fileData` (or `file_data`) converts to an `image_url` URL only when `fileUri` is `http(s)://` and `mimeType` (if present) starts with `image/` — **the gateway never downloads URLs** (SSRF red line). PDF, audio, video and other non-image parts are skipped with a `slog.Warn`. If every part of a plain-content entry is ignored, bridge skips that message rather than emitting an empty plain message (logged at debug).
+4. **Tool parameter schemas and text/thought mapping:**
+   - `functionDeclarations[]` maps to `{"type":"function","function":{"name","description","parameters"}}`. `parameters` **prefers `parametersJsonSchema`** (also `parameters_json_schema`), then `parameters`, then an object schema with empty `properties`. All schema keys are preserved verbatim on bridge (including `toolSummary`, `toolAction`, `additionalProperties`, `required`) because non-Gemini upstreams accept JSON Schema; stripping `additionalProperties` / `$schema` only happens in the Gemini upstream adapter when a request is actually sent to a Gemini upstream (see §9 Gemini upstream notes).
+   - Plain text parts (any non-empty `text` **whether or not `"type":"text"` is present**) accumulate into text: `thought == true` text becomes `reasoning_content` when the content has function calls or its normalized role is `assistant` (treated as plain text when role normalizes to `user` with no functionCall in that content; standalone thought-only model contents are buffered into the following assistant's `reasoning_content`). A content holding `functionCall` merges into one `assistant` message (with joined text or empty `content`, `tool_calls` and non-empty `reasoning_content` when present); `role: "model"` normalizes to `assistant`; plain messages use a part array for `content` when images are present and a string otherwise. If no non-system message remains after conversion, bridge returns `400 INVALID_ARGUMENT` (e.g. `contents must not be empty`).
+   - Inbound `thoughtSignature` fields are ignored. On response translation, OpenAI `reasoning_content` becomes a text part with `"thought": true` **without** `thoughtSignature`.
+
+Cross-cutting capabilities (aligned with `/v1/messages`):
+
+- Full quota admission chain (Org → per-model daily quota → Group ancestor chain → User/Project → Key), key and tiered rate limits plus concurrency caps, and candidate fallback (L1 retry and L3 switch; **never switches candidates after any byte has been written to the client**; fallback responses carry the `X-AIGate-Fallback-Model` header).
+- `pre_call` / `post_call` guardrails (`Route = "gemini.generate"`) supporting `block`, `mask` (request rebuilt with masked text before forwarding) and reversible `tokenize` (stream detokenization runs before the outer JSON-array adapter). Executed guardrails set `X-AIGate-Guardrails` / `X-AIGate-Guardrail-Outcome` response headers; guardrail block/error bodies use the plain Gemini error envelope (pre_call blocks are `400 INVALID_ARGUMENT` with an English `message`).
+
+**Response — non-streaming (`200`)**
+
+- Passthrough: upstream `200` JSON body returned byte-for-byte (`Content-Type: application/json`, `modelVersion` untouched).
+- Bridge: translated into a Gemini `GenerateContentResponse`:
+  - `candidates[0].index` is 0 and `candidates[0].content.role` is `"model"`; `parts` are ordered thought → text → functionCall: non-empty `reasoning_content` emits a text part with `thought: true`; non-empty `content` (string or concatenated text parts) emits a plain text part; each `tool_calls[]` item emits a `functionCall` part with `name` and a complete JSON-object `args` (falling back to empty object `{}` on parse failure or empty input, never a string), plus `id` when the upstream `tool_call.id` is non-empty (never `thoughtSignature`). Empty `parts` falls back to a single empty text part.
+  - `finishReason`: OpenAI `stop` / `tool_calls` / empty or other all map to `STOP` (Gemini finishes tool calls with `STOP`); `length` maps to `MAX_TOKENS`; `content_filter` maps to `SAFETY`.
+  - `usageMetadata` (emitted when upstream `usage` exists): `promptTokenCount` from `prompt_tokens` and `totalTokenCount` from `total_tokens`; when `completion_tokens_details.reasoning_tokens` is > 0 it writes `thoughtsTokenCount` and sets `candidatesTokenCount` to `completion_tokens` minus reasoning tokens (if the difference would be negative it falls back to `completion_tokens` and treats reasoning as 0), otherwise `candidatesTokenCount` equals `completion_tokens`; `cachedContentTokenCount` is emitted when `prompt_tokens_details.cached_tokens` is > 0. Note `candidatesTokenCount` here excludes thought tokens.
+  - Top-level `responseId` is set from a non-empty OpenAI `id`. An unparseable upstream response or empty `choices` returns `502` with a Gemini error envelope.
+
+**Errors**
+
+Every Gemini ingress error uses the official Gemini error envelope (`Content-Type: application/json`); OpenAI `error.type` or Anthropic `type: "error"` bodies are never leaked:
+
+```json
+{"error":{"code":401,"message":"invalid API key","status":"UNAUTHENTICATED"}}
+```
+
+`error.status` is derived from the HTTP status code (auth, model resolution/permissions, quota, rate limit, guardrail and upstream failures all go through this writer):
+
+| HTTP status | `error.status` |
+|------|------|
+| 400 | `INVALID_ARGUMENT` |
+| 401 | `UNAUTHENTICATED` |
+| 403 | `PERMISSION_DENIED` |
+| 404 | `NOT_FOUND` |
+| 413 | `INVALID_ARGUMENT` |
+| 429 | `RESOURCE_EXHAUSTED` |
+| 500 | `INTERNAL` |
+| 502 / 503 | `UNAVAILABLE` |
+| 504 | `DEADLINE_EXCEEDED` |
+| other 4xx | `INVALID_ARGUMENT` |
+| other 5xx | `INTERNAL` |
+
+Common causes:
+
+| HTTP status | Typical causes |
+|--------|----------------|
+| 401 | Missing `x-goog-api-key` / `Authorization: Bearer` (including supplying only `?key=`), invalid, disabled or expired key. |
+| 400 | Missing action in URL or empty model name, unreadable body / invalid JSON, bridge `candidateCount` > 1, bridge empty `contents` or no non-system messages after conversion, model resolution failure (unknown model, model not allowed for this key, no available upstream model for this model), pre_call guardrail block or mask rewrite failure. |
+| 403 | Quota exceeded when `-quota-exceeded-status` is configured to `403` (with `Retry-After`, and `error.status` = `PERMISSION_DENIED`). |
+| 404 | Unsupported action (`embedContent`, `countTokens`, `batchGenerateContent`, etc.); `GET /v1beta/models/{model}` model not found or invisible to the key. |
+| 413 | Request body exceeds the data-plane limit (default 200 MiB, `-max-request-body-mb`); rejected outright, never truncated, message `request body too large`. |
+| 429 (or 403) | **Quota exceeded**: returns `-quota-exceeded-status` (default `429` → `RESOURCE_EXHAUSTED`; `403` → `PERMISSION_DENIED`) with `Retry-After` (seconds) and emits a `quota.exceeded` webhook event. **Rate / concurrency limit exceeded**: **always** `429` (independent of `-quota-exceeded-status`), `RESOURCE_EXHAUSTED` with `Retry-After` (seconds, ≥ 1). |
+| 500 | Internal error, synchronous usage accounting persistence failure (non-streaming), or quota infrastructure unavailable (when fail-open is not enabled). |
+| 502 / 503 / 504 | Upstream unreachable (502/503 map to `UNAVAILABLE`), all candidates unavailable, bridged upstream response cannot be parsed or translated (`UNAVAILABLE`), timeout (`DEADLINE_EXCEEDED`). Upstream 4xx/5xx statuses that are not failed over on passthrough are written with the upstream status and the normalization rule below. |
+
+**Upstream non-2xx normalization:** on passthrough, an upstream non-2xx body is passed through **verbatim** (keeping upstream status and body) **only if** it is a JSON object containing an `error` object with numeric `error.code`, string `error.status` and **no** `error.type` key. Everything else (OpenAI `error.type` errors, Anthropic `type: "error"` envelopes, plain-text or HTML error pages, etc.) is re-wrapped into a Gemini envelope: `message` is taken from upstream `error.message` (string), else top-level `message` (string), else `upstream request failed with status <code>` (truncated to at most 1024 characters), and `status` follows the table above. Bridge errors (whatever error shape the Provider received) are likewise always written as Gemini error envelopes.
+
+#### 429 rate limiting and quota
+
+Uses the exact same 60 s fixed-window limiter as `/v1/chat/completions` (see its "429 rate limiting" section): Org, effective User/Project and Key RPM/TPM buckets (group caps inherited along the active group tree), key × downstream service model and selected upstream provider model buckets (`0` = unlimited), plus `max_parallel_requests` concurrency caps. Rate and concurrency rejections are **always** `429` with `Retry-After` (seconds, ≥ 1) and the body `{"error":{"code":429,"message":"...","status":"RESOURCE_EXHAUSTED"}}`. The `message` strings are `Org rate limit exceeded (rpm|tpm)`, `User rate limit exceeded (rpm|tpm)`, `Key rate limit exceeded (rpm|tpm)`, `Key model rate limit exceeded (rpm|tpm)`, `Upstream model rate limit exceeded` and `Max parallel requests exceeded`. No `X-RateLimit-*` headers are returned and no new webhook events are added.
+
+When an upstream's bucket is full it is skipped for the next candidate; all full with no attempt made → `429` (breaker-only skips stay `502`). `GET /v1beta/models` and `GET /v1beta/models/{model}` are **not** rate limited (same as `GET /v1/models`) and do not reserve quota. Quota rejections emit the standard `quota.exceeded` webhook.
+
+**Observability and non-goals (scope boundaries)**
+
+- **Request logging (requestlog) is supported.** With `-request-log` set to `sqlite`, `es` or `cls`, `POST /v1beta/models/<model>:generateContent` and `:streamGenerateContent` (with or without `alt=sse`) are captured (SSE responses captured as stream text; credential hash falls back to hashing `x-goog-api-key` when both `x-api-key` and `Authorization` are absent — hashes only, never plaintext; logged `model` and `stream` are derived from the URL rather than the body, with `stream` depending only on the `streamGenerateContent` action, not `alt`). In this mode responses automatically carry the `X-AIGate-Request-Id` header (32-char hex), matching the request-log row `id` and the usage log (`llm_usage_logs`) `request_id`. **When request logging is disabled**, the requestlog middleware is not mounted and the gateway does not inject that response header. Synchronous/deferred usage accounting persists either way.
+- **Log callbacks (callback: Langfuse / OTLP) are not supported for this ingress yet.** Gemini paths are outside `internal/callback`'s capture path whitelist and response reconstructors, so when callbacks are enabled these requests are **skipped cleanly** — no error and no empty report.
+- **No `agentcontext` prompt injection and no Memory injection.** Gemini ingress does not run the Agent context policy prompt rewrite/filter (`ApplyPrompt` / `ApplyFilter` only handle Chat, Anthropic and Responses payloads) and does not perform `-memory=core` Memory read-side injection or write-back (keeping passthrough bodies free of lossy intermediate rewriting). User-Agent normalized agent identification and turn grouping still apply.
+- **Other non-goals.** Gemini `embedContent`, `batchGenerateContent`, `countTokens`, Files API, Cached Content management and Tuned Models are not supported (requests with those actions on the generation route get `404 NOT_FOUND`). Code Assist internal protocol `/v1internal:streamGenerateContent` and Google OAuth login state are not supported (AIGate data plane uses `sk-ag-` API keys only). `?key=` query auth is not supported. The single-protocol exclusivity rule on upstream models is unchanged (`gemini-generate-content` cannot be combined with `openai-*` or `anthropic-*` inside one upstream model's `protocol_types`).
+
+#### Client configuration examples
+
+**Root URL rule (the most common misconfiguration):** both the Antigravity Python SDK and agy CLI's Gemini mode treat the configured URL as the **server root** and append `/v1beta/models/{model}:streamGenerateContent?alt=sse` (or `:generateContent`) themselves.
+
+- **Correct:** pass the **gateway root URL** `http://127.0.0.1:8080` (no `/v1beta`, no `/v1`) and set the model name to the AIGate downstream service model name (e.g. `svc-gemini`, including names containing `/`).
+- **Wrong:** passing `http://127.0.0.1:8080/v1beta` — the client builds `/v1beta/v1beta/models/...` and gets a 404. Model names with a `models/` prefix are also stripped and accepted by AIGate, but prefer the plain service model name without prefix.
+
+**1. Antigravity Python SDK (`google-antigravity`)**
+
+The client sends `api_key` in the `x-goog-api-key` header (when omitted, `base_url` is read from env `GOOGLE_GEMINI_BASE_URL` and `api_key` from `GEMINI_API_KEY`):
+
+```python
+import asyncio
+from google.antigravity import Agent, GeminiAPIEndpoint, LocalAgentConfig, ModelTarget
+
+endpoint = GeminiAPIEndpoint(
+    base_url="http://127.0.0.1:8080",  # gateway root URL, no /v1beta
+    api_key="sk-ag-...",               # AIGate data-plane key (starts with sk-ag-)
+)
+target = ModelTarget(name="svc-gemini", endpoint=endpoint)  # downstream service model name (or alias)
+
+async def main():
+    config = LocalAgentConfig(model=target)
+    async with Agent(config) as agent:
+        resp = await agent.chat("hello")
+        print(await resp.text())
+
+asyncio.run(main())
+```
+
+Equivalent environment-variable setup:
+
+```bash
+export GOOGLE_GEMINI_BASE_URL="http://127.0.0.1:8080"   # root URL, no /v1beta
+export GEMINI_API_KEY="sk-ag-..."
+```
+
+With those set, `GeminiAPIEndpoint()` can omit `base_url` and `api_key` (the SDK fills them from the environment): `ModelTarget(name="svc-gemini", endpoint=GeminiAPIEndpoint())`. For multiple models, pass several targets pointing at the gateway via `LocalAgentConfig(models=[ModelTarget(name="svc-a", endpoint=...), ...])`.
+
+**2. Google Gen AI Python SDK (`google-genai`)**
+
+The official `google-genai` SDK defaults `api_version` to `v1beta`, so `http_options.base_url` likewise takes the **gateway root URL** (the SDK builds a `<base_url>/<api_version>/models/...` path — if `base_url` already includes `/v1beta` the version segment is duplicated):
+
+```python
+from google import genai
+
+client = genai.Client(
+    api_key="sk-ag-...",
+    http_options={"base_url": "http://127.0.0.1:8080", "api_version": "v1beta"},
+)
+resp = client.models.generate_content(model="svc-gemini", contents="hello")
+print(resp.text)
+```
+
+**3. agy CLI (Gemini wireProtocol mode vs OpenAI mode)**
+
+agy offers two gateway modes. **AIGate supports both, but their URL joining differs — do not mix them:**
+
+| Setting | Gemini mode (default) | OpenAI mode (explicit opt-in) |
+|------|------|------|
+| `AGY_LLM_GATEWAY_WIRE_PROTOCOL` | **Unset or left empty** (default is Gemini wireProtocol) | Explicitly set to `openai` |
+| `AGY_LLM_GATEWAY_URL` | **Root URL** `http://127.0.0.1:8080` (**no `/v1` or `/v1beta`**; agy appends `/v1beta/models/...`) | **URL with `/v1`**: `http://127.0.0.1:8080/v1` (uses OpenAI path joining) |
+| `AGY_LLM_GATEWAY_API_KEY` | `sk-ag-...` (sent as the Gemini API key) | `sk-ag-...` (sent as the OpenAI Bearer token) |
+| `AGY_LLM_GATEWAY_MODELS` (optional) | e.g. `svc-gemini,svc-bridge` | same |
+| AIGate endpoint hit | `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`, etc. | `POST /v1/chat/completions`, etc. |
+
+Example for agy Gemini mode (clear any leftover OpenAI-mode variable first):
+
+```bash
+unset AGY_LLM_GATEWAY_WIRE_PROTOCOL
+export AGY_LLM_GATEWAY_URL="http://127.0.0.1:8080"        # root URL: no /v1, no /v1beta
+export AGY_LLM_GATEWAY_API_KEY="sk-ag-..."
+export AGY_LLM_GATEWAY_MODELS="svc-gemini,svc-bridge"
+
+agy --model svc-gemini -p "hi"
+```
+
+If you switch to OpenAI mode (`AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai`), that is the only time `AGY_LLM_GATEWAY_URL` takes a URL with `/v1` (`http://127.0.0.1:8080/v1`). Changing only one of the two (e.g. adding `/v1` in Gemini mode, or omitting `/v1` in OpenAI mode) makes the client build a 404 path.
+
+**4. curl examples**
+
+Non-streaming (`x-goog-api-key` shown; `Authorization: Bearer` also works):
+
+```bash
+curl http://127.0.0.1:8080/v1beta/models/svc-gemini:generateContent \
+  -H "x-goog-api-key: <SK_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+    "generationConfig": {"maxOutputTokens": 256}
+  }'
+```
+
+Streaming SSE (`?alt=sse`) with a service model name containing `/`:
+
+```bash
+curl -N "http://127.0.0.1:8080/v1beta/models/hai/deepseek-flash:streamGenerateContent?alt=sse" \
+  -H "x-goog-api-key: <SK_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}'
+```
+
+---
+
+### POST /v1beta/models/{model}:streamGenerateContent
+
+Gemini Developer API streaming ingress. URL parsing, model-name rules, authentication, error envelope and cross-cutting features are identical to the `generateContent` section above with the action replaced by `streamGenerateContent`. **The wire format of the stream is selected by the `alt` query parameter:**
+
+| Request URL | Response `Content-Type` | Body format |
+|------|------|------|
+| `...:streamGenerateContent?alt=sse` | `text/event-stream` (plus SSE headers such as `Cache-Control: no-cache`) | Standard Gemini SSE: a `data: <GenerateContentResponse JSON>` line per event separated by blank lines, **no `data: [DONE]`**. |
+| `...:streamGenerateContent` (no `alt=sse`, or any other `alt` value) | `application/json` | **JSON array stream**: a valid JSON array whose opening `[` is followed by a newline, then one JSON object per element separated by a comma and newline, and finally a newline plus closing `]` — elements are `GenerateContentResponse` objects, **not NDJSON**. |
+
+Implementation notes and boundary behavior:
+
+- Without `alt=sse`, the inner pipeline still runs on SSE end to end (so streaming guardrail text accumulation and reversible token detokenization work correctly); an outer adapter turns each complete `data: {...}` frame into a JSON array element and writes the closing bracket only when processing finished normally with a 2xx status. On mid-stream failure or client disconnect it **never forges a closing bracket** and never appends an error JSON object into an already-started array (HTTP error status and Gemini error body are only written before response bytes have been committed).
+- **Passthrough path:** the upstream is always queried with `?alt=sse` and its SSE is read raw until upstream EOF, feeding usage accounting from the latest non-empty `usageMetadata`. When the client asked for `alt=sse` the frames reach it unchanged; otherwise the outer adapter converts the same SSE into a JSON array stream. Native parts such as `thoughtSignature` and `thought` are preserved verbatim.
+- **Bridge path:** translates the Provider's OpenAI chat SSE into Gemini events:
+  - `reasoning_content` deltas: immediately emit a Gemini frame whose parts contain only a text part with `"thought": true` (no `finishReason`, no `thoughtSignature`).
+  - text `content` deltas: immediately emit a Gemini frame containing only a plain `text` part.
+  - `tool_calls[]` deltas: **buffered by `index`, nothing emitted yet**. On a non-empty `finish_reason` or on `data: [DONE]`, emit **a single terminal frame** whose `parts` hold all buffered `functionCall` items in order of first appearance (each with `name` and a complete JSON-object `args` parsed as a whole, falling back to `{}` with a warning on invalid/empty JSON, plus `id` when the upstream tool-call `id` is non-empty) along with the mapped `finishReason` and accumulated `usageMetadata` (same conversion as non-streaming bridge). **Clients never receive partial, unclosed JSON argument strings.** Text/tool deltas arriving after the terminal frame are ignored (`finishReason` mapping as in non-streaming: `tool_calls` maps to `STOP`).
+  - If the upstream stream reaches EOF without a `finish_reason`, shutdown emits a final frame containing any remaining buffered `functionCall` items, `finishReason: "STOP"` and the known `usageMetadata` so clients always receive a complete terminal signal. Bridge SSE never emits `[DONE]` either.
+- Usage is recorded when the stream ends, using real upstream token counts (passthrough reads upstream `usageMetadata`; bridge uses the OpenAI `usage` parsed by the Provider — never estimates from re-translated text). Fallback only happens before the first response byte is written (subject to L1 retry / L3 candidate failover and circuit breaking); once streaming has started to the client, an upstream drop never switches to another candidate and replays the stream.
+
+See "Client configuration examples — curl examples" above for ready-to-run commands (for streaming change the URL action to `:streamGenerateContent` and optionally append `?alt=sse`).
+
+---
+
+### GET /v1beta/models
+
+Lists downstream chat models visible to the data-plane key in Gemini `Model` list format, for model discovery by Gemini SDK / Antigravity / agy (Antigravity and agy can also chat directly without calling it).
+
+**Authentication:** `x-goog-api-key: sk-ag-…` (preferred) or `Authorization: Bearer sk-ag-…`; `?key=` is not supported. Cookies are not accepted. Failures return Gemini `401 UNAUTHENTICATED`.
+
+**Visibility and expansion rules**
+
+- Visibility matches `GET /v1/models` exactly: enabled downstream service models bound to the key; keys with a wildcard binding (`service_model_id: 0`) see all enabled downstream service models (including ones created later). No `auto` pseudo-model is injected.
+- From that visible set only models whose candidate protocols belong to the **chat protocol family** are kept (pure embedding / images / rerank / decisions models excluded; models with Gemini or other chat upstreams included).
+- **Both canonical names and global aliases are listed:** each model emits its canonical-name entry first, then a separate entry for every global alias (`name` and `displayName` using the alias verbatim), matching how `GET /v1/models` expands aliases. An alias can be used directly as the model name in generation URLs.
+- Returned in full in one response — **no `nextPageToken`** (`pageSize` and similar query parameters do not paginate it). `inputTokenLimit` and `outputTokenLimit` are not emitted currently. This endpoint is not rate limited.
+
+**Response — 200 OK**
+
+```json
+{
+  "models": [
+    {
+      "name": "models/svc-gemini",
+      "displayName": "svc-gemini",
+      "supportedGenerationMethods": ["generateContent", "streamGenerateContent"]
+    },
+    {
+      "name": "models/gemini-flash-alias",
+      "displayName": "gemini-flash-alias",
+      "supportedGenerationMethods": ["generateContent", "streamGenerateContent"]
+    }
+  ]
+}
+```
+
+| Field | Type | Notes |
+|------|------|-------|
+| `models` | array | List of visible model entries; `[]` when nothing is visible. |
+| `models[].name` | string | Always `"models/<canonical name or alias>"` (with the `models/` prefix). Generation URLs accept the name with or without that prefix (AIGate strips it). |
+| `models[].displayName` | string | Canonical name or alias verbatim (without `models/`). |
+| `models[].supportedGenerationMethods` | string[] | Always `["generateContent", "streamGenerateContent"]`. |
+
+**Errors:** `401` (`UNAUTHENTICATED`, missing or invalid key) and `500` (`INTERNAL`, internal lookup failure), both in the Gemini error envelope.
+
+```bash
+curl http://127.0.0.1:8080/v1beta/models \
+  -H "x-goog-api-key: <SK_TOKEN>"
+```
+
+---
+
+### GET /v1beta/models/{model}
+
+Fetches a single Gemini `Model` resource with the exact same object shape as items in the list endpoint.
+
+**Authentication:** `x-goog-api-key: sk-ag-…` (preferred) or `Authorization: Bearer sk-ag-…`; `?key=` is not supported. Not rate limited.
+
+**Path and lookup rules**
+
+- The wildcard captures everything after `/v1beta/models/` as the model name (names containing `/` work), trims whitespace, and **strips an optional leading `models/`**. Thus `/v1beta/models/svc-gemini` and `/v1beta/models/models/svc-gemini` are equivalent.
+- Lookup runs **only within the key's visible chat model set** (same filtering as `GET /v1beta/models` — never bypassing key bindings with a direct DB lookup): canonical names are matched first, then global aliases (using the same normalization as model-name resolution).
+- A canonical-name hit returns the canonical entry; an alias hit returns the alias entry (`name` = `"models/<alias>"`, `displayName` = `"<alias>"`).
+- Not found or invisible to this key → `404` Gemini error envelope:
+
+```json
+{"error":{"code":404,"message":"model not found","status":"NOT_FOUND"}}
+```
+
+```bash
+curl http://127.0.0.1:8080/v1beta/models/svc-gemini \
+  -H "x-goog-api-key: <SK_TOKEN>"
 ```
 
 ### GET /v1/models
@@ -6605,6 +6951,15 @@ not a candidate for any request; set it explicitly when creating a model.
   ingress does not carry reasoning items.
 - **Not supported**: audio, video and PDF input; Google-side tools (`googleSearch`,
   `codeExecution`); Vertex AI endpoints; explicit `cachedContents` management.
+
+**Upstream adapter behavior fixes (since v0.4.1, affecting traffic from `/v1/chat/completions`, `/v1/messages` and `/v1/responses` routed to a Gemini upstream)**:
+
+- **No default `maxOutputTokens: 4096` when `max_tokens` is omitted**: `generationConfig.maxOutputTokens` is written only when the client supplied `max_completion_tokens > 0` or `max_tokens > 0`; when neither is given the field is omitted (and an empty `generationConfig` is not emitted either), so long answers are no longer silently truncated at 4096 tokens. Fixed the coupled drop of `thinkingBudget` / `thinkingLevel` when `max_tokens` was absent: Gemini 3+ still sends `thinkingLevel`; 2.5 models clamp `thinkingBudget` to its allowed range and apply the extra "at most half of `maxOutputTokens`" guard only when `maxOutputTokens > 0`.
+- **Tool and response schema sanitization**: `tools[].functionDeclarations[].parameters` and `responseSchema` recursively strip the `additionalProperties` and `$schema` keys that Gemini rejects (keeping `properties`, `required`, `items`, `enum`, `anyOf`, etc.), avoiding upstream 400 schema rejections. Note this is a separate stage from the `/v1beta` ingress bridge to non-Gemini upstreams, which preserves schema keys verbatim.
+- **Multi-turn tool `thoughtSignature` binding fix**: supports real upstream shapes where the signature sits on a preceding `thought: true` part or a standalone `text: ""` signature part. Non-streaming and streaming share one extraction routine and FIFO signature queue: signatures on non-functionCall parts enter the queue (any non-empty thought text on that part still contributes to reasoning, while `text: ""` signature-only parts are no longer filtered out and never emitted as plain text); a following `functionCall` uses its own signature if present (discarding one stale queued signature to stay aligned when the queue is non-empty) or pops the queue head. The queue persists across stream frames (never cleared at frame end). Signatures are sent back on `functionCall.thoughtSignature` in **standard base64** (replacing RawURL encoding); when unsigned, the Gemini skip sentinel is sent (with a non-empty baseID as `functionCall.id`, or omitted), and **unsigned `thought: true` text parts are no longer synthesized from `reasoning_content`**. `tool_calls[].id` returned downstream is always non-empty.
+- **Stream `finishReason` is no longer overwritten by tool calls**: after a tool call has been seen in a stream, only a finish reason that maps to `stop` (`STOP`) is rewritten to `tool_calls`; `MAX_TOKENS` (`length`) and `SAFETY` (`content_filter`) keep their real finish reasons instead of being misreported as `tool_calls` (consistent with non-streaming).
+- **Text parts without a `type` field**: a user content part is extracted as text when `type` is `"text"`, or when `type` is omitted or empty and `text` is a string (real text is no longer dropped in favor of a single-space fallback).
+- **Non-streaming cached-token usage detail**: when cached content tokens reported by the upstream (`usageMetadata.cachedContentTokenCount`) are > 0, the OpenAI `usage` returned to clients now includes `prompt_tokens_details` carrying `cached_tokens` (the internal accounting `Usage` struct is unchanged).
 
 #### Responses stateful options and retention
 

@@ -113,6 +113,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attribution added to `NOTICE`) and its transitive dependencies for the assistant's in-process
   runner/model/tool framework.
 
+## [0.4.1] - 2026-12-29
+
+### Added
+
+- **Gemini native downstream ingress.** Adds `POST /v1beta/models/{model}:generateContent`,
+  `POST /v1beta/models/{model}:streamGenerateContent` (`?alt=sse` returns SSE; omitting `alt=sse`
+  returns a JSON array stream), `GET /v1beta/models` and `GET /v1beta/models/{model}` for model
+  discovery (canonical names and aliases). Authentication accepts `x-goog-api-key` (preferred)
+  or `Authorization: Bearer` with `sk-ag-` keys (`?key=` is not accepted); all errors use the
+  Gemini envelope `{"error":{"code","message","status"}}` (`429` maps to `RESOURCE_EXHAUSTED`
+  with `Retry-After`). Candidates routed to `gemini-generate-content` upstreams pass through
+  natively (preserving `thoughtSignature`, `sessionId`, `parametersJsonSchema` and built-in tool
+  declarations); OpenAI / Anthropic / Responses upstreams bridge through OpenAI chat (built-in
+  Google tools and non-image file parts skipped, no `thoughtSignature` generated, streamed tool
+  arguments assembled before emitting a `functionCall`). Candidate selection across mixed-protocol
+  service models follows the service model's routing strategy (as on `/v1/messages`). Quota, key
+  rate limits, pre/post guardrails (`mask` and reversible `tokenize`), fallback/circuit breaking
+  and usage accounting are supported; request logging (`requestlog`) captures Gemini calls and
+  correlates `X-AIGate-Request-Id` with usage `request_id`. Log callbacks (Langfuse / OTLP) and
+  `agentcontext` / Memory prompt injection are not wired on this ingress. Docs (`API*.md`,
+  `openapi.yaml`) updated; no schema change, no new flag and no `aigatectl` command.
+
+### Fixed
+
+- **Gemini upstream (`gemini-generate-content`) adapter fixes** (affect `/v1/chat/completions`,
+  `/v1/messages` and `/v1/responses` when routed to a Gemini upstream):
+  - **No default `maxOutputTokens: 4096`.** When the client omits `max_tokens` /
+    `max_completion_tokens`, `maxOutputTokens` is no longer forced to 4096 (long answers are not
+    truncated at 4096 tokens); `thinkingBudget` / `thinkingLevel` are still sent when
+    `max_tokens` is absent (2.5 budget halving protection applies only when `maxOutputTokens`
+    is given).
+  - **Tool schema sanitization.** `tools.parameters` (and `responseSchema`) recursively strip
+    `additionalProperties` and `$schema` while keeping `properties`, `required`, `items`,
+    `enum`, `anyOf`, etc., avoiding upstream 400 schema rejections.
+  - **`thoughtSignature` cross-part / cross-frame binding.** Signatures carried on preceding
+    `thought: true` parts or standalone `text: ""` signature parts are queued (FIFO) and bound
+    to subsequent `functionCall` parts, and the queue persists across SSE frames. History
+    `thoughtSignature` values are sent with standard base64 encoding (or Gemini's skip sentinel
+    when unsigned) on `functionCall` parts instead of emitting unsigned `thought: true` text
+    parts for `reasoning_content`, and `tool_calls[].id` is always non-empty.
+  - **Stream `finishReason` accuracy.** A stream that saw tool calls only maps `stop` to
+    `tool_calls`; `MAX_TOKENS` (`length`) and `SAFETY` (`content_filter`) keep their real finish
+    reason instead of being rewritten to `tool_calls`.
+  - **Text part and cached-token usage compatibility.** Text parts without a `type` field (empty
+    or omitted `type` with string `text`) are recognized as user text, and non-streaming OpenAI
+    `usage` now includes `prompt_tokens_details.cached_tokens` when cached content tokens are
+    reported by the upstream.
+
 ## [0.4.0] - 2026-12-27
 
 ### ⚠️ Breaking

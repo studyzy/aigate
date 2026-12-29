@@ -2,12 +2,13 @@ openapi: 3.0.3
 
 info:
   title: Tencent Cloud AIGate
-  version: 0.4.0
+  version: 0.4.1
   description: |
     Tencent Cloud AIGate 是自托管的 LLM API 网关，同一二进制内置 `/ui/` 管理控制台。对外提供以下层面：
 
-    - **数据面** `/v1/*`：以数据面密钥（`sk-ag-…`）经 `Authorization: Bearer` 鉴权；
-      `/v1/messages` 额外接受 `x-api-key` 头（二者并存时 `x-api-key` 优先）。
+    - **数据面** `/v1/*` 与 `/v1beta/models*`：以数据面密钥（`sk-ag-…`）鉴权；`/v1/*` 用 `Authorization: Bearer`，
+      `/v1/messages` 额外接受 `x-api-key` 头（二者并存时 `x-api-key` 优先）；
+      Gemini 入口 `/v1beta/models` 与 `/v1beta/models/{path}` 优先接受 `x-goog-api-key` 头（其次 `Authorization: Bearer`，不支持 `?key=`）。
     - **管理面** `/admin/*`：以 `role=admin` 用户的访问 token（`gk-…`）经 `Authorization: Bearer` 鉴权，
       或使用登录会话 Cookie `aigate_session`（写操作须带 `X-CSRF-Token`）；
       标记为部门作用域的接口同时允许 `group_admin`（仅限其绑定分组及后代）访问；
@@ -32,15 +33,15 @@ info:
 
     约定：
 
-    - 所有错误（除 Anthropic 风格的 `/v1/messages` 与 OpenAI Error schema 的 `/v1/responses` 系列端点）统一为 `ErrorResponse`，`code` 等于 HTTP 状态码。
-    - 数据面（`/v1/*`）请求体默认上限 200 MiB（`-max-request-body-mb` / `AIGATE_MAX_REQUEST_BODY_MB`，1–1024）；管理面与用户面为 1 MiB。超限**直接拒绝、不截断**：数据面 413、管理面/用户面 400，文案均为 `request body too large`；空请求体返回 400。
+    - 所有错误（除 Anthropic 风格的 `/v1/messages`、Gemini 信封的 `/v1beta/models*` 与 OpenAI Error schema 的 `/v1/responses` 系列端点）统一为 `ErrorResponse`，`code` 等于 HTTP 状态码。
+    - 数据面（`/v1/*` 与 `/v1beta/models*`）请求体默认上限 200 MiB（`-max-request-body-mb` / `AIGATE_MAX_REQUEST_BODY_MB`，1–1024）；管理面与用户面为 1 MiB。超限**直接拒绝、不截断**：数据面 413、管理面/用户面 400，文案均为 `request body too large`；空请求体返回 400。
       MCP 面单独为 8 MiB（SDK 的 `MaxRequestBodyBytes`），不受 `httpx` 的 1 MiB 约束。
       A2A 面（`POST /a2a/{name}`）单独将 JSON-RPC 请求体限为 8 MiB。
-    - 数据面 `/v1/*` 的上游成功响应体**原样透传**（本文件中的响应 schema 仅示意），
-      上游错误状态码与响应体同样原样透传。
-    - 数据面 `/v1/messages` 的错误统一为 Anthropic 风格 `AnthropicErrorResponse`。
+    - 数据面 `/v1/*` 的同协议上游成功响应体**原样透传**（本文件中的响应 schema 仅示意）；
+      跨协议转换入口（`/v1/messages`、`/v1beta/models*` 桥接路径等）回译为对应下游协议。
+    - 数据面 `/v1/messages` 的错误统一为 Anthropic 风格 `AnthropicErrorResponse`；Gemini 入口 `/v1beta/models*` 的错误统一为 Gemini 风格 `GeminiError`。
     - 配额超限返回配置的状态码（默认 429）并带 `Retry-After` 头；`/v1/messages` 用
-      `rate_limit_error`，其余数据面路由用 `ErrorResponse`。
+      `rate_limit_error`，Gemini 入口用 `GeminiError`（429 为 `RESOURCE_EXHAUSTED`），其余数据面路由用 `ErrorResponse`。
 
 tags:
   - name: health
@@ -972,6 +973,213 @@ paths:
           $ref: '#/components/responses/AnthropicInternalError'
         '502':
           $ref: '#/components/responses/AnthropicUpstreamError'
+
+  /v1beta/models:
+    get:
+      tags: [data-plane]
+      summary: 列出密钥可用的 Gemini 模型
+      description: |
+        以 Gemini `Model` 列表格式返回当前密钥可见的启用下游对话服务模型（可见性范围与 `GET /v1/models` 一致，仅保留候选含 chat 协议族的模型）。
+        每个模型的规范名与各全局别名分别作为独立条目返回（`name` 为 `models/<名称或别名>`，`displayName` 为名称或别名原文），别名可直接用于生成请求 URL。
+        一次全量返回，不返回 `nextPageToken`。
+      security:
+        - xGoogApiKey: []
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Gemini 模型列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiModelList'
+        '401':
+          description: 未认证（缺少、无效或已过期的 `sk-ag-` 密钥）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '500':
+          description: 内部错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+
+  /v1beta/models/{path}:
+    get:
+      tags: [data-plane]
+      summary: 查询单个 Gemini 模型详情
+      description: |
+        返回单个 Gemini `Model` 对象。`path` 可带或不带 `models/` 前缀（如 `gemini-pro` 或 `models/gemini-pro`，支持含 `/` 的服务模型名）。
+        在当前密钥可见的对话服务模型中先匹配规范名、再匹配全局别名；命中别名时返回与列表一致的别名原文条目。未找到返回 404 `NOT_FOUND`。
+      parameters:
+        - name: path
+          in: path
+          required: true
+          description: 模型名（可带 `models/` 前缀，可为规范名或别名；支持含 `/` 的名称）
+          schema:
+            type: string
+      security:
+        - xGoogApiKey: []
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Gemini 模型详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiModel'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '404':
+          description: 模型不存在或对该密钥不可见
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '500':
+          description: 内部错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+    post:
+      tags: [data-plane]
+      summary: Gemini generateContent / streamGenerateContent 入站
+      description: |
+        Gemini Developer API 原生入站（生成模型响应）。URL 模型名为 AIGate 下游服务模型名（或全局别名，支持含 `/`），按最后一个 `:` 切分 action：
+        `generateContent` 非流式、`streamGenerateContent` 流式；缺少 `:` 返回 400 `INVALID_ARGUMENT`，其它 action（如 `embedContent`、`countTokens`）返回 404 `NOT_FOUND`。
+
+        鉴权接受 `x-goog-api-key: sk-ag-…`（优先）或 `Authorization: Bearer sk-ag-…`；不支持 `?key=` 查询参数。
+
+        候选与上游路径：候选选择完全按服务模型路由策略（与 `/v1/messages` 一致），选中候选的协议决定转发方式：
+        - `gemini-generate-content` 上游：原生直通，原样保留 `contents`、`systemInstruction`、`tools`（含 `parametersJsonSchema` 与内置工具）、`toolConfig`、`sessionId` 与未知字段，
+          仅按需收敛 `generationConfig.maxOutputTokens`（密钥 `max_tokens` 上限恒生效；模型输出上限只在客户端已提供 `maxOutputTokens` 时叠加）。响应原样回传（流式上游固定走 SSE，再按 `alt` 输出 SSE 或 JSON 数组流）。
+        - 其它 chat 上游（`openai-completions` / `anthropic-messages` / `openai-responses`）：经 OpenAI chat 桥接。
+          降级项：忽略 Google 内置工具（如 `googleSearch`、`codeExecution`）；不生成也不上传 `thoughtSignature`；忽略非图片 `inlineData`/`fileData` part（图片转 `image_url`）；
+          流式 `tool_calls` 增量参数拼成完整 JSON 对象后一次性作为 `functionCall` 发出（`args` 恒为完整 JSON object）。
+
+        复用配额链、密钥限流（429 + `Retry-After`）、pre/post 护栏（含 `mask` 与可逆令牌化 `tokenize`）、fallback / 熔断与用量记账；
+        所有错误统一为 Gemini 错误信封 `GeminiError`。支持请求日志（requestlog）与 `X-AIGate-Request-Id` / 用量 `request_id` 关联；暂不支持 Langfuse / OTLP 日志回调与 `agentcontext` / Memory 提示词注入。
+      parameters:
+        - name: path
+          in: path
+          required: true
+          description: |
+            `<服务模型名>:<action>`（action 为 `generateContent` 或 `streamGenerateContent`，模型名也可带 `models/` 前缀）。
+            支持含 `/` 的服务模型名，网关按最后一个 `:` 切分。
+          schema:
+            type: string
+        - name: alt
+          in: query
+          required: false
+          description: |
+            仅 `:streamGenerateContent` 有效：传 `alt=sse` 返回 `text/event-stream` SSE（每帧 `data: {...}`，无 `[DONE]`）；
+            不传时返回 `Content-Type: application/json` 的 JSON 数组流（形如 `[\n{...},\n{...}\n]\n`）。
+          schema:
+            type: string
+            enum: [sse]
+      security:
+        - xGoogApiKey: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GeminiGenerateContentRequest'
+      responses:
+        '200':
+          description: |
+            非流式 `generateContent` 返回 Gemini `GenerateContentResponse` JSON 对象；
+            `streamGenerateContent?alt=sse` 返回 `text/event-stream`；`streamGenerateContent` 不带 `alt=sse` 返回 JSON 数组流（`application/json`，数组元素为 `GenerateContentResponse`）。
+            桥接路径响应回译为 Gemini 格式，直通路径原样回传上游响应体。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/GeminiGenerateContentResponse'
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/GeminiGenerateContentResponse'
+            text/event-stream:
+              schema:
+                type: string
+                description: |-
+                  Gemini SSE 事件序列（每帧 `data: <GenerateContentResponse JSON>`，空行分隔，无 `data: [DONE]`）
+        '400':
+          description: 请求参数错误（如缺少 action、非法 JSON、`candidateCount > 1`、桥接 `contents` 为空、模型解析失败）或 pre_call 护栏拦截
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '401':
+          description: 未认证（缺少或无效的 `sk-ag-` 密钥）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '403':
+          description: 无权限（如密钥无权使用该模型，或配额超限状态码配置为 403）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '404':
+          description: 模型不存在 / 不支持该 action（`NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '413':
+          description: 请求体超过数据面上限（`-max-request-body-mb`，默认 200 MiB），`error.status` 为 `INVALID_ARGUMENT`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '429':
+          description: |
+            配额超限（状态码由 `-quota-exceeded-status` 配置，默认 429；若配置为 403 则返回 403 `PERMISSION_DENIED`）或密钥/并发限流（恒为 429）。
+            限流桶与 `/v1/chat/completions` 相同（Org、有效用户/项目、Key 三层桶、密钥 × 下游服务模型、上游模型桶及 `max_parallel_requests` 并发上限）。
+            两种情形均带 `Retry-After`（秒，≥ 1）与 Gemini `RESOURCE_EXHAUSTED` 错误体（配额配置为 403 时 `status` 为 `PERMISSION_DENIED`）。
+          headers:
+            Retry-After:
+              description: 重试前等待秒数（最小 1）
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '500':
+          description: 网关内部错误或记账失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '502':
+          description: 上游连接失败、全部候选不可用或上游响应无法解析/回译
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '503':
+          description: 上游服务不可用（502/503 映射为 `UNAVAILABLE`）或配额基础设施不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
+        '504':
+          description: 上游请求超时（`DEADLINE_EXCEEDED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiError'
 
   /v1/responses:
     post:
@@ -7274,6 +7482,13 @@ components:
       description: |
         `POST /v1/messages`、MCP 面与 A2A 面支持：以 `sk-ag-…` 数据面密钥替代 `Authorization` 头；
         二者并存时 `x-api-key` 优先。
+    xGoogApiKey:
+      type: apiKey
+      in: header
+      name: x-goog-api-key
+      description: |
+        Gemini 入口 `/v1beta/models` 与 `/v1beta/models/{path}` 支持：以 `sk-ag-…` 数据面密钥放在 `x-goog-api-key` 头中；
+        与 `Authorization: Bearer` 同时携带时 `x-goog-api-key` 优先。不支持 `?key=` 查询参数。
     cookieAuth:
       type: apiKey
       in: cookie
@@ -7902,6 +8117,126 @@ components:
     # ------------------------------------------------------------------
     # 数据面
     # ------------------------------------------------------------------
+    GeminiModel:
+      type: object
+      description: Gemini Model 资源（网关当前只输出下列基础字段）。
+      properties:
+        name:
+          type: string
+          description: 形如 `models/<下游服务模型规范名或别名>`；去掉 `models/` 前缀后的名称可直接作为生成请求 URL 的模型名
+          example: models/svc-gemini
+        displayName:
+          type: string
+          description: 下游服务模型规范名或别名原文
+          example: svc-gemini
+        supportedGenerationMethods:
+          type: array
+          items:
+            type: string
+          description: 支持的生成方法
+          example: [generateContent, streamGenerateContent]
+      required: [name, displayName, supportedGenerationMethods]
+
+    GeminiModelList:
+      type: object
+      description: Gemini 模型列表响应（一次全量返回，不含 `nextPageToken`）。
+      properties:
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/GeminiModel'
+      required: [models]
+
+    GeminiGenerateContentRequest:
+      type: object
+      description: |
+        Gemini `GenerateContentRequest` 对象。模型名与流式开关由 URL 决定，body 不需要 `model` 或 `stream` 字段。
+        同协议直通路径仅按需收敛 `generationConfig.maxOutputTokens`，其余字段原样保留；
+        跨协议桥接路径按桥接映射表转换已知字段，未知顶层字段忽略（不拒绝）。
+      properties:
+        contents:
+          type: array
+          description: 对话轮次列表（`role` 为 `user` 或 `model`，`parts` 含 `text` / `inlineData` / `functionCall` / `functionResponse` 等）；桥接路径要求非空
+          items:
+            type: object
+            additionalProperties: true
+        systemInstruction:
+          type: object
+          description: 系统指令（含 `parts` 文本列表）
+          additionalProperties: true
+        tools:
+          type: array
+          description: 工具声明列表（`functionDeclarations` 走桥接转换；非 functionDeclarations 的内置工具在直通路径透传、桥接路径忽略）
+          items:
+            type: object
+            additionalProperties: true
+        toolConfig:
+          type: object
+          description: 工具调用配置（桥接映射 `functionCallingConfig.mode` → `tool_choice`）
+          additionalProperties: true
+        generationConfig:
+          type: object
+          description: 生成配置（`maxOutputTokens` / `max_output_tokens`、`temperature`、`topP`、`stopSequences` 等）
+          additionalProperties: true
+        sessionId:
+          type: string
+          description: 会话标识（直通路径原样透传给 Gemini 上游并用于护栏会话关联；桥接路径不传给非 Gemini 上游）
+        safetySettings:
+          type: array
+          description: 安全过滤配置（直通透传；桥接忽略）
+          items:
+            type: object
+            additionalProperties: true
+        cachedContent:
+          type: string
+          description: 显式缓存资源名（直通透传；桥接忽略）
+      additionalProperties: true
+
+    GeminiGenerateContentResponse:
+      type: object
+      description: Gemini `GenerateContentResponse` 对象（桥接路径由 OpenAI 响应回译，字段形状一致）。
+      properties:
+        candidates:
+          type: array
+          items:
+            type: object
+            description: |-
+              候选项，`content` 含 `role: "model"` 与 `parts`（`text`、`thought`/`thoughtSignature`（仅直通）或 `functionCall`）及 `finishReason`
+            additionalProperties: true
+        usageMetadata:
+          type: object
+          description: token 用量（`promptTokenCount`、`candidatesTokenCount`、`totalTokenCount`，可选 `thoughtsTokenCount`、`cachedContentTokenCount`）
+          additionalProperties: true
+        modelVersion:
+          type: string
+        responseId:
+          type: string
+      additionalProperties: true
+
+    GeminiError:
+      type: object
+      description: |
+        Gemini 官方错误信封（`/v1beta/models*` 全部入口错误，含配额、限流、护栏拦截与上游非标准错误归一化）。
+        `error` 内恒为 `code`、`message`、`status` 三个键，不含 OpenAI `type` / `param` 或 Anthropic `type: "error"` 外层结构。
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: integer
+              description: HTTP 状态码
+              example: 401
+            message:
+              type: string
+              description: 英文错误说明
+              example: invalid API key
+            status:
+              type: string
+              description: Gemini 标准状态字符串（由 HTTP 状态码映射）
+              enum: [INVALID_ARGUMENT, UNAUTHENTICATED, PERMISSION_DENIED, NOT_FOUND, RESOURCE_EXHAUSTED, INTERNAL, UNAVAILABLE, DEADLINE_EXCEEDED]
+          required: [code, message, status]
+      required: [error]
+
     ChatCompletionRequest:
       type: object
       description: |
