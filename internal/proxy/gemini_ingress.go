@@ -14,6 +14,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -100,57 +101,16 @@ func (h *Handler) authKeyGemini(w http.ResponseWriter, r *http.Request) *model.A
 
 // --- 模型发现 ---
 
-// geminiVisibleModels 返回当前密钥可见且候选包含 chat 协议族的下游服务模型名列表（可见性口径同 handleModels）。
-func (h *Handler) geminiVisibleModels(r *http.Request, key *model.APIKey) ([]string, error) {
-	ctx := r.Context()
-	allowed, restricted, err := h.store.EffectiveAllowedModelIDs(ctx, key.UserID, key.GroupID)
+// geminiVisibleModels 返回当前密钥可见且候选包含 chat 协议族的下游服务模型列表（可见性口径同 handleModels）。
+func (h *Handler) geminiVisibleModels(ctx context.Context, key *model.APIKey) ([]model.AIModel, error) {
+	infos, protocols, err := h.listVisibleServiceModels(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	all, err := h.store.HasAllModelsBinding(ctx, key.ID)
-	if err != nil {
-		return nil, err
-	}
-	var infos []model.AIModel
-	if all {
-		rows, err := h.store.ListServiceModels(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range rows {
-			if m.Enabled && m.Name != "" {
-				infos = append(infos, m)
-			}
-		}
-	} else {
-		infos, err = h.store.ListKeyServiceModels(ctx, key.ID, true)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if restricted {
-		visible := make([]model.AIModel, 0, len(infos))
-		for _, m := range infos {
-			if _, ok := allowed[m.ID]; ok {
-				visible = append(visible, m)
-			}
-		}
-		infos = visible
-	}
-	ids := make([]uint, 0, len(infos))
-	for _, m := range infos {
-		if m.Name != "" {
-			ids = append(ids, m.ID)
-		}
-	}
-	protocols, err := h.store.ServiceModelProtocols(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]string, 0, len(infos))
+	out := make([]model.AIModel, 0, len(infos))
 	for _, m := range infos {
 		if m.Name != "" && provider.HasProtocolFamily(protocols[m.ID], provider.FamilyChat) {
-			out = append(out, m.Name)
+			out = append(out, m)
 		}
 	}
 	return out, nil
@@ -171,14 +131,18 @@ func (h *Handler) handleGeminiModelsList(w http.ResponseWriter, r *http.Request)
 	if key == nil {
 		return
 	}
-	names, err := h.geminiVisibleModels(r, key)
+	infos, err := h.geminiVisibleModels(r.Context(), key)
 	if err != nil {
 		writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
-	models := make([]map[string]any, 0, len(names))
-	for _, n := range names {
-		models = append(models, geminiModelEntryJSON(n))
+	models := make([]map[string]any, 0, len(infos))
+	for _, m := range infos {
+		models = append(models, geminiModelEntryJSON(m.Name))
+		// 别名作为独立模型项下发，name/displayName 取别名原文，与 handleModels 的展开口径一致。
+		for _, alias := range model.ParseServiceModelAliases(m.Aliases) {
+			models = append(models, geminiModelEntryJSON(alias))
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"models": models})
 }
@@ -194,15 +158,25 @@ func (h *Handler) handleGeminiModelGet(w http.ResponseWriter, r *http.Request) {
 		name = strings.TrimPrefix(r.URL.Path, geminiRouteBase+"/")
 	}
 	name = strings.TrimPrefix(strings.TrimSpace(name), "models/")
-	names, err := h.geminiVisibleModels(r, key)
+	want := model.NormalizeServiceModelName(name)
+	infos, err := h.geminiVisibleModels(r.Context(), key)
 	if err != nil {
 		writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
-	for _, n := range names {
-		if model.NormalizeServiceModelName(n) == model.NormalizeServiceModelName(name) {
-			httpx.WriteJSON(w, http.StatusOK, geminiModelEntryJSON(n))
+	// 优先匹配规范名，再匹配别名；命中别名时返回与列表一致的别名原文条目。
+	for _, m := range infos {
+		if model.NormalizeServiceModelName(m.Name) == want {
+			httpx.WriteJSON(w, http.StatusOK, geminiModelEntryJSON(m.Name))
 			return
+		}
+	}
+	for _, m := range infos {
+		for _, alias := range model.ParseServiceModelAliases(m.Aliases) {
+			if model.NormalizeServiceModelName(alias) == want {
+				httpx.WriteJSON(w, http.StatusOK, geminiModelEntryJSON(alias))
+				return
+			}
 		}
 	}
 	writeGeminiError(w, http.StatusNotFound, "model not found")
