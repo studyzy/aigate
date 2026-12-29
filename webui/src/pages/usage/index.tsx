@@ -94,6 +94,25 @@ function readFilters(params: URLSearchParams, keys: readonly EntityFilter[]): Re
   return filters;
 }
 
+const TURNS_FILTER_CLEAR: Record<string, string> = {
+  provider_model_id: "",
+  service_model_id: "",
+  api_key_id: "",
+  user_id: "",
+  group_id: "",
+};
+
+// 轮次/会话沿用 logs 的过滤键；group_id=0 表示未归属分组，不作为过滤条件。
+function turnsFiltersFor(params: URLSearchParams): Record<string, string> {
+  const filters: Record<string, string> = {};
+  APPLICABLE_FILTERS.logs.forEach((key) => {
+    const value = params.get(key);
+    if (value !== null && value !== "") filters[key] = value;
+  });
+  if (filters.group_id === "0") delete filters.group_id;
+  return filters;
+}
+
 function formatRate(value: number | null): string {
   if (value === null) return "—";
   return Number.isInteger(value) ? value.toFixed(0) + "%" : value.toFixed(1) + "%";
@@ -284,12 +303,7 @@ export function UsagePage() {
     enabled: rankingGroupBy !== null,
   });
 
-  const logsFilters: Record<string, string> = {};
-  APPLICABLE_FILTERS.logs.forEach((filter) => {
-    const value = params.get(filter);
-    if (value !== null && value !== "") logsFilters[filter] = value;
-  });
-  if (logsFilters.group_id === "0") delete logsFilters.group_id;
+  const logsFilters = turnsFiltersFor(params);
 
   const currency =
     dateQuery.data?.platform_currency ??
@@ -559,15 +573,7 @@ export function UsagePage() {
             page={page}
             onPage={(next) => patch({ page: String(next) })}
             filters={logsFilters}
-            onClearFilters={() =>
-              patch({
-                provider_model_id: "",
-                service_model_id: "",
-                api_key_id: "",
-                user_id: "",
-                group_id: "",
-              })
-            }
+            onClearFilters={() => patch(TURNS_FILTER_CLEAR)}
             keyNames={keyNames}
             userNames={userNames}
             groupNames={groupNames}
