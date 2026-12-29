@@ -80,6 +80,92 @@ test("records a proxied request in the usage page", async ({ page, request }) =>
   await expect(page.getByRole("columnheader", { name: "Cost (model currency)" })).toBeVisible();
 });
 
+test("records and expands a usage session", async ({ page, request }) => {
+  const suffix = String(Date.now());
+  const sessionID = "sess-" + suffix;
+  const { token, modelKey } = await seed(request, suffix);
+
+  for (const requestID of ["turn-1", "turn-2"]) {
+    const chat = await request.post("/v1/chat/completions", {
+      headers: {
+        Authorization: "Bearer " + token,
+        "X-Conversation-ID": sessionID,
+        "X-Conversation-Request-ID": requestID,
+      },
+      data: { model: modelKey, messages: [{ role: "user", content: "session ping" }] },
+    });
+    expect(chat.ok()).toBeTruthy();
+  }
+
+  await expect
+    .poll(async () => {
+      const res = await request.get(
+        "/admin/usage/sessions?start=2020-01-01&end=2999-01-01&page_size=200",
+        { headers: HEADERS },
+      );
+      if (!res.ok()) return false;
+      const sessions = ((await res.json()) as {
+        sessions: { session_id: string; turn_count: number; call_count: number }[];
+      }).sessions;
+      const found = sessions.find((s) => s.session_id === sessionID);
+      return found !== undefined && found.turn_count === 2 && found.call_count >= 2;
+    })
+    .toBe(true);
+
+  await login(page);
+  await page.goto("/ui/usage?tab=sessions");
+  await expect(page.getByRole("tab", { name: "Sessions" })).toHaveAttribute("aria-selected", "true");
+
+  // 用「Session ID」表头定位外层会话表，避免与展开区里的嵌套轮次表混淆。
+  const sessionsTable = page
+    .locator("table")
+    .filter({ has: page.getByRole("columnheader", { name: "Session ID", exact: true }) });
+  await expect(sessionsTable).toBeVisible();
+  await expect(sessionsTable.getByRole("columnheader", { name: "Cost (settlement)" })).toBeVisible();
+
+  const sessionRow = sessionsTable.locator("tbody tr").filter({ hasText: sessionID }).first();
+  await expect(sessionRow).toBeVisible();
+
+  // 行高断言只看外层会话表的数据行（排除带 colspan 的展开行与嵌套轮次表行）。
+  const sessionRowHeights = () =>
+    sessionsTable.evaluate((table) => {
+      const tbody = (table as HTMLTableElement).tBodies[0];
+      if (!tbody) return [];
+      return Array.from(tbody.rows)
+        .filter((row) => !row.querySelector("td[colspan]"))
+        .map((row) => Math.round(row.getBoundingClientRect().height));
+    });
+  const before = await sessionRowHeights();
+  expect(before.length).toBeGreaterThanOrEqual(1);
+  expect(new Set(before).size).toBe(1);
+
+  await sessionRow.getByRole("button", { name: "Expand" }).click();
+  const expanded = page.getByTestId("session-expanded");
+  await expect(expanded).toBeVisible();
+  await expect(expanded.getByRole("columnheader", { name: "Source" })).toBeVisible();
+  await expect(expanded.getByRole("columnheader", { name: "Calls" })).toBeVisible();
+  await expect(expanded.getByRole("columnheader", { name: "Model" })).toBeVisible();
+  await expect(expanded.getByRole("columnheader", { name: "Status" })).toBeVisible();
+  await expect(expanded.getByRole("columnheader", { name: "Cost (settlement)" })).toBeVisible();
+  await expect(expanded.locator("table tbody tr")).toHaveCount(2);
+
+  // 再展开一轮：出现调用明细表（模型币种金额列只在调用明细里）。
+  const firstTurn = expanded.locator("table tbody tr").first();
+  await firstTurn.getByRole("button", { name: "Expand" }).click();
+  await expect(expanded.getByRole("columnheader", { name: "Cost (model currency)" })).toBeVisible();
+  await expect(expanded.locator("table")).toHaveCount(2);
+
+  await sessionRow.evaluate((row) => {
+    row.querySelectorAll("td").forEach((td) => {
+      const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+      let last = walker.nextNode();
+      for (let current = last; current; current = walker.nextNode()) last = current;
+      if (last) (last as Text).appendData(" very-long-cell-value".repeat(60));
+    });
+  });
+  expect(await sessionRowHeights()).toEqual(before);
+});
+
 test("shows spend and request metrics on the usage overview", async ({ page }) => {
   await login(page);
   await page.goto("/ui/usage");

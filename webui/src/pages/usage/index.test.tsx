@@ -19,8 +19,176 @@ import { UsagePage } from "./index";
 
 const mockApi = vi.hoisted(() => {
   const calls: string[] = [];
-  const state = { emptySessions: false };
+  const state = { emptySessions: false, failSessionTurns: false };
   const longSessionId = "conv-session-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  const turnFixtures = [
+    {
+      key: "turn-header-1",
+      source: "header",
+      turn_id: "hdr-1",
+      started_at: "2026-12-20T10:00:00Z",
+      ended_at: "2026-12-20T10:00:05Z",
+      duration_ms: 5000,
+      api_key_id: 31,
+      user_id: 41,
+      group_id: 51,
+      call_count: 2,
+      success_count: 1,
+      failure_count: 1,
+      prompt_tokens: 30,
+      completion_tokens: 5,
+      total_tokens: 35,
+      prompt_cache_read_tokens: 2,
+      prompt_cache_write_tokens: 2,
+      cost_platform_nanos: "0",
+      calls: [
+        {
+          id: 1,
+          created_at: "2026-12-20T10:00:01Z",
+          api_key_id: 31,
+          user_id: 41,
+          group_id: 51,
+          provider_model_id: 11,
+          service_model_id: 21,
+          model: "gpt-4o",
+          provider: "openai",
+          agent: "codex",
+          endpoint: "/v1/chat/completions",
+          status_code: 200,
+          latency: 100,
+          prompt_tokens: 20,
+          completion_tokens: 5,
+          total_tokens: 25,
+          prompt_cache_read_tokens: 1,
+          prompt_cache_write_tokens: 1,
+          currency: "CNY",
+          cost_vendor_nanos: "0",
+          cost_platform_nanos: "0",
+          count_toward_quota: true,
+          request_id: "req-log-1",
+        },
+        {
+          id: 2,
+          created_at: "2026-12-20T10:00:02Z",
+          api_key_id: 0,
+          user_id: 0,
+          group_id: 0,
+          provider_model_id: 12,
+          service_model_id: 21,
+          model: "gpt-4o-mini",
+          provider: "openai",
+          agent: "codex",
+          endpoint: "/v1/chat/completions",
+          status_code: 500,
+          latency: 50,
+          prompt_tokens: 10,
+          completion_tokens: 0,
+          total_tokens: 10,
+          prompt_cache_read_tokens: 1,
+          prompt_cache_write_tokens: 1,
+          currency: "CNY",
+          cost_vendor_nanos: "0",
+          cost_platform_nanos: "0",
+          count_toward_quota: false,
+          request_id: "",
+        },
+      ],
+    },
+    {
+      key: "turn-inferred-2",
+      source: "inferred",
+      turn_id: "",
+      started_at: "2026-12-20T11:00:00Z",
+      ended_at: "2026-12-20T11:00:01Z",
+      duration_ms: 1000,
+      api_key_id: 31,
+      user_id: 41,
+      group_id: 51,
+      call_count: 1,
+      success_count: 1,
+      failure_count: 0,
+      prompt_tokens: 10,
+      completion_tokens: 2,
+      total_tokens: 12,
+      prompt_cache_read_tokens: 0,
+      prompt_cache_write_tokens: 0,
+      cost_platform_nanos: "0",
+      calls: [
+        {
+          id: 3,
+          created_at: "2026-12-20T11:00:00Z",
+          api_key_id: 31,
+          user_id: 41,
+          group_id: 51,
+          provider_model_id: 12,
+          service_model_id: 22,
+          model: "claude-sonnet-4",
+          provider: "anthropic",
+          agent: "dsh",
+          endpoint: "/v1/messages",
+          status_code: 200,
+          latency: 1000,
+          prompt_tokens: 10,
+          completion_tokens: 2,
+          total_tokens: 12,
+          prompt_cache_read_tokens: 0,
+          prompt_cache_write_tokens: 0,
+          currency: "CNY",
+          cost_vendor_nanos: "0",
+          cost_platform_nanos: "0",
+          count_toward_quota: true,
+          request_id: "req-log-2",
+        },
+      ],
+    },
+    {
+      key: "r:99",
+      source: "single",
+      turn_id: "",
+      started_at: "2026-12-20T12:00:00Z",
+      ended_at: "2026-12-20T12:00:01Z",
+      duration_ms: 500,
+      api_key_id: 31,
+      user_id: 41,
+      group_id: 51,
+      call_count: 1,
+      success_count: 1,
+      failure_count: 0,
+      prompt_tokens: 5,
+      completion_tokens: 1,
+      total_tokens: 6,
+      prompt_cache_read_tokens: 0,
+      prompt_cache_write_tokens: 0,
+      cost_platform_nanos: "0",
+      calls: [
+        {
+          id: 4,
+          created_at: "2026-12-20T12:00:00Z",
+          api_key_id: 31,
+          user_id: 41,
+          group_id: 51,
+          provider_model_id: 11,
+          service_model_id: 21,
+          model: "gpt-4o",
+          provider: "openai",
+          agent: "codex",
+          endpoint: "/v1/chat/completions",
+          status_code: 200,
+          latency: 500,
+          prompt_tokens: 5,
+          completion_tokens: 1,
+          total_tokens: 6,
+          prompt_cache_read_tokens: 0,
+          prompt_cache_write_tokens: 0,
+          currency: "CNY",
+          cost_vendor_nanos: "0",
+          cost_platform_nanos: "0",
+          count_toward_quota: true,
+          request_id: "",
+        },
+      ],
+    },
+  ];
   const fn = vi.fn((path: string) => {
     calls.push(path);
     if (path === "/admin/provider-models") {
@@ -198,175 +366,32 @@ const mockApi = vi.hoisted(() => {
       return Promise.resolve({});
     }
     if (path.startsWith("/admin/usage/turns?")) {
+      const params = new URL(path, "http://localhost").searchParams;
+      const sessionKey = params.get("session_key");
+      if (sessionKey) {
+        if (state.failSessionTurns) {
+          return Promise.reject(new Error("session turns failed"));
+        }
+        const page = Number(params.get("page") ?? "1");
+        if (sessionKey === "session-key-1") {
+          return Promise.resolve({
+            turns: page === 2 ? [turnFixtures[2]] : turnFixtures.slice(0, 2),
+            total: 21,
+            page,
+            page_size: 20,
+            currency: "CNY",
+          });
+        }
+        return Promise.resolve({
+          turns: [turnFixtures[1]],
+          total: 1,
+          page,
+          page_size: 20,
+          currency: "CNY",
+        });
+      }
       return Promise.resolve({
-        turns: [
-          {
-            key: "turn-header-1",
-            source: "header",
-            turn_id: "hdr-1",
-            started_at: "2026-12-20T10:00:00Z",
-            ended_at: "2026-12-20T10:00:05Z",
-            duration_ms: 5000,
-            api_key_id: 31,
-            user_id: 41,
-            group_id: 51,
-            call_count: 2,
-            success_count: 1,
-            failure_count: 1,
-            prompt_tokens: 30,
-            completion_tokens: 5,
-            total_tokens: 35,
-            prompt_cache_read_tokens: 2,
-            prompt_cache_write_tokens: 2,
-            cost_platform_nanos: "0",
-            calls: [
-              {
-                id: 1,
-                created_at: "2026-12-20T10:00:01Z",
-                api_key_id: 31,
-                user_id: 41,
-                group_id: 51,
-                provider_model_id: 11,
-                service_model_id: 21,
-                model: "gpt-4o",
-                provider: "openai",
-                agent: "codex",
-                endpoint: "/v1/chat/completions",
-                status_code: 200,
-                latency: 100,
-                prompt_tokens: 20,
-                completion_tokens: 5,
-                total_tokens: 25,
-                prompt_cache_read_tokens: 1,
-                prompt_cache_write_tokens: 1,
-                currency: "CNY",
-                cost_vendor_nanos: "0",
-                cost_platform_nanos: "0",
-                count_toward_quota: true,
-                request_id: "req-log-1",
-              },
-              {
-                id: 2,
-                created_at: "2026-12-20T10:00:02Z",
-                api_key_id: 0,
-                user_id: 0,
-                group_id: 0,
-                provider_model_id: 12,
-                service_model_id: 21,
-                model: "gpt-4o-mini",
-                provider: "openai",
-                agent: "codex",
-                endpoint: "/v1/chat/completions",
-                status_code: 500,
-                latency: 50,
-                prompt_tokens: 10,
-                completion_tokens: 0,
-                total_tokens: 10,
-                prompt_cache_read_tokens: 1,
-                prompt_cache_write_tokens: 1,
-                currency: "CNY",
-                cost_vendor_nanos: "0",
-                cost_platform_nanos: "0",
-                count_toward_quota: false,
-                request_id: "",
-              },
-            ],
-          },
-          {
-            key: "turn-inferred-2",
-            source: "inferred",
-            turn_id: "",
-            started_at: "2026-12-20T11:00:00Z",
-            ended_at: "2026-12-20T11:00:01Z",
-            duration_ms: 1000,
-            api_key_id: 31,
-            user_id: 41,
-            group_id: 51,
-            call_count: 1,
-            success_count: 1,
-            failure_count: 0,
-            prompt_tokens: 10,
-            completion_tokens: 2,
-            total_tokens: 12,
-            prompt_cache_read_tokens: 0,
-            prompt_cache_write_tokens: 0,
-            cost_platform_nanos: "0",
-            calls: [
-              {
-                id: 3,
-                created_at: "2026-12-20T11:00:00Z",
-                api_key_id: 31,
-                user_id: 41,
-                group_id: 51,
-                provider_model_id: 12,
-                service_model_id: 22,
-                model: "claude-sonnet-4",
-                provider: "anthropic",
-                agent: "dsh",
-                endpoint: "/v1/messages",
-                status_code: 200,
-                latency: 1000,
-                prompt_tokens: 10,
-                completion_tokens: 2,
-                total_tokens: 12,
-                prompt_cache_read_tokens: 0,
-                prompt_cache_write_tokens: 0,
-                currency: "CNY",
-                cost_vendor_nanos: "0",
-                cost_platform_nanos: "0",
-                count_toward_quota: true,
-                request_id: "req-log-2",
-              },
-            ],
-          },
-          {
-            key: "r:99",
-            source: "single",
-            turn_id: "",
-            started_at: "2026-12-20T12:00:00Z",
-            ended_at: "2026-12-20T12:00:01Z",
-            duration_ms: 500,
-            api_key_id: 31,
-            user_id: 41,
-            group_id: 51,
-            call_count: 1,
-            success_count: 1,
-            failure_count: 0,
-            prompt_tokens: 5,
-            completion_tokens: 1,
-            total_tokens: 6,
-            prompt_cache_read_tokens: 0,
-            prompt_cache_write_tokens: 0,
-            cost_platform_nanos: "0",
-            calls: [
-              {
-                id: 4,
-                created_at: "2026-12-20T12:00:00Z",
-                api_key_id: 31,
-                user_id: 41,
-                group_id: 51,
-                provider_model_id: 11,
-                service_model_id: 21,
-                model: "gpt-4o",
-                provider: "openai",
-                agent: "codex",
-                endpoint: "/v1/chat/completions",
-                status_code: 200,
-                latency: 500,
-                prompt_tokens: 5,
-                completion_tokens: 1,
-                total_tokens: 6,
-                prompt_cache_read_tokens: 0,
-                prompt_cache_write_tokens: 0,
-                currency: "CNY",
-                cost_vendor_nanos: "0",
-                cost_platform_nanos: "0",
-                count_toward_quota: true,
-                request_id: "",
-              },
-            ],
-          },
-        ],
+        turns: turnFixtures,
         total: 3,
         page: 1,
         page_size: 20,
@@ -489,6 +514,7 @@ describe("UsagePage dashboard", () => {
     vi.mocked(api).mockClear();
     mockApi.calls.length = 0;
     mockApi.state.emptySessions = false;
+    mockApi.state.failSessionTurns = false;
   });
 
   it("renders overview by default and issues the three overview queries", async () => {
@@ -849,6 +875,193 @@ describe("UsagePage dashboard", () => {
     });
     await waitFor(() => {
       expect(mockApi.calls.some((path) => path.startsWith("/admin/usage/turns?"))).toBe(true);
+    });
+  });
+
+  it("expands a session and lazily loads its turns with session_key", async () => {
+    renderPage(
+      "/usage?tab=sessions&api_key_id=31&user_id=41&group_id=51&provider_model_id=11&service_model_id=21",
+    );
+
+    const table = (await screen.findByRole("table")) as HTMLTableElement;
+    await waitFor(() => {
+      expect(table.tBodies[0].rows).toHaveLength(3);
+    });
+    // 不展开时不发轮次请求。
+    expect(mockApi.calls.some((path) => path.startsWith("/admin/usage/turns?"))).toBe(false);
+
+    const firstRow = table.tBodies[0].rows[0] as HTMLElement;
+    fireEvent.click(within(firstRow).getByRole("button", { name: "Expand" }));
+
+    await waitFor(() => {
+      expect(mockApi.calls.some((path) => path.startsWith("/admin/usage/turns?"))).toBe(true);
+    });
+    const turnsCalls = mockApi.calls.filter((path) => path.startsWith("/admin/usage/turns?"));
+    expect(turnsCalls).toHaveLength(1);
+    const params = new URL(turnsCalls[0], "http://localhost").searchParams;
+    expect(params.get("session_key")).toBe("session-key-1");
+    expect(params.get("page")).toBe("1");
+    expect(params.get("page_size")).toBe("20");
+    expect(params.get("start")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(params.get("end")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // 仅保留调用级模型筛选，省略会话级归属筛选。
+    expect(params.get("provider_model_id")).toBe("11");
+    expect(params.get("service_model_id")).toBe("21");
+    expect(params.has("api_key_id")).toBe(false);
+    expect(params.has("user_id")).toBe(false);
+    expect(params.has("group_id")).toBe(false);
+    await screen.findByTestId("session-expanded");
+  });
+
+  it("renders expanded turns and allows expanding calls", async () => {
+    renderPage("/usage?tab=sessions");
+
+    const table = (await screen.findByRole("table")) as HTMLTableElement;
+    await waitFor(() => {
+      expect(table.tBodies[0].rows).toHaveLength(3);
+    });
+    fireEvent.click(within(table.tBodies[0].rows[0] as HTMLElement).getByRole("button", { name: "Expand" }));
+    const expanded = await screen.findByTestId("session-expanded");
+
+    await waitFor(() => {
+      expect((within(expanded).getByRole("table") as HTMLTableElement).tBodies[0].rows).toHaveLength(2);
+    });
+    const turnsTable = within(expanded).getByRole("table") as HTMLTableElement;
+    expect(within(turnsTable).getByRole("columnheader", { name: "Source" })).toBeTruthy();
+    expect(within(turnsTable).getByRole("columnheader", { name: "Calls" })).toBeTruthy();
+    expect(within(turnsTable).getByRole("columnheader", { name: "Model" })).toBeTruthy();
+    expect(within(turnsTable).getByRole("columnheader", { name: "Status" })).toBeTruthy();
+    expect(within(turnsTable).getByRole("columnheader", { name: "Cost (settlement)" })).toBeTruthy();
+
+    const firstTurn = turnsTable.tBodies[0].rows[0] as HTMLElement;
+    expect(within(firstTurn).getByText("Header")).toBeTruthy();
+    expect(within(firstTurn).getByText("2 models")).toBeTruthy();
+    expect(within(firstTurn).getByText("1 succeeded · 1 failed")).toBeTruthy();
+
+    fireEvent.click(within(firstTurn).getByRole("button", { name: "Expand" }));
+    await waitFor(() => {
+      expect(within(expanded).getByText("Turn ID")).toBeTruthy();
+    });
+    expect(within(expanded).getByText("hdr-1")).toBeTruthy();
+    const tables = within(expanded).getAllByRole("table");
+    expect(tables).toHaveLength(2);
+    const callsTable = tables[1] as HTMLTableElement;
+    expect(callsTable.tBodies[0].rows).toHaveLength(2);
+    expect(within(callsTable).getByText("Internal")).toBeTruthy();
+    expect(within(callsTable).getByText("gpt-4o-mini")).toBeTruthy();
+    const links = within(callsTable).getAllByRole("link", { name: "View request log" });
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute("href")).toContain("/request-logs?request_log_id=req-log-1");
+  });
+
+  it("navigates turns inside an expanded session locally", async () => {
+    renderPage("/usage?tab=sessions");
+
+    const table = (await screen.findByRole("table")) as HTMLTableElement;
+    await waitFor(() => {
+      expect(table.tBodies[0].rows).toHaveLength(3);
+    });
+    fireEvent.click(within(table.tBodies[0].rows[0] as HTMLElement).getByRole("button", { name: "Expand" }));
+    const expanded = await screen.findByTestId("session-expanded");
+    await waitFor(() => {
+      expect(within(expanded).getByText(/21 · 1\/2/)).toBeTruthy();
+    });
+
+    fireEvent.click(within(expanded).getByRole("button", { name: "Next" }));
+    await waitFor(() => {
+      expect(
+        mockApi.calls.some((path) => {
+          if (!path.startsWith("/admin/usage/turns?")) return false;
+          const params = new URL(path, "http://localhost").searchParams;
+          return params.get("session_key") === "session-key-1" && params.get("page") === "2";
+        }),
+      ).toBe(true);
+    });
+    // 展开区翻页不写 URL 的会话列表 page。
+    expect(screen.getByTestId("location").textContent).not.toContain("page=");
+    await waitFor(() => {
+      expect(within(expanded).getByText("Single")).toBeTruthy();
+    });
+
+    // 切到另一会话：同一时刻只展开一个会话，且轮次页码回到 1。
+    const secondRow = screen.getAllByText("conv-shared")[0].closest("tr") as HTMLElement;
+    fireEvent.click(within(secondRow).getByRole("button", { name: "Expand" }));
+    await waitFor(() => {
+      expect(screen.getAllByTestId("session-expanded")).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(
+        mockApi.calls.some((path) => {
+          if (!path.startsWith("/admin/usage/turns?")) return false;
+          const params = new URL(path, "http://localhost").searchParams;
+          return params.get("session_key") === "session-key-2" && params.get("page") === "1";
+        }),
+      ).toBe(true);
+    });
+
+    // 收起后重置：重新展开原会话时轮次页码回到 1。
+    const expandedSecondRow = screen.getAllByText("conv-shared")[0].closest("tr") as HTMLElement;
+    fireEvent.click(within(expandedSecondRow).getByRole("button", { name: "Collapse" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("session-expanded")).toBeNull();
+    });
+    const firstRow = screen.getByTitle(mockApi.longSessionId).closest("tr") as HTMLElement;
+    fireEvent.click(within(firstRow).getByRole("button", { name: "Expand" }));
+    const reExpanded = await screen.findByTestId("session-expanded");
+    await waitFor(() => {
+      expect(within(reExpanded).getByText(/21 · 1\/2/)).toBeTruthy();
+    });
+  });
+
+  it("shows an error inside the expanded session turns and retries", async () => {
+    mockApi.state.failSessionTurns = true;
+    renderPage("/usage?tab=sessions");
+
+    const table = (await screen.findByRole("table")) as HTMLTableElement;
+    await waitFor(() => {
+      expect(table.tBodies[0].rows).toHaveLength(3);
+    });
+    fireEvent.click(within(table.tBodies[0].rows[0] as HTMLElement).getByRole("button", { name: "Expand" }));
+    const expanded = await screen.findByTestId("session-expanded");
+    const alert = await within(expanded).findByRole("alert");
+    expect(alert.textContent).toContain("Could not load data");
+    expect(alert.textContent).toContain("session turns failed");
+
+    mockApi.state.failSessionTurns = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      const region = screen.getByTestId("session-expanded");
+      expect(within(region).queryByRole("alert")).toBeNull();
+      expect((within(region).getByRole("table") as HTMLTableElement).tBodies[0].rows).toHaveLength(2);
+    });
+  });
+
+  it("shows session ownership, full session id and times in the expanded area", async () => {
+    renderPage("/usage?tab=sessions");
+
+    const table = (await screen.findByRole("table")) as HTMLTableElement;
+    await waitFor(() => {
+      expect(table.tBodies[0].rows).toHaveLength(3);
+    });
+    fireEvent.click(within(table.tBodies[0].rows[0] as HTMLElement).getByRole("button", { name: "Expand" }));
+    const expanded = await screen.findByTestId("session-expanded");
+
+    expect(within(expanded).getByText("Session ID")).toBeTruthy();
+    expect(within(expanded).getByText(mockApi.longSessionId)).toBeTruthy();
+    expect(within(expanded).getByText("key-a (#31)")).toBeTruthy();
+    expect(within(expanded).getByText("alice (#41)")).toBeTruthy();
+    expect(within(expanded).getByText("team-a (#51)")).toBeTruthy();
+    expect(within(expanded).getByText(formatDateTime("2026-12-21T09:00:00Z"))).toBeTruthy();
+    expect(within(expanded).getByText(formatDateTime("2026-12-21T10:05:00Z"))).toBeTruthy();
+
+    // 会话行固定单行高度样式，展开后仍沿用。
+    const sessionRows = Array.from(table.tBodies[0].rows).filter((tr) => !tr.querySelector("td[colspan]"));
+    expect(sessionRows).toHaveLength(3);
+    sessionRows.forEach((row) => {
+      Array.from(row.querySelectorAll("td")).forEach((cell) => {
+        expect(cell.className).toContain("h-10");
+        expect(cell.className).toContain("whitespace-nowrap");
+      });
     });
   });
 });

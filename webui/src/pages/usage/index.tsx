@@ -610,6 +610,7 @@ export function UsagePage() {
             keyNames={keyNames}
             userNames={userNames}
             groupNames={groupNames}
+            modelCurrencies={modelCurrencies}
             onViewTurns={() => selectTab("logs")}
           />
         ) : (
