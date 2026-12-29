@@ -13,6 +13,7 @@ export type NavIconName =
   | "agents"
   | "assistant"
   | "context"
+  | "memory"
   | "keys"
   | "users"
   | "projects"
@@ -118,6 +119,14 @@ const ICON_SHAPES: Record<NavIconName, ReactNode> = {
       <path d="M6.2 7.7h7.6M6.2 10.3h4.8" />
     </>
   ),
+  // 记忆库：数据库圆柱
+  memory: (
+    <>
+      <ellipse cx="10" cy="4.8" rx="5.4" ry="2.2" />
+      <path d="M4.6 4.8v10.4c0 1.2 2.4 2.2 5.4 2.2s5.4-1 5.4-2.2V4.8" />
+      <path d="M4.6 10c0 1.2 2.4 2.2 5.4 2.2s5.4-1 5.4-2.2" />
+    </>
+  ),
   // 密钥：斜向钥匙
   keys: (
     <>
@@ -205,8 +214,16 @@ const ICON_SHAPES: Record<NavIconName, ReactNode> = {
   ),
 };
 
-/** NavIcon 渲染 20×20 线性图标，颜色随 currentColor 变化。 */
-export function NavIcon({ name, className = "" }: { name: NavIconName; className?: string }) {
+/** NavIcon 渲染 20×20 线性图标，颜色随 currentColor 变化；sizeClass 覆盖默认 18px 尺寸。 */
+export function NavIcon({
+  name,
+  className = "",
+  sizeClass = "h-[18px] w-[18px]",
+}: {
+  name: NavIconName;
+  className?: string;
+  sizeClass?: string;
+}) {
   return (
     <svg
       viewBox="0 0 20 20"
@@ -217,7 +234,7 @@ export function NavIcon({ name, className = "" }: { name: NavIconName; className
       strokeLinejoin="round"
       aria-hidden="true"
       data-nav-icon={name}
-      className={"h-[18px] w-[18px] shrink-0 " + className}
+      className={sizeClass + " shrink-0 " + className}
     >
       {ICON_SHAPES[name]}
     </svg>

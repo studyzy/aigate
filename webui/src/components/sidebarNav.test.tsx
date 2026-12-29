@@ -27,7 +27,6 @@ const EXPECTED_ROUTES = [
   "/service-models",
   "/mcp",
   "/agents",
-  "/assistant",
   "/keys",
   "/users",
   "/projects",
@@ -35,6 +34,7 @@ const EXPECTED_ROUTES = [
   "/quota-requests",
   "/guardrails",
   "/agent-context",
+  "/memory",
   "/billing-calendar",
   "/currency-rates",
   "/budget-usage",
@@ -57,6 +57,7 @@ const VALID_ICON_NAMES: NavIconName[] = [
   "agents",
   "assistant",
   "context",
+  "memory",
   "keys",
   "users",
   "projects",
@@ -92,6 +93,17 @@ describe("sidebarNav", () => {
     const finopsItem = items.find((item) => item.to === "/finops");
     expect(finopsItem?.key).toBe("nav.finops");
     expect(finopsItem?.icon).toBe("budgetUsage");
+    const security = buildSidebarGroups({ requestLogs: true }, "admin").find(
+      (group) => group.title === "nav.security",
+    );
+    expect(security?.items.map((item) => item.to)).toEqual([
+      "/guardrails",
+      "/agent-context",
+      "/memory",
+    ]);
+    const memoryItem = security?.items.find((item) => item.to === "/memory");
+    expect(memoryItem?.key).toBe("nav.memory");
+    expect(memoryItem?.icon).toBe("memory");
   });
 
   it("hides the request-logs entry when the backend disables the plugin", () => {
@@ -119,6 +131,7 @@ describe("sidebarNav", () => {
       "/quota-requests",
       "/users",
     ]);
+    expect(groups.flatMap((group) => group.items).some((item) => item.to === "/memory")).toBe(false);
     expect(groups.flatMap((group) => group.items).some((item) => item.to === "/finops")).toBe(false);
   });
 

@@ -112,6 +112,7 @@ async function renderAt(
       return jsonResponse({ logs: [], total: 0, page: 1, page_size: 20 });
     }
     if (url === "/admin/keys") return jsonResponse({ keys: [] });
+    if (url === "/admin/memory/bindings") return jsonResponse({ items: [] });
     if (url === "/admin/keys/7") return jsonResponse(KEY_SUMMARY_DETAIL);
     if (url === "/admin/user-groups") return jsonResponse({ user_groups: [] });
     if (url === "/admin/usage/budgets") return jsonResponse({ keys: [] });
@@ -361,7 +362,7 @@ describe("request logs feature gate", () => {
     const { fetchMock } = await renderAt("/assistant", { ok: true, requestLogs: false }, "admin");
 
     expect(await screen.findByRole("heading", { name: "Admin Assistant" })).toBeTruthy();
-    expect(await screen.findByRole("link", { name: "Admin Assistant" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Admin Assistant" })).toBeNull();
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([url]) => String(url) === "/admin/assistant/config")).toBe(true);
     });
@@ -539,4 +540,29 @@ describe("request logs feature gate", () => {
       expect(router.state.location.pathname).toBe("/my/notifications");
     },
   );
+
+  it("renders the memory library page and menu link for an admin identity", async () => {
+    setLang("en");
+    setToken("test-token");
+    await renderAt("/memory", { ok: true, requestLogs: false }, "admin");
+
+    expect(await screen.findByRole("heading", { name: "Memory library" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Memory library" })).toBeTruthy();
+    await waitFor(() => {
+      expect(document.title).toBe("Memory library · AIGate Console");
+    });
+  });
+
+  it("redirects a group_admin away from the memory library without exposing the link", async () => {
+    setLang("en");
+    setToken("test-token");
+    const { router } = await renderAt(
+      "/memory",
+      { ok: true, requestLogs: false },
+      "group_admin",
+    );
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/groups"));
+    expect(screen.queryByRole("link", { name: "Memory library" })).toBeNull();
+  });
 });

@@ -5252,7 +5252,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 （见 [docs/CLI.zh-CN.md](CLI.zh-CN.md)）。
 ### 3.21 管理助手（仅管理员）
 
-管理助手是内置在网关中的智能体，通过 `/ui/assistant` 提供对话界面（见 [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)）。其 API 共 11 条，全部位于 `/admin/assistant/` 且**仅 `role=admin` 可访问**：`group_admin` / `project_admin` 返回 `403 insufficient role`；同时接受 `aigate_session` Cookie（写操作须带 `X-CSRF-Token`）。会话与审批 ID 是不透明**字符串**（非整数）；其他管理员探测他人的会话/审批时一律返回 `404 assistant resource not found`，与不存在不可区分。
+管理助手是内置在网关中的管理助手，WebUI 提供右下角悬浮入口与独立页 `/ui/assistant`（见 [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)）。其 API 共 11 条，全部位于 `/admin/assistant/` 且**仅 `role=admin` 可访问**：`group_admin` / `project_admin` 返回 `403 insufficient role`；同时接受 `aigate_session` Cookie（写操作须带 `X-CSRF-Token`）。会话与审批 ID 是不透明**字符串**（非整数）；其他管理员探测他人的会话/审批时一律返回 `404 assistant resource not found`，与不存在不可区分。
 
 | 方法 | 路径 | 成功 | 用途 |
 |------|------|------|------|

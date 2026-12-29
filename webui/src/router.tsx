@@ -47,6 +47,9 @@ const AgentSummaryPage = lazy(() =>
 const AgentContextPage = lazy(() =>
   import("./pages/agent-context").then((m) => ({ default: m.AgentContextPage })),
 );
+const MemoryPage = lazy(() =>
+  import("./pages/memory").then((m) => ({ default: m.MemoryPage })),
+);
 const KeysPage = lazy(() =>
   import("./pages/keys").then((m) => ({ default: m.KeysPage })),
 );
@@ -192,6 +195,7 @@ export const routes: RouteObject[] = [
               { path: "agents/:agentId", element: page(AgentSummaryPage) },
               { path: "assistant", element: page(AssistantPage) },
               { path: "agent-context", element: page(AgentContextPage) },
+              { path: "memory", element: page(MemoryPage) },
               { path: "service-models", element: page(ServiceModelPage) },
               { path: "billing-calendar", element: page(BillingCalendarPage) },
               { path: "currency-rates", element: page(CurrencyRatePage) },

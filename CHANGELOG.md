@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outer request, independent row ID). Routing internal usage rows now store that row ID in
   `request_id`, so their tokens and cost enrich the internal row exactly. Docs
   (`API*.md`, `guardrail.zh-CN.md`, `request-log*.md`, `openapi.yaml`) updated.
-- **Admin management assistant (admin-only, disabled by default).** Adds 11 admin-only endpoints under `/admin/assistant/*` (config read/save, own-session CRUD with pagination, message submit returning `202 {run_id, mode}`, SSE event stream with `after`/`Last-Event-ID` replay, cancel, and tool-approval decision), documented in `docs/API.md` / `docs/API.zh-CN.md` §3.21 and `docs/openapi.yaml`. Sessions run an in-process agent with three approval modes (`manual`, `auto_review`, `full_auto`), a generated tool catalog restricted to control-plane operations (excluding all `/admin/assistant/*` routes), structured approval cards, one-time `secret_once` delivery, `file_ready` download events and audit for config/session/approval changes (including non-secret internal-key rotation markers). Enabling the assistant creates a dedicated internal API Key under the acting administrator (plaintext stored only encrypted; usage charged to the owner's quota) and the feature stays off until an administrator enables it. Adds the WebUI page `/ui/assistant` (conversation, structured approval cards, mode warnings, settings/dedicated-key panel, downloads and one-time secrets), 11 `aigatectl assistant ...` commands plus the streaming client (`aigatectl assistant sessions stream`, arbitrary string session/approval IDs), and documentation updates (`docs/API*`, `docs/CLI*`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`, `docs/er-diagram.md`, `NOTICE`). No new required flag or environment variable beyond the existing master key.
+- **Admin management assistant (admin-only, disabled by default).** Adds 11 admin-only endpoints under `/admin/assistant/*` (config read/save, own-session CRUD with pagination, message submit returning `202 {run_id, mode}`, SSE event stream with `after`/`Last-Event-ID` replay, cancel, and tool-approval decision), documented in `docs/API.md` / `docs/API.zh-CN.md` §3.21 and `docs/openapi.yaml`. Sessions run an in-process agent with three approval modes (`manual`, `auto_review`, `full_auto`), a generated tool catalog restricted to control-plane operations (excluding all `/admin/assistant/*` routes), structured approval cards, one-time `secret_once` delivery, `file_ready` download events and audit for config/session/approval changes (including non-secret internal-key rotation markers). Enabling the assistant creates a dedicated internal API Key under the acting administrator (plaintext stored only encrypted; usage charged to the owner's quota) and the feature stays off until an administrator enables it. Adds the Admin Assistant WebUI (a bottom-right floating launcher that expands a conversation window with minimize and full-screen controls, plus the standalone `/ui/assistant` page; conversation, structured approval cards, mode warnings, settings/dedicated-key panel, downloads and one-time secrets), 11 `aigatectl assistant ...` commands plus the streaming client (`aigatectl assistant sessions stream`, arbitrary string session/approval IDs), and documentation updates (`docs/API*`, `docs/CLI*`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`, `docs/er-diagram.md`, `NOTICE`). No new required flag or environment variable beyond the existing master key.
 - **Key summary page.** Clicking a key name in the console key list opens the read-only
   summary at `/ui/keys/:keyId`: identity details and key-level rate limits, a two-layer quota
   view (key rules as the main layer, owner quota as a companion) and interval usage by
@@ -40,14 +40,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and session and turn time ranges now use `started_at = min(created_at)` and
   `ended_at = max(created_at + latency)`. Historical rows have no session fields and are not
   backfilled, and requests without a session identifier never appear in the sessions tab.
+- **Memory library page.** The WebUI adds a Security → Memory library page at /ui/memory for
+  creating, editing and deleting API-key-to-MemoryCore identity bindings; bindings apply only when
+  the gateway runs with -memory=core. With no bindings yet, the page shows a step-by-step setup
+  guide covering TencentDB-Agent-Memory installation, MemoryCore and AIGate configuration, identity
+  preparation and the binding form.
 
 ### Changed
 
+- **Admin Assistant window layout refresh.** The floating assistant window now uses a single
+  toolbar row for the model/status pill and icon-only New conversation, Conversations, Settings
+  and Instructions actions (consistent 18px icon set), shows the conversation title and running
+  state in a slim compact bar, moves the approval-mode selector into the composer footer, aligns
+  message and composer paddings, centers full-screen message content, restyles tool-call and
+  approval cards (stacked change rows, status callouts) and cleans up session drawer items (icon
+  actions, tighter rows). The settings drawer groups status, chat models, approval/activation and
+  dedicated API key cards with consistent field heights, a key property grid and icon action
+  buttons; the key editor drawer follows the same spacing.
+- **Admin Assistant chat and settings polish.** The floating chat window now uses a compact header
+  with icon-only Settings/Instructions actions, shows the current conversation title and running
+  state in compact mode, offers quick-start prompts in empty conversations and a Jump to latest
+  button when the user scrolls up; message bubbles cap their width for readability. The settings
+  drawer now presents an assistant status summary, sectioned cards, inline field validation with
+  focus on the first invalid field, a fixed footer save action, and a clearer dedicated-key card.
 - `GET /admin/settings` and `GET /admin/usage/summary` are now department-scoped reads rather than admin-only; `admin` behaviour is unchanged and `PUT /admin/settings` remains admin-only.
 - **Provider protocol select.** The provider drawer offers `systemone` again when creating a model; discovered `decisions` models still default to `openai-decisions`.
 
 ### Fixed
 
+- **Admin Assistant full-screen drawers and dark-mode bubbles.** Opening Settings or Conversations
+  from the full-screen assistant no longer renders the drawer behind the full-screen overlay, and
+  user message bubbles keep readable text contrast in dark mode.
+- **Admin Assistant floating window.** The launcher now sits higher above the bottom edge; a user
+  message is shown once while the server-persisted history catches up; streaming replies and new
+  tool output auto-scroll to the newest content unless the user scrolls up; and the compact window
+  provides a direct New Conversation action in its main toolbar.
 - **Kilo Code turn grouping.** Requests from Kilo Code (`User-Agent` product token `kilo-code`) now
   resolve their session from `x-session-id` / `x-session-affinity` and other Kilo session headers
   or the body `prompt_cache_key`, and group by the latest human ask; synthetic environment details,

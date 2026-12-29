@@ -17,6 +17,10 @@ import { clearToken, setToken } from "@/lib/session";
 
 import { AppLayout } from "./AppLayout";
 
+vi.mock("@/pages/assistant/AssistantWidget", () => ({
+  AssistantWidget: () => <div data-testid="assistant-widget" />,
+}));
+
 function expectClasses(el: Element | null, classes: string[]) {
   expect(el).not.toBeNull();
   for (const name of classes) {
@@ -65,7 +69,7 @@ function mockFetch(role = "admin", unreadCount = 0) {
   });
 }
 
-function renderLayout(role: AuthUser["role"] | null = "admin") {
+function renderLayout(role: AuthUser["role"] | null = "admin", initialPath = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const auth: AuthUser | null = role
     ? { id: 1, username: "tester", email: "", role, group_id: 0, group_name: "" }
@@ -75,13 +79,14 @@ function renderLayout(role: AuthUser["role"] | null = "admin") {
       <QueryClientProvider client={client}>
         <AuthContext.Provider value={auth}>
         <MemoryRouter
-          initialEntries={["/"]}
+          initialEntries={[initialPath]}
           future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
           <Routes>
             <Route element={<AppLayout />}>
               <Route index element={<div>content</div>} />
               <Route path="my/notifications" element={<div>notifications page</div>} />
+              <Route path="assistant" element={<div>assistant page</div>} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -209,5 +214,31 @@ describe("AppLayout", () => {
     const { container } = renderLayout(null);
     await waitFor(() => expect(container.querySelector("aside nav")).not.toBeNull());
     expect(container.querySelectorAll("aside nav a")).toHaveLength(0);
+  });
+
+  it("shows the floating assistant entry to admins outside the standalone assistant page", async () => {
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch("admin"));
+
+    renderLayout("admin");
+    expect(await screen.findByTestId("assistant-widget")).toBeTruthy();
+  });
+
+  it("hides the floating assistant entry from group admins", async () => {
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch("group_admin"));
+
+    const { container } = renderLayout("group_admin");
+    await waitFor(() => expect(container.querySelector("aside nav")).not.toBeNull());
+    expect(screen.queryByTestId("assistant-widget")).toBeNull();
+  });
+
+  it("hides the floating assistant entry on the standalone assistant page", async () => {
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch("admin"));
+
+    renderLayout("admin", "/assistant");
+    expect(await screen.findByText("assistant page")).toBeTruthy();
+    expect(screen.queryByTestId("assistant-widget")).toBeNull();
   });
 });
