@@ -252,9 +252,9 @@ func TestListServiceModelsMode(t *testing.T) {
 		"svc-chat":           {"chat", []string{"openai-completions"}, true},
 		"svc-emb":            {"embedding", []string{"openai-embeddings"}, false},
 		"svc-dec":            {"decisions", []string{"openai-decisions"}, false},
-		"svc-mixed":          {"embedding", []string{"openai-completions", "openai-embeddings"}, false},
+		"svc-mixed":          {"embedding", []string{"openai-completions", "openai-embeddings"}, true},
 		"svc-mixed-dec":      {"embedding", []string{"openai-decisions", "openai-embeddings"}, false},
-		"svc-mixed-chat-dec": {"decisions", []string{"openai-completions", "openai-decisions"}, false},
+		"svc-mixed-chat-dec": {"decisions", []string{"openai-completions", "openai-decisions"}, true},
 		"svc-empty":          {"chat", []string{}, false},
 	}
 	seen := map[string]bool{}

@@ -48,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Admin Assistant reviewer protocol filter relaxed.** `GET /admin/service-models` now reports
+  `reviewer_compatible: true` whenever `protocols` contains `openai-completions` (previously every
+  entry had to be `openai-completions`), and reviewer validation accepts enabled `chat` models
+  whose candidate protocol set contains `openai-completions`. API docs and `openapi.yaml` updated.
 - **Admin Assistant window layout refresh.** The floating assistant window now uses a single
   toolbar row for the model/status pill and icon-only New conversation, Conversations, Settings
   and Instructions actions (consistent 18px icon set), shows the conversation title and running

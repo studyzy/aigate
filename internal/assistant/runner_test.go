@@ -53,6 +53,7 @@ type assistantTestFixture struct {
 	reviewer         *model.AIModel
 	anthropicService *model.AIModel
 	embeddingService *model.AIModel
+	mixedReviewer    *model.AIModel
 }
 
 // newAssistantTestFixture 构造隔离的 SQLite Store 与上述模型/管理员。
@@ -99,6 +100,10 @@ func newAssistantTestFixture(t *testing.T) *assistantTestFixture {
 	openAIUp := createUpstream("openai-upstream", protocol.TypeOpenAICompletions)
 	anthropicUp := createUpstream("anthropic-upstream", protocol.TypeAnthropicMessages)
 	embeddingUp := createUpstream("embedding-upstream", protocol.TypeOpenAIEmbeddings)
+	mixedReviewer := createService("assistant-reviewer-mixed", openAIUp)
+	if err := store.CreateAIModelTarget(ctx, &model.AIModelTarget{RouterID: mixedReviewer.ID, UpstreamID: anthropicUp.ID, Enabled: true}); err != nil {
+		t.Fatalf("create mixed reviewer target: %v", err)
+	}
 	return &assistantTestFixture{
 		store:            store,
 		group:            group,
@@ -108,6 +113,7 @@ func newAssistantTestFixture(t *testing.T) *assistantTestFixture {
 		reviewer:         createService("assistant-reviewer", openAIUp),
 		anthropicService: createService("assistant-anthropic", anthropicUp),
 		embeddingService: createService("assistant-embedding", embeddingUp),
+		mixedReviewer:    mixedReviewer,
 	}
 }
 

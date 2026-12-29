@@ -5876,7 +5876,7 @@ paths:
       description: |
         仅 `role=admin` 可访问。请求体是完整配置（`enabled`、`service_model_id`、`reviewer_service_model_id`、
         `risk_threshold`、`approval_timeout_seconds`、`rebuild_internal_key`）。`service_model_id` 必填且
-        必须是启用中的 `chat` 服务模型；审查模型缺省 0 表示与助手模型相同，仅允许使用 `openai-completions`
+        必须是启用中的 `chat` 服务模型；审查模型缺省 0 表示与助手模型相同，仅允许候选协议集合包含 `openai-completions`
         （OpenAI Chat Completions）协议的服务模型；`risk_threshold` 0–100、`approval_timeout_seconds` 30–1800，
         越界或非法请求 400。
         启用时在同一事务内为当前操作管理员创建/原地重建内部专用 API Key 并同步助手/审查模型绑定，
@@ -13447,8 +13447,8 @@ components:
           type: boolean
           readOnly: true
           description: |
-            只读：`protocols` 非空且全部为 `openai-completions` 时为 `true`（管理助手审查模型协议
-            白名单口径）；无候选或含其他协议为 `false`。**仅 `GET /admin/service-models`
+            只读：`protocols` 包含 `openai-completions` 时为 `true`（管理助手审查模型协议
+            白名单口径）；无候选或不包含该协议为 `false`。**仅 `GET /admin/service-models`
             列表响应返回**，单资源响应省略该字段。
         name:
           type: string
