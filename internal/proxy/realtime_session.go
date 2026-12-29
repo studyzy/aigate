@@ -67,8 +67,9 @@ type realtimePumpOptions struct {
 	sess          *realtimeSession
 }
 
-// runRealtimeSession 并发跑两个方向（每方向单 goroutine 保序），任一方向结束即取消另一侧。
-// 所有等待使用连接 ctx；退出前 cancel + CloseNow，配额/限流状态由入口的 defer 兜底释放。
+// runRealtimeSession 并发跑两个方向（每方向单 goroutine 保序），任一方向结束即收尾另一侧。
+// 所有等待使用连接 ctx；退出前先写脱敏关闭帧、再 cancel + CloseNow，
+// 配额/限流状态由入口的 defer 兜底释放。
 func (h *Handler) runRealtimeSession(
 	ctx context.Context,
 	client, upstream *websocket.Conn,
@@ -102,12 +103,15 @@ func (h *Handler) runRealtimeSession(
 	case <-ctx.Done():
 		stop = realtimeStop{code: websocket.StatusNormalClosure, category: "cancelled"}
 	}
-	// 另一个方向立即取消；错误事件与关闭码只对客户端一侧发出，不回显上游原始关闭原因。
-	cancel()
+	// 先写错误事件与关闭帧，再取消 pump ctx：websocket 库给仍在读帧的 pump 注册的
+	// setupReadTimeout 会在 ctx 取消时直接关闭连接，若先 cancel 会抢在关闭帧写出前
+	// 把客户端连接关掉，客户端只收到 EOF 而收不到 §6.8 的关闭码。
+	// 错误事件与关闭码只对客户端一侧发出，不回显上游原始关闭原因。
+	realtimeClose(client, ingress, stop.code, stop.failure)
 	if sess != nil && sess.Cancel != nil {
 		sess.Cancel()
 	}
-	realtimeClose(client, ingress, stop.code, stop.failure)
+	cancel()
 	_ = upstream.CloseNow()
 
 	if stop.category != "" {

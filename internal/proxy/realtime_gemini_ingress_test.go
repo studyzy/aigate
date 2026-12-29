@@ -194,8 +194,16 @@ func glAssertSetup(t *testing.T, frame rtFrame, wantModel string) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("setup = %s, want %s (only model rewritten)", frame.Body, wantBody)
 	}
-	if strings.Contains(wantModel, "models/models/") {
-		t.Fatalf("rewritten model %q contains doubled models/ prefix", wantModel)
+	setup, ok := got["setup"].(map[string]any)
+	if !ok {
+		t.Fatalf("setup object missing: %s", frame.Body)
+	}
+	gotModel, ok := setup["model"].(string)
+	if !ok {
+		t.Fatalf("setup.model is not a string: %s", frame.Body)
+	}
+	if gotModel != wantModel || strings.Contains(gotModel, "models/models/") {
+		t.Fatalf("setup.model = %q, want %q without doubled models/ prefix", gotModel, wantModel)
 	}
 }
 
@@ -316,6 +324,7 @@ func TestGeminiLiveIngress_FirstFrame(t *testing.T) {
 	}
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
+			before := hub.handshakes.Load()
 			conn, resp, err := glDial(t, e, "", glHeaders(e.token))
 			if err != nil {
 				t.Fatalf("dial: %v (response=%+v)", err, resp)
@@ -333,16 +342,23 @@ func TestGeminiLiveIngress_FirstFrame(t *testing.T) {
 			if tc.wantText != "" && !strings.Contains(strings.Join(texts, " "), tc.wantText) {
 				t.Fatalf("error frames = %v, want %q", texts, tc.wantText)
 			}
+			if got := hub.handshakes.Load(); got != before {
+				t.Fatalf("upstream handshakes = %d, want %d (invalid first frame must not dial upstream)", got, before)
+			}
 		})
 	}
 
 	t.Run("models prefix and slash service name", func(t *testing.T) {
+		before := hub.handshakes.Load()
 		conn, resp, err := glDial(t, e, "", glHeaders(e.token))
 		if err != nil {
 			t.Fatalf("dial: %v (response=%+v)", err, resp)
 		}
 		glWrite(t, conn, glSetup("models/voice/gemini"))
 		glAssertSetup(t, rtNextFrame(t, hub), "models/"+glModelID)
+		if got := hub.handshakes.Load(); got != before+1 {
+			t.Fatalf("upstream handshakes = %d, want %d (valid setup must dial upstream once)", got, before+1)
+		}
 		rtCloseClient(conn)
 	})
 
@@ -351,16 +367,16 @@ func TestGeminiLiveIngress_FirstFrame(t *testing.T) {
 		old := provider.RealtimeGeminiSetupTimeout
 		provider.RealtimeGeminiSetupTimeout = 120 * time.Millisecond
 		t.Cleanup(func() { provider.RealtimeGeminiSetupTimeout = old })
+		before := hub.handshakes.Load()
 		conn, resp, err := glDial(t, e, "", glHeaders(e.token))
 		if err != nil {
 			t.Fatalf("dial: %v (response=%+v)", err, resp)
 		}
 		glAssertFrameError(t, conn, websocket.StatusInvalidFramePayloadData, http.StatusBadRequest, "INVALID_ARGUMENT")
+		if got := hub.handshakes.Load(); got != before {
+			t.Fatalf("upstream handshakes = %d, want %d (setup timeout must not dial upstream)", got, before)
+		}
 	})
-
-	if got := hub.handshakes.Load(); got != 1 {
-		t.Fatalf("upstream handshakes = %d, want 1 (only the valid setup frame dials upstream)", got)
-	}
 }
 
 // mustServiceModelID 取下游名的 ID，便于把多个下游名绑定到同一密钥。
@@ -486,18 +502,77 @@ func TestGeminiLiveIngress_AdmissionFailure(t *testing.T) {
 	}
 }
 
-// TestGeminiLiveIngress_UpstreamFailures 钉住上游握手拒绝按上游故障口径处理，不换候选。
+// TestGeminiLiveIngress_UpstreamFailures 钉住上游握手拒绝与 101 后异常关闭按上游故障口径
+// 处理：脱敏错误帧 + 1011 关闭码、不回显原始关闭原因、不换候选。
 func TestGeminiLiveIngress_UpstreamFailures(t *testing.T) {
-	e := newGLEnv(t, func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "upstream denied", http.StatusUnauthorized)
-	}, glService, glModelID)
-	conn, resp, err := glDial(t, e, "", glHeaders(e.token))
-	if err != nil {
-		t.Fatalf("dial: %v (response=%+v)", err, resp)
-	}
-	glWrite(t, conn, glSetup(glService))
-	glAssertFrameError(t, conn, websocket.StatusInternalError, http.StatusBadGateway, "UNAVAILABLE")
-	if got := e.rec.Calls(); got != 1 {
-		t.Fatalf("upstream handshakes = %d, want 1 (no session-level fallback)", got)
-	}
+	t.Run("handshake rejection", func(t *testing.T) {
+		e := newGLEnv(t, func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "upstream denied", http.StatusUnauthorized)
+		}, glService, glModelID)
+		conn, resp, err := glDial(t, e, "", glHeaders(e.token))
+		if err != nil {
+			t.Fatalf("dial: %v (response=%+v)", err, resp)
+		}
+		glWrite(t, conn, glSetup(glService))
+		glAssertFrameError(t, conn, websocket.StatusInternalError, http.StatusBadGateway, "UNAVAILABLE")
+		if got := e.rec.Calls(); got != 1 {
+			t.Fatalf("upstream handshakes = %d, want 1 (no session-level fallback)", got)
+		}
+	})
+
+	t.Run("policy close after 101 is sanitized", func(t *testing.T) {
+		const rawReason = "upstream-secret-reason"
+		e := newGLEnv(t, func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.CloseNow()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, _, err := conn.Read(ctx); err != nil {
+				return
+			}
+			_ = conn.Close(websocket.StatusPolicyViolation, rawReason)
+		}, glService, glModelID)
+		conn, resp, err := glDial(t, e, "", glHeaders(e.token))
+		if err != nil {
+			t.Fatalf("dial: %v (response=%+v)", err, resp)
+		}
+		glWrite(t, conn, glSetup(glService))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var texts []string
+		for {
+			_, b, err := conn.Read(ctx)
+			if err == nil {
+				texts = append(texts, string(b))
+				continue
+			}
+			if code := websocket.CloseStatus(err); code != websocket.StatusInternalError {
+				t.Fatalf("close code = %d, want 1011 (error=%v, texts=%v)", code, err, texts)
+			}
+			if strings.Contains(err.Error(), rawReason) {
+				t.Fatalf("close error leaks upstream reason: %v", err)
+			}
+			break
+		}
+		found := false
+		for _, text := range texts {
+			if !strings.Contains(text, `"error"`) {
+				continue
+			}
+			got := glDecodeError(t, text)
+			if got.Error.Code != http.StatusBadGateway || got.Error.Status != "UNAVAILABLE" {
+				t.Fatalf("error frame = %+v, want 502 UNAVAILABLE", got)
+			}
+			found = true
+		}
+		if !found {
+			t.Fatalf("no Gemini error frame before 1011 close (texts=%v)", texts)
+		}
+		if got := e.rec.Calls(); got != 1 {
+			t.Fatalf("upstream handshakes = %d, want 1 (no session-level fallback)", got)
+		}
+	})
 }
