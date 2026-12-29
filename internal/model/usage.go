@@ -59,6 +59,10 @@ type LLMUsageLog struct {
 	TurnSource string `gorm:"size:16;not null;default:''"`
 	// TurnID 是请求头 X-Conversation-Request-ID 的原始标识（仅 header 来源有值）。
 	TurnID string `gorm:"size:191;not null;default:''"`
+	// SessionKey 是按 API Key 作用域计算的会话分组键（64 位十六进制）；无会话时为空。
+	SessionKey string `gorm:"size:64;not null;default:'';index"`
+	// SessionID 是清洗后的原始会话标识（仅展示，如 X-Conversation-ID）；无会话时为空。
+	SessionID string `gorm:"size:128;not null;default:''"`
 	// RequestID 是请求日志行 ID（X-AIGate-Request-Id），仅 requestlog 实际采集时写入。
 	RequestID              string `gorm:"size:64;not null;default:'';index"`
 	PromptTokens           int    `gorm:"not null;default:0"`
@@ -383,6 +387,9 @@ type UsageFilter struct {
 	// ProviderModelID 按上游模型过滤；ServiceModelID 按下游对外模型过滤。
 	ProviderModelID uint
 	ServiceModelID  uint
+	// SessionKey 按会话键过滤用量行（64 位小写十六进制），是调用级条件；仅 /admin/usage/turns
+	// 的查询/处理器设置，其他接口不得设置，空值不过滤。
+	SessionKey string
 	// QuotaCounted 为 true 时 ListUsageLogs 只返回计入配额（count_toward_quota = true）的明细。
 	// 该字段只由 ListUsageLogs 读取，不要放进公共 applyUsageFilter：
 	// daily_usage_summaries 没有该列，且既有聚合口径不应被改变。
@@ -641,6 +648,9 @@ func (s *Store) applyUsageFilter(q *gorm.DB, f UsageFilter, dateCol string) *gor
 	}
 	if f.ServiceModelID > 0 {
 		q = q.Where("service_model_id = ?", f.ServiceModelID)
+	}
+	if f.SessionKey != "" {
+		q = q.Where("session_key = ?", f.SessionKey)
 	}
 	return q
 }

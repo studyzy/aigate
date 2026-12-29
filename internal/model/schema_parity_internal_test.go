@@ -33,6 +33,7 @@ const (
 	userAccessTokenSQLPath = "../../sql/20261225-user-access-token.sql"
 	usageTurnsSQLPath      = "../../sql/20261225-usage-turns.sql"
 	quotaLedgerSQLPath     = "../../sql/20261226-quota-accounting.sql"
+	usageSessionsSQLPath   = "../../sql/20261229-usage-sessions.sql"
 )
 
 // TestInitSQLRenameIsComplete 断言 ai_model 合并后的表集合在 MySQL 建表脚本侧完成：
@@ -614,6 +615,46 @@ func TestInitSQLUsageTurnIndexes(t *testing.T) {
 		if !strings.Contains(string(raw), wantStmt) {
 			t.Errorf("sql/20261225-usage-turns.sql 缺少 %q", wantStmt)
 		}
+	}
+}
+
+// TestInitSQLUsageSessionIndexes 断言用量明细的会话分组键索引在 MySQL 建表脚本、
+// SQLite AutoMigrate 与增量升级脚本三侧同名同列：idx_llm_usage_logs_session_key(session_key)；
+// 增量脚本用两条 ALTER TABLE 分别加列与加索引。
+func TestInitSQLUsageSessionIndexes(t *testing.T) {
+	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+
+	const table = "llm_usage_logs"
+	const idxName = "idx_llm_usage_logs_session_key"
+	want := map[string]bool{"session_key": true}
+	if got := initSQLIndexKeys(t, table)[idxName]; !sameCols(got, want) {
+		t.Errorf("sql/init.sql 表 %q 的普通索引 %q 列集合不符：got %v, want %v", table, idxName, got, want)
+	}
+	if got := sqliteIndexKeys(t, store, table)[idxName]; !sameCols(got, want) {
+		t.Errorf("GORM 模型（SQLite）表 %q 的普通索引 %q 列集合不符：got %v, want %v", table, idxName, got, want)
+	}
+
+	path, err := filepath.Abs(usageSessionsSQLPath)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", usageSessionsSQLPath, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	if got := strings.Count(string(raw), "ALTER TABLE `"+table+"`"); got != 2 {
+		t.Errorf("sql/20261229-usage-sessions.sql 的 %s ALTER TABLE 语句数 = %d, want 2", table, got)
+	}
+	wantStmt := "ADD KEY `" + idxName + "` (`session_key`)"
+	if !strings.Contains(string(raw), wantStmt) {
+		t.Errorf("sql/20261229-usage-sessions.sql 缺少 %q", wantStmt)
 	}
 }
 

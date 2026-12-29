@@ -123,7 +123,9 @@ Incremental scripts for the 0.4.0 changes are documented in `CHANGELOG.md` (0.4.
 the FinOps settings columns and tables, and `sql/20261228-memory-bindings.sql` creates the
 `memory_bindings` table. Fresh installs from `sql/init.sql` already include them and must not
 run those scripts; `sql/20261228-mcp-openapi.sql` adds the
-`mcp_servers.spec_path` / `base_url` / `source` columns.
+`mcp_servers.spec_path` / `base_url` / `source` columns; `sql/20261229-usage-sessions.sql` adds the
+`llm_usage_logs.session_key` / `session_id` columns and the `idx_llm_usage_logs_session_key` index
+used by the usage sessions feature.
 
 ## Configuration reference
 
@@ -1565,8 +1567,11 @@ are upgrade-only, and a second run fails with `Duplicate column name` / `Duplica
 deliberately. (The management assistant is an Unreleased feature, not part of 0.4.0; its
 `sql/20261228-admin-assistant.sql` script uses plain `CREATE TABLE` without `IF NOT EXISTS`,
 is also upgrade-only, and is required on existing MySQL instances that enable the assistant —
-see "Management assistant".)
-The last line of the block below additionally appends the Unreleased `sql/20261229-agent-identification.sql` script in date order (see the section above); it also contains an `ALTER TABLE ... ADD COLUMN` statement that cannot be re-run and must be applied before starting the new binary.
+see "Management assistant". The usage page sessions is likewise an Unreleased feature, not part of
+0.4.0; its `sql/20261229-usage-sessions.sql` is upgrade-only and is listed below — run it for the
+sessions feature.) The last two lines of the block below append the Unreleased
+`sql/20261229-agent-identification.sql` and `sql/20261229-usage-sessions.sql` scripts in date order
+(see their dedicated sections); both must be applied before starting the new binary.
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # user/group/site limits + quota_soft_alerts
@@ -1582,4 +1587,16 @@ mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps settings
 mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings table
 mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers spec_path/base_url/source columns (MySQL only)
 mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules column + agent_profiles table (Unreleased; non-idempotent ALTER TABLE)
+mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs session_key/session_id columns + session_key index
 ```
+
+**Usage page sessions (`sql/20261229-usage-sessions.sql`, Unreleased).** Run this script before
+starting the new binary. The old binary ignores the new columns and keeps writing them with their
+empty defaults, so the script may be applied before upgrading. The two columns are added in a single
+`ALTER TABLE` statement **without** an `AFTER` clause, so MySQL 8 can apply the column addition as an
+INSTANT DDL; the separate `ADD KEY idx_llm_usage_logs_session_key` on the high-traffic
+`llm_usage_logs` table builds an index and needs a maintenance window. The script is upgrade-only and
+non-idempotent (a second run fails with `Duplicate column name` / `Duplicate key name`); fresh
+installs from `sql/init.sql` already include both columns and the index and must not run it, and
+SQLite picks them up through AutoMigrate. Historical rows are not backfilled: they keep empty session
+fields and do not appear in the sessions tab.

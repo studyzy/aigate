@@ -133,6 +133,7 @@ func Register(
 	m.HandleFunc("GET /admin/usage/export", handleUsageExport(store))
 	m.HandleFunc("GET /admin/usage/logs", handleUsageLogs(store))
 	m.HandleFunc("GET /admin/usage/turns", handleUsageTurns(store))
+	m.HandleFunc("GET /admin/usage/sessions", handleUsageSessions(store))
 	m.HandleFunc("GET /admin/usage/reconciliation", handleUsageReconciliation(store))
 	m.HandleFunc("POST /admin/usage/outbox/retry", handleUsageOutboxRetry(store))
 	m.HandleFunc("GET /admin/finops/showback", handleFinOpsShowback(store))

@@ -598,6 +598,8 @@ func (h *Handler) startResponsesBackground(
 		turnKey:        ti.Key,
 		turnSource:     ti.Source,
 		turnID:         ti.TurnID,
+		sessionKey:     ti.SessionKey,
+		sessionID:      ti.SessionID,
 		requestID:      requestlog.RequestIDFromContext(r.Context()),
 	}
 	if err := h.startResponseBackground(bg); err != nil {

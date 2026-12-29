@@ -1471,6 +1471,7 @@ func (h *Handler) logUsageWithGate(
 	}
 	ti := turnInfoFromContext(ctx)
 	entry.TurnKey, entry.TurnSource, entry.TurnID = ti.Key, ti.Source, ti.TurnID
+	entry.SessionKey, entry.SessionID = ti.SessionKey, ti.SessionID
 	entry.RequestID = requestlog.RequestIDFromContext(ctx)
 	if usage != nil {
 		entry.PromptTokens = usage.PromptTokens

@@ -26,6 +26,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Department-scoped read-only views for group admins.** `GET /admin/settings` returns a three-field display projection (`default_token_quota_rules`, `quota_unit`, `platform_currency`) to `group_admin`; `GET /admin/usage/summary` and the read-only user-plane quota/usage views (`GET /api/user/quota`, `/api/user/usage/summary`, `dashboard`, `logs`, `by-model`) accept department-scoped reads.
 - **Memory identity bindings.** New `memory_bindings` table plus admin API `GET/POST /admin/memory/bindings`, `PUT/DELETE /admin/memory/bindings/{id}` map each `sk-ag-` API key to your agent-memory identity (`memory_user_id`/`team_id`/`agent_id`, optional `task_id`, `enabled` defaults to `true`). One active binding per API key (soft delete allows recreation), 409 on conflict, 400 for invalid identity fields; deleting an API key cascades the logical delete. `aigatectl memory-binding list|create|update|delete` wraps the four routes, and `docs/openapi.yaml`/`docs/API*.md`/`docs/CLI*.md` are updated.
 - **Native MemoryCore integration (`-memory=core`).** New flags/environment variables `-memory` / `AIGATE_MEMORY` (`none` default, off; or `core`), `-memory-config` / `AIGATE_MEMORY_CONFIG` and `-memory-config-file` / `AIGATE_MEMORY_CONFIG_FILE` configure TencentDB Agent Memory Core (pinned v2.0.4 v3 API); enabling it never modifies Core source. On `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses` the gateway concurrently reads `/v3/core/read`, `/v3/scenario/ls` and `/v3/skill/listing` and appends a `<aigate_memory_context>` block to the upstream system prompt (chat/Anthropic, preserving existing blocks and `cache_control`) or `instructions` (Responses). After a successful final answer it writes the user/assistant turn to `/v3/conversation/add` and `/v3/skill/conversation/add` (skill writes carry `space_id = service_id`), chunked to 8192 UTF-16 code units; streaming turns write back the full assistant text. Responses strip the injected block from their response/SSE events and persisted `instructions`; `background:true` Responses, tool-call intermediate states and failed/truncated turns are not written back. Core errors, timeouts and unavailable credentials fail open with warnings (no retries), so the data plane still succeeds. The Core token is referenced by `credential_id` (stored in `credentials`, resolved on every request so rotation/disable takes effect without restart) and is never placed in the memory config; `-memory` is independent of `-callback`, so memory write-back and log callbacks can run together. Session identity uses the shared header/request-body chain. `docs/deploy.md` / `docs/deploy.zh-CN.md` gain the MemoryCore chapter (Core `TDAI_*` settings, `TDAI_SKILL_ENABLED=true` / `skill.enabled: true`, `V3_STRICT_ISOLATION=1`, LLM config, acceptance checks, credential and `memory-binding` steps, `-allow-private-upstreams` note for private/loopback Core, and session rules); `test/e2e/memory_test.go` adds the end-to-end smoke covering injection, L0/skill write-back, tool-call exclusion, default `-memory=none` behaviour and Core-down fail-open.
+- **Usage sessions tab.** The usage page gains a 会话 / Sessions tab after 轮次, showing one row per
+  session (all calls under one session key, scoped per API key): most recent activity, session ID,
+  agents, turn count, call count, models, status, tokens and settlement cost. Expanding a row shows
+  its ownership block and lazily loads that session's turns with inner pagination; turns still expand
+  to calls. New admin endpoint `GET /admin/usage/sessions` returns paginated session summaries
+  (ownership filters are session-level, model/date filters are call-level), and
+  `GET /admin/usage/turns` gains an optional `session_key` filter (64 lowercase hex, `400 invalid
+  session_key`) used to expand a session with `start`/`end`/model filters only. `aigatectl usage
+  sessions` and `usage turns --session-key` wrap both, with OpenAPI, assistant catalog, API/CLI/WebUI
+  docs, deploy docs and ER diagram updated. The gateway stores the session key and sanitized raw
+  session ID on `llm_usage_logs`; session identity is resolved independently of turn classification,
+  and session and turn time ranges now use `started_at = min(created_at)` and
+  `ended_at = max(created_at + latency)`. Historical rows have no session fields and are not
+  backfilled, and requests without a session identifier never appear in the sessions tab.
 - **Memory library page.** The WebUI adds a Security → Memory library page at /ui/memory for
   creating, editing and deleting API-key-to-MemoryCore identity bindings; bindings apply only when
   the gateway runs with -memory=core. With no bindings yet, the page shows a step-by-step setup
@@ -139,6 +153,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   self-check and online master-key rotation now include `assistant_config.internal_key_enc` and
   `assistant_approvals.arguments_enc` in addition to `credentials.secrets_json`,
   `webhooks.secret` and `settings.smtp_password`; see `docs/deploy.md` / `docs/deploy.zh-CN.md`.
+
+### Database migration
+
+- **MySQL: `sql/20261229-usage-sessions.sql`.** Adds `session_key` (`VARCHAR(64) NOT NULL DEFAULT ''`)
+  and `session_id` (`VARCHAR(128) NOT NULL DEFAULT ''`) to `llm_usage_logs` plus the
+  `idx_llm_usage_logs_session_key` index, for the usage sessions API and the `usage turns`
+  `session_key` filter. The column addition has no `AFTER` clause so MySQL 8 can apply it as an
+  INSTANT DDL; adding the index on the high-traffic table needs a maintenance window. Run the script
+  before upgrading the binary; the old binary ignores the new columns and keeps writing empty
+  defaults. The script is upgrade-only and non-idempotent (a second run fails with `Duplicate column
+  name` / `Duplicate key name`); fresh installs from `sql/init.sql` already include both columns and
+  the index and must not run it; SQLite picks them up through AutoMigrate. Historical rows are not
+  backfilled and do not appear in the sessions tab.
 
 ### Dependencies
 

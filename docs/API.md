@@ -2690,6 +2690,7 @@ by the latest call time inside the turn, newest first; each turn's `calls` are a
 | Parameter | Type | Notes |
 |-----------|------|-------|
 | `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | Same names and semantics as `/admin/usage/logs`. `user_id` / `group_id` / `api_key_id` are turn-level ownership: a matched turn returns all of its calls (including internal routing calls, whose ownership fields are 0 and whose `count_toward_quota` is `false`); `provider_model_id` / `service_model_id` and `start` / `end` apply to calls, so only matching calls are returned and the turn summary is recomputed from them. |
+| `session_key` | string | Optional and accepted only by this endpoint. Non-blank values must be 64 lowercase hexadecimal characters; blank means no filter and any other value returns `400` (`invalid session_key`). It is a call-level filter: only turns with at least one matching call carrying that session key are returned, and the turn summary is recomputed from the matching calls. |
 | `page` / `page_size` | integer | `page` defaults to 1; `page_size` defaults to 50 (capped at 500). Invalid values return `400` (`invalid page` / `invalid page_size`). |
 
 Ordering and pagination: turns are ordered by `MAX(created_at)` descending (ties broken by turn key
@@ -2698,10 +2699,17 @@ ordered by `created_at` ascending, ties broken by row id ascending.
 
 Summary semantics: `call_count = len(calls)`; `success_count` counts 2xx calls and `failure_count`
 the rest; the five token fields and `cost_platform_nanos` are sums over the turn's calls
-(`cost_platform_nanos` is a decimal string); `started_at` is the earliest call's
-`created_at - latency`, `ended_at` the latest `created_at`, and `duration_ms = ended_at - started_at`
-(milliseconds, non-negative); the turn-level `api_key_id` / `user_id` / `group_id` come from the
-earliest call with `api_key_id != 0`, falling back to the earliest call when all are 0.
+(`cost_platform_nanos` is a decimal string); `started_at` is the earliest call's `created_at`
+(request start), `ended_at` the latest call's `created_at + latency`, and
+`duration_ms = ended_at - started_at` (milliseconds, non-negative); the turn-level `api_key_id` /
+`user_id` / `group_id` come from the earliest call with `api_key_id != 0`, falling back to the
+earliest call when all are 0.
+
+Expanding a session: pass `session_key=<key>` (the `key` of a `/admin/usage/sessions` row) with only
+`start`, `end`, `provider_model_id`, `service_model_id` and pagination, omitting `user_id` /
+`group_id` / `api_key_id`. Ownership has already been applied at session level, so this keeps the
+returned `total` equal to that session's `turn_count`; per-turn ownership filters could match a
+different set of turns.
 
 `source` values: `header` (explicit `X-Conversation-Request-ID` request header; `turn_id` is the raw
 header value), `inferred` (no turn header; Codex groups by client `turn_id` with a session + latest-ask
@@ -2778,9 +2786,9 @@ fields match the `/admin/usage/logs` row object.
       "key": "8f3c2a0b9d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4",
       "source": "header",
       "turn_id": "conv-123",
-      "started_at": "2026-09-01T15:59:59.488Z",
-      "ended_at": "2026-09-01T16:00:00.512Z",
-      "duration_ms": 1024,
+      "started_at": "2026-09-01T16:00:00Z",
+      "ended_at": "2026-09-01T16:00:00.768Z",
+      "duration_ms": 768,
       "api_key_id": 3,
       "user_id": 2,
       "group_id": 1,
@@ -2854,10 +2862,99 @@ fields match the `/admin/usage/logs` row object.
 }
 ```
 
-Errors: `400` for an invalid date, id filter, or pagination value; `500` on a database error. The
+Errors: `400` for an invalid date, id filter, `session_key`, or pagination value (`session_key` is
+accepted only by this endpoint); `500` on a database error. The
 legacy `/admin/usage/logs` and `/admin/usage/export` endpoints keep their fields and semantics;
 `/api/user/usage/logs` keeps its pagination and isolation semantics with the service-model-safe
 fields described in §4.3.
+
+#### GET /admin/usage/sessions
+
+Usage aggregated by session. A session is all calls sharing one session key: one API key's calls
+that resolved the same session identifier, including several turns, auxiliary requests and internal
+routing calls. Sessions are paginated by the latest matching call time inside the session
+(`MAX(created_at)` descending, ties broken by session key descending). The response carries
+summaries only — no turns or calls; expand a session with
+`GET /admin/usage/turns?session_key=<key>`.
+
+| Parameter | Type | Notes |
+|-----------|------|-------|
+| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | Same names and semantics as `/admin/usage/logs`. `user_id` / `group_id` / `api_key_id` are session-level ownership: a session belongs to its earliest call with `api_key_id != 0` (falling back to the earliest call when all are 0). Ownership is resolved over all of the session's calls, so ownership filters select whole sessions and are not affected by the call-level `provider_model_id` / `service_model_id` / `start` / `end` filters. Model and date filters apply to calls: only sessions with at least one matching call are returned, and the session summary is recomputed from the matching calls. |
+| `page` / `page_size` | integer | `page` defaults to 1; `page_size` defaults to 50 (capped at 500). Invalid values return `400` (`invalid page` / `invalid page_size`). |
+
+Scope and session identity: only rows with a non-empty `session_key` are included. Rows written
+before this feature and requests without a resolved session identifier have empty session fields,
+never appear in the sessions list and are not backfilled. The session identifier is resolved by the
+same per-client header/body rules described above under `/admin/usage/turns`, but independently of
+turn classification: a request belongs to its session whether it forms a `header`, `inferred` or
+`single` turn, is an auxiliary request, or is an internal call. Identifiers are trimmed; an
+identifier longer than 128 bytes, containing invalid UTF-8 or containing C0/DEL control characters
+is treated as missing. `session_id` is the sanitized raw identifier stored for display. The session
+key is scoped by API key (`api_key_id` + identifier hash): the same `session_id` under two different
+API keys yields two separate sessions that are never merged.
+
+Ownership: the session owner's `api_key_id` / `user_id` / `group_id` and `session_id` come from the
+session's ownership call — the earliest call with `api_key_id != 0` across the whole session
+(falling back to the earliest call when all are 0); `session_id` falls back to the earliest
+non-empty identifier in the session. Ownership is resolved once per session (not per call), so
+filtering long sessions stays bounded. Known limitation: when an API key changes group or ownership
+mid-session, earlier and later calls of the same session can carry different ownership fields; a
+session-level filter matches the whole session's matching calls and its result is not guaranteed to
+agree with per-turn ownership filtering in `/admin/usage/turns`.
+
+Summary semantics: `turn_count` is the number of distinct turns among matching calls (`turn_key`,
+historical rows falling back to `r:<id>`) and includes `single` turns — it equals the `total` of the
+turns returned when expanding with only `session_key`, the call-level filters and pagination;
+`call_count` is the number of matching calls; `success_count` counts 2xx calls and `failure_count`
+the rest; the five token fields and `cost_platform_nanos` (a decimal string) are sums over the
+matching calls; `started_at = min(created_at)` and `ended_at = max(created_at + latency)` over the
+matching calls (`created_at` is the request start time and `latency` its duration in milliseconds);
+`agents` is the sorted list of distinct non-empty agents; `models` is the list of distinct non-empty
+`{provider, model}` pairs sorted by `provider` then `model`. The response never includes `turns` or
+`calls`.
+
+```json
+{
+  "sessions": [
+    {
+      "key": "[REDACTED]",
+      "session_id": "conv-123",
+      "started_at": "2026-09-01T16:00:00Z",
+      "ended_at": "2026-09-01T16:00:00.768Z",
+      "api_key_id": 3,
+      "user_id": 2,
+      "group_id": 1,
+      "turn_count": 1,
+      "call_count": 2,
+      "success_count": 2,
+      "failure_count": 0,
+      "prompt_tokens": 240,
+      "completion_tokens": 80,
+      "total_tokens": 320,
+      "prompt_cache_read_tokens": 0,
+      "prompt_cache_write_tokens": 0,
+      "cost_platform_nanos": "1000000000",
+      "agents": ["dsh"],
+      "models": [
+        { "provider": "zhipu", "model": "glm-5.1" }
+      ]
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 50,
+  "currency": "CNY"
+}
+```
+
+Ordering and pagination: sessions are ordered by the latest matching call's `MAX(created_at)`
+descending (ties broken by session key descending); `total` is the number of matching sessions, and
+only the current page of session keys is aggregated. `sessions` is always an array (`[]` when empty).
+`currency` comes from `settings.platform_currency` and all `cost_platform_nanos` amounts use it.
+Errors: `401` without a valid token, `403` for a non-admin token such as `group_admin`, `400` for an
+invalid date, id filter or pagination value, and `500` on a database error. `session_key` is not a
+parameter of this endpoint; a malformed `session_key` is rejected with `400 invalid session_key`
+only by `/admin/usage/turns`.
 
 #### GET /admin/usage/export
 

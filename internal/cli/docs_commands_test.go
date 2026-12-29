@@ -90,8 +90,8 @@ func TestCLIPathsMatchDocs(t *testing.T) {
 	rows := parseDocsCommands(t)
 
 	// 总数与 docs/openapi.yaml 的控制面操作数一致（TestOpenAPICoverage 逐条断言覆盖）。
-	if len(rows) != 178 {
-		t.Fatalf("docs/CLI.md 命令总表 = %d 条, 期望 178", len(rows))
+	if len(rows) != 179 {
+		t.Fatalf("docs/CLI.md 命令总表 = %d 条, 期望 179", len(rows))
 	}
 
 	// 资源 → 文档声明的命令集合；同时拒绝退役命令名。
@@ -182,7 +182,7 @@ func expandDocPath(path string) string {
 }
 
 // TestCLIDocsDeclareFullCoverage 钉住文档的「命令与 openapi 控制面操作 1:1」口径：
-// 两份 CLI 文档都必须声称 178 条命令，不再出现旧的「端点未暴露 / 故意不在表内」
+// 两份 CLI 文档都必须声称 179 条命令，不再出现旧的「端点未暴露 / 故意不在表内」
 // 之类的排除说明，也不得保留退役路径/命令。
 func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 	for _, path := range []string{"../../docs/CLI.md", "../../docs/CLI.zh-CN.md"} {
@@ -199,8 +199,8 @@ func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 				t.Errorf("%s 仍含旧的排除说明 %q", path, banned)
 			}
 		}
-		if !strings.Contains(doc, "178") {
-			t.Errorf("%s 缺少 178 条命令计数", path)
+		if !strings.Contains(doc, "179") {
+			t.Errorf("%s 缺少 179 条命令计数", path)
 		}
 		for _, cmd := range []string{
 			"agent list", "agent create", "agent discover", "agent get",
@@ -220,6 +220,7 @@ func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 			"settings test-email",
 			"usage budgets",
 			"usage turns",
+			"usage sessions",
 			"usage reconciliation",
 			"usage outbox-retry",
 			"quota-requests list", "quota-requests approve", "quota-requests reject",
@@ -288,7 +289,7 @@ func TestAllResourcesHaveHelp(t *testing.T) {
 }
 
 // TestCLICommandTablesAreContiguous 断言两份 CLI 文档的命令总表都是连续的 GFM 表格：
-// 1–178 行之间不得出现空行或普通段落（否则渲染会断表），最后一行之后必须有空行再跟正文。
+// 1–179 行之间不得出现空行或普通段落（否则渲染会断表），最后一行之后必须有空行再跟正文。
 func TestCLICommandTablesAreContiguous(t *testing.T) {
 	for _, name := range []string{"docs/CLI.md", "docs/CLI.zh-CN.md"} {
 		data, err := os.ReadFile("../../" + name)
@@ -325,8 +326,8 @@ func TestCLICommandTablesAreContiguous(t *testing.T) {
 		if first < 0 {
 			t.Fatalf("%s 未找到命令表", name)
 		}
-		if len(numbers) != 178 {
-			t.Errorf("%s 命令表行数 = %d，期望 178", name, len(numbers))
+		if len(numbers) != 179 {
+			t.Errorf("%s 命令表行数 = %d，期望 179", name, len(numbers))
 		}
 		for i, n := range numbers {
 			if n != i+1 {

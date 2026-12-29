@@ -393,3 +393,22 @@ func TestAgentIdentificationMigrationMatchesInitSQL(t *testing.T) {
 		}
 	}
 }
+
+// TestUsageSessionsMigration 钉住用量页会话字段增量脚本的加列块：session_key / session_id
+// 两列，且高流量明细表加列不带 AFTER 位置子句（可用 INSTANT 在线加列）。
+func TestUsageSessionsMigration(t *testing.T) {
+	raw := readMigrationSQL(t, usageSessionsSQLPath)
+	blocks := migrationAlterBlocks(raw, "llm_usage_logs")
+	if len(blocks) != 2 {
+		t.Fatalf("%s 的 llm_usage_logs ALTER 语句块 = %d, want 2", usageSessionsSQLPath, len(blocks))
+	}
+	columnBlock := blocks[0]
+	for _, col := range []string{"session_key", "session_id"} {
+		if !strings.Contains(columnBlock, "ADD COLUMN `"+col+"`") {
+			t.Errorf("%s 的 llm_usage_logs 加列块缺少 %q", usageSessionsSQLPath, col)
+		}
+	}
+	if strings.Contains(columnBlock, "AFTER") {
+		t.Errorf("%s 的 llm_usage_logs 加列块仍带 AFTER 位置子句", usageSessionsSQLPath)
+	}
+}

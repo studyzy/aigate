@@ -18,9 +18,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
+
+// usageSessionKey 是合法的 64 位小写十六进制会话键，供 usage turns --session-key 用例复用。
+var usageSessionKey = strings.Repeat("ab", 32)
 
 // queryRecorded 是 httptest 服务捕获的一次请求快照，额外保留 r.URL.Query()
 // 以便断言 query flag 精确进入 URL，而非只核对方法与路径。
@@ -71,7 +75,7 @@ func recvQueryRecorded(t *testing.T, ch <-chan queryRecorded) queryRecorded {
 	}
 }
 
-// TestUsageCommands 逐字覆盖 §5 表格的 9 条 usage 命令（不带 query flag）。
+// TestUsageCommands 逐字覆盖 §5 表格的 10 条 usage 命令（不带 query flag）。
 func TestUsageCommands(t *testing.T) {
 	runCommandCases(t, []commandCase{
 		{
@@ -91,6 +95,12 @@ func TestUsageCommands(t *testing.T) {
 			args:       []string{"usage", "turns"},
 			wantMethod: http.MethodGet,
 			wantPath:   "/admin/usage/turns",
+		},
+		{
+			name:       "usage sessions",
+			args:       []string{"usage", "sessions"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/admin/usage/sessions",
 		},
 		{
 			name:       "usage export",
@@ -156,9 +166,15 @@ func TestQueryFlags(t *testing.T) {
 		},
 		{
 			name:      "usage turns",
-			args:      []string{"usage", "turns", "--page", "3", "--page-size", "10", "--start", "2026-01-01", "--api-key-id", "7", "--provider-model-id", "4", "--service-model-id", "9"},
+			args:      []string{"usage", "turns", "--page", "3", "--page-size", "10", "--start", "2026-01-01", "--api-key-id", "7", "--provider-model-id", "4", "--service-model-id", "9", "--session-key", usageSessionKey},
 			wantPath:  "/admin/usage/turns",
-			wantQuery: "api_key_id=7&page=3&page_size=10&provider_model_id=4&service_model_id=9&start=2026-01-01",
+			wantQuery: "api_key_id=7&page=3&page_size=10&provider_model_id=4&service_model_id=9&session_key=" + usageSessionKey + "&start=2026-01-01",
+		},
+		{
+			name:      "usage sessions",
+			args:      []string{"usage", "sessions", "--page", "3", "--page-size", "10", "--start", "2026-01-01", "--end", "2026-01-31", "--user-id", "2", "--group-id", "5", "--api-key-id", "7", "--provider-model-id", "4", "--service-model-id", "9"},
+			wantPath:  "/admin/usage/sessions",
+			wantQuery: "api_key_id=7&end=2026-01-31&group_id=5&page=3&page_size=10&provider_model_id=4&service_model_id=9&start=2026-01-01&user_id=2",
 		},
 		{
 			name:      "usage export",
