@@ -51,7 +51,13 @@ export function MCPPage() {
       .filter((tool) => tool.operations?.length)
       .map((tool) => ({ key: srv.id + "-" + tool.name, server: srv.name, tool }));
   });
-  const skippedOperations = catalogs.reduce((total, query) => total + (query.data?.skipped_operations ?? 0), 0);
+  // skipped_operations 是单台服务器目录的解析期统计；按服务器标注，避免跨服务器求和后看不出归属。
+  const skippedByServer = catalogs.flatMap((query, index) => {
+    const srv = (list.data?.mcp_servers ?? [])[index];
+    const count = query.data?.skipped_operations ?? 0;
+    if (!srv || count <= 0) return [];
+    return [{ key: srv.id, server: srv.name, count }];
+  });
 
   const remove = useApiMutation([["mcp-servers"]], (id: number) => api("/admin/mcp/servers/" + id, { method: "DELETE" }), {
     onSuccess: () => setDeleting(null),
@@ -181,8 +187,15 @@ export function MCPPage() {
               </div>
             ))}
           </dl>
-          {skippedOperations > 0 ? (
-            <p className="mt-3 text-xs text-slate-600">{t("mcp.skippedOperations", { count: skippedOperations })}</p>
+          {skippedByServer.length > 0 ? (
+            <dl className="mt-3 space-y-1">
+              {skippedByServer.map(({ key, server, count }) => (
+                <div key={key} data-testid={"mcp-skipped-" + key} className="flex items-center gap-2 text-xs text-slate-600">
+                  <dt className="font-medium text-slate-700">{server}</dt>
+                  <dd>{t("mcp.skippedOperations", { count })}</dd>
+                </div>
+              ))}
+            </dl>
           ) : null}
         </div>
       ) : null}

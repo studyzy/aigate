@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,6 +29,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -103,6 +105,48 @@ func (r *restRecorder) snapshot() []restHit {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.hits)
+}
+
+// logCapture 收集 slog 记录，用于断言本地调用只记录一次且级别跟随审计归类。
+type logCapture struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (c *logCapture) Enabled(context.Context, slog.Level) bool { return true }
+
+func (c *logCapture) Handle(_ context.Context, r slog.Record) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.records = append(c.records, r.Clone())
+	return nil
+}
+
+func (c *logCapture) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *logCapture) WithGroup(string) slog.Handler      { return c }
+
+func (c *logCapture) localCallRecords() []slog.Record {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := []slog.Record{}
+	for _, r := range c.records {
+		if strings.HasPrefix(r.Message, "OpenAPI 组工具本地调用") {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func recordStringAttr(r slog.Record, key string) (string, bool) {
+	got, ok := "", false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == key {
+			got, ok = a.Value.String(), true
+			return false
+		}
+		return true
+	})
+	return got, ok
 }
 
 func startRESTRecorder(t *testing.T, rec *restRecorder, respond func(w http.ResponseWriter, r *http.Request)) string {
@@ -199,7 +243,8 @@ func TestLocalCallRejectsUnauthorizedOperation(t *testing.T) {
 }
 
 // TestFinalURLStructConstructionRejectsHostConfusion 断言最终 URL 只由
-// url.Parse(base_url) 后设 Path/RawPath/RawQuery 构造，主机混淆与路径穿越一律拒绝。
+// url.Parse(base_url) 后设 Path/RawPath/RawQuery 构造，主机混淆与路径穿越一律拒绝，
+// 且逐项钉死错误归类：参数错误归 localArgsError，基址/SSRF 失败归 unreachable 哨兵。
 func TestFinalURLStructConstructionRejectsHostConfusion(t *testing.T) {
 	allowLoopbackUpstreams(t)
 	const base = "http://127.0.0.1:8080/prefix"
@@ -207,20 +252,21 @@ func TestFinalURLStructConstructionRejectsHostConfusion(t *testing.T) {
 		name, base, tmpl string
 		path, query      map[string]any
 		wantErr          bool
+		wantUnreachable  bool
 	}{
 		{name: "路径值 //", base: base, tmpl: "/v1/items/{id}", path: map[string]any{"id": "//evil.example/x"}, wantErr: true},
 		{name: "路径值 ..", base: base, tmpl: "/v1/items/{id}", path: map[string]any{"id": ".."}, wantErr: true},
 		{name: "编码斜杠", base: base, tmpl: "/v1/items/{id}", path: map[string]any{"id": "a%2Fb"}, wantErr: true},
 		{name: "编码反斜杠", base: base, tmpl: "/v1/items/{id}", path: map[string]any{"id": "a%5Cb"}, wantErr: true},
 		{name: "CRLF", base: base, tmpl: "/v1/items/{id}", path: map[string]any{"id": "a\r\nX-Evil: 1"}, wantErr: true},
-		{name: "userinfo", base: "http://user:pass@127.0.0.1:8080", tmpl: "/v1/items", wantErr: true},
+		{name: "userinfo", base: "http://user:pass@127.0.0.1:8080", tmpl: "/v1/items", wantErr: true, wantUnreachable: true},
 		{name: "模板 //", base: base, tmpl: "/v1//items", wantErr: true},
 		{name: "模板 ..", base: base, tmpl: "/v1/../admin", wantErr: true},
 		{name: "模板编码斜杠", base: base, tmpl: "/v1/items%2Fadmin", wantErr: true},
-		{name: "基址带变量", base: "http://127.0.0.1:8080/{env}", tmpl: "/v1/items", wantErr: true},
-		{name: "基址带 query", base: "http://127.0.0.1:8080/prefix?next=evil", tmpl: "/v1/items", wantErr: true},
-		{name: "非 http(s) scheme", base: "file:///etc/passwd", tmpl: "/v1/items", wantErr: true},
-		{name: "永久拒绝集", base: "http://169.254.169.254/latest", tmpl: "/meta", wantErr: true},
+		{name: "基址带变量", base: "http://127.0.0.1:8080/{env}", tmpl: "/v1/items", wantErr: true, wantUnreachable: true},
+		{name: "基址带 query", base: "http://127.0.0.1:8080/prefix?next=evil", tmpl: "/v1/items", wantErr: true, wantUnreachable: true},
+		{name: "非 http(s) scheme", base: "file:///etc/passwd", tmpl: "/v1/items", wantErr: true, wantUnreachable: true},
+		{name: "永久拒绝集", base: "http://169.254.169.254/latest", tmpl: "/meta", wantErr: true, wantUnreachable: true},
 		{
 			name: "正常构造", base: base, tmpl: "/v1/items/{id}",
 			path: map[string]any{"id": "a b"}, query: map[string]any{"limit": json.Number("2")},
@@ -233,6 +279,7 @@ func TestFinalURLStructConstructionRejectsHostConfusion(t *testing.T) {
 				if err == nil {
 					t.Fatalf("buildFinalURL(%q, %q) 未拒绝混淆/穿越: %s", tc.base, tc.tmpl, u)
 				}
+				assertFinalURLErrorKind(t, err, tc.wantUnreachable)
 				return
 			}
 			if err != nil {
@@ -248,6 +295,49 @@ func TestFinalURLStructConstructionRejectsHostConfusion(t *testing.T) {
 				t.Fatalf("RawQuery = %q, want limit=2", u.RawQuery)
 			}
 		})
+	}
+}
+
+// assertFinalURLErrorKind 钉死 URL 构造失败的封闭两类归类，且二者互斥。
+func assertFinalURLErrorKind(t *testing.T, err error, wantUnreachable bool) {
+	t.Helper()
+	var argsErr *localArgsError
+	unreachable := errors.Is(err, errLocalCallUnreachable)
+	argsFailure := errors.As(err, &argsErr)
+	if unreachable == argsFailure || unreachable != wantUnreachable {
+		t.Fatalf("错误归类 = unreachable:%v / invalid_arguments:%v, want unreachable:%v (%v)",
+			unreachable, argsFailure, wantUnreachable, err)
+	}
+}
+
+// TestFinalURLDifferentBaseURLHostFailsClosed 钉死 base_url 与 srv.URL 不同主机时
+// sameUpstreamHost 的 fail-closed 口径：归 unreachable 且零出站（仅 httptest 夹具）。
+func TestFinalURLDifferentBaseURLHostFailsClosed(t *testing.T) {
+	allowLoopbackUpstreams(t)
+	respond := func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }
+	originRec := &restRecorder{}
+	origin := startRESTRecorder(t, originRec, respond)
+	baseRec := &restRecorder{}
+	base := startRESTRecorder(t, baseRec, respond)
+	srv := localCallServer(origin)
+	srv.BaseURL = base
+
+	final, err := buildFinalURL(srv.BaseURL, "/v1/items/{id}", map[string]any{"id": "1"}, nil)
+	if err != nil {
+		t.Fatalf("结构化构造失败: %v", err)
+	}
+	if sameUpstreamHost(final, srv.URL) {
+		t.Fatalf("夹具未形成不同主机基准: %s vs %s", final, srv.URL)
+	}
+	audit := &model.MCPToolCall{RequestID: "rid-base-host"}
+	res, err := localCallGateway(newUpstreamTestStore(t)).localCall(context.Background(), srv, localCallSpec(), "items",
+		json.RawMessage(`{"operation":"put_item","arguments":{"path":{"id":"1"},"body":{"name":"n"}}}`),
+		localCallGrants(), audit)
+	if err == nil || res != nil || audit.ErrorKind != ErrorKindUpstreamUnreachable || rpcCode(err) != -32603 {
+		t.Fatalf("不同主机调用 = (%v, %v, %q, %d), want unreachable", res, err, audit.ErrorKind, rpcCode(err))
+	}
+	if got := len(originRec.snapshot()) + len(baseRec.snapshot()); got != 0 {
+		t.Fatalf("跨主机基准产生 %d 次出站，fail-closed 失效", got)
 	}
 }
 
@@ -594,6 +684,79 @@ func TestNon2xxSetsErrorKind(t *testing.T) {
 	})
 }
 
+// TestLocalCallLogsAfterResponseBody 钉死响应处理（正文读取与错误归类）完成后统一记录一次，
+// 2xx 正文读取失败不再打「完成」Info，日志级别/error_kind 与审计一致。
+func TestLocalCallLogsAfterResponseBody(t *testing.T) {
+	allowLoopbackUpstreams(t)
+	store := newUpstreamTestStore(t)
+	cases := []struct {
+		name      string
+		respond   func(w http.ResponseWriter)
+		wantLevel slog.Level
+		wantKind  string
+	}{
+		{
+			name:      "2xx 正文成功",
+			respond:   func(w http.ResponseWriter) { _, _ = io.WriteString(w, "ok") },
+			wantLevel: slog.LevelInfo, wantKind: ErrorKindSuccess,
+		},
+		{
+			name: "2xx 正文读取失败",
+			respond: func(w http.ResponseWriter) {
+				// 声明长度大于实际正文，客户端读正文时报 unexpected EOF。
+				w.Header().Set("Content-Length", "64")
+				_, _ = io.WriteString(w, "ok")
+			},
+			wantLevel: slog.LevelWarn, wantKind: ErrorKindUpstreamUnreachable,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := &logCapture{}
+			prev := slog.Default()
+			slog.SetDefault(slog.New(capture))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			rec := &restRecorder{}
+			base := startRESTRecorder(t, rec, func(w http.ResponseWriter, _ *http.Request) { tc.respond(w) })
+			audit := &model.MCPToolCall{RequestID: "rid-log"}
+			res, err := localCallGateway(store).localCall(context.Background(), localCallServer(base), localCallSpec(), "items",
+				json.RawMessage(`{"operation":"put_item","arguments":{"path":{"id":"1"},"body":{"name":"n"}}}`),
+				localCallGrants(), audit)
+			if audit.ErrorKind != tc.wantKind {
+				t.Fatalf("ErrorKind = %q, want %q (err=%v, res=%v)", audit.ErrorKind, tc.wantKind, err, textResult(res))
+			}
+			if tc.wantKind == ErrorKindSuccess && (err != nil || res == nil || textResult(res) != "ok") {
+				t.Fatalf("成功路径 = (%v, %v), err=%v", res, textResult(res), err)
+			}
+			if tc.wantKind != ErrorKindSuccess && (err == nil || res != nil) {
+				t.Fatalf("失败路径 = (%v, %v)", res, err)
+			}
+			records := capture.localCallRecords()
+			if len(records) != 1 {
+				t.Fatalf("本地调用日志 %d 条, want 1", len(records))
+			}
+			if records[0].Level != tc.wantLevel {
+				t.Errorf("日志级别 = %v, want %v", records[0].Level, tc.wantLevel)
+			}
+			if kind, ok := recordStringAttr(records[0], "error_kind"); !ok || kind != tc.wantKind {
+				t.Errorf("error_kind = %q (ok=%v), want %q", kind, ok, tc.wantKind)
+			}
+			statusOK := false
+			records[0].Attrs(func(a slog.Attr) bool {
+				if a.Key == "status_code" && a.Value.Kind() == slog.KindInt64 &&
+					a.Value.Int64() == http.StatusOK {
+					statusOK = true
+					return false
+				}
+				return true
+			})
+			if !statusOK {
+				t.Error("status_code 缺失或非 200")
+			}
+		})
+	}
+}
+
 // TestAuditNamespacedToolNameCarriesOperation 钉死 operation 落审计的字段与格式：
 // NamespacedToolName = <Prefix>-<group>/<operation>，ToolName 仍是组名。
 func TestAuditNamespacedToolNameCarriesOperation(t *testing.T) {
@@ -620,6 +783,33 @@ func TestAuditNamespacedToolNameCarriesOperation(t *testing.T) {
 	}
 	if audit.RequestID != "rid-audit" {
 		t.Errorf("RequestID 被覆盖: %q", audit.RequestID)
+	}
+}
+
+// TestAuditNamespacedToolNameMultibyteTruncation 钉死 varchar(255) 按 rune 边界截断：
+// 前缀/组名含多字节 UTF-8 时不得写入非法字符串，<Prefix>-<group>/<operation> 格式不变。
+func TestAuditNamespacedToolNameMultibyteTruncation(t *testing.T) {
+	srv := localCallServer("http://127.0.0.1:8080")
+	srv.Prefix = "网关前缀"
+	group := strings.Repeat("组", 90)
+	full := namespacedName(srv.Prefix, group) + "/put_item"
+	if len(full) <= maxAuditNameLen || utf8.ValidString(full[:maxAuditNameLen]) {
+		t.Fatal("夹具未覆盖字节截断切断 rune 的情形")
+	}
+	name := localAuditName(srv, group, "put_item")
+	if len(name) > maxAuditNameLen || len(name) < maxAuditNameLen-utf8.UTFMax+1 {
+		t.Errorf("截断长度 = %d, want 接近 %d 且不超过", len(name), maxAuditNameLen)
+	}
+	if !utf8.ValidString(name) {
+		t.Fatalf("截断产生非法 UTF-8: %q", name)
+	}
+	if !strings.HasPrefix(name, namespacedName(srv.Prefix, "")) {
+		t.Fatalf("格式前缀丢失: %q", name)
+	}
+	for _, r := range strings.TrimPrefix(name, namespacedName(srv.Prefix, "")) {
+		if r != '组' {
+			t.Fatalf("截断尾部出现破损 rune %q: %q", r, name)
+		}
 	}
 }
 

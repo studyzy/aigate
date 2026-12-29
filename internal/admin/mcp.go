@@ -180,7 +180,9 @@ func handleUpdateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		// 局部更新按合并后的 transport / spec_path 校验来源，保证 PUT 不会绕过统一校验器。
+		// 局部更新按合并后的 transport / spec_path 重读来源用于 hash 比对，保证 PUT
+		// 不会绕过统一校验器；只有二者实际变化时才把来源失败升级为 400，无关字段更新
+		// 不被 spec URL 临时不可用阻塞。
 		transport, specPath := before.Transport, before.SpecPath
 		if req.Transport != nil {
 			transport = *req.Transport
@@ -188,12 +190,23 @@ func handleUpdateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 		if req.SpecPath != nil {
 			specPath = *req.SpecPath
 		}
+		sourceChanged := (req.Transport != nil && *req.Transport != before.Transport) ||
+			(req.SpecPath != nil && *req.SpecPath != before.SpecPath)
 		var spec *mcp.OpenAPISpec
 		if transport == "openapi" && strings.TrimSpace(specPath) != "" {
 			spec, err = loadMCPSpec(r.Context(), gw, specPath)
 			if err != nil {
-				httpx.WriteError(w, http.StatusBadRequest, "openapi spec is unavailable or invalid")
-				return
+				// 错误链可能含完整路径 / query / 凭据，只记封闭分类的结构化字段。
+				slog.Warn("openapi 规格来源校验失败", "server_id", id,
+					"error_kind", mcpSpecErrorKind(err), "source_changed", sourceChanged)
+				if sourceChanged {
+					httpx.WriteError(w, http.StatusBadRequest, "openapi spec is unavailable or invalid")
+					return
+				}
+				// 来源临时不可用：沿用进程内快照，不误撤密钥授权、不清空可用目录。
+				if gw != nil {
+					spec = gw.SpecSnapshot(id)
+				}
 			}
 		}
 		// openapi 行的组名与 operation 标识绑定 spec 内容哈希：spec_path 变化、快照内容
@@ -343,21 +356,25 @@ func mcpImportAuditChanges(sources []mcp.ManifestSource, result mcpImportResult)
 	return changes
 }
 
-// loadMCPSpec 经 T7 的统一来源校验器读取并解析 spec_path；未装配 SpecSource 时
-// 使用 URL-only 严格默认（本地路径全拒、私网/回环默认拒），fail-closed 不放宽策略。
+// loadMCPSpec 经统一来源校验器的单一入口读取并解析 spec_path；未装配 SpecSource 时
+// ReadAndParseSpec 回落到 URL-only 严格默认（本地路径全拒、私网/回环默认拒），
+// fail-closed 不放宽策略。
 func loadMCPSpec(ctx context.Context, gw *mcp.Gateway, specPath string) (*mcp.OpenAPISpec, error) {
 	if gw == nil {
 		return nil, errors.New("mcp gateway is unavailable")
 	}
-	source := gw.SpecSource()
-	if source == nil {
-		source = &mcp.SpecSource{}
+	return mcp.ReadAndParseSpec(ctx, gw.SpecSource(), specPath)
+}
+
+// mcpSpecErrorKind 把来源读取 / 解析失败折叠成封闭的结构化分类；错误链可能含
+// spec 完整路径、query 或凭据，因此日志只记分类，绝不记错误链原文。
+func mcpSpecErrorKind(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "timeout"
+	default:
+		return "spec_unavailable_or_invalid"
 	}
-	data, isYAML, err := source.ReadSpec(ctx, specPath)
-	if err != nil {
-		return nil, err
-	}
-	return mcp.ParseOpenAPISpec(data, isYAML)
 }
 
 // handleTestMCPServerForm 实现 `POST /admin/mcp/servers/test`：探测未保存的表单。
@@ -559,9 +576,13 @@ func writeOpenAPIToolsPreview(w http.ResponseWriter, gw *mcp.Gateway, row *model
 // previewResponse 组装 openapi 型 /tools 预览：组工具、跳过数与按 reason 聚合的跳过摘要，
 // 以及只供参考的 derived_base_url 与由 base_url + spec 首个可调用 operation path 拼出的 example_url。
 func previewResponse(tools []mcpGroupTool, spec *mcp.OpenAPISpec, srv *mcp.Server) map[string]any {
-	baseURL := srv.BaseURL
-	if baseURL == "" {
-		baseURL = srv.URL
+	// 无快照时不把 base_url 回显成伪示例：derived/example 一律空串。
+	baseURL := ""
+	if spec != nil {
+		baseURL = srv.BaseURL
+		if baseURL == "" {
+			baseURL = srv.URL
+		}
 	}
 	return map[string]any{
 		"tools":                     tools,

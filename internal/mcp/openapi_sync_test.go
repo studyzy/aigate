@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -798,5 +800,242 @@ func TestSyncAuditFailureIsSystemicAndRetriesNextRound(t *testing.T) {
 	}
 	if creates != 1 {
 		t.Errorf("补齐后应恰有一条 create 审计, got %d, logs=%+v", creates, logs)
+	}
+}
+
+// TestParseManifestRejectsTopLevelArray：顶层数组没有 sources 键，按类型错误拒绝；
+// JSON 分支只认对象形态，不再误以为支持数组形态的「YAML/JSON 同构」。
+func TestParseManifestRejectsTopLevelArray(t *testing.T) {
+	for _, doc := range []string{
+		`[]`,
+		`[{"name":"svc_a","spec_path":"/srv/spec.yaml"}]`,
+		"- name: svc_a\n  spec_path: /srv/spec.yaml\n",
+	} {
+		sources, err := mcp.ParseManifest([]byte(doc))
+		if err == nil || sources != nil {
+			t.Errorf("顶层数组应被拒绝: doc=%q sources=%+v err=%v", doc, sources, err)
+		}
+	}
+	// 对象形态仍同构，显式空数组仍是有意识清空。
+	for _, doc := range []string{`{"sources":[]}`, "sources: []\n",
+		`{"sources":[{"name":"svc_a","spec_path":"/srv/spec.yaml"}]}`} {
+		if _, err := mcp.ParseManifest([]byte(doc)); err != nil {
+			t.Errorf("合法清单形态被误拒: doc=%q err=%v", doc, err)
+		}
+	}
+}
+
+// TestSyncBadEntryKeepsExistingRowEnabled 固定刻意的保守语义：坏条目仍计入
+// present，单条失败时不停用已有 manifest 行（启动期撤销已作兜底）。
+func TestSyncBadEntryKeepsExistingRowEnabled(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	good := writeSpec(t, root, "good.yaml", fixtureSpec(t))
+	bad := writeSpec(t, root, "bad.yaml", "not an openapi document")
+	gw, store := newSyncGateway(t, root)
+	src := mcp.ManifestSource{
+		Name: "svc_keep", SpecPath: good, BaseURL: "https://api.example.test", Enabled: true,
+	}
+	if _, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "admin"); err != nil {
+		t.Fatalf("首次同步失败: %v", err)
+	}
+	row := serverByName(t, store, src.Name)
+	if row == nil || !row.Enabled {
+		t.Fatalf("预置启用行缺失: %+v", row)
+	}
+	broken := src
+	broken.SpecPath = bad
+	res, err := gw.SyncManifest(ctx, []mcp.ManifestSource{broken}, "admin")
+	if err != nil {
+		t.Fatalf("坏条目不得阻断同步: %v", err)
+	}
+	if res.Skipped != 1 || res.Disabled != 0 || res.Created != 0 || len(res.Errors) != 1 {
+		t.Fatalf("坏条目应跳过且不停用: %+v", res)
+	}
+	after := serverByName(t, store, src.Name)
+	if after == nil || after.ID != row.ID || !after.Enabled {
+		t.Errorf("坏条目误停用已有行: %+v", after)
+	}
+}
+
+// TestSyncManifestConcurrentPhaseTwoIsSerialized：并发 import 与启动同步的阶段二
+// 串行化，不撞唯一键、不重复写 create 审计。
+func TestSyncManifestConcurrentPhaseTwoIsSerialized(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	p := writeSpec(t, root, "svc.yaml", fixtureSpec(t))
+	gw, store := newSyncGateway(t, root)
+	sources := []mcp.ManifestSource{{
+		Name: "svc_conc", SpecPath: p, BaseURL: "https://api.example.test", Enabled: true,
+	}}
+	const rounds = 4
+	errs := make(chan error, rounds)
+	var wg sync.WaitGroup
+	for i := 0; i < rounds; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := gw.SyncManifest(ctx, sources, "admin")
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("并发同步失败: %v", err)
+		}
+	}
+	rows, err := store.ListMCPServers(ctx, false)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("并发同步应恰好建一行: rows=%+v err=%v", rows, err)
+	}
+	logs, _, err := store.ListAdminAuditLogs(ctx, model.AdminAuditLogFilter{})
+	if err != nil {
+		t.Fatalf("读审计失败: %v", err)
+	}
+	creates := 0
+	for _, log := range logs {
+		if log.Action == "create" && log.ResourceName == "svc_conc" {
+			creates++
+		}
+	}
+	if creates != 1 {
+		t.Errorf("create 审计应恰有一条, got %d, logs=%+v", creates, logs)
+	}
+}
+
+// TestSyncStartupActorSecondResyncKeepsNewGrants：第二次 system/startup resync
+// 不得再触发启动期全量撤销（标记已消耗、快照 hash 未变）。
+func TestSyncStartupActorSecondResyncKeepsNewGrants(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	p := writeSpec(t, root, "svc.yaml", fixtureSpec(t))
+	src := mcp.ManifestSource{
+		Name: "svc_second", SpecPath: p, BaseURL: "https://api.example.test",
+		AuthMode: "none", Enabled: true,
+	}
+	store, _ := newTestStore(t)
+	gw := mcp.NewGateway(store)
+	gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	if _, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "system/startup"); err != nil {
+		t.Fatalf("首次启动同步失败: %v", err)
+	}
+	row := serverByName(t, store, src.Name)
+	if row == nil {
+		t.Fatal("未建行")
+	}
+	if err := store.ReplaceKeyMCPServers(ctx, 19,
+		[]model.APIKeyMCPServer{{MCPServerID: row.ID, AllowedTools: "[]"}}); err != nil {
+		t.Fatalf("建授权行失败: %v", err)
+	}
+	res, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "system/startup")
+	if err != nil || res.Created != 0 || res.Updated != 0 || res.Skipped != 0 || len(res.Errors) != 0 {
+		t.Fatalf("第二次启动 actor resync 结果 = %+v err=%v", res, err)
+	}
+	grants, err := store.ListKeyMCPServers(ctx, 19)
+	if err != nil || len(grants) != 1 {
+		t.Errorf("第二次启动 actor resync 误删授权: %+v err=%v", grants, err)
+	}
+}
+
+// TestSyncAuditMasksBaseURL：base_url 整体掩码，不落完整地址；
+// 带 query 的敏感值掩码另由 buildSyncAudit 白盒用例与 TestSyncWritesConfigAudit 覆盖。
+func TestSyncAuditMasksBaseURL(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	p := writeSpec(t, root, "svc.yaml", fixtureSpec(t))
+	gw, store := newSyncGateway(t, root)
+	src := mcp.ManifestSource{
+		Name: "svc_mask", SpecPath: p,
+		BaseURL: "https://api.example.test/v1", AuthMode: "none", Enabled: true,
+	}
+	if _, err := gw.SyncManifest(ctx, []mcp.ManifestSource{src}, "admin"); err != nil {
+		t.Fatalf("同步失败: %v", err)
+	}
+	logs, _, err := store.ListAdminAuditLogs(ctx, model.AdminAuditLogFilter{})
+	if err != nil {
+		t.Fatalf("读审计失败: %v", err)
+	}
+	found := false
+	for _, log := range logs {
+		if log.Action != "create" || log.ResourceName != src.Name {
+			continue
+		}
+		if strings.Contains(log.ChangesJSON, src.BaseURL) {
+			t.Errorf("审计回显了 query 或完整地址: %s", log.ChangesJSON)
+		}
+		var changes []struct {
+			Field string `json:"field"`
+			After any    `json:"after"`
+		}
+		if err := json.Unmarshal([]byte(log.ChangesJSON), &changes); err != nil {
+			t.Fatalf("审计 changes 非法: %v", err)
+		}
+		for _, change := range changes {
+			if change.Field == "base_url" {
+				found = true
+				if change.After != "***" {
+					t.Errorf("base_url 未整体掩码: %v", change.After)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("create 审计缺少 base_url 字段")
+	}
+}
+
+// TestReadAndParseSpec：导出入口把读取与解析收敛为单一来源，nil 策略 fail-closed。
+func TestReadAndParseSpec(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	content := fixtureSpec(t)
+	p := writeSpec(t, root, "svc.yaml", content)
+	bad := writeSpec(t, root, "bad.yaml", "not an openapi document")
+	src := &mcp.SpecSource{SpecRoot: root}
+	spec, err := mcp.ReadAndParseSpec(ctx, src, p)
+	if err != nil || spec == nil || spec.Hash != specHash(content) {
+		t.Fatalf("读取并解析失败: spec=%+v err=%v", spec, err)
+	}
+	for _, tc := range []struct {
+		name   string
+		source *mcp.SpecSource
+		path   string
+	}{
+		{"invalid spec", src, bad},
+		{"nil source", nil, p},
+		{"missing spec", src, filepath.Join(root, "missing.yaml")},
+	} {
+		if _, err := mcp.ReadAndParseSpec(ctx, tc.source, tc.path); err == nil {
+			t.Errorf("%s 应返回错误", tc.name)
+		}
+	}
+}
+
+// TestSpecSourceGetterAndNilReset：getter 返回注入策略，SetSpecSource(nil) 回到严格默认。
+func TestSpecSourceGetterAndNilReset(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	p := writeSpec(t, root, "svc.yaml", fixtureSpec(t))
+	store, _ := newTestStore(t)
+	gw := mcp.NewGateway(store)
+	if gw.SpecSource() != nil {
+		t.Error("未装配时 getter 应返回 nil")
+	}
+	injected := &mcp.SpecSource{SpecRoot: root}
+	gw.SetSpecSource(injected)
+	if got := gw.SpecSource(); got != injected || got.SpecRoot != root {
+		t.Fatalf("getter 未返回注入策略: %+v", got)
+	}
+	if _, _, err := gw.SpecSource().ReadSpec(ctx, p); err != nil {
+		t.Errorf("注入 root 后本地规格应可读: %v", err)
+	}
+	gw.SetSpecSource(nil)
+	if gw.SpecSource() != nil {
+		t.Error("SetSpecSource(nil) 后 getter 应返回 nil")
+	}
+	if _, err := mcp.ReadAndParseSpec(ctx, gw.SpecSource(), p); err == nil {
+		t.Error("回到严格默认后本地 spec 必须 fail-closed 拒绝")
 	}
 }

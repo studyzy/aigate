@@ -16,6 +16,7 @@ package admin_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -471,6 +472,33 @@ func TestMCPServerToolsCatalog(t *testing.T) {
 	}
 	if catalog.Tools[1].Name != "slow" || catalog.Tools[1].Allowed {
 		t.Errorf("slow tool = %+v, want allowed=false (denylist)", catalog.Tools[1])
+	}
+	// 非 openapi 的 /tools 形状不变：只有 tools 键，不混入 openapi 预览字段。
+	var shape map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &shape); err != nil {
+		t.Fatalf("解析 /tools 响应失败: %v", err)
+	}
+	if len(shape) != 1 || shape["tools"] == nil {
+		t.Fatalf("/tools 顶层键 = %+v, want 仅 tools", shape)
+	}
+	for _, key := range []string{"skipped_operations", "skipped_operation_summary", "derived_base_url", "example_url"} {
+		if _, ok := shape[key]; ok {
+			t.Errorf("非 openapi /tools 混入预览字段 %q", key)
+		}
+	}
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(shape["tools"], &items); err != nil {
+		t.Fatalf("解析 tools 数组失败: %v", err)
+	}
+	for _, item := range items {
+		if len(item) != 3 {
+			t.Errorf("工具项键 = %+v, want name/description/allowed", item)
+		}
+		for _, key := range []string{"name", "description", "allowed"} {
+			if _, ok := item[key]; !ok {
+				t.Errorf("工具项缺 %q: %+v", key, item)
+			}
+		}
 	}
 }
 
@@ -1171,6 +1199,62 @@ func TestImportOpenAPIAuditMasking(t *testing.T) {
 	}
 }
 
+// TestImportOpenAPIAuditCredentialID 断言导入配置审计的 credential_id 只记数值 ID，
+// 不回显凭据名下的密钥值或 Authorization 头。
+func TestImportOpenAPIAuditCredentialID(t *testing.T) {
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	specPath := writeOpenAPISpec(t, root, "svc.yaml")
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	const secret = "sk-import-audit-secret"
+	cred := createCredential(t, f.srv, f.token, "import-cred",
+		[]map[string]any{headerSecret("Authorization", "Bearer "+secret)}, nil)
+
+	status, raw := doRequest(t, f.srv, http.MethodPost, "/admin/mcp/servers/import-openapi", f.token,
+		map[string]any{"sources": []map[string]any{{
+			"name": "svc_cred", "spec_path": specPath, "base_url": "https://api.example.test/v1",
+			"auth_mode": "credential", "credential_id": cred.ID, "enabled": true,
+		}}})
+	assertStatus(t, status, http.StatusOK, raw)
+	if got := mustDecode[mcpImportResp](t, raw); got.Created != 1 {
+		t.Fatalf("带凭据的来源导入失败: %+v", got)
+	}
+
+	var importAudit *model.AdminAuditLog
+	logs := auditRows(t, f.store)
+	for i := range logs {
+		if logs[i].Path == "/admin/mcp/servers/import-openapi" {
+			importAudit = &logs[i]
+		}
+	}
+	if importAudit == nil {
+		t.Fatalf("缺少导入端点配置审计: %+v", logs)
+	}
+	if strings.Contains(importAudit.ChangesJSON, secret) || strings.Contains(importAudit.ChangesJSON, "Bearer") {
+		t.Errorf("导入审计回显凭据值: %s", importAudit.ChangesJSON)
+	}
+	var changes []struct {
+		Field string `json:"field"`
+		After any    `json:"after"`
+	}
+	if err := json.Unmarshal([]byte(importAudit.ChangesJSON), &changes); err != nil {
+		t.Fatalf("解析审计变更失败: %v", err)
+	}
+	found := false
+	for _, change := range changes {
+		if change.Field != "credential_id" {
+			continue
+		}
+		found = true
+		if got, ok := change.After.(float64); !ok || uint(got) != cred.ID {
+			t.Errorf("credential_id 审计值 = %v, want 数值 ID %d", change.After, cred.ID)
+		}
+	}
+	if !found {
+		t.Errorf("导入审计缺 credential_id 字段: %s", importAudit.ChangesJSON)
+	}
+}
+
 // TestMCPServerInputNewFields 断言 spec_path / base_url 进 POST、PUT 与审计，source 只读，非法枚举 400。
 func TestMCPServerInputNewFields(t *testing.T) {
 	f := newMCPFixture(t)
@@ -1327,6 +1411,77 @@ func TestMCPServerUpdateRebindsGrantsOnSpecChange(t *testing.T) {
 	}
 }
 
+// TestUpdateMCPServerWithSpecOutage 断言来源临时不可用时无关字段更新仍成功且保留快照/授权，
+// 只有 transport / spec_path 实际变化才把来源失败升级为 400；日志只记封闭分类。
+func TestUpdateMCPServerWithSpecOutage(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	f := newMCPFixture(t)
+	root := t.TempDir()
+	specPath := writeOpenAPISpec(t, root, "svc.yaml")
+	f.gw.SetSpecSource(&mcp.SpecSource{SpecRoot: root})
+	created := createMCPServer(t, f, map[string]any{
+		"name": "svc_outage", "transport": "openapi", "spec_path": specPath,
+		"base_url": "https://api.example.test/v1",
+	})
+	snapshot := f.gw.SpecSnapshot(created.ID)
+	if snapshot == nil {
+		t.Fatal("创建后缺少 spec 快照")
+	}
+	path := "/admin/mcp/servers/" + itoa(created.ID)
+	ctx := context.Background()
+	const keyID = 91
+	if err := f.store.ReplaceKeyMCPServers(ctx, keyID,
+		[]model.APIKeyMCPServer{{MCPServerID: created.ID, AllowedTools: "[]"}}); err != nil {
+		t.Fatalf("建授权行失败: %v", err)
+	}
+	// 来源临时不可用：本地规格消失，既有快照仍在。
+	if err := os.Remove(specPath); err != nil {
+		t.Fatalf("移除规格失败: %v", err)
+	}
+	status, raw := doRequest(t, f.srv, http.MethodPut, path, f.token,
+		map[string]any{"tool_denylist": []string{"things"}})
+	assertStatus(t, status, http.StatusOK, raw)
+	updated := mustDecode[mcpServerResp](t, raw)
+	if len(updated.ToolDenylist) != 1 || updated.ToolDenylist[0] != "things" {
+		t.Fatalf("无关字段更新未生效: %+v", updated.ToolDenylist)
+	}
+	grants, err := f.store.ListKeyMCPServers(ctx, keyID)
+	if err != nil || len(grants) != 1 {
+		t.Fatalf("临时不可用误撤授权: rows=%d err=%v", len(grants), err)
+	}
+	if got := f.gw.SpecSnapshot(created.ID); got == nil || got.Hash != snapshot.Hash {
+		t.Error("临时不可用误清既有 spec 快照")
+	}
+	// 结构化日志只有封闭 error_kind，绝不回显完整路径或错误链原文。
+	if !strings.Contains(logs.String(), "error_kind=spec_unavailable_or_invalid") ||
+		!strings.Contains(logs.String(), "source_changed=false") {
+		t.Errorf("缺结构化来源失败日志: %s", logs.String())
+	}
+	for _, part := range strings.Split(logs.String(), "error_kind=")[1:] {
+		if !strings.HasPrefix(part, "timeout") && !strings.HasPrefix(part, "spec_unavailable_or_invalid") {
+			t.Errorf("error_kind 非封闭分类: %s", part)
+		}
+	}
+	if strings.Contains(logs.String(), specPath) || strings.Contains(logs.String(), "openapi spec source is") {
+		t.Errorf("日志回显来源路径或错误链: %s", logs.String())
+	}
+
+	// 来源字段实际变化仍需校验来源，失败回固定英文 400。
+	status, raw = doRequest(t, f.srv, http.MethodPut, path, f.token,
+		map[string]any{"spec_path": filepath.Join(root, "missing.yaml")})
+	assertStatus(t, status, http.StatusBadRequest, raw)
+	if got := decodeError(t, raw).Error.Message; got != "openapi spec is unavailable or invalid" {
+		t.Errorf("错误文案 = %q", got)
+	}
+	if !strings.Contains(logs.String(), "source_changed=true") {
+		t.Errorf("来源变化未记结构化日志: %s", logs.String())
+	}
+}
+
 type mcpOperationPreviewResp struct {
 	Name    string `json:"name"`
 	Allowed bool   `json:"allowed"`
@@ -1469,5 +1624,27 @@ func TestToolsPreviewWithoutSnapshot(t *testing.T) {
 	preview := mustDecode[mcpToolsPreviewResp](t, raw)
 	if len(preview.Tools) != 0 || preview.SkippedOperations != 0 {
 		t.Fatalf("无快照预览 = %+v, want tools=[] skipped_operations=0", preview)
+	}
+	if len(preview.SkippedOperationSummary) != 0 || preview.DerivedBaseURL != "" || preview.ExampleURL != "" {
+		t.Errorf("无快照预览不得伪造跳过摘要或 derived/example: %+v", preview)
+	}
+	var shape map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &shape); err != nil {
+		t.Fatalf("解析预览响应失败: %v", err)
+	}
+	if len(shape) != 5 {
+		t.Errorf("预览顶层键 = %+v, want 5 个固定字段", shape)
+	}
+	for _, key := range []string{"tools", "skipped_operation_summary"} {
+		if string(shape[key]) != "[]" {
+			t.Errorf("%s = %s, want [] 而非 null", key, shape[key])
+		}
+	}
+	for key, want := range map[string]string{
+		"skipped_operations": "0", "derived_base_url": `""`, "example_url": `""`,
+	} {
+		if string(shape[key]) != want {
+			t.Errorf("%s = %s, want %s", key, shape[key], want)
+		}
 	}
 }

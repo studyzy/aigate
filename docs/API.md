@@ -4518,7 +4518,8 @@ or `400 prefix "<name>" is a reserved route word`. A non-string `custom_headers`
 Its body accepts only JSON `{"sources":[...]}` (1 MiB limit): a missing or `null` `sources`
 returns `400 sources is required`, an explicit `sources: []` is a deliberate "clear the manifest"
 convergence, and any `path` returns `400 manifest path is not supported; provide inline sources` —
-the admin plane never reads a manifest file from disk. `sources` is an array of manifest entries
+the admin plane never reads a manifest file from disk and gains no arbitrary file-read capability.
+`sources` is an array of manifest entries
 (`name`, `spec_path`, `base_url`, `auth_mode`, `credential_id`, `enabled`), not spec text; an
 omitted `enabled` is `false` (fail-closed). Local `spec_path` is confined to the configured spec
 root, and `http(s)` `spec_path` plus `base_url` are SSRF-checked; a failed fetch/parse of one entry

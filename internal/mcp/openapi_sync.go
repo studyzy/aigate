@@ -80,6 +80,7 @@ type SkippedOperationSummary struct {
 // 也复用同一结构，sources 是清单条目数组而非 spec 正文。
 // sources 必须显式存在且为数组：缺失/null/类型错误一律报错，避免畸形清单被当成
 // 「有意识清空」而触发启动期停用与授权清理；显式 [] 才是清空清单。
+// 顶层数组没有 sources 键，按类型错误拒绝；JSON 分支只处理对象形态。
 func ParseManifest(data []byte) ([]ManifestSource, error) {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
@@ -88,7 +89,7 @@ func ParseManifest(data []byte) ([]ManifestSource, error) {
 	var doc struct {
 		Sources *[]ManifestSource `json:"sources" yaml:"sources"`
 	}
-	if trimmed[0] == '{' || trimmed[0] == '[' {
+	if trimmed[0] == '{' {
 		if err := json.Unmarshal(trimmed, &doc); err != nil {
 			return nil, fmt.Errorf("decode json manifest: %w", err)
 		}
@@ -192,6 +193,11 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 		}(i)
 	}
 	wg.Wait()
+	// 阶段二（顺序落库、审计、停用与注册表重载）按网关串行化：
+	// admin import 与启动同步并发时的两轮 GetMCPServerByName→Upsert 否则可能
+	// 撞唯一键、快照与审计口径分叉；阶段一的抓取/解析仍然并发。
+	g.syncMu.Lock()
+	defer g.syncMu.Unlock()
 
 	present := make(map[string]bool, len(sources))
 	seen := make(map[string]bool, len(sources))
@@ -199,6 +205,9 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 	var fatalErr error
 	for i := range sources {
 		item := sources[i]
+		// present 按清单声明的 name 收录（含跳过/非法 name 条目）：单条失败时
+		// 不据此停用已有 manifest 行。这是刻意的保守语义——启动期已由
+		// revokeStartupGrants 全量撤销授权兜底，坏条目不应误伤存量行的启用状态。
 		present[item.Name] = true
 		p := prepared[i]
 		if p.err != nil {
@@ -235,8 +244,17 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 		}
 	}
 	out.SkippedOperationSummary = summarizeSkippedOperations(parsedSpecs)
-	if err := g.ReloadRegistry(budgetCtx); err != nil && fatalErr == nil {
-		fatalErr = fmt.Errorf("reload mcp registry after manifest sync: %w", err)
+	// 注册表重载用独立有界 ctx：budgetCtx 的全局预算可能已被阶段一抓取与
+	// 顺序落库耗尽，复用会让重载必然超时并伪装成系统性失败。
+	reloadCtx, reloadCancel := context.WithTimeout(ctx, syncGlobalBudget)
+	defer reloadCancel()
+	if err := g.ReloadRegistry(reloadCtx); err != nil {
+		if fatalErr == nil {
+			fatalErr = fmt.Errorf("reload mcp registry after manifest sync: %w", err)
+		} else {
+			// 已有系统性 error 时仍明确记录重载失败，避免日志只显示前半段原因。
+			slog.Warn("清单同步后注册表重载失败（已有系统性错误）", "error", err, "fatal_error", fatalErr)
+		}
 	}
 	g.InvalidateCatalog()
 	return out, fatalErr
@@ -268,16 +286,15 @@ func prepareManifestSource(ctx context.Context, source *SpecSource, item Manifes
 	}
 	sourceCtx, cancel := context.WithTimeout(ctx, syncSourceTimeout)
 	defer cancel()
-	if source == nil {
-		source = &SpecSource{}
-	}
-	data, isYAML, err := source.ReadSpec(sourceCtx, item.SpecPath)
+	spec, err := ReadAndParseSpec(sourceCtx, source, item.SpecPath)
 	if err != nil {
-		return syncPrepared{reason: "spec_unavailable", err: err}
-	}
-	spec, err := ParseOpenAPISpec(data, isYAML)
-	if err != nil {
-		return syncPrepared{reason: "spec_invalid", err: err}
+		// 来源侧错误（读取/校验/超限）与解析侧错误分别归类，固定英文文案不变。
+		reason := "spec_invalid"
+		if errors.Is(err, errSpecSourceInvalid) || errors.Is(err, errSpecSourceUnavailable) ||
+			errors.Is(err, errSpecTooLarge) {
+			reason = "spec_unavailable"
+		}
+		return syncPrepared{reason: reason, err: err}
 	}
 	return syncPrepared{spec: spec}
 }
@@ -305,10 +322,16 @@ func (g *Gateway) syncManifestEntry(ctx context.Context, row model.ManifestMCPSe
 			changes = append(changes, syncAuditChange{Field: "key_grants", Before: "granted", After: "revoked"})
 		}
 		if len(changes) > 0 {
-			audit = buildSyncAudit(actor, syncAuditUpdate, changes)
+			audit, err = buildSyncAudit(actor, syncAuditUpdate, changes)
+			if err != nil {
+				return "store", fmt.Errorf("build sync audit: %w", err)
+			}
 		}
 	} else {
-		audit = buildSyncAudit(actor, syncAuditCreate, manifestCreateChanges(&row))
+		audit, err = buildSyncAudit(actor, syncAuditCreate, manifestCreateChanges(&row))
+		if err != nil {
+			return "store", fmt.Errorf("build sync audit: %w", err)
+		}
 	}
 	row.Audit = audit
 	created, err := g.store.UpsertManifestMCPServer(ctx, row)
@@ -375,9 +398,12 @@ func (g *Gateway) disableMissingManifest(ctx context.Context, present map[string
 	}
 	audits := make([]model.AdminAuditLog, 0, len(affected))
 	for i := range affected {
-		log := buildSyncAudit(actor, syncAuditUpdate, []syncAuditChange{
+		log, err := buildSyncAudit(actor, syncAuditUpdate, []syncAuditChange{
 			{Field: "enabled", Before: true, After: false},
 		})
+		if err != nil {
+			return fmt.Errorf("build disable audit: %w", err)
+		}
 		log.ResourceID = affected[i].ID
 		log.ResourceName = affected[i].Name
 		audits = append(audits, *log)
@@ -392,7 +418,8 @@ func (g *Gateway) disableMissingManifest(ctx context.Context, present map[string
 
 // buildSyncAudit 组装一条字段级配置审计模板；spec_path / base_url 按敏感字段表整体置掩码。
 // 模板由落库事务写入，保证审计失败时行变更一并回滚。
-func buildSyncAudit(actor, action string, changes []syncAuditChange) *model.AdminAuditLog {
+// 序列化失败不降级为空数组，而是返回 error 由调用方作为系统性失败处理，绝不吞错。
+func buildSyncAudit(actor, action string, changes []syncAuditChange) (*model.AdminAuditLog, error) {
 	clean := make([]syncAuditChange, 0, len(changes))
 	for _, c := range changes {
 		c.Before, c.After = syncAuditValue(c.Field, c.Before), syncAuditValue(c.Field, c.After)
@@ -400,7 +427,7 @@ func buildSyncAudit(actor, action string, changes []syncAuditChange) *model.Admi
 	}
 	raw, err := json.Marshal(clean)
 	if err != nil {
-		raw = []byte("[]")
+		return nil, fmt.Errorf("marshal sync audit changes: %w", err)
 	}
 	return &model.AdminAuditLog{
 		ActorUsername: actor,
@@ -410,7 +437,7 @@ func buildSyncAudit(actor, action string, changes []syncAuditChange) *model.Admi
 		Method:        syncAuditMethod,
 		Path:          syncAuditPath,
 		StatusCode:    200,
-	}
+	}, nil
 }
 
 // syncAuditValue 是同步侧敏感字段表：来源与目标地址不落 query / 凭据 / 完整路径。

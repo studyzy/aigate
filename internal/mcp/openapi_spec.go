@@ -638,7 +638,7 @@ func (p *specParser) operation(path, method string, raw map[string]any, pathPara
 		Summary: str(raw["summary"]),
 		Tags:    stringSlice(raw["tags"]),
 	}
-	body, reason, err := p.requestBody(raw)
+	body, reason, err := p.requestBody(raw, pathParams)
 	if err != nil {
 		return nil, "", err
 	}
@@ -660,9 +660,9 @@ func (p *specParser) operation(path, method string, raw map[string]any, pathPara
 	return op, "", nil
 }
 
-func (p *specParser) requestBody(raw map[string]any) (*OpenAPIBody, string, error) {
+func (p *specParser) requestBody(raw map[string]any, pathParams []any) (*OpenAPIBody, string, error) {
 	if p.swagger {
-		return p.swaggerBody(raw)
+		return p.swaggerBody(raw, pathParams)
 	}
 	requestBody := asMap(raw["requestBody"])
 	if requestBody == nil {
@@ -677,18 +677,30 @@ func (p *specParser) requestBody(raw map[string]any) (*OpenAPIBody, string, erro
 	}
 	content := asMap(asMap(resolved)["content"])
 	var schema any
+	hasJSON := false
+	var skipReason string
 	for _, media := range sortedKeys(content) {
-		if reason := skipReasonForMedia(media); reason != "" {
-			return nil, reason, nil
+		reason := skipReasonForMedia(media)
+		if reason != "" {
+			// 记录首个非 JSON 媒体的原因，仅在没有任何 JSON 媒体时才生效。
+			if skipReason == "" {
+				skipReason = reason
+			}
+			continue
 		}
+		hasJSON = true
 		if schema == nil {
 			schema = asMap(content[media])["schema"]
 		}
 	}
+	// 同时含 JSON 与非 JSON 媒体时优先采用 JSON，全部媒体都非 JSON 才整操作跳过。
+	if !hasJSON && skipReason != "" {
+		return nil, skipReason, nil
+	}
 	return p.bodyFromSchema(schema)
 }
 
-func (p *specParser) swaggerBody(raw map[string]any) (*OpenAPIBody, string, error) {
+func (p *specParser) swaggerBody(raw map[string]any, pathParams []any) (*OpenAPIBody, string, error) {
 	consumes := stringSlice(raw["consumes"])
 	if len(consumes) == 0 {
 		consumes = stringSlice(p.root["consumes"])
@@ -699,20 +711,24 @@ func (p *specParser) swaggerBody(raw map[string]any) (*OpenAPIBody, string, erro
 		}
 	}
 	var schema any
-	for _, item := range asSlice(raw["parameters"]) {
-		resolved, err := p.refs.deref(item, map[string]bool{})
-		if err != nil {
-			return nil, "", err
-		}
-		if p.refs.external {
-			return nil, skipReasonExternalRef, nil
-		}
-		m := asMap(resolved)
-		switch str(m["in"]) {
-		case "formData":
-			return nil, skipReasonFormData, nil
-		case "body":
-			schema = m["schema"]
+	// Swagger 2.0 允许在 path item 上声明 in: body；与操作级参数合并，操作级后出现故优先。
+	// parameters() 仍按同样的合并顺序遍历两份参数并对 in: body 做 skip，语义不变。
+	for _, list := range [][]any{pathParams, asSlice(raw["parameters"])} {
+		for _, item := range list {
+			resolved, err := p.refs.deref(item, map[string]bool{})
+			if err != nil {
+				return nil, "", err
+			}
+			if p.refs.external {
+				return nil, skipReasonExternalRef, nil
+			}
+			m := asMap(resolved)
+			switch str(m["in"]) {
+			case "formData":
+				return nil, skipReasonFormData, nil
+			case "body":
+				schema = m["schema"]
+			}
 		}
 	}
 	return p.bodyFromSchema(schema)

@@ -255,6 +255,9 @@ func (g *Gateway) handleListTools(ctx context.Context, req mcp.Request) (mcp.Res
 	if _, ok := req.GetParams().(*mcp.ListToolsParams); !ok {
 		return nil, invalidParamsError("invalid tools/list params")
 	}
+	// 每请求只算一次密钥级授权：openapi 目录分支与聚合共用，不按服务器重复读库/解码。
+	// tools/call 仍在调用期单独复核，授权撤销不被列举期快照拖慢。
+	shared := g.readListGrants(ctx, scope)
 	entries := make(map[uint]catalogEntry, len(scope.Servers))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -268,8 +271,8 @@ func (g *Gateway) handleListTools(ctx context.Context, req mcp.Request) (mcp.Res
 		wg.Add(1)
 		go func(srv *Server) {
 			defer wg.Done()
-			// fetchCatalog 的 %w 链含上游 URL/响应体：只登记结构化 outcome，不外传 err。
-			entry, err := g.fetchCatalog(ctx, srv, scope)
+			// fetchCatalogForList 的 %w 链含上游 URL/响应体：只登记结构化 outcome，不外传 err。
+			entry, err := g.fetchCatalogForList(ctx, srv, scope, shared)
 			if err != nil {
 				failures.Add(1)
 			}
@@ -282,7 +285,7 @@ func (g *Gateway) handleListTools(ctx context.Context, req mcp.Request) (mcp.Res
 	if attempts > 0 && failures.Load() == int64(attempts) {
 		return nil, internalRPCError(msgMCPAllCatalogsFailed)
 	}
-	res, err := g.aggregateCatalog(ctx, scope, entries)
+	res, err := g.aggregateCatalog(ctx, scope, entries, shared)
 	if err != nil {
 		// 只记结构化字段，不记原始 err（数据库错误也不进客户端文案）。
 		slog.Warn("MCP 工具目录聚合失败", "key_id", scope.KeyID, "outcome", catalogOutcome(err))

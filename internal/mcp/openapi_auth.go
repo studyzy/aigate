@@ -17,7 +17,9 @@ package mcp
 
 import "strings"
 
-// authGroupOpSeparator 分隔组名与 operation 标识；组名与 operation 标识的字符集都不含冒号。
+// authGroupOpSeparator 分隔组名与 operation 标识；组名与 operation 标识的字符集都不含冒号
+// （spec 解析时 sanitizeOperationID 已把非法字符归一化），因此含冒号的 operationId 不是合法条目，
+// 一律按 fail-closed 拒绝，避免与 groupOpEntry 的解析口径分裂。
 const authGroupOpSeparator = ":"
 
 // AllowedOperations 返回该组在服务器级白名单 → denylist → 密钥级 AllowedTools 下的
@@ -46,7 +48,8 @@ func AllowedOperations(group string, operationIDs []string, srv *Server, keyAllo
 	out := make([]string, 0, len(operationIDs))
 	seen := make(map[string]bool, len(operationIDs))
 	for _, id := range operationIDs {
-		if id == "" || seen[id] {
+		// 含冒号的 operationId 无法构成合法条目，显式跳过，失败方向为拒绝。
+		if id == "" || strings.Contains(id, authGroupOpSeparator) || seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -91,7 +94,8 @@ func SpecBoundOperationAllowed(spec *OpenAPISpec, boundHash, group, operation st
 	return OperationAllowed(group, operation, srv, keyAllowed, grants, serverID)
 }
 
-// groupOpEntry 解析 <group>:<operation> 条目；组名条目与其它形态返回 ok=false。
+// groupOpEntry 解析 <group>:<operation> 条目；组名条目、operation 含冒号等形态返回 ok=false。
+// 所有条目匹配都经此函数，保证列举期裁剪、调用期复核与组工具过滤用同一套解析规则。
 func groupOpEntry(entry string) (group, operation string, ok bool) {
 	g, op, found := strings.Cut(entry, authGroupOpSeparator)
 	if !found || g == "" || op == "" || strings.Contains(op, authGroupOpSeparator) {
@@ -113,14 +117,24 @@ func entriesForGroup(set map[string]bool, group string) bool {
 	return false
 }
 
+// groupOpMatches 判断集合里是否有经 groupOpEntry 解析后命中 (group, operation) 的条目。
+func groupOpMatches(set map[string]bool, group, operation string) bool {
+	for entry := range set {
+		if g, op, ok := groupOpEntry(entry); ok && g == group && op == operation {
+			return true
+		}
+	}
+	return false
+}
+
 // entryAllows 判断空集合或集合里的组名/<group>:<operation> 条目是否放行该 operation。
 func entryAllows(set map[string]bool, group, operation string) bool {
-	return len(set) == 0 || set[group] || set[group+authGroupOpSeparator+operation]
+	return len(set) == 0 || set[group] || groupOpMatches(set, group, operation)
 }
 
 // entryDenies 判断 denylist 是否拒绝该 operation；组名条目已在 AllowedOperations 里整组拒绝。
 func entryDenies(set map[string]bool, group, operation string) bool {
-	return set[group+authGroupOpSeparator+operation]
+	return groupOpMatches(set, group, operation)
 }
 
 // toolGranted 供 filterTools 判断工具名是否被授权：仅 OpenAPI 组工具允许

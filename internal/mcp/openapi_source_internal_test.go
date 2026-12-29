@@ -132,3 +132,24 @@ func TestVerifyOpenedSpecRejectsOutsideFD(t *testing.T) {
 		t.Error("O_NOFOLLOW 应禁止跟随最后一段符号链接")
 	}
 }
+
+// TestBuildSyncAuditMarshalFailureReturnsError：审计 changes 序列化失败不得
+// 降级为 "[]" 空数组；调用方据此作为系统性失败处理（与审计同事务、不吞错）。
+func TestBuildSyncAuditMarshalFailureReturnsError(t *testing.T) {
+	log, err := buildSyncAudit(syncStartupActor, syncAuditCreate, []syncAuditChange{
+		{Field: "enabled", After: make(chan int)},
+	})
+	if err == nil || log != nil {
+		t.Fatalf("不可序列化的审计变更必须返回 error: log=%+v err=%v", log, err)
+	}
+	// 合法变更仍按敏感字段表整体掩码，带 query 的 base_url 不落明文。
+	log, err = buildSyncAudit(syncStartupActor, syncAuditCreate, []syncAuditChange{
+		{Field: "base_url", After: "https://api.example.test/v1?token=base-secret"},
+	})
+	if err != nil || log == nil {
+		t.Fatalf("合法审计组装失败: log=%+v err=%v", log, err)
+	}
+	if !strings.Contains(log.ChangesJSON, syncAuditSensitive) || strings.Contains(log.ChangesJSON, "base-secret") {
+		t.Errorf("合法审计未掩码 base_url: %s", log.ChangesJSON)
+	}
+}

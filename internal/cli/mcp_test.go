@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -60,4 +61,58 @@ func TestMCPImportOpenAPI(t *testing.T) {
 			wantBody:   []byte(body),
 		},
 	})
+}
+
+// TestMCPImportOpenAPIFromStdin 断言 `mcp import-openapi --data -` 从标准输入读清单，
+// 原样发往 POST /admin/mcp/servers/import-openapi（stdin 不能经 runCommandCases 注入）。
+func TestMCPImportOpenAPIFromStdin(t *testing.T) {
+	body := `{"sources": [{"name": "from_stdin", "spec_path": "https://example.com/stdin.yaml"}]}`
+	respBody := []byte(`{"ok":true,"n":1}`)
+	srv, ch := newRecordingServer(t, http.StatusOK, respBody)
+	got := runCLIWithInput(t, strings.NewReader(body), defaultEnv(),
+		"--url", srv.URL, "mcp", "import-openapi", "--data", "-")
+	if got.code != 0 {
+		t.Fatalf("code = %d, 期望 0 (stdout=%q stderr=%q)", got.code, got.stdout, got.stderr)
+	}
+	if got.stdout != string(respBody) {
+		t.Fatalf("stdout = %q, 期望原样 %q", got.stdout, respBody)
+	}
+	if got.stderr != "" {
+		t.Fatalf("2xx stderr 应为空，实际 %q", got.stderr)
+	}
+	rec := recvRecorded(t, ch)
+	if rec.method != http.MethodPost {
+		t.Errorf("method = %q, 期望 %q", rec.method, http.MethodPost)
+	}
+	if rec.path != "/admin/mcp/servers/import-openapi" {
+		t.Errorf("path = %q, 期望 %q", rec.path, "/admin/mcp/servers/import-openapi")
+	}
+	if string(rec.body) != body {
+		t.Errorf("body = %q, 期望 %q", rec.body, body)
+	}
+	if rec.contentType != "application/json" {
+		t.Errorf("Content-Type = %q, 期望 %q", rec.contentType, "application/json")
+	}
+	if rec.auth != adminAuth {
+		t.Errorf("Authorization = %q, 期望管理面令牌 %q", rec.auth, adminAuth)
+	}
+}
+
+// TestMCPImportOpenAPIRejectsInvalidData 断言非法 JSON 清单在本地被拒绝（退出码 2），
+// 不会向导入端点发出请求。
+func TestMCPImportOpenAPIRejectsInvalidData(t *testing.T) {
+	srv, hits := newMockServer(t)
+	got := runCLI(t, "--url", srv.URL, "mcp", "import-openapi", "--data", `{"sources":[`)
+	if got.code != 2 {
+		t.Fatalf("code = %d, 期望 2 (stdout=%q stderr=%q)", got.code, got.stdout, got.stderr)
+	}
+	if !strings.Contains(got.stderr, "invalid --data") {
+		t.Fatalf("stderr = %q, 期望含英文诊断 %q", got.stderr, "invalid --data")
+	}
+	if got.stdout != "" {
+		t.Fatalf("本地错误不应写 stdout，实际 %q", got.stdout)
+	}
+	if *hits != 0 {
+		t.Fatalf("非法 --data 不应发出请求，实际命中 %d 次", *hits)
+	}
 }

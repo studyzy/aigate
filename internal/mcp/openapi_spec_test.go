@@ -135,6 +135,173 @@ func TestParseOpenAPISpecVersions(t *testing.T) {
 	}
 }
 
+// TestParseOpenAPISpecSwaggerPathItemBody 钉死 Swagger 2.0 的 path item 级 in: body 参数
+// 必须与操作级参数合并进 body；操作级同名 body 优先，且 parameters() 对 in: body 仍 skip。
+func TestParseOpenAPISpecSwaggerPathItemBody(t *testing.T) {
+	data := []byte(`
+swagger: "2.0"
+info:
+  title: t
+  version: "1"
+definitions:
+  PathBody:
+    type: object
+    required: [path_name]
+    properties:
+      path_name: {type: string}
+  OpBody:
+    type: object
+    required: [op_name]
+    properties:
+      op_name: {type: string}
+paths:
+  /path-level:
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/PathBody'
+      - in: query
+        name: trace
+        type: string
+    post:
+      operationId: path_level
+      tags: [t]
+  /op-level:
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/PathBody'
+    post:
+      operationId: op_level
+      tags: [t]
+      parameters:
+        - in: body
+          name: body
+          required: true
+          schema:
+            $ref: '#/definitions/OpBody'
+`)
+	spec, err := ParseOpenAPISpec(data, true)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(spec.Operations) != 2 || len(spec.Skipped) != 0 {
+		t.Fatalf("操作 = %+v, 跳过 = %+v", spec.Operations, spec.Skipped)
+	}
+	pathLevel := operationByID(spec, "path_level")
+	if pathLevel == nil || pathLevel.Body == nil ||
+		!reflect.DeepEqual(pathLevel.Body.Required, []string{"path_name"}) ||
+		!reflect.DeepEqual(pathLevel.Body.Properties, []string{"path_name"}) {
+		t.Errorf("path item 级 in: body 的 body = %+v", pathLevel)
+	}
+	opLevel := operationByID(spec, "op_level")
+	if opLevel == nil || opLevel.Body == nil ||
+		!reflect.DeepEqual(opLevel.Body.Required, []string{"op_name"}) ||
+		!reflect.DeepEqual(opLevel.Body.Properties, []string{"op_name"}) {
+		t.Errorf("操作级 in: body 应优先, body = %+v", opLevel)
+	}
+	// in: body 不进入 Params，路径项级 query 参数仍正常保留。
+	for _, op := range spec.Operations {
+		for _, param := range op.Params {
+			if param.In == "body" {
+				t.Errorf("in: body 不应进入 Params: %+v", op.Params)
+			}
+		}
+	}
+	if pathLevel == nil || len(pathLevel.Params) != 1 || pathLevel.Params[0].Name != "trace" {
+		t.Errorf("路径项级非 body 参数 = %+v", pathLevel)
+	}
+}
+
+// TestParseOpenAPISpecMixedContentMediaPrefersJSON 钉死 content 同时含 JSON 与非 JSON 媒体时
+// 按 JSON schema 解析（不论字典序先后），只有全部媒体都非 JSON 才整操作跳过。
+func TestParseOpenAPISpecMixedContentMediaPrefersJSON(t *testing.T) {
+	data := []byte(`
+openapi: 3.0.3
+info:
+  title: t
+  version: "1"
+paths:
+  /mixed-before:
+    post:
+      operationId: mixed_before
+      tags: [t]
+      requestBody:
+        content:
+          application/cbor:
+            schema:
+              type: string
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+  /mixed-after:
+    post:
+      operationId: mixed_after
+      tags: [t]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+          application/xml:
+            schema:
+              type: string
+  /mixed-suffix:
+    post:
+      operationId: mixed_suffix
+      tags: [t]
+      requestBody:
+        content:
+          application/vnd.api+json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+          text/plain:
+            schema:
+              type: string
+  /all-non-json:
+    post:
+      operationId: all_non_json
+      tags: [t]
+      requestBody:
+        content:
+          application/xml:
+            schema:
+              type: string
+`)
+	spec, err := ParseOpenAPISpec(data, true)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(spec.Operations) != 3 {
+		t.Fatalf("应保留 3 个含 JSON 媒体的操作: %+v, 跳过 = %+v", spec.Operations, spec.Skipped)
+	}
+	for _, id := range []string{"mixed_before", "mixed_after", "mixed_suffix"} {
+		op := operationByID(spec, id)
+		if op == nil || op.Body == nil ||
+			!reflect.DeepEqual(op.Body.Required, []string{"name"}) ||
+			!reflect.DeepEqual(op.Body.Properties, []string{"name"}) {
+			t.Errorf("%s 应采用 JSON schema, op = %+v", id, op)
+		}
+	}
+	want := []SkippedOperation{{ID: "all_non_json", Reason: "non-json request body"}}
+	if !reflect.DeepEqual(spec.Skipped, want) {
+		t.Errorf("跳过清单 = %+v, 期望 %+v", spec.Skipped, want)
+	}
+}
+
 func TestFallbackOperationID(t *testing.T) {
 	data := []byte(`
 openapi: 3.0.3
@@ -228,11 +395,12 @@ func TestExternalRefOperationsAreSkipped(t *testing.T) {
 		}
 		reasons[s.ID] = s.Reason
 	}
+	// 用字面量钉死对外英文原因，防止生产常量改成非英文或错字后测试仍自比通过。
 	cases := map[string]string{
-		"ref_external_pets": skipReasonExternalRef,
-		"get_pets_id":       skipReasonExternalRef,
-		"post_uploads":      skipReasonMultipart,
-		"post_echo":         skipReasonNonJSONBody,
+		"ref_external_pets": "external ref",
+		"get_pets_id":       "external ref",
+		"post_uploads":      "multipart/form-data",
+		"post_echo":         "non-json request body",
 	}
 	for id, reason := range cases {
 		if reasons[id] != reason {
@@ -283,7 +451,10 @@ paths:
 	if len(spec.Operations) != 1 || spec.Operations[0].ID != "ok" {
 		t.Fatalf("只应保留可调用的 /ok: %+v", spec.Operations)
 	}
-	want := map[string]string{"header_array": skipReasonNonScalarParam, "path_object": skipReasonNonScalarParam}
+	want := map[string]string{
+		"header_array": "non-scalar header or path parameter",
+		"path_object":  "non-scalar header or path parameter",
+	}
 	if len(spec.Skipped) != len(want) {
 		t.Fatalf("跳过清单 = %+v, want %v", spec.Skipped, want)
 	}

@@ -39,7 +39,8 @@ import (
 const (
 	// openAPIE2EServerName 是清单条目的 name，同时是 /mcp/{name} 路径名与组工具前缀。
 	openAPIE2EServerName = "e2e_openapi_rest"
-	// openAPIE2EManualName 是管理员手建的 source=manual 行，用于断言同步永不覆盖它。
+	// openAPIE2EManualName 是管理员手建的 source=manual 行，同时用作同名清单条目的碰撞名，
+	// 用于命中「同名冲突跳过、绝不复用 ID 覆盖」的关键负例。
 	openAPIE2EManualName = "e2e_openapi_manual"
 	openAPIE2EGroupName  = "widgets"
 	// 组内的两个 operation：只授权 create，list 用于验证 operation 级复核。
@@ -188,10 +189,11 @@ func writeOpenAPIFixtures(t *testing.T, baseURL string) (string, string, string)
 	return specPath, manifestPath, root
 }
 
-// openAPIManifestSource 是启动期 YAML 清单与管理面导入 JSON 的同构条目。
-func openAPIManifestSource(specPath, baseURL string) map[string]any {
+// openAPIManifestSource 是启动期 YAML 清单与管理面导入 JSON 的同构条目；name 可指定为
+// manual 行名，构造同名碰撞的清单条目。
+func openAPIManifestSource(name, specPath, baseURL string) map[string]any {
 	return map[string]any{
-		"name":      openAPIE2EServerName,
+		"name":      name,
 		"spec_path": specPath,
 		"base_url":  baseURL,
 		"auth_mode": "none",
@@ -247,19 +249,30 @@ func findOpenAPIServerRow(t *testing.T, db *sql.DB, name string) openAPIServerRo
 	return openAPIServerRow{}
 }
 
-// openAPIGrantCount 统计某台服务器的「有效」密钥授权行数，用于断言同步不自动授权。
-// 授权行是软删模型：活跃行的 deleted_at 为 1970 哨兵，SQLite 会写成带时区偏移的文本，
-// 因此两种方言各自用与生产查询一致的写法排除已删除行。
+// assertServerRowsUnchanged 直读库比对整表行快照，供两处同步幂等与同名碰撞断言复用；
+// stage 只用于失败信息，不引入新的抽象层。
+func assertServerRowsUnchanged(t *testing.T, db *sql.DB, before []openAPIServerRow, stage string) {
+	t.Helper()
+	after := openAPIServerRows(t, db)
+	if len(after) != len(before) {
+		t.Fatalf("%s 后行数变化: %d -> %d", stage, len(before), len(after))
+	}
+	for i := range before {
+		if after[i] != before[i] {
+			t.Fatalf("%s 改动了既有行: %+v -> %+v", stage, before[i], after[i])
+		}
+	}
+}
+
+// openAPIGrantCount 统计某台服务器的密钥授权物理行数（含软删行），不再比较双方言
+// deleted_at 哨兵字面量：哨兵格式漂移会让谓词恒为 0、让「应为 0」的断言假通过。
+// 活跃性由真实 MCP 会话的 tools/list / tools/call 行为探针断言，落库口径仍是直连 SQL。
 func openAPIGrantCount(t *testing.T, db *sql.DB, serverID int64) int {
 	t.Helper()
-	query := "SELECT COUNT(*) FROM `api_key_mcp_servers` WHERE mcp_server_id = ? " +
-		"AND deleted_at = '1970-01-01 00:00:00.000'"
-	if dbType() == dbTypeSQLite {
-		query = "SELECT COUNT(*) FROM `api_key_mcp_servers` WHERE mcp_server_id = ? " +
-			"AND datetime(`deleted_at`) = '1970-01-01 00:00:00'"
-	}
 	var n int
-	if err := db.QueryRow(query, serverID).Scan(&n); err != nil {
+	if err := db.QueryRow(
+		"SELECT COUNT(*) FROM `api_key_mcp_servers` WHERE mcp_server_id = ?", serverID,
+	).Scan(&n); err != nil {
 		t.Fatalf("failed to count key mcp server grants: %v", err)
 	}
 	return n
@@ -295,12 +308,14 @@ type openAPIImportResult struct {
 	Errors   []string `json:"errors"`
 }
 
-// importOpenAPIManifest 经管理面导入端点重跑清单同步，返回解码后的计数结果。
-func importOpenAPIManifest(t *testing.T, baseURL, specPath, upstreamURL string) openAPIImportResult {
+// importOpenAPIManifest 经管理面导入端点重跑清单同步，extra 追加额外条目（如同名碰撞条目），
+// 返回解码后的计数结果。
+func importOpenAPIManifest(t *testing.T, baseURL, specPath, upstreamURL string, extra ...map[string]any) openAPIImportResult {
 	t.Helper()
+	sources := append([]map[string]any{openAPIManifestSource(openAPIE2EServerName, specPath, upstreamURL)}, extra...)
 	var out openAPIImportResult
 	status, body := doRequest(t, http.MethodPost, baseURL+"/admin/mcp/servers/import-openapi", adminToken,
-		mustJSON(t, map[string]any{"sources": []map[string]any{openAPIManifestSource(specPath, upstreamURL)}}))
+		mustJSON(t, map[string]any{"sources": sources}))
 	if status != http.StatusOK {
 		t.Fatalf("POST /admin/mcp/servers/import-openapi = %d %s, want 200", status, body)
 	}
@@ -525,15 +540,7 @@ func TestE2E_MCPOpenAPIGroupedTools(t *testing.T) {
 		if out.Created != 0 || out.Updated != 0 || out.Disabled != 0 || out.Skipped != 0 || len(out.Errors) != 0 {
 			t.Fatalf("第 %d 次重跑同步应无变更, got %+v", i, out)
 		}
-		after := openAPIServerRows(t, db)
-		if len(after) != len(before) {
-			t.Fatalf("第 %d 次重跑同步后行数变化: %d -> %d", i, len(before), len(after))
-		}
-		for j := range before {
-			if after[j] != before[j] {
-				t.Fatalf("第 %d 次重跑同步改动了既有行: %+v -> %+v", i, before[j], after[j])
-			}
-		}
+		assertServerRowsUnchanged(t, db, before, fmt.Sprintf("第 %d 次重跑同步", i))
 	}
 	manualAfter := findOpenAPIServerRow(t, db, openAPIE2EManualName)
 	if manualAfter != manualBefore {
@@ -543,26 +550,77 @@ func TestE2E_MCPOpenAPIGroupedTools(t *testing.T) {
 	if got := openAPIGrantCount(t, db, row.ID); got != 1 {
 		t.Fatalf("重跑同步应保持显式密钥授权行数, got %d want 1", got)
 	}
+	// 行为探针：重跑同步后真实 MCP 会话仍看得到组工具，证明授权未被静默软删；
+	// 只查库计数无法区分活跃行与软删行，会话可见面才是生产口径。
+	resynced, err := session.ListTools(rpcContext(t, ctx), nil)
+	if err != nil {
+		t.Fatalf("重跑同步后 tools/list failed: %v", err)
+	}
+	if len(resynced.Tools) != 1 || resynced.Tools[0].Name != groupToolName {
+		t.Fatalf("重跑同步后组工具目录退化: %+v, want [%s]", resynced.Tools, groupToolName)
+	}
+
+	// 同名碰撞负例：清单条目与 source=manual 行同名，同步必须跳过并报错，绝不复用 ID 覆盖。
+	conflict := importOpenAPIManifest(t, gw.baseURL, specPath, upstreamURL,
+		openAPIManifestSource(openAPIE2EManualName, specPath, upstreamURL))
+	if conflict.Created != 0 || conflict.Updated != 0 || conflict.Disabled != 0 ||
+		conflict.Skipped != 1 || len(conflict.Errors) != 1 {
+		t.Fatalf("同名碰撞应只跳过 1 条并报错、不落任何行变更, got %+v", conflict)
+	}
+	if !strings.Contains(conflict.Errors[0], openAPIE2EManualName) ||
+		!strings.Contains(conflict.Errors[0], "name is owned by a manual server") {
+		t.Errorf("同名碰撞错误文案不符: %q", conflict.Errors[0])
+	}
+	assertServerRowsUnchanged(t, db, before, "同名碰撞同步")
+	if manualConflict := findOpenAPIServerRow(t, db, openAPIE2EManualName); manualConflict != manualBefore {
+		t.Fatalf("同名碰撞覆盖了 source=manual 行或复用了它的 ID: %+v -> %+v", manualBefore, manualConflict)
+	}
+	if got := openAPIGrantCount(t, db, row.ID); got != 1 {
+		t.Fatalf("同名碰撞不应改动显式密钥授权行数, got %d want 1", got)
+	}
 
 	// 用同一份启动清单再起一次网关：启动期同步同样幂等，并按 fail-closed 口径清理旧授权行。
 	gw.stop()
 	gw2 := startGatewayAt(t, bin, dsn, gatewayPort(t), flags...)
-	after := openAPIServerRows(t, db)
-	if len(after) != len(before) {
-		t.Fatalf("启动期重跑同步后行数变化: %d -> %d", len(before), len(after))
+	assertServerRowsUnchanged(t, db, before, "启动期重跑同步")
+	// 启动期授权清理断言：重启后用同一密钥新建真实 MCP 会话，目录必须为空且调用被 forbidden；
+	// 查库计数与预览松匹配都不足以证明该密钥已 fail-closed。
+	restarted := connectMCPClient(t, gw2.baseURL+"/mcp", key.Token)
+	t.Cleanup(func() { _ = restarted.Close() })
+	catalog, err := restarted.ListTools(rpcContext(t, ctx), nil)
+	if err != nil {
+		t.Fatalf("重启后 tools/list failed: %v", err)
 	}
-	for j := range before {
-		if after[j] != before[j] {
-			t.Fatalf("启动期重跑同步改动了既有行: %+v -> %+v", before[j], after[j])
-		}
+	if len(catalog.Tools) != 0 {
+		t.Fatalf("启动期授权清理未生效, 重启后 tools/list = %+v, want 空目录", catalog.Tools)
 	}
-	if got := openAPIGrantCount(t, db, row.ID); got != 0 {
-		t.Errorf("启动首次同步应删除 manifest 行旧密钥授权, got %d want 0", got)
+	_, err = restarted.CallTool(rpcContext(t, ctx), &sdkmcp.CallToolParams{
+		Name: groupToolName,
+		Arguments: map[string]any{
+			"operation": openAPIE2ECreateOp,
+			"arguments": map[string]any{
+				"path": map[string]any{"tenant": "acme"},
+				"body": map[string]any{"name": "gizmo", "count": 3},
+			},
+		},
+	})
+	assertMCPRPCError(t, "重启后 fail-closed 调用", err, jsonrpc.CodeInvalidParams,
+		"tool '"+groupToolName+"' is not available to this key")
+	if got := len(restMock.callsSnapshot()); got != 1 {
+		t.Errorf("重启后 forbidden 调用不应触达上游, mock 上游共 %d 次调用", got)
 	}
 	// 重启后 spec 快照仍在：管理面预览不应退化成空目录。
 	status, body = doRequest(t, http.MethodGet,
 		fmt.Sprintf("%s/admin/mcp/servers/%d/tools", gw2.baseURL, row.ID), adminToken, nil)
-	if status != http.StatusOK || !strings.Contains(string(body), `"name":"`+openAPIE2EGroupName+`"`) {
-		t.Fatalf("重启后组工具预览丢失: %d %s", status, body)
+	if status != http.StatusOK {
+		t.Fatalf("重启后 GET /admin/mcp/servers/%d/tools = %d %s, want 200", row.ID, status, body)
+	}
+	var restartedPreview openAPIToolsPreview
+	if err := json.Unmarshal(body, &restartedPreview); err != nil {
+		t.Fatalf("failed to decode restarted tools preview: %v (body=%s)", err, body)
+	}
+	if len(restartedPreview.Tools) != 1 || restartedPreview.Tools[0].Name != openAPIE2EGroupName ||
+		len(restartedPreview.Tools[0].Operations) != 3 {
+		t.Fatalf("重启后组工具预览丢失: %+v", restartedPreview)
 	}
 }

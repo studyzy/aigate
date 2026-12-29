@@ -851,22 +851,24 @@ func TestLoadMCPOpenAPIConfig(t *testing.T) {
 		t.Fatalf("默认值应为空：manifest=%q root=%q", cfg.MCPOpenAPIManifest, cfg.MCPOpenAPISpecRoot)
 	}
 
-	root := t.TempDir()
+	// env 与 flag 用两个不同且都合法的 root，才能直接断言 flag 覆盖 env（同值时是空断言）。
+	envRoot := t.TempDir()
+	flagRoot := t.TempDir()
 	t.Setenv("AIGATE_MCP_OPENAPI_MANIFEST", "/env/manifest.yaml")
-	t.Setenv("AIGATE_MCP_OPENAPI_SPEC_ROOT", root)
+	t.Setenv("AIGATE_MCP_OPENAPI_SPEC_ROOT", envRoot)
 	cfg, err = config.Load(nil)
 	if err != nil {
 		t.Fatalf("env 配置应通过校验: %v", err)
 	}
-	if cfg.MCPOpenAPIManifest != "/env/manifest.yaml" || cfg.MCPOpenAPISpecRoot != root {
+	if cfg.MCPOpenAPIManifest != "/env/manifest.yaml" || cfg.MCPOpenAPISpecRoot != envRoot {
 		t.Fatalf("env 未生效：manifest=%q root=%q", cfg.MCPOpenAPIManifest, cfg.MCPOpenAPISpecRoot)
 	}
 
-	cfg, err = config.Load([]string{"-mcp-openapi-manifest", "/flag/manifest.yaml", "-mcp-openapi-spec-root", root})
+	cfg, err = config.Load([]string{"-mcp-openapi-manifest", "/flag/manifest.yaml", "-mcp-openapi-spec-root", flagRoot})
 	if err != nil {
 		t.Fatalf("flag 配置应通过校验: %v", err)
 	}
-	if cfg.MCPOpenAPIManifest != "/flag/manifest.yaml" || cfg.MCPOpenAPISpecRoot != root {
+	if cfg.MCPOpenAPIManifest != "/flag/manifest.yaml" || cfg.MCPOpenAPISpecRoot != flagRoot {
 		t.Fatalf("flag 未覆盖 env：manifest=%q root=%q", cfg.MCPOpenAPIManifest, cfg.MCPOpenAPISpecRoot)
 	}
 	// 空 root 是合法的 URL-only 模式，不能因未配置清单而拒绝启动。

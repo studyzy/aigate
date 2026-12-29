@@ -928,11 +928,13 @@ func syncStartupMCPManifest(ctx context.Context, gw *mcp.Gateway, cfg *config.Co
 	result, err := gw.SyncManifest(ctx, sources, "system/startup")
 	if err != nil {
 		slog.Warn("startup OpenAPI manifest sync failed", "reason", "sync_failed", "error", err)
+		// Warn 已发且结果不可用：不再打 "sync finished"，避免日志被误读为同步成功。
+		return
 	}
 	for _, message := range result.Errors {
 		slog.Warn("startup OpenAPI manifest source skipped", "reason", "source_skipped", "message", message)
 	}
-	slog.Info("startup OpenAPI manifest sync finished", "sources", len(sources),
+	slog.Info("startup OpenAPI manifest sync finished", "declared", len(sources),
 		"created", result.Created, "updated", result.Updated,
 		"disabled", result.Disabled, "skipped", result.Skipped)
 }

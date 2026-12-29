@@ -17,6 +17,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -30,6 +31,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"gorm.io/gorm"
 
 	"aigate/internal/model"
 )
@@ -208,8 +210,20 @@ func TestFetchCatalogOpenAPIBranch(t *testing.T) {
 	if got, want := catalogToolNames(entry.tools), []string{"alpha", "beta"}; !slices.Equal(got, want) {
 		t.Fatalf("组工具 = %v, want %v", got, want)
 	}
-	if got, want := catalogOperationEnum(t, entry.tools[0]), []string{"alpha_read", "alpha_write"}; !slices.Equal(got, want) {
+	alphaOps := catalogOperationEnum(t, entry.tools[0])
+	betaOps := catalogOperationEnum(t, entry.tools[1])
+	if got, want := alphaOps, []string{"alpha_read", "alpha_write"}; !slices.Equal(got, want) {
 		t.Errorf("alpha 的 operation 枚举 = %v, want %v", got, want)
+	}
+	// 组工具枚举按 operationId 字典序生成，beta_delete 排在 beta_read 之前。
+	if got, want := betaOps, []string{"beta_delete", "beta_read"}; !slices.Equal(got, want) {
+		t.Errorf("beta 的 operation 枚举 = %v, want %v", got, want)
+	}
+	// 跨组 operation 不得串组：alpha 组不得列出 beta 组的任何操作。
+	for _, op := range betaOps {
+		if slices.Contains(alphaOps, op) {
+			t.Errorf("alpha 组的 operation 枚举混入 beta 操作 %q", op)
+		}
 	}
 	if entry.ttlMS != 0 {
 		t.Errorf("ttlMS = %d, want 0（本地目录无上游 TTL 提示）", entry.ttlMS)
@@ -230,8 +244,8 @@ func TestFetchCatalogOpenAPIBranch(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := g.fetchCatalog(ctx, srv, scope); err == nil {
-		t.Fatal("并发槽占满时 openapi 分支仍返回目录，绕过了 maxCatalogConcurrency")
+	if _, err := g.fetchCatalog(ctx, srv, scope); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("并发槽占满时 openapi 分支错误 = %v, want context.DeadlineExceeded（须等占槽，不得绕过 maxCatalogConcurrency）", err)
 	}
 }
 
@@ -753,5 +767,92 @@ func TestFetchCatalogHTTPHandshakeTimeout(t *testing.T) {
 	}
 	if got := entry.outcomes[srv.Name]; got != "timeout" {
 		t.Errorf("outcome = %q, want timeout", got)
+	}
+}
+
+// TestHandleListToolsReadsGrantsOnce 断言一次 tools/list 只算一次密钥级授权：
+// 多台 openapi 服务器的目录分支与聚合共用同一份，且下一次请求仍逐请求重读。
+func TestHandleListToolsReadsGrantsOnce(t *testing.T) {
+	store := newUpstreamTestStore(t)
+	g := NewGateway(store)
+	servers := []*Server{
+		newOpenAPICatalogServer(41), newOpenAPICatalogServer(42), newOpenAPICatalogServer(43),
+	}
+	for _, srv := range servers {
+		g.SetSpecSnapshot(srv.ID, openAPICatalogSpec(t))
+	}
+	ctx := context.Background()
+	key := &model.APIKey{
+		Name: "grants-once-key", UserID: 7, GroupID: 3,
+		ProxyTokenHash: model.HashToken("grants-once-key"), ProxyTokenPrefix: "grants", Enabled: true,
+	}
+	if err := store.CreateAPIKeyWithServiceModels(ctx, key, nil); err != nil {
+		t.Fatalf("CreateAPIKeyWithServiceModels: %v", err)
+	}
+	replaceGrants := func(allowed string) {
+		t.Helper()
+		rows := make([]model.APIKeyMCPServer, 0, len(servers))
+		for _, srv := range servers {
+			rows = append(rows, model.APIKeyMCPServer{MCPServerID: srv.ID, AllowedTools: allowed})
+		}
+		if err := store.ReplaceKeyMCPServers(ctx, key.ID, rows); err != nil {
+			t.Fatalf("ReplaceKeyMCPServers: %v", err)
+		}
+	}
+	replaceGrants(`["alpha:alpha_read"]`)
+	scope := newCatalogScope(servers...)
+	scope.KeyID = key.ID
+
+	// GORM 查询回调统计 api_key_mcp_servers 的实际读库次数，不经任何缓存或请求级状态。
+	var reads atomic.Int64
+	const callbackName = "test:count-key-mcp-server-grants"
+	if err := store.UnscopedDB().Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "api_key_mcp_servers" {
+			reads.Add(1)
+		}
+	}); err != nil {
+		t.Fatalf("register query callback: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = store.UnscopedDB().Callback().Query().After("gorm:query").Remove(callbackName)
+	})
+
+	req := &mcp.ServerRequest[*mcp.ListToolsParams]{Params: &mcp.ListToolsParams{}}
+	listCtx := context.WithValue(context.Background(), scopeContextKey{}, scope)
+	listTools := func() *mcp.ListToolsResult {
+		t.Helper()
+		res, err := g.handleListTools(listCtx, req)
+		if err != nil {
+			t.Fatalf("handleListTools: %v", err)
+		}
+		list, ok := res.(*mcp.ListToolsResult)
+		if !ok {
+			t.Fatalf("handleListTools 结果类型 = %T", res)
+		}
+		return list
+	}
+
+	first := listTools()
+	if got := reads.Load(); got != 1 {
+		t.Errorf("首次 tools/list 的授权读库次数 = %d, want 1", got)
+	}
+	if len(first.Tools) != len(servers) {
+		t.Fatalf("首次 tools = %v, want 每台服务器各一个组工具", catalogToolNames(first.Tools))
+	}
+	if got := catalogOperationEnum(t, first.Tools[0]); !slices.Equal(got, []string{"alpha_read"}) {
+		t.Errorf("首次 operation 枚举 = %v, want [alpha_read]", got)
+	}
+
+	// 授权变更在下一次 tools/list 立即生效，且仍只多读一次。
+	replaceGrants(`["beta:beta_read"]`)
+	second := listTools()
+	if got := reads.Load(); got != 2 {
+		t.Errorf("两次 tools/list 的授权读库次数 = %d, want 2", got)
+	}
+	if len(second.Tools) != len(servers) {
+		t.Fatalf("第二次 tools = %v, want 每台服务器各一个组工具", catalogToolNames(second.Tools))
+	}
+	if got := catalogOperationEnum(t, second.Tools[0]); !slices.Equal(got, []string{"beta_read"}) {
+		t.Errorf("第二次 operation 枚举 = %v, want [beta_read]（授权变更须即时生效）", got)
 	}
 }

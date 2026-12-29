@@ -267,6 +267,8 @@ func TestGroupOperationGrantsKeepGroupTool(t *testing.T) {
 		{name: "服务器白名单 operation 条目命中组", transport: "openapi", allow: []string{"grp:a_op"}, want: []string{"grp"}},
 		{name: "密钥级 operation 条目命中组", transport: "openapi", keyAllowed: []string{"grp:a_op"}, want: []string{"grp"}},
 		{name: "op 级 denylist 不隐藏组工具", transport: "openapi", deny: []string{"grp:a_op"}, want: []string{"grp"}},
+		{name: "其它组的 operation 条目不误命中组工具", transport: "openapi", allow: []string{"other:a_op"}, keyAllowed: []string{"other:b_op"}, want: nil},
+		{name: "同层 op 级 allow/deny 叠加不隐藏组工具", transport: "openapi", allow: []string{"grp:a_op", "grp:b_op"}, deny: []string{"grp:a_op"}, keyAllowed: []string{"grp:b_op"}, want: []string{"grp"}},
 		{name: "组名 denylist 仍隐藏组工具", transport: "openapi", deny: []string{"grp"}, want: nil},
 		{name: "组名条目维持原语义", transport: "openapi", allow: []string{"grp"}, keyAllowed: []string{"grp"}, want: []string{"grp"}},
 		{name: "上游 http 服务器行为不变", transport: "http", allow: []string{"grp:a_op"}, want: nil},
@@ -284,6 +286,40 @@ func TestGroupOperationGrantsKeepGroupTool(t *testing.T) {
 				t.Errorf("filterTools = %v, want %v", names, tc.want)
 			}
 		})
+	}
+}
+
+// TestAllowedOperationsRejectsColonOperationID 断言含冒号的 operationId 不构成合法条目：
+// allow 侧不授权、denylist 不单独命中，且整组只有非法条目时默认拒绝。
+func TestAllowedOperationsRejectsColonOperationID(t *testing.T) {
+	ids := []string{"a_op", "b_op", "a:b"}
+	cases := []struct {
+		name  string
+		allow []string
+		deny  []string
+		want  []string
+	}{
+		{name: "组名授权也不放行含冒号的 operationId", allow: []string{"grp"}, want: []string{"a_op", "b_op"}},
+		{name: "非法 op 条目不补齐组名授权", allow: []string{"grp", "grp:a:b"}, want: []string{"a_op", "b_op"}},
+		{name: "只有非法 op 条目时整组默认拒绝", allow: []string{"grp:a:b"}, want: nil},
+		{name: "非法 denylist 条目不改合法 operation 的授权", allow: []string{"grp"}, deny: []string{"grp:a:b"}, want: []string{"a_op", "b_op"}},
+		{name: "合法 denylist 条目仍优先", allow: []string{"grp"}, deny: []string{"grp:a_op"}, want: []string{"b_op"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := authTestServer()
+			srv.ToolAllowlist = tc.allow
+			srv.ToolDenylist = tc.deny
+			if got := AllowedOperations("grp", ids, srv, nil); !slices.Equal(got, tc.want) {
+				t.Errorf("AllowedOperations = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	// 调用期复核与列举期裁剪共用同一解析口径，含冒号的 operationId 必须拒绝。
+	srv := authTestServer()
+	srv.ToolAllowlist = []string{"grp"}
+	if OperationAllowed("grp", "a:b", srv, []string{"grp"}, nil, srv.ID) {
+		t.Error("含冒号的 operationId 应默认拒绝")
 	}
 }
 

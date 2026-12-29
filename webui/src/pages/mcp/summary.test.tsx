@@ -17,6 +17,7 @@ import { formatDateTime, formatLatency, formatNumber, todayISO } from "@/lib/for
 import { MeContext } from "@/components/MeContext";
 
 import { MCPSummaryPage } from "./summary";
+import { MCPPage } from "./index";
 
 const apiMock = vi.hoisted(() => {
   type ProbeMode = "ok" | "fail" | "reject";
@@ -228,6 +229,7 @@ function renderPage(entry = "/mcp/1?start=2026-12-01&end=2026-12-07") {
                 </>
               }
             />
+            <Route path="/mcp" element={<MCPPage />} />
           </Routes>
         </MemoryRouter>
       </MeContext.Provider>
@@ -357,6 +359,10 @@ describe("MCPSummaryPage", () => {
     expect(within(basic).getByText("/code/specs/docs.yaml")).toBeTruthy();
     expect(within(basic).getByText("https://api.example.com/v1")).toBeTruthy();
     expect(within(basic).getByText("manifest")).toBeTruthy();
+    // 只在定义列表里只读展示：这些字段没有对应的录入控件。
+    expect(within(basic).getByText("Spec path").tagName).toBe("DT");
+    expect(within(basic).getByText("Base URL").tagName).toBe("DT");
+    expect(within(basic).queryByRole("textbox")).toBeNull();
 
     const tools = screen.getByTestId("mcp-tools-section");
     expect(await within(tools).findByText("Grouped tool preview")).toBeTruthy();
@@ -364,8 +370,31 @@ describe("MCPSummaryPage", () => {
     expect(within(tools).getByText("list_pets")).toBeTruthy();
     expect(within(tools).getByText("create_pet")).toBeTruthy();
     expect(within(tools).getByText("Skipped operations: 1")).toBeTruthy();
-    expect(screen.queryByLabelText("Spec path")).toBeNull();
-    expect(screen.queryByLabelText("Base URL")).toBeNull();
+    // allowed 决定色调：放行操作为绿，名单裁剪掉的操作为默认灰。
+    expect(within(tools).getByText("list_pets").className).toContain("bg-emerald-50");
+    expect(within(tools).getByText("create_pet").className).toContain("bg-slate-100");
+    expect(within(tools).getByText("create_pet").className).not.toContain("bg-emerald-50");
+  });
+
+  it("opens the server drawer without spec_path/base_url fields and never submits them", async () => {
+    renderPage("/mcp");
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "New MCP server" }));
+    const drawer = await screen.findByRole("dialog", { name: "New MCP server" });
+    expect(within(drawer).queryByLabelText("Spec path")).toBeNull();
+    expect(within(drawer).queryByLabelText("Base URL")).toBeNull();
+    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "draft" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/mcp/servers" && init?.method === "POST");
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>;
+      expect(body).not.toHaveProperty("spec_path");
+      expect(body).not.toHaveProperty("base_url");
+      expect(body).not.toHaveProperty("source");
+    });
   });
 
   it("shows the not probed state and refetches the summary after a probe returning ok=false", async () => {
