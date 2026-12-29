@@ -154,6 +154,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Inline Agent icon configuration in identification rules.** The WebUI Settings Agent
+  Identification tab now configures each Agent icon alongside the Agent name in each rule row:
+  clicking the icon opens a floating picker with a large preview, built-in icon search, image
+  upload (rasterized client-side) and restore-default. Icons stay keyed by Agent name, so rules
+  sharing a name share one icon; the standalone icon profile panel is removed. Saving rules now
+  submits the rules and the rule-derived, deduplicated icon profiles in one click (unreferenced
+  profiles are dropped). Frontend-only change; no backend, API, database or CLI change.
+
 - The OpenAPI spec (`docs/openapi.yaml` and the byte-identical
   `internal/assistant/openapi_snapshot.yaml`) gains the three WebSocket `get:` paths, the two
   protocol enum values and `realtime` in the `mode` enums; its content hash therefore changes.
