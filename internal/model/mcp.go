@@ -42,11 +42,24 @@ const (
 	mcpTransportOpenAPI = "openapi"
 )
 
+// 内置 MCP 服务器的固定身份：source=builtin 的行由进程内置的 OpenAPI spec 生成目录，
+// 名称与 spec 路径属于只读身份，不随管理面输入变化。
+const (
+	MCPSourceBuiltin       = "builtin"
+	BuiltinMCPServerName   = "aigate"
+	BuiltinOpenAPISpecPath = "builtin:aigate-openapi"
+)
+
 // 服务器记录来源：manual 由管理面/WebUI 创建，manifest 由清单同步创建；服务端赋值、只读。
 const (
 	mcpSourceManual   = "manual"
 	mcpSourceManifest = "manifest"
 )
+
+// IsBuiltinMCPSpecPath 判断 spec 路径是否为内置 spec（builtin: 前缀）；该前缀仅保留给内置记录。
+func IsBuiltinMCPSpecPath(specPath string) bool {
+	return strings.HasPrefix(specPath, "builtin:")
+}
 
 // mcpPrefixRE 是工具名前缀的合法字符集：不允许 -，它是工具名分隔符。
 var mcpPrefixRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.]{0,63}$`)
@@ -74,8 +87,8 @@ type MCPServer struct {
 	Description        string         `gorm:"size:1024;not null;default:''"`
 	Transport          string         `gorm:"size:16;not null;default:'http'"`   // http | sse | openapi
 	SpecPath           string         `gorm:"size:512;not null;default:''"`      // OpenAPI 文档位置：本地绝对路径或 http(s):// URL
-	BaseURL            string         `gorm:"size:512;not null;default:''"`      // 调用目标基址；openapi 型必填
-	Source             string         `gorm:"size:16;not null;default:'manual'"` // manual | manifest；服务端赋值、只读
+	BaseURL            string         `gorm:"size:512;not null;default:''"`      // 调用目标基址；openapi 型必填（内置记录除外）
+	Source             string         `gorm:"size:16;not null;default:'manual'"` // manual | manifest | builtin；服务端赋值、只读
 	URL                string         `gorm:"size:512;not null;default:''"`
 	AuthMode           string         `gorm:"size:32;not null;default:'none'"` // none | credential | bearer | passthrough | oauth2_m2m | oauth2_user
 	CredentialID       uint           `gorm:"not null;default:0;index"`
@@ -176,9 +189,9 @@ func validateMCPServer(srv *MCPServer) error {
 		srv.Source = mcpSourceManual
 	}
 	switch srv.Source {
-	case mcpSourceManual, mcpSourceManifest:
+	case mcpSourceManual, mcpSourceManifest, MCPSourceBuiltin:
 	default:
-		return invalidInput("source must be %q or %q", mcpSourceManual, mcpSourceManifest)
+		return invalidInput("source must be %q, %q or %q", mcpSourceManual, mcpSourceManifest, MCPSourceBuiltin)
 	}
 	if srv.Transport == "" {
 		srv.Transport = mcpTransportHTTP
@@ -194,9 +207,30 @@ func validateMCPServer(srv *MCPServer) error {
 		if strings.TrimSpace(srv.SpecPath) == "" {
 			return invalidInput("spec path is required when transport is %q", mcpTransportOpenAPI)
 		}
-		if srv.BaseURL == "" {
+		// 内置记录的调用目标由进程内处理器提供，因此 base_url 豁免必填。
+		if srv.Source != MCPSourceBuiltin && srv.BaseURL == "" {
 			return invalidInput("base url is required when transport is %q", mcpTransportOpenAPI)
 		}
+	}
+	if srv.Source == MCPSourceBuiltin {
+		// 内置记录形状固定：任何连接/鉴权字段都不允许被改写。
+		if srv.Transport != mcpTransportOpenAPI {
+			return invalidInput("built-in mcp server transport must be %q", mcpTransportOpenAPI)
+		}
+		if srv.SpecPath != BuiltinOpenAPISpecPath {
+			return invalidInput("built-in mcp server spec path must be %q", BuiltinOpenAPISpecPath)
+		}
+		if srv.BaseURL != "" {
+			return invalidInput("built-in mcp server base url must be empty")
+		}
+		if srv.AuthMode != mcpAuthModeNone {
+			return invalidInput("built-in mcp server auth mode must be %q", mcpAuthModeNone)
+		}
+		if srv.CredentialID != 0 {
+			return invalidInput("built-in mcp server credential id must be 0")
+		}
+	} else if IsBuiltinMCPSpecPath(srv.SpecPath) {
+		return invalidInput("spec path with %q prefix is reserved for built-in mcp servers", "builtin:")
 	}
 	if srv.BaseURL != "" {
 		if !isValidMCPBaseURL(srv.BaseURL) {
@@ -519,6 +553,17 @@ func (s *Store) updateMCPServer(ctx context.Context, db *gorm.DB, id uint, field
 	if err != nil {
 		return nil, err
 	}
+	// 内置记录只允许改工具白黑名单与启停；身份/连接/鉴权字段一律只读。
+	// 判定放在删除 source 键之前，避免 source=manual 之类的入参被静默放行。
+	if existing.Source == MCPSourceBuiltin {
+		for key := range fields {
+			switch key {
+			case "tool_allowlist", "tool_denylist", "enabled":
+			default:
+				return nil, invalidInput("built-in MCP server fields are read-only")
+			}
+		}
+	}
 	merged := *existing
 	merged.Name = mcpStringField(fields, "name", merged.Name)
 	merged.Alias = mcpStringField(fields, "alias", merged.Alias)
@@ -689,9 +734,18 @@ func mcpIntField(fields map[string]any, key string, fallback int) int {
 	return fallback
 }
 
-// DeleteMCPServer 删除服务器，并在同一事务内清理引用它的密钥授权行。
+// DeleteMCPServer 删除服务器，并在同一事务内清理引用它的密钥授权行；
+// 内置记录不可删除，不删行也不删授权，返回 ValidationError。
 func (s *Store) DeleteMCPServer(ctx context.Context, id uint) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing MCPServer
+		if err := tx.First(&existing, id).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("get mcp server to delete: %w", err)
+		}
+		// 行不存在时保持既有语义：后续删除均为空操作，不报错。
+		if existing.Source == MCPSourceBuiltin {
+			return invalidInput("built-in MCP server cannot be deleted")
+		}
 		if err := tx.Where("mcp_server_id = ?", id).Delete(&APIKeyMCPServer{}).Error; err != nil {
 			return fmt.Errorf("delete key mcp server grants: %w", err)
 		}
