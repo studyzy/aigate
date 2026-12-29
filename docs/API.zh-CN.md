@@ -604,6 +604,10 @@ curl http://127.0.0.1:8080/v1/models \
   → 手动 `activityStart` / `activityEnd` / `response.create` 驱动回复。
 - 首帧之后的任何 `session.update` 一律回 OpenAI `error` 事件且会话配置不变：Gemini 的
   `setup` 只接受一次，无法映射会话中改配置。
+- **`gemini-live` 用量口径暂定。** 当前暂按连接内累计假设解析（注入的默认策略为
+  `RealtimeUsageCumulative`，另提供每次响应快照策略）；真实凭据多轮会话验收在本环境挂起，
+  验收完成后才固定默认策略并同步 §7 用例。验收前可能存在计费偏差，不宣称计费口径已定稿、
+  不以此为发版依据。
 - **实时会话按现有文本 token 价目计价，音频 token 与文本 token 同价，与上游实际音频成本
   可能存在偏差。** 不新增音频专属价目字段或协议调节费率；`billing_mode` 仍为 `per_token`，
   峰谷、汇率与 `use_upstream_cost` 行为不变。用量在会话结束时只记一次；WebSocket 会话

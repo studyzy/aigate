@@ -227,8 +227,10 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		Ctx:      sessionCtx,
 		Quota:    qst,
 		Rate:     rst,
-		Usage:    provider.NewRealtimeUsageAccumulator(provider.RealtimeUsageCumulative),
-		Cancel:   cancel,
+		// 用量口径暂按连接内累计假设注入（仍是可注入策略，非定稿默认口径）：
+		// 真实凭据多轮会话验收挂起，验收后固定默认值并同步 §7 用例（§10.2 决议 3）。
+		Usage:  provider.NewRealtimeUsageAccumulator(provider.RealtimeUsageCumulative),
+		Cancel: cancel,
 	}
 	// 兜底：任何提前返回仍写唯一一行用量；正常退出由共享会话循环先按归类状态码结算。
 	defer h.settleRealtimeSession(sess, http.StatusOK)
@@ -428,8 +430,10 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 		Ctx:      sessionCtx,
 		Quota:    qst,
 		Rate:     rst,
-		Usage:    provider.NewRealtimeUsageAccumulator(provider.RealtimeUsageCumulative),
-		Cancel:   cancel,
+		// 用量口径暂按连接内累计假设注入（仍是可注入策略，非定稿默认口径）：
+		// 真实凭据多轮会话验收挂起，验收后固定默认值并同步 §7 用例（§10.2 决议 3）。
+		Usage:  provider.NewRealtimeUsageAccumulator(provider.RealtimeUsageCumulative),
+		Cancel: cancel,
 	}
 	defer h.settleRealtimeSession(sess, http.StatusOK)
 	setupFrame, err := setup.rewrite(resolved.ModelID)

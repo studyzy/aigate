@@ -241,7 +241,7 @@ func TestOpenAPIImportOpenAPICoverage(t *testing.T) {
 }
 
 // TestOpenAPIImageContract 是生图契约的轻量断言：`/v1/images/generations` 的
-// 数据面 path 块存在、每一处协议枚举都含全部 9 种协议（含 `openai-images`）、
+// 数据面 path 块存在、每一处协议枚举都含全部 11 种协议（含 `openai-images`）、
 // `/v1/models` 的 `mode` 枚举含 `image`，且 `info.version` 与网关版本号一致。
 // 只按缩进解析 YAML 片段（不引入解析依赖），断言的是枚举集合本身而不是某一行号。
 func TestOpenAPIImageContract(t *testing.T) {
@@ -257,7 +257,7 @@ func TestOpenAPIImageContract(t *testing.T) {
 	}
 
 	// ② 协议枚举（`protocol_types:` 的 items enum、discover 的单值 `model_type:`）
-	// 都含全部 9 种协议。现有 6 处 protocol_types + 1 处 model_type。
+	// 都含全部 11 种协议。现有 6 处 protocol_types + 1 处 model_type。
 	lines := strings.Split(content, "\n")
 	checkProtocolEnums(t, lines, protocolEnumCount{protocolTypes: 6, modelTypes: 1})
 

@@ -23,17 +23,20 @@ import (
 // 累计口径与每次响应快照口径都有外部证据，真实凭据多轮会话验收完成前不设最终默认口径，
 // 由调用方显式注入：RealtimeUsageCumulative 取连接内累计值，
 // RealtimeUsageSnapshot 按每次响应快照逐帧累加。
+// 当前入口默认值暂定为 RealtimeUsageCumulative（连接内累计假设）：真实凭据多轮会话
+// 验收挂起（§10.2 决议 3 / §7），不宣称计费口径已定稿、不作为发版依据；验收后
+// 固定默认策略并同步 §7 用例，可能存在计费偏差。
 type RealtimeUsageMode int
 
 const (
-	// RealtimeUsageCumulative：会话用量取最后一条非空累计值，单次响应取相邻快照差值。
+	// RealtimeUsageCumulative（暂定默认）：会话用量取最后一条非空累计值，单次响应取相邻快照差值。
 	RealtimeUsageCumulative RealtimeUsageMode = iota
 	// RealtimeUsageSnapshot：会话用量逐帧累加，单次响应取当帧快照，IN_PROGRESS carry 不重复计数。
 	RealtimeUsageSnapshot
 )
 
 // RealtimeUsageAccumulator 旁路解析实时上游帧里的用量，不改写转发内容。
-// Mode 由构造时注入（真实凭据验收后由调用方固定口径）；解析失败按 0 处理且不阻断会话。
+// Mode 由构造时注入（真实凭据验收后由调用方固定口径，当前默认仍属暂定）；解析失败按 0 处理且不阻断会话。
 type RealtimeUsageAccumulator struct {
 	Mode RealtimeUsageMode
 

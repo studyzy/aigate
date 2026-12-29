@@ -474,3 +474,136 @@ func rtFrameBody(t *testing.T, obj map[string]any) []byte {
 	}
 	return b
 }
+
+// rtImmediateSetupUpstream 在收到唯一 setup 后立刻回 setupComplete，模拟上游快速确认：
+// 客户端 pump 写 session.created 与上游 pump 写 session.updated 会在同一连接上竞态。
+func rtImmediateSetupUpstream(received chan<- rtFrame) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+		defer cancel()
+		defer conn.CloseNow()
+		conn.SetReadLimit(provider.RealtimeMaxMessageBytes)
+		for {
+			typ, b, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			if typ != websocket.MessageText {
+				return
+			}
+			select {
+			case received <- rtFrame{Type: typ, Body: append([]byte(nil), b...)}:
+			case <-ctx.Done():
+				return
+			}
+			var obj map[string]any
+			if json.Unmarshal(b, &obj) != nil {
+				return
+			}
+			if _, ok := obj["setup"]; !ok {
+				continue
+			}
+			if err := conn.Write(ctx, websocket.MessageText, []byte(`{"setupComplete":{}}`)); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// TestRealtimeSession_ImmediateSetupCompleteOrder（整分支评审 Finding 2）：
+// 上游一收到唯一 setup 立刻回 setupComplete 时，客户端必须先收到 session.created
+// 再收到 session.updated；两个方向对客户端的写入统一串行化，事件链不得交错。
+func TestRealtimeSession_ImmediateSetupCompleteOrder(t *testing.T) {
+	received := make(chan rtFrame, 8)
+	e := newRTBridgeEnv(t, rtImmediateSetupUpstream(received))
+	conn, resp, err := rtDial(t, e.env, rtPath(t, e.modelName),
+		rtDialOptions(map[string]string{"Authorization": "Bearer " + e.token}))
+	if err != nil {
+		t.Fatalf("dial: %v (response=%+v)", err, resp)
+	}
+	glWrite(t, conn, `{"type":"session.update","session":{"turn_detection":null}}`)
+	select {
+	case f := <-received:
+		setup := rtDecodeFrame(t, f)
+		if _, ok := setup["setup"]; !ok {
+			t.Fatalf("first upstream frame = %+v, want unique setup", setup)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("upstream did not receive the unique setup")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	var types []string
+	for i := 0; i < 2; i++ {
+		_, b, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("read client event %d: %v (types=%v)", i, err, types)
+		}
+		var obj map[string]any
+		if json.Unmarshal(b, &obj) != nil {
+			t.Fatalf("client event %d is not JSON: %s", i, b)
+		}
+		typ, _ := obj["type"].(string)
+		types = append(types, typ)
+	}
+	if types[0] != "session.created" || types[1] != "session.updated" {
+		t.Fatalf("client events = %v, want [session.created session.updated]", types)
+	}
+	rtCloseClient(conn)
+	rows := waitRTUsageRows(t, e.env, 1)
+	rtAssertUsageRow(t, rows[0], http.StatusOK, 0, 0, "/v1/realtime")
+}
+
+// TestRealtimeSession_ClientAbnormalCloseCounts200（整分支评审 Finding 3）：
+// 客户端以非正常关闭码中途断开仍按 §6.5 记 200，不进 daily_usage_errors，
+// 也不向已断开的客户端发 500 错误事件；原始关闭原因只按 error_category 脱敏记录。
+func TestRealtimeSession_ClientAbnormalCloseCounts200(t *testing.T) {
+	hub := newRTHub()
+	e := newRTSessionEnv(t, hub.serve, nil)
+	conn, resp, err := rtDial(t, e.env, rtPath(t, e.modelName),
+		rtDialOptions(map[string]string{"Authorization": "Bearer " + e.token}))
+	if err != nil {
+		t.Fatalf("dial: %v (response=%+v)", err, resp)
+	}
+	glWrite(t, conn, `{"type":"input_audio_buffer.commit"}`)
+	if got := rtNextFrame(t, hub); string(got.Body) != `{"type":"input_audio_buffer.commit"}` {
+		t.Fatalf("upstream frame = %s, want verbatim passthrough", got.Body)
+	}
+	if err := conn.Close(websocket.StatusProtocolError, "client-secret-reason"); err != nil {
+		t.Fatalf("client abnormal close: %v", err)
+	}
+	rows := waitRTUsageRows(t, e.env, 1)
+	rtAssertUsageRow(t, rows[0], http.StatusOK, 0, 0, "/v1/realtime")
+}
+
+// TestRealtimeSession_LastUsageFrameAccounted（整分支评审 Finding 5）：
+// 会话退出前等两个 pump 结束，最后一帧 usageMetadata 必须已进入累加器再结算。
+func TestRealtimeSession_LastUsageFrameAccounted(t *testing.T) {
+	hub := newRTHub()
+	e := newGLEnv(t, hub.serve, glService, glModelID)
+	conn, resp, err := glDial(t, e, "", glHeaders(e.token))
+	if err != nil {
+		t.Fatalf("dial: %v (response=%+v)", err, resp)
+	}
+	glWrite(t, conn, glSetup(glService))
+	glAssertSetup(t, rtNextFrame(t, hub), "models/"+glModelID)
+	last := `{"usageMetadata":{"promptTokenCount":20,"responseTokenCount":10,` +
+		`"totalTokenCount":30,"cachedContentTokenCount":5}}`
+	hub.toClient <- []byte(last)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	_, b, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read last usage frame: %v", err)
+	}
+	if string(b) != last {
+		t.Fatalf("last client frame = %s, want %s", b, last)
+	}
+	rtCloseClient(conn)
+	rows := waitRTUsageRows(t, e.env, 1)
+	rtAssertUsageRow(t, rows[0], http.StatusOK, 30, 5, "/ws/gemini-live")
+}

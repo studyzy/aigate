@@ -412,6 +412,29 @@ func TestClassifyRealtimeUpstreamClose(t *testing.T) {
 	}
 }
 
+// TestClassifyRealtimeRead_ClientAbnormalClose（整分支评审 Finding 3）：
+// 客户端异常关闭按 §6.5「客户端中途断开」记 200/2xx，关闭码与错误事件统一为
+// 1000 + 无 failure，原始 CloseError（可能含客户端关闭原因）不进入日志或信封。
+func TestClassifyRealtimeRead_ClientAbnormalClose(t *testing.T) {
+	got := realtimeClassifyRead(websocket.CloseError{
+		Code: websocket.StatusProtocolError, Reason: "client-secret-reason",
+	}, false)
+	if got.code != websocket.StatusNormalClosure || got.statusCode != http.StatusOK ||
+		got.category != "client_abnormal_close" || got.failure != nil || got.err != nil {
+		t.Fatalf("client abnormal close stop = %+v, want 1000/200 with sanitized category only", got)
+	}
+	if status := realtimeStopStatus(got); status != http.StatusOK {
+		t.Fatalf("usage status = %d, want 200", status)
+	}
+	// 上游侧同样的关闭码仍是 1011 + 502，不因客户端口径改变。
+	upstream := realtimeClassifyRead(websocket.CloseError{
+		Code: websocket.StatusProtocolError, Reason: "client-secret-reason",
+	}, true)
+	if upstream.code != websocket.StatusInternalError || upstream.statusCode != http.StatusBadGateway {
+		t.Fatalf("upstream policy close stop = %+v, want 1011 with 502 usage status", upstream)
+	}
+}
+
 // rtLogRecord 是一条捕获到的结构化日志（用于告警真实行为断言）。
 type rtLogRecord struct {
 	level slog.Level

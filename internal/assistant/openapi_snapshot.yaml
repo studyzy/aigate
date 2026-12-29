@@ -919,6 +919,8 @@ paths:
         错误走 OpenAI `error` 事件，关闭码 1000/1003/1007/1008/1009/1011 的含义见 API 文档。
         已知限制：自动检测模式下 `response.create` 不上送；首帧之后的 `session.update` 一律回
         `error` 事件；纯文本客户端必须首帧 `session.update` 带 `turn_detection: null` 关闭自动检测。
+        `gemini-live` 用量暂按连接内累计假设解析，真实凭据多轮会话验收后固定默认策略，可能存在计费偏差；
+        该口径未定稿，不作为发版依据。
         实时会话按现有文本 token 价目计价，音频 token 与文本 token 同价，与上游实际音频成本
         可能存在偏差；WebSocket 路径无法用响应 schema 表达帧流，此处只记录路径与升级语义。
       security:
@@ -997,6 +999,8 @@ paths:
         `usageMetadata`、`sessionResumptionUpdate`、`goAway` 等）双向原样转发，JSON 文本帧
         单帧 16 MiB 上限。Upgrade 后的错误走 Gemini 错误帧后关闭，关闭码
         1000/1003/1007/1008/1009/1011 的含义见 API 文档。
+        `gemini-live` 用量暂按连接内累计假设解析，真实凭据多轮会话验收后固定默认策略，可能存在计费偏差；
+        该口径未定稿，不作为发版依据。
         实时会话按现有文本 token 价目计价，音频 token 与文本 token 同价，与上游实际音频成本
         可能存在偏差；WebSocket 路径无法用响应 schema 表达帧流，此处只记录路径与升级语义。
       security:

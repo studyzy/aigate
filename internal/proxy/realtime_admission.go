@@ -14,7 +14,7 @@
 package proxy
 
 // 本文件是实时语音入口的准入适配层：复用 HTTP 数据面的模型解析、配额与限流 core，
-// 把结构化失败按入口协议写回；Upgrade 前的占位 handler 也在本文件，真实入口实现后替换。
+// 把结构化失败按入口协议写回；Upgrade 前的信封与 Upgrade 后的错误帧共用同一失败结构。
 
 import (
 	"context"
@@ -38,8 +38,6 @@ const (
 	realtimeGeminiEndpoint = "/ws/gemini-live"
 	// realtimeGeminiRoutePath 是 Gemini Live 原生入口的注册路径。
 	realtimeGeminiRoutePath = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-	// realtimeNotEnabledMessage 是占位 handler 的对外英文文案。
-	realtimeNotEnabledMessage = "Realtime ingress is not enabled"
 )
 
 // admissionFailure 是准入 core 共用的结构化失败：HTTP 与实时入口各自按协议写回，
@@ -157,12 +155,4 @@ func (h *Handler) reserveRealtimeUpstream(
 		Message:    msgUpstreamRateLimit,
 		RetryAfter: rateLimitRetryAfterSeconds(d.RetryAfter),
 	}
-}
-
-// handleRealtimePlaceholder 是实时入口实现前的占位 handler：按入口协议写明确的 501
-// 错误信封；真实入口实现后不再有调用点，保留供后续清理。
-func (h *Handler) handleRealtimePlaceholder(w http.ResponseWriter, r *http.Request) {
-	writeRealtimeHTTPError(w, r, &admissionFailure{
-		Status: http.StatusNotImplemented, Message: realtimeNotEnabledMessage,
-	})
 }

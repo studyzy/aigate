@@ -24,6 +24,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/coder/websocket"
+
 	"aigate/internal/accounting"
 	"aigate/internal/model"
 	"aigate/internal/protocol"
@@ -337,6 +339,69 @@ func TestWriteRealtimeHTTPError_Envelopes(t *testing.T) {
 				t.Fatalf("body = %q, want %q with message %q", body, tc.needle, f.Message)
 			}
 		})
+	}
+}
+
+// TestRealtimeCloseCodeAndHTTPStatusMapping（Task 6 交接项）单列对齐 §6.8 关闭码/状态码表：
+// 首帧超时/非法首帧用 1007 关闭且错误帧为 Gemini 400 INVALID_ARGUMENT；
+// Upgrade 前 404/503 分别映射 NOT_FOUND / UNAVAILABLE，不落 OpenAI 信封。
+func TestRealtimeCloseCodeAndHTTPStatusMapping(t *testing.T) {
+	const timeoutClose = websocket.StatusInvalidFramePayloadData // 1007
+	if got := realtimeErrorCode(timeoutClose); got != "invalid_frame" {
+		t.Fatalf("realtimeErrorCode(1007) = %q, want invalid_frame", got)
+	}
+	if got := realtimeCloseReason(timeoutClose); got != "invalid frame payload" {
+		t.Fatalf("realtimeCloseReason(1007) = %q, want fixed English reason", got)
+	}
+	frame, err := realtimeErrorFrame(KindGeminiLive, timeoutClose,
+		&admissionFailure{Status: http.StatusBadRequest, Message: "setup frame timed out"})
+	if err != nil {
+		t.Fatalf("realtimeErrorFrame: %v", err)
+	}
+	var decoded struct {
+		Error struct {
+			Code    int    `json:"code"`
+			Status  string `json:"status"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(frame, &decoded); err != nil {
+		t.Fatalf("decode close error frame: %v (%s)", err, frame)
+	}
+	if decoded.Error.Code != http.StatusBadRequest || decoded.Error.Status != "INVALID_ARGUMENT" {
+		t.Fatalf("1007 close error = %+v, want 400 INVALID_ARGUMENT", decoded.Error)
+	}
+	if decoded.Error.Message != "setup frame timed out" {
+		t.Fatalf("close error message = %q, want setup frame timed out", decoded.Error.Message)
+	}
+	for _, tc := range []struct {
+		status int
+		name   string
+	}{
+		{status: http.StatusNotFound, name: "NOT_FOUND"},
+		{status: http.StatusServiceUnavailable, name: "UNAVAILABLE"},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, realtimeGeminiRoutePath, nil)
+		writeRealtimeHTTPError(rec, req, &admissionFailure{Status: tc.status, Message: "mapping check"})
+		if rec.Code != tc.status {
+			t.Fatalf("status = %d, want %d", rec.Code, tc.status)
+		}
+		var body struct {
+			Error struct {
+				Code   int    `json:"code"`
+				Status string `json:"status"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode HTTP envelope: %v (%s)", err, rec.Body.String())
+		}
+		if body.Error.Code != tc.status || body.Error.Status != tc.name {
+			t.Fatalf("HTTP envelope = %+v, want %d %s", body.Error, tc.status, tc.name)
+		}
+		if strings.Contains(rec.Body.String(), `"type":"error"`) {
+			t.Fatalf("body = %q, want Gemini envelope", rec.Body.String())
+		}
 	}
 }
 

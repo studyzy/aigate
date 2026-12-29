@@ -75,7 +75,9 @@ type realtimePumpOptions struct {
 	observeGemini bool
 	// bridge 非空时两个方向都走转换状态机，不再直通帧。
 	bridge *realtimeBridge
-	// writeMu 串行化两个方向对上游的写入，保证 setupComplete 冲刷帧与新客户端帧保序。
+	// writeMu 串行化两个方向对客户端与上游连接的全部写入：setupComplete 冲刷帧、
+	// session.created / 本地 error 事件与新帧在同一临界区按序写出，避免上游立即回
+	// setupComplete 时 session.updated 抢在 session.created 之前（§6.8）。
 	writeMu *sync.Mutex
 	sess    *realtimeSession
 }
@@ -101,7 +103,8 @@ func (h *Handler) runRealtimeSession(
 	passthrough := sess == nil || sess.Resolved == nil ||
 		sess.Resolved.ModelType == protocol.TypeOpenAIRealtime
 	// 仅 OpenAI 实时入口选中 gemini-live 上游时走桥接；Mode 仍由准入侧显式注入，
-	// 不固定真实凭据验收后的最终默认口径（§10.2 决议 3）。
+	// 当前默认值暂定为累计假设（真实凭据多轮会话验收挂起），不宣称计费口径已定稿、
+	// 不作为发版依据；验收后固定默认策略并同步 §7 用例（§10.2 决议 3）。
 	var bridge *realtimeBridge
 	if sess != nil && ingress == KindRealtime && sess.Resolved != nil &&
 		sess.Resolved.ModelType == protocol.TypeGeminiLive {
@@ -112,16 +115,25 @@ func (h *Handler) runRealtimeSession(
 		bridge = newRealtimeBridge(sess.Resolved.ModelID, mode, provider.RealtimeBridgeBufferBytes)
 		sess.Bridge = bridge
 	}
+	writeMu := &sync.Mutex{}
 	clientOpts := realtimePumpOptions{
-		stripSessionModel: passthrough, bridge: bridge, writeMu: &sync.Mutex{}, sess: sess,
+		stripSessionModel: passthrough, bridge: bridge, writeMu: writeMu, sess: sess,
 	}
 	upstreamOpts := realtimePumpOptions{
 		upstreamSide: true, observeOpenAI: passthrough,
 		observeGemini: bridge == nil && ingress == KindGeminiLive,
-		bridge:        bridge, writeMu: clientOpts.writeMu, sess: sess,
+		bridge:        bridge, writeMu: writeMu, sess: sess,
 	}
-	go realtimePump(pumpCtx, client, upstream, clientOpts, stops)
-	go realtimePump(pumpCtx, upstream, client, upstreamOpts, stops)
+	var pumps sync.WaitGroup
+	pumps.Add(2)
+	go func() {
+		defer pumps.Done()
+		realtimePump(pumpCtx, client, upstream, clientOpts, stops)
+	}()
+	go func() {
+		defer pumps.Done()
+		realtimePump(pumpCtx, upstream, client, upstreamOpts, stops)
+	}()
 
 	var stop realtimeStop
 	select {
@@ -139,6 +151,10 @@ func (h *Handler) runRealtimeSession(
 	}
 	cancel()
 	_ = upstream.CloseNow()
+	// 等两个 pump 退出再结算：UpstreamFrame 里的 ObserveGemini 可能与 Bridge.Usage()
+	// 竞态，最后一帧 usageMetadata 必须在读账本前解析完毕；cancel 已取消 pump ctx，
+	// 不会让任一方向多等一轮（§6.8「另一方向立即取消」）。
+	pumps.Wait()
 	// 唯一退出路径记账一次；入口 defer 另有兜底，settleOnce 保证每会话只写一行用量。
 	h.settleRealtimeSession(sess, realtimeStopStatus(stop))
 
@@ -205,13 +221,13 @@ func realtimeBridgeAwaitSetup(
 	case <-timer.C:
 		writeMu.Lock()
 		f := b.SetupTimeoutFrames()
-		if err := realtimeWriteFrames(ctx, upstream, f.Upstream); err != nil {
-			writeMu.Unlock()
-			stops <- realtimeForwardFailed(err)
-			return nil, false
+		err := realtimeWriteFrames(ctx, upstream, f.Upstream)
+		if err == nil {
+			// session.created 与唯一 setup 同处临界区：上游 pump 不得把它挤到后面。
+			err = realtimeWriteFrames(ctx, client, f.Client)
 		}
 		writeMu.Unlock()
-		if err := realtimeWriteFrames(ctx, client, f.Client); err != nil {
+		if err != nil {
 			stops <- realtimeForwardFailed(err)
 			return nil, false
 		}
@@ -307,7 +323,10 @@ func realtimePump(
 			if opts.bridge != nil && opts.upstreamSide {
 				// 上游读错误发生在 setupComplete 之前时取脱敏 error 事件写客户端；
 				// 关闭码仍由 realtimeClassifyRead 归类为 1011。
-				if err := realtimeWriteFrames(ctx, to, opts.bridge.UpstreamClosed()); err != nil {
+				opts.writeMu.Lock()
+				err := realtimeWriteFrames(ctx, to, opts.bridge.UpstreamClosed())
+				opts.writeMu.Unlock()
+				if err != nil {
 					slog.Debug("realtime bridge upstream close event not delivered", "error", err)
 				}
 			}
@@ -342,7 +361,7 @@ func realtimePump(
 				events, err := opts.bridge.UpstreamFrame(frame)
 				// 裁定口径：UpstreamFrame 返回值先写客户端，随后才调 DrainUpstream()
 				// 把 setupComplete 冲刷出的转换消息写回上游；writeMu 保证这段序列
-				// 与客户端 pump 对上游的写入不交错，冲刷帧仍排在新客户端帧之前。
+				// 与客户端 pump 对上游/客户端的写入不交错，冲刷帧仍排在新客户端帧之前。
 				clientErr := realtimeWriteFrames(ctx, to, events)
 				drained := opts.bridge.DrainUpstream()
 				var writeErr error
@@ -366,14 +385,21 @@ func realtimePump(
 			}
 			setup, upstream, clientEvents, err := opts.bridge.ClientFrame(frame)
 			drained := opts.bridge.DrainUpstream()
-			writeErr := realtimeWriteFrames(ctx, to, append(append([][]byte{setup}, upstream...), drained...))
+			upstreamErr := realtimeWriteFrames(ctx, to, append(append([][]byte{setup}, upstream...), drained...))
+			// clientEvents（session.created / error / conversation.item.added 等）必须与
+			// 上游帧在同一 writeMu 临界区写客户端，否则上游 pump 的 session.updated 或
+			// 本地 error 可能插进包装链中间，甚至抢在 session.created 之前。
+			var clientErr error
+			if upstreamErr == nil {
+				clientErr = realtimeWriteFrames(ctx, from, clientEvents)
+			}
 			opts.writeMu.Unlock()
-			if writeErr != nil {
-				stops <- realtimeForwardFailed(writeErr)
+			if upstreamErr != nil {
+				stops <- realtimeForwardFailed(upstreamErr)
 				return
 			}
-			if writeErr := realtimeWriteFrames(ctx, from, clientEvents); writeErr != nil {
-				stops <- realtimeForwardFailed(writeErr)
+			if clientErr != nil {
+				stops <- realtimeForwardFailed(clientErr)
 				return
 			}
 			if err != nil {
@@ -389,8 +415,11 @@ func realtimePump(
 		} else if opts.observeOpenAI && opts.sess != nil && opts.sess.Usage != nil {
 			opts.sess.Usage.ObserveOpenAI(frame)
 		}
-		if err := to.Write(ctx, websocket.MessageText, frame); err != nil {
-			stops <- realtimeForwardFailed(err)
+		opts.writeMu.Lock()
+		writeErr := to.Write(ctx, websocket.MessageText, frame)
+		opts.writeMu.Unlock()
+		if writeErr != nil {
+			stops <- realtimeForwardFailed(writeErr)
 			return
 		}
 	}
@@ -485,11 +514,14 @@ func realtimeClassifyRead(err error, fromUpstream bool) realtimeStop {
 			err: errors.New("upstream realtime session failed"),
 		}
 	}
+	// 客户端异常关闭等同 §6.5 的「客户端中途断开」：用量行按 2xx 记 200，不进
+	// daily_usage_errors 污染错误率；对外统一按 1000 正常收尾、不发 500 错误帧，
+	// 只用 error_category 记一条脱敏日志。原始 CloseError 可能含客户端关闭原因，
+	// 不进入日志或错误信封；关闭码、状态码与错误事件三者不再互相矛盾。
 	return realtimeStop{
-		code: websocket.StatusInternalError, category: "client_abnormal_close",
-		statusCode: http.StatusBadRequest,
-		failure:    &admissionFailure{Status: http.StatusInternalServerError, Message: "realtime session failed"},
-		err:        err,
+		code:       websocket.StatusNormalClosure,
+		category:   "client_abnormal_close",
+		statusCode: http.StatusOK,
 	}
 }
 

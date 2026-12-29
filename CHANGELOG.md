@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   automatic activity detection mode; any `session.update` after the first frame is answered with
   an `error` event; pure-text clients must send a first frame `session.update` with
   `turn_detection: null` to disable automatic detection before driving replies manually.
+  `gemini-live` usage is provisionally parsed under the connection-cumulative assumption
+  (`RealtimeUsageCumulative` is the injected default; a per-response snapshot strategy is also
+  available): the default strategy will be fixed only after a real-credential multi-turn
+  acceptance run, and billing may deviate until then. This is not a finalized billing decision
+  or a release gate.
   **Realtime sessions are billed with the existing text-token price table: audio tokens and text
   tokens share the same token price, which may differ from the upstream's actual audio cost.**
   Usage is recorded once when the session ends; because a WebSocket session is already over, an

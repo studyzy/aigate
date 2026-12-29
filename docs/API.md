@@ -656,6 +656,12 @@ by the ingress's own error envelope.
 - Any subsequent `session.update` (after the first frame) is answered with an OpenAI `error`
   event and leaves the session configuration unchanged: Gemini accepts `setup` only once, so
   mid-session reconfiguration has no mapping.
+- **`gemini-live` usage parsing is provisional.** Tokens are currently accumulated under the
+  connection-cumulative assumption (`RealtimeUsageCumulative` is the injected default; a
+  per-response snapshot strategy is also available). The default strategy will be fixed only
+  after a real-credential multi-turn acceptance run, which is pending in this environment, and
+  the §7 usage cases will be updated with it. Billing may deviate from the upstream's actual
+  usage semantics until then; this is not a finalized billing decision or a release gate.
 - **Realtime sessions are billed with the existing text-token price table: audio tokens and
   text tokens share the same token price, which may differ from the upstream's actual audio
   cost.** No audio-specific price field or protocol-adjusted rate exists; `billing_mode` stays
