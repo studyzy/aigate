@@ -4,7 +4,6 @@ import type { AgentIdentifyRule } from "@/api/types";
 import { AgentIconPicker } from "@/components/AgentIconPicker";
 import { Button, Field, Input, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
-import { findPromptInsertIndex, HERMES_PROMPT_RULE, OPENCLAW_PROMPT_RULE } from "@/lib/agentTestInput";
 
 const COMMON_HEADERS = ["User-Agent", "X-Agent", "X-Client-Name", "X-OpenClaw-Client"];
 
@@ -77,17 +76,6 @@ export function AgentIdentifyRulesEditor({
     if (target < 0 || target >= value.length) return;
     const next = [...value];
     [next[index], next[target]] = [next[target], next[index]];
-    onChange(next);
-  }
-
-  function addPreset(preset: AgentIdentifyRule) {
-    // 同 name 的系统提示词规则已存在时跳过，避免重复插入。
-    const exists = value.some(
-      (rule) => (rule.source ?? "header") === "system_prompt" && rule.name === preset.name,
-    );
-    if (exists) return;
-    const next = [...value];
-    next.splice(findPromptInsertIndex(value), 0, { ...preset });
     onChange(next);
   }
 
@@ -227,12 +215,6 @@ export function AgentIdentifyRulesEditor({
           data-testid="agent-identify-add"
         >
           {t("agentIdentify.addRule")}
-        </Button>
-        <Button variant="secondary" onClick={() => addPreset(OPENCLAW_PROMPT_RULE)} data-testid="agent-identify-add-openclaw">
-          {t("agentIdentify.addOpenClawPreset")}
-        </Button>
-        <Button variant="secondary" onClick={() => addPreset(HERMES_PROMPT_RULE)} data-testid="agent-identify-add-hermes">
-          {t("agentIdentify.addHermesPreset")}
         </Button>
         {onSave ? (
           <Button className="ml-auto" onClick={onSave} disabled={saving} data-testid="agent-identify-save">

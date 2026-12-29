@@ -128,7 +128,9 @@ export function AgentIconPicker({
                   className="flex items-center justify-center rounded-md border border-line bg-surface p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 hover:border-blue-500"
                   data-testid={`agent-identify-icon-option-${item.key}`}
                 >
-                  <img src={item.src} alt="" className="h-6 w-6 object-contain" />
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded bg-[#ffffff] p-1 ring-1 ring-black/10">
+                    <img src={item.src} alt="" className="h-full w-full object-contain" />
+                  </span>
                 </button>
               ))}
             </div>

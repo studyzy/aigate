@@ -97,7 +97,9 @@ describe("AgentIconPicker", () => {
     fireEvent.click(screen.getByTestId("agent-identify-icon"));
 
     fireEvent.change(screen.getByTestId("agent-identify-icon-search"), { target: { value: "codex" } });
-    expect(screen.getByTestId("agent-identify-icon-option-codex")).toBeInTheDocument();
+    const option = screen.getByTestId("agent-identify-icon-option-codex");
+    expect(option).toBeInTheDocument();
+    expect(option.querySelector("span")).toHaveClass("bg-[#ffffff]");
     expect(screen.queryByTestId("agent-identify-icon-option-pi")).toBeNull();
 
     fireEvent.click(screen.getByTestId("agent-identify-icon-option-codex"));

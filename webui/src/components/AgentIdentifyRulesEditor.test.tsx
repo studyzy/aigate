@@ -14,7 +14,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import type { AgentIdentifyRule } from "@/api/types";
 import { setLang } from "@/i18n";
 import { zhCN } from "@/i18n/zh-CN";
-import { OPENCLAW_PROMPT_RULE, HERMES_PROMPT_RULE } from "@/lib/agentTestInput";
 
 import { AgentIdentifyRulesEditor } from "./AgentIdentifyRulesEditor";
 
@@ -146,7 +145,7 @@ describe("AgentIdentifyRulesEditor", () => {
     expect(onChange).toHaveBeenLastCalledWith([initial[0], initial[1], initial[2]]);
   });
 
-  it("appends default header rule and inserts presets before the catch-all rule", () => {
+  it("appends a default header rule without preset buttons", () => {
     const initial: AgentIdentifyRule[] = [
       { source: "header", header: "User-Agent", pattern: "^codex" },
       catchAll,
@@ -155,31 +154,11 @@ describe("AgentIdentifyRulesEditor", () => {
     render(<Controlled initial={initial} onChange={onChange} />);
 
     fireEvent.click(screen.getByTestId("agent-identify-add"));
-    let next = onChange.mock.calls.at(-1)![0] as AgentIdentifyRule[];
+    const next = onChange.mock.calls.at(-1)![0] as AgentIdentifyRule[];
     expect(next).toHaveLength(3);
     expect(next[2]).toMatchObject({ source: "header" });
-
-    // 重新用固定初始列表验证预置插入位置
-    cleanup();
-    const onPresetChange = vi.fn();
-    render(<Controlled initial={initial} onChange={onPresetChange} />);
-    fireEvent.click(screen.getByTestId("agent-identify-add-openclaw"));
-    next = onPresetChange.mock.calls.at(-1)![0] as AgentIdentifyRule[];
-    expect(next).toHaveLength(3);
-    expect(next[0]).toEqual(initial[0]);
-    expect(next[1]).toEqual(OPENCLAW_PROMPT_RULE);
-    expect(next[2]).toEqual(catchAll);
-
-    // 重复添加同 name 的预置规则直接跳过
-    fireEvent.click(screen.getByTestId("agent-identify-add-openclaw"));
-    expect(onPresetChange).toHaveBeenCalledTimes(1);
-
-    // 预置规则统一插入到兜底规则前，后插入的 Hermes 落在 OpenClaw 之后、兜底之前
-    fireEvent.click(screen.getByTestId("agent-identify-add-hermes"));
-    next = onPresetChange.mock.calls.at(-1)![0] as AgentIdentifyRule[];
-    expect(next[1]).toEqual(OPENCLAW_PROMPT_RULE);
-    expect(next[2]).toEqual(HERMES_PROMPT_RULE);
-    expect(next[3]).toEqual(catchAll);
+    expect(screen.queryByTestId("agent-identify-add-openclaw")).toBeNull();
+    expect(screen.queryByTestId("agent-identify-add-hermes")).toBeNull();
   });
 
   it("keeps non-empty name and omits name key when cleared", () => {

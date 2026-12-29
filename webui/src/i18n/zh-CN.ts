@@ -1108,8 +1108,6 @@ export const zhCN: Record<MessageKey, string> = {
   "agentIdentify.iconNameRequired": "填写 Agent 名称后可配置图标",
   "agentIdentify.sharedIconHint": "同名 Agent 共用图标",
   "agentIdentify.addRule": "添加规则",
-  "agentIdentify.addOpenClawPreset": "+ OpenClaw 预设",
-  "agentIdentify.addHermesPreset": "+ Hermes 预设",
   "agentIdentify.moveUp": "上移",
   "agentIdentify.moveDown": "下移",
   "agentIdentify.emptyRules": "暂无规则",
