@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"strings"
 )
 
@@ -227,4 +228,289 @@ func (t *geminiIngressStreamTranslator) Finish() {
 	if !t.finishOut {
 		t.finishWith(t.pendingFinish)
 	}
+}
+
+// geminiBridgeStreamWriter 把 Provider 输出的 OpenAI chat SSE 桥接为 Gemini SSE 写给内层管线。
+// 非 2xx（>=400）错误响应原样透传给内层 w，正常流式在首个 Gemini 事件产生时才下发 SSE 头。
+type geminiBridgeStreamWriter struct {
+	w          http.ResponseWriter
+	flusher    http.Flusher
+	tr         *geminiIngressStreamTranslator
+	statusCode int
+	headerSent bool
+	wrote      bool
+}
+
+var (
+	_ http.ResponseWriter = (*geminiBridgeStreamWriter)(nil)
+	_ http.Flusher        = (*geminiBridgeStreamWriter)(nil)
+)
+
+// newGeminiBridgeStreamWriter 创建桥接流 writer；w 为内层管线 writer（如 guardrailSink / terminalGate）。
+func newGeminiBridgeStreamWriter(w http.ResponseWriter) *geminiBridgeStreamWriter {
+	bw := &geminiBridgeStreamWriter{w: w}
+	if f, ok := w.(http.Flusher); ok {
+		bw.flusher = f
+	}
+	bw.tr = newGeminiIngressStreamTranslator(func(payload []byte) {
+		bw.ensureHeader()
+		bw.wrote = true
+		_, _ = bw.w.Write([]byte("data: " + string(payload) + "\n\n"))
+		if bw.flusher != nil {
+			bw.flusher.Flush()
+		}
+	})
+	bw.w.Header().Set("Content-Type", "text/event-stream")
+	bw.w.Header().Set("Cache-Control", "no-cache")
+	return bw
+}
+
+// Header 返回底层 writer 的 Header map。
+func (bw *geminiBridgeStreamWriter) Header() http.Header { return bw.w.Header() }
+
+// WriteHeader 记录状态码；>=400 立即按 JSON 错误下发响应头，2xx 延迟到首次事件输出。
+func (bw *geminiBridgeStreamWriter) WriteHeader(code int) {
+	if bw.headerSent {
+		return
+	}
+	bw.statusCode = code
+	if code >= http.StatusBadRequest {
+		bw.w.Header().Set("Content-Type", "application/json")
+		bw.headerSent = true
+		bw.w.WriteHeader(code)
+	}
+}
+
+// ensureHeader 首次输出 Gemini SSE 帧前下发 SSE 响应头。
+func (bw *geminiBridgeStreamWriter) ensureHeader() {
+	if bw.headerSent {
+		return
+	}
+	bw.headerSent = true
+	h := bw.w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	bw.w.WriteHeader(http.StatusOK)
+}
+
+// Write 处理上游 OpenAI SSE 字节：错误状态码原样透传，正常流喂给回译器。
+func (bw *geminiBridgeStreamWriter) Write(p []byte) (int, error) {
+	if bw.statusCode >= http.StatusBadRequest {
+		if !bw.headerSent {
+			bw.WriteHeader(bw.statusCode)
+		}
+		return bw.w.Write(p)
+	}
+	if err := bw.tr.writeBytes(p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// Flush 透传到底层 Flusher（若有）。
+func (bw *geminiBridgeStreamWriter) Flush() {
+	if bw.flusher != nil {
+		bw.flusher.Flush()
+	}
+}
+
+// Wrote 返回是否已向底层真正写出过 Gemini SSE 字节。
+func (bw *geminiBridgeStreamWriter) Wrote() bool { return bw.wrote }
+
+// Finish 收尾回译器（幂等）；错误直通路径不追加任何流事件。
+func (bw *geminiBridgeStreamWriter) Finish() {
+	if bw.statusCode >= http.StatusBadRequest {
+		return
+	}
+	bw.tr.Finish()
+}
+
+// sseToJSONArrayWriter 是最外层 SSE → JSON 数组流出口适配器（位于 terminalGate 之下）。
+// 仅当状态码为 2xx 且 Content-Type 含 text/event-stream 时转换为 JSON 数组流，
+// 其余响应（非 2xx 或非 SSE）原样直通，Finish 绝不追加方括号。
+type sseToJSONArrayWriter struct {
+	w           http.ResponseWriter
+	inner       []byte
+	dataLines   []string
+	modeSet     bool
+	passthrough bool
+	started     bool
+	headerOut   bool
+	statusCode  int
+	closed      bool
+}
+
+var (
+	_ http.ResponseWriter                       = (*sseToJSONArrayWriter)(nil)
+	_ http.Flusher                              = (*sseToJSONArrayWriter)(nil)
+	_ interface{ Unwrap() http.ResponseWriter } = (*sseToJSONArrayWriter)(nil)
+)
+
+// newSSEToJSONArrayWriter 创建最外层 SSE → JSON 数组流适配器。
+func newSSEToJSONArrayWriter(w http.ResponseWriter) *sseToJSONArrayWriter {
+	return &sseToJSONArrayWriter{w: w}
+}
+
+// Header 直接返回底层真实 Header map（与内层共享同一张 map，供 terminalGate 判定 SSE）。
+func (w *sseToJSONArrayWriter) Header() http.Header { return w.w.Header() }
+
+// Unwrap 返回底层 ResponseWriter，供 http.ResponseController 穿透。
+func (w *sseToJSONArrayWriter) Unwrap() http.ResponseWriter { return w.w }
+
+// decideMode 首次执行时按状态码与 Content-Type 决定转换或直通模式。
+func (w *sseToJSONArrayWriter) decideMode() {
+	if w.modeSet {
+		return
+	}
+	w.modeSet = true
+	if w.statusCode == 0 {
+		w.statusCode = http.StatusOK
+	}
+	code := w.statusCode
+	if code < http.StatusOK || code >= http.StatusMultipleChoices {
+		w.passthrough = true
+		return
+	}
+	if strings.Contains(strings.ToLower(w.w.Header().Get("Content-Type")), "text/event-stream") {
+		w.w.Header().Set("Content-Type", "application/json")
+		return
+	}
+	w.passthrough = true
+}
+
+// WriteHeader 透传状态码；转换模式下 Header 中的 Content-Type 已改为 application/json。
+func (w *sseToJSONArrayWriter) WriteHeader(code int) {
+	if w.headerOut {
+		return
+	}
+	w.statusCode = code
+	w.decideMode()
+	w.headerOut = true
+	w.w.WriteHeader(code)
+}
+
+// Write 处理内层字节：直通模式原样转发；转换模式按行缓冲 SSE，遇空行派发完整事件。
+func (w *sseToJSONArrayWriter) Write(p []byte) (int, error) {
+	if w.closed {
+		return len(p), nil
+	}
+	if !w.modeSet {
+		if w.statusCode == 0 {
+			w.statusCode = http.StatusOK
+		}
+		w.decideMode()
+	}
+	if w.passthrough {
+		if !w.headerOut {
+			w.WriteHeader(w.statusCode)
+		}
+		return w.w.Write(p)
+	}
+
+	w.inner = append(w.inner, p...)
+	pos := 0
+	for {
+		idx := bytes.IndexByte(w.inner[pos:], '\n')
+		if idx < 0 {
+			break
+		}
+		line := strings.TrimSuffix(string(w.inner[pos:pos+idx]), "\r")
+		pos += idx + 1
+		w.consumeLine(line)
+	}
+	if pos > 0 {
+		n := copy(w.inner, w.inner[pos:])
+		w.inner = w.inner[:n]
+	}
+	return len(p), nil
+}
+
+// consumeLine 消费一行完整 SSE（已去掉换行符）：空行触发事件派发，非 data: 字段忽略。
+func (w *sseToJSONArrayWriter) consumeLine(line string) {
+	if line == "" {
+		w.flushEvent()
+		return
+	}
+	if strings.HasPrefix(line, "data:") {
+		w.dataLines = append(w.dataLines, strings.TrimSpace(line[len("data:"):]))
+	}
+}
+
+// flushEvent 把当前累积的多行 data 合并为一个事件并追加到 JSON 数组流。
+func (w *sseToJSONArrayWriter) flushEvent() {
+	if len(w.dataLines) == 0 {
+		return
+	}
+	dataStr := strings.Join(w.dataLines, "\n")
+	w.dataLines = w.dataLines[:0]
+	if dataStr == "" || dataStr == "[DONE]" {
+		return
+	}
+	if !json.Valid([]byte(dataStr)) {
+		slog.Warn("gemini ingress: skip non-JSON SSE data frame when converting to JSON array", "bytes", len(dataStr))
+		return
+	}
+	if !w.headerOut {
+		w.w.Header().Set("Content-Type", "application/json")
+		w.headerOut = true
+		w.w.WriteHeader(w.statusCode)
+	}
+	prefix := ",\n"
+	if !w.started {
+		prefix = "[\n"
+		w.started = true
+	}
+	_, _ = w.w.Write([]byte(prefix + dataStr))
+	w.flushUnderlying()
+}
+
+// flushUnderlying 透传 Flush 到真实底层 Flusher（若有）。
+func (w *sseToJSONArrayWriter) flushUnderlying() {
+	if f, ok := w.w.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Flush 实现 http.Flusher；转换模式尚未下发 application/json 头前不提前冲刷底层，
+// 避免把共享 Header map 中的 text/event-stream 提前发给客户端。
+func (w *sseToJSONArrayWriter) Flush() {
+	if !w.modeSet {
+		w.decideMode()
+	}
+	if w.passthrough || w.headerOut {
+		w.flushUnderlying()
+	}
+}
+
+// Finish 幂等收尾：直通模式只补发未发出的状态头；转换模式闭合 JSON 数组（空流输出 "[\n]\n"）。
+func (w *sseToJSONArrayWriter) Finish() {
+	if w.closed {
+		return
+	}
+	w.closed = true
+	if !w.modeSet {
+		if w.statusCode == 0 {
+			w.statusCode = http.StatusOK
+		}
+		w.decideMode()
+	}
+	if w.passthrough {
+		if !w.headerOut {
+			w.WriteHeader(w.statusCode)
+		}
+		return
+	}
+	if !w.headerOut {
+		w.w.Header().Set("Content-Type", "application/json")
+		w.headerOut = true
+		w.w.WriteHeader(w.statusCode)
+	}
+	if w.started {
+		_, _ = w.w.Write([]byte("\n]\n"))
+	} else {
+		_, _ = w.w.Write([]byte("[\n]\n"))
+	}
+	w.flushUnderlying()
 }
