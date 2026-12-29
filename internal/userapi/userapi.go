@@ -25,14 +25,36 @@ import (
 	"log/slog"
 	"net/http"
 
+	"aigate/internal/agentua"
 	"aigate/internal/auth"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
 	"aigate/internal/ratelimit"
 )
 
+// Option 是 Register 的可选装配项。
+type Option func(*registerOptions)
+
+type registerOptions struct {
+	agentIcons func() []agentua.Profile
+}
+
+// WithAgentIconsProvider 注入 Agent 图标内存快照读取函数；未设置时回读数据库。
+func WithAgentIconsProvider(fn func() []agentua.Profile) Option {
+	return func(o *registerOptions) {
+		o.agentIcons = fn
+	}
+}
+
 // Register 在 mux 上注册全部用户面路由；limiter 为 nil 时不做登录限流。
-func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter) {
+// opts 用于可选装配（如 WithAgentIconsProvider 注入内存图标快照）。
+func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter, opts ...Option) {
+	var cfg registerOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	m := http.NewServeMux()
 
 	m.HandleFunc("GET /api/user/me", handleMe(store))
@@ -53,6 +75,7 @@ func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter)
 	m.HandleFunc("POST /api/user/keys/{id}/rotate", handleRotateUserKey(store))
 	m.HandleFunc("GET /api/user/keys/{id}/usage", handleUserKeyUsage(store))
 	m.HandleFunc("GET /api/user/models", handleUserModels(store))
+	m.HandleFunc("GET /api/user/agent-icons", handleListAgentIcons(store, cfg.agentIcons))
 	m.HandleFunc("GET /api/user/projects", handleUserProjects(store))
 	m.HandleFunc("PUT /api/user/password", handleChangePassword(store))
 	m.HandleFunc("GET /api/user/token", handleTokenStatus())

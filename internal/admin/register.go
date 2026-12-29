@@ -150,6 +150,8 @@ func Register(
 	m.HandleFunc("GET /admin/audit-logs/export", handleExportAuditLogs(store))
 
 	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src, agentUA))
+	m.HandleFunc("PUT /admin/settings/agent-profiles", handleUpdateAgentProfiles(store, agentUA))
+	m.HandleFunc("POST /admin/settings/agent-identify-test", withoutAudit(handleTestAgentIdentify(agentUA)))
 	m.HandleFunc("POST /admin/settings/test-email", withoutAudit(handleTestEmail(store)))
 	m.HandleFunc("GET /admin/settings/agent-ua-samples", handleListAgentUASamples(store, agentUA))
 
