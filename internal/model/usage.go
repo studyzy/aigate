@@ -59,6 +59,10 @@ type LLMUsageLog struct {
 	TurnSource string `gorm:"size:16;not null;default:''"`
 	// TurnID 是请求头 X-Conversation-Request-ID 的原始标识（仅 header 来源有值）。
 	TurnID string `gorm:"size:191;not null;default:''"`
+	// SessionKey 是按 API Key 作用域计算的会话分组键（64 位十六进制）；无会话时为空。
+	SessionKey string `gorm:"size:64;not null;default:'';index"`
+	// SessionID 是清洗后的原始会话标识（仅展示，如 X-Conversation-ID）；无会话时为空。
+	SessionID string `gorm:"size:128;not null;default:''"`
 	// RequestID 是请求日志行 ID（X-AIGate-Request-Id），仅 requestlog 实际采集时写入。
 	RequestID              string `gorm:"size:64;not null;default:'';index"`
 	PromptTokens           int    `gorm:"not null;default:0"`

@@ -39,9 +39,11 @@ func TestLogRoutingCallInheritsTurnAndRequestID(t *testing.T) {
 	h := NewHandler(store, usageRecorder, 429)
 
 	ctx := withTurnInfo(requestlog.WithRequestID(context.Background(), "req-1"), turnInfo{
-		Key:    "turn-key",
-		Source: turnSourceHeader,
-		TurnID: "turn-1",
+		Key:        "turn-key",
+		Source:     turnSourceHeader,
+		TurnID:     "turn-1",
+		SessionKey: "session-key",
+		SessionID:  "session-1",
 	})
 	if err := h.logRoutingCall(ctx, &model.Resolved{ProviderModelID: 9, ModelID: "judge", Provider: "mock"}, nil, 200, time.Now(), 0, "req-internal"); err != nil {
 		t.Fatalf("logRoutingCall: %v", err)
@@ -66,6 +68,12 @@ func TestLogRoutingCallInheritsTurnAndRequestID(t *testing.T) {
 	}
 	if row.RequestID != "req-internal" {
 		t.Fatalf("RequestID = %q, want req-internal", row.RequestID)
+	}
+	if row.SessionKey != "session-key" {
+		t.Fatalf("SessionKey = %q, want session-key", row.SessionKey)
+	}
+	if row.SessionID != "session-1" {
+		t.Fatalf("SessionID = %q, want session-1", row.SessionID)
 	}
 	if row.CountsTowardQuota() {
 		t.Fatal("routing internal call must not count toward quota")
