@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"aigate/internal/model"
+	"aigate/internal/protocol"
 )
 
 // 本文件钉住多协议上游按下游入口协议选择协议的行为：
@@ -150,5 +151,24 @@ func TestProtocolSelection_FallbackKeepsEntryProtocol(t *testing.T) {
 	}
 	if got := e.rec.Path(); got != "/v1/messages" {
 		t.Fatalf("fallback upstream path = %q, want /v1/messages", got)
+	}
+}
+
+// TestProtocolSelection_ChatEntryRejectsRealtimeModel：实时协议上游不会进入 chat 入口候选集，
+// 解析阶段按「无可用目标」返回 400，且不向任何上游发出 HTTP 请求。
+func TestProtocolSelection_ChatEntryRejectsRealtimeModel(t *testing.T) {
+	e := newEnv(t, respondByPath)
+	m := newProviderModel("realtime-only", e.upstream.URL+"/v1")
+	m.Protocols = []string{protocol.TypeOpenAIRealtime}
+	mustCreateProviderModel(t, e.store, m)
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
+
+	resp := e.postChat(t, token, reqWithModel("realtime-only"), nil)
+	assertStatus(t, resp, http.StatusBadRequest)
+	if body := readBody(t, resp); !strings.Contains(body, "no available upstream model for this model") {
+		t.Fatalf("body = %q, want no usable target message", body)
+	}
+	if got := e.rec.Calls(); got != 0 {
+		t.Fatalf("upstream calls = %d, want 0 (realtime model must not be sent as chat)", got)
 	}
 }

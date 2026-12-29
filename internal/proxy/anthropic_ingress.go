@@ -141,6 +141,10 @@ const (
 	ingressDecisions
 	ingressSystemOne
 	ingressGemini
+	// ingressRealtime 是 OpenAI 实时语音入口（/v1/realtime 与 /realtime 别名）。
+	ingressRealtime
+	// ingressGeminiLive 是 Gemini Live 原生 WebSocket 入口，复用 Gemini 错误信封。
+	ingressGeminiLive
 )
 
 // ingressFormat 返回请求所属的入口格式。以 ServeMux 记录的路由模式为准，
@@ -168,6 +172,10 @@ func ingressFormat(r *http.Request) ingressKind {
 		return ingressDecisions
 	case "/v1/systemone", "/systemone":
 		return ingressSystemOne
+	case realtimeOpenAIEndpoint, realtimeOpenAIAliasPath:
+		return ingressRealtime
+	case realtimeGeminiRoutePath:
+		return ingressGeminiLive
 	default:
 		return ingressChat
 	}

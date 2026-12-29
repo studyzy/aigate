@@ -217,7 +217,8 @@ func (s *quotaState) stopHeartbeat() {
 }
 
 // reserveTokenEstimateFor 按入口 kind 与（已收敛的）请求体估算本次请求的 token 预占估值：
-// 嵌入/生图/重排只估算输入 token；其余入口为输入估算加输出预留。
+// 嵌入/生图/重排只估算输入 token；实时入口没有单请求体，配额预占为 0；
+// 其余入口为输入估算加输出预留。
 // 该结构同时供配额准入预占与限流 TPM 预留使用，避免两处口径分叉。
 func reserveTokenEstimateFor(kind IngressKind, reqBody map[string]any) billing.Tokens {
 	switch kind {
@@ -227,6 +228,8 @@ func reserveTokenEstimateFor(kind IngressKind, reqBody map[string]any) billing.T
 		return billing.Tokens{Input: int64(estimateImageInputTokens(reqBody))}
 	case KindRerank:
 		return billing.Tokens{Input: int64(estimateRerankInputTokens(reqBody))}
+	case KindRealtime, KindGeminiLive:
+		return billing.Tokens{}
 	default:
 		return billing.Tokens{
 			Input:  int64(estimateInputTokens(reqBody)),
@@ -235,14 +238,8 @@ func reserveTokenEstimateFor(kind IngressKind, reqBody map[string]any) billing.T
 	}
 }
 
-// admitQuota 完成请求准入的硬配额预占：
-//   - ReserveRequest 在同一事务为通用预算与主目标模型日配额创建预占；
-//   - 基础设施失败：fail-closed 按入口协议写 503 + msgQuotaUnavailable 并返回 false；
-//     fail-open 只告警并返回空预占 state（不预占、不启动心跳），后续照常；
-//   - 配额超限：无论 fail-open 都复用入口配额超限响应（不发出软告警）并返回 false；
-//   - 成功：发出软预算告警，把 general/modelDaily 加入 state，有预占时启动续约心跳。
-//
-// 调用方成功后必须把 state 挂到请求 ctx 并用 defer refundUnsettled 兜底退回。
+// admitQuota 是准入 core 的 HTTP 写回适配层：按入口协议写配额错误信封，
+// 配额超限经 writeIngressQuotaExceeded 保留 Retry-After 与 quota.exceeded 事件。
 func (h *Handler) admitQuota(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -251,25 +248,55 @@ func (h *Handler) admitQuota(
 	reqBody map[string]any,
 	kind IngressKind,
 ) (*quotaState, bool) {
+	st, status, failure := h.admitQuotaCore(r.Context(), key, resolved, reqBody, kind)
+	if failure == nil {
+		return st, true
+	}
+	if status != nil {
+		h.writeIngressQuotaExceeded(w, r, key, resolved, *status)
+		return nil, false
+	}
+	h.writeIngressError(w, r, failure.Status, failure.Message)
+	return nil, false
+}
+
+// admitQuotaCore 完成请求准入的硬配额预占，不写 HTTP 响应：
+//   - ReserveRequest 在同一事务为通用预算与主目标模型日配额创建预占；
+//   - 基础设施失败：fail-closed 返回 503 + msgQuotaUnavailable；fail-open 只告警并返回
+//     空预占 state（不预占、不启动心跳），后续照常；
+//   - 配额超限：无论 fail-open 都返回 quota.Status 与结构化失败（不发出软告警），
+//     由写回方复用入口配额超限响应；
+//   - 成功：发出软预算告警，把 general/modelDaily 加入 state，有预占时启动续约心跳。
+//
+// 调用方成功后必须把 state 挂到请求 ctx 并用 defer refundUnsettled 兜底退回。
+func (h *Handler) admitQuotaCore(
+	ctx context.Context,
+	key *model.APIKey,
+	resolved *model.Resolved,
+	reqBody map[string]any,
+	kind IngressKind,
+) (*quotaState, *quota.Status, *admissionFailure) {
 	estimate := reserveTokenEstimateFor(kind, reqBody)
 	now := time.Now()
 	general, modelDaily, status, alerts, err := quota.ReserveRequest(
-		r.Context(), h.store, h.quotaCostEstimator, key, resolved, estimate, now,
+		ctx, h.store, h.quotaCostEstimator, key, resolved, estimate, now,
 	)
 	if err != nil {
 		if h.quotaFailOpen {
 			slog.Warn("quota reservation failed; allowing request",
 				"error", err, "key_id", keyLogID(key), "provider_model_id", resolvedProviderModelID(resolved))
-			return &quotaState{store: h.store}, true
+			return &quotaState{store: h.store}, nil, nil
 		}
 		slog.Error("quota reservation failed",
 			"error", err, "key_id", keyLogID(key), "provider_model_id", resolvedProviderModelID(resolved))
-		h.writeIngressError(w, r, http.StatusServiceUnavailable, msgQuotaUnavailable)
-		return nil, false
+		return nil, nil, &admissionFailure{Status: http.StatusServiceUnavailable, Message: msgQuotaUnavailable}
 	}
 	if status.Exceeded {
-		h.writeIngressQuotaExceeded(w, r, key, resolved, status)
-		return nil, false
+		return nil, &status, &admissionFailure{
+			Status:     h.quotaExceededStatus,
+			Message:    quotaExceededMessage(status),
+			RetryAfter: retryAfterSeconds(status.RetryAfter),
+		}
 	}
 	emitQuotaSoftAlerts(alerts, key)
 	st := &quotaState{store: h.store}
@@ -278,7 +305,7 @@ func (h *Handler) admitQuota(
 	if len(st.allReservations()) > 0 {
 		st.startHeartbeat()
 	}
-	return st, true
+	return st, nil, nil
 }
 
 // resolvedProviderModelID 返回日志用上游模型 ID；resolved 为 nil 时记 0。
