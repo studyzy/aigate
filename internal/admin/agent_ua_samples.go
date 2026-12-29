@@ -18,6 +18,7 @@ package admin
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"aigate/internal/agentua"
@@ -34,6 +35,7 @@ type agentUASampleItem struct {
 	Agent            string    `json:"agent"`
 	MatchedRuleIndex int       `json:"matched_rule_index"`
 	MatchKind        string    `json:"match_kind"`
+	MatchSource      string    `json:"match_source"`
 }
 
 // agentUASamplesResponse 是观察列表响应；samples 恒为数组，不返回 null。
@@ -55,8 +57,16 @@ func handleListAgentUASamples(store *model.Store, agentUA *agentua.Engine) http.
 		_, ruleCount := agentUA.Classify("")
 		items := make([]agentUASampleItem, 0, len(rows))
 		for i := range rows {
-			result, count := agentUA.Classify(rows[i].UserAgent)
-			ruleCount = count
+			ua := rows[i].UserAgent
+			// 样本只有 User-Agent，只传请求头取值闭包、不传 SystemPrompt，避免 prompt 规则误分类 UA 样本。
+			result := agentUA.Identify(agentua.Input{
+				HeaderValue: func(name string) string {
+					if strings.EqualFold(name, agentua.DefaultHeaderName) {
+						return ua
+					}
+					return ""
+				},
+			})
 			kind := "rule"
 			switch {
 			case result.RuleIndex == -1:
@@ -72,6 +82,7 @@ func handleListAgentUASamples(store *model.Store, agentUA *agentua.Engine) http.
 				Agent:            result.Name,
 				MatchedRuleIndex: result.RuleIndex,
 				MatchKind:        kind,
+				MatchSource:      result.Source,
 			})
 		}
 		httpx.WriteJSON(w, http.StatusOK, agentUASamplesResponse{

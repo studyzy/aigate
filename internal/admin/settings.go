@@ -104,6 +104,12 @@ func updateSettingsWithQuotaUnitGuard(
 	return st, conflict, err
 }
 
+// legacyUARule 是旧 agent_ua_rules 字段的对外规则形状，严格只输出 pattern 与 name 键。
+type legacyUARule struct {
+	Pattern string `json:"pattern"`
+	Name    string `json:"name,omitempty"`
+}
+
 type settingsResponse struct {
 	DefaultTokenQuotaRules string `json:"default_token_quota_rules"`
 	GlobalTokenQuotaRules  string `json:"global_token_quota_rules"`
@@ -116,8 +122,10 @@ type settingsResponse struct {
 	UserKeyLimit              int `json:"user_key_limit"`
 	// PlatformCurrency 平台结算币种（ISO 4217 三位大写，全局唯一）。
 	PlatformCurrency string `json:"platform_currency"`
-	// AgentUARules User-Agent 规范化规则；未初始化时以空数组返回，不返回 null。
-	AgentUARules []agentua.Rule `json:"agent_ua_rules"`
+	// AgentUARules 旧版 User-Agent 规则视图（只含 pattern/name，不含非 User-Agent 头与 system_prompt 规则）。
+	AgentUARules []legacyUARule `json:"agent_ua_rules"`
+	// AgentIdentifyRules 完整 Agent 识别规则（含来源与请求头名）；未初始化时以空数组返回，不返回 null。
+	AgentIdentifyRules []agentua.Rule `json:"agent_identify_rules"`
 	// SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。
 	SMTPHost        string `json:"smtp_host"`
 	SMTPPort        int    `json:"smtp_port"`
@@ -152,7 +160,9 @@ type settingsUpdateRequest struct {
 	GlobalMaxParallelRequests *int    `json:"global_max_parallel_requests"`
 	UserKeyLimit              *int    `json:"user_key_limit"`
 	PlatformCurrency          *string `json:"platform_currency"`
-	// AgentUARules 必须是 JSON 数组；RawMessage 用于区分「未传」（nil）与显式 null（"null"）。
+	// AgentIdentifyRules 新版完整识别规则 JSON 数组；非 nil 时优先于旧字段 AgentUARules。
+	AgentIdentifyRules json.RawMessage `json:"agent_identify_rules"`
+	// AgentUARules 旧版兼容字段，仅接受 User-Agent header 规则；RawMessage 用于区分「未传」（nil）与显式 null（"null"）。
 	AgentUARules  json.RawMessage `json:"agent_ua_rules"`
 	SMTPHost      *string         `json:"smtp_host"`
 	SMTPPort      *int            `json:"smtp_port"`
@@ -337,13 +347,51 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 			}
 			fields["platform_currency"] = currency
 		}
-		if req.AgentUARules != nil {
-			rules, err := agentua.DecodeRules(req.AgentUARules)
+		if req.AgentIdentifyRules != nil {
+			rules, err := agentua.DecodeIdentifyRules(req.AgentIdentifyRules)
 			if err != nil {
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			fields["agent_ua_rules"] = agentua.MarshalRules(rules)
+			fields["agent_identify_rules"] = agentua.MarshalRules(rules)
+		} else if req.AgentUARules != nil {
+			// 旧字段只接受 User-Agent 规则，避免旧客户端把 system_prompt/自定义头规则写入后语义丢失。
+			var rawItems []struct {
+				Source string `json:"source"`
+				Header string `json:"header"`
+			}
+			if err := json.Unmarshal(req.AgentUARules, &rawItems); err == nil {
+				for i, item := range rawItems {
+					if (item.Source != "" && !strings.EqualFold(item.Source, agentua.SourceHeader)) ||
+						(item.Header != "" && !strings.EqualFold(item.Header, agentua.DefaultHeaderName)) {
+						httpx.WriteError(w, http.StatusBadRequest,
+							fmt.Sprintf("agent_ua_rules[%d]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead", i))
+						return
+					}
+				}
+			}
+			incoming, err := agentua.DecodeRules(req.AgentUARules)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			// 合并到当前识别规则（保留 prompt 与自定义头规则并把兜底放最后），只写新列、不写旧列。
+			currentRaw := before.AgentIdentifyRules
+			if currentRaw == "" {
+				currentRaw = string(agentua.DefaultIdentifyRulesJSON())
+			}
+			currentRules, err := agentua.DecodeIdentifyRules([]byte(currentRaw))
+			if err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			merged := agentua.ReplaceUserAgentRules(currentRules, incoming)
+			// 合并保留的非 UA 规则后仍须满足总条数上限等约束，避免超限落库后 Reload 失败污染设置读取。
+			if _, err := agentua.CompileRules(merged); err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fields["agent_identify_rules"] = agentua.MarshalRules(merged)
 		}
 
 		// SMTP 配置按「当前配置 + 本次字段」构造候选态整体校验，校验失败不落库。
@@ -425,13 +473,17 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 			writeInternalError(w, err)
 			return
 		}
+		beforeCopy := *before
+		afterCopy := *st
+		beforeCopy.AgentUARules = userAgentSubsetColumnJSON(firstNonEmpty(before.AgentIdentifyRules, before.AgentUARules))
+		afterCopy.AgentUARules = userAgentSubsetColumnJSON(firstNonEmpty(st.AgentIdentifyRules, st.AgentUARules))
 		setAudit(r, auditActionUpdate, auditResourceSettings, 0, "settings",
-			settingsAuditChanges(before, st)...)
+			settingsAuditChanges(&beforeCopy, &afterCopy)...)
 		// 结算币种是独立缓存的；其余字段变更时该失效是无害的幂等操作。
 		if req.PlatformCurrency != nil {
 			invalidatePlatformCurrency(src)
 		}
-		if req.AgentUARules != nil && agentUA != nil {
+		if (req.AgentIdentifyRules != nil || req.AgentUARules != nil) && agentUA != nil {
 			if err := agentUA.Reload(r.Context()); err != nil {
 				slog.Error("user-agent rules reload failed after admin write", "error", err)
 				httpx.WriteError(w, http.StatusInternalServerError,
@@ -449,14 +501,24 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 }
 
 // toSettingsResponse 组装响应；未初始化的规则字段返回空数组（非 nil，JSON 编码为 []）。
+// 优先读取 agent_identify_rules 新列；为空（未 seed 的兼容环境）时回退读取旧 agent_ua_rules 列。
 func toSettingsResponse(st *model.Setting) (settingsResponse, error) {
 	rules := []agentua.Rule{}
-	if st.AgentUARules != "" {
+	if st.AgentIdentifyRules != "" {
+		var err error
+		rules, err = agentua.DecodeIdentifyRules([]byte(st.AgentIdentifyRules))
+		if err != nil {
+			return settingsResponse{}, err
+		}
+	} else if st.AgentUARules != "" {
 		var err error
 		rules, err = agentua.DecodeRules([]byte(st.AgentUARules))
 		if err != nil {
 			return settingsResponse{}, err
 		}
+	}
+	if rules == nil {
+		rules = []agentua.Rule{}
 	}
 	return settingsResponse{
 		DefaultTokenQuotaRules:    st.DefaultTokenQuotaRules,
@@ -468,7 +530,8 @@ func toSettingsResponse(st *model.Setting) (settingsResponse, error) {
 		GlobalMaxParallelRequests: st.GlobalMaxParallelRequests,
 		UserKeyLimit:              st.UserKeyLimit,
 		PlatformCurrency:          st.PlatformCurrency,
-		AgentUARules:              rules,
+		AgentUARules:              userAgentLegacyRules(rules),
+		AgentIdentifyRules:        rules,
 		SMTPHost:                  st.SMTPHost,
 		SMTPPort:                  st.SMTPPort,
 		SMTPUsername:              st.SMTPUsername,
@@ -481,6 +544,44 @@ func toSettingsResponse(st *model.Setting) (settingsResponse, error) {
 		CostSpikeMultiplier:       st.CostSpikeMultiplier,
 		CostSpikeMinAmount:        st.CostSpikeMinAmount,
 	}, nil
+}
+
+// userAgentLegacyRules 从完整识别规则中筛出 User-Agent header 规则并转为旧响应形状，恒返回非 nil 切片。
+func userAgentLegacyRules(rules []agentua.Rule) []legacyUARule {
+	out := make([]legacyUARule, 0, len(rules))
+	for _, r := range rules {
+		isHeader := r.Source == "" || strings.EqualFold(r.Source, agentua.SourceHeader)
+		isUA := r.Header == "" || strings.EqualFold(r.Header, agentua.DefaultHeaderName)
+		if isHeader && isUA {
+			out = append(out, legacyUARule{Pattern: r.Pattern, Name: r.Name})
+		}
+	}
+	return out
+}
+
+// userAgentSubsetColumnJSON 把规则列 JSON 归一化为仅含 User-Agent 规则（legacyUARule 格式）的紧凑 JSON，
+// 供审计前后副本比较使用；空串按空数组处理，解析或序列化失败回退为 "[]"。
+func userAgentSubsetColumnJSON(rawRules string) string {
+	rules := []agentua.Rule{}
+	if strings.TrimSpace(rawRules) != "" {
+		parsed, err := agentua.DecodeIdentifyRules([]byte(rawRules))
+		if err != nil {
+			return "[]"
+		}
+		rules = parsed
+	}
+	b, err := json.Marshal(userAgentLegacyRules(rules))
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // quotaUnitOrDefault 把存量空值回退为缺省 token，避免对外暴露空单位。
@@ -595,6 +696,13 @@ func settingsAuditChanges(before, after *model.Setting) []auditChange {
 			Field:  "agent_ua_rules",
 			Before: before.AgentUARules,
 			After:  after.AgentUARules,
+		})
+	}
+	if before.AgentIdentifyRules != after.AgentIdentifyRules {
+		changes = append(changes, auditChange{
+			Field:  "agent_identify_rules",
+			Before: before.AgentIdentifyRules,
+			After:  after.AgentIdentifyRules,
 		})
 	}
 	if before.SMTPHost != after.SMTPHost {
