@@ -11942,8 +11942,9 @@ components:
           items:
             $ref: '#/components/schemas/AgentUARule'
           description: |
-            兼容旧字段，可选。省略保持不变；仅接受 User-Agent 头规则（`source`/`header` 若出现须为
-            `header`/`User-Agent`，其他规则返回 400）；非空数组写入时与当前 `system_prompt` 和其他请求头
+            兼容旧字段，可选。省略保持不变；仅接受 User-Agent 头规则（其他来源规则返回 400），元素仅含
+            `pattern` 与可选 `name`（旧版规则结构：`name` 省略或为空时 `pattern` 须恰好包含一个捕获组，
+            `name` 非空时为固定名且 `pattern` 不得包含捕获组）；非空数组写入时与当前 `system_prompt` 和其他请求头
             规则合并（传入的非兜底 UA 规则在前，保留的非 UA 规则随后，UA 兜底规则排在最后），仅更新内部
             识别规则（`agent_identify_rules` 列），不写旧列；传 `[]` 清空全部规则。若同时传
             `agent_identify_rules` 则以新字段为准。未知字段、非法正则、空 `pattern`、捕获组数量不符、

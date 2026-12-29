@@ -3203,7 +3203,7 @@ Partial update.
 | `global_max_parallel_requests` | integer | Must be `>= 0`; `0` means unlimited. Negative → `400 global_max_parallel_requests must be >= 0`. |
 | `user_key_limit` | integer | Must be `>= 0`; `0` means unlimited. |
 | `platform_currency` | string | Must be a 3-letter ISO 4217 code; an empty string is rejected (there is no "unset" settlement currency). Case-insensitive, stored upper case. Changing it only affects requests accounted afterwards. |
-| `agent_ua_rules` | array | Optional compatibility field that **accepts only `User-Agent` header rules** (items normally carry `pattern` and optional `name`; if `source`/`header` are present, `source` must be omitted/empty/`header` and `header` omitted/empty/`User-Agent`, case-insensitively for the header name). Rules with `system_prompt` or any other header return `400` (`agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`). Omitted keeps current rules; a non-empty array is **merged** into the current full rules in the order "submitted non-catch-all UA rules → preserved non-User-Agent rules (existing `system_prompt` and custom header rules in their existing relative order) → submitted default catch-all `^([^/;(\s]+)` rules", and the merged list must still satisfy the 100-rule cap; `[]` **clears all rules** (including prompt and custom-header rules). Writes only the `agent_identify_rules` column. |
+| `agent_ua_rules` | array | Optional compatibility field that **accepts only `User-Agent` header rules** (each item contains only `pattern` and optional `name`, the legacy rule shape). Rules with `system_prompt` or any other header return `400` (`agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`). Omitted keeps current rules; a non-empty array is **merged** into the current full rules in the order "submitted non-catch-all UA rules → preserved non-User-Agent rules (existing `system_prompt` and custom header rules in their existing relative order) → submitted default catch-all `^([^/;(\s]+)` rules", and the merged list must still satisfy the 100-rule cap; `[]` **clears all rules** (including prompt and custom-header rules). Writes only the `agent_identify_rules` column. |
 | `agent_identify_rules` | array | Optional. New full identification rule array (at most 100 items). Omitted keeps current rules; **must be a JSON array — explicit `null` returns `400`**. An array (including `[]`) replaces the entire rule list and its order; `[]` clears all rules. When both `agent_identify_rules` and `agent_ua_rules` are sent in the same request, **`agent_identify_rules` takes precedence** (`agent_ua_rules` is neither validated nor applied). Element validation is described under "Agent identification rules" below: unknown fields, invalid `source`, credential headers, invalid/empty `pattern`, wrong capture-group count or a non-canonical `name` all return `400` and nothing is stored. After a successful save the writing instance reloads its snapshot immediately and other instances converge within 30 seconds. |
 | `smtp_host` | string | `""` disables email. Surrounding whitespace is trimmed before validation; internal whitespace or control characters are rejected. |
 | `smtp_port` | integer | Required and in 1..65535 when `smtp_host` is non-empty. |
@@ -5447,9 +5447,8 @@ the current instance; other instances converge within the 30 s snapshot TTL.
 
 Matching priority: when an agent-specific row exists for that canonical name, only that row is
 used; `enabled=false` on it means no rewrite at all (there is no fallback to the global
-default). Otherwise the enabled global default row applies. A `User-Agent` that matches no
-rule (including a missing one or an empty rule list) resolves to `""` and only matches the
-global default.
+default). Otherwise the enabled global default row applies. When no identification rule
+matches (or the rule list is empty), `agent` is `""` and only global-default policies apply.
 
 | Method | Path | Notes |
 |--------|------|-------|

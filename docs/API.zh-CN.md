@@ -3030,7 +3030,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `global_max_parallel_requests` | integer | 必须 `>= 0`；`0` = 不限。负值 → `400 global_max_parallel_requests must be >= 0`。 |
 | `user_key_limit` | integer | 必须 `>= 0`；`0` 表示不限。 |
 | `platform_currency` | string | 必须是 ISO 4217 三位字母；空串被拒绝（结算币种没有「未配置」态）。大小写不敏感，落库为大写。改动只影响此后记账的请求。 |
-| `agent_ua_rules` | array | 可选兼容字段，**仅接受 `User-Agent` 头规则**（元素通常只写 `pattern`、`name?`；若带 `source`/`header`，则 `source` 须省略/空串/`header`、`header` 须省略/空串/`User-Agent`（头名大小写不敏感））。含 `system_prompt` 或其他头名返回 `400`（`agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`）。省略保持不变；传非空数组时与当前完整规则**合并**：顺序为「本次非兜底 UA 规则 → 现有非 User-Agent 规则（`system_prompt` 与自定义头规则，保留其相对顺序）→ 本次默认兜底规则 `^([^/;(\s]+)`」，合并后总条数须 ≤100；传 `[]` **清空全部规则**（连同 prompt 与自定义头规则一起清空）。只写 `agent_identify_rules` 新列。 |
+| `agent_ua_rules` | array | 可选兼容字段，**仅接受 `User-Agent` 头规则**（元素仅含 `pattern` 与可选 `name`（旧版规则结构））。含 `system_prompt` 或其他头名返回 `400`（`agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`）。省略保持不变；传非空数组时与当前完整规则**合并**：顺序为「本次非兜底 UA 规则 → 现有非 User-Agent 规则（`system_prompt` 与自定义头规则，保留其相对顺序）→ 本次默认兜底规则 `^([^/;(\s]+)`」，合并后总条数须 ≤100；传 `[]` **清空全部规则**（连同 prompt 与自定义头规则一起清空）。只写 `agent_identify_rules` 新列。 |
 | `agent_identify_rules` | array | 可选。新版完整识别规则数组（最多 100 条）：省略保持不变；**必须传 JSON 数组，显式 `null` 返回 `400`**；传数组（含 `[]`）整体替换完整规则列表与顺序，`[]` 表示清空全部规则。同请求同时提供 `agent_identify_rules` 与 `agent_ua_rules` 时，**以 `agent_identify_rules` 为准**（`agent_ua_rules` 不再校验也不生效）。元素校验规则见下文「Agent 识别规则」：未知字段、非法 `source`、凭据请求头、非法正则、空 `pattern`、捕获组数量不符或非规范 `name` 均返回 `400` 且不落库。保存后本实例立即重载规则快照，其他实例在 30 秒内收敛。 |
 | `smtp_host` | string | `""` 表示停用邮件通道；保存时先去首尾空白，内部含空白或控制字符则拒绝。 |
 | `smtp_port` | integer | `smtp_host` 非空时必填且在 1..65535。 |
@@ -5043,8 +5043,7 @@ Agent 上下文策略按入口用当前 `settings.agent_identify_rules` 规则�
 快照 TTL 内收敛。
 
 匹配优先级：存在 Agent 专属行时只使用该行，其 `enabled=false` 表示完全不改写（不回落
-到全局默认）；否则使用已启用的全局默认行。未命中任何规则、缺失或规则为空的 `User-Agent`
-解析为空串，只匹配全局默认。
+到全局默认）；否则使用已启用的全局默认行。当所有识别规则均未命中或规则列表为空时，`agent` 为 `""`，只匹配全局默认策略。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
