@@ -64,6 +64,7 @@ type userUsageDashboardRow struct {
 	APIKeyID          *uint   `json:"api_key_id,omitempty"`
 	ServiceModelID    *uint   `json:"service_model_id,omitempty"`
 	ServiceModelName  *string `json:"service_model_name,omitempty"`
+	WorkDir           *string `json:"work_dir,omitempty"`
 	RequestCount      int64   `json:"request_count"`
 	PromptTokens      int64   `json:"prompt_tokens"`
 	CompletionTokens  int64   `json:"completion_tokens"`
@@ -88,7 +89,7 @@ type userUsageDashboardResponse struct {
 	Totals           userUsageDashboardTotals `json:"totals"`
 }
 
-// handleUsageDashboard 个人看板维度聚合：固定计入配额的明细；group_by=agent|key|service_model。
+// handleUsageDashboard 个人看板维度聚合：固定计入配额的明细；group_by=agent|key|service_model|work_dir。
 func handleUsageDashboard(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		f, ok := currentUsageFilter(w, r, store)
@@ -102,8 +103,8 @@ func handleUsageDashboard(store *model.Store) http.HandlerFunc {
 			groupBy = model.UsageBreakdownAgent
 		}
 		if groupBy != model.UsageBreakdownAgent && groupBy != model.UsageBreakdownKey &&
-			groupBy != model.UsageBreakdownServiceModel {
-			httpx.WriteError(w, http.StatusBadRequest, "group_by must be one of agent, key, service_model")
+			groupBy != model.UsageBreakdownServiceModel && groupBy != model.UsageBreakdownWorkDir {
+			httpx.WriteError(w, http.StatusBadRequest, "group_by must be one of agent, key, service_model, work_dir")
 			return
 		}
 		result, err := store.QueryUserUsageBreakdown(r.Context(), f, groupBy)
@@ -142,6 +143,9 @@ func handleUsageDashboard(store *model.Store) http.HandlerFunc {
 				row.ServiceModelID = &id
 				name := names[id]
 				row.ServiceModelName = &name
+			case model.UsageBreakdownWorkDir:
+				wd := src.WorkDir
+				row.WorkDir = &wd
 			}
 			rows = append(rows, row)
 		}

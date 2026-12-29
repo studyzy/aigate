@@ -30,6 +30,7 @@ type usageDashboardRowResp struct {
 	APIKeyID          *uint   `json:"api_key_id"`
 	ServiceModelID    *uint   `json:"service_model_id"`
 	ServiceModelName  *string `json:"service_model_name"`
+	WorkDir           *string `json:"work_dir"`
 	RequestCount      int64   `json:"request_count"`
 	PromptTokens      int64   `json:"prompt_tokens"`
 	CompletionTokens  int64   `json:"completion_tokens"`
@@ -256,6 +257,79 @@ func TestUsageDashboard_GroupByKeyAndServiceModel(t *testing.T) {
 	})
 }
 
+func TestUsageDashboard_GroupByWorkDir(t *testing.T) {
+	srv, store := newTestServer(t)
+	uid, token := seedUser(t, store, "alice", model.RoleUser, 0, true)
+	otherUID, _ := seedUser(t, store, "bob", model.RoleUser, 0, true)
+	day := dashboardDay(t)
+	at := day.Add(12 * time.Hour)
+
+	seedUsageLog(t, store, model.LLMUsageLog{
+		UserID: uid, APIKeyID: 1, WorkDir: "/data/workspace",
+		PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, CostPlatformNanos: 300, CreatedAt: at,
+	})
+	seedUsageLog(t, store, model.LLMUsageLog{
+		UserID: uid, APIKeyID: 2, WorkDir: "/data/workspace",
+		PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30, CostPlatformNanos: 100, CreatedAt: at,
+	})
+	seedUsageLog(t, store, model.LLMUsageLog{
+		UserID: uid, APIKeyID: 1, WorkDir: "",
+		PromptTokens: 5, CompletionTokens: 0, TotalTokens: 5, CostPlatformNanos: 200, CreatedAt: at,
+	})
+	notCounted := model.LLMUsageLog{
+		UserID: uid, APIKeyID: 1, WorkDir: "/data/workspace",
+		PromptTokens: 1, TotalTokens: 1, CostPlatformNanos: 999, CreatedAt: at,
+	}
+	notCounted.SetCountTowardQuota(false)
+	seedUsageLog(t, store, notCounted)
+	seedUsageLog(t, store, model.LLMUsageLog{
+		UserID: otherUID, APIKeyID: 1, WorkDir: "/data/workspace",
+		PromptTokens: 1, TotalTokens: 1, CostPlatformNanos: 999, CreatedAt: at,
+	})
+
+	status, body := doRequest(t, srv, http.MethodGet,
+		"/api/user/usage/dashboard?group_by=work_dir&start=2026-12-25&end=2026-12-25", token, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	got := mustDecode[usageDashboardResp](t, body)
+	if got.GroupBy != "work_dir" {
+		t.Fatalf("group_by: want work_dir, got %q", got.GroupBy)
+	}
+	if len(got.Rows) != 2 {
+		t.Fatalf("rows: want 2, got %d, response: %s", len(got.Rows), body)
+	}
+	workspace, empty := got.Rows[0], got.Rows[1]
+	if workspace.WorkDir == nil || *workspace.WorkDir != "/data/workspace" {
+		t.Fatalf("row 0 work_dir: want /data/workspace, got %v", workspace.WorkDir)
+	}
+	if workspace.RequestCount != 2 || workspace.PromptTokens != 30 || workspace.CompletionTokens != 15 ||
+		workspace.TotalTokens != 45 || workspace.CostPlatformNanos != "400" {
+		t.Fatalf("workspace row mismatch: %+v", workspace)
+	}
+	if empty.WorkDir == nil || *empty.WorkDir != "" {
+		t.Fatalf("row 1 work_dir: want empty string, got %v", empty.WorkDir)
+	}
+	if empty.RequestCount != 1 || empty.PromptTokens != 5 || empty.CompletionTokens != 0 ||
+		empty.TotalTokens != 5 || empty.CostPlatformNanos != "200" {
+		t.Fatalf("empty-work_dir row mismatch: %+v", empty)
+	}
+	if got.Totals.RequestCount != 3 || got.Totals.PromptTokens != 35 || got.Totals.CompletionTokens != 15 ||
+		got.Totals.TotalTokens != 50 || got.Totals.CostPlatformNanos != "600" {
+		t.Fatalf("totals mismatch: %+v", got.Totals)
+	}
+
+	rawRows := decodeRawRows(t, body)
+	if raw, ok := rawRows[1]["work_dir"]; !ok || string(raw) != `""` {
+		t.Fatalf("empty work_dir must be serialized explicitly, got %s", rawRows[1]["work_dir"])
+	}
+	for _, row := range rawRows {
+		for _, forbidden := range []string{"agent", "api_key_id", "service_model_id", "service_model_name"} {
+			if _, ok := row[forbidden]; ok {
+				t.Errorf("group_by=work_dir row must not contain %s: %v", forbidden, row)
+			}
+		}
+	}
+}
+
 func TestUsageDashboard_Validation(t *testing.T) {
 	srv, store := newTestServer(t)
 	_, token := seedUser(t, store, "alice", model.RoleUser, 0, true)
@@ -265,8 +339,17 @@ func TestUsageDashboard_Validation(t *testing.T) {
 	if status != http.StatusBadRequest {
 		t.Fatalf("group_by=model: want 400, got %d, response: %s", status, body)
 	}
-	if msg := dashboardErrorMessage(t, body); msg != "group_by must be one of agent, key, service_model" {
+	if msg := dashboardErrorMessage(t, body); msg != "group_by must be one of agent, key, service_model, work_dir" {
 		t.Fatalf("group_by error message: want exact, got %q", msg)
+	}
+
+	status, body = doRequest(t, srv, http.MethodGet,
+		"/api/user/usage/dashboard?group_by=bogus", token, nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("group_by=bogus: want 400, got %d, response: %s", status, body)
+	}
+	if msg := dashboardErrorMessage(t, body); !strings.Contains(msg, "work_dir") {
+		t.Fatalf("group_by=bogus error message must mention work_dir, got %q", msg)
 	}
 
 	cases := []struct {

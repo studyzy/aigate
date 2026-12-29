@@ -498,6 +498,7 @@ const (
 	UsageBreakdownAgent        = "agent"
 	UsageBreakdownKey          = "key"
 	UsageBreakdownServiceModel = "service_model"
+	UsageBreakdownWorkDir      = "work_dir"
 )
 
 // UserUsageBreakdownRow 是按个人看板维度聚合的一行；只填充所选维度字段。
@@ -505,6 +506,7 @@ type UserUsageBreakdownRow struct {
 	Agent             string
 	APIKeyID          uint
 	ServiceModelID    uint
+	WorkDir           string
 	RequestCount      int64
 	PromptTokens      int64
 	CompletionTokens  int64
@@ -528,7 +530,7 @@ type UserUsageBreakdown struct {
 }
 
 // QueryUserUsageBreakdown 聚合 llm_usage_logs 中计入配额的明细：
-// 强制 count_toward_quota = true；groupBy 只接受 agent/key/service_model。
+// 强制 count_toward_quota = true；groupBy 只接受 agent/key/service_model/work_dir。
 // 排序：SUM(cost_platform_nanos) DESC, <维度列> ASC；Rows 无数据时为空切片。
 func (s *Store) QueryUserUsageBreakdown(ctx context.Context, f UsageFilter, groupBy string) (UserUsageBreakdown, error) {
 	var dimCol string
@@ -539,6 +541,8 @@ func (s *Store) QueryUserUsageBreakdown(ctx context.Context, f UsageFilter, grou
 		dimCol = "api_key_id"
 	case UsageBreakdownServiceModel:
 		dimCol = "service_model_id"
+	case UsageBreakdownWorkDir:
+		dimCol = "work_dir"
 	default:
 		return UserUsageBreakdown{}, fmt.Errorf("invalid usage breakdown group_by %q", groupBy)
 	}

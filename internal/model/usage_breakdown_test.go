@@ -199,6 +199,56 @@ func TestQueryUserUsageBreakdown(t *testing.T) {
 		assertBreakdown(t, got, wantRows, baseTotals)
 	})
 
+	t.Run("work_dir", func(t *testing.T) {
+		store := newTestStore(t)
+		day1, err := model.ParseDateLabel("2026-01-01")
+		if err != nil {
+			t.Fatalf("parse date: %v", err)
+		}
+		day2 := day1.AddDate(0, 0, 1)
+		created := day1.Add(12 * time.Hour)
+
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 7, WorkDir: "/data/workspace",
+			PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, CostPlatformNanos: 300, CreatedAt: created,
+		})
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 7, WorkDir: "/data/workspace",
+			PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30, CostPlatformNanos: 100, CreatedAt: created,
+		})
+		seedLog(t, store, model.LLMUsageLog{
+			UserID:       7,
+			PromptTokens: 5, CompletionTokens: 0, TotalTokens: 5, CostPlatformNanos: 200, CreatedAt: created,
+		})
+		// 排除项 1：显式不计配额。
+		notCounted := model.LLMUsageLog{
+			UserID: 7, WorkDir: "/data/workspace", CostPlatformNanos: 999, CreatedAt: created,
+		}
+		notCounted.SetCountTowardQuota(false)
+		seedLog(t, store, notCounted)
+		// 排除项 2：他人明细。
+		seedLog(t, store, model.LLMUsageLog{
+			UserID: 8, WorkDir: "/data/workspace", CostPlatformNanos: 999, CreatedAt: created,
+		})
+
+		filter := model.UsageFilter{UserID: 7, StartDate: &day1, EndDate: &day2}
+		got, err := store.QueryUserUsageBreakdown(testCtx(), filter, "work_dir")
+		if err != nil {
+			t.Fatalf("QueryUserUsageBreakdown(work_dir): %v", err)
+		}
+		wantRows := []model.UserUsageBreakdownRow{
+			{WorkDir: "/data/workspace", RequestCount: 2, PromptTokens: 30, CompletionTokens: 15, TotalTokens: 45, CostPlatformNanos: 400},
+			{WorkDir: "", RequestCount: 1, PromptTokens: 5, CompletionTokens: 0, TotalTokens: 5, CostPlatformNanos: 200},
+		}
+		wantTotals := model.UserUsageBreakdownTotals{
+			RequestCount: 3, PromptTokens: 35, CompletionTokens: 15, TotalTokens: 50, CostPlatformNanos: 600,
+		}
+		assertBreakdown(t, got, wantRows, wantTotals)
+		if got.Rows[1].WorkDir != "" {
+			t.Fatalf("empty work_dir row = %q, want empty", got.Rows[1].WorkDir)
+		}
+	})
+
 	t.Run("equal cost sorts by dimension ascending", func(t *testing.T) {
 		store := newTestStore(t)
 		day1, err := model.ParseDateLabel("2026-01-01")
