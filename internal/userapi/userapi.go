@@ -65,6 +65,8 @@ func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter)
 	// 登录/退出不进 RequireUser：退出时由 handler 自行校验会话与 CSRF。
 	mux.HandleFunc("POST /api/auth/login", handleLogin(store, limiter))
 	mux.HandleFunc("POST /api/auth/logout", handleLogout(store))
+	mux.HandleFunc("GET /api/auth/providers", handleOIDCProviders(store))
+	mux.HandleFunc("GET /api/auth/oidc/start", handleOIDCStart(store, limiter))
 	mux.Handle("/api/user/", auth.RequireUser(store, m))
 }
 
