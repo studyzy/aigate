@@ -33,6 +33,7 @@ const baseSettings: Settings = {
   user_key_limit: 5,
   platform_currency: "CNY",
   agent_ua_rules: [],
+  agent_identify_rules: [],
   smtp_host: "",
   smtp_port: 587,
   smtp_username: "",

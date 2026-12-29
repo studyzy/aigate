@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Link } from "react-router-dom";
 
 import type { UsageTurn, UsageTurnCall, UsageTurnsResponse } from "@/api/types";
@@ -9,6 +9,7 @@ import { Badge, Button, Spinner } from "@/components/ui/primitives";
 import type { Column } from "@/components/ui/Table";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import { AgentIconsContext } from "@/lib/agentIcons";
 import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
 import { formatDateTime, formatLatency, formatNanos, formatNumber } from "@/lib/format";
 
@@ -41,6 +42,7 @@ export function TurnsTab({
   modelCurrencies,
 }: TurnsTabProps) {
   const { t } = useI18n();
+  const customIcons = useContext(AgentIconsContext);
   const [expanded, setExpanded] = useState<string | null>(null);
   const filterEntries = Object.entries(filters).filter(([, value]) => value !== "");
   const params = new URLSearchParams();
@@ -81,7 +83,7 @@ export function TurnsTab({
           <span className="inline-flex items-center gap-2">
             {agents.map((agent) => (
               <span key={agent} className="inline-flex items-center gap-1">
-                <EntityIcon icon={resolveAgentIcon(agent)} />
+                <EntityIcon icon={resolveAgentIcon(agent, customIcons)} />
                 <span>{agent}</span>
               </span>
             ))}
