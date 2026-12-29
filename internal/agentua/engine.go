@@ -5,7 +5,7 @@
 // Copyright (C) 2026 Tencent.
 // All rights reserved.
 //
-// If you have downloaded the Tencent Cloud AIGate source code from Tencent,
+// If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
 // please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
 // A copy of the Apache 2.0 License is included in this file.
 //
@@ -13,12 +13,12 @@
 
 package agentua
 
-// 本文件实现 User-Agent 规范化规则的快照引擎：全量加载、原子替换与后台 TTL 刷新。
+// 本文件实现 Agent 识别规则与图标配置的快照引擎：全量加载、原子替换与后台 TTL 刷新。
 //
 // 并发模型：
-//   - 请求路径 Parse / Classify 只做一次 atomic.Pointer 读，无锁、不访问存储；
-//   - Reload 用 reloadMu 串行化，加载完成后整体替换快照，失败保留旧快照；
-//   - Start 首次加载成功后写入初始规则（仅在尚未初始化时）并启动周期性刷新，
+//   - 请求路径 Parse / Classify / Identify / Profiles / IconFor 只做一次 atomic.Pointer 读，无锁、不访问存储；
+//   - Reload 用 reloadMu 串行化，规则与图标一起加载完成后整体替换快照，失败保留旧快照；
+//   - Start 首次加载成功后写入初始识别规则（仅在尚未初始化时，必要时先从旧 UA 规则迁移）并启动周期性刷新，
 //     Stop 取消刷新且不等待，可重复调用。
 
 import (
@@ -26,6 +26,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,10 +38,16 @@ import (
 // agentUASnapshotTTL 是后台快照刷新周期，让多实例部署在 30 秒内收敛。
 const agentUASnapshotTTL = 30 * time.Second
 
-// Engine 持有进程内规则快照，请求路径只读快照，不访问存储。
+// engineSnapshot 是一次加载得到的不可变快照：已编译规则集合与按规范名索引的图标配置。
+type engineSnapshot struct {
+	rules    *Rules
+	profiles map[string]Profile // key 为规范 agent name
+}
+
+// Engine 持有进程内识别规则与图标配置快照，请求路径只读快照，不访问存储。
 type Engine struct {
 	store    *model.Store
-	snapshot atomic.Pointer[Rules]
+	snapshot atomic.Pointer[engineSnapshot]
 	reloadMu sync.Mutex
 
 	startOnce sync.Once
@@ -50,12 +58,12 @@ type Engine struct {
 	cancel    context.CancelFunc
 }
 
-// NewEngine 创建引擎；Start 或 Reload 之前 Parse 视快照为空，恒返回空串。
+// NewEngine 创建引擎；Start 或 Reload 之前 Parse/Identify 视快照为空，Profiles 为空，IconFor 返回空串。
 func NewEngine(store *model.Store) *Engine {
 	return &Engine{store: store}
 }
 
-// Start 做首次加载（需要时写入初始规则）并启动后台 TTL 刷新（重复调用沿用首次结果）。
+// Start 做首次加载（需要时迁移或写入初始识别规则）并启动后台 TTL 刷新（重复调用沿用首次结果）。
 // 首次加载失败直接返回错误：启动期配置问题应暴露，而不是让引擎带着空快照静默运行。
 func (e *Engine) Start(ctx context.Context) error {
 	if e == nil {
@@ -98,7 +106,7 @@ func (e *Engine) Stop() {
 	})
 }
 
-// Reload 从存储加载规则并原子替换快照；加载或校验失败时保留旧快照并返回错误。
+// Reload 从存储加载识别规则与图标配置并原子替换快照；加载或校验失败时保留旧快照并返回错误。
 func (e *Engine) Reload(ctx context.Context) error {
 	if e == nil {
 		return nil
@@ -108,7 +116,8 @@ func (e *Engine) Reload(ctx context.Context) error {
 	return e.load(ctx, false)
 }
 
-// Parse 规范化 User-Agent；nil 引擎、未初始化快照或未命中规则时返回空串。
+// Parse 按 User-Agent 单头规范化 Agent 标识（不匹配 system_prompt 或其他请求头规则）；
+// nil 引擎、未初始化快照或未命中规则时返回空串。
 func (e *Engine) Parse(userAgent string) string {
 	if e == nil {
 		return ""
@@ -117,10 +126,10 @@ func (e *Engine) Parse(userAgent string) string {
 	if snap == nil {
 		return ""
 	}
-	return snap.Parse(userAgent)
+	return snap.rules.Match(userAgent).Name
 }
 
-// Classify 返回 User-Agent 的分类结果与当前快照的规则条数；
+// Classify 返回 User-Agent 单头匹配的分类结果与当前快照的规则条数；
 // nil 引擎或未初始化快照时返回未命中结果（RuleIndex 为 -1）与 0。
 func (e *Engine) Classify(userAgent string) (MatchResult, int) {
 	if e == nil {
@@ -130,32 +139,84 @@ func (e *Engine) Classify(userAgent string) (MatchResult, int) {
 	if snap == nil {
 		return MatchResult{RuleIndex: -1}, 0
 	}
-	return snap.Match(userAgent), len(snap.rules)
+	return snap.rules.Match(userAgent), len(snap.rules.rules)
 }
 
-// load 读取设置并替换快照；调用方必须持有 reloadMu。
-// 设置值为空串表示尚未初始化：seed 为 true 时写入初始规则并回读数据库权威值
+// Identify 按快照规则匹配输入（支持请求头与系统提示词）；
+// nil 引擎或未初始化快照时返回未命中结果（RuleIndex 为 -1）。
+func (e *Engine) Identify(in Input) MatchResult {
+	if e == nil {
+		return MatchResult{RuleIndex: -1}
+	}
+	snap := e.snapshot.Load()
+	if snap == nil {
+		return MatchResult{RuleIndex: -1}
+	}
+	return snap.rules.MatchInput(in)
+}
+
+// Profiles 返回当前快照全部图标配置的副本切片（非 nil，按 Name 升序）；
+// nil 引擎或未初始化快照时返回非 nil 空切片。
+func (e *Engine) Profiles() []Profile {
+	out := []Profile{}
+	if e == nil {
+		return out
+	}
+	snap := e.snapshot.Load()
+	if snap == nil {
+		return out
+	}
+	out = make([]Profile, 0, len(snap.profiles))
+	for _, p := range snap.profiles {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+// IconFor 返回指定 Agent 的图标配置（查询键做 TrimSpace + 小写归一）；
+// nil 引擎、未初始化快照或未命中时返回空串。
+func (e *Engine) IconFor(name string) string {
+	if e == nil {
+		return ""
+	}
+	snap := e.snapshot.Load()
+	if snap == nil {
+		return ""
+	}
+	return snap.profiles[strings.ToLower(strings.TrimSpace(name))].Icon
+}
+
+// load 读取识别规则与图标配置并原子替换快照；调用方必须持有 reloadMu。
+// agent_identify_rules 为空串表示尚未初始化：seed 为 true 时先由旧 agent_ua_rules 迁移
+// （旧规则损坏直接报错，不回退默认值），再经 SeedAgentIdentifyRules CAS 写入并回读数据库权威值
 // （并发启动时以实际写入结果为准，避免本地快照与数据库不一致）；seed 为 false 时返回错误。
 func (e *Engine) load(ctx context.Context, seed bool) error {
 	st, err := e.store.GetSettings(ctx)
 	if err != nil {
-		return fmt.Errorf("load agent_ua_rules: %w", err)
+		return fmt.Errorf("load agent_identify_rules: %w", err)
 	}
-	raw := st.AgentUARules
+	raw := st.AgentIdentifyRules
 	if raw == "" {
 		if !seed {
-			return errors.New("agent_ua_rules is not initialized")
+			return errors.New("agent_identify_rules is not initialized")
 		}
-		if _, err := e.store.SeedAgentUARules(ctx, string(DefaultRulesJSON())); err != nil {
-			return fmt.Errorf("seed agent_ua_rules: %w", err)
+		migrated, err := MigrateIdentifyRules(st.AgentUARules)
+		if err != nil {
+			return err
+		}
+		if _, err := e.store.SeedAgentIdentifyRules(ctx, migrated); err != nil {
+			return fmt.Errorf("seed agent_identify_rules: %w", err)
 		}
 		st, err = e.store.GetSettings(ctx)
 		if err != nil {
-			return fmt.Errorf("load agent_ua_rules after seed: %w", err)
+			return fmt.Errorf("load agent_identify_rules after seed: %w", err)
 		}
-		raw = st.AgentUARules
+		raw = st.AgentIdentifyRules
 	}
-	rules, err := DecodeRules([]byte(raw))
+	rules, err := DecodeIdentifyRules([]byte(raw))
 	if err != nil {
 		return err
 	}
@@ -163,7 +224,15 @@ func (e *Engine) load(ctx context.Context, seed bool) error {
 	if err != nil {
 		return err
 	}
-	e.snapshot.Store(compiled)
+	rows, err := e.store.ListAgentProfiles(ctx)
+	if err != nil {
+		return fmt.Errorf("list agent_profiles: %w", err)
+	}
+	profiles := make(map[string]Profile, len(rows))
+	for _, row := range rows {
+		profiles[strings.ToLower(strings.TrimSpace(row.Name))] = Profile{Name: row.Name, Icon: row.Icon}
+	}
+	e.snapshot.Store(&engineSnapshot{rules: compiled, profiles: profiles})
 	return nil
 }
 
@@ -176,7 +245,7 @@ func (e *Engine) refreshLoop(ctx context.Context) {
 		select {
 		case <-ticker.C:
 			if err := e.Reload(ctx); err != nil {
-				slog.Warn("User-Agent 规范化规则快照刷新失败，保留旧快照", "error", err)
+				slog.Warn("Agent 识别规则与图标配置快照刷新失败，保留旧快照", "error", err)
 			}
 		case <-ctx.Done():
 			return
