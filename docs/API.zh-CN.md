@@ -13,6 +13,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 | 层面 | 路径前缀 | 认证方式 | 凭据 |
 |------|----------|----------|------|
 | 数据面 | `/v1/*` | `Authorization: Bearer <token>`；`/v1/messages` 另接受 `x-api-key` | 数据面密钥（`sk-ag-…`） |
+| 实时入口（WebSocket） | `/v1/realtime`、`/realtime`、`/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | `Authorization: Bearer <token>`；OpenAI 入口另接受 `api-key` 头或 `openai-insecure-api-key.` 子协议，Gemini 入口另接受 `x-goog-api-key` | 数据面密钥（`sk-ag-…`） |
 | 管理面 | `/admin/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | `role=admin` 用户（全部路由）或 `role=group_admin` 用户（仅部门范围路由）的访问 token（`gk-…`） |
 | 用户面 | `/api/user/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | 任意启用用户的访问 token（`gk-…`） |
 | 网页登录 | `/api/auth/*` | 登录无需鉴权；退出需会话 Cookie 与 `X-CSRF-Token` | 用户名或邮箱与密码 |
@@ -22,7 +23,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供六个层面�
 | 构建信息 | `/version` | 无 | — |
 | Prometheus 指标 | `/metrics` | 默认 `Authorization: Bearer <token>`；`-metrics-public=true` 时为无 | `role=admin` 用户的访问 token（`gk-…`） |
 
-`Authorization` 头的值必须以 `Bearer ` 开头（管理面对 scheme 大小写不敏感；数据面要求精确的 `Bearer ` 前缀）。token 两端的空白会被去除。不接受来自查询串或其他头的 token。`/v1/messages`、MCP 面与 A2A 面上若同时携带 `x-api-key` 与 `Authorization`，以 `x-api-key` 为准。
+`Authorization` 头的值必须以 `Bearer ` 开头（管理面对 scheme 大小写不敏感；数据面要求精确的 `Bearer ` 前缀）。token 两端的空白会被去除。不接受来自查询串的 token。`/v1/messages`、MCP 面与 A2A 面上若同时携带 `x-api-key` 与 `Authorization`，以 `x-api-key` 为准；实时 WebSocket 入口（见 §2）还接受 `api-key` / `x-goog-api-key` 头与 OpenAI 密钥子协议，但绝不接受 `?key=`。
 
 用户面上，`user`、`group_admin` 与 `project_admin` 角色 token 被强制作用于本人数据；`admin` 角色 token 可用 `?user_id=` 指定其他用户。只读配额 / 用量视图（`GET /api/user/quota`、`GET /api/user/usage/summary` 以及 `dashboard`、`logs`、`by-model`）是例外：`group_admin` 可用 `?user_id=` 指定其绑定分组子树内（用户或项目所属分组）的 `role=user` 普通用户或 `type=project` 项目，范围外返回 404、非法 ID 返回 400；`/api/user/keys` 等密钥接口口径不变。`project_admin` token 还可通过 `?project_id=` 选择其已绑定的项目（见 §4.9）。
 
@@ -469,7 +470,7 @@ curl http://127.0.0.1:8080/v1/messages \
 | `data[].max_input_tokens` | integer | 派生的输入上限：`context_window - max_output_tokens`，未配输出上限时取 `context_window`；减法结果 `<= 0` 或未配置时省略。这是**派生值**，不是上游数字的透传。 |
 | `data[].input` / `data[].input_modalities` | string[] | `supports_image` 为 true 时 `["text","image"]`，否则 `["text"]`。 |
 | `data[].output_modalities` | string[] | 恒为 `["text"]`。 |
-| `data[].mode` | string | 由该下游模型的候选上游协议族按写死优先级 image > embedding > rerank > decisions > chat 推导：任一候选为生图族（`openai-images`）→ `"image"`；否则任一候选为嵌入族（`openai-embeddings`）→ `"embedding"`；否则任一候选为重排族（`cohere-rerank`）→ `"rerank"`；否则任一候选为决策族（`openai-decisions` / `systemone`）→ `"decisions"`；其余（含没有候选边）→ `"chat"`。下游行本身不保存上游协议，`mode` 每次请求按 `ai_model_targets` 边的候选上游计算。混合族候选本期不承诺（建议一个下游服务模型只挂同一协议族候选）。 |
+| `data[].mode` | string | 由该下游模型的候选上游协议族按写死优先级 image > embedding > rerank > decisions > realtime > chat 推导：任一候选为生图族（`openai-images`）→ `"image"`；否则任一候选为嵌入族（`openai-embeddings`）→ `"embedding"`；否则任一候选为重排族（`cohere-rerank`）→ `"rerank"`；否则任一候选为决策族（`openai-decisions` / `systemone`）→ `"decisions"`；否则任一候选为实时族（`openai-realtime` / `gemini-live`）→ `"realtime"`；其余（含没有候选边）→ `"chat"`。下游行本身不保存上游协议，`mode` 每次请求按 `ai_model_targets` 边的候选上游计算。混合族候选本期不承诺（建议一个下游服务模型只挂同一协议族候选）。 |
 | `data[].effort.supported_levels` | string[] | `effort_levels` 去掉 `none`；未配置、或只配了 `none`（过滤后无可下发档位）时省略。 |
 | `data[].supported_reasoning_levels` / `data[].reasoning.supported_efforts` | string[] | `effort_levels` 去掉 `minimal`（保留 `none` 作为关闭开关）；未配置或过滤后无档位时省略。 |
 
@@ -525,6 +526,92 @@ curl http://127.0.0.1:8080/v1/models \
 |--------|-----------|
 | 401 | `missing API key` / `invalid API key` |
 | 500 | `internal server error` |
+
+### WebSocket 实时入口（GET /v1/realtime、GET /realtime、Gemini Live）
+
+两个 WebSocket 入口承载长连接实时语音会话，对应上游协议 `openai-realtime` 与 `gemini-live`
+（两者都只允许单元素协议集合）。都只接受带 WebSocket `Upgrade` / `Connection` 升级头的 GET；
+普通 GET 会在升级**之前**按入口协议返回 HTTP 错误信封（OpenAI 入口
+`{"error":{"message":…,"type":…,"code":…}}`，Gemini 入口
+`{"error":{"code":…,"message":…,"status":…}}`）。`Origin` 缺省（非浏览器客户端）或与 `Host`
+同源才接受，跨源 `Origin` 在握手阶段返回 HTTP 403。WebSocket 库自身对非法升级头产生的
+426/403/400 text/plain 只作兜底例外，不是对外承诺的错误格式。
+密钥鉴权一律在升级前完成；模型解析与配额/限流准入在 OpenAI 入口位于升级前，在 Gemini 入口
+位于首帧 `setup` 之后。升级前失败按固定状态码返回对应错误信封（401 密钥缺失/无效、403 无权、
+400 模型错误、429 配额/限流并带 `Retry-After`、503 基础设施不可用）；`101` 升级之后所有错误
+都以协议事件/帧下发，Gemini 入口的准入失败帧也带等价状态码。
+
+**OpenAI Realtime 入口** —— `GET /v1/realtime`，别名 `GET /realtime`（同一 handler）：
+
+- **鉴权**（升级前，按顺序）：`Authorization: Bearer <sk-ag-…>`、`api-key: <token>`
+  （OpenAI 兼容头，大小写不敏感）、`Sec-WebSocket-Protocol` 中首个以
+  `openai-insecure-api-key.` 为前缀的协议值（取剩余部分作为密钥，供无法自定义请求头的客户端）。
+  不接受 `?key=` 或其它查询参数传密钥。密钥子协议只用于取 token，绝不回显到握手响应头
+  （回显会把完整密钥写进代理与访问日志）；若同时提供其它子协议，只选择第一个非密钥子协议。
+- **模型**：查询参数 `model`（必需）为下游服务模型名。客户端 `session.update` 中的 `model`
+  字段一律忽略：直通路径在转发前删除该字段（唯一改写的客户端帧），转换路径的 `setup.model`
+  固定使用解析出的上游模型。
+- **路由**：升级前只解析一次，候选限定 `realtime` 协议族；`openai-realtime` 原生直通，
+  `gemini-live` 做会话配置、音频/文本增量、工具调用、打断与用量的双向转换。升级后不做
+  会话级 fallback 与重试，也不把 `X-AIGate-Routed-Model` 写进 101 握手头。
+- **帧格式**：两侧均为 OpenAI Realtime GA 的 JSON 对象文本帧（VAD、输入/输出音频、文本、
+  工具调用、转录事件）；不转发 `OpenAI-Beta` 头，不兼容旧 beta 协议。单帧上限
+  **16 MiB**（桥接建立前缓冲 8 MiB），二进制帧被拒绝；上游握手失败时下发 OpenAI `error`
+  事件后关闭。
+- **升级后错误**：`{"type":"error","error":{"message":"…","type":"…","code":"…"}}`；
+  可恢复的客户端错误保持连接，不可恢复错误发事件后关闭。
+
+**Gemini Live 原生入口** ——
+`GET /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`：
+
+- **鉴权**（升级前，按顺序）：`x-goog-api-key: <sk-ag-…>`、`Authorization: Bearer <sk-ag-…>`；
+  不接受 `?key=`。状态码与信封映射：400 `INVALID_ARGUMENT`、401 `UNAUTHENTICATED`、
+  403 `PERMISSION_DENIED`、404 `NOT_FOUND`、429 `RESOURCE_EXHAUSTED`、503 `UNAVAILABLE`。
+- **首帧模型**：首条客户端帧必须是 JSON 对象 `{"setup": {...}}` 且 `setup.model` 为非空字符串，
+  值为下游服务模型名（允许 `models/` 前缀，解析前只去掉该前缀；服务模型名本身可含 `/`）。
+  首帧超时（30 s）、非 JSON、非 `setup`、缺 `model` 都下发 Gemini 错误帧后关闭。
+  首帧之后才做模型解析、路由与准入，候选只允许 `gemini-live`（不做反向转换到
+  `openai-realtime`）；连上游前把 `setup.model` 改写为 `"models/" + 上游模型行 ModelID`，
+  其余字段原样保留。
+- **帧格式**：后续 JSON 对象文本帧（`realtimeInput`、`clientContent`、`toolResponse`、
+  `serverContent`、`toolCall`、`usageMetadata`、`sessionResumptionUpdate`、`goAway` 等）
+  双向原样转发，网关只旁路解析用量。不保存会话恢复状态：重连是一次新的 AIGate 会话，
+  重新鉴权、解析模型、准入，用量按连接分别记录。
+- **升级后错误**：`{"error":{"code":<HTTP 等价码>,"message":"…","status":"…"}}`；
+  首帧错误、上游握手失败与超限错误后关闭。
+
+**关闭码**（两个入口一致）：
+
+| 码 | 含义 |
+|----|------|
+| 1000 | 任一侧正常关闭，网关清理另一侧后结束。 |
+| 1008 | 升级后发生的鉴权/模型/配额/限流/协议策略拒绝；Gemini 首帧模型不可用。 |
+| 1007 | 首帧不是合法 JSON、缺必要结构或非法会话配置。 |
+| 1009 | 单帧超过 16 MiB，或桥接缓冲超过 8 MiB。 |
+| 1003 | 收到二进制帧（两协议均为 JSON 文本帧）。 |
+| 1011 | 上游握手失败、上游异常断开、内部错误。 |
+
+上游关闭原因与响应体不原样回显；日志只记会话维度字段与脱敏错误文本。缺
+`Upgrade`/`Connection` 头、跨源 `Origin`、非法 `Sec-WebSocket-Version` 由入口在升级前
+自行按错误信封处理。
+
+**已知限制**
+
+- OpenAI 入口 → `gemini-live` 上游的桥接在自动活动检测模式下**不上送** `response.create`
+  （Gemini 由活动检测驱动回复，与 OpenAI 手动 response 驱动语义不同）。纯文本客户端可能
+  永远等不到回复：**必须首帧** `session.update` 带 `turn_detection: null` 关闭自动检测，
+  再按 `conversation.item.create` 文本 → `{"clientContent":{"turns":[…],"turnComplete":true}}`
+  → 手动 `activityStart` / `activityEnd` / `response.create` 驱动回复。
+- 首帧之后的任何 `session.update` 一律回 OpenAI `error` 事件且会话配置不变：Gemini 的
+  `setup` 只接受一次，无法映射会话中改配置。
+- **实时会话按现有文本 token 价目计价，音频 token 与文本 token 同价，与上游实际音频成本
+  可能存在偏差。** 不新增音频专属价目字段或协议调节费率；`billing_mode` 仍为 `per_token`，
+  峰谷、汇率与 `use_upstream_cost` 行为不变。用量在会话结束时只记一次；WebSocket 会话
+  已结束，记账失败只能记错误日志（依赖 outbox 重试与告警），不能像 HTTP 数据面那样返回 503。
+- 实时帧不接护栏、请求日志插件、日志回调（Langfuse/OTLP）、Agent 上下文注入与 Memory 注入。
+  RPM 与并发限流仍按一次会话占用 1 个请求/并行位；准入时 token 预占为 0，用量到会话结束才入账。
+- 单会话不限制最大时长，也不做 WebSocket 层业务心跳。长会话空闲占用由反向代理的 idle
+  timeout 作运维兜底（见 `docs/deploy.zh-CN.md`），不新增网关 flag。
 
 ### POST /v1/responses
 
@@ -1168,8 +1255,8 @@ MCP 服务器、Agent、全局用量/审计（`GET /admin/usage/summary` 除外�
 | `model_name` | string | 展示名。 |
 | `url` | string | 上游基础地址。 |
 | `credential_id` | integer | 引用的凭据 ID；`0` 表示未引用。 |
-| `protocol_types` | string[] | 上游协议集合（落库为 `ai_model.protocol_type` 的 JSON 字符串数组）：取值 `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`cohere-rerank`。仅三种对话协议（`openai-responses`、`anthropic-messages`、`openai-completions`）允许多值，服务端去重并按该优先级排序；其它协议为单元素集合。转发时按下游入口协议从集合中选择：命中入口协议则直通，否则按同一优先级选一个转换目标。同时决定 `url` 的拼接方式（见 §9「运行须知」）。 |
-| `mode` | string | 只读模型类型，由 `protocol_types` 的协议族派生：`chat`、`embedding`、`decisions`、`image` 或 `rerank`（`openai-decisions` / `systemone` → `decisions`；`openai-images` → `image`；`cohere-rerank` → `rerank`）。与 `GET /v1/models` 的 `mode` 同源同值。 |
+| `protocol_types` | string[] | 上游协议集合（落库为 `ai_model.protocol_type` 的 JSON 字符串数组）：取值 `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`cohere-rerank`、`openai-realtime`、`gemini-live`。仅三种对话协议（`openai-responses`、`anthropic-messages`、`openai-completions`）允许多值，服务端去重并按该优先级排序；其它协议（含两个实时协议）为单元素集合。转发时按下游入口协议从集合中选择：命中入口协议则直通，否则按同一优先级选一个转换目标。同时决定 `url` 的拼接方式（见 §9「运行须知」）。 |
+| `mode` | string | 只读模型类型，由 `protocol_types` 的协议族派生：`chat`、`embedding`、`decisions`、`image`、`rerank` 或 `realtime`（`openai-decisions` / `systemone` → `decisions`；`openai-images` → `image`；`cohere-rerank` → `rerank`；`openai-realtime` / `gemini-live` → `realtime`）。与 `GET /v1/models` 的 `mode` 同源同值。 |
 | `billing_mode` | string | 计费口径：`per_token`（默认，如实记账）或 `input_only`（completion 记 0）。决策类协议（`openai-decisions` / `systemone`）、`openai-embeddings`、`openai-images` 与 `cohere-rerank` 创建时缺省为 `input_only`。 |
 | `custom_http_headers` | object \| null | 允许透传的头（字符串值）。 |
 | `compat_options` | object | `/v1/responses` 的模型兼容选项（见 §2 `POST /v1/responses`「模型兼容选项」）；未配置时为 `{}`。 |
@@ -1210,7 +1297,7 @@ MCP 服务器、Agent、全局用量/审计（`GET /admin/usage/summary` 除外�
 | `model_name` | string | 否 | `""` | |
 | `url` | string | **是** | — | 去空白后必须非空。 |
 | `credential_id` | integer | 否 | `0` | 必须引用存在的凭据，否则 `400 credential <id> not found`。 |
-| `protocol_types` | string[] | **是** | — | 新上游行的协议集合（写入 `ai_model.protocol_type` 列；**响应**字段同名 `protocol_types`）。单协议传单元素数组；仅 `openai-responses`、`anthropic-messages`、`openai-completions` 三种对话协议允许多元素，混合协议族或未知取值返回 `400`。服务端去重并按 Responses > Messages > Completions 排序。合法取值：`openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`cohere-rerank`。 |
+| `protocol_types` | string[] | **是** | — | 新上游行的协议集合（写入 `ai_model.protocol_type` 列；**响应**字段同名 `protocol_types`）。单协议传单元素数组；仅 `openai-responses`、`anthropic-messages`、`openai-completions` 三种对话协议允许多元素，混合协议族或未知取值返回 `400`。服务端去重并按 Responses > Messages > Completions 排序。合法取值：`openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`cohere-rerank`、`openai-realtime`、`gemini-live`。实时模型须人工登记：发现接口与协议自动探测都不会推断实时协议。 |
 | `billing_mode` | string | 否 | 按 `protocol_types` 推 | `per_token` 或 `input_only`；决策、嵌入、生图与重排模型缺省为 `input_only`。 |
 | `custom_http_headers` | object | 否 | 无 | 字符串值的 JSON 对象；`null` 存为空值。 |
 | `compat_options` | object | 否 | `{}` | 严格校验：未知字段或越界取值返回 `400`，文案指明字段（如 `compat_options.responses_route must be one of: chat, messages`）。 |
@@ -1345,6 +1432,9 @@ curl -X PUT http://127.0.0.1:8080/admin/provider-models/1 \
 ——**生图模型的连通性 = 可达性检查，不代表模型可成功出图**。其余协议族的探测口径不变。
 
 重排模型（`cohere-rerank`）发送一次最小 `/rerank` 请求（`query: "hello"`、`documents: ["world"]`、`top_n: 1`），响应须为合法 JSON 且 `results` 非空才算成功（`reply` 为 `rerank ok`）；这是真实上游调用，**可能产生上游费用**。
+
+实时模型（`openai-realtime` / `gemini-live`）的探测在凭据解析与任何出站请求之前**早退**：
+`{"ok": false, "error_kind": "network_unreachable", "message": "connectivity probe is not supported for realtime protocol …; no request was sent, verify the model through the realtime endpoint"}`。不会向实时端点发 chat 探测请求，也不新增 `error_kind` 枚举值。
 
 **探测完成时以 HTTP `200` 返回**，成功/失败体现在 body 的 `ok`：
 
@@ -6128,12 +6218,20 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 | `openai-embeddings` | `<host>/v1` | `<url>/embeddings` |
 | `openai-images` | `<host>/v1` | `<url>/images/generations` |
 | `cohere-rerank` | `<host>/v1` | `<url>/rerank` |
+| `openai-realtime` | `<host>` 或 `<host>/v<数字>` | `<ws(s)://host>/v<数字>/realtime?model=<urlencode(ModelID)>`（版本段归一与三种对话协议相同） |
+| `gemini-live` | `https://generativelanguage.googleapis.com`（可带 `/v1beta`） | `<ws(s)://host>/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`（去掉尾部斜杠与末尾 `/v1beta`） |
 
 三种对话协议都会去掉 `url` 末尾斜杠；路径以版本段 `/v<数字>` 结尾时直接追加协议尾路径（`/chat/completions`、`/responses`、`/messages`），否则先补 `/v1`。因此
 `https://api.openai.com/v1` 与 `https://api.openai.com` 配 `openai-responses` 都请求
 `https://api.openai.com/v1/responses`，`https://open.bigmodel.cn/api/paas/v4` 配 `openai-completions` 请求
 `https://open.bigmodel.cn/api/paas/v4/chat/completions`。`protocol_types` 为空、含未知取值或格式非法时协议集合为空，
 该行不会成为任何请求的候选；新建模型建议显式填写。
+
+两个实时协议拼接的是 WebSocket 地址而非 HTTP 路径：`openai-realtime` 按与对话协议同款规则
+归一版本段后把 `http(s)` 转为 `ws(s)`，再拼 `/realtime?model=<urlencode(ModelID)>`；
+`gemini-live` 去掉尾部斜杠与末尾 `/v1beta` 后把 `http(s)` 转为 `ws(s)`，再拼
+BidiGenerateContent 路径。上游鉴权分别用 `Authorization: Bearer <供应商密钥>` 与
+`x-goog-api-key: <供应商密钥>`，客户端请求头不参与上游请求头构造。
 
 #### Gemini 上游（`gemini-generate-content`）的限制
 

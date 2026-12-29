@@ -8,6 +8,11 @@ info:
 
     - **数据面** `/v1/*`：以数据面密钥（`sk-ag-…`）经 `Authorization: Bearer` 鉴权；
       `/v1/messages` 额外接受 `x-api-key` 头（二者并存时 `x-api-key` 优先）。
+    - **实时入口** `GET /v1/realtime`（别名 `/realtime`）与
+      `GET /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`：
+      WebSocket Upgrade 前完成密钥鉴权（OpenAI 入口另接受 `api-key` 头与密钥子协议，
+      Gemini 入口另接受 `x-goog-api-key`），升级后按 JSON 文本帧双向转发；
+      响应 schema 无法表达帧流，各路径 `description` 记录鉴权、模型参数/首帧、关闭码与已知限制。
     - **管理面** `/admin/*`：以 `role=admin` 用户的访问 token（`gk-…`）经 `Authorization: Bearer` 鉴权，
       或使用登录会话 Cookie `aigate_session`（写操作须带 `X-CSRF-Token`）；
       标记为部门作用域的接口同时允许 `group_admin`（仅限其绑定分组及后代）访问；
@@ -47,6 +52,8 @@ tags:
     description: 健康检查（无鉴权）
   - name: data-plane
     description: 数据面（`sk-ag-` 数据面密钥）
+  - name: realtime
+    description: 实时语音 WebSocket 入口（Upgrade 后按 JSON 文本帧双向转发）
   - name: admin
     description: 管理面（`admin` 角色访问 token；部分接口允许 `group_admin` 在部门作用域内访问）
   - name: user
@@ -894,6 +901,127 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /v1/realtime:
+    get:
+      tags: [realtime]
+      summary: OpenAI Realtime WebSocket 入口
+      description: |
+        OpenAI Realtime GA 事件的双向 WebSocket 入口，只接受带 Upgrade / Connection 升级头的 GET；
+        普通 GET 在 websocket.Accept 之前返回 400 与 OpenAI 错误信封。握手前完成数据面密钥鉴权、
+        模型解析（目标须属于 realtime 协议族）、配额与限流准入，Upgrade 后不再重试其它候选。
+        模型来自查询参数 `model`（下游服务模型名）；客户端 `session.update` 里的 `model` 字段
+        一律忽略：同协议直通时删除该字段（唯一改写的客户端帧），转换到 `gemini-live` 上游时
+        `setup.model` 固定使用上游模型行。
+        密钥取值顺序：`Authorization: Bearer`、`api-key` 头、`Sec-WebSocket-Protocol` 中
+        `openai-insecure-api-key.` 前缀的子协议；不接受 `?key=`，密钥子协议不回显到握手响应头。
+        两侧均为 JSON 对象文本帧（单帧 16 MiB 上限，二进制帧按 1003 关闭）；上游为
+        `openai-realtime` 时原样双向转发，为 `gemini-live` 时做双向协议转换。Upgrade 后的
+        错误走 OpenAI `error` 事件，关闭码 1000/1003/1007/1008/1009/1011 的含义见 API 文档。
+        已知限制：自动检测模式下 `response.create` 不上送；首帧之后的 `session.update` 一律回
+        `error` 事件；纯文本客户端必须首帧 `session.update` 带 `turn_detection: null` 关闭自动检测。
+        实时会话按现有文本 token 价目计价，音频 token 与文本 token 同价，与上游实际音频成本
+        可能存在偏差；WebSocket 路径无法用响应 schema 表达帧流，此处只记录路径与升级语义。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: model
+          in: query
+          required: true
+          description: 下游服务模型名
+          schema:
+            type: string
+        - name: api-key
+          in: header
+          required: false
+          description: OpenAI 兼容的密钥头（大小写不敏感）；无 Bearer 时使用
+          schema:
+            type: string
+      responses:
+        '101':
+          description: WebSocket Upgrade 成功，开始 OpenAI Realtime GA JSON 文本帧会话
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '503':
+          description: 基础设施不可用（OpenAI 错误信封）
+
+  /realtime:
+    get:
+      tags: [realtime]
+      summary: OpenAI Realtime WebSocket 入口（无版本别名）
+      description: |
+        `GET /v1/realtime` 的无版本别名，与它共用同一 handler：Upgrade / Connection 升级头、
+        鉴权顺序、模型参数、帧格式、错误信封与关闭码完全一致；只接受 WebSocket Upgrade。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: model
+          in: query
+          required: true
+          description: 下游服务模型名
+          schema:
+            type: string
+      responses:
+        '101':
+          description: WebSocket Upgrade 成功，开始 OpenAI Realtime GA JSON 文本帧会话
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '503':
+          description: 基础设施不可用（OpenAI 错误信封）
+
+  /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent:
+    get:
+      tags: [realtime]
+      summary: Gemini Live 原生 WebSocket 入口
+      description: |
+        Gemini Live BidiGenerateContent 的原生 WebSocket 入口，只接受带 Upgrade / Connection
+        升级头的 GET；握手前完成密钥鉴权，失败返回 Gemini 错误信封
+        （`{"error":{"code":…,"message":"…","status":"…"}}`）。密钥取值顺序：
+        `x-goog-api-key: <sk-ag- 密钥>`、`Authorization: Bearer`；不接受 `?key=`。
+        Upgrade 后第一条客户端帧必须是 JSON 对象 `{"setup": {...}}`，`setup.model` 为下游
+        服务模型名（允许 `models/` 前缀，解析前只去掉该前缀）；首帧之后才做模型解析、路由与
+        准入，候选只允许 `gemini-live`，再把 `setup.model` 改写为
+        `"models/" + 上游模型行 ModelID`，其余字段原样保留。
+        后续帧（`realtimeInput`、`clientContent`、`toolResponse`、`serverContent`、`toolCall`、
+        `usageMetadata`、`sessionResumptionUpdate`、`goAway` 等）双向原样转发，JSON 文本帧
+        单帧 16 MiB 上限。Upgrade 后的错误走 Gemini 错误帧后关闭，关闭码
+        1000/1003/1007/1008/1009/1011 的含义见 API 文档。
+        实时会话按现有文本 token 价目计价，音频 token 与文本 token 同价，与上游实际音频成本
+        可能存在偏差；WebSocket 路径无法用响应 schema 表达帧流，此处只记录路径与升级语义。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: x-goog-api-key
+          in: header
+          required: false
+          description: Gemini 兼容的密钥头（优先于 Bearer）
+          schema:
+            type: string
+      responses:
+        '101':
+          description: WebSocket Upgrade 成功，等待首帧 `setup` 后建立 Gemini Live 会话
+        '400':
+          description: 缺少升级头或请求非法（INVALID_ARGUMENT）
+        '401':
+          description: 密钥缺失或无效（UNAUTHENTICATED）
+        '403':
+          description: 无权访问或跨源 Origin 被拒（PERMISSION_DENIED）
+        '429':
+          description: 配额/限流超限（RESOURCE_EXHAUSTED，带 Retry-After）
+        '503':
+          description: 基础设施不可用（UNAVAILABLE）
+
   /v1/messages:
     post:
       parameters:
@@ -1388,7 +1516,7 @@ paths:
               properties:
                 model_type:
                   type: string
-                  enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+                  enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
                 url:
                   type: string
                   description: 与上游 ai_model 行 url 语义一致（三种对话协议共用 BaseUrl；gemini 带 /v1beta）
@@ -8033,8 +8161,8 @@ components:
                 description: 恒为 `["text"]`
               mode:
                 type: string
-                enum: [chat, embedding, decisions, image, rerank]
-                description: 由下游服务模型候选上游的协议族推导，按写死优先级 image > embedding > rerank > decisions > chat：任一候选为生图族（openai-images）→ `image`；否则任一候选为嵌入族 → `embedding`；否则任一候选为重排族（cohere-rerank）→ `rerank`；否则任一候选为决策族（openai-decisions / systemone）→ `decisions`；其余（含无候选边）→ `chat`。混合族候选的配置不承诺（建议一个下游服务模型只挂同一协议族候选）
+                enum: [chat, embedding, decisions, image, rerank, realtime]
+                description: 由下游服务模型候选上游的协议族推导，按写死优先级 image > embedding > rerank > decisions > realtime > chat：任一候选为生图族（openai-images）→ `image`；否则任一候选为嵌入族 → `embedding`；否则任一候选为重排族（cohere-rerank）→ `rerank`；否则任一候选为决策族（openai-decisions / systemone）→ `decisions`；否则任一候选为实时族（openai-realtime / gemini-live）→ `realtime`；其余（含无候选边）→ `chat`。混合族候选的配置不承诺（建议一个下游服务模型只挂同一协议族候选）
               effort:
                 type: object
                 description: 未配置或无可下发档位时省略
@@ -8556,7 +8684,7 @@ components:
           type: array
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
           description: |
             上游协议集合（`ai_model.protocol_type` 列存 JSON 字符串数组；原单值字段 `model_type`）。
             仅 `openai-responses`、`anthropic-messages`、`openai-completions` 三种对话协议允许多元素，
@@ -8578,15 +8706,20 @@ components:
               只保证路径与响应字节透传，不承诺上游形态）
             - `cohere-rerank`：转发到 `<url>/rerank`（`url` 须含 `/v1`；重排模型默认 `billing_mode=input_only`；
               只接受 Cohere 兼容的 `query` + `documents` 请求，响应只回显顶层 `model`）
+            - `openai-realtime`：Base URL 归一版本段后转 `ws/wss`，拼 `/realtime?model=<urlencode(ModelID)>`；
+              上游鉴权用 `Authorization: Bearer`，两侧为 OpenAI Realtime GA JSON 文本帧
+            - `gemini-live`：Base URL 去掉尾部斜杠与末尾 `/v1beta` 后转 `ws/wss`，拼
+              `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`；
+              上游鉴权用 `x-goog-api-key`
         mode:
           type: string
-          enum: [chat, embedding, decisions, image, rerank]
+          enum: [chat, embedding, decisions, image, rerank, realtime]
           readOnly: true
           description: |
             只读模型类型，由 `protocol_types` 的协议族派生（`openai-images` → `image`；
             `openai-embeddings` → `embedding`；
             `cohere-rerank` → `rerank`；`openai-decisions` / `systemone` → `decisions`；
-            其余含未知协议 → `chat`）。
+            `openai-realtime` / `gemini-live` → `realtime`；其余含未知协议 → `chat`）。
             与 `GET /v1/models` 的 `mode` 同源同值。
         billing_mode:
           type: string
@@ -8776,7 +8909,7 @@ components:
           minItems: 1
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
           description: |
             协议集合（写入 `ai_model.protocol_type` 列）。单协议传单元素数组；仅三种对话协议
             （`openai-responses`、`anthropic-messages`、`openai-completions`）允许多元素；
@@ -8861,7 +8994,7 @@ components:
           minItems: 1
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
           description: |
             协议集合整体替换。单元素可为任意合法协议；多元素仅限三种对话协议。校验同创建。
         billing_mode:
@@ -8934,7 +9067,7 @@ components:
           minItems: 1
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
           description: |
             协议集合。单协议传单元素数组；仅三种对话协议允许多元素；校验同创建。
         billing_mode:
@@ -9013,7 +9146,7 @@ components:
           minItems: 1
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
           description: 协议集合整体替换；单元素可为任意合法协议，多元素仅限三种对话协议。
         billing_mode:
           type: string
@@ -13260,14 +13393,15 @@ components:
           description: '`down` 行恒为空串（协议值只写在 `up` 行）。'
         mode:
           type: string
-          enum: [chat, embedding, decisions, image, rerank]
+          enum: [chat, embedding, decisions, image, rerank, realtime]
           readOnly: true
           description: |
             只读模型类型，由 `ai_model_targets` 递归收集到的叶子 `up` 候选协议族派生（经递归 `down`
             候选可达的 `up` 行同样参与），与 `GET /v1/models` 的 `mode` 同源同值，按写死优先级
-            image > embedding > rerank > decisions > chat：任一生图候选（`openai-images`）→ `image`；
+            image > embedding > rerank > decisions > realtime > chat：任一生图候选（`openai-images`）→ `image`；
             否则任一嵌入候选 → `embedding`；否则任一重排候选（`cohere-rerank`）→ `rerank`；
-            否则任一决策候选（含 chat+decisions 混合）→ `decisions`；其余（含无候选）→ `chat`。
+            否则任一决策候选（含 chat+decisions 混合）→ `decisions`；否则任一实时候选
+            （`openai-realtime` / `gemini-live`）→ `realtime`；其余（含无候选）→ `chat`。
             disabled 标记**不作为过滤条件**（不排除候选）；混合候选按优先级只给单一值。
             **仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略该字段。
         protocols:
@@ -14393,7 +14527,7 @@ components:
           minItems: 1
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
           description: 协议集合（写入 `ai_model.protocol_type`）。
         quota_day:
           type: integer

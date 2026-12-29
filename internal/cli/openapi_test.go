@@ -324,11 +324,68 @@ func TestOpenAPIRerankContract(t *testing.T) {
 	}
 }
 
-// allProtocolValues 是 openapi 协议枚举必须包含的全部 9 种取值。
+// TestOpenAPIRealtimeContract 钉住实时语音入口的规格链：3 条 WebSocket get: 路径、
+// 6 处 protocol_types + 1 处 model_type 枚举含两个实时协议、3 处内部模型 mode
+// 枚举含 realtime（发现接口的 mode 枚举保持不变）、info.version 与网关版本号一致。
+func TestOpenAPIRealtimeContract(t *testing.T) {
+	data, err := os.ReadFile("../../docs/openapi.yaml")
+	if err != nil {
+		t.Fatalf("读 docs/openapi.yaml 失败: %v", err)
+	}
+	content := string(data)
+	lines := strings.Split(content, "\n")
+
+	for _, path := range []string{
+		"/v1/realtime",
+		"/realtime",
+		"/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+	} {
+		found := false
+		for i, line := range lines {
+			if line != "  "+path+":" {
+				continue
+			}
+			found = true
+			if i+1 >= len(lines) || lines[i+1] != "    get:" {
+				t.Errorf("docs/openapi.yaml 的 %s 缺少紧随其后的 get: 操作", path)
+			}
+			break
+		}
+		if !found {
+			t.Errorf("docs/openapi.yaml 缺少实时入口 path 块 %s", path)
+		}
+	}
+
+	checkProtocolEnums(t, lines, protocolEnumCount{protocolTypes: 6, modelTypes: 1})
+
+	withRealtime, withoutRealtime := 0, 0
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "enum: [chat, embedding, decisions") {
+			continue
+		}
+		if yamlEnumContains(trimmed, "realtime") {
+			withRealtime++
+		} else {
+			withoutRealtime++
+		}
+	}
+	if withRealtime != 3 || withoutRealtime != 1 {
+		t.Errorf("mode 枚举 realtime 统计 = 含 %d / 不含 %d, 期望 含 3 / 不含 1（发现接口保持原枚举）",
+			withRealtime, withoutRealtime)
+	}
+
+	if !strings.Contains(content, "\n  version: "+version.Version+"\n") {
+		t.Errorf("docs/openapi.yaml 的 info.version 未与 version.Version=%q 同步", version.Version)
+	}
+}
+
+// allProtocolValues 是 openapi 协议枚举必须包含的全部 11 种取值。
 var allProtocolValues = []string{
 	"openai-completions", "anthropic-messages", "openai-responses",
 	"openai-decisions", "systemone", "gemini-generate-content",
 	"openai-embeddings", "openai-images", "cohere-rerank",
+	"openai-realtime", "gemini-live",
 }
 
 // protocolEnumCount 统计 openapi 中各类协议字段枚举的数量。
@@ -338,7 +395,7 @@ type protocolEnumCount struct {
 	scalarTypes   int // 仍带 enum 的单值 protocol_type:（down 行无枚举，不计）
 }
 
-// checkProtocolEnums 按缩进解析每处协议枚举，并断言其包含全部 9 种协议取值。
+// checkProtocolEnums 按缩进解析每处协议枚举，并断言其包含全部 11 种协议取值。
 func checkProtocolEnums(t *testing.T, lines []string, want protocolEnumCount) {
 	t.Helper()
 	var got protocolEnumCount
