@@ -8,6 +8,7 @@ describe("modeLabelKey", () => {
     expect(modeLabelKey("embedding")).toBe("provider.mode.embedding");
     expect(modeLabelKey("decisions")).toBe("provider.mode.decisions");
     expect(modeLabelKey("rerank")).toBe("provider.mode.rerank");
+    expect(modeLabelKey("realtime")).toBe("provider.mode.realtime");
     expect(modeLabelKey("image")).toBeNull();
     expect(modeLabelKey(undefined)).toBeNull();
     expect(modeLabelKey("")).toBeNull();

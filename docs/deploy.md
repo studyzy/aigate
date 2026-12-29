@@ -916,6 +916,15 @@ cleanup/recovery path; the old binary never touches them. Neither the old nor th
 binary executes them automatically: approved-but-unclaimed approvals are aborted on recovery,
 never executed.
 
+**Realtime models in mixed-version rolling upgrades.** The two realtime protocols
+(`openai-realtime`, `gemini-live`) are stored in the existing `ai_model.protocol_type` JSON column;
+no schema migration is needed. An old binary does not know them: reading such a row silently
+produces an empty protocol set, and writing it back through the normal create/update path fills in
+the default `openai-completions` protocol, silently downgrading the realtime row. During a rolling
+upgrade, do not edit provider models containing realtime protocols on old replicas; upgrade all
+replicas first (or route realtime traffic and admin model edits only to upgraded replicas), and
+verify the protocol set after the rollout. The same applies to a rollback with realtime rows present.
+
 **Master key rotation.** The rotation, `-migrate-encrypt` and the startup security self-check now
 cover all six columns, including `settings.oidc_client_secret`,
 `assistant_config.internal_key_enc` and `assistant_approvals.arguments_enc`. During the dual-key
@@ -940,6 +949,18 @@ Configure sticky routing for `/admin/assistant/*` so each conversation's message
 decisions and cancellation stay on one replica (for example a cookie- or session-id-based affinity
 policy); without it, reconnecting can replay persisted events but live delivery and one-time
 secrets are lost.
+
+**Reverse proxy and realtime WebSocket sessions.** `GET /v1/realtime`, `GET /realtime` and
+`GET /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` are WebSocket
+upgrades; the proxy must forward `Upgrade` and `Connection` (nginx: `proxy_set_header Upgrade
+$http_upgrade; proxy_set_header Connection "upgrade";`, plus `proxy_http_version 1.1`), must not
+buffer, retry or compress the upgraded connection, and must allow the `101 Switching Protocols`
+response. Sessions have no gateway-enforced maximum duration or WebSocket business heartbeat:
+configure a **reasonable idle timeout** as the operational backstop for idle long-lived sessions
+(for example `proxy_read_timeout` / `proxy_send_timeout` sized to the longest expected silence,
+not a short HTTP default). That timeout is the follow-up for long-session idle occupancy; there is
+no new gateway flag or environment variable for it. Quota reservations and concurrency leases keep
+their existing heartbeats and are released when the session ends.
 
 ## Docker
 

@@ -33,8 +33,8 @@ export interface ProviderModel {
   credential_id: ID;
   /** 协议集合（对话协议可多值）；响应字段名 protocol_types。 */
   protocol_types: string[];
-  /** 只读模型类型（chat / embedding / decisions / rerank），由 protocol_types 派生。 */
-  mode?: "chat" | "embedding" | "decisions" | "rerank";
+  /** 只读模型类型（chat / embedding / decisions / rerank / realtime），由 protocol_types 派生。 */
+  mode?: "chat" | "embedding" | "decisions" | "rerank" | "realtime";
   billing_mode: string;
   custom_http_headers: Record<string, string> | null;
   compat_options?: Record<string, unknown>;

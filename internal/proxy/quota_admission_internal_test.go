@@ -201,6 +201,43 @@ func TestEstimateTokensForKindsAndOutputCap(t *testing.T) {
 	}
 }
 
+// TestReserveTokenEstimateFor_Realtime 钉住实时入口的估算口径：配额预占为 0，
+// 限流侧 TPM 预留下限仍为 1，且运行态策略的 Request.TPMReserveTokens 清零后再过下限。
+func TestReserveTokenEstimateFor_Realtime(t *testing.T) {
+	body := map[string]any{
+		"model":      "voice",
+		"messages":   []any{map[string]any{"role": "user", "content": strings.Repeat("x", 4000)}},
+		"max_tokens": float64(4000),
+	}
+	for _, kind := range []IngressKind{KindRealtime, KindGeminiLive} {
+		estimate := reserveTokenEstimateFor(kind, body)
+		if estimate != (billing.Tokens{}) {
+			t.Fatalf("kind=%v estimate = %+v, want zero (no quota reservation for realtime)", kind, estimate)
+		}
+		if got := quota.EstimateTokensTotal(estimate); got != 0 {
+			t.Fatalf("kind=%v estimate total = %d, want 0", kind, got)
+		}
+		if got := reserveTokensFor(kind, body); got != 1 {
+			t.Fatalf("kind=%v reserveTokensFor = %d, want 1 (TPM lower bound)", kind, got)
+		}
+		if got := reserveTokensFor(kind, body, 500); got != 1 {
+			t.Fatalf("kind=%v reserveTokensFor(cap 500) = %d, want 1", kind, got)
+		}
+		shape := requestShapeForKind(body, kind)
+		if shape.TPMReserveTokens != 1 {
+			t.Fatalf("kind=%v TPMReserveTokens = %d, want 1 after explicit clearing + lower bound",
+				kind, shape.TPMReserveTokens)
+		}
+		if shape.SystemPrompt != "" || shape.LastUser != "" || shape.LatestAsk != "" ||
+			shape.MessageCount != 0 || shape.Streaming {
+			t.Fatalf("kind=%v shape = %+v, want empty chat shape", kind, shape)
+		}
+	}
+	if got := requestShapeForKind(body, KindChat).TPMReserveTokens; got <= 1 {
+		t.Fatalf("chat TPMReserveTokens = %d, want > 1 (unchanged chat behavior)", got)
+	}
+}
+
 // TestReserveTargetModelReplacementAndHeartbeat 覆盖 reserveTargetModel：
 // 首次追加预占时启动心跳；切换时只替换模型日预占（通用预占不动、旧预占 released 且不再参与结算）；
 // 新目标模型日配额不足返回 Exceeded 并释放旧预占；不限模型日时只保留通用预占且重复调用幂等。

@@ -37,6 +37,10 @@ const (
 	TypeOpenAIImages = "openai-images"
 	// TypeCohereRerank 是 Cohere/OpenRouter 风格的重排兼容协议（URL 含 /v1，转发时拼 /rerank）。
 	TypeCohereRerank = "cohere-rerank"
+	// TypeOpenAIRealtime 是 OpenAI Realtime WebSocket 协议（URL 归一版本段后拼 /realtime?model=...）。
+	TypeOpenAIRealtime = "openai-realtime"
+	// TypeGeminiLive 是 Gemini Live BidiGenerateContent WebSocket 协议（URL 去末尾 /v1beta 后拼 /ws/...）。
+	TypeGeminiLive = "gemini-live"
 )
 
 // DecisionFormat 标识上游决策协议说哪种线上格式。

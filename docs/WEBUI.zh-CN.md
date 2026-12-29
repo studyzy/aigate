@@ -81,6 +81,8 @@ GBP、JPY、SGD、AUD、CAD、KRW），也可手输任意 ISO 4217 三位代码�
 
 **供应商协议探测**：上游模型可维护多个对话协议（`openai-responses`、`anthropic-messages`、`openai-completions`，可多选）或单个非对话协议；新建供应商抽屉填好上游地址与凭据后自动调用 `POST /admin/provider-models/probe-protocols` 探测对话协议端点并预选协议（不覆盖已手动勾选的协议），编辑抽屉不自动探测；两种抽屉都可点「重新探测」强制回填；供应商页行内展示该供应商的协议集合。
 
+**实时协议与类型标签**：「其他协议」下拉逐协议显示中英文标签（英文如 `OpenAI Realtime` / `Gemini Live`），新增 `openai-realtime`、`gemini-live` 两个单值选项；它们与其余非对话协议共用 `NON_CHAT_PROTOCOLS` 的单协议互斥规则，选中后自动清空对话协议勾选、保存时只提交单元素 `protocol_types`，编辑实时模型时当前协议保持可见。发现接口与自动探测不推断实时协议，实时模型须人工选择。上游行返回 `mode=realtime` 时，供应商页「模型类型」列与拉取模型的能力摘要显示「实时语音」标签。实时模型的管理面连通性探测会明确返回「不支持探测」，不会发出 chat 请求。
+
 ## 模型服务页
 
 「模型服务」页（`/ui/service-models`）管理下游对外模型名。合并回 `ai_model` 单表后，上游模型

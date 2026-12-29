@@ -22,6 +22,27 @@ describe("i18n", () => {
     }
   });
 
+  it("exposes realtime protocol and model-type labels in both languages", () => {
+    for (const key of [
+      "provider.protocol.geminiGenerateContent",
+      "provider.protocol.openaiDecisions",
+      "provider.protocol.systemone",
+      "provider.protocol.openaiEmbeddings",
+      "provider.protocol.openaiImages",
+      "provider.protocol.cohereRerank",
+      "provider.protocol.openaiRealtime",
+      "provider.protocol.geminiLive",
+      "provider.mode.realtime",
+    ]) {
+      expect(en[key as keyof typeof en]).toBeTruthy();
+      expect(zhCN[key as keyof typeof zhCN]).toBeTruthy();
+    }
+    expect(translate("en", "provider.protocol.openaiRealtime")).toBe("OpenAI Realtime");
+    expect(translate("en", "provider.protocol.geminiLive")).toBe("Gemini Live");
+    expect(translate("en", "provider.mode.realtime")).toBe("Realtime");
+    expect(translate("zh-CN", "provider.mode.realtime")).toBe("实时语音");
+  });
+
   it("exposes usage dashboard labels in both languages", () => {
     for (const key of [
       "usage.tab.overview",

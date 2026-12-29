@@ -6,6 +6,7 @@ import { Drawer } from "@/components/ui/Overlay";
 import { useToast } from "@/components/ui/Toast";
 import { Button, ErrorText, Field, Input, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
+import type { MessageKey } from "@/i18n/en";
 import { api } from "@/lib/api";
 import { modeLabelKey } from "@/lib/modelMode";
 import { parseTokenCount } from "@/lib/tokens";
@@ -60,7 +61,21 @@ const NON_CHAT_PROTOCOLS = [
   "openai-embeddings",
   "openai-images",
   "cohere-rerank",
-];
+  "openai-realtime",
+  "gemini-live",
+] as const;
+
+// PROTOCOL_LABEL_KEYS 是「其他协议」下拉的逐协议 i18n 标签，提交值仍是协议字符串。
+const PROTOCOL_LABEL_KEYS: Record<(typeof NON_CHAT_PROTOCOLS)[number], MessageKey> = {
+  "gemini-generate-content": "provider.protocol.geminiGenerateContent",
+  "openai-decisions": "provider.protocol.openaiDecisions",
+  systemone: "provider.protocol.systemone",
+  "openai-embeddings": "provider.protocol.openaiEmbeddings",
+  "openai-images": "provider.protocol.openaiImages",
+  "cohere-rerank": "provider.protocol.cohereRerank",
+  "openai-realtime": "provider.protocol.openaiRealtime",
+  "gemini-live": "provider.protocol.geminiLive",
+};
 
 // protocolsForMode：导入时按上游 mode 选协议（嵌入 → openai-embeddings，
 // 决策 → openai-decisions）；chat 或缺失时沿用表单勾选的协议集合。
@@ -689,7 +704,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
               <option value="">—</option>
               {NON_CHAT_PROTOCOLS.map((protocol) => (
                 <option key={protocol} value={protocol}>
-                  {protocol}
+                  {t(PROTOCOL_LABEL_KEYS[protocol])}
                 </option>
               ))}
             </Select>

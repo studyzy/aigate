@@ -14,6 +14,8 @@
 package provider
 
 import (
+	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -25,6 +27,12 @@ const (
 	chatCompletionsPath = "/chat/completions"
 	chatResponsesPath   = "/responses"
 	chatMessagesPath    = "/messages"
+	// realtimeOpenAIPath 是 openai-realtime 归一版本段后的尾路径。
+	realtimeOpenAIPath = "/realtime"
+	// geminiLivePath 是 gemini-live 的 BidiGenerateContent WebSocket 尾路径。
+	geminiLivePath = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+	// geminiLiveVersionSegment 是 gemini-live base 末尾需要去掉的版本段。
+	geminiLiveVersionSegment = "/v1beta"
 )
 
 // NormalizeChatBaseURL 归一三种对话协议的共享 base URL：
@@ -81,4 +89,64 @@ func ChatEndpoint(rawBaseURL, protocolType string) string {
 		return ""
 	}
 	return NormalizeChatBaseURL(rawBaseURL) + tail
+}
+
+// RealtimeEndpoint 推导实时协议的上游 WebSocket URL 与供 ValidateOutboundURL 使用的
+// http/https 形态 URL（后者只认 http/https）。两者同主机、同路径、同 query，且都不含凭据：
+// base 自带的 userinfo、fragment 与 query 一律剥离，避免密钥或多余参数进入握手 URL。
+//
+//   - openai-realtime：base 按对话协议同款版本段归一（无 /v<n> 补 /v1），拼
+//     /realtime?model=<QueryEscape(ModelID)>；query 由 url.Values 构造，base 自带 query 不干扰。
+//   - gemini-live：去掉尾斜杠与末尾 /v1beta，拼 /ws/...BidiGenerateContent；保留路径前缀。
+//
+// base 允许 http(s):// 与 ws(s)://；http→ws、https→wss，validateURL 恒为对应的 http/https 形态。
+// 未知协议、非法/不支持的 scheme 或空主机返回英文错误与空 URL，调用方须先判错再拨号。
+func RealtimeEndpoint(baseURL, protocolType, modelID string) (wsURL string, validateURL string, err error) {
+	switch protocolType {
+	case protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive:
+	default:
+		return "", "", fmt.Errorf("realtime endpoint: unsupported protocol %q", protocolType)
+	}
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return "", "", fmt.Errorf("realtime endpoint: parse base url: %w", err)
+	}
+	var httpScheme, wsScheme string
+	switch strings.ToLower(u.Scheme) {
+	case "http", "ws":
+		httpScheme, wsScheme = "http", "ws"
+	case "https", "wss":
+		httpScheme, wsScheme = "https", "wss"
+	default:
+		return "", "", fmt.Errorf("realtime endpoint: unsupported base url scheme %q", u.Scheme)
+	}
+	if u.Host == "" {
+		return "", "", errors.New("realtime endpoint: empty host")
+	}
+	// 凭据与 base 自有 query/fragment 不得进入任何出站 URL。
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	u.RawPath = ""
+	path := strings.TrimRight(u.Path, "/")
+	if protocolType == protocol.TypeOpenAIRealtime {
+		if !hasVersionSegment(path) {
+			path += "/v1"
+		}
+		path += realtimeOpenAIPath
+		query := url.Values{}
+		query.Set("model", modelID)
+		u.RawQuery = query.Encode()
+	} else {
+		path = strings.TrimSuffix(path, geminiLiveVersionSegment)
+		path += geminiLivePath
+	}
+	u.Path = path
+	u.Scheme = wsScheme
+	wsURL = u.String()
+	u.Scheme = httpScheme
+	validateURL = u.String()
+	return wsURL, validateURL, nil
 }

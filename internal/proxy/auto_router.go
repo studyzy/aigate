@@ -29,11 +29,13 @@ import (
 	"time"
 
 	"aigate/internal/model"
+	"aigate/internal/protocol"
 	"aigate/internal/provider"
 )
 
-// candidatesForKind 按入口 kind 过滤候选：五种入口族互斥（chat / decision / embedding / image / rerank）。
-// chat/Responses 排除决策、嵌入、生图与重排协议模型；决策/嵌入/生图/重排入口只保留各自协议族模型。
+// candidatesForKind 按入口 kind 过滤候选：七种入口族互斥
+// （chat / decision / embedding / image / rerank / realtime / gemini-live）。
+// chat/Responses 排除决策、嵌入、生图、重排与实时协议模型；其余入口只保留各自协议族模型。
 //
 // down 候选（IsDownstream=true、Protocols 为空集合）不承载协议族，对所有入口放行；
 // 递归解析后它自己的候选集再按 kind 过滤，因此入口协议口径一致。
@@ -62,13 +64,24 @@ func protocolMatchesKind(protocols []string, kind IngressKind) bool {
 		return provider.HasProtocolFamily(protocols, provider.FamilyImage)
 	case KindRerank:
 		return provider.HasProtocolFamily(protocols, provider.FamilyRerank)
+	case KindRealtime:
+		return provider.HasProtocolFamily(protocols, provider.FamilyRealtime)
+	case KindGeminiLive:
+		// 原生入口只直通 gemini-live 上游；openai-realtime 候选在此处就不可用。
+		for _, p := range protocols {
+			if p == protocol.TypeGeminiLive {
+				return true
+			}
+		}
+		return false
 	default:
 		return provider.HasProtocolFamily(protocols, provider.FamilyChat)
 	}
 }
 
 // candidatesKind 从候选集推断入口种类（预览契约里没有 kind 参数）：
-// 全为决策 / 嵌入 / 生图 / 重排协议时按各自入口预览（混入其它族或 down 行时按 chat 入口），
+// 全为决策 / 嵌入 / 生图 / 重排 / 实时协议时按各自入口预览（gemini-live 单独推断原生入口，
+// 两种实时协议混合时按 OpenAI 实时入口；混入其它族或 down 行时按 chat 入口），
 // 与线上链的互斥过滤口径一致。
 func candidatesKind(pool []model.Candidate) IngressKind {
 	if len(pool) == 0 {
@@ -85,11 +98,19 @@ func candidatesKind(pool []model.Candidate) IngressKind {
 }
 
 // ingressKindForProtocols 从一组叶子协议推断入口种类：全部属于同一族时取该族，
-// 混合族或空集回退 chat。
+// 混合族或空集回退 chat；实时族内全为 gemini-live 时取原生入口，否则取 OpenAI 实时入口。
 func ingressKindForProtocols(protocols []string) IngressKind {
 	all := func(family string) bool {
 		for _, p := range protocols {
 			if !provider.HasProtocolFamily([]string{p}, family) {
+				return false
+			}
+		}
+		return len(protocols) > 0
+	}
+	allType := func(want string) bool {
+		for _, p := range protocols {
+			if p != want {
 				return false
 			}
 		}
@@ -104,6 +125,11 @@ func ingressKindForProtocols(protocols []string) IngressKind {
 		return KindImage
 	case all(provider.FamilyRerank):
 		return KindRerank
+	case all(provider.FamilyRealtime):
+		if allType(protocol.TypeGeminiLive) {
+			return KindGeminiLive
+		}
+		return KindRealtime
 	default:
 		return KindChat
 	}
@@ -355,10 +381,20 @@ func requestShape(reqBody map[string]any) RequestShape {
 // requestShapeForKind 在 requestShape 的既有字段之上补抽 LatestAsk（最新人类输入）。
 //
 // kind 只有 chat 入口才把 Responses 原生的 input 当人类输入：嵌入/生图/重排入口的
-// input 是各自的业务载荷，不能当成人输入。
+// input 是各自的业务载荷，不能当成人输入；实时入口没有聊天题面，文本字段一律清空，
+// TPM 预留量显式清零后再过 reserveTokensFor 的下限 1（不改变限流侧至少占 1 的口径）。
 func requestShapeForKind(reqBody map[string]any, kind IngressKind) RequestShape {
 	shape := requestShape(reqBody)
 	shape.LatestAsk = latestHumanAsk(reqBody, kind)
+	if isRealtimeKind(kind) {
+		shape.SystemPrompt = ""
+		shape.LastUser = ""
+		shape.LatestAsk = ""
+		shape.MessageCount = 0
+		shape.Streaming = false
+		// 清零 chat 入口的输出预留后，由 reserveTokensFor 施加 TPM 下限 1。
+		shape.TPMReserveTokens = int(reserveTokensFor(kind, reqBody))
+	}
 	return shape
 }
 

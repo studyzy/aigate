@@ -92,3 +92,83 @@ func TestProtocolTypeStorageDownRowStaysEmpty(t *testing.T) {
 		t.Errorf("down row protocol_type = %q, want empty string", raw)
 	}
 }
+
+// TestProtocolListScan_UnknownRealtimeProtocolsEmpty 模拟混合版本滚动升级：
+// 旧版本进程（knownProtocols 尚无两个实时协议）读到新协议行时 Scan 静默置空集合，
+// 后续写入会被 ai_model.go 的 defaultUpstreamProtocols 补成 openai-completions。
+// 这里是已知降级行为，发布说明需提示（见设计稿 §10.3 / Task 9）。
+func TestProtocolListScan_UnknownRealtimeProtocolsEmpty(t *testing.T) {
+	oldKnown := knownProtocols
+	legacy := make(map[string]bool, len(oldKnown))
+	for p := range oldKnown {
+		legacy[p] = true
+	}
+	delete(legacy, "openai-realtime")
+	delete(legacy, "gemini-live")
+	knownProtocols = legacy
+	t.Cleanup(func() { knownProtocols = oldKnown })
+
+	for _, p := range []string{"openai-realtime", "gemini-live"} {
+		t.Run(p, func(t *testing.T) {
+			got := ProtocolList{"stale"}
+			if err := got.Scan(`["` + p + `"]`); err != nil {
+				t.Fatalf("Scan: %v", err)
+			}
+			if len(got) != 0 {
+				t.Fatalf("Scan = %#v, want empty list", got)
+			}
+			if _, err := NormalizeProtocols([]string{p}); err == nil {
+				t.Fatalf("NormalizeProtocols([%q]) = nil error, want unknown protocol", p)
+			}
+		})
+	}
+	if got := defaultUpstreamProtocols(nil); !reflect.DeepEqual(got, ProtocolList{ModelTypeOpenAI}) {
+		t.Fatalf("defaultUpstreamProtocols(nil) = %#v, want [openai-completions]", got)
+	}
+}
+
+// TestProtocolListScan_LegacyWriteFallsBackToOpenAICompletions 钉住 Review Focus 5 的后半段：
+// 旧版本进程读到实时协议行（Scan 置空集合）后，经真实 GORM BeforeCreate 写回会把空集合
+// 补成 openai-completions，即混合版本滚动升级会改写实时模型行（发布说明需提示）。
+func TestProtocolListScan_LegacyWriteFallsBackToOpenAICompletions(t *testing.T) {
+	store := newInternalTestStore(t)
+	oldKnown := knownProtocols
+	legacy := make(map[string]bool, len(oldKnown))
+	for p := range oldKnown {
+		legacy[p] = true
+	}
+	delete(legacy, "openai-realtime")
+	delete(legacy, "gemini-live")
+	knownProtocols = legacy
+	t.Cleanup(func() { knownProtocols = oldKnown })
+
+	scanned := ProtocolList{"stale"}
+	if err := scanned.Scan(`["openai-realtime"]`); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(scanned) != 0 {
+		t.Fatalf("Scan = %#v, want empty list", scanned)
+	}
+
+	up := &AIModel{
+		Provider: "p", ModelID: "m-realtime-legacy", ModelName: "m-realtime-legacy",
+		URL: "http://u/v1", ModelType: AIModelKindUp, Protocols: scanned, Enabled: true, QuotaDay: -1,
+	}
+	if err := store.db.Create(up).Error; err != nil {
+		t.Fatalf("旧版本进程写回实时模型行失败: %v", err)
+	}
+	var raw string
+	if err := store.db.Raw("SELECT protocol_type FROM ai_model WHERE id = ?", up.ID).Scan(&raw).Error; err != nil {
+		t.Fatalf("读取写回行的 protocol_type 失败: %v", err)
+	}
+	if raw != `["openai-completions"]` {
+		t.Fatalf("写回行的 protocol_type = %q, want [\"openai-completions\"]（旧版本进程已改写实时行）", raw)
+	}
+	got, err := store.GetProviderModel(context.Background(), up.ID)
+	if err != nil {
+		t.Fatalf("get upstream: %v", err)
+	}
+	if !reflect.DeepEqual(got.Protocols, ProtocolList{ModelTypeOpenAI}) {
+		t.Fatalf("Protocols = %v, want [openai-completions]", got.Protocols)
+	}
+}

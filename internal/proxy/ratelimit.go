@@ -660,19 +660,19 @@ func rateLimitMessage(class string, kind ratelimit.Kind) string {
 }
 
 // writeRateLimitExceeded 写恒为 429 的限流响应（不复用 quotaExceededStatus）；
-// /v1/messages 用 Anthropic 错误信封，Responses 路由用 Responses 错误信封，其余用统一错误体，
-// 三者都带 Retry-After。
+// Gemini 路由用 Gemini 错误信封，/v1/messages 用 Anthropic 错误信封，Responses 路由用 Responses
+// 错误信封，其余用统一错误体，均带 Retry-After。
 func (h *Handler) writeRateLimitExceeded(
 	w http.ResponseWriter,
 	r *http.Request,
 	message string,
 	retryAfter time.Duration,
 ) {
-	secs := int(retryAfter.Seconds())
-	if secs < 1 {
-		secs = 1
+	w.Header().Set("Retry-After", strconv.Itoa(rateLimitRetryAfterSeconds(retryAfter)))
+	if isGeminiIngressRoute(r) {
+		writeGeminiError(w, http.StatusTooManyRequests, message)
+		return
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	if isAnthropicIngressRoute(r) {
 		writeAnthropicError(w, http.StatusTooManyRequests, kindRateLimitError, message)
 		return
@@ -684,9 +684,17 @@ func (h *Handler) writeRateLimitExceeded(
 	httpx.WriteErrorDetail(w, http.StatusTooManyRequests, httpx.ErrorDetail{Message: message})
 }
 
-// admitKeyRateLimit 完成密钥准入：一次 Reserve 原子检查并占用密钥整体与密钥模型桶。
-// 限流未启用、查配置出错、占用出错均按放行处理（fail-open）；超限已写出 429。
-// 即便限流器为 nil 也返回非 nil 状态，让后台任务与转发循环拿到统一的租约句柄。
+// rateLimitRetryAfterSeconds 把重试间隔换算为秒（下限 1s），供 HTTP 头与准入 core 共用。
+func rateLimitRetryAfterSeconds(d time.Duration) int {
+	secs := int(d.Seconds())
+	if secs < 1 {
+		secs = 1
+	}
+	return secs
+}
+
+// admitKeyRateLimit 是准入 core 的 HTTP 写回适配层：写出 429 与 Retry-After，
+// 按入口协议选择错误信封。
 func (h *Handler) admitKeyRateLimit(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -695,28 +703,49 @@ func (h *Handler) admitKeyRateLimit(
 	reqBody map[string]any,
 	kind IngressKind,
 ) (*rateLimitState, bool) {
-	st := &rateLimitState{limiter: h.rateLimiter}
-	if h.rateLimiter == nil {
+	st, failure := h.admitKeyRateLimitCore(r.Context(), key, resolved, reqBody, kind)
+	if failure == nil {
 		return st, true
 	}
-	hierarchy := h.loadRateLimitHierarchy(r.Context(), key)
+	h.writeRateLimitExceeded(w, r, failure.Message, time.Duration(failure.RetryAfter)*time.Second)
+	return nil, false
+}
+
+// admitKeyRateLimitCore 完成密钥准入：一次 Reserve 原子检查并占用密钥整体与密钥模型桶。
+// 限流未启用、查配置出错、占用出错均按放行处理（fail-open）；超限返回结构化失败，不写响应。
+// 即便限流器为 nil 也返回非 nil 状态，让后台任务与转发循环拿到统一的租约句柄。
+func (h *Handler) admitKeyRateLimitCore(
+	ctx context.Context,
+	key *model.APIKey,
+	resolved *model.Resolved,
+	reqBody map[string]any,
+	kind IngressKind,
+) (*rateLimitState, *admissionFailure) {
+	st := &rateLimitState{limiter: h.rateLimiter}
+	if h.rateLimiter == nil {
+		return st, nil
+	}
+	hierarchy := h.loadRateLimitHierarchy(ctx, key)
 	parallelScopes := hierarchyParallelScopes(key, hierarchy)
 	var parallel *parallelLease
 	if len(parallelScopes) > 0 {
 		leaseID := newParallelLeaseID()
-		d, err := h.rateLimiter.AcquireParallel(r.Context(), parallelScopes, leaseID, time.Now())
+		d, err := h.rateLimiter.AcquireParallel(ctx, parallelScopes, leaseID, time.Now())
 		switch {
 		case err != nil:
 			slog.Warn("parallel rate limit acquire failed", "error", err, "key_id", key.ID)
 		case !d.Allowed:
-			h.writeRateLimitExceeded(w, r, msgMaxParallelRequests, time.Second)
-			return nil, false
+			return nil, &admissionFailure{
+				Status:     http.StatusTooManyRequests,
+				Message:    msgMaxParallelRequests,
+				RetryAfter: rateLimitRetryAfterSeconds(time.Second),
+			}
 		default:
 			parallel = newParallelLease(parallelScopes, leaseID)
 		}
 	}
 	// 按模型配置读取失败视为「该模型未配置限流」，不阻断请求。
-	row := h.lookupKeyModelRateLimit(r.Context(), key.ID, resolved.ServiceModelID)
+	row := h.lookupKeyModelRateLimit(ctx, key.ID, resolved.ServiceModelID)
 	// 预留量取本次请求可触达的全部 TPM 上限最小值（层级、密钥、密钥模型、选中与候选上游）。
 	keyRPM, keyTPM, _ := hierarchy.keyLimits(key)
 	st.setReserved(reserveTokensFor(kind, reqBody,
@@ -724,22 +753,25 @@ func (h *Handler) admitKeyRateLimit(
 	scopes := append(hierarchyScopes(key, hierarchy), keyScopes(key, keyRPM, keyTPM, row, resolved.ServiceModelID)...)
 	if len(scopes) == 0 {
 		st.setParallel(parallel)
-		return st, true
+		return st, nil
 	}
-	d, err := h.rateLimiter.Reserve(r.Context(), scopes, int(st.reserve()), time.Now())
+	d, err := h.rateLimiter.Reserve(ctx, scopes, int(st.reserve()), time.Now())
 	if err != nil {
 		slog.Warn("key rate limit reserve failed", "error", err, "key_id", key.ID)
 		parallel.release(h.rateLimiter)
-		return st, true
+		return st, nil
 	}
 	if !d.Allowed {
 		parallel.release(h.rateLimiter)
-		h.writeRateLimitExceeded(w, r, rateLimitMessage(d.Class, d.Kind), d.RetryAfter)
-		return nil, false
+		return nil, &admissionFailure{
+			Status:     http.StatusTooManyRequests,
+			Message:    rateLimitMessage(d.Class, d.Kind),
+			RetryAfter: rateLimitRetryAfterSeconds(d.RetryAfter),
+		}
 	}
 	st.setKey(&rateLimitLease{scopes: scopes, reserved: st.reserve()})
 	st.setParallel(parallel)
-	return st, true
+	return st, nil
 }
 
 // reserveBackgroundUpstream 在 background:true 分支建行前为选中的 primary 占一次上游桶；
@@ -775,7 +807,8 @@ func (h *Handler) reserveBackgroundUpstream(
 }
 
 // nextAttemptTarget 返回链上下一个可尝试的目标，并在放行前完成降级目标的模型日配额预占
-// 与上游桶占用。跳过理由（熔断打开 / 模型日配额不足 / 限流满）在此处统一告警，
+// 与上游桶占用（占用逻辑见 reserveUpstreamAttempt）。跳过理由
+// （熔断打开 / 模型日配额不足 / 限流满）在此处统一告警，
 // 被跳过的候选会被标记为已试；无限流器时跳过候选后等价于 nextFallbackTarget；
 // Limit<=0 的上游桶仍会占一次计数；限流命令出错按放行处理（fail-open）。
 //
@@ -822,20 +855,8 @@ func (h *Handler) nextAttemptTarget(
 				continue
 			}
 		}
-		if st == nil || st.limiter == nil {
-			return target, nil
-		}
-		scopes := upstreamScopes(target)
-		if len(scopes) == 0 {
-			return target, nil
-		}
-		d, err := st.limiter.Reserve(ctx, scopes, int(reserved), time.Now())
-		if err != nil {
-			slog.Warn("upstream rate limit reserve failed",
-				"error", err, "provider_model_id", target.ProviderModelID)
-			return target, nil
-		}
-		if !d.Allowed {
+		d, allowed := reserveUpstreamAttempt(ctx, st, target, reserved)
+		if !allowed {
 			if sel != nil {
 				sel.recordRateLimited(d)
 			}
@@ -844,10 +865,39 @@ func (h *Handler) nextAttemptTarget(
 				"scope", d.Scope, "retry_after", d.RetryAfter)
 			continue
 		}
-		st.setUpstream(&rateLimitLease{
-			scopes: scopes, reserved: reserved, providerModelID: target.ProviderModelID,
-		})
 		return target, nil
 	}
 	return nil, nil
+}
+
+// reserveUpstreamAttempt 为选中的上游占一次 RPM/TPM 桶并登记上游租约。
+// 无限流器、无上游 scope 或限流命令失败都按放行处理（fail-open，失败只告警）；
+// 只有限流器明确拒绝时返回该决策，由调用方决定跳过候选还是写回 429。
+// 实时入口用它做单次上游占用，不经过 fallback 链。
+func reserveUpstreamAttempt(
+	ctx context.Context,
+	st *rateLimitState,
+	target *model.Resolved,
+	reserved int64,
+) (ratelimit.Decision, bool) {
+	if st == nil || st.limiter == nil {
+		return ratelimit.Decision{}, true
+	}
+	scopes := upstreamScopes(target)
+	if len(scopes) == 0 {
+		return ratelimit.Decision{}, true
+	}
+	d, err := st.limiter.Reserve(ctx, scopes, int(reserved), time.Now())
+	if err != nil {
+		slog.Warn("upstream rate limit reserve failed",
+			"error", err, "provider_model_id", target.ProviderModelID)
+		return d, true
+	}
+	if !d.Allowed {
+		return d, false
+	}
+	st.setUpstream(&rateLimitLease{
+		scopes: scopes, reserved: reserved, providerModelID: target.ProviderModelID,
+	})
+	return d, true
 }

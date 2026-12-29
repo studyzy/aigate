@@ -67,6 +67,8 @@ func sseParserForRoute(route string) sseParser {
 		return parseResponsesSSE
 	case strings.Contains(r, "anthropic"), strings.Contains(r, "messages"):
 		return parseAnthropicSSE
+	case strings.Contains(r, "gemini"):
+		return parseGeminiSSE
 	default:
 		return parseChatSSE
 	}
@@ -217,6 +219,37 @@ func parseChatSSE(data map[string]any, add func(channel, text string)) {
 			fn, _ := call["function"].(map[string]any)
 			args, _ := fn["arguments"].(string)
 			add(fmt.Sprintf("tool_calls.%g.arguments", floatIndex(call["index"], j)), args)
+		}
+	}
+}
+
+// parseGeminiSSE：普通 text 进正文通道，functionCall.args 序列化进工具参数通道；thought 不扫。
+func parseGeminiSSE(data map[string]any, add func(channel, text string)) {
+	cands, _ := data["candidates"].([]any)
+	for ci, rawC := range cands {
+		c, _ := rawC.(map[string]any)
+		content, _ := c["content"].(map[string]any)
+		parts, _ := content["parts"].([]any)
+		for pi, rawP := range parts {
+			p, _ := rawP.(map[string]any)
+			if p == nil {
+				continue
+			}
+			if thought, _ := p["thought"].(bool); thought {
+				continue
+			}
+			if fc, ok := p["functionCall"].(map[string]any); ok {
+				// 仅序列化非 nil map 的 args，避免缺失时写入 "null"；末尾换行分隔不同帧的独立 functionCall，避免 JSON 粘连。
+				if args, ok := fc["args"].(map[string]any); ok && args != nil {
+					if b, err := json.Marshal(args); err == nil {
+						add(fmt.Sprintf("gemini.fc.%d.%d", ci, pi), string(b)+"\n")
+					}
+				}
+				continue
+			}
+			if text, ok := p["text"].(string); ok {
+				add("content", text)
+			}
 		}
 	}
 }

@@ -14,6 +14,7 @@
 package provider
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -179,8 +180,8 @@ func TestBuildGeminiRequest_ToolCallArgsIsObject(t *testing.T) {
 	}
 }
 
-// assistant 回传的思考文本要作为 thought part 带回去（不能丢掉历史里的思考块）。
-func TestBuildGeminiRequest_ReasoningContentBecomesThoughtPart(t *testing.T) {
+// assistant 无签名的 reasoning_content 不能作为无签名 thought part 回传，只保留 text part。
+func TestBuildGeminiRequest_ReasoningContentNotSentAsThoughtPart(t *testing.T) {
 	got := buildGeminiRequestBody(t, "gemini-2.5-flash", `{
 		"messages":[
 			{"role":"user","content":"x"},
@@ -188,16 +189,15 @@ func TestBuildGeminiRequest_ReasoningContentBecomesThoughtPart(t *testing.T) {
 			{"role":"user","content":"next"}]}`)
 
 	parts := got["contents"].([]any)[1].(map[string]any)["parts"].([]any)
-	if len(parts) != 2 {
-		t.Fatalf("期望 thought + text 两个 part，got %d", len(parts))
+	if len(parts) != 1 {
+		t.Fatalf("期望只有 text 一个 part，got %d: %v", len(parts), parts)
 	}
-	thought := parts[0].(map[string]any)
-	if thought["thought"] != true || thought["text"] != "let me think" {
-		t.Fatalf("thought part = %v", thought)
+	part := parts[0].(map[string]any)
+	if _, hasThought := part["thought"]; hasThought {
+		t.Fatalf("不应携带 thought 字段: %v", part)
 	}
-	// text 必须排在 functionCall 之前；这里没有 functionCall，只校验 text 在后。
-	if parts[1].(map[string]any)["text"] != "the answer" {
-		t.Fatalf("text part = %v", parts[1])
+	if part["text"] != "the answer" {
+		t.Fatalf("text part = %v", part)
 	}
 }
 
@@ -392,7 +392,7 @@ func TestBuildGeminiRequest_ResponseSchemaStripsAdditionalProperties(t *testing.
 		"messages":[{"role":"user","content":"x"}],
 		"response_format":{"type":"json_schema","json_schema":{
 			"name":"out","strict":true,
-			"schema":{"type":"object","additionalProperties":false,
+			"schema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","additionalProperties":false,
 				"properties":{"a":{"type":"string","additionalProperties":false}}}}}}`)
 
 	gc := got["generationConfig"].(map[string]any)
@@ -405,6 +405,9 @@ func TestBuildGeminiRequest_ResponseSchemaStripsAdditionalProperties(t *testing.
 	}
 	if _, has := schema["additionalProperties"]; has {
 		t.Fatalf("顶层不应有 additionalProperties: %v", schema)
+	}
+	if _, has := schema["$schema"]; has {
+		t.Fatalf("顶层不应有 $schema: %v", schema)
 	}
 	props := schema["properties"].(map[string]any)
 	if _, has := props["a"].(map[string]any)["additionalProperties"]; has {
@@ -424,12 +427,59 @@ func TestBuildGeminiRequest_ReasoningEffort(t *testing.T) {
 	}
 }
 
-// 未给 max_tokens 时用 defaultMaxTokens(4096)，与 anthropic 侧口径一致。
+// 未给 max_tokens 时不写 maxOutputTokens，交由上游使用模型默认输出上限。
 func TestBuildGeminiRequest_DefaultMaxOutputTokens(t *testing.T) {
 	got := buildGeminiRequestBody(t, "gemini-2.5-flash", `{"messages":[{"role":"user","content":"x"}]}`)
-	gc := got["generationConfig"].(map[string]any)
-	if gc["maxOutputTokens"] != float64(4096) {
-		t.Fatalf("maxOutputTokens = %v, want 4096", gc["maxOutputTokens"])
+	// 无其它 generationConfig 字段时整个 generationConfig 会省略，nil map 读键同样返回不存在。
+	gc, _ := got["generationConfig"].(map[string]any)
+	if v, has := gc["maxOutputTokens"]; has {
+		t.Fatalf("未传 max_tokens 不应写 maxOutputTokens，got %v", v)
+	}
+}
+
+func TestGeminiToolsStripUnsupportedSchemaKeys(t *testing.T) {
+	req := `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","additionalProperties":false,"properties":{"a":{"type":"string","additionalProperties":false}},"required":["a"]}}}]}`
+	body, err := buildGeminiRequest("gemini-2.5-flash", []byte(req))
+	if err != nil {
+		t.Fatalf("buildGeminiRequest err = %v", err)
+	}
+	var up map[string]any
+	if err := json.Unmarshal(body, &up); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	tools := up["tools"].([]any)
+	decl := tools[0].(map[string]any)["functionDeclarations"].([]any)[0].(map[string]any)
+	params := decl["parameters"].(map[string]any)
+	if _, ok := params["additionalProperties"]; ok {
+		t.Fatalf("parameters 残留 additionalProperties: %v", params)
+	}
+	if _, ok := params["$schema"]; ok {
+		t.Fatalf("parameters 残留 $schema: %v", params)
+	}
+	if _, ok := params["properties"].(map[string]any)["a"].(map[string]any)["additionalProperties"]; ok {
+		t.Fatalf("嵌套 properties 残留 additionalProperties: %v", params)
+	}
+	if params["required"].([]any)[0] != "a" {
+		t.Fatalf("required 被破坏: %v", params)
+	}
+}
+
+func TestGeminiOmitMaxTokensOmitsMaxOutputTokens(t *testing.T) {
+	req := `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"high"}`
+	body, err := buildGeminiRequest("gemini-2.5-flash", []byte(req))
+	if err != nil {
+		t.Fatalf("buildGeminiRequest err = %v", err)
+	}
+	var up map[string]any
+	_ = json.Unmarshal(body, &up)
+	gc := up["generationConfig"].(map[string]any)
+	if _, has := gc["maxOutputTokens"]; has {
+		t.Fatalf("未传 max_tokens 不应写 maxOutputTokens，got %v", gc["maxOutputTokens"])
+	}
+	tc := gc["thinkingConfig"].(map[string]any)
+	budget := int(tc["thinkingBudget"].(float64))
+	if budget < 128 || budget > 32768 {
+		t.Fatalf("未传 max_tokens 时 2.5 模型仍应下发合法区间 thinkingBudget，got %d", budget)
 	}
 }
 
@@ -464,8 +514,8 @@ func TestGeminiModelName(t *testing.T) {
 		"models/models/x":         "models/x",
 	}
 	for in, want := range cases {
-		if got := geminiModelName(in); got != want {
-			t.Fatalf("geminiModelName(%q) = %q, want %q", in, got, want)
+		if got := GeminiModelName(in); got != want {
+			t.Fatalf("GeminiModelName(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -508,4 +558,73 @@ func TestBuildGeminiRequest_ToolResponsePrecedesTrailingUserText(t *testing.T) {
 	if _, ok := third["functionResponse"]; !ok {
 		t.Fatalf("第 3 条应是 functionResponse，got %v", contents)
 	}
+}
+
+func TestGeminiAssistantDoesNotSendUnsignedThoughtPart(t *testing.T) {
+	req := `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"","reasoning_content":"secret thought without signature","tool_calls":[{"id":"call_plain","type":"function","function":{"name":"f","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_plain","content":"ok"}]}`
+	body, err := buildGeminiRequest("gemini-2.5-flash", []byte(req))
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	var up map[string]any
+	_ = json.Unmarshal(body, &up)
+	foundFC := false
+	for _, c := range up["contents"].([]any) {
+		for _, p := range c.(map[string]any)["parts"].([]any) {
+			pm := p.(map[string]any)
+			if pm["thought"] == true {
+				t.Fatalf("不应发送 thought part: %v", pm)
+			}
+			if fc, ok := pm["functionCall"].(map[string]any); ok {
+				foundFC = true
+				if pm["thoughtSignature"] != geminiSkipSignatureValidator {
+					t.Fatalf("无签名 id 的 functionCall 应带哨兵签名: %v", pm)
+				}
+				if fc["id"] != "call_plain" {
+					t.Fatalf("functionCall.id 应为剥离后的 base id: %v", fc)
+				}
+			}
+		}
+	}
+	if !foundFC {
+		t.Fatal("未找到 functionCall part")
+	}
+}
+
+// thoughtSignature 回传上游时统一用标准 base64（含 + / 与 padding），不用 RawURLEncoding。
+func TestGeminiAssistantSignatureUsesStdBase64(t *testing.T) {
+	sig := []byte{0xfb, 0xff, 0x01}
+	want := base64.StdEncoding.EncodeToString(sig)
+	id := encodeGeminiCallID("call_std", sig)
+	req := map[string]any{
+		"model": "gemini-2.5-flash",
+		"messages": []any{
+			map[string]any{"role": "user", "content": "hi"},
+			map[string]any{"role": "assistant", "tool_calls": []any{
+				map[string]any{"id": id, "type": "function", "function": map[string]any{"name": "f", "arguments": "{}"}},
+			}},
+		},
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatalf("marshal req: %v", err)
+	}
+	body, err := buildGeminiRequest("gemini-2.5-flash", raw)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	var up map[string]any
+	_ = json.Unmarshal(body, &up)
+	for _, c := range up["contents"].([]any) {
+		for _, p := range c.(map[string]any)["parts"].([]any) {
+			pm := p.(map[string]any)
+			if _, ok := pm["functionCall"]; ok {
+				if pm["thoughtSignature"] != want {
+					t.Fatalf("thoughtSignature = %v, want 标准 base64 %q", pm["thoughtSignature"], want)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("未找到 functionCall part")
 }

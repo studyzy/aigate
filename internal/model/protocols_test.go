@@ -217,3 +217,75 @@ func TestProtocolListContains(t *testing.T) {
 		t.Fatal("empty list Contains(openai-completions) = true")
 	}
 }
+
+// TestNormalizeProtocols_RealtimeSingleOnly 钉住两个实时协议与其它非聊天协议同规则：
+// 单元素集合放行，与聊天协议（或彼此）混合一律拒绝；Scan 同口径。
+func TestNormalizeProtocols_RealtimeSingleOnly(t *testing.T) {
+	realtime := []string{"openai-realtime", "gemini-live"}
+	chat := []string{model.ModelTypeOpenAI, model.ModelTypeAnthropic, model.ModelTypeResponses}
+	for _, p := range realtime {
+		t.Run("single "+p, func(t *testing.T) {
+			got, err := model.NormalizeProtocols([]string{p})
+			if err != nil {
+				t.Fatalf("NormalizeProtocols([%q]): %v", p, err)
+			}
+			if !reflect.DeepEqual(got, model.ProtocolList{p}) {
+				t.Fatalf("NormalizeProtocols([%q]) = %#v", p, got)
+			}
+			var scanned model.ProtocolList
+			if err := scanned.Scan(`["` + p + `"]`); err != nil {
+				t.Fatalf("Scan: %v", err)
+			}
+			if !reflect.DeepEqual(scanned, model.ProtocolList{p}) {
+				t.Fatalf("Scan = %#v, want [%q]", scanned, p)
+			}
+		})
+		for _, other := range append(append([]string{}, chat...), realtime...) {
+			if other == p {
+				continue
+			}
+			t.Run("mixed "+p+"+"+other, func(t *testing.T) {
+				in := []string{p, other}
+				if _, err := model.NormalizeProtocols(in); err == nil {
+					t.Fatalf("NormalizeProtocols(%v) = nil error, want rejection", in)
+				}
+				var scanned model.ProtocolList
+				if err := scanned.Scan(`["` + p + `","` + other + `"]`); err != nil {
+					t.Fatalf("Scan: %v", err)
+				}
+				if len(scanned) != 0 {
+					t.Fatalf("Scan = %#v, want empty list", scanned)
+				}
+			})
+		}
+	}
+}
+
+// TestSelectProtocol_UnchangedForRealtime 确认 SelectProtocol 的既有行为不变：
+// 期望命中优先、单元素集合回落该元素、多元素集合仍按聊天协议优先级。
+func TestSelectProtocol_UnchangedForRealtime(t *testing.T) {
+	cases := []struct {
+		name      string
+		desired   string
+		supported model.ProtocolList
+		want      string
+	}{
+		{"desired realtime hit", "openai-realtime", model.ProtocolList{"openai-realtime"}, "openai-realtime"},
+		{"single realtime ignores desired", model.ModelTypeOpenAI, model.ProtocolList{"gemini-live"}, "gemini-live"},
+		{"single chat ignores realtime desired", "gemini-live", model.ProtocolList{model.ModelTypeOpenAI}, model.ModelTypeOpenAI},
+		{
+			"chat priority unchanged with realtime desired",
+			"openai-realtime",
+			model.ProtocolList{model.ModelTypeOpenAI, model.ModelTypeAnthropic},
+			model.ModelTypeAnthropic,
+		},
+		{"empty set", "openai-realtime", nil, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := model.SelectProtocol(tc.desired, tc.supported); got != tc.want {
+				t.Fatalf("SelectProtocol(%q, %v) = %q, want %q", tc.desired, tc.supported, got, tc.want)
+			}
+		})
+	}
+}

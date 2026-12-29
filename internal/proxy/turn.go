@@ -91,7 +91,7 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 //     会话与真人提问推断（忽略注入的上下文与辅助消息），kilo-code 请求按 Kilo Code 的会话
 //     标识与真人提问推断（忽略环境详情与辅助请求），其余请求按最新真人提问推断
 //     → inferred 推断分组（ident = sha256(开轮消息/最新真人提问文本) + ":" + 序号）；
-//  4. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键。
+//  4. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键（实时入口等非 chat kind 走此路径）。
 func classifyTurn(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
 	if id := turnHeaderID(r); id != "" {
 		return turnInfo{

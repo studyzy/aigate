@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Built-in OpenAPI MCP server.** Every start idempotently registers an `aigate` MCP server with
   `source=builtin`, `transport=openapi` and `spec_path=builtin:aigate-openapi`; its spec is the
-  binary-embedded AIGate OpenAPI snapshot (147 paths / 208 operations, shared with the admin
+  binary-embedded AIGate OpenAPI snapshot (150 paths / 211 operations, shared with the admin
   assistant) and all operations are enabled by default. It stores no credentials and creates no
   key grants. Calls dispatch in process (no loopback HTTP) using the calling MCP key's identity
   (its owner user and the same key), so admin endpoints still return 403 for non-admin owners;
@@ -25,6 +25,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   catalog in the edit drawer and saves only the allow/deny lists while keeping other fields
   read-only. Covered by model/admin/mcp/cmd/WebUI tests; docs (`API*.md`, `mcp*.md`,
   `WEBUI.zh-CN.md`, `er-diagram.md`, `openapi.yaml` and the embedded snapshot) updated.
+- **Realtime voice protocol ingresses (`openai-realtime`, `gemini-live`).** Adds two WebSocket
+  data-plane ingresses: `GET /v1/realtime` (alias `GET /realtime`) for OpenAI Realtime GA events
+  and `GET /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` for
+  native Gemini Live BidiGenerateContent. The OpenAI ingress accepts the key via Bearer,
+  `api-key` or the `openai-insecure-api-key.` subprotocol (never echoed back), takes the service
+  model from `?model=`, and ignores any `model` in `session.update`; the Gemini ingress accepts
+  `x-goog-api-key` or Bearer and takes the service model from the first `{"setup": {...}}` frame.
+  Both do key auth, one-shot routing (no session fallback), quota/rate-limit admission and usage
+  accounting per session; `GET /v1/models` and the admin model responses can now report
+  `mode: realtime`. The OpenAI ingress passes `openai-realtime` upstreams through verbatim and
+  translates to `gemini-live` upstreams; the Gemini ingress only passes `gemini-live` upstreams
+  through. JSON text frames are capped at 16 MiB, with close codes 1000/1003/1007/1008/1009/1011
+  and per-ingress error envelopes documented in `docs/API.md` / `docs/API.zh-CN.md`. The WebUI
+  provider drawer offers both protocols as single-value options with per-protocol EN/ZH labels and
+  shows a realtime model-type badge; discovery/auto-probe never infer realtime protocols and the
+  admin connectivity probe now returns an explicit "probe not supported" result instead of sending
+  a chat request. No schema change, no new control-plane route, no `aigatectl` command and no new
+  flag or environment variable; reverse proxies must forward `Upgrade`/`Connection` and configure
+  a reasonable idle timeout as the backstop for idle long sessions (see `docs/deploy*.md`).
+
+  Known limitations of the OpenAI → `gemini-live` bridge: `response.create` is not sent upstream in
+  automatic activity detection mode; any `session.update` after the first frame is answered with
+  an `error` event; pure-text clients must send a first frame `session.update` with
+  `turn_detection: null` to disable automatic detection before driving replies manually.
+  `gemini-live` usage is provisionally parsed under the connection-cumulative assumption
+  (`RealtimeUsageCumulative` is the injected default; a per-response snapshot strategy is also
+  available): the default strategy will be fixed only after a real-credential multi-turn
+  acceptance run, and billing may deviate until then. This is not a finalized billing decision
+  or a release gate.
+  **Realtime sessions are billed with the existing text-token price table: audio tokens and text
+  tokens share the same token price, which may differ from the upstream's actual audio cost.**
+  Usage is recorded once when the session ends; because a WebSocket session is already over, an
+  accounting failure cannot return 503 like the HTTP data plane. The ledger row and its pending
+  outbox row are written in the same transaction, so a failed `Record` leaves no outbox row to
+  retry: the gateway emits a distinct `realtime_usage_loss` alert
+  (`error_category=realtime_usage_record_failed`) carrying the unpersisted token counts for
+  operator reconciliation, keeps the rate-limit settlement of the real token count (so the deferred
+  refund cannot undo it), and releases only the unsettled quota reservation. There is no in-session
+  retry and no new table, flag or scheduled task; quota can under-count these tokens until they are
+  reconciled. Guardrails, request-log plugins, log callbacks, agent-context and memory injection do
+  not run on realtime frames.
+
 - **OIDC single sign-on (SSO).** Administrators configure `oidc_enabled`, `oidc_issuer_url`,
   `oidc_client_id`, `oidc_client_secret` (write-only, encrypted at rest, never returned; audit logs
   record only `***`) and `oidc_display_name` via `GET/PUT /admin/settings` or the Settings page; the
@@ -95,6 +137,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The OpenAPI spec (`docs/openapi.yaml` and the byte-identical
+  `internal/assistant/openapi_snapshot.yaml`) gains the three WebSocket `get:` paths, the two
+  protocol enum values and `realtime` in the `mode` enums; its content hash therefore changes.
+  **MCP OpenAPI-type tool authorisations carry the hash of the spec they were granted against and
+  are fail-closed on mismatch** (`internal/mcp/openapi_auth.go`): re-check/re-grant affected
+  key-level tool authorisations after upgrading. `docs/CLI.md` / `docs/CLI.zh-CN.md` keep their
+  175-command tables (WebSocket data-plane ingresses have no CLI command).
+- **Mixed-version rolling upgrades with realtime models.** Realtime protocols live in the existing
+  `ai_model.protocol_type` JSON column, so no SQL migration is needed, but an old binary does not
+  know `openai-realtime` / `gemini-live`: reading such a row silently yields an empty protocol set
+  and writing it back through the normal create/update path fills in the default
+  `openai-completions` protocol, silently downgrading the realtime model row. Do not edit provider
+  models containing realtime protocols on old replicas during a rolling upgrade; upgrade all
+  replicas first (or route realtime traffic and admin model edits only to upgraded replicas) and
+  verify the protocol set after the rollout. The same caution applies to rollback.
 - **Admin Assistant reviewer protocol filter relaxed.** `GET /admin/service-models` now reports
   `reviewer_compatible: true` whenever `protocols` contains `openai-completions` (previously every
   entry had to be `openai-completions`), and reviewer validation accepts enabled `chat` models

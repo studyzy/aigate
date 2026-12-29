@@ -152,6 +152,10 @@ func (s *StreamRewriter) handleFrame(frame []byte) []byte {
 		return frame // 非 JSON 帧原样透传
 	}
 
+	if isGeminiRoute(s.route) {
+		return s.handleGeminiFrame(head, obj, tail, frame)
+	}
+
 	kind, targets := s.targetsOf(obj)
 	switch kind {
 	case frameComplete:
@@ -332,6 +336,15 @@ func (s *StreamRewriter) isTerminal(route string, obj map[string]any) bool {
 			return true
 		}
 		return false
+	case strings.Contains(r, "gemini"):
+		cands, _ := obj["candidates"].([]any)
+		for _, raw := range cands {
+			c, _ := raw.(map[string]any)
+			if fr, ok := c["finishReason"].(string); ok && fr != "" && fr != "FINISH_REASON_UNSPECIFIED" {
+				return true
+			}
+		}
+		return false
 	default:
 		choices, _ := obj["choices"].([]any)
 		for _, raw := range choices {
@@ -504,6 +517,229 @@ func anthropicTargets(obj map[string]any) (frameKind, []textTarget) {
 		return frameOther, nil
 	}
 	return frameDelta, targets
+}
+
+func isGeminiRoute(route string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(route)), "gemini")
+}
+
+// handleGeminiFrame 处理 Gemini 流式帧的令牌还原。
+//
+// 规则：
+//   - 普通 text 参与 gemini_text 通道跨帧拼接（detok.Replace），未闭合尾巴继续暂缓，
+//     不把半截令牌用 ReplaceFinal 截断猜测后提前发出；
+//   - 非终止且无 text/functionCall 的帧（thought-only、纯签名、usage 等）原样透传，不打断 pending；
+//   - 纯 functionCall 帧或终止帧先冲刷 pending 再下发当前帧；
+//   - 同帧含 text 与 functionCall 时，合并还原后的前文先输出、functionCall 后输出且不整帧扣留；
+//     args 原地递归还原字符串叶子，不经过 JSON 序列化往返，保留大整数精度与字符串转义。
+func (s *StreamRewriter) handleGeminiFrame(head []byte, obj map[string]any, tail, frame []byte) []byte {
+	const ch = "gemini_text"
+	textT, hasText, fcs := geminiFrameTargets(obj)
+
+	fcChanged := false
+	for _, fc := range fcs {
+		if v, ok := fc["args"]; ok {
+			if nv, chg := replaceGeminiArgsValue(s.detok, v); chg {
+				fc["args"] = nv
+				fcChanged = true
+			}
+		}
+	}
+
+	terminal := s.isTerminal(s.route, obj)
+	if !hasText {
+		if len(fcs) > 0 || terminal {
+			out := s.flushAll()
+			if fcChanged {
+				return append(out, encodeFrame(head, obj, tail)...)
+			}
+			return append(out, frame...)
+		}
+		return frame
+	}
+
+	curText := textT.get()
+	if p := s.pending[ch]; p != nil {
+		// 存在暂缓前文：与本帧正文合并后用 detok.Replace 解析，写回旧帧先下发。
+		s.dropPending(ch)
+		resolved, tailText := "", ""
+		for _, h := range p.holds {
+			combined := h.text + curText
+			if terminal {
+				resolved, _ = s.detok.ReplaceFinal(combined)
+				tailText = ""
+			} else {
+				resolved, tailText, _ = s.detok.Replace(combined)
+			}
+			h.target.set(resolved)
+			curText = tailText
+		}
+		out := encodeFrame(p.head, p.obj, p.tail)
+		if tailText == "" || terminal {
+			// 全部正文已并入旧帧 p，当前帧正文置空后照常下发其 functionCall 等其余内容。
+			textT.set("")
+			return append(out, encodeFrame(head, obj, tail)...)
+		}
+		if len(fcs) == 0 {
+			textT.set(tailText)
+			s.putPending(ch, &pendingFrame{
+				head: head, tail: tail, obj: obj,
+				holds: []pendingHold{{channel: ch, target: textT, text: tailText}},
+			})
+			return out
+		}
+		// 当前帧还有 functionCall：当前帧正文置空后立即下发（前文已由 p 输出，不重复），
+		// 未闭合尾巴交给仅含文本 part 的暂缓骨架继续拼接。
+		textT.set("")
+		out = append(out, encodeFrame(head, obj, tail)...)
+		s.putGeminiTextTail(head, tail, obj, textT, tailText)
+		return out
+	}
+
+	resolved, tailText, _ := s.detok.Replace(curText)
+	if terminal {
+		resolved, _ = s.detok.ReplaceFinal(curText)
+		tailText = ""
+	}
+	if tailText == "" {
+		textT.set(resolved)
+		if fcChanged || resolved != curText {
+			return encodeFrame(head, obj, tail)
+		}
+		return frame
+	}
+
+	if len(fcs) == 0 {
+		textT.set(resolved)
+		s.putPending(ch, &pendingFrame{
+			head: head, tail: tail, obj: obj,
+			holds: []pendingHold{{channel: ch, target: textT, text: curText}},
+		})
+		return nil
+	}
+	// 无暂缓前文但本帧同时有未闭合尾巴与 functionCall：先发已解析正文与 functionCall，
+	// 未闭合尾巴放入文本暂缓骨架，下一文本帧继续拼接，保证不丢字、不重复下发 functionCall。
+	textT.set(resolved)
+	out := encodeFrame(head, obj, tail)
+	s.putGeminiTextTail(head, tail, obj, textT, tailText)
+	return out
+}
+
+// putGeminiTextTail 把未闭合尾巴记入 gemini_text 暂缓通道；若当前帧已先行下发过
+// functionCall，则从复用的暂缓骨架中剔除 functionCall 等非文本 part，避免重复下发。
+func (s *StreamRewriter) putGeminiTextTail(head, tail []byte, obj map[string]any, textT textTarget, tailText string) {
+	const ch = "gemini_text"
+	cands, _ := obj["candidates"].([]any)
+	for _, rawC := range cands {
+		c, _ := rawC.(map[string]any)
+		content, _ := c["content"].(map[string]any)
+		if content == nil {
+			continue
+		}
+		parts, _ := content["parts"].([]any)
+		kept := make([]any, 0, len(parts))
+		for _, rawP := range parts {
+			p, _ := rawP.(map[string]any)
+			if p == nil {
+				continue
+			}
+			if thought, _ := p["thought"].(bool); thought {
+				continue
+			}
+			if _, ok := p["text"].(string); ok {
+				kept = append(kept, p)
+			}
+		}
+		content["parts"] = kept
+	}
+	textT.set(tailText)
+	s.putPending(ch, &pendingFrame{
+		head: head, tail: tail, obj: obj,
+		holds: []pendingHold{{channel: ch, target: textT, text: tailText}},
+	})
+}
+
+// geminiFrameTargets 提取 Gemini 帧聚合后的正文 target（如有）与全部 functionCall。
+func geminiFrameTargets(obj map[string]any) (textTarget, bool, []map[string]any) {
+	cands, _ := obj["candidates"].([]any)
+	var textParts []map[string]any
+	var fcs []map[string]any
+	for _, rawC := range cands {
+		c, _ := rawC.(map[string]any)
+		content, _ := c["content"].(map[string]any)
+		parts, _ := content["parts"].([]any)
+		for _, rawP := range parts {
+			p, _ := rawP.(map[string]any)
+			if p == nil {
+				continue
+			}
+			if thought, _ := p["thought"].(bool); thought {
+				continue
+			}
+			if fc, ok := p["functionCall"].(map[string]any); ok && fc != nil {
+				fcs = append(fcs, fc)
+				continue
+			}
+			if _, ok := p["text"].(string); ok {
+				textParts = append(textParts, p)
+			}
+		}
+	}
+	if len(textParts) == 0 {
+		return textTarget{}, false, fcs
+	}
+	parts := textParts
+	return textTarget{
+		channel: "gemini_text",
+		get: func() string {
+			var sb strings.Builder
+			for _, pt := range parts {
+				if s, ok := pt["text"].(string); ok {
+					sb.WriteString(s)
+				}
+			}
+			return sb.String()
+		},
+		set: func(v string) {
+			for i, pt := range parts {
+				if i == 0 {
+					pt["text"] = v
+				} else {
+					pt["text"] = ""
+				}
+			}
+		},
+	}, true, fcs
+}
+
+// replaceGeminiArgsValue 原地递归还原 args 内的字符串叶子并返回是否发生替换。
+// 数字（json.Number / float64）与其它标量原样保留，不经过 JSON 序列化与反序列化往返。
+func replaceGeminiArgsValue(d *Detokenizer, v any) (any, bool) {
+	switch val := v.(type) {
+	case string:
+		repl, hit := d.ReplaceFinal(val)
+		return repl, hit
+	case map[string]any:
+		changed := false
+		for k, mv := range val {
+			if nv, chg := replaceGeminiArgsValue(d, mv); chg {
+				val[k] = nv
+				changed = true
+			}
+		}
+		return val, changed
+	case []any:
+		changed := false
+		for i, ev := range val {
+			if nv, chg := replaceGeminiArgsValue(d, ev); chg {
+				val[i] = nv
+				changed = true
+			}
+		}
+		return val, changed
+	default:
+		return v, false
+	}
 }
 
 // responsesDeltaEvents 是增量文本事件：delta 字段可能含令牌。

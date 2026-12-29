@@ -136,3 +136,61 @@ func TestModeForProtocols(t *testing.T) {
 		}
 	}
 }
+
+// TestProtocolFamily_Realtime 钉住两个实时协议归入 realtime 族，且未知/空串仍按 chat 兜底。
+func TestProtocolFamily_Realtime(t *testing.T) {
+	if provider.FamilyRealtime != "realtime" {
+		t.Fatalf("FamilyRealtime = %q, want realtime", provider.FamilyRealtime)
+	}
+	if provider.ModeRealtime != "realtime" {
+		t.Fatalf("ModeRealtime = %q, want realtime", provider.ModeRealtime)
+	}
+	for _, mt := range []string{protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive} {
+		if got := provider.ProtocolFamily(mt); got != provider.FamilyRealtime {
+			t.Errorf("ProtocolFamily(%q) = %q, want %q", mt, got, provider.FamilyRealtime)
+		}
+		if got := provider.ModeForProtocol(mt); got != provider.ModeRealtime {
+			t.Errorf("ModeForProtocol(%q) = %q, want %q", mt, got, provider.ModeRealtime)
+		}
+		if !provider.HasProtocolFamily([]string{mt}, provider.FamilyRealtime) {
+			t.Errorf("HasProtocolFamily([%q], realtime) = false", mt)
+		}
+	}
+	for _, mt := range []string{"", "unknown-protocol"} {
+		if got := provider.ProtocolFamily(mt); got != provider.FamilyChat {
+			t.Errorf("ProtocolFamily(%q) = %q, want %q", mt, got, provider.FamilyChat)
+		}
+		if got := provider.ModeForProtocol(mt); got != provider.ModeChat {
+			t.Errorf("ModeForProtocol(%q) = %q, want %q", mt, got, provider.ModeChat)
+		}
+	}
+}
+
+// TestModeForProtocols_Realtime 钉住 realtime 在写死优先级中的位置：
+// image > embedding > rerank > decisions > realtime > chat，且与协议列表顺序无关。
+func TestModeForProtocols_Realtime(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []string
+		want string
+	}{
+		{"openai realtime only", []string{protocol.TypeOpenAIRealtime}, provider.ModeRealtime},
+		{"gemini live only", []string{protocol.TypeGeminiLive}, provider.ModeRealtime},
+		{"both realtime protocols", []string{protocol.TypeGeminiLive, protocol.TypeOpenAIRealtime}, provider.ModeRealtime},
+		{"realtime wins over chat", []string{"openai-completions", protocol.TypeOpenAIRealtime}, provider.ModeRealtime},
+		{"realtime wins over chat (reversed)", []string{protocol.TypeGeminiLive, "openai-completions"}, provider.ModeRealtime},
+		{"decisions wins over realtime", []string{"openai-decisions", protocol.TypeOpenAIRealtime}, provider.ModeDecisions},
+		{"decisions wins over realtime (reversed)", []string{protocol.TypeGeminiLive, "systemone"}, provider.ModeDecisions},
+		{"rerank wins over realtime", []string{"cohere-rerank", protocol.TypeGeminiLive}, provider.ModeRerank},
+		{"embedding wins over realtime", []string{protocol.TypeOpenAIRealtime, "openai-embeddings"}, provider.ModeEmbedding},
+		{"image wins over realtime", []string{"openai-images", protocol.TypeOpenAIRealtime}, provider.ModeImage},
+		{"realtime with unknown protocol", []string{"unknown-protocol", protocol.TypeGeminiLive}, provider.ModeRealtime},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := provider.ModeForProtocols(c.in); got != c.want {
+				t.Fatalf("ModeForProtocols(%v) = %q, want %q", c.in, got, c.want)
+			}
+		})
+	}
+}

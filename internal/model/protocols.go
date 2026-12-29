@@ -24,7 +24,7 @@ import (
 
 // 本文件定义协议集合类型与选择/规范化纯函数。
 // 协议集合以 JSON 字符串数组存于 ai_model.protocol_type；只有三种对话协议允许多值，
-// 其它协议（生图/重排/决策/Gemini 等）保持单元素集合。
+// 其它协议（生图/重排/决策/Gemini/实时等）保持单元素集合。
 
 // chatProtocolOrder 是对话协议的固定优先级：Responses > Messages > Chat。
 var chatProtocolOrder = []string{
@@ -44,6 +44,8 @@ var knownProtocols = map[string]bool{
 	protocol.TypeOpenAIEmbeddings:      true,
 	protocol.TypeOpenAIImages:          true,
 	protocol.TypeCohereRerank:          true,
+	protocol.TypeOpenAIRealtime:        true,
+	protocol.TypeGeminiLive:            true,
 }
 
 // ProtocolList 是一组上游协议类型。

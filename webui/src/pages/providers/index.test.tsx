@@ -807,6 +807,69 @@ describe("ProvidersPage", () => {
     });
   });
 
+  it.each([
+    ["openai-realtime", "OpenAI Realtime", "realtime-a", "gpt-realtime"],
+    ["gemini-live", "Gemini Live", "realtime-b", "gemini-2.5-flash-native-audio"],
+  ])("offers %s in the other protocol select and sends it on create", async (protocol, label, provider, modelId) => {
+    renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toContain(protocol);
+    expect([...select.options].map((o) => o.textContent)).toContain(label);
+
+    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: provider } });
+    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://realtime/v1" } });
+    fireEvent.change(select, { target: { value: protocol } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
+    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: modelId } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
+    await within(drawer).findByTestId("provider-credential-none");
+    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      const calls = apiCalls("/admin/provider-model-groups", "POST");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({
+        provider,
+        model_id: modelId,
+        protocol_types: [protocol],
+        credential_ids: [0],
+      });
+    });
+    // 非对话协议单值互斥：选中实时协议后对话协议复选框全部取消勾选。
+    expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("keeps a realtime protocol visible and writes the single protocol on edit", async () => {
+    installApi([
+      row({
+        id: 30,
+        credential_id: 1,
+        protocol_types: ["openai-realtime"],
+        mode: "realtime",
+        provider: "realtime-prov",
+        model_id: "realtime-model",
+      }),
+    ]);
+    renderPage();
+    const providerRow = await screen.findByTestId("provider-row-realtime-prov");
+    fireEvent.click(within(providerRow).getByRole("button", { name: /realtime/i }));
+    const modelRow = await screen.findByTestId("model-row-realtime-model");
+    expect(within(modelRow).getByText("Realtime")).toBeTruthy();
+    fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
+
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
+    expect(select.value).toBe("openai-realtime");
+    fireEvent.change(select, { target: { value: "gemini-live" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(apiCalls("/admin/provider-model-groups/30", "PUT")).toEqual([{ protocol_types: ["gemini-live"] }]);
+    });
+  });
+
   it("maps discovered mode to protocol on create and offers systemone", async () => {
     installApi(baseModels, [], {
       discover: {

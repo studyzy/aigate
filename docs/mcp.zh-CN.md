@@ -106,12 +106,12 @@ handler ctx 派生自该 GET），之后每个请求只把该冻结集合与密�
 
 ## 内置服务器（builtin）
 
-网关自身的 OpenAPI（`docs/openapi.yaml`：147 条 path / 208 个操作）以 `source=builtin` 的内置服务器
+网关自身的 OpenAPI（`docs/openapi.yaml`：150 条 path / 211 个操作）以 `source=builtin` 的内置服务器
 `aigate` 经 MCP 暴露。它仍是一行 `mcp_servers`，但形状由服务端固定维护：
 
 - **身份与形状**：`name=aigate`、`prefix=aigate`、`source=builtin`、`transport=openapi`、
   `spec_path=builtin:aigate-openapi`、`base_url` 为空、`auth_mode=none`、`credential_id=0`、
-  `custom_headers={}`、`tool_allowlist=[]`、`tool_denylist=[]`（默认全部 208 个操作启用）、
+  `custom_headers={}`、`tool_allowlist=[]`、`tool_denylist=[]`（默认全部 211 个操作启用）、
   `timeout_seconds=60`、`enabled=true`。`source` 只读，管理面 API 不能创建内置行。
 - **启动期 ensure**：每次启动幂等登记（缺则补；已有内置行不改动，保留管理员已配置的白名单与启停状态）。
   名称 `aigate` 已被非内置行占用，或 `aigate` 已被其它行的名称/别名/前缀占用时，只写结构化告警并跳过：
@@ -132,7 +132,7 @@ handler ctx 派生自该 GET），之后每个请求只把该冻结集合与密�
   白/黑名单约束）；未授权的密钥在 `tools/list` 看不到，调用被拒。**谨慎授权**：密钥一旦获授权，其调用
   即以密钥所有者身份执行内置服务器暴露的全部操作（所有者是管理员时包括管理操作，以及令牌轮换等），
   请谨慎控制授权范围与方法白名单。
-- **默认全开与 `:disabled`**：默认 `tool_allowlist=[]`、`tool_denylist=[]` 放行全部 208 个操作；白名单
+- **默认全开与 `:disabled`**：默认 `tool_allowlist=[]`、`tool_denylist=[]` 放行全部 211 个操作；白名单
   沿用既有 `<组>` / `<组>:<operation>` 语义。`:disabled` 是保留白名单条目（组名与 operation 标识都不含
   冒号），`tool_allowlist=[":disabled"]` 无法匹配任何组/操作，因此把全部操作（包括未来新增组）保持停用。
   WebUI 全选发送 `([],[])`、全不选发送 `([":disabled"],[])`、部分选择发送按升序的启用条目列表。
@@ -142,7 +142,7 @@ handler ctx 派生自该 GET），之后每个请求只把该冻结集合与密�
   或与允许字段混传）整体返回 `400 built-in MCP server fields are read-only`；未识别的 JSON 属性与
   显式 `null` 按 API 其它接口的约定忽略；空请求返回当前行。内置 `PUT` 不重读
   规格、不比对 spec hash、不重绑或撤销密钥授权，即使启动快照加载失败，改白名单或启停也不撤销授权。
-- **SSE-only 与 Cookie 登录操作**：按设计全部 208 个操作默认启用，不默认剔除 SSE-only 端点
+- **SSE-only 与 Cookie 登录操作**：按设计全部 211 个操作默认启用，不默认剔除 SSE-only 端点
   （`GET /mcp`、`GET /mcp/sse`、`GET /mcp/{name}`、`GET /admin/assistant/sessions/{id}/stream`）与
   Cookie 登录操作（`POST /api/auth/login`、`POST /api/auth/logout`）；这些操作经 MCP 调用没有实际效果，
   管理员可经白名单关闭。进程内 handler 返回 `Content-Type: text/event-stream` 时，立即取消内层

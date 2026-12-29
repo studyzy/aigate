@@ -93,11 +93,31 @@ func TestGeminiThinkingConfig_ClampsBudgetBelowMaxOutput(t *testing.T) {
 	}
 }
 
-// maxOutputTokens 小到容不下任何预算时，整个 thinkingConfig 不发，而不是发一个非法预算。
+// 显式 maxOutputTokens 小到容不下任何预算时，整个 thinkingConfig 不发，而不是发一个非法预算。
 func TestGeminiThinkingConfig_DropsWhenMaxOutputTooSmall(t *testing.T) {
-	for _, budget := range []int{0, 1} {
+	for _, budget := range []int{1, 500} {
 		if cfg := geminiThinkingConfig("gemini-2.5-flash-lite", "minimal", budget); cfg != nil {
 			t.Fatalf("maxOutputTokens=%d: 期望 nil，got %v", budget, cfg)
+		}
+	}
+}
+
+// 未显式限制输出预算（maxOutputTokens<=0）时按模型区间钳制返回合法 thinkingBudget。
+func TestGeminiThinkingConfig_UnsetMaxOutputClampsBudget(t *testing.T) {
+	for _, model := range []string{"gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"} {
+		minB, maxB, _ := geminiBudgetRange(model)
+		for _, maxOut := range []int{0, -1} {
+			cfg := geminiThinkingConfig(model, "high", maxOut)
+			if cfg == nil {
+				t.Fatalf("%s maxOutputTokens=%d: 期望合法 config，got nil", model, maxOut)
+			}
+			budget, ok := cfg["thinkingBudget"].(int)
+			if !ok || budget < minB || budget > maxB || budget < 1 {
+				t.Fatalf("%s maxOutputTokens=%d: thinkingBudget 越界: %v（区间 [%d, %d]）", model, maxOut, cfg["thinkingBudget"], minB, maxB)
+			}
+			if cfg["includeThoughts"] != true {
+				t.Fatalf("%s maxOutputTokens=%d: includeThoughts 必须为 true", model, maxOut)
+			}
 		}
 	}
 }

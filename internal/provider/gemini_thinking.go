@@ -96,16 +96,13 @@ func geminiThinkingConfig(model, effort string, maxOutputTokens int) map[string]
 	if budget > maxB {
 		budget = maxB
 	}
-	// maxOutputTokens<=0 表示上游没有其它限制可用，任何预算都无从保证合法，直接不发。
-	if maxOutputTokens <= 0 {
-		return nil
-	}
-	if budget >= maxOutputTokens {
-		// 思考预算计入 maxOutputTokens：钳成 maxOutputTokens-1 只留 1 个 token 给
-		// 正式回答（上游可能返回空响应），因此留出一半作为回答余量。
+	// maxOutputTokens<=0 表示调用方未显式限制输出预算，跳过折半保护，仅按模型区间钳制。
+	if maxOutputTokens > 0 && budget >= maxOutputTokens {
+		// 思考预算计入 maxOutputTokens：显式输出预算放不下基准思考预算时，
+		// 留出一半作为正式回答余量。
 		budget = maxOutputTokens / 2
 	}
-	if budget < 1 || budget < minB {
+	if budget < minB {
 		// 钳制后越过了模型下限（例如 flash-lite 下限 512、maxOutputTokens=500）：
 		// 整个 config 不发，而不是发一个上游会 400 的值。
 		return nil
