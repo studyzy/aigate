@@ -126,6 +126,235 @@ func catalogToolNames(tools []*mcp.Tool) []string {
 	return out
 }
 
+// openAPICatalogYAML 是目录分支用的小规格：两个 tag 组、各两个显式 operationId 的操作。
+const openAPICatalogYAML = `openapi: 3.0.3
+paths:
+  /alpha/a:
+    get:
+      operationId: alpha_read
+      tags: [alpha]
+      summary: 读取 A
+  /alpha/b:
+    post:
+      operationId: alpha_write
+      tags: [alpha]
+      summary: 创建 B
+  /beta/c:
+    get:
+      operationId: beta_read
+      tags: [beta]
+      summary: 读取 C
+  /beta/d:
+    delete:
+      operationId: beta_delete
+      tags: [beta]
+      summary: 删除 D
+`
+
+func openAPICatalogSpec(t *testing.T) *OpenAPISpec {
+	t.Helper()
+	spec, err := ParseOpenAPISpec([]byte(openAPICatalogYAML), true)
+	if err != nil {
+		t.Fatalf("解析目录小规格失败: %v", err)
+	}
+	return spec
+}
+
+// newOpenAPICatalogServer 构造一台 openapi 型运行时视图；URL 按运行时视图口径填 BaseURL。
+func newOpenAPICatalogServer(id uint) *Server {
+	return &Server{
+		ID: id, Name: "spec_local", Prefix: "spec_local", Transport: "openapi",
+		SpecPath: "/tmp/specs/local.yaml", BaseURL: "https://api.example.test",
+		Source: "manual", URL: "https://api.example.test",
+		AuthMode: "none", CustomHeaders: map[string]string{}, TimeoutSeconds: 60,
+	}
+}
+
+func catalogOperationEnum(t *testing.T, tool *mcp.Tool) []string {
+	t.Helper()
+	schema, ok := tool.InputSchema.(map[string]any)
+	if !ok {
+		t.Fatalf("InputSchema 类型 = %T", tool.InputSchema)
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("properties 类型 = %T", schema["properties"])
+	}
+	operation, ok := props["operation"].(map[string]any)
+	if !ok {
+		t.Fatalf("operation schema = %+v", props["operation"])
+	}
+	enum, ok := operation["enum"].([]string)
+	if !ok {
+		t.Fatalf("operation enum 类型 = %T", operation["enum"])
+	}
+	return enum
+}
+
+// TestFetchCatalogOpenAPIBranch 断言 openapi 型服务器不连 MCP 上游、返回本地组工具，
+// 且分支位于 catalogFetchSem 占槽之后，不绕过 maxCatalogConcurrency。
+func TestFetchCatalogOpenAPIBranch(t *testing.T) {
+	store := newUpstreamTestStore(t)
+	g := NewGateway(store)
+	srv := newOpenAPICatalogServer(31)
+	g.SetSpecSnapshot(srv.ID, openAPICatalogSpec(t))
+	scope := newCatalogScope(srv)
+
+	// upstreamTransport 明确拒绝 openapi transport：能成功返回组工具即证明没走 connectUpstream。
+	entry, err := g.fetchCatalog(context.Background(), srv, scope)
+	if err != nil {
+		t.Fatalf("fetchCatalog(openapi): %v", err)
+	}
+	if got, want := catalogToolNames(entry.tools), []string{"alpha", "beta"}; !slices.Equal(got, want) {
+		t.Fatalf("组工具 = %v, want %v", got, want)
+	}
+	if got, want := catalogOperationEnum(t, entry.tools[0]), []string{"alpha_read", "alpha_write"}; !slices.Equal(got, want) {
+		t.Errorf("alpha 的 operation 枚举 = %v, want %v", got, want)
+	}
+	if entry.ttlMS != 0 {
+		t.Errorf("ttlMS = %d, want 0（本地目录无上游 TTL 提示）", entry.ttlMS)
+	}
+	if len(entry.outcomes) != 0 {
+		t.Errorf("outcomes = %v, want 空", entry.outcomes)
+	}
+
+	// 占满全局槽位：openapi 分支必须等占槽，不得绕过并发上限。
+	g.invalidateCatalog()
+	for i := 0; i < maxCatalogConcurrency; i++ {
+		catalogFetchSem <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for i := 0; i < maxCatalogConcurrency; i++ {
+			<-catalogFetchSem
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := g.fetchCatalog(ctx, srv, scope); err == nil {
+		t.Fatal("并发槽占满时 openapi 分支仍返回目录，绕过了 maxCatalogConcurrency")
+	}
+}
+
+// TestFetchCatalogOpenAPIMissingSnapshot 断言缺少解析快照时归既有封闭 outcome unreachable。
+func TestFetchCatalogOpenAPIMissingSnapshot(t *testing.T) {
+	store := newUpstreamTestStore(t)
+	g := NewGateway(store)
+	srv := newOpenAPICatalogServer(32)
+	entry, err := g.fetchCatalog(context.Background(), srv, newCatalogScope(srv))
+	if err == nil {
+		t.Fatal("缺少 spec 快照时 fetchCatalog 仍成功")
+	}
+	if got := entry.outcomes[srv.Name]; got != "unreachable" {
+		t.Errorf("outcome = %q, want unreachable", got)
+	}
+	if len(entry.tools) != 0 {
+		t.Errorf("失败目录有 %d 个工具, want 0", len(entry.tools))
+	}
+	if entry.ttlMS != 0 {
+		t.Errorf("ttlMS = %d, want 0", entry.ttlMS)
+	}
+}
+
+// TestFetchCatalogOpenAPIEmptyAllowedOps 是 T4 §6.1 契约的回归：逐组 operation 白名单为空时
+// 必须直接返回空目录，不得以空 allowedOps 调 specCatalog（那是管理面预览、完全不裁剪）。
+func TestFetchCatalogOpenAPIEmptyAllowedOps(t *testing.T) {
+	store := newUpstreamTestStore(t)
+	g := NewGateway(store)
+	srv := newOpenAPICatalogServer(34)
+	// allowlist 的 op 级条目会命中组工具名，denylist 的 op 级条目不隐藏组工具；
+	// 两层叠加后逐组白名单为空，但 filterTools 仍会保留 alpha 组工具。
+	srv.ToolAllowlist = []string{"alpha:alpha_read"}
+	srv.ToolDenylist = []string{"alpha:alpha_read"}
+	g.SetSpecSnapshot(srv.ID, openAPICatalogSpec(t))
+	if got := filterTools([]*mcp.Tool{{Name: "alpha"}}, srv, nil); len(got) != 1 {
+		t.Fatalf("回归前提不成立：filterTools 未保留组工具 = %v", got)
+	}
+
+	entry, err := g.fetchCatalog(context.Background(), srv, newCatalogScope(srv))
+	assertEmptyOpenAPICatalog(t, entry, err)
+
+	// 密钥级 op 级条目与服务器级 op 级条目无交集时同样必须得到空目录。
+	srv.ToolDenylist = nil
+	ctx := context.Background()
+	key := &model.APIKey{
+		Name: "catalog-key", UserID: 7, GroupID: 3,
+		ProxyTokenHash: model.HashToken("catalog-key"), ProxyTokenPrefix: "catalog", Enabled: true,
+	}
+	if err := store.CreateAPIKeyWithServiceModels(ctx, key, nil); err != nil {
+		t.Fatalf("CreateAPIKeyWithServiceModels: %v", err)
+	}
+	if err := store.ReplaceKeyMCPServers(ctx, key.ID, []model.APIKeyMCPServer{
+		{MCPServerID: srv.ID, AllowedTools: `["beta:beta_read"]`},
+	}); err != nil {
+		t.Fatalf("ReplaceKeyMCPServers: %v", err)
+	}
+	g.invalidateCatalog()
+	scope := &Scope{KeyID: key.ID, UserID: 7, GroupID: 3, Servers: []*Server{srv}}
+	entry, err = g.fetchCatalog(ctx, srv, scope)
+	assertEmptyOpenAPICatalog(t, entry, err)
+}
+
+func assertEmptyOpenAPICatalog(t *testing.T, entry catalogEntry, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("空白名单的 fetchCatalog: %v", err)
+	}
+	if len(entry.tools) != 0 {
+		t.Errorf("空白名单返回工具 %v, want 空目录", catalogToolNames(entry.tools))
+	}
+	if len(entry.outcomes) != 0 {
+		t.Errorf("空白名单返回 outcomes = %v, want 空", entry.outcomes)
+	}
+	if entry.ttlMS != 0 {
+		t.Errorf("空白名单返回 ttlMS = %d, want 0", entry.ttlMS)
+	}
+}
+
+// TestSnapshotSharedAcrossScopes 断言两个 scope 共用同一份解析快照：不按 scope 重复解析，
+// 也不把按 scope 裁剪后的目录写进缓存内容。
+func TestSnapshotSharedAcrossScopes(t *testing.T) {
+	store := newUpstreamTestStore(t)
+	g := NewGateway(store)
+	spec := openAPICatalogSpec(t)
+	srv := newOpenAPICatalogServer(35)
+	g.SetSpecSnapshot(srv.ID, spec)
+	scopeA := &Scope{KeyID: 11, UserID: 1, GroupID: 1, Servers: []*Server{srv}}
+	scopeB := &Scope{KeyID: 22, UserID: 2, GroupID: 2, Servers: []*Server{srv}}
+
+	entryA, err := g.fetchCatalog(context.Background(), srv, scopeA)
+	if err != nil {
+		t.Fatalf("fetchCatalog(scope A): %v", err)
+	}
+	entryB, err := g.fetchCatalog(context.Background(), srv, scopeB)
+	if err != nil {
+		t.Fatalf("fetchCatalog(scope B): %v", err)
+	}
+	if !slices.Equal(catalogToolNames(entryA.tools), catalogToolNames(entryB.tools)) {
+		t.Errorf("两个 scope 的组工具不一致: %v vs %v", catalogToolNames(entryA.tools), catalogToolNames(entryB.tools))
+	}
+	if got := g.SpecSnapshot(srv.ID); got != spec {
+		t.Errorf("两个 scope 后快照指针被替换: %p, want %p", got, spec)
+	}
+	g.specMu.RLock()
+	snapshots := len(g.specSnapshots)
+	g.specMu.RUnlock()
+	if snapshots != 1 {
+		t.Errorf("进程内快照数 = %d, want 1（只解析一次）", snapshots)
+	}
+	// 同一 (serverID, specHash) 再解析一次也不替换共享快照。
+	g.SetSpecSnapshot(srv.ID, openAPICatalogSpec(t))
+	if got := g.SpecSnapshot(srv.ID); got != spec {
+		t.Error("同 hash 的重复解析替换了共享快照")
+	}
+	c := g.catalogCache()
+	c.mu.Lock()
+	cached := len(c.entries)
+	c.mu.Unlock()
+	if cached != 0 {
+		t.Errorf("目录缓存写入了 %d 份按 scope 裁剪的内容, want 0（裁剪逐请求现算）", cached)
+	}
+}
+
 // TestFetchCatalogFollowsUpstreamCursor 断言上游 cursor 分页被翻完，且缓存只存完整目录。
 func TestFetchCatalogFollowsUpstreamCursor(t *testing.T) {
 	allowLoopbackUpstreams(t)

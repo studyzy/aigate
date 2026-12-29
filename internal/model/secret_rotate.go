@@ -37,8 +37,9 @@ type SecretColumnCounts struct {
 	Plaintext, CurrentKey, LegacyV1, UnknownKey int
 }
 
-// RotateSecrets 把 credentials.secrets_json、webhooks.secret 与 settings.smtp_password 中
-// 旧密钥加密的密文就地重加密为当前密钥的 v2 密文。
+// RotateSecrets 把 credentials.secrets_json、webhooks.secret、settings.smtp_password、
+// assistant_config.internal_key_enc 与 assistant_approvals.arguments_enc 中旧密钥加密的密文
+// 就地重加密为当前密钥的 v2 密文。
 //
 // 仅扫描非空值：明文与已是当前密钥的 v2 计入 Skipped（不重加密）；v1 或旧密钥 v2 经
 // crypto.Reencrypt 重加密后按「id + 原值」条件更新，条件不匹配（并发改写）计入 Skipped，
@@ -68,16 +69,28 @@ func RotateSecrets(ctx context.Context, store *Store) (RotateResult, error) {
 		&result); err != nil {
 		return result, err
 	}
+	if err := rotateSecretColumn(ctx, store, "assistant_config", "internal_key_enc",
+		func(t *AssistantConfig) uint { return t.ID },
+		func(t *AssistantConfig) string { return t.InternalKeyEnc },
+		&result); err != nil {
+		return result, err
+	}
+	if err := rotateSecretColumn(ctx, store, "assistant_approvals", "arguments_enc",
+		func(t *AssistantApproval) string { return t.ID },
+		func(t *AssistantApproval) string { return t.ArgumentsEnc },
+		&result); err != nil {
+		return result, err
+	}
 	return result, nil
 }
 
 // rotateSecretColumn 对单表单列执行密文轮换：只扫描非空行（与 ReencryptSecrets 口径一致，
 // 走 Model 查询自动过滤软删行），逐行分类累加到 result；仅扫描失败时返回 err。
-func rotateSecretColumn[T any](
+func rotateSecretColumn[T any, ID comparable](
 	ctx context.Context,
 	store *Store,
 	table, column string,
-	idOf func(t *T) uint,
+	idOf func(t *T) ID,
 	valueOf func(t *T) string,
 	result *RotateResult,
 ) error {
@@ -131,7 +144,7 @@ func updateSecretIfUnchanged(
 	ctx context.Context,
 	store *Store,
 	table, column string,
-	id uint,
+	id any,
 	oldValue, newValue string,
 ) (bool, error) {
 	res := store.db.WithContext(ctx).
@@ -139,12 +152,13 @@ func updateSecretIfUnchanged(
 		Where("id = ? AND "+column+" = ?", id, oldValue).
 		Update(column, newValue)
 	if res.Error != nil {
-		return false, fmt.Errorf("conditional update %s.%s id %d: %w", table, column, id, res.Error)
+		return false, fmt.Errorf("conditional update %s.%s id %v: %w", table, column, id, res.Error)
 	}
 	return res.RowsAffected > 0, nil
 }
 
-// CountSecretRows 按固定顺序（credentials、webhooks、settings）统计三列非空密文的分类计数。
+// CountSecretRows 按固定顺序（credentials、webhooks、settings、assistant_config、
+// assistant_approvals）统计五列非空密文的分类计数；assistant_config 为单行配置表。
 // 空值忽略；非密文计入 Plaintext；enc:v1 计入 LegacyV1；启用加密且 key-id 等于当前主密钥的
 // v2 计入 CurrentKey；其余（旧密钥 v2、未知 key-id、畸形 v2 与禁用加密时的全部 v2）计入 UnknownKey。
 func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, error) {
@@ -152,6 +166,8 @@ func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, e
 		{Table: "credentials", Column: "secrets_json"},
 		{Table: "webhooks", Column: "secret"},
 		{Table: "settings", Column: "smtp_password"},
+		{Table: "assistant_config", Column: "internal_key_enc"},
+		{Table: "assistant_approvals", Column: "arguments_enc"},
 	}
 	if err := countSecretColumn(ctx, store, "credentials", "secrets_json",
 		func(t *Credential) string { return t.SecretsJSON }, &counts[0]); err != nil {
@@ -163,6 +179,14 @@ func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, e
 	}
 	if err := countSecretColumn(ctx, store, "settings", "smtp_password",
 		func(t *Setting) string { return t.SMTPPassword }, &counts[2]); err != nil {
+		return counts, err
+	}
+	if err := countSecretColumn(ctx, store, "assistant_config", "internal_key_enc",
+		func(t *AssistantConfig) string { return t.InternalKeyEnc }, &counts[3]); err != nil {
+		return counts, err
+	}
+	if err := countSecretColumn(ctx, store, "assistant_approvals", "arguments_enc",
+		func(t *AssistantApproval) string { return t.ArgumentsEnc }, &counts[4]); err != nil {
 		return counts, err
 	}
 	return counts, nil

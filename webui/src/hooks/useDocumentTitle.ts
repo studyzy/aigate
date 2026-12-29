@@ -1,8 +1,28 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
 
 import { useI18n, translate } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
+
+let titleBadgeCount = 0;
+const titleBadgeListeners = new Set<() => void>();
+
+function subscribeTitleBadge(listener: () => void) {
+  titleBadgeListeners.add(listener);
+  return () => titleBadgeListeners.delete(listener);
+}
+
+function getTitleBadgeCount() {
+  return titleBadgeCount;
+}
+
+/** setDocumentTitleBadge 设置浏览器标题前缀的未读/待确认计数；各页面负责设置与清理。 */
+export function setDocumentTitleBadge(count: number) {
+  const next = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+  if (next === titleBadgeCount) return;
+  titleBadgeCount = next;
+  for (const listener of titleBadgeListeners) listener();
+}
 
 // 一级路径到侧栏菜单文案 key；详情页沿用所属列表页标题。
 const TITLE_KEYS: Record<string, MessageKey> = {
@@ -14,6 +34,7 @@ const TITLE_KEYS: Record<string, MessageKey> = {
   "service-models": "nav.serviceModels",
   mcp: "nav.mcp",
   agents: "nav.agents",
+  assistant: "nav.assistant",
   "agent-context": "nav.agentContext",
   memory: "nav.memory",
   keys: "nav.keys",
@@ -58,13 +79,15 @@ export function titleKeyForPath(pathname: string): MessageKey | null {
 export function useDocumentTitle() {
   const { pathname } = useLocation();
   const { lang } = useI18n();
+  const badge = useSyncExternalStore(subscribeTitleBadge, getTitleBadgeCount, getTitleBadgeCount);
 
   useEffect(() => {
     const appName = translate(lang, "app.name");
     const key = titleKeyForPath(pathname);
-    document.title = key ? `${translate(lang, key)} · ${appName}` : appName;
+    const prefix = badge > 0 ? `(${badge}) ` : "";
+    document.title = key ? `${prefix}${translate(lang, key)} · ${appName}` : appName;
     return () => {
       document.title = appName;
     };
-  }, [pathname, lang]);
+  }, [pathname, lang, badge]);
 }

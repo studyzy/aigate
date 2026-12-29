@@ -360,6 +360,20 @@ func (g *Gateway) handleCallTool(ctx context.Context, req mcp.Request) (mcp.Resu
 		audit.ErrorKind = ErrorKindForbidden
 		return nil, invalidParamsError(fmt.Sprintf("tool '%s' is not available to this key", name))
 	}
+	// transport=openapi 的组工具在调用期过滤复核之后、connectUpstream 之前分支：
+	// 本地把 operation 还原成 REST 请求，绝不连 MCP 上游。IsError / ResultBytes 与
+	// 下面 SDK 分支共用口径，由各自在得到结果后置值。
+	if srv.Transport == "openapi" {
+		res, err := g.localCall(ctx, srv, g.SpecSnapshot(srv.ID), bare, params.Arguments, grants, &audit)
+		if err != nil {
+			return nil, err
+		}
+		if res != nil {
+			audit.IsError = res.IsError
+			audit.ResultBytes = callResultBytes(res)
+		}
+		return res, nil
+	}
 	// connectUpstream 对 http 握手按 rpcTimeout 限时（SSE 握手保持无 deadline，
 	// 其 ctx 被长期监视）；单次 RPC 另有 context 超时。
 	_, session, err := connectUpstream(ctx, srv, g.store)

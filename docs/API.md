@@ -2757,7 +2757,9 @@ Requests with `request_kind` of `prewarm` / `compaction` / `memory` and `thread_
 Each call additionally carries `endpoint` (the matched data-plane endpoint, empty when unclassified
 or for internal calls) and `request_id` (the corresponding request-log row ID /
 `X-AIGate-Request-Id`, usable to locate the call in `/admin/request-logs`; empty when requestlog was
-not enabled or for legacy rows). All other call fields match the `/admin/usage/logs` row object.
+not enabled or for legacy rows). Usage rows of internal routing calls (`decision` / `llm`) point
+their `request_id` at their own internal request-log row (`/internal/routing/*`). All other call
+fields match the `/admin/usage/logs` row object.
 
 ```json
 {
@@ -3976,6 +3978,8 @@ not enforce this.
 | `kind` | string | Read-only. Always `"down"` on this resource (upstream model responses return `"up"`). |
 | `protocol_type` | string | Always the empty string for a `down` row (`protocol_type` carries the protocol value only on `up` rows). |
 | `mode` | string | Read-only model type derived from the protocol families of leaf `up` targets reachable through `ai_model_targets` (recursive `down` candidates are followed); same value domain and rules as `GET /v1/models.mode` (priority image > embedding > rerank > decisions > chat; disabled flags are **not applied as filters** — candidates are not excluded from derivation on those grounds). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
+| `protocols` | string[] | Read-only sorted, de-duplicated leaf `up` candidate protocol set (for example `["openai-completions"]`); an empty array when there are no candidates. Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
+| `reviewer_compatible` | boolean | Read-only; `true` iff `protocols` is non-empty and every entry is `openai-completions` (the assistant reviewer-model protocol whitelist). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
 | `name` | string | Public name; echoed back to clients. `name_key` is derived from it. |
 | `name_key` | string | Read-only normalised match key (`name` lower-cased, trimmed, `/` and `:` → `-`), globally unique. The data plane matches on it first, then on normalised aliases (see "Global aliases" below). |
 | `display_name` / `description` | string | Optional. |
@@ -4321,6 +4325,8 @@ rows record both `provider_model_id` (the upstream that served the request) and
 `X-AIGate-Routed-Model` response header (and `X-AIGate-Fallback-Model` when a fallback applied);
 the response body echoes the downstream `name` the client asked for. Earlier builds also
 returned a router identifier header; that header is gone, and usage has no `router_id` column.
+When request logs are enabled, each routing model call also gets its own request-log row
+(`/internal/routing/decision` for the decision model, `/internal/routing/llm` for the LLM judge).
 
 ### 3.12 Request Logs
 
@@ -4328,7 +4334,12 @@ Request logs record the client-side request/response pair for a fixed set of inf
 ingresses (POST `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`,
 `/decisions`, `/v1/systemone` and `/systemone`; `/v1/embeddings`, `/v1/images/generations`
 and `/v1/rerank` are not captured). Keyword guardrail matches in either body are replaced
-with masked fragments before storage. They are **off by default** (`-request-log=none`): the two routes below are
+with masked fragments before storage. When enabled, every internal model call made by
+auto-routing (`decision` / `llm`) and by guardrails (`decision_model` / `llm_judge`) also gets
+its own row under the synthetic paths `/internal/routing/decision`, `/internal/routing/llm`,
+`/internal/guardrail/decision` and `/internal/guardrail/llm`; see
+[docs/request-log.md](request-log.md) for field semantics, status conventions and usage linkage.
+They are **off by default** (`-request-log=none`): the two routes below are
 registered only when a plugin is enabled and return `404` otherwise. Only admins can
 read them (they hang off the existing `/admin/` auth subtree). Each captured request
 carries an `X-AIGate-Request-Id` response header equal to the log row's `id`. See
@@ -4348,7 +4359,7 @@ All 14 filter parameters are optional and may be combined; `0` / empty means "no
 | `api_key_hash` | string | Filter directly by credential sha256 hex. **After a key rotate, older rows are reachable only via this parameter**, not `api_key_id`. |
 | `model` | string | Exact match on the model name parsed from the request body. |
 | `provider_model_id` | integer | Filter by the upstream deployment row actually used or last attempted for the request (`ai_model.id`). Requests rejected before forwarding have no upstream attempt and record `0`. Unlike `model`, which matches the name parsed from the request body, this matches the concrete upstream row chosen by routing. |
-| `path` | string | Exact match on the ingress path, e.g. `/v1/messages`. |
+| `path` | string | Exact match on the ingress path or an internal model-call synthetic path, e.g. `/v1/messages`, `/internal/routing/decision`. |
 | `status_code` | integer | Exact HTTP status code match. |
 | `stream` | bool | `true` / `false` — only streaming or non-streaming rows. |
 | `min_latency_ms` / `max_latency_ms` | integer | Inclusive latency bounds (ms). `min > max` → `400 invalid latency range`. |
@@ -4462,6 +4473,7 @@ the downstream MCP plane.
 | GET | `/admin/mcp/servers` | List (includes disabled); optional `enabled=true|false`, `keyword` (case-insensitive substring of name/alias/prefix/description) |
 | POST | `/admin/mcp/servers` | Create, 201 |
 | POST | `/admin/mcp/servers/test` | Probe an unsaved form |
+| POST | `/admin/mcp/servers/import-openapi` | Sync `openapi` servers from an inline manifest (`{"sources":[...]}`); admin only, writes config audits |
 | GET | `/admin/mcp/servers/{id}` | Detail |
 | PUT | `/admin/mcp/servers/{id}` | Partial update |
 | DELETE | `/admin/mcp/servers/{id}` | Delete; also deletes the referencing key grants in one transaction |
@@ -4478,7 +4490,10 @@ Server object:
 | `alias` | string | Optional alias; when non-empty, used as the tool-name prefix. |
 | `prefix` | string | Tool-name prefix computed on write from `alias` (else `name`) and unique; not accepted as input. |
 | `description` | string | Description. |
-| `transport` | string | `http` (Streamable HTTP) or `sse`; defaults to `http`. |
+| `transport` | string | `http` (Streamable HTTP), `sse` or `openapi`; defaults to `http`. `openapi` generates grouped tools from a spec and does not connect to an MCP upstream. |
+| `spec_path` | string | Required for `openapi`: a local absolute path under `-mcp-openapi-spec-root`, or an `http(s)://` URL. Spec fetches are anonymous and SSRF-checked; credentials are injected only into calls to `base_url`. |
+| `base_url` | string | Required for `openapi`: the absolute `http(s)://` call target, without userinfo, query, fragment or `{variables}`; SSRF-checked. |
+| `source` | string | Read-only and server-assigned: `manual` (created on the admin plane) or `manifest` (manifest sync). Not accepted as input. |
 | `url` | string | Upstream MCP server URL. |
 | `auth_mode` | string | `none` (default), `credential` or `bearer`. `credential` injects each secret item's `key` as the header name; `bearer` takes the credential's first header secret value and sends `Authorization: Bearer <value>` (an existing `Bearer ` prefix is not duplicated). |
 | `credential_id` | integer | Required and `> 0` with `auth_mode=credential` or `bearer`, otherwise must be `0`. Responses return only the ID, never the credential plaintext. |
@@ -4497,12 +4512,41 @@ or `400 prefix "<name>" is a reserved route word`. A non-string `custom_headers`
 `400 custom headers must not set credential header "<key>"`. Duplicate name/prefix yields
 `409 mcp server name or prefix already exists`. An invalid path id yields
 `400 invalid mcp server id`. An invalid `transport` or `auth_mode` yields
-`400 transport must be "http" or "sse"` or `400 auth mode must be "none", "credential" or "bearer"`.
+`400 transport must be "http", "sse" or "openapi"` or `400 auth mode must be "none", "credential" or "bearer"`.
+
+`POST /admin/mcp/servers/import-openapi` is the manifest-sync entry point for `openapi` servers.
+Its body accepts only JSON `{"sources":[...]}` (1 MiB limit): a missing or `null` `sources`
+returns `400 sources is required`, an explicit `sources: []` is a deliberate "clear the manifest"
+convergence, and any `path` returns `400 manifest path is not supported; provide inline sources` —
+the admin plane never reads a manifest file from disk. `sources` is an array of manifest entries
+(`name`, `spec_path`, `base_url`, `auth_mode`, `credential_id`, `enabled`), not spec text; an
+omitted `enabled` is `false` (fail-closed). Local `spec_path` is confined to the configured spec
+root, and `http(s)` `spec_path` plus `base_url` are SSRF-checked; a failed fetch/parse of one entry
+is reported in `errors` / `skipped` and the rest continue. Rows converge by `name`: only
+`source=manifest` rows are updated or disabled (entries that disappear are set `enabled=false`,
+never deleted), `source=manual` rows are never overwritten, and no key grants are created. Success
+reloads the registry and catalog cache and writes field-level config audits (`spec_path` /
+`base_url` query strings and credentials are not written to the audit table). Startup sync via
+`-mcp-openapi-manifest` uses actor `system/startup` and deletes old key grants for manifest rows;
+administrators must re-authorize through `PUT /admin/keys/{id}` after a gateway restart.
+
+Response `200 OK` (single-entry failures never change the HTTP status):
+
+```json
+{"created": 1, "updated": 0, "disabled": 0, "skipped": 0, "errors": [],
+ "skipped_operation_summary": [{"reason": "external ref", "count": 1, "operations": ["ref_legacy"]}]}
+```
+
+`skipped_operation_summary` aggregates the parse-time skipped operations of all successfully
+parsed sources by fixed English `reason`, with `count` and the sorted operation IDs in `operations`;
+it is `[]` when nothing was skipped, and the existing count fields are unchanged.
 
 Create, partial update and "probe an unsaved form" share one input object (all fields above
-except `id` / `prefix` / `created_at` / `updated_at` are optional): creation fills omitted
+except `id` / `prefix` / `source` / `created_at` / `updated_at` are optional): creation fills omitted
 fields from column defaults, updates change only present fields, and changing `name` / `alias`
-recomputes `prefix`. Every write reloads the in-process registry and invalidates the tool
+recomputes `prefix`. **Conditionally required**: when the resulting `transport=openapi`, both
+`spec_path` and `base_url` are required (empty values return 400); all other fields remain
+optional. Every write reloads the in-process registry and invalidates the tool
 catalog cache immediately. The in-process registry also refreshes from the database every
 30 seconds; unchanged snapshots are not rebuilt, and a changed snapshot invalidates the tool
 catalog cache.
@@ -4542,6 +4586,25 @@ returns the unified `500 internal server error`:
 ```json
 {"tools": [{"name": "echo", "description": "Echo the input", "allowed": true}]}
 ```
+
+For a `transport=openapi` server the same endpoint reads the in-process spec snapshot (no network
+I/O) and returns group tools, their full operation lists and `skipped_operations`:
+
+```json
+{"tools": [{"name": "pets", "description": "Pet operations", "allowed": true,
+  "operations": [{"name": "list_pets", "allowed": true}, {"name": "create_pet", "allowed": false}]}],
+ "skipped_operations": 1,
+ "skipped_operation_summary": [{"reason": "external ref", "count": 1, "operations": ["ref_legacy"]}],
+ "derived_base_url": "https://spec.example.test/api", "example_url": "https://api.example.test/v1/pets"}
+```
+
+`allowed` marks whether the server-level allow/deny lists keep the group or operation; groups
+rejected as a whole still appear, marked `allowed: false`. `derived_base_url` is the sanitized
+`servers[0].url` (or `host` + `basePath`) from the spec, for reference only — it is never applied;
+userinfo, query and fragment are stripped. `example_url` is a ready-to-read sample URL built from
+the configured `base_url` plus the spec's first callable operation path (placeholders replaced by `example`),
+with no credentials, no query and no local spec path. `skipped_operation_summary` carries the
+operation IDs, fixed English reason and count for the `skipped_operations` number.
 
 **Probe health cache.** Only a probe of a saved server (`POST /admin/mcp/servers/{id}/test`)
 records the latest probe result (`last_probe_at` / `last_probe_ok` / `last_probe_latency_ms` /
@@ -5537,6 +5600,143 @@ or `memory binding not found` (404); a duplicate active `api_key_id` returns `40
 
 The four operations are also available through `aigatectl memory-binding list|create|update|delete`
 (see [docs/CLI.md](CLI.md)).
+### 3.21 Management assistant (admin only)
+
+The management assistant is an in-product agent driven by a chat interface at `/ui/assistant` (see [docs/WEBUI.zh-CN.md](WEBUI.zh-CN.md)). Its API has 11 endpoints under `/admin/assistant/`, all **admin-only**: a `group_admin` or `project_admin` token receives `403 insufficient role`. The routes also accept the `aigate_session` cookie (writes require `X-CSRF-Token`). Session and approval ids are opaque **strings** (not integers); another administrator probing a foreign session or approval always receives `404 assistant resource not found`, indistinguishable from a missing id.
+
+| Method | Path | Success | Purpose |
+|--------|------|---------|---------|
+| GET | `/admin/assistant/config` | 200 | Config, readiness, model validity and the internal-key summary (always 200; stable defaults when no row exists) |
+| PUT | `/admin/assistant/config` | 200 | Save the full config (`enabled`, models, threshold, timeout, explicit key takeover) |
+| GET | `/admin/assistant/sessions` | 200 | Paginated list of the caller's sessions (`page`, `page_size`) |
+| POST | `/admin/assistant/sessions` | 201 | Create a session (`title`, `mode`; empty `mode` defaults to `manual`) |
+| GET | `/admin/assistant/sessions/{id}` | 200 | Session detail: session, message projection, approvals, cards, active run |
+| PUT | `/admin/assistant/sessions/{id}` | 200 | Rename or change the approval mode (takes effect on the next run) |
+| DELETE | `/admin/assistant/sessions/{id}` | 200 | Cancel the active run and soft-delete the session (`{"ok": true}`) |
+| POST | `/admin/assistant/sessions/{id}/messages` | 202 | Submit a message and start a run: `{"run_id": "...", "mode": "..."}` |
+| GET | `/admin/assistant/sessions/{id}/stream` | 200 (SSE) | Live/replay `text/event-stream` of the active run's events |
+| POST | `/admin/assistant/sessions/{id}/cancel` | 200 | Cancel the active run (idempotent `{"ok": true}`) |
+| POST | `/admin/assistant/approvals/{id}/decision` | 200 | Approve or deny a pending tool approval (`approve`, optional `reason`, `secrets`) |
+
+#### Configuration, readiness and the internal key
+
+`GET /admin/assistant/config` returns:
+
+```json
+{
+  "enabled": true, "ready": true,
+  "service_model_id": 1, "service_model_name": "assistant-chat", "service_model_valid": true,
+  "reviewer_service_model_id": 0, "reviewer_service_model_valid": true,
+  "risk_threshold": 80, "approval_timeout_seconds": 600,
+  "internal_key": {
+    "id": 3, "name": "管理助手（自动创建）", "prefix": "sk-ag-...",
+    "owner_id": 1, "owner_username": "admin", "owner_enabled": true, "enabled": true,
+    "expires_at": "2027-01-01T00:00:00Z", "status": "ready", "ready": true, "ready_reason": "..."
+  },
+  "updated_by": 1, "updated_by_username": "admin",
+  "updated_at": "2026-12-28T12:00:00Z", "version": 1
+}
+```
+
+(`ready_reason`, `service_model_problem`, `reviewer_service_model_problem`, names and `expires_at` are omitted when empty/unset.) A missing config row returns stable defaults (`enabled=false`, `service_model_id=0`, `reviewer_service_model_id=0`, `risk_threshold=80`, `approval_timeout_seconds=600`, `version=0`) and is never a 404. `ready` is `true` only when the assistant is enabled, both selected models are valid, and the internal key exists, is enabled, unexpired, owned by an enabled user, decrypts and matches its stored token hash, and its model bindings include the assistant and reviewer models; otherwise `ready_reason` states why. The response never contains the internal key plaintext, ciphertext or hash.
+
+`PUT /admin/assistant/config` takes the complete input:
+
+```json
+{"enabled": true, "service_model_id": 1, "reviewer_service_model_id": 0,
+ "risk_threshold": 80, "approval_timeout_seconds": 600, "rebuild_internal_key": false}
+```
+
+- `service_model_id` is required and must be an enabled service model in `chat` mode; `reviewer_service_model_id` 0 means "same as the assistant model" and, when non-zero, must be an enabled `chat` service model using the `openai-completions` protocol (other protocols return 400).
+- `risk_threshold` is 0–100 and `approval_timeout_seconds` is 30–1800; malformed JSON, unknown/bad model values or out-of-range numbers return `400` with a safe validation message. A concurrent save conflict returns `409 assistant configuration was modified concurrently; reload and retry`.
+- Enabling the assistant creates or repairs the dedicated internal API key under the acting administrator inside the same transaction and syncs its bindings to both models; when the key is unusable (deleted, disabled, expired, owner disabled, decrypt/hash mismatch) or `rebuild_internal_key=true`, the key is rebuilt in place and owned by the acting administrator (old token immediately invalid). A failed save rolls the whole transaction back.
+- `enabled` defaults to `false` (the feature is off until an administrator configures a model and enables it).
+
+**Internal key.** The key is named `管理助手（自动创建）`, appears in the normal keys list, and its plaintext is stored only encrypted in `assistant_config.internal_key_enc` (never returned by the API — only its prefix/state). Model calls use this key in-process, so usage is attributed to both the key and its owner: **usage counts against the owner's quota; exhausting that quota or disabling the owner makes the assistant unavailable**. Administrators can edit/disable/rotate/delete the key through the ordinary `/admin/keys*` endpoints; rotating or disabling it makes the config `ready=false` with a reason, fixable by re-saving the config (or `rebuild_internal_key=true`). Another administrator can explicitly take ownership by saving with `rebuild_internal_key=true`.
+
+The assistant settings key panel edits key-level limits only; per-model key limits (`model_rpm_limit` / `model_tpm_limit`) live on the same key resource, are preserved when saving the key there, and remain managed through the ordinary `/admin/keys*` endpoints. Because the assistant calls its selected and reviewer models with this key, both its key-level and its matching per-model rate limits apply.
+
+#### Sessions, runs and the SSE lifecycle
+
+- `GET /admin/assistant/sessions` lists only the caller's non-deleted sessions, ordered by `updated_at DESC, id ASC`, and returns `{"sessions": [...], "total": N, "page": 1, "page_size": 50}`. `page` defaults to 1 and `page_size` to 50 (maximum 500); invalid values return 400 (`invalid page` / `invalid page_size`). Each session item includes `last_message_preview` (the most recent `user`/`assistant` message content, sanitized, whitespace collapsed and truncated to 80 runes; empty when there is none) and `pending_approval_count` (number of approvals still `pending`) so the sidebar renders previews and badges for every loaded session without extra requests.
+- `POST /admin/assistant/sessions` accepts an optional `title` (sanitized and truncated to 191 runes) and an optional `mode` (`manual`, `auto_review`, `full_auto`; empty/omitted defaults to `manual`). There is a limit of 200 non-deleted sessions per administrator (`429 assistant session limit reached`). If the title is empty, the first message derives a sanitized title of at most 40 characters.
+- `PUT /admin/assistant/sessions/{id}` accepts optional `title` and/or `mode` (pointer semantics: omitted keeps the value, explicit empty/invalid `mode` is 400). The new mode is snapshotted when the **next** run starts; a pending approval or active run keeps its original mode. `DELETE` cancels the active run and its pending approvals, then soft-deletes the session.
+- `GET /admin/assistant/sessions/{id}` returns `{"session": ..., "messages": [...], "approvals": [...], "cards": [...], "active_run": ...}`. The embedded `session` carries the same `last_message_preview`/`pending_approval_count` summary fields as list items. `messages`, `approvals` and `cards` are always arrays (never null); `active_run` is present only while a run is active. Messages project only sanitized `user`/`assistant`/`tool` history (`tool_calls[].arguments`/`result` are sanitized JSON values; `status` is `requested` or `completed`). Approval views/cards never include `arguments_enc`, `args_sha256`, `admin_user_id` or secret values. Create/update session responses include `last_message_preview: ""` and `pending_approval_count: 0` because they do not compute summaries.
+- `POST /admin/assistant/sessions/{id}/messages` takes `{"content": "..."}` (`content` required, ≤16 KiB; empty/blank/oversized is 400) and returns **202** `{"run_id": "run_...", "mode": "..."}` (only those two fields). Errors before a run exists: not owned/missing 404; assistant disabled or not ready 409 (`assistant is disabled` / `assistant is not ready`); an active run in the same session 409 (`assistant run already active`); per-administrator concurrency limit 2 or site-wide 16 429 (`assistant run limit reached`); internal/start failure 500 (`assistant run failed to start`); shutting down 503 (`assistant service is shutting down`). Cancel is idempotent (`{"ok": true}` even without an active run) and also cancels pending approvals.
+- Run lifecycle: a run candidates `running` until it ends as `completed`, `failed`, `cancelled` or `aborted`; `waiting_approval` remains `running` in the stored status. A run holds a 60s lease renewed every 15s; after a crash/restart stale runs are `aborted` and pending approvals are expired — approved-but-unexecuted approvals are aborted and **never** executed automatically. The wall-clock limit for a run is 30 minutes (`run_timeout`). On graceful shutdown in-flight runs are cancelled (`server_shutdown`).
+- Model/tools calls: each tool call goes through a restricted in-process mux exposing only the assistant tool catalog (never `/admin/assistant/*`, `/v1`, `/ui`, `/mcp`, `/a2a` or `/admin/import`); model calls still pass through the data-plane pipeline (guardrails, context policy, quota/rate limits, routing cache, usage ledger, webhook events) but **not** through the outer request-log / callback / metrics middleware.
+- **SSE stream.** `GET /admin/assistant/sessions/{id}/stream` requires an active run (`409 assistant session has no active run` when none) and an owned session (404), and allows at most 2 concurrent streams per administrator (`429 too many assistant streams` for a third). The cursor is `after` (query, `int64`) or `Last-Event-ID` (header, `int64`), with `after` taking precedence; only `seq > cursor` events are replayed, and an invalid adopted cursor returns 400 JSON **before** any SSE headers. Success sets `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-store` and `X-Accel-Buffering: no`, and writes frames `id: <seq>` (omitted for `secret_once`), `event: <type>`, `data: <AssistantEvent JSON>`, plus a `: keepalive` comment every 15 seconds. The server closes the connection after writing a `done` event. Disconnecting a client only unsubscribes; it never cancels the run. Once SSE headers are sent, errors are not rewritten as JSON; the stream ends with `error`/`done` events instead. Every persisted event has a per-run monotonically increasing `seq`; `secret_once` is delivered only to currently connected subscribers, is never persisted, does not consume a `seq`, and has no `id:` line.
+- `approval_required`/`approval_resolved` events and both approval endpoints cover the three modes: `manual` requires an administrator decision for every write/sensitive read, `auto_review` lets the reviewer model decide by risk score and threshold, `full_auto` auto-approves all writes while still recording an approval (secret-field operations and self-credential changes still require a human decision in every mode). Approved operations execute later inside the run process; the approval row records the outcome (`approved`/`denied`/`expired`/`cancelled`/`executing`/`executed`/`failed`/`aborted`). Secret values submitted in the decision's `secrets` are only validated for fields in `required_secret_fields` (derived from OpenAPI `required`); fields listed only in `secret_fields` are optional, and omitting them preserves the underlying API's existing value (for example updating a user without a new `password` does not change the password).
+
+> **Reverse-proxy note:** SSE responses disable proxy buffering via `X-Accel-Buffering: no`. For the chat UI to receive approval cards promptly, the proxy read timeout must exceed the approval timeout (`approval_timeout_seconds`, default 600s) and any run can last up to 30 minutes; raise proxy read/send timeouts and disable response buffering for `/admin/assistant/sessions/*/stream`. Heartbeats (`: keepalive`) are sent every 15 seconds to keep idle connections alive. **Live event fan-out is process-local:** a run publishes live events only to SSE subscribers connected to the same gateway replica. Persisted events are replayed from the database on reconnect (`after`/`Last-Event-ID`), but if requests for one conversation land on different replicas, live chunks and approval cards will not appear until reconnect and `secret_once` plaintext (never persisted) cannot be delivered. Configure session affinity (sticky routing) for `/admin/assistant/*` so messages, streams, decisions and cancellation for a conversation reach the replica running its run.
+
+#### SSE event types and payload fields
+
+Each `data:` line is an `AssistantEvent`:
+
+```json
+{"id": 12, "run_id": "run_...", "type": "message_delta", "payload": {"content": "..."}}
+```
+
+| `event` / `type` | `payload` fields |
+|------------------|------------------|
+| `message_delta` | `content` (sanitized incremental text) |
+| `tool_call` | `tool_call_id`, optional `tool_name`, `operation`, `arguments` (sanitized JSON value); deduplicated per `tool_call_id` |
+| `tool_result` | `tool_call_id`, optional `tool_name`, `result` (sanitized JSON value), `status` (`completed` / `error`), optional `error` (sanitized, truncated) |
+| `approval_required` | An `ApprovalCard`: `approval_id`, optional `session_id`/`run_id`/`tool_call_id`/`tool_name`, `mode`, optional `source`, `operation` (`id`, `method`, `path`, `label`), `target` (`resource_ids`, `query_target_ids`), `changes` (`field`, optional `from`/`to`/`sensitive`), optional `impact_label`, `destructive`, optional `reason`/`raw_arguments` (sanitized/masked)/`masked_field_count`, optional `secret_fields`/`required_secret_fields` (names only; `secret_fields` lists every secret field available on the card and `required_secret_fields` only the subset that must be supplied), optional `status`/`decided_by`, `risk_score`, optional `risk_level`/`risk_threshold`, optional `decided_at`/`executed_at`/`executed`/`http_status`, `expires_at`, `timeout_seconds` |
+| `approval_resolved` | `approval_id`, `status`, optional `outcome` (`approved`/`denied`/`expired`/`cancelled`/`executed`/`failed`/`aborted`), optional `decided_by`, `risk_score`, optional `risk_level`/`risk_threshold`/`reason`/`decided_at`/`executed_at`/`executed`/`http_status`, `expires_at`; `card` is included only for a `full_auto` auto-approval. Each approval emits one resolved event per database state transition |
+| `file_ready` | `operation`, `method`, `path`, optional `query`/`filename_hint` (points at an existing export endpoint; the model never reads exported content) |
+| `secret_once` | `values` (map of one-time plaintext values; online subscribers only, never persisted or added to model context; no `id:` line) |
+| `error` | `code`, `message` (sanitized, ≤512 chars). Stable codes include `rate_limited`, `quota_exceeded`, `model_auth_error`, `model_error`, `runner_error`, `run_timeout`, `lease_expired`, `server_shutdown`, `start_failed` |
+| `done` | `status` (`completed`/`failed`/`cancelled`/`aborted`); sent exactly once per run, after which SSE closes |
+
+The full JSON schemas are in `docs/openapi.yaml` (`AssistantEvent`, its payload schemas, `AssistantApprovalCard`, `AssistantConfig`, `AssistantSessionDetail`, etc.).
+
+#### Error matrix
+
+All errors use the unified `{"error":{"message","type","code"}}` body with English messages; fixed messages are used for 404/409/429/503 so wrapped internal errors are not echoed to clients (details stay in server logs). `400` keeps the service's safe validation message (never contains secret values or DB internals).
+
+| Condition | Status | `message` |
+|-----------|--------|-----------|
+| `ErrConfigInvalid` / `ErrMessageInvalid` / `ErrSessionInvalid` / `ErrApprovalSecrets` / `ErrApprovalTooLarge` / `model.IsValidationError` | 400 | safe validation message (e.g. `invalid assistant configuration: service_model_id is required`, `approve is required`, `invalid after query parameter`) |
+| `model.ErrAssistantNotFound` (missing or foreign resource) | 404 | `assistant resource not found` |
+| `model.ErrAssistantConflict` (approval not pending / expired) | 409 | `assistant state conflict` |
+| `assistant.ErrRunInProgress` (active run in same session) | 409 | `assistant run already active` |
+| `assistant.ErrServiceDisabled` | 409 | `assistant is disabled` |
+| `assistant.ErrServiceNotReady` | 409 | `assistant is not ready` |
+| `assistant.ErrNoActiveRun` (stream without active run) | 409 | `assistant session has no active run` |
+| `model.ErrAssistantConfigConflict` | 409 | `assistant configuration was modified concurrently; reload and retry` |
+| `assistant.ErrRunLimitReached` / `ErrSessionLimitReached` / `ErrTooManyStreams` | 429 | `assistant run limit reached` / `assistant session limit reached` / `too many assistant streams` |
+| `assistant.ErrShuttingDown` | 503 | `assistant service is shutting down` |
+| `assistant.ErrRunStartFailed` | 500 | `assistant run failed to start` |
+| any other internal error (including not-configured / approval service unavailable) | 500 | `internal server error` |
+| missing/invalid token, disabled user, role not `admin` | 401 / 403 | standard auth messages (`missing or invalid bearer token`, `user is disabled`, `insufficient role`) |
+
+#### Audit
+
+Every `/admin/assistant/*` route runs under the admin audit wrapper; GETs and non-2xx writes do not write rows. String resource ids are stored in `resource_name` with `resource_id = 0`.
+
+| Action | `resource_type` | `action` | `resource_name` | `changes` |
+|--------|-----------------|----------|-----------------|-----------|
+| `PUT /admin/assistant/config` | `assistant_config` | `update` | `assistant_config` | Changed fields only: `enabled`, `service_model_id`, `reviewer_service_model_id`, `risk_threshold`, `approval_timeout_seconds`, `internal_key_id`, plus non-secret key markers when applicable: `internal_key_rebuilt`, `internal_key_rebuild_requested`, `internal_key_owner_id` (before→after admin id), `internal_key_prefix_changed`, `internal_key_enabled_changed`, `internal_key_status` (before→after), `internal_key_ready` (before→after). Never key material |
+| `POST /admin/assistant/sessions` | `assistant_session` | `create` | new session id | `title`, `mode` (`before=null`) |
+| `PUT /admin/assistant/sessions/{id}` | `assistant_session` | `update` | session id | Only the `title`/`mode` fields supplied in the request |
+| `DELETE /admin/assistant/sessions/{id}` | `assistant_session` | `delete` | session id | none |
+| `POST /admin/assistant/approvals/{id}/decision` | `assistant_approval` | `update` | approval id | Always `approval_id`, `approve` (bool), `status`; `reason` and `secrets` are never recorded |
+| `POST .../messages`, `GET .../stream`, `POST .../cancel` | — | — | — | explicitly excluded from audit (`withoutAudit`) |
+
+Tool invocations are separately recorded by the executor's tool-invocation ledger with `resource_type=assistant_tool_invocation`, `action=invoke` and `resource_name` set to the operation id (actor = current administrator), not by these HTTP audit rows.
+
+#### Security notes
+
+- **Secrets.** The internal key plaintext is never returned (config exposes only prefix/state); approval `arguments_enc` is sealed at rest and cleared on terminal state; approval `secrets` values are never echoed in the decision response, events, audit rows or logs; `secret_once` plaintext is delivered only over live SSE and never persisted or injected into the model context. Session titles/reasons are sanitized and truncated.
+- **Ownership.** Sessions, approvals and SSE/detail streams are owner-scoped to the calling administrator; foreign resources are reported as 404. A stream disconnect does not cancel a run, and a pending approval cannot be bypassed by changing the session mode. Approval execution re-checks the grant at execution time; a missing secret field or an unknown operation prevents execution.
+- **Tools.** The assistant can only call operations from the generated tool catalog through a restricted in-process mux; `/admin/assistant/*`, `/v1`, `/ui`, `/mcp`, `/a2a` and `/admin/import` are absent from that mux. All outbound calls still go through SSRF and permission checks on the data plane. The assistant cannot invoke its own API to change configuration.
+- **Data exposure.** Chat content and tool results are sent to the configured assistant model upstream, and may also reach the reviewer model or any decision/judge models used by the routing pipeline; if a tokenize guardrail is enabled, content may enter tokenvault under the existing TTL policy. Model calls made by the assistant are excluded from the outer request-log/callback/metrics middleware but still counted for usage, quota and rate limits; they are attributed to the internal key and its owner's quota.
+- **Access.** All 11 routes are admin-only; no data-plane key can call them. Use TLS and the standard token/cookie protections; admin tokens and the assistant internal key are credentials, and `GET /admin/assistant/config` is the only place that exposes the internal key prefix/state.
+- **Operational.** The assistant is disabled by default (`enabled=false`). SSE needs proxy buffering disabled and generous read timeouts (see the reverse-proxy note above). Pending approvals expire after `approval_timeout_seconds`; stale runs are aborted on approval after restart rather than executed.
+
+See [docs/CLI.md](CLI.md) for `aigatectl assistant ...` commands and [docs/deploy.md](deploy.md) for migration, rotation and proxy guidance.
 
 ## 4. User plane
 
@@ -6230,16 +6430,17 @@ The metrics above apply to the built-in threshold rules only.
 | Status | Where | Meaning |
 |--------|-------|---------|
 | 200 | all planes | Success; `DELETE` returns `{"ok": true}`. |
-| 201 | admin writes (models, credentials, keys, users, groups, webhooks, MCP servers, Agents); user-plane key creation | Resource created. |
+| 201 | admin writes (models, credentials, keys, users, groups, webhooks, MCP servers, Agents, assistant sessions); user-plane key creation | Resource created. |
 | 400 | all planes | Malformed body, invalid path id, or a field/business validation failure. |
 | 401 | all planes | Credential missing, malformed, unknown, or disabled. |
 | 403 | admin / user / MCP / A2A planes | Admin: valid credential but role or department scope insufficient; user plane: `mcp_servers` / `agents` outside the user-level grant union; MCP plane: server not granted or session belongs to another key; A2A plane: Agent not granted to the key. |
 | 404 | admin / user planes | Target resource does not exist (or is not owned). |
-| 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`. |
+| 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`; management assistant state conflicts (active run, disabled/not ready, no active run, approval not pending/expired, concurrent config update) — see §3.21. |
 | 429 / 403 | data plane | Quota exceeded; the exact status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body carries `unit` (`token` / `cost`) and, for cost rules, `currency` (§3.10). |
+| 429 | admin plane | Management assistant limits: `assistant run limit reached`, `assistant session limit reached`, `too many assistant streams` (§3.21). |
 | 429 | data plane | Rate or concurrency limit exceeded (the six ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
 | 500 | all planes | Internal error. |
-| 503 | data plane / guardrail admin test | A `fail_closed` guardrail failed (`guardrail_unavailable`), or the guardrail engine is unavailable. |
+| 503 | data plane / guardrail admin test / management assistant | A `fail_closed` guardrail failed (`guardrail_unavailable`); the guardrail engine is unavailable; or the assistant service is shutting down (`assistant service is shutting down`, §3.21). |
 | 502 | data plane / admin plane | Data plane: upstream connection failure or an untranslatable upstream response. Admin plane: Agent card discovery or refresh failure. |
 
 ### Authentication failures: 401 vs 403
@@ -6325,13 +6526,13 @@ The gateway can encrypt secret columns at rest with AES-256-GCM:
 
 | Topic | Detail |
 |-------|--------|
-| Covered columns | `credentials.secrets_json`, `webhooks.secret`, `settings.smtp_password`. Model rows carry no key of their own; upstream keys live only in the credential vault. |
+| Covered columns | Five columns: `credentials.secrets_json`, `webhooks.secret`, `settings.smtp_password`, `assistant_config.internal_key_enc` (the assistant's internal API key, write-only) and `assistant_approvals.arguments_enc` (sealed approval arguments, cleared to empty on terminal state). Model rows carry no key of their own; upstream keys live only in the credential vault. |
 | Ciphertext format | `enc:v2:<key-id>:<base64(nonce ‖ ciphertext)>`, where `key-id` is the first 8 bytes of SHA-256 over the raw 32-byte key as 16 lowercase hex characters. Legacy `enc:v1:` + base64(nonce ‖ ciphertext) remains readable (no key id: tried with the current key, then the previous key). A value with neither prefix is plaintext. |
 | Master key | 64 hex characters or base64 decoding to 32 bytes (`-master-key` / `AIGATE_MASTER_KEY`). **Required unless `-dev` is set**; a missing key without `-dev` refuses startup (`master key is required unless -dev is set...`). |
 | Not configured | Only allowed with `-dev`: values are stored in plaintext and a warning is logged at startup; reads still work. |
 | Configured | New/updated values are encrypted under the current key; existing plaintext rows are left as-is until migrated. |
-| Rotation | Set `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY` (requires `-master-key`, must differ). Background rotation rewrites the three columns from `enc:v1:` / old-key `enc:v2:` to current-key `enc:v2:`, reporting `migrated` / `skipped` / `unrecoverable` / `failed` (`unrecoverable` is permanent; `failed` retries every minute). Clear old tokenvault entries (`aigate:pii:` Redis keys) before removing the previous key. |
-| Migration | `-migrate-encrypt` encrypts existing plaintext rows in place and exits, printing `migrated`/`skipped`/`failed`; it is idempotent and requires a master key. |
+| Rotation | Set `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY` (requires `-master-key`, must differ). Background rotation rewrites the five columns from `enc:v1:` / old-key `enc:v2:` to current-key `enc:v2:`, reporting `migrated` / `skipped` / `unrecoverable` / `failed` (`unrecoverable` is permanent; `failed` retries every minute). Clear old tokenvault entries (`aigate:pii:` Redis keys) before removing the previous key. |
+| Migration | `-migrate-encrypt` encrypts existing plaintext rows in all five columns in place and exits, printing `migrated`/`skipped`/`failed`; it is idempotent and requires a master key. |
 | Startup self-check | Startup logs a `security self-check` report (mode, encryption + key ids, SSRF value/source, admin bootstrap outcome, per-column `plaintext`/`current_key`/`legacy_v1`/`unknown_key` counts, `metrics_public`) ending with `security self-check complete`; plaintext rows warn but do not block startup. |
 
 See [docs/deploy.md](deploy.md) for the full runbook, including the warning to back up the master key (every encrypted value becomes unreadable if the key is lost) and the upgrade/rotation steps. Do not run 0.3.0 and 0.4.0 replicas together (0.3.0 treats `enc:v2:` as plaintext).
@@ -6340,7 +6541,7 @@ See [docs/deploy.md](deploy.md) for the full runbook, including the warning to b
 
 | Topic | Detail |
 |-------|--------|
-| Request log capture | Request-log middleware covers the fixed POST paths `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`, `/decisions`, `/v1/systemone` and `/systemone`; `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` are **not** captured in this release. |
+| Request log capture | Request-log middleware covers the fixed POST paths `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`, `/decisions`, `/v1/systemone` and `/systemone`; when enabled it also writes internal model-call rows (`/internal/routing/decision`, `/internal/routing/llm`, `/internal/guardrail/decision`, `/internal/guardrail/llm`); `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` are **not** captured in this release. |
 | Callback capture | Callback middleware captures only the three chat paths `/v1/chat/completions`, `/v1/messages` and `/v1/responses`; it does **not** capture the decisions/systemone ingresses or embeddings/images/rerank. |
 | Upstream URL joining | See "Upstream URL joining" below. Trailing slashes on `url` are trimmed. |
 | SSRF policy | Outbound requests (upstreams and webhook receivers) always run through URL, dial and redirect validation. Private/loopback targets are **blocked by default**; allow them explicitly with `-allow-private-upstreams=true` (or `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`), or run with `-dev` where the default is `true`. The permanently denied set (cloud metadata, link-local, unspecified, multicast, TEST-NET) is blocked in every configuration. |

@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **163 个端点** 变成 **163 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **175 个端点** 变成 **175 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -48,7 +48,7 @@ aigatectl [global flags] <resource> <command> [flags]
 | `--url <url>` | `AIGATE_URL` | `http://127.0.0.1:8080` | 网关根地址 |
 | `--timeout <duration>` | — | `30s` | 整请求超时（`time.Duration` 文本）；`usage export`、`provider-models connectivity` 可调大 |
 | `--data <json\|@file\|->` | — | （无） | 请求体，见 §6 |
-| `--id <positive int \| string>` | — | （无） | 路径参数，必须为正整数；字符串路径段例外：`calendar delete` 的日期、`guardrails instantiate` 的模板标识、`request-logs get` 的日志 id |
+| `--id <positive int \| string>` | — | （无） | 路径参数，必须为正整数；字符串路径段例外：`calendar delete` 的日期、`guardrails instantiate` 的模板标识、`request-logs get` 的日志 id、`assistant sessions *` / `assistant approvals decision` 的会话/审批 id |
 | `--sub-id <positive int>` | — | （无） | 第二段整数路径参数（如 `target_id`、`price_id`），仅声明了它的命令接受 |
 
 **凭据只从环境变量读取**：CLI 不提供 `--token` 之类的 flag，token 绝不进入 argv、
@@ -77,13 +77,16 @@ aigatectl self keys --help             # 子组：list/get/create/update/delete/
 aigatectl self token --help            # 子组：get/rotate
 aigatectl self quota-requests --help   # 子组：list/create/withdraw
 aigatectl self notifications --help    # 子组：list/read/read-all
+aigatectl assistant --help              # assistant 下的命令（子组 config / sessions / approvals）
+aigatectl assistant sessions --help     # 子组：list/create/get/update/delete/messages/stream/cancel
 ```
 
 `--help` 可写为 `-h`。`self` 的五个子组 `usage`、`keys`、`token`、`quota-requests`、`notifications`
-需要再取一级动作，因此命令名是三个 token（如 `self usage summary`、`self keys list`、`self token get`、
-`self quota-requests list`、`self notifications list`）。
+与 `assistant` 的三个子组 `config`、`sessions`、`approvals` 需要再取一级动作，因此命令名是三个
+token（如 `self usage summary`、`self keys list`、`self token get`、`assistant config get`、
+`assistant sessions list`、`assistant approvals decision`）。
 
-## 3. 命令总表（163 条）
+## 3. 命令总表（175 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -254,20 +257,33 @@ aigatectl self notifications --help    # 子组：list/read/read-all
 | 161 | `memory-binding create` | `POST /admin/memory/bindings` → POST `/admin/memory/bindings` | `aigatectl memory-binding create --data @payload.json` |
 | 162 | `memory-binding update` | `PUT /admin/memory/bindings/{id}` → PUT `/admin/memory/bindings/{id}` | `aigatectl memory-binding update --id 1 --data @payload.json` |
 | 163 | `memory-binding delete` | `DELETE /admin/memory/bindings/{id}` → DELETE `/admin/memory/bindings/{id}` | `aigatectl memory-binding delete --id 1` |
+| 164 | `mcp import-openapi` | `POST /admin/mcp/servers/import-openapi` → POST `/admin/mcp/servers/import-openapi` | `aigatectl mcp import-openapi --data @manifest.json` |
+| 165 | `assistant config get` | `GET /admin/assistant/config` → GET `/admin/assistant/config` | `aigatectl assistant config get` |
+| 166 | `assistant config set` | `PUT /admin/assistant/config` → PUT `/admin/assistant/config` | `aigatectl assistant config set --data @assistant-config.json` |
+| 167 | `assistant sessions list` | `GET /admin/assistant/sessions` → GET `/admin/assistant/sessions` | `aigatectl assistant sessions list --page 1 --page-size 20` |
+| 168 | `assistant sessions create` | `POST /admin/assistant/sessions` → POST `/admin/assistant/sessions` | `aigatectl assistant sessions create --data '{"title":"ops","mode":"manual"}'` |
+| 169 | `assistant sessions get` | `GET /admin/assistant/sessions/{id}` → GET `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions get --id sess-9f2a` |
+| 170 | `assistant sessions update` | `PUT /admin/assistant/sessions/{id}` → PUT `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions update --id sess-9f2a --data '{"mode":"auto_review"}'` |
+| 171 | `assistant sessions delete` | `DELETE /admin/assistant/sessions/{id}` → DELETE `/admin/assistant/sessions/{id}` | `aigatectl assistant sessions delete --id sess-9f2a` |
+| 172 | `assistant sessions messages` | `POST /admin/assistant/sessions/{id}/messages` → POST `/admin/assistant/sessions/{id}/messages` | `aigatectl assistant sessions messages --id sess-9f2a --data '{"content":"list blocked users"}'` |
+| 173 | `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` → GET `/admin/assistant/sessions/{id}/stream` | `aigatectl assistant sessions stream --id sess-9f2a --after 0` |
+| 174 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
+| 175 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
 
 `health`、`build-info` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl build-info`、
 `aigatectl metrics`）：`health` 与 `build-info` 不需要任何凭据，`metrics` 使用 admin token；
-其余命令为 `<resource> <command>` 两级（`self` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 163 条 HTTP 命令。
+其余命令为 `<resource> <command>` 两级（`self` 与 `assistant` 子组为三级）。本地命令 `version` 与 `--help`
+不计入这 175 条 HTTP 命令。
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
-instantiate --id <template>` 与 `request-logs get --id <id>` 是字符串路径段，`calendar
-delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `targets-update` 的
+instantiate --id <template>`、`request-logs get --id <id>`、`assistant sessions *` /
+`assistant approvals decision` 的会话/审批 id 是字符串路径段，`calendar delete --id` 是日期），
+`--sub-id` 是末段整数路径参数（如 `targets-update` 的
 `--sub-id` 为 `target_id`、`prices-delete`/`prices-correct` 的 `--sub-id` 为
 `price_id`、`group-members remove` 的 `--sub-id` 为 `user_id`）。
 
 ## 4. 查询参数（query flag）
 
-只有下列 38 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
+只有下列 40 条命令接受查询 flag；契约未声明的参数一律不暴露。flag 名用连字符，
 发送时转换为下划线形式（如 `--group-by` → `group_by`）；值不做业务校验，交给服务端。
 
 | CLI 命令 | 方法 · 路径 | 允许的 query flag |
@@ -310,6 +326,8 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 | `guardrails templates` | `GET /admin/guardrails/templates` | `--lang` |
 | `users list` | `GET /admin/users` | `--q`, `--unassigned` |
 | `quota-requests list` | `GET /admin/quota-requests` | `--status` |
+| `assistant sessions list` | `GET /admin/assistant/sessions` | `--page`, `--page-size` |
+| `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` | `--after` |
 
 要点：
 
@@ -357,7 +375,7 @@ delete --id` 是日期），`--sub-id` 是末段整数路径参数（如 `target
 
 | 码 | 含义 | 触发 |
 |---|---|---|
-| `0` | 成功 | HTTP 2xx（含 `provider-models connectivity` 的 `ok:false` 与 `import run` 的部分失败）；`--help`、`version` 也为 0 |
+| `0` | 成功 | HTTP 2xx（含 `provider-models connectivity` 的 `ok:false` 与 `import run` 的部分失败）；`assistant sessions stream` 收到 `done` 后 EOF 或 SIGINT/SIGTERM 取消；`--help`、`version` 也为 0 |
 | `2` | 用法/本地错误 | flag 解析失败、未知命令、非法 `--id` / `--url`、缺少 token、`--data` 读文件/JSON 解析失败；`calendar delete` 额外拒绝空 `--id`、含 `/`、`?`、`#` 的值，以及 `.` / `..` 路径段 |
 | `3` | 鉴权/授权失败 | 远端 401 / 403 |
 | `4` | 远端业务错误 | 其它非 2xx（400/404/409/413/429/5xx 等） |
@@ -375,11 +393,12 @@ stdout 只承载远端响应体；非 2xx 时把错误体的 `message`（或原�
 aigatectl groups create --data '{"name":"demo"}'              # 不含敏感字段时可用字面量
 aigatectl credentials create --data @credential.json           # 推荐：从文件读取
 cat credential.json | aigatectl credentials create --data -     # 或从 stdin 读取
+aigatectl mcp import-openapi --data @manifest.json             # 清单文件的内容是等价 JSON 请求体
 ```
 
 > **安全警告**：`--data` 的 JSON 字面量会出现在 argv 中，可能被 `ps`、shell 历史或
 > 进程列表看到。**含敏感字段的请求体——`provider-models discover` / `probe-protocols` 的一次性 `api_key`、
-> 凭据 `secrets[].value`、密码（`password`、`current_password`、`new_password`、`smtp_password`）、
+> 凭据 `secrets[].value`、密码（`password`、`current_password`、`new_password`、`smtp_password`）、管理助手审批 `secrets`、
 > 自定义请求头映射（`custom_headers`、`custom_http_headers`、`upstream_headers`）、导入数据里的明文
 > `token`、webhook `secret`——必须用 `--data @file` 或 `--data -`，绝不能放 argv。** 上游模型已不再保存 `api_key`，
 > 只通过 `credential_id` 引用凭据；仅 `discover` 与 `probe-protocols` 接收一次性明文且不落库。
@@ -414,6 +433,19 @@ cat credential.json | aigatectl credentials create --data -     # 或从 stdin �
 - `create` / `rotate` 类命令响应里的 `token`（含 `self token rotate`）是一次性明文，只经 stdout 出现一次，
   不写日志、不缓存、不落盘；之后任何列表/详情接口都不再回显。
 - 管理面没有 `GET /admin/users/{id}`，故不提供 `users get`；也没有 `GET /admin/projects/{id}`，故不提供 `projects get`。
+- 11 条 `assistant` 命令封装仅管理员的「管理助手」API（`/admin/assistant/*`）：
+  `assistant config get|set`、`assistant sessions list|create|get|update|delete|messages|stream|cancel`
+  与 `assistant approvals decision`。请求体沿用 `--data` JSON 形式（`AssistantConfigInput`、会话创建/更新、
+  `{"content": ...}`、`{"approve": ..., "reason": ..., "secrets": {...}}`）；`sessions list` 接受
+  `--page` / `--page-size`；`messages` 原样打印 202 的 `{"run_id": ..., "mode": ...}` JSON。
+  `assistant sessions get/update/delete/messages/stream/cancel` 与 `assistant approvals decision` 的
+  `--id` 是任意**字符串**会话/审批 id（单个路径段，不做整数解析）；其余命令仍拒绝非整数 `--id`。
+- `assistant sessions stream --id <会话> [--after <n>]` 访问
+  `GET /admin/assistant/sessions/{id}/stream` SSE 端点，使用独立流式客户端：不设总超时（全局
+  `--timeout` 不生效），`--after` 原样透传为 `after` 查询参数，原始 SSE 帧（`id`/`event`/`data`
+  与 `: keepalive` 注释）逐块写 stdout，不缓冲、不做 JSON 解码。服务端在 `done` 后关闭流（EOF）
+  或收到 SIGINT/SIGTERM 取消时退出 0；SSE 头返回前的非 2xx 响应按 3/4 退出并把错误 `message`
+  写 stderr；流读写失败按退出码 5 报告。
 - `project-admins get` / `project-admins set` 对应 `/admin/projects/{id}/admins`（仅
   `admin`；`--id` 为项目 id，`set` 以 `--data` 全量替换 `user_ids`）；`self projects` 对应
   `GET /api/user/projects`。

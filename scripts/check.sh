@@ -9,6 +9,15 @@ export PLAYWRIGHT_BROWSERS_PATH="${HOME}/.cache/ms-playwright"
 
 # go job
 test -z "$(gofmt -l cmd internal test)"
+# 依赖与构建门槛：禁止第三方 cgo 依赖，并校验 CGO_ENABLED=0 下全量可构建。
+# 检测 cgo 时显式启用 CGO_ENABLED=1（否则 go list 看不到 CgoFiles），并排除标准库自带的 cgo 文件。
+cgo_deps=$(CGO_ENABLED=1 go list -deps -f '{{if and .CgoFiles (not .Standard)}}{{.ImportPath}}{{end}}' ./... | sed '/^$/d' | sort -u)
+if [ -n "$cgo_deps" ]; then
+  echo "检测到依赖 cgo 的第三方包：" >&2
+  echo "$cgo_deps" >&2
+  exit 1
+fi
+CGO_ENABLED=0 go build ./...
 go build ./...
 go vet ./...
 go test -race ./... -count=1

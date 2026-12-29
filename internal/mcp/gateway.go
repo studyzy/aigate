@@ -56,6 +56,16 @@ type Gateway struct {
 	writer   *CallWriter      // 非阻塞工具调用审计
 	sessions *sessionBindings // sessionID -> sessionBinding；建连时绑定，逐请求复核身份
 
+	// specSnapshots 按 serverID 存放解析后的不可变快照；仅整体替换，不原地修改。
+	specMu        sync.RWMutex
+	specSnapshots map[uint]*OpenAPISpec
+	// specSource 是注入的统一来源校验器（spec root 与 SSRF 策略），装配点与同步共享。
+	specSourceMu sync.RWMutex
+	specSource   *SpecSource
+	// startupSyncDone 标记进程内是否已做过启动同步；启动首次同步一律重新绑定授权。
+	startupSyncMu   sync.Mutex
+	startupSyncDone bool
+
 	// 周期注册表重载的装配状态：Start 启动，Close 取消并等待退出。
 	refreshInterval time.Duration
 	refreshStart    sync.Once
@@ -67,13 +77,40 @@ type Gateway struct {
 // NewGateway 创建网关骨架；注册表为空，需显式调用 ReloadRegistry 加载。
 func NewGateway(store *model.Store) *Gateway {
 	g := &Gateway{
-		store:    store,
-		registry: NewRegistry(),
-		sessions: newSessionBindings(),
-		writer:   NewCallWriter(store, defaultCallBuffer),
+		store:         store,
+		registry:      NewRegistry(),
+		sessions:      newSessionBindings(),
+		writer:        NewCallWriter(store, defaultCallBuffer),
+		specSnapshots: make(map[uint]*OpenAPISpec),
 	}
 	g.server = g.newMCPServer()
 	return g
+}
+
+// SetSpecSnapshot 整体替换一台服务器的 spec 快照；传 nil 表示清除。
+// 同一 (serverID, specHash) 的解析结果应共享同一份指针，不按 scope 重复解析。
+func (g *Gateway) SetSpecSnapshot(serverID uint, spec *OpenAPISpec) {
+	g.specMu.Lock()
+	defer g.specMu.Unlock()
+	if g.specSnapshots == nil {
+		g.specSnapshots = make(map[uint]*OpenAPISpec)
+	}
+	if spec == nil {
+		delete(g.specSnapshots, serverID)
+		return
+	}
+	// 同一 (serverID, specHash) 已存在时保留原快照，避免按 scope 重复解析或替换指针。
+	if current := g.specSnapshots[serverID]; current != nil && current.Hash == spec.Hash {
+		return
+	}
+	g.specSnapshots[serverID] = spec
+}
+
+// SpecSnapshot 返回一台服务器的只读快照；不存在时返回 nil。
+func (g *Gateway) SpecSnapshot(serverID uint) *OpenAPISpec {
+	g.specMu.RLock()
+	defer g.specMu.RUnlock()
+	return g.specSnapshots[serverID]
 }
 
 // Start 启动审计写入器、保留期清理循环与注册表周期重载（retentionDays <= 0 表示永久保留）。

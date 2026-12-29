@@ -31,6 +31,9 @@ type MCPServerResponse struct {
 	Prefix         string            `json:"prefix"`
 	Description    string            `json:"description"`
 	Transport      string            `json:"transport"`
+	SpecPath       string            `json:"spec_path"`
+	BaseURL        string            `json:"base_url"`
+	Source         string            `json:"source"`
 	URL            string            `json:"url"`
 	AuthMode       string            `json:"auth_mode"`
 	CredentialID   uint              `json:"credential_id"`
@@ -45,11 +48,14 @@ type MCPServerResponse struct {
 
 // MCPServerInput 是创建、局部更新与「未保存表单探测」共用的入参。
 // 指针字段用于区分「未传」与「零值」；缺省值由 handler 按列默认值补齐。
+// source 由服务端赋值、只读，因此不出现在这里。
 type MCPServerInput struct {
 	Name           *string            `json:"name"`
 	Alias          *string            `json:"alias"`
 	Description    *string            `json:"description"`
 	Transport      *string            `json:"transport"`
+	SpecPath       *string            `json:"spec_path"`
+	BaseURL        *string            `json:"base_url"`
 	URL            *string            `json:"url"`
 	AuthMode       *string            `json:"auth_mode"`
 	CredentialID   *uint              `json:"credential_id"`
@@ -173,6 +179,9 @@ func NewMCPServerResponse(row *model.MCPServer) (MCPServerResponse, error) {
 		Prefix:         row.Prefix,
 		Description:    row.Description,
 		Transport:      row.Transport,
+		SpecPath:       row.SpecPath,
+		BaseURL:        row.BaseURL,
+		Source:         row.Source,
 		URL:            row.URL,
 		AuthMode:       row.AuthMode,
 		CredentialID:   row.CredentialID,

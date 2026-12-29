@@ -1,0 +1,32 @@
+openapi: 3.0.3
+info:
+  title: 外部引用与不支持请求体（最小夹具）
+  version: "1.0"
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      summary: 服务存活
+  /external/pets:
+    $ref: './common.yaml#/paths/~1pets'
+  /pets/{id}:
+    get:
+      tags: [pets]
+      parameters:
+        - $ref: 'common.yaml#/parameters/PetID'
+  /uploads:
+    post:
+      tags: [files]
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+  /echo:
+    post:
+      tags: [files]
+      requestBody:
+        content:
+          text/plain:
+            schema:
+              type: string

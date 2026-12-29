@@ -22,11 +22,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"aigate/internal/mcp"
 )
 
 // maxRetentionDays 是「按天计的保留期」配置项的统一上界（100 年）：
@@ -100,6 +103,8 @@ type Config struct {
 	MetricsPublic                bool          // /metrics 是否免鉴权（-metrics-public / AIGATE_METRICS_PUBLIC，默认 false）
 	AlertConfig                  string        // 告警规则内联配置（-alert-config / AIGATE_ALERT_CONFIG，JSON 对象）
 	AlertConfigFile              string        // 告警规则配置文件路径（-alert-config-file / AIGATE_ALERT_CONFIG_FILE）
+	MCPOpenAPIManifest           string        // 启动期 OpenAPI 清单文件路径（-mcp-openapi-manifest / AIGATE_MCP_OPENAPI_MANIFEST）；空 = 不做启动同步
+	MCPOpenAPISpecRoot           string        // 受信本地规格根目录（-mcp-openapi-spec-root / AIGATE_MCP_OPENAPI_SPEC_ROOT）；空 = 仅接受 URL spec_path
 }
 
 // Load 解析配置。args 为命令行参数（不含程序名）。
@@ -324,6 +329,8 @@ func Load(args []string) (*Config, error) {
 	fs.BoolVar(&cfg.MetricsPublic, "metrics-public", metricsPublicDefault, "expose /metrics without admin authentication (default false)")
 	fs.StringVar(&cfg.AlertConfig, "alert-config", envOr("AIGATE_ALERT_CONFIG", ""), "inline alert rules config (JSON object)")
 	fs.StringVar(&cfg.AlertConfigFile, "alert-config-file", envOr("AIGATE_ALERT_CONFIG_FILE", ""), "path to alert rules config file (JSON object)")
+	fs.StringVar(&cfg.MCPOpenAPIManifest, "mcp-openapi-manifest", envOr("AIGATE_MCP_OPENAPI_MANIFEST", ""), "path to the startup OpenAPI manifest file (empty = no startup sync)")
+	fs.StringVar(&cfg.MCPOpenAPISpecRoot, "mcp-openapi-spec-root", envOr("AIGATE_MCP_OPENAPI_SPEC_ROOT", ""), "trusted absolute root for local OpenAPI specs (empty = URL-only)")
 	if err := fs.Parse(args); err != nil {
 		// -h/--help：把用法与 flag 列表打印到 stdout，交给调用方以成功退出。
 		if errors.Is(err, flag.ErrHelp) {
@@ -480,6 +487,21 @@ func (c *Config) validate() error {
 	}
 	if c.AlertConfigFile != "" && strings.TrimSpace(c.AlertConfigFile) == "" {
 		return fmt.Errorf("alert-config-file must be a non-empty path")
+	}
+	// 启动期清单与 spec root：空白清单路径按同口径拒绝；root 复用统一来源校验器，
+	// 相对路径、根分区、符号链接、world-writable、属主不符一律拒绝启动，空 root 是合法的 URL-only 模式。
+	if c.MCPOpenAPIManifest != "" {
+		if strings.TrimSpace(c.MCPOpenAPIManifest) == "" {
+			return fmt.Errorf("mcp-openapi-manifest must be a non-empty path")
+		}
+		// 磁盘清单与 spec root 同属受信配置，只允许绝对路径；权限/属主/符号链接
+		// 由启动装配点经统一来源校验器 ReadManifest 复核。
+		if !filepath.IsAbs(c.MCPOpenAPIManifest) {
+			return fmt.Errorf("mcp-openapi-manifest must be an absolute path")
+		}
+	}
+	if err := (&mcp.SpecSource{SpecRoot: c.MCPOpenAPISpecRoot}).ValidateRoot(); err != nil {
+		return fmt.Errorf("mcp-openapi-spec-root is invalid: %w", err)
 	}
 	// Redis 连接串仅在非空时校验；空串表示进程内限流，无需 Redis。
 	if c.RedisURL != "" {

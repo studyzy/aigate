@@ -130,6 +130,29 @@ describe("AuditLogsPage", () => {
     expect(within(table).getByText("#5")).toBeTruthy();
   });
 
+  it("labels and filters management-assistant audit resources and actions", async () => {
+    apiState.logs = [
+      auditRow({
+        action: "invoke",
+        resource_type: "assistant_tool_invocation",
+        resource_id: 0,
+        resource_name: "post_users",
+      }),
+    ];
+    renderPage();
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("Invoke")).toBeTruthy();
+    expect(within(table).getByText("Assistant tool invocation")).toBeTruthy();
+
+    const actionSelect = screen.getByLabelText("Action") as HTMLSelectElement;
+    expect(within(actionSelect).getByRole("option", { name: "Invoke" })).toBeTruthy();
+    const resourceSelect = screen.getByLabelText("Resource type") as HTMLSelectElement;
+    expect(within(resourceSelect).getByRole("option", { name: "Assistant tool invocation" })).toBeTruthy();
+    expect(within(resourceSelect).getByRole("option", { name: "Assistant configuration" })).toBeTruthy();
+    expect(within(resourceSelect).getByRole("option", { name: "Assistant conversation" })).toBeTruthy();
+    expect(within(resourceSelect).getByRole("option", { name: "Assistant approval" })).toBeTruthy();
+  });
+
   it("writes a changed action filter into the URL and resets the page to 1", async () => {
     renderPage(["/audit-logs?page=3"]);
     await waitFor(() => expect(listCalls().length).toBeGreaterThan(0));

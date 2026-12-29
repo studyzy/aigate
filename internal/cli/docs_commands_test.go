@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,9 @@ type docsCommandRow struct {
 
 // docsCommandRowRe 抽取表格前两列：`| 12 | `keys list` | `GET /admin/keys` → ...`。
 var docsCommandRowRe = regexp.MustCompile("^\\| *\\d+ *\\| *`([^`]+)` *\\| *`([A-Z]+) ([^`]+)`")
+
+// docsCommandNumberRe 抽取命令表首列的行号。
+var docsCommandNumberRe = regexp.MustCompile("^\\| *(\\d+) *\\|")
 
 // parseDocsCommands 读取 docs/CLI.md 的命令总表，返回每一行的命令与端点。
 // 只解析 §3「命令总表」，因此按「| # | 命令 | 方法 · 路径 |」行首数字定位即可；
@@ -86,8 +90,8 @@ func TestCLIPathsMatchDocs(t *testing.T) {
 	rows := parseDocsCommands(t)
 
 	// 总数与 docs/openapi.yaml 的控制面操作数一致（TestOpenAPICoverage 逐条断言覆盖）。
-	if len(rows) != 163 {
-		t.Fatalf("docs/CLI.md 命令总表 = %d 条, 期望 163", len(rows))
+	if len(rows) != 175 {
+		t.Fatalf("docs/CLI.md 命令总表 = %d 条, 期望 175", len(rows))
 	}
 
 	// 资源 → 文档声明的命令集合；同时拒绝退役命令名。
@@ -178,7 +182,7 @@ func expandDocPath(path string) string {
 }
 
 // TestCLIDocsDeclareFullCoverage 钉住文档的「命令与 openapi 控制面操作 1:1」口径：
-// 两份 CLI 文档都必须声称 163 条命令，不再出现旧的「端点未暴露 / 故意不在表内」
+// 两份 CLI 文档都必须声称 175 条命令，不再出现旧的「端点未暴露 / 故意不在表内」
 // 之类的排除说明，也不得保留退役路径/命令。
 func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 	for _, path := range []string{"../../docs/CLI.md", "../../docs/CLI.zh-CN.md"} {
@@ -195,8 +199,8 @@ func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 				t.Errorf("%s 仍含旧的排除说明 %q", path, banned)
 			}
 		}
-		if !strings.Contains(doc, "163") {
-			t.Errorf("%s 缺少 163 条命令计数", path)
+		if !strings.Contains(doc, "175") {
+			t.Errorf("%s 缺少 175 条命令计数", path)
 		}
 		for _, cmd := range []string{
 			"agent list", "agent create", "agent discover", "agent get",
@@ -222,6 +226,11 @@ func TestCLIDocsDeclareFullCoverage(t *testing.T) {
 			"self quota-requests list", "self quota-requests create", "self quota-requests withdraw",
 			"audit-logs export",
 			"finops showback",
+			"assistant config get", "assistant config set",
+			"assistant sessions list", "assistant sessions create", "assistant sessions get",
+			"assistant sessions update", "assistant sessions delete", "assistant sessions messages",
+			"assistant sessions stream", "assistant sessions cancel",
+			"assistant approvals decision",
 		} {
 			if !strings.Contains(doc, "`"+cmd+"`") {
 				t.Errorf("%s 缺少命令 %q", path, cmd)
@@ -274,6 +283,59 @@ func TestAllResourcesHaveHelp(t *testing.T) {
 	for _, r := range names {
 		if got := helpResourceCommands(t, r); len(got) == 0 {
 			t.Errorf("资源 %s 的 --help 没有列出任何命令", r)
+		}
+	}
+}
+
+// TestCLICommandTablesAreContiguous 断言两份 CLI 文档的命令总表都是连续的 GFM 表格：
+// 1–175 行之间不得出现空行或普通段落（否则渲染会断表），最后一行之后必须有空行再跟正文。
+func TestCLICommandTablesAreContiguous(t *testing.T) {
+	for _, name := range []string{"docs/CLI.md", "docs/CLI.zh-CN.md"} {
+		data, err := os.ReadFile("../../" + name)
+		if err != nil {
+			t.Fatalf("读 %s 失败: %v", name, err)
+		}
+		lines := strings.Split(string(data), "\n")
+		first, last := -1, -1
+		var numbers []int
+		for i, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if !docsCommandRowRe.MatchString(trimmed) {
+				continue
+			}
+			if first < 0 {
+				first = i
+			}
+			if last >= 0 && i != last+1 {
+				t.Errorf("%s 命令表在第 %d 行后断开：下一行是第 %d 行（表格中间出现非表格行）", name, last+1, i+1)
+			}
+			last = i
+			m := docsCommandNumberRe.FindStringSubmatch(trimmed)
+			if m == nil {
+				t.Errorf("%s 第 %d 行缺少命令表序号", name, i+1)
+				continue
+			}
+			n, convErr := strconv.Atoi(m[1])
+			if convErr != nil {
+				t.Errorf("%s 第 %d 行序号 %q 不是整数", name, i+1, m[1])
+				continue
+			}
+			numbers = append(numbers, n)
+		}
+		if first < 0 {
+			t.Fatalf("%s 未找到命令表", name)
+		}
+		if len(numbers) != 175 {
+			t.Errorf("%s 命令表行数 = %d，期望 175", name, len(numbers))
+		}
+		for i, n := range numbers {
+			if n != i+1 {
+				t.Errorf("%s 命令表第 %d 行序号 = %d，期望 %d", name, i+1, n, i+1)
+				break
+			}
+		}
+		if last+1 >= len(lines) || strings.TrimSpace(lines[last+1]) != "" {
+			t.Errorf("%s 命令表最后一行（第 %d 行）之后缺少空行", name, last+1)
 		}
 	}
 }

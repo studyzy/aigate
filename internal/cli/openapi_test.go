@@ -199,6 +199,46 @@ func TestOpenAPICoverage(t *testing.T) {
 	}
 }
 
+// TestOpenAPIImportOpenAPICoverage 钉住新增导入端点的契约计数链：
+// openapi.yaml 的 2 空格 path 块 + 4 空格 post 必须被解析出一条操作，
+// 命令总表必须有同方法同路径且命令为 `mcp import-openapi` 的一行，
+// info.version 仍等于 version.Version（本次不递增版本号）。
+func TestOpenAPIImportOpenAPICoverage(t *testing.T) {
+	const path = "/admin/mcp/servers/import-openapi"
+	found := false
+	for _, op := range parseOpenAPIConsoleOps(t) {
+		if op.method == http.MethodPost && op.path == path {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("docs/openapi.yaml 缺少 %s %s 操作", http.MethodPost, path)
+	}
+	rows := 0
+	for _, row := range parseDocsCommands(t) {
+		if row.method != http.MethodPost || row.path != path {
+			continue
+		}
+		rows++
+		if row.command != "mcp import-openapi" {
+			t.Errorf("导入端点的文档命令 = %q, 期望 %q", row.command, "mcp import-openapi")
+		}
+		if got := len(strings.Fields(row.command)); got < 1 || got > 3 {
+			t.Errorf("文档命令 %q 的 token 数 = %d, 期望 1..3", row.command, got)
+		}
+	}
+	if rows != 1 {
+		t.Errorf("命令总表中导入端点的行数 = %d, 期望 1", rows)
+	}
+	data, err := os.ReadFile("../../docs/openapi.yaml")
+	if err != nil {
+		t.Fatalf("读 docs/openapi.yaml 失败: %v", err)
+	}
+	if !strings.Contains(string(data), "\n  version: "+version.Version+"\n") {
+		t.Errorf("docs/openapi.yaml 的 info.version 未与 version.Version=%q 同步", version.Version)
+	}
+}
+
 // TestOpenAPIImageContract 是生图契约的轻量断言：`/v1/images/generations` 的
 // 数据面 path 块存在、每一处协议枚举都含全部 9 种协议（含 `openai-images`）、
 // `/v1/models` 的 `mode` 枚举含 `image`，且 `info.version` 与网关版本号一致。

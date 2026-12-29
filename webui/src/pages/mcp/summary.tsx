@@ -11,6 +11,7 @@ import type {
   MCPServer,
   MCPServerSummary,
   MCPTool,
+  MCPToolCatalog,
   MCPToolCallStat,
 } from "@/api/types";
 import type { MessageKey } from "@/i18n/en";
@@ -164,7 +165,7 @@ export function MCPSummaryPage(): JSX.Element {
   // 工具目录独立加载/报错/重试，与摘要和详情并行。
   const toolsQuery = useQuery({
     queryKey: ["mcp-tools", id],
-    queryFn: () => api<{ tools: MCPTool[] }>(basePath + "/tools"),
+    queryFn: () => api<MCPToolCatalog>(basePath + "/tools"),
     staleTime: TOOL_CATALOG_STALE_MS,
     retry: false,
     enabled: id !== null,
@@ -349,6 +350,8 @@ export function MCPSummaryPage(): JSX.Element {
   ];
 
   const tools = toolsQuery.data?.tools ?? [];
+  const skippedOperations = toolsQuery.data?.skipped_operations ?? 0;
+  const isOpenAPI = server.transport === "openapi";
   const allowedToolCount = tools.filter((tool) => tool.allowed).length;
   const toolCatalogColumns: Column<MCPTool>[] = [
     {
@@ -371,6 +374,24 @@ export function MCPSummaryPage(): JSX.Element {
           <Badge>{t("mcp.summary.toolBlocked")}</Badge>
         ),
     },
+    // 只有 openapi 型有按组 operation 清单；普通 MCP 工具目录不显示这一列。
+    ...(isOpenAPI
+      ? [
+          {
+            key: "operations",
+            header: t("mcp.groupOperations"),
+            render: (row: MCPTool) => (
+              <span className="flex flex-wrap gap-1">
+                {(row.operations ?? []).map((op) => (
+                  <Badge key={op.name} tone={op.allowed ? "green" : undefined}>
+                    {op.name}
+                  </Badge>
+                ))}
+              </span>
+            ),
+          } as Column<MCPTool>,
+        ]
+      : []),
   ];
 
   return (
@@ -398,6 +419,13 @@ export function MCPSummaryPage(): JSX.Element {
           <InfoItem label={t("mcp.url")}>
             <span className="break-all font-mono text-xs">{server.url || "—"}</span>
           </InfoItem>
+          <InfoItem label={t("mcp.specPath")}>
+            <span className="break-all font-mono text-xs">{server.spec_path || "—"}</span>
+          </InfoItem>
+          <InfoItem label={t("mcp.baseUrl")}>
+            <span className="break-all font-mono text-xs">{server.base_url || "—"}</span>
+          </InfoItem>
+          <InfoItem label={t("mcp.source")}>{server.source || "—"}</InfoItem>
           <InfoItem label={t("mcp.description")}>{server.description || "—"}</InfoItem>
           <InfoItem label={t("mcp.authMode")}>{authModeLabel}</InfoItem>
           <InfoItem label={t("mcp.credential")}>{credentialLabel}</InfoItem>
@@ -572,7 +600,7 @@ export function MCPSummaryPage(): JSX.Element {
       )}
 
       <div data-testid="mcp-tools-section" className="rounded-2xl border border-line bg-surface p-5 shadow-card">
-        <h2 className="text-sm font-medium text-slate-700">{t("mcp.summary.toolsTitle")}</h2>
+        <h2 className="text-sm font-medium text-slate-700">{t(isOpenAPI ? "mcp.groupToolsTitle" : "mcp.summary.toolsTitle")}</h2>
         {toolsQuery.isLoading ? (
           <Spinner label={t("common.loading")} />
         ) : toolsQuery.isError ? (
@@ -585,6 +613,9 @@ export function MCPSummaryPage(): JSX.Element {
                 allowed: formatNumber(allowedToolCount),
               })}
             </p>
+            {isOpenAPI && skippedOperations > 0 ? (
+              <p className="mt-1 text-xs text-slate-600">{t("mcp.skippedOperations", { count: skippedOperations })}</p>
+            ) : null}
             <div className="mt-3">
               <Table
                 columns={toolCatalogColumns}

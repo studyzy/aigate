@@ -26,6 +26,7 @@ import (
 	"aigate/internal/agentcontext"
 	"aigate/internal/agentgw"
 	"aigate/internal/agentua"
+	"aigate/internal/assistant"
 	"aigate/internal/auth"
 	"aigate/internal/billing"
 	"aigate/internal/guardrail"
@@ -45,8 +46,8 @@ import (
 // guardrails 是护栏引擎；为 nil 时护栏读接口仍可用、测试面板按 503 明确拒绝。
 // agentCtx 是 Agent 上下文引擎；为 nil 时写操作照常落库、只是跳过 Reload。
 // agentUA 是 User-Agent 规则引擎；为 nil 时设置写操作照常落库、只是跳过 Reload。
-//
-// opts 是可选装配项，例如 WithMemoryBindingChanged 注入 Memory 身份绑定写操作后的刷新回调。
+// opts 是可选装配项：WithAssistant 注入管理助手服务（nil 时不注册 11 条助手路由，访问 404），
+// WithMemoryBindingChanged 注入 Memory 身份绑定写操作后的刷新回调。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -165,6 +166,7 @@ func Register(
 	if gw != nil {
 		m.HandleFunc("GET /admin/mcp/servers", handleListMCPServers(store))
 		m.HandleFunc("POST /admin/mcp/servers", handleCreateMCPServer(store, gw))
+		m.HandleFunc("POST /admin/mcp/servers/import-openapi", handleImportOpenAPIManifest(gw))
 		m.HandleFunc("POST /admin/mcp/servers/test", withoutAudit(handleTestMCPServerForm(gw)))
 		m.HandleFunc("GET /admin/mcp/servers/{id}", handleGetMCPServer(store))
 		m.HandleFunc("PUT /admin/mcp/servers/{id}", handleUpdateMCPServer(store, gw))
@@ -215,6 +217,12 @@ func Register(
 	m.HandleFunc("PUT /admin/memory/bindings/{id}", handleUpdateMemoryBinding(store, cfg.onBindingChanged))
 	m.HandleFunc("DELETE /admin/memory/bindings/{id}", handleDeleteMemoryBinding(store, cfg.onBindingChanged))
 
+	// 管理助手：只在装配了服务时注册（子树继承 auth.RequireAdmin + withAudit）。
+	// 消息/SSE/取消以 withoutAudit 显式跳过兜底审计；配置、会话与审批决策在 handler 中 setAudit。
+	if cfg.assistant != nil {
+		registerAssistantRoutes(m, cfg.assistant)
+	}
+
 	// 部门作用域路由：admin 与 group_admin 均可进入，handler 按作用域过滤目标与字段。
 	registerScoped(mux, store, "GET /admin/users", handleListUsers(store))
 	registerScoped(mux, store, "PUT /admin/users/{id}", handleUpdateUser(store))
@@ -255,6 +263,14 @@ type RegisterOption func(*registerOptions)
 // registerOptions 收集 Register 的可选装配配置。
 type registerOptions struct {
 	onBindingChanged func()
+	assistant        *assistant.Service
+}
+
+// WithAssistant 注入管理助手服务；nil 时不注册任何助手路由（访问 404）。
+func WithAssistant(service *assistant.Service) RegisterOption {
+	return func(o *registerOptions) {
+		o.assistant = service
+	}
 }
 
 // WithMemoryBindingChanged 注册 Memory 身份绑定写操作成功后的刷新回调

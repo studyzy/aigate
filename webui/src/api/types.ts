@@ -1039,6 +1039,10 @@ export interface ServiceModel {
   protocol_type?: string;
   /** 只读模型类型，由直接 up 候选的上游协议族派生；仅列表响应返回。 */
   mode?: "chat" | "embedding" | "decisions" | "rerank";
+  /** 只读：候选上游协议集合；仅列表响应返回。 */
+  protocols?: string[];
+  /** 只读：是否满足管理助手审查模型协议白名单；仅列表响应返回。 */
+  reviewer_compatible?: boolean;
   name: string;
   /** 只读派生列：由 name 归一化生成（小写、trim、`/`/`:` → `-`）。 */
   name_key: string;
@@ -1226,6 +1230,12 @@ export interface MCPServer {
   prefix: string;
   description: string;
   transport: string;
+  /** OpenAPI 规格位置；transport=openapi 时为本地绝对路径或 http(s) URL，服务端只读回填。 */
+  spec_path: string;
+  /** OpenAPI 型的实际调用基址；出站经 SSRF 校验。 */
+  base_url: string;
+  /** 行来源（manual | manifest），由服务端赋值、只读，不出现在 POST/PUT 入参。 */
+  source: string;
   url: string;
   auth_mode: string;
   credential_id: ID;
@@ -1254,11 +1264,38 @@ export interface MCPServerInput {
   enabled?: boolean;
 }
 
+/** 组工具预览里的一条 operation；allowed 表示是否被服务器级名单裁剪掉。 */
+export interface MCPToolOperation {
+  name: string;
+  allowed: boolean;
+}
+
 /** 完整工具目录的一项；allowed 表示服务器级白/黑名单是否放行。 */
 export interface MCPTool {
   name: string;
   description: string;
   allowed: boolean;
+  /** 只有 transport=openapi 的按组工具预览返回：该组未经授权裁剪的全量 operation 清单。 */
+  operations?: MCPToolOperation[];
+}
+
+/** /admin/mcp/servers/{id}/tools 的响应；openapi 型额外给按组预览与 spec 跳过数。 */
+export interface MCPToolCatalog {
+  tools: MCPTool[];
+  skipped_operations?: number;
+  /** 按固定英文 reason 聚合的解析期跳过项（reason / count / operations）。 */
+  skipped_operation_summary?: MCPSkippedOperationSummary[];
+  /** spec 的 servers[0].url / host+basePath 脱敏后仅供参考，不自动生效。 */
+  derived_base_url?: string;
+  /** 由 base_url + spec 首个 path 拼出的示例 URL。 */
+  example_url?: string;
+}
+
+/** 解析期跳过摘要；operations 只含操作标识。 */
+export interface MCPSkippedOperationSummary {
+  reason: string;
+  count: number;
+  operations: string[];
 }
 
 /** 工具摘要，出现在连通性探测结果里。 */

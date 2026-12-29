@@ -177,6 +177,11 @@ func (g *Gateway) fetchCatalog(ctx context.Context, srv *Server, scope *Scope) (
 	if entry, ok := c.getByBase(base); ok {
 		return entry, nil
 	}
+	// openapi 型目录只从进程内的解析快照现算；分支在缓存命中检查与占槽之后，
+	// 与上游路径共享 maxCatalogConcurrency 上限。
+	if srv.Transport == "openapi" {
+		return g.fetchOpenAPICatalog(ctx, srv, scope)
+	}
 
 	// http 握手的超时由 connectContext 按 timeout_seconds 施加；SSE 握手保持无 deadline（§8.5）。
 	_, session, err := connectUpstream(ctx, srv, g.store)
@@ -200,6 +205,42 @@ func (g *Gateway) fetchCatalog(ctx context.Context, srv *Server, scope *Scope) (
 	}
 	entry := catalogEntry{tools: tools, outcomes: map[string]string{}, ttlMS: ttlMS}
 	c.put(key, entry)
+	return entry, nil
+}
+
+// fetchOpenAPICatalog 从共享的 (serverID, specHash) 快照生成组工具目录，不连 MCP 上游、
+// 不解析 spec、不做网络 I/O。授权裁剪逐请求在既有 scope 维度下现算、不进缓存内容，
+// 避免密钥授权变更后在 catalogTTL 窗口里列出已撤销的 operation。
+func (g *Gateway) fetchOpenAPICatalog(ctx context.Context, srv *Server, scope *Scope) (catalogEntry, error) {
+	spec := g.SpecSnapshot(srv.ID)
+	if spec == nil || spec.Hash == "" {
+		err := errors.New("openapi spec snapshot is unavailable")
+		return specCatalogFailure(srv, err), fmt.Errorf("openapi catalog for mcp server %q: %w", srv.Name, err)
+	}
+	grants, err := g.keyToolGrants(ctx, scope)
+	if err != nil {
+		return specCatalogFailure(srv, err), fmt.Errorf("read key tool grants for mcp server %q: %w", srv.Name, err)
+	}
+	groups, err := buildGroupPlan(srv, spec)
+	if err != nil {
+		return specCatalogFailure(srv, err), fmt.Errorf("build openapi group plan for mcp server %q: %w", srv.Name, err)
+	}
+	// boundHash 取当前快照的内容哈希：存活授权行天然绑定当前 spec，
+	// spec 变化时的旧授权行删除/替换由清单同步承担（设计 §6.2）。
+	allowedOps := make([]string, 0, len(spec.Operations))
+	for _, group := range groups {
+		allowedOps = append(allowedOps,
+			SpecBoundAllowedOperations(spec, spec.Hash, group.name, group.ids, srv, grants[srv.ID])...)
+	}
+	// 空白名单必须直接返回空目录：specCatalog 的空 allowedOps 是管理面预览、完全不裁剪，
+	// 否则 filterTools 保留组工具却列出未裁剪的 operation 枚举。
+	if len(allowedOps) == 0 {
+		return catalogEntry{tools: nil, outcomes: map[string]string{}, ttlMS: 0}, nil
+	}
+	entry := specCatalog(srv, spec, allowedOps)
+	if len(entry.outcomes) > 0 {
+		return entry, fmt.Errorf("build grouped catalog for mcp server %q failed", srv.Name)
+	}
 	return entry, nil
 }
 

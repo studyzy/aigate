@@ -17,8 +17,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -26,16 +28,20 @@ import (
 	"time"
 
 	"aigate/internal/accounting"
+	"aigate/internal/admin"
 	"aigate/internal/agentgw"
+	"aigate/internal/assistant"
 	"aigate/internal/billing"
 	"aigate/internal/callback"
 	"aigate/internal/config"
 	"aigate/internal/guardrail"
+	"aigate/internal/mcp"
 	"aigate/internal/memory"
 	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/proxy"
 	"aigate/internal/requestlog"
+	"aigate/internal/userapi"
 )
 
 // newDeploymentMux 复刻 run() 的装配顺序：先注册数据面，再装配 MCP 与管理面，
@@ -76,6 +82,8 @@ func newDeploymentMux(t *testing.T) *http.ServeMux {
 	if err != nil {
 		t.Fatalf("registerMCPGateway: %v", err)
 	}
+	// 管理面路由由 run() 在助手 Runtime 就绪后统一注册；此处不装配助手服务。
+	admin.Register(mux, store, src, nil, gw, nil, agw, nil, nil)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -350,6 +358,51 @@ func TestDeploymentRegistersMCPRoutes(t *testing.T) {
 	}
 }
 
+// TestAssistantRestrictedToolMuxWiring 断言受限工具 mux 复用真实 admin.Register/userapi.Register
+// 时鉴权仍生效（未登录 401），且非目录路径（/admin/assistant/*、/v1）被拒绝为 404。
+func TestAssistantRestrictedToolMuxWiring(t *testing.T) {
+	store, adminToken := newMetricsStore(t)
+	catalog, err := assistant.DefaultCatalog()
+	if err != nil {
+		t.Fatalf("assistant.DefaultCatalog: %v", err)
+	}
+	restrictedAdminMux := http.NewServeMux()
+	admin.Register(restrictedAdminMux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil)
+	restrictedUserMux := http.NewServeMux()
+	userapi.Register(restrictedUserMux, store, nil)
+	tool := assistant.NewRestrictedMux(catalog, restrictedAdminMux, restrictedUserMux)
+
+	// 目录中的管理面操作经受限 mux 仍走 RequireAdmin。
+	rec := httptest.NewRecorder()
+	tool.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/provider-models", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous catalog route = %d, want 401; body=%s", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/admin/provider-models", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	tool.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authenticated catalog route = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 助手路由、数据面与排除项即使带管理员凭据也不可经受限 mux 到达。
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/admin/assistant/config"},
+		{http.MethodPost, "/admin/assistant/sessions"},
+		{http.MethodPost, "/v1/chat/completions"},
+		{http.MethodPost, "/admin/import"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		rec := httptest.NewRecorder()
+		tool.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("restricted mux %s %s = %d, want 404; body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // TestGuardrailKindsWired 钉死生产装配：四类内置护栏必须经 main 的空导入注册，
 // 否则 /admin/guardrails/kinds 缺项、快照加载时 Open 返回 unknown kind。
 func TestGuardrailKindsWired(t *testing.T) {
@@ -427,6 +480,227 @@ func TestStopGuardrailDrainsLoggingDispatcher(t *testing.T) {
 	d.SubmitResponse(guardrail.ResponseSnapshot{Texts: []string{"late"}}, guardrail.Meta{})
 	if got := d.Dropped(); got != 1 {
 		t.Errorf("dropped after Stop = %d, want 1 (queue must be closed)", got)
+	}
+}
+
+// startupSpecFixture 在受信 root 内写一份最小可解析的 OpenAPI 3 文档，返回其绝对路径。
+func startupSpecFixture(t *testing.T, root string) string {
+	t.Helper()
+	const spec = "openapi: 3.0.3\ninfo:\n  title: startup\n  version: '1.0'\n" +
+		"paths:\n  /ping:\n    get:\n      operationId: ping\n      tags: [startup]\n"
+	p := filepath.Join(root, "ping.yaml")
+	if err := os.WriteFile(p, []byte(spec), 0o600); err != nil {
+		t.Fatalf("写规格文件失败: %v", err)
+	}
+	return p
+}
+
+// startupManifestFixture 写一份磁盘清单；enabled 省略即 false，故夹具显式写 enabled: true。
+func startupManifestFixture(t *testing.T, dir, specPath string, extraSources string) string {
+	t.Helper()
+	data := fmt.Sprintf("sources:\n  - name: startup_probe\n    spec_path: %s\n"+
+		"    base_url: https://api.example.test\n    auth_mode: none\n    enabled: true\n", specPath) + extraSources
+	p := filepath.Join(dir, "manifest.yaml")
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+		t.Fatalf("写清单文件失败: %v", err)
+	}
+	return p
+}
+
+// registerStartupMCPGateway 用真实 SQLite 装配 registerMCPGateway，返回 Store 与 Gateway 供断言。
+func registerStartupMCPGateway(t *testing.T, cfg *config.Config, prepare ...func(*model.Store)) (*model.Store, *mcp.Gateway) {
+	t.Helper()
+	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "startup.db"))
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	if err := store.AutoMigrate(); err != nil {
+		_ = store.Close()
+		t.Fatalf("migrate test db: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	for _, fn := range prepare {
+		fn(store)
+	}
+	gw, err := registerMCPGateway(context.Background(), http.NewServeMux(), store,
+		billing.NewStoreSource(store), nil, cfg, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("registerMCPGateway: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := gw.Close(ctx); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return store, gw
+}
+
+func startupServerByName(t *testing.T, store *model.Store, name string) *model.MCPServer {
+	t.Helper()
+	rows, err := store.ListMCPServers(context.Background(), false)
+	if err != nil {
+		t.Fatalf("ListMCPServers: %v", err)
+	}
+	for i := range rows {
+		if rows[i].Name == name {
+			return &rows[i]
+		}
+	}
+	return nil
+}
+
+// TestStartupMCPManifestSync：启动装配点在 ReloadRegistry 之后、Register 之前
+// 装配进程级来源策略并同步清单，enabled: true 的条目落库为 source=manifest。
+func TestStartupMCPManifestSync(t *testing.T) {
+	root := t.TempDir()
+	spec := startupSpecFixture(t, root)
+	manifest := startupManifestFixture(t, t.TempDir(), spec, "")
+	cfg := &config.Config{
+		MCPCallRetentionDays: 30,
+		MCPOpenAPIManifest:   manifest,
+		MCPOpenAPISpecRoot:   root,
+	}
+	store, gw := registerStartupMCPGateway(t, cfg)
+	source := gw.SpecSource()
+	if source == nil || source.SpecRoot != root || source.AllowPrivateUpstreams {
+		t.Fatalf("SpecSource 未按配置装配: %+v", source)
+	}
+	row := startupServerByName(t, store, "startup_probe")
+	if row == nil {
+		t.Fatal("清单条目未同步落库")
+	}
+	if row.Source != "manifest" || !row.Enabled || row.SpecPath != spec ||
+		row.BaseURL != "https://api.example.test" || row.Transport != "openapi" {
+		t.Fatalf("同步行字段不符: %+v", row)
+	}
+	if gw.SpecSnapshot(row.ID) == nil {
+		t.Fatal("启动同步未装入 spec 快照")
+	}
+}
+
+// TestStartupMCPManifestFailuresDoNotBlock：清单不可读/不可解析与单条 spec 失败
+// 都不得阻断启动，且不跳过同一清单里的其它良好条目。
+func TestStartupMCPManifestFailuresDoNotBlock(t *testing.T) {
+	root := t.TempDir()
+	spec := startupSpecFixture(t, root)
+	badEntry := fmt.Sprintf("  - name: startup_bad\n    spec_path: %s\n"+
+		"    base_url: https://api.example.test\n    auth_mode: none\n    enabled: true\n",
+		filepath.Join(root, "missing.yaml"))
+
+	cases := []struct {
+		name     string
+		manifest func(t *testing.T) string
+		wantGood bool
+	}{
+		{
+			name: "missing manifest",
+			manifest: func(t *testing.T) string {
+				return filepath.Join(t.TempDir(), "missing.yaml")
+			},
+		},
+		{
+			name: "malformed manifest",
+			manifest: func(t *testing.T) string {
+				p := filepath.Join(t.TempDir(), "manifest.yaml")
+				if err := os.WriteFile(p, []byte("sources: ["), 0o600); err != nil {
+					t.Fatalf("写清单文件失败: %v", err)
+				}
+				return p
+			},
+		},
+		{
+			name: "manifest without sources",
+			manifest: func(t *testing.T) string {
+				p := filepath.Join(t.TempDir(), "manifest.yaml")
+				if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+					t.Fatalf("写清单文件失败: %v", err)
+				}
+				return p
+			},
+		},
+		{
+			name: "single spec failure continues",
+			manifest: func(t *testing.T) string {
+				return startupManifestFixture(t, t.TempDir(), spec, badEntry)
+			},
+			wantGood: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{
+				MCPCallRetentionDays: 30,
+				MCPOpenAPIManifest:   tc.manifest(t),
+				MCPOpenAPISpecRoot:   root,
+			}
+			store, gw := registerStartupMCPGateway(t, cfg)
+			if gw.SpecSource() == nil || gw.SpecSource().SpecRoot != root {
+				t.Fatal("失败路径仍须装配 SpecSource")
+			}
+			if got := startupServerByName(t, store, "startup_probe") != nil; got != tc.wantGood {
+				t.Fatalf("良好条目落库 = %v, want %v", got, tc.wantGood)
+			}
+			if startupServerByName(t, store, "startup_bad") != nil {
+				t.Fatal("spec 不可读的条目不应落库")
+			}
+		})
+	}
+}
+
+// TestStartupMCPMalformedManifestKeepsGrants：畸形/缺 sources 清单只记 Warn 并跳过同步，
+// 不得删光 manifest 行授权或停用已有行；显式 sources: [] 才是有意识清空。
+func TestStartupMCPMalformedManifestKeepsGrants(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		body       string
+		wantGrants int
+		wantEnable bool
+	}{
+		{"empty object", "{}", 1, true},
+		{"yaml scalar", "foo: bar", 1, true},
+		{"null sources", "sources: null\n", 1, true},
+		{"explicit empty sources", "sources: []\n", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			spec := startupSpecFixture(t, root)
+			manifest := filepath.Join(t.TempDir(), "manifest.yaml")
+			if err := os.WriteFile(manifest, []byte(tc.body), 0o600); err != nil {
+				t.Fatalf("写清单文件失败: %v", err)
+			}
+			cfg := &config.Config{
+				MCPCallRetentionDays: 30,
+				MCPOpenAPIManifest:   manifest,
+				MCPOpenAPISpecRoot:   root,
+			}
+			prepare := func(store *model.Store) {
+				if _, err := store.UpsertManifestMCPServer(context.Background(), model.ManifestMCPServer{
+					Name: "startup_probe", SpecPath: spec, BaseURL: "https://api.example.test",
+					AuthMode: "none", Enabled: true,
+				}); err != nil {
+					t.Fatalf("预置清单行失败: %v", err)
+				}
+				row := startupServerByName(t, store, "startup_probe")
+				if row == nil {
+					t.Fatal("预置清单行未找到")
+				}
+				if err := store.ReplaceKeyMCPServers(context.Background(), 31,
+					[]model.APIKeyMCPServer{{MCPServerID: row.ID, AllowedTools: "[]"}}); err != nil {
+					t.Fatalf("预置授权行失败: %v", err)
+				}
+			}
+			store, _ := registerStartupMCPGateway(t, cfg, prepare)
+			grants, err := store.ListKeyMCPServers(context.Background(), 31)
+			if err != nil || len(grants) != tc.wantGrants {
+				t.Fatalf("授权行数 = %d, want %d (err=%v)", len(grants), tc.wantGrants, err)
+			}
+			row := startupServerByName(t, store, "startup_probe")
+			if row == nil || row.Enabled != tc.wantEnable {
+				t.Fatalf("清单行启停状态 = %+v, want enabled=%v", row, tc.wantEnable)
+			}
+		})
 	}
 }
 

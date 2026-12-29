@@ -16,8 +16,16 @@ MySQL 存量实例的建表/升级说明见「接入步骤」。
 | Flag | 环境变量 | 默认值 | 说明 |
 |------|----------|--------|------|
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | `mcp_tool_calls` 保留天数（`0` = 永久保留）；须 >= 0 且 <= 36500。 |
+| `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | （空） | 启动期读一次的本地清单文件，收敛 `source=manifest` 的 `openapi` 型服务器（审计 actor=`system/startup`）；为空不做启动同步。条目 `enabled` 省略即 `false`（fail-closed），需显式写 `enabled: true`。 |
+| `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | （空） | 本地 `spec_path` 的受信绝对根目录（须存在、非符号链接、非 `/`、非 world-writable）；为空时本地规格一律拒绝，只接受 `http(s)://` 形式。 |
 
 优先级为 flag > 环境变量 > 默认值。完整配置表见 [deploy.zh-CN.md](deploy.zh-CN.md)。
+清单与 spec root 视为受信配置：**能写清单 = 能决定出站目标与凭据绑定**（`base_url` 决定调用目标，
+`auth_mode` / `credential_id` 决定凭据注入），请按密钥文件同等权限管控。`http(s)` 形式的
+`spec_path` 与 `base_url` 都走 SSRF 策略；本机回环也属于私网，默认 fail-closed，只有显式
+`-allow-private-upstreams=true`（或 `-dev`）才放行，不提供按服务器的私网后门。该开关是
+**进程级**的：为某一台本机 OpenAPI 服务打开它，会同时放大 webhook 投递、SMTP 与模型上游等
+全部出站面，永久拒绝集保持不变。
 上游单次调用超时按服务器配 `timeout_seconds`（默认 60），只作用于单次 RPC 的 context，
 不设 `http.Client.Timeout`：SSE 是长连接，client 级超时会周期性掐断会话。
 工具目录默认缓存 60 秒（上游声明更短 TTL 提示时取更短者），目录并发上限 16，单次 `tools/list` 工具总数上限 2000
@@ -34,6 +42,10 @@ MySQL 存量实例的建表/升级说明见「接入步骤」。
    列或索引已存在而报错；用更新后的 `sql/init.sql` 全新安装的实例不得执行。
    `sql/20261214-mcp-gateway.sql` 是 0.3.0 之前（0.1.0 → 0.2.0）的历史脚本：它只含
    `CREATE TABLE IF NOT EXISTS`，**可以重复执行**，但不得对 0.3.0 及之后的 schema 执行。
+   OpenAPI 型对应的增量脚本是 `sql/20261228-mcp-openapi.sql`（**仅 MySQL**）：为 `mcp_servers`
+   增加 `spec_path` / `base_url` / `source` 三列（位于 `transport` 与 `url` 之间）；同样**非幂等**，
+   只适用于缺列的存量 MySQL 实例，用更新后的 `sql/init.sql` 全新安装的实例不得执行，SQLite 由
+   启动时 AutoMigrate 补齐，不存在 SQLite 增量脚本。
 2. **核对路由**：网关启动后 `GET /mcp/enabled` 免鉴权返回 `{"enabled": true}`，只回布尔开关、
    不含目录或授权信息。
 3. **登记上游服务器**：`POST /admin/mcp/servers`，必要时先建凭据再用
@@ -44,6 +56,13 @@ MySQL 存量实例的建表/升级说明见「接入步骤」。
    `credential_id` / `custom_headers` / `timeout_seconds`）变化会清空缓存；
    `GET /admin/mcp/servers/{id}/tools` 看完整工具目录（含被过滤掉的，逐项按服务器级白/黑名单标 `allowed`）。
    写操作会立刻重载注册表并失效目录缓存；注册表还会在每 30 秒从数据库收敛一次（内容未变化时不重建快照）。
+   `transport=openapi` 的服务器由清单同步注册：启动期 `-mcp-openapi-manifest` 自动同步，管理面
+   `POST /admin/mcp/servers/import-openapi` 只收 JSON `{"sources":[...]}`（不接受 `path`），两者
+   都按 `name` 收敛 `source=manifest` 行。WebUI 首期不提供录入控件，但管理面 API 仍可手动登记
+   （`POST/PUT /admin/mcp/servers` 接受 `transport=openapi`，建 `source=manual` 行）；WebUI 首期
+   只读展示 `spec_path` / `base_url` / `source` 与
+   按组工具预览。此时 `GET /admin/mcp/servers/{id}/tools` 返回组工具、组内 operation 清单（逐项
+   `allowed`）与 `skipped_operations`，不触发网络 I/O。
 4. **给密钥授权**：`PUT /admin/keys/{id}` 的 `mcp_servers` 是**全量替换**字段，形如
    `[{"server_id": 1, "allowed_tools": ["echo"]}]`；`allowed_tools` 为 `[]` 表示该服务器
    全部工具（仍受服务器级白/黑名单约束）。省略该字段表示不改动。管理面 `POST /admin/keys`
@@ -52,6 +71,11 @@ MySQL 存量实例的建表/升级说明见「接入步骤」。
    `admin` 能在 `PUT /admin/keys/{id}` 上设置 `mcp_servers`；`group_admin` 会被拒绝并返回
    `403 group_admin cannot update mcp_servers or agents`。
 5. **客户端接入**：见下文「客户端接入示例」。
+
+> **重启后管理员需重新授权**：启动期首次以 `actor=system/startup` 同步清单时，停机窗口内 spec
+> 可能已变化且无旧快照可比对，网关会单事务删除所有 `source=manifest` 行的旧密钥授权（fail-closed）。
+> 同步不会自动创建授权，**网关重启后管理员须经既有 `PUT /admin/keys/{id}` 重新授权**。清单中消失的
+> 条目只置 `enabled=false`（保留审计行，不删除），管理员手建的 `source=manual` 行永不覆盖。
 
 三张表：`mcp_servers`（注册表）、`api_key_mcp_servers`（密钥级授权）、
 `mcp_tool_calls`（工具调用审计）。删除服务器会同事务清掉引用它的授权行；删除仍被 MCP

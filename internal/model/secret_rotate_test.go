@@ -24,6 +24,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -289,9 +290,10 @@ func TestRotateSecretsRequiresMasterKey(t *testing.T) {
 	}
 }
 
-// TestCountSecretRows 覆盖三列固定顺序与密文分类：启用加密时当前 v2 计入 CurrentKey，
+// TestCountSecretRows 覆盖五列固定顺序与密文分类：启用加密时当前 v2 计入 CurrentKey，
 // 旧 v1 计入 LegacyV1，未知 key-id/非当前 v2 计入 UnknownKey，明文计入 Plaintext，空值忽略；
-// 禁用加密时所有 v2 计入 UnknownKey，v1 仍计入 LegacyV1。
+// 禁用加密时所有 v2 计入 UnknownKey，v1 仍计入 LegacyV1。assistant_config 为单行配置表，
+// assistant_approvals 逐行统计。
 func TestCountSecretRows(t *testing.T) {
 	t.Cleanup(func() { _ = crypto.Configure("", "") })
 	store, dsn := newTestStoreAt(t)
@@ -315,6 +317,19 @@ func TestCountSecretRows(t *testing.T) {
 		insertSecretRow(t, db, table, unknown)
 		insertSecretRow(t, db, table, "")
 	}
+	// assistant_config 按单行（id=1）统计：以明文行验证该列被纳入分类。
+	if err := db.Create(&model.AssistantConfig{
+		ID:                     1,
+		RiskThreshold:          80,
+		ApprovalTimeoutSeconds: 600,
+		InternalKeyEnc:         "plain-value",
+	}).Error; err != nil {
+		t.Fatalf("insert assistant config row: %v", err)
+	}
+	// assistant_approvals 逐行统计：覆盖五类种子（空串忽略）。
+	for i, value := range []string{"plain-value", currentSealed, legacyV1, unknown, ""} {
+		assistantConfigInsertApproval(t, db, fmt.Sprintf("count-rotate-%d", i), value)
+	}
 
 	got, err := model.CountSecretRows(ctx, store)
 	if err != nil {
@@ -324,6 +339,8 @@ func TestCountSecretRows(t *testing.T) {
 		{Table: "credentials", Column: "secrets_json", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 		{Table: "webhooks", Column: "secret", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 		{Table: "settings", Column: "smtp_password", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
+		{Table: "assistant_config", Column: "internal_key_enc", Plaintext: 1},
+		{Table: "assistant_approvals", Column: "arguments_enc", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("CountSecretRows (encryption enabled) = %+v, want %+v", got, want)
@@ -341,8 +358,27 @@ func TestCountSecretRows(t *testing.T) {
 		{Table: "credentials", Column: "secrets_json", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 		{Table: "webhooks", Column: "secret", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 		{Table: "settings", Column: "smtp_password", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
+		{Table: "assistant_config", Column: "internal_key_enc", Plaintext: 1},
+		{Table: "assistant_approvals", Column: "arguments_enc", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("CountSecretRows (encryption disabled) = %v, want %v", got, want)
+	}
+
+	// 单行配置列同样按密文状态分类（覆盖非明文分支）。
+	if err := crypto.Configure(testMasterKey, ""); err != nil {
+		t.Fatalf("configure master key: %v", err)
+	}
+	if err := db.Model(&model.AssistantConfig{}).Where("id = 1").
+		Update("internal_key_enc", currentSealed).Error; err != nil {
+		t.Fatalf("update assistant config ciphertext: %v", err)
+	}
+	got, err = model.CountSecretRows(ctx, store)
+	if err != nil {
+		t.Fatalf("CountSecretRows (assistant config current key): %v", err)
+	}
+	if got[3].Table != "assistant_config" || got[3].Column != "internal_key_enc" ||
+		got[3].CurrentKey != 1 || got[3].Plaintext != 0 {
+		t.Fatalf("assistant_config classification = %+v, want one CurrentKey row", got[3])
 	}
 }

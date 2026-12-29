@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
+  auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /
+  `llm_judge`) now gets its own request-log row under the synthetic paths
+  `/internal/routing/decision`, `/internal/routing/llm`, `/internal/guardrail/decision` and
+  `/internal/guardrail/llm` (shared PII masking/truncation, API-key hash inherited from the
+  outer request, independent row ID). Routing internal usage rows now store that row ID in
+  `request_id`, so their tokens and cost enrich the internal row exactly. Docs
+  (`API*.md`, `guardrail.zh-CN.md`, `request-log*.md`, `openapi.yaml`) updated.
+- **Admin management assistant (admin-only, disabled by default).** Adds 11 admin-only endpoints under `/admin/assistant/*` (config read/save, own-session CRUD with pagination, message submit returning `202 {run_id, mode}`, SSE event stream with `after`/`Last-Event-ID` replay, cancel, and tool-approval decision), documented in `docs/API.md` / `docs/API.zh-CN.md` §3.21 and `docs/openapi.yaml`. Sessions run an in-process agent with three approval modes (`manual`, `auto_review`, `full_auto`), a generated tool catalog restricted to control-plane operations (excluding all `/admin/assistant/*` routes), structured approval cards, one-time `secret_once` delivery, `file_ready` download events and audit for config/session/approval changes (including non-secret internal-key rotation markers). Enabling the assistant creates a dedicated internal API Key under the acting administrator (plaintext stored only encrypted; usage charged to the owner's quota) and the feature stays off until an administrator enables it. Adds the WebUI page `/ui/assistant` (conversation, structured approval cards, mode warnings, settings/dedicated-key panel, downloads and one-time secrets), 11 `aigatectl assistant ...` commands plus the streaming client (`aigatectl assistant sessions stream`, arbitrary string session/approval IDs), and documentation updates (`docs/API*`, `docs/CLI*`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`, `docs/er-diagram.md`, `NOTICE`). No new required flag or environment variable beyond the existing master key.
 - **Key summary page.** Clicking a key name in the console key list opens the read-only
   summary at `/ui/keys/:keyId`: identity details and key-level rate limits, a two-layer quota
   view (key rules as the main layer, owner quota as a companion) and interval usage by
@@ -74,6 +83,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and non-idempotent (a second run fails with `Can't DROP 'uk_daily_usage'`); fresh installs
   from `sql/init.sql` already have the 6-column key and must not run it. SQLite picks it up
   through AutoMigrate.
+
+### Database migration
+
+- **MySQL: `sql/20261228-admin-assistant.sql`.** Creates the six assistant tables
+  `assistant_config`, `assistant_sessions`, `assistant_runs`, `assistant_session_events`,
+  `assistant_run_events` and `assistant_approvals`. The script uses plain `CREATE TABLE` (no `IF NOT EXISTS`)
+  and is therefore upgrade-only and non-idempotent: run it exactly once before starting a binary
+  that serves the admin assistant on a MySQL instance whose schema predates the feature; a
+  second run fails with "table already exists". Fresh installs from the updated `sql/init.sql`
+  already contain all six tables and must not run it; SQLite creates them through AutoMigrate.
+  The old binary ignores the new tables, so the script may be applied before a rolling upgrade
+  and the tables are kept on rollback; the assistant stays disabled until enabled explicitly.
+- **Master-key coverage extended to five columns.** `-migrate-encrypt`, the startup security
+  self-check and online master-key rotation now include `assistant_config.internal_key_enc` and
+  `assistant_approvals.arguments_enc` in addition to `credentials.secrets_json`,
+  `webhooks.secret` and `settings.smtp_password`; see `docs/deploy.md` / `docs/deploy.zh-CN.md`.
+
+### Dependencies
+
+- Added `trpc.group/trpc-go/trpc-agent-go v1.13.0` (Apache-2.0, Copyright (C) 2025 Tencent;
+  attribution added to `NOTICE`) and its transitive dependencies for the assistant's in-process
+  runner/model/tool framework.
 
 ## [0.4.0] - 2026-12-27
 
@@ -862,6 +893,13 @@ first start with an empty init token generates and prints one instead of accepti
   `finops_alert_overrides` / `finops_alert_states` tables (see the FinOps entry above; the
   `ALTER TABLE` is non-idempotent, the `CREATE TABLE IF NOT EXISTS` statements are repeatable).
   Fresh installs from `sql/init.sql` already include them.
+- **MySQL: `sql/20261228-mcp-openapi.sql`.** Adds three columns to `mcp_servers` for
+  `transport=openapi` servers: `spec_path` (`VARCHAR(512) NOT NULL DEFAULT ''`), `base_url`
+  (`VARCHAR(512) NOT NULL DEFAULT ''`) and the read-only, server-assigned `source`
+  (`VARCHAR(16) NOT NULL DEFAULT 'manual'`). MySQL-only and upgrade-only: the `ALTER TABLE` is
+  non-idempotent (a second run fails with `Duplicate column name`), so run it before starting the
+  new binary on a MySQL instance whose schema predates this change. Fresh installs only import
+  `sql/init.sql`, which already contains the columns; SQLite picks them up through AutoMigrate.
 
 ## [0.3.3] - 2026-12-23
 

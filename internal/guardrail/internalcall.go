@@ -14,7 +14,8 @@
 package guardrail
 
 // 本文件实现裁判 / 决策模型 / 模板 llm_enrichment 共用的「内部直连调用」：
-// 不经过数据面 handler、鉴权、配额与日志，避免递归与副作用（设计 §前置调研结论 2/9/10）。
+// 不经过数据面 handler、鉴权与配额，避免递归与副作用（设计 §前置调研结论 2/9/10）；
+// 启用请求日志时，调用完成后经请求日志中间件注入的记录器补记一条内部调用行。
 //
 // 两步取数必须分开：GetProviderModel 返回 *model.AIModel，用来做 Enabled / Protocols 校验；
 // ResolveUpstreamByID 才返回 *model.Resolved，其 APIKey 已由
@@ -33,9 +34,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/requestlog"
 )
 
 // ResolveChatModel 解析并校验供裁判 / 模板 enrichment 使用的 chat 模型。
@@ -82,8 +85,22 @@ func CallChatModel(ctx context.Context, r *model.Resolved, reqBody []byte) (stri
 	if r == nil {
 		return "", fmt.Errorf("%w: resolved model is nil", ErrGuardrailUnavailable)
 	}
+	start := time.Now()
 	result, status, err := provider.GetProvider(r.ModelType).ChatCompletion(
 		ctx, r.APIKey, r.URL, r.ModelID, reqBody, nil)
+	var respBody []byte
+	if result != nil {
+		respBody = result.Body
+	}
+	requestlog.RecordInternalCall(ctx, requestlog.InternalCall{
+		Path:            requestlog.InternalPathGuardrailLLM,
+		Model:           r.ModelID,
+		ProviderModelID: r.ProviderModelID,
+		StatusCode:      status,
+		LatencyMS:       int(time.Since(start).Milliseconds()),
+		RequestBody:     reqBody,
+		ResponseBody:    respBody,
+	})
 	if err != nil {
 		return "", fmt.Errorf("internal chat call failed: %w", err)
 	}

@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { useI18n } from "@/i18n";
 import { Button } from "@/components/ui/primitives";
 import { useModalA11y } from "@/components/ui/useModalA11y";
+import { copyText } from "@/lib/clipboard";
 
 /** TokenDialog 只在创建/rotate 后展示一次明文 token，title 可覆盖默认文案。 */
 export function TokenDialog({
@@ -21,25 +22,9 @@ export function TokenDialog({
   const heading = title ?? t("key.oneTimeTitle");
 
   // 纯 HTTP 部署下 navigator.clipboard 不存在（非安全上下文），
-  // 直接置 copied 会谎报成功；这里退回「选中 + execCommand」并以其结果为准。
+  // 直接置 copied 会谎报成功；统一走共享回退路径并以真实结果为准。
   async function copy() {
-    if (navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(token);
-        setCopied(true);
-        return;
-      } catch {
-        // 权限被拒时落到下面的兼容路径。
-      }
-    }
-    const el = preRef.current;
-    if (!el) return;
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    setCopied(document.execCommand("copy"));
+    setCopied(await copyText(token, preRef.current));
   }
 
   return (

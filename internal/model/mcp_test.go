@@ -14,9 +14,12 @@
 package model_test
 
 import (
+	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
+	"aigate/internal/dto"
 	"aigate/internal/model"
 )
 
@@ -581,6 +584,196 @@ func TestMCPServerConnectionFieldsClearProbeCache(t *testing.T) {
 				t.Fatalf("non-connection field change cleared probe cache: %+v", updated)
 			}
 		})
+	}
+}
+
+// newOpenAPIMCPServer 构造一台 openapi 型服务器（未入库）。
+func newOpenAPIMCPServer(name string) *model.MCPServer {
+	srv := newMCPServer(name)
+	srv.Transport = "openapi"
+	srv.SpecPath = "/code/woa.com/cvm-openclaw/AIGate/docs/openapi.yaml"
+	srv.BaseURL = "http://127.0.0.1:8080"
+	return srv
+}
+
+// TestValidateMCPServerOpenAPITransport 断言 openapi 与 spec_path 的一致性、base_url 形式、
+// source 的服务端赋值与只读。
+func TestValidateMCPServerOpenAPITransport(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+
+	valid := newOpenAPIMCPServer("openapi_ok")
+	if err := store.CreateMCPServer(ctx, valid); err != nil {
+		t.Fatalf("CreateMCPServer(openapi) = %v, want nil", err)
+	}
+	got, err := store.GetMCPServer(ctx, valid.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer: %v", err)
+	}
+	if got.Transport != "openapi" || got.SpecPath != valid.SpecPath || got.BaseURL != valid.BaseURL {
+		t.Fatalf("openapi row = %+v, want spec_path/base_url persisted", got)
+	}
+	if got.Source != "manual" {
+		t.Fatalf("Source = %q, want server-assigned manual", got.Source)
+	}
+
+	// openapi 缺 spec_path / 缺 base_url 都要在写入时拒绝。
+	missingSpec := newOpenAPIMCPServer("openapi_missing_spec")
+	missingSpec.SpecPath = ""
+	if err := store.CreateMCPServer(ctx, missingSpec); !model.IsValidationError(err) {
+		t.Errorf("CreateMCPServer(openapi without spec_path) = %v, want validation error", err)
+	}
+	missingBase := newOpenAPIMCPServer("openapi_missing_base")
+	missingBase.BaseURL = ""
+	if err := store.CreateMCPServer(ctx, missingBase); !model.IsValidationError(err) {
+		t.Errorf("CreateMCPServer(openapi without base_url) = %v, want validation error", err)
+	}
+
+	// base_url 只允许绝对 http(s)://，无 userinfo / query / fragment / 变量。
+	for i, raw := range []string{
+		"http://user:pass@127.0.0.1:8080", "http://127.0.0.1:8080?q=1",
+		"http://127.0.0.1:8080#frag", "http://127.0.0.1:8080/{id}", "/relative", "ftp://127.0.0.1:8080",
+	} {
+		srv := newOpenAPIMCPServer("badbase" + string(rune('a'+i)))
+		srv.BaseURL = raw
+		if err := store.CreateMCPServer(ctx, srv); !model.IsValidationError(err) {
+			t.Errorf("CreateMCPServer(base_url=%q) = %v, want validation error", raw, err)
+		}
+	}
+
+	// source 是服务端赋值、只读：合法枚举可写入，非法枚举拒绝，输入赋值被忽略。
+	manifest := newMCPServer("manifest_srv")
+	manifest.Source = "manifest"
+	if err := store.CreateMCPServer(ctx, manifest); err != nil {
+		t.Fatalf("CreateMCPServer(manifest source): %v", err)
+	}
+	updated, err := store.UpdateMCPServer(ctx, manifest.ID, map[string]any{"source": "manual"})
+	if err != nil {
+		t.Fatalf("UpdateMCPServer(source): %v", err)
+	}
+	if updated.Source != "manifest" {
+		t.Fatalf("Source changed by input assignment = %q, want manifest", updated.Source)
+	}
+	badSource := newMCPServer("bad_source")
+	badSource.Source = "imported"
+	if err := store.CreateMCPServer(ctx, badSource); !model.IsValidationError(err) {
+		t.Errorf("CreateMCPServer(source=imported) = %v, want validation error", err)
+	}
+}
+
+// TestUpdateMCPServerSyncsSpecFields 断言 PUT 后新字段落库、探测缓存清空、快照 WHERE 纳入新字段，
+// 且 source 不出现在 POST/PUT 输入。
+func TestUpdateMCPServerSyncsSpecFields(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	srv := mustCreateMCPServer(t, store, "spec_srv")
+	snap, err := store.GetMCPServer(ctx, srv.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer: %v", err)
+	}
+	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	ok := model.MCPProbeStatus{ProbedAt: at, OK: true, LatencyMS: 12, ToolCount: 2}
+	if written, err := store.UpdateMCPServerProbe(ctx, srv.ID, snap, ok); err != nil || !written {
+		t.Fatalf("prime probe cache = (%v, %v), want (true, nil)", written, err)
+	}
+
+	updated, err := store.UpdateMCPServer(ctx, srv.ID, map[string]any{
+		"transport": "openapi",
+		"spec_path": "/code/woa.com/cvm-openclaw/AIGate/docs/openapi.yaml",
+		"base_url":  "http://127.0.0.1:8080",
+	})
+	if err != nil {
+		t.Fatalf("UpdateMCPServer(spec fields): %v", err)
+	}
+	if updated.Transport != "openapi" || updated.SpecPath != "/code/woa.com/cvm-openclaw/AIGate/docs/openapi.yaml" ||
+		updated.BaseURL != "http://127.0.0.1:8080" {
+		t.Fatalf("spec fields not persisted = %+v", updated)
+	}
+	if updated.LastProbeAt != nil || updated.LastProbeOK || updated.LastProbeLatencyMS != 0 ||
+		updated.LastProbeToolCount != 0 || updated.LastProbeErrorKind != "" {
+		t.Fatalf("spec field change did not clear probe cache: %+v", updated)
+	}
+	// 旧快照（spec_path/base_url 不同）不能写回，新快照可以。
+	if written, err := store.UpdateMCPServerProbe(ctx, srv.ID, snap, ok); err != nil || written {
+		t.Fatalf("stale snapshot probe write = (%v, %v), want (false, nil)", written, err)
+	}
+	fresh := *updated
+	if written, err := store.UpdateMCPServerProbe(ctx, srv.ID, &fresh, ok); err != nil || !written {
+		t.Fatalf("fresh snapshot probe write = (%v, %v), want (true, nil)", written, err)
+	}
+
+	// transport 不变，仅改 spec_path / base_url 也应清空缓存并使旧快照失效。
+	for _, fields := range []map[string]any{
+		{"spec_path": "/code/woa.com/cvm-openclaw/AIGate/docs/openapi.v2.yaml"},
+		{"base_url": "http://127.0.0.1:9090"},
+	} {
+		current, err := store.GetMCPServer(ctx, srv.ID)
+		if err != nil {
+			t.Fatalf("GetMCPServer: %v", err)
+		}
+		if written, err := store.UpdateMCPServerProbe(ctx, srv.ID, current, ok); err != nil || !written {
+			t.Fatalf("prime probe cache = (%v, %v), want (true, nil)", written, err)
+		}
+		next, err := store.UpdateMCPServer(ctx, srv.ID, fields)
+		if err != nil {
+			t.Fatalf("UpdateMCPServer(%v): %v", fields, err)
+		}
+		if next.LastProbeAt != nil || next.LastProbeOK || next.LastProbeLatencyMS != 0 {
+			t.Fatalf("spec-only field change did not clear probe cache: %+v", next)
+		}
+		if written, err := store.UpdateMCPServerProbe(ctx, srv.ID, current, ok); err != nil || written {
+			t.Fatalf("stale snapshot after spec-only change = (%v, %v), want (false, nil)", written, err)
+		}
+	}
+
+	// source 不出现在输入：MCPServerInput 无该字段，JSON 里的 source 被忽略。
+	var in dto.MCPServerInput
+	if err := json.Unmarshal([]byte(`{"source":"manifest","spec_path":"/tmp/a.yaml","base_url":"http://127.0.0.1:8080"}`), &in); err != nil {
+		t.Fatalf("unmarshal MCPServerInput: %v", err)
+	}
+	if _, ok := reflect.TypeOf(in).FieldByName("Source"); ok {
+		t.Error("MCPServerInput must not accept source")
+	}
+	if in.SpecPath == nil || *in.SpecPath != "/tmp/a.yaml" ||
+		in.BaseURL == nil || *in.BaseURL != "http://127.0.0.1:8080" {
+		t.Errorf("MCPServerInput new fields = %+v", in)
+	}
+}
+
+// TestIllegalTransportRejected 断言 transport 封闭枚举扩为 http|sse|openapi 后仍拒绝非法值。
+func TestIllegalTransportRejected(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	valid := mustCreateMCPServer(t, store, "enums")
+
+	for i, transport := range []string{"stdio", "websocket", "openapi ", "HTTP"} {
+		srv := newMCPServer("invalid_transport" + string(rune('a'+i)))
+		srv.Transport = transport
+		if err := store.CreateMCPServer(ctx, srv); !model.IsValidationError(err) {
+			t.Errorf("CreateMCPServer(transport=%q) = %v, want validation error", transport, err)
+		}
+		if _, err := store.UpdateMCPServer(ctx, valid.ID, map[string]any{"transport": transport}); !model.IsValidationError(err) {
+			t.Errorf("UpdateMCPServer(transport=%q) = %v, want validation error", transport, err)
+		}
+	}
+	got, err := store.GetMCPServer(ctx, valid.ID)
+	if err != nil {
+		t.Fatalf("GetMCPServer: %v", err)
+	}
+	if got.Transport != "http" {
+		t.Fatalf("rejected updates changed stored transport = %q", got.Transport)
+	}
+
+	// 更新路径接受新的合法枚举。
+	if _, err := store.UpdateMCPServer(ctx, valid.ID, map[string]any{"transport": "sse"}); err != nil {
+		t.Fatalf("UpdateMCPServer(sse): %v", err)
+	}
+	if _, err := store.UpdateMCPServer(ctx, valid.ID, map[string]any{
+		"transport": "openapi",
+		"spec_path": "/code/woa.com/cvm-openclaw/AIGate/docs/openapi.yaml",
+		"base_url":  "http://127.0.0.1:8080",
+	}); err != nil {
+		t.Fatalf("UpdateMCPServer(openapi): %v", err)
 	}
 }
 

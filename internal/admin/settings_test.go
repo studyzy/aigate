@@ -177,7 +177,7 @@ func newAgentUAServer(t *testing.T) (*httptest.Server, *model.Store, string, *ag
 	}
 	t.Cleanup(eng.Stop)
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, eng)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, eng, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	_, token := seedAdmin(t, store)

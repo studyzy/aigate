@@ -29,7 +29,7 @@ import { clearToken, setToken } from "@/lib/session";
 
 import { routes } from "../router";
 import { AuthContext } from "@/lib/auth";
-import { titleKeyForPath } from "./useDocumentTitle";
+import { setDocumentTitleBadge, titleKeyForPath } from "./useDocumentTitle";
 
 function expectedTitle(lang: "en" | "zh-CN", key: Parameters<typeof translate>[1]) {
   return `${translate(lang, key)} · ${translate(lang, "app.name")}`;
@@ -68,6 +68,7 @@ describe("titleKeyForPath", () => {
     ["/service-models", "nav.serviceModels"],
     ["/mcp", "nav.mcp"],
     ["/agents", "nav.agents"],
+    ["/assistant", "nav.assistant"],
     ["/agent-context", "nav.agentContext"],
     ["/memory", "nav.memory"],
     ["/keys", "nav.keys"],
@@ -133,6 +134,7 @@ describe("document title", () => {
 
   afterEach(() => {
     cleanup();
+    setDocumentTitleBadge(0);
     clearToken();
     vi.unstubAllGlobals();
     setLang("system");
@@ -193,5 +195,17 @@ describe("document title", () => {
     expect(document.title).toBe(translate("en", "app.name"));
     act(() => setLang("zh-CN"));
     expect(document.title).toBe(translate("zh-CN", "app.name"));
+  });
+
+  it("prefixes the pending count and keeps it across language changes", () => {
+    const view = renderAppLayout("/usage");
+    expect(document.title).toBe(expectedTitle("en", "nav.usage"));
+    act(() => setDocumentTitleBadge(2));
+    expect(document.title).toBe(`(2) ${expectedTitle("en", "nav.usage")}`);
+    act(() => setLang("zh-CN"));
+    expect(document.title).toBe(`(2) ${expectedTitle("zh-CN", "nav.usage")}`);
+    act(() => setDocumentTitleBadge(0));
+    expect(document.title).toBe(expectedTitle("zh-CN", "nav.usage"));
+    view.unmount();
   });
 });

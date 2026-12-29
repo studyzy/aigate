@@ -122,7 +122,8 @@ Incremental scripts for the 0.4.0 changes are documented in `CHANGELOG.md` (0.4.
 `llm_usage_logs.usage_id` and the four quota/outbox tables, and `sql/20261227-finops.sql` adds
 the FinOps settings columns and tables, and `sql/20261228-memory-bindings.sql` creates the
 `memory_bindings` table. Fresh installs from `sql/init.sql` already include them and must not
-run those scripts.
+run those scripts; `sql/20261228-mcp-openapi.sql` adds the
+`mcp_servers.spec_path` / `base_url` / `source` columns.
 
 ## Configuration reference
 
@@ -163,7 +164,7 @@ makes the process exit rather than fall back silently.
 | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | (empty) | Bootstrap admin token. Empty means "generate and print once". |
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false` (`true` with `-dev`) | Allow private/loopback upstreams. Without `-dev` the default `false` denies them; opt in explicitly with `true` (or run with `-dev`). An explicit flag or env value always wins over the mode default. See "Upstream SSRF policy". |
 | `-master-key` | `AIGATE_MASTER_KEY` | (empty) | AES-256-GCM master key: 64 hex characters or base64 decoding to 32 bytes. **Required unless `-dev` is set**: without either the process refuses to start. With `-dev`, empty disables encryption (plaintext storage plus a startup warning). See "Secret encryption". |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of the three secret columns to the current key. Remove it only after clearing old tokenvault entries. See "Secret encryption". |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of the five encrypted columns to the current key. Remove it only after clearing old tokenvault entries. See "Secret encryption". |
 | `-migrate-encrypt` | — | `false` | One-off start-up switch: encrypt existing plaintext secret rows and exit without serving. Requires `-master-key`. See "Secret encryption". |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `es` or `cls`. An unknown name is rejected at startup. Enabling it registers `GET /admin/request-logs` and `GET /admin/request-logs/{id}`. |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON object handed verbatim to the request-log plugin; a non-empty value must be a valid JSON object. |
@@ -175,6 +176,8 @@ makes the process exit rather than fall back silently.
 | `-memory-config` | `AIGATE_MEMORY_CONFIG` | (empty) | Inline JSON object with the Core connection settings; a non-empty value must be a valid JSON object. **Never put the Core token here** — reference a credential with `credential_id`. |
 | `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | (empty) | Path to a JSON file with the Core connection settings; takes precedence over `-memory-config`. |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | Days to retain `mcp_tool_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
+| `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | (empty) | Local manifest file read once at startup to sync `transport=openapi` MCP servers (`actor=system/startup`); empty = no startup sync. The manifest is trusted configuration: whoever can write it decides outbound targets and credential bindings. `enabled` defaults to `false` (fail-closed), so entries need an explicit `enabled: true`. |
+| `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | (empty) | Trusted absolute root for local `spec_path` values (must exist, must not be a symlink or `/`, must not be world-writable). Empty = only `http(s)://` spec locations are accepted; local paths are rejected. |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | Days to retain `agent_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | Days to retain `guardrail_runs` rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | `90` | Days to retain `notifications` rows (`0` = keep forever). The notification service prunes at startup and then hourly; must be >= 0 and <= 36500. |
@@ -713,10 +716,13 @@ saved configuration.
 
 ## Secret encryption
 
-Three columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
-upstream `ai_model` row references one by `credential_id`), `webhooks.secret`, and
-`settings.smtp_password` (the SMTP password, write-only and never returned by the API).
-Model rows carry no key of their own. The three columns are covered by the same policy.
+Five columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
+upstream `ai_model` row references one by `credential_id`), `webhooks.secret`,
+`settings.smtp_password` (the SMTP password, write-only and never returned by the API),
+`assistant_config.internal_key_enc` (the management assistant's internal API key, write-only
+and never returned by the API) and `assistant_approvals.arguments_enc` (sealed approval
+arguments, cleared to empty when the approval reaches a terminal state). Model rows carry no
+key of their own. The five columns are covered by the same policy.
 
 | State | Behaviour |
 |-------|-----------|
@@ -776,8 +782,9 @@ does not double-encrypt. It requires a master key; run without one it exits with
 `-previous-master-key` (or `AIGATE_MASTER_KEY` / `AIGATE_PREVIOUS_MASTER_KEY`).
 The previous key requires a current key and must differ from it (same format);
 an invalid or identical pair refuses startup. When both are configured, startup
-launches a background rotation over `credentials.secrets_json`, `webhooks.secret`
-and `settings.smtp_password` on every replica. Rows are rewritten from `enc:v1:`
+launches a background rotation over `credentials.secrets_json`, `webhooks.secret`,
+`settings.smtp_password`, `assistant_config.internal_key_enc` and
+`assistant_approvals.arguments_enc` on every replica. Rows are rewritten from `enc:v1:`
 or old-key `enc:v2:` to a current-key `enc:v2:` with conditional updates, so
 concurrent writes are never overwritten; every replica can run it safely.
 The rotation result counts:
@@ -790,8 +797,10 @@ The rotation result counts:
   current or previous key (unknown `key-id` or corrupt ciphertext). They are
   logged with the table and row ID (never the value) and skipped permanently;
   they are not retried. Fix by restoring the key that can decrypt those rows or
-  by re-entering that credential, webhook secret or SMTP password. Resolve these
-  rows before removing `-previous-master-key`.
+  by re-entering that credential, webhook secret or SMTP password; re-save the
+  assistant config to rebuild the internal key (`assistant_config.internal_key_enc`),
+  and deny/cancel an approval whose sealed arguments (`assistant_approvals.arguments_enc`)
+  cannot be decrypted. Resolve these rows before removing `-previous-master-key`.
 - `failed` — rows whose update failed, and scan failures. These are retried every
   minute until they succeed or the process shuts down.
 
@@ -818,6 +827,73 @@ key.
 > unreadable and upstream calls fail. Store it in your secret manager, not in
 > the repository or the database. Rotation requires both keys to be configured
 > as described above; see "Upgrading to 0.4.0 and rotating the master key".
+
+## Management assistant
+
+The management assistant (API `/admin/assistant/*`, UI `/ui/assistant`, CLI `aigatectl assistant ...`)
+is **off by default** (`enabled=false`). No new required flag or environment variable is introduced:
+the existing master key protects its two encrypted columns, and an administrator enables the
+feature from the assistant settings page after choosing an enabled `chat` service model (and,
+optionally, an `openai-completions` reviewer model). On first enable, a dedicated internal API Key
+named `管理助手（自动创建）` is created in the same transaction under the acting administrator; its
+plaintext lives only encrypted in `assistant_config.internal_key_enc` and the API exposes only its
+prefix/state. Usage of assistant model calls is attributed to that key and its owner's quota, so
+exhausting the owner's quota or disabling the owner makes the assistant unavailable; key rotation,
+deletion or disabling on the ordinary keys page makes the config `ready=false` until it is re-saved
+or explicitly rebuilt (`rebuild_internal_key=true`, which also takes ownership). Model calls run
+in-process through the data plane (guardrails, context policy, quota/rate limits, routing cache,
+usage ledger, webhooks) but are excluded from the outer request-log/callback/metrics middleware.
+
+**Schema and migration.** The assistant adds six tables (`assistant_config`, `assistant_sessions`,
+`assistant_runs`, `assistant_session_events`, `assistant_run_events`, `assistant_approvals`).
+SQLite creates them through AutoMigrate at startup. On MySQL they are **not** auto-migrated:
+existing instances must stop the old binary (or accept that old replicas ignore the tables) and run
+
+```bash
+mysql -u... -p dbname < sql/20261228-admin-assistant.sql
+```
+
+before starting a binary that serves the assistant. That script uses plain `CREATE TABLE` and is
+**non-idempotent**: run it once; a second run fails with "table already exists" (fresh installs
+only import `sql/init.sql`, which already contains all six tables).
+
+**Rolling upgrade and rollback.** The old binary has no `/admin/assistant/*` routes and never reads
+or writes the new tables, so the script may be applied before the rollout; requests to assistant
+routes on old replicas return 404. Upgrade all replicas (or route assistant traffic only to upgraded
+replicas) before enabling the feature: while assistant traffic is served by a mixed pool, old
+replicas still return 404 and do not participate in the in-process runtime. To roll back, first set
+`enabled=false` on a new replica (stops new runs; in-flight runs are cancelled by graceful shutdown),
+then roll the binary back; **keep the six new tables** — the old binary tolerates them and they
+preserve audit/approval history. Dropping them requires stopping all assistant writers and loses
+session/approval history; it is neither required nor recommended. Pending approvals left behind by a
+rollback remain pending in the database until an upgraded binary runs the assistant
+cleanup/recovery path; the old binary never touches them. Neither the old nor the upgraded
+binary executes them automatically: approved-but-unclaimed approvals are aborted on recovery,
+never executed.
+
+**Master key rotation.** The rotation, `-migrate-encrypt` and the startup security self-check now
+cover five columns, including `assistant_config.internal_key_enc` and
+`assistant_approvals.arguments_enc`. During the dual-key window both the old and new ciphertexts
+remain readable, including the assistant's internal key and sealed pending approval arguments. If
+these columns are `unrecoverable` after removing the previous key, the assistant config reports
+`ready=false` (re-save it to rebuild the internal key) and an approval whose sealed arguments cannot
+be decrypted cannot be executed (deny or let it expire). Clear old tokenvault entries before removing
+`-previous-master-key` as usual.
+
+**Reverse proxy and SSE timeouts.** The assistant event stream
+(`GET /admin/assistant/sessions/{id}/stream`) is a long-lived `text/event-stream` response. It sends
+`Cache-Control: no-cache, no-store` and `X-Accel-Buffering: no`, and a `: keepalive` comment every
+15 seconds. For proxies (nginx, load balancers) disable response buffering for this path and set the
+read timeout **longer than the approval timeout** (`approval_timeout_seconds`, default 600s) and,
+because a run may last up to 30 minutes, preferably longer than the run duration; do not retry or
+buffer POST requests to `/admin/assistant/*`, and ensure idle keepalive timeouts exceed 15 seconds.
+Do not rewrite or compress the SSE body. **Session affinity is required:** live SSE fan-out is
+process-local (events are persisted for reconnect replay, but live chunks and approval cards are
+pushed only to subscribers on the replica running the run, and `secret_once` is never persisted).
+Configure sticky routing for `/admin/assistant/*` so each conversation's messages, stream,
+decisions and cancellation stay on one replica (for example a cookie- or session-id-based affinity
+policy); without it, reconnecting can replay persisted events but live delivery and one-time
+secrets are lost.
 
 ## Docker
 
@@ -918,6 +994,13 @@ cloud metadata addresses) stays blocked in every configuration. The same policy
 applies to webhook delivery (and SMTP), so a webhook receiver on a private network
 is governed by the same switch.
 
+**OpenAPI MCP servers use the same tier.** A `http(s)://` `spec_path` and the `base_url` of an
+`openapi` server both go through this policy; loopback is private too, so calling a local OpenAPI
+service such as `http://127.0.0.1:8080` needs the explicit opt-in (or `-dev`), with no
+per-server bypass. Note that `-allow-private-upstreams` is a **process-wide** switch: enabling
+it for one local OpenAPI service simultaneously widens the outbound surface of webhook delivery,
+SMTP and model upstreams for the whole process. The permanently denied set is unchanged.
+
 Environment proxies (`HTTP_PROXY` / `HTTPS_PROXY`) are **not** honored for
 upstream requests: with a proxy, the dial-time check would validate the proxy
 address instead of the real target, which conflicts with the always-on SSRF
@@ -956,8 +1039,9 @@ never prints key material or tokens. Each finding is one structured slog line
 | `secret_rows` | `table`, `column`, `plaintext`, `current_key`, `legacy_v1`, `unknown_key` (one line per column; plus `action`: `run -migrate-encrypt` when plaintext rows exist) | any plaintext, legacy `enc:v1:`, or `unknown_key` row (any `enc:v2:` row not sealed by the current key, including old-key rows during a rotation window); or ciphertext rows while encryption is disabled; a failed scan is one line with `error` |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-The three scanned columns are `credentials.secrets_json`, `webhooks.secret` and
-`settings.smtp_password`. Plaintext rows in production are only warned about and
+The five scanned columns are `credentials.secrets_json`, `webhooks.secret`,
+`settings.smtp_password`, `assistant_config.internal_key_enc` and
+`assistant_approvals.arguments_enc`. Plaintext rows in production are only warned about and
 do not block startup: run `-migrate-encrypt` or re-save the configuration to
 encrypt them. `legacy_v1` rows remain readable while the key that sealed them is
 configured (current or previous); the dual-key rotation rewrites them to
@@ -1083,7 +1167,9 @@ the production default is now `false`.
    plus any other script required by the `CHANGELOG.md`
    0.4.0 notes and the MySQL sections below — and rebuild from the updated
    `sql/init.sql` for the `protocol_type` JSON-array change. SQLite uses
-   AutoMigrate at startup.
+   AutoMigrate at startup. (The management assistant is an Unreleased feature, not part of
+   0.4.0; existing MySQL instances that enable it additionally need
+   `sql/20261228-admin-assistant.sql` — see "Management assistant".)
 3. Start 0.4.0 on all replicas with the same master key the 0.3.0 deployment used,
    or set a master key now if it had none (no previous key is needed in this step).
 4. Confirm the startup self-check reports encryption enabled with the expected
@@ -1106,14 +1192,16 @@ Every replica must run 0.4.0, and the key ring must switch on all replicas toget
    requests; never roll the key-ring change replica by replica. Do not configure
    the previous key on only some replicas.
 2. The gateway starts background rotation of `credentials.secrets_json`,
-   `webhooks.secret` and `settings.smtp_password`; concurrent replicas are safe
+   `webhooks.secret`, `settings.smtp_password`, `assistant_config.internal_key_enc`
+   and `assistant_approvals.arguments_enc`; concurrent replicas are safe
    because updates are conditional. On every replica wait for
    `master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)`.
    `migrated` and `skipped` are normal. If `unrecoverable > 0`, those rows are
    logged and skipped permanently: restore the key that can decrypt them or
-   re-enter that credential, webhook secret or SMTP password, then restart the
-   replica so rotation runs again (it is idempotent). `failed` rows and scan
-   errors retry every minute automatically.
+   re-enter that credential, webhook secret or SMTP password (re-save the assistant
+   config to rebuild its internal key; deny or cancel an approval with undecryptable
+   sealed arguments), then restart the replica so rotation runs again (it is
+   idempotent). `failed` rows and scan errors retry every minute automatically.
 3. Clear tokenvault entries sealed with the old key (Redis keys under the
    `aigate:pii:` prefix) in a maintenance window, or confirm they have expired.
    In-process (no Redis) entries are cleared by restarting the gateway.
@@ -1444,7 +1532,10 @@ AutoMigrate at startup. Scripts containing only `CREATE TABLE IF NOT EXISTS`
 (`sql/20261225-quota-increase-request.sql`, `sql/20261228-memory-bindings.sql`) are safe to
 re-run; scripts with `ALTER TABLE`
 are upgrade-only, and a second run fails with `Duplicate column name` / `Duplicate key name`,
-deliberately.
+deliberately. (The management assistant is an Unreleased feature, not part of 0.4.0; its
+`sql/20261228-admin-assistant.sql` script uses plain `CREATE TABLE` without `IF NOT EXISTS`,
+is also upgrade-only, and is required on existing MySQL instances that enable the assistant —
+see "Management assistant".)
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # user/group/site limits + quota_soft_alerts
@@ -1458,4 +1549,5 @@ mysql -u... -p dbname < sql/20261226-mcp-summary.sql           # mcp_servers pro
 mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + quota/outbox tables
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps settings columns + alert override/state tables
 mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings table
+mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers spec_path/base_url/source columns (MySQL only)
 ```

@@ -86,6 +86,32 @@ func (s *Store) EffectiveAllowedModelIDs(ctx context.Context, ownerID, groupID u
 	return out, true, nil
 }
 
+// ValidateKeyBindingModelScope 校验密钥绑定不超出属主的有效允许模型集合：
+// 未配置任何白名单时不限制；wildcard 0 跳过校验（运行时仍按白名单过滤）。
+// 返回英文提示文案（空串 = 通过）与存储错误。管理面密钥创建/更新与助手内部密钥共用同一口径。
+func (s *Store) ValidateKeyBindingModelScope(
+	ctx context.Context,
+	ownerID, groupID uint,
+	bindings []uint,
+) (string, error) {
+	allowed, restricted, err := s.EffectiveAllowedModelIDs(ctx, ownerID, groupID)
+	if err != nil {
+		return "", err
+	}
+	if !restricted {
+		return "", nil
+	}
+	for _, id := range bindings {
+		if id == 0 {
+			continue
+		}
+		if _, ok := allowed[id]; !ok {
+			return fmt.Sprintf("model %d not available for this user", id), nil
+		}
+	}
+	return "", nil
+}
+
 // ValidateDownstreamModelIDs 校验模型 ID 列表：所有 >0 的 ID 必须是活跃的下游服务模型
 // （ai_model 中 model_type=down 的行）；0 表示通配，跳过校验。
 // 不存在时返回稳定错误 "model %d not found"。
