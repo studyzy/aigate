@@ -72,11 +72,12 @@ function flattenBuiltinOperations(catalog: MCPTool[]): BuiltinOperation[] {
   );
 }
 
-/** 内置服务器只提交方法白名单：全开为空名单、全关为 `:disabled` 哨兵、部分为选中项升序。 */
+/** 内置服务器只提交方法白名单：全开为空名单、全关或空目录为 `:disabled` 哨兵、部分为选中项升序。 */
 function builtinInput(operations: BuiltinOperation[], enabled: Set<string>): MCPServerInput {
   const selected = operations.filter((op) => enabled.has(op.key)).map((op) => op.key);
-  if (selected.length === operations.length) return { tool_allowlist: [], tool_denylist: [] };
+  // 空目录时 0 既等于全选也等于全不选：按 fail-closed 处理，避免把限制名单悄悄放大成全开。
   if (selected.length === 0) return { tool_allowlist: [BUILTIN_DISABLED_ENTRY], tool_denylist: [] };
+  if (selected.length === operations.length) return { tool_allowlist: [], tool_denylist: [] };
   return { tool_allowlist: selected.sort(), tool_denylist: [] };
 }
 
@@ -239,11 +240,11 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
             {t("common.cancel")}
           </Button>
           <Button
-            disabled={save.isPending || (builtin && (loadingCatalog || catalog === null))}
+            disabled={save.isPending || (builtin && (loadingCatalog || catalog === null || builtinOps.length === 0))}
             onClick={() => {
               if (builtin) {
-                // 方法清单未就绪时不提交，避免把服务器误置为全禁用或全启用。
-                if (loadingCatalog || catalog === null) return;
+                // 方法清单未就绪或为空目录时不提交，避免把服务器误置为全禁用或全启用。
+                if (loadingCatalog || catalog === null || builtinOps.length === 0) return;
                 save.mutate();
                 return;
               }

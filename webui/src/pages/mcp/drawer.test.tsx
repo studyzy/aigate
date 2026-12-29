@@ -358,4 +358,20 @@ describe("MCPServerDrawer", () => {
     });
     expect(await within(dialog).findByRole("checkbox", { name: "pets:list_pets" })).toBeTruthy();
   });
+
+  it("keeps saving disabled when a built-in method catalog resolves empty", async () => {
+    mountDrawer(builtinServer(9, "aigate"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit MCP server" });
+    await act(async () => {
+      pending.catalog[0]([]);
+    });
+    expect(await within(dialog).findByText("No tools available")).toBeTruthy();
+    expect(within(dialog).queryByRole("checkbox")).toBeNull();
+    const save = within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(save);
+    expect(
+      vi.mocked(api).mock.calls.some(([path, init]) => path === "/admin/mcp/servers/9" && init?.method === "PUT"),
+    ).toBe(false);
+  });
 });
