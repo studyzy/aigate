@@ -12,7 +12,7 @@
 -- ---------------------------------------------------------------------------
 ALTER TABLE `llm_usage_logs`
     ADD COLUMN `session_key` VARCHAR(64) NOT NULL DEFAULT ''
-        COMMENT 'session grouping key (64-hex); empty when no session',
+        COMMENT 'session grouping key (64-hex), empty when no session',
     ADD COLUMN `session_id` VARCHAR(128) NOT NULL DEFAULT ''
         COMMENT 'sanitized raw session id (e.g. X-Conversation-ID) for display';
 
