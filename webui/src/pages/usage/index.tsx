@@ -27,14 +27,25 @@ import { uniqueLabels } from "@/lib/labels";
 
 import { cacheReadRatio, compareNanos, sharePercent, successRate } from "./aggregation";
 import { RankingTable, dashboardPath, type RankingOrder, type RankingSort } from "./RankingTable";
+import { SessionsTab } from "./SessionsTab";
 import { TurnsTab } from "./TurnsTab";
 
 const RANKING_PAGE_SIZE = 50;
 
-type Tab = "overview" | "models" | "keys" | "users" | "groups" | "agents" | "endpoints" | "logs";
+type Tab = "overview" | "models" | "keys" | "users" | "groups" | "agents" | "endpoints" | "logs" | "sessions";
 type EntityFilter = "provider_model_id" | "service_model_id" | "api_key_id" | "user_id" | "group_id" | "endpoint";
 
-const TABS: readonly Tab[] = ["overview", "models", "keys", "users", "groups", "agents", "endpoints", "logs"];
+const TABS: readonly Tab[] = [
+  "overview",
+  "models",
+  "keys",
+  "users",
+  "groups",
+  "agents",
+  "endpoints",
+  "logs",
+  "sessions",
+];
 const ENTITY_FILTERS: readonly EntityFilter[] = [
   "provider_model_id",
   "service_model_id",
@@ -58,6 +69,14 @@ const RANKING_GROUP_BY: Partial<Record<Tab, DashboardGroupBy>> = {
   agents: "agent",
   endpoints: "endpoint",
 };
+// 轮次/会话共用同一组过滤键。
+const TURNS_FILTERS: readonly EntityFilter[] = [
+  "provider_model_id",
+  "service_model_id",
+  "api_key_id",
+  "user_id",
+  "group_id",
+];
 const APPLICABLE_FILTERS: Record<Tab, readonly EntityFilter[]> = {
   overview: [],
   models: ["provider_model_id", "service_model_id"],
@@ -66,7 +85,8 @@ const APPLICABLE_FILTERS: Record<Tab, readonly EntityFilter[]> = {
   groups: ["group_id"],
   agents: [],
   endpoints: ["endpoint"],
-  logs: ["provider_model_id", "service_model_id", "api_key_id", "user_id", "group_id"],
+  logs: TURNS_FILTERS,
+  sessions: TURNS_FILTERS,
 };
 const SORTS: readonly RankingSort[] = ["cost", "requests", "tokens", "success_rate", "dimension"];
 
@@ -578,6 +598,19 @@ export function UsagePage() {
             userNames={userNames}
             groupNames={groupNames}
             modelCurrencies={modelCurrencies}
+          />
+        ) : tab === "sessions" ? (
+          <SessionsTab
+            start={start}
+            end={end}
+            page={page}
+            onPage={(next) => patch({ page: String(next) })}
+            filters={logsFilters}
+            onClearFilters={() => patch(TURNS_FILTER_CLEAR)}
+            keyNames={keyNames}
+            userNames={userNames}
+            groupNames={groupNames}
+            onViewTurns={() => selectTab("logs")}
           />
         ) : (
           <>

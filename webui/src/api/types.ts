@@ -806,6 +806,48 @@ export interface UsageTurnsResponse {
   currency: string;
 }
 
+/** UsageSessionModel 是会话内出现过的上游模型摘要（按 provider、model 去重）。 */
+export interface UsageSessionModel {
+  provider: string;
+  model: string;
+}
+
+/** UsageSession 是 /admin/usage/sessions 的一行会话聚合；key 是会话键（按 API Key 作用域），只含摘要。 */
+export interface UsageSession {
+  key: string;
+  session_id: string;
+  started_at: string;
+  ended_at: string;
+  api_key_id: ID;
+  user_id: ID;
+  group_id: ID;
+  turn_count: number;
+  call_count: number;
+  success_count: number;
+  failure_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  prompt_cache_read_tokens: number;
+  prompt_cache_write_tokens: number;
+  /** 会话内结算币种金额合计（纳元十进制字符串）。 */
+  cost_platform_nanos: string;
+  /** 会话内非空智能体去重列表。 */
+  agents: string[];
+  /** 会话内非空模型去重列表。 */
+  models: UsageSessionModel[];
+}
+
+/** UsageSessionsResponse 是 /admin/usage/sessions 的响应体；只含摘要，展开轮次走 /admin/usage/turns。 */
+export interface UsageSessionsResponse {
+  sessions: UsageSession[];
+  total: number;
+  page: number;
+  page_size: number;
+  /** 结算币种，会话费用合计用它展示。 */
+  currency: string;
+}
+
 export type GroupBy = "date" | "model" | "key" | "user" | "group";
 
 export type DashboardGroupBy = "date" | "model" | "key" | "user" | "group" | "agent" | "endpoint" | "status_code";

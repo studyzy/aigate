@@ -13,11 +13,14 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
 
 import { UsagePage } from "./index";
 
 const mockApi = vi.hoisted(() => {
   const calls: string[] = [];
+  const state = { emptySessions: false };
+  const longSessionId = "conv-session-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
   const fn = vi.fn((path: string) => {
     calls.push(path);
     if (path === "/admin/provider-models") {
@@ -370,9 +373,88 @@ const mockApi = vi.hoisted(() => {
         currency: "CNY",
       });
     }
+    if (path.startsWith("/admin/usage/sessions?")) {
+      if (state.emptySessions) {
+        return Promise.resolve({ sessions: [], total: 0, page: 1, page_size: 20, currency: "CNY" });
+      }
+      return Promise.resolve({
+        sessions: [
+          {
+            key: "session-key-1",
+            session_id: longSessionId,
+            started_at: "2026-12-21T09:00:00Z",
+            ended_at: "2026-12-21T10:05:00Z",
+            api_key_id: 31,
+            user_id: 41,
+            group_id: 51,
+            turn_count: 3,
+            call_count: 5,
+            success_count: 5,
+            failure_count: 0,
+            prompt_tokens: 1200,
+            completion_tokens: 300,
+            total_tokens: 1500,
+            prompt_cache_read_tokens: 20,
+            prompt_cache_write_tokens: 10,
+            cost_platform_nanos: "2500000000",
+            agents: ["codex"],
+            models: [{ provider: "openai", model: "gpt-4o" }],
+          },
+          {
+            key: "session-key-2",
+            session_id: "conv-shared",
+            started_at: "2026-12-20T08:00:00Z",
+            ended_at: "2026-12-20T09:00:00Z",
+            api_key_id: 31,
+            user_id: 41,
+            group_id: 51,
+            turn_count: 2,
+            call_count: 3,
+            success_count: 2,
+            failure_count: 1,
+            prompt_tokens: 200,
+            completion_tokens: 50,
+            total_tokens: 250,
+            prompt_cache_read_tokens: 5,
+            prompt_cache_write_tokens: 0,
+            cost_platform_nanos: "100000000",
+            agents: ["dsh"],
+            models: [
+              { provider: "openai", model: "gpt-4o" },
+              { provider: "anthropic", model: "claude-sonnet-4" },
+            ],
+          },
+          {
+            key: "session-key-3",
+            session_id: "conv-shared",
+            started_at: "2026-12-19T06:00:00Z",
+            ended_at: "2026-12-19T07:00:00Z",
+            api_key_id: 31,
+            user_id: 41,
+            group_id: 51,
+            turn_count: 1,
+            call_count: 1,
+            success_count: 1,
+            failure_count: 0,
+            prompt_tokens: 10,
+            completion_tokens: 5,
+            total_tokens: 15,
+            prompt_cache_read_tokens: 0,
+            prompt_cache_write_tokens: 0,
+            cost_platform_nanos: "0",
+            agents: ["codex"],
+            models: [{ provider: "anthropic", model: "claude-sonnet-4" }],
+          },
+        ],
+        total: 3,
+        page: 1,
+        page_size: 20,
+        currency: "CNY",
+      });
+    }
     return Promise.resolve({});
   });
-  return { fn, calls };
+  return { fn, calls, state, longSessionId };
 });
 
 vi.mock("@/lib/api", () => ({
@@ -406,6 +488,7 @@ describe("UsagePage dashboard", () => {
     setLang("en");
     vi.mocked(api).mockClear();
     mockApi.calls.length = 0;
+    mockApi.state.emptySessions = false;
   });
 
   it("renders overview by default and issues the three overview queries", async () => {
@@ -639,5 +722,133 @@ describe("UsagePage dashboard", () => {
 
     expect(await screen.findByText("beta-project")).toBeTruthy();
     expect(await screen.findByText("alice")).toBeTruthy();
+  });
+
+  it("renders the sessions tab after turns and requests sessions endpoint with page params and filters", async () => {
+    renderPage("/usage?tab=sessions&api_key_id=31&provider_model_id=11");
+
+    await waitFor(() => {
+      expect(mockApi.calls.some((path) => path.startsWith("/admin/usage/sessions?"))).toBe(true);
+    });
+    const sessionsPath = mockApi.calls.find((path) => path.startsWith("/admin/usage/sessions?")) ?? "";
+    const params = new URLSearchParams(sessionsPath.split("?")[1]);
+    expect(params.get("page")).toBe("1");
+    expect(params.get("page_size")).toBe("20");
+    expect(params.get("start")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(params.get("end")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(params.get("api_key_id")).toBe("31");
+    expect(params.get("provider_model_id")).toBe("11");
+    expect(mockApi.calls.some((path) => path.startsWith("/admin/usage/turns?"))).toBe(false);
+
+    const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent);
+    expect(tabs.indexOf("Sessions")).toBeGreaterThan(tabs.indexOf("Turns"));
+    expect(screen.getByRole("tab", { name: "Sessions" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("renders session summary rows with agents, models, status and truncated ids", async () => {
+    renderPage("/usage?tab=sessions");
+
+    const table = (await screen.findByRole("table")) as HTMLTableElement;
+    await waitFor(() => {
+      expect(table.tBodies[0].rows).toHaveLength(3);
+    });
+    const rows = Array.from(table.tBodies[0].rows) as HTMLElement[];
+
+    // 长会话 ID 视觉截断但保留全文 title。
+    const longId = within(rows[0]).getByTitle(mockApi.longSessionId);
+    expect(longId.textContent).toBe(mockApi.longSessionId);
+    expect(longId.className).toContain("truncate");
+    expect(longId.className).toContain("max-w-");
+
+    expect(within(rows[0]).getByText(formatDateTime("2026-12-21T10:05:00Z"))).toBeTruthy();
+    expect(within(rows[0]).getByText("codex")).toBeTruthy();
+    expect(rows[0].querySelector('[data-brand-icon="codex"]')).toBeTruthy();
+    expect(within(rows[0]).getByText("gpt-4o")).toBeTruthy();
+    expect(rows[0].querySelector('[data-brand-icon="openai"]')).toBeTruthy();
+    expect(within(rows[0]).getByText("5 succeeded")).toBeTruthy();
+    expect(within(rows[0]).getByText("3")).toBeTruthy();
+    expect(within(rows[0]).getByText("5")).toBeTruthy();
+    expect(within(rows[0]).getByText("1,200")).toBeTruthy();
+    expect(within(rows[0]).getByText("300")).toBeTruthy();
+    expect(within(rows[0]).getByText("1,500")).toBeTruthy();
+    expect(within(rows[0]).getByText("¥2.50")).toBeTruthy();
+
+    // 失败会话显示成功/失败徽标，多模型沿用现有文案。
+    expect(within(rows[1]).getByText("2 succeeded · 1 failed")).toBeTruthy();
+    expect(within(rows[1]).getByText("2 models")).toBeTruthy();
+    expect(within(rows[1]).getByText("¥0.10")).toBeTruthy();
+
+    // 同一 session_id 不同会话键的各占一行，行 key 用 session.key 而非 session_id。
+    expect(screen.getAllByText("conv-shared")).toHaveLength(2);
+    expect(within(rows[2]).getByText("¥0.00")).toBeTruthy();
+  });
+
+  it("preserves filters across turns/sessions and resets page", async () => {
+    renderPage("/usage?tab=logs&api_key_id=31&page=2");
+
+    await waitFor(() => {
+      expect(
+        mockApi.calls.some(
+          (path) =>
+            path.startsWith("/admin/usage/turns?") && path.includes("api_key_id=31") && path.includes("page=2"),
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Sessions" }));
+    await waitFor(() => {
+      const search = screen.getByTestId("location").textContent ?? "";
+      expect(search).toContain("tab=sessions");
+      expect(search).toContain("api_key_id=31");
+      expect(search).not.toContain("page=");
+      expect(search).not.toContain("sort=");
+      expect(search).not.toContain("order=");
+    });
+    await waitFor(() => {
+      expect(
+        mockApi.calls.some(
+          (path) =>
+            path.startsWith("/admin/usage/sessions?") &&
+            path.includes("api_key_id=31") &&
+            path.includes("page=1"),
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Turns" }));
+    await waitFor(() => {
+      const search = screen.getByTestId("location").textContent ?? "";
+      expect(search).toContain("tab=logs");
+      expect(search).toContain("api_key_id=31");
+      expect(search).not.toContain("page=");
+      expect(search).not.toContain("sort=");
+      expect(search).not.toContain("order=");
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Sessions" }));
+    const clearButton = await screen.findByRole("button", { name: "Clear filters" });
+    fireEvent.click(clearButton);
+    await waitFor(() => {
+      const search = screen.getByTestId("location").textContent ?? "";
+      expect(search).not.toContain("api_key_id=");
+      expect(search).toContain("tab=sessions");
+    });
+  });
+
+  it("renders sessions specific empty state", async () => {
+    mockApi.state.emptySessions = true;
+    renderPage("/usage?tab=sessions");
+
+    expect(await screen.findByText("No sessions in this time range")).toBeTruthy();
+    expect(screen.getByText(/Sessions only apply to new requests/)).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "View turns" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("location").textContent).toContain("tab=logs");
+    });
+    await waitFor(() => {
+      expect(mockApi.calls.some((path) => path.startsWith("/admin/usage/turns?"))).toBe(true);
+    });
   });
 });
