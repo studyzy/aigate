@@ -202,7 +202,7 @@ func geminiToOpenAIForModel(resp []byte, model string) ([]byte, *Usage, error) {
 
 // geminiExtractPartsWithState 从 parts 拆正文/思考/工具调用，签名按 FIFO 队列与 functionCall 配对。
 // pendingSigs 由调用方持有：非流式为单次响应局部切片，流式跨帧保留；本函数绝不在结尾清空它。
-// 自身带签名的 functionCall 直接用自身签名（不弹队列）；无签名时才弹队首暂存签名。
+// 自身带签名的 functionCall 用自身签名，并在队列非空时同时弹掉队首一个暂存签名；自身无签名时弹出队首暂存签名使用。
 func geminiExtractPartsWithState(c *geminiContent, pendingSigs *[][]byte, seq *int) (content, reasoning string, toolCalls []any) {
 	if c == nil {
 		return "", "", nil
@@ -228,6 +228,9 @@ func geminiExtractPartsWithState(c *geminiContent, pendingSigs *[][]byte, seq *i
 			var sig []byte
 			if own := geminiDecodeSignature(p.ThoughtSignature); len(own) > 0 {
 				sig = own
+				if len(*pendingSigs) > 0 {
+					*pendingSigs = (*pendingSigs)[1:]
+				}
 			} else if len(*pendingSigs) > 0 {
 				sig = (*pendingSigs)[0]
 				*pendingSigs = (*pendingSigs)[1:]

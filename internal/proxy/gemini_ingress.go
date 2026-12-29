@@ -259,7 +259,9 @@ func (h *Handler) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 		writeGeminiError(w, http.StatusBadRequest, msgInvalidJSON)
 		return
 	}
-	openAIBody, err := geminiRequestToOpenAI(modelName, rawBody)
+	// 前置仅做模型解析/配额估算与轮次统计：用宽松转换接受多候选或纯非文本媒体 part，
+	// 绝不改变直通 rawBody；真正走桥接时在 geminiOpenAIConversionAttempt 内再做严格校验。
+	openAIBody, err := geminiRequestToOpenAIWithOptions(modelName, rawBody, false)
 	if err != nil {
 		writeGeminiError(w, http.StatusBadRequest, err.Error())
 		return
@@ -301,28 +303,96 @@ func (h *Handler) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 
 	// 13. 分派与 guardrailSink：sink 挂在已包好的 writer（terminalGate）之外，
 	// Commit 完成 post_call、延迟记账与终态门释放后才允许 arrW.Finish 闭合 JSON 数组。
-	if h.guardrails == nil {
-		h.forwardGeminiWithFallback(w, r, key, resolved, pre.rawBody, pre.openAIBody, modelName, isStream, start)
-		if arrW != nil {
-			arrW.Finish()
+	finishJSONArray := func(ok bool) {
+		if arrW == nil {
+			return
 		}
+		// 只有正常完成、2xx 且未发生任何尾帧门/数组写出异常时才补闭合 "]"；异常一律不伪造完整数组。
+		if ok && arrW.statusCode >= http.StatusOK && arrW.statusCode < http.StatusMultipleChoices &&
+			!geminiTerminalGateAborted(r.Context()) && arrW.writeErr == nil {
+			arrW.Finish()
+		} else {
+			arrW.Abort()
+		}
+	}
+	if h.guardrails == nil {
+		ok := h.forwardGeminiWithFallback(w, r, key, resolved, pre.rawBody, pre.openAIBody, modelName, isStream, start)
+		finishJSONArray(ok)
 		return
 	}
 	sink := newGuardrailSink(w, h.guardrails, pre.meta)
 	sink.ctx = r.Context()
 	sink.SetDetokenizer(h.guardrails.DetokenizerFor(r.Context(), pre.meta, pre.producedTokens))
 	sink.writeError = writeGeminiGuardrailError
-	h.forwardGeminiWithFallback(sink, r, key, resolved, pre.rawBody, pre.openAIBody, modelName, isStream, start)
-	if err := sink.Commit(newGeminiResponseSurface); err != nil && errors.Is(err, errQuotaUnavailable) {
+	forwardOK := h.forwardGeminiWithFallback(sink, r, key, resolved, pre.rawBody, pre.openAIBody, modelName, isStream, start)
+	commitErr := sink.Commit(newGeminiResponseSurface)
+	if commitErr != nil && errors.Is(commitErr, errQuotaUnavailable) {
 		if isStream {
-			slog.Warn("deferred usage accounting failed on stream", "error", err)
+			slog.Warn("deferred usage accounting failed on stream", "error", commitErr)
 		} else {
-			h.writeUsageRecordError(w, r, err)
+			h.writeUsageRecordError(w, r, commitErr)
 		}
 	}
-	if arrW != nil {
-		arrW.Finish()
+	status := sink.statusOr()
+	finishJSONArray(forwardOK && commitErr == nil && !sink.aborted &&
+		status >= http.StatusOK && status < http.StatusMultipleChoices)
+}
+
+// geminiRequestToOpenAIWithOptions 在严格桥接转换之外提供前置估算专用的宽松模式：
+// strictBridge=false 要求 contents 为非空数组，忽略 candidateCount 限制；当内容全是桥接不支持的非文本 part
+// 导致非 system 消息为空时，补一条仅供 token 估算与轮次统计的占位 user 消息，不影响上游直通 body。
+func geminiRequestToOpenAIWithOptions(modelName string, rawBody []byte, strictBridge bool) (map[string]any, error) {
+	if strictBridge {
+		return geminiRequestToOpenAI(modelName, rawBody)
 	}
+	var req map[string]any
+	if err := json.Unmarshal(rawBody, &req); err != nil || req == nil {
+		return geminiRequestToOpenAI(modelName, rawBody)
+	}
+	contents, ok := req["contents"].([]any)
+	if !ok {
+		return nil, errors.New("contents is required")
+	}
+	if len(contents) == 0 {
+		return nil, errors.New("contents must not be empty")
+	}
+	if gc, ok := req["generationConfig"].(map[string]any); ok && gc != nil {
+		gcCopy := make(map[string]any, len(gc))
+		for k, v := range gc {
+			gcCopy[k] = v
+		}
+		delete(gcCopy, "candidateCount")
+		req["generationConfig"] = gcCopy
+	}
+	relaxedRaw, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("marshal relaxed gemini request: %w", err)
+	}
+	out, err := geminiRequestToOpenAI(modelName, relaxedRaw)
+	if err == nil {
+		return out, nil
+	}
+	if err.Error() != "contents must not be empty" {
+		return nil, err
+	}
+	relaxedContents := make([]any, 0, len(contents)+1)
+	relaxedContents = append(relaxedContents, contents...)
+	relaxedContents = append(relaxedContents, map[string]any{
+		"role":  "user",
+		"parts": []any{map[string]any{"text": "[non-text gemini content]"}},
+	})
+	req["contents"] = relaxedContents
+	placeholderRaw, mErr := json.Marshal(req)
+	if mErr != nil {
+		return nil, fmt.Errorf("marshal placeholder gemini request: %w", mErr)
+	}
+	return geminiRequestToOpenAI(modelName, placeholderRaw)
+}
+
+// geminiTerminalGateAborted 报告请求上下文上的尾帧门是否执行过 Abort。
+func geminiTerminalGateAborted(ctx context.Context) bool {
+	g := terminalGateFromContext(ctx)
+	return g != nil && g.aborted
 }
 
 // geminiPreCallResult 是 pre_call 之后的转发材料与响应侧复用的 Meta。
@@ -444,7 +514,7 @@ func (h *Handler) runGeminiPreCall(
 		newRaw, err := surface.Bytes()
 		var rb map[string]any
 		if err == nil && len(newRaw) > 0 {
-			rb, err = geminiRequestToOpenAI(modelName, newRaw)
+			rb, err = geminiRequestToOpenAIWithOptions(modelName, newRaw, false)
 		}
 		// 安全红线：mask/strip 后重转失败绝不回退未脱敏的 resolvedOpenAIBody（防 PII 泄漏）。
 		if err != nil || rb == nil {
@@ -494,6 +564,7 @@ func writeGeminiGuardrailError(w http.ResponseWriter, status int, d guardrailErr
 }
 
 // forwardGeminiWithFallback 在 Gemini 入口按 L1 重试 → L3 fallback 的顺序尝试候选模型。
+// 返回 completedOK=true 表示最终交付给客户端的结果正常完成且未以错误收尾。
 //
 // 不变式：只要已经向客户端写出过字节，就绝不换模型（流式换模型会产生两个起始事件）。
 func (h *Handler) forwardGeminiWithFallback(
@@ -506,12 +577,12 @@ func (h *Handler) forwardGeminiWithFallback(
 	modelName string,
 	isStream bool,
 	start time.Time,
-) {
+) bool {
 	ctx := r.Context()
 	chain, ferr := h.fallbackChainFor(ctx, key, primary, openAIBody, KindChat, model.ModelTypeGemini)
 	if ferr != nil {
 		h.writeUsageRecordError(w, r, ferr)
-		return
+		return false
 	}
 	tried := map[uint]bool{}
 	sel := &fallbackSelection{}
@@ -526,20 +597,20 @@ func (h *Handler) forwardGeminiWithFallback(
 		target, quotaErr := h.nextAttemptTarget(ctx, chain, tried, sel, reserved, quotaTarget)
 		if quotaErr != nil {
 			h.writeUsageRecordError(w, r, quotaErr)
-			return
+			return false
 		}
 		if target == nil {
 			if !sel.attempted && sel.quotaSkipped {
 				h.writeIngressQuotaExceeded(w, r, key, primary, sel.quotaStatus)
-				return
+				return false
 			}
 			if !sel.attempted && sel.rateLimited {
 				h.writeRateLimitExceeded(w, r, msgUpstreamRateLimit, sel.effectiveRetryAfter())
-				return
+				return false
 			}
 			abortGuardrailSink(w, nil)
 			writeGeminiError(w, http.StatusBadGateway, msgUpstreamConnect)
-			return
+			return false
 		}
 		sel.attempted = true
 		callback.ObserveAttempt(ctx)
@@ -553,8 +624,9 @@ func (h *Handler) forwardGeminiWithFallback(
 		}
 
 		var outcome attemptOutcome
+		attemptOK := false
 		if target.ModelType == model.ModelTypeGemini {
-			outcome = h.geminiPassthroughAttempt(w, r, attemptCtx, key, target, rawBody, openAIBody,
+			outcome, attemptOK = h.geminiPassthroughAttempt(w, r, attemptCtx, key, target, rawBody, openAIBody,
 				primary.ServiceModelName, isStream, start, canFallback)
 		} else {
 			// 浅拷贝避免原地污染共享 openAIBody（供后续尝试或限流/配额上下文复用）。
@@ -570,7 +642,7 @@ func (h *Handler) forwardGeminiWithFallback(
 						"error", "rewrite returned nil", "model", target.ModelID)
 					abortGuardrailSink(w, nil)
 					writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
-					return
+					return false
 				}
 				bodyMap = nil
 				if err := json.Unmarshal(rewritten, &bodyMap); err != nil || bodyMap == nil {
@@ -578,7 +650,7 @@ func (h *Handler) forwardGeminiWithFallback(
 						"error", err, "model", target.ModelID)
 					abortGuardrailSink(w, nil)
 					writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
-					return
+					return false
 				}
 			}
 			bodyMap["stream"] = isStream
@@ -587,9 +659,9 @@ func (h *Handler) forwardGeminiWithFallback(
 				slog.Error("gemini bridge body marshal failed", "error", mErr, "model", target.ModelID)
 				abortGuardrailSink(w, nil)
 				writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
-				return
+				return false
 			}
-			outcome = h.geminiOpenAIConversionAttempt(w, r, attemptCtx, key, target, bodyBytes,
+			outcome, attemptOK = h.geminiOpenAIConversionAttempt(w, r, attemptCtx, key, target, rawBody, bodyBytes,
 				primary.ServiceModelName, isStream, start, canFallback)
 		}
 
@@ -617,7 +689,7 @@ func (h *Handler) forwardGeminiWithFallback(
 		if outcome.err != nil && outcome.committed {
 			abortGuardrailSink(w, outcome.err)
 		}
-		return
+		return attemptOK && outcome.err == nil && outcome.failure == nil
 	}
 }
 
@@ -767,6 +839,7 @@ func writeGeminiUpstreamError(w http.ResponseWriter, status int, body []byte) {
 }
 
 // geminiPassthroughAttempt 发起一次「Gemini 入口 × Gemini 原生上游」的同协议直通尝试。
+// 返回的 bool 仅在正常完成且状态为 2xx、流式读写与用量记账均未出错时为 true。
 func (h *Handler) geminiPassthroughAttempt(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -779,12 +852,12 @@ func (h *Handler) geminiPassthroughAttempt(
 	isStream bool,
 	start time.Time,
 	canFallback bool,
-) attemptOutcome {
+) (attemptOutcome, bool) {
 	outBody, err := buildGeminiPassthroughBody(rawBody, key.MaxTokens, target, openAIBody)
 	if err != nil {
 		slog.Error("gemini passthrough body rewrite failed", "error", err, "model", target.ModelID, "downstream", downstreamName)
 		writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true}, false
 	}
 
 	url := provider.GeminiGenerateContentURL(target.URL, target.ModelID, isStream)
@@ -792,7 +865,7 @@ func (h *Handler) geminiPassthroughAttempt(
 	if err != nil {
 		slog.Error("build gemini passthrough request failed", "error", err, "model", target.ModelID)
 		writeGeminiError(w, http.StatusBadGateway, msgUpstreamConnect)
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true}, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if isStream {
@@ -820,7 +893,7 @@ func (h *Handler) geminiPassthroughAttempt(
 		// 错误细节只进日志，不回显给调用方（避免泄漏内网地址/拓扑）。
 		slog.Error("gemini upstream request error", "error", err, "model", target.ModelID)
 		failure := classifyUpstreamError(ctx, 0, err)
-		return attemptOutcome{failure: &failure, err: err}
+		return attemptOutcome{failure: &failure, err: err}, false
 	}
 	defer resp.Body.Close()
 
@@ -830,19 +903,19 @@ func (h *Handler) geminiPassthroughAttempt(
 		outcome = attemptHealthOutcome(resp.StatusCode, readErr, readErr == nil, ctx)
 		failure := upstreamFailure{retryable: true, status: resp.StatusCode, err: readErr}
 		if canFallback {
-			return attemptOutcome{failure: &failure}
+			return attemptOutcome{failure: &failure}, false
 		}
 		if readErr != nil {
 			slog.Error("read gemini upstream error body failed", "error", readErr, "model", target.ModelID)
 			writeGeminiError(w, http.StatusBadGateway, msgInvalidUpstreamResponse)
-			return attemptOutcome{committed: true, failure: &failure}
+			return attemptOutcome{committed: true, failure: &failure}, false
 		}
 		if !h.respondAfterUsage(ctx, w, r, key, target, geminiUsageFromBody(body), resp.StatusCode, start, func() {
 			writeGeminiUpstreamError(w, resp.StatusCode, body)
 		}) {
-			return attemptOutcome{committed: true, failure: &failure}
+			return attemptOutcome{committed: true, failure: &failure}, false
 		}
-		return attemptOutcome{committed: true, failure: &failure}
+		return attemptOutcome{committed: true, failure: &failure}, false
 	}
 
 	// 非流式（或流式请求遇到上游非 2xx）：非 2xx 归一化为 Gemini 错误信封，2xx 原样回传字节。
@@ -852,25 +925,33 @@ func (h *Handler) geminiPassthroughAttempt(
 		if readErr != nil {
 			slog.Error("read gemini upstream response failed", "error", readErr, "model", target.ModelID)
 			writeGeminiError(w, http.StatusBadGateway, msgInvalidUpstreamResponse)
-			return attemptOutcome{committed: true}
+			return attemptOutcome{committed: true}, false
 		}
 		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 			if !h.respondAfterUsage(ctx, w, r, key, target, geminiUsageFromBody(respBody), resp.StatusCode, start, func() {
 				writeGeminiUpstreamError(w, resp.StatusCode, respBody)
 			}) {
-				return attemptOutcome{committed: true}
+				return attemptOutcome{committed: true}, false
 			}
-			return attemptOutcome{committed: true}
+			return attemptOutcome{committed: true}, false
 		}
 		// 非流式 2xx：先记账成功再写响应状态与原始响应体（不改 modelVersion，不塞 model）。
+		var writeErr error
 		if !h.respondAfterUsage(ctx, w, r, key, target, geminiUsageFromBody(respBody), http.StatusOK, start, func() {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(respBody)
+			var n int
+			n, writeErr = w.Write(respBody)
+			if writeErr == nil && n != len(respBody) {
+				writeErr = io.ErrShortWrite
+			}
 		}) {
-			return attemptOutcome{committed: true}
+			return attemptOutcome{committed: true}, false
 		}
-		return attemptOutcome{committed: true}
+		if writeErr != nil {
+			return attemptOutcome{committed: true, err: writeErr}, false
+		}
+		return attemptOutcome{committed: true}, true
 	}
 
 	// 流式 2xx：先写 SSE 头与状态码（供 terminalGate 与外层 sseToJSONArrayWriter 识别 SSE 模式），
@@ -880,7 +961,7 @@ func (h *Handler) geminiPassthroughAttempt(
 		// 网关侧不支持流式，不归咎上游健康度。
 		outcome = routemetrics.OutcomeNeutral
 		writeGeminiError(w, http.StatusInternalServerError, msgStreamNotSupported)
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true}, false
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -911,30 +992,45 @@ func (h *Handler) geminiPassthroughAttempt(
 		}
 	}
 	outcome = attemptHealthOutcome(resp.StatusCode, streamErr, streamErr == nil, ctx)
-	h.logUsageDeferred(ctx, w, key, target, obs.usage, resp.StatusCode, start)
-	return attemptOutcome{committed: true}
+	usageErr := h.logUsageDeferred(ctx, w, key, target, obs.usage, resp.StatusCode, start)
+	if streamErr != nil {
+		// 上游非 EOF 提前断流或向下游写失败：如实记录 failure/err，通知外层丢弃缓冲且不闭合数组。
+		failure := classifyUpstreamError(ctx, 0, streamErr)
+		return attemptOutcome{committed: true, failure: &failure, err: streamErr}, false
+	}
+	if usageErr != nil || geminiTerminalGateAborted(ctx) {
+		return attemptOutcome{committed: true}, false
+	}
+	return attemptOutcome{committed: true}, true
 }
 
 // geminiOpenAIConversionAttempt 发起一次「Gemini 入口 × OpenAI 兼容上游」的桥接尝试。
+// 桥接前先按原始 Gemini rawBody 做严格校验（candidateCount<=1 且存在可转换的非 system 消息），
+// 防止前置宽松估算结果把多候选或非文本媒体静默降级。
 func (h *Handler) geminiOpenAIConversionAttempt(
 	w http.ResponseWriter,
 	r *http.Request,
 	ctx context.Context,
 	key *model.APIKey,
 	target *model.Resolved,
+	rawGeminiBody []byte,
 	openAIBodyBytes []byte,
 	downstreamName string,
 	isStream bool,
 	start time.Time,
 	canFallback bool,
-) attemptOutcome {
+) (attemptOutcome, bool) {
+	if _, err := geminiRequestToOpenAIWithOptions(target.ModelID, rawGeminiBody, true); err != nil {
+		writeGeminiError(w, http.StatusBadRequest, err.Error())
+		return attemptOutcome{committed: true}, false
+	}
 	p := provider.GetProvider(target.ModelType)
 	customHeaders := target.Compat.UpstreamHeaders
 
 	if isStream {
 		if _, ok := w.(http.Flusher); !ok {
 			writeGeminiError(w, http.StatusInternalServerError, msgStreamNotSupported)
-			return attemptOutcome{committed: true}
+			return attemptOutcome{committed: true}, false
 		}
 		bw := newGeminiBridgeStreamWriter(w)
 		am := h.beginAttemptMetrics(ctx, target, true)
@@ -953,35 +1049,42 @@ func (h *Handler) geminiOpenAIConversionAttempt(
 					abortGuardrailSink(w, err)
 					writeGeminiError(w, http.StatusBadGateway, msgUpstreamConnect)
 					h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), http.StatusBadGateway, start)
-					return attemptOutcome{committed: true, failure: &failure}
+					return attemptOutcome{committed: true, failure: &failure}, false
 				}
 				// 客户端已看到部分事件：只 abort 与记账，不补发错误信封。
 				abortGuardrailSink(w, err)
 				h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), http.StatusBadGateway, start)
-				return attemptOutcome{committed: true, failure: &failure}
+				return attemptOutcome{committed: true, failure: &failure}, false
 			}
 			if statusErr := deferredClientStatusError(err); statusErr != nil {
 				abortGuardrailSink(w, err)
 				h.logUsageDeferred(ctx, w, key, target, nil, statusErr.StatusCode, start)
 				writeGeminiError(w, statusErr.StatusCode,
 					geminiUpstreamErrorMessage(statusErr.Body, statusErr.StatusCode))
-				return attemptOutcome{committed: true, failure: &failure}
+				return attemptOutcome{committed: true, failure: &failure}, false
 			}
 			slog.Error("gemini upstream stream error", "error", err, "model", target.ModelID)
-			return attemptOutcome{failure: &failure, err: err}
+			return attemptOutcome{failure: &failure, err: err}, false
 		}
 		if statusCode >= http.StatusBadRequest && !bw.Wrote() {
 			failure := upstreamFailure{retryable: provider.IsRetryableStatus(statusCode), status: statusCode}
 			if failure.retryable && canFallback {
-				return attemptOutcome{failure: &failure}
+				return attemptOutcome{failure: &failure}, false
 			}
 			h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), statusCode, start)
 			writeGeminiError(w, statusCode, geminiUpstreamErrorMessage(bw.errBody, statusCode))
-			return attemptOutcome{committed: true, failure: &failure}
+			return attemptOutcome{committed: true, failure: &failure}, false
 		}
 		bw.Finish()
-		h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), statusCode, start)
-		return attemptOutcome{committed: true}
+		usageErr := h.logUsageDeferred(ctx, w, key, target, streamResultUsage(result), statusCode, start)
+		if bw.writeErr != nil {
+			return attemptOutcome{committed: true, err: bw.writeErr}, false
+		}
+		if usageErr != nil || geminiTerminalGateAborted(ctx) ||
+			statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
+			return attemptOutcome{committed: true}, false
+		}
+		return attemptOutcome{committed: true}, true
 	}
 
 	am := h.beginAttemptMetrics(ctx, target, false)
@@ -994,12 +1097,12 @@ func (h *Handler) geminiOpenAIConversionAttempt(
 	if err != nil {
 		failure := classifyUpstreamError(ctx, statusCode, err)
 		slog.Error("gemini upstream request error", "error", err, "model", target.ModelID)
-		return attemptOutcome{failure: &failure, err: err}
+		return attemptOutcome{failure: &failure, err: err}, false
 	}
 	if statusCode != http.StatusOK {
 		failure := upstreamFailure{retryable: provider.IsRetryableStatus(statusCode), status: statusCode}
 		if failure.retryable && canFallback {
-			return attemptOutcome{failure: &failure}
+			return attemptOutcome{failure: &failure}, false
 		}
 		var errBody []byte
 		if result != nil {
@@ -1008,28 +1111,36 @@ func (h *Handler) geminiOpenAIConversionAttempt(
 		if !h.respondAfterUsage(ctx, w, r, key, target, completionResultUsage(result), statusCode, start, func() {
 			writeGeminiError(w, statusCode, geminiUpstreamErrorMessage(errBody, statusCode))
 		}) {
-			return attemptOutcome{committed: true, failure: &failure}
+			return attemptOutcome{committed: true, failure: &failure}, false
 		}
-		return attemptOutcome{committed: true, failure: &failure}
+		return attemptOutcome{committed: true, failure: &failure}, false
 	}
 	body, convErr := openAIToGeminiResponse(result.Body)
 	if convErr != nil {
 		if !h.respondAfterUsage(ctx, w, r, key, target, completionResultUsage(result), http.StatusBadGateway, start, func() {
 			writeGeminiError(w, http.StatusBadGateway, msgInvalidUpstreamResponse)
 		}) {
-			return attemptOutcome{committed: true}
+			return attemptOutcome{committed: true}, false
 		}
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true}, false
 	}
 
+	var writeErr error
 	if !h.respondAfterUsage(ctx, w, r, key, target, completionResultUsage(result), http.StatusOK, start, func() {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body)
+		var n int
+		n, writeErr = w.Write(body)
+		if writeErr == nil && n != len(body) {
+			writeErr = io.ErrShortWrite
+		}
 	}) {
-		return attemptOutcome{committed: true}
+		return attemptOutcome{committed: true}, false
 	}
-	return attemptOutcome{committed: true}
+	if writeErr != nil {
+		return attemptOutcome{committed: true, err: writeErr}, false
+	}
+	return attemptOutcome{committed: true}, true
 }
 
 // geminiUpstreamErrorMessage 从上游错误体提取 error.message（其次顶层 message），

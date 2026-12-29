@@ -196,7 +196,8 @@ func TestGeminiSignatureBoundFromThoughtPartAndStandalonePart(t *testing.T) {
 	_, sig0 := splitGeminiCallID(id0)
 	_, sig1 := splitGeminiCallID(id1)
 	want0, _ := base64.StdEncoding.DecodeString("U0lHXzJfY2FsbA==")
-	want1, _ := base64.StdEncoding.DecodeString("U0lHXzE=")
+	// FIFO 对齐：fc(c1) 自带 S2 用 S2 并弹掉暂存队首 S1；随后 S3 入队；fc(c2) 弹出队首得 S3。
+	want1, _ := base64.StdEncoding.DecodeString("U0lHXzM=")
 	if string(sig0) != string(want0) || string(sig1) != string(want1) {
 		t.Fatalf("签名绑定错误: sig0=%q want %q; sig1=%q want %q", sig0, want0, sig1, want1)
 	}
@@ -253,4 +254,92 @@ func TestGeminiStreamSignatureAcrossFrames(t *testing.T) {
 	if base != "c9" || string(sig) != string(wantSig) {
 		t.Fatalf("流式跨帧签名未绑定: id=%q base=%q sig=%q", foundID, base, sig)
 	}
+}
+
+func TestGeminiSignatureFIFOAlignmentWithOwnSignature(t *testing.T) {
+	sigPart := func(s string) geminiPart {
+		return geminiPart{ThoughtSignature: s}
+	}
+	thoughtSig := func(text, s string) geminiPart {
+		return geminiPart{Text: text, Thought: true, ThoughtSignature: s}
+	}
+	fcPart := func(id, ownSig string) geminiPart {
+		return geminiPart{FunctionCall: &geminiFunctionCall{ID: id, Name: "fn"}, ThoughtSignature: ownSig}
+	}
+	decodeB64 := func(t *testing.T, s string) string {
+		t.Helper()
+		b, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	s1 := decodeB64(t, "U0lHXzE=") // SIG_1
+	s2 := decodeB64(t, "U0lHXzI=") // SIG_2
+	s3 := decodeB64(t, "U0lHXzM=") // SIG_3
+	s4 := decodeB64(t, "U0lHXzQ=") // SIG_4
+
+	t.Run("single_frame_own_sig_pops_head_and_empty_queue", func(t *testing.T) {
+		// thought(S1) 入队 → fc1 无签名弹 S1 → 独立签名 S3 入队 →
+		// fc2 自带 S2 用 S2 并弹掉 S3 → fc3 无签名且队空保持无签名 → S4 入队 → fc4 弹 S4。
+		c := &geminiContent{Parts: []geminiPart{
+			thoughtSig("t", "U0lHXzE="),
+			fcPart("f1", ""),
+			sigPart("U0lHXzM="),
+			fcPart("f2", "U0lHXzI="),
+			fcPart("f3", ""),
+			sigPart("U0lHXzQ="),
+			fcPart("f4", ""),
+		}}
+		var pending [][]byte
+		seq := 0
+		_, _, calls := geminiExtractPartsWithState(c, &pending, &seq)
+		if len(calls) != 4 {
+			t.Fatalf("want 4 tool calls, got %d", len(calls))
+		}
+		want := []struct{ id, sig string }{
+			{"f1", s1}, {"f2", s2}, {"f3", ""}, {"f4", s4},
+		}
+		for i, w := range want {
+			id := calls[i].(map[string]any)["id"].(string)
+			base, gotSig := splitGeminiCallID(id)
+			if base != w.id || string(gotSig) != w.sig {
+				t.Fatalf("calls[%d]: base=%q sig=%q, want base=%q sig=%q", i, base, gotSig, w.id, w.sig)
+			}
+		}
+		if len(pending) != 0 {
+			t.Fatalf("消费完队列后 pendingSigs 应为空: %d", len(pending))
+		}
+	})
+
+	t.Run("cross_frame_fifo_state", func(t *testing.T) {
+		frames := []*geminiContent{
+			{Parts: []geminiPart{thoughtSig("t", "U0lHXzE="), sigPart("U0lHXzM=")}},
+			{Parts: []geminiPart{fcPart("f1", "U0lHXzI=")}},
+			{Parts: []geminiPart{fcPart("f2", "")}},
+		}
+		var pending [][]byte
+		seq := 0
+		var gotIDs []string
+		for _, f := range frames {
+			_, _, calls := geminiExtractPartsWithState(f, &pending, &seq)
+			for _, tc := range calls {
+				gotIDs = append(gotIDs, tc.(map[string]any)["id"].(string))
+			}
+		}
+		if len(gotIDs) != 2 {
+			t.Fatalf("want 2 tool calls across frames, got %d", len(gotIDs))
+		}
+		b1, sig1 := splitGeminiCallID(gotIDs[0])
+		b2, sig2 := splitGeminiCallID(gotIDs[1])
+		if b1 != "f1" || string(sig1) != s2 {
+			t.Fatalf("跨帧 fc1 应使用自身 S2: base=%q sig=%q", b1, sig1)
+		}
+		if b2 != "f2" || string(sig2) != s3 {
+			t.Fatalf("跨帧 fc1 自带签名弹掉 S1 后，fc2 应弹出 S3: base=%q sig=%q", b2, sig2)
+		}
+		if len(pending) != 0 {
+			t.Fatalf("跨帧消费后 pendingSigs 应为空: %d", len(pending))
+		}
+	})
 }

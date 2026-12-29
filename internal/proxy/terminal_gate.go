@@ -71,6 +71,8 @@ type terminalGate struct {
 	// finished 标记已 Release（写出尾部）或 Abort（丢弃尾部）。
 	// 此后所有写入直通底层，避免已进入错误收尾阶段的错误响应/错误终态被误扣。
 	finished bool
+	// aborted 标记调用过 Abort（区别于正常 Release 完成），供外层判断能否闭合成功输出。
+	aborted bool
 	// successCallbacks 是记账成功后、成功终态/响应放行前执行的回调（仅执行一次）。
 	successCallbacks []func()
 }
@@ -209,6 +211,7 @@ func (g *terminalGate) releaseTail() {
 
 // Abort 丢弃扣住的尾部（不写成功终态）；幂等，之后的写入直接透传。
 func (g *terminalGate) Abort() {
+	g.aborted = true
 	g.successCallbacks = nil
 	if g.finished {
 		return

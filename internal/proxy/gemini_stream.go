@@ -244,6 +244,7 @@ type geminiBridgeStreamWriter struct {
 	headerSent bool
 	wrote      bool
 	errBody    []byte
+	writeErr   error
 }
 
 var (
@@ -260,8 +261,10 @@ func newGeminiBridgeStreamWriter(w http.ResponseWriter) *geminiBridgeStreamWrite
 	bw.tr = newGeminiIngressStreamTranslator(func(payload []byte) {
 		bw.ensureHeader()
 		bw.wrote = true
-		_, _ = bw.w.Write([]byte("data: " + string(payload) + "\n\n"))
-		if bw.flusher != nil {
+		if bw.writeErr == nil {
+			_, bw.writeErr = bw.w.Write([]byte("data: " + string(payload) + "\n\n"))
+		}
+		if bw.flusher != nil && bw.writeErr == nil {
 			bw.flusher.Flush()
 		}
 	})
@@ -347,6 +350,7 @@ type sseToJSONArrayWriter struct {
 	headerOut   bool
 	statusCode  int
 	closed      bool
+	writeErr    error
 }
 
 var (
@@ -413,7 +417,11 @@ func (w *sseToJSONArrayWriter) Write(p []byte) (int, error) {
 		if !w.headerOut {
 			w.WriteHeader(w.statusCode)
 		}
-		return w.w.Write(p)
+		n, err := w.w.Write(p)
+		if err != nil && w.writeErr == nil {
+			w.writeErr = err
+		}
+		return n, err
 	}
 
 	w.inner = append(w.inner, p...)
@@ -430,6 +438,9 @@ func (w *sseToJSONArrayWriter) Write(p []byte) (int, error) {
 	if pos > 0 {
 		n := copy(w.inner, w.inner[pos:])
 		w.inner = w.inner[:n]
+	}
+	if w.writeErr != nil {
+		return len(p), w.writeErr
 	}
 	return len(p), nil
 }
@@ -469,7 +480,9 @@ func (w *sseToJSONArrayWriter) flushEvent() {
 		prefix = "[\n"
 		w.started = true
 	}
-	_, _ = w.w.Write([]byte(prefix + dataStr))
+	if _, err := w.w.Write([]byte(prefix + dataStr)); err != nil && w.writeErr == nil {
+		w.writeErr = err
+	}
 	w.flushUnderlying()
 }
 
@@ -520,4 +533,14 @@ func (w *sseToJSONArrayWriter) Finish() {
 		_, _ = w.w.Write([]byte("[\n]\n"))
 	}
 	w.flushUnderlying()
+}
+
+// Abort 异常中止数组流（幂等）：丢弃未派发的 SSE 残余并关闭后续写入，绝不补写闭合括号。
+func (w *sseToJSONArrayWriter) Abort() {
+	if w.closed {
+		return
+	}
+	w.inner = nil
+	w.dataLines = nil
+	w.closed = true
 }
