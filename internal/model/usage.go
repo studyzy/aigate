@@ -387,6 +387,8 @@ type UsageFilter struct {
 	// ProviderModelID 按上游模型过滤；ServiceModelID 按下游对外模型过滤。
 	ProviderModelID uint
 	ServiceModelID  uint
+	// SessionKey 按会话键过滤用量行（64 位小写十六进制）；仅轮次查询使用，空值不过滤。
+	SessionKey string
 	// QuotaCounted 为 true 时 ListUsageLogs 只返回计入配额（count_toward_quota = true）的明细。
 	// 该字段只由 ListUsageLogs 读取，不要放进公共 applyUsageFilter：
 	// daily_usage_summaries 没有该列，且既有聚合口径不应被改变。
@@ -645,6 +647,9 @@ func (s *Store) applyUsageFilter(q *gorm.DB, f UsageFilter, dateCol string) *gor
 	}
 	if f.ServiceModelID > 0 {
 		q = q.Where("service_model_id = ?", f.ServiceModelID)
+	}
+	if f.SessionKey != "" {
+		q = q.Where("session_key = ?", f.SessionKey)
 	}
 	return q
 }
