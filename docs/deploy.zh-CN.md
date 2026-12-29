@@ -670,7 +670,8 @@ DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 
 
 管理助手（API `/admin/assistant/*`、页面 `/ui/assistant`、CLI `aigatectl assistant ...`）默认
 **关闭**（`enabled=false`）。它不引入任何新的必填 flag 或环境变量：沿用现有主密钥保护新增的两列
-密文；管理员在助手配置页选择启用中的 `chat` 服务模型（可选 `openai-completions` 审查模型）后开启。
+密文；管理员在助手配置页选择启用中的 `chat` 服务模型（审查模型可选协议兼容的 `chat` 服务模型，或
+`mode=decisions` 且单一决策协议的决策服务模型）后开启。
 首次启用时在同一事务内为当前操作管理员创建名为 `管理助手（自动创建）` 的内部专用 API Key，其
 明文只以加密形式保存在 `assistant_config.internal_key_enc`，接口只暴露前缀/状态。发起的模型调用
 用量记在该密钥与属主名下，属主配额耗尽或其被停用会导致助手不可用；在普通密钥页轮换、删除或停用

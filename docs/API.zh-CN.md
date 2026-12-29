@@ -5556,7 +5556,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
  "risk_threshold": 80, "approval_timeout_seconds": 600, "rebuild_internal_key": false}
 ```
 
-- `service_model_id` 必填，必须是启用中的 `chat` 服务模型；`reviewer_service_model_id` 为 0 表示与助手模型相同，非 0 时必须是启用中的 `chat` 服务模型且候选协议集合包含 `openai-completions`（OpenAI Chat Completions）协议（不包含返回 400）。
+- `service_model_id` 必填，必须是启用中的 `chat` 服务模型；`reviewer_service_model_id` 为 0 表示与助手模型相同（此时仍须满足 chat 协议白名单），非 0 时可选启用中的 `mode=chat` 且候选协议集合包含 `openai-completions`（OpenAI Chat Completions）协议的服务模型，或启用中的 `mode=decisions` 且仅配置单一决策协议（`openai-decisions` / `systemone`）的服务模型（chat 协议集合不含 `openai-completions`、混合协议或其它不兼容模型返回 400）。
 - `risk_threshold` 0–100、`approval_timeout_seconds` 30–1800；畸形 JSON、模型不存在/禁用/协议不符或越界数值返回 `400`（安全校验文案）；并发保存冲突返回 `409 assistant configuration was modified concurrently; reload and retry`。
 - 启用助手时在同一事务内为当前操作管理员创建或原地重建内部专用 API Key，并同步绑定到助手与审查模型；当密钥不可用（已删除、停用、过期、属主停用、解密/哈希不匹配）或 `rebuild_internal_key=true` 时原地重建并归当前操作管理员所有（旧 token 立即失效）。保存失败整体事务回滚。
 - `enabled` 默认 `false`（未配置模型并启用前功能关闭）。
@@ -5576,6 +5576,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 - 模型/工具调用：每次工具调用经受限进程内 mux，只暴露助手工具目录（不含 `/admin/assistant/*`、`/v1`、`/mcp`、`/a2a`、`/ui`、`/admin/import`）；模型调用仍经过数据面内部处理（护栏、Agent 上下文策略、配额/限流、路由缓存、用量记账、webhook 事件），但**不经过**外层请求日志/回调/metrics 中间件。
 - **SSE 流**：`GET /admin/assistant/sessions/{id}/stream` 要求存在活跃运行（否则 `409 assistant session has no active run`）且会话属于当前管理员（否则 404）；每管理员最多 2 条并发 SSE 连接（第三条 `429 too many assistant streams`）。游标为查询参数 `after`（`int64`）或请求头 `Last-Event-ID`（`int64`），`after` 优先；只回放 `seq > cursor` 的事件，被采用的游标非整数时**在写 SSE 头之前**返回 400 JSON。成功响应头为 `Content-Type: text/event-stream`、`Cache-Control: no-cache, no-store`、`X-Accel-Buffering: no`；帧格式 `id: <seq>`（`secret_once` 不输出 `id`）、`event: <type>`、`data: <AssistantEvent JSON>`，每 15 秒输出 `: keepalive` 注释；写完 `done` 事件后关闭连接。客户端断开只取消订阅，绝不取消运行；SSE 头写出后的错误不再补写 JSON，而以 `error`/`done` 事件结束流。持久化事件按 run 内 `seq` 单调递增；`secret_once` 只投递当前在线订阅者，不落库、不占 `seq`、无 `id:` 行。
 - `approval_required`/`approval_resolved` 事件与两个审批接口覆盖三档模式：`manual` 每个写操作/敏感读都需管理员在卡片确认；`auto_review` 由审查模型按风险分与阈值自动批准/拒绝；`full_auto` 自动批准所有写操作但仍在审批记录留痕（涉及秘密字段的操作与修改自身凭据在任何档位仍需人工确认）。批准后的操作在运行进程内执行，审批行记录 `pending`/`approved`/`denied`/`expired`/`cancelled`/`executing`/`executed`/`failed`/`aborted` 等状态。决策请求的 `secrets` 只对 `required_secret_fields`（由 OpenAPI `required` 推导）强制非空；仅出现在 `secret_fields` 中的字段是可选字段，留空即保持底层接口原有的“不修改”语义（例如更新用户时不填 `password` 不会修改密码）。
+- **决策模型自动审查**：`auto_review` 档选中 `mode=decisions` 审查服务模型时，由该决策模型裁决每个待审批操作；其 predicate 概率 `p` 按 `risk_score = round(p*100)` 映射为 0–100 风险分，沿用既有 `risk_threshold`（风险分 ≥ 阈值拒绝）。概率缺失/越界、`refusal`、非 200、响应体非法、传输错误或超时等任何异常一律 fail-closed 拒绝；LLM 审查路径行为不变。
 
 > **反向代理提示**：SSE 通过 `X-Accel-Buffering: no` 关闭代理缓冲。为了让对话界面及时收到审批卡片，代理读超时必须大于审批超时（`approval_timeout_seconds`，默认 600 秒），且单次运行最长可达 30 分钟；请为 `/admin/assistant/sessions/*/stream` 调大读/写超时并关闭响应缓冲。每 15 秒的心跳（`: keepalive`）用于保持空闲连接。**实时事件扇出仅在进程内生效**：运行只向连接在同一网关副本上的 SSE 订阅者推送实时事件。持久化事件在重连时可按 `after`/`Last-Event-ID` 从数据库回放，但同一对话的请求若分散到不同副本，实时文本增量与审批卡片不会及时出现，且不落库的 `secret_once` 明文无法送达。请为 `/admin/assistant/*` 配置会话粘性（sticky routing），使同一对话的消息、SSE、审批决策与取消请求落到执行其运行的实例。
 

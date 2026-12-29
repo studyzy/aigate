@@ -27,6 +27,7 @@ import (
 
 	"aigate/internal/crypto"
 	"aigate/internal/model"
+	"aigate/internal/protocol"
 )
 
 // assistantConfigFixture 是一组助手配置测试夹具：一个主管理员与一个备用管理员分属不同分组，
@@ -88,6 +89,37 @@ func assistantConfigEnableInput(f *assistantConfigFixture, actorID uint) model.A
 		ApprovalTimeoutSeconds: 300,
 		ActorAdminID:           actorID,
 	}
+}
+
+// assistantConfigDecisionReviewer 创建一个单一决策协议叶子的 mode=decisions 服务模型。
+func assistantConfigDecisionReviewer(t *testing.T, store *model.Store) uint {
+	t.Helper()
+	up := &model.AIModel{
+		Provider:  "test-provider",
+		ModelID:   "assistant-config-decision-up",
+		ModelName: "assistant-config-decision-up",
+		URL:       "https://upstream.test/v1",
+		Protocols: []string{protocol.TypeOpenAIDecisions},
+		Enabled:   true,
+		QuotaDay:  -1,
+	}
+	if err := store.CreateProviderModel(testCtx(), up); err != nil {
+		t.Fatalf("create decision upstream: %v", err)
+	}
+	svc := mustCreateServiceModel(t, store, "assistant-config-decision-reviewer")
+	if err := store.CreateAIModelTarget(testCtx(), &model.AIModelTarget{
+		RouterID: svc.ID, UpstreamID: up.ID, Enabled: true,
+	}); err != nil {
+		t.Fatalf("create decision target: %v", err)
+	}
+	protocols, err := store.ServiceModelProtocols(testCtx(), []uint{svc.ID})
+	if err != nil {
+		t.Fatalf("ServiceModelProtocols: %v", err)
+	}
+	if list := protocols[svc.ID]; len(list) != 1 || list[0] != protocol.TypeOpenAIDecisions {
+		t.Fatalf("decision reviewer protocols = %v, want [%s]", list, protocol.TypeOpenAIDecisions)
+	}
+	return svc.ID
 }
 
 // assistantConfigBindingSet 通过助手密钥的下游模型列表构造绑定集合。
@@ -595,6 +627,106 @@ func TestAssistantConfigKeyReadinessReasons(t *testing.T) {
 		}
 		if ready, reason := f.store.AssistantKeyReady(ctx, cfg); ready || reason != "internal key decrypt failed" {
 			t.Fatalf("AssistantKeyReady(corrupt) = (%v, %q), want (false, \"internal key decrypt failed\")", ready, reason)
+		}
+	})
+}
+
+// TestAssistantKeyReadyWithDecisionReviewer 断言决策审查模型绑定与 chat 审查模型同口径：
+// 绑定集合去重、0 通配绑定视为包含、缺失绑定原因与重存修复均一致。
+func TestAssistantKeyReadyWithDecisionReviewer(t *testing.T) {
+	ctx := testCtx()
+
+	t.Run("decision reviewer binding matches chat reviewer", func(t *testing.T) {
+		f := newAssistantConfigFixture(t)
+		decision := assistantConfigDecisionReviewer(t, f.store)
+		in := assistantConfigEnableInput(f, f.admin.ID)
+		in.ReviewerServiceModelID = decision
+		saved, err := f.store.SaveAssistantConfig(ctx, in)
+		if err != nil {
+			t.Fatalf("SaveAssistantConfig(decision reviewer): %v", err)
+		}
+		if got := assistantConfigBindingSet(t, f.store, saved.InternalKeyID); len(got) != 2 ||
+			!got[f.service.ID] || !got[decision] {
+			t.Fatalf("decision reviewer bindings = %v, want {%d, %d}", got, f.service.ID, decision)
+		}
+		if ready, reason := f.store.AssistantKeyReady(ctx, saved); !ready || reason != "" {
+			t.Fatalf("AssistantKeyReady(decision reviewer) = (%v, %q), want (true, \"\")", ready, reason)
+		}
+		db := openReadDB(t, f.dsn)
+		if n := countRows(t, db, &model.APIKeyServiceModel{},
+			"api_key_id = ? AND model_id = ?", saved.InternalKeyID, decision); n != 1 {
+			t.Fatalf("decision reviewer binding rows = %d, want 1 (deduped)", n)
+		}
+		// chat 审查模型同样就绪，口径一致。
+		chatFixture := newAssistantConfigFixture(t)
+		chatSaved, err := chatFixture.store.SaveAssistantConfig(ctx, assistantConfigEnableInput(chatFixture, chatFixture.admin.ID))
+		if err != nil {
+			t.Fatalf("SaveAssistantConfig(chat reviewer): %v", err)
+		}
+		if ready, reason := chatFixture.store.AssistantKeyReady(ctx, chatSaved); !ready || reason != "" {
+			t.Fatalf("AssistantKeyReady(chat reviewer) = (%v, %q), want (true, \"\")", ready, reason)
+		}
+	})
+
+	t.Run("reviewer 0 dedups to assistant model", func(t *testing.T) {
+		f := newAssistantConfigFixture(t)
+		// 库内另有决策服务模型，0 仍只绑定助手模型本身。
+		assistantConfigDecisionReviewer(t, f.store)
+		in := assistantConfigEnableInput(f, f.admin.ID)
+		in.ReviewerServiceModelID = 0
+		saved, err := f.store.SaveAssistantConfig(ctx, in)
+		if err != nil {
+			t.Fatalf("SaveAssistantConfig(reviewer=0): %v", err)
+		}
+		if got := assistantConfigBindingSet(t, f.store, saved.InternalKeyID); len(got) != 1 || !got[f.service.ID] {
+			t.Fatalf("bindings with reviewer=0 = %v, want {%d}", got, f.service.ID)
+		}
+		if ready, reason := f.store.AssistantKeyReady(ctx, saved); !ready || reason != "" {
+			t.Fatalf("AssistantKeyReady(reviewer=0) = (%v, %q), want (true, \"\")", ready, reason)
+		}
+	})
+
+	t.Run("wildcard binding covers decision reviewer", func(t *testing.T) {
+		f := newAssistantConfigFixture(t)
+		decision := assistantConfigDecisionReviewer(t, f.store)
+		in := assistantConfigEnableInput(f, f.admin.ID)
+		in.ReviewerServiceModelID = decision
+		saved, err := f.store.SaveAssistantConfig(ctx, in)
+		if err != nil {
+			t.Fatalf("SaveAssistantConfig: %v", err)
+		}
+		if err := f.store.ReplaceKeyServiceModels(ctx, saved.InternalKeyID, []uint{0}); err != nil {
+			t.Fatalf("ReplaceKeyServiceModels(wildcard): %v", err)
+		}
+		if ready, reason := f.store.AssistantKeyReady(ctx, saved); !ready || reason != "" {
+			t.Fatalf("AssistantKeyReady(wildcard) = (%v, %q), want (true, \"\")", ready, reason)
+		}
+	})
+
+	t.Run("missing decision binding then resave restores", func(t *testing.T) {
+		f := newAssistantConfigFixture(t)
+		decision := assistantConfigDecisionReviewer(t, f.store)
+		in := assistantConfigEnableInput(f, f.admin.ID)
+		in.ReviewerServiceModelID = decision
+		saved, err := f.store.SaveAssistantConfig(ctx, in)
+		if err != nil {
+			t.Fatalf("SaveAssistantConfig: %v", err)
+		}
+		if err := f.store.ReplaceKeyServiceModels(ctx, saved.InternalKeyID, []uint{f.service.ID}); err != nil {
+			t.Fatalf("ReplaceKeyServiceModels(without decision): %v", err)
+		}
+		if ready, reason := f.store.AssistantKeyReady(ctx, saved); ready || reason != "internal key binding missing" {
+			t.Fatalf("AssistantKeyReady(missing decision binding) = (%v, %q), want (false, \"internal key binding missing\")", ready, reason)
+		}
+		resaved, err := f.store.SaveAssistantConfig(ctx, in)
+		if err != nil {
+			t.Fatalf("SaveAssistantConfig(resave): %v", err)
+		}
+		if got := assistantConfigBindingSet(t, f.store, resaved.InternalKeyID); !got[f.service.ID] || !got[decision] {
+			t.Fatalf("bindings after resave = %v, want {%d, %d}", got, f.service.ID, decision)
+		}
+		if ready, reason := f.store.AssistantKeyReady(ctx, resaved); !ready || reason != "" {
+			t.Fatalf("AssistantKeyReady(resaved) = (%v, %q), want (true, \"\")", ready, reason)
 		}
 	})
 }
