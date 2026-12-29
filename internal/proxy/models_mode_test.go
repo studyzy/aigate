@@ -112,6 +112,32 @@ func TestModeForProtocols_Image(t *testing.T) {
 	t.Fatalf("entry svc-image not found in %+v", entries)
 }
 
+// TestModeForProtocols_Realtime 覆盖实时协议族：候选上游为 openai-realtime / gemini-live
+// 的下游名在 /v1/models 里的 mode 为 "realtime"。
+func TestModeForProtocols_Realtime(t *testing.T) {
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	seedModeServiceModel(t, e, "svc-openai-realtime", "up-openai-realtime", "openai-realtime")
+	seedModeServiceModel(t, e, "svc-gemini-live", "up-gemini-live", "gemini-live")
+	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
+	mustBindServiceModels(t, e.store, key.ID, 0)
+
+	entries := listModelEntries(t, e, token)
+	want := map[string]string{"svc-openai-realtime": "realtime", "svc-gemini-live": "realtime"}
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		id, _ := entry["id"].(string)
+		if expected, ok := want[id]; ok {
+			seen[id] = true
+			if got, _ := entry["mode"].(string); got != expected {
+				t.Fatalf("entry %s mode = %q, want %q", id, got, expected)
+			}
+		}
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("matched entries = %v, want both realtime service models in %+v", seen, entries)
+	}
+}
+
 // TestModeForProtocols_PriorityStable 覆盖混合池的族优先级 image > embedding > rerank > decisions > chat：
 // ServiceModelProtocols 的 Distinct 没有 ORDER BY，协议返回顺序不确定，所以两种排列都必须同值。
 func TestModeForProtocols_PriorityStable(t *testing.T) {

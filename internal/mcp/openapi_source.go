@@ -17,6 +17,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -31,6 +32,7 @@ import (
 	"syscall"
 	"time"
 
+	"aigate/internal/model"
 	"aigate/internal/provider"
 )
 
@@ -49,11 +51,14 @@ var (
 	errSpecTooLarge          = errors.New("openapi spec exceeds the size limit")
 )
 
-// SpecSource 是进程级来源策略：本地 spec root 与 SSRF 私网放行开关由装配点注入。
-// SpecRoot 为空时只接受 http(s) spec_path，全部本地路径一律拒绝。
+// SpecSource 是进程级来源策略：本地 spec root、SSRF 私网放行开关与内置只读规格字节由装配点注入。
+// SpecRoot 为空时只接受 http(s) spec_path 与内置哨兵路径，全部本地路径一律拒绝。
 type SpecSource struct {
 	SpecRoot              string
 	AllowPrivateUpstreams bool
+	// BuiltinSpec 是进程内嵌的内置 OpenAPI 文档字节，仅用于 builtin: 哨兵路径；
+	// 本包不 import 内置字节来源，由调用方装配注入。
+	BuiltinSpec []byte
 }
 
 // SetSpecSource 装配统一来源校验器；传 nil 表示回到严格默认（无 root、不放行私网）。
@@ -147,6 +152,13 @@ func trustedManifestInfo(info os.FileInfo) error {
 func (s *SpecSource) ReadSpec(ctx context.Context, specPath string) ([]byte, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	// 内置哨兵路径必须先于 url.Parse：builtin: 会被解析成未知 scheme 而被误拒。
+	if specPath == model.BuiltinOpenAPISpecPath {
+		if s == nil || len(s.BuiltinSpec) == 0 {
+			return nil, false, errSpecSourceUnavailable
+		}
+		return bytes.Clone(s.BuiltinSpec), true, nil
 	}
 	if strings.TrimSpace(specPath) == "" {
 		return nil, false, errSpecSourceInvalid

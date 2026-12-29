@@ -566,7 +566,7 @@ erDiagram
         varchar transport "传输方式(http/sse/openapi)"
         varchar spec_path "OpenAPI文档位置(本地绝对路径或URL)"
         varchar base_url "调用目标基址(openapi型必填)"
-        varchar source "来源(manual/manifest，服务端赋值只读)"
+        varchar source "来源(manual/manifest/builtin，服务端赋值只读)"
         varchar url "服务地址"
         varchar auth_mode "鉴权方式(none/credential/bearer)"
         bigint credential_id "凭据ID"

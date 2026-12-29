@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"aigate/internal/agentcontext"
+	"aigate/internal/auth"
 	"aigate/internal/callback"
 	"aigate/internal/event"
 	"aigate/internal/guardrail"
@@ -81,16 +82,25 @@ const (
 // authKeyAnthropic 优先 x-api-key，其次 Authorization: Bearer；失败写出 401 authentication_error。
 // 已过期密钥同样按「无效凭据」口径拒绝（不暴露过期状态）。
 func (h *Handler) authKeyAnthropic(w http.ResponseWriter, r *http.Request) *model.APIKey {
-	token := strings.TrimSpace(r.Header.Get("x-api-key"))
-	if token == "" {
-		token = extractBearerToken(r)
+	// 进程内身份优先：有内部 APIKey 时跳过 header 提取与查库，仍走同一套启用/过期校验。
+	key, ok := auth.InternalAPIKeyFromContext(r.Context())
+	if !ok {
+		token := strings.TrimSpace(r.Header.Get("x-api-key"))
+		if token == "" {
+			token = extractBearerToken(r)
+		}
+		if token == "" {
+			writeAnthropicError(w, http.StatusUnauthorized, kindAuthenticationError, msgMissingAPIKey)
+			return nil
+		}
+		var err error
+		key, err = h.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
+		if err != nil {
+			writeAnthropicError(w, http.StatusUnauthorized, kindAuthenticationError, msgInvalidAPIKey)
+			return nil
+		}
 	}
-	if token == "" {
-		writeAnthropicError(w, http.StatusUnauthorized, kindAuthenticationError, msgMissingAPIKey)
-		return nil
-	}
-	key, err := h.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
-	if err != nil || !key.Enabled {
+	if key == nil || !key.Enabled {
 		writeAnthropicError(w, http.StatusUnauthorized, kindAuthenticationError, msgInvalidAPIKey)
 		return nil
 	}
@@ -141,6 +151,10 @@ const (
 	ingressDecisions
 	ingressSystemOne
 	ingressGemini
+	// ingressRealtime 是 OpenAI 实时语音入口（/v1/realtime 与 /realtime 别名）。
+	ingressRealtime
+	// ingressGeminiLive 是 Gemini Live 原生 WebSocket 入口，复用 Gemini 错误信封。
+	ingressGeminiLive
 )
 
 // ingressFormat 返回请求所属的入口格式。以 ServeMux 记录的路由模式为准，
@@ -149,15 +163,20 @@ const (
 // 决策入口使用 OpenAI 风格错误信封；Gemini 有独立入口类型与错误信封，
 // Anthropic 与 Responses 的类型也必须能区分，供协议守卫判断。
 func ingressFormat(r *http.Request) ingressKind {
-	if isGeminiIngressRoute(r) {
-		return ingressGemini
-	}
 	path := r.URL.Path
 	if r.Pattern != "" {
 		path = r.Pattern
 		if i := strings.IndexByte(path, ' '); i >= 0 {
 			path = path[i+1:]
 		}
+	}
+	// Gemini Live 原生入口与 /v1beta/models 共用 Gemini 错误信封，但入口种类必须区分，
+	// 因此放在 isGeminiIngressRoute 之前判定。
+	if path == realtimeGeminiRoutePath {
+		return ingressGeminiLive
+	}
+	if isGeminiIngressRoute(r) {
+		return ingressGemini
 	}
 	switch path {
 	case anthropicMessagesPath:
@@ -168,6 +187,8 @@ func ingressFormat(r *http.Request) ingressKind {
 		return ingressDecisions
 	case "/v1/systemone", "/systemone":
 		return ingressSystemOne
+	case realtimeOpenAIEndpoint, realtimeOpenAIAliasPath:
+		return ingressRealtime
 	default:
 		return ingressChat
 	}
@@ -182,12 +203,15 @@ func isAnthropicIngressRoute(r *http.Request) bool {
 	return r.URL.Path == anthropicMessagesPath
 }
 
-// isGeminiIngressRoute 判断当前请求是否属于 Gemini 原生入口（/v1beta/models...）。
+// isGeminiIngressRoute 判断当前请求是否使用 Gemini 错误信封：
+// Gemini 原生入口（/v1beta/models...）与 Gemini Live 原生 WebSocket 入口。
 func isGeminiIngressRoute(r *http.Request) bool {
 	if r.Pattern != "" {
-		return strings.Contains(r.Pattern, geminiRouteBase)
+		return strings.Contains(r.Pattern, geminiRouteBase) ||
+			strings.Contains(r.Pattern, realtimeGeminiRoutePath)
 	}
-	return r.URL.Path == geminiRouteBase || strings.HasPrefix(r.URL.Path, geminiRouteBase+"/")
+	return r.URL.Path == geminiRouteBase || strings.HasPrefix(r.URL.Path, geminiRouteBase+"/") ||
+		r.URL.Path == realtimeGeminiRoutePath
 }
 
 // writeIngressError 按当前路由写出错误：Gemini 路由用 Gemini 官方错误信封，/v1/messages 用

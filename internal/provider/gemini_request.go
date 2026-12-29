@@ -28,9 +28,10 @@ import (
 	"strings"
 )
 
-// geminiModelName 去掉可选的 models/ 前缀：管理员常把列表接口返回的
+// GeminiModelName 去掉可选的 models/ 前缀：管理员常把列表接口返回的
 // "models/gemini-2.5-flash" 直接粘进 model_id，不去掉会拼出 /models/models/。
-func geminiModelName(model string) string {
+// 实时入口改写 setup.model 时也复用该纯函数，避免在 proxy 侧复制字符串处理。
+func GeminiModelName(model string) string {
 	return strings.TrimPrefix(model, "models/")
 }
 

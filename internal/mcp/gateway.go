@@ -56,6 +56,10 @@ type Gateway struct {
 	writer   *CallWriter      // 非阻塞工具调用审计
 	sessions *sessionBindings // sessionID -> sessionBinding；建连时绑定，逐请求复核身份
 
+	// inProcHandler 是内置 OpenAPI 进程内调用的根 HTTP handler；启动时注入，读路径取快照。
+	inProcMu      sync.RWMutex
+	inProcHandler http.Handler
+
 	// specSnapshots 按 serverID 存放解析后的不可变快照；仅整体替换，不原地修改。
 	specMu        sync.RWMutex
 	specSnapshots map[uint]*OpenAPISpec
@@ -87,6 +91,14 @@ func NewGateway(store *model.Store) *Gateway {
 	}
 	g.server = g.newMCPServer()
 	return g
+}
+
+// SetInProcHandler 注入内置 OpenAPI 服务器进程内调用使用的根 HTTP handler。
+// 传 nil 表示清除（进程内调用 fail-closed）；允许在运行期先设置后读取。
+func (g *Gateway) SetInProcHandler(h http.Handler) {
+	g.inProcMu.Lock()
+	defer g.inProcMu.Unlock()
+	g.inProcHandler = h
 }
 
 // SetSpecSnapshot 整体替换一台服务器的 spec 快照；传 nil 表示清除。

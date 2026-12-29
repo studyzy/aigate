@@ -57,6 +57,30 @@ function parseToolList(raw: string): string[] {
   return raw.split(/[,\n]/).map((v) => v.trim()).filter(Boolean);
 }
 
+/** 内置服务器全不启用时的白名单哨兵。 */
+export const BUILTIN_DISABLED_ENTRY = ":disabled";
+
+interface BuiltinOperation {
+  key: string;
+  allowed: boolean;
+}
+
+/** 内置（openapi 型）服务器的操作清单：按组展开成 `${tool.name}:${op.name}`。 */
+function flattenBuiltinOperations(catalog: MCPTool[]): BuiltinOperation[] {
+  return catalog.flatMap((tool) =>
+    (tool.operations ?? []).map((op) => ({ key: tool.name + ":" + op.name, allowed: op.allowed })),
+  );
+}
+
+/** 内置服务器只提交方法白名单：全开为空名单、全关或空目录为 `:disabled` 哨兵、部分为选中项升序。 */
+function builtinInput(operations: BuiltinOperation[], enabled: Set<string>): MCPServerInput {
+  const selected = operations.filter((op) => enabled.has(op.key)).map((op) => op.key);
+  // 空目录时 0 既等于全选也等于全不选：按 fail-closed 处理，避免把限制名单悄悄放大成全开。
+  if (selected.length === 0) return { tool_allowlist: [BUILTIN_DISABLED_ENTRY], tool_denylist: [] };
+  if (selected.length === operations.length) return { tool_allowlist: [], tool_denylist: [] };
+  return { tool_allowlist: selected.sort(), tool_denylist: [] };
+}
+
 /** 表单转管理面入参：凭据只在需要鉴权的模式下提交，避免服务端拒绝残留的 credential_id。 */
 function toInput(form: Form, drafts: ToolDrafts): MCPServerInput {
   const custom_headers: Record<string, string> = {};
@@ -85,11 +109,15 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
   const [drafts, setDrafts] = useState<ToolDrafts>(() => initialDrafts(server));
   const [error, setError] = useState("");
   const [catalog, setCatalog] = useState<MCPTool[] | null>(null);
+  // 内置服务器的方法启用集合；初始值来自 catalog 的 operations[].allowed。
+  const [builtinEnabled, setBuiltinEnabled] = useState<Set<string>>(() => new Set());
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [testResult, setTestResult] = useState<MCPConnectionTest | null>(null);
   const [testing, setTesting] = useState(false);
   // 每次复用抽屉（server 变化）递增代号：在途目录/测试响应属于旧表单，不得写回新表单。
   const generation = useRef(0);
+  const builtin = server?.source === "builtin";
+  const builtinOps = builtin ? flattenBuiltinOperations(catalog ?? []) : [];
 
   // 抽屉被复用于另一台服务器（或编辑 → 新建）时重置表单与草稿，避免把旧值提交到新服务器。
   useEffect(() => {
@@ -98,9 +126,16 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
     setDrafts(initialDrafts(server));
     setError("");
     setCatalog(null);
+    setBuiltinEnabled(new Set());
     setTestResult(null);
     setLoadingCatalog(false);
     setTesting(false);
+  }, [server]);
+
+  // 内置服务器的配置只读，唯一可交互的是方法白名单：打开抽屉即自动拉取方法清单。
+  useEffect(() => {
+    if (server?.source !== "builtin") return;
+    void loadCatalog();
   }, [server]);
 
   // 复用现有凭据下拉；响应里只有凭据名与 id，没有明文 token。
@@ -112,7 +147,7 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
   const save = useApiMutation([["mcp-servers"], ["mcp-tools"]], () =>
     api<MCPServer>(server ? "/admin/mcp/servers/" + server.id : "/admin/mcp/servers", {
       method: server ? "PUT" : "POST",
-      body: JSON.stringify(toInput(form, drafts)),
+      body: JSON.stringify(builtin ? builtinInput(builtinOps, builtinEnabled) : toInput(form, drafts)),
     }), { onSuccess: onClose });
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
@@ -126,6 +161,13 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
       const current = parseToolList(d[list]);
       const next = current.includes(name) ? current.filter((v) => v !== name) : [...current, name];
       return { ...d, [list]: next.join(", ") };
+    });
+  const toggleBuiltinOperation = (key: string) =>
+    setBuiltinEnabled((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
     });
   // 快捷按钮把已拉取目录中的全部工具写入一侧名单，并清空另一侧以保证结果明确。
   const setAllTools = (list: keyof ToolDrafts) =>
@@ -146,6 +188,10 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
       const res = await api<{ tools: MCPTool[] }>("/admin/mcp/servers/" + server.id + "/tools");
       if (requestedGeneration !== generation.current) return;
       setCatalog(res.tools);
+      if (server.source === "builtin") {
+        const ops = flattenBuiltinOperations(res.tools);
+        setBuiltinEnabled(new Set(ops.filter((op) => op.allowed).map((op) => op.key)));
+      }
     } catch (err) {
       if (requestedGeneration !== generation.current) return;
       setError(err instanceof Error ? err.message : String(err));
@@ -176,6 +222,13 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
     }
   }
 
+  const builtinGroups = builtin
+    ? (catalog ?? [])
+        .map((tool) => ({ name: tool.name, operations: tool.operations ?? [] }))
+        .filter((group) => group.operations.length > 0)
+    : [];
+  const builtinEnabledCount = builtinOps.filter((op) => builtinEnabled.has(op.key)).length;
+
   return (
     <Drawer
       open
@@ -187,8 +240,14 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
             {t("common.cancel")}
           </Button>
           <Button
-            disabled={save.isPending}
+            disabled={save.isPending || (builtin && (loadingCatalog || catalog === null || builtinOps.length === 0))}
             onClick={() => {
+              if (builtin) {
+                // 方法清单未就绪或为空目录时不提交，避免把服务器误置为全禁用或全启用。
+                if (loadingCatalog || catalog === null || builtinOps.length === 0) return;
+                save.mutate();
+                return;
+              }
               if (form.name.trim() === "") {
                 setError(t("mcp.nameRequired"));
                 return;
@@ -202,6 +261,72 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
       }
     >
       <div className="space-y-3">
+        {builtin && server ? (
+          <>
+            <div className="space-y-3">
+              <div className="text-sm font-medium text-slate-700">{t("mcp.builtinConfigReadonly")}</div>
+              <Field label={t("mcp.name")}>
+                <Input value={server.name} disabled readOnly />
+              </Field>
+              <Field label={t("mcp.alias")} hint={t("mcp.prefix") + ": " + server.prefix}>
+                <Input value={server.alias} disabled readOnly />
+              </Field>
+              <Field label={t("mcp.description")}>
+                <Input value={server.description} disabled readOnly />
+              </Field>
+              <Field label={t("mcp.transport")}>
+                <Input value={server.transport} disabled readOnly />
+              </Field>
+              <Field label={t("mcp.url")}>
+                <Input value={server.url} disabled readOnly />
+              </Field>
+              <Field label={t("mcp.authMode")}>
+                <Input value={server.auth_mode} disabled readOnly />
+              </Field>
+              <Field label={t("mcp.timeout")}>
+                <Input type="number" value={server.timeout_seconds} disabled readOnly />
+              </Field>
+            </div>
+            <div className="space-y-2">
+              <div className="text-sm font-medium text-slate-700">{t("mcp.builtinWhitelistTitle")}</div>
+              <p className="text-xs text-slate-500">{t("mcp.builtinWhitelistHint")}</p>
+              {loadingCatalog ? <p className="text-xs text-slate-500">{t("mcp.builtinLoadingMethods")}</p> : null}
+              {!loadingCatalog && catalog === null && error ? (
+                <Button variant="secondary" onClick={() => void loadCatalog()}>
+                  {t("common.retry")}
+                </Button>
+              ) : null}
+              {catalog && builtinGroups.length > 0 ? (
+                <div className="rounded-md border border-line p-2">
+                  <div className="mb-1 text-xs text-slate-500">
+                    {t("mcp.builtinEnabledCount", { enabled: builtinEnabledCount, total: builtinOps.length })}
+                  </div>
+                  {builtinGroups.map((group) => (
+                    <div key={group.name} className="py-1">
+                      <div className="text-xs font-medium text-slate-700">{group.name}</div>
+                      {group.operations.map((op) => {
+                        const key = group.name + ":" + op.name;
+                        return (
+                          <label key={key} className="flex items-center gap-2 py-0.5 text-sm">
+                            <input
+                              type="checkbox"
+                              aria-label={key}
+                              checked={builtinEnabled.has(key)}
+                              onChange={() => toggleBuiltinOperation(key)}
+                            />
+                            <span>{op.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {catalog && builtinOps.length === 0 ? <p className="text-xs text-slate-500">{t("mcp.noTools")}</p> : null}
+            </div>
+          </>
+        ) : (
+          <>
         <Field label={t("mcp.name")}>
           <Input value={form.name} onChange={(e) => set("name", e.target.value)} />
         </Field>
@@ -359,6 +484,8 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
             <div className="mt-1">{t("mcp.toolsPreview")}: {testResult.tools_preview.map((tool) => tool.name).join(", ") || "—"}</div>
           </div>
         ) : null}
+          </>
+        )}
         {error ? <ErrorText>{error}</ErrorText> : null}
       </div>
     </Drawer>

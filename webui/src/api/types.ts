@@ -33,8 +33,8 @@ export interface ProviderModel {
   credential_id: ID;
   /** 协议集合（对话协议可多值）；响应字段名 protocol_types。 */
   protocol_types: string[];
-  /** 只读模型类型（chat / embedding / decisions / rerank），由 protocol_types 派生。 */
-  mode?: "chat" | "embedding" | "decisions" | "rerank";
+  /** 只读模型类型（chat / embedding / decisions / rerank / realtime），由 protocol_types 派生。 */
+  mode?: "chat" | "embedding" | "decisions" | "rerank" | "realtime";
   billing_mode: string;
   custom_http_headers: Record<string, string> | null;
   compat_options?: Record<string, unknown>;
@@ -1330,7 +1330,7 @@ export interface MCPServer {
   spec_path: string;
   /** OpenAPI 型的实际调用基址；出站经 SSRF 校验。 */
   base_url: string;
-  /** 行来源（manual | manifest），由服务端赋值、只读，不出现在 POST/PUT 入参。 */
+  /** 行来源（manual | manifest | builtin），由服务端赋值、只读，不出现在 POST/PUT 入参。 */
   source: string;
   url: string;
   auth_mode: string;

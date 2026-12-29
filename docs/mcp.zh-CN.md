@@ -104,6 +104,58 @@ handler ctx 派生自该 GET），之后每个请求只把该冻结集合与密�
 密钥级 `allowed_tools` 每请求重读。`/mcp/sse` 的消息回传 POST **不支持** `?servers=` /
 `x-mcp-servers` 收窄参数；单服务器端点 `/mcp/{name}` 不做收窄。
 
+## 内置服务器（builtin）
+
+网关自身的 OpenAPI（`docs/openapi.yaml`：150 条 path / 211 个操作）以 `source=builtin` 的内置服务器
+`aigate` 经 MCP 暴露。它仍是一行 `mcp_servers`，但形状由服务端固定维护：
+
+- **身份与形状**：`name=aigate`、`prefix=aigate`、`source=builtin`、`transport=openapi`、
+  `spec_path=builtin:aigate-openapi`、`base_url` 为空、`auth_mode=none`、`credential_id=0`、
+  `custom_headers={}`、`tool_allowlist=[]`、`tool_denylist=[]`（默认全部 211 个操作启用）、
+  `timeout_seconds=60`、`enabled=true`。`source` 只读，管理面 API 不能创建内置行。
+- **启动期 ensure**：每次启动幂等登记（缺则补；已有内置行不改动，保留管理员已配置的白名单与启停状态）。
+  名称 `aigate` 已被非内置行占用，或 `aigate` 已被其它行的名称/别名/前缀占用时，只写结构化告警并跳过：
+  不改写既有行、不创建第二行、不阻断启动。写库失败同样告警并继续启动，下次启动重试。
+- **内嵌规格哨兵**：规格来自二进制内嵌快照（与 `docs/openapi.yaml` 字节一致），不依赖
+  `-mcp-openapi-spec-root`、`-allow-private-upstreams` 或磁盘文件。`builtin:` 前缀的 `spec_path`
+  只保留给 `source=builtin` 行：非内置行（创建/更新/清单同步）写哨兵报
+  `400 spec path with "builtin:" prefix is reserved for built-in mcp servers`，清单条目按
+  `spec_invalid` 跳过。启动时为全部内置行（无论启停）装入规格快照，停用状态下重启后再启用仍有目录可用；
+  解析失败只告警并留空快照（fail-closed）。
+- **进程内执行与身份**：调用不发起任何网络请求，也不保存或注入管理员 token、凭据或下游请求头；
+  请求直接交给本进程根 HTTP handler 执行。身份经 context 传递为**当前 MCP 调用方的 API 密钥与密钥
+  所有者用户**：`/admin/*` 仍按所有者用户的角色裁决（非管理员密钥得到与 HTTP 相同的 `403`），
+  `/v1/*` 等仍按同一把密钥的配额、模型绑定与授权语义。响应头（含 `Set-Cookie`）不进入工具结果；
+  外层请求日志/回调/metrics 中间件不重复记录这次内部调用。
+- **不存凭据、不自动授权**：内置行没有任何凭据；种子不创建密钥也不创建授权。管理员仍须经既有
+  `PUT /admin/keys/{id}` 给密钥授权该服务器（`allowed_tools: []` 表示该服务器全部工具，仍受服务器级
+  白/黑名单约束）；未授权的密钥在 `tools/list` 看不到，调用被拒。**谨慎授权**：密钥一旦获授权，其调用
+  即以密钥所有者身份执行内置服务器暴露的全部操作（所有者是管理员时包括管理操作，以及令牌轮换等），
+  请谨慎控制授权范围与方法白名单。
+- **默认全开与 `:disabled`**：默认 `tool_allowlist=[]`、`tool_denylist=[]` 放行全部 211 个操作；白名单
+  沿用既有 `<组>` / `<组>:<operation>` 语义。`:disabled` 是保留白名单条目（组名与 operation 标识都不含
+  冒号），`tool_allowlist=[":disabled"]` 无法匹配任何组/操作，因此把全部操作（包括未来新增组）保持停用。
+  WebUI 全选发送 `([],[])`、全不选发送 `([":disabled"],[])`、部分选择发送按升序的启用条目列表。
+- **不可删除与只读字段**：`DELETE /admin/mcp/servers/{id}` 对内置行返回
+  `400 built-in MCP server cannot be deleted`，不删行、不清密钥授权、不写删除审计。`PUT` 只接受
+  `tool_allowlist`、`tool_denylist`、`enabled`；请求中出现任何其它受支持的输入字段（即使值与现值相同、
+  或与允许字段混传）整体返回 `400 built-in MCP server fields are read-only`；未识别的 JSON 属性与
+  显式 `null` 按 API 其它接口的约定忽略；空请求返回当前行。内置 `PUT` 不重读
+  规格、不比对 spec hash、不重绑或撤销密钥授权，即使启动快照加载失败，改白名单或启停也不撤销授权。
+- **SSE-only 与 Cookie 登录操作**：按设计全部 211 个操作默认启用，不默认剔除 SSE-only 端点
+  （`GET /mcp`、`GET /mcp/sse`、`GET /mcp/{name}`、`GET /admin/assistant/sessions/{id}/stream`）与
+  Cookie 登录操作（`POST /api/auth/login`、`POST /api/auth/logout`）；这些操作经 MCP 调用没有实际效果，
+  管理员可经白名单关闭。进程内 handler 返回 `Content-Type: text/event-stream` 时，立即取消内层
+  context 并以固定工具错误 `streaming responses are not supported` 结束（`is_error=true`、
+  `error_kind=upstream_error`），不等待 `timeout_seconds`。
+- **本机手工行迁移**：`source=manual` 的 `aigate` 行不会被覆盖，启动只告警。此类实例需手工删除
+  `aigate` 行及其密钥授权（以及此前为该手工服务器建的管理员凭据），重启后由内置种子生成
+  `source=builtin` 行并加载快照，再经 `PUT /admin/keys/{id}` 重新授权原密钥。内置服务器不再需要
+  仅为回环自调用准备 `-mcp-openapi-spec-root` 或 `-allow-private-upstreams`。
+- **WebUI**：列表来源列显示本地化「内置」，删除按钮禁用且不显示「测试」；编辑弹窗自动拉取
+  `/admin/mcp/servers/{id}/tools`，按组列出方法并用勾选控制启停白名单，其余配置只读，保存只提交
+  `tool_allowlist` / `tool_denylist`。
+
 ## 鉴权与授权语义
 
 - 每个 MCP HTTP 请求（含带 session id 的 GET/POST/DELETE）都重新鉴权一次。取 token 时

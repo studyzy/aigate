@@ -250,9 +250,55 @@ func GetProvider(modelType string) Provider {
 		// 重排协议只有 OpenAI 兼容实现（转发时拼 /rerank，供 Rerank 用）；
 		// rerank 入口守卫保证只有该协议会走到这里。
 		return &OpenAIProvider{}
+	case protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive:
+		// 实时协议只走 WebSocket 上游拨号；显式守卫避免回落 OpenAIProvider 静默发出 HTTP 请求。
+		return &realtimeNoHTTPProvider{}
 	default:
 		return &OpenAIProvider{}
 	}
+}
+
+// ErrRealtimeHTTPUnsupported 表示实时协议必须经 WebSocket 拨号，不能走 HTTP Provider 转发。
+var ErrRealtimeHTTPUnsupported = errors.New("realtime protocol requires a WebSocket upstream connection")
+
+// realtimeNoHTTPProvider 是 GetProvider 对实时协议的守卫实现：
+// 所有 HTTP 转发方法直接报错，绝不接触网络，便于入口守卫漏判时显式失败而非错发请求。
+type realtimeNoHTTPProvider struct{}
+
+func (*realtimeNoHTTPProvider) ChatCompletion(
+	context.Context, string, string, string, []byte, map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrRealtimeHTTPUnsupported
+}
+
+func (*realtimeNoHTTPProvider) ChatCompletionStream(
+	context.Context, string, string, string, []byte, http.ResponseWriter, http.Flusher, map[string]string,
+) (*StreamResult, int, error) {
+	return nil, 0, ErrRealtimeHTTPUnsupported
+}
+
+func (*realtimeNoHTTPProvider) CheckConnectivityWithChat(
+	context.Context, string, string, string,
+) (time.Duration, ProbeOutcome, error) {
+	return 0, ProbeOutcome{}, ErrRealtimeHTTPUnsupported
+}
+
+func (*realtimeNoHTTPProvider) Embedding(
+	context.Context, string, string, string, []byte, map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrRealtimeHTTPUnsupported
+}
+
+func (*realtimeNoHTTPProvider) ImageGenerations(
+	context.Context, string, string, string, []byte, map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrRealtimeHTTPUnsupported
+}
+
+func (*realtimeNoHTTPProvider) Rerank(
+	context.Context, string, string, string, []byte, map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrRealtimeHTTPUnsupported
 }
 
 // readBodySnippet reads up to maxBytes from r and returns it as a single-line

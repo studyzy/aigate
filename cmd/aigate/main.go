@@ -52,6 +52,7 @@ import (
 	"aigate/internal/metrics"
 	"aigate/internal/model"
 	"aigate/internal/notify"
+	"aigate/internal/openapispec"
 	"aigate/internal/provider"
 	"aigate/internal/proxy"
 	"aigate/internal/ratelimit"
@@ -873,11 +874,19 @@ func registerMCPGateway(
 	adminOpts ...admin.RegisterOption,
 ) (*mcp.Gateway, error) {
 	gw := mcp.NewGateway(store)
+	// 内置 OpenAPI 服务器经进程内处理器调用本进程根 mux；必须在路由注册前注入。
+	gw.SetInProcHandler(mux)
+	// 内置记录先行 ensure，失败只告警不阻断启动；同名 manual 行存在时 ensure 会跳过。
+	if err := mcp.EnsureBuiltinMCPServer(ctx, store); err != nil {
+		slog.Warn("ensure builtin MCP server failed; continuing startup", "error", err)
+	}
 	if err := gw.ReloadRegistry(ctx); err != nil {
 		return nil, fmt.Errorf("initialize mcp gateway: %w", err)
 	}
 	// 注册表初始化之后、路由注册之前做一次启动期清单同步；来源策略对管理面 import 也生效。
 	syncStartupMCPManifest(ctx, gw, cfg)
+	// 内置规格快照必须在来源策略装配之后、路由注册之前装入。
+	gw.LoadBuiltinSpecSnapshots(ctx)
 	gw.Register(mux)
 	gw.Start(cfg.MCPCallRetentionDays)
 	if agw != nil {
@@ -908,6 +917,7 @@ func syncStartupMCPManifest(ctx context.Context, gw *mcp.Gateway, cfg *config.Co
 	source := &mcp.SpecSource{
 		SpecRoot:              cfg.MCPOpenAPISpecRoot,
 		AllowPrivateUpstreams: cfg.AllowPrivateUpstreams,
+		BuiltinSpec:           openapispec.BuiltinOpenAPISnapshot(),
 	}
 	gw.SetSpecSource(source)
 	if cfg.MCPOpenAPIManifest == "" {

@@ -284,6 +284,10 @@ func prepareManifestSource(ctx context.Context, source *SpecSource, item Manifes
 	if err := model.ValidateMCPPrefix(item.Name); err != nil {
 		return syncPrepared{reason: "invalid_name", err: err}
 	}
+	// 内置哨兵路径仅保留给内置记录；清单条目一律拒绝，不解析注入的内置字节。
+	if model.IsBuiltinMCPSpecPath(item.SpecPath) {
+		return syncPrepared{reason: "spec_invalid", err: errSpecSourceInvalid}
+	}
 	sourceCtx, cancel := context.WithTimeout(ctx, syncSourceTimeout)
 	defer cancel()
 	spec, err := ReadAndParseSpec(sourceCtx, source, item.SpecPath)

@@ -63,6 +63,7 @@ type connectivityFailure struct {
 // 口径说明：
 //   - 探测结果一律以 HTTP 200 返回，成功/失败体现在 body 的 ok 字段（探测失败不是接口调用失败）；
 //   - 仅「模型不存在」(404) 与「路径 id 非法」(400) 走统一错误体；
+//   - 实时协议族（openai-realtime / gemini-live）在 chat 兜底前早退：不向实时端点发对话请求；
 //   - 出站请求复用 provider 的 SSRF 防护链，私网/回环是否放行由 -allow-private-upstreams 决定；
 //   - 上游密钥经 model.ResolveAPIKeyForModel 解析：只实时取引用凭据的首条 header 密钥，
 //     凭据不可用直接报错；解析失败属服务端配置问题，按 500 返回并输出日志，不作为探测结果。
@@ -78,6 +79,20 @@ func handleModelConnectivity(store *model.Store) http.HandlerFunc {
 			writeLookupError(w, err, "model")
 			return
 		}
+
+		// 实时模型必须走 WebSocket 会话，探测没有 chat 请求可发。早退在密钥解析之前，
+		// 未挂凭据的实时模型也得到「不支持探测」而非 500。复用既有 error_kind，不新增枚举值：
+		// 一次请求都没发出，按 network_unreachable 归类，message 明确说明原因。
+		probeProtocol := model.SelectProtocol(model.ModelTypeOpenAI, m.Protocols)
+		if provider.ProtocolFamily(probeProtocol) == provider.FamilyRealtime {
+			httpx.WriteJSON(w, http.StatusOK, connectivityFailure{
+				OK:        false,
+				ErrorKind: connectivityNetworkUnreachable,
+				Message: fmt.Sprintf("connectivity probe is not supported for realtime protocol %q; "+
+					"no request was sent, verify the model through the realtime endpoint", probeProtocol),
+			})
+			return
+		}
 		apiKey, err := model.ResolveAPIKeyForModel(r.Context(), store, m)
 		if err != nil {
 			writeInternalError(w, err)
@@ -86,7 +101,6 @@ func handleModelConnectivity(store *model.Store) http.HandlerFunc {
 
 		// 决策模型没有「聊一句」的概念，改发一道二元问句并以「是」的概率作为回执。
 		// 多协议上游由 SelectProtocol 选定单协议做探测（chat 协议优先）。
-		probeProtocol := model.SelectProtocol(model.ModelTypeOpenAI, m.Protocols)
 		if provider.ProtocolFamily(probeProtocol) == provider.FamilyDecision {
 			latency, yes, err := provider.ProbeDecision(r.Context(), probeProtocol, apiKey, m.URL, m.ModelID)
 			if err != nil {

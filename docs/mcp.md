@@ -129,6 +129,80 @@ request intersects that frozen set with the key's current grants — it can shri
 and re-reads per-key `allowed_tools`. Message-return POSTs to `/mcp/sse` do **not** accept
 `?servers=` / `x-mcp-servers`; `/mcp/{name}` has no narrowing.
 
+## Built-in server (builtin)
+
+The gateway's own OpenAPI (`docs/openapi.yaml`: 150 paths / 211 operations) is exposed over MCP as
+the built-in server `aigate` with `source=builtin`. It is still one `mcp_servers` row, but its shape
+is fixed and maintained by the server:
+
+- **Identity and shape:** `name=aigate`, `prefix=aigate`, `source=builtin`, `transport=openapi`,
+  `spec_path=builtin:aigate-openapi`, empty `base_url`, `auth_mode=none`, `credential_id=0`,
+  `custom_headers={}`, `tool_allowlist=[]`, `tool_denylist=[]` (all 211 operations enabled by
+  default), `timeout_seconds=60`, `enabled=true`. `source` is read-only and the admin API cannot
+  create built-in rows.
+- **Startup ensure:** registered idempotently on every start (created when missing; an existing
+  built-in row is left untouched, preserving the administrator's allowlist and enabled state).
+  When the name `aigate` is taken by a non-built-in row, or `aigate` is used as another row's
+  name/alias/prefix, the gateway only logs a structured warning and skips: it never overwrites the
+  existing row, never creates a second row, and never blocks startup. A database write failure is
+  likewise warned about and startup continues, retrying on the next start.
+- **Embedded spec sentinel:** the spec comes from the snapshot embedded in the binary (byte-identical
+  to `docs/openapi.yaml`) and does not depend on `-mcp-openapi-spec-root`,
+  `-allow-private-upstreams` or a file on disk. A `spec_path` with the `builtin:` prefix is reserved
+  for `source=builtin` rows: a non-built-in row (create/update/manifest sync) writing the sentinel
+  gets `400 spec path with "builtin:" prefix is reserved for built-in mcp servers`, and manifest
+  entries are skipped as `spec_invalid`. Startup loads the spec snapshot for every built-in row,
+  enabled or disabled, so a row disabled across a restart still has its catalog when it is
+  re-enabled; a parse failure logs a warning and leaves the snapshot empty (fail-closed).
+- **In-process execution and identity:** calls make no network requests and store or inject no
+  admin token, credential or outbound header; the request goes straight to the process's root HTTP
+  handler. Identity is passed through the context as **the current MCP caller's API key and its
+  owner user**: `/admin/*` is still decided by the owner user's role (a non-admin key gets the same
+  `403` as over HTTP), and `/v1/*` etc. still use the same key's quota, model bindings and
+  authorization semantics. Response headers (including `Set-Cookie`) never enter the tool result,
+  and the outer request-log/callback/metrics middleware does not double-record the internal call.
+- **No credentials, no automatic grants:** built-in rows hold no credentials, and the seed creates
+  no keys and no grants. Administrators still grant a key access through the existing
+  `PUT /admin/keys/{id}` (`allowed_tools: []` means all tools of the server, still bounded by the
+  server-level allow/deny lists); an ungranted key does not see the server in `tools/list` and is
+  refused on call. **Grant with care:** a granted key acts as its owner for every operation the
+  built-in server exposes (including admin operations when the owner is an administrator and token
+  rotation), so scope grants and the method allowlist carefully.
+- **Default-on and `:disabled`:** empty `tool_allowlist` and `tool_denylist` enable all 211
+  operations; allowlist entries keep the existing `<group>` / `<group>:<operation>` semantics.
+  `:disabled` is a reserved allowlist entry (group names and operation ids contain no colon), so
+  `tool_allowlist=[":disabled"]` matches no group/operation and therefore keeps every operation
+  (including future groups) disabled. The WebUI sends `([],[])` for all selected,
+  `([":disabled"],[])` for none selected, and the sorted enabled entries for a partial selection.
+- **Undeletable and read-only fields:** `DELETE /admin/mcp/servers/{id}` on a built-in row returns
+  `400 built-in MCP server cannot be deleted` without deleting the row, touching key grants or
+  writing a delete audit. `PUT` accepts only `tool_allowlist`, `tool_denylist`, `enabled`; any other
+  supported input field in the request (even with the same value, or mixed with allowed fields)
+  fails the whole request with `400 built-in MCP server fields are read-only`; unrecognized JSON
+  properties and explicit `null` values are ignored, as elsewhere in the API, and an empty request
+  returns the current row. A built-in `PUT` never re-reads the spec, compares spec hashes or
+  rebinds/revokes key grants,
+  so even when the startup snapshot failed to load, changing the allowlist or enabled state never
+  revokes grants.
+- **SSE-only and cookie-login operations:** by design all 211 operations are enabled by default,
+  without excluding SSE-only endpoints (`GET /mcp`, `GET /mcp/sse`, `GET /mcp/{name}`,
+  `GET /admin/assistant/sessions/{id}/stream`) or cookie-login operations (`POST /api/auth/login`,
+  `POST /api/auth/logout`); these operations have no useful effect through MCP and can be disabled
+  in the allowlist. When the in-process handler returns `Content-Type: text/event-stream`, the inner
+  context is cancelled immediately and the call ends with the fixed tool error
+  `streaming responses are not supported` (`is_error=true`, `error_kind=upstream_error`), without
+  waiting for `timeout_seconds`.
+- **Migrating a local manual row:** a `source=manual` `aigate` row is never overwritten; startup
+  only warns. Such instances must delete the manual `aigate` row and its key grants (and any admin
+  credential created for that manual server), restart so the built-in seed creates the
+  `source=builtin` row and loads the snapshot, then re-grant the original key through
+  `PUT /admin/keys/{id}`. Built-in servers no longer need `-mcp-openapi-spec-root` or
+  `-allow-private-upstreams` for loopback self-calls.
+- **WebUI:** the list shows the localized source `Built-in`, disables the delete button and hides
+  Test; the edit drawer automatically fetches `/admin/mcp/servers/{id}/tools`, lists methods by
+  group with checkboxes controlling the allowlist, keeps all other configuration read-only, and
+  saves only `tool_allowlist` / `tool_denylist`.
+
 ## Authentication and authorisation
 
 - Every MCP HTTP request (including GET/POST/DELETE carrying a session id) is authenticated

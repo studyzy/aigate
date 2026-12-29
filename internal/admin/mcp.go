@@ -180,6 +180,37 @@ func handleUpdateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		// 内置行只允许改工具白黑名单与启停：身份/连接/规格字段一律只读，
+		// 判定按请求实际出现的字段，即使值与现值相同也拒绝。
+		if before.Source == model.MCPSourceBuiltin {
+			for key := range fields {
+				switch key {
+				case "tool_allowlist", "tool_denylist", "enabled":
+				default:
+					httpx.WriteError(w, http.StatusBadRequest, "built-in MCP server fields are read-only")
+					return
+				}
+			}
+			// 内置行的目录来自进程内置 spec，与作用域快照无关：不走 loadMCPSpec、
+			// 不比对 spec hash、不重绑密钥授权，只定向更新允许字段后写审计并重载注册表。
+			if len(fields) == 0 {
+				writeMCPServerResponse(w, http.StatusOK, before)
+				return
+			}
+			srv, err := store.UpdateMCPServer(r.Context(), id, fields)
+			if err != nil {
+				writeMCPMutationError(w, err)
+				return
+			}
+			changes := mcpServerUpdateAuditChanges(before, srv, fields)
+			setAudit(r, auditActionUpdate, auditResourceMCPServer, srv.ID, srv.Name, changes...)
+			if err := reloadMCPRegistry(r.Context(), gw); err != nil {
+				writeInternalError(w, err)
+				return
+			}
+			writeMCPServerResponse(w, http.StatusOK, srv)
+			return
+		}
 		// 局部更新按合并后的 transport / spec_path 重读来源用于 hash 比对，保证 PUT
 		// 不会绕过统一校验器；只有二者实际变化时才把来源失败升级为 400，无关字段更新
 		// 不被 spec URL 临时不可用阻塞。
@@ -253,6 +284,12 @@ func handleDeleteMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 		target, err := store.GetMCPServer(r.Context(), id)
 		if err != nil {
 			writeLookupError(w, err, "mcp server")
+			return
+		}
+		// 内置记录不可删除：在写库前直接回 400，避免把存储层校验错误落到 500，
+		// 也不写删除审计、不动密钥授权。
+		if target.Source == model.MCPSourceBuiltin {
+			httpx.WriteError(w, http.StatusBadRequest, "built-in MCP server cannot be deleted")
 			return
 		}
 		if err := store.DeleteMCPServer(r.Context(), id); err != nil {

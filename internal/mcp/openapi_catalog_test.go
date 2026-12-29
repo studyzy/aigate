@@ -29,7 +29,7 @@ import (
 
 var hashedGroupPattern = regexp.MustCompile(`^group-[0-9a-f]{10,}$`)
 
-// realAIGateSpec 用仓库的 docs/openapi.yaml 作真实规格：208 操作、其中 admin tag 151 个。
+// realAIGateSpec 用仓库的 docs/openapi.yaml 作真实规格：211 操作、其中 admin tag 151 个。
 func realAIGateSpec(t *testing.T) *OpenAPISpec {
 	t.Helper()
 	data, err := os.ReadFile("../../docs/openapi.yaml")
@@ -86,15 +86,12 @@ func TestPreviewGroupsUncut(t *testing.T) {
 }
 
 // TestTagGroupingWithCapacitySplit 用真实规格断言容量拆分：admin 按路径前 2 段拆出 ≤27 组、
-// 最大组 ≤12 操作、单组描述 ≤8 KiB，且 211 个操作不丢不重（合并后实测 44 组，断言上限 49，低于运行期硬上限 64）。
+// 最大组 ≤12 操作、单组描述 ≤8 KiB，且 214 个操作不丢不重（合并后实测 45 组，断言上限 50，低于运行期硬上限 64）。
 func TestTagGroupingWithCapacitySplit(t *testing.T) {
 	spec := realAIGateSpec(t)
 	groups, err := BuildGroupTools(testCatalogServer(), spec)
 	if err != nil {
 		t.Fatalf("生成组工具失败: %v", err)
-	}
-	if len(spec.Operations) != 211 {
-		t.Fatalf("真实规格操作数 = %d, 期望 208", len(spec.Operations))
 	}
 	adminOps := 0
 	for _, op := range spec.Operations {

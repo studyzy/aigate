@@ -732,6 +732,12 @@ mysql -u... -p dbname < sql/20261228-admin-assistant.sql
 数据库中，直到升级后的二进制运行助手清理/恢复流程时才被置为过期（旧二进制不会触碰它们）；旧/新二进制
 都不会自动执行它们：已批准但尚未执行的审批在恢复时按中止处理，绝不自动执行。
 
+**实时模型与混合版本滚动升级。** 两个实时协议（`openai-realtime`、`gemini-live`）存放在既有
+`ai_model.protocol_type` JSON 列，无需 schema 变更。旧版本二进制不认识这两个值：读到这类行时协议
+集合会被静默置空，再经正常创建/更新路径写回时会被补成默认协议 `openai-completions`，等于静默降级
+实时模型行。滚动升级期间不要在旧副本上编辑含实时协议的供应商模型；先升级全部副本（或只把实时流量
+与管理面模型编辑路由到已升级副本），升级完成后复核协议集合。保留实时模型行时回滚也同理。
+
 **主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖全部六列，包括
 `settings.oidc_client_secret`、`assistant_config.internal_key_enc` 与
 `assistant_approvals.arguments_enc`。双密钥窗口内新旧密钥密文（含 OIDC 客户端密钥、助手内部密钥与
@@ -745,6 +751,16 @@ mysql -u... -p dbname < sql/20261228-admin-assistant.sql
 **大于审批超时**（`approval_timeout_seconds`，默认 600 秒），且由于单次运行最长可达 30 分钟，最好大于
 运行时长；不要重试或缓冲发往 `/admin/assistant/*` 的 POST 请求，并确保空闲 keepalive 超时大于 15 秒；
 不要改写或压缩 SSE 响应体。**必须配置会话粘性：** 实时 SSE 扇出仅在进程内生效（事件会持久化以支持重连回放，但实时文本增量与审批卡片只推送给与运行在同一副本上的订阅者，`secret_once` 永不落库）。请为 `/admin/assistant/*` 配置粘性路由，使同一对话的消息、SSE、审批决策与取消请求固定在同一个副本（例如基于 Cookie 或会话 ID 的亲和策略）；未配置时，重连只能回放已持久化事件，实时投递与一次性明文会丢失。
+
+**反向代理与实时 WebSocket 会话。** `GET /v1/realtime`、`GET /realtime` 与
+`GET /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` 都是 WebSocket
+升级请求：代理必须转发 `Upgrade` 与 `Connection` 头（nginx：
+`proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade";`，并设
+`proxy_http_version 1.1`），不得缓冲、重试或压缩升级后的连接，并放行 `101 Switching Protocols`
+响应。网关不限制单会话最大时长、也不做 WebSocket 层业务心跳：请配置**合理的 idle timeout** 作为
+长会话空闲占用的运维兜底（例如把 `proxy_read_timeout` / `proxy_send_timeout` 设为略大于最长预期
+静默间隔，而不是沿用很短的 HTTP 默认值）；这是长会话空闲占用的 follow-up 兜底，不新增网关 flag
+或环境变量。配额预占与并发租约仍按既有心跳续租，会话结束时统一释放。
 
 ## Docker
 
@@ -827,9 +843,11 @@ AIGATE_ALLOW_PRIVATE_UPSTREAMS=true bin/aigate ...
 地址）在任何配置下都保持拦截。同一策略也作用于 webhook 投递（以及 SMTP）——内网接收端受
 同一开关控制。
 
-**OpenAPI 型 MCP 服务器同样走这两档。** `http(s)://` 形式的 `spec_path` 与 `openapi` 型服务器的
-`base_url` 都经过该策略；本机回环也属于私网，要让网关调用 `http://127.0.0.1:8080` 这类本机
-OpenAPI 服务，必须显式放开（或 `-dev`），不提供按服务器的私网后门。注意
+**OpenAPI 型 MCP 服务器同样走这两档。** 非内置行中，`http(s)://` 形式的 `spec_path` 与
+`openapi` 型服务器的 `base_url` 都经过该策略；本机回环也属于私网，要让网关调用
+`http://127.0.0.1:8080` 这类本机 OpenAPI 服务，必须显式放开（或 `-dev`），不提供按服务器的私网后门。
+内置 `aigate` 行（`source=builtin`）不发起任何出站请求：规格内嵌于二进制、调用在进程内分发，
+因此既不需要 `-mcp-openapi-spec-root` 也不需要 `-allow-private-upstreams`。注意
 `-allow-private-upstreams` 是**进程级**开关：仅为某一台本机 OpenAPI 服务打开它，也会同时放大
 webhook 投递、SMTP 与模型上游等全部出站面；永久拒绝集保持不变。
 
@@ -1025,7 +1043,8 @@ mysql -u... -p dbname < sql/20261214-mcp-gateway.sql         # MCP 三张表：m
 会迁移出一条 `model_routers` 行）；它们不删除既有数据，可在线执行，但加列可能短暂锁表。
 存量模型行为保持到有人在管理面配置新字段。Responses 有状态调用所需的 `response_states` 表在 SQLite 由
 AutoMigrate 创建，MySQL 侧已包含在 `sql/init.sql` 中——比它更早的实例请先补导入该脚本。
-MCP 面路由始终注册，没有单独开关；未登记任何上游服务器时列表为空。
+MCP 面路由始终注册，没有单独开关；新装启动即幂等登记内置服务器 `aigate`，因此列表至少包含这一行，
+其余服务器只在显式登记后出现。
 
 **升级必须先执行 `sql/20261214-mcp-gateway.sql`。** 本版本的既有密钥管理
 接口会读 `api_key_mcp_servers`：`dto.BuildKeyResponse` / `ListKeyResponses` 调

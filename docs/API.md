@@ -13,6 +13,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | Plane | Path prefix | Authentication | Credential |
 |-------|-------------|----------------|------------|
 | Data plane | `/v1/*`, `/v1beta/models*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key`; `/v1beta/models*` also accepts `x-goog-api-key` | Data-plane key (`sk-ag-…`) |
+| Realtime (WebSocket) | `/v1/realtime`, `/realtime`, `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | `Authorization: Bearer <token>`; the OpenAI ingress also accepts `api-key` or the `openai-insecure-api-key.` subprotocol, the Gemini ingress also accepts `x-goog-api-key` | Data-plane key (`sk-ag-…`) |
 | Admin plane | `/admin/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of a user with `role=admin` (all routes) or `role=group_admin` (department-scoped routes only) (`gk-…`) |
 | User plane | `/api/user/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of any enabled user (`gk-…`) |
 | Web login | `/api/auth/*` | none for login; session cookie plus `X-CSRF-Token` for logout | Username or email and password; optional OIDC SSO (configured in settings) |
@@ -22,7 +23,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | Build info | `/version` | none | — |
 | Prometheus metrics | `/metrics` | `Authorization: Bearer <token>` by default; none when `-metrics-public=true` | Access token of a user with `role=admin` (`gk-…`) |
 
-The `Authorization` header value must start with `Bearer ` (case-insensitive scheme match on the admin plane; the data plane requires the exact `Bearer ` prefix). The token is trimmed of surrounding whitespace. Apart from the headers listed above, tokens are never accepted from query strings or other headers (the Gemini ingress does **not** accept `?key=` query-parameter keys). On `/v1/messages`, the MCP plane, and the A2A plane, an `x-api-key` header takes precedence over `Authorization` when both are present; on `/v1beta/models*`, an `x-goog-api-key` header takes precedence over `Authorization`.
+The `Authorization` header value must start with `Bearer ` (case-insensitive scheme match on the admin plane; the data plane requires the exact `Bearer ` prefix). The token is trimmed of surrounding whitespace. Apart from the headers listed above, tokens are not accepted from query strings (no ingress accepts `?key=` query-parameter keys). On `/v1/messages`, the MCP plane, and the A2A plane, an `x-api-key` header takes precedence over `Authorization` when both are present; on `/v1beta/models*`, an `x-goog-api-key` header takes precedence over `Authorization`; the realtime WebSocket ingresses (§2) additionally accept `api-key` / `x-goog-api-key` headers and the OpenAI key subprotocol.
 
 On the user plane, a `user`, `group_admin`, or `project_admin` token is forced to act on its own data; an `admin` token may target another user with `?user_id=`. The read-only quota/usage views (`GET /api/user/quota`, `GET /api/user/usage/summary` and `dashboard`, `logs`, `by-model`) are an exception: a `group_admin` token may target `role=user` users or `type=project` projects whose group is inside its own group subtree with `?user_id=` (out-of-scope targets return `404`, malformed ids `400`). Key endpoints such as `/api/user/keys` are unchanged. A `project_admin` token may also select a project it is bound to with `?project_id=` (§4.9).
 
@@ -823,7 +824,7 @@ curl http://127.0.0.1:8080/v1beta/models/svc-gemini \
 
 ### GET /v1/models
 
-`mode` is derived from the protocol family of the service model's candidate upstreams with a fixed priority **image > embedding > rerank > decisions > chat**: any candidate in the image family (`openai-images`) → `"image"`; otherwise any candidate in the embedding family (`openai-embeddings`) → `"embedding"`; otherwise any candidate in the rerank family (`cohere-rerank`) → `"rerank"`; otherwise any candidate in the decision family (`openai-decisions` / `systemone`) → `"decisions"`; otherwise (including no candidate edges) → `"chat"`. Downstream rows do not store an upstream protocol; `mode` is computed per request from the `ai_model_targets` edges. Mixed-family candidates are not committed in this release: attach only candidates of one protocol family to a service model.
+`mode` is derived from the protocol family of the service model's candidate upstreams with a fixed priority **image > embedding > rerank > decisions > realtime > chat**: any candidate in the image family (`openai-images`) → `"image"`; otherwise any candidate in the embedding family (`openai-embeddings`) → `"embedding"`; otherwise any candidate in the rerank family (`cohere-rerank`) → `"rerank"`; otherwise any candidate in the decision family (`openai-decisions` / `systemone`) → `"decisions"`; otherwise any candidate in the realtime family (`openai-realtime` / `gemini-live`) → `"realtime"`; otherwise (including no candidate edges) → `"chat"`. Downstream rows do not store an upstream protocol; `mode` is computed per request from the `ai_model_targets` edges. Mixed-family candidates are not committed in this release: attach only candidates of one protocol family to a service model.
 
 List the models available to the presented key, in OpenAI list format.
 
@@ -848,7 +849,7 @@ List the models available to the presented key, in OpenAI list format.
 | `data[].max_input_tokens` | integer | Derived input ceiling: `context_window - max_output_tokens`, or `context_window` when the output limit is absent. Omitted when the subtraction is `<= 0` or nothing is configured. This is a **derived** value, not a pass-through of an upstream number. |
 | `data[].input` / `data[].input_modalities` | string[] | `["text","image"]` when `supports_image`, otherwise `["text"]`. |
 | `data[].output_modalities` | string[] | Always `["text"]`. |
-| `data[].mode` | string | Derived from candidate upstream protocol families with priority image > embedding > rerank > decisions > chat: `"image"`, `"embedding"`, `"rerank"`, `"decisions"`, or `"chat"` (default, including no candidates). |
+| `data[].mode` | string | Derived from candidate upstream protocol families with priority image > embedding > rerank > decisions > realtime > chat: `"image"`, `"embedding"`, `"rerank"`, `"decisions"`, `"realtime"`, or `"chat"` (default, including no candidates). |
 | `data[].effort.supported_levels` | string[] | `effort_levels` without `none`; omitted when unconfigured or when only `none` was configured (nothing left to advertise). |
 | `data[].supported_reasoning_levels` / `data[].reasoning.supported_efforts` | string[] | `effort_levels` without `minimal` (`none` stays as the off switch); omitted when unconfigured or when filtering leaves no level. |
 
@@ -910,6 +911,122 @@ curl http://127.0.0.1:8080/v1/models \
 |--------|-----------|
 | 401 | `missing API key` / `invalid API key` |
 | 500 | `internal server error` |
+
+### WebSocket realtime ingresses (GET /v1/realtime, GET /realtime, Gemini Live)
+
+Two WebSocket ingresses carry long-lived realtime audio sessions with upstreams whose
+`protocol_types` is `openai-realtime` or `gemini-live` (both are single-element protocol sets).
+Both only accept WebSocket `Upgrade` / `Connection` requests; a plain GET is rejected **before**
+the upgrade with the ingress's HTTP error envelope (OpenAI-style `{"error":{"message":…,"type":…,"code":…}}`
+on the OpenAI ingress, `{"error":{"code":…,"message":…,"status":…}}` on the Gemini ingress).
+`Origin` must be absent (server-side clients) or same-origin with `Host`; a cross-origin `Origin`
+is rejected with HTTP 403 during the handshake. The WebSocket library's own 426/403/400 text/plain
+responses for malformed upgrade headers are only a fallback, not the documented error format.
+Key authentication always happens before the upgrade. Model resolution and quota/rate-limit
+admission also happen before the upgrade on the OpenAI ingress, but after the first `setup` frame
+on the Gemini ingress. Pre-upgrade failures return the fixed HTTP status (401 missing/invalid key,
+403 no permission, 400 bad model, 429 quota/rate limit with `Retry-After`, 503 infrastructure)
+with the matching error envelope; after a `101` upgrade all errors travel as protocol
+events/frames, including Gemini admission failures (which carry the equivalent status).
+
+**OpenAI Realtime ingress** — `GET /v1/realtime`, alias `GET /realtime` (same handler):
+
+- **Authentication** (before upgrade, in order): `Authorization: Bearer <sk-ag-…>`,
+  `api-key: <token>` (OpenAI-compatible, case-insensitive), then the first
+  `Sec-WebSocket-Protocol` value prefixed `openai-insecure-api-key.` (the remainder is the key,
+  for clients that cannot set headers). `?key=` and other query parameters are not accepted.
+  A key subprotocol is used only to extract the token: it is never echoed in the handshake
+  response (that would leak the key into proxy/access logs); if other subprotocols are present
+  only the first non-key one is selected.
+- **Model**: query parameter `model` (required) is the downstream service model name.
+  The `model` field in a client `session.update` is always ignored: on the passthrough path it is
+  removed before forwarding (the only client frame the gateway rewrites); on the bridged path
+  `setup.model` is fixed to the resolved upstream model.
+- **Routing**: one resolution before the upgrade; candidates are restricted to the `realtime`
+  family. `openai-realtime` is native passthrough; `gemini-live` is a bidirectional translation
+  of session configuration, audio/text deltas, tool calls, interruptions and usage. There is no
+  session-level fallback or retry after the upgrade. `X-AIGate-Routed-Model` is not written into
+  the 101 handshake.
+- **Frames**: OpenAI Realtime GA JSON object text frames in both directions (VAD, input/output
+  audio, text, tool calls, transcription events). No `OpenAI-Beta` header is forwarded; the beta
+  protocol is not supported. Each frame is capped at **16 MiB** (bridge pre-setup buffer 8 MiB);
+  binary frames are rejected. Upstream handshake failures send an OpenAI `error` event and close.
+- **Errors after upgrade**: `{"type":"error","error":{"message":"…","type":"…","code":"…"}}`;
+  recoverable client mistakes keep the connection, non-recoverable ones send the event then close.
+
+**Gemini Live native ingress** —
+`GET /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`:
+
+- **Authentication** (before upgrade, in order): `x-goog-api-key: <sk-ag-…>`, then
+  `Authorization: Bearer <sk-ag-…>`. `?key=` is not accepted. Status-to-envelope mapping:
+  400 `INVALID_ARGUMENT`, 401 `UNAUTHENTICATED`, 403 `PERMISSION_DENIED`, 404 `NOT_FOUND`,
+  429 `RESOURCE_EXHAUSTED`, 503 `UNAVAILABLE`.
+- **First frame model**: the first client frame must be a JSON object `{"setup": {...}}` with a
+  non-empty `setup.model` = downstream service model name (an optional `models/` prefix is
+  stripped; the service model name itself may contain `/`). A missing/invalid/timed-out first
+  frame (30 s) sends a Gemini error frame and closes. Model resolution, routing and admission
+  happen after that frame; candidates are restricted to `gemini-live` (no reverse translation
+  to `openai-realtime`). `setup.model` is rewritten to
+  `"models/" + <upstream model_id>` before connecting upstream; all other fields are preserved.
+- **Frames**: subsequent JSON object text frames (`realtimeInput`, `clientContent`,
+  `toolResponse`, `serverContent`, `toolCall`, `usageMetadata`, `sessionResumptionUpdate`,
+  `goAway`, …) are forwarded verbatim in both directions; the gateway only parses them for
+  usage. Session resumption state is not stored: a reconnect is a new AIGate session with fresh
+  authentication, resolution and admission, and usage is recorded per connection.
+- **Errors after upgrade**: `{"error":{"code":<HTTP-equivalent>,"message":"…","status":"…"}}`
+  followed by close for first-frame, upstream-handshake and oversize failures.
+
+**Close codes** (both ingresses):
+
+| Code | Meaning |
+|------|---------|
+| 1000 | Normal close by either side; the gateway cleans up the other side. |
+| 1008 | Authentication/model/quota/rate-limit/protocol-policy rejection after upgrade; Gemini first-frame model unavailable. |
+| 1007 | First frame is not valid JSON, lacks required structure, or is an invalid session configuration. |
+| 1009 | A frame exceeds 16 MiB, or the pre-setup bridge buffer exceeds 8 MiB. |
+| 1003 | A binary frame was received (both protocols use JSON text frames). |
+| 1011 | Upstream handshake failure, abnormal upstream disconnect, or internal error. |
+
+Upstream close reasons and response bodies are never echoed back to clients; logs keep only
+session-level fields and redacted error text. A missing `Upgrade`/`Connection` header, a
+cross-origin `Origin`, or an unsupported `Sec-WebSocket-Version` is handled before the upgrade
+by the ingress's own error envelope.
+
+**Known limitations**
+
+- On the OpenAI → `gemini-live` bridge, `response.create` is **not sent upstream** in automatic
+  activity detection mode (Gemini drives replies from activity detection, not manual response
+  creation). A pure-text client may therefore never receive a reply: it **must** send a first
+  frame `session.update` with `turn_detection: null` to disable automatic detection, then
+  `conversation.item.create` text → `{"clientContent":{"turns":[…],"turnComplete":true}}` →
+  manual `activityStart` / `activityEnd` / `response.create` to drive replies.
+- Any subsequent `session.update` (after the first frame) is answered with an OpenAI `error`
+  event and leaves the session configuration unchanged: Gemini accepts `setup` only once, so
+  mid-session reconfiguration has no mapping.
+- **`gemini-live` usage parsing is provisional.** Tokens are currently accumulated under the
+  connection-cumulative assumption (`RealtimeUsageCumulative` is the injected default; a
+  per-response snapshot strategy is also available). The default strategy will be fixed only
+  after a real-credential multi-turn acceptance run, which is pending in this environment, and
+  the §7 usage cases will be updated with it. Billing may deviate from the upstream's actual
+  usage semantics until then; this is not a finalized billing decision or a release gate.
+- **Realtime sessions are billed with the existing text-token price table: audio tokens and
+  text tokens share the same token price, which may differ from the upstream's actual audio
+  cost.** No audio-specific price field or protocol-adjusted rate exists; `billing_mode` stays
+  `per_token`, and peak/off-peak, exchange rates and `use_upstream_cost` behaviour are unchanged.
+  Usage is recorded once when the session ends; because a WebSocket session is already over,
+  an accounting failure cannot return 503 as the HTTP data plane does. The ledger row and its
+  pending outbox row share one transaction, so a failed write leaves no outbox row to retry;
+  the gateway instead emits a distinct `realtime_usage_loss` alert
+  (`error_category=realtime_usage_record_failed`) with the unpersisted token counts, keeps the
+  rate-limit settlement of the real token count (the deferred refund cannot undo it) and releases
+  only the unsettled quota reservation. No in-session retry, table, flag or scheduled task is
+  added; quota can under-count these tokens until operator reconciliation.
+- Guardrails, request-log plugins, log callbacks (Langfuse/OTLP), agent-context injection and
+  memory injection do not run on realtime frames. RPM and concurrency limits still apply to one
+  session; the token estimate at admission is 0, and tokens are accounted when the session ends.
+- There is no maximum session duration and no WebSocket-level business heartbeat. Deploy a
+  reverse-proxy idle timeout as the operational backstop for idle long sessions
+  (see `docs/deploy.md`); no gateway flag is added.
 
 ### POST /v1/responses
 
@@ -1552,8 +1669,8 @@ paths (`/admin/provider-models` and `/admin/service-models`); each filters the s
 | `model_name` | string | Display name. |
 | `url` | string | Upstream base URL. |
 | `credential_id` | integer | Credential referenced for the upstream key; `0` means none. |
-| `protocol_types` | array of string | Upstream protocol set (stored as `ai_model.protocol_type`, a JSON string array): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `cohere-rerank`. Only the three chat protocols (`openai-responses`, `anthropic-messages`, `openai-completions`) allow multiple values; the server deduplicates and sorts them in that priority order. Other protocols are single-element sets. Forwarding picks a protocol from the set: the ingress protocol passes through when present, otherwise one is selected in the same priority order and translated. The set also determines how `url` is joined (see "Upstream URL joining" in §9). |
-| `mode` | string | Read-only model type derived from `protocol_types`: `chat`, `embedding`, `decisions`, `image` or `rerank` (`openai-decisions` / `systemone` → `decisions`; `openai-images` → `image`; `cohere-rerank` → `rerank`). Same value domain as `GET /v1/models.mode`. |
+| `protocol_types` | array of string | Upstream protocol set (stored as `ai_model.protocol_type`, a JSON string array): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `cohere-rerank`, `openai-realtime`, `gemini-live`. Only the three chat protocols (`openai-responses`, `anthropic-messages`, `openai-completions`) allow multiple values; the server deduplicates and sorts them in that priority order. Other protocols — including the two realtime protocols — are single-element sets. Forwarding picks a protocol from the set: the ingress protocol passes through when present, otherwise one is selected in the same priority order and translated. The set also determines how `url` is joined (see "Upstream URL joining" in §9). |
+| `mode` | string | Read-only model type derived from `protocol_types`: `chat`, `embedding`, `decisions`, `image`, `rerank` or `realtime` (`openai-decisions` / `systemone` → `decisions`; `openai-images` → `image`; `cohere-rerank` → `rerank`; `openai-realtime` / `gemini-live` → `realtime`). Same value domain as `GET /v1/models.mode`. |
 | `billing_mode` | string | Billing basis: `per_token` (default, recorded as reported) or `input_only` (completion recorded as 0). Decision protocols (`openai-decisions` / `systemone`), `openai-embeddings`, `openai-images` and `cohere-rerank` default to `input_only` on creation. |
 | `custom_http_headers` | object \| null | Allowed headers for passthrough (string values). |
 | `compat_options` | object | Model compatibility options for `/v1/responses` (see "Model compatibility options" in §2 `POST /v1/responses`); `{}` when unset. |
@@ -1599,7 +1716,7 @@ cascade-deleted together with its dependent rows (key bindings, key-level rate l
 | `model_name` | string | no | `""` | |
 | `url` | string | **yes** | — | Must be non-empty after trimming. |
 | `credential_id` | integer | no | `0` | Must reference an existing credential, else `400 credential <id> not found`. |
-| `protocol_types` | array of string | **yes** | — | Protocol set of the new upstream row (stored in `ai_model.protocol_type`; the **response** field is also `protocol_types`). Single-protocol rows pass a one-element array; only the three chat protocols `openai-responses`, `anthropic-messages` and `openai-completions` may appear together. Unknown values or a mixed protocol family return `400`. The server deduplicates and sorts them as Responses > Messages > Completions. Valid values: `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `cohere-rerank`. |
+| `protocol_types` | array of string | **yes** | — | Protocol set of the new upstream row (stored in `ai_model.protocol_type`; the **response** field is also `protocol_types`). Single-protocol rows pass a one-element array; only the three chat protocols `openai-responses`, `anthropic-messages` and `openai-completions` may appear together. Unknown values or a mixed protocol family return `400`. The server deduplicates and sorts them as Responses > Messages > Completions. Valid values: `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `cohere-rerank`, `openai-realtime`, `gemini-live`. Realtime models must be registered manually: discovery and protocol auto-probe never infer them. |
 | `billing_mode` | string | no | derived | `per_token` or `input_only`; decision, embedding, image and rerank models default to `input_only`. |
 | `custom_http_headers` | object | no | none | JSON object of string values; `null` stores an empty value. |
 | `compat_options` | object | no | `{}` | Strictly validated: unknown fields or out-of-range values yield `400` with a message naming the field (e.g. `compat_options.responses_route must be one of: chat, messages`). |
@@ -1737,6 +1854,9 @@ Response `200 OK`:
 Probe an upstream with a minimal request — one user message asking the model to reply with the single word `hello`, `max_tokens=8` — to check that the address is reachable, the credential is valid, and the model actually answers.
 
 The probe is dispatched by the model's protocol family. For an image model (`openai-images`) it degrades to a `/v1/models` **reachability check** only: no real image-generation request is sent and no real billing is incurred. On success `reply` is the fixed text `reachability check only: /v1/models responded, this does not guarantee image generation will succeed` — **connectivity for an image model is a reachability check and does not mean the model can generate images**. For a rerank model (`cohere-rerank`) it sends a minimal real `/rerank` request (`query: "hello"`, `documents: ["world"]`, `top_n: 1`); success requires valid JSON with a non-empty `results` array (`reply` is `rerank ok`), and the probe may incur upstream charges. Other families keep their existing probe.
+
+For a realtime model (`openai-realtime` / `gemini-live`) the probe **returns early** before any
+credential resolution or outbound request: `{"ok": false, "error_kind": "network_unreachable", "message": "connectivity probe is not supported for realtime protocol …; no request was sent, verify the model through the realtime endpoint"}`. No chat request is sent to a realtime endpoint, and no new `error_kind` value is introduced.
 
 **A completed probe returns HTTP `200`**; success or failure lives in the body's `ok` field:
 
@@ -5224,8 +5344,8 @@ the downstream MCP plane.
 | POST | `/admin/mcp/servers/test` | Probe an unsaved form |
 | POST | `/admin/mcp/servers/import-openapi` | Sync `openapi` servers from an inline manifest (`{"sources":[...]}`); admin only, writes config audits |
 | GET | `/admin/mcp/servers/{id}` | Detail |
-| PUT | `/admin/mcp/servers/{id}` | Partial update |
-| DELETE | `/admin/mcp/servers/{id}` | Delete; also deletes the referencing key grants in one transaction |
+| PUT | `/admin/mcp/servers/{id}` | Partial update; a built-in row accepts only `tool_allowlist` / `tool_denylist` / `enabled` |
+| DELETE | `/admin/mcp/servers/{id}` | Delete; also deletes the referencing key grants in one transaction; built-in rows cannot be deleted |
 | POST | `/admin/mcp/servers/{id}/test` | Probe a saved server |
 | GET | `/admin/mcp/servers/{id}/tools` | Full tool catalog (including filtered-out tools, each marked `allowed`) |
 | GET | `/admin/mcp/servers/{id}/summary` | Read-only summary: latest probe health, interval call summary and current key grants; optional `start` / `end` (`YYYY-MM-DD` in the business time zone or RFC 3339) |
@@ -5240,9 +5360,9 @@ Server object:
 | `prefix` | string | Tool-name prefix computed on write from `alias` (else `name`) and unique; not accepted as input. |
 | `description` | string | Description. |
 | `transport` | string | `http` (Streamable HTTP), `sse` or `openapi`; defaults to `http`. `openapi` generates grouped tools from a spec and does not connect to an MCP upstream. |
-| `spec_path` | string | Required for `openapi`: a local absolute path under `-mcp-openapi-spec-root`, or an `http(s)://` URL. Spec fetches are anonymous and SSRF-checked; credentials are injected only into calls to `base_url`. |
+| `spec_path` | string | Required for `openapi`: a local absolute path under `-mcp-openapi-spec-root`, or an `http(s)://` URL. Spec fetches are anonymous and SSRF-checked; credentials are injected only into calls to `base_url`. Built-in rows use the reserved sentinel `builtin:aigate-openapi` (the embedded binary snapshot); a non-built-in row writing the `builtin:` prefix gets `400 spec path with "builtin:" prefix is reserved for built-in mcp servers`. |
 | `base_url` | string | Required for `openapi`: the absolute `http(s)://` call target, without userinfo, query, fragment or `{variables}`; SSRF-checked. |
-| `source` | string | Read-only and server-assigned: `manual` (created on the admin plane) or `manifest` (manifest sync). Not accepted as input. |
+| `source` | string | Read-only and server-assigned: `manual` (created on the admin plane), `manifest` (manifest sync) or `builtin` (the built-in OpenAPI server: registered idempotently at startup, fixed `transport=openapi`, `spec_path=builtin:aigate-openapi`, empty `base_url`, `auth_mode=none`, no credentials, cannot be deleted, `PUT` accepts only `tool_allowlist` / `tool_denylist` / `enabled`). Not accepted as input. |
 | `url` | string | Upstream MCP server URL. |
 | `auth_mode` | string | `none` (default), `credential` or `bearer`. `credential` injects each secret item's `key` as the header name; `bearer` takes the credential's first header secret value and sends `Authorization: Bearer <value>` (an existing `Bearer ` prefix is not duplicated). |
 | `credential_id` | integer | Required and `> 0` with `auth_mode=credential` or `bearer`, otherwise must be `0`. Responses return only the ID, never the credential plaintext. |
@@ -5262,6 +5382,22 @@ or `400 prefix "<name>" is a reserved route word`. A non-string `custom_headers`
 `409 mcp server name or prefix already exists`. An invalid path id yields
 `400 invalid mcp server id`. An invalid `transport` or `auth_mode` yields
 `400 transport must be "http", "sse" or "openapi"` or `400 auth mode must be "none", "credential" or "bearer"`.
+
+**Built-in server (`source=builtin`).** Startup idempotently registers the built-in row named
+`aigate` (created when missing; an existing built-in row keeps the administrator's allowlist and
+enabled state; name/alias/prefix conflicts only log a warning and skip without overwriting existing
+rows). Empty `tool_allowlist` / `tool_denylist` enable all operations of the embedded OpenAPI
+snapshot (150 paths / 211 operations). The built-in row has no credentials and grants no keys
+automatically; administrators still authorize through `PUT /admin/keys/{id}`. `DELETE` on a
+built-in row returns `400 built-in MCP server cannot be deleted` without deleting the row, touching
+key grants or writing a delete audit. `PUT` on a built-in row accepts only `tool_allowlist` /
+`tool_denylist` / `enabled`: any other supported input field present (even with the same value, or
+mixed with allowed fields) fails the whole request with `400 built-in MCP server fields are
+read-only`; unrecognized JSON properties and explicit `null` values are ignored, as elsewhere in
+the API. A built-in `PUT` never re-reads the spec, compares spec hashes or rebinds/revokes key
+grants; an empty request returns the current row. `:disabled` is a reserved allowlist entry, so
+`tool_allowlist=[":disabled"]` keeps every operation disabled. Streaming responses for built-in
+calls return the fixed tool error `streaming responses are not supported`.
 
 `POST /admin/mcp/servers/import-openapi` is the manifest-sync entry point for `openapi` servers.
 Its body accepts only JSON `{"sources":[...]}` (1 MiB limit): a missing or `null` `sources`
@@ -5446,7 +5582,8 @@ Every array is `[]` (never `null`) on empty results. The failure rate is not ret
 messages, and its name joins deliberately ignore `deleted_at`: a soft-deleted key or user still
 shows its last name, and only a physically missing row yields `""`.
 
-`DELETE /admin/mcp/servers/{id}` returns the usual `200 OK` `{"ok": true}`.
+`DELETE /admin/mcp/servers/{id}` returns the usual `200 OK` `{"ok": true}`; a built-in
+(`source=builtin`) row returns `400 built-in MCP server cannot be deleted`.
 
 Deleting a credential still referenced by an MCP server makes `DELETE /admin/credentials/{id}`
 return `409 credential is referenced by %d mcp server(s); detach them before deleting`
@@ -7453,6 +7590,8 @@ rules:
 | `openai-embeddings` | `<host>/v1` | `<url>/embeddings` |
 | `openai-images` | `<host>/v1` | `<url>/images/generations` |
 | `cohere-rerank` | `<host>/v1` | `<url>/rerank` |
+| `openai-realtime` | `<host>` or `<host>/v<number>` | `<ws(s)://host>/v<number>/realtime?model=<urlencoded model_id>` (version normalisation same as the chat protocols) |
+| `gemini-live` | `https://generativelanguage.googleapis.com` (optional `/v1beta`) | `<ws(s)://host>/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` (trailing slash and a trailing `/v1beta` are trimmed) |
 
 For the three chat protocols, a trailing slash is trimmed. When the path ends with a version
 segment `/v<number>`, the protocol tail (`/chat/completions`, `/responses` or `/messages`) is
@@ -7460,6 +7599,13 @@ appended directly; otherwise `/v1` is inserted first. Hence both `https://api.op
 `https://api.openai.com` with `openai-responses` request `https://api.openai.com/v1/responses`, and
 `https://open.bigmodel.cn/api/paas/v4` with `openai-completions` requests
 `https://open.bigmodel.cn/api/paas/v4/chat/completions`.
+
+The two realtime protocols join a WebSocket URL instead of an HTTP path. `openai-realtime`
+normalises the version segment the same way as the chat protocols, converts `http(s)` to `ws(s)`
+and appends `/realtime?model=<urlencoded model_id>`; `gemini-live` trims a trailing slash and a
+trailing `/v1beta`, converts `http(s)` to `ws(s)` and appends the BidiGenerateContent path.
+Upstream authentication uses `Authorization: Bearer <provider key>` for `openai-realtime` and
+`x-goog-api-key: <provider key>` for `gemini-live`; client headers never reach the upstream.
 
 An empty, unknown or malformed `protocol_types` value yields an empty protocol set, so the row is
 not a candidate for any request; set it explicitly when creating a model.

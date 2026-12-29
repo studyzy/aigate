@@ -33,6 +33,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"aigate/internal/auth"
 	"aigate/internal/model"
 	"aigate/internal/provider"
 )
@@ -47,11 +48,12 @@ const (
 	maxAuditNameLen           = 255
 
 	// 对外错误文案一律固定英文，细节只追加逐项点名的键名（不回显值、路径或 spec 内容）。
-	msgOpenAPIInvalidArguments = "invalid arguments for grouped tool call"
-	msgOpenAPIUnknownOperation = "unknown operation for grouped tool call"
-	msgOpenAPIUpstreamStatus   = "upstream returned an error status"
-	msgOpenAPINonTextBody      = "upstream returned non-text content"
-	localCallTruncatedMarker   = "\n[truncated]"
+	msgOpenAPIInvalidArguments     = "invalid arguments for grouped tool call"
+	msgOpenAPIUnknownOperation     = "unknown operation for grouped tool call"
+	msgOpenAPIUpstreamStatus       = "upstream returned an error status"
+	msgOpenAPINonTextBody          = "upstream returned non-text content"
+	msgOpenAPIStreamingUnsupported = "streaming responses are not supported"
+	localCallTruncatedMarker       = "\n[truncated]"
 )
 
 var (
@@ -59,6 +61,8 @@ var (
 	errLocalCallSpec = errors.New("openapi spec snapshot is unavailable")
 	// errLocalCallUnreachable 是基址、SSRF 与规格类失败的内部哨兵。
 	errLocalCallUnreachable = errors.New("openapi outbound is unreachable")
+	// errLocalCallIdentity 是内置进程内调用身份缺失/不一致的内部哨兵。
+	errLocalCallIdentity = errors.New("in-process identity unavailable")
 )
 
 // localArgsError 只携带可点名的键名，绝不携带客户端值或上游错误链。
@@ -164,37 +168,80 @@ func (g *Gateway) localCall(ctx context.Context, srv *Server, spec *OpenAPISpec,
 		}
 	}
 
-	// step 3：直接复用 newUpstreamHTTPClient（SSRF client + authTransport）。
-	// 注入头与凭据头由 authTransport 逐请求登记；spec 声明的 header 参数在此显式登记，
-	// 让 stripInjectedHeaders 在跨主机重定向时无条件剥掉任意头名凭据。
-	client := newUpstreamHTTPClient(srv, g.store)
-	transport, ok := client.Transport.(*authTransport)
-	if !ok {
-		// 断言不成立时绝不继续出站：spec 声明的 header 参数头名无法登记，
-		// 跨主机重定向会带出调用方头值，直接 fail-closed 归 unreachable。
-		audit.ErrorKind = ErrorKindUpstreamUnreachable
-		logLocalCall(audit, srv, chosen, 0)
-		return nil, callUpstreamError(srv, errLocalCallUnreachable)
-	}
-	transport.rememberHeaders(rest.HeaderNames)
+	// step 3：内置服务器在进程内派发根 handler；其它来源保留既有出站 client。
+	builtin := srv.Source == model.MCPSourceBuiltin
 	rpcCtx, cancel := context.WithTimeout(ctx, rpcTimeout(srv))
 	defer cancel()
-	req, err := http.NewRequestWithContext(rpcCtx, rest.Method, rest.URL.String(), bytes.NewReader(rest.Body))
-	if err != nil {
-		audit.ErrorKind = ErrorKindUpstreamUnreachable
-		logLocalCall(audit, srv, chosen, 0)
-		return nil, callUpstreamError(srv, errLocalCallUnreachable)
-	}
-	req.Header = rest.Header.Clone()
-	// authTransport.RoundTrip 在同源请求上用 Header.Set 注入凭据，必然覆盖同名参数，
-	// 因此这里先设 spec header 参数也不会覆盖注入的凭据头。
-	resp, err := client.Do(req)
-	if err != nil {
-		audit.ErrorKind = connectErrorKind(err)
-		logLocalCall(audit, srv, chosen, 0)
-		return nil, callUpstreamError(srv, err)
+	var resp *http.Response
+	if builtin {
+		user, key, err := g.inProcIdentity(ctx)
+		if err != nil {
+			audit.ErrorKind = ErrorKindUpstreamUnreachable
+			logLocalCall(audit, srv, chosen, 0)
+			return nil, callUpstreamError(srv, errLocalCallIdentity)
+		}
+		handler := g.inProcHandlerSnapshot()
+		if handler == nil {
+			audit.ErrorKind = ErrorKindUpstreamUnreachable
+			logLocalCall(audit, srv, chosen, 0)
+			return nil, callUpstreamError(srv, errLocalCallUnreachable)
+		}
+		// 身份只经 context 传递；进程内请求不设置 Authorization/x-api-key 等凭据头。
+		rpcCtx = auth.WithInternalIdentity(rpcCtx, user, key)
+		req, err := http.NewRequestWithContext(rpcCtx, rest.Method, rest.URL.String(), bytes.NewReader(rest.Body))
+		if err != nil {
+			audit.ErrorKind = ErrorKindUpstreamUnreachable
+			logLocalCall(audit, srv, chosen, 0)
+			return nil, callUpstreamError(srv, errLocalCallUnreachable)
+		}
+		req.Header = rest.Header.Clone()
+		resp, err = inProcServe(rpcCtx, handler, req)
+		if err != nil {
+			audit.ErrorKind = connectErrorKind(err)
+			logLocalCall(audit, srv, chosen, 0)
+			return nil, callUpstreamError(srv, err)
+		}
+	} else {
+		// 注入头与凭据头由 authTransport 逐请求登记；spec 声明的 header 参数在此显式登记，
+		// 让 stripInjectedHeaders 在跨主机重定向时无条件剥掉任意头名凭据。
+		client := newUpstreamHTTPClient(srv, g.store)
+		transport, ok := client.Transport.(*authTransport)
+		if !ok {
+			// 断言不成立时绝不继续出站：spec 声明的 header 参数头名无法登记，
+			// 跨主机重定向会带出调用方头值，直接 fail-closed 归 unreachable。
+			audit.ErrorKind = ErrorKindUpstreamUnreachable
+			logLocalCall(audit, srv, chosen, 0)
+			return nil, callUpstreamError(srv, errLocalCallUnreachable)
+		}
+		transport.rememberHeaders(rest.HeaderNames)
+		req, err := http.NewRequestWithContext(rpcCtx, rest.Method, rest.URL.String(), bytes.NewReader(rest.Body))
+		if err != nil {
+			audit.ErrorKind = ErrorKindUpstreamUnreachable
+			logLocalCall(audit, srv, chosen, 0)
+			return nil, callUpstreamError(srv, errLocalCallUnreachable)
+		}
+		req.Header = rest.Header.Clone()
+		// authTransport.RoundTrip 在同源请求上用 Header.Set 注入凭据，必然覆盖同名参数，
+		// 因此这里先设 spec header 参数也不会覆盖注入的凭据头。
+		resp, err = client.Do(req)
+		if err != nil {
+			audit.ErrorKind = connectErrorKind(err)
+			logLocalCall(audit, srv, chosen, 0)
+			return nil, callUpstreamError(srv, err)
+		}
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// 内置服务器的流式响应不进入正文读取：立即关闭并取消，不等待 rpcTimeout。
+	if builtin && isEventStreamContentType(resp.Header.Get("Content-Type")) {
+		_ = resp.Body.Close()
+		cancel()
+		audit.ErrorKind = ErrorKindUpstreamError
+		logLocalCall(audit, srv, chosen, resp.StatusCode)
+		return &mcp.CallToolResult{
+			IsError: true,
+			Content: []mcp.Content{&mcp.TextContent{Text: msgOpenAPIStreamingUnsupported}},
+		}, nil
+	}
 
 	// step 4：非 2xx 不回正文、置 IsError 与显式 ErrorKind；2xx 只包限流后的 JSON/文本正文。
 	// 正文读取与错误归类完成后统一记录一次，避免提前打「完成」与审计 ErrorKind 不一致。
@@ -214,6 +261,32 @@ func (g *Gateway) localCall(ctx context.Context, srv *Server, spec *OpenAPISpec,
 		return nil, callUpstreamError(srv, err)
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+}
+
+// inProcIdentity 为内置进程内调用读取调用方身份：密钥与属主用户必须存在、启用且互相匹配。
+// 只认 scope 引用的行，绝不使用服务器上的历史凭据或请求头；任何不一致都失败关闭。
+func (g *Gateway) inProcIdentity(ctx context.Context) (*model.User, *model.APIKey, error) {
+	scope, ok := scopeFromContext(ctx)
+	if !ok || g.store == nil {
+		return nil, nil, errLocalCallIdentity
+	}
+	key, err := g.store.GetAPIKeyByID(ctx, scope.KeyID)
+	if err != nil || key == nil {
+		return nil, nil, errLocalCallIdentity
+	}
+	user, err := g.store.GetUserByID(ctx, scope.UserID)
+	if err != nil || user == nil {
+		return nil, nil, errLocalCallIdentity
+	}
+	if key.UserID != user.ID || !key.Enabled || !user.Enabled {
+		return nil, nil, errLocalCallIdentity
+	}
+	return user, key, nil
+}
+
+// isEventStreamContentType 判定响应 Content-Type 前缀是否为 SSE（大小写不敏感）。
+func isEventStreamContentType(value string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "text/event-stream")
 }
 
 // logLocalCall 以 request_id 关联补 operation / method / path 模板 / status_code；
@@ -688,13 +761,21 @@ func buildLocalRESTRequest(srv *Server, op OpenAPIOperation, ns map[string]map[s
 		rest.Header.Set(canonical, value)
 		rest.HeaderNames[canonical] = ""
 	}
-	final, err := buildFinalURL(localBaseURL(srv), op.Path, ns["path"], ns["query"])
+	// 内置服务器固定用进程内基址并跳过 base_url/同源校验；其它来源保持既有校验。
+	builtin := srv.Source == model.MCPSourceBuiltin
+	baseRaw := localBaseURL(srv)
+	if builtin {
+		baseRaw = inProcHost
+	}
+	final, err := buildFinalURLWith(baseRaw, op.Path, ns["path"], ns["query"], !builtin)
 	if err != nil {
 		return nil, err
 	}
-	// 同源基准必须与 authTransport 的 srv.URL 一致，否则凭据会静默不注入。
-	if !sameUpstreamHost(final, srv.URL) {
-		return nil, fmt.Errorf("%w: base url mismatch", errLocalCallUnreachable)
+	if !builtin {
+		// 同源基准必须与 authTransport 的 srv.URL 一致，否则凭据会静默不注入。
+		if !sameUpstreamHost(final, srv.URL) {
+			return nil, fmt.Errorf("%w: base url mismatch", errLocalCallUnreachable)
+		}
 	}
 	rest.URL = final
 	if len(ns["body"]) > 0 {
@@ -712,6 +793,12 @@ func buildLocalRESTRequest(srv *Server, op OpenAPIOperation, ns map[string]map[s
 // path 逐段转义，拒绝 /、..、编码斜杠、//、userinfo、CRLF；发请求前显式做一次
 // 初始 URL 级校验，构造后再对最终 URL 做 URL 级校验并拒绝 scheme/host/port 变化。
 func buildFinalURL(baseRaw, pathTemplate string, pathArgs, queryArgs map[string]any) (*url.URL, error) {
+	return buildFinalURLWith(baseRaw, pathTemplate, pathArgs, queryArgs, true)
+}
+
+// buildFinalURLWith 是 buildFinalURL 的可控版本：validateOutbound 为 false 时跳过
+// provider.ValidateOutboundURL（仅内置服务器的进程内基址使用），其余校验完全一致。
+func buildFinalURLWith(baseRaw, pathTemplate string, pathArgs, queryArgs map[string]any, validateOutbound bool) (*url.URL, error) {
 	if baseRaw == "" || strings.ContainsAny(baseRaw, "{}") || strings.ContainsAny(baseRaw, "\r\n") {
 		return nil, fmt.Errorf("%w: invalid base url", errLocalCallUnreachable)
 	}
@@ -721,8 +808,10 @@ func buildFinalURL(baseRaw, pathTemplate string, pathArgs, queryArgs map[string]
 		strings.ContainsAny(base.Path, "{}") || strings.ContainsAny(base.Path, "\r\n") {
 		return nil, fmt.Errorf("%w: invalid base url", errLocalCallUnreachable)
 	}
-	if err := provider.ValidateOutboundURL(base); err != nil {
-		return nil, fmt.Errorf("%w: outbound url blocked", errLocalCallUnreachable)
+	if validateOutbound {
+		if err := provider.ValidateOutboundURL(base); err != nil {
+			return nil, fmt.Errorf("%w: outbound url blocked", errLocalCallUnreachable)
+		}
 	}
 	if !strings.HasPrefix(pathTemplate, "/") {
 		return nil, localArgsFailure("invalid path")
@@ -797,8 +886,10 @@ func buildFinalURL(baseRaw, pathTemplate string, pathArgs, queryArgs map[string]
 		final.User != nil || final.Fragment != "" {
 		return nil, fmt.Errorf("%w: url components changed", errLocalCallUnreachable)
 	}
-	if err := provider.ValidateOutboundURL(&final); err != nil {
-		return nil, fmt.Errorf("%w: outbound url blocked", errLocalCallUnreachable)
+	if validateOutbound {
+		if err := provider.ValidateOutboundURL(&final); err != nil {
+			return nil, fmt.Errorf("%w: outbound url blocked", errLocalCallUnreachable)
+		}
 	}
 	return &final, nil
 }

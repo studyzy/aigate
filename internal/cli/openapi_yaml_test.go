@@ -15,6 +15,7 @@ package cli_test
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
@@ -99,5 +100,60 @@ func TestOpenAPINoRequiredAuthorizationHeaderParameter(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("未解析到任何控制面操作，断言范围疑似失效")
+	}
+}
+
+// TestOpenAPIRealtimeUpgradePaths 用标准 YAML 解析器钉住 3 条实时入口的升级语义：
+// 每条 get: 都声明 101 响应与鉴权方案，且不把 Authorization 写成 required 头参数
+// （密钥还可经 api-key / x-goog-api-key / 子协议承载，见文档说明）。
+func TestOpenAPIRealtimeUpgradePaths(t *testing.T) {
+	data, err := os.ReadFile("../../docs/openapi.yaml")
+	if err != nil {
+		t.Fatalf("读 docs/openapi.yaml 失败: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("docs/openapi.yaml 不是合法 YAML: %v", err)
+	}
+	paths, ok := doc["paths"].(map[string]any)
+	if !ok {
+		t.Fatal("docs/openapi.yaml 缺少 paths 根字段")
+	}
+	for _, path := range []string{
+		"/v1/realtime",
+		"/realtime",
+		"/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+	} {
+		item, ok := paths[path].(map[string]any)
+		if !ok {
+			t.Errorf("docs/openapi.yaml 缺少实时入口 path 块 %s", path)
+			continue
+		}
+		op, ok := item["get"].(map[string]any)
+		if !ok {
+			t.Errorf("%s 缺少 get: 操作", path)
+			continue
+		}
+		responses, ok := op["responses"].(map[string]any)
+		if !ok || responses["101"] == nil {
+			t.Errorf("%s get: 缺少 '101' 升级响应声明", path)
+		}
+		if security, ok := op["security"].([]any); !ok || len(security) == 0 {
+			t.Errorf("%s get: 缺少 security 方案声明", path)
+		}
+		description, _ := op["description"].(string)
+		if !strings.Contains(description, "Upgrade") {
+			t.Errorf("%s get: 描述未说明 WebSocket Upgrade 升级语义", path)
+		}
+		params, _ := op["parameters"].([]any)
+		for _, raw := range params {
+			p, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if p["name"] == "Authorization" && p["in"] == "header" && p["required"] == true {
+				t.Errorf("%s get: 仍声明 required 的 Authorization 头参数", path)
+			}
+		}
 	}
 }

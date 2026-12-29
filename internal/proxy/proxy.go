@@ -29,6 +29,7 @@ import (
 
 	"aigate/internal/agentcontext"
 	"aigate/internal/agentua"
+	"aigate/internal/auth"
 	"aigate/internal/callback"
 	"aigate/internal/event"
 	"aigate/internal/guardrail"
@@ -59,7 +60,18 @@ const (
 	KindImage
 	// KindRerank 覆盖 /v1/rerank：只保留重排协议模型。
 	KindRerank
+	// KindRealtime 覆盖 /v1/realtime：只保留 realtime 协议族的两个协议，
+	// 由路由选中的目标协议决定直通还是转换。
+	KindRealtime
+	// KindGeminiLive 覆盖 Gemini Live 原生入口：只保留 gemini-live 协议模型。
+	KindGeminiLive
 )
+
+// isRealtimeKind 报告入口是否为 WebSocket 实时语音入口。
+// 两种实时入口共享「无聊天题面、配额预占为 0」的口径，但候选协议集不同。
+func isRealtimeKind(kind IngressKind) bool {
+	return kind == KindRealtime || kind == KindGeminiLive
+}
 
 // maxRoutingDepth 是 down 候选递归解析的深度上限：超过它返回 ErrRoutingDepth（400）。
 const maxRoutingDepth = 4
@@ -342,6 +354,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/images/generations", h.withGroupTreeCache(h.withRequestAgent(h.handleImages)))
 	// 重排入口：只接受 cohere-rerank 协议模型。
 	mux.HandleFunc("POST /v1/rerank", h.withGroupTreeCache(h.withRequestAgent(h.handleRerank)))
+	// 实时语音入口：两条 OpenAI 实时路由共用同一 handler，别名与规范路径使用同一端点标识；
+	// Gemini 原生路径超过用量行 Endpoint 列宽，注册时统一挂短标识。
+	mux.HandleFunc("GET /v1/realtime", h.withGroupTreeCache(h.withRequestAgent(
+		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtime))))
+	mux.HandleFunc("GET /realtime", h.withGroupTreeCache(h.withRequestAgent(
+		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtime))))
+	mux.HandleFunc("GET "+realtimeGeminiRoutePath, h.withGroupTreeCache(h.withRequestAgent(
+		withRealtimeEndpoint(realtimeGeminiEndpoint, h.handleGeminiLive))))
 }
 
 // withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；
@@ -810,16 +830,9 @@ func (h *Handler) prepareForward(
 	return res, modifiedBody, true
 }
 
-// resolveAndCheckQuota 只完成 prepareForward 的前半段：模型解析与路由
-// （配额准入已移至 admitQuota，在 body 定型之后调用）；
-// 不做 max_tokens 压制与 body 重写。失败时已写出错误响应并返回 ok=false。
+// resolveAndCheckQuota 是模型解析 core 的 HTTP 写回适配层：成功时回告选中的上游 model_id，
+// 失败时按当前入口协议写错误信封。准入 core 的实时入口复用见 realtime_admission.go。
 //
-// 拆成两段是为了让调用方能「只做解析、不碰请求体」：Responses 入口用它拿 resolved
-// 再按 ModelType 分派，避免把 Responses 形态 body 交给 prepareForward 的改写步骤
-// （那会二次压制并掩盖 §5.4.1 第 4 步）。每条路径对它的调用恰好一次。
-//
-// 七步链：取下游名与候选 → 按入口 kind 过滤 → 取策略 → 跑策略（守住兜底不变量）→
-// 装配 Resolved（凭据不可用顺延下一候选）→ 响应头回告选中的上游 model_id。
 // 历史命名保留：CheckQuota 已不在此执行（调用方在 body 定型后调用 admitQuota）。
 func (h *Handler) resolveAndCheckQuota(
 	w http.ResponseWriter,
@@ -829,58 +842,83 @@ func (h *Handler) resolveAndCheckQuota(
 	kind IngressKind,
 	desiredProtocol string,
 ) (*model.Resolved, bool) {
-	ctx := r.Context()
+	res, failure := h.resolveCore(r.Context(), r, key, reqBody, kind, desiredProtocol)
+	if failure != nil {
+		h.writeIngressError(w, r, failure.Status, failure.Message)
+		return nil, false
+	}
+	// 响应头只回告实际选中的上游 model_id（下游名由响应体的 model 字段回显）。
+	w.Header().Set(autoRoutedHeader, res.ModelID)
+	return res, true
+}
+
+// resolveCore 只完成 prepareForward 的前半段：模型解析与路由
+// （配额准入已移至 admitQuota，在 body 定型之后调用）；
+// 不做 max_tokens 压制与 body 重写，也不写 HTTP 响应。
+//
+// 与 HTTP 写回解耦是为了让实时入口复用同一条解析链：WebSocket 握手不写
+// X-AIGate-Routed-Model，错误由实时适配层按入口协议写回。
+//
+// 拆成两段是为了让调用方能「只做解析、不碰请求体」：Responses 入口用它拿 resolved
+// 再按 ModelType 分派，避免把 Responses 形态 body 交给 prepareForward 的改写步骤
+// （那会二次压制并掩盖 §5.4.1 第 4 步）。每条路径对适配层的调用恰好一次。
+//
+// 解析链：取下游名与候选 → 按入口 kind 过滤 → 取策略 → 跑策略（守住兜底不变量）→
+// 装配 Resolved（凭据不可用顺延下一候选）。r 为 nil 表示没有入站 HTTP 请求（实时入口）。
+func (h *Handler) resolveCore(
+	ctx context.Context,
+	r *http.Request,
+	key *model.APIKey,
+	reqBody map[string]any,
+	kind IngressKind,
+	desiredProtocol string,
+) (*model.Resolved, *admissionFailure) {
 	// chat 系入口已在原始请求体阶段记录；此处只对非 chat 入口补记录（先到先得，不覆盖）。
 	recordTurnInfo(ctx, r, key.ID, kind, reqBody)
 	svc, _, err := h.store.LookupServiceModel(ctx, key, extractRequestedModel(reqBody))
 	if err != nil {
 		switch {
 		case errors.Is(err, model.ErrModelRequired):
-			h.writeIngressError(w, r, http.StatusBadRequest, msgModelRequired)
+			return nil, &admissionFailure{Status: http.StatusBadRequest, Message: msgModelRequired}
 		case errors.Is(err, model.ErrUnknownModel):
-			h.writeIngressError(w, r, http.StatusBadRequest, msgUnknownModel)
+			return nil, &admissionFailure{Status: http.StatusBadRequest, Message: msgUnknownModel}
 		case errors.Is(err, model.ErrModelNotAllowed):
-			h.writeIngressError(w, r, http.StatusBadRequest, msgModelNotAllowed)
+			return nil, &admissionFailure{Status: http.StatusBadRequest, Message: msgModelNotAllowed}
 		case errors.Is(err, model.ErrNoUsableTarget):
-			h.writeIngressError(w, r, http.StatusBadRequest, msgNoUsableTarget)
+			return nil, &admissionFailure{Status: http.StatusBadRequest, Message: msgNoUsableTarget}
 		default:
 			slog.Error("lookup service model failed", "error", err, "key_id", key.ID)
-			h.writeIngressError(w, r, http.StatusInternalServerError, msgInternalError)
+			return nil, &admissionFailure{Status: http.StatusInternalServerError, Message: msgInternalError}
 		}
-		return nil, false
 	}
 
 	res, _, rerr := h.resolveRouter(ctx, r, key, reqBody, kind, desiredProtocol, svc, 0, map[uint]bool{svc.ID: true})
 	if rerr != nil {
 		switch {
 		case errors.Is(rerr, model.ErrNoUsableTarget):
-			h.writeIngressError(w, r, http.StatusBadRequest, msgNoUsableTarget)
+			return nil, &admissionFailure{Status: http.StatusBadRequest, Message: msgNoUsableTarget}
 		case errors.Is(rerr, errRoutingConfig):
-			h.writeIngressError(w, r, http.StatusBadRequest, msgRoutingConfig)
+			return nil, &admissionFailure{Status: http.StatusBadRequest, Message: msgRoutingConfig}
 		case errors.Is(rerr, model.ErrRoutingLoop):
-			h.writeIngressError(w, r, http.StatusBadRequest, msgRoutingLoop)
+			return nil, &admissionFailure{Status: http.StatusBadRequest, Message: msgRoutingLoop}
 		case errors.Is(rerr, model.ErrRoutingDepth):
-			h.writeIngressError(w, r, http.StatusBadRequest, msgRoutingDepth)
+			return nil, &admissionFailure{Status: http.StatusBadRequest, Message: msgRoutingDepth}
 		case errors.Is(rerr, errQuotaUnavailable):
 			// 路由判定调用的同步记账失败：基础设施错误按 503 失败，不能继续处理请求。
 			slog.Error("record routing usage failed", "error", rerr, "key_id", key.ID)
-			h.writeIngressError(w, r, http.StatusServiceUnavailable, msgQuotaUnavailable)
+			return nil, &admissionFailure{Status: http.StatusServiceUnavailable, Message: msgQuotaUnavailable}
 		default:
 			slog.Error("resolve routing candidate failed", "error", rerr, "key_id", key.ID)
-			h.writeIngressError(w, r, http.StatusInternalServerError, msgInternalError)
+			return nil, &admissionFailure{Status: http.StatusInternalServerError, Message: msgInternalError}
 		}
-		return nil, false
 	}
 
 	// 最外层 router 的 id/name 覆盖递归返回的最终 up 目标：响应体 model 回显请求命名的下游名，
-	// 用量/事件的下游维度同样取最外层。X-AIGate-Routed-Model 仍是最终 up 的 model_id。
+	// 用量/事件的下游维度同样取最外层；X-AIGate-Routed-Model 由 HTTP 适配层回告。
 	res.ServiceModelID = svc.ID
 	res.ServiceModelName = svc.Name
 
-	// 响应头只回告实际选中的上游 model_id（下游名由响应体的 model 字段回显）。
-	w.Header().Set(autoRoutedHeader, res.ModelID)
-
-	return res, true
+	return res, nil
 }
 
 // resolveRouter 递归解析一个 router（down 行）：
@@ -1356,13 +1394,22 @@ func retryAfterSeconds(d time.Duration) int {
 // 缺失凭据与无效凭据使用不同文案（missing / invalid），与 OpenAI 生态习惯一致；
 // 已过期密钥按「无效凭据」口径拒绝（不暴露过期状态，管理员经事件与字段感知）。
 func (h *Handler) authKey(w http.ResponseWriter, r *http.Request) *model.APIKey {
-	token := extractBearerToken(r)
-	if token == "" {
-		h.writeIngressError(w, r, http.StatusUnauthorized, msgMissingAPIKey)
-		return nil
+	// 进程内身份优先：有内部 APIKey 时跳过 header 提取与查库，仍走同一套启用/过期校验。
+	key, ok := auth.InternalAPIKeyFromContext(r.Context())
+	if !ok {
+		token := extractBearerToken(r)
+		if token == "" {
+			h.writeIngressError(w, r, http.StatusUnauthorized, msgMissingAPIKey)
+			return nil
+		}
+		var err error
+		key, err = h.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
+		if err != nil {
+			h.writeIngressError(w, r, http.StatusUnauthorized, msgInvalidAPIKey)
+			return nil
+		}
 	}
-	key, err := h.store.GetAPIKeyByTokenHash(r.Context(), model.HashToken(token))
-	if err != nil || !key.Enabled {
+	if key == nil || !key.Enabled {
 		h.writeIngressError(w, r, http.StatusUnauthorized, msgInvalidAPIKey)
 		return nil
 	}
