@@ -4941,6 +4941,75 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/settings/agent-profiles:
+    put:
+      tags: [admin]
+      summary: 全量替换 Agent 图标配置
+      description: |
+        全量替换 Agent 图标配置（`profiles` 必填数组，最多 200 条，不接受 `null`）。元素 `name` 必须是
+        非空且唯一的规范化 Agent 标识；`icon` 为 `builtin:<id>` 或 PNG data URI（`data:image/png;base64,...`，
+        解码后带 PNG 魔数且不超过 32 KiB），`icon` 为空串的项在落库前过滤，显式传 `[]` 表示清空全部自定义图标。
+        保存成功后当前实例立即重载识别引擎快照（若设置已落库但当前实例重载失败返回 500），其他实例在 30 秒内收敛。
+        审计日志只记录图标摘要（自定义 PNG 记 base64 字符数），不落 base64 原文。仅系统 `admin` 可用。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAgentProfilesRequest'
+      responses:
+        '200':
+          description: 更新后的 Agent 图标配置（已过滤空图标项）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentProfilesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/settings/agent-identify-test:
+    post:
+      tags: [admin]
+      summary: 试算 Agent 识别规则
+      description: |
+        用草稿 `rules` 或当前线上生效规则对给定的 `headers` 与 `system_prompt` 试算一次 Agent 识别，
+        只读不写库、不写审计日志。**省略 `rules` 字段表示使用线上生效规则；不要传 `null`，传 `null` 会返回 400**；
+        传入数组（含 `[]`）时按该草稿规则试算（最多 100 条），数组顺序即匹配优先级。`headers` 的 header 名
+        大小写不敏感，`system_prompt` 供 `source=system_prompt` 规则匹配（最多扫描前 8192 字节）。仅系统 `admin` 可用。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentIdentifyTestRequest'
+      responses:
+        '200':
+          description: 识别试算结果（8 个字段恒返回）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentIdentifyTestResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/settings/test-email:
     post:
       tags: [admin]
@@ -6471,6 +6540,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Me'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/agent-icons:
+    get:
+      tags: [user]
+      summary: 读取 Agent 图标配置
+      description: |
+        返回全部 Agent 图标配置（每项仅 `name` 与 `icon` 两字段），供登录用户展示 Agent 标识图标；
+        优先读取本实例内存快照，否则回读数据库。`profiles` 恒为非 null 数组（无配置时为 `[]`）。
+        所有登录角色可读；没有查询参数。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Agent 图标配置列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentProfilesResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
@@ -11475,6 +11567,49 @@ components:
             minimum: 1
           description: 全量替换该分组的绑定；空数组清除全部绑定。每个用户必须存在且 `role=group_admin`。
 
+    AgentIdentifyRule:
+      type: object
+      description: |
+        一条有序 Agent 识别规则。按数组顺序匹配，首条命中的规则生效。`source` 为 `header`（请求中省略或空串同效）
+        时匹配 HTTP 请求头，`header` 省略时默认为 `User-Agent`；`source` 为 `system_prompt` 时匹配系统提示词
+        文本（`header` 必须为空）。`name` 省略或为空时为捕获模式：`pattern` 必须恰好包含一个捕获组，捕获文本经
+        规范名口径处理后生效；`name` 非空时为固定名模式：`pattern` 不得包含捕获组，且 `name` 必须是规范名。
+      additionalProperties: false
+      required: [pattern]
+      properties:
+        source:
+          type: string
+          enum: [header, system_prompt]
+          description: 匹配来源；请求中省略或空串按 `header` 处理。响应中恒为归一后的 `header` 或 `system_prompt`
+        header:
+          type: string
+          description: |
+            `source=header` 时的请求头名（省略默认 `User-Agent`，凭据类请求头禁止作为识别来源，响应中归一为
+            CanonicalMIMEHeaderKey 形式）；`source=system_prompt` 时必须为空，响应中为空时省略该字段
+        pattern:
+          type: string
+          pattern: '\S'
+          description: 必填；Go RE2 正则，最长 512 字节，默认区分大小写（需要时写 `(?i)`），首尾空白不裁剪
+        name:
+          type: string
+          maxLength: 64
+          description: 可选固定名；非空时必须是规范名且 `pattern` 不得有捕获组。响应中为空时省略该字段
+
+    AgentProfile:
+      type: object
+      description: 一个 Agent 的展示名称与图标配置
+      additionalProperties: false
+      required: [name, icon]
+      properties:
+        name:
+          type: string
+          description: 必填；非空且唯一的规范化 Agent 标识（ASCII 小写规范名）
+        icon:
+          type: string
+          description: |
+            必填字段（值允许为空串，保存时过滤空串项）；图标值为 `builtin:<id>`（后缀 1..40 位 `[a-z0-9-]`）
+            或 PNG data URI（`data:image/png;base64,...`，解码后 8 B–32 KiB 且带 PNG 魔数）
+
     AgentUARule:
       type: object
       description: |
@@ -11544,6 +11679,76 @@ components:
           description: 观察列表容量上限（2000），达到上限后不再接纳新 UA
       required: [samples, rule_count, limit]
 
+    UpdateAgentProfilesRequest:
+      type: object
+      properties:
+        profiles:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/AgentProfile'
+          description: 全量图标配置数组（最多 200 条，不接受 `null`）；显式 `[]` 清空全部自定义图标
+      required: [profiles]
+
+    AgentProfilesResponse:
+      type: object
+      properties:
+        profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentProfile'
+          description: Agent 图标配置列表；恒为非 null 数组（空列表为 `[]`）
+      required: [profiles]
+
+    AgentIdentifyTestRequest:
+      type: object
+      properties:
+        rules:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AgentIdentifyRule'
+          description: |
+            可选草稿规则数组（最多 100 条），数组顺序即匹配优先级。省略该字段表示使用线上生效规则；
+            不要传 `null`，传 `null` 会返回 400。传入数组（含 `[]`）时按该草稿规则试算。
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+          description: 可选请求头键值对；header 名大小写不敏感，属性值均为字符串
+        system_prompt:
+          type: string
+          description: 可选系统提示词文本，供 `source=system_prompt` 的规则匹配
+
+    AgentIdentifyTestResponse:
+      type: object
+      properties:
+        matched:
+          type: boolean
+          description: 是否命中任一规则（`matched_rule_index >= 0`）
+        agent:
+          type: string
+          description: 识别出的规范 Agent 标识；未命中时为空串
+        matched_rule_index:
+          type: integer
+          description: 命中的规则下标（从 0 开始）；未命中任何规则时为 -1
+        rule_count:
+          type: integer
+          description: 本次试算所用的规则条数（草稿规则长度或当前线上规则快照条数）
+        source:
+          type: string
+          description: 命中规则的来源（`header` 或 `system_prompt`）；未命中时为空串
+        header:
+          type: string
+          description: 命中规则匹配的请求头名；未命中或非 `header` 来源规则时为空串
+        pattern:
+          type: string
+          description: 命中规则的正则文本；未命中时为空串
+        icon:
+          type: string
+          description: 命中 Agent 当前配置的图标（`builtin:<id>` 或 PNG data URI）；未命中或未配置图标时为空串
+      required: [matched, agent, matched_rule_index, rule_count, source, header, pattern, icon]
+
     Settings:
       type: object
       properties:
@@ -11605,6 +11810,13 @@ components:
           description: |
             有序 User-Agent 规范化规则（数组顺序即匹配优先级）。服务启动时若列尚未初始化会写入
             9 条初始规则（旧内置识别规则）；`[]` 表示显式清空，重启不会重新写入。
+        agent_identify_rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentIdentifyRule'
+          description: |
+            完整有序 Agent 识别规则（含 `source` 与 `header`）。服务启动时若列尚未初始化会写入默认规则种子；
+            恒为非 null 数组（未初始化时返回 `[]`）。`agent_ua_rules` 仅返回其中 User-Agent 子集（只含 `pattern`/`name`）。
         smtp_host:
           type: string
           default: ''
@@ -11664,7 +11876,7 @@ components:
           description: |
             突增告警最小金额门槛（结算币种整单位，`0` = 无门槛）：目标日成本低于该金额时不触发
             突增告警。默认 1
-      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount]
+      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, agent_identify_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount]
 
     SettingsUpdateRequest:
       type: object
@@ -11720,6 +11932,16 @@ components:
             可选。省略保持不变；`[]` 清空；数组整体替换并保留顺序。未知字段、非法正则、
             空 `pattern`、捕获组数量不符、非规范固定名均返回 400 且不落库。保存成功后当前
             实例立即生效，其他实例在 30 秒内收敛。
+        agent_identify_rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentIdentifyRule'
+          description: |
+            可选。新版完整识别规则 JSON 数组（最多 100 条）：省略保持不变，显式 `null` 返回 400；
+            传入数组（含 `[]`）时整体替换完整规则并优先于 `agent_ua_rules`。非 User-Agent 头或
+            `system_prompt` 规则请使用本字段（旧字段 `agent_ua_rules` 仅接受 User-Agent 规则）。
+            未知字段、非法 `source`、凭据请求头、非法正则、空 `pattern`、捕获组数量不符或非规范固定名
+            均返回 400 且不落库。保存成功后当前实例立即生效，其他实例在 30 秒内收敛。
         smtp_host:
           type: string
           description: 空串表示停用邮件通道；保存时先去首尾空白，内部含空白/控制字符则拒绝

@@ -19,9 +19,10 @@ import (
 	"aigate/internal/client"
 )
 
-// settingsCommands 返回 settings 资源的 4 条子命令。get 与 agent-ua-samples 无请求体，
-// update 与 test-email 以 ctx.Data 作为请求体；四者都不带 query flag，全部经
-// execRequest 统一解析 flag、编排退出码与输出（多余参数退出 2 不发请求）。
+// settingsCommands 返回 settings 资源的 6 条子命令。get 与 agent-ua-samples 无请求体，
+// update、test-email、update-agent-profiles 与 agent-identify-test 以 ctx.Data 作为请求体；
+// 六者都不带 query flag，全部经 execRequest 统一解析 flag、编排退出码与输出
+// （多余参数退出 2 不发请求）。
 func settingsCommands() map[string]Command {
 	return map[string]Command{
 		"get": {
@@ -64,6 +65,28 @@ func settingsCommands() map[string]Command {
 					Plane:  client.PlaneAdmin,
 					Method: http.MethodPost,
 					Path:   "/admin/settings/test-email",
+					Body:   ctx.Data,
+				})
+			},
+		},
+		"update-agent-profiles": {
+			Usage: "settings update-agent-profiles",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneAdmin,
+					Method: http.MethodPut,
+					Path:   "/admin/settings/agent-profiles",
+					Body:   ctx.Data,
+				})
+			},
+		},
+		"agent-identify-test": {
+			Usage: "settings agent-identify-test",
+			Run: func(ctx *Context, argv []string) int {
+				return execRequest(ctx, argv, client.Request{
+					Plane:  client.PlaneAdmin,
+					Method: http.MethodPost,
+					Path:   "/admin/settings/agent-identify-test",
 					Body:   ctx.Data,
 				})
 			},
