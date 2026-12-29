@@ -129,7 +129,7 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | （空） | 引导管理员 token；为空表示「自动生成并打印一次」。 |
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false`（`-dev` 下 `true`） | 是否放行私网/回环上游。未传 `-dev` 时默认 `false`（拒绝）；显式写 `true` 或使用 `-dev` 才放行。显式 flag/环境变量始终优先于模式默认。见「上游 SSRF 策略」。 |
 | `-master-key` | `AIGATE_MASTER_KEY` | （空） | AES-256-GCM 主密钥：64 位 hex 或 base64（解码后 32 字节）。**未传 `-dev` 时为必填**：两者皆无时进程拒绝启动。`-dev` 下为空则禁用加密（明文存储 + 启动告警）。见「密钥加密」。 |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换五列密文为当前密钥；清完旧 tokenvault 条目后才能移除。见「密钥加密」。 |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换六列密文为当前密钥；清完旧 tokenvault 条目后才能移除。见「密钥加密」。 |
 | `-migrate-encrypt` | — | `false` | 一次性启动开关：加密存量明文密钥行后退出（不起服务）。需同时配置 `-master-key`。见「密钥加密」。 |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`es` 或 `cls`；未知名字在启动阶段拒绝。启用后注册 `GET /admin/request-logs` 与 `GET /admin/request-logs/{id}`。 |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 对象，原样交给请求日志插件；非空时必须是合法 JSON 对象。 |
@@ -608,11 +608,10 @@ OIDC 单点登录为可选能力，默认关闭。在管理后台 **设置 → �
 `assistant_approvals.arguments_enc`（审批待执行参数密文，审批进入终态后清空）。
 模型行本身不带密钥。六列在写入时按同一策略加密。
 
-**覆盖范围说明。** `-previous-master-key` 轮换、`-migrate-encrypt` 与启动安全自检目前扫描既有
-五列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
-`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`）。
-`settings.oidc_client_secret` 在写入时即加密，但尚未纳入上述扫描：移除旧主密钥后需重新保存
-OIDC 客户端密钥。
+**覆盖范围说明。** `-previous-master-key` 轮换、`-migrate-encrypt` 与启动安全自检扫描全部
+六列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
+`assistant_approvals.arguments_enc`），包括 OIDC 客户端密钥。
 
 | 状态 | 行为 |
 |------|------|
@@ -724,12 +723,12 @@ mysql -u... -p dbname < sql/20261228-admin-assistant.sql
 数据库中，直到升级后的二进制运行助手清理/恢复流程时才被置为过期（旧二进制不会触碰它们）；旧/新二进制
 都不会自动执行它们：已批准但尚未执行的审批在恢复时按中止处理，绝不自动执行。
 
-**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖既有五列，包括
-`assistant_config.internal_key_enc` 与 `assistant_approvals.arguments_enc`。双密钥窗口内新旧密钥密文
-（含助手内部密钥与审批参数密文）均可读；若移除旧密钥后这些列出现 `unrecoverable`，助手配置会显示
-`ready=false`（重新保存配置以重建内部密钥），参数密文无法解密的审批无法执行（拒绝或等待过期）。
-移除 `-previous-master-key` 前仍须清理旧 tokenvault 条目。`settings.oidc_client_secret` 尚未纳入上述
-扫描：移除旧密钥后需重新保存 OIDC 客户端密钥。
+**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖全部六列，包括
+`settings.oidc_client_secret`、`assistant_config.internal_key_enc` 与
+`assistant_approvals.arguments_enc`。双密钥窗口内新旧密钥密文（含 OIDC 客户端密钥、助手内部密钥与
+审批参数密文）均可读；若移除旧密钥后这些列出现 `unrecoverable`，助手配置会显示 `ready=false`
+（重新保存配置以重建内部密钥），参数密文无法解密的审批无法执行（拒绝或等待过期）。
+移除 `-previous-master-key` 前仍须清理旧 tokenvault 条目。
 
 **反向代理与 SSE 超时。** 助手事件流（`GET /admin/assistant/sessions/{id}/stream`）是长连接
 `text/event-stream`。它会发送 `X-Accel-Buffering: no`（以及 `Cache-Control: no-cache, no-store`），并每
@@ -857,8 +856,9 @@ webhook 投递、SMTP 与模型上游等全部出站面；永久拒绝集保持�
 | `secret_rows` | `table`、`column`、`plaintext`、`current_key`、`legacy_v1`、`unknown_key`（逐列一条；存在明文行时另有 `action`: `run -migrate-encrypt`） | 存在明文、历史 `enc:v1:` 或 `unknown_key` 行（任何非当前密钥封存的 `enc:v2:`，含轮换窗口内的旧密钥行）；或加密未启用却存在密文；扫描失败则输出一条带 `error` 的告警 |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-扫描的五列是 `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
-`assistant_config.internal_key_enc` 与 `assistant_approvals.arguments_enc`。生产中的
+扫描的六列是 `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+`settings.oidc_client_secret`、`assistant_config.internal_key_enc` 与
+`assistant_approvals.arguments_enc`。生产中的
 明文行只告警、不阻断启动：执行 `-migrate-encrypt` 或重新保存相关配置即可加密。`legacy_v1` 行在
 封存它的密钥（当前或旧密钥）仍配置时可读，双密钥轮换会将其改写为当前密钥 `enc:v2:`。`unknown_key`
 统计所有非当前密钥封存的 `enc:v2:` 行：轮换窗口内的旧密钥行包含在内，会由后台轮换改写；

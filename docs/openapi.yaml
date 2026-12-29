@@ -11783,7 +11783,8 @@ components:
           type: string
           default: ''
           description: |
-            站点访问地址前缀（邮件里拼绝对链接用），如 `https://aigate.example.com/ui`。
+            站点基地址，如 `https://aigate.example.com`。通知邮件据此拼接 UI 绝对链接，
+            OIDC 回调地址由它派生为 `<public_base_url>/api/auth/oidc/callback`。
             空串允许；非空须为绝对 http(s) URL 且不带查询/片段，尾部 `/` 保存时去掉
         cost_alert_enabled:
           type: boolean

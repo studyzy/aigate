@@ -166,7 +166,7 @@ makes the process exit rather than fall back silently.
 | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | (empty) | Bootstrap admin token. Empty means "generate and print once". |
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false` (`true` with `-dev`) | Allow private/loopback upstreams. Without `-dev` the default `false` denies them; opt in explicitly with `true` (or run with `-dev`). An explicit flag or env value always wins over the mode default. See "Upstream SSRF policy". |
 | `-master-key` | `AIGATE_MASTER_KEY` | (empty) | AES-256-GCM master key: 64 hex characters or base64 decoding to 32 bytes. **Required unless `-dev` is set**: without either the process refuses to start. With `-dev`, empty disables encryption (plaintext storage plus a startup warning). See "Secret encryption". |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of the five encrypted columns to the current key. Remove it only after clearing old tokenvault entries. See "Secret encryption". |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of the six encrypted columns to the current key. Remove it only after clearing old tokenvault entries. See "Secret encryption". |
 | `-migrate-encrypt` | — | `false` | One-off start-up switch: encrypt existing plaintext secret rows and exit without serving. Requires `-master-key`. See "Secret encryption". |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `es` or `cls`. An unknown name is rejected at startup. Enabling it registers `GET /admin/request-logs` and `GET /admin/request-logs/{id}`. |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON object handed verbatim to the request-log plugin; a non-empty value must be a valid JSON object. |
@@ -754,10 +754,9 @@ arguments, cleared to empty when the approval reaches a terminal state). Model r
 key of their own. The six columns are encrypted on write under the same policy.
 
 **Coverage note.** `-previous-master-key` rotation, `-migrate-encrypt` and the startup security
-self-check currently scan the five pre-existing columns (`credentials.secrets_json`,
-`webhooks.secret`, `settings.smtp_password`, `assistant_config.internal_key_enc`,
-`assistant_approvals.arguments_enc`). `settings.oidc_client_secret` is sealed on write but is not
-yet part of those scans: after removing the previous master key, re-save the OIDC client secret.
+self-check scan all six columns (`credentials.secrets_json`, `webhooks.secret`,
+`settings.smtp_password`, `settings.oidc_client_secret`, `assistant_config.internal_key_enc`,
+`assistant_approvals.arguments_enc`), including the OIDC client secret.
 
 | State | Behaviour |
 |-------|-----------|
@@ -907,14 +906,14 @@ binary executes them automatically: approved-but-unclaimed approvals are aborted
 never executed.
 
 **Master key rotation.** The rotation, `-migrate-encrypt` and the startup security self-check now
-cover the five pre-existing columns, including `assistant_config.internal_key_enc` and
-`assistant_approvals.arguments_enc`. During the dual-key window both the old and new ciphertexts
-remain readable, including the assistant's internal key and sealed pending approval arguments. If
-these columns are `unrecoverable` after removing the previous key, the assistant config reports
-`ready=false` (re-save it to rebuild the internal key) and an approval whose sealed arguments cannot
-be decrypted cannot be executed (deny or let it expire). Clear old tokenvault entries before removing
-`-previous-master-key` as usual. `settings.oidc_client_secret` is not yet included in these scans:
-re-save the OIDC client secret after removing the previous key.
+cover all six columns, including `settings.oidc_client_secret`,
+`assistant_config.internal_key_enc` and `assistant_approvals.arguments_enc`. During the dual-key
+window both the old and new ciphertexts remain readable, including the OIDC client secret, the
+assistant's internal key and sealed pending approval arguments. If these columns are `unrecoverable`
+after removing the previous key, the assistant config reports `ready=false` (re-save it to rebuild
+the internal key) and an approval whose sealed arguments cannot be decrypted cannot be executed
+(deny or let it expire). Clear old tokenvault entries before removing `-previous-master-key` as
+usual.
 
 **Reverse proxy and SSE timeouts.** The assistant event stream
 (`GET /admin/assistant/sessions/{id}/stream`) is a long-lived `text/event-stream` response. It sends
@@ -1075,8 +1074,8 @@ never prints key material or tokens. Each finding is one structured slog line
 | `secret_rows` | `table`, `column`, `plaintext`, `current_key`, `legacy_v1`, `unknown_key` (one line per column; plus `action`: `run -migrate-encrypt` when plaintext rows exist) | any plaintext, legacy `enc:v1:`, or `unknown_key` row (any `enc:v2:` row not sealed by the current key, including old-key rows during a rotation window); or ciphertext rows while encryption is disabled; a failed scan is one line with `error` |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-The five scanned columns are `credentials.secrets_json`, `webhooks.secret`,
-`settings.smtp_password`, `assistant_config.internal_key_enc` and
+The six scanned columns are `credentials.secrets_json`, `webhooks.secret`,
+`settings.smtp_password`, `settings.oidc_client_secret`, `assistant_config.internal_key_enc` and
 `assistant_approvals.arguments_enc`. Plaintext rows in production are only warned about and
 do not block startup: run `-migrate-encrypt` or re-save the configuration to
 encrypt them. `legacy_v1` rows remain readable while the key that sealed them is

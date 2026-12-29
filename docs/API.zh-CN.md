@@ -6182,9 +6182,9 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 | 主密钥 | 64 位 hex 或 base64（解码后 32 字节），经 `-master-key` / `AIGATE_MASTER_KEY` 注入。**未传 `-dev` 时必填**；缺失时拒绝启动（`master key is required unless -dev is set...`）。 |
 | 未配置 | 仅 `-dev` 下允许：明文存储并在启动时输出告警；读取照常可用。 |
 | 已配置 | 新增/更新值用当前密钥加密；存量明文行在迁移前保持原样。 |
-| 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把既有五列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`）从 `enc:v1:` / 旧密钥 `enc:v2:` 改写为当前密钥 `enc:v2:`，输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。`settings.oidc_client_secret` 写入时即加密，但尚未纳入轮换扫描——移除旧密钥后需重新保存 OIDC 客户端密钥。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
-| 迁移 | `-migrate-encrypt` 就地加密上述既有五列的存量明文行后退出，输出 `migrated`/`skipped`/`failed`；幂等且需主密钥。 |
-| 启动自检 | 启动时输出 `security self-check` 报告（运行模式、加密与 key id、SSRF 生效值与来源、管理员引导结果、逐列 `plaintext`/`current_key`/`legacy_v1`/`unknown_key` 计数、`metrics_public`），以 `security self-check complete` 结束；明文行只告警、不阻断启动。`settings.oidc_client_secret` 尚未纳入逐列计数。 |
+| 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把六列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`）从 `enc:v1:` / 旧密钥 `enc:v2:` 改写为当前密钥 `enc:v2:`，输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
+| 迁移 | `-migrate-encrypt` 就地加密上述六列的存量明文行后退出，输出 `migrated`/`skipped`/`failed`；幂等且需主密钥。 |
+| 启动自检 | 启动时输出 `security self-check` 报告（运行模式、加密与 key id、SSRF 生效值与来源、管理员引导结果、逐列 `plaintext`/`current_key`/`legacy_v1`/`unknown_key` 计数、`metrics_public`），以 `security self-check complete` 结束；明文行只告警、不阻断启动。 |
 
 完整操作手册（含「务必备份主密钥」的告诫——主密钥丢失将使所有密文不可读，以及升级/换钥
 步骤）见 [docs/deploy.zh-CN.md](deploy.zh-CN.md)。0.3.0 与 0.4.0 副本不得混跑（0.3.0 会把

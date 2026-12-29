@@ -290,10 +290,10 @@ func TestRotateSecretsRequiresMasterKey(t *testing.T) {
 	}
 }
 
-// TestCountSecretRows 覆盖五列固定顺序与密文分类：启用加密时当前 v2 计入 CurrentKey，
+// TestCountSecretRows 覆盖六列固定顺序与密文分类：启用加密时当前 v2 计入 CurrentKey，
 // 旧 v1 计入 LegacyV1，未知 key-id/非当前 v2 计入 UnknownKey，明文计入 Plaintext，空值忽略；
 // 禁用加密时所有 v2 计入 UnknownKey，v1 仍计入 LegacyV1。assistant_config 为单行配置表，
-// assistant_approvals 逐行统计。
+// assistant_approvals 逐行统计；settings.oidc_client_secret 追加在末尾（索引 5）。
 func TestCountSecretRows(t *testing.T) {
 	t.Cleanup(func() { _ = crypto.Configure("", "") })
 	store, dsn := newTestStoreAt(t)
@@ -316,6 +316,10 @@ func TestCountSecretRows(t *testing.T) {
 		insertSecretRow(t, db, table, legacyV1)
 		insertSecretRow(t, db, table, unknown)
 		insertSecretRow(t, db, table, "")
+	}
+	// settings.oidc_client_secret 列用独立的设置行播种同样五类值（空串行被忽略）。
+	for _, value := range []string{"plain-value", currentSealed, legacyV1, unknown, ""} {
+		insertOIDCSecretRow(t, db, value)
 	}
 	// assistant_config 按单行（id=1）统计：以明文行验证该列被纳入分类。
 	if err := db.Create(&model.AssistantConfig{
@@ -341,6 +345,7 @@ func TestCountSecretRows(t *testing.T) {
 		{Table: "settings", Column: "smtp_password", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 		{Table: "assistant_config", Column: "internal_key_enc", Plaintext: 1},
 		{Table: "assistant_approvals", Column: "arguments_enc", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
+		{Table: "settings", Column: "oidc_client_secret", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("CountSecretRows (encryption enabled) = %+v, want %+v", got, want)
@@ -360,6 +365,7 @@ func TestCountSecretRows(t *testing.T) {
 		{Table: "settings", Column: "smtp_password", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 		{Table: "assistant_config", Column: "internal_key_enc", Plaintext: 1},
 		{Table: "assistant_approvals", Column: "arguments_enc", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
+		{Table: "settings", Column: "oidc_client_secret", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("CountSecretRows (encryption disabled) = %v, want %v", got, want)

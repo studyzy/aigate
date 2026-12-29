@@ -30,9 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   catalog excludes the three new login endpoints. MySQL upgrades need
   `sql/20261229-oidc-sso.sql` (OIDC `settings` columns + `oidc_login_states` table), and
   `docs/openapi.yaml`, `docs/API*.md`, `docs/CLI*.md`, `docs/deploy*.md`, `docs/er-diagram.md` and
-  `CHANGELOG.md` are updated. `settings.oidc_client_secret` is sealed on write; `-previous-master-key`
-  rotation, `-migrate-encrypt` and the startup self-check do not yet scan it — re-save the OIDC
-  client secret after removing the previous master key.
+  `CHANGELOG.md` are updated. `settings.oidc_client_secret` is sealed on write and is covered by
+  `-previous-master-key` rotation, `-migrate-encrypt` and the startup security self-check like the
+  other five sealed columns.
 - **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
   auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /
   `llm_judge`) now gets its own request-log row under the synthetic paths
