@@ -392,7 +392,7 @@ func TestBuildGeminiRequest_ResponseSchemaStripsAdditionalProperties(t *testing.
 		"messages":[{"role":"user","content":"x"}],
 		"response_format":{"type":"json_schema","json_schema":{
 			"name":"out","strict":true,
-			"schema":{"type":"object","additionalProperties":false,
+			"schema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","additionalProperties":false,
 				"properties":{"a":{"type":"string","additionalProperties":false}}}}}}`)
 
 	gc := got["generationConfig"].(map[string]any)
@@ -405,6 +405,9 @@ func TestBuildGeminiRequest_ResponseSchemaStripsAdditionalProperties(t *testing.
 	}
 	if _, has := schema["additionalProperties"]; has {
 		t.Fatalf("顶层不应有 additionalProperties: %v", schema)
+	}
+	if _, has := schema["$schema"]; has {
+		t.Fatalf("顶层不应有 $schema: %v", schema)
 	}
 	props := schema["properties"].(map[string]any)
 	if _, has := props["a"].(map[string]any)["additionalProperties"]; has {
@@ -424,12 +427,59 @@ func TestBuildGeminiRequest_ReasoningEffort(t *testing.T) {
 	}
 }
 
-// 未给 max_tokens 时用 defaultMaxTokens(4096)，与 anthropic 侧口径一致。
+// 未给 max_tokens 时不写 maxOutputTokens，交由上游使用模型默认输出上限。
 func TestBuildGeminiRequest_DefaultMaxOutputTokens(t *testing.T) {
 	got := buildGeminiRequestBody(t, "gemini-2.5-flash", `{"messages":[{"role":"user","content":"x"}]}`)
-	gc := got["generationConfig"].(map[string]any)
-	if gc["maxOutputTokens"] != float64(4096) {
-		t.Fatalf("maxOutputTokens = %v, want 4096", gc["maxOutputTokens"])
+	// 无其它 generationConfig 字段时整个 generationConfig 会省略，nil map 读键同样返回不存在。
+	gc, _ := got["generationConfig"].(map[string]any)
+	if v, has := gc["maxOutputTokens"]; has {
+		t.Fatalf("未传 max_tokens 不应写 maxOutputTokens，got %v", v)
+	}
+}
+
+func TestGeminiToolsStripUnsupportedSchemaKeys(t *testing.T) {
+	req := `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","additionalProperties":false,"properties":{"a":{"type":"string","additionalProperties":false}},"required":["a"]}}}]}`
+	body, err := buildGeminiRequest("gemini-2.5-flash", []byte(req))
+	if err != nil {
+		t.Fatalf("buildGeminiRequest err = %v", err)
+	}
+	var up map[string]any
+	if err := json.Unmarshal(body, &up); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	tools := up["tools"].([]any)
+	decl := tools[0].(map[string]any)["functionDeclarations"].([]any)[0].(map[string]any)
+	params := decl["parameters"].(map[string]any)
+	if _, ok := params["additionalProperties"]; ok {
+		t.Fatalf("parameters 残留 additionalProperties: %v", params)
+	}
+	if _, ok := params["$schema"]; ok {
+		t.Fatalf("parameters 残留 $schema: %v", params)
+	}
+	if _, ok := params["properties"].(map[string]any)["a"].(map[string]any)["additionalProperties"]; ok {
+		t.Fatalf("嵌套 properties 残留 additionalProperties: %v", params)
+	}
+	if params["required"].([]any)[0] != "a" {
+		t.Fatalf("required 被破坏: %v", params)
+	}
+}
+
+func TestGeminiOmitMaxTokensOmitsMaxOutputTokens(t *testing.T) {
+	req := `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"high"}`
+	body, err := buildGeminiRequest("gemini-2.5-flash", []byte(req))
+	if err != nil {
+		t.Fatalf("buildGeminiRequest err = %v", err)
+	}
+	var up map[string]any
+	_ = json.Unmarshal(body, &up)
+	gc := up["generationConfig"].(map[string]any)
+	if _, has := gc["maxOutputTokens"]; has {
+		t.Fatalf("未传 max_tokens 不应写 maxOutputTokens，got %v", gc["maxOutputTokens"])
+	}
+	tc := gc["thinkingConfig"].(map[string]any)
+	budget := int(tc["thinkingBudget"].(float64))
+	if budget < 128 || budget > 32768 {
+		t.Fatalf("未传 max_tokens 时 2.5 模型仍应下发合法区间 thinkingBudget，got %d", budget)
 	}
 }
 

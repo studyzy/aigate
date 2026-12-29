@@ -356,7 +356,7 @@ func buildGeminiTools(oai *oaiChatRequest) []any {
 		if len(t.Function.Parameters) > 0 {
 			var params map[string]any
 			if err := json.Unmarshal(t.Function.Parameters, &params); err == nil {
-				d["parameters"] = params
+				d["parameters"] = sanitizeGeminiSchema(params)
 			}
 		}
 		decls = append(decls, d)
@@ -416,14 +416,15 @@ func buildGeminiGenerationConfig(model string, reqBody []byte, oai *oaiChatReque
 		}
 	}
 
-	maxOutput := defaultMaxTokens
+	var maxOutput int
 	switch {
 	case oai.MaxCompletionTokens != nil && *oai.MaxCompletionTokens > 0:
 		maxOutput = *oai.MaxCompletionTokens
+		gc["maxOutputTokens"] = maxOutput
 	case oai.MaxTokens != nil && *oai.MaxTokens > 0:
 		maxOutput = *oai.MaxTokens
+		gc["maxOutputTokens"] = maxOutput
 	}
-	gc["maxOutputTokens"] = maxOutput
 
 	if stops := geminiStopSequences(raw["stop"]); len(stops) > 0 {
 		gc["stopSequences"] = stops
@@ -473,7 +474,7 @@ func geminiStopSequences(v any) []any {
 }
 
 // applyGeminiResponseFormat 把 response_format 映射为 responseMimeType/responseSchema。
-// Gemini 的 responseSchema 不接受 additionalProperties，需递归剥除（design §4.3.3）。
+// Gemini 的 responseSchema 不接受 additionalProperties、$schema，需递归剥除（design §4.3.3）。
 func applyGeminiResponseFormat(v any, gc map[string]any) {
 	rf, ok := v.(map[string]any)
 	if !ok {
@@ -492,34 +493,39 @@ func applyGeminiResponseFormat(v any, gc map[string]any) {
 		if !ok {
 			return
 		}
-		gc["responseSchema"] = stripAdditionalProperties(schema)
+		gc["responseSchema"] = sanitizeGeminiSchema(schema)
 	}
 }
 
-// stripAdditionalProperties 递归删除 additionalProperties 键。
-func stripAdditionalProperties(schema map[string]any) map[string]any {
+// sanitizeGeminiSchema 递归剥除 Gemini schema 不支持的键（additionalProperties、$schema）。
+func sanitizeGeminiSchema(schema map[string]any) map[string]any {
 	out := make(map[string]any, len(schema))
 	for k, v := range schema {
-		if k == "additionalProperties" {
+		if k == "additionalProperties" || k == "$schema" {
 			continue
 		}
-		out[k] = stripAdditionalPropertiesValue(v)
+		out[k] = sanitizeGeminiSchemaValue(v)
 	}
 	return out
 }
 
-// stripAdditionalPropertiesValue 对任意 JSON 值递归应用剥除。
-func stripAdditionalPropertiesValue(v any) any {
+// sanitizeGeminiSchemaValue 对任意 JSON 值递归应用 schema 键清洗。
+func sanitizeGeminiSchemaValue(v any) any {
 	switch node := v.(type) {
 	case map[string]any:
-		return stripAdditionalProperties(node)
+		return sanitizeGeminiSchema(node)
 	case []any:
 		out := make([]any, len(node))
 		for i, item := range node {
-			out[i] = stripAdditionalPropertiesValue(item)
+			out[i] = sanitizeGeminiSchemaValue(item)
 		}
 		return out
 	default:
 		return v
 	}
+}
+
+// stripAdditionalProperties 递归删除 additionalProperties 键，保留兼容既有调用。
+func stripAdditionalProperties(schema map[string]any) map[string]any {
+	return sanitizeGeminiSchema(schema)
 }
