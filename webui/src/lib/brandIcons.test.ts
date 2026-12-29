@@ -18,6 +18,8 @@ describe("resolveAgentIcon", () => {
     expect(resolveAgentIcon("cursor").key).toBe("cursor");
     expect(resolveAgentIcon("gemini-cli").key).toBe("gemini-cli");
     expect(resolveAgentIcon("kimi-code").key).toBe("kimi-code");
+    expect(resolveAgentIcon("kilo-code").key).toBe("kilo-code");
+    expect(resolveAgentIcon("kilo-code/7.11.3").key).toBe("kilo-code");
     expect(resolveAgentIcon("opencode").key).toBe("opencode");
     expect(resolveAgentIcon("github-copilot").key).toBe("github-copilot");
   });

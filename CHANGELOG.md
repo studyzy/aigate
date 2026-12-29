@@ -34,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Kilo Code turn grouping.** Requests from Kilo Code (`User-Agent` product token `kilo-code`) now
+  resolve their session from `x-session-id` / `x-session-affinity` and other Kilo session headers
+  or the body `prompt_cache_key`, and group by the latest human ask; synthetic environment details,
+  system reminders, tool loops and internal injected messages no longer split a turn, while title
+  generation, context compaction and conversation-summary auxiliary requests remain `single`.
+- **Kilo Code icon.** Usage and dashboard agent icons now map the `kilo-code` agent name to the
+  official Kilo Code icon.
 - **pi turn grouping.** Requests from pi (`User-Agent` product token `pi`) now resolve their session
   from the session-affinity headers or the body `prompt_cache_key` and group by the latest human
   ask; injected `<hindsight_*>` contexts, carried-over conversation context and tool loops no

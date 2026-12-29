@@ -5,6 +5,7 @@ import iconCodex from "@/assets/brands/codex.svg";
 import iconDeepseekHarness from "@/assets/brands/deepseek-harness.svg";
 import iconGeminiCli from "@/assets/brands/gemini-cli.svg";
 import iconKimiCode from "@/assets/brands/kimi-code.svg";
+import iconKiloCode from "@/assets/brands/kilo-code.svg";
 import iconCursor from "@/assets/brands/cursor.svg";
 import iconOpencode from "@/assets/brands/opencode.svg";
 import iconGithubCopilot from "@/assets/brands/github-copilot.svg";
@@ -75,6 +76,7 @@ const icons: Record<string, BrandIcon> = {
   "deepseek-harness": { key: "deepseek-harness", src: iconDeepseekHarness },
   "gemini-cli": { key: "gemini-cli", src: iconGeminiCli },
   "kimi-code": { key: "kimi-code", src: iconKimiCode },
+  "kilo-code": { key: "kilo-code", src: iconKiloCode },
   "cursor": { key: "cursor", src: iconCursor },
   "opencode": { key: "opencode", src: iconOpencode },
   "github-copilot": { key: "github-copilot", src: iconGithubCopilot },
@@ -141,6 +143,7 @@ const agentRules: Array<[RegExp, string]> = [
   [/^codex\b/, "codex"],
   [/^gemini-cli\b/, "gemini-cli"],
   [/^kimi-code\b/, "kimi-code"],
+  [/^kilo-code\b/, "kilo-code"],
   [/^cursor\b/, "cursor"],
   [/^opencode\b/, "opencode"],
   [/^github-copilot\b/, "github-copilot"],
