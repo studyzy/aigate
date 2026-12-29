@@ -64,24 +64,17 @@ func DialRealtime(ctx context.Context, res *model.Resolved, protocolType string)
 	}
 	header := realtimeUpstreamHeaders(res, protocolType)
 
-	// 101 升级后的连接仍绑定握手请求的 ctx，因此握手 ctx 与会话 ctx 分离：
-	// 只保留调用方的 value、去掉其取消信号，超时用定时器取消；成功后不取消该 ctx，
-	// 由连接关闭时 net/http 的请求取消链回收。
-	handshakeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	timer := time.AfterFunc(RealtimeUpstreamDialTimeout, cancel)
+	// 握手 ctx 从调用方 ctx 派生 15s 超时，只用一次握手；调用方 ctx 即会话 ctx，
+	// 由入口/会话层持有到会话结束。101 升级的 bodyWritable 响应会令 net/http
+	// readLoop 立即 rc.treq.cancel(errRequestDone)，故 defer cancel() 不会掐断已升级连接。
+	handshakeCtx, cancel := context.WithTimeout(ctx, RealtimeUpstreamDialTimeout)
+	defer cancel()
 	conn, resp, err := websocket.Dial(handshakeCtx, wsURL, realtimeDialOptions(header))
-	stopped := timer.Stop()
 	if err != nil {
-		cancel()
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
 		return nil, fmt.Errorf("realtime dial: %w", err)
-	}
-	if !stopped || handshakeCtx.Err() != nil {
-		cancel()
-		_ = conn.CloseNow()
-		return nil, errors.New("realtime dial: upstream handshake timed out")
 	}
 	conn.SetReadLimit(RealtimeMaxMessageBytes)
 	return conn, nil

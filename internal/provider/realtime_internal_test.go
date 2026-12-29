@@ -359,3 +359,62 @@ func TestDialRealtime_ReadLimit(t *testing.T) {
 		t.Fatalf("server read error = %v, want websocket.ErrMessageTooBig", err)
 	}
 }
+
+// TestDialRealtime_HandshakeContext 校验握手 ctx 从调用方 ctx 派生 15s 超时：
+// 调用方取消可立即终止握手；成功返回时的 defer cancel() 不影响已升级连接，
+// 会话 ctx 由调用方（后续入口/会话层）持有到会话结束。
+func TestDialRealtime_HandshakeContext(t *testing.T) {
+	withAllowPrivateUpstreams(t)
+	oldTimeout := RealtimeUpstreamDialTimeout
+	RealtimeUpstreamDialTimeout = 2 * time.Second
+	t.Cleanup(func() { RealtimeUpstreamDialTimeout = oldTimeout })
+
+	// 调用方取消：不得丢弃取消信号，握手应在 15s 握手超时前立刻结束。
+	release := make(chan struct{})
+	blocked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	t.Cleanup(func() {
+		close(release)
+		blocked.Close()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cancelTimer := time.AfterFunc(50*time.Millisecond, cancel)
+	defer cancelTimer.Stop()
+	start := time.Now()
+	_, err := DialRealtime(ctx, realtimeResolved(blocked.URL, "m", "key", nil), protocol.TypeOpenAIRealtime)
+	if err == nil {
+		t.Fatal("DialRealtime() = nil error with cancelled caller ctx")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("dial error = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("dial took %v after caller cancel, want under 1s (handshake timeout 2s)", elapsed)
+	}
+
+	// 成功后握手 ctx 已被 defer cancel()，101 升级的连接仍可读写。
+	conns := make(chan *websocket.Conn, 2)
+	handshakes := make(chan realtimeHandshake, 2)
+	base := startRealtimeWSServer(t, handshakes, func(c *websocket.Conn) { conns <- c })
+	conn, err := DialRealtime(context.Background(), realtimeResolved(base, "m", "key", nil), protocol.TypeGeminiLive)
+	if err != nil {
+		t.Fatalf("DialRealtime(): %v", err)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	server := <-conns
+	t.Cleanup(func() { _ = server.CloseNow() })
+	frameCtx, frameCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer frameCancel()
+	if err := conn.Write(frameCtx, websocket.MessageText, []byte("ping")); err != nil {
+		t.Fatalf("write after dial: %v", err)
+	}
+	_, got, err := server.Read(frameCtx)
+	if err != nil {
+		t.Fatalf("read after dial: %v", err)
+	}
+	if string(got) != "ping" {
+		t.Fatalf("frame = %q, want ping", got)
+	}
+}

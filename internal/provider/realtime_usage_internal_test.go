@@ -116,16 +116,15 @@ func TestRealtimeUsageAccumulator_GeminiSnapshot(t *testing.T) {
 
 	first := Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, PromptCacheReadTokens: 2}
 	// IN_PROGRESS 帧首次携带快照、随后同一响应重复携带（carry）、最后边界帧再携带一次：
-	// 会话只计一次，桥接在边界帧拿到该次响应的 usage。
+	// 桥接只在 response.done 边界取一次 ResponseDelta，三帧合计只能得到一次 first。
 	a.ObserveGemini(geminiUsageFrame(10, 5, 15, 2, geminiInProgress))
 	assertRealtimeUsage(t, "in-progress session", a.Session(), first)
-	assertRealtimeUsage(t, "in-progress delta", a.ResponseDelta(), first)
 	a.ObserveGemini(geminiUsageFrame(10, 5, 15, 2, geminiInProgress))
 	assertRealtimeUsage(t, "carry session", a.Session(), first)
-	assertRealtimeUsage(t, "carry delta", a.ResponseDelta(), Usage{})
 	a.ObserveGemini(geminiUsageFrame(10, 5, 15, 2, geminiTurnDone))
 	assertRealtimeUsage(t, "boundary session", a.Session(), first)
-	assertRealtimeUsage(t, "boundary delta", a.ResponseDelta(), first)
+	assertRealtimeUsage(t, "boundary delta once", a.ResponseDelta(), first)
+	assertRealtimeUsage(t, "delta consumed", a.ResponseDelta(), Usage{})
 
 	// 新响应的不同快照逐帧累加。
 	second := Usage{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10, PromptCacheReadTokens: 1}
@@ -148,4 +147,32 @@ func TestRealtimeUsageAccumulator_GeminiSnapshot(t *testing.T) {
 	assertRealtimeUsage(t, "invalid frame delta", a.ResponseDelta(), Usage{})
 	assertRealtimeUsage(t, "invalid frame session", a.Session(),
 		Usage{PromptTokens: 19, CompletionTokens: 9, TotalTokens: 28, PromptCacheReadTokens: 3})
+}
+
+// TestRealtimeUsageAccumulator_GeminiSnapshot_BridgeConsumption 按桥接真实消费模式
+// （只在 response.done 边界取一次 ResponseDelta）核对取出的差值合计等于会话用量，
+// 覆盖 IN_PROGRESS carry 与「usage 先独立到达、边界帧无 usage」两种归属。
+func TestRealtimeUsageAccumulator_GeminiSnapshot_BridgeConsumption(t *testing.T) {
+	a := NewRealtimeUsageAccumulator(RealtimeUsageSnapshot)
+	first := Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, PromptCacheReadTokens: 2}
+	second := Usage{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10, PromptCacheReadTokens: 1}
+	var sum Usage
+
+	// 响应 1：首次携带 / carry / 边界再携带同一快照，只在边界取一次。
+	a.ObserveGemini(geminiUsageFrame(10, 5, 15, 2, geminiInProgress))
+	a.ObserveGemini(geminiUsageFrame(10, 5, 15, 2, geminiInProgress))
+	a.ObserveGemini(geminiUsageFrame(10, 5, 15, 2, geminiTurnDone))
+	d := a.ResponseDelta()
+	assertRealtimeUsage(t, "response 1 delta", d, first)
+	sum = addRealtimeUsage(sum, d)
+
+	// 响应 2：usage 独立到达，随后边界帧无 usage。
+	a.ObserveGemini(geminiUsageFrame(7, 3, 10, 1, ""))
+	a.ObserveGemini([]byte(`{"serverContent":{"turnComplete":true}}`))
+	d = a.ResponseDelta()
+	assertRealtimeUsage(t, "response 2 delta", d, second)
+	sum = addRealtimeUsage(sum, d)
+
+	assertRealtimeUsage(t, "deltas equal session", sum, a.Session())
+	assertRealtimeUsage(t, "nothing left stashed", a.ResponseDelta(), Usage{})
 }

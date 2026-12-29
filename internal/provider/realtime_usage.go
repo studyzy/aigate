@@ -155,7 +155,8 @@ func (a *RealtimeUsageAccumulator) observeGeminiCumulative(usage Usage, hasUsage
 }
 
 // observeGeminiSnapshot 实现每次响应快照策略：pending 保存当前响应的最新快照，
-// 相同快照在 IN_PROGRESS carry 帧重复出现时不重复计数，只在响应边界结算一次。
+// 相同快照在 IN_PROGRESS carry 帧与边界帧重复出现时都不产生新的差值，
+// 只在响应边界把该快照结算一次到会话。
 func (a *RealtimeUsageAccumulator) observeGeminiSnapshot(usage Usage, hasUsage, boundary bool) {
 	if !hasUsage || isZeroRealtimeUsage(usage) {
 		if boundary && a.pendingSeen {
@@ -164,8 +165,9 @@ func (a *RealtimeUsageAccumulator) observeGeminiSnapshot(usage Usage, hasUsage, 
 		return
 	}
 	if a.pendingSeen && equalRealtimeUsage(usage, a.pending) {
+		// IN_PROGRESS carry / 边界帧重复携带同一快照：差值已在首次携带时暂存，
+		// 此处只能结算会话，不能再往 pendingDelta 叠加一次。
 		if boundary {
-			a.pendingDelta = addRealtimeUsage(a.pendingDelta, usage)
 			a.commitPending()
 		}
 		return
