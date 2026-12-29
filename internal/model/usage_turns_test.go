@@ -59,7 +59,7 @@ func seedUsageTurns(t *testing.T, store *model.Store) usageTurnFixture {
 		TotalTokens:           15,
 		PromptCacheReadTokens: 3,
 		StatusCode:            200,
-		Latency:               100,
+		Latency:               0,
 		CostPlatformNanos:     100,
 		CreatedAt:             base,
 	})
@@ -173,13 +173,13 @@ func TestListUsageTurns_GroupsAggregatesAndPaginates(t *testing.T) {
 	if a.APIKeyID != 11 || a.UserID != 1 || a.GroupID != 21 {
 		t.Fatalf("turn A owner = %d/%d/%d, want 11/1/21", a.APIKeyID, a.UserID, a.GroupID)
 	}
-	if want := fx.base.Add(-100 * time.Millisecond); !a.StartedAt.Equal(want) {
+	if want := fx.base; !a.StartedAt.Equal(want) {
 		t.Fatalf("turn A started_at = %s, want %s", a.StartedAt, want)
 	}
-	if want := fx.base.Add(3 * time.Second); !a.EndedAt.Equal(want) {
+	if want := fx.base.Add(3*time.Second + 10*time.Millisecond); !a.EndedAt.Equal(want) {
 		t.Fatalf("turn A ended_at = %s, want %s", a.EndedAt, want)
 	}
-	wantDuration := int((fx.base.Add(3 * time.Second).Sub(fx.base.Add(-100 * time.Millisecond))).Milliseconds())
+	wantDuration := int((time.Second*3 + 10*time.Millisecond).Milliseconds())
 	if a.DurationMS != wantDuration {
 		t.Fatalf("turn A duration_ms = %d, want %d", a.DurationMS, wantDuration)
 	}
@@ -211,6 +211,40 @@ func TestListUsageTurns_GroupsAggregatesAndPaginates(t *testing.T) {
 	}
 	if len(page2) != 1 || page2[0].Key != "ka" {
 		t.Fatalf("page 2 turns = %+v, want only ka", page2)
+	}
+}
+
+// 轮次结束时间包含最后一次调用的耗时：ended_at=max(created_at+latency)。
+func TestListUsageTurns_EndIncludesCallLatency(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	base := time.Now().UTC().Truncate(time.Second)
+	if err := store.InsertUsageLog(ctx, &model.LLMUsageLog{
+		TurnKey:         "lat",
+		ProviderModelID: 31,
+		StatusCode:      200,
+		Latency:         250,
+		CreatedAt:       base,
+	}); err != nil {
+		t.Fatalf("InsertUsageLog: %v", err)
+	}
+
+	turns, total, err := store.ListUsageTurns(ctx, model.UsageFilter{}, 1, 20)
+	if err != nil {
+		t.Fatalf("ListUsageTurns: %v", err)
+	}
+	if total != 1 || len(turns) != 1 {
+		t.Fatalf("total/len = %d/%d, want 1/1", total, len(turns))
+	}
+	turn := turns[0]
+	if want := base; !turn.StartedAt.Equal(want) {
+		t.Fatalf("started_at = %s, want %s", turn.StartedAt, want)
+	}
+	if want := base.Add(250 * time.Millisecond); !turn.EndedAt.Equal(want) {
+		t.Fatalf("ended_at = %s, want %s", turn.EndedAt, want)
+	}
+	if turn.DurationMS != 250 {
+		t.Fatalf("duration_ms = %d, want 250", turn.DurationMS)
 	}
 }
 
