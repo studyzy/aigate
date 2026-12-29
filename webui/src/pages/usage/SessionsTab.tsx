@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useState, type ReactNode } from "react";
 
 import type { UsageSession, UsageSessionsResponse, UsageTurn, UsageTurnsResponse } from "@/api/types";
 import { EntityIcon } from "@/components/EntityIcon";
 import { QueryError } from "@/components/ui/QueryError";
 import { Badge, Button, EmptyState, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
+import { AgentIconsContext } from "@/lib/agentIcons";
 import { api } from "@/lib/api";
 import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
 import { formatDateTime, formatNanos, formatNumber } from "@/lib/format";
@@ -203,6 +204,7 @@ function SessionTable({
   renderExpanded: (session: UsageSession) => ReactNode;
 }) {
   const { t } = useI18n();
+  const customIcons = useContext(AgentIconsContext);
   return (
     <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
       <table className="min-w-full divide-y divide-line text-sm">
@@ -256,7 +258,7 @@ function SessionTable({
                       <span className="inline-flex items-center gap-2">
                         {row.agents.map((agent) => (
                           <span key={agent} className="inline-flex items-center gap-1">
-                            <EntityIcon icon={resolveAgentIcon(agent)} />
+                            <EntityIcon icon={resolveAgentIcon(agent, customIcons)} />
                             <span>{agent}</span>
                           </span>
                         ))}

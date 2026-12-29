@@ -17,6 +17,8 @@ import (
 	"context"
 	"net/http"
 	"strings"
+
+	"aigate/internal/agentua"
 )
 
 // agentContextKey 是客户端 Agent 标识的 context 键（空结构体避免跨包冲突）。
@@ -48,14 +50,31 @@ func rawUserAgentFromContext(ctx context.Context) string {
 	return ua
 }
 
-// withRequestAgent 包装会记账的数据面入口，按引擎中已配置的规则把 User-Agent 归一化后的
-// Agent 注入 context，同时挂上去空白后的原始 User-Agent；未装配引擎时 Agent 恒为空串。
+// withRequestAgent 包装会记账的数据面入口，按引擎中已配置的 header 规则识别 Agent 并注入 context，
+// 同时挂上去空白后的原始 User-Agent；未装配引擎时 Agent 恒为空串。非聊天入口直接使用该预填结果，
+// 聊天入口会在解析出原始请求体后补充系统提示词重新识别。
 // 请求路径不落库：原始 UA 随用量行进入 outbox，由派生投影侧写入观察列表。
 func (h *Handler) withRequestAgent(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		agent := h.agentUA.Parse(r.Header.Get("User-Agent"))
+		var agent string
+		if h.agentUA != nil {
+			agent = h.agentUA.Identify(agentua.Input{HeaderValue: r.Header.Get}).Name
+		}
 		ctx := withTurnRecorder(withAgent(r.Context(), agent), &turnRecorder{})
 		ctx = withRawUserAgent(ctx, strings.TrimSpace(r.Header.Get("User-Agent")))
 		next(w, r.WithContext(ctx))
 	}
+}
+
+// identifyPromptAgent 在提示词改写前基于原始请求体做完整 Agent 识别（含系统提示词惰性匹配）。
+func (h *Handler) identifyPromptAgent(r *http.Request, reqBody map[string]any, route string) string {
+	if h.agentUA == nil {
+		return ""
+	}
+	return h.agentUA.Identify(agentua.Input{
+		HeaderValue: r.Header.Get,
+		SystemPrompt: func() string {
+			return agentua.SystemPromptForRoute(route, reqBody)
+		},
+	}).Name
 }

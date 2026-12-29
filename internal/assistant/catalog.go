@@ -31,7 +31,7 @@ import (
 const (
 	maxToolsPerGroup          = 12
 	maxGroupDescriptionBytes  = 8 << 10  // 单组工具描述上限
-	maxTotalDescriptionBytes  = 36 << 10 // 整包工具描述上限
+	maxTotalDescriptionBytes  = 40 << 10 // 整包工具描述上限
 	toolNamePrefix            = "aigate_"
 	maxToolNameLen            = 64
 	adminRootGroup            = "admin_root"
@@ -57,6 +57,7 @@ var catalogReadOnlyPostWhitelist = map[string]struct{}{
 	"post /admin/provider-models/discover":          {},
 	"post /admin/provider-models/probe-protocols":   {},
 	"post /admin/service-models/{id}/preview":       {},
+	"post /admin/settings/agent-identify-test":      {},
 	"post /admin/settings/test-email":               {},
 	"post /admin/mcp/servers/test":                  {},
 	"post /admin/mcp/servers/{id}/test":             {},

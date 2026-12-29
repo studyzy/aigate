@@ -101,6 +101,7 @@ func TestE2E_MySQLFreshInit(t *testing.T) {
 			"finops_alert_overrides":    true,
 			"finops_alert_states":       true,
 			"agent_ua_samples":          true,
+			"agent_profiles":            true,
 			"quota_buckets":             true,
 			"quota_reservations":        true,
 			"quota_reservation_items":   true,

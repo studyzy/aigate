@@ -1193,7 +1193,10 @@ the production default is now `false`.
    `sql/init.sql` for the `protocol_type` JSON-array change. SQLite uses
    AutoMigrate at startup. (The management assistant is an Unreleased feature, not part of
    0.4.0; existing MySQL instances that enable it additionally need
-   `sql/20261228-admin-assistant.sql` — see "Management assistant".)
+   `sql/20261228-admin-assistant.sql` — see "Management assistant".) If also upgrading to a subsequent build with
+   the Agent identification changes, existing MySQL instances must additionally run
+   `sql/20261229-agent-identification.sql` first (see "Agent identification and icon schema upgrade
+   (MySQL only)" below).
 3. Start 0.4.0 on all replicas with the same master key the 0.3.0 deployment used,
    or set a master key now if it had none (no previous key is needed in this step).
 4. Confirm the startup self-check reports encryption enabled with the expected
@@ -1546,6 +1549,33 @@ and columns through AutoMigrate at startup. Fresh installs from the updated `sql
 include them and must not run the script. SMTP settings configured through the admin console take
 effect without a restart (see "Email notifications (SMTP)").
 
+### Agent identification and icon schema upgrade (MySQL only)
+
+Agent identification now supports custom header and system-prompt regex rules alongside custom
+Agent icons: `settings` gains the `agent_identify_rules` column (`TEXT NOT NULL DEFAULT ('')`,
+placed after `agent_ua_rules`) and a new `agent_profiles` table (`name` primary key,
+`icon`, `updated_at`). **Run the SQL script before upgrading the binary — on MySQL, run
+`sql/20261229-agent-identification.sql` before starting the new binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules column + agent_profiles table
+```
+
+The `CREATE TABLE IF NOT EXISTS` statement is safe to re-run, but the `ALTER TABLE ... ADD COLUMN`
+statement is not (a second run fails with `Duplicate column name`, deliberately). SQLite picks up the
+column and table through AutoMigrate at startup. Fresh installs from the updated `sql/init.sql` already
+include them and must not run the script. The old binary ignores the new column and table (so the
+schema can remain in place across rolling upgrades and rollbacks), but the script must still be
+applied before starting the new binary.
+
+On startup, if `agent_identify_rules` is still the empty string, the identification engine performs a
+one-time compare-and-swap seed/migration write: when legacy `agent_ua_rules` is also empty it writes the
+11 default rules (including the preset OpenClaw/Hermes system-prompt rules); when legacy `agent_ua_rules`
+is non-empty it parses those rules and inserts the two built-in prompt rules that are not yet present before
+the default User-Agent catch-all (if legacy `agent_ua_rules` is `[]`, only the two prompt rules are
+inserted and no UA rules are restored). An explicit `[]` saved into `agent_identify_rules` by an
+administrator is never overwritten on restart.
+
 ### Additional 0.4.0 schema upgrade scripts (MySQL only)
 
 The remaining 0.4.0 schema changes below also require their scripts on a MySQL instance
@@ -1561,7 +1591,9 @@ deliberately. (The management assistant is an Unreleased feature, not part of 0.
 is also upgrade-only, and is required on existing MySQL instances that enable the assistant —
 see "Management assistant". The usage page sessions is likewise an Unreleased feature, not part of
 0.4.0; its `sql/20261229-usage-sessions.sql` is upgrade-only and is listed below — run it for the
-sessions feature.)
+sessions feature.) The last two lines of the block below append the Unreleased
+`sql/20261229-agent-identification.sql` and `sql/20261229-usage-sessions.sql` scripts in date order
+(see their dedicated sections); both must be applied before starting the new binary.
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # user/group/site limits + quota_soft_alerts
@@ -1576,6 +1608,7 @@ mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + quot
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps settings columns + alert override/state tables
 mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings table
 mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers spec_path/base_url/source columns (MySQL only)
+mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules column + agent_profiles table (Unreleased; non-idempotent ALTER TABLE)
 mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs session_key/session_id columns + session_key index
 ```
 

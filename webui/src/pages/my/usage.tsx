@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useContext } from "react";
 
 import type {
   UsageSummary,
@@ -6,16 +7,20 @@ import type {
   UserUsageLogRow,
   UserUsageLogsResponse,
 } from "@/api/types";
+import { EntityIcon } from "@/components/EntityIcon";
 import { QueryError } from "@/components/ui/QueryError";
 import { Table, type Column } from "@/components/ui/Table";
 import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import { AgentIconsContext } from "@/lib/agentIcons";
+import { resolveAgentIcon } from "@/lib/brandIcons";
 import { formatDateTime, formatNanosCompact, formatNumber } from "@/lib/format";
 
 /** MyUsagePage 是普通用户的自助用量页：只访问 /api/user/*；项目管理员传 projectId 查看项目用量。 */
 export function MyUsagePage({ projectId }: { projectId?: number }) {
   const { t } = useI18n();
+  const customIcons = useContext(AgentIconsContext);
   const projectQuery = projectId === undefined ? "" : "&project_id=" + projectId;
   const summary = useQuery({
     queryKey: projectId === undefined ? ["my-usage", "summary"] : ["my-usage", "summary", projectId],
@@ -52,12 +57,21 @@ export function MyUsagePage({ projectId }: { projectId?: number }) {
       className: "tabular-nums",
     },
   ];
+  const renderAgentCell = (agent: string | null | undefined) => {
+    if (!agent || agent.trim() === "") return t("my.dashboard.unknownAgent");
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <EntityIcon icon={resolveAgentIcon(agent, customIcons)} />
+        {agent}
+      </span>
+    );
+  };
   const logColumns: Column<UserUsageLogRow>[] = [
     { key: "time", header: t("usage.time"), render: (row) => formatDateTime(row.created_at) },
     {
       key: "agent",
       header: t("usage.agent"),
-      render: (row) => row.agent || t("my.dashboard.unknownAgent"),
+      render: (row) => renderAgentCell(row.agent),
     },
     {
       key: "model",

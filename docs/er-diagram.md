@@ -944,6 +944,7 @@ erDiagram
         int user_key_limit "单用户密钥数上限"
         varchar platform_currency "平台结算币种"
         text agent_ua_rules "User-Agent 规范化规则(JSON；空串=未初始化，[]=显式清空)"
+        text agent_identify_rules "Agent识别规则(JSON；空串=未初始化，[]=显式清空)"
         boolean auto_service_model_backfill_v1 "服务模型回填开关"
         varchar smtp_host "SMTP主机(空=未配置)"
         int smtp_port "SMTP端口"
@@ -965,5 +966,11 @@ erDiagram
         bigint request_count "请求次数"
         datetime first_seen_at "首次观察时间"
         datetime last_seen_at "最近观察时间"
+    }
+
+    agent_profiles {
+        varchar name "规范Agent名(小写token，主键)"
+        text icon "图标配置(builtin:key 或 PNG data URI)"
+        datetime updated_at "更新时间"
     }
 ```

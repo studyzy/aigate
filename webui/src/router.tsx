@@ -8,6 +8,7 @@ import { RouteFallback } from "./components/RouteFallback";
 import { Button, EmptyState, PageHeader } from "./components/ui/primitives";
 import { useDocumentTitle } from "./hooks/useDocumentTitle";
 import { useI18n } from "./i18n";
+import { AgentIconsProvider } from "./lib/agentIcons";
 import { LoginPage } from "./pages/login";
 
 // 除登录页外，页面按路由懒加载，避免首屏把全部管理页与图表库打进主 chunk。
@@ -176,7 +177,9 @@ export const routes: RouteObject[] = [
       {
         element: (
           <GatewayFeaturesProvider>
-            <AppLayout />
+            <AgentIconsProvider>
+              <AppLayout />
+            </AgentIconsProvider>
           </GatewayFeaturesProvider>
         ),
         children: [

@@ -1,3 +1,4 @@
+import { useContext } from "react";
 import { Link } from "react-router-dom";
 
 import type { UsageTurn, UsageTurnCall } from "@/api/types";
@@ -5,6 +6,7 @@ import { EntityIcon } from "@/components/EntityIcon";
 import { Badge } from "@/components/ui/primitives";
 import type { Column } from "@/components/ui/Table";
 import { useI18n } from "@/i18n";
+import { AgentIconsContext } from "@/lib/agentIcons";
 import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
 import { formatDateTime, formatLatency, formatNanos, formatNumber } from "@/lib/format";
 
@@ -33,6 +35,7 @@ export function TurnTable({
   modelCurrencies,
 }: TurnTableProps): JSX.Element {
   const { t } = useI18n();
+  const customIcons = useContext(AgentIconsContext);
   const columns: Column<UsageTurn>[] = [
     { key: "time", header: t("usage.time"), render: (r) => formatDateTime(r.started_at) },
     {
@@ -57,7 +60,7 @@ export function TurnTable({
           <span className="inline-flex items-center gap-2">
             {agents.map((agent) => (
               <span key={agent} className="inline-flex items-center gap-1">
-                <EntityIcon icon={resolveAgentIcon(agent)} />
+                <EntityIcon icon={resolveAgentIcon(agent, customIcons)} />
                 <span>{agent}</span>
               </span>
             ))}
