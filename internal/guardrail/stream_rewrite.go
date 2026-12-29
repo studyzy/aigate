@@ -174,7 +174,7 @@ func (s *StreamRewriter) handleFrame(frame []byte) []byte {
 	case frameDelta:
 		return s.handleDeltaFrame(head, obj, tail, frame, targets)
 	default:
-		if s.isTerminal(s.route, obj) {
+		if s.isTerminal(s.route, obj) || isGeminiRoute(s.route) {
 			return append(s.flushAll(), frame...)
 		}
 		return frame
@@ -332,6 +332,15 @@ func (s *StreamRewriter) isTerminal(route string, obj map[string]any) bool {
 			return true
 		}
 		return false
+	case strings.Contains(r, "gemini"):
+		cands, _ := obj["candidates"].([]any)
+		for _, raw := range cands {
+			c, _ := raw.(map[string]any)
+			if fr, ok := c["finishReason"].(string); ok && fr != "" && fr != "FINISH_REASON_UNSPECIFIED" {
+				return true
+			}
+		}
+		return false
 	default:
 		choices, _ := obj["choices"].([]any)
 		for _, raw := range choices {
@@ -434,6 +443,8 @@ func (s *StreamRewriter) targetsOf(obj map[string]any) (frameKind, []textTarget)
 		return responsesTargets(obj)
 	case strings.Contains(r, "anthropic"), strings.Contains(r, "messages"):
 		return anthropicTargets(obj)
+	case strings.Contains(r, "gemini"):
+		return geminiTargets(obj)
 	default:
 		return chatTargets(obj)
 	}
@@ -504,6 +515,94 @@ func anthropicTargets(obj map[string]any) (frameKind, []textTarget) {
 		return frameOther, nil
 	}
 	return frameDelta, targets
+}
+
+func isGeminiRoute(route string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(route)), "gemini")
+}
+
+// geminiTargets 为 Gemini 流式帧生成替换目标。
+func geminiTargets(obj map[string]any) (frameKind, []textTarget) {
+	cands, _ := obj["candidates"].([]any)
+	var textParts []map[string]any
+	var fcParts []map[string]any
+	for _, rawC := range cands {
+		c, _ := rawC.(map[string]any)
+		content, _ := c["content"].(map[string]any)
+		parts, _ := content["parts"].([]any)
+		for _, rawP := range parts {
+			p, _ := rawP.(map[string]any)
+			if p == nil {
+				continue
+			}
+			if thought, _ := p["thought"].(bool); thought {
+				continue
+			}
+			if fc, ok := p["functionCall"].(map[string]any); ok && fc != nil {
+				fcParts = append(fcParts, fc)
+				continue
+			}
+			if _, ok := p["text"].(string); ok {
+				textParts = append(textParts, p)
+			}
+		}
+	}
+
+	makeTextTarget := func() textTarget {
+		parts := textParts
+		return textTarget{
+			channel: "gemini_text",
+			get: func() string {
+				var sb strings.Builder
+				for _, pt := range parts {
+					if s, ok := pt["text"].(string); ok {
+						sb.WriteString(s)
+					}
+				}
+				return sb.String()
+			},
+			set: func(v string) {
+				for i, pt := range parts {
+					if i == 0 {
+						pt["text"] = v
+					} else {
+						pt["text"] = ""
+					}
+				}
+			},
+		}
+	}
+
+	if len(fcParts) > 0 {
+		var targets []textTarget
+		if len(textParts) > 0 {
+			targets = append(targets, makeTextTarget())
+		}
+		for i, fc := range fcParts {
+			fcCopy := fc
+			targets = append(targets, textTarget{
+				channel: fmt.Sprintf("gemini_fc_%d", i),
+				get: func() string {
+					b, err := json.Marshal(fcCopy["args"])
+					if err != nil {
+						return ""
+					}
+					return string(b)
+				},
+				set: func(s string) {
+					var m map[string]any
+					if err := json.Unmarshal([]byte(s), &m); err == nil && m != nil {
+						fcCopy["args"] = m
+					}
+				},
+			})
+		}
+		return frameComplete, targets
+	}
+	if len(textParts) > 0 {
+		return frameDelta, []textTarget{makeTextTarget()}
+	}
+	return frameOther, nil
 }
 
 // responsesDeltaEvents 是增量文本事件：delta 字段可能含令牌。
