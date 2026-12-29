@@ -97,7 +97,11 @@ export function MCPPage() {
       header: t("mcp.baseUrl"),
       render: (s) => <span className="break-all font-mono text-xs">{s.base_url || "—"}</span>,
     },
-    { key: "source", header: t("mcp.source"), render: (s) => <Badge>{s.source || "—"}</Badge> },
+    {
+      key: "source",
+      header: t("mcp.source"),
+      render: (s) => <Badge>{s.source === "builtin" ? t("mcp.sourceBuiltin") : s.source || "—"}</Badge>,
+    },
     {
       key: "tools",
       header: t("mcp.tools"),
@@ -118,19 +122,32 @@ export function MCPPage() {
     {
       key: "actions",
       header: t("common.actions"),
-      render: (s) => (
-        <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => test.mutate(s.id)} disabled={test.isPending}>
-            {t("mcp.test")}
-          </Button>
-          <Button variant="ghost" onClick={() => setEditing(s)}>
-            {t("common.edit")}
-          </Button>
-          <Button variant="danger-ghost" onClick={() => setDeleting(s)}>
-            {t("common.delete")}
-          </Button>
-        </div>
-      ),
+      render: (s) => {
+        const builtin = s.source === "builtin";
+        return (
+          <div className="flex gap-1">
+            {builtin ? null : (
+              <Button variant="ghost" onClick={() => test.mutate(s.id)} disabled={test.isPending}>
+                {t("mcp.test")}
+              </Button>
+            )}
+            <Button variant="ghost" onClick={() => setEditing(s)}>
+              {t("common.edit")}
+            </Button>
+            <Button
+              variant="danger-ghost"
+              disabled={builtin}
+              title={builtin ? t("mcp.builtinDeleteDisabled") : undefined}
+              onClick={() => {
+                if (builtin) return;
+                setDeleting(s);
+              }}
+            >
+              {t("common.delete")}
+            </Button>
+          </div>
+        );
+      },
     },
   ];
 
@@ -154,7 +171,9 @@ export function MCPPage() {
         </code>
         <span>{t("mcp.clientEndpointHint")}</span>
       </div>
-      {(list.data?.mcp_servers ?? []).some((s) => s.transport === "openapi") ? (
+      {(list.data?.mcp_servers ?? []).some((s) => s.source === "builtin") ? (
+        <p className="mb-4 text-xs text-slate-600">{t("mcp.builtinHint")}</p>
+      ) : (list.data?.mcp_servers ?? []).some((s) => s.transport === "openapi") ? (
         <p className="mb-4 text-xs text-slate-600">{t("mcp.openapiReadOnlyHint")}</p>
       ) : null}
       {list.isError ? (

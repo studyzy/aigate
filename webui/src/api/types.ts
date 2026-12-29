@@ -1234,7 +1234,7 @@ export interface MCPServer {
   spec_path: string;
   /** OpenAPI 型的实际调用基址；出站经 SSRF 校验。 */
   base_url: string;
-  /** 行来源（manual | manifest），由服务端赋值、只读，不出现在 POST/PUT 入参。 */
+  /** 行来源（manual | manifest | builtin），由服务端赋值、只读，不出现在 POST/PUT 入参。 */
   source: string;
   url: string;
   auth_mode: string;

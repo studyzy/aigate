@@ -18,14 +18,20 @@ import { MCPServerDrawer } from "./drawer";
 
 // 挂起目录/测试请求，等抽屉切到另一台服务器后再放行，验证在途响应不会写回新表单。
 const pending = vi.hoisted(() => ({
-  catalog: [] as Array<(tools: { name: string; description: string; allowed: boolean }[]) => void>,
+  catalog: [] as Array<
+    (
+      tools: { name: string; description: string; allowed: boolean; operations?: { name: string; allowed: boolean }[] }[],
+    ) => void
+  >,
   test: [] as Array<(result: Record<string, unknown>) => void>,
+  failCatalog: false,
 }));
 
 vi.mock("@/lib/api", () => ({
   api: vi.fn((path: string) => {
     if (path === "/admin/credentials") return Promise.resolve({ credentials: [] });
     if (path.endsWith("/tools")) {
+      if (pending.failCatalog) return Promise.reject(new Error("catalog failed"));
       return new Promise((resolve) => pending.catalog.push((tools) => resolve({ tools })));
     }
     if (path.endsWith("/test")) {
@@ -59,6 +65,21 @@ function server(id: number, name: string): MCPServer {
   } as MCPServer;
 }
 
+function builtinServer(id: number, name: string): MCPServer {
+  return {
+    ...server(id, name),
+    transport: "openapi",
+    spec_path: "builtin:aigate-openapi",
+    base_url: "",
+    source: "builtin",
+    url: "",
+    auth_mode: "none",
+    custom_headers: {},
+    tool_allowlist: [],
+    tool_denylist: [],
+  } as MCPServer;
+}
+
 function mountDrawer(initial: MCPServer | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = (srv: MCPServer | null) => (
@@ -81,6 +102,7 @@ describe("MCPServerDrawer", () => {
     vi.mocked(api).mockClear();
     pending.catalog = [];
     pending.test = [];
+    pending.failCatalog = false;
   });
 
   it("resets form and drafts when the drawer is reused for another server", async () => {
@@ -164,5 +186,176 @@ describe("MCPServerDrawer", () => {
     expect(within(dialog).queryByText(/Connected in/)).toBeNull();
     expect(within(dialog).queryByText(/server-A/)).toBeNull();
     expect(testButton.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("auto-loads the method catalog for a built-in server and renders grouped checkboxes", async () => {
+    mountDrawer(builtinServer(9, "aigate"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit MCP server" });
+    // 打开即请求方法清单，不需要点「拉取工具目录」。
+    expect(vi.mocked(api).mock.calls.some(([path]) => path === "/admin/mcp/servers/9/tools")).toBe(true);
+    expect(pending.catalog).toHaveLength(1);
+    expect(within(dialog).getByText("Loading methods…")).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+
+    // 配置区只读：名称等字段不可编辑；凭据/自定义头/白名单文本/按钮均不渲染。
+    for (const label of [/^Name/, /^Alias/, /^Description/, /^Transport/, /^URL/, /^Auth mode/, /^Timeout/]) {
+      expect((within(dialog).getByLabelText(label) as HTMLInputElement).disabled).toBe(true);
+    }
+    expect(within(dialog).queryByLabelText("Credential")).toBeNull();
+    expect(within(dialog).queryByText("Custom headers")).toBeNull();
+    expect(within(dialog).queryByRole("textbox", { name: /^Tool allowlist/ })).toBeNull();
+    expect(within(dialog).queryByRole("textbox", { name: /^Tool denylist/ })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Fetch tool catalog" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Test connection" })).toBeNull();
+    expect(within(dialog).getByText("Configuration (read-only)")).toBeTruthy();
+    expect(within(dialog).getByText("Method allowlist")).toBeTruthy();
+
+    await act(async () => {
+      pending.catalog[0]([
+        {
+          name: "pets",
+          description: "pet operations",
+          allowed: true,
+          operations: [
+            { name: "list_pets", allowed: true },
+            { name: "create_pet", allowed: false },
+            { name: "delete_pet", allowed: true },
+          ],
+        },
+      ]);
+    });
+
+    expect(await within(dialog).findByRole("checkbox", { name: "pets:list_pets" })).toBeTruthy();
+    expect(within(dialog).getByText("pets")).toBeTruthy();
+    expect((within(dialog).getByRole("checkbox", { name: "pets:list_pets" }) as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByRole("checkbox", { name: "pets:create_pet" }) as HTMLInputElement).checked).toBe(false);
+    expect((within(dialog).getByRole("checkbox", { name: "pets:delete_pet" }) as HTMLInputElement).checked).toBe(true);
+    expect(within(dialog).getByText("2 / 3")).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "pets:list_pets" }));
+    expect(within(dialog).getByText("1 / 3")).toBeTruthy();
+  });
+
+  it("saves the checked built-in methods as a sorted allowlist subset and no denylist", async () => {
+    mountDrawer(builtinServer(9, "aigate"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit MCP server" });
+    await act(async () => {
+      pending.catalog[0]([
+        {
+          name: "pets",
+          description: "",
+          allowed: true,
+          operations: [
+            { name: "list_pets", allowed: true },
+            { name: "create_pet", allowed: true },
+          ],
+        },
+        {
+          name: "invoices",
+          description: "",
+          allowed: true,
+          operations: [
+            { name: "list_invoices", allowed: true },
+            { name: "pay_invoice", allowed: true },
+          ],
+        },
+      ]);
+    });
+    await within(dialog).findByRole("checkbox", { name: "pets:list_pets" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "pets:create_pet" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "invoices:pay_invoice" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi
+        .mocked(api)
+        .mock.calls.find(([path, init]) => path === "/admin/mcp/servers/9" && init?.method === "PUT");
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>;
+      expect(body).toEqual({ tool_allowlist: ["invoices:list_invoices", "pets:list_pets"], tool_denylist: [] });
+      expect(Object.keys(body).sort()).toEqual(["tool_allowlist", "tool_denylist"]);
+    });
+  });
+
+  it("sends empty allowlist and denylist when every built-in method is enabled", async () => {
+    mountDrawer(builtinServer(9, "aigate"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit MCP server" });
+    await act(async () => {
+      pending.catalog[0]([
+        {
+          name: "pets",
+          description: "",
+          allowed: true,
+          operations: [
+            { name: "list_pets", allowed: true },
+            { name: "create_pet", allowed: true },
+          ],
+        },
+      ]);
+    });
+    await within(dialog).findByRole("checkbox", { name: "pets:list_pets" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi
+        .mocked(api)
+        .mock.calls.find(([path, init]) => path === "/admin/mcp/servers/9" && init?.method === "PUT");
+      const body = JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>;
+      expect(body).toEqual({ tool_allowlist: [], tool_denylist: [] });
+    });
+  });
+
+  it("sends the :disabled sentinel when no built-in method is enabled", async () => {
+    mountDrawer(builtinServer(9, "aigate"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit MCP server" });
+    await act(async () => {
+      pending.catalog[0]([
+        {
+          name: "pets",
+          description: "",
+          allowed: true,
+          operations: [
+            { name: "list_pets", allowed: true },
+            { name: "create_pet", allowed: true },
+          ],
+        },
+      ]);
+    });
+    await within(dialog).findByRole("checkbox", { name: "pets:list_pets" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "pets:list_pets" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "pets:create_pet" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      const call = vi
+        .mocked(api)
+        .mock.calls.find(([path, init]) => path === "/admin/mcp/servers/9" && init?.method === "PUT");
+      const body = JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>;
+      expect(body).toEqual({ tool_allowlist: [":disabled"], tool_denylist: [] });
+    });
+  });
+
+  it("keeps saving disabled for a built-in server when the method catalog fails to load", async () => {
+    pending.failCatalog = true;
+    mountDrawer(builtinServer(9, "aigate"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit MCP server" });
+    expect(await within(dialog).findByText("catalog failed")).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("uses the Chinese built-in drawer labels", async () => {
+    setLang("zh-CN");
+    mountDrawer(builtinServer(9, "aigate"));
+    const dialog = await screen.findByRole("dialog", { name: "编辑 MCP 服务器" });
+    expect(within(dialog).getByText("配置（只读）")).toBeTruthy();
+    expect(within(dialog).getByText("方法白名单")).toBeTruthy();
+    expect(within(dialog).getByText("正在加载方法清单…")).toBeTruthy();
+    await act(async () => {
+      pending.catalog[0]([
+        { name: "pets", description: "", allowed: true, operations: [{ name: "list_pets", allowed: true }] },
+      ]);
+    });
+    expect(await within(dialog).findByRole("checkbox", { name: "pets:list_pets" })).toBeTruthy();
   });
 });

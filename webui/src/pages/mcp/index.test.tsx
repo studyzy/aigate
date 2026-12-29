@@ -5,6 +5,8 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
   process.env.NODE_ENV = "development";
   return original;
 });
+// 默认列表不含内置行：既有用例的提示文案与编辑按钮下标保持稳定；内置用例再临时插入。
+const fixture = vi.hoisted(() => ({ includeBuiltin: false }));
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -102,6 +104,31 @@ vi.mock("@/lib/api", () => ({
             created_at: "2026-12-14T00:00:00Z",
             updated_at: "2026-12-14T00:00:00Z",
           },
+          ...(fixture.includeBuiltin
+            ? [
+                {
+                  id: 5,
+                  name: "aigate",
+                  alias: "",
+                  prefix: "aigate",
+                  description: "built-in server",
+                  transport: "openapi",
+                  url: "",
+                  spec_path: "builtin:aigate-openapi",
+                  base_url: "",
+                  source: "builtin",
+                  auth_mode: "none",
+                  credential_id: 0,
+                  custom_headers: {},
+                  tool_allowlist: [],
+                  tool_denylist: [],
+                  timeout_seconds: 60,
+                  enabled: true,
+                  created_at: "2026-12-14T00:00:00Z",
+                  updated_at: "2026-12-14T00:00:00Z",
+                },
+              ]
+            : []),
         ],
       });
     }
@@ -144,6 +171,21 @@ vi.mock("@/lib/api", () => ({
           },
         ],
         skipped_operations: 2,
+      });
+    }
+    if (path === "/admin/mcp/servers/5/tools") {
+      return Promise.resolve({
+        tools: [
+          {
+            name: "pets",
+            description: "built-in pet operations",
+            allowed: true,
+            operations: [
+              { name: "list_pets", allowed: true },
+              { name: "create_pet", allowed: false },
+            ],
+          },
+        ],
       });
     }
     if (path === "/admin/credentials") {
@@ -213,6 +255,7 @@ describe("MCPPage", () => {
   beforeEach(() => {
     setLang("en");
     vi.mocked(api).mockClear();
+    fixture.includeBuiltin = false;
   });
 
   it("renders name, alias, transport, URL and tool count for every server", async () => {
@@ -346,6 +389,57 @@ describe("MCPPage", () => {
     await waitFor(() => {
       expect(api).toHaveBeenCalledWith("/admin/mcp/servers/1", { method: "DELETE" });
     });
+  });
+
+  it("labels built-in servers with the localized source and replaces the list hint", async () => {
+    fixture.includeBuiltin = true;
+    renderPage(MCPPage);
+
+    const link = await screen.findByRole("link", { name: "aigate" });
+    const row = link.closest("tr") as HTMLElement;
+    expect(within(row).getByText("Built-in")).toBeTruthy();
+    expect(within(row).queryByText("builtin")).toBeNull();
+    // 普通行来源保持原样，且清单同步提示被内置提示取代。
+    expect(within(screen.getByRole("link", { name: "docs" }).closest("tr") as HTMLElement).getByText("manifest")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Built-in servers are registered by the system and cannot be deleted; adjust their method allowlist in the edit drawer.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("OpenAPI servers are registered by manifest sync; these fields are read-only.")).toBeNull();
+  });
+
+  it("hides testing and disables deletion for built-in servers", async () => {
+    fixture.includeBuiltin = true;
+    renderPage(MCPPage);
+
+    const row = (await screen.findByRole("link", { name: "aigate" })).closest("tr") as HTMLElement;
+    expect(within(row).queryByRole("button", { name: "Test connection" })).toBeNull();
+    const remove = within(row).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+    expect(remove.disabled).toBe(true);
+    expect(remove.getAttribute("title")).toBe("Built-in servers cannot be deleted");
+
+    fireEvent.click(remove);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(
+      vi.mocked(api).mock.calls.some(([path, init]) => path === "/admin/mcp/servers/5" && init?.method === "DELETE"),
+    ).toBe(false);
+
+    // 普通行仍可测试与删除。
+    const normalRow = screen.getByRole("link", { name: "github" }).closest("tr") as HTMLElement;
+    expect(within(normalRow).getByRole("button", { name: "Test connection" })).toBeTruthy();
+    expect((within(normalRow).getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("uses the Chinese built-in source label and deletion tooltip", async () => {
+    fixture.includeBuiltin = true;
+    setLang("zh-CN");
+    renderPage(MCPPage);
+
+    const row = (await screen.findByRole("link", { name: "aigate" })).closest("tr") as HTMLElement;
+    expect(within(row).getByText("内置")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "删除" }).getAttribute("title")).toBe("内置服务器不可删除");
+    expect(screen.getByText("内置服务器由系统注册，不可删除；可在编辑抽屉中调整方法白名单。")).toBeTruthy();
   });
 
   it("tests an unsaved form through /admin/mcp/servers/test", async () => {
