@@ -90,8 +90,8 @@ type serviceModelResponse struct {
 	// Mode 是只读模型类型（chat / embedding / rerank / decisions / image），由直接 up 候选的上游协议族派生；
 	// 只在列表响应返回，单资源响应无消费方、不额外查询。
 	Mode string `json:"mode,omitempty"`
-	// Protocols 是候选上游协议的去重排序集合；ReviewerCompatible 表示全部协议均为
-	// openai-completions 且集合非空（与审查模型协议白名单一致）。两者只在列表响应返回。
+	// Protocols 是候选上游协议的去重排序集合；ReviewerCompatible 表示集合包含
+	// openai-completions（与审查模型协议白名单一致）。两者只在列表响应返回。
 	Protocols               *[]string `json:"protocols,omitempty"`
 	ReviewerCompatible      *bool     `json:"reviewer_compatible,omitempty"`
 	Name                    string    `json:"name"`
@@ -256,13 +256,7 @@ func handleListServiceModels(store *model.Store) http.HandlerFunc {
 			copy(sorted, list)
 			slices.Sort(sorted)
 			out[i].Protocols = &sorted
-			compatible := len(list) > 0
-			for _, p := range list {
-				if p != protocol.TypeOpenAICompletions {
-					compatible = false
-					break
-				}
-			}
+			compatible := slices.Contains(list, protocol.TypeOpenAICompletions)
 			out[i].ReviewerCompatible = &compatible
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"service_models": out}) // renamed:asserts-absence

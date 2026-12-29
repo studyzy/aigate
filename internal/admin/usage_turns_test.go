@@ -72,6 +72,7 @@ func usageTurnsFixture(t *testing.T, store *model.Store) (legacyID uint, keyA, k
 		Model: "model-a", Provider: "mock", Agent: "dsh",
 		Endpoint: "/v1/chat/completions", RequestID: "req-c1",
 		TurnKey: keyA, TurnSource: "header", TurnID: "t-1",
+		SessionKey:   keyA,
 		PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15,
 		StatusCode: http.StatusOK, Latency: 100,
 		CostPlatformNanos: 101, CreatedAt: base.Add(-2 * time.Minute),
@@ -82,6 +83,7 @@ func usageTurnsFixture(t *testing.T, store *model.Store) (legacyID uint, keyA, k
 		Model: "model-a", Provider: "mock", Agent: "dsh",
 		Endpoint: "/v1/messages", RequestID: "req-c2",
 		TurnKey: keyA, TurnSource: "header", TurnID: "t-1",
+		SessionKey:   keyA,
 		PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30,
 		StatusCode: http.StatusInternalServerError, Latency: 200,
 		CostPlatformNanos: 202, CreatedAt: base.Add(-time.Minute),
@@ -92,6 +94,7 @@ func usageTurnsFixture(t *testing.T, store *model.Store) (legacyID uint, keyA, k
 		Model:           "model-internal", Provider: "mock",
 		RequestID: "req-c3",
 		TurnKey:   keyA, TurnSource: "header", TurnID: "t-1",
+		SessionKey:   keyA,
 		PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2,
 		StatusCode: http.StatusOK, Latency: 50,
 		CostPlatformNanos: 303, CreatedAt: base,
@@ -103,6 +106,7 @@ func usageTurnsFixture(t *testing.T, store *model.Store) (legacyID uint, keyA, k
 		Model: "model-b", Provider: "mock",
 		Endpoint: "/v1/responses", RequestID: "req-b",
 		TurnKey: keyB, TurnSource: "inferred",
+		SessionKey: keyA,
 		StatusCode: http.StatusOK, Latency: 30,
 		CostPlatformNanos: 50, CreatedAt: base.Add(5 * time.Minute),
 	}
@@ -110,6 +114,7 @@ func usageTurnsFixture(t *testing.T, store *model.Store) (legacyID uint, keyA, k
 		ProviderModelID: 34,
 		Model:           "model-legacy", Provider: "mock",
 		Endpoint: "/v1/chat/completions", RequestID: "req-legacy",
+		SessionKey: keyB,
 		StatusCode: http.StatusOK, Latency: 10,
 		CostPlatformNanos: 7, CreatedAt: base.Add(-10 * time.Minute),
 	}
@@ -257,6 +262,46 @@ func TestUsageTurns_FiltersAndPagination(t *testing.T) {
 		assertStatus(t, status, http.StatusBadRequest, body)
 		if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, "invalid page") {
 			t.Errorf("error message want invalid page, got %q", msg)
+		}
+	})
+}
+
+// TestUsageTurns_SessionKeyFilterAndValidation 覆盖 session_key 筛选与格式校验。
+func TestUsageTurns_SessionKeyFilterAndValidation(t *testing.T) {
+	srv, store, adminToken := newAdminServer(t)
+	legacyID, keyA, _ := usageTurnsFixture(t, store)
+	legacyKey := fmt.Sprintf("r:%d", legacyID)
+
+	t.Run("session_key filter returns only matching turns", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/turns?session_key="+keyA+"&page_size=20", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[usageTurnsResp](t, body)
+		if got.Total != 2 || len(got.Turns) != 2 {
+			t.Fatalf("want two turns for session_key %s, got total=%d turns=%d", keyA, got.Total, len(got.Turns))
+		}
+		for _, turn := range got.Turns {
+			if turn.Key == legacyKey {
+				t.Fatalf("session_key filter returned turn from another session: %q", legacyKey)
+			}
+		}
+	})
+
+	t.Run("invalid session_key returns 400", func(t *testing.T) {
+		for _, raw := range []string{"xyz", strings.Repeat("A", 64), strings.Repeat("a", 63), strings.Repeat("g", 64)} {
+			status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/turns?session_key="+raw, adminToken, nil)
+			assertStatus(t, status, http.StatusBadRequest, body)
+			if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, "invalid session_key") {
+				t.Errorf("session_key %q: error message want invalid session_key, got %q", raw, msg)
+			}
+		}
+	})
+
+	t.Run("empty session_key keeps behavior", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/turns?session_key=&page_size=20", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[usageTurnsResp](t, body)
+		if got.Total != 3 || len(got.Turns) != 3 {
+			t.Fatalf("empty session_key want total=3 turns=3, got total=%d turns=%d", got.Total, len(got.Turns))
 		}
 	})
 }

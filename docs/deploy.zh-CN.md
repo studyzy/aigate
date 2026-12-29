@@ -97,7 +97,9 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 例如 `sql/20261226-quota-accounting.sql` 增加 `llm_usage_logs.usage_id` 与四张配额/outbox 表，
 `sql/20261227-finops.sql` 增加 FinOps 设置列与表，`sql/20261228-memory-bindings.sql` 创建
 `memory_bindings` 表。用更新后的 `sql/init.sql` 全新安装的实例已包含这些结构，不得再执行这些脚本；
-`sql/20261228-mcp-openapi.sql` 为 `mcp_servers` 增加 `spec_path` / `base_url` / `source` 三列。
+`sql/20261228-mcp-openapi.sql` 为 `mcp_servers` 增加 `spec_path` / `base_url` / `source` 三列；
+`sql/20261229-usage-sessions.sql` 为 `llm_usage_logs` 增加 `session_key` / `session_id` 两列与
+`idx_llm_usage_logs_session_key` 索引，供用量页会话特性使用。
 
 ## 配置项
 
@@ -1244,7 +1246,8 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 含 `ALTER TABLE` 的脚本仅用于升级，第二次执行会以 `Duplicate column name` / `Duplicate key name`
 失败，这是刻意的。（管理助手是 Unreleased 特性，不属于 0.4.0；其
 `sql/20261228-admin-assistant.sql` 使用不带 `IF NOT EXISTS` 的 `CREATE TABLE`，同样仅用于升级、
-只能执行一次，是启用助手的存量 MySQL 实例所需脚本，见「管理助手」。）
+只能执行一次，是启用助手的存量 MySQL 实例所需脚本，见「管理助手」。用量页会话同样是 Unreleased
+特性，不属于 0.4.0；其 `sql/20261229-usage-sessions.sql` 仅用于升级，见下方列表与说明。）
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # 用户/分组/全站限制 + quota_soft_alerts
@@ -1259,4 +1262,13 @@ mysql -u... -p dbname < sql/20261226-quota-accounting.sql      # usage_id + 配�
 mysql -u... -p dbname < sql/20261227-finops.sql                # FinOps 设置列 + 告警覆盖/状态表
 mysql -u... -p dbname < sql/20261228-memory-bindings.sql       # memory_bindings 表
 mysql -u... -p dbname < sql/20261228-mcp-openapi.sql           # mcp_servers 的 spec_path/base_url/source 三列（仅 MySQL）
+mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs 的 session_key/session_id 两列 + session_key 索引
 ```
+
+**用量页会话（`sql/20261229-usage-sessions.sql`，Unreleased）。** 请在启动新二进制前执行本脚本。
+旧二进制会忽略新增列并继续把两列写成空默认值，因此脚本可在升级前先执行。两列在一条
+`ALTER TABLE` 中添加且**不带** `AFTER` 位置子句，MySQL 8 可用 INSTANT DDL 完成加列；随后的
+`ADD KEY idx_llm_usage_logs_session_key` 要为高流量 `llm_usage_logs` 表建索引，需要维护窗口。
+脚本仅用于升级且不可重复执行（第二次执行会以 `Duplicate column name` / `Duplicate key name`
+失败，这是刻意的）；用更新后的 `sql/init.sql` 全新安装的实例已包含两列与索引，不得执行该脚本，
+SQLite 由 AutoMigrate 在启动时补齐。历史行不回填：会话字段为空，不出现在会话 Tab。

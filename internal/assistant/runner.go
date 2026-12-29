@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -296,20 +297,10 @@ func (c *closingReviewer) Review(ctx context.Context, req *review.Request) (*rev
 	return c.inner.Review(ctx, req)
 }
 
-// reviewerProtocolsAllowed 判断审查模型协议是否在白名单内：当前只允许 OpenAI Chat Completions
-// （设计方案/Responses 待测试后纳入；Anthropic 缺 response_format 转换，必须拒绝）。
+// reviewerProtocolsAllowed 判断审查模型协议是否在白名单内：候选协议集合包含 OpenAI Chat
+// Completions 即可（允许同时支持其他协议；仅支持 Anthropic/Responses 等协议的模型必须拒绝）。
 func reviewerProtocolsAllowed(protocols []string) bool {
-	if len(protocols) == 0 {
-		return false
-	}
-	sawOpenAI := false
-	for _, p := range protocols {
-		if p != protocol.TypeOpenAICompletions {
-			return false
-		}
-		sawOpenAI = true
-	}
-	return sawOpenAI
+	return slices.Contains(protocols, protocol.TypeOpenAICompletions)
 }
 
 // reviewerDecisionEndpoint 把唯一的决策协议映射为唯一入口；混合/空集合返回 ok=false，
@@ -379,6 +370,10 @@ func NewGuardianReviewerFactory(d ReviewerFactoryDeps) GuardianReviewerFactory {
 		// 决策服务模型按唯一入口分流；其余配置仍要求 chat 协议白名单，走原 guardian reviewer。
 		endpoint, ok := reviewerDecisionEndpoint(protocols[reviewerID])
 		decisionMode := ok && provider.ModeForProtocols(protocols[reviewerID]) == provider.ModeDecisions
+		// 决策 mode 但入口不唯一时不能因协议集合含 chat 协议回退到 LLM reviewer（与配置校验口径一致）。
+		if provider.ModeForProtocols(protocols[reviewerID]) == provider.ModeDecisions && !ok {
+			return nil, errors.New("reviewer model protocol is not supported")
+		}
 		if !decisionMode && !reviewerProtocolsAllowed(protocols[reviewerID]) {
 			return nil, errors.New("reviewer model protocol is not supported")
 		}

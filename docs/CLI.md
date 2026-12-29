@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **175** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **176** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **175** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **176** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -93,7 +93,7 @@ and `approvals`, take one more action token, so those command names have three t
 `self usage summary`, `self keys list`, `self token get`, `assistant config get`,
 `assistant sessions list`, `assistant approvals decision`).
 
-## 3. Command reference (175 commands)
+## 3. Command reference (176 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -278,12 +278,13 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 173 | `assistant sessions stream` | `GET /admin/assistant/sessions/{id}/stream` → GET `/admin/assistant/sessions/{id}/stream` | `aigatectl assistant sessions stream --id sess-9f2a --after 0` |
 | 174 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
 | 175 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
+| 176 | `usage sessions` | `GET /admin/usage/sessions` → GET `/admin/usage/sessions` | `aigatectl usage sessions` |
 
 `health`, `build-info` and `metrics` are single-token commands (`aigatectl health`,
 `aigatectl build-info`, `aigatectl metrics`); `health` and `build-info` need no credentials
 while `metrics` uses the admin token. Every other command uses two tokens `<resource>
 <command>` (three for `self` and `assistant` subgroups). The local commands `version` and `--help` are
-not counted among these 175 HTTP commands.
+not counted among these 176 HTTP commands.
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
 `request-logs get --id <id>`, `calendar delete --id <date>` and the `assistant sessions *` /
@@ -294,7 +295,7 @@ and `--sub-id` is the trailing integer path parameter (e.g. `target_id` for
 
 ## 4. Query flags
 
-Only the following 40 commands accept query flags; parameters not declared in the contract
+Only the following 41 commands accept query flags; parameters not declared in the contract
 are never exposed. Flag names use hyphens and are converted to underscores when sent
 (e.g. `--group-by` → `group_by`); values are passed through without business validation.
 
@@ -305,7 +306,8 @@ are never exposed. Flag names use hyphens and are converted to underscores when 
 | `usage summary` | `GET /admin/usage/summary` | `--group-by`, `--start`, `--end`, `--user-id`, `--group-id`, `--include-descendants`, `--api-key-id`, `--provider-model-id`, `--service-model-id` |
 | `usage dashboard` | `GET /admin/usage/dashboard` | `--group-by`, `--start`, `--end`, `--provider-model-id`, `--service-model-id`, `--api-key-id`, `--user-id`, `--group-id`, `--endpoint`, `--agent`, `--sort`, `--order`, `--limit`, `--offset` |
 | `usage group-tree` | `GET /admin/usage/group-tree` | `--start`, `--end` |
-| `usage turns` | `GET /admin/usage/turns` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
+| `usage turns` | `GET /admin/usage/turns` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--session-key`, `--page`, `--page-size` |
+| `usage sessions` | `GET /admin/usage/sessions` | `--start`, `--end`, `--user-id`, `--group-id`, `--api-key-id`, `--provider-model-id`, `--service-model-id`, `--page`, `--page-size` |
 | `usage reconciliation` | `GET /admin/usage/reconciliation` | `--start`, `--end` |
 | `webhooks deliveries` | `GET /admin/webhooks/{id}/deliveries` | `--page`, `--page-size` |
 | `calendar list` | `GET /admin/billing-calendar` | `--year` |
@@ -350,7 +352,7 @@ Key points:
   it augments `--group-id` to aggregate over that group's whole subtree (the group itself plus
   all descendants) and is rejected by the gateway with 400 when given without `--group-id`
   (admin token only; a `group_admin` token gets 403 because the scope check runs first).
-- `--page` / `--page-size` appear on `usage logs`, `usage turns`, `self usage logs`, `self notifications list`,
+- `--page` / `--page-size` appear on `usage logs`, `usage turns`, `usage sessions`, `self usage logs`, `self notifications list`,
   `webhooks deliveries`, `request-logs list`, `audit-logs list` and `guardrail-runs list`.
 - `--status` appears on `self notifications list` (accepts `all` (default) or `unread`) and
   `quota-requests list` (accepts `pending` / `approved` / `rejected` / `withdrawn` / `expired`);
@@ -360,7 +362,7 @@ Key points:
 - `--scope` (`project` or `group`, required by the server) and `--period` (`YYYY-MM`, defaulting to
   the current business month when omitted) appear only on `finops showback`; it accepts only those
   three flags, and invalid values are rejected by the gateway with 400.
-- `--start` / `--end` appear on `usage summary`, `usage logs`, `usage turns`, `usage export`,
+- `--start` / `--end` appear on `usage summary`, `usage logs`, `usage turns`, `usage sessions`, `usage export`,
   `usage dashboard`, `usage group-tree` and `usage reconciliation`, and on `mcp summary`
   and `agent summary`; `usage group-tree` accepts only those two flags.
   On `usage reconciliation`, `mcp summary` and `agent summary` both are optional
@@ -371,11 +373,13 @@ Key points:
   `reservations` and `outbox` always reflect the current state.
 - `--endpoint` / `--sort` / `--order` / `--limit` / `--offset` appear only on `usage dashboard`; `--limit` defaults to 50 (max 500) and `--offset` to 0.
 - `--agent` appears only on `usage dashboard`; it filters by the agent normalized from the request `User-Agent` (e.g. `codex`, `dsh`) and is accepted only with `--group-by agent` or `--group-by date` (either may also take `--endpoint`); other combinations return 400. `--agent ""` matches unknown agents.
+- `--session-key` appears only on `usage turns`; it filters turns to one session (a 64-character
+  lowercase hex session key as returned by `usage sessions`, e.g. the expanded session's `key`).
 - `--provider-model-id` and `--service-model-id` are the two model dimensions that replaced
   the retired `--ai-model-id` filter: the former selects by the upstream deployment
   (`ai_model` row with `model_type='up'`), the latter by the downstream name a caller requested
   (`ai_model` row with `model_type='down'`). They can be combined; both are offered on
-  `usage summary`, `usage logs`, `usage turns`, `usage export`, `usage dashboard`,
+  `usage summary`, `usage logs`, `usage turns`, `usage sessions`, `usage export`, `usage dashboard`,
   `self usage summary`, `self usage logs` and `self usage by-model`. `self usage dashboard`
   exposes only `--service-model-id`, `request-logs list` exposes only `--provider-model-id`,
   and `usage group-tree` / `usage reconciliation` accept neither.
