@@ -117,4 +117,49 @@ describe("MessageList", () => {
     rerender(renderList("a", { threadKey: "s2" }));
     expect(scrollTop).toBe(900);
   });
+
+  it("offers a jump-to-latest control when the user scrolls up", () => {
+    setLang("en");
+    render(renderList("a"));
+    const log = screen.getByRole("log");
+    let scrollHeight = 600;
+    let scrollTop = 0;
+    Object.defineProperty(log, "scrollHeight", {
+      configurable: true,
+      get: () => scrollHeight,
+    });
+    Object.defineProperty(log, "clientHeight", {
+      configurable: true,
+      get: () => 200,
+    });
+    Object.defineProperty(log, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+
+    scrollTop = 20;
+    fireEvent.scroll(log);
+    const jump = screen.getByRole("button", { name: "Jump to latest" });
+    fireEvent.click(jump);
+    expect(scrollTop).toBe(600);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  });
+
+  it("offers sample prompts in an empty conversation", () => {
+    setLang("en");
+    const picked: string[] = [];
+    render(
+      <MessageList
+        {...baseProps}
+        threadKey="s1"
+        samples={["Show disabled models"]}
+        onPickSample={(text) => picked.push(text)}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show disabled models" }));
+    expect(picked).toEqual(["Show disabled models"]);
+  });
 });

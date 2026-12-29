@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { NavIcon } from "@/components/NavIcon";
 import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
 import { Badge, Button, Select } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
@@ -42,11 +43,89 @@ const MODE_KEYS: Record<AssistantMode, MessageKey> = {
   full_auto: "assistant.mode.full_auto",
 };
 
-const MODE_HINT_KEYS: Record<AssistantMode, MessageKey> = {
-  manual: "assistant.mode.manualHint",
-  auto_review: "assistant.mode.autoReviewHint",
-  full_auto: "assistant.mode.fullAutoHint",
-};
+const SAMPLE_KEYS: MessageKey[] = [
+  "assistant.empty.sample1",
+  "assistant.empty.sample2",
+  "assistant.empty.sample3",
+  "assistant.empty.sample4",
+];
+
+function HelpIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+      className="h-[18px] w-[18px] shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="10" cy="10" r="7.2" />
+      <path d="M7.9 7.7a2.3 2.3 0 114 1.4c-.7.6-1.9 1.1-1.9 2.3" />
+      <path d="M10 13.9h.01" />
+    </svg>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+      className="h-4 w-4 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    >
+      <path d="M10 4.5v11M4.5 10h11" />
+    </svg>
+  );
+}
+
+function SessionsIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+      className="h-[18px] w-[18px] shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 5.5h12M4 10h12M4 14.5h7.5" />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+      className="h-4 w-4 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M10 15.5v-11M5.5 9L10 4.5 14.5 9" />
+    </svg>
+  );
+}
+
+function StopIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true" className="h-4 w-4 shrink-0">
+      <rect x="6" y="6" width="8" height="8" rx="1.2" fill="currentColor" />
+    </svg>
+  );
+}
 
 type LiveState = LiveRunView & { sessionId: string; runId: string };
 type OptimisticUserMessage = { content: string; baselineUserMessages: number | null };
@@ -869,7 +948,7 @@ export function AssistantPage({
       <header
         className={
           embedded
-            ? "flex flex-wrap items-center justify-end gap-2"
+            ? "flex flex-wrap items-center gap-2"
             : "flex flex-wrap items-start justify-between gap-3"
         }
       >
@@ -879,63 +958,101 @@ export function AssistantPage({
             <p className="mt-1 max-w-2xl text-sm text-slate-500">{t("assistant.description")}</p>
           </div>
         ) : null}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs">
-            <span className="text-slate-500">{t("assistant.top.model")}:</span>
-            <span className="font-medium text-slate-800">{modelLabel}</span>
+        <div
+          className={
+            embedded
+              ? "flex min-w-0 flex-1 items-center gap-2"
+              : "flex flex-wrap items-center gap-2"
+          }
+        >
+          <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs">
+            <span className="sr-only">{t("assistant.top.model")}: </span>
+            <span
+              className="max-w-[13rem] truncate font-medium text-slate-800"
+              title={`${t("assistant.top.model")}: ${modelLabel}`}
+            >
+              {modelLabel}
+            </span>
             {config ? (
-              config.enabled ? (
-                config.ready ? (
-                  <Badge tone="green">
-                    <span aria-hidden="true">✓</span>
-                    {t("assistant.top.ready")}
-                  </Badge>
+              <span className="shrink-0">
+                {config.enabled ? (
+                  config.ready ? (
+                    <Badge tone="green">
+                      <span aria-hidden="true">✓</span>
+                      {t("assistant.top.ready")}
+                    </Badge>
+                  ) : (
+                    <Badge tone="amber">
+                      <span aria-hidden="true">!</span>
+                      {t("assistant.top.notReady")}
+                    </Badge>
+                  )
                 ) : (
-                  <Badge tone="amber">
-                    <span aria-hidden="true">!</span>
-                    {t("assistant.top.notReady")}
+                  <Badge tone="red">
+                    <span aria-hidden="true">⊘</span>
+                    {t("assistant.top.disabled")}
                   </Badge>
-                )
-              ) : (
-                <Badge tone="red">
-                  <span aria-hidden="true">⊘</span>
-                  {t("assistant.top.disabled")}
-                </Badge>
-              )
+                )}
+              </span>
             ) : null}
           </div>
-          <Button variant="secondary" className="min-h-11" onClick={() => setSettingsOpen(true)}>
-            {t("assistant.top.settings")}
-          </Button>
-          <Button
-            variant="ghost"
-            className="min-h-11"
-            aria-expanded={helpOpen}
-            onClick={() => setHelpOpen((value) => !value)}
-          >
-            {t("assistant.top.help")}
-          </Button>
+          {pendingCount > 0 ? (
+            <span data-testid="pending-badge" className="inline-flex shrink-0 items-center gap-1">
+              <Badge tone="amber">
+                <span aria-hidden="true">!</span>
+                {t("assistant.sessions.pending", { count: pendingCount })}
+              </Badge>
+            </span>
+          ) : null}
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
+            <Button
+              variant="ghost"
+              size="none"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-lg p-0"
+              aria-label={t("assistant.top.settings")}
+              title={t("assistant.top.settings")}
+              onClick={() => setSettingsOpen(true)}
+            >
+              <NavIcon name="settings" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="none"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-lg p-0"
+              aria-label={t("assistant.top.help")}
+              title={t("assistant.top.help")}
+              aria-controls="assistant-help"
+              aria-expanded={helpOpen}
+              onClick={() => setHelpOpen((value) => !value)}
+            >
+              <HelpIcon />
+            </Button>
+          </div>
         </div>
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
         {compact ? (
           <Button className="min-h-11" onClick={() => void createSession()} disabled={creating}>
-            {t("assistant.newSession")}
+            <PlusIcon />
+            <span>{t("assistant.newSession")}</span>
           </Button>
         ) : null}
         <Button
           variant="secondary"
-          className={compact ? "min-h-11" : "min-h-11 md:hidden"}
+          className={compact ? "inline-flex min-h-11 w-11 items-center justify-center px-0" : "min-h-11 md:hidden"}
+          aria-label={compact ? t("assistant.sessionsOpen") : undefined}
+          title={compact ? t("assistant.sessionsOpen") : undefined}
           onClick={() => setMobileSessionsOpen(true)}
         >
-          {t("assistant.sessionsOpen")}
+          {compact ? <SessionsIcon /> : t("assistant.sessionsOpen")}
         </Button>
-        <label className="flex items-center gap-2 text-xs text-slate-500">
-          <span>{t("assistant.mode.label")}</span>
+        <label className="flex min-w-0 items-center gap-2 text-xs text-slate-500">
+          <span className={compact ? "sr-only" : "shrink-0"}>{t("assistant.mode.label")}</span>
           <Select
             aria-label={t("assistant.mode.label")}
-            className="min-h-11 w-auto"
+            title={compact ? t("assistant.mode.label") : undefined}
+            className="min-h-11 w-auto max-w-[11rem]"
             value={currentMode}
             disabled={!selectedId || updatingMode}
             onChange={(event) => handleModeChange(event.target.value as AssistantMode)}
@@ -947,24 +1064,13 @@ export function AssistantPage({
             ))}
           </Select>
         </label>
-        <span className="text-xs text-slate-500">{t(MODE_HINT_KEYS[currentMode])}</span>
-        {pendingCount > 0 ? (
-          <span data-testid="pending-badge" className="inline-flex items-center gap-1">
-            <Badge tone="amber">
-              <span aria-hidden="true">!</span>
-              {t("assistant.sessions.pending", { count: pendingCount })}
-            </Badge>
-          </span>
-        ) : null}
-        {config?.enabled && !config.ready ? (
-          <span className="text-xs text-amber-700">
-            {config.ready_reason || config.service_model_problem || config.reviewer_service_model_problem || ""}
-          </span>
-        ) : null}
         <p className="sr-only" aria-live="assertive" role="status">
           {announcement}
         </p>
       </div>
+      {currentMode === "manual" ? (
+        <p className="text-[11px] leading-relaxed text-slate-500">{t("assistant.mode.manualHint")}</p>
+      ) : null}
 
       {currentMode === "full_auto" ? (
         <p role="alert" className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-800">
@@ -983,7 +1089,12 @@ export function AssistantPage({
         </p>
       ) : null}
       {helpOpen ? (
-        <div role="region" aria-label={t("assistant.top.helpTitle")} className="rounded-xl border border-line bg-surface-muted/50 p-3 text-xs text-slate-700">
+        <div
+          id="assistant-help"
+          role="region"
+          aria-label={t("assistant.top.helpTitle")}
+          className="rounded-xl border border-line bg-surface-muted/50 p-3 text-xs text-slate-700"
+        >
           <h2 className="font-semibold text-slate-800">{t("assistant.top.helpTitle")}</h2>
           <p className="mt-1">{t("assistant.top.helpText")}</p>
         </div>
@@ -1052,65 +1163,93 @@ export function AssistantPage({
             </div>
           ) : null}
 
+          {compact && selectedSession ? (
+            <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2">
+              <h2
+                className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700"
+                title={selectedSession.title || t("assistant.untitled")}
+              >
+                {selectedSession.title || t("assistant.untitled")}
+              </h2>
+              {isRunning ? (
+                <span className="shrink-0 text-[11px] font-medium text-blue-700">
+                  {t("assistant.sessions.running")}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
           {!selectedId ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
-              <div className="mx-auto max-w-2xl">
-                <h2 className="text-base font-semibold text-slate-900">
-                  {sessions.length === 0 ? t("assistant.empty.noSessionsTitle") : t("assistant.composer.newSessionHint")}
-                </h2>
-                {sessions.length === 0 ? (
-                  <p className="mt-1 text-sm text-slate-500">{t("assistant.empty.noSessionsHint")}</p>
-                ) : null}
-                <div className="mt-4">
+              <div className="mx-auto max-w-2xl space-y-4">
+                <div className="rounded-2xl border border-line bg-surface-muted/40 p-4">
+                  <h2 className="text-base font-semibold text-slate-900">
+                    {sessions.length === 0 ? t("assistant.empty.noSessionsTitle") : t("assistant.composer.newSessionHint")}
+                  </h2>
+                  {sessions.length === 0 ? (
+                    <p className="mt-1 text-sm text-slate-500">{t("assistant.empty.noSessionsHint")}</p>
+                  ) : null}
+                </div>
+                <div>
                   <h3 className="text-sm font-semibold text-slate-800">{t("assistant.empty.samplesTitle")}</h3>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                    {(
-                      [
-                        "assistant.empty.sample1",
-                        "assistant.empty.sample2",
-                        "assistant.empty.sample3",
-                        "assistant.empty.sample4",
-                      ] as MessageKey[]
-                    ).map((key) => (
+                    {SAMPLE_KEYS.map((key) => (
                       <button
                         key={key}
                         type="button"
                         onClick={() => void pickSample(t(key))}
-                        className="min-h-11 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm text-slate-700 shadow-sm transition-colors hover:bg-surface-hover"
+                        className="min-h-11 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm text-slate-700 shadow-sm transition-colors hover:border-line-strong hover:bg-surface-hover"
                       >
                         {t(key)}
                       </button>
                     ))}
                   </div>
                 </div>
-                <div className="mt-5 grid gap-3 text-xs text-slate-600 sm:grid-cols-3">
-                  <div>
-                    <h3 className="font-semibold text-emerald-700">{t("assistant.empty.canTitle")}</h3>
-                    <ul className="mt-1 list-disc space-y-1 pl-4">
-                      <li>{t("assistant.empty.can1")}</li>
-                      <li>{t("assistant.empty.can2")}</li>
-                      <li>{t("assistant.empty.can3")}</li>
-                      <li>{t("assistant.empty.can4")}</li>
-                    </ul>
+                <details open={!compact} className="group rounded-2xl border border-line bg-surface-muted/30">
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-2 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
+                    {t("assistant.empty.aboutTitle")}
+                    <svg
+                      viewBox="0 0 20 20"
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 text-slate-500 motion-safe:transition-transform group-open:rotate-180"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M5.5 8l4.5 4.5L14.5 8" />
+                    </svg>
+                  </summary>
+                  <div className="grid gap-3 px-4 pb-4 text-xs text-slate-600 sm:grid-cols-3">
+                    <div>
+                      <h3 className="font-semibold text-emerald-700">{t("assistant.empty.canTitle")}</h3>
+                      <ul className="mt-1 list-disc space-y-1 pl-4">
+                        <li>{t("assistant.empty.can1")}</li>
+                        <li>{t("assistant.empty.can2")}</li>
+                        <li>{t("assistant.empty.can3")}</li>
+                        <li>{t("assistant.empty.can4")}</li>
+                      </ul>
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-red-700">{t("assistant.empty.limitsTitle")}</h3>
+                      <ul className="mt-1 list-disc space-y-1 pl-4">
+                        <li>{t("assistant.empty.limit1")}</li>
+                        <li>{t("assistant.empty.limit2")}</li>
+                        <li>{t("assistant.empty.limit3")}</li>
+                        <li>{t("assistant.empty.limit4")}</li>
+                      </ul>
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-slate-700">{t("assistant.empty.dataTitle")}</h3>
+                      <ul className="mt-1 list-disc space-y-1 pl-4">
+                        <li>{t("assistant.empty.data1")}</li>
+                        <li>{t("assistant.empty.data2")}</li>
+                        <li>{t("assistant.empty.data3")}</li>
+                      </ul>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="font-semibold text-red-700">{t("assistant.empty.limitsTitle")}</h3>
-                    <ul className="mt-1 list-disc space-y-1 pl-4">
-                      <li>{t("assistant.empty.limit1")}</li>
-                      <li>{t("assistant.empty.limit2")}</li>
-                      <li>{t("assistant.empty.limit3")}</li>
-                      <li>{t("assistant.empty.limit4")}</li>
-                    </ul>
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-slate-700">{t("assistant.empty.dataTitle")}</h3>
-                    <ul className="mt-1 list-disc space-y-1 pl-4">
-                      <li>{t("assistant.empty.data1")}</li>
-                      <li>{t("assistant.empty.data2")}</li>
-                      <li>{t("assistant.empty.data3")}</li>
-                    </ul>
-                  </div>
-                </div>
+                </details>
               </div>
             </div>
           ) : detailQuery.isLoading && !detail ? (
@@ -1135,6 +1274,8 @@ export function AssistantPage({
               runError={currentError}
               stopped={Boolean(selectedId && stoppedBySession[selectedId])}
               onRetryLast={lastMessage ? () => void sendMessage(lastMessage) : undefined}
+              samples={SAMPLE_KEYS.map((key) => t(key))}
+              onPickSample={(text) => void pickSample(text)}
               approvals={approvalEntries}
               onDecision={handleDecision}
               onApprovalExpired={(id) =>
@@ -1199,11 +1340,15 @@ export function AssistantPage({
               className="min-h-[64px] w-full resize-none rounded-xl border border-line bg-surface px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 shadow-sm outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
             />
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-slate-500">
+              <span
+                className="min-w-0 flex-1 truncate text-xs text-slate-500"
+                title={`${t("assistant.composer.hint")}${
+                  selectedSession ? ` · ${selectedSession.title || t("assistant.untitled")}` : ""
+                }`}
+              >
                 {t("assistant.composer.hint")}
-                {selectedSession ? ` · ${selectedSession.title || t("assistant.untitled")}` : ""}
               </span>
-              <div className="flex gap-2">
+              <div className="flex shrink-0 gap-2">
                 {isRunning ? (
                   <Button
                     variant="secondary"
@@ -1211,7 +1356,8 @@ export function AssistantPage({
                     onClick={() => void stopRun()}
                     disabled={stopping}
                   >
-                    {t("assistant.composer.stop")}
+                    <StopIcon />
+                    <span>{t("assistant.composer.stop")}</span>
                   </Button>
                 ) : null}
                 <Button
@@ -1219,7 +1365,8 @@ export function AssistantPage({
                   onClick={() => void sendMessage()}
                   disabled={!selectedId || isRunning || sending || !ready || composerValue.trim() === ""}
                 >
-                  {t("assistant.composer.send")}
+                  <SendIcon />
+                  <span>{t("assistant.composer.send")}</span>
                 </Button>
               </div>
             </div>

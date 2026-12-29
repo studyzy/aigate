@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Admin Assistant chat and settings polish.** The floating chat window now uses a compact header
+  with icon-only Settings/Instructions actions, shows the current conversation title and running
+  state in compact mode, offers quick-start prompts in empty conversations and a Jump to latest
+  button when the user scrolls up; message bubbles cap their width for readability. The settings
+  drawer now presents an assistant status summary, sectioned cards, inline field validation with
+  focus on the first invalid field, a fixed footer save action, and a clearer dedicated-key card.
 - `GET /admin/settings` and `GET /admin/usage/summary` are now department-scoped reads rather than admin-only; `admin` behaviour is unchanged and `PUT /admin/settings` remains admin-only.
 - **Provider protocol select.** The provider drawer offers `systemone` again when creating a model; discovered `decisions` models still default to `openai-decisions`.
 - **`agent_ua_rules` legacy compatibility semantics.** In `GET /admin/settings` responses `agent_ua_rules` now returns only the `User-Agent` header rule subset of the effective rules (under the 11 default rules that is 9 entries), and each item contains only `pattern` and optional `name`. In `PUT /admin/settings`, `agent_identify_rules` (a full rule array, explicit `null` rejected with 400, `[]` clearing all rules) takes precedence when both fields are supplied. Sending only `agent_ua_rules` accepts only User-Agent header rules (otherwise 400 `only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`), merges non-empty arrays into the current full rules (submitted non-catch-all UA rules first, then preserved `system_prompt` and custom-header rules in their relative order, then submitted `^([^/;(\s]+)` catch-all rules last, re-validated against the 100-rule cap), and `[]` clears **all** rules (including prompt and custom-header rules). Both PUT paths write only the `agent_identify_rules` column and reload the in-memory snapshot immediately (30-second TTL convergence on other instances).
