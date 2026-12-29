@@ -7,7 +7,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,19 +23,31 @@ function Controlled({
   onChange,
   onSave,
   saving,
+  initialIcons = {},
 }: {
   initial: AgentIdentifyRule[];
   onChange: (next: AgentIdentifyRule[]) => void;
   onSave?: () => void;
   saving?: boolean;
+  initialIcons?: Record<string, string>;
 }) {
   const [value, setValue] = useState(initial);
+  const [icons, setIcons] = useState<Record<string, string>>(initialIcons);
   return (
     <AgentIdentifyRulesEditor
       value={value}
       onChange={(next) => {
         onChange(next);
         setValue(next);
+      }}
+      icons={icons}
+      onIconChange={(name, icon) => {
+        setIcons((prev) => {
+          const next = { ...prev };
+          if (icon) next[name] = icon;
+          else delete next[name];
+          return next;
+        });
       }}
       onSave={onSave}
       saving={saving}
@@ -44,6 +56,13 @@ function Controlled({
 }
 
 const catchAll: AgentIdentifyRule = { source: "header", header: "User-Agent", pattern: "^([^/;(\\s]+)" };
+
+function rowBrandIcon(index: number): string | null {
+  return (
+    screen.getAllByTestId("agent-identify-rule-row")[index].querySelector("[data-brand-icon]")?.getAttribute("data-brand-icon") ??
+    null
+  );
+}
 
 describe("AgentIdentifyRulesEditor", () => {
   afterAll(() => {
@@ -172,11 +191,56 @@ describe("AgentIdentifyRulesEditor", () => {
     fireEvent.change(nameInput, { target: { value: "myagent" } });
     let last = (onChange.mock.calls.at(-1)![0] as AgentIdentifyRule[])[0];
     expect(last.name).toBe("myagent");
+    expect(screen.getByTestId("agent-identify-icon")).toBeInTheDocument();
 
     fireEvent.change(screen.getByTestId("agent-identify-name"), { target: { value: "" } });
     last = (onChange.mock.calls.at(-1)![0] as AgentIdentifyRule[])[0];
     expect("name" in last).toBe(false);
     expect(last).toEqual({ source: "header", header: "User-Agent", pattern: "^(codex)" });
+    expect(screen.queryByTestId("agent-identify-icon")).toBeNull();
+    expect(screen.getByTestId("agent-identify-icon-placeholder")).toHaveTextContent(
+      zhCN["agentIdentify.iconNameRequired"],
+    );
+  });
+
+  it("renders icon picker only for named rules and updates icon without touching rules", async () => {
+    const onChange = vi.fn();
+    const initial: AgentIdentifyRule[] = [
+      { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
+      catchAll,
+    ];
+    render(<Controlled initial={initial} onChange={onChange} />);
+
+    expect(screen.getAllByTestId("agent-identify-icon")).toHaveLength(1);
+    expect(screen.getByTestId("agent-identify-icon-placeholder")).toHaveTextContent(
+      zhCN["agentIdentify.iconNameRequired"],
+    );
+
+    fireEvent.click(screen.getByTestId("agent-identify-icon"));
+    fireEvent.click(screen.getByTestId("agent-identify-icon-option-codex"));
+    await waitFor(() => expect(rowBrandIcon(0)).toBe("codex"));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("shares icon across duplicate agent names and shows shared hint", async () => {
+    const initial: AgentIdentifyRule[] = [
+      { source: "header", header: "User-Agent", pattern: "^a", name: "codebuddy-code" },
+      { source: "header", header: "User-Agent", pattern: "^b", name: "codebuddy-code" },
+    ];
+    render(
+      <Controlled initial={initial} onChange={vi.fn()} initialIcons={{ "codebuddy-code": "builtin:pi" }} />,
+    );
+
+    expect(screen.getAllByTestId("agent-identify-shared-icon-hint")).toHaveLength(2);
+    expect(rowBrandIcon(0)).toBe("pi");
+    expect(rowBrandIcon(1)).toBe("pi");
+
+    fireEvent.click(screen.getAllByTestId("agent-identify-icon")[0]);
+    fireEvent.click(screen.getByTestId("agent-identify-icon-option-codex"));
+    await waitFor(() => {
+      expect(rowBrandIcon(0)).toBe("codex");
+      expect(rowBrandIcon(1)).toBe("codex");
+    });
   });
 
   it("removes the clicked rule and shows empty hint when no rules remain", () => {
@@ -192,7 +256,14 @@ describe("AgentIdentifyRulesEditor", () => {
     const onChange = vi.fn();
     const onSave = vi.fn();
     const { rerender } = render(
-      <AgentIdentifyRulesEditor value={[catchAll]} onChange={onChange} onSave={onSave} saving={false} />,
+      <AgentIdentifyRulesEditor
+        value={[catchAll]}
+        onChange={onChange}
+        icons={{}}
+        onIconChange={() => {}}
+        onSave={onSave}
+        saving={false}
+      />,
     );
 
     const saveBtn = screen.getByTestId("agent-identify-save");
@@ -200,10 +271,21 @@ describe("AgentIdentifyRulesEditor", () => {
     fireEvent.click(saveBtn);
     expect(onSave).toHaveBeenCalledTimes(1);
 
-    rerender(<AgentIdentifyRulesEditor value={[catchAll]} onChange={onChange} onSave={onSave} saving={true} />);
+    rerender(
+      <AgentIdentifyRulesEditor
+        value={[catchAll]}
+        onChange={onChange}
+        icons={{}}
+        onIconChange={() => {}}
+        onSave={onSave}
+        saving={true}
+      />,
+    );
     expect(screen.getByTestId("agent-identify-save")).toBeDisabled();
 
-    rerender(<AgentIdentifyRulesEditor value={[catchAll]} onChange={onChange} />);
+    rerender(
+      <AgentIdentifyRulesEditor value={[catchAll]} onChange={onChange} icons={{}} onIconChange={() => {}} />,
+    );
     expect(screen.queryByTestId("agent-identify-save")).toBeNull();
   });
 });

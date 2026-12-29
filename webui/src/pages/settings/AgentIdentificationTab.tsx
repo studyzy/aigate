@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import type { AgentIdentifyRule, Settings } from "@/api/types";
+import type { AgentIdentifyRule, AgentIconsResponse, AgentProfile, Settings } from "@/api/types";
 import { AgentIdentifyRulesEditor } from "@/components/AgentIdentifyRulesEditor";
 import { AgentIdentifyTester } from "@/components/AgentIdentifyTester";
-import { AgentProfilesEditor } from "@/components/AgentProfilesEditor";
 import { AgentUASamplesTable } from "@/components/AgentUASamplesTable";
 import { QueryError } from "@/components/ui/QueryError";
 import { Spinner } from "@/components/ui/primitives";
@@ -13,12 +12,36 @@ import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 
-/** AgentIdentificationTab 聚合识别规则、Agent 图标、规则测试器与 UA 样本预览。 */
+function profilesToIconMap(profiles: AgentProfile[] | undefined): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const profile of profiles ?? []) {
+    if (profile.name && profile.icon) map[profile.name.toLowerCase()] = profile.icon;
+  }
+  return map;
+}
+
+function profilesFromRules(rules: AgentIdentifyRule[], icons: Record<string, string>): AgentProfile[] {
+  const names = new Set<string>();
+  for (const rule of rules) {
+    const name = (rule.name ?? "").trim().toLowerCase();
+    if (name && icons[name]) names.add(name);
+  }
+  return Array.from(names)
+    .sort()
+    .map((name) => ({ name, icon: icons[name] }));
+}
+
+/** AgentIdentificationTab 聚合识别规则、规则行内图标配置、规则测试器与 UA 样本预览。 */
 export function AgentIdentificationTab() {
   const { t } = useI18n();
   const toast = useToast();
   const query = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/admin/settings") });
+  const iconsQuery = useQuery({
+    queryKey: ["agent-icons"],
+    queryFn: () => api<AgentIconsResponse>("/api/user/agent-icons"),
+  });
   const [draftRules, setDraftRules] = useState<AgentIdentifyRule[] | null>(null);
+  const [draftIcons, setDraftIcons] = useState<Record<string, string> | null>(null);
 
   useEffect(() => {
     if (query.data && draftRules === null) {
@@ -26,33 +49,55 @@ export function AgentIdentificationTab() {
     }
   }, [query.data, draftRules]);
 
-  const saveRules = useApiMutation<Settings, void>(
-    [["settings"], ["agent-ua-samples"]],
-    () =>
-      api<Settings>("/admin/settings", {
+  useEffect(() => {
+    if (iconsQuery.data && draftIcons === null) {
+      setDraftIcons(profilesToIconMap(iconsQuery.data.profiles));
+    }
+  }, [iconsQuery.data, draftIcons]);
+
+  function handleIconChange(name: string, icon: string | null) {
+    setDraftIcons((prev) => {
+      const next = { ...(prev ?? {}) };
+      if (icon) next[name] = icon;
+      else delete next[name];
+      return next;
+    });
+  }
+
+  const saveAll = useApiMutation<{ settings: Settings; profiles: AgentProfile[] }, void>(
+    [["settings"], ["agent-ua-samples"], ["agent-icons"]],
+    async () => {
+      const settings = await api<Settings>("/admin/settings", {
         method: "PUT",
         body: JSON.stringify({ agent_identify_rules: draftRules ?? [] }),
-      }),
+      });
+      const saved = await api<AgentIconsResponse>("/admin/settings/agent-profiles", {
+        method: "PUT",
+        body: JSON.stringify({ profiles: profilesFromRules(draftRules ?? [], draftIcons ?? {}) }),
+      });
+      return { settings, profiles: saved.profiles ?? [] };
+    },
     {
       onSuccess: (data) => {
-        setDraftRules(data.agent_identify_rules ?? []);
+        setDraftRules(data.settings.agent_identify_rules ?? []);
+        setDraftIcons(profilesToIconMap(data.profiles));
         toast(t("common.saved"), "success");
       },
     },
   );
 
-  // 初始 GET 未成功完成前绝不渲染可保存的空规则列表，避免误点全量 PUT [] 清空线上规则。
+  // 初始 GET 未成功完成前绝不渲染可保存的空规则列表，避免误点全量 PUT [] 清空线上规则或图标。
   if (query.isError) {
     return <QueryError error={query.error} onRetry={() => void query.refetch()} />;
   }
-  if (draftRules === null) {
+  if (iconsQuery.isError) {
+    return <QueryError error={iconsQuery.error} onRetry={() => void iconsQuery.refetch()} />;
+  }
+  if (draftRules === null || draftIcons === null) {
     return <Spinner label={t("common.loading")} />;
   }
 
   const rules = draftRules;
-  const suggestedNames = Array.from(
-    new Set(rules.map((rule) => rule.name).filter((name): name is string => Boolean(name))),
-  );
 
   return (
     <div className="space-y-4">
@@ -60,12 +105,11 @@ export function AgentIdentificationTab() {
         <AgentIdentifyRulesEditor
           value={rules}
           onChange={setDraftRules}
-          onSave={() => saveRules.mutate()}
-          saving={saveRules.isPending}
+          icons={draftIcons}
+          onIconChange={handleIconChange}
+          onSave={() => saveAll.mutate()}
+          saving={saveAll.isPending}
         />
-      </div>
-      <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
-        <AgentProfilesEditor suggestedNames={suggestedNames} />
       </div>
       <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
         <AgentIdentifyTester draftRules={rules} />

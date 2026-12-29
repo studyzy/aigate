@@ -13,7 +13,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Settings } from "@/api/types";
+import type { AgentProfile, Settings } from "@/api/types";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
@@ -86,6 +86,8 @@ const OIDC_PAYLOAD_KEYS = [
 
 let storedSettings: Settings;
 let putBodies: Array<Record<string, unknown>>;
+let storedProfiles: AgentProfile[];
+let profilePutBodies: AgentProfile[][];
 let testEmailFailure: string | null = null;
 
 function renderPage(initialUrl?: string) {
@@ -116,6 +118,11 @@ function renderAgentTab() {
   );
 }
 
+function rowBrandIcon(index: number): string | null {
+  const row = screen.getAllByTestId("agent-identify-rule-row")[index];
+  return row?.querySelector("[data-brand-icon]")?.getAttribute("data-brand-icon") ?? null;
+}
+
 async function openTab(name: string) {
   fireEvent.click(await screen.findByRole("tab", { name }));
 }
@@ -132,6 +139,8 @@ describe("SettingsPage", () => {
       agent_identify_rules: [...baseSettings.agent_identify_rules],
     };
     putBodies = [];
+    storedProfiles = [];
+    profilePutBodies = [];
     testEmailFailure = null;
     vi.mocked(api).mockReset();
     vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
@@ -158,7 +167,13 @@ describe("SettingsPage", () => {
         return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
       }
       if (path === "/api/user/agent-icons") {
-        return Promise.resolve({ profiles: [] });
+        return Promise.resolve({ profiles: storedProfiles });
+      }
+      if (path === "/admin/settings/agent-profiles" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { profiles: AgentProfile[] };
+        profilePutBodies.push(body.profiles);
+        storedProfiles = body.profiles;
+        return Promise.resolve({ profiles: body.profiles });
       }
       if (path === "/admin/settings/test-email" && init?.method === "POST") {
         if (testEmailFailure) return Promise.reject(new Error(testEmailFailure));
@@ -563,14 +578,15 @@ describe("SettingsPage", () => {
     expect(screen.getByTestId("settings-smtp-password")).toHaveValue("in-flight-secret");
   });
 
-  it("renders rules, profiles, tester and samples on agent-identification without the global save bar", async () => {
+  it("renders rules, inline icon controls, tester and samples on agent-identification without the global save bar", async () => {
     renderPage();
     await openTab("Agent Identification");
 
     expect(await screen.findByTestId("agent-identify-add")).toBeTruthy();
     expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
     expect(screen.getByTestId("agent-identify-save")).toBeTruthy();
-    expect(screen.getByTestId("agent-profile-add")).toBeTruthy();
+    expect(screen.getByTestId("agent-identify-icon")).toBeTruthy();
+    expect(screen.queryByTestId("agent-profile-add")).toBeNull();
     expect(screen.getByTestId("agent-identify-test-run")).toBeTruthy();
     expect(await screen.findByTestId("agent-ua-samples")).toBeTruthy();
     expect(screen.queryByTestId("settings-actions")).toBeNull();
@@ -578,7 +594,7 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("tab", { name: "Agent Identification" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("saves only agent_identify_rules from the agent-identification tab and refreshes samples", async () => {
+  it("saves rules and rule-derived profiles from the agent-identification tab and refreshes samples", async () => {
     renderPage("/settings?tab=agent-identification");
     const saveRules = await screen.findByTestId("agent-identify-save");
     await screen.findByTestId("agent-ua-samples-refresh");
@@ -595,6 +611,7 @@ describe("SettingsPage", () => {
     fireEvent.click(saveRules);
 
     await waitFor(() => expect(putBodies).toHaveLength(1));
+    await waitFor(() => expect(profilePutBodies).toEqual([[]]));
     expect(Object.keys(putBodies[0])).toEqual(["agent_identify_rules"]);
     expect(putBodies[0].agent_identify_rules).toEqual([
       { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
@@ -622,6 +639,11 @@ describe("SettingsPage", () => {
       }
       if (path === "/api/user/agent-icons") {
         return Promise.resolve({ profiles: [] });
+      }
+      if (path === "/admin/settings/agent-profiles" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { profiles: AgentProfile[] };
+        profilePutBodies.push(body.profiles);
+        return Promise.resolve({ profiles: body.profiles });
       }
       return Promise.resolve({ ...storedSettings });
     });
@@ -659,6 +681,11 @@ describe("SettingsPage", () => {
       if (path === "/api/user/agent-icons") {
         return Promise.resolve({ profiles: [] });
       }
+      if (path === "/admin/settings/agent-profiles" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { profiles: AgentProfile[] };
+        profilePutBodies.push(body.profiles);
+        return Promise.resolve({ profiles: body.profiles });
+      }
       return Promise.resolve({ ...storedSettings });
     });
 
@@ -667,7 +694,7 @@ describe("SettingsPage", () => {
     expect(await screen.findByRole("status")).toBeTruthy();
     expect(screen.queryByTestId("agent-identify-save")).toBeNull();
     expect(screen.queryByTestId("agent-identify-add")).toBeNull();
-    expect(screen.queryByTestId("agent-profile-save")).toBeNull();
+    expect(screen.queryByTestId("agent-identify-icon")).toBeNull();
     expect(putBodies).toHaveLength(0);
 
     await act(async () => {
@@ -677,6 +704,7 @@ describe("SettingsPage", () => {
     expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
     fireEvent.click(saveBtn);
     await waitFor(() => expect(putBodies).toHaveLength(1));
+    await waitFor(() => expect(profilePutBodies).toEqual([[]]));
     expect(putBodies[0]).toEqual({
       agent_identify_rules: [{ source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" }],
     });
@@ -713,5 +741,149 @@ describe("SettingsPage", () => {
     expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
     expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
     expect(putBodies).toHaveLength(0);
+  });
+
+  it("saves icon configured inline, shares it across duplicate names and drops orphan profiles", async () => {
+    storedSettings.agent_identify_rules = [
+      { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
+      { source: "header", header: "User-Agent", pattern: "^openclaw2", name: "openclaw" },
+    ];
+    storedProfiles = [
+      { name: "orphan", icon: "builtin:pi" },
+      { name: "openclaw", icon: "builtin:pi" },
+    ];
+    renderPage("/settings?tab=agent-identification");
+
+    await waitFor(() => expect(screen.getAllByTestId("agent-identify-rule-row")).toHaveLength(2));
+    expect(rowBrandIcon(0)).toBe("pi");
+    expect(rowBrandIcon(1)).toBe("pi");
+    expect(screen.getAllByTestId("agent-identify-shared-icon-hint")).toHaveLength(2);
+
+    fireEvent.click(screen.getAllByTestId("agent-identify-icon")[0]);
+    fireEvent.click(screen.getByTestId("agent-identify-icon-option-codex"));
+    fireEvent.click(screen.getByTestId("agent-identify-icon-done"));
+    await waitFor(() => {
+      expect(rowBrandIcon(0)).toBe("codex");
+      expect(rowBrandIcon(1)).toBe("codex");
+    });
+
+    fireEvent.click(screen.getByTestId("agent-identify-save"));
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    await waitFor(() => expect(profilePutBodies).toHaveLength(1));
+    expect(putBodies[0]).toEqual({
+      agent_identify_rules: [
+        { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
+        { source: "header", header: "User-Agent", pattern: "^openclaw2", name: "openclaw" },
+      ],
+    });
+    expect(profilePutBodies[0]).toEqual([{ name: "openclaw", icon: "builtin:codex" }]);
+    const calls = vi.mocked(api).mock.calls;
+    const settingsPutIndex = calls.findIndex(([p, i]) => p === "/admin/settings" && i?.method === "PUT");
+    const profilesPutIndex = calls.findIndex(
+      ([p, i]) => p === "/admin/settings/agent-profiles" && i?.method === "PUT",
+    );
+    expect(settingsPutIndex).toBeGreaterThanOrEqual(0);
+    expect(profilesPutIndex).toBeGreaterThan(settingsPutIndex);
+  });
+
+  it("gates save while agent-icons GET is pending and recovers after retry on failure", async () => {
+    let rejectIcons: ((error: Error) => void) | undefined;
+    let iconAttempts = 0;
+    vi.mocked(api).mockImplementation((path: string) => {
+      if (path === "/admin/settings") {
+        return Promise.resolve({ ...storedSettings });
+      }
+      if (path === "/admin/settings/agent-ua-samples") {
+        return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
+      if (path === "/api/user/agent-icons") {
+        iconAttempts += 1;
+        if (iconAttempts === 1) {
+          return new Promise((_, reject) => {
+            rejectIcons = reject;
+          });
+        }
+        return Promise.resolve({ profiles: [] });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderAgentTab();
+    await waitFor(() => expect(rejectIcons).toBeDefined());
+    expect(screen.queryByTestId("agent-identify-save")).toBeNull();
+    expect(putBodies).toHaveLength(0);
+    expect(profilePutBodies).toHaveLength(0);
+
+    await act(async () => {
+      rejectIcons?.(new Error("500 icons unavailable"));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("500 icons unavailable");
+    expect(screen.queryByTestId("agent-identify-save")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
+    expect(putBodies).toHaveLength(0);
+    expect(profilePutBodies).toHaveLength(0);
+  });
+
+  it("omits icons of rules without a name from the saved profiles", async () => {
+    storedSettings.agent_identify_rules = [
+      { source: "header", header: "User-Agent", pattern: "^(openclaw)", name: "openclaw" },
+    ];
+    storedProfiles = [{ name: "openclaw", icon: "builtin:pi" }];
+    renderAgentTab();
+    await screen.findAllByTestId("agent-identify-rule-row");
+
+    fireEvent.change(screen.getByTestId("agent-identify-name"), { target: { value: "" } });
+    expect(screen.queryByTestId("agent-identify-icon")).toBeNull();
+    expect(screen.getByTestId("agent-identify-icon-placeholder")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("agent-identify-save"));
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    await waitFor(() => expect(profilePutBodies).toHaveLength(1));
+    expect(putBodies[0].agent_identify_rules).toEqual([
+      { source: "header", header: "User-Agent", pattern: "^(openclaw)" },
+    ]);
+    expect(profilePutBodies[0]).toEqual([]);
+  });
+
+  it("keeps draft and retries both PUTs when profiles PUT fails after rules PUT", async () => {
+    let profileAttempts = 0;
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/settings" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Partial<Settings>;
+        putBodies.push(body as Record<string, unknown>);
+        return Promise.resolve({ ...storedSettings, ...body });
+      }
+      if (path === "/admin/settings/agent-ua-samples") {
+        return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
+      if (path === "/api/user/agent-icons") {
+        return Promise.resolve({ profiles: [] });
+      }
+      if (path === "/admin/settings/agent-profiles" && init?.method === "PUT") {
+        profileAttempts += 1;
+        if (profileAttempts === 1) return Promise.reject(new Error("profile save failed"));
+        const body = JSON.parse(String(init.body)) as { profiles: AgentProfile[] };
+        profilePutBodies.push(body.profiles);
+        return Promise.resolve({ profiles: body.profiles });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderAgentTab();
+    await screen.findAllByTestId("agent-identify-rule-row");
+    fireEvent.click(screen.getByTestId("agent-identify-save"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("profile save failed");
+    expect(screen.queryByText("Saved")).toBeNull();
+    expect(screen.getAllByTestId("agent-identify-rule-row")).toHaveLength(1);
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+
+    fireEvent.click(screen.getByTestId("agent-identify-save"));
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    await waitFor(() => expect(profilePutBodies).toHaveLength(1));
+    expect(putBodies[1]).toHaveProperty("agent_identify_rules");
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
   });
 });
