@@ -642,6 +642,7 @@ func gemBridgeApplyGenerationConfig(gen map[string]any, out map[string]any) {
 
 	if tc, ok := gen["thinkingConfig"].(map[string]any); ok {
 		if level, _ := tc["thinkingLevel"].(string); level != "" {
+			level = strings.ToLower(strings.TrimSpace(level))
 			switch level {
 			case "minimal", "low", "medium", "high":
 				out["reasoning_effort"] = level

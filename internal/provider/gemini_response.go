@@ -252,13 +252,6 @@ func geminiExtractPartsWithState(c *geminiContent, pendingSigs *[][]byte, seq *i
 	return strings.Join(textParts, ""), strings.Join(thoughtParts, ""), toolCalls
 }
 
-// geminiExtractParts 从候选内容里拆出正文、思考文本与工具调用（无跨帧状态）。
-func geminiExtractParts(c *geminiContent) (content, reasoning string, toolCalls []any) {
-	var pendingSigs [][]byte
-	seq := 0
-	return geminiExtractPartsWithState(c, &pendingSigs, &seq)
-}
-
 // geminiDecodeSignature 把 part 上的 thoughtSignature 解成原始字节；
 // 失败时返回 nil。签名是 base64（标准或 URL-safe 均可，Gemini 用标准编码）。
 func geminiDecodeSignature(sig string) []byte {

@@ -885,3 +885,17 @@ func TestGeminiCredentialPriority(t *testing.T) {
 		t.Fatal("x-goog-api-key 不应写入请求头日志")
 	}
 }
+
+// TestParseRequestMetaModelsPrefix 验证 Gemini 路径模型段剥离多余的 models/ 前缀（与路由 parseGeminiModelAction 一致）。
+func TestParseRequestMetaModelsPrefix(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1beta/models/models/auto:generateContent", nil)
+	m, stream := parseRequestMeta(r, []byte(`{}`))
+	if m != "auto" || stream {
+		t.Fatalf("parseRequestMeta = (%q, %v), want (auto, false)", m, stream)
+	}
+	rStream := httptest.NewRequest(http.MethodPost, "/v1beta/models/models/auto:streamGenerateContent", nil)
+	m2, stream2 := parseRequestMeta(rStream, []byte(`{}`))
+	if m2 != "auto" || !stream2 {
+		t.Fatalf("parseRequestMeta stream = (%q, %v), want (auto, true)", m2, stream2)
+	}
+}

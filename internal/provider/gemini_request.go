@@ -524,8 +524,3 @@ func sanitizeGeminiSchemaValue(v any) any {
 		return v
 	}
 }
-
-// stripAdditionalProperties 递归删除 additionalProperties 键，保留兼容既有调用。
-func stripAdditionalProperties(schema map[string]any) map[string]any {
-	return sanitizeGeminiSchema(schema)
-}

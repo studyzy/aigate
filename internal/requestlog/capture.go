@@ -399,9 +399,9 @@ func parseRequestMeta(r *http.Request, body []byte) (model string, stream bool) 
 		rest := strings.TrimPrefix(r.URL.Path, "/v1beta/models/")
 		idx := strings.LastIndex(rest, ":")
 		if idx < 0 {
-			return strings.TrimSpace(rest), false
+			return strings.TrimPrefix(strings.TrimSpace(rest), "models/"), false
 		}
-		return strings.TrimSpace(rest[:idx]), rest[idx+1:] == "streamGenerateContent"
+		return strings.TrimPrefix(strings.TrimSpace(rest[:idx]), "models/"), rest[idx+1:] == "streamGenerateContent"
 	}
 	return parseBodyMeta(body)
 }

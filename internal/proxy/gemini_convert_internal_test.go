@@ -1095,3 +1095,37 @@ func TestGeminiIngressStreamTranslator_SplitThoughtOrderAndFallback(t *testing.T
 		t.Fatalf("无 usage 的终止帧不应带 usageMetadata: %v", doneObj)
 	}
 }
+
+// TestGeminiBridgeThinkingLevelCaseInsensitive 验证 thinkingLevel 大小写与首尾空白归一化为小写 reasoning_effort。
+func TestGeminiBridgeThinkingLevelCaseInsensitive(t *testing.T) {
+	cases := []struct {
+		name  string
+		input any
+		want  string
+	}{
+		{name: "upper_high", input: "HIGH", want: "high"},
+		{name: "mixed_high", input: "High", want: "high"},
+		{name: "space_low", input: " low ", want: "low"},
+		{name: "non_string_ignored", input: 123, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := gemMustMarshal(t, map[string]any{
+				"generationConfig": map[string]any{
+					"thinkingConfig": map[string]any{"thinkingLevel": tc.input},
+				},
+				"contents": []any{
+					map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}},
+				},
+			})
+			out, err := geminiRequestToOpenAI("m", raw)
+			if err != nil {
+				t.Fatalf("geminiRequestToOpenAI err = %v", err)
+			}
+			got, _ := out["reasoning_effort"].(string)
+			if got != tc.want {
+				t.Fatalf("thinkingLevel=%v -> reasoning_effort = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
