@@ -3741,7 +3741,7 @@ chat。管理面不做强制校验。
 | `protocol_type` | string | `down` 行恒为空串（协议值只出现在 `up` 行）。 |
 | `mode` | string | 只读模型类型，由沿候选边递归收集到的叶子 `up` 行协议族派生，取值与口径同 `GET /v1/models` 的 `mode`（优先级 image > embedding > rerank > decisions > chat；不过滤 disabled）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `protocols` | string[] | 只读：叶子 `up` 候选协议去重后的升序集合（如 `["openai-completions"]`）；无候选为空数组。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
-| `reviewer_compatible` | boolean | 只读：`protocols` 非空且全部为 `openai-completions` 时为 `true`（管理助手审查模型协议白名单口径）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
+| `reviewer_compatible` | boolean | 只读：`protocols` 包含 `openai-completions` 时为 `true`（管理助手审查模型协议白名单口径）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `name` | string | 公开名；回显给客户端。`name_key` 由它派生。 |
 | `name_key` | string | 只读归一化匹配键（`name` 小写、去空白、`/` `:` → `-`），全局唯一。数据面先按它精确匹配，未命中再按归一化别名匹配（见下文「全局别名」）。 |
 | `display_name` / `description` | string | 可选。 |
@@ -5217,7 +5217,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
  "risk_threshold": 80, "approval_timeout_seconds": 600, "rebuild_internal_key": false}
 ```
 
-- `service_model_id` 必填，必须是启用中的 `chat` 服务模型；`reviewer_service_model_id` 为 0 表示与助手模型相同，非 0 时必须是启用中的 `chat` 服务模型且使用 `openai-completions`（OpenAI Chat Completions）协议（其它协议返回 400）。
+- `service_model_id` 必填，必须是启用中的 `chat` 服务模型；`reviewer_service_model_id` 为 0 表示与助手模型相同，非 0 时必须是启用中的 `chat` 服务模型且候选协议集合包含 `openai-completions`（OpenAI Chat Completions）协议（不包含返回 400）。
 - `risk_threshold` 0–100、`approval_timeout_seconds` 30–1800；畸形 JSON、模型不存在/禁用/协议不符或越界数值返回 `400`（安全校验文案）；并发保存冲突返回 `409 assistant configuration was modified concurrently; reload and retry`。
 - 启用助手时在同一事务内为当前操作管理员创建或原地重建内部专用 API Key，并同步绑定到助手与审查模型；当密钥不可用（已删除、停用、过期、属主停用、解密/哈希不匹配）或 `rebuild_internal_key=true` 时原地重建并归当前操作管理员所有（旧 token 立即失效）。保存失败整体事务回滚。
 - `enabled` 默认 `false`（未配置模型并启用前功能关闭）。
