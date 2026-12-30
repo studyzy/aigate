@@ -339,6 +339,22 @@ func run() error {
 		reader = plugin
 	}
 
+	// Agent HTTPS 透明代理：仅配置 -proxy-addr 时构造处理器，随后与主 server 并行拉起独立监听；
+	// 未配置时不构造任何代理字段/服务，也不生成 CA。代理请求日志复用同一写入器，
+	// -request-log none 时传 nil 不采集（转发照常）。
+	var agentProxyHandler http.Handler
+	if cfg.ProxyAddr != "" {
+		var proxySink requestlog.Sink
+		if cfg.RequestLog != "none" {
+			proxySink = writer
+		}
+		agentProxy, err := proxy.NewForwardProxy(store, eng, proxySink, int64(cfg.MaxRequestBodyMB)<<20)
+		if err != nil {
+			return fmt.Errorf("initialize agent proxy: %w", err)
+		}
+		agentProxyHandler = agentProxy
+	}
+
 	// 日志回调：装载原始配置（可能含 Langfuse 凭据，绝不打印）、按名选择实现、启动异步投递器。
 	callbackRaw, err := callback.LoadRawConfig(cfg.CallbackConfig, cfg.CallbackConfigFile)
 	if err != nil {
@@ -508,7 +524,8 @@ func run() error {
 	// Memory 绑定刷新回调仅在 -memory=core 时经 adminOpts 以 WithMemoryBindingChanged 注入，
 	// 使绑定写操作即时刷新快照；-memory=none 不注入任何记忆装配项。
 	agw := agentgw.NewGateway(store)
-	var adminOpts []admin.RegisterOption
+	// 代理启用状态随 adminOpts 一并传给受限工具 mux 与主 mux 两次注册，避免任一处漏掉。
+	adminOpts := []admin.RegisterOption{admin.WithAgentProxyEnabled(cfg.ProxyAddr != "")}
 	if memoryBindingEng != nil {
 		adminOpts = append(adminOpts, admin.WithMemoryBindingChanged(memoryBindingEng.Reload))
 	}
@@ -598,11 +615,21 @@ func run() error {
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	// 代理监听是独立 http.Server：只受理代理语义，不注册主 mux 路由、不套主 mux 中间件。
+	var proxySrv *http.Server
+	if agentProxyHandler != nil {
+		proxySrv = &http.Server{
+			Addr:              cfg.ProxyAddr,
+			Handler:           agentProxyHandler,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	errCh := make(chan error, 1)
+	// 缓冲至少为 2：主 server 与代理 server 任一监听失败都需能投递而不阻塞。
+	errCh := make(chan error, 2)
 	go func() {
 		slog.Info(
 			"gateway listening",
@@ -640,6 +667,15 @@ func run() error {
 			errCh <- err
 		}
 	}()
+	// 代理监听与主 server 并行启动：任一监听失败都按启动失败处理（同一 errCh）。
+	if proxySrv != nil {
+		go func() {
+			slog.Info("agent proxy listening", "addr", cfg.ProxyAddr)
+			if err := proxySrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
 
 	// 监听失败也要走同一条停机序列：否则 eng.Stop 被跳过，运行记录写入器不排空，
 	// 尾部审计静默丢失。错误在序列跑完后原样返回。
@@ -665,6 +701,13 @@ func run() error {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		// 仍有在途请求（如长流式连接）未结束：超时后放行，由进程退出终止。
 		slog.Warn("http server shutdown incomplete", "error", err)
+	}
+	// 代理监听在 srv.Shutdown 之后、同一 10s 停机预算内关闭；失败仅告警。
+	if proxySrv != nil {
+		if err := proxySrv.Shutdown(shutdownCtx); err != nil {
+			// 仍有在途 CONNECT 隧道未结束：超时后放行，由进程退出终止。
+			slog.Warn("agent proxy shutdown incomplete", "error", err)
+		}
 	}
 	// 关闭 MCP 下游会话并排空审计队列：与其余 Stop 共用同一 10s 停机预算；
 	// 未启用时只构造了空骨架，仍走同一条排空路径。
