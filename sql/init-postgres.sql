@@ -229,6 +229,9 @@ CREATE TABLE IF NOT EXISTS "llm_usage_logs" (
     -- count_toward_quota: 1 = normal request, counted toward user/key/group/global quota.
     -- 0 = gateway-internal overhead (auto-router decision calls): cost is recorded, quota is not consumed.
     "count_toward_quota" BOOLEAN      NOT NULL DEFAULT TRUE,
+    -- usage_quantity: custom pricing quantity (1 for per_call, extracted value for field);
+    -- 0 for token-billed rows, non-2xx or unbilled requests.
+    "usage_quantity" BIGINT          NOT NULL DEFAULT 0,
     "created_at" TIMESTAMP(3)     NOT NULL,
     PRIMARY KEY ("id"),
     CONSTRAINT "uk_llm_usage_logs_usage_id" UNIQUE ("usage_id")
@@ -673,6 +676,11 @@ CREATE TABLE IF NOT EXISTS "ai_model_prices" (
     "base_output_nanos" BIGINT          NOT NULL DEFAULT 0,
     "base_cache_read_nanos" BIGINT          NOT NULL DEFAULT 0,
     "base_cache_write_nanos" BIGINT          NOT NULL DEFAULT 0,
+    -- pricing_mode: '' = token pricing, per_call, field; custom modes keep base columns and rate rows empty
+    "pricing_mode" VARCHAR(16)     NOT NULL DEFAULT '',
+    "unit_price_nanos" BIGINT          NOT NULL DEFAULT 0,
+    "usage_field" VARCHAR(255)    NOT NULL DEFAULT '',
+    "usage_aggregate" VARCHAR(16)     NOT NULL DEFAULT '',
     "created_at" TIMESTAMP(3)     NOT NULL,
     PRIMARY KEY ("id"),
     CONSTRAINT "uk_ai_model_prices_effective" UNIQUE ("provider_model_id", "effective_at")
