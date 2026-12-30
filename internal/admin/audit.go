@@ -65,6 +65,7 @@ const (
 	auditResourceWebhook                 = "webhook"
 	auditResourceMCPServer               = "mcp_server"
 	auditResourceAgent                   = "agent"
+	auditResourceAgentProxy              = "agent_proxy"
 	auditResourceGuardrail               = "guardrail"
 	auditResourceGuardrailBinding        = "guardrail_binding"
 	auditResourceGuardrailTemplate       = "guardrail_template"

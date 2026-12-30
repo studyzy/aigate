@@ -47,7 +47,8 @@ import (
 // agentCtx 是 Agent 上下文引擎；为 nil 时写操作照常落库、只是跳过 Reload。
 // agentUA 是 User-Agent 规则引擎；为 nil 时设置写操作照常落库、只是跳过 Reload。
 // opts 是可选装配项：WithAssistant 注入管理助手服务（nil 时不注册 11 条助手路由，访问 404），
-// WithMemoryBindingChanged 注入 Memory 身份绑定写操作后的刷新回调。
+// WithMemoryBindingChanged 注入 Memory 身份绑定写操作后的刷新回调，
+// WithAgentProxyEnabled 注入代理监听是否启用（影响管理面 proxy_enabled 与 CA 下载）。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -155,6 +156,12 @@ func Register(
 	m.HandleFunc("POST /admin/settings/agent-identify-test", withoutAudit(handleTestAgentIdentify(agentUA)))
 	m.HandleFunc("POST /admin/settings/test-email", withoutAudit(handleTestEmail(store)))
 	m.HandleFunc("GET /admin/settings/agent-ua-samples", handleListAgentUASamples(store, agentUA))
+
+	// Agent HTTPS 透明代理管理面：读写代理主机规则与下载 CA 证书；
+	// proxy_enabled 仅反映进程是否配置了代理监听地址，未启用时也允许预配置主机规则。
+	m.HandleFunc("GET /admin/proxy/config", handleGetAgentProxyConfig(store, cfg.agentProxyEnabled))
+	m.HandleFunc("PUT /admin/proxy/config", handleUpdateAgentProxyConfig(store, cfg.agentProxyEnabled))
+	m.HandleFunc("GET /admin/proxy/ca", handleGetAgentProxyCA(store, cfg.agentProxyEnabled))
 
 	m.HandleFunc("POST /admin/webhooks", handleCreateWebhook(store))
 	m.HandleFunc("GET /admin/webhooks", handleListWebhooks(store))
@@ -265,8 +272,9 @@ type RegisterOption func(*registerOptions)
 
 // registerOptions 收集 Register 的可选装配配置。
 type registerOptions struct {
-	onBindingChanged func()
-	assistant        *assistant.Service
+	onBindingChanged  func()
+	assistant         *assistant.Service
+	agentProxyEnabled bool
 }
 
 // WithAssistant 注入管理助手服务；nil 时不注册任何助手路由（访问 404）。
@@ -281,6 +289,14 @@ func WithAssistant(service *assistant.Service) RegisterOption {
 func WithMemoryBindingChanged(fn func()) RegisterOption {
 	return func(o *registerOptions) {
 		o.onBindingChanged = fn
+	}
+}
+
+// WithAgentProxyEnabled 注入 Agent HTTPS 透明代理监听是否已启用：
+// 仅影响 GET /admin/proxy/config 的 proxy_enabled 与 GET /admin/proxy/ca 的启用判定（默认 false）。
+func WithAgentProxyEnabled(enabled bool) RegisterOption {
+	return func(o *registerOptions) {
+		o.agentProxyEnabled = enabled
 	}
 }
 
