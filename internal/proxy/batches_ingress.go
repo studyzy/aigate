@@ -13,7 +13,7 @@
 
 package proxy
 
-// 本文件实现批处理 API 的创建与列表入口，以及各端点共用的上游选择、协议守卫和出站骨架。
+// 本文件实现批处理 API 的创建、列表、查询与取消入口，以及各端点共用的上游选择、协议守卫和出站骨架。
 // 只做鉴权 → 选路 → 受限转发 → 原样回写：不落批次状态、不做配额/限流/记账/护栏。
 
 import (
@@ -350,4 +350,46 @@ func (h *Handler) handleListBatches(w http.ResponseWriter, r *http.Request) {
 		upstreamURL += "?" + encoded
 	}
 	h.callBatchUpstream(w, r, resolved, http.MethodGet, upstreamURL, nil)
+}
+
+// handleRetrieveBatch 处理 GET /v1/batches/{batch_id} 及两套别名：批次 ID 转义后作为
+// 单段路径转发；model 只取 ?model= 选路，不读取客户端请求体、不透传查询参数。
+func (h *Handler) handleRetrieveBatch(w http.ResponseWriter, r *http.Request) {
+	key := h.authKey(w, r)
+	if key == nil {
+		return
+	}
+	modelName, providerName := batchRouteInfo(r, nil)
+	resolved, ok := h.resolveBatchTarget(w, r, key, modelName, providerName)
+	if !ok {
+		return
+	}
+	batchID := r.PathValue("batch_id")
+	if batchID == "" {
+		httpx.WriteError(w, http.StatusBadRequest, msgBatchRouteRequired)
+		return
+	}
+	h.callBatchUpstream(w, r, resolved, http.MethodGet,
+		provider.BatchEndpoint(resolved.URL)+"/"+url.PathEscape(batchID), nil)
+}
+
+// handleCancelBatch 处理 POST /v1/batches/{batch_id}/cancel 及两套别名：批次 ID 转义后
+// 追加 /cancel 转发；客户端请求体既不读取也不转发，出站 body 恒为 nil。
+func (h *Handler) handleCancelBatch(w http.ResponseWriter, r *http.Request) {
+	key := h.authKey(w, r)
+	if key == nil {
+		return
+	}
+	modelName, providerName := batchRouteInfo(r, nil)
+	resolved, ok := h.resolveBatchTarget(w, r, key, modelName, providerName)
+	if !ok {
+		return
+	}
+	batchID := r.PathValue("batch_id")
+	if batchID == "" {
+		httpx.WriteError(w, http.StatusBadRequest, msgBatchRouteRequired)
+		return
+	}
+	h.callBatchUpstream(w, r, resolved, http.MethodPost,
+		provider.BatchEndpoint(resolved.URL)+"/"+url.PathEscape(batchID)+"/cancel", nil)
 }

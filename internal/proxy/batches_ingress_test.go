@@ -13,12 +13,13 @@
 
 package proxy_test
 
-// 本文件钉住批处理创建入口 POST /v1/batches 及其两套别名：鉴权、上游选择、协议守卫、
-// 请求体删键、出站头与响应逐字透传。后续三个端点复用这里的夹具与辅助函数。
+// 本文件钉住批处理创建、列表、查询与取消入口及其三套前缀别名：鉴权、上游选择、
+// 协议守卫、请求体删键/忽略、批次 ID 转义、出站头与响应逐字透传。
 
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -518,5 +519,189 @@ func TestBatchListIgnoresClientBody(t *testing.T) {
 	_ = readBody(t, resp)
 	if got := e.rec.RawBody(); len(got) != 0 {
 		t.Fatalf("upstream body = %q, want empty", got)
+	}
+}
+
+const batchRetrieveReply = `{"id":"batch_1","status":"in_progress"}`
+
+const batchCancelReply = `{"id":"batch_1","status":"cancelling"}`
+
+// batchPathCapture 记录上游实收的请求目标与解码路径：RequestURI 保留出站时的转义
+// 路径与 query，能证明 batch_id 在线路上仍是单段且没有透传 ?model=；
+// r.URL.Path 会把 %2F 还原成斜杠，只用于排除注入出的 /v1/admin 一类路径。
+type batchPathCapture struct {
+	mu         sync.Mutex
+	requestURI string
+	path       string
+}
+
+func (c *batchPathCapture) respond(body string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		c.requestURI = r.RequestURI
+		c.path = r.URL.Path
+		c.mu.Unlock()
+		respondConstantJSON(http.StatusOK, body)(w, r)
+	}
+}
+
+func (c *batchPathCapture) uri() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.requestURI
+}
+
+func (c *batchPathCapture) decodedPath() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.path
+}
+
+// newBatchPathEnv 复用创建入口夹具，并额外记录上游实收的请求目标。
+func newBatchPathEnv(t *testing.T, body string) (*env, string, *batchPathCapture) {
+	t.Helper()
+	capture := &batchPathCapture{}
+	e, token := newBatchIngressEnv(t, capture.respond(body))
+	return e, token, capture
+}
+
+// batchRequest 向被测网关发出任意方法的批处理请求；body 为空时不携带请求体。
+func batchRequest(t *testing.T, e *env, token, method, path, body string) *http.Response {
+	t.Helper()
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, e.server.URL+path, rd)
+	if err != nil {
+		t.Fatalf("build batch request: %v", err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatalf("do batch request: %v", err)
+	}
+	return resp
+}
+
+func TestBatchRetrieveRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		path   string
+		want   string
+		reply  string
+	}{
+		{http.MethodGet, "/v1/batches/batch_1?model=down-batch", "/v1/batches/batch_1", batchRetrieveReply},
+		{http.MethodGet, "/batches/batch_1?model=down-batch", "/v1/batches/batch_1", batchRetrieveReply},
+		{http.MethodGet, "/mock-provider/v1/batches/batch_1?model=down-batch", "/v1/batches/batch_1", batchRetrieveReply},
+		{http.MethodPost, "/v1/batches/batch_1/cancel?model=down-batch", "/v1/batches/batch_1/cancel", batchCancelReply},
+		{http.MethodPost, "/batches/batch_1/cancel?model=down-batch", "/v1/batches/batch_1/cancel", batchCancelReply},
+		{http.MethodPost, "/mock-provider/v1/batches/batch_1/cancel?model=down-batch", "/v1/batches/batch_1/cancel", batchCancelReply},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			e, token, capture := newBatchPathEnv(t, tc.reply)
+			resp := batchRequest(t, e, token, tc.method, tc.path, "")
+			assertStatus(t, resp, http.StatusOK)
+			if out := readBody(t, resp); out != tc.reply {
+				t.Fatalf("response must be byte-exact: got %s, want %s", out, tc.reply)
+			}
+			if got := batchRecMethod(e); got != tc.method {
+				t.Fatalf("upstream method = %q, want %s", got, tc.method)
+			}
+			if got := e.rec.Path(); got != tc.want {
+				t.Fatalf("upstream path = %q, want %q", got, tc.want)
+			}
+			if got := capture.uri(); got != tc.want {
+				t.Fatalf("upstream request uri = %q, want %q", got, tc.want)
+			}
+			if got := e.rec.RawBody(); len(got) != 0 {
+				t.Fatalf("upstream body = %q, want empty", got)
+			}
+		})
+	}
+}
+
+func TestBatchCancelIgnoresBody(t *testing.T) {
+	// 取消端点恒以 nil body 出站，客户端请求体既不读取也不用于选路。
+	e, token, _ := newBatchPathEnv(t, batchCancelReply)
+	resp := batchRequest(t, e, token, http.MethodPost,
+		"/v1/batches/batch_1/cancel?model=down-batch", batchCreateBody)
+	assertStatus(t, resp, http.StatusOK)
+	if out := readBody(t, resp); out != batchCancelReply {
+		t.Fatalf("response must be byte-exact: got %s, want %s", out, batchCancelReply)
+	}
+	if got := e.rec.RawBody(); len(got) != 0 {
+		t.Fatalf("upstream body = %q, want empty", got)
+	}
+	if got := e.rec.Header("Content-Type"); got != "" {
+		t.Fatalf("upstream Content-Type = %q, want empty", got)
+	}
+	if got := e.rec.Path(); got != "/v1/batches/batch_1/cancel" {
+		t.Fatalf("upstream path = %q, want /v1/batches/batch_1/cancel", got)
+	}
+}
+
+func TestBatchRetrieveEscapesBatchID(t *testing.T) {
+	// 路径段经 ServeMux 解码成 batch_id，出站前必须重新转义为单段；
+	// 否则 %2F 与 .. 会让上游收到 /v1/admin 一类的多段路径。
+	for _, tc := range []struct {
+		name    string
+		segment string
+		id      string
+	}{
+		{"encoded slash and dot segments", "batch_1%2F..%2Fadmin", "batch_1/../admin"},
+		{"dotdot", "%2e%2e", ".."},
+		{"lowercase encoded slash", "batch_1%2fadmin", "batch_1/admin"},
+	} {
+		for _, cancel := range []bool{false, true} {
+			name := tc.name
+			method, suffix, reply := http.MethodGet, "", batchRetrieveReply
+			if cancel {
+				name += "/cancel"
+				method, suffix, reply = http.MethodPost, "/cancel", batchCancelReply
+			}
+			t.Run(name, func(t *testing.T) {
+				e, token, capture := newBatchPathEnv(t, reply)
+				path := "/v1/batches/" + tc.segment + suffix + "?model=down-batch"
+				resp := batchRequest(t, e, token, method, path, "")
+				assertStatus(t, resp, http.StatusOK)
+				if out := readBody(t, resp); out != reply {
+					t.Fatalf("response must be byte-exact: got %s, want %s", out, reply)
+				}
+				want := "/v1/batches/" + url.PathEscape(tc.id) + suffix
+				if got := capture.uri(); got != want {
+					t.Fatalf("upstream request uri = %q, want %q", got, want)
+				}
+				if got := capture.decodedPath(); strings.Contains(got, "/v1/admin") {
+					t.Fatalf("upstream path = %q, must not contain /v1/admin", got)
+				}
+				if got := batchRecMethod(e); got != method {
+					t.Fatalf("upstream method = %q, want %s", got, method)
+				}
+			})
+		}
+	}
+}
+
+func TestBatchRetrieveRequiresRouteInfo(t *testing.T) {
+	// 无本地批次状态，查询与取消都必须重带 ?model= 或 provider 路径段。
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/v1/batches/batch_1"},
+		{http.MethodPost, "/v1/batches/batch_1/cancel"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			e, token, _ := newBatchPathEnv(t, batchRetrieveReply)
+			resp := batchRequest(t, e, token, tc.method, tc.path, "")
+			assertStatus(t, resp, http.StatusBadRequest)
+			assertBatchErrorMessage(t, readBody(t, resp), "model or provider is required")
+			if got := e.rec.Calls(); got != 0 {
+				t.Fatalf("upstream calls = %d, want 0", got)
+			}
+		})
 	}
 }

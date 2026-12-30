@@ -523,6 +523,16 @@ func newEnvWithBuilder(
 	}
 	handler.SetAutoPriceSource(billing.NewStoreSource(store))
 	handler.Register(mux)
+	// 与生产装配一致：供应商前缀别名走独立 mux，由根兜底 handler 按 pattern 分发。
+	batchAliases := http.NewServeMux()
+	handler.RegisterBatchProviderAliases(batchAliases)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := batchAliases.Handler(r); pattern != "" {
+			batchAliases.ServeHTTP(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	})
 	var gateway http.Handler = mux
 	for i := len(middleware) - 1; i >= 0; i-- {
 		gateway = middleware[i](gateway)

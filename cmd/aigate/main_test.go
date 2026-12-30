@@ -76,6 +76,8 @@ func newDeploymentMux(t *testing.T) *http.ServeMux {
 	proxyHandler.SetQuotaCostEstimator(biller)
 	proxyHandler.SetQuotaFailOpen(false)
 	proxyHandler.Register(mux)
+	batchAliases := http.NewServeMux()
+	proxyHandler.RegisterBatchProviderAliases(batchAliases)
 	mux.Handle("GET /metrics", metricsHandler(store, true, metrics.NewCollector()))
 
 	agw := agentgw.NewGateway(store)
@@ -101,8 +103,14 @@ func newDeploymentMux(t *testing.T) *http.ServeMux {
 		}
 	})
 
-	// 与 run() 一致：未匹配路径保持 404。
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+	// 与 run() 一致：供应商前缀别名经根兜底按 pattern 分发，未匹配路径保持 404。
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := batchAliases.Handler(r); pattern != "" {
+			batchAliases.ServeHTTP(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	})
 	return mux
 }
 
@@ -334,6 +342,32 @@ func TestDeploymentRegistersMetricsRoute(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "# HELP aigate_requests_total ") {
 		t.Errorf("GET /metrics body 缺少 aigate_requests_total 帮助行")
+	}
+}
+
+// TestDeploymentBatchProviderAliases 核对供应商前缀的批处理别名经独立 mux 分发后仍可达，
+// 且 /admin/ 等更具体的根 mux pattern 不会被首段通配别名抢走。
+func TestDeploymentBatchProviderAliases(t *testing.T) {
+	mux := newDeploymentMux(t)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/mock-provider/v1/batches"},
+		{http.MethodGet, "/mock-provider/v1/batches"},
+		{http.MethodGet, "/mock-provider/v1/batches/batch_1"},
+		{http.MethodPost, "/mock-provider/v1/batches/batch_1/cancel"},
+	} {
+		rec := deploymentRequest(t, mux, tc.method, tc.path)
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "missing API key") {
+			t.Errorf("%s %s = %d body=%s, want 数据面鉴权 401", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	// /admin/v1/batches 也形如首段通配别名，但根 mux 的 /admin/ 更具体，必须归管理面。
+	rec := deploymentRequest(t, mux, http.MethodPost, "/admin/v1/batches")
+	if rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), "missing API key") {
+		t.Errorf("POST /admin/v1/batches = %d body=%s, want 管理面鉴权", rec.Code, rec.Body.String())
 	}
 }
 

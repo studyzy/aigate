@@ -372,14 +372,28 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtime))))
 	mux.HandleFunc("GET "+realtimeGeminiRoutePath, h.withGroupTreeCache(h.withRequestAgent(
 		withRealtimeEndpoint(realtimeGeminiEndpoint, h.handleGeminiLive))))
-	// 批处理创建入口：规范路径 + 无版本别名 + 供应商前缀别名，三者共用同一 handler。
+	// 批处理创建入口：规范路径 + 无版本别名共用同一 handler；供应商前缀别名见 RegisterBatchProviderAliases。
 	mux.HandleFunc("POST /v1/batches", h.handleCreateBatch)
 	mux.HandleFunc("POST /batches", h.handleCreateBatch)
-	mux.HandleFunc("POST /{provider}/v1/batches", h.handleCreateBatch)
-	// 批处理列表入口：同样三条路径，只透传 after 与校验过的 limit。
+	// 批处理列表入口：只透传 after 与校验过的 limit。
 	mux.HandleFunc("GET /v1/batches", h.handleListBatches)
 	mux.HandleFunc("GET /batches", h.handleListBatches)
+	// 批处理查询入口：规范路径 + 无版本别名，批次 ID 出站前转义。
+	mux.HandleFunc("GET /v1/batches/{batch_id}", h.handleRetrieveBatch)
+	mux.HandleFunc("GET /batches/{batch_id}", h.handleRetrieveBatch)
+	// 批处理取消入口：忽略客户端请求体。
+	mux.HandleFunc("POST /v1/batches/{batch_id}/cancel", h.handleCancelBatch)
+	mux.HandleFunc("POST /batches/{batch_id}/cancel", h.handleCancelBatch)
+}
+
+// RegisterBatchProviderAliases 把供应商前缀的批处理别名注册到独立 mux：首段通配的
+// /{provider}/... 会与根 mux 的 /admin/ 等子树 pattern 冲突，故由调用方在根兜底 handler
+// 里按匹配到的 pattern 分发，具体 pattern 仍由根 mux 优先接管。
+func (h *Handler) RegisterBatchProviderAliases(mux *http.ServeMux) {
+	mux.HandleFunc("POST /{provider}/v1/batches", h.handleCreateBatch)
 	mux.HandleFunc("GET /{provider}/v1/batches", h.handleListBatches)
+	mux.HandleFunc("GET /{provider}/v1/batches/{batch_id}", h.handleRetrieveBatch)
+	mux.HandleFunc("POST /{provider}/v1/batches/{batch_id}/cancel", h.handleCancelBatch)
 }
 
 // withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；
