@@ -93,6 +93,17 @@ func handleModelConnectivity(store *model.Store) http.HandlerFunc {
 			})
 			return
 		}
+		// custom-passthrough 没有可探测的推理协议路径：与实时协议一样在密钥解析之前早退，
+		// 无凭据的自定义模型也得到「不支持探测」而非 500。
+		if provider.ProtocolFamily(probeProtocol) == provider.FamilyPassthrough {
+			httpx.WriteJSON(w, http.StatusOK, connectivityFailure{
+				OK:        false,
+				ErrorKind: connectivityNetworkUnreachable,
+				Message: fmt.Sprintf("connectivity probe is not supported for custom-passthrough protocol %q; "+
+					"no request was sent, verify the model through the custom API route", probeProtocol),
+			})
+			return
+		}
 		apiKey, err := model.ResolveAPIKeyForModel(r.Context(), store, m)
 		if err != nil {
 			writeInternalError(w, err)

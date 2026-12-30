@@ -25,8 +25,10 @@ import (
 	"time"
 
 	"aigate/internal/billing"
+	"aigate/internal/customusage"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
+	"aigate/internal/protocol"
 )
 
 // 管理面的计费数据：模型价目快照、计费日历、汇率与平台结算币种。
@@ -113,20 +115,29 @@ type priceResponse struct {
 	Currency        string `json:"currency"`
 	EffectiveAt     string `json:"effective_at"`
 	// PeakHours 原样回显存储的 JSON 文本（便于直接核对厂商价目页），无时段时为 "{}"。
-	PeakHours  string              `json:"peak_hours"`
-	Base       priceBase           `json:"base"`
-	Rates      []priceRateResponse `json:"rates"`
-	UsageCount int64               `json:"usage_count"`
-	CreatedAt  string              `json:"created_at"`
+	PeakHours string              `json:"peak_hours"`
+	Base      priceBase           `json:"base"`
+	Rates     []priceRateResponse `json:"rates"`
+	// 以下为自定义计价只读字段：token 计价的价目行给空/0。
+	PricingMode    string `json:"pricing_mode"`
+	UnitPriceNanos int64  `json:"unit_price_nanos,string"`
+	UsageField     string `json:"usage_field"`
+	UsageAggregate string `json:"usage_aggregate"`
+	UsageCount     int64  `json:"usage_count"`
+	CreatedAt      string `json:"created_at"`
 }
 
 // priceCreateRequest 是追加价目快照的请求体；currency 缺省取模型当前币种，base 必填。
 type priceCreateRequest struct {
-	Currency    string             `json:"currency"`
-	EffectiveAt string             `json:"effective_at"`
-	PeakHours   string             `json:"peak_hours"`
-	Base        *priceBaseRequest  `json:"base"`
-	Rates       []priceRateRequest `json:"rates"`
+	Currency       string             `json:"currency"`
+	EffectiveAt    string             `json:"effective_at"`
+	PeakHours      string             `json:"peak_hours"`
+	Base           *priceBaseRequest  `json:"base"`
+	Rates          []priceRateRequest `json:"rates"`
+	PricingMode    string             `json:"pricing_mode"`
+	UnitPriceNanos *int64             `json:"unit_price_nanos,string"`
+	UsageField     string             `json:"usage_field"`
+	UsageAggregate string             `json:"usage_aggregate"`
 }
 
 // priceCorrectionRequest 是价目纠错请求体：仅 peak_hours、base 与 rates 可变。
@@ -257,7 +268,7 @@ func handleCreateModelPrice(store *model.Store, src *billing.StoreSource) http.H
 			writeLookupError(w, err, "model")
 			return
 		}
-		p, rates, msg := parsePriceCreateRequest(req, m.Currency)
+		p, rates, msg := parsePriceCreateRequest(req, m)
 		if msg != "" {
 			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return
@@ -289,7 +300,12 @@ func handleCreateModelPrice(store *model.Store, src *billing.StoreSource) http.H
 }
 
 // parsePriceCreateRequest 校验价目创建请求并构造规则头与费率行（ProviderModelID 由调用方填）。
-func parsePriceCreateRequest(req priceCreateRequest, modelCurrency string) (*model.AIModelPrice, []model.AIModelPriceRate, string) {
+// 模型协议决定计价口径：custom-passthrough 只接受自定义计价字段，token 模型拒绝任何自定义字段。
+func parsePriceCreateRequest(req priceCreateRequest, m *model.AIModel) (*model.AIModelPrice, []model.AIModelPriceRate, string) {
+	modelCurrency := ""
+	if m != nil {
+		modelCurrency = m.Currency
+	}
 	currency, ok := resolvePriceCurrency(req.Currency, modelCurrency)
 	if !ok {
 		return nil, nil, "currency must be a 3-letter ISO 4217 code (or set one on the model first)"
@@ -300,6 +316,12 @@ func parsePriceCreateRequest(req priceCreateRequest, modelCurrency string) (*mod
 	}
 	// 统一按 UTC 落库与回显：SQLite 以字符串存时间，带偏移的写法会让同一时刻绕过唯一索引。
 	effectiveAt = effectiveAt.UTC()
+	if m != nil && m.Protocols.Contains(protocol.TypeCustomPassthrough) {
+		return parseCustomPriceCreateRequest(req, currency, effectiveAt)
+	}
+	if req.PricingMode != "" || req.UnitPriceNanos != nil || req.UsageField != "" || req.UsageAggregate != "" {
+		return nil, nil, "pricing_mode, unit_price_nanos, usage_field and usage_aggregate are only supported for custom pricing"
+	}
 	peakHours, msg := normalizePeakHours(req.PeakHours)
 	if msg != "" {
 		return nil, nil, msg
@@ -324,6 +346,53 @@ func parsePriceCreateRequest(req priceCreateRequest, modelCurrency string) (*mod
 		BaseCacheReadNanos:  base.CacheReadNanos,
 		BaseCacheWriteNanos: base.CacheWriteNanos,
 	}, rates, ""
+}
+
+// parseCustomPriceCreateRequest 构造自定义计价价目（per_call / field）：token 基础价、费率行与
+// 非空峰谷时段一律拒绝；最终 PeakHours 固定为 "{}" 并复用 model.ValidatePricePricing 做完整校验。
+func parseCustomPriceCreateRequest(req priceCreateRequest, currency string, effectiveAt time.Time) (*model.AIModelPrice, []model.AIModelPriceRate, string) {
+	if req.Base != nil {
+		return nil, nil, "base is not supported for custom pricing"
+	}
+	if len(req.Rates) > 0 {
+		return nil, nil, "rates are not supported for custom pricing"
+	}
+	if peakHours := strings.TrimSpace(req.PeakHours); peakHours != "" && peakHours != "{}" {
+		return nil, nil, "peak_hours is not supported for custom pricing"
+	}
+	mode := strings.TrimSpace(req.PricingMode)
+	if mode == "" {
+		return nil, nil, "pricing_mode is required for custom pricing"
+	}
+	if req.UnitPriceNanos == nil {
+		return nil, nil, "unit_price_nanos is required for custom pricing"
+	}
+	if mode == model.PricingModeField {
+		if req.UsageField == "" {
+			return nil, nil, "usage_field is required for field pricing"
+		}
+		if err := customusage.ValidatePath(req.UsageField); err != nil {
+			return nil, nil, "usage_field is invalid: " + err.Error()
+		}
+		switch req.UsageAggregate {
+		case "", model.UsageAggregateLast, model.UsageAggregateSum:
+		default:
+			return nil, nil, "usage_aggregate must be last or sum"
+		}
+	}
+	p := &model.AIModelPrice{
+		Currency:       currency,
+		EffectiveAt:    effectiveAt,
+		PeakHours:      "{}",
+		PricingMode:    mode,
+		UnitPriceNanos: *req.UnitPriceNanos,
+		UsageField:     req.UsageField,
+		UsageAggregate: req.UsageAggregate,
+	}
+	if err := model.ValidatePricePricing(p, nil); err != nil {
+		return nil, nil, err.Error()
+	}
+	return p, nil, ""
 }
 
 // handleDeleteModelPrice 实现 `DELETE /admin/model-prices/{id}`。
@@ -524,9 +593,13 @@ func toPriceResponse(snap model.PriceSnapshot, usageCount int64) priceResponse {
 			CacheReadNanos:  p.BaseCacheReadNanos,
 			CacheWriteNanos: p.BaseCacheWriteNanos,
 		},
-		Rates:      rates,
-		UsageCount: usageCount,
-		CreatedAt:  p.CreatedAt.UTC().Format(time.RFC3339),
+		Rates:          rates,
+		PricingMode:    p.PricingMode,
+		UnitPriceNanos: p.UnitPriceNanos,
+		UsageField:     p.UsageField,
+		UsageAggregate: p.UsageAggregate,
+		UsageCount:     usageCount,
+		CreatedAt:      p.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
 
@@ -961,7 +1034,7 @@ func samePriceRates(a, b []model.AIModelPriceRate) bool {
 
 // priceCreateAuditChanges 描述新建价目快照的字段（Before 恒为 nil）。
 func priceCreateAuditChanges(p *model.AIModelPrice, rates []model.AIModelPriceRate) []auditChange {
-	changes := make([]auditChange, 0, 6)
+	changes := make([]auditChange, 0, 10)
 	if p.ProviderModelID != 0 {
 		changes = append(changes, auditChange{Field: "provider_model_id", Before: nil, After: p.ProviderModelID})
 	}
@@ -977,6 +1050,14 @@ func priceCreateAuditChanges(p *model.AIModelPrice, rates []model.AIModelPriceRa
 		})},
 		auditChange{Field: "rates", Before: nil, After: priceRatesAuditValue(rates)},
 	)
+	if p.PricingMode != "" {
+		changes = append(changes,
+			auditChange{Field: "pricing_mode", Before: nil, After: p.PricingMode},
+			auditChange{Field: "unit_price_nanos", Before: nil, After: p.UnitPriceNanos},
+			auditChange{Field: "usage_field", Before: nil, After: p.UsageField},
+			auditChange{Field: "usage_aggregate", Before: nil, After: p.UsageAggregate},
+		)
+	}
 	return changes
 }
 

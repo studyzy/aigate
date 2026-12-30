@@ -22,6 +22,7 @@ import (
 
 	"aigate/internal/httpx"
 	"aigate/internal/model"
+	"aigate/internal/protocol"
 	"aigate/internal/provider"
 )
 
@@ -52,6 +53,10 @@ func handleDiscoverModels(store *model.Store) http.HandlerFunc {
 		var req discoverRequest
 		if err := httpx.DecodeJSON(r, &req); err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if req.ModelType == protocol.TypeCustomPassthrough {
+			httpx.WriteError(w, http.StatusBadRequest, "model_type custom-passthrough is not supported for model discovery")
 			return
 		}
 		if !validModelType(req.ModelType) {

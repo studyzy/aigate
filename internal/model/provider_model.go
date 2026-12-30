@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -53,6 +54,23 @@ func ValidBillingMode(m string) bool {
 	return m == BillingModePerToken || m == BillingModeInputOnly
 }
 
+// ValidateProviderModelURL 校验上游模型协议集合与 URL 的搭配约束：
+// 仅当最终协议包含 custom-passthrough 时校验 url —— 必须是绝对 http(s) URL、host 非空，
+// 且不带 userinfo、query 或 fragment；否则返回参数校验错误（管理面映射 400）。
+func ValidateProviderModelURL(protocols []string, rawURL string) error {
+	if !ProtocolList(protocols).Contains(protocol.TypeCustomPassthrough) {
+		return nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" {
+		return invalidInput("url must be an absolute http(s) URL with a host for custom-passthrough protocol")
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(rawURL, "#") {
+		return invalidInput("url must not contain userinfo, query or fragment for custom-passthrough protocol")
+	}
+	return nil
+}
+
 // CreateProviderModel 创建上游模型。
 //
 // 模型行不含任何密钥列（凭据经 CredentialID 关联），因此创建路径没有任何加密步骤。
@@ -65,6 +83,9 @@ func (s *Store) CreateProviderModel(ctx context.Context, m *AIModel) error {
 		return fmt.Errorf("create provider model: %w", err)
 	}
 	m.Protocols = normalized
+	if err := ValidateProviderModelURL(m.Protocols, m.URL); err != nil {
+		return fmt.Errorf("create provider model: %w", err)
+	}
 	if err := s.db.WithContext(ctx).Create(m).Error; err != nil {
 		return fmt.Errorf("create provider model: %w", err)
 	}
@@ -217,6 +238,9 @@ func (s *Store) UpdateProviderModel(ctx context.Context, id uint, fields map[str
 			}
 			if !out.IsUp() {
 				return ErrNotUpstreamModel
+			}
+			if err := ValidateProviderModelURL(out.Protocols, out.URL); err != nil {
+				return err
 			}
 			if renamesIdentity {
 				if before.Provider != out.Provider || before.ModelID != out.ModelID {

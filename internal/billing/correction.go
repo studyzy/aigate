@@ -219,6 +219,11 @@ func correctPriceInTx(ctx context.Context, tx *model.Store, priceID uint, in Pri
 	if err != nil {
 		return res, err
 	}
+	// 自定义计价的金额不是按 token 价目重算出来的，纠错无法按 token 口径回溯重算；
+	// 调价只能追加新快照。单模型与模型组纠错都经本函数，故在此统一拦截。
+	if oldHeader.PricingMode != "" {
+		return res, model.NewValidationError("custom pricing does not support correction")
+	}
 	oldRates, err := tx.ListAIModelPriceRates(ctx, priceID)
 	if err != nil {
 		return res, err

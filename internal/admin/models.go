@@ -147,6 +147,9 @@ func buildModelFromCreateRequest(req *modelCreateRequest) (*model.AIModel, map[s
 	if msg != "" {
 		return nil, nil, msg
 	}
+	if err := model.ValidateProviderModelURL(protocols, req.URL); err != nil {
+		return nil, nil, err.Error()
+	}
 	billingMode, msg := resolveBillingMode(protocols[0], req.BillingMode)
 	if msg != "" {
 		return nil, nil, msg
@@ -218,7 +221,7 @@ func handleCreateModel(store *model.Store, src *billing.StoreSource) http.Handle
 		// 单事务内创建上游行、补写零值并 ensure 自动路由实例（带 default 标签的零值字段在
 		// INSERT 时会被 GORM 跳过，enabled=false / quota_day=0 / use_upstream_cost=false 需定向更新）。
 		if err := store.CreateProviderModelWithAutoServiceModel(r.Context(), m, patch); err != nil {
-			writeInternalError(w, err)
+			writeMutationError(w, err)
 			return
 		}
 		// 新模型的计价配置即刻对数据面生效（没有自动失效钩子）。
@@ -741,6 +744,10 @@ func resolveCompatOptions(raw *json.RawMessage) (string, bool, error) {
 // writeLookupError 统一处理「查找/更新目标」错误：不存在或种类不符 → 404，其余 → 500。
 // 种类不符按 404 处理：down 行不在 /admin/provider-models 视图里，与不存在等价。
 func writeLookupError(w http.ResponseWriter, err error, name string) {
+	if model.IsValidationError(err) {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if model.IsNotFound(err) || errors.Is(err, model.ErrNotUpstreamModel) {
 		httpx.WriteError(w, http.StatusNotFound, name+" not found")
 		return

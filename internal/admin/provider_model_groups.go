@@ -341,7 +341,7 @@ func handleCreateModelGroupPrice(store *model.Store, src *billing.StoreSource) h
 			writeLookupError(w, err, "model")
 			return
 		}
-		price, rates, msg := parsePriceCreateRequest(req, rep.Currency)
+		price, rates, msg := parsePriceCreateRequest(req, rep)
 		if msg != "" {
 			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return

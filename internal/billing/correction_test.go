@@ -27,6 +27,7 @@ import (
 
 	"aigate/internal/billing"
 	"aigate/internal/model"
+	"aigate/internal/protocol"
 	"aigate/internal/testdb"
 )
 
@@ -1752,5 +1753,58 @@ func TestResyncPriceUsage_UpdatesDerivedTables(t *testing.T) {
 		if got := derivedUsageCost(t, raw, tc.table, tc.where, tc.args...); got != 200 {
 			t.Fatalf("%s cost (%s %v) = %d, want 200", tc.table, tc.where, tc.args, got)
 		}
+	}
+}
+
+// TestCorrectPrice_CustomPricingRejected 覆盖自定义计价（pricing_mode 非空）的价目纠错被拒：
+// 返回参数校验错误（400 语义），不改写快照、不写纠错审计行。
+func TestCorrectPrice_CustomPricingRejected(t *testing.T) {
+	store, raw := newCorrectionTestStore(t)
+	ctx := context.Background()
+	m := &model.AIModel{
+		Provider:  "custom",
+		ModelID:   "m-custom",
+		ModelName: "custom",
+		URL:       "https://custom.example/api",
+		Protocols: []string{protocol.TypeCustomPassthrough},
+		ModelType: model.AIModelKindUp,
+		QuotaDay:  -1,
+		Enabled:   true,
+	}
+	if err := store.CreateProviderModel(ctx, m); err != nil {
+		t.Fatalf("CreateProviderModel: %v", err)
+	}
+	p := &model.AIModelPrice{
+		Currency:       "CNY",
+		EffectiveAt:    time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+		PeakHours:      "{}",
+		PricingMode:    model.PricingModePerCall,
+		UnitPriceNanos: 5_000_000,
+	}
+	if err := store.CreateProviderModelPrice(ctx, p, nil); err != nil {
+		t.Fatalf("CreateProviderModelPrice: %v", err)
+	}
+	_, err := billing.CorrectPrice(ctx, store, p.ID, billing.PriceCorrection{
+		PeakHours: "{}",
+		Base:      billing.BasePrice{Output: 1_000_000},
+	})
+	if err == nil {
+		t.Fatal("CorrectPrice on custom pricing = nil, want validation error")
+	}
+	if !model.IsValidationError(err) {
+		t.Fatalf("CorrectPrice error = %v, want ValidationError", err)
+	}
+	if err.Error() != "custom pricing does not support correction" {
+		t.Fatalf("CorrectPrice error = %q, want custom pricing does not support correction", err.Error())
+	}
+	got, err := store.GetProviderModelPrice(ctx, p.ID)
+	if err != nil {
+		t.Fatalf("GetProviderModelPrice: %v", err)
+	}
+	if got.BaseOutputNanos != 0 || got.PricingMode != model.PricingModePerCall || got.UnitPriceNanos != 5_000_000 {
+		t.Fatalf("price after rejected correction = %+v", got)
+	}
+	if n := countRawRows(t, raw, "ai_model_price_corrections"); n != 0 {
+		t.Fatalf("ai_model_price_corrections = %d, want 0", n)
 	}
 }
