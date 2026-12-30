@@ -72,3 +72,31 @@ func TestGetProviderCatalogRequiresAdmin(t *testing.T) {
 		t.Fatalf("status = %d, want 401", status)
 	}
 }
+
+func TestGetProviderCatalogChineseName(t *testing.T) {
+	srv, _, token := newAdminServer(t)
+	status, raw := doRequest(t, srv, http.MethodGet, "/admin/provider-catalog", token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", status, raw)
+	}
+	var body struct {
+		Providers []map[string]any `json:"providers"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decode catalog: %v", err)
+	}
+	zh := map[string]string{}
+	for _, p := range body.Providers {
+		key, _ := p["key"].(string)
+		if v, ok := p["name_zh"]; ok {
+			s, _ := v.(string)
+			if s == "" {
+				t.Errorf("provider %q has empty name_zh key", key)
+			}
+			zh[key] = s
+		}
+	}
+	if zh["deepseek"] != "深度求索" || len(zh) != 14 {
+		t.Fatalf("name_zh over HTTP = %v, want 14 entries including deepseek=深度求索", zh)
+	}
+}

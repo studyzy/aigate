@@ -349,6 +349,18 @@ class TestBuildCatalog(unittest.TestCase):
                         {}, "2026-12-25", "litellm_provider", extra_models=extra
                     )
 
+    def test_provider_chinese_name_is_optional_and_follows_name(self):
+        source = {
+            "deepseek/deepseek-zh-test": _entry("deepseek"),
+            "openai/gpt-zh-test": _entry("openai"),
+        }
+        catalog = mod.build_catalog(source, "2026-12-25", "litellm_provider")
+        deepseek = next(p for p in catalog["providers"] if p["key"] == "deepseek")
+        openai = next(p for p in catalog["providers"] if p["key"] == "openai")
+        self.assertEqual(deepseek["name_zh"], "深度求索")
+        self.assertEqual(list(deepseek.keys())[:3], ["key", "name", "name_zh"])
+        self.assertNotIn("name_zh", openai)
+
 
 class TestEmbeddedSnapshot(unittest.TestCase):
     def test_pricing_fields_are_well_formed(self):
