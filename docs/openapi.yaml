@@ -713,8 +713,8 @@ paths:
         - **不承诺上游形态**：`url` 与 `b64_json` 由上游决定，网关不做形态归一
           （不校验 `size` / `quality` / `output_format` / `response_format`，不做
           url ↔ b64_json 转换）、不做 URL 代理或落盘（上游返回签名 URL 时，有效期与
-          「URL 当作秘密」由调用方负责）。不做 `/v1/images/edits`、`/v1/images/variations`
-          与流式生图；不接护栏；不加无版本别名。
+          「URL 当作秘密」由调用方负责）。不做 `/v1/images/variations` 与流式生图；
+          图片编辑由独立的 `/v1/images/edits` 入口承接；不接护栏；不加无版本别名。
         - **响应体上限**：上游响应经 `ReadUpstreamBody`，上限 64 MiB；超限返回明确错误，
           不静默截断（多图 base64 可能触达该上限）。
         - 不采集请求日志与 callback（与 `/v1/embeddings` 同口径）。
@@ -739,6 +739,99 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '413':
           $ref: '#/components/responses/BodyTooLarge'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /v1/images/edits:
+    post:
+      tags: [data-plane]
+      summary: OpenAI 兼容的图片编辑请求（multipart）
+      description: |
+        把 `multipart/form-data` 图片编辑请求转发到 `protocol_types` 包含 `openai-images` 的上游模型，
+        出站路径为 `<url>/images/edits`。入口与 `/v1/images/generations` 共用同一条模型解析链
+        （密钥绑定、配额、路由策略、候选集、`KindImage` 限流/熔断/fallback 与 `input_only` 记账）。
+
+        - **入站**：只接受 `multipart/form-data`；非 multipart → `415`，缺 boundary 或解析失败 → `400`，
+          `model` 必须为恰好一个、无 filename 的非空表单字段 → 否则 `400`；
+          `stream` 为 `true` / `1` / `t`（大小写不敏感）→ `400 不支持流式`；
+          `prompt` 缺失不报错，`n` 能解析为数值时按数值进入配额/限流估算，解析失败原样透传由上游校验。
+          `image` / `image[]` / `mask` / `markup` 等文件字段的必填、互斥与内容校验完全交给上游。
+        - **转发**：按 part 顺序重组 multipart，仅把 `model` 表单字段替换为解析出的上游 `model_id`；
+          其余 part 的字段名、顺序、filename、part `Content-Type`、重复字段与文件字节原样保留，
+          不强制把 `image` 改成 `image[]`。出站 `Content-Type` 由网关重新生成 boundary，
+          自定义头不能覆盖它。fallback 换目标时用入站原始 body 与 boundary 重新重组。
+        - **响应**：`Content-Type: application/json`，状态码透传，**响应体原样逐字节写回**；
+          非 2xx 的上游错误体原样透传。不支持 `stream=true`，不做 `url` ↔ `b64_json` 转换，
+          不做上游形态归一，不预检上游是否支持编辑。
+        - **计费**：生图模型默认 `billing_mode: input_only`；仅 2xx 时用量记
+          `completion_tokens=0`、`total_tokens=prompt_tokens`。上游 `usage` 的
+          `input_tokens` 映射 `prompt_tokens`，`output_tokens` / `total_tokens` 丢弃；
+          `usage.cost` 仍优先（上游自报成本）。上游未回 `usage`（含只回非 token 字段）时按
+          表单 `prompt` 文本估算兜底（UTF-8 字符数 / 4，向上取整，至少 1），与准入预占同口径。
+        - **请求体与响应体上限**：沿用 `-max-request-body-mb`（默认 200 MiB），超限 `413`；
+          上游响应经 `ReadUpstreamBody`，上限 64 MiB。
+        - 不采集请求日志与 callback，不接护栏，不封装 `aigatectl` 命令。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model:
+                  type: string
+                  description: 下游服务模型名；转发前替换为解析出的上游 `model_id`。
+                prompt:
+                  type: string
+                  description: 编辑提示词；用于上游未回 `usage` 时的估算兜底。
+                image:
+                  type: string
+                  format: binary
+                  description: 待编辑图片；重复 `image` 或 `image[]` 字段表达多图，原样透传。
+                image[]:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+                  description: 多图时的重复文件字段表达，原样透传。
+                mask:
+                  type: string
+                  format: binary
+                  description: 蒙版图片文件（可选，原样透传）。
+                n:
+                  type: integer
+                  description: 生成张数（原样透传，不做枚举校验）。
+                size:
+                  type: string
+                  description: 输出尺寸（原样透传，不做枚举校验）。
+                response_format:
+                  type: string
+                  description: 响应载体（原样透传，不做转换）。
+              additionalProperties: true
+      responses:
+        '200':
+          description: 图片编辑结果（`data[]` 的 `b64_json` 或 `url` + 可选 `usage`，响应体原样透传）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenAIImagesGenerationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '415':
+          description: Content-Type 不是 `multipart/form-data`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '429':
           $ref: '#/components/responses/QuotaExceeded'
         '502':

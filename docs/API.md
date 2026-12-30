@@ -455,7 +455,7 @@ envelope. The messages include `Org rate limit exceeded (rpm|tpm)`,
 headers, no new webhook events.
 
 An upstream whose bucket is full is skipped for the next candidate; all full with no attempt →
-`429` (breaker-only skips keep `502`). `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same buckets (the Org, effective user/project and key tiers, key ×
+`429` (breaker-only skips keep `502`). `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits` and `/v1/rerank` use the same buckets (the Org, effective user/project and key tiers, key ×
 service model, upstream model, and the concurrency caps). `/v1/decisions`, `/v1/systemone`, internal routing calls made by
 the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not** rate limited.
 
@@ -1330,7 +1330,7 @@ headers, no new webhook events.
 An upstream whose bucket is full is skipped for the next candidate; all full with no attempt →
 `429` (breaker-only skips keep `502`). `background: true` reserves the primary upstream before
 creating the queued row (full → `429`, no row), and its concurrency slot is released when the
-background job settles. `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` use the same
+background job settles. `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits` and `/v1/rerank` use the same
 buckets (the Org, effective user/project and key tiers, key × service model, upstream model,
 and the concurrency caps). `/v1/decisions`, `/v1/systemone`, internal routing
 calls made by the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not**
@@ -1502,18 +1502,55 @@ Forward an OpenAI-compatible images request (`prompt` required; `size`, `quality
 
 - **Acceptance baseline**: this protocol only guarantees the `POST {base}/images/generations` path, the auth/custom headers and byte-for-byte response pass-through — it does not commit to any particular upstream shape (gpt-image family vs dall-e-2/3). There is no shape normalisation: `size` / `quality` / `output_format` / `response_format` are not validated and no `url` ↔ `b64_json` conversion is done; fill parameters according to the upstream's native semantics. The upstream `url` is registered **with `/v1`** (same convention as `openai-embeddings`, see §9 "Upstream URL joining").
 - **Protocol guard**: only `openai-images` models are accepted; a chat, decision or embedding model resolves to `400 no available upstream model for this model` (its protocol family is filtered out of the image ingress's candidates) and never reaches an upstream. The existing non-chat short-circuit in `strategy_decision.go` (a request with no messages) also applies to image requests, so no decision call is made.
-- **Response**: `Content-Type: application/json`, upstream status code relayed, **response body written back byte-for-byte** (no `model` echo, no `data[].b64_json` re-encoding, no `sanitizeUsage`); non-2xx upstream error bodies pass through as-is. Streaming is not supported; `/v1/images/edits` and `/v1/images/variations` are not exposed, and there is no unversioned alias.
+- **Response**: `Content-Type: application/json`, upstream status code relayed, **response body written back byte-for-byte** (no `model` echo, no `data[].b64_json` re-encoding, no `sanitizeUsage`); non-2xx upstream error bodies pass through as-is. Streaming is not supported; `/v1/images/variations` is not exposed (image edits uses the dedicated `/v1/images/edits` ingress), and there is no unversioned alias.
 - **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (the Org, effective user/project and key tiers — group caps inherit along the group tree — key × service model, upstream model, and the concurrency caps) apply; an image request has no output tokens, so the TPM reservation is the estimated input size only (UTF-8 chars of `prompt` / 4, rounded up, at least 1; no default output reserve). Fallback candidates are limited to the `openai-images` protocol family.
 - **Billing**: image models default to `billing_mode: input_only`; for a 200 response usage rows record `completion_tokens = 0` and `total_tokens = prompt_tokens`. Upstream `usage.input_tokens` maps to `prompt_tokens`; `output_tokens` / `total_tokens` are dropped; `usage.cost` keeps priority when present (upstream-reported cost). If the upstream omits `usage` (or returns only non-token fields), the provider estimates it from `prompt`.
 - **Large responses**: the upstream response goes through `ReadUpstreamBody` with a **64 MiB** cap; over the cap returns an explicit error rather than silent truncation (multi-image base64 can reach it). The `url` or `b64_json` carrier is decided by the upstream: the gateway performs no URL proxying, no persistence, no URL renewal and no format conversion. Signed URLs expire on the upstream's schedule, and a returned URL should be treated as a secret.
 - **Request body**: 200 MiB default (`-max-request-body-mb`); a larger body is rejected with `413 request body too large` (never truncated).
-- **Not captured**: request log and callback capture do not include `/v1/images/generations` (same policy as `/v1/embeddings`).
+- **Not captured**: request log and callback capture do not include `/v1/images/generations` or `/v1/images/edits` (same policy as `/v1/embeddings`).
 
 ```bash
 curl http://127.0.0.1:8080/v1/images/generations \
   -H "Authorization: Bearer sk-ag-your-data-plane-key" \
   -H "Content-Type: application/json" \
   -d '{"model":"gpt-image-1","prompt":"a red fox in snow"}'
+```
+
+### POST /v1/images/edits (image edit models)
+
+Forward an OpenAI-compatible `multipart/form-data` image edit request to an upstream whose
+`protocol_types` contains `openai-images`, posting to `<url>/images/edits`. The endpoint uses the
+same admission chain as `/v1/images/generations` (API key auth, service-model resolution, quota,
+rate limits, fallback, `input_only` accounting), and rebuilds the multipart body replacing only
+the `model` form field with the resolved upstream `model_id`.
+
+- **Request validation**: only `multipart/form-data` is accepted (otherwise `415`); a missing
+  boundary or malformed multipart returns `400`; `model` must be exactly one non-empty form field
+  without a filename (otherwise `400`); `stream=true` (also `TRUE` / `1` / `t`) returns `400`.
+  `prompt` is optional, `n` is parsed as a number when possible and otherwise passed through, and
+  `image` / `image[]` / `mask` / `markup` are never validated by the gateway — the upstream
+  decides. Repeated fields, filenames and part `Content-Type` are preserved byte-for-byte;
+  the gateway does not rewrite `image` into `image[]`. Custom headers cannot override the
+  regenerated multipart `Content-Type` boundary.
+- **Response**: `Content-Type: application/json`, upstream status code relayed, **response body
+  written back byte-for-byte**; non-2xx upstream error bodies pass through as-is. Streaming is
+  not supported; no `url` ↔ `b64_json` conversion, no upstream shape normalisation and no
+  pre-check of whether the upstream supports edits.
+- **Billing**: `input_only`; on 2xx `completion_tokens=0`, `total_tokens=prompt_tokens`.
+  Upstream `usage.input_tokens` maps to `prompt_tokens`, `usage.cost` keeps priority; when usage
+  is missing the form `prompt` is used for the estimate (UTF-8 chars / 4, rounded up, at least 1),
+  matching the admission reservation.
+- **Limits**: request body `-max-request-body-mb` (default 200 MiB, `413` when exceeded);
+  upstream response `ReadUpstreamBody` 64 MiB cap.
+- **Not captured**: request log and callback capture do not include `/v1/images/edits` (same
+  policy as `/v1/images/generations`), and no `aigatectl` command is added.
+
+```bash
+curl http://127.0.0.1:8080/v1/images/edits \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
+  -F "model=gpt-image-1" \
+  -F "image[]=@soap.png" \
+  -F 'prompt=Create a studio ghibli image of this'
 ```
 
 ### POST /v1/rerank (rerank models)
@@ -1549,7 +1586,7 @@ either upstream format (cross-protocol calls are translated by the gateway).
 Neither ingress streams: `stream: true` is rejected with `400`.
 
 These ingresses (and the internal routing calls made by the `decision` and `llm` strategies) are
-**not** rate limited; only `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` are.
+**not** rate limited; only `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits` and `/v1/rerank` are.
 
 **OpenAI Decisions request** — `model`, `input` (string or message array) and
 `questions` (1..128 items, `type` = `predicate` | `choice` | `score` | `box`;
@@ -4019,7 +4056,7 @@ Scope and timing of the resolved identity:
 - **Three chat ingresses** (`POST /v1/chat/completions`, `POST /v1/messages`, `POST /v1/responses`): after the raw request JSON is parsed and **before Agent context prompt rewriting/injection and Responses history merging**, full identification runs (evaluating both `header` and `system_prompt` rules). The resulting canonical name is stored in the request context and used for **both**:
   1. **The usage `agent` dimension**: persisted to `llm_usage_logs.agent` and used by usage queries for `agent` filtering and `group_by=agent` aggregation (rule changes never rewrite historical usage rows);
   2. **Agent context prompt policies** (§3.17): matching policies by that `agent` for prompt rewriting and filter stripping. Policies therefore match the client identity derived from the original prompt, not from prompt text the gateway injected afterwards.
-- **Non-chat ingresses** (such as `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank`, `/v1/decisions`, `/decisions`, `/v1/systemone`, `/systemone`): only request headers are supplied, so **only `header` rules are evaluated** and `system_prompt` rules are skipped.
+- **Non-chat ingresses** (such as `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/rerank`, `/v1/decisions`, `/decisions`, `/v1/systemone`, `/systemone`): only request headers are supplied, so **only `header` rules are evaluated** and `system_prompt` rules are skipped.
 
 ##### Workdir rules (`agent_workdir_rules`)
 
@@ -4039,7 +4076,7 @@ Extraction and matching semantics:
 - **Three chat ingresses** (`POST /v1/chat/completions`, `POST /v1/messages`, `POST /v1/responses`): after the
   Agent is resolved and **before Agent context prompt rewriting/injection and Responses history merging**, a
   prompt text is built from the **pre-rewrite raw request body** and only that Agent's rules are evaluated.
-  **Non-chat ingresses** (`POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank`, `/v1/decisions`,
+  **Non-chat ingresses** (`POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/rerank`, `/v1/decisions`,
   `/decisions`, `/v1/systemone`, `/systemone`) never extract, so `work_dir` stays an empty string.
 - **Prompt text scope**: system prompt first, then user message text in original order. The system prompt (or a
   Responses `instructions` string) counts as one part and each `user`/`system`/`developer` message text is its own
@@ -5353,7 +5390,7 @@ When request logs are enabled, each routing model call also gets its own request
 
 Request logs record the client-side request/response pair for a fixed set of inference
 ingresses (POST `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`,
-`/decisions`, `/v1/systemone` and `/systemone`; `/v1/embeddings`, `/v1/images/generations`
+`/decisions`, `/v1/systemone` and `/systemone`; `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`
 and `/v1/rerank` are not captured). Keyword guardrail matches in either body are replaced
 with masked fragments before storage. When enabled, every internal model call made by
 auto-routing (`decision` / `llm`) and by guardrails (`decision_model` / `llm_judge`) also gets
@@ -7560,7 +7597,7 @@ at most 1000 distinct values and values beyond the cap fold into an `overflow` s
 
 `endpoint` is a finite enumeration of inference ingresses (`/v1/chat/completions`,
 `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/rerank`,
-`/v1/images/generations`, `/v1/decisions`, `/v1/systemone`); `/v1/models` and the
+`/v1/images/generations`, `/v1/images/edits`, `/v1/decisions`, `/v1/systemone`); `/v1/models` and the
 Responses lifecycle routes are not counted. `model` is the downstream service-model name
 (same value as the `model` in `request.completed`), `provider_model` the upstream display
 name. Retries/fallbacks produce multiple `aigate_upstream_requests_total` increments but
@@ -7622,7 +7659,7 @@ The metrics above apply to the built-in threshold rules only.
 | 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`; management assistant state conflicts (active run, disabled/not ready, no active run, approval not pending/expired, concurrent config update) — see §3.21. |
 | 429 / 403 | data plane | Quota exceeded; the exact status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body carries `unit` (`token` / `cost`) and, for cost rules, `currency` (§3.10). |
 | 429 | admin plane | Management assistant limits: `assistant run limit reached`, `assistant session limit reached`, `too many assistant streams` (§3.21). |
-| 429 | data plane | Rate or concurrency limit exceeded (the six ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
+| 429 | data plane | Rate or concurrency limit exceeded (the seven ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
 | 500 | all planes | Internal error. |
 | 503 | data plane / guardrail admin test / management assistant | A `fail_closed` guardrail failed (`guardrail_unavailable`); the guardrail engine is unavailable; or the assistant service is shutting down (`assistant service is shutting down`, §3.21). |
 | 502 | data plane / admin plane | Data plane: upstream connection failure or an untranslatable upstream response. Admin plane: Agent card discovery or refresh failure. |
@@ -7725,7 +7762,7 @@ See [docs/deploy.md](deploy.md) for the full runbook, including the warning to b
 
 | Topic | Detail |
 |-------|--------|
-| Request log capture | Request-log middleware covers the fixed POST paths `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`, `/decisions`, `/v1/systemone` and `/systemone`; when enabled it also writes internal model-call rows (`/internal/routing/decision`, `/internal/routing/llm`, `/internal/guardrail/decision`, `/internal/guardrail/llm`); `/v1/embeddings`, `/v1/images/generations` and `/v1/rerank` are **not** captured in this release. |
+| Request log capture | Request-log middleware covers the fixed POST paths `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`, `/decisions`, `/v1/systemone` and `/systemone`; when enabled it also writes internal model-call rows (`/internal/routing/decision`, `/internal/routing/llm`, `/internal/guardrail/decision`, `/internal/guardrail/llm`); `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits` and `/v1/rerank` are **not** captured in this release. |
 | Callback capture | Callback middleware captures only the three chat paths `/v1/chat/completions`, `/v1/messages` and `/v1/responses`; it does **not** capture the decisions/systemone ingresses or embeddings/images/rerank. |
 | Upstream URL joining | See "Upstream URL joining" below. Trailing slashes on `url` are trimmed. |
 | SSRF policy | Outbound requests (upstreams and webhook receivers) always run through URL, dial and redirect validation. Private/loopback targets are **blocked by default**; allow them explicitly with `-allow-private-upstreams=true` (or `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`), or run with `-dev` where the default is `true`. The permanently denied set (cloud metadata, link-local, unspecified, multicast, TEST-NET) is blocked in every configuration. |
@@ -7752,7 +7789,7 @@ rules:
 | `systemone` | `<host>/v1` | `<url>/systemone` |
 | `gemini-generate-content` | `https://generativelanguage.googleapis.com/v1beta` | `<url>/models/{model}:generateContent` (streaming: `<url>/models/{model}:streamGenerateContent?alt=sse`) |
 | `openai-embeddings` | `<host>/v1` | `<url>/embeddings` |
-| `openai-images` | `<host>/v1` | `<url>/images/generations` |
+| `openai-images` | `<host>/v1` | `<url>/images/generations` or `<url>/images/edits` |
 | `cohere-rerank` | `<host>/v1` | `<url>/rerank` |
 | `openai-realtime` | `<host>` or `<host>/v<number>` | `<ws(s)://host>/v<number>/realtime?model=<urlencoded model_id>` (version normalisation same as the chat protocols) |
 | `gemini-live` | `https://generativelanguage.googleapis.com` (optional `/v1beta`) | `<ws(s)://host>/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` (trailing slash and a trailing `/v1beta` are trimmed) |
