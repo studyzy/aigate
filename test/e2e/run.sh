@@ -366,7 +366,8 @@ reset_database() {
     mysql_exec "${DB_NAME}" < "${INIT_SQL}"
   elif [[ "${DB_TYPE}" == "postgres" || "${DB_TYPE}" == "kingbase" || "${DB_TYPE}" == "opengauss" ]]; then
     log "Resetting the PostgreSQL-family schema and importing ${INIT_SQL} ..."
-    if ! go run ./test/e2e/resetdb -dsn "${AIGATE_E2E_DSN}" -schema "${INIT_SQL}"; then
+    # DSN 只经已导出的环境变量 AIGATE_E2E_DSN 传给子进程，绝不进入命令行参数（ps 可见）。
+    if ! go run ./test/e2e/resetdb -schema "${INIT_SQL}"; then
       log "Failed to reset the PostgreSQL-family schema on ${POSTGRES_HOST}:${POSTGRES_PORT} (or the AIGATE_E2E_DSN target)."
       if [[ "${DB_TYPE}" == "postgres" && "${USE_EXISTING_POSTGRES}" != "1" ]]; then
         docker ps -a --filter "name=^${POSTGRES_CONTAINER}$"

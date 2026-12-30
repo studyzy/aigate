@@ -13,6 +13,7 @@
 
 // Command resetdb 重置 PostgreSQL 族测试库：重建 public schema 并导入指定的 DDL 文件。
 // 只在测试夹具里使用；DDL 语句来源是仓库内的可信文件，不做参数化。
+// -dsn 为空时回落到环境变量 AIGATE_E2E_DSN，避免口令出现在进程命令行（ps 可见）里。
 package main
 
 import (
@@ -29,11 +30,15 @@ import (
 )
 
 func main() {
-	dsn := flag.String("dsn", "", "PostgreSQL-family DSN of an existing database")
+	dsn := flag.String("dsn", "", "PostgreSQL-family DSN of an existing database (defaults to AIGATE_E2E_DSN)")
 	schemaPath := flag.String("schema", "", "path to the DDL file to apply")
 	flag.Parse()
-	if *dsn == "" || *schemaPath == "" {
-		log.Fatal("both -dsn and -schema are required")
+	dsnValue := *dsn
+	if dsnValue == "" {
+		dsnValue = os.Getenv("AIGATE_E2E_DSN")
+	}
+	if dsnValue == "" || *schemaPath == "" {
+		log.Fatal("both a DSN (-dsn or AIGATE_E2E_DSN) and -schema are required")
 	}
 
 	script, err := os.ReadFile(*schemaPath)
@@ -41,7 +46,7 @@ func main() {
 		log.Fatalf("read the schema file: %v", err)
 	}
 
-	db, err := sql.Open("pgx", *dsn)
+	db, err := sql.Open("pgx", dsnValue)
 	if err != nil {
 		log.Fatalf("open the database: %v", err)
 	}

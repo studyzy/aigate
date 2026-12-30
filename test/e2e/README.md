@@ -107,7 +107,9 @@ uses — MySQL never auto-migrates) is verified end to end. `schema_parity_inter
 
 The PostgreSQL-family path uses `sql/init-postgres.sql` (parity with the GORM models is guarded by
 `internal/model/schema_parity_postgres_internal_test.go` at unit-test time); `test/e2e/resetdb`
-drops and recreates the `public` schema and re-applies that file before each round.
+drops and recreates the `public` schema and re-applies that file before each round. It reads the DSN
+from the exported `AIGATE_E2E_DSN` when `-dsn` is omitted, so the password never appears on the
+command line (`-dsn` remains available as an override).
 
 Then, for both: `go build -o bin/aigate ./cmd/aigate` -> `go build -o bin/aigatectl ./cmd/aigatectl`
 -> export environment variables -> `go test -tags e2e -count=1 -v ./test/e2e/`.
