@@ -7,7 +7,7 @@
 
 管理助手 6 张表中仅 `assistant_sessions` 带 `deleted_at`（随机字符串主键）；`assistant_config` 为单行 `id=1` 不软删，`assistant_runs`/`assistant_session_events`/`assistant_run_events`/`assistant_approvals` 不软删（`assistant_approvals` 使用随机字符串主键，老化终态清空 `arguments_enc`）。
 `oidc_login_states` 为 OIDC 登录流程的临时状态表（不软删）：按 `state_hash` 唯一键一次性消费，`expires_at` 建索引并作为过期清理条件；`nonce` 与 `code_verifier`（密文）随状态行在过期或消费后删除。
-`session_workdirs` 为会话级工作目录记忆表（不软删）：以 API Key 作用域的 `session_key`（64 位十六进制）为主键，只写入 `session_key` 与 `work_dir` 均非空的行；同一会话首次抽到的工作目录即固定，首次写入时回填该会话 `llm_usage_logs.work_dir` 为空的行。
+`sessions` 为会话实体表（不软删）：以 API Key 作用域的 `session_key`（64 位十六进制）为主键，保存 `session_id`、`parent_session_id`（subagent 场景，无则空）、归属快照（`api_key_id`/`user_id`/`group_id`）、`agent`、首次抽到的 `work_dir` 与首末活动时间；会话在写入用量账本的同一事务内创建，空字段只补不改，工作目录首次抽到即固定。旧 `session_workdirs` 已并入该表并在升级时迁移后删除；历史 `llm_usage_logs` 会话也会一次性回填（父会话标识无从追溯，保持为空）。
 
 ## 用户与密钥
 
@@ -291,7 +291,8 @@ erDiagram
     users ||--o{ llm_usage_logs : "用量归属"
     api_keys ||--o{ llm_usage_logs : "用量归属"
     user_groups ||--o{ daily_usage_summaries : "汇总归属"
-    session_workdirs ||--o{ llm_usage_logs : "会话工作目录(session_key)"
+    sessions ||--o{ llm_usage_logs : "会话归属(session_key)"
+    sessions ||--o{ sessions : "父会话(parent_session_id)"
 
     llm_usage_logs {
         bigint id "主键"
@@ -329,12 +330,17 @@ erDiagram
         datetime created_at "创建时间"
     }
 
-    session_workdirs {
+    sessions {
         varchar session_key "主键(API Key作用域的会话键64位十六进制)"
-        varchar work_dir "工作目录(首次抽到的目录，空行不写入)"
+        varchar session_id "原始会话标识"
+        varchar parent_session_id "父会话标识(subagent场景，无则空)"
+        bigint api_key_id "归属密钥ID快照(索引)"
+        bigint user_id "归属用户ID快照(索引)"
+        bigint group_id "归属分组ID快照(索引)"
         varchar agent "识别出的Agent"
+        varchar work_dir "工作目录(首次抽到的目录固定)"
         datetime created_at "创建时间"
-        datetime updated_at "更新时间"
+        datetime last_seen_at "最后活动时间(索引)"
     }
 
     daily_usage_summaries {

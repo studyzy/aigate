@@ -64,7 +64,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `api_key_mcp_servers`, `mcp_tool_calls`, `agents`, `api_key_agents`, `agent_calls`, `memory_bindings`,
 `guardrails`, `guardrail_bindings`, `guardrail_runs`, `agent_context_policies`,
 `admin_audit_logs`, `quota_soft_alerts`, `quota_requests`, `notifications`,
-`agent_ua_samples`, `agent_profiles`, `session_workdirs`, `finops_alert_overrides`, `finops_alert_states`, `assistant_config`,
+`agent_ua_samples`, `agent_profiles`, `sessions`, `finops_alert_overrides`, `finops_alert_states`, `assistant_config`,
 `assistant_sessions`, `assistant_runs`, `assistant_session_events`, `assistant_run_events`,
 `assistant_approvals`) and seeds the
 singleton `settings` row used for global defaults.
@@ -129,7 +129,10 @@ run those scripts; `sql/20261228-mcp-openapi.sql` adds the
 `llm_usage_logs.session_key` / `session_id` columns and the `idx_llm_usage_logs_session_key` index
 used by the usage sessions feature; `sql/20261230-agent-workdir.sql` adds the `llm_usage_logs.work_dir`
 column, the `settings.agent_workdir_rules` column and the `session_workdirs` table (see "Agent workdir
-schema upgrade (MySQL only)").
+schema upgrade (MySQL only)"); `sql/20261230-session-identify.sql` adds the
+`settings.session_identify_rules` column, creates the `sessions` table, migrates the old `session_workdirs`
+rows and historical `llm_usage_logs` sessions into `sessions`, and drops the old table (see "Session
+identification schema upgrade (MySQL only)").
 
 ## Configuration reference
 
@@ -1668,7 +1671,11 @@ mysql -u... -p dbname < sql/20261229-oidc-sso.sql              # OIDC settings c
 mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules column + agent_profiles table (Unreleased; non-idempotent ALTER TABLE)
 mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs session_key/session_id columns + session_key index
 mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.work_dir + settings.agent_workdir_rules columns + session_workdirs table (Unreleased)
+mysql -u... -p dbname < sql/20261230-session-identify.sql      # settings.session_identify_rules column + sessions table (migrates and drops session_workdirs; Unreleased; non-idempotent ALTER TABLE)
 ```
+
+The two `20261230` scripts must run in order: `agent-workdir` creates the old workdir table, then
+`session-identify` migrates its rows and drops it.
 
 **Usage page sessions (`sql/20261229-usage-sessions.sql`, Unreleased).** Run this script before
 starting the new binary. The old binary ignores the new columns and keeps writing them with their
@@ -1696,7 +1703,8 @@ mysql -u... -p dbname < sql/20261230-agent-workdir.sql # llm_usage_logs.work_dir
 The `CREATE TABLE IF NOT EXISTS` statement is safe to re-run, but the two `ALTER TABLE ... ADD COLUMN`
 statements are not (a second run fails with `Duplicate column name`, deliberately). The column added to
 `llm_usage_logs` has **no** `AFTER` clause, so MySQL 8 can apply it as INSTANT DDL; `session_workdirs` is
-only accessed by primary key and adds no index. SQLite picks up the columns and table through AutoMigrate
+only accessed by primary key and adds no index (that table is subsequently folded into `sessions` and dropped
+by the session upgrade script, see the next section). SQLite picks up the columns and table through AutoMigrate
 at startup. Fresh installs from the updated `sql/init.sql` already include them and must not run the
 script. The old binary ignores the new columns and table (so the schema can remain in place across
 rolling upgrades and rollbacks), but the script must still be applied before starting the new binary.
@@ -1707,3 +1715,36 @@ engine performs a one-time compare-and-swap seed write of the 3 default workdir 
 non-empty column is used as-is (there is no migration from another column). Workdir values are written
 only to usage rows and the session table and are aggregated on the `/my` personal dashboard; historical
 usage rows are not backfilled (empty `work_dir` aggregates as "unknown directory").
+
+### Session identification schema upgrade (MySQL only)
+
+Session and parent-session identification adds the `session_identify_rules` column
+(`TEXT NOT NULL DEFAULT ('')`) to `settings` and creates the `sessions` table (the session entity that also
+takes over the old `session_workdirs` data). **On MySQL, run `sql/20261230-session-identify.sql` after
+`sql/20261230-agent-workdir.sql` above and before starting the new binary**:
+
+```bash
+mysql -u... -p dbname < sql/20261230-session-identify.sql # settings.session_identify_rules column + sessions table (migrates and drops session_workdirs)
+```
+
+The script does three things:
+
+1. `ALTER TABLE settings ADD COLUMN session_identify_rules ...` (non-idempotent; a second run fails with
+   `Duplicate column name`);
+2. `CREATE TABLE IF NOT EXISTS sessions` (identical to `sql/init.sql`, including `parent_session_id` and the
+   ownership / last-seen indexes);
+3. merges the old `session_workdirs` rows and historical `llm_usage_logs` sessions that already have a
+   non-empty `session_key` into `sessions`, then runs `DROP TABLE IF EXISTS session_workdirs`. Historical
+   sessions backfill ownership snapshots, session identifiers and first/last activity times; work directories are
+   kept only where the old `session_workdirs` rows already had them, and parent identifiers cannot be
+   reconstructed, so `parent_session_id` stays empty; `llm_usage_logs` itself is not backfilled.
+
+An old binary still accesses the old `session_workdirs` table, so after the script drops it old instances will
+fail workdir reads/writes and log errors (data-plane requests are not blocked); complete the script and binary
+rollout within one upgrade window and do not keep mixed instances running for long. On SQLite, AutoMigrate creates
+`sessions` at startup and `store.BackfillSessions` performs the same data migration at startup (idempotent;
+failures only log a warning and retry on the next start). Fresh installs from the updated `sql/init.sql` already
+include all of these structures and must not run the script. On first start with an empty
+`settings.session_identify_rules` column, the new binary writes the default session rule seeds (the same one-time
+compare-and-swap seed semantics as the Agent rules); an explicit `[]` saved by an administrator is never
+re-seeded on restart.
