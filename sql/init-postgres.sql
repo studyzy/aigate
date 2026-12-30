@@ -576,12 +576,13 @@ CREATE TABLE IF NOT EXISTS "settings" (
     PRIMARY KEY ("id")
 );
 
--- Default settings row. Kept to the columns that exist in EVERY version of the schema, so this
--- statement also succeeds when re-applied over an existing database (upgrade path); the new
+-- Default settings row. Uses INSERT ... WHERE NOT EXISTS instead of ON CONFLICT because openGauss
+-- does not support ON CONFLICT; kept to the columns that exist in EVERY version of the schema, so
+-- this statement also succeeds when re-applied over an existing database (upgrade path); the new
 -- columns simply fall back to their column defaults.
 INSERT INTO "settings" ("id", "default_token_quota_rules", "global_token_quota_rules", "global_quota_scope", "user_key_limit", "updated_at")
-VALUES (1, '[]', '[]', 'site', 5, CURRENT_TIMESTAMP(3))
-ON CONFLICT ("id") DO NOTHING;
+SELECT 1, '[]', '[]', 'site', 5, CURRENT_TIMESTAMP(3)
+WHERE NOT EXISTS (SELECT 1 FROM "settings" WHERE "id" = 1);
 
 -- Upstream credentials: a set of secret items, referenced by ai_model.credential_id (up rows) and resolved at forward time.
 -- secrets_json is encrypted per the master-key policy (AES-256-GCM, default format enc:v2:<key-id>:...; legacy enc:v1: readable); plaintext JSON only in -dev without a master key.
