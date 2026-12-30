@@ -1131,6 +1131,8 @@ export const en = {
   "settings.agentProxy.saveHosts": "Save Hosts",
   "settings.agentProxy.caTitle": "Root CA Certificate",
   "settings.agentProxy.caHint": "Agents must trust this CA before using the proxy. The private key never leaves the server.",
+  "settings.agentProxy.caFingerprint": "CA SHA-256 fingerprint",
+  "settings.agentProxy.caUnavailable": "CA certificate unavailable",
   "settings.agentProxy.downloadCa": "Download CA Certificate",
   "agentIdentify.rulesTitle": "Identification Rules",
   "agentIdentify.rulesHint": "Matched in order, first match wins",

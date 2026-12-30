@@ -1131,6 +1131,8 @@ export const zhCN: Record<MessageKey, string> = {
   "settings.agentProxy.saveHosts": "保存规则",
   "settings.agentProxy.caTitle": "根 CA 证书",
   "settings.agentProxy.caHint": "Agent 需信任该 CA 才能使用代理；私钥不出服务端。",
+  "settings.agentProxy.caFingerprint": "CA SHA-256 指纹",
+  "settings.agentProxy.caUnavailable": "CA 证书不可用",
   "settings.agentProxy.downloadCa": "下载 CA 证书",
   "agentIdentify.rulesTitle": "识别规则",
   "agentIdentify.rulesHint": "自上而下顺序匹配，首条命中生效",

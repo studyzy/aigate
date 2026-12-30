@@ -16,12 +16,35 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentProxyConfig, Settings } from "@/api/types";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
-import { api, downloadFile } from "@/lib/api";
+import { api, downloadFile, fetchAuthenticatedFile } from "@/lib/api";
+import { ApiError } from "@/lib/errors";
 
 import { AgentProxyTab } from "./AgentProxyTab";
 import { SettingsPage } from "./index";
 
-vi.mock("@/lib/api", () => ({ api: vi.fn(), downloadFile: vi.fn(() => Promise.resolve()) }));
+vi.mock("@/lib/api", () => ({
+  api: vi.fn(),
+  downloadFile: vi.fn(() => Promise.resolve()),
+  fetchAuthenticatedFile: vi.fn(),
+}));
+
+// 固定测试 PEM：base64 解码后为 140 字节 DER 内容（覆盖多块摘要与换行空白剥离）。
+const CA_DER_TEXT = "aigate-proxy-test-certificate-body-".repeat(4);
+const CA_BASE64 = btoa(CA_DER_TEXT);
+const CA_PEM = [
+  "-----BEGIN CERTIFICATE-----",
+  CA_BASE64.slice(0, 24),
+  CA_BASE64.slice(24),
+  "-----END CERTIFICATE-----",
+  "",
+].join("\n");
+
+const CA_FINGERPRINT =
+  "0E:BD:3C:03:AA:B4:FF:DE:E1:C6:D8:F9:E6:CB:79:65:C0:05:5E:64:14:72:5C:16:E2:09:5A:59:6D:E7:8A:C5";
+
+function textResponse(body: string): Response {
+  return { ok: true, status: 200, statusText: "OK", text: async () => body } as Response;
+}
 
 const baseSettings: Settings = {
   default_token_quota_rules: "",
@@ -89,6 +112,8 @@ describe("AgentProxyTab", () => {
     vi.mocked(api).mockReset();
     vi.mocked(downloadFile).mockReset();
     vi.mocked(downloadFile).mockResolvedValue(undefined);
+    vi.mocked(fetchAuthenticatedFile).mockReset();
+    vi.mocked(fetchAuthenticatedFile).mockResolvedValue(textResponse(CA_PEM));
     vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
       if (path === "/admin/proxy/config" && init?.method === "PUT") {
         const body = JSON.parse(String(init.body)) as { hosts: AgentProxyConfig["hosts"] };
@@ -122,6 +147,14 @@ describe("AgentProxyTab", () => {
     await waitFor(() =>
       expect(downloadFile).toHaveBeenCalledWith("/admin/proxy/ca", "aigate-proxy-ca.pem"),
     );
+  });
+
+  it("shows the CA SHA-256 fingerprint computed from the downloaded PEM", async () => {
+    renderTab();
+
+    expect(await screen.findByTestId("agent-proxy-ca-fingerprint")).toHaveTextContent(CA_FINGERPRINT);
+    expect(screen.getByText("CA SHA-256 fingerprint")).toBeTruthy();
+    expect(fetchAuthenticatedFile).toHaveBeenCalledWith("/admin/proxy/ca");
   });
 
   it("edits, removes and adds rows, then saves hosts and refreshes the query", async () => {
@@ -183,6 +216,30 @@ describe("AgentProxyTab", () => {
     expect(await screen.findByTestId("agent-proxy-status")).toHaveTextContent("Disabled");
     expect(screen.getByTestId("agent-proxy-download-ca")).toBeDisabled();
     expect(screen.getByText("No hosts")).toBeTruthy();
+    expect(fetchAuthenticatedFile).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("agent-proxy-ca-fingerprint")).toBeNull();
+  });
+
+  it("shows the CA fingerprint as unavailable when the CA endpoint returns 409", async () => {
+    vi.mocked(fetchAuthenticatedFile).mockRejectedValueOnce(new ApiError("Conflict", 409));
+    renderTab();
+
+    expect(await screen.findByTestId("agent-proxy-status")).toHaveTextContent("Enabled");
+    expect(await screen.findByTestId("agent-proxy-ca-unavailable")).toHaveTextContent(
+      "CA certificate unavailable",
+    );
+    expect(screen.queryByTestId("agent-proxy-ca-fingerprint")).toBeNull();
+    expect(screen.getAllByTestId("agent-proxy-row")).toHaveLength(2);
+  });
+
+  it("shows the CA fingerprint as unavailable when the CA endpoint returns an empty body", async () => {
+    vi.mocked(fetchAuthenticatedFile).mockResolvedValueOnce(textResponse(""));
+    renderTab();
+
+    expect(await screen.findByTestId("agent-proxy-ca-unavailable")).toHaveTextContent(
+      "CA certificate unavailable",
+    );
+    expect(screen.queryByTestId("agent-proxy-ca-fingerprint")).toBeNull();
   });
 
   it("shows the download failure through the toast", async () => {

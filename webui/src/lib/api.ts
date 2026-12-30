@@ -69,8 +69,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
-/** downloadFile 带鉴权拉流并触发浏览器下载（导出接口不能走裸 <a href>，需要 Authorization 头）。 */
-export async function downloadFile(path: string, filename: string) {
+/** fetchAuthenticatedFile 带鉴权拉取文件响应；401 清凭据并广播，非 2xx 抛 ApiError。 */
+export async function fetchAuthenticatedFile(path: string): Promise<Response> {
   const token = getToken();
   const res = await fetch(path, {
     headers: token ? { Authorization: "Bearer " + token } : {},
@@ -82,6 +82,12 @@ export async function downloadFile(path: string, filename: string) {
     throw new UnauthorizedError();
   }
   if (!res.ok) throw new ApiError(res.statusText || "download failed", res.status);
+  return res;
+}
+
+/** downloadFile 带鉴权拉流并触发浏览器下载（导出接口不能走裸 <a href>，需要 Authorization 头）。 */
+export async function downloadFile(path: string, filename: string) {
+  const res = await fetchAuthenticatedFile(path);
   const url = URL.createObjectURL(await res.blob());
   const link = document.createElement("a");
   link.href = url;
