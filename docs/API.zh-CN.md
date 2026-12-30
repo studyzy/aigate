@@ -7735,7 +7735,7 @@ BidiGenerateContent 路径。上游鉴权分别用 `Authorization: Bearer <供�
 
 | Flag | 环境变量 | 默认值 | 说明 |
 |------|----------|--------|------|
-| `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 实现名：`none` / `sqlite` / `es` / `cls`；未知名字在启动阶段拒绝。 |
+| `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 实现名：`none` / `sqlite` / `postgres` / `mysql` / `es` / `cls`；未知名字在启动阶段拒绝。 |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 对象，原样交给实现；非空时必须是合法 JSON 对象。 |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-request-log-config`；ES/CLS 凭据建议放这里，避免出现在命令行。 |
 

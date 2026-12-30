@@ -69,7 +69,7 @@ make run
 
 - **为模型访问而做，不是通用 API 网关。** 路由、配额、凭据、用量和 Webhook
   都是一等概念，不是插件链上的补丁。一等概念不变，但**能力可替换实现**：请求日志
-  以同一个接口提供 `none` / `sqlite` / `es` / `cls` 实现（见
+  以同一个接口提供 `none` / `sqlite` / `postgres` / `mysql` / `es` / `cls` 实现（见
   [docs/request-log.zh-CN.md](docs/request-log.zh-CN.md)）。
 - **从生产里抽出来。** AIGate 是
   [ClawPro](https://cloud.tencent.com/document/product/213/129156) 的模型接入层，
@@ -165,7 +165,7 @@ AIGate 由 [ClawPro](https://cloud.tencent.com/document/product/213/129156)
   签名（默认 HMAC-SHA256，`crypto-provider: gm` 下为 HMAC-SM3）与失败重投，投递记录可查
   （超过 `-webhook-delivery-retention-days` 的记录会被
   自动清理，默认 7 天）。
-- **可观测与审计** —— 可选请求日志（`none` / `sqlite` / `es` / `cls`）、日志回调
+- **可观测与审计** —— 可选请求日志（`none` / `sqlite` / `postgres` / `mysql` / `es` / `cls`）、日志回调
   （`langfuse` / `langfuse_otel`）、Prometheus `GET /metrics` 与内置阈值告警（webhook
   事件加上站内通知与可选邮件通知），以及可导出 CSV 的追加式管理面审计日志。
 - **管理面 API** —— `/admin/*` 下提供模型、凭据、密钥、用户、分组、项目、提额申请、
@@ -346,7 +346,7 @@ YAML 顶层键为去掉前导 `-` 的 flag 名（示例见 [`docs/aigate.example
 | `-master-key` | `AIGATE_MASTER_KEY` | （空） | 主密钥（算法按 `-crypto-provider` 选择：`international` 为 AES-256-GCM，`gm` 为 SM4-GCM，SM4 密钥经 HKDF-SM3 派生；64 hex 或 base64 的 32 字节）；未传 `-dev` 时必填（`-dev` 下为空 = 明文 + 告警） |
 | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧密钥；需同时配置 `-master-key` 且必须与之不同；后台把七列密文轮换为当前主密钥与当前算法（仅切换 `crypto-provider` 不触发轮换） |
 | `-migrate-encrypt` | — | `false` | 一次性开关：把存量明文与旧密钥/旧算法密文转换为当前主密钥与当前算法的目标密文（七列）后退出；`failed > 0` 时以失败退出（需主密钥） |
-| `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`es` 或 `cls` |
+| `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`postgres`、`mysql`、`es` 或 `cls` |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 配置，原样交给请求日志插件 |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径（优先）；ES/CLS 凭据放这里，避免出现在命令行 |
 | `-callback` | `AIGATE_CALLBACK` | `none` | 日志回调实现：`none`（默认，关闭）、`langfuse` 或 `langfuse_otel`；未知名字在启动阶段拒绝。 |

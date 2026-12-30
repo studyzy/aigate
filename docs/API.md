@@ -8254,7 +8254,7 @@ implementation (see [docs/request-log.md](request-log.md)).
 
 | Flag | Environment variable | Default | Notes |
 |------|----------------------|---------|-------|
-| `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Implementation name: `none` / `sqlite` / `es` / `cls`. Unknown names are rejected at startup. |
+| `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Implementation name: `none` / `sqlite` / `postgres` / `mysql` / `es` / `cls`. Unknown names are rejected at startup. |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON object passed verbatim to the implementation; a non-empty value must be a valid JSON object. |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-request-log-config`. Use it for ES/CLS credentials so they stay out of argv. |
 

@@ -25,13 +25,14 @@ MCP 面（`/mcp*`）不走本插件，见「已知差异与限制」；其调用
 是 JSON 对象。对象内容归实现所有——核心里没有 `es_endpoints` 这类字段。未知实现名在启动
 阶段直接拒绝。即使 `-request-log=none` 仍会读取配置，因此文件缺失或非法 JSON 依然拒绝启动。
 
-内置实现：`none`（空实现）、`sqlite`、`es`、`cls`。
+内置实现：`none`（空实现）、`sqlite`、`postgres`、`mysql`、`es`、`cls`。
 
 ## 插件契约
 
 `internal/requestlog` 定义接口、具名注册表与选择器。契约文件只依赖标准库；实现文件可用
-各自需要的库（sqlite 用 `gorm.io/gorm` + `github.com/glebarez/sqlite`，es 用 `net/http`，
-cls 用 `tencentcloud-sdk-go`）。
+各自需要的库（sqlite 用 `gorm.io/gorm` + `github.com/glebarez/sqlite`，postgres 用
+`gorm.io/gorm` + `gorm.io/driver/postgres`（pgx），mysql 用 `gorm.io/gorm` +
+`gorm.io/driver/mysql`，es 用 `net/http`，cls 用 `tencentcloud-sdk-go`）。
 管理面只依赖窄接口 `Reader`，永远不 import gorm。
 
 ```go
@@ -58,7 +59,7 @@ func Open(ctx context.Context, name string, raw json.RawMessage) (Plugin, error)
 ```
 
 `Open` 查注册表、创建实例并调用 `Init`；未知名字返回
-`unknown request log implementation %q (available: cls, es, none, sqlite)` 并**拒绝启动**，
+`unknown request log implementation %q (available: cls, es, mysql, none, postgres, sqlite)` 并**拒绝启动**，
 不静默兜底。`none` 本身也是注册在表里的实现，与其它名字走同一条代码路径。
 
 `Entry` 是完整记录。`Row`（列表行）是 `Entry` 去掉四个大字段 `request_body`、
@@ -95,7 +96,7 @@ pre_call 护栏）——以及该字段出现前写入的旧日志。`model` 仍
 
 ## 实现配置
 
-配置是一个 JSON 对象。缺省键取实现默认值；`{}` 仅在实现没有必填键时可用（`sqlite`；
+配置是一个 JSON 对象。缺省键取实现默认值；`{}` 仅在实现没有必填键时可用（`sqlite`；`postgres` 与 `mysql` 须给 `dsn`，
 `es` 必须提供 `endpoints`，`cls` 必须提供 `region` / `topic_id` / `secret_id` / `secret_key`）。
 非法配置是启动错误，不做静默归一。
 
@@ -242,7 +243,7 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 | 9 | `stream` | 布尔值，按 `strconv.ParseBool` 解析（`true` / `false` 及其它接受形式）；非布尔 → 400 `invalid stream`。 |
 | 10 | `min_latency_ms` | 延迟下界（含端点）。 |
 | 11 | `max_latency_ms` | 延迟上界（含端点）；`min > max` → 400。 |
-| 12 | `q` | 在 `request_body` 与 `response_body` 上做全文，尽力而为：sqlite 用 `LIKE`、es 用 `multi_match`，不承诺打分一致。 |
+| 12 | `q` | 在 `request_body` 与 `response_body` 上做全文，尽力而为：sqlite / postgres / mysql 用 `LIKE`、es 用 `multi_match`，不承诺打分一致。 |
 | 13 | `page` | 从 1 开始，默认 `1`。 |
 | 14 | `page_size` | 默认 `50`，上限 `500`。 |
 
@@ -259,7 +260,7 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 - `start > end` → `400 invalid time range`。
 - `page` / `page_size` 默认 `1` / `50`，`page_size` 上限 `500`，并共用
   **`maxResultWindow = 10000`**：`(page-1)*page_size + page_size > 10000` →
-  `400 page out of range`。sqlite 的 `OFFSET` 没有该限制，因此校验放在共享解析器里，
+  `400 page out of range`。sqlite / postgres / mysql 的 `OFFSET` 没有该限制，因此校验放在共享解析器里，
   保证各后端一致。结果按 `created_at DESC`（时间倒序）排列。
 - `/admin/request-logs` 的 `YYYY-MM-DD` 按**配置的业务时区**（`-timezone`，默认
   `Asia/Shanghai`）解释为整天（`end` 含当日），与 `/admin/usage/logs` 沿用项目既有的
@@ -302,13 +303,61 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 **CLS 是例外**：它没有 `retention_days`，`Retention()` 恒为 `0`，不启动清理循环；
 保留期由 CLS 日志主题的生命周期配置负责。
 
+### postgres
+
+```json
+{"dsn":"postgres://aigate:password@127.0.0.1:5432/requestlog?sslmode=disable","retention_days":7}
+```
+
+| 键 | 默认值 | 说明 |
+|----|--------|------|
+| `dsn` | 无（必填） | PostgreSQL DSN，URL 形式（`postgres://...`）或键值形式（`host=... port=... dbname=...`）均可。 |
+| `retention_days` | `7` | `0` = 永不清理；上界 `36500`。 |
+
+插件用 GORM（`gorm.io/driver/postgres`，底层 pgx）连接 `dsn` 指向的库，启动时在其内对自己的
+`request_logs` 表执行 `AutoMigrate`（建表、索引和 `timestamptz` 时间列），不触碰任何业务表。
+生产上建议为请求日志建**独立数据库**（例如 `requestlog`）并使用专用角色连接，与主库解耦；
+它不改 `sql/init.sql` 或 `sql/init-postgres.sql`。连接池上限为最大 20 个打开连接、5 个空闲连接。
+写入同样按主键 `id` 幂等（`ON CONFLICT DO NOTHING`）。
+
+1. 在 PostgreSQL 中执行 `CREATE DATABASE requestlog OWNER aigate;`（一次性手工建库）。
+2. 网关配置 `-request-log=postgres`（或 `AIGATE_REQUEST_LOG=postgres`），并设置
+   `-request-log-config='{"dsn":"postgres://aigate:password@127.0.0.1:5432/requestlog?sslmode=disable","retention_days":7}'`
+   （也可用 `AIGATE_REQUEST_LOG_CONFIG` 或 `-request-log-config-file`）。
+
+插件自带两层测试：纯配置 / 参数拼装单测在无 PG 环境下默认运行；针对真实 PostgreSQL 的集成测试
+通过设置 `AIGATE_TEST_REQUESTLOG_PG_DSN`（指向专用测试库）开启，测试前后会清理 `request_logs` 表。
+### mysql
+
+```json
+{"dsn":"aigate:password@tcp(127.0.0.1:3306)/requestlog?charset=utf8mb4","retention_days":7}
+```
+
+| 键 | 默认值 | 说明 |
+|----|--------|------|
+| `dsn` | 无（必填） | go-sql-driver 形式的 MySQL DSN，必须带库名（如 `user:pass@tcp(host:3306)/requestlog`）。插件会强制开启 `parseTime=true` 并固定 `loc=UTC`，调用方无需手加。 |
+| `retention_days` | `7` | `0` = 永不清理；上界 `36500`。 |
+
+插件用 GORM（`gorm.io/driver/mysql`）连接 `dsn` 指向的库，启动时在其内对自己的 `request_logs`
+表执行 `AutoMigrate`（列型与 `sql/init.sql` 风格一致：`datetime(3)`、`mediumtext` 正文列，
+索引列均为带长度的 `varchar`，满足 InnoDB 索引长度上限），不触碰任何业务表。目标库字符集建议
+为 `utf8mb4`。生产上建议为请求日志建**独立数据库**（例如 `requestlog`），与主库解耦；不改
+`sql/init.sql`。连接池上限为最大 20 个打开连接、5 个空闲连接，写入按主键 `id` 幂等。
+
+1. 在 MySQL 中执行 `CREATE DATABASE requestlog DEFAULT CHARACTER SET utf8mb4;`（一次性手工建库）。
+2. 网关配置 `-request-log=mysql`（或 `AIGATE_REQUEST_LOG=mysql`），并设置
+   `-request-log-config='{"dsn":"aigate:password@tcp(127.0.0.1:3306)/requestlog?charset=utf8mb4","retention_days":7}'`
+   （也可用 `AIGATE_REQUEST_LOG_CONFIG` 或 `-request-log-config-file`）。
+
+集成测试通过设置 `AIGATE_TEST_REQUESTLOG_MYSQL_DSN`（指向专用测试库，如
+`rltest:pass@tcp(127.0.0.1:3306)/requestlog_test`）开启，测试前后会清理 `request_logs` 表。
 ## schema 归属
 
 每种实现**自带 schema**：sqlite 在自己的文件里对自己的 `request_logs` 表跑
-`AutoMigrate`；es 自己创建索引与 mappings；cls 自己探测并创建日志主题的索引。核心
+`AutoMigrate`；postgres 和 mysql 在各自 `dsn` 指向的库内对自己的 `request_logs` 表跑 `AutoMigrate`；es 自己创建索引与 mappings；cls 自己探测并创建日志主题的索引。核心
 `sql/init.sql` **未改动**，不新增
 `autoMigrateModels` 条目，**不需要 MySQL 迁移 / 增量脚本**。存量 MySQL 部署不会多出
-新表；启用 `sqlite` 时写到本地独立文件，启用 `es` 时写到配置的集群。各后端仍须返回
+新表；启用 `sqlite` 时写到本地独立文件，启用 `postgres` / `mysql` 时写到各自 `dsn` 指定的数据库，启用 `es` 时写到配置的集群。各后端仍须返回
 同一套字段、筛选与分页语义，保证管理面接口与 WebUI 契约一致。
 
 ## 内部模型调用行
@@ -351,7 +400,7 @@ token 与费用，用量页仍按 `count_toward_quota = 0` 只记成本。护栏
   匹配（光加 map 项覆盖不了 `/mcp/{name}`）。MCP 请求自己生成同格式的 32 位十六进制
   `X-AIGate-Request-Id`，但落的是 `mcp_tool_calls.request_id`，只记元数据、不记正文，
   保留期由 `-mcp-call-retention-days` 控制，与本插件的 `retention_days` 互不相干。
-- **`q` 的匹配语义不同，不只是打分不同。** sqlite 用字面 `LIKE` 子串匹配，es 用分词的
+- **`q` 的匹配语义不同，不只是打分不同。** sqlite、postgres 与 mysql 用字面 `LIKE` 子串匹配（大小写敏感性随引擎/collation：PG `LIKE` 默认敏感，SQLite 对 ASCII 与 MySQL `utf8mb4` 默认排序规则默认不敏感），es 用分词的
   `multi_match`（按分析器切词）。同一 `q` 在不同后端可能命中不同的行——这是匹配语义差异，
   不只是上文提到的打分不一致。
 - **超过请求体上限的正文会丢失尽力解析的元数据。** `model` / `stream` 只从采集到的请求体
@@ -361,13 +410,13 @@ token 与费用，用量页仍按 `count_toward_quota = 0` 只记成本。护栏
   `sha256(x-api-key)`（`x-api-key` 优先），但 `/v1/chat/completions` 用 Bearer 密钥鉴权。
   因此按该 Bearer 密钥的 `api_key_id` 过滤可能查不到这一行；应改用实际生效的 `x-api-key`
   的 `api_key_hash`。
-- **未知配置键会被拒绝。** `sqlite`、`es` 与 `cls` 都用 `DisallowUnknownFields`：拼错的键（如
+- **未知配置键会被拒绝。** `sqlite`、`postgres`、`mysql`、`es` 与 `cls` 都用 `DisallowUnknownFields`：拼错的键（如
   `retention_day`）是启动错误，不会静默回退到默认 7 天。
 - **`es` 仅对 mock 测试，生产前请做真实集群冒烟。** `es` 实现的测试只在进程内的 mock
   Elasticsearch 上进行。生产使用前，请针对真实的 ES 8.x/9.x 集群及其实际 mappings/凭据做
   一次冒烟（建索引、`_bulk`、`_search`、`_delete_by_query`）。
 - **`created_at` 精度与排序。** `es` 把 `created_at` 映射为 `date_nanos`，并以 RFC3339Nano
-  （纳秒精度）写入；sqlite 保留 Go `time.Time` 的完整精度；`cls` 写 Unix 毫秒。sqlite 与 es
+  （纳秒精度）写入；sqlite 保留 Go `time.Time` 的完整精度；postgres 存 `timestamptz`、mysql 存 `datetime(3)`，两者都统一按 UTC 读写；`cls` 写 Unix 毫秒。sqlite、postgres、mysql 与 es
   按 `created_at DESC, id DESC` 排序，用 `id` 打破并列以保证分页稳定；`cls` 只对日志时间戳
   请求 `Sort=desc`，没有二级 `id` 排序。
 - **`cls` 没有 `retention_days`。** 保留期由 CLS 主题的生命周期配置负责，网关不清理。

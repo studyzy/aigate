@@ -34,13 +34,13 @@ The content of that object belongs to the implementation — the core has no
 config is loaded even when `-request-log=none`, so a missing file or invalid JSON still
 refuses startup.
 
-Built-in implementations: `none` (no-op), `sqlite`, `es`, `cls`.
+Built-in implementations: `none` (no-op), `sqlite`, `postgres`, `mysql`, `es`, `cls`.
 
 ## Plugin contract
 
 `internal/requestlog` defines the interface, the named registry and the selector. The
 contract files depend only on the standard library; implementation files may depend on
-whatever they need (`gorm.io/gorm` + `github.com/glebarez/sqlite` for sqlite, `net/http`
+whatever they need (`gorm.io/gorm` + `github.com/glebarez/sqlite` for sqlite, `gorm.io/gorm` + `gorm.io/driver/postgres` (pgx) for postgres, `gorm.io/gorm` + `gorm.io/driver/mysql` for mysql, `net/http`
 for es, `tencentcloud-sdk-go` for cls). The admin plane depends only on the narrow `Reader` interface, never on gorm.
 
 ```go
@@ -67,7 +67,7 @@ func Open(ctx context.Context, name string, raw json.RawMessage) (Plugin, error)
 ```
 
 `Open` looks the name up in the registry, constructs an instance and calls `Init`; an
-unknown name returns `unknown request log implementation %q (available: cls, es, none, sqlite)`
+unknown name returns `unknown request log implementation %q (available: cls, es, mysql, none, postgres, sqlite)`
 and **refuses to start** rather than silently falling back. `none` is itself a registered
 implementation, so it goes through the same code path.
 
@@ -114,7 +114,7 @@ filter never silently works in one backend and is ignored in another.
 ## Implementation configuration
 
 Config is a JSON object. Omitted keys take the implementation's defaults; `{}` works only
-when the implementation has no required keys (`sqlite`; `es` requires `endpoints`, `cls`
+when the implementation has no required keys (`sqlite`; `postgres` / `mysql` require `dsn`; `es` requires `endpoints`, `cls`
 requires `region` / `topic_id` / `secret_id` / `secret_key`). Invalid config is a startup
 error, never silently normalised.
 
@@ -279,7 +279,7 @@ All 14 filter parameters are optional and combinable; `0` / empty means "no filt
 | 9 | `stream` | Boolean parsed with `strconv.ParseBool` (`true` / `false` and its other accepted forms); non-boolean → 400 `invalid stream`. |
 | 10 | `min_latency_ms` | Inclusive lower latency bound. |
 | 11 | `max_latency_ms` | Inclusive upper latency bound; `min > max` → 400. |
-| 12 | `q` | Full text, best effort over `request_body` and `response_body`: `LIKE` in sqlite, `multi_match` in es. No consistent scoring is promised. |
+| 12 | `q` | Full text, best effort over `request_body` and `response_body`: `LIKE` in sqlite / postgres / mysql, `multi_match` in es. No consistent scoring is promised. |
 | 13 | `page` | 1-based, default `1`. |
 | 14 | `page_size` | Default `50`, capped at `500`. |
 
@@ -297,7 +297,7 @@ would drop everything after 00:00 on the `end` day).
 - `start > end` → `400 invalid time range`.
 - `page` / `page_size` default to `1` / `50`, `page_size` is capped at `500`, and the
   shared **`maxResultWindow = 10000`** applies: `(page-1)*page_size + page_size > 10000`
-  → `400 page out of range`. sqlite's `OFFSET` has no such limit, so the check is applied
+  → `400 page out of range`. sqlite's / postgres's / mysql's `OFFSET` has no such limit, so the check is applied
   in the shared parser to keep the backends identical. Results are ordered
   `created_at DESC` (newest first).
 - A `YYYY-MM-DD` value in `/admin/request-logs` is interpreted in the **configured
@@ -351,14 +351,66 @@ a failure is logged, not returned to the caller.
 **CLS is the exception**: it has no `retention_days`, `Retention()` is always `0`, no prune
 loop starts, and retention is owned by the CLS log topic lifecycle configuration.
 
+### postgres
+
+```json
+{"dsn":"postgres://aigate:password@127.0.0.1:5432/requestlog?sslmode=disable","retention_days":7}
+```
+
+| Key | Default | Notes |
+|-----|---------|-------|
+| `dsn` | none (required) | PostgreSQL DSN in URL form (`postgres://...`) or keyword form (`host=... port=... dbname=...`). |
+| `retention_days` | `7` | `0` = never prune; upper bound `36500`. |
+
+The plugin connects via GORM (`gorm.io/driver/postgres`, pgx under the hood) to `dsn` and
+runs `AutoMigrate` on its own `request_logs` table and indexes in that database at startup
+(`created_at` is `timestamptz`), never touching business tables. Use a **separate database**
+(e.g. `requestlog`) with a dedicated role in production; it does not change `sql/init.sql`
+or `sql/init-postgres.sql`. The connection pool is capped at 20 max open / 5 max idle
+connections, and writes are idempotent by primary key `id` (`ON CONFLICT DO NOTHING`).
+
+1. Create the database once manually: `CREATE DATABASE requestlog OWNER aigate;`.
+2. Set `-request-log=postgres` (or `AIGATE_REQUEST_LOG=postgres`) and
+   `-request-log-config='{"dsn":"postgres://aigate:password@127.0.0.1:5432/requestlog?sslmode=disable","retention_days":7}'`
+   (or `AIGATE_REQUEST_LOG_CONFIG` / `-request-log-config-file`).
+
+Unit tests for config parsing and query building run without a live PostgreSQL. Live
+PostgreSQL integration tests are enabled by setting `AIGATE_TEST_REQUESTLOG_PG_DSN` to a
+dedicated test database (they drop and recreate `request_logs` there).
+### mysql
+
+```json
+{"dsn":"aigate:password@tcp(127.0.0.1:3306)/requestlog?charset=utf8mb4","retention_days":7}
+```
+
+| Key | Default | Notes |
+|-----|---------|-------|
+| `dsn` | none (required) | go-sql-driver MySQL DSN including the database name (e.g. `user:pass@tcp(host:3306)/requestlog`). The plugin forces `parseTime=true` and `loc=UTC` automatically. |
+| `retention_days` | `7` | `0` = never prune; upper bound `36500`. |
+
+The plugin connects via GORM (`gorm.io/driver/mysql`) to `dsn` and runs `AutoMigrate` on its
+own `request_logs` table at startup (`datetime(3)` timestamps, `mediumtext` bodies, sized
+`varchar` index columns within the InnoDB 3072-byte limit), never touching business tables.
+Use an `utf8mb4` **separate database** (e.g. `requestlog`) in production; it does not touch
+`sql/init.sql`. Pool size is capped at 20 max open / 5 max idle connections, and writes are
+idempotent by `id`.
+
+1. Create the database once manually: `CREATE DATABASE requestlog DEFAULT CHARACTER SET utf8mb4;`.
+2. Set `-request-log=mysql` (or `AIGATE_REQUEST_LOG=mysql`) and
+   `-request-log-config='{"dsn":"aigate:password@tcp(127.0.0.1:3306)/requestlog?charset=utf8mb4","retention_days":7}'`
+   (or `AIGATE_REQUEST_LOG_CONFIG` / `-request-log-config-file`).
+
+Live MySQL integration tests are enabled by setting `AIGATE_TEST_REQUESTLOG_MYSQL_DSN` to a
+dedicated test database DSN (e.g. `rltest:pass@tcp(127.0.0.1:3306)/requestlog_test`); they
+drop and recreate `request_logs` there.
 ## Schema ownership
 
-Each implementation **owns its own schema**: sqlite runs `AutoMigrate` on its own
-`request_logs` table in its own file; es creates its own index and mappings; cls probes
+Each implementation **owns its own schema**: sqlite, postgres and mysql run `AutoMigrate` on their own
+`request_logs` table (in their own file or target `dsn` database); es creates its own index and mappings; cls probes
 and creates the log topic's index. The core
 `sql/init.sql` is **unchanged**, no `autoMigrateModels` entry is added, and **no MySQL
 migration / incremental script is needed**. Existing MySQL deployments carry no new
-table; enabling the plugin with `sqlite` writes to a local file, and with `es` writes to
+table; enabling the plugin with `sqlite` writes to a local file, with `postgres` / `mysql` writes to the target `dsn` database, and with `es` writes to
 the configured cluster. The backends must still return the same fields, filters and
 pagination so the admin UI and API contract stay identical.
 
@@ -399,7 +451,7 @@ filter accepts any of the synthetic paths above.
 
 ## Caveats and known differences
 
-- **`q` matching differs, not just scoring.** sqlite uses a literal `LIKE` substring
+- **`q` matching differs, not just scoring.** sqlite, postgres and mysql use a literal `LIKE` substring
   match; es uses a tokenized `multi_match` (split by the analyser). The same `q` can
   therefore match different rows in different backends — a matching-semantics difference,
   beyond the lack of consistent scoring noted above.
@@ -424,7 +476,7 @@ filter accepts any of the synthetic paths above.
   records `sha256(x-api-key)` (x-api-key takes priority), but `/v1/chat/completions`
   authenticates the Bearer key. Filtering by that Bearer key's `api_key_id` may therefore
   not find the row; use the `api_key_hash` of the actually-used x-api-key instead.
-- **Unknown config keys are rejected.** `sqlite`, `es` and `cls` use
+- **Unknown config keys are rejected.** `sqlite`, `postgres`, `mysql`, `es` and `cls` use
   `DisallowUnknownFields`: a misspelled key such as `retention_day` is a startup error,
   not a silent fallback to the 7-day default.
 - **`es` is tested against a mock; smoke-test your real cluster.** The `es` implementation
@@ -433,7 +485,7 @@ filter accepts any of the synthetic paths above.
   your real ES 8.x/9.x cluster and its actual mappings/credentials.
 - **`created_at` precision and ordering.** `es` maps `created_at` as `date_nanos` and
   writes it in RFC3339Nano (nanosecond precision); sqlite keeps full Go `time.Time`
-  precision; `cls` writes Unix milliseconds. sqlite and es sort `created_at DESC, id
+  precision; postgres stores `timestamptz` and mysql `datetime(3)` (both in UTC); `cls` writes Unix milliseconds. sqlite, postgres, mysql and es sort `created_at DESC, id
   DESC`, so `id` breaks ties for stable paging; `cls` requests `Sort=desc` on the log
   timestamp and has no secondary `id` order.
 - **`cls` has no `retention_days`.** Retention is owned by the CLS topic lifecycle

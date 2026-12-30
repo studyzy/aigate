@@ -74,7 +74,7 @@ For the `aigatectl` management CLI, see [docs/CLI.md](docs/CLI.md).
 - **Built for model access, not general API traffic.** Routing, quotas,
   credentials, usage and webhooks are first-class concepts, not plugin chains.
   Where a capability needs another backend, its **implementation is replaceable**
-  rather than chained: request logging ships `none` / `sqlite` / `es` / `cls`
+  rather than chained: request logging ships `none` / `sqlite` / `postgres` / `mysql` / `es` / `cls`
   behind one interface (see [docs/request-log.md](docs/request-log.md)).
 - **Production-extracted.** AIGate is the model-access layer of
   [ClawPro](https://cloud.tencent.com/document/product/213/129156), so its
@@ -195,8 +195,8 @@ access are defaults, not add-ons. The full story is in
   HMAC-SM3 under `crypto-provider: gm`), retries, and queryable
   delivery records (older rows are pruned after `-webhook-delivery-retention-days`,
   default 7 days).
-- **Observability and audit** — optional request logs (`none` / `sqlite` / `es` /
-  `cls`), log callbacks (`langfuse` / `langfuse_otel`), Prometheus `GET /metrics`
+- **Observability and audit** — optional request logs (`none` / `sqlite` / `postgres` /
+  `mysql` / `es` / `cls`), log callbacks (`langfuse` / `langfuse_otel`), Prometheus `GET /metrics`
   with built-in threshold alerting (webhook events plus in-site and optional email
   notifications), and an append-only admin audit log with CSV export.
 - **Admin API** — models, credentials, keys, users, groups, projects, quota
@@ -408,7 +408,7 @@ is the only way to point at a YAML file (no implicit discovery).
 | `-master-key` | `AIGATE_MASTER_KEY` | (empty) | 64-hex or base64 32-byte master key (algorithm selected by `-crypto-provider`: AES-256-GCM for `international`, SM4-GCM for `gm`, SM4 key derived via HKDF-SM3); required unless `-dev` is set (`-dev`: empty = plaintext + warning) |
 | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old key for an online rotation window; requires `-master-key` and must differ from it; rotates seven encrypted columns to the current key and algorithm (provider-only switch does not start rotation) |
 | `-migrate-encrypt` | — | `false` | One-off: convert plaintext and legacy/old-algorithm ciphertexts to the current key and algorithm across seven columns, then exit; `failed > 0` exits non-zero (requires a master key) |
-| `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `es` or `cls` |
+| `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `postgres`, `mysql`, `es` or `cls` |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON config passed verbatim to the request-log plugin |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | JSON config file path (takes precedence); put ES/CLS credentials here so they stay out of argv |
 | `-callback` | `AIGATE_CALLBACK` | `none` | Log callback implementation: `none` (default, off), `langfuse` or `langfuse_otel`. An unknown name is rejected at startup. |

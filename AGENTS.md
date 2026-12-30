@@ -69,7 +69,7 @@ make test-e2e-webui # 浏览器 e2e（Playwright chromium + 临时 SQLite + mock
 | `internal/accounting` | 同步用量记账入口（Recorder）与 outbox 派生投影 worker |
 | `internal/finops` | FinOps 成本告警（燃烧率、日突增）评估与月度项目/分组 showback 聚合 |
 | `internal/callback` | LLM 调用日志回调插件契约、注册表与异步投递（Langfuse / OTLP） |
-| `internal/requestlog` | 数据面请求日志插件契约（SQLite / Elasticsearch / CLS） |
+| `internal/requestlog` | 数据面请求日志插件契约（SQLite / MySQL / PostgreSQL / Elasticsearch / CLS） |
 | `internal/piimask` | 日志与回调中的 PII 掩码；可逆令牌化辅助 |
 | `internal/tokenvault` | 可逆令牌化的「令牌 → 原文」映射存储 |
 | `internal/imagex` | 发送上游前的内联图片兼容性规整 |

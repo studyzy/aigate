@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **MySQL and PostgreSQL request-log backends.** Adds `mysql` and `postgres` as `-request-log` implementations backed by GORM with their own self-migrated `request_logs` table (independent of the main database schema and DSN), configured via `dsn` (required) and `retention_days` (default 7, 0 = keep forever).
+
 - **Custom API passthrough routes.** Adds a `custom-passthrough` upstream protocol family and a
   prefix-mirror data-plane ingress `/custom/{name}` / `/custom/{name}/{rest...}` (any HTTP method):
   after route resolution by service-model `name_key` or global alias (with key binding, allow-lists,
