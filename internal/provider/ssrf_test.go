@@ -876,6 +876,25 @@ func TestDoSSRFProtectedRequest_BlocksDisallowedSchemes(t *testing.T) {
 	}
 }
 
+// TestDoSSRFProtectedRequestNoRedirect_BlocksLoopback 与 TestDoSSRFProtectedRequest_BlocksLoopback
+// 同构造：不跟随重定向的变体同样必须在 URL 层拦下回环 / 私网 / 元数据目标。
+func TestDoSSRFProtectedRequestNoRedirect_BlocksLoopback(t *testing.T) {
+	for _, raw := range []string{
+		"http://127.0.0.1/",
+		"http://10.0.0.1/",
+		"http://169.254.169.254/latest/meta-data/",
+		"file:///etc/passwd",
+	} {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, raw, nil)
+		if err != nil {
+			t.Fatalf("create request %q: %v", raw, err)
+		}
+		if _, err := DoSSRFProtectedRequestNoRedirect(req, time.Second); err == nil || !errors.Is(err, errSSRFBlocked) {
+			t.Fatalf("DoSSRFProtectedRequestNoRedirect(%q) error = %v, want errSSRFBlocked", raw, err)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // 私网 / 回环放行开关
 // ---------------------------------------------------------------------------

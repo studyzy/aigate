@@ -484,6 +484,21 @@ func DoSSRFProtectedRequest(req *http.Request, timeout time.Duration) (*http.Res
 	return httpClientForTimeout(timeout).Do(req)
 }
 
+// DoSSRFProtectedRequestNoRedirect 与 DoSSRFProtectedRequest 相同（先做 URL 级 SSRF 校验，
+// 拨号仍走共享的 SSRF 安全 Transport），但不跟随上游重定向：CheckRedirect 返回
+// http.ErrUseLastResponse，3xx 响应照常返回，供自定义透传入口原样透传响应。
+// 克隆 client 后替换 CheckRedirect，避免修改进程内按超时共享的 client 实例。
+func DoSSRFProtectedRequestNoRedirect(req *http.Request, timeout time.Duration) (*http.Response, error) {
+	if err := validateOutboundURL(req.Context(), req.URL.String()); err != nil {
+		return nil, err
+	}
+	c := *httpClientForTimeout(timeout)
+	c.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return c.Do(req)
+}
+
 // DoSSRFProtectedRequestWithRetry 与 DoSSRFProtectedRequest 相同，但按请求 ctx
 // 携带的重试预算（WithRetryBudget）在读取响应体前重发连接失败与 429/5xx/529。
 //

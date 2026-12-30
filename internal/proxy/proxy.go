@@ -381,6 +381,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/files/{id}/content", h.withGroupTreeCache(h.handleFilesGetByID))
 	mux.HandleFunc("GET /v1/files/{id...}", h.withGroupTreeCache(h.handleFilesGetByID))
 	mux.HandleFunc("DELETE /v1/files/{id...}", h.withGroupTreeCache(h.handleFilesDelete))
+	// 自定义透传入口：任意方法、任意多段子路径；只挂请求级组树缓存（请求体不读入内存、
+	// 不走 chat 解析与 Agent 识别），由 handler 自己完成鉴权、路由、准入、透传与记账。
+	mux.HandleFunc("/custom/{name}", h.withGroupTreeCache(h.handleCustomPassthrough))
+	mux.HandleFunc("/custom/{name}/{rest...}", h.withGroupTreeCache(h.handleCustomPassthrough))
 }
 
 // withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；
