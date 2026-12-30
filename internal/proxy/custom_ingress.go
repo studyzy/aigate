@@ -16,7 +16,8 @@ package proxy
 // 本文件实现自定义 API 透传入口（/custom/{name} 与 /custom/{name}/{rest...}）：
 // 鉴权（内部身份 / x-api-key / Bearer）→ 路由名解析与候选过滤（仅 custom 叶子）→
 // 配额与密钥限流准入 → 价目预检与凭据解析 → 流式透传（出站经 SSRF 防护、不跟随重定向、
-// 请求体与响应体都不落地内存）→ 按次计费记账（仅上游 2xx 的 per_call 记数量 1）。
+// 请求体与响应体都不落地内存）→ 按快照计价模式记账（仅上游 2xx：per_call 记数量 1，
+// field 从响应字段提取数量并聚合）。
 
 import (
 	"context"
@@ -30,6 +31,7 @@ import (
 	"time"
 
 	"aigate/internal/auth"
+	"aigate/internal/customusage"
 	"aigate/internal/model"
 	"aigate/internal/protocol"
 	"aigate/internal/provider"
@@ -384,6 +386,11 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 	}
 	defer resp.Body.Close()
 
+	var usageParser *customusage.Parser
+	if price.PricingMode == model.PricingModeField && isSuccessStatus(resp.StatusCode) {
+		usageParser = customusage.NewParser(resp.Header.Get("Content-Type"), price.UsageField, price.UsageAggregate)
+	}
+
 	copyCustomResponseHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
@@ -391,6 +398,10 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
+			// 先投递解析器再写客户端：写客户端失败或中断时，已读到的数量仍能入账。
+			if usageParser != nil {
+				usageParser.Feed(buf[:n])
+			}
 			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
 				slog.Warn("custom passthrough response write failed",
 					"error", writeErr, "provider_model_id", up.ID, "status", resp.StatusCode)
@@ -409,17 +420,35 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	h.recordCustomPassthroughUsage(r.Context(), key, resolved, price.PricingMode, resp.StatusCode, start)
+	var usageQuantity int64
+	if isSuccessStatus(resp.StatusCode) {
+		switch price.PricingMode {
+		case model.PricingModePerCall:
+			usageQuantity = 1
+		case model.PricingModeField:
+			qty, found := usageParser.Finish()
+			if found {
+				usageQuantity = qty
+			} else {
+				slog.Warn("custom usage field not found",
+					"route", name, "status", resp.StatusCode,
+					"content_type", resp.Header.Get("Content-Type"))
+			}
+		}
+	}
+
+	h.recordCustomPassthroughUsage(r.Context(), key, resolved, resp.StatusCode, usageQuantity, start)
 }
 
-// recordCustomPassthroughUsage 记录自定义透传用量：仅上游 2xx 且价目为 per_call 时记数量 1，
-// 其余数量 0；结算限流租约并把配额预占交给同步记账入口（脱离请求取消，独立超时）。
+// recordCustomPassthroughUsage 记录自定义透传用量：quantity 由调用方按快照计价模式算出
+// （仅上游 2xx：per_call 为 1、field 为提取数量，其余为 0）；结算限流租约并把配额预占
+// 交给同步记账入口（脱离请求取消，独立超时）。
 func (h *Handler) recordCustomPassthroughUsage(
 	ctx context.Context,
 	key *model.APIKey,
 	resolved *model.Resolved,
-	pricingMode string,
 	statusCode int,
+	quantity int64,
 	start time.Time,
 ) {
 	if st := rateLimitStateFromContext(ctx); st != nil {
@@ -427,10 +456,6 @@ func (h *Handler) recordCustomPassthroughUsage(
 	}
 	if h.usage == nil {
 		return
-	}
-	var quantity int64
-	if isSuccessStatus(statusCode) && pricingMode == model.PricingModePerCall {
-		quantity = 1
 	}
 	entry := model.LLMUsageLog{
 		APIKeyID:        key.ID,

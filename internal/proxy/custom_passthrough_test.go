@@ -19,8 +19,10 @@ package proxy_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,6 +32,7 @@ import (
 
 	"aigate/internal/accounting"
 	"aigate/internal/billing"
+	"aigate/internal/customusage"
 	"aigate/internal/model"
 	"aigate/internal/protocol"
 	"aigate/internal/proxy"
@@ -193,6 +196,25 @@ func mustCreateCustomPrice(t *testing.T, store *model.Store, providerModelID uin
 	}
 	if err := store.CreateProviderModelPrice(ctx(), p, nil); err != nil {
 		t.Fatalf("create custom price: %v", err)
+	}
+	return *p
+}
+
+// mustCreateCustomFieldPrice 为上游模型追加一份过去生效的 field 计价价目快照。
+func mustCreateCustomFieldPrice(t *testing.T, store *model.Store, providerModelID uint, unitPriceNanos int64, field, aggregate string) model.AIModelPrice {
+	t.Helper()
+	p := &model.AIModelPrice{
+		ProviderModelID: providerModelID,
+		Currency:        "CNY",
+		EffectiveAt:     time.Now().Add(-time.Hour).UTC(),
+		PeakHours:       "{}",
+		PricingMode:     model.PricingModeField,
+		UnitPriceNanos:  unitPriceNanos,
+		UsageField:      field,
+		UsageAggregate:  aggregate,
+	}
+	if err := store.CreateProviderModelPrice(ctx(), p, nil); err != nil {
+		t.Fatalf("create custom field price: %v", err)
 	}
 	return *p
 }
@@ -963,6 +985,378 @@ func TestCustomPassthrough_ClientCancelStillAccountsOnce(t *testing.T) {
 	}
 	if row.CostVendorNanos != unitPrice || row.CostPlatformNanos != unitPrice {
 		t.Fatalf("row costs = %d/%d, want %d both", row.CostVendorNanos, row.CostPlatformNanos, unitPrice)
+	}
+	if row.PriceID != price.ID {
+		t.Fatalf("row price id = %d, want %d", row.PriceID, price.ID)
+	}
+	rows := quotaReservations(t, e)
+	if len(rows) != 1 || rows[0].Status != model.QuotaReservationSettled {
+		t.Fatalf("quota reservations = %v, want exactly one settled row", rows)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Task 9：响应字段提取接入透传入口（JSON/SSE 提取、未命中归零、非 2xx 不计费、中断入账）
+// ---------------------------------------------------------------------------
+
+// TestCustomPassthrough_FieldPricingJSON 覆盖 2xx JSON 响应按嵌套字段路径提取数量并按单价计费，
+// 响应体逐字节透传。
+func TestCustomPassthrough_FieldPricingJSON(t *testing.T) {
+	t.Parallel()
+
+	const (
+		unitPrice = int64(1_500_000)
+		field     = "data.usage.items.0.tokens"
+		body      = `{"data":{"usage":{"items":[{"tokens":7}]}}}`
+	)
+	e := newCustomBillingEnv(t, respondConstantJSON(http.StatusOK, body))
+	up := mustCreateProviderModel(t, e.store, customPassthroughModel("custom-json-field", e.upstream.URL))
+	price := mustCreateCustomFieldPrice(t, e.store, up.ID, unitPrice, field, model.UsageAggregateLast)
+	svc, key, token := bindCustomRoute(t, e, "json-field", up)
+
+	resp := doCustomRequest(t, e, nil, http.MethodGet, "/custom/json-field/items", token, nil, nil)
+	assertStatus(t, resp, http.StatusOK)
+	if got := resp.Header.Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", got)
+	}
+	if got := readBody(t, resp); got != body {
+		t.Fatalf("response body = %q, want %q", got, body)
+	}
+
+	read := waitUsageLogRows(t, e.dsn, 1)
+	row := latestUsageLog(t, read)
+	if row.StatusCode != http.StatusOK || row.UsageQuantity != 7 {
+		t.Fatalf("row status/quantity = %d/%d, want 200/7", row.StatusCode, row.UsageQuantity)
+	}
+	wantCost := unitPrice * 7
+	if row.CostVendorNanos != wantCost || row.CostPlatformNanos != wantCost {
+		t.Fatalf("row costs = %d/%d, want %d both", row.CostVendorNanos, row.CostPlatformNanos, wantCost)
+	}
+	if row.PriceID != price.ID {
+		t.Fatalf("row price id = %d, want %d", row.PriceID, price.ID)
+	}
+	if row.APIKeyID != key.ID || row.ProviderModelID != up.ID || row.ServiceModelID != svc.ID {
+		t.Fatalf("row identities = %+v, want key=%d up=%d svc=%d", row, key.ID, up.ID, svc.ID)
+	}
+}
+
+// TestCustomPassthrough_FieldPricingSSE 覆盖 SSE 响应：last 取最后一个命中事件、sum 逐帧累加，
+// 中间缺字段事件无碍，响应流逐字节透传。
+func TestCustomPassthrough_FieldPricingSSE(t *testing.T) {
+	t.Parallel()
+
+	const unitPrice = int64(2_000_000)
+	cases := []struct {
+		name      string
+		aggregate string
+		events    []string
+		wantQty   int64
+	}{
+		{
+			name:      "last aggregate takes final matching event",
+			aggregate: model.UsageAggregateLast,
+			events: []string{
+				"data: {\"usage\":{\"total_tokens\":3}}\n\n",
+				"data: {\"choices\":[]}\n\n",
+				"data: {\"usage\":{\"total_tokens\":11}}\n\n",
+				"data: [DONE]\n\n",
+			},
+			wantQty: 11,
+		},
+		{
+			name:      "sum aggregate adds matching events",
+			aggregate: model.UsageAggregateSum,
+			events: []string{
+				"data: {\"usage\":{\"total_tokens\":4}}\n\n",
+				"data: {\"choices\":[]}\n\n",
+				"data: {\"usage\":{\"total_tokens\":6}}\n\n",
+				"data: [DONE]\n\n",
+			},
+			wantQty: 10,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := strings.Join(tc.events, "")
+			e := newCustomBillingEnv(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				flusher, _ := w.(http.Flusher)
+				for _, event := range tc.events {
+					_, _ = io.WriteString(w, event)
+					if flusher != nil {
+						flusher.Flush()
+					}
+				}
+			})
+			up := mustCreateProviderModel(t, e.store, customPassthroughModel("custom-sse-"+tc.aggregate, e.upstream.URL))
+			mustCreateCustomFieldPrice(t, e.store, up.ID, unitPrice, "usage.total_tokens", tc.aggregate)
+			_, _, token := bindCustomRoute(t, e, "sse-"+tc.aggregate, up)
+
+			resp := doCustomRequest(t, e, nil, http.MethodPost, "/custom/sse-"+tc.aggregate+"/events", token, nil, nil)
+			assertStatus(t, resp, http.StatusOK)
+			if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
+				t.Fatalf("Content-Type = %q, want text/event-stream", got)
+			}
+			if got := readBody(t, resp); got != body {
+				t.Fatalf("response body = %q, want byte-identical stream %q", got, body)
+			}
+			read := waitUsageLogRows(t, e.dsn, 1)
+			row := latestUsageLog(t, read)
+			if row.StatusCode != http.StatusOK || row.UsageQuantity != tc.wantQty {
+				t.Fatalf("row status/quantity = %d/%d, want 200/%d", row.StatusCode, row.UsageQuantity, tc.wantQty)
+			}
+			wantCost := unitPrice * tc.wantQty
+			if row.CostVendorNanos != wantCost || row.CostPlatformNanos != wantCost {
+				t.Fatalf("row costs = %d/%d, want %d both", row.CostVendorNanos, row.CostPlatformNanos, wantCost)
+			}
+		})
+	}
+}
+
+// TestCustomPassthrough_FieldMissingChargesZero 覆盖 2xx 非 JSON、无字段、负值与超 8 MiB 响应：
+// 数量 0、费用 0 且响应仍逐字节透传。
+func TestCustomPassthrough_FieldMissingChargesZero(t *testing.T) {
+	t.Parallel()
+
+	const unitPrice = int64(1_000_000)
+	const overflowPrefix = `{"usage":{"total_tokens":9},"pad":"`
+	const overflowSuffix = `"}`
+	padLen := customusage.JSONBufferCap + 1 - len(overflowPrefix) - len(overflowSuffix)
+	if padLen <= 0 {
+		t.Fatalf("padding length = %d, want positive", padLen)
+	}
+	cases := []struct {
+		name        string
+		slug        string
+		contentType string
+		body        string
+	}{
+		{"non JSON content type", "nonjson", "text/plain", `{"usage":{"total_tokens":9}}`},
+		{"field absent", "nofield", "application/json", `{"ok":true}`},
+		{"negative value", "negative", "application/json", `{"usage":{"total_tokens":-3}}`},
+		{"json buffer overflow", "oversize", "application/json", overflowPrefix + strings.Repeat("x", padLen) + overflowSuffix},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := tc.body
+			e := newCustomBillingEnv(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, body)
+			})
+			up := mustCreateProviderModel(t, e.store, customPassthroughModel("custom-missing-"+tc.slug, e.upstream.URL))
+			mustCreateCustomFieldPrice(t, e.store, up.ID, unitPrice, "usage.total_tokens", model.UsageAggregateLast)
+			_, _, token := bindCustomRoute(t, e, "missing-"+tc.slug, up)
+
+			resp := doCustomRequest(t, e, nil, http.MethodGet, "/custom/missing-"+tc.slug+"/data", token, nil, nil)
+			assertStatus(t, resp, http.StatusOK)
+			if got := resp.Header.Get("Content-Type"); got != tc.contentType {
+				t.Fatalf("Content-Type = %q, want %q", got, tc.contentType)
+			}
+			if got := readBody(t, resp); got != body {
+				t.Fatalf("response body length = %d, want byte-identical length %d", len(got), len(body))
+			}
+			read := waitUsageLogRows(t, e.dsn, 1)
+			row := latestUsageLog(t, read)
+			if row.StatusCode != http.StatusOK || row.UsageQuantity != 0 {
+				t.Fatalf("row status/quantity = %d/%d, want 200/0", row.StatusCode, row.UsageQuantity)
+			}
+			if row.CostVendorNanos != 0 || row.CostPlatformNanos != 0 {
+				t.Fatalf("row costs = %d/%d, want 0 both", row.CostVendorNanos, row.CostPlatformNanos)
+			}
+		})
+	}
+}
+
+// TestCustomPassthrough_FieldPricingNon2xxNotCharged 覆盖非 2xx 响应即使带字段也不计费，
+// 状态与响应体原样透传。
+func TestCustomPassthrough_FieldPricingNon2xxNotCharged(t *testing.T) {
+	t.Parallel()
+
+	const (
+		unitPrice = int64(2_000_000)
+		body      = `{"error":"upstream failure","usage":{"total_tokens":9}}`
+	)
+	cases := []struct {
+		name   string
+		slug   string
+		status int
+	}{
+		{"4xx with usage field", "4xx", http.StatusBadRequest},
+		{"5xx with usage field", "5xx", http.StatusServiceUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newCustomBillingEnv(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, body)
+			})
+			up := mustCreateProviderModel(t, e.store, customPassthroughModel("custom-non2xx-"+tc.slug, e.upstream.URL))
+			mustCreateCustomFieldPrice(t, e.store, up.ID, unitPrice, "usage.total_tokens", model.UsageAggregateLast)
+			_, _, token := bindCustomRoute(t, e, "non2xx-"+tc.slug, up)
+
+			resp := doCustomRequest(t, e, nil, http.MethodGet, "/custom/non2xx-"+tc.slug+"/data", token, nil, nil)
+			if resp.StatusCode != tc.status {
+				t.Fatalf("status = %d, want %d (body=%s)", resp.StatusCode, tc.status, readBody(t, resp))
+			}
+			if got := readBody(t, resp); got != body {
+				t.Fatalf("response body = %q, want %q", got, body)
+			}
+			read := waitUsageLogRows(t, e.dsn, 1)
+			row := latestUsageLog(t, read)
+			if row.StatusCode != tc.status || row.UsageQuantity != 0 {
+				t.Fatalf("row status/quantity = %d/%d, want %d/0", row.StatusCode, row.UsageQuantity, tc.status)
+			}
+			if row.CostVendorNanos != 0 || row.CostPlatformNanos != 0 {
+				t.Fatalf("row costs = %d/%d, want 0 both", row.CostVendorNanos, row.CostPlatformNanos)
+			}
+		})
+	}
+}
+
+// TestCustomPassthrough_FieldNotFoundWarns 覆盖 2xx 字段未命中时记录结构化告警；
+// 字段值为 0 视为命中，不计费但不再告警。
+func TestCustomPassthrough_FieldNotFoundWarns(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	const unitPrice = int64(1_000_000)
+	e := newCustomBillingEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if r.URL.Path == "/zero" {
+			_, _ = io.WriteString(w, `{"usage":{"total_tokens":0}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	})
+
+	missUp := mustCreateProviderModel(t, e.store, customPassthroughModel("custom-field-warn", e.upstream.URL))
+	mustCreateCustomFieldPrice(t, e.store, missUp.ID, unitPrice, "usage.total_tokens", model.UsageAggregateLast)
+	_, _, missToken := bindCustomRoute(t, e, "field-warn", missUp)
+	resp := doCustomRequest(t, e, nil, http.MethodGet, "/custom/field-warn/data", missToken, nil, nil)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	waitUsageLogRows(t, e.dsn, 1)
+	logged := logs.String()
+	for _, want := range []string{`msg="custom usage field not found"`, "route=field-warn", "status=200", "content_type=application/json"} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("warn log = %q, want contains %q", logged, want)
+		}
+	}
+	if got := strings.Count(logged, "custom usage field not found"); got != 1 {
+		t.Fatalf("warn log occurrences = %d, want 1", got)
+	}
+
+	zeroUp := mustCreateProviderModel(t, e.store, customPassthroughModel("custom-field-zero", e.upstream.URL))
+	mustCreateCustomFieldPrice(t, e.store, zeroUp.ID, unitPrice, "usage.total_tokens", model.UsageAggregateLast)
+	_, _, zeroToken := bindCustomRoute(t, e, "field-zero", zeroUp)
+	resp = doCustomRequest(t, e, nil, http.MethodGet, "/custom/field-zero/zero", zeroToken, nil, nil)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	read := waitUsageLogRows(t, e.dsn, 2)
+	row := latestUsageLog(t, read)
+	if row.StatusCode != http.StatusOK || row.UsageQuantity != 0 {
+		t.Fatalf("zero row status/quantity = %d/%d, want 200/0", row.StatusCode, row.UsageQuantity)
+	}
+	if row.CostVendorNanos != 0 || row.CostPlatformNanos != 0 {
+		t.Fatalf("zero row costs = %d/%d, want 0 both", row.CostVendorNanos, row.CostPlatformNanos)
+	}
+	if got := strings.Count(logs.String(), "custom usage field not found"); got != 1 {
+		t.Fatalf("warn log occurrences after zero value = %d, want 1", got)
+	}
+}
+
+// customDisconnectWriter 在首个响应体字节写出时让写出失败并取消请求 ctx，模拟客户端瞬时断开。
+type customDisconnectWriter struct {
+	http.ResponseWriter
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (w *customDisconnectWriter) Write([]byte) (int, error) {
+	w.once.Do(w.cancel)
+	return 0, io.ErrClosedPipe
+}
+
+func (w *customDisconnectWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// disconnectOnFirstStreamWrite 返回在首个响应体写出失败并取消请求 ctx 的中间件。
+func disconnectOnFirstStreamWrite() func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			next.ServeHTTP(&customDisconnectWriter{ResponseWriter: w, cancel: cancel}, r.WithContext(ctx))
+		})
+	}
+}
+
+// TestCustomPassthrough_FieldPricingClientInterruptStillAccounts 覆盖客户端中断导致响应写出失败时：
+// 已从上游读到并提取的数量仍入账且只记一次（解析投递先于写客户端）。
+func TestCustomPassthrough_FieldPricingClientInterruptStillAccounts(t *testing.T) {
+	t.Parallel()
+
+	const (
+		unitPrice = int64(2_000_000)
+		event     = "data: {\"usage\":{\"total_tokens\":4}}\n\n"
+	)
+	stop := make(chan struct{})
+	var stopOnce sync.Once
+	t.Cleanup(func() { stopOnce.Do(func() { close(stop) }) })
+	e := newCustomBillingEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		_, _ = io.WriteString(w, event)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-stop:
+		}
+	}, disconnectOnFirstStreamWrite())
+	up := mustCreateProviderModel(t, e.store, customPassthroughModel("custom-field-cancel", e.upstream.URL))
+	price := mustCreateCustomFieldPrice(t, e.store, up.ID, unitPrice, "usage.total_tokens", model.UsageAggregateLast)
+	_, key, token := bindCustomRoute(t, e, "field-cancel", up)
+	if _, err := e.store.UpdateAPIKey(ctx(), key.ID, map[string]any{
+		"token_quota_rules": `[{"mode":"day","limit":100000}]`,
+	}); err != nil {
+		t.Fatalf("update key quota rules: %v", err)
+	}
+	e.client.Timeout = 5 * time.Second
+
+	resp := doCustomRequest(t, e, nil, http.MethodGet, "/custom/field-cancel/stream", token, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	read := waitUsageLogRows(t, e.dsn, 1)
+	time.Sleep(50 * time.Millisecond)
+	if n := countRows(t, read, &model.LLMUsageLog{}); n != 1 {
+		t.Fatalf("llm_usage_logs rows = %d, want exactly 1 after client disconnect", n)
+	}
+	row := latestUsageLog(t, read)
+	if row.StatusCode != http.StatusOK || row.UsageQuantity != 4 {
+		t.Fatalf("row status/quantity = %d/%d, want 200/4", row.StatusCode, row.UsageQuantity)
+	}
+	wantCost := unitPrice * 4
+	if row.CostVendorNanos != wantCost || row.CostPlatformNanos != wantCost {
+		t.Fatalf("row costs = %d/%d, want %d both", row.CostVendorNanos, row.CostPlatformNanos, wantCost)
 	}
 	if row.PriceID != price.ID {
 		t.Fatalf("row price id = %d, want %d", row.PriceID, price.ID)
