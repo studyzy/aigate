@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +59,11 @@ func (f stdFlagValue) ValueType() string {
 	if fl == nil {
 		return "string"
 	}
+	return flagTypeName(fl)
+}
+
+// flagTypeName 按 flag.Getter 的底层类型给出逻辑值类型（int / bool / duration / string）。
+func flagTypeName(fl *flag.Flag) string {
 	getter, ok := fl.Value.(flag.Getter)
 	if !ok {
 		return "string"
@@ -74,10 +80,10 @@ func (f stdFlagValue) ValueType() string {
 	}
 }
 
-// validateYAMLKeys 严格检查 YAML 顶层键：只允许 flag 名集合（排除 config），
-// 未知键（包括值为 null 的未知键）与已知键的 null 值一律拒绝。
-// 校验基于 yaml/v3 原始解析结果，避免 viper 对 null 键值的静默丢弃。
-func validateYAMLKeys(path string, known map[string]bool) error {
+// validateYAMLKeys 严格检查 YAML 顶层键与值类型：
+// 只允许 flag 名集合（排除 config），未知键（包括值为 null 的未知键）与已知键的 null 值一律拒绝；
+// 已知键按对应 flag 的原始类型核对 YAML 值类型，避免 viper 的弱类型转换静默接受非法值。
+func validateYAMLKeys(path string, kinds map[string]string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("load config %s: %w", path, err)
@@ -87,11 +93,96 @@ func validateYAMLKeys(path string, known map[string]bool) error {
 		return fmt.Errorf("load config %s: %w", path, err)
 	}
 	for key, value := range raw {
-		if !known[key] {
+		kind, ok := kinds[key]
+		if !ok {
 			return fmt.Errorf("load config %s: unknown config key %q", path, key)
 		}
 		if value == nil {
 			return fmt.Errorf("load config %s: config key %q must not be null", path, key)
+		}
+		if err := validateYAMLValue(kind, value); err != nil {
+			return fmt.Errorf("load config %s: config key %q %s", path, key, err)
+		}
+	}
+	return nil
+}
+
+// validateYAMLValue 按 flag 的原始类型校验 YAML 顶层值：
+// duration 必须是 YAML string 且 time.ParseDuration 成功；int 必须是 YAML 整数；
+// bool 必须是 YAML bool；string 必须是 YAML string（拒绝 map/list/bool/int/float）。
+func validateYAMLValue(kind string, value any) error {
+	switch kind {
+	case "int":
+		if !isYAMLInt(value) {
+			return errors.New("must be an integer")
+		}
+	case "bool":
+		if _, ok := value.(bool); !ok {
+			return errors.New("must be a boolean")
+		}
+	case "duration":
+		s, ok := value.(string)
+		if !ok {
+			return errors.New("must be a duration string")
+		}
+		if _, err := time.ParseDuration(s); err != nil {
+			return fmt.Errorf("must be a valid duration: %w", err)
+		}
+	default:
+		if _, ok := value.(string); !ok {
+			return errors.New("must be a string")
+		}
+	}
+	return nil
+}
+
+// isYAMLInt 判断 YAML 原始值是否为可放入 int 的整数（yaml/v3 按范围给出 int/int64/uint64）。
+func isYAMLInt(value any) bool {
+	maxInt := int64(^uint(0) >> 1)
+	minInt := -maxInt - 1
+	switch v := value.(type) {
+	case int:
+		return true
+	case int64:
+		return v >= minInt && v <= maxInt
+	case uint64:
+		return v <= uint64(maxInt)
+	default:
+		return false
+	}
+}
+
+// envName 返回 flag 键对应的 AIGATE_* 环境变量名（- 换 _，全大写）。
+func envName(key string) string {
+	return "AIGATE_" + strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
+}
+
+// validateEnvValues 对未被显式 flag 覆盖的非空环境变量做严格类型校验：
+// int 用 strconv.Atoi、bool 用 strconv.ParseBool、duration 用 time.ParseDuration，
+// 避免 viper 的弱类型转换静默接受非法值（如 0x10）；显式 flag 优先，被覆盖的 env 不校验。
+func validateEnvValues(changed map[string]bool, kinds map[string]string) error {
+	for key, kind := range kinds {
+		if changed[key] {
+			continue
+		}
+		envKey := envName(key)
+		raw, ok := os.LookupEnv(envKey)
+		if !ok || raw == "" {
+			continue
+		}
+		switch kind {
+		case "int":
+			if _, err := strconv.Atoi(raw); err != nil {
+				return fmt.Errorf("invalid integer in environment variable %s: %q", envKey, raw)
+			}
+		case "bool":
+			if _, err := strconv.ParseBool(raw); err != nil {
+				return fmt.Errorf("invalid boolean in environment variable %s: %q", envKey, raw)
+			}
+		case "duration":
+			if _, err := time.ParseDuration(raw); err != nil {
+				return fmt.Errorf("invalid duration in environment variable %s: %q", envKey, raw)
+			}
 		}
 	}
 	return nil
@@ -273,12 +364,12 @@ func Load(args []string) (*Config, error) {
 	}
 	changed := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { changed[f.Name] = true })
-	known := map[string]bool{}
+	kinds := map[string]string{}
 	fs.VisitAll(func(f *flag.Flag) {
 		if f.Name == "config" {
 			return
 		}
-		known[f.Name] = true
+		kinds[f.Name] = flagTypeName(f)
 	})
 
 	v := viper.New()
@@ -289,7 +380,7 @@ func Load(args []string) (*Config, error) {
 		if err := v.ReadInConfig(); err != nil {
 			return nil, fmt.Errorf("load config %s: %w", configPath, err)
 		}
-		if err := validateYAMLKeys(configPath, known); err != nil {
+		if err := validateYAMLKeys(configPath, kinds); err != nil {
 			return nil, err
 		}
 	}
@@ -304,6 +395,11 @@ func Load(args []string) (*Config, error) {
 		v.SetDefault(f.Name, f.DefValue)
 		_ = v.BindFlagValue(f.Name, stdFlagValue{fs: fs, name: f.Name, changed: changed[f.Name]})
 	})
+	// 环境变量严格校验必须在 UnmarshalExact 之前：viper 弱类型解码会静默接受 0x10 等非法字面量；
+	// 显式 flag 优先，被 flag 覆盖的 env 不参与校验。
+	if err := validateEnvValues(changed, kinds); err != nil {
+		return nil, err
+	}
 	cfg := &Config{}
 	if err := v.UnmarshalExact(cfg); err != nil {
 		if configPath != "" {

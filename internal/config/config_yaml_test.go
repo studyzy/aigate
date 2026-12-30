@@ -41,7 +41,8 @@ func TestLoad_YAMLValues(t *testing.T) {
 	t.Setenv("AIGATE_METRICS_PUBLIC", "")
 	t.Setenv("AIGATE_RESPONSE_BACKGROUND_TIMEOUT", "")
 	t.Setenv("AIGATE_CRYPTO_PROVIDER", "")
-	path := writeYAML(t, "addr: \":9090\"\ndb-dsn: \"yaml.db\"\nmetrics-public: true\nresponse-background-timeout: 45m\ncrypto-provider: gm\n")
+	t.Setenv("AIGATE_USAGE_BUFFER", "")
+	path := writeYAML(t, "addr: \":9090\"\ndb-dsn: \"yaml.db\"\nusage-buffer: 128\nmetrics-public: true\nresponse-background-timeout: 45m\ncrypto-provider: gm\n")
 	cfg, err := config.Load([]string{"-config", path})
 	if err != nil {
 		t.Fatalf("Load(-config %s) err = %v", path, err)
@@ -54,6 +55,9 @@ func TestLoad_YAMLValues(t *testing.T) {
 	}
 	if cfg.DBDSN != "yaml.db" {
 		t.Fatalf("DBDSN = %q, want yaml.db", cfg.DBDSN)
+	}
+	if cfg.UsageBuffer != 128 {
+		t.Fatalf("UsageBuffer = %d, want 128", cfg.UsageBuffer)
 	}
 	if !cfg.MetricsPublic {
 		t.Fatal("MetricsPublic = false, want true")
@@ -137,6 +141,35 @@ func TestLoad_YAMLUnknownAndNullKeysRejected(t *testing.T) {
 			t.Fatalf("Load(-config %s) succeeded, want error", path)
 		}
 	})
+}
+
+// TestLoad_YAMLInvalidValueTypesRejected：YAML 值类型必须与 flag 原始类型一致，
+// 避免 viper 弱类型解码把 30/403.9/true/1 静默转换（duration/int/bool/string）。
+func TestLoad_YAMLInvalidValueTypesRejected(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{"duration given int", "response-background-timeout: 30\n"},
+		{"duration string without unit", "response-background-timeout: \"30\"\n"},
+		{"int given float", "quota-exceeded-status: 403.9\n"},
+		{"int given bool", "usage-buffer: true\n"},
+		{"bool given int", "dev: 1\n"},
+		{"bool given string", "allow-response-storage: \"true\"\n"},
+		{"string given int", "addr: 123\n"},
+		{"string given bool", "db-type: true\n"},
+		{"string given float", "addr: 1.5\n"},
+		{"string given list", "addr: [a, b]\n"},
+		{"string given map", "addr: {host: 127.0.0.1}\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeYAML(t, tc.content)
+			if _, err := config.Load([]string{"-config", path}); err == nil {
+				t.Fatalf("Load(-config %s) with %q succeeded, want error", path, tc.content)
+			}
+		})
+	}
 }
 
 // TestLoad_ConfigFlagNotTreatedAsUnknownKey：-config 不得进入 viper 键集合，回归 has invalid keys: config。
@@ -333,6 +366,20 @@ func TestLoad_FlagOverridesInvalidEnv(t *testing.T) {
 			t.Fatalf("ResponseBackgroundTimeout = %v, want 90s", cfg.ResponseBackgroundTimeout)
 		}
 	})
+
+	t.Run("bool env", func(t *testing.T) {
+		t.Setenv("AIGATE_QUOTA_FAIL_OPEN", "not-a-bool")
+		if _, err := config.Load(nil); err == nil {
+			t.Fatal("Load(nil) with invalid bool env succeeded, want error")
+		}
+		cfg, err := config.Load([]string{"-quota-fail-open=true"})
+		if err != nil {
+			t.Fatalf("Load(flag over invalid bool env) err = %v", err)
+		}
+		if !cfg.QuotaFailOpen {
+			t.Fatal("QuotaFailOpen = false, want true")
+		}
+	})
 }
 
 // TestLoad_InvalidEnvStillRejectedWithoutOverride：未被 flag 覆盖的非法环境变量仍然拒绝启动。
@@ -341,6 +388,13 @@ func TestLoad_InvalidEnvStillRejectedWithoutOverride(t *testing.T) {
 		t.Setenv("AIGATE_USAGE_BUFFER", "not-a-number")
 		if _, err := config.Load(nil); err == nil {
 			t.Fatal("Load(nil) with invalid usage buffer env succeeded, want error")
+		}
+	})
+
+	t.Run("int env hex rejected", func(t *testing.T) {
+		t.Setenv("AIGATE_USAGE_BUFFER", "0x10")
+		if _, err := config.Load(nil); err == nil {
+			t.Fatal("Load(nil) with hex usage buffer env succeeded, want error")
 		}
 	})
 
