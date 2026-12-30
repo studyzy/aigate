@@ -90,7 +90,7 @@ func TestE2E_PGFreshInit(t *testing.T) {
 			"finops_alert_states":       true,
 			"agent_ua_samples":          true,
 			"agent_profiles":            true,
-			"session_workdirs":          true,
+			"sessions":                  true,
 			"quota_buckets":             true,
 			"quota_reservations":        true,
 			"quota_reservation_items":   true,

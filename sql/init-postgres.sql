@@ -1148,16 +1148,27 @@ CREATE TABLE IF NOT EXISTS "agent_profiles" (
     PRIMARY KEY ("name")
 );
 
--- Agent session workdirs: one row per API-key-scoped session holding the first captured working directory.
--- Model: internal/model/session_workdir.go.
-CREATE TABLE IF NOT EXISTS "session_workdirs" (
+-- Sessions: one row per API-key-scoped session, holding its identifiers, ownership snapshot,
+-- agent, first captured working directory and first/last activity time.
+-- Model: internal/model/session.go.
+CREATE TABLE IF NOT EXISTS "sessions" (
     "session_key" VARCHAR(64)  NOT NULL,
-    "work_dir" VARCHAR(512) NOT NULL DEFAULT '',
+    "session_id" VARCHAR(128) NOT NULL DEFAULT '',
+    "parent_session_id" VARCHAR(128) NOT NULL DEFAULT '',
+    "api_key_id" BIGINT NOT NULL DEFAULT 0,
+    "user_id" BIGINT NOT NULL DEFAULT 0,
+    "group_id" BIGINT NOT NULL DEFAULT 0,
     "agent" VARCHAR(64)  NOT NULL DEFAULT '',
+    "work_dir" VARCHAR(512) NOT NULL DEFAULT '',
     "created_at" TIMESTAMP(3)  NOT NULL,
-    "updated_at" TIMESTAMP(3)  NOT NULL,
+    "last_seen_at" TIMESTAMP(3)  NOT NULL,
     PRIMARY KEY ("session_key")
 );
+
+CREATE INDEX IF NOT EXISTS "idx_sessions_api_key_id" ON "sessions" ("api_key_id");
+CREATE INDEX IF NOT EXISTS "idx_sessions_user_id" ON "sessions" ("user_id");
+CREATE INDEX IF NOT EXISTS "idx_sessions_group_id" ON "sessions" ("group_id");
+CREATE INDEX IF NOT EXISTS "idx_sessions_last_seen_at" ON "sessions" ("last_seen_at");
 
 -- Per-scope cost spike alert threshold overrides (group / project); NULL component = inherit the global setting.
 -- One row per (scope_type, scope_id); a row with both components NULL is deleted (full inheritance).
