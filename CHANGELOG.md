@@ -168,6 +168,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and session and turn time ranges now use `started_at = min(created_at)` and
   `ended_at = max(created_at + latency)`. Historical rows have no session fields and are not
   backfilled, and requests without a session identifier never appear in the sessions tab.
+- **`turns` entity table.** New `turns` table (API-Key-scoped 64-hex `turn_key` primary key, written in
+  the same transaction as every usage ledger row; `CREATE TABLE IF NOT EXISTS` in
+  `sql/20261230-turns.sql` and `sql/init.sql`) stores the turn source (`header` / `inferred`), the raw
+  header `turn_id`, the ownership snapshot (`session_key` / `api_key_id` / `user_id` / `group_id`),
+  `agent`, and `created_at` / `last_seen_at`; non-empty metadata is fixed on first write and blank
+  fields are only filled in. This round writes the table only: existing read paths keep aggregating
+  from `llm_usage_logs`, and historical rows are not backfilled (legacy rows without `turn_key` still
+  fall back to single turns). `docs/er-diagram.md` updated.
 - **Memory library page.** The WebUI adds a Security → Memory library page at /ui/memory for
   creating, editing and deleting API-key-to-MemoryCore identity bindings; bindings apply only when
   the gateway runs with -memory=core. With no bindings yet, the page shows a step-by-step setup
@@ -180,6 +188,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Configurable workdir rules and `/my` workdir usage dashboard.** `settings.agent_workdir_rules` holds up to 100 ordered `{agent, pattern}` rules (each `pattern` a Go RE2 regex of at most 512 bytes with exactly one capture group, each `agent` a canonical Agent name); the default seed covers `codex`, `kilo-code` and `dsh`, is written once on startup when the column is still empty, and an explicit `[]` saved by an administrator is never re-seeded. `GET` and `PUT /admin/settings` add `agent_workdir_rules` (always an array; `null` or invalid rules return `400` with an `agent_workdir_rules` prefix; `[]` clears it; omitted keeps the current value; only the `agent_workdir_rules` column is written; saving reloads the rule snapshot immediately on the writing instance and other instances converge within 30 seconds; `settings` audit records the before/after rule text only). On the three chat ingresses (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`) the gateway extracts a candidate working directory from the pre-rewrite raw request body (system prompt and user text up to 16 KiB, never assistant/tool output or prompt text stored), after the Agent is resolved and before Agent context prompt rewriting/injection and Responses history merging. The first successfully extracted directory is fixed per API-Key-scoped session in the new `session_workdirs` table (earlier empty `work_dir` rows of that session are backfilled once); sessionless requests only record the candidate on their own row; extraction or session-table failures only log warnings and never block or alter requests. Every usage row gains `work_dir` (empty when unknown or non-chat). `GET /api/user/usage/dashboard` adds `group_by=work_dir` (rows carry `work_dir`, empty string = unknown directory) and the `/my` dashboard adds a 「工作目录使用汇总」 / Working directory usage tab; this dimension serves only the `/my` personal dashboard with the existing isolation and does not appear in admin dashboards, exports, usage logs or request logs, and historical `work_dir` values are not backfilled. Schema changes: `llm_usage_logs.work_dir`, `settings.agent_workdir_rules`, new `session_workdirs` table, incremental script `sql/20261230-agent-workdir.sql`, `sql/init.sql` and the ER diagram updated. No new control-plane route, `aigatectl` command or flag; docs (`API*.md`, `openapi.yaml` plus snapshot, `deploy*.md`, `WEBUI.zh-CN.md`) updated.
 
 ### Changed
+
+- **Generic turn inference and derived sessions.** Turn grouping now runs for all chat clients rather
+  than only the known profiles: without a turn header, a chat request that is not auxiliary, is not a
+  stateful Responses continuation (`previous_response_id` / `conversation`), and carries counted human
+  user messages is grouped by its explicit session identifier (`settings.session_identify_rules` header
+  rules plus request-body fallbacks) and the counted user-message sequence. Clients with no explicit
+  session identifier (opencode without session headers, bare requests, and other clients outside the
+  declared profiles) derive `aigate-auto:<first 32 hex of sha256(first counted user message)>` as their
+  session identifier, and that derived session enters `sessions` / `GET /admin/usage/sessions` under an
+  API-Key-scoped key. Codex `turn_id` grouping and the existing injection/auxiliary rules for DSH, omp,
+  Claude Code CLI, pi, Kilo Code and Codex are unchanged; auxiliary requests, stateful Responses,
+  non-chat ingresses and requests with no counted user messages remain `single`. Known limitation:
+  derived identifiers collide on content — under one API key, different conversations with the same
+  first counted user message merge into one session, and identical counted message sequences (for
+  example repeated identical scripts) merge into one turn. Only OpenAPI descriptions, docs and the
+  embedded snapshot changed; no route, parameter, field or CLI command was added.
 
 - **Request log headers switch from allowlist to denylist.** `request_headers` and
   `response_headers` now record every request/response header as-is as a JSON object except

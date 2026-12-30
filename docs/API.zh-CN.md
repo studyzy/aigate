@@ -3036,9 +3036,21 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 可能命中不同的轮次集合。
 
 `source` 取值：`header`（请求头 `X-Conversation-Request-ID` 显式指定，`turn_id` 为该头原始值）、
-`inferred`（无轮次请求头，Codex 按客户端 `turn_id` 或回退会话与最新用户提问推断，或由 dsh、omp、Claude Code CLI、pi、Kilo Code 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
-为空的历史行，接口把空的存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、
-`turn_id` 为空串。`currency` 取 `settings.platform_currency`，轮与调用金额均以该币种计。
+`inferred`（无轮次请求头：按显式或派生会话标识 + 计入的真人用户消息序列推断；Codex 提供 `turn_id`
+时按会话 + `turn_id` 精确分组）、`single`（单条轮；包括 `turn_key` 为空的历史行，接口把空的
+存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、`turn_id` 为空串。`currency`
+取 `settings.platform_currency`，轮与调用金额均以该币种计。
+
+通用推断适用于所有 chat 客户端（含无会话头、无轮次头的 opencode 等未命中声明表的客户端）：在非
+辅助请求、非有状态 Responses（仅带 `previous_response_id` / `conversation` 续接且无 `turn_id`）且
+请求体存在计入的真人用户消息时，按「显式会话标识（或派生会话标识）+ 计入用户消息序列」推断；显式
+会话标识来自 `settings.session_identify_rules` 头部规则与请求体兜底（见下文「会话识别规则」），全部
+缺失时由首条计入用户消息派生 `aigate-auto:<sha256(首条计入消息)前32位>`（44 字节）会话标识并按
+API Key 作用域填入会话键（同一首条消息的不同会话会合并）。Codex 提供 `turn_id` 时仍精确分组；已知
+客户端（DSH、omp、Claude Code CLI、pi、Kilo Code、Codex）的注入消息过滤与辅助请求判定规则保持不变
+（见下）。辅助请求、有状态 Responses、非 chat 入口或没有计入用户消息的请求按 `single` 处理且不派生
+会话。
+
 DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-id`，其次
 `session-id` / `session_id` / `x-client-request-id` / `x-session-id`，最后请求体
 `prompt_cache_key`；推断时忽略 DSH 注入的上下文与通知消息，以会话内最新开轮消息（真人提问，
@@ -3200,6 +3212,13 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
 控制字符的标识按缺失处理。`session_id` 与 `parent_session_id` 取自 `sessions` 实体。会话键包含
 API Key 作用域（`api_key_id` + 标识哈希）：同一 `session_id` 在不同 API Key 下是互不合并的两个会话。
 历史 `llm_usage_logs` 会话在升级/启动时一次性回填 `sessions`（无会话标识的旧行不出现）。
+
+无显式会话标识的 chat 请求在轮次推断成功时由派生标识进入会话列表：派生标识为
+`aigate-auto:<sha256(首条计入用户消息)前32位>`，`session_id` 以 `aigate-auto:` 开头（非 chat 入口、
+辅助请求、有状态 Responses 与无计入用户消息的请求不派生，仍不进入会话列表）。派生会话只按
+API Key 作用域与首条计入用户消息分组；已知限制是同一 API Key 下首条计入用户消息相同的不同会话会
+合并为一个会话，计入用户消息序列完全相同的轮次也会合并（例如同内容重复脚本/请求）；不同 API Key
+之间不合并。
 
 归属与元数据：`api_key_id` / `user_id` / `group_id` / `session_id` / `parent_session_id` 取自
 `sessions` 实体。实体在首次写入用量账本时记录当时的归属快照；后续只补空字段，不覆盖已有归属。
@@ -3900,7 +3919,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 - **会话标识**：按数组顺序扫描 `header` 列，跳过 Agent 不匹配或规则未配置 `header` 的项，取第一条去空白后非空的请求头值并按 `sanitizeSessionID` 清洗（去空白；超 128 字节、非法 UTF-8、含 C0/DEL 控制字符按缺失处理，不回退）。配置规则全部未命中且为聊天入口时回退既有客户端请求体来源：Codex 取 `client_metadata`/`x-codex-turn-metadata` 的 `thread_id`、`session_id`，Claude 取 metadata 的 `session_id`，随后各既有客户端回退 `prompt_cache_key`；非聊天入口只按配置规则读请求头。解析出合法标识时写入 `llm_usage_logs.session_key`/`session_id`，会话键为 `sha256(JSON [api_key_id, session_id])` 的 64 位十六进制。
 - **父会话标识**：按数组顺序扫描 `parent_header` 列，规则同 `header`；命中但清洗失败按缺失处理且不回退请求体。全部未命中且为聊天入口时，Codex 取元数据 `parent_thread_id`，其次 `parent_session_id`，`thread_source=subagent` 且无父字段时回退 `session_id`（顶层 subagent 的父会话即根会话）；其他客户端不读请求体父字段。父标识仅在会话标识非空且父标识不同于自身时写入 `sessions.parent_session_id`（忽略自环）。
 - **默认种子**：`settings.session_identify_rules` 列为空串（尚未初始化）时，启动阶段一次性写入上方 GET 示例中的 41 条规则（顺序即优先级）；显式保存 `[]` 后重启不会重新写入。默认种子包含：全局 `X-Conversation-ID`、`x-deepseek-harness-session-id`；既有 codex / omp / dsh / claude-cli / pi / kilo-code 的会话头顺序；opencode 的 `x-opencode-session-id` > `x-session-affinity` > `x-session-id` > `x-opencode-session`；claude-cli 子代理优先 `x-claude-code-agent-id`（主会话仍用 `x-claude-code-session-id`）；父会话头 DSH、Claude Code（`x-claude-code-parent-agent-id`、`x-claude-code-session-id`）、OpenCode 以及通用 `X-Parent-Session-Id` 兜底。
-- **与轮次无关**：只做会话与父会话识别，不改变轮次分类逻辑；辅助请求、有状态 Responses 续接与内部路由调用只要解析出会话标识就记录会话。
+- **与轮次无关**：只做会话与父会话识别，不改变轮次分类逻辑；辅助请求、有状态 Responses 续接与内部路由调用只要解析出会话标识就记录会话。显式会话缺失时，chat 轮次推断成功会派生 `aigate-auto:` 会话并写入 `sessions`（见 `/admin/usage/turns`）。
 
 `sessions` 表与合并迁移：
 
