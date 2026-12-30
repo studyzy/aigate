@@ -241,7 +241,7 @@ export function ProvidersPage() {
 
                 {isOpen ? (
                   <div className="border-t border-line bg-surface-muted/60 px-4 py-3">
-                    <div className="grid min-w-[1210px] grid-cols-[minmax(200px,1.2fr)_110px_150px_minmax(120px,0.7fr)_minmax(170px,1fr)_380px] items-center gap-3 px-3 pb-1 text-xs font-medium text-slate-500">
+                    <div className="grid min-w-[930px] grid-cols-[minmax(150px,1.2fr)_84px_130px_minmax(88px,0.7fr)_minmax(70px,0.6fr)_328px] items-center gap-3 px-3 pb-1 text-xs font-medium text-slate-500">
                       <div />
                       <div>{t("model.mode")}</div>
                       <div />
@@ -259,7 +259,7 @@ export function ProvidersPage() {
                         return (
                           <div key={mg.key}>
                             <div
-                              className="grid min-w-[1210px] grid-cols-[minmax(200px,1.2fr)_110px_150px_minmax(120px,0.7fr)_minmax(170px,1fr)_380px] items-center gap-3 rounded-lg bg-surface px-3 py-2 text-sm"
+                              className="grid min-w-[930px] grid-cols-[minmax(150px,1.2fr)_84px_130px_minmax(88px,0.7fr)_minmax(70px,0.6fr)_328px] items-center gap-3 rounded-lg bg-surface px-3 py-2 text-sm"
                               data-testid={"model-row-" + mg.modelId}
                             >
                               <div className="min-w-0">
