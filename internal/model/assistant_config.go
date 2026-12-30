@@ -397,7 +397,7 @@ func validateAssistantKeyBindingsForOwner(
 	ownerID, groupID uint,
 	bindings []uint,
 ) error {
-	msg, err := (&Store{db: tx}).ValidateKeyBindingModelScope(ctx, ownerID, groupID, bindings)
+	msg, err := (&Store{db: tx, dialect: dialectOfDB(tx)}).ValidateKeyBindingModelScope(ctx, ownerID, groupID, bindings)
 	if err != nil {
 		return fmt.Errorf("validate assistant key binding scope: %w", err)
 	}

@@ -14,6 +14,8 @@
 package model
 
 import (
+	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -44,5 +46,24 @@ func TestUsageTurnKeyExprDialect(t *testing.T) {
 		if strings.Contains(got, "CONCAT") || !strings.Contains(got, "'r:' || o.id") {
 			t.Errorf("%s expression = %q, want || form", d, got)
 		}
+	}
+}
+
+// TestWithTxPreservesDialect 验证事务内派生的 Store 继承连接方言（否则 MySQL 会丢 FOR UPDATE）。
+func TestWithTxPreservesDialect(t *testing.T) {
+	s, err := Open(DBTypeSQLite, filepath.Join(t.TempDir(), "dialect.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	// 人工标记为 MySQL 方言，断言事务内 Store 原样继承，不依赖真实 MySQL 连接。
+	s.dialect = DialectMySQL
+	err = s.WithTx(context.Background(), func(tx *Store) error {
+		if !tx.hasRowLock() {
+			t.Errorf("tx dialect = %s, want inherited %s", tx.dialect, DialectMySQL)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("with tx: %v", err)
 	}
 }
