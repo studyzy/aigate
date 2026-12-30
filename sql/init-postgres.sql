@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS "users" (
     -- active_username_key: active non-project users carry the lowercased username, all other rows NULL;
     -- uniqueness of username is enforced by its unique index below.
     "active_username_key" VARCHAR(128)
-        GENERATED ALWAYS AS (CASE WHEN "type" = 'user' AND "deleted_at" = '1970-01-01 00:00:00.000' AND "username" <> '' THEN lower("username") ELSE NULL END),
+        GENERATED ALWAYS AS (CASE WHEN "type" = 'user' AND "deleted_at" = '1970-01-01 00:00:00.000' AND "username" <> '' THEN lower("username") ELSE NULL END) STORED,
     "created_at" TIMESTAMP(3)     NOT NULL,
     "updated_at" TIMESTAMP(3)     NOT NULL,
     PRIMARY KEY ("id"),
@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS "ai_model" (
     -- active_name_key: active down rows carry name_key, all other rows NULL; unique below.
     -- Enforces one active service model per normalized name without a partial index.
     "active_name_key" VARCHAR(191)
-        GENERATED ALWAYS AS (CASE WHEN "model_type" = 'down' AND "deleted_at" = '1970-01-01 00:00:00.000' THEN "name_key" ELSE NULL END),
+        GENERATED ALWAYS AS (CASE WHEN "model_type" = 'down' AND "deleted_at" = '1970-01-01 00:00:00.000' THEN "name_key" ELSE NULL END) STORED,
     "display_name" VARCHAR(191)    NOT NULL DEFAULT '',
     "description" VARCHAR(512)    NOT NULL DEFAULT '',
     "aliases" TEXT            NOT NULL,
