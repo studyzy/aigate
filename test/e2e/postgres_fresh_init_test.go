@@ -23,7 +23,7 @@ package e2e
 // 与 bootstrap），但第一次真正读写就会报错。
 //
 // 本用例清空 public schema 后只导入 sql/init-postgres.sql，再驱动真实二进制，覆盖：
-//  1. 全新 schema 上建出全部 59 张表；
+//  1. 全新 schema 上建出全部 60 张表；
 //  2. 数据面转发与用量落库（写 llm_usage_logs、读 settings）；
 //  3. 全表自检：逐表 SELECT，任何缺列都会在这里暴露。
 //
