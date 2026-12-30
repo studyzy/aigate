@@ -7680,6 +7680,113 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  # ------------------------------------------------------------------
+  # 管理面：Agent 透明代理（Agent Proxy）
+  # ------------------------------------------------------------------
+  /admin/proxy/config:
+    get:
+      tags: [admin]
+      summary: 读取 Agent 透明代理配置
+      description: |
+        返回本进程是否启用 Agent 透明代理与当前持久化的主机规则。`proxy_enabled` 只反映本进程是否
+        配置了代理监听地址（`-proxy-addr` / `AIGATE_PROXY_ADDR`，默认空即关闭），不随 `PUT` 改变；
+        `hosts` 恒为数组（无规则时为 `[]`，不为 `null`），按保存顺序原样返回，`host` 已归一化为小写。
+        代理禁用时仍可读取，且配置可先行预置。仅 `role=admin` 可访问（`group_admin` / `project_admin`
+        返回 403）。规则在每次代理 `CONNECT` 时从数据库重新读取，因此保存后立即对多实例生效；
+        存储内容损坏或无法解析时按空名单处理（全部拒绝），绝不 fail-open。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 代理配置（`proxy_enabled` 为本进程实际启用状态，`hosts` 恒为数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyConfig'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [admin]
+      summary: 更新 Agent 透明代理主机规则
+      description: |
+        全量替换代理主机规则（`hosts` 为完整替换数组；省略、`null` 或 `[]` 均清空全部规则）。
+        严格校验并归一化：`host` 去首尾空白并转小写，须为合法 DNS 域名（不超 253 字节，不含 `/`、`:`、
+        `@`、`*`，拒绝空串、IP 字面量及非法 DNS label），不接受端口或 scheme。`action` 只能是
+        `inspect` 或 `tunnel`；同一 `host` 不得重复；数组最多 256 条。JSON 非法或任一规则不合法返回
+        400（英文校验信息）且不改库。代理未启用时也允许预配置。
+        成功返回更新后的完整 `ProxyConfig`（结构与 GET 一致），并写入管理面审计日志：
+        `resource_type=agent_proxy`、`action=update`、`resource_name=agent_proxy`，`changes` 记录
+        `hosts` 的 before/after。仅 `role=admin` 可访问（`group_admin` / `project_admin` 返回 403）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProxyConfigUpdateRequest'
+      responses:
+        '200':
+          description: 更新后的代理配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyConfig'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/proxy/ca:
+    get:
+      tags: [admin]
+      summary: 下载 Agent 透明代理根 CA 公钥证书
+      description: |
+        下载本实例根 CA 的公钥证书 PEM：响应 `Content-Type: application/x-pem-file`、
+        `Content-Disposition: attachment; filename="aigate-proxy-ca.pem"`，供企业通过 MDM/镜像下发到
+        客户端信任存储（如 Node 的 `NODE_EXTRA_CA_CERTS`、Python 的 `REQUESTS_CA_BUNDLE`/`SSL_CERT_FILE`）。
+        只返回公钥证书；CA 私钥加密存储且没有任何导出通道。代理未启用（未配置 `-proxy-addr`）或 CA
+        尚未生成时返回 409 `proxy is not enabled`。仅 `role=admin` 可访问（`group_admin` /
+        `project_admin` 返回 403）。
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: CA 公钥证书 PEM 附件
+          headers:
+            Content-Disposition:
+              description: 固定为 `attachment; filename="aigate-proxy-ca.pem"`
+              schema:
+                type: string
+          content:
+            application/x-pem-file:
+              schema:
+                type: string
+                description: 公钥证书 PEM 文本（`-----BEGIN CERTIFICATE-----` …）
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: 代理未启用（未配置 `-proxy-addr`）或 CA 尚未生成（`proxy is not enabled`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/auth/login:
     post:
       tags: [user]
@@ -18214,3 +18321,51 @@ components:
           type: string
           enum: [completed, failed, cancelled, aborted]
       required: [status]
+
+    # ------------------------------------------------------------------
+    # 管理面：Agent 透明代理
+    # ------------------------------------------------------------------
+    ProxyHostRule:
+      type: object
+      description: 一条代理主机规则：`host` 决定命中，`action` 决定处理方式。
+      properties:
+        host:
+          type: string
+          description: |
+            合法 DNS 域名；保存时去首尾空白并转小写。不接受 scheme、端口、通配符（`*`）、userinfo、
+            IP 地址字面量或空串，最长 253 字节，每个 DNS label 为 1–63 位且只含字母、数字或连字符。
+          example: api.openai.com
+        action:
+          type: string
+          enum: [inspect, tunnel]
+          description: |
+            `inspect`：终结 TLS 并按推理入口做内容级审计与护栏（仅 `inspect` 主机会被签发叶证书）；
+            `tunnel`：仅做 SSRF 安全拨号与 TCP 盲转发，不终结 TLS、不采集内容。
+          example: inspect
+      required: [host, action]
+
+    ProxyConfig:
+      type: object
+      description: 管理面读写代理配置的对外结构。
+      properties:
+        proxy_enabled:
+          type: boolean
+          description: 本进程是否配置了代理监听地址（`-proxy-addr` / `AIGATE_PROXY_ADDR`）；默认关闭。
+          example: true
+        hosts:
+          type: array
+          description: 主机规则列表，恒为数组（无规则时为 `[]`，不为 `null`）；按保存顺序返回，最多 256 条。
+          items:
+            $ref: '#/components/schemas/ProxyHostRule'
+      required: [proxy_enabled, hosts]
+
+    ProxyConfigUpdateRequest:
+      type: object
+      description: |
+        全量替换主机规则的请求体；`hosts` 省略、`null` 或 `[]` 均清空全部规则。
+        校验规则见 `ProxyHostRule` 与 `PUT /admin/proxy/config` 说明。
+      properties:
+        hosts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProxyHostRule'

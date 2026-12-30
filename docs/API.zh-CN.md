@@ -6733,6 +6733,26 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 
 `aigatectl assistant ...` 命令见 [docs/CLI.zh-CN.md](CLI.zh-CN.md)，迁移、轮换与代理配置见 [docs/deploy.zh-CN.md](deploy.zh-CN.md)。
 
+### 3.22 Agent 透明代理
+
+Agent HTTPS 透明代理（由 `-proxy-addr` / `AIGATE_PROXY_ADDR` 配置的前向代理监听，见 [docs/deploy.zh-CN.md](deploy.zh-CN.md)）的管理面配置与 CA 下发接口。三条路由仅 `role=admin` 可访问：使用 `Authorization: Bearer <ADMIN_TOKEN>` 或 `aigate_session` Cookie（写操作须带 `X-CSRF-Token`）；`group_admin` 与 `project_admin` 访问返回 `403 insufficient role`。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/admin/proxy/config` | 返回 `{"proxy_enabled": bool, "hosts": [{"host": "...", "action": "inspect"\|"tunnel"}]}`；`proxy_enabled` 反映本进程是否配置了代理监听，不随 `PUT` 改变 |
+| PUT | `/admin/proxy/config` | 全量替换主机规则（`{"hosts": [...]}`），严格校验并归一化，返回同一 `ProxyConfig` 结构；非法输入返回 400 且不改库；写管理面审计记录 |
+| GET | `/admin/proxy/ca` | 返回 CA 公钥证书 PEM（`200`，`Content-Type: application/x-pem-file`，`Content-Disposition: attachment; filename="aigate-proxy-ca.pem"`）；代理未启用或 CA 尚未生成时返回 `409 proxy is not enabled` |
+
+**配置对象**：`proxy_enabled` 仅在本进程配置了代理监听地址（`-proxy-addr` / `AIGATE_PROXY_ADDR`，默认空即关闭）时为 `true`；代理禁用时仍可读取并预配置主机规则。`hosts` 恒为数组（无规则为 `[]`，不为 `null`），按保存顺序返回且 `host` 已归一化为小写。代理在每次 `CONNECT` 时从数据库重新读取规则，因此保存后立即对多实例生效；存储内容损坏或无法解析时按空名单处理（全部拒绝），绝不 fail-open。
+
+保存时严格校验并归一化主机规则：`host` 去首尾空白并转小写，须为合法 DNS 域名（最长 253 字节；label 为 1–63 位 `a-z`、`0-9`、`-` 且首尾为字母数字），不接受 scheme、端口、通配符（`*`）、userinfo 或 IP 字面量；`action` 只能是 `inspect` 或 `tunnel`；同一 `host` 不得重复；最多 256 条。`hosts` 省略、`null` 或 `[]` 均清空全部规则。JSON 非法或任一规则不合法返回 `400` 英文校验信息（如 `invalid proxy host ...`、`invalid proxy action ...`、`duplicate proxy host ...`、`proxy hosts: at most 256 rules are allowed, got ...`）且不改库。
+
+`action` 语义：`inspect` 使用网关 CA 签发的叶证书终结 TLS，并对四类推理入口做内容级审计与护栏；`tunnel` 仅经 SSRF 安全拨号做 TCP 盲转发，不终结 TLS、不采集内容。不在名单内的主机一律拒绝。CA 公钥证书只用于 `inspect` 主机的 TLS 终结；这些接口不暴露任何叶证书。
+
+**CA 下载**：`GET /admin/proxy/ca` 返回网关根 CA 的公钥证书 PEM（`-----BEGIN CERTIFICATE-----` …），供企业通过 MDM/镜像下发或配置工具的自定义 CA 环境变量（如 `NODE_EXTRA_CA_CERTS`、`SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`，以工具实际支持为准）。接口只返回公钥证书；CA 私钥加密存储，没有任何导出通道。代理未启用或 CA 尚未生成时返回 `409`，错误体 message 为 `proxy is not enabled`。不支持 CA 轮换/吊销；更换 CA 需要重新分发给客户端。
+
+`PUT /admin/proxy/config` 成功写管理面审计记录：`resource_type=agent_proxy`、`action=update`、`resource_name=agent_proxy`，`changes` 记录 `hosts` 的 before/after；`GET` 与被拒绝的写请求不写审计记录。三条接口分别对应 `aigatectl proxy config-get`、`aigatectl proxy config-update --data <json>` 与 `aigatectl proxy ca`（见 [docs/CLI.zh-CN.md](CLI.zh-CN.md)）。
+
 ## 4. 用户面
 
 前缀 `/api/user/*`。任意启用用户 token（`user`、`group_admin`、`project_admin` 或 `admin`）均可访问；这些路由也接受

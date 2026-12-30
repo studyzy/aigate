@@ -3,7 +3,7 @@
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
 `aigatectl` 是 AIGate 的管控命令行工具。它把管理面 `/admin/*`、用户面 `/api/user/*`
-与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **179 个端点** 变成 **179 条**稳定命令：每条命令对应一个
+与 `GET /healthz`、`GET /version`、`GET /metrics` 共 **182 个端点** 变成 **182 条**稳定命令：每条命令对应一个
 已暴露的端点，不做工作流编排，也不封装数据面 `/v1/*` 推理入口。响应体原样写到 stdout，
 诊断信息只写 stderr，退出码固定，便于 shell 脚本、`make` 与 CI 直接调用。
 
@@ -86,7 +86,7 @@ aigatectl assistant sessions --help     # 子组：list/create/get/update/delete
 token（如 `self usage summary`、`self keys list`、`self token get`、`assistant config get`、
 `assistant sessions list`、`assistant approvals decision`）。
 
-## 3. 命令总表（179 条）
+## 3. 命令总表（182 条）
 
 每行给出两种等价写法：反引号包裹的 `METHOD /path` 端点标记，以及箭头后「方法 +
 反引号路径」的请求行写法；命令表与 `docs/openapi.yaml` 的控制面端点一一对应。
@@ -273,11 +273,14 @@ token（如 `self usage summary`、`self keys list`、`self token get`、`assist
 | 177 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
 | 178 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
 | 179 | `usage sessions` | `GET /admin/usage/sessions` → GET `/admin/usage/sessions` | `aigatectl usage sessions` |
+| 180 | `proxy config-get` | `GET /admin/proxy/config` → GET `/admin/proxy/config` | `aigatectl proxy config-get` |
+| 181 | `proxy config-update` | `PUT /admin/proxy/config` → PUT `/admin/proxy/config` | `aigatectl proxy config-update --data '{"hosts":[{"host":"api.openai.com","action":"inspect"}]}'` |
+| 182 | `proxy ca` | `GET /admin/proxy/ca` → GET `/admin/proxy/ca` | `aigatectl proxy ca` |
 
 `health`、`build-info` 与 `metrics` 是单 token 命令（`aigatectl health`、`aigatectl build-info`、
 `aigatectl metrics`）：`health` 与 `build-info` 不需要任何凭据，`metrics` 使用 admin token；
 其余命令为 `<resource> <command>` 两级（`self` 与 `assistant` 子组为三级）。本地命令 `version` 与 `--help`
-不计入这 179 条 HTTP 命令。
+不计入这 182 条 HTTP 命令。
 带多段路径参数的命令用全局 flag 传参：`--id` 是前一段路径参数（正整数；`guardrails
 instantiate --id <template>`、`request-logs get --id <id>`、`assistant sessions *` /
 `assistant approvals decision` 的会话/审批 id 是字符串路径段，`calendar delete --id` 是日期），
@@ -498,4 +501,10 @@ aigatectl mcp import-openapi --data @manifest.json             # 清单文件的
   须先改为站点源地址（通知邮件链接追加 `/ui/...` 等 UI 路径）；`oidc_issuer_url` 须与 IdP 的
   `issuer` 值逐字节一致（含末尾 `/`）。`/api/auth/*` 端点
   （providers、会话登录与 OIDC start/callback）仅面向浏览器，不新增 `aigatectl` 命令。
+- 三条 `proxy` 命令封装 `/admin/proxy/*`：`proxy config-get` 返回本进程 `proxy_enabled` 标志与
+  已存储的主机规则；`proxy config-update --data` 在 `PUT /admin/proxy/config` 全量替换主机规则
+  （严格校验：只能是 DNS 域名，不接受 scheme/端口/通配符/IP 字面量，`action` 为 `inspect` 或
+  `tunnel`，host 不得重复，最多 256 条；非法输入返回 400）；`proxy ca` 下载 CA 公钥证书 PEM
+  （`application/x-pem-file`），原样写 stdout，不做 JSON 解码（代理未启用或 CA 尚未生成时
+  返回 `409 proxy is not enabled`）。三条 `proxy` 命令均不接受查询参数。
 - 2xx 响应体原样写 stdout（不解析、不重排、不加装饰）；非 2xx 的诊断信息只写 stderr。

@@ -2,9 +2,9 @@
 
 [English](CLI.md) | [简体中文](CLI.zh-CN.md)
 
-`aigatectl` is the AIGate management CLI. It turns **179** gateway endpoints — the admin
+`aigatectl` is the AIGate management CLI. It turns **182** gateway endpoints — the admin
 plane (`/admin/*`), the user plane (`/api/user/*`), `GET /healthz`, `GET /version` and
-`GET /metrics` — into **179** stable commands: one command per exposed endpoint, no
+`GET /metrics` — into **182** stable commands: one command per exposed endpoint, no
 workflow orchestration, and no wrapping of the data-plane `/v1/*` inference endpoints.
 Response bodies are written to stdout verbatim, diagnostics go only to stderr, and exit codes
 are fixed so shell scripts, `make`, and CI can consume the tool directly.
@@ -93,7 +93,7 @@ and `approvals`, take one more action token, so those command names have three t
 `self usage summary`, `self keys list`, `self token get`, `assistant config get`,
 `assistant sessions list`, `assistant approvals decision`).
 
-## 3. Command reference (179 commands)
+## 3. Command reference (182 commands)
 
 Each row gives two equivalent notations: a backticked `METHOD /path` endpoint token, and —
 after the arrow — the equivalent request-line form with the method plus a backticked path.
@@ -282,12 +282,15 @@ likewise there is no `GET /admin/projects/{id}`, so no `projects get` command ex
 | 177 | `assistant sessions cancel` | `POST /admin/assistant/sessions/{id}/cancel` → POST `/admin/assistant/sessions/{id}/cancel` | `aigatectl assistant sessions cancel --id sess-9f2a` |
 | 178 | `assistant approvals decision` | `POST /admin/assistant/approvals/{id}/decision` → POST `/admin/assistant/approvals/{id}/decision` | `aigatectl assistant approvals decision --id appr-7c1 --data @approval-decision.json` |
 | 179 | `usage sessions` | `GET /admin/usage/sessions` → GET `/admin/usage/sessions` | `aigatectl usage sessions` |
+| 180 | `proxy config-get` | `GET /admin/proxy/config` → GET `/admin/proxy/config` | `aigatectl proxy config-get` |
+| 181 | `proxy config-update` | `PUT /admin/proxy/config` → PUT `/admin/proxy/config` | `aigatectl proxy config-update --data '{"hosts":[{"host":"api.openai.com","action":"inspect"}]}'` |
+| 182 | `proxy ca` | `GET /admin/proxy/ca` → GET `/admin/proxy/ca` | `aigatectl proxy ca` |
 
 `health`, `build-info` and `metrics` are single-token commands (`aigatectl health`,
 `aigatectl build-info`, `aigatectl metrics`); `health` and `build-info` need no credentials
 while `metrics` uses the admin token. Every other command uses two tokens `<resource>
 <command>` (three for `self` and `assistant` subgroups). The local commands `version` and `--help` are
-not counted among these 179 HTTP commands.
+not counted among these 182 HTTP commands.
 Commands with more than one path parameter use global flags: `--id` is the first path
 parameter (positive integer, except `guardrails instantiate --id <template>`,
 `request-logs get --id <id>`, `calendar delete --id <date>` and the `assistant sessions *` /
@@ -546,5 +549,13 @@ aigatectl mcp import-openapi --data @manifest.json             # manifest file i
   value byte-for-byte, including any trailing slash. The `/api/auth/*` endpoints
   (providers, session login and OIDC start/callback) are browser-only and have no `aigatectl`
   commands.
+- The three `proxy` commands wrap `/admin/proxy/*`: `proxy config-get` returns the process
+  `proxy_enabled` flag and the stored host rules; `proxy config-update --data` replaces the
+  host rules on `PUT /admin/proxy/config` (strict validation: DNS hosts only, no scheme, port,
+  wildcard or IP literal, `action` is `inspect` or `tunnel`, unique hosts, at most 256 rules;
+  invalid input returns 400); `proxy ca` downloads the CA public certificate PEM
+  (`application/x-pem-file`) and prints it verbatim to stdout without JSON decoding
+  (409 `proxy is not enabled` when the proxy is disabled or the CA has not been generated
+  yet). None of the `proxy` commands takes a query flag.
 - 2xx response bodies are written to stdout verbatim (no parsing, reordering, or
   decoration); diagnostics for non-2xx go only to stderr.
