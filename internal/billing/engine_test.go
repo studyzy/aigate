@@ -19,8 +19,11 @@ package billing
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
+
+	"aigate/internal/model"
 )
 
 type fakeSource struct {
@@ -30,12 +33,17 @@ type fakeSource struct {
 	cal      Calendar
 	platform string
 	err      error
+	// calCalled 非 nil 时记录 Calendar 是否被读取，用于断言自定义计价不读日历。
+	calCalled *bool
 }
 
 func (f fakeSource) Model(context.Context, uint) (ModelInfo, error)            { return f.model, f.err }
 func (f fakeSource) Prices(context.Context, uint) ([]DatedPrice, error)        { return f.prices, f.err }
 func (f fakeSource) Rate(context.Context, string, string) ([]DatedRate, error) { return f.rate, f.err }
 func (f fakeSource) Calendar(context.Context, time.Time, time.Time) (Calendar, error) {
+	if f.calCalled != nil {
+		*f.calCalled = true
+	}
 	if f.cal == nil {
 		return NewCalendar(nil), nil
 	}
@@ -339,5 +347,125 @@ func TestEngine_ModelCurrencyEmptyCrossCurrencyUsesSnapshot(t *testing.T) {
 	}
 	if r.PlatformNanos != 14_400 || r.FXRateMicros != 7_200_000 {
 		t.Fatalf("PlatformNanos = %d fx=%d, want 14400 at 7.2", r.PlatformNanos, r.FXRateMicros)
+	}
+}
+
+// TestEngine_CustomPricingPerCall 验证 per_call 自定义计价：金额为单价 × 数量，
+// 忽略上游自报成本、峰谷判定与 token 基础价/费率，且不读取日历。
+func TestEngine_CustomPricingPerCall(t *testing.T) {
+	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC) // 周一 10:00，若启用峰谷则为高峰
+	sched, _ := ParsePeakSchedule(`{"timezone":"UTC","windows":[{"days":[1],"start":"09:00","end":"12:00"}]}`)
+	calCalled := false
+	src := fakeSource{
+		model: ModelInfo{Currency: "CNY", EnablePeak: true, UseUpstreamCost: true},
+		prices: []DatedPrice{{
+			ID: 11, EffectiveAt: at.Add(-time.Hour), Currency: "CNY", Schedule: sched,
+			Base:           BasePrice{Output: 9_000_000},
+			Rates:          []Rate{{Component: ComponentOutput, Period: "peak", ContextMinTokens: 0, AmountNanos: 8_000_000}},
+			PricingMode:    model.PricingModePerCall,
+			UnitPriceNanos: 2_000_000,
+		}},
+		platform:  "CNY",
+		calCalled: &calCalled,
+	}
+	eng := NewEngine(src, time.UTC)
+	r, err := eng.Compute(context.Background(), 1, Input{
+		At: at, Tokens: Tokens{Output: 1_000_000}, Quantity: 1, ReportedCost: ptr(9.99),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.VendorNanos != 2_000_000 || r.PlatformNanos != 2_000_000 || r.FXRateMicros != SameCurrencyRate {
+		t.Fatalf("per_call nanos = vendor %d platform %d fx %d, want 2000000 at SameCurrencyRate",
+			r.VendorNanos, r.PlatformNanos, r.FXRateMicros)
+	}
+	if r.FromUpstream || r.PricingPeriod != "" || r.Peak || r.PriceID != 11 {
+		t.Fatalf("per_call metadata = %+v", r)
+	}
+	if calCalled {
+		t.Fatal("custom pricing must not read the peak calendar")
+	}
+	r, err = eng.Compute(context.Background(), 1, Input{At: at, Quantity: 0, ReportedCost: ptr(9.99)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.VendorNanos != 0 || r.PlatformNanos != 0 || r.FromUpstream {
+		t.Fatalf("per_call quantity=0 result = %+v, want zero nanos not upstream", r)
+	}
+}
+
+// TestEngine_CustomPricingField 验证 field 自定义计价：按提取数量 × 单价计价，
+// 启用峰谷与费率行不影响金额，也不读取日历；跨币种折算复用既有汇率路径。
+func TestEngine_CustomPricingField(t *testing.T) {
+	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC) // 周一 10:00，若启用峰谷则为高峰
+	sched, _ := ParsePeakSchedule(`{"timezone":"UTC","windows":[{"days":[1],"start":"09:00","end":"12:00"}]}`)
+	calCalled := false
+	src := fakeSource{
+		model: ModelInfo{Currency: "USD", EnablePeak: true, UseUpstreamCost: true},
+		prices: []DatedPrice{{
+			ID: 12, EffectiveAt: at.Add(-time.Hour), Currency: "USD", Schedule: sched,
+			Base:           BasePrice{Input: 5_000_000, Output: 9_000_000},
+			Rates:          []Rate{{Component: ComponentInput, Period: "peak", ContextMinTokens: 0, AmountNanos: 8_000_000}},
+			PricingMode:    model.PricingModeField,
+			UnitPriceNanos: 1_000_000,
+		}},
+		rate:      []DatedRate{{EffectiveAt: at.Add(-time.Hour), RateMicros: 7_200_000}},
+		platform:  "CNY",
+		calCalled: &calCalled,
+	}
+	r, err := NewEngine(src, time.UTC).Compute(context.Background(), 1, Input{
+		At: at, Tokens: Tokens{Input: 1_000_000, Output: 1_000_000}, Quantity: 7,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1_000_000 × 7 = 7_000_000 纳元 USD，按 7.2 折算为 50_400_000 纳元 CNY。
+	if r.VendorNanos != 7_000_000 || r.PlatformNanos != 50_400_000 {
+		t.Fatalf("field nanos = vendor %d platform %d, want 7000000/50400000", r.VendorNanos, r.PlatformNanos)
+	}
+	if r.ModelCurrency != "USD" || r.PlatformCurrency != "CNY" || r.FXRateMicros != 7_200_000 {
+		t.Fatalf("field currency result = %+v", r)
+	}
+	if r.FromUpstream || r.PricingPeriod != "" || r.Peak || r.PriceID != 12 {
+		t.Fatalf("field metadata = %+v", r)
+	}
+	if calCalled {
+		t.Fatal("custom pricing must not read the peak calendar")
+	}
+}
+
+// TestEngine_CustomPricingSaturates 验证自定义计价乘积溢出时饱和到 MaxInt64，
+// 负数、零值一律归零。
+func TestEngine_CustomPricingSaturates(t *testing.T) {
+	at := offpeakAt
+	src := fakeSource{
+		model: ModelInfo{Currency: "CNY"},
+		prices: []DatedPrice{{
+			ID: 13, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+			PricingMode: model.PricingModeField, UnitPriceNanos: math.MaxInt64,
+		}},
+		platform: "CNY",
+	}
+	r, err := NewEngine(src, time.UTC).Compute(context.Background(), 1, Input{At: at, Quantity: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.VendorNanos != math.MaxInt64 || r.PlatformNanos != math.MaxInt64 {
+		t.Fatalf("overflow = vendor %d platform %d, want MaxInt64", r.VendorNanos, r.PlatformNanos)
+	}
+	for _, tc := range []struct {
+		unit, qty int64
+		want      int64
+	}{
+		{2_000_000, -1, 0},
+		{-2_000_000, 5, 0},
+		{2_000_000, 0, 0},
+		{0, math.MaxInt64, 0},
+		{math.MaxInt64, 1, math.MaxInt64},
+		{1_000_000, 7, 7_000_000},
+	} {
+		if got := CustomCostNanos(tc.unit, tc.qty); got != tc.want {
+			t.Fatalf("CustomCostNanos(%d, %d) = %d, want %d", tc.unit, tc.qty, got, tc.want)
+		}
 	}
 }

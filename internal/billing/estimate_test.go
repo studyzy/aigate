@@ -18,6 +18,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"aigate/internal/model"
 )
 
 // TestEstimatePlatformNanos 验证配额 cost 预估的平台币种纳元返回与失败语义：
@@ -119,6 +121,100 @@ func TestEstimatePlatformNanos(t *testing.T) {
 		}
 		if got != 0 {
 			t.Fatalf("platform nanos = %d, want 0 for free model", got)
+		}
+	})
+}
+
+// TestEstimatePlatformNanos_CustomPricing 验证自定义计价的配额预估口径：
+// per_call 按 1 次精确预估为（换算后的）平台币种单价，field 数量响应后才知道、预估为 0，
+// 仍要求有效价目、币种与汇率，缺失时 fail-closed 返回错误。
+func TestEstimatePlatformNanos_CustomPricing(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 4, 3, 6, 0, 0, 0, time.UTC)
+	customPrice := func(mode, currency string, unit int64) DatedPrice {
+		return DatedPrice{
+			ID:             2,
+			EffectiveAt:    at.Add(-time.Hour),
+			Currency:       currency,
+			PricingMode:    mode,
+			UnitPriceNanos: unit,
+		}
+	}
+
+	t.Run("per_call estimates converted platform unit price", func(t *testing.T) {
+		src := fakeSource{
+			model:    ModelInfo{Currency: "USD"},
+			prices:   []DatedPrice{customPrice(model.PricingModePerCall, "USD", 2_000_000)},
+			rate:     []DatedRate{{EffectiveAt: at.Add(-time.Hour), RateMicros: 7_100_000}},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{})
+		if err != nil {
+			t.Fatalf("EstimatePlatformNanos: %v", err)
+		}
+		// 2_000_000 纳元 USD × 7.1 = 14_200_000 纳元 CNY。
+		if got != 14_200_000 {
+			t.Fatalf("per_call platform nanos = %d, want 14200000", got)
+		}
+	})
+
+	t.Run("per_call same currency equals unit price", func(t *testing.T) {
+		src := fakeSource{
+			model:    ModelInfo{Currency: "CNY"},
+			prices:   []DatedPrice{customPrice(model.PricingModePerCall, "CNY", 3_000_000)},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{Input: 123, Output: 456})
+		if err != nil {
+			t.Fatalf("EstimatePlatformNanos: %v", err)
+		}
+		if got != 3_000_000 {
+			t.Fatalf("per_call platform nanos = %d, want 3000000", got)
+		}
+	})
+
+	t.Run("field estimates zero with valid price", func(t *testing.T) {
+		src := fakeSource{
+			model:    ModelInfo{Currency: "CNY"},
+			prices:   []DatedPrice{customPrice(model.PricingModeField, "CNY", 1_000_000)},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{Output: 1_000})
+		if err != nil {
+			t.Fatalf("EstimatePlatformNanos: %v", err)
+		}
+		if got != 0 {
+			t.Fatalf("field platform nanos = %d, want 0", got)
+		}
+	})
+
+	t.Run("field missing rate returns error", func(t *testing.T) {
+		src := fakeSource{
+			model:    ModelInfo{Currency: "USD"},
+			prices:   []DatedPrice{customPrice(model.PricingModeField, "USD", 1_000_000)},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{})
+		if err == nil {
+			t.Fatalf("EstimatePlatformNanos = %d, nil; want missing rate error", got)
+		}
+		if !errors.Is(err, ErrMissingRate) {
+			t.Fatalf("error = %v, want errors.Is(err, ErrMissingRate)", err)
+		}
+	})
+
+	t.Run("custom pricing without effective price returns error", func(t *testing.T) {
+		src := fakeSource{
+			model: ModelInfo{Currency: "CNY"},
+			prices: []DatedPrice{{
+				ID: 3, EffectiveAt: at.Add(time.Hour), Currency: "CNY",
+				PricingMode: model.PricingModePerCall, UnitPriceNanos: 1_000_000,
+			}},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{})
+		if err == nil {
+			t.Fatalf("platform nanos = %d, nil; want error when price not yet effective", got)
 		}
 	})
 }

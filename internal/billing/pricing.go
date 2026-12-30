@@ -168,3 +168,15 @@ func FromReportedCost(cost float64) int64 {
 	}
 	return int64(scaled)
 }
+
+// CustomCostNanos 按自定义计价口径计算金额（纳元）：unitPriceNanos × quantity。
+// 任一参数非正一律归零；乘积超出 int64 范围时饱和到 math.MaxInt64。
+func CustomCostNanos(unitPriceNanos, quantity int64) int64 {
+	if unitPriceNanos <= 0 || quantity <= 0 {
+		return 0
+	}
+	if unitPriceNanos > math.MaxInt64/quantity {
+		return math.MaxInt64
+	}
+	return unitPriceNanos * quantity
+}

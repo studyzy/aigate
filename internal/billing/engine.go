@@ -51,6 +51,9 @@ type Input struct {
 	At time.Time
 	// Tokens 是本次请求的四档 token 数。
 	Tokens Tokens
+	// Quantity 是自定义计价的数量：per_call 恒为 1，field 为响应提取到的数量；
+	// token 计价忽略该字段。
+	Quantity int64
 	// ReportedCost 是上游自报的本次成本（币种单位）；nil 表示上游未报。
 	ReportedCost *float64
 }
@@ -95,8 +98,10 @@ func NewEngine(src Source, loc *time.Location) *Engine {
 
 // Compute 计算一笔请求的两个金额。
 //
-// 取价顺序：上游自报优先（UseUpstreamCost 且 ReportedCost > 0），否则按记账时刻判定
-// 峰谷后取对应费率自算；峰谷时段无法评估时 fail-closed 按高峰价计价。
+// 计价口径：选中快照 PricingMode 非空时为自定义计价，按快照单价 × in.Quantity 自算，
+// 忽略上游自报、峰谷与基础价/费率，且不读取日历。token 计价按上游自报优先
+// （UseUpstreamCost 且 ReportedCost > 0），否则按记账时刻判定峰谷后取对应费率自算；
+// 峰谷时段无法评估时 fail-closed 按高峰价计价。两种口径共用后续币种折算与平台金额逻辑。
 //
 // 错误语义：无生效价目返回零值 Result 与错误；跨币种折算缺汇率时**仍返回带
 // VendorNanos 的 Result** 与非 nil 错误，调用方应照常落库模型币种金额。
@@ -123,34 +128,40 @@ func (e *Engine) Compute(ctx context.Context, modelID uint, in Input) (Result, e
 	if res.ModelCurrency == "" {
 		res.ModelCurrency = mi.Currency
 	}
-	switch {
-	case mi.UseUpstreamCost && in.ReportedCost != nil && *in.ReportedCost > 0:
-		// 上游自报优先：直接采信，跳过自算档位判定。
-		res.VendorNanos = FromReportedCost(*in.ReportedCost)
-		res.FromUpstream = true
-		res.PricingPeriod = ""
-	default:
-		// 未启用峰谷定价的模型恒按 period=""（基础价与通配费率行）计价，从不高价计价；
-		// 启用后时段不可评估时 period 保持 peak——fail-closed 取高峰价，绝不静默打折。
-		period := ""
-		if mi.EnablePeak {
-			// 取 48 小时窗口，覆盖跨午夜窗口在前一天开始的情形；先置 peak 作 fail-closed 兜底。
-			period = "peak"
-			cal, err := e.src.Calendar(ctx, in.At.Add(-calendarLookback), in.At)
-			if err != nil {
-				return Result{}, fmt.Errorf("load calendar for model %d: %w", modelID, err)
-			}
-			if p, evaluable := IsPeak(in.At, selected.Schedule, cal); evaluable {
-				if p {
-					period = "peak"
-				} else {
-					period = "offpeak"
+	if selected.PricingMode != "" {
+		// 自定义计价（按次/按字段）：按选中快照的单价 × 数量计费，
+		// 忽略上游自报成本、峰谷定价与基础价/扩展费率，也不读取日历。
+		res.VendorNanos = CustomCostNanos(selected.UnitPriceNanos, in.Quantity)
+	} else {
+		switch {
+		case mi.UseUpstreamCost && in.ReportedCost != nil && *in.ReportedCost > 0:
+			// 上游自报优先：直接采信，跳过自算档位判定。
+			res.VendorNanos = FromReportedCost(*in.ReportedCost)
+			res.FromUpstream = true
+			res.PricingPeriod = ""
+		default:
+			// 未启用峰谷定价的模型恒按 period=""（基础价与通配费率行）计价，从不高价计价；
+			// 启用后时段不可评估时 period 保持 peak——fail-closed 取高峰价，绝不静默打折。
+			period := ""
+			if mi.EnablePeak {
+				// 取 48 小时窗口，覆盖跨午夜窗口在前一天开始的情形；先置 peak 作 fail-closed 兜底。
+				period = "peak"
+				cal, err := e.src.Calendar(ctx, in.At.Add(-calendarLookback), in.At)
+				if err != nil {
+					return Result{}, fmt.Errorf("load calendar for model %d: %w", modelID, err)
+				}
+				if p, evaluable := IsPeak(in.At, selected.Schedule, cal); evaluable {
+					if p {
+						period = "peak"
+					} else {
+						period = "offpeak"
+					}
 				}
 			}
+			res.PricingPeriod = period
+			res.Peak = period == "peak"
+			res.VendorNanos = CostNanos(in.Tokens, selected.Base, selected.Rates, period)
 		}
-		res.PricingPeriod = period
-		res.Peak = period == "peak"
-		res.VendorNanos = CostNanos(in.Tokens, selected.Base, selected.Rates, period)
 	}
 
 	platform, err := e.src.PlatformCurrency(ctx)
