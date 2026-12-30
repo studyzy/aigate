@@ -308,19 +308,19 @@ func Load(args []string) (*Config, error) {
 		&parsed.MasterKey,
 		"master-key",
 		"",
-		"AES-256-GCM master key (64 hex or base64, 32 bytes decoded; empty = plaintext storage)",
+		"encryption master key (AES-256-GCM by default, SM4-GCM with -crypto-provider gm): 64 hex or base64, 32 bytes decoded; empty = plaintext storage",
 	)
 	fs.StringVar(
 		&parsed.PreviousMasterKey,
 		"previous-master-key",
 		"",
-		"previous AES-256-GCM master key for rotation (requires -master-key)",
+		"previous encryption master key for rotation (requires -master-key)",
 	)
 	fs.BoolVar(
 		&parsed.MigrateEncrypt,
 		"migrate-encrypt",
 		false,
-		"encrypt existing plaintext secret rows and exit (requires -master-key)",
+		"migrate existing plaintext and legacy ciphertext rows to the current master key/provider and exit (requires -master-key)",
 	)
 	fs.StringVar(
 		&parsed.RequestLog,

@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **YAML configuration file and GM crypto provider.** Adds `-config <path>` / `AIGATE_CONFIG`
+  selecting a YAML master configuration file (top-level flat keys equal flag names without `-`;
+  env = `AIGATE_` + upper-case key with `-`→`_`; precedence flag > env > YAML > built-in default;
+  unknown keys including `null` ones, known keys with `null` values, type mismatches, syntax
+  errors and missing files refuse startup, and `config` is never a YAML key; no implicit file
+  discovery). Adds `-crypto-provider` / `AIGATE_CRYPTO_PROVIDER` (`international` default or
+  `gm`) selecting encryption-at-rest and webhook-signature algorithms: AES-256-GCM / SHA-256 /
+  HMAC-SHA256 under `international`, SM4-GCM / SM3 / HMAC-SM3 under `gm`. Under `gm` new
+  ciphertexts use `enc:v3:sm4gcm:<sm3 key-id>:...` (SM4 key derived from the same 32-byte master
+  key via HKDF-SM3; v1/v2 AES stay readable in both modes and `-migrate-encrypt` / rotation
+  convert both ways), guardrail `tokenize` dedupe uses HMAC-SM3/HKDF-SM3, and webhook
+  `X-Gateway-Signature` switches to `sm3=<hex(HMAC-SM3(secret, raw body))>`; the startup
+  self-check reports `encryption.provider` and guides `action: run -migrate-encrypt`; all seven
+  sealed columns now include `oidc_login_states.code_verifier`. Docs (`deploy*.md`, `API*.md`,
+  new `docs/aigate.example.yaml`) updated; no API, route, CLI or schema change.
 - **Built-in provider catalog expansion.** The embedded provider catalog grows from 17 to 36
   providers: adds Baidu Qianfan, iFlytek Spark, StepFun, SenseNova, SiliconFlow, LongCat,
   Xiaomi MiMo, Huawei Cloud MaaS, StreamLake and ModelScope, plus Meta, Perplexity, NVIDIA NIM,
@@ -165,6 +180,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Unified configuration precedence and help text.** Configuration is resolved as command-line
+  flag > environment variable > YAML file > built-in default (previously flag > env > default),
+  and `-config` is the only way to point at a configuration file (no implicit discovery). An
+  invalid environment variable overridden by an explicit flag is no longer validated (previously
+  all environment defaults were parsed and rejected regardless of flags); unoverridden invalid
+  env/YAML values still refuse startup. The `-master-key`, `-previous-master-key` and
+  `-migrate-encrypt` help strings no longer hardcode AES-256-GCM and describe migration of
+  plaintext and legacy ciphertexts.
 - **Request log headers switch from allowlist to denylist.** `request_headers` and
   `response_headers` now record every request/response header as-is as a JSON object except
   credential headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, and any
