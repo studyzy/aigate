@@ -135,9 +135,12 @@ func TestBuiltinOpenAPIFilesTools(t *testing.T) {
 	if adminOps != 151 {
 		t.Errorf("admin tag 操作数 = %d, 期望 151", adminOps)
 	}
-	// 两个 multipart 上传按既有判定跳过，不进入工具目录。
-	if len(spec.Skipped) != 2 {
-		t.Errorf("跳过清单 = %+v, 期望恰 2 个 multipart 上传", spec.Skipped)
+	// Files 的两个 multipart 上传按既有判定跳过；其他 multipart 操作（如 /v1/images/edits）同样跳过。
+	// 不钉死跳过总数：新增 multipart 端点不应让本用例失效，具体 ID 由下方循环逐个断言。
+	for _, row := range spec.Skipped {
+		if row.Reason != "multipart/form-data" {
+			t.Errorf("跳过操作 %s 的原因 = %q, 期望 multipart/form-data", row.ID, row.Reason)
+		}
 	}
 	skipped := map[string]string{}
 	for _, row := range spec.Skipped {
