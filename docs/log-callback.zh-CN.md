@@ -46,7 +46,7 @@
 | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | （空） | 内联 JSON 对象，原样交给回调插件；非空时必须是合法 JSON 对象。 |
 | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-callback-config`；**Langfuse 凭据请放这里**。 |
 
-优先级为 flag > 环境变量 > 默认值，且配置文件优先于内联配置。核心只校验**结构**：实现名非空、
+优先级为 flag > 环境变量 > YAML 配置文件 > 默认值，且配置文件优先于内联配置。核心只校验**结构**：实现名非空、
 非空的内联配置必须是 JSON 对象、文件路径非空；对象内容归实现所有。内置实现为 `none`（空实现）、
 `langfuse` 与 `langfuse_otel`。
 

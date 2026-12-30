@@ -145,7 +145,8 @@ AIGate 由 [ClawPro](https://cloud.tencent.com/document/product/213/129156)
 - **金额计费与 FinOps** —— 模型价目快照与价目纠错、峰谷计费日历、汇率与结算币种、金额
   预算、燃烧率与日环比成本告警，以及按项目/分组的月度 showback 报表与 CSV 导出。
 - **凭据托管** —— 上游凭据与模型分离管理，由 `credential_id` 引用；读取时掩码，
-  以主密钥加密为 `enc:v2` AES-256-GCM 密文落库（未传 `-dev` 时主密钥必填）；
+  以主密钥（`-master-key`，未传 `-dev` 时必填）加密落库：默认 AES-256-GCM 的
+  `enc:v2` 密文，`-crypto-provider gm` 下为 SM4-GCM 的 `enc:v3:sm4gcm` 密文；
   `-previous-master-key` 支持在线轮换。
 - **存量导入** —— `POST /admin/import` 一次导入存量分组、用户、凭据、上游模型、
   下游服务模型、路由边与密钥，幂等且支持干跑。
@@ -225,9 +226,12 @@ go run ./cmd/aigate -db-type sqlite -db-dsn aigate.db -init-admin-token dev-admi
 管理员 token 并在 stdout 打印一次（仅此一次）。
 
 `-master-key` / `AIGATE_MASTER_KEY` 在没有 `-dev` 时是**必填**的：两者皆无时网关拒绝启动。
-`-dev` 下可以省略，此时凭据密钥（`credentials.secrets_json`）、webhook 密钥与 SMTP 密码以
-明文存储，网关会在启动时输出安全告警。配置后以 `enc:v2` 密文加密落库，并可通过
-`-previous-master-key` 在线轮换（见 [docs/deploy.zh-CN.md](docs/deploy.zh-CN.md)）。
+`-dev` 下可以省略，此时全部密钥列（凭据密文 `credentials.secrets_json`、webhook 密钥、
+SMTP 密码、OIDC 客户端密钥、管理助手内部密钥、审批参数密文与 OIDC PKCE code verifier）以
+明文存储，网关会在启动时输出安全告警。配置后按 `-crypto-provider` 加密落库：默认
+（`international`）为 `enc:v2` AES-256-GCM 密文，`gm` 下为 `enc:v3:sm4gcm` SM4-GCM 密文，
+支持 `-previous-master-key` 在线轮换，并用 `-migrate-encrypt` 转换明文与旧密文
+（见 [docs/deploy.zh-CN.md](docs/deploy.zh-CN.md)）。
 
 ### 最小闭环示例
 
@@ -313,10 +317,14 @@ Docker 说明与上游 SSRF 策略见 [docs/deploy.zh-CN.md](docs/deploy.zh-CN.m
 
 ## 配置简表
 
-每项配置都同时提供 flag 与 `AIGATE_*` 环境变量；优先级为 flag > 环境变量 > 默认值。
+每项配置都同时提供命令行 flag、`AIGATE_*` 环境变量，以及经 `-config <path>` / `AIGATE_CONFIG`
+指定的 YAML 配置文件；优先级为 flag > 环境变量 > YAML 配置文件 > 内置默认值。
+YAML 顶层键为去掉前导 `-` 的 flag 名（示例见 [`docs/aigate.example.yaml`](docs/aigate.example.yaml)）；
+未知键、`null` 值与类型不符都会拒绝启动，且不指定 `-config` 时不读取任何文件（不隐式发现）。
 
 | Flag | 环境变量 | 默认值 | 说明 |
 |------|----------|--------|------|
+| `-config` | `AIGATE_CONFIG` | （空） | YAML 配置文件路径；为空则不读取任何文件（不隐式发现）；未知键、`null` 值与类型不符会拒绝启动 |
 | `-addr` | `AIGATE_ADDR` | `:8080` | 监听地址 |
 | `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | `sqlite` 或 `mysql` |
 | `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite 文件路径或 MySQL DSN |
@@ -333,9 +341,10 @@ Docker 说明与上游 SSRF 策略见 [docs/deploy.zh-CN.md](docs/deploy.zh-CN.m
 | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | `false` | 配额预占基础设施失败时是否放行（`false` = fail-closed 返回 `503`） |
 | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | （空） | 初始管理员 token；为空时自动生成并打印一次 |
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false`（`-dev` 下 `true`） | 放行私网/回环上游；显式写 `true` 才放行 |
-| `-master-key` | `AIGATE_MASTER_KEY` | （空） | AES-256-GCM 主密钥（64 hex 或 base64 的 32 字节）；未传 `-dev` 时必填（`-dev` 下为空 = 明文 + 告警） |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧密钥；需同时配置 `-master-key` 且必须与之不同 |
-| `-migrate-encrypt` | — | `false` | 一次性开关：加密存量明文密钥行后退出（需主密钥） |
+| `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | 加密算法提供者：`international`（AES-256-GCM / SHA-256 / HMAC-SHA256）或 `gm`（SM4-GCM / SM3 / HMAC-SM3）；同时作用于落盘加密与 webhook 签名 |
+| `-master-key` | `AIGATE_MASTER_KEY` | （空） | 主密钥（算法按 `-crypto-provider` 选择：`international` 为 AES-256-GCM，`gm` 为 SM4-GCM，SM4 密钥经 HKDF-SM3 派生；64 hex 或 base64 的 32 字节）；未传 `-dev` 时必填（`-dev` 下为空 = 明文 + 告警） |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧密钥；需同时配置 `-master-key` 且必须与之不同；后台把七列密文轮换为当前主密钥与当前算法（仅切换 `crypto-provider` 不触发轮换） |
+| `-migrate-encrypt` | — | `false` | 一次性开关：把存量明文与旧密钥/旧算法密文转换为当前主密钥与当前算法的目标密文（七列）后退出；`failed > 0` 时以失败退出（需主密钥） |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`es` 或 `cls` |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 配置，原样交给请求日志插件 |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径（优先）；ES/CLS 凭据放这里，避免出现在命令行 |

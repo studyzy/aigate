@@ -20,7 +20,7 @@ MCP 面（`/mcp*`）不走本插件，见「已知差异与限制」；其调用
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | `""` | 内联 JSON 对象，原样交给实现。 |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | `""` | JSON 文件路径，优先于内联配置。 |
 
-优先级为 flag > 环境变量 > 默认值，且配置文件优先于内联配置。核心只校验**结构**：
+优先级为 flag > 环境变量 > YAML 配置文件 > 默认值，且配置文件优先于内联配置。核心只校验**结构**：
 实现名非空、文件路径非空、非空的内联配置必须是 JSON 对象；加载到的文件或内联内容本身必须
 是 JSON 对象。对象内容归实现所有——核心里没有 `es_endpoints` 这类字段。未知实现名在启动
 阶段直接拒绝。即使 `-request-log=none` 仍会读取配置，因此文件缺失或非法 JSON 依然拒绝启动。
