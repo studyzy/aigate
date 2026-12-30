@@ -21,6 +21,8 @@ package event
 
 import (
 	"context"
+	"crypto/hmac"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -32,6 +34,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tjfoc/gmsm/sm3"
+
+	"aigate/internal/crypto"
 	"aigate/internal/model"
 	"aigate/internal/provider"
 )
@@ -234,6 +239,22 @@ func TestSign(t *testing.T) {
 	}
 }
 
+// TestSign_SM3Provider 国密 provider 下签名切换为 sm3=<hex(hmac-sm3)>。
+func TestSign_SM3Provider(t *testing.T) {
+	t.Cleanup(func() { _ = crypto.Configure("", "") })
+	if err := crypto.Configure("", "", crypto.ProviderGM); err != nil {
+		t.Fatalf("crypto.Configure GM: %v", err)
+	}
+	const secret = "test-secret"
+	body := []byte(`{"hello":"world"}`)
+	mac := hmac.New(sm3.New, []byte(secret))
+	_, _ = mac.Write(body)
+	want := "sm3=" + hex.EncodeToString(mac.Sum(nil))
+	if got := Sign(secret, body); got != want {
+		t.Fatalf("Sign() = %q, want %q", got, want)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // 投递语义
 // ---------------------------------------------------------------------------
@@ -299,6 +320,42 @@ func TestDispatcherSuccessDelivery(t *testing.T) {
 	}
 	if env.CreatedAt.IsZero() || env.CreatedAt.Location() != time.UTC {
 		t.Errorf("envelope created_at should be UTC, got %v", env.CreatedAt)
+	}
+}
+
+// TestDispatcherSignatureUsesProvider 国密 provider 下投递头使用 sm3= 签名且与 Sign 一致。
+func TestDispatcherSignatureUsesProvider(t *testing.T) {
+	allowPrivateUpstreams(t)
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = crypto.Configure("", "") })
+	if err := crypto.Configure("", "", crypto.ProviderGM); err != nil {
+		t.Fatalf("crypto.Configure GM: %v", err)
+	}
+
+	const secret = "hook-secret"
+	url, rec := startReceiver(t, nil)
+	hook := mustCreateWebhook(t, store, "hook", url, secret, "[]", true)
+
+	d := newDispatcher(t, store, 8)
+	d.Start()
+	t.Cleanup(func() { d.Stop(context.Background()) })
+
+	d.Submit(Event{Type: TypeRequestCompleted, Data: map[string]any{"model": "mock-gpt"}})
+
+	row := waitDelivery(t, store, hook.ID, model.DeliveryStatusSuccess)
+	if row.Attempts != 1 {
+		t.Errorf("attempts: want 1, got %d", row.Attempts)
+	}
+	got := rec.snapshot()
+	if len(got) != 1 {
+		t.Fatalf("receiver: want 1 delivery, got %d", len(got))
+	}
+	entry := got[0]
+	if !strings.HasPrefix(entry.signature, "sm3=") {
+		t.Errorf("X-Gateway-Signature should be sm3= in GM provider, got %q", entry.signature)
+	}
+	if want := Sign(secret, entry.body); entry.signature != want {
+		t.Errorf("X-Gateway-Signature: want %q, got %q", want, entry.signature)
 	}
 }
 

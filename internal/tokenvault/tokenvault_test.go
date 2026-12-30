@@ -15,6 +15,7 @@ package tokenvault_test
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/tjfoc/gmsm/sm3"
 
 	"aigate/internal/crypto"
 	"aigate/internal/tokenvault"
@@ -39,6 +41,15 @@ func configure(t *testing.T) {
 	t.Helper()
 	if err := crypto.Configure(testKey, ""); err != nil {
 		t.Fatalf("crypto.Configure: %v", err)
+	}
+	t.Cleanup(func() { _ = crypto.Configure("", "") })
+}
+
+// configureGM 在国密 provider 下配置同一把主密钥，用例结束恢复为未配置。
+func configureGM(t *testing.T) {
+	t.Helper()
+	if err := crypto.Configure(testKey, "", crypto.ProviderGM); err != nil {
+		t.Fatalf("crypto.Configure GM: %v", err)
 	}
 	t.Cleanup(func() { _ = crypto.Configure("", "") })
 }
@@ -327,6 +338,71 @@ func TestRedisDedupeIsHMAC(t *testing.T) {
 	}
 	if len(dedupe[0]) != len("d:")+64 {
 		t.Fatalf("去重索引长度不对: %s", dedupe[0])
+	}
+}
+
+// TestRedisDedupeUsesSM3InGM 国密 provider 下：去重索引改用 HMAC-SM3（子密钥经 HKDF-SM3 派生），
+// 且映射值封装为 v3 SM4-GCM 密文。
+func TestRedisDedupeUsesSM3InGM(t *testing.T) {
+	configureGM(t)
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatalf("miniredis.Run: %v", err)
+	}
+	t.Cleanup(mr.Close)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	store := tokenvault.NewWithClient(client)
+
+	ctx := context.Background()
+	if _, err := store.Put(ctx, sessionScope("7", "sess-1"), "phone", "13800138000", time.Minute); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	keys := mr.Keys()
+	if len(keys) != 1 {
+		t.Fatalf("scope key 数 = %d, want 1", len(keys))
+	}
+	fields, err := client.HKeys(ctx, keys[0]).Result()
+	if err != nil {
+		t.Fatalf("HKeys: %v", err)
+	}
+	var dedupe []string
+	for _, f := range fields {
+		if strings.HasPrefix(f, "d:") {
+			dedupe = append(dedupe, f)
+		}
+	}
+	if len(dedupe) != 1 {
+		t.Fatalf("去重 field 数 = %d, want 1", len(dedupe))
+	}
+	key, err := crypto.DeriveKey("tokenvault:dedupe")
+	if err != nil {
+		t.Fatalf("DeriveKey: %v", err)
+	}
+	mac := hmac.New(sm3.New, key)
+	// Put 会先经 NormalizeType 把类型规整为大写。
+	mac.Write([]byte("PHONE"))
+	mac.Write([]byte{0})
+	mac.Write([]byte("13800138000"))
+	if want := "d:" + hex.EncodeToString(mac.Sum(nil)); dedupe[0] != want {
+		t.Fatalf("去重索引应使用 HMAC-SM3: got %s, want %s", dedupe[0], want)
+	}
+
+	values, err := client.HGetAll(ctx, keys[0]).Result()
+	if err != nil {
+		t.Fatalf("HGetAll: %v", err)
+	}
+	var sealed []string
+	for field, value := range values {
+		if strings.HasPrefix(field, "t:") {
+			sealed = append(sealed, value)
+		}
+	}
+	if len(sealed) != 1 {
+		t.Fatalf("t: 映射值数 = %d, want 1", len(sealed))
+	}
+	if !crypto.IsSealed(sealed[0]) || !strings.HasPrefix(sealed[0], "enc:v3:sm4gcm:") {
+		t.Fatalf("国密下映射值应为 enc:v3:sm4gcm: 密文, got %q", sealed[0])
 	}
 }
 
