@@ -1170,6 +1170,30 @@ CREATE INDEX IF NOT EXISTS "idx_sessions_user_id" ON "sessions" ("user_id");
 CREATE INDEX IF NOT EXISTS "idx_sessions_group_id" ON "sessions" ("group_id");
 CREATE INDEX IF NOT EXISTS "idx_sessions_last_seen_at" ON "sessions" ("last_seen_at");
 
+-- Turns: one row per turn (64-hex turn_key). Created in the same transaction as the first
+-- usage ledger row; non-empty metadata is fixed on first write and last_seen_at advances with
+-- new activity. Write-only in this release; historical usage rows are not backfilled.
+-- Model: internal/model/turn.go.
+CREATE TABLE IF NOT EXISTS "turns" (
+    "turn_key" VARCHAR(64)      NOT NULL,
+    "turn_source" VARCHAR(16)   NOT NULL DEFAULT '',
+    "turn_id" VARCHAR(191)      NOT NULL DEFAULT '',
+    "session_key" VARCHAR(64)   NOT NULL DEFAULT '',
+    "api_key_id" BIGINT         NOT NULL DEFAULT 0,
+    "user_id" BIGINT            NOT NULL DEFAULT 0,
+    "group_id" BIGINT           NOT NULL DEFAULT 0,
+    "agent" VARCHAR(64)         NOT NULL DEFAULT '',
+    "created_at" TIMESTAMP(3)   NOT NULL,
+    "last_seen_at" TIMESTAMP(3) NOT NULL,
+    PRIMARY KEY ("turn_key")
+);
+
+CREATE INDEX IF NOT EXISTS "idx_turns_session_key" ON "turns" ("session_key");
+CREATE INDEX IF NOT EXISTS "idx_turns_api_key_id" ON "turns" ("api_key_id");
+CREATE INDEX IF NOT EXISTS "idx_turns_user_id" ON "turns" ("user_id");
+CREATE INDEX IF NOT EXISTS "idx_turns_group_id" ON "turns" ("group_id");
+CREATE INDEX IF NOT EXISTS "idx_turns_last_seen_at" ON "turns" ("last_seen_at");
+
 -- Per-scope cost spike alert threshold overrides (group / project); NULL component = inherit the global setting.
 -- One row per (scope_type, scope_id); a row with both components NULL is deleted (full inheritance).
 -- Model: internal/model/finops.go.
