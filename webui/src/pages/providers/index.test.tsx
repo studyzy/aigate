@@ -74,6 +74,7 @@ const defaultCatalog: ProviderCatalogResponse = {
     {
       key: "deepseek",
       name: "DeepSeek",
+      name_zh: "深度求索",
       default_url: "https://api.deepseek.com/v1",
       protocols: ["openai-completions"],
       models: [
@@ -1393,6 +1394,31 @@ describe("ProvidersPage", () => {
       expect(labels).toContain("深度求索 · DeepSeek");
       expect(labels).toContain("Custom");
     });
+  });
+
+  it("shows Chinese provider name on main line and matches it in search", async () => {
+    installApi([row({ id: 10, provider: "deepseek", credential_id: 1 })]);
+    renderPage();
+    const providerRow = await screen.findByTestId("provider-row-deepseek");
+    await waitFor(() => expect(providerRow.textContent).toContain("深度求索"));
+    // 外层 span 的直接文本仍只有 key，按 key 精确匹配仍可用
+    expect(within(providerRow).getByText("deepseek")).toBeTruthy();
+    expect(within(providerRow).getByText("deepseek").getAttribute("title")).toBe("deepseek · 深度求索");
+    expect(within(providerRow).getByText("openai-completions")).toBeTruthy();
+
+    const search = screen.getByPlaceholderText("Search providers or models");
+    fireEvent.change(search, { target: { value: "深度求索" } });
+    expect(screen.getByTestId("provider-row-deepseek")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "找不到的供应商" } });
+    expect(screen.queryByTestId("provider-row-deepseek")).toBeNull();
+  });
+
+  it("keeps provider list usable when catalog fails to load", async () => {
+    installApi([row({ id: 10, provider: "deepseek", credential_id: 1 })], [], { catalogError: "boom" });
+    renderPage();
+    const providerRow = await screen.findByTestId("provider-row-deepseek");
+    expect(providerRow.textContent).not.toContain("深度求索");
+    expect(providerRow.textContent).toContain("deepseek");
   });
 
   it("selecting a built-in provider prefills the form and creating a model also posts its price", async () => {
