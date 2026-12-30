@@ -297,7 +297,7 @@ func TestIsSealed(t *testing.T) {
 		{name: "plain", in: "sk-plaintext", want: false},
 		{name: "empty", in: "", want: false},
 		{name: "prefix-without-payload", in: crypto.CiphertextPrefix, want: true},
-		{name: "other-version", in: "enc:v3:AAAA", want: false},
+		{name: "sealed-v3", in: "enc:v3:AAAA", want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
