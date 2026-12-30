@@ -65,6 +65,9 @@ const (
 	KindRealtime
 	// KindGeminiLive 覆盖 Gemini Live 原生入口：只保留 gemini-live 协议模型。
 	KindGeminiLive
+	// KindBatch 覆盖 /v1/batches 系列端点：不在候选阶段按协议族收窄，
+	// 拿到 Resolved 后再由入口的协议守卫判定（设计 §6.3）。
+	KindBatch
 )
 
 // isRealtimeKind 报告入口是否为 WebSocket 实时语音入口。
@@ -369,6 +372,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtime))))
 	mux.HandleFunc("GET "+realtimeGeminiRoutePath, h.withGroupTreeCache(h.withRequestAgent(
 		withRealtimeEndpoint(realtimeGeminiEndpoint, h.handleGeminiLive))))
+	// 批处理创建入口：规范路径 + 无版本别名 + 供应商前缀别名，三者共用同一 handler。
+	mux.HandleFunc("POST /v1/batches", h.handleCreateBatch)
+	mux.HandleFunc("POST /batches", h.handleCreateBatch)
+	mux.HandleFunc("POST /{provider}/v1/batches", h.handleCreateBatch)
 }
 
 // withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；
