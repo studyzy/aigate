@@ -13998,10 +13998,10 @@ components:
           description: 原始响应体文本（流式时为原始 SSE 字节文本；仅响应体如此，请求体始终是原文）
         request_headers:
           type: string
-          description: 白名单请求头的 JSON 对象字符串
+          description: 黑名单外全部请求头的 JSON 对象字符串（凭据类与传输/框架头不记录）
         response_headers:
           type: string
-          description: 白名单响应头的 JSON 对象字符串
+          description: 黑名单外全部响应头的 JSON 对象字符串（凭据类与传输/框架头不记录）
       required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated, request_body, response_body, request_headers, response_headers]
 
     RequestLogs:

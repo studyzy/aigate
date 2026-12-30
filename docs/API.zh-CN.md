@@ -4969,11 +4969,10 @@ keyword 护栏命中的片段在入库前替换为掩码。启用时还会为自
 
 #### GET /admin/request-logs/{id}
 
-返回单条请求的完整记录：列表行字段之外，补出 `request_body`、`response_body`、
 `request_headers`、`response_headers`。`request_body` 是客户端发来的请求体文本；
 `response_body` 是响应体文本（流式响应为原始 SSE 字节）；keyword 护栏命中片段入库前
-替换为掩码，未命中内容按原样存储。头字段是白名单头的
-JSON 对象。凭据类头一律不入库。
+替换为掩码，未命中内容按原样存储。头字段是黑名单外全部请求头 / 响应头的 JSON 对象；
+凭据类头与传输/框架头一律不入库（黑名单见 `docs/request-log.zh-CN.md` 安全说明）。
 
 路径参数 `id` —— 取自 `X-AIGate-Request-Id` 的 32 位十六进制请求 ID。
 

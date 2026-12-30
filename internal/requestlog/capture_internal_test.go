@@ -432,29 +432,37 @@ func TestRequestIDHeaderValue(t *testing.T) {
 	}
 }
 
-// TestCapture_HeaderAllowlist：仅白名单头进入日志，敏感头与框架头一律丢弃。
-func TestCapture_HeaderAllowlist(t *testing.T) {
+// TestCapture_HeaderBlacklist：仅黑名单头不入库，其余请求头与响应头（含自定义头）原样保留。
+func TestCapture_HeaderBlacklist(t *testing.T) {
 	var sink recordingSink
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 网关自己加的 X-AIGate-* 响应头也应进入 response_headers。
+		// 网关自己加的 X-AIGate-* 与自定义响应头都应进入 response_headers。
 		w.Header().Set("X-AIGate-Upstream", "mock-upstream")
+		w.Header().Set("X-Custom-Response", "resp-val")
+		w.Header().Set("Set-Cookie", "sid=resp-secret")
 		w.WriteHeader(http.StatusOK)
 	})
 	req := newCaptureRequest("/v1/chat/completions", []byte(`{}`))
-	// 白名单头
+	// 常规与自定义请求头
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "unit-test/1.0")
 	req.Header.Set("X-Request-Id", "req-abc")
 	req.Header.Set("X-AIGate-Client", "sdk")
+	req.Header.Set("X-Opencode-Session-Id", "ses_abc")
+	req.Header.Set("X-Session-Affinity", "ses_abc")
+	req.Header.Set("X-Session-Id", "ses_abc")
+	req.Header.Set("X-Custom-Header", "custom-val")
 	// 敏感头
 	req.Header.Set("Authorization", "Bearer sk-secret")
-	req.Header.Set("x-api-key", "sk-secret2")
+	req.Header.Set("x-api-key", "[REDACTED]")
 	req.Header.Set("Cookie", "session=abc")
 	req.Header.Set("Proxy-Authorization", "Basic xyz")
-	req.Header.Set("X-Api-Key", "sk-secret3")
+	req.Header.Set("X-Api-Key", "[REDACTED]")
 	req.Header.Set("X-Auth-Token", "tok")
 	req.Header.Set("X-Session-Key", "keyval")
+	req.Header.Set("X-Client-Secret", "topsecret")
+	req.Header.Set("X-Client-Password", "pwval")
 	// 框架头
 	req.Header.Set("Content-Length", "2")
 	req.Header.Set("Transfer-Encoding", "chunked")
@@ -465,23 +473,33 @@ func TestCapture_HeaderAllowlist(t *testing.T) {
 	reqLower := strings.ToLower(e.RequestHeaders)
 	respLower := strings.ToLower(e.ResponseHeaders)
 
-	for _, want := range []string{"content-type", "accept", "user-agent", "x-request-id", "x-aigate-client"} {
+	for _, want := range []string{
+		"content-type", "accept", "user-agent", "x-request-id", "x-aigate-client",
+		"x-opencode-session-id", "x-session-affinity", "x-session-id", "x-custom-header",
+		"ses_abc", "custom-val",
+	} {
 		if !strings.Contains(reqLower, want) {
-			t.Errorf("白名单头 %q 应保留在 RequestHeaders：%s", want, e.RequestHeaders)
+			t.Errorf("非黑名单头 %q 应保留在 RequestHeaders：%s", want, e.RequestHeaders)
 		}
 	}
 	for _, bad := range []string{
 		"authorization", "x-api-key", "cookie", "proxy-authorization",
-		"x-auth-token", "x-session-key",
-		"sk-secret", "sk-secret2", "sk-secret3", "bearer", "session=abc", "basic xyz",
+		"x-auth-token", "x-session-key", "x-client-secret", "x-client-password",
+		"sk-secret", "[REDACTED]", "[REDACTED]", "bearer", "session=abc", "basic xyz",
+		"tok", "keyval", "topsecret", "pwval",
 		"content-length", "transfer-encoding", "connection",
 	} {
 		if strings.Contains(reqLower, bad) {
-			t.Errorf("敏感/框架头或值 %q 不应出现在 RequestHeaders：%s", bad, e.RequestHeaders)
+			t.Errorf("黑名单头或值 %q 不应出现在 RequestHeaders：%s", bad, e.RequestHeaders)
 		}
 	}
-	if !strings.Contains(respLower, "x-aigate-upstream") {
-		t.Errorf("X-AIGate-* 响应头应保留在 ResponseHeaders：%s", e.ResponseHeaders)
+	for _, want := range []string{"x-aigate-upstream", "x-custom-response", "resp-val"} {
+		if !strings.Contains(respLower, want) {
+			t.Errorf("非黑名单响应头 %q 应保留在 ResponseHeaders：%s", want, e.ResponseHeaders)
+		}
+	}
+	if strings.Contains(respLower, "set-cookie") || strings.Contains(respLower, "resp-secret") {
+		t.Errorf("Set-Cookie 不应出现在 ResponseHeaders：%s", e.ResponseHeaders)
 	}
 }
 

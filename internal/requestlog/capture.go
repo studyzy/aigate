@@ -349,26 +349,30 @@ func credentialHash(r *http.Request) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// headerAllowed 实现采集头白名单：仅允许四类固定头与 X-AIGate-*（响应侧网关自加的头）。
-// 任何 *-key / *-token 头一律丢弃（优先于前缀白名单），其余（凭据头、框架头等）自然排除。
-func headerAllowed(key string) bool {
+// headerDenied 报告采集头是否命中黑名单：凭据类（Authorization / Proxy-Authorization /
+// Cookie / Set-Cookie，以及任何 *-key / *-token / *-secret / *-password 结尾的头）与
+// 传输/框架头不入库；其余请求头与响应头（含各类自定义头）原样记录。
+func headerDenied(key string) bool {
 	k := strings.ToLower(key)
-	if strings.HasSuffix(k, "-key") || strings.HasSuffix(k, "-token") {
-		return false
+	for _, suffix := range []string{"-key", "-token", "-secret", "-password"} {
+		if strings.HasSuffix(k, suffix) {
+			return true
+		}
 	}
 	switch k {
-	case "content-type", "accept", "user-agent", "x-request-id":
+	case "authorization", "proxy-authorization", "cookie", "set-cookie",
+		"connection", "keep-alive", "proxy-connection", "transfer-encoding",
+		"te", "trailer", "upgrade", "content-length":
 		return true
-	default:
-		return strings.HasPrefix(k, "x-aigate-")
 	}
+	return false
 }
 
-// filterHeaders 把白名单头序列化为 JSON 对象字符串；无命中时为 "{}"。
+// filterHeaders 把黑名单外的头原样序列化为 JSON 对象字符串；无命中时为 "{}"。
 func filterHeaders(h http.Header) string {
 	kept := make(http.Header, len(h))
 	for k, v := range h {
-		if headerAllowed(k) {
+		if !headerDenied(k) {
 			kept[k] = v
 		}
 	}

@@ -5368,8 +5368,9 @@ Returns the full entry for one request: the list row plus `request_body`,
 `response_body`, `request_headers` and `response_headers`. `request_body` is the
 client request body as sent; `response_body` is the response body (the raw SSE bytes
 for streaming responses); keyword guardrail matches in either body are masked before
-storage and unmatched content is stored as-is. Header fields are JSON objects of whitelisted headers.
-Credential headers are never stored.
+storage and unmatched content is stored as-is. Header fields are JSON objects of all
+request/response headers except the denylist (credential headers and transport/framing
+headers; see the request-log security notes). Credential headers are never stored.
 
 Path parameter `id` — the 32-character hex request ID from `X-AIGate-Request-Id`.
 

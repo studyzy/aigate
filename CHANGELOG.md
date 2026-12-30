@@ -155,6 +155,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Request log headers switch from allowlist to denylist.** `request_headers` and
+  `response_headers` now record every request/response header as-is as a JSON object except
+  credential headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, and any
+  `*-key` / `*-token` / `*-secret` / `*-password` header) and transport/framing headers
+  (`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding`,
+  `Upgrade`, `Content-Length`), so custom client headers such as `x-opencode-session-id` are
+  captured. No schema, UI or CLI change; existing rows are not backfilled.
+
 - **Inline Agent icon configuration in identification rules.** The WebUI Settings Agent
   Identification tab now configures each Agent icon alongside the Agent name in each rule row:
   clicking the icon opens a floating picker with a large preview, built-in icon search, image

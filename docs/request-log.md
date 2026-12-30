@@ -320,10 +320,12 @@ keys.
 
 ## Security
 
-- Credential headers (`Authorization`, `x-api-key`, `Cookie`, `X-Api-Key`, any
-  `*-token` / `*-key` header) are **never stored**; only `hex(sha256(token))` is kept,
-  under the same algorithm as `model.HashToken`. Whitelisted headers only
-  (`Content-Type`, `Accept`, `User-Agent`, `X-Request-Id`, `X-AIGate-*`) are recorded.
+- Credential headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, any
+  `*-key` / `*-token` / `*-secret` / `*-password` header) and transport/framing headers
+  (`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding`,
+  `Upgrade`, `Content-Length`) are **never stored**; only `hex(sha256(token))` is kept,
+  under the same algorithm as `model.HashToken`. All other request and response headers
+  are recorded as-is as JSON objects, including custom headers (e.g. `x-opencode-session-id`).
 - The **raw plugin config is never logged** and never put into argv display: startup logs
   only carry the implementation name. ES `password` / `api_key` and CLS `secret_key` live
   inside that config, so **prefer `-request-log-config-file`** (a file with restricted

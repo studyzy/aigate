@@ -277,10 +277,11 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 
 ## 安全
 
-- 凭据类头（`Authorization`、`x-api-key`、`Cookie`、`X-Api-Key`、任何 `*-token` /
-  `*-key` 头）**一律不入库**；只存 `hex(sha256(token))`，算法与 `model.HashToken` 一致。
-  只记录白名单头（`Content-Type`、`Accept`、`User-Agent`、`X-Request-Id`、
-  `X-AIGate-*`）。
+- 凭据类头（`Authorization`、`Proxy-Authorization`、`Cookie`、`Set-Cookie`，任何 `*-key` /
+  `*-token` / `*-secret` / `*-password` 头）与传输/框架头（`Connection`、`Keep-Alive`、
+  `Proxy-Connection`、`TE`、`Transfer-Encoding`、`Upgrade`、`Content-Length`）
+  **一律不入库**；只存 `hex(sha256(token))`，算法与 `model.HashToken` 一致。其余请求头与
+  响应头按原样记录为 JSON 对象，包括各类自定义头（如 `x-opencode-session-id`）。
 - **原始配置绝不写日志、绝不出现在 argv 展示里**：启动日志只带实现名。ES 的
   `password` / `api_key`、CLS 的 `secret_key` 就在这份配置里，因此**优先用
   `-request-log-config-file`**（权限受限的文件），不要用内联的 `-request-log-config`——
