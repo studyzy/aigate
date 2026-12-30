@@ -343,6 +343,7 @@ type upstreamRequest struct {
 	calls   int
 	method  string
 	path    string
+	query   string
 	headers http.Header
 	rawBody []byte
 	body    map[string]any
@@ -355,6 +356,7 @@ func (u *upstreamRequest) record(r *http.Request) {
 	u.calls++
 	u.method = r.Method
 	u.path = r.URL.Path
+	u.query = r.URL.RawQuery
 	u.headers = r.Header.Clone()
 	u.rawBody = raw
 	u.body = nil
@@ -659,4 +661,18 @@ func (u *upstreamRequest) Path() string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.path
+}
+
+// Method 返回上游最近一次收到的请求方法。
+func (u *upstreamRequest) Method() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.method
+}
+
+// Query 返回上游最近一次收到的原始查询串。
+func (u *upstreamRequest) Query() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.query
 }

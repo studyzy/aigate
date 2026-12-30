@@ -369,6 +369,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtime))))
 	mux.HandleFunc("GET "+realtimeGeminiRoutePath, h.withGroupTreeCache(h.withRequestAgent(
 		withRealtimeEndpoint(realtimeGeminiEndpoint, h.handleGeminiLive))))
+	// Files API 代理：规范路径与供应商前缀镜像，只挂请求级组树缓存。
+	mux.HandleFunc("POST /v1/files", h.withGroupTreeCache(h.handleFilesUpload))
+	mux.HandleFunc("POST /{provider}/v1/files", h.withGroupTreeCache(h.handleFilesUpload))
+	mux.HandleFunc("GET /v1/files", h.withGroupTreeCache(h.handleFilesList))
+	mux.HandleFunc("GET /{provider}/v1/files", h.withGroupTreeCache(h.handleFilesList))
 }
 
 // withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；
