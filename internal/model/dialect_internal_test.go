@@ -67,3 +67,16 @@ func TestWithTxPreservesDialect(t *testing.T) {
 		t.Fatalf("with tx: %v", err)
 	}
 }
+
+func TestGroupAdvisoryLockKey(t *testing.T) {
+	a := groupAdvisoryLockKey("openai", "gpt-4o")
+	if a != groupAdvisoryLockKey("openai", "gpt-4o") {
+		t.Fatal("key is not deterministic")
+	}
+	if a == groupAdvisoryLockKey("openai", "gpt-4o-mini") {
+		t.Fatal("different groups share a lock key")
+	}
+	if a == groupAdvisoryLockKey("azure", "gpt-4o") {
+		t.Fatal("different providers share a lock key")
+	}
+}

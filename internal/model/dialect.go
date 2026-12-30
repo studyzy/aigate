@@ -13,7 +13,11 @@
 
 package model
 
-import "gorm.io/gorm"
+import (
+	"hash/fnv"
+
+	"gorm.io/gorm"
+)
 
 // Dialect 标识当前连接的数据库方言族。
 type Dialect string
@@ -55,4 +59,14 @@ func usageTurnKeyExprForDialect(d Dialect, alias string) string {
 		return "CASE WHEN " + prefix + "turn_key <> '' THEN " + prefix + "turn_key ELSE CONCAT('r:', " + prefix + "id) END"
 	}
 	return "CASE WHEN " + prefix + "turn_key <> '' THEN " + prefix + "turn_key ELSE 'r:' || " + prefix + "id END"
+}
+
+// groupAdvisoryLockKey 返回模型组在 PostgreSQL 咨询锁中的键：以 provider、0 分隔符、model_id
+// 的 FNV-1a 64 位哈希，保证同组稳定且不同组/供应商尽量不冲突。
+func groupAdvisoryLockKey(provider, modelID string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(provider))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(modelID))
+	return int64(h.Sum64())
 }
