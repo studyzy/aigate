@@ -191,6 +191,18 @@ type Provider interface {
 		customHeaders map[string]string,
 	) (result *CompletionResult, statusCode int, err error)
 
+	// ImageEdits sends a multipart image edit request and returns the raw
+	// OpenAI-compatible JSON response body plus parsed usage. Only the
+	// OpenAI-compatible image provider implements this; the others return
+	// ErrImageEditNotSupported.
+	ImageEdits(
+		ctx context.Context,
+		apiKey, apiBase, model string,
+		reqBody []byte,
+		contentType string,
+		customHeaders map[string]string,
+	) (result *CompletionResult, statusCode int, err error)
+
 	// Rerank sends a non-streaming Cohere-compatible rerank request and returns
 	// the raw JSON response body plus parsed usage. Only the OpenAI-compatible
 	// implementation backing cohere-rerank supports it; the others return
@@ -243,7 +255,7 @@ func GetProvider(modelType string) Provider {
 		// 嵌入协议只有 OpenAI 兼容实现（转发时拼 /embeddings）；chat 入口已在协议守卫拒绝它。
 		return &OpenAIProvider{}
 	case protocol.TypeOpenAIImages:
-		// 生图协议只有 OpenAI 兼容实现（转发时拼 /images/generations，供 ImageGenerations 用）；
+		// 生图协议只有 OpenAI 兼容实现（转发时拼 /images/generations 或 /images/edits）；
 		// chat 入口已在协议守卫拒绝它，显式登记以免依赖 default 兜底。
 		return &OpenAIProvider{}
 	case protocol.TypeCohereRerank:
@@ -291,6 +303,12 @@ func (*realtimeNoHTTPProvider) Embedding(
 
 func (*realtimeNoHTTPProvider) ImageGenerations(
 	context.Context, string, string, string, []byte, map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrRealtimeHTTPUnsupported
+}
+
+func (*realtimeNoHTTPProvider) ImageEdits(
+	context.Context, string, string, string, []byte, string, map[string]string,
 ) (*CompletionResult, int, error) {
 	return nil, 0, ErrRealtimeHTTPUnsupported
 }

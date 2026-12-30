@@ -25,14 +25,26 @@ import (
 	"time"
 )
 
-// newUpstreamRequest 构造发往上游的 POST 请求：
-//   - SSRF 防护恒开：出站目标地址一律先经 validateOutboundURL 校验；
-//   - 统一设置 JSON 内容类型；上游特有的鉴权头由 auth 注入（可为 nil）；
-//   - 最后应用用户自定义头（不覆盖已设置的头部）。
+// newUpstreamRequest 构造发往上游的 JSON POST 请求（Content-Type 固定 application/json）。
 func newUpstreamRequest(
 	ctx context.Context,
 	url string,
 	body []byte,
+	auth func(http.Header),
+	customHeaders map[string]string,
+) (*http.Request, error) {
+	return newUpstreamRequestWithContentType(ctx, url, body, "application/json", auth, customHeaders)
+}
+
+// newUpstreamRequestWithContentType 构造发往上游的 POST 请求：
+//   - SSRF 防护恒开：出站目标地址一律先经 validateOutboundURL 校验；
+//   - 由调用方指定 Content-Type；上游特有的鉴权头由 auth 注入（可为 nil）；
+//   - 最后应用用户自定义头（不覆盖已设置的头部，带 boundary 的 Content-Type 因此安全）。
+func newUpstreamRequestWithContentType(
+	ctx context.Context,
+	url string,
+	body []byte,
+	contentType string,
 	auth func(http.Header),
 	customHeaders map[string]string,
 ) (*http.Request, error) {
@@ -43,7 +55,7 @@ func newUpstreamRequest(
 	if err != nil {
 		return nil, richErrorf(err, "failed to build upstream request")
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Content-Type", contentType)
 	if auth != nil {
 		auth(httpReq.Header)
 	}
