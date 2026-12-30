@@ -103,7 +103,10 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 `llm_usage_logs` 增加 `work_dir` 列、为 `settings` 增加 `agent_workdir_rules` 列并创建
 `session_workdirs` 表（见「工作目录识别 schema 升级（仅 MySQL）」）；`sql/20261230-session-identify.sql` 为
 `settings` 增加 `session_identify_rules` 列、创建 `sessions` 表，把旧 `session_workdirs` 与历史
-`llm_usage_logs` 会话迁移进 `sessions` 后删除旧表（见「会话识别 schema 升级（仅 MySQL）」）。
+`llm_usage_logs` 会话迁移进 `sessions` 后删除旧表（见「会话识别 schema 升级（仅 MySQL）」）；
+`sql/20261230-turns.sql` 创建 `turns` 表（`CREATE TABLE IF NOT EXISTS` 可重复执行，与其它
+`20261230` 脚本无顺序依赖，可在升级前任意时点执行；新表本轮只写不读、不回填历史行；SQLite 由
+AutoMigrate 自动建表）。
 
 ## 配置项
 
@@ -1412,9 +1415,11 @@ OIDC 单点登录同样属于 Unreleased 特性、不属于 0.4.0；其 `sql/202
 OIDC `settings` 列并创建 `oidc_login_states` 表，仅用于升级、只能执行一次，是启用 OIDC 的存量
 MySQL 实例所需脚本，见「OIDC 单点登录（SSO）」。用量页会话同样是 Unreleased 特性，不属于 0.4.0；
 其 `sql/20261229-usage-sessions.sql` 仅用于升级，见下方列表与说明。
-下方列表末尾四行按日期顺序附上 Unreleased 的 `sql/20261229-oidc-sso.sql`、
-`sql/20261229-agent-identification.sql`、`sql/20261229-usage-sessions.sql` 与
-`sql/20261230-agent-workdir.sql`（分别见对应专节说明），均须在启动新二进制前执行。
+下方列表末尾按日期顺序附上以下六个 Unreleased 脚本：`sql/20261229-oidc-sso.sql`、
+`sql/20261229-agent-identification.sql`、`sql/20261229-usage-sessions.sql`、
+`sql/20261230-agent-workdir.sql`、`sql/20261230-session-identify.sql` 与
+`sql/20261230-turns.sql`（分别见对应专节说明）；`agent-workdir` 必须先于 `session-identify`，
+`turns` 无顺序依赖（可在升级前任意时点执行），均须在启动新二进制前执行。
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # 用户/分组/全站限制 + quota_soft_alerts
@@ -1434,9 +1439,11 @@ mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_i
 mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs 的 session_key/session_id 两列 + session_key 索引
 mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.work_dir 列 + settings.agent_workdir_rules 列 + session_workdirs 表（Unreleased）
 mysql -u... -p dbname < sql/20261230-session-identify.sql      # settings.session_identify_rules 列 + sessions 表（迁移旧会话后删除 session_workdirs；Unreleased，含 ALTER TABLE 不可重复执行）
+mysql -u... -p dbname < sql/20261230-turns.sql                 # turns 表（Unreleased；可重复执行；无顺序依赖）
 ```
 
-`20261230` 的两个脚本必须按序执行：先 `agent-workdir` 建立旧工作目录表，再 `session-identify` 迁移并删除旧表。
+`20261230` 脚本中 `agent-workdir` 必须先执行（建立旧工作目录表），再由 `session-identify` 迁移并删除旧表；
+`sql/20261230-turns.sql` 无顺序依赖，可在升级前任意时点执行。
 
 **用量页会话（`sql/20261229-usage-sessions.sql`，Unreleased）。** 请在启动新二进制前执行本脚本。
 旧二进制会忽略新增列并继续把两列写成空默认值，因此脚本可在升级前先执行。两列在一条

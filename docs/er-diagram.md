@@ -1,6 +1,6 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（59 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（60 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
 > 软删除：18 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；其中带唯一键的表多数把 `deleted_at` 纳入唯一键，使软删后可同名重建（`user_groups`、`credentials`、`webhooks` 没有唯一键）。`users.active_username_key` 与 `ai_model.active_name_key` 为生成列唯一键，仅活跃普通用户（用户名非空）/ 活跃 down 行分别取小写用户名 / 归一化模型名，其余行为 `NULL`，同样不阻塞软删后重建。
 > 日汇总：`daily_usage_summaries` 的唯一键 `uk_daily_usage` 为（date, user_id, api_key_id, provider_id, service_model_id, group_id），与 GORM `Model` 和 upsert 的 ON CONFLICT 列一致；当天换组后新用量另起一行，分组报表与账目不会错记到原分组。
@@ -8,6 +8,7 @@
 管理助手 6 张表中仅 `assistant_sessions` 带 `deleted_at`（随机字符串主键）；`assistant_config` 为单行 `id=1` 不软删，`assistant_runs`/`assistant_session_events`/`assistant_run_events`/`assistant_approvals` 不软删（`assistant_approvals` 使用随机字符串主键，老化终态清空 `arguments_enc`）。
 `oidc_login_states` 为 OIDC 登录流程的临时状态表（不软删）：按 `state_hash` 唯一键一次性消费，`expires_at` 建索引并作为过期清理条件；`nonce` 与 `code_verifier`（密文）随状态行在过期或消费后删除。
 `sessions` 为会话实体表（不软删）：以 API Key 作用域的 `session_key`（64 位十六进制）为主键，保存 `session_id`、`parent_session_id`（subagent 场景，无则空）、归属快照（`api_key_id`/`user_id`/`group_id`）、`agent`、首次抽到的 `work_dir` 与首末活动时间；会话在写入用量账本的同一事务内创建，空字段只补不改，工作目录首次抽到即固定。旧 `session_workdirs` 已并入该表并在升级时迁移后删除；历史 `llm_usage_logs` 会话也会一次性回填（父会话标识无从追溯，保持为空）。
+`turns` 为轮次实体表（不软删）：以 64 位十六进制的 `turn_key` 为主键，保存轮次来源（`turn_source`：header / inferred）、请求头原始标识 `turn_id`、归属快照（`session_key`/`api_key_id`/`user_id`/`group_id`）、`agent` 与首末活动时间；轮次在写入用量账本的同一事务内创建，空字段只补不改。本轮只写不读，不回填历史 `llm_usage_logs` 行（`turn_key` 为空的历史行仍按单条轮回退）。
 
 ## 用户与密钥
 
@@ -293,6 +294,8 @@ erDiagram
     user_groups ||--o{ daily_usage_summaries : "汇总归属"
     sessions ||--o{ llm_usage_logs : "会话归属(session_key)"
     sessions ||--o{ sessions : "父会话(parent_session_id)"
+    sessions ||--o{ turns : "轮次归属(session_key)"
+    turns ||--o{ llm_usage_logs : "轮次归属(turn_key)"
 
     llm_usage_logs {
         bigint id "主键"
@@ -339,6 +342,19 @@ erDiagram
         bigint group_id "归属分组ID快照(索引)"
         varchar agent "识别出的Agent"
         varchar work_dir "工作目录(首次抽到的目录固定)"
+        datetime created_at "创建时间"
+        datetime last_seen_at "最后活动时间(索引)"
+    }
+
+    turns {
+        varchar turn_key "主键(轮次键64位十六进制)"
+        varchar turn_source "轮次来源(header/inferred)"
+        varchar turn_id "请求头X-Conversation-Request-ID原始标识"
+        varchar session_key "归属会话键(索引)"
+        bigint api_key_id "归属密钥ID快照(索引)"
+        bigint user_id "归属用户ID快照(索引)"
+        bigint group_id "归属分组ID快照(索引)"
+        varchar agent "识别出的Agent"
         datetime created_at "创建时间"
         datetime last_seen_at "最后活动时间(索引)"
     }

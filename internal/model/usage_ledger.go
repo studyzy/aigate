@@ -41,6 +41,11 @@ func (s *Store) InsertUsageLogIdempotent(ctx context.Context, entry *LLMUsageLog
 			return false, fmt.Errorf("insert usage log idempotent: %w", err)
 		}
 	}
+	if entry.TurnKey != "" {
+		if err := s.UpsertTurnFromUsage(ctx, entry); err != nil {
+			return false, fmt.Errorf("insert usage log idempotent: %w", err)
+		}
+	}
 	return true, nil
 }
 

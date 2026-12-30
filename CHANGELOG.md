@@ -187,6 +187,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and session and turn time ranges now use `started_at = min(created_at)` and
   `ended_at = max(created_at + latency)`. Historical rows have no session fields and are not
   backfilled, and requests without a session identifier never appear in the sessions tab.
+- **`turns` entity table.** New `turns` table (API-Key-scoped 64-hex `turn_key` primary key, written in
+  the same transaction as every usage ledger row; `CREATE TABLE IF NOT EXISTS` in
+  `sql/20261230-turns.sql` and `sql/init.sql`) stores the turn source (`header` / `inferred`), the raw
+  header `turn_id`, the ownership snapshot (`session_key` / `api_key_id` / `user_id` / `group_id`),
+  `agent`, and `created_at` / `last_seen_at`; non-empty metadata is fixed on first write and blank
+  fields are only filled in. This round writes the table only: existing read paths keep aggregating
+  from `llm_usage_logs`, and historical rows are not backfilled (legacy rows without `turn_key` still
+  fall back to single turns). `docs/er-diagram.md` updated.
 - **Memory library page.** The WebUI adds a Security → Memory library page at /ui/memory for
   creating, editing and deleting API-key-to-MemoryCore identity bindings; bindings apply only when
   the gateway runs with -memory=core. With no bindings yet, the page shows a step-by-step setup
@@ -208,6 +216,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   env/YAML values still refuse startup. The `-master-key`, `-previous-master-key` and
   `-migrate-encrypt` help strings no longer hardcode AES-256-GCM and describe migration of
   plaintext and legacy ciphertexts.
+- **Generic turn inference and derived sessions.** Turn grouping now runs for all chat clients rather
+  than only the known profiles: without a turn header, a chat request that is not auxiliary, is not a
+  stateful Responses continuation (`previous_response_id` / `conversation`), and carries counted human
+  user messages is grouped by its explicit session identifier (`settings.session_identify_rules` header
+  rules plus request-body fallbacks) and the counted user-message sequence. Clients with no explicit
+  session identifier (opencode without session headers, bare requests, and other clients outside the
+  declared profiles) derive `aigate-auto:<first 32 hex of sha256(first counted user message)>` as their
+  session identifier, and that derived session enters `sessions` / `GET /admin/usage/sessions` under an
+  API-Key-scoped key. Codex `turn_id` grouping and the existing injection/auxiliary rules for DSH, omp,
+  Claude Code CLI, pi, Kilo Code and Codex are unchanged; auxiliary requests, stateful Responses,
+  non-chat ingresses and requests with no counted user messages remain `single`. Known limitation:
+  derived identifiers collide on content — under one API key, different conversations with the same
+  first counted user message merge into one session, and identical counted message sequences (for
+  example repeated identical scripts) merge into one turn. A Codex request without `turn_id` that
+  only continues a conversation via `previous_response_id` / `conversation` (stateful Responses) now
+  classifies as `single`; the previous implementation inferred a turn from the request body. This
+  change adds no route, parameter, field or CLI command; OpenAPI/API edits in this release are
+  description-only.
+
 - **Request log headers switch from allowlist to denylist.** `request_headers` and
   `response_headers` now record every request/response header as-is as a JSON object except
   credential headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, and any
@@ -341,6 +368,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table and must not run it. SQLite picks it up through AutoMigrate.
 - **MySQL: `sql/20261230-agent-workdir.sql`.** Adds `llm_usage_logs.work_dir`, the `settings.agent_workdir_rules` column and the historical `session_workdirs` table. Run it before starting the upgraded binary. `CREATE TABLE IF NOT EXISTS` is safe to re-run, but the two `ALTER TABLE ... ADD COLUMN` statements are not (a second run fails with `Duplicate column name`, deliberately); the `llm_usage_logs` column is added without `AFTER`. Fresh installs from `sql/init.sql` already contain the columns and must not run it; SQLite uses AutoMigrate. The old table is migrated into `sessions` and dropped by the next script.
 - **MySQL: `sql/20261230-session-identify.sql`.** Adds `settings.session_identify_rules`, creates `sessions` (including `parent_session_id` and ownership/last-seen indexes), copies old `session_workdirs` rows and historical `llm_usage_logs` sessions (non-empty `session_key`) into `sessions`, then drops `session_workdirs`. Run it after `sql/20261230-agent-workdir.sql` and before starting the upgraded binary. Its `ALTER TABLE` is non-idempotent; fresh installs from `sql/init.sql` already include `sessions` and must not run it. Historical `parent_session_id` remains empty. SQLite creates `sessions` via AutoMigrate and runs `store.BackfillSessions` at startup (idempotent, retried after a logged failure). After the script drops the old table, old binaries fail workdir reads/writes and log them without blocking data-plane requests, so finish the rollout in one window. On first start with an empty `session_identify_rules` column the engine writes the default seed; an explicit `[]` is never re-seeded.
+- **MySQL: `sql/20261230-turns.sql`.** Creates the `turns` table (`CREATE TABLE IF NOT EXISTS` only,
+  so re-running it is safe) that stores explicit and inferred turn entities written in the same
+  transaction as usage. It has no ordering dependency on the other `20261230` scripts and may be
+  applied at any time before starting the upgraded binary. The new table is write-only in this round
+  (existing read paths still aggregate from `llm_usage_logs`) and historical rows are not backfilled.
+  Fresh installs from the updated `sql/init.sql` already include the table and must not run it; SQLite
+  creates it through AutoMigrate.
 - **MySQL: `sql/20261229-agent-identification.sql`.** Adds the `settings.agent_identify_rules` column (`TEXT NOT NULL DEFAULT ('')`) and creates the `agent_profiles` table. Run it on MySQL **before starting the upgraded binary**. Its `CREATE TABLE IF NOT EXISTS` is safe to re-run, but `ALTER TABLE ... ADD COLUMN` is not (a second run fails with `Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` already contain them and must not run the script; SQLite picks both up through AutoMigrate at startup. On first start with an empty `agent_identify_rules` column the engine seeds or migrates rules as described under Added above.
 
 ### Database migration

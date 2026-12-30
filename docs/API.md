@@ -3218,17 +3218,32 @@ returned `total` equal to that session's `turn_count`; per-turn ownership filter
 different set of turns.
 
 `source` values: `header` (explicit `X-Conversation-Request-ID` request header; `turn_id` is the raw
-header value), `inferred` (no turn header; Codex groups by client `turn_id` with a session + latest-ask
-fallback, while dsh, omp, Claude Code CLI, pi and Kilo Code infer from the session and the latest user ask),
+header value), `inferred` (no turn header: grouped by the explicit or derived session identifier plus
+the counted human user-message sequence; Codex groups by session + `turn_id` when it supplies `turn_id`),
 `single` (single-call turn; legacy rows with an empty `turn_key` also map here even though their
 stored `source` is empty). Legacy rows use `key` `r:<usage row id>` and an empty `turn_id`.
 `currency` comes from `settings.platform_currency`; turn and call amounts use that currency.
+
+Generic inference covers every chat client (including clients that match no declared profile and send
+no session or turn headers, such as opencode): when a request is not auxiliary, is not a stateful
+Responses continuation (only `previous_response_id` / `conversation` without `turn_id`) and carries
+counted human user messages, it groups by the explicit session identifier from
+`settings.session_identify_rules` and request-body fallbacks (see "Session identification rules" below)
+— or, when none resolves, by the derived identifier
+`aigate-auto:<first 32 hex of sha256(first counted user message)>` (44 bytes) scoped by API key — plus
+the counted user message sequence (different conversations sharing the same first message merge).
+Codex requests with `turn_id` still group exactly by session + `turn_id`; the known clients (DSH, omp,
+Claude Code CLI, pi, Kilo Code, Codex) keep their injection and auxiliary-request rules below. Auxiliary
+requests, stateful Responses, non-chat ingresses and requests with no counted user message stay
+`single` and derive no session.
+
 DSH requests resolve the session from `X-Conversation-ID` /
 `x-deepseek-harness-session-id`, then `session-id` / `session_id` / `x-client-request-id` /
 `x-session-id`, then the request body `prompt_cache_key`. Inference ignores DSH-injected context
-and notice messages and groups by the session's latest turn opener (a human ask, or a DSH notice /
-agent message after the model's final reply); DSH auxiliary requests such as session titles,
-summary repairs and compaction summaries are treated as `single`.
+messages (including auxiliary instructions) and groups by the counted user-message sequence: a new
+human ask or a counted DSH notice / agent message changes the sequence, while tool continuations
+keep it (DSH notices following an assistant tool call are ignored); DSH auxiliary requests such as
+session titles, summary repairs and compaction summaries are treated as `single`.
 
 omp requests (the `User-Agent` product token is `omp`) resolve the session from
 `x-litellm-session-id`, then `x-session-id` / `session-id` / `session_id` /
@@ -3237,24 +3252,28 @@ omp requests (the `User-Agent` product token is `omp`) resolve the session from
 Inference ignores omp's in-band tool outputs, tool-call failure feedback and injected or auxiliary
 messages rendered in the `user` role (`<system-injection>`, `<title-request>`, `<recap>`,
 `<composer-prediction>`, and `<system-notice>` except a user interruption), and groups by the
-latest human ask; a request with only injected or auxiliary messages is treated as `single`.
+counted user-message sequence (a new human ask — including a user interjection during work — changes
+the sequence; tool continuations keep it); a request with only injected or auxiliary messages is
+treated as `single`.
 
 pi requests (the `User-Agent` product token is `pi`) resolve the session from `x-session-id`,
 `session-id` / `session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`,
 then the request body `prompt_cache_key` (`X-Conversation-ID` /
 `x-deepseek-harness-session-id` still take precedence). Inference ignores injected `user` context
 messages such as `<hindsight_*>` pages, extracts the actual user ask after the `[End of prior
-conversation context. ...]` marker of a carried-over conversation message, and groups by the latest
-human ask. Next-instruction prediction and context-summarization auxiliary requests are treated as
-`single`.
+conversation context. ...]` marker of a carried-over conversation message, and groups by the counted
+user-message sequence (a new human ask changes the sequence; tool continuations keep it).
+Next-instruction prediction and context-summarization auxiliary requests are treated as `single`.
 
-Claude Code CLI requests (the `User-Agent` product token is `claude-cli`) resolve the session from
-`x-claude-code-session-id`, then the request body `metadata.user_id` JSON-string `session_id`
-(also accepting an object or a direct `metadata.session_id`), then `prompt_cache_key`
-(`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence). Inference ignores
-Claude Code's local slash commands and their outputs, `Tool loaded.`, transcript wrappers and
-injected `user` messages, and groups by the latest human ask. Auxiliary title-generation,
-security-monitor and conversation-summarization requests are treated as `single`.
+Claude Code CLI requests (the `User-Agent` product token is `claude-cli`) resolve their session
+identifier by `settings.session_identify_rules` (the default `claude-cli` rules prefer
+`x-claude-code-agent-id` in subagent scenarios, then `x-claude-code-session-id`), then the request
+body `metadata.user_id` JSON-string `session_id` (also accepting an object or a direct
+`metadata.session_id`), then `prompt_cache_key`; the turn key is built from that session identifier
+and the counted message sequence. Inference ignores Claude Code's local slash commands and their
+outputs, `Tool loaded.`, transcript wrappers and injected `user` messages, and groups by the counted
+user-message sequence (a new human ask changes the sequence; tool continuations keep it). Auxiliary
+title-generation, security-monitor and conversation-summarization requests are treated as `single`.
 
 Kilo Code requests (the `User-Agent` product token is `kilo-code`) resolve the session from
 `x-session-id`, then `x-session-affinity` / `session-id` / `session_id` / `x-opencode-session` /
@@ -3262,8 +3281,9 @@ Kilo Code requests (the `User-Agent` product token is `kilo-code`) resolve the s
 (`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence). Inference ignores
 the synthetic `<environment_details>` block, `<system-reminder>` blocks and internal `user`
 messages such as the maximum-steps prompt or background-task continuation, and groups by the
-latest human ask. Auxiliary title-generation, context-compaction and conversation-summary
-requests are treated as `single`.
+counted user-message sequence (a new human ask changes the sequence; tool continuations keep it).
+Auxiliary title-generation, context-compaction and conversation-summary requests are treated as
+`single`.
 
 Codex requests (a `codex` `User-Agent` product token such as `codex_cli_rs` / `codex_exec` /
 `Codex Desktop`, or an `originator: codex*` / `x-codex-turn-metadata` header) group by client
@@ -3273,8 +3293,9 @@ continuations) belong to one turn, while subagent turns stay separate by their o
 `turn_id` is read from request-body `client_metadata["x-codex-turn-metadata"]` (authoritative),
 then HTTP `x-codex-turn-metadata`, then flat `client_metadata.turn_id`. `session-id`, `thread-id`,
 `x-client-request-id` (equal to `thread_id` in Codex) and body `prompt_cache_key` supply session
-identity. Without `turn_id`, Codex falls back to session + latest human ask, ignoring Codex-injected
-`user` wrappers such as `# AGENTS.md instructions`, `<environment_context>` and `<turn_aborted>`.
+identity. Without `turn_id`, Codex falls back to session + counted user-message sequence (a stateful
+Responses continuation without `turn_id` stays `single`), ignoring Codex-injected `user` wrappers
+such as `# AGENTS.md instructions`, `<environment_context>` and `<turn_aborted>`.
 Requests with `request_kind` of `prewarm` / `compaction` / `memory` and `thread_title` /
 `memory_consolidation` auxiliary requests are treated as `single`.
 
@@ -3399,6 +3420,16 @@ control characters is treated as missing. `session_id` and `parent_session_id` c
 The session key is scoped by API key (`api_key_id` + identifier hash): the same `session_id` under two different
 API keys yields two separate sessions that are never merged. Historical `llm_usage_logs` sessions are backfilled
 into `sessions` once on upgrade/startup (old rows without a session identifier still never appear).
+
+A chat request without an explicit session identifier enters the session list through a derived
+identifier when turn inference succeeds: the identifier is
+`aigate-auto:<first 32 hex of sha256(first counted user message)>` (`session_id` starts with
+`aigate-auto:`; non-chat ingresses, auxiliary requests, stateful Responses and requests without
+counted user messages derive nothing and still never appear). Derived sessions group by API key and
+the first counted user message: known limitation is that different sessions sharing the same first
+counted user message under one API key merge into one session, and turns with an identical counted
+user message sequence also merge (for example, repeated identical scripts/requests); different API
+keys never merge.
 
 Ownership and metadata: `api_key_id` / `user_id` / `group_id` / `session_id` / `parent_session_id` come from
 the `sessions` entity. The entity records the ownership snapshot at the time of its first usage ledger row; later
@@ -4141,7 +4172,7 @@ Matching and resolution semantics:
 - **Session identifier**: scan `header` in array order, skipping Agent mismatches and rules without `header`, and take the first request-header value that is non-empty after trimming, sanitized by `sanitizeSessionID` (trim; longer than 128 bytes, invalid UTF-8, or any C0/DEL control byte is treated as missing without body fallback). If no configured rule matched and this is a chat ingress, fall back to the existing client request-body sources: Codex `client_metadata`/`x-codex-turn-metadata` `thread_id` then `session_id`, Claude metadata `session_id`, then each existing client's `prompt_cache_key`; non-chat ingresses only read configured headers. A valid identifier is written to `llm_usage_logs.session_key`/`session_id`; the session key is the 64-hex SHA-256 of `JSON [api_key_id, session_id]`.
 - **Parent session identifier**: scan `parent_header` in array order with the same rules as `header`; a matched value that fails sanitization is treated as missing without body fallback. If no configured rule matched and this is a chat ingress, Codex uses metadata `parent_thread_id`, then `parent_session_id`, and when `thread_source=subagent` has no parent field falls back to `session_id` (a top-level subagent's parent is the root session); other clients have no body parent fallback. A parent identifier is stored in `sessions.parent_session_id` only when the session identifier is non-empty and the parent differs from it (self-references are ignored).
 - **Default seed**: when `settings.session_identify_rules` is the empty string (not yet initialized), startup writes the 41 rules shown in the GET example above once, in that order; an explicit `[]` is never re-seeded on restart. The defaults cover global `X-Conversation-ID` and `x-deepseek-harness-session-id`; the existing codex / omp / dsh / claude-cli / pi / kilo-code session-header order; OpenCode's `x-opencode-session-id` > `x-session-affinity` > `x-session-id` > `x-opencode-session`; Claude Code subagents preferring `x-claude-code-agent-id` (main sessions still use `x-claude-code-session-id`); and parent headers for DSH, Claude Code (`x-claude-code-parent-agent-id`, `x-claude-code-session-id`), OpenCode, plus the generic `X-Parent-Session-Id` fallback.
-- **Independent of turns**: only session and parent-session identification are performed; turn classification is unchanged. Auxiliary requests, stateful Responses continuations, and internal routing calls record their session whenever an identifier resolves.
+- **Independent of turns**: only session and parent-session identification are performed; turn classification is unchanged. Auxiliary requests, stateful Responses continuations, and internal routing calls record their session whenever an identifier resolves. When no explicit session identifier resolves, successful chat turn inference derives an `aigate-auto:` session and writes it to `sessions` (see `/admin/usage/turns`).
 
 `sessions` table and merge migration:
 

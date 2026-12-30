@@ -34,22 +34,24 @@ func proxySessionTestRequest(agent string, resolver sessionResolver, headers map
 	return r.WithContext(ctx)
 }
 
-// TestDefaultSessionRulesResolveOpencodeSessions 钉住 opencode 默认会话规则与优先级。
+// TestDefaultSessionRulesResolveOpencodeSessions 钉住 opencode 默认会话规则与优先级；
+// 无会话头时显式会话为空并由首条真人提问派生会话。
 func TestDefaultSessionRulesResolveOpencodeSessions(t *testing.T) {
 	ua := "opencode/1.19.6 ai-sdk/provider-utils/4.0.23 runtime/bun/1.4.4"
 	body := sessionTestUserBody("hello")
 	cases := []struct {
-		name    string
-		agent   string
-		headers map[string]string
-		want    string
+		name        string
+		agent       string
+		headers     map[string]string
+		want        string
+		wantDerived bool
 	}{
-		{"x-opencode-session-id wins", "opencode", map[string]string{"x-opencode-session-id": "ses_child", "x-session-affinity": "ses_parent"}, "ses_child"},
-		{"affinity fallback", "opencode", map[string]string{"x-session-affinity": "ses_parent"}, "ses_parent"},
-		{"x-session-id fallback", "opencode", map[string]string{"X-Session-Id": "ses_sid"}, "ses_sid"},
-		{"x-opencode-session fallback", "opencode", map[string]string{"x-opencode-session": "ses_parent"}, "ses_parent"},
-		{"global conversation header wins", "opencode", map[string]string{"X-Conversation-ID": "conv-1", "x-opencode-session-id": "ses_child"}, "conv-1"},
-		{"no session header", "opencode", map[string]string{}, ""},
+		{"x-opencode-session-id wins", "opencode", map[string]string{"x-opencode-session-id": "ses_child", "x-session-affinity": "ses_parent"}, "ses_child", false},
+		{"affinity fallback", "opencode", map[string]string{"x-session-affinity": "ses_parent"}, "ses_parent", false},
+		{"x-session-id fallback", "opencode", map[string]string{"X-Session-Id": "ses_sid"}, "ses_sid", false},
+		{"x-opencode-session fallback", "opencode", map[string]string{"x-opencode-session": "ses_parent"}, "ses_parent", false},
+		{"global conversation header wins", "opencode", map[string]string{"X-Conversation-ID": "conv-1", "x-opencode-session-id": "ses_child"}, "conv-1", false},
+		{"no session header", "opencode", map[string]string{}, "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,14 +61,18 @@ func TestDefaultSessionRulesResolveOpencodeSessions(t *testing.T) {
 			}
 			r := proxySessionTestRequest(tc.agent, nil, headers)
 			got := computeTurnInfo(r, 7, KindChat, body)
-			if got.SessionID != tc.want {
-				t.Fatalf("SessionID = %q, want %q", got.SessionID, tc.want)
-			}
-			if tc.want == "" {
-				if got.SessionKey != "" {
-					t.Fatalf("SessionKey = %q, want empty", got.SessionKey)
+			if tc.wantDerived {
+				want := deriveAutoSessionID("hello")
+				if got.SessionID != want {
+					t.Fatalf("SessionID = %q, want derived %q", got.SessionID, want)
+				}
+				if len(got.SessionKey) != 64 {
+					t.Fatalf("SessionKey = %q, want 64-char hex for derived session", got.SessionKey)
 				}
 				return
+			}
+			if got.SessionID != tc.want {
+				t.Fatalf("SessionID = %q, want %q", got.SessionID, tc.want)
 			}
 			if len(got.SessionKey) != 64 {
 				t.Fatalf("SessionKey = %q, want 64-char hex", got.SessionKey)
@@ -75,7 +81,8 @@ func TestDefaultSessionRulesResolveOpencodeSessions(t *testing.T) {
 	}
 }
 
-// TestConfiguredSessionRulesAgentScopeAndOrder 钉住自定义规则的 Agent 作用域、全局规则与顺序。
+// TestConfiguredSessionRulesAgentScopeAndOrder 钉住自定义规则的 Agent 作用域、全局规则与顺序；
+// 未命中任何规则时显式会话为空并由首条真人提问派生会话。
 func TestConfiguredSessionRulesAgentScopeAndOrder(t *testing.T) {
 	rules, err := agentua.DecodeSessionRules([]byte(`[
 		{"agent":"mycli","header":"X-My-Session"},
@@ -94,8 +101,8 @@ func TestConfiguredSessionRulesAgentScopeAndOrder(t *testing.T) {
 		t.Fatalf("agent-scoped rule should win in order: got %q", got.SessionID)
 	}
 	got = computeTurnInfo(proxySessionTestRequest("other", compiled, map[string]string{"X-My-Session": "my-1"}), 7, KindChat, body)
-	if got.SessionID != "" {
-		t.Fatalf("agent-scoped rule must not match other agent: got %q", got.SessionID)
+	if got.SessionID != deriveAutoSessionID("hello") || got.SessionID == "my-1" {
+		t.Fatalf("agent-scoped rule must not match other agent (derives from first ask): got %q", got.SessionID)
 	}
 	got = computeTurnInfo(proxySessionTestRequest("other", compiled, map[string]string{"X-My-Session": "my-1", "X-Global-Session": "g"}), 7, KindChat, body)
 	if got.SessionID != "g" {
@@ -107,7 +114,8 @@ func TestConfiguredSessionRulesAgentScopeAndOrder(t *testing.T) {
 	}
 }
 
-// TestEmptySessionRulesKeepBodyFallback 钉住显式清空会话规则后 header 不再生效、请求体兜底仍生效。
+// TestEmptySessionRulesKeepBodyFallback 钉住显式清空会话规则后 header 不再生效、请求体兜底仍生效；
+// 既无 header 也无 body 会话来源时显式会话为空，并由首条真人提问派生 aigate-auto: 会话。
 func TestEmptySessionRulesKeepBodyFallback(t *testing.T) {
 	compiled, err := agentua.CompileSessionRules([]agentua.SessionRule{})
 	if err != nil {
@@ -119,8 +127,9 @@ func TestEmptySessionRulesKeepBodyFallback(t *testing.T) {
 	}
 	r := proxySessionTestRequest("claude-cli", compiled, map[string]string{"x-claude-code-session-id": "claude-header"})
 	r.Header.Set("User-Agent", sessionTestClaudeUA)
-	if got := computeTurnInfo(r, 7, KindChat, sessionTestUserBody("hi")); got.SessionID != "" {
-		t.Fatalf("empty rules must ignore header: got %q", got.SessionID)
+	if got := computeTurnInfo(r, 7, KindChat, sessionTestUserBody("hi")); !strings.HasPrefix(got.SessionID, "aigate-auto:") ||
+		got.SessionID == "claude-header" || got.SessionID != deriveAutoSessionID("hi") {
+		t.Fatalf("empty rules must ignore header and derive from the first ask: got %q", got.SessionID)
 	}
 	if got := computeTurnInfo(r, 7, KindChat, claudeBody); got.SessionID != "claude-body" {
 		t.Fatalf("empty rules must use body fallback, not header: got %q", got.SessionID)
@@ -136,7 +145,8 @@ func TestEmptySessionRulesKeepBodyFallback(t *testing.T) {
 	}
 }
 
-// TestSessionRuleInvalidHeaderDoesNotFallBackToBody 钉住 header 命中但值非法时按缺失处理、不回退请求体。
+// TestSessionRuleInvalidHeaderDoesNotFallBackToBody 钉住 header 命中但值非法时按缺失处理、不回退请求体；
+// 显式会话为空后由首条真人提问派生 aigate-auto: 会话（不采用请求体 metadata 标识）。
 func TestSessionRuleInvalidHeaderDoesNotFallBackToBody(t *testing.T) {
 	body := map[string]any{
 		"messages": []any{map[string]any{"role": "user", "content": "hi"}},
@@ -146,7 +156,8 @@ func TestSessionRuleInvalidHeaderDoesNotFallBackToBody(t *testing.T) {
 		"User-Agent":               sessionTestClaudeUA,
 		"x-claude-code-session-id": strings.Repeat("a", maxSessionIDLen+1),
 	})
-	if got := computeTurnInfo(r, 7, KindChat, body); got.SessionID != "" {
-		t.Fatalf("invalid configured header value must not fall back to body: got %q", got.SessionID)
+	if got := computeTurnInfo(r, 7, KindChat, body); !strings.HasPrefix(got.SessionID, "aigate-auto:") ||
+		got.SessionID == "claude-body" || got.SessionID != deriveAutoSessionID("hi") {
+		t.Fatalf("invalid configured header value must not fall back to body (derives from first ask): got %q", got.SessionID)
 	}
 }

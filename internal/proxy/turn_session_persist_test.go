@@ -14,15 +14,17 @@
 package proxy_test
 
 // 本文件是数据面用量行写入会话字段的黑盒用例：带会话头的请求落库会话分组键与原始会话
-// 标识，无会话头时两列为空；推断轮请求（DSH 会话头）同样写入会话字段。
+// 标识，无会话头时按首问派生 aigate-auto: 会话并写入会话字段；推断轮请求（DSH 会话头）
+// 同样写入会话字段。
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
 // TestUsageSessions_RecordedOnChat：带 X-Conversation-ID 的 chat 请求落库后写入原始会话
-// 标识与 64 位会话分组键；无会话头请求两列均为空。
+// 标识与 64 位会话分组键；无会话头请求写入派生的 aigate-auto: 会话标识与 64 位会话分组键。
 func TestUsageSessions_RecordedOnChat(t *testing.T) {
 	t.Parallel()
 
@@ -51,11 +53,11 @@ func TestUsageSessions_RecordedOnChat(t *testing.T) {
 	if len(rows[0].SessionKey) != 64 {
 		t.Fatalf("SessionKey = %q, want 64 hex chars", rows[0].SessionKey)
 	}
-	if rows[1].SessionID != "" {
-		t.Fatalf("SessionID = %q, want empty without session header", rows[1].SessionID)
+	if !strings.HasPrefix(rows[1].SessionID, "aigate-auto:") {
+		t.Fatalf("SessionID = %q, want derived aigate-auto: session without session header", rows[1].SessionID)
 	}
-	if rows[1].SessionKey != "" {
-		t.Fatalf("SessionKey = %q, want empty without session header", rows[1].SessionKey)
+	if len(rows[1].SessionKey) != 64 {
+		t.Fatalf("SessionKey = %q, want 64 hex chars for derived session", rows[1].SessionKey)
 	}
 }
 

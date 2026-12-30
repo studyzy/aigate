@@ -4805,6 +4805,14 @@ paths:
         `api_key_id` 仍是轮级归属筛选，语义不变。
         时间口径：`started_at` 取轮内匹配调用最早的 `created_at`，`ended_at` 取最晚的
         `created_at + latency`，`duration_ms` 为 `ended_at - started_at`（毫秒，非负）。
+        轮次推断：无 `X-Conversation-Request-ID` 时，所有 chat 客户端（含无会话头、无轮次头的
+        opencode 等）在非辅助请求、非有状态 Responses（仅 `previous_response_id` / `conversation`
+        续接且无 `turn_id`；Codex 的 `turn_id` 优先）且存在计入的真人用户消息时，按「显式或派生
+        会话标识 + 计入用户消息序列」推断；
+        显式会话标识缺失时由首条计入用户消息派生 `aigate-auto:<sha256(首条计入消息)前32位>`
+        （44 字节）会话；Codex 提供 `turn_id` 时仍按会话 + `turn_id` 精确分组；已知客户端
+        （DSH / omp / Claude Code CLI / pi / Kilo Code / Codex）的注入消息与辅助请求规则不变；
+        辅助请求、有状态 Responses、非 chat 入口与无计入用户消息的请求为 `single`。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -4856,6 +4864,10 @@ paths:
         `session_id`/`parent_session_id` 与归属取 `sessions` 实体；时间口径：`started_at`
         取会话内匹配调用最早的 `created_at`，`ended_at` 取最晚的 `created_at + latency`。
         `sessions` 恒为数组（空结果 `[]`），`currency` 取设置中的结算币种。
+        无显式会话标识的 chat 请求在轮次推断成功时由派生标识
+        `aigate-auto:<sha256(首条计入用户消息)前32位>` 进入会话列表（`session_id` 以 `aigate-auto:` 开头）。
+        已知限制：派生标识按内容碰撞——同一 API Key 下首条计入用户消息相同的不同会话会合并为一个
+        会话，计入消息序列完全相同的轮次也会合并（例如同内容重复脚本/请求）。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -13563,7 +13575,13 @@ components:
         source:
           type: string
           enum: [header, inferred, single]
-          description: 轮次来源；`inferred` 对 Codex 按客户端 `turn_id`（或回退会话与最新真人提问）分组，对 DSH / omp / Claude Code CLI / Pi / Kilo Code 按会话与最新开轮消息推断（忽略注入的上下文/通知消息）；历史行、无轮次信息的调用与辅助请求映射为 `single`
+          description: |
+            轮次来源；`header` 来自请求头 `X-Conversation-Request-ID`（`turn_id` 为该头原始值）；
+            `inferred` 对 Codex 按客户端 `turn_id`（或回退会话与计入用户消息序列）分组，其余 chat
+            客户端（含无会话标识的 opencode 等）在非辅助、非有状态 Responses（无 `turn_id`，Codex
+            的 `turn_id` 优先）且存在计入用户消息时按
+            显式或派生会话标识 + 计入用户消息序列推断（显式会话缺失时派生 `aigate-auto:` 会话，
+            已知客户端保留注入消息/辅助请求规则）；历史行、无轮次信息的调用与辅助请求映射为 `single`
         turn_id:
           type: string
           description: 请求头 `X-Conversation-Request-ID` 的原始标识（仅 header 来源有值）
