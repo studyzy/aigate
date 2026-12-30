@@ -180,7 +180,9 @@ func TestFilesIngress_IDEndpoints(t *testing.T) {
 		{name: "canonical content", provider: "openai", method: http.MethodGet, idPath: "file-1/content", wantPath: "/v1/files/file-1/content", wantReply: filesContentReply},
 		{name: "canonical delete", provider: "openai", method: http.MethodDelete, idPath: "file-1", wantPath: "/v1/files/file-1", wantReply: filesDeleteReply},
 		{name: "prefixed retrieve", prefix: "/azure-openai", provider: "azure-openai", method: http.MethodGet, idPath: "file-1", wantPath: "/v1/files/file-1", wantReply: filesRetrieveReply},
+		{name: "prefixed id named content", prefix: "/azure-openai", provider: "azure-openai", method: http.MethodGet, idPath: "content", wantPath: "/v1/files/content", wantReply: filesRetrieveReply},
 		{name: "prefixed content", prefix: "/azure-openai", provider: "azure-openai", method: http.MethodGet, idPath: "file-1/content", wantPath: "/v1/files/file-1/content", wantReply: filesContentReply},
+		{name: "prefixed multi-segment content", prefix: "/azure-openai", provider: "azure-openai", method: http.MethodGet, idPath: "files/abc/content", wantPath: "/v1/files/files/abc/content", wantReply: filesContentReply},
 		{name: "prefixed delete", prefix: "/azure-openai", provider: "azure-openai", method: http.MethodDelete, idPath: "file-1", wantPath: "/v1/files/file-1", wantReply: filesDeleteReply},
 	}
 	for _, tc := range cases {
@@ -443,7 +445,16 @@ func TestFilesIngress_ProviderSelectionEdgeCases(t *testing.T) {
 // 以及 %2f 注入下分段转义生效、上游主机与 /files 前缀不变。
 func TestFilesIngress_RejectsUnsafeFileID(t *testing.T) {
 	type filesProbe struct{ host, escapedPath string }
-	probeCh := make(chan filesProbe, 4)
+	cases := []struct{ name, method, path string }{
+		{name: "empty segment", method: http.MethodGet, path: "/v1/files/%2fetc"},
+		{name: "dot", method: http.MethodGet, path: "/v1/files/%2e"},
+		{name: "dotdot", method: http.MethodGet, path: "/v1/files/%2e%2e"},
+		{name: "dotdot inside id", method: http.MethodGet, path: "/v1/files/a/%2e%2e/b"},
+		{name: "empty segment delete", method: http.MethodDelete, path: "/v1/files/%2fetc"},
+	}
+	// 容量覆盖全部被拒用例 + 一次合法转义 ID：回归让被拒 ID 打到上游时 mock 发送不阻塞，
+	// 断言可快速失败，而不是把请求挂死到 go test 超时。
+	probeCh := make(chan filesProbe, len(cases)+1)
 	respond := func(w http.ResponseWriter, r *http.Request) {
 		probeCh <- filesProbe{host: r.Host, escapedPath: r.URL.EscapedPath()}
 		w.Header().Set("Content-Type", "application/json")
@@ -451,13 +462,7 @@ func TestFilesIngress_RejectsUnsafeFileID(t *testing.T) {
 		_, _ = io.WriteString(w, filesUpstreamReply)
 	}
 	e, token := newFilesEnv(t, "openai", respond)
-	for _, tc := range []struct{ name, method, path string }{
-		{name: "empty segment", method: http.MethodGet, path: "/v1/files/%2fetc"},
-		{name: "dot", method: http.MethodGet, path: "/v1/files/%2e"},
-		{name: "dotdot", method: http.MethodGet, path: "/v1/files/%2e%2e"},
-		{name: "dotdot inside id", method: http.MethodGet, path: "/v1/files/a/%2e%2e/b"},
-		{name: "empty segment delete", method: http.MethodDelete, path: "/v1/files/%2fetc"},
-	} {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := doFiles(t, e, tc.method, tc.path, token, "", "")
 			assertFilesErrorEnvelope(t, resp, http.StatusBadRequest, "invalid file id")
@@ -555,17 +560,23 @@ func TestFilesIngress_PassesThroughUpstreamError(t *testing.T) {
 	}
 }
 
-// TestFilesIngress_ContentStreamsWithoutClientTimeout 钉住分块延迟写出的 1 MiB 内容完整到达且头保留。
+// TestFilesIngress_ContentStreamsWithoutClientTimeout 钉住分块即时到达：上游写出前两块后
+// 等待客户端读到首字节才写末块。若网关把响应整体缓冲（等价于换成非流式 client），首字节
+// 无法在末块前到达，用例即失败；有界等待保证失败快速而非整包超时。
 func TestFilesIngress_ContentStreamsWithoutClientTimeout(t *testing.T) {
 	payload := bytes.Repeat([]byte{0x5a}, 1<<20)
 	const disposition = `attachment; filename="big.bin"`
+	const firstByteWait = 3 * time.Second
+	const upstreamWait = 6 * time.Second
+	allowLastChunk := make(chan struct{})
+	lastChunkWritten := make(chan struct{})
 	respond := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", disposition)
 		w.WriteHeader(http.StatusOK)
 		flusher, _ := w.(http.Flusher)
 		step := len(payload) / 3
-		for i := 0; i < 3; i++ {
+		writeChunk := func(i int) {
 			end := (i + 1) * step
 			if i == 2 {
 				end = len(payload)
@@ -574,8 +585,16 @@ func TestFilesIngress_ContentStreamsWithoutClientTimeout(t *testing.T) {
 			if flusher != nil {
 				flusher.Flush()
 			}
-			time.Sleep(40 * time.Millisecond)
 		}
+		writeChunk(0)
+		writeChunk(1)
+		select {
+		case <-allowLastChunk:
+		case <-time.After(upstreamWait):
+			return // 首字节未即时到达：提前结束上游，客户端断言随即失败
+		}
+		writeChunk(2)
+		close(lastChunkWritten)
 	}
 	e, token := newFilesEnv(t, "openai", respond)
 
@@ -584,7 +603,32 @@ func TestFilesIngress_ContentStreamsWithoutClientTimeout(t *testing.T) {
 	if got := resp.Header.Get("Content-Disposition"); got != disposition {
 		t.Fatalf("Content-Disposition = %q, want %q", got, disposition)
 	}
-	if got := readBody(t, resp); got != string(payload) {
+	// 首字节必须在末块之前到达，才能区分流式透传与整体缓冲。
+	first := make([]byte, 1)
+	firstRead := make(chan error, 1)
+	go func() {
+		_, err := io.ReadFull(resp.Body, first)
+		firstRead <- err
+	}()
+	select {
+	case err := <-firstRead:
+		if err != nil {
+			t.Fatalf("read first content byte: %v", err)
+		}
+	case <-time.After(firstByteWait):
+		t.Fatal("first content byte did not stream before the final chunk")
+	}
+	close(allowLastChunk)
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read remaining content: %v", err)
+	}
+	select {
+	case <-lastChunkWritten:
+	case <-time.After(upstreamWait):
+		t.Fatal("final chunk was not written after the first byte arrived")
+	}
+	if got := string(first) + string(rest); got != string(payload) {
 		t.Fatalf("content length = %d bytes, want %d identical bytes", len(got), len(payload))
 	}
 	if got := e.rec.Path(); got != "/v1/files/file-1/content" {
@@ -626,28 +670,48 @@ func TestFilesIngress_SharedNamespace(t *testing.T) {
 	}
 }
 
-// TestFilesIngress_RegisterNoConflict 钉住 10 条 Files 模式可同时注册且既有 Responses 路由不受影响。
+// TestFilesIngress_RegisterNoConflict 钉住 5 条规范 Files 模式可在完整部署 mux 上与管理面、
+// WebUI、用户面子树模式共存，既有 Responses 路由不受影响，前缀形式不再注册为 mux 模式。
 func TestFilesIngress_RegisterNoConflict(t *testing.T) {
 	e, _ := newFilesEnv(t, "openai", respondConstantJSON(http.StatusOK, filesUpstreamReply))
 	mux := http.NewServeMux()
 	proxy.NewHandler(e.store, e.usage, http.StatusTooManyRequests).Register(mux)
+	// 完整部署 mux 的子树模式：若与 Files 模式冲突，注册会直接 panic。
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				t.Fatalf("registering deployment subtree patterns panicked: %v", p)
+			}
+		}()
+		for _, pattern := range []string{"/admin/", "/ui/", "/api/user/"} {
+			mux.HandleFunc(pattern, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusTeapot)
+			})
+		}
+	}()
 	for _, tc := range []struct{ method, path, want string }{
 		{method: http.MethodPost, path: "/v1/files", want: "POST /v1/files"},
-		{method: http.MethodPost, path: "/azure-openai/v1/files", want: "POST /{provider}/v1/files"},
 		{method: http.MethodGet, path: "/v1/files", want: "GET /v1/files"},
-		{method: http.MethodGet, path: "/azure-openai/v1/files", want: "GET /{provider}/v1/files"},
 		{method: http.MethodGet, path: "/v1/files/file-1/content", want: "GET /v1/files/{id}/content"},
-		{method: http.MethodGet, path: "/azure-openai/v1/files/file-1/content", want: "GET /{provider}/v1/files/{id}/content"},
 		{method: http.MethodGet, path: "/v1/files/files/abc", want: "GET /v1/files/{id...}"},
-		{method: http.MethodGet, path: "/azure-openai/v1/files/files/abc", want: "GET /{provider}/v1/files/{id...}"},
 		{method: http.MethodDelete, path: "/v1/files/file-1", want: "DELETE /v1/files/{id...}"},
-		{method: http.MethodDelete, path: "/azure-openai/v1/files/file-1", want: "DELETE /{provider}/v1/files/{id...}"},
 		{method: http.MethodGet, path: "/v1/responses/resp-1", want: "GET /v1/responses/{id}"},
 	} {
 		req := httptest.NewRequest(tc.method, "http://example.test"+tc.path, nil)
 		_, pattern := mux.Handler(req)
 		if pattern != tc.want {
 			t.Fatalf("%s %s pattern = %q, want %q", tc.method, tc.path, pattern, tc.want)
+		}
+	}
+	// 前缀形式由根兜底 HandleFilesPrefixed 分派，不应再命中任何 mux 模式。
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/azure-openai/v1/files"},
+		{http.MethodGet, "/azure-openai/v1/files/file-1/content"},
+		{http.MethodDelete, "/azure-openai/v1/files/file-1"},
+	} {
+		req := httptest.NewRequest(tc.method, "http://example.test"+tc.path, nil)
+		if _, pattern := mux.Handler(req); pattern != "" {
+			t.Fatalf("%s %s unexpectedly matched mux pattern %q", tc.method, tc.path, pattern)
 		}
 	}
 	rec := httptest.NewRecorder()
@@ -657,5 +721,55 @@ func TestFilesIngress_RegisterNoConflict(t *testing.T) {
 	}
 	if got := rec.Body.String(); !strings.Contains(got, "missing API key") {
 		t.Fatalf("/v1/responses/{id} body = %q, want missing API key", got)
+	}
+}
+
+// TestFilesIngress_PrefixedDispatcherBoundaries 钉住根兜底分派器只接前缀形式：
+// 规范路径、其它版本路径、非法供应商与不支持的方法均返回 false 且不写响应。
+func TestFilesIngress_PrefixedDispatcherBoundaries(t *testing.T) {
+	e, _ := newFilesEnv(t, "openai", respondConstantJSON(http.StatusOK, filesUpstreamReply))
+	for _, tc := range []struct{ name, method, path string }{
+		{name: "root", method: http.MethodGet, path: "/"},
+		{name: "canonical list", method: http.MethodGet, path: "/v1/files"},
+		{name: "canonical id", method: http.MethodGet, path: "/v1/files/file-1"},
+		{name: "wrong version", method: http.MethodGet, path: "/openai/v2/files"},
+		{name: "unsupported method", method: http.MethodPut, path: "/openai/v1/files"},
+		{name: "invalid provider", method: http.MethodGet, path: "/OpenAI!/v1/files"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, "http://example.test"+tc.path, nil)
+			if e.handler.HandleFilesPrefixed(rec, req) {
+				t.Fatal("dispatcher handled a non-prefixed path")
+			}
+			if got := rec.Body.String(); got != "" {
+				t.Fatalf("dispatcher wrote %q for a non-prefixed path", got)
+			}
+		})
+	}
+}
+
+// TestFilesIngress_SubtreePatternsWinOverDispatcher 钉住部署 mux 上 /admin/ 等子树模式
+// 比根兜底更具体，前缀形式不会截获管理面路径。
+func TestFilesIngress_SubtreePatternsWinOverDispatcher(t *testing.T) {
+	e, _ := newFilesEnv(t, "openai", respondConstantJSON(http.StatusOK, filesUpstreamReply))
+	mux := http.NewServeMux()
+	e.handler.Register(mux)
+	mux.HandleFunc("/admin/", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if !e.handler.HandleFilesPrefixed(w, r) {
+			http.NotFound(w, r)
+		}
+	})
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.test/admin/v1/files", nil))
+	if rec.Code != http.StatusTeapot {
+		t.Fatalf("/admin/v1/files status = %d, want 418 from /admin/ subtree", rec.Code)
+	}
+	if got := e.rec.Calls(); got != 0 {
+		t.Fatalf("upstream calls = %d, want 0", got)
 	}
 }

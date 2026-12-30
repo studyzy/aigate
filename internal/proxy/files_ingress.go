@@ -302,3 +302,56 @@ func (h *Handler) handleFilesDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	h.forwardFiles(w, r, up, filesForwardSpec{method: http.MethodDelete, escapedID: escapedID})
 }
+
+// HandleFilesPrefixed 供根兜底 handler 在 http.NotFound 之前调用，分派 /{provider}/v1/files... 形式。
+// 命中并写出响应时返回 true；不匹配时返回 false 且不写响应。
+//
+// Go 1.22 ServeMux 首段通配模式与部署 mux 上的 /admin/、/ui/、/api/user/ 等子树模式
+// 互不具备更具体关系，注册即 panic，故前缀形式不能注册为 ServeMux 模式。此处按转义路径
+// 分段逐段还原（与 ServeMux 通配段语义一致），手工补齐 PathValue 与 r.Pattern，再复用规范 handler。
+func (h *Handler) HandleFilesPrefixed(w http.ResponseWriter, r *http.Request) bool {
+	escaped := strings.TrimPrefix(r.URL.EscapedPath(), "/")
+	segs := strings.Split(escaped, "/")
+	if len(segs) < 3 || segs[1] != "v1" || segs[2] != "files" {
+		return false
+	}
+	for i, seg := range segs {
+		unescaped, err := url.PathUnescape(seg)
+		if err != nil {
+			return false
+		}
+		segs[i] = unescaped
+	}
+	// 与 filesProviderFromRequest 同口径：小写归一后限定 [a-z0-9_-]{1,64}。
+	provider := strings.ToLower(strings.TrimSpace(segs[0]))
+	if !filesProviderPattern.MatchString(provider) {
+		return false
+	}
+	rest := segs[3:]
+	var next http.HandlerFunc
+	pattern := ""
+	switch {
+	case r.Method == http.MethodPost && len(rest) == 0:
+		next, pattern = h.handleFilesUpload, "POST /{provider}/v1/files"
+	case r.Method == http.MethodGet && len(rest) == 0:
+		next, pattern = h.handleFilesList, "GET /{provider}/v1/files"
+	case r.Method == http.MethodGet:
+		next, pattern = h.handleFilesGetByID, "GET /{provider}/v1/files/{id...}"
+		// /content 结尾且前面还有 ID 段（与 {id}/content 模式一致）：去掉末段还原
+		// PathValue("id")，并用更具体的模式钉住 content 判定；单段 "content" 只是普通 ID。
+		if len(rest) >= 2 && rest[len(rest)-1] == "content" {
+			rest = rest[:len(rest)-1]
+			pattern = "GET /{provider}/v1/files/{id}/content"
+		}
+	case r.Method == http.MethodDelete && len(rest) > 0:
+		next, pattern = h.handleFilesDelete, "DELETE /{provider}/v1/files/{id...}"
+	default:
+		return false
+	}
+	r2 := r.Clone(r.Context())
+	r2.SetPathValue("provider", provider)
+	r2.SetPathValue("id", strings.Join(rest, "/"))
+	r2.Pattern = pattern
+	h.withGroupTreeCache(next)(w, r2)
+	return true
+}
