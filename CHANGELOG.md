@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admin usage rows, exports and the new CSV column; price correction rejects custom snapshots with
   `400 custom pricing does not support correction`). `custom-passthrough` must be registered manually
   (`discover` rejects it with 400, `connectivity` returns HTTP 200 `ok:false`, `probe-protocols` never
-  infers it) and is supported by manual service-model preview; custom traffic is excluded from
+  infers it) and is supported by manual service-model preview; model-group updates that switch
+  `protocol_types` to `custom-passthrough` validate each variant's existing `url` and reject invalid
+  variants with 400; custom traffic is excluded from
   guardrails, request-log capture, session/turn correlation and callbacks. Custom-passthrough service
   models and their aliases are also excluded from `/v1/models` (a spec-mandated fix to `handleModels`,
   with tests), while `/v1beta/models*` already listed chat-family candidates only. No new admin route,

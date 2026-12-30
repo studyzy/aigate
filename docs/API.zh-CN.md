@@ -1723,7 +1723,7 @@ curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
 
 - 鉴权头依次取 `x-api-key`、`Authorization: Bearer`；缺失 `401 missing API key`，密钥不存在/禁用/过期
   `401 invalid API key`；不接受 Cookie。
-- 客户端请求头复制到上游时剔除：逐跳头（`Connection` 及其中列出的头名、`Keep-Alive`、`Proxy-Authenticate`、
+- 客户端请求头复制到上游时剔除：逐跳头（`Connection` 及其中列出的头名、`Proxy-Connection`、`Keep-Alive`、`Proxy-Authenticate`、
   `Proxy-Authorization`、`TE`、`Trailer`、`Transfer-Encoding`、`Upgrade`）、`Authorization`、`x-api-key`、
   `Accept-Encoding` 与 `Host`。其余头（`Content-Type`、`Cookie`、自定义业务头等）原样转发。
 - 上游凭据：`credential_id=0` 时不注入任何上游头；否则每次请求实时读取凭据，把所有 `location=header`（或空
@@ -1738,7 +1738,7 @@ curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
 - 候选选择：只保留 `custom-passthrough` 协议族的启用叶子 `up` 候选（**不接受 `down` 候选、不递归下钻**），
   按既有候选顺序 `(priority, upstream_id)` 取**第一个**；**不执行服务模型路由策略**（simple-shuffle、关键词、
   LLM、决策、成本等策略均不生效），不做重试、fallback 与熔断。管理端 `POST /admin/service-models/{id}/preview`
-  对 custom 服务模型按同样顺序返回首个 custom 叶子候选（`cause=custom_priority`，不要求请求体）。
+  对 custom 服务模型按同样顺序返回首个 custom 叶子候选（`cause=custom_priority`）。预览请求体仍须是 JSON 且包含 `api_key_id`，仅 `request` 对象在自定义路由下可省略。
 - 请求体：不读取、不解析、不缓冲，直接以流式作为上游请求体转发并保留 `Content-Length`（chunked 保持 chunked）；
   不套用 `-max-request-body-mb` 上限。
 - 响应：状态码原样写回；响应头剔除逐跳头与 `Content-Length` 后逐项复制（保留多条 `Set-Cookie`）；响应体分块
@@ -1753,8 +1753,9 @@ curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
 
 **计价（`custom-passthrough` 价目）**
 
-自定义路由转发前必须存在**当前生效**的自定义价目快照（`effective_at <= now` 的最新一条，且 `pricing_mode`
-非空），否则返回 `503 custom route pricing is not configured` 且不转发。免费路由也必须显式配置
+自定义路由转发前必须存在**当前生效**的自定义价目快照：取 `effective_at <= now` 的最新一条快照，不存在或该
+快照的 `pricing_mode` 为空时返回 `503 custom route pricing is not configured` 且不转发（不会回退去用更早的
+自定义快照）。免费路由也必须显式配置
 `unit_price_nanos: "0"` 的价目。价目快照字段：
 
 | 字段 | 类型 | 含义 |
@@ -1775,14 +1776,13 @@ curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
 - `field` 提取规则（按上游响应 `Content-Type` 忽略参数与大小写分类）：
   - `application/json` 或 `application/*+json`：响应体边透传边写入提取缓冲，整段上限 **8 MiB**；结束时若是
     合法 JSON 则取字段，超限或非合法 JSON 视为未命中。
-  - `text/event-stream`：按行解析 `data:` 行（支持多行 `data` 以换行拼接、`
-`、空行结束事件；忽略 `:` 注释
+  - `text/event-stream`：按行解析 `data:` 行（支持多行 `data` 以换行符拼接、空行结束事件；忽略 `:` 注释
     与 `event:`/`id:` 字段；`[DONE]` 忽略），每个事件数据尝试解析 JSON 并取字段；单事件数据上限 **1 MiB**，
     超限跳过该事件；流结束处理未以空行收尾的最后事件。
   - 其它 `Content-Type` 不提取（视为未命中）。
   - 命中的值必须是 JSON number 且为非负整数（`12`、`12.0` 视为有效；字符串、布尔、负数、小数、`null`、
     超出 int64 均按未命中）；`0` 是有效命中值（数量 0、费用 0，且不告警）。
-  - `last` 每次命中覆盖结果；`sum` 逐帧饱和相加；命中值超出 int64 或饱和到 `int64` 上界时按饱和计费。
+  - `last` 每次命中覆盖结果；`sum` 逐帧饱和相加，多帧累计超出 int64 时按 int64 上界计费；单次命中值超出 int64 不算命中（数量 0）。
 - 2xx 但字段未命中（含非 JSON、非法值、缓冲超限、SSE 始终未出现）时数量记 `0`、费用 `0`，并记一条结构化
   告警日志 `custom usage field not found`（字段 `route`/`status`/`content_type`）；不改写响应，也不阻断转发。
 - 价目纠错（单模型与模型组的 `/correct`）对自定义价目返回 `400 custom pricing does not support correction`；
@@ -1815,7 +1815,8 @@ curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
 **管理面与 CLI**
 
 - `POST/PUT /admin/provider-models` 与模型组接口的 `protocol_types` 接受单元素 `custom-passthrough`；URL 校验
-  如上。连通性探测返回 HTTP 200 `ok:false`（`error_kind=network_unreachable`，消息说明
+  如上。模型组更新把 `protocol_types` 切到 `custom-passthrough` 时逐行校验组内每个变体现有的 `url`，任一行非法
+  返回 `400` 并回滚整次更新。连通性探测返回 HTTP 200 `ok:false`（`error_kind=network_unreachable`，消息说明
   `connectivity probe is not supported for custom-passthrough protocol ...`，不发起上游请求）；`discover` 对
   `model_type=custom-passthrough` 返回 `400 model_type=custom-passthrough is not supported for model discovery`；
   `probe-protocols` 只探测三种对话协议且不会推断自定义协议。
@@ -2314,7 +2315,7 @@ ensure；名称冲突只跳过并告警（见 §3.11）。
 
 ##### PUT /admin/provider-model-groups/{id}
 
-在一个事务内把请求体里的模型级字段应用到组内全部变体，并返回更新后的整组。请求体接受与 `PUT /admin/provider-models/{id}` 相同的字段，但去掉 `provider`、`model_id`、`url`、`credential_id` 与 `enabled`（身份字段和变体级字段不在请求体中，也不会被修改）。当任一变体仍被下游服务模型的**手工**关联边（`auto_created=false`）引用时，跨协议族修改 `protocol_types` 返回 `400`；自动创建边不阻塞。
+在一个事务内把请求体里的模型级字段应用到组内全部变体，并返回更新后的整组。请求体接受与 `PUT /admin/provider-models/{id}` 相同的字段，但去掉 `provider`、`model_id`、`url`、`credential_id` 与 `enabled`（身份字段和变体级字段不在请求体中，也不会被修改）。当任一变体仍被下游服务模型的**手工**关联边（`auto_created=false`）引用时，跨协议族修改 `protocol_types` 返回 `400`；自动创建边不阻塞。若更新把 `protocol_types` 改为 `custom-passthrough`，组内每个变体现有的 `url` 都必须是合法 custom base URL；任一行非法返回 `400`，整次更新回滚。
 
 响应 `200 OK`：
 
@@ -2325,7 +2326,7 @@ ensure；名称冲突只跳过并告警（见 §3.11）。
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法；id 非法；字段取值非法；`custom_http_headers`/`compat_options` 格式错误；某变体仍被手工关联边引用时跨族改 `protocol_types`。 |
+| 400 | JSON 非法；id 非法；字段取值非法；`custom_http_headers`/`compat_options` 格式错误；某变体仍被手工关联边引用时跨族改 `protocol_types`；`protocol_types` 改为 `custom-passthrough` 时任一变体现有 `url` 不是合法 custom base URL。 |
 | 401 / 403 | 鉴权 / 授权失败。 |
 | 404 | 模型/模型组不存在。 |
 | 500 | 数据库错误。 |
@@ -4717,7 +4718,7 @@ API 里所有金额都是**整数纳元**（字段后缀 `_nanos`），1 纳元 
 `protocol_types` 含 `custom-passthrough` 的模型只接受**自定义计价**，字段与 token 计价互斥：
 
 - `pricing_mode`：必填，`per_call`（按次固定价）或 `field`（按响应字段提取数量计价）；
-- `unit_price_nanos`：必填，非负整数**JSON 数字**纳元单价（可写 `12`，等价于 `12.0`；`0` 合法，表示免费）；
+- `unit_price_nanos`：必填，非负整数**十进制 JSON 字符串**纳元单价（如 `"12"`；`"0"` 合法，表示免费）；JSON 数字（含 `0`）返回 `400`；
 - `usage_field`：`field` 模式必填，点号分隔的对象键/数组下标路径（各段非空，如 `usage.total_tokens` 或 `data.0.credits`）；
   `per_call` 模式必须为空；
 - `usage_aggregate`：`field` 模式可选，`""` / `last`（默认，取最后一个命中值）/ `sum`（逐帧求和）；`per_call` 模式必须为空。
@@ -4731,11 +4732,12 @@ API 里所有金额都是**整数纳元**（字段后缀 `_nanos`），1 纳元 
 `usage_quantity` 在 token 计价、上游非 2xx、字段未命中或未计费行为 `0`。提取未命中在服务端日志记
 `custom usage field not found` 警告并按数量 `0` 计费（费用 `0`）；只有上游 2xx 计费，3xx/4xx/5xx 记
 `usage_quantity = 0` 与零费用。自定义模型无生效价目时 `/custom` 转发前返回 `503 custom route pricing is not configured`。
-若要免费，必须显式配置 `unit_price_nanos = 0`。
+若要免费，必须显式配置 `unit_price_nanos = "0"`。
 
 **纠错不支持自定义价目**：对自定义计价快照调用
 `POST /admin/model-prices/{id}/correct`（或模型组纠错）返回 `400 custom pricing does not support correction`；
 需要改价时追加新快照（调价语义仍适用）。
+
 #### 峰谷时段与计费日历
 
 `peak_hours` 按价目快照配置，以 JSON **字符串**传递：
@@ -4807,11 +4809,12 @@ API 里所有金额都是**整数纳元**（字段后缀 `_nanos`），1 纳元 
   `effective_at` 任一字段（无论取值）返回 `400`。
 - 旧六列峰谷价目请求字段不再被读取：未知 JSON 字段会被忽略；沿用旧请求体因缺少 `base`
   会返回 `400`，请改用 `base + rates`。
-- 自定义计价额外校验：`pricing_mode` 必须为 `per_call` 或 `field`，`unit_price_nanos` 必须为非负整数
-  JSON 数字（字符串、负数、小数、超 int64 返回 `400`）；`field` 模式 `usage_field` 必填且每段非空，
+- 自定义计价额外校验：`pricing_mode` 必须为 `per_call` 或 `field`，`unit_price_nanos` 必须为非负十进制
+  整数字符串（JSON 数字、负数、小数、超出 int64 返回 `400`）；`field` 模式 `usage_field` 必填且每段非空，
   `usage_aggregate` ∈ `""|last|sum`；`per_call` 模式 `usage_field` / `usage_aggregate` 必须为空；
-  自定义请求出现 `base`、`rates` 或非 `{}` 的 `peak_hours` 返回 `400`；token 计价请求出现
-  `pricing_mode` / `unit_price_nanos` / `usage_field` / `usage_aggregate` 非零值返回 `400`。
+  自定义请求出现 `base`、`rates` 或非 `{}` 的 `peak_hours` 返回 `400`；token 计价请求带非空
+  `pricing_mode` / `usage_field` / `usage_aggregate`，或出现 `unit_price_nanos` 字符串（无论取值，含 `"0"`；
+  `null` 等同缺省）同样返回 `400`（token 价目请勿携带该字段）。
 
 价目对象字段：`id`、`provider_model_id`、`currency`、`effective_at`、`peak_hours`、
 `base`、`rates`（每行含 `id`）、`pricing_mode`（`""` 为 token 计价，`per_call`/`field` 为自定义计价）、
@@ -5073,7 +5076,7 @@ decisions > realtime > passthrough > chat（含 `passthrough` 叶子候选的服
 | `PUT /admin/service-models/{id}` | 局部更新；未出现字段不变。`aliases` 省略不变、`[]` 清空，非法或冲突返回 `400`（见上文「全局别名」）。策略配置重新校验，规范化结果写回；派生策略（`keyword`）保存时重算并替换候选边（见下文「派生候选边」）。 |
 | `DELETE /admin/service-models/{id}` | 删除：`204`。同一事务内清掉它的关联边、密钥绑定与 `guardrail_bindings.scope=model` 绑定。 |
 | `GET /admin/service-models/strategies` | 可用策略及其配置字段：`{"strategies": [...]}`。数据面未装配时返回 `503`。 |
-| `POST /admin/service-models/{id}/preview` | 用一个真实密钥跑一次该服务模型的策略判断，不发出转发请求：`{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`。`cause` 为 `single_candidate` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` 之一（`first_candidate`：策略未给出可用结论时按 `(priority, upstream_id)` 取首个候选；`llm_classifier`：`decision` 判定命中某个层级并在该层级池中选出候选；`tier_fallback`：`decision` 判定命中未知层级或该层级池为空，改用回退层级池；`default_model`：`decision` 判定调用失败或回退层级池也为空，改用配置的默认模型；`detail.tier` 在 `llm_classifier` 与 `tier_fallback` 时给出所选层级 `id`（`default_model` 不带该字段）；`llm_route`：`llm` 策略的 chat 模型选出了候选；`keyword_match`：`keyword` 策略命中规则，`detail.keyword` 为规则原始大小写关键字；`keyword_no_match`：`keyword` 策略无命中，回退候选序首个；`non-chat request`：非 chat 且无 `LatestAsk` 的请求（如嵌入/生图/重排），`decision` / `llm` 策略跳过判定模型、直接返回首个已定价候选，`keyword` 走无命中路径）。`decision` / `llm` 策略会真实调用对应判定模型（`decision` 调决策模型，`llm` 调配置的 chat 模型）。注意：Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再因无 messages 被跳过，`decision` / `llm` / `keyword` 都按最新人类输入正常判定。 |
+| `POST /admin/service-models/{id}/preview` | 用一个真实密钥跑一次该服务模型的策略判断，不发出转发请求：`{"api_key_id", "request": {...}}` → `{"service_model_id", "strategy", "provider_model_id", "model_id", "model_name", "cause", "detail"}`。`cause` 为 `single_candidate` / `llm_classifier` / `tier_fallback` / `default_model` / `llm_route` / `keyword_match` / `keyword_no_match` / `non-chat request` / `simple_shuffle` / `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate` / `custom_priority` 之一（`custom_priority`：`custom-passthrough` 服务模型不跑策略，按 `(priority, upstream_id)` 返回首个 custom 叶子候选；请求体仍需 `api_key_id`，但 `request` 可省略；`first_candidate`：策略未给出可用结论时按 `(priority, upstream_id)` 取首个候选；`llm_classifier`：`decision` 判定命中某个层级并在该层级池中选出候选；`tier_fallback`：`decision` 判定命中未知层级或该层级池为空，改用回退层级池；`default_model`：`decision` 判定调用失败或回退层级池也为空，改用配置的默认模型；`detail.tier` 在 `llm_classifier` 与 `tier_fallback` 时给出所选层级 `id`（`default_model` 不带该字段）；`llm_route`：`llm` 策略的 chat 模型选出了候选；`keyword_match`：`keyword` 策略命中规则，`detail.keyword` 为规则原始大小写关键字；`keyword_no_match`：`keyword` 策略无命中，回退候选序首个；`non-chat request`：非 chat 且无 `LatestAsk` 的请求（如嵌入/生图/重排），`decision` / `llm` 策略跳过判定模型、直接返回首个已定价候选，`keyword` 走无命中路径）。`decision` / `llm` 策略会真实调用对应判定模型（`decision` 调决策模型，`llm` 调配置的 chat 模型）。注意：Responses 入口（原生 `instructions` + `input`，无 `messages` 但 `LatestAsk` 非空）不再因无 messages 被跳过，`decision` / `llm` / `keyword` 都按最新人类输入正常判定。 |
 | `GET /admin/service-models/{id}/targets` | 列出关联边：`{"targets": [...]}`。 |
 | `POST /admin/service-models/{id}/targets` | 新建关联边：`{"provider_model_id", "priority", "tier", "enabled"}` → `201`。`provider_model_id` 可以是 `up` 行或另一条 `down` 行（`ai_model.id`），但不能等于 `{id}` 自身（`400 upstream model cannot be the router itself`）。`tier` 去首尾空白且最多 64 个字符。重复 → `409 this upstream model is already a target`；`provider_model_id` 不存在 → `400 upstream model N not found`。此接口不校验 `tier` 是否在已定义层级内，该检查在保存所属服务模型时执行。旧请求中的 `scope` / `scope_id` 字段被忽略。 |
 | `PUT /admin/service-models/{id}/targets/{target_id}` | 局部更新属于服务模型 `{id}` 的边；属于别的服务模型的边返回 `404 target not found`；把 `provider_model_id` 改成自身同样返回 `400 upstream model cannot be the router itself`。`tier` 去首尾空白且最多 64 个字符，空串表示清除标注；已定义层级校验在保存所属服务模型时执行。 |

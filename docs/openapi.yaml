@@ -2749,7 +2749,9 @@ paths:
         `{id}` 可为组内任意一行 ID，服务端按 `(provider, model_id)` 定位整组并把模型级字段在同一事务内
         同步到每个变体。请求体不含 `provider`/`model_id`/`url`/`credential_id`/`enabled`
         （组身份与变体级字段）；当任一变体仍被下游服务模型的手工关联边（`auto_created=false`）
-        引用时，跨协议族修改 `protocol_types` 返回 400；自动创建边不阻塞。
+        引用时，跨协议族修改 `protocol_types` 返回 400；自动创建边不阻塞。若更新把 `protocol_types`
+        改为 `custom-passthrough`，按组内每个变体现有的 `url` 逐行校验 custom base URL；任一行非法返回 400
+        并回滚整个事务。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -9491,7 +9493,7 @@ components:
               mode:
                 type: string
                 enum: [chat, embedding, decisions, image, rerank, realtime]
-                description: 由下游服务模型候选上游的协议族推导，按写死优先级 image > embedding > rerank > decisions > realtime > chat：任一候选为生图族（openai-images）→ `image`；否则任一候选为嵌入族 → `embedding`；否则任一候选为重排族（cohere-rerank）→ `rerank`；否则任一候选为决策族（openai-decisions / systemone）→ `decisions`；否则任一候选为实时族（openai-realtime / gemini-live）→ `realtime`；其余（含无候选边）→ `chat`。混合族候选的配置不承诺（建议一个下游服务模型只挂同一协议族候选）
+                description: 由下游服务模型候选上游的协议族推导，按写死优先级 image > embedding > rerank > decisions > realtime > passthrough > chat：任一候选为生图族（openai-images）→ `image`；否则任一候选为嵌入族 → `embedding`；否则任一候选为重排族（cohere-rerank）→ `rerank`；否则任一候选为决策族（openai-decisions / systemone）→ `decisions`；否则任一候选为实时族（openai-realtime / gemini-live）→ `realtime`；否则任一候选为自定义透传族（custom-passthrough）→ `passthrough`（`/v1/models` 不列出 `custom-passthrough` 服务模型，故该响应实际不会出现 `passthrough`）；其余（含无候选边）→ `chat`。混合族候选的配置不承诺（建议一个下游服务模型只挂同一协议族候选）
               effort:
                 type: object
                 description: 未配置或无可下发档位时省略
@@ -10333,7 +10335,7 @@ components:
             enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live, custom-passthrough]
           description: |
             协议集合整体替换。单元素可为任意合法协议；多元素仅限三种对话协议。校验同创建。
-            最终协议含 `custom-passthrough` 时按合并后的 `protocol_types` + `url` 校验 base URL（同创建）。
+            最终协议含 `custom-passthrough` 时按合并后的 `protocol_types` 与组内每个变体现有的 `url` 校验 base URL；任一行非法返回 400 并回滚整个更新。
         billing_mode:
           type: string
           enum: [per_token, input_only]
@@ -14970,8 +14972,8 @@ components:
 
         对 `protocol_types` 含 `custom-passthrough` 的模型改用自定义计价：`pricing_mode` 与 `unit_price_nanos`
         必填；`field` 模式必填 `usage_field`，`usage_aggregate` 可选 `""`/`last`/`sum`（缺省 `last`）；
-        `base` 必须缺省或为空、`rates` 必须为空、`peak_hours` 为空或 `{}`，否则返回 400。token 模型请求带任一
-        自定义字段同样返回 400。
+        `base` 必须缺省或为空、`rates` 必须为空、`peak_hours` 为空或 `{}`，否则返回 400。token 模型请求带非空
+        `pricing_mode` / `usage_field` / `usage_aggregate`，或携带 `unit_price_nanos` 字符串（即使 `"0"`；`null` 等同缺省）同样返回 400。
       properties:
         currency:
           type: string
@@ -15185,15 +15187,17 @@ components:
           description: '`down` 行恒为空串（协议值只写在 `up` 行）。'
         mode:
           type: string
-          enum: [chat, embedding, decisions, image, rerank, realtime]
+          enum: [chat, embedding, decisions, image, rerank, realtime, passthrough]
           readOnly: true
           description: |
             只读模型类型，由 `ai_model_targets` 递归收集到的叶子 `up` 候选协议族派生（经递归 `down`
-            候选可达的 `up` 行同样参与），与 `GET /v1/models` 的 `mode` 同源同值，按写死优先级
-            image > embedding > rerank > decisions > realtime > chat：任一生图候选（`openai-images`）→ `image`；
+            候选可达的 `up` 行同样参与），与 `GET /v1/models` 的 `mode` 同源同规则并额外可为 `passthrough`
+            （`/v1/models` 不列出 `custom-passthrough` 服务模型），按写死优先级
+            image > embedding > rerank > decisions > realtime > passthrough > chat：任一生图候选（`openai-images`）→ `image`；
             否则任一嵌入候选 → `embedding`；否则任一重排候选（`cohere-rerank`）→ `rerank`；
             否则任一决策候选（含 chat+decisions 混合）→ `decisions`；否则任一实时候选
-            （`openai-realtime` / `gemini-live`）→ `realtime`；其余（含无候选）→ `chat`。
+            （`openai-realtime` / `gemini-live`）→ `realtime`；否则任一定制透传候选
+            （`custom-passthrough`）→ `passthrough`；其余（含无候选）→ `chat`。
             disabled 标记**不作为过滤条件**（不排除候选）；混合候选按优先级只给单一值。
             **仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略该字段。
         protocols:
@@ -15535,8 +15539,10 @@ components:
             判定原因：`single_candidate` / `llm_classifier` / `llm_route` /
             `tier_fallback` / `default_model` / `keyword_match` / `keyword_no_match` /
             `non-chat request` / `simple_shuffle` /
-            `least_busy` / `latency_based` / `usage_based` / `cost_based` / `first_candidate`
+            `least_busy` / `latency_based` / `usage_based` / `cost_based` / `custom_priority` / `first_candidate`
             （策略无法给出可用结论时按 `(priority, provider_model_id)` 回退到首个候选）。
+            `custom_priority`：`custom-passthrough` 服务模型不执行路由策略，按 `(priority, upstream_id)`
+            返回首个 custom 叶子候选；请求体仍须包含 `api_key_id`，但 `request` 可省略。
             `decision` / `llm` / `keyword` 与 `cost-based` 在候选集仅一个候选时直接返回
             `single_candidate`（不做超限过滤）；`cost-based` 在初始候选多于一个时即使超限过滤后
             只剩一个仍返回 `cost_based`；`simple-shuffle` / `least-busy` / `latency-based` /

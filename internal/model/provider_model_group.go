@@ -243,6 +243,13 @@ func (s *Store) UpdateProviderModelGroup(ctx context.Context, id uint, fields ma
 			Order("id ASC").Find(&out).Error; err != nil {
 			return fmt.Errorf("reload provider model group: %w", err)
 		}
+		// 组内各变体可带不同 URL：协议切换为 custom-passthrough 后逐行校验合并后的 protocols+url，
+		// 任一行非法即回滚整个更新（与单模型 UpdateProviderModel 同一不变量）。
+		for i := range out {
+			if err := ValidateProviderModelURL(out[i].Protocols, out[i].URL); err != nil {
+				return fmt.Errorf("update provider model group: %w", err)
+			}
+		}
 		return nil
 	})
 	return out, err

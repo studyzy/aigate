@@ -158,6 +158,66 @@ func TestProviderModel_CustomPassthroughURLValidation(t *testing.T) {
 	}
 }
 
+// TestModelGroup_CustomPassthroughURLValidationOnUpdate 覆盖模型组 PUT 把 protocol_types 切到
+// custom-passthrough 时逐行校验组内每个变体现有的 URL：任一行非法（如带 query）返回 400 并回滚整组；
+// 全部合法时返回 200 且 mode 变为 passthrough。
+func TestModelGroup_CustomPassthroughURLValidationOnUpdate(t *testing.T) {
+	t.Parallel()
+
+	srv, _, token := newAdminServer(t)
+	c1 := createCredential(t, srv, token, "custom-group-url-c1", []map[string]any{
+		headerSecret("api_key", "sk-group-url-1"),
+	}, nil)
+	c2 := createCredential(t, srv, token, "custom-group-url-c2", []map[string]any{
+		headerSecret("api_key", "sk-group-url-2"),
+	}, nil)
+
+	// 代表行 URL 对 custom 合法，但新增的第二变体 URL 带 query（对 custom 非法）。
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups", token,
+		createGroupReqForModel("custom-group-bad-variant", []uint{c1.ID}))
+	assertStatus(t, status, http.StatusCreated, body)
+	badGroup := mustDecode[modelGroupResp](t, body).Models
+	if len(badGroup) != 1 {
+		t.Fatalf("bad group models = %+v, want 1", badGroup)
+	}
+	status, body = doRequest(t, srv, http.MethodPost,
+		"/admin/provider-model-groups/"+itoa(badGroup[0].ID)+"/variants", token,
+		map[string]any{"credential_id": c2.ID, "url": "https://up.example/v1?tenant=1"})
+	assertStatus(t, status, http.StatusCreated, body)
+	badVariant := mustDecode[struct {
+		Model modelResp `json:"model"`
+	}](t, body).Model
+	status, body = doRequest(t, srv, http.MethodPut,
+		"/admin/provider-model-groups/"+itoa(badGroup[0].ID), token,
+		map[string]any{"protocol_types": []string{customProtocol}})
+	assertStatus(t, status, http.StatusBadRequest, body)
+	if msg := decodeError(t, body).Error.Message; !strings.Contains(msg, "custom-passthrough") {
+		t.Fatalf("group URL error = %q, want custom-passthrough validation message", msg)
+	}
+	for _, id := range []uint{badGroup[0].ID, badVariant.ID} {
+		status, body = doRequest(t, srv, http.MethodGet, "/admin/provider-models/"+itoa(id), token, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		if got := mustDecode[modelResp](t, body); got.firstProtocol() != "openai-completions" {
+			t.Fatalf("model %d protocol after rejected update = %q, want unchanged openai-completions", id, got.firstProtocol())
+		}
+	}
+
+	// 全部变体 URL 对 custom 合法时接受协议切换。
+	goodReq := createGroupReqForModel("custom-group-good-url", []uint{c1.ID})
+	goodReq["url"] = customBaseURL
+	status, body = doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups", token, goodReq)
+	assertStatus(t, status, http.StatusCreated, body)
+	goodGroup := mustDecode[modelGroupResp](t, body).Models
+	status, body = doRequest(t, srv, http.MethodPut,
+		"/admin/provider-model-groups/"+itoa(goodGroup[0].ID), token,
+		map[string]any{"protocol_types": []string{customProtocol}})
+	assertStatus(t, status, http.StatusOK, body)
+	updatedGroup := mustDecode[modelGroupResp](t, body).Models
+	if len(updatedGroup) != 1 || updatedGroup[0].firstProtocol() != customProtocol || updatedGroup[0].Mode != "passthrough" {
+		t.Fatalf("group after protocol update = %+v, want custom-passthrough mode passthrough", updatedGroup)
+	}
+}
+
 // TestProviderModel_CustomPassthroughRejectsMixedProtocols 覆盖混合协议族仍被 400 拒绝。
 func TestProviderModel_CustomPassthroughRejectsMixedProtocols(t *testing.T) {
 	t.Parallel()
