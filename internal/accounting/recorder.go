@@ -174,6 +174,7 @@ func (r *Recorder) bill(ctx context.Context, entry *model.LLMUsageLog) {
 	res, err := r.biller.Compute(ctx, entry.ProviderModelID, billing.Input{
 		At:           entry.CreatedAt,
 		Tokens:       billing.ToTokens(entry.PromptCacheReadTokens, entry.PromptCacheWriteTokens, entry.PromptTokens, entry.CompletionTokens),
+		Quantity:     entry.UsageQuantity,
 		ReportedCost: entry.ReportedCost,
 	})
 	if err != nil {

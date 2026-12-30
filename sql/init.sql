@@ -221,6 +221,9 @@ CREATE TABLE IF NOT EXISTS `llm_usage_logs` (
     -- count_toward_quota: 1 = normal request, counted toward user/key/group/global quota.
     -- 0 = gateway-internal overhead (auto-router decision calls): cost is recorded, quota is not consumed.
     `count_toward_quota`        TINYINT(1)      NOT NULL DEFAULT 1,
+    -- usage_quantity: custom pricing quantity (1 for per_call, extracted value for field);
+    -- 0 for token-billed rows, non-2xx or unbilled requests.
+    `usage_quantity`            BIGINT          NOT NULL DEFAULT 0,
     `created_at`                DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_llm_usage_logs_usage_id` (`usage_id`),

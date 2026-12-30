@@ -505,7 +505,7 @@ func TestUsageExport_HeaderHasCostColumns(t *testing.T) {
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/export?format=csv", adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
 	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
-	want := "status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at"
+	want := "status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at,usage_quantity"
 	if !strings.HasSuffix(lines[0], want) {
 		t.Fatalf("csv header = %s, want suffix %s", lines[0], want)
 	}
@@ -527,6 +527,71 @@ func TestUsageExport_HeaderHasCostColumns(t *testing.T) {
 		}
 		if row := got.Logs[0]; row.CostPlatformNanos != "710000" || row.Currency != "CNY" {
 			t.Fatalf("json export row = %+v", row)
+		}
+	})
+}
+
+// 明细列表、CSV 与 JSON 导出都透出自定义计价数量 usage_quantity：
+// CSV 末尾追加该列，值等于账本记录。
+func TestUsageExport_IncludesUsageQuantity(t *testing.T) {
+	t.Parallel()
+
+	srv, store, adminToken := newAdminServer(t)
+	entry := &model.LLMUsageLog{
+		UserID: 1, APIKeyID: 2, GroupID: 3,
+		ProviderModelID: 41, ServiceModelID: 42,
+		Model: "upstream-a", Provider: "mock", TotalTokens: 10,
+		UsageQuantity: 7,
+		StatusCode:    http.StatusOK, CreatedAt: time.Now().UTC(),
+	}
+	if err := store.InsertUsageLog(context.Background(), entry); err != nil {
+		t.Fatalf("insert usage log: %v", err)
+	}
+
+	status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/logs", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	logs := mustDecode[usageLogsResp](t, body).Logs
+	if len(logs) != 1 {
+		t.Fatalf("logs = %d, want 1", len(logs))
+	}
+	if logs[0].UsageQuantity != 7 {
+		t.Fatalf("log usage_quantity = %d, want 7", logs[0].UsageQuantity)
+	}
+
+	status, body = doRequest(t, srv, http.MethodGet, "/admin/usage/export?format=csv", adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	rows, err := csv.NewReader(strings.NewReader(string(body))).ReadAll()
+	if err != nil {
+		t.Fatalf("parse csv: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("csv rows = %d, want header + 1 record", len(rows))
+	}
+	col := -1
+	for i, name := range rows[0] {
+		if name == "usage_quantity" {
+			col = i
+		}
+	}
+	if col < 0 {
+		t.Fatalf("csv header lacks usage_quantity: %v", rows[0])
+	}
+	if col != len(rows[0])-1 {
+		t.Fatalf("usage_quantity column at %d, want the last column: %v", col, rows[0])
+	}
+	if got := rows[1][col]; got != "7" {
+		t.Fatalf("csv usage_quantity = %q, want 7", got)
+	}
+
+	t.Run("json export mirrors usage_quantity", func(t *testing.T) {
+		status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/export?format=json", adminToken, nil)
+		assertStatus(t, status, http.StatusOK, body)
+		got := mustDecode[usageLogsResp](t, body)
+		if len(got.Logs) != 1 {
+			t.Fatalf("json export logs = %d, want 1", len(got.Logs))
+		}
+		if got.Logs[0].UsageQuantity != 7 {
+			t.Fatalf("json export usage_quantity = %d, want 7", got.Logs[0].UsageQuantity)
 		}
 	})
 }

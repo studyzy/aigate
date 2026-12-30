@@ -388,6 +388,7 @@ type usageLogResp struct {
 	CostVendorNanos        string `json:"cost_vendor_nanos"`
 	CostPlatformNanos      string `json:"cost_platform_nanos"`
 	CreatedAt              string `json:"created_at"`
+	UsageQuantity          int64  `json:"usage_quantity"`
 }
 
 type usageLogsResp struct {

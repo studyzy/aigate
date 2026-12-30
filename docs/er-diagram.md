@@ -334,6 +334,7 @@ erDiagram
         varchar pricing_source "计价来源"
         bigint fx_rate_micros "记账汇率(微率)"
         boolean count_toward_quota "是否计入配额"
+        bigint usage_quantity "自定义计价数量(per_call=1/field=提取值；token计价为0)"
         datetime created_at "创建时间"
     }
 

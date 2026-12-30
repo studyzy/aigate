@@ -84,6 +84,9 @@ type UsageLogRow struct {
 	CostVendorNanos int64 `json:"cost_vendor_nanos,string"`
 	// CostPlatformNanos 记账时的平台结算币种金额（纳元）；与 Currency 同币种。
 	CostPlatformNanos int64 `json:"cost_platform_nanos,string"`
+	// UsageQuantity 是自定义计价的计费数量：per_call 恒为 1，field 为响应提取到的数量；
+	// token 计价与非 2xx / 未计费行为 0。
+	UsageQuantity int64 `json:"usage_quantity"`
 	// CountTowardQuota 为 false 表示这是网关内部开销（如 auto 路由的决策调用）：
 	// 金额真实发生并记在本行，但不消耗任何配额。报表据此把平台侧路由开销与用户消费分开。
 	CountTowardQuota bool      `json:"count_toward_quota"`
@@ -346,6 +349,7 @@ func ToUsageLogRow(l *model.LLMUsageLog, platformCurrency string) UsageLogRow {
 		Currency:               platformCurrency,
 		CostVendorNanos:        l.CostVendorNanos,
 		CostPlatformNanos:      l.CostPlatformNanos,
+		UsageQuantity:          l.UsageQuantity,
 		CountTowardQuota:       l.CountsTowardQuota(),
 		CreatedAt:              l.CreatedAt,
 	}

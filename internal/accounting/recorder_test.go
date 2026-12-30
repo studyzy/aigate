@@ -162,6 +162,19 @@ func (okSource) Calendar(context.Context, time.Time, time.Time) (billing.Calenda
 
 func (okSource) PlatformCurrency(context.Context) (string, error) { return "CNY", nil }
 
+// perCallSource 给出 per_call 自定义计价价目：单价 2_000_000 纳元/次。
+type perCallSource struct{ okSource }
+
+func (perCallSource) Prices(context.Context, uint) ([]billing.DatedPrice, error) {
+	return []billing.DatedPrice{{
+		ID:             11,
+		EffectiveAt:    time.Now().Add(-time.Hour),
+		Currency:       "CNY",
+		PricingMode:    model.PricingModePerCall,
+		UnitPriceNanos: 2_000_000,
+	}}, nil
+}
+
 // brokenSource 让 Engine 计价失败：没有任何生效价目。
 type brokenSource struct{ okSource }
 
@@ -505,6 +518,26 @@ func TestRecordBillSuccessAndFailureShapes(t *testing.T) {
 			t.Fatalf("costs = %d/%d, want both MaxInt64", row.CostVendorNanos, row.CostPlatformNanos)
 		}
 	})
+}
+
+// TestRecorder_CustomQuantityBilled 钉住自定义计价数量从账本行传到计价引擎：
+// per_call 价目按 entry.UsageQuantity 计费，金额写入平台/供应商两列，来源记为 computed。
+func TestRecorder_CustomQuantityBilled(t *testing.T) {
+	row := recordEntry(t, billing.NewEngine(perCallSource{}, time.UTC), &model.LLMUsageLog{
+		UserID: 1, ProviderModelID: 7, UsageQuantity: 1, CreatedAt: time.Now().UTC(),
+	})
+	if row.UsageQuantity != 1 {
+		t.Fatalf("usage quantity = %d, want 1", row.UsageQuantity)
+	}
+	if row.CostPlatformNanos != 2_000_000 || row.CostVendorNanos != 2_000_000 {
+		t.Fatalf("costs = %d/%d, want 2000000/2000000", row.CostVendorNanos, row.CostPlatformNanos)
+	}
+	if row.PriceID != 11 {
+		t.Fatalf("price id = %d, want 11", row.PriceID)
+	}
+	if row.PricingSource != model.PricingSourceComputed {
+		t.Fatalf("pricing source = %q, want computed", row.PricingSource)
+	}
 }
 
 // TestRecordObserverAfterCommitFailureNotCalled 钉住记账失败时不调用 observer。

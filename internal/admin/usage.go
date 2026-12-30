@@ -216,6 +216,7 @@ var usageExportCSVColumns = []string{
 	"prompt_tokens", "completion_tokens", "total_tokens",
 	"prompt_cache_read_tokens", "prompt_cache_write_tokens",
 	"status_code", "latency", "cost_vendor_nanos", "cost_platform_nanos", "created_at",
+	"usage_quantity",
 }
 
 func exportUsageCSV(w http.ResponseWriter, r *http.Request, store *model.Store, f model.UsageFilter) {
@@ -242,6 +243,7 @@ func exportUsageCSV(w http.ResponseWriter, r *http.Request, store *model.Store, 
 				strconv.Itoa(row.StatusCode), strconv.Itoa(row.Latency),
 				strconv.FormatInt(row.CostVendorNanos, 10), strconv.FormatInt(row.CostPlatformNanos, 10),
 				row.CreatedAt.UTC().Format(time.RFC3339),
+				strconv.FormatInt(row.UsageQuantity, 10),
 			}
 			if err := cw.Write(record); err != nil {
 				return err

@@ -98,8 +98,11 @@ type LLMUsageLog struct {
 	// 用指针承载，是为了能在插入时表达「显式 false」：GORM 对带 default 标记的布尔字段
 	// 在取零值（false）时会改用列默认值（true），使「不计配额」的行被静默写成「计配额」。
 	// 指针非 nil 即视为显式值，写入语义成立。读取时用 CountsTowardQuota() 取默认值 true。
-	CountTowardQuota *bool     `gorm:"not null;default:true;column:count_toward_quota"`
-	CreatedAt        time.Time `gorm:"not null;index"`
+	CountTowardQuota *bool `gorm:"not null;default:true;column:count_toward_quota"`
+	// UsageQuantity 是自定义计价的计费数量：per_call 恒为 1，field 为响应提取到的数量；
+	// token 计价与非 2xx / 未计费行为 0。
+	UsageQuantity int64     `gorm:"not null;default:0"`
+	CreatedAt     time.Time `gorm:"not null;index"`
 	// ReportedCost 是上游自报的本次请求成本（usage.cost），非持久化：
 	// logUsage 用它把自报值带给记账入口计价，不落库。
 	ReportedCost *float64 `gorm:"-"`
