@@ -1527,7 +1527,9 @@ the `model` form field with the resolved upstream `model_id`.
 - **Request validation**: only `multipart/form-data` is accepted (otherwise `415`); a missing
   boundary or malformed multipart returns `400`; `model` must be exactly one non-empty form field
   without a filename (otherwise `400`); `stream=true` (also `TRUE` / `1` / `t`) returns `400`.
-  `prompt` is optional, `n` is parsed as a number when possible and otherwise passed through, and
+  `prompt` is optional and `n` is passed through verbatim to the upstream (the gateway never estimates
+  quota or rate limits from the image count — admission reservations estimate `prompt` text only;
+  non-numeric or `NaN` values are not rejected by the gateway and are left to the upstream).
   `image` / `image[]` / `mask` / `markup` are never validated by the gateway — the upstream
   decides. Repeated fields, filenames and part `Content-Type` are preserved byte-for-byte;
   the gateway does not rewrite `image` into `image[]`. Custom headers cannot override the

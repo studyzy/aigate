@@ -86,13 +86,19 @@ func buildImageEditRequest(model string, reqBody []byte, contentType string) ([]
 	if err != nil || params["boundary"] == "" {
 		return nil, "", "", richErrorf(ErrInvalidImageEditBody, "image edit request must declare a multipart boundary")
 	}
-	reader := multipart.NewReader(bytes.NewReader(reqBody), params["boundary"])
+	boundary := params["boundary"]
+	if !hasClosingImageEditBoundary(reqBody, boundary) {
+		return nil, "", "", richErrorf(ErrInvalidImageEditBody, "image edit multipart body is missing its closing boundary")
+	}
+	reader := multipart.NewReader(bytes.NewReader(reqBody), boundary)
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
 	prompt := ""
+	promptSeen := false
 	for {
 		part, err := reader.NextPart()
-		if errors.Is(err, io.EOF) {
+		// 只把裸 io.EOF 当作正常结束：multipart 包装的 EOF 表示截断。
+		if err == io.EOF {
 			break
 		}
 		if err != nil {
@@ -124,7 +130,7 @@ func buildImageEditRequest(model string, reqBody []byte, contentType string) ([]
 		if err != nil {
 			return nil, "", "", richErrorf(ErrInvalidImageEditBody, "create multipart part: %v", err)
 		}
-		if part.FileName() == "" && name == "prompt" && prompt == "" {
+		if part.FileName() == "" && name == "prompt" && !promptSeen {
 			data, err := io.ReadAll(part)
 			if err != nil {
 				return nil, "", "", richErrorf(ErrInvalidImageEditBody, "read prompt field: %v", err)
@@ -133,6 +139,7 @@ func buildImageEditRequest(model string, reqBody []byte, contentType string) ([]
 				return nil, "", "", richErrorf(ErrInvalidImageEditBody, "write prompt field: %v", err)
 			}
 			prompt = string(data)
+			promptSeen = true
 			continue
 		}
 		if _, err := io.Copy(dst, part); err != nil {
@@ -143,6 +150,19 @@ func buildImageEditRequest(model string, reqBody []byte, contentType string) ([]
 		return nil, "", "", richErrorf(ErrInvalidImageEditBody, "close multipart writer: %v", err)
 	}
 	return buf.Bytes(), writer.FormDataContentType(), prompt, nil
+}
+
+// hasClosingImageEditBoundary 在遍历前校验原始 body 存在收尾定界行 `--<boundary>--`
+// （允许其后的 CRLF/LWSP 尾部空白，其前必须是换行或 body 起点；零拷贝切片，不转 string），
+// 防止截断请求被 writer.Close() 补齐收尾定界后静默发给上游。
+func hasClosingImageEditBoundary(body []byte, boundary string) bool {
+	delimiter := []byte("--" + boundary + "--")
+	trimmed := bytes.TrimRight(body, " \t\r\n")
+	if len(trimmed) < len(delimiter) || !bytes.HasSuffix(trimmed, delimiter) {
+		return false
+	}
+	rest := trimmed[:len(trimmed)-len(delimiter)]
+	return len(rest) == 0 || rest[len(rest)-1] == '\n'
 }
 
 // estimateImageEditPromptTokens 按表单 prompt 的字符数估算 token：

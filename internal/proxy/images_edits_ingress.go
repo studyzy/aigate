@@ -48,7 +48,7 @@ func parseImageEditForm(body []byte, contentType string) (map[string]any, int, s
 		return nil, http.StatusUnsupportedMediaType, msgUnsupportedMediaType
 	}
 	boundary := params["boundary"]
-	if boundary == "" {
+	if boundary == "" || !hasClosingImageEditBoundary(body, boundary) {
 		return nil, http.StatusBadRequest, msgInvalidMultipart
 	}
 	reader := multipart.NewReader(bytes.NewReader(body), boundary)
@@ -58,7 +58,8 @@ func parseImageEditForm(body []byte, contentType string) (map[string]any, int, s
 	promptSeen := false
 	for {
 		part, err := reader.NextPart()
-		if errors.Is(err, io.EOF) {
+		// 只把裸 io.EOF 当作正常结束：multipart 包装的 EOF 表示截断（如非收尾 boundary 后无内容）。
+		if err == io.EOF {
 			break
 		}
 		if err != nil {
@@ -92,6 +93,7 @@ func parseImageEditForm(body []byte, contentType string) (map[string]any, int, s
 					promptSeen = true
 				}
 			case "n":
+				// 仅供通用逻辑读取（当前 KindImage 配额/限流估算只看 prompt，不按张数估算）；
 				// float64 与 encoding/json 把 JSON number 解到 map[string]any 的类型一致。
 				if f, err := strconv.ParseFloat(strings.TrimSpace(text), 64); err == nil {
 					reqBody["n"] = f
@@ -109,6 +111,19 @@ func parseImageEditForm(body []byte, contentType string) (map[string]any, int, s
 	}
 	reqBody["model"] = modelValue
 	return reqBody, 0, ""
+}
+
+// hasClosingImageEditBoundary 在遍历前校验原始 body 存在收尾定界行 `--<boundary>--`
+// （允许其后的 CRLF/LWSP 尾部空白，其前必须是换行或 body 起点；零拷贝切片，不转 string）。
+// 满足此条件后，即便循环内遇到裸 io.EOF 也不可能把截断的非收尾 boundary 行当合法结束。
+func hasClosingImageEditBoundary(body []byte, boundary string) bool {
+	delimiter := []byte("--" + boundary + "--")
+	trimmed := bytes.TrimRight(body, " \t\r\n")
+	if len(trimmed) < len(delimiter) || !bytes.HasSuffix(trimmed, delimiter) {
+		return false
+	}
+	rest := trimmed[:len(trimmed)-len(delimiter)]
+	return len(rest) == 0 || rest[len(rest)-1] == '\n'
 }
 
 // handleImageEdits 处理 POST /v1/images/edits。
