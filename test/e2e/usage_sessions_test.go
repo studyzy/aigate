@@ -16,8 +16,9 @@
 package e2e
 
 // 用量会话用例：真实网关 + mock 上游，验证同一 X-Conversation-ID 下不同
-// X-Conversation-Request-ID 的两次调用聚合成一个会话，无会话头请求不产生会话，并断言
-// GET /admin/usage/sessions 的会话摘要与 GET /admin/usage/turns?session_key= 的轮次视图。
+// X-Conversation-Request-ID 的两次调用聚合成一个会话，无会话头请求由首条真人提问派生
+// aigate-auto: 会话，并断言 GET /admin/usage/sessions 的会话摘要与
+// GET /admin/usage/turns?session_key= 的轮次视图。
 
 import (
 	"bytes"
@@ -56,7 +57,7 @@ type usageSessionsResponse struct {
 }
 
 // postChatWithSessionHeaders 以标准库 HTTP 发起一次带额外请求头的非流式对话请求；
-// headers 为 nil 时不附加任何会话头，用于验证无会话请求不产生会话。
+// headers 为 nil 时不附加任何会话头，用于验证无会话头的请求按首条真人提问派生会话。
 func postChatWithSessionHeaders(t *testing.T, baseURL, key string, headers map[string]string, payload map[string]any) (int, []byte) {
 	t.Helper()
 
@@ -102,7 +103,8 @@ func fetchUsageSessions(t *testing.T, baseURL string, apiKeyID int64) (usageSess
 
 // TestE2E_Admin_UsageSessions 覆盖用量会话的端到端链路：同密钥同 X-Conversation-ID 的两次
 // 调用（不同 X-Conversation-Request-ID）聚合成一个会话（两轮），归属该密钥且费用为正；
-// 无任何会话头的调用不产生会话；会话键可展开为两条轮次并各自带调用，非法 session_key 返回 400。
+// 无任何会话头的调用产生派生的 aigate-auto: 会话（一轮，来源 inferred）；显式会话键可展开
+// 为两条轮次并各自带调用，非法 session_key 返回 400。
 func TestE2E_Admin_UsageSessions(t *testing.T) {
 	bin := requireEnv(t, envBinKey)
 	dsn := requireEnv(t, envDSNKey)
@@ -121,6 +123,7 @@ func TestE2E_Admin_UsageSessions(t *testing.T) {
 		keyToken   string
 		downstream string
 		session    usageSessionResponse
+		derived    usageSessionResponse
 	)
 
 	t.Run("1. prepare: an upstream deployment with price, downstream name, user, group and key", func(t *testing.T) {
@@ -148,7 +151,7 @@ func TestE2E_Admin_UsageSessions(t *testing.T) {
 		downstream = down
 	})
 
-	t.Run("2. two chat requests share X-Conversation-ID and a third carries no session header", func(t *testing.T) {
+	t.Run("2. two chat requests share X-Conversation-ID and a third carries no session header (derives one)", func(t *testing.T) {
 		payload := map[string]any{
 			"model":    downstream,
 			"messages": []map[string]string{{"role": "user", "content": "e2e usage session"}},
@@ -168,34 +171,42 @@ func TestE2E_Admin_UsageSessions(t *testing.T) {
 		}
 	})
 
-	t.Run("3. the shared session aggregates both turns and the session-less request adds no session", func(t *testing.T) {
-		// 先等无会话头的单条轮次落库，确保随后「只有一个会话」的断言不是在请求尚未记账时做的。
-		waitFor(t, "the session-less request is recorded as a single turn", usagePollTimeout, func() error {
+	t.Run("3. the shared session aggregates both turns and the session-less request adds a derived session", func(t *testing.T) {
+		// 先等无会话头的推断轮落库，确保随后「恰好两个会话」的断言不是在请求尚未记账时做的。
+		waitFor(t, "the session-less request is recorded as an inferred turn", usagePollTimeout, func() error {
 			resp, err := fetchUsageTurns(t, gw.baseURL, keyID)
 			if err != nil {
 				return err
 			}
 			for _, turn := range resp.Turns {
-				if turn.Source == "single" {
+				if turn.Source == "inferred" {
 					return nil
 				}
 			}
-			return fmt.Errorf("no single turn yet (turns=%d)", len(resp.Turns))
+			return fmt.Errorf("no inferred turn yet (turns=%d)", len(resp.Turns))
 		})
 
-		waitFor(t, "the session is visible in GET /admin/usage/sessions", usagePollTimeout, func() error {
+		waitFor(t, "the explicit and derived sessions are visible in GET /admin/usage/sessions", usagePollTimeout, func() error {
 			resp, err := fetchUsageSessions(t, gw.baseURL, keyID)
 			if err != nil {
 				return err
 			}
+			foundExplicit, foundDerived := false, false
 			for _, got := range resp.Sessions {
 				if got.SessionID == sessionID && got.TurnCount == 2 && got.CallCount >= 2 {
 					session = got
-					return nil
+					foundExplicit = true
+				}
+				if strings.HasPrefix(got.SessionID, "aigate-auto:") && got.TurnCount == 1 && got.CallCount >= 1 {
+					derived = got
+					foundDerived = true
 				}
 			}
-			return fmt.Errorf("no session %q with turn_count=2 call_count>=2 yet (sessions=%d)",
-				sessionID, len(resp.Sessions))
+			if !foundExplicit || !foundDerived {
+				return fmt.Errorf("missing sessions yet: explicit=%v derived=%v (sessions=%d)",
+					foundExplicit, foundDerived, len(resp.Sessions))
+			}
+			return nil
 		})
 
 		if session.Key == "" {
@@ -223,12 +234,25 @@ func TestE2E_Admin_UsageSessions(t *testing.T) {
 			t.Errorf("the session cost_platform_nanos = %d, want > 0", cost)
 		}
 
+		if derived.Key == "" {
+			t.Error("the derived session key should be non-empty")
+		}
+		if derived.APIKeyID != uint(keyID) {
+			t.Errorf("the derived session should belong to key %d, got %d", keyID, derived.APIKeyID)
+		}
+		if derived.TurnCount != 1 {
+			t.Errorf("the derived session turn_count = %d, want 1", derived.TurnCount)
+		}
+		if derived.CallCount < 1 {
+			t.Errorf("the derived session call_count = %d, want >= 1", derived.CallCount)
+		}
+
 		resp, err := fetchUsageSessions(t, gw.baseURL, keyID)
 		if err != nil {
 			t.Fatalf("failed to re-read GET /admin/usage/sessions: %v", err)
 		}
-		if len(resp.Sessions) != 1 || resp.Total != 1 {
-			t.Fatalf("the key should have exactly one session (the session-less request adds none), got sessions=%d total=%d",
+		if len(resp.Sessions) != 2 || resp.Total != 2 {
+			t.Fatalf("the key should have exactly two sessions (explicit + derived), got sessions=%d total=%d",
 				len(resp.Sessions), resp.Total)
 		}
 	})

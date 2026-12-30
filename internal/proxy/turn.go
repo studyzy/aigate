@@ -14,9 +14,9 @@
 package proxy
 
 // 本文件是轮次判定的纯函数与每请求上下文持有者：请求头优先分组；其余 chat 请求按声明表驱动
-// 的规则（turn_profiles.go）抽取计入的真人用户消息，由通用引擎（turn_infer.go）在显式会话
-// 下按用户消息序列推断分组；辅助请求、有状态 Responses 续接、非 chat 入口或显式会话缺失时
-// 生成随机的单条请求轮次键。只被用量记账消费，不影响路由行为。
+// 的规则（turn_profiles.go）抽取计入的真人用户消息，由通用引擎（turn_infer.go）按用户消息
+// 序列推断分组；显式会话缺失时由首条真人提问派生 aigate-auto: 会话。辅助请求、有状态 Responses
+// 续接、非 chat 入口或没有计入消息时生成随机的单条请求轮次键。只被用量记账消费，不影响路由行为。
 
 import (
 	"context"
@@ -68,9 +68,10 @@ type turnHeaderKey struct{}
 // turnInfoContextKey 是 withTurnInfo 注入固定轮次结果的 context 键。
 type turnInfoContextKey struct{}
 
-// computeTurnInfo 判定一次请求的轮次并附加会话字段：先解析显式会话标识，再在该显式会话下由
-// classifyTurn 判定轮次（显式会话缺失时推断分支退化为单条，不派生会话）；解析出合法会话标识时
-// 填充 SessionID 与按 API Key 作用域的 SessionKey。会话字段独立于轮次分类，单条轮次的请求同样
+// computeTurnInfo 判定一次请求的轮次并附加会话字段：先解析显式会话标识，再由 classifyTurn
+// 在该显式会话下判定轮次（显式会话缺失且推断命中时，classifyTurn 自行派生 aigate-auto: 会话并
+// 填入 SessionID/SessionKey）；解析出合法显式会话标识时覆盖填充 SessionID、按 API Key 作用域的
+// SessionKey 与 ParentSessionID，不用空值覆盖派生值。会话字段独立于轮次分类，单条轮次的请求同样
 // 会记录会话。
 func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any) turnInfo {
 	sessionID := resolveSessionID(r, kind, reqBody)
@@ -93,8 +94,9 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 //     previous_response_id / conversation 续接限制）；
 //  5. Responses 仅凭 previous_response_id / conversation 续接 → 单条：既不从原始请求体推断，
 //     也不使用服务端合并后的历史；
-//  6. 其余 chat 请求按声明表规则抽取计入的真人用户消息：命中整请求单条标记、没有计入消息或
-//     显式会话缺失 → 单条；否则按会话标识 + 计入消息序列哈希推断分组；
+//  6. 其余 chat 请求按声明表规则抽取计入的真人用户消息：命中整请求单条标记或没有计入消息 →
+//     单条；否则按会话标识 + 计入消息序列哈希推断分组，显式会话缺失时由首条计入消息派生
+//     aigate-auto: 会话并同样填入 SessionID/SessionKey；
 //  7. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键。
 func classifyTurn(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any, sessionID string) turnInfo {
 	if id := turnHeaderID(r); id != "" {
@@ -126,13 +128,24 @@ func classifyTurn(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[
 		return turnInfo{Key: newSingleTurnKey()}
 	}
 	texts, requestSingle := extractTurnUserMessages(reqBody, kind, p)
-	if requestSingle || len(texts) == 0 || sessionID == "" {
+	if requestSingle || len(texts) == 0 {
 		return turnInfo{Key: newSingleTurnKey()}
 	}
-	return turnInfo{
-		Key:    turnGroupKey(apiKeyID, sessionID, turnSourceInferred, sequenceIdent(texts)),
+	session := sessionID
+	derived := false
+	if session == "" {
+		session = deriveAutoSessionID(texts[0])
+		derived = true
+	}
+	info := turnInfo{
+		Key:    turnGroupKey(apiKeyID, session, turnSourceInferred, sequenceIdent(texts)),
 		Source: turnSourceInferred,
 	}
+	if derived {
+		info.SessionID = session
+		info.SessionKey = sessionGroupKey(apiKeyID, session)
+	}
+	return info
 }
 
 // sessionRuleAgent 返回会话识别规则的 Agent 作用域：请求 context 已挂 Agent key 时以其值

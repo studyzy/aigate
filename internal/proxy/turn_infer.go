@@ -466,6 +466,15 @@ func stripTagBlock(s string, pair tagPair) string {
 	return b.String()
 }
 
+// autoSessionPrefix 是派生会话标识的固定前缀：显式会话缺失时由首条真人提问派生。
+const autoSessionPrefix = "aigate-auto:"
+
+// deriveAutoSessionID 由首条真人提问派生会话标识：固定前缀加该消息 SHA-256 十六进制的前 32 位。
+func deriveAutoSessionID(firstUserMessage string) string {
+	sum := sha256.Sum256([]byte(firstUserMessage))
+	return autoSessionPrefix + hex.EncodeToString(sum[:])[:32]
+}
+
 // sequenceIdent 计算用户消息序列的轮次标识：逐条 SHA-256 十六进制用 ":" 连接后整体再 SHA-256；
 // 空切片返回空输入哈希。
 func sequenceIdent(texts []string) string {
