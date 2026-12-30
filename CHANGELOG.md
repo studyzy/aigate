@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Image edits ingress.** Adds `POST /v1/images/edits`, a `multipart/form-data` OpenAI-compatible
+  passthrough for the existing `openai-images` upstream protocol family (`<url>/images/edits`).
+  The ingress reuses the `/v1/images/generations` admission chain (API key auth, service-model
+  resolution and aliases, `openai-images` protocol guard, `KindImage` quota/rate limit/concurrency,
+  fallback and circuit breaking, `input_only` accounting and byte-for-byte response passthrough),
+  and rebuilds the multipart body in provider code replacing only the `model` form field with the
+  resolved upstream `model_id`; all other parts keep their name, order, filename, part
+  `Content-Type`, duplicates and bytes. Non-multipart bodies return 415; missing boundary or
+  malformed multipart, a non-unique `model` field and `stream=true` return 400. Upstream
+  `usage.input_tokens` and `usage.cost` are honoured; when usage is missing, cost is estimated from
+  the form `prompt` with the same runes/4 formula used by admission. No streaming, no JSON input,
+  no `url` ↔ `b64_json` conversion, no per-image billing, no protocol enum / schema / WebUI change,
+  no new flag and no `aigatectl` command. Docs (`API*.md`, `openapi.yaml`) and the embedded
+  OpenAPI snapshot are updated; the operation is skipped by the OpenAPI→MCP tool sync because
+  `multipart/form-data` is not a JSON body.
+
 - **Built-in provider catalog expansion.** The embedded provider catalog grows from 17 to 36
   providers: adds Baidu Qianfan, iFlytek Spark, StepFun, SenseNova, SiliconFlow, LongCat,
   Xiaomi MiMo, Huawei Cloud MaaS, StreamLake and ModelScope, plus Meta, Perplexity, NVIDIA NIM,

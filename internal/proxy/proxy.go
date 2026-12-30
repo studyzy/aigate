@@ -357,6 +357,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/embeddings", h.withGroupTreeCache(h.withRequestAgent(h.handleEmbeddings)))
 	// 生图入口：只接受 openai-images 协议模型。
 	mux.HandleFunc("POST /v1/images/generations", h.withGroupTreeCache(h.withRequestAgent(h.handleImages)))
+	// 图片编辑入口：只接受 multipart/form-data，与生图共用 openai-images 协议族。
+	mux.HandleFunc("POST /v1/images/edits", h.withGroupTreeCache(h.withRequestAgent(h.handleImageEdits)))
 	// 重排入口：只接受 cohere-rerank 协议模型。
 	mux.HandleFunc("POST /v1/rerank", h.withGroupTreeCache(h.withRequestAgent(h.handleRerank)))
 	// 实时语音入口：两条 OpenAI 实时路由共用同一 handler，别名与规范路径使用同一端点标识；

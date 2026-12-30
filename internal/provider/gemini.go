@@ -324,6 +324,17 @@ func (p *GeminiProvider) ImageGenerations(
 	return nil, 0, ErrImageGenerationNotSupported
 }
 
+// ImageEdits 不支持该协议的图片编辑请求（/v1/images/edits 只接受 openai-images 模型）。
+func (p *GeminiProvider) ImageEdits(
+	ctx context.Context,
+	apiKey, apiBase, model string,
+	reqBody []byte,
+	contentType string,
+	customHeaders map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrImageEditNotSupported
+}
+
 // Rerank 不支持该协议的重排请求（/v1/rerank 只接受 cohere-rerank 模型）。
 func (p *GeminiProvider) Rerank(
 	ctx context.Context,

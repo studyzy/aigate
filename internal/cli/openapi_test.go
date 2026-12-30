@@ -255,6 +255,9 @@ func TestOpenAPIImageContract(t *testing.T) {
 	if !strings.Contains(content, "\n  /v1/images/generations:\n") {
 		t.Error("docs/openapi.yaml 缺少数据面 path 块 /v1/images/generations")
 	}
+	if !strings.Contains(content, "\n  /v1/images/edits:\n") {
+		t.Error("docs/openapi.yaml 缺少数据面 path 块 /v1/images/edits")
+	}
 
 	// ② 协议枚举（`protocol_types:` 的 items enum、discover 的单值 `model_type:`）
 	// 都含全部 11 种协议。现有 6 处 protocol_types + 1 处 model_type。
