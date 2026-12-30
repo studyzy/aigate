@@ -197,6 +197,19 @@ var capturedPaths = map[string]struct{}{
 // Middleware 包装 next：命中推理入口时采集一次请求/响应并投递给 sink，否则原样直通。
 // maxRequestBodyBytes 是请求正文采集上限，应与数据面请求体上限一致；<= 0 时退回 1 MiB。
 func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Handler {
+	return captureMiddleware(next, sink, maxRequestBodyBytes, nil)
+}
+
+// captureOverride 是代理采集入口的可选覆盖项：非 nil 时用代理会话传入的 AIGate 密钥哈希
+// 替代从请求头提取的身份哈希，并给日志行 Path 加上 https://<host> 前缀。
+type captureOverride struct {
+	apiKeyHash string
+	host       string
+}
+
+// captureMiddleware 是 Middleware 与 ProxyMiddleware 共享的采集实现；override 为 nil 时
+// 与数据面原有行为完全一致：身份哈希从请求头提取、Path 原样记录。
+func captureMiddleware(next http.Handler, sink Sink, maxRequestBodyBytes int64, override *captureOverride) http.Handler {
 	if maxRequestBodyBytes <= 0 {
 		maxRequestBodyBytes = MaxCapturedResponseBytes
 	}
@@ -217,7 +230,16 @@ func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Ha
 
 		// 身份只取哈希：x-api-key 优先、其次 Authorization: Bearer，最后回退 Gemini 的 x-goog-api-key。
 		// 请求头在进入 next 之前取，代表边缘看到的原始请求。
-		apiKeyHash := credentialHash(r)
+		// 代理入口直接使用 CONNECT 会话传入的 AIGate 密钥哈希，不读取请求头凭据，
+		// 避免取到供应商 key 的哈希。
+		var apiKeyHash string
+		entryPath := r.URL.Path
+		if override != nil {
+			apiKeyHash = override.apiKeyHash
+			entryPath = "https://" + override.host + r.URL.Path
+		} else {
+			apiKeyHash = credentialHash(r)
+		}
 		requestHeaders := filterHeaders(r.Header)
 
 		// 读请求体前缀后必须还原完整 body：prefix + 未读的 r.Body 拼回原始字节流，
@@ -281,7 +303,7 @@ func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Ha
 			ID:              id,
 			CreatedAt:       time.Now().UTC(),
 			Method:          r.Method,
-			Path:            r.URL.Path,
+			Path:            entryPath,
 			Model:           model,
 			ProviderModelID: providerModelID,
 			APIKeyHash:      apiKeyHash,
