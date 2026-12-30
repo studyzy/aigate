@@ -127,6 +127,8 @@ func newSteerableEnv(
 // TestResponseState_StoreDefaultIsTrue：请求体不含 store 字段时按 OpenAI 语义缺省 true——
 // 必须落库一行，且响应回显 "store": true。
 func TestResponseState_StoreDefaultIsTrue(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -166,6 +168,8 @@ func TestResponseState_StoreDefaultIsTrue(t *testing.T) {
 
 // TestResponseState_StoreFalseDoesNotPersist：store:false 不落库，回显 false。
 func TestResponseState_StoreFalseDoesNotPersist(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -188,6 +192,8 @@ func TestResponseState_StoreFalseDoesNotPersist(t *testing.T) {
 // TestResponseState_StorageDisabledByConfig：SetResponseStorage(false) 后
 // 缺省请求按 store:false 处理（回显 false、不落库），显式 store:true 直接 400。
 func TestResponseState_StorageDisabledByConfig(t *testing.T) {
+	t.Parallel()
+
 	e := newSteerableEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody),
 		func(h *proxy.Handler) {
 			if err := h.SetResponseStorage(false); err != nil {
@@ -232,6 +238,8 @@ func TestResponseState_StorageDisabledByConfig(t *testing.T) {
 // TestResponseState_InvalidStoreRejected（M-2）：store 必须是布尔值。
 // 与站点开关无关：非法类型永远是「参数非法」，不能被站点开关的文案掩盖。
 func TestResponseState_InvalidStoreRejected(t *testing.T) {
+	t.Parallel()
+
 	const invalidStoreMessage = "invalid store"
 	for _, tc := range []struct {
 		name  string
@@ -264,6 +272,8 @@ func TestResponseState_InvalidStoreRejected(t *testing.T) {
 // TestResponseState_StorageNullIsDefault：JSON null 视同「未设置」（缺省 true），
 // 站点关闭时按 store:false 处理而不是 400——null 不是客户端的显式诉求。
 func TestResponseState_StorageNullIsDefault(t *testing.T) {
+	t.Parallel()
+
 	e := newSteerableEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody),
 		func(h *proxy.Handler) {
 			if err := h.SetResponseStorage(false); err != nil {
@@ -288,6 +298,8 @@ func TestResponseState_StorageNullIsDefault(t *testing.T) {
 // TestResponseState_PreviousResponseIDContinues：第二轮带 previous_response_id 时，
 // 上游收到的 messages 必须同时包含第一轮的 input 与第一轮的 assistant 输出。
 func TestResponseState_PreviousResponseIDContinues(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesAnswerBody("first answer")))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -327,6 +339,8 @@ func TestResponseState_PreviousResponseIDContinues(t *testing.T) {
 // 回归点：prepareResponsesState 已把历史拼进 reqBody["input"]，快照若再前置 history 就会重复两份，
 // 第 N 轮快照量约 2^N-2，逐轮指数膨胀。
 func TestResponseState_MultiTurnSnapshotDoesNotDuplicateHistory(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesAnswerBody("reply")))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -387,6 +401,8 @@ func TestResponseState_MultiTurnSnapshotDoesNotDuplicateHistory(t *testing.T) {
 // TestResponseState_PreviousIDWithStoreFalseStillReadsParent：store:false 时仍读父行拼历史，
 // 但不产生新行（design §5.6「请求侧行为」表；与 OpenAI 语义一致）。
 func TestResponseState_PreviousIDWithStoreFalseStillReadsParent(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesAnswerBody("first answer")))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -419,6 +435,8 @@ func TestResponseState_PreviousIDWithStoreFalseStillReadsParent(t *testing.T) {
 // TestResponseState_ConversationContinues：两轮共用同一 conversation 时，
 // 第二轮带上第一轮的历史，且两行落在同一 conversation_id 上。
 func TestResponseState_ConversationContinues(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesAnswerBody("first answer")))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -455,6 +473,8 @@ func TestResponseState_ConversationContinues(t *testing.T) {
 
 // TestResponseState_BothIDAndConversationRejected：两者同时出现 → 400（OpenAI 语义：互斥）。
 func TestResponseState_BothIDAndConversationRejected(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -470,6 +490,8 @@ func TestResponseState_BothIDAndConversationRejected(t *testing.T) {
 
 // TestResponseState_ExpiredIs404：行被按保留期清理后，再用该 id 必须 404。
 func TestResponseState_ExpiredIs404(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -522,6 +544,7 @@ func TestResponseState_ExpiredIs404(t *testing.T) {
 // StartResponseRetention 必须**启动即清一次**（覆盖停机期间累积的旧行），
 // 且保留期 ≤ 0 时不启动（= 永不清理）。
 func TestResponseState_RetentionLoopPrunes(t *testing.T) {
+
 	store, _ := newTestStore(t)
 	usage := accounting.NewRecorder(store, nil)
 
@@ -586,6 +609,8 @@ func TestResponseState_RetentionLoopPrunes(t *testing.T) {
 // 不是故障——唯一键冲突应降级为 Warn，而不是让运维按 ERROR 排查一场并不存在的故障。
 // 这里直接验证存储层行为：第二次 CreateResponseState 返回的错误能被 ErrDuplicatedKey 判定。
 func TestResponseState_DuplicatePersistIsNotAnError(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	row := &model.ResponseState{ID: "resp_dup_1", Status: model.ResponseStateStatusCompleted}
 	if err := e.store.CreateResponseState(ctx(), row); err != nil {
@@ -626,6 +651,8 @@ func waitGone(t *testing.T, store *model.Store, id string) {
 // 用密钥 A 创建 response，再用**另一个用户**的密钥带该 previous_response_id 请求，
 // 必须 404；且响应体与「id 根本不存在」逐字一致，不透露该 id 是否存在。
 func TestResponseState_CrossUserIsolation(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, tokenA := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -676,6 +703,8 @@ func TestResponseState_CrossUserIsolation(t *testing.T) {
 
 // TestResponseState_StreamingPersists：流式路径在流结束后落一行，items 含本轮问与答。
 func TestResponseState_StreamingPersists(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondChatSSE())
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -714,6 +743,8 @@ func TestResponseState_StreamingPersists(t *testing.T) {
 // 判别力：守卫（仅首个终态事件可赋值 + 消费后置 nil）被删掉时，落库会变成**最后一个**，
 // 本用例打红。这条守卫同时是异常上游「用后续终态改写下一轮重放内容」的唯一闸门。
 func TestResponseState_StreamingPassthroughKeepsFirstTerminal(t *testing.T) {
+	t.Parallel()
+
 	const secondOutput = "INJECTED-SECOND-TERMINAL"
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -804,6 +835,7 @@ func firstTerminalResponse(t *testing.T, stream string) map[string]any {
 // → ChatCompletionStream 返回 error。这也正是 I-2 的根因场景：上游中途断开时网关会走
 // 「自行收尾」（Finish）路径而不是错误分支。
 func TestResponseState_StreamingInterruptedDoesNotPersist(t *testing.T) {
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -844,6 +876,8 @@ func TestResponseState_StreamingInterruptedDoesNotPersist(t *testing.T) {
 // TestResponseState_UpstreamStoreForcedFalse：客户端传 store:true，网关落库，但转发给
 // openai-responses 上游的 body 里 store 必须是 false（数据面最小化）。
 func TestResponseState_UpstreamStoreForcedFalse(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -883,6 +917,8 @@ func responsesStreamEventNames(body string) []string {
 // 不发 finish_reason、没有读错误）——这是干净 EOF，属于正常完成，客户端必须拿到 completed。
 // 若把它当成中断，就会误伤大量「不发 [DONE]」的 chat 兼容上游。
 func TestResponseState_CleanEOFStreamEndsCompleted(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -910,6 +946,8 @@ func TestResponseState_CleanEOFStreamEndsCompleted(t *testing.T) {
 // TestResponseState_ReadErrorStreamEndsFailed：上游读取出错（超长行触发 token too long）
 // → 客户端必须收到 response.failed，不能拿到半截事件后一直没有终态。
 func TestResponseState_ReadErrorStreamEndsFailed(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -939,6 +977,8 @@ func TestResponseState_ReadErrorStreamEndsFailed(t *testing.T) {
 // 两个用户使用同名会话时，用户 B 不得被用户 A 的已完成行挡成 404，
 // 也不得把用户 A 的历史拼进自己的请求（会话空间按用户隔离）。
 func TestResponseState_ConversationCrossUserIsolation(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesAnswerBody("first answer")))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, tokenA := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

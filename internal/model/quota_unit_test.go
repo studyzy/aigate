@@ -127,6 +127,8 @@ func assertQuotaScopes(t *testing.T, got, want []model.QuotaRuleScope) {
 
 // ListQuotaRuleScopes 只返回已配置规则的字段，按字段升序，并去重升序汇总有效单位。
 func TestListQuotaRuleScopes(t *testing.T) {
+	t.Parallel()
+
 	ctx := testCtx()
 
 	t.Run("reports only configured fields", func(t *testing.T) {
@@ -263,6 +265,8 @@ func TestListQuotaRuleScopes(t *testing.T) {
 
 // ResolveQuotaUnit 启动解析：空设置按存量规则推断并写回，非空设置只校验，冲突时报错不改写。
 func TestResolveQuotaUnit(t *testing.T) {
+	t.Parallel()
+
 	ctx := testCtx()
 
 	t.Run("fresh database resolves token", func(t *testing.T) {

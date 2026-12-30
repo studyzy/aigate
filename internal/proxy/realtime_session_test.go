@@ -185,6 +185,8 @@ func rtClosingUpstream(code websocket.StatusCode, reason string) func(http.Respo
 // 长会话/客户端中途断开后预占结算或退回、并发租约 stopRefresh、心跳停止、
 // 只写一行用量；准入失败不写用量。
 func TestRealtimeSession_ReservationAndLeaseReleasedOnce(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	lim := &rtLeaseCounter{Limiter: ratelimit.NewMemory()}
 	e := newRTSessionEnv(t, hub.serve, lim)
@@ -256,6 +258,7 @@ func TestRealtimeSession_ReservationAndLeaseReleasedOnce(t *testing.T) {
 // TestRealtimeSession_UpstreamCloseClassifiedAs1011（Review Focus 1）：
 // 上游 1007/1008 关闭→客户端脱敏错误 + 1011 + 4xx/5xx 用量行，不回显关闭原因。
 func TestRealtimeSession_UpstreamCloseClassifiedAs1011(t *testing.T) {
+
 	const rawReason = "upstream-secret-close-reason"
 	cases := []struct {
 		name   string
@@ -331,6 +334,7 @@ func TestRealtimeSession_UpstreamCloseClassifiedAs1011(t *testing.T) {
 // TestRealtimeSession_BridgeSetupAndUsage 钉住桥接接线：首帧唯一 setup、setupComplete 冲刷保序、
 // 上游 usage 按验收口径落 llm_usage_logs 行，且超时走默认 setup。
 func TestRealtimeSession_BridgeSetupAndUsage(t *testing.T) {
+
 	t.Run("first frame and buffered flush", func(t *testing.T) {
 		hub := newRTHub()
 		e := newRTBridgeEnv(t, hub.serve)
@@ -518,6 +522,8 @@ func rtImmediateSetupUpstream(received chan<- rtFrame) func(http.ResponseWriter,
 // 上游一收到唯一 setup 立刻回 setupComplete 时，客户端必须先收到 session.created
 // 再收到 session.updated；两个方向对客户端的写入统一串行化，事件链不得交错。
 func TestRealtimeSession_ImmediateSetupCompleteOrder(t *testing.T) {
+	t.Parallel()
+
 	received := make(chan rtFrame, 8)
 	e := newRTBridgeEnv(t, rtImmediateSetupUpstream(received))
 	conn, resp, err := rtDial(t, e.env, rtPath(t, e.modelName),
@@ -562,6 +568,8 @@ func TestRealtimeSession_ImmediateSetupCompleteOrder(t *testing.T) {
 // 客户端以非正常关闭码中途断开仍按 §6.5 记 200，不进 daily_usage_errors，
 // 也不向已断开的客户端发 500 错误事件；原始关闭原因只按 error_category 脱敏记录。
 func TestRealtimeSession_ClientAbnormalCloseCounts200(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	e := newRTSessionEnv(t, hub.serve, nil)
 	conn, resp, err := rtDial(t, e.env, rtPath(t, e.modelName),
@@ -583,6 +591,8 @@ func TestRealtimeSession_ClientAbnormalCloseCounts200(t *testing.T) {
 // TestRealtimeSession_LastUsageFrameAccounted（整分支评审 Finding 5）：
 // 会话退出前等两个 pump 结束，最后一帧 usageMetadata 必须已进入累加器再结算。
 func TestRealtimeSession_LastUsageFrameAccounted(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	e := newGLEnv(t, hub.serve, glService, glModelID)
 	conn, resp, err := glDial(t, e, "", glHeaders(e.token))

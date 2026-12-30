@@ -27,6 +27,8 @@ import (
 // TestDecodeResponsesItems_NullIsNoHistory：JSON null 解码成功但语义上「没有历史」，
 // 必须与解码失败同口径返回 false，否则调用方无法区分两者。
 func TestDecodeResponsesItems_NullIsNoHistory(t *testing.T) {
+	t.Parallel()
+
 	for _, raw := range []string{"null", " null ", "\nnull"} {
 		items, ok := decodeResponsesItems([]byte(raw))
 		if ok || items != nil {
@@ -37,6 +39,8 @@ func TestDecodeResponsesItems_NullIsNoHistory(t *testing.T) {
 
 // TestDecodeResponsesItems_DecodedArrayIsHistory：正常快照返回 (items, true)。
 func TestDecodeResponsesItems_DecodedArrayIsHistory(t *testing.T) {
+	t.Parallel()
+
 	items, ok := decodeResponsesItems([]byte(`[{"role":"user","content":"hi"}]`))
 	if !ok || len(items) != 1 {
 		t.Fatalf("decodeResponsesItems = (%v, %v), want one item and true", items, ok)
@@ -45,6 +49,8 @@ func TestDecodeResponsesItems_DecodedArrayIsHistory(t *testing.T) {
 
 // TestDecodeResponsesItems_DamagedOrEmptyIsNoHistory：损坏/空值一律降级为「无历史」。
 func TestDecodeResponsesItems_DamagedOrEmptyIsNoHistory(t *testing.T) {
+	t.Parallel()
+
 	for _, raw := range []string{"", "   ", "{not json", `{"role":"user"}`} {
 		if items, ok := decodeResponsesItems([]byte(raw)); ok || items != nil {
 			t.Fatalf("decodeResponsesItems(%q) = (%v, %v), want (nil, false)", raw, items, ok)

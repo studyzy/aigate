@@ -33,18 +33,17 @@ import (
 
 	"aigate/internal/mcp"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // newTestStore 创建一个隔离的 SQLite Store（已建表，测试结束自动关闭）。
 func newTestStore(t *testing.T) (*model.Store, string) {
 	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	store, err := model.Open(model.DBTypeSQLite, dsn)
+	dsn := testdb.DSN(filepath.Join(t.TempDir(), "test.db"))
+	testdb.Seed(t, dsn)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(dsn))
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store, dsn

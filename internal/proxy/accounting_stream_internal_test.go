@@ -32,6 +32,8 @@ import (
 )
 
 func TestLogUsageDeferredPropagatesError(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{usage: &internalUsageRecorder{err: errors.New("ledger unavailable")}}
 	key := &model.APIKey{ID: 1}
 	resolved := &model.Resolved{ModelID: "m", Provider: "p"}
@@ -82,6 +84,8 @@ func TestLogUsageDeferredPropagatesError(t *testing.T) {
 }
 
 func TestGuardrailSinkFlushPendingUsageRequiresAllSuccess(t *testing.T) {
+	t.Parallel()
+
 	const terminal = "data: [DONE]\n\n"
 
 	newSinkWithGate := func(t *testing.T) (*guardrailSink, *gateRecorder, http.ResponseWriter) {

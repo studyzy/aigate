@@ -87,6 +87,8 @@ func memoryBindingBody(apiKeyID uint) map[string]any {
 
 // TestMemoryBindingAdminAuth 断言 4 条路由要求管理员鉴权：未认证 401，普通用户 403。
 func TestMemoryBindingAdminAuth(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newMemoryBindingServer(t, nil)
 	_, userToken := seedUser(t, store, "alice", model.RoleUser, true)
 
@@ -114,6 +116,8 @@ func TestMemoryBindingAdminAuth(t *testing.T) {
 // TestMemoryBindingCRUDAndCallback 覆盖创建、列表、局部更新、删除的完整流程，
 // 列表响应不含凭据字段，且每次写成功触发一次回调。
 func TestMemoryBindingCRUDAndCallback(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	srv, store, token := newMemoryBindingServer(t, func() { calls.Add(1) })
 	key := seedMemoryKey(t, store, "owner-crud")
@@ -201,6 +205,8 @@ func TestMemoryBindingCRUDAndCallback(t *testing.T) {
 
 // TestMemoryBindingValidation 覆盖创建/更新的字段校验与冲突（400/409）。
 func TestMemoryBindingValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newMemoryBindingServer(t, nil)
 	key := seedMemoryKey(t, store, "owner-validation")
 	deletedKey := seedMemoryKey(t, store, "owner-deleted")
@@ -311,6 +317,8 @@ func TestMemoryBindingValidation(t *testing.T) {
 
 // TestMemoryBindingCallbackNotCalledOnFailure 断言校验失败与冲突不会触发刷新回调。
 func TestMemoryBindingCallbackNotCalledOnFailure(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	srv, store, token := newMemoryBindingServer(t, func() { calls.Add(1) })
 	key := seedMemoryKey(t, store, fmt.Sprintf("owner-%d", 1))

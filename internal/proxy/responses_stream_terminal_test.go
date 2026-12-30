@@ -38,6 +38,8 @@ import (
 // TestResponsesMessagesRoute_EmptyStreamRetryIsBounded 覆盖消息路线在产出前反复空流：
 // 上游调用次数有界，且耗尽重试后返回 response.failed 终态。
 func TestResponsesMessagesRoute_EmptyStreamRetryIsBounded(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	e := newEnv(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
@@ -100,6 +102,8 @@ func cancelAfterTerminal() func(http.Handler) http.Handler {
 // TestResponseState_TerminalPersistsAfterClientCancel 覆盖三条流式路线：
 // 终态写出后请求 ctx 被取消，响应状态行仍须成功写入。
 func TestResponseState_TerminalPersistsAfterClientCancel(t *testing.T) {
+	t.Parallel()
+
 	routes := []struct {
 		name    string
 		respond func(http.ResponseWriter, *http.Request)
@@ -222,6 +226,8 @@ func assertSanitizedReadFailure(t *testing.T, stream string) {
 // TestResponsesStreamReadErrorNotLeaked 覆盖 conversion 与 messages 两条路线：
 // 上游读错误原文含连接地址时，SSE response.failed 只暴露固定文案。
 func TestResponsesStreamReadErrorNotLeaked(t *testing.T) {
+	t.Parallel()
+
 	chatChunk := `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[` +
 		`{"index":0,"delta":{"role":"assistant","content":"partial"},"finish_reason":null}]}` + "\n\n"
 	anthropicChunk := strings.Join(anthropicSSE(

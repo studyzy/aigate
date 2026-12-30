@@ -40,6 +40,8 @@ func seedModeServiceModel(t *testing.T, e *env, name, upstreamModelID, protocolT
 // 决策（含 systemone）→ decisions，嵌入 → embedding，chat 与无候选 → chat；
 // 同一密钥列多个下游名时各自取值、互不串值。
 func TestListModels_Mode(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	seedModeServiceModel(t, e, "svc-chat", "up-chat", model.ModelTypeOpenAI)
 	seedModeServiceModel(t, e, "svc-decisions", "up-decisions", model.ModelTypeDecisions)
@@ -75,6 +77,8 @@ func TestListModels_Mode(t *testing.T) {
 
 // TestListModels_ModeExplicitBinding 覆盖非通配密钥：只列绑定的下游名，mode 同口径。
 func TestListModels_ModeExplicitBinding(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	chatSvc := seedModeServiceModel(t, e, "svc-chat", "up-chat", model.ModelTypeOpenAI)
 	decSvc := seedModeServiceModel(t, e, "svc-decisions", "up-decisions", model.ModelTypeDecisions)
@@ -95,6 +99,8 @@ func TestListModels_ModeExplicitBinding(t *testing.T) {
 // TestModeForProtocols_Image 覆盖生图协议族：候选含 openai-images 的下游名在 /v1/models
 // 里的 mode 为 "image"，不落到 chat。
 func TestModeForProtocols_Image(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	seedModeServiceModel(t, e, "svc-image", "up-image", model.ModelTypeImages)
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
@@ -115,6 +121,8 @@ func TestModeForProtocols_Image(t *testing.T) {
 // TestModeForProtocols_Realtime 覆盖实时协议族：候选上游为 openai-realtime / gemini-live
 // 的下游名在 /v1/models 里的 mode 为 "realtime"。
 func TestModeForProtocols_Realtime(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	seedModeServiceModel(t, e, "svc-openai-realtime", "up-openai-realtime", "openai-realtime")
 	seedModeServiceModel(t, e, "svc-gemini-live", "up-gemini-live", "gemini-live")
@@ -141,6 +149,8 @@ func TestModeForProtocols_Realtime(t *testing.T) {
 // TestModeForProtocols_PriorityStable 覆盖混合池的族优先级 image > embedding > rerank > decisions > chat：
 // ServiceModelProtocols 的 Distinct 没有 ORDER BY，协议返回顺序不确定，所以两种排列都必须同值。
 func TestModeForProtocols_PriorityStable(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	seedMultiProtocolServiceModel(t, e, "svc-image-embed", "up-image-embed",
 		model.ModelTypeImages, model.ModelTypeEmbeddings)

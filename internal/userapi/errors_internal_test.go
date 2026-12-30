@@ -26,9 +26,12 @@ import (
 	"testing"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 func TestWriteInternalError(t *testing.T) {
+	t.Parallel()
+
 	rec := httptest.NewRecorder()
 	writeInternalError(rec, errors.New("dial tcp 10.0.0.1:3306: connection refused"))
 	if rec.Code != http.StatusInternalServerError {
@@ -44,14 +47,15 @@ func TestWriteInternalError(t *testing.T) {
 }
 
 func TestWriteMutationError(t *testing.T) {
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "userapi-errors.db"))
+	t.Parallel()
+
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "userapi-errors.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
 	vErr := store.CreateAPIKeyWithServiceModels(context.Background(),
 		&model.APIKey{Name: "k", ProxyTokenHash: "hash-validation", ProxyTokenPrefix: "sk-v"},
 		[]uint{1, 1})

@@ -27,6 +27,8 @@ import (
 // GET（拿到掩码）→ 原样 PUT（只改 name）→ 真实密钥必须保持不变；
 // 显式给出新明文（非掩码）时正常替换。
 func TestCredentials_MaskedValueRoundTripDoesNotOverwrite(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _, adminToken := credServer(t)
 
 	created := createCredential(t, srv, adminToken, "round-trip", []map[string]any{

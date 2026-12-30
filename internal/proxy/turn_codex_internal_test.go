@@ -79,6 +79,8 @@ func setCodexTurnID(body map[string]any, turnID string) {
 // 归到同一轮（inferred）；即使提问文本完全相同，新的 turn_id 也必须开启新轮；子代理轮次
 // （不同 thread_id + 不同 turn_id、相同 root_turn_id）不并入主代理轮次。
 func TestComputeTurnInfo_CodexTurnIDGrouping(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	r.Header.Set("User-Agent", codexDesktopTestUA)
 	baseInput := []any{
@@ -135,6 +137,8 @@ func TestComputeTurnInfo_CodexTurnIDGrouping(t *testing.T) {
 // x-codex-turn-metadata 头识别；turn_id 可从扁平 client_metadata、x-codex-turn-metadata 头
 // 或请求体 blob 解析，请求体 canonical blob 优先于兼容投影；X-Conversation-Request-ID 仍最优先。
 func TestComputeTurnInfo_CodexDetectionAndMetadataSources(t *testing.T) {
+	t.Parallel()
+
 	input := []any{codexTestUser("hello")}
 
 	// 仅扁平 client_metadata（无 blob）+ Codex UA：仍能按 turn_id 分组。
@@ -201,6 +205,8 @@ func TestComputeTurnInfo_CodexDetectionAndMetadataSources(t *testing.T) {
 // TestComputeTurnInfo_CodexStatefulContinuationWithTurnID：Codex 带显式 turn_id 时，即使请求
 // 使用 previous_response_id / conversation 续接，也按 turn_id 精确归轮而不是退化为单条。
 func TestComputeTurnInfo_CodexStatefulContinuationWithTurnID(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	r.Header.Set("User-Agent", codexDesktopTestUA)
 	b1 := codexTestBody("thread-1", "turn-1", []any{codexTestUser("继续")})
@@ -217,6 +223,8 @@ func TestComputeTurnInfo_CodexStatefulContinuationWithTurnID(t *testing.T) {
 // TestComputeTurnInfo_CodexAuxiliaryRequestsAreSingle：prewarm / compaction / memory 请求以及
 // thread_title 起标题请求按单条处理，不并入用户轮次（即使携带相同的 turn_id）。
 func TestComputeTurnInfo_CodexAuxiliaryRequestsAreSingle(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	r.Header.Set("User-Agent", codexDesktopTestUA)
 	cases := []map[string]any{
@@ -247,6 +255,8 @@ func TestComputeTurnInfo_CodexAuxiliaryRequestsAreSingle(t *testing.T) {
 // （prompt_cache_key / session-id / thread-id 头）下忽略 AGENTS.md、environment_context 等
 // 注入的 user 消息，按最新真人提问归轮；## Referenced chats with Codex 属于真人提问包装不过滤。
 func TestComputeTurnInfo_CodexFallbackWithoutTurnID(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	r.Header.Set("User-Agent", "codex_cli_rs/0.120.0 (Ubuntu 24.04; x86_64)")
 

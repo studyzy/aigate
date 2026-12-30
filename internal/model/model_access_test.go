@@ -50,6 +50,8 @@ func sameModelIDs(got, want []uint) bool {
 // TestResolveAllowedModelIDs 覆盖允许模型集合的逐层交集语义：
 // 全空表示不限制（nil, false）；否则取所有非空层交集，空交集返回空 map 与 true。
 func TestResolveAllowedModelIDs(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name       string
 		layers     []model.ModelIDList
@@ -117,6 +119,8 @@ func TestResolveAllowedModelIDs(t *testing.T) {
 
 // TestGroupAllowedModelIDs 覆盖组树沿活跃祖先链从根到叶合并 cap 与分配集合的交集。
 func TestGroupAllowedModelIDs(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	root := mustCreateGroup(t, store, &model.Group{
@@ -207,6 +211,8 @@ func mustCreateUserWithAllowedModels(
 
 // TestEffectiveAllowedModelIDs 覆盖成员有效集合 = 成员 allowed_model_ids ∩ 所在组有效集合。
 func TestEffectiveAllowedModelIDs(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	open := mustCreateGroup(t, store, &model.Group{Name: "open"})
@@ -270,6 +276,8 @@ func TestEffectiveAllowedModelIDs(t *testing.T) {
 
 // TestValidateDownstreamModelIDs 覆盖下游模型 ID 校验：仅 >0 的 ID 需要存在且为未删除的下游模型。
 func TestValidateDownstreamModelIDs(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	svc := mustCreateServiceModel(t, store, "chat-a")

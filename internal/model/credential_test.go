@@ -53,6 +53,8 @@ func mustCreateCredential(t *testing.T, store *model.Store, name, value string) 
 
 // TestCredential_CRUDAndMasked 覆盖凭据 CRUD、掩码展示与「读回明文」（未配置主密钥路径）。
 func TestCredential_CRUDAndMasked(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -129,6 +131,8 @@ func TestCredential_CRUDAndMasked(t *testing.T) {
 
 // TestMaskSecret 覆盖掩码规则：首尾各 2 字符、长度 ≤4 全掩码。
 func TestMaskSecret(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		in   string
 		want string
@@ -251,6 +255,8 @@ func TestCredential_SecretsEdgeCases(t *testing.T) {
 
 // TestCredential_FirstHeaderSecretValue 覆盖「首条 header」语义与 location 归一化。
 func TestCredential_FirstHeaderSecretValue(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name  string
 		items []model.SecretItem
@@ -465,6 +471,8 @@ func TestResolveUpstreamByID_CredentialChain(t *testing.T) {
 
 // TestCountModelCredentialRefs 统计引用凭据的模型数量。
 func TestCountModelCredentialRefs(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	cred := mustCreateCredential(t, store, "cred", "sk-x")

@@ -50,6 +50,8 @@ func canceledAccountingHandler(t *testing.T) (*Handler, *model.Store, *quotaStat
 // 真实 Recorder 必须写入账本行与 outbox、把预占结算为 settled 并关联 usage_id；
 // 结算后入口 defer 的 refundUnsettled 不得再把预占退回。
 func TestLogUsageCanceledContextPersistsAccountingAndSettlesReservation(t *testing.T) {
+	t.Parallel()
+
 	h, store, st, res, ctx, cancel := canceledAccountingHandler(t)
 	cancel()
 	key := &model.APIKey{ID: 7, UserID: 3, GroupID: 1}
@@ -116,6 +118,8 @@ func TestLogUsageCanceledContextPersistsAccountingAndSettlesReservation(t *testi
 // TestLogUsageCanceledContextReleasesSuccessTerminal 覆盖流式成功但记账前 ctx 被取消：
 // 记账仍成功，尾帧门按成功放行扣住的成功终态（不得 abort），预占保持 settled。
 func TestLogUsageCanceledContextReleasesSuccessTerminal(t *testing.T) {
+	t.Parallel()
+
 	store := newQuotaStateStore(t)
 	h := &Handler{store: store, usage: accounting.NewRecorder(store, nil)}
 	res := newActiveQuotaReservation(t, store, 43)

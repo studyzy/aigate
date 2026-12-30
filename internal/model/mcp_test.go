@@ -50,6 +50,8 @@ func mustCreateMCPServer(t *testing.T, store *model.Store, name string) *model.M
 
 // TestMCPServerCRUDAndPrefix 覆盖 MCP 服务器 CRUD、Prefix 计算与 Store 层校验。
 func TestMCPServerCRUDAndPrefix(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -182,6 +184,8 @@ func TestMCPServerCRUDAndPrefix(t *testing.T) {
 
 // TestMCPServerRejectsNonStringCustomHeaders 覆盖 custom_headers 的 value 类型与 null 校验。
 func TestMCPServerRejectsNonStringCustomHeaders(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	// 合法字符串值仍可入库；注册表侧才能解码成 map[string]string。
@@ -221,6 +225,8 @@ func TestMCPServerRejectsNonStringCustomHeaders(t *testing.T) {
 
 // TestMCPKeyGrants 覆盖密钥级服务器授权的整体替换与读取。
 func TestMCPKeyGrants(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	github := mustCreateMCPServer(t, store, "github")
@@ -297,6 +303,8 @@ func TestMCPKeyGrants(t *testing.T) {
 
 // TestMCPToolCalls 覆盖审计行写入与按保留期清理。
 func TestMCPToolCalls(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	readDB := openReadDB(t, dsn)
@@ -337,6 +345,8 @@ func TestMCPToolCalls(t *testing.T) {
 
 // TestDeleteMCPServerCascadesGrants 覆盖删服务器时只清理引用它的授权行。
 func TestDeleteMCPServerCascadesGrants(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	github := mustCreateMCPServer(t, store, "github")
@@ -363,6 +373,8 @@ func TestDeleteMCPServerCascadesGrants(t *testing.T) {
 
 // TestCountCredentialRefs 覆盖「一模型 + 一 MCP 服务器」引用同一凭据的总数与分别计数。
 func TestCountCredentialRefs(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	cred := mustCreateCredential(t, store, "cred", "sk-x")
@@ -406,6 +418,8 @@ func TestCountCredentialRefs(t *testing.T) {
 
 // TestMCPServerEnumValidation 断言 auth_mode / transport 只接受白名单值，非法值在创建与更新都被拒绝。
 func TestMCPServerEnumValidation(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	valid := mustCreateMCPServer(t, store, "valid")
@@ -464,6 +478,8 @@ func TestMCPServerEnumValidation(t *testing.T) {
 
 // TestMCPServerProbeCache 覆盖探测健康缓存的写入、连接字段快照条件写回与配置变更清空。
 func TestMCPServerProbeCache(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	srv := mustCreateMCPServer(t, store, "github")
@@ -533,6 +549,8 @@ func TestMCPServerProbeCache(t *testing.T) {
 // TestMCPServerConnectionFieldsClearProbeCache 逐项验证六个连接字段实际变化会清空探测缓存，
 // 而 alias / tool_allowlist 等非连接字段变化保留缓存。
 func TestMCPServerConnectionFieldsClearProbeCache(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	at := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
@@ -599,6 +617,8 @@ func newOpenAPIMCPServer(name string) *model.MCPServer {
 // TestValidateMCPServerOpenAPITransport 断言 openapi 与 spec_path 的一致性、base_url 形式、
 // source 的服务端赋值与只读。
 func TestValidateMCPServerOpenAPITransport(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -664,6 +684,8 @@ func TestValidateMCPServerOpenAPITransport(t *testing.T) {
 // TestUpdateMCPServerSyncsSpecFields 断言 PUT 后新字段落库、探测缓存清空、快照 WHERE 纳入新字段，
 // 且 source 不出现在 POST/PUT 输入。
 func TestUpdateMCPServerSyncsSpecFields(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	srv := mustCreateMCPServer(t, store, "spec_srv")
@@ -742,6 +764,8 @@ func TestUpdateMCPServerSyncsSpecFields(t *testing.T) {
 
 // TestIllegalTransportRejected 断言 transport 封闭枚举扩为 http|sse|openapi 后仍拒绝非法值。
 func TestIllegalTransportRejected(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	valid := mustCreateMCPServer(t, store, "enums")
@@ -781,6 +805,8 @@ func TestIllegalTransportRejected(t *testing.T) {
 // 类型不符的入参不能被数据库隐式转换（如 credential_id:"5"），未知键不能直达 SQL，
 // 且调用方传入的 fields 不被就地改写（审计差异会复用它）。
 func TestUpdateMCPServer_WritesValidatedValuesOnly(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	srv := mustCreateMCPServer(t, store, "typed")

@@ -30,19 +30,17 @@ import (
 	"aigate/internal/billing"
 	"aigate/internal/crypto"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // credServer 在自建 SQLite 文件库上装配管理面服务，并回传 DSN 便于直读原始列。
 func credServer(t *testing.T) (*httptest.Server, *model.Store, string, string) {
 	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "cred.db")
-	store, err := model.Open(model.DBTypeSQLite, dsn)
+	dsn := testdb.DSN(filepath.Join(t.TempDir(), "cred.db"))
+	testdb.Seed(t, dsn)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(dsn))
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("migrate test db: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -124,6 +122,8 @@ func headerSecret(key, value string) map[string]any {
 
 // TestCredentials_CRUD 覆盖凭据 CRUD 全链路与掩码返回。
 func TestCredentials_CRUD(t *testing.T) {
+	t.Parallel()
+
 	srv, _, _, adminToken := credServer(t)
 
 	created := createCredential(t, srv, adminToken, "legacy", []map[string]any{
@@ -184,6 +184,8 @@ func TestCredentials_CRUD(t *testing.T) {
 
 // TestCredentials_NoPlaintextEcho 覆盖响应中绝不出现明文密钥值。
 func TestCredentials_NoPlaintextEcho(t *testing.T) {
+	t.Parallel()
+
 	srv, _, _, adminToken := credServer(t)
 	const plain = "sk-super-secret-value"
 	created := createCredential(t, srv, adminToken, "masked", []map[string]any{
@@ -241,6 +243,8 @@ func TestCredentials_EncryptedAtRest(t *testing.T) {
 
 // TestCredentials_ValidationErrors 覆盖入参校验与不存在分支。
 func TestCredentials_ValidationErrors(t *testing.T) {
+	t.Parallel()
+
 	srv, _, _, adminToken := credServer(t)
 	existing := createCredential(t, srv, adminToken, "existing", []map[string]any{headerSecret("A", "v")}, nil)
 
@@ -322,6 +326,8 @@ func TestCredentials_ValidationErrors(t *testing.T) {
 
 // TestCredentials_CreateDisabled 覆盖显式 enabled=false 落库（绕过 GORM 默认值跳过）。
 func TestCredentials_CreateDisabled(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _, adminToken := credServer(t)
 	created := createCredential(t, srv, adminToken, "disabled", []map[string]any{headerSecret("A", "v")},
 		map[string]any{"enabled": false})
@@ -339,6 +345,8 @@ func TestCredentials_CreateDisabled(t *testing.T) {
 
 // TestCredentials_EmptySecrets 覆盖无密钥项凭据（secrets 为空数组/省略）。
 func TestCredentials_EmptySecrets(t *testing.T) {
+	t.Parallel()
+
 	srv, _, _, adminToken := credServer(t)
 	created := createCredential(t, srv, adminToken, "empty", nil, nil)
 	if len(created.Secrets) != 0 {
@@ -358,6 +366,8 @@ func TestCredentials_EmptySecrets(t *testing.T) {
 
 // TestCredentials_DeleteReferencedConflict 覆盖被模型引用时删除返回 409。
 func TestCredentials_DeleteReferencedConflict(t *testing.T) {
+	t.Parallel()
+
 	srv, _, _, adminToken := credServer(t)
 	created := createCredential(t, srv, adminToken, "referenced", []map[string]any{
 		headerSecret("Authorization", "sk-ref"),
@@ -387,6 +397,8 @@ func TestCredentials_DeleteReferencedConflict(t *testing.T) {
 
 // TestCredentials_RoutesRequireAdmin 断言凭据路由同样挂在 RequireAdmin 之后。
 func TestCredentials_RoutesRequireAdmin(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, userToken := seedUser(t, store, "alice", model.RoleUser, true)
 
@@ -410,6 +422,8 @@ func TestCredentials_RoutesRequireAdmin(t *testing.T) {
 
 // TestCredentials_RefCounts 覆盖凭据响应中的模型/MCP 引用统计（详情与列表一致）。
 func TestCredentials_RefCounts(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _, adminToken := credServer(t)
 	cred := createCredential(t, srv, adminToken, "counted", []map[string]any{headerSecret("api_key", "sk-count")}, nil)
 	createModelWithCredential(t, srv, adminToken, "counted-model", cred.ID)
@@ -437,6 +451,8 @@ func TestCredentials_RefCounts(t *testing.T) {
 
 // TestCredentials_NameUnique 覆盖创建与改名重名拦截（trim + 忽略大小写）。
 func TestCredentials_NameUnique(t *testing.T) {
+	t.Parallel()
+
 	srv, _, _, adminToken := credServer(t)
 	createCredential(t, srv, adminToken, "OpenAI Main", []map[string]any{headerSecret("api_key", "sk-a")}, nil)
 
@@ -476,6 +492,8 @@ func TestCredentials_NameUnique(t *testing.T) {
 // TestCredentials_RenameChecksLegacyUntrimmedName 覆盖历史数据里带空白名称的凭据改名时
 // 仍做唯一性校验（不能因 trim 后等于当前名而跳过），且自身改回 trim 形式允许落库。
 func TestCredentials_RenameChecksLegacyUntrimmedName(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _, adminToken := credServer(t)
 	existing := createCredential(t, srv, adminToken, "target", []map[string]any{headerSecret("api_key", "sk-a")}, nil)
 	legacy := createCredential(t, srv, adminToken, "legacy", []map[string]any{headerSecret("api_key", "sk-b")}, nil)

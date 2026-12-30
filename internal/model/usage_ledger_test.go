@@ -24,6 +24,8 @@ import (
 // TestInsertUsageLogIdempotent 验证账本幂等写入：同 UsageID 第二次返回 (false,nil) 且不覆盖原行；
 // 缺 UsageID 报错；历史无 UsageID（NULL）的多行可并存。
 func TestInsertUsageLogIdempotent(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -82,6 +84,8 @@ func TestInsertUsageLogIdempotent(t *testing.T) {
 
 // TestInsertUsageOutboxUnique 验证 outbox 的 usage_id 唯一键冲突由调用方可判定。
 func TestInsertUsageOutboxUnique(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC()

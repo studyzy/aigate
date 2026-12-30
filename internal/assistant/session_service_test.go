@@ -30,19 +30,19 @@ import (
 
 	"aigate/internal/assistant"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // newSessionTestStore 创建隔离的临时 SQLite Store（已 AutoMigrate，测试结束关闭）。
 func newSessionTestStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "assistant.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "assistant.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("打开临时 Store 失败: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("初始化表结构失败: %v", err)
-	}
 	return store
 }
 

@@ -128,6 +128,8 @@ func assertModelReservationSettled(t *testing.T, e *env, providerModelID uint) {
 // 准入按估算预留（62 = 输入 2 + max_tokens 60）、记账后按实际用量 40 结算，
 // 剩余额度不足下一次估算时第二次请求被配额拒绝（状态码沿用 quotaExceededStatus 默认 429）。
 func TestChatAdmitsWithReservationAndSettles(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, chatBodyUsage40))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("quota-chat", e.upstream.URL))
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -192,6 +194,8 @@ func TestChatAdmitsWithReservationAndSettles(t *testing.T) {
 //   - 同时装配限流（已耗尽）与护栏 pre_call block 时，超配额返回配额响应而非限流/护栏响应；
 //   - 配额通过但护栏拒绝时，准入预占被入口 defer 退回，DB 无 active 残留。
 func TestChatRejectsOverQuotaBeforeRateLimitAndGuardrail(t *testing.T) {
+	t.Parallel()
+
 	t.Run("quota before rate limit and guardrail", func(t *testing.T) {
 		lim := ratelimit.NewMemory()
 		e := newEnvWithOptions(t, respondConstantJSON(http.StatusOK, okChatBody), func(h *proxy.Handler) {
@@ -299,6 +303,8 @@ func TestChatRejectsOverQuotaBeforeRateLimitAndGuardrail(t *testing.T) {
 //   - 全部候选因模型日配额跳过（无上游尝试）时返回配额响应而非 502；
 //   - 配额跳过与限流跳过并存时配额响应优先。
 func TestModelDailyQuotaFallbackSkipsCandidate(t *testing.T) {
+	t.Parallel()
+
 	for _, failOpen := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fallback skipped then next succeeds fail_open=%v", failOpen), func(t *testing.T) {
 			upA := newCountingUpstream(t, failAll(http.StatusServiceUnavailable, "primary down"))
@@ -435,6 +441,8 @@ func TestModelDailyQuotaFallbackSkipsCandidate(t *testing.T) {
 // TestBackgroundQuotaTransfer 覆盖 background:true 的预占句柄转移：
 // 成功时后台 logUsage 结算预占；后台失败时强制兜底退回，不遗留 active 预占。
 func TestBackgroundQuotaTransfer(t *testing.T) {
+	t.Parallel()
+
 	newBackgroundQuotaEnv := func(t *testing.T, respond func(http.ResponseWriter, *http.Request)) (*env, string) {
 		t.Helper()
 		e := newEnv(t, respond)
@@ -495,6 +503,8 @@ func TestBackgroundQuotaTransfer(t *testing.T) {
 // 写入失败（基础设施错误，非配额超限）：fail-closed 返回 503 终止请求；
 // fail-open 告警后放行该候选且不保留错误预占。
 func TestFallbackQuotaInfraErrorRespectsFailOpen(t *testing.T) {
+	t.Parallel()
+
 	for _, failOpen := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fail_open=%v", failOpen), func(t *testing.T) {
 			upA := newCountingUpstream(t, failAll(http.StatusServiceUnavailable, "primary down"))
@@ -553,6 +563,8 @@ func TestFallbackQuotaInfraErrorRespectsFailOpen(t *testing.T) {
 // TestEmbeddingsAndRerankAdmitQuota 覆盖嵌入与重排入口同样在准入阶段执行配额预占：
 // 密钥级配额超限时按各自入口协议返回配额拒绝，且不触达上游。
 func TestEmbeddingsAndRerankAdmitQuota(t *testing.T) {
+	t.Parallel()
+
 	t.Run("embeddings", func(t *testing.T) {
 		e, token := newEmbeddingIngressEnv(t, respondConstantJSON(http.StatusOK, embeddingUpstreamReply))
 		key := mustKeyByToken(t, e, token)

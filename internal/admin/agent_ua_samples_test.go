@@ -121,6 +121,8 @@ func saveAgentUARules(t *testing.T, srv *httptest.Server, token string, rules []
 
 // TestListAgentUASamples_Empty 断言空列表编码为 []，并回显初始规则数与容量上限。
 func TestListAgentUASamples_Empty(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newAgentUAServer(t)
 
 	got, body := getAgentUASamples(t, srv, token)
@@ -141,6 +143,8 @@ func TestListAgentUASamples_Empty(t *testing.T) {
 
 // TestListAgentUASamples_Kinds 断言排序、计数、时间与 rule/prefix/none 三类现场分类。
 func TestListAgentUASamples_Kinds(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newAgentUAServer(t)
 	base := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 	seedAgentUASample(t, store, "codex/1.0", 1, base)
@@ -192,6 +196,8 @@ func TestListAgentUASamples_Kinds(t *testing.T) {
 
 // TestListAgentUASamples_FallbackRuleIdentity 断言兜底分类按规则原文识别，与所在下标无关。
 func TestListAgentUASamples_FallbackRuleIdentity(t *testing.T) {
+	t.Parallel()
+
 	const codexRule = "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"
 	const dshRule = "(?i)^(dsh)(?:[-_]|[/;(\\s]|$)"
 
@@ -237,6 +243,8 @@ func TestListAgentUASamples_FallbackRuleIdentity(t *testing.T) {
 
 // TestListAgentUASamples_ClassificationFollowsReload 断言保存新规则后同一 UA 的分类立即变化。
 func TestListAgentUASamples_ClassificationFollowsReload(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newAgentUAServer(t)
 	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 	seedAgentUASample(t, store, "UnknownTool/1.0 (Linux)", 1, at)
@@ -259,6 +267,8 @@ func TestListAgentUASamples_ClassificationFollowsReload(t *testing.T) {
 
 // TestListAgentUASamples_NilEngine 断言未装配规则引擎时全为 none，规则数为 0。
 func TestListAgentUASamples_NilEngine(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newNilAgentUAServer(t)
 	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 	seedAgentUASample(t, store, "codex/1.0", 1, at)

@@ -22,6 +22,8 @@ import (
 
 // 创建密钥并绑定下游模型：token 可查、绑定视图按下游模型 ID 升序。
 func TestCreateAPIKey_WithBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -74,6 +76,8 @@ func TestCreateAPIKey_WithBindings(t *testing.T) {
 
 // 绑定校验：重复 ID、引用不存在的下游模型均被拒绝，且拒绝时密钥不落库。
 func TestCreateAPIKey_RejectsInvalidBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -102,6 +106,8 @@ func TestCreateAPIKey_RejectsInvalidBindings(t *testing.T) {
 
 // 更新密钥 + 换发 token：旧 token 立即失效，绑定不受影响。
 func TestAPIKey_UpdateAndRotate(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -165,6 +171,8 @@ func TestAPIKey_UpdateAndRotate(t *testing.T) {
 // TestRotateAPIKey_MissingRow 断言轮换影响 0 行时不返回可用的明文 token：
 // 否则「查询后、轮换前被删除」的密钥会拿到一把立即失效的 token 且被记为成功。
 func TestRotateAPIKey_MissingRow(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	plain, _, err := store.RotateAPIKey(ctx, 999999)
@@ -191,6 +199,8 @@ func TestRotateAPIKey_MissingRow(t *testing.T) {
 
 // 删除密钥级联清理下游模型绑定。
 func TestDeleteAPIKey_CascadesBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -220,6 +230,8 @@ func TestDeleteAPIKey_CascadesBindings(t *testing.T) {
 
 // 删除密钥清理其 MCP 服务器与 Agent 授权行，其他密钥的授权不受影响。
 func TestDeleteAPIKey_CleansMCPAndAgentGrants(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -258,6 +270,8 @@ func TestDeleteAPIKey_CleansMCPAndAgentGrants(t *testing.T) {
 
 // ReplaceKeyServiceModels 整体替换（旧绑定清空、新绑定生效），非法绑定被拒绝时保留原绑定。
 func TestReplaceKeyServiceModels(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -294,6 +308,8 @@ func TestReplaceKeyServiceModels(t *testing.T) {
 
 // ListKeyServiceModelBindings 的 onlyEnabled 开关：停用下游名的绑定在 onlyEnabled=true 时不出现。
 func TestListKeyServiceModelBindings_OnlyEnabled(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -325,6 +341,8 @@ func TestListKeyServiceModelBindings_OnlyEnabled(t *testing.T) {
 
 // 通配哨兵独占：0 不能与正 ID 混用，也不能重复；校验失败时密钥行不落库。
 func TestCreateAPIKey_AllModelsBindingExclusive(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -361,6 +379,8 @@ func TestCreateAPIKey_AllModelsBindingExclusive(t *testing.T) {
 
 // []uint{0} 表示「所有模型」：落库一条哨兵行，JOIN 出的展示视图不含哨兵项。
 func TestCreateAPIKey_WithAllModelsBinding(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -386,6 +406,8 @@ func TestCreateAPIKey_WithAllModelsBinding(t *testing.T) {
 
 // ListAllModelsBindingKeyIDs 一次查回持有哨兵的密钥；空入参返回空 map。
 func TestListAllModelsBindingKeyIDs(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -413,6 +435,8 @@ func TestListAllModelsBindingKeyIDs(t *testing.T) {
 
 // ListServiceModelIDsByOwner 的用户级范围并集不含通配哨兵 0。
 func TestListServiceModelIDsByOwner_ExcludesAllModels(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

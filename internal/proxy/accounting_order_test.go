@@ -68,6 +68,8 @@ func (f *fakeUsageRecorder) snapshot() (int, []model.LLMUsageLog) {
 // TestChatNonStreamingAccountingBeforeResponse 覆盖 chat 非流式：
 // 记账失败 → 503 + 统一错误文案且无上游响应体；成功 → 返回上游 JSON 且记账已完成。
 func TestChatNonStreamingAccountingBeforeResponse(t *testing.T) {
+	t.Parallel()
+
 	run := func(t *testing.T, recErr error) (*http.Response, string, *fakeUsageRecorder) {
 		t.Helper()
 		rec := &fakeUsageRecorder{err: recErr}
@@ -130,6 +132,8 @@ func TestChatNonStreamingAccountingBeforeResponse(t *testing.T) {
 // TestDecisionNonStreamingAccountingBeforeResponse 覆盖决策入口非流式：
 // 记账失败 → 503 + 错误文案且不泄漏决策上游响应体；成功 → 正常回包且记账已完成。
 func TestDecisionNonStreamingAccountingBeforeResponse(t *testing.T) {
+	t.Parallel()
+
 	newDecisionEnvWithRecorder := func(t *testing.T, rec proxy.UsageRecorder) (*env, string) {
 		t.Helper()
 		e := newEnvWithUsageRecorder(t,
@@ -185,6 +189,8 @@ func TestDecisionNonStreamingAccountingBeforeResponse(t *testing.T) {
 // TestInternalRoutingAccountingFailurePropagates 覆盖内部路由判定调用的同步记账失败：
 // 判定调用记账失败不能让请求继续转发或返回成功，必须以 503 失败且不泄漏上游响应。
 func TestInternalRoutingAccountingFailurePropagates(t *testing.T) {
+	t.Parallel()
+
 	rec := &fakeUsageRecorder{err: errors.New("ledger unavailable")}
 	e := newEnvWithUsageRecorder(t, respondConstantJSON(http.StatusOK, okChatBody), rec)
 	decSrv, decRec := startUpstream(t, respondConstantJSON(http.StatusOK,
@@ -238,6 +244,8 @@ func TestInternalRoutingAccountingFailurePropagates(t *testing.T) {
 // TestMessagesNonStreamingAccountingBeforeResponse 覆盖 Anthropic 入口非流式：
 // 记账失败 → 503（Anthropic 错误信封）且不泄漏上游响应体；成功 → 返回转换后的消息。
 func TestMessagesNonStreamingAccountingBeforeResponse(t *testing.T) {
+	t.Parallel()
+
 	t.Run("failure", func(t *testing.T) {
 		rec := &fakeUsageRecorder{err: errors.New("ledger unavailable")}
 		e := newEnvWithUsageRecorder(t, respondConstantJSON(http.StatusOK, okChatBody), rec)
@@ -278,6 +286,8 @@ func TestMessagesNonStreamingAccountingBeforeResponse(t *testing.T) {
 // TestResponsesNonStreamingAccountingBeforeResponse 覆盖 Responses 入口非流式（chat 转换路线）：
 // 记账失败 → 503 且不泄漏上游响应体；成功 → 返回 Responses JSON。
 func TestResponsesNonStreamingAccountingBeforeResponse(t *testing.T) {
+	t.Parallel()
+
 	t.Run("failure", func(t *testing.T) {
 		rec := &fakeUsageRecorder{err: errors.New("ledger unavailable")}
 		e := newEnvWithUsageRecorder(t, respondConstantJSON(http.StatusOK, okChatBody), rec)
@@ -319,6 +329,8 @@ func TestResponsesNonStreamingAccountingBeforeResponse(t *testing.T) {
 // down 候选走 decision 策略时真实调用判定模型并同步记账；该次 Record 失败必须让整个请求 503
 // 且在转发主候选之前中止（即使后续主请求记账本会成功，也不能继续返回 200）。
 func TestFallbackChainRoutingAccountingFailurePropagates(t *testing.T) {
+	t.Parallel()
+
 	rec := &fakeUsageRecorder{failFirst: true}
 	e := newEnvWithUsageRecorder(t, respondConstantJSON(http.StatusOK, okChatBody), rec)
 	decSrv, decRec := startUpstream(t, respondConstantJSON(http.StatusOK,
@@ -377,6 +389,8 @@ func TestFallbackChainRoutingAccountingFailurePropagates(t *testing.T) {
 // TestRouterPreviewAccountingFailureReturnsError 覆盖路由预览：判定模型调用记账失败时
 // Preview 必须返回错误，不能吞掉错误后返回兜底候选的成功预览结果。
 func TestRouterPreviewAccountingFailureReturnsError(t *testing.T) {
+	t.Parallel()
+
 	rec := &fakeUsageRecorder{err: errors.New("ledger unavailable")}
 	e := newEnvWithUsageRecorder(t, respondConstantJSON(http.StatusOK, okChatBody), rec)
 	decSrv, decRec := startUpstream(t, respondConstantJSON(http.StatusOK,
@@ -409,6 +423,7 @@ func TestRouterPreviewAccountingFailureReturnsError(t *testing.T) {
 // TestAccountingOrderEntryCreatedAtFromStart 检查非流式请求的 CreatedAt 接近请求开始时刻
 // （而不是记账时刻），避免长请求把用量挂到错误时间。
 func TestAccountingOrderEntryCreatedAtFromStart(t *testing.T) {
+
 	rec := &fakeUsageRecorder{}
 	e := newEnvWithUsageRecorder(t, func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(30 * time.Millisecond)

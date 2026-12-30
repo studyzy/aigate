@@ -33,6 +33,7 @@ import (
 	"aigate/internal/crypto"
 	"aigate/internal/model"
 	"aigate/internal/openapispec"
+	"aigate/internal/testdb"
 )
 
 // approvalTestCatalog 构造覆盖读/写/敏感读/文件输出/秘密字段/自身凭据/query 与 header 秘密的目录。
@@ -378,14 +379,13 @@ type approvalTestEnv struct {
 
 func newApprovalTestEnv(t *testing.T, mode string, customize func(*assistant.ApprovalDeps)) *approvalTestEnv {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "assistant.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "assistant.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("打开临时 Store 失败: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("初始化表结构失败: %v", err)
-	}
 	cat := approvalTestCatalog()
 	clock := &approvalTestClock{now: time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)}
 	events := &approvalTestEvents{}

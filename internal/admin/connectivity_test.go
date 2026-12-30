@@ -291,6 +291,8 @@ func TestModelConnectivity_AnthropicUpstream(t *testing.T) {
 
 // TestModelConnectivity_ModelNotFound 验证模型不存在返回 404。
 func TestModelConnectivity_ModelNotFound(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models/999/connectivity", adminToken, nil)
@@ -340,6 +342,8 @@ func TestModelConnectivity_NoLocalKeyHint(t *testing.T) {
 
 // TestModelConnectivity_InvalidID 验证非法路径 id 返回 400。
 func TestModelConnectivity_InvalidID(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models/abc/connectivity", adminToken, nil)
@@ -348,6 +352,8 @@ func TestModelConnectivity_InvalidID(t *testing.T) {
 
 // TestModelConnectivity_RequiresAdmin 验证连通性端点位于管理面鉴权内。
 func TestModelConnectivity_RequiresAdmin(t *testing.T) {
+	t.Parallel()
+
 	srv, _, _ := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models/1/connectivity", "", nil)

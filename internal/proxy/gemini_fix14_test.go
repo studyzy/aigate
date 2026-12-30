@@ -56,6 +56,8 @@ func gemFix14WriteTruncatedSSE(w http.ResponseWriter) {
 }
 
 func TestGeminiFix14JSONArrayStreamDoesNotFakeClose(t *testing.T) {
+	t.Parallel()
+
 	t.Run("passthrough_unexpected_eof", func(t *testing.T) {
 		e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 			gemFix14WriteTruncatedSSE(w)
@@ -123,6 +125,8 @@ func TestGeminiFix14JSONArrayStreamDoesNotFakeClose(t *testing.T) {
 }
 
 func TestGeminiFix14PassthroughNativeNotBlockedByBridgePrecheck(t *testing.T) {
+	t.Parallel()
+
 	nativeReply := gemGuardGeminiReply("native passthrough ok")
 
 	cases := []struct {
@@ -194,6 +198,8 @@ func TestGeminiFix14PassthroughNativeNotBlockedByBridgePrecheck(t *testing.T) {
 }
 
 func TestGeminiFix14BridgeRejectsCandidateCountAndNonConvertibleBody(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("fix14-open-bridge", e.upstream.URL+"/v1"))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)

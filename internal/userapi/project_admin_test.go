@@ -29,6 +29,7 @@ import (
 	"aigate/internal/admin"
 	"aigate/internal/billing"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 	"aigate/internal/userapi"
 )
 
@@ -97,13 +98,10 @@ func bindProjectAdmins(t *testing.T, store *model.Store, projectID uint, userIDs
 func newTestServerAt(t *testing.T) (*httptest.Server, *model.Store, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "t.db")
-	store, err := model.Open(model.DBTypeSQLite, path)
+	testdb.Seed(t, path)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(path))
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("migrate test store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	mux := http.NewServeMux()
@@ -122,6 +120,8 @@ func newTestServerAt(t *testing.T) (*httptest.Server, *model.Store, string) {
 // 只返回已绑定项目、按 id 升序、字段完整、allowed_model_ids 始终为数组；
 // 绑定到已删除/非项目行时跳过；普通用户返回空数组。
 func TestProjectAdmin_ListProjects(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	pmID, pmToken := seedUser(t, store, "pm", model.RoleProjectAdmin, 0, true)
 	gid := seedGroup(t, store, "team-a", "")
@@ -197,6 +197,8 @@ func TestProjectAdmin_ListProjects(t *testing.T) {
 // TestProjectAdmin_KeyWorkflow 覆盖项目管理员带 project_id 的 Key 全流程：
 // 列表/创建/更新/rotate/查 Key 用量；项目白名单约束创建与更新；不带 project_id 时看不到项目 Key。
 func TestProjectAdmin_KeyWorkflow(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	pmID, pmToken := seedUser(t, store, "pm", model.RoleProjectAdmin, 0, true)
@@ -275,6 +277,8 @@ func TestProjectAdmin_KeyWorkflow(t *testing.T) {
 // TestProjectAdmin_QuotaUsageModels 覆盖项目配额、用量（summary/logs/by-model 按项目隔离）
 // 与模型候选（按项目白名单）；同时验证个人视图仍按管理员自身账号计算。
 func TestProjectAdmin_QuotaUsageModels(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	gid := seedGroup(t, store, "team-a", `[{"mode":"day","limit":1000}]`)
@@ -370,6 +374,8 @@ func TestProjectAdmin_QuotaUsageModels(t *testing.T) {
 // 普通用户带 project_id → 403；未绑定/已删除/非项目 → 404；非法 project_id → 400；
 // 解绑或角色改回 user 后下一次请求立即失效；非 admin 的 user_id 参数仍被忽略。
 func TestProjectTarget_ResolutionErrors(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	pmID, pmToken := seedUser(t, store, "pm", model.RoleProjectAdmin, 0, true)
 	plainID, plainToken := seedUser(t, store, "plain", model.RoleUser, 0, true)
@@ -437,6 +443,8 @@ func TestProjectTarget_ResolutionErrors(t *testing.T) {
 
 // TestProjectAdmin_PersonalWorkspaceUnchanged 覆盖不带 project_id 时项目管理员的个人 Key/配额行为不变。
 func TestProjectAdmin_PersonalWorkspaceUnchanged(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	gid := seedGroup(t, store, "team-a", `[{"mode":"day","limit":1000}]`)
@@ -485,6 +493,8 @@ func TestProjectAdmin_PersonalWorkspaceUnchanged(t *testing.T) {
 // TestProjectTarget_ResolutionStoreFailureIs500 回归：项目目标解析期间的存储故障必须返回
 // 500 通用文案，而不是被误判成 400 客户端错误并泄漏内部错误信息。
 func TestProjectTarget_ResolutionStoreFailureIs500(t *testing.T) {
+	t.Parallel()
+
 	srv, store, dbPath := newTestServerAt(t)
 	pmID, pmToken := seedUser(t, store, "pm", model.RoleProjectAdmin, 0, true)
 	pid := seedProject(t, store, "proj-a", 0)
@@ -524,6 +534,8 @@ func TestProjectTarget_ResolutionStoreFailureIs500(t *testing.T) {
 // 绑定项目 A 的管理员访问项目 B 或他人的 Key 一律 404；admin/group_admin 带 project_id 一律 403；
 // 非 project_admin 的 GET /api/user/projects 一律返回空数组。
 func TestProjectAdmin_AuthorizationBoundaries(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	_, groupAdminToken := seedUser(t, store, "lead", model.RoleGroupAdmin, 0, true)

@@ -63,6 +63,8 @@ func assertQuotaExceededUnit(
 // 密钥规则 unit=cost、限额 1（结算币种整单位），窗口内已有 2 元用量 → 拒绝并带
 // unit=cost 与平台结算币种（默认 CNY）。
 func TestProxy_CostQuotaExceededReturnsUnitAndCurrency(t *testing.T) {
+	t.Parallel()
+
 	// 新准入在事务判定前先用估算器折算 cost 预占（fail-closed）：这里装配固定价目估计器。
 	e := newEnvWithOptions(t, respondConstantJSON(http.StatusOK, okChatBody), func(h *proxy.Handler) {
 		h.SetQuotaCostEstimator(billing.NewEngine(fixedPriceSource{}, time.UTC))
@@ -96,6 +98,8 @@ func TestProxy_CostQuotaExceededReturnsUnitAndCurrency(t *testing.T) {
 // TestProxy_TokenQuotaReportsTokenUnit 覆盖旧规则的兼容性：规则 JSON 无 unit 时
 // 行为与升级前一致，但 429 响应仍须明确告诉调用方计量单位是 token（币种为空）。
 func TestProxy_TokenQuotaReportsTokenUnit(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

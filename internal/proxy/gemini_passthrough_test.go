@@ -34,6 +34,8 @@ type gemUpstreamCall struct {
 }
 
 func TestGeminiPassthroughFidelityAndMaxTokens(t *testing.T) {
+	t.Parallel()
+
 	gemReply := mustMarshalMapP(t, map[string]any{
 		"responseId":   "resp-native-1",
 		"modelVersion": "gemini-2.5-pro-native-upstream",
@@ -234,6 +236,8 @@ func TestGeminiPassthroughFidelityAndMaxTokens(t *testing.T) {
 }
 
 func TestGeminiPassthroughStreamSSEAndJSONArray(t *testing.T) {
+	t.Parallel()
+
 	sse := "data: " + string(mustMarshalMapP(t, map[string]any{
 		"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{map[string]any{"text": "part one"}}}}},
 	})) + "\n\n" +
@@ -308,6 +312,8 @@ func TestGeminiPassthroughStreamSSEAndJSONArray(t *testing.T) {
 }
 
 func TestGeminiPassthroughErrorNormalization(t *testing.T) {
+	t.Parallel()
+
 	longMsg := strings.Repeat("错", 1500)
 	rawGemErr := `{"error":{"code":429,"message":"quota exceeded","status":"RESOURCE_EXHAUSTED"}}`
 
@@ -437,6 +443,8 @@ func TestGeminiPassthroughErrorNormalization(t *testing.T) {
 }
 
 func TestGeminiPassthroughFallbackBetweenGeminiUpstreams(t *testing.T) {
+	t.Parallel()
+
 	gemReplyB := string(mustMarshalMapP(t, map[string]any{
 		"candidates": []any{map[string]any{
 			"content":      map[string]any{"role": "model", "parts": []any{map[string]any{"text": "gem-b native ok"}}},
@@ -481,6 +489,8 @@ func TestGeminiPassthroughFallbackBetweenGeminiUpstreams(t *testing.T) {
 }
 
 func TestGeminiPassthroughActionErrorMessages(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := newProviderModel("gem-act", e.upstream.URL+"/v1beta")
 	m.Protocols = []string{model.ModelTypeGemini}

@@ -27,22 +27,24 @@ import (
 
 	"aigate/internal/model"
 	"aigate/internal/ratelimit"
+	"aigate/internal/testdb"
 )
 
 func newParityStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "tpm-parity.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "tpm-parity.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open parity store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate parity store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
 
 func TestRoutingTPMReserveMatchesAdmissionAndFilterBoundaries(t *testing.T) {
+	t.Parallel()
+
 	store := newParityStore(t)
 	ctx := context.Background()
 	body := map[string]any{
@@ -184,6 +186,8 @@ func TestRoutingTPMReserveMatchesAdmissionAndFilterBoundaries(t *testing.T) {
 }
 
 func TestImageTPMReserveParity(t *testing.T) {
+	t.Parallel()
+
 	store := newParityStore(t)
 	ctx := context.Background()
 	body := map[string]any{
@@ -240,6 +244,8 @@ func TestImageTPMReserveParity(t *testing.T) {
 }
 
 func TestDefaultRequestShapeReserveUsesOutputReserve(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{
 		"messages": []any{map[string]any{"role": "user", "content": "hello"}},
 	}

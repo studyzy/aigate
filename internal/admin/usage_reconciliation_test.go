@@ -140,6 +140,8 @@ func getReconciliation(t *testing.T, srv *httptest.Server, token, query string) 
 
 // TestUsageReconciliationHTTP 覆盖 GET 对账报表的 JSON 形状、计数、时间过滤与鉴权。
 func TestUsageReconciliationHTTP(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	t0 := now.Add(-2 * time.Hour)
@@ -233,6 +235,8 @@ func TestUsageReconciliationHTTP(t *testing.T) {
 
 // TestUsageReconciliationHTTPBadTime 非法 start/end/区间返回 400 及既有 usage 文案。
 func TestUsageReconciliationHTTPBadTime(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	cases := []struct {
 		name    string
@@ -280,6 +284,8 @@ func doRawJSONRequest(t *testing.T, srv *httptest.Server, method, path, bearer, 
 // TestUsageOutboxRetryHTTP 覆盖 POST dead 重驱动的空 body、指定 usage_ids、空数组、非法 JSON、
 // 未知 id 与鉴权。
 func TestUsageOutboxRetryHTTP(t *testing.T) {
+	t.Parallel()
+
 	const path = "/admin/usage/outbox/retry"
 	deadA := strings.Repeat("a", 64)
 	deadB := strings.Repeat("b", 64)

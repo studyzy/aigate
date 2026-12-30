@@ -44,6 +44,8 @@ func wireTestClone(v any) any {
 
 // TestResponsesWireMeta 校验 newResponsesMeta 的默认值与请求回显。
 func TestResponsesWireMeta(t *testing.T) {
+	t.Parallel()
+
 	t.Run("defaults", func(t *testing.T) {
 		meta := newResponsesMeta(map[string]any{}, "resp_meta", "gpt-test", true)
 		if meta.ID != "resp_meta" || meta.Model != "gpt-test" || !meta.Store {
@@ -641,6 +643,8 @@ func TestResponsesWireNormalizeEvent(t *testing.T) {
 
 // TestResponsesWireErrorBody 校验错误体必填键、string|null 约束与扩展键保留。
 func TestResponsesWireErrorBody(t *testing.T) {
+	t.Parallel()
+
 	body := responsesErrorBody("invalid_request_error", "bad request", nil, nil, nil)
 	if len(body) != 1 {
 		t.Fatalf("body keys = %#v, want only error", body)
@@ -705,6 +709,8 @@ func TestResponsesWireErrorBody(t *testing.T) {
 
 // TestResponsesWireErrorType 校验状态码到错误类型的映射。
 func TestResponsesWireErrorType(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		status int
 		want   string

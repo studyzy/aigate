@@ -21,6 +21,8 @@ import (
 )
 
 func TestChatRequestLogSnapshotUsesChatSurface(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{
 		"messages": []any{
 			map[string]any{"role": "user", "content": []any{
@@ -63,6 +65,8 @@ func TestChatRequestLogSnapshotUsesChatSurface(t *testing.T) {
 }
 
 func TestChatResponseLogTextsUsesChatSurface(t *testing.T) {
+	t.Parallel()
+
 	body := []byte(`{"choices":[{"message":{"role":"assistant",` +
 		`"content":[{"type":"text","text":"reply-one"}],` +
 		`"tool_calls":[{"function":{"arguments":"{\"a\":1}"}}]}}]}`)

@@ -92,6 +92,8 @@ func decodeRawRows(t *testing.T, body []byte) []map[string]json.RawMessage {
 }
 
 func TestUsageDashboard_AgentAndFields(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uid, token := seedUser(t, store, "alice", model.RoleUser, 0, true)
@@ -174,6 +176,8 @@ func TestUsageDashboard_AgentAndFields(t *testing.T) {
 }
 
 func TestUsageDashboard_GroupByKeyAndServiceModel(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uid, token := seedUser(t, store, "alice", model.RoleUser, 0, true)
@@ -258,6 +262,8 @@ func TestUsageDashboard_GroupByKeyAndServiceModel(t *testing.T) {
 }
 
 func TestUsageDashboard_GroupByWorkDir(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	uid, token := seedUser(t, store, "alice", model.RoleUser, 0, true)
 	otherUID, _ := seedUser(t, store, "bob", model.RoleUser, 0, true)
@@ -331,6 +337,8 @@ func TestUsageDashboard_GroupByWorkDir(t *testing.T) {
 }
 
 func TestUsageDashboard_Validation(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, token := seedUser(t, store, "alice", model.RoleUser, 0, true)
 
@@ -372,6 +380,8 @@ func TestUsageDashboard_Validation(t *testing.T) {
 }
 
 func TestUsageDashboard_IsolationAndProject(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uidA, tokenA := seedUser(t, store, "alice", model.RoleUser, 0, true)
@@ -468,6 +478,8 @@ func TestUsageDashboard_IsolationAndProject(t *testing.T) {
 }
 
 func TestUsageLogs_QuotaSafeFields(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uid, token := seedUser(t, store, "alice", model.RoleUser, 0, true)

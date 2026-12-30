@@ -27,6 +27,8 @@ func strPtr(s string) *string { return &s }
 
 // TestUserEmailAndSessions 覆盖邮箱唯一约束与密码哈希持久化。
 func TestUserEmailAndSessions(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -67,6 +69,8 @@ func TestUserEmailAndSessions(t *testing.T) {
 
 // TestUserUsernameUnique 覆盖普通用户名大小写不敏感唯一约束与按用户名查询。
 func TestUserUsernameUnique(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -96,6 +100,8 @@ func TestUserUsernameUnique(t *testing.T) {
 
 // TestUserSessionLifecycle 覆盖会话创建、按哈希查询、过期清理、保留指定会话、按用户清空与用户级联删除。
 func TestUserSessionLifecycle(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now()

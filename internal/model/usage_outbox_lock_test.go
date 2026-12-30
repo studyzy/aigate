@@ -26,6 +26,8 @@ import (
 // 缺失行返回 found=false；payload 改写只允许 pending/dead，命中 done 或缺失行返回
 // ErrUsageOutboxConflict 且不改写原 payload；重复写入相同 payload 不误报冲突。
 func TestUsageOutboxLockedReadAndPayloadUpdate(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)

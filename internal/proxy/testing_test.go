@@ -15,13 +15,11 @@
 //
 // 夹具说明：
 //   - 每个用例使用独立的临时 SQLite 文件（见 newTestStore），t.Cleanup 关闭连接；
-//   - 上游一律用 httptest 起在 127.0.0.1 的 mock 服务，因此夹具统一调用
-//     provider.SetAllowPrivateUpstreams(true)，并在 t.Cleanup 还原为严格模式
-//     （SSRF 防护默认严格，会拦截回环 mock 上游）；
+//   - 上游一律用 httptest 起在 127.0.0.1 的 mock 服务，进程级 TestMain 统一开启
+//     provider.SetAllowPrivateUpstreams(true)（SSRF 严格拦截断言在 internal/provider
+//     独立测试进程中覆盖，本包不反复切换该原子开关）；
 //   - 被测网关用 httptest.NewServer + http.ServeMux 起真实 HTTP 服务，请求经真实
 //     网络栈往返，避免绕过 http.ResponseWriter 的 Flusher 能力（流式用例依赖它）。
-//
-// 由于 SetAllowPrivateUpstreams 是包级全局开关，用例之间必须串行，禁止使用 t.Parallel。
 package proxy_test
 
 import (
@@ -31,6 +29,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -49,30 +48,34 @@ import (
 	"aigate/internal/provider"
 	"aigate/internal/proxy"
 	"aigate/internal/ratelimit"
+	"aigate/internal/testdb"
 )
 
 // ctx 返回测试用上下文。
 func ctx() context.Context { return context.Background() }
 
-// allowPrivateUpstreams 放行私网 / 回环上游（mock 落在 127.0.0.1），用例结束时还原为
-// 默认严格模式，保证用例间隔离。
+// TestMain 在进程级统一放行私网 / 回环上游（本包 mock 上游均落在 127.0.0.1）。
+// 由于 SSRF 开关在整包测试期间恒为 true，不修改其他全局状态的用例可以安全 t.Parallel。
+func TestMain(m *testing.M) {
+	provider.SetAllowPrivateUpstreams(true)
+	os.Exit(m.Run())
+}
+
+// allowPrivateUpstreams 保留为语义化夹具调用点：进程级已由 TestMain 统一放行。
 func allowPrivateUpstreams(t *testing.T) {
 	t.Helper()
 	provider.SetAllowPrivateUpstreams(true)
-	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
 }
 
 // newTestStore 创建隔离的 SQLite Store（已建表），返回 store 与 DSN。
 // DSN 供 openReadDB 另开一条连接做表侧断言。
 func newTestStore(t *testing.T) (*model.Store, string) {
 	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "proxy-test.db")
-	store, err := model.Open(model.DBTypeSQLite, dsn)
+	dsn := testdb.DSN(filepath.Join(t.TempDir(), "proxy-test.db"))
+	testdb.Seed(t, dsn)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(dsn))
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store, dsn

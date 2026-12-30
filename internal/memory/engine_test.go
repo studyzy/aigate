@@ -24,6 +24,7 @@ import (
 
 	"aigate/internal/memory"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // engineModelStore 把 model.Store 的绑定列表适配为 memory.Store，与生产适配器同一映射口径。
@@ -53,12 +54,11 @@ func (s engineModelStore) ListBindings(ctx context.Context) ([]memory.Binding, e
 // newEngineStore 创建隔离的 SQLite Store；AutoMigrate 会建好绑定表。
 func newEngineStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "test.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "test.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store

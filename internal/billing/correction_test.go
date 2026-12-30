@@ -27,19 +27,18 @@ import (
 
 	"aigate/internal/billing"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // newCorrectionTestStore 创建隔离的临时 SQLite Store，并另开一条原始连接用于
 // 触发器与表侧断言（数据层未暴露原始 SQL）。
 func newCorrectionTestStore(t *testing.T) (*model.Store, *gorm.DB) {
 	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	store, err := model.Open(model.DBTypeSQLite, dsn)
+	dsn := testdb.DSN(filepath.Join(t.TempDir(), "test.db"))
+	testdb.Seed(t, dsn)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(dsn))
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 

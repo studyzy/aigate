@@ -49,6 +49,8 @@ const routeChatJudgeBody = `{"id":"chatcmpl","object":"chat.completion","model":
 
 // TestRouteChatRejectsNonChatProtocolModel：决策协议（up 行）不能当路由 chat 模型。
 func TestRouteChatRejectsNonChatProtocolModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	m := newProviderModel("up-decisions", e.upstream.URL+"/v1")
@@ -63,6 +65,8 @@ func TestRouteChatRejectsNonChatProtocolModel(t *testing.T) {
 
 // TestRouteChatDownstreamWithoutTargets：down 行按策略递归解析，没有可用候选时报错而不是协议错误。
 func TestRouteChatDownstreamWithoutTargets(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	down := mustCreateServiceModel(t, e.store, "down-chat")
@@ -74,6 +78,8 @@ func TestRouteChatDownstreamWithoutTargets(t *testing.T) {
 
 // TestRouteChatRejectsDisabledModel：停用的 up 行不能被选为路由判定模型。
 func TestRouteChatRejectsDisabledModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	m := newProviderModel("judge-disabled", e.upstream.URL+"/v1")
@@ -91,6 +97,8 @@ func TestRouteChatRejectsDisabledModel(t *testing.T) {
 
 // TestRouteChatUnknownModel：不存在的模型 ID 返回 NotFound，而不是协议错误。
 func TestRouteChatUnknownModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	_, err := e.handler.RouteChat(t.Context(), 0, 999999, "sys", "user", time.Second)
@@ -107,6 +115,8 @@ func TestRouteChatUnknownModel(t *testing.T) {
 
 // TestRouteChatCallsChatUpstream：正常路径——请求体固定、返回首条回复文本、按 usage 记账但不占用户配额。
 func TestRouteChatCallsChatUpstream(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, routeChatJudgeBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("judge", e.upstream.URL+"/v1"))
 
@@ -235,6 +245,8 @@ func TestRouteChatUpstreamErrors(t *testing.T) {
 // TestRouteChatBills200WithoutUsableChoiceFailedOutcome：200 但无 choices 时按 usage 记账（先记账再解析），
 // 且该次尝试的 outcome 不得计为成功（无可用内容视为失败）。
 func TestRouteChatBills200WithoutUsableChoiceFailedOutcome(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK,
 		`{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":0,"total_tokens":5}}`))
 	rm := &httpAttemptMetrics{}
@@ -276,6 +288,8 @@ func TestRouteChatBills200WithoutUsableChoiceFailedOutcome(t *testing.T) {
 
 // TestRouteChatBills200WithoutUsableChoice：200 但无 choices 时仍要按 usage 记账（先记账再解析）。
 func TestRouteChatBills200WithoutUsableChoice(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK,
 		`{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":0,"total_tokens":5}}`))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("judge", e.upstream.URL+"/v1"))
@@ -305,6 +319,7 @@ func TestRouteChatBills200WithoutUsableChoice(t *testing.T) {
 
 // TestRouteChatTimeout：上游慢于传入的 timeout 时必须返回 error（context.WithTimeout 真的生效）。
 func TestRouteChatTimeout(t *testing.T) {
+
 	slow := func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(300 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")

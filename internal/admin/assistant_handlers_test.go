@@ -564,6 +564,8 @@ type assistantOKResponse struct {
 // TestAssistantRoutesRequireAdmin 断言 11 条路由全部仅在 RequireAdmin 之后：未登录 401、
 // 普通用户与 group_admin 403、admin 可进入 handler（非 401/403）。
 func TestAssistantRoutesRequireAdmin(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	routes := []struct {
 		method string
@@ -600,6 +602,8 @@ func TestAssistantRoutesRequireAdmin(t *testing.T) {
 
 // TestAssistantConfigGetDefaults 断言未配置时 GET config 仍 200 且 ready=false。
 func TestAssistantConfigGetDefaults(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	status, body := doRequest(t, f.srv, http.MethodGet, "/admin/assistant/config", f.adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
@@ -626,6 +630,7 @@ func TestAssistantConfigGetDefaults(t *testing.T) {
 
 // TestAssistantConfigValidationErrors 断言非法配置返回 400 且不产生审计行。
 func TestAssistantConfigValidationErrors(t *testing.T) {
+
 	f := newAssistantAdminFixture(t)
 	cases := []struct {
 		name    string
@@ -687,6 +692,8 @@ func TestAssistantConfigValidationErrors(t *testing.T) {
 
 // TestAssistantConfigEnableAuditAndNoSecretLeak 断言启用配置创建内部密钥且响应/审计不泄露秘密。
 func TestAssistantConfigEnableAuditAndNoSecretLeak(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	ctx := context.Background()
 	status, body := doRequest(t, f.srv, http.MethodPut, "/admin/assistant/config", f.adminToken, map[string]any{
@@ -947,6 +954,8 @@ func TestAssistantConfigEnableAuditAndNoSecretLeak(t *testing.T) {
 // TestAssistantConfigDecisionReviewerAccepted 断言 mode=decisions 的服务模型可作为审查模型：
 // PUT 返回 200，GET 的审查模型有效/就绪字段正确，内部密钥绑定同时包含助手模型与决策模型。
 func TestAssistantConfigDecisionReviewerAccepted(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	status, body := f.configPut(t, f.decisionID)
 	assertStatus(t, status, http.StatusOK, body)
@@ -988,6 +997,8 @@ func TestAssistantConfigDecisionReviewerAccepted(t *testing.T) {
 // TestAssistantConfigMixedProtocolReviewerRejected 断言混合协议审查模型被 400 拒绝且错误体为英文，
 // 失败保存不写入配置。
 func TestAssistantConfigMixedProtocolReviewerRejected(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	f.enableConfig(t)
 	before := f.configGet(t)
@@ -1018,6 +1029,8 @@ func TestAssistantConfigMixedProtocolReviewerRejected(t *testing.T) {
 // TestAssistantConfigDecisionReviewerKeyBinding 覆盖决策审查模型绑定缺失后的未就绪判定
 // 与重新保存配置后的绑定修复。
 func TestAssistantConfigDecisionReviewerKeyBinding(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	status, body := f.configPut(t, f.decisionID)
 	assertStatus(t, status, http.StatusOK, body)
@@ -1056,6 +1069,8 @@ func TestAssistantConfigDecisionReviewerKeyBinding(t *testing.T) {
 
 // TestAssistantSessionsCRUDPaginationOwnershipAndAudit 断言会话 CRUD、分页契约、owner 隔离与审计。
 func TestAssistantSessionsCRUDPaginationOwnershipAndAudit(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 
 	status, body := doRequest(t, f.srv, http.MethodPost, "/admin/assistant/sessions", f.adminToken, map[string]any{})
@@ -1234,6 +1249,8 @@ func TestAssistantSessionsCRUDPaginationOwnershipAndAudit(t *testing.T) {
 
 // TestAssistantSessionLimitMaps429 断言每管理员会话上限映射为 429 且失败创建不落审计。
 func TestAssistantSessionLimitMaps429(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	ctx := context.Background()
 	for i := int64(0); i < model.AssistantMaxSessionsPerAdmin; i++ {
@@ -1256,6 +1273,8 @@ func TestAssistantSessionLimitMaps429(t *testing.T) {
 
 // TestAssistantDeleteSessionCancelsActiveRun 断言删除会话取消活跃运行并清理数据。
 func TestAssistantDeleteSessionCancelsActiveRun(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	ctx := context.Background()
 	f.enableConfig(t)
@@ -1291,6 +1310,7 @@ func TestAssistantDeleteSessionCancelsActiveRun(t *testing.T) {
 
 // TestAssistantMessagesRunsErrorsAndAudit 断言消息提交、运行限额、取消、错误映射与审计。
 func TestAssistantMessagesRunsErrorsAndAudit(t *testing.T) {
+
 	f := newAssistantAdminFixture(t)
 	ctx := context.Background()
 	session := f.createSession(t, f.adminToken, "messages", "manual")
@@ -1477,6 +1497,8 @@ func TestAssistantMessagesRunsErrorsAndAudit(t *testing.T) {
 
 // TestAssistantStreamSSEWithAuditAndReplay 断言 SSE 经 withAudit 包装可用、事件回放与非法参数。
 func TestAssistantStreamSSEWithAuditAndReplay(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	ctx := context.Background()
 	f.enableConfig(t)
@@ -1598,6 +1620,8 @@ func TestAssistantStreamSSEWithAuditAndReplay(t *testing.T) {
 
 // TestAssistantStreamLimitMaps429 断言每管理员 2 条 SSE 上限映射为 429。
 func TestAssistantStreamLimitMaps429(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	ctx := context.Background()
 	session := f.createSession(t, f.adminToken, "stream limit", "manual")
@@ -1652,6 +1676,7 @@ const assistantSecretPayload = `{"v":1,"operation_id":"update_secret","request":
 
 // TestAssistantDecisionSafeDTOAndAudit 断言审批决策的权限、状态冲突、秘密校验、安全 DTO 与审计。
 func TestAssistantDecisionSafeDTOAndAudit(t *testing.T) {
+
 	f := newAssistantAdminFixture(t)
 	ctx := context.Background()
 	session := f.createSession(t, f.adminToken, "approvals", "manual")
@@ -1836,6 +1861,8 @@ func TestAssistantDecisionSafeDTOAndAudit(t *testing.T) {
 
 // TestAssistantNilServiceRoutes404 断言 admin.Register(assistant=nil) 时助手路由 404 且既有路由不受影响。
 func TestAssistantNilServiceRoutes404(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	routes := []struct {
 		method string
@@ -1866,6 +1893,8 @@ func TestAssistantNilServiceRoutes404(t *testing.T) {
 }
 
 func TestAssistantSessionListAndDetailSummaryFields(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantAdminFixture(t)
 	ctx := context.Background()
 	s1 := f.createSession(t, f.adminToken, "summary one", "manual")

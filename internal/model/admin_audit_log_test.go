@@ -24,6 +24,8 @@ import (
 // TestAdminAuditLogCreateAndList 覆盖管理操作审计行的写入与查询：
 // 零值 CreatedAt 回填、按时间倒序、各筛选条件、分页 total 与条数、空结果非 nil。
 func TestAdminAuditLogCreateAndList(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -175,6 +177,8 @@ func TestAdminAuditLogCreateAndList(t *testing.T) {
 // 空结果不回调、batch<=0 取默认批大小、回调错误原样返回、
 // 导出期间新写入的行不重不漏。
 func TestExportAdminAuditLogs(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)

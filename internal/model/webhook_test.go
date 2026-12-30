@@ -27,6 +27,8 @@ func newWebhook(name string) *model.Webhook {
 
 // TestWebhookCRUD 覆盖订阅的创建 / 查询 / 更新 / 删除，以及 event_types 的归一化与解析。
 func TestWebhookCRUD(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 
 	w := newWebhook("hook-a")
@@ -108,6 +110,8 @@ func TestWebhookCRUD(t *testing.T) {
 
 // TestWebhookGetEventTypesInvalid 覆盖 event_types 非法 JSON：解析报错且不参与投递。
 func TestWebhookGetEventTypesInvalid(t *testing.T) {
+	t.Parallel()
+
 	w := &model.Webhook{ID: 7, EventTypes: "{not-json"}
 	if _, err := w.GetEventTypes(); err == nil {
 		t.Fatal("invalid event_types should return an error")
@@ -119,6 +123,8 @@ func TestWebhookGetEventTypesInvalid(t *testing.T) {
 
 // TestWebhookDeleteCascade 覆盖删除订阅时级联清理其投递记录。
 func TestWebhookDeleteCascade(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 
 	target := newWebhook("hook-target")
@@ -155,6 +161,8 @@ func TestWebhookDeleteCascade(t *testing.T) {
 
 // TestListWebhookDeliveriesPagination 覆盖投递记录按时间倒序分页。
 func TestListWebhookDeliveriesPagination(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 
 	w := newWebhook("hook-page")
@@ -210,6 +218,8 @@ func TestListWebhookDeliveriesPagination(t *testing.T) {
 
 // TestListEnabledWebhooks 覆盖 enabled 过滤与投递记录的终态更新。
 func TestListEnabledWebhooks(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 
 	on := newWebhook("hook-on")

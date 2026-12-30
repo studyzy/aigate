@@ -32,6 +32,8 @@ func gemMustMarshal(t *testing.T, m map[string]any) []byte {
 }
 
 func TestGeminiRequestToOpenAI_AntigravityToolFlow(t *testing.T) {
+	t.Parallel()
+
 	raw := gemMustMarshal(t, map[string]any{
 		"systemInstruction": map[string]any{"parts": []any{map[string]any{"text": "Be precise."}}},
 		"sessionId":         "sess-123",
@@ -180,6 +182,8 @@ func assertValidOpenAIToolSequence(t *testing.T, msgs []map[string]any) {
 }
 
 func TestGeminiRequestToOpenAI_ToolResultsReorderedAfterAssistant(t *testing.T) {
+	t.Parallel()
+
 	raw := gemMustMarshal(t, map[string]any{
 		"contents": []any{
 			map[string]any{"role": "user", "parts": []any{map[string]any{"text": "start"}}},
@@ -217,6 +221,8 @@ func TestGeminiRequestToOpenAI_ToolResultsReorderedAfterAssistant(t *testing.T) 
 }
 
 func TestGeminiRequestToOpenAI_OmitsMaxTokensWhenAbsentAndValidatesEmpty(t *testing.T) {
+	t.Parallel()
+
 	out, err := geminiRequestToOpenAI("m", gemMustMarshal(t, map[string]any{
 		"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}},
 	}))
@@ -239,6 +245,8 @@ func TestGeminiRequestToOpenAI_OmitsMaxTokensWhenAbsentAndValidatesEmpty(t *test
 }
 
 func TestGeminiRequestToOpenAI_FunctionResponseAndPartRules(t *testing.T) {
+	t.Parallel()
+
 	raw := gemMustMarshal(t, map[string]any{
 		"contents": []any{
 			map[string]any{"role": "model", "parts": []any{
@@ -322,6 +330,8 @@ func TestGeminiRequestToOpenAI_FunctionResponseAndPartRules(t *testing.T) {
 }
 
 func TestGeminiRequestToOpenAI_MultipleAssistantsToolOwnership(t *testing.T) {
+	t.Parallel()
+
 	raw := gemMustMarshal(t, map[string]any{
 		"contents": []any{
 			map[string]any{"role": "model", "parts": []any{map[string]any{"functionCall": map[string]any{"id": "a1", "name": "f1", "args": map[string]any{}}}}},
@@ -364,6 +374,8 @@ func TestGeminiRequestToOpenAI_MultipleAssistantsToolOwnership(t *testing.T) {
 }
 
 func TestGeminiRequestToOpenAI_ToolsToolChoiceSystemAndGenerationConfig(t *testing.T) {
+	t.Parallel()
+
 	raw := gemMustMarshal(t, map[string]any{
 		"systemInstruction": map[string]any{"parts": []any{
 			map[string]any{"text": "sys1"},
@@ -426,6 +438,8 @@ func TestGeminiRequestToOpenAI_ToolsToolChoiceSystemAndGenerationConfig(t *testi
 // TestGeminiRequestToOpenAI_ReviewerNoIDAcrossAssistants 复现评审场景：
 // A1(c1/fa)、A2(c2/fb) 后接无 id 的 fr{name:fa}、fr{name:fb}，不得错配或产生孤儿 tool_call_id。
 func TestGeminiRequestToOpenAI_ReviewerNoIDAcrossAssistants(t *testing.T) {
+	t.Parallel()
+
 	raw := gemMustMarshal(t, map[string]any{
 		"contents": []any{
 			map[string]any{"role": "model", "parts": []any{map[string]any{"functionCall": map[string]any{"id": "c1", "name": "fa", "args": map[string]any{}}}}},
@@ -456,6 +470,8 @@ func TestGeminiRequestToOpenAI_ReviewerNoIDAcrossAssistants(t *testing.T) {
 // TestGeminiRequestToOpenAI_SameNameToolNoIDAcrossAssistants 验证跨 assistant 同名工具无 id 结果不错配，
 // 且最近 assistant 同名项已消费时会继续向更早的前序 assistant 查找。
 func TestGeminiRequestToOpenAI_SameNameToolNoIDAcrossAssistants(t *testing.T) {
+	t.Parallel()
+
 	t.Run("同名工具先配最近再向更早 assistant 继续查找", func(t *testing.T) {
 		raw := gemMustMarshal(t, map[string]any{
 			"contents": []any{
@@ -517,6 +533,8 @@ func TestGeminiRequestToOpenAI_SameNameToolNoIDAcrossAssistants(t *testing.T) {
 // TestGeminiRequestToOpenAI_OrphanToolResponses 验证真孤儿 functionResponse 一律转成 user 文本，
 // 最终消息中不存在孤儿 role:tool，每个 role:tool 都属于紧邻的前置 assistant。
 func TestGeminiRequestToOpenAI_OrphanToolResponses(t *testing.T) {
+	t.Parallel()
+
 	raw := gemMustMarshal(t, map[string]any{
 		"contents": []any{
 			map[string]any{"role": "model", "parts": []any{map[string]any{"functionCall": map[string]any{"id": "c1", "name": "fa", "args": map[string]any{}}}}},
@@ -554,6 +572,8 @@ func TestGeminiRequestToOpenAI_OrphanToolResponses(t *testing.T) {
 
 // TestGeminiRequestToOpenAI_ExplicitIDPlacementAcrossAssistants 验证带 fr.id 的结果只归入包含该 id 的 assistant 块末尾。
 func TestGeminiRequestToOpenAI_ExplicitIDPlacementAcrossAssistants(t *testing.T) {
+	t.Parallel()
+
 	raw := gemMustMarshal(t, map[string]any{
 		"contents": []any{
 			map[string]any{"role": "model", "parts": []any{
@@ -598,6 +618,8 @@ func TestGeminiRequestToOpenAI_ExplicitIDPlacementAcrossAssistants(t *testing.T)
 
 // TestGeminiRequestToOpenAI_PureThoughtPreserved 验证纯 thought 的 model content 不丢失。
 func TestGeminiRequestToOpenAI_PureThoughtPreserved(t *testing.T) {
+	t.Parallel()
+
 	t.Run("纯 thought 后接 user 文本再接 model functionCall", func(t *testing.T) {
 		raw := gemMustMarshal(t, map[string]any{
 			"contents": []any{
@@ -679,6 +701,8 @@ func TestGeminiRequestToOpenAI_PureThoughtPreserved(t *testing.T) {
 // TestGeminiRequestToOpenAI_RandomInterleavedToolSequenceLegality 用固定随机种子生成多 assistant、
 // 显式/缺失 id、孤儿 id、错误 name 与交织 user 文本的组合，逐条断言 OpenAI tool 序列合法。
 func TestGeminiRequestToOpenAI_RandomInterleavedToolSequenceLegality(t *testing.T) {
+	t.Parallel()
+
 	rng := rand.New(rand.NewSource(20261229))
 	names := []string{"fa", "fb", "fc"}
 
@@ -766,6 +790,8 @@ func TestGeminiRequestToOpenAI_RandomInterleavedToolSequenceLegality(t *testing.
 }
 
 func TestOpenAIToGeminiResponse_OrderAndUsage(t *testing.T) {
+	t.Parallel()
+
 	args1, _ := json.Marshal(map[string]any{"a": 1})
 	in := gemMustMarshal(t, map[string]any{
 		"id": "chatcmpl-1",
@@ -823,6 +849,8 @@ func TestOpenAIToGeminiResponse_OrderAndUsage(t *testing.T) {
 }
 
 func TestGeminiIngressStreamTranslator_CompleteToolArgsAndFinish(t *testing.T) {
+	t.Parallel()
+
 	var out bytes.Buffer
 	tr := newGeminiIngressStreamTranslator(func(payload []byte) {
 		out.WriteString("data: ")
@@ -898,6 +926,8 @@ func TestGeminiIngressStreamTranslator_CompleteToolArgsAndFinish(t *testing.T) {
 }
 
 func TestOpenAIToGeminiResponse_EdgeCases(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct{ in, want string }{
 		{"stop", "STOP"}, {"tool_calls", "STOP"}, {"length", "MAX_TOKENS"},
 		{"content_filter", "SAFETY"}, {"other", "STOP"}, {"", "STOP"},
@@ -989,6 +1019,8 @@ func TestOpenAIToGeminiResponse_EdgeCases(t *testing.T) {
 }
 
 func TestGeminiIngressStreamTranslator_SplitThoughtOrderAndFallback(t *testing.T) {
+	t.Parallel()
+
 	var frames []string
 	tr := newGeminiIngressStreamTranslator(func(payload []byte) {
 		frames = append(frames, string(payload))
@@ -1098,6 +1130,8 @@ func TestGeminiIngressStreamTranslator_SplitThoughtOrderAndFallback(t *testing.T
 
 // TestGeminiBridgeThinkingLevelCaseInsensitive 验证 thinkingLevel 大小写与首尾空白归一化为小写 reasoning_effort。
 func TestGeminiBridgeThinkingLevelCaseInsensitive(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name  string
 		input any

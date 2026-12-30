@@ -171,6 +171,8 @@ func TestServiceModelClassificationFrequencyImport(t *testing.T) {
 // TestServiceModelClassificationFrequencyLegacyEmptyRow 验证存量行（库里分类频率为空串，
 // 如升级前写入或绕开写路径直接落库）在 GET / 列表响应里规范化为 every_request。
 func TestServiceModelClassificationFrequencyLegacyEmptyRow(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 
 	// 经 store 落一行下游模型，再用 store 的更新把分类频率写成空串（模拟存量/绕过写路径的数据：

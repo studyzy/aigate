@@ -38,7 +38,7 @@ func newAnthropicAbortFixture(t *testing.T, mode string) (*guardrailSink, *sinkR
 	store := newGuardrailTestStore(t)
 	eng := StartGuardrailEngineForTest(t, store)
 	provider.SetAllowPrivateUpstreams(true)
-	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
+	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(true) })
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

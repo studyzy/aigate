@@ -22,6 +22,8 @@ import (
 
 // GenerateToken 的前缀、长度（前缀 + 48 位 hex）、哈希一致性与唯一性。
 func TestGenerateToken_FormatHashAndUniqueness(t *testing.T) {
+	t.Parallel()
+
 	for _, prefix := range []string{model.TokenPrefixKey, model.TokenPrefixAccess} {
 		t.Run(prefix, func(t *testing.T) {
 			seen := make(map[string]struct{})
@@ -57,6 +59,8 @@ func TestGenerateToken_FormatHashAndUniqueness(t *testing.T) {
 
 // HashToken 稳定（同输入同输出）、区分大小写，且与已知 sha256 向量一致。
 func TestHashToken_StableAndCaseSensitive(t *testing.T) {
+	t.Parallel()
+
 	const raw = "sk-AbC123"
 
 	if got, again := model.HashToken(raw), model.HashToken(raw); got != again {

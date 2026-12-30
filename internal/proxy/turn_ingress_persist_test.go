@@ -109,6 +109,8 @@ func assertAnthropicTurnLoopGrouping(t *testing.T, e *env, modelID string, heade
 // TestUsageTurns_AnthropicInferredGrouping：/v1/messages 的普通多轮与工具续跑按原始
 // Anthropic 请求体推断轮次：工具续跑保持同一轮，新真人提问开启新轮。
 func TestUsageTurns_AnthropicInferredGrouping(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okOpenAIChatForAnthropic))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-gpt", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -122,6 +124,8 @@ func TestUsageTurns_AnthropicInferredGrouping(t *testing.T) {
 // TestUsageTurns_AnthropicMultiTurnGrouping：/v1/messages 普通多轮（无工具调用）中，同一会话
 // 的两条真实用户提问各自成轮；同一最新提问的续发（含相同历史）保持同一轮次键。
 func TestUsageTurns_AnthropicMultiTurnGrouping(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okOpenAIChatForAnthropic))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-gpt", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -166,6 +170,8 @@ func TestUsageTurns_AnthropicMultiTurnGrouping(t *testing.T) {
 // TestUsageTurns_AnthropicInferredGroupingWithAgentSuffix：配置 user_message_suffix 策略后，
 // 注入的合成文本不得被当成人提问拆分工具续跑的轮次。
 func TestUsageTurns_AnthropicInferredGroupingWithAgentSuffix(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okOpenAIChatForAnthropic))
 	eng := attachAgentContextEngine(t, e)
 	createAgentContextPolicy(t, e, eng, "codex", agentPolicyConfig)
@@ -183,6 +189,8 @@ func TestUsageTurns_AnthropicInferredGroupingWithAgentSuffix(t *testing.T) {
 // 仅凭 conversation（或 previous_response_id）续接的请求无轮次头时一律单条，不从合并后的
 // 服务端历史推断。
 func TestUsageTurns_ResponsesStatefulContinuationIsSingle(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -225,6 +233,8 @@ func TestUsageTurns_ResponsesStatefulContinuationIsSingle(t *testing.T) {
 
 // TestUsageTurns_ResponsesStatefulHeaderWins：有状态 Responses 请求仍以轮次头优先。
 func TestUsageTurns_ResponsesStatefulHeaderWins(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -257,6 +267,8 @@ func TestUsageTurns_ResponsesStatefulHeaderWins(t *testing.T) {
 // TestUsageTurns_DSHResponsesGrouping：DSH Responses 请求以 prompt_cache_key 作为会话，
 // 忽略 DSH 注入的提醒与代理通知；工具续跑保持同一轮，新的真人提问开启新轮。
 func TestUsageTurns_DSHResponsesGrouping(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -321,6 +333,8 @@ func TestUsageTurns_DSHResponsesGrouping(t *testing.T) {
 // TestUsageTurns_OMPChatGrouping：omp 请求以 x-litellm-session-id 作为会话，最新真人提问
 // 归轮；注入在 user 消息里的工具协议失败反馈与内联工具输出保持同一轮，新真人提问开启新轮。
 func TestUsageTurns_OMPChatGrouping(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

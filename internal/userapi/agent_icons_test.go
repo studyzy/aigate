@@ -31,6 +31,7 @@ type userAgentIconsResp struct {
 }
 
 func TestUserAgentIconsFromStore(t *testing.T) {
+
 	t.Run("all roles can read and empty table returns array", func(t *testing.T) {
 		store := newTestStore(t)
 		mux := http.NewServeMux()
@@ -104,6 +105,7 @@ func TestUserAgentIconsFromStore(t *testing.T) {
 }
 
 func TestUserAgentIconsFromProvider(t *testing.T) {
+
 	t.Run("provider takes precedence over store", func(t *testing.T) {
 		store := newTestStore(t)
 		if err := store.ReplaceAgentProfiles(context.Background(), []model.AgentProfile{

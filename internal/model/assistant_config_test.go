@@ -247,6 +247,8 @@ func TestAssistantConfigEnableCreatesInternalKey(t *testing.T) {
 // TestAssistantConfigResaveKeepsReadyKey 覆盖已有就绪密钥再次保存：不重复创建、不改属主与密钥，
 // 仅更新标量配置与 UpdatedBy，Version 递增。
 func TestAssistantConfigResaveKeepsReadyKey(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantConfigFixture(t)
 	ctx := testCtx()
 
@@ -357,6 +359,8 @@ func TestAssistantConfigRebuildReplacesKey(t *testing.T) {
 // TestAssistantConfigModelChangeSyncsBindings 覆盖模型变更自动同步绑定：密钥沿用，
 // 新模型自动补入绑定；审查模型与助手模型相同时绑定去重。
 func TestAssistantConfigModelChangeSyncsBindings(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantConfigFixture(t)
 	ctx := testCtx()
 	nextService := mustCreateServiceModel(t, f.store, "assistant-config-service-next")
@@ -395,6 +399,8 @@ func TestAssistantConfigModelChangeSyncsBindings(t *testing.T) {
 // TestAssistantConfigRejectsModelOutsideOwnerScope 覆盖保存时复用密钥可见性校验：
 // 属主允许模型集合不包含目标模型时拒绝且整体回滚、不创建密钥。
 func TestAssistantConfigRejectsModelOutsideOwnerScope(t *testing.T) {
+	t.Parallel()
+
 	f := newAssistantConfigFixture(t)
 	ctx := testCtx()
 	restricted := &model.User{
@@ -634,6 +640,8 @@ func TestAssistantConfigKeyReadinessReasons(t *testing.T) {
 // TestAssistantKeyReadyWithDecisionReviewer 断言决策审查模型绑定与 chat 审查模型同口径：
 // 绑定集合去重、0 通配绑定视为包含、缺失绑定原因与重存修复均一致。
 func TestAssistantKeyReadyWithDecisionReviewer(t *testing.T) {
+	t.Parallel()
+
 	ctx := testCtx()
 
 	t.Run("decision reviewer binding matches chat reviewer", func(t *testing.T) {

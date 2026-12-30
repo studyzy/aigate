@@ -198,6 +198,8 @@ func findUserByName(users []model.User, name string) *model.User {
 // TestImportFiveSegments 验证五段 payload 各自落库，且跨段引用（凭据名 / 幂等键 / 下游名）
 // 在同一个请求内解析成功。
 func TestImportFiveSegments(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -311,6 +313,8 @@ func TestImportFiveSegments(t *testing.T) {
 // 自动创建的路由实例；真实导入与 dry_run 的 details 都列出自动创建的 service_model/target，
 // 且 dry_run 不写库。
 func TestImportProviderModelCapabilitiesAndAutoServiceModel(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 	payload := map[string]any{
@@ -386,6 +390,8 @@ func TestImportProviderModelCapabilitiesAndAutoServiceModel(t *testing.T) {
 // 自动 ensure 按名称冲突跳过（记 skipped 而非 error），不接管、不追加自动候选边；
 // dry_run 也按本次已计划的路由实例判定同名冲突。
 func TestImportExplicitSameNameServiceModelIsNotHijacked(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 	payload := map[string]any{
@@ -440,6 +446,8 @@ func TestImportExplicitSameNameServiceModelIsNotHijacked(t *testing.T) {
 // TestImportProviderModelCapabilityValidation 验证导入的能力声明与模型创建同口径校验：
 // 负的窗口/输出上限与非法 effort 等级逐条报错且不落库。
 func TestImportProviderModelCapabilityValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 	payload := map[string]any{
@@ -480,6 +488,8 @@ func TestImportProviderModelCapabilityValidation(t *testing.T) {
 // TestImportCredentialsBeforeProviderModels 验证 credentials 段先于 provider-models 处理，
 // 因此上游模型可以在同一个请求里按名字引用刚创建的凭据；引用缺失则逐条报错。
 func TestImportCredentialsBeforeProviderModels(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -524,6 +534,8 @@ func TestImportCredentialsBeforeProviderModels(t *testing.T) {
 
 // TestImportIdempotency 验证七段各自的幂等键：重跑全部 skipped，且不产生重复数据。
 func TestImportIdempotency(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -569,6 +581,8 @@ func TestImportIdempotency(t *testing.T) {
 // TestImportIdempotencySamePayloadDuplicateTarget 验证同一份 payload 内重复的关联边按
 // 「已存在」处理（第二次 skipped），不会撞唯一约束报错。
 func TestImportIdempotencySamePayloadDuplicateTarget(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	payload := importFixture(false)
@@ -611,6 +625,8 @@ func TestImportIdempotencySamePayloadDuplicateTarget(t *testing.T) {
 // TestImportDryRun 验证 dry_run 覆盖全部七段：只返回计划、不写任何表；
 // 且计划阶段同样做引用校验（与真实导入结论一致）。
 func TestImportDryRun(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -651,6 +667,8 @@ func TestImportDryRun(t *testing.T) {
 
 // TestImportDryRunValidatesReferences 验证预演同样做引用校验：绑定缺失下游名记错误。
 func TestImportDryRunValidatesReferences(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	payload := importFixture(true)
@@ -673,6 +691,8 @@ func TestImportDryRunValidatesReferences(t *testing.T) {
 // TestImportDryRunAcceptsDistinctServiceModelBindings 验证 dry_run 下一次新建多个下游名、
 // 同一密钥绑定其中多个时不会被误判为重复绑定（预演阶段它们都还没有 ID）。
 func TestImportDryRunAcceptsDistinctServiceModelBindings(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	payload := map[string]any{
@@ -748,6 +768,8 @@ func TestImportServiceModelValidation(t *testing.T) {
 // TestImportKeyBindingsByNameKey 验证密钥按 name_key（归一化后的下游名）绑定：
 // 大小写/分隔符不同的写法都能命中同一条下游名，未知名逐条报错。
 func TestImportKeyBindingsByNameKey(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -802,6 +824,8 @@ func TestImportKeyBindingsByNameKey(t *testing.T) {
 // TestImportTargetErrorsRecordAndContinue 验证关联边的两类非法引用（下游名/上游模型）
 // 逐条报错且不影响其余条目。
 func TestImportTargetErrorsRecordAndContinue(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -865,6 +889,8 @@ func TestImportTargetErrorsRecordAndContinue(t *testing.T) {
 // TestImportTargetLegacyScopeFieldsIgnored 验证带历史 scope/scope_id 字段的关联边
 // 仍按原三元组正常导入（200 且不报错），历史字段被静默忽略，不参与落库。
 func TestImportTargetLegacyScopeFieldsIgnored(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -910,6 +936,8 @@ func TestImportTargetLegacyScopeFieldsIgnored(t *testing.T) {
 
 // TestImport_ResponseNeverEchoesPlaintext 验证任意长度的 token 都以展示前缀呈现，明文绝不整串回显。
 func TestImport_ResponseNeverEchoesPlaintext(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	tokens := []string{"sk-short", "[REDACTED]", "[REDACTED]"}
@@ -941,6 +969,8 @@ func TestImport_ResponseNeverEchoesPlaintext(t *testing.T) {
 
 // TestImport_MissingGroupReferenceRecordsError 验证用户引用的分组不存在时记错误且不中断。
 func TestImport_MissingGroupReferenceRecordsError(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -976,6 +1006,8 @@ func TestImport_MissingGroupReferenceRecordsError(t *testing.T) {
 // TestImport_BadKeyReferencesRecordErrorAndContinue 验证密钥的属主/下游名/重复绑定缺失时
 // 逐条报错且不影响其他条目。
 func TestImport_BadKeyReferencesRecordErrorAndContinue(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -1028,6 +1060,8 @@ func TestImport_BadKeyReferencesRecordErrorAndContinue(t *testing.T) {
 
 // TestImport_InvalidQuotaRulesRecordsError 验证分组配额规则非法时记错误且不落库。
 func TestImport_InvalidQuotaRulesRecordsError(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -1059,6 +1093,8 @@ func TestImport_InvalidQuotaRulesRecordsError(t *testing.T) {
 
 // TestImport_AcceptsOpenAIResponsesModelType 验证导入路径接受第三种上游协议 openai-responses。
 func TestImport_AcceptsOpenAIResponsesModelType(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -1089,6 +1125,8 @@ func TestImport_AcceptsOpenAIResponsesModelType(t *testing.T) {
 
 // TestImport_RequiresAdmin 验证导入端点在管理面鉴权内。
 func TestImport_RequiresAdmin(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, userToken := seedUser(t, store, "plain", model.RoleUser, true)
 

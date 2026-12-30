@@ -28,8 +28,10 @@ import (
 // TestUpdateSecretIfUnchanged 覆盖条件更新：oldValue 不匹配（并发写已改写）时返回 false 且不覆盖库值；
 // oldValue 匹配时才返回 true 并更新。
 func TestUpdateSecretIfUnchanged(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
-	store, err := Open(DBTypeSQLite, filepath.Join(t.TempDir(), "test.db"))
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN(filepath.Join(t.TempDir(), "test.db")))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -86,7 +88,7 @@ func TestRotateSecretColumnStopsOnCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	store, err := Open(DBTypeSQLite, filepath.Join(t.TempDir(), "rotate-cancel.db"))
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN(filepath.Join(t.TempDir(), "rotate-cancel.db")))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

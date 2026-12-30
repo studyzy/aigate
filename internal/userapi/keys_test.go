@@ -147,6 +147,8 @@ func setUserKeyLimit(t *testing.T, srv *httptest.Server, adminToken string, limi
 
 // TestUserKeys_CreateAndList 覆盖创建成功（模型取自既有密钥绑定）、响应形状、一次性明文与列表不回显明文。
 func TestUserKeys_CreateAndList(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uid, userToken := seedUser(t, store, "u1", model.RoleUser, 0, true)
@@ -217,6 +219,8 @@ func TestUserKeys_CreateAndList(t *testing.T) {
 // TestUserKeys_ModelScopeRejections 覆盖自助绑定的模型范围：
 // 组与成员均无白名单时放行任意现存下游模型；存在白名单时绑定必须落在有效交集内。
 func TestUserKeys_ModelScopeRejections(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	m1 := seedServiceModelViaAPI(t, srv, adminToken, "uk-m1")
@@ -271,6 +275,8 @@ func TestUserKeys_ModelScopeRejections(t *testing.T) {
 
 // TestUserKeys_KeyLimit 覆盖 settings.user_key_limit：默认放行、超限 400、0 = 不限。
 func TestUserKeys_KeyLimit(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uid, userToken := seedUser(t, store, "u1", model.RoleUser, 0, true)
@@ -301,6 +307,8 @@ func TestUserKeys_KeyLimit(t *testing.T) {
 
 // TestUserKeys_CrossOwnerIsolation 覆盖行级隔离：越权访问他人密钥一律 404 且不产生修改。
 func TestUserKeys_CrossOwnerIsolation(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uid1, token1 := seedUser(t, store, "u1", model.RoleUser, 0, true)
@@ -365,6 +373,8 @@ func TestUserKeys_CrossOwnerIsolation(t *testing.T) {
 
 // TestUserKeys_UpdateRotateDelete 覆盖局部更新、绑定整体替换（含范围校验）、rotate 失效旧 token、删除。
 func TestUserKeys_UpdateRotateDelete(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uid, userToken := seedUser(t, store, "u1", model.RoleUser, 0, true)
@@ -453,6 +463,8 @@ func TestUserKeys_UpdateRotateDelete(t *testing.T) {
 // TestUserKeys_AdminTargetsUser 覆盖 admin 用 ?user_id= 代管：可创建/列出/读取指定用户密钥，
 // 不指定 user_id 时按自己名下处理（他人 id → 404）。
 func TestUserKeys_AdminTargetsUser(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uid, _ := seedUser(t, store, "u1", model.RoleUser, 0, true)
@@ -503,6 +515,8 @@ func TestUserKeys_AdminTargetsUser(t *testing.T) {
 
 // TestUserKeys_RequiresAuth 覆盖用户面鉴权：无 token 一律 401。
 func TestUserKeys_RequiresAuth(t *testing.T) {
+	t.Parallel()
+
 	srv, _ := newTestServer(t)
 	requests := []struct {
 		method string
@@ -527,6 +541,8 @@ func TestUserKeys_RequiresAuth(t *testing.T) {
 // `service_model_id`（下游模型），响应按下游模型视图回显；字段名不同的绑定项不被
 // 识别，因此只带未声明字段的请求不会静默绑到别的模型上。
 func TestUserKeyBindingsUseServiceModelIDs(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uid, userToken := seedUser(t, store, "u1", model.RoleUser, 0, true)
@@ -558,6 +574,8 @@ func TestUserKeyBindingsUseServiceModelIDs(t *testing.T) {
 // TestUserModelScopeFromAllowedModels 钉住「用户可绑定的模型 = 分组白名单 ∩ 成员白名单」：
 // 既有密钥绑定不再扩张可绑定集合，只有有效交集内的模型才可绑定。
 func TestUserModelScopeFromAllowedModels(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	m1 := seedServiceModelViaAPI(t, srv, adminToken, "uk-m1")
@@ -583,6 +601,8 @@ func TestUserModelScopeFromAllowedModels(t *testing.T) {
 // TestUserKeyWildcardDoesNotExpandScope 钉住：管理员建的通配密钥只在响应中只读回显 0 项，
 // 不改变分组/成员白名单；空绑定集合也不得越过白名单。
 func TestUserKeyWildcardDoesNotExpandScope(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	m1 := seedServiceModelViaAPI(t, srv, adminToken, "uk-wild-m1")
@@ -630,6 +650,8 @@ func TestUserKeyWildcardDoesNotExpandScope(t *testing.T) {
 // TestUserKeyNoAvailableModelsUnchanged 覆盖「用户只有一把通配密钥」且分组/成员白名单
 // 无交集时，自助建密钥仍明确返回无可用模型，而不是因通配哨兵被误当作范围而放行。
 func TestUserKeyNoAvailableModelsUnchanged(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	m1 := seedServiceModelViaAPI(t, srv, adminToken, "uk-only-wild-m1")

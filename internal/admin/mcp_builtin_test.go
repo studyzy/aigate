@@ -72,6 +72,8 @@ func assertKeyGrantExists(t *testing.T, f mcpFixture, keyID, serverID uint) {
 
 // TestAdminBuiltinMCPDeleteRejected 断言内置行删除返回 400 固定文案，行、授权与审计都不受影响。
 func TestAdminBuiltinMCPDeleteRejected(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	row, key := createBuiltinMCPRow(t, f, "")
 	path := "/admin/mcp/servers/" + itoa(row.ID)
@@ -96,6 +98,8 @@ func TestAdminBuiltinMCPDeleteRejected(t *testing.T) {
 // TestAdminBuiltinMCPUpdateOnlyWhitelist 断言内置行只接受工具白黑名单与启停：
 // 白名单/启停可更新且不动密钥授权、不需要 spec 快照；任何只读字段（含同值）一律 400。
 func TestAdminBuiltinMCPUpdateOnlyWhitelist(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	row, key := createBuiltinMCPRow(t, f, "aigate")
 	if f.gw.SpecSnapshot(row.ID) != nil {
@@ -223,6 +227,8 @@ func TestAdminBuiltinMCPUpdateOnlyWhitelist(t *testing.T) {
 // TestAdminManualOpenAPICannotUseBuiltinSpecPath 断言非内置行不能占用 builtin: 规格前缀：
 // 创建 manual openapi 被 400 拒绝且不落库；已有 manual 行的更新同样被 400 拒绝。
 func TestAdminManualOpenAPICannotUseBuiltinSpecPath(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	ctx := context.Background()
 
@@ -264,6 +270,8 @@ func TestAdminManualOpenAPICannotUseBuiltinSpecPath(t *testing.T) {
 // TestAdminBuiltinMCPSnapshotLoadedWhileDisabled 回归：内置行停用期间重启后启动装载仍为其装入规格快照，
 // 再经管理面启用不需要再次重启，快照仍在且 /tools 预览非空。
 func TestAdminBuiltinMCPSnapshotLoadedWhileDisabled(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	ctx := context.Background()
 	row, _ := createBuiltinMCPRow(t, f, "AIGate built-in OpenAPI server")

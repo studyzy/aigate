@@ -74,6 +74,8 @@ func notificationResponseKeys(t *testing.T, body []byte) []string {
 }
 
 func TestNotificationsListIsolationAndPagination(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	alice, aliceTok := seedUser(t, store, "alice", model.RoleUser, 0, true)
 	bob, bobTok := seedUser(t, store, "bob", model.RoleUser, 0, true)
@@ -170,6 +172,8 @@ func TestNotificationsListIsolationAndPagination(t *testing.T) {
 }
 
 func TestNotificationsMarkReadOwnershipAndIdempotency(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	alice, aliceTok := seedUser(t, store, "alice", model.RoleUser, 0, true)
 	bob, bobTok := seedUser(t, store, "bob", model.RoleUser, 0, true)

@@ -64,6 +64,8 @@ func (e *env) postDecision(t *testing.T, path, token, body string) *http.Respons
 }
 
 func TestDecisionIngress_SystemOneToSystemOne(t *testing.T) {
+	t.Parallel()
+
 	e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 
 	resp := e.postDecision(t, "/v1/systemone", token, decisionSystemOneRequestBody)
@@ -89,6 +91,8 @@ func TestDecisionIngress_SystemOneToSystemOne(t *testing.T) {
 
 // 无版本别名必须与原路径产生逐字节一致的上游请求。
 func TestDecisionIngress_SystemOneAlias(t *testing.T) {
+	t.Parallel()
+
 	e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 
 	assertStatus(t, e.postDecision(t, "/v1/systemone", token, decisionSystemOneRequestBody), http.StatusOK)
@@ -101,6 +105,8 @@ func TestDecisionIngress_SystemOneAlias(t *testing.T) {
 }
 
 func TestDecisionIngress_StreamRejected(t *testing.T) {
+	t.Parallel()
+
 	e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 
 	body := strings.Replace(decisionSystemOneRequestBody, `"model"`, `"stream": true, "model"`, 1)
@@ -117,6 +123,8 @@ func TestDecisionIngress_StreamRejected(t *testing.T) {
 // TestDecisionIngress_LocalConversionErrorIsClientError：跨协议转换在发出上游请求前
 // 就失败（ErrNotSupportedField）时按 400 回写，不得记 502 用量、不得触达上游。
 func TestDecisionIngress_LocalConversionErrorIsClientError(t *testing.T) {
+	t.Parallel()
+
 	e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 	body := `{"model":"up-decision","input":"hello",` +
 		`"questions":[{"type":"predicate","name":"reachable","instructions":"Is it reachable?"}],` +
@@ -137,6 +145,8 @@ func TestDecisionIngress_LocalConversionErrorIsClientError(t *testing.T) {
 }
 
 func TestDecisionIngress_NonDecisionModel(t *testing.T) {
+	t.Parallel()
+
 	// 密钥绑定的下游名只指向 chat 上游：决策入口的候选集为空，必须 400 且不触达上游。
 	e, token := newDecisionEnv(t, model.ModelTypeOpenAI, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 
@@ -151,6 +161,8 @@ func TestDecisionIngress_NonDecisionModel(t *testing.T) {
 }
 
 func TestDecisionIngress_QuotaExceeded(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 	m := newProviderModel("up-decision", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeSystemOne}
@@ -174,6 +186,8 @@ func TestDecisionIngress_QuotaExceeded(t *testing.T) {
 }
 
 func TestDecisionIngress_Unauthorized(t *testing.T) {
+	t.Parallel()
+
 	e, _ := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 
 	resp := e.postDecision(t, "/v1/systemone", "", decisionSystemOneRequestBody)
@@ -182,6 +196,8 @@ func TestDecisionIngress_Unauthorized(t *testing.T) {
 
 // 上游非 200 原样透传给客户端，不做包装。
 func TestDecisionIngress_UpstreamErrorPassthrough(t *testing.T) {
+	t.Parallel()
+
 	const upstreamErr = `{"code":"decision_refused","message":"refused"}`
 	e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusUnprocessableEntity, upstreamErr))
 
@@ -194,6 +210,8 @@ func TestDecisionIngress_UpstreamErrorPassthrough(t *testing.T) {
 
 // /v1/decisions 入口落到 systemone 上游：请求被翻译成 state + questions 对象。
 func TestDecisionIngress_DecisionsToSystemOne(t *testing.T) {
+	t.Parallel()
+
 	e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 
 	body := `{"model":"up-decision","input":"hello",
@@ -221,6 +239,8 @@ func TestDecisionIngress_DecisionsToSystemOne(t *testing.T) {
 
 // chat 系入口的候选集排除决策协议模型：只剩决策上游时 400，不能落到 GetProvider 的 chat 兜底。
 func TestChatRejectsDecisionModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, `{}`))
 	m := newProviderModel("up-decision", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeSystemOne}
@@ -238,6 +258,8 @@ func TestChatRejectsDecisionModel(t *testing.T) {
 }
 
 func TestMessagesRejectsDecisionModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, `{}`))
 	m := newProviderModel("up-decision", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeDecisions}
@@ -256,6 +278,8 @@ func TestMessagesRejectsDecisionModel(t *testing.T) {
 }
 
 func TestResponsesRejectsDecisionModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, `{}`))
 	m := newProviderModel("up-decision", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeSystemOne}
@@ -274,6 +298,8 @@ func TestResponsesRejectsDecisionModel(t *testing.T) {
 
 // input_only 计费：落库 completion=0、total=prompt；响应体里的 usage 保持上游原值。
 func TestDecisionIngress_InputOnlyUsage(t *testing.T) {
+	t.Parallel()
+
 	e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 
 	resp := e.postDecision(t, "/v1/systemone", token, decisionSystemOneRequestBody)
@@ -297,6 +323,8 @@ func TestDecisionIngress_InputOnlyUsage(t *testing.T) {
 
 // per_token 计费：如实记录上游返回的 completion。
 func TestDecisionIngress_PerTokenUsage(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 	m := newProviderModel("up-decision", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeSystemOne}
@@ -322,6 +350,8 @@ func TestDecisionIngress_PerTokenUsage(t *testing.T) {
 
 // 上游 200 但不带 usage：仍要落一行用量（input_only 下 0/0/0 可接受），不得 panic、不得跳过记账。
 func TestDecisionIngress_MissingUsageStillRecords(t *testing.T) {
+	t.Parallel()
+
 	reply := `{"model":"jev-1.14.0","answers":{"reachable":{"type":"noul","noul":0.5}}}`
 	e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, reply))
 
@@ -342,6 +372,8 @@ func TestDecisionIngress_MissingUsageStillRecords(t *testing.T) {
 
 // 上游 200 但漏答一道题：合法响应，漏答的题按 refusal 回给客户端，不得整单失败。
 func TestDecisionIngress_EmptyAnswers(t *testing.T) {
+	t.Parallel()
+
 	reply := `{"model":"jev-1.14.0","answers":{},"usage":{"input_tokens":5,"output_tokens":0}}`
 	e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, reply))
 
@@ -355,6 +387,8 @@ func TestDecisionIngress_EmptyAnswers(t *testing.T) {
 
 // OpenAI 上游返回空 answers 数组：原样回空数组（上游已按序作答，网关不做补齐）。
 func TestDecisionIngress_DecisionsEmptyAnswers(t *testing.T) {
+	t.Parallel()
+
 	reply := `{"model":"gpt-6-luna","answers":[],"usage":{"input_tokens":5,"output_tokens":0,"total_tokens":5}}`
 	e, token := newDecisionEnv(t, model.ModelTypeDecisions, respondConstantJSON(http.StatusOK, reply))
 

@@ -23,6 +23,8 @@ import (
 )
 
 func TestServiceModelProtocols(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 
@@ -116,6 +118,8 @@ func TestServiceModelProtocols(t *testing.T) {
 // A<->B、A->U1(images)、B->U2(embeddings)、C->B 时，C 的结果必须包含 U1，
 // 且与请求列表的顺序/内容无关（旧实现把环上 B 缓存成 {embeddings} 导致随顺序漂移）。
 func TestServiceModelProtocols_CycleDoesNotPoisonMemo(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 

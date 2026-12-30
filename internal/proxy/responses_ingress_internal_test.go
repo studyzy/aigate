@@ -65,6 +65,8 @@ func terminalDataLine(t *testing.T, stream string) string {
 // TestResponsesPassthroughStream_FragmentedWrites：同一事件被拆成多个 Write 时，
 // 行与事件的边界必须靠缓冲还原，终态 data 行的 id 仍要改写、usage 仍要抓到。
 func TestResponsesPassthroughStream_FragmentedWrites(t *testing.T) {
+	t.Parallel()
+
 	fragments := []string{
 		"event: response.cre",
 		"ated\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_up\"}}\n\n",
@@ -107,6 +109,8 @@ func TestResponsesPassthroughStream_FragmentedWrites(t *testing.T) {
 // TestResponsesPassthroughStream_LastLineWithoutNewline：上游末行不带换行时，
 // close() 仍要把它写出去（否则终态事件整体丢失）。
 func TestResponsesPassthroughStream_LastLineWithoutNewline(t *testing.T) {
+	t.Parallel()
+
 	s, rec := newPassthroughStream("resp_gateway")
 	_, _ = s.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\"," +
 		"\"response\":{\"id\":\"resp_up\"}}"))
@@ -124,6 +128,8 @@ func TestResponsesPassthroughStream_LastLineWithoutNewline(t *testing.T) {
 // TestResponsesPassthroughStream_RewritesModelToRequestedName：终态事件里的 model
 // 回显为客户端请求的模型名（上游收到的是绑定的原始 ID）。
 func TestResponsesPassthroughStream_RewritesModelToRequestedName(t *testing.T) {
+	t.Parallel()
+
 	s, rec := newPassthroughStream("resp_gateway")
 	s.meta.Model = "client-model"
 	_, _ = s.Write([]byte("event: response.completed\n" +
@@ -137,6 +143,8 @@ func TestResponsesPassthroughStream_RewritesModelToRequestedName(t *testing.T) {
 // TestResponsesPassthroughStream_ForwardsUnrecognizedFrames：扩展事件帧、注释帧与非 JSON 帧
 // 必须逐字节透传，且不占用网关的 sequence_number。
 func TestResponsesPassthroughStream_ForwardsUnrecognizedFrames(t *testing.T) {
+	t.Parallel()
+
 	const custom = "event: custom.ping\ndata: {\"type\":\"custom.ping\",\"pad\":\"   \"}\n\n"
 	const comment = ": keep-alive\n\n"
 	const nonJSON = "data: [DONE]\n\n"
@@ -162,6 +170,8 @@ func TestResponsesPassthroughStream_ForwardsUnrecognizedFrames(t *testing.T) {
 
 // TestParseSSEFrame 校验帧解析：event/data 字段、CRLF、多行 data 拼接与官方事件识别。
 func TestParseSSEFrame(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name       string
 		raw        string
@@ -226,6 +236,8 @@ func TestParseSSEFrame(t *testing.T) {
 
 // TestNewResponsesID_Shape：ID 必须是 resp_ + 32 位十六进制，且每次不同。
 func TestNewResponsesID_Shape(t *testing.T) {
+	t.Parallel()
+
 	seen := map[string]struct{}{}
 	for i := 0; i < 32; i++ {
 		id := newResponsesID()
@@ -260,6 +272,8 @@ func TestNewResponsesID_ErrorReturnsEmpty(t *testing.T) {
 // TestResponsesConversionMessage_Sentinels：入站错误映射必须基于哨兵而非字符串比对。
 // 用 fmt.Errorf 包一层哨兵，模拟「转换器改文案但保留哨兵」的情形——映射仍要正确。
 func TestResponsesConversionMessage_Sentinels(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		err  error
 		want string
@@ -285,6 +299,8 @@ func TestResponsesConversionMessage_Sentinels(t *testing.T) {
 // 就会变成冗余，而第 4 步是否真的执行则永远观测不到——顺序契约重新失去判别力。
 // 反向验证：把 max_output_tokens 当 chat 形态也压制，本用例即变红。
 func TestPrepareResponsesTokens_OnlyHandlesResponsesShape(t *testing.T) {
+	t.Parallel()
+
 	const limit = 16
 
 	t.Run("responses shape is capped", func(t *testing.T) {
@@ -313,6 +329,8 @@ func TestPrepareResponsesTokens_OnlyHandlesResponsesShape(t *testing.T) {
 }
 
 func TestNormalizeResponsesOutputFields(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		body map[string]any
@@ -385,6 +403,8 @@ func TestNormalizeResponsesOutputFields(t *testing.T) {
 // prepareResponsesState 消费，直通上游不应再收到它们（会重复应用历史 / 改异步执行），
 // 但原始 reqBody 必须保留原值供回显 metadata 使用。
 func TestBuildResponsesPassthroughBody_StripsConsumedControls(t *testing.T) {
+	t.Parallel()
+
 	reqBody := map[string]any{
 		"model":                 "client-model",
 		"input":                 "hi",
@@ -414,6 +434,8 @@ func TestBuildResponsesPassthroughBody_StripsConsumedControls(t *testing.T) {
 // TestResponsesPassthroughStream_FailDiscardsPartialFrame：中断时不能回写 pending 里的
 // 半截帧，必须补出唯一的 response.failed 终态，且不得留下可落库的终态快照。
 func TestResponsesPassthroughStream_FailDiscardsPartialFrame(t *testing.T) {
+	t.Parallel()
+
 	s, rec := newPassthroughStream("resp_gateway")
 	s.meta.Store = true
 	_, _ = s.Write([]byte("event: response.output_text.delta\n" +
@@ -460,6 +482,8 @@ func SetResponsesPassthroughTrailingWriteErrorForTest(t *testing.T) {
 // 失败终态（按 200 下发头部），再把 statusCode 改成 502 供推迟记账使用。
 // 若在写终态前就置 502，客户端会收到「HTTP 502 + response.failed」，与无护栏路径不对称。
 func TestFailResponsesPassthroughStream_BufferModeKeepsClientStatus(t *testing.T) {
+	t.Parallel()
+
 	rec := httptest.NewRecorder()
 	gs := newGuardrailSink(rec, nil, guardrail.Meta{Route: responsesRoute, Stream: true})
 	gs.setStreamMode(guardrail.StreamModeBuffer)

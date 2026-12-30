@@ -21,6 +21,8 @@ import (
 
 // GetSettings 首次调用自动创建 id=1 的默认行，且不会重复创建。
 func TestGetSettings_AutoCreatesDefaultsOnce(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -60,6 +62,8 @@ func TestGetSettings_AutoCreatesDefaultsOnce(t *testing.T) {
 
 // UpdateSettings 更新后落库持久（用另一条连接回读验证）。
 func TestUpdateSettings_Persists(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -107,6 +111,8 @@ func TestUpdateSettings_Persists(t *testing.T) {
 
 // FinOps 成本告警四字段经 UpdateSettings map key 写入后落库持久。
 func TestUpdateSettingsFinOpsFields(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -144,6 +150,8 @@ func TestUpdateSettingsFinOpsFields(t *testing.T) {
 
 // agent_ua_rules 经 UpdateSettings 写入后落库持久（用另一条连接回读验证）。
 func TestSettingsAgentUARulesRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -181,6 +189,8 @@ func TestSettingsAgentUARulesRoundTrip(t *testing.T) {
 
 // SeedAgentUARules 仅在 agent_ua_rules 为空串时写入初始规则；已有值（含 "[]"）不再覆盖。
 func TestSeedAgentUARulesOnlyWhenEmpty(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -244,6 +254,8 @@ func TestSeedAgentUARulesOnlyWhenEmpty(t *testing.T) {
 
 // 分组 CRUD：默认配额规则为空串（未配置 → 回退全局默认；"[]" 才是显式不限）、列表有序、局部更新、删除。
 func TestGroup_CRUDAndDefaults(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

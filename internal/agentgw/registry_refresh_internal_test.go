@@ -21,18 +21,17 @@ import (
 	"time"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // newRefreshTestStore 创建隔离的临时 SQLite 库（已建表），测试结束关闭。
 func newRefreshTestStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "agent-refresh.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "agent-refresh.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store

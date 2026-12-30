@@ -24,6 +24,7 @@ import (
 
 	"aigate/internal/crypto"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // 合法且互异的 64 位 hex 主密钥（解码后各 32 字节）。
@@ -35,13 +36,11 @@ const (
 // newRotationStore 建临时 SQLite 库并完成 AutoMigrate。
 func newRotationStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "rotation.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "rotation.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("migrate test db: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store

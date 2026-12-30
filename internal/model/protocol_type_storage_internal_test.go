@@ -24,6 +24,8 @@ import (
 )
 
 func TestProtocolTypeStorageRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 
@@ -53,6 +55,8 @@ func TestProtocolTypeStorageRoundTrip(t *testing.T) {
 }
 
 func TestProtocolTypeStorageDefaultsToOpenAICompletions(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 
@@ -74,6 +78,8 @@ func TestProtocolTypeStorageDefaultsToOpenAICompletions(t *testing.T) {
 }
 
 func TestProtocolTypeStorageDownRowStaysEmpty(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 
 	down := AIModel{

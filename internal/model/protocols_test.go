@@ -21,6 +21,8 @@ import (
 )
 
 func TestProtocolListValueAndScan(t *testing.T) {
+	t.Parallel()
+
 	want := model.ProtocolList{model.ModelTypeResponses, model.ModelTypeOpenAI}
 	value, err := want.Value()
 	if err != nil {
@@ -80,6 +82,8 @@ func TestProtocolListValueAndScan(t *testing.T) {
 }
 
 func TestProtocolListScanNormalizesValidArray(t *testing.T) {
+	t.Parallel()
+
 	var got model.ProtocolList
 	if err := got.Scan(`[" openai-completions ", "openai-responses"]`); err != nil {
 		t.Fatalf("Scan: %v", err)
@@ -91,6 +95,8 @@ func TestProtocolListScanNormalizesValidArray(t *testing.T) {
 }
 
 func TestNormalizeProtocols(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name    string
 		in      []string
@@ -149,6 +155,8 @@ func TestNormalizeProtocols(t *testing.T) {
 }
 
 func TestSelectProtocol(t *testing.T) {
+	t.Parallel()
+
 	responses := model.ModelTypeResponses
 	completions := model.ModelTypeOpenAI
 	anthropic := model.ModelTypeAnthropic
@@ -206,6 +214,8 @@ func TestSelectProtocol(t *testing.T) {
 }
 
 func TestProtocolListContains(t *testing.T) {
+	t.Parallel()
+
 	list := model.ProtocolList{model.ModelTypeResponses, model.ModelTypeOpenAI}
 	if !list.Contains(model.ModelTypeResponses) {
 		t.Fatal("Contains(responses) = false")
@@ -221,6 +231,8 @@ func TestProtocolListContains(t *testing.T) {
 // TestNormalizeProtocols_RealtimeSingleOnly 钉住两个实时协议与其它非聊天协议同规则：
 // 单元素集合放行，与聊天协议（或彼此）混合一律拒绝；Scan 同口径。
 func TestNormalizeProtocols_RealtimeSingleOnly(t *testing.T) {
+	t.Parallel()
+
 	realtime := []string{"openai-realtime", "gemini-live"}
 	chat := []string{model.ModelTypeOpenAI, model.ModelTypeAnthropic, model.ModelTypeResponses}
 	for _, p := range realtime {
@@ -264,6 +276,8 @@ func TestNormalizeProtocols_RealtimeSingleOnly(t *testing.T) {
 // TestSelectProtocol_UnchangedForRealtime 确认 SelectProtocol 的既有行为不变：
 // 期望命中优先、单元素集合回落该元素、多元素集合仍按聊天协议优先级。
 func TestSelectProtocol_UnchangedForRealtime(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name      string
 		desired   string

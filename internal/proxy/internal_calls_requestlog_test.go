@@ -67,6 +67,8 @@ func usageRowByModel(t *testing.T, e *env, modelName string) model.LLMUsageLog {
 }
 
 func TestRoutingDecisionInternalCallRecordedInRequestLog(t *testing.T) {
+	t.Parallel()
+
 	logs := &logEntries{}
 	a := newAutoEnv(t, nil, requestLogMiddleware(logs))
 	decider := a.mustCreateDecisionModel(t, "decider")
@@ -108,6 +110,8 @@ func TestRoutingDecisionInternalCallRecordedInRequestLog(t *testing.T) {
 }
 
 func TestLLMRoutingInternalCallRecordedInRequestLog(t *testing.T) {
+	t.Parallel()
+
 	logs := &logEntries{}
 	f := newLLMFixtures(t, nil, requestLogMiddleware(logs))
 	resp := f.env.postChat(t, f.token,
@@ -135,6 +139,8 @@ func TestLLMRoutingInternalCallRecordedInRequestLog(t *testing.T) {
 }
 
 func TestGuardrailLLMJudgeCallRecordedInRequestLog(t *testing.T) {
+	t.Parallel()
+
 	logs := &logEntries{}
 	var e *env
 	respond := func(w http.ResponseWriter, r *http.Request) {
@@ -183,6 +189,8 @@ func TestGuardrailLLMJudgeCallRecordedInRequestLog(t *testing.T) {
 }
 
 func TestGuardrailDecisionCallRecordedInRequestLog(t *testing.T) {
+	t.Parallel()
+
 	logs := &logEntries{}
 	var e *env
 	respond := func(w http.ResponseWriter, r *http.Request) {

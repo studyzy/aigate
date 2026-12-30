@@ -32,6 +32,8 @@ func mustInsertSummaryCall(t *testing.T, store *model.Store, call *model.MCPTool
 
 // TestSummarizeMCPToolCalls 覆盖区间汇总的计数、失败口径、排序、名称解析与空结果非 nil slice。
 func TestSummarizeMCPToolCalls(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	github := mustCreateMCPServer(t, store, "github")
@@ -140,6 +142,8 @@ func TestSummarizeMCPToolCalls(t *testing.T) {
 
 // TestSummarizeMCPToolCallsRecentLimitAndNames 覆盖最近失败上限与软删除密钥/用户的名称解析。
 func TestSummarizeMCPToolCallsRecentLimitAndNames(t *testing.T) {
+	t.Parallel()
+
 	t.Run("recent limit and order", func(t *testing.T) {
 		store := newTestStore(t)
 		ctx := testCtx()
@@ -261,6 +265,8 @@ func TestSummarizeMCPToolCallsRecentLimitAndNames(t *testing.T) {
 
 // TestListMCPKeyAuthorizations 覆盖授权列表排序、allowed_tools 解码、禁用状态与软删除过滤。
 func TestListMCPKeyAuthorizations(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	github := mustCreateMCPServer(t, store, "github")

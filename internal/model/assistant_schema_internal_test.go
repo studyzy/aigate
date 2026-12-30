@@ -80,6 +80,8 @@ var assistantUniqueKeys = map[string]map[string]map[string]bool{
 // TestAssistantTablesInAutoMigrate 断言 6 个助手模型都登记进 autoMigrateModels，
 // 其唯一键也登记进 schema parity 的 newTableUniqueKeys（否则 SQLite 侧唯一键不受校验）。
 func TestAssistantTablesInAutoMigrate(t *testing.T) {
+	t.Parallel()
+
 	present := map[string]bool{}
 	for _, m := range autoMigrateModels {
 		if named, ok := m.(interface{ TableName() string }); ok {
@@ -109,6 +111,8 @@ func TestAssistantTablesInAutoMigrate(t *testing.T) {
 // TestAssistantSchemaSQL 断言 sql/init.sql 含 6 张助手表、关键列、普通索引与唯一键，
 // 且关键大字段列使用 MEDIUMTEXT/LONGTEXT；同时校验 AutoMigrate 建出的 SQLite 索引与之一致。
 func TestAssistantSchemaSQL(t *testing.T) {
+	t.Parallel()
+
 	tables := initSQLTables(t)
 	for _, table := range assistantTableNames {
 		if _, ok := tables[table]; !ok {
@@ -175,7 +179,7 @@ func TestAssistantSchemaSQL(t *testing.T) {
 		}
 	}
 
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -202,6 +206,8 @@ func TestAssistantSchemaSQL(t *testing.T) {
 // 的 6 张表在列集合上与 GORM 模型一致、在索引/唯一键上与 sql/init.sql 一致，且头部声明非幂等。
 // 仅做文本解析比对，不执行 SQL。
 func TestAssistantMySQLMigrationMatchesSchema(t *testing.T) {
+	t.Parallel()
+
 	raw := assistantReadFile(t, assistantMigrationSQLPath)
 	if !strings.Contains(raw, "非幂等") {
 		t.Error("sql/20261228-admin-assistant.sql 头部必须声明幂等性（非幂等）")
@@ -209,7 +215,7 @@ func TestAssistantMySQLMigrationMatchesSchema(t *testing.T) {
 
 	migCols, migIdx, migUnique := assistantParseCreateTables(raw)
 
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

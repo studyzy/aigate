@@ -36,7 +36,7 @@ package proxy_test
 //  3. 断言上游恰好收到一次请求；
 //  4. 断言用量记账拿到非零 token（形状对了但用量丢失同样算矩阵没走通）。
 //
-// allowPrivateUpstreams 是包级全局开关，本文件所有用例串行执行，禁止 t.Parallel。
+// 私网上游放行已由 TestMain 进程级统一开启；矩阵用例不修改其他全局状态，可并行执行。
 
 import (
 	"encoding/json"
@@ -384,6 +384,8 @@ func matrixAssertAuth(t *testing.T, cell string, up matrixUpstream, call matrixC
 // 「handler 不 panic」不显式断言：http.ServeMux/net/http 会 recover panic 并中止连接，
 // 客户端拿到的是 EOF 而非 200，下面第一条 assertStatus 就必然失败。
 func TestMatrix_AllNineCells(t *testing.T) {
+	t.Parallel()
+
 	// 净 Handler + 真实 HTTP：网关自己仍用 httptest（它的 role 是「被调用方」，
 	// 不受上面记录的 body 读取问题影响）。
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {

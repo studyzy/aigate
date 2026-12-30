@@ -36,6 +36,8 @@ func chatRoles(t *testing.T, messages []any) []string {
 // TestResponsesToChat_LeadingToolCallGetsUserMessage 覆盖首项就是工具调用的历史：
 // 上游要求首条非 system 消息必须是 user，网关必须补一条前置 user 消息。
 func TestResponsesToChat_LeadingToolCallGetsUserMessage(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{
 		"model": "minimax-m4",
 		"input": []any{
@@ -87,6 +89,8 @@ func TestResponsesToChat_LeadingToolCallGetsUserMessage(t *testing.T) {
 // TestResponsesToChat_LeadingUserMessageUnchanged 覆盖本来就合规的请求：
 // 首条是 user 或 system 时不得插入任何消息。
 func TestResponsesToChat_LeadingUserMessageUnchanged(t *testing.T) {
+	t.Parallel()
+
 	cases := map[string][]any{
 		"user first": {
 			map[string]any{"type": "message", "role": "user", "content": "hi"},
@@ -118,6 +122,8 @@ func TestResponsesToChat_LeadingUserMessageUnchanged(t *testing.T) {
 // TestResponsesToChat_InstructionsKeepSystemFirst 覆盖带 instructions 的请求：
 // system 仍要在最前，前置 user 消息只能插在 system 之后。
 func TestResponsesToChat_InstructionsKeepSystemFirst(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{
 		"model":        "minimax-m4",
 		"instructions": "你是一个助手",
@@ -143,6 +149,8 @@ func TestResponsesToChat_InstructionsKeepSystemFirst(t *testing.T) {
 
 // TestEnsureLeadingUserMessage_Idempotent 确认重复调用不会叠加前置消息。
 func TestEnsureLeadingUserMessage_Idempotent(t *testing.T) {
+	t.Parallel()
+
 	messages := []any{
 		map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"id": "c1"}}},
 		map[string]any{"role": "tool", "tool_call_id": "c1", "content": "ok"},
@@ -159,6 +167,8 @@ func TestEnsureLeadingUserMessage_Idempotent(t *testing.T) {
 
 // TestEnsureLeadingUserMessage_EmptyInput 确认空输入不会被凭空补消息。
 func TestEnsureLeadingUserMessage_EmptyInput(t *testing.T) {
+	t.Parallel()
+
 	if got := ensureLeadingUserMessage(nil); got != nil {
 		t.Fatalf("nil in, nil out; got %#v", got)
 	}
@@ -166,6 +176,8 @@ func TestEnsureLeadingUserMessage_EmptyInput(t *testing.T) {
 
 // TestResponsesToChat_LeadingToolCallSerializes 确认补出的消息能被正常序列化。
 func TestResponsesToChat_LeadingToolCallSerializes(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{
 		"model": "minimax-m4",
 		"input": []any{

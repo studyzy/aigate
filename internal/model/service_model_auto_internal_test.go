@@ -27,6 +27,8 @@ import (
 )
 
 func TestDeleteEmptyAutoServiceModelTx(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	t.Run("auto service model with zero edges is deleted", func(t *testing.T) {

@@ -43,6 +43,7 @@ import (
 	"aigate/internal/model"
 	"aigate/internal/proxy"
 	"aigate/internal/requestlog"
+	"aigate/internal/testdb"
 	"aigate/internal/userapi"
 )
 
@@ -51,13 +52,11 @@ import (
 func newDeploymentMux(t *testing.T) *http.ServeMux {
 	t.Helper()
 
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "deploy.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "deploy.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("migrate test db: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -117,13 +116,11 @@ func newDeploymentMux(t *testing.T) *http.ServeMux {
 // TestDeploymentAccountingWorkerLifecycle 钉死 main 的用量投影装配：worker 启动后处理到期
 // outbox；停机时 Stop 在预算内返回且可重复调用；Stop 后后台循环已退出（不再处理新任务）。
 func TestDeploymentAccountingWorkerLifecycle(t *testing.T) {
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "worker-lifecycle.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "worker-lifecycle.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -268,13 +265,11 @@ func TestVersionHandlerReportsRequestLogFeature(t *testing.T) {
 // newMetricsStore 建临时库并写入一个启用的管理员，返回其明文 token 供 Bearer 鉴权断言。
 func newMetricsStore(t *testing.T) (*model.Store, string) {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "metrics.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "metrics.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	plain, hash, _, err := model.GenerateToken(model.TokenPrefixAccess)
@@ -469,12 +464,11 @@ func (p *mainLoggingProbe) Evaluate(context.Context, *guardrail.EvalInput, json.
 // 尾部审计不会因为只调用 eng.Stop 而静默丢失。
 func TestStopGuardrailDrainsLoggingDispatcher(t *testing.T) {
 	ctx := context.Background()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "shutdown.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "shutdown.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -546,13 +540,11 @@ func startupManifestFixture(t *testing.T, dir, specPath string, extraSources str
 // registerStartupMCPGateway 用真实 SQLite 装配 registerMCPGateway，返回 Store 与 Gateway 供断言。
 func registerStartupMCPGateway(t *testing.T, cfg *config.Config, prepare ...func(*model.Store)) (*model.Store, *mcp.Gateway) {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "startup.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "startup.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("migrate test db: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	for _, fn := range prepare {

@@ -32,6 +32,8 @@ import (
 // TestImageAttempt_RecordsHealthOutcome：三种状态码下 inflight 归零、延迟只在成功时记录、
 // 5xx 才触发健康冷却。
 func TestImageAttempt_RecordsHealthOutcome(t *testing.T) {
+	t.Parallel()
+
 	allowLoopbackUpstreams(t)
 	cases := []struct {
 		name         string
@@ -100,6 +102,8 @@ func TestImageAttempt_RecordsHealthOutcome(t *testing.T) {
 
 // TestImageAttempt_ConnectionFailureRecordsFailure：连接失败记 Failure 且不记延迟。
 func TestImageAttempt_ConnectionFailureRecordsFailure(t *testing.T) {
+	t.Parallel()
+
 	allowLoopbackUpstreams(t)
 	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	url := up.URL
