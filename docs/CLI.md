@@ -454,7 +454,10 @@ aigatectl mcp import-openapi --data @manifest.json             # manifest file i
   Responses > Messages > Completions) and `results` (one entry per chat endpoint).
 - Provider protocol lists use the `protocol_types` array on `provider-models create` /
   `provider-models update` and the `provider-model-groups` create/update payloads; the scalar
-  `model_type` remains only on `provider-models discover` (a probe parameter).
+  `model_type` remains only on `provider-models discover` (a probe parameter). A single-element
+  `custom-passthrough` protocol is accepted there (its `url` is an absolute `http(s)` base URL with no
+  userinfo/query/fragment); `discover` rejects `model_type=custom-passthrough` with `400`, `probe-protocols`
+  never infers it, and `connectivity` returns HTTP 200 with `ok:false` without contacting the upstream.
 - `service-models strategies` and `service-models preview` are the successors of
   `routers strategies` / `routers preview`. `preview`'s `--id` is now the **downstream
   service-model** id (not a routing-rule id): the request body still carries
@@ -511,6 +514,10 @@ aigatectl mcp import-openapi --data @manifest.json             # manifest file i
   interchangeable. Group price correction
   (`POST /admin/provider-model-groups/{id}/prices/{price_id}/correct`) is
   `provider-model-groups prices-correct --id <group_id> --sub-id <price_id>`.
+- Price writes pass `--data` through unchanged. `custom-passthrough` snapshots use the custom fields
+  `pricing_mode`, `unit_price_nanos`, `usage_field` and `usage_aggregate` (see API docs); `prices correct`
+  and group correction reject a custom-priced snapshot with `400 custom pricing does not support correction`.
+  No custom-route command or flag was added: custom routing has no control-plane route of its own.
 - `calendar delete --id` is a `YYYY-MM-DD` date string, `guardrails instantiate --id` is a
   template identifier and `request-logs get --id` is a request-log id: those three `--id`
   values are sent verbatim as a single path segment. Every other command still rejects a

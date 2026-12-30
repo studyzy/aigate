@@ -16,6 +16,12 @@ info:
       WebSocket Upgrade 前完成密钥鉴权（OpenAI 入口另接受 `api-key` 头与密钥子协议，
       Gemini 入口另接受 `x-goog-api-key`），升级后按 JSON 文本帧双向转发；
       响应 schema 无法表达帧流，各路径 `description` 记录鉴权、模型参数/首帧、关闭码与已知限制。
+    - **数据面自定义 API 透传** `/custom/{name}` 与 `/custom/{name}/{rest...}`（所有 HTTP 方法）：
+      以数据面密钥经 `x-api-key`（优先）或 `Authorization: Bearer` 鉴权，将前缀之后的原始转义路径与 query
+      原样镜像到已登记的 `custom-passthrough` 上游 base URL；上游状态码、响应头与响应体（含 SSE）原样回写，
+      3xx 不自动跟随，请求体流式转发且不套用请求体大小上限。路由名按服务模型 `name_key`（小写，`/`、`:` → `-`）
+      与全局别名解析；`custom-passthrough` 服务模型及其别名不出现在 `/v1/models`。详细行为、计费与限制见
+      `docs/API.zh-CN.md` / `docs/API.md` 的「自定义 API 透传」章节。
     - **管理面** `/admin/*`：以 `role=admin` 用户的访问 token（`gk-…`）经 `Authorization: Bearer` 鉴权，
       或使用登录会话 Cookie `aigate_session`（写操作须带 `X-CSRF-Token`）；
       标记为部门作用域的接口同时允许 `group_admin`（仅限其绑定分组及后代）访问；
@@ -46,6 +52,7 @@ info:
     - 数据面（`/v1/*` 与 `/v1beta/models*`）请求体默认上限 200 MiB（`-max-request-body-mb` / `AIGATE_MAX_REQUEST_BODY_MB`，1–1024）；管理面与用户面为 1 MiB。超限**直接拒绝、不截断**：数据面 413、管理面/用户面 400，文案均为 `request body too large`；空请求体返回 400。
       MCP 面单独为 8 MiB（SDK 的 `MaxRequestBodyBytes`），不受 `httpx` 的 1 MiB 约束。
       A2A 面（`POST /a2a/{name}`）单独将 JSON-RPC 请求体限为 8 MiB。
+      自定义 API 透传入口 `/custom/{name}*` 不读取、不缓冲请求体，按流式转发到上游，因此不套用该大小上限。
     - 数据面 `/v1/*` 的同协议上游成功响应体**原样透传**（本文件中的响应 schema 仅示意）；
       跨协议转换入口（`/v1/messages`、`/v1beta/models*` 桥接路径等）回译为对应下游协议。
     - 数据面 `/v1/messages` 的错误统一为 Anthropic 风格 `AnthropicErrorResponse`；Gemini 入口 `/v1beta/models*` 的错误统一为 Gemini 风格 `GeminiError`。
@@ -56,7 +63,7 @@ tags:
   - name: health
     description: 健康检查（无鉴权）
   - name: data-plane
-    description: 数据面（`sk-ag-` 数据面密钥）
+    description: 数据面（`sk-ag-` 数据面密钥），含 `/v1/*`、`/v1beta/models*` 与 `/custom/{name}` 自定义 API 透传入口
   - name: realtime
     description: 实时语音 WebSocket 入口（Upgrade 后按 JSON 文本帧双向转发）
   - name: admin
@@ -986,6 +993,8 @@ paths:
         `name`，不再注入 `auto` 伪模型。持有通配绑定（`service_model_id: 0`）的密钥列出全部
         已启用下游服务模型（含以后新增的）。每个可见且启用的模型除规范名外，还为其每个全局别名
         下发一个独立条目（`id` 为别名原文，能力字段与 `mode` 同规范名条目）；别名可直接作为请求 `model` 使用。
+        候选上游协议族包含 `custom-passthrough` 的服务模型（及其别名）**不列出**：自定义路由只通过
+        `/custom/{name}` 前缀镜像入口访问。
       security:
         - bearerAuth: []
       responses:
@@ -999,6 +1008,35 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+
+  /custom/{name}:
+    description: |
+      **自定义 API 透传入口（所有 HTTP 方法）**：将 `/custom/{name}` 之后的原始转义路径与 query 原样镜像到
+      已登记的 `custom-passthrough` 上游 base URL。本路径项仅作入口说明，不声明具体方法（GET/POST/PUT/PATCH/
+      DELETE/HEAD/OPTIONS 等任意方法均透传），因此不会派生 OpenAPI/MCP 操作。
+
+      - 鉴权：数据面密钥 `sk-ag-…`，依次取 `x-api-key`、`Authorization: Bearer`；未携带 401 `missing API key`，
+        未知/已禁用/过期密钥 401 `invalid API key`。
+      - 路由名 `{name}` 解码后须匹配 `^[a-z0-9][a-z0-9._-]{0,127}$` 且非 `.`/`..`；按服务模型 `name_key`（小写，
+        `/`、`:` → `-`）与全局别名解析。未知/已禁用路由 400 `unknown model`，密钥未绑定或白名单拒绝 400
+        `model not allowed for this key`，无启用的 custom 候选 400 `no available upstream model for this model`。
+      - 不执行服务模型路由策略、不递归 down 候选、不做重试/fallback：取候选顺序（`priority, upstream_id`）中
+        首个启用 custom 叶子候选。`custom-passthrough` 服务模型及其别名不出现在 `/v1/models`。
+      - 请求头复制客户端头但剔除逐跳头、`Authorization`、`x-api-key`、`Accept-Encoding` 与 `Host`；上游凭据的
+        每个 `location=header` 条目按字面量注入并覆盖客户端同名头（`credential_id=0` 不注入）；模型级
+        `custom_http_headers` 与 `compat_options.upstream_headers` 不注入。
+      - 上游状态码、响应头（剔除逐跳头与 `Content-Length`）与响应体原样流式写回（每块 Flush）；3xx 不自动跟随；
+        上游非 2xx 也原样透传。请求体流式透传，不套用 `-max-request-body-mb`。
+      - 转发前须存在生效的 `custom-passthrough` 价目快照（`pricing_mode` 非空），否则 503
+        `custom route pricing is not configured` 且不转发；凭据不可用 502 `upstream credential unavailable`；
+        上游不可达 502 `upstream request failed`。
+      - 准入顺序：配额预占 → 密钥限流预占 → 价目检查 → 转发。配额/限流拒绝使用 `ErrorResponse` 与 `Retry-After`。
+        计费仅在上游 2xx 时按价目模式产生数量（`per_call` 为 1，`field` 为响应字段提取值，其余为 0），
+        金额 = `unit_price_nanos × quantity`；用量行 `Endpoint` 固定记 `/custom`，`usage_quantity` 记该数量。
+  /custom/{name}/{rest...}:
+    description: |
+      同 `/custom/{name}`；`{rest...}` 为 `/custom/{name}` 之后的原始转义路径（保留 `%2F` 等转义），原样拼接到
+      上游 base URL 路径之后，query 同样原样透传。
 
   /v1/realtime:
     get:
@@ -2085,6 +2123,13 @@ paths:
         创建上游模型；同一事务内为它的 `(provider, model_id)` 组 ensure 自动创建的服务模型与
         `auto_created=true` 全局候选边（见 `ServiceModel` 与「自动创建的服务模型」说明）。
         默认服务模型名与既有实例冲突时，创建仍成功，仅记录 warning 并跳过自动 ensure。
+
+        协议为 `custom-passthrough`（只能单元素、手工登记）时：`url` 是上游 base URL，不套用对话协议的
+        `/v1` 归一化与尾路径拼接；必须是绝对 `http(s)` URL 且 host 非空，不得带 userinfo、query 或 fragment，
+        否则 `400`。数据面入口为 `/custom/{服务模型 name_key}`（`name_key` 小写、`/` 与 `:` → `-`；自动服务模型
+        名 `provider/model_id` 的入口名形如 `provider-model-id`），只镜像请求路径与 query。该协议的连通性探测
+        不支持（HTTP 200 `ok:false`）、`discover` 对 `model_type=custom-passthrough` 返回 400、`probe-protocols`
+        不推断它；`custom-passthrough` 服务模型及其别名不出现在 `/v1/models`。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -2145,6 +2190,8 @@ paths:
         跨协议族（chat / embedding / rerank / decisions / image）修改 `protocol_types` 时，若该模型仍被下游服务模型的手工关联边
         （`auto_created=false`）引用，
         返回 400 `upstream model is a target of N service model(s); detach it before changing protocol_types family`。
+        最终协议集合含 `custom-passthrough` 时按合并后的 `protocol_types` + `url` 校验 base URL（绝对 `http(s)`、
+        无 userinfo/query/fragment），失败返回 400 并回滚。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -2234,6 +2281,10 @@ paths:
         `documents: ["world"]`、`top_n: 1`），响应须为合法 JSON 且 `results` 非空才算成功
         （`reply` 为 `rerank ok`）；这是真实上游调用，**可能产生上游费用**。
 
+        自定义透传模型（`custom-passthrough`）在凭据解析与任何出站请求之前早退：
+        `{"ok": false, "error_kind": "network_unreachable", "message": "connectivity probe is not supported for custom-passthrough protocol …; no request was sent, verify the model through the custom API route"}`；
+        不向上游发任何请求，也不新增 `error_kind` 枚举值。
+
         仅路径 id 非法（400）与模型不存在（404）走统一错误体。
       security:
         - bearerAuth: []
@@ -2261,6 +2312,8 @@ paths:
       description: |
         用密钥向上游 `/models` 查询可用模型 ID 与能力声明，供控制台做选择器。
 
+        `model_type: custom-passthrough` 不支持模型发现，显式返回 `400 model_type custom-passthrough is not supported for model discovery`，不发起上游请求。
+
         **结果一律以 HTTP 200 返回**，成功/失败体现在 body 的 `ok`：
 
         - 成功：`{"ok":true,"models":["gpt-4o",…],"model_info":[…]}`；
@@ -2286,6 +2339,7 @@ paths:
                 model_type:
                   type: string
                   enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
+                  description: 不支持 `custom-passthrough`（显式返回 400）。
                 url:
                   type: string
                   description: 与上游 ai_model 行 url 语义一致（三种对话协议共用 BaseUrl；gemini 带 /v1beta）
@@ -2368,6 +2422,7 @@ paths:
         其它状态码（如 `400`、`401`、`429`）视为端点存在（`supported:true`）。
 
         凭据来源与 discover 同口径：`api_key` 优先于 `credential_id`；两者均为空时匿名探测。
+        只探测三种对话协议端点，不会推断 `custom-passthrough`；该协议只能手工登记。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -2471,6 +2526,16 @@ paths:
         `context_min_tokens >= 0`；同快照内组合重复拒绝。旧六列峰谷价目请求字段不再读取
         （未知字段忽略；沿用旧请求体因缺少 `base` 返回 400，需改用 `base + rates`）。
 
+        对 `protocol_types` 含 `custom-passthrough` 的模型，价目**只接受自定义计价**（`ModelPriceCreateRequest`）：
+        `pricing_mode`（`per_call` 或 `field`）与 `unit_price_nanos`（十进制字符串纳元单价）必填；`field` 模式
+        必填 `usage_field`（点号分隔的对象键/数组下标路径，各段非空），`usage_aggregate` 可选 `""`/`last`/`sum`
+        （缺省 `last`）；`per_call` 模式不允许 `usage_field`/`usage_aggregate`。`base`、`rates` 与非 `{}` 的
+        `peak_hours` 一律返回 400。自定义快照 `peak_hours` 固定落库为 `{}`；模型的峰谷开关与 `custom_http_headers`
+        等推理适配设置不影响它。费用为 `unit_price_nanos × quantity`（`per_call` quantity=1，`field` 用响应
+        提取数量；`quantity` 仍记在用量行 `usage_quantity`）。`/custom` 转发前没有生效自定义价目（或 `pricing_mode`
+        为空）返回 503 `custom route pricing is not configured`；纠错接口对自定义价目返回 400
+        `custom pricing does not support correction`。
+
         `peak_hours` 为 JSON **文本**（不是对象），由服务端校验后规范化落库：
 
         - 空串、字面量字符串 `"null"`、`{}` 表示无时段配置，落 `{}`（JSON `null` 在
@@ -2573,6 +2638,8 @@ paths:
         用于修正**录入错误**的已有快照并回溯重算引用它的历史自算用量；修改快照后的
         `provider_model_id` / `currency` / `effective_at` 不可变更。它与「调价」不同：
         调价应 `POST /admin/provider-models/{id}/prices` 追加新快照（不回溯历史）。
+        自定义计价（`pricing_mode` 非空）的价目不支持纠错，返回 `400 custom pricing does not support correction`；
+        调价只能追加新快照。
 
         请求体必须显式给出 `peak_hours`、`base`、`rates`（省略或 JSON `null` 均返回
         400，纠错整份替换价目）；`base` 四个字段必须全部存在且非 null（`{}` 或部分字段
@@ -2754,6 +2821,8 @@ paths:
         请求体与 `POST /admin/provider-models/{id}/prices` 相同：`base`（四个 `*_nanos` 纳元十进制字符串全部必填）
         与可选 `rates[]`（每行 `amount_nanos` 必填）组成新的 `base + rates` 契约；在同一事务内为组内
         每个变体追加同一条价目快照。任一变体在该 `effective_at` 已有价目时返回 409。
+        变体协议为 `custom-passthrough` 时请求体改用自定义计价字段（规则与单模型价目相同），`base`/`rates`/
+        非 `{}` 的 `peak_hours` 返回 400；模型组纠错对自定义价目同样返回 `400 custom pricing does not support correction`。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -2854,6 +2923,7 @@ paths:
         出现 `provider_model_id`、`currency` 或 `effective_at` 返回 400。`price_id` 必须属于组内某一行，
         否则返回 404 `price not found`。在一个事务内纠错组内每个变体在该 `effective_at` 的价目快照并重算
         引用任一快照的历史自算用量（语义同单快照纠错）。成功返回整组模型与汇总统计。
+        任一被纠错变体的价目为自定义计价时返回 `400 custom pricing does not support correction`。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -9943,7 +10013,7 @@ components:
           type: array
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live, custom-passthrough]
           description: |
             上游协议集合（`ai_model.protocol_type` 列存 JSON 字符串数组；原单值字段 `model_type`）。
             仅 `openai-responses`、`anthropic-messages`、`openai-completions` 三种对话协议允许多元素，
@@ -9970,16 +10040,21 @@ components:
             - `gemini-live`：Base URL 去掉尾部斜杠与末尾 `/v1beta` 后转 `ws/wss`，拼
               `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`；
               上游鉴权用 `x-goog-api-key`
+            - `custom-passthrough`：Base URL 原样作为上游基址（不做 `/v1` 归一化、不拼协议尾路径，且不能带
+              userinfo/query/fragment；创建/更新时校验为绝对 `http(s)` URL），数据面只通过 `/custom/{服务模型 name_key}`
+              前缀镜像入口转发（任意方法，路径与 query 原样拼接）；该协议为单元素集合、只能手工登记，
+              不参与 `/v1/models`、模型发现、协议探测与连通性探测。
         mode:
           type: string
-          enum: [chat, embedding, decisions, image, rerank, realtime]
+          enum: [chat, embedding, decisions, image, rerank, realtime, passthrough]
           readOnly: true
           description: |
             只读模型类型，由 `protocol_types` 的协议族派生（`openai-images` → `image`；
             `openai-embeddings` → `embedding`；
             `cohere-rerank` → `rerank`；`openai-decisions` / `systemone` → `decisions`；
-            `openai-realtime` / `gemini-live` → `realtime`；其余含未知协议 → `chat`）。
-            与 `GET /v1/models` 的 `mode` 同源同值。
+            `openai-realtime` / `gemini-live` → `realtime`；`custom-passthrough` → `passthrough`；
+            其余含未知协议 → `chat`）。与 `GET /v1/models` 的 `mode` 取值域同源（`/v1/models` 不列出
+            `custom-passthrough` 服务模型，因此其 `mode` 不含 `passthrough`）。
         billing_mode:
           type: string
           enum: [per_token, input_only]
@@ -10168,11 +10243,13 @@ components:
           minItems: 1
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live, custom-passthrough]
           description: |
             协议集合（写入 `ai_model.protocol_type` 列）。单协议传单元素数组；仅三种对话协议
             （`openai-responses`、`anthropic-messages`、`openai-completions`）允许多元素；
             混合协议族或未知取值返回 400。服务端去重并按 Responses > Messages > Completions 排序。
+            `custom-passthrough` 为单元素协议且只能手工登记：`url` 必须是无 userinfo/query/fragment 的
+            绝对 `http(s)` base URL，否则 400；不会参与发现、协议探测与连通性探测。
         billing_mode:
           type: string
           enum: [per_token, input_only]
@@ -10253,9 +10330,10 @@ components:
           minItems: 1
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live, custom-passthrough]
           description: |
             协议集合整体替换。单元素可为任意合法协议；多元素仅限三种对话协议。校验同创建。
+            最终协议含 `custom-passthrough` 时按合并后的 `protocol_types` + `url` 校验 base URL（同创建）。
         billing_mode:
           type: string
           enum: [per_token, input_only]
@@ -10326,9 +10404,10 @@ components:
           minItems: 1
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live, custom-passthrough]
           description: |
             协议集合。单协议传单元素数组；仅三种对话协议允许多元素；校验同创建。
+            `custom-passthrough` 同样只允许单元素，URL 校验规则与 `POST /admin/provider-models` 相同。
         billing_mode:
           type: string
           enum: [per_token, input_only]
@@ -10405,8 +10484,9 @@ components:
           minItems: 1
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live, custom-passthrough]
           description: 协议集合整体替换；单元素可为任意合法协议，多元素仅限三种对话协议。
+            最终协议含 `custom-passthrough` 时同样校验合并后的 URL 为合法 base URL。
         billing_mode:
           type: string
           enum: [per_token, input_only]
@@ -13777,13 +13857,19 @@ components:
           type: string
           pattern: '^[0-9]+$'
           description: 记账时刻的平台结算币种金额（纳元，十进制字符串，币种见 `currency` 与 `settings.platform_currency`）。
+        usage_quantity:
+          type: integer
+          format: int64
+          description: |
+            自定义计价的计费数量：`per_call` 在上游 2xx 时为 `1`，`field` 为响应提取到的非负整数数量；
+            token 计价、非 2xx、字段未命中或未计费行为 `0`。
         count_toward_quota:
           type: boolean
           description: 为 false 表示网关内部开销（如 auto 路由的决策调用）：金额照记但不消耗配额。
         created_at:
           type: string
           format: date-time
-      required: [id, api_key_id, user_id, group_id, provider_model_id, service_model_id, model, provider, agent, prompt_tokens, completion_tokens, total_tokens, prompt_cache_read_tokens, prompt_cache_write_tokens, status_code, latency, currency, cost_vendor_nanos, cost_platform_nanos, count_toward_quota, created_at]
+      required: [id, api_key_id, user_id, group_id, provider_model_id, service_model_id, model, provider, agent, prompt_tokens, completion_tokens, total_tokens, prompt_cache_read_tokens, prompt_cache_write_tokens, status_code, latency, currency, cost_vendor_nanos, cost_platform_nanos, usage_quantity, count_toward_quota, created_at]
 
     UsageLogs:
       type: object
@@ -14813,6 +14899,9 @@ components:
         避免 JS Number 精度丢失。`rates` 按 `(component, period, context_min_tokens)`
         排序。`usage_count` 是引用该快照的 `llm_usage_logs` 条数（创建响应与模型
         `current_price` 中为 0；列表与纠错响应给出实际条数）。
+        自定义计价（`pricing_mode` 为 `per_call` 或 `field`）的快照使用 `unit_price_nanos`/`usage_field`/
+        `usage_aggregate`，此时 `base` 全为 `"0"`/空、`rates` 为空、`peak_hours` 固定为 `"{}"`；token 计价的
+        价目行这四个字段为空串/`"0"`。
       properties:
         id:
           type: integer
@@ -14838,6 +14927,21 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ModelPriceRate'
+        pricing_mode:
+          type: string
+          enum: ['', per_call, field]
+          description: 计价模式；空串为 token 计价，`per_call` 按次固定价，`field` 按响应字段提取数量计价
+        unit_price_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 每次调用或每单位数量的纳元单价（模型币种，十进制字符串）；token 计价为 `"0"`
+        usage_field:
+          type: string
+          description: '`field` 模式提取路径（点号分隔的对象键/数组下标，如 `usage.total_tokens` 或 `data.0.credits`）；其它模式为空串'
+        usage_aggregate:
+          type: string
+          enum: ['', last, sum]
+          description: '`field` 模式 SSE 多帧命中时的聚合口径：`last`（默认）取最后一个命中值，`sum` 逐帧求和'
         usage_count:
           type: integer
           format: int64
@@ -14845,7 +14949,7 @@ components:
         created_at:
           type: string
           format: date-time
-      required: [id, provider_model_id, currency, effective_at, peak_hours, base, rates, usage_count, created_at]
+      required: [id, provider_model_id, currency, effective_at, peak_hours, base, rates, pricing_mode, unit_price_nanos, usage_field, usage_aggregate, usage_count, created_at]
 
     ModelPriceList:
       type: object
@@ -14863,6 +14967,11 @@ components:
         必须全部存在且非 null（省略、`null`、`{}` 或任一字段缺失/null 返回 400），没有
         隐式 `"0"` 默认值；`rates` 可省略或为空数组，但每行 `amount_nanos` 必填且非 null。
         同一模型同一 `effective_at` 重复追加返回 409。
+
+        对 `protocol_types` 含 `custom-passthrough` 的模型改用自定义计价：`pricing_mode` 与 `unit_price_nanos`
+        必填；`field` 模式必填 `usage_field`，`usage_aggregate` 可选 `""`/`last`/`sum`（缺省 `last`）；
+        `base` 必须缺省或为空、`rates` 必须为空、`peak_hours` 为空或 `{}`，否则返回 400。token 模型请求带任一
+        自定义字段同样返回 400。
       properties:
         currency:
           type: string
@@ -14882,7 +14991,22 @@ components:
           description: 可省略或为空数组；每行 `amount_nanos` 必填且非 null
           items:
             $ref: '#/components/schemas/ModelPriceRateInput'
-      required: [effective_at, base]
+        pricing_mode:
+          type: string
+          enum: [per_call, field]
+          description: 自定义计价模式；自定义模型必填，token 模型不允许出现
+        unit_price_nanos:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 自定义模式必填：每次调用或每单位数量的纳元单价（模型币种，十进制字符串）；`"0"` 表示免费
+        usage_field:
+          type: string
+          description: '`field` 模式必填：点号分隔的对象键/数组下标路径（各段非空）；`per_call` 模式必须为空'
+        usage_aggregate:
+          type: string
+          enum: ['', last, sum]
+          description: '`field` 模式可选的 SSE 聚合口径（缺省 `last`）；`per_call` 模式必须为空'
+      required: [effective_at]
 
     ModelPriceCorrectionRequest:
       type: object
@@ -16213,8 +16337,8 @@ components:
           minItems: 1
           items:
             type: string
-            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live]
-          description: 协议集合（写入 `ai_model.protocol_type`）。
+            enum: [openai-completions, anthropic-messages, openai-responses, openai-decisions, systemone, gemini-generate-content, openai-embeddings, openai-images, cohere-rerank, openai-realtime, gemini-live, custom-passthrough]
+          description: 协议集合（写入 `ai_model.protocol_type`）。`custom-passthrough` 的 URL 按 base URL 规则校验。
         quota_day:
           type: integer
           default: -1

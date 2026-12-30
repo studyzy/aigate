@@ -425,7 +425,10 @@ aigatectl mcp import-openapi --data @manifest.json             # 清单文件的
   （每个对话端点的探测明细）。
 - 供应商协议集合使用 `protocol_types` 数组字段，出现在 `provider-models create` /
   `provider-models update` 以及 `provider-model-groups` 的创建/更新请求体；单值 `model_type`
-  只保留在 `provider-models discover`（探测参数）。
+  只保留在 `provider-models discover`（探测参数）。其中也接受单元素 `custom-passthrough` 协议
+  （`url` 须为不含 userinfo/query/fragment 的绝对 `http(s)` base URL）；`discover` 对
+  `model_type=custom-passthrough` 返回 `400`，`probe-protocols` 不会推断该协议，`connectivity` 返回
+  HTTP 200 + `ok:false` 且不向上游发请求。
 - `service-models strategies` 与 `service-models preview` 是 `routers strategies` /
   `routers preview` 的承接者。`preview` 的 `--id` 现在是**下游 service model** id
   （不再是路由规则 id）：请求体仍是 `api_key_id` + `request` 对象，响应回显
@@ -469,6 +472,9 @@ aigatectl mcp import-openapi --data @manifest.json             # 清单文件的
   的 `--id` 是**价目行** id（`/admin/model-prices/{id}`），两者不可混用。模型组价目纠错
   （`POST /admin/provider-model-groups/{id}/prices/{price_id}/correct`）是
   `provider-model-groups prices-correct --id <group_id> --sub-id <price_id>`。
+- 价目写入把 `--data` 原样提交：`custom-passthrough` 快照使用 `pricing_mode`、`unit_price_nanos`、
+  `usage_field` 与 `usage_aggregate`（详见 API 文档）；`prices correct` 与模型组纠错对自定义计价快照返回
+  `400 custom pricing does not support correction`。自定义透传没有新增控制面路由，故 CLI 不新增命令或 flag。
 - `calendar delete --id` 是日期字符串（`YYYY-MM-DD`），`guardrails instantiate --id` 是模板标识，
   `request-logs get --id` 是请求日志 id：这三条命令的 `--id` 按字符串路径段原样发送；
   其余命令仍在分发前本地拒绝非整数 `--id`。`--sub-id` 只属于声明了第二段路径参数的命令，

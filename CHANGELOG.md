@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Custom API passthrough routes.** Adds a `custom-passthrough` upstream protocol family and a
+  prefix-mirror data-plane ingress `/custom/{name}` / `/custom/{name}/{rest...}` (any HTTP method):
+  after route resolution by service-model `name_key` or global alias (with key binding, allow-lists,
+  quota, rate limits and enabled checks), method, raw escaped path, query, headers and streamed body
+  are mirrored to the registered upstream base URL (absolute `http(s)`, no userinfo/query/fragment;
+  no `/v1` normalisation or tail appending), and the upstream status, headers and body (including SSE)
+  stream back unchanged. 3xx responses are never followed, no retry/fallback/circuit breaker exists,
+  and the ingress is exempt from `-max-request-body-mb`. The feature reuses `sk-ag-` keys,
+  `x-api-key`-then-`Authorization` auth, key-level and key × service-model limits, the usage ledger and
+  cost accounting, and requires an effective custom price snapshot before forwarding (`per_call` or
+  `field` with dot-path extraction over JSON up to 8 MiB / SSE events up to 1 MiB and `last`/`sum`
+  aggregation; miss logs `custom usage field not found` and bills 0; only upstream 2xx is billed;
+  missing price returns `503 custom route pricing is not configured`; `usage_quantity` is recorded on
+  admin usage rows, exports and the new CSV column; price correction rejects custom snapshots with
+  `400 custom pricing does not support correction`). `custom-passthrough` must be registered manually
+  (`discover` rejects it with 400, `connectivity` returns HTTP 200 `ok:false`, `probe-protocols` never
+  infers it) and is supported by manual service-model preview; custom traffic is excluded from
+  guardrails, request-log capture, session/turn correlation and callbacks. Custom-passthrough service
+  models and their aliases are also excluded from `/v1/models` (a spec-mandated fix to `handleModels`,
+  with tests), while `/v1beta/models*` already listed chat-family candidates only. No new admin route,
+  flag or `aigatectl` command (existing `--data` commands pass the new protocol and price fields
+  through); docs (`API*.md`, `CLI*.md`, `deploy*.md`, `openapi.yaml` and the embedded OpenAPI snapshot)
+  and this changelog are updated. No version bump.
 - **YAML configuration file and GM crypto provider.** Adds `-config <path>` / `AIGATE_CONFIG`
   selecting a YAML master configuration file (top-level flat keys equal flag names without `-`;
   env = `AIGATE_` + upper-case key with `-`→`_`; precedence flag > env > YAML > built-in default;
@@ -384,6 +407,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Database migration
 
+- **MySQL: `sql/20261230-custom-api-passthrough.sql`.** Adds the four custom-pricing columns to
+  `ai_model_prices` (`pricing_mode`, `unit_price_nanos`, `usage_field`, `usage_aggregate`, each with an
+  `AFTER` clause) and `llm_usage_logs.usage_quantity` (added without `AFTER` so MySQL 8 can apply it
+  as an INSTANT DDL at the table tail). Run it before starting the upgraded binary; both `ALTER TABLE`
+  statements are non-idempotent (a second run fails with `Duplicate column name`, deliberately). The
+  script has no ordering dependency on the other `20261230` scripts. Fresh installs from
+  `sql/init.sql` already include all five columns and must not run it; SQLite picks them up through
+  AutoMigrate. Historical rows are not backfilled (`usage_quantity` defaults to `0`).
 - **MySQL: `sql/20261228-memory-bindings.sql`.** Creates the `memory_bindings` table
   (`CREATE TABLE IF NOT EXISTS` only, so re-running it is safe) used by the memory identity-binding
   admin API and `-memory=core`; run it before starting the new binary on a MySQL instance whose

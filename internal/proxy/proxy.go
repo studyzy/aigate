@@ -1333,6 +1333,11 @@ func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
 		if m.Name == "" {
 			continue
 		}
+		// 自定义透传服务模型只走 /custom/{name} 前缀镜像入口，不进入 /v1/models
+		// （别名同样不列出），避免自定义路由污染通用模型发现。
+		if provider.HasProtocolFamily(protocols[m.ID], provider.FamilyPassthrough) {
+			continue
+		}
 		mode := provider.ModeForProtocols(protocols[m.ID])
 		data = append(data, modelEntry(m.Name, created, m, mode))
 		// 别名作为独立模型项下发：id 取别名原文，其余字段与规范名条目一致。

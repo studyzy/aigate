@@ -135,7 +135,10 @@ rows and historical `llm_usage_logs` sessions into `sessions`, and drops the old
 identification schema upgrade (MySQL only)"); `sql/20261230-turns.sql` creates the `turns` table
 (`CREATE TABLE IF NOT EXISTS`, safe to re-run, no ordering dependency with the other `20261230` scripts,
 may be applied at any time before the upgrade; the table is write-only and historical rows are not
-backfilled; SQLite creates it through AutoMigrate).
+backfilled; SQLite creates it through AutoMigrate); `sql/20261230-custom-api-passthrough.sql` adds the
+`ai_model_prices` custom-pricing columns (`pricing_mode`, `unit_price_nanos`, `usage_field`,
+`usage_aggregate`) and `llm_usage_logs.usage_quantity` (no `AFTER` clause on the high-traffic table), is
+upgrade-only and non-idempotent, and has no ordering dependency with the other `20261230` scripts).
 
 ## Configuration reference
 
@@ -1770,10 +1773,11 @@ OIDC — see "OIDC single sign-on (SSO)". The usage page sessions is likewise an
 not part of 0.4.0; its `sql/20261229-usage-sessions.sql` is upgrade-only and is listed below — run
 it for the sessions feature. The last lines of the block below also append the Unreleased
 `sql/20261229-oidc-sso.sql`, `sql/20261229-agent-identification.sql` and
-`sql/20261229-usage-sessions.sql` scripts plus the Unreleased `sql/20261230-agent-workdir.sql`
-`sql/20261230-session-identify.sql` and `sql/20261230-turns.sql` scripts in date order (see their
-dedicated sections); `agent-workdir` must run before `session-identify`, `turns` has no ordering
-dependency and may be applied at any time before the upgrade, and all must be applied before
+`sql/20261229-usage-sessions.sql` scripts plus the Unreleased `sql/20261230-agent-workdir.sql`,
+`sql/20261230-session-identify.sql`, `sql/20261230-turns.sql` and
+`sql/20261230-custom-api-passthrough.sql` scripts in date order (see their dedicated sections);
+`agent-workdir` must run before `session-identify`, while `turns` and `custom-api-passthrough` have no
+ordering dependency and may be applied at any time before the upgrade, and all must be applied before
 starting the new binary.)
 
 ```bash
@@ -1795,12 +1799,13 @@ mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs 
 mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.work_dir + settings.agent_workdir_rules columns + session_workdirs table (Unreleased)
 mysql -u... -p dbname < sql/20261230-session-identify.sql      # settings.session_identify_rules column + sessions table (migrates and drops session_workdirs; Unreleased; non-idempotent ALTER TABLE)
 mysql -u... -p dbname < sql/20261230-turns.sql                 # turns table (Unreleased; safe to re-run; no ordering dependency)
+mysql -u... -p dbname < sql/20261230-custom-api-passthrough.sql # ai_model_prices custom-pricing columns + llm_usage_logs.usage_quantity (Unreleased; non-idempotent ALTER TABLE; no ordering dependency)
 ```
 
 The `20261230` scripts have one ordering requirement: `agent-workdir` creates the old workdir table
 and `session-identify` migrates its rows and drops it, so `agent-workdir` must run before
-`session-identify`; `sql/20261230-turns.sql` has no ordering dependency and may be applied at any time
-before the upgrade.
+`session-identify`; `sql/20261230-turns.sql` and `sql/20261230-custom-api-passthrough.sql` have no ordering
+dependency and may be applied at any time before the upgrade.
 
 **Usage page sessions (`sql/20261229-usage-sessions.sql`, Unreleased).** Run this script before
 starting the new binary. The old binary ignores the new columns and keeps writing them with their

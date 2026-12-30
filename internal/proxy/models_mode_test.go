@@ -36,6 +36,47 @@ func seedModeServiceModel(t *testing.T, e *env, name, upstreamModelID, protocolT
 	return svc
 }
 
+// TestListModels_ExcludesCustomPassthrough 钉住 /v1/models 不列出 custom-passthrough
+// 服务模型及其别名：自定义路由只走 /custom/{name} 前缀镜像入口，不进入通用模型发现；
+// 通配绑定与显式绑定同口径，既有 chat / embedding 条目不受影响。
+func TestListModels_ExcludesCustomPassthrough(t *testing.T) {
+	t.Parallel()
+
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	chatSvc := seedModeServiceModel(t, e, "svc-chat", "up-chat", model.ModelTypeOpenAI)
+	seedModeServiceModel(t, e, "svc-embedding", "up-embedding", model.ModelTypeEmbeddings)
+	customSvc := seedModeServiceModel(t, e, "svc-custom", "up-custom", "custom-passthrough")
+	mustSetServiceModelAliases(t, e, customSvc.ID, "custom-alias")
+
+	wildKey, wildToken := mustCreateKey(t, e.store, e.user.ID, 0)
+	mustBindServiceModels(t, e.store, wildKey.ID, 0)
+	wild := listModelEntries(t, e, wildToken)
+	wantWild := map[string]bool{"svc-chat": true, "svc-embedding": true}
+	for _, entry := range wild {
+		id, _ := entry["id"].(string)
+		if id == "svc-custom" || id == "custom-alias" {
+			t.Fatalf("通配密钥 /v1/models 不应列出自定义模型 %q: %+v", id, wild)
+		}
+		if !wantWild[id] {
+			t.Fatalf("通配密钥 /v1/models 多出条目 %q: %+v", id, wild)
+		}
+		delete(wantWild, id)
+	}
+	if len(wantWild) != 0 {
+		t.Fatalf("通配密钥 /v1/models 缺少条目 %v: %+v", wantWild, wild)
+	}
+
+	key, bindToken := mustCreateKey(t, e.store, e.user.ID, 0)
+	mustBindServiceModels(t, e.store, key.ID, chatSvc.ID, customSvc.ID)
+	explicit := listModelEntries(t, e, bindToken)
+	if len(explicit) != 1 {
+		t.Fatalf("显式绑定密钥 /v1/models = %+v, 期望仅保留 chat 条目", explicit)
+	}
+	if id, _ := explicit[0]["id"].(string); id != "svc-chat" {
+		t.Fatalf("显式绑定密钥 /v1/models id = %q, 期望 svc-chat", id)
+	}
+}
+
 // TestListModels_Mode 覆盖下游 mode 随候选上游协议族变化：
 // 决策（含 systemone）→ decisions，嵌入 → embedding，chat 与无候选 → chat；
 // 同一密钥列多个下游名时各自取值、互不串值。
