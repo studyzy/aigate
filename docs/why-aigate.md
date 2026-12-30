@@ -44,7 +44,8 @@ actually operate a model gateway? The answers became its design principles:
   validation, dial-time re-resolution, redirect checks); private and loopback
   upstreams are denied by default and must be explicitly allowed. Outside `-dev`
   a master key is required (startup refuses without one); upstream secrets are
-  stored as `enc:v2` ciphertexts with online rotation via `-previous-master-key`;
+  stored as `enc:v2` AES-256-GCM or `enc:v3:sm4gcm` SM4-GCM ciphertexts (by
+  `-crypto-provider`) with online rotation via `-previous-master-key`;
   data-plane keys are stored as SHA-256 hashes only; startup logs a security
   self-check report.
 - **Observable by construction.** Every request is accounted for; usage ledger

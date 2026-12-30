@@ -104,7 +104,10 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 `llm_usage_logs` 增加 `work_dir` 列、为 `settings` 增加 `agent_workdir_rules` 列并创建
 `session_workdirs` 表（见「工作目录识别 schema 升级（仅 MySQL）」）；`sql/20261230-session-identify.sql` 为
 `settings` 增加 `session_identify_rules` 列、创建 `sessions` 表，把旧 `session_workdirs` 与历史
-`llm_usage_logs` 会话迁移进 `sessions` 后删除旧表（见「会话识别 schema 升级（仅 MySQL）」）。
+`llm_usage_logs` 会话迁移进 `sessions` 后删除旧表（见「会话识别 schema 升级（仅 MySQL）」）；
+`sql/20261230-turns.sql` 创建 `turns` 表（`CREATE TABLE IF NOT EXISTS` 可重复执行，与其它
+`20261230` 脚本无顺序依赖，可在升级前任意时点执行；新表本轮只写不读、不回填历史行；SQLite 由
+AutoMigrate 自动建表）。
 
 ## 生产：人大金仓 / openGauss
 
@@ -180,16 +183,17 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 
 ## 配置项
 
-每项配置都同时提供命令行 flag 与 `AIGATE_*` 环境变量，优先级为：
-**flag > 环境变量 > 默认值**。配置在启动阶段校验；非法取值（未知 `db-type`、非法
+每项配置都同时提供命令行 flag、`AIGATE_*` 环境变量与 YAML 配置键，优先级为：
+**flag > 环境变量 > YAML 配置文件 > 内置默认值**（见下文「YAML 配置文件」）。配置在启动阶段校验；非法取值（未知 `db-type`、非法
 `timezone`、`usage-buffer < 1`、`webhook-buffer < 1`、保留天数超出 `0`..`36500`
 （`webhook-delivery-retention-days`、`response-retention-days`、`mcp-call-retention-days`、
 `agent-call-retention-days`、`guardrail-run-retention-days` 或 `notification-retention-days`）、
 `max-request-body-mb` 超出 `1`..`1024`、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
-429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥）会让进程直接退出，而不是静默兜底。
+429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
 
 | Flag | 环境变量 | 默认值 | 校验 / 说明 |
 |------|----------|--------|-------------|
+| `-config` | `AIGATE_CONFIG` | （空） | YAML 总配置文件路径；为空则不解析任何配置文件（不隐式发现 `aigate.yaml` 等）。指定后文件缺失/不可读、YAML 语法错误、未知键（含值为 `null` 的未知键）、已知键值为 `null` 或类型不符都会拒绝启动；`config` 不能写入 YAML。见「YAML 配置文件」。 |
 | `-addr` | `AIGATE_ADDR` | `:8080` | 监听地址，不能为空。 |
 | `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | 取值 `sqlite`、`mysql`、`postgres`、`kingbase` 或 `opengauss`。 |
 | `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite 文件路径、MySQL DSN 或 PostgreSQL DSN（`postgres`、`kingbase`、`opengauss`），不能为空。 |
@@ -206,10 +210,11 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | `false` | 配额预占基础设施失败（如数据库错误）时默认 fail-closed 返回 `503`；置 `true` 时仅告警并放行请求（不保留预占）。配额超限仍照常拒绝。须为布尔值。 |
 | `-redis-url` | `AIGATE_REDIS_URL` | （空） | 限流与路由运行态（在途、延迟、健康冷却）共用的 Redis 连接串：`redis://` 或 `rediss://`（如 `redis://user:pass@host:6379/0`）。为空则用进程内限流器且路由指标仅在单实例生效，**只对单实例有效**；生产多副本**必须**配置 Redis，否则各副本各算各的、各自按本实例状态路由。非法 URL 拒绝启动（`invalid redis-url: ...`）；启动时 Ping 失败只告警。见「限流」与「路由运行态指标」。 |
 | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | （空） | 引导管理员 token；为空表示「自动生成并打印一次」。 |
-| `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false`（`-dev` 下 `true`） | 是否放行私网/回环上游。未传 `-dev` 时默认 `false`（拒绝）；显式写 `true` 或使用 `-dev` 才放行。显式 flag/环境变量始终优先于模式默认。见「上游 SSRF 策略」。 |
-| `-master-key` | `AIGATE_MASTER_KEY` | （空） | AES-256-GCM 主密钥：64 位 hex 或 base64（解码后 32 字节）。**未传 `-dev` 时为必填**：两者皆无时进程拒绝启动。`-dev` 下为空则禁用加密（明文存储 + 启动告警）。见「密钥加密」。 |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换六列密文为当前密钥；清完旧 tokenvault 条目后才能移除。见「密钥加密」。 |
-| `-migrate-encrypt` | — | `false` | 一次性启动开关：加密存量明文密钥行后退出（不起服务）。需同时配置 `-master-key`。见「密钥加密」。 |
+| `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false`（`-dev` 下 `true`） | 是否放行私网/回环上游。未传 `-dev` 时默认 `false`（拒绝）；显式写 `true` 或使用 `-dev` 才放行。显式 flag/环境变量/YAML 键始终优先于模式默认。见「上游 SSRF 策略」。 |
+| `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | 加密算法提供者：`international`（AES-256-GCM / SHA-256 / HMAC-SHA256）或 `gm`（SM4-GCM / SM3 / HMAC-SM3）；同时作用于落盘加密与 webhook 签名。其它取值拒绝启动。见「密钥加密」。 |
+| `-master-key` | `AIGATE_MASTER_KEY` | （空） | 加密主密钥（算法按 `-crypto-provider` 选择：`international` 为 AES-256-GCM，`gm` 为 SM4-GCM）：64 位 hex 或 base64（解码后 32 字节）；`gm` 下 16 字节 SM4 密钥由同一把主密钥经 HKDF-SM3 派生。**未传 `-dev` 时为必填**：两者皆无时进程拒绝启动。`-dev` 下为空则禁用加密（明文存储 + 启动告警）。敏感值建议用环境变量或 `-master-key` 传入。见「密钥加密」。 |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换七列密文为当前主密钥与当前算法；清完旧 tokenvault 条目后才能移除。仅切换 `crypto-provider` 而主密钥不变时不会自动轮换，需执行 `-migrate-encrypt`。见「密钥加密」。 |
+| `-migrate-encrypt` | — | `false` | 一次性启动开关：把存量明文与旧密钥/旧算法密文（`enc:v1:`、旧密钥 `enc:v2:`、与当前算法不符的密文）转换/重加密为当前主密钥与当前算法的目标密文（覆盖七列）后退出（不起服务）；`failed > 0` 时以失败退出。需同时配置 `-master-key`。见「密钥加密」。 |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`es` 或 `cls`；未知名字在启动阶段拒绝。启用后注册 `GET /admin/request-logs` 与 `GET /admin/request-logs/{id}`。 |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 对象，原样交给请求日志插件；非空时必须是合法 JSON 对象。 |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-request-log-config`；**后端凭据（ES 或 CLS）请放这里**，不要放内联 flag 或命令行。 |
@@ -262,6 +267,32 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 - `commit` / `build_time` 未注入时取自 Go 工具链写入的 VCS 元数据。
 - `dirty` 只对直接在工作区构建出的二进制有意义。Docker 与 CI 构建复制的是干净树，
   恒为 `false`。
+
+### YAML 配置文件
+
+`-config <path>`（或 `AIGATE_CONFIG`）可指定一份 YAML 总配置文件；不指定时不读取任何文件，
+也不隐式查找 `aigate.yaml` 等。配置键规则：
+
+- **键名**：YAML 顶层扁平键 = 对应命令行 flag 名去掉前导 `-`，例如 `db-dsn` ↔ `-db-dsn`
+  ↔ `AIGATE_DB_DSN`；环境变量为 `AIGATE_` + 键名大写、`-` 换 `_`。不支持嵌套小节。
+- **优先级**：命令行 flag > 环境变量 > YAML 配置文件 > 内置默认值，每个配置项独立按此解析。
+- **严格校验**：未知键（含值为 `null` 的未知键）、已知键值为 `null`、类型不符（整数必须为
+  YAML 整数、布尔必须为 YAML 布尔、duration 必须为合法 Go duration 字符串如 `30m`、字符串
+  必须为 YAML 字符串）、文件缺失或 YAML 语法错误都会拒绝启动；`request-log-config`、
+  `callback-config`、`memory-config`、`alert-config` 在 YAML 中仍是 JSON 对象字符串。
+  `config` 本身不是 YAML 键，不能写入文件。
+- **环境变量覆盖**：被显式命令行 flag 覆盖的非法环境变量不再参与取值与校验；未被覆盖的非空
+  非法环境变量仍会拒绝启动（空环境变量按未设置处理）。
+- **敏感值**：`master-key` / `previous-master-key` / `init-admin-token` 等允许写在 YAML 中，
+  但更建议用环境变量或命令行传入；配置文件权限建议限制为 `0600`。
+
+示例文件见 [`docs/aigate.example.yaml`](aigate.example.yaml)。启动：
+
+```bash
+aigate -config /etc/aigate/config.yaml
+# 或
+AIGATE_CONFIG=/etc/aigate/config.yaml aigate
+```
 
 ## MemoryCore 集成
 
@@ -686,47 +717,46 @@ OIDC 单点登录为可选能力，默认关闭。在管理后台 **设置 → �
 
 ## 密钥加密
 
-有六种加密列：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
+有七种加密列：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
 `credential_id` 引用一个）、`webhooks.secret`、`settings.smtp_password`（SMTP 密码，只写，
 接口永不回显）、`settings.oidc_client_secret`（OIDC 客户端密钥，只写，接口永不回显）、
-`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写，接口永不回显）与
-`assistant_approvals.arguments_enc`（审批待执行参数密文，审批进入终态后清空）。
-模型行本身不带密钥。六列在写入时按同一策略加密。
+`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写，接口永不回显）、
+`assistant_approvals.arguments_enc`（审批待执行参数密文，审批进入终态后清空）与
+`oidc_login_states.code_verifier`（OIDC 登录的 PKCE code verifier，随 OIDC 登录创建，
+缓存消费或过期后机会式清理，可能长期留存）。
+模型行本身不带密钥。七列在写入时按同一策略加密。
 
 **覆盖范围说明。** `-previous-master-key` 轮换、`-migrate-encrypt` 与启动安全自检扫描全部
-六列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+七列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
 `settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
-`assistant_approvals.arguments_enc`），包括 OIDC 客户端密钥。
+`assistant_approvals.arguments_enc` 与 `oidc_login_states.code_verifier`），包括 OIDC
+客户端密钥与 PKCE verifier。
 
 | 状态 | 行为 |
 |------|------|
 | 未配置主密钥、未传 `-dev` | 进程拒绝启动：`master key is required unless -dev is set: pass -master-key or AIGATE_MASTER_KEY, or use -dev`。 |
 | 未配置主密钥、已传 `-dev` | 明文存储。启动时输出告警：`AIGATE_MASTER_KEY is not configured: credential secrets and upstream api keys will be stored in plaintext...`。 |
-| 已配置主密钥 | 新写入以 AES-256-GCM 加密，落库形态为 `enc:v2:<key-id>:<base64(nonce‖ciphertext)>`；读取与转发时透明解密为明文发给上游。 |
+| 已配置主密钥 | 新写入按 `-crypto-provider` 加密：`international` 为 AES-256-GCM，落库形态为 `enc:v2:<key-id>:<base64(nonce‖ciphertext)>`；`gm` 为 SM4-GCM，落库形态为 `enc:v3:sm4gcm:<key-id>:<base64(nonce‖ciphertext)>`。读取与转发时透明解密为明文发给上游。 |
 | 主密钥非法 | 进程拒绝启动并给出原因。 |
 
-**密文格式。** `key-id` 为主密钥原始 32 字节做 SHA-256 后取前 8 字节的 16 位小写 hex。
-`v2` 密文按 `key-id` 匹配密钥解密——当前密钥，或轮换窗口内的旧密钥。历史
-`enc:v1:<base64(nonce‖ciphertext)>` 继续可读：它不带 key id，网关依次用当前密钥、旧密钥尝试。
-两种前缀都不带的值按明文处理。
+**密文格式。** `international` 的 `key-id` 为主密钥原始 32 字节做 SHA-256 后取前 8 字节的 16 位小写 hex；`gm` 为同一 32 字节做 SM3 后取前 8 字节的 16 位小写 hex。`v2` 为 AES-256-GCM 密文，`v3`（`enc:v3:<alg>:<key-id>:<base64(nonce‖ciphertext)>`，当前 `alg` 仅 `sm4gcm`）为 SM4-GCM 密文，其 SM4 密钥由主密钥经 `HKDF-SM3(ikm=主密钥, salt=nil, info="aigate:crypto:sm4-key", L=16)` 派生。`v2`/`v3` 密文按密文自身算法与 `key-id` 匹配当前密钥或轮换窗口内的旧密钥解密；读取行为不依赖当前 `crypto-provider`，两种模式都能读 `enc:v1:`/`enc:v2:`/`enc:v3:`。历史 `enc:v1:<base64(nonce‖ciphertext)>` 为 AES 密文，不带 key id，网关依次用当前密钥、旧密钥尝试。未知算法、未知 `key-id`、缺少分隔符或损坏密文一律报错，绝不把密文当明文返回；三种前缀都不带的值按明文处理。
 
 **主密钥格式。** 必须解码为恰好 32 字节，形态为 64 位 hex 或 base64（标准或 URL-safe、
-带或不带填充均可）。可用如下方式生成：
+带或不带填充均可）。`international` 与 `gm` 共用同一把 32 字节主密钥（`gm` 的 SM4 密钥由其派生）。可用如下方式生成：
 
 ```bash
 openssl rand -hex 32
 ```
 
 **「配置后新写入加密」。** 开启 `-master-key` 只改变*新增与更新*值的写入方式，**不会**
-改写已明文落库的存量行。过渡期转发不受影响：读取端把不带 `enc:v1:`/`enc:v2:` 前缀的值
-一律按明文处理（带前缀的则解密）。要把存量行就地加密，执行一次性迁移：
+改写已明文落库的存量行；仅切换 `crypto-provider` 也不会自动改写已有密文为当前算法，需要执行
+一次性迁移。过渡期转发不受影响：读取端把不带 `enc:v1:`/`enc:v2:`/`enc:v3:` 前缀的值一律按
+明文处理（带前缀的则按密文算法解密）。要把存量行就地转换与加密，使用与网关相同的配置执行
+一次性迁移：
 
 ```bash
-# 加密存量明文密钥行后退出（不会启动服务）
-bin/aigate -db-type mysql \
-  -db-dsn '<DSN>' \
-  -master-key '<主密钥>' \
-  -migrate-encrypt
+# 把存量明文与旧密钥/旧算法密文转换为当前主密钥与当前算法后退出（不会启动服务）
+bin/aigate -config /etc/aigate/config.yaml -migrate-encrypt
 ```
 
 迁移会输出一行汇总：
@@ -735,36 +765,44 @@ bin/aigate -db-type mysql \
 encryption migration finished: migrated=<n> skipped=<n> failed=<n>
 ```
 
-- `migrated` —— 本次被加密的明文行数。
-- `skipped` —— 已是密文（任意密钥的 `enc:v1:` 或 `enc:v2:`）或为空而被跳过的行数。该迁移
-  不做换钥；换钥请用下方轮换流程。
-- `failed` —— 加密失败的行数；迁移不会因单行失败而中断，请查看日志。
+- `migrated` —— 本次被加密的明文行，或被转换为当前主密钥与当前算法目标密文（`international`
+  为 `enc:v2:`，`gm` 为 `enc:v3:sm4gcm:`）的已封存行数。
+- `skipped` —— 为空、已是当前主密钥与当前算法目标密文，或因扫描后被并发改写而未命中的行。
+- `failed` —— 加解密失败或更新失败的行数；迁移不会因单行失败而中断，请查看日志；`failed > 0`
+  时命令以失败退出。
 
-迁移是**幂等**的：重复执行会跳过已加密行，不会二次加密。它要求已配置主密钥；未配置
-时会报错退出：`-migrate-encrypt requires a master key`。
+迁移是**幂等**的：重复执行会跳过已是目标格式与当前密钥的密文，不会二次加密。它覆盖全部七列
+（含 `oidc_login_states.code_verifier`），要求已配置主密钥；未配置时会报错退出：
+`-migrate-encrypt requires a master key (-master-key or AIGATE_MASTER_KEY)`。未配置
+`-previous-master-key` 时无法解密旧密钥封存的密文，这些行计入 `failed`；同时换钥与换算法请
+配上旧密钥后执行迁移或后台轮换。
 
 **在线换钥。** 把新密钥配为 `-master-key`，旧密钥配为 `-previous-master-key`（或
 `AIGATE_MASTER_KEY` / `AIGATE_PREVIOUS_MASTER_KEY`）。旧密钥要求同时有当前密钥且必须与
-当前密钥不同（格式相同）；非法或相同的一对会拒绝启动。两者都配置后，启动即在后台对
-`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
-`assistant_config.internal_key_enc` 与 `assistant_approvals.arguments_enc` 执行轮换；每个
-副本都会跑。行从 `enc:v1:` 或旧密钥 `enc:v2:` 通过条件更新改写为当前密钥 `enc:v2:`，不会
-覆盖并发写入，多副本并发安全。结果计数：
+当前密钥不同（格式相同）；非法或相同的一对会拒绝启动。两者都配置后，启动即在后台对全部
+七列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
+`assistant_approvals.arguments_enc` 与 `oidc_login_states.code_verifier`）执行轮换；每个
+副本都会跑。行从 `enc:v1:`、旧密钥密文或旧算法密文通过条件更新改写为当前主密钥与当前算法的
+目标密文（`international` 为 `enc:v2:`，`gm` 为 `enc:v3:sm4gcm:`），不会覆盖并发写入，多副本
+并发安全。结果计数：
 
-- `migrated` —— 已改写为当前密钥 `enc:v2:` 的行。
-- `skipped` —— 已是当前密钥密文、明文，或因并发改写而条件更新未命中的行。空行不会被
-  轮换扫描。
-- `unrecoverable` —— 已封存但用当前或旧密钥都解不开的行（未知 `key-id` 或密文损坏）。
+- `migrated` —— 已改写为当前主密钥与当前算法目标密文的行。
+- `skipped` —— 已是当前主密钥与当前算法目标密文、明文，或因并发改写而条件更新未命中的行。
+  空行不会被轮换扫描。
+- `unrecoverable` —— 已封存但用当前或旧密钥都解不开的行（未知 `key-id`、未知算法或密文损坏）。
   逐行记日志（含表名与行 ID，绝不记录值）后永久跳过、不重试；处置方式是找回能解密该行的
   密钥，或重新录入该条凭据 / webhook 密钥 / SMTP 密码；管理助手需重新保存配置以重建内部密钥
   （`assistant_config.internal_key_enc`），参数密文（`assistant_approvals.arguments_enc`）解不开的
-  审批需拒绝或等待过期。移除 `-previous-master-key` 前必须处理这些行。
+  审批需拒绝或等待过期；OIDC 登录状态行会在过期清理后消失。移除 `-previous-master-key` 前必须
+  处理这些行。
 - `failed` —— 单行更新失败或扫描失败，按每分钟重试，直到成功或进程停机。
 
 轮换完成会输出日志
 `master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)`，
 带 `migrated`、`skipped`、`unrecoverable` 计数；`unrecoverable > 0` 时追加 `WARN`。未配置
-旧密钥时不启动后台轮换（`enc:v1:` 仍可读）。
+旧密钥时不启动后台轮换（`enc:v1:` 仍可读）；仅切换 `crypto-provider` 而主密钥不变时也不启动
+后台轮换，需显式执行一次 `-migrate-encrypt`。
 
 **移除旧密钥前先清理 tokenvault 旧条目。** Guardrail `tokenize` 的映射由主密钥加密，**不在**
 DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 Redis 时在进程内，重启即清空。
@@ -773,9 +811,46 @@ DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 
 降级为掩码（包括该 scope 内新写入的当前密钥令牌），直到旧条目被清理；新写入仍然成功。请在
 维护窗口清理 `aigate:pii:*` key（或确认已过期）后再移除旧密钥。
 
+**切换 crypto-provider 时的 tokenvault。** Guardrail `tokenize` 的去重索引使用当前提供者的 HMAC（`international` 为 HMAC-SHA256，`gm` 为 HMAC-SM3），去重子密钥由主密钥按当前提供者的 HKDF 摘要派生（`international` 为 HKDF-SHA256，`gm` 为 HKDF-SM3），映射值密文由 `crypto.Seal` 产生（`international` 写 `enc:v2:`，`gm` 写 `enc:v3:`）。切换 provider 后，Redis 中 `aigate:pii:*` 的旧条目不会被新逻辑的去重索引命中；旧密文本身仍可解密，条目按既有 TTL 过期。为满足国密环境「Redis 不残留旧算法产物」的合规要求，切换后请清理 `aigate:pii:*`（或等待其 TTL 到期）。
+
 > **务必备份并妥善保管主密钥。** 没有密钥托管或找回路径：主密钥一旦丢失，所有密文都
 > 无法解密、上游调用会失败。请放入密钥管理服务，不要写进仓库或数据库。换钥需按上述方式
 > 同时配置新旧密钥；步骤见「升级到 0.4.0 与主密钥轮换」。
+
+### 国密算法切换
+
+国密（SM4-GCM / SM3 / HMAC-SM3）与默认国际算法共用同一把 32 字节主密钥，无需新增密钥格式；
+`crypto-provider` 是进程级启动参数，同时作用于落盘加密与 webhook 签名。
+
+> **先升级二进制再切换。** 早于本次改动的二进制会把 `enc:v3:` 当作明文。必须先在全部实例仍使用
+> `crypto-provider: international` 时，让每个副本运行能识别 `enc:v3:` 的构建，然后再全局切换
+> `crypto-provider`。绝不可混用旧于 v3 的二进制与写入国密密文（`gm`）的实例；也绝不可对可能
+> 含 `enc:v3:` 行的数据库执行旧于 v3 的 `-migrate-encrypt`——旧二进制会把这些行当作明文再包成
+> `enc:v2:`，导致密文损坏。回退到旧于 v3 的二进制前，同样需先在能识别 v3 的构建上用
+> `-migrate-encrypt` 把全部 `enc:v3:` 行转换回去。
+
+推荐切换步骤（先让全部实例切到 `gm`，再迁移存量数据）：
+
+1. 先通知 webhook 订阅方（须早于切换）：`gm` 下 `X-Gateway-Signature` 变为
+   `sm3=<hex(HMAC-SM3(secret, raw body))>`，接收方需在第一个 `gm` 实例开始发送 webhook 前按
+   `sm3=` 前缀验签。
+2. 在全部实例的配置中设置 `crypto-provider: gm`（或 `-crypto-provider gm` /
+   `AIGATE_CRYPTO_PROVIDER=gm`）并重启。此时旧密文（`enc:v1:`/`enc:v2:` AES）仍可读，新写入已是
+   `enc:v3:sm4gcm:`；启动自检会报告 `encryption.provider=gm`，并在发现残留 `enc:v1:`/`enc:v2:`
+   AES 密文时告警、给出 `action: run -migrate-encrypt`。
+3. 以同一份配置执行一次一次性迁移：`aigate -config <file> -migrate-encrypt`（或设置
+   `AIGATE_CRYPTO_PROVIDER=gm` 并传入主密钥）。它把全部七列（含 `oidc_login_states.code_verifier`）
+   中的明文与 `enc:v1:`/`enc:v2:` AES 密文转换为 `enc:v3:sm4gcm:`，输出
+   `migrated`/`skipped`/`failed`；`failed > 0` 时命令以失败退出。迁移幂等，可重复执行。
+4. 清理 Redis 中 `aigate:pii:*` 旧 tokenvault 条目（或等待其 TTL 过期；未使用 Redis 时重启即
+   清空），避免残留旧算法产物。
+5. 确认全部实例启动自检无 `legacy_v1` 与 `unknown_key` 告警（`secret_rows` 中两者计数为 0），
+   且 `encryption.provider` 为 `gm`。
+
+回退到国际算法同理：先通知 webhook 接收方改按 `sha256=` 前缀验签（须早于第一个
+`international` 实例发送），再让全部实例切回 `crypto-provider: international` 并重启，执行
+`aigate -config <file> -migrate-encrypt` 把 `enc:v3:sm4gcm:` 转回 `enc:v2:`，并清理 `aigate:pii:*`
+旧条目。仅切换 provider 时无需配置 `-previous-master-key`。
 
 ## 管理助手
 
@@ -815,10 +890,10 @@ mysql -u... -p dbname < sql/20261228-admin-assistant.sql
 实时模型行。滚动升级期间不要在旧副本上编辑含实时协议的供应商模型；先升级全部副本（或只把实时流量
 与管理面模型编辑路由到已升级副本），升级完成后复核协议集合。保留实时模型行时回滚也同理。
 
-**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖全部六列，包括
-`settings.oidc_client_secret`、`assistant_config.internal_key_enc` 与
-`assistant_approvals.arguments_enc`。双密钥窗口内新旧密钥密文（含 OIDC 客户端密钥、助手内部密钥与
-审批参数密文）均可读；若移除旧密钥后这些列出现 `unrecoverable`，助手配置会显示 `ready=false`
+**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖全部七列，包括
+`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
+`assistant_approvals.arguments_enc` 与 `oidc_login_states.code_verifier`。双密钥窗口内新旧密钥密文
+（含 OIDC 客户端密钥、PKCE verifier、助手内部密钥与审批参数密文）均可读；若移除旧密钥后这些列出现 `unrecoverable`，助手配置会显示 `ready=false`
 （重新保存配置以重建内部密钥），参数密文无法解密的审批无法执行（拒绝或等待过期）。
 移除 `-previous-master-key` 前仍须清理旧 tokenvault 条目。
 
@@ -954,20 +1029,25 @@ webhook 投递、SMTP 与模型上游等全部出站面；永久拒绝集保持�
 | `check` | 字段 | 告警条件 |
 |---------|------|----------|
 | `mode` | `dev` | —（报告是否启用 `-dev`） |
-| `encryption` | `enabled`、`key_id`、`previous_key_id`（配置了旧密钥时另有 `rotation`: `on-startup`） | 未启用加密（未配置时 `key_id` / `previous_key_id` 为空） |
-| `ssrf` | `allow_private_upstreams`、`source`（`flag` / `env` / `default`） | 私网/回环上游被放行 |
+| `encryption` | `enabled`、`provider`、`key_id`、`previous_key_id`（配置了旧密钥时另有 `rotation`: `on-startup`） | 未启用加密（未配置时 `key_id` / `previous_key_id` 为空） |
+| `ssrf` | `allow_private_upstreams`、`source`（`flag` / `env` / `config` / `default`） | 私网/回环上游被放行 |
 | `admin_bootstrap` | `outcome`（`existing` / `configured` / `generated`；`generated` 时另有 `token`: `printed once`） | —（`generated` 表示 token 已在前述位置打印一次） |
-| `secret_rows` | `table`、`column`、`plaintext`、`current_key`、`legacy_v1`、`unknown_key`（逐列一条；存在明文行时另有 `action`: `run -migrate-encrypt`） | 存在明文、历史 `enc:v1:` 或 `unknown_key` 行（任何非当前密钥封存的 `enc:v2:`，含轮换窗口内的旧密钥行）；或加密未启用却存在密文；扫描失败则输出一条带 `error` 的告警 |
+| `secret_rows` | `table`、`column`、`plaintext`、`current_key`、`legacy_v1`、`unknown_key`（逐列一条；存在明文行，或 `gm` 下存在 `legacy_v1`/`unknown_key` 行时另有 `action`: `run -migrate-encrypt`） | 存在明文、历史 `enc:v1:` 或 `unknown_key` 行（任何非当前密钥且非当前算法目标格式的密文，含轮换窗口内的旧密钥行、`gm` 下残留的 `enc:v2:` AES 密文与跨算法密文）；或加密未启用却存在密文；扫描失败则输出一条带 `error` 的告警 |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-扫描的六列是 `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
-`settings.oidc_client_secret`、`assistant_config.internal_key_enc` 与
-`assistant_approvals.arguments_enc`。生产中的
-明文行只告警、不阻断启动：执行 `-migrate-encrypt` 或重新保存相关配置即可加密。`legacy_v1` 行在
-封存它的密钥（当前或旧密钥）仍配置时可读，双密钥轮换会将其改写为当前密钥 `enc:v2:`。`unknown_key`
-统计所有非当前密钥封存的 `enc:v2:` 行：轮换窗口内的旧密钥行包含在内，会由后台轮换改写；
-只有真正未知 key-id 或损坏的密文无法解密，需要找回封存它的密钥或重新录入该配置。自检在
-后台轮换启动之前执行，因此这些行会在该次启动告警。扫描失败只记一条告警，不阻断启动。
+扫描的七列是 `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`
+与 `oidc_login_states.code_verifier`。`encryption` 的 `provider` 报告当前 `crypto-provider`；
+`key_id`/`previous_key_id` 是主密钥在当前 provider 对应算法下的指纹（`international` 为 SHA-256
+前 8 字节 hex，`gm` 为 SM3 前 8 字节 hex）。生产中的明文行只告警、不阻断启动：执行
+`-migrate-encrypt` 或重新保存相关配置即可加密。`legacy_v1` 行在封存它的密钥（当前或旧密钥）
+仍配置时可读，双密钥轮换会将其改写为当前主密钥与当前算法的目标密文（`international` 为
+`enc:v2:`，`gm` 为 `enc:v3:sm4gcm:`）。`unknown_key` 统计所有非当前密钥与当前算法目标格式的
+密文：轮换窗口内的旧密钥行包含在内，会由后台轮换改写；`gm` 模式下残留的 `enc:v2:` AES 密文也
+计入 `unknown_key`，因此 `gm` 下存在 `legacy_v1` 或 `unknown_key` 时会附带
+`action: run -migrate-encrypt` 提示执行迁移。只有真正未知 key-id、未知算法或损坏的密文无法
+解密，需要找回封存它的密钥或重新录入该配置。自检在后台轮换启动之前执行，因此这些行会在该次
+启动告警。扫描失败只记一条告警，不阻断启动。
 
 ### 日志
 
@@ -1069,7 +1149,7 @@ schema 迁移仍以 `CHANGELOG.md` 的 0.4.0 Breaking 段与下方「仅 MySQL�
    `sql/20261230-agent-workdir.sql`（见「工作目录识别 schema 升级（仅 MySQL）」）。
 3. 所有副本用 0.3.0 当时的同一把主密钥启动 0.4.0，若它当时未配主密钥则现在配置一把（这一步
    不需要旧密钥）。
-4. 确认启动自检报告显示加密已启用、`key_id` 符合预期，且告警符合你的意图；随后验证请求正常。
+4. 确认启动自检报告显示加密已启用、`provider` 与 `key_id` 符合预期，且告警符合你的意图；随后验证请求正常。
 
 存量 `enc:v1:` 行仍可读（该行被更新时会重新加密为 `enc:v2:`，其余由双密钥轮换改写）。明文行
 只告警；需要加密请执行 `-migrate-encrypt`。
@@ -1084,8 +1164,9 @@ schema 迁移仍以 `CHANGELOG.md` 的 0.4.0 Breaking 段与下方「仅 MySQL�
    密钥 B 重新封存的行。必须先让全部旧环副本退出服务，再让新环副本开始提供服务；不得逐个
    滚动切换密钥环。不要只给部分副本配旧密钥。
 2. 网关会在后台轮换 `credentials.secrets_json`、`webhooks.secret`、
-   `settings.smtp_password`、`assistant_config.internal_key_enc` 与
-   `assistant_approvals.arguments_enc`；更新是条件更新，多副本并发安全。在每个副本上等待
+   `settings.smtp_password`、`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
+   `assistant_approvals.arguments_enc` 与 `oidc_login_states.code_verifier`；更新是条件更新，
+   多副本并发安全。在每个副本上等待
    `master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)`。
    `migrated` 与 `skipped` 属正常。若 `unrecoverable > 0`，这些行会记日志并永久跳过：找回
    能解密它们的密钥，或重新录入该条凭据 / webhook 密钥 / SMTP 密码（管理助手需重新保存配置重建
@@ -1407,9 +1488,11 @@ OIDC 单点登录同样属于 Unreleased 特性、不属于 0.4.0；其 `sql/202
 OIDC `settings` 列并创建 `oidc_login_states` 表，仅用于升级、只能执行一次，是启用 OIDC 的存量
 MySQL 实例所需脚本，见「OIDC 单点登录（SSO）」。用量页会话同样是 Unreleased 特性，不属于 0.4.0；
 其 `sql/20261229-usage-sessions.sql` 仅用于升级，见下方列表与说明。
-下方列表末尾四行按日期顺序附上 Unreleased 的 `sql/20261229-oidc-sso.sql`、
-`sql/20261229-agent-identification.sql`、`sql/20261229-usage-sessions.sql` 与
-`sql/20261230-agent-workdir.sql`（分别见对应专节说明），均须在启动新二进制前执行。
+下方列表末尾按日期顺序附上以下六个 Unreleased 脚本：`sql/20261229-oidc-sso.sql`、
+`sql/20261229-agent-identification.sql`、`sql/20261229-usage-sessions.sql`、
+`sql/20261230-agent-workdir.sql`、`sql/20261230-session-identify.sql` 与
+`sql/20261230-turns.sql`（分别见对应专节说明）；`agent-workdir` 必须先于 `session-identify`，
+`turns` 无顺序依赖（可在升级前任意时点执行），均须在启动新二进制前执行。
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # 用户/分组/全站限制 + quota_soft_alerts
@@ -1429,9 +1512,11 @@ mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_i
 mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs 的 session_key/session_id 两列 + session_key 索引
 mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.work_dir 列 + settings.agent_workdir_rules 列 + session_workdirs 表（Unreleased）
 mysql -u... -p dbname < sql/20261230-session-identify.sql      # settings.session_identify_rules 列 + sessions 表（迁移旧会话后删除 session_workdirs；Unreleased，含 ALTER TABLE 不可重复执行）
+mysql -u... -p dbname < sql/20261230-turns.sql                 # turns 表（Unreleased；可重复执行；无顺序依赖）
 ```
 
-`20261230` 的两个脚本必须按序执行：先 `agent-workdir` 建立旧工作目录表，再 `session-identify` 迁移并删除旧表。
+`20261230` 脚本中 `agent-workdir` 必须先执行（建立旧工作目录表），再由 `session-identify` 迁移并删除旧表；
+`sql/20261230-turns.sql` 无顺序依赖，可在升级前任意时点执行。
 
 **用量页会话（`sql/20261229-usage-sessions.sql`，Unreleased）。** 请在启动新二进制前执行本脚本。
 旧二进制会忽略新增列并继续把两列写成空默认值，因此脚本可在升级前先执行。两列在一条

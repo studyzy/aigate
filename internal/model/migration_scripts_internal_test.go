@@ -42,6 +42,7 @@ const (
 	agentIdentificationSQLPath = "../../sql/20261229-agent-identification.sql"
 	agentWorkdirSQLPath        = "../../sql/20261230-agent-workdir.sql"
 	sessionIdentifySQLPath     = "../../sql/20261230-session-identify.sql"
+	turnsSQLPath               = "../../sql/20261230-turns.sql"
 )
 
 // historicalAIModelsTable 是 0.2.x 升级窗口里的模型表名；用拼接写出以免本文件命中
@@ -509,4 +510,9 @@ func TestUsageSessionsMigration(t *testing.T) {
 	if strings.Contains(columnBlock, "AFTER") {
 		t.Errorf("%s 的 llm_usage_logs 加列块仍带 AFTER 位置子句", usageSessionsSQLPath)
 	}
+}
+
+// TestTurnsMigration 钉住轮次实体增量脚本的建表列集合与 sql/init.sql 一致。
+func TestTurnsMigration(t *testing.T) {
+	assertMigrationTablesMatchInit(t, turnsSQLPath, []string{"turns"})
 }

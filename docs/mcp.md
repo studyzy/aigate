@@ -23,7 +23,7 @@ are in [deploy.md](deploy.md); the console page is described in
 | `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | (empty) | Local manifest read once at startup to converge `source=manifest` `openapi` servers (audit actor `system/startup`); empty = no startup sync. An omitted `enabled` is `false` (fail-closed), so entries need an explicit `enabled: true`. |
 | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | (empty) | Trusted absolute root for local `spec_path` values (must exist, not be a symlink or `/`, not be world-writable); empty = all local specs are rejected and only `http(s)://` locations are accepted. |
 
-Precedence is flag > environment variable > default. The full configuration table is in
+Precedence is flag > environment variable > YAML file > default. The full configuration table is in
 [deploy.md](deploy.md). The per-call upstream timeout is configured per server with
 `timeout_seconds` (default 60) and applies **only to the context of a single RPC**, never to
 `http.Client.Timeout`: SSE is a long-lived connection and a client-level timeout would cut the

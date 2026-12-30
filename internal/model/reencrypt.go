@@ -27,10 +27,12 @@ import (
 var ErrMasterKeyNotConfigured = errors.New("master key is not configured")
 
 // ReencryptSecrets 把 credentials.secrets_json、webhooks.secret、settings.smtp_password、
-// settings.oidc_client_secret、assistant_config.internal_key_enc 与
-// assistant_approvals.arguments_enc 中的明文行就地加密。
+// settings.oidc_client_secret、assistant_config.internal_key_enc、
+// assistant_approvals.arguments_enc 与 oidc_login_states.code_verifier 中的明文行就地加密，
+// 并把已封存但算法或主密钥不是当前目标的密文重加密为当前 provider 与主密钥的密文。
 //
-// 幂等：空串与已封存（enc:v1:/enc:v2:）的行跳过（skipped）；单行失败只计入 failed 并输出告警，
+// 幂等：空串与已是当前目标密文的行跳过（skipped）；明文经 crypto.Seal 加密；
+// 已封存值经 crypto.Reencrypt 转换且仅 changed=true 时更新；单行失败只计入 failed 并输出告警，
 // 不中断整体迁移。仅当顶层读取失败时返回 err。
 func ReencryptSecrets(ctx context.Context, store *Store) (migrated, skipped, failed int, err error) {
 	if !crypto.Enabled() {
@@ -94,13 +96,23 @@ func ReencryptSecrets(ctx context.Context, store *Store) (migrated, skipped, fai
 	if err != nil {
 		return migrated, skipped, failed, err
 	}
+
+	m, s, f, err = reencryptColumn(ctx, store, "oidc_login_states", "code_verifier",
+		func(t *OIDCLoginState) uint { return t.ID },
+		func(t *OIDCLoginState) string { return t.CodeVerifier })
+	migrated += m
+	skipped += s
+	failed += f
+	if err != nil {
+		return migrated, skipped, failed, err
+	}
 	return migrated, skipped, failed, err
 }
 
-// reencryptColumn 对单表（table）的单列（column）执行「明文 → 密文」就地迁移：
-// 逐行加密，空串/已加密行计入 skipped，单行失败计入 failed 并记告警、不中断；
+// reencryptColumn 对单表（table）的单列（column）执行「明文加密 + 旧算法/旧密钥密文重加密」就地迁移：
+// 逐行计算目标值，空串/已是当前目标密文的行计入 skipped，单行失败计入 failed 并记告警、不中断；
 // 条件更新（id + 原值）不匹配说明扫描后被并发改写，计入 skipped 不覆盖新值。
-// 仅扫描失败时返回 err。idOf/valueOf 提取行 ID 与被加密列。
+// 仅扫描失败时返回 err。idOf/valueOf 提取行 ID 与被处理列。
 func reencryptColumn[T any, ID comparable](
 	ctx context.Context,
 	store *Store,
@@ -114,18 +126,18 @@ func reencryptColumn[T any, ID comparable](
 	}
 	for i := range rows {
 		row := &rows[i]
-		sealed, needed, sealErr := sealPlaintext(valueOf(row))
-		if sealErr != nil {
+		newValue, changed, migrateErr := migrateSecretValue(valueOf(row))
+		if migrateErr != nil {
 			failed++
-			slog.Warn("encryption migration failed", "table", table, "id", idOf(row), "error", sealErr)
+			slog.Warn("encryption migration failed", "table", table, "id", idOf(row), "error", migrateErr)
 			continue
 		}
-		if !needed {
+		if !changed {
 			skipped++
 			continue
 		}
 		updated, updateErr := updateSecretIfUnchanged(ctx, store, table, column,
-			idOf(row), valueOf(row), sealed)
+			idOf(row), valueOf(row), newValue)
 		if updateErr != nil {
 			failed++
 			slog.Warn("encryption migration failed", "table", table, "id", idOf(row), "error", updateErr)
@@ -141,14 +153,19 @@ func reencryptColumn[T any, ID comparable](
 	return migrated, skipped, failed, nil
 }
 
-// sealPlaintext 对「非空且未加密」的值做加密；返回值 needed=false 表示该行应跳过。
-func sealPlaintext(stored string) (sealed string, needed bool, err error) {
-	if strings.TrimSpace(stored) == "" || crypto.IsSealed(stored) {
+// migrateSecretValue 计算单行值的迁移目标：空白返回 changed=false（跳过）；未封存值用
+// crypto.Seal 加密并返回 changed=true；已封存值交给 crypto.Reencrypt 按其结果原样返回
+// （changed=false 表示已是当前 provider 与主密钥的目标密文）。
+func migrateSecretValue(stored string) (newValue string, changed bool, err error) {
+	if strings.TrimSpace(stored) == "" {
 		return "", false, nil
 	}
-	sealed, err = crypto.Seal(stored)
-	if err != nil {
-		return "", false, err
+	if !crypto.IsSealed(stored) {
+		newValue, err = crypto.Seal(stored)
+		if err != nil {
+			return "", false, err
+		}
+		return newValue, true, nil
 	}
-	return sealed, true, nil
+	return crypto.Reencrypt(stored)
 }

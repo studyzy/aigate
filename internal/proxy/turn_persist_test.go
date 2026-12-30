@@ -14,13 +14,15 @@
 package proxy_test
 
 // 本文件是数据面用量行写入轮次与请求日志 ID 的黑盒用例：请求头轮次分组、会话 + 最新真人
-// 提问推断分组（工具续跑稳定）、无会话头时单条随机键，以及请求日志未采集时 RequestID 为空。
+// 提问推断分组（工具续跑稳定）、无会话头时按首问派生会话并推断分组，以及请求日志未采集时
+// RequestID 为空。
 
 import (
 	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strings"
 	"testing"
 
 	"aigate/internal/model"
@@ -146,9 +148,9 @@ func TestUsageTurns_InferredGroupingAcrossToolRounds(t *testing.T) {
 	}
 }
 
-// TestUsageTurns_SingleWhenNoSessionOrHeader：无会话头、无轮次头时，两条相同请求各成单条：
-// 来源与 TurnID 为空、轮次键非空且互不相同。
-func TestUsageTurns_SingleWhenNoSessionOrHeader(t *testing.T) {
+// TestUsageTurns_SessionlessRequestsShareDerivedSession：无会话头、无轮次头时，两条相同请求按
+// 首条真人提问推断并共享派生的 aigate-auto: 会话与轮次键，TurnID 为空。
+func TestUsageTurns_SessionlessRequestsShareDerivedSession(t *testing.T) {
 	t.Parallel()
 
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
@@ -167,8 +169,8 @@ func TestUsageTurns_SingleWhenNoSessionOrHeader(t *testing.T) {
 		t.Fatalf("usage rows = %d, want 2", len(rows))
 	}
 	for i, row := range rows {
-		if row.TurnSource != "" {
-			t.Fatalf("rows[%d].TurnSource = %q, want empty", i, row.TurnSource)
+		if row.TurnSource != "inferred" {
+			t.Fatalf("rows[%d].TurnSource = %q, want inferred", i, row.TurnSource)
 		}
 		if row.TurnID != "" {
 			t.Fatalf("rows[%d].TurnID = %q, want empty", i, row.TurnID)
@@ -176,11 +178,17 @@ func TestUsageTurns_SingleWhenNoSessionOrHeader(t *testing.T) {
 		if len(row.TurnKey) != 64 {
 			t.Fatalf("rows[%d].TurnKey = %q, want 64 hex chars", i, row.TurnKey)
 		}
+		if !strings.HasPrefix(row.SessionID, "aigate-auto:") {
+			t.Fatalf("rows[%d].SessionID = %q, want derived aigate-auto: session", i, row.SessionID)
+		}
+		if len(row.SessionKey) != 64 {
+			t.Fatalf("rows[%d].SessionKey = %q, want 64 hex chars", i, row.SessionKey)
+		}
 		if row.RequestID != "" {
 			t.Fatalf("rows[%d].RequestID = %q, want empty", i, row.RequestID)
 		}
 	}
-	if rows[0].TurnKey == rows[1].TurnKey {
-		t.Fatalf("single-turn requests shared TurnKey %q", rows[0].TurnKey)
+	if rows[0].TurnKey != rows[1].TurnKey {
+		t.Fatalf("identical sessionless requests shared different TurnKeys %q vs %q", rows[0].TurnKey, rows[1].TurnKey)
 	}
 }

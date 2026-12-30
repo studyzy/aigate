@@ -127,8 +127,8 @@ func TestOIDCSecretReencryptAndRotate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CountSecretRows: %v", err)
 	}
-	if len(counts) != 6 {
-		t.Fatalf("CountSecretRows len = %d, want 6", len(counts))
+	if len(counts) != 7 {
+		t.Fatalf("CountSecretRows len = %d, want 7", len(counts))
 	}
 	got := counts[5]
 	want := model.SecretColumnCounts{Table: "settings", Column: "oidc_client_secret", CurrentKey: 2}

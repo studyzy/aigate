@@ -133,7 +133,10 @@ column, the `settings.agent_workdir_rules` column and the `session_workdirs` tab
 schema upgrade (MySQL only)"); `sql/20261230-session-identify.sql` adds the
 `settings.session_identify_rules` column, creates the `sessions` table, migrates the old `session_workdirs`
 rows and historical `llm_usage_logs` sessions into `sessions`, and drops the old table (see "Session
-identification schema upgrade (MySQL only)").
+identification schema upgrade (MySQL only)"); `sql/20261230-turns.sql` creates the `turns` table
+(`CREATE TABLE IF NOT EXISTS`, safe to re-run, no ordering dependency with the other `20261230` scripts,
+may be applied at any time before the upgrade; the table is write-only and historical rows are not
+backfilled; SQLite creates it through AutoMigrate).
 
 ## Production: Kingbase / openGauss
 
@@ -220,9 +223,9 @@ run only covers the PostgreSQL dialect path.
 
 ## Configuration reference
 
-Every option is available as both a command-line flag and a `AIGATE_*`
-environment variable. Precedence is: **flag > environment variable > default**.
-Configuration is validated at startup; an invalid value (unknown `db-type`,
+Every option is available as a command-line flag, an `AIGATE_*` environment
+variable and a YAML key. Precedence is: **flag > environment variable > YAML file > built-in default**
+(see "YAML configuration file" below). Configuration is validated at startup; an invalid value (unknown `db-type`,
 bad `timezone`, `usage-buffer < 1`, `webhook-buffer < 1`, a retention-days value
 outside `0`..`36500` (`webhook-delivery-retention-days`, `response-retention-days`,
 `mcp-call-retention-days`, `agent-call-retention-days`,
@@ -234,11 +237,18 @@ empty `request-log`/`callback` name or an invalid config object/path for either 
 for `-alert-config`, an unsupported `-memory` mode or an invalid memory config
 object/path, a malformed master key, a missing master key when `-dev` is not
 set, a `-previous-master-key` without `-master-key`, `-migrate-encrypt` without a
-master key, or an invalid alert rule)
-makes the process exit rather than fall back silently.
+master key, a `crypto-provider` other than `international`/`gm`, a YAML unknown
+key (including an unknown key whose value is `null`), a known key with a `null`
+value or a mismatched YAML type, or a missing/invalid YAML file)
+makes the process exit rather than fall back silently. An invalid environment
+variable overridden by an explicit command-line flag is no longer validated (for
+example `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` with `-response-background-timeout 90s`
+starts normally); an invalid environment variable or YAML value that is not
+overridden still refuses to start.
 
 | Flag | Environment variable | Default | Validation / notes |
 |------|----------------------|---------|--------------------|
+| `-config` | `AIGATE_CONFIG` | (empty) | Path to the YAML configuration file; empty means no file is read (no implicit discovery of `aigate.yaml` etc.). A missing/unreadable file, YAML syntax error, unknown key (including an unknown key with value `null`), known key with a `null` value, or type mismatch refuses to start; `config` cannot be written in YAML. See "YAML configuration file". |
 | `-addr` | `AIGATE_ADDR` | `:8080` | Listen address. Must not be empty. |
 | `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | `sqlite`, `mysql`, `postgres`, `kingbase` or `opengauss`. |
 | `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite file path, MySQL DSN, or PostgreSQL DSN (`postgres`, `kingbase`, `opengauss`). Must not be empty. |
@@ -255,10 +265,11 @@ makes the process exit rather than fall back silently.
 | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | `false` | When quota reservation infrastructure fails (e.g. a database error), fail closed with `503` by default; set `true` to warn and admit the request without a reservation. Quota-limit rejections stay enforced either way. Must be a boolean. |
 | `-redis-url` | `AIGATE_REDIS_URL` | (empty) | Redis URL shared by rate limiting **and** routing runtime state (inflight, latency, health cooldown): `redis://` or `rediss://` (e.g. `redis://user:pass@host:6379/0`). Empty = in-process limiter and per-instance routing metrics, **per instance only** (correct for a single replica); a production multi-replica deployment **must** set Redis or each replica counts and routes on its own state. An invalid URL rejects startup (`invalid redis-url: ...`); a failed startup Ping only warns. See "Rate limiting" and "Routing runtime metrics". |
 | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | (empty) | Bootstrap admin token. Empty means "generate and print once". |
-| `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false` (`true` with `-dev`) | Allow private/loopback upstreams. Without `-dev` the default `false` denies them; opt in explicitly with `true` (or run with `-dev`). An explicit flag or env value always wins over the mode default. See "Upstream SSRF policy". |
-| `-master-key` | `AIGATE_MASTER_KEY` | (empty) | AES-256-GCM master key: 64 hex characters or base64 decoding to 32 bytes. **Required unless `-dev` is set**: without either the process refuses to start. With `-dev`, empty disables encryption (plaintext storage plus a startup warning). See "Secret encryption". |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of the six encrypted columns to the current key. Remove it only after clearing old tokenvault entries. See "Secret encryption". |
-| `-migrate-encrypt` | — | `false` | One-off start-up switch: encrypt existing plaintext secret rows and exit without serving. Requires `-master-key`. See "Secret encryption". |
+| `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false` (`true` with `-dev`) | Allow private/loopback upstreams. Without `-dev` the default `false` denies them; opt in explicitly with `true` (or run with `-dev`). An explicit flag, env value or YAML key always wins over the mode default. See "Upstream SSRF policy". |
+| `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | Crypto algorithm provider: `international` (AES-256-GCM / SHA-256 / HMAC-SHA256) or `gm` (SM4-GCM / SM3 / HMAC-SM3); applies to both encryption at rest and webhook signatures. Any other value refuses to start. See "Secret encryption". |
+| `-master-key` | `AIGATE_MASTER_KEY` | (empty) | Encryption master key (algorithm selected by `-crypto-provider`: AES-256-GCM for `international`, SM4-GCM for `gm`): 64 hex characters or base64 decoding to 32 bytes; under `gm` the 16-byte SM4 key is derived from the same master key via HKDF-SM3. **Required unless `-dev` is set**: without either the process refuses to start. With `-dev`, empty disables encryption (plaintext storage plus a startup warning). Prefer passing sensitive values via the environment or `-master-key`. See "Secret encryption". |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of all seven encrypted columns to the current master key and current algorithm. Remove it only after clearing old tokenvault entries. Switching only `crypto-provider` without changing the master key does not start rotation; run `-migrate-encrypt` instead. See "Secret encryption". |
+| `-migrate-encrypt` | — | `false` | One-off start-up switch: migrate existing plaintext and legacy ciphertext rows (`enc:v1:`, old-key `enc:v2:`, and ciphertexts of another algorithm) to the current master key and current algorithm target across all seven columns, then exit without serving; exits non-zero when `failed > 0`. Requires `-master-key`. See "Secret encryption". |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `es` or `cls`. An unknown name is rejected at startup. Enabling it registers `GET /admin/request-logs` and `GET /admin/request-logs/{id}`. |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON object handed verbatim to the request-log plugin; a non-empty value must be a valid JSON object. |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-request-log-config`. **Put backend credentials (ES or CLS) here**, not in the inline flag or argv. |
@@ -324,6 +335,38 @@ How the fields are filled:
 - `commit` / `build_time` come from the Go toolchain's VCS stamp unless injected.
 - `dirty` is only meaningful for builds made directly from a working tree. Docker
   and CI builds copy a clean tree, so it is always `false` there.
+
+### YAML configuration file
+
+`-config <path>` (or `AIGATE_CONFIG`) selects a YAML configuration file; when unset no
+file is read and no `aigate.yaml` is discovered implicitly. Key rules:
+
+- **Names**: top-level flat YAML keys equal the command-line flag name without its
+  leading `-`, e.g. `db-dsn` ↔ `-db-dsn` ↔ `AIGATE_DB_DSN`; environment variable =
+  `AIGATE_` + upper-case key with `-` replaced by `_`. Nested sections are not supported.
+- **Precedence**: command-line flag > environment variable > YAML file > built-in
+  default, resolved independently per option.
+- **Strict validation**: unknown keys (including an unknown key whose value is `null`),
+  known keys with a `null` value, type mismatches (integers must be YAML integers,
+  booleans YAML booleans, durations valid Go duration strings such as `30m`, strings
+  YAML strings), missing files and YAML syntax errors refuse startup;
+  `request-log-config`, `callback-config`, `memory-config` and `alert-config` remain
+  JSON object strings in YAML. `config` is not a YAML key and cannot appear in the file.
+- **Environment override**: an invalid environment variable overridden by an explicit
+  command-line flag is ignored for value selection and validation; an unoverridden
+  non-empty invalid environment variable still refuses startup (an empty environment
+  variable is treated as unset).
+- **Sensitive values**: `master-key`, `previous-master-key` and `init-admin-token` may
+  be written in YAML, but prefer environment variables or command-line flags; restrict
+  the file to mode `0600`.
+
+See [`docs/aigate.example.yaml`](aigate.example.yaml) for an example. Start with:
+
+```bash
+aigate -config /etc/aigate/config.yaml
+# or
+AIGATE_CONFIG=/etc/aigate/config.yaml aigate
+```
 
 ## MemoryCore integration
 
@@ -843,37 +886,49 @@ immediately without restarting the gateway; password login and existing access t
 
 ## Secret encryption
 
-Six columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
+Seven columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
 upstream `ai_model` row references one by `credential_id`), `webhooks.secret`,
 `settings.smtp_password` (the SMTP password, write-only and never returned by the API),
 `settings.oidc_client_secret` (the OIDC client secret, write-only and never returned by the API),
 `assistant_config.internal_key_enc` (the management assistant's internal API key, write-only
-and never returned by the API) and `assistant_approvals.arguments_enc` (sealed approval
-arguments, cleared to empty when the approval reaches a terminal state). Model rows carry no
-key of their own. The six columns are encrypted on write under the same policy.
+and never returned by the API), `assistant_approvals.arguments_enc` (sealed approval
+arguments, cleared to empty when the approval reaches a terminal state) and
+`oidc_login_states.code_verifier` (the PKCE code verifier for an OIDC login, created with the
+login state and opportunistically cleared on callback consumption or expiry, so it can persist
+for a while). Model rows carry no key of their own. The seven columns are encrypted on write
+under the same policy.
 
 **Coverage note.** `-previous-master-key` rotation, `-migrate-encrypt` and the startup security
-self-check scan all six columns (`credentials.secrets_json`, `webhooks.secret`,
+self-check scan all seven columns (`credentials.secrets_json`, `webhooks.secret`,
 `settings.smtp_password`, `settings.oidc_client_secret`, `assistant_config.internal_key_enc`,
-`assistant_approvals.arguments_enc`), including the OIDC client secret.
+`assistant_approvals.arguments_enc` and `oidc_login_states.code_verifier`), including the OIDC
+client secret and PKCE verifier.
 
 | State | Behaviour |
 |-------|-----------|
 | No master key, `-dev` not set | The process refuses to start: `master key is required unless -dev is set: pass -master-key or AIGATE_MASTER_KEY, or use -dev`. |
 | No master key with `-dev` | Values are stored as plaintext. The gateway logs a warning at startup: `AIGATE_MASTER_KEY is not configured: credential secrets and upstream api keys will be stored in plaintext...`. |
-| Master key configured | New writes are encrypted with AES-256-GCM; the stored value is `enc:v2:<key-id>:<base64(nonce‖ciphertext)>`. Reads and forwards transparently decrypt to the plaintext for the upstream. |
+| Master key configured | New writes are encrypted according to `-crypto-provider`: `international` uses AES-256-GCM and stores `enc:v2:<key-id>:<base64(nonce‖ciphertext)>`; `gm` uses SM4-GCM and stores `enc:v3:sm4gcm:<key-id>:<base64(nonce‖ciphertext)>`. Reads and forwards transparently decrypt to the plaintext for the upstream. |
 | Malformed master key | The process refuses to start and reports why. |
 
-**Ciphertext format.** `key-id` is the first 8 bytes of the SHA-256 of the raw 32-byte key,
-written as 16 lowercase hex characters. A `v2` ciphertext is decrypted with the key whose
-`key-id` matches — the current key, or the previous key during a rotation window. Legacy
-`enc:v1:<base64(nonce‖ciphertext)>` ciphertexts stay readable: they carry no key id, so the
-gateway tries the current key and then the previous key. A value with neither prefix is treated
-as plaintext.
+**Ciphertext format.** Under `international`, `key-id` is the first 8 bytes of the SHA-256 of
+the raw 32-byte key; under `gm`, it is the first 8 bytes of the SM3 of the same 32 bytes; both
+are written as 16 lowercase hex characters. `v2` ciphertexts use AES-256-GCM; `v3` ciphertexts
+(`enc:v3:<alg>:<key-id>:<base64(nonce‖ciphertext)>`, currently `alg` is only `sm4gcm`) use
+SM4-GCM with the 16-byte SM4 key derived as
+`HKDF-SM3(ikm=master key, salt=nil, info="aigate:crypto:sm4-key", L=16)`. A `v2`/`v3`
+ciphertext is decrypted with the key whose fingerprint for the ciphertext's own algorithm
+matches — the current key, or the previous key during a rotation window. Reading does not
+depend on the current `crypto-provider`: both modes can read `enc:v1:`, `enc:v2:` and
+`enc:v3:`. Legacy `enc:v1:<base64(nonce‖ciphertext)>` ciphertexts (AES, no key id) stay
+readable: the gateway tries the current key and then the previous key. An unknown algorithm,
+unknown `key-id`, missing separator or corrupt ciphertext is an error and is never returned as
+plaintext; a value with none of the three prefixes is treated as plaintext.
 
 **Master key format.** It must decode to exactly 32 bytes, given as either 64
 hex characters or a base64 value (standard or URL-safe, padded or unpadded).
-Generate one, for example, with:
+`international` and `gm` share the same 32-byte master key (the `gm` SM4 key is derived
+from it). Generate one, for example, with:
 
 ```bash
 openssl rand -hex 32
@@ -881,17 +936,16 @@ openssl rand -hex 32
 
 **"Configured means new writes are encrypted."** Enabling `-master-key` changes
 how *new and updated* values are written; it does **not** rewrite rows already
-stored in plaintext. Forwarding keeps working during the transition because the
-reader treats any value without the `enc:v1:`/`enc:v2:` prefix as plaintext (and
-decrypts values that have one). To encrypt the existing rows in place, run the
-one-off migration:
+stored in plaintext; switching only `crypto-provider` also does not rewrite existing
+ciphertexts to the new algorithm — run the one-off migration. Forwarding keeps working
+during the transition because the reader treats any value without the
+`enc:v1:`/`enc:v2:`/`enc:v3:` prefix as plaintext (and decrypts values that have one).
+To convert and encrypt the existing rows in place, run the one-off migration with the
+same configuration the gateway uses:
 
 ```bash
-# Encrypt existing plaintext secret rows, then exit (no server is started).
-bin/aigate -db-type mysql \
-  -db-dsn '<DSN>' \
-  -master-key '<key>' \
-  -migrate-encrypt
+# Convert plaintext and old-key/old-algorithm ciphertexts to the current master key and algorithm, then exit (no server is started).
+bin/aigate -config /etc/aigate/config.yaml -migrate-encrypt
 ```
 
 The migration prints a single summary line:
@@ -900,40 +954,49 @@ The migration prints a single summary line:
 encryption migration finished: migrated=<n> skipped=<n> failed=<n>
 ```
 
-- `migrated` — plaintext rows that were encrypted in this run.
-- `skipped` — rows that were already ciphertext (`enc:v1:` or `enc:v2:`, under
-  any key) or empty. The migration does not rotate keys; use the rotation
-  procedure below for that.
-- `failed` — rows that could not be encrypted; the run does not abort on the
-  first failure, so review the log for these.
+- `migrated` — plaintext rows that were encrypted in this run, or sealed rows converted to
+  the current master key and current algorithm target (`enc:v2:` for `international`,
+  `enc:v3:sm4gcm:` for `gm`).
+- `skipped` — rows that are empty, already sealed with the current master key and current
+  algorithm target, or concurrently rewritten after the scan.
+- `failed` — rows that could not be encrypted/decrypted or updated; the run does not abort
+  on the first failure, so review the log for these; the command exits non-zero when
+  `failed > 0`.
 
-The migration is **idempotent**: re-running it skips already-encrypted rows and
-does not double-encrypt. It requires a master key; run without one it exits with
-`-migrate-encrypt requires a master key`.
+The migration is **idempotent**: re-running it skips ciphertext already in the target format
+and under the current key, and does not double-encrypt. It covers all seven columns
+(including `oidc_login_states.code_verifier`) and requires a master key; run without one it
+exits with `-migrate-encrypt requires a master key (-master-key or AIGATE_MASTER_KEY)`.
+Without `-previous-master-key`, ciphertexts sealed by an old key cannot be decrypted and are
+counted as `failed`; to rotate the key and algorithm together, configure the previous key and
+run the migration or background rotation.
 
 **Online key rotation.** Set the new key as `-master-key` and the old key as
 `-previous-master-key` (or `AIGATE_MASTER_KEY` / `AIGATE_PREVIOUS_MASTER_KEY`).
 The previous key requires a current key and must differ from it (same format);
 an invalid or identical pair refuses startup. When both are configured, startup
-launches a background rotation over `credentials.secrets_json`, `webhooks.secret`,
-`settings.smtp_password`, `assistant_config.internal_key_enc` and
-`assistant_approvals.arguments_enc` on every replica. Rows are rewritten from `enc:v1:`
-or old-key `enc:v2:` to a current-key `enc:v2:` with conditional updates, so
-concurrent writes are never overwritten; every replica can run it safely.
-The rotation result counts:
+launches a background rotation over all seven columns (`credentials.secrets_json`,
+`webhooks.secret`, `settings.smtp_password`, `settings.oidc_client_secret`,
+`assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc` and
+`oidc_login_states.code_verifier`) on every replica. Rows are rewritten from `enc:v1:`,
+old-key ciphertext or ciphertext of another algorithm to the current master key and
+current algorithm target (`enc:v2:` for `international`, `enc:v3:sm4gcm:` for `gm`)
+with conditional updates, so concurrent writes are never overwritten; every replica
+can run it safely. The rotation result counts:
 
-- `migrated` — rows rewritten to a current-key `enc:v2:`.
-- `skipped` — rows already sealed with the current key, plaintext, or
-  concurrently rewritten (the conditional update did not match). Empty rows are
-  not scanned by the rotation.
+- `migrated` — rows rewritten to the current master key and current algorithm target.
+- `skipped` — rows already sealed with the current master key and current algorithm target,
+  plaintext, or concurrently rewritten (the conditional update did not match). Empty rows
+  are not scanned by the rotation.
 - `unrecoverable` — rows that are sealed but cannot be decrypted with the
-  current or previous key (unknown `key-id` or corrupt ciphertext). They are
-  logged with the table and row ID (never the value) and skipped permanently;
+  current or previous key (unknown `key-id`, unknown algorithm or corrupt ciphertext).
+  They are logged with the table and row ID (never the value) and skipped permanently;
   they are not retried. Fix by restoring the key that can decrypt those rows or
   by re-entering that credential, webhook secret or SMTP password; re-save the
   assistant config to rebuild the internal key (`assistant_config.internal_key_enc`),
   and deny/cancel an approval whose sealed arguments (`assistant_approvals.arguments_enc`)
-  cannot be decrypted. Resolve these rows before removing `-previous-master-key`.
+  cannot be decrypted; expired OIDC login-state rows disappear through cleanup. Resolve
+  these rows before removing `-previous-master-key`.
 - `failed` — rows whose update failed, and scan failures. These are retried every
   minute until they succeed or the process shuts down.
 
@@ -941,7 +1004,8 @@ Completion is logged as
 `master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)`
 with `migrated`, `skipped` and `unrecoverable` counts; `unrecoverable > 0` adds a
 `WARN` line. Without a previous key no background rotation runs (`enc:v1:` rows
-stay readable).
+stay readable); switching only `crypto-provider` without changing the master key also
+does not start rotation — run `-migrate-encrypt` explicitly.
 
 **Clear tokenvault entries before removing the old key.** Guardrail `tokenize`
 mappings are sealed with the master key and are **not** part of the DB rotation.
@@ -955,11 +1019,61 @@ are cleaned up; new writes still succeed. Clear the `aigate:pii:*` keys in a
 maintenance window (or confirm they have expired) before removing the previous
 key.
 
+**tokenvault when switching crypto-provider.** Guardrail `tokenize` dedupe indexes use the current
+provider's digest (HMAC-SHA256 for `international`, HMAC-SM3 for `gm`), the dedupe subkey is
+derived from the master key with the provider's HKDF digest (HKDF-SHA256 for `international`,
+HKDF-SM3 for `gm`), and mapping values are sealed by `crypto.Seal` (`enc:v2:` for `international`,
+`enc:v3:` for `gm`). After a provider switch, old `aigate:pii:*` entries in Redis are not matched
+by the new dedupe index; the old ciphertext itself remains decryptable and entries expire by their
+existing TTL. To satisfy the GM requirement that Redis contains no old-algorithm artifacts, clear
+`aigate:pii:*` after the switch (or wait for its TTL).
+
 > **Back up the master key and keep it safe.** There is no key-escrow or
 > recovery path: if the master key is lost, every encrypted value becomes
 > unreadable and upstream calls fail. Store it in your secret manager, not in
 > the repository or the database. Rotation requires both keys to be configured
 > as described above; see "Upgrading to 0.4.0 and rotating the master key".
+
+### Switching to the GM crypto provider
+
+The GM algorithms (SM4-GCM / SM3 / HMAC-SM3) share the same 32-byte master key as the default
+international algorithms; no new key format is required. `crypto-provider` is a process-level
+startup setting that applies to both encryption at rest and webhook signatures.
+
+> **Upgrade binaries before switching.** Binaries predating the GM provider treat `enc:v3:` as
+> plaintext. Every replica must first run a build that understands `enc:v3:` while all replicas
+> are still on `crypto-provider: international`, then flip `crypto-provider` globally. Never mix
+> pre-v3 binaries with replicas writing GM ciphertext (`gm`), and never run a pre-v3
+> `-migrate-encrypt` against a database that may contain `enc:v3:` rows: a pre-v3 binary treats
+> them as plaintext and wraps them as `enc:v2:`, which breaks them. Likewise convert all
+> `enc:v3:` rows back with `-migrate-encrypt` on a v3-aware build before rolling back to a pre-v3
+> binary.
+
+Recommended switch (move every replica to `gm` first, then migrate the stored data):
+
+1. Notify webhook subscribers ahead of the switch: under `gm`, `X-Gateway-Signature` changes to
+   `sm3=<hex(HMAC-SM3(secret, raw body))>`, so receivers must verify the `sm3=` prefix before the
+   first `gm` replica starts sending webhooks.
+2. Set `crypto-provider: gm` (or `-crypto-provider gm` / `AIGATE_CRYPTO_PROVIDER=gm`) on every
+   replica and restart. Existing ciphertexts (`enc:v1:`/`enc:v2:` AES) stay readable while new
+   writes already use `enc:v3:sm4gcm:`; the startup self-check reports `encryption.provider=gm`
+   and warns with `action: run -migrate-encrypt` when residual `enc:v1:`/`enc:v2:` AES
+   ciphertexts are found.
+3. Run the one-off migration with the same configuration: `aigate -config <file> -migrate-encrypt`
+   (or set `AIGATE_CRYPTO_PROVIDER=gm` and provide the master key). It converts plaintext and
+   `enc:v1:`/`enc:v2:` AES ciphertexts in all seven columns (including
+   `oidc_login_states.code_verifier`) to `enc:v3:sm4gcm:`, reporting `migrated`/`skipped`/`failed`
+   and exiting non-zero when `failed > 0`. The migration is idempotent and can be re-run.
+4. Clear the old tokenvault entries under `aigate:pii:*` in Redis (or wait for their TTL;
+   in-process entries without Redis are cleared by a restart) so no old-algorithm artifacts remain.
+5. Confirm every replica's startup self-check has no `legacy_v1` or `unknown_key` warnings
+   (`secret_rows` counts for both are 0) and reports `encryption.provider=gm`.
+
+Rolling back to the international algorithms works the same way: first notify webhook receivers
+to expect `sha256=` before the first `international` replica sends, then switch every replica back
+to `crypto-provider: international`, restart, run `aigate -config <file> -migrate-encrypt` to
+convert `enc:v3:sm4gcm:` back to `enc:v2:`, and clear old `aigate:pii:*` entries. Switching only
+the provider does not require `-previous-master-key`.
 
 ## Management assistant
 
@@ -1015,10 +1129,11 @@ replicas first (or route realtime traffic and admin model edits only to upgraded
 verify the protocol set after the rollout. The same applies to a rollback with realtime rows present.
 
 **Master key rotation.** The rotation, `-migrate-encrypt` and the startup security self-check now
-cover all six columns, including `settings.oidc_client_secret`,
-`assistant_config.internal_key_enc` and `assistant_approvals.arguments_enc`. During the dual-key
-window both the old and new ciphertexts remain readable, including the OIDC client secret, the
-assistant's internal key and sealed pending approval arguments. If these columns are `unrecoverable`
+cover all seven columns, including `settings.oidc_client_secret`,
+`assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc` and
+`oidc_login_states.code_verifier`. During the dual-key window both the old and new ciphertexts
+remain readable, including the OIDC client secret, the PKCE verifier, the assistant's internal key
+and sealed pending approval arguments. If these columns are `unrecoverable`
 after removing the previous key, the assistant config reports `ready=false` (re-save it to rebuild
 the internal key) and an approval whose sealed arguments cannot be decrypted cannot be executed
 (deny or let it expire). Clear old tokenvault entries before removing `-previous-master-key` as
@@ -1192,25 +1307,29 @@ never prints key material or tokens. Each finding is one structured slog line
 | `check` | Fields | Warns when |
 |---------|--------|------------|
 | `mode` | `dev` | — (reports whether `-dev` is active) |
-| `encryption` | `enabled`, `key_id`, `previous_key_id` (plus `rotation`: `on-startup` while a previous key is configured) | encryption is disabled (`key_id` / `previous_key_id` are empty when not configured) |
-| `ssrf` | `allow_private_upstreams`, `source` (`flag` / `env` / `default`) | private/loopback upstreams are allowed |
+| `encryption` | `enabled`, `provider`, `key_id`, `previous_key_id` (plus `rotation`: `on-startup` while a previous key is configured) | encryption is disabled (`key_id` / `previous_key_id` are empty when not configured) |
+| `ssrf` | `allow_private_upstreams`, `source` (`flag` / `env` / `config` / `default`) | private/loopback upstreams are allowed |
 | `admin_bootstrap` | `outcome` (`existing` / `configured` / `generated`; plus `token`: `printed once` when `generated`) | — (`generated` means the token was printed once at startup) |
-| `secret_rows` | `table`, `column`, `plaintext`, `current_key`, `legacy_v1`, `unknown_key` (one line per column; plus `action`: `run -migrate-encrypt` when plaintext rows exist) | any plaintext, legacy `enc:v1:`, or `unknown_key` row (any `enc:v2:` row not sealed by the current key, including old-key rows during a rotation window); or ciphertext rows while encryption is disabled; a failed scan is one line with `error` |
+| `secret_rows` | `table`, `column`, `plaintext`, `current_key`, `legacy_v1`, `unknown_key` (one line per column; plus `action`: `run -migrate-encrypt` when plaintext rows exist, or when in `gm` mode `legacy_v1`/`unknown_key` rows exist) | any plaintext, legacy `enc:v1:`, or `unknown_key` row (any ciphertext not sealed by the current key and current algorithm target, including old-key rows during a rotation window, residual `enc:v2:` AES rows under `gm`, and cross-algorithm ciphertexts); or ciphertext rows while encryption is disabled; a failed scan is one line with `error` |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-The six scanned columns are `credentials.secrets_json`, `webhooks.secret`,
-`settings.smtp_password`, `settings.oidc_client_secret`, `assistant_config.internal_key_enc` and
-`assistant_approvals.arguments_enc`. Plaintext rows in production are only warned about and
-do not block startup: run `-migrate-encrypt` or re-save the configuration to
-encrypt them. `legacy_v1` rows remain readable while the key that sealed them is
-configured (current or previous); the dual-key rotation rewrites them to
-current-key `enc:v2:`. `unknown_key` counts every `enc:v2:` row not sealed by the
-current key: old-key `enc:v2:` rows in a rotation window are included and will be
-rewritten by the background rotation. Only a truly unknown key-id or corrupt
-ciphertext cannot be decrypted and needs the sealing key restored or that
-configuration re-entered. The self-check runs before the background rotation
-starts, so those rows warn on that startup. A failed scan is reported as one
-warning and does not block startup.
+The seven scanned columns are `credentials.secrets_json`, `webhooks.secret`,
+`settings.smtp_password`, `settings.oidc_client_secret`, `assistant_config.internal_key_enc`,
+`assistant_approvals.arguments_enc` and `oidc_login_states.code_verifier`. The `encryption`
+`provider` field reports the current `crypto-provider`; `key_id`/`previous_key_id` are the master
+key's fingerprint for the provider's algorithm (first 8 bytes of SHA-256 as hex under
+`international`, of SM3 as hex under `gm`). Plaintext rows in production are only warned about
+and do not block startup: run `-migrate-encrypt` or re-save the configuration to encrypt them.
+`legacy_v1` rows remain readable while the key that sealed them is configured (current or
+previous); the dual-key rotation rewrites them to the current master key and current algorithm
+target (`enc:v2:` under `international`, `enc:v3:sm4gcm:` under `gm`). `unknown_key` counts every
+ciphertext not sealed by the current key and current algorithm target: old-key rows in a rotation
+window are included and will be rewritten by the background rotation; residual `enc:v2:` AES
+ciphertexts under `gm` are also counted as `unknown_key`, so in `gm` mode any `legacy_v1` or
+`unknown_key` rows add `action: run -migrate-encrypt`. Only a truly unknown key-id, unknown
+algorithm or corrupt ciphertext cannot be decrypted and needs the sealing key restored or that
+configuration re-entered. The self-check runs before the background rotation starts, so those
+rows warn on that startup. A failed scan is reported as one warning and does not block startup.
 
 ### Logging
 
@@ -1337,7 +1456,7 @@ the production default is now `false`.
 3. Start 0.4.0 on all replicas with the same master key the 0.3.0 deployment used,
    or set a master key now if it had none (no previous key is needed in this step).
 4. Confirm the startup self-check reports encryption enabled with the expected
-   `key_id`, and that its warnings match your intent; then verify requests work.
+   `provider` and `key_id`, and that its warnings match your intent; then verify requests work.
 
 Existing `enc:v1:` rows stay readable (any row that is updated is re-encrypted as
 `enc:v2:`, and the dual-key rotation rewrites the rest). Plaintext rows are only
@@ -1356,8 +1475,9 @@ Every replica must run 0.4.0, and the key ring must switch on all replicas toget
    requests; never roll the key-ring change replica by replica. Do not configure
    the previous key on only some replicas.
 2. The gateway starts background rotation of `credentials.secrets_json`,
-   `webhooks.secret`, `settings.smtp_password`, `assistant_config.internal_key_enc`
-   and `assistant_approvals.arguments_enc`; concurrent replicas are safe
+   `webhooks.secret`, `settings.smtp_password`, `settings.oidc_client_secret`,
+   `assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc` and
+   `oidc_login_states.code_verifier`; concurrent replicas are safe
    because updates are conditional. On every replica wait for
    `master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)`.
    `migrated` and `skipped` are normal. If `unrecoverable > 0`, those rows are
@@ -1735,8 +1855,10 @@ not part of 0.4.0; its `sql/20261229-usage-sessions.sql` is upgrade-only and is 
 it for the sessions feature. The last lines of the block below also append the Unreleased
 `sql/20261229-oidc-sso.sql`, `sql/20261229-agent-identification.sql` and
 `sql/20261229-usage-sessions.sql` scripts plus the Unreleased `sql/20261230-agent-workdir.sql`
-script in date order (see their dedicated sections); all must be
-applied before starting the new binary.)
+`sql/20261230-session-identify.sql` and `sql/20261230-turns.sql` scripts in date order (see their
+dedicated sections); `agent-workdir` must run before `session-identify`, `turns` has no ordering
+dependency and may be applied at any time before the upgrade, and all must be applied before
+starting the new binary.)
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # user/group/site limits + quota_soft_alerts
@@ -1756,10 +1878,13 @@ mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_i
 mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs session_key/session_id columns + session_key index
 mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.work_dir + settings.agent_workdir_rules columns + session_workdirs table (Unreleased)
 mysql -u... -p dbname < sql/20261230-session-identify.sql      # settings.session_identify_rules column + sessions table (migrates and drops session_workdirs; Unreleased; non-idempotent ALTER TABLE)
+mysql -u... -p dbname < sql/20261230-turns.sql                 # turns table (Unreleased; safe to re-run; no ordering dependency)
 ```
 
-The two `20261230` scripts must run in order: `agent-workdir` creates the old workdir table, then
-`session-identify` migrates its rows and drops it.
+The `20261230` scripts have one ordering requirement: `agent-workdir` creates the old workdir table
+and `session-identify` migrates its rows and drops it, so `agent-workdir` must run before
+`session-identify`; `sql/20261230-turns.sql` has no ordering dependency and may be applied at any time
+before the upgrade.
 
 **Usage page sessions (`sql/20261229-usage-sessions.sql`, Unreleased).** Run this script before
 starting the new binary. The old binary ignores the new columns and keeps writing them with their

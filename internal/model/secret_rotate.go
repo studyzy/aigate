@@ -23,7 +23,7 @@ import (
 
 // RotateResult 汇总一次密文轮换的结果。
 // Unrecoverable 是终态（损坏密文或未知 key-id，不重试、不阻断完成）；
-// Failed 是单行条件更新失败（可重试）；Skipped 含明文、已是当前密钥的 v2 与并发改写冲突。
+// Failed 是单行条件更新失败（可重试）；Skipped 含明文、已是当前 provider 目标密文与并发改写冲突。
 type RotateResult struct {
 	Migrated      int
 	Skipped       int
@@ -38,11 +38,13 @@ type SecretColumnCounts struct {
 }
 
 // RotateSecrets 把 credentials.secrets_json、webhooks.secret、settings.smtp_password、
-// settings.oidc_client_secret、assistant_config.internal_key_enc 与
-// assistant_approvals.arguments_enc 中旧密钥加密的密文就地重加密为当前密钥的 v2 密文。
+// settings.oidc_client_secret、assistant_config.internal_key_enc、
+// assistant_approvals.arguments_enc 与 oidc_login_states.code_verifier 中旧密钥或旧算法
+// 加密的密文就地重加密为当前 provider（international=v2，gm=v3:sm4gcm）与当前密钥的密文。
 //
-// 仅扫描非空值：明文与已是当前密钥的 v2 计入 Skipped（不重加密）；v1 或旧密钥 v2 经
-// crypto.Reencrypt 重加密后按「id + 原值」条件更新，条件不匹配（并发改写）计入 Skipped，
+// 仅扫描非空值：明文与已是当前 provider 目标格式且 key-id 匹配当前密钥的密文计入 Skipped
+// （不重加密）；v1、旧密钥 v2 与算法不符的密文（如 gm 下的 v2 AES、international 下的 v3 SM4）
+// 经 crypto.Reencrypt 重加密后按「id + 原值」条件更新，条件不匹配（并发改写）计入 Skipped，
 // 单行 DB 更新失败计入 Failed 并告警、不中断；损坏或未知 key-id 的行计入 Unrecoverable
 // 并告警（绝不记录密文值），不重试也不阻断整体完成。未启用主密钥返回 ErrMasterKeyNotConfigured；
 // 扫描失败或 ctx 取消时返回 (result, err)（ctx 取消后不再处理剩余行）。
@@ -84,6 +86,12 @@ func RotateSecrets(ctx context.Context, store *Store) (RotateResult, error) {
 	if err := rotateSecretColumn(ctx, store, "assistant_approvals", "arguments_enc",
 		func(t *AssistantApproval) string { return t.ID },
 		func(t *AssistantApproval) string { return t.ArgumentsEnc },
+		&result); err != nil {
+		return result, err
+	}
+	if err := rotateSecretColumn(ctx, store, "oidc_login_states", "code_verifier",
+		func(t *OIDCLoginState) uint { return t.ID },
+		func(t *OIDCLoginState) string { return t.CodeVerifier },
 		&result); err != nil {
 		return result, err
 	}
@@ -164,10 +172,13 @@ func updateSecretIfUnchanged(
 }
 
 // CountSecretRows 按固定顺序（credentials、webhooks、settings.smtp_password、
-// assistant_config、assistant_approvals、settings.oidc_client_secret）统计六列非空密文的
-// 分类计数；assistant_config 为单行配置表，settings.oidc_client_secret 追加在末尾（索引 5）。
-// 空值忽略；非密文计入 Plaintext；enc:v1 计入 LegacyV1；启用加密且 key-id 等于当前主密钥的
-// v2 计入 CurrentKey；其余（旧密钥 v2、未知 key-id、畸形 v2 与禁用加密时的全部 v2）计入 UnknownKey。
+// assistant_config、assistant_approvals、settings.oidc_client_secret、oidc_login_states）
+// 统计七列非空密文的分类计数；assistant_config 为单行配置表，settings.oidc_client_secret
+// 位于索引 5，oidc_login_states.code_verifier 追加在末尾（索引 6）。
+// 空值忽略；非密文计入 Plaintext；enc:v1 恒计入 LegacyV1；启用加密且符合当前 provider
+// 目标格式与算法且 key-id 匹配当前密钥的 v2/v3 密文（crypto.IsTargetCiphertext）计入
+// CurrentKey；其余（跨算法密文，如国际模式下的 v3 SM4 或 gm 模式下的 v2 AES、旧密钥密文、
+// 未知算法或未知 key-id、畸形密文与禁用加密时的全部 v2/v3）计入 UnknownKey。
 func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, error) {
 	counts := []SecretColumnCounts{
 		{Table: "credentials", Column: "secrets_json"},
@@ -176,6 +187,7 @@ func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, e
 		{Table: "assistant_config", Column: "internal_key_enc"},
 		{Table: "assistant_approvals", Column: "arguments_enc"},
 		{Table: "settings", Column: "oidc_client_secret"},
+		{Table: "oidc_login_states", Column: "code_verifier"},
 	}
 	if err := countSecretColumn(ctx, store, "credentials", "secrets_json",
 		func(t *Credential) string { return t.SecretsJSON }, &counts[0]); err != nil {
@@ -201,6 +213,10 @@ func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, e
 		func(t *Setting) string { return t.OIDCClientSecret }, &counts[5]); err != nil {
 		return counts, err
 	}
+	if err := countSecretColumn(ctx, store, "oidc_login_states", "code_verifier",
+		func(t *OIDCLoginState) string { return t.CodeVerifier }, &counts[6]); err != nil {
+		return counts, err
+	}
 	return counts, nil
 }
 
@@ -220,7 +236,6 @@ func countSecretColumn[T any](
 		return fmt.Errorf("scan %s for ciphertext classification: %w", table, err)
 	}
 	enabled := crypto.Enabled()
-	currentKeyID := crypto.KeyID()
 	for i := range rows {
 		stored := valueOf(&rows[i])
 		switch {
@@ -228,7 +243,7 @@ func countSecretColumn[T any](
 			counts.Plaintext++
 		case crypto.IsLegacyCiphertext(stored):
 			counts.LegacyV1++
-		case enabled && crypto.CiphertextKeyID(stored) == currentKeyID:
+		case enabled && crypto.IsTargetCiphertext(stored):
 			counts.CurrentKey++
 		default:
 			counts.UnknownKey++

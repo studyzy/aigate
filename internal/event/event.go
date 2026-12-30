@@ -21,13 +21,13 @@
 package event
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"aigate/internal/crypto"
 )
 
 // 事件类型。
@@ -62,11 +62,12 @@ type Event struct {
 	Data      map[string]any `json:"data"`
 }
 
-// Sign 计算 sha256=<hex(hmac-sha256(secret, body))>（签名覆盖原始 body）。
+// Sign 计算 <摘要名>=<hex(hmac(secret, body))>（签名覆盖原始 body）。
+// 摘要名与 HMAC 算法随当前加密 provider 切换（international=sha256，gm=sm3）。
 func Sign(secret string, body []byte) string {
-	mac := hmac.New(sha256.New, []byte(secret))
+	mac := crypto.NewHMAC([]byte(secret))
 	_, _ = mac.Write(body)
-	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	return crypto.DigestName() + "=" + hex.EncodeToString(mac.Sum(nil))
 }
 
 // defaultDispatcher 是进程内默认投递器（由 main 装配）。

@@ -87,7 +87,7 @@ func TestComputeTurnInfo_PiGrouping(t *testing.T) {
 
 // TestComputeTurnInfo_PiSessionSources：pi 会话哨头（x-session-id / session-id / session_id /
 // x-client-request-id / x-session-affinity / x-opencode-session）与 prompt_cache_key 得到同一
-// 轮次键；非 pi 请求不读取 prompt_cache_key；超长会话头按单条。
+// 轮次键；非 pi 请求不读取 prompt_cache_key；超长会话头忽略后按通用规则派生会话。
 func TestComputeTurnInfo_PiSessionSources(t *testing.T) {
 	t.Parallel()
 
@@ -120,15 +120,17 @@ func TestComputeTurnInfo_PiSessionSources(t *testing.T) {
 
 	plain := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	plain.Header.Set("User-Agent", "curl/8.5.0")
-	if got := computeTurnInfo(plain, 7, KindChat, body); got.Source != "" {
-		t.Fatalf("non-pi request must not read prompt_cache_key: %+v", got)
+	if got := computeTurnInfo(plain, 7, KindChat, body); got.Source != "inferred" ||
+		got.SessionID != deriveAutoSessionID("hello") || got.Key == want.Key {
+		t.Fatalf("non-pi request must not read prompt_cache_key (derives from first ask): %+v", got)
 	}
 
 	over := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	over.Header.Set("User-Agent", piTestUA)
 	over.Header.Set("x-session-id", strings.Repeat("a", maxSessionIDLen+1))
-	if got := computeTurnInfo(over, 7, KindChat, piTestBody("pi-session-1", msgs...)); got.Source != "" {
-		t.Fatalf("oversized pi session header must be single: %+v", got)
+	if got := computeTurnInfo(over, 7, KindChat, piTestBody("pi-session-1", msgs...)); got.Source != "inferred" ||
+		!strings.HasPrefix(got.SessionID, "aigate-auto:") || got.SessionID == "pi-session-1" || got.SessionKey == "" {
+		t.Fatalf("oversized pi session header must derive a generic session: %+v", got)
 	}
 }
 

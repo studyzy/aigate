@@ -16,7 +16,7 @@
 package e2e
 
 // 用量轮次用例：真实网关 + mock 上游，验证按 X-Conversation-Request-ID 精确分组与
-// 无轮次头/会话头请求的单条轮次回退，并断言管理面 GET /admin/usage/turns 的轮次视图。
+// 无轮次头/会话头请求的派生会话推断回退，并断言管理面 GET /admin/usage/turns 的轮次视图。
 
 import (
 	"bytes"
@@ -93,7 +93,8 @@ func fetchUsageTurns(t *testing.T, baseURL string, apiKeyID int64) (usageTurnsRe
 }
 
 // TestE2E_Admin_UsageTurns 覆盖用量轮次的端到端链路：同密钥同轮次头的两次调用聚合成一个
-// header 轮次（调用都携带 request_id 字段），无轮次头/会话头的调用回退为单条轮次。
+// header 轮次（调用都携带 request_id 字段），无轮次头/会话头的调用回退为由首条真人提问派生
+// 会话的 inferred 轮次。
 func TestE2E_Admin_UsageTurns(t *testing.T) {
 	bin := requireEnv(t, envBinKey)
 	dsn := requireEnv(t, envDSNKey)
@@ -165,37 +166,37 @@ func TestE2E_Admin_UsageTurns(t *testing.T) {
 		}
 	})
 
-	t.Run("4. a request without turn or session headers forms a single turn", func(t *testing.T) {
+	t.Run("4. a request without turn or session headers forms a derived inferred turn", func(t *testing.T) {
 		status, body := postChatCompletion(t, gw.baseURL, keyToken, map[string]any{
 			"model":    downstream,
-			"messages": []map[string]string{{"role": "user", "content": "e2e single turn"}},
+			"messages": []map[string]string{{"role": "user", "content": "e2e inferred turn"}},
 		})
 		if status != http.StatusOK {
 			t.Fatalf("the plain chat request expected 200, got %d, response: %s", status, body)
 		}
 
-		var singleTurn usageTurnResponse
-		waitFor(t, "the single turn is visible in GET /admin/usage/turns", usagePollTimeout, func() error {
+		var inferredTurn usageTurnResponse
+		waitFor(t, "the inferred turn is visible in GET /admin/usage/turns", usagePollTimeout, func() error {
 			resp, err := fetchUsageTurns(t, gw.baseURL, keyID)
 			if err != nil {
 				return err
 			}
 			for _, turn := range resp.Turns {
-				if turn.Source == "single" {
-					singleTurn = turn
+				if turn.Source == "inferred" {
+					inferredTurn = turn
 					return nil
 				}
 			}
-			return fmt.Errorf("no single turn yet (turns=%d)", len(resp.Turns))
+			return fmt.Errorf("no inferred turn yet (turns=%d)", len(resp.Turns))
 		})
-		if singleTurn.TurnID != "" {
-			t.Errorf("a single turn should have an empty turn_id, got %q", singleTurn.TurnID)
+		if inferredTurn.TurnID != "" {
+			t.Errorf("an inferred turn should have an empty turn_id, got %q", inferredTurn.TurnID)
 		}
-		if singleTurn.Key == "" {
-			t.Error("the single turn key should be non-empty")
+		if inferredTurn.Key == "" {
+			t.Error("the inferred turn key should be non-empty")
 		}
-		if len(singleTurn.Calls) < 1 {
-			t.Fatalf("the single turn should carry at least 1 call, got %d", len(singleTurn.Calls))
+		if len(inferredTurn.Calls) < 1 {
+			t.Fatalf("the inferred turn should have at least 1 call, got %d", len(inferredTurn.Calls))
 		}
 	})
 }

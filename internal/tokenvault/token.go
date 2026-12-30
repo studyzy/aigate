@@ -14,12 +14,12 @@
 package tokenvault
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"strings"
+
+	"aigate/internal/crypto"
 )
 
 // 令牌格式：[[AIGATE_PII:<TYPE>:<ID>]]
@@ -68,11 +68,12 @@ func formatToken(typ, id string) string {
 	return tokenPrefix + typ + ":" + id + tokenSuffix
 }
 
-// dedupeField 返回去重索引的 Hash field：d:<HMAC-SHA256(子密钥, typ \x00 text) 的 hex>。
+// dedupeField 返回去重索引的 Hash field：d:<HMAC(子密钥, typ \x00 text) 的 hex>。
+// HMAC 摘要随当前加密 provider 切换（international=HMAC-SHA256，gm=HMAC-SM3）。
 //
 // 必须用 HMAC 而不是裸 sha256：手机号、证件号等低熵 PII 可被字典反推。
 func dedupeField(key []byte, typ, text string) string {
-	mac := hmac.New(sha256.New, key)
+	mac := crypto.NewHMAC(key)
 	mac.Write([]byte(typ))
 	mac.Write([]byte{0})
 	mac.Write([]byte(text))

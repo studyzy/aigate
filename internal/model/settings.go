@@ -88,7 +88,7 @@ type Setting struct {
 	// AutoServiceModelBackfillV1 是一次性回填标记；内部字段，不进入对外 DTO。
 	AutoServiceModelBackfillV1 bool `gorm:"not null;default:false"`
 	// 邮件通知通道（SMTP）：由系统管理员在管理后台配置。
-	// SMTPPassword 落库为 enc:v2: 密文（未配置主密钥时明文），只写不读回；
+	// SMTPPassword 落库为密文（按 provider 为 enc:v2:/enc:v3:，未配置主密钥时明文），只写不读回；
 	// 读取明文统一走 GetSMTPSettings。
 	SMTPHost      string `gorm:"column:smtp_host;size:255;not null;default:''"`
 	SMTPPort      int    `gorm:"column:smtp_port;not null;default:0"`
@@ -103,7 +103,7 @@ type Setting struct {
 	CostSpikeMultiplier      float64 `gorm:"column:cost_spike_multiplier;not null;default:2"`
 	CostSpikeMinAmount       int64   `gorm:"column:cost_spike_min_amount;not null;default:1"`
 	// OIDC 单点登录：由系统管理员在管理后台配置。
-	// OIDCClientSecret 落库为 enc:v2: 密文（未配置主密钥时明文），只写不读回；
+	// OIDCClientSecret 落库为密文（按 provider 为 enc:v2:/enc:v3:，未配置主密钥时明文），只写不读回；
 	// 读取明文统一走 GetOIDCSettings。
 	OIDCEnabled      bool      `gorm:"column:oidc_enabled;not null;default:false"`
 	OIDCIssuerURL    string    `gorm:"column:oidc_issuer_url;size:512;not null;default:''"`

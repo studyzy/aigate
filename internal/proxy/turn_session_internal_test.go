@@ -41,7 +41,8 @@ func withSessionAgent(r *http.Request, agent string) *http.Request {
 }
 
 // TestComputeTurnInfo_AttachesSessionIndependently：会话字段与轮次分类相互独立；轮次仍是
-// 单条（Source 为空）的请求同样记录会话，header 轮次则同时带会话标识。
+// 单条（Source 为空）的请求同样记录会话，header 轮次则同时带会话标识；无会话来源的普通 chat
+// 请求推断并按首条真人提问派生 aigate-auto: 会话。
 func TestComputeTurnInfo_AttachesSessionIndependently(t *testing.T) {
 	t.Parallel()
 
@@ -93,19 +94,20 @@ func TestComputeTurnInfo_AttachesSessionIndependently(t *testing.T) {
 	plainReq.Header.Set("User-Agent", "curl/8.5.0")
 
 	cases := []struct {
-		name           string
-		req            *http.Request
-		body           map[string]any
-		wantSource     string
-		wantTurnID     string
-		wantSessionID  string
-		wantSessionKey bool
+		name              string
+		req               *http.Request
+		body              map[string]any
+		wantSource        string
+		wantTurnID        string
+		wantSessionID     string
+		wantSessionKey    bool
+		wantSessionPrefix string
 	}{
-		{"dsh stateful responses", dshReq, dshBody, "", "", "sess-stateful", true},
-		{"claude auxiliary", claudeReq, claudeBody, "", "", "claude-sess", true},
-		{"codex auxiliary", codexReq, codexBody, "", "", "thread-1", true},
-		{"header turn with session", headerReq, sessionTestUserBody("hello"), turnSourceHeader, "turn-1", "sess-1", true},
-		{"no session source", plainReq, sessionTestUserBody("hello"), "", "", "", false},
+		{"dsh stateful responses", dshReq, dshBody, "", "", "sess-stateful", true, ""},
+		{"claude auxiliary", claudeReq, claudeBody, "", "", "claude-sess", true, ""},
+		{"codex auxiliary", codexReq, codexBody, "", "", "thread-1", true, ""},
+		{"header turn with session", headerReq, sessionTestUserBody("hello"), turnSourceHeader, "turn-1", "sess-1", true, ""},
+		{"no session source", plainReq, sessionTestUserBody("hello"), turnSourceInferred, "", "", true, "aigate-auto:"},
 	}
 	for _, tc := range cases {
 		got := computeTurnInfo(tc.req, 7, KindChat, tc.body)
@@ -115,7 +117,14 @@ func TestComputeTurnInfo_AttachesSessionIndependently(t *testing.T) {
 			})
 			continue
 		}
-		if got.SessionID != tc.wantSessionID {
+		if tc.wantSessionPrefix != "" {
+			if !strings.HasPrefix(got.SessionID, tc.wantSessionPrefix) {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Fatalf("SessionID = %q, want prefix %q", got.SessionID, tc.wantSessionPrefix)
+				})
+				continue
+			}
+		} else if got.SessionID != tc.wantSessionID {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Fatalf("SessionID = %q, want %q", got.SessionID, tc.wantSessionID)
 			})

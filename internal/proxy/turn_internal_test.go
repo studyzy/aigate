@@ -106,7 +106,8 @@ func TestComputeTurnInfo_MessagesInferenceStableAcrossToolLoop(t *testing.T) {
 }
 
 // TestComputeTurnInfo_ResponsesInputInference：Responses 原生 input（数组/字符串）在 KindChat +
-// 会话头下推断；无会话头或无人类输入时退化为单条且每次随机。
+// 会话头下推断；无会话头但有真人提问时由首问派生 aigate-auto: 会话并稳定归键；无人类输入时
+// 退化为单条且每次随机。
 func TestComputeTurnInfo_ResponsesInputInference(t *testing.T) {
 	t.Parallel()
 
@@ -133,11 +134,19 @@ func TestComputeTurnInfo_ResponsesInputInference(t *testing.T) {
 	bare := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	first := computeTurnInfo(bare, 7, KindChat, str)
 	second := computeTurnInfo(bare, 7, KindChat, str)
-	if first.Source != "" || first.TurnID != "" || len(first.Key) != 64 {
+	if first.Source != "inferred" || first.TurnID != "" || len(first.Key) != 64 {
 		t.Fatalf("bare request: got %+v", first)
 	}
-	if first.Key == second.Key {
-		t.Fatal("bare requests must each get a random single-turn key")
+	if first.Key != second.Key || first.SessionID != deriveAutoSessionID("hi") || len(first.SessionKey) != 64 {
+		t.Fatalf("bare request: got %+v / %+v, want stable derived session/turn", first, second)
+	}
+
+	empty := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	emptyBody := map[string]any{"input": []any{}}
+	firstEmpty := computeTurnInfo(empty, 7, KindChat, emptyBody)
+	secondEmpty := computeTurnInfo(empty, 7, KindChat, emptyBody)
+	if firstEmpty.Source != "" || firstEmpty.SessionID != "" || len(firstEmpty.Key) != 64 || firstEmpty.Key == secondEmpty.Key {
+		t.Fatalf("no-human-input request: got %+v / %+v, want independent single keys", firstEmpty, secondEmpty)
 	}
 
 	if emb := computeTurnInfo(r, 7, KindEmbedding, str); emb.Source != "" {
@@ -385,8 +394,9 @@ func TestComputeTurnInfo_DSHSessionSources(t *testing.T) {
 	}
 
 	plain := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	if got := computeTurnInfo(plain, 7, KindChat, dshRespBody("session-abc", dshRespUser("hello"))); got.Source != "" {
-		t.Fatalf("non-DSH request must not read prompt_cache_key: %+v", got)
+	if got := computeTurnInfo(plain, 7, KindChat, dshRespBody("session-abc", dshRespUser("hello"))); got.Source != "inferred" ||
+		got.SessionID != deriveAutoSessionID("hello") || got.Key == wantKey {
+		t.Fatalf("non-DSH request must not read prompt_cache_key (derives from first ask): %+v", got)
 	}
 }
 
@@ -541,7 +551,7 @@ func TestComputeTurnInfo_OMPChatGrouping(t *testing.T) {
 
 // TestComputeTurnInfo_OMPSessionSourcesAndInterjection：omp 的 provider 会话头与通用会话头
 // 得到同一轮次键；用户工作期间插话算新的真人提问；非 omp 请求不读取 omp 会话头；超长会话头
-// 忽略为单条。
+// 忽略后按通用规则派生会话。
 func TestComputeTurnInfo_OMPSessionSourcesAndInterjection(t *testing.T) {
 	t.Parallel()
 
@@ -577,15 +587,17 @@ func TestComputeTurnInfo_OMPSessionSourcesAndInterjection(t *testing.T) {
 	plain := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	plain.Header.Set("User-Agent", "codex/1.0")
 	plain.Header.Set("x-litellm-session-id", "omp-session-1")
-	if got := computeTurnInfo(plain, 7, KindChat, body); got.Source != "" {
-		t.Fatalf("non-omp request used omp session header: %+v", got)
+	if got := computeTurnInfo(plain, 7, KindChat, body); got.Source != "inferred" ||
+		got.SessionID != deriveAutoSessionID("hello") || got.Key == wantKey {
+		t.Fatalf("non-omp request used omp session header (derives from first ask): %+v", got)
 	}
 
 	over := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	over.Header.Set("User-Agent", ompTestUA)
 	over.Header.Set("x-litellm-session-id", strings.Repeat("a", maxSessionIDLen+1))
-	if got := computeTurnInfo(over, 7, KindChat, body); got.Source != "" {
-		t.Fatalf("oversized omp session header must be single: %+v", got)
+	if got := computeTurnInfo(over, 7, KindChat, body); got.Source != "inferred" ||
+		!strings.HasPrefix(got.SessionID, "aigate-auto:") || len(got.SessionKey) != 64 {
+		t.Fatalf("oversized omp session header must fall back to derived session: %+v", got)
 	}
 
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
