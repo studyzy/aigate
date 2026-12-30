@@ -558,11 +558,15 @@ func run() error {
 	admin.Register(mux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, append(adminOpts, admin.WithAssistant(rt.Service))...)
 	userapi.Register(mux, store, loginLimiter, userapi.WithAgentIconsProvider(agentUAEng.Profiles))
 
-	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；其余未匹配路径保持 404。
+	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；供应商前缀 Files 由根兜底分派，
+	// 其余未匹配路径保持 404。
 	mux.Handle("/ui/", webui.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "/ui/", http.StatusFound)
+			return
+		}
+		if proxyHandler.HandleFilesPrefixed(w, r) {
 			return
 		}
 		http.NotFound(w, r)

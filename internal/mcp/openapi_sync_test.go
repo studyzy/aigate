@@ -32,6 +32,7 @@ import (
 
 	"aigate/internal/mcp"
 	"aigate/internal/model"
+	"aigate/internal/openapispec"
 	"aigate/internal/provider"
 )
 
@@ -80,6 +81,101 @@ func serverByName(t *testing.T, store *model.Store, name string) *model.MCPServe
 		}
 	}
 	return nil
+}
+
+// builtinFilesToolOps 是 Files 代理中应派生为内置 MCP 工具的 8 个非 multipart 操作。
+var builtinFilesToolOps = []struct{ method, path string }{
+	{"get", "/v1/files"},
+	{"get", "/v1/files/{id}"},
+	{"delete", "/v1/files/{id}"},
+	{"get", "/v1/files/{id}/content"},
+	{"get", "/{provider}/v1/files"},
+	{"get", "/{provider}/v1/files/{id}"},
+	{"delete", "/{provider}/v1/files/{id}"},
+	{"get", "/{provider}/v1/files/{id}/content"},
+}
+
+// TestBuiltinOpenAPIFilesTools 钉住内置 OpenAPI MCP 服务器的 Files 能力面：8 个非 multipart
+// 操作进入 data-plane 组工具、2 个 multipart 上传按既有判定跳过、未授权密钥在调用期复核中
+// 不能调用任何 Files 操作（含 DELETE），且既有工具数无回归。
+func TestBuiltinOpenAPIFilesTools(t *testing.T) {
+	spec, err := mcp.ParseOpenAPISpec(openapispec.BuiltinOpenAPISnapshot(), true)
+	if err != nil {
+		t.Fatalf("解析内置 OpenAPI 快照失败: %v", err)
+	}
+	srv := &mcp.Server{ID: 7, Name: "aigate", Prefix: "aigate", Transport: "openapi",
+		Source: "builtin", SpecPath: model.BuiltinOpenAPISpecPath}
+	groups, err := mcp.BuildGroupTools(srv, spec)
+	if err != nil {
+		t.Fatalf("生成内置组工具失败: %v", err)
+	}
+	groupByOp := map[string]string{}
+	total := 0
+	for _, g := range groups {
+		total += len(g.OperationIDs)
+		for _, id := range g.OperationIDs {
+			groupByOp[id] = g.Name
+		}
+	}
+	// 既有 214 个操作 + 8 个 Files 操作全部进入目录；admin 组规模不变。
+	if len(spec.Operations) != 214+len(builtinFilesToolOps) {
+		t.Errorf("内置规格操作数 = %d, 期望 %d", len(spec.Operations), 214+len(builtinFilesToolOps))
+	}
+	if total != len(spec.Operations) {
+		t.Errorf("组工具枚举覆盖 %d 个操作, 期望 %d（不得静默丢弃既有工具）", total, len(spec.Operations))
+	}
+	adminOps := 0
+	byKey := map[string]mcp.OpenAPIOperation{}
+	for _, op := range spec.Operations {
+		byKey[strings.ToLower(op.Method)+" "+op.Path] = op
+		if len(op.Tags) > 0 && op.Tags[0] == "admin" {
+			adminOps++
+		}
+	}
+	if adminOps != 151 {
+		t.Errorf("admin tag 操作数 = %d, 期望 151", adminOps)
+	}
+	// Files 的两个 multipart 上传按既有判定跳过；其他 multipart 操作（如 /v1/images/edits）同样跳过。
+	// 不钉死跳过总数：新增 multipart 端点不应让本用例失效，具体 ID 由下方循环逐个断言。
+	for _, row := range spec.Skipped {
+		if row.Reason != "multipart/form-data" {
+			t.Errorf("跳过操作 %s 的原因 = %q, 期望 multipart/form-data", row.ID, row.Reason)
+		}
+	}
+	skipped := map[string]string{}
+	for _, row := range spec.Skipped {
+		skipped[row.ID] = row.Reason
+	}
+	for _, id := range []string{"post_v1_files", "post_provider_v1_files"} {
+		if skipped[id] != "multipart/form-data" {
+			t.Errorf("上传操作 %s 应因 multipart/form-data 跳过, 实际 %q", id, skipped[id])
+		}
+	}
+	for _, want := range builtinFilesToolOps {
+		key := want.method + " " + want.path
+		op, ok := byKey[key]
+		if !ok {
+			t.Errorf("内置规格缺少 Files 工具操作 %s", key)
+			continue
+		}
+		if len(op.Tags) == 0 || op.Tags[0] != "data-plane" {
+			t.Errorf("操作 %s 的 tag = %v, 期望 data-plane", key, op.Tags)
+		}
+		group := groupByOp[op.ID]
+		if group == "" {
+			t.Errorf("操作 %s（%s）未进入任何组工具", key, op.ID)
+			continue
+		}
+		// 密钥级授权只给了其它组：调用期复核必须拒绝（DELETE 同样拒绝）。
+		grants := map[uint][]string{srv.ID: {"admin-credentials"}}
+		if mcp.SpecBoundOperationAllowed(spec, spec.Hash, group, op.ID, srv, nil, grants, srv.ID) {
+			t.Errorf("未授权密钥可调用 %s", key)
+		}
+		// 显式授予该组后放行，避免上一条只是空集合自证。
+		if !mcp.SpecBoundOperationAllowed(spec, spec.Hash, group, op.ID, srv, []string{group}, nil, srv.ID) {
+			t.Errorf("已授权密钥无法调用 %s", key)
+		}
+	}
 }
 
 func TestReadSpecRejectsSymlinkEscape(t *testing.T) {
