@@ -6,6 +6,7 @@ import {
   catalogPriceRates,
   catalogPriceSnapshot,
   catalogProviderByKey,
+  catalogProviderLabel,
 } from "./builtin";
 
 const model: ProviderCatalogModel = {
@@ -23,6 +24,12 @@ describe("builtin catalog helpers", () => {
     expect(catalogProviderByKey([provider], "deepseek")?.name).toBe("DeepSeek");
     expect(catalogProviderByKey([provider], "")).toBeUndefined();
     expect(catalogProviderByKey([provider], "DeepSeek")).toBeUndefined();
+  });
+  it("formats provider label as name_zh · name without nested parentheses", () => {
+    expect(catalogProviderLabel({ ...provider, name_zh: "深度求索" })).toBe("深度求索 · DeepSeek");
+    expect(catalogProviderLabel({ ...provider, name: "Moonshot (Kimi)", name_zh: "月之暗面" })).toBe("月之暗面 · Moonshot (Kimi)");
+    expect(catalogProviderLabel(provider)).toBe("DeepSeek");
+    expect(catalogProviderLabel({ ...provider, name_zh: "" })).toBe("DeepSeek");
   });
   it("converts per-million USD strings to nanos with empty as zero", () => {
     expect(catalogPriceBase(model)).toEqual({

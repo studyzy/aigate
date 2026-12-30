@@ -2286,6 +2286,7 @@ Response fields:
 | `providers` | object[] | Built-in providers. |
 | `providers[].key` | string | Provider key (lowercase identifier such as `openai`). |
 | `providers[].name` | string | Provider display name. |
+| `providers[].name_zh` | string | Optional Chinese display name, for display only; do not use it for matching (use `key`). Omitted when absent. |
 | `providers[].default_url` | string | Default upstream BaseUrl. |
 | `providers[].protocols` | string[] | Provider default protocol list (used to prefill the protocol selection). |
 | `providers[].models` | object[] | Built-in models for this provider. |

@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `crypto-provider` globally, that pre-v3 `-migrate-encrypt` and pre-v3 binaries must never touch
   `enc:v3:` rows, and that webhook subscribers must be notified before the switch and rollback;
   no API, route, CLI or schema change.
+- **Built-in provider Chinese names.** Built-in catalog providers carry optional `name_zh`
+  (Chinese display name, display only — match providers by `key`), populated for 14 domestic
+  providers; the console built-in provider select shows `<name_zh> · <name>` and provider rows
+  show `name_zh` after the provider key (included in list search).
+
 - **Image edits ingress.** Adds `POST /v1/images/edits`, a `multipart/form-data` OpenAI-compatible
   passthrough for the existing `openai-images` upstream protocol family (`<url>/images/edits`).
   The ingress reuses the `/v1/images/generations` admission chain (API key auth, service-model

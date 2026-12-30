@@ -2172,6 +2172,7 @@ OpenAI / Anthropic / Gemini 的老形状，把各路别名归一到这一套字�
 | `providers` | object[] | 内置供应商列表。 |
 | `providers[].key` | string | 供应商唯一键（小写标识，如 `openai`）。 |
 | `providers[].name` | string | 供应商展示名。 |
+| `providers[].name_zh` | string | 可选中文展示名，仅供展示，请勿作为匹配依据（匹配用 `key`）；无中文名时省略。 |
 | `providers[].default_url` | string | 默认上游 BaseUrl。 |
 | `providers[].protocols` | string[] | 供应商默认协议列表（用于预填）。 |
 | `providers[].models` | object[] | 该供应商的内置模型清单。 |

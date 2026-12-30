@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
-import type { Credential, ProviderModel } from "@/api/types";
+import type { Credential, ProviderCatalogResponse, ProviderModel } from "@/api/types";
 import { PriceEditor } from "@/components/PriceEditor";
 import { ConfirmDialog } from "@/components/ui/Overlay";
 import { QueryError } from "@/components/ui/QueryError";
@@ -13,6 +13,7 @@ import { resolveProviderIcon } from "@/lib/brandIcons";
 import { modeLabelKey } from "@/lib/modelMode";
 
 import { runBatch } from "./batch";
+import { catalogProviderByKey } from "./builtin";
 import { groupByProvider, groupProviderModels, modelConfigInconsistent, priceStatus } from "./groups";
 import type { ModelGroup, ProviderGroup } from "./groups";
 import { ModelGroupDrawer, ModelVariants } from "./ModelGroupDrawer";
@@ -68,6 +69,8 @@ export function ProvidersPage() {
     queryKey: ["credentials"],
     queryFn: () => api<{ credentials: Credential[] }>("/admin/credentials"),
   });
+  const catalog = useQuery({ queryKey: ["provider-catalog"], queryFn: () => api<ProviderCatalogResponse>("/admin/provider-catalog") });
+  const catalogProviders = catalog.data?.providers ?? [];
 
   const credentialName = useMemo(() => {
     const map = new Map<number, string>();
@@ -89,6 +92,7 @@ export function ProvidersPage() {
     (g) =>
       needle === "" ||
       g.key.toLowerCase().includes(needle) ||
+      (catalogProviderByKey(catalogProviders, g.key)?.name_zh ?? "").toLowerCase().includes(needle) ||
       g.models.some((m) => m.model_id.toLowerCase().includes(needle) || m.model_name.toLowerCase().includes(needle)),
   );
 
@@ -183,6 +187,8 @@ export function ProvidersPage() {
 
           {visible.map((group) => {
             const modelGroups = groupProviderModels(group);
+            const nameZh = catalogProviderByKey(catalogProviders, group.key)?.name_zh ?? "";
+            const providerLabel = group.key || t("provider.unnamed");
             const isOpen = expanded.has(group.key);
             const ids = group.models.map((m) => m.id);
             const allEnabled = group.models.every((m) => m.enabled);
@@ -211,9 +217,9 @@ export function ProvidersPage() {
                     <span className="min-w-0">
                       <span
                         className="block truncate text-sm font-medium"
-                        title={group.key || t("provider.unnamed")}
+                        title={nameZh ? `${group.key} · ${nameZh}` : providerLabel}
                       >
-                        {group.key || t("provider.unnamed")}
+                        {providerLabel}{nameZh ? <span className="ml-1 font-normal text-slate-500">· {nameZh}</span> : null}
                       </span>
                       <span className="block truncate text-xs text-slate-500">
                         {protocols.join(", ")}
