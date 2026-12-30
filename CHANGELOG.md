@@ -223,6 +223,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Price editor append with unsaved pricing settings.** Enabling peak/off-peak pricing (or
+  changing the currency / upstream-cost preference) and clicking "Append price (adjustment)" no
+  longer fails with the "Save settings" error. Unsaved model-level settings are written back first;
+  the snapshot is appended only when that write succeeds, so the peak rates just entered are not
+  silently ignored by the billing engine.
 - **Gemini upstream (`gemini-generate-content`) adapter fixes** (affect `/v1/chat/completions`,
   `/v1/messages` and `/v1/responses` when routed to a Gemini upstream):
   - **No default `maxOutputTokens: 4096`.** When the client omits `max_tokens` /

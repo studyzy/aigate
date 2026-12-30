@@ -25,6 +25,7 @@ const STATE = vi.hoisted(() => ({
   affected: 2,
   skipped: 1,
   resynced: 0,
+  settingsFailure: "",
 }));
 
 // 只替身网络边界：组件仍走真实的 useQuery / React Query / i18n。
@@ -38,6 +39,7 @@ vi.mock("@/lib/api", () => ({
       return {};
     }
     if (url === "/admin/provider-model-groups/1" && init?.method === "PUT") {
+      if (STATE.settingsFailure) throw new Error(STATE.settingsFailure);
       return {};
     }
     const correctMatch = url.match(/^\/admin\/provider-model-groups\/1\/prices\/(\d+)\/correct$/);
@@ -152,6 +154,7 @@ describe("PriceEditor", () => {
     STATE.affected = 2;
     STATE.skipped = 1;
     STATE.resynced = 0;
+    STATE.settingsFailure = "";
   });
 
   it("renders the tier matrix and submits base nanos strings with an empty rates array", async () => {
@@ -416,22 +419,40 @@ describe("PriceEditor", () => {
     expect(body.rates).toEqual([]);
   });
 
-  it("requires saving unsaved settings before appending a snapshot", async () => {
-    renderEditor(makeModel());
+  it("saves unsaved settings before appending a snapshot", async () => {
+    renderEditor(makeModel({ enable_peak_pricing: false }));
+    await screen.findByTestId("price-base-input");
+
+    fireEvent.click(screen.getByTestId("price-peak-pricing"));
+    fireEvent.change(screen.getByTestId("price-base-input"), { target: { value: "0.075" } });
+    fireEvent.change(screen.getByTestId("price-base-output"), { target: { value: "4" } });
+    fireEvent.change(screen.getByTestId("price-base-cache_read"), { target: { value: "0.015" } });
+    fireEvent.change(screen.getByTestId("price-base-cache_write"), { target: { value: "0.05" } });
+    fireEvent.click(screen.getByTestId("price-submit-append"));
+
+    await waitFor(() => expect(calls("PUT", /^\/admin\/provider-model-groups\/1$/)).toHaveLength(1));
+    const settings = calls("PUT", /^\/admin\/provider-model-groups\/1$/)[0];
+    expect(JSON.parse(String(settings[1]?.body))).toMatchObject({ currency: "CNY", enable_peak_pricing: true });
+    await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
+    // 设置必须先落库，否则服务端仍按关闭峰谷计价，刚填的峰值价会被静默忽略。
+    const order = vi.mocked(api).mock.calls;
+    expect(order.findIndex(([, init]) => init?.method === "PUT")).toBeLessThan(
+      order.findIndex(([path, init]) => init?.method === "POST" && String(path).endsWith("/prices")),
+    );
+    expect(
+      screen.queryByText(translate("en", "price.saveSettings") + ": " + translate("en", "price.settingsHint")),
+    ).toBeNull();
+  });
+
+  it("does not append a snapshot when saving settings fails", async () => {
+    STATE.settingsFailure = "settings rejected";
+    renderEditor(makeModel({ enable_peak_pricing: false }));
     await screen.findByTestId("price-base-input");
 
     fireEvent.click(screen.getByTestId("price-peak-pricing"));
     fireEvent.click(screen.getByTestId("price-submit-append"));
-    expect(
-      await screen.findByText(
-        translate("en", "price.saveSettings") + ": " + translate("en", "price.settingsHint"),
-      ),
-    ).toBeInTheDocument();
-    expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole("button", { name: translate("en", "price.saveSettings") }));
-    await waitFor(() => expect(calls("PUT", /^\/admin\/provider-model-groups\/1$/)).toHaveLength(1));
-    fireEvent.click(screen.getByTestId("price-submit-append"));
-    await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
+    expect((await screen.findAllByText("settings rejected")).length).toBeGreaterThan(0);
+    expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);
   });
 });
