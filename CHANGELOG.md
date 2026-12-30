@@ -44,6 +44,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OpenAPI snapshot are updated; the operation is skipped by the OpenAPI→MCP tool sync because
   `multipart/form-data` is not a JSON body.
 
+- **Files API proxy by provider name.** Adds 10 data-plane routes (5 operations x 2 path forms):
+  `POST`/`GET /v1/files`, `GET`/`DELETE /v1/files/{id...}`, `GET /v1/files/{id}/content` and their
+  `/{provider}/v1/...` mirrors. The provider prefix selects an enabled `up` model row (lowest `id`
+  with an OpenAI-compatible chat/responses protocol) as the representative upstream; the canonical
+  `/v1/files...` form always uses `openai`. Credentials are resolved per request, outbound requests
+  use the existing SSRF protection, and upstream statuses, whitelisted headers and bodies (including
+  `/content` raw bytes) pass through unchanged. All valid `sk-ag-` keys share the entire file
+  namespace of the same provider account, and clients keep `file_id` themselves. Docs, OpenAPI
+  (`6` path templates / `10` operations) and the embedded snapshot are synced; the 8 non-multipart
+  operations are also exposed as built-in MCP data-plane tools under the existing key-level tool
+  authorization, while the 2 multipart uploads are skipped. No schema change, no new flag, no
+  `aigatectl` command and no version bump.
 - **Built-in provider catalog expansion.** The embedded provider catalog grows from 17 to 36
   providers: adds Baidu Qianfan, iFlytek Spark, StepFun, SenseNova, SiliconFlow, LongCat,
   Xiaomi MiMo, Huawei Cloud MaaS, StreamLake and ModelScope, plus Meta, Perplexity, NVIDIA NIM,

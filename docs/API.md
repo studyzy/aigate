@@ -1624,6 +1624,100 @@ record `completion_tokens = 0` and `total_tokens = prompt_tokens`, while the
 response body still carries the upstream usage verbatim. Setting
 `billing_mode: per_token` records the upstream numbers as reported.
 
+### Files API proxy (`/v1/files`, `/{provider}/v1/files`)
+
+The gateway proxies the OpenAI-compatible Files API to an upstream chosen by provider name. File
+requests are **non-model requests**: authentication plus a local DB lookup only, with no model
+resolution, quota/rate limiting, usage accounting or request logging.
+
+**Two path forms.** The canonical `/v1/files…` form always targets the default provider `openai`;
+the mirror `/{provider}/v1/files…` selects a provider explicitly (lowercased, `[a-z0-9_-]{1,64}`).
+There is no header or query override — the prefix is the explicit selection entry point. All 10
+registered routes (5 operations x 2 path forms):
+
+| Method | Canonical path | Provider-prefixed mirror | Operation |
+|--------|----------------|--------------------------|-----------|
+| POST | `/v1/files` | `/{provider}/v1/files` | Upload (multipart) |
+| GET | `/v1/files` | `/{provider}/v1/files` | List |
+| GET | `/v1/files/{id...}` | `/{provider}/v1/files/{id...}` | Retrieve metadata |
+| DELETE | `/v1/files/{id...}` | `/{provider}/v1/files/{id...}` | Delete |
+| GET | `/v1/files/{id}/content` | `/{provider}/v1/files/{id}/content` | Download raw bytes |
+
+**Authentication:** `Authorization: Bearer sk-ag-…` (data-plane key). The client's `Authorization`,
+`Host`, `Cookie` and every other request header are **not** copied upstream; the upstream key is
+resolved server-side from the representative row's `credential_id` at request time and injected as
+`Authorization: Bearer <secret>` (empty secret -> no auth header). The target scheme/host comes only
+from `ai_model.url`, normalized by `NormalizeChatBaseURL`, and every outbound request goes through
+the existing SSRF protection (URL validation, dial-time re-resolution, redirect validation).
+
+**Provider selection:** among enabled `model_type=up` rows of that provider, the first row (by
+`id` ascending) whose `protocol_types` contains `openai-completions` or `openai-responses` is the
+representative. No row / no compatible protocol / invalid provider name all return the same
+400 `provider not configured or does not support files`, so configuration cannot be enumerated.
+
+**Upload:** `POST` with `Content-Type: multipart/form-data` and a boundary. The multipart fields
+`file` (file bytes) and `purpose` (string) are the upstream's fields: the gateway does not parse or
+validate them and forwards the body byte-for-byte (including `Content-Type` with its boundary).
+Uploads are buffered in memory, bounded by `-max-request-body-mb` (default 200 MiB; 413 on overflow);
+there is no streaming upload and no local/temp file.
+
+**List:** `GET /v1/files` (or the mirror) accepts `purpose`, `after` and `limit` as query parameters;
+the raw query string is appended to the upstream URL verbatim, so provider-specific parameters
+(for example `api-version`) also pass through.
+
+**Retrieve / delete:** `GET`/`DELETE` on a `file_id`. Each ID segment is `url.PathEscape`d before
+joining, so multi-segment IDs (for example `files/abc`) work; empty segments, `.` and `..` are
+rejected with 400 `invalid file id`. A `DELETE` whose ID ends in `/content` is likewise rejected.
+
+**Content:** `GET /v1/files/{id}/content` returns the **original bytes**, not a JSON envelope.
+The body is streamed with `io.Copy` and chunk flushes; only `Content-Type`, `Content-Length`,
+`Content-Disposition`, `ETag`, `Last-Modified` and `Cache-Control` response headers are copied
+(no `Set-Cookie`, `Connection`, `Transfer-Encoding`, `Authorization`). Success and upstream
+non-2xx statuses, whitelisted headers and error bodies pass through unchanged; there is no 64 MiB
+response-body cap and no disk write. If the body copy fails after the headers were written, the
+gateway only logs and closes the connection — it cannot retroactively return 502.
+
+**Shared namespace (by design, not an authorization bug):** the gateway performs no ownership
+check. All valid `sk-ag-` keys share the **entire file namespace of the same provider account**:
+any key can retrieve, download or delete any `file_id`. There is no per-key/per-user file index,
+so **clients must keep the `file_id` themselves** (from the upload response or the upstream's
+list/console). Do not deploy this ingress where file-level isolation between keys is required.
+
+**Error codes** (gateway-generated; upstream statuses pass through as described above):
+
+| Status | Trigger | Message |
+|--------|---------|---------|
+| 401 | Missing / invalid / expired data-plane key | `missing API key` / `invalid API key` |
+| 400 | Non-multipart upload, invalid provider, invalid `file_id` | `invalid multipart request` / `provider not configured or does not support files` / `invalid file id` |
+| 413 | Upload body exceeds `-max-request-body-mb` | `request body too large` |
+| 500 | Internal error such as DB lookup failure | `internal server error` |
+| 502 | Outbound transport failure or unavailable upstream credential | `failed to connect to LLM backend` / `upstream credential unavailable` |
+| Any upstream status | Upstream returned any status | Upstream status + whitelisted headers + body verbatim |
+
+**Built-in OpenAPI MCP server:** the embedded OpenAPI snapshot is also the spec of the built-in
+MCP server. Its 8 non-multipart Files operations (list / retrieve / content / delete x 2 path
+forms) become `data-plane` group tools; the 2 multipart uploads are skipped by the existing
+multipart rule. Calls dispatch in process with the calling key's identity, and key-level
+`AllowedTools` grants are checked both when listing and when calling — the `DELETE` operations
+are subject to the same tool authorization as the read operations.
+
+```bash
+# Upload (canonical form, default provider openai)
+curl http://127.0.0.1:8080/v1/files \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
+  -F "purpose=assistants" \
+  -F "file=@./report.pdf"
+
+# List with filters, explicit provider
+curl "http://127.0.0.1:8080/openai/v1/files?purpose=assistants&limit=20" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key"
+
+# Download raw bytes and delete by file_id
+curl http://127.0.0.1:8080/v1/files/file-abc/content \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" -o report.pdf
+curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key"
+```
 ### A2A Agent data plane
 
 Registered Agents (see §3.16) are exposed under `/a2a/{name}`. The routes are always registered;

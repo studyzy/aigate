@@ -1558,6 +1558,90 @@ OpenAI 入口返回 `{"type":"refusal","name":...}`；System One 上游的 422 `
 `completion_tokens = 0`、`total_tokens = prompt_tokens`，响应体里的 `usage` 仍是上游原值。
 显式设成 `per_token` 时按上游返回值如实记账。
 
+### Files API 代理（`/v1/files`、`/{provider}/v1/files`）
+
+网关把 OpenAI 兼容的 Files API 按供应商名代理到上游。文件请求是**非模型请求**：只做鉴权与
+本地查行，不做模型解析、配额 / 限流、用量记账与请求日志采集。
+
+**两种路径形式**：规范形式 `/v1/files…` 恒默认供应商 `openai`；镜像形式
+`/{provider}/v1/files…` 显式选择供应商（转小写，须匹配 `[a-z0-9_-]{1,64}`）。不提供请求头
+或 query 覆盖，前缀形式就是显式选择入口。共 10 条注册路由（5 个操作 × 两种路径形式）：
+
+| 方法 | 规范路径 | 供应商前缀镜像 | 操作 |
+|------|----------|----------------|------|
+| POST | `/v1/files` | `/{provider}/v1/files` | 上传（multipart） |
+| GET | `/v1/files` | `/{provider}/v1/files` | 列表 |
+| GET | `/v1/files/{id...}` | `/{provider}/v1/files/{id...}` | 查询元数据 |
+| DELETE | `/v1/files/{id...}` | `/{provider}/v1/files/{id...}` | 删除 |
+| GET | `/v1/files/{id}/content` | `/{provider}/v1/files/{id}/content` | 下载原始字节 |
+
+**鉴权**：`Authorization: Bearer sk-ag-…`（数据面密钥）。客户端的 `Authorization`、`Host`、
+`Cookie` 及所有其它请求头**都不会**复制到上游；上游密钥在请求时从代表行的 `credential_id`
+服务端实时解析后注入 `Authorization: Bearer <secret>`（空密钥不注入鉴权头）。目标 scheme/host
+只来自 `ai_model.url`，经 `NormalizeChatBaseURL` 归一化，出站一律走既有 SSRF 防护（URL 校验、
+拨号重解析、重定向校验）。
+
+**供应商选择**：在该供应商启用的 `model_type=up` 行中，按 `id` 升序取第一条 `protocol_types`
+含 `openai-completions` 或 `openai-responses` 的行作为代表行。无行、无兼容协议行、非法供应商名
+统一返回 400 `provider not configured or does not support files`，不区分原因以免枚举配置。
+
+**上传**：`POST` 要求 `Content-Type: multipart/form-data` 且带 boundary。multipart 字段
+`file`（文件字节）与 `purpose`（字符串）由上游负责校验：网关不解析、不校验字段，整个请求体
+（连同保留 boundary 的 `Content-Type`）逐字节透传。上传体整块读到内存，上限沿用
+`-max-request-body-mb`（默认 200 MiB，超限 413）；不实现流式上传，不写本地 / 临时文件。
+
+**列表**：`GET /v1/files`（或镜像）接受 `purpose`、`after`、`limit` 查询参数；原始 query 串原样
+附到上游 URL，供应商特有的参数（如 `api-version`）同样透传。
+
+**查询 / 删除**：`GET` / `DELETE` 按 `file_id` 操作。ID 按 `/` 分段逐段 `url.PathEscape` 后拼接，
+因此支持多段 ID（如 `files/abc`）；空段、`.`、`..` 一律 400 `invalid file id`。`DELETE` 命中
+以 `/content` 结尾的 ID 也按 400 `invalid file id` 拒绝。
+
+**内容下载**：`GET /v1/files/{id}/content` 返回**原始字节**，不做 JSON 包装。响应体经 `io.Copy`
+分块流式写回；只复制 `Content-Type`、`Content-Length`、`Content-Disposition`、`ETag`、
+`Last-Modified`、`Cache-Control` 响应头（不复制 `Set-Cookie`、`Connection`、
+`Transfer-Encoding`、`Authorization` 等）。上游成功与任意非 2xx 状态码、白名单头与错误体
+原样透传；不受 64 MiB 响应体上限约束，不落盘。响应体写出途中失败（头已写出）只记结构化日志
+并关闭连接，不再追加错误体。
+
+**共享命名空间（既定口径，不是越权缺陷）**：网关不做任何归属判断。所有有效 `sk-ag-` 密钥
+共享**同一供应商账号的整个文件命名空间**，任一密钥都可查询 / 下载 / 删除任意 `file_id`。
+网关不保存文件索引，**客户端须自行保管 `file_id`**（来自上传响应或上游列表 / 控制台）。
+需要按密钥隔离文件的场景不应启用该入口。
+
+**错误码表**（网关自身错误；上游状态按上文原样透传）：
+
+| 状态 | 触发 | 文案 |
+|------|------|------|
+| 401 | 缺失 / 无效 / 过期的数据面密钥 | `missing API key` / `invalid API key` |
+| 400 | 非 multipart 上传、非法 provider、非法 `file_id` | `invalid multipart request` / `provider not configured or does not support files` / `invalid file id` |
+| 413 | 上传体超过 `-max-request-body-mb` | `request body too large` |
+| 500 | 查库等内部错误 | `internal server error` |
+| 502 | 出站传输失败、凭据不可用 | `failed to connect to LLM backend` / `upstream credential unavailable` |
+| 上游状态 | 上游返回任意状态 | 上游状态码 + 白名单头 + 响应体原样透传 |
+
+**内置 OpenAPI MCP 服务器**：内嵌 OpenAPI 快照同时也是内置 MCP 服务器的规格。8 个非 multipart
+Files 操作（列表 / 查询 / 内容 / 删除 × 两种路径形式）成为 `data-plane` 组工具；2 个 multipart
+上传按既有 multipart 判定跳过。调用以调用方密钥身份在进程内派发，密钥级 `AllowedTools`
+在列举期与调用期都复核，`DELETE` 操作与只读操作适用同一套工具授权口径。
+
+```bash
+# 上传（规范形式，默认供应商 openai）
+curl http://127.0.0.1:8080/v1/files \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
+  -F "purpose=assistants" \
+  -F "file=@./report.pdf"
+
+# 带过滤条件列表，显式指定供应商
+curl "http://127.0.0.1:8080/openai/v1/files?purpose=assistants&limit=20" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key"
+
+# 下载原始字节与按 file_id 删除
+curl http://127.0.0.1:8080/v1/files/file-abc/content \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" -o report.pdf
+curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key"
+```
 ### A2A Agent 数据面
 
 管理面登记的 Agent（见 §3.16）通过 `/a2a/{name}` 对外提供。路由始终注册；数据面只会
