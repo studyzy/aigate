@@ -135,11 +135,12 @@ func classifyTurn(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[
 	}
 }
 
-// sessionRuleAgent 返回会话识别规则的 Agent 作用域：优先请求 context 中已识别的 Agent；缺失时
-// 回退声明表命中的 profile 名（默认规则的 Agent 名与 profile 名一致），使未挂 Agent 识别引擎时
-// 客户端专属会话头仍按该客户端的规则解析。
+// sessionRuleAgent 返回会话识别规则的 Agent 作用域：请求 context 已挂 Agent key 时以其值
+// 为准（包括显式空串；生产 withRequestAgent 恒写入该 key），严格保持既有头部规则与优先级；
+// 仅当 context 完全没有 Agent key（直接调用 resolve* 的旧测试/调用方）时，回退声明表命中的
+// profile 名（默认规则的 Agent 名与 profile 名一致），使客户端专属会话头仍按该客户端规则解析。
 func sessionRuleAgent(r *http.Request, reqBody map[string]any) string {
-	if agent := agentFromContext(r.Context()); agent != "" {
+	if agent, ok := r.Context().Value(agentContextKey{}).(string); ok {
 		return agent
 	}
 	if p := matchClientProfile(r, reqBody); p != nil {
