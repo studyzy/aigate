@@ -107,6 +107,21 @@ func (s *Store) ListProviderModels(ctx context.Context) ([]AIModel, error) {
 	return models, nil
 }
 
+// ListEnabledUpModelsByProvider 按供应商名列出启用的上游模型（按 ID 升序）。
+//
+// 供应商名先去空白并转小写，再与 LOWER(provider) 比较；只返回 model_type='up' 且启用的行，
+// 供 Files API 代理按 id 升序挑选代表行，此处不做凭据解析与 URL 装配。无匹配行返回空切片。
+func (s *Store) ListEnabledUpModelsByProvider(ctx context.Context, provider string) ([]AIModel, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	var models []AIModel
+	if err := s.db.WithContext(ctx).
+		Where("model_type = ? AND enabled = ? AND LOWER(provider) = ?", AIModelKindUp, true, provider).
+		Order("id ASC").Find(&models).Error; err != nil {
+		return nil, fmt.Errorf("list enabled upstream models for provider %s: %w", provider, err)
+	}
+	return models, nil
+}
+
 // predictModelIdentity 根据更新字段预测更新后的 (provider, model_id)；字段值不是字符串时返回 ok=false。
 func predictModelIdentity(before AIModel, fields map[string]any) (provider, modelID string, ok bool) {
 	provider, modelID = before.Provider, before.ModelID
