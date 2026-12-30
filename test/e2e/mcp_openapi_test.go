@@ -217,8 +217,8 @@ type openAPIServerRow struct {
 // openAPIServerRows 直读 mcp_servers 的行快照（不 import internal，按列名取最小字段集）。
 func openAPIServerRows(t *testing.T, db *sql.DB) []openAPIServerRow {
 	t.Helper()
-	rows, err := db.Query("SELECT id, name, prefix, source, transport, spec_path, base_url, url, enabled " +
-		"FROM `mcp_servers` ORDER BY id")
+	rows, err := db.Query(rebind("SELECT id, name, prefix, source, transport, spec_path, base_url, url, enabled " +
+		"FROM `mcp_servers` ORDER BY id"))
 	if err != nil {
 		t.Fatalf("failed to query mcp_servers: %v", err)
 	}
@@ -270,8 +270,8 @@ func assertServerRowsUnchanged(t *testing.T, db *sql.DB, before []openAPIServerR
 func openAPIGrantCount(t *testing.T, db *sql.DB, serverID int64) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(
-		"SELECT COUNT(*) FROM `api_key_mcp_servers` WHERE mcp_server_id = ?", serverID,
+	if err := db.QueryRow(rebind(
+		"SELECT COUNT(*) FROM `api_key_mcp_servers` WHERE mcp_server_id = ?"), serverID,
 	).Scan(&n); err != nil {
 		t.Fatalf("failed to count key mcp server grants: %v", err)
 	}

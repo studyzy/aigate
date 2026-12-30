@@ -100,10 +100,10 @@ func waitForKeyUsageCosts(t *testing.T, db *sql.DB, apiKeyID int64, n int) []bil
 	var got []billingCosts
 	waitFor(t, fmt.Sprintf("usage rows of api_key_id=%d reach %d with costs billed", apiKeyID, n),
 		usagePollTimeout, func() error {
-			rows, err := db.Query(
+			rows, err := db.Query(rebind(
 				// 明细表不冗余币种：币种是模型行的属性（cost_vendor_nanos 即模型币种金额）。
 				`SELECT cost_vendor_nanos, cost_platform_nanos, completion_tokens
-				   FROM llm_usage_logs WHERE api_key_id = ? ORDER BY id DESC`, apiKeyID)
+				   FROM llm_usage_logs WHERE api_key_id = ? ORDER BY id DESC`), apiKeyID)
 			if err != nil {
 				return err
 			}
@@ -256,8 +256,8 @@ func TestE2E_BillingCostLoop(t *testing.T) {
 		// 账本同步落库，日聚合经 outbox 异步投影；这里等日聚合行出现后再断言金额。
 		waitFor(t, "daily_usage_summaries row for the billed request", usagePollTimeout, func() error {
 			var rowsCount int
-			if err := db.QueryRow(
-				`SELECT COUNT(*) FROM daily_usage_summaries WHERE api_key_id = ? AND provider_model_id = ?`,
+			if err := db.QueryRow(rebind(
+				`SELECT COUNT(*) FROM daily_usage_summaries WHERE api_key_id = ? AND provider_model_id = ?`),
 				costQuotaKeyID, costModelID,
 			).Scan(&rowsCount); err != nil {
 				return err
@@ -273,10 +273,10 @@ func TestE2E_BillingCostLoop(t *testing.T) {
 			currency  string
 			rowsCount int
 		)
-		if err := db.QueryRow(
+		if err := db.QueryRow(rebind(
 			`SELECT COUNT(*), COALESCE(SUM(cost_vendor_nanos), 0), COALESCE(SUM(cost_platform_nanos), 0),
 			        COALESCE(MAX(currency), '')
-			   FROM daily_usage_summaries WHERE api_key_id = ? AND provider_model_id = ?`,
+			   FROM daily_usage_summaries WHERE api_key_id = ? AND provider_model_id = ?`),
 			costQuotaKeyID, costModelID,
 		).Scan(&rowsCount, &vendor, &platform, &currency); err != nil {
 			t.Fatalf("read daily_usage_summaries: %v", err)
@@ -515,9 +515,9 @@ func TestE2E_BillingCostLoop(t *testing.T) {
 		windowStart := billingMonthStart(time.Now().In(time.FixedZone("CST", 8*3600)))
 
 		var used int64
-		if err := db.QueryRow(
+		if err := db.QueryRow(rebind(
 			`SELECT COALESCE(SUM(cost_platform_nanos), 0) FROM llm_usage_logs
-			  WHERE api_key_id = ? AND created_at >= ?`, costQuotaKeyID, windowStart.UTC(),
+			  WHERE api_key_id = ? AND created_at >= ?`), costQuotaKeyID, windowStart.UTC(),
 		).Scan(&used); err != nil {
 			t.Fatalf("sum the cost quota window: %v", err)
 		}
@@ -534,16 +534,16 @@ func TestE2E_BillingCostLoop(t *testing.T) {
 		}
 
 		// 交叉核对：该密钥「计入配额」的明细行数与日聚合累计的请求数最终一致
-		// （count_toward_quota = 0 的行只留明细、不进日聚合）。账本同步写入，日聚合经
+		// （count_toward_quota = false 的行只留明细、不进日聚合）。账本同步写入，日聚合经
 		// outbox 异步投影，因此等投影追平后再断言精确相等；日聚合大于明细则说明重复累加。
 		waitFor(t, "daily_usage_summaries catches up with the ledger", usagePollTimeout, func() error {
 			var logs, requests int64
-			if err := db.QueryRow(
-				`SELECT COUNT(*) FROM llm_usage_logs WHERE api_key_id = ? AND count_toward_quota = 1`, costQuotaKeyID).
+			if err := db.QueryRow(rebind(
+				`SELECT COUNT(*) FROM llm_usage_logs WHERE api_key_id = ? AND count_toward_quota = TRUE`), costQuotaKeyID).
 				Scan(&logs); err != nil {
 				return fmt.Errorf("count llm_usage_logs: %w", err)
 			}
-			if err := db.QueryRow(`SELECT COALESCE(SUM(request_count), 0) FROM daily_usage_summaries WHERE api_key_id = ?`,
+			if err := db.QueryRow(rebind(`SELECT COALESCE(SUM(request_count), 0) FROM daily_usage_summaries WHERE api_key_id = ?`),
 				costQuotaKeyID).Scan(&requests); err != nil {
 				return fmt.Errorf("sum daily_usage_summaries.request_count: %w", err)
 			}

@@ -15,6 +15,14 @@
 #           runner. SQL runs through the host `mysql` client over TCP when one is installed, and
 #           falls back to `docker exec` into a container located by image + published port otherwise,
 #           so no MySQL tooling has to be installed on the host.
+#   PostgreSQL family:
+#           `postgres` starts a fresh PostgreSQL container -> wait until it accepts connections ->
+#           reset the public schema and import sql/init-postgres.sql -> build the binaries ->
+#           run the default round -> reset the database -> run the isolated `quota_unit` round ->
+#           stop and remove the container. With AIGATE_E2E_POSTGRES_USE_EXISTING=1 the script reuses
+#           an already running PostgreSQL service instead (no container is created or removed).
+#           `kingbase` / `opengauss` reuse an external instance given by AIGATE_E2E_DSN (the test user
+#           must own the public schema) and import the same sql/init-postgres.sql.
 #
 # The gateway processes started by the test cases are stopped in their own t.Cleanup; the exit trap
 # here is a backstop that kills anything still running against the test database (it never touches
@@ -30,9 +38,12 @@
 # Usage (works from any directory in the repository):
 #   bash test/e2e/run.sh                          # default: MySQL
 #   AIGATE_E2E_DB_TYPE=sqlite bash test/e2e/run.sh
+#   AIGATE_E2E_DB_TYPE=postgres bash test/e2e/run.sh
+#   AIGATE_E2E_DB_TYPE=kingbase AIGATE_E2E_DSN=... bash test/e2e/run.sh
+#   AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN=... bash test/e2e/run.sh
 #
 # Environment variables can override the defaults:
-#   AIGATE_E2E_DB_TYPE (default mysql | sqlite)
+#   AIGATE_E2E_DB_TYPE (default mysql | sqlite | postgres | kingbase | opengauss)
 #   MYSQL_HOST (default 127.0.0.1), MYSQL_PORT (default 3306), MYSQL_USER (default root)
 #   AIGATE_E2E_MYSQL_IMAGE (default mysql:8.0), AIGATE_E2E_MYSQL_CONTAINER (default aigate-e2e-mysql),
 #   AIGATE_E2E_MYSQL_PASSWORD (default AIGate-e2e; the container root password, never empty)
@@ -40,6 +51,11 @@
 #                                  e.g. a GitHub Actions services container — the container serving
 #                                  MYSQL_PORT is located automatically when no host client exists)
 #   AIGATE_E2E_SQLITE_DSN (sqlite only, default ./.e2e/aigate_e2e.db; deleted and recreated on every run)
+#   AIGATE_E2E_POSTGRES_IMAGE (default postgres:16-alpine), AIGATE_E2E_POSTGRES_CONTAINER (default aigate-e2e-postgres),
+#   AIGATE_E2E_POSTGRES_PASSWORD (default AIGate-e2e), AIGATE_E2E_POSTGRES_USER (default postgres),
+#   AIGATE_E2E_POSTGRES_HOST (default 127.0.0.1), AIGATE_E2E_POSTGRES_PORT (default 5432)
+#   AIGATE_E2E_POSTGRES_USE_EXISTING (default 0; set 1 to reuse an already running PostgreSQL service)
+#   AIGATE_E2E_DSN (kingbase / opengauss only: DSN of an existing database owned by the test user)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,7 +78,18 @@ USE_EXISTING_MYSQL="${AIGATE_E2E_MYSQL_USE_EXISTING:-0}"
 MYSQL_PASSWORD="${AIGATE_E2E_MYSQL_PASSWORD:-AIGate-e2e}"
 SQLITE_DSN="${AIGATE_E2E_SQLITE_DSN:-${REPO_ROOT}/.e2e/aigate_e2e.db}"
 
+POSTGRES_IMAGE="${AIGATE_E2E_POSTGRES_IMAGE:-postgres:16-alpine}"
+POSTGRES_CONTAINER="${AIGATE_E2E_POSTGRES_CONTAINER:-aigate-e2e-postgres}"
+USE_EXISTING_POSTGRES="${AIGATE_E2E_POSTGRES_USE_EXISTING:-0}"
+POSTGRES_HOST="${AIGATE_E2E_POSTGRES_HOST:-127.0.0.1}"
+POSTGRES_PORT="${AIGATE_E2E_POSTGRES_PORT:-5432}"
+POSTGRES_USER="${AIGATE_E2E_POSTGRES_USER:-postgres}"
+POSTGRES_PASSWORD="${AIGATE_E2E_POSTGRES_PASSWORD:-AIGate-e2e}"
+
 INIT_SQL="${REPO_ROOT}/sql/init.sql"
+if [[ "${DB_TYPE}" == "postgres" || "${DB_TYPE}" == "kingbase" || "${DB_TYPE}" == "opengauss" ]]; then
+  INIT_SQL="${REPO_ROOT}/sql/init-postgres.sql"
+fi
 AIGATE_BIN="${REPO_ROOT}/bin/aigate"
 CLI_BIN="${REPO_ROOT}/bin/aigatectl"
 # 计费金额配额用例会切换全局 settings.quota_unit，必须放在独立数据库轮次运行（见文件头注释）。
@@ -70,6 +97,8 @@ ISOLATED_CASE='^TestE2E_BillingCostLoop$'
 
 # container_started=1 表示本次运行由脚本自己创建的容器，退出时负责删除。
 container_started=0
+# postgres_container_started=1 表示 postgres 容器由脚本自己创建，退出时负责删除。
+postgres_container_started=0
 
 log() { printf '[e2e] %s\n' "$*"; }
 
@@ -128,9 +157,12 @@ cleanup() {
 
   if [[ "${DB_TYPE}" == "sqlite" ]]; then
     remove_sqlite_files
-  elif [[ "${container_started}" == "1" ]]; then
+  elif [[ "${DB_TYPE}" == "mysql" && "${container_started}" == "1" ]]; then
     log "Removing MySQL container ${MYSQL_CONTAINER} ..."
     docker rm -f "${MYSQL_CONTAINER}" >/dev/null 2>&1
+  elif [[ "${DB_TYPE}" == "postgres" && "${postgres_container_started}" == "1" ]]; then
+    log "Removing PostgreSQL container ${POSTGRES_CONTAINER} ..."
+    docker rm -f "${POSTGRES_CONTAINER}" >/dev/null 2>&1
   fi
 
   return "${rc}"
@@ -279,20 +311,69 @@ if [[ "${DB_TYPE}" == "mysql" ]]; then
   export AIGATE_E2E_DSN="${MYSQL_USER}:${MYSQL_PASSWORD}@tcp(${MYSQL_HOST}:${MYSQL_PORT})/${DB_NAME}?charset=utf8mb4&parseTime=True&loc=Local"
 elif [[ "${DB_TYPE}" == "sqlite" ]]; then
   export AIGATE_E2E_DSN="${SQLITE_DSN}"
+elif [[ "${DB_TYPE}" == "postgres" ]]; then
+  if [[ ! -f "${INIT_SQL}" ]]; then
+    log "Schema file ${INIT_SQL} not found, cannot initialize the test database; make sure the repository contains sql/init-postgres.sql."
+    exit 1
+  fi
+
+  if [[ "${USE_EXISTING_POSTGRES}" == "1" ]]; then
+    log "Reusing the PostgreSQL service on ${POSTGRES_HOST}:${POSTGRES_PORT} ..."
+  else
+    if ! command -v docker >/dev/null 2>&1; then
+      log "docker not found, a PostgreSQL container (or AIGATE_E2E_POSTGRES_USE_EXISTING=1) is required to run the PostgreSQL e2e."
+      exit 1
+    fi
+    # 每次都新起容器：先清掉同名旧容器，保证不残留上一次的数据卷/进程。
+    if docker ps -a --format '{{.Names}}' | grep -qx "${POSTGRES_CONTAINER}"; then
+      log "Removing the leftover container ${POSTGRES_CONTAINER} ..."
+      docker rm -f "${POSTGRES_CONTAINER}" >/dev/null
+    fi
+    log "Starting PostgreSQL container ${POSTGRES_CONTAINER} (${POSTGRES_IMAGE}) on ${POSTGRES_HOST}:${POSTGRES_PORT} ..."
+    # 口令只经进程环境传给 docker run（-e 不带值），不进入 argv。
+    POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" docker run -d --name "${POSTGRES_CONTAINER}" \
+      -e POSTGRES_PASSWORD \
+      -e POSTGRES_USER="${POSTGRES_USER}" \
+      -p "${POSTGRES_PORT}:5432" \
+      "${POSTGRES_IMAGE}" >/dev/null
+    postgres_container_started=1
+  fi
+
+  export AIGATE_E2E_DSN="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/postgres?sslmode=disable"
+elif [[ "${DB_TYPE}" == "kingbase" || "${DB_TYPE}" == "opengauss" ]]; then
+  if [[ ! -f "${INIT_SQL}" ]]; then
+    log "Schema file ${INIT_SQL} not found, cannot initialize the test database; make sure the repository contains sql/init-postgres.sql."
+    exit 1
+  fi
+  if [[ -z "${AIGATE_E2E_DSN:-}" ]]; then
+    log "${DB_TYPE} needs an existing database: set AIGATE_E2E_DSN to a PostgreSQL-family DSN whose test user owns the public schema."
+    exit 1
+  fi
 else
-  log "Unsupported AIGATE_E2E_DB_TYPE=${DB_TYPE} (want mysql or sqlite)."
+  log "Unsupported AIGATE_E2E_DB_TYPE=${DB_TYPE} (want mysql, sqlite, postgres, kingbase or opengauss)."
   exit 1
 fi
 
-# reset_database 把测试库重置到空库状态（MySQL 重建库并导入 sql/init.sql；SQLite 重建空文件），
-# 供首次初始化与两轮之间复用。SQLite 建表由网关启动时的 AutoMigrate 完成，不需要 init.sql；
-# TestMain 每轮结束会删除 SQLite 库文件，这里要能处理文件已不存在的情况。
+# reset_database 把测试库重置到空库状态（MySQL 重建库并导入 sql/init.sql；PostgreSQL 族重建
+# public schema 并导入 sql/init-postgres.sql；SQLite 重建空文件），供首次初始化与两轮之间复用。
+# SQLite 建表由网关启动时的 AutoMigrate 完成，不需要 init.sql；TestMain 每轮结束会删除 SQLite
+# 库文件，这里要能处理文件已不存在的情况。
 reset_database() {
   if [[ "${DB_TYPE}" == "mysql" ]]; then
     log "Resetting test database ${DB_NAME} ..."
     mysql_exec -e "DROP DATABASE IF EXISTS \`${DB_NAME}\`; CREATE DATABASE \`${DB_NAME}\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
     log "Importing ${INIT_SQL} ..."
     mysql_exec "${DB_NAME}" < "${INIT_SQL}"
+  elif [[ "${DB_TYPE}" == "postgres" || "${DB_TYPE}" == "kingbase" || "${DB_TYPE}" == "opengauss" ]]; then
+    log "Resetting the PostgreSQL-family schema and importing ${INIT_SQL} ..."
+    if ! go run ./test/e2e/resetdb -dsn "${AIGATE_E2E_DSN}" -schema "${INIT_SQL}"; then
+      log "Failed to reset the PostgreSQL-family schema on ${POSTGRES_HOST}:${POSTGRES_PORT} (or the AIGATE_E2E_DSN target)."
+      if [[ "${DB_TYPE}" == "postgres" && "${USE_EXISTING_POSTGRES}" != "1" ]]; then
+        docker ps -a --filter "name=^${POSTGRES_CONTAINER}$"
+        docker logs --tail 50 "${POSTGRES_CONTAINER}" || true
+      fi
+      exit 1
+    fi
   else
     mkdir -p "$(dirname "${SQLITE_DSN}")"
     remove_sqlite_files
@@ -320,6 +401,9 @@ export AIGATE_E2E_DB_TYPE="${DB_TYPE}"
 if [[ "${DB_TYPE}" == "mysql" ]]; then
   # 只打印用户名：MySQL DSN 的 user:password@ 部分绝不能进 CI 日志。
   log "AIGATE_E2E_DB_TYPE=${AIGATE_E2E_DB_TYPE} AIGATE_E2E_DSN=${MYSQL_USER}@... (user only, password masked)"
+elif [[ "${DB_TYPE}" == "postgres" || "${DB_TYPE}" == "kingbase" || "${DB_TYPE}" == "opengauss" ]]; then
+  # PostgreSQL 族 DSN 里的口令同样绝不进 CI 日志。
+  log "AIGATE_E2E_DB_TYPE=${AIGATE_E2E_DB_TYPE} AIGATE_E2E_DSN=... (masked)"
 else
   log "AIGATE_E2E_DB_TYPE=${AIGATE_E2E_DB_TYPE} AIGATE_E2E_DSN=${AIGATE_E2E_DSN}"
 fi

@@ -35,18 +35,23 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
 
 const (
 	envBinKey = "AIGATE_E2E_BIN"
 	envDSNKey = "AIGATE_E2E_DSN"
-	// envDBTypeKey 指定被测网关与直连断言的数据库类型：mysql（默认）或 sqlite。
+	// envDBTypeKey 指定被测网关与直连断言的数据库类型：mysql（默认）、sqlite
+	// 或 PostgreSQL 族的 postgres / kingbase / opengauss。
 	envDBTypeKey = "AIGATE_E2E_DB_TYPE"
 
-	// dbTypeMySQL / dbTypeSQLite 与网关 -db-type 取值一致。
-	dbTypeMySQL  = "mysql"
-	dbTypeSQLite = "sqlite"
+	// dbType* 与网关 -db-type 取值一致。
+	dbTypeMySQL     = "mysql"
+	dbTypeSQLite    = "sqlite"
+	dbTypePostgres  = "postgres"
+	dbTypeKingbase  = "kingbase"
+	dbTypeOpenGauss = "opengauss"
 
 	adminToken     = "e2e-admin-token"
 	upstreamAPIKey = "sk-upstream-x"
@@ -112,6 +117,34 @@ func dbType() string {
 		return v
 	}
 	return dbTypeMySQL
+}
+
+// isPostgresFamily 报告当前 e2e 是否运行在 PostgreSQL 协议族数据库上。
+func isPostgresFamily() bool {
+	switch dbType() {
+	case dbTypePostgres, dbTypeKingbase, dbTypeOpenGauss:
+		return true
+	}
+	return false
+}
+
+// rebind 把 ? 占位符改成 $n 并把反引号标识符换成双引号（仅 PostgreSQL 族；mysql/sqlite 原样返回）。
+func rebind(query string) string {
+	if !isPostgresFamily() {
+		return query
+	}
+	q := strings.ReplaceAll(query, "`", `"`)
+	var b strings.Builder
+	n := 0
+	for _, r := range q {
+		if r == '?' {
+			n++
+			fmt.Fprintf(&b, "$%d", n)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // doRequest 发送一次网关 HTTP 请求；bearer 非空时附加 Authorization 头。
@@ -384,12 +417,15 @@ func detachTarget(t *testing.T, baseURL string, serviceModelID, providerModelID 
 func openE2EDB(t *testing.T, dsn string) *sql.DB {
 	t.Helper()
 
-	// 驱动名与网关自身保持一致：mysql 用 go-sql-driver/mysql，sqlite 用 modernc.org/sqlite。
+	// 驱动名与网关自身保持一致：mysql 用 go-sql-driver/mysql，sqlite 用 modernc.org/sqlite，
+	// PostgreSQL 族用 pgx。
 	driver := dbTypeMySQL
 	switch dbType() {
 	case dbTypeMySQL:
 	case dbTypeSQLite:
 		driver = "sqlite"
+	case dbTypePostgres, dbTypeKingbase, dbTypeOpenGauss:
+		driver = "pgx"
 	default:
 		t.Fatalf("unsupported %s %q", envDBTypeKey, dbType())
 	}
@@ -407,7 +443,7 @@ func openE2EDB(t *testing.T, dsn string) *sql.DB {
 func m3bCount(t *testing.T, db *sql.DB, table string) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM `" + table + "`").Scan(&n); err != nil {
+	if err := db.QueryRow(rebind("SELECT COUNT(*) FROM `" + table + "`")).Scan(&n); err != nil {
 		t.Fatalf("failed to count rows in %s: %v", table, err)
 	}
 	return n
@@ -415,11 +451,11 @@ func m3bCount(t *testing.T, db *sql.DB, table string) int {
 
 // tableHasColumn 报告 table 是否存在名为 column 的列。
 //
-// 经 `SELECT * ... LIMIT 0` 的结果集元数据取列清单：MySQL 与 SQLite 都能用，
-// 不需要 information_schema / pragma 这类方言分支（两种 e2e 模式共用本夹具）。
+// 经 `SELECT * ... LIMIT 0` 的结果集元数据取列清单：各 e2e 方言都能用，
+// 不需要 information_schema / pragma 这类方言分支（所有 e2e 模式共用本夹具）。
 func tableHasColumn(t *testing.T, db *sql.DB, table, column string) bool {
 	t.Helper()
-	rows, err := db.Query("SELECT * FROM `" + table + "` LIMIT 0")
+	rows, err := db.Query(rebind("SELECT * FROM `" + table + "` LIMIT 0"))
 	if err != nil {
 		t.Fatalf("inspect the columns of %s: %v", table, err)
 	}

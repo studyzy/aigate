@@ -113,9 +113,9 @@ func TestE2E_DataPlane_Rerank(t *testing.T) {
 			usagePollTimeout,
 			func() error {
 				var prompt, completion, total, statusCode int
-				err := db.QueryRow(
+				err := db.QueryRow(rebind(
 					`SELECT prompt_tokens, completion_tokens, total_tokens, status_code
-					 FROM llm_usage_logs WHERE provider_model_id = ? ORDER BY id DESC LIMIT 1`,
+					 FROM llm_usage_logs WHERE provider_model_id = ? ORDER BY id DESC LIMIT 1`),
 					rerankModelRowID,
 				).Scan(&prompt, &completion, &total, &statusCode)
 				if errors.Is(err, sql.ErrNoRows) {

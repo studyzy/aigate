@@ -166,8 +166,8 @@ func TestE2E_BuiltinOpenAPIMCP(t *testing.T) {
 // readBuiltinMCPServerRows 直读 name=aigate 的行并断言恰好一行、固定列符合内置身份。
 func readBuiltinMCPServerRows(t *testing.T, db *sql.DB) builtinMCPServerRow {
 	t.Helper()
-	rows, err := db.Query("SELECT id, source, transport, auth_mode, credential_id, spec_path "+
-		"FROM `mcp_servers` WHERE name = ?", builtinMCPE2EName)
+	rows, err := db.Query(rebind("SELECT id, source, transport, auth_mode, credential_id, spec_path "+
+		"FROM `mcp_servers` WHERE name = ?"), builtinMCPE2EName)
 	if err != nil {
 		t.Fatalf("failed to query the built-in mcp server row: %v", err)
 	}
@@ -199,7 +199,7 @@ func readBuiltinMCPServerRows(t *testing.T, db *sql.DB) builtinMCPServerRow {
 func readBuiltinE2EUserID(t *testing.T, db *sql.DB, username string) int64 {
 	t.Helper()
 	var id int64
-	if err := db.QueryRow("SELECT id FROM `users` WHERE username = ?", username).Scan(&id); err != nil {
+	if err := db.QueryRow(rebind("SELECT id FROM `users` WHERE username = ?"), username).Scan(&id); err != nil {
 		t.Fatalf("failed to read the id of user %q: %v", username, err)
 	}
 	return id

@@ -3,7 +3,8 @@
 `test/e2e/` is an end-to-end smoke suite independent from the unit tests: it drives the **real gateway
 binary** and the **real `aigatectl` CLI binary** as black boxes, starts in-process mock upstreams
 (OpenAI/Anthropic chat, Responses, images, rerank, decision protocols, an MCP server and the
-MemoryCore `/v3` contract), and connects directly to the database (MySQL or SQLite) to assert that
+MemoryCore `/v3` contract), and connects directly to the database (MySQL, SQLite or a PostgreSQL-family
+database such as PostgreSQL, Kingbase in PostgreSQL-compatible mode or openGauss in A mode) to assert that
 usage is persisted. It **does not import
 the `internal` package**.
 
@@ -26,6 +27,7 @@ error; see `cliExitOK` … `cliExitTransport` in `helpers_test.go`.
 |------|----------|
 | `main_test.go` | `TestMain`: removes the SQLite test database after the run |
 | `run.sh` | environment lifecycle (database, binaries, cleanup) |
+| `resetdb/main.go` | CLI that resets the PostgreSQL-family `public` schema and imports the DDL file between runs |
 | `helpers_test.go` | shared constants, HTTP primitives, CLI primitives, DB assertions |
 | `gateway_test.go` | starts/stops the real gateway process on a random port |
 | `upstream_test.go` | OpenAI / Anthropic mock upstreams and their fixed bodies |
@@ -61,6 +63,9 @@ invoked directly:
 ```bash
 bash test/e2e/run.sh                            # default: MySQL
 AIGATE_E2E_DB_TYPE=sqlite bash test/e2e/run.sh
+AIGATE_E2E_DB_TYPE=postgres bash test/e2e/run.sh
+AIGATE_E2E_DB_TYPE=kingbase AIGATE_E2E_DSN='postgres://user:pass@host:54321/db?sslmode=disable' bash test/e2e/run.sh
+AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://user:pass@host:5432/postgres?sslmode=disable' bash test/e2e/run.sh
 ```
 
 The script owns the whole environment lifecycle, so every run starts clean and leaves nothing behind:
@@ -79,12 +84,30 @@ The script owns the whole environment lifecycle, so every run starts clean and l
   Set `AIGATE_E2E_MYSQL_USE_EXISTING=1` to connect to an already running container instead of
   starting one — e.g. a GitHub Actions `services` container, or a MySQL you already have. The
   script then only creates and imports the database and never stops or removes the container.
+- PostgreSQL family (`postgres`): remove any leftover container with the same name, start a fresh
+  container (`postgres:16-alpine` by default, `AIGATE_E2E_POSTGRES_CONTAINER` /
+  `AIGATE_E2E_POSTGRES_IMAGE`), wait until it accepts connections (up to 180s), then reset the
+  `public` schema and import `sql/init-postgres.sql`. The DSN targets the `postgres` database on
+  `AIGATE_E2E_POSTGRES_HOST:AIGATE_E2E_POSTGRES_PORT` (defaults `127.0.0.1:5432`). The container is
+  force-removed (with its data) when the run ends, whether it passed or failed. The password defaults
+  to `AIGate-e2e` and can be overridden with `AIGATE_E2E_POSTGRES_PASSWORD`; it is passed to the
+  container and the DSN, and the logged DSN is always masked. Set
+  `AIGATE_E2E_POSTGRES_USE_EXISTING=1` to connect to an already running PostgreSQL instead of
+  starting one — e.g. a GitHub Actions `services` container. The script then only resets the schema
+  and never stops or removes the container.
+- PostgreSQL family (`kingbase` / `opengauss`): no container is started. `AIGATE_E2E_DSN` must
+  point at an existing database whose test user owns the `public` schema; the script resets that
+  schema and imports `sql/init-postgres.sql` through the same `test/e2e/resetdb` helper.
 
 Two MySQL paths are covered: `run.sh` imports `sql/init.sql` into a freshly reset `aigate_e2e`,
 and `mysql_fresh_init_test.go` then creates a *separate* empty database, applies `sql/init.sql`
 to it and drives real traffic through the gateway, so a fresh install (the only path production
 uses — MySQL never auto-migrates) is verified end to end. `schema_parity_internal_test.go` in
 `internal/model` guards the model/`init.sql` column lists at unit-test time.
+
+The PostgreSQL-family path uses `sql/init-postgres.sql` (parity with the GORM models is guarded by
+`internal/model/schema_parity_postgres_internal_test.go` at unit-test time); `test/e2e/resetdb`
+drops and recreates the `public` schema and re-applies that file before each round.
 
 Then, for both: `go build -o bin/aigate ./cmd/aigate` -> `go build -o bin/aigatectl ./cmd/aigatectl`
 -> export environment variables -> `go test -tags e2e -count=1 -v ./test/e2e/`.
@@ -115,8 +138,19 @@ Four environment variables point the suite at the built artifacts and the databa
 |----------|---------|
 | `AIGATE_E2E_BIN` | Path to the gateway binary (`bin/aigate`) |
 | `AIGATE_E2E_CLI_BIN` | Path to the management CLI binary (`bin/aigatectl`), used by `cli_test.go` |
-| `AIGATE_E2E_DSN` | DSN of the test database (MySQL DSN, or a SQLite file path) |
-| `AIGATE_E2E_DB_TYPE` | `mysql` (default when unset) or `sqlite`; passed to the gateway as `-db-type` |
+| `AIGATE_E2E_DSN` | DSN of the test database: a MySQL DSN, a SQLite file path, or (for `kingbase` / `opengauss`) a PostgreSQL-family DSN of an existing database |
+| `AIGATE_E2E_DB_TYPE` | `mysql` (default when unset), `sqlite`, `postgres`, `kingbase` or `opengauss`; passed to the gateway as `-db-type` |
+
+The PostgreSQL mode adds its own variables (the `kingbase` / `opengauss` modes use only
+`AIGATE_E2E_DSN`):
+
+| Variable | Meaning |
+|----------|---------|
+| `AIGATE_E2E_POSTGRES_IMAGE` | PostgreSQL container image (default `postgres:16-alpine`) |
+| `AIGATE_E2E_POSTGRES_CONTAINER` | PostgreSQL container name (default `aigate-e2e-postgres`) |
+| `AIGATE_E2E_POSTGRES_HOST` / `AIGATE_E2E_POSTGRES_PORT` | PostgreSQL host and port (defaults `127.0.0.1` / `5432`; the host port must be free) |
+| `AIGATE_E2E_POSTGRES_USER` / `AIGATE_E2E_POSTGRES_PASSWORD` | Superuser and password for the self-started container (defaults `postgres` / `AIGate-e2e`) |
+| `AIGATE_E2E_POSTGRES_USE_EXISTING` | `1` reuses an already running PostgreSQL service and never creates or removes a container |
 
 By convention, if any of `AIGATE_E2E_BIN`, `AIGATE_E2E_CLI_BIN` or `AIGATE_E2E_DSN` is missing,
 the test cases call `t.Skip` (they do not fail), so the suite also compiles and runs cleanly in an
@@ -136,6 +170,16 @@ environment without a database. Any test that drives the CLI checks `AIGATE_E2E_
   container creates the database and imports the schema via `docker exec`; nothing is installed on
   the host.
 - MySQL mode: `sql/init.sql` exists at the repository root (the source of truth for the schema).
+- PostgreSQL mode (`postgres`, self-started container): `docker` is available and the PostgreSQL
+  image is pullable; the host port defaults to `127.0.0.1:5432` and must be free (override with
+  `AIGATE_E2E_POSTGRES_HOST` / `AIGATE_E2E_POSTGRES_PORT`). With
+  `AIGATE_E2E_POSTGRES_USE_EXISTING=1` no container is created or removed and the script connects to
+  the service on that host/port; no PostgreSQL client has to be installed on the host because the
+  schema reset and import run through Go (`test/e2e/resetdb`).
+- PostgreSQL mode (`kingbase` / `opengauss`): an existing instance reachable through
+  `AIGATE_E2E_DSN`, where the test user can drop and recreate the `public` schema.
+- PostgreSQL family: `sql/init-postgres.sql` exists at the repository root (the fresh-install schema
+  source of truth for PostgreSQL-family databases).
 - SQLite mode: only the Go toolchain — the database file is created by the script itself.
 - The Go toolchain is available (used to build the binary and to run the tests).
 
@@ -175,6 +219,11 @@ accounting instant.
   the test at runtime, it is never hard-coded; if the process under test leaves something behind,
   clean up the leftover `gateway` process and re-run. The subprocess receives `SIGTERM` in
   `t.Cleanup` and exits gracefully.
+- **PostgreSQL not running / cannot connect**: run `run.sh` with `AIGATE_E2E_DB_TYPE=postgres`
+  rather than `go test` on its own — the script starts the container, waits for the port and resets
+  the schema. A port conflict on `AIGATE_E2E_POSTGRES_PORT` (5432 by default) is the most common
+  cause; set a free port. For `kingbase` / `opengauss`, check that `AIGATE_E2E_DSN` points at a
+  reachable database whose test user owns the `public` schema.
 - **MySQL not running / cannot connect**: run `make test-e2e-mysql` (or `run.sh` directly) rather than
   `go test` on its own — the script starts the container, waits for readiness and recreates the
   database. If the container never becomes ready the script prints its status and the last 50 log

@@ -104,9 +104,9 @@ func TestE2E_BillingPriceCorrection(t *testing.T) {
 		pricingSource string
 		pricingPeriod string
 	)
-	if err := db.QueryRow(
+	if err := db.QueryRow(rebind(
 		`SELECT price_id, pricing_source, pricing_period FROM llm_usage_logs
-		   WHERE api_key_id = ? ORDER BY id DESC LIMIT 1`, key.ID,
+		   WHERE api_key_id = ? ORDER BY id DESC LIMIT 1`), key.ID,
 	).Scan(&storedPriceID, &pricingSource, &pricingPeriod); err != nil {
 		t.Fatalf("read the initial usage row pricing context: %v", err)
 	}
@@ -118,9 +118,9 @@ func TestE2E_BillingPriceCorrection(t *testing.T) {
 	// 纠错会按聚合键给日聚合表累加差额，必须先等异步写入器建好日聚合行。
 	waitFor(t, "daily_usage_summaries row for the first request", usagePollTimeout, func() error {
 		var vendor, platform int64
-		if err := db.QueryRow(
+		if err := db.QueryRow(rebind(
 			`SELECT cost_vendor_nanos, cost_platform_nanos FROM daily_usage_summaries
-			   WHERE api_key_id = ? AND provider_model_id = ?`, key.ID, modelID,
+			   WHERE api_key_id = ? AND provider_model_id = ?`), key.ID, modelID,
 		).Scan(&vendor, &platform); err != nil {
 			return err
 		}
@@ -132,20 +132,26 @@ func TestE2E_BillingPriceCorrection(t *testing.T) {
 
 	// 一条上游自报来源的历史行：纠错必须跳过它并保持金额不变。
 	const upstreamVendorNanos int64 = 7_777_777
-	insertRes, err := db.Exec(
-		`INSERT INTO llm_usage_logs
-		   (api_key_id, user_id, provider_model_id, service_model_id, model, provider,
-		    prompt_tokens, completion_tokens, total_tokens, cost_vendor_nanos, cost_platform_nanos,
-		    price_id, pricing_period, pricing_source, fx_rate_micros, count_toward_quota, created_at)
-		 VALUES (0, 0, ?, ?, ?, 'mock', 0, 100, 100, ?, ?, ?, '', 'upstream', 1000000, 0, ?)`,
-		modelID, serviceModelID, downstreamName, upstreamVendorNanos, upstreamVendorNanos, priceID, time.Now().UTC(),
-	)
-	if err != nil {
-		t.Fatalf("insert an upstream-sourced usage row: %v", err)
-	}
-	upstreamRowID, err := insertRes.LastInsertId()
-	if err != nil {
-		t.Fatalf("read the inserted upstream usage row id: %v", err)
+	insertSQL := `INSERT INTO llm_usage_logs
+	   (api_key_id, user_id, provider_model_id, service_model_id, model, provider,
+	    prompt_tokens, completion_tokens, total_tokens, cost_vendor_nanos, cost_platform_nanos,
+	    price_id, pricing_period, pricing_source, fx_rate_micros, count_toward_quota, created_at)
+	 VALUES (0, 0, ?, ?, ?, 'mock', 0, 100, 100, ?, ?, ?, '', 'upstream', 1000000, FALSE, ?)`
+	insertArgs := []any{modelID, serviceModelID, downstreamName, upstreamVendorNanos, upstreamVendorNanos, priceID, time.Now().UTC()}
+	var upstreamRowID int64
+	if isPostgresFamily() {
+		// pgx 不支持 LastInsertId：PostgreSQL 族改走 RETURNING。
+		if err := db.QueryRow(rebind(insertSQL+" RETURNING id"), insertArgs...).Scan(&upstreamRowID); err != nil {
+			t.Fatalf("insert an upstream-sourced usage row: %v", err)
+		}
+	} else {
+		insertRes, err := db.Exec(rebind(insertSQL), insertArgs...)
+		if err != nil {
+			t.Fatalf("insert an upstream-sourced usage row: %v", err)
+		}
+		if upstreamRowID, err = insertRes.LastInsertId(); err != nil {
+			t.Fatalf("read the inserted upstream usage row id: %v", err)
+		}
 	}
 
 	status, raw := adminJSON(t, gw.baseURL, http.MethodPost,
@@ -188,9 +194,9 @@ func TestE2E_BillingPriceCorrection(t *testing.T) {
 
 	// 纠错在事务内同步完成：响应返回后历史自算行已按半价重算（同币种下两列相等），直接断言。
 	var vendor, platform int64
-	if err := db.QueryRow(
+	if err := db.QueryRow(rebind(
 		`SELECT cost_vendor_nanos, cost_platform_nanos FROM llm_usage_logs
-			   WHERE api_key_id = ? AND price_id = ? ORDER BY id DESC LIMIT 1`, key.ID, priceID,
+			   WHERE api_key_id = ? AND price_id = ? ORDER BY id DESC LIMIT 1`), key.ID, priceID,
 	).Scan(&vendor, &platform); err != nil {
 		t.Fatalf("read the recalculated usage row: %v", err)
 	}
@@ -200,9 +206,9 @@ func TestE2E_BillingPriceCorrection(t *testing.T) {
 
 	// 日聚合表同步更新。
 	var dailyVendor, dailyPlatform int64
-	if err := db.QueryRow(
+	if err := db.QueryRow(rebind(
 		`SELECT cost_vendor_nanos, cost_platform_nanos FROM daily_usage_summaries
-		   WHERE api_key_id = ? AND provider_model_id = ? AND service_model_id = ?`,
+		   WHERE api_key_id = ? AND provider_model_id = ? AND service_model_id = ?`),
 		key.ID, modelID, serviceModelID,
 	).Scan(&dailyVendor, &dailyPlatform); err != nil {
 		t.Fatalf("read daily_usage_summaries after correction: %v", err)
@@ -217,9 +223,9 @@ func TestE2E_BillingPriceCorrection(t *testing.T) {
 		beforeJSON, afterJSON       string
 		auditAffected, auditSkipped int64
 	)
-	if err := db.QueryRow(
+	if err := db.QueryRow(rebind(
 		`SELECT before_json, after_json, affected_usage_count, skipped_upstream_count
-		   FROM ai_model_price_corrections WHERE price_id = ? ORDER BY id DESC LIMIT 1`, priceID,
+		   FROM ai_model_price_corrections WHERE price_id = ? ORDER BY id DESC LIMIT 1`), priceID,
 	).Scan(&beforeJSON, &afterJSON, &auditAffected, &auditSkipped); err != nil {
 		t.Fatalf("read ai_model_price_corrections: %v", err)
 	}
@@ -246,8 +252,8 @@ func TestE2E_BillingPriceCorrection(t *testing.T) {
 	// 上游自报行保持不变。
 	var upstreamVendor, upstreamPlatform int64
 	var upstreamSource string
-	if err := db.QueryRow(
-		`SELECT cost_vendor_nanos, cost_platform_nanos, pricing_source FROM llm_usage_logs WHERE id = ?`,
+	if err := db.QueryRow(rebind(
+		`SELECT cost_vendor_nanos, cost_platform_nanos, pricing_source FROM llm_usage_logs WHERE id = ?`),
 		upstreamRowID,
 	).Scan(&upstreamVendor, &upstreamPlatform, &upstreamSource); err != nil {
 		t.Fatalf("read the upstream-sourced row after correction: %v", err)

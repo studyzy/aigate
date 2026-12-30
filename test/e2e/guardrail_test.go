@@ -100,8 +100,8 @@ type guardrailRunListResponse struct {
 func TestE2E_GuardrailKeywordBlockThenLog(t *testing.T) {
 	bin := requireEnv(t, envBinKey)
 	dsn := requireEnv(t, envDSNKey)
-	if dbType() != dbTypeMySQL {
-		t.Skipf("guardrail e2e requires MySQL (current %s=%q)", envDBTypeKey, dbType())
+	if dbType() == dbTypeSQLite {
+		t.Skipf("guardrail e2e requires a server database (current %s=%q)", envDBTypeKey, dbType())
 	}
 
 	upstream := newUpstreamMock(kindOpenAI)
@@ -218,9 +218,9 @@ func TestE2E_GuardrailKeywordBlockThenLog(t *testing.T) {
 			guardrailIDInDB                              int64
 		)
 		waitFor(t, "guardrail_runs has the block row", guardrailRunPollTimeout, func() error {
-			err := db.QueryRow(
+			err := db.QueryRow(rebind(
 				`SELECT request_id, guardrail_id, guardrail_name, kind, stage, action, detail `+
-					`FROM guardrail_runs WHERE guardrail_id = ? AND action = 'block' ORDER BY id DESC LIMIT 1`,
+					`FROM guardrail_runs WHERE guardrail_id = ? AND action = 'block' ORDER BY id DESC LIMIT 1`),
 				guardrailID,
 			).Scan(&requestID, &guardrailIDInDB, &name, &kind, &stage, &action, &detail)
 			if err != nil {

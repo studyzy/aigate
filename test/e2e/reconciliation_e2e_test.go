@@ -40,7 +40,7 @@ import (
 func e2eUsageCount(t *testing.T, db *sql.DB, query string, args ...any) int64 {
 	t.Helper()
 	var n int64
-	if err := db.QueryRow(query, args...).Scan(&n); err != nil {
+	if err := db.QueryRow(rebind(query), args...).Scan(&n); err != nil {
 		t.Fatalf("query %q failed: %v", query, err)
 	}
 	return n
@@ -56,10 +56,10 @@ const deadSeedOutboxPayload = `{"CountTowardQuota":false,"CreatedAt":"2026-12-27
 func seedDeadOutboxRow(t *testing.T, db *sql.DB, usageID string) {
 	t.Helper()
 	now := time.Now().UTC()
-	if _, err := db.Exec(
+	if _, err := db.Exec(rebind(
 		`INSERT INTO usage_outbox
 		   (usage_id, status, attempts, next_attempt_at, last_error, payload, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
 		usageID, "dead", 10, now.Add(-time.Hour), "seeded dead row for e2e retry",
 		deadSeedOutboxPayload, now, now,
 	); err != nil {
@@ -75,7 +75,7 @@ func waitForOutboxRowReprocessed(t *testing.T, db *sql.DB, usageID string) {
 	waitFor(t, fmt.Sprintf("seeded outbox row %s leaves dead and is reprocessed", usageID), 2*usagePollTimeout, func() error {
 		var status string
 		var attempts int
-		err := db.QueryRow(`SELECT status, attempts FROM usage_outbox WHERE usage_id = ?`, usageID).
+		err := db.QueryRow(rebind(`SELECT status, attempts FROM usage_outbox WHERE usage_id = ?`), usageID).
 			Scan(&status, &attempts)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("seeded outbox row is missing")
@@ -121,8 +121,8 @@ func TestE2E_UsageLedgerBeforeSuccessTerminal(t *testing.T) {
 		}
 		var total, statusCode int
 		var usageID sql.NullString
-		if err := db.QueryRow(
-			`SELECT total_tokens, status_code, usage_id FROM llm_usage_logs WHERE api_key_id = ?`,
+		if err := db.QueryRow(rebind(
+			`SELECT total_tokens, status_code, usage_id FROM llm_usage_logs WHERE api_key_id = ?`),
 			keyID,
 		).Scan(&total, &statusCode, &usageID); err != nil {
 			t.Fatalf("select the ledger row of api_key_id=%d: %v", keyID, err)
@@ -358,7 +358,7 @@ func TestE2E_UsageReconciliationAndRetry(t *testing.T) {
 		}
 		count := func(query string, args ...any) (int64, error) {
 			var n int64
-			if err := db.QueryRow(query, args...).Scan(&n); err != nil {
+			if err := db.QueryRow(rebind(query), args...).Scan(&n); err != nil {
 				return 0, err
 			}
 			return n, nil
