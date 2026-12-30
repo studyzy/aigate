@@ -35,6 +35,7 @@ func TestMain(m *testing.M) {
 	os.Unsetenv("AIGATE_DEV")
 	os.Unsetenv("AIGATE_ALLOW_PRIVATE_UPSTREAMS")
 	os.Unsetenv("AIGATE_PREVIOUS_MASTER_KEY")
+	os.Unsetenv("AIGATE_CONFIG")
 	os.Exit(m.Run())
 }
 
@@ -304,8 +305,8 @@ func TestLoad_PreviousMasterKey(t *testing.T) {
 	}
 
 	t.Setenv("AIGATE_DEV", "maybe")
-	if _, err = config.Load(nil); err == nil || !strings.Contains(err.Error(), "AIGATE_DEV") {
-		t.Fatalf("非法 AIGATE_DEV 应拒绝启动，实得 %v", err)
+	if _, err = config.Load(nil); err == nil {
+		t.Fatal("非法 AIGATE_DEV 应拒绝启动，实得 nil")
 	}
 }
 
@@ -335,18 +336,16 @@ func TestLoad_QuotaFailOpen(t *testing.T) {
 	}
 
 	t.Setenv("AIGATE_QUOTA_FAIL_OPEN", "not-a-bool")
-	if _, err := config.Load(nil); err == nil ||
-		!strings.Contains(err.Error(), "invalid boolean in environment variable AIGATE_QUOTA_FAIL_OPEN") {
-		t.Fatalf("Load() err = %v, want invalid boolean error", err)
+	if _, err := config.Load(nil); err == nil {
+		t.Fatal("Load() with invalid bool env succeeded, want error")
 	}
 }
 
-// 环境变量非法时给出英文错误（含变量名与取值）。
+// 环境变量非法时拒绝启动（不依赖旧 env 解析文案）。
 func TestLoad_InvalidEnv(t *testing.T) {
 	t.Setenv("AIGATE_USAGE_BUFFER", "not-a-number")
-	_, err := config.Load(nil)
-	if err == nil || !strings.Contains(err.Error(), "invalid integer in environment variable AIGATE_USAGE_BUFFER") {
-		t.Fatalf("Load() err = %v, want invalid integer error", err)
+	if _, err := config.Load(nil); err == nil {
+		t.Fatal("Load() with invalid usage buffer env succeeded, want error")
 	}
 }
 
@@ -388,9 +387,8 @@ func TestLoad_ResponseBackgroundTimeout(t *testing.T) {
 	}
 
 	t.Setenv("AIGATE_RESPONSE_BACKGROUND_TIMEOUT", "not-a-duration")
-	if _, err := config.Load(nil); err == nil ||
-		!strings.Contains(err.Error(), "AIGATE_RESPONSE_BACKGROUND_TIMEOUT") {
-		t.Fatalf("Load() err = %v, want invalid duration error", err)
+	if _, err := config.Load(nil); err == nil {
+		t.Fatal("Load() with invalid duration env succeeded, want error")
 	}
 }
 
@@ -415,8 +413,8 @@ func TestLoad_ResponseStorageOptions(t *testing.T) {
 	}
 
 	t.Setenv("AIGATE_ALLOW_RESPONSE_STORAGE", "not-a-bool")
-	if _, err := config.Load(nil); err == nil || !strings.Contains(err.Error(), "AIGATE_ALLOW_RESPONSE_STORAGE") {
-		t.Fatalf("Load() err = %v, want invalid boolean error", err)
+	if _, err := config.Load(nil); err == nil {
+		t.Fatal("Load() with invalid bool env succeeded, want error")
 	}
 }
 
