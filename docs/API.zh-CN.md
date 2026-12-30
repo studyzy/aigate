@@ -4838,21 +4838,21 @@ chat。管理面不做强制校验。
 派生候选边；显式为 `keyword` 路由列出的 `targets` 条目会被跳过（`details` 记 `skipped`，
 `message` 为 `candidate targets are derived from keyword rules`）。
 
-**路由决策频率。** `classification_frequency` 决定同一会话内路由策略多久跑一次。数据面用
-`X-Conversation-ID` 头识别会话，缺失时退到 `x-deepseek-harness-session-id`；两个头都没有的
-请求按 `every_request` 处理。`every_request` 每次请求都跑策略；`per_session` 每个会话只跑一次，
-后续请求复用缓存的候选；`per_message` 在同一轮次内复用缓存——轮次由
-`X-Conversation-Request-ID` 识别，该头缺失时看请求体最新一条非 system 消息是否新的真人提问
-（新一轮会重判并覆盖缓存）。复用的候选必须仍在当前候选集内，且对运行态策略
+**路由决策频率。** `classification_frequency` 决定同一会话内路由策略多久跑一次。会话与轮次
+判定复用与用量记账同源的每请求结果（见上文「会话识别规则」与轮次接口）：会话标识由
+`settings.session_identify_rules` 及文档化的请求体兜底解析（`X-Conversation-ID`、
+`x-deepseek-harness-session-id`、各客户端会话头或 `prompt_cache_key`）；`per_message` 的轮次键
+取 `X-Conversation-Request-ID`、客户端轮次 ID（如 Codex `turn_id`）或计入用户消息序列推断
+（与 `/admin/usage/turns` 的 `inferred` 分组一致：工具续跑保持同一轮，新增真人提问开启新轮）。
+`every_request` 每次请求都跑策略；`per_session` 每个显式会话只跑一次，后续请求复用缓存的候选
+（只有派生会话标识的请求按 `every_request` 处理）；`per_message` 在同一轮次内复用缓存，新一轮
+重判并覆盖缓存（没有轮次归属的单条请求——辅助请求、有状态 Responses 续接、非 chat 入口或没有
+计入用户消息的请求——按 `every_request` 处理）。复用的候选必须仍在当前候选集内，且对运行态策略
 （`least-busy`、`latency-based`、`usage-based`、`cost-based`、`simple-shuffle`）必须不在冷却中、
 并通过与策略路径同一口径的上游 RPM/TPM 限额预过滤，否则重新跑策略并刷新缓存。
 决策缓存是进程内的；配置 `-redis-url` 时使用共享 Redis，空闲 TTL 一小时；读写一律 fail-open。
 只有数据面读取缓存：命中时日志记 `cause = cache_replay`。预览接口
 （`POST /admin/service-models/{id}/preview`）总是跑策略、不读缓存。
-
-已知限制：`per_message` 在无 `X-Conversation-Request-ID` 时，轮次判定只识别 `messages` 形状
-（最新一条非 system 消息是否新的真人提问）；Responses 原生请求（`instructions` + `input`，无
-`messages`）请携带该请求头，否则轮次判定不生效。
 
 **策略。** 内置八种策略（按 `category` 分为简单路由 `simple` 与自动路由 `auto`；策略目录
 `GET /admin/service-models/strategies` 原样下发 `category`）。简单路由：

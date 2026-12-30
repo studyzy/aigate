@@ -308,6 +308,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Routing decision frequency ignored inferred turns and client session headers.**
+  `per_message` routing reused the cache only from `X-Conversation-ID` /
+  `x-deepseek-harness-session-id` and `X-Conversation-Request-ID` or a newest-message heuristic,
+  so pi/omp requests with their own session headers or `prompt_cache_key`, and continuations whose
+  tool output is rendered as a user message, called the decision model on every request even
+  though the turn had already been inferred. Route caching now consumes the same per-request
+  `turnInfo` as usage accounting: the session identifier comes from
+  `settings.session_identify_rules` and documented body fallbacks, and `per_message` compares the
+  inferred turn key (header turn ID, client turn ID, or counted-user-message sequence); single
+  requests with no turn stay `every_request`. `per_session` still requires an explicit session
+  identifier. Docs and the OpenAPI snapshot are updated; no API, schema or configuration change.
 - **Price editor append with unsaved pricing settings.** Enabling peak/off-peak pricing (or
   changing the currency / upstream-cost preference) and clicking "Append price (adjustment)" no
   longer fails with the "Save settings" error. Unsaved model-level settings are written back first;

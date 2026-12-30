@@ -5176,27 +5176,27 @@ from the rules for newly created `keyword` routes as well; explicit `targets` en
 `candidate targets are derived from keyword rules`).
 
 **Routing decision frequency.** `classification_frequency` decides how often the routing
-strategy runs for one conversation. The data plane identifies the conversation from the
-`X-Conversation-ID` header, falling back to `x-deepseek-harness-session-id`; a request without
-either header is routed as `every_request`. `every_request` runs the strategy on every request;
-`per_session` runs it once per session and replays the cached candidate on later requests;
-`per_message` replays the cached candidate while the same turn is continuing — a turn is
-identified by `X-Conversation-Request-ID`, or, when that header is absent, by the newest
-non-system message in the request body being a new human user message (a new turn re-runs the
-strategy and overwrites the cache). A replayed candidate must still be in the current candidate
-set and, for runtime-aware strategies (`least-busy`, `latency-based`, `usage-based`,
-`cost-based`, `simple-shuffle`), must not be cooling down and must pass the same upstream
-RPM/TPM limit pre-filter the strategy path uses; otherwise the strategy runs again and
-refreshes the cache. The decision cache
-lives in-process and, with `-redis-url`, in the shared Redis with a one-hour idle TTL; reads and
-writes are fail-open. Only the data plane reads the cache: a replay is logged with
-`cause = cache_replay`. The preview endpoint (`POST /admin/service-models/{id}/preview`) always
-runs the strategy and ignores the cache.
-
-Known limitation: for `per_message` without `X-Conversation-Request-ID`, turn detection only
-understands the `messages` shape (whether the newest non-system message is a new human user
-message); a native Responses request (`instructions` + `input`, no `messages`) should carry that
-header, otherwise turn detection does not apply.
+strategy runs for one conversation. Session and turn identification reuse the same per-request
+turn determination as usage accounting (see "Session identification rules" and the turns API
+above): the session identifier is resolved from `settings.session_identify_rules` with the
+documented body fallbacks (`X-Conversation-ID`, `x-deepseek-harness-session-id`, each client's
+session headers or `prompt_cache_key`), and for `per_message` the turn key is
+`X-Conversation-Request-ID`, a client turn ID (such as Codex `turn_id`), or the inferred
+counted-user-message sequence (the same `inferred` grouping as `/admin/usage/turns`: tool
+continuations stay in the same turn and a new human message starts a new turn). `every_request`
+runs the strategy on every request; `per_session` runs it once per explicit session and
+replays the cached candidate on later requests (requests with only a derived session identifier
+are routed as `every_request`); `per_message` replays the cached candidate while the same turn
+continues and re-runs the strategy and overwrites the cache on a new turn (single requests with
+no turn — auxiliary requests, stateful Responses continuations, non-chat ingresses or requests
+with no counted user message — are routed as `every_request`). A replayed candidate must still
+be in the current candidate set and, for runtime-aware strategies (`least-busy`,
+`latency-based`, `usage-based`, `cost-based`, `simple-shuffle`), must not be cooling down and
+must pass the same upstream RPM/TPM limit pre-filter the strategy path uses; otherwise the
+strategy runs again and refreshes the cache. The decision cache lives in-process and, with
+`-redis-url`, in the shared Redis with a one-hour idle TTL; reads and writes are fail-open. Only
+the data plane reads the cache: a replay is logged with `cause = cache_replay`. The preview
+endpoint (`POST /admin/service-models/{id}/preview`) always runs the strategy and ignores the cache.
 
 **Strategies.** Eight strategies are built in (each carries a `category`, published as-is by
 `GET /admin/service-models/strategies`: `simple` / `auto`). Simple strategies:
