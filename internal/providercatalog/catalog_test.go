@@ -14,6 +14,7 @@
 package providercatalog_test
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -259,5 +260,24 @@ func TestEmbeddedCatalogKeyModels(t *testing.T) {
 	}
 	if step.PeakHours == nil || len(step.PeakHours.Windows) != 2 || !step.PeakHours.Windows[0].Workdays {
 		t.Fatalf("stepfun deepseek-v4.1-flash peak_hours = %+v", step.PeakHours)
+	}
+}
+
+func TestEmbeddedCatalogChineseNames(t *testing.T) {
+	want := map[string]string{
+		"deepseek": "深度求索", "moonshot": "月之暗面", "dashscope": "阿里云百炼",
+		"zai": "智谱", "volcengine": "火山引擎", "tencent": "腾讯混元",
+		"baidu": "百度千帆", "iflytek": "讯飞星火", "stepfun": "阶跃星辰",
+		"sensenova": "商汤日日新", "siliconflow": "硅基流动", "longcat": "美团龙猫",
+		"modelscope": "魔搭", "streamlake": "快手万擎",
+	}
+	got := map[string]string{}
+	for _, p := range providercatalog.Get().Providers {
+		if p.NameZh != "" {
+			got[p.Key] = p.NameZh
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("name_zh providers = %v, want exactly %d entries %v", got, len(want), want)
 	}
 }

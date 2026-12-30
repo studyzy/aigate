@@ -528,8 +528,15 @@ func newEnvWithBuilder(
 	}
 	handler.SetAutoPriceSource(billing.NewStoreSource(store))
 	handler.Register(mux)
-	// 与生产装配一致：根兜底分派供应商前缀形式的 Files 路由，其余路径 404。
+	// 与生产装配一致：供应商前缀批处理别名走独立 mux，Files 前缀由 HandleFilesPrefixed 分派，
+	// 二者都在根兜底 handler 中按匹配结果分发，其余路径 404。
+	batchAliases := http.NewServeMux()
+	handler.RegisterBatchProviderAliases(batchAliases)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := batchAliases.Handler(r); pattern != "" {
+			batchAliases.ServeHTTP(w, r)
+			return
+		}
 		if !handler.HandleFilesPrefixed(w, r) {
 			http.NotFound(w, r)
 		}

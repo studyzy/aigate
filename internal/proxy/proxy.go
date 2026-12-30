@@ -65,6 +65,9 @@ const (
 	KindRealtime
 	// KindGeminiLive 覆盖 Gemini Live 原生入口：只保留 gemini-live 协议模型。
 	KindGeminiLive
+	// KindBatch 覆盖 /v1/batches 系列端点：不在候选阶段按协议族收窄，
+	// 拿到 Resolved 后再由入口的协议守卫判定（设计 §6.3）。
+	KindBatch
 )
 
 // isRealtimeKind 报告入口是否为 WebSocket 实时语音入口。
@@ -369,6 +372,18 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		withRealtimeEndpoint(realtimeOpenAIEndpoint, h.handleRealtime))))
 	mux.HandleFunc("GET "+realtimeGeminiRoutePath, h.withGroupTreeCache(h.withRequestAgent(
 		withRealtimeEndpoint(realtimeGeminiEndpoint, h.handleGeminiLive))))
+	// 批处理创建入口：规范路径 + 无版本别名共用同一 handler；供应商前缀别名见 RegisterBatchProviderAliases。
+	mux.HandleFunc("POST /v1/batches", h.handleCreateBatch)
+	mux.HandleFunc("POST /batches", h.handleCreateBatch)
+	// 批处理列表入口：只透传 after 与校验过的 limit。
+	mux.HandleFunc("GET /v1/batches", h.handleListBatches)
+	mux.HandleFunc("GET /batches", h.handleListBatches)
+	// 批处理查询入口：规范路径 + 无版本别名，批次 ID 出站前转义。
+	mux.HandleFunc("GET /v1/batches/{batch_id}", h.handleRetrieveBatch)
+	mux.HandleFunc("GET /batches/{batch_id}", h.handleRetrieveBatch)
+	// 批处理取消入口：忽略客户端请求体。
+	mux.HandleFunc("POST /v1/batches/{batch_id}/cancel", h.handleCancelBatch)
+	mux.HandleFunc("POST /batches/{batch_id}/cancel", h.handleCancelBatch)
 	// Files API 代理：只注册 5 条规范模式，只挂请求级组树缓存；供应商前缀形式由根兜底
 	// HandleFilesPrefixed 分派（首段通配与 /admin/ 等子树模式互斥，无法同 mux 注册）。
 	mux.HandleFunc("POST /v1/files", h.withGroupTreeCache(h.handleFilesUpload))
@@ -378,6 +393,16 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/files/{id}/content", h.withGroupTreeCache(h.handleFilesGetByID))
 	mux.HandleFunc("GET /v1/files/{id...}", h.withGroupTreeCache(h.handleFilesGetByID))
 	mux.HandleFunc("DELETE /v1/files/{id...}", h.withGroupTreeCache(h.handleFilesDelete))
+}
+
+// RegisterBatchProviderAliases 把供应商前缀的批处理别名注册到独立 mux：首段通配的
+// /{provider}/... 会与根 mux 的 /admin/ 等子树 pattern 冲突，故由调用方在根兜底 handler
+// 里按匹配到的 pattern 分发，具体 pattern 仍由根 mux 优先接管。
+func (h *Handler) RegisterBatchProviderAliases(mux *http.ServeMux) {
+	mux.HandleFunc("POST /{provider}/v1/batches", h.handleCreateBatch)
+	mux.HandleFunc("GET /{provider}/v1/batches", h.handleListBatches)
+	mux.HandleFunc("GET /{provider}/v1/batches/{batch_id}", h.handleRetrieveBatch)
+	mux.HandleFunc("POST /{provider}/v1/batches/{batch_id}/cancel", h.handleCancelBatch)
 }
 
 // withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；

@@ -31,9 +31,11 @@ type Catalog struct {
 }
 
 // Provider 描述一个内置供应商：元数据、默认协议与模型清单。
+// NameZh 为可选中文展示名，仅供展示，调用方匹配供应商时应使用 Key。
 type Provider struct {
 	Key        string   `json:"key"`
 	Name       string   `json:"name"`
+	NameZh     string   `json:"name_zh,omitempty"`
 	DefaultURL string   `json:"default_url"`
 	Protocols  []string `json:"protocols"`
 	Models     []Model  `json:"models"`

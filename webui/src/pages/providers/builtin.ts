@@ -20,6 +20,11 @@ export function catalogProviderByKey(providers: ProviderCatalogProvider[], key: 
   return providers.find((p) => p.key === key);
 }
 
+/** catalogProviderLabel 组装内置下拉框文案：有中文名时为「中文名 · 英文名」，否则为英文名。 */
+export function catalogProviderLabel(provider: ProviderCatalogProvider): string {
+  return provider.name_zh ? `${provider.name_zh} · ${provider.name}` : provider.name;
+}
+
 const DECIMAL_PRICE_PATTERN = /^\d+(?:\.\d+)?$/;
 
 /** catalogPriceNanos 把目录参考价转成纳元串；空串或非法值按 0，超过 9 位小数按 half-up 舍入到 9 位。 */
